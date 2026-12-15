@@ -1724,3 +1724,17 @@ returning 0, and the default uncaught exception handler is consulted for the
 main thread and for worker threads (worker failures terminate only that thread;
 main failures exit 1 after hooks). `TestCorpus/{ShutdownHooks,ExitOrdering,
 UncaughtHandler,HookFailure}` compare stdout and exit status with HotSpot.
+
+## Concurrency utilities (W2)
+
+`testdata/corpus/ConcurrencyUtilities.java` differentially checks `Phaser`
+phases/registration/termination, `Exchanger` swaps and timeout, `LinkedTransferQueue`
+queue/transfer operations, `DelayQueue` ordering and timed polling,
+`ConcurrentSkipListMap`/`ConcurrentSkipListSet` ordering and navigation,
+`CopyOnWriteArrayList`/`Set` snapshot iterators, `ScheduledExecutorService`
+one-shot/periodic tasks and shutdown, and `ExecutorCompletionService` draining
+against the JVM. The runtime uses pthread mutex/condition primitives for phase
+waiting, exchanges, queue handoffs, delayed delivery, scheduled task dispatch
+and completion delivery; COW collections serialize mutations and snapshot
+iterators, while sorted concurrent collections protect the sorted map layout
+and return snapshot range/view data.

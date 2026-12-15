@@ -177,7 +177,11 @@ var coreClasses = []string{
 // builtinIfaces records the interfaces implemented by runtime-defined classes,
 // so subclasses (and itab dispatch) inherit them.
 var builtinIfaces = map[string][]string{
-	"java/nio/file/SimpleFileVisitor": {"java/nio/file/FileVisitor"},
+	"java/nio/file/SimpleFileVisitor":               {"java/nio/file/FileVisitor"},
+	"java/util/concurrent/Delayed":                  {"java/lang/Comparable"},
+	"java/util/concurrent/TransferQueue":            {"java/util/concurrent/BlockingQueue"},
+	"java/util/concurrent/ScheduledFuture":          {"java/util/concurrent/Delayed", "java/util/concurrent/Future"},
+	"java/util/concurrent/ScheduledExecutorService": {"java/util/concurrent/ExecutorService"},
 }
 
 // Load builds the class graph rooted at main.
