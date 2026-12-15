@@ -1670,3 +1670,22 @@ interface initialisation also initialises superinterfaces that declare default
 methods, matching HotSpot's clinit order (seen in the `Tracked` line).
 `TestCorpus/InterfaceMethods` compares every line and the exit code with the
 JVM.
+
+## Differential fuzzing and deterministic builds (W11)
+
+`TestDifferentialFuzz` generates seeded Java programs covering integer/long
+arithmetic, shifts, safe division, comparisons, branches, arrays, loops with
+break/continue, static helper methods and string operations, then requires
+HotSpot and native `jc` stdout and exit codes to match. `TestDeterministicBuild`
+builds the same source from different directories with different output names
+and compares the generated LLVM IR and final binaries byte-for-byte.
+
+```
+$ make diff-fuzz N=30 SEED=1
+...
+ok  	github.com/h4kbas/jc/internal/e2e
+```
+
+The LLVM module now emits a stable `source_filename = "jc"` instead of letting
+`llc` derive the STT_FILE symbol from the output-derived `.ll` path, so the
+object file and linked binary no longer vary with the `-o` name.
