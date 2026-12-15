@@ -196,6 +196,12 @@ func TestCorpus(t *testing.T) {
 	runner := strings.Fields(os.Getenv("JC_TARGET_RUNNER"))
 	artifactDir := ""
 	if dir := strings.TrimSpace(os.Getenv("JC_CORPUS_ARTIFACT_DIR")); dir != "" {
+		// Resolve relative paths against the repo root so artifacts stay in
+		// the same place regardless of the test working directory, and so the
+		// output binaries are safe to execute from any subprocess directory.
+		if !filepath.IsAbs(dir) {
+			dir = filepath.Join(root, dir)
+		}
 		label := target
 		if label == "" {
 			label = corpusHostTriple()
