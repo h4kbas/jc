@@ -85,7 +85,7 @@ func LowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module) erro
 		}
 		if l.hasHandlers {
 			entry.CallVoid("@jc_frame_arm")
-			r := entry.Call("i32", "@setjmp", llvm.Arg{Type: "ptr", Val: f})
+			r := l.callSetjmp(entry, f)
 			failed := entry.Icmp("ne", "i32", r, "0")
 			entry.CondBr(failed, "catch", l.label(0))
 		} else {
@@ -146,6 +146,22 @@ func LowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module) erro
 		}
 	}
 	return nil
+}
+
+// callSetjmp emits the platform setjmp call into a handler frame. Windows
+// routes setjmp through _setjmpex; AArch64 also needs the entry stack pointer.
+func (l *lowerer) callSetjmp(b *llvm.Block, frame string) string {
+	if strings.Contains(l.w.Target, "windows") {
+		var ctx string
+		if strings.HasPrefix(l.w.Target, "aarch64") {
+			ctx = b.Call("ptr", "@llvm.sponentry.p0")
+		} else {
+			ctx = b.Call("ptr", "@llvm.frameaddress.p0", llvm.Arg{Type: "i32", Val: "0"})
+		}
+		return b.Call("i32", "@__intrinsic_setjmpex",
+			llvm.Arg{Type: "ptr", Val: frame}, llvm.Arg{Type: "ptr", Val: ctx})
+	}
+	return b.Call("i32", "@setjmp", llvm.Arg{Type: "ptr", Val: frame})
 }
 
 func maxInt(a, b int) int {
@@ -1152,7 +1168,7 @@ func (l *lowerer) emitHandlerDispatch() error {
 				llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", l.w.RawID(l.mi.Name))})
 		}
 		take.CallVoid("@jc_frame_arm")
-		r := take.Call("i32", "@setjmp", llvm.Arg{Type: "ptr", Val: f})
+		r := l.callSetjmp(take, f)
 		failed := take.Icmp("ne", "i32", r, "0")
 		take.CondBr(failed, "catch", l.label(int(e.HandlerPC)))
 		next = nextLabel

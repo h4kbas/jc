@@ -117,6 +117,8 @@ type World struct {
 	CmpMethod *MethodInfo
 	// Traces enables per-method frame metadata for stack traces.
 	Traces bool
+	// Target is the LLVM target triple; empty means host.
+	Target string
 	// subclasses marks every class that has a compiled subclass, used to
 	// devirtualize calls on classes that cannot be extended in this world.
 	subclasses map[string]bool

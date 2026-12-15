@@ -409,7 +409,20 @@ func buildInput(o *options, inputs []string) error {
 		return fmt.Errorf("no main class found; pass -main <class>")
 	}
 
+	tgt := o.target
+	if tgt == "" {
+		tgt = hostTriple()
+		if tgt == "" {
+			return fmt.Errorf("unsupported host platform %s/%s", runtime.GOOS, runtime.GOARCH)
+		}
+	}
+	t, ok := lookupTarget(tgt)
+	if !ok {
+		return fmt.Errorf("unknown target %q (see `jc targets`)", tgt)
+	}
+
 	w := compile.NewWorld(loader)
+	w.Target = t.Triple
 	if err := w.Load(mainClass); err != nil {
 		return err
 	}
@@ -423,17 +436,6 @@ func buildInput(o *options, inputs []string) error {
 	mod, err := w.Compile(mainClass)
 	if err != nil {
 		return err
-	}
-	tgt := o.target
-	if tgt == "" {
-		tgt = hostTriple()
-		if tgt == "" {
-			return fmt.Errorf("unsupported host platform %s/%s", runtime.GOOS, runtime.GOARCH)
-		}
-	}
-	t, ok := lookupTarget(tgt)
-	if !ok {
-		return fmt.Errorf("unknown target %q (see `jc targets`)", tgt)
 	}
 
 	irPath := strings.TrimSuffix(o.out, filepath.Ext(o.out)) + ".ll"

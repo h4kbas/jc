@@ -315,6 +315,15 @@ Targets live in `cmd/jc/main.go` and are listed by `jc targets`: macOS
 arm64/x86_64, Linux gnu and musl on x86_64/aarch64, Windows gnu on
 x86_64/aarch64, FreeBSD x86_64, and riscv64/powerpc64le Linux.
 
+The corpus gate is target-aware: `JC_TARGET=<triple> go test ./internal/e2e
+-run TestCorpus` cross-builds every corpus program for that triple and checks
+the executable header. Targets runnable on the host (including static musl on
+Linux) are executed and diffed against the JVM; set `JC_TARGET_RUNNER`, for
+example `qemu-aarch64`, to execute another target through an emulator. Set
+`JC_CORPUS_ARTIFACT_DIR` to keep the built binaries under `<dir>/<triple>/`.
+CI runs this for all 11 triples and uploads `libjc.a` plus the corpus binaries
+as per-target workflow artifacts.
+
 ## Limitations
 
 - No custom class loaders, dynamic proxies (`Proxy`), runtime annotations or
@@ -376,6 +385,8 @@ make bench         # JBox2D benchmark (JVM vs native)
 with `javac`, runs them on the JVM and on the native binary, and compares
 results. The bundle test packages a jar and
 runs the bundled runtime. Tests skip when `javac`, `java`, `jlink` or `llc` are
-missing. `.github/workflows/ci.yml` runs the same on Linux and macOS.
+missing. `.github/workflows/ci.yml` runs the same on Linux and macOS and a
+separate matrix runs `TestCorpus` for all 11 target triples, publishing the
+cross-built runtime archive and corpus binaries as artifacts.
 The repository is MIT licensed. `make install` installs `jc`, `libjc.a` and the
 runtime headers under `PREFIX` (default `/usr/local`).
