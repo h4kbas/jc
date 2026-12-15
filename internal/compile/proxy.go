@@ -87,11 +87,12 @@ func (w *World) buildProxyClass() {
 	obj := w.mustClass("java/lang/Object")
 	pc := &ClassInfo{
 		Name: "jc/Proxy", Synthetic: true, Sup: obj, Ifaces: ifaces,
-		Fields:  map[string]int{"handler J": objectHeaderSize},
-		Statics: map[string]*StaticField{},
-		Methods: map[string]*MethodInfo{},
-		Slots:   map[string]int{},
-		Size:    objectHeaderSize + 8,
+		SynFields: []SynField{{Name: "handler", Desc: "J"}},
+		Fields:    map[string]int{"handler J": objectHeaderSize},
+		Statics:   map[string]*StaticField{},
+		Methods:   map[string]*MethodInfo{},
+		Slots:     map[string]int{},
+		Size:      objectHeaderSize + 8,
 	}
 	for i, pm := range methods {
 		pm.sym = fmt.Sprintf("PXM_%d", i)

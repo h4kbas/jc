@@ -12,7 +12,7 @@ import (
 // Compile lowers the whole world into a single LLVM module.
 func (w *World) Compile(source string) (*llvm.Module, error) {
 	mod := llvm.NewModule(source)
-	declareRuntime(mod)
+	declareRuntime(mod, w.Target)
 	if err := w.buildEscapeSummaries(); err != nil {
 		return nil, err
 	}
@@ -150,8 +150,16 @@ func (w *World) emitRunEntries(m *llvm.Module) (string, int) {
 	return "@jc_run_entries", len(entries)
 }
 
-func declareRuntime(m *llvm.Module) {
-	m.RawDecl("declare i32 @setjmp(ptr) returns_twice")
+func declareRuntime(m *llvm.Module, target string) {
+	if strings.Contains(target, "windows") {
+		// The mingw CRT exposes setjmp through the _setjmpex intrinsic on
+		// Windows; on AArch64 it needs the function entry SP for unwinding.
+		m.RawDecl("declare i32 @__intrinsic_setjmpex(ptr, ptr) returns_twice")
+		m.RawDecl("declare ptr @llvm.sponentry.p0()")
+		m.RawDecl("declare ptr @llvm.frameaddress.p0(i32 immarg)")
+	} else {
+		m.RawDecl("declare i32 @setjmp(ptr) returns_twice")
+	}
 	type fn struct {
 		name   string
 		ret    string
@@ -1843,7 +1851,8 @@ func (w *World) emitClassMeta(m *llvm.Module) {
 		}
 		if ci.IsIface {
 			kind = 0
-			size = 0
+			// Runtime-backed interface views (Iterator/Set) are allocated
+			// as objects, so keep their declared layout size.
 		}
 		vtLen := len(ci.VTable)
 		vt := "ptr null"

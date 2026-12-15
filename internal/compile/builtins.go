@@ -263,7 +263,7 @@ func init() {
 			Methods: [][2]string{{"length", "()I"}, {"charAt", "(I)C"}, {"subSequence", "(II)Ljava/lang/CharSequence;"}, {"toString", "()Ljava/lang/String;"}}},
 		"java/lang/Cloneable":  {Name: "java/lang/Cloneable", Super: "java/lang/Object", IsIface: true},
 		"java/io/Serializable": {Name: "java/io/Serializable", Super: "java/lang/Object", IsIface: true},
-		"java/util/Iterator": {Name: "java/util/Iterator", Super: "java/lang/Object", IsIface: true,
+		"java/util/Iterator": {Name: "java/util/Iterator", Super: "java/lang/Object", Size: 24, IsIface: true,
 			Methods: [][2]string{{"hasNext", "()Z"}, {"next", "()Ljava/lang/Object;"}, {"remove", "()V"}}},
 		"java/util/Collection": {Name: "java/util/Collection", Super: "java/lang/Object", IsIface: true,
 			Methods: [][2]string{{"size", "()I"}, {"isEmpty", "()Z"}, {"contains", "(Ljava/lang/Object;)Z"},

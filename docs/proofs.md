@@ -772,6 +772,28 @@ verified with `file`). RISC-V needs `-mattr=+m,+a,+f,+d,+c` and
 `-target-abi=lp64d`, otherwise llc emits the soft-float ABI and the link fails
 against zig's lp64d sysroot; the driver now passes those per target.
 
+The corpus gate now runs per target:
+
+```
+$ JC_TARGET=aarch64-pc-windows-gnu JC_CORPUS_ARTIFACT_DIR=corpus-artifacts \
+    go test ./internal/e2e -run '^TestCorpus$' -count=1 -v
+ok  github.com/h4kbas/jc/internal/e2e  37.7s
+$ JC_TARGET=x86_64-unknown-linux-musl \
+    go test ./internal/e2e -run '^TestCorpus$' -count=1
+ok  github.com/h4kbas/jc/internal/e2e  37.8s
+```
+
+`TestCorpus` builds all 55 corpus programs for `JC_TARGET`, validates ELF/PE/
+Mach-O machine headers, and executes/diffs them when the target runs on this
+host (x86_64 gnu and static musl on Linux). `JC_TARGET_RUNNER` runs a foreign
+binary through an emulator. `.github/workflows/ci.yml` runs the matrix for all
+11 triples and uploads `build/lib/<triple>/libjc.a` and the 55 corpus binaries
+per target. Running the corpus on the no-GC musl runtime exposed three
+cross-target bugs fixed here: generated IR now uses the Windows
+`__intrinsic_setjmpex` ABI (with the entry SP on AArch64), runtime-backed
+interface classes keep their allocation size (`java/util/Iterator`), and the
+synthetic `jc/Proxy` layout now includes its handler field.
+
 ## Class-file parser fuzzing (W11)
 
 ```
