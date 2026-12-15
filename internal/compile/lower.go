@@ -873,6 +873,13 @@ func (l *lowerer) emitGetstatic(in classfile.Instr, after []byte) error {
 			l.push(after, l.callRet("i64", "jc_fvr", llvm.Arg{Type: "i32", Val: kind[4:]}))
 			return nil
 		}
+		if strings.HasPrefix(kind, "proxy_type_") {
+			if l.w.ClassRef("java/net/Proxy$Type") == nil {
+				l.w.mustClass("java/net/Proxy$Type")
+			}
+			l.push(after, l.callRet("i64", "jc_proxy_type", llvm.Arg{Type: "i32", Val: kind[11:]}))
+			return nil
+		}
 		switch kind {
 		case "out":
 			l.push(after, l.callRet("i64", "jc_system_out"))
@@ -903,6 +910,9 @@ func (l *lowerer) emitGetstatic(in classfile.Instr, after []byte) error {
 			return nil
 		case "null_obj":
 			l.push(after, "0")
+			return nil
+		case "proxy_no":
+			l.push(after, l.callRet("i64", "jc_proxy_no_proxy"))
 			return nil
 		case "bigint_zero":
 			l.push(after, l.callRet("i64", "jc_bigint_zero"))

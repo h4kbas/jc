@@ -184,6 +184,12 @@ func init() {
 		"java/net/URL":                                                {Name: "java/net/URL", Super: "java/lang/Object", Size: 16},
 		"java/net/URLConnection":                                      {Name: "java/net/URLConnection", Super: "java/lang/Object", Size: 16},
 		"java/net/HttpURLConnection":                                  {Name: "java/net/HttpURLConnection", Super: "java/net/URLConnection", Size: 16},
+		"java/net/ProtocolException":                                  {Name: "java/net/ProtocolException", Super: "java/io/IOException", Size: 24},
+		"java/net/Proxy":                                              {Name: "java/net/Proxy", Super: "java/lang/Object", Size: 16},
+		"java/net/Proxy$Type":                                         {Name: "java/net/Proxy$Type", Super: "java/lang/Enum", Size: 24},
+		"java/net/SocketAddress":                                      {Name: "java/net/SocketAddress", Super: "java/lang/Object", Size: 8},
+		"java/net/InetSocketAddress":                                  {Name: "java/net/InetSocketAddress", Super: "java/net/SocketAddress", Size: 16},
+		"java/security/Permission":                                    {Name: "java/security/Permission", Super: "java/lang/Object", Size: 8},
 		"java/net/UnknownHostException":                               {Name: "java/net/UnknownHostException", Super: "java/io/IOException", Size: 24},
 		"java/net/MalformedURLException":                              {Name: "java/net/MalformedURLException", Super: "java/io/IOException", Size: 24},
 		"java/net/Socket":                                             {Name: "java/net/Socket", Super: "java/lang/Object", Size: 16},
@@ -389,6 +395,14 @@ func staticFieldIntrinsic(owner, name string) (kind string, ok bool) {
 		return "in", true
 	case "java/lang/System.err":
 		return "err", true
+	case "java/net/Proxy.NO_PROXY":
+		return "proxy_no", true
+	case "java/net/Proxy$Type.DIRECT":
+		return "proxy_type_0", true
+	case "java/net/Proxy$Type.HTTP":
+		return "proxy_type_1", true
+	case "java/net/Proxy$Type.SOCKS":
+		return "proxy_type_2", true
 	case "java/lang/Integer.MAX_VALUE":
 		return "int_max", true
 	case "java/lang/Integer.MIN_VALUE":
@@ -2468,11 +2482,14 @@ func buildIntrinsics() map[string]*Intrinsic {
 	clq("iterator", "()Ljava/util/Iterator;", "jc_clq_iterator", "i64")
 	clq("toString", "()Ljava/lang/String;", "jc_clq_to_string", "i64")
 
-	// InetAddress, URL and the HTTP client.
+	// InetAddress, URL, proxies and the HTTP client.
 	httpReq := []string{"java/net/InetAddress", "java/net/URL", "java/net/URLConnection",
 		"java/net/HttpURLConnection", "java/net/UnknownHostException",
-		"java/net/MalformedURLException", "java/io/IOException", "java/io/InputStream",
-		"java/util/HashMap", "java/net/ConnectException"}
+		"java/net/MalformedURLException", "java/net/ProtocolException",
+		"java/net/Proxy", "java/net/Proxy$Type", "java/net/SocketAddress",
+		"java/net/InetSocketAddress", "java/io/IOException", "java/io/FileNotFoundException",
+		"java/io/InputStream", "java/io/OutputStream", "java/util/HashMap",
+		"java/util/ArrayList", "java/util/List", "java/net/ConnectException"}
 	http := func(owner, name, desc, sym, ret string, params ...string) {
 		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
 			Params: append([]string{"i64"}, params...), Instance: true, Requires: httpReq})
@@ -2488,36 +2505,112 @@ func buildIntrinsics() map[string]*Intrinsic {
 	http("java/net/InetAddress", "toString", "()Ljava/lang/String;", "jc_inet_toString", "i64")
 	add("java/net/Socket", "<init>", "(Ljava/net/InetAddress;I)V", &Intrinsic{Sym: "jc_socket_init_inet", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: append(append([]string{}, httpReq...), "java/net/Socket")})
 	add("java/net/URL", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_url_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: httpReq})
+	add("java/net/URL", "<init>", "(Ljava/net/URL;Ljava/lang/String;)V", &Intrinsic{Sym: "jc_url_init_ctx", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: httpReq})
+	add("java/net/URL", "<init>", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", &Intrinsic{Sym: "jc_url_init_parts3", Ret: "void", Params: []string{"i64", "i64", "i64", "i64"}, Instance: true, Requires: httpReq})
+	add("java/net/URL", "<init>", "(Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;)V", &Intrinsic{Sym: "jc_url_init_parts", Ret: "void", Params: []string{"i64", "i64", "i64", "i32", "i64"}, Instance: true, Requires: httpReq})
 	http("java/net/URL", "getProtocol", "()Ljava/lang/String;", "jc_url_getProtocol", "i64")
 	http("java/net/URL", "getHost", "()Ljava/lang/String;", "jc_url_getHost", "i64")
 	http("java/net/URL", "getFile", "()Ljava/lang/String;", "jc_url_getFile", "i64")
 	http("java/net/URL", "getPath", "()Ljava/lang/String;", "jc_url_getPath", "i64")
 	http("java/net/URL", "getQuery", "()Ljava/lang/String;", "jc_url_getQuery", "i64")
+	http("java/net/URL", "getRef", "()Ljava/lang/String;", "jc_url_getRef", "i64")
+	http("java/net/URL", "getAuthority", "()Ljava/lang/String;", "jc_url_getAuthority", "i64")
 	http("java/net/URL", "getPort", "()I", "jc_url_getPort", "i32")
 	http("java/net/URL", "getDefaultPort", "()I", "jc_url_getDefaultPort", "i32")
 	http("java/net/URL", "toString", "()Ljava/lang/String;", "jc_url_toString", "i64")
+	http("java/net/URL", "sameFile", "(Ljava/net/URL;)Z", "jc_url_sameFile", "i32", "i64")
+	http("java/net/URL", "equals", "(Ljava/lang/Object;)Z", "jc_url_equals", "i32", "i64")
+	http("java/net/URL", "hashCode", "()I", "jc_url_hashCode", "i32")
 	http("java/net/URL", "openConnection", "()Ljava/net/URLConnection;", "jc_url_openConnection", "i64")
+	http("java/net/URL", "openConnection", "(Ljava/net/Proxy;)Ljava/net/URLConnection;", "jc_url_openConnectionProxy", "i64", "i64")
 	http("java/net/URL", "openStream", "()Ljava/io/InputStream;", "jc_url_openStream", "i64")
+	http("java/net/URL", "getContent", "()Ljava/lang/Object;", "jc_url_getContent", "i64")
+
+	// java.net.Proxy / InetSocketAddress / Proxy.Type
+	add("java/net/Proxy", "<init>", "(Ljava/net/Proxy$Type;Ljava/net/SocketAddress;)V", &Intrinsic{Sym: "jc_proxy_init", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: httpReq})
+	http("java/net/Proxy", "type", "()Ljava/net/Proxy$Type;", "jc_proxy_getType", "i64")
+	http("java/net/Proxy", "address", "()Ljava/net/SocketAddress;", "jc_proxy_address", "i64")
+	http("java/net/Proxy", "toString", "()Ljava/lang/String;", "jc_proxy_toString", "i64")
+	add("java/net/InetSocketAddress", "<init>", "(Ljava/lang/String;I)V", &Intrinsic{Sym: "jc_isaddr_init_host", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: httpReq})
+	add("java/net/InetSocketAddress", "<init>", "(Ljava/net/InetAddress;I)V", &Intrinsic{Sym: "jc_isaddr_init_inet", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: httpReq})
+	add("java/net/InetSocketAddress", "<init>", "(I)V", &Intrinsic{Sym: "jc_isaddr_init_port", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Requires: httpReq})
+	http("java/net/InetSocketAddress", "getHostString", "()Ljava/lang/String;", "jc_isaddr_getHostString", "i64")
+	http("java/net/InetSocketAddress", "getHostName", "()Ljava/lang/String;", "jc_isaddr_getHostName", "i64")
+	http("java/net/InetSocketAddress", "getPort", "()I", "jc_isaddr_getPort", "i32")
+	http("java/net/InetSocketAddress", "getAddress", "()Ljava/net/InetAddress;", "jc_isaddr_getAddress", "i64")
+	http("java/net/InetSocketAddress", "isUnresolved", "()Z", "jc_isaddr_isUnresolved", "i32")
+	http("java/net/InetSocketAddress", "toString", "()Ljava/lang/String;", "jc_isaddr_toString", "i64")
+
+	// URLConnection / HttpURLConnection
 	http("java/net/URLConnection", "getInputStream", "()Ljava/io/InputStream;", "jc_conn_getInputStream", "i64")
+	http("java/net/URLConnection", "getOutputStream", "()Ljava/io/OutputStream;", "jc_conn_getOutputStream", "i64")
+	http("java/net/URLConnection", "getContent", "()Ljava/lang/Object;", "jc_conn_getContent", "i64")
+	http("java/net/URLConnection", "getContent", "([Ljava/lang/Class;)Ljava/lang/Object;", "jc_conn_getContent", "i64", "i64")
+	http("java/net/URLConnection", "getPermission", "()Ljava/security/Permission;", "jc_conn_getPermission", "i64")
 	http("java/net/URLConnection", "connect", "()V", "jc_conn_connect", "void")
+	http("java/net/URLConnection", "disconnect", "()V", "jc_conn_disconnect", "void")
+	http("java/net/HttpURLConnection", "getInputStream", "()Ljava/io/InputStream;", "jc_conn_getInputStream", "i64")
+	http("java/net/HttpURLConnection", "getOutputStream", "()Ljava/io/OutputStream;", "jc_conn_getOutputStream", "i64")
+	http("java/net/HttpURLConnection", "getErrorStream", "()Ljava/io/InputStream;", "jc_conn_getErrorStream", "i64")
+	http("java/net/URLConnection", "getErrorStream", "()Ljava/io/InputStream;", "jc_conn_getErrorStream", "i64")
+	http("java/net/HttpURLConnection", "disconnect", "()V", "jc_conn_disconnect", "void")
+	http("java/net/URLConnection", "getURL", "()Ljava/net/URL;", "jc_conn_getURL", "i64")
+	http("java/net/URLConnection", "getDoInput", "()Z", "jc_conn_getDoInput", "i32")
+	http("java/net/URLConnection", "setDoInput", "(Z)V", "jc_conn_setDoInput", "void", "i32")
+	http("java/net/URLConnection", "getDoOutput", "()Z", "jc_conn_getDoOutput", "i32")
+	http("java/net/URLConnection", "setDoOutput", "(Z)V", "jc_conn_setDoOutput", "void", "i32")
+	http("java/net/URLConnection", "getAllowUserInteraction", "()Z", "jc_conn_getAllowUserInteraction", "i32")
+	http("java/net/URLConnection", "setAllowUserInteraction", "(Z)V", "jc_conn_setAllowUserInteraction", "void", "i32")
+	http("java/net/URLConnection", "getUseCaches", "()Z", "jc_conn_getUseCaches", "i32")
+	http("java/net/URLConnection", "setUseCaches", "(Z)V", "jc_conn_setUseCaches", "void", "i32")
+	hstatic("java/net/URLConnection", "setDefaultUseCaches", "(Z)V", "jc_http_setDefaultUseCaches", "void", "i32")
+	hstatic("java/net/URLConnection", "getDefaultUseCaches", "()Z", "jc_http_getDefaultUseCaches", "i32")
+	hstatic("java/net/URLConnection", "setDefaultAllowUserInteraction", "(Z)V", "jc_http_setDefaultAllowUserInteraction", "void", "i32")
+	hstatic("java/net/URLConnection", "getDefaultAllowUserInteraction", "()Z", "jc_http_getDefaultAllowUserInteraction", "i32")
+	http("java/net/URLConnection", "getIfModifiedSince", "()J", "jc_conn_getIfModifiedSince", "i64")
+	http("java/net/URLConnection", "setIfModifiedSince", "(J)V", "jc_conn_setIfModifiedSince", "void", "i64")
 	http("java/net/URLConnection", "setConnectTimeout", "(I)V", "jc_conn_setConnectTimeout", "void", "i32")
+	http("java/net/URLConnection", "getConnectTimeout", "()I", "jc_conn_getConnectTimeout", "i32")
 	http("java/net/URLConnection", "setReadTimeout", "(I)V", "jc_conn_setReadTimeout", "void", "i32")
-	for _, owner := range []string{"java/net/HttpURLConnection", "java/net/URLConnection"} {
-		http(owner, "getInputStream", "()Ljava/io/InputStream;", "jc_conn_getInputStream", "i64")
-		http(owner, "disconnect", "()V", "jc_conn_disconnect", "void")
-	}
+	http("java/net/URLConnection", "getReadTimeout", "()I", "jc_conn_getReadTimeout", "i32")
+	http("java/net/URLConnection", "setRequestProperty", "(Ljava/lang/String;Ljava/lang/String;)V", "jc_conn_setRequestProperty", "void", "i64", "i64")
+	http("java/net/URLConnection", "addRequestProperty", "(Ljava/lang/String;Ljava/lang/String;)V", "jc_conn_addRequestProperty", "void", "i64", "i64")
+	http("java/net/URLConnection", "getRequestProperty", "(Ljava/lang/String;)Ljava/lang/String;", "jc_conn_getRequestProperty", "i64", "i64")
+	http("java/net/URLConnection", "getRequestProperties", "()Ljava/util/Map;", "jc_conn_getRequestProperties", "i64")
+	http("java/net/URLConnection", "getContentLength", "()I", "jc_conn_getContentLength", "i32")
+	http("java/net/URLConnection", "getContentLengthLong", "()J", "jc_conn_getContentLengthLong", "i64")
+	http("java/net/URLConnection", "getContentType", "()Ljava/lang/String;", "jc_conn_getContentType", "i64")
+	http("java/net/URLConnection", "getContentEncoding", "()Ljava/lang/String;", "jc_conn_getContentEncoding", "i64")
+	http("java/net/URLConnection", "getExpiration", "()J", "jc_conn_getExpiration", "i64")
+	http("java/net/URLConnection", "getDate", "()J", "jc_conn_getDate", "i64")
+	http("java/net/URLConnection", "getLastModified", "()J", "jc_conn_getLastModified", "i64")
+	http("java/net/URLConnection", "getHeaderFields", "()Ljava/util/Map;", "jc_conn_getHeaderFields", "i64")
+	http("java/net/URLConnection", "getHeaderField", "(Ljava/lang/String;)Ljava/lang/String;", "jc_conn_getHeaderField", "i64", "i64")
+	http("java/net/URLConnection", "getHeaderField", "(I)Ljava/lang/String;", "jc_conn_getHeaderFieldAt", "i64", "i32")
+	http("java/net/URLConnection", "getHeaderFieldKey", "(I)Ljava/lang/String;", "jc_conn_getHeaderFieldKey", "i64", "i32")
+	http("java/net/URLConnection", "getHeaderFieldInt", "(Ljava/lang/String;I)I", "jc_conn_getHeaderFieldInt", "i32", "i64", "i32")
+	http("java/net/URLConnection", "getHeaderFieldLong", "(Ljava/lang/String;J)J", "jc_conn_getHeaderFieldLong", "i64", "i64", "i64")
+	http("java/net/URLConnection", "getHeaderFieldDate", "(Ljava/lang/String;J)J", "jc_conn_getHeaderFieldDate", "i64", "i64", "i64")
 	http("java/net/HttpURLConnection", "setRequestMethod", "(Ljava/lang/String;)V", "jc_conn_setRequestMethod", "void", "i64")
+	http("java/net/HttpURLConnection", "getRequestMethod", "()Ljava/lang/String;", "jc_conn_getRequestMethod", "i64")
 	http("java/net/HttpURLConnection", "setDoOutput", "(Z)V", "jc_conn_setDoOutput", "void", "i32")
 	http("java/net/HttpURLConnection", "setDoInput", "(Z)V", "jc_conn_setDoInput", "void", "i32")
 	http("java/net/HttpURLConnection", "setRequestProperty", "(Ljava/lang/String;Ljava/lang/String;)V", "jc_conn_setRequestProperty", "void", "i64", "i64")
-	http("java/net/HttpURLConnection", "addRequestProperty", "(Ljava/lang/String;Ljava/lang/String;)V", "jc_conn_setRequestProperty", "void", "i64", "i64")
-	http("java/net/URLConnection", "getOutputStream", "()Ljava/io/OutputStream;", "jc_conn_getOutputStream", "i64")
-	http("java/net/HttpURLConnection", "getOutputStream", "()Ljava/io/OutputStream;", "jc_conn_getOutputStream", "i64")
+	http("java/net/HttpURLConnection", "addRequestProperty", "(Ljava/lang/String;Ljava/lang/String;)V", "jc_conn_addRequestProperty", "void", "i64", "i64")
 	http("java/net/HttpURLConnection", "getResponseCode", "()I", "jc_conn_getResponseCode", "i32")
 	http("java/net/HttpURLConnection", "getResponseMessage", "()Ljava/lang/String;", "jc_conn_getResponseMessage", "i64")
 	http("java/net/HttpURLConnection", "getHeaderField", "(Ljava/lang/String;)Ljava/lang/String;", "jc_conn_getHeaderField", "i64", "i64")
 	http("java/net/HttpURLConnection", "getHeaderFieldInt", "(Ljava/lang/String;I)I", "jc_conn_getHeaderFieldInt", "i32", "i64", "i32")
 	http("java/net/HttpURLConnection", "getContentLength", "()I", "jc_conn_getContentLength", "i32")
+	http("java/net/HttpURLConnection", "getContentLengthLong", "()J", "jc_conn_getContentLengthLong", "i64")
+	http("java/net/HttpURLConnection", "getInstanceFollowRedirects", "()Z", "jc_conn_getFollowRedirects", "i32")
+	http("java/net/HttpURLConnection", "setInstanceFollowRedirects", "(Z)V", "jc_conn_setFollowRedirects", "void", "i32")
+	hstatic("java/net/HttpURLConnection", "setFollowRedirects", "(Z)V", "jc_http_setFollowRedirects", "void", "i32")
+	hstatic("java/net/HttpURLConnection", "getFollowRedirects", "()Z", "jc_http_getFollowRedirects", "i32")
+	http("java/net/HttpURLConnection", "setFixedLengthStreamingMode", "(I)V", "jc_conn_setFixedLength", "void", "i32")
+	http("java/net/HttpURLConnection", "setFixedLengthStreamingMode", "(J)V", "jc_conn_setFixedLengthLong", "void", "i64")
+	http("java/net/HttpURLConnection", "setChunkedStreamingMode", "(I)V", "jc_conn_setChunkedStreamingMode", "void", "i32")
+	http("java/net/HttpURLConnection", "usingProxy", "()Z", "jc_conn_usingProxy", "i32")
 
 	// Atomics, locks, ThreadLocal, TimeUnit and ConcurrentHashMap.
 	conc2Req := []string{"java/util/concurrent/atomic/AtomicInteger",
@@ -2945,6 +3038,9 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add(str, "format", "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;", &Intrinsic{Sym: "jc_format_locale", Ret: "i64", Params: []string{"i64", "i64", "i64"}})
 	add(sys, "getProperty", "(Ljava/lang/String;)Ljava/lang/String;", &Intrinsic{Sym: "jc_system_getProperty", Ret: "i64", Params: []string{"i64"}})
 	add(sys, "getProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", &Intrinsic{Sym: "jc_system_getPropertyOr", Ret: "i64", Params: []string{"i64", "i64"}})
+	add(sys, "setProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", &Intrinsic{Sym: "jc_system_setProperty", Ret: "i64", Params: []string{"i64", "i64"}})
+	add(sys, "clearProperty", "(Ljava/lang/String;)Ljava/lang/String;", &Intrinsic{Sym: "jc_system_clearProperty", Ret: "i64", Params: []string{"i64"}})
+	add(sys, "getProperties", "()Ljava/util/Properties;", &Intrinsic{Sym: "jc_system_getProperties", Ret: "i64", Requires: []string{"java/util/Properties"}})
 	add(sys, "getenv", "(Ljava/lang/String;)Ljava/lang/String;", &Intrinsic{Sym: "jc_system_getenv", Ret: "i64", Params: []string{"i64"}})
 
 	// printf/format/append return the receiver so chained calls keep working.

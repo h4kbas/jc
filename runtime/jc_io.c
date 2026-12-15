@@ -355,12 +355,17 @@ typedef struct jc_stream {
   uint8_t *wbuf;
   int32_t wlen;
   int32_t wcap;
+  /* callback-backed output streams (HTTP chunked/fixed streaming) */
+  void *cb_ctx;
+  jc_stream_write_fn on_write;
+  jc_stream_notify_fn on_flush;
+  jc_stream_notify_fn on_close;
 } jc_stream;
 
 static jc_stream *stream_of(int64_t o) {
   if (o == 0) jc_throw_null();
   jc_stream *s = *(jc_stream **)((char *)(intptr_t)o + 8);
-  if (s == NULL || (s->fp == NULL && s->mem == NULL && s->wbuf == NULL)) throw_io("java/io/IOException", "stream closed");
+  if (s == NULL || (s->fp == NULL && s->mem == NULL && s->wbuf == NULL && s->on_write == NULL)) throw_io("java/io/IOException", "stream closed");
   return s;
 }
 
@@ -501,6 +506,15 @@ void jc_is_close(int64_t o) {
   if (o == 0) return;
   jc_stream *s = *(jc_stream **)((char *)(intptr_t)o + 8);
   if (s == NULL) return;
+  if (s->on_close != NULL) {
+    jc_stream_notify_fn cb = s->on_close;
+    void *ctx = s->cb_ctx;
+    s->on_write = NULL;
+    s->on_flush = NULL;
+    s->on_close = NULL;
+    cb(ctx);
+    return;
+  }
   if (s->fp != NULL && s->owned) fclose(s->fp);
   s->fp = NULL;
   s->mem = NULL;
@@ -628,6 +642,19 @@ int64_t jc_output_stream_mem(void) {
   return o;
 }
 
+int64_t jc_output_stream_callback(void *ctx, jc_stream_write_fn write_fn,
+                                  jc_stream_notify_fn flush_fn, jc_stream_notify_fn close_fn) {
+  jc_stream *s = (jc_stream *)GC_MALLOC(sizeof(jc_stream));
+  memset(s, 0, sizeof *s);
+  s->cb_ctx = ctx;
+  s->on_write = write_fn;
+  s->on_flush = flush_fn;
+  s->on_close = close_fn;
+  int64_t o = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/io/OutputStream"));
+  *(jc_stream **)((char *)(intptr_t)o + 8) = s;
+  return o;
+}
+
 int64_t jc_stream_mem_array(int64_t o) {
   if (o == 0) jc_throw_null();
   jc_stream *s = *(jc_stream **)((char *)(intptr_t)o + 8);
@@ -639,6 +666,11 @@ int64_t jc_stream_mem_array(int64_t o) {
 
 void jc_os_write1(int64_t o, int32_t b) {
   jc_stream *s = stream_of(o);
+  if (s->on_write != NULL) {
+    uint8_t byte = (uint8_t)(b & 0xFF);
+    s->on_write(s->cb_ctx, &byte, 1);
+    return;
+  }
   if (s->fp == NULL) {
     uint8_t byte = (uint8_t)(b & 0xFF);
     stream_mem_write(s, &byte, 1);
@@ -655,6 +687,10 @@ void jc_os_write_arr(int64_t o, int64_t arr, int32_t off, int32_t len) {
   if (off < 0 || len < 0 || off + len > a->length) jc_throw_aioobe();
   jc_stream *s = stream_of(o);
   uint8_t *src = (uint8_t *)a->data;
+  if (s->on_write != NULL) {
+    s->on_write(s->cb_ctx, src + off, len);
+    return;
+  }
   if (s->fp == NULL) {
     stream_mem_write(s, src + off, len);
     return;
@@ -665,7 +701,9 @@ void jc_os_write_arr(int64_t o, int64_t arr, int32_t off, int32_t len) {
 
 void jc_os_flush(int64_t o) {
   jc_stream *s = *(jc_stream **)((char *)(intptr_t)o + 8);
-  if (s != NULL && s->fp != NULL) fflush(s->fp);
+  if (s == NULL) return;
+  if (s->on_flush != NULL) s->on_flush(s->cb_ctx);
+  if (s->fp != NULL) fflush(s->fp);
 }
 
 void jc_os_close(int64_t o) { jc_is_close(o); }
@@ -1013,8 +1051,39 @@ void jc_pw_printf(int64_t o, int64_t fmt, int64_t args) { out_str(o, jc_format(f
 
 /* ------------------------------------------------------- system properties */
 
+typedef struct sys_prop_entry {
+  int64_t key;
+  int64_t value;
+} sys_prop_entry;
+
+static sys_prop_entry *g_sys_props;
+static int32_t g_sys_prop_count;
+static int32_t g_sys_prop_cap;
+static int64_t *g_sys_cleared;
+static int32_t g_sys_cleared_count;
+static int32_t g_sys_cleared_cap;
+
+static int32_t sys_prop_find(int64_t key) {
+  char *k = cstr(key);
+  for (int32_t i = 0; i < g_sys_prop_count; i++) {
+    if (strcmp(cstr(g_sys_props[i].key), k) == 0) return i;
+  }
+  return -1;
+}
+
+static int32_t sys_cleared_find(int64_t key) {
+  char *k = cstr(key);
+  for (int32_t i = 0; i < g_sys_cleared_count; i++) {
+    if (strcmp(cstr(g_sys_cleared[i]), k) == 0) return i;
+  }
+  return -1;
+}
+
 int64_t jc_system_getProperty(int64_t key) {
   if (key == 0) return 0;
+  int32_t pi = sys_prop_find(key);
+  if (pi >= 0) return g_sys_props[pi].value;
+  if (sys_cleared_find(key) >= 0) return 0;
   char *k = cstr(key);
   if (strcmp(k, "line.separator") == 0) return str_cstr("\n");
   if (strcmp(k, "file.separator") == 0) return str_cstr("/");
@@ -1063,6 +1132,70 @@ int64_t jc_system_getProperty(int64_t key) {
 int64_t jc_system_getPropertyOr(int64_t key, int64_t fallback) {
   int64_t v = jc_system_getProperty(key);
   return v != 0 ? v : fallback;
+}
+
+int64_t jc_system_setProperty(int64_t key, int64_t value) {
+  if (key == 0 || value == 0) jc_throw_null();
+  int64_t old = jc_system_getProperty(key);
+  int32_t ci = sys_cleared_find(key);
+  if (ci >= 0) {
+    g_sys_cleared[ci] = g_sys_cleared[--g_sys_cleared_count];
+  }
+  int32_t pi = sys_prop_find(key);
+  if (pi >= 0) {
+    g_sys_props[pi].value = value;
+  } else {
+    if (g_sys_prop_count == g_sys_prop_cap) {
+      int32_t cap = g_sys_prop_cap > 0 ? g_sys_prop_cap * 2 : 8;
+      sys_prop_entry *grown = (sys_prop_entry *)GC_MALLOC(sizeof(sys_prop_entry) * (size_t)cap);
+      if (g_sys_prop_count > 0) memcpy(grown, g_sys_props, sizeof(sys_prop_entry) * (size_t)g_sys_prop_count);
+      g_sys_props = grown;
+      g_sys_prop_cap = cap;
+    }
+    g_sys_props[g_sys_prop_count].key = key;
+    g_sys_props[g_sys_prop_count].value = value;
+    g_sys_prop_count++;
+  }
+  return old;
+}
+
+int64_t jc_system_clearProperty(int64_t key) {
+  if (key == 0) jc_throw_null();
+  int64_t old = jc_system_getProperty(key);
+  int32_t pi = sys_prop_find(key);
+  if (pi >= 0) {
+    g_sys_props[pi] = g_sys_props[--g_sys_prop_count];
+  }
+  if (sys_cleared_find(key) < 0) {
+    if (g_sys_cleared_count == g_sys_cleared_cap) {
+      int32_t cap = g_sys_cleared_cap > 0 ? g_sys_cleared_cap * 2 : 8;
+      int64_t *grown = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)cap);
+      if (g_sys_cleared_count > 0) memcpy(grown, g_sys_cleared, sizeof(int64_t) * (size_t)g_sys_cleared_count);
+      g_sys_cleared = grown;
+      g_sys_cleared_cap = cap;
+    }
+    g_sys_cleared[g_sys_cleared_count++] = key;
+  }
+  return old;
+}
+
+int64_t jc_system_getProperties(void) {
+  int64_t p = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/util/Properties"));
+  jc_map_init(p);
+  static const char *keys[] = {
+      "line.separator", "file.separator", "path.separator", "java.version",
+      "java.vendor", "java.class.version", "os.name", "os.arch", "user.dir",
+      "user.home", "user.name", "java.io.tmpdir", "file.encoding",
+      "java.awt.headless"};
+  for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+    int64_t k = str_cstr(keys[i]);
+    int64_t v = jc_system_getProperty(k);
+    if (v != 0) jc_map_put(p, k, v);
+  }
+  for (int32_t i = 0; i < g_sys_prop_count; i++) {
+    jc_map_put(p, g_sys_props[i].key, g_sys_props[i].value);
+  }
+  return p;
 }
 
 int64_t jc_format_locale(int64_t loc, int64_t fmt, int64_t args) {

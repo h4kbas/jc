@@ -944,6 +944,77 @@ buffer (the same `jc_stream` used for resources, now writable); the body and any
 in a thread, so the test needs no external server. Chunked request bodies and
 redirects remain unsupported. `TestCorpus/HttpPost` compares with HotSpot.
 
+## HTTP redirects, proxies and streaming uploads (W6)
+
+```
+$ ./build/jc build -o hr testdata/corpus/HttpRedirects.java && ./hr
+get code=200 url=/final?x=1 method=GET
+get headers=two key1=X-Multi f1=one key2=X-Multi f2=two f0=HTTP/1.1 200 OK
+fields=2:one,two
+get body=final
+cfg=1234,2345,true,false,true,false,text/plain,5,5
+post302=200 url=/dest body=dest
+post307=200 url=/put body=put
+nofollow=302 url=/nofollow follow=false body=redir
+reqProps=1:req
+404=404 msg=Not Found req=req cache=false interact=true cl=7 cll=7 date=-5
+error=missing
+404 input=FileNotFoundException
+...
+```
+
+`HttpURLConnection` follows 300–307 `Location` redirects (resolving relative
+locations, preserving headers and method/body on 307, converting POST to GET
+and resetting request headers on 301/302/303, honoring the instance and static
+follow-redirect switches and the `http.maxRedirects` limit). Response headers
+are kept in order for `getHeaderField`/`getHeaderFieldKey`/`getHeaderFields`,
+error responses expose `getErrorStream`, and `getInputStream` throws
+`IOException`/`FileNotFoundException` for 4xx/5xx like the JDK. `URL` supports
+component/context constructors, resolution, `sameFile`/`equals` and all
+getters.
+
+```
+$ ./build/jc build -o hc testdata/corpus/HttpChunked.java && ./hc
+chunked code=200 body=ok
+fixed code=200 body=ok
+chunkresp code=200 len=-1 body=hello world
+head code=200 read=-1
+/chunk|chunked=true|cl=-1|body=hello world
+/fixed|chunked=false|cl=11|body=hello world
+/chunkresp|chunked=false|cl=-1|body=
+/head|chunked=false|cl=-1|body=
+```
+
+`setChunkedStreamingMode` opens the connection at `getOutputStream` and writes
+real chunked framing as bytes are flushed/closed (with a tee for possible
+redirect replay); `setFixedLengthStreamingMode(int/long)` streams a validated
+fixed `Content-Length`; default output remains buffered with an automatic
+`Content-Length`. Chunked responses handle extensions, trailers and multiline
+chunk bodies.
+
+```
+$ ./build/jc build -o hp testdata/corpus/HttpProxy.java && ./hp
+system proxy=200 body=via-proxy using=true
+explicit proxy=200 body=explicit using=true type=HTTP addrOk=true
+nonproxy=200 body=direct1 using=false
+no_proxy=200 body=direct2 using=false
+proxy log:
+GET http://proxy-target.test:8081/hello?x=1 HTTP/1.1|host=proxy-target.test:8081
+GET http://explicit.test/path HTTP/1.1|host=explicit.test
+target log:
+GET /direct HTTP/1.1
+GET /noproxy HTTP/1.1
+prop old=null next=one cleared=two after=none
+proxy cleared=none
+```
+
+Proxy selection honors `http.proxyHost`/`http.proxyPort`/`http.nonProxyHosts`
+(with wildcard matching), `https.*` properties, `Proxy`/`Proxy.NO_PROXY`
+instances and `URL.openConnection(Proxy)`; proxy requests use the absolute
+target URI and report `usingProxy()`. `System.setProperty`/`clearProperty`/
+`getProperties` back the settings. `TestCorpus/HttpRedirects`,
+`TestCorpus/HttpChunked` and `TestCorpus/HttpProxy` compare with HotSpot.
+
 ## Comparator chains (W4 breadth)
 
 ```
