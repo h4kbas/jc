@@ -90,6 +90,14 @@ func (w *World) Reachable(entry *MethodInfo) error {
 					addImpls("run", "()V")
 					w.mustClass("java/lang/Thread")
 					w.mustClass("java/lang/Runnable")
+				case "jc_runtime_addShutdownHook":
+					addImpls("run", "()V")
+					w.mustClass("java/lang/Thread")
+					w.mustClass("java/lang/Runnable")
+				case "jc_thread_setDefaultUncaughtExceptionHandler", "jc_thread_setUncaughtExceptionHandler":
+					addImpls("uncaughtException", "(Ljava/lang/Thread;Ljava/lang/Throwable;)V")
+					w.mustClass("java/lang/Thread$UncaughtExceptionHandler")
+					w.mustClass("java/lang/Thread")
 				case "jc_print_stack_trace", "jc_throwable_getStackTrace":
 					w.Traces = true
 				}
@@ -247,6 +255,17 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							addImpls("run", "()V")
 							w.mustClass("java/lang/Thread")
 							w.mustClass("java/lang/Runnable")
+						}
+						if intr.Sym == "jc_runtime_addShutdownHook" {
+							addImpls("run", "()V")
+							w.mustClass("java/lang/Thread")
+							w.mustClass("java/lang/Runnable")
+						}
+						if intr.Sym == "jc_thread_setDefaultUncaughtExceptionHandler" ||
+							intr.Sym == "jc_thread_setUncaughtExceptionHandler" {
+							addImpls("uncaughtException", "(Ljava/lang/Thread;Ljava/lang/Throwable;)V")
+							w.mustClass("java/lang/Thread$UncaughtExceptionHandler")
+							w.mustClass("java/lang/Thread")
 						}
 						// Sorting calls Comparable.compareTo dynamically.
 						if intr.Sym == "jc_arrays_sort_obj_cmp" || intr.Sym == "jc_arrays_sort_obj_cmp_all" {

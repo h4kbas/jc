@@ -352,11 +352,130 @@ void jc_init(void) {
   jc_ref_init();
 }
 
-void jc_exit(int32_t code) {
+typedef struct jc_shutdown_hook {
+  int64_t thread;
+  struct jc_shutdown_hook *next;
+} jc_shutdown_hook;
+
+static pthread_mutex_t g_shutdown_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_shutdown_cv = PTHREAD_COND_INITIALIZER;
+/* 0 = running, 1 = hooks running, 2 = hooks complete */
+static int32_t g_shutdown_state;
+static jc_shutdown_hook *g_hook_head;
+static jc_shutdown_hook *g_hook_tail;
+static _Thread_local int32_t tls_in_shutdown_hook;
+
+void jc_shutdown(void) {
+  pthread_mutex_lock(&g_shutdown_lock);
+  if (g_shutdown_state == 0) {
+    g_shutdown_state = 1;
+    jc_shutdown_hook *hooks = g_hook_head;
+    g_hook_head = NULL;
+    g_hook_tail = NULL;
+    pthread_mutex_unlock(&g_shutdown_lock);
+    for (jc_shutdown_hook *h = hooks; h != NULL;) {
+      jc_shutdown_hook *next = h->next;
+      int32_t prev = tls_in_shutdown_hook;
+      tls_in_shutdown_hook = 1;
+      jc_thread_run_hook(h->thread);
+      tls_in_shutdown_hook = prev;
+      h = next;
+    }
+    pthread_mutex_lock(&g_shutdown_lock);
+    g_shutdown_state = 2;
+    pthread_cond_broadcast(&g_shutdown_cv);
+    pthread_mutex_unlock(&g_shutdown_lock);
+  } else if (g_shutdown_state == 1) {
+    if (!tls_in_shutdown_hook) {
+      while (g_shutdown_state != 2) pthread_cond_wait(&g_shutdown_cv, &g_shutdown_lock);
+    }
+    pthread_mutex_unlock(&g_shutdown_lock);
+    fflush(stdout);
+    fflush(stderr);
+    return;
+  } else {
+    pthread_mutex_unlock(&g_shutdown_lock);
+  }
   fflush(stdout);
   fflush(stderr);
+}
+
+void jc_exit(int32_t code) {
+  jc_shutdown();
   GC_gcollect();
   exit(code);
+}
+
+int64_t jc_runtime_getRuntime(void) {
+  static int64_t instance;
+  if (instance == 0) {
+    jc_class *k = jc_class_for_name("java/lang/Runtime");
+    instance = (int64_t)(intptr_t)jc_alloc(k);
+  }
+  return instance;
+}
+
+void jc_runtime_addShutdownHook(int64_t runtime, int64_t hook) {
+  (void)runtime;
+  if (hook == 0) {
+    jc_throw_null();
+    return;
+  }
+  pthread_mutex_lock(&g_shutdown_lock);
+  if (g_shutdown_state != 0) {
+    pthread_mutex_unlock(&g_shutdown_lock);
+    jc_throw_class(jc_class_for_name("java/lang/IllegalStateException"), "Shutdown in progress");
+    return;
+  }
+  if (jc_thread_wasStarted(hook)) {
+    pthread_mutex_unlock(&g_shutdown_lock);
+    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "Hook already started");
+    return;
+  }
+  for (jc_shutdown_hook *h = g_hook_head; h != NULL; h = h->next) {
+    if (h->thread == hook) {
+      pthread_mutex_unlock(&g_shutdown_lock);
+      jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "Hook already registered");
+      return;
+    }
+  }
+  jc_shutdown_hook *h = (jc_shutdown_hook *)GC_MALLOC(sizeof(jc_shutdown_hook));
+  h->thread = hook;
+  h->next = NULL;
+  if (g_hook_tail != NULL) g_hook_tail->next = h;
+  else g_hook_head = h;
+  g_hook_tail = h;
+  pthread_mutex_unlock(&g_shutdown_lock);
+}
+
+int32_t jc_runtime_removeShutdownHook(int64_t runtime, int64_t hook) {
+  (void)runtime;
+  if (hook == 0) {
+    jc_throw_null();
+    return 0;
+  }
+  pthread_mutex_lock(&g_shutdown_lock);
+  if (g_shutdown_state != 0) {
+    pthread_mutex_unlock(&g_shutdown_lock);
+    jc_throw_class(jc_class_for_name("java/lang/IllegalStateException"), "Shutdown in progress");
+    return 0;
+  }
+  jc_shutdown_hook **pp = &g_hook_head;
+  jc_shutdown_hook *prev = NULL;
+  int32_t found = 0;
+  while (*pp != NULL) {
+    if ((*pp)->thread == hook) {
+      jc_shutdown_hook *dead = *pp;
+      *pp = dead->next;
+      if (g_hook_tail == dead) g_hook_tail = prev;
+      found = 1;
+      break;
+    }
+    prev = *pp;
+    pp = &(*pp)->next;
+  }
+  pthread_mutex_unlock(&g_shutdown_lock);
+  return found;
 }
 
 /* ---------------------------------------------------------------- alloc */
@@ -3602,21 +3721,80 @@ static void print_class_name(FILE *f, jc_class *k) {
   for (; *n; n++) fputc(*n == '/' ? '.' : *n, f);
 }
 
-static void uncaught(int64_t obj) {
-  fflush(stdout);
+static int32_t call_uncaught_handler(int64_t handler, int64_t thread, int64_t exc) {
+  if (handler == 0) return 0;
+  jc_class *iface = jc_class_for_name("java/lang/Thread$UncaughtExceptionHandler");
+  if (iface == NULL) return 0;
+  void *fn = jc_itab_lookup_opt(jc_class_of(handler), iface,
+      "uncaughtException", "(Ljava/lang/Thread;Ljava/lang/Throwable;)V");
+  if (fn == NULL) return 0;
+  jc_frame *f = jc_frame_push();
+  jc_frame_arm();
+  if (setjmp(f->env) == 0) {
+    ((void (*)(int64_t, int64_t, int64_t))fn)(handler, thread, exc);
+    if (g_frames == f) jc_frame_pop();
+    return 1;
+  }
+  free(f);
+  return -1;
+}
+
+static void print_uncaught_default(int64_t obj, int64_t thread) {
   if (obj == 0) {
     fputs("jc: uncaught exception (null)\n", stderr);
-  } else {
-    jc_throwable *t = (jc_throwable *)(intptr_t)obj;
-    fprintf(stderr, "Exception in thread \"main\" ");
-    print_class_name(stderr, t->klass);
-    if (t->message) {
-      fputs(": ", stderr);
-      print_utf8(stderr, t->message->chars, t->message->length);
-    }
-    fputc('\n', stderr);
+    return;
   }
-  exit(1);
+  jc_throwable *t = (jc_throwable *)(intptr_t)obj;
+  fputs("Exception in thread \"", stderr);
+  if (thread != 0) {
+    int64_t name = jc_thread_getName(thread);
+    if (name != 0) {
+      jc_string *ns = (jc_string *)(intptr_t)name;
+      print_utf8(stderr, ns->chars, ns->length);
+    } else {
+      fputs("main", stderr);
+    }
+  } else {
+    fputs("main", stderr);
+  }
+  fputs("\" ", stderr);
+  print_class_name(stderr, t->klass);
+  if (t->message) {
+    fputs(": ", stderr);
+    print_utf8(stderr, t->message->chars, t->message->length);
+  }
+  fputc('\n', stderr);
+}
+
+static void report_uncaught(int64_t obj) {
+  fflush(stdout);
+  int64_t cur = 0;
+  if (jc_class_for_name("java/lang/Thread") != NULL) cur = jc_thread_current();
+  int64_t handler = cur != 0 ? jc_thread_getUncaughtExceptionHandler(cur) : 0;
+  if (handler == 0) handler = jc_thread_getDefaultUncaughtExceptionHandler();
+  if (handler != 0) {
+    int32_t r = call_uncaught_handler(handler, cur, obj);
+    if (r == 1) return;
+  }
+  print_uncaught_default(obj, cur);
+}
+
+void jc_run_caught(void (*fn)(int64_t), int64_t arg) {
+  jc_frame *f = jc_frame_push();
+  jc_frame_arm();
+  if (setjmp(f->env) == 0) {
+    fn(arg);
+    if (g_frames == f) jc_frame_pop();
+  } else {
+    int64_t ex = jc_take_pending();
+    free(f);
+    report_uncaught(ex);
+  }
+}
+
+static void uncaught(int64_t obj) {
+  report_uncaught(obj);
+  jc_exit(1);
 }
 
 void jc_throw(int64_t obj) {

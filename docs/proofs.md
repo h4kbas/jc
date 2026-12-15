@@ -1699,3 +1699,28 @@ interface initialisation also initialises superinterfaces that declare default
 methods, matching HotSpot's clinit order (seen in the `Tracked` line).
 `TestCorpus/InterfaceMethods` compares every line and the exit code with the
 JVM.
+
+## Shutdown hooks and uncaught handlers (W2)
+
+```
+$ ./build/jc build -o hooks testdata/corpus/ShutdownHooks.java && ./hooks
+removed=true
+again=false
+dup
+null
+default-same=true
+default-cleared=true
+main-done
+sub-hook:exit-hook
+```
+
+`Runtime.addShutdownHook`/`removeShutdownHook` maintain an identity set of
+unstarted `Thread` hooks and reject null, duplicate, already-started and
+shutdown-in-progress calls. Hook threads run through the same virtual/interface
+`run()` dispatch as normal threads; the runner catches and reports hook
+exceptions so remaining hooks still execute. `System.exit(code)` runs hooks
+before `exit(code)`, normal return from `main` runs them via `jc_shutdown` before
+returning 0, and the default uncaught exception handler is consulted for the
+main thread and for worker threads (worker failures terminate only that thread;
+main failures exit 1 after hooks). `TestCorpus/{ShutdownHooks,ExitOrdering,
+UncaughtHandler,HookFailure}` compare stdout and exit status with HotSpot.
