@@ -30,14 +30,22 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		queue = append(queue, mi)
 	}
 	addInit := func(ci *ClassInfo) {
-		for c := ci; c != nil && c.CF != nil; c = c.Sup {
-			if w.InitSet[c.Name] {
-				break
+		mark := func(c *ClassInfo) {
+			if c == nil || c.CF == nil || w.InitSet[c.Name] {
+				return
 			}
 			w.InitSet[c.Name] = true
 			if c.Clinit != "" {
 				add(c.Methods["<clinit>()V"])
 			}
+		}
+		for c := ci; c != nil && c.CF != nil; c = c.Sup {
+			mark(c)
+		}
+		// Initializing a class or interface also initializes its
+		// superinterfaces that declare default methods.
+		for _, in := range w.defaultInitIfaces(ci) {
+			mark(in)
 		}
 	}
 
