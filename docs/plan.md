@@ -298,3 +298,58 @@ Next, in dependency order:
 3. W2 follow-up: `ForkJoinPool`, `Future` cancellation semantics, parallel
    streams.
 4. W6 networking/TLS after that; the corpus grows one program per milestone.
+
+## Full JVM replacement scope (gaps to compile any JVM application)
+
+The done slices cover T0 and most T1 closed-world programs. Full replacement of
+the JVM additionally requires every item below (tracked as cards on the JC
+board; todo/backlog columns):
+
+- **Frontend and language**: class-file versions 45-69 + preview flags;
+  complete verifier (StackMapTable, type merging, unreachable code, legacy
+  jsr/ret, wide); default/static interface methods and invokespecial rules;
+  nestmates, inner/enclosing metadata, generic signatures and bridges;
+  repeatable/type-use annotations; records, sealed types, pattern matching,
+  switch expressions, text blocks, hidden classes, ConstantDynamic; JPMS
+  module-info, module path/layers, module ServiceLoader.
+- **Dynamic code**: Custom ClassLoader hierarchies, URL/jar loaders,
+  defineClass/defineHiddenClass, class-file writer and runtime class tables;
+  full MethodHandles/VarHandle; reflection type mirrors and complete metadata
+  (getRecordComponents, getPermittedSubclasses, AnnotatedType, Parameter names,
+  setAccessible); Proxy completeness; sun.misc.Unsafe and
+  jdk.internal.misc.Unsafe; java.lang.instrument/Attach; JVMTI/JDWP/JDI;
+  interpreter/JIT fallback for arbitrary runtime bytecode.
+- **VM semantics**: complete Thread API and interrupt semantics, daemon
+  threads, thread groups/context loader, shutdown hooks, uncaught handlers;
+  class initialization edge cases; construction-time stack traces and real
+  suppressed exceptions; JMM/volatile/final semantics; weak/soft/phantom
+  references, Cleaner, finalization, class unloading, per-loader metadata
+  lifetime; large heaps and GC observability; virtual threads (Loom).
+- **Core library**: full collections (BitSet, EnumMap/EnumSet, WeakHashMap,
+  skip lists, COW, queues, atomics/adders, StampedLock, Phaser, Exchanger),
+  full streams incl. primitive streams and true parallelism, full
+  CompletableFuture; regex capture groups/lookaround/backrefs; full
+  java.math/Formatter; Locale/ResourceBundle/CLDR/tzdb/collation; complete
+  java.text; all charsets + CharsetProvider; remaining java.io classes and
+  full serialization protocol; deflate compression + GZIP/Jar streams +
+  zip64/encryption; Process API; FilesystemProvider/ZipFS/attributes/watch.
+- **Networking and security**: full URL/URI/URLConnection, java.net.http
+  HttpClient + WebSocket, HTTP/2, socket options, IPv6/multicast/Unix domain
+  sockets; NIO selectors/socket channels/memory mapping; TLS/JSSE + HTTPS
+  (keystores, certs, truststore); JCA crypto providers, JCE/JAAS/SASL,
+  SecurityManager/AccessController/Policy, signed jars.
+- **JNI and native**: complete JNI spec (JNIEnv table, refs, critical
+  sections, RegisterNatives, JNI_OnLoad), native library extraction/loading,
+  JNA, Foreign Function & Memory API, per-platform C ABI/unwind/varargs/SEH,
+  Windows/macOS/Linux/FreeBSD/Android/iOS specifics, signals/timers/mmap/locks/
+  dlopen.
+- **Platform libraries**: java.sql/javax.sql/JDBC drivers, JNDI/RMI
+  (distributed GC, registry), JMX and management MXBeans, XML stack
+  (DOM/SAX/StAX/XPath/XSLT), java.compiler/javax.tools/annotation processing
+  and javac parity, JFR/JShell/tooling, Java2D/fonts/ImageIO, AWT/Swing,
+  JavaFX, java.beans/accessibility, print, sound, clipboard/drag-drop.
+- **Hardening and performance**: dynamic JIT/interpreter fallback, tiered
+  optimization, escape analysis, TLAB, LTO/PGO, inline caches/bounds-check
+  elimination, perf CI against HotSpot; deterministic builds, symbolization,
+  crash dumps, thread/heap dumps, differential fuzzing, JCK + public
+  compatibility suite, full module parity tracker.
