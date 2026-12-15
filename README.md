@@ -190,8 +190,10 @@ Implemented as runtime intrinsics today:
   constants, `DateTimeFormatter.ofPattern` and the ISO formatter constants
 - TCP sockets: `Socket`, `ServerSocket`, socket `InputStream`/`OutputStream`
   (usable with the `java.io` readers/writers), accept threads, `setSoTimeout`;
-  `InetAddress`; `URL`/`HttpURLConnection` HTTP/1.1 GET (status, headers,
-  body, timeouts, chunked responses)
+  `InetAddress`; `URL`/`HttpURLConnection` HTTP/1.1 client (status, headers,
+  body, timeouts, error streams, 3xx redirects, HTTP proxies via system
+  properties or `Proxy`/`Proxy.NO_PROXY`, chunked/de-chunked bodies, request
+  bodies with streaming fixed-length and chunked uploads)
 - `java.nio` basics: `Paths`/`Files` (read/write/copy/move/delete,
   `list`/`walk`/`find`/`lines`/`walkFileTree`, stream access, `relativize`),
   charsets,
@@ -390,10 +392,10 @@ as per-target workflow artifacts.
 - `RandomAccessFile` and `FileChannel` (over a `RandomAccessFile`) cover
   ByteBuffer read/write and positional IO; selectors, memory mapping and
   socket channels are absent. No HTTP servers, HTTPS/TLS,
-  redirects, or named `java.time` zones/DST (fixed offsets and UTC work; the
+  or named `java.time` zones/DST (fixed offsets and UTC work; the
   system default is UTC) and `Year`; `Period`/`YearMonth`/`MonthDay` are
-  supported. TCP sockets, UDP
-  datagrams and a GET-only HTTP client are available.
+  supported. TCP sockets, UDP datagrams and an HTTP/1.1 client with redirects,
+  proxies and chunked uploads are available.
   Signatures of common reflection entry points compile, but the runtime path
   throws `UnsupportedOperationException`.
 - Floating point results can differ from the JVM in the last digit because the

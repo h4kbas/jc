@@ -46,6 +46,9 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/PriorityQueues.java` | 8 classes | Java 8 | exact stdout | `PriorityBlockingQueue` natural/Comparator order, remove/clear, `SynchronousQueue` put/take/offer/poll |
 | `testdata/corpus/UdpBasics.java` | 2 classes | Java 8 | exact stdout | `DatagramSocket`/`DatagramPacket` loopback send/receive, sliced payload, accessors |
 | `testdata/corpus/HttpPost.java` | 3 classes | Java 8 | exact stdout | `HttpURLConnection` POST/PUT with request bodies, custom headers, response body against a loopback server |
+| `testdata/corpus/HttpRedirects.java` | 4 classes | Java 8 | exact stdout | 301/302/307 redirects, instance follow flag, 404 error stream, URL resolution/equality, complete URLConnection/HttpURLConnection surface |
+| `testdata/corpus/HttpChunked.java` | 2 classes | Java 8 | exact stdout | chunked/fixed-length streaming uploads, chunked response decoding, HEAD responses |
+| `testdata/corpus/HttpProxy.java` | 4 classes | Java 8 | exact stdout | `http.proxyHost`/`http.proxyPort`/`http.nonProxyHosts`, `Proxy`/`Proxy.Type`/`Proxy.NO_PROXY`, `InetSocketAddress`, `System.setProperty`/`clearProperty` |
 | `testdata/corpus/ComparatorChain.java` | 10 classes | Java 8 | exact stdout | `Comparator.comparing`/`comparingInt`/`thenComparing`/`reversed` with sort, `PriorityQueue`, `TreeMap`, `Arrays.sort` |
 | `testdata/corpus/ComparatorTail.java` | 2 classes | Java 8 | exact stdout | `thenComparing(Comparator)`, downstream key-comparator forms, `nullsFirst`/`nullsLast`, chained reversed/nulled comparators |
 | `testdata/corpus/StackTraces.java` | 2 classes | Java 8 | exact stdout | `getStackTrace` frames (class/method/file/line), repeated calls, recursion depth |
@@ -274,13 +277,29 @@ Runtime classes:
 - `RandomAccessFile` (read/write/seek/length/setLength/readFully/getChannel)
   and `FileChannel` (ByteBuffer read/write including positional, size,
   position, truncate, force, close)
-- HTTP: `URL` (parse, getters, `openConnection`, `openStream`),
-  `HttpURLConnection` (GET, `getResponseCode`/`getResponseMessage`,
-  `getHeaderField`/`getHeaderFieldInt`/`getContentLength`, `getInputStream`,
-  `setConnectTimeout`/`setReadTimeout`, `disconnect`; chunked responses are
-  de-chunked), request bodies for POST/PUT (`setRequestMethod`,
-  `setRequestProperty`/`addRequestProperty`, `setDoOutput`, `getOutputStream`
-  over a memory buffer, `Content-Length` sent automatically),
+- HTTP: `URL` (all string/component/context constructors, parse getters
+  `getProtocol`/`getHost`/`getPort`/`getDefaultPort`/`getFile`/`getPath`/
+  `getQuery`/`getRef`/`getAuthority`, `sameFile`/`equals`/`hashCode`,
+  `openConnection()`/`openConnection(Proxy)`, `openStream`, `getContent`),
+  `HttpURLConnection` (GET/POST/PUT/HEAD/etc, follow 3xx `Location`
+  redirects for 300–307 with POST→GET conversion except 307,
+  `setInstanceFollowRedirects`, static `setFollowRedirects`, response code/
+  message, ordered headers `getHeaderField`/`getHeaderFieldKey`/
+  `getHeaderFieldInt`/`getHeaderFieldLong`/`getHeaderFieldDate`/
+  `getHeaderFields`, `getContentType`/`getContentEncoding`/
+  `getContentLength`/`getContentLengthLong`, `getErrorStream`, 4xx
+  `getInputStream` throws `IOException`/`FileNotFoundException`,
+  `getRequestMethod`/`getRequestProperty`/`getRequestProperties`,
+  `getDoInput`/`getDoOutput`/`getUseCaches`/`getAllowUserInteraction`/
+  `getIfModifiedSince`/`setIfModifiedSince`, timeout getters/setters,
+  `disconnect`, `getURL`), request bodies for POST/PUT with
+  `setRequestProperty`/`addRequestProperty`, `setDoOutput`, memory-buffered
+  `Content-Length` bodies plus `setChunkedStreamingMode` (real chunked wire
+  framing) and `setFixedLengthStreamingMode(int/long)`, chunked responses
+  (including chunk extensions/trailers) are de-chunked,
+  `Proxy`/`Proxy.Type`/`Proxy.NO_PROXY`/`InetSocketAddress`, proxy selection
+  from `http.proxyHost`/`http.proxyPort`/`http.nonProxyHosts` (and
+  `https.*` properties), `usingProxy`,
   `InetAddress.getByName`/`getLocalHost`/`getHostAddress`/
   `isLoopbackAddress`, `Socket(InetAddress,int)`
 - Networking: `Socket(String,int)`, `ServerSocket(int[,backlog])`, `accept`,
@@ -357,7 +376,7 @@ Runtime classes:
   infinite sources, and parallel streams run on one thread (results match)
 - `java.nio` selectors, memory mapping, socket channels and watch services
   (only `FileChannel` over a `RandomAccessFile` is supported); HTTP servers,
-  HTTPS, redirects, proxies, chunked request bodies, TLS/JSSE
+  HTTPS, TLS/JSSE, SOCKS proxies and proxy authentication
 - `TreeMap` range views (`subMap`/`headMap`/`tailMap`, `descendingMap`) are
   snapshot copies: reads and iteration match, writes through a view do not
   update the backing map
