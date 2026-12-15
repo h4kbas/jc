@@ -843,7 +843,7 @@ int64_t jc_future_get_unit(int64_t future, int64_t value, int64_t unit);
 int32_t jc_latch_await_unit(int64_t latch, int64_t value, int64_t unit);
 int64_t jc_chm_put(int64_t m, int64_t k, int64_t v);
 int64_t jc_chm_get(int64_t m, int64_t k);
-int32_t jc_chm_putIfAbsent(int64_t m, int64_t k, int64_t v);
+int64_t jc_chm_putIfAbsent(int64_t m, int64_t k, int64_t v);
 int64_t jc_chm_remove(int64_t m, int64_t k);
 int32_t jc_chm_contains(int64_t m, int64_t k);
 int32_t jc_chm_size(int64_t m);

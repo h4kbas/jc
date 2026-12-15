@@ -549,7 +549,7 @@ int64_t jc_chm_get(int64_t m, int64_t k) {
   return v;
 }
 
-int32_t jc_chm_putIfAbsent(int64_t m, int64_t k, int64_t v) {
+int64_t jc_chm_putIfAbsent(int64_t m, int64_t k, int64_t v) {
   pthread_mutex_lock(&g_chm_lock);
   int64_t old = jc_map_get(m, k);
   if (old == 0) jc_map_put(m, k, v);

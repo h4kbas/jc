@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/h4kbas/jc/internal/classfile"
@@ -619,8 +620,62 @@ func runtimePaths() (dir string) {
 	return filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(file))), "runtime")
 }
 
+func versionCompare(a, b string) int {
+	as, bs := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; i < len(as) || i < len(bs); i++ {
+		av, bv := "", ""
+		if i < len(as) {
+			av = as[i]
+		}
+		if i < len(bs) {
+			bv = bs[i]
+		}
+		ai, aerr := strconv.Atoi(av)
+		bi, berr := strconv.Atoi(bv)
+		if aerr == nil && berr == nil {
+			if ai != bi {
+				if ai > bi {
+					return 1
+				}
+				return -1
+			}
+		} else if av != bv {
+			if av > bv {
+				return 1
+			}
+			return -1
+		}
+	}
+	return 0
+}
+
 func gcPrefix() (inc, lib string) {
-	for _, p := range []string{"/opt/homebrew/opt/bdw-gc", "/usr/local/opt/bdw-gc", "/usr"} {
+	var candidates []string
+	if p := os.Getenv("JC_GC_PREFIX"); p != "" {
+		candidates = append(candidates, p)
+	}
+	dataDirs := []string{}
+	if d := os.Getenv("MISE_DATA_DIR"); d != "" {
+		dataDirs = append(dataDirs, d)
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		dataDirs = append(dataDirs, filepath.Join(home, ".local", "share", "mise"))
+	}
+	for _, dir := range dataDirs {
+		matches, _ := filepath.Glob(filepath.Join(dir, "installs", "conda-bdw-gc", "*"))
+		var versions []string
+		for _, m := range matches {
+			if fi, err := os.Lstat(m); err == nil && fi.IsDir() {
+				versions = append(versions, m)
+			}
+		}
+		sort.Slice(versions, func(i, j int) bool {
+			return versionCompare(filepath.Base(versions[i]), filepath.Base(versions[j])) > 0
+		})
+		candidates = append(candidates, versions...)
+	}
+	candidates = append(candidates, "/opt/homebrew/opt/bdw-gc", "/usr/local/opt/bdw-gc", "/usr")
+	for _, p := range candidates {
 		if _, err := os.Stat(filepath.Join(p, "include", "gc.h")); err == nil {
 			return "-I" + filepath.Join(p, "include"), filepath.Join(p, "lib")
 		}
@@ -743,10 +798,17 @@ func link(o *options, t target, objs []string, out string) {
 	extra := windowsLinkFlags(t)
 	if host {
 		args := append(append([]string(nil), objs...), "-o", out)
+		if runtime.GOOS == "linux" {
+			args = append(args, "-no-pie")
+		}
 		if _, lib := gcPrefix(); lib != "" {
 			args = append(args, "-L"+lib, "-lgc")
+			if lib != "/usr/lib" && lib != "/usr/local/lib" {
+				args = append(args, "-Wl,-rpath,"+lib)
+			}
 		}
 		args = append(args, extra...)
+		args = append(args, "-lm")
 		runCmd(o, "clang", args...)
 		return
 	}
