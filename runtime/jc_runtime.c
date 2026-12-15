@@ -805,10 +805,19 @@ static int64_t w_set_remove(int64_t s, int64_t v) { return jc_set_remove(s, v); 
 static int64_t w_set_contains(int64_t s, int64_t v) { return jc_set_contains(s, v); }
 static int64_t w_map_entrySet(int64_t m) { return jc_map_entrySet(m); }
 
+static void w_threadgroup_uncaught(int64_t self, int64_t thread, int64_t exc) {
+  jc_threadgroup_uncaughtException(self, thread, exc);
+}
+
 /* Native containers expose their JDK interfaces through this table. */
 static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name, const char *desc) {
   if (!k || !iface) return NULL;
   const char *in = iface->name;
+  if (strcmp(in, "java/lang/Thread$UncaughtExceptionHandler") == 0 &&
+      strcmp(name, "uncaughtException") == 0 &&
+      strcmp(desc, "(Ljava/lang/Thread;Ljava/lang/Throwable;)V") == 0) {
+    if (strcmp(k->name, "java/lang/ThreadGroup") == 0) return (void *)w_threadgroup_uncaught;
+  }
   int isMap = strcmp(in, "java/util/Map") == 0;
   int isList = strcmp(in, "java/util/List") == 0 || strcmp(in, "java/util/Collection") == 0;
   int isSet = strcmp(in, "java/util/Set") == 0;
@@ -1422,6 +1431,7 @@ static int32_t read_utf8_char(jc_reader *r) {
     return c;
   }
   FILE *fp = (FILE *)r->fp;
+  jc_io_wait_file(fp);
   int c = fgetc(fp);
   if (c == EOF) return -1;
   if (c < 0x80) return c;
@@ -1440,6 +1450,7 @@ static int32_t read_utf8_char(jc_reader *r) {
     return 0xFFFD;
   }
   for (int i = 0; i < extra; i++) {
+    jc_io_wait_file(fp);
     int d = fgetc(fp);
     if (d == EOF) return 0xFFFD;
     cp = (cp << 6) | ((uint32_t)d & 0x3F);
@@ -3602,20 +3613,32 @@ static void print_class_name(FILE *f, jc_class *k) {
   for (; *n; n++) fputc(*n == '/' ? '.' : *n, f);
 }
 
-static void uncaught(int64_t obj) {
+void jc_print_uncaught(int64_t thread, int64_t obj) {
   fflush(stdout);
-  if (obj == 0) {
-    fputs("jc: uncaught exception (null)\n", stderr);
+  int64_t nameObj = thread != 0 ? jc_thread_getName(thread) : 0;
+  jc_string *name = nameObj != 0 ? (jc_string *)(intptr_t)nameObj : NULL;
+  fputs("Exception in thread \"", stderr);
+  if (name != NULL) {
+    print_utf8(stderr, name->chars, name->length);
   } else {
-    jc_throwable *t = (jc_throwable *)(intptr_t)obj;
-    fprintf(stderr, "Exception in thread \"main\" ");
-    print_class_name(stderr, t->klass);
-    if (t->message) {
-      fputs(": ", stderr);
-      print_utf8(stderr, t->message->chars, t->message->length);
-    }
-    fputc('\n', stderr);
+    fputs("main", stderr);
   }
+  fputs("\" ", stderr);
+  if (obj == 0) {
+    fputs("java.lang.NullPointerException\n", stderr);
+    return;
+  }
+  jc_throwable *t = (jc_throwable *)(intptr_t)obj;
+  print_class_name(stderr, t->klass);
+  if (t->message) {
+    fputs(": ", stderr);
+    print_utf8(stderr, t->message->chars, t->message->length);
+  }
+  fputc('\n', stderr);
+}
+
+static void uncaught(int64_t obj) {
+  jc_thread_dispatch_uncaught(jc_thread_current(), obj);
   exit(1);
 }
 
@@ -3643,6 +3666,28 @@ int64_t jc_take_pending(void) {
   g_pending = 0;
   g_throw_pc = -1;
   return v;
+}
+
+int64_t jc_catch_call1(void *fn, int64_t a) {
+  jc_frame *f = (jc_frame *)jc_frame_push();
+  jc_frame_arm();
+  if (setjmp(f->env) == 0) {
+    ((void (*)(int64_t))fn)(a);
+    jc_frame_pop();
+    return 0;
+  }
+  return jc_take_pending();
+}
+
+int64_t jc_catch_call3(void *fn, int64_t a, int64_t b, int64_t c) {
+  jc_frame *f = (jc_frame *)jc_frame_push();
+  jc_frame_arm();
+  if (setjmp(f->env) == 0) {
+    ((void (*)(int64_t, int64_t, int64_t))fn)(a, b, c);
+    jc_frame_pop();
+    return 0;
+  }
+  return jc_take_pending();
 }
 
 void jc_rethrow(void) {
