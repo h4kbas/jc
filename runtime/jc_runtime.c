@@ -478,48 +478,186 @@ static int32_t w_cmp_reverse(int64_t self, int64_t a, int64_t b) {
   return natural_compare(b, a);
 }
 
+enum { CMP_KEY = 0, CMP_SUB = 1, CMP_NULLS = 2, CMP_NEGATE = 3 };
+
+typedef struct jc_cmp_step {
+  int32_t kind; /* CMP_* */
+  int32_t aux;  /* KEY: 0 object/1 int; NULLS: 0 first/1 last */
+  int64_t fn;   /* KEY: key extractor; otherwise unused */
+  int64_t cmp;  /* KEY: key comparator (0 natural); delegate/wrapped comparator */
+} jc_cmp_step;
+
+typedef struct jc_cmp_state {
+  int32_t count;
+  int32_t cap;
+  jc_cmp_step *steps;
+} jc_cmp_state;
+
+static jc_cmp_state *cmp_state_of(int64_t self) {
+  if (self == 0) jc_throw_null();
+  jc_cmp_state *st = *(jc_cmp_state **)((char *)(intptr_t)self + 8);
+  if (st == NULL) jc_throw_null();
+  return st;
+}
+
 static int64_t cmp_impl_new(void) {
-  return (int64_t)(intptr_t)jc_alloc(jc_class_for_name("jc/ComparatorImpl"));
+  int64_t o = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("jc/ComparatorImpl"));
+  jc_cmp_state *st = (jc_cmp_state *)GC_MALLOC(sizeof(jc_cmp_state));
+  st->count = 0;
+  st->cap = 2;
+  st->steps = (jc_cmp_step *)GC_MALLOC(sizeof(jc_cmp_step) * (size_t)st->cap);
+  *(jc_cmp_state **)((char *)(intptr_t)o + 8) = st;
+  return o;
+}
+
+static void cmp_append(jc_cmp_state *st, jc_cmp_step step) {
+  if (st->count == st->cap) {
+    int32_t cap = st->cap ? st->cap * 2 : 2;
+    jc_cmp_step *grown = (jc_cmp_step *)GC_MALLOC(sizeof(jc_cmp_step) * (size_t)cap);
+    if (st->count > 0) memcpy(grown, st->steps, sizeof(jc_cmp_step) * (size_t)st->count);
+    st->steps = grown;
+    st->cap = cap;
+  }
+  st->steps[st->count++] = step;
+}
+
+static int is_cmp_impl(int64_t o) {
+  jc_class *k = jc_class_of(o);
+  return k != NULL && strcmp(k->name, "jc/ComparatorImpl") == 0;
+}
+
+static int64_t cmp_new_with(jc_cmp_step step) {
+  int64_t o = cmp_impl_new();
+  cmp_append(cmp_state_of(o), step);
+  return o;
+}
+
+static int64_t cmp_copy_append(int64_t self, jc_cmp_step step) {
+  if (self == 0) jc_throw_null();
+  int64_t o = cmp_impl_new();
+  jc_cmp_state *dst = cmp_state_of(o);
+  if (is_cmp_impl(self)) {
+    jc_cmp_state *src = cmp_state_of(self);
+    for (int32_t i = 0; i < src->count; i++) cmp_append(dst, src->steps[i]);
+  } else {
+    jc_cmp_step sub = {CMP_SUB, 0, 0, self};
+    cmp_append(dst, sub);
+  }
+  cmp_append(dst, step);
+  return o;
+}
+
+static int64_t cmp_apply_key(int64_t fn, int64_t arg) {
+  jc_class *iface = jc_class_for_name("java/util/function/Function");
+  void *p = jc_itab_lookup(jc_class_of(fn), iface, "apply", "(Ljava/lang/Object;)Ljava/lang/Object;");
+  return ((int64_t (*)(int64_t, int64_t))p)(fn, arg);
+}
+
+static int32_t cmp_apply_int_key(int64_t fn, int64_t arg) {
+  jc_class *iface = jc_class_for_name("java/util/function/ToIntFunction");
+  void *p = jc_itab_lookup(jc_class_of(fn), iface, "applyAsInt", "(Ljava/lang/Object;)I");
+  return ((int32_t (*)(int64_t, int64_t))p)(fn, arg);
+}
+
+static int32_t cmp_call(int64_t cmp, int64_t a, int64_t b) {
+  if (cmp == 0) jc_throw_null();
+  jc_class *iface = jc_class_for_name("java/util/Comparator");
+  void *p = jc_itab_lookup(jc_class_of(cmp), iface, "compare", "(Ljava/lang/Object;Ljava/lang/Object;)I");
+  return ((int32_t (*)(int64_t, int64_t, int64_t))p)(cmp, a, b);
+}
+
+static int32_t cmp_eval_step(const jc_cmp_step *s, int64_t a, int64_t b) {
+  switch (s->kind) {
+    case CMP_KEY: {
+      if (s->aux == 1) {
+        int64_t ka = (int64_t)cmp_apply_int_key(s->fn, a);
+        int64_t kb = (int64_t)cmp_apply_int_key(s->fn, b);
+        if (s->cmp != 0) return cmp_call(s->cmp, ka, kb);
+        return ka < kb ? -1 : (ka > kb ? 1 : 0);
+      }
+      int64_t ka = cmp_apply_key(s->fn, a);
+      int64_t kb = cmp_apply_key(s->fn, b);
+      if (s->cmp != 0) return cmp_call(s->cmp, ka, kb);
+      return natural_compare(ka, kb);
+    }
+    case CMP_SUB:
+      return cmp_call(s->cmp, a, b);
+    case CMP_NULLS:
+      if (a == 0 && b == 0) return 0;
+      if (a == 0) return s->aux == 0 ? -1 : 1;
+      if (b == 0) return s->aux == 0 ? 1 : -1;
+      return s->cmp != 0 ? cmp_call(s->cmp, a, b) : 0;
+    case CMP_NEGATE:
+      return (int32_t)(0u - (uint32_t)cmp_call(s->cmp, a, b));
+  }
+  return 0;
+}
+
+int32_t jc_comparator_compare(int64_t self, int64_t a, int64_t b) {
+  jc_cmp_state *st = cmp_state_of(self);
+  for (int32_t i = 0; i < st->count; i++) {
+    int32_t r = cmp_eval_step(&st->steps[i], a, b);
+    if (r != 0) return r;
+  }
+  return 0;
 }
 
 int64_t jc_comparator_comparing(int64_t fn) {
-  int64_t o = cmp_impl_new();
-  *(int64_t *)((char *)(intptr_t)o + 8) = fn;
-  return o;
+  if (fn == 0) jc_throw_null();
+  jc_cmp_step step = {CMP_KEY, 0, fn, 0};
+  return cmp_new_with(step);
+}
+
+int64_t jc_comparator_comparing_cmp(int64_t fn, int64_t cmp) {
+  if (fn == 0 || cmp == 0) jc_throw_null();
+  jc_cmp_step step = {CMP_KEY, 0, fn, cmp};
+  return cmp_new_with(step);
 }
 
 int64_t jc_comparator_comparing_int(int64_t fn) {
-  int64_t o = jc_comparator_comparing(fn);
-  *(int32_t *)((char *)(intptr_t)o + 16) = 1;
-  return o;
-}
-
-static int64_t cmp_impl_copy(int64_t self, int64_t fn2, int32_t kind2) {
-  int64_t o = cmp_impl_new();
-  *(int64_t *)((char *)(intptr_t)o + 8) = *(int64_t *)((char *)(intptr_t)self + 8);
-  *(int32_t *)((char *)(intptr_t)o + 16) = *(int32_t *)((char *)(intptr_t)self + 16);
-  *(int64_t *)((char *)(intptr_t)o + 24) = fn2;
-  *(int32_t *)((char *)(intptr_t)o + 32) = kind2;
-  *(int32_t *)((char *)(intptr_t)o + 40) = *(int32_t *)((char *)(intptr_t)self + 40);
-  return o;
+  if (fn == 0) jc_throw_null();
+  jc_cmp_step step = {CMP_KEY, 1, fn, 0};
+  return cmp_new_with(step);
 }
 
 int64_t jc_comparator_then_comparing(int64_t self, int64_t fn) {
-  if (self == 0) jc_throw_null();
-  return cmp_impl_copy(self, fn, 0);
+  if (self == 0 || fn == 0) jc_throw_null();
+  jc_cmp_step step = {CMP_KEY, 0, fn, 0};
+  return cmp_copy_append(self, step);
+}
+
+int64_t jc_comparator_then_comparing_cmp(int64_t self, int64_t fn, int64_t cmp) {
+  if (self == 0 || fn == 0 || cmp == 0) jc_throw_null();
+  jc_cmp_step step = {CMP_KEY, 0, fn, cmp};
+  return cmp_copy_append(self, step);
+}
+
+int64_t jc_comparator_then_comparing_comparator(int64_t self, int64_t cmp) {
+  if (self == 0 || cmp == 0) jc_throw_null();
+  jc_cmp_step step = {CMP_SUB, 0, 0, cmp};
+  return cmp_copy_append(self, step);
 }
 
 int64_t jc_comparator_then_comparing_int(int64_t self, int64_t fn) {
-  if (self == 0) jc_throw_null();
-  return cmp_impl_copy(self, fn, 1);
+  if (self == 0 || fn == 0) jc_throw_null();
+  jc_cmp_step step = {CMP_KEY, 1, fn, 0};
+  return cmp_copy_append(self, step);
 }
 
 int64_t jc_comparator_reversed_cmp(int64_t self) {
   if (self == 0) jc_throw_null();
-  int64_t o = cmp_impl_copy(self, *(int64_t *)((char *)(intptr_t)self + 24),
-                            *(int32_t *)((char *)(intptr_t)self + 32));
-  *(int32_t *)((char *)(intptr_t)o + 40) = !*(int32_t *)((char *)(intptr_t)self + 40);
-  return o;
+  jc_cmp_step step = {CMP_NEGATE, 0, 0, self};
+  return cmp_new_with(step);
+}
+
+int64_t jc_comparator_nulls_first(int64_t cmp) {
+  jc_cmp_step step = {CMP_NULLS, 0, 0, cmp};
+  return cmp_new_with(step);
+}
+
+int64_t jc_comparator_nulls_last(int64_t cmp) {
+  jc_cmp_step step = {CMP_NULLS, 1, 0, cmp};
+  return cmp_new_with(step);
 }
 
 int64_t jc_comparator_natural(void) {

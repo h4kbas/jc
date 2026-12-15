@@ -960,11 +960,44 @@ done
 ```
 
 `Comparator.comparing`/`comparingInt` allocate a generated
-`jc/ComparatorImpl` (key extractor, tie-break extractor and reversed flag; the
-`compare` body calls the `Function`/`ToIntFunction` through the itab and falls
-back to `jc_natural_compare`). `thenComparing` copies the primary extractor and
-adds a tie-break one, `reversed` flips the flag. `Arrays.sort(T[], Comparator)`
-was added at the same time. `TestCorpus/ComparatorChain` compares with HotSpot.
+`jc/ComparatorImpl` backed by an immutable list of runtime comparison steps
+(key extraction, sub-comparator, null policy or negation). The generated
+`compare` body delegates to `jc_comparator_compare`, which calls
+`Function`/`ToIntFunction`/`Comparator` through their itabs and falls back to
+`jc_natural_compare`; `Arrays.sort(T[], Comparator)` uses the same comparator
+interface. `TestCorpus/ComparatorChain` compares with HotSpot.
+
+## Comparator tail (W4)
+
+```
+$ ./build/jc build -o cmpt testdata/corpus/ComparatorTail.java && ./cmpt
+age+name=[ai/27, bo/27, cy/27, bo/31, ana/34, di/41]
+revAge+name=[di/41, ana/34, bo/31, ai/27, bo/27, cy/27]
+revAll=[di/41, ana/34, bo/31, cy/27, bo/27, ai/27]
+descAge+name=[di/41, ana/34, bo/31, ai/27, bo/27, cy/27]
+name+descAge=[ai/27, ana/34, bo/31, bo/27, cy/27, di/41]
+age+descName=[cy/27, bo/27, ai/27, bo/31, ana/34, di/41]
+descName=[di/41, cy/27, bo/27, bo/31, ana/34, ai/27]
+age+custom=[cy/27, bo/27, ai/27, bo/31, ana/34, di/41]
+nullsFirst=[null, null, apple, fig, kiwi, pear]
+nullsLast=[apple, fig, kiwi, pear, null, null]
+nullsFirstRev=[pear, kiwi, fig, apple, null, null]
+nullsFirstDesc=[null, null, pear, kiwi, fig, apple]
+nullsFirstNull=[null, null, b, a, c]
+len+desc=[fig, plum, pear, kiwi, apple]
+natural+desc=[apple, fig, kiwi, pear, plum]
+pq=z/5 x/5 y/3
+tree=[n/2, a/9, m/9, o/9]
+done
+```
+
+`thenComparing(Comparator)` appends a sub-comparator step, while
+`thenComparing(Function, Comparator)` and `Comparator.comparing(Function,
+Comparator)` use the supplied comparator for extracted keys. `nullsFirst` and
+`nullsLast` wrap any comparator (including `null`, which treats non-null values
+as equal), and `reversed()` negates the comparator it is called on, so a
+downstream tie-break added afterwards stays in forward order.
+`TestCorpus/ComparatorTail` compares with HotSpot.
 
 ## Stack traces with line numbers (W11)
 
