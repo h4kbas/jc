@@ -114,12 +114,12 @@ func lowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module, opts
 	slot := 0
 	arg := 0
 	if !mi.Static {
-		entry.Store("i64", "%a0", l.localPtr(0))
+		l.storeVal(l.localPtr(0), "%a0")
 		arg = 1
 		slot = 1
 	}
 	for i := range mi.Sig.Params {
-		entry.Store("i64", fmt.Sprintf("%%a%d", arg+i), l.localPtr(slot))
+		l.storeVal(l.localPtr(slot), fmt.Sprintf("%%a%d", arg+i))
 		slot += mi.Sig.Params[i].Kind.Slots()
 	}
 
@@ -337,8 +337,23 @@ func (l *lowerer) stackPtr(off int) string {
 	return n
 }
 
-func (l *lowerer) loadVal(ptr string) string { return l.b.Load("i64", ptr) }
-func (l *lowerer) storeVal(ptr, v string)    { l.b.Store("i64", v, ptr) }
+// Methods that arm a setjmp frame can resume in the catch block via longjmp.
+// LLVM must treat local/stack slots as memory that survives that second return
+// instead of promoting them to SSA values along only the normal CFG path.
+func (l *lowerer) loadVal(ptr string) string {
+	if l.hasHandlers {
+		return l.b.LoadVolatile("i64", ptr)
+	}
+	return l.b.Load("i64", ptr)
+}
+
+func (l *lowerer) storeVal(ptr, v string) {
+	if l.hasHandlers {
+		l.b.StoreVolatile("i64", v, ptr)
+		return
+	}
+	l.b.Store("i64", v, ptr)
+}
 
 // operand loads the n-th value counted from the top (1 = top).
 func (l *lowerer) operand(before []byte, fromEnd int) string {
