@@ -77,6 +77,7 @@ fallback that makes 100% coverage achievable.
 | Files.find / walk depth | done: `Files.find(start,maxDepth,BiPredicate)` (includes the start path, attributes predicates) and `Files.walk(start,maxDepth)`; `BasicFileAttributes.isRegularFile` |
 | Records' generated members | done (W4: `ObjectMethods` lowered to `toString`/`equals`/`hashCode`) |
 | Sealed types and pattern matching | done (W1: `PermittedSubclasses`, `Class.isSealed`/`getPermittedSubclasses`, `instanceof` patterns, switch patterns via `SwitchBootstraps.typeSwitch`/`enumSwitch` with guards, `null`, enum/boxed labels and record deconstruction) |
+| Default/static interface methods | done (W1: default and static interface methods, `invokespecial` class/interface super calls, maximally-specific default resolution, interface/class bridges, default-method interface initialization) |
 | Class loading, general reflection, NIO, sockets, JNI, GUI | **missing** |
 
 ## Definition of done
@@ -310,9 +311,8 @@ board; todo/backlog columns):
 
 - **Frontend and language**: class-file versions 45-69 + preview flags;
   legacy jsr/ret verifier support (StackMapTable, type merging, unreachable
-  code and wide instructions are done); default/static interface methods and
-  invokespecial rules;
-  nestmates, inner/enclosing metadata, generic signatures and bridges;
+  code and wide instructions are done); nestmates, inner/enclosing metadata,
+  generic signatures and bridges;
   repeatable/type-use annotations; records, sealed types, pattern matching,
   switch expressions, text blocks, hidden classes, ConstantDynamic; JPMS
   module-info, module path/layers, module ServiceLoader.

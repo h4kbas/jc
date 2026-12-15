@@ -1604,3 +1604,41 @@ instructions are not lowered. `go test ./internal/compile` covers valid and
 malformed StackMapTables, branch/handler type mismatches, local type checks,
 uninitialized-object rules, unreachable code, stack/local limits and legacy
 version 49/50 behavior.
+
+## Default and static interface methods (W1)
+
+```
+$ ./build/jc build -o /tmp/iface testdata/corpus/InterfaceMethods.java && /tmp/iface
+hi a
+hi base-ivs|[hi chain]
+HELLO
+hi b!
+[hi chain!]:loud
+hi base-ivs|[hi chain]:hi child
+hi z
+muted m
+[muted chain]
+boxed/boxed
+sub-boxed/sub-boxed
+iface-default/iface-default
+override/override
+43
+1,2,registry:ok
+before=
+initial=1 log=Tracked,
+```
+
+Default methods are resolved through the class hierarchy first and then the
+maximally-specific default across transitively implemented interfaces, with
+abstract subinterface redeclarations shadowing inherited defaults. Both vtables
+(for `invokevirtual` on a class receiver) and itables (for `invokeinterface`)
+contain the resolved default symbol, and compiler-generated bridge methods in
+classes and interfaces dispatch to the overridden covariant method. Static
+interface methods lower as direct `invokestatic` calls with their declaring
+interface initialised. `invokespecial` for `Interface.super.m()` resolves the
+named interface method directly, while `super.m()` where a superclass only
+inherits a default resolves through the class's interface closure. Class and
+interface initialisation also initialises superinterfaces that declare default
+methods, matching HotSpot's clinit order (seen in the `Tracked` line).
+`TestCorpus/InterfaceMethods` compares every line and the exit code with the
+JVM.

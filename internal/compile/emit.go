@@ -1991,6 +1991,11 @@ func (w *World) emitClassInits(m *llvm.Module) {
 		if ci.Sup != nil && ci.Sup.CF != nil && w.InitSet[ci.Sup.Name] {
 			run.CallVoid("@" + ensureSym(ci.Sup.Name))
 		}
+		for _, in := range w.defaultInitIfaces(ci) {
+			if in.CF != nil && w.InitSet[in.Name] {
+				run.CallVoid("@" + ensureSym(in.Name))
+			}
+		}
 		if ci.Clinit != "" && w.IsReached(ci.Clinit) {
 			run.CallVoid("@" + ci.Clinit)
 		}
