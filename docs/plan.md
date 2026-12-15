@@ -27,6 +27,7 @@ fallback that makes 100% coverage achievable.
 | Lambdas / method refs / `String` concat | done (W1: `LambdaMetafactory`, `StringConcatFactory`) |
 | Differential corpus gate | done (`TestCorpus` over `testdata/corpus`) |
 | Threads, monitors, `wait`/`notify` | done (W2: pthreads + monitor table, thread-aware GC) |
+| References and finalization | done (W2: `WeakReference`/`SoftReference`/`PhantomReference`, `ReferenceQueue` on Boehm links, `finalize()` override dispatch, `System.gc`/`runFinalization`) |
 | File/stdio I/O, `System.in`, `PrintWriter` | done (W3: `java.io.File`, streams, text/byte I/O) |
 | `String.format`/`printf` | done (W4 starter: `Formatter` subset) |
 | Collections breadth, `Optional`, text APIs | done (W4: list/map/set/deque views, `Collections` utilities, `TreeMap`/`TreeSet`/`LinkedList`/`ArrayDeque`, `String.split/matches/replaceAll/join`, `StringBuilder` editing, `Arrays.asList/toString/copyOf`, boxed compares) |
@@ -322,9 +323,9 @@ board; todo/backlog columns):
 - **VM semantics**: complete Thread API and interrupt semantics, daemon
   threads, thread groups/context loader, shutdown hooks, uncaught handlers;
   class initialization edge cases; construction-time stack traces and real
-  suppressed exceptions; JMM/volatile/final semantics; weak/soft/phantom
-  references, Cleaner, finalization, class unloading, per-loader metadata
-  lifetime; large heaps and GC observability; virtual threads (Loom).
+  suppressed exceptions; JMM/volatile/final semantics; Cleaner, class
+  unloading, per-loader metadata lifetime; large heaps and GC observability;
+  virtual threads (Loom).
 - **Core library**: full collections (BitSet, EnumMap/EnumSet, WeakHashMap,
   skip lists, COW, queues, atomics/adders, StampedLock, Phaser, Exchanger),
   full streams incl. primitive streams and true parallelism, full

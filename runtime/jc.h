@@ -10,6 +10,7 @@
 static inline void *jc_gc_malloc(size_t n) { return calloc(1, n); }
 #define GC_INIT() ((void)0)
 #define GC_MALLOC(n) jc_gc_malloc(n)
+#define GC_MALLOC_ATOMIC(n) jc_gc_malloc(n)
 #define GC_gcollect() ((void)0)
 #else
 #ifndef GC_THREADS
@@ -34,6 +35,7 @@ typedef struct jc_class {
   struct jc_iface_map *ifaces;
   int32_t iface_count;
   int32_t _pad;
+  void *finalizer;             /* compiled finalize()V override, else NULL */
 } jc_class;
 
 typedef struct jc_iface_method {
@@ -139,6 +141,10 @@ enum {
 /* initialization */
 void jc_init(void);
 void jc_exit(int32_t code);
+void jc_ref_init(void);
+void jc_system_gc(void);
+void jc_system_runFinalization(void);
+void jc_finalizer_register(void *obj, void *fn);
 
 /* allocation */
 void *jc_alloc(jc_class *k);
@@ -1735,5 +1741,20 @@ int64_t jc_format_locale(int64_t loc, int64_t fmt, int64_t args);
 int64_t jc_system_getPropertyOr(int64_t key, int64_t fallback);
 int64_t jc_system_getProperty(int64_t key);
 int64_t jc_system_getenv(int64_t key);
+
+/* java.lang.ref reference types and ReferenceQueue */
+void jc_ref_init_weak(int64_t self, int64_t referent, int64_t queue);
+void jc_ref_init_soft(int64_t self, int64_t referent, int64_t queue);
+void jc_ref_init_phantom(int64_t self, int64_t referent, int64_t queue);
+int64_t jc_ref_get(int64_t self);
+void jc_ref_clear(int64_t self);
+int32_t jc_ref_isEnqueued(int64_t self);
+int32_t jc_ref_enqueue(int64_t self);
+void jc_ref_process(void);
+void jc_refqueue_init(int64_t self);
+int64_t jc_refqueue_poll(int64_t self);
+int64_t jc_refqueue_peek(int64_t self);
+int64_t jc_refqueue_remove(int64_t self);
+int64_t jc_refqueue_remove_timeout(int64_t self, int64_t millis);
 
 #endif

@@ -57,6 +57,18 @@ func (w *World) Reachable(entry *MethodInfo) error {
 	if entry != nil {
 		addInit(entry.Owner)
 	}
+	// Runtime finalization invokes finalize() directly on unreachable
+	// instances, so overrides must be present even without a call site.
+	for _, name := range w.Order {
+		ci := w.Classes[name]
+		if ci.CF == nil {
+			continue
+		}
+		if mi, ok := ci.Methods["finalize()V"]; ok && !mi.Static && !mi.Abstract &&
+			mi.M != nil && mi.M.AccessFlags&classfile.AccPrivate == 0 {
+			add(mi)
+		}
+	}
 	for _, pm := range w.ProxyMethods {
 		w.Reached[pm.sym] = true
 	}
