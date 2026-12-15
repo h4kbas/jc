@@ -270,7 +270,7 @@ Implemented as runtime intrinsics today:
 - `java.lang.Class.isInstance`, `isAssignableFrom`, `desiredAssertionStatus`
 - `Float`/`Double` bit conversions and comparisons
 - `java.lang.reflect.Array.getLength`
-- `java.lang.Throwable`: `<init>`, `getMessage`, `toString`, `printStackTrace`
+- `java.lang.Throwable`: `<init>`, `getMessage`, `getCause`/`initCause`, `toString`, `printStackTrace`; class initialization wraps failures in `ExceptionInInitializerError` and marks erroneous classes with `NoClassDefFoundError`
 - `java.lang.Class`: `getName`
 
 Everything else from the JDK is not available; calls fail at compile time with
@@ -403,12 +403,17 @@ as per-target workflow artifacts.
 scripts/fetch-test-jars.sh
 make verify        # gofmt check, go vet, full test suite
 make fuzz          # 30s class-file parser fuzzing
+make diff-fuzz     # seeded random Java programs diffed against HotSpot (N=40 SEED=1)
 make bench         # JBox2D benchmark (JVM vs native)
 ```
 
 `go test ./...` builds every example and every program in `testdata/corpus`
 with `javac`, runs them on the JVM and on the native binary, and compares
-results. The bundle test packages a jar and
+results. `TestDifferentialFuzz` generates seeded random Java programs and diffs
+their stdout and exit code against HotSpot (`JC_DIFF_FUZZ` and
+`JC_DIFF_FUZZ_SEED` override the count and base seed). `TestDeterministicBuild`
+rebuilds the same program from different source and output paths and requires
+byte-identical LLVM IR and binaries. The bundle test packages a jar and
 runs the bundled runtime. Tests skip when `javac`, `java`, `jlink` or `llc` are
 missing. `.github/workflows/ci.yml` runs the same on Linux and macOS and a
 separate matrix runs `TestCorpus` for all 11 target triples, publishing the

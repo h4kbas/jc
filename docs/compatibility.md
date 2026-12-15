@@ -24,6 +24,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/HookFailure.java` | 1 class | Java 8 | exact stdout | throwing shutdown hook does not stop remaining hooks or change exit status |
 | `testdata/corpus/LambdaBasics.java` | 8 classes | Java 8 | exact stdout | lambdas, capturing lambdas, static/bound/unbound/constructor method references, boxing bridges |
 | `testdata/corpus/InterfaceMethods.java` | 18 classes | Java 8 | exact stdout | default/static interface methods, `Interface.super`/class `super` calls, inherited and overridden defaults, interface/class bridges, default-method initialization |
+| `testdata/corpus/ClassInit.java` | 25 classes | Java 8 | exact stdout | recursive/concurrent class init, `ExceptionInInitializerError` wrapping, erroneous state/`NoClassDefFoundError`, interface init rules, superinterface ordering |
 | `testdata/corpus/CollectionsText.java` | 5 classes | Java 8 | exact stdout | collection utilities and views, `TreeMap`/`TreeSet`/`LinkedList`/`ArrayDeque`, `Optional`, text/regex APIs, formatted output, parser/templating pass |
 | `testdata/corpus/BigNumbers.java` | 1 class | Java 8 | exact stdout | `BigInteger`/`BigDecimal` arithmetic, rounding modes, overflow detection |
 | `testdata/corpus/StreamsBasics.java` | 9 classes | Java 8 | exact stdout | `Stream`/`IntStream`, `Collectors`, `PriorityQueue`, interface-typed collection dispatch |
@@ -95,12 +96,13 @@ go test ./... -count=1
 | HotSpot 27 | 2.7 s | checksum 4617.079106178251 |
 | jc native (`-O 3`) | 13.3 s | checksum 4617.079106178251 |
 
-The gap is allocation and runtime-call overhead: array accesses go through
-bounds-checked helpers and there is no JIT.
+The gap is allocation and runtime-call overhead and there is no JIT.
 Closed-world devirtualization (final methods/classes, classes without
-subclasses, monomorphic interfaces) trims a few percent, and inlining the
-null/bounds checks with typed array loads and stores (instead of calling the
-runtime helpers) trims another ~13% on the same benchmark. Local escape
+subclasses, monomorphic interfaces), class-hierarchy specialization for
+inherited implementations and per-call-site interface inline caches trim a few
+percent, and inlining the null/bounds checks with typed array loads and stores
+(instead of calling the runtime helpers) plus eliminating provably redundant
+bounds checks trims further overhead on the same benchmark. Local escape
 analysis moves non-escaping allocations (including loop locals and factory
 results whose call result does not escape) to stack storage; the JBox2D hot
 object graph escapes into the World/Contact structures and stays on the GC heap.
@@ -405,7 +407,9 @@ The runtime is also installed as a static archive (see README), so generated
 objects can be linked with a prebuilt `libjc.a`.
 
 The class-file parser is fuzzed (`make fuzz`); malformed input is reported as
-an error rather than a panic.
+an error rather than a panic. Random Java programs are generated and diffed
+against HotSpot (`make diff-fuzz`), and repeated builds from different source
+and output paths must produce byte-identical IR and binaries.
 
 The repository ships tests, CI and reproducible proofs. Use `jc build` for
 closed-world programs inside the surface above; use `jc bundle` for everything

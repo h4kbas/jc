@@ -2,6 +2,7 @@ package compile
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/h4kbas/jc/internal/classfile"
@@ -48,7 +49,12 @@ func (w *World) buildProxyClass() {
 				}{m.Name, m.Descriptor, m.AccessFlags})
 			}
 		} else {
+			keys := make([]string, 0, len(ci.Methods))
 			for key := range ci.Methods {
+				keys = append(keys, key)
+			}
+			sort.Strings(keys)
+			for _, key := range keys {
 				declared = append(declared, struct {
 					name, desc string
 					access     uint16
@@ -122,7 +128,7 @@ func (w *World) emitProxyBody(m *llvm.Module, pm *proxyMethod) error {
 	}
 	fn := m.Function(pm.sym, ret, params)
 	b := fn.Cur()
-	l := &lowerer{w: w, ci: w.ProxyClass, fn: fn, b: b}
+	l := &lowerer{w: w, ci: w.ProxyClass, fn: fn, mod: m, b: b}
 
 	objClass := w.mustClass("[Ljava/lang/Object;")
 	if objClass == nil {

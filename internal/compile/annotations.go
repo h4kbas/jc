@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 
 	"github.com/h4kbas/jc/internal/classfile"
@@ -310,7 +311,13 @@ func annoDefault(iface *classfile.Class, method *classfile.Method) (annoVal, boo
 // EmitAnnoBodies emits field-returning accessors and one factory per annotation
 // occurrence, then the lookup table.
 func (w *World) EmitAnnoBodies(m *llvm.Module) error {
-	for _, ai := range w.annoClasses {
+	keys := make([]string, 0, len(w.annoClasses))
+	for k := range w.annoClasses {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		ai := w.annoClasses[key]
 		for _, mi := range ai.Method {
 			ret := "i64"
 			fn := m.Function(mi.Sym, ret, []llvm.Arg{{Type: "i64"}})

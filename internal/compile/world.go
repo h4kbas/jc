@@ -2,6 +2,7 @@ package compile
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/h4kbas/jc/internal/classfile"
@@ -132,6 +133,8 @@ type World struct {
 	// generated proxy then implements every interface, so interface calls must
 	// stay dynamic.
 	proxyUsed bool
+	// icSeq numbers per-call-site inline cache globals.
+	icSeq int
 	// Runtime annotation metadata collected from class files.
 	annoClasses    map[string]*annoInstance
 	annoEntities   []*annoEntity
@@ -163,6 +166,9 @@ var coreClasses = []string{
 	"java/lang/Exception",
 	"java/lang/RuntimeException",
 	"java/lang/Error",
+	"java/lang/LinkageError",
+	"java/lang/ExceptionInInitializerError",
+	"java/lang/NoClassDefFoundError",
 	"java/lang/NullPointerException",
 	"java/lang/ArrayIndexOutOfBoundsException",
 	"java/lang/IndexOutOfBoundsException",
@@ -519,6 +525,52 @@ func (w *World) devirtualizable(ci *ClassInfo, mi *MethodInfo) bool {
 	return !w.subclasses[ci.Name]
 }
 
+// virtualTarget returns the unique direct target for a virtual call when the
+// closed-world class hierarchy proves one, or nil when dynamic dispatch is
+// still required.
+func (w *World) virtualTarget(ci *ClassInfo, name, desc string) *MethodInfo {
+	target, err := w.lookupMethod(ci.Name, name, desc)
+	if err != nil || target == nil {
+		return nil
+	}
+	if w.devirtualizable(ci, target) {
+		return target
+	}
+	if ci.CF == nil || ci.IsIface || ci.IsArray || ci.Name == "java/lang/Object" {
+		return nil
+	}
+	if target.Static || target.Abstract || target.M == nil || target.M.Code == nil || !w.IsReached(target.Sym) {
+		return nil
+	}
+	// Every concrete compiled subtype of ci must resolve to the same method.
+	for _, cn := range w.Order {
+		c := w.Classes[cn]
+		if c == nil || c.IsIface || c.IsArray || !w.isSubclassOf(c, ci) {
+			continue
+		}
+		if c.CF == nil && !c.Synthetic {
+			return nil
+		}
+		if c.CF != nil && c.CF.AccessFlags&classfile.AccAbstract != 0 {
+			continue
+		}
+		impl := w.resolveVirtualMI(c, name, desc)
+		if impl == nil || impl.Sym != target.Sym || impl.M == nil || impl.M.Code == nil || !w.IsReached(impl.Sym) {
+			return nil
+		}
+	}
+	return target
+}
+
+func (w *World) isSubclassOf(c, base *ClassInfo) bool {
+	for cur := c; cur != nil; cur = cur.Sup {
+		if cur == base || cur.Name == base.Name {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *World) mustClass(name string) *ClassInfo {
 	if ci, ok := w.Classes[name]; ok {
 		return ci
@@ -660,8 +712,13 @@ func (w *World) buildVtables() {
 				declaredMethods = append(declaredMethods, declared{flags: m.AccessFlags, mi: ci.Methods[m.Name+m.Descriptor]})
 			}
 		} else {
-			for _, mi := range ci.Methods {
-				declaredMethods = append(declaredMethods, declared{mi: mi})
+			keys := make([]string, 0, len(ci.Methods))
+			for k := range ci.Methods {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				declaredMethods = append(declaredMethods, declared{mi: ci.Methods[k]})
 			}
 		}
 		for _, m := range declaredMethods {
@@ -755,7 +812,13 @@ func (w *World) buildVtables() {
 					appendMethod(m.Name, m.Descriptor)
 				}
 			} else {
-				for _, m := range ci.Methods {
+				keys := make([]string, 0, len(ci.Methods))
+				for k := range ci.Methods {
+					keys = append(keys, k)
+				}
+				sort.Strings(keys)
+				for _, k := range keys {
+					m := ci.Methods[k]
 					appendMethod(m.Name, m.Desc)
 				}
 			}
@@ -796,32 +859,37 @@ func hasDefaultMethod(ci *ClassInfo) bool {
 	return false
 }
 
-// defaultInitIfaces returns the transitive superinterfaces in ci's hierarchy
-// that declare default methods, in deterministic declaration order.
+// defaultInitIfaces returns the superinterfaces in a class's hierarchy that
+// declare default methods, ordered so superinterfaces precede subinterfaces.
+// Initializing an interface itself does not initialize its superinterfaces,
+// so interfaces return nil.
 func (w *World) defaultInitIfaces(ci *ClassInfo) []*ClassInfo {
+	if ci == nil || ci.IsIface {
+		return nil
+	}
 	seen := map[string]bool{}
+	done := map[string]bool{}
 	var out []*ClassInfo
-	var walk func(*ClassInfo)
-	walk = func(c *ClassInfo) {
-		if c == nil {
+	var walkIface func(*ClassInfo)
+	walkIface = func(in *ClassInfo) {
+		if in == nil || seen[in.Name] {
 			return
 		}
-		for _, in := range c.Ifaces {
-			if in == nil || seen[in.Name] {
-				continue
-			}
-			seen[in.Name] = true
-			if hasDefaultMethod(in) {
-				out = append(out, in)
-			}
-			walk(in)
+		seen[in.Name] = true
+		for _, sup := range in.Ifaces {
+			walkIface(sup)
+		}
+		if done[in.Name] {
+			return
+		}
+		done[in.Name] = true
+		if hasDefaultMethod(in) {
+			out = append(out, in)
 		}
 	}
-	if ci.IsIface {
-		walk(ci)
-	} else {
-		for c := ci; c != nil; c = c.Sup {
-			walk(c)
+	for c := ci; c != nil; c = c.Sup {
+		for _, in := range c.Ifaces {
+			walkIface(in)
 		}
 	}
 	return out
@@ -844,8 +912,13 @@ func allIfaceMethods(ci *ClassInfo, seen map[string]bool) []*MethodInfo {
 			out = append(out, ci.Methods[m.Name+m.Descriptor])
 		}
 	} else {
-		for _, m := range ci.Methods {
-			out = append(out, m)
+		keys := make([]string, 0, len(ci.Methods))
+		for k := range ci.Methods {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			out = append(out, ci.Methods[k])
 		}
 	}
 	for _, in := range ci.Ifaces {
@@ -1091,7 +1164,25 @@ func (w *World) StaticField(owner, name, desc string) (*StaticField, error) {
 	if ci == nil {
 		return nil, fmt.Errorf("unknown class %s", owner)
 	}
-	if sf, ok := ci.Statics[name+desc]; ok {
+	key := name + desc
+	seen := map[string]bool{}
+	var find func(*ClassInfo) *StaticField
+	find = func(c *ClassInfo) *StaticField {
+		if c == nil || seen[c.Name] {
+			return nil
+		}
+		seen[c.Name] = true
+		if sf, ok := c.Statics[key]; ok {
+			return sf
+		}
+		for _, in := range c.Ifaces {
+			if sf := find(in); sf != nil {
+				return sf
+			}
+		}
+		return find(c.Sup)
+	}
+	if sf := find(ci); sf != nil {
 		return sf, nil
 	}
 	return nil, fmt.Errorf("no static field %s.%s:%s", owner, name, desc)
@@ -1165,6 +1256,8 @@ func permittedSym(name string) string { return "PERM_" + mangle(name) }
 func initFlagSym(name string) string { return "JC_IF_" + mangle(name) }
 
 func ensureSym(name string) string { return "JC_ENSURE_" + mangle(name) }
+
+func initBodySym(name string) string { return "JC_INIT_" + mangle(name) }
 
 func vtableSym(name string) string { return "VT_" + mangle(name) }
 
@@ -1250,5 +1343,6 @@ func referenced(cf *classfile.Class) []string {
 	for k := range set {
 		out = append(out, k)
 	}
+	sort.Strings(out)
 	return out
 }
