@@ -1,6 +1,7 @@
 /* java.nio charsets, java.nio.file basics, ByteBuffer and java.util.Base64. */
 #include "jc.h"
 
+#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1167,16 +1168,23 @@ static int32_t walk_path(int64_t path, int64_t visitor) {
     if (r == 1) return 1;
     if (r == 3) return 3;
     if (r != 2) {
-      int64_t kids = jc_file_listFiles(fileObj);
-      if (kids != 0) {
-        jc_array *a = (jc_array *)(intptr_t)kids;
-        for (int32_t i = 0; i < a->length; i++) {
-          int64_t kid = *(int64_t *)(a->data + (size_t)i * 8);
-          int64_t p = jc_path_of_string(jc_file_getPath(kid));
+      /* Java's walkFileTree visits entries in directory-stream order. Keep the
+         raw readdir order here so SKIP_SIBLINGS sees the same siblings as the
+         JVM on the same filesystem (jc_file_listFiles sorts alphabetically). */
+      DIR *d = opendir(to_utf8(path_str_of(path)));
+      if (d != NULL) {
+        struct dirent *e;
+        while ((e = readdir(d)) != NULL) {
+          if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
+          int64_t p = jc_path_resolve_str(path, str_cstr(e->d_name));
           int32_t cr = walk_path(p, visitor);
-          if (cr == 1) return 1;
+          if (cr == 1) {
+            closedir(d);
+            return 1;
+          }
           if (cr == 3) break;
         }
+        closedir(d);
       }
     }
     r = call_visitor(visitor, "postVisitDirectory", path, 0);
