@@ -803,15 +803,29 @@ func link(o *options, t target, objs []string, out string) {
 	host := t.Triple == hostTriple()
 	extra := windowsLinkFlags(t)
 	if host {
-		args := append(append([]string(nil), objs...), "-o", out)
+		linkOut := out
+		linkDir := ""
+		if runtime.GOOS == "darwin" {
+			// Apple ld64 hashes the output leaf filename into LC_UUID and uses
+			// it as the ad-hoc code-signing identifier. Link to a stable leaf
+			// in a temporary sibling directory, pin the signing identifier with
+			// -install_name, then rename into place. -no_uuid is not an option:
+			// modern dyld refuses binaries without LC_UUID.
+			dir, err := os.MkdirTemp(filepath.Dir(out), ".jc-link-")
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "jc: %v\n", err)
+				os.Exit(1)
+			}
+			linkDir = dir
+			defer os.RemoveAll(linkDir)
+			linkOut = filepath.Join(linkDir, "jc")
+		}
+		args := append(append([]string(nil), objs...), "-o", linkOut)
 		if runtime.GOOS == "linux" {
 			args = append(args, "-no-pie")
 		}
 		if runtime.GOOS == "darwin" {
-			// ld64/lld derive LC_UUID from the output filename and use it as
-			// the ad-hoc code-signing identifier. Pin both so binaries stay
-			// byte-identical across output names while remaining signed.
-			args = append(args, "-Wl,-no_uuid", "-Wl,-install_name,jc")
+			args = append(args, "-Wl,-install_name,jc")
 		}
 		if _, lib := gcPrefix(); lib != "" {
 			args = append(args, "-L"+lib, "-lgc")
@@ -822,6 +836,12 @@ func link(o *options, t target, objs []string, out string) {
 		args = append(args, extra...)
 		args = append(args, "-lm")
 		runCmd(o, "clang", args...)
+		if linkDir != "" {
+			if err := os.Rename(linkOut, out); err != nil {
+				fmt.Fprintf(os.Stderr, "jc: %v\n", err)
+				os.Exit(1)
+			}
+		}
 		return
 	}
 	args := append(append([]string{"cc", "-target", t.Zig}, objs...), "-o", out)

@@ -52,6 +52,14 @@ func TestDeterministicBuild(t *testing.T) {
 
 	compareBytes(t, "binary", outs[0], outs[1])
 	compareBytes(t, "IR", irs[0], irs[1])
+
+	got := run(t, "", outs[0])
+	if got.code != 0 {
+		t.Fatalf("built binary failed: exit %d: %s", got.code, got.err)
+	}
+	if got.out != "sum=1151\n" {
+		t.Fatalf("stdout = %q, want %q", got.out, "sum=1151\n")
+	}
 }
 
 func compareBytes(t *testing.T, label, a, b string) {

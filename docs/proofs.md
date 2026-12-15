@@ -1688,7 +1688,11 @@ ok  	github.com/h4kbas/jc/internal/e2e
 
 The LLVM module now emits a stable `source_filename = "jc"` instead of letting
 `llc` derive the STT_FILE symbol from the output-derived `.ll` path, so the
-object file and linked binary no longer vary with the `-o` name. On macOS the
-linker is given `-no_uuid` and a fixed `-install_name jc` because ld64/lld
-otherwise hash the output filename into `LC_UUID` and the ad-hoc code-signing
-identifier; the binary keeps its ad-hoc signature.
+object file and linked binary no longer vary with the `-o` name. On macOS Apple
+ld64 hashes the output leaf filename into `LC_UUID` and uses it as the ad-hoc
+code-signing identifier. `jc` links through a fixed leaf name in a temporary
+sibling directory, passes `-install_name jc` to pin the signing identifier, and
+renames the result into place. The binary keeps its `LC_UUID` and ad-hoc
+signature, so modern dyld accepts it while artifacts stay byte-identical across
+output names. `TestDeterministicBuild` also executes the resulting binary to
+catch linker/signature regressions.
