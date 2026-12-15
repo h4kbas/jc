@@ -406,7 +406,9 @@ The runtime is also installed as a static archive (see README), so generated
 objects can be linked with a prebuilt `libjc.a`.
 
 The class-file parser is fuzzed (`make fuzz`); malformed input is reported as
-an error rather than a panic.
+an error rather than a panic. Random Java programs are generated and diffed
+against HotSpot (`make diff-fuzz`), and repeated builds from different source
+and output paths must produce byte-identical IR and binaries.
 
 The repository ships tests, CI and reproducible proofs. Use `jc build` for
 closed-world programs inside the surface above; use `jc bundle` for everything

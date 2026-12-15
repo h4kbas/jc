@@ -61,7 +61,7 @@ fallback that makes 100% coverage achievable.
 | Exceptional futures | done: `exceptionally`/`handle`/`whenComplete`/`completeExceptionally`; failures propagate through chains and `join` throws `CompletionException` |
 | Handler pc fix | done: intrinsics now record the call-site pc, so exceptions raised inside runtime helpers are caught by the right handler range |
 | Target matrix (W9) | 11 triples: macOS arm64/x86_64, Linux gnu/musl x86_64/aarch64, Windows gnu x86_64/aarch64, FreeBSD x86_64, riscv64 and powerpc64le Linux (RISC-V needs `-target-abi=lp64d`) |
-| Fuzzing (W11 start) | done: class-file parser has a fuzz target and returns errors instead of panicking on corrupt/truncated input (`make fuzz`) |
+| Fuzzing and deterministic builds (W11) | done: class-file parser fuzz target (`make fuzz`), seeded random Java programs diffed against HotSpot (`make diff-fuzz`), and byte-identical repeated builds of IR and binaries |
 | Stack traces | done: `Throwable.getStackTrace()` returns `StackTraceElement[]` with class, method, file and line (captured at throw time); `printStackTrace` prints the same frames |
 | NIO files | done: `Files.lines`/`list`/`walk`, `newInputStream`/`newOutputStream`, `File.toPath`, `Path.relativize`, `Stream.reduce`, `Throwable.addSuppressed` (try-with-resources) |
 | Reflection types | done: `getParameterTypes`/`getParameterCount`/`getReturnType`/`getType`, primitive `Class` objects (`int.class`, `Integer.TYPE`), `isPrimitive`, `getComponentType`, `java.lang.reflect.Array` |
