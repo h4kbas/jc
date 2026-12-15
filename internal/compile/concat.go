@@ -27,6 +27,8 @@ func (l *lowerer) emitIndy(in classfile.Instr, before, after []byte) error {
 			return err
 		}
 		return l.emitRecordMethod(in, before, after, rm)
+	case "java/lang/invoke/ConstantBootstraps":
+		return l.emitIndyConstantBootstrap(in, before, after)
 	}
 	return fmt.Errorf("invokedynamic %s%s: unsupported bootstrap %s.%s", name, desc, owner, bsmName)
 }

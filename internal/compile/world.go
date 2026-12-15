@@ -1021,6 +1021,11 @@ func referenced(cf *classfile.Class) []string {
 			_, name, desc := cf.Pool.InvokeDynamic(uint16(i))
 			_ = name
 			addDesc(desc)
+		case classfile.TagDynamic:
+			_, _, desc := cf.Pool.Dynamic(uint16(i))
+			if t, err := classfile.ParseFieldType(desc); err == nil {
+				addType(t)
+			}
 		case classfile.TagString:
 			// string constants are interned later
 		}

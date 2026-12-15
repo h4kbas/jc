@@ -201,6 +201,32 @@ line2|1|val
 `StringConcatFactory` call sites are lowered to `StringBuilder` appends, so
 `--release 9` and newer compile without the previous `invokedynamic` rejection.
 
+## ConstantBootstraps and class-file versions
+
+`TestConstantBootstraps` generates a class file with `CONSTANT_Dynamic` entries
+using `java.lang.invoke.ConstantBootstraps` and compares native output with
+HotSpot:
+
+```
+2147483647
+42
+GREEN
+null
+int
+42
+44
+42
+hi
+42
+```
+
+The cases cover `getStaticFinal` (both overloads, including an intrinsic JDK
+constant and a user `static final` field), `enumConstant`, `nullConstant`,
+`primitiveClass`, `explicitCast` (narrowing, widening and boxing) and `invoke`
+through a static method handle. `internal/classfile` tests parse major versions
+45 through 69, preview minor `0xFFFF`, and reject versions outside the range or
+invalid minor versions for major 56+.
+
 ## Collections, text and time-adjacent APIs (W4)
 
 ```
