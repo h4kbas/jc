@@ -286,8 +286,13 @@ static void parse_url(const char *s, jc_url *u) {
   const char *end = hash != NULL ? hash : rest + strlen(rest);
   int64_t ref = 0;
   if (hash != NULL) ref = str_cstr(hash + 1);
-  const char *slash = memchr(rest, '/', (size_t)(end - rest));
-  const char *fileStart = slash != NULL ? slash : end;
+  const char *fileStart = end;
+  for (const char *q = rest; q < end; q++) {
+    if (*q == '/' || *q == '?') {
+      fileStart = q;
+      break;
+    }
+  }
   const char *authEnd = fileStart;
   /* Ignore userinfo if present. */
   const char *authority = rest;
@@ -421,6 +426,7 @@ static char *normalize_path(const char *path) {
 static char *resolve_ref(const jc_url *base, const char *spec_in) {
   char *spec = dup_c(spec_in);
   spec = trim_inplace(spec);
+  if (spec[0] == '\0') return url_to_cstr(base, 1);
   if (strstr(spec, "://") != NULL || ci_starts(spec, "http://") || ci_starts(spec, "https://")) {
     return spec;
   }
@@ -458,8 +464,6 @@ static char *resolve_ref(const jc_url *base, const char *spec_in) {
   char *newPath = NULL;
   if (spec[0] == '/') {
     newPath = normalize_path(spec);
-  } else if (spec[0] == '\0' && specQuery != NULL) {
-    newPath = normalize_path(baseFile);
   } else {
     const char *lastSlash = strrchr(baseFile, '/');
     size_t dirLen = lastSlash != NULL ? (size_t)(lastSlash - baseFile + 1) : 1;
@@ -1044,6 +1048,10 @@ static int parse_http_date(const char *s, int64_t *millisOut) {
 static void conn_write_request(jc_conn *c, int32_t headerOnly, int32_t includeBody,
                                const uint8_t *body, int32_t bodyLen, int32_t chunkedMode,
                                int32_t fixedMode, int64_t fixedLen) {
+  if (c->url.secure) {
+    throw_unsupported("https is not supported");
+    return;
+  }
   char *requestTarget = NULL, *hostHeader = NULL, *connectHost = NULL;
   int32_t connectPort = 80;
   conn_target(c, &c->url, &requestTarget, &hostHeader, &connectHost, &connectPort);
@@ -1408,6 +1416,7 @@ int64_t jc_url_openConnection(int64_t o) {
   c->explicitProxy = -1;
   c->doInput = 1;
   c->useCaches = g_defaultUseCaches;
+  c->allowUserInteraction = g_defaultAllowUserInteraction;
   c->headers = new_headers_map();
   *(jc_conn **)((char *)(intptr_t)obj + 8) = c;
   return obj;

@@ -8,6 +8,7 @@ import java.net.HttpURLConnection;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URL;
+import java.net.URLConnection;
 import java.util.List;
 import java.util.Map;
 
@@ -154,6 +155,15 @@ public class HttpRedirects {
         + " auth=" + base.getAuthority());
     System.out.println("r1=" + new URL(base, "next") + " r2=" + new URL(base, "/root")
         + " r3=" + new URL(base, "../up") + " r4=" + new URL(base, "//other:99/z"));
+    URL queryOnly = new URL("http://h?x=1");
+    URL queryPort = new URL("http://h:81?x=1#f");
+    System.out.println("qonly=" + queryOnly.getHost() + "|" + queryOnly.getFile() + "|"
+        + queryOnly.getPath() + "|" + queryOnly.getQuery() + "|" + queryOnly);
+    System.out.println("qport=" + queryPort.getHost() + "|" + queryPort.getPort() + "|"
+        + queryPort.getFile() + "|" + queryPort.getQuery() + "|" + queryPort.getRef()
+        + "|" + queryPort);
+    URL relBase = new URL("http://h/a/b?x=1");
+    System.out.println("rel=" + new URL(relBase, "") + "|" + new URL(relBase, "?y=2"));
     URL p1 = new URL("http", "host", "/p");
     URL p2 = new URL("http", "host", 99, "/p");
     System.out.println("parts=" + p1 + ":" + p1.getPort() + "," + p2 + ":" + p2.getPort()
@@ -164,5 +174,12 @@ public class HttpRedirects {
     System.out.println("followNow=" + HttpURLConnection.getFollowRedirects());
     HttpURLConnection.setFollowRedirects(true);
     System.out.println("followBack=" + HttpURLConnection.getFollowRedirects());
+    URLConnection.setDefaultAllowUserInteraction(true);
+    HttpURLConnection defaultInteraction =
+        (HttpURLConnection) new URL("http://127.0.0.1:1/").openConnection();
+    System.out.println("defaultInteraction=" + defaultInteraction.getAllowUserInteraction());
+    URLConnection.setDefaultAllowUserInteraction(false);
+    System.out.println("defaultInteractionOff="
+        + new URL("http://127.0.0.1:1/").openConnection().getAllowUserInteraction());
   }
 }
