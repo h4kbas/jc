@@ -1125,14 +1125,16 @@ deep=deep@11 frames=4
 done
 ```
 
-When the program uses `getStackTrace`/`printStackTrace`, every method pushes a
-frame that records its class, method and source line (updated by
-`jc_set_pc_line` at each call site from the `LineNumberTable`). `jc_throw`
-snapshots the frame chain into `StackTraceElement` objects before unwinding, so
-repeated calls and catches see the same trace; `printStackTrace` prints those
-frames. Frames that only carry trace metadata (no handler installed) are skipped
-when unwinding, so `longjmp` only targets real `setjmp` frames.
-`TestCorpus/StackTraces` compares with HotSpot.
+When the program uses `getStackTrace`/`printStackTrace`/`fillInStackTrace`,
+every method pushes a frame that records its class, method and source line
+(updated by `jc_set_pc_line` at each call site from the `LineNumberTable`).
+`Throwable` constructors and `fillInStackTrace` snapshot the frame chain into
+`StackTraceElement` objects stored on the throwable itself, so construction time
+and repeated calls see a stable trace; `getStackTrace` returns a fresh array
+with the same elements. Frames that only carry trace metadata (no handler
+installed) are skipped when unwinding, so `longjmp` only targets real `setjmp`
+frames. `TestCorpus/StackTraces` and `TestCorpus/SuppressedExceptions` compare
+with HotSpot.
 
 ## Stack traces with line numbers (W11)
 
@@ -1147,13 +1149,15 @@ deep=deep@11 frames=4
 done
 ```
 
-When a program uses `getStackTrace`/`printStackTrace`, every method pushes a
-frame recording its class, method and source line (updated at each call site by
-`jc_set_pc_line` from the `LineNumberTable`). `jc_throw` snapshots the chain into
-`StackTraceElement` objects before unwinding, so repeated calls and catches see
-the same trace; `printStackTrace` prints those frames. Frames that only carry
-trace metadata (no handler installed) are skipped while unwinding, so `longjmp`
-never targets an unarmed frame. `TestCorpus/StackTraces` compares with HotSpot.
+When a program uses `getStackTrace`/`printStackTrace`/`fillInStackTrace`, every
+method pushes a frame recording its class, method and source line (updated at
+each call site by `jc_set_pc_line` from the `LineNumberTable`). `Throwable`
+constructors and `fillInStackTrace` capture the chain into `StackTraceElement`
+objects stored on the throwable; `getStackTrace` returns a fresh array with the
+same elements. Frames that only carry trace metadata (no handler installed) are
+skipped while unwinding, so `longjmp` never targets an unarmed frame.
+`TestCorpus/StackTraces` and `TestCorpus/SuppressedExceptions` compare with
+HotSpot.
 
 ## NIO files, walk and streams (W4/W6 breadth)
 
@@ -1177,7 +1181,7 @@ build path lists from `File.listFiles` (recursive for `walk`) and wrap them too.
 `jc_class_for_name` returns null and allocation crashes). `Path.relativize`
 strips a shared prefix (empty path when equal), `Stream.reduce(identity,
 BinaryOperator)` dispatches through a new `BinaryOperator` interface, and
-`Throwable.addSuppressed` is a no-op so try-with-resources compiles.
+`Throwable.addSuppressed`/`getSuppressed` track suppressed exceptions in order, so try-with-resources close order matches HotSpot (`TestCorpus/SuppressedExceptions`).
 `TestCorpus/NioFiles` compares with HotSpot.
 
 ## Reflection types and arrays (W5)

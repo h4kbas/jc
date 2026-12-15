@@ -141,11 +141,10 @@ static int64_t ste_new(const char *cls, const char *method, int32_t line) {
   int64_t name = (int64_t)(intptr_t)jc_string_from_utf8(buf, n);
   char file[256];
   int32_t fn = 0;
-  const char *lastDollar = base;
-  for (const char *p = base; *p; p++) {
-    if (*p == '$') lastDollar = p + 1;
-  }
-  for (const char *p = lastDollar; *p && fn < 200; p++) file[fn++] = *p;
+  const char *end = base + strlen(base);
+  const char *dollar = strchr(base, '$');
+  if (dollar != NULL && dollar > base) end = dollar;
+  for (const char *p = base; p < end && fn < 200; p++) file[fn++] = *p;
   const char *suffix = ".java";
   for (int32_t i = 0; suffix[i] && fn < 250; i++) file[fn++] = suffix[i];
   int64_t fname = (int64_t)(intptr_t)jc_string_from_utf8(file, fn);
@@ -157,25 +156,40 @@ static int64_t ste_new(const char *cls, const char *method, int32_t line) {
   return (int64_t)(intptr_t)o;
 }
 
-/* Traces captured at throw time, keyed by the throwable object. */
-#define JC_TRACE_SLOTS 64
-static struct {
-  int64_t obj;
-  int64_t arr;
-} g_trace_table[JC_TRACE_SLOTS];
-static int32_t g_trace_next;
+/* Stack traces are captured into the Throwable object when it is constructed
+   or when fillInStackTrace() is called. Like HotSpot, leading frames belonging
+   to the exception's own constructor chain (and fillInStackTrace override)
+   are omitted. */
+static int frame_is_throwable_internal(const jc_frame *f, jc_class *exc) {
+  if (f->cls == NULL || f->method == NULL) return 0;
+  if (strcmp(f->method, "<init>") != 0 && strcmp(f->method, "fillInStackTrace") != 0) return 0;
+  jc_class *c = jc_class_for_name(f->cls);
+  if (c == NULL || exc == NULL) return 0;
+  for (jc_class *k = exc; k != NULL; k = k->super) {
+    if (k == c) return 1;
+  }
+  return 0;
+}
 
-static int64_t build_trace_array(void) {
+static int64_t build_trace_array(int64_t obj) {
+  jc_class *exc = obj ? ((jc_object *)(intptr_t)obj)->klass : NULL;
   int32_t count = 0;
+  int skipping = 1;
   for (jc_frame *f = g_frames; f != NULL; f = f->prev) {
-    if (f->cls != NULL) count++;
+    if (f->cls == NULL) continue;
+    if (skipping && frame_is_throwable_internal(f, exc)) continue;
+    skipping = 0;
+    count++;
   }
   jc_class *arrk = jc_class_for_name("[Ljava/lang/StackTraceElement;");
   int64_t arr = (int64_t)(intptr_t)jc_newarray(arrk, count, 8);
   jc_array *a = (jc_array *)(intptr_t)arr;
   int32_t i = 0;
+  skipping = 1;
   for (jc_frame *f = g_frames; f != NULL && i < count; f = f->prev) {
     if (f->cls == NULL) continue;
+    if (skipping && frame_is_throwable_internal(f, exc)) continue;
+    skipping = 0;
     int64_t e = ste_new(f->cls, f->method, f->line);
     *(int64_t *)(a->data + (size_t)i * 8) = e;
     i++;
@@ -183,22 +197,40 @@ static int64_t build_trace_array(void) {
   return arr;
 }
 
-static void snapshot_trace(int64_t obj) {
+static void throwable_capture(int64_t obj) {
+  if (!g_traces || obj == 0) return;
+  jc_throwable *t = (jc_throwable *)(intptr_t)obj;
+  t->stack_trace = build_trace_array(obj);
+}
+
+static void throwable_capture_ctor(int64_t obj) {
   if (obj == 0) return;
-  int64_t arr = build_trace_array();
-  int32_t slot = g_trace_next;
-  g_trace_next = (g_trace_next + 1) % JC_TRACE_SLOTS;
-  g_trace_table[slot].obj = obj;
-  g_trace_table[slot].arr = arr;
+  jc_class *k = ((jc_object *)(intptr_t)obj)->klass;
+  if (k != NULL && k->fill_in_stack_trace != NULL) {
+    int64_t (*fn)(int64_t) = (int64_t (*)(int64_t))k->fill_in_stack_trace;
+    fn(obj);
+    return;
+  }
+  throwable_capture(obj);
+}
+
+static int64_t copy_trace_array(int64_t arr) {
+  jc_class *arrk = jc_class_for_name("[Ljava/lang/StackTraceElement;");
+  if (arr == 0) return (int64_t)(intptr_t)jc_newarray(arrk, 0, 8);
+  jc_array *src = (jc_array *)(intptr_t)arr;
+  int32_t n = src->length;
+  jc_array *out = (jc_array *)jc_newarray(arrk, n, 8);
+  if (n > 0) memcpy(out->data, src->data, (size_t)n * 8);
+  return (int64_t)(intptr_t)out;
 }
 
 int64_t jc_throwable_getStackTrace(int64_t o) {
-  for (int32_t i = 0; i < JC_TRACE_SLOTS; i++) {
-    if (g_trace_table[i].obj == o && o != 0) return g_trace_table[i].arr;
+  if (o == 0) {
+    jc_throw_null();
+    return 0;
   }
-  if (g_traces) return build_trace_array();
-  jc_class *arrk = jc_class_for_name("[Ljava/lang/StackTraceElement;");
-  return (int64_t)(intptr_t)jc_newarray(arrk, 0, 8);
+  jc_throwable *t = (jc_throwable *)(intptr_t)o;
+  return copy_trace_array(t->stack_trace);
 }
 
 int64_t jc_ste_class(int64_t o) { return *(int64_t *)((char *)(intptr_t)o + 8); }
@@ -2817,8 +2849,12 @@ int64_t jc_throwable_to_string(int64_t o) {
   if (o == 0) return jc_string_from_utf8("null", 4);
   jc_throwable *t = (jc_throwable *)(intptr_t)o;
   const char *n = t->klass ? t->klass->name : "?";
+  char buf[256];
+  size_t len = 0;
+  for (; n[len] && len < sizeof buf - 1; len++) buf[len] = n[len] == '/' ? '.' : n[len];
+  buf[len] = 0;
   int64_t sb = jc_sb_new();
-  jc_sb_append_str(sb, jc_string_from_utf8(n, (int32_t)strlen(n)));
+  jc_sb_append_str(sb, jc_string_from_utf8(buf, (int32_t)len));
   if (t->message) {
     jc_sb_append_str(sb, jc_string_from_utf8(": ", 2));
     jc_sb_append_str(sb, (int64_t)(intptr_t)t->message);
@@ -3707,6 +3743,7 @@ void jc_throw_class(jc_class *k, const char *msg) {
   }
   jc_throwable *t = (jc_throwable *)jc_alloc(k);
   if (msg) t->message = (jc_string *)(intptr_t)jc_string_from_utf8(msg, (int32_t)strlen(msg));
+  throwable_capture((int64_t)(intptr_t)t);
   jc_throw((int64_t)(intptr_t)t);
 }
 
@@ -3798,8 +3835,11 @@ static void uncaught(int64_t obj) {
 }
 
 void jc_throw(int64_t obj) {
-  g_pending = obj ? obj : (int64_t)(intptr_t)jc_alloc(g_npe);
-  if (g_traces) snapshot_trace(g_pending);
+  if (obj == 0) {
+    obj = (int64_t)(intptr_t)jc_alloc(g_npe);
+    throwable_capture(obj);
+  }
+  g_pending = obj;
   jc_frame *f = g_frames;
   /* Skip frames that only carry trace metadata (no handler installed). */
   while (f != NULL && !f->armed) {
@@ -3832,39 +3872,120 @@ void jc_rethrow(void) {
 }
 
 void jc_throwable_init(int64_t obj, int64_t msg) {
+  if (obj == 0) { jc_throw_null(); return; }
   jc_throwable *t = (jc_throwable *)(intptr_t)obj;
   t->message = (jc_string *)(intptr_t)msg;
+  throwable_capture_ctor(obj);
 }
 
 void jc_throwable_init_cause(int64_t obj, int64_t msg, int64_t cause) {
+  if (obj == 0) { jc_throw_null(); return; }
   jc_throwable *t = (jc_throwable *)(intptr_t)obj;
   t->message = (jc_string *)(intptr_t)msg;
   t->cause = (jc_throwable *)(intptr_t)cause;
+  throwable_capture_ctor(obj);
+}
+
+void jc_throwable_init_cause_only(int64_t obj, int64_t cause) {
+  if (obj == 0) { jc_throw_null(); return; }
+  jc_throwable *t = (jc_throwable *)(intptr_t)obj;
+  t->cause = (jc_throwable *)(intptr_t)cause;
+  if (cause != 0) t->message = (jc_string *)(intptr_t)jc_throwable_to_string(cause);
+  throwable_capture_ctor(obj);
 }
 
 void jc_throwable_init_obj(int64_t obj, int64_t detail) {
+  if (obj == 0) { jc_throw_null(); return; }
   jc_throwable *t = (jc_throwable *)(intptr_t)obj;
   if (detail == 0) {
     t->message = NULL;
-    return;
-  }
-  jc_object *o = (jc_object *)(intptr_t)detail;
-  if (g_string && o->klass == g_string) {
-    t->message = (jc_string *)o;
   } else {
-    t->message = (jc_string *)(intptr_t)jc_obj_toString(detail);
+    jc_object *o = (jc_object *)(intptr_t)detail;
+    if (g_string && o->klass == g_string) {
+      t->message = (jc_string *)o;
+    } else {
+      t->message = (jc_string *)(intptr_t)jc_obj_toString(detail);
+    }
   }
+  throwable_capture_ctor(obj);
+}
+
+int64_t jc_throwable_fillInStackTrace(int64_t obj) {
+  if (obj == 0) { jc_throw_null(); return 0; }
+  throwable_capture(obj);
+  return obj;
+}
+
+int64_t jc_throwable_fillInStackTraceVirtual(int64_t obj) {
+  if (obj == 0) { jc_throw_null(); return 0; }
+  jc_class *k = ((jc_object *)(intptr_t)obj)->klass;
+  if (k != NULL && k->fill_in_stack_trace != NULL) {
+    int64_t (*fn)(int64_t) = (int64_t (*)(int64_t))k->fill_in_stack_trace;
+    return fn(obj);
+  }
+  return jc_throwable_fillInStackTrace(obj);
+}
+
+int64_t jc_throwable_getCause(int64_t obj) {
+  if (obj == 0) { jc_throw_null(); return 0; }
+  return (int64_t)(intptr_t)((jc_throwable *)(intptr_t)obj)->cause;
+}
+
+int64_t jc_throwable_initCause(int64_t obj, int64_t cause) {
+  if (obj == 0) { jc_throw_null(); return 0; }
+  if (cause == obj) {
+    jc_class *k = jc_class_for_name("java/lang/IllegalArgumentException");
+    jc_throwable *iae = (jc_throwable *)jc_alloc(k);
+    iae->message = (jc_string *)(intptr_t)jc_string_from_utf8(
+        "Self-causation not permitted", 28);
+    iae->cause = (jc_throwable *)(intptr_t)obj;
+    throwable_capture((int64_t)(intptr_t)iae);
+    jc_throw((int64_t)(intptr_t)iae);
+    return 0;
+  }
+  ((jc_throwable *)(intptr_t)obj)->cause = (jc_throwable *)(intptr_t)cause;
+  return obj;
 }
 
 void jc_throwable_addSuppressed(int64_t obj, int64_t other) {
-  (void)obj;
-  (void)other;
+  if (obj == 0) { jc_throw_null(); return; }
+  if (other == 0) {
+    jc_throwable *npe = (jc_throwable *)jc_alloc(g_npe);
+    npe->message = (jc_string *)(intptr_t)jc_string_from_utf8(
+        "Cannot suppress a null exception.", 33);
+    throwable_capture((int64_t)(intptr_t)npe);
+    jc_throw((int64_t)(intptr_t)npe);
+    return;
+  }
+  if (obj == other) {
+    jc_class *k = jc_class_for_name("java/lang/IllegalArgumentException");
+    jc_throwable *iae = (jc_throwable *)jc_alloc(k);
+    iae->message = (jc_string *)(intptr_t)jc_string_from_utf8(
+        "Self-suppression not permitted", 30);
+    iae->cause = (jc_throwable *)(intptr_t)obj;
+    throwable_capture((int64_t)(intptr_t)iae);
+    jc_throw((int64_t)(intptr_t)iae);
+    return;
+  }
+  jc_throwable *t = (jc_throwable *)(intptr_t)obj;
+  jc_class *k = jc_class_for_name("[Ljava/lang/Throwable;");
+  jc_array *old = (jc_array *)(intptr_t)t->suppressed;
+  int32_t n = old ? old->length : 0;
+  jc_array *na = (jc_array *)jc_newarray(k, n + 1, 8);
+  if (n > 0) memcpy(na->data, old->data, (size_t)n * 8);
+  *(int64_t *)(na->data + (size_t)n * 8) = other;
+  t->suppressed = (int64_t)(intptr_t)na;
 }
 
 int64_t jc_throwable_getSuppressed(int64_t obj) {
-  (void)obj;
+  if (obj == 0) { jc_throw_null(); return 0; }
+  jc_throwable *t = (jc_throwable *)(intptr_t)obj;
   jc_class *k = jc_class_for_name("[Ljava/lang/Throwable;");
-  return (int64_t)(intptr_t)jc_newarray(k, 0, 8);
+  jc_array *src = (jc_array *)(intptr_t)t->suppressed;
+  int32_t n = src ? src->length : 0;
+  jc_array *out = (jc_array *)jc_newarray(k, n, 8);
+  if (n > 0) memcpy(out->data, src->data, (size_t)n * 8);
+  return (int64_t)(intptr_t)out;
 }
 
 int64_t jc_throwable_getMessage(int64_t obj) {
@@ -3872,15 +3993,51 @@ int64_t jc_throwable_getMessage(int64_t obj) {
   return (int64_t)(intptr_t)((jc_throwable *)(intptr_t)obj)->message;
 }
 
-void jc_print_stack_trace(int64_t obj) {
-  if (obj == 0) return;
+static void print_throwable_at(int64_t obj, const char *indent, const char *prefix, int depth) {
+  if (obj == 0 || depth > 16) return;
   jc_throwable *t = (jc_throwable *)(intptr_t)obj;
+  fputs(indent, stderr);
+  fputs(prefix, stderr);
   print_class_name(stderr, t->klass);
   if (t->message) {
     fputs(": ", stderr);
     print_utf8(stderr, t->message->chars, t->message->length);
   }
   fputc('\n', stderr);
+  jc_array *frames = (jc_array *)(intptr_t)t->stack_trace;
+  if (frames) {
+    for (int32_t i = 0; i < frames->length; i++) {
+      int64_t e = *(int64_t *)(frames->data + (size_t)i * 8);
+      int64_t s = jc_ste_toString(e);
+      jc_string *ss = (jc_string *)(intptr_t)s;
+      fputs(indent, stderr);
+      fputs("\tat ", stderr);
+      print_utf8(stderr, ss->chars, ss->length);
+      fputc('\n', stderr);
+    }
+  }
+  jc_array *sup = (jc_array *)(intptr_t)t->suppressed;
+  if (sup) {
+    char childIndent[128];
+    size_t n = strlen(indent);
+    if (n > sizeof childIndent - 2) n = sizeof childIndent - 2;
+    memcpy(childIndent, indent, n);
+    childIndent[n] = '\t';
+    childIndent[n + 1] = 0;
+    for (int32_t i = 0; i < sup->length; i++) {
+      int64_t s = *(int64_t *)(sup->data + (size_t)i * 8);
+      if (s == 0) continue;
+      print_throwable_at(s, childIndent, "Suppressed: ", depth + 1);
+    }
+  }
+  if (t->cause) {
+    print_throwable_at((int64_t)(intptr_t)t->cause, indent, "Caused by: ", depth + 1);
+  }
+}
+
+void jc_print_stack_trace(int64_t obj) {
+  if (obj == 0) return;
+  print_throwable_at(obj, "", "", 0);
 }
 
 /* --------------------------------------------------- W4 collection helpers */

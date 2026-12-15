@@ -17,7 +17,7 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 		return nil, err
 	}
 	w.allocSpecs = map[string]*allocSpec{}
-	mod.AddType("%jc_class = type { ptr, ptr, i32, i32, i32, i32, ptr, ptr, ptr, i32, i32, ptr, ptr, i32, i32 }")
+	mod.AddType("%jc_class = type { ptr, ptr, i32, i32, i32, i32, ptr, ptr, ptr, i32, i32, ptr, ptr, i32, i32, ptr }")
 	mod.AddType("%jc_iface_method = type { ptr, ptr, ptr }")
 	mod.AddType("%jc_iface_map = type { ptr, i32, i32, ptr }")
 	mod.AddType("%jc_run_entry = type { ptr, ptr }")
@@ -501,7 +501,12 @@ func declareRuntime(m *llvm.Module) {
 		{"jc_throwable_init", "void", []string{"i64", "i64"}},
 		{"jc_throwable_init_obj", "void", []string{"i64", "i64"}},
 		{"jc_throwable_init_cause", "void", []string{"i64", "i64", "i64"}},
+		{"jc_throwable_init_cause_only", "void", []string{"i64", "i64"}},
 		{"jc_throwable_getMessage", "i64", []string{"i64"}},
+		{"jc_throwable_getCause", "i64", []string{"i64"}},
+		{"jc_throwable_initCause", "i64", []string{"i64", "i64"}},
+		{"jc_throwable_fillInStackTrace", "i64", []string{"i64"}},
+		{"jc_throwable_fillInStackTraceVirtual", "i64", []string{"i64"}},
 		{"jc_throwable_to_string", "i64", []string{"i64"}},
 		{"jc_print_stack_trace", "void", []string{"i64"}},
 		{"jc_throw", "void", []string{"i64"}},
@@ -1870,6 +1875,10 @@ func (w *World) emitClassMeta(m *llvm.Module) {
 		if fm := w.resolveFinalizeMI(ci); fm != nil && w.IsReached(fm.Sym) {
 			fin = "ptr @" + fm.Sym
 		}
+		fillSt := "ptr null"
+		if fm := w.resolveFillInStackTraceMI(ci); fm != nil && w.IsReached(fm.Sym) {
+			fillSt = "ptr @" + fm.Sym
+		}
 		sealed := 0
 		permitted := "ptr null"
 		permittedCount := 0
@@ -1888,8 +1897,8 @@ func (w *World) emitClassMeta(m *llvm.Module) {
 					permittedSym(name), len(entries), strings.Join(entries, ", ")))
 			}
 		}
-		m.AddGlobal(fmt.Sprintf("@%s = internal global %%jc_class { ptr %s, %s, i32 %d, i32 %d, i32 %d, i32 %d, %s, %s, %s, i32 %d, i32 0, %s, %s, i32 %d, i32 0 }",
-			classSym(name), nameRef, super, kind, size, vtLen, sealed, vt, comp, ifaces, ifCount, fin, permitted, permittedCount))
+		m.AddGlobal(fmt.Sprintf("@%s = internal global %%jc_class { ptr %s, %s, i32 %d, i32 %d, i32 %d, i32 %d, %s, %s, %s, i32 %d, i32 0, %s, %s, i32 %d, i32 0, %s }",
+			classSym(name), nameRef, super, kind, size, vtLen, sealed, vt, comp, ifaces, ifCount, fin, permitted, permittedCount, fillSt))
 	}
 }
 

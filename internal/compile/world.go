@@ -584,7 +584,14 @@ func (w *World) layout() error {
 			return off
 		}
 		if ci.CF == nil {
-			// Runtime-defined class: the layout lives in builtinDefs.
+			// Runtime-defined class: the layout lives in builtinDefs, but it
+			// must be large enough for its superclass fields.
+			if ci.Sup != nil {
+				base := visit(ci.Sup)
+				if ci.Size < base {
+					ci.Size = base
+				}
+			}
 			done[ci.Name] = true
 			return ci.Size
 		}
@@ -999,6 +1006,22 @@ func (w *World) resolveFinalizeMI(ci *ClassInfo) *MethodInfo {
 		}
 		if m, ok := c.Methods["finalize()V"]; ok && !m.Abstract && !m.Static &&
 			m.M != nil && m.M.AccessFlags&classfile.AccPrivate == 0 {
+			return m
+		}
+	}
+	return nil
+}
+
+// resolveFillInStackTraceMI finds the effective compiled override of
+// Throwable.fillInStackTrace(), or nil when the runtime default applies.
+func (w *World) resolveFillInStackTraceMI(ci *ClassInfo) *MethodInfo {
+	for c := ci; c != nil; c = c.Sup {
+		if c.CF == nil {
+			continue
+		}
+		if m, ok := c.Methods["fillInStackTrace()Ljava/lang/Throwable;"]; ok &&
+			!m.Abstract && !m.Static && m.M != nil &&
+			m.M.AccessFlags&classfile.AccPrivate == 0 {
 			return m
 		}
 	}

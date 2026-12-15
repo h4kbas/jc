@@ -98,8 +98,10 @@ func (w *World) Reachable(entry *MethodInfo) error {
 					addImpls("uncaughtException", "(Ljava/lang/Thread;Ljava/lang/Throwable;)V")
 					w.mustClass("java/lang/Thread$UncaughtExceptionHandler")
 					w.mustClass("java/lang/Thread")
-				case "jc_print_stack_trace", "jc_throwable_getStackTrace":
+				case "jc_print_stack_trace", "jc_throwable_getStackTrace",
+					"jc_throwable_fillInStackTrace":
 					w.Traces = true
+					w.mustClass("[Ljava/lang/StackTraceElement;")
 				}
 				if stringifyIntrinsics[intr.Sym] {
 					addImpls("toString", "()Ljava/lang/String;")
@@ -133,6 +135,12 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 		if mi, ok := ci.Methods["finalize()V"]; ok && !mi.Static && !mi.Abstract &&
 			mi.M != nil && mi.M.AccessFlags&classfile.AccPrivate == 0 {
+			add(mi)
+		}
+		// Throwable constructors dispatch fillInStackTrace virtually.
+		if mi, ok := ci.Methods["fillInStackTrace()Ljava/lang/Throwable;"]; ok &&
+			!mi.Static && !mi.Abstract && mi.M != nil &&
+			mi.M.AccessFlags&classfile.AccPrivate == 0 {
 			add(mi)
 		}
 	}
@@ -247,7 +255,8 @@ func (w *World) Reachable(entry *MethodInfo) error {
 								w.mustClass(c)
 							}
 						}
-						if intr.Sym == "jc_print_stack_trace" || intr.Sym == "jc_throwable_getStackTrace" {
+						if intr.Sym == "jc_print_stack_trace" || intr.Sym == "jc_throwable_getStackTrace" ||
+							intr.Sym == "jc_throwable_fillInStackTrace" {
 							w.Traces = true
 							w.mustClass("[Ljava/lang/StackTraceElement;")
 						}
