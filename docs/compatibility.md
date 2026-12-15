@@ -93,7 +93,6 @@ go test ./... -count=1
 
 The gap is allocation and runtime-call overhead and there is no JIT.
 Closed-world devirtualization (final methods/classes, classes without
-Closed-world devirtualization (final methods/classes, classes without
 subclasses, monomorphic interfaces), class-hierarchy specialization for
 inherited implementations and per-call-site interface inline caches trim a few
 percent, and inlining the null/bounds checks with typed array loads and stores
