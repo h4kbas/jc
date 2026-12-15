@@ -714,3 +714,67 @@ int32_t jc_modifier_isVolatile(int32_t m) { return (m & 0x0040) != 0; }
 int32_t jc_modifier_isNative(int32_t m) { return (m & 0x0100) != 0; }
 int32_t jc_modifier_isInterface(int32_t m) { return (m & 0x0200) != 0; }
 int32_t jc_modifier_isAbstract(int32_t m) { return (m & 0x0400) != 0; }
+
+/* Enumerate the static enum-constant fields of a compiled enum class in
+ * ordinal order. Returns the total number of constants; when out is non-NULL
+ * writes up to max of them. Used by EnumMap/EnumSet. */
+int32_t jc_reflect_enum_constants(jc_class *k, int64_t *out, int32_t max) {
+  if (k == NULL) return 0;
+  ensure_class(k);
+  const jc_reflect_class *rc = find_class(k);
+  if (rc == NULL) return 0;
+  char desc[512];
+  int n = snprintf(desc, sizeof desc, "L%s;", k->name);
+  int32_t count = 0;
+  for (int32_t i = 0; i < rc->fcount; i++) {
+    const jc_reflect_field *rf = &rc->fields[i];
+    if ((rf->access & 0x0008) == 0) continue;
+    if (strncmp(rf->desc, desc, (size_t)n + 1) != 0) continue;
+    int64_t v = *(int64_t *)(intptr_t)rf->addr;
+    if (v == 0) continue;
+    if (out != NULL && count < max) out[count] = v;
+    count++;
+  }
+  if (out != NULL && count > 1) {
+    int32_t lim = count < max ? count : max;
+    for (int32_t i = 1; i < lim; i++) {
+      int64_t key = out[i];
+      int32_t ko = jc_enum_ordinal(key);
+      int32_t j = i - 1;
+      while (j >= 0 && jc_enum_ordinal(out[j]) > ko) {
+        out[j + 1] = out[j];
+        j--;
+      }
+      out[j + 1] = key;
+    }
+  }
+  return count;
+}
+
+/* Call an instance boolean method on a compiled class by name when present.
+ * Returns 0 when no matching method was compiled. */
+int32_t jc_reflect_call_bool_method(jc_class *k, const char *name, int64_t receiver, int64_t arg) {
+  if (k == NULL) return 0;
+  const jc_reflect_class *rc = find_class(k);
+  if (rc == NULL) return 0;
+  for (int32_t i = 0; i < rc->mcount; i++) {
+    const jc_reflect_method *rm = &rc->methods[i];
+    if (rm->ctor) continue;
+    if (strcmp(rm->name, name) != 0) continue;
+    if (rm->fn == NULL) continue;
+    int64_t r = ((int64_t (*)(int64_t, int64_t))rm->fn)(receiver, arg);
+    return r != 0;
+  }
+  return 0;
+}
+
+int32_t jc_reflect_has_instance_method(jc_class *k, const char *name) {
+  if (k == NULL) return 0;
+  const jc_reflect_class *rc = find_class(k);
+  if (rc == NULL) return 0;
+  for (int32_t i = 0; i < rc->mcount; i++) {
+    const jc_reflect_method *rm = &rc->methods[i];
+    if (!rm->ctor && strcmp(rm->name, name) == 0) return 1;
+  }
+  return 0;
+}

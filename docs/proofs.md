@@ -1855,3 +1855,30 @@ initialization of the declaring class/interface, and reflective class
 initialization (`Class.forName` with initialize=true, static member access)
 uses the same state machine. `TestCorpus/ClassInit` compares every line and
 the exit code with the JVM.
+## Remaining collections (W4)
+
+```
+$ ./build/jc build -o /tmp/remaining testdata/corpus/RemainingCollections.java
+$ /tmp/remaining
+bitset.basic={1, 3, 65, 70, 71, 72} len=73 size=128 card=6 get=true,false hash=1884
+...
+enumset.three=[GREEN, BLUE, GOLD] range=[GREEN, BLUE, GOLD] comp=[GREEN, GOLD]
+enummap={RED=1, BLUE=4} size=2 get=4 has=true hasValue=true
+identity.size=3 a=10 b=20 null=30 keyEq=true
+linked.access={a=1, b=2, c=30} first=a
+linked.lru={x=1, z=3} size=2
+weak.after=2 null=null-key kept=string-key containsKept=true
+deque.desc=lycbazf remFirst=true remLast=true now=[f, z, c, y, l]
+deque.emptyRemove / deque.null
+wrap.listAdd / wrap.mapPut / wrap.keysetAdd / wrap.entrySetValue
+wrap.sortedSet=[a, b, c] first=a last=c navFirst=a
+```
+
+`TestCorpus/RemainingCollections` compares every output line and the exit
+status with HotSpot. It exercises `BitSet` ranges/bitwise ops/array and stream
+round trips, `EnumSet`/`EnumMap` ordering and factories, GC-cleared
+`WeakHashMap` keys, `IdentityHashMap` reference equality, `LinkedHashMap`
+access order and `removeEldestEntry` LRU eviction, `ArrayDeque` capacity
+growth/null/exceptions/`descendingIterator`, and unmodifiable/synchronized
+wrappers (including their views and mutation failures).
+

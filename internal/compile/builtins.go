@@ -40,9 +40,9 @@ func init() {
 		"java/lang/ref/SoftReference":                                 {Name: "java/lang/ref/SoftReference", Super: "java/lang/ref/Reference", Size: 16},
 		"java/lang/ref/PhantomReference":                              {Name: "java/lang/ref/PhantomReference", Super: "java/lang/ref/Reference", Size: 16},
 		"java/lang/ref/ReferenceQueue":                                {Name: "java/lang/ref/ReferenceQueue", Super: "java/lang/Object", Size: 16},
-		"java/util/HashMap":                                           {Name: "java/util/HashMap", Super: "java/lang/Object", Size: 48},
-		"java/util/IdentityHashMap":                                   {Name: "java/util/IdentityHashMap", Super: "java/lang/Object", Size: 48},
-		"java/util/LinkedHashMap":                                     {Name: "java/util/LinkedHashMap", Super: "java/lang/Object", Size: 48},
+		"java/util/HashMap":                                           {Name: "java/util/HashMap", Super: "java/lang/Object", Size: 56},
+		"java/util/IdentityHashMap":                                   {Name: "java/util/IdentityHashMap", Super: "java/lang/Object", Size: 56},
+		"java/util/LinkedHashMap":                                     {Name: "java/util/LinkedHashMap", Super: "java/lang/Object", Size: 56},
 		"java/util/ArrayList":                                         {Name: "java/util/ArrayList", Super: "java/lang/Object", Size: 24},
 		"java/util/Iterator":                                          {Name: "java/util/Iterator", Super: "java/lang/Object", Size: 24},
 		"java/util/Set":                                               {Name: "java/util/Set", Super: "java/lang/Object", Size: 24},
@@ -133,10 +133,10 @@ func init() {
 		"java/util/Random":                                            {Name: "java/util/Random", Super: "java/lang/Object", Size: 16},
 		"java/util/Scanner":                                           {Name: "java/util/Scanner", Super: "java/lang/Object", Size: 16},
 		"java/util/InputMismatchException":                            {Name: "java/util/InputMismatchException", Super: "java/util/NoSuchElementException", Size: 24},
-		"java/util/Properties":                                        {Name: "java/util/Properties", Super: "java/util/Hashtable", Size: 48},
+		"java/util/Properties":                                        {Name: "java/util/Properties", Super: "java/util/Hashtable", Size: 56},
 		"java/util/ServiceLoader":                                     {Name: "java/util/ServiceLoader", Super: "java/lang/Object", Size: 16},
 		"java/lang/ClassLoader":                                       {Name: "java/lang/ClassLoader", Super: "java/lang/Object", Size: 8},
-		"java/util/Hashtable":                                         {Name: "java/util/Hashtable", Super: "java/lang/Object", Size: 48},
+		"java/util/Hashtable":                                         {Name: "java/util/Hashtable", Super: "java/lang/Object", Size: 56},
 		"java/util/concurrent/Executor":                               {Name: "java/util/concurrent/Executor", Super: "java/lang/Object", Size: 16},
 		"java/util/concurrent/ExecutorService":                        {Name: "java/util/concurrent/ExecutorService", Super: "java/lang/Object", Size: 16},
 		"java/util/concurrent/ThreadPoolExecutor":                     {Name: "java/util/concurrent/ThreadPoolExecutor", Super: "java/util/concurrent/ExecutorService", Size: 24},
@@ -174,7 +174,7 @@ func init() {
 		"java/util/concurrent/locks/ReentrantLock":                    {Name: "java/util/concurrent/locks/ReentrantLock", Super: "java/lang/Object", Size: 16},
 		"java/lang/ThreadLocal":                                       {Name: "java/lang/ThreadLocal", Super: "java/lang/Object", Size: 16},
 		"java/util/concurrent/TimeUnit":                               {Name: "java/util/concurrent/TimeUnit", Super: "java/lang/Object", Size: 16},
-		"java/util/concurrent/ConcurrentHashMap":                      {Name: "java/util/concurrent/ConcurrentHashMap", Super: "java/util/AbstractMap", Size: 48},
+		"java/util/concurrent/ConcurrentHashMap":                      {Name: "java/util/concurrent/ConcurrentHashMap", Super: "java/util/AbstractMap", Size: 56},
 		"java/util/AbstractMap":                                       {Name: "java/util/AbstractMap", Super: "java/lang/Object", Size: 32},
 		"java/nio/charset/Charset":                                    {Name: "java/nio/charset/Charset", Super: "java/lang/Object", Size: 16},
 		"java/nio/charset/StandardCharsets":                           {Name: "java/nio/charset/StandardCharsets", Super: "java/lang/Object", Size: 8},
@@ -849,9 +849,9 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/util/Collections", "frequency", "(Ljava/util/Collection;Ljava/lang/Object;)I", &Intrinsic{Sym: "jc_collections_frequency", Ret: "i32", Params: []string{"i64", "i64"}})
 	add("java/util/Collections", "emptyList", "()Ljava/util/List;", &Intrinsic{Sym: "jc_collections_empty_list", Ret: "i64", Requires: []string{"java/util/ArrayList"}})
 	add("java/util/Collections", "singletonList", "(Ljava/lang/Object;)Ljava/util/List;", &Intrinsic{Sym: "jc_collections_singleton_list", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/ArrayList"}})
-	add("java/util/Collections", "unmodifiableList", "(Ljava/util/List;)Ljava/util/List;", &Intrinsic{Sym: "jc_collections_unmodifiable_list", Ret: "i64", Params: []string{"i64"}})
-	add("java/util/Collections", "unmodifiableMap", "(Ljava/util/Map;)Ljava/util/Map;", &Intrinsic{Sym: "jc_collections_unmodifiable_map", Ret: "i64", Params: []string{"i64"}})
-	add("java/util/Collections", "unmodifiableSet", "(Ljava/util/Set;)Ljava/util/Set;", &Intrinsic{Sym: "jc_collections_unmodifiable_set", Ret: "i64", Params: []string{"i64"}})
+	add("java/util/Collections", "unmodifiableList", "(Ljava/util/List;)Ljava/util/List;", &Intrinsic{Sym: "jc_collections_unmodifiable_list", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/Collections$UnmodifiableList"}})
+	add("java/util/Collections", "unmodifiableMap", "(Ljava/util/Map;)Ljava/util/Map;", &Intrinsic{Sym: "jc_collections_unmodifiable_map", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/Collections$UnmodifiableMap", "java/util/Collections$UnmodifiableSet", "java/util/Collections$UnmodifiableCollection"}})
+	add("java/util/Collections", "unmodifiableSet", "(Ljava/util/Set;)Ljava/util/Set;", &Intrinsic{Sym: "jc_collections_unmodifiable_set", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/Collections$UnmodifiableSet"}})
 	add("java/util/Collections", "emptyMap", "()Ljava/util/Map;", &Intrinsic{Sym: "jc_collections_empty_map", Ret: "i64", Requires: []string{"java/util/HashMap"}})
 	add("java/util/Collections", "emptySet", "()Ljava/util/Set;", &Intrinsic{Sym: "jc_collections_empty_set", Ret: "i64", Requires: []string{"java/util/HashMap", "java/util/Set"}})
 
@@ -1013,6 +1013,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/util/ArrayList", "toArray", "([Ljava/lang/Object;)[Ljava/lang/Object;", &Intrinsic{Sym: "jc_list_to_array", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/util/ArrayList", "addAll", "(Ljava/util/Collection;)Z", &Intrinsic{Sym: "jc_list_addAll", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/util/ArrayList", "ensureCapacity", "(I)V", &Intrinsic{Sym: "jc_list_ensure", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
+	add("java/util/ArrayList", "<init>", "(Ljava/util/Collection;)V", &Intrinsic{Sym: "jc_list_init_coll", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/util/ArrayList", "iterator", "()Ljava/util/Iterator;", &Intrinsic{Sym: "jc_list_iterator", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/util/Iterator", "java/util/NoSuchElementException"}})
 	// Interface call sites: the only List implementation is this ArrayList.
 	add("java/util/List", "add", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_list_add", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
@@ -3060,6 +3061,302 @@ func buildIntrinsics() map[string]*Intrinsic {
 		m[key].Self = true
 	}
 
+	// Remaining java.util collections (W4 follow-up).
+	mapOwners := []string{"java/util/HashMap", "java/util/LinkedHashMap",
+		"java/util/IdentityHashMap", "java/util/WeakHashMap", "java/util/EnumMap",
+		"java/util/Map", "java/util/SortedMap", "java/util/NavigableMap"}
+	mapReq := []string{"java/util/Set", "java/util/Iterator", "java/util/NoSuchElementException",
+		"java/util/Map$Entry"}
+	fnReq := []string{"java/util/function/Function"}
+	bifnReq := []string{"java/util/function/BiFunction"}
+	biconsReq := []string{"java/util/function/BiConsumer"}
+	for _, owner := range mapOwners {
+		add(owner, "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_map_put", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true})
+		add(owner, "get", "(Ljava/lang/Object;)Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_map_get", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+		add(owner, "getOrDefault", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_map_get_or", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true})
+		add(owner, "containsKey", "(Ljava/lang/Object;)Z",
+			&Intrinsic{Sym: "jc_map_contains", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+		add(owner, "containsValue", "(Ljava/lang/Object;)Z",
+			&Intrinsic{Sym: "jc_map_contains_value", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+		add(owner, "remove", "(Ljava/lang/Object;)Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_map_remove", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+		add(owner, "remove", "(Ljava/lang/Object;Ljava/lang/Object;)Z",
+			&Intrinsic{Sym: "jc_map_remove_kv", Ret: "i32", Params: []string{"i64", "i64", "i64"}, Instance: true})
+		add(owner, "size", "()I", &Intrinsic{Sym: "jc_map_size", Ret: "i32", Params: []string{"i64"}, Instance: true})
+		add(owner, "isEmpty", "()Z", &Intrinsic{Sym: "jc_map_isEmpty", Ret: "i32", Params: []string{"i64"}, Instance: true})
+		add(owner, "clear", "()V", &Intrinsic{Sym: "jc_map_clear", Ret: "void", Params: []string{"i64"}, Instance: true})
+		add(owner, "putAll", "(Ljava/util/Map;)V",
+			&Intrinsic{Sym: "jc_map_put_all", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+		add(owner, "keySet", "()Ljava/util/Set;",
+			&Intrinsic{Sym: "jc_map_keySet", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: mapReq})
+		add(owner, "entrySet", "()Ljava/util/Set;",
+			&Intrinsic{Sym: "jc_map_entrySet", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: mapReq})
+		add(owner, "values", "()Ljava/util/Collection;",
+			&Intrinsic{Sym: "jc_map_values", Ret: "i64", Params: []string{"i64"}, Instance: true})
+		add(owner, "toString", "()Ljava/lang/String;",
+			&Intrinsic{Sym: "jc_map_to_string", Ret: "i64", Params: []string{"i64"}, Instance: true})
+		add(owner, "equals", "(Ljava/lang/Object;)Z",
+			&Intrinsic{Sym: "jc_map_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+		add(owner, "hashCode", "()I",
+			&Intrinsic{Sym: "jc_map_hashCode", Ret: "i32", Params: []string{"i64"}, Instance: true})
+		add(owner, "putIfAbsent", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_map_putIfAbsent", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true})
+		add(owner, "replace", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_map_replace", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true})
+		add(owner, "replace", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Z",
+			&Intrinsic{Sym: "jc_map_replace_kvv", Ret: "i32", Params: []string{"i64", "i64", "i64", "i64"}, Instance: true})
+		add(owner, "computeIfAbsent", "(Ljava/lang/Object;Ljava/util/function/Function;)Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_map_computeIfAbsent", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: fnReq})
+		add(owner, "computeIfPresent", "(Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_map_computeIfPresent", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: bifnReq})
+		add(owner, "compute", "(Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_map_compute", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: bifnReq})
+		add(owner, "merge", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_map_merge", Ret: "i64", Params: []string{"i64", "i64", "i64", "i64"}, Instance: true, Requires: bifnReq})
+		add(owner, "forEach", "(Ljava/util/function/BiConsumer;)V",
+			&Intrinsic{Sym: "jc_map_forEach", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: biconsReq})
+		add(owner, "replaceAll", "(Ljava/util/function/BiFunction;)V",
+			&Intrinsic{Sym: "jc_map_replaceAll", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: bifnReq})
+		add(owner, "search", "(Ljava/util/function/BiFunction;)Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_map_search", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: bifnReq})
+	}
+
+	// Map constructors, including capacity/load-factor and copy forms.
+	add("java/util/HashMap", "<init>", "(Ljava/util/Map;)V", &Intrinsic{Sym: "jc_map_init_copy_flags", Ret: "void", Params: []string{"i64", "i64", "i32"}, Extra: []string{"i32 0"}, Instance: true})
+	add("java/util/HashMap", "<init>", "(IF)V", &Intrinsic{Sym: "jc_map_init_cap_f", Ret: "void", Params: []string{"i64", "i32", "i64"}, Instance: true})
+	add("java/util/LinkedHashMap", "<init>", "(IF)V", &Intrinsic{Sym: "jc_map_init_cap_f", Ret: "void", Params: []string{"i64", "i32", "i64"}, Instance: true})
+	add("java/util/LinkedHashMap", "<init>", "(IFZ)V", &Intrinsic{Sym: "jc_map_init_access_f", Ret: "void", Params: []string{"i64", "i32", "i64", "i32"}, Instance: true})
+	add("java/util/LinkedHashMap", "<init>", "(Ljava/util/Map;)V", &Intrinsic{Sym: "jc_map_init_copy_flags", Ret: "void", Params: []string{"i64", "i64", "i32"}, Extra: []string{"i32 0"}, Instance: true})
+	add("java/util/IdentityHashMap", "<init>", "()V", &Intrinsic{Sym: "jc_map_init_identity", Ret: "void", Params: []string{"i64", "i32"}, Extra: []string{"i32 0"}, Instance: true})
+	add("java/util/IdentityHashMap", "<init>", "(I)V", &Intrinsic{Sym: "jc_map_init_identity", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
+	add("java/util/IdentityHashMap", "<init>", "(IF)V", &Intrinsic{Sym: "jc_map_init_identity_f", Ret: "void", Params: []string{"i64", "i32", "i64"}, Instance: true})
+	add("java/util/IdentityHashMap", "<init>", "(Ljava/util/Map;)V", &Intrinsic{Sym: "jc_map_init_copy_flags", Ret: "void", Params: []string{"i64", "i64", "i32"}, Extra: []string{"i32 1"}, Instance: true})
+	add("java/util/WeakHashMap", "<init>", "()V", &Intrinsic{Sym: "jc_map_init_weak", Ret: "void", Params: []string{"i64", "i32"}, Extra: []string{"i32 0"}, Instance: true})
+	add("java/util/WeakHashMap", "<init>", "(I)V", &Intrinsic{Sym: "jc_map_init_weak", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
+	add("java/util/WeakHashMap", "<init>", "(IF)V", &Intrinsic{Sym: "jc_map_init_weak_f", Ret: "void", Params: []string{"i64", "i32", "i64"}, Instance: true})
+	add("java/util/WeakHashMap", "<init>", "(Ljava/util/Map;)V", &Intrinsic{Sym: "jc_map_init_copy_flags", Ret: "void", Params: []string{"i64", "i64", "i32"}, Extra: []string{"i32 4"}, Instance: true})
+	for _, owner := range []string{"java/util/HashMap", "java/util/LinkedHashMap", "java/util/IdentityHashMap", "java/util/WeakHashMap"} {
+		add(owner, "clone", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_map_clone", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	}
+	add("java/util/EnumMap", "<init>", "(Ljava/lang/Class;)V", &Intrinsic{Sym: "jc_enummap_init_class", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/EnumMap", "<init>", "(Ljava/util/EnumMap;)V", &Intrinsic{Sym: "jc_enummap_init_copy", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/EnumMap", "<init>", "(Ljava/util/Map;)V", &Intrinsic{Sym: "jc_enummap_init_map", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/EnumMap", "put", "(Ljava/lang/Enum;Ljava/lang/Object;)Ljava/lang/Object;",
+		&Intrinsic{Sym: "jc_map_put", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true})
+	add("java/util/EnumMap", "clone", "()Ljava/util/EnumMap;", &Intrinsic{Sym: "jc_map_clone", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/EnumMap", "clone", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_map_clone", Ret: "i64", Params: []string{"i64"}, Instance: true})
+
+	// EnumSet factories and instance methods.
+	esReq := []string{"java/util/EnumSet", "java/util/Set", "java/util/Collection",
+		"java/util/Iterator", "java/util/NoSuchElementException"}
+	add("java/util/EnumSet", "allOf", "(Ljava/lang/Class;)Ljava/util/EnumSet;",
+		&Intrinsic{Sym: "jc_enumset_allOf", Ret: "i64", Params: []string{"i64"}, Requires: esReq})
+	add("java/util/EnumSet", "noneOf", "(Ljava/lang/Class;)Ljava/util/EnumSet;",
+		&Intrinsic{Sym: "jc_enumset_noneOf", Ret: "i64", Params: []string{"i64"}, Requires: esReq})
+	add("java/util/EnumSet", "of", "(Ljava/lang/Enum;)Ljava/util/EnumSet;",
+		&Intrinsic{Sym: "jc_enumset_of_1", Ret: "i64", Params: []string{"i64"}, Requires: esReq})
+	add("java/util/EnumSet", "of", "(Ljava/lang/Enum;Ljava/lang/Enum;)Ljava/util/EnumSet;",
+		&Intrinsic{Sym: "jc_enumset_of_2", Ret: "i64", Params: []string{"i64", "i64"}, Requires: esReq})
+	add("java/util/EnumSet", "of", "(Ljava/lang/Enum;Ljava/lang/Enum;Ljava/lang/Enum;)Ljava/util/EnumSet;",
+		&Intrinsic{Sym: "jc_enumset_of_3", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Requires: esReq})
+	add("java/util/EnumSet", "of", "(Ljava/lang/Enum;Ljava/lang/Enum;Ljava/lang/Enum;Ljava/lang/Enum;)Ljava/util/EnumSet;",
+		&Intrinsic{Sym: "jc_enumset_of_4", Ret: "i64", Params: []string{"i64", "i64", "i64", "i64"}, Requires: esReq})
+	add("java/util/EnumSet", "of", "(Ljava/lang/Enum;Ljava/lang/Enum;Ljava/lang/Enum;Ljava/lang/Enum;Ljava/lang/Enum;)Ljava/util/EnumSet;",
+		&Intrinsic{Sym: "jc_enumset_of_5", Ret: "i64", Params: []string{"i64", "i64", "i64", "i64", "i64"}, Requires: esReq})
+	add("java/util/EnumSet", "of", "(Ljava/lang/Enum;[Ljava/lang/Enum;)Ljava/util/EnumSet;",
+		&Intrinsic{Sym: "jc_enumset_of_varargs", Ret: "i64", Params: []string{"i64", "i64"}, Requires: esReq})
+	add("java/util/EnumSet", "copyOf", "(Ljava/util/EnumSet;)Ljava/util/EnumSet;",
+		&Intrinsic{Sym: "jc_enumset_copyOf_set", Ret: "i64", Params: []string{"i64"}, Requires: esReq})
+	add("java/util/EnumSet", "copyOf", "(Ljava/util/Collection;)Ljava/util/EnumSet;",
+		&Intrinsic{Sym: "jc_enumset_copyOf_coll", Ret: "i64", Params: []string{"i64"}, Requires: esReq})
+	add("java/util/EnumSet", "complementOf", "(Ljava/util/EnumSet;)Ljava/util/EnumSet;",
+		&Intrinsic{Sym: "jc_enumset_complementOf", Ret: "i64", Params: []string{"i64"}, Requires: esReq})
+	add("java/util/EnumSet", "range", "(Ljava/lang/Enum;Ljava/lang/Enum;)Ljava/util/EnumSet;",
+		&Intrinsic{Sym: "jc_enumset_range", Ret: "i64", Params: []string{"i64", "i64"}, Requires: esReq})
+	esm := func(name, desc, sym, ret string, params ...string) {
+		add("java/util/EnumSet", name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: esReq})
+	}
+	esm("add", "(Ljava/lang/Object;)Z", "jc_set_add", "i32", "i64")
+	esm("remove", "(Ljava/lang/Object;)Z", "jc_set_remove", "i32", "i64")
+	esm("contains", "(Ljava/lang/Object;)Z", "jc_set_contains", "i32", "i64")
+	esm("size", "()I", "jc_set_size", "i32")
+	esm("isEmpty", "()Z", "jc_set_isEmpty", "i32")
+	esm("clear", "()V", "jc_set_clear", "void")
+	esm("iterator", "()Ljava/util/Iterator;", "jc_set_iterator", "i64")
+	esm("toString", "()Ljava/lang/String;", "jc_set_to_string", "i64")
+	esm("addAll", "(Ljava/util/Collection;)Z", "jc_set_addAll", "i32", "i64")
+	esm("removeAll", "(Ljava/util/Collection;)Z", "jc_set_removeAll", "i32", "i64")
+	esm("retainAll", "(Ljava/util/Collection;)Z", "jc_set_retainAll", "i32", "i64")
+	esm("containsAll", "(Ljava/util/Collection;)Z", "jc_set_containsAll", "i32", "i64")
+	add("java/util/EnumSet", "toArray", "()[Ljava/lang/Object;",
+		&Intrinsic{Sym: "jc_coll_to_array", Ret: "i64", Params: []string{"i64", "i64"}, Extra: []string{"i64 0"}, Instance: true, Requires: []string{"[Ljava/lang/Object;"}})
+	add("java/util/EnumSet", "toArray", "([Ljava/lang/Object;)[Ljava/lang/Object;",
+		&Intrinsic{Sym: "jc_coll_to_array", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"[Ljava/lang/Object;"}})
+	add("java/util/EnumSet", "clone", "()Ljava/util/EnumSet;", &Intrinsic{Sym: "jc_enumset_clone", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/EnumSet", "clone", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_enumset_clone", Ret: "i64", Params: []string{"i64"}, Instance: true})
+
+	// BitSet.
+	add("java/util/BitSet", "<init>", "()V",
+		&Intrinsic{Sym: "jc_bitset_init", Ret: "void", Params: []string{"i64", "i32"}, Extra: []string{"i32 64"}, Instance: true})
+	add("java/util/BitSet", "<init>", "(I)V",
+		&Intrinsic{Sym: "jc_bitset_init", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
+	bsm := func(name, desc, sym, ret string, params ...string) {
+		add("java/util/BitSet", name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true})
+	}
+	bsm("set", "(I)V", "jc_bitset_set", "void", "i32")
+	bsm("set", "(IZ)V", "jc_bitset_set_value", "void", "i32", "i32")
+	bsm("set", "(II)V", "jc_bitset_set_range", "void", "i32", "i32")
+	bsm("set", "(IIZ)V", "jc_bitset_set_range_value", "void", "i32", "i32", "i32")
+	bsm("clear", "()V", "jc_bitset_clear", "void")
+	bsm("clear", "(I)V", "jc_bitset_clear_bit", "void", "i32")
+	bsm("clear", "(II)V", "jc_bitset_clear_range", "void", "i32", "i32")
+	bsm("flip", "(I)V", "jc_bitset_flip", "void", "i32")
+	bsm("flip", "(II)V", "jc_bitset_flip_range", "void", "i32", "i32")
+	bsm("get", "(I)Z", "jc_bitset_get", "i32", "i32")
+	bsm("get", "(II)Ljava/util/BitSet;", "jc_bitset_get_range", "i64", "i32", "i32")
+	bsm("cardinality", "()I", "jc_bitset_cardinality", "i32")
+	bsm("size", "()I", "jc_bitset_size", "i32")
+	bsm("length", "()I", "jc_bitset_length", "i32")
+	bsm("isEmpty", "()Z", "jc_bitset_isEmpty", "i32")
+	bsm("nextSetBit", "(I)I", "jc_bitset_nextSetBit", "i32", "i32")
+	bsm("nextClearBit", "(I)I", "jc_bitset_nextClearBit", "i32", "i32")
+	bsm("previousSetBit", "(I)I", "jc_bitset_previousSetBit", "i32", "i32")
+	bsm("previousClearBit", "(I)I", "jc_bitset_previousClearBit", "i32", "i32")
+	bsm("intersects", "(Ljava/util/BitSet;)Z", "jc_bitset_intersects", "i32", "i64")
+	bsm("and", "(Ljava/util/BitSet;)V", "jc_bitset_and", "void", "i64")
+	bsm("or", "(Ljava/util/BitSet;)V", "jc_bitset_or", "void", "i64")
+	bsm("xor", "(Ljava/util/BitSet;)V", "jc_bitset_xor", "void", "i64")
+	bsm("andNot", "(Ljava/util/BitSet;)V", "jc_bitset_andNot", "void", "i64")
+	bsm("equals", "(Ljava/lang/Object;)Z", "jc_bitset_equals", "i32", "i64")
+	bsm("hashCode", "()I", "jc_bitset_hashCode", "i32")
+	bsm("toString", "()Ljava/lang/String;", "jc_bitset_toString", "i64")
+	add("java/util/BitSet", "toLongArray", "()[J",
+		&Intrinsic{Sym: "jc_bitset_toLongArray", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"[J"}})
+	add("java/util/BitSet", "toByteArray", "()[B",
+		&Intrinsic{Sym: "jc_bitset_toByteArray", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"[B"}})
+	add("java/util/BitSet", "valueOf", "([J)Ljava/util/BitSet;",
+		&Intrinsic{Sym: "jc_bitset_valueOf_long", Ret: "i64", Params: []string{"i64"}, Requires: []string{"[J"}})
+	add("java/util/BitSet", "valueOf", "([B)Ljava/util/BitSet;",
+		&Intrinsic{Sym: "jc_bitset_valueOf_byte", Ret: "i64", Params: []string{"i64"}, Requires: []string{"[B"}})
+	add("java/util/BitSet", "clone", "()Ljava/lang/Object;",
+		&Intrinsic{Sym: "jc_bitset_clone", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/BitSet", "stream", "()Ljava/util/stream/IntStream;",
+		&Intrinsic{Sym: "jc_bitset_stream", Ret: "i64", Params: []string{"i64"}, Instance: true,
+			Requires: []string{"java/util/stream/IntStream", "java/util/stream/Stream", "java/util/ArrayList", "java/util/List", "java/lang/Integer"}})
+
+	// Collection / Set interface additions for wrappers and EnumSet.
+	collOwners := []string{"java/util/ArrayList", "java/util/LinkedList", "java/util/ArrayDeque",
+		"java/util/HashSet", "java/util/LinkedHashSet", "java/util/TreeSet", "java/util/EnumSet",
+		"java/util/List", "java/util/Set", "java/util/Collection"}
+	for _, owner := range collOwners {
+		add(owner, "addAll", "(Ljava/util/Collection;)Z",
+			&Intrinsic{Sym: "jc_coll_addAll", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+		add(owner, "removeAll", "(Ljava/util/Collection;)Z",
+			&Intrinsic{Sym: "jc_coll_removeAll", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+		add(owner, "retainAll", "(Ljava/util/Collection;)Z",
+			&Intrinsic{Sym: "jc_coll_retainAll", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+		add(owner, "containsAll", "(Ljava/util/Collection;)Z",
+			&Intrinsic{Sym: "jc_coll_containsAll", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	}
+	add("java/util/List", "toArray", "([Ljava/lang/Object;)[Ljava/lang/Object;",
+		&Intrinsic{Sym: "jc_coll_to_array", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/List", "toArray", "()[Ljava/lang/Object;",
+		&Intrinsic{Sym: "jc_coll_to_array", Ret: "i64", Params: []string{"i64", "i64"}, Extra: []string{"i64 0"}, Instance: true})
+	add("java/util/List", "containsAll", "(Ljava/util/Collection;)Z",
+		&Intrinsic{Sym: "jc_coll_containsAll", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+
+	// Collections wrappers.
+	add("java/util/Collections", "unmodifiableCollection", "(Ljava/util/Collection;)Ljava/util/Collection;",
+		&Intrinsic{Sym: "jc_collections_unmodifiable_collection", Ret: "i64", Params: []string{"i64", "i32"}, Extra: []string{"i32 0"}, Requires: []string{"java/util/Collections$UnmodifiableCollection"}})
+	add("java/util/Collections", "synchronizedCollection", "(Ljava/util/Collection;)Ljava/util/Collection;",
+		&Intrinsic{Sym: "jc_collections_synchronized_collection", Ret: "i64", Params: []string{"i64", "i32"}, Extra: []string{"i32 0"}, Requires: []string{"java/util/Collections$SynchronizedCollection"}})
+	add("java/util/Collections", "synchronizedList", "(Ljava/util/List;)Ljava/util/List;",
+		&Intrinsic{Sym: "jc_collections_synchronized_list", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/Collections$SynchronizedList"}})
+	add("java/util/Collections", "synchronizedMap", "(Ljava/util/Map;)Ljava/util/Map;",
+		&Intrinsic{Sym: "jc_collections_synchronized_map", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/Collections$SynchronizedMap", "java/util/Collections$SynchronizedSet", "java/util/Collections$SynchronizedCollection"}})
+	add("java/util/Collections", "synchronizedSet", "(Ljava/util/Set;)Ljava/util/Set;",
+		&Intrinsic{Sym: "jc_collections_synchronized_set", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/Collections$SynchronizedSet"}})
+	add("java/util/Collections", "unmodifiableSortedSet", "(Ljava/util/SortedSet;)Ljava/util/SortedSet;",
+		&Intrinsic{Sym: "jc_collections_unmodifiable_sorted_set", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/Collections$UnmodifiableSortedSet", "java/util/SortedSet"}})
+	add("java/util/Collections", "unmodifiableNavigableSet", "(Ljava/util/NavigableSet;)Ljava/util/NavigableSet;",
+		&Intrinsic{Sym: "jc_collections_unmodifiable_navigable_set", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/Collections$UnmodifiableNavigableSet", "java/util/NavigableSet", "java/util/SortedSet"}})
+	add("java/util/Collections", "unmodifiableSortedMap", "(Ljava/util/SortedMap;)Ljava/util/SortedMap;",
+		&Intrinsic{Sym: "jc_collections_unmodifiable_sorted_map", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/Collections$UnmodifiableSortedMap", "java/util/Collections$UnmodifiableMap", "java/util/Collections$UnmodifiableSet", "java/util/Collections$UnmodifiableCollection", "java/util/SortedMap"}})
+	add("java/util/Collections", "unmodifiableNavigableMap", "(Ljava/util/NavigableMap;)Ljava/util/NavigableMap;",
+		&Intrinsic{Sym: "jc_collections_unmodifiable_navigable_map", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/Collections$UnmodifiableNavigableMap", "java/util/Collections$UnmodifiableMap", "java/util/Collections$UnmodifiableSet", "java/util/Collections$UnmodifiableCollection", "java/util/NavigableMap", "java/util/SortedMap"}})
+	add("java/util/Collections", "synchronizedSortedSet", "(Ljava/util/SortedSet;)Ljava/util/SortedSet;",
+		&Intrinsic{Sym: "jc_collections_synchronized_sorted_set", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/Collections$SynchronizedSortedSet", "java/util/SortedSet"}})
+	add("java/util/Collections", "synchronizedNavigableSet", "(Ljava/util/NavigableSet;)Ljava/util/NavigableSet;",
+		&Intrinsic{Sym: "jc_collections_synchronized_navigable_set", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/Collections$SynchronizedNavigableSet", "java/util/NavigableSet", "java/util/SortedSet"}})
+	add("java/util/Collections", "synchronizedSortedMap", "(Ljava/util/SortedMap;)Ljava/util/SortedMap;",
+		&Intrinsic{Sym: "jc_collections_synchronized_sorted_map", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/Collections$SynchronizedSortedMap", "java/util/Collections$SynchronizedMap", "java/util/Collections$SynchronizedSet", "java/util/Collections$SynchronizedCollection", "java/util/SortedMap"}})
+	add("java/util/Collections", "synchronizedNavigableMap", "(Ljava/util/NavigableMap;)Ljava/util/NavigableMap;",
+		&Intrinsic{Sym: "jc_collections_synchronized_navigable_map", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/Collections$SynchronizedNavigableMap", "java/util/Collections$SynchronizedMap", "java/util/Collections$SynchronizedSet", "java/util/Collections$SynchronizedCollection", "java/util/NavigableMap", "java/util/SortedMap"}})
+
+	// Structural equals/hashCode for List and Set implementations and wrappers.
+	for _, owner := range []string{"java/util/ArrayList", "java/util/LinkedList", "java/util/ArrayDeque",
+		"java/util/List"} {
+		add(owner, "equals", "(Ljava/lang/Object;)Z",
+			&Intrinsic{Sym: "jc_list_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+		add(owner, "hashCode", "()I",
+			&Intrinsic{Sym: "jc_list_hashCode", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	}
+	for _, owner := range []string{"java/util/HashSet", "java/util/LinkedHashSet", "java/util/TreeSet",
+		"java/util/EnumSet", "java/util/Set", "java/util/Collection",
+		"java/util/SortedSet", "java/util/NavigableSet"} {
+		add(owner, "equals", "(Ljava/lang/Object;)Z",
+			&Intrinsic{Sym: "jc_set_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+		add(owner, "hashCode", "()I",
+			&Intrinsic{Sym: "jc_set_hashCode", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	}
+
+	// TreeSet collection constructor and SortedSet/NavigableSet interface dispatch.
+	add("java/util/TreeSet", "<init>", "(Ljava/util/Collection;)V",
+		&Intrinsic{Sym: "jc_treeset_init_coll", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: treeReq})
+	add("java/util/TreeSet", "<init>", "(Ljava/util/SortedSet;)V",
+		&Intrinsic{Sym: "jc_treeset_init_coll", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: treeReq})
+	add("java/util/TreeSet", "clear", "()V",
+		&Intrinsic{Sym: "jc_treeset_clear", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/util/TreeSet", "comparator", "()Ljava/util/Comparator;",
+		&Intrinsic{Sym: "jc_treeset_comparator", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	for _, owner := range []string{"java/util/SortedSet", "java/util/NavigableSet"} {
+		add(owner, "size", "()I", &Intrinsic{Sym: "jc_coll_size", Ret: "i32", Params: []string{"i64"}, Instance: true})
+		add(owner, "isEmpty", "()Z", &Intrinsic{Sym: "jc_coll_isEmpty", Ret: "i32", Params: []string{"i64"}, Instance: true})
+		add(owner, "contains", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_coll_contains", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+		add(owner, "add", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_coll_add", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+		add(owner, "remove", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_coll_remove_obj", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+		add(owner, "clear", "()V", &Intrinsic{Sym: "jc_coll_clear", Ret: "void", Params: []string{"i64"}, Instance: true})
+		add(owner, "iterator", "()Ljava/util/Iterator;", &Intrinsic{Sym: "jc_coll_iterator", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/util/Iterator", "java/util/NoSuchElementException"}})
+		add(owner, "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_coll_to_string", Ret: "i64", Params: []string{"i64"}, Instance: true})
+		add(owner, "addAll", "(Ljava/util/Collection;)Z", &Intrinsic{Sym: "jc_coll_addAll", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+		add(owner, "removeAll", "(Ljava/util/Collection;)Z", &Intrinsic{Sym: "jc_coll_removeAll", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+		add(owner, "retainAll", "(Ljava/util/Collection;)Z", &Intrinsic{Sym: "jc_coll_retainAll", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+		add(owner, "containsAll", "(Ljava/util/Collection;)Z", &Intrinsic{Sym: "jc_coll_containsAll", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+		add(owner, "toArray", "()[Ljava/lang/Object;", &Intrinsic{Sym: "jc_coll_to_array", Ret: "i64", Params: []string{"i64", "i64"}, Extra: []string{"i64 0"}, Instance: true})
+		add(owner, "toArray", "([Ljava/lang/Object;)[Ljava/lang/Object;", &Intrinsic{Sym: "jc_coll_to_array", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+		add(owner, "first", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_treeset_first", Ret: "i64", Params: []string{"i64"}, Instance: true})
+		add(owner, "last", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_treeset_last", Ret: "i64", Params: []string{"i64"}, Instance: true})
+		add(owner, "comparator", "()Ljava/util/Comparator;", &Intrinsic{Sym: "jc_treeset_comparator", Ret: "i64", Params: []string{"i64"}, Instance: true})
+		add(owner, "stream", "()Ljava/util/stream/Stream;", &Intrinsic{Sym: "jc_stream_source", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: streamReq})
+	}
+
+	// ArrayDeque / LinkedList extra edge operations.
+	for _, owner := range []string{"java/util/LinkedList", "java/util/ArrayDeque", "java/util/Deque"} {
+		add(owner, "<init>", "(Ljava/util/Collection;)V",
+			&Intrinsic{Sym: "jc_list_init_coll", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: dequeReq})
+		add(owner, "removeLastOccurrence", "(Ljava/lang/Object;)Z",
+			&Intrinsic{Sym: "jc_list_remove_last_obj", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: dequeReq})
+		add(owner, "descendingIterator", "()Ljava/util/Iterator;",
+			&Intrinsic{Sym: "jc_list_descending_iterator", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: dequeReq})
+		add(owner, "toArray", "([Ljava/lang/Object;)[Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_list_to_array", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: dequeReq})
+	}
+
 	return m
 }
 
@@ -3083,4 +3380,33 @@ func (w *World) intrinsicFor(owner, name, desc string) *Intrinsic {
 		}
 	}
 	return nil
+}
+
+// Remaining collection implementations and wrapper views.
+func init() {
+	for name, def := range map[string]builtinDef{
+		"java/util/WeakHashMap": {Name: "java/util/WeakHashMap", Super: "java/lang/Object", Size: 56},
+		"java/util/EnumMap":     {Name: "java/util/EnumMap", Super: "java/lang/Object", Size: 56},
+		"java/util/EnumSet":     {Name: "java/util/EnumSet", Super: "java/lang/Object", Size: 24},
+		"java/util/BitSet":      {Name: "java/util/BitSet", Super: "java/lang/Object", Size: 24},
+
+		"java/util/Collections$UnmodifiableCollection":   {Name: "java/util/Collections$UnmodifiableCollection", Super: "java/lang/Object", Size: 24},
+		"java/util/Collections$UnmodifiableSet":          {Name: "java/util/Collections$UnmodifiableSet", Super: "java/lang/Object", Size: 24},
+		"java/util/Collections$UnmodifiableList":         {Name: "java/util/Collections$UnmodifiableList", Super: "java/lang/Object", Size: 24},
+		"java/util/Collections$UnmodifiableMap":          {Name: "java/util/Collections$UnmodifiableMap", Super: "java/lang/Object", Size: 24},
+		"java/util/Collections$UnmodifiableSortedSet":    {Name: "java/util/Collections$UnmodifiableSortedSet", Super: "java/lang/Object", Size: 24},
+		"java/util/Collections$UnmodifiableNavigableSet": {Name: "java/util/Collections$UnmodifiableNavigableSet", Super: "java/lang/Object", Size: 24},
+		"java/util/Collections$UnmodifiableSortedMap":    {Name: "java/util/Collections$UnmodifiableSortedMap", Super: "java/lang/Object", Size: 24},
+		"java/util/Collections$UnmodifiableNavigableMap": {Name: "java/util/Collections$UnmodifiableNavigableMap", Super: "java/lang/Object", Size: 24},
+		"java/util/Collections$SynchronizedCollection":   {Name: "java/util/Collections$SynchronizedCollection", Super: "java/lang/Object", Size: 24},
+		"java/util/Collections$SynchronizedSet":          {Name: "java/util/Collections$SynchronizedSet", Super: "java/lang/Object", Size: 24},
+		"java/util/Collections$SynchronizedList":         {Name: "java/util/Collections$SynchronizedList", Super: "java/lang/Object", Size: 24},
+		"java/util/Collections$SynchronizedMap":          {Name: "java/util/Collections$SynchronizedMap", Super: "java/lang/Object", Size: 24},
+		"java/util/Collections$SynchronizedSortedSet":    {Name: "java/util/Collections$SynchronizedSortedSet", Super: "java/lang/Object", Size: 24},
+		"java/util/Collections$SynchronizedNavigableSet": {Name: "java/util/Collections$SynchronizedNavigableSet", Super: "java/lang/Object", Size: 24},
+		"java/util/Collections$SynchronizedSortedMap":    {Name: "java/util/Collections$SynchronizedSortedMap", Super: "java/lang/Object", Size: 24},
+		"java/util/Collections$SynchronizedNavigableMap": {Name: "java/util/Collections$SynchronizedNavigableMap", Super: "java/lang/Object", Size: 24},
+	} {
+		builtinDefs[name] = def
+	}
 }

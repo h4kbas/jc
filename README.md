@@ -239,13 +239,18 @@ Implemented as runtime intrinsics today:
 - `java.util.Arrays.fill` and `Arrays.sort` for primitive and reference arrays
   (single threaded; reference sorts call `Comparable.compareTo`)
 - Native containers: `ArrayList` (full list surface), `HashMap`,
-  `LinkedHashMap`, `IdentityHashMap` (hashed, insertion order; Java 8 `Map`
-  default methods incl. `compute*`/`merge`/`forEach`), `TreeMap` (sorted by
-  natural order or a `Comparator`), `TreeSet`, `PriorityQueue`, `Set`/
-  `Map.Entry`/`values()` views
+  `LinkedHashMap` (insertion or access order, `removeEldestEntry`),
+  `IdentityHashMap` (reference keys), `WeakHashMap` (GC-cleared weak keys),
+  `EnumMap`, `EnumSet`, `BitSet` (ranges, bit operations, array/stream
+  round trips), `TreeMap` (natural/comparator order), `TreeSet`,
+  `LinkedList`, `ArrayDeque` (null rejection, descending iterator,
+  occurrence removal), `PriorityQueue`, `Set`/`Map.Entry`/`values()` views;
+  Java 8 `Map` default methods incl. `compute*`/`merge`/`forEach`
 - `java.util.Collections`: `sort` (natural and comparator), `reverse`, `swap`,
   `frequency`, `emptyList/emptyMap/emptySet`, `singletonList`,
-  `unmodifiableList/Map/Set`; `Optional`; `Objects.requireNonNull/hash/equals`
+  `unmodifiableCollection/List/Set/Map/SortedSet/NavigableSet/SortedMap/
+  NavigableMap`, `synchronizedCollection/List/Set/Map/SortedSet/NavigableSet/
+  SortedMap/NavigableMap`; `Optional`; `Objects.requireNonNull/hash/equals`
 - Text: `String.split`/`matches`/`replaceAll`/`replaceFirst`/`contains`/
   `lastIndexOf`/`join`/`repeat`, `StringBuilder` editing (`insert`, `delete`,
   `replace`, `setCharAt`, `substring`, `setLength`), `Integer/Long/Character

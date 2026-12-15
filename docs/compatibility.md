@@ -67,6 +67,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/ZipArchives.java` | 4 classes | Java 8 | exact stdout | `ZipInputStream` over a JDK-written archive (stored/deflated/dir), `ZipOutputStream` write + read back |
 | `testdata/corpus/ZipFileBasics.java` | 3 classes | Java 8 | exact stdout | `ZipFile` random access: `entries()` enumeration, `getEntry`, `getInputStream` (deflated + stored), `size` |
 | `testdata/corpus/MapCompute.java` | 2 classes | Java 8 | exact stdout | `Map` compute family, `putIfAbsent`/`merge`/`replace`/conditional remove, `forEach`/`replaceAll`, CHM `search`, `TreeMap.getOrDefault` |
+| `testdata/corpus/RemainingCollections.java` | 4 classes | Java 8 | exact stdout | `BitSet`, `EnumMap`/`EnumSet`, `WeakHashMap` GC-cleared keys, identity keys, `LinkedHashMap` access-order/LRU, `ArrayDeque` edge cases, unmodifiable/synchronized wrappers |
 | `testdata/corpus/FilesFind.java` | 3 classes | Java 8 | exact stdout | `Files.find` with attribute predicates and depth limits, `Files.walk(start,depth)`, `isRegularFile` |
 | `testdata/corpus/ChmCompute.java` | 9 classes | Java 8 | exact stdout | `ConcurrentHashMap` compute/computeIfAbsent/computeIfPresent/merge/replace/remove(k,v) |
 | `testdata/corpus/ExceptionalFutures.java` | 9 classes | Java 8 | exact stdout | failed `CompletableFuture` stages: exceptionally/handle/whenComplete, completeExceptionally, join |
@@ -186,13 +187,20 @@ Runtime classes:
   `FileNotFoundException`/`EOFException`, `String.getBytes`,
   `new String(byte[])`
 - `java.util`: `ArrayList` (full list surface), `HashMap`,
-  `IdentityHashMap`, `LinkedHashMap`, `TreeMap` (natural or comparator
+  `IdentityHashMap` (reference keys/values), `LinkedHashMap` (insertion or
+  access order with `removeEldestEntry` LRU hooks), `WeakHashMap` (weak keys
+  cleared by GC), `EnumMap`, `EnumSet` (`allOf`/`noneOf`/`of`/`copyOf`/
+  `complementOf`/`range`), `BitSet` (ranges, bit operations, next/previous
+  bits, array round trips, stream), `TreeMap` (natural or comparator
   order, `firstKey`/`lastKey`), `TreeSet` (`first`/`last`), `LinkedList`
-  and `ArrayDeque` (list/queue/deque operations), `PriorityQueue`
+  and `ArrayDeque` (list/queue/deque operations, null rejection, descending
+  iterator, occurrence removal), `PriorityQueue`
   (`add`/`offer`/`peek`/`poll`/`remove`, comparator constructor), `Iterator`, `Set`,
   `Map.Entry` views, `values()`, `putAll`, `getOrDefault`, `containsValue`,
   `Collections.sort/reverse/swap/frequency/min/max/empty*/singletonList/
-  unmodifiable*`, `newSetFromMap`, `Optional`
+  unmodifiableCollection/List/Set/Map/SortedSet/NavigableSet/SortedMap/
+  NavigableMap, synchronizedCollection/List/Set/Map/SortedSet/NavigableSet/
+  SortedMap/NavigableMap, newSetFromMap`, `Optional`
   (`empty/of/ofNullable/isPresent/isEmpty/get/orElse/orElseGet/ifPresent`),
   `Objects.requireNonNull/hash/equals`
 - `java.util.stream`: `Collection.stream`, `Stream.of`, `map`, `filter`,
@@ -370,8 +378,8 @@ Runtime classes:
   and `ZipFile` read stored and deflated entries (64-bit zip64 archives and
   encrypted entries are not handled); `Deflater` writes stored blocks and
   `Inflater` decodes any deflate stream
-- `java.lang.ref.Cleaner` and `WeakHashMap` are absent; soft references are
-  treated like weak references and cleared promptly
+- `java.lang.ref.Cleaner` is absent; soft references are treated like weak
+  references and cleared promptly
 - `java.util` beyond the classes above: live `TreeMap` view mutation,
   stream short-circuit laziness with infinite sources
 - `invokedynamic` bootstraps other than `LambdaMetafactory`,
