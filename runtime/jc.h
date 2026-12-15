@@ -36,6 +36,9 @@ typedef struct jc_class {
   int32_t iface_count;
   int32_t _pad;
   void *finalizer;             /* compiled finalize()V override, else NULL */
+  const struct jc_class *const *permitted; /* sealed PermittedSubclasses, else NULL */
+  int32_t permitted_count;
+  int32_t _pad2;
 } jc_class;
 
 typedef struct jc_iface_method {
@@ -171,6 +174,17 @@ int64_t jc_d2l(int64_t bits);
 /* classes */
 jc_class *jc_class_of(int64_t obj);
 int32_t jc_instanceof(int64_t obj, jc_class *k);
+int32_t jc_class_isSealed(int64_t cls);
+int64_t jc_class_getPermittedSubclasses(int64_t cls);
+
+/* SwitchBootstraps label tables */
+typedef struct jc_switch_label {
+  int32_t kind;   /* 0 class, 1 string, 2 int */
+  int32_t intval;
+  const void *ptr; /* jc_class* for 0, pointer to interned string slot for 1 */
+} jc_switch_label;
+int32_t jc_switch_type(int64_t target, int32_t restart, const jc_switch_label *labels, int32_t count);
+int32_t jc_switch_enum(int64_t target, int32_t restart, const jc_switch_label *labels, int32_t count);
 void *jc_itab_lookup(jc_class *k, jc_class *iface, const char *name, const char *desc);
 void *jc_itab_lookup_opt(jc_class *k, jc_class *iface, const char *name, const char *desc);
 jc_class *jc_class_for_name(const char *name);

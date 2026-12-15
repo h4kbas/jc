@@ -75,6 +75,7 @@ fallback that makes 100% coverage achievable.
 | Map default methods | done: `putIfAbsent`/`compute*`/`merge`/`replace`/conditional `remove`/`forEach`/`replaceAll` on `Map`/`HashMap`/`LinkedHashMap`/`IdentityHashMap`, `ConcurrentHashMap.search`; fixed `TreeMap.getOrDefault`/`clear` |
 | Files.find / walk depth | done: `Files.find(start,maxDepth,BiPredicate)` (includes the start path, attributes predicates) and `Files.walk(start,maxDepth)`; `BasicFileAttributes.isRegularFile` |
 | Records' generated members | done (W4: `ObjectMethods` lowered to `toString`/`equals`/`hashCode`) |
+| Sealed types and pattern matching | done (W1: `PermittedSubclasses`, `Class.isSealed`/`getPermittedSubclasses`, `instanceof` patterns, switch patterns via `SwitchBootstraps.typeSwitch`/`enumSwitch` with guards, `null`, enum/boxed labels and record deconstruction) |
 | Class loading, general reflection, NIO, sockets, JNI, GUI | **missing** |
 
 ## Definition of done
