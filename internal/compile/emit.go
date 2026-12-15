@@ -161,6 +161,10 @@ func declareRuntime(m *llvm.Module) {
 		{"jc_init", "void", nil},
 		{"jc_register_classes", "void", []string{"ptr", "i32"}},
 		{"jc_exit", "void", []string{"i32"}},
+		{"jc_shutdown", "void", nil},
+		{"jc_runtime_getRuntime", "i64", nil},
+		{"jc_runtime_addShutdownHook", "void", []string{"i64", "i64"}},
+		{"jc_runtime_removeShutdownHook", "i32", []string{"i64", "i64"}},
 		{"jc_system_gc", "void", nil},
 		{"jc_system_runFinalization", "void", nil},
 		{"jc_ref_init_weak", "void", []string{"i64", "i64", "i64"}},
@@ -594,6 +598,10 @@ func declareRuntime(m *llvm.Module) {
 		{"jc_thread_setDaemon", "void", []string{"i64", "i32"}},
 		{"jc_thread_isDaemon", "i32", []string{"i64"}},
 		{"jc_thread_noop", "void", []string{"i64"}},
+		{"jc_thread_setDefaultUncaughtExceptionHandler", "void", []string{"i64"}},
+		{"jc_thread_getDefaultUncaughtExceptionHandler", "i64", nil},
+		{"jc_thread_setUncaughtExceptionHandler", "void", []string{"i64", "i64"}},
+		{"jc_thread_getUncaughtExceptionHandler", "i64", []string{"i64"}},
 		{"jc_thread_priority", "i32", []string{"i64"}},
 		{"jc_file_init_str", "void", []string{"i64", "i64"}},
 		{"jc_file_init_parent_str", "void", []string{"i64", "i64", "i64"}},
@@ -2078,7 +2086,7 @@ func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym
 		argv = llvm.Arg{Type: "i64", Val: "0"}
 	}
 	b.CallVoid("@"+mi.Sym, argv)
-	b.CallVoid("@jc_print_flush")
+	b.CallVoid("@jc_shutdown")
 	b.Ret("i32", "0")
 }
 

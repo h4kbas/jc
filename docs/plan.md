@@ -27,6 +27,7 @@ fallback that makes 100% coverage achievable.
 | Lambdas / method refs / `String` concat | done (W1: `LambdaMetafactory`, `StringConcatFactory`) |
 | Differential corpus gate | done (`TestCorpus` over `testdata/corpus`) |
 | Threads, monitors, `wait`/`notify` | done (W2: pthreads + monitor table, thread-aware GC) |
+| Shutdown hooks and uncaught handlers | done (W2: `Runtime.add/removeShutdownHook`, hooks on `System.exit` and normal exit, default/per-thread uncaught exception handlers) |
 | References and finalization | done (W2: `WeakReference`/`SoftReference`/`PhantomReference`, `ReferenceQueue` on Boehm links, `finalize()` override dispatch, `System.gc`/`runFinalization`) |
 | File/stdio I/O, `System.in`, `PrintWriter` | done (W3: `java.io.File`, streams, text/byte I/O) |
 | `String.format`/`printf` | done (W4 starter: `Formatter` subset) |
