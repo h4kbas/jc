@@ -134,6 +134,11 @@ type World struct {
 	annoClasses    map[string]*annoInstance
 	annoEntities   []*annoEntity
 	hasAnnotations bool
+	// Escape-analysis summaries for reachable bytecode methods, keyed by
+	// method symbol (see escape.go).
+	escSummaries map[string]*escSummary
+	escMethods   map[string]*MethodInfo
+	allocSpecs   map[string]*allocSpec
 	// SwitchTables holds static case-label tables for SwitchBootstraps sites.
 	SwitchTables []switchTable
 }
