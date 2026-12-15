@@ -356,6 +356,7 @@ var builtinDefs = map[string]builtinDef{
 	"void":                        {Name: "void", Super: "java/lang/Object", Size: 8},
 	"java/util/concurrent/CompletionException": {Name: "java/util/concurrent/CompletionException", Super: "java/lang/RuntimeException", Size: 24},
 	"java/util/concurrent/ExecutionException":  {Name: "java/util/concurrent/ExecutionException", Super: "java/lang/Exception", Size: 24},
+	"java/lang/MatchException":                 {Name: "java/lang/MatchException", Super: "java/lang/RuntimeException", Size: 24},
 	"java/lang/NullPointerException":           {Name: "java/lang/NullPointerException", Super: "java/lang/RuntimeException", Size: 24},
 	"java/lang/ArithmeticException":            {Name: "java/lang/ArithmeticException", Super: "java/lang/RuntimeException", Size: 24},
 	"java/lang/ClassCastException":             {Name: "java/lang/ClassCastException", Super: "java/lang/RuntimeException", Size: 24},
@@ -1214,6 +1215,8 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/lang/Class", "getComponentType", "()Ljava/lang/Class;", &Intrinsic{Sym: "jc_class_getComponentType", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("java/lang/Class", "getInterfaces", "()[Ljava/lang/Class;", &Intrinsic{Sym: "jc_null_obj", Ret: "i64", Instance: true})
 	add("java/lang/Class", "getSuperclass", "()Ljava/lang/Class;", &Intrinsic{Sym: "jc_class_getSuperclass", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/lang/Class", "isSealed", "()Z", &Intrinsic{Sym: "jc_class_isSealed", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/lang/Class", "getPermittedSubclasses", "()[Ljava/lang/Class;", &Intrinsic{Sym: "jc_class_getPermittedSubclasses", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"[Ljava/lang/Class;"}})
 	add("java/lang/Class", "isArray", "()Z", &Intrinsic{Sym: "jc_class_isArray", Ret: "i32", Params: []string{"ptr"}, Instance: true})
 	add("java/lang/Class", "isPrimitive", "()Z", &Intrinsic{Sym: "jc_class_isPrimitive", Ret: "i32", Params: []string{"i64"}, Instance: true})
 	add("java/lang/Class", "getComponentType", "()Ljava/lang/Class;", &Intrinsic{Sym: "jc_class_getComponentType", Ret: "i64", Params: []string{"i64"}, Instance: true})
@@ -2107,19 +2110,30 @@ func buildIntrinsics() map[string]*Intrinsic {
 		sm(owner, "signalAll", "()V", "jc_condition_signalAll", "void")
 	}
 
-	// Comparator.comparing/comparingInt/thenComparing*/reversed.
+	// Comparator.comparing/comparingInt/thenComparing*/reversed and null helpers.
 	cmpCmpReq := []string{"java/util/Comparator", "java/util/function/Function",
 		"java/util/function/ToIntFunction"}
+	cmpOnlyReq := []string{"java/util/Comparator"}
 	add("java/util/Comparator", "comparing", "(Ljava/util/function/Function;)Ljava/util/Comparator;",
 		&Intrinsic{Sym: "jc_comparator_comparing", Ret: "i64", Params: []string{"i64"}, Requires: cmpCmpReq})
+	add("java/util/Comparator", "comparing", "(Ljava/util/function/Function;Ljava/util/Comparator;)Ljava/util/Comparator;",
+		&Intrinsic{Sym: "jc_comparator_comparing_cmp", Ret: "i64", Params: []string{"i64", "i64"}, Requires: cmpCmpReq})
 	add("java/util/Comparator", "comparingInt", "(Ljava/util/function/ToIntFunction;)Ljava/util/Comparator;",
 		&Intrinsic{Sym: "jc_comparator_comparing_int", Ret: "i64", Params: []string{"i64"}, Requires: cmpCmpReq})
+	add("java/util/Comparator", "thenComparing", "(Ljava/util/Comparator;)Ljava/util/Comparator;",
+		&Intrinsic{Sym: "jc_comparator_then_comparing_comparator", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: cmpOnlyReq})
 	add("java/util/Comparator", "thenComparing", "(Ljava/util/function/Function;)Ljava/util/Comparator;",
 		&Intrinsic{Sym: "jc_comparator_then_comparing", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: cmpCmpReq})
+	add("java/util/Comparator", "thenComparing", "(Ljava/util/function/Function;Ljava/util/Comparator;)Ljava/util/Comparator;",
+		&Intrinsic{Sym: "jc_comparator_then_comparing_cmp", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: cmpCmpReq})
 	add("java/util/Comparator", "thenComparingInt", "(Ljava/util/function/ToIntFunction;)Ljava/util/Comparator;",
 		&Intrinsic{Sym: "jc_comparator_then_comparing_int", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: cmpCmpReq})
 	add("java/util/Comparator", "reversed", "()Ljava/util/Comparator;",
 		&Intrinsic{Sym: "jc_comparator_reversed_cmp", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: cmpCmpReq})
+	add("java/util/Comparator", "nullsFirst", "(Ljava/util/Comparator;)Ljava/util/Comparator;",
+		&Intrinsic{Sym: "jc_comparator_nulls_first", Ret: "i64", Params: []string{"i64"}, Requires: cmpOnlyReq})
+	add("java/util/Comparator", "nullsLast", "(Ljava/util/Comparator;)Ljava/util/Comparator;",
+		&Intrinsic{Sym: "jc_comparator_nulls_last", Ret: "i64", Params: []string{"i64"}, Requires: cmpOnlyReq})
 
 	// java.util.zip checksums.
 	for _, cs := range []struct{ owner, init, update1, updateArr, value string }{

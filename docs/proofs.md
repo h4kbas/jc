@@ -201,6 +201,32 @@ line2|1|val
 `StringConcatFactory` call sites are lowered to `StringBuilder` appends, so
 `--release 9` and newer compile without the previous `invokedynamic` rejection.
 
+## ConstantBootstraps and class-file versions
+
+`TestConstantBootstraps` generates a class file with `CONSTANT_Dynamic` entries
+using `java.lang.invoke.ConstantBootstraps` and compares native output with
+HotSpot:
+
+```
+2147483647
+42
+GREEN
+null
+int
+42
+44
+42
+hi
+42
+```
+
+The cases cover `getStaticFinal` (both overloads, including an intrinsic JDK
+constant and a user `static final` field), `enumConstant`, `nullConstant`,
+`primitiveClass`, `explicitCast` (narrowing, widening and boxing) and `invoke`
+through a static method handle. `internal/classfile` tests parse major versions
+45 through 69, preview minor `0xFFFF`, and reject versions outside the range or
+invalid minor versions for major 56+.
+
 ## Collections, text and time-adjacent APIs (W4)
 
 ```
@@ -988,11 +1014,44 @@ done
 ```
 
 `Comparator.comparing`/`comparingInt` allocate a generated
-`jc/ComparatorImpl` (key extractor, tie-break extractor and reversed flag; the
-`compare` body calls the `Function`/`ToIntFunction` through the itab and falls
-back to `jc_natural_compare`). `thenComparing` copies the primary extractor and
-adds a tie-break one, `reversed` flips the flag. `Arrays.sort(T[], Comparator)`
-was added at the same time. `TestCorpus/ComparatorChain` compares with HotSpot.
+`jc/ComparatorImpl` backed by an immutable list of runtime comparison steps
+(key extraction, sub-comparator, null policy or negation). The generated
+`compare` body delegates to `jc_comparator_compare`, which calls
+`Function`/`ToIntFunction`/`Comparator` through their itabs and falls back to
+`jc_natural_compare`; `Arrays.sort(T[], Comparator)` uses the same comparator
+interface. `TestCorpus/ComparatorChain` compares with HotSpot.
+
+## Comparator tail (W4)
+
+```
+$ ./build/jc build -o cmpt testdata/corpus/ComparatorTail.java && ./cmpt
+age+name=[ai/27, bo/27, cy/27, bo/31, ana/34, di/41]
+revAge+name=[di/41, ana/34, bo/31, ai/27, bo/27, cy/27]
+revAll=[di/41, ana/34, bo/31, cy/27, bo/27, ai/27]
+descAge+name=[di/41, ana/34, bo/31, ai/27, bo/27, cy/27]
+name+descAge=[ai/27, ana/34, bo/31, bo/27, cy/27, di/41]
+age+descName=[cy/27, bo/27, ai/27, bo/31, ana/34, di/41]
+descName=[di/41, cy/27, bo/27, bo/31, ana/34, ai/27]
+age+custom=[cy/27, bo/27, ai/27, bo/31, ana/34, di/41]
+nullsFirst=[null, null, apple, fig, kiwi, pear]
+nullsLast=[apple, fig, kiwi, pear, null, null]
+nullsFirstRev=[pear, kiwi, fig, apple, null, null]
+nullsFirstDesc=[null, null, pear, kiwi, fig, apple]
+nullsFirstNull=[null, null, b, a, c]
+len+desc=[fig, plum, pear, kiwi, apple]
+natural+desc=[apple, fig, kiwi, pear, plum]
+pq=z/5 x/5 y/3
+tree=[n/2, a/9, m/9, o/9]
+done
+```
+
+`thenComparing(Comparator)` appends a sub-comparator step, while
+`thenComparing(Function, Comparator)` and `Comparator.comparing(Function,
+Comparator)` use the supplied comparator for extracted keys. `nullsFirst` and
+`nullsLast` wrap any comparator (including `null`, which treats non-null values
+as equal), and `reversed()` negates the comparator it is called on, so a
+downstream tie-break added afterwards stays in forward order.
+`TestCorpus/ComparatorTail` compares with HotSpot.
 
 ## Stack traces with line numbers (W11)
 
@@ -1261,6 +1320,46 @@ seconds for `toInstant`, `ofInstant` and `withZoneSameInstant`. Named IANA zones
 and DST are not modelled (documented). `TestCorpus/ZonedDateTimeBasics`
 compares with HotSpot.
 
+## Sealed types and pattern matching (W1)
+
+```
+$ ./build/jc build -release 17 -o sp testdata/corpus/SealedPatterns.java && ./sp
+big circle 3.0 area=27.0
+circle 1.0 area=3.0
+square 4.0 area=16.0
+rect 2.0x5.0 area=10.0
+2.0 false
+false
+dog cat
+true true false
+true
+true true true true true false
+$ ./build/jc build -release 21 -o swp testdata/corpus/SwitchPatterns.java && ./swp
+num 5 = 5
+pair 2,3 = 5
+other = 6
+other = -9
+num 3 | num 3
+big num 20 | num 20
+pair 1,2 | add 1+2
+str hi | none
+long hello | none
+int 7 | none
+color GREEN | none
+null | none
+other | none
+rgnoneb
+one two other null
+4Num[v=6]
+```
+
+`SealedPatterns` covers sealed interfaces and classes at `--release 17`, `instanceof`
+type patterns and `Class.isSealed`/`getPermittedSubclasses`; `SwitchPatterns`
+covers `SwitchBootstraps.typeSwitch`/`enumSwitch` at `--release 21` with guards
+(restart indices), `null`, enum and boxed-constant labels, record deconstruction
+and exhaustive sealed switches. `TestCorpus/SealedPatterns` and
+`TestCorpus/SwitchPatterns` require byte-identical stdout from HotSpot.
+
 ## Java 11 string helpers (W4)
 
 ```
@@ -1486,3 +1585,20 @@ queues (objects with finalizers run after weak links clear and before phantom
 links clear). `TestReferencesAndFinalization` checks the whole lifecycle,
 including inherited finalizers, a blocking `ReferenceQueue.remove` on another
 thread, and manual `clear`/`enqueue`.
+
+## Bytecode verifier (W1)
+
+`internal/compile/verify.go` validates methods before lowering. For class-file
+versions 51+ (and version 50 when a `StackMapTable` is present) it parses and
+validates every stack map frame, installs declared frames as authoritative,
+checks fallthrough/branch/exception-handler frame assignability, and verifies
+every instruction including framed dead code. It tracks full JVM verification
+types for locals and operand stack (including category-2 slots, uninitialized
+objects/`uninitializedThis`, array element types and reference assignability),
+enforces `max_locals`/`max_stack`, and requires stack map frames at branch
+targets, handlers and instructions after unconditional transfers. Older class
+files use reachable dataflow inference with type merging; unreachable legacy
+instructions are not lowered. `go test ./internal/compile` covers valid and
+malformed StackMapTables, branch/handler type mismatches, local type checks,
+uninitialized-object rules, unreachable code, stack/local limits and legacy
+version 49/50 behavior.

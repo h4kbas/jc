@@ -15,7 +15,7 @@ fallback that makes 100% coverage achievable.
 | Area | Status |
 | --- | --- |
 | Class file parser (CP, attributes, Code) | done (`internal/classfile`) |
-| Bytecode analysis, stack kinds | done (`internal/compile/analyze.go`) |
+| Bytecode verifier | done (`internal/compile/verify.go`: StackMapTable validation, full verification types, type merging, locals/stack/max limits, handler frames, unreachable-code checks; legacy inference for class versions <50) |
 | Lowering, i64 slots, `mem2reg` | done (`internal/compile/lower.go`) |
 | Reachability (only reachable methods) | done (`internal/compile/reach.go`) |
 | Layout, vtables, itables, lazy clinit | done (`internal/compile/world.go`) |
@@ -51,7 +51,7 @@ fallback that makes 100% coverage achievable.
 | Priority/Synchronous queues | done: `PriorityBlockingQueue` (natural order and Comparator) and `SynchronousQueue` handshakes |
 | UDP | done: `DatagramSocket`/`DatagramPacket` send, receive, sliced payloads, SO_TIMEOUT, packet accessors |
 | HTTP request bodies | done: `setRequestMethod`/`setRequestProperty`/`setDoOutput`/`getOutputStream` for POST/PUT with Content-Length |
-| Comparator chains | done: `Comparator.comparing`/`comparingInt`/`thenComparing`/`thenComparingInt`/`reversed` via a generated comparator class, plus `Arrays.sort(T[], Comparator)` |
+| Comparator chains | done: `Comparator.comparing`/`comparingInt`/`thenComparing`/`thenComparingInt`/`reversed`, `thenComparing(Comparator)`, downstream key-comparator overloads and `nullsFirst`/`nullsLast` via a generated comparator class, plus `Arrays.sort(T[], Comparator)` |
 | CHM compute family | done: `computeIfAbsent`/`computeIfPresent`/`compute`/`merge`/`replace`/conditional `remove` on `ConcurrentHashMap` |
 | Exceptional futures | done: `exceptionally`/`handle`/`whenComplete`/`completeExceptionally`; failures propagate through chains and `join` throws `CompletionException` |
 | Handler pc fix | done: intrinsics now record the call-site pc, so exceptions raised inside runtime helpers are caught by the right handler range |
@@ -76,6 +76,7 @@ fallback that makes 100% coverage achievable.
 | Map default methods | done: `putIfAbsent`/`compute*`/`merge`/`replace`/conditional `remove`/`forEach`/`replaceAll` on `Map`/`HashMap`/`LinkedHashMap`/`IdentityHashMap`, `ConcurrentHashMap.search`; fixed `TreeMap.getOrDefault`/`clear` |
 | Files.find / walk depth | done: `Files.find(start,maxDepth,BiPredicate)` (includes the start path, attributes predicates) and `Files.walk(start,maxDepth)`; `BasicFileAttributes.isRegularFile` |
 | Records' generated members | done (W4: `ObjectMethods` lowered to `toString`/`equals`/`hashCode`) |
+| Sealed types and pattern matching | done (W1: `PermittedSubclasses`, `Class.isSealed`/`getPermittedSubclasses`, `instanceof` patterns, switch patterns via `SwitchBootstraps.typeSwitch`/`enumSwitch` with guards, `null`, enum/boxed labels and record deconstruction) |
 | Class loading, general reflection, NIO, sockets, JNI, GUI | **missing** |
 
 ## Definition of done
@@ -308,8 +309,9 @@ the JVM additionally requires every item below (tracked as cards on the JC
 board; todo/backlog columns):
 
 - **Frontend and language**: class-file versions 45-69 + preview flags;
-  complete verifier (StackMapTable, type merging, unreachable code, legacy
-  jsr/ret, wide); default/static interface methods and invokespecial rules;
+  legacy jsr/ret verifier support (StackMapTable, type merging, unreachable
+  code and wide instructions are done); default/static interface methods and
+  invokespecial rules;
   nestmates, inner/enclosing metadata, generic signatures and bridges;
   repeatable/type-use annotations; records, sealed types, pattern matching,
   switch expressions, text blocks, hidden classes, ConstantDynamic; JPMS

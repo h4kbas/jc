@@ -40,6 +40,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/UdpBasics.java` | 2 classes | Java 8 | exact stdout | `DatagramSocket`/`DatagramPacket` loopback send/receive, sliced payload, accessors |
 | `testdata/corpus/HttpPost.java` | 3 classes | Java 8 | exact stdout | `HttpURLConnection` POST/PUT with request bodies, custom headers, response body against a loopback server |
 | `testdata/corpus/ComparatorChain.java` | 10 classes | Java 8 | exact stdout | `Comparator.comparing`/`comparingInt`/`thenComparing`/`reversed` with sort, `PriorityQueue`, `TreeMap`, `Arrays.sort` |
+| `testdata/corpus/ComparatorTail.java` | 2 classes | Java 8 | exact stdout | `thenComparing(Comparator)`, downstream key-comparator forms, `nullsFirst`/`nullsLast`, chained reversed/nulled comparators |
 | `testdata/corpus/StackTraces.java` | 2 classes | Java 8 | exact stdout | `getStackTrace` frames (class/method/file/line), repeated calls, recursion depth |
 | `testdata/corpus/NioFiles.java` | 9 classes | Java 8 | exact stdout | `Files.lines/list/walk`, `newInputStream`/`newOutputStream`, `File.toPath`, `Path.relativize`, `Stream.reduce`, try-with-resources |
 | `testdata/corpus/ReflectionTypes.java` | 5 classes | Java 8 | exact stdout | method/constructor/field types, primitive classes, `Array.newInstance/get/set`, `getComponentType` |
@@ -67,7 +68,10 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/ScannerBasics.java` | 1 class | Java 8 | exact stdout | `Scanner` over strings/files, custom delimiter, typed tokens |
 | `testdata/corpus/ProxyBasics.java` | 5 classes | Java 8 | exact stdout | `Proxy.newProxyInstance`, `InvocationHandler`, argument boxing, `isProxyClass`, `getInvocationHandler` |
 | `testdata/corpus/AnnotationBasics.java` | 6 classes | Java 8 | exact stdout | `@Retention(RUNTIME)` annotations on class/method/field, defaults, `annotationType()` |
+| `testdata/corpus/SealedPatterns.java` | 7 classes | Java 17 | exact stdout | sealed interfaces/classes, `PermittedSubclasses`, `Class.isSealed`/`getPermittedSubclasses`, `instanceof` patterns |
+| `testdata/corpus/SwitchPatterns.java` | 9 classes | Java 21 | exact stdout | switch patterns with guards, `null`, records/deconstruction, enum and boxed switch, `SwitchBootstraps` |
 | `internal/e2e/TestModernRelease` | 3 classes | Java 17 | exact stdout | text blocks, switch expressions, records (generated `toString`/`equals`/`hashCode`) |
+| `internal/e2e/TestConstantBootstraps` | 3 classes | Java 21 | exact stdout | `ConstantBootstraps` dynamic constants (`getStaticFinal`, `enumConstant`, `primitiveClass`, `nullConstant`, `explicitCast`, `invoke`) |
 
 Run all of it:
 
@@ -98,7 +102,10 @@ object graph escapes into the World/Contact structures and stays on the GC heap.
 
 ## Supported JDK surface
 
-Language: classes, interfaces, inheritance, fields, statics, constructors,
+Language: bytecode verification (StackMapTable frames, type merging, locals and
+operand-stack limits, exception-handler frames, unreachable-code checks, with
+legacy type inference for pre-Java-6 class files), classes, interfaces,
+inheritance, fields, statics, constructors,
 arrays (all primitive types and reference arrays, multi-dimensional), varargs,
 boxing/unboxing, `switch` (tables/lookups), string switches, enums, enhanced
 `for` over arrays, try/catch/finally, multi-catch, rethrow, `assert`,
@@ -106,7 +113,15 @@ lambdas, method and constructor references (`invokedynamic` through
 `LambdaMetafactory`), `String` concatenation through `StringConcatFactory`
 (`--release 9` and newer), text blocks, switch expressions, records including the
 compiler-generated `toString`/`equals`/`hashCode` (`ObjectMethods`
-bootstrap).
+bootstrap), sealed classes/interfaces (`PermittedSubclasses` metadata and
+`Class.isSealed`/`getPermittedSubclasses`), `instanceof` type patterns,
+switch patterns (`SwitchBootstraps.typeSwitch`/`enumSwitch` including guards,
+`null`, enum and boxed-constant labels, and record deconstruction), and
+dynamic constants through `ConstantBootstraps` (`nullConstant`,
+`primitiveClass`, `enumConstant`, `getStaticFinal`, `explicitCast`, `invoke`).
+Class files with major versions 45–69 are accepted,
+including preview class files using minor version `0xFFFF` (`jc build
+-enable-preview` passes `--enable-preview` to `javac`).
 
 Runtime classes:
 
@@ -161,8 +176,8 @@ Runtime classes:
   `IntStream.range`/`rangeClosed`/`of`/`map`/`filter`/`forEach`/`sum`/`count`/
   `boxed`/`toArray`; `Comparator.naturalOrder`/`reverseOrder`, key-extractor
   chains (`comparing`, `comparingInt`, `thenComparing`, `thenComparingInt`,
-  `reversed`) implemented by a generated comparator class (evaluation is
-  eager, not lazy)
+  `reversed`, downstream key-comparator overloads, `nullsFirst`/`nullsLast`)
+  implemented by a generated comparator class (evaluation is eager, not lazy)
 - Text: `String.split` (with limit), `matches`, `replaceAll`,
   `replaceFirst`, `contains`, `lastIndexOf`, `join`, `repeat` (`--release 11`),
   `String.valueOf(char[],int,int)`, `Integer/Long/Character.compare`,
@@ -333,11 +348,12 @@ Runtime classes:
 - `java.lang.ref.Cleaner` and `WeakHashMap` are absent; soft references are
   treated like weak references and cleared promptly
 - `java.util` beyond the classes above: live `TreeMap` view mutation,
-  stream short-circuit laziness with infinite sources,
-  `Comparator.thenComparing(Comparator)`/`nullsFirst`/`nullsLast`
+  stream short-circuit laziness with infinite sources
 - `invokedynamic` bootstraps other than `LambdaMetafactory`,
-  `StringConcatFactory` and `ObjectMethods` (for example
-  `ConstantBootstraps`)
+  `StringConcatFactory`, `ObjectMethods`, `ConstantBootstraps` and
+  `SwitchBootstraps`; the `ConstantBootstraps` VarHandle factories
+  (`fieldVarHandle`, `staticFieldVarHandle`, `arrayVarHandle`) are not
+  implemented
 - Reflection beyond the compiled classes: custom class loaders and dynamically
   generated bytecode. Generated proxies implement every
   interface in the compiled world, so `instanceof` checks against interfaces a

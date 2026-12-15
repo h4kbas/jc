@@ -230,7 +230,7 @@ func (w *World) buildEscapeSummaries() error {
 			if mi == nil || !w.IsReached(mi.Sym) {
 				continue
 			}
-			an, err := Analyze(ci.CF, m)
+			an, err := analyze(ci.CF, m, w)
 			if err != nil {
 				return err
 			}

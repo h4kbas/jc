@@ -17,7 +17,7 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 		return nil, err
 	}
 	w.allocSpecs = map[string]*allocSpec{}
-	mod.AddType("%jc_class = type { ptr, ptr, i32, i32, i32, i32, ptr, ptr, ptr, i32, i32, ptr }")
+	mod.AddType("%jc_class = type { ptr, ptr, i32, i32, i32, i32, ptr, ptr, ptr, i32, i32, ptr, ptr, i32, i32 }")
 	mod.AddType("%jc_iface_method = type { ptr, ptr, ptr }")
 	mod.AddType("%jc_iface_map = type { ptr, i32, i32, ptr }")
 	mod.AddType("%jc_run_entry = type { ptr, ptr }")
@@ -27,6 +27,7 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 	mod.AddType("%jc_resource = type { ptr, ptr, i32 }")
 	mod.AddType("%jc_proxy_method = type { ptr, ptr, ptr, i32, i32 }")
 	mod.AddType("%jc_annotation = type { ptr, ptr, i32, ptr, ptr }")
+	mod.AddType("%jc_switch_label = type { i32, i32, ptr }")
 
 	// Method bodies first: lowering discovers string and raw-string constants.
 	for _, name := range w.Order {
@@ -99,6 +100,7 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 	resSym, resCount := w.EmitResources(mod)
 
 	w.emitClassMeta(mod)
+	w.emitSwitchTables(mod)
 	w.emitStatics(mod)
 	w.emitClassTable(mod)
 	w.emitClassInits(mod)
@@ -429,6 +431,10 @@ func declareRuntime(m *llvm.Module) {
 		{"jc_class_getSuperclass", "i64", []string{"i64"}},
 		{"jc_class_getComponentType", "i64", []string{"i64"}},
 		{"jc_class_isArray", "i32", []string{"ptr"}},
+		{"jc_class_isSealed", "i32", []string{"i64"}},
+		{"jc_class_getPermittedSubclasses", "i64", []string{"i64"}},
+		{"jc_switch_type", "i32", []string{"i64", "i32", "ptr", "i32"}},
+		{"jc_switch_enum", "i32", []string{"i64", "i32", "ptr", "i32"}},
 		{"jc_modifier_isStatic", "i32", []string{"i32"}},
 		{"jc_modifier_isPublic", "i32", []string{"i32"}},
 		{"jc_modifier_isTransient", "i32", []string{"i32"}},
@@ -1633,11 +1639,17 @@ func declareRuntime(m *llvm.Module) {
 		{"jc_coll_to_string", "i64", []string{"i64"}},
 		{"jc_comparator_natural", "i64", nil},
 		{"jc_natural_compare", "i32", []string{"i64", "i64"}},
+		{"jc_comparator_compare", "i32", []string{"i64", "i64", "i64"}},
 		{"jc_comparator_comparing", "i64", []string{"i64"}},
+		{"jc_comparator_comparing_cmp", "i64", []string{"i64", "i64"}},
 		{"jc_comparator_comparing_int", "i64", []string{"i64"}},
 		{"jc_comparator_then_comparing", "i64", []string{"i64", "i64"}},
+		{"jc_comparator_then_comparing_cmp", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_comparator_then_comparing_comparator", "i64", []string{"i64", "i64"}},
 		{"jc_comparator_then_comparing_int", "i64", []string{"i64", "i64"}},
 		{"jc_comparator_reversed_cmp", "i64", []string{"i64"}},
+		{"jc_comparator_nulls_first", "i64", []string{"i64"}},
+		{"jc_comparator_nulls_last", "i64", []string{"i64"}},
 
 		{"jc_comparator_reverse", "i64", nil},
 		{"jc_stream_source", "i64", []string{"i64"}},
@@ -1831,13 +1843,14 @@ func (w *World) emitClassMeta(m *llvm.Module) {
 				entries = append(entries, fmt.Sprintf("%%jc_iface_method { ptr @raw.%d, ptr @raw.%d, ptr @%s }",
 					w.RawID(mm.Name), w.RawID(mm.Desc), mm.Sym))
 			}
-			if len(entries) == 0 {
-				continue
+			methodsPtr := "null"
+			if len(entries) > 0 {
+				methodsPtr = methods
+				m.AddGlobal(fmt.Sprintf("%s = internal global [%d x %%jc_iface_method] [%s]",
+					methods, len(entries), strings.Join(entries, ", ")))
 			}
-			m.AddGlobal(fmt.Sprintf("%s = internal global [%d x %%jc_iface_method] [%s]",
-				methods, len(entries), strings.Join(entries, ", ")))
 			maps = append(maps, fmt.Sprintf("%%jc_iface_map { ptr @%s, i32 %d, i32 0, ptr %s }",
-				classSym(im.Iface.Name), len(entries), methods))
+				classSym(im.Iface.Name), len(entries), methodsPtr))
 		}
 		if len(maps) > 0 {
 			ifaces = "ptr @" + ifaceSym(name)
@@ -1849,8 +1862,26 @@ func (w *World) emitClassMeta(m *llvm.Module) {
 		if fm := w.resolveFinalizeMI(ci); fm != nil && w.IsReached(fm.Sym) {
 			fin = "ptr @" + fm.Sym
 		}
-		m.AddGlobal(fmt.Sprintf("@%s = internal global %%jc_class { ptr %s, %s, i32 %d, i32 %d, i32 %d, i32 0, %s, %s, %s, i32 %d, i32 0, %s }",
-			classSym(name), nameRef, super, kind, size, vtLen, vt, comp, ifaces, ifCount, fin))
+		sealed := 0
+		permitted := "ptr null"
+		permittedCount := 0
+		if ci.CF != nil && ci.CF.Sealed {
+			sealed = 1
+			var entries []string
+			for _, p := range ci.CF.Permitted {
+				if _, ok := idx[p]; ok {
+					entries = append(entries, "ptr @"+classSym(p))
+				}
+			}
+			if len(entries) > 0 {
+				permitted = "ptr @" + permittedSym(name)
+				permittedCount = len(entries)
+				m.AddGlobal(fmt.Sprintf("@%s = internal global [%d x ptr] [%s]",
+					permittedSym(name), len(entries), strings.Join(entries, ", ")))
+			}
+		}
+		m.AddGlobal(fmt.Sprintf("@%s = internal global %%jc_class { ptr %s, %s, i32 %d, i32 %d, i32 %d, i32 %d, %s, %s, %s, i32 %d, i32 0, %s, %s, i32 %d, i32 0 }",
+			classSym(name), nameRef, super, kind, size, vtLen, sealed, vt, comp, ifaces, ifCount, fin, permitted, permittedCount))
 	}
 }
 

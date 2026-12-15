@@ -139,6 +139,8 @@ type World struct {
 	escSummaries map[string]*escSummary
 	escMethods   map[string]*MethodInfo
 	allocSpecs   map[string]*allocSpec
+	// SwitchTables holds static case-label tables for SwitchBootstraps sites.
+	SwitchTables []switchTable
 }
 
 func NewWorld(l *Loader) *World {
@@ -759,9 +761,9 @@ func (w *World) buildVtables() {
 			for _, om := range objectIfaceMethods {
 				appendMethod(om[0], om[1])
 			}
-			if len(methods) > 0 {
-				ci.IfaceMaps = append(ci.IfaceMaps, IfaceMap{Iface: in, Methods: methods})
-			}
+			// Keep the interface identity even when no method of it is reachable;
+			// instanceof and class metadata depend on the iface map entry.
+			ci.IfaceMaps = append(ci.IfaceMaps, IfaceMap{Iface: in, Methods: methods})
 		}
 	}
 }
@@ -961,6 +963,8 @@ func staticSym(owner, name, desc string) string {
 
 func classSym(name string) string { return "CL_" + mangle(name) }
 
+func permittedSym(name string) string { return "PERM_" + mangle(name) }
+
 func initFlagSym(name string) string { return "JC_IF_" + mangle(name) }
 
 func ensureSym(name string) string { return "JC_ENSURE_" + mangle(name) }
@@ -1026,6 +1030,11 @@ func referenced(cf *classfile.Class) []string {
 			_, name, desc := cf.Pool.InvokeDynamic(uint16(i))
 			_ = name
 			addDesc(desc)
+		case classfile.TagDynamic:
+			_, _, desc := cf.Pool.Dynamic(uint16(i))
+			if t, err := classfile.ParseFieldType(desc); err == nil {
+				addType(t)
+			}
 		case classfile.TagString:
 			// string constants are interned later
 		}
