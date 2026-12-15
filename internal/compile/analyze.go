@@ -292,6 +292,13 @@ func simulate(cf *classfile.Class, in classfile.Instr, before []byte) ([]byte, [
 			push(kDouble)
 		case classfile.TagString, classfile.TagClass, classfile.TagMethodType, classfile.TagMethodHandle:
 			push(kRef)
+		case classfile.TagDynamic:
+			_, name, desc := cf.Pool.Dynamic(in.Idx)
+			t, err := classfile.ParseFieldType(desc)
+			if err != nil {
+				return nil, nil, fmt.Errorf("dynamic constant %s: %w", name, err)
+			}
+			push(kindOfType(t))
 		default:
 			return nil, nil, fmt.Errorf("unsupported ldc constant tag %d", cf.Pool.Tag(in.Idx))
 		}

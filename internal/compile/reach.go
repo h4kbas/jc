@@ -53,6 +53,57 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 	}
 
+	markConstantPlan := func(plan *constantBootstrapPlan) {
+		switch plan.Kind {
+		case "primitiveClass":
+			w.mustClass(plan.PrimClass)
+		case "enumConstant", "getStaticFinal":
+			if plan.Owner != "" {
+				if ci := w.mustClass(plan.Owner); ci != nil && ci.CF != nil {
+					addInit(ci)
+				}
+			}
+		case "invoke":
+			owner, name, desc := plan.HandleOwn, plan.HandleName, plan.HandleDesc
+			if plan.HandleKind == 8 {
+				owner = plan.HandleOwn
+				name = "<init>"
+				desc = ctorDescOf(plan.HandleDesc)
+			}
+			if intr := w.intrinsicFor(owner, name, desc); intr != nil {
+				for _, req := range intr.Requires {
+					w.mustClass(req)
+				}
+				if strings.HasPrefix(intr.Sym, "jc_reflect_") {
+					w.reflection = true
+				}
+				switch intr.Sym {
+				case "jc_thread_start":
+					addImpls("run", "()V")
+					w.mustClass("java/lang/Thread")
+					w.mustClass("java/lang/Runnable")
+				case "jc_print_stack_trace", "jc_throwable_getStackTrace":
+					w.Traces = true
+				}
+				if stringifyIntrinsics[intr.Sym] {
+					addImpls("toString", "()Ljava/lang/String;")
+				}
+				return
+			}
+			if plan.HandleKind == 5 || plan.HandleKind == 9 {
+				addImpls(name, desc)
+			}
+			if callee, err := w.lookupMethod(owner, name, desc); err == nil {
+				add(callee)
+				if plan.HandleKind == 6 || plan.HandleKind == 7 || plan.HandleKind == 8 {
+					addInit(callee.Owner)
+				}
+			} else if ci := w.mustClass(owner); ci != nil && plan.HandleKind == 8 {
+				addInit(ci)
+			}
+		}
+	}
+
 	add(entry)
 	if entry != nil {
 		addInit(entry.Owner)
@@ -360,7 +411,23 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							addInit(callee.Owner)
 						}
 					}
+				case classfile.OpLdc, classfile.OpLdcW, classfile.OpLdc2W:
+					if mi.Owner.CF.Pool.Tag(in.Idx) == classfile.TagDynamic {
+						if plan, err := w.planConstantBootstrap(mi.Owner.CF, in.Idx); err == nil {
+							markConstantPlan(plan)
+						}
+					}
 				case classfile.OpInvokedynamic:
+					bsmIdx, _, _ := mi.Owner.CF.Pool.InvokeDynamic(in.Idx)
+					if bsm := mi.Owner.CF.Bootstrap(bsmIdx); bsm != nil {
+						_, owner, _, _ := mi.Owner.CF.Pool.MethodHandle(bsm.MethodHandle)
+						if owner == "java/lang/invoke/ConstantBootstraps" {
+							if plan, err := w.planConstantBootstrap(mi.Owner.CF, in.Idx); err == nil {
+								markConstantPlan(plan)
+							}
+							continue
+						}
+					}
 					if rm, ok := w.recordSite(mi.Owner.CF, in.Idx); ok {
 						w.mustClass(rm.Class)
 						for _, part := range rm.Parts {

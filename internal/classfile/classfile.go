@@ -51,6 +51,14 @@ const (
 	AccModule       = 0x8000
 )
 
+// Supported class-file versions. Java 1.1 is major 45 and Java 25 is major 69.
+// Preview class files use minor version 0xFFFF (JVMS 4.1).
+const (
+	MinMajorVersion     = 45
+	MaxMajorVersion     = 69
+	PreviewMinorVersion = 0xFFFF
+)
+
 type entry struct {
 	tag uint8
 	a   uint16
@@ -191,6 +199,17 @@ func (p Pool) InvokeDynamic(i uint16) (bsm uint16, name, desc string) {
 	return e.a, name, desc
 }
 
+// Dynamic returns the bootstrap method index and constant name/descriptor for
+// a CONSTANT_Dynamic (condy) entry.
+func (p Pool) Dynamic(i uint16) (bsm uint16, name, desc string) {
+	if int(i) >= len(p) || p[i].tag != TagDynamic {
+		return 0, "", ""
+	}
+	e := p[i]
+	name, desc = p.NameAndType(e.b)
+	return e.a, name, desc
+}
+
 // Attribute is a raw class, field, method or code attribute.
 type Attribute struct {
 	Name string
@@ -236,6 +255,7 @@ type BootstrapMethod struct {
 
 type Class struct {
 	Minor, Major uint16
+	Preview      bool
 	Pool         Pool
 	AccessFlags  uint16
 	Name         string
@@ -252,6 +272,10 @@ type Class struct {
 }
 
 func (c *Class) IsInterface() bool { return c.AccessFlags&AccInterface != 0 }
+
+// IsPreview reports whether the class file carries the preview-feature minor
+// version flag.
+func (c *Class) IsPreview() bool { return c.Major >= 56 && c.Minor == PreviewMinorVersion }
 
 func (c *Class) Method(name, desc string) *Method {
 	for _, m := range c.Methods {
@@ -308,6 +332,14 @@ func Parse(data []byte) (c *Class, err error) {
 	c = &Class{}
 	c.Minor = r.u2()
 	c.Major = r.u2()
+	if c.Major < MinMajorVersion || c.Major > MaxMajorVersion {
+		return nil, fmt.Errorf("classfile: unsupported class file version %d.%d (supported major versions %d-%d)",
+			c.Major, c.Minor, MinMajorVersion, MaxMajorVersion)
+	}
+	if c.Major >= 56 && c.Minor != 0 && c.Minor != PreviewMinorVersion {
+		return nil, fmt.Errorf("classfile: invalid minor version %d for major version %d", c.Minor, c.Major)
+	}
+	c.Preview = c.IsPreview()
 	pool, err := parsePool(r)
 	if err != nil {
 		return nil, err

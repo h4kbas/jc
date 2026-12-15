@@ -826,6 +826,17 @@ func (l *lowerer) emitLdc(in classfile.Instr, after []byte) error {
 			return fmt.Errorf("class %s", name)
 		}
 		l.push(after, l.fromPtr(l.b.GlobalAddr("%jc_class", classSym(name))))
+	case classfile.TagDynamic:
+		plan, err := l.w.planConstantBootstrap(l.cf, in.Idx)
+		if err != nil {
+			return err
+		}
+		l.setPC(in.PC)
+		v, err := l.emitConstantBootstrap(plan)
+		if err != nil {
+			return err
+		}
+		l.push(after, v)
 	default:
 		return fmt.Errorf("unsupported ldc constant tag %d", pool.Tag(in.Idx))
 	}
@@ -850,112 +861,12 @@ func (l *lowerer) emitGetstatic(in classfile.Instr, after []byte) error {
 		return nil
 	}
 	if kind, ok := staticFieldIntrinsic(owner, name); ok {
-		if strings.HasPrefix(kind, "month_") {
-			l.push(after, l.callRet("i64", "jc_month_of", llvm.Arg{Type: "i32", Val: kind[6:]}))
-			return nil
+		v, err := l.emitStaticIntrinsic(kind)
+		if err != nil {
+			return err
 		}
-		if strings.HasPrefix(kind, "dow_") {
-			l.push(after, l.callRet("i64", "jc_dow_of", llvm.Arg{Type: "i32", Val: kind[4:]}))
-			return nil
-		}
-		if kind == "zone_utc" {
-			l.push(after, l.callRet("i64", "jc_zoneoffset_utc"))
-			return nil
-		}
-		if kind == "period_zero" {
-			l.push(after, l.callRet("i64", "jc_period_zero"))
-			return nil
-		}
-		if strings.HasPrefix(kind, "fvr_") {
-			if l.w.ClassRef("java/nio/file/FileVisitResult") == nil {
-				l.w.mustClass("java/nio/file/FileVisitResult")
-			}
-			l.push(after, l.callRet("i64", "jc_fvr", llvm.Arg{Type: "i32", Val: kind[4:]}))
-			return nil
-		}
-		switch kind {
-		case "out":
-			l.push(after, l.callRet("i64", "jc_system_out"))
-			return nil
-		case "in":
-			l.push(after, l.callRet("i64", "jc_system_in"))
-			return nil
-		case "err":
-			l.push(after, l.callRet("i64", "jc_system_err"))
-			return nil
-		case "int_max":
-			l.push(after, "2147483647")
-			return nil
-		case "int_min":
-			l.push(after, "-2147483648")
-			return nil
-		case "long_max":
-			l.push(after, "9223372036854775807")
-			return nil
-		case "long_min":
-			l.push(after, "-9223372036854775808")
-			return nil
-		case "bool_true":
-			l.push(after, l.callRet("i64", "jc_box_true"))
-			return nil
-		case "bool_false":
-			l.push(after, l.callRet("i64", "jc_box_false"))
-			return nil
-		case "null_obj":
-			l.push(after, "0")
-			return nil
-		case "bigint_zero":
-			l.push(after, l.callRet("i64", "jc_bigint_zero"))
-			return nil
-		case "bigint_one":
-			l.push(after, l.callRet("i64", "jc_bigint_one"))
-			return nil
-		case "bigint_ten":
-			l.push(after, l.callRet("i64", "jc_bigint_ten"))
-			return nil
-		case "bigdec_zero":
-			l.push(after, l.callRet("i64", "jc_bigdec_zero"))
-			return nil
-		case "bigdec_one":
-			l.push(after, l.callRet("i64", "jc_bigdec_one"))
-			return nil
-		case "bigdec_ten":
-			l.push(after, l.callRet("i64", "jc_bigdec_ten"))
-			return nil
-		case "locale_root":
-			l.push(after, l.callRet("i64", "jc_locale_root"))
-			return nil
-		case "rm0", "rm1", "rm2", "rm3", "rm4", "rm5", "rm6", "rm7":
-			l.push(after, kind[2:])
-			return nil
-		case "cs_0", "cs_1", "cs_2", "cs_3", "cs_4", "cs_5":
-			l.push(after, l.callRet("i64", "jc_charset", llvm.Arg{Type: "i32", Val: kind[3:]}))
-			return nil
-		case "bo_0", "bo_1":
-			l.push(after, kind[3:])
-			return nil
-		case "tu_0", "tu_1", "tu_2", "tu_3", "tu_4", "tu_5", "tu_6":
-			l.push(after, l.callRet("i64", "jc_timeunit_of", llvm.Arg{Type: "i32", Val: kind[3:]}))
-			return nil
-		case "dtf_date":
-			l.push(after, l.callRet("i64", "jc_dtf_iso_local_date"))
-			return nil
-		case "dtf_time":
-			l.push(after, l.callRet("i64", "jc_dtf_iso_local_time"))
-			return nil
-		case "dtf_datetime":
-			l.push(after, l.callRet("i64", "jc_dtf_iso_local_date_time"))
-			return nil
-		case "dtf_instant":
-			l.push(after, l.callRet("i64", "jc_dtf_iso_instant"))
-			return nil
-		case "duration_zero":
-			l.push(after, l.callRet("i64", "jc_duration_ofSeconds", llvm.Arg{Type: "i64", Val: "0"}))
-			return nil
-		case "instant_epoch":
-			l.push(after, l.callRet("i64", "jc_instant_ofEpochSecond", llvm.Arg{Type: "i64", Val: "0"}))
-			return nil
-		}
+		l.push(after, v)
+		return nil
 	}
 	sf, err := l.w.StaticField(owner, name, desc)
 	if err != nil {

@@ -85,6 +85,7 @@ flags:
   -cp <path>       extra classpath entries (separated by : )
   -target <triple> target triple (default: host)
   -release <n>     javac --release level (default: 8)
+  -enable-preview  pass --enable-preview to javac
   -O <level>       llc optimization level (default: 2)
   -runtime-lib <p> use a prebuilt libjc.a instead of building one
 
@@ -293,6 +294,7 @@ type options struct {
 	cp         string
 	target     string
 	release    string
+	enablePrev bool
 	opt        string
 	runtimeLib string
 	emitIR     bool
@@ -308,6 +310,7 @@ func parseFlags(args []string) (*options, []string, error) {
 	fs.StringVar(&o.cp, "cp", "", "classpath")
 	fs.StringVar(&o.target, "target", "", "target triple")
 	fs.StringVar(&o.release, "release", "8", "javac release")
+	fs.BoolVar(&o.enablePrev, "enable-preview", false, "javac --enable-preview")
 	fs.StringVar(&o.opt, "O", "2", "llc -O level")
 	fs.StringVar(&o.runtimeLib, "runtime-lib", "", "use this prebuilt libjc.a")
 	fs.BoolVar(&o.emitIR, "emit-ir", false, "keep IR")
@@ -491,6 +494,9 @@ func compileJava(o *options, files []string) (string, error) {
 		return "", err
 	}
 	args := []string{"-d", dir, "--release", o.release, "-Xlint:-options"}
+	if o.enablePrev {
+		args = append(args, "--enable-preview")
+	}
 	if o.cp != "" {
 		args = append(args, "-cp", strings.Join(append(splitPath(o.cp), dir), string(os.PathListSeparator)))
 	}
