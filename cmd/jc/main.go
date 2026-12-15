@@ -1131,14 +1131,34 @@ func link(o *options, t target, objs []string, out string, profileRuntime bool) 
 	host := t.Triple == hostTriple()
 	extra := windowsLinkFlags(t)
 	if host {
+		linkOut := out
+		linkDir := ""
+		if runtime.GOOS == "darwin" {
+			// Apple ld64 hashes the output leaf filename into LC_UUID and uses
+			// it as the ad-hoc code-signing identifier. Link to a stable leaf
+			// in a temporary sibling directory, pin the signing identifier with
+			// -install_name, then rename into place. -no_uuid is not an option:
+			// modern dyld refuses binaries without LC_UUID.
+			dir, err := os.MkdirTemp(filepath.Dir(out), ".jc-link-")
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "jc: %v\n", err)
+				os.Exit(1)
+			}
+			linkDir = dir
+			defer os.RemoveAll(linkDir)
+			linkOut = filepath.Join(linkDir, "jc")
+		}
 		var args []string
 		if profileRuntime {
 			args = append(args, "-fprofile-instr-generate")
 		}
 		args = append(args, objs...)
-		args = append(args, "-o", out)
+		args = append(args, "-o", linkOut)
 		if runtime.GOOS == "linux" {
 			args = append(args, "-no-pie")
+		}
+		if runtime.GOOS == "darwin" {
+			args = append(args, "-Wl,-install_name,jc")
 		}
 		if _, lib := gcPrefix(); lib != "" {
 			args = append(args, "-L"+lib, "-lgc")
@@ -1149,6 +1169,12 @@ func link(o *options, t target, objs []string, out string, profileRuntime bool) 
 		args = append(args, extra...)
 		args = append(args, "-lm")
 		runCmd(o, "clang", args...)
+		if linkDir != "" {
+			if err := os.Rename(linkOut, out); err != nil {
+				fmt.Fprintf(os.Stderr, "jc: %v\n", err)
+				os.Exit(1)
+			}
+		}
 		return
 	}
 	args := []string{"cc", "-target", t.Zig}

@@ -52,16 +52,10 @@ void jc_register_reflection(const jc_reflect_class *classes, int32_t count) {
 }
 
 /* ensure_class runs the class initialiser like the JVM does on first active
- * use through reflection. */
+ * use through reflection. The runtime state machine handles superclasses,
+ * interfaces and recursive/concurrent requests. */
 static void ensure_class(jc_class *k) {
-  for (jc_class *c = k; c != NULL; c = c->super) {
-    for (int32_t i = 0; i < g_count; i++) {
-      if (g_classes[i].cls == c && g_classes[i].init != NULL) {
-        g_classes[i].init();
-        break;
-      }
-    }
-  }
+  if (k != NULL) jc_ensure_class(k);
 }
 
 static const jc_reflect_class *find_class(jc_class *k) {
@@ -184,7 +178,7 @@ static int64_t find_field(jc_class *cls, const char *name, int32_t supers) {
   return 0;
 }
 
-int64_t jc_reflect_forName(int64_t name) {
+static int64_t reflect_forName_impl(int64_t name, int32_t initialize) {
   if (name == 0) jc_throw_null();
   char *src = to_utf8(name);
   size_t n = strlen(src);
@@ -197,8 +191,17 @@ int64_t jc_reflect_forName(int64_t name) {
     snprintf(msg, sizeof msg, "%s", src);
     throw_reflective("java/lang/ClassNotFoundException", msg);
   }
-  ensure_class(k);
+  if (initialize) ensure_class(k);
   return (int64_t)(intptr_t)k;
+}
+
+int64_t jc_reflect_forName(int64_t name) {
+  return reflect_forName_impl(name, 1);
+}
+
+int64_t jc_reflect_forName_init(int64_t name, int32_t initialize, int64_t loader) {
+  (void)loader;
+  return reflect_forName_impl(name, initialize);
 }
 
 /* array_length returns the length of a Class[]/Object[] or 0 for null. */
