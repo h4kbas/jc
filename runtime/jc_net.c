@@ -318,6 +318,13 @@ int64_t jc_serversocket_accept(int64_t o) {
     throw_net("server socket closed");
     return 0;
   }
+  int32_t ready = jc_thread_wait_readable((int32_t)s->fd);
+  if (ready == 0) {
+    jc_class *k = jc_class_for_name("java/net/SocketTimeoutException");
+    if (k == NULL) k = jc_class_for_name("java/io/IOException");
+    jc_throw_class(k, "Accept timed out");
+    return 0;
+  }
   struct sockaddr_in addr;
   socklen_t alen = sizeof addr;
   jc_sock fd = accept(s->fd, (struct sockaddr *)&addr, &alen);
@@ -524,6 +531,13 @@ void jc_dgram_receive(int64_t o, int64_t pkt) {
   int32_t len = p->len;
   if (off + len > a->length) len = a->length - off;
   if (len < 0) len = 0;
+  int32_t ready = jc_thread_wait_readable((int32_t)d->fd);
+  if (ready == 0) {
+    jc_class *k = jc_class_for_name("java/net/SocketTimeoutException");
+    if (k == NULL) k = jc_class_for_name("java/io/IOException");
+    jc_throw_class(k, "datagram receive timed out");
+    return;
+  }
   struct sockaddr_in src;
   socklen_t sl = (socklen_t)sizeof src;
   ssize_t n = recvfrom(d->fd, a->data + off, len, 0, (struct sockaddr *)&src, &sl);

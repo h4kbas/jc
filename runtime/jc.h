@@ -779,6 +779,9 @@ void jc_frame_pop(void);
 void jc_set_pc(int32_t pc);
 int32_t jc_get_pc(void);
 void jc_rethrow(void);
+int64_t jc_catch_call1(void *fn, int64_t a);
+int64_t jc_catch_call3(void *fn, int64_t a, int64_t b, int64_t c);
+void jc_print_uncaught(int64_t thread, int64_t exc);
 
 /* implementation helpers (not part of the ABI used by generated code) */
 void jc_throw_class(jc_class *k, const char *msg);
@@ -804,14 +807,19 @@ void jc_thread_init(int64_t o);
 void jc_thread_init_r(int64_t o, int64_t runnable);
 void jc_thread_init_name(int64_t o, int64_t name);
 void jc_thread_init_rn(int64_t o, int64_t runnable, int64_t name);
+void jc_thread_init_ex(int64_t o, int64_t group, int64_t runnable, int64_t name);
+void jc_thread_init_ex_stack(int64_t o, int64_t group, int64_t runnable, int64_t name, int64_t stack_size);
+void jc_thread_init_group_name(int64_t o, int64_t group, int64_t name);
 void jc_thread_start(int64_t o);
 void jc_thread_join(int64_t o);
 void jc_thread_join_ms(int64_t o, int64_t millis);
+void jc_thread_join_nanos(int64_t o, int64_t millis, int32_t nanos);
 void jc_thread_sleep(int64_t millis);
 void jc_thread_sleep2(int64_t millis, int32_t nanos);
 int64_t jc_thread_current(void);
 int64_t jc_thread_getName(int64_t o);
 void jc_thread_setName(int64_t o, int64_t name);
+int64_t jc_thread_toString(int64_t o);
 int32_t jc_thread_isAlive(int64_t o);
 void jc_thread_interrupt(int64_t o);
 int32_t jc_thread_isInterrupted(int64_t o);
@@ -828,7 +836,32 @@ int64_t jc_thread_getUncaughtExceptionHandler(int64_t o);
 void jc_thread_run_hook(int64_t o);
 int32_t jc_thread_wasStarted(int64_t o);
 int32_t jc_thread_priority(int64_t o);
+void jc_thread_setPriority(int64_t o, int32_t p);
+int64_t jc_thread_getThreadGroup(int64_t o);
+void jc_thread_setContextClassLoader(int64_t o, int64_t loader);
+int64_t jc_thread_getContextClassLoader(int64_t o);
+void jc_thread_dispatch_uncaught(int64_t thread_obj, int64_t exc);
+void jc_thread_shutdown(void);
+int32_t jc_thread_wait_readable(int32_t fd);
 int32_t jc_thread_holds_lock(int64_t o);
+
+/* ThreadGroup */
+void jc_threadgroup_init_name(int64_t o, int64_t name);
+void jc_threadgroup_init(int64_t o, int64_t parent, int64_t name);
+int64_t jc_threadgroup_getName(int64_t o);
+int64_t jc_threadgroup_getParent(int64_t o);
+int32_t jc_threadgroup_activeCount(int64_t o);
+int32_t jc_threadgroup_enumerate(int64_t o, int64_t arr, int32_t recurse);
+int32_t jc_threadgroup_isDaemon(int64_t o);
+void jc_threadgroup_setDaemon(int64_t o, int32_t v);
+void jc_threadgroup_destroy(int64_t o);
+int32_t jc_threadgroup_parentOf(int64_t o, int64_t child);
+int32_t jc_threadgroup_getMaxPriority(int64_t o);
+void jc_threadgroup_setMaxPriority(int64_t o, int32_t p);
+void jc_threadgroup_uncaughtException(int64_t o, int64_t thread, int64_t exc);
+int64_t jc_threadgroup_toString(int64_t o);
+void jc_threadgroup_interrupt(int64_t o);
+void jc_io_wait_file(void *fp);
 
 /* atomics, locks, ThreadLocal, TimeUnit, ConcurrentHashMap */
 int64_t jc_atomic_get(int64_t o);

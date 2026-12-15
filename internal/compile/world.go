@@ -178,12 +178,18 @@ var coreClasses = []string{
 	"java/util/NoSuchElementException",
 	"java/util/Set",
 	"java/util/Map$Entry",
+	"java/lang/Thread",
+	"java/lang/ThreadGroup",
+	"java/lang/Thread$UncaughtExceptionHandler",
+	"java/lang/ClassLoader",
+	"java/lang/IllegalThreadStateException",
 }
 
 // builtinIfaces records the interfaces implemented by runtime-defined classes,
 // so subclasses (and itab dispatch) inherit them.
 var builtinIfaces = map[string][]string{
 	"java/nio/file/SimpleFileVisitor": {"java/nio/file/FileVisitor"},
+	"java/lang/ThreadGroup":           {"java/lang/Thread$UncaughtExceptionHandler"},
 }
 
 // Load builds the class graph rooted at main.

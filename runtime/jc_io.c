@@ -364,7 +364,34 @@ static jc_stream *stream_of(int64_t o) {
   return s;
 }
 
+static void prepare_fp(FILE *fp) {
+  if (fp == NULL) return;
+#ifndef _WIN32
+  int fd = fileno(fp);
+  struct stat st;
+  if (fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) return;
+#endif
+  setvbuf(fp, NULL, _IONBF, 0);
+}
+
+static void wait_readable_fp(FILE *fp) {
+  if (fp == NULL) return;
+#ifdef _WIN32
+  int fd = _fileno(fp);
+#else
+  int fd = fileno(fp);
+#endif
+  if (fd < 0) return;
+  int32_t r = jc_thread_wait_readable(fd);
+  if (r == 0) throw_io("java/net/SocketTimeoutException", "Read timed out");
+}
+
+void jc_io_wait_file(void *fp) {
+  wait_readable_fp((FILE *)fp);
+}
+
 static jc_stream *stream_new(FILE *fp, int32_t owned) {
+  prepare_fp(fp);
   jc_stream *s = (jc_stream *)GC_MALLOC(sizeof(jc_stream));
   s->fp = fp;
   s->owned = owned;
@@ -395,6 +422,7 @@ static FILE *open_or_throw(int64_t path, const char *mode) {
     snprintf(msg, sizeof msg, "%s (%s)", cstr(path), strerror(errno));
     throw_io("java/io/FileNotFoundException", msg);
   }
+  prepare_fp(f);
   return f;
 }
 
@@ -426,6 +454,7 @@ int32_t jc_is_read1(int64_t o) {
     if (s->mempos >= s->memlen) return -1;
     return s->mem[s->mempos++];
   }
+  wait_readable_fp(s->fp);
   int c = fgetc(s->fp);
   return c == EOF ? -1 : c;
 }
@@ -447,6 +476,7 @@ int32_t jc_is_read_arr(int64_t o, int64_t arr, int32_t off, int32_t len) {
     s->mempos += n;
     return n;
   }
+  wait_readable_fp(s->fp);
   size_t n = fread(dst + off, 1, (size_t)len, s->fp);
   if (n == 0 && feof(s->fp)) return -1;
   return (int32_t)n;
@@ -470,6 +500,7 @@ int64_t jc_is_skip(int64_t o, int64_t n) {
   }
   int64_t done = 0;
   while (done < n) {
+    wait_readable_fp(s->fp);
     int c = fgetc(s->fp);
     if (c == EOF) break;
     done++;
@@ -510,6 +541,7 @@ void jc_is_close(int64_t o) {
 
 /* jc_stream_from_file wraps an open stdio stream in a java.io stream object. */
 int64_t jc_stream_from_file(void *fp, int32_t owned) {
+  prepare_fp((FILE *)fp);
   jc_stream *s = (jc_stream *)GC_MALLOC(sizeof(jc_stream));
   memset(s, 0, sizeof *s);
   s->fp = (FILE *)fp;
@@ -556,6 +588,7 @@ int32_t jc_stream_read_bytes(int64_t o, void *dst, int32_t n) {
     s->mempos += k;
     return k;
   }
+  wait_readable_fp(s->fp);
   size_t got = fread(dst, 1, (size_t)n, s->fp);
   if (got == 0 && feof(s->fp)) return -1;
   return (int32_t)got;
@@ -591,6 +624,7 @@ char *jc_stream_slurp(int64_t o, int32_t *outLen) {
       memcpy(grown, out, (size_t)n);
       out = grown;
     }
+    wait_readable_fp(s->fp);
     size_t got = fread(out + n, 1, (size_t)(cap - n), s->fp);
     n += (int32_t)got;
     if (got == 0) break;

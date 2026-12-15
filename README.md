@@ -172,8 +172,12 @@ Implemented as runtime intrinsics today:
 - `String.format` and formatted output (`%s %d %x %o %c %b %f %e %g %n`, width,
   flags, precision, HALF_UP rounding), `String.getBytes`, `new String(byte[])`
 - `java.lang.Thread`: `start`, `run`, `join`, `sleep`, `yield`,
-  `currentThread`, names, `isAlive`, `interrupt`, ids, daemon flags;
-  `synchronized` blocks and methods, `Object.wait`/`notify`/`notifyAll`
+  `currentThread`, names, `isAlive`, `interrupt`, ids, priorities, daemon
+  flags (daemon threads do not keep the process alive), thread groups,
+  context class loaders, per-thread/default uncaught exception handlers;
+  `interrupt` clears the flag and throws `InterruptedException` from
+  `sleep`/`join`, `Object.wait` and blocking socket/stream I/O; `synchronized`
+  blocks and methods, `Object.wait`/`notify`/`notifyAll`
 - `java.lang.ref`: `WeakReference`/`SoftReference`/`PhantomReference`,
   `ReferenceQueue` (`poll`/blocking `remove`/timed `remove`),
   `Object.finalize()` overrides and `System.gc`/`System.runFinalization`
@@ -359,8 +363,6 @@ x86_64/aarch64, FreeBSD x86_64, and riscv64/powerpc64le Linux.
   and the blocking queues/deques. `ForkJoinPool` and `ConcurrentHashMap` bulk
   methods do not. Parallel streams are accepted but evaluated eagerly on one
   thread (results match the JVM).
-- `Thread.interrupt` sets the interrupt flag; it does not wake blocked
-  `sleep`/`wait` calls with `InterruptedException`.
 - The native containers are approximations: `TreeMap` range views are snapshot
   copies (writes through a view do not update the backing map),
   `LinkedList`/`ArrayDeque` share the array list storage (correct semantics,

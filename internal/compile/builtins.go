@@ -80,6 +80,8 @@ func init() {
 		"java/io/UnsupportedEncodingException":                        {Name: "java/io/UnsupportedEncodingException", Super: "java/io/IOException", Size: 24},
 		"java/lang/SecurityException":                                 {Name: "java/lang/SecurityException", Super: "java/lang/RuntimeException", Size: 24},
 		"java/lang/Thread":                                            {Name: "java/lang/Thread", Super: "java/lang/Object", Size: 16},
+		"java/lang/ThreadGroup":                                       {Name: "java/lang/ThreadGroup", Super: "java/lang/Object", Size: 16},
+		"java/lang/IllegalThreadStateException":                       {Name: "java/lang/IllegalThreadStateException", Super: "java/lang/IllegalArgumentException", Size: 24},
 		"java/lang/Record":                                            {Name: "java/lang/Record", Super: "java/lang/Object", Size: 8},
 		"java/util/Optional":                                          {Name: "java/util/Optional", Super: "java/lang/Object", Size: 16},
 		"java/util/OptionalInt":                                       {Name: "java/util/OptionalInt", Super: "java/lang/Object", Size: 24},
@@ -1349,36 +1351,74 @@ func buildIntrinsics() map[string]*Intrinsic {
 		add("java/lang/Thread", name, desc, &Intrinsic{Sym: sym, Ret: ret,
 			Params: append([]string{"i64"}, params...), Instance: true, Recv: true})
 	}
-	add("java/lang/Thread", "<init>", "()V", &Intrinsic{Sym: "jc_thread_init", Ret: "void", Params: []string{"i64"}, Instance: true})
-	add("java/lang/Thread", "<init>", "(Ljava/lang/Runnable;)V", &Intrinsic{Sym: "jc_thread_init_r", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
-	add("java/lang/Thread", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_thread_init_name", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
-	add("java/lang/Thread", "<init>", "(Ljava/lang/Runnable;Ljava/lang/String;)V", &Intrinsic{Sym: "jc_thread_init_rn", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true})
+	thdReq := []string{"java/lang/Thread", "java/lang/ThreadGroup", "java/lang/ClassLoader"}
+	threadCtor := func(desc, sym string, params []string, extra ...string) {
+		add("java/lang/Thread", "<init>", desc, &Intrinsic{Sym: sym, Ret: "void",
+			Params: params, Instance: true, Extra: extra, Requires: thdReq})
+	}
+	threadCtor("()V", "jc_thread_init", []string{"i64"})
+	threadCtor("(Ljava/lang/Runnable;)V", "jc_thread_init_r", []string{"i64", "i64"})
+	threadCtor("(Ljava/lang/String;)V", "jc_thread_init_name", []string{"i64", "i64"})
+	threadCtor("(Ljava/lang/Runnable;Ljava/lang/String;)V", "jc_thread_init_rn", []string{"i64", "i64", "i64"})
+	threadCtor("(Ljava/lang/ThreadGroup;Ljava/lang/Runnable;Ljava/lang/String;)V", "jc_thread_init_ex", []string{"i64", "i64", "i64", "i64"})
+	threadCtor("(Ljava/lang/ThreadGroup;Ljava/lang/Runnable;)V", "jc_thread_init_ex", []string{"i64", "i64", "i64", "i64"}, "i64 0")
+	threadCtor("(Ljava/lang/ThreadGroup;Ljava/lang/String;)V", "jc_thread_init_group_name", []string{"i64", "i64", "i64"})
+	threadCtor("(Ljava/lang/ThreadGroup;Ljava/lang/Runnable;Ljava/lang/String;J)V", "jc_thread_init_ex_stack", []string{"i64", "i64", "i64", "i64", "i64"})
 	add("java/lang/Thread", "start", "()V", &Intrinsic{Sym: "jc_thread_start", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: []string{"java/lang/Thread", "java/lang/Runnable", "java/lang/IllegalThreadStateException"}})
 	add("java/lang/Thread", "run", "()V", &Intrinsic{Sym: "jc_noop", Ret: "void", Params: []string{"i64"}, Instance: true})
-	add("java/lang/Thread", "currentThread", "()Ljava/lang/Thread;", &Intrinsic{Sym: "jc_thread_current", Ret: "i64", Requires: []string{"java/lang/Thread"}})
-	add("java/lang/Thread", "sleep", "(J)V", &Intrinsic{Sym: "jc_thread_sleep", Ret: "void", Params: []string{"i64"}})
-	add("java/lang/Thread", "sleep", "(JI)V", &Intrinsic{Sym: "jc_thread_sleep2", Ret: "void", Params: []string{"i64", "i32"}})
+	add("java/lang/Thread", "currentThread", "()Ljava/lang/Thread;", &Intrinsic{Sym: "jc_thread_current", Ret: "i64", Requires: []string{"java/lang/Thread", "java/lang/ThreadGroup", "java/lang/ClassLoader"}})
+	add("java/lang/Thread", "sleep", "(J)V", &Intrinsic{Sym: "jc_thread_sleep", Ret: "void", Params: []string{"i64"}, Requires: []string{"java/lang/InterruptedException"}})
+	add("java/lang/Thread", "sleep", "(JI)V", &Intrinsic{Sym: "jc_thread_sleep2", Ret: "void", Params: []string{"i64", "i32"}, Requires: []string{"java/lang/InterruptedException"}})
 	thd("join", "()V", "jc_thread_join", "void")
 	thd("join", "(J)V", "jc_thread_join_ms", "void", "i64")
+	thd("join", "(JI)V", "jc_thread_join_nanos", "void", "i64", "i32")
 	thd("getName", "()Ljava/lang/String;", "jc_thread_getName", "i64")
-	thd("toString", "()Ljava/lang/String;", "jc_thread_getName", "i64")
+	thd("toString", "()Ljava/lang/String;", "jc_thread_toString", "i64")
 	thd("setName", "(Ljava/lang/String;)V", "jc_thread_setName", "void", "i64")
 	thd("isAlive", "()Z", "jc_thread_isAlive", "i32")
 	thd("interrupt", "()V", "jc_thread_interrupt", "void")
 	thd("isInterrupted", "()Z", "jc_thread_isInterrupted", "i32")
 	add("java/lang/Thread", "interrupted", "()Z", &Intrinsic{Sym: "jc_thread_interrupted_clear", Ret: "i32", Requires: []string{"java/lang/Thread"}})
 	thd("getId", "()J", "jc_thread_id", "i64")
+	thd("threadId", "()J", "jc_thread_id", "i64")
 	add("java/lang/Thread", "yield", "()V", &Intrinsic{Sym: "jc_thread_yield", Ret: "void"})
 	thd("setDaemon", "(Z)V", "jc_thread_setDaemon", "void", "i32")
 	thd("isDaemon", "()Z", "jc_thread_isDaemon", "i32")
-	thd("setPriority", "(I)V", "jc_thread_noop", "void", "i32")
+	thd("setPriority", "(I)V", "jc_thread_setPriority", "void", "i32")
 	thd("getPriority", "()I", "jc_thread_priority", "i32")
+	thd("getThreadGroup", "()Ljava/lang/ThreadGroup;", "jc_thread_getThreadGroup", "i64")
+	thd("setContextClassLoader", "(Ljava/lang/ClassLoader;)V", "jc_thread_setContextClassLoader", "void", "i64")
+	thd("getContextClassLoader", "()Ljava/lang/ClassLoader;", "jc_thread_getContextClassLoader", "i64")
 	thd("setUncaughtExceptionHandler", "(Ljava/lang/Thread$UncaughtExceptionHandler;)V", "jc_thread_setUncaughtExceptionHandler", "void", "i64")
 	thd("getUncaughtExceptionHandler", "()Ljava/lang/Thread$UncaughtExceptionHandler;", "jc_thread_getUncaughtExceptionHandler", "i64")
-	add("java/lang/Thread", "setDefaultUncaughtExceptionHandler", "(Ljava/lang/Thread$UncaughtExceptionHandler;)V", &Intrinsic{Sym: "jc_thread_setDefaultUncaughtExceptionHandler", Ret: "void", Params: []string{"i64"}})
-	add("java/lang/Thread", "getDefaultUncaughtExceptionHandler", "()Ljava/lang/Thread$UncaughtExceptionHandler;", &Intrinsic{Sym: "jc_thread_getDefaultUncaughtExceptionHandler", Ret: "i64"})
-	thd("setContextClassLoader", "(Ljava/lang/ClassLoader;)V", "jc_thread_noop", "void", "i64")
-	thd("getContextClassLoader", "()Ljava/lang/ClassLoader;", "jc_null_obj", "i64")
+	add("java/lang/Thread", "setDefaultUncaughtExceptionHandler", "(Ljava/lang/Thread$UncaughtExceptionHandler;)V", &Intrinsic{Sym: "jc_thread_setDefaultUncaughtExceptionHandler", Ret: "void", Params: []string{"i64"}, Requires: []string{"java/lang/Thread$UncaughtExceptionHandler"}})
+	add("java/lang/Thread", "getDefaultUncaughtExceptionHandler", "()Ljava/lang/Thread$UncaughtExceptionHandler;", &Intrinsic{Sym: "jc_thread_getDefaultUncaughtExceptionHandler", Ret: "i64", Requires: []string{"java/lang/Thread$UncaughtExceptionHandler"}})
+	add("java/lang/Thread", "holdsLock", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_thread_holds_lock", Ret: "i32", Params: []string{"i64"}, Requires: []string{"java/lang/Thread"}})
+	add("java/lang/Thread", "checkAccess", "()V", &Intrinsic{Sym: "", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/lang/ClassLoader", "<init>", "()V", &Intrinsic{Sym: "", Ret: "void", Params: []string{"i64"}, Instance: true})
+
+	// java.lang.ThreadGroup
+	tg := func(name, desc, sym, ret string, params ...string) {
+		add("java/lang/ThreadGroup", name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true})
+	}
+	add("java/lang/ThreadGroup", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_threadgroup_init_name", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/lang/ThreadGroup", "<init>", "(Ljava/lang/ThreadGroup;Ljava/lang/String;)V", &Intrinsic{Sym: "jc_threadgroup_init", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true})
+	tg("getName", "()Ljava/lang/String;", "jc_threadgroup_getName", "i64")
+	tg("getParent", "()Ljava/lang/ThreadGroup;", "jc_threadgroup_getParent", "i64")
+	tg("activeCount", "()I", "jc_threadgroup_activeCount", "i32")
+	add("java/lang/ThreadGroup", "enumerate", "([Ljava/lang/Thread;Z)I", &Intrinsic{Sym: "jc_threadgroup_enumerate", Ret: "i32", Params: []string{"i64", "i64", "i32"}, Instance: true})
+	add("java/lang/ThreadGroup", "enumerate", "([Ljava/lang/Thread;)I", &Intrinsic{Sym: "jc_threadgroup_enumerate", Ret: "i32", Params: []string{"i64", "i64", "i32"}, Instance: true, Extra: []string{"i32 1"}})
+	tg("isDaemon", "()Z", "jc_threadgroup_isDaemon", "i32")
+	tg("setDaemon", "(Z)V", "jc_threadgroup_setDaemon", "void", "i32")
+	tg("destroy", "()V", "jc_threadgroup_destroy", "void")
+	tg("parentOf", "(Ljava/lang/ThreadGroup;)Z", "jc_threadgroup_parentOf", "i32", "i64")
+	tg("getMaxPriority", "()I", "jc_threadgroup_getMaxPriority", "i32")
+	tg("setMaxPriority", "(I)V", "jc_threadgroup_setMaxPriority", "void", "i32")
+	tg("uncaughtException", "(Ljava/lang/Thread;Ljava/lang/Throwable;)V", "jc_threadgroup_uncaughtException", "void", "i64", "i64")
+	tg("toString", "()Ljava/lang/String;", "jc_threadgroup_toString", "i64")
+	tg("interrupt", "()V", "jc_threadgroup_interrupt", "void")
+	tg("checkAccess", "()V", "jc_noop", "void")
 
 	// PriorityQueue: binary heap over list-compatible storage.
 	pqReq := []string{"java/util/PriorityQueue", "java/util/Comparator", "java/util/NoSuchElementException", "java/util/Iterator"}

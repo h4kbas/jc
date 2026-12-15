@@ -156,6 +156,15 @@ thread-aware collector and compares the total with HotSpot; `TestMonitors`
 checks synchronized blocks, synchronized methods and `wait`/`notify` totals
 over five runs.
 
+`TestCorpus/ThreadSemantics` compares with HotSpot the daemon/priority flags,
+unique ids, thread groups and enumeration, context class loader identity and
+inheritance, interrupt waking `sleep`/`join`/`Object.wait` with the status
+cleared, and per-thread/default uncaught exception handlers. `TestThreadUncaughtDefault`
+checks the default worker report does not kill the process, and
+`TestThreadInterruptBlockingIO` checks interrupt waking `ServerSocket.accept`
+and socket input with `InterruptedException` (jc extends classic blocking I/O
+with interruptible waits).
+
 ## Lambdas and method references (W1)
 
 ```

@@ -18,6 +18,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/Core.java` | 1 class | Java 8 | exact stdout | generics, collections, exceptions, inner classes |
 | `testdata/corpus/IoBasics.java` | 1 class | Java 8 | exact stdout | `File`, text/byte streams, `PrintWriter`, `System.in`, `String.format` |
 | `testdata/corpus/ThreadsBasics.java` | 3 classes | Java 8 | exact stdout | threads, monitors, `wait`/`notify`, synchronized methods |
+| `testdata/corpus/ThreadSemantics.java` | 15 classes | Java 8 | exact stdout | daemon/priority, ids, groups, context loader, interrupt waking sleep/wait/join, uncaught handlers |
 | `testdata/corpus/ShutdownHooks.java` | 1 class | Java 8 | exact stdout | `Runtime.add/removeShutdownHook`, duplicate/null rejection, default uncaught handler get/set, normal-exit hooks |
 | `testdata/corpus/ExitOrdering.java` | 1 class | Java 8 | exact stdout | `System.exit` status code, hooks before termination, no return |
 | `testdata/corpus/UncaughtHandler.java` | 1 class | Java 8 | exact stdout | default uncaught exception handler on worker and main threads, hooks after uncaught main |
@@ -146,13 +147,21 @@ Runtime classes:
 - `java.lang.Runtime`: `getRuntime`, `addShutdownHook`/`removeShutdownHook`
   (duplicate, null and shutdown-in-progress checks); hooks also run on normal
   main return, and a throwing hook does not stop the remaining hooks
-- `java.lang.Thread`: `start`, `run`, `join`, `sleep`, `yield`,
-  `currentThread`, `getName`/`setName`, `isAlive`, `interrupt`,
-  `isInterrupted`, `getId`, daemon flags; `set/getDefaultUncaughtExceptionHandler`
-  and per-thread `set/getUncaughtExceptionHandler` (worker uncaught exceptions
-  invoke the handler or print and terminate only that thread); `synchronized`
-  blocks, synchronized methods, `Object.wait/notify/notifyAll` with real
-  kernel-thread monitors
+- `java.lang.Thread`: `start`, `run`, `join` (incl. timed and nanos),
+  `sleep` (incl. nanos), `yield`, `currentThread`, `getName`/`setName`/
+  `toString`, `isAlive`, `interrupt`, `isInterrupted`/`interrupted`,
+  `getId`/`threadId`, priorities, daemon flags, `getThreadGroup`,
+  `get/setContextClassLoader`, `get/setUncaughtExceptionHandler`,
+  `get/setDefaultUncaughtExceptionHandler`, `holdsLock`; `interrupt` wakes
+  `sleep`/`join`, `Object.wait`, and blocking socket/stream reads and
+  `ServerSocket.accept`, clearing the status and throwing
+  `InterruptedException`; daemon threads do not keep the process alive;
+  worker uncaught exceptions invoke the handler or print and terminate only
+  that thread; `synchronized` blocks, synchronized methods,
+  `Object.wait/notify/notifyAll` with real kernel-thread monitors
+- `java.lang.ThreadGroup`: constructors, `getName`, `getParent`,
+  `activeCount`, `enumerate`, `isDaemon`/`setDaemon`, `destroy`,
+  `parentOf`, `get/setMaxPriority`, `interrupt`, `uncaughtException`
 - `java.lang.ref`: `WeakReference`, `SoftReference` and `PhantomReference`
   (`get`, `clear`, `isEnqueued`, `enqueue`; phantom `get` is always null),
   `ReferenceQueue` (`poll`, blocking `remove`, timed `remove`); referents are
