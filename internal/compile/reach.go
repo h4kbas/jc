@@ -259,12 +259,36 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							addImpls("compareTo", "(Ljava/lang/Object;)I")
 							w.mustClass("java/util/Comparator")
 							w.mustClass("java/lang/Comparable")
-						case "jc_comparator_comparing", "jc_comparator_then_comparing":
+						case "jc_comparator_comparing":
 							addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
 							w.mustClass("java/util/function/Function")
-						case "jc_comparator_comparing_int", "jc_comparator_then_comparing_int":
+						case "jc_comparator_then_comparing":
+							addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
+							addImpls("compare", "(Ljava/lang/Object;Ljava/lang/Object;)I")
+							w.mustClass("java/util/function/Function")
+							w.mustClass("java/util/Comparator")
+						case "jc_comparator_comparing_int":
 							addImpls("applyAsInt", "(Ljava/lang/Object;)I")
 							w.mustClass("java/util/function/ToIntFunction")
+						case "jc_comparator_then_comparing_int":
+							addImpls("applyAsInt", "(Ljava/lang/Object;)I")
+							addImpls("compare", "(Ljava/lang/Object;Ljava/lang/Object;)I")
+							w.mustClass("java/util/function/ToIntFunction")
+							w.mustClass("java/util/Comparator")
+						case "jc_comparator_comparing_cmp":
+							addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
+							addImpls("compare", "(Ljava/lang/Object;Ljava/lang/Object;)I")
+							w.mustClass("java/util/function/Function")
+							w.mustClass("java/util/Comparator")
+						case "jc_comparator_then_comparing_cmp":
+							addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
+							addImpls("compare", "(Ljava/lang/Object;Ljava/lang/Object;)I")
+							w.mustClass("java/util/function/Function")
+							w.mustClass("java/util/Comparator")
+						case "jc_comparator_then_comparing_comparator", "jc_comparator_reversed_cmp",
+							"jc_comparator_nulls_first", "jc_comparator_nulls_last":
+							addImpls("compare", "(Ljava/lang/Object;Ljava/lang/Object;)I")
+							w.mustClass("java/util/Comparator")
 						case "jc_cf_exceptionally":
 							addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
 							w.mustClass("java/util/function/Function")

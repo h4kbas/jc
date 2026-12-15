@@ -50,7 +50,7 @@ fallback that makes 100% coverage achievable.
 | Priority/Synchronous queues | done: `PriorityBlockingQueue` (natural order and Comparator) and `SynchronousQueue` handshakes |
 | UDP | done: `DatagramSocket`/`DatagramPacket` send, receive, sliced payloads, SO_TIMEOUT, packet accessors |
 | HTTP request bodies | done: `setRequestMethod`/`setRequestProperty`/`setDoOutput`/`getOutputStream` for POST/PUT with Content-Length |
-| Comparator chains | done: `Comparator.comparing`/`comparingInt`/`thenComparing`/`thenComparingInt`/`reversed` via a generated comparator class, plus `Arrays.sort(T[], Comparator)` |
+| Comparator chains | done: `Comparator.comparing`/`comparingInt`/`thenComparing`/`thenComparingInt`/`reversed`, `thenComparing(Comparator)`, downstream key-comparator overloads and `nullsFirst`/`nullsLast` via a generated comparator class, plus `Arrays.sort(T[], Comparator)` |
 | CHM compute family | done: `computeIfAbsent`/`computeIfPresent`/`compute`/`merge`/`replace`/conditional `remove` on `ConcurrentHashMap` |
 | Exceptional futures | done: `exceptionally`/`handle`/`whenComplete`/`completeExceptionally`; failures propagate through chains and `join` throws `CompletionException` |
 | Handler pc fix | done: intrinsics now record the call-site pc, so exceptions raised inside runtime helpers are caught by the right handler range |

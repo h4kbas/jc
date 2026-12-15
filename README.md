@@ -225,7 +225,10 @@ Implemented as runtime intrinsics today:
   `forEach`/`count`/`sorted`/`distinct`/`limit`/`skip`, `collect` with
   `Collectors.toList`/`toSet`/`joining`/`counting`, match/find/first/toArray,
   `mapToInt`, `IntStream.range`/`of`/`map`/`filter`/`sum`/`boxed`/`toArray`,
-  `Comparator.naturalOrder`/`reverseOrder` (eager evaluation)
+  `Comparator.naturalOrder`/`reverseOrder` and key-extractor comparator
+  chains (`comparing`, `comparingInt`, `thenComparing`, `thenComparingInt`,
+  `reversed`, downstream key-comparator overloads, `nullsFirst`/`nullsLast`;
+  eager evaluation)
 - `java.lang.Enum` (`<init>`, `name`, `ordinal`, `toString`, `compareTo`)
 - `java.util.regex` `Pattern`/`Matcher` (classes, quantifiers, groups,
   alternation, anchors, `matches`/`find`/`group`/`replaceAll`, case flag)
@@ -338,9 +341,10 @@ x86_64/aarch64, FreeBSD x86_64, and riscv64/powerpc64le Linux.
   `LinkedList`/`ArrayDeque` share the array list storage (correct semantics,
   no linked-node performance), and `PriorityQueue` is a heap rather than the
   JDK's array layout.
-- `Comparator.comparing`/`comparingInt`/`thenComparing`/`reversed` are
-  supported through a generated comparator class; `thenComparing(Comparator)`
-  and the null-friendly helpers are not.
+- `Comparator.comparing`/`comparingInt`/`thenComparing`/`thenComparingInt`/
+  `reversed` are supported through a generated comparator class, including
+  `thenComparing(Comparator)`, downstream-comparator key overloads and
+  `nullsFirst`/`nullsLast`.
 - `HashMap` iteration order is insertion order; the JVM's order is unspecified.
 - Reflection covers compiled classes: lookup, invocation, parameter/return/field
   types and primitive `Class` objects (`int.class`, `Integer.TYPE`); custom

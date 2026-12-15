@@ -40,6 +40,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/UdpBasics.java` | 2 classes | Java 8 | exact stdout | `DatagramSocket`/`DatagramPacket` loopback send/receive, sliced payload, accessors |
 | `testdata/corpus/HttpPost.java` | 3 classes | Java 8 | exact stdout | `HttpURLConnection` POST/PUT with request bodies, custom headers, response body against a loopback server |
 | `testdata/corpus/ComparatorChain.java` | 10 classes | Java 8 | exact stdout | `Comparator.comparing`/`comparingInt`/`thenComparing`/`reversed` with sort, `PriorityQueue`, `TreeMap`, `Arrays.sort` |
+| `testdata/corpus/ComparatorTail.java` | 2 classes | Java 8 | exact stdout | `thenComparing(Comparator)`, downstream key-comparator forms, `nullsFirst`/`nullsLast`, chained reversed/nulled comparators |
 | `testdata/corpus/StackTraces.java` | 2 classes | Java 8 | exact stdout | `getStackTrace` frames (class/method/file/line), repeated calls, recursion depth |
 | `testdata/corpus/NioFiles.java` | 9 classes | Java 8 | exact stdout | `Files.lines/list/walk`, `newInputStream`/`newOutputStream`, `File.toPath`, `Path.relativize`, `Stream.reduce`, try-with-resources |
 | `testdata/corpus/ReflectionTypes.java` | 5 classes | Java 8 | exact stdout | method/constructor/field types, primitive classes, `Array.newInstance/get/set`, `getComponentType` |
@@ -158,8 +159,8 @@ Runtime classes:
   `IntStream.range`/`rangeClosed`/`of`/`map`/`filter`/`forEach`/`sum`/`count`/
   `boxed`/`toArray`; `Comparator.naturalOrder`/`reverseOrder`, key-extractor
   chains (`comparing`, `comparingInt`, `thenComparing`, `thenComparingInt`,
-  `reversed`) implemented by a generated comparator class (evaluation is
-  eager, not lazy)
+  `reversed`, downstream key-comparator overloads, `nullsFirst`/`nullsLast`)
+  implemented by a generated comparator class (evaluation is eager, not lazy)
 - Text: `String.split` (with limit), `matches`, `replaceAll`,
   `replaceFirst`, `contains`, `lastIndexOf`, `join`, `repeat` (`--release 11`),
   `String.valueOf(char[],int,int)`, `Integer/Long/Character.compare`,
@@ -330,8 +331,7 @@ Runtime classes:
 - `java.lang.ref.Cleaner` and `WeakHashMap` are absent; soft references are
   treated like weak references and cleared promptly
 - `java.util` beyond the classes above: live `TreeMap` view mutation,
-  stream short-circuit laziness with infinite sources,
-  `Comparator.thenComparing(Comparator)`/`nullsFirst`/`nullsLast`
+  stream short-circuit laziness with infinite sources
 - `invokedynamic` bootstraps other than `LambdaMetafactory`,
   `StringConcatFactory` and `ObjectMethods` (for example
   `ConstantBootstraps`)
