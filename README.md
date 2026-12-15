@@ -1,0 +1,374 @@
+# jc
+
+Java to native compiler: `javac` produces bytecode, `jc` lowers it to LLVM IR,
+`llc` emits an object file, and a small C runtime plus the platform linker build
+a standalone binary. Same idea as Rust: one frontend, many target triples.
+
+Two modes:
+
+- **Native** (`jc build`): compiles bytecode through LLVM to a standalone
+  binary. Runs real applications inside a documented JDK subset (JBox2D,
+  org.json, GeographicLib) with reproducible proofs.
+- **Bundled JVM** (`jc bundle`): packages a jar with a trimmed HotSpot runtime.
+  Runs any JVM application, but it is a JVM distribution, not a native binary.
+
+A full JVM-equivalent *native* runtime is not implemented; that is a
+reimplementation of OpenJDK. See
+[docs/compatibility.md](docs/compatibility.md) for the supported surface, the
+bundling escape hatch, [docs/proofs.md](docs/proofs.md) for test evidence, and
+[docs/plan.md](docs/plan.md) for the roadmap to translating arbitrary Java
+applications.
+
+```
+Foo.java --javac--> Foo.class --jc--> Foo.ll --llc--> Foo.o --clang/zig--> Foo
+```
+
+## Quick start
+
+```sh
+# macOS
+brew install llvm openjdk bdw-gc zig
+# Debian/Ubuntu
+sudo apt-get install llvm clang libgc-dev openjdk-21-jdk zig
+
+make build
+
+./build/jc run examples/hello/Hello.java
+./build/jc build -o hello examples/hello/Hello.java
+./build/jc build --target x86_64-unknown-linux-gnu -o hello-linux examples/hello/Hello.java
+./build/jc targets
+```
+
+Input can be a `.java` file (compiled with `javac --release 8` by default, or
+`-release <n>`), a `.class` file, a `.jar` (Main-Class from the manifest) or a
+directory of classes.
+
+## How it works
+
+| Stage | Code | Notes |
+| --- | --- | --- |
+| class file parser | `internal/classfile` | constant pool, attributes, `Code`, exception table, bootstraps |
+| class model | `internal/compile/world.go` | class loading, field layout, vtables, interface tables |
+| stack analysis | `internal/compile/analyze.go` | JVMS verifier-style operand stack kinds per bytecode offset |
+| lowering | `internal/compile/lower.go` | bytecode to typed LLVM IR |
+| IR emitter | `internal/llvm` | small text IR builder |
+| runtime | `runtime/jc_runtime.c` | objects, arrays, strings, exceptions, printing, GC hooks |
+| runtime modules | `runtime/jc_io.c`, `runtime/jc_thread.c`, `runtime/jc_regex.c`, `runtime/jc_big.c` | files/streams/formatting, threads/monitors, regex, big numbers |
+| driver | `cmd/jc` | javac invocation, main discovery, llc, linking, cross targets |
+
+### Running all JVM apps: `jc bundle`
+
+Native compilation stops at the documented subset. For applications that need
+GUI toolkits, network I/O, `java.util.concurrent`, class loading or general
+reflection, `jc bundle` produces a self-contained directory containing the
+application jar and a trimmed JVM runtime created with `jlink`:
+
+```sh
+./build/jc bundle -o dist myapp.jar          # Main-Class from the manifest
+./build/jc bundle -o dist -main com.acme.Main myapp.jar
+dist/run                                     # dist/run.bat on Windows
+```
+
+This runs any JVM application (the JVM does the work), uses roughly 60 MB, and
+is not a native binary. It exists because a full JVM-equivalent runtime in this
+compiler would mean reimplementing OpenJDK plus JNI and the platform toolkits.
+
+### Static runtime library
+
+The runtime compiles to a static archive, `build/lib/<triple>/libjc.a`, and
+`jc build` links against it instead of recompiling the C sources on every run:
+
+```sh
+make runtime                     # or: ./build/jc runtime
+./build/jc runtime x86_64-unknown-linux-gnu
+./build/jc build -runtime-lib /path/to/libjc.a -o app Foo.java
+make install PREFIX=/usr/local   # jc, libjc.a and runtime headers
+```
+
+The archive is rebuilt automatically when any runtime `.c`/`.h` changes. Host
+archives link against Boehm GC; cross-target archives are built with
+`-DJC_NO_GC` (see [Cross compilation](#cross-compilation)).
+
+### Value representation
+
+Every JVM local and operand stack slot is an `i64` LLVM alloca. Primitives use
+their JVM width semantics (`i32` truncation for `int`, bit patterns for
+`float`/`double`), references are `ptrtoint` values. Because the whole operand
+stack lives in memory, branch merges need no PHI nodes, and LLVM's `mem2reg`
+promotes the slots back to SSA at `-O2`. Conservative Boehm GC scanning handles
+the roots, so no stack maps are required.
+
+### Exceptions
+
+A method with an exception table pushes a `setjmp` frame on entry. Every
+potentially throwing bytecode records its pc with `jc_set_pc`. `athrow` (and
+implicit checks such as NPE, AIOOBE, divide by zero, class cast) call into the
+runtime, which pops the current frame and `longjmp`s to it. The generated
+handler dispatch compares the saved pc against the method's exception table,
+checks `instanceof` for typed handlers, re-arms `setjmp` for the handler body,
+and rethrows when nothing matches. `finally` works because javac emits it as a
+catch-all entry. No C++ unwinder or libunwind dependency.
+
+### Objects and dispatch
+
+Instances start with a `jc_class*` pointer followed by 8-byte fields. Class
+metadata is a `jc_class` struct emitted as an LLVM global, with a vtable of
+method pointers. `invokevirtual` loads the vtable slot of the static receiver
+type; `invokeinterface` goes through `jc_itab_lookup`, which walks the
+implemented interface maps emitted for each class.
+
+## Supported JDK surface
+
+Implemented as runtime intrinsics today:
+
+- `java.lang.Object`: `<init>`, `hashCode`, `equals`, `toString`, `getClass`
+- `java.lang.String`: `length`, `charAt`, `codePointAt`, `equals`, `hashCode`,
+  `isEmpty`, `toString`, `concat`, `substring`, `toCharArray`, `strip`/
+  `stripLeading`/`stripTrailing`, `isBlank`, `repeat`, `lines`,
+  `chars`/`codePoints` streams, `<init>` from
+  `char[]`, `<init>(String)`, `valueOf` for `int`/`long`/`boolean`/`char`/
+  `float`/`double`/`Object`/`char[]`
+- `java.lang.StringBuilder`: `<init>` variants, `append` (all common types,
+  `CharSequence`, `char[]` ranges), `insert`, `delete`/`deleteCharAt`,
+  `replace`, `setCharAt`, `substring`, `indexOf`/`lastIndexOf`, `reverse`,
+  `capacity`/`ensureCapacity`, `toString`, `length`
+- `java.io.PrintStream`/`PrintWriter`: `print`, `println` (all common types),
+  `printf`/`format`, `flush`, `close`; targets stdout, stderr, a file or an
+  `OutputStream`
+- `java.io.File`: metadata, `mkdir(s)`, `delete`, `createNewFile`,
+  `list`/`listFiles`, absolute and canonical paths
+- `java.io` binary streams: `ByteArrayInputStream`/`OutputStream`,
+  `DataInputStream`/`DataOutputStream` (primitives, UTF), buffered streams
+- `java.io` streams: `FileInputStream`/`FileOutputStream`, `FileReader`/
+  `FileWriter`, `BufferedReader`/`BufferedWriter`, `InputStreamReader`,
+  `StringReader`/`StringWriter`; `System.in`
+- `String.format` and formatted output (`%s %d %x %o %c %b %f %e %g %n`, width,
+  flags, precision, HALF_UP rounding), `String.getBytes`, `new String(byte[])`
+- `java.lang.Thread`: `start`, `run`, `join`, `sleep`, `yield`,
+  `currentThread`, names, `isAlive`, `interrupt`, ids, daemon flags;
+  `synchronized` blocks and methods, `Object.wait`/`notify`/`notifyAll`
+- `java.lang.System.getProperty`/`getenv`, `java.util.Objects.requireNonNull`
+- `java.util.Date`, `TimeZone`, `java.text.SimpleDateFormat` (numeric pattern
+  subset, format and parse), `java.text.DecimalFormat`/`NumberFormat`,
+  `Formatter` `%t` date/time conversions
+- `java.time`: `LocalDate`/`LocalTime`/`LocalDateTime`/`Instant`/`Duration`
+  (of/parse/getters/plus/minus/compare/ISO toString), `Month`/`DayOfWeek`
+  constants, `DateTimeFormatter.ofPattern` and the ISO formatter constants
+- TCP sockets: `Socket`, `ServerSocket`, socket `InputStream`/`OutputStream`
+  (usable with the `java.io` readers/writers), accept threads, `setSoTimeout`;
+  `InetAddress`; `URL`/`HttpURLConnection` HTTP/1.1 GET (status, headers,
+  body, timeouts, chunked responses)
+- `java.nio` basics: `Paths`/`Files` (read/write/copy/move/delete,
+  `list`/`walk`/`find`/`lines`/`walkFileTree`, stream access, `relativize`),
+  charsets,
+  `ByteBuffer` primitives and byte order, `java.util.Base64`
+- `java.util.zip` `CRC32`/`Adler32` checksums, `Deflater`/`Inflater` (inflate
+  handles all block types), `InflaterInputStream`/`GZIPInputStream` and
+  `ZipInputStream`/`ZipOutputStream`/`ZipEntry` and `ZipFile`/`JarFile`
+  random access (stored writes, stored/deflated reads)
+- `java.util.Random` (JVM-compatible LCG), `Math.random`, `java.util.Scanner`
+  (strings/files, delimiters, typed tokens)
+- `java.util.concurrent` subset: atomics, `ReentrantLock`/`ReadWriteLock`,
+  `Semaphore`, `CyclicBarrier`, `Condition`, `ArrayBlockingQueue`/
+  `LinkedBlockingQueue`, `LinkedBlockingDeque`, `PriorityBlockingQueue`,
+  `SynchronousQueue`, `ConcurrentHashMap` compute family, failed
+  `CompletableFuture` stages (`exceptionally`, `handle`, `whenComplete`),
+  `ThreadLocal`, `TimeUnit`, `ConcurrentHashMap`, `ConcurrentLinkedQueue`,
+  `Executors` pools, `ExecutorService`, `Future`, `Callable`,
+  `CountDownLatch`, `CompletableFuture` chains
+- Classpath resources (embedded at compile time from the classpath entries),
+  `Class.getResourceAsStream`, `ClassLoader.getResourceAsStream`,
+  `java.util.Properties`, and `java.util.ServiceLoader` from
+  `META-INF/services`
+- Reflection over the compiled world: `Class.forName`, declared
+  method/field/constructor lookup, `Method.invoke`, `Constructor.newInstance`,
+  `Field` get/set, `Modifier`, `Proxy`/`InvocationHandler` and runtime
+  annotations on classes/methods/fields (parameter types
+  are not matched; classes not in the compiled closure are invisible;
+  reflection-only bodies that need unsupported JDK APIs become throwing stubs;
+  a generated proxy implements every interface in the world)
+- Lambdas, method references and constructor references through
+  `LambdaMetafactory`; `String` concatenation through `StringConcatFactory`
+  on `--release 9` and newer
+- `java.lang.System`: `out`, `err`, `currentTimeMillis`, `nanoTime`, `exit`, `gc`
+- Boxed primitives (`Integer`, `Long`, `Short`, `Byte`, `Float`, `Double`,
+  `Boolean`, `Character`): `valueOf`, `xxxValue`, `toString`, `hashCode`,
+  `equals`; `Integer.parseInt`/`Long.parseLong`, `toString`, `MAX_VALUE`,
+  `MIN_VALUE`, `Double`/`Float` `isNaN`/`isInfinite`/`isFinite`
+- `java.lang.Math` and `StrictMath`: `abs`, `min`, `max`, `sqrt`, `sin`, `cos`,
+  `tan`, `asin`, `acos`, `atan`, `atan2`, `pow`, `exp`, `log`, `log10`,
+  `log1p`, `expm1`, `cbrt`, `hypot`, `floor`, `ceil`, `rint`, `round`,
+  `toRadians`, `toDegrees`, `ulp`, `signum`, `copySign`, `IEEEremainder`
+- `java.lang.Character`: `isDigit`, `isLetter`, `isLetterOrDigit`,
+  `isWhitespace`, `isSpaceChar`, `isUpperCase`, `isLowerCase`, `isAlphabetic`,
+  `isJavaIdentifierStart`/`Part`, `toUpperCase`, `toLowerCase`
+- `java.util.Arrays.fill` and `Arrays.sort` for primitive and reference arrays
+  (single threaded; reference sorts call `Comparable.compareTo`)
+- Native containers: `ArrayList` (full list surface), `HashMap`,
+  `LinkedHashMap`, `IdentityHashMap` (hashed, insertion order; Java 8 `Map`
+  default methods incl. `compute*`/`merge`/`forEach`), `TreeMap` (sorted by
+  natural order or a `Comparator`), `TreeSet`, `PriorityQueue`, `Set`/
+  `Map.Entry`/`values()` views
+- `java.util.Collections`: `sort` (natural and comparator), `reverse`, `swap`,
+  `frequency`, `emptyList/emptyMap/emptySet`, `singletonList`,
+  `unmodifiableList/Map/Set`; `Optional`; `Objects.requireNonNull/hash/equals`
+- Text: `String.split`/`matches`/`replaceAll`/`replaceFirst`/`contains`/
+  `lastIndexOf`/`join`/`repeat`, `StringBuilder` editing (`insert`, `delete`,
+  `replace`, `setCharAt`, `substring`, `setLength`), `Integer/Long/Character
+  .compare`, `Boolean.parseBoolean`
+- `java.util.Arrays.asList/toString/copyOf/copyOfRange`, `Collections.min/max`,
+  `Math.floorMod`/`floorDiv`/`addExact`/`multiplyExact`/`toIntExact`
+- `java.util.stream` subset: `Collection.stream`/`Stream.of`, `map`/`filter`/
+  `forEach`/`count`/`sorted`/`distinct`/`limit`/`skip`, `collect` with
+  `Collectors.toList`/`toSet`/`joining`/`counting`, match/find/first/toArray,
+  `mapToInt`, `IntStream.range`/`of`/`map`/`filter`/`sum`/`boxed`/`toArray`,
+  `Comparator.naturalOrder`/`reverseOrder` (eager evaluation)
+- `java.lang.Enum` (`<init>`, `name`, `ordinal`, `toString`, `compareTo`)
+- `java.util.regex` `Pattern`/`Matcher` (classes, quantifiers, groups,
+  alternation, anchors, `matches`/`find`/`group`/`replaceAll`, case flag)
+- `java.io` readers and in-memory writers (`StringReader`, `BufferedReader`,
+  `StringWriter`), `PrintStream`
+- `java.math.BigInteger`/`BigDecimal`: parsing, conversion, comparison and
+  arithmetic (add/subtract/multiply/divide/remainder/mod, `setScale`, every
+  `RoundingMode`)
+- `java.util.Iterator`, `Set`, `Map.Entry` views over the native collections
+- `java.lang.System.arraycopy`
+- `java.lang.Object.clone` (arrays and shallow object copies)
+- `java.lang.Class.isInstance`, `isAssignableFrom`, `desiredAssertionStatus`
+- `Float`/`Double` bit conversions and comparisons
+- `java.lang.reflect.Array.getLength`
+- `java.lang.Throwable`: `<init>`, `getMessage`, `toString`, `printStackTrace`
+- `java.lang.Class`: `getName`
+
+Everything else from the JDK is not available; calls fail at compile time with
+the offending method. Only methods reachable from `main` are lowered, so
+unused library code that needs an unsupported API does not block the build.
+Static initializers of touched classes still run, and they must stay inside the
+surface too.
+
+## Real jars
+
+`examples/geodesic` builds against
+[GeographicLib-Java](https://mvnrepository.com/artifact/net.sf.geographiclib/GeographicLib-Java)
+2.0 (a Java 7 jar with no dependencies) and computes geodesic distances:
+
+```sh
+scripts/fetch-test-jars.sh
+./build/jc build -cp testdata/jars/GeographicLib-Java-2.0.jar \
+  -o geo examples/geodesic/GeoMain.java
+./geo
+```
+
+The output matches the JVM up to last-digit floating point differences
+(~1e-16 relative, libm versus Java's StrictMath). Apache Commons Lang works
+only for the parts whose class initializers avoid `java.util.regex`
+(`NumberUtils` compiles; `StringUtils` does not because its `<clinit>` compiles
+regex patterns).
+
+### org.json
+
+`examples/json` parses a document with [org.json](https://mvnrepository.com/artifact/org/json/json/20231013),
+reads typed values, mutates the object and serializes it back.
+
+```sh
+scripts/fetch-test-jars.sh
+./build/jc build -cp testdata/jars/json-20231013.jar \
+  -o jsonapp examples/json/JsonApp.java
+./jsonapp
+```
+
+`TestJSONApp` compares behaviour exactly and the serialized document as JSON
+(map iteration order is unspecified; see [docs/proofs.md](docs/proofs.md)).
+
+### JBox2D
+
+`examples/physics` runs the [JBox2D](https://mvnrepository.com/artifact/org.jbox2d/jbox2d-library)
+physics engine: 167 classes, Java 6 bytecode, no invokedynamic, 13 bodies with
+circles and boxes falling onto a ground plane for 600 steps.
+
+```sh
+scripts/fetch-test-jars.sh
+./build/jc build -cp testdata/jars/jbox2d-library-2.2.1.1.jar \
+  -o physics examples/physics/Physics.java
+./physics
+```
+
+Native output is byte-identical to `java` (same float results, same body order,
+same contact count). A 801-body, 900-step run also matches exactly and takes
+~13 s native versus ~2.7 s on HotSpot; the remaining gap is allocation and
+runtime-call overhead, not algorithms.
+
+## Cross compilation
+
+`llc` produces the target object; `zig cc` provides the link step and sysroot.
+Boehm GC is not cross-built, so non-host targets compile the runtime with
+`-DJC_NO_GC` and use `calloc` without collection. Add a target libgc and drop
+that define when you need a collected cross build.
+
+Targets live in `cmd/jc/main.go` and are listed by `jc targets`: macOS
+arm64/x86_64, Linux gnu and musl on x86_64/aarch64, Windows gnu on
+x86_64/aarch64, FreeBSD x86_64, and riscv64/powerpc64le Linux.
+
+## Limitations
+
+- No custom class loaders, dynamic proxies (`Proxy`), runtime annotations or
+  runtime bytecode generation. `Class.forName` and `ServiceLoader` only see
+  classes that are part of the compiled closure; resources are embedded at
+  compile time.
+- Only `LambdaMetafactory`, `StringConcatFactory` and `ObjectMethods`
+  bootstraps are lowered; other bootstraps (`ConstantBootstraps`) are rejected
+  at compile time.
+- Default interface methods are not invoked (only abstract interface methods
+  resolve through the itable).
+- Monitors live in a runtime side table keyed by object address; `synchronized`
+  blocks and methods, `wait`/`notify` and cross-thread locking work. Executors,
+  futures, `CompletableFuture` chains and `CountDownLatch` exist, as do
+  atomics, `ReentrantLock`/`ReadWriteLock`, `ThreadLocal`, `ConcurrentHashMap`
+  and `ConcurrentLinkedQueue`, plus `Semaphore`, `CyclicBarrier`, `Condition`
+  and the blocking queues/deques. `ForkJoinPool` and `ConcurrentHashMap` bulk
+  methods do not. Parallel streams are accepted but evaluated eagerly on one
+  thread (results match the JVM).
+- `Thread.interrupt` sets the interrupt flag; it does not wake blocked
+  `sleep`/`wait` calls with `InterruptedException`.
+- The native containers are approximations: `TreeMap` range views are snapshot
+  copies (writes through a view do not update the backing map),
+  `LinkedList`/`ArrayDeque` share the array list storage (correct semantics,
+  no linked-node performance), and `PriorityQueue` is a heap rather than the
+  JDK's array layout.
+- `Comparator.comparing`/`comparingInt`/`thenComparing`/`reversed` are
+  supported through a generated comparator class; `thenComparing(Comparator)`
+  and the null-friendly helpers are not.
+- `HashMap` iteration order is insertion order; the JVM's order is unspecified.
+- Reflection covers compiled classes: lookup, invocation, parameter/return/field
+  types and primitive `Class` objects (`int.class`, `Integer.TYPE`); custom
+  class loaders stay unsupported.
+- Stack traces include class, method, file and line for program frames
+  (`getStackTrace`/`printStackTrace`); frames inside the JVM runtime are absent.
+- `RandomAccessFile` and `FileChannel` (over a `RandomAccessFile`) cover
+  ByteBuffer read/write and positional IO; selectors, memory mapping and
+  socket channels are absent. No HTTP servers, HTTPS/TLS,
+  redirects, or named `java.time` zones/DST (fixed offsets and UTC work; the
+  system default is UTC) and `Year`; `Period`/`YearMonth`/`MonthDay` are
+  supported. TCP sockets, UDP
+  datagrams and a GET-only HTTP client are available.
+  Signatures of common reflection entry points compile, but the runtime path
+  throws `UnsupportedOperationException`.
+- Floating point results can differ from the JVM in the last digit because the
+  runtime uses the platform libm instead of a strict port of fdlibm.
+
+## Testing and publishing
+
+```sh
+scripts/fetch-test-jars.sh
+make verify        # gofmt check, go vet, full test suite
+make fuzz          # 30s class-file parser fuzzing
+make bench         # JBox2D benchmark (JVM vs native)
+```
+
+`go test ./...` builds every example and every program in `testdata/corpus`
+with `javac`, runs them on the JVM and on the native binary, and compares
+results. The bundle test packages a jar and
+runs the bundled runtime. Tests skip when `javac`, `java`, `jlink` or `llc` are
+missing. `.github/workflows/ci.yml` runs the same on Linux and macOS.
+The repository is MIT licensed. `make install` installs `jc`, `libjc.a` and the
+runtime headers under `PREFIX` (default `/usr/local`).

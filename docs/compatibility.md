@@ -1,0 +1,372 @@
+# Compatibility
+
+`jc` is an experimental Java-to-native compiler. It implements the JVM
+semantics needed by the applications below, not the entire JVM. "Anything
+compiled for the JVM" is not supported; see [Not supported](#not-supported).
+
+## Verified artifacts
+
+| Artifact | Size | Bytecode | Check | Notes |
+| --- | --- | --- | --- | --- |
+| `examples/hello` | 1 class | Java 8 | exact stdout | |
+| `examples/tour` | 6 classes | Java 8 | exact stdout | inheritance, interfaces, arrays, try/catch/finally/rethrow |
+| `examples/features` | 6 classes | Java 8 | exact stdout | fields, statics, equals/hashCode, casts, NPE/AIOOBE/CCE |
+| `examples/numeric` | 1 class | Java 8 | exact stdout | long/double/float, compound array assignment, multi-dim arrays |
+| `net.sf.geographiclib:GeographicLib-Java:2.0` | 37 KB, 28 classes | Java 7 | 1e-12 relative | geodesic math; libm vs StrictMath differs in last digit |
+| `org.jbox2d:jbox2d-library:2.2.1.1` | 286 KB, 167 classes | Java 6 | exact stdout | 13-body 600-step simulation matches the JVM byte for byte |
+| `org.json:json:20231013` | 75 KB, 47 classes | Java 8 | semantic | parse, typed access, mutation, serialization; map order differs |
+| `testdata/corpus/Core.java` | 1 class | Java 8 | exact stdout | generics, collections, exceptions, inner classes |
+| `testdata/corpus/IoBasics.java` | 1 class | Java 8 | exact stdout | `File`, text/byte streams, `PrintWriter`, `System.in`, `String.format` |
+| `testdata/corpus/ThreadsBasics.java` | 3 classes | Java 8 | exact stdout | threads, monitors, `wait`/`notify`, synchronized methods |
+| `testdata/corpus/LambdaBasics.java` | 8 classes | Java 8 | exact stdout | lambdas, capturing lambdas, static/bound/unbound/constructor method references, boxing bridges |
+| `testdata/corpus/CollectionsText.java` | 5 classes | Java 8 | exact stdout | collection utilities and views, `TreeMap`/`TreeSet`/`LinkedList`/`ArrayDeque`, `Optional`, text/regex APIs, formatted output, parser/templating pass |
+| `testdata/corpus/BigNumbers.java` | 1 class | Java 8 | exact stdout | `BigInteger`/`BigDecimal` arithmetic, rounding modes, overflow detection |
+| `testdata/corpus/StreamsBasics.java` | 9 classes | Java 8 | exact stdout | `Stream`/`IntStream`, `Collectors`, `PriorityQueue`, interface-typed collection dispatch |
+| `testdata/corpus/DateText.java` | 1 class | Java 8 | exact stdout | `Date`, `SimpleDateFormat` (format/parse, UTC/local), `DecimalFormat`, `NumberFormat`, Formatter `%t` |
+| `testdata/corpus/JavaTime.java` | 1 class | Java 8 | exact stdout | `LocalDate`/`LocalTime`/`LocalDateTime`/`Instant`/`Duration`, `Month`/`DayOfWeek`, `DateTimeFormatter` |
+| `testdata/corpus/ReflectionBasics.java` | 2 classes | Java 8 | exact stdout | `Class.forName`, method/field/constructor lookup and invocation, field get/set, `Modifier`, static init |
+| `testdata/corpus/Resources.java` | 1 class + `app.properties` | Java 8 | exact stdout | `getResourceAsStream`, `Properties.load`, escapes/continuations, `stringPropertyNames` |
+| `testdata/corpus/Services.java` | 3 classes + service file | Java 8 | exact stdout | `ServiceLoader` discovery and instantiation from `META-INF/services` |
+| `testdata/corpus/ConcurrentBasics.java` | 6 classes | Java 8 | exact stdout | `Executors` pools, `Callable`/`Future`, `execute`, `CountDownLatch` |
+| `testdata/corpus/NetworkBasics.java` | 5 classes | Java 8 | exact stdout | TCP `ServerSocket`/`Socket`, accept thread, line I/O over socket streams |
+| `testdata/corpus/ConcurrentBreadth.java` | 10 classes | Java 8 | exact stdout | atomics, `ReentrantLock`, `ThreadLocal`, `TimeUnit`, `ConcurrentHashMap`, timed future/latch |
+| `testdata/corpus/HttpBasics.java` | 6 classes | Java 8 | exact stdout | `URL`, `HttpURLConnection` (status, headers, body, chunkless GET), `URL.openStream`, `InetAddress` |
+| `testdata/corpus/NioBasics.java` | 1 class | Java 8 | exact stdout | `Paths`/`Files` read-write-lines, UTF-8/Latin-1 charsets, `ByteBuffer` primitives/byte order, `Base64` |
+| `testdata/corpus/ConcurrentFutures.java` | 7 classes | Java 8 | exact stdout | `CompletableFuture` chains, `ReentrantReadWriteLock`, `ConcurrentLinkedQueue` |
+| `testdata/corpus/SyncBasics.java` | 10 classes | Java 8 | exact stdout | `Semaphore`, `CyclicBarrier` with barrier action, `Condition` await/signal |
+| `testdata/corpus/BlockingQueues.java` | 5 classes | Java 8 | exact stdout | `ArrayBlockingQueue`/`LinkedBlockingQueue` producers and consumers, offer/poll/peek/contains/remove/clear |
+| `testdata/corpus/DequeBasics.java` | 4 classes | Java 8 | exact stdout | `LinkedBlockingDeque` both ends, bounded capacity, producer/consumer |
+| `testdata/corpus/PriorityQueues.java` | 8 classes | Java 8 | exact stdout | `PriorityBlockingQueue` natural/Comparator order, remove/clear, `SynchronousQueue` put/take/offer/poll |
+| `testdata/corpus/UdpBasics.java` | 2 classes | Java 8 | exact stdout | `DatagramSocket`/`DatagramPacket` loopback send/receive, sliced payload, accessors |
+| `testdata/corpus/HttpPost.java` | 3 classes | Java 8 | exact stdout | `HttpURLConnection` POST/PUT with request bodies, custom headers, response body against a loopback server |
+| `testdata/corpus/ComparatorChain.java` | 10 classes | Java 8 | exact stdout | `Comparator.comparing`/`comparingInt`/`thenComparing`/`reversed` with sort, `PriorityQueue`, `TreeMap`, `Arrays.sort` |
+| `testdata/corpus/StackTraces.java` | 2 classes | Java 8 | exact stdout | `getStackTrace` frames (class/method/file/line), repeated calls, recursion depth |
+| `testdata/corpus/NioFiles.java` | 9 classes | Java 8 | exact stdout | `Files.lines/list/walk`, `newInputStream`/`newOutputStream`, `File.toPath`, `Path.relativize`, `Stream.reduce`, try-with-resources |
+| `testdata/corpus/ReflectionTypes.java` | 5 classes | Java 8 | exact stdout | method/constructor/field types, primitive classes, `Array.newInstance/get/set`, `getComponentType` |
+| `testdata/corpus/MapScale.java` | 2 classes | Java 8 | exact stdout | 5000-entry `HashMap` inserts/lookups/removals, `HashSet` de-duplication, `ConcurrentHashMap`, `Properties`, insertion order |
+| `testdata/corpus/TreeRanges.java` | 2 classes | Java 8 | exact stdout | `TreeMap.subMap`/`headMap`/`tailMap` with inclusive flags, `descendingMap`, natural and `String` keys |
+| `testdata/corpus/RandomAccessFileChannel.java` | 2 classes | Java 8 | exact stdout | `RandomAccessFile` read/write/seek/length/readFully, `FileChannel` ByteBuffer read/write, positional IO, truncate |
+| `testdata/corpus/WalkFileTree.java` | 4 classes | Java 8 | exact stdout | `Files.walkFileTree` with SimpleFileVisitor callbacks, attributes, SKIP_SIBLINGS/TERMINATE, delete tree |
+| `testdata/corpus/ParallelStreams.java` | 9 classes | Java 8 | exact stdout | `parallelStream`/`parallel`/`sequential`/`isParallel`, eager map/filter/sorted/collect, `IntStream` sum/max |
+| `testdata/corpus/PeriodMath.java` | 2 classes | Java 8 | exact stdout | `Period` arithmetic + `between` clamping, `LocalDate.plus/minus(Period)` |
+| `testdata/corpus/YearMonthMonthDay.java` | 2 classes | Java 8 | exact stdout | `YearMonth`/`MonthDay` construction, lengths, leap years, arithmetic, `atDay`/`atYear`, comparisons |
+| `testdata/corpus/ZonedDateTimeBasics.java` | 2 classes | Java 8 | exact stdout | `ZoneId`/`ZoneOffset` fixed offsets, `ZonedDateTime` construction/conversions, `withZoneSameInstant`, plus methods |
+| `testdata/corpus/StringApis.java` | 4 classes | Java 11 | exact stdout | `strip*`, `isBlank`, `repeat`, `lines`, `chars`/`codePoints` streams |
+| `testdata/corpus/StringBuilderEdits.java` | 2 classes | Java 8 | exact stdout | `StringBuilder` insert(int/long/char/String), append variants, indexOf, delete/replace/substring, capacity |
+| `testdata/corpus/ZipChecksums.java` | 2 classes | Java 8 | exact stdout | `CRC32`/`Adler32` byte and array updates, ranges, reset |
+| `testdata/corpus/ZipStreams.java` | 2 classes | Java 8 | exact stdout | `Deflater`/`Inflater` round trip, zlib fixture decode, `InflaterInputStream`, `GZIPInputStream` |
+| `testdata/corpus/ZipArchives.java` | 4 classes | Java 8 | exact stdout | `ZipInputStream` over a JDK-written archive (stored/deflated/dir), `ZipOutputStream` write + read back |
+| `testdata/corpus/ZipFileBasics.java` | 3 classes | Java 8 | exact stdout | `ZipFile` random access: `entries()` enumeration, `getEntry`, `getInputStream` (deflated + stored), `size` |
+| `testdata/corpus/MapCompute.java` | 2 classes | Java 8 | exact stdout | `Map` compute family, `putIfAbsent`/`merge`/`replace`/conditional remove, `forEach`/`replaceAll`, CHM `search`, `TreeMap.getOrDefault` |
+| `testdata/corpus/FilesFind.java` | 3 classes | Java 8 | exact stdout | `Files.find` with attribute predicates and depth limits, `Files.walk(start,depth)`, `isRegularFile` |
+| `testdata/corpus/ChmCompute.java` | 9 classes | Java 8 | exact stdout | `ConcurrentHashMap` compute/computeIfAbsent/computeIfPresent/merge/replace/remove(k,v) |
+| `testdata/corpus/ExceptionalFutures.java` | 9 classes | Java 8 | exact stdout | failed `CompletableFuture` stages: exceptionally/handle/whenComplete, completeExceptionally, join |
+| `testdata/corpus/ParseErrors.java` | 2 classes | Java 8 | exact stdout | `Integer`/`Long` parse failures, radix checks and overflow messages |
+| `testdata/corpus/DataStreams.java` | 1 class | Java 8 | exact stdout | byte-array + data streams (primitives, `writeUTF`), file data stream round-trip |
+| `testdata/corpus/RandomBasics.java` | 1 class | Java 8 | exact stdout | seeded `Random` sequences (bit-identical to HotSpot), bounded ints, buckets |
+| `testdata/corpus/ScannerBasics.java` | 1 class | Java 8 | exact stdout | `Scanner` over strings/files, custom delimiter, typed tokens |
+| `testdata/corpus/ProxyBasics.java` | 5 classes | Java 8 | exact stdout | `Proxy.newProxyInstance`, `InvocationHandler`, argument boxing, `isProxyClass`, `getInvocationHandler` |
+| `testdata/corpus/AnnotationBasics.java` | 6 classes | Java 8 | exact stdout | `@Retention(RUNTIME)` annotations on class/method/field, defaults, `annotationType()` |
+| `internal/e2e/TestModernRelease` | 3 classes | Java 17 | exact stdout | text blocks, switch expressions, records (generated `toString`/`equals`/`hashCode`) |
+
+Run all of it:
+
+```sh
+scripts/fetch-test-jars.sh
+make build
+go test ./... -count=1
+```
+
+## Benchmarks
+
+`scripts/bench.sh` (800 bodies, 900 steps, Apple M2, single run):
+
+| Runtime | Wall time | Result |
+| --- | --- | --- |
+| HotSpot 27 | 2.7 s | checksum 4617.079106178251 |
+| jc native (`-O 3`) | 13.3 s | checksum 4617.079106178251 |
+
+The gap is allocation and runtime-call overhead: array accesses go through
+bounds-checked helpers and there is no JIT.
+Closed-world devirtualization (final methods/classes, classes without
+subclasses, monomorphic interfaces) trims a few percent, and inlining the
+null/bounds checks with typed array loads and stores (instead of calling the
+runtime helpers) trims another ~13% on the same benchmark.
+
+## Supported JDK surface
+
+Language: classes, interfaces, inheritance, fields, statics, constructors,
+arrays (all primitive types and reference arrays, multi-dimensional), varargs,
+boxing/unboxing, `switch` (tables/lookups), string switches, enums, enhanced
+`for` over arrays, try/catch/finally, multi-catch, rethrow, `assert`,
+lambdas, method and constructor references (`invokedynamic` through
+`LambdaMetafactory`), `String` concatenation through `StringConcatFactory`
+(`--release 9` and newer), text blocks, switch expressions, records including the
+compiler-generated `toString`/`equals`/`hashCode` (`ObjectMethods`
+bootstrap).
+
+Runtime classes:
+
+- `java.lang.Object`, `String`, `StringBuilder`/`StringBuffer`, `Enum`, `Class`
+- boxed primitives (`Integer`, `Long`, `Short`, `Byte`, `Float`, `Double`,
+  `Boolean`, `Character`) including `valueOf`, `xxxValue`, `toString`,
+  `equals`, `hashCode`, `compare`
+- `java.lang.Math` and `StrictMath` (trig, log/exp, pow, hypot, rounding,
+  `ulp`, `toRadians`, `IEEEremainder`)
+- `java.lang.System` (`out`, `err`, `in`, `arraycopy`, `getProperty`,
+  `getenv`, `currentTimeMillis`, `nanoTime`, `exit`, `gc`)
+- `java.lang.Thread`: `start`, `run`, `join`, `sleep`, `yield`,
+  `currentThread`, `getName`/`setName`, `isAlive`, `interrupt`,
+  `isInterrupted`, `getId`, daemon flags; `synchronized` blocks, synchronized
+  methods, `Object.wait/notify/notifyAll` with real kernel-thread monitors
+- `java.lang.String.format` and the `PrintStream`/`PrintWriter` `print`/
+  `println`/`printf`/`format` family (`%s %d %i %x %X %o %c %b %f %e %g %n`
+  with width, flags, precision and HALF_UP rounding)
+- Binary streams: `ByteArrayOutputStream` (write/toByteArray/size/reset/
+  toString/writeTo), `ByteArrayInputStream`, `DataOutputStream`/
+  `DataInputStream` (all primitives, `writeUTF`/`readUTF`, `readFully`,
+  `skipBytes`), `BufferedInputStream`/`BufferedOutputStream`
+- `java.io`: `File` (metadata, `mkdir(s)`, `delete`, `createNewFile`,
+  `list`/`listFiles`, absolute/canonical paths), `FileInputStream`/
+  `FileOutputStream`, `FileReader`/`FileWriter`, `BufferedWriter`,
+  `PrintWriter`, `Reader`/`StringReader`/`BufferedReader`/
+  `InputStreamReader`, `Writer`/`StringWriter`, `PrintStream` over files,
+  stdout, stderr or an `OutputStream`, `IOException`/
+  `FileNotFoundException`/`EOFException`, `String.getBytes`,
+  `new String(byte[])`
+- `java.util`: `ArrayList` (full list surface), `HashMap`,
+  `IdentityHashMap`, `LinkedHashMap`, `TreeMap` (natural or comparator
+  order, `firstKey`/`lastKey`), `TreeSet` (`first`/`last`), `LinkedList`
+  and `ArrayDeque` (list/queue/deque operations), `PriorityQueue`
+  (`add`/`offer`/`peek`/`poll`/`remove`, comparator constructor), `Iterator`, `Set`,
+  `Map.Entry` views, `values()`, `putAll`, `getOrDefault`, `containsValue`,
+  `Collections.sort/reverse/swap/frequency/min/max/empty*/singletonList/
+  unmodifiable*`, `newSetFromMap`, `Optional`
+  (`empty/of/ofNullable/isPresent/isEmpty/get/orElse/orElseGet/ifPresent`),
+  `Objects.requireNonNull/hash/equals`
+- `java.util.stream`: `Collection.stream`, `Stream.of`, `map`, `filter`,
+  `forEach`, `count`, `sorted` (natural or comparator), `distinct`, `limit`,
+  `skip`, `collect` with `Collectors.toList/toSet/joining/counting`,
+  `anyMatch`/`allMatch`/`noneMatch`, `findFirst`, `toArray`, `mapToInt`;
+  `IntStream.range`/`rangeClosed`/`of`/`map`/`filter`/`forEach`/`sum`/`count`/
+  `boxed`/`toArray`; `Comparator.naturalOrder`/`reverseOrder`, key-extractor
+  chains (`comparing`, `comparingInt`, `thenComparing`, `thenComparingInt`,
+  `reversed`) implemented by a generated comparator class (evaluation is
+  eager, not lazy)
+- Text: `String.split` (with limit), `matches`, `replaceAll`,
+  `replaceFirst`, `contains`, `lastIndexOf`, `join`, `repeat` (`--release 11`),
+  `String.valueOf(char[],int,int)`, `Integer/Long/Character.compare`,
+  `Boolean.parseBoolean`/`valueOf`; `StringBuilder` editing (`insert`,
+  `delete`, `deleteCharAt`, `replace`, `setCharAt`, `charAt`, `indexOf`,
+  `substring`, `setLength`, `append(char[])`)
+- `java.util.Arrays`: `fill`, `sort`, `asList`, `toString` for every array
+  type, `copyOf`/`copyOfRange`; `Collections.min/max` (natural or comparator);
+  `Math.floorMod`/`floorDiv`/`addExact`/`multiplyExact`/`toIntExact`,
+  `Integer/Long.sum`
+- `java.util.regex`: `Pattern`, `Matcher` (`matches`, `find`, `group`,
+  `replaceAll/First`, char classes, quantifiers, alternation, groups, anchors,
+  CASE_INSENSITIVE)
+- `java.math`: `BigInteger` (parse, add/subtract/multiply/divide/remainder/
+  mod, negate/abs/signum, `bitLength`, `intValue`, `longValue`, `compareTo`),
+  `BigDecimal` (parse, add/subtract/multiply/divide with scale and every
+  `RoundingMode`, `setScale`, `scale`, `signum`, `negate`/`abs`, `equals`,
+  `hashCode`, `valueOf(long/double)`, `toBigInteger`, `intValue`,
+  `longValue`, `doubleValue`)
+- `java.lang.reflect.Array` (`getLength`, `get`, `set`), `Modifier` bit tests,
+  `Class.isInstance/isAssignableFrom/isArray/getSuperclass/getComponentType`
+- `java.time`: `LocalDate` (of/parse/epoch day, getters, plus/minus/with,
+  compare/equals, `atTime`, `atStartOfDay`, `format`), `LocalTime` (of/parse/
+  nano-of-day, getters, plus/minus, compare), `LocalDateTime` (of/parse,
+  getters, plus/minus days/hours/minutes/seconds, compare, format),
+  `Instant` (now/ofEpochMilli/ofEpochSecond/parse, getters, plus/minus,
+  compare, ISO toString), `Duration` (of*/get*/to*, plus/minus, compare,
+  ISO toString, `Duration.ZERO`), `Month`/`DayOfWeek` constants and
+  `getValue`/`name`, `DateTimeFormatter` (`ofPattern` with `y M d H h m s S E
+  a` and quoted literals, `ISO_LOCAL_DATE`/`TIME`/`DATE_TIME`/`ISO_INSTANT`
+  constants)
+- `java.util.Date` (epoch millis, comparisons), `java.util.TimeZone`
+  (`getDefault`, `getTimeZone("UTC")`, ids, offsets), `java.text.SimpleDateFormat`
+  (numeric patterns `y M d H h m s S E a Z z` with quoted literals, `format`
+  and `parse`), `java.text.DecimalFormat`/`NumberFormat` (patterns with `#`,
+  `0`, grouping, percent, prefixes/suffixes; `format`/`parse`),
+  `Formatter` `%t` conversions (`%tY %ty %tm %td %tH %tM %tS %tL %tF %tT %tR
+  %tD %ta %tA %ts`)
+- Reflection types: `Method`/`Constructor.getParameterTypes`/`getParameterCount`,
+  `getReturnType`, `Field.getType`, primitive `Class` objects (`int.class`,
+  `Integer.TYPE`, `isPrimitive`), `Class.getComponentType` and
+  `java.lang.reflect.Array` (`newInstance`/`get`/`set`/`getLength`)
+- Reflection: `Class.forName`, `getMethod`/`getDeclaredMethod`/
+  `getMethod(s)`, `getField`/`getDeclaredField(s)`,
+  `getConstructor`/`getDeclaredConstructor`, `Method.invoke`,
+  `Constructor.newInstance`, `Field.get/set` (and primitive variants),
+  `Proxy.newProxyInstance`/`getInvocationHandler`/`isProxyClass` (the proxy
+  dispatches every interface method to the handler with a `Method` object and a
+  boxed argument array), runtime annotations (`getAnnotation`,
+  `isAnnotationPresent`, `getAnnotations`/`getDeclaredAnnotations` on `Class`,
+  `Method`, `Constructor` and `Field`; `RetentionPolicy.RUNTIME` values of
+  string, primitive, `Class` and enum types; declared values fall back to
+  `AnnotationDefault`),
+  `Class.newInstance`, `getSimpleName`, `Modifier` bit tests; reflective
+  member access triggers class initialisation like the JVM does. Declaring a
+  program that uses reflection makes every compiled method a reachability
+  root (unsupported bodies become runtime-throwing stubs).
+- `java.nio` basics: `Paths.get`, `Path` (`toString`, `getFileName`,
+  `getParent`, `resolve`, `toAbsolutePath`, `toFile`, `isAbsolute`),
+  `Files.readAllBytes`/`write`/`readAllLines`/`newBufferedReader`/
+  `newBufferedWriter`/`exists`/`notExists`/`isDirectory`/`isRegularFile`/
+  `size`/`createDirectories`/`createFile`/`delete`/`deleteIfExists`/`copy`/
+  `move`, `Charset` names and `StandardCharsets` constants,
+  `String.getBytes(Charset)`/`new String(byte[],Charset)`, `ByteBuffer`
+  (`allocate`/`wrap`/`array`/`position`/`limit`/`flip`/`clear`/`rewind`/
+  `order`, byte/short/int/long/float/double get-put, bulk byte array copies),
+  `ByteOrder` constants, `java.util.Base64` encoders/decoders (basic and URL)
+- `RandomAccessFile` (read/write/seek/length/setLength/readFully/getChannel)
+  and `FileChannel` (ByteBuffer read/write including positional, size,
+  position, truncate, force, close)
+- HTTP: `URL` (parse, getters, `openConnection`, `openStream`),
+  `HttpURLConnection` (GET, `getResponseCode`/`getResponseMessage`,
+  `getHeaderField`/`getHeaderFieldInt`/`getContentLength`, `getInputStream`,
+  `setConnectTimeout`/`setReadTimeout`, `disconnect`; chunked responses are
+  de-chunked), request bodies for POST/PUT (`setRequestMethod`,
+  `setRequestProperty`/`addRequestProperty`, `setDoOutput`, `getOutputStream`
+  over a memory buffer, `Content-Length` sent automatically),
+  `InetAddress.getByName`/`getLocalHost`/`getHostAddress`/
+  `isLoopbackAddress`, `Socket(InetAddress,int)`
+- Networking: `Socket(String,int)`, `ServerSocket(int[,backlog])`, `accept`,
+  `getInputStream`/`getOutputStream` (share `java.io` readers/writers),
+  `getPort`/`getLocalPort`, `setSoTimeout`, `close`, `isClosed`
+- `Map` default methods (`putIfAbsent`, `compute*`, `merge`, `replace`,
+  conditional `remove`, `forEach`, `replaceAll`) work on the hashed maps
+  (`HashMap`/`LinkedHashMap`/`IdentityHashMap`); `TreeMap` supports
+  `getOrDefault`/`clear` but not the compute family (different layout)
+- `ConcurrentHashMap` compute family: `computeIfAbsent`, `computeIfPresent`,
+  `compute`, `merge`, `replace`, conditional `remove`, `getOrDefault`
+  (mutations under one global mutex; user callbacks run outside it)
+- `PriorityBlockingQueue`: binary heap with natural order (via the runtime's
+  boxed/natural comparison) or a supplied `Comparator`, `add`/`offer`/`put`,
+  blocking `take`, `poll`/`peek`, `remove`/`clear`/`contains`
+- `SynchronousQueue`: `put`/`take` handshake (a put waits for a take), `offer`
+  succeeds only when a taker is waiting, `poll` only when a put is pending
+- `LinkedBlockingDeque`: both ends, bounded or unbounded, one mutex with
+  `notEmpty`/`notFull`
+- Blocking queues: `ArrayBlockingQueue` and `LinkedBlockingQueue`
+  (`put`/`take`/`offer`/`poll` with timeouts, `peek`, `size`,
+  `remainingCapacity`, `contains`, `remove`, `clear`; bounded via a mutex and
+  two condition variables, `LinkedBlockingQueue` grows on demand)
+- Failed futures: an exception thrown by a stage is captured and completes the
+  stage exceptionally; dependent stages (`thenApply`, `thenAccept`, `thenRun`,
+  `thenCompose`) skip their callback and propagate it; `exceptionally`,
+  `handle` and `whenComplete` receive a `CompletionException` whose message is
+  the cause's `toString`; `join` throws that `CompletionException`
+- `Integer.parseInt`/`Long.parseLong` (and radix variants) follow Java:
+  empty strings, whitespace, trailing junk, out-of-range values and bad radices
+  throw `NumberFormatException`/`IllegalArgumentException` with the JDK messages
+- These queue classes are only dispatched through their own class (calls on a
+  `BlockingQueue`/`Queue` variable are wired to `ArrayBlockingQueue`'s layout),
+  except `LinkedBlockingDeque` which is also wired through `BlockingDeque`
+- Sync utilities: `Semaphore` (`acquire`/`tryAcquire`/`release`/
+  `availablePermits`/`drainPermits`), `CyclicBarrier` (`await`, barrier
+  action, `getParties`/`getNumberWaiting`/`reset`), `Condition` from
+  `ReentrantLock.newCondition` (`await`, `signal`, `signalAll`; implemented on
+  the monitor's condition variable)
+- Concurrency breadth: `CompletableFuture` (`supplyAsync`, `runAsync`,
+  `completedFuture`, `thenApply`/`thenApplyAsync`, `thenAccept`, `thenRun`,
+  `thenCompose`, `complete`, `join`, `get`, `isDone`), `ReentrantReadWriteLock`
+  (`readLock`/`writeLock` plus `Lock.lock/unlock/tryLock`),
+  `ConcurrentLinkedQueue` (`add`/`offer`/`poll`/`peek`/`size`/`isEmpty`/
+  `contains`/`remove`/`clear`/`iterator`), `AtomicInteger`/`AtomicLong`/`AtomicBoolean`/
+  `AtomicReference` (`get/set/getAndSet/compareAndSet/addAndGet/getAndAdd/
+  incrementAndGet/...`), `ThreadLocal` (incl. `withInitial`), `ReentrantLock`
+  (`lock/unlock/tryLock/isHeldByCurrentThread`), `TimeUnit` constants and
+  `toMillis`, `ConcurrentHashMap` (`put/get/putIfAbsent/remove/containsKey/
+  size/clear/views`)
+- Concurrency: `Executors.newFixedThreadPool/newSingleThreadExecutor/
+  newCachedThreadPool`, `ExecutorService.execute/submit/shutdown/shutdownNow/
+  isShutdown`, `Future.get/isDone/cancel`, `CountDownLatch`
+  (`countDown/await/getCount`), plus `Thread` and monitors from W2
+- Classpath resources: `Class.getResourceAsStream` (absolute or
+  package-relative), `ClassLoader.getSystemClassLoader()` +
+  `getResourceAsStream`, embedded at compile time; `java.util.Properties`
+  (`load` from a stream, `getProperty`, `setProperty`, `stringPropertyNames`,
+  `size`, `isEmpty`, `containsKey`, `get`, `put`, `clear`, contructor with
+  defaults); `java.util.ServiceLoader.load` with `META-INF/services` discovery
+- `java.util.Random` (`<init>(long)`, `setSeed`, `nextInt`/`nextInt(bound)`/
+  `nextLong`/`nextBoolean`/`nextDouble`/`nextFloat`, bit-identical to the JVM
+  LCG), `Math.random`; `java.util.Scanner` (`<init>(String/InputStream/File)`,
+  `hasNext`/`hasNextLine`, `next`/`nextLine`, typed `nextX`, `useDelimiter`
+  with literal delimiters, `close`)
+- `java.lang.Throwable` hierarchy, `AssertionError`
+
+## Not supported
+
+- Parts of `java.util.concurrent`: `ForkJoinPool`, `ConcurrentHashMap`
+  forEach/search/reduce/bulk methods, `get` on failed futures (throws
+  `ExecutionException` with the cause's message)
+- Streams (sequential and `parallelStream`) are eager: no short-circuiting with
+  infinite sources, and parallel streams run on one thread (results match)
+- `java.nio` selectors, memory mapping, socket channels and watch services
+  (only `FileChannel` over a `RandomAccessFile` is supported); HTTP servers,
+  HTTPS, redirects, proxies, chunked request bodies, TLS/JSSE
+- `TreeMap` range views (`subMap`/`headMap`/`tailMap`, `descendingMap`) are
+  snapshot copies: reads and iteration match, writes through a view do not
+  update the backing map
+- Throwables do not track suppressed exceptions (`addSuppressed` is a no-op,
+  `getSuppressed` is empty), and stack traces contain only frames compiled into
+  the program (no JVM runtime frames)
+- `String` text blocks and `indent`/`transform` are absent (strip/isBlank/repeat/
+  lines/chars/codePoints are supported)
+- `java.util.zip`: jar manifests (`Manifest`/`JarEntry`) are absent;
+  `ZipOutputStream` writes stored (uncompressed) entries, while `ZipInputStream`
+  and `ZipFile` read stored and deflated entries (64-bit zip64 archives and
+  encrypted entries are not handled); `Deflater` writes stored blocks and
+  `Inflater` decodes any deflate stream
+- `java.util` beyond the classes above: live `TreeMap` view mutation,
+  stream short-circuit laziness with infinite sources,
+  `Comparator.thenComparing(Comparator)`/`nullsFirst`/`nullsLast`
+- `invokedynamic` bootstraps other than `LambdaMetafactory`,
+  `StringConcatFactory` and `ObjectMethods` (for example
+  `ConstantBootstraps`)
+- Reflection beyond the compiled classes: custom class loaders and dynamically
+  generated bytecode. Generated proxies implement every
+  interface in the compiled world, so `instanceof` checks against interfaces a
+  proxy was not created for are true (the JVM restricts this); `equals`,
+  `hashCode` and `toString` calls are not forwarded to the handler. Lookups ignore
+  parameter types (the first same-name method with the right arity wins), only
+  loaded classes are visible to `Class.forName`, and any method that is only
+  reachable through reflection and needs unsupported JDK APIs becomes a stub
+  that throws `UnsupportedOperationException` at call time.
+- Resources are embedded at compile time from the classpath entries given to
+  `jc build`; runtime-added files or resources in directories not on that
+  classpath are invisible, and large resources grow the binary. `ServiceLoader`
+  providers must be part of the compiled closure (they are loaded from the
+  service files automatically).
+- Dynamic languages and runtime bytecode generation
+- JNI, AWT/Swing/SWT, applets, JavaBeans introspection
+- Named IANA zones and DST (`ZoneId.of("Europe/Berlin")` falls back to UTC;
+  `systemDefault()` is UTC), `Year`, locale and collation support beyond
+  `Locale.US`-style English names
+
+## Running arbitrary JVM applications
+
+`jc bundle` packages a jar with a trimmed JVM runtime (`jlink`) and a launcher.
+That path runs any JVM application, including threads, Swing/SWT, file and
+network I/O, reflection and JNI, because the bundled HotSpot executes it. It is
+a JVM distribution, not a native binary. `TestBundle` builds and runs one.
+
+A native full JVM-equivalent runtime is out of scope: it would require
+reimplementing the JVM, the JDK class library, JNI and the platform GUI/network
+stacks.
+
+## Production status
+
+The runtime is also installed as a static archive (see README), so generated
+objects can be linked with a prebuilt `libjc.a`.
+
+The class-file parser is fuzzed (`make fuzz`); malformed input is reported as
+an error rather than a panic.
+
+The repository ships tests, CI and reproducible proofs. Use `jc build` for
+closed-world programs inside the surface above; use `jc bundle` for everything
+else. [docs/plan.md](plan.md) describes the work needed to shrink the gap
+(tiers T0–T5, workstreams W1–W11). `jc build` programs with plugins, general
+reflection, network I/O or `java.util.concurrent` will not run natively.

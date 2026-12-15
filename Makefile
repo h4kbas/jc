@@ -1,0 +1,50 @@
+GO ?= go
+JC := ./build/jc
+LLVM_PREFIX ?= $(shell ls -d /opt/homebrew/opt/llvm* 2>/dev/null | tail -1)
+export PATH := $(LLVM_PREFIX)/bin:$(PATH)
+
+.PHONY: build runtime install test fmt fmt-check vet clean examples verify bench
+
+PREFIX ?= /usr/local
+
+build:
+	@mkdir -p build
+	$(GO) build -o $(JC) ./cmd/jc
+
+runtime: build
+	$(JC) runtime
+
+install: build runtime
+	install -d $(PREFIX)/bin $(PREFIX)/lib $(PREFIX)/include/jc
+	install build/jc $(PREFIX)/bin/jc
+	install "$$($(JC) runtime)" $(PREFIX)/lib/libjc.a
+	install runtime/*.h $(PREFIX)/include/jc/
+
+test:
+	$(GO) test ./...
+
+fmt:
+	gofmt -l -w cmd internal
+
+fmt-check:
+	@test -z "$$(gofmt -l cmd internal)" || { gofmt -l cmd internal; exit 1; }
+
+vet:
+	$(GO) vet ./...
+
+verify: fmt-check vet test
+
+bench: build
+	./scripts/bench.sh
+
+fuzz:
+	$(GO) test ./internal/classfile -run Fuzz -fuzz FuzzParse -fuzztime 30s
+
+examples: build
+	@mkdir -p build/examples
+	$(JC) build -o build/examples/hello examples/hello/Hello.java
+	$(JC) build -o build/examples/tour examples/tour/Tour.java
+	$(JC) build -o build/examples/features examples/features/Features.java
+
+clean:
+	rm -rf build

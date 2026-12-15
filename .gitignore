@@ -1,0 +1,6 @@
+/jc
+/build/
+*.class
+*.o
+*.ll
+/testdata/jars/

@@ -1,0 +1,530 @@
+// Package classfile parses the JVM class file format (JVMS chapter 4).
+package classfile
+
+import (
+	"encoding/binary"
+	"fmt"
+	"strings"
+)
+
+// Constant pool tags.
+const (
+	TagUtf8               = 1
+	TagInteger            = 3
+	TagFloat              = 4
+	TagLong               = 5
+	TagDouble             = 6
+	TagClass              = 7
+	TagString             = 8
+	TagFieldref           = 9
+	TagMethodref          = 10
+	TagInterfaceMethodref = 11
+	TagNameAndType        = 12
+	TagMethodHandle       = 15
+	TagMethodType         = 16
+	TagDynamic            = 17
+	TagInvokeDynamic      = 18
+	TagModule             = 19
+	TagPackage            = 20
+)
+
+// Access flags.
+const (
+	AccPublic       = 0x0001
+	AccPrivate      = 0x0002
+	AccProtected    = 0x0004
+	AccStatic       = 0x0008
+	AccFinal        = 0x0010
+	AccSuper        = 0x0020
+	AccSynchronized = 0x0020
+	AccVolatile     = 0x0040
+	AccBridge       = 0x0040
+	AccTransient    = 0x0080
+	AccVarargs      = 0x0080
+	AccNative       = 0x0100
+	AccInterface    = 0x0200
+	AccAbstract     = 0x0400
+	AccStrict       = 0x0800
+	AccSynthetic    = 0x1000
+	AccAnnotation   = 0x2000
+	AccEnum         = 0x4000
+	AccModule       = 0x8000
+)
+
+type entry struct {
+	tag uint8
+	a   uint16
+	b   uint16
+	i32 int32
+	i64 int64
+	f32 float32
+	f64 float64
+	str string
+}
+
+// Pool is a constant pool. Index 0 is unused; long/double entries occupy two
+// slots, the second of which is tag 0.
+type Pool []entry
+
+func (p Pool) Entry(i uint16) (entry, bool) {
+	if int(i) >= len(p) || i == 0 {
+		return entry{}, false
+	}
+	return p[i], p[i].tag != 0
+}
+
+func (p Pool) Tag(i uint16) uint8 {
+	if int(i) >= len(p) {
+		return 0
+	}
+	return p[i].tag
+}
+
+func (p Pool) Has(i uint16) bool {
+	_, ok := p.Entry(i)
+	return ok
+}
+
+func (p Pool) UTF8(i uint16) string {
+	if int(i) < len(p) {
+		return p[i].str
+	}
+	return ""
+}
+
+// ClassName returns the internal name of a CONSTANT_Class ("java/lang/Object").
+func (p Pool) ClassName(i uint16) string {
+	if int(i) < len(p) && p[i].tag == TagClass {
+		return p.UTF8(p[i].a)
+	}
+	return ""
+}
+
+func (p Pool) StringConst(i uint16) string {
+	if int(i) < len(p) && p[i].tag == TagString {
+		return p.UTF8(p[i].a)
+	}
+	return ""
+}
+
+func (p Pool) NameAndType(i uint16) (name, desc string) {
+	if int(i) < len(p) && p[i].tag == TagNameAndType {
+		return p.UTF8(p[i].a), p.UTF8(p[i].b)
+	}
+	return "", ""
+}
+
+// Member returns owner, name, descriptor for a Fieldref/Methodref/InterfaceMethodref.
+func (p Pool) Member(i uint16) (owner, name, desc string) {
+	if int(i) >= len(p) {
+		return "", "", ""
+	}
+	e := p[i]
+	switch e.tag {
+	case TagFieldref, TagMethodref, TagInterfaceMethodref:
+		owner = p.ClassName(e.a)
+		name, desc = p.NameAndType(e.b)
+	}
+	return
+}
+
+func (p Pool) TagOf(i uint16) uint8 { return p.Tag(i) }
+
+func (p Pool) IntConst(i uint16) int32 {
+	if int(i) < len(p) {
+		return p[i].i32
+	}
+	return 0
+}
+
+func (p Pool) FloatConst(i uint16) float32 {
+	if int(i) < len(p) {
+		return p[i].f32
+	}
+	return 0
+}
+
+func (p Pool) LongConst(i uint16) int64 {
+	if int(i) < len(p) {
+		return p[i].i64
+	}
+	return 0
+}
+
+func (p Pool) DoubleConst(i uint16) float64 {
+	if int(i) < len(p) {
+		return p[i].f64
+	}
+	return 0
+}
+
+// MethodHandle returns kind (1..9) and the referenced member.
+func (p Pool) MethodHandle(i uint16) (kind uint8, owner, name, desc string) {
+	if int(i) >= len(p) {
+		return 0, "", "", ""
+	}
+	e := p[i]
+	if e.tag != TagMethodHandle {
+		return 0, "", "", ""
+	}
+	owner, name, desc = p.Member(e.b)
+	return uint8(e.a), owner, name, desc
+}
+
+func (p Pool) MethodType(i uint16) string {
+	if int(i) < len(p) && p[i].tag == TagMethodType {
+		return p.UTF8(p[i].a)
+	}
+	return ""
+}
+
+// InvokeDynamic returns the bootstrap method index and call site name/descriptor.
+func (p Pool) InvokeDynamic(i uint16) (bsm uint16, name, desc string) {
+	if int(i) >= len(p) {
+		return 0, "", ""
+	}
+	e := p[i]
+	if e.tag != TagInvokeDynamic && e.tag != TagDynamic {
+		return 0, "", ""
+	}
+	name, desc = p.NameAndType(e.b)
+	return e.a, name, desc
+}
+
+// Attribute is a raw class, field, method or code attribute.
+type Attribute struct {
+	Name string
+	Data []byte
+}
+
+type Field struct {
+	AccessFlags uint16
+	Name        string
+	Descriptor  string
+	Attributes  []Attribute
+	Constant    any // value of ConstantValue attribute when present
+}
+
+type Method struct {
+	AccessFlags uint16
+	Name        string
+	Descriptor  string
+	Attributes  []Attribute
+	Code        *Code
+	Exceptions  []string // checked exception class names
+}
+
+type ExceptionEntry struct {
+	StartPC   uint16
+	EndPC     uint16
+	HandlerPC uint16
+	CatchType string // "" means catch-all (finally)
+}
+
+type Code struct {
+	MaxStack   uint16
+	MaxLocals  uint16
+	Bytes      []byte
+	Exceptions []ExceptionEntry
+	Attributes []Attribute
+}
+
+type BootstrapMethod struct {
+	MethodHandle uint16
+	Args         []uint16
+}
+
+type Class struct {
+	Minor, Major uint16
+	Pool         Pool
+	AccessFlags  uint16
+	Name         string
+	SuperName    string // "" for java/lang/Object
+	Interfaces   []string
+	Fields       []*Field
+	Methods      []*Method
+	Attributes   []Attribute
+	SourceFile   string
+	Bootstraps   []BootstrapMethod
+	// EnclosingMethod for anonymous classes.
+	EnclosingClass  string
+	EnclosingMethod string
+}
+
+func (c *Class) IsInterface() bool { return c.AccessFlags&AccInterface != 0 }
+
+func (c *Class) Method(name, desc string) *Method {
+	for _, m := range c.Methods {
+		if m.Name == name && m.Descriptor == desc {
+			return m
+		}
+	}
+	return nil
+}
+
+func (c *Class) Field(name, desc string) *Field {
+	for _, f := range c.Fields {
+		if f.Name == name && f.Descriptor == desc {
+			return f
+		}
+	}
+	return nil
+}
+
+func (c *Class) Bootstrap(i uint16) *BootstrapMethod {
+	if int(i) < len(c.Bootstraps) {
+		return &c.Bootstraps[i]
+	}
+	return nil
+}
+
+// Attr finds a class-level attribute by name.
+func (c *Class) Attr(name string) ([]byte, bool) {
+	return findAttr(c.Attributes, name)
+}
+
+func findAttr(attrs []Attribute, name string) ([]byte, bool) {
+	for _, a := range attrs {
+		if a.Name == name {
+			return a.Data, true
+		}
+	}
+	return nil, false
+}
+
+// Parse decodes a .class file. Truncated or corrupt input yields an error
+// instead of a panic so parsers and fuzzers can consume untrusted files.
+func Parse(data []byte) (c *Class, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			c = nil
+			err = fmt.Errorf("classfile: malformed class file: %v", r)
+		}
+	}()
+	r := &reader{b: data}
+	if r.u4() != 0xCAFEBABE {
+		return nil, fmt.Errorf("not a class file: bad magic")
+	}
+	c = &Class{}
+	c.Minor = r.u2()
+	c.Major = r.u2()
+	pool, err := parsePool(r)
+	if err != nil {
+		return nil, err
+	}
+	c.Pool = pool
+	c.AccessFlags = r.u2()
+	c.Name = pool.ClassName(r.u2())
+	super := r.u2()
+	if super != 0 {
+		c.SuperName = pool.ClassName(super)
+	}
+	n := int(r.u2())
+	for i := 0; i < n; i++ {
+		c.Interfaces = append(c.Interfaces, pool.ClassName(r.u2()))
+	}
+	c.Fields = parseFields(r, pool)
+	c.Methods = parseMethods(r, pool)
+	c.Attributes = parseAttributes(r, pool)
+	if d, ok := findAttr(c.Attributes, "SourceFile"); ok && len(d) >= 2 {
+		c.SourceFile = pool.UTF8(binary.BigEndian.Uint16(d))
+	}
+	if d, ok := findAttr(c.Attributes, "BootstrapMethods"); ok {
+		br := &reader{b: d}
+		bn := int(br.u2())
+		for i := 0; i < bn; i++ {
+			bm := BootstrapMethod{MethodHandle: br.u2()}
+			an := int(br.u2())
+			for j := 0; j < an; j++ {
+				bm.Args = append(bm.Args, br.u2())
+			}
+			c.Bootstraps = append(c.Bootstraps, bm)
+		}
+	}
+	if d, ok := findAttr(c.Attributes, "EnclosingMethod"); ok && len(d) >= 4 {
+		c.EnclosingClass = pool.ClassName(binary.BigEndian.Uint16(d))
+		if nt := binary.BigEndian.Uint16(d[2:]); nt != 0 {
+			name, desc := pool.NameAndType(nt)
+			c.EnclosingMethod = name + desc
+		}
+	}
+	if c.EnclosingClass == "" {
+		if d, ok := findAttr(c.Attributes, "InnerClasses"); ok && len(d) >= 2 {
+			ir := &reader{b: d}
+			count := int(ir.u2())
+			for i := 0; i < count; i++ {
+				inner := pool.ClassName(ir.u2())
+				outer := pool.ClassName(ir.u2())
+				ir.u2() // inner name
+				ir.u2() // flags
+				if inner == c.Name && outer != "" {
+					c.EnclosingClass = outer
+				}
+			}
+		}
+	}
+	return c, nil
+}
+
+func parsePool(r *reader) (Pool, error) {
+	n := int(r.u2())
+	pool := make(Pool, n)
+	for i := 1; i < n; i++ {
+		tag := r.u1()
+		e := entry{tag: tag}
+		switch tag {
+		case TagUtf8:
+			l := int(r.u2())
+			e.str = string(r.bytes(l))
+		case TagInteger:
+			e.i32 = int32(r.u4())
+		case TagFloat:
+			e.f32 = float32frombits(r.u4())
+		case TagLong:
+			e.i64 = int64(r.u8())
+			pool[i] = e
+			i++
+			continue
+		case TagDouble:
+			e.f64 = float64frombits(r.u8())
+			pool[i] = e
+			i++
+			continue
+		case TagClass, TagString, TagMethodType, TagModule, TagPackage:
+			e.a = r.u2()
+		case TagFieldref, TagMethodref, TagInterfaceMethodref, TagNameAndType, TagDynamic, TagInvokeDynamic:
+			e.a = r.u2()
+			e.b = r.u2()
+		case TagMethodHandle:
+			// CONSTANT_MethodHandle: kind (u1) + reference_index (u2)
+			e.a = uint16(r.u1())
+			e.b = r.u2()
+		default:
+			return nil, fmt.Errorf("constant pool: unknown tag %d at %d", tag, i)
+		}
+		pool[i] = e
+	}
+	return pool, nil
+}
+
+func parseFields(r *reader, pool Pool) []*Field {
+	n := int(r.u2())
+	out := make([]*Field, 0, n)
+	for i := 0; i < n; i++ {
+		f := &Field{AccessFlags: r.u2(), Name: pool.UTF8(r.u2()), Descriptor: pool.UTF8(r.u2())}
+		f.Attributes = parseAttributes(r, pool)
+		if d, ok := findAttr(f.Attributes, "ConstantValue"); ok && len(d) >= 2 {
+			idx := binary.BigEndian.Uint16(d)
+			switch pool.Tag(idx) {
+			case TagInteger:
+				f.Constant = pool.IntConst(idx)
+			case TagLong:
+				f.Constant = pool.LongConst(idx)
+			case TagFloat:
+				f.Constant = pool.FloatConst(idx)
+			case TagDouble:
+				f.Constant = pool.DoubleConst(idx)
+			case TagString:
+				f.Constant = pool.StringConst(idx)
+			}
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+func parseMethods(r *reader, pool Pool) []*Method {
+	n := int(r.u2())
+	out := make([]*Method, 0, n)
+	for i := 0; i < n; i++ {
+		m := &Method{AccessFlags: r.u2(), Name: pool.UTF8(r.u2()), Descriptor: pool.UTF8(r.u2())}
+		m.Attributes = parseAttributes(r, pool)
+		if d, ok := findAttr(m.Attributes, "Code"); ok {
+			m.Code = parseCode(d, pool)
+		}
+		if d, ok := findAttr(m.Attributes, "Exceptions"); ok && len(d) >= 2 {
+			er := &reader{b: d}
+			en := int(er.u2())
+			for j := 0; j < en; j++ {
+				m.Exceptions = append(m.Exceptions, pool.ClassName(er.u2()))
+			}
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+func parseCode(data []byte, pool Pool) *Code {
+	r := &reader{b: data}
+	c := &Code{MaxStack: r.u2(), MaxLocals: r.u2()}
+	l := int(r.u4())
+	c.Bytes = r.bytes(l)
+	n := int(r.u2())
+	for i := 0; i < n; i++ {
+		c.Exceptions = append(c.Exceptions, ExceptionEntry{
+			StartPC:   r.u2(),
+			EndPC:     r.u2(),
+			HandlerPC: r.u2(),
+			CatchType: pool.ClassName(r.u2()),
+		})
+	}
+	c.Attributes = parseAttributes(r, pool)
+	return c
+}
+
+func parseAttributes(r *reader, pool Pool) []Attribute {
+	n := int(r.u2())
+	out := make([]Attribute, 0, n)
+	for i := 0; i < n; i++ {
+		name := pool.UTF8(r.u2())
+		l := int(r.u4())
+		out = append(out, Attribute{Name: name, Data: r.bytes(l)})
+	}
+	return out
+}
+
+// LineNumberTable returns pc -> source line pairs.
+func (c *Code) LineNumberTable(pool Pool) map[uint16]uint16 {
+	out := map[uint16]uint16{}
+	d, ok := findAttr(c.Attributes, "LineNumberTable")
+	if !ok {
+		return out
+	}
+	r := &reader{b: d}
+	n := int(r.u2())
+	for i := 0; i < n; i++ {
+		pc := r.u2()
+		out[pc] = r.u2()
+	}
+	return out
+}
+
+func (c *Code) LocalVariableTable(pool Pool) []LocalVar {
+	var out []LocalVar
+	d, ok := findAttr(c.Attributes, "LocalVariableTable")
+	if !ok {
+		return nil
+	}
+	r := &reader{b: d}
+	n := int(r.u2())
+	for i := 0; i < n; i++ {
+		out = append(out, LocalVar{StartPC: r.u2(), Length: r.u2(), Name: pool.UTF8(r.u2()), Descriptor: pool.UTF8(r.u2()), Index: r.u2()})
+	}
+	return out
+}
+
+type LocalVar struct {
+	StartPC    uint16
+	Length     uint16
+	Name       string
+	Descriptor string
+	Index      uint16
+}
+
+func (c *Class) String() string { return "class " + c.Name }
+
+// IsPublic reports whether the class is public.
+func (c *Class) IsPublic() bool { return c.AccessFlags&AccPublic != 0 }
+
+// JdkName converts an internal name to a dotted name.
+func JdkName(internal string) string { return strings.ReplaceAll(internal, "/", ".") }

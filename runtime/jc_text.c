@@ -1,0 +1,750 @@
+/* java.util.Date, java.text.SimpleDateFormat and java.text.DecimalFormat. */
+#include "jc.h"
+
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#ifndef _WIN32
+#include <sys/time.h>
+#endif
+
+/* ------------------------------------------------------------- helpers */
+
+static jc_string *as_str(int64_t s) {
+  if (s == 0) jc_throw_null();
+  return (jc_string *)(intptr_t)s;
+}
+
+static int64_t str_new(const char *bytes, int32_t len) { return jc_string_from_utf8(bytes, len); }
+
+static int64_t str_cstr(const char *bytes) { return str_new(bytes, (int32_t)strlen(bytes)); }
+
+static char *to_utf8(int64_t s) {
+  if (s == 0) return NULL;
+  jc_string *str = as_str(s);
+  char *out = (char *)GC_MALLOC((size_t)str->length * 3 + 1);
+  size_t n = 0;
+  for (int32_t i = 0; i < str->length; i++) {
+    uint32_t c = str->chars[i];
+    if (c < 0x80) {
+      out[n++] = (char)c;
+    } else if (c < 0x800) {
+      out[n++] = (char)(0xC0 | (c >> 6));
+      out[n++] = (char)(0x80 | (c & 0x3F));
+    } else {
+      out[n++] = (char)(0xE0 | (c >> 12));
+      out[n++] = (char)(0x80 | ((c >> 6) & 0x3F));
+      out[n++] = (char)(0x80 | (c & 0x3F));
+    }
+  }
+  out[n] = '\0';
+  return out;
+}
+
+static int64_t now_millis(void) {
+#ifdef _WIN32
+  return (int64_t)time(NULL) * 1000;
+#else
+  struct timeval tv;
+  gettimeofday(&tv, NULL);
+  return (int64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;
+#endif
+}
+
+/* split_tz decides between UTC and local time from a zone name. */
+static int tz_is_utc(int64_t name) {
+  if (name == 0) return 0;
+  char *n = to_utf8(name);
+  int utc = strcmp(n, "UTC") == 0 || strcmp(n, "GMT") == 0 || strcmp(n, "Etc/UTC") == 0 ||
+            strcmp(n, "Z") == 0 || strcmp(n, "GMT+00:00") == 0;
+  return utc;
+}
+
+static void fill_tm(int64_t millis, int utc, struct tm *out) {
+  time_t t = (time_t)(millis / 1000);
+#ifdef _WIN32
+  if (utc) {
+    gmtime_s(out, &t);
+  } else {
+    localtime_s(out, &t);
+  }
+#else
+  if (utc) {
+    gmtime_r(&t, out);
+  } else {
+    localtime_r(&t, out);
+  }
+#endif
+}
+
+static int64_t tm_millis(struct tm *t, int utc, int32_t millis_part) {
+#ifdef _WIN32
+  time_t secs = utc ? _mkgmtime(t) : mktime(t);
+#else
+  time_t secs = utc ? timegm(t) : mktime(t);
+#endif
+  return (int64_t)secs * 1000 + millis_part;
+}
+
+/* ---------------------------------------------------------- java.util.Date */
+
+static int64_t date_millis(int64_t o) {
+  if (o == 0) jc_throw_null();
+  return *(int64_t *)((char *)(intptr_t)o + 8);
+}
+
+static void date_set(int64_t o, int64_t millis) {
+  if (o == 0) jc_throw_null();
+  *(int64_t *)((char *)(intptr_t)o + 8) = millis;
+}
+
+void jc_date_init(int64_t o) { date_set(o, now_millis()); }
+void jc_date_init_long(int64_t o, int64_t millis) { date_set(o, millis); }
+int64_t jc_date_getTime(int64_t o) { return date_millis(o); }
+void jc_date_setTime(int64_t o, int64_t millis) { date_set(o, millis); }
+int32_t jc_date_before(int64_t o, int64_t other) { return date_millis(o) < date_millis(other); }
+int32_t jc_date_after(int64_t o, int64_t other) { return date_millis(o) > date_millis(other); }
+int32_t jc_date_compareTo(int64_t o, int64_t other) {
+  int64_t a = date_millis(o), b = date_millis(other);
+  return a < b ? -1 : (a > b ? 1 : 0);
+}
+int32_t jc_date_equals(int64_t o, int64_t other) {
+  if (o == other) return 1;
+  if (o == 0 || other == 0) return 0;
+  if (strcmp(jc_class_of(o)->name, "java/util/Date") != 0) return 0;
+  if (strcmp(jc_class_of(other)->name, "java/util/Date") != 0) return 0;
+  return date_millis(o) == date_millis(other);
+}
+int32_t jc_date_hashCode(int64_t o) {
+  int64_t v = date_millis(o);
+  return (int32_t)(v ^ (v >> 32));
+}
+
+int64_t jc_date_toString(int64_t o) {
+  struct tm t;
+  fill_tm(date_millis(o), 0, &t);
+  char buf[128];
+  strftime(buf, sizeof buf, "%a %b %d %H:%M:%S %Z %Y", &t);
+  return str_cstr(buf);
+}
+
+/* ------------------------------------------------------------ TimeZone */
+
+void jc_timezone_init_name(int64_t o, int64_t name) {
+  if (o == 0) jc_throw_null();
+  *(int64_t *)((char *)(intptr_t)o + 8) = name;
+}
+
+int64_t jc_timezone_getDefault(void) {
+  int64_t o = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/util/TimeZone"));
+  *(int64_t *)((char *)(intptr_t)o + 8) = str_cstr("default");
+  return o;
+}
+
+int64_t jc_timezone_getTimeZone(int64_t name) {
+  if (name == 0) jc_throw_null();
+  int64_t o = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/util/TimeZone"));
+  *(int64_t *)((char *)(intptr_t)o + 8) = name;
+  return o;
+}
+
+int64_t jc_timezone_getID(int64_t o) {
+  int64_t name = *(int64_t *)((char *)(intptr_t)o + 8);
+  return name != 0 ? name : str_cstr("default");
+}
+
+static long tm_offset(struct tm *t) {
+#ifdef _WIN32
+  (void)t;
+  return 0;
+#else
+  return t->tm_gmtoff;
+#endif
+}
+
+int32_t jc_timezone_getOffset(int64_t o, int64_t millis) {
+  int64_t name = *(int64_t *)((char *)(intptr_t)o + 8);
+  struct tm t;
+  fill_tm(millis, tz_is_utc(name), &t);
+  return (int32_t)tm_offset(&t) * 1000;
+}
+
+/* --------------------------------------------------- SimpleDateFormat */
+
+typedef struct jc_sdf {
+  int64_t pattern;
+  int64_t zone; /* TimeZone object or 0 */
+} jc_sdf;
+
+static jc_sdf *sdf_of(int64_t o) {
+  if (o == 0) jc_throw_null();
+  jc_sdf *s = *(jc_sdf **)((char *)(intptr_t)o + 8);
+  if (s == NULL) jc_throw_null();
+  return s;
+}
+
+void jc_sdf_init(int64_t o, int64_t pattern) {
+  if (pattern == 0) jc_throw_null();
+  jc_object *obj = (jc_object *)(intptr_t)o;
+  jc_sdf *s = (jc_sdf *)GC_MALLOC(sizeof(jc_sdf));
+  s->pattern = pattern;
+  s->zone = 0;
+  *(jc_sdf **)((char *)(intptr_t)obj + 8) = s;
+}
+
+void jc_sdf_init_locale(int64_t o, int64_t pattern, int64_t locale) {
+  (void)locale;
+  jc_sdf_init(o, pattern);
+}
+
+void jc_sdf_setTimeZone(int64_t o, int64_t zone) { sdf_of(o)->zone = zone; }
+
+int64_t jc_sdf_getTimeZone(int64_t o) {
+  jc_sdf *s = sdf_of(o);
+  if (s->zone != 0) return s->zone;
+  return jc_timezone_getDefault();
+}
+
+void jc_sdf_applyPattern(int64_t o, int64_t pattern) {
+  if (pattern == 0) jc_throw_null();
+  sdf_of(o)->pattern = pattern;
+}
+
+static const char *short_days[7] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+static const char *short_months[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                       "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+static const char *long_months[12] = {"January", "February", "March", "April", "May", "June",
+                                      "July", "August", "September", "October", "November", "December"};
+static const char *long_days[7] = {"Sunday", "Monday", "Tuesday", "Wednesday",
+                                   "Thursday", "Friday", "Saturday"};
+
+static void append_int(char *out, size_t cap, size_t *n, int64_t v, int width) {
+  char num[32];
+  snprintf(num, sizeof num, "%lld", (long long)v);
+  int len = (int)strlen(num);
+  for (int i = len; i < width; i++) {
+    if (*n + 1 < cap) out[(*n)++] = '0';
+  }
+  for (int i = 0; i < len; i++) {
+    if (*n + 1 < cap) out[(*n)++] = num[i];
+  }
+}
+
+int64_t jc_sdf_format_date(int64_t o, int64_t date) {
+  jc_sdf *s = sdf_of(o);
+  int64_t millis = date_millis(date);
+  int utc = tz_is_utc(s->zone != 0 ? jc_timezone_getID(s->zone) : 0);
+  struct tm t;
+  fill_tm(millis, utc, &t);
+  int32_t msPart = (int32_t)(((millis % 1000) + 1000) % 1000);
+  char *pattern = to_utf8(s->pattern);
+  size_t cap = strlen(pattern) * 8 + 128;
+  char *out = (char *)GC_MALLOC(cap);
+  size_t n = 0;
+  int hour12 = (t.tm_hour % 12) == 0 ? 12 : (t.tm_hour % 12);
+  for (size_t i = 0; pattern[i] != '\0'; i++) {
+    char c = pattern[i];
+    if (c == '\'') {
+      i++;
+      if (pattern[i] == '\'') {
+        if (n + 1 < cap) out[n++] = '\'';
+        continue;
+      }
+      while (pattern[i] != '\0' && pattern[i] != '\'') {
+        if (n + 1 < cap) out[n++] = pattern[i];
+        i++;
+      }
+      continue;
+    }
+    if (!isalpha((unsigned char)c)) {
+      if (n + 1 < cap) out[n++] = c;
+      continue;
+    }
+    int count = 1;
+    while (pattern[i + count] == c) count++;
+    switch (c) {
+      case 'y':
+        append_int(out, cap, &n, t.tm_year + 1900, count > 2 ? count : (count == 2 ? 2 : 1));
+        if (count == 2) {
+          /* two digit year: keep the last two digits */
+          n -= 2;
+          int64_t yr = (t.tm_year + 1900) % 100;
+          append_int(out, cap, &n, yr, 2);
+        }
+        break;
+      case 'M': {
+        if (count >= 4) {
+          const char *name = long_months[t.tm_mon % 12];
+          size_t len = strlen(name);
+          memcpy(out + n, name, len);
+          n += len;
+        } else if (count == 3) {
+          const char *name = short_months[t.tm_mon % 12];
+          size_t len = strlen(name);
+          memcpy(out + n, name, len);
+          n += len;
+        } else {
+          append_int(out, cap, &n, t.tm_mon + 1, count);
+        }
+        break;
+      }
+      case 'd':
+        append_int(out, cap, &n, t.tm_mday, count);
+        break;
+      case 'H':
+        append_int(out, cap, &n, t.tm_hour, count);
+        break;
+      case 'h':
+        append_int(out, cap, &n, hour12, count);
+        break;
+      case 'm':
+        append_int(out, cap, &n, t.tm_min, count);
+        break;
+      case 's':
+        append_int(out, cap, &n, t.tm_sec, count);
+        break;
+      case 'S':
+        append_int(out, cap, &n, msPart, count);
+        break;
+      case 'E': {
+        const char *name = count >= 4 ? long_days[t.tm_wday % 7] : short_days[t.tm_wday % 7];
+        size_t len = strlen(name);
+        memcpy(out + n, name, len);
+        n += len;
+        break;
+      }
+      case 'a': {
+        const char *name = t.tm_hour < 12 ? "AM" : "PM";
+        size_t len = strlen(name);
+        memcpy(out + n, name, len);
+        n += len;
+        break;
+      }
+      case 'Z': {
+        long off = tm_offset(&t);
+        int sign = off < 0 ? -1 : 1;
+        if (off < 0) off = -off;
+        char z[16];
+        if (count == 1) {
+          snprintf(z, sizeof z, "%c%02ld%02ld", sign < 0 ? '-' : '+', off / 3600, (off % 3600) / 60);
+        } else {
+          snprintf(z, sizeof z, "%c%02ld:%02ld", sign < 0 ? '-' : '+', off / 3600, (off % 3600) / 60);
+        }
+        size_t len = strlen(z);
+        memcpy(out + n, z, len);
+        n += len;
+        break;
+      }
+      case 'z': {
+        char z[64];
+        if (utc) {
+          snprintf(z, sizeof z, "UTC");
+        } else {
+          strftime(z, sizeof z, "%Z", &t);
+        }
+        size_t len = strlen(z);
+        memcpy(out + n, z, len);
+        n += len;
+        break;
+      }
+      default:
+        for (int k = 0; k < count; k++) {
+          if (n + 1 < cap) out[n++] = c;
+        }
+        break;
+    }
+    i += count - 1;
+  }
+  out[n] = '\0';
+  return str_new(out, (int32_t)n);
+}
+
+int64_t jc_sdf_format_obj(int64_t o, int64_t obj) {
+  if (obj == 0) jc_throw_null();
+  const char *name = jc_class_of(obj)->name;
+  if (strcmp(name, "java/util/Date") == 0) return jc_sdf_format_date(o, obj);
+  if (strcmp(name, "java/lang/Long") == 0) {
+    int64_t tmp = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/util/Date"));
+    date_set(tmp, jc_number_long(obj));
+    return jc_sdf_format_date(o, tmp);
+  }
+  jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "not a Date");
+  return 0;
+}
+
+/* jc_sdf_parse parses the numeric subset of the pattern into epoch millis. */
+int64_t jc_sdf_parse(int64_t o, int64_t text) {
+  jc_sdf *s = sdf_of(o);
+  char *pattern = to_utf8(s->pattern);
+  char *input = to_utf8(text);
+  int year = 1970, mon = 1, day = 1, hour = 0, minute = 0, sec = 0;
+  int pm = 0, hasAmPm = 0, yearDigits = 0;
+  size_t pos = 0;
+  int32_t msPart = 0;
+  for (size_t i = 0; pattern[i] != '\0'; i++) {
+    char c = pattern[i];
+    if (c == '\'') {
+      i++;
+      while (pattern[i] != '\0' && pattern[i] != '\'') {
+        if (input[pos] == pattern[i]) pos++;
+        i++;
+      }
+      continue;
+    }
+    if (!isalpha((unsigned char)c)) {
+      if (input[pos] == c) pos++;
+      continue;
+    }
+    int count = 1;
+    while (pattern[i + count] == c) count++;
+    if (c == 'y' || c == 'M' || c == 'd' || c == 'H' || c == 'm' || c == 's' || c == 'S') {
+      long v = 0;
+      int got = 0;
+      while (got < count && isdigit((unsigned char)input[pos + got])) {
+        v = v * 10 + (input[pos + got] - '0');
+        got++;
+      }
+      pos += (size_t)got;
+      if (c == 'y') {
+        year = (int)v;
+        yearDigits = count >= 3 ? 4 : 2;
+      } else if (c == 'M') {
+        mon = (int)v;
+      } else if (c == 'd') {
+        day = (int)v;
+      } else if (c == 'H') {
+        hour = (int)v;
+      } else if (c == 'm') {
+        minute = (int)v;
+      } else if (c == 's') {
+        sec = (int)v;
+      } else {
+        int scaled = (int)v;
+        for (int k = got; k < 3; k++) scaled *= 10;
+        msPart = scaled;
+      }
+    } else if (c == 'h') {
+      int v = 0, got = 0;
+      while (got < count && isdigit((unsigned char)input[pos + got])) {
+        v = v * 10 + (input[pos + got] - '0');
+        got++;
+      }
+      hour = v % 12;
+      pos += (size_t)got;
+    } else if (c == 'a') {
+      if ((input[pos] == 'P' || input[pos] == 'p') && (input[pos + 1] == 'M' || input[pos + 1] == 'm')) {
+        pm = 1;
+      }
+      hasAmPm = 1;
+      pos += 2;
+    } else {
+      pos += (size_t)count;
+    }
+    i += count - 1;
+  }
+  if (yearDigits == 2 && year < 100) year = year < 80 ? 2000 + year : 1900 + year;
+  if (hasAmPm && pm && hour < 12) hour += 12;
+  struct tm t;
+  memset(&t, 0, sizeof t);
+  t.tm_year = year - 1900;
+  t.tm_mon = mon - 1;
+  t.tm_mday = day;
+  t.tm_hour = hour;
+  t.tm_min = minute;
+  t.tm_sec = sec;
+  t.tm_isdst = -1;
+  int utc = tz_is_utc(s->zone != 0 ? jc_timezone_getID(s->zone) : 0);
+  int64_t millis = tm_millis(&t, utc, msPart);
+  int64_t date = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/util/Date"));
+  date_set(date, millis);
+  return date;
+}
+
+/* ------------------------------------------------------- DecimalFormat */
+
+typedef struct jc_df {
+  int64_t pattern;
+} jc_df;
+
+static jc_df *df_of(int64_t o) {
+  if (o == 0) jc_throw_null();
+  jc_df *d = *(jc_df **)((char *)(intptr_t)o + 8);
+  if (d == NULL) jc_throw_null();
+  return d;
+}
+
+void jc_df_init(int64_t o, int64_t pattern) {
+  if (pattern == 0) jc_throw_null();
+  jc_df *d = (jc_df *)GC_MALLOC(sizeof(jc_df));
+  d->pattern = pattern;
+  *(jc_df **)((char *)(intptr_t)o + 8) = d;
+}
+
+void jc_df_init_default(int64_t o) { jc_df_init(o, str_cstr("#,##0.###")); }
+void jc_df_init_percent(int64_t o) { jc_df_init(o, str_cstr("#,##0%")); }
+
+static int64_t double_bits(double v) {
+  int64_t bits;
+  memcpy(&bits, &v, sizeof bits);
+  return bits;
+}
+
+static double bits_double(int64_t bits) {
+  double v;
+  memcpy(&v, &bits, sizeof v);
+  return v;
+}
+
+/* df_analyze splits the pattern into prefix, integer digits, fraction
+ * digits, grouping flag and percent flag. */
+typedef struct DfPat {
+  char prefix[64];
+  char suffix[64];
+  int minInt, maxFrac, minFrac, grouping, percent;
+} DfPat;
+
+static void df_analyze(const char *pattern, DfPat *p) {
+  memset(p, 0, sizeof *p);
+  size_t pre = 0;
+  size_t i = 0;
+  while (pattern[i] != '\0' && pattern[i] != '#' && pattern[i] != '0') {
+    if (pattern[i] == '\'' && pattern[i + 1] != '\0') {
+      i++;
+      while (pattern[i] != '\0' && pattern[i] != '\'') p->prefix[pre++] = pattern[i++];
+      if (pattern[i] == '\'') i++;
+      continue;
+    }
+    p->prefix[pre++] = pattern[i++];
+  }
+  p->prefix[pre] = '\0';
+  int seenDot = 0;
+  for (; pattern[i] != '\0'; i++) {
+    char c = pattern[i];
+    if (c == '#' || c == '0') {
+      if (!seenDot) {
+        p->minInt += c == '0' ? 1 : 0;
+      } else {
+        p->maxFrac++;
+        p->minFrac += c == '0' ? 1 : 0;
+      }
+    } else if (c == ',') {
+      p->grouping = 1;
+    } else if (c == '.') {
+      seenDot = 1;
+    } else {
+      break;
+    }
+  }
+  size_t suf = 0;
+  while (pattern[i] != '\0') {
+    if (pattern[i] == '\'' && pattern[i + 1] != '\0') {
+      i++;
+      while (pattern[i] != '\0' && pattern[i] != '\'') p->suffix[suf++] = pattern[i++];
+      if (pattern[i] == '\'') i++;
+      continue;
+    }
+    if (pattern[i] == '%') p->percent = 1;
+    p->suffix[suf++] = pattern[i++];
+  }
+  p->suffix[suf] = '\0';
+}
+
+/* df_format_number formats a decimal string (already scaled by 100 for %). */
+static int64_t df_format_string(jc_df *d, double value) {
+  DfPat p;
+  df_analyze(to_utf8(d->pattern), &p);
+  if (p.percent) value *= 100.0;
+  char num[512];
+  int maxF = p.maxFrac > 0 ? p.maxFrac : 0;
+  if (p.minFrac > maxF) maxF = p.minFrac;
+  snprintf(num, sizeof num, "%.*f", maxF, value < 0 ? -value : value);
+  /* Round half-even: snprintf rounds half-even on IEEE, which matches
+   * DecimalFormat's default RoundingMode.HALF_EVEN. */
+  char *dot = strchr(num, '.');
+  int fracLen = 0;
+  if (dot != NULL) {
+    fracLen = (int)strlen(dot + 1);
+    while (fracLen > p.minFrac && dot[fracLen] == '0') {
+      dot[fracLen] = '\0';
+      fracLen--;
+    }
+  }
+  char intPart[256];
+  int ip = 0;
+  for (char *c = num; *c != '\0' && *c != '.'; c++) intPart[ip++] = *c;
+  intPart[ip] = '\0';
+  int neg = value < 0;
+  if (neg) {
+    for (int i = ip - 1; i >= 0; i--) intPart[i] = intPart[i + 1];
+  }
+  ip = (int)strlen(intPart);
+  while (ip > 1 && intPart[0] == '0') {
+    memmove(intPart, intPart + 1, (size_t)ip);
+    ip--;
+  }
+  if (ip == 0) {
+    intPart[0] = '0';
+    intPart[1] = '\0';
+    ip = 1;
+  }
+
+  char out[600];
+  size_t n = 0;
+  memcpy(out, p.prefix, strlen(p.prefix));
+  n = strlen(p.prefix);
+  if (neg) out[n++] = '-';
+  int pad = p.minInt - ip;
+  for (int i = 0; i < pad; i++) out[n++] = '0';
+  for (int i = 0; i < ip; i++) {
+    if (p.grouping && i > 0 && (ip - i) % 3 == 0) out[n++] = ',';
+    out[n++] = intPart[i];
+  }
+  if (dot != NULL && fracLen > 0) {
+    out[n++] = '.';
+    for (int i = 0; i < fracLen; i++) out[n++] = dot[1 + i];
+  }
+  memcpy(out + n, p.suffix, strlen(p.suffix));
+  n += strlen(p.suffix);
+  out[n] = '\0';
+  return str_new(out, (int32_t)n);
+}
+
+int64_t jc_numberformat_default(void) {
+  jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/text/DecimalFormat"));
+  jc_df_init_default((int64_t)(intptr_t)o);
+  return (int64_t)(intptr_t)o;
+}
+
+int64_t jc_numberformat_percent(void) {
+  jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/text/DecimalFormat"));
+  jc_df_init_percent((int64_t)(intptr_t)o);
+  return (int64_t)(intptr_t)o;
+}
+
+int64_t jc_df_format_double(int64_t o, int64_t bits) {
+  double v;
+  memcpy(&v, &bits, sizeof v);
+  return df_format_string(df_of(o), v);
+}
+
+int64_t jc_df_format_long(int64_t o, int64_t v) { return df_format_string(df_of(o), (double)v); }
+
+int64_t jc_df_format_obj(int64_t o, int64_t obj) {
+  if (obj == 0) jc_throw_null();
+  const char *name = jc_class_of(obj)->name;
+  if (strcmp(name, "java/lang/Double") == 0 || strcmp(name, "java/lang/Float") == 0 ||
+      strcmp(name, "java/math/BigDecimal") == 0) {
+    return df_format_string(df_of(o), bits_double(jc_number_double(obj)));
+  }
+  if (strcmp(name, "java/math/BigInteger") == 0 || strcmp(name, "java/lang/Long") == 0 ||
+      strcmp(name, "java/lang/Integer") == 0 || strcmp(name, "java/lang/Short") == 0 ||
+      strcmp(name, "java/lang/Byte") == 0) {
+    double v = (double)jc_number_long(obj);
+    return df_format_string(df_of(o), strcmp(name, "java/math/BigInteger") == 0 ? v : v);
+  }
+  jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "not a number");
+  return 0;
+}
+
+int64_t jc_df_parse(int64_t o, int64_t text) {
+  if (text == 0) jc_throw_null();
+  char *s = to_utf8(text);
+  while (*s == ' ') s++;
+  int neg = 0;
+  if (*s == '-') {
+    neg = 1;
+    s++;
+  } else if (*s == '+') {
+    s++;
+  }
+  double v = 0;
+  int seenDot = 0;
+  double fracScale = 0.1;
+  while (*s != '\0') {
+    if (*s >= '0' && *s <= '9') {
+      if (!seenDot) {
+        v = v * 10 + (*s - '0');
+      } else {
+        v += (*s - '0') * fracScale;
+        fracScale /= 10;
+      }
+      s++;
+    } else if (*s == '.') {
+      seenDot = 1;
+      s++;
+    } else if (*s == ',' || *s == '\'') {
+      s++;
+    } else if (*s == '%') {
+      v /= 100.0;
+      s++;
+    } else {
+      break;
+    }
+  }
+  (void)o;
+  if (neg) v = -v;
+  return jc_box(jc_class_for_name("java/lang/Double"), double_bits(v));
+}
+
+/* --------------------------------------------------- Formatter %t support */
+
+int64_t jc_format_date_conv(int64_t millis, int32_t conv) {
+  struct tm t;
+  fill_tm(millis, 0, &t);
+  char buf[128];
+  switch ((char)conv) {
+    case 'Y':
+      snprintf(buf, sizeof buf, "%04d", t.tm_year + 1900);
+      break;
+    case 'y':
+      snprintf(buf, sizeof buf, "%02d", (t.tm_year + 1900) % 100);
+      break;
+    case 'm':
+      snprintf(buf, sizeof buf, "%02d", t.tm_mon + 1);
+      break;
+    case 'd':
+      snprintf(buf, sizeof buf, "%02d", t.tm_mday);
+      break;
+    case 'H':
+      snprintf(buf, sizeof buf, "%02d", t.tm_hour);
+      break;
+    case 'M':
+      snprintf(buf, sizeof buf, "%02d", t.tm_min);
+      break;
+    case 'S':
+      snprintf(buf, sizeof buf, "%02d", t.tm_sec);
+      break;
+    case 'L':
+      snprintf(buf, sizeof buf, "%03d", (int)(((millis % 1000) + 1000) % 1000));
+      break;
+    case 'F':
+      snprintf(buf, sizeof buf, "%04d-%02d-%02d", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday);
+      break;
+    case 'T':
+      snprintf(buf, sizeof buf, "%02d:%02d:%02d", t.tm_hour, t.tm_min, t.tm_sec);
+      break;
+    case 'R':
+      snprintf(buf, sizeof buf, "%02d:%02d", t.tm_hour, t.tm_min);
+      break;
+    case 'D':
+      snprintf(buf, sizeof buf, "%02d/%02d/%02d", t.tm_mon + 1, t.tm_mday, (t.tm_year + 1900) % 100);
+      break;
+    case 'a':
+      snprintf(buf, sizeof buf, "%s", short_days[t.tm_wday % 7]);
+      break;
+    case 'A':
+      snprintf(buf, sizeof buf, "%s", long_days[t.tm_wday % 7]);
+      break;
+    case 's':
+      snprintf(buf, sizeof buf, "%lld", (long long)(millis / 1000));
+      break;
+    default:
+      buf[0] = '?';
+      buf[1] = '\0';
+      break;
+  }
+  return str_cstr(buf);
+}

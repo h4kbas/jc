@@ -1,0 +1,300 @@
+# Plan: translating all Java applications
+
+This is the engineering plan for growing `jc` from "runs real applications
+inside a documented subset" to "translates arbitrary Java applications to
+native code". It is deliberately explicit about the boundary: a purely static,
+closed-world translator cannot reach every JVM application, because Java
+programs are allowed to load code, call native libraries and reflect at
+runtime. Reaching *all* of them requires either (a) implementing a complete
+JVM-equivalent runtime including JNI and platform toolkits, or (b) embedding an
+interpreter/JIT for the dynamic remainder. The plan covers (a), with (b) as the
+fallback that makes 100% coverage achievable.
+
+## Current state
+
+| Area | Status |
+| --- | --- |
+| Class file parser (CP, attributes, Code) | done (`internal/classfile`) |
+| Bytecode analysis, stack kinds | done (`internal/compile/analyze.go`) |
+| Lowering, i64 slots, `mem2reg` | done (`internal/compile/lower.go`) |
+| Reachability (only reachable methods) | done (`internal/compile/reach.go`) |
+| Layout, vtables, itables, lazy clinit | done (`internal/compile/world.go`) |
+| Exceptions (`setjmp` frames, pc dispatch) | done |
+| Runtime primitives | `runtime/jc_runtime.c` |
+| Regex, big numbers | `runtime/jc_regex.c`, `runtime/jc_big.c` |
+| Static runtime archive, cross targets | done (`libjc.a`, `llc` + `zig cc`) |
+| Bundled-JVM escape hatch | done (`jc bundle`) |
+| Lambdas / method refs / `String` concat | done (W1: `LambdaMetafactory`, `StringConcatFactory`) |
+| Differential corpus gate | done (`TestCorpus` over `testdata/corpus`) |
+| Threads, monitors, `wait`/`notify` | done (W2: pthreads + monitor table, thread-aware GC) |
+| File/stdio I/O, `System.in`, `PrintWriter` | done (W3: `java.io.File`, streams, text/byte I/O) |
+| `String.format`/`printf` | done (W4 starter: `Formatter` subset) |
+| Collections breadth, `Optional`, text APIs | done (W4: list/map/set/deque views, `Collections` utilities, `TreeMap`/`TreeSet`/`LinkedList`/`ArrayDeque`, `String.split/matches/replaceAll/join`, `StringBuilder` editing, `Arrays.asList/toString/copyOf`, boxed compares) |
+| Big-number arithmetic | done (W4: `BigInteger` add/subtract/multiply/divide/remainder/mod, `BigDecimal` add/subtract/multiply/divide, `setScale`, rounding modes) |
+| Streams and priority queue | done (W4: eager `Stream`/`IntStream` subset, `Collectors`, `PriorityQueue`) |
+| Date and number text | done (W4: `java.util.Date`, `TimeZone`, `SimpleDateFormat` format/parse, `DecimalFormat`/`NumberFormat`, Formatter `%t`) |
+| `java.time` core | done (W4: `LocalDate`, `LocalTime`, `LocalDateTime`, `Instant`, `Duration`, `Month`/`DayOfWeek`, `DateTimeFormatter` patterns + ISO constants) |
+| Reflection (first slice) | done (W5: `Class.forName`, declared method/field/constructor lookup, `Method.invoke`, `Constructor.newInstance`, `Field` get/set, `Modifier`, `Proxy`/`InvocationHandler`, runtime annotations, class-init on active reflection use) |
+| Resources and `ServiceLoader` | done (W5/W3: classpath resources embedded at compile time, `getResourceAsStream`, `java.util.Properties`, `ServiceLoader` from `META-INF/services`) |
+| Concurrency primitives | done (W2 follow-up: `Executors` pools, `ExecutorService`/`Future`/`CountDownLatch`, `CompletableFuture` chains, atomics, `ReentrantLock`/`ReadWriteLock`, `ThreadLocal`, `TimeUnit`, `ConcurrentHashMap`, `ConcurrentLinkedQueue`) |
+| Networking (first slice) | done (W6: `Socket`/`ServerSocket` TCP, socket streams, timeouts, `InetAddress`, `URL`/`HttpURLConnection` HTTP/1.1 GET; no TLS) |
+| `java.nio` basics | done (W3/W4: `Path`/`Paths`/`Files` read-write, `Charset`/`StandardCharsets`, `ByteBuffer` primitives + byte order, `Base64`) |
+| Binary streams | done (W3: `ByteArrayInputStream`/`OutputStream`, `DataInputStream`/`OutputStream` primitives + `writeUTF`, buffered streams) |
+| `Random`, `Scanner` | done (W4: JVM-compatible `java.util.Random` LCG and `Math.random`; `java.util.Scanner` over strings/files with delimiters) |
+| Devirtualization (W10 start) | done: final methods/classes and classes without subclasses bind directly, monomorphic interfaces bind directly (lambda/proxy interfaces stay dynamic) |
+| Inline checks (W10) | done: null checks on field access and array bounds checks plus typed array loads/stores are emitted inline with cold throw blocks; `arraylength` reads the header directly |
+| Sync utilities | done: `Semaphore`, `CyclicBarrier` (with barrier action), `Lock.newCondition` await/signal |
+| Blocking queues | done: `ArrayBlockingQueue`, `LinkedBlockingQueue` (put/take/offer/poll with timeouts, bounded and unbounded) |
+| Blocking deque | done: `LinkedBlockingDeque` (`putFirst`/`putLast`/`takeFirst`/`takeLast`, offer/poll/peek both ends, bounded or unbounded) |
+| Priority/Synchronous queues | done: `PriorityBlockingQueue` (natural order and Comparator) and `SynchronousQueue` handshakes |
+| UDP | done: `DatagramSocket`/`DatagramPacket` send, receive, sliced payloads, SO_TIMEOUT, packet accessors |
+| HTTP request bodies | done: `setRequestMethod`/`setRequestProperty`/`setDoOutput`/`getOutputStream` for POST/PUT with Content-Length |
+| Comparator chains | done: `Comparator.comparing`/`comparingInt`/`thenComparing`/`thenComparingInt`/`reversed` via a generated comparator class, plus `Arrays.sort(T[], Comparator)` |
+| CHM compute family | done: `computeIfAbsent`/`computeIfPresent`/`compute`/`merge`/`replace`/conditional `remove` on `ConcurrentHashMap` |
+| Exceptional futures | done: `exceptionally`/`handle`/`whenComplete`/`completeExceptionally`; failures propagate through chains and `join` throws `CompletionException` |
+| Handler pc fix | done: intrinsics now record the call-site pc, so exceptions raised inside runtime helpers are caught by the right handler range |
+| Target matrix (W9) | 11 triples: macOS arm64/x86_64, Linux gnu/musl x86_64/aarch64, Windows gnu x86_64/aarch64, FreeBSD x86_64, riscv64 and powerpc64le Linux (RISC-V needs `-target-abi=lp64d`) |
+| Fuzzing (W11 start) | done: class-file parser has a fuzz target and returns errors instead of panicking on corrupt/truncated input (`make fuzz`) |
+| Stack traces | done: `Throwable.getStackTrace()` returns `StackTraceElement[]` with class, method, file and line (captured at throw time); `printStackTrace` prints the same frames |
+| NIO files | done: `Files.lines`/`list`/`walk`, `newInputStream`/`newOutputStream`, `File.toPath`, `Path.relativize`, `Stream.reduce`, `Throwable.addSuppressed` (try-with-resources) |
+| Reflection types | done: `getParameterTypes`/`getParameterCount`/`getReturnType`/`getType`, primitive `Class` objects (`int.class`, `Integer.TYPE`), `isPrimitive`, `getComponentType`, `java.lang.reflect.Array` |
+| Hashed maps | done: map lookups use an open-addressing hash index while iteration stays insertion-ordered; `HashSet`/`LinkedHashSet` added |
+| TreeMap views | done: `subMap`/`headMap`/`tailMap` (inclusive flags) and `descendingMap` (snapshot copies with live-ordering comparator) |
+| RandomAccessFile / FileChannel | done: RAF read/write/seek/length/setLength/readFully plus `FileChannel` ByteBuffer read/write (positional too), size/position/truncate/force |
+| walkFileTree | done: `Files.walkFileTree` with `SimpleFileVisitor`/`FileVisitor`, `BasicFileAttributes`, `SKIP_SUBTREE`/`SKIP_SIBLINGS`/`TERMINATE`; builtin classes can declare interfaces for subclass itab dispatch |
+| Parallel streams | done: `parallelStream`/`parallel`/`sequential`/`isParallel` (evaluation stays eager), `OptionalInt` terminals, extra `IntStream` ops |
+| Period | done: `Period.of/ofYears/ofMonths/ofWeeks/ofDays/between` (month-end clamping), `normalized`, plus/minus/negated/multipliedBy, `isZero`/`isNegative`, `toString`, `LocalDate.plus/minus(Period)` |
+| YearMonth / MonthDay | done: construction (int and `Month` overloads), length/leap, plus/minus, `atDay`/`atYear`, comparisons, `toString` |
+| ZoneId / ZonedDateTime | done: fixed-offset `ZoneId`/`ZoneOffset` (UTC, +HH:MM), `ZonedDateTime` from date/time, `LocalDateTime`, `Instant`; conversions, `toInstant`/`toEpochSecond`, `withZoneSameInstant`, plus methods. Named IANA zones and DST are not modelled |
+| String helpers (Java 11) | done: `strip`/`stripLeading`/`stripTrailing`, `isBlank`, `repeat`, `lines`, `chars`/`codePoints` streams; corpus harness honours a `// release: N` header |
+| StringBuilder tail | done: `insert(int,int/long)`, `append(CharSequence)`/`append(char[],off,len)`, `indexOf`/`lastIndexOf`, `capacity`/`ensureCapacity`, `codePointAt`, `trimToSize` |
+| Zip checksums | done: `java.util.zip.CRC32` and `Adler32` (reset, byte/array/range updates, getValue) |
+| Deflate stream support | done: `Deflater` (stored-block zlib output), `Inflater` (full inflate: stored/fixed/dynamic Huffman), `InflaterInputStream`, `GZIPInputStream` |
+| Zip archives | done: `ZipEntry`, `ZipOutputStream` (writes stored entries + central directory), `ZipInputStream` (reads stored and deflated entries from real archives), `ZipFile`/`JarFile` random access (`entries`, `getEntry`, `getInputStream`, `size`) |
+| Map default methods | done: `putIfAbsent`/`compute*`/`merge`/`replace`/conditional `remove`/`forEach`/`replaceAll` on `Map`/`HashMap`/`LinkedHashMap`/`IdentityHashMap`, `ConcurrentHashMap.search`; fixed `TreeMap.getOrDefault`/`clear` |
+| Files.find / walk depth | done: `Files.find(start,maxDepth,BiPredicate)` (includes the start path, attributes predicates) and `Files.walk(start,maxDepth)`; `BasicFileAttributes.isRegularFile` |
+| Records' generated members | done (W4: `ObjectMethods` lowered to `toString`/`equals`/`hashCode`) |
+| Class loading, general reflection, NIO, sockets, JNI, GUI | **missing** |
+
+## Definition of done
+
+Literal "all Java applications" is only meaningful with a reference corpus.
+Proposed tiers, each a release gate:
+
+- **T0 — language**: every Java SE language feature compiles (lambdas, method
+  references, default/static interface methods, records, sealed types, pattern
+  matching, text blocks, try-with-resources, annotations).
+- **T1 — closed-world programs**: no reflection/JNI/class loading, uses the
+  standard library. Verified by a curated corpus (DaCapo, Renaissance, CLI
+  tools, JSON/parsers, games).
+- **T2 — dynamic programs**: `Class.forName`, `ServiceLoader`, annotations at
+  runtime, proxies, bytecode generation, plugins.
+- **T3 — native ecosystem**: JNI libraries, JDBC drivers, SWT, OpenGL.
+- **T4 — GUI and servers**: Swing/AWT/JavaFX apps, servlet/Netty/Tomcat stacks.
+- **T5 — conformance**: passes the official JCK plus a differential test suite
+  against HotSpot on the same inputs.
+
+T0–T1 is a compiler project. T2–T5 is a JVM-and-platform project.
+
+## Workstreams
+
+Effort is rough engineer-months for one experienced compiler/runtime engineer.
+
+### W1. Language and frontend completeness (8–12)
+
+- `invokedynamic`: `LambdaMetafactory`, `StringConcatFactory`, `ConstantBootstraps`; requires a class-file writer and call-site linkage.
+- Default/static interface methods; `invokespecial` rules for super calls.
+- Records, sealed types, pattern matching, text blocks, switch expressions.
+- Annotations (retention, repeatable) stored in metadata.
+- Generic bridges/signatures; `MethodHandle`/`VarHandle` call sites.
+- Complete verifier: `StackMapTable`, type merging, unreachable code.
+- Class-file versions 45–69, preview flags.
+
+Exit: compile and run lambdas, streams (once W4 lands), records, sealed classes; `String` concatenation without `--release 8`.
+
+### W2. Threads, memory model, GC (12–20)
+
+- `Thread`, `Runnable`, `ThreadLocal`, `Thread.sleep/join/interrupt`, stacks.
+- Monitors: real `monitorenter/exit` on object headers; `wait/notify/notifyAll`.
+- `volatile`, `final` field semantics, atomics.
+- GC: Boehm is thread-aware but needs registration per thread; weak/soft/phantom references, finalization, `ReferenceQueue`.
+- Suppressed exceptions and `try-with-resources` close order.
+- `java.util.concurrent` foundation: `Executor`, `Future`, locks, concurrent collections.
+
+Exit: producer/consumer benchmark with N threads; JMM litmus tests; thread-aware GC stress.
+
+### W3. I/O, NIO, files, resources (10–16)
+
+- `java.io`: File, streams, readers/writers, buffered/data/object streams, `PrintWriter`, serialization.
+- `java.nio`: buffers, channels, selectors, memory mapping, file system provider, paths.
+- Charsets (UTF-8/16/ISO-8859-1, `CharsetProvider`), `java.util.zip`, jars/resources, `ClassLoader.getResource*`.
+- `System.in/out/err` as real streams; console.
+
+Exit: `cat`, `grep`, zip/unzip, a copy of a real CLI tool; file-handle and encoding tests.
+
+### W4. Standard library breadth (12–18)
+
+- `java.util`: TreeMap/TreeSet, LinkedList, ArrayDeque, PriorityQueue, full collection views, iterators, spliterators, streams, `Optional`, comparators.
+- `java.time`, `java.text`, `String.format/printf`, `Formatter`, locale/collation.
+- `java.math` full arithmetic (currently parse/compare only).
+- `java.security` basics, `java.util.logging`, `java.util.prefs`.
+
+Exit: run the standard-library-heavy samples of the corpus (parsers, templating, reports).
+
+### W5. Reflection, class loading, dynamic code (16–24)
+
+- `Class.forName`, `ClassLoader` hierarchy, URL/jar loaders, resources, `ServiceLoader`.
+- `Method`/`Field`/`Constructor` access, annotations, `Proxy`, `InvocationHandler`.
+- `MethodHandles`/`VarHandles` full semantics.
+- A class-file writer; make ASM/ByteBuddy-generated code run (they need `MethodHandles.Lookup`, `defineClass`).
+- `java.lang.instrument`.
+
+Exit: Spring-style dependency injection sample, JUnit 5 runner, dynamic proxy demo.
+
+### W6. Networking, TLS, servers (10–14)
+
+- `java.net` sockets, DNS, HTTP client/server; `java.nio` selectors.
+- TLS/JSSE on top of a TLS library (OpenSSL/BoringSSL/mbedTLS) or a portable implementation.
+- Thread pools + blocking I/O integration.
+
+Exit: Netty echo server and a Tomcat-style servlet sample under load tests.
+
+### W7. JNI and native libraries (14–20)
+
+- libffi-based JNI bridge; `System.loadLibrary`, symbol resolution.
+- Upcalls (native → Java), reference/lock management, `JNIEnv` table.
+- JNA and JDBC drivers (SQLite), SWT, OpenGL.
+
+Exit: a JDBC query against SQLite; an SWT "hello" window; a JNA call.
+
+### W8. GUI: AWT/Swing/JavaFX (20–30)
+
+- AWT peers per platform, event loop integration, fonts, images, clipboard, printing.
+- Swing on top of AWT.
+- JavaFX (OpenJFX) native glass ports, or embed the existing native stack.
+
+Exit: Swing/JavaFX demos on macOS and Linux; screenshot-diff tests.
+
+### W9. Platform ABI and target matrix (10–16)
+
+- Windows x64/arm64 (SEH unwinding, TLS, DLLs, console), Linux glibc/musl,
+  macOS, Android, iOS restrictions.
+- Static linking option; sysroots per target; reproducible cross builds.
+- Signals, timers, mmap, file locking, dynamic loading (`dlopen`) per platform.
+
+Exit: CI matrix builds and runs the corpus on every target; cross artifacts.
+
+### W10. Performance (10–20, ongoing)
+
+- Inline caches and devirtualization; escape analysis; bounds-check elimination.
+- Allocation strategy, TLAB-like bump allocator, GC tuning.
+- LTO between generated IR and the runtime; PGO.
+- Target: within 1.5–2x HotSpot on the benchmark corpus; no pathological regressions.
+
+Exit: published benchmark tables, perf CI with regression gates.
+
+### W11. Production hardening (8–12)
+
+- Deterministic builds, symbolization, stack traces with line numbers, crash dumps.
+- Diagnostics (`-XX`-style flags, GC logs, heap dumps), monitoring hooks.
+- Fuzzing (bytecode, class files), differential testing against HotSpot.
+- Conformance: JCK (license required) and a public compatibility suite.
+- Security: sandbox assumptions, signed jars, provider configuration.
+
+Exit: release checklist, reproducible artifacts, conformance report.
+
+## Dependency order
+
+```
+W1 ─┬─> W2 ─> W6
+    ├─> W3 ─> W4 ─> W5
+    └─> W8 (needs W2, W7)
+W7 needs W2, W5
+W10 after W2/W3/W4
+W9 in parallel from W2 onward
+W11 after T1, iterate through T2..T4
+```
+
+## Milestone ladder (measurable)
+
+| # | Milestone | Proof |
+| --- | --- | --- |
+| M0 | current subset | JBox2D, org.json, GeographicLib, examples |
+| M1 | Java 8 language complete | lambdas, streams demo, `String` concat, default methods |
+| M2 | threads + monitors | producer/consumer, JMM litmus, thread-aware GC stress |
+| M3 | file/stdio I/O | run a real CLI tool (zip, grep) |
+| M4 | collections + text/time | parser/templating corpus |
+| M5 | reflection + class loading | JUnit 5, Spring-style DI, proxies |
+| M6 | networking + TLS | Netty echo, servlet sample |
+| M7 | JNI | SQLite JDBC query, SWT window |
+| M8 | GUI | Swing/AWT/JavaFX demos |
+| M9 | conformance + perf | JCK subset, 1.5–2x JIT, CI matrix |
+
+Each milestone adds a test to `internal/e2e`, a proof to `docs/proofs.md`, and
+a row to `docs/compatibility.md`.
+
+## Risks and decisions
+
+| Risk | Impact | Mitigation |
+| --- | --- | --- |
+| JNI + native ecosystem | T3 unreachable | libffi bridge; embed platform libs; document gaps |
+| AWT/Swing peers | T4 enormous | start with headless; reuse native toolkits; consider JavaFX-only |
+| Dynamic code generation | T2 hard | class-file writer + `Lookup.defineClass`; interpreter fallback |
+| JCK license | conformance gate | negotiate access; build differential suite meanwhile |
+| GC + threads | correctness | precise/thread-aware GC early; stress tests |
+| Platform ABI | cross matrix | per-target CI, zig sysroots, SEH support |
+| Libraries using proprietary APIs | endless tail | compatibility tiers, corpus-driven, `jc bundle` fallback |
+
+Architecture decision needed before W5: keep the static translator only, or add
+an AST/bytecode interpreter for features that cannot be statically resolved.
+The plan assumes the hybrid: native code for reachable methods, interpreter for
+`defineClass`, reflection-invoked bodies and JNI callbacks. Without that
+hybrid, "all Java applications" is not achievable by construction.
+
+## Effort summary
+
+| Workstream | Engineer-months |
+| --- | --- |
+| W1 language/frontend | 8–12 |
+| W2 threads/GC | 12–20 |
+| W3 I/O | 10–16 |
+| W4 stdlib | 12–18 |
+| W5 reflection/class loading | 16–24 |
+| W6 networking/TLS | 10–14 |
+| W7 JNI | 14–20 |
+| W8 GUI | 20–30 |
+| W9 platform ABI | 10–16 |
+| W10 performance | 10–20 |
+| W11 hardening | 8–12 |
+| **Total** | **130–202 engineer-months** |
+
+That is the honest scale: a small team for 3–5 years, without counting the JDK
+class library itself (OpenJDK is millions of lines) or JCK certification.
+`jc bundle` ships a JVM for applications that need to run now; the milestones
+above are for replacing that JVM with native code, one tier at a time.
+
+## Immediate next steps
+
+Done (M1–M3 of the ladder):
+
+1. W1 `invokedynamic` for `LambdaMetafactory` and `StringConcatFactory`
+   (lambdas, method references, constructor references, boxing bridges,
+   `String` concatenation at every release level).
+2. W2 threads, monitors, `wait`/`notify`, synchronized methods and
+   thread-aware collector registration.
+3. W3 `java.io.File`, file/byte/character streams, `System.in`,
+   `PrintWriter`, `InputStreamReader`.
+4. Differential harness: `TestCorpus` compiles every program in
+   `testdata/corpus`, runs it on the JVM and natively, and requires identical
+   stdout and exit codes.
+
+Next, in dependency order:
+
+1. W4 remainder: `java.time` zones/periods (`ZonedDateTime`,
+   `ZoneId`, `Period`), `Formatter` locale/collation support, lazy stream
+   evaluation.
+2. W5 remainder: `ClassLoader` hierarchy and jar/URL loading, and a class-file
+   writer for generated code.
+3. W2 follow-up: `ForkJoinPool`, `Future` cancellation semantics, parallel
+   streams.
+4. W6 networking/TLS after that; the corpus grows one program per milestone.

@@ -1,0 +1,1410 @@
+# Proofs
+
+Every claim below is reproducible with `scripts/fetch-test-jars.sh`,
+`make build` and `go test ./... -count=1`.
+
+## JBox2D 2.2.1.1 (physics engine, 167 classes, Java 6 bytecode)
+
+```
+$ ./build/jc build -cp testdata/jars/jbox2d-library-2.2.1.1.jar \
+    -o physics examples/physics/Physics.java
+$ ./physics
+bodies=13
+DYNAMIC x=5.7675924 y=0.31499833 angle=3.9200393E-5
+DYNAMIC x=4.862622 y=0.31499985 angle=3.8808426E-5
+DYNAMIC x=4.2048535 y=0.35499993 angle=-0.93921477
+...
+STATIC x=0.0 y=-1.0 angle=0.0
+contacts=16
+```
+
+`TestJBox2D` runs the same program on the JVM and on the native binary and
+requires identical stdout. Sample output above is byte-identical to `java`.
+
+## org.json 20231013 (JSON parser/serializer, 47 classes, Java 8 bytecode)
+
+```
+$ ./build/jc build -cp testdata/jars/json-20231013.jar \
+    -o jsonapp examples/json/JsonApp.java
+$ ./jsonapp
+jc v1
+tags=java,llvm,native
+ok=true
+{"name":"jc","version":1,"tags":["java","llvm","native"],"nested":{"ok":true},"compiled":true,"count":3}
+roundtrip=3,true,3
+```
+
+`TestJSONApp` compares typed access, array iteration, boolean access and the
+round trip exactly, and compares the serialized document as JSON because
+`HashMap` iteration order is unspecified (the runtime keeps insertion order,
+HotSpot hashes).
+
+## GeographicLib-Java 2.0 (geodesic math, Java 7 bytecode)
+
+```
+java: s12=5551759.4003186785 area=-6.889643573866406E11
+jc:   s12=5551759.400318679  area=-6.889643573866487E11
+```
+
+`TestGeodesicJar` requires agreement within 1e-12 relative. The difference is
+libm versus Java's fdlibm port, not an algorithmic difference.
+
+## Bundled JVM (`jc bundle`)
+
+```
+$ ./build/jc bundle -o /tmp/bundle-hello /tmp/hjar/hello.jar
+bundled /tmp/hjar/hello.jar -> /tmp/bundle-hello (61.2 MB, main Hello)
+$ /tmp/bundle-hello/run
+hello from jc
+$ ls /tmp/bundle-hello
+app.jar  run  run.bat  runtime
+```
+
+`TestBundle` builds the jar, bundles it, and runs the launcher. This path runs
+any JVM application because it ships a JVM; it is not `jc`'s native runtime.
+
+## Static runtime library
+
+```
+$ ./build/jc runtime
+.../build/lib/arm64-apple-macosx11.0.0/libjc.a
+$ ./build/jc runtime x86_64-unknown-linux-gnu
+.../build/lib/x86_64-unknown-linux-gnu/libjc.a
+$ ar t build/lib/arm64-apple-macosx11.0.0/libjc.a
+jc_big.o
+jc_regex.o
+jc_runtime.o
+$ ./build/jc build -runtime-lib "$(./build/jc runtime)" -o hello examples/hello/Hello.java
+$ ./hello
+hello from jc
+```
+
+`TestStaticRuntime` builds the archive, checks its members, links an app
+against it and runs the binary.
+
+## Benchmark
+
+`scripts/bench.sh`, 801 bodies, 900 steps, Apple M2, HotSpot 27:
+
+```
+java:  real 2.76s  checksum 4617.079106178251
+jc:    real 13.3s  checksum 4617.079106178251
+```
+
+Both binaries compute the same checksum.
+
+## Differential corpus (milestone gate)
+
+`TestCorpus` compiles every file in `testdata/corpus` with `javac --release 8`,
+runs the class on the JVM, builds the native binary with `jc`, runs it in a
+fresh working directory and requires identical stdout and exit codes.
+
+```
+$ go test ./internal/e2e -run TestCorpus -count=1 -v
+=== RUN   TestCorpus
+=== RUN   TestCorpus/Core
+=== RUN   TestCorpus/IoBasics
+=== RUN   TestCorpus/LambdaBasics
+=== RUN   TestCorpus/ThreadsBasics
+--- PASS: TestCorpus
+```
+
+## File and standard I/O (W3)
+
+```
+$ ./build/jc build -o io testdata/corpus/IoBasics.java
+$ cd /tmp/scratch && /tmp/io </dev/null
+mkdir=true
+dir?true file?false
+exists=true len=47
+name=notes.txt
+parent=work
+dirList=1
+line 1: first line
+line 2: second line
+line 3: count=42
+line 4:  3.14|ab  |007
+bytes=7 first=1 last=66
+format=x--3-002.3
+sep=1
+prop=null
+stdin=eof
+delete=true text=true dir=true
+```
+
+The JVM prints the same lines (including `%5.2f` HALF_UP rounding to `3.14`
+and `%05.1f` of `2.25` to `002.3`). `TestCorpus/IoBasics` enforces it.
+
+## Threads, monitors and wait/notify (W2)
+
+```
+$ ./build/jc build -o threads testdata/corpus/ThreadsBasics.java
+$ ./threads
+shared=800 log=4
+worker 0 logged 1
+worker 1 logged 1
+worker 2 logged 1
+worker 3 logged 1
+consumed=5
+main=main alive=true
+named=idle before=false
+after=false
+```
+
+`TestThreadGCStress` runs 8 allocating threads x 3 rounds x 20000 strings with a
+thread-aware collector and compares the total with HotSpot; `TestMonitors`
+checks synchronized blocks, synchronized methods and `wait`/`notify` totals
+over five runs.
+
+## Lambdas and method references (W1)
+
+```
+$ ./build/jc build -o lambdas testdata/corpus/LambdaBasics.java
+$ ./lambdas
+anonymous
+lambda
+add=15
+mul=42
+captured [Hello]
+length=5
+trim=pad
+fresh=made
+maker=x!
+pick=b
+from method reference
+max=banana
+twice=42
+scaled=21
+nested=5
+```
+
+Covers `LambdaMetafactory` call sites (capturing and non-capturing), anonymous
+classes, static (`LambdaBasics::twice`), unbound instance (`String::trim`,
+`String::charAt`), bound (`System.out::println`), constructor
+(`StringBuilder::new`) references and the metafactory's `int` -> `Integer`
+boxing bridge (`Supplier`/`Function` returns).
+
+## Modern javac releases
+
+```
+$ ./build/jc build -release 11 -o hello11 examples/hello/Hello.java
+built hello11
+$ ./hello11
+hello from jc
+$ ./build/jc build -release 17 -o mod /tmp/Mod.java   # text block + switch expression + record
+built mod
+$ ./mod
+line1
+line2|1|val
+```
+
+`StringConcatFactory` call sites are lowered to `StringBuilder` appends, so
+`--release 9` and newer compile without the previous `invokedynamic` rejection.
+
+## Collections, text and time-adjacent APIs (W4)
+
+```
+$ ./build/jc build -o ct testdata/corpus/CollectionsText.java
+$ ./ct
+words=[pear, fig, apple, kiwi] empty=false
+natural=[apple, fig, kiwi, pear]
+byLength=[fig, kiwi, pear, apple]
+reversed=[apple, pear, kiwi, fig]
+swapped=[pear, apple, kiwi, fig]
+frequency=1
+emptyList=0 singleton=[one]
+unmodifiable=4
+people=[bo(27), ana(34), cy(41)]
+stock={apple=3, fig=7} has7=true
+getOrDefault=-1,7
+copySize=2 values=[3, 7]
+removeKV=false,true size=1
+tree={apple=5, fig=2, pear=3} first=apple last=pear apple=5
+treeKeys=[apple, fig, pear] removed=3
+nums=[1, 3, 5, 9] order=1359 first=1
+some=true,value,value
+none=false,fallback
+present value
+supplied=generated
+toText=Optional[value]
+ana  034
+bo   027
+cy   041
+total=102 avg=34.00
+matches=true digits=a#b#c first=a#b22c
+contains=true lastIdx=12 join=ana,34|bo,27|cy,41
+parse=true,false
+```
+
+`TestCorpus/CollectionsText` requires byte-identical output from HotSpot. The
+program exercises `Collections.sort` (natural and comparator order),
+`reverse`/`swap`/`frequency`, list mutation and views, `TreeMap`/`TreeSet`
+ordering with `firstKey`/`first`, `Optional` including lambda callbacks,
+regex-backed `String` methods and `Formatter` output.
+
+## Records (W4, `ObjectMethods` bootstrap)
+
+```
+$ ./build/jc build -release 17 -o rec Rec.java
+$ ./rec
+toString=P[x=2, y=5, s=hi, d=1.5]
+hash=1073385122
+equals=true false false
+nullComp=P[x=2, y=5, s=null, d=0.0] hash=64387
+```
+
+The `java/lang/runtime/ObjectMethods` call sites are lowered to `StringBuilder`
+appends for `toString` and to the JVM's `h = h * 31 + hash(component)` fold for
+`hashCode`; `equals` checks `instanceof` and compares every component
+(`jc_obj_equals` for references, `Float/Double.compare` for floating point).
+`TestModernRelease` compares the same values with HotSpot.
+
+## Regex greediness
+
+```
+$ ./build/jc build -o rx Rx.java && ./rx
+group=[22] 1-3
+group=[3] 4-5
+alt=Xb
+star=--
+```
+
+Quantifiers now return greedy (longest-first) matches, matching
+`java.util.regex`; the same program under HotSpot prints identical lines.
+
+## Parser and templating pass (W4)
+
+The `Collect` corpus program also renders a `{{name}}` template with
+`StringBuilder.replace` and aggregates a `key:value;...` document into a sorted
+`TreeMap` report:
+
+```
+$ ./build/jc build -o ct testdata/corpus/CollectionsText.java && ./ct
+...
+rendered=Hello Ada, you have 3 messages.
+parsed=east=7;north=17;south=9; first=east largest=17
+arrays=[3, 1, 2] list=[a, b] builder=>hi!
+```
+
+`Arrays.toString`/`asList`/`copyOf`, `Collections.min/max`, `Math.floorMod`,
+`Integer.sum` and the `StringBuilder` editing family print identical output on
+HotSpot (`TestCorpus/CollectionsText`).
+
+## Deques, arrays and big numbers (W4)
+
+```
+$ ./build/jc build -o ct testdata/corpus/CollectionsText.java && ./ct
+...
+linked=[a, b, c] first=a poll=a now=[b, c]
+deque=[] popped=321
+deck=[w, x] last=x
+...
+$ ./build/jc build -o bn testdata/corpus/BigNumbers.java && ./bn
+add=-864197532086419753208641975320
+sub=1111111110111111111011111111100
+mul=121932631112635269
+div=123456789012345678901234567
+rem=0 mod=0
+...
+exact=0.125
+third=0.33
+ceil=1
+half=3 even=2 negHalf=-3
+scale=2 up=10.2500 down=10.3
+eq=false cmp=0
+toBigInt=-42 long=7
+overflow caught
+non-terminating caught
+```
+
+`BigInteger` arithmetic is schoolbook decimal (`mag_add`/`mag_sub`/`mag_mul`/
+`mag_divmod` over digit arrays); `BigDecimal` aligns scales, and
+`setScale`/`divide` implement every `RoundingMode` (rounding away from zero for
+negative values). `TestCorpus/BigNumbers` requires byte-identical output from
+HotSpot, including the overflow and non-terminating exceptions.
+
+## Streams and PriorityQueue (W4)
+
+```
+$ ./build/jc build -o st testdata/corpus/StreamsBasics.java && ./st
+lengths=[4, 3, 5, 4, 3]
+long=[pear, apple, kiwi]
+joined=apple,fig,kiwi,pear
+count=2
+any=true all=true none=true
+sorted=[pear, kiwi, fig]
+first=apple
+set=4
+counting=5
+total=19
+range=30
+rangeClosed=10
+boxed=[1, 2, 3]
+intArr=[3, 1, 2]
+filtered=20
+pfakf
+pq=5 peek=1 has3=true
+polled=11359
+byLen=fig size=3
+dispatch=2,2,true
+head=2 rest=1
+toArray=[7, 8, 9] iter=true
+```
+
+The stream implementation materialises each stage into a native `ArrayList`
+(eager, not lazy), boxes `IntStream` elements, and dispatches SAM calls through
+the interface tables. `PriorityQueue` is a binary heap over list-compatible
+storage; `Collection`/`Set`/`Queue` call sites dispatch on the runtime class, so
+`Queue<Integer> q = new PriorityQueue<>()` gets heap order while
+`Queue<Integer> q = new LinkedList<>()` stays FIFO. `TestCorpus/StreamsBasics`
+requires byte-identical output from HotSpot.
+
+## Dates and number formatting (W4)
+
+```
+$ ./build/jc build -o dt testdata/corpus/DateText.java && ./dt
+epochs=0,1700000000123
+order=true,true,-1,true
+iso=2023-11-14 22:13:20.123
+zero=1970-01-01 00:00:00.000
+zone=UTC
+parsed=1615766400000 back=15/03/2021
+basic=Thu Jan 1 01:01:01 AM
+local=1970-01-01T10:00:00
+money=1,234,567.89,-0.50,42.00
+padded=007.123,12.3%
+nf=1,234,567.891,25%
+num=1234.5
+fmt=2023-11-15 09:13:20 2023 123
+fmt2=01/01/70 10:00 Sun
+```
+
+`SimpleDateFormat` converts epoch millis through `localtime_r`/`gmtime_r`
+(UTC zones detected by name), formats the numeric pattern subset and parses it
+back with 4-digit (`y`) or 2-digit (`yy`) years. `DecimalFormat` parses the
+pattern into prefix/suffix, integer/fraction placeholders, grouping and percent
+flags; formatting uses `%.*f` (IEEE half-even, matching
+`RoundingMode.HALF_EVEN`) and trims fraction zeros down to the minimum.
+`TestCorpus/DateText` requires byte-identical output from HotSpot with
+`Locale.US`, including the default-timezone lines.
+
+## java.time core (W4)
+
+```
+$ ./build/jc build -o tm testdata/corpus/JavaTime.java && ./tm
+d=2021-03-15 y=2021 m=3 day=15
+doy=74 dow=MONDAY/1 month=MARCH/3 len=31 leap=false
+plus=2021-04-04 2022-02-15 2023-03-15 minus=2021-01-29 2020-11-15
+with=2024-03-15 2021-03-01 epoch=18701 ofEpoch=1970-01-01
+parse=1999-12-31 cmp=1 before=false eq=true
+enum=true true
+t=13:45:30.123456789 h=13 mi=45 s=30 n=123456789
+tplus=01:30 11:30 nano=01:00 parse=08:05:04
+...
+dt=2021-03-15T13:45:30 date=2021-03-15 time=13:45:30
+dtplus=2021-03-17T01:45:30 minus=2021-03-14T23:45:30 parse=2020-01-02T03:04:05
+i=2023-11-14T22:13:20.123Z s=1700000000 n=123000000 ms=1700000000123
+dur=PT1H30M15S s=5415 ms=5415000 zero=true neg=true
+fmt=2021-03-15 13:45 2021-03-15 13:45:30.123456789 2021-03-15T13:45:30 2023-11-14T22:13:20.123Z
+fmt2=15/03/2021 Mon 01:45 PM
+```
+
+Dates are epoch-day counted with the civil-from-days algorithm; times are
+nano-of-day. `Month`/`DayOfWeek` are cached singleton objects so `==`
+comparisons against the constants behave like enums. `Instant` prints the
+fraction in groups of three digits (or none), `Duration` trims trailing zeros.
+`TestCorpus/JavaTime` requires byte-identical output from HotSpot.
+
+## Reflection subset (W5)
+
+```
+$ ./build/jc build -o refl testdata/corpus/ReflectionBasics.java && ./refl
+name=ReflectionBasics$Target simple=Target
+ctor=Target
+invoke=22
+modifiers=true,false name=hidden
+static=D:x
+field=value get=5 int=5
+afterSet=42
+afterSetInt=9
+label=init static=true
+label2=changed
+bump=1
+declaredMethods=4
+declaredFields=2
+```
+
+The compiler emits a per-class table of `{name, descriptor, function pointer,
+access flags, argument count}` and `{name, descriptor, static address/offset,
+access}`, plus a guarded class-initialiser pointer. `Method.invoke` converts
+boxed `Object[]` arguments to the runtime ABI, calls the compiled function
+through an 8-slot integer thunk (up to 8 arguments) and boxes the result.
+Using reflection switches the reachability analysis to "all compiled methods
+are roots"; bodies only reachable that way that need unsupported JDK APIs are
+emitted as stubs that throw `UnsupportedOperationException` instead of failing
+the build. `TestCorpus/ReflectionBasics` compares with HotSpot; org.json and
+JBox2D still build and pass with reflection enabled.
+
+## Resources and ServiceLoader (W5)
+
+```
+$ ./build/jc build -cp /tmp/proof2 -o res testdata/corpus/Resources.java && (cd /tmp && ./res)
+name=demo count=42 missing=default
+escaped=line1line2
+unicode=café
+empty=[]
+size=5 names=5 isEmpty=false
+loader=true
+runtime=yes size=6
+```
+
+```
+$ ./build/jc build -cp /tmp/proof3 -o svc testdata/corpus/Services.java && (cd /tmp && ./svc)
+plugins=2 names=alpha,beta
+withLoader=2
+```
+
+Non-class classpath files are embedded as `%jc_resource { name, data, length }`
+and registered at startup. `Class.getResourceAsStream` resolves package-relative
+names; `ClassLoader` streams read the same table through memory-backed
+`InputStream`s (`jc_input_stream_bytes`). `Properties.load` parses comments,
+`=`/`:`/whitespace separators, backslash continuations, `\uXXXX` escapes and
+ISO-8859-1 bytes. `ServiceLoader.load` reads `META-INF/services/<binary name>`,
+resolves providers from the compiled class table and instantiates them through
+the reflection registry (so using `ServiceLoader` also enables the reflection
+reachability expansion). `TestCorpus/Resources` and `TestCorpus/Services`
+require identical output from HotSpot.
+
+## java.util.concurrent subset (W2 follow-up)
+
+```
+$ ./build/jc build -o conc testdata/corpus/ConcurrentBasics.java && ./conc
+sum=55 done=true
+hits=3 latch=0
+single=hello
+shutdown=true
+```
+
+A fixed thread pool runs `Callable`s through the interface table, stores the
+result in the `Future` and wakes `get()` waiters. `execute` runs `Runnable`s on
+the pool; `CountDownLatch` counts down and wakes `await()` waiters. Pools are
+created with `GC_pthread_create` so worker stacks are scanned by the
+collector, and `shutdown` drains the queue before workers exit.
+`TestCorpus/ConcurrentBasics` compares with HotSpot.
+
+## TCP sockets (W6)
+
+```
+$ ./build/jc build -o net testdata/corpus/NetworkBasics.java && ./net
+reply=echo:ping
+next=second
+closed=true
+```
+
+`ServerSocket(0)` binds an ephemeral port, `accept()` returns a `Socket` whose
+`getInputStream`/`getOutputStream` build `java.io` streams over duplicated file
+descriptors (so readers buffer independently from writers). The Windows build
+links `-lws2_32` and calls `WSAStartup` from `jc_init`; POSIX targets use the
+plain socket API. `setSoTimeout` maps to `SO_RCVTIMEO`. `TestCorpus/NetworkBasics`
+compares against HotSpot and passes for windows-gnu, linux-musl and linux-gnu
+cross builds (compile-only for the non-host targets).
+
+## Concurrency breadth (W2 follow-up)
+
+```
+$ ./build/jc build -o cb testdata/corpus/ConcurrentBreadth.java && ./cb
+ai=5,6,16,true,99,99,1
+al=10000000005,10000000005
+ab=false,true,true
+ar=a,true,b
+held=true try=true
+released=false
+tl=7
+tl2=9
+tl3=7
+unit=2000,60000,5
+chm=2,1,true,1,1
+future=42
+atomicHits=4
+```
+
+Atomics use `__atomic` builtins on the 8-byte object slot. `ReentrantLock` is
+implemented on the monitor table (`lock`/`unlock`/`tryLock`). `ThreadLocal`
+allocates a `pthread_key_t` per instance. `TimeUnit` constants are pushed by
+`emitGetstatic` (`tu_0..tu_6`) and the timed `Future.get`/`CountDownLatch.await`
+variants convert through `jc_timeunit_toMillis`. `ConcurrentHashMap` is the
+native map guarded by one global mutex for its own methods.
+`TestCorpus/ConcurrentBreadth` compares with HotSpot; the latch waits for all
+four workers so the counter is deterministic.
+
+## Dynamic proxies (W5)
+
+```
+$ ./build/jc build -o prox testdata/corpus/ProxyBasics.java && ./prox
+call=greet
+greet=hello world
+call=answer
+answer=42
+call=add
+add=42
+proxy=true
+handler=true
+plain=y:x7
+```
+
+The compiler emits one `jc/Proxy` class implementing every interface in the
+world; each method builds a boxed `Object[]` from its arguments, obtains a
+`java.lang.reflect.Method` from the emitted proxy-method table, calls
+`InvocationHandler.invoke` through the interface table, and unboxes the result
+when the interface method returns a primitive. `Proxy.isProxyClass` checks for
+the generated class name and `getInvocationHandler` reads field 0.
+`TestCorpus/ProxyBasics` compares with HotSpot.
+
+## Runtime annotations (W5)
+
+```
+$ ./build/jc build -o ann testdata/corpus/AnnotationBasics.java && ./ann
+class=class-level level=1 present=true
+classAnnos=1
+type=Tag
+run=run level=5 present=true
+plain=plain default=1
+unmarked=true present=false
+field=field level=9 present=true
+```
+
+The compiler parses `RuntimeVisibleAnnotations` on classes, methods and fields,
+loads the annotation interfaces, and generates one synthetic implementation per
+annotation type with a field per element and field-returning accessors plus
+`annotationType()`. A factory per occurrence fills the instance with declared
+values or the `AnnotationDefault` fallback (strings, primitives, `Class`
+constants and enum names; arrays and nested annotations are skipped). The
+runtime table maps `(kind, owner, member, annotation class)` to the factory and
+backs `getAnnotation`/`isAnnotationPresent`/`getAnnotations`.
+`TestCorpus/AnnotationBasics` compares with HotSpot.
+
+## HTTP client and InetAddress (W6)
+
+```
+$ ./build/jc build -o http testdata/corpus/HttpBasics.java && ./http
+url=http://127.0.0.1/hello?x=1 port=true default=80
+code=200 msg=OK
+type=application/json len=34
+body={"path":"GET /hello?x=1 HTTP/1.1"}
+direct={"path":"GET /direct HTTP/1.1"}
+inet=127.0.0.1 loop=true
+```
+
+`URL` parses protocol/host/port/file and `HttpURLConnection` sends
+`GET <file> HTTP/1.1` through `jc_net_connect`, parses the status line and
+headers (stored lower-cased in a native map) and reads the body by
+Content-Length, chunked transfer-coding or to EOF. Bodies become memory-backed
+`InputStream`s; `setReadTimeout` maps to `SO_RCVTIMEO`. HTTPS throws
+`UnsupportedOperationException` (no TLS yet). The corpus starts its own
+`ServerSocket` HTTP responder, so the test is self-contained and deterministic.
+
+## java.nio files, charsets, ByteBuffer and Base64 (W3/W4)
+
+```
+$ ./build/jc build -o nio testdata/corpus/NioBasics.java && ./nio
+exists=true size=13 name=data.txt parent=nio-work
+bytes=13 text=héllo|world|
+latin=héllo
+lines=2:héllo,world
+bb=42,1234567890123,7,300 rem=0
+le=true
+wrap=abc
+b64=aGVsbG8gd29ybGQ= back=hello world
+url=-wEC
+deleted=true
+```
+
+`Files` maps onto POSIX stdio/stat; `Path` is a thin wrapper over the path
+string. Charset conversions support UTF-8, ISO-8859-1, US-ASCII, UTF-16 (with
+BOM) and explicit BE/LE variants. `ByteBuffer` keeps `{byte[], position, limit,
+capacity, byte order}` and reads/writes primitives big- or little-endian with
+bounds checks. The Java 8 descriptors that return `Buffer` from
+`flip`/`clear`/`rewind`/`position`/`limit` are registered too.
+`TestCorpus/NioBasics` compares with HotSpot.
+
+## CompletableFuture, read/write locks, ConcurrentLinkedQueue (W2 follow-up)
+
+```
+$ ./build/jc build -o cf testdata/corpus/ConcurrentFutures.java && ./cf
+apply=42 done=true
+accept=60 seen=60
+completed=ready true
+read=42 tryWrite=false
+clq=2 peek=a poll=a size=1 has=true
+empty=true
+```
+
+`supplyAsync`/`runAsync` start a detached `GC_pthread_create` thread; each
+`thenApply`/`thenAccept`/`thenRun` also runs on its own thread that waits on the
+source future and completes the target. `ReentrantReadWriteLock` uses a
+`pthread_rwlock_t`; `Lock.lock/unlock/tryLock` dispatch on the receiver class
+(read lock / write lock / monitor-backed `ReentrantLock`).
+`ConcurrentLinkedQueue` reuses the native list storage behind one global mutex.
+`TestCorpus/ConcurrentFutures` compares with HotSpot.
+
+## Binary streams (W3)
+
+```
+$ ./build/jc build -o data testdata/corpus/DataStreams.java && ./data
+size=34=34 dsSize=34
+int=123456 long=-9876543210 bool=true short=300 char=Z double=2.5 utf=héllo byte=7
+avail=0
+sliceLong=-9876543210 rest=0
+file=99,file
+deleted=true
+text=abc len=3
+```
+
+`ByteArrayOutputStream` grows a byte buffer; `ByteArrayInputStream` wraps a copy
+in a memory-backed `InputStream`. `DataOutputStream`/`DataInputStream` encode
+big-endian primitives, modified UTF-8 (`writeUTF`/`readUTF` with a two-byte
+length), and throw `EOFException` from `readFully` on short reads. They accept
+either a `ByteArrayOutputStream` or any `InputStream`/`OutputStream`
+(`jc_stream_read_bytes`/`jc_stream_write_bytes`). `TestCorpus/DataStreams`
+compares with HotSpot.
+
+## Random and Scanner (W4)
+
+```
+$ ./build/jc build -o rand testdata/corpus/RandomBasics.java && ./rand
+a=-1170105035,72,135,-7617977304233492412,true,0.2313105639449597,0.4965694
+b=-1155484576,4,-3915185876293865659,0.2640223761066592
+buckets=95 114 100 96 112 96 97 96 96 98
+```
+
+```
+$ ./build/jc build -o scan testdata/corpus/ScannerBasics.java && ./scan
+has=true
+ints=10,20,30
+line=
+nextLine2=alpha beta
+rest=3.5,true,false
+csv=a|b|c has=false
+file=42,,hello world,2.75,false,false
+deleted=true
+words=one-two-three-
+```
+
+`java.util.Random` reproduces the JDK's 48-bit LCG exactly (including the
+rejection-sampling path of `nextInt(bound)`), so seeded sequences are
+bit-identical. `Scanner` slurps its source into a string and scans tokens with
+whitespace or a literal delimiter; typed accessors use the existing parse
+intrinsics, and `useDelimiter` returns the receiver.
+
+## Devirtualization (W10 start)
+
+Closed-world call binding: `invokevirtual` binds directly when the resolved
+method is final, the static class is final, or no compiled class extends the
+static class; `invokeinterface` binds directly when exactly one implementation
+exists in the world. Lambda call-site interfaces and the generated proxy
+interfaces are excluded (they can add implementations after load).
+
+JBox2D bench (801 bodies, 900 steps, same checksum 4617.079106178251, Apple M2):
+
+```
+before devirtualization: real 13.62, 13.75, 14.47, 14.86
+after  devirtualization: real 13.19, 13.21, 13.18, 13.27
+```
+
+Single-digit percent, as expected for a benchmark dominated by bounds-checked
+array helpers and allocation rather than dispatch. `make verify` stays green and
+the corpus output is unchanged.
+
+## Target matrix (W9)
+
+```
+$ ./build/jc targets
+arm64-apple-macosx11.0.0    zig:aarch64-macos      gc:true
+x86_64-apple-macosx10.15.0  zig:x86_64-macos       gc:true
+x86_64-unknown-linux-gnu    zig:x86_64-linux-gnu
+aarch64-unknown-linux-gnu   zig:aarch64-linux-gnu
+x86_64-pc-windows-gnu       zig:x86_64-windows-gnu
+aarch64-pc-windows-gnu      zig:aarch64-windows-gnu
+x86_64-unknown-linux-musl   zig:x86_64-linux-musl
+aarch64-unknown-linux-musl  zig:aarch64-linux-musl
+x86_64-unknown-freebsd      zig:x86_64-freebsd
+riscv64-unknown-linux-gnu   zig:riscv64-linux-gnu
+powerpc64le-unknown-linux-gnu zig:powerpc64le-linux-gnu
+```
+
+`examples/hello` cross-builds for every non-host triple (ELF/PE headers
+verified with `file`). RISC-V needs `-mattr=+m,+a,+f,+d,+c` and
+`-target-abi=lp64d`, otherwise llc emits the soft-float ABI and the link fails
+against zig's lp64d sysroot; the driver now passes those per target.
+
+## Class-file parser fuzzing (W11)
+
+```
+$ make fuzz
+fuzz: elapsed: 21s, execs: 6126914 (215847/sec), new interesting: 104 (total: 111)
+PASS
+```
+
+`Parse` recovers from truncated/corrupt input and returns an error; the fuzz
+target also decodes every method body and touches fields, bootstraps and
+attributes on anything that parses. Seeds include a real `Hello.class` and its
+prefixes.
+
+## Semaphore, CyclicBarrier, Condition (W2 follow-up)
+
+```
+$ ./build/jc build -o sync testdata/corpus/SyncBasics.java && ./sync
+sem max=2 permits=2 inside=0
+barrier trip
+barrier parties=3 passed=3 waiting=0
+consumed=77
+done
+```
+
+`Semaphore` counts permits behind a mutex+condvar; `CyclicBarrier` waits for the
+party count, runs its barrier action on the tripping thread and starts a new
+generation. `ReentrantLock.newCondition()` returns a Condition bound to the
+lock's monitor, so `await`/`signal`/`signalAll` reuse the monitor's condition
+variable. `TestCorpus/SyncBasics` compares with HotSpot.
+
+## Blocking queues (W2 follow-up)
+
+```
+$ ./build/jc build -o bq testdata/corpus/BlockingQueues.java && ./bq
+array total=109900 size=0 empty=true remaining=4
+linked total=314850 size=0
+offer=true,true,false peek=5 contains6=true poll=5 remove5=false size=1 remaining=1
+names=alpha alpha beta
+cleared=true done
+```
+
+`ArrayBlockingQueue` is a fixed ring buffer; `LinkedBlockingQueue()` starts
+unbounded and grows. Both use one mutex plus `notEmpty`/`notFull` condition
+variables, and the timed `offer`/`poll` overloads use `pthread_cond_timedwait`.
+The interface methods are intrinsified on `BlockingQueue` too, so calls through
+the interface skip the itab. `TestCorpus/BlockingQueues` compares with HotSpot.
+
+## ConcurrentHashMap compute family (W2 follow-up)
+
+```
+$ ./build/jc build -o chm testdata/corpus/ChmCompute.java && ./chm
+getOrDefault=1,9
+putIfAbsent=1 now=1
+replace=1 now=5 cond=false after=5
+removeCond=false,false size=1
+computeIfPresent=15 compAbsent=15 new=100
+computeNull=null hasN=false
+compute=21
+merge=5 merge2=20
+mergeNew=2
+getOrDefaultMissing=42 size=5
+done
+```
+
+Mutations take the shared CHM mutex; the `Function`/`BiFunction` callbacks are
+invoked outside it and then the result is stored (a null result removes the
+entry). `computeIfPresent`, `compute`, `merge` and the reach hooks that keep
+`Function.apply`/`BiFunction.apply` implementations alive are wired through the
+itab. `TestCorpus/ChmCompute` compares with HotSpot.
+
+## Exceptional futures (W2 follow-up)
+
+```
+$ ./build/jc build -o cfe testdata/corpus/ExceptionalFutures.java && ./cfe
+recovered=42 failed=true recoveredFailed=false
+handled=no-value err=java.lang.IllegalStateException: boom
+wc threw=java.lang.IllegalStateException: boom
+seen=complete:java.lang.IllegalStateException: boom
+join msg=java.lang.IllegalStateException: boom class=CompletionException
+manual=true chain=7
+ok handle=10/true exceptionally=5
+thenApply threw=9
+done
+```
+
+A stage that throws is caught by its worker frame and completes the future
+exceptionally. Dependent stages skip their callback and forward the failure;
+`exceptionally`/`handle`/`whenComplete` get a `CompletionException` whose
+message is the cause's `toString()`; `join` throws that exception. `TestCorpus/
+ExceptionalFutures` compares with HotSpot.
+
+Handler pc fix: generated code records the call-site pc before every runtime
+intrinsic call (`l.setPC(in.PC)` in `callInvoke`). Without it, an exception
+raised inside an intrinsic (for example `join`, `parseInt` or `charAt`) kept the
+pc of the previous call, so the exception-table range check failed and the
+exception was rethrown instead of caught.
+
+Integer/Long parsing now matches the JDK, including the messages:
+
+```
+[12x] -> For input string: "12x"
+long overflow -> For input string: "9223372036854775808"
+radix -> radix 99 greater than Character.MAX_RADIX
+```
+
+## Inline null and bounds checks (W10)
+
+Profiling the JBox2D bench (`sample`) showed ~33% of samples in the `jc_obj`
+null-check helper and ~4% in the array helpers, all called once per field
+access and array element access. Both are now emitted inline: a compare plus a
+branch to a cold block that calls the same throwing helper, and the load/store
+itself uses a typed `getelementptr` (data at +16, element size from the
+instruction). `arraylength` reads `jc_array.length` at +8 after an inline null
+check.
+
+JBox2D bench, same session, same checksum `4617.079106178251` (Apple M2):
+
+```
+before: real 12.41, 12.48, 12.49
+after:  real 10.85, 10.86, 10.94
+```
+
+~13% on this benchmark. `make verify` green; corpus output unchanged
+(including char/short/float/double arrays and out-of-bounds messages).
+
+## LinkedBlockingDeque (W2 follow-up)
+
+```
+$ ./build/jc build -o lbd testdata/corpus/DequeBasics.java && ./lbd
+peek=3,4 size=4 contains=true,false
+take=3,4 size=2
+poll=1,2 empty=true
+offer=true,true,false remaining=0
+ofirst=x olast=true peek=w last=y
+cleared=true remaining=2
+sum=15
+done
+```
+
+A ring buffer with `head` and `len`, so puts and takes work at either end;
+bounded deques wait on `notFull`, unbounded ones double the buffer. Two bugs
+surfaced while testing: the no-arg `LinkedBlockingQueue`/`LinkedBlockingDeque`
+constructors did not pass the declared capacity (now `Extra {"i32 0"}`), and
+`bq_grow` used the physical capacity instead of doubling, so an unbounded
+`LinkedBlockingQueue` silently wrapped once it held more than eight elements.
+The interface intrinsics are registered only on `BlockingDeque`, not the shared
+`java/util/Deque`, because `ArrayDeque`/`LinkedList` use a different layout.
+`TestCorpus/DequeBasics` and `TestCorpus/BlockingQueues` compare with HotSpot.
+
+## PriorityBlockingQueue and SynchronousQueue (W2 follow-up)
+
+```
+$ ./build/jc build -o pbq testdata/corpus/PriorityQueues.java && ./pbq
+size=5 peek=1 contains3=true cmp=null
+order=1 2 3 5 9 empty=true
+byLen=a,fig,kiwi,pear
+remove7=true remove8=false size=2 top=1
+cleared=true
+sq sum=60
+sq size=0 empty=true poll=null offer=false
+done
+```
+
+`PriorityBlockingQueue` keeps a binary heap under one mutex; natural order uses
+the runtime's boxed/natural comparison (`jc_natural_compare`) and a supplied
+`Comparator` is dispatched through the itab. `SynchronousQueue` is a single-slot
+handshake: `put` waits until a `take` claims the value, `offer` only succeeds
+when a taker is already waiting, `poll` only when a put is pending.
+`TestCorpus/PriorityQueues` compares with HotSpot.
+
+## UDP datagrams (W6)
+
+```
+$ ./build/jc build -o udp testdata/corpus/UdpBasics.java && ./udp
+port positive=true
+len=14 off=0 text=hello datagram portOk=true addr=127.0.0.1
+sliced= pa
+set len=4 port=9 dataLen=16
+closed
+done
+```
+
+`DatagramSocket` binds an ephemeral IPv4 port (or the given one) and
+`DatagramPacket` stores the data array, offset/length and address/port in one
+runtime struct; `send` resolves the address and `sendto`s the slice, `receive`
+`recvfrom`s into the packet's buffer and updates length, address and port.
+`setSoTimeout` maps to `SO_RCVTIMEO` (a timeout throws
+`SocketTimeoutException`). `new String(byte[], int, int[, charsetName])` was
+added while testing. `TestCorpus/UdpBasics` compares with HotSpot.
+
+## HTTP request bodies (W6)
+
+```
+$ ./build/jc build -o hp testdata/corpus/HttpPost.java && ./hp
+post code=200 msg=OK
+post body=POST /hello HTTP/1.1 | abc | name=jc&n=2
+put code=200 body=PUT /put HTTP/1.1 | - | raw-bytes
+done
+```
+
+`getOutputStream` returns a `java.io.OutputStream` backed by a growable memory
+buffer (the same `jc_stream` used for resources, now writable); the body and any
+`setRequestProperty` headers are written when the connection opens, with
+`Content-Length` added automatically. The corpus runs a loopback `ServerSocket`
+in a thread, so the test needs no external server. Chunked request bodies and
+redirects remain unsupported. `TestCorpus/HttpPost` compares with HotSpot.
+
+## Comparator chains (W4 breadth)
+
+```
+$ ./build/jc build -o cmp testdata/corpus/ComparatorChain.java && ./cmp
+age=[bo/27, cy/27, ana/34, di/41]
+age+name=[bo/27, cy/27, ana/34, di/41]
+reversed=[di/41, ana/34, cy/27, bo/27]
+len+name=[bo/27, cy/27, di/41, ana/34]
+pq=y/3 x/5 z/5
+tree keys=[n/2, m/9, o/9] first=n/2
+words=[a, fig, kiwi, pear, apple]
+revLen=[apple, kiwi, pear, fig, a]
+done
+```
+
+`Comparator.comparing`/`comparingInt` allocate a generated
+`jc/ComparatorImpl` (key extractor, tie-break extractor and reversed flag; the
+`compare` body calls the `Function`/`ToIntFunction` through the itab and falls
+back to `jc_natural_compare`). `thenComparing` copies the primary extractor and
+adds a tie-break one, `reversed` flips the flag. `Arrays.sort(T[], Comparator)`
+was added at the same time. `TestCorpus/ComparatorChain` compares with HotSpot.
+
+## Stack traces with line numbers (W11)
+
+```
+$ ./build/jc build -o tr testdata/corpus/StackTraces.java && ./tr
+msg=boom
+  StackTraces.inner(StackTraces.java:3)
+  StackTraces.middle(StackTraces.java:7)
+  StackTraces.main(StackTraces.java:17)
+same=true
+deep=deep@11 frames=4
+done
+```
+
+When the program uses `getStackTrace`/`printStackTrace`, every method pushes a
+frame that records its class, method and source line (updated by
+`jc_set_pc_line` at each call site from the `LineNumberTable`). `jc_throw`
+snapshots the frame chain into `StackTraceElement` objects before unwinding, so
+repeated calls and catches see the same trace; `printStackTrace` prints those
+frames. Frames that only carry trace metadata (no handler installed) are skipped
+when unwinding, so `longjmp` only targets real `setjmp` frames.
+`TestCorpus/StackTraces` compares with HotSpot.
+
+## Stack traces with line numbers (W11)
+
+```
+$ ./build/jc build -o tr testdata/corpus/StackTraces.java && ./tr
+msg=boom
+  StackTraces.inner(StackTraces.java:3)
+  StackTraces.middle(StackTraces.java:7)
+  StackTraces.main(StackTraces.java:17)
+same=true
+deep=deep@11 frames=4
+done
+```
+
+When a program uses `getStackTrace`/`printStackTrace`, every method pushes a
+frame recording its class, method and source line (updated at each call site by
+`jc_set_pc_line` from the `LineNumberTable`). `jc_throw` snapshots the chain into
+`StackTraceElement` objects before unwinding, so repeated calls and catches see
+the same trace; `printStackTrace` prints those frames. Frames that only carry
+trace metadata (no handler installed) are skipped while unwinding, so `longjmp`
+never targets an unarmed frame. `TestCorpus/StackTraces` compares with HotSpot.
+
+## NIO files, walk and streams (W4/W6 breadth)
+
+```
+$ ./build/jc build -o niof testdata/corpus/NioFiles.java && ./niof
+lines=[alpha, beta]
+bytes=31
+walk=[a.txt, sub, sub/b.txt, sub/deep, sub/deep/c.txt]
+list=[a.txt, sub]
+count=6
+read=10,20,30 eof=-1
+toPath=a.txt abs=false exists=true size=11
+exists=false
+done
+```
+
+`Files.lines` wraps `readAllLines` in an eager `Stream`; `Files.list`/`walk`
+build path lists from `File.listFiles` (recursive for `walk`) and wrap them too.
+`Files.newInputStream`/`newOutputStream` allocate `FileInputStream`/
+`FileOutputStream` (their classes must be in the intrinsic `Requires`, otherwise
+`jc_class_for_name` returns null and allocation crashes). `Path.relativize`
+strips a shared prefix (empty path when equal), `Stream.reduce(identity,
+BinaryOperator)` dispatches through a new `BinaryOperator` interface, and
+`Throwable.addSuppressed` is a no-op so try-with-resources compiles.
+`TestCorpus/NioFiles` compares with HotSpot.
+
+## Reflection types and arrays (W5)
+
+```
+$ ./build/jc build -o refl testdata/corpus/ReflectionTypes.java && ./refl
+name=REFL$Model simple=Model prim=false array=false
+m=describe count=2 ret=String
+  p0=int prim=true
+  p1=java.lang.String prim=false
+invoke=bo21!
+ctor count=1 p0=java.lang.String
+static=7 ret=int
+field=size type=int prim=true value=7
+array len=3 v=11,33 comp=int
+refs=null,hi comp=String
+done
+```
+
+Primitive types are first-class `Class` objects (`int`, `long`, ... with
+`isPrimitive` true); `getParameterTypes` parses the member descriptor, and
+`Array.newInstance` builds the matching array class (`[I`, `[Ljava/lang/String;`)
+with `get`/`set` boxing and unboxing. `Integer.TYPE` now maps to `int.class`
+instead of the box class. `TestCorpus/ReflectionTypes` compares with HotSpot.
+
+## Hashed maps and sets (W4/W10)
+
+```
+$ ./build/jc build -o ms testdata/corpus/MapScale.java && ./ms
+size=5000 found=1667 get=v4321 missing=null
+after remove=2500 has2=false has3=true
+firstKey=1 one=updated
+set=2000 dups=500 has1999=true
+chm=1000 sum=499500 contains=true
+props=300 p299=x299 missing=null
+order=yyyyy done
+```
+
+`jc_map` keeps its insertion-ordered key/value arrays (so iteration matches the
+old behaviour and the JVM's insertion order for `LinkedHashMap`), and adds an
+open-addressing index (`idx`/`idxcap`, slot+1 entries) rebuilt on growth and
+after removals. Lookups are O(1) instead of a linear scan, and
+`HashSet`/`LinkedHashSet` are backed by such a map. `TestCorpus/MapScale`
+inserts 5000 entries, removes half, checks order, and exercises
+`ConcurrentHashMap`/`Properties`.
+
+## TreeMap range views (W4)
+
+```
+$ ./build/jc build -o trange testdata/corpus/TreeRanges.java && ./trange
+all={0=v0, 1=v1, ..., 11=v11}
+sub={3=v3, 4=v4, 5=v5, 6=v6, 7=v7} size=5 first=3 get5=v5 has8=false
+incl={3=v3, ..., 8=v8} first=3 last=8
+head={0=v0, 1=v1, 2=v2, 3=v3} headIncl={0=v0, ..., 4=v4}
+tail={9=v9, 10=v10, 11=v11} tailExcl={10=v10, 11=v11}
+desc={11=v11, ..., 0=v0} first=11
+names={fig=2, kiwi=4} head={apple=1} tail={fig=2, kiwi=4, pear=3}
+empty=0 done
+```
+
+`subMap`/`headMap`/`tailMap` build a new `TreeMap` holding a snapshot of the
+range (using the source comparator for bounds), so reads and iteration match the
+JVM. `descendingMap` copies into a tree whose comparison is negated (`desc`
+flag), giving descending order for iteration, `firstKey` and further views.
+Writes through a view do not reach the backing map (documented limitation).
+`TestCorpus/TreeRanges` compares with HotSpot.
+
+## RandomAccessFile and FileChannel (W6)
+
+```
+$ ./build/jc build -o raf testdata/corpus/RandomAccessFileChannel.java && ./raf
+len=6 pos=6
+read=e pos=2
+all=hello!
+len2=10
+chSize=10 chPos=10
+chRead n=4 text=ello
+chWrite=3 size=10
+readAt=3 first=!
+trunc size=6
+closed
+final=XYZlo!
+done
+```
+
+`RandomAccessFile` opens `rb` for "r" and `r+b` (creating with `w+b` when the
+file is new) for "rw", exposes seek/length/setLength and `readFully`, and
+`getChannel` shares the same `FILE*`. The channel's `read`/`write` copy
+ByteBuffer contents directly and advance its position; the positional overloads
+save/restore the file offset, and `truncate`/`force` map to `ftruncate`/
+`fflush`. `TestCorpus/RandomAccessFileChannel` compares with HotSpot.
+
+## Files.walkFileTree (W6)
+
+```
+$ ./build/jc build -o wft testdata/corpus/WalkFileTree.java && ./wft
+files=[a.txt:4:false, b.txt:2:false, c.txt:1:false]
+dirs=[, sub, sub/deep]
+events=9
+terminated at=2
+exists=false done
+```
+
+`Files.walkFileTree` recurses with `preVisitDirectory`/`visitFile`/
+`postVisitDirectory` and honours `CONTINUE`, `TERMINATE`, `SKIP_SUBTREE` and
+`SKIP_SIBLINGS` (the constants are interned `FileVisitResult` objects returned
+by static-field intrinsics). `BasicFileAttributes` exposes `size`/
+`isDirectory`. User visitors extend the builtin `SimpleFileVisitor`; the world
+now records interfaces implemented by builtin classes (`builtinIfaces`) so a
+subclass's itab contains `FileVisitor` and unresolved callbacks fall back to the
+default result via `jc_itab_lookup_opt`. `TestCorpus/WalkFileTree` compares with
+HotSpot.
+
+## Parallel streams (W4)
+
+```
+$ ./build/jc build -o par testdata/corpus/ParallelStreams.java && ./par
+sum=13266
+names=[n100, n125, n150, n175, n200, n25, n50, n75]
+seq=false par=true count=200
+int=17 max=8
+done
+```
+
+`Collection.parallelStream()` builds the same eager `Stream` with a parallel
+flag; `parallel`/`sequential` flip it, `isParallel` reads it, and the rest of the
+pipeline (map/filter/sorted/collect, `IntStream` sum/max/min/sorted) runs on one
+thread. `IntStream.max`/`min` return a real `OptionalInt` (`isPresent`,
+`getAsInt`, `orElse`). `TestCorpus/ParallelStreams` compares with HotSpot.
+
+## java.time.Period (W4)
+
+```
+$ ./build/jc build -o per testdata/corpus/PeriodMath.java && ./per
+p=P1Y2M3D y=1 m=2 d=3
+zero=P0D isZero=true neg=P-1Y-2M-3D mul=P2Y4M6D
+plus=P1Y13M33D minus=P1Y1M-2D
+norm=P2Y1M4D negflag=true
+between=P1M1D
+between2=P1Y1D
+backwards=P-1Y-1D
+add=2020-03-01 sub=2018-11-29
+leap=2021-02-28
+eq=P1Y days=P45D
+done
+```
+
+`Period.between` follows `LocalDate.until`: whole months first, then borrow a
+month when the day-of-month decreases and recompute the remaining days against
+`start.plusMonths(months)` (so 2019-01-31 to 2019-03-01 is `P1M1D`, not
+`P2M-30D`). `Period` fields live after the object header (klass first) and
+`jc_obj_toString` dispatches to `Period.toString` for string concatenation.
+`TestCorpus/PeriodMath` compares with HotSpot.
+
+## YearMonth and MonthDay (W4)
+
+```
+$ ./build/jc build -o ym testdata/corpus/YearMonthMonthDay.java && ./ym
+ym=2024-02 year=2024 month=2 enum=FEBRUARY len=29 leap=true
+end=2024-02-29 day10=2024-02-10 plus=2025-01 minus=2021-02 plusm=2026-03
+before=true after=false cmp=-1 eq=0
+md=--02-29 m=2 d=29 enum=FEBRUARY
+at2020=2020-02-29 at2021=2021-02-28 valid2020=true valid2021=false
+cmp=-1 neg=1
+june=--06-15
+done
+```
+
+`YearMonth` stores year/month after the object header and normalises months
+across year boundaries; `MonthDay.atYear` clamps 02-29 to 02-28 in common years.
+`Month` arguments use `jc_month_getValue` (Month objects are cached index
+objects, not `jc_enum`, so `jc_enum_ordinal` is wrong here). Both types have a
+`jc_obj_toString` dispatch case for string concatenation.
+`TestCorpus/YearMonthMonthDay` compares with HotSpot.
+
+## ZoneOffset and ZonedDateTime (W4)
+
+```
+$ ./build/jc build -o zd testdata/corpus/ZonedDateTimeBasics.java && ./zd
+plus2=+02:00 utc=Z sysPresent=true offset=Z secs=0
+ofHours=+05:00 ofHM=-03:30
+z=2024-03-10T23:45:30+02:00 y=2024 m=3 d=10 h=23 mi=45 s=30
+ldt=2024-03-10T23:45:30 date=2024-03-10 time=23:45:30
+instant=2024-03-10T21:45:30Z epoch=1710107130 offset=+02:00 zone=+02:00
+utcSame=2024-03-10T21:45:30Z
+fromInstant=2023-11-15T00:13:20+02:00
+atZone=2020-01-02T03:04Z
+instAtZone=1970-01-01T01:00+01:00
+plus=2024-03-11T23:45:30+02:00 plusH=2024-03-11T01:45:30+02:00 plusM=2024-04-10T23:45:30+02:00
+monthEnd=2024-02-29T12:00Z
+done
+```
+
+`ZoneId`/`ZoneOffset` are value objects holding a fixed offset in seconds and
+their id (`Z`, `+02:00`, `-03:30`); `ZoneId.of`/`ZoneOffset.of` parse only `Z`,
+`UTC`, `GMT` and `±HH:MM[:SS]`, and the system default is UTC. `ZonedDateTime`
+stores a `LocalDateTime`, the offset and the zone, converting through epoch
+seconds for `toInstant`, `ofInstant` and `withZoneSameInstant`. Named IANA zones
+and DST are not modelled (documented). `TestCorpus/ZonedDateTimeBasics`
+compares with HotSpot.
+
+## Java 11 string helpers (W4)
+
+```
+$ ./build/jc build -release 11 -o str testdata/corpus/StringApis.java && ./str
+strip=[Hello Java 11] lead=[Hello Java 11  ] trail=[  Hello Java 11]
+blank=true,false emptyBlank=true
+repeat=ababab zero=[]
+lines=[alpha, beta, gamma, delta]
+count=4
+chars=294 cps=3 cpsSum=6
+done
+```
+
+`strip*` trims Unicode whitespace (not just ASCII), `lines` splits on
+`\n`/`\r\n`/`\r`, and `chars`/`codePoints` build `IntStream`s over UTF-16 units
+or full code points. The corpus harness reads a leading `// release: N` comment
+and passes that release to both `javac` and `jc build`, so Java 11+ corpora can
+be added without changing the harness. `TestCorpus/StringApis` compares with
+HotSpot.
+
+## StringBuilder editing (W4)
+
+```
+$ ./build/jc build -o sb testdata/corpus/StringBuilderEdits.java && ./sb
+ins=42!hexllo
+long=412345678901232!hexllo
+dup=412345678901232!hexllo412345678901232!hexllo,end len=48
+idx=-1 idxFrom=19 last=42
+edit=QXY sub=XY sub2=QX ch=X cp=81
+cut=QXY cap=true len=0
+u=Zcb done
+```
+
+`insert` accepts ints/longs/chars/strings, `append` handles `CharSequence`
+(including the builder itself) and `char[]` ranges, and the editing methods
+share the runtime's UTF-16 buffer with `sb_reserve`. `indexOf(String[,from])`,
+`lastIndexOf`, `capacity`/`ensureCapacity` and `codePointAt` were added.
+`TestCorpus/StringBuilderEdits` compares with HotSpot.
+
+## Zip checksums (W4)
+
+```
+$ ./build/jc build -o crc testdata/corpus/ZipChecksums.java && ./crc
+zero=0
+fox=1095738169
+bytewise=1095738169
+slice=2378637015
+plusA=3420659426
+ad0=1
+ad1=300286872
+adBig=3085839468
+crcBig=1728936560
+done
+```
+
+`CRC32` uses the IEEE table built lazily at first update and the usual
+`~crc` folding; `Adler32` keeps the two 16-bit sums modulo 65521. Both accept
+single bytes, whole arrays and ranges, and `reset` restarts them.
+`TestCorpus/ZipChecksums` compares with HotSpot.
+
+## Map default methods (W4)
+
+```
+$ ./build/jc build -o mapc testdata/corpus/MapCompute.java && ./mapc
+pia=1,null
+cia=10 getc=10 absent=2
+cip=11 removed=null
+compute=10 null=null hasB=false
+merge=18 new=4
+replace=18,null
+replaceKV=true,false get=1
+removeKV=true,true size=1
+forEach sum=10 keys=c
+replaceAll=true null
+search=y none=null
+tree=one,?
+treeEmpty=true size=0
+done
+```
+
+`Map`/`HashMap`/`LinkedHashMap`/`IdentityHashMap` now share the compute family
+(`putIfAbsent`, `computeIfAbsent`/`computeIfPresent`/`compute`, `merge`,
+`replace(k,v)`/`replace(k,old,new)`, conditional `remove`, `forEach`,
+`replaceAll`) built on the hashed map; `ConcurrentHashMap.search(long, fn)`
+ignores the parallelism threshold and returns the first non-null result.
+`TreeMap.getOrDefault` and `clear` previously went through the `jc_map` layout,
+which overlaps the tree's comparator fields; both now use tree-specific
+functions. `TestCorpus/MapCompute` compares with HotSpot.
+
+## Files.find and depth-limited walk (W6)
+
+```
+$ ./build/jc build -o find testdata/corpus/FilesFind.java && ./find
+txt=[a.txt, sub/c.txt, sub/deep/d.txt]
+depth1=[, a.txt, b.log, sub]
+big=[a.txt, c.txt, d.txt]
+count=8
+walk2=[a.txt, b.log, sub, sub/c.txt, sub/deep]
+exists=false done
+```
+
+`Files.find(start, maxDepth, BiPredicate<Path,BasicFileAttributes>)` visits the
+start path itself (depth 0, so a relative path prints as the empty string) and
+then descends while `depth <= maxDepth`, calling the predicate through the
+`BiPredicate` itab; `BasicFileAttributes` exposes `size`,
+`isDirectory` and `isRegularFile`. `Files.walk(start, maxDepth)` is the same
+traversal without the predicate. The varargs `FileVisitOption` overloads are
+accepted and ignored. `TestCorpus/FilesFind` compares with HotSpot.
+
+## Deflate streams (W3)
+
+```
+$ ./build/jc build -cp testdata/corpus/ZipStreams.resources -o zs testdata/corpus/ZipStreams.java && ./zs
+packed=true totalOut=0
+roundtrip=jc compression round trip 0123456789 jc jc jc finished=true remaining=0
+zdata=148 buf=16
+deflatedLen=178 first=The quick brown fox jumps over the lazy dog.
+secondLine=Second line here.
+
+stream=178
+gzip=The quick brown fox,178
+done
+```
+
+`Deflater` emits a valid zlib stream built from stored blocks plus the Adler-32
+trailer; `Inflater` implements the full decoder (stored, fixed and dynamic
+Huffman, length/distance tables) with a bit reader over a buffered input, and
+consumes the Adler trailer so `getRemaining()` matches the JVM.
+`InflaterInputStream`/`GZIPInputStream` slurp the wrapped stream (the gzip path
+skips the header fields and inflates the raw deflate payload). The corpus
+decompresses real JDK-produced fixtures from `ZipStreams.resources`.
+`TestCorpus/ZipStreams` compares with HotSpot.
+
+## Zip archives (W3)
+
+```
+$ ./build/jc build -cp testdata/corpus/ZipStreams.resources -o za testdata/corpus/ZipArchives.java && ./za
+in beta.txt dir=false size=18 text=short beta c
+in dir/ dir=true size=0
+in dir/alpha.txt dir=false size=400 text=abcdefghijkl
+in raw.bin dir=false size=5 bytes=1,2,3,4,5,
+archive positive=true
+back=[x.txt:9:hello zip, sub/:0:d, sub/y.txt:6:nested]
+done
+```
+
+`ZipInputStream` slurps the stream, locates the end-of-central-directory record,
+walks the central directory for names/sizes/methods and finds each entry's data
+through its local header; stored entries are copied and deflated ones decoded
+with the raw inflater. `ZipOutputStream` buffers an entry while it is open,
+computes its CRC-32 and writes a stored local header on `closeEntry`; `finish`
+appends the central directory and EOCD and copies the archive to the underlying
+stream (works with `ByteArrayOutputStream` or file streams). `ZipFile` remains
+unimplemented. `TestCorpus/ZipArchives` compares with HotSpot using a
+JDK-produced fixture.
+
+## ZipFile random access (W3)
+
+```
+$ ./build/jc build -cp testdata/corpus/ZipFileBasics.resources -o zf testdata/corpus/ZipFileBasics.java && ./zf
+size=4 name=zf_sample.zip
+entries=[beta.txt:18:false, dir/:0:true, dir/alpha.txt:400:false, raw.bin:5:false]
+alpha len=400 head=abcdef
+missing=true
+beta=short beta content
+done
+```
+
+`ZipFile` (and `JarFile`, which inherits its methods) slurps the archive file,
+parses the central directory with the same helper as `ZipInputStream`, and
+exposes `size`/`getName`/`getEntry` (entry names compared with `String.equals`)
+and `getInputStream` (stored copy or raw inflate). `entries()` returns an
+`Enumeration` backed by a snapshot list of `ZipEntry` objects
+(`hasMoreElements`/`nextElement`). `TestCorpus/ZipFileBasics` compares with
+HotSpot.

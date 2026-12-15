@@ -1,0 +1,1246 @@
+package compile
+
+import (
+	"fmt"
+	"math"
+	"strings"
+
+	"github.com/h4kbas/jc/internal/classfile"
+	"github.com/h4kbas/jc/internal/llvm"
+)
+
+// LowerMethod emits one Java method as LLVM IR.
+func LowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module) error {
+	cf := ci.CF
+	m := mi.M
+	if m.Code == nil {
+		return nil
+	}
+	an, err := Analyze(cf, m)
+	if err != nil {
+		return err
+	}
+	ret := "i64"
+	if mi.Sig.Return.Kind == classfile.Void {
+		ret = "void"
+	}
+	params := []llvm.Arg{}
+	if !mi.Static {
+		params = append(params, llvm.Arg{Type: "i64"})
+	}
+	for range mi.Sig.Params {
+		params = append(params, llvm.Arg{Type: "i64"})
+	}
+	fn := mod.Function(mi.Sym, ret, params)
+	l := &lowerer{
+		w: w, ci: ci, cf: cf, mi: mi, a: an, fn: fn,
+		maxLocals: int(m.Code.MaxLocals), maxStack: int(m.Code.MaxStack),
+		labels: map[int]string{}, hasHandlers: len(m.Code.Exceptions) > 0,
+		traceOn: w.Traces,
+	}
+	if w.Traces {
+		l.lines = map[int]int{}
+		for pc, line := range m.Code.LineNumberTable(cf.Pool) {
+			l.lines[int(pc)] = int(line)
+		}
+	}
+	l.localsType = fmt.Sprintf("[%d x i64]", maxInt(l.maxLocals, 1))
+	l.stackType = fmt.Sprintf("[%d x i64]", maxInt(l.maxStack, 1))
+	entry := fn.Cur()
+	l.b = entry
+	l.localsP = entry.Alloca(l.localsType, "locals")
+	l.stackP = entry.Alloca(l.stackType, "stack")
+	if l.hasHandlers || l.w.Traces {
+		l.frameP = entry.Alloca("ptr", "frame")
+	}
+
+	// Copy parameters into local slots.
+	slot := 0
+	arg := 0
+	if !mi.Static {
+		entry.Store("i64", "%a0", l.localPtr(0))
+		arg = 1
+		slot = 1
+	}
+	for i := range mi.Sig.Params {
+		entry.Store("i64", fmt.Sprintf("%%a%d", arg+i), l.localPtr(slot))
+		slot += mi.Sig.Params[i].Kind.Slots()
+	}
+
+	if mi.M.AccessFlags&classfile.AccSynchronized != 0 {
+		mon := l.loadVal(l.localPtr(0))
+		if mi.Static {
+			mon = l.fromPtr(entry.GlobalAddr("%jc_class", classSym(ci.Name)))
+		}
+		entry.CallVoid("@jc_monitor_enter", llvm.Arg{Type: "i64", Val: mon})
+		l.syncMon = mon
+	}
+
+	if l.hasHandlers || l.w.Traces {
+		f := entry.Call("ptr", "@jc_frame_push")
+		entry.Store("ptr", f, l.frameP)
+		if l.w.Traces {
+			entry.CallVoid("@jc_frame_meta", llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", w.RawID(ci.Name))},
+				llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", w.RawID(m.Name))})
+		}
+		if l.hasHandlers {
+			entry.CallVoid("@jc_frame_arm")
+			r := entry.Call("i32", "@setjmp", llvm.Arg{Type: "ptr", Val: f})
+			failed := entry.Icmp("ne", "i32", r, "0")
+			entry.CondBr(failed, "catch", l.label(0))
+		} else {
+			entry.Br(l.label(0))
+		}
+	} else {
+		entry.Br(l.label(0))
+	}
+
+	leaders := map[int]bool{0: true}
+	for _, in := range an.Instrs {
+		switch {
+		case in.IsBranch():
+			leaders[in.Off] = true
+			leaders[in.PC+in.Len] = true
+		case in.Op == classfile.OpTableswitch || in.Op == classfile.OpLookupswitch:
+			for _, t := range in.Jmp {
+				leaders[t] = true
+			}
+			leaders[in.Def] = true
+			leaders[in.PC+in.Len] = true
+		case in.IsReturn():
+			leaders[in.PC+in.Len] = true
+		}
+	}
+	for _, e := range m.Code.Exceptions {
+		leaders[int(e.HandlerPC)] = true
+	}
+
+	var b *llvm.Block
+	for _, in := range an.Instrs {
+		if leaders[in.PC] || b == nil {
+			if l.b != nil && l.b.Term == "" {
+				l.b.Br(l.label(in.PC))
+			}
+			b = fn.Block(l.label(in.PC))
+			l.b = b
+		}
+		if l.b.Term != "" {
+			return fmt.Errorf("%s.%s: instruction at %d after terminator", cf.Name, m.Name, in.PC)
+		}
+		if err := l.emit(in); err != nil {
+			return fmt.Errorf("%s.%s at pc %d (%s): %w", cf.Name, m.Name, in.PC, classfile.OpcodeName(in.Op), err)
+		}
+	}
+	if l.b != nil && l.b.Term == "" {
+		l.b.Unreachable()
+	}
+	if l.hasHandlers {
+		if err := l.emitHandlerDispatch(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+type lowerer struct {
+	w           *World
+	ci          *ClassInfo
+	cf          *classfile.Class
+	mi          *MethodInfo
+	a           *Analysis
+	fn          *llvm.Func
+	b           *llvm.Block
+	localsP     string
+	stackP      string
+	frameP      string
+	localsType  string
+	stackType   string
+	maxLocals   int
+	maxStack    int
+	curPC       int
+	labels      map[int]string
+	hasHandlers bool
+	lines       map[int]int
+	traceOn     bool
+	// syncMon holds the monitor object of a synchronized method, empty when
+	// the method is not synchronized.
+	syncMon string
+}
+
+func (l *lowerer) label(pc int) string {
+	if s, ok := l.labels[pc]; ok {
+		return s
+	}
+	s := fmt.Sprintf("L%d", pc)
+	l.labels[pc] = s
+	return s
+}
+
+// ensureInit runs the class initialiser before first use.
+func (l *lowerer) ensureInit(name string) {
+	if name == "" {
+		return
+	}
+	if l.w.InitSet[name] {
+		l.b.CallVoid("@" + ensureSym(name))
+	}
+}
+
+// nullChecked returns the receiver as a pointer, throwing NPE in a cold block
+// when it is null. Inlining the check avoids a call on every field access.
+func (l *lowerer) nullChecked(recv string) string {
+	p := l.fn.Tmp()
+	l.b.Raw("%s = inttoptr i64 %s to ptr", p, recv)
+	cond := l.fn.Tmp()
+	l.b.Raw("%s = icmp eq i64 %s, 0", cond, recv)
+	base := strings.TrimPrefix(l.fn.Tmp(), "%")
+	nullLbl, okLbl := "npe_"+base, "nn_"+base
+	l.b.CondBr(cond, nullLbl, okLbl)
+	nb := l.fn.Block(nullLbl)
+	nb.CallVoid("@jc_throw_null")
+	nb.Raw("unreachable")
+	l.b = l.fn.Block(okLbl)
+	return p
+}
+
+// arrayPtr validates the array and index and returns a pointer to the element.
+// kind: 0 bool, 1 char, 2 short, 3 int, 4 long, 5 ref, 6 float, 7 double.
+func (l *lowerer) arrayPtr(arr, idx32 string, kind int, pc int) string {
+	objp := l.nullChecked(arr)
+	lenp := l.b.GEP1("i8", objp, "8")
+	length := l.b.Load("i32", lenp)
+	cond := l.fn.Tmp()
+	l.b.Raw("%s = icmp ult i32 %s, %s", cond, idx32, length)
+	base := strings.TrimPrefix(l.fn.Tmp(), "%")
+	badLbl, okLbl := "oob_"+base, "idx_"+base
+	l.b.CondBr(cond, okLbl, badLbl)
+	bb := l.fn.Block(badLbl)
+	bb.CallVoid("@jc_throw_index", llvm.Arg{Type: "i32", Val: idx32}, llvm.Arg{Type: "i32", Val: length})
+	bb.Raw("unreachable")
+	l.b = l.fn.Block(okLbl)
+	size := []int{1, 2, 2, 4, 8, 8, 4, 8}[kind]
+	idx64 := l.fn.Tmp()
+	l.b.Raw("%s = sext i32 %s to i64", idx64, idx32)
+	off := l.fn.Tmp()
+	l.b.Raw("%s = mul i64 %s, %d", off, idx64, size)
+	off2 := l.fn.Tmp()
+	l.b.Raw("%s = add i64 %s, 16", off2, off)
+	p := l.fn.Tmp()
+	l.b.Raw("%s = getelementptr i8, ptr %s, i64 %s", p, objp, off2)
+	return p
+}
+
+func (l *lowerer) setPC(pc int) {
+	if !l.hasHandlers && !l.w.Traces {
+		return
+	}
+	if l.w.Traces {
+		line := 0
+		best := -1
+		for start, ln := range l.lines {
+			if start <= pc && start > best {
+				best = start
+				line = ln
+			}
+		}
+		l.b.CallVoid("@jc_set_pc_line", llvm.Arg{Type: "i32", Val: fmt.Sprint(pc)},
+			llvm.Arg{Type: "i32", Val: fmt.Sprint(line)})
+		return
+	}
+	l.b.CallVoid("@jc_set_pc", llvm.Arg{Type: "i32", Val: fmt.Sprint(pc)})
+}
+
+func (l *lowerer) localPtr(idx int) string {
+	n := l.fn.Tmp()
+	l.b.Raw("%s = getelementptr inbounds %s, ptr %s, i64 0, i64 %d", n, l.localsType, l.localsP, idx)
+	return n
+}
+
+func (l *lowerer) stackPtr(off int) string {
+	n := l.fn.Tmp()
+	l.b.Raw("%s = getelementptr inbounds %s, ptr %s, i64 0, i64 %d", n, l.stackType, l.stackP, off)
+	return n
+}
+
+func (l *lowerer) loadVal(ptr string) string { return l.b.Load("i64", ptr) }
+func (l *lowerer) storeVal(ptr, v string)    { l.b.Store("i64", v, ptr) }
+
+// operand loads the n-th value counted from the top (1 = top).
+func (l *lowerer) operand(before []byte, fromEnd int) string {
+	offs := slotOffsets(before)
+	i := len(before) - fromEnd
+	return l.loadVal(l.stackPtr(offs[i]))
+}
+
+// popN loads the last n values in stack order (bottom first).
+func (l *lowerer) popN(before []byte, n int) []string {
+	out := make([]string, n)
+	for i := 0; i < n; i++ {
+		out[i] = l.operand(before, n-i)
+	}
+	return out
+}
+
+// push stores vals as the newest values of the after frame.
+func (l *lowerer) push(after []byte, vals ...string) {
+	offs := slotOffsets(after)
+	start := len(after) - len(vals)
+	for i, v := range vals {
+		l.storeVal(l.stackPtr(offs[start+i]), v)
+	}
+}
+
+func (l *lowerer) f32(v string) string {
+	return l.b.Cast("bitcast", "i32", "float", l.trunc32(v))
+}
+
+func (l *lowerer) f32bits(v string) string {
+	return l.b.Cast("zext", "i32", "i64", l.b.Cast("bitcast", "float", "i32", v))
+}
+
+func (l *lowerer) f64(v string) string     { return l.b.Cast("bitcast", "i64", "double", v) }
+func (l *lowerer) f64bits(v string) string { return l.b.Cast("bitcast", "double", "i64", v) }
+
+func (l *lowerer) trunc32(v string) string { return l.b.Cast("trunc", "i64", "i32", v) }
+func (l *lowerer) sext32(v string) string  { return l.b.Cast("sext", "i32", "i64", v) }
+func (l *lowerer) asInt(v string) string   { return l.sext32(l.trunc32(v)) }
+func (l *lowerer) asObj(v string) string   { return l.b.Cast("inttoptr", "i64", "ptr", v) }
+func (l *lowerer) fromPtr(v string) string { return l.b.Cast("ptrtoint", "ptr", "i64", v) }
+
+func (l *lowerer) callRet(ret, sym string, args ...llvm.Arg) string {
+	return l.b.Call(ret, "@"+sym, args...)
+}
+
+func (l *lowerer) emit(in classfile.Instr) error {
+	op := in.Op
+	if in.Wide {
+		op = in.WideOp
+	}
+	l.curPC = in.PC
+	before := l.a.Before[in.PC]
+	after := l.a.After[in.PC]
+	switch {
+	// ---------------------------------------------------------- constants
+	case op == classfile.OpNop:
+		return nil
+	case op == classfile.OpAconstNull:
+		l.push(after, "0")
+	case op == classfile.OpIconstM1:
+		l.push(after, "-1")
+	case op >= classfile.OpIconst0 && op <= classfile.OpIconst5:
+		l.push(after, fmt.Sprint(int(op-classfile.OpIconst0)))
+	case op == classfile.OpLconst0:
+		l.push(after, "0")
+	case op == classfile.OpLconst1:
+		l.push(after, "1")
+	case op == classfile.OpFconst0:
+		l.push(after, "0")
+	case op == classfile.OpFconst1:
+		l.push(after, fmt.Sprint(int64(math.Float32bits(1))))
+	case op == classfile.OpFconst2:
+		l.push(after, fmt.Sprint(int64(math.Float32bits(2))))
+	case op == classfile.OpDconst0:
+		l.push(after, "0")
+	case op == classfile.OpDconst1:
+		l.push(after, fmt.Sprint(int64(math.Float64bits(1))))
+	case op == classfile.OpBipush:
+		l.push(after, fmt.Sprint(int64(in.I8)))
+	case op == classfile.OpSipush:
+		l.push(after, fmt.Sprint(int64(in.I16)))
+	case op == classfile.OpLdc || op == classfile.OpLdcW || op == classfile.OpLdc2W:
+		return l.emitLdc(in, after)
+
+	// ---------------------------------------------------------- loads/stores
+	case op == classfile.OpIload || op == classfile.OpLload || op == classfile.OpFload || op == classfile.OpDload || op == classfile.OpAload:
+		v := l.loadVal(l.localPtr(int(in.U16)))
+		l.push(after, v)
+	case op >= classfile.OpIload0 && op <= classfile.OpIload3:
+		l.push(after, l.loadVal(l.localPtr(int(op-classfile.OpIload0))))
+	case op >= classfile.OpLload0 && op <= classfile.OpLload3:
+		l.push(after, l.loadVal(l.localPtr(int(op-classfile.OpLload0))))
+	case op >= classfile.OpFload0 && op <= classfile.OpFload3:
+		l.push(after, l.loadVal(l.localPtr(int(op-classfile.OpFload0))))
+	case op >= classfile.OpDload0 && op <= classfile.OpDload3:
+		l.push(after, l.loadVal(l.localPtr(int(op-classfile.OpDload0))))
+	case op >= classfile.OpAload0 && op <= classfile.OpAload3:
+		l.push(after, l.loadVal(l.localPtr(int(op-classfile.OpAload0))))
+	case op == classfile.OpIstore || op == classfile.OpLstore || op == classfile.OpFstore || op == classfile.OpDstore || op == classfile.OpAstore:
+		l.storeVal(l.localPtr(int(in.U16)), l.operand(before, 1))
+	case op >= classfile.OpIstore0 && op <= classfile.OpIstore3:
+		l.storeVal(l.localPtr(int(op-classfile.OpIstore0)), l.operand(before, 1))
+	case op >= classfile.OpLstore0 && op <= classfile.OpLstore3:
+		l.storeVal(l.localPtr(int(op-classfile.OpLstore0)), l.operand(before, 1))
+	case op >= classfile.OpFstore0 && op <= classfile.OpFstore3:
+		l.storeVal(l.localPtr(int(op-classfile.OpFstore0)), l.operand(before, 1))
+	case op >= classfile.OpDstore0 && op <= classfile.OpDstore3:
+		l.storeVal(l.localPtr(int(op-classfile.OpDstore0)), l.operand(before, 1))
+	case op >= classfile.OpAstore0 && op <= classfile.OpAstore3:
+		l.storeVal(l.localPtr(int(op-classfile.OpAstore0)), l.operand(before, 1))
+	case op == classfile.OpIinc:
+		ptr := l.localPtr(int(in.U16))
+		v := l.trunc32(l.loadVal(ptr))
+		sum := l.b.Binop("add", "i32", v, fmt.Sprint(int64(in.I8)))
+		l.storeVal(ptr, l.sext32(sum))
+
+	// ---------------------------------------------------------- arrays
+	case op >= classfile.OpIaload && op <= classfile.OpSaload:
+		l.setPC(in.PC)
+		arr, idx := l.operand(before, 2), l.trunc32(l.operand(before, 1))
+		kind := map[byte]int{
+			classfile.OpIaload: 3, classfile.OpLaload: 4, classfile.OpFaload: 6, classfile.OpDaload: 7,
+			classfile.OpAaload: 5, classfile.OpBaload: 0, classfile.OpCaload: 1, classfile.OpSaload: 2,
+		}[op]
+		pty := []string{"i8", "i16", "i16", "i32", "i64", "i64", "i32", "i64"}[kind]
+		res := l.b.Load(pty, l.arrayPtr(arr, idx, kind, in.PC))
+		switch kind {
+		case 0:
+			res = l.b.Cast("zext", "i8", "i64", res)
+		case 1:
+			res = l.b.Cast("zext", "i16", "i64", res)
+		case 2:
+			res = l.b.Cast("sext", "i16", "i64", res)
+		case 3, 6:
+			res = l.b.Cast("sext", "i32", "i64", res)
+		}
+		l.push(after, res)
+	case op >= classfile.OpIastore && op <= classfile.OpSastore:
+		l.setPC(in.PC)
+		arr, idx, val := l.operand(before, 3), l.trunc32(l.operand(before, 2)), l.operand(before, 1)
+		kind := map[byte]int{
+			classfile.OpIastore: 3, classfile.OpLastore: 4, classfile.OpFastore: 6, classfile.OpDastore: 7,
+			classfile.OpAastore: 5, classfile.OpBastore: 0, classfile.OpCastore: 1, classfile.OpSastore: 2,
+		}[op]
+		pty := []string{"i8", "i16", "i16", "i32", "i64", "i64", "i32", "i64"}[kind]
+		var sv string
+		switch kind {
+		case 0:
+			sv = l.b.Cast("trunc", "i64", "i8", val)
+		case 1, 2:
+			sv = l.b.Cast("trunc", "i64", "i16", val)
+		case 3, 6:
+			sv = l.trunc32(val)
+		default:
+			sv = val
+		}
+		l.b.Store(pty, sv, l.arrayPtr(arr, idx, kind, in.PC))
+	case op == classfile.OpArraylength:
+		l.setPC(in.PC)
+		// jc_array: klass at +0, length at +8. Inline the null check and load.
+		objp := l.nullChecked(l.operand(before, 1))
+		p := l.b.GEP1("i8", objp, "8")
+		res := l.b.Load("i32", p)
+		l.push(after, l.sext32(res))
+	case op == classfile.OpNewarray:
+		l.setPC(in.PC)
+		prim := map[uint16]byte{4: 'Z', 5: 'C', 6: 'F', 7: 'D', 8: 'B', 9: 'S', 10: 'I', 11: 'J'}[in.U16]
+		if prim == 0 {
+			return fmt.Errorf("bad newarray type %d", in.U16)
+		}
+		name := "[" + string(prim)
+		arrCls := l.w.ClassRef(name)
+		if arrCls == nil {
+			return fmt.Errorf("array class %s", name)
+		}
+		size := elemSize(prim)
+		res := l.callRet("ptr", "jc_newarray", llvm.Arg{Type: "ptr", Val: "@" + classSym(name)},
+			llvm.Arg{Type: "i32", Val: l.trunc32(l.operand(before, 1))}, llvm.Arg{Type: "i32", Val: fmt.Sprint(size)})
+		l.push(after, l.fromPtr(res))
+	case op == classfile.OpAnewarray:
+		l.setPC(in.PC)
+		comp := l.cf.Pool.ClassName(in.Idx)
+		name := "[" + arrayDesc(comp)
+		if l.w.ClassRef(name) == nil {
+			return fmt.Errorf("array class %s", name)
+		}
+		res := l.callRet("ptr", "jc_newarray", llvm.Arg{Type: "ptr", Val: "@" + classSym(name)},
+			llvm.Arg{Type: "i32", Val: l.trunc32(l.operand(before, 1))}, llvm.Arg{Type: "i32", Val: "8"})
+		l.push(after, l.fromPtr(res))
+	case op == classfile.OpMultianewarray:
+		l.setPC(in.PC)
+		name := l.cf.Pool.ClassName(in.Idx)
+		dims := int(in.U16)
+		if l.w.ClassRef(name) == nil {
+			return fmt.Errorf("array class %s", name)
+		}
+		scratch := l.b.Alloca(fmt.Sprintf("[%d x i32]", maxInt(dims, 1)), "dims")
+		vals := l.popN(before, dims)
+		for i, v := range vals {
+			p := l.b.GEP2(fmt.Sprintf("[%d x i32]", maxInt(dims, 1)), scratch, "0", fmt.Sprint(i))
+			l.b.Store("i32", l.trunc32(v), p)
+		}
+		res := l.callRet("ptr", "jc_multianewarray", llvm.Arg{Type: "ptr", Val: "@" + classSym(name)},
+			llvm.Arg{Type: "i32", Val: fmt.Sprint(dims)}, llvm.Arg{Type: "ptr", Val: scratch})
+		l.push(after, l.fromPtr(res))
+
+	// ---------------------------------------------------------- stack ops
+	case op == classfile.OpPop || op == classfile.OpPop2:
+		return nil
+	case op == classfile.OpDup || op == classfile.OpDupX1 || op == classfile.OpDupX2 ||
+		op == classfile.OpDup2 || op == classfile.OpDup2X1 || op == classfile.OpDup2X2 || op == classfile.OpSwap:
+		srcs := l.a.Shuf[in.PC]
+		vals := make([]string, len(srcs))
+		for i, src := range srcs {
+			vals[i] = l.loadVal(l.stackPtr(src))
+		}
+		for i, v := range vals {
+			l.storeVal(l.stackPtr(i), v)
+		}
+		return nil
+
+	// ---------------------------------------------------------- arithmetic
+	case op == classfile.OpIadd || op == classfile.OpIsub || op == classfile.OpImul ||
+		op == classfile.OpIdiv || op == classfile.OpIrem || op == classfile.OpIand ||
+		op == classfile.OpIor || op == classfile.OpIxor || op == classfile.OpIshl ||
+		op == classfile.OpIshr || op == classfile.OpIushr:
+		return l.emitIntArith(op, before, after)
+	case op == classfile.OpLadd || op == classfile.OpLsub || op == classfile.OpLmul ||
+		op == classfile.OpLdiv || op == classfile.OpLrem || op == classfile.OpLand ||
+		op == classfile.OpLor || op == classfile.OpLxor:
+		a, c := l.operand(before, 2), l.operand(before, 1)
+		instr := map[byte]string{
+			classfile.OpLadd: "add", classfile.OpLsub: "sub", classfile.OpLmul: "mul",
+			classfile.OpLand: "and", classfile.OpLor: "or", classfile.OpLxor: "xor",
+		}[op]
+		if instr != "" {
+			l.push(after, l.b.Binop(instr, "i64", a, c))
+		} else if op == classfile.OpLdiv {
+			l.setPC(in.PC)
+			l.push(after, l.callRet("i64", "jc_ldiv", llvm.Arg{Type: "i64", Val: a}, llvm.Arg{Type: "i64", Val: c}))
+		} else {
+			l.setPC(in.PC)
+			l.push(after, l.callRet("i64", "jc_lrem", llvm.Arg{Type: "i64", Val: a}, llvm.Arg{Type: "i64", Val: c}))
+		}
+	case op == classfile.OpLshl || op == classfile.OpLshr || op == classfile.OpLushr:
+		a, c := l.operand(before, 2), l.b.Binop("and", "i64", l.operand(before, 1), "63")
+		instr := map[byte]string{classfile.OpLshl: "shl", classfile.OpLshr: "ashr", classfile.OpLushr: "lshr"}[op]
+		l.push(after, l.b.Binop(instr, "i64", a, c))
+	case op == classfile.OpFadd || op == classfile.OpFsub || op == classfile.OpFmul || op == classfile.OpFdiv || op == classfile.OpFrem:
+		a, c := l.f32(l.operand(before, 2)), l.f32(l.operand(before, 1))
+		instr := map[byte]string{classfile.OpFadd: "fadd", classfile.OpFsub: "fsub", classfile.OpFmul: "fmul", classfile.OpFdiv: "fdiv", classfile.OpFrem: "frem"}[op]
+		l.push(after, l.f32bits(l.b.Binop(instr, "float", a, c)))
+	case op == classfile.OpDadd || op == classfile.OpDsub || op == classfile.OpDmul || op == classfile.OpDdiv || op == classfile.OpDrem:
+		a, c := l.f64(l.operand(before, 2)), l.f64(l.operand(before, 1))
+		instr := map[byte]string{classfile.OpDadd: "fadd", classfile.OpDsub: "fsub", classfile.OpDmul: "fmul", classfile.OpDdiv: "fdiv", classfile.OpDrem: "frem"}[op]
+		l.push(after, l.f64bits(l.b.Binop(instr, "double", a, c)))
+	case op == classfile.OpIneg:
+		l.push(after, l.sext32(l.b.Binop("sub", "i32", "0", l.trunc32(l.operand(before, 1)))))
+	case op == classfile.OpLneg:
+		l.push(after, l.b.Binop("sub", "i64", "0", l.operand(before, 1)))
+	case op == classfile.OpFneg:
+		l.push(after, l.f32bits(l.b.Unop("fneg", "float", l.f32(l.operand(before, 1)))))
+	case op == classfile.OpDneg:
+		l.push(after, l.f64bits(l.b.Unop("fneg", "double", l.f64(l.operand(before, 1)))))
+
+	// ---------------------------------------------------------- conversions
+	case op >= classfile.OpI2l && op <= classfile.OpI2s:
+		return l.emitConvert(op, before, after)
+
+	// ---------------------------------------------------------- comparisons
+	case op == classfile.OpLcmp:
+		a, c := l.operand(before, 2), l.operand(before, 1)
+		lt := l.b.Icmp("slt", "i64", a, c)
+		gt := l.b.Icmp("sgt", "i64", a, c)
+		res := l.b.Select(lt, "i64", "-1", l.b.Select(gt, "i64", "1", "0"))
+		l.push(after, res)
+	case op == classfile.OpFcmpl || op == classfile.OpFcmpg:
+		a, c := l.f32(l.operand(before, 2)), l.f32(l.operand(before, 1))
+		l.push(after, l.floatCmp("float", a, c, op == classfile.OpFcmpg))
+	case op == classfile.OpDcmpl || op == classfile.OpDcmpg:
+		a, c := l.f64(l.operand(before, 2)), l.f64(l.operand(before, 1))
+		l.push(after, l.floatCmp("double", a, c, op == classfile.OpDcmpg))
+
+	// ---------------------------------------------------------- branches
+	case op >= classfile.OpIfeq && op <= classfile.OpIfle:
+		a := l.trunc32(l.operand(before, 1))
+		pred := map[byte]string{classfile.OpIfeq: "eq", classfile.OpIfne: "ne", classfile.OpIflt: "slt",
+			classfile.OpIfge: "sge", classfile.OpIfgt: "sgt", classfile.OpIfle: "sle"}[op]
+		cond := l.b.Icmp(pred, "i32", a, "0")
+		l.b.CondBr(cond, l.label(in.Off), l.label(in.PC+in.Len))
+	case op >= classfile.OpIfIcmpeq && op <= classfile.OpIfIcmple:
+		a, c := l.trunc32(l.operand(before, 2)), l.trunc32(l.operand(before, 1))
+		pred := map[byte]string{classfile.OpIfIcmpeq: "eq", classfile.OpIfIcmpne: "ne", classfile.OpIfIcmplt: "slt",
+			classfile.OpIfIcmpge: "sge", classfile.OpIfIcmpgt: "sgt", classfile.OpIfIcmple: "sle"}[op]
+		cond := l.b.Icmp(pred, "i32", a, c)
+		l.b.CondBr(cond, l.label(in.Off), l.label(in.PC+in.Len))
+	case op == classfile.OpIfAcmpeq || op == classfile.OpIfAcmpne:
+		a, c := l.operand(before, 2), l.operand(before, 1)
+		pred := "eq"
+		if op == classfile.OpIfAcmpne {
+			pred = "ne"
+		}
+		cond := l.b.Icmp(pred, "i64", a, c)
+		l.b.CondBr(cond, l.label(in.Off), l.label(in.PC+in.Len))
+	case op == classfile.OpIfnull || op == classfile.OpIfnonnull:
+		a := l.operand(before, 1)
+		pred := "eq"
+		if op == classfile.OpIfnonnull {
+			pred = "ne"
+		}
+		cond := l.b.Icmp(pred, "i64", a, "0")
+		l.b.CondBr(cond, l.label(in.Off), l.label(in.PC+in.Len))
+	case op == classfile.OpGoto || op == classfile.OpGotoW:
+		l.b.Br(l.label(in.Off))
+	case op == classfile.OpTableswitch:
+		key := l.trunc32(l.operand(before, 1))
+		var sb strings.Builder
+		fmt.Fprintf(&sb, "switch i32 %s, label %%%s [", key, l.label(in.Def))
+		for i, t := range in.Jmp {
+			fmt.Fprintf(&sb, "\n    i32 %d, label %%%s", int64(in.Low)+int64(i), l.label(t))
+		}
+		sb.WriteString("\n  ]")
+		l.b.RawTerm(sb.String())
+	case op == classfile.OpLookupswitch:
+		key := l.trunc32(l.operand(before, 1))
+		var sb strings.Builder
+		fmt.Fprintf(&sb, "switch i32 %s, label %%%s [", key, l.label(in.Def))
+		for i, t := range in.Jmp {
+			fmt.Fprintf(&sb, "\n    i32 %d, label %%%s", in.Key[i], l.label(t))
+		}
+		sb.WriteString("\n  ]")
+		l.b.RawTerm(sb.String())
+
+	// ---------------------------------------------------------- returns
+	case op == classfile.OpIreturn || op == classfile.OpLreturn || op == classfile.OpFreturn || op == classfile.OpDreturn || op == classfile.OpAreturn:
+		v := l.operand(before, 1)
+		l.releaseLock()
+		l.framePop()
+		l.b.Ret("i64", v)
+	case op == classfile.OpReturn:
+		l.releaseLock()
+		l.framePop()
+		l.b.RetVoid()
+
+	// ---------------------------------------------------------- fields
+	case op == classfile.OpGetstatic:
+		return l.emitGetstatic(in, after)
+	case op == classfile.OpPutstatic:
+		return l.emitPutstatic(in, before)
+	case op == classfile.OpGetfield:
+		l.setPC(in.PC)
+		owner, name, desc := l.cf.Pool.Member(in.Idx)
+		off, err := l.w.FieldOffset(owner, name, desc)
+		if err != nil {
+			return err
+		}
+		objp := l.nullChecked(l.operand(before, 1))
+		p := l.b.GEP1("i8", objp, fmt.Sprint(off))
+		l.push(after, l.loadVal(p))
+	case op == classfile.OpPutfield:
+		l.setPC(in.PC)
+		owner, name, desc := l.cf.Pool.Member(in.Idx)
+		off, err := l.w.FieldOffset(owner, name, desc)
+		if err != nil {
+			return err
+		}
+		val, recv := l.operand(before, 1), l.operand(before, 2)
+		objp := l.nullChecked(recv)
+		p := l.b.GEP1("i8", objp, fmt.Sprint(off))
+		l.storeVal(p, val)
+
+	// ---------------------------------------------------------- invokes
+	case op == classfile.OpInvokevirtual || op == classfile.OpInvokespecial || op == classfile.OpInvokestatic || op == classfile.OpInvokeinterface:
+		return l.emitInvoke(in, before, after)
+	case op == classfile.OpInvokedynamic:
+		return l.emitIndy(in, before, after)
+
+	// ---------------------------------------------------------- objects
+	case op == classfile.OpNew:
+		l.setPC(in.PC)
+		name := l.cf.Pool.ClassName(in.Idx)
+		if l.w.ClassRef(name) == nil {
+			return fmt.Errorf("class %s", name)
+		}
+		l.ensureInit(name)
+		sym := "jc_alloc"
+		res := l.callRet("ptr", sym, llvm.Arg{Type: "ptr", Val: "@" + classSym(name)})
+		l.push(after, l.fromPtr(res))
+	case op == classfile.OpCheckcast:
+		l.setPC(in.PC)
+		name := l.cf.Pool.ClassName(in.Idx)
+		if l.w.ClassRef(name) == nil {
+			return fmt.Errorf("class %s", name)
+		}
+		obj := l.operand(before, 1)
+		res := l.callRet("i64", "jc_checkcast", llvm.Arg{Type: "i64", Val: obj}, llvm.Arg{Type: "ptr", Val: "@" + classSym(name)})
+		l.push(after, res)
+	case op == classfile.OpInstanceof:
+		name := l.cf.Pool.ClassName(in.Idx)
+		if l.w.ClassRef(name) == nil {
+			return fmt.Errorf("class %s", name)
+		}
+		obj := l.operand(before, 1)
+		res := l.callRet("i32", "jc_instanceof", llvm.Arg{Type: "i64", Val: obj}, llvm.Arg{Type: "ptr", Val: "@" + classSym(name)})
+		l.push(after, l.sext32(res))
+	case op == classfile.OpAthrow:
+		l.setPC(in.PC)
+		l.callRet("void", "jc_throw", llvm.Arg{Type: "i64", Val: l.operand(before, 1)})
+		l.b.Unreachable()
+	case op == classfile.OpMonitorenter:
+		l.setPC(in.PC)
+		l.callRet("void", "jc_monitor_enter", llvm.Arg{Type: "i64", Val: l.operand(before, 1)})
+	case op == classfile.OpMonitorexit:
+		l.setPC(in.PC)
+		l.callRet("void", "jc_monitor_exit", llvm.Arg{Type: "i64", Val: l.operand(before, 1)})
+	}
+	return nil
+}
+
+func (l *lowerer) trunc16(v string) string { return l.b.Cast("trunc", "i64", "i16", v) }
+
+func (l *lowerer) emitIntArith(op byte, before, after []byte) error {
+	a, c := l.trunc32(l.operand(before, 2)), l.trunc32(l.operand(before, 1))
+	instr := map[byte]string{
+		classfile.OpIadd: "add", classfile.OpIsub: "sub", classfile.OpImul: "mul",
+		classfile.OpIand: "and", classfile.OpIor: "or", classfile.OpIxor: "xor",
+	}[op]
+	if instr != "" {
+		l.push(after, l.sext32(l.b.Binop(instr, "i32", a, c)))
+		return nil
+	}
+	switch op {
+	case classfile.OpIdiv, classfile.OpIrem:
+		l.setPC(l.curPC)
+		sym := "jc_idiv"
+		if op == classfile.OpIrem {
+			sym = "jc_irem"
+		}
+		l.push(after, l.callRet("i64", sym, llvm.Arg{Type: "i64", Val: l.asInt(l.operand(before, 2))},
+			llvm.Arg{Type: "i64", Val: l.asInt(l.operand(before, 1))}))
+	case classfile.OpIshl, classfile.OpIshr, classfile.OpIushr:
+		cnt := l.b.Binop("and", "i32", c, "31")
+		sh := map[byte]string{classfile.OpIshl: "shl", classfile.OpIshr: "ashr", classfile.OpIushr: "lshr"}[op]
+		l.push(after, l.sext32(l.b.Binop(sh, "i32", a, cnt)))
+	}
+	return nil
+}
+
+func (l *lowerer) emitConvert(op byte, before, after []byte) error {
+	v := l.operand(before, 1)
+	switch op {
+	case classfile.OpI2l:
+		l.push(after, l.asInt(v))
+	case classfile.OpL2i:
+		l.push(after, l.asInt(v))
+	case classfile.OpI2f:
+		l.push(after, l.f32bits(l.b.Cast("sitofp", "i32", "float", l.trunc32(v))))
+	case classfile.OpI2d:
+		l.push(after, l.f64bits(l.b.Cast("sitofp", "i32", "double", l.trunc32(v))))
+	case classfile.OpL2f:
+		l.push(after, l.f32bits(l.b.Cast("sitofp", "i64", "float", v)))
+	case classfile.OpL2d:
+		l.push(after, l.f64bits(l.b.Cast("sitofp", "i64", "double", v)))
+	case classfile.OpF2i:
+		l.push(after, l.callRet("i64", "jc_f2i", llvm.Arg{Type: "i64", Val: v}))
+	case classfile.OpF2l:
+		l.push(after, l.callRet("i64", "jc_f2l", llvm.Arg{Type: "i64", Val: v}))
+	case classfile.OpF2d:
+		l.push(after, l.f64bits(l.b.Cast("fpext", "float", "double", l.f32(v))))
+	case classfile.OpD2i:
+		l.push(after, l.callRet("i64", "jc_d2i", llvm.Arg{Type: "i64", Val: v}))
+	case classfile.OpD2l:
+		l.push(after, l.callRet("i64", "jc_d2l", llvm.Arg{Type: "i64", Val: v}))
+	case classfile.OpD2f:
+		l.push(after, l.f32bits(l.b.Cast("fptrunc", "double", "float", l.f64(v))))
+	case classfile.OpI2b:
+		s := l.b.Cast("trunc", "i64", "i8", v)
+		l.push(after, l.sext32(l.b.Cast("sext", "i8", "i32", s)))
+	case classfile.OpI2s:
+		s := l.b.Cast("trunc", "i64", "i16", v)
+		l.push(after, l.sext32(l.b.Cast("sext", "i16", "i32", s)))
+	case classfile.OpI2c:
+		l.push(after, l.sext32(l.b.Binop("and", "i32", l.trunc32(v), "65535")))
+	}
+	return nil
+}
+
+func (l *lowerer) floatCmp(typ, a, c string, nanGreater bool) string {
+	uno := l.b.Fcmp("uno", typ, a, c)
+	lt := l.b.Fcmp("olt", typ, a, c)
+	gt := l.b.Fcmp("ogt", typ, a, c)
+	nan := "-1"
+	if nanGreater {
+		nan = "1"
+	}
+	res := l.b.Select(lt, "i64", "-1", l.b.Select(gt, "i64", "1", "0"))
+	return l.b.Select(uno, "i64", nan, res)
+}
+
+// releaseLock leaves the monitor of a synchronized method.
+func (l *lowerer) releaseLock() {
+	if l.syncMon == "" {
+		return
+	}
+	l.b.CallVoid("@jc_monitor_exit", llvm.Arg{Type: "i64", Val: l.syncMon})
+}
+
+func (l *lowerer) framePop() {
+	if l.hasHandlers || l.w.Traces {
+		l.b.CallVoid("@jc_frame_pop")
+	}
+}
+
+func elemSize(prim byte) int {
+	switch prim {
+	case 'Z', 'B':
+		return 1
+	case 'C', 'S':
+		return 2
+	case 'I', 'F':
+		return 4
+	}
+	return 8
+}
+
+func arrayDesc(comp string) string {
+	if strings.HasPrefix(comp, "[") {
+		return comp
+	}
+	return "L" + comp + ";"
+}
+
+func (l *lowerer) emitLdc(in classfile.Instr, after []byte) error {
+	pool := l.cf.Pool
+	switch pool.Tag(in.Idx) {
+	case classfile.TagInteger:
+		l.push(after, fmt.Sprint(int64(pool.IntConst(in.Idx))))
+	case classfile.TagLong:
+		l.push(after, fmt.Sprint(pool.LongConst(in.Idx)))
+	case classfile.TagFloat:
+		l.push(after, fmt.Sprint(int64(math.Float32bits(pool.FloatConst(in.Idx)))))
+	case classfile.TagDouble:
+		l.push(after, fmt.Sprint(int64(math.Float64bits(pool.DoubleConst(in.Idx)))))
+	case classfile.TagString:
+		id := l.w.StrID(pool.StringConst(in.Idx))
+		v := l.b.Load("i64", fmt.Sprintf("@str.%d", id))
+		l.push(after, v)
+	case classfile.TagClass:
+		name := pool.ClassName(in.Idx)
+		if l.w.ClassRef(name) == nil {
+			return fmt.Errorf("class %s", name)
+		}
+		l.push(after, l.fromPtr(l.b.GlobalAddr("%jc_class", classSym(name))))
+	default:
+		return fmt.Errorf("unsupported ldc constant tag %d", pool.Tag(in.Idx))
+	}
+	return nil
+}
+
+func (l *lowerer) emitGetstatic(in classfile.Instr, after []byte) error {
+	owner, name, desc := l.cf.Pool.Member(in.Idx)
+	if name == "TYPE" && desc == "Ljava/lang/Class;" && strings.HasPrefix(owner, "java/") {
+		prim := map[string]string{
+			"java/lang/Integer": "int", "java/lang/Long": "long", "java/lang/Short": "short",
+			"java/lang/Byte": "byte", "java/lang/Character": "char", "java/lang/Boolean": "boolean",
+			"java/lang/Float": "float", "java/lang/Double": "double", "java/lang/Void": "void",
+		}[owner]
+		if prim == "" {
+			prim = owner
+		}
+		if l.w.ClassRef(prim) == nil {
+			l.w.mustClass(prim)
+		}
+		l.push(after, l.fromPtr(l.b.GlobalAddr("%jc_class", classSym(prim))))
+		return nil
+	}
+	if kind, ok := staticFieldIntrinsic(owner, name); ok {
+		if strings.HasPrefix(kind, "month_") {
+			l.push(after, l.callRet("i64", "jc_month_of", llvm.Arg{Type: "i32", Val: kind[6:]}))
+			return nil
+		}
+		if strings.HasPrefix(kind, "dow_") {
+			l.push(after, l.callRet("i64", "jc_dow_of", llvm.Arg{Type: "i32", Val: kind[4:]}))
+			return nil
+		}
+		if kind == "zone_utc" {
+			l.push(after, l.callRet("i64", "jc_zoneoffset_utc"))
+			return nil
+		}
+		if kind == "period_zero" {
+			l.push(after, l.callRet("i64", "jc_period_zero"))
+			return nil
+		}
+		if strings.HasPrefix(kind, "fvr_") {
+			if l.w.ClassRef("java/nio/file/FileVisitResult") == nil {
+				l.w.mustClass("java/nio/file/FileVisitResult")
+			}
+			l.push(after, l.callRet("i64", "jc_fvr", llvm.Arg{Type: "i32", Val: kind[4:]}))
+			return nil
+		}
+		switch kind {
+		case "out":
+			l.push(after, l.callRet("i64", "jc_system_out"))
+			return nil
+		case "in":
+			l.push(after, l.callRet("i64", "jc_system_in"))
+			return nil
+		case "err":
+			l.push(after, l.callRet("i64", "jc_system_err"))
+			return nil
+		case "int_max":
+			l.push(after, "2147483647")
+			return nil
+		case "int_min":
+			l.push(after, "-2147483648")
+			return nil
+		case "long_max":
+			l.push(after, "9223372036854775807")
+			return nil
+		case "long_min":
+			l.push(after, "-9223372036854775808")
+			return nil
+		case "bool_true":
+			l.push(after, l.callRet("i64", "jc_box_true"))
+			return nil
+		case "bool_false":
+			l.push(after, l.callRet("i64", "jc_box_false"))
+			return nil
+		case "null_obj":
+			l.push(after, "0")
+			return nil
+		case "bigint_zero":
+			l.push(after, l.callRet("i64", "jc_bigint_zero"))
+			return nil
+		case "bigint_one":
+			l.push(after, l.callRet("i64", "jc_bigint_one"))
+			return nil
+		case "bigint_ten":
+			l.push(after, l.callRet("i64", "jc_bigint_ten"))
+			return nil
+		case "bigdec_zero":
+			l.push(after, l.callRet("i64", "jc_bigdec_zero"))
+			return nil
+		case "bigdec_one":
+			l.push(after, l.callRet("i64", "jc_bigdec_one"))
+			return nil
+		case "bigdec_ten":
+			l.push(after, l.callRet("i64", "jc_bigdec_ten"))
+			return nil
+		case "locale_root":
+			l.push(after, l.callRet("i64", "jc_locale_root"))
+			return nil
+		case "rm0", "rm1", "rm2", "rm3", "rm4", "rm5", "rm6", "rm7":
+			l.push(after, kind[2:])
+			return nil
+		case "cs_0", "cs_1", "cs_2", "cs_3", "cs_4", "cs_5":
+			l.push(after, l.callRet("i64", "jc_charset", llvm.Arg{Type: "i32", Val: kind[3:]}))
+			return nil
+		case "bo_0", "bo_1":
+			l.push(after, kind[3:])
+			return nil
+		case "tu_0", "tu_1", "tu_2", "tu_3", "tu_4", "tu_5", "tu_6":
+			l.push(after, l.callRet("i64", "jc_timeunit_of", llvm.Arg{Type: "i32", Val: kind[3:]}))
+			return nil
+		case "dtf_date":
+			l.push(after, l.callRet("i64", "jc_dtf_iso_local_date"))
+			return nil
+		case "dtf_time":
+			l.push(after, l.callRet("i64", "jc_dtf_iso_local_time"))
+			return nil
+		case "dtf_datetime":
+			l.push(after, l.callRet("i64", "jc_dtf_iso_local_date_time"))
+			return nil
+		case "dtf_instant":
+			l.push(after, l.callRet("i64", "jc_dtf_iso_instant"))
+			return nil
+		case "duration_zero":
+			l.push(after, l.callRet("i64", "jc_duration_ofSeconds", llvm.Arg{Type: "i64", Val: "0"}))
+			return nil
+		case "instant_epoch":
+			l.push(after, l.callRet("i64", "jc_instant_ofEpochSecond", llvm.Arg{Type: "i64", Val: "0"}))
+			return nil
+		}
+	}
+	sf, err := l.w.StaticField(owner, name, desc)
+	if err != nil {
+		return err
+	}
+	l.ensureInit(owner)
+	l.push(after, l.b.Load("i64", "@"+sf.Sym))
+	return nil
+}
+
+func (l *lowerer) emitPutstatic(in classfile.Instr, before []byte) error {
+	owner, name, desc := l.cf.Pool.Member(in.Idx)
+	if _, ok := staticFieldIntrinsic(owner, name); ok {
+		return nil // System.out and constants are read-only
+	}
+	sf, err := l.w.StaticField(owner, name, desc)
+	if err != nil {
+		return err
+	}
+	l.ensureInit(owner)
+	l.b.Store("i64", l.operand(before, 1), "@"+sf.Sym)
+	return nil
+}
+
+func (l *lowerer) emitInvoke(in classfile.Instr, before, after []byte) error {
+	owner, name, desc := l.cf.Pool.Member(in.Idx)
+	sig, err := classfile.ParseMethodSig(desc)
+	if err != nil {
+		return err
+	}
+	instance := in.Op != classfile.OpInvokestatic
+	vals := l.popN(before, len(sig.Params)+btoi(instance))
+	var recv string
+	if instance {
+		recv = vals[0]
+		vals = vals[1:]
+	}
+
+	res, haveRes, err := l.callInvoke(in, owner, name, desc, sig, instance, recv, vals)
+	if err != nil {
+		return err
+	}
+	if haveRes && kindOfType(sig.Return) != 0 {
+		l.push(after, res)
+	}
+	return nil
+}
+
+// callInvoke performs the call and returns a stack-ready i64 result.
+func (l *lowerer) callInvoke(in classfile.Instr, owner, name, desc string, sig classfile.MethodSig, instance bool, recv string, vals []string) (string, bool, error) {
+	if intr := l.w.intrinsicFor(owner, name, desc); intr != nil {
+		// Runtime intrinsics can throw; record the call site so exception
+		// handler ranges match the instruction that raised.
+		l.setPC(in.PC)
+		var callArgs []llvm.Arg
+		if intr.ClassArg {
+			callArgs = append(callArgs, llvm.Arg{Type: "ptr", Val: "@" + classSym(owner)})
+		}
+		if intr.Recv {
+			callArgs = append(callArgs, l.conv("i64", recv))
+		}
+		if intr.DropArgs {
+			if intr.Sym != "" {
+				l.callRet(intr.Ret, intr.Sym)
+			}
+			return "", false, nil
+		}
+		rest := intr.Params[btoi(intr.Recv):]
+		if len(rest) != len(vals)+len(intr.Extra) {
+			return "", false, fmt.Errorf("intrinsic %s.%s%s takes %d args, stack has %d", owner, name, desc, len(rest), len(vals))
+		}
+		for i, t := range rest[:len(vals)] {
+			callArgs = append(callArgs, l.conv(t, vals[i]))
+		}
+		for _, e := range intr.Extra {
+			parts := strings.SplitN(e, " ", 2)
+			val := "0"
+			if len(parts) == 2 {
+				val = parts[1]
+			}
+			callArgs = append(callArgs, llvm.Arg{Type: parts[0], Val: val})
+		}
+		if intr.StaticClass != "" {
+			if l.w.ClassRef(intr.StaticClass) == nil {
+				return "", false, fmt.Errorf("class %s", intr.StaticClass)
+			}
+			callArgs = append(callArgs, llvm.Arg{Type: "ptr", Val: "@" + classSym(intr.StaticClass)})
+		}
+		if intr.Sym == "" {
+			if intr.Self {
+				return recv, true, nil
+			}
+			return "", false, nil
+		}
+		out := l.callRet(intr.Ret, intr.Sym, callArgs...)
+		if sig.Return.Kind == classfile.Void {
+			return "", false, nil
+		}
+		if intr.Self {
+			return recv, true, nil
+		}
+		return l.convRet(intr.Ret, out), true, nil
+	}
+
+	var args []llvm.Arg
+	if instance {
+		args = append(args, llvm.Arg{Type: "i64", Val: recv})
+	}
+	for _, v := range vals {
+		args = append(args, llvm.Arg{Type: "i64", Val: v})
+	}
+	rtype := retLLVM(sig.Return)
+	var out string
+	switch in.Op {
+	case classfile.OpInvokestatic:
+		mi, err := l.w.lookupMethod(owner, name, desc)
+		if err != nil {
+			return "", false, err
+		}
+		if mi.M == nil || mi.M.Code == nil {
+			return "", false, fmt.Errorf("no implementation for %s.%s%s", owner, name, desc)
+		}
+		l.ensureInit(owner)
+		l.setPC(in.PC)
+		out = l.callRet(rtype, mi.Sym, args...)
+	case classfile.OpInvokespecial:
+		mi, err := l.w.lookupMethod(owner, name, desc)
+		if err != nil {
+			return "", false, err
+		}
+		if mi.M == nil {
+			return "", false, fmt.Errorf("no implementation for %s.%s%s", owner, name, desc)
+		}
+		l.setPC(in.PC)
+		out = l.callRet(rtype, mi.Sym, args...)
+	case classfile.OpInvokevirtual:
+		ci := l.w.mustClass(owner)
+		if ci == nil {
+			return "", false, fmt.Errorf("unknown class %s", owner)
+		}
+		// Closed-world devirtualization: final methods, final classes and
+		// classes without compiled subclasses bind directly.
+		if target, err := l.w.lookupMethod(owner, name, desc); err == nil && l.w.devirtualizable(ci, target) {
+			l.setPC(in.PC)
+			out = l.callRet(rtype, target.Sym, args...)
+			break
+		}
+		slot, ok := l.w.findSlot(ci, name, desc)
+		if !ok {
+			return "", false, fmt.Errorf("no virtual slot for %s.%s%s", owner, name, desc)
+		}
+		l.setPC(in.PC)
+		obj := l.asObj(recv)
+		klass := l.b.Load("ptr", obj)
+		vt := l.b.Load("ptr", l.b.GEP1("i8", klass, "32"))
+		fn := l.b.Load("ptr", l.b.GEP1("i8", vt, fmt.Sprint(slot*8)))
+		out = l.callFrom(rtype, fn, args...)
+	case classfile.OpInvokeinterface:
+		if l.w.mustClass(owner) == nil {
+			return "", false, fmt.Errorf("unknown interface %s", owner)
+		}
+		if sym, ok := l.w.ifaceMono[owner+"|"+name+"|"+desc]; ok {
+			l.setPC(in.PC)
+			out = l.callRet(rtype, sym, args...)
+			break
+		}
+		l.setPC(in.PC)
+		obj := l.asObj(recv)
+		klass := l.b.Load("ptr", obj)
+		nameID := l.w.RawID(name)
+		descID := l.w.RawID(desc)
+		fn := l.callRet("ptr", "jc_itab_lookup", llvm.Arg{Type: "ptr", Val: klass},
+			llvm.Arg{Type: "ptr", Val: "@" + classSym(owner)},
+			llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", nameID)},
+			llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", descID)})
+		out = l.callFrom(rtype, fn, args...)
+	default:
+		return "", false, fmt.Errorf("bad invoke opcode")
+	}
+	if rtype == "void" {
+		return "", false, nil
+	}
+	return out, true, nil
+}
+
+func (l *lowerer) callFrom(ret, fn string, args ...llvm.Arg) string {
+	return l.b.CallFrom(ret, fn, "", args...)
+}
+
+func (w *World) findSlot(ci *ClassInfo, name, desc string) (int, bool) {
+	for c := ci; c != nil; c = c.Sup {
+		if s, ok := c.Slots[name+desc]; ok {
+			return s, true
+		}
+	}
+	return 0, false
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func retLLVM(t classfile.Type) string {
+	if t.Kind == classfile.Void {
+		return "void"
+	}
+	return "i64"
+}
+
+// conv adapts a stack value to a runtime parameter type.
+func (l *lowerer) conv(typ, val string) llvm.Arg {
+	switch typ {
+	case "i32":
+		return llvm.Arg{Type: "i32", Val: l.trunc32(val)}
+	case "ptr":
+		return llvm.Arg{Type: "ptr", Val: l.asObj(val)}
+	}
+	return llvm.Arg{Type: "i64", Val: val}
+}
+
+// convRet turns a runtime return value into a canonical stack value.
+func (l *lowerer) convRet(typ, val string) string {
+	switch typ {
+	case "i32":
+		return l.sext32(val)
+	case "ptr":
+		return l.fromPtr(val)
+	case "i64":
+		return val
+	}
+	return val
+}
+
+func (l *lowerer) emitHandlerDispatch() error {
+	fn := l.fn
+	m := l.mi.M
+	b := fn.Block("catch")
+	l.b = b
+	pcv := b.Call("i32", "@jc_get_pc")
+	entries := m.Code.Exceptions
+	b.Br("chk0")
+	next := "chk0"
+	for i, e := range entries {
+		chk := fn.Block(next)
+		ge := chk.Icmp("sge", "i32", pcv, fmt.Sprint(int(e.StartPC)))
+		lt := chk.Icmp("slt", "i32", pcv, fmt.Sprint(int(e.EndPC)))
+		inRange := chk.Binop("and", "i1", ge, lt)
+		nextLabel := fmt.Sprintf("chk%d", i+1)
+		if e.CatchType == "" {
+			chk.CondBr(inRange, fmt.Sprintf("take%d", i), nextLabel)
+		} else {
+			if l.w.ClassRef(e.CatchType) == nil {
+				return fmt.Errorf("handler class %s", e.CatchType)
+			}
+			inst := fn.Block(fmt.Sprintf("inst%d", i))
+			chk.CondBr(inRange, inst.Label, nextLabel)
+			exc := inst.Call("i64", "@jc_pending")
+			match := inst.Call("i32", "@jc_instanceof", llvm.Arg{Type: "i64", Val: exc},
+				llvm.Arg{Type: "ptr", Val: "@" + classSym(e.CatchType)})
+			ok := inst.Icmp("ne", "i32", match, "0")
+			inst.CondBr(ok, fmt.Sprintf("take%d", i), nextLabel)
+		}
+		take := fn.Block(fmt.Sprintf("take%d", i))
+		l.b = take
+		exc := take.Call("i64", "@jc_take_pending")
+		l.storeVal(l.stackPtr(0), exc)
+		f := take.Call("ptr", "@jc_frame_push")
+		take.Store("ptr", f, l.frameP)
+		if l.w.Traces {
+			take.CallVoid("@jc_frame_meta", llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", l.w.RawID(l.ci.Name))},
+				llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", l.w.RawID(l.mi.Name))})
+		}
+		take.CallVoid("@jc_frame_arm")
+		r := take.Call("i32", "@setjmp", llvm.Arg{Type: "ptr", Val: f})
+		failed := take.Icmp("ne", "i32", r, "0")
+		take.CondBr(failed, "catch", l.label(int(e.HandlerPC)))
+		next = nextLabel
+	}
+	last := fn.Block(next)
+	l.b = last
+	l.releaseLock()
+	last.CallVoid("@jc_rethrow")
+	last.Unreachable()
+	return nil
+}

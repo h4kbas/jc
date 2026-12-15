@@ -1,0 +1,2025 @@
+package compile
+
+import (
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+
+	"github.com/h4kbas/jc/internal/llvm"
+)
+
+// Compile lowers the whole world into a single LLVM module.
+func (w *World) Compile(source string) (*llvm.Module, error) {
+	mod := llvm.NewModule(source)
+	declareRuntime(mod)
+	mod.AddType("%jc_class = type { ptr, ptr, i32, i32, i32, i32, ptr, ptr, ptr, i32, i32 }")
+	mod.AddType("%jc_iface_method = type { ptr, ptr, ptr }")
+	mod.AddType("%jc_iface_map = type { ptr, i32, i32, ptr }")
+	mod.AddType("%jc_run_entry = type { ptr, ptr }")
+	mod.AddType("%jc_reflect_method = type { ptr, ptr, ptr, i32, i32, i32 }")
+	mod.AddType("%jc_reflect_field = type { ptr, ptr, i64, i32, i32 }")
+	mod.AddType("%jc_reflect_class = type { ptr, ptr, i32, ptr, i32, ptr }")
+	mod.AddType("%jc_resource = type { ptr, ptr, i32 }")
+	mod.AddType("%jc_proxy_method = type { ptr, ptr, ptr, i32, i32 }")
+	mod.AddType("%jc_annotation = type { ptr, ptr, i32, ptr, ptr }")
+
+	// Method bodies first: lowering discovers string and raw-string constants.
+	for _, name := range w.Order {
+		ci := w.Classes[name]
+		if ci.CF == nil {
+			continue
+		}
+		for _, m := range ci.CF.Methods {
+			if m.Code == nil {
+				continue
+			}
+			mi := ci.Methods[m.Name+m.Descriptor]
+			if mi == nil || !w.IsReached(mi.Sym) {
+				continue
+			}
+			if err := LowerMethod(w, ci, mi, mod); err != nil {
+				if w.reflectionOnly[mi.Sym] {
+					mod.RemoveFunc(mi.Sym)
+					EmitReflectionStub(w, mod, mi)
+					continue
+				}
+				return nil, err
+			}
+		}
+	}
+
+	if w.syntheticDirty {
+		// Lambda call sites add closure classes while lowering runs. Their
+		// layout is fixed when the class is created, so only the dispatch
+		// tables need rebuilding.
+		w.buildVtables()
+	}
+	for _, site := range w.LambdaSites {
+		if err := w.EmitLambdaBody(mod, site); err != nil {
+			return nil, err
+		}
+	}
+	if err := w.EmitProxyBodies(mod); err != nil {
+		return nil, err
+	}
+	if err := w.EmitComparatorBodies(mod); err != nil {
+		return nil, err
+	}
+	proxySym, proxyCount := w.EmitProxyTable(mod)
+	if err := w.EmitAnnoBodies(mod); err != nil {
+		return nil, err
+	}
+	annoSym, annoCount := w.EmitAnnoTable(mod)
+	reflectSym, reflectCount := w.EmitReflectTables(mod)
+	resSym, resCount := w.EmitResources(mod)
+
+	w.emitClassMeta(mod)
+	w.emitStatics(mod)
+	w.emitClassTable(mod)
+	w.emitClassInits(mod)
+	w.emitProgramInit(mod)
+	runSym, runCount := w.emitRunEntries(mod)
+	// Program init interns constant strings, so emit the data afterwards.
+	w.emitDataStrings(mod)
+	w.emitMain(mod, runSym, runCount, reflectSym, reflectCount, resSym, resCount, proxySym, proxyCount, annoSym, annoCount)
+	return mod, nil
+}
+
+// emitRunEntries records the classes that implement run()V so the runtime can
+// dispatch Thread.start() to the right override.
+func (w *World) emitRunEntries(m *llvm.Module) (string, int) {
+	type entry struct {
+		ci  *ClassInfo
+		sym string
+	}
+	var entries []entry
+	for _, name := range w.Order {
+		ci := w.Classes[name]
+		if ci.CF == nil {
+			continue
+		}
+		mi := ci.Methods["run()V"]
+		if mi == nil || mi.Static || mi.Abstract || mi.M.Code == nil {
+			continue
+		}
+		if !w.IsReached(mi.Sym) {
+			continue
+		}
+		entries = append(entries, entry{ci: ci, sym: mi.Sym})
+	}
+	if len(entries) == 0 {
+		return "", 0
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "@jc_run_entries = internal global [%d x %%jc_run_entry] [", len(entries))
+	for i, e := range entries {
+		if i > 0 {
+			sb.WriteString(", ")
+		}
+		fmt.Fprintf(&sb, "%%jc_run_entry { ptr @%s, ptr @%s }", classSym(e.ci.Name), e.sym)
+	}
+	sb.WriteString("]")
+	m.AddGlobal(sb.String())
+	return "@jc_run_entries", len(entries)
+}
+
+func declareRuntime(m *llvm.Module) {
+	m.RawDecl("declare i32 @setjmp(ptr) returns_twice")
+	type fn struct {
+		name   string
+		ret    string
+		params []string
+	}
+	list := []fn{
+		{"jc_init", "void", nil},
+		{"jc_register_classes", "void", []string{"ptr", "i32"}},
+		{"jc_exit", "void", []string{"i32"}},
+		{"jc_alloc", "ptr", []string{"ptr"}},
+		{"jc_newarray", "ptr", []string{"ptr", "i32", "i32"}},
+		{"jc_multianewarray", "ptr", []string{"ptr", "i32", "ptr"}},
+		{"jc_obj", "ptr", []string{"i64"}},
+		{"jc_arraylength", "i32", []string{"i64"}},
+		{"jc_arr_load", "i64", []string{"ptr", "i32", "i32"}},
+		{"jc_arr_store", "void", []string{"ptr", "i32", "i64", "i32"}},
+		{"jc_idiv", "i64", []string{"i64", "i64"}},
+		{"jc_irem", "i64", []string{"i64", "i64"}},
+		{"jc_ldiv", "i64", []string{"i64", "i64"}},
+		{"jc_lrem", "i64", []string{"i64", "i64"}},
+		{"jc_f2i", "i64", []string{"i64"}},
+		{"jc_f2l", "i64", []string{"i64"}},
+		{"jc_d2i", "i64", []string{"i64"}},
+		{"jc_d2l", "i64", []string{"i64"}},
+		{"jc_class_of", "ptr", []string{"i64"}},
+		{"jc_instanceof", "i32", []string{"i64", "ptr"}},
+		{"jc_checkcast", "i64", []string{"i64", "ptr"}},
+		{"jc_itab_lookup", "ptr", []string{"ptr", "ptr", "ptr", "ptr"}},
+		{"jc_string_from_utf8", "i64", []string{"ptr", "i32"}},
+		{"jc_str_length", "i32", []string{"i64"}},
+		{"jc_str_charAt", "i32", []string{"i64", "i32"}},
+		{"jc_str_hashCode", "i32", []string{"i64"}},
+		{"jc_str_equals", "i32", []string{"i64", "i64"}},
+		{"jc_str_isEmpty", "i32", []string{"i64"}},
+		{"jc_str_concat", "i64", []string{"i64", "i64"}},
+		{"jc_str_substring_from", "i64", []string{"i64", "i32"}},
+		{"jc_str_substring", "i64", []string{"i64", "i32", "i32"}},
+		{"jc_str_toString", "i64", []string{"i64"}},
+		{"jc_sb_init", "void", []string{"i64"}},
+		{"jc_sb_init_cap", "void", []string{"i64", "i32"}},
+		{"jc_sb_init_str", "void", []string{"i64", "i64"}},
+		{"jc_sb_append_str", "void", []string{"i64", "i64"}},
+		{"jc_sb_append_char", "void", []string{"i64", "i32"}},
+		{"jc_sb_append_int", "void", []string{"i64", "i32"}},
+		{"jc_sb_append_long", "void", []string{"i64", "i64"}},
+		{"jc_sb_append_bool", "void", []string{"i64", "i32"}},
+		{"jc_sb_append_float", "void", []string{"i64", "i64"}},
+		{"jc_sb_append_double", "void", []string{"i64", "i64"}},
+		{"jc_sb_append_obj", "void", []string{"i64", "i64"}},
+		{"jc_sb_reverse", "void", []string{"i64"}},
+		{"jc_sb_to_string", "i64", []string{"i64"}},
+		{"jc_sb_length", "i32", []string{"i64"}},
+		{"jc_make_args", "i64", []string{"i32", "ptr", "ptr"}},
+		{"jc_double_to_string", "i64", []string{"i64"}},
+		{"jc_float_to_string", "i64", []string{"i64"}},
+		{"jc_system_out", "i64", nil},
+		{"jc_system_err", "i64", nil},
+		{"jc_print_str", "void", []string{"i64"}},
+		{"jc_print_int", "void", []string{"i32"}},
+		{"jc_print_long", "void", []string{"i64"}},
+		{"jc_print_char", "void", []string{"i32"}},
+		{"jc_print_bool", "void", []string{"i32"}},
+		{"jc_print_float", "void", []string{"i64"}},
+		{"jc_print_double", "void", []string{"i64"}},
+		{"jc_print_obj", "void", []string{"i64"}},
+		{"jc_println_nl", "void", nil},
+		{"jc_println_str", "void", []string{"i64"}},
+		{"jc_println_int", "void", []string{"i32"}},
+		{"jc_println_long", "void", []string{"i64"}},
+		{"jc_println_char", "void", []string{"i32"}},
+		{"jc_println_bool", "void", []string{"i32"}},
+		{"jc_println_float", "void", []string{"i64"}},
+		{"jc_println_double", "void", []string{"i64"}},
+		{"jc_println_obj", "void", []string{"i64"}},
+		{"jc_print_flush", "void", nil},
+		{"jc_int_to_string", "i64", []string{"i32"}},
+		{"jc_long_to_string", "i64", []string{"i64"}},
+		{"jc_int_to_hex", "i64", []string{"i32"}},
+		{"jc_int_to_octal", "i64", []string{"i32"}},
+		{"jc_int_to_binary", "i64", []string{"i32"}},
+		{"jc_long_to_hex", "i64", []string{"i64"}},
+		{"jc_bool_to_string", "i64", []string{"i32"}},
+		{"jc_char_to_string", "i64", []string{"i32"}},
+		{"jc_string_to_int", "i32", []string{"i64"}},
+		{"jc_string_to_int_radix", "i32", []string{"i64", "i32"}},
+		{"jc_string_to_long_radix", "i64", []string{"i64", "i32"}},
+		{"jc_double_parse", "i64", []string{"i64"}},
+		{"jc_float_parse", "i64", []string{"i64"}},
+		{"jc_double_valueOf_str", "i64", []string{"i64"}},
+		{"jc_float_valueOf_str", "i64", []string{"i64"}},
+		{"jc_int_valueOf_str", "i64", []string{"i64"}},
+		{"jc_long_valueOf_str", "i64", []string{"i64"}},
+		{"jc_string_to_long", "i64", []string{"i64"}},
+		{"jc_system_nanoTime", "i64", nil},
+		{"jc_system_currentTimeMillis", "i64", nil},
+		{"jc_arrays_fill", "void", []string{"i64", "i64", "i32"}},
+		{"jc_arraycopy", "void", []string{"i64", "i32", "i64", "i32", "i32"}},
+		{"jc_arrays_sort_obj", "void", []string{"i64", "i32", "i32", "ptr"}},
+		{"jc_arrays_sort_obj_cmp", "void", []string{"i64", "i32", "i32", "i64"}},
+		{"jc_arrays_sort_obj_cmp_all", "void", []string{"i64", "i64"}},
+		{"jc_arrays_sort_obj_cmp", "void", []string{"i64", "i32", "i32", "i64"}},
+		{"jc_arrays_sort_obj_cmp_all", "void", []string{"i64", "i64"}},
+		{"jc_arrays_sort_obj_all", "void", []string{"i64", "ptr"}},
+		{"jc_arrays_sort_int", "void", []string{"i64"}},
+		{"jc_arrays_sort_long", "void", []string{"i64"}},
+		{"jc_arrays_sort_char", "void", []string{"i64"}},
+		{"jc_arrays_sort_byte", "void", []string{"i64"}},
+		{"jc_arrays_sort_short", "void", []string{"i64"}},
+		{"jc_arrays_sort_float", "void", []string{"i64"}},
+		{"jc_arrays_sort_double", "void", []string{"i64"}},
+		{"jc_str_codePointAt", "i32", []string{"i64", "i32"}},
+		{"jc_str_chars", "i64", []string{"i64"}},
+		{"jc_str_code_points", "i64", []string{"i64"}},
+		{"jc_str_isBlank", "i32", []string{"i64"}},
+		{"jc_str_strip", "i64", []string{"i64"}},
+		{"jc_str_strip_leading", "i64", []string{"i64"}},
+		{"jc_str_strip_trailing", "i64", []string{"i64"}},
+		{"jc_str_repeat", "i64", []string{"i64", "i32"}},
+		{"jc_str_lines", "i64", []string{"i64"}},
+
+		{"jc_str_toCharArray", "i64", []string{"i64"}},
+		{"jc_str_init_chars", "void", []string{"i64", "i64"}},
+		{"jc_str_init_chars_range", "void", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_str_init_str", "void", []string{"i64", "i64"}},
+		{"jc_string_from_chars", "i64", []string{"i64"}},
+		{"jc_pattern_compile", "i64", []string{"i64"}},
+		{"jc_pattern_compile_flags", "i64", []string{"i64", "i32"}},
+		{"jc_pattern_matcher", "i64", []string{"i64", "i64"}},
+		{"jc_pattern_source", "i64", []string{"i64"}},
+		{"jc_matcher_matches", "i32", []string{"i64"}},
+		{"jc_matcher_lookingAt", "i32", []string{"i64"}},
+		{"jc_matcher_find", "i32", []string{"i64"}},
+		{"jc_matcher_find_from", "i32", []string{"i64", "i32"}},
+		{"jc_matcher_group", "i64", []string{"i64"}},
+		{"jc_matcher_start", "i32", []string{"i64"}},
+		{"jc_matcher_end", "i32", []string{"i64"}},
+		{"jc_matcher_replaceAll", "i64", []string{"i64", "i64"}},
+		{"jc_matcher_replaceFirst", "i64", []string{"i64", "i64"}},
+		{"jc_string_matches", "i32", []string{"i64", "i64"}},
+		{"jc_string_replaceAll", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_string_replaceFirst", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_string_split", "i64", []string{"i64", "i64"}},
+		{"jc_list_init", "void", []string{"i64"}},
+		{"jc_list_init_cap", "void", []string{"i64", "i32"}},
+		{"jc_list_ensure", "void", []string{"i64", "i32"}},
+		{"jc_list_add", "i32", []string{"i64", "i64"}},
+		{"jc_list_addAll", "i32", []string{"i64", "i64"}},
+		{"jc_list_size", "i32", []string{"i64"}},
+		{"jc_list_get", "i64", []string{"i64", "i32"}},
+		{"jc_list_to_array", "i64", []string{"i64", "i64"}},
+		{"jc_map_init", "void", []string{"i64"}},
+		{"jc_map_init_cap", "void", []string{"i64", "i32"}},
+		{"jc_map_put", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_map_get", "i64", []string{"i64", "i64"}},
+		{"jc_map_putIfAbsent", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_map_computeIfAbsent", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_map_computeIfPresent", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_map_compute", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_map_merge", "i64", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_map_replace", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_map_replace_kvv", "i32", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_map_forEach", "void", []string{"i64", "i64"}},
+		{"jc_map_replaceAll", "void", []string{"i64", "i64"}},
+		{"jc_map_search", "i64", []string{"i64", "i64"}},
+		{"jc_map_search_threshold", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_tree_get_or", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_tree_clear", "void", []string{"i64"}},
+
+		{"jc_map_contains", "i32", []string{"i64", "i64"}},
+		{"jc_map_remove", "i64", []string{"i64", "i64"}},
+		{"jc_map_size", "i32", []string{"i64"}},
+		{"jc_map_clear", "void", []string{"i64"}},
+		{"jc_enum_init", "void", []string{"i64", "i64", "i32"}},
+		{"jc_enum_name", "i64", []string{"i64"}},
+		{"jc_enum_ordinal", "i32", []string{"i64"}},
+		{"jc_enum_compareTo", "i32", []string{"i64", "i64"}},
+		{"jc_float_isinfinite", "i32", []string{"i64"}},
+		{"jc_int_bits_to_float", "i64", []string{"i32"}},
+		{"jc_float_bits", "i32", []string{"i64"}},
+		{"jc_double_bits", "i64", []string{"i64"}},
+		{"jc_float_compare", "i32", []string{"i64", "i64"}},
+		{"jc_double_compare", "i32", []string{"i64", "i64"}},
+		{"jc_char_isDigit", "i32", []string{"i32"}},
+		{"jc_char_isLetter", "i32", []string{"i32"}},
+		{"jc_char_isLetterOrDigit", "i32", []string{"i32"}},
+		{"jc_char_isWhitespace", "i32", []string{"i32"}},
+		{"jc_char_isSpaceChar", "i32", []string{"i32"}},
+		{"jc_char_isUpperCase", "i32", []string{"i32"}},
+		{"jc_char_isLowerCase", "i32", []string{"i32"}},
+		{"jc_char_isAlphabetic", "i32", []string{"i32"}},
+		{"jc_char_isJavaIdentifierStart", "i32", []string{"i32"}},
+		{"jc_char_isJavaIdentifierPart", "i32", []string{"i32"}},
+		{"jc_char_toUpperCase", "i32", []string{"i32"}},
+		{"jc_char_toLowerCase", "i32", []string{"i32"}},
+		{"jc_box", "i64", []string{"ptr", "i64"}},
+		{"jc_box_init", "void", []string{"i64", "i64"}},
+		{"jc_unbox", "i64", []string{"i64"}},
+		{"jc_box_to_string", "i64", []string{"i64"}},
+		{"jc_box_isnan", "i32", []string{"i64"}},
+		{"jc_box_isinfinite", "i32", []string{"i64"}},
+		{"jc_box_true", "i64", nil},
+		{"jc_box_false", "i64", nil},
+		{"jc_box_hashCode", "i32", []string{"i64"}},
+		{"jc_box_equals", "i32", []string{"i64", "i64"}},
+		{"jc_obj_clone", "i64", []string{"i64"}},
+		{"jc_obj_hashCode", "i32", []string{"i64"}},
+		{"jc_obj_equals", "i32", []string{"i64", "i64"}},
+		{"jc_obj_toString", "i64", []string{"i64"}},
+		{"jc_obj_class", "i64", []string{"i64"}},
+		{"jc_class_getName", "i64", []string{"ptr"}},
+		{"jc_false", "i32", nil},
+		{"jc_true", "i32", nil},
+		{"jc_noop", "void", nil},
+		{"jc_str_indexOf_char", "i32", []string{"i64", "i32", "i32"}},
+		{"jc_str_indexOf_str", "i32", []string{"i64", "i64", "i32"}},
+		{"jc_str_trim", "i64", []string{"i64"}},
+		{"jc_str_equalsIgnoreCase", "i32", []string{"i64", "i64"}},
+		{"jc_str_startsWith", "i32", []string{"i64", "i64", "i32"}},
+		{"jc_str_endsWith", "i32", []string{"i64", "i64"}},
+		{"jc_str_compareTo", "i32", []string{"i64", "i64"}},
+		{"jc_str_replace_char", "i64", []string{"i64", "i32", "i32"}},
+		{"jc_str_toLowerCase", "i64", []string{"i64"}},
+		{"jc_str_replace_str", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_str_toLowerCase_locale", "i64", []string{"i64", "i64"}},
+		{"jc_str_toUpperCase_locale", "i64", []string{"i64", "i64"}},
+		{"jc_locale_root", "i64", nil},
+		{"jc_str_toUpperCase", "i64", []string{"i64"}},
+		{"jc_reader_init", "void", []string{"i64", "i64"}},
+		{"jc_reader_wrap", "void", []string{"i64", "i64"}},
+		{"jc_reader_readLine", "i64", []string{"i64"}},
+		{"jc_reader_read1", "i32", []string{"i64"}},
+		{"jc_reader_read_arr", "i32", []string{"i64", "i64"}},
+		{"jc_reader_read_arr_range", "i32", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_reader_skip", "i64", []string{"i64", "i64"}},
+		{"jc_reader_mark", "void", []string{"i64", "i32"}},
+		{"jc_reader_reset", "void", []string{"i64"}},
+		{"jc_writer_init", "void", []string{"i64"}},
+		{"jc_writer_write_str", "void", []string{"i64", "i64"}},
+		{"jc_writer_write_char", "void", []string{"i64", "i32"}},
+		{"jc_writer_write_str_range", "void", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_writer_write_chars", "void", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_writer_to_string", "i64", []string{"i64"}},
+		{"jc_list_iterator", "i64", []string{"i64"}},
+		{"jc_map_keySet", "i64", []string{"i64"}},
+		{"jc_set_iterator", "i64", []string{"i64"}},
+		{"jc_collections_newSetFromMap", "i64", []string{"i64"}},
+		{"jc_hashset_init", "void", []string{"i64"}},
+		{"jc_hashset_init_cap", "void", []string{"i64", "i32"}},
+		{"jc_hashset_init_coll", "void", []string{"i64", "i64"}},
+		{"jc_set_addAll", "void", []string{"i64", "i64"}},
+		{"jc_set_clear", "void", []string{"i64"}},
+		{"jc_set_add", "i32", []string{"i64", "i64"}},
+		{"jc_set_remove", "i32", []string{"i64", "i64"}},
+		{"jc_set_size", "i32", []string{"i64"}},
+		{"jc_set_contains", "i32", []string{"i64", "i64"}},
+		{"jc_iter_hasNext", "i32", []string{"i64"}},
+		{"jc_iter_next", "i64", []string{"i64"}},
+		{"jc_iter_remove", "void", []string{"i64"}},
+		{"jc_number_int", "i32", []string{"i64"}},
+		{"jc_number_long", "i64", []string{"i64"}},
+		{"jc_number_double", "i64", []string{"i64"}},
+		{"jc_number_float", "i64", []string{"i64"}},
+		{"jc_class_getSuperclass", "i64", []string{"i64"}},
+		{"jc_class_getComponentType", "i64", []string{"i64"}},
+		{"jc_class_isArray", "i32", []string{"ptr"}},
+		{"jc_modifier_isStatic", "i32", []string{"i32"}},
+		{"jc_modifier_isPublic", "i32", []string{"i32"}},
+		{"jc_modifier_isTransient", "i32", []string{"i32"}},
+		{"jc_unsupported_obj", "i64", nil},
+		{"jc_null_obj", "i64", nil},
+		{"jc_bigint_init", "void", []string{"i64", "i64"}},
+		{"jc_bigint_valueOf", "i64", []string{"i64"}},
+		{"jc_bigint_bitLength", "i32", []string{"i64"}},
+		{"jc_bigint_intValue", "i32", []string{"i64"}},
+		{"jc_bigint_longValue", "i64", []string{"i64"}},
+		{"jc_bigint_toString", "i64", []string{"i64"}},
+		{"jc_bigint_zero", "i64", nil},
+		{"jc_bigint_one", "i64", nil},
+		{"jc_bigint_ten", "i64", nil},
+		{"jc_bigdec_init", "void", []string{"i64", "i64"}},
+		{"jc_bigdec_toString", "i64", []string{"i64"}},
+		{"jc_bigdec_compareTo", "i32", []string{"i64", "i64"}},
+		{"jc_bigdec_toBigInteger", "i64", []string{"i64"}},
+		{"jc_bigdec_double", "i64", []string{"i64"}},
+		{"jc_bigdec_zero", "i64", nil},
+		{"jc_bigint_add", "i64", []string{"i64", "i64"}},
+		{"jc_bigint_subtract", "i64", []string{"i64", "i64"}},
+		{"jc_bigint_multiply", "i64", []string{"i64", "i64"}},
+		{"jc_bigint_divide", "i64", []string{"i64", "i64"}},
+		{"jc_bigint_remainder", "i64", []string{"i64", "i64"}},
+		{"jc_bigint_mod", "i64", []string{"i64", "i64"}},
+		{"jc_bigint_negate", "i64", []string{"i64"}},
+		{"jc_bigint_abs", "i64", []string{"i64"}},
+		{"jc_bigint_signum", "i32", []string{"i64"}},
+		{"jc_bigint_compareTo", "i32", []string{"i64", "i64"}},
+		{"jc_bigdec_add", "i64", []string{"i64", "i64"}},
+		{"jc_bigdec_subtract", "i64", []string{"i64", "i64"}},
+		{"jc_bigdec_multiply", "i64", []string{"i64", "i64"}},
+		{"jc_bigdec_divide", "i64", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_bigdec_divide_mode", "i64", []string{"i64", "i64", "i32"}},
+		{"jc_bigdec_set_long", "void", []string{"i64", "i64"}},
+		{"jc_bigdec_divide_exact", "i64", []string{"i64", "i64"}},
+		{"jc_bigdec_negate", "i64", []string{"i64"}},
+		{"jc_bigdec_abs", "i64", []string{"i64"}},
+		{"jc_bigdec_signum", "i32", []string{"i64"}},
+		{"jc_bigdec_scale", "i32", []string{"i64"}},
+		{"jc_bigdec_setScale", "i64", []string{"i64", "i32"}},
+		{"jc_bigdec_setScale_mode", "i64", []string{"i64", "i32", "i32"}},
+		{"jc_bigdec_equals", "i32", []string{"i64", "i64"}},
+		{"jc_bigdec_hashCode", "i32", []string{"i64"}},
+		{"jc_bigdec_longValue", "i64", []string{"i64"}},
+		{"jc_bigdec_intValue", "i32", []string{"i64"}},
+		{"jc_bigdec_valueOf", "i64", []string{"i64"}},
+		{"jc_bigdec_valueOf_double", "i64", []string{"i64"}},
+
+		{"jc_bigdec_one", "i64", nil},
+		{"jc_bigdec_ten", "i64", nil},
+		{"jc_unsupported_int", "i32", nil},
+		{"jc_unsupported_void", "void", nil},
+		{"jc_unsupported_method", "void", []string{"ptr"}},
+		{"jc_reflect_array_get", "i64", []string{"i64", "i32"}},
+		{"jc_reflect_array_set", "void", []string{"i64", "i32", "i64"}},
+		{"jc_class_isInstance", "i32", []string{"ptr", "i64"}},
+		{"jc_class_isAssignableFrom", "i32", []string{"ptr", "ptr"}},
+		{"jc_throwable_init", "void", []string{"i64", "i64"}},
+		{"jc_throwable_init_obj", "void", []string{"i64", "i64"}},
+		{"jc_throwable_init_cause", "void", []string{"i64", "i64", "i64"}},
+		{"jc_throwable_getMessage", "i64", []string{"i64"}},
+		{"jc_throwable_to_string", "i64", []string{"i64"}},
+		{"jc_print_stack_trace", "void", []string{"i64"}},
+		{"jc_throw", "void", []string{"i64"}},
+		{"jc_throw_null", "void", nil},
+		{"jc_throw_index", "void", []string{"i32", "i32"}},
+		{"jc_pending", "i64", nil},
+		{"jc_take_pending", "i64", nil},
+		{"jc_frame_meta", "void", []string{"ptr", "ptr"}},
+		{"jc_frame_arm", "void", nil},
+		{"jc_set_pc_line", "void", []string{"i32", "i32"}},
+		{"jc_enable_traces", "void", nil},
+		{"jc_throwable_getStackTrace", "i64", []string{"i64"}},
+		{"jc_throwable_addSuppressed", "void", []string{"i64", "i64"}},
+		{"jc_throwable_getSuppressed", "i64", []string{"i64"}},
+		{"jc_ste_class", "i64", []string{"i64"}},
+		{"jc_ste_method", "i64", []string{"i64"}},
+		{"jc_ste_file", "i64", []string{"i64"}},
+		{"jc_ste_line", "i32", []string{"i64"}},
+		{"jc_ste_toString", "i64", []string{"i64"}},
+		{"jc_frame_push", "ptr", nil},
+		{"jc_frame_pop", "void", nil},
+		{"jc_set_pc", "void", []string{"i32"}},
+		{"jc_get_pc", "i32", nil},
+		{"jc_rethrow", "void", nil},
+		{"jc_math_abs_i", "i32", []string{"i32"}},
+		{"jc_math_abs_l", "i64", []string{"i64"}},
+		{"jc_math_min_i", "i32", []string{"i32", "i32"}},
+		{"jc_math_max_i", "i32", []string{"i32", "i32"}},
+		{"jc_math_min_l", "i64", []string{"i64", "i64"}},
+		{"jc_math_max_l", "i64", []string{"i64", "i64"}},
+		{"jc_math_sqrt", "i64", []string{"i64"}},
+		{"jc_math_sin", "i64", []string{"i64"}},
+		{"jc_math_cos", "i64", []string{"i64"}},
+		{"jc_math_tan", "i64", []string{"i64"}},
+		{"jc_math_asin", "i64", []string{"i64"}},
+		{"jc_math_acos", "i64", []string{"i64"}},
+		{"jc_math_atan", "i64", []string{"i64"}},
+		{"jc_math_exp", "i64", []string{"i64"}},
+		{"jc_math_log", "i64", []string{"i64"}},
+		{"jc_math_log10", "i64", []string{"i64"}},
+		{"jc_math_log1p", "i64", []string{"i64"}},
+		{"jc_math_expm1", "i64", []string{"i64"}},
+		{"jc_math_ieeeremainder", "i64", []string{"i64", "i64"}},
+		{"jc_math_cbrt", "i64", []string{"i64"}},
+		{"jc_math_floor", "i64", []string{"i64"}},
+		{"jc_math_ceil", "i64", []string{"i64"}},
+		{"jc_math_rint", "i64", []string{"i64"}},
+		{"jc_math_toRadians", "i64", []string{"i64"}},
+		{"jc_math_toDegrees", "i64", []string{"i64"}},
+		{"jc_math_absd", "i64", []string{"i64"}},
+		{"jc_math_absf", "i64", []string{"i64"}},
+		{"jc_math_ulp", "i64", []string{"i64"}},
+		{"jc_math_signum", "i64", []string{"i64"}},
+		{"jc_math_pow", "i64", []string{"i64", "i64"}},
+		{"jc_math_atan2", "i64", []string{"i64", "i64"}},
+		{"jc_math_hypot", "i64", []string{"i64", "i64"}},
+		{"jc_math_copysign", "i64", []string{"i64", "i64"}},
+		{"jc_math_max_d", "i64", []string{"i64", "i64"}},
+		{"jc_math_min_d", "i64", []string{"i64", "i64"}},
+		{"jc_math_max_f", "i64", []string{"i64", "i64"}},
+		{"jc_math_min_f", "i64", []string{"i64", "i64"}},
+		{"jc_math_round_d", "i64", []string{"i64"}},
+		{"jc_math_round_f", "i32", []string{"i64"}},
+		{"jc_double_isnan", "i32", []string{"i64"}},
+		{"jc_double_isinfinite", "i32", []string{"i64"}},
+		{"jc_float_isnan", "i32", []string{"i64"}},
+		{"jc_double_isfinite", "i32", []string{"i64"}},
+		{"jc_float_isfinite", "i32", []string{"i64"}},
+		{"jc_system_in", "i64", nil},
+		{"jc_monitor_enter", "void", []string{"i64"}},
+		{"jc_monitor_exit", "void", []string{"i64"}},
+		{"jc_monitor_wait", "void", []string{"i64", "i64"}},
+		{"jc_monitor_wait2", "void", []string{"i64", "i64", "i32"}},
+		{"jc_monitor_notify", "void", []string{"i64", "i32"}},
+		{"jc_register_run_entries", "void", []string{"ptr", "i32"}},
+		{"jc_thread_init", "void", []string{"i64"}},
+		{"jc_thread_init_r", "void", []string{"i64", "i64"}},
+		{"jc_thread_init_name", "void", []string{"i64", "i64"}},
+		{"jc_thread_init_rn", "void", []string{"i64", "i64", "i64"}},
+		{"jc_thread_start", "void", []string{"i64"}},
+		{"jc_thread_join", "void", []string{"i64"}},
+		{"jc_thread_join_ms", "void", []string{"i64", "i64"}},
+		{"jc_thread_sleep", "void", []string{"i64"}},
+		{"jc_thread_sleep2", "void", []string{"i64", "i32"}},
+		{"jc_thread_current", "i64", nil},
+		{"jc_thread_getName", "i64", []string{"i64"}},
+		{"jc_thread_setName", "void", []string{"i64", "i64"}},
+		{"jc_thread_isAlive", "i32", []string{"i64"}},
+		{"jc_thread_interrupt", "void", []string{"i64"}},
+		{"jc_thread_isInterrupted", "i32", []string{"i64"}},
+		{"jc_thread_interrupted_clear", "i32", nil},
+		{"jc_thread_id", "i64", []string{"i64"}},
+		{"jc_thread_yield", "void", nil},
+		{"jc_thread_setDaemon", "void", []string{"i64", "i32"}},
+		{"jc_thread_isDaemon", "i32", []string{"i64"}},
+		{"jc_thread_noop", "void", []string{"i64"}},
+		{"jc_thread_priority", "i32", []string{"i64"}},
+		{"jc_file_init_str", "void", []string{"i64", "i64"}},
+		{"jc_file_init_parent_str", "void", []string{"i64", "i64", "i64"}},
+		{"jc_file_init_parent", "void", []string{"i64", "i64", "i64"}},
+		{"jc_file_getName", "i64", []string{"i64"}},
+		{"jc_file_getPath", "i64", []string{"i64"}},
+		{"jc_file_toString", "i64", []string{"i64"}},
+		{"jc_file_getAbsolutePath", "i64", []string{"i64"}},
+		{"jc_file_getCanonicalPath", "i64", []string{"i64"}},
+		{"jc_file_getParent", "i64", []string{"i64"}},
+		{"jc_file_getParentFile", "i64", []string{"i64"}},
+		{"jc_file_getAbsoluteFile", "i64", []string{"i64"}},
+		{"jc_file_getCanonicalFile", "i64", []string{"i64"}},
+		{"jc_file_exists", "i32", []string{"i64"}},
+		{"jc_file_isFile", "i32", []string{"i64"}},
+		{"jc_file_isDirectory", "i32", []string{"i64"}},
+		{"jc_file_isHidden", "i32", []string{"i64"}},
+		{"jc_file_canRead", "i32", []string{"i64"}},
+		{"jc_file_canWrite", "i32", []string{"i64"}},
+		{"jc_file_canExecute", "i32", []string{"i64"}},
+		{"jc_file_length", "i64", []string{"i64"}},
+		{"jc_file_lastModified", "i64", []string{"i64"}},
+		{"jc_file_setLastModified", "i32", []string{"i64", "i64"}},
+		{"jc_file_mkdir", "i32", []string{"i64"}},
+		{"jc_file_mkdirs", "i32", []string{"i64"}},
+		{"jc_file_delete", "i32", []string{"i64"}},
+		{"jc_file_createNewFile", "i32", []string{"i64"}},
+		{"jc_file_deleteOnExit", "void", []string{"i64"}},
+		{"jc_file_list", "i64", []string{"i64"}},
+		{"jc_file_listFiles", "i64", []string{"i64"}},
+		{"jc_is_init_file", "void", []string{"i64", "i64"}},
+		{"jc_is_init_file_obj", "void", []string{"i64", "i64"}},
+		{"jc_is_read1", "i32", []string{"i64"}},
+		{"jc_is_read_arr", "i32", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_is_read_arr_all", "i32", []string{"i64", "i64"}},
+		{"jc_is_skip", "i64", []string{"i64", "i64"}},
+		{"jc_is_available", "i32", []string{"i64"}},
+		{"jc_is_close", "void", []string{"i64"}},
+		{"jc_os_init_file", "void", []string{"i64", "i64", "i32"}},
+		{"jc_os_init_file_obj", "void", []string{"i64", "i64", "i32"}},
+		{"jc_os_write1", "void", []string{"i64", "i32"}},
+		{"jc_os_write_arr", "void", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_os_flush", "void", []string{"i64"}},
+		{"jc_os_close", "void", []string{"i64"}},
+		{"jc_ps_print_str", "void", []string{"i64", "i64"}},
+		{"jc_ps_print_int", "void", []string{"i64", "i32"}},
+		{"jc_ps_print_long", "void", []string{"i64", "i64"}},
+		{"jc_ps_print_char", "void", []string{"i64", "i32"}},
+		{"jc_ps_print_bool", "void", []string{"i64", "i32"}},
+		{"jc_ps_print_float", "void", []string{"i64", "i64"}},
+		{"jc_ps_print_double", "void", []string{"i64", "i64"}},
+		{"jc_ps_print_obj", "void", []string{"i64", "i64"}},
+		{"jc_ps_print_nl", "void", []string{"i64"}},
+		{"jc_ps_println_str", "void", []string{"i64", "i64"}},
+		{"jc_ps_println_int", "void", []string{"i64", "i32"}},
+		{"jc_ps_println_long", "void", []string{"i64", "i64"}},
+		{"jc_ps_println_char", "void", []string{"i64", "i32"}},
+		{"jc_ps_println_bool", "void", []string{"i64", "i32"}},
+		{"jc_ps_println_float", "void", []string{"i64", "i64"}},
+		{"jc_ps_println_double", "void", []string{"i64", "i64"}},
+		{"jc_ps_println_obj", "void", []string{"i64", "i64"}},
+		{"jc_ps_println_nl", "void", []string{"i64"}},
+		{"jc_ps_printf", "void", []string{"i64", "i64", "i64"}},
+		{"jc_ps_flush", "void", []string{"i64"}},
+		{"jc_ps_close", "void", []string{"i64"}},
+		{"jc_ps_init_file", "void", []string{"i64", "i64"}},
+		{"jc_ps_init_file_obj", "void", []string{"i64", "i64"}},
+		{"jc_ps_init_stream", "void", []string{"i64", "i64"}},
+		{"jc_pw_print_str", "void", []string{"i64", "i64"}},
+		{"jc_pw_print_object", "void", []string{"i64", "i64"}},
+		{"jc_pw_print_int", "void", []string{"i64", "i32"}},
+		{"jc_pw_print_long", "void", []string{"i64", "i64"}},
+		{"jc_pw_print_char", "void", []string{"i64", "i32"}},
+		{"jc_pw_print_bool", "void", []string{"i64", "i32"}},
+		{"jc_pw_print_double", "void", []string{"i64", "i64"}},
+		{"jc_pw_print_float", "void", []string{"i64", "i64"}},
+		{"jc_pw_println_str", "void", []string{"i64", "i64"}},
+		{"jc_pw_println_object", "void", []string{"i64", "i64"}},
+		{"jc_pw_println_int", "void", []string{"i64", "i32"}},
+		{"jc_pw_println_long", "void", []string{"i64", "i64"}},
+		{"jc_pw_println_char", "void", []string{"i64", "i32"}},
+		{"jc_pw_println_bool", "void", []string{"i64", "i32"}},
+		{"jc_pw_println_double", "void", []string{"i64", "i64"}},
+		{"jc_pw_println_float", "void", []string{"i64", "i64"}},
+		{"jc_pw_println_nl", "void", []string{"i64"}},
+		{"jc_pw_printf", "void", []string{"i64", "i64", "i64"}},
+		{"jc_pw_flush", "void", []string{"i64"}},
+		{"jc_pw_close", "void", []string{"i64"}},
+		{"jc_reader_open_file", "void", []string{"i64", "i64"}},
+		{"jc_reader_open_file_obj", "void", []string{"i64", "i64"}},
+		{"jc_reader_wrap_stream", "void", []string{"i64", "i64"}},
+		{"jc_reader_close", "void", []string{"i64"}},
+		{"jc_writer_file_init", "void", []string{"i64", "i64", "i32"}},
+		{"jc_writer_file_init_obj", "void", []string{"i64", "i64", "i32"}},
+		{"jc_writer_wrap", "void", []string{"i64", "i64"}},
+		{"jc_writer_close", "void", []string{"i64"}},
+		{"jc_writer_flush", "void", []string{"i64"}},
+		{"jc_list_isEmpty", "i32", []string{"i64"}},
+		{"jc_list_clear", "void", []string{"i64"}},
+		{"jc_list_set", "i64", []string{"i64", "i32", "i64"}},
+		{"jc_list_remove_at", "i64", []string{"i64", "i32"}},
+		{"jc_list_index_of", "i32", []string{"i64", "i64"}},
+		{"jc_list_last_index_of", "i32", []string{"i64", "i64"}},
+		{"jc_list_contains", "i32", []string{"i64", "i64"}},
+		{"jc_list_add_at", "void", []string{"i64", "i32", "i64"}},
+		{"jc_list_remove_obj", "i32", []string{"i64", "i64"}},
+		{"jc_list_to_string", "i64", []string{"i64"}},
+		{"jc_map_get_or", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_map_contains_value", "i32", []string{"i64", "i64"}},
+		{"jc_map_put_all", "void", []string{"i64", "i64"}},
+		{"jc_map_remove_kv", "i32", []string{"i64", "i64", "i64"}},
+		{"jc_map_values", "i64", []string{"i64"}},
+		{"jc_map_to_string", "i64", []string{"i64"}},
+		{"jc_map_isEmpty", "i32", []string{"i64"}},
+		{"jc_tree_init", "void", []string{"i64"}},
+		{"jc_tree_init_cmp", "void", []string{"i64", "i64"}},
+		{"jc_tree_put", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_tree_get", "i64", []string{"i64", "i64"}},
+		{"jc_tree_contains", "i32", []string{"i64", "i64"}},
+		{"jc_tree_remove", "i64", []string{"i64", "i64"}},
+		{"jc_tree_sub_map", "i64", []string{"i64", "i64", "i32", "i64", "i32"}},
+		{"jc_tree_sub_map_ii", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_tree_head_map_i", "i64", []string{"i64", "i64"}},
+		{"jc_tree_tail_map_i", "i64", []string{"i64", "i64"}},
+		{"jc_tree_head_map", "i64", []string{"i64", "i64", "i32"}},
+		{"jc_tree_tail_map", "i64", []string{"i64", "i64", "i32"}},
+		{"jc_tree_descending_map", "i64", []string{"i64"}},
+		{"jc_tree_firstKey", "i64", []string{"i64"}},
+		{"jc_tree_lastKey", "i64", []string{"i64"}},
+		{"jc_tree_keySet", "i64", []string{"i64"}},
+		{"jc_tree_entrySet", "i64", []string{"i64"}},
+		{"jc_tree_values", "i64", []string{"i64"}},
+		{"jc_treeset_init", "void", []string{"i64"}},
+		{"jc_treeset_init_cmp", "void", []string{"i64", "i64"}},
+		{"jc_treeset_add", "i32", []string{"i64", "i64"}},
+		{"jc_treeset_remove", "i32", []string{"i64", "i64"}},
+		{"jc_treeset_contains", "i32", []string{"i64", "i64"}},
+		{"jc_treeset_size", "i32", []string{"i64"}},
+		{"jc_treeset_isEmpty", "i32", []string{"i64"}},
+		{"jc_treeset_iterator", "i64", []string{"i64"}},
+		{"jc_treeset_first", "i64", []string{"i64"}},
+		{"jc_treeset_last", "i64", []string{"i64"}},
+		{"jc_treeset_to_string", "i64", []string{"i64"}},
+
+		{"jc_set_isEmpty", "i32", []string{"i64"}},
+		{"jc_set_to_string", "i64", []string{"i64"}},
+		{"jc_collections_sort", "void", []string{"i64"}},
+		{"jc_collections_sort_cmp", "void", []string{"i64", "i64"}},
+		{"jc_collections_reverse", "void", []string{"i64"}},
+		{"jc_collections_swap", "void", []string{"i64", "i32", "i32"}},
+		{"jc_collections_frequency", "i32", []string{"i64", "i64"}},
+		{"jc_collections_empty_list", "i64", nil},
+		{"jc_collections_singleton_list", "i64", []string{"i64"}},
+		{"jc_collections_unmodifiable_list", "i64", []string{"i64"}},
+		{"jc_collections_unmodifiable_map", "i64", []string{"i64"}},
+		{"jc_collections_unmodifiable_set", "i64", []string{"i64"}},
+		{"jc_collections_empty_map", "i64", nil},
+		{"jc_collections_empty_set", "i64", nil},
+		{"jc_optional_empty", "i64", nil},
+		{"jc_optional_of", "i64", []string{"i64"}},
+		{"jc_optional_of_nullable", "i64", []string{"i64"}},
+		{"jc_optional_isPresent", "i32", []string{"i64"}},
+		{"jc_optional_isEmpty", "i32", []string{"i64"}},
+		{"jc_optional_get", "i64", []string{"i64"}},
+		{"jc_optional_orElse", "i64", []string{"i64", "i64"}},
+		{"jc_optional_orElseGet", "i64", []string{"i64", "i64"}},
+		{"jc_optional_ifPresent", "void", []string{"i64", "i64"}},
+		{"jc_optional_toString", "i64", []string{"i64"}},
+		{"jc_string_contains", "i32", []string{"i64", "i64"}},
+		{"jc_string_lastIndexOf_char", "i32", []string{"i64", "i32"}},
+		{"jc_string_lastIndexOf_str", "i32", []string{"i64", "i64"}},
+		{"jc_string_repeat", "i64", []string{"i64", "i32"}},
+		{"jc_string_join_array", "i64", []string{"i64", "i64"}},
+		{"jc_string_join_list", "i64", []string{"i64", "i64"}},
+		{"jc_string_split_limit", "i64", []string{"i64", "i64", "i32"}},
+		{"jc_string_from_chars_range", "i64", []string{"i64", "i32", "i32"}},
+		{"jc_int_compare", "i32", []string{"i32", "i32"}},
+		{"jc_long_compare", "i32", []string{"i64", "i64"}},
+		{"jc_char_compare", "i32", []string{"i32", "i32"}},
+		{"jc_boolean_parse", "i32", []string{"i64"}},
+		{"jc_boolean_valueOf", "i64", []string{"i64"}},
+		{"jc_objects_hash", "i32", []string{"i64"}},
+		{"jc_pbq_init", "void", []string{"i64"}},
+		{"jc_pbq_init_cap", "void", []string{"i64", "i32"}},
+		{"jc_pbq_init_cmp", "void", []string{"i64", "i64"}},
+		{"jc_pbq_init_cap_cmp", "void", []string{"i64", "i32", "i64"}},
+		{"jc_pbq_add", "void", []string{"i64", "i64"}},
+		{"jc_pbq_take", "i64", []string{"i64"}},
+		{"jc_pbq_poll", "i64", []string{"i64"}},
+		{"jc_pbq_peek", "i64", []string{"i64"}},
+		{"jc_pbq_size", "i32", []string{"i64"}},
+		{"jc_pbq_isEmpty", "i32", []string{"i64"}},
+		{"jc_pbq_comparator", "i64", []string{"i64"}},
+		{"jc_pbq_clear", "void", []string{"i64"}},
+		{"jc_pbq_contains", "i32", []string{"i64", "i64"}},
+		{"jc_pbq_remove", "i32", []string{"i64", "i64"}},
+		{"jc_sq_init", "void", []string{"i64"}},
+		{"jc_sq_put", "void", []string{"i64", "i64"}},
+		{"jc_sq_take", "i64", []string{"i64"}},
+		{"jc_sq_offer", "i32", []string{"i64", "i64"}},
+		{"jc_sq_poll", "i64", []string{"i64"}},
+		{"jc_sq_peek", "i64", []string{"i64"}},
+		{"jc_sq_size", "i32", []string{"i64"}},
+		{"jc_sq_isEmpty", "i32", []string{"i64"}},
+		{"jc_sq_clear", "void", []string{"i64"}},
+		{"jc_dq_init", "void", []string{"i64", "i32"}},
+		{"jc_dq_putFirst", "void", []string{"i64", "i64"}},
+		{"jc_dq_putLast", "void", []string{"i64", "i64"}},
+		{"jc_dq_offerFirst", "i32", []string{"i64", "i64"}},
+		{"jc_dq_offerLast", "i32", []string{"i64", "i64"}},
+		{"jc_dq_takeFirst", "i64", []string{"i64"}},
+		{"jc_dq_takeLast", "i64", []string{"i64"}},
+		{"jc_dq_pollFirst", "i64", []string{"i64"}},
+		{"jc_dq_pollLast", "i64", []string{"i64"}},
+		{"jc_dq_peekFirst", "i64", []string{"i64"}},
+		{"jc_dq_peekLast", "i64", []string{"i64"}},
+		{"jc_dq_size", "i32", []string{"i64"}},
+		{"jc_dq_isEmpty", "i32", []string{"i64"}},
+		{"jc_dq_remaining", "i32", []string{"i64"}},
+		{"jc_dq_clear", "void", []string{"i64"}},
+		{"jc_dq_contains", "i32", []string{"i64", "i64"}},
+		{"jc_bq_init", "void", []string{"i64", "i32"}},
+		{"jc_bq_put", "void", []string{"i64", "i64"}},
+		{"jc_bq_offer", "i32", []string{"i64", "i64"}},
+		{"jc_bq_offer_timeout", "i32", []string{"i64", "i64", "i64"}},
+		{"jc_bq_take", "i64", []string{"i64"}},
+		{"jc_bq_poll", "i64", []string{"i64"}},
+		{"jc_bq_poll_timeout", "i64", []string{"i64", "i64"}},
+		{"jc_bq_peek", "i64", []string{"i64"}},
+		{"jc_bq_size", "i32", []string{"i64"}},
+		{"jc_bq_remaining", "i32", []string{"i64"}},
+		{"jc_bq_isEmpty", "i32", []string{"i64"}},
+		{"jc_bq_clear", "void", []string{"i64"}},
+		{"jc_bq_contains", "i32", []string{"i64", "i64"}},
+		{"jc_bq_remove", "i32", []string{"i64", "i64"}},
+		{"jc_sem_init", "void", []string{"i64", "i32"}},
+		{"jc_sem_acquire", "void", []string{"i64"}},
+		{"jc_sem_acquire_n", "void", []string{"i64", "i32"}},
+		{"jc_sem_tryAcquire", "i32", []string{"i64"}},
+		{"jc_sem_tryAcquire_timeout", "i32", []string{"i64", "i64"}},
+		{"jc_sem_release", "void", []string{"i64"}},
+		{"jc_sem_release_n", "void", []string{"i64", "i32"}},
+		{"jc_sem_available", "i32", []string{"i64"}},
+		{"jc_sem_drain", "i32", []string{"i64"}},
+		{"jc_barrier_init", "void", []string{"i64", "i32"}},
+		{"jc_barrier_init_action", "void", []string{"i64", "i32", "i64"}},
+		{"jc_barrier_await", "i32", []string{"i64"}},
+		{"jc_barrier_parties", "i32", []string{"i64"}},
+		{"jc_barrier_waiting", "i32", []string{"i64"}},
+		{"jc_barrier_reset", "void", []string{"i64"}},
+		{"jc_condition_new", "i64", []string{"i64"}},
+		{"jc_condition_await", "void", []string{"i64"}},
+		{"jc_condition_await_timeout", "i32", []string{"i64", "i64"}},
+		{"jc_condition_signal", "void", []string{"i64"}},
+		{"jc_condition_signalAll", "void", []string{"i64"}},
+
+		{"jc_deflater_init", "void", []string{"i64"}},
+		{"jc_deflater_init_level", "void", []string{"i64", "i32"}},
+		{"jc_deflater_set_input", "void", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_deflater_deflate", "i32", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_deflater_finish", "void", []string{"i64"}},
+		{"jc_deflater_finished", "i32", []string{"i64"}},
+		{"jc_deflater_needs_input", "i32", []string{"i64"}},
+		{"jc_deflater_total_out", "i64", []string{"i64"}},
+		{"jc_deflater_reset", "void", []string{"i64"}},
+		{"jc_deflater_end", "void", []string{"i64"}},
+		{"jc_inflater_init", "void", []string{"i64"}},
+		{"jc_inflater_set_input", "void", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_inflater_inflate", "i32", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_inflater_finished", "i32", []string{"i64"}},
+		{"jc_inflater_needs_input", "i32", []string{"i64"}},
+		{"jc_inflater_total_out", "i64", []string{"i64"}},
+		{"jc_inflater_remaining", "i32", []string{"i64"}},
+		{"jc_inflater_reset", "void", []string{"i64"}},
+		{"jc_inflater_end", "void", []string{"i64"}},
+		{"jc_inflater_stream_init", "i64", []string{"i64", "i64"}},
+		{"jc_gzip_stream_init", "i32", []string{"i64", "i64"}},
+		{"jc_inflater_stream_read", "i32", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_inflater_stream_read1", "i32", []string{"i64"}},
+		{"jc_inflater_stream_close", "void", []string{"i64"}},
+		{"jc_zent_init", "void", []string{"i64", "i64"}},
+		{"jc_zent_getName", "i64", []string{"i64"}},
+		{"jc_zent_getSize", "i64", []string{"i64"}},
+		{"jc_zent_getCompressedSize", "i64", []string{"i64"}},
+		{"jc_zent_getCrc", "i64", []string{"i64"}},
+		{"jc_zent_getMethod", "i32", []string{"i64"}},
+		{"jc_zent_isDirectory", "i32", []string{"i64"}},
+		{"jc_zent_setMethod", "void", []string{"i64", "i32"}},
+		{"jc_zent_setTime", "void", []string{"i64", "i64"}},
+		{"jc_zent_setSize", "void", []string{"i64", "i64"}},
+		{"jc_zent_setCrc", "void", []string{"i64", "i64"}},
+		{"jc_zipout_init", "void", []string{"i64", "i64"}},
+		{"jc_zipout_putNextEntry", "void", []string{"i64", "i64"}},
+		{"jc_zipout_write1", "void", []string{"i64", "i32"}},
+		{"jc_zipout_write_arr", "void", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_zipout_closeEntry", "void", []string{"i64"}},
+		{"jc_zipout_finish", "void", []string{"i64"}},
+		{"jc_zipout_close", "void", []string{"i64"}},
+		{"jc_zipin_init", "i64", []string{"i64", "i64"}},
+		{"jc_zipin_getNextEntry", "i64", []string{"i64"}},
+		{"jc_zipin_read1", "i32", []string{"i64"}},
+		{"jc_zipin_read_arr", "i32", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_zipin_closeEntry", "void", []string{"i64"}},
+		{"jc_zipin_close", "void", []string{"i64"}},
+		{"jc_zipfile_init", "void", []string{"i64", "i64"}},
+		{"jc_zipfile_init_file", "void", []string{"i64", "i64"}},
+		{"jc_zipfile_size", "i32", []string{"i64"}},
+		{"jc_zipfile_getName", "i64", []string{"i64"}},
+		{"jc_zipfile_getEntry", "i64", []string{"i64", "i64"}},
+		{"jc_zipfile_getInputStream", "i64", []string{"i64", "i64"}},
+		{"jc_zipfile_entries", "i64", []string{"i64"}},
+		{"jc_enum_hasMore", "i32", []string{"i64"}},
+		{"jc_enum_next", "i64", []string{"i64"}},
+		{"jc_zipfile_close", "void", []string{"i64"}},
+
+		{"jc_crc32_init", "void", []string{"i64"}},
+		{"jc_crc32_update1", "void", []string{"i64", "i32"}},
+		{"jc_crc32_update_arr", "void", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_crc32_value", "i64", []string{"i64"}},
+		{"jc_adler32_init", "void", []string{"i64"}},
+		{"jc_adler32_update1", "void", []string{"i64", "i32"}},
+		{"jc_adler32_update_arr", "void", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_adler32_value", "i64", []string{"i64"}},
+		{"jc_random_init", "void", []string{"i64"}},
+		{"jc_random_init_seed", "void", []string{"i64", "i64"}},
+		{"jc_random_setSeed", "void", []string{"i64", "i64"}},
+		{"jc_random_nextInt", "i32", []string{"i64"}},
+		{"jc_random_nextIntBound", "i32", []string{"i64", "i32"}},
+		{"jc_random_nextLong", "i64", []string{"i64"}},
+		{"jc_random_nextBoolean", "i32", []string{"i64"}},
+		{"jc_random_nextDouble", "i64", []string{"i64"}},
+		{"jc_random_nextFloat", "i64", []string{"i64"}},
+		{"jc_math_random", "i64", nil},
+		{"jc_scanner_init_string", "void", []string{"i64", "i64"}},
+		{"jc_scanner_init_stream", "void", []string{"i64", "i64"}},
+		{"jc_scanner_init_file", "void", []string{"i64", "i64"}},
+		{"jc_scanner_useDelimiter", "void", []string{"i64", "i64"}},
+		{"jc_scanner_hasNext", "i32", []string{"i64"}},
+		{"jc_scanner_hasNextLine", "i32", []string{"i64"}},
+		{"jc_scanner_next", "i64", []string{"i64"}},
+		{"jc_scanner_nextLine", "i64", []string{"i64"}},
+		{"jc_scanner_nextInt", "i32", []string{"i64"}},
+		{"jc_scanner_nextLong", "i64", []string{"i64"}},
+		{"jc_scanner_nextDouble", "i64", []string{"i64"}},
+		{"jc_scanner_nextFloat", "i64", []string{"i64"}},
+		{"jc_scanner_nextBoolean", "i32", []string{"i64"}},
+		{"jc_scanner_close", "void", []string{"i64"}},
+
+		{"jc_baos_init", "void", []string{"i64"}},
+		{"jc_baos_write1", "void", []string{"i64", "i32"}},
+		{"jc_baos_write", "void", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_baos_toByteArray", "i64", []string{"i64"}},
+		{"jc_baos_size", "i32", []string{"i64"}},
+		{"jc_baos_reset", "void", []string{"i64"}},
+		{"jc_baos_to_string", "i64", []string{"i64"}},
+		{"jc_baos_writeTo", "void", []string{"i64", "i64"}},
+		{"jc_bais_init", "void", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_dos_init", "void", []string{"i64", "i64"}},
+		{"jc_dos_write1", "void", []string{"i64", "i32"}},
+		{"jc_dos_write", "void", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_dos_writeShort", "void", []string{"i64", "i32"}},
+		{"jc_dos_writeChar", "void", []string{"i64", "i32"}},
+		{"jc_dos_writeInt", "void", []string{"i64", "i32"}},
+		{"jc_dos_writeLong", "void", []string{"i64", "i64"}},
+		{"jc_dos_writeFloat", "void", []string{"i64", "i64"}},
+		{"jc_dos_writeDouble", "void", []string{"i64", "i64"}},
+		{"jc_dos_writeBoolean", "void", []string{"i64", "i32"}},
+		{"jc_dos_writeByte", "void", []string{"i64", "i32"}},
+		{"jc_dos_writeUTF", "void", []string{"i64", "i64"}},
+		{"jc_dos_flush", "void", []string{"i64"}},
+		{"jc_dos_size", "i32", []string{"i64"}},
+		{"jc_dos_close", "void", []string{"i64"}},
+		{"jc_dis_init", "void", []string{"i64", "i64"}},
+		{"jc_dis_read1", "i32", []string{"i64"}},
+		{"jc_dis_read", "i32", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_dis_readBoolean", "i32", []string{"i64"}},
+		{"jc_dis_readByte", "i32", []string{"i64"}},
+		{"jc_dis_readUnsignedByte", "i32", []string{"i64"}},
+		{"jc_dis_readShort", "i32", []string{"i64"}},
+		{"jc_dis_readUnsignedShort", "i32", []string{"i64"}},
+		{"jc_dis_readChar", "i32", []string{"i64"}},
+		{"jc_dis_readInt", "i32", []string{"i64"}},
+		{"jc_dis_readLong", "i64", []string{"i64"}},
+		{"jc_dis_readFloat", "i64", []string{"i64"}},
+		{"jc_dis_readDouble", "i64", []string{"i64"}},
+		{"jc_dis_readFully", "void", []string{"i64", "i64"}},
+		{"jc_dis_readUTF", "i64", []string{"i64"}},
+		{"jc_dis_available", "i32", []string{"i64"}},
+		{"jc_dis_skipBytes", "i64", []string{"i64", "i64"}},
+		{"jc_dis_close", "void", []string{"i64"}},
+		{"jc_buffered_in_init", "void", []string{"i64", "i64"}},
+		{"jc_buffered_out_init", "void", []string{"i64", "i64"}},
+
+		{"jc_cf_supply_async", "i64", []string{"i64", "i64"}},
+		{"jc_cf_run_async", "i64", []string{"i64", "i64"}},
+		{"jc_cf_completed", "i64", []string{"i64"}},
+		{"jc_cf_complete", "i32", []string{"i64", "i64"}},
+		{"jc_cf_join", "i64", []string{"i64"}},
+		{"jc_cf_isDone", "i32", []string{"i64"}},
+		{"jc_cf_thenApply", "i64", []string{"i64", "i64"}},
+		{"jc_cf_init", "void", []string{"i64"}},
+		{"jc_cf_exceptionally", "i64", []string{"i64", "i64"}},
+		{"jc_cf_handle", "i64", []string{"i64", "i64"}},
+		{"jc_cf_whenComplete", "i64", []string{"i64", "i64"}},
+		{"jc_cf_completeExceptionally", "i32", []string{"i64", "i64"}},
+		{"jc_cf_completedExceptionally", "i32", []string{"i64"}},
+		{"jc_future_completedExceptionally", "i32", []string{"i64"}},
+
+		{"jc_cf_thenAccept", "i64", []string{"i64", "i64"}},
+		{"jc_cf_thenRun", "i64", []string{"i64", "i64"}},
+		{"jc_cf_thenCompose", "i64", []string{"i64", "i64"}},
+		{"jc_rwlock_init", "void", []string{"i64"}},
+		{"jc_rwlock_readLock", "i64", []string{"i64"}},
+		{"jc_rwlock_writeLock", "i64", []string{"i64"}},
+		{"jc_clq_add", "i32", []string{"i64", "i64"}},
+		{"jc_clq_poll", "i64", []string{"i64"}},
+		{"jc_clq_peek", "i64", []string{"i64"}},
+		{"jc_clq_size", "i32", []string{"i64"}},
+		{"jc_clq_isEmpty", "i32", []string{"i64"}},
+		{"jc_clq_contains", "i32", []string{"i64", "i64"}},
+		{"jc_clq_remove_obj", "i32", []string{"i64", "i64"}},
+		{"jc_clq_clear", "void", []string{"i64"}},
+		{"jc_clq_iterator", "i64", []string{"i64"}},
+		{"jc_clq_to_string", "i64", []string{"i64"}},
+
+		{"jc_charset", "i64", []string{"i32"}},
+		{"jc_charset_name", "i64", []string{"i64"}},
+		{"jc_str_getbytes_cs", "i64", []string{"i64", "i64"}},
+		{"jc_str_init_bytes_cs", "void", []string{"i64", "i64", "i64"}},
+		{"jc_str_init_bytes_range", "void", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_str_init_bytes_range_name", "void", []string{"i64", "i64", "i32", "i32", "i64"}},
+		{"jc_str_init_bytes_range", "void", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_str_init_bytes_range_name", "void", []string{"i64", "i64", "i32", "i32", "i64"}},
+		{"jc_str_init_bytes_range_cs", "void", []string{"i64", "i64", "i32", "i32", "i64"}},
+		{"jc_paths_get", "i64", []string{"i64", "i64"}},
+		{"jc_path_toString", "i64", []string{"i64"}},
+		{"jc_path_toAbsolutePath", "i64", []string{"i64"}},
+		{"jc_path_toFile", "i64", []string{"i64"}},
+		{"jc_path_getFileName", "i64", []string{"i64"}},
+		{"jc_path_getParent", "i64", []string{"i64"}},
+		{"jc_path_resolve_str", "i64", []string{"i64", "i64"}},
+		{"jc_path_resolve_path", "i64", []string{"i64", "i64"}},
+		{"jc_path_isAbsolute", "i32", []string{"i64"}},
+		{"jc_path_toUri", "i64", []string{"i64"}},
+		{"jc_path_of_string", "i64", []string{"i64"}},
+		{"jc_path_relativize", "i64", []string{"i64", "i64"}},
+		{"jc_file_toPath", "i64", []string{"i64"}},
+		{"jc_fvr", "i64", []string{"i32"}},
+		{"jc_fvr_ordinal", "i32", []string{"i64"}},
+		{"jc_attrs_new", "i64", []string{"i64", "i32"}},
+		{"jc_attrs_size", "i64", []string{"i64"}},
+		{"jc_attrs_isDirectory", "i32", []string{"i64"}},
+		{"jc_attrs_isRegularFile", "i32", []string{"i64"}},
+		{"jc_files_walkFileTree", "i64", []string{"i64", "i64"}},
+		{"jc_files_lines", "i64", []string{"i64"}},
+		{"jc_files_list", "i64", []string{"i64"}},
+		{"jc_files_walk", "i64", []string{"i64"}},
+		{"jc_files_walk_depth", "i64", []string{"i64", "i32"}},
+		{"jc_files_find", "i64", []string{"i64", "i32", "i64"}},
+		{"jc_files_find_opts", "i64", []string{"i64", "i32", "i64", "i64"}},
+
+		{"jc_files_newInputStream", "i64", []string{"i64"}},
+		{"jc_files_newOutputStream", "i64", []string{"i64"}},
+		{"jc_raf_init", "void", []string{"i64", "i64", "i64"}},
+		{"jc_raf_init_file", "void", []string{"i64", "i64", "i64"}},
+		{"jc_raf_read", "i32", []string{"i64"}},
+		{"jc_raf_read_arr", "i32", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_raf_read_fully", "void", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_raf_write1", "void", []string{"i64", "i32"}},
+		{"jc_raf_write_arr", "void", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_raf_seek", "void", []string{"i64", "i64"}},
+		{"jc_raf_pos", "i64", []string{"i64"}},
+		{"jc_raf_length", "i64", []string{"i64"}},
+		{"jc_raf_set_length", "void", []string{"i64", "i64"}},
+		{"jc_raf_close", "void", []string{"i64"}},
+		{"jc_raf_getChannel", "i64", []string{"i64"}},
+		{"jc_fc_read", "i32", []string{"i64", "i64"}},
+		{"jc_fc_write", "i32", []string{"i64", "i64"}},
+		{"jc_fc_read_at", "i32", []string{"i64", "i64", "i64"}},
+		{"jc_fc_write_at", "i32", []string{"i64", "i64", "i64"}},
+		{"jc_fc_size", "i64", []string{"i64"}},
+		{"jc_fc_position", "i64", []string{"i64"}},
+		{"jc_fc_position_set", "i64", []string{"i64", "i64"}},
+		{"jc_fc_truncate", "i64", []string{"i64", "i64"}},
+		{"jc_fc_force", "void", []string{"i64"}},
+		{"jc_fc_close", "void", []string{"i64"}},
+		{"jc_files_readAllBytes", "i64", []string{"i64"}},
+		{"jc_files_write", "i64", []string{"i64", "i64"}},
+		{"jc_files_exists", "i32", []string{"i64"}},
+		{"jc_files_notExists", "i32", []string{"i64"}},
+		{"jc_files_isDirectory", "i32", []string{"i64"}},
+		{"jc_files_isRegularFile", "i32", []string{"i64"}},
+		{"jc_files_size", "i64", []string{"i64"}},
+		{"jc_files_createDirectories", "i64", []string{"i64"}},
+		{"jc_files_createFile", "i64", []string{"i64"}},
+		{"jc_files_delete", "void", []string{"i64"}},
+		{"jc_files_deleteIfExists", "i32", []string{"i64"}},
+		{"jc_files_copy", "i64", []string{"i64", "i64"}},
+		{"jc_files_move", "i64", []string{"i64", "i64"}},
+		{"jc_files_readAllLines", "i64", []string{"i64"}},
+		{"jc_files_newBufferedReader", "i64", []string{"i64"}},
+		{"jc_files_newBufferedWriter", "i64", []string{"i64"}},
+		{"jc_bb_allocate", "i64", []string{"i32"}},
+		{"jc_bb_wrap", "i64", []string{"i64"}},
+		{"jc_bb_wrap_range", "i64", []string{"i64", "i32", "i32"}},
+		{"jc_bb_array", "i64", []string{"i64"}},
+		{"jc_bb_arrayOffset", "i32", []string{"i64"}},
+		{"jc_bb_capacity", "i32", []string{"i64"}},
+		{"jc_bb_position", "i32", []string{"i64"}},
+		{"jc_bb_limit", "i32", []string{"i64"}},
+		{"jc_bb_remaining", "i32", []string{"i64"}},
+		{"jc_bb_hasRemaining", "i32", []string{"i64"}},
+		{"jc_bb_position_set", "i64", []string{"i64", "i32"}},
+		{"jc_bb_limit_set", "i64", []string{"i64", "i32"}},
+		{"jc_bb_flip", "i64", []string{"i64"}},
+		{"jc_bb_clear", "i64", []string{"i64"}},
+		{"jc_bb_rewind", "i64", []string{"i64"}},
+		{"jc_bb_order", "i64", []string{"i64", "i32"}},
+		{"jc_bb_get", "i32", []string{"i64"}},
+		{"jc_bb_get_index", "i32", []string{"i64", "i32"}},
+		{"jc_bb_get_bytes", "i64", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_bb_put_byte", "i64", []string{"i64", "i32"}},
+		{"jc_bb_put_bytes", "i64", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_bb_put_buffer", "i64", []string{"i64", "i64"}},
+		{"jc_bb_getShort", "i32", []string{"i64"}},
+		{"jc_bb_getInt", "i32", []string{"i64"}},
+		{"jc_bb_getLong", "i64", []string{"i64"}},
+		{"jc_bb_getFloat", "i64", []string{"i64"}},
+		{"jc_bb_getDouble", "i64", []string{"i64"}},
+		{"jc_bb_putShort", "i64", []string{"i64", "i32"}},
+		{"jc_bb_putInt", "i64", []string{"i64", "i32"}},
+		{"jc_bb_putLong", "i64", []string{"i64", "i64"}},
+		{"jc_bb_putFloat", "i64", []string{"i64", "i64"}},
+		{"jc_bb_putDouble", "i64", []string{"i64", "i64"}},
+		{"jc_base64_encoder", "i64", []string{"i32"}},
+		{"jc_base64_decoder", "i64", []string{"i32"}},
+		{"jc_base64_encode", "i64", []string{"i64", "i64"}},
+		{"jc_base64_encodeString", "i64", []string{"i64", "i64"}},
+		{"jc_base64_decode", "i64", []string{"i64", "i64"}},
+
+		{"jc_inet_getByName", "i64", []string{"i64"}},
+		{"jc_inet_getHostAddress", "i64", []string{"i64"}},
+		{"jc_inet_getHostName", "i64", []string{"i64"}},
+		{"jc_inet_getLocalHost", "i64", nil},
+		{"jc_inet_isLoopback", "i32", []string{"i64"}},
+		{"jc_inet_toString", "i64", []string{"i64"}},
+		{"jc_socket_init_inet", "i64", []string{"i64", "i64", "i32"}},
+		{"jc_url_init", "void", []string{"i64", "i64"}},
+		{"jc_url_getProtocol", "i64", []string{"i64"}},
+		{"jc_url_getHost", "i64", []string{"i64"}},
+		{"jc_url_getFile", "i64", []string{"i64"}},
+		{"jc_url_getPath", "i64", []string{"i64"}},
+		{"jc_url_getQuery", "i64", []string{"i64"}},
+		{"jc_url_getPort", "i32", []string{"i64"}},
+		{"jc_url_getDefaultPort", "i32", []string{"i64"}},
+		{"jc_url_toString", "i64", []string{"i64"}},
+		{"jc_url_openConnection", "i64", []string{"i64"}},
+		{"jc_url_openStream", "i64", []string{"i64"}},
+		{"jc_conn_setRequestMethod", "void", []string{"i64", "i64"}},
+		{"jc_conn_setDoOutput", "void", []string{"i64", "i32"}},
+		{"jc_conn_setDoInput", "void", []string{"i64", "i32"}},
+		{"jc_conn_setRequestProperty", "void", []string{"i64", "i64", "i64"}},
+		{"jc_conn_getOutputStream", "i64", []string{"i64"}},
+		{"jc_output_stream_mem", "i64", nil},
+		{"jc_stream_mem_array", "i64", []string{"i64"}},
+		{"jc_conn_setConnectTimeout", "void", []string{"i64", "i32"}},
+		{"jc_conn_setReadTimeout", "void", []string{"i64", "i32"}},
+		{"jc_conn_connect", "void", []string{"i64"}},
+		{"jc_conn_getResponseCode", "i32", []string{"i64"}},
+		{"jc_conn_getResponseMessage", "i64", []string{"i64"}},
+		{"jc_conn_getHeaderField", "i64", []string{"i64", "i64"}},
+		{"jc_conn_getHeaderFieldInt", "i32", []string{"i64", "i64", "i32"}},
+		{"jc_conn_getContentLength", "i32", []string{"i64"}},
+		{"jc_conn_getInputStream", "i64", []string{"i64"}},
+		{"jc_conn_disconnect", "void", []string{"i64"}},
+		{"jc_net_connect", "i32", []string{"ptr", "i32"}},
+		{"jc_net_resolve", "i32", []string{"ptr", "ptr", "i32"}},
+		{"jc_net_set_timeout", "i32", []string{"i32", "i32"}},
+		{"jc_net_close_fd", "void", []string{"i32"}},
+
+		{"jc_register_annotations", "void", []string{"ptr", "i32"}},
+		{"jc_class_getAnnotation", "i64", []string{"i64", "i64"}},
+		{"jc_class_isAnnotationPresent", "i32", []string{"i64", "i64"}},
+		{"jc_class_getAnnotations", "i64", []string{"i64"}},
+		{"jc_member_getAnnotation", "i64", []string{"i64", "i64"}},
+		{"jc_member_isAnnotationPresent", "i32", []string{"i64", "i64"}},
+		{"jc_member_getAnnotations", "i64", []string{"i64"}},
+		{"jc_member_class", "i64", []string{"i64"}},
+		{"jc_member_kind", "i32", []string{"i64"}},
+		{"jc_member_name_c", "ptr", []string{"i64"}},
+
+		{"jc_register_proxy_methods", "void", []string{"ptr", "i32"}},
+		{"jc_proxy_new", "i64", []string{"i64"}},
+		{"jc_proxy_new_instance", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_proxy_get_handler", "i64", []string{"i64"}},
+		{"jc_proxy_is_proxy", "i32", []string{"i64"}},
+		{"jc_proxy_method_at", "i64", []string{"i32"}},
+
+		{"jc_monitor_tryenter", "i32", []string{"i64"}},
+		{"jc_monitor_owned_by_current", "i32", []string{"i64"}},
+		{"jc_atomic_get", "i64", []string{"i64"}},
+		{"jc_atomic_set", "void", []string{"i64", "i64"}},
+		{"jc_atomic_getAndSet", "i64", []string{"i64", "i64"}},
+		{"jc_atomic_compareAndSet", "i32", []string{"i64", "i64", "i64"}},
+		{"jc_atomic_addAndGet", "i64", []string{"i64", "i64"}},
+		{"jc_atomic_getAndAdd", "i64", []string{"i64", "i64"}},
+		{"jc_atomic_incrementAndGet", "i64", []string{"i64"}},
+		{"jc_atomic_getAndIncrement", "i64", []string{"i64"}},
+		{"jc_atomic_decrementAndGet", "i64", []string{"i64"}},
+		{"jc_lock_init", "void", []string{"i64"}},
+		{"jc_lock_lock", "void", []string{"i64"}},
+		{"jc_lock_unlock", "void", []string{"i64"}},
+		{"jc_lock_tryLock", "i32", []string{"i64"}},
+		{"jc_lock_isHeldByCurrent", "i32", []string{"i64"}},
+		{"jc_tls_init", "void", []string{"i64"}},
+		{"jc_tls_with", "i64", []string{"i64"}},
+		{"jc_tls_get", "i64", []string{"i64"}},
+		{"jc_tls_set", "void", []string{"i64", "i64"}},
+		{"jc_tls_remove", "void", []string{"i64"}},
+		{"jc_timeunit_of", "i64", []string{"i32"}},
+		{"jc_timeunit_toMillis", "i64", []string{"i64", "i64"}},
+		{"jc_future_get_unit", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_latch_await_unit", "i32", []string{"i64", "i64", "i64"}},
+		{"jc_chm_put", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_chm_get", "i64", []string{"i64", "i64"}},
+		{"jc_chm_putIfAbsent", "i32", []string{"i64", "i64", "i64"}},
+		{"jc_chm_remove", "i64", []string{"i64", "i64"}},
+		{"jc_chm_contains", "i32", []string{"i64", "i64"}},
+		{"jc_chm_size", "i32", []string{"i64"}},
+		{"jc_chm_isEmpty", "i32", []string{"i64"}},
+		{"jc_chm_clear", "void", []string{"i64"}},
+		{"jc_chm_getOrDefault", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_chm_replace_kv", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_chm_replace_kvv", "i32", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_chm_remove_kv", "i32", []string{"i64", "i64", "i64"}},
+		{"jc_chm_computeIfAbsent", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_chm_computeIfPresent", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_chm_compute", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_chm_merge", "i64", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_chm_keySet", "i64", []string{"i64"}},
+		{"jc_chm_entrySet", "i64", []string{"i64"}},
+		{"jc_chm_values", "i64", []string{"i64"}},
+
+		{"jc_net_init", "void", nil},
+		{"jc_socket_new", "i64", nil},
+		{"jc_dgram_init", "void", []string{"i64", "i32"}},
+		{"jc_dgram_getLocalPort", "i32", []string{"i64"}},
+		{"jc_dgram_close", "void", []string{"i64"}},
+		{"jc_dgram_setSoTimeout", "void", []string{"i64", "i32"}},
+		{"jc_dgram_send", "void", []string{"i64", "i64"}},
+		{"jc_dgram_receive", "void", []string{"i64", "i64"}},
+		{"jc_packet_init", "void", []string{"i64", "i64", "i32"}},
+		{"jc_packet_init_off", "void", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_packet_init_addr", "void", []string{"i64", "i64", "i32", "i64", "i32"}},
+		{"jc_packet_init_addr_off", "void", []string{"i64", "i64", "i32", "i32", "i64", "i32"}},
+		{"jc_packet_getData", "i64", []string{"i64"}},
+		{"jc_packet_getLength", "i32", []string{"i64"}},
+		{"jc_packet_getOffset", "i32", []string{"i64"}},
+		{"jc_packet_getAddress", "i64", []string{"i64"}},
+		{"jc_packet_getPort", "i32", []string{"i64"}},
+		{"jc_packet_setData", "void", []string{"i64", "i64"}},
+		{"jc_packet_setLength", "void", []string{"i64", "i32"}},
+		{"jc_packet_setPort", "void", []string{"i64", "i32"}},
+		{"jc_packet_setAddress", "void", []string{"i64", "i64"}},
+		{"jc_socket_init_host", "void", []string{"i64", "i64", "i32"}},
+		{"jc_socket_getPort", "i32", []string{"i64"}},
+		{"jc_socket_getInputStream", "i64", []string{"i64"}},
+		{"jc_socket_getOutputStream", "i64", []string{"i64"}},
+		{"jc_socket_setSoTimeout", "void", []string{"i64", "i32"}},
+		{"jc_socket_close", "void", []string{"i64"}},
+		{"jc_socket_isClosed", "i32", []string{"i64"}},
+		{"jc_serversocket_new", "i64", nil},
+		{"jc_serversocket_init", "void", []string{"i64", "i32", "i32"}},
+		{"jc_serversocket_getLocalPort", "i32", []string{"i64"}},
+		{"jc_serversocket_accept", "i64", []string{"i64"}},
+		{"jc_serversocket_close", "void", []string{"i64"}},
+		{"jc_serversocket_isClosed", "i32", []string{"i64"}},
+		{"jc_serversocket_setSoTimeout", "void", []string{"i64", "i32"}},
+		{"jc_stream_from_file", "i64", []string{"ptr", "i32"}},
+		{"jc_writer_stream_init", "void", []string{"i64", "i64"}},
+
+		{"jc_exec_new_fixed", "i64", []string{"i32"}},
+		{"jc_exec_new_single", "i64", nil},
+		{"jc_exec_new_cached", "i64", nil},
+		{"jc_exec_new_work_stealing", "i64", nil},
+		{"jc_exec_execute", "void", []string{"i64", "i64"}},
+		{"jc_exec_submit", "i64", []string{"i64", "i64"}},
+		{"jc_exec_submit_runnable", "i64", []string{"i64", "i64"}},
+		{"jc_exec_shutdown", "void", []string{"i64"}},
+		{"jc_exec_shutdown_now_list", "i64", []string{"i64"}},
+		{"jc_exec_isShutdown", "i32", []string{"i64"}},
+		{"jc_future_get", "i64", []string{"i64"}},
+		{"jc_future_get_timeout", "i64", []string{"i64", "i64"}},
+		{"jc_future_isDone", "i32", []string{"i64"}},
+		{"jc_future_cancel", "i32", []string{"i64", "i32"}},
+		{"jc_latch_new", "void", []string{"i64", "i32"}},
+		{"jc_latch_countDown", "void", []string{"i64"}},
+		{"jc_latch_await", "void", []string{"i64"}},
+		{"jc_latch_await_timeout", "i32", []string{"i64", "i64"}},
+		{"jc_latch_getCount", "i64", []string{"i64"}},
+
+		{"jc_register_resources", "void", []string{"ptr", "i32"}},
+		{"jc_resource_exists", "i32", []string{"i64"}},
+		{"jc_resource_bytes", "i64", []string{"i64"}},
+		{"jc_resource_stream", "i64", []string{"i64"}},
+		{"jc_class_resource_stream", "i64", []string{"i64", "i64"}},
+		{"jc_classloader_getSystem", "i64", nil},
+		{"jc_classloader_resource_stream", "i64", []string{"i64", "i64"}},
+		{"jc_service_load", "i64", []string{"i64"}},
+		{"jc_service_load_loader", "i64", []string{"i64", "i64"}},
+		{"jc_service_iterator", "i64", []string{"i64"}},
+		{"jc_service_stream", "i64", []string{"i64"}},
+		{"jc_props_init", "void", []string{"i64"}},
+		{"jc_props_init_defaults", "void", []string{"i64", "i64"}},
+		{"jc_props_load_stream", "void", []string{"i64", "i64"}},
+		{"jc_props_get", "i64", []string{"i64", "i64"}},
+		{"jc_props_get_or", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_props_set", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_props_names", "i64", []string{"i64"}},
+		{"jc_props_size", "i32", []string{"i64"}},
+
+		{"jc_register_reflection", "void", []string{"ptr", "i32"}},
+		{"jc_reflect_forName", "i64", []string{"i64"}},
+		{"jc_reflect_getDeclaredMethod", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_reflect_getMethod", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_reflect_getDeclaredConstructor", "i64", []string{"i64", "i64"}},
+		{"jc_reflect_getDeclaredMethods", "i64", []string{"i64"}},
+		{"jc_reflect_getDeclaredField", "i64", []string{"i64", "i64"}},
+		{"jc_reflect_getField", "i64", []string{"i64", "i64"}},
+		{"jc_reflect_field_int", "i32", []string{"i64", "i64"}},
+		{"jc_reflect_field_long", "i64", []string{"i64", "i64"}},
+		{"jc_reflect_field_bool", "i32", []string{"i64", "i64"}},
+		{"jc_reflect_field_set_int", "void", []string{"i64", "i64", "i32"}},
+		{"jc_reflect_field_set_long", "void", []string{"i64", "i64", "i64"}},
+		{"jc_reflect_field_set_bool", "void", []string{"i64", "i64", "i32"}},
+		{"jc_reflect_getDeclaredFields", "i64", []string{"i64"}},
+		{"jc_reflect_method_invoke", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_reflect_constructor_newInstance", "i64", []string{"i64", "i64"}},
+		{"jc_reflect_class_newInstance", "i64", []string{"i64"}},
+		{"jc_reflect_field_get", "i64", []string{"i64", "i64"}},
+		{"jc_reflect_field_set", "void", []string{"i64", "i64", "i64"}},
+		{"jc_modifier_isPrivate", "i32", []string{"i32"}},
+		{"jc_modifier_isProtected", "i32", []string{"i32"}},
+		{"jc_modifier_isFinal", "i32", []string{"i32"}},
+		{"jc_modifier_isSynchronized", "i32", []string{"i32"}},
+		{"jc_modifier_isVolatile", "i32", []string{"i32"}},
+		{"jc_modifier_isNative", "i32", []string{"i32"}},
+		{"jc_modifier_isInterface", "i32", []string{"i32"}},
+		{"jc_modifier_isAbstract", "i32", []string{"i32"}},
+		{"jc_reflect_member_name", "i64", []string{"i64"}},
+		{"jc_reflect_member_modifiers", "i32", []string{"i64"}},
+		{"jc_reflect_member_type", "i64", []string{"i64"}},
+		{"jc_reflect_member_params", "i64", []string{"i64"}},
+		{"jc_reflect_member_param_count", "i32", []string{"i64"}},
+		{"jc_class_isPrimitive", "i32", []string{"i64"}},
+		{"jc_class_getComponentType", "i64", []string{"i64"}},
+		{"jc_array_newInstance", "i64", []string{"i64", "i32"}},
+		{"jc_array_get", "i64", []string{"i64", "i32"}},
+		{"jc_array_set", "void", []string{"i64", "i32", "i64"}},
+
+		{"jc_class_getSimpleName", "i64", []string{"i64"}},
+
+		{"jc_localdate_now", "i64", nil},
+		{"jc_localdate_of", "i64", []string{"i32", "i32", "i32"}},
+		{"jc_localdate_of_epoch", "i64", []string{"i64"}},
+		{"jc_localdate_parse", "i64", []string{"i64"}},
+		{"jc_localdate_toEpochDay", "i64", []string{"i64"}},
+		{"jc_localdate_getYear", "i32", []string{"i64"}},
+		{"jc_localdate_getMonthValue", "i32", []string{"i64"}},
+		{"jc_localdate_getDayOfMonth", "i32", []string{"i64"}},
+		{"jc_localdate_getDayOfYear", "i32", []string{"i64"}},
+		{"jc_localdate_getDayOfWeek", "i32", []string{"i64"}},
+		{"jc_localdate_getMonth", "i64", []string{"i64"}},
+		{"jc_localdate_getDayOfWeekEnum", "i64", []string{"i64"}},
+		{"jc_localdate_lengthOfMonth", "i32", []string{"i64"}},
+		{"jc_localdate_isLeapYear", "i32", []string{"i64"}},
+		{"jc_zoneoffset_utc", "i64", nil},
+		{"jc_zone_system_default", "i64", nil},
+		{"jc_zone_id_of", "i64", []string{"i64"}},
+		{"jc_zoneoffset_of", "i64", []string{"i64"}},
+		{"jc_zoneoffset_of_hours", "i64", []string{"i32"}},
+		{"jc_zoneoffset_of_hours_minutes", "i64", []string{"i32", "i32"}},
+		{"jc_zone_get_offset", "i32", []string{"i64"}},
+		{"jc_zone_get_id", "i64", []string{"i64"}},
+		{"jc_zone_equal", "i32", []string{"i64", "i64"}},
+		{"jc_zoned_of_lt", "i64", []string{"i64", "i64"}},
+		{"jc_zoned_of_date_time", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_zoned_of_instant", "i64", []string{"i64", "i64"}},
+		{"jc_localdatetime_at_zone", "i64", []string{"i64", "i64"}},
+		{"jc_zoned_to_local_date", "i64", []string{"i64"}},
+		{"jc_zoned_to_local_time", "i64", []string{"i64"}},
+		{"jc_zoned_to_local_datetime", "i64", []string{"i64"}},
+		{"jc_zoned_get_offset", "i64", []string{"i64"}},
+		{"jc_zoned_get_zone", "i64", []string{"i64"}},
+		{"jc_zoned_get_year", "i32", []string{"i64"}},
+		{"jc_zoned_get_month", "i32", []string{"i64"}},
+		{"jc_zoned_get_day", "i32", []string{"i64"}},
+		{"jc_zoned_get_hour", "i32", []string{"i64"}},
+		{"jc_zoned_get_minute", "i32", []string{"i64"}},
+		{"jc_zoned_get_second", "i32", []string{"i64"}},
+		{"jc_zoned_to_instant", "i64", []string{"i64"}},
+		{"jc_zoned_to_epoch_second", "i64", []string{"i64"}},
+		{"jc_zoned_with_zone_same_instant", "i64", []string{"i64", "i64"}},
+		{"jc_zoned_plus_days", "i64", []string{"i64", "i64"}},
+		{"jc_zoned_plus_hours", "i64", []string{"i64", "i64"}},
+		{"jc_zoned_plus_months", "i64", []string{"i64", "i64"}},
+		{"jc_zoned_toString", "i64", []string{"i64"}},
+		{"jc_yearmonth_of", "i64", []string{"i32", "i32"}},
+		{"jc_yearmonth_getYear", "i32", []string{"i64"}},
+		{"jc_yearmonth_getMonthValue", "i32", []string{"i64"}},
+		{"jc_yearmonth_getMonth", "i64", []string{"i64"}},
+		{"jc_yearmonth_lengthOfMonth", "i32", []string{"i64"}},
+		{"jc_yearmonth_isLeapYear", "i32", []string{"i64"}},
+		{"jc_yearmonth_atDay", "i64", []string{"i64", "i32"}},
+		{"jc_yearmonth_atEndOfMonth", "i64", []string{"i64"}},
+		{"jc_yearmonth_plusYears", "i64", []string{"i64", "i64"}},
+		{"jc_yearmonth_plusMonths", "i64", []string{"i64", "i64"}},
+		{"jc_yearmonth_minusYears", "i64", []string{"i64", "i64"}},
+		{"jc_yearmonth_minusMonths", "i64", []string{"i64", "i64"}},
+		{"jc_yearmonth_compareTo", "i32", []string{"i64", "i64"}},
+		{"jc_yearmonth_isBefore", "i32", []string{"i64", "i64"}},
+		{"jc_yearmonth_isAfter", "i32", []string{"i64", "i64"}},
+		{"jc_yearmonth_toString", "i64", []string{"i64"}},
+		{"jc_monthday_of", "i64", []string{"i32", "i32"}},
+		{"jc_monthday_of_month", "i64", []string{"i64", "i32"}},
+		{"jc_yearmonth_of_month", "i64", []string{"i32", "i64"}},
+		{"jc_monthday_getMonthValue", "i32", []string{"i64"}},
+		{"jc_monthday_getDayOfMonth", "i32", []string{"i64"}},
+		{"jc_monthday_getMonth", "i64", []string{"i64"}},
+		{"jc_monthday_atYear", "i64", []string{"i64", "i32"}},
+		{"jc_monthday_isValidYear", "i32", []string{"i64", "i32"}},
+		{"jc_monthday_compareTo", "i32", []string{"i64", "i64"}},
+		{"jc_monthday_toString", "i64", []string{"i64"}},
+		{"jc_period_of", "i64", []string{"i32", "i32", "i32"}},
+		{"jc_period_zero", "i64", nil},
+		{"jc_period_of_years", "i64", []string{"i32"}},
+		{"jc_period_of_months", "i64", []string{"i32"}},
+		{"jc_period_of_weeks", "i64", []string{"i32"}},
+		{"jc_period_of_days", "i64", []string{"i32"}},
+		{"jc_period_getYears", "i32", []string{"i64"}},
+		{"jc_period_getMonths", "i32", []string{"i64"}},
+		{"jc_period_getDays", "i32", []string{"i64"}},
+		{"jc_period_between", "i64", []string{"i64", "i64"}},
+		{"jc_period_normalized", "i64", []string{"i64"}},
+		{"jc_period_plus", "i64", []string{"i64", "i64"}},
+		{"jc_period_minus", "i64", []string{"i64", "i64"}},
+		{"jc_period_multipliedBy", "i64", []string{"i64", "i32"}},
+		{"jc_period_negated", "i64", []string{"i64"}},
+		{"jc_period_isZero", "i32", []string{"i64"}},
+		{"jc_period_isNegative", "i32", []string{"i64"}},
+		{"jc_period_toString", "i64", []string{"i64"}},
+		{"jc_localdate_plus_period", "i64", []string{"i64", "i64"}},
+		{"jc_localdate_minus_period", "i64", []string{"i64", "i64"}},
+		{"jc_localdate_plusDays", "i64", []string{"i64", "i64"}},
+		{"jc_localdate_plusWeeks", "i64", []string{"i64", "i64"}},
+		{"jc_localdate_plusMonths", "i64", []string{"i64", "i64"}},
+		{"jc_localdate_plusYears", "i64", []string{"i64", "i64"}},
+		{"jc_localdate_minusDays", "i64", []string{"i64", "i64"}},
+		{"jc_localdate_minusMonths", "i64", []string{"i64", "i64"}},
+		{"jc_localdate_minusYears", "i64", []string{"i64", "i64"}},
+		{"jc_localdate_withYear", "i64", []string{"i64", "i32"}},
+		{"jc_localdate_withMonth", "i64", []string{"i64", "i32"}},
+		{"jc_localdate_withDayOfMonth", "i64", []string{"i64", "i32"}},
+		{"jc_localdate_compareTo", "i32", []string{"i64", "i64"}},
+		{"jc_localdate_isBefore", "i32", []string{"i64", "i64"}},
+		{"jc_localdate_isAfter", "i32", []string{"i64", "i64"}},
+		{"jc_localdate_isEqual", "i32", []string{"i64", "i64"}},
+		{"jc_localdate_equals", "i32", []string{"i64", "i64"}},
+		{"jc_localdate_hashCode", "i32", []string{"i64"}},
+		{"jc_localdate_toString", "i64", []string{"i64"}},
+		{"jc_localdate_atStartOfDay", "i64", []string{"i64"}},
+		{"jc_localdate_atTime", "i64", []string{"i64", "i64"}},
+		{"jc_localdate_atTime_hm", "i64", []string{"i64", "i32", "i32"}},
+		{"jc_localdate_atTime_hms", "i64", []string{"i64", "i32", "i32", "i32"}},
+		{"jc_localtime_now", "i64", nil},
+		{"jc_localtime_of_hm", "i64", []string{"i32", "i32"}},
+		{"jc_localtime_of_hms", "i64", []string{"i32", "i32", "i32"}},
+		{"jc_localtime_of_hmsn", "i64", []string{"i32", "i32", "i32", "i32"}},
+		{"jc_localtime_ofNanoOfDay", "i64", []string{"i64"}},
+		{"jc_localtime_parse", "i64", []string{"i64"}},
+		{"jc_localtime_toNanoOfDay", "i64", []string{"i64"}},
+		{"jc_localtime_getHour", "i32", []string{"i64"}},
+		{"jc_localtime_getMinute", "i32", []string{"i64"}},
+		{"jc_localtime_getSecond", "i32", []string{"i64"}},
+		{"jc_localtime_getNano", "i32", []string{"i64"}},
+		{"jc_localtime_plusHours", "i64", []string{"i64", "i64"}},
+		{"jc_localtime_plusMinutes", "i64", []string{"i64", "i64"}},
+		{"jc_localtime_plusSeconds", "i64", []string{"i64", "i64"}},
+		{"jc_localtime_plusNanos", "i64", []string{"i64", "i64"}},
+		{"jc_localtime_minusHours", "i64", []string{"i64", "i64"}},
+		{"jc_localtime_minusMinutes", "i64", []string{"i64", "i64"}},
+		{"jc_localtime_minusSeconds", "i64", []string{"i64", "i64"}},
+		{"jc_localtime_compareTo", "i32", []string{"i64", "i64"}},
+		{"jc_localtime_isBefore", "i32", []string{"i64", "i64"}},
+		{"jc_localtime_isAfter", "i32", []string{"i64", "i64"}},
+		{"jc_localtime_equals", "i32", []string{"i64", "i64"}},
+		{"jc_localtime_hashCode", "i32", []string{"i64"}},
+		{"jc_localtime_toString", "i64", []string{"i64"}},
+		{"jc_localdatetime_now", "i64", nil},
+		{"jc_localdatetime_of", "i64", []string{"i64", "i64"}},
+		{"jc_localdatetime_of_5", "i64", []string{"i32", "i32", "i32", "i32", "i32"}},
+		{"jc_localdatetime_of_6", "i64", []string{"i32", "i32", "i32", "i32", "i32", "i32"}},
+		{"jc_localdatetime_of_8", "i64", []string{"i32", "i32", "i32", "i32", "i32", "i32", "i32"}},
+		{"jc_localdatetime_parse", "i64", []string{"i64"}},
+		{"jc_localdatetime_toLocalDate", "i64", []string{"i64"}},
+		{"jc_localdatetime_toLocalTime", "i64", []string{"i64"}},
+		{"jc_localdatetime_getYear", "i32", []string{"i64"}},
+		{"jc_localdatetime_getMonthValue", "i32", []string{"i64"}},
+		{"jc_localdatetime_getDayOfMonth", "i32", []string{"i64"}},
+		{"jc_localdatetime_getDayOfWeek", "i32", []string{"i64"}},
+		{"jc_localdatetime_getDayOfWeekEnum", "i64", []string{"i64"}},
+		{"jc_localdatetime_getHour", "i32", []string{"i64"}},
+		{"jc_localdatetime_getMinute", "i32", []string{"i64"}},
+		{"jc_localdatetime_getSecond", "i32", []string{"i64"}},
+		{"jc_localdatetime_getNano", "i32", []string{"i64"}},
+		{"jc_localdatetime_plusDays", "i64", []string{"i64", "i64"}},
+		{"jc_localdatetime_plusWeeks", "i64", []string{"i64", "i64"}},
+		{"jc_localdatetime_minusDays", "i64", []string{"i64", "i64"}},
+		{"jc_localdatetime_plusHours", "i64", []string{"i64", "i64"}},
+		{"jc_localdatetime_plusMinutes", "i64", []string{"i64", "i64"}},
+		{"jc_localdatetime_plusSeconds", "i64", []string{"i64", "i64"}},
+		{"jc_localdatetime_minusHours", "i64", []string{"i64", "i64"}},
+		{"jc_localdatetime_compareTo", "i32", []string{"i64", "i64"}},
+		{"jc_localdatetime_isBefore", "i32", []string{"i64", "i64"}},
+		{"jc_localdatetime_isAfter", "i32", []string{"i64", "i64"}},
+		{"jc_localdatetime_equals", "i32", []string{"i64", "i64"}},
+		{"jc_localdatetime_toString", "i64", []string{"i64"}},
+		{"jc_instant_now", "i64", nil},
+		{"jc_instant_ofEpochSecond", "i64", []string{"i64"}},
+		{"jc_instant_ofEpochSecondNano", "i64", []string{"i64", "i64"}},
+		{"jc_instant_ofEpochMilli", "i64", []string{"i64"}},
+		{"jc_instant_getEpochSecond", "i64", []string{"i64"}},
+		{"jc_instant_getNano", "i32", []string{"i64"}},
+		{"jc_instant_toEpochMilli", "i64", []string{"i64"}},
+		{"jc_instant_plusSeconds", "i64", []string{"i64", "i64"}},
+		{"jc_instant_plusMillis", "i64", []string{"i64", "i64"}},
+		{"jc_instant_minusSeconds", "i64", []string{"i64", "i64"}},
+		{"jc_instant_minusMillis", "i64", []string{"i64", "i64"}},
+		{"jc_instant_compareTo", "i32", []string{"i64", "i64"}},
+		{"jc_instant_isBefore", "i32", []string{"i64", "i64"}},
+		{"jc_instant_isAfter", "i32", []string{"i64", "i64"}},
+		{"jc_instant_equals", "i32", []string{"i64", "i64"}},
+		{"jc_instant_toString", "i64", []string{"i64"}},
+		{"jc_instant_parse", "i64", []string{"i64"}},
+		{"jc_duration_ofSeconds", "i64", []string{"i64"}},
+		{"jc_duration_ofMillis", "i64", []string{"i64"}},
+		{"jc_duration_ofMinutes", "i64", []string{"i64"}},
+		{"jc_duration_ofHours", "i64", []string{"i64"}},
+		{"jc_duration_ofDays", "i64", []string{"i64"}},
+		{"jc_duration_getSeconds", "i64", []string{"i64"}},
+		{"jc_duration_getNano", "i32", []string{"i64"}},
+		{"jc_duration_toMillis", "i64", []string{"i64"}},
+		{"jc_duration_toSeconds", "i64", []string{"i64"}},
+		{"jc_duration_plusSeconds", "i64", []string{"i64", "i64"}},
+		{"jc_duration_plusMillis", "i64", []string{"i64", "i64"}},
+		{"jc_duration_plusMinutes", "i64", []string{"i64", "i64"}},
+		{"jc_duration_plusHours", "i64", []string{"i64", "i64"}},
+		{"jc_duration_minusSeconds", "i64", []string{"i64", "i64"}},
+		{"jc_duration_minusMillis", "i64", []string{"i64", "i64"}},
+		{"jc_duration_isZero", "i32", []string{"i64"}},
+		{"jc_duration_isNegative", "i32", []string{"i64"}},
+		{"jc_duration_compareTo", "i32", []string{"i64", "i64"}},
+		{"jc_duration_equals", "i32", []string{"i64", "i64"}},
+		{"jc_duration_toString", "i64", []string{"i64"}},
+		{"jc_month_of", "i64", []string{"i32"}},
+		{"jc_month_getValue", "i32", []string{"i64"}},
+		{"jc_month_name", "i64", []string{"i64"}},
+		{"jc_month_compareTo", "i32", []string{"i64", "i64"}},
+		{"jc_dow_of", "i64", []string{"i32"}},
+		{"jc_dow_getValue", "i32", []string{"i64"}},
+		{"jc_dow_name", "i64", []string{"i64"}},
+		{"jc_dow_compareTo", "i32", []string{"i64", "i64"}},
+		{"jc_dtf_ofPattern", "i64", []string{"i64"}},
+		{"jc_dtf_iso_local_date", "i64", nil},
+		{"jc_dtf_iso_local_time", "i64", nil},
+		{"jc_dtf_iso_local_date_time", "i64", nil},
+		{"jc_dtf_iso_instant", "i64", nil},
+		{"jc_dtf_iso_date", "i64", nil},
+		{"jc_dtf_format", "i64", []string{"i64", "i64"}},
+		{"jc_dtf_toString", "i64", []string{"i64"}},
+		{"jc_localdate_format", "i64", []string{"i64", "i64"}},
+		{"jc_localtime_format", "i64", []string{"i64", "i64"}},
+		{"jc_localdatetime_format", "i64", []string{"i64", "i64"}},
+		{"jc_instant_format", "i64", []string{"i64", "i64"}},
+		{"jc_date_init", "void", []string{"i64"}},
+		{"jc_date_init_long", "void", []string{"i64", "i64"}},
+		{"jc_date_getTime", "i64", []string{"i64"}},
+		{"jc_date_setTime", "void", []string{"i64", "i64"}},
+		{"jc_date_before", "i32", []string{"i64", "i64"}},
+		{"jc_date_after", "i32", []string{"i64", "i64"}},
+		{"jc_date_compareTo", "i32", []string{"i64", "i64"}},
+		{"jc_date_equals", "i32", []string{"i64", "i64"}},
+		{"jc_date_hashCode", "i32", []string{"i64"}},
+		{"jc_date_toString", "i64", []string{"i64"}},
+		{"jc_timezone_getDefault", "i64", nil},
+		{"jc_timezone_getTimeZone", "i64", []string{"i64"}},
+		{"jc_timezone_getID", "i64", []string{"i64"}},
+		{"jc_timezone_getOffset", "i32", []string{"i64", "i64"}},
+		{"jc_sdf_init", "void", []string{"i64", "i64"}},
+		{"jc_sdf_init_locale", "void", []string{"i64", "i64", "i64"}},
+		{"jc_sdf_setTimeZone", "void", []string{"i64", "i64"}},
+		{"jc_sdf_getTimeZone", "i64", []string{"i64"}},
+		{"jc_sdf_applyPattern", "void", []string{"i64", "i64"}},
+		{"jc_sdf_format_date", "i64", []string{"i64", "i64"}},
+		{"jc_sdf_format_obj", "i64", []string{"i64", "i64"}},
+		{"jc_sdf_parse", "i64", []string{"i64", "i64"}},
+		{"jc_df_init", "void", []string{"i64", "i64"}},
+		{"jc_df_init_default", "void", []string{"i64"}},
+		{"jc_df_init_percent", "void", []string{"i64"}},
+		{"jc_df_format_double", "i64", []string{"i64", "i64"}},
+		{"jc_df_format_long", "i64", []string{"i64", "i64"}},
+		{"jc_df_format_obj", "i64", []string{"i64", "i64"}},
+		{"jc_df_parse", "i64", []string{"i64", "i64"}},
+		{"jc_numberformat_default", "i64", nil},
+		{"jc_numberformat_percent", "i64", nil},
+		{"jc_format_date_conv", "i64", []string{"i64", "i32"}},
+
+		{"jc_pq_init", "void", []string{"i64"}},
+		{"jc_pq_init_cmp", "void", []string{"i64", "i64"}},
+		{"jc_pq_add", "i32", []string{"i64", "i64"}},
+		{"jc_pq_peek", "i64", []string{"i64"}},
+		{"jc_pq_poll", "i64", []string{"i64"}},
+		{"jc_pq_remove_obj", "i32", []string{"i64", "i64"}},
+		{"jc_pq_contains", "i32", []string{"i64", "i64"}},
+		{"jc_pq_size", "i32", []string{"i64"}},
+		{"jc_pq_isEmpty", "i32", []string{"i64"}},
+		{"jc_pq_clear", "void", []string{"i64"}},
+		{"jc_pq_iterator", "i64", []string{"i64"}},
+		{"jc_pq_to_array", "i64", []string{"i64", "i64"}},
+		{"jc_pq_to_string", "i64", []string{"i64"}},
+		{"jc_coll_peek", "i64", []string{"i64"}},
+		{"jc_coll_poll", "i64", []string{"i64"}},
+		{"jc_coll_element", "i64", []string{"i64"}},
+		{"jc_coll_remove_head", "i64", []string{"i64"}},
+		{"jc_coll_size", "i32", []string{"i64"}},
+		{"jc_coll_isEmpty", "i32", []string{"i64"}},
+		{"jc_coll_add", "i32", []string{"i64", "i64"}},
+		{"jc_coll_contains", "i32", []string{"i64", "i64"}},
+		{"jc_coll_remove_obj", "i32", []string{"i64", "i64"}},
+		{"jc_coll_clear", "void", []string{"i64"}},
+		{"jc_coll_iterator", "i64", []string{"i64"}},
+		{"jc_coll_to_array", "i64", []string{"i64", "i64"}},
+		{"jc_coll_to_string", "i64", []string{"i64"}},
+		{"jc_comparator_natural", "i64", nil},
+		{"jc_natural_compare", "i32", []string{"i64", "i64"}},
+		{"jc_comparator_comparing", "i64", []string{"i64"}},
+		{"jc_comparator_comparing_int", "i64", []string{"i64"}},
+		{"jc_comparator_then_comparing", "i64", []string{"i64", "i64"}},
+		{"jc_comparator_then_comparing_int", "i64", []string{"i64", "i64"}},
+		{"jc_comparator_reversed_cmp", "i64", []string{"i64"}},
+
+		{"jc_comparator_reverse", "i64", nil},
+		{"jc_stream_source", "i64", []string{"i64"}},
+		{"jc_stream_source_parallel", "i64", []string{"i64"}},
+		{"jc_stream_parallel", "i64", []string{"i64"}},
+		{"jc_stream_sequential", "i64", []string{"i64"}},
+		{"jc_stream_isParallel", "i32", []string{"i64"}},
+
+		{"jc_stream_of_array", "i64", []string{"i64"}},
+		{"jc_stream_map", "i64", []string{"i64", "i64"}},
+		{"jc_stream_reduce", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_stream_reduce_opt", "i64", []string{"i64", "i64"}},
+		{"jc_stream_filter", "i64", []string{"i64", "i64"}},
+		{"jc_stream_forEach", "void", []string{"i64", "i64"}},
+		{"jc_stream_count", "i32", []string{"i64"}},
+		{"jc_stream_sorted", "i64", []string{"i64"}},
+		{"jc_stream_sorted_cmp", "i64", []string{"i64", "i64"}},
+		{"jc_stream_distinct", "i64", []string{"i64"}},
+		{"jc_stream_limit", "i64", []string{"i64", "i32"}},
+		{"jc_stream_skip", "i64", []string{"i64", "i32"}},
+		{"jc_stream_collect", "i64", []string{"i64", "i64"}},
+		{"jc_stream_anyMatch", "i32", []string{"i64", "i64"}},
+		{"jc_stream_allMatch", "i32", []string{"i64", "i64"}},
+		{"jc_stream_noneMatch", "i32", []string{"i64", "i64"}},
+		{"jc_stream_findFirst", "i64", []string{"i64"}},
+		{"jc_stream_toArray", "i64", []string{"i64"}},
+		{"jc_stream_toArray_fill", "i64", []string{"i64", "i64"}},
+		{"jc_stream_mapToInt", "i64", []string{"i64", "i64"}},
+		{"jc_intstream_range", "i64", []string{"i32", "i32", "i32"}},
+		{"jc_intstream_of_array", "i64", []string{"i64"}},
+		{"jc_intstream_map", "i64", []string{"i64", "i64"}},
+		{"jc_intstream_sum", "i32", []string{"i64"}},
+		{"jc_optint_isPresent", "i32", []string{"i64"}},
+		{"jc_optint_get", "i32", []string{"i64"}},
+		{"jc_optint_orElse", "i32", []string{"i64", "i32"}},
+		{"jc_intstream_maxopt", "i64", []string{"i64"}},
+		{"jc_intstream_minopt", "i64", []string{"i64"}},
+
+		{"jc_intstream_max", "i32", []string{"i64"}},
+		{"jc_intstream_min", "i32", []string{"i64"}},
+		{"jc_intstream_boxed", "i64", []string{"i64"}},
+		{"jc_intstream_toArray", "i64", []string{"i64"}},
+		{"jc_collector_toList", "i64", nil},
+		{"jc_collector_toSet", "i64", nil},
+		{"jc_collector_joining", "i64", nil},
+		{"jc_collector_joining_sep", "i64", []string{"i64"}},
+		{"jc_collector_joining3", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_collector_counting", "i64", nil},
+
+		{"jc_sb_insert_str", "void", []string{"i64", "i32", "i64"}},
+		{"jc_list_remove_first", "i64", []string{"i64"}},
+		{"jc_list_remove_last", "i64", []string{"i64"}},
+		{"jc_list_peek_first", "i64", []string{"i64"}},
+		{"jc_list_peek_last", "i64", []string{"i64"}},
+		{"jc_list_get_first", "i64", []string{"i64"}},
+		{"jc_list_get_last", "i64", []string{"i64"}},
+		{"jc_list_push", "void", []string{"i64", "i64"}},
+		{"jc_list_poll", "i64", []string{"i64"}},
+		{"jc_list_pop", "i64", []string{"i64"}},
+		{"jc_list_poll_last", "i64", []string{"i64"}},
+
+		{"jc_sb_insert_char", "void", []string{"i64", "i32", "i32"}},
+		{"jc_sb_delete_range", "void", []string{"i64", "i32", "i32"}},
+		{"jc_sb_delete_char_at", "void", []string{"i64", "i32"}},
+		{"jc_sb_set_char_at", "void", []string{"i64", "i32", "i32"}},
+		{"jc_sb_char_at", "i32", []string{"i64", "i32"}},
+		{"jc_sb_index_of_str", "i32", []string{"i64", "i64"}},
+		{"jc_sb_index_of_str_from", "i32", []string{"i64", "i64", "i32"}},
+		{"jc_sb_last_index_of_str", "i32", []string{"i64", "i64"}},
+		{"jc_sb_capacity", "i32", []string{"i64"}},
+		{"jc_sb_ensure_capacity", "void", []string{"i64", "i32"}},
+		{"jc_sb_insert_int", "void", []string{"i64", "i32", "i32"}},
+		{"jc_sb_insert_long", "void", []string{"i64", "i32", "i64"}},
+		{"jc_sb_code_point_at", "i32", []string{"i64", "i32"}},
+		{"jc_sb_append_seq", "void", []string{"i64", "i64"}},
+		{"jc_sb_append_chars_range", "void", []string{"i64", "i64", "i32", "i32"}},
+
+		{"jc_sb_substring", "i64", []string{"i64", "i32", "i32"}},
+		{"jc_sb_substring_from", "i64", []string{"i64", "i32"}},
+		{"jc_sb_insert_obj", "void", []string{"i64", "i32", "i64"}},
+		{"jc_sb_replace_range", "void", []string{"i64", "i32", "i32", "i64"}},
+		{"jc_sb_set_length", "void", []string{"i64", "i32"}},
+		{"jc_sb_append_chars", "void", []string{"i64", "i64"}},
+		{"jc_arrays_as_list", "i64", []string{"i64"}},
+		{"jc_arrays_copy_of", "i64", []string{"i64", "i32"}},
+		{"jc_arrays_copy_of_range", "i64", []string{"i64", "i32", "i32"}},
+		{"jc_arrays_to_string_obj", "i64", []string{"i64"}},
+		{"jc_arrays_to_string_int", "i64", []string{"i64"}},
+		{"jc_arrays_to_string_long", "i64", []string{"i64"}},
+		{"jc_arrays_to_string_char", "i64", []string{"i64"}},
+		{"jc_arrays_to_string_byte", "i64", []string{"i64"}},
+		{"jc_arrays_to_string_short", "i64", []string{"i64"}},
+		{"jc_arrays_to_string_boolean", "i64", []string{"i64"}},
+		{"jc_arrays_to_string_double", "i64", []string{"i64"}},
+		{"jc_arrays_to_string_float", "i64", []string{"i64"}},
+		{"jc_collections_min", "i64", []string{"i64"}},
+		{"jc_collections_max", "i64", []string{"i64"}},
+		{"jc_collections_min_cmp", "i64", []string{"i64", "i64"}},
+		{"jc_collections_max_cmp", "i64", []string{"i64", "i64"}},
+		{"jc_math_floorMod_i", "i32", []string{"i32", "i32"}},
+		{"jc_math_floorMod_l", "i64", []string{"i64", "i64"}},
+		{"jc_math_floorDiv_i", "i32", []string{"i32", "i32"}},
+		{"jc_math_addExact_i", "i32", []string{"i32", "i32"}},
+		{"jc_math_multiplyExact_i", "i32", []string{"i32", "i32"}},
+		{"jc_math_toIntExact", "i32", []string{"i64"}},
+		{"jc_math_sum_i", "i32", []string{"i32", "i32"}},
+		{"jc_math_sum_l", "i64", []string{"i64", "i64"}},
+
+		{"jc_require_nonnull", "i64", []string{"i64"}},
+		{"jc_obj_isnull", "i32", []string{"i64"}},
+		{"jc_obj_nonnull", "i32", []string{"i64"}},
+		{"jc_str_init_bytes", "void", []string{"i64", "i64"}},
+		{"jc_str_init_bytes_charset", "void", []string{"i64", "i64", "i64"}},
+		{"jc_str_getbytes_utf8", "i64", []string{"i64"}},
+		{"jc_str_getbytes_charset", "i64", []string{"i64", "i64"}},
+		{"jc_format", "i64", []string{"i64", "i64"}},
+		{"jc_format_locale", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_system_getProperty", "i64", []string{"i64"}},
+		{"jc_system_getPropertyOr", "i64", []string{"i64", "i64"}},
+		{"jc_system_getenv", "i64", []string{"i64"}},
+	}
+	for _, f := range list {
+		m.Extern(f.name, f.ret, f.params, false)
+	}
+}
+
+func (w *World) classIndex() map[string]int {
+	idx := map[string]int{}
+	for i, n := range w.Order {
+		idx[n] = i
+	}
+	return idx
+}
+
+func (w *World) emitClassMeta(m *llvm.Module) {
+	idx := w.classIndex()
+	for _, name := range w.Order {
+		ci := w.Classes[name]
+		nameRef := fmt.Sprintf("@.name.%d", idx[name])
+		super := "ptr null"
+		if ci.Sup != nil {
+			if _, ok := idx[ci.Sup.Name]; ok {
+				super = "ptr @" + classSym(ci.Sup.Name)
+			}
+		}
+		kind := 0
+		size := ci.Size
+		if ci.IsArray {
+			kind = 1
+			size = arrayHeaderSize
+		}
+		if ci.IsIface {
+			kind = 0
+			size = 0
+		}
+		vtLen := len(ci.VTable)
+		vt := "ptr null"
+		if vtLen > 0 {
+			vt = "ptr @" + vtableSym(name)
+			var sb strings.Builder
+			fmt.Fprintf(&sb, "@%s = internal global [%d x ptr] [", vtableSym(name), vtLen)
+			for i, mi := range ci.VTable {
+				if i > 0 {
+					sb.WriteString(", ")
+				}
+				if mi == nil || !w.IsReached(mi.Sym) {
+					sb.WriteString("ptr null")
+				} else {
+					sb.WriteString("ptr @" + mi.Sym)
+				}
+			}
+			sb.WriteString("]")
+			m.AddGlobal(sb.String())
+		}
+		comp := "ptr null"
+		if ci.Elem != nil {
+			if _, ok := idx[ci.Elem.Name]; ok {
+				comp = "ptr @" + classSym(ci.Elem.Name)
+			}
+		}
+		ifaces := "ptr null"
+		ifCount := 0
+		var maps []string
+		for i, im := range ci.IfaceMaps {
+			methods := fmt.Sprintf("@%s_%d", ifaceSym(name), i)
+			var entries []string
+			for _, mm := range im.Methods {
+				if !w.IsReached(mm.Sym) {
+					continue
+				}
+				entries = append(entries, fmt.Sprintf("%%jc_iface_method { ptr @raw.%d, ptr @raw.%d, ptr @%s }",
+					w.RawID(mm.Name), w.RawID(mm.Desc), mm.Sym))
+			}
+			if len(entries) == 0 {
+				continue
+			}
+			m.AddGlobal(fmt.Sprintf("%s = internal global [%d x %%jc_iface_method] [%s]",
+				methods, len(entries), strings.Join(entries, ", ")))
+			maps = append(maps, fmt.Sprintf("%%jc_iface_map { ptr @%s, i32 %d, i32 0, ptr %s }",
+				classSym(im.Iface.Name), len(entries), methods))
+		}
+		if len(maps) > 0 {
+			ifaces = "ptr @" + ifaceSym(name)
+			ifCount = len(maps)
+			m.AddGlobal(fmt.Sprintf("@%s = internal global [%d x %%jc_iface_map] [%s]",
+				ifaceSym(name), ifCount, strings.Join(maps, ", ")))
+		}
+		m.AddGlobal(fmt.Sprintf("@%s = internal global %%jc_class { ptr %s, %s, i32 %d, i32 %d, i32 %d, i32 0, %s, %s, %s, i32 %d, i32 0 }",
+			classSym(name), nameRef, super, kind, size, vtLen, vt, comp, ifaces, ifCount))
+	}
+}
+
+func (w *World) emitStatics(m *llvm.Module) {
+	for _, name := range w.Order {
+		ci := w.Classes[name]
+		keys := make([]string, 0, len(ci.Statics))
+		for k := range ci.Statics {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			sf := ci.Statics[k]
+			m.AddGlobal(fmt.Sprintf("@%s = internal global i64 0", sf.Sym))
+		}
+	}
+}
+
+func (w *World) emitDataStrings(m *llvm.Module) {
+	idx := w.classIndex()
+	for _, name := range w.Order {
+		m.AddGlobal(fmt.Sprintf("@.name.%d = private unnamed_addr constant %s",
+			idx[name], cStringLit(name)))
+	}
+	for i, s := range w.RawOrder {
+		m.AddGlobal(fmt.Sprintf("@raw.%d = private unnamed_addr constant %s", i, cStringLit(s)))
+	}
+	for i, s := range w.StrOrder {
+		m.AddGlobal(fmt.Sprintf("@.strdata.%d = private unnamed_addr constant %s", i, cStringLit(s)))
+		m.AddGlobal(fmt.Sprintf("@str.%d = internal global i64 0", i))
+	}
+}
+
+func (w *World) emitClassTable(m *llvm.Module) {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "@jc_classes = internal global [%d x ptr] [", len(w.Order))
+	for i, name := range w.Order {
+		if i > 0 {
+			sb.WriteString(", ")
+		}
+		sb.WriteString("ptr @" + classSym(name))
+	}
+	sb.WriteString("]")
+	m.AddGlobal(sb.String())
+}
+
+func (w *World) emitProgramInit(m *llvm.Module) {
+	fn := m.Function("jc_program_init", "void", nil)
+	b := fn.Cur()
+	for i, s := range w.StrOrder {
+		v := b.Call("i64", "@jc_string_from_utf8", llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@.strdata.%d", i)},
+			llvm.Arg{Type: "i32", Val: fmt.Sprint(len(s))})
+		b.Store("i64", v, fmt.Sprintf("@str.%d", i))
+	}
+	// Constant static fields (strings need the runtime).
+	for _, name := range w.Order {
+		ci := w.Classes[name]
+		keys := make([]string, 0, len(ci.Statics))
+		for k := range ci.Statics {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			sf := ci.Statics[k]
+			if sf.Const == nil {
+				continue
+			}
+			switch v := sf.Const.(type) {
+			case int32:
+				b.Store("i64", fmt.Sprint(int64(v)), "@"+sf.Sym)
+			case int64:
+				b.Store("i64", fmt.Sprint(v), "@"+sf.Sym)
+			case float32:
+				b.Store("i64", fmt.Sprint(int64(math.Float32bits(v))), "@"+sf.Sym)
+			case float64:
+				b.Store("i64", fmt.Sprint(int64(math.Float64bits(v))), "@"+sf.Sym)
+			case string:
+				id := w.StrID(v)
+				b.Store("i64", b.Load("i64", fmt.Sprintf("@str.%d", id)), "@"+sf.Sym)
+			}
+		}
+	}
+	// Class initialisation is lazy: only the entry class is initialised here.
+	if w.MainClassInfo != nil {
+		b.CallVoid("@" + ensureSym(w.MainClassInfo.Name))
+	}
+	if w.Traces {
+		b.CallVoid("@jc_enable_traces")
+	}
+	b.RetVoid()
+}
+
+// classInitOrder returns classes with superclasses and interfaces first.
+func (w *World) classInitOrder() []*ClassInfo {
+	var out []*ClassInfo
+	seen := map[string]bool{}
+	var visit func(ci *ClassInfo)
+	visit = func(ci *ClassInfo) {
+		if ci == nil || seen[ci.Name] {
+			return
+		}
+		seen[ci.Name] = true
+		visit(ci.Sup)
+		for _, in := range ci.Ifaces {
+			visit(in)
+		}
+		out = append(out, ci)
+	}
+	for _, name := range w.Order {
+		visit(w.Classes[name])
+	}
+	return out
+}
+
+// emitClassInits emits one guarded initialiser per touched class.
+func (w *World) emitClassInits(m *llvm.Module) {
+	for _, name := range w.Order {
+		ci := w.Classes[name]
+		if ci.CF == nil || !w.InitSet[name] {
+			continue
+		}
+		m.AddGlobal(fmt.Sprintf("@%s = internal global i32 0", initFlagSym(name)))
+		fn := m.Function(ensureSym(name), "void", nil)
+		b := fn.Cur()
+		flag := "@" + initFlagSym(name)
+		v := b.Load("i32", flag)
+		done := b.Icmp("ne", "i32", v, "0")
+		b.CondBr(done, "ret", "run")
+		run := fn.Block("run")
+		run.Store("i32", "1", flag)
+		if ci.Sup != nil && ci.Sup.CF != nil && w.InitSet[ci.Sup.Name] {
+			run.CallVoid("@" + ensureSym(ci.Sup.Name))
+		}
+		if ci.Clinit != "" && w.IsReached(ci.Clinit) {
+			run.CallVoid("@" + ci.Clinit)
+		}
+		run.Br("ret")
+		ret := fn.Block("ret")
+		ret.RetVoid()
+	}
+}
+
+func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym string, reflectCount int, resSym string, resCount int, proxySym string, proxyCount int, annoSym string, annoCount int) {
+	main := w.MainClassInfo
+	if main == nil || main.CF == nil {
+		return
+	}
+	mi := main.Methods["main([Ljava/lang/String;)V"]
+	if mi == nil || mi.Static == false || mi.M.Code == nil {
+		return
+	}
+	fn := m.Function("main", "i32", []llvm.Arg{{Type: "i32"}, {Type: "ptr"}})
+	b := fn.Cur()
+	b.CallVoid("@jc_register_classes", llvm.Arg{Type: "ptr", Val: "@jc_classes"},
+		llvm.Arg{Type: "i32", Val: fmt.Sprint(len(w.Order))})
+	if reflectCount > 0 {
+		b.CallVoid("@jc_register_reflection", llvm.Arg{Type: "ptr", Val: reflectSym},
+			llvm.Arg{Type: "i32", Val: fmt.Sprint(reflectCount)})
+	}
+	if resCount > 0 {
+		b.CallVoid("@jc_register_resources", llvm.Arg{Type: "ptr", Val: resSym},
+			llvm.Arg{Type: "i32", Val: fmt.Sprint(resCount)})
+	}
+	if proxyCount > 0 {
+		b.CallVoid("@jc_register_proxy_methods", llvm.Arg{Type: "ptr", Val: proxySym},
+			llvm.Arg{Type: "i32", Val: fmt.Sprint(proxyCount)})
+	}
+	if annoCount > 0 {
+		b.CallVoid("@jc_register_annotations", llvm.Arg{Type: "ptr", Val: annoSym},
+			llvm.Arg{Type: "i32", Val: fmt.Sprint(annoCount)})
+	}
+	b.CallVoid("@jc_init")
+	if runCount > 0 {
+		b.CallVoid("@jc_register_run_entries", llvm.Arg{Type: "ptr", Val: runSym},
+			llvm.Arg{Type: "i32", Val: fmt.Sprint(runCount)})
+	}
+	b.CallVoid("@jc_program_init")
+	var argv llvm.Arg
+	if len(mi.Sig.Params) == 1 {
+		arr := "@" + classSym("[Ljava/lang/String;")
+		if _, ok := w.Classes["[Ljava/lang/String;"]; ok {
+			argv = llvm.Arg{Type: "i64", Val: b.Call("i64", "@jc_make_args",
+				llvm.Arg{Type: "i32", Val: "%a0"}, llvm.Arg{Type: "ptr", Val: "%a1"},
+				llvm.Arg{Type: "ptr", Val: arr})}
+		} else {
+			argv = llvm.Arg{Type: "i64", Val: "0"}
+		}
+	} else {
+		argv = llvm.Arg{Type: "i64", Val: "0"}
+	}
+	b.CallVoid("@"+mi.Sym, argv)
+	b.CallVoid("@jc_print_flush")
+	b.Ret("i32", "0")
+}
+
+// cStringLit renders a NUL terminated LLVM constant string.
+func cStringLit(s string) string {
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("c\"%s\\00\"", escapeIR(s)))
+	return fmt.Sprintf("[%d x i8] %s", len(s)+1, sb.String())
+}
+
+func escapeIR(s string) string {
+	var sb strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 0x20 && c < 0x7f && c != '"' && c != '\\' {
+			sb.WriteByte(c)
+			continue
+		}
+		sb.WriteString(fmt.Sprintf("\\%02X", c))
+	}
+	return sb.String()
+}

@@ -1,0 +1,462 @@
+package compile
+
+import (
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/h4kbas/jc/internal/classfile"
+)
+
+// Reachable computes the set of methods that must be emitted, starting at the
+// entry point. Only reached methods are lowered, which keeps unrelated library
+// code (and its JDK dependencies) out of the compilation.
+func (w *World) Reachable(entry *MethodInfo) error {
+	w.Reached = map[string]bool{}
+	w.InitSet = map[string]bool{}
+	queue := []*MethodInfo{}
+	cur := "entry"
+	add := func(mi *MethodInfo) {
+		if mi == nil || mi.M == nil || mi.M.Code == nil || mi.Abstract {
+			return
+		}
+		if w.Reached[mi.Sym] {
+			return
+		}
+		if os.Getenv("JC_REACH") != "" {
+			fmt.Fprintf(os.Stderr, "REACH %s.%s%s <- %s\n", mi.Owner.Name, mi.Name, mi.Desc, cur)
+		}
+		w.Reached[mi.Sym] = true
+		queue = append(queue, mi)
+	}
+	addInit := func(ci *ClassInfo) {
+		for c := ci; c != nil && c.CF != nil; c = c.Sup {
+			if w.InitSet[c.Name] {
+				break
+			}
+			w.InitSet[c.Name] = true
+			if c.Clinit != "" {
+				add(c.Methods["<clinit>()V"])
+			}
+		}
+	}
+
+	addImpls := func(name, desc string) {
+		for _, n := range w.Order {
+			c := w.Classes[n]
+			if c.CF == nil || c.Methods == nil {
+				continue
+			}
+			if m, ok := c.Methods[name+desc]; ok && !m.Static && !m.Abstract {
+				add(m)
+			}
+		}
+	}
+
+	add(entry)
+	if entry != nil {
+		addInit(entry.Owner)
+	}
+	for _, pm := range w.ProxyMethods {
+		w.Reached[pm.sym] = true
+	}
+	if w.CmpMethod != nil {
+		w.Reached[w.CmpMethod.Sym] = true
+	}
+	for _, ai := range w.annoClasses {
+		for _, mi := range ai.Method {
+			w.Reached[mi.Sym] = true
+		}
+	}
+
+	drain := func() error {
+		for len(queue) > 0 {
+			mi := queue[0]
+			queue = queue[1:]
+			cur = mi.Owner.Name + "." + mi.Name + mi.Desc
+
+			// Virtual dispatch may reach any override in a loaded subclass.
+			if !mi.Static && mi.Name != "<init>" && mi.Name != "<clinit>" {
+				for _, name := range w.Order {
+					c := w.Classes[name]
+					if c.CF == nil || c.Methods == nil {
+						continue
+					}
+					if om, ok := c.Methods[mi.Key()]; ok && om != mi {
+						add(om)
+					}
+				}
+			}
+
+			ins, err := classfile.Decode(mi.M.Code.Bytes)
+			if err != nil {
+				return fmt.Errorf("%s.%s: %w", mi.Owner.Name, mi.Name, err)
+			}
+			for _, in := range ins {
+				switch in.Op {
+				case classfile.OpInvokevirtual, classfile.OpInvokespecial, classfile.OpInvokestatic, classfile.OpInvokeinterface:
+					owner, name, desc := mi.Owner.CF.Pool.Member(in.Idx)
+					if owner == "" {
+						continue
+					}
+					if intr := w.intrinsicFor(owner, name, desc); intr != nil {
+						if strings.HasPrefix(intr.Sym, "jc_reflect_") {
+							w.reflection = true
+						}
+						if strings.HasPrefix(intr.Sym, "jc_resource") ||
+							strings.HasPrefix(intr.Sym, "jc_class_resource") ||
+							strings.HasPrefix(intr.Sym, "jc_classloader") ||
+							strings.HasPrefix(intr.Sym, "jc_props") ||
+							strings.HasPrefix(intr.Sym, "jc_service") {
+							w.needsResources = true
+						}
+						if intr.Sym == "jc_exec_submit" {
+							addImpls("call", "()Ljava/lang/Object;")
+							w.mustClass("java/util/concurrent/Callable")
+						}
+						if intr.Sym == "jc_exec_execute" || intr.Sym == "jc_exec_submit_runnable" {
+							addImpls("run", "()V")
+							w.mustClass("java/lang/Runnable")
+						}
+						if strings.HasPrefix(intr.Sym, "jc_class_getAnnotation") ||
+							strings.HasPrefix(intr.Sym, "jc_class_isAnnotationPresent") ||
+							strings.HasPrefix(intr.Sym, "jc_class_getAnnotations") ||
+							strings.HasPrefix(intr.Sym, "jc_member_getAnnotation") ||
+							strings.HasPrefix(intr.Sym, "jc_member_isAnnotationPresent") ||
+							strings.HasPrefix(intr.Sym, "jc_member_getAnnotations") {
+							w.reflection = true
+						}
+						if intr.Sym == "jc_proxy_new_instance" || intr.Sym == "jc_proxy_new" {
+							addImpls("invoke", "(Ljava/lang/Object;Ljava/lang/reflect/Method;[Ljava/lang/Object;)Ljava/lang/Object;")
+							w.mustClass("java/lang/reflect/InvocationHandler")
+							w.mustClass("java/lang/reflect/Method")
+						}
+						if strings.HasPrefix(intr.Sym, "jc_service_load") {
+							w.reflection = true
+							w.mustClass("java/util/ServiceLoader")
+						}
+						for _, req := range intr.Requires {
+							w.mustClass(req)
+						}
+						// Thread.start dispatches to every reachable run() override.
+						if strings.HasPrefix(intr.Sym, "jc_reflect_member_param") ||
+							intr.Sym == "jc_class_isPrimitive" || intr.Sym == "jc_class_getComponentType" ||
+							intr.Sym == "jc_array_newInstance" {
+							for _, prim := range []string{"int", "long", "short", "byte", "char",
+								"boolean", "float", "double", "void"} {
+								w.mustClass(prim)
+							}
+							w.mustClass("[Ljava/lang/Class;")
+							for _, arr := range []string{"[I", "[J", "[S", "[B", "[C", "[Z", "[F", "[D",
+								"[Ljava/lang/Object;", "[Ljava/lang/String;"} {
+								w.mustClass(arr)
+							}
+						}
+						if intr.Sym == "jc_files_find" || intr.Sym == "jc_files_find_opts" {
+							addImpls("test", "(Ljava/lang/Object;Ljava/lang/Object;)Z")
+							w.mustClass("java/util/function/BiPredicate")
+							w.mustClass("java/nio/file/attribute/BasicFileAttributes")
+						}
+						if intr.Sym == "jc_files_walkFileTree" {
+							addImpls("visitFile", "(Ljava/nio/file/Path;Ljava/nio/file/attribute/BasicFileAttributes;)Ljava/nio/file/FileVisitResult;")
+							addImpls("preVisitDirectory", "(Ljava/nio/file/Path;Ljava/nio/file/attribute/BasicFileAttributes;)Ljava/nio/file/FileVisitResult;")
+							addImpls("postVisitDirectory", "(Ljava/nio/file/Path;Ljava/io/IOException;)Ljava/nio/file/FileVisitResult;")
+							addImpls("visitFileFailed", "(Ljava/nio/file/Path;Ljava/io/IOException;)Ljava/nio/file/FileVisitResult;")
+							for _, c := range []string{"java/nio/file/FileVisitor", "java/nio/file/SimpleFileVisitor",
+								"java/nio/file/FileVisitResult", "java/nio/file/attribute/BasicFileAttributes",
+								"java/io/IOException", "java/io/FileNotFoundException"} {
+								w.mustClass(c)
+							}
+						}
+						if intr.Sym == "jc_print_stack_trace" || intr.Sym == "jc_throwable_getStackTrace" {
+							w.Traces = true
+							w.mustClass("[Ljava/lang/StackTraceElement;")
+						}
+						if intr.Sym == "jc_thread_start" {
+							addImpls("run", "()V")
+							w.mustClass("java/lang/Thread")
+							w.mustClass("java/lang/Runnable")
+						}
+						// Sorting calls Comparable.compareTo dynamically.
+						if intr.Sym == "jc_arrays_sort_obj_cmp" || intr.Sym == "jc_arrays_sort_obj_cmp_all" {
+							addImpls("compare", "(Ljava/lang/Object;Ljava/lang/Object;)I")
+							w.mustClass("java/util/Comparator")
+						}
+						if intr.Sym == "jc_arrays_sort_obj" || intr.Sym == "jc_arrays_sort_obj_all" ||
+							intr.Sym == "jc_collections_sort" {
+							addImpls("compareTo", "(Ljava/lang/Object;)I")
+							w.mustClass("java/lang/Comparable")
+						}
+						if intr.Sym == "jc_collections_min" || intr.Sym == "jc_collections_max" {
+							addImpls("compareTo", "(Ljava/lang/Object;)I")
+							w.mustClass("java/lang/Comparable")
+						}
+						if intr.Sym == "jc_collections_min_cmp" || intr.Sym == "jc_collections_max_cmp" {
+							addImpls("compare", "(Ljava/lang/Object;Ljava/lang/Object;)I")
+							w.mustClass("java/util/Comparator")
+						}
+						if intr.Sym == "jc_collections_sort_cmp" {
+							addImpls("compare", "(Ljava/lang/Object;Ljava/lang/Object;)I")
+							w.mustClass("java/util/Comparator")
+						}
+						if intr.Sym == "jc_optional_ifPresent" {
+							addImpls("accept", "(Ljava/lang/Object;)V")
+							w.mustClass("java/util/function/Consumer")
+						}
+						if intr.Sym == "jc_optional_orElseGet" {
+							addImpls("get", "()Ljava/lang/Object;")
+							w.mustClass("java/util/function/Supplier")
+						}
+						if intr.Sym == "jc_tree_init_cmp" || intr.Sym == "jc_treeset_init_cmp" {
+							addImpls("compare", "(Ljava/lang/Object;Ljava/lang/Object;)I")
+							w.mustClass("java/util/Comparator")
+						}
+						switch intr.Sym {
+						case "jc_tree_put", "jc_tree_get", "jc_tree_contains", "jc_tree_remove",
+							"jc_treeset_add", "jc_treeset_remove", "jc_treeset_contains":
+							addImpls("compareTo", "(Ljava/lang/Object;)I")
+							w.mustClass("java/lang/Comparable")
+						}
+						switch intr.Sym {
+						case "jc_comparator_natural", "jc_comparator_reverse":
+							w.mustClass("java/util/Collections$ReverseComparator")
+							w.mustClass("java/util/Collections$NaturalComparator")
+						case "jc_stream_reduce", "jc_stream_reduce_opt":
+							addImpls("apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")
+							w.mustClass("java/util/function/BinaryOperator")
+						case "jc_stream_map", "jc_stream_mapToInt":
+							addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
+							addImpls("applyAsInt", "(Ljava/lang/Object;)I")
+							w.mustClass("java/util/function/Function")
+							w.mustClass("java/util/function/ToIntFunction")
+						case "jc_stream_filter", "jc_stream_anyMatch", "jc_stream_allMatch", "jc_stream_noneMatch":
+							addImpls("test", "(Ljava/lang/Object;)Z")
+							addImpls("test", "(I)Z")
+							w.mustClass("java/util/function/Predicate")
+							w.mustClass("java/util/function/IntPredicate")
+						case "jc_stream_forEach":
+							addImpls("accept", "(Ljava/lang/Object;)V")
+							addImpls("accept", "(I)V")
+							w.mustClass("java/util/function/Consumer")
+							w.mustClass("java/util/function/IntConsumer")
+						case "jc_intstream_map":
+							addImpls("applyAsInt", "(I)I")
+							w.mustClass("java/util/function/IntUnaryOperator")
+						case "jc_stream_sorted_cmp", "jc_stream_sorted":
+							addImpls("compare", "(Ljava/lang/Object;Ljava/lang/Object;)I")
+							addImpls("compareTo", "(Ljava/lang/Object;)I")
+							w.mustClass("java/util/Comparator")
+							w.mustClass("java/lang/Comparable")
+						case "jc_comparator_comparing", "jc_comparator_then_comparing":
+							addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
+							w.mustClass("java/util/function/Function")
+						case "jc_comparator_comparing_int", "jc_comparator_then_comparing_int":
+							addImpls("applyAsInt", "(Ljava/lang/Object;)I")
+							w.mustClass("java/util/function/ToIntFunction")
+						case "jc_cf_exceptionally":
+							addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
+							w.mustClass("java/util/function/Function")
+						case "jc_cf_handle":
+							addImpls("apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")
+							w.mustClass("java/util/function/BiFunction")
+						case "jc_cf_whenComplete":
+							addImpls("accept", "(Ljava/lang/Object;Ljava/lang/Object;)V")
+							w.mustClass("java/util/function/BiConsumer")
+						case "jc_map_computeIfAbsent":
+							addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
+							w.mustClass("java/util/function/Function")
+						case "jc_map_computeIfPresent", "jc_map_compute", "jc_map_merge",
+							"jc_map_replaceAll", "jc_map_search", "jc_map_search_threshold":
+							addImpls("apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")
+							w.mustClass("java/util/function/BiFunction")
+						case "jc_map_forEach":
+							addImpls("accept", "(Ljava/lang/Object;Ljava/lang/Object;)V")
+							w.mustClass("java/util/function/BiConsumer")
+						case "jc_chm_computeIfAbsent":
+							addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
+							w.mustClass("java/util/function/Function")
+						case "jc_chm_computeIfPresent", "jc_chm_compute", "jc_chm_merge":
+							addImpls("apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")
+							w.mustClass("java/util/function/BiFunction")
+						case "jc_barrier_init_action":
+							addImpls("run", "()V")
+							w.mustClass("java/lang/Runnable")
+						case "jc_pbq_add", "jc_pbq_take", "jc_pbq_poll", "jc_pbq_peek",
+							"jc_pbq_contains", "jc_pbq_remove", "jc_pbq_init_cmp":
+							addImpls("compareTo", "(Ljava/lang/Object;)I")
+							addImpls("compare", "(Ljava/lang/Object;Ljava/lang/Object;)I")
+							w.mustClass("java/lang/Comparable")
+							w.mustClass("java/util/Comparator")
+						case "jc_pq_add", "jc_pq_peek", "jc_pq_poll", "jc_pq_remove_obj", "jc_pq_contains", "jc_pq_init_cmp":
+							addImpls("compareTo", "(Ljava/lang/Object;)I")
+							addImpls("compare", "(Ljava/lang/Object;Ljava/lang/Object;)I")
+							addImpls("toString", "()Ljava/lang/String;")
+							w.mustClass("java/lang/Comparable")
+							w.mustClass("java/util/Comparator")
+						}
+						if stringifyIntrinsics[intr.Sym] {
+							addImpls("toString", "()Ljava/lang/String;")
+						}
+						// Runtime toString dispatches through vtable slot 0, so
+						// overrides must still be emitted.
+						switch name {
+						case "toString":
+							addImpls("toString", "()Ljava/lang/String;")
+						case "hashCode":
+							addImpls("hashCode", "()I")
+						case "equals":
+							addImpls("equals", "(Ljava/lang/Object;)Z")
+						}
+						continue
+					}
+					// Virtual/interface targets may not resolve statically;
+					// conservatively keep every matching implementation.
+					if (in.Op == classfile.OpInvokevirtual || in.Op == classfile.OpInvokeinterface) && name != "<init>" {
+						addImpls(name, desc)
+					}
+					callee, err := w.lookupMethod(owner, name, desc)
+					if err != nil {
+						continue // reported later if the method is actually lowered
+					}
+					add(callee)
+					if in.Op == classfile.OpInvokestatic || in.Op == classfile.OpInvokespecial {
+						if callee.Owner != nil {
+							addInit(callee.Owner)
+						}
+					}
+				case classfile.OpInvokedynamic:
+					if rm, ok := w.recordSite(mi.Owner.CF, in.Idx); ok {
+						w.mustClass(rm.Class)
+						for _, part := range rm.Parts {
+							w.mustClass(part.Type.Name)
+						}
+						continue
+					}
+					if concat, ok := w.concatSite(mi.Owner.CF, in.Idx); ok {
+						w.mustClass("java/lang/StringBuilder")
+						for _, s := range concat {
+							w.StrID(s)
+						}
+						// Concatenated operands are printed through toString.
+						addImpls("toString", "()Ljava/lang/String;")
+						continue
+					}
+					site, err := parseLambdaSite(mi.Owner.CF, in.Idx)
+					if err != nil {
+						continue // reported when the method is lowered
+					}
+					if site.Factory.Return.Kind == classfile.Object {
+						w.mustClass(site.Factory.Return.Name)
+					}
+					if site.ImplKind == 8 {
+						w.mustClass(site.ImplOwner)
+						if ctor, err := w.lookupMethod(site.ImplOwner, "<init>", ctorDescOf(site.ImplDesc)); err == nil {
+							add(ctor)
+							addInit(ctor.Owner)
+						}
+					} else if callee, err := w.lookupMethod(site.ImplOwner, site.ImplName, site.ImplDesc); err == nil {
+						add(callee)
+						if site.ImplKind != 5 && site.ImplKind != 9 {
+							addInit(callee.Owner)
+						}
+					}
+					// Bridge conversions may need box classes.
+					for _, t := range append(append([]classfile.Type{}, site.ImplSig.Params...), site.ImplSig.Return) {
+						if box := boxClassFor(t); box != "" && isPrimitiveType(t) {
+							w.mustClass(box)
+						}
+					}
+				case classfile.OpGetstatic, classfile.OpPutstatic:
+					owner, name, desc := mi.Owner.CF.Pool.Member(in.Idx)
+					if _, ok := staticFieldIntrinsic(owner, name); ok {
+						continue
+					}
+					if ci := w.mustClass(owner); ci != nil {
+						addInit(ci)
+						if _, err := w.StaticField(owner, name, desc); err != nil {
+							continue
+						}
+					}
+				case classfile.OpNew:
+					name := mi.Owner.CF.Pool.ClassName(in.Idx)
+					if ci := w.mustClass(name); ci != nil {
+						addInit(ci)
+					}
+				}
+			}
+		}
+		return nil
+	}
+	if err := drain(); err != nil {
+		return err
+	}
+	if w.reflection {
+		// Reflection may call any compiled method, so every method of every
+		// loaded class with a body becomes a root. Methods that were not
+		// reachable before this expansion may use JDK APIs we cannot lower;
+		// they are emitted as throwing stubs instead of failing the build.
+		base := map[string]bool{}
+		for sym := range w.Reached {
+			base[sym] = true
+		}
+		w.reflectionBase = base
+		for _, name := range w.Order {
+			ci := w.Classes[name]
+			if ci.CF == nil {
+				continue
+			}
+			addInit(ci)
+			for _, m := range ci.CF.Methods {
+				if m.Name == "<clinit>" || m.Code == nil {
+					continue
+				}
+				add(ci.Methods[m.Name+m.Descriptor])
+			}
+		}
+		if err := drain(); err != nil {
+			return err
+		}
+		w.reflectionOnly = map[string]bool{}
+		for sym := range w.Reached {
+			if !base[sym] {
+				w.reflectionOnly[sym] = true
+			}
+		}
+	}
+	return nil
+}
+
+// recordSite reports an ObjectMethods bootstrap, if the call site is one.
+func (w *World) recordSite(cf *classfile.Class, idx uint16) (*recordMethod, bool) {
+	bsmIdx, _, _ := cf.Pool.InvokeDynamic(idx)
+	bsm := cf.Bootstrap(bsmIdx)
+	if bsm == nil {
+		return nil, false
+	}
+	_, owner, _, _ := cf.Pool.MethodHandle(bsm.MethodHandle)
+	if owner != "java/lang/runtime/ObjectMethods" {
+		return nil, false
+	}
+	rm, err := parseRecordSite(cf, idx, bsm)
+	if err != nil {
+		return nil, false
+	}
+	return rm, true
+}
+
+// stringifyIntrinsics stringify their argument through dynamic toString.
+var stringifyIntrinsics = map[string]bool{
+	"jc_ps_print_obj":      true,
+	"jc_ps_println_obj":    true,
+	"jc_pw_print_object":   true,
+	"jc_pw_println_object": true,
+	"jc_list_to_string":    true,
+	"jc_map_to_string":     true,
+	"jc_set_to_string":     true,
+	"jc_string_join_array": true,
+	"jc_string_join_list":  true,
+	"jc_optional_toString": true,
+}
+
+// IsReached reports whether a method symbol must be emitted.
+func (w *World) IsReached(sym string) bool { return w.Reached[sym] }

@@ -1,0 +1,2984 @@
+package compile
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Intrinsic maps a JDK method to a runtime function.
+type Intrinsic struct {
+	Sym         string
+	Ret         string   // LLVM return type: void, i32, i64, ptr
+	Params      []string // runtime parameter types, receiver first for instance calls
+	Instance    bool
+	Recv        bool     // pass the receiver as the first runtime argument
+	ClassArg    bool     // insert the owning class pointer as the first runtime argument
+	StaticClass string   // append this class pointer as the last runtime argument
+	Requires    []string // classes that must be loaded for this intrinsic
+	DropArgs    bool     // consume Java arguments without passing them
+	Self        bool     // the Java method returns the receiver (StringBuilder.append)
+	Extra       []string // extra constant args appended to the call
+}
+
+type builtinDef struct {
+	Name    string
+	Super   string
+	Size    int
+	IsIface bool
+	// Methods lists interface signatures so itables work for JDK types that
+	// only exist as stubs.
+	Methods [][2]string
+}
+
+// builtinClasses registers the runtime-class layouts that the compiler emits
+// metadata for. Sizes must match the C structures in runtime/jc.h.
+func init() {
+	for name, def := range map[string]builtinDef{
+		"java/lang/Enum":                                              {Name: "java/lang/Enum", Super: "java/lang/Object", Size: 24},
+		"java/util/HashMap":                                           {Name: "java/util/HashMap", Super: "java/lang/Object", Size: 48},
+		"java/util/IdentityHashMap":                                   {Name: "java/util/IdentityHashMap", Super: "java/lang/Object", Size: 48},
+		"java/util/LinkedHashMap":                                     {Name: "java/util/LinkedHashMap", Super: "java/lang/Object", Size: 48},
+		"java/util/ArrayList":                                         {Name: "java/util/ArrayList", Super: "java/lang/Object", Size: 24},
+		"java/util/Iterator":                                          {Name: "java/util/Iterator", Super: "java/lang/Object", Size: 24},
+		"java/util/Set":                                               {Name: "java/util/Set", Super: "java/lang/Object", Size: 24},
+		"java/util/Map$Entry":                                         {Name: "java/util/Map$Entry", Super: "java/lang/Object", Size: 24},
+		"java/util/NoSuchElementException":                            {Name: "java/util/NoSuchElementException", Super: "java/lang/RuntimeException", Size: 24},
+		"java/util/Locale":                                            {Name: "java/util/Locale", Super: "java/lang/Object", Size: 16},
+		"java/io/Reader":                                              {Name: "java/io/Reader", Super: "java/lang/Object", Size: 16},
+		"java/io/StringReader":                                        {Name: "java/io/StringReader", Super: "java/io/Reader", Size: 16},
+		"java/io/BufferedReader":                                      {Name: "java/io/BufferedReader", Super: "java/io/Reader", Size: 16},
+		"java/io/InputStreamReader":                                   {Name: "java/io/InputStreamReader", Super: "java/io/Reader", Size: 16},
+		"java/io/Writer":                                              {Name: "java/io/Writer", Super: "java/lang/Object", Size: 16},
+		"java/io/StringWriter":                                        {Name: "java/io/StringWriter", Super: "java/io/Writer", Size: 16},
+		"java/util/regex/Pattern":                                     {Name: "java/util/regex/Pattern", Super: "java/lang/Object", Size: 16},
+		"java/util/regex/Matcher":                                     {Name: "java/util/regex/Matcher", Super: "java/lang/Object", Size: 16},
+		"java/math/BigDecimal":                                        {Name: "java/math/BigDecimal", Super: "java/lang/Number", Size: 16},
+		"java/math/BigInteger":                                        {Name: "java/math/BigInteger", Super: "java/lang/Number", Size: 16},
+		"java/io/File":                                                {Name: "java/io/File", Super: "java/lang/Object", Size: 16},
+		"java/io/InputStream":                                         {Name: "java/io/InputStream", Super: "java/lang/Object", Size: 16},
+		"java/io/FileInputStream":                                     {Name: "java/io/FileInputStream", Super: "java/io/InputStream", Size: 16},
+		"java/io/OutputStream":                                        {Name: "java/io/OutputStream", Super: "java/lang/Object", Size: 16},
+		"java/io/FileOutputStream":                                    {Name: "java/io/FileOutputStream", Super: "java/io/OutputStream", Size: 16},
+		"java/io/FileReader":                                          {Name: "java/io/FileReader", Super: "java/io/Reader", Size: 16},
+		"java/io/FileWriter":                                          {Name: "java/io/FileWriter", Super: "java/io/Writer", Size: 16},
+		"java/io/BufferedWriter":                                      {Name: "java/io/BufferedWriter", Super: "java/io/Writer", Size: 16},
+		"java/io/PrintWriter":                                         {Name: "java/io/PrintWriter", Super: "java/io/Writer", Size: 16},
+		"java/io/ByteArrayOutputStream":                               {Name: "java/io/ByteArrayOutputStream", Super: "java/io/OutputStream", Size: 16},
+		"java/io/ByteArrayInputStream":                                {Name: "java/io/ByteArrayInputStream", Super: "java/io/InputStream", Size: 16},
+		"java/io/DataOutputStream":                                    {Name: "java/io/DataOutputStream", Super: "java/io/OutputStream", Size: 16},
+		"java/io/DataInputStream":                                     {Name: "java/io/DataInputStream", Super: "java/io/InputStream", Size: 16},
+		"java/io/BufferedInputStream":                                 {Name: "java/io/BufferedInputStream", Super: "java/io/InputStream", Size: 16},
+		"java/io/BufferedOutputStream":                                {Name: "java/io/BufferedOutputStream", Super: "java/io/OutputStream", Size: 16},
+		"java/io/IOException":                                         {Name: "java/io/IOException", Super: "java/lang/Exception", Size: 24},
+		"java/io/FileNotFoundException":                               {Name: "java/io/FileNotFoundException", Super: "java/io/IOException", Size: 24},
+		"java/io/EOFException":                                        {Name: "java/io/EOFException", Super: "java/io/IOException", Size: 24},
+		"java/io/UnsupportedEncodingException":                        {Name: "java/io/UnsupportedEncodingException", Super: "java/io/IOException", Size: 24},
+		"java/lang/SecurityException":                                 {Name: "java/lang/SecurityException", Super: "java/lang/RuntimeException", Size: 24},
+		"java/lang/Thread":                                            {Name: "java/lang/Thread", Super: "java/lang/Object", Size: 16},
+		"java/lang/Record":                                            {Name: "java/lang/Record", Super: "java/lang/Object", Size: 8},
+		"java/util/Optional":                                          {Name: "java/util/Optional", Super: "java/lang/Object", Size: 16},
+		"java/util/OptionalInt":                                       {Name: "java/util/OptionalInt", Super: "java/lang/Object", Size: 24},
+		"java/util/zip/CRC32":                                         {Name: "java/util/zip/CRC32", Super: "java/lang/Object", Size: 16},
+		"java/util/zip/ZipEntry":                                      {Name: "java/util/zip/ZipEntry", Super: "java/lang/Object", Size: 16},
+		"java/util/zip/ZipOutputStream":                               {Name: "java/util/zip/ZipOutputStream", Super: "java/io/OutputStream", Size: 16},
+		"java/util/zip/ZipInputStream":                                {Name: "java/util/zip/ZipInputStream", Super: "java/io/InputStream", Size: 16},
+		"java/util/zip/ZipFile":                                       {Name: "java/util/zip/ZipFile", Super: "java/lang/Object", Size: 16},
+		"java/util/jar/JarFile":                                       {Name: "java/util/jar/JarFile", Super: "java/util/zip/ZipFile", Size: 16},
+		"jc/EntryEnum":                                                {Name: "jc/EntryEnum", Super: "java/lang/Object", Size: 24},
+		"java/util/zip/Deflater":                                      {Name: "java/util/zip/Deflater", Super: "java/lang/Object", Size: 16},
+		"java/util/zip/Inflater":                                      {Name: "java/util/zip/Inflater", Super: "java/lang/Object", Size: 16},
+		"java/util/zip/InflaterInputStream":                           {Name: "java/util/zip/InflaterInputStream", Super: "java/io/InputStream", Size: 16},
+		"java/util/zip/GZIPInputStream":                               {Name: "java/util/zip/GZIPInputStream", Super: "java/util/zip/InflaterInputStream", Size: 16},
+		"java/util/zip/Adler32":                                       {Name: "java/util/zip/Adler32", Super: "java/lang/Object", Size: 16},
+		"java/util/TreeMap":                                           {Name: "java/util/TreeMap", Super: "java/lang/Object", Size: 48},
+		"java/util/TreeSet":                                           {Name: "java/util/TreeSet", Super: "java/lang/Object", Size: 16},
+		"java/util/LinkedList":                                        {Name: "java/util/LinkedList", Super: "java/lang/Object", Size: 24},
+		"java/util/ArrayDeque":                                        {Name: "java/util/ArrayDeque", Super: "java/lang/Object", Size: 24},
+		"java/util/PriorityQueue":                                     {Name: "java/util/PriorityQueue", Super: "java/lang/Object", Size: 32},
+		"java/util/stream/Stream":                                     {Name: "java/util/stream/Stream", Super: "java/lang/Object", Size: 16},
+		"java/util/stream/IntStream":                                  {Name: "java/util/stream/IntStream", Super: "java/lang/Object", Size: 16},
+		"java/util/stream/Collector":                                  {Name: "java/util/stream/Collector", Super: "java/lang/Object", Size: 16},
+		"java/util/stream/Collectors":                                 {Name: "java/util/stream/Collectors", Super: "java/lang/Object", Size: 8},
+		"java/util/Date":                                              {Name: "java/util/Date", Super: "java/lang/Object", Size: 16},
+		"java/util/TimeZone":                                          {Name: "java/util/TimeZone", Super: "java/lang/Object", Size: 16},
+		"java/text/Format":                                            {Name: "java/text/Format", Super: "java/lang/Object", Size: 16},
+		"java/text/DateFormat":                                        {Name: "java/text/DateFormat", Super: "java/text/Format", Size: 16},
+		"java/text/SimpleDateFormat":                                  {Name: "java/text/SimpleDateFormat", Super: "java/text/DateFormat", Size: 16},
+		"java/text/NumberFormat":                                      {Name: "java/text/NumberFormat", Super: "java/text/Format", Size: 16},
+		"java/text/DecimalFormat":                                     {Name: "java/text/DecimalFormat", Super: "java/text/NumberFormat", Size: 16},
+		"java/text/ParseException":                                    {Name: "java/text/ParseException", Super: "java/lang/Exception", Size: 24},
+		"java/time/LocalDate":                                         {Name: "java/time/LocalDate", Super: "java/lang/Object", Size: 16},
+		"java/time/Period":                                            {Name: "java/time/Period", Super: "java/lang/Object", Size: 24},
+		"java/time/YearMonth":                                         {Name: "java/time/YearMonth", Super: "java/lang/Object", Size: 16},
+		"java/time/MonthDay":                                          {Name: "java/time/MonthDay", Super: "java/lang/Object", Size: 16},
+		"java/time/ZoneId":                                            {Name: "java/time/ZoneId", Super: "java/lang/Object", Size: 24},
+		"java/time/ZoneOffset":                                        {Name: "java/time/ZoneOffset", Super: "java/time/ZoneId", Size: 24},
+		"java/time/ZonedDateTime":                                     {Name: "java/time/ZonedDateTime", Super: "java/lang/Object", Size: 32},
+		"java/time/LocalTime":                                         {Name: "java/time/LocalTime", Super: "java/lang/Object", Size: 16},
+		"java/time/LocalDateTime":                                     {Name: "java/time/LocalDateTime", Super: "java/lang/Object", Size: 24},
+		"java/time/Instant":                                           {Name: "java/time/Instant", Super: "java/lang/Object", Size: 24},
+		"java/time/Duration":                                          {Name: "java/time/Duration", Super: "java/lang/Object", Size: 24},
+		"java/time/Month":                                             {Name: "java/time/Month", Super: "java/lang/Object", Size: 16},
+		"java/time/DayOfWeek":                                         {Name: "java/time/DayOfWeek", Super: "java/lang/Object", Size: 16},
+		"java/time/format/DateTimeFormatter":                          {Name: "java/time/format/DateTimeFormatter", Super: "java/lang/Object", Size: 24},
+		"java/time/DateTimeException":                                 {Name: "java/time/DateTimeException", Super: "java/lang/RuntimeException", Size: 24},
+		"java/time/format/DateTimeParseException":                     {Name: "java/time/format/DateTimeParseException", Super: "java/time/DateTimeException", Size: 24},
+		"java/util/Random":                                            {Name: "java/util/Random", Super: "java/lang/Object", Size: 16},
+		"java/util/Scanner":                                           {Name: "java/util/Scanner", Super: "java/lang/Object", Size: 16},
+		"java/util/InputMismatchException":                            {Name: "java/util/InputMismatchException", Super: "java/util/NoSuchElementException", Size: 24},
+		"java/util/Properties":                                        {Name: "java/util/Properties", Super: "java/util/Hashtable", Size: 48},
+		"java/util/ServiceLoader":                                     {Name: "java/util/ServiceLoader", Super: "java/lang/Object", Size: 16},
+		"java/lang/ClassLoader":                                       {Name: "java/lang/ClassLoader", Super: "java/lang/Object", Size: 8},
+		"java/util/Hashtable":                                         {Name: "java/util/Hashtable", Super: "java/lang/Object", Size: 48},
+		"java/util/concurrent/Executor":                               {Name: "java/util/concurrent/Executor", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/ExecutorService":                        {Name: "java/util/concurrent/ExecutorService", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/ThreadPoolExecutor":                     {Name: "java/util/concurrent/ThreadPoolExecutor", Super: "java/util/concurrent/ExecutorService", Size: 24},
+		"java/util/concurrent/Executors":                              {Name: "java/util/concurrent/Executors", Super: "java/lang/Object", Size: 8},
+		"java/util/concurrent/Future":                                 {Name: "java/util/concurrent/Future", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/FutureTask":                             {Name: "java/util/concurrent/FutureTask", Super: "java/util/concurrent/Future", Size: 16},
+		"java/util/concurrent/CountDownLatch":                         {Name: "java/util/concurrent/CountDownLatch", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/CompletableFuture":                      {Name: "java/util/concurrent/CompletableFuture", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/ConcurrentLinkedQueue":                  {Name: "java/util/concurrent/ConcurrentLinkedQueue", Super: "java/lang/Object", Size: 24},
+		"java/util/concurrent/locks/Lock":                             {Name: "java/util/concurrent/locks/Lock", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/locks/ReadWriteLock":                    {Name: "java/util/concurrent/locks/ReadWriteLock", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/locks/ReentrantReadWriteLock":           {Name: "java/util/concurrent/locks/ReentrantReadWriteLock", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/locks/ReentrantReadWriteLock$ReadLock":  {Name: "java/util/concurrent/locks/ReentrantReadWriteLock$ReadLock", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/locks/ReentrantReadWriteLock$WriteLock": {Name: "java/util/concurrent/locks/ReentrantReadWriteLock$WriteLock", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/Semaphore":                              {Name: "java/util/concurrent/Semaphore", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/ArrayBlockingQueue":                     {Name: "java/util/concurrent/ArrayBlockingQueue", Super: "java/util/AbstractQueue", Size: 20},
+		"java/util/concurrent/LinkedBlockingQueue":                    {Name: "java/util/concurrent/LinkedBlockingQueue", Super: "java/util/AbstractQueue", Size: 20},
+		"java/util/concurrent/LinkedBlockingDeque":                    {Name: "java/util/concurrent/LinkedBlockingDeque", Super: "java/util/AbstractQueue", Size: 16},
+		"java/util/concurrent/PriorityBlockingQueue":                  {Name: "java/util/concurrent/PriorityBlockingQueue", Super: "java/util/AbstractQueue", Size: 16},
+		"java/util/concurrent/SynchronousQueue":                       {Name: "java/util/concurrent/SynchronousQueue", Super: "java/util/AbstractQueue", Size: 16},
+		"java/util/HashSet":                                           {Name: "java/util/HashSet", Super: "java/lang/Object", Size: 16},
+		"java/io/RandomAccessFile":                                    {Name: "java/io/RandomAccessFile", Super: "java/lang/Object", Size: 16},
+		"java/nio/channels/FileChannel":                               {Name: "java/nio/channels/FileChannel", Super: "java/lang/Object", Size: 16},
+		"java/nio/file/FileVisitResult":                               {Name: "java/nio/file/FileVisitResult", Super: "java/lang/Object", Size: 16},
+		"java/nio/file/attribute/BasicFileAttributes":                 {Name: "java/nio/file/attribute/BasicFileAttributes", Super: "java/lang/Object", Size: 24},
+		"java/nio/file/SimpleFileVisitor":                             {Name: "java/nio/file/SimpleFileVisitor", Super: "java/lang/Object", Size: 8},
+		"java/util/LinkedHashSet":                                     {Name: "java/util/LinkedHashSet", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/CyclicBarrier":                          {Name: "java/util/concurrent/CyclicBarrier", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/locks/ReentrantLock$Cond":               {Name: "java/util/concurrent/locks/ReentrantLock$Cond", Super: "java/lang/Object", Size: 16},
+		"java/lang/reflect/Proxy":                                     {Name: "java/lang/reflect/Proxy", Super: "java/lang/Object", Size: 8},
+		"java/util/concurrent/atomic/AtomicInteger":                   {Name: "java/util/concurrent/atomic/AtomicInteger", Super: "java/lang/Number", Size: 16},
+		"java/util/concurrent/atomic/AtomicLong":                      {Name: "java/util/concurrent/atomic/AtomicLong", Super: "java/lang/Number", Size: 16},
+		"java/util/concurrent/atomic/AtomicBoolean":                   {Name: "java/util/concurrent/atomic/AtomicBoolean", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/atomic/AtomicReference":                 {Name: "java/util/concurrent/atomic/AtomicReference", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/locks/ReentrantLock":                    {Name: "java/util/concurrent/locks/ReentrantLock", Super: "java/lang/Object", Size: 16},
+		"java/lang/ThreadLocal":                                       {Name: "java/lang/ThreadLocal", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/TimeUnit":                               {Name: "java/util/concurrent/TimeUnit", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/ConcurrentHashMap":                      {Name: "java/util/concurrent/ConcurrentHashMap", Super: "java/util/AbstractMap", Size: 48},
+		"java/util/AbstractMap":                                       {Name: "java/util/AbstractMap", Super: "java/lang/Object", Size: 32},
+		"java/nio/charset/Charset":                                    {Name: "java/nio/charset/Charset", Super: "java/lang/Object", Size: 16},
+		"java/nio/charset/StandardCharsets":                           {Name: "java/nio/charset/StandardCharsets", Super: "java/lang/Object", Size: 8},
+		"java/nio/file/Path":                                          {Name: "java/nio/file/Path", Super: "java/lang/Object", Size: 16},
+		"java/nio/file/Paths":                                         {Name: "java/nio/file/Paths", Super: "java/lang/Object", Size: 8},
+		"java/nio/file/Files":                                         {Name: "java/nio/file/Files", Super: "java/lang/Object", Size: 8},
+		"java/nio/Buffer":                                             {Name: "java/nio/Buffer", Super: "java/lang/Object", Size: 16},
+		"java/nio/ByteBuffer":                                         {Name: "java/nio/ByteBuffer", Super: "java/nio/Buffer", Size: 16},
+		"java/nio/ByteOrder":                                          {Name: "java/nio/ByteOrder", Super: "java/lang/Object", Size: 8},
+		"java/util/Base64":                                            {Name: "java/util/Base64", Super: "java/lang/Object", Size: 8},
+		"java/util/Base64$Encoder":                                    {Name: "java/util/Base64$Encoder", Super: "java/lang/Object", Size: 16},
+		"java/util/Base64$Decoder":                                    {Name: "java/util/Base64$Decoder", Super: "java/lang/Object", Size: 16},
+		"java/net/InetAddress":                                        {Name: "java/net/InetAddress", Super: "java/lang/Object", Size: 16},
+		"java/net/URL":                                                {Name: "java/net/URL", Super: "java/lang/Object", Size: 16},
+		"java/net/URLConnection":                                      {Name: "java/net/URLConnection", Super: "java/lang/Object", Size: 16},
+		"java/net/HttpURLConnection":                                  {Name: "java/net/HttpURLConnection", Super: "java/net/URLConnection", Size: 16},
+		"java/net/UnknownHostException":                               {Name: "java/net/UnknownHostException", Super: "java/io/IOException", Size: 24},
+		"java/net/MalformedURLException":                              {Name: "java/net/MalformedURLException", Super: "java/io/IOException", Size: 24},
+		"java/net/Socket":                                             {Name: "java/net/Socket", Super: "java/lang/Object", Size: 16},
+		"java/net/DatagramSocket":                                     {Name: "java/net/DatagramSocket", Super: "java/lang/Object", Size: 16},
+		"java/net/DatagramPacket":                                     {Name: "java/net/DatagramPacket", Super: "java/lang/Object", Size: 16},
+		"java/net/SocketTimeoutException":                             {Name: "java/net/SocketTimeoutException", Super: "java/io/IOException", Size: 24},
+		"java/net/ServerSocket":                                       {Name: "java/net/ServerSocket", Super: "java/lang/Object", Size: 16},
+		"java/net/ConnectException":                                   {Name: "java/net/ConnectException", Super: "java/io/IOException", Size: 24},
+		"java/net/BindException":                                      {Name: "java/net/BindException", Super: "java/io/IOException", Size: 24},
+		"java/net/SocketException":                                    {Name: "java/net/SocketException", Super: "java/io/IOException", Size: 24},
+		"java/lang/reflect/Method":                                    {Name: "java/lang/reflect/Method", Super: "java/lang/Object", Size: 16},
+		"java/lang/reflect/Field":                                     {Name: "java/lang/reflect/Field", Super: "java/lang/Object", Size: 16},
+		"java/lang/reflect/Constructor":                               {Name: "java/lang/reflect/Constructor", Super: "java/lang/Object", Size: 16},
+		"java/lang/ReflectiveOperationException":                      {Name: "java/lang/ReflectiveOperationException", Super: "java/lang/Exception", Size: 24},
+		"java/lang/ClassNotFoundException":                            {Name: "java/lang/ClassNotFoundException", Super: "java/lang/ReflectiveOperationException", Size: 24},
+		"java/lang/NoSuchMethodException":                             {Name: "java/lang/NoSuchMethodException", Super: "java/lang/ReflectiveOperationException", Size: 24},
+		"java/lang/NoSuchFieldException":                              {Name: "java/lang/NoSuchFieldException", Super: "java/lang/ReflectiveOperationException", Size: 24},
+		"java/lang/IllegalAccessException":                            {Name: "java/lang/IllegalAccessException", Super: "java/lang/ReflectiveOperationException", Size: 24},
+		"java/lang/InstantiationException":                            {Name: "java/lang/InstantiationException", Super: "java/lang/ReflectiveOperationException", Size: 24},
+		"java/lang/InvocationTargetException":                         {Name: "java/lang/InvocationTargetException", Super: "java/lang/ReflectiveOperationException", Size: 24},
+	} {
+		builtinDefs[name] = def
+	}
+}
+
+// builtinInterfaces adds the JDK interfaces whose methods must be visible to
+// the itable resolver even though no class file is loaded for them.
+func init() {
+	for name, def := range map[string]builtinDef{
+		"java/lang/reflect/InvocationHandler": {Name: "java/lang/reflect/InvocationHandler", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"invoke", "(Ljava/lang/Object;Ljava/lang/reflect/Method;[Ljava/lang/Object;)Ljava/lang/Object;"}}},
+		"java/util/concurrent/locks/Lock": {Name: "java/util/concurrent/locks/Lock", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"lock", "()V"}, {"lockInterruptibly", "()V"}, {"unlock", "()V"},
+				{"tryLock", "()Z"}}},
+		"java/util/Enumeration": {Name: "java/util/Enumeration", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"hasMoreElements", "()Z"}, {"nextElement", "()Ljava/lang/Object;"}}},
+		"java/nio/file/FileVisitor": {Name: "java/nio/file/FileVisitor", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"visitFile", "(Ljava/nio/file/Path;Ljava/nio/file/attribute/BasicFileAttributes;)Ljava/nio/file/FileVisitResult;"},
+				{"preVisitDirectory", "(Ljava/nio/file/Path;Ljava/nio/file/attribute/BasicFileAttributes;)Ljava/nio/file/FileVisitResult;"},
+				{"postVisitDirectory", "(Ljava/nio/file/Path;Ljava/io/IOException;)Ljava/nio/file/FileVisitResult;"},
+				{"visitFileFailed", "(Ljava/nio/file/Path;Ljava/io/IOException;)Ljava/nio/file/FileVisitResult;"}}},
+		"java/util/concurrent/BlockingDeque": {Name: "java/util/concurrent/BlockingDeque", Super: "java/util/concurrent/BlockingQueue", IsIface: true,
+			Methods: [][2]string{{"putFirst", "(Ljava/lang/Object;)V"}, {"putLast", "(Ljava/lang/Object;)V"},
+				{"takeFirst", "()Ljava/lang/Object;"}, {"takeLast", "()Ljava/lang/Object;"},
+				{"offerFirst", "(Ljava/lang/Object;)Z"}, {"offerLast", "(Ljava/lang/Object;)Z"},
+				{"pollFirst", "()Ljava/lang/Object;"}, {"pollLast", "()Ljava/lang/Object;"},
+				{"peekFirst", "()Ljava/lang/Object;"}, {"peekLast", "()Ljava/lang/Object;"}}},
+		"java/util/concurrent/BlockingQueue": {Name: "java/util/concurrent/BlockingQueue", Super: "java/util/concurrent/Queue", IsIface: true,
+			Methods: [][2]string{{"put", "(Ljava/lang/Object;)V"}, {"take", "()Ljava/lang/Object;"},
+				{"offer", "(Ljava/lang/Object;)Z"}, {"offer", "(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;)Z"},
+				{"poll", "(JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;"},
+				{"remainingCapacity", "()I"}, {"drainTo", "(Ljava/util/Collection;)I"}}},
+		"java/util/concurrent/locks/Condition": {Name: "java/util/concurrent/locks/Condition", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"await", "()V"}, {"await", "(JLjava/util/concurrent/TimeUnit;)Z"},
+				{"signal", "()V"}, {"signalAll", "()V"}, {"awaitUninterruptibly", "()V"}}},
+		"java/util/concurrent/locks/ReadWriteLock": {Name: "java/util/concurrent/locks/ReadWriteLock", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"readLock", "()Ljava/util/concurrent/locks/Lock;"},
+				{"writeLock", "()Ljava/util/concurrent/locks/Lock;"}}},
+		"java/util/concurrent/Callable": {Name: "java/util/concurrent/Callable", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"call", "()Ljava/lang/Object;"}}},
+		"java/lang/Comparable": {Name: "java/lang/Comparable", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"compareTo", "(Ljava/lang/Object;)I"}}},
+		"java/lang/Runnable": {Name: "java/lang/Runnable", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"run", "()V"}}},
+		"java/lang/Iterable": {Name: "java/lang/Iterable", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"iterator", "()Ljava/util/Iterator;"}}},
+		"java/lang/CharSequence": {Name: "java/lang/CharSequence", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"length", "()I"}, {"charAt", "(I)C"}, {"subSequence", "(II)Ljava/lang/CharSequence;"}, {"toString", "()Ljava/lang/String;"}}},
+		"java/lang/Cloneable":  {Name: "java/lang/Cloneable", Super: "java/lang/Object", IsIface: true},
+		"java/io/Serializable": {Name: "java/io/Serializable", Super: "java/lang/Object", IsIface: true},
+		"java/util/Iterator": {Name: "java/util/Iterator", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"hasNext", "()Z"}, {"next", "()Ljava/lang/Object;"}, {"remove", "()V"}}},
+		"java/util/Collection": {Name: "java/util/Collection", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"size", "()I"}, {"isEmpty", "()Z"}, {"contains", "(Ljava/lang/Object;)Z"},
+				{"add", "(Ljava/lang/Object;)Z"}, {"remove", "(Ljava/lang/Object;)Z"}, {"clear", "()V"},
+				{"toArray", "()[Ljava/lang/Object;"}}},
+		"java/util/List": {Name: "java/util/List", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"size", "()I"}, {"isEmpty", "()Z"}, {"contains", "(Ljava/lang/Object;)Z"},
+				{"add", "(Ljava/lang/Object;)Z"}, {"remove", "(Ljava/lang/Object;)Z"}, {"clear", "()V"},
+				{"toArray", "()[Ljava/lang/Object;"}, {"get", "(I)Ljava/lang/Object;"},
+				{"set", "(ILjava/lang/Object;)Ljava/lang/Object;"}, {"add", "(ILjava/lang/Object;)V"},
+				{"remove", "(I)Ljava/lang/Object;"}, {"indexOf", "(Ljava/lang/Object;)I"}}},
+		"java/util/Map": {Name: "java/util/Map", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"size", "()I"}, {"isEmpty", "()Z"}, {"containsKey", "(Ljava/lang/Object;)Z"},
+				{"containsValue", "(Ljava/lang/Object;)Z"}, {"get", "(Ljava/lang/Object;)Ljava/lang/Object;"},
+				{"put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"},
+				{"remove", "(Ljava/lang/Object;)Ljava/lang/Object;"}, {"clear", "()V"}}},
+		"java/util/function/Function": {Name: "java/util/function/Function", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"apply", "(Ljava/lang/Object;)Ljava/lang/Object;"}}},
+		"java/util/function/BiPredicate": {Name: "java/util/function/BiPredicate", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"test", "(Ljava/lang/Object;Ljava/lang/Object;)Z"}}},
+		"java/util/function/BinaryOperator": {Name: "java/util/function/BinaryOperator", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"}}},
+		"java/util/function/BiConsumer": {Name: "java/util/function/BiConsumer", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"accept", "(Ljava/lang/Object;Ljava/lang/Object;)V"}}},
+		"java/util/function/BiFunction": {Name: "java/util/function/BiFunction", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"}}},
+		"java/util/function/Predicate": {Name: "java/util/function/Predicate", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"test", "(Ljava/lang/Object;)Z"}}},
+		"java/util/function/Consumer": {Name: "java/util/function/Consumer", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"accept", "(Ljava/lang/Object;)V"}}},
+		"java/util/function/Supplier": {Name: "java/util/function/Supplier", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"get", "()Ljava/lang/Object;"}}},
+		"java/util/function/ToIntFunction": {Name: "java/util/function/ToIntFunction", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"applyAsInt", "(Ljava/lang/Object;)I"}}},
+		"java/util/function/IntUnaryOperator": {Name: "java/util/function/IntUnaryOperator", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"applyAsInt", "(I)I"}}},
+		"java/util/function/IntPredicate": {Name: "java/util/function/IntPredicate", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"test", "(I)Z"}}},
+		"java/util/function/IntConsumer": {Name: "java/util/function/IntConsumer", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"accept", "(I)V"}}},
+		"java/util/Queue": {Name: "java/util/Queue", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"add", "(Ljava/lang/Object;)Z"}, {"offer", "(Ljava/lang/Object;)Z"},
+				{"remove", "()Ljava/lang/Object;"}, {"poll", "()Ljava/lang/Object;"},
+				{"element", "()Ljava/lang/Object;"}, {"peek", "()Ljava/lang/Object;"},
+				{"size", "()I"}, {"isEmpty", "()Z"}}},
+		"java/util/Deque": {Name: "java/util/Deque", Super: "java/util/Queue", IsIface: true,
+			Methods: [][2]string{{"addFirst", "(Ljava/lang/Object;)V"}, {"addLast", "(Ljava/lang/Object;)V"},
+				{"offerFirst", "(Ljava/lang/Object;)Z"}, {"offerLast", "(Ljava/lang/Object;)Z"},
+				{"removeFirst", "()Ljava/lang/Object;"}, {"removeLast", "()Ljava/lang/Object;"},
+				{"pollFirst", "()Ljava/lang/Object;"}, {"pollLast", "()Ljava/lang/Object;"},
+				{"getFirst", "()Ljava/lang/Object;"}, {"getLast", "()Ljava/lang/Object;"},
+				{"peekFirst", "()Ljava/lang/Object;"}, {"peekLast", "()Ljava/lang/Object;"},
+				{"push", "(Ljava/lang/Object;)V"}, {"pop", "()Ljava/lang/Object;"},
+				{"removeFirstOccurrence", "(Ljava/lang/Object;)Z"}, {"removeLastOccurrence", "(Ljava/lang/Object;)Z"}}},
+		"java/util/Set": {Name: "java/util/Set", Super: "java/lang/Object", Size: 24, IsIface: true,
+			Methods: [][2]string{{"size", "()I"}, {"isEmpty", "()Z"}, {"contains", "(Ljava/lang/Object;)Z"},
+				{"add", "(Ljava/lang/Object;)Z"}, {"remove", "(Ljava/lang/Object;)Z"}, {"clear", "()V"}}},
+	} {
+		builtinDefs[name] = def
+	}
+}
+
+var builtinDefs = map[string]builtinDef{
+	"java/lang/Object":            {Name: "java/lang/Object", Size: 8},
+	"java/lang/String":            {Name: "java/lang/String", Super: "java/lang/Object", Size: 24},
+	"java/lang/StringBuilder":     {Name: "java/lang/StringBuilder", Super: "java/lang/Object", Size: 24},
+	"java/lang/StringBuffer":      {Name: "java/lang/StringBuffer", Super: "java/lang/Object", Size: 24},
+	"java/lang/Class":             {Name: "java/lang/Class", Super: "java/lang/Object", Size: 8},
+	"java/io/PrintStream":         {Name: "java/io/PrintStream", Super: "java/lang/Object", Size: 16},
+	"java/lang/System":            {Name: "java/lang/System", Super: "java/lang/Object", Size: 8},
+	"java/lang/Math":              {Name: "java/lang/Math", Super: "java/lang/Object", Size: 8},
+	"java/lang/Integer":           {Name: "java/lang/Integer", Super: "java/lang/Number", Size: 16},
+	"java/lang/Long":              {Name: "java/lang/Long", Super: "java/lang/Number", Size: 16},
+	"java/lang/Short":             {Name: "java/lang/Short", Super: "java/lang/Number", Size: 16},
+	"java/lang/Byte":              {Name: "java/lang/Byte", Super: "java/lang/Number", Size: 16},
+	"java/lang/Float":             {Name: "java/lang/Float", Super: "java/lang/Number", Size: 16},
+	"java/lang/Double":            {Name: "java/lang/Double", Super: "java/lang/Number", Size: 16},
+	"java/lang/Boolean":           {Name: "java/lang/Boolean", Super: "java/lang/Object", Size: 16},
+	"java/lang/Character":         {Name: "java/lang/Character", Super: "java/lang/Object", Size: 16},
+	"java/lang/Number":            {Name: "java/lang/Number", Super: "java/lang/Object", Size: 8},
+	"java/lang/Throwable":         {Name: "java/lang/Throwable", Super: "java/lang/Object", Size: 24},
+	"java/lang/Exception":         {Name: "java/lang/Exception", Super: "java/lang/Throwable", Size: 24},
+	"java/lang/Error":             {Name: "java/lang/Error", Super: "java/lang/Throwable", Size: 24},
+	"java/lang/RuntimeException":  {Name: "java/lang/RuntimeException", Super: "java/lang/Exception", Size: 24},
+	"java/lang/StackTraceElement": {Name: "java/lang/StackTraceElement", Super: "java/lang/Object", Size: 40},
+	"int":                         {Name: "int", Super: "java/lang/Object", Size: 8},
+	"long":                        {Name: "long", Super: "java/lang/Object", Size: 8},
+	"short":                       {Name: "short", Super: "java/lang/Object", Size: 8},
+	"byte":                        {Name: "byte", Super: "java/lang/Object", Size: 8},
+	"char":                        {Name: "char", Super: "java/lang/Object", Size: 8},
+	"boolean":                     {Name: "boolean", Super: "java/lang/Object", Size: 8},
+	"float":                       {Name: "float", Super: "java/lang/Object", Size: 8},
+	"double":                      {Name: "double", Super: "java/lang/Object", Size: 8},
+	"void":                        {Name: "void", Super: "java/lang/Object", Size: 8},
+	"java/util/concurrent/CompletionException": {Name: "java/util/concurrent/CompletionException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/util/concurrent/ExecutionException":  {Name: "java/util/concurrent/ExecutionException", Super: "java/lang/Exception", Size: 24},
+	"java/lang/NullPointerException":           {Name: "java/lang/NullPointerException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/ArithmeticException":            {Name: "java/lang/ArithmeticException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/ClassCastException":             {Name: "java/lang/ClassCastException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/NegativeArraySizeException":     {Name: "java/lang/NegativeArraySizeException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/IndexOutOfBoundsException":      {Name: "java/lang/IndexOutOfBoundsException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/ArrayIndexOutOfBoundsException": {Name: "java/lang/ArrayIndexOutOfBoundsException", Super: "java/lang/IndexOutOfBoundsException", Size: 24},
+	"java/lang/IllegalArgumentException":       {Name: "java/lang/IllegalArgumentException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/NumberFormatException":          {Name: "java/lang/NumberFormatException", Super: "java/lang/IllegalArgumentException", Size: 24},
+	"java/lang/IllegalStateException":          {Name: "java/lang/IllegalStateException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/UnsupportedOperationException":  {Name: "java/lang/UnsupportedOperationException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/StackOverflowError":             {Name: "java/lang/StackOverflowError", Super: "java/lang/Error", Size: 24},
+	"java/lang/OutOfMemoryError":               {Name: "java/lang/OutOfMemoryError", Super: "java/lang/Error", Size: 24},
+	"java/lang/AssertionError":                 {Name: "java/lang/AssertionError", Super: "java/lang/Error", Size: 24},
+	"java/lang/CloneNotSupportedException":     {Name: "java/lang/CloneNotSupportedException", Super: "java/lang/Exception", Size: 24},
+	"java/lang/InterruptedException":           {Name: "java/lang/InterruptedException", Super: "java/lang/Exception", Size: 24},
+}
+
+func builtinClass(name string) (builtinDef, bool) {
+	b, ok := builtinDefs[name]
+	return b, ok
+}
+
+func intKey(owner, name, desc string) string { return owner + "|" + name + "|" + desc }
+
+// staticFieldIntrinsic handles the handful of static fields the runtime owns.
+var staticKinds = map[string]string{}
+
+func staticFieldIntrinsic(owner, name string) (kind string, ok bool) {
+	if k, ok := staticKinds[owner+"."+name]; ok {
+		return k, true
+	}
+	switch owner + "." + name {
+	case "java/lang/System.out":
+		return "out", true
+	case "java/lang/System.in":
+		return "in", true
+	case "java/lang/System.err":
+		return "err", true
+	case "java/lang/Integer.MAX_VALUE":
+		return "int_max", true
+	case "java/lang/Integer.MIN_VALUE":
+		return "int_min", true
+	case "java/lang/Long.MAX_VALUE":
+		return "long_max", true
+	case "java/lang/Long.MIN_VALUE":
+		return "long_min", true
+	case "java/lang/Boolean.TRUE":
+		return "bool_true", true
+	case "java/lang/Boolean.FALSE":
+		return "bool_false", true
+	case "java/util/Locale.ROOT", "java/util/Locale.US", "java/util/Locale.ENGLISH",
+		"java/util/Locale.UK", "java/util/Locale.CANADA":
+		return "locale_root", true
+	case "java/math/BigDecimal.ZERO":
+		return "bigdec_zero", true
+	case "java/math/BigDecimal.ONE":
+		return "bigdec_one", true
+	case "java/math/BigDecimal.TEN":
+		return "bigdec_ten", true
+	case "java/math/BigInteger.ZERO":
+		return "bigint_zero", true
+	case "java/math/BigInteger.ONE":
+		return "bigint_one", true
+	case "java/math/BigInteger.TEN":
+		return "bigint_ten", true
+	case "java/time/format/DateTimeFormatter.ISO_LOCAL_DATE", "java/time/format/DateTimeFormatter.ISO_DATE":
+		return "dtf_date", true
+	case "java/time/format/DateTimeFormatter.ISO_LOCAL_TIME", "java/time/format/DateTimeFormatter.ISO_TIME":
+		return "dtf_time", true
+	case "java/time/format/DateTimeFormatter.ISO_LOCAL_DATE_TIME", "java/time/format/DateTimeFormatter.ISO_DATE_TIME":
+		return "dtf_datetime", true
+	case "java/time/format/DateTimeFormatter.ISO_INSTANT":
+		return "dtf_instant", true
+	case "java/nio/charset/StandardCharsets.UTF_8":
+		return "cs_0", true
+	case "java/nio/charset/StandardCharsets.UTF_16":
+		return "cs_1", true
+	case "java/nio/charset/StandardCharsets.ISO_8859_1":
+		return "cs_2", true
+	case "java/nio/charset/StandardCharsets.US_ASCII":
+		return "cs_3", true
+	case "java/nio/charset/StandardCharsets.UTF_16BE":
+		return "cs_4", true
+	case "java/nio/charset/StandardCharsets.UTF_16LE":
+		return "cs_5", true
+	case "java/nio/ByteOrder.BIG_ENDIAN":
+		return "bo_0", true
+	case "java/nio/ByteOrder.LITTLE_ENDIAN":
+		return "bo_1", true
+	case "java/util/concurrent/TimeUnit.NANOSECONDS":
+		return "tu_0", true
+	case "java/util/concurrent/TimeUnit.MICROSECONDS":
+		return "tu_1", true
+	case "java/util/concurrent/TimeUnit.MILLISECONDS":
+		return "tu_2", true
+	case "java/util/concurrent/TimeUnit.SECONDS":
+		return "tu_3", true
+	case "java/util/concurrent/TimeUnit.MINUTES":
+		return "tu_4", true
+	case "java/util/concurrent/TimeUnit.HOURS":
+		return "tu_5", true
+	case "java/util/concurrent/TimeUnit.DAYS":
+		return "tu_6", true
+	case "java/time/Duration.ZERO":
+		return "duration_zero", true
+	case "java/time/Instant.EPOCH":
+		return "instant_epoch", true
+	case "java/math/RoundingMode.UP", "java/math/BigDecimal.ROUND_UP":
+		return "rm0", true
+	case "java/math/RoundingMode.DOWN", "java/math/BigDecimal.ROUND_DOWN":
+		return "rm1", true
+	case "java/math/RoundingMode.CEILING", "java/math/BigDecimal.ROUND_CEILING":
+		return "rm2", true
+	case "java/math/RoundingMode.FLOOR", "java/math/BigDecimal.ROUND_FLOOR":
+		return "rm3", true
+	case "java/math/RoundingMode.HALF_UP", "java/math/BigDecimal.ROUND_HALF_UP":
+		return "rm4", true
+	case "java/math/RoundingMode.HALF_DOWN", "java/math/BigDecimal.ROUND_HALF_DOWN":
+		return "rm5", true
+	case "java/math/RoundingMode.HALF_EVEN", "java/math/BigDecimal.ROUND_HALF_EVEN":
+		return "rm6", true
+	case "java/math/RoundingMode.UNNECESSARY", "java/math/BigDecimal.ROUND_UNNECESSARY":
+		return "rm7", true
+	}
+	if owner == "java/time/Month" {
+		for i, n := range []string{"JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE",
+			"JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER"} {
+			if name == n {
+				return fmt.Sprintf("month_%d", i), true
+			}
+		}
+	}
+	if owner == "java/time/DayOfWeek" {
+		for i, n := range []string{"MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY",
+			"SATURDAY", "SUNDAY"} {
+			if name == n {
+				return fmt.Sprintf("dow_%d", i), true
+			}
+		}
+	}
+	return "", false
+}
+
+var intrinsics = buildIntrinsics()
+
+func buildIntrinsics() map[string]*Intrinsic {
+	m := map[string]*Intrinsic{}
+	add := func(owner, name, desc string, in *Intrinsic) {
+		if in.Instance && len(in.Params) > 0 {
+			in.Recv = true
+		}
+		m[intKey(owner, name, desc)] = in
+	}
+	const (
+		obj = "java/lang/Object"
+		str = "java/lang/String"
+		sb  = "java/lang/StringBuilder"
+		ps  = "java/io/PrintStream"
+		sys = "java/lang/System"
+		thr = "java/lang/Throwable"
+	)
+
+	// Object
+	add(obj, "<init>", "()V", &Intrinsic{Sym: "", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add(obj, "hashCode", "()I", &Intrinsic{Sym: "jc_obj_hashCode", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add(obj, "equals", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_obj_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add(obj, "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_obj_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add(obj, "getClass", "()Ljava/lang/Class;", &Intrinsic{Sym: "jc_obj_class", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add(obj, "clone", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_obj_clone", Ret: "i64", Params: []string{"i64"}, Instance: true})
+
+	// String
+	add(str, "<init>", "()V", &Intrinsic{Ret: "void", Instance: true})
+	add(str, "length", "()I", &Intrinsic{Sym: "jc_str_length", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add(str, "charAt", "(I)C", &Intrinsic{Sym: "jc_str_charAt", Ret: "i32", Params: []string{"i64", "i32"}, Instance: true})
+	add(str, "hashCode", "()I", &Intrinsic{Sym: "jc_str_hashCode", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add(str, "equals", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_str_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add(str, "isEmpty", "()Z", &Intrinsic{Sym: "jc_str_isEmpty", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add(str, "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_str_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add(str, "concat", "(Ljava/lang/String;)Ljava/lang/String;", &Intrinsic{Sym: "jc_str_concat", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add(str, "substring", "(I)Ljava/lang/String;", &Intrinsic{Sym: "jc_str_substring_from", Ret: "i64", Params: []string{"i64", "i32"}, Instance: true})
+	add(str, "substring", "(II)Ljava/lang/String;", &Intrinsic{Sym: "jc_str_substring", Ret: "i64", Params: []string{"i64", "i32", "i32"}, Instance: true})
+	add(str, "indexOf", "(I)I", &Intrinsic{Sym: "jc_str_indexOf_char", Ret: "i32", Params: []string{"i64", "i32", "i32"}, Instance: true, Extra: []string{"i32 0"}})
+	add(str, "indexOf", "(II)I", &Intrinsic{Sym: "jc_str_indexOf_char", Ret: "i32", Params: []string{"i64", "i32", "i32"}, Instance: true})
+	add(str, "indexOf", "(Ljava/lang/String;)I", &Intrinsic{Sym: "jc_str_indexOf_str", Ret: "i32", Params: []string{"i64", "i64", "i32"}, Instance: true, Extra: []string{"i32 0"}})
+	add(str, "indexOf", "(Ljava/lang/String;I)I", &Intrinsic{Sym: "jc_str_indexOf_str", Ret: "i32", Params: []string{"i64", "i64", "i32"}, Instance: true})
+	add(str, "trim", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_str_trim", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add(str, "equalsIgnoreCase", "(Ljava/lang/String;)Z", &Intrinsic{Sym: "jc_str_equalsIgnoreCase", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add(str, "startsWith", "(Ljava/lang/String;)Z", &Intrinsic{Sym: "jc_str_startsWith", Ret: "i32", Params: []string{"i64", "i64", "i32"}, Instance: true, Extra: []string{"i32 0"}})
+	add(str, "startsWith", "(Ljava/lang/String;I)Z", &Intrinsic{Sym: "jc_str_startsWith", Ret: "i32", Params: []string{"i64", "i64", "i32"}, Instance: true})
+	add(str, "endsWith", "(Ljava/lang/String;)Z", &Intrinsic{Sym: "jc_str_endsWith", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add(str, "compareTo", "(Ljava/lang/String;)I", &Intrinsic{Sym: "jc_str_compareTo", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add(str, "replace", "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Ljava/lang/String;", &Intrinsic{Sym: "jc_str_replace_str", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true})
+	add(str, "replace", "(CC)Ljava/lang/String;", &Intrinsic{Sym: "jc_str_replace_char", Ret: "i64", Params: []string{"i64", "i32", "i32"}, Instance: true})
+	add(str, "toLowerCase", "(Ljava/util/Locale;)Ljava/lang/String;", &Intrinsic{Sym: "jc_str_toLowerCase_locale", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add(str, "toUpperCase", "(Ljava/util/Locale;)Ljava/lang/String;", &Intrinsic{Sym: "jc_str_toUpperCase_locale", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add(str, "toLowerCase", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_str_toLowerCase", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add(str, "toUpperCase", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_str_toUpperCase", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add(str, "toCharArray", "()[C", &Intrinsic{Sym: "jc_str_toCharArray", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add(str, "<init>", "([C)V", &Intrinsic{Sym: "jc_str_init_chars", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add(str, "<init>", "([CII)V", &Intrinsic{Sym: "jc_str_init_chars_range", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true})
+	add(str, "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_str_init_str", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add(str, "valueOf", "([C)Ljava/lang/String;", &Intrinsic{Sym: "jc_string_from_chars", Ret: "i64", Params: []string{"i64"}})
+	add(str, "valueOf", "(I)Ljava/lang/String;", &Intrinsic{Sym: "jc_int_to_string", Ret: "i64", Params: []string{"i32"}})
+	add(str, "valueOf", "(J)Ljava/lang/String;", &Intrinsic{Sym: "jc_long_to_string", Ret: "i64", Params: []string{"i64"}})
+	add(str, "valueOf", "(Z)Ljava/lang/String;", &Intrinsic{Sym: "jc_bool_to_string", Ret: "i64", Params: []string{"i32"}})
+	add(str, "valueOf", "(C)Ljava/lang/String;", &Intrinsic{Sym: "jc_char_to_string", Ret: "i64", Params: []string{"i32"}})
+	add(str, "valueOf", "(Ljava/lang/Object;)Ljava/lang/String;", &Intrinsic{Sym: "jc_obj_toString", Ret: "i64", Params: []string{"i64"}})
+	add(str, "valueOf", "(F)Ljava/lang/String;", &Intrinsic{Sym: "jc_float_to_string", Ret: "i64", Params: []string{"i64"}})
+	add(str, "valueOf", "(D)Ljava/lang/String;", &Intrinsic{Sym: "jc_double_to_string", Ret: "i64", Params: []string{"i64"}})
+
+	// StringBuilder
+	add(sb, "<init>", "()V", &Intrinsic{Sym: "jc_sb_init", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add(sb, "<init>", "(I)V", &Intrinsic{Sym: "jc_sb_init_cap", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
+	add(sb, "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_sb_init_str", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add(sb, "append", "(Ljava/lang/String;)Ljava/lang/StringBuilder;", &Intrinsic{Sym: "jc_sb_append_str", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Self: true})
+	add(sb, "append", "(C)Ljava/lang/StringBuilder;", &Intrinsic{Sym: "jc_sb_append_char", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Self: true})
+	add(sb, "append", "(I)Ljava/lang/StringBuilder;", &Intrinsic{Sym: "jc_sb_append_int", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Self: true})
+	add(sb, "append", "(J)Ljava/lang/StringBuilder;", &Intrinsic{Sym: "jc_sb_append_long", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Self: true})
+	add(sb, "append", "(Z)Ljava/lang/StringBuilder;", &Intrinsic{Sym: "jc_sb_append_bool", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Self: true})
+	add(sb, "append", "(F)Ljava/lang/StringBuilder;", &Intrinsic{Sym: "jc_sb_append_float", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Self: true})
+	add(sb, "append", "(D)Ljava/lang/StringBuilder;", &Intrinsic{Sym: "jc_sb_append_double", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Self: true})
+	add(sb, "append", "(Ljava/lang/Object;)Ljava/lang/StringBuilder;", &Intrinsic{Sym: "jc_sb_append_obj", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Self: true})
+	add(sb, "reverse", "()Ljava/lang/StringBuilder;", &Intrinsic{Sym: "jc_sb_reverse", Ret: "void", Params: []string{"i64"}, Instance: true, Self: true})
+	add(sb, "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_sb_to_string", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add(sb, "length", "()I", &Intrinsic{Sym: "jc_sb_length", Ret: "i32", Params: []string{"i64"}, Instance: true})
+
+	// PrintStream: the receiver selects stdout, stderr or a file target.
+	psm := func(name, desc, sym, ret string, params ...string) {
+		add(ps, name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Recv: true})
+	}
+	psm("print", "(Ljava/lang/String;)V", "jc_ps_print_str", "void", "i64")
+	psm("print", "(I)V", "jc_ps_print_int", "void", "i32")
+	psm("print", "(J)V", "jc_ps_print_long", "void", "i64")
+	psm("print", "(C)V", "jc_ps_print_char", "void", "i32")
+	psm("print", "(Z)V", "jc_ps_print_bool", "void", "i32")
+	psm("print", "(F)V", "jc_ps_print_float", "void", "i64")
+	psm("print", "(D)V", "jc_ps_print_double", "void", "i64")
+	psm("print", "(Ljava/lang/Object;)V", "jc_ps_print_obj", "void", "i64")
+	psm("println", "()V", "jc_ps_println_nl", "void")
+	psm("println", "(Ljava/lang/String;)V", "jc_ps_println_str", "void", "i64")
+	psm("println", "(I)V", "jc_ps_println_int", "void", "i32")
+	psm("println", "(J)V", "jc_ps_println_long", "void", "i64")
+	psm("println", "(C)V", "jc_ps_println_char", "void", "i32")
+	psm("println", "(Z)V", "jc_ps_println_bool", "void", "i32")
+	psm("println", "(F)V", "jc_ps_println_float", "void", "i64")
+	psm("println", "(D)V", "jc_ps_println_double", "void", "i64")
+	psm("println", "(Ljava/lang/Object;)V", "jc_ps_println_obj", "void", "i64")
+	psm("printf", "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/io/PrintStream;", "jc_ps_printf", "void", "i64", "i64")
+	psm("format", "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/io/PrintStream;", "jc_ps_printf", "void", "i64", "i64")
+	psm("append", "(Ljava/lang/CharSequence;)Ljava/io/PrintStream;", "jc_ps_print_obj", "void", "i64")
+
+	psm("flush", "()V", "jc_ps_flush", "void")
+	psm("close", "()V", "jc_ps_close", "void")
+	add(ps, "<init>", "(Ljava/io/OutputStream;)V", &Intrinsic{Sym: "jc_ps_init_stream", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add(ps, "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_ps_init_file", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/io/FileNotFoundException"}})
+	add(ps, "<init>", "(Ljava/io/File;)V", &Intrinsic{Sym: "jc_ps_init_file_obj", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/io/FileNotFoundException"}})
+
+	// System
+	add(sys, "currentTimeMillis", "()J", &Intrinsic{Sym: "jc_system_currentTimeMillis", Ret: "i64"})
+	add(sys, "nanoTime", "()J", &Intrinsic{Sym: "jc_system_nanoTime", Ret: "i64"})
+	add(sys, "exit", "(I)V", &Intrinsic{Sym: "jc_exit", Ret: "void", Params: []string{"i32"}})
+	add(sys, "gc", "()V", &Intrinsic{Ret: "void"})
+	add(sys, "arraycopy", "(Ljava/lang/Object;ILjava/lang/Object;II)V", &Intrinsic{Sym: "jc_arraycopy", Ret: "void", Params: []string{"i64", "i32", "i64", "i32", "i32"}})
+
+	// Boxed numbers / text conversions
+	add("java/lang/Integer", "parseInt", "(Ljava/lang/String;)I", &Intrinsic{Sym: "jc_string_to_int", Ret: "i32", Params: []string{"i64"}})
+	add("java/lang/Integer", "parseInt", "(Ljava/lang/String;I)I", &Intrinsic{Sym: "jc_string_to_int_radix", Ret: "i32", Params: []string{"i64", "i32"}})
+	add("java/lang/Integer", "toHexString", "(I)Ljava/lang/String;", &Intrinsic{Sym: "jc_int_to_hex", Ret: "i64", Params: []string{"i32"}})
+	add("java/lang/Integer", "toOctalString", "(I)Ljava/lang/String;", &Intrinsic{Sym: "jc_int_to_octal", Ret: "i64", Params: []string{"i32"}})
+	add("java/lang/Integer", "toBinaryString", "(I)Ljava/lang/String;", &Intrinsic{Sym: "jc_int_to_binary", Ret: "i64", Params: []string{"i32"}})
+	add("java/lang/Long", "toHexString", "(J)Ljava/lang/String;", &Intrinsic{Sym: "jc_long_to_hex", Ret: "i64", Params: []string{"i64"}})
+	add("java/lang/Integer", "toString", "(I)Ljava/lang/String;", &Intrinsic{Sym: "jc_int_to_string", Ret: "i64", Params: []string{"i32"}})
+	add("java/lang/Long", "parseLong", "(Ljava/lang/String;)J", &Intrinsic{Sym: "jc_string_to_long", Ret: "i64", Params: []string{"i64"}})
+	add("java/lang/Long", "parseLong", "(Ljava/lang/String;I)J", &Intrinsic{Sym: "jc_string_to_long_radix", Ret: "i64", Params: []string{"i64", "i32"}})
+	add("java/lang/Long", "toString", "(J)Ljava/lang/String;", &Intrinsic{Sym: "jc_long_to_string", Ret: "i64", Params: []string{"i64"}})
+	add("java/lang/Boolean", "toString", "(Z)Ljava/lang/String;", &Intrinsic{Sym: "jc_bool_to_string", Ret: "i64", Params: []string{"i32"}})
+	add("java/lang/Character", "toString", "(C)Ljava/lang/String;", &Intrinsic{Sym: "jc_char_to_string", Ret: "i64", Params: []string{"i32"}})
+
+	// Math
+	add("java/lang/Math", "abs", "(I)I", &Intrinsic{Sym: "jc_math_abs_i", Ret: "i32", Params: []string{"i32"}})
+	add("java/lang/Math", "abs", "(J)J", &Intrinsic{Sym: "jc_math_abs_l", Ret: "i64", Params: []string{"i64"}})
+	add("java/lang/Math", "min", "(II)I", &Intrinsic{Sym: "jc_math_min_i", Ret: "i32", Params: []string{"i32", "i32"}})
+	add("java/lang/Math", "max", "(II)I", &Intrinsic{Sym: "jc_math_max_i", Ret: "i32", Params: []string{"i32", "i32"}})
+	add("java/lang/Math", "min", "(JJ)J", &Intrinsic{Sym: "jc_math_min_l", Ret: "i64", Params: []string{"i64", "i64"}})
+	add("java/lang/Math", "max", "(JJ)J", &Intrinsic{Sym: "jc_math_max_l", Ret: "i64", Params: []string{"i64", "i64"}})
+	for _, mathOwner := range []string{"java/lang/Math", "java/lang/StrictMath"} {
+		for _, f := range []struct{ name, desc, sym string }{
+			{"sqrt", "(D)D", "jc_math_sqrt"}, {"sin", "(D)D", "jc_math_sin"}, {"cos", "(D)D", "jc_math_cos"},
+			{"tan", "(D)D", "jc_math_tan"}, {"asin", "(D)D", "jc_math_asin"}, {"acos", "(D)D", "jc_math_acos"},
+			{"atan", "(D)D", "jc_math_atan"}, {"exp", "(D)D", "jc_math_exp"}, {"log", "(D)D", "jc_math_log"},
+			{"log10", "(D)D", "jc_math_log10"}, {"log1p", "(D)D", "jc_math_log1p"}, {"expm1", "(D)D", "jc_math_expm1"},
+			{"cbrt", "(D)D", "jc_math_cbrt"}, {"floor", "(D)D", "jc_math_floor"},
+			{"ceil", "(D)D", "jc_math_ceil"}, {"rint", "(D)D", "jc_math_rint"},
+			{"toRadians", "(D)D", "jc_math_toRadians"}, {"toDegrees", "(D)D", "jc_math_toDegrees"},
+			{"pow", "(DD)D", "jc_math_pow"}, {"atan2", "(DD)D", "jc_math_atan2"},
+			{"IEEEremainder", "(DD)D", "jc_math_ieeeremainder"},
+			{"hypot", "(DD)D", "jc_math_hypot"}, {"copySign", "(DD)D", "jc_math_copysign"},
+			{"round", "(D)J", "jc_math_round_d"},
+			{"max", "(DD)D", "jc_math_max_d"}, {"min", "(DD)D", "jc_math_min_d"},
+			{"max", "(FF)F", "jc_math_max_f"}, {"min", "(FF)F", "jc_math_min_f"},
+			{"ulp", "(D)D", "jc_math_ulp"}, {"signum", "(D)D", "jc_math_signum"},
+		} {
+			params := []string{"i64"}
+			if strings.Contains(f.desc, "DD") {
+				params = []string{"i64", "i64"}
+			}
+			add(mathOwner, f.name, f.desc, &Intrinsic{Sym: f.sym, Ret: "i64", Params: params})
+		}
+		add(mathOwner, "round", "(F)I", &Intrinsic{Sym: "jc_math_round_f", Ret: "i32", Params: []string{"i64"}})
+		add(mathOwner, "abs", "(D)D", &Intrinsic{Sym: "jc_math_absd", Ret: "i64", Params: []string{"i64"}})
+		add(mathOwner, "abs", "(F)F", &Intrinsic{Sym: "jc_math_absf", Ret: "i64", Params: []string{"i64"}})
+	}
+	add("java/lang/Math", "sqrt", "(D)D", &Intrinsic{Sym: "jc_math_sqrt", Ret: "i64", Params: []string{"i64"}})
+	add("java/lang/Double", "isNaN", "(D)Z", &Intrinsic{Sym: "jc_double_isnan", Ret: "i32", Params: []string{"i64"}})
+	add("java/lang/Double", "isInfinite", "(D)Z", &Intrinsic{Sym: "jc_double_isinfinite", Ret: "i32", Params: []string{"i64"}})
+	add("java/lang/Double", "isFinite", "(D)Z", &Intrinsic{Sym: "jc_double_isfinite", Ret: "i32", Params: []string{"i64"}})
+	add("java/lang/Float", "isFinite", "(F)Z", &Intrinsic{Sym: "jc_float_isfinite", Ret: "i32", Params: []string{"i64"}})
+	add("java/lang/Float", "isNaN", "(F)Z", &Intrinsic{Sym: "jc_float_isnan", Ret: "i32", Params: []string{"i64"}})
+	add("java/lang/Float", "isInfinite", "(F)Z", &Intrinsic{Sym: "jc_float_isinfinite", Ret: "i32", Params: []string{"i64"}})
+	add("java/lang/Float", "intBitsToFloat", "(I)F", &Intrinsic{Sym: "jc_int_bits_to_float", Ret: "i64", Params: []string{"i32"}})
+	add("java/lang/Float", "floatToIntBits", "(F)I", &Intrinsic{Sym: "jc_float_bits", Ret: "i32", Params: []string{"i64"}})
+	add("java/lang/Float", "floatToRawIntBits", "(F)I", &Intrinsic{Sym: "jc_float_bits", Ret: "i32", Params: []string{"i64"}})
+	add("java/lang/Float", "compare", "(FF)I", &Intrinsic{Sym: "jc_float_compare", Ret: "i32", Params: []string{"i64", "i64"}})
+	add("java/lang/Double", "longBitsToDouble", "(J)D", &Intrinsic{Sym: "jc_double_bits", Ret: "i64", Params: []string{"i64"}})
+	add("java/lang/Double", "doubleToLongBits", "(D)J", &Intrinsic{Sym: "jc_double_bits", Ret: "i64", Params: []string{"i64"}})
+	add("java/lang/Double", "doubleToRawLongBits", "(D)J", &Intrinsic{Sym: "jc_double_bits", Ret: "i64", Params: []string{"i64"}})
+	add("java/lang/Double", "compare", "(DD)I", &Intrinsic{Sym: "jc_double_compare", Ret: "i32", Params: []string{"i64", "i64"}})
+
+	// Boxed primitives
+	for _, b := range []struct {
+		owner, valDesc, unbox string
+		boxedDesc             string
+	}{
+		{"java/lang/Integer", "I", "intValue", "()I"},
+		{"java/lang/Long", "J", "longValue", "()J"},
+		{"java/lang/Short", "S", "shortValue", "()S"},
+		{"java/lang/Byte", "B", "byteValue", "()B"},
+		{"java/lang/Float", "F", "floatValue", "()F"},
+		{"java/lang/Double", "D", "doubleValue", "()D"},
+		{"java/lang/Boolean", "Z", "booleanValue", "()Z"},
+		{"java/lang/Character", "C", "charValue", "()C"},
+	} {
+		objDesc := "L" + b.owner + ";"
+		add(b.owner, "valueOf", "("+b.valDesc+")"+objDesc, &Intrinsic{Sym: "jc_box", Ret: "i64", Params: []string{"i64"}, ClassArg: true})
+		add(b.owner, "<init>", "("+b.valDesc+")V", &Intrinsic{Sym: "jc_box_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+		add(b.owner, b.unbox, b.boxedDesc, &Intrinsic{Sym: "jc_unbox", Ret: "i64", Params: []string{"i64"}, Instance: true})
+		add(b.owner, "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_box_to_string", Ret: "i64", Params: []string{"i64"}, Instance: true})
+		add(b.owner, "hashCode", "()I", &Intrinsic{Sym: "jc_box_hashCode", Ret: "i32", Params: []string{"i64"}, Instance: true})
+		add(b.owner, "equals", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_box_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+		if b.owner == "java/lang/Double" || b.owner == "java/lang/Float" {
+			add(b.owner, "isNaN", "()Z", &Intrinsic{Sym: "jc_box_isnan", Ret: "i32", Params: []string{"i64"}, Instance: true})
+			add(b.owner, "isInfinite", "()Z", &Intrinsic{Sym: "jc_box_isinfinite", Ret: "i32", Params: []string{"i64"}, Instance: true})
+		}
+	}
+	add("java/lang/Double", "parseDouble", "(Ljava/lang/String;)D", &Intrinsic{Sym: "jc_double_parse", Ret: "i64", Params: []string{"i64"}})
+	add("java/lang/Double", "valueOf", "(Ljava/lang/String;)Ljava/lang/Double;", &Intrinsic{Sym: "jc_double_valueOf_str", Ret: "i64", Params: []string{"i64"}})
+	add("java/lang/Float", "parseFloat", "(Ljava/lang/String;)F", &Intrinsic{Sym: "jc_float_parse", Ret: "i64", Params: []string{"i64"}})
+	add("java/lang/Float", "valueOf", "(Ljava/lang/String;)Ljava/lang/Float;", &Intrinsic{Sym: "jc_float_valueOf_str", Ret: "i64", Params: []string{"i64"}})
+	add("java/lang/Integer", "valueOf", "(Ljava/lang/String;)Ljava/lang/Integer;", &Intrinsic{Sym: "jc_int_valueOf_str", Ret: "i64", Params: []string{"i64"}})
+	add("java/lang/Long", "valueOf", "(Ljava/lang/String;)Ljava/lang/Long;", &Intrinsic{Sym: "jc_long_valueOf_str", Ret: "i64", Params: []string{"i64"}})
+	add("java/lang/Double", "toString", "(D)Ljava/lang/String;", &Intrinsic{Sym: "jc_double_to_string", Ret: "i64", Params: []string{"i64"}})
+	// Character classification and case conversion (ASCII via the C locale).
+	for _, cc := range []struct{ name, sym string }{
+		{"isDigit", "jc_char_isDigit"}, {"isLetter", "jc_char_isLetter"},
+		{"isLetterOrDigit", "jc_char_isLetterOrDigit"}, {"isWhitespace", "jc_char_isWhitespace"},
+		{"isSpaceChar", "jc_char_isSpaceChar"}, {"isUpperCase", "jc_char_isUpperCase"},
+		{"isLowerCase", "jc_char_isLowerCase"}, {"isAlphabetic", "jc_char_isAlphabetic"},
+		{"isJavaIdentifierStart", "jc_char_isJavaIdentifierStart"},
+		{"isJavaIdentifierPart", "jc_char_isJavaIdentifierPart"},
+		{"toUpperCase", "jc_char_toUpperCase"}, {"toLowerCase", "jc_char_toLowerCase"},
+	} {
+		add("java/lang/Character", cc.name, "(C)Z", &Intrinsic{Sym: cc.sym, Ret: "i32", Params: []string{"i32"}})
+		add("java/lang/Character", cc.name, "(C)C", &Intrinsic{Sym: cc.sym, Ret: "i32", Params: []string{"i32"}})
+	}
+	add(str, "<init>", "([B)V", &Intrinsic{Sym: "jc_str_init_bytes", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add(str, "<init>", "([BLjava/lang/String;)V", &Intrinsic{Sym: "jc_str_init_bytes_charset", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true})
+	add(str, "<init>", "([BII)V", &Intrinsic{Sym: "jc_str_init_bytes_range", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true})
+	add(str, "<init>", "([BIILjava/lang/String;)V", &Intrinsic{Sym: "jc_str_init_bytes_range_name", Ret: "void", Params: []string{"i64", "i64", "i32", "i32", "i64"}, Instance: true})
+	add("java/lang/String", "getBytes", "()[B", &Intrinsic{Sym: "jc_str_getbytes_utf8", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"[B"}})
+	add("java/lang/String", "getBytes", "(Ljava/lang/String;)[B", &Intrinsic{Sym: "jc_str_getbytes_charset", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"[B"}})
+	add("java/lang/String", "codePointAt", "(I)I", &Intrinsic{Sym: "jc_str_codePointAt", Ret: "i32", Params: []string{"i64", "i32"}, Instance: true})
+	add("java/lang/Float", "toString", "(F)Ljava/lang/String;", &Intrinsic{Sym: "jc_float_to_string", Ret: "i64", Params: []string{"i64"}})
+
+	// java.util.Arrays.fill / copyOf for the primitive and reference arrays we
+	// can represent directly.
+	for _, f := range []struct {
+		desc string
+		kind int
+	}{
+		{"([BB)V", 0}, {"([CC)V", 1}, {"([SS)V", 2}, {"([II)V", 3},
+		{"([JJ)V", 4}, {"([Ljava/lang/Object;Ljava/lang/Object;)V", 5},
+		{"([FF)V", 6}, {"([DD)V", 7}, {"([ZZ)V", 8},
+	} {
+		valType := "i64"
+		if f.kind != 4 && f.kind != 5 && f.kind != 6 && f.kind != 7 {
+			valType = "i32"
+		}
+		add("java/util/Arrays", "fill", f.desc, &Intrinsic{Sym: "jc_arrays_fill", Ret: "void",
+			Params: []string{"i64", valType}, Extra: []string{"i32 " + fmt.Sprint(f.kind)}})
+	}
+
+	// java.lang.Enum backing storage: klass, name, ordinal.
+	add("java/lang/Enum", "<init>", "(Ljava/lang/String;I)V", &Intrinsic{Sym: "jc_enum_init", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true})
+	add("java/lang/Enum", "name", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_enum_name", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/lang/Enum", "ordinal", "()I", &Intrinsic{Sym: "jc_enum_ordinal", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/lang/Enum", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_enum_name", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/lang/Enum", "equals", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_obj_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/lang/Enum", "compareTo", "(Ljava/lang/Enum;)I", &Intrinsic{Sym: "jc_enum_compareTo", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+
+	// java.util.Arrays.sort (single threaded insertion sort in the runtime).
+	for _, f := range []struct{ desc, sym string }{
+		{"([Ljava/lang/Object;II)V", "jc_arrays_sort_obj"},
+		{"([Ljava/lang/Object;)V", "jc_arrays_sort_obj_all"},
+		{"([I)V", "jc_arrays_sort_int"},
+		{"([J)V", "jc_arrays_sort_long"}, {"([C)V", "jc_arrays_sort_char"},
+		{"([B)V", "jc_arrays_sort_byte"}, {"([S)V", "jc_arrays_sort_short"},
+		{"([F)V", "jc_arrays_sort_float"}, {"([D)V", "jc_arrays_sort_double"},
+	} {
+		in := &Intrinsic{Sym: f.sym, Ret: "void"}
+		if f.sym == "jc_arrays_sort_obj" {
+			in.Params = []string{"i64", "i32", "i32"}
+			in.StaticClass = "java/lang/Comparable"
+		} else if f.sym == "jc_arrays_sort_obj_all" {
+			in.Params = []string{"i64"}
+			in.StaticClass = "java/lang/Comparable"
+		} else {
+			in.Params = []string{"i64"}
+		}
+		add("java/util/Arrays", "sort", f.desc, in)
+	}
+	add("java/util/Arrays", "sort", "([Ljava/lang/Object;Ljava/util/Comparator;)V",
+		&Intrinsic{Sym: "jc_arrays_sort_obj_cmp_all", Ret: "void", Params: []string{"i64", "i64"}, Requires: []string{"java/util/Comparator"}})
+	add("java/util/Arrays", "sort", "([Ljava/lang/Object;IILjava/util/Comparator;)V",
+		&Intrinsic{Sym: "jc_arrays_sort_obj_cmp", Ret: "void", Params: []string{"i64", "i32", "i32", "i64"}, Requires: []string{"java/util/Comparator"}})
+
+	// W4: collection breadth, Optional, String text APIs and boxed compares.
+	lst := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret, Params: params, Instance: true})
+	}
+	for _, owner := range []string{"java/util/ArrayList", "java/util/List", "java/util/Collection"} {
+		lst(owner, "isEmpty", "()Z", "jc_list_isEmpty", "i32", "i64")
+		lst(owner, "clear", "()V", "jc_list_clear", "void", "i64")
+		lst(owner, "contains", "(Ljava/lang/Object;)Z", "jc_list_contains", "i32", "i64", "i64")
+		lst(owner, "toString", "()Ljava/lang/String;", "jc_list_to_string", "i64", "i64")
+	}
+	for _, owner := range []string{"java/util/ArrayList", "java/util/List"} {
+		lst(owner, "set", "(ILjava/lang/Object;)Ljava/lang/Object;", "jc_list_set", "i64", "i64", "i32", "i64")
+		lst(owner, "remove", "(I)Ljava/lang/Object;", "jc_list_remove_at", "i64", "i64", "i32")
+		lst(owner, "indexOf", "(Ljava/lang/Object;)I", "jc_list_index_of", "i32", "i64", "i64")
+		lst(owner, "lastIndexOf", "(Ljava/lang/Object;)I", "jc_list_last_index_of", "i32", "i64", "i64")
+		lst(owner, "add", "(ILjava/lang/Object;)V", "jc_list_add_at", "void", "i64", "i32", "i64")
+		lst(owner, "remove", "(Ljava/lang/Object;)Z", "jc_list_remove_obj", "i32", "i64", "i64")
+	}
+	mp := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret, Params: params, Instance: true})
+	}
+	for _, owner := range []string{"java/util/HashMap", "java/util/LinkedHashMap", "java/util/IdentityHashMap", "java/util/Map"} {
+		mp(owner, "containsValue", "(Ljava/lang/Object;)Z", "jc_map_contains_value", "i32", "i64", "i64")
+		mp(owner, "values", "()Ljava/util/Collection;", "jc_map_values", "i64", "i64")
+		mp(owner, "putAll", "(Ljava/util/Map;)V", "jc_map_put_all", "void", "i64", "i64")
+		mp(owner, "getOrDefault", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", "jc_map_get_or", "i64", "i64", "i64", "i64")
+		mp(owner, "remove", "(Ljava/lang/Object;Ljava/lang/Object;)Z", "jc_map_remove_kv", "i32", "i64", "i64", "i64")
+		mp(owner, "toString", "()Ljava/lang/String;", "jc_map_to_string", "i64", "i64")
+	}
+	lst("java/util/Set", "isEmpty", "()Z", "jc_set_isEmpty", "i32", "i64")
+	lst("java/util/Set", "toString", "()Ljava/lang/String;", "jc_set_to_string", "i64", "i64")
+	lst("java/util/HashMap", "isEmpty", "()Z", "jc_map_isEmpty", "i32", "i64")
+	lst("java/util/Map", "isEmpty", "()Z", "jc_map_isEmpty", "i32", "i64")
+
+	add("java/util/Collections", "sort", "(Ljava/util/List;)V", &Intrinsic{Sym: "jc_collections_sort", Ret: "void", Params: []string{"i64"}})
+	add("java/util/Collections", "sort", "(Ljava/util/List;Ljava/util/Comparator;)V", &Intrinsic{Sym: "jc_collections_sort_cmp", Ret: "void", Params: []string{"i64", "i64"}, Requires: []string{"java/util/Comparator"}})
+	add("java/util/Collections", "reverse", "(Ljava/util/List;)V", &Intrinsic{Sym: "jc_collections_reverse", Ret: "void", Params: []string{"i64"}})
+	add("java/util/Collections", "swap", "(Ljava/util/List;II)V", &Intrinsic{Sym: "jc_collections_swap", Ret: "void", Params: []string{"i64", "i32", "i32"}})
+	add("java/util/Collections", "frequency", "(Ljava/util/Collection;Ljava/lang/Object;)I", &Intrinsic{Sym: "jc_collections_frequency", Ret: "i32", Params: []string{"i64", "i64"}})
+	add("java/util/Collections", "emptyList", "()Ljava/util/List;", &Intrinsic{Sym: "jc_collections_empty_list", Ret: "i64", Requires: []string{"java/util/ArrayList"}})
+	add("java/util/Collections", "singletonList", "(Ljava/lang/Object;)Ljava/util/List;", &Intrinsic{Sym: "jc_collections_singleton_list", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/ArrayList"}})
+	add("java/util/Collections", "unmodifiableList", "(Ljava/util/List;)Ljava/util/List;", &Intrinsic{Sym: "jc_collections_unmodifiable_list", Ret: "i64", Params: []string{"i64"}})
+	add("java/util/Collections", "unmodifiableMap", "(Ljava/util/Map;)Ljava/util/Map;", &Intrinsic{Sym: "jc_collections_unmodifiable_map", Ret: "i64", Params: []string{"i64"}})
+	add("java/util/Collections", "unmodifiableSet", "(Ljava/util/Set;)Ljava/util/Set;", &Intrinsic{Sym: "jc_collections_unmodifiable_set", Ret: "i64", Params: []string{"i64"}})
+	add("java/util/Collections", "emptyMap", "()Ljava/util/Map;", &Intrinsic{Sym: "jc_collections_empty_map", Ret: "i64", Requires: []string{"java/util/HashMap"}})
+	add("java/util/Collections", "emptySet", "()Ljava/util/Set;", &Intrinsic{Sym: "jc_collections_empty_set", Ret: "i64", Requires: []string{"java/util/HashMap", "java/util/Set"}})
+
+	optReq := []string{"java/util/NoSuchElementException", "java/util/function/Consumer", "java/util/function/Supplier"}
+	add("java/util/Optional", "empty", "()Ljava/util/Optional;", &Intrinsic{Sym: "jc_optional_empty", Ret: "i64", Requires: optReq})
+	add("java/util/Optional", "of", "(Ljava/lang/Object;)Ljava/util/Optional;", &Intrinsic{Sym: "jc_optional_of", Ret: "i64", Params: []string{"i64"}, Requires: optReq})
+	add("java/util/Optional", "ofNullable", "(Ljava/lang/Object;)Ljava/util/Optional;", &Intrinsic{Sym: "jc_optional_of_nullable", Ret: "i64", Params: []string{"i64"}, Requires: optReq})
+	lst("java/util/Optional", "isPresent", "()Z", "jc_optional_isPresent", "i32", "i64")
+	lst("java/util/Optional", "isEmpty", "()Z", "jc_optional_isEmpty", "i32", "i64")
+	lst("java/util/Optional", "get", "()Ljava/lang/Object;", "jc_optional_get", "i64", "i64")
+	lst("java/util/Optional", "orElse", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_optional_orElse", "i64", "i64", "i64")
+	lst("java/util/Optional", "orElseGet", "(Ljava/util/function/Supplier;)Ljava/lang/Object;", "jc_optional_orElseGet", "i64", "i64", "i64")
+	lst("java/util/Optional", "ifPresent", "(Ljava/util/function/Consumer;)V", "jc_optional_ifPresent", "void", "i64", "i64")
+	lst("java/util/Optional", "toString", "()Ljava/lang/String;", "jc_optional_toString", "i64", "i64")
+	for key := range m {
+		if strings.HasPrefix(key, "java/util/Optional|") && !strings.HasPrefix(key, "java/util/Optional|empty") {
+			m[key].Requires = optReq
+		}
+	}
+
+	// String text APIs
+	lst(str, "contains", "(Ljava/lang/CharSequence;)Z", "jc_string_contains", "i32", "i64", "i64")
+	lst(str, "lastIndexOf", "(I)I", "jc_string_lastIndexOf_char", "i32", "i64", "i32")
+	lst(str, "lastIndexOf", "(Ljava/lang/String;)I", "jc_string_lastIndexOf_str", "i32", "i64", "i64")
+	lst(str, "repeat", "(I)Ljava/lang/String;", "jc_string_repeat", "i64", "i64", "i32")
+	add(str, "split", "(Ljava/lang/String;)[Ljava/lang/String;", &Intrinsic{Sym: "jc_string_split", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/util/regex/Pattern", "java/util/regex/Matcher", "[Ljava/lang/String;"}})
+	add(str, "split", "(Ljava/lang/String;I)[Ljava/lang/String;", &Intrinsic{Sym: "jc_string_split_limit", Ret: "i64", Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: []string{"java/util/regex/Pattern", "java/util/regex/Matcher", "[Ljava/lang/String;"}})
+	add(str, "matches", "(Ljava/lang/String;)Z", &Intrinsic{Sym: "jc_string_matches", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/util/regex/Pattern", "java/util/regex/Matcher", "[Ljava/lang/String;"}})
+	add(str, "chars", "()Ljava/util/stream/IntStream;", &Intrinsic{Sym: "jc_str_chars", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/util/stream/IntStream"}})
+	add(str, "codePoints", "()Ljava/util/stream/IntStream;", &Intrinsic{Sym: "jc_str_code_points", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/util/stream/IntStream"}})
+	add(str, "isBlank", "()Z", &Intrinsic{Sym: "jc_str_isBlank", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add(str, "strip", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_str_strip", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add(str, "stripLeading", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_str_strip_leading", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add(str, "stripTrailing", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_str_strip_trailing", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add(str, "repeat", "(I)Ljava/lang/String;", &Intrinsic{Sym: "jc_str_repeat", Ret: "i64", Params: []string{"i64", "i32"}, Instance: true})
+	add(str, "lines", "()Ljava/util/stream/Stream;", &Intrinsic{Sym: "jc_str_lines", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/util/stream/Stream"}})
+	add(str, "replaceAll", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", &Intrinsic{Sym: "jc_string_replaceAll", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: []string{"java/util/regex/Pattern", "java/util/regex/Matcher", "[Ljava/lang/String;"}})
+	add(str, "replaceFirst", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", &Intrinsic{Sym: "jc_string_replaceFirst", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: []string{"java/util/regex/Pattern", "java/util/regex/Matcher", "[Ljava/lang/String;"}})
+	add(str, "join", "(Ljava/lang/CharSequence;[Ljava/lang/CharSequence;)Ljava/lang/String;", &Intrinsic{Sym: "jc_string_join_array", Ret: "i64", Params: []string{"i64", "i64"}})
+	add(str, "join", "(Ljava/lang/CharSequence;Ljava/lang/Iterable;)Ljava/lang/String;", &Intrinsic{Sym: "jc_string_join_list", Ret: "i64", Params: []string{"i64", "i64"}})
+	add(str, "valueOf", "([CII)Ljava/lang/String;", &Intrinsic{Sym: "jc_string_from_chars_range", Ret: "i64", Params: []string{"i64", "i32", "i32"}})
+
+	// Boxed comparisons and parsing
+	add("java/lang/Integer", "compare", "(II)I", &Intrinsic{Sym: "jc_int_compare", Ret: "i32", Params: []string{"i32", "i32"}})
+	add("java/lang/Long", "compare", "(JJ)I", &Intrinsic{Sym: "jc_long_compare", Ret: "i32", Params: []string{"i64", "i64"}})
+	add("java/lang/Character", "compare", "(CC)I", &Intrinsic{Sym: "jc_char_compare", Ret: "i32", Params: []string{"i32", "i32"}})
+	add("java/lang/Boolean", "parseBoolean", "(Ljava/lang/String;)Z", &Intrinsic{Sym: "jc_boolean_parse", Ret: "i32", Params: []string{"i64"}})
+	add("java/lang/Boolean", "valueOf", "(Ljava/lang/String;)Ljava/lang/Boolean;", &Intrinsic{Sym: "jc_boolean_valueOf", Ret: "i64", Params: []string{"i64"}})
+	add("java/lang/Integer", "max", "(II)I", &Intrinsic{Sym: "jc_math_max_i", Ret: "i32", Params: []string{"i32", "i32"}})
+	add("java/lang/Integer", "min", "(II)I", &Intrinsic{Sym: "jc_math_min_i", Ret: "i32", Params: []string{"i32", "i32"}})
+	add("java/lang/Long", "max", "(JJ)J", &Intrinsic{Sym: "jc_math_max_l", Ret: "i64", Params: []string{"i64", "i64"}})
+	add("java/lang/Long", "min", "(JJ)J", &Intrinsic{Sym: "jc_math_min_l", Ret: "i64", Params: []string{"i64", "i64"}})
+
+	// Sorted collections: TreeMap keeps keys in order, TreeSet wraps one.
+	treeReq := []string{"java/util/TreeMap", "java/util/TreeSet", "java/util/Comparator", "java/util/NoSuchElementException", "java/util/Set", "java/util/Iterator"}
+	add("java/util/TreeMap", "<init>", "()V", &Intrinsic{Sym: "jc_tree_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: treeReq})
+	add("java/util/TreeMap", "<init>", "(Ljava/util/Comparator;)V", &Intrinsic{Sym: "jc_tree_init_cmp", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: treeReq})
+	add("java/util/TreeMap", "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_tree_put", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: treeReq})
+	add("java/util/TreeMap", "get", "(Ljava/lang/Object;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_tree_get", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/TreeMap", "containsKey", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_tree_contains", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: treeReq})
+	add("java/util/TreeMap", "remove", "(Ljava/lang/Object;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_tree_remove", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: treeReq})
+	add("java/util/TreeMap", "getOrDefault", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_tree_get_or", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true})
+	add("java/util/TreeMap", "size", "()I", &Intrinsic{Sym: "jc_map_size", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/TreeMap", "isEmpty", "()Z", &Intrinsic{Sym: "jc_map_isEmpty", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/TreeMap", "clear", "()V", &Intrinsic{Sym: "jc_tree_clear", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/util/TreeMap", "putAll", "(Ljava/util/Map;)V", &Intrinsic{Sym: "jc_map_put_all", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/TreeMap", "keySet", "()Ljava/util/Set;", &Intrinsic{Sym: "jc_tree_keySet", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: treeReq})
+	add("java/util/TreeMap", "entrySet", "()Ljava/util/Set;", &Intrinsic{Sym: "jc_tree_entrySet", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: treeReq})
+	add("java/util/TreeMap", "values", "()Ljava/util/Collection;", &Intrinsic{Sym: "jc_tree_values", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: treeReq})
+	add("java/util/TreeMap", "firstKey", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_tree_firstKey", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: treeReq})
+	add("java/util/TreeMap", "lastKey", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_tree_lastKey", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: treeReq})
+	add("java/util/TreeMap", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_map_to_string", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	for _, treeOwner := range []string{"java/util/NavigableMap", "java/util/SortedMap"} {
+		add(treeOwner, "size", "()I", &Intrinsic{Sym: "jc_map_size", Ret: "i32", Params: []string{"i64"}, Instance: true})
+		add(treeOwner, "isEmpty", "()Z", &Intrinsic{Sym: "jc_map_isEmpty", Ret: "i32", Params: []string{"i64"}, Instance: true})
+		add(treeOwner, "clear", "()V", &Intrinsic{Sym: "jc_map_clear", Ret: "void", Params: []string{"i64"}, Instance: true})
+		add(treeOwner, "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_tree_put", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: treeReq})
+		add(treeOwner, "get", "(Ljava/lang/Object;)Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_tree_get", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: treeReq})
+		add(treeOwner, "containsKey", "(Ljava/lang/Object;)Z",
+			&Intrinsic{Sym: "jc_tree_contains", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: treeReq})
+		add(treeOwner, "remove", "(Ljava/lang/Object;)Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_tree_remove", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: treeReq})
+		add(treeOwner, "firstKey", "()Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_tree_firstKey", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: treeReq})
+		add(treeOwner, "lastKey", "()Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_tree_lastKey", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: treeReq})
+		add(treeOwner, "keySet", "()Ljava/util/Set;",
+			&Intrinsic{Sym: "jc_tree_keySet", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: treeReq})
+		add(treeOwner, "entrySet", "()Ljava/util/Set;",
+			&Intrinsic{Sym: "jc_tree_entrySet", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: treeReq})
+		add(treeOwner, "values", "()Ljava/util/Collection;",
+			&Intrinsic{Sym: "jc_tree_values", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: treeReq})
+		add(treeOwner, "toString", "()Ljava/lang/String;",
+			&Intrinsic{Sym: "jc_map_to_string", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	}
+	for _, treeOwner := range []string{"java/util/TreeMap", "java/util/NavigableMap", "java/util/SortedMap"} {
+		add(treeOwner, "subMap", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/util/SortedMap;",
+			&Intrinsic{Sym: "jc_tree_sub_map_ii", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: treeReq})
+		add(treeOwner, "subMap", "(Ljava/lang/Object;ZLjava/lang/Object;Z)Ljava/util/NavigableMap;",
+			&Intrinsic{Sym: "jc_tree_sub_map", Ret: "i64", Params: []string{"i64", "i64", "i32", "i64", "i32"}, Instance: true, Requires: treeReq})
+		add(treeOwner, "headMap", "(Ljava/lang/Object;)Ljava/util/SortedMap;",
+			&Intrinsic{Sym: "jc_tree_head_map_i", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: treeReq})
+		add(treeOwner, "headMap", "(Ljava/lang/Object;Z)Ljava/util/NavigableMap;",
+			&Intrinsic{Sym: "jc_tree_head_map", Ret: "i64", Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: treeReq})
+		add(treeOwner, "tailMap", "(Ljava/lang/Object;)Ljava/util/SortedMap;",
+			&Intrinsic{Sym: "jc_tree_tail_map_i", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: treeReq})
+		add(treeOwner, "tailMap", "(Ljava/lang/Object;Z)Ljava/util/NavigableMap;",
+			&Intrinsic{Sym: "jc_tree_tail_map", Ret: "i64", Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: treeReq})
+		add(treeOwner, "descendingMap", "()Ljava/util/NavigableMap;",
+			&Intrinsic{Sym: "jc_tree_descending_map", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: treeReq})
+	}
+
+	add("java/util/TreeSet", "<init>", "()V", &Intrinsic{Sym: "jc_treeset_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: treeReq})
+	add("java/util/TreeSet", "<init>", "(Ljava/util/Comparator;)V", &Intrinsic{Sym: "jc_treeset_init_cmp", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: treeReq})
+	add("java/util/TreeSet", "add", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_treeset_add", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: treeReq})
+	add("java/util/TreeSet", "remove", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_treeset_remove", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: treeReq})
+	add("java/util/TreeSet", "contains", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_treeset_contains", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: treeReq})
+	add("java/util/TreeSet", "size", "()I", &Intrinsic{Sym: "jc_treeset_size", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/TreeSet", "isEmpty", "()Z", &Intrinsic{Sym: "jc_treeset_isEmpty", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/TreeSet", "iterator", "()Ljava/util/Iterator;", &Intrinsic{Sym: "jc_treeset_iterator", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: treeReq})
+	add("java/util/TreeSet", "first", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_treeset_first", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: treeReq})
+	add("java/util/TreeSet", "last", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_treeset_last", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: treeReq})
+	add("java/util/TreeSet", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_treeset_to_string", Ret: "i64", Params: []string{"i64"}, Instance: true})
+
+	// java.io.Reader / StringReader over a Java String.
+	add("java/io/Reader", "read", "()I", &Intrinsic{Sym: "jc_reader_read1", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/io/Reader", "read", "([C)I", &Intrinsic{Sym: "jc_reader_read_arr", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/io/Reader", "read", "([CII)I", &Intrinsic{Sym: "jc_reader_read_arr_range", Ret: "i32", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true})
+	add("java/io/Reader", "skip", "(J)J", &Intrinsic{Sym: "jc_reader_skip", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/io/Reader", "ready", "()Z", &Intrinsic{Sym: "jc_true", Ret: "i32", Instance: true})
+	add("java/io/Reader", "close", "()V", &Intrinsic{Sym: "jc_noop", Ret: "void", Instance: true})
+	add("java/io/Reader", "markSupported", "()Z", &Intrinsic{Sym: "jc_true", Ret: "i32", Instance: true})
+	add("java/io/Reader", "mark", "(I)V", &Intrinsic{Sym: "jc_reader_mark", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
+	add("java/io/Reader", "reset", "()V", &Intrinsic{Sym: "jc_reader_reset", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/io/StringReader", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_reader_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/io/BufferedReader", "<init>", "(Ljava/io/Reader;)V", &Intrinsic{Sym: "jc_reader_wrap", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/io/BufferedReader", "<init>", "(Ljava/io/Reader;I)V", &Intrinsic{Sym: "jc_reader_wrap", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true})
+	add("java/io/BufferedReader", "readLine", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_reader_readLine", Ret: "i64", Params: []string{"i64"}, Instance: true})
+
+	// java.io.StringWriter (used by libraries that render into memory).
+	add("java/io/StringWriter", "<init>", "()V", &Intrinsic{Sym: "jc_writer_init", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/io/StringWriter", "<init>", "(I)V", &Intrinsic{Sym: "jc_writer_init", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/io/Writer", "write", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_writer_write_str", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/io/Writer", "write", "(Ljava/lang/String;II)V", &Intrinsic{Sym: "jc_writer_write_str_range", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true})
+	add("java/io/Writer", "write", "(I)V", &Intrinsic{Sym: "jc_writer_write_char", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
+	add("java/io/Writer", "write", "([CII)V", &Intrinsic{Sym: "jc_writer_write_chars", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true})
+	add("java/io/Writer", "flush", "()V", &Intrinsic{Sym: "jc_noop", Ret: "void", Instance: true})
+	add("java/io/Writer", "close", "()V", &Intrinsic{Sym: "jc_noop", Ret: "void", Instance: true})
+	add("java/io/Writer", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_writer_to_string", Ret: "i64", Params: []string{"i64"}, Instance: true})
+
+	// java.util.ArrayList
+	add("java/util/ArrayList", "<init>", "()V", &Intrinsic{Sym: "jc_list_init", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/util/ArrayList", "<init>", "(I)V", &Intrinsic{Sym: "jc_list_init_cap", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
+	add("java/util/ArrayList", "add", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_list_add", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/ArrayList", "size", "()I", &Intrinsic{Sym: "jc_list_size", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/ArrayList", "get", "(I)Ljava/lang/Object;", &Intrinsic{Sym: "jc_list_get", Ret: "i64", Params: []string{"i64", "i32"}, Instance: true})
+	add("java/util/ArrayList", "toArray", "([Ljava/lang/Object;)[Ljava/lang/Object;", &Intrinsic{Sym: "jc_list_to_array", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/ArrayList", "addAll", "(Ljava/util/Collection;)Z", &Intrinsic{Sym: "jc_list_addAll", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/ArrayList", "ensureCapacity", "(I)V", &Intrinsic{Sym: "jc_list_ensure", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
+	add("java/util/ArrayList", "iterator", "()Ljava/util/Iterator;", &Intrinsic{Sym: "jc_list_iterator", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/util/Iterator", "java/util/NoSuchElementException"}})
+	// Interface call sites: the only List implementation is this ArrayList.
+	add("java/util/List", "add", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_list_add", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/List", "size", "()I", &Intrinsic{Sym: "jc_list_size", Ret: "i32", Params: []string{"i64"}, Instance: true})
+
+	// java.util.HashMap (linear probing-free small map, integer/string keys)
+	add("java/util/HashMap", "<init>", "()V", &Intrinsic{Sym: "jc_map_init", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/util/HashMap", "<init>", "(I)V", &Intrinsic{Sym: "jc_map_init_cap", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
+	add("java/util/HashMap", "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_map_put", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true})
+	add("java/util/HashMap", "get", "(Ljava/lang/Object;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_map_get", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/HashMap", "getOrDefault", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_map_get_or", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true})
+	add("java/util/HashMap", "containsKey", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_map_contains", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/HashMap", "remove", "(Ljava/lang/Object;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_map_remove", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/HashMap", "size", "()I", &Intrinsic{Sym: "jc_map_size", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/HashMap", "isEmpty", "()Z", &Intrinsic{Sym: "jc_map_size", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/HashMap", "clear", "()V", &Intrinsic{Sym: "jc_map_clear", Ret: "void", Params: []string{"i64"}, Instance: true})
+	for _, mowner := range []string{"java/util/HashMap", "java/util/LinkedHashMap",
+		"java/util/IdentityHashMap", "java/util/Map"} {
+		add(mowner, "putIfAbsent", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_map_putIfAbsent", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true})
+		add(mowner, "replace", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_map_replace", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true})
+		add(mowner, "replace", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Z",
+			&Intrinsic{Sym: "jc_map_replace_kvv", Ret: "i32", Params: []string{"i64", "i64", "i64", "i64"}, Instance: true})
+		add(mowner, "remove", "(Ljava/lang/Object;Ljava/lang/Object;)Z",
+			&Intrinsic{Sym: "jc_map_remove_kv", Ret: "i32", Params: []string{"i64", "i64", "i64"}, Instance: true})
+		add(mowner, "computeIfAbsent", "(Ljava/lang/Object;Ljava/util/function/Function;)Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_map_computeIfAbsent", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: []string{"java/util/function/Function"}})
+		add(mowner, "computeIfPresent", "(Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_map_computeIfPresent", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: []string{"java/util/function/BiFunction"}})
+		add(mowner, "compute", "(Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_map_compute", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: []string{"java/util/function/BiFunction"}})
+		add(mowner, "merge", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_map_merge", Ret: "i64", Params: []string{"i64", "i64", "i64", "i64"}, Instance: true, Requires: []string{"java/util/function/BiFunction"}})
+		add(mowner, "forEach", "(Ljava/util/function/BiConsumer;)V",
+			&Intrinsic{Sym: "jc_map_forEach", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/util/function/BiConsumer"}})
+		add(mowner, "replaceAll", "(Ljava/util/function/BiFunction;)V",
+			&Intrinsic{Sym: "jc_map_replaceAll", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/util/function/BiFunction"}})
+		add(mowner, "search", "(Ljava/util/function/BiFunction;)Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_map_search", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/util/function/BiFunction"}})
+	}
+
+	for _, mowner := range []string{"java/util/IdentityHashMap", "java/util/LinkedHashMap"} {
+		add(mowner, "<init>", "()V", &Intrinsic{Sym: "jc_map_init", Ret: "void", Params: []string{"i64"}, Instance: true})
+		add(mowner, "<init>", "(I)V", &Intrinsic{Sym: "jc_map_init_cap", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
+		add(mowner, "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_map_put", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true})
+		add(mowner, "get", "(Ljava/lang/Object;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_map_get", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+		add(mowner, "containsKey", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_map_contains", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+		add(mowner, "remove", "(Ljava/lang/Object;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_map_remove", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+		add(mowner, "size", "()I", &Intrinsic{Sym: "jc_map_size", Ret: "i32", Params: []string{"i64"}, Instance: true})
+		add(mowner, "isEmpty", "()Z", &Intrinsic{Sym: "jc_map_size", Ret: "i32", Params: []string{"i64"}, Instance: true})
+		add(mowner, "clear", "()V", &Intrinsic{Sym: "jc_map_clear", Ret: "void", Params: []string{"i64"}, Instance: true})
+	}
+	add("java/util/HashMap", "keySet", "()Ljava/util/Set;", &Intrinsic{Sym: "jc_map_keySet", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/util/Set", "java/util/Iterator", "java/util/NoSuchElementException"}})
+	add("java/util/Set", "iterator", "()Ljava/util/Iterator;", &Intrinsic{Sym: "jc_set_iterator", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/Set", "size", "()I", &Intrinsic{Sym: "jc_set_size", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/Set", "isEmpty", "()Z", &Intrinsic{Sym: "jc_set_size", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/Set", "contains", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_set_contains", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/Set", "add", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_set_add", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/Set", "remove", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_set_remove", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	setReq := []string{"java/util/HashSet", "java/util/LinkedHashSet", "java/util/Set",
+		"java/util/HashMap", "java/util/Collection", "java/util/Iterator",
+		"java/util/NoSuchElementException"}
+	for _, setOwner := range []string{"java/util/HashSet", "java/util/LinkedHashSet", "java/util/Set"} {
+		add(setOwner, "add", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_set_add", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+		add(setOwner, "remove", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_set_remove", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+		add(setOwner, "contains", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_set_contains", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+		add(setOwner, "size", "()I", &Intrinsic{Sym: "jc_set_size", Ret: "i32", Params: []string{"i64"}, Instance: true})
+		add(setOwner, "isEmpty", "()Z", &Intrinsic{Sym: "jc_set_isEmpty", Ret: "i32", Params: []string{"i64"}, Instance: true})
+		add(setOwner, "clear", "()V", &Intrinsic{Sym: "jc_set_clear", Ret: "void", Params: []string{"i64"}, Instance: true})
+		add(setOwner, "iterator", "()Ljava/util/Iterator;", &Intrinsic{Sym: "jc_set_iterator", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/util/Iterator", "java/util/NoSuchElementException"}})
+		add(setOwner, "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_set_to_string", Ret: "i64", Params: []string{"i64"}, Instance: true})
+		add(setOwner, "addAll", "(Ljava/util/Collection;)Z", &Intrinsic{Sym: "jc_set_addAll", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	}
+	add("java/util/HashSet", "<init>", "()V", &Intrinsic{Sym: "jc_hashset_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: setReq})
+	add("java/util/LinkedHashSet", "<init>", "()V", &Intrinsic{Sym: "jc_hashset_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: setReq})
+	add("java/util/HashSet", "<init>", "(I)V", &Intrinsic{Sym: "jc_hashset_init_cap", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Requires: setReq})
+	add("java/util/HashSet", "<init>", "(Ljava/util/Collection;)V", &Intrinsic{Sym: "jc_hashset_init_coll", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: setReq})
+	add("java/util/LinkedHashSet", "<init>", "(Ljava/util/Collection;)V", &Intrinsic{Sym: "jc_hashset_init_coll", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: setReq})
+	add("java/util/Collections", "newSetFromMap", "(Ljava/util/Map;)Ljava/util/Set;", &Intrinsic{Sym: "jc_collections_newSetFromMap", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/Set", "java/lang/Boolean"}})
+	add("java/util/Iterator", "hasNext", "()Z", &Intrinsic{Sym: "jc_iter_hasNext", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/Iterator", "next", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_iter_next", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/Iterator", "remove", "()V", &Intrinsic{Sym: "jc_iter_remove", Ret: "void", Params: []string{"i64"}, Instance: true})
+
+	// java.lang.Number conversions (boxed values back to primitives).
+	add("java/lang/Number", "intValue", "()I", &Intrinsic{Sym: "jc_number_int", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/lang/Number", "longValue", "()J", &Intrinsic{Sym: "jc_number_long", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/lang/Number", "doubleValue", "()D", &Intrinsic{Sym: "jc_number_double", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/lang/Number", "floatValue", "()F", &Intrinsic{Sym: "jc_number_float", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/lang/Number", "shortValue", "()S", &Intrinsic{Sym: "jc_number_int", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/lang/Number", "byteValue", "()B", &Intrinsic{Sym: "jc_number_int", Ret: "i32", Params: []string{"i64"}, Instance: true})
+
+	// BigInteger / BigDecimal (decimal digit strings; enough for JSON scale)
+	add("java/math/BigInteger", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_bigint_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/math/BigInteger", "valueOf", "(J)Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_valueOf", Ret: "i64", Params: []string{"i64"}})
+	add("java/math/BigInteger", "bitLength", "()I", &Intrinsic{Sym: "jc_bigint_bitLength", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigInteger", "intValue", "()I", &Intrinsic{Sym: "jc_bigint_intValue", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigInteger", "longValue", "()J", &Intrinsic{Sym: "jc_bigint_longValue", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigInteger", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_bigint_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigInteger", "add", "(Ljava/math/BigInteger;)Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_add", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/math/BigInteger", "subtract", "(Ljava/math/BigInteger;)Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_subtract", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/math/BigInteger", "multiply", "(Ljava/math/BigInteger;)Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_multiply", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/math/BigInteger", "divide", "(Ljava/math/BigInteger;)Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_divide", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigInteger", "remainder", "(Ljava/math/BigInteger;)Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_remainder", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigInteger", "mod", "(Ljava/math/BigInteger;)Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_mod", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigInteger", "negate", "()Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_negate", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigInteger", "abs", "()Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_abs", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigInteger", "signum", "()I", &Intrinsic{Sym: "jc_bigint_signum", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigInteger", "compareTo", "(Ljava/math/BigInteger;)I", &Intrinsic{Sym: "jc_bigint_compareTo", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/math/BigDecimal", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_bigdec_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/math/BigDecimal", "compareTo", "(Ljava/math/BigDecimal;)I", &Intrinsic{Sym: "jc_bigdec_compareTo", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/math/BigDecimal", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_bigdec_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigDecimal", "toBigInteger", "()Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigdec_toBigInteger", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigDecimal", "add", "(Ljava/math/BigDecimal;)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_add", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/math/BigDecimal", "subtract", "(Ljava/math/BigDecimal;)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_subtract", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/math/BigDecimal", "multiply", "(Ljava/math/BigDecimal;)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_multiply", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/math/BigDecimal", "negate", "()Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_negate", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigDecimal", "abs", "()Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_abs", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigDecimal", "signum", "()I", &Intrinsic{Sym: "jc_bigdec_signum", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigDecimal", "scale", "()I", &Intrinsic{Sym: "jc_bigdec_scale", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigDecimal", "setScale", "(I)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_setScale", Ret: "i64", Params: []string{"i64", "i32"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigDecimal", "setScale", "(II)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_setScale_mode", Ret: "i64", Params: []string{"i64", "i32", "i32"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigDecimal", "setScale", "(ILjava/math/RoundingMode;)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_setScale_mode", Ret: "i64", Params: []string{"i64", "i32", "i32"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigDecimal", "divide", "(Ljava/math/BigDecimal;II)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_divide", Ret: "i64", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigDecimal", "divide", "(Ljava/math/BigDecimal;ILjava/math/RoundingMode;)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_divide", Ret: "i64", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigDecimal", "divide", "(Ljava/math/BigDecimal;Ljava/math/RoundingMode;)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_divide_mode", Ret: "i64", Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigDecimal", "divide", "(Ljava/math/BigDecimal;)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_divide_exact", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigDecimal", "equals", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_bigdec_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/math/BigDecimal", "hashCode", "()I", &Intrinsic{Sym: "jc_bigdec_hashCode", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigDecimal", "valueOf", "(J)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_valueOf", Ret: "i64", Params: []string{"i64"}})
+	add("java/math/BigDecimal", "valueOf", "(D)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_valueOf_double", Ret: "i64", Params: []string{"i64"}})
+	add("java/math/BigDecimal", "<init>", "(J)V", &Intrinsic{Sym: "jc_bigdec_set_long", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/math/BigDecimal", "doubleValue", "()D", &Intrinsic{Sym: "jc_bigdec_double", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigDecimal", "intValue", "()I", &Intrinsic{Sym: "jc_bigdec_intValue", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigDecimal", "longValue", "()J", &Intrinsic{Sym: "jc_bigdec_longValue", Ret: "i64", Params: []string{"i64"}, Instance: true})
+
+	// Throwable
+	add(thr, "<init>", "()V", &Intrinsic{Sym: "jc_throwable_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Extra: []string{"i64 0"}})
+	add(thr, "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_throwable_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/lang/AssertionError", "<init>", "(Ljava/lang/Object;)V", &Intrinsic{Sym: "jc_throwable_init_obj", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add(thr, "<init>", "(Ljava/lang/String;Ljava/lang/Throwable;)V", &Intrinsic{Sym: "jc_throwable_init_cause", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true})
+	add(thr, "getMessage", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_throwable_getMessage", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add(thr, "printStackTrace", "()V", &Intrinsic{Sym: "jc_print_stack_trace", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: []string{"java/lang/StackTraceElement"}})
+	add(thr, "getStackTrace", "()[Ljava/lang/StackTraceElement;", &Intrinsic{Sym: "jc_throwable_getStackTrace", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/lang/StackTraceElement"}})
+	add(thr, "addSuppressed", "(Ljava/lang/Throwable;)V", &Intrinsic{Sym: "jc_throwable_addSuppressed", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add(thr, "getSuppressed", "()[Ljava/lang/Throwable;", &Intrinsic{Sym: "jc_throwable_getSuppressed", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"[Ljava/lang/Throwable;"}})
+	add(thr, "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_throwable_to_string", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	ste := "java/lang/StackTraceElement"
+	add(ste, "getClassName", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_ste_class", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add(ste, "getMethodName", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_ste_method", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add(ste, "getFileName", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_ste_file", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add(ste, "getLineNumber", "()I", &Intrinsic{Sym: "jc_ste_line", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add(ste, "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_ste_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
+
+	// Class
+	add("java/lang/Class", "getName", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_class_getName", Ret: "i64", Params: []string{"ptr"}, Instance: true})
+	add("java/lang/Class", "desiredAssertionStatus", "()Z", &Intrinsic{Sym: "jc_false", Ret: "i32", Instance: true})
+	add("java/lang/Class", "isInstance", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_class_isInstance", Ret: "i32", Params: []string{"ptr", "i64"}, Instance: true})
+	add("java/lang/Class", "isAssignableFrom", "(Ljava/lang/Class;)Z", &Intrinsic{Sym: "jc_class_isAssignableFrom", Ret: "i32", Params: []string{"ptr", "ptr"}, Instance: true})
+	// Reflection subset: Class.forName, Method/Constructor.invoke, Field get/set.
+	reflReq := []string{"java/lang/reflect/Method", "java/lang/reflect/Field",
+		"java/lang/reflect/Constructor", "java/lang/ReflectiveOperationException",
+		"java/lang/ClassNotFoundException", "java/lang/NoSuchMethodException",
+		"java/lang/NoSuchFieldException", "java/lang/IllegalAccessException",
+		"java/lang/InstantiationException", "java/lang/InvocationTargetException"}
+	rf := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: reflReq})
+	}
+	add("java/lang/Class", "forName", "(Ljava/lang/String;)Ljava/lang/Class;", &Intrinsic{Sym: "jc_reflect_forName", Ret: "i64", Params: []string{"i64"}, Requires: reflReq})
+	add("java/lang/Class", "forName", "(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;", &Intrinsic{Sym: "jc_reflect_forName", Ret: "i64", Params: []string{"i64", "i32", "i64"}, Requires: reflReq})
+	rf("java/lang/Class", "getMethod", "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;", "jc_reflect_getMethod", "i64", "i64", "i64")
+	rf("java/lang/Class", "getDeclaredMethod", "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;", "jc_reflect_getDeclaredMethod", "i64", "i64", "i64")
+	rf("java/lang/Class", "getDeclaredMethods", "()[Ljava/lang/reflect/Method;", "jc_reflect_getDeclaredMethods", "i64")
+	rf("java/lang/Class", "getMethods", "()[Ljava/lang/reflect/Method;", "jc_reflect_getDeclaredMethods", "i64")
+	rf("java/lang/Class", "getDeclaredConstructor", "([Ljava/lang/Class;)Ljava/lang/reflect/Constructor;", "jc_reflect_getDeclaredConstructor", "i64", "i64")
+	rf("java/lang/Class", "getConstructor", "([Ljava/lang/Class;)Ljava/lang/reflect/Constructor;", "jc_reflect_getDeclaredConstructor", "i64", "i64")
+	rf("java/lang/Class", "getDeclaredFields", "()[Ljava/lang/reflect/Field;", "jc_reflect_getDeclaredFields", "i64")
+	rf("java/lang/Class", "getFields", "()[Ljava/lang/reflect/Field;", "jc_reflect_getDeclaredFields", "i64")
+	rf("java/lang/Class", "getDeclaredField", "(Ljava/lang/String;)Ljava/lang/reflect/Field;", "jc_reflect_getDeclaredField", "i64", "i64")
+	rf("java/lang/Class", "getField", "(Ljava/lang/String;)Ljava/lang/reflect/Field;", "jc_reflect_getField", "i64", "i64")
+	rf("java/lang/Class", "newInstance", "()Ljava/lang/Object;", "jc_reflect_class_newInstance", "i64")
+	rf("java/lang/Class", "getSimpleName", "()Ljava/lang/String;", "jc_class_getSimpleName", "i64")
+	rf("java/lang/reflect/Method", "getName", "()Ljava/lang/String;", "jc_reflect_member_name", "i64")
+	rf("java/lang/reflect/Method", "getModifiers", "()I", "jc_reflect_member_modifiers", "i32")
+	rf("java/lang/reflect/Method", "invoke", "(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;", "jc_reflect_method_invoke", "i64", "i64", "i64")
+	rf("java/lang/reflect/Method", "getReturnType", "()Ljava/lang/Class;", "jc_reflect_member_type", "i64")
+	rf("java/lang/reflect/Method", "getParameterTypes", "()[Ljava/lang/Class;", "jc_reflect_member_params", "i64")
+	rf("java/lang/reflect/Method", "getParameterCount", "()I", "jc_reflect_member_param_count", "i32")
+	rf("java/lang/reflect/Method", "isBridge", "()Z", "jc_false", "i32")
+	rf("java/lang/reflect/Method", "isSynthetic", "()Z", "jc_false", "i32")
+	rf("java/lang/reflect/Method", "setAccessible", "(Z)V", "jc_noop", "void", "i32")
+	rf("java/lang/reflect/Constructor", "getName", "()Ljava/lang/String;", "jc_reflect_member_name", "i64")
+	rf("java/lang/reflect/Constructor", "getModifiers", "()I", "jc_reflect_member_modifiers", "i32")
+	rf("java/lang/reflect/Constructor", "newInstance", "([Ljava/lang/Object;)Ljava/lang/Object;", "jc_reflect_constructor_newInstance", "i64", "i64")
+	rf("java/lang/reflect/Constructor", "getParameterTypes", "()[Ljava/lang/Class;", "jc_reflect_member_params", "i64")
+	rf("java/lang/reflect/Constructor", "getParameterCount", "()I", "jc_reflect_member_param_count", "i32")
+	rf("java/lang/reflect/Constructor", "setAccessible", "(Z)V", "jc_noop", "void", "i32")
+	rf("java/lang/reflect/Field", "getName", "()Ljava/lang/String;", "jc_reflect_member_name", "i64")
+	rf("java/lang/reflect/Field", "getModifiers", "()I", "jc_reflect_member_modifiers", "i32")
+	rf("java/lang/reflect/Field", "getType", "()Ljava/lang/Class;", "jc_reflect_member_type", "i64")
+	rf("java/lang/reflect/Field", "get", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_reflect_field_get", "i64", "i64")
+	rf("java/lang/reflect/Field", "getInt", "(Ljava/lang/Object;)I", "jc_reflect_field_int", "i32", "i64")
+	rf("java/lang/reflect/Field", "getLong", "(Ljava/lang/Object;)J", "jc_reflect_field_long", "i64", "i64")
+	rf("java/lang/reflect/Field", "getBoolean", "(Ljava/lang/Object;)Z", "jc_reflect_field_bool", "i32", "i64")
+	rf("java/lang/reflect/Field", "set", "(Ljava/lang/Object;Ljava/lang/Object;)V", "jc_reflect_field_set", "void", "i64", "i64")
+	rf("java/lang/reflect/Field", "setInt", "(Ljava/lang/Object;I)V", "jc_reflect_field_set_int", "void", "i64", "i32")
+	rf("java/lang/reflect/Field", "setLong", "(Ljava/lang/Object;J)V", "jc_reflect_field_set_long", "void", "i64", "i64")
+	rf("java/lang/reflect/Field", "setBoolean", "(Ljava/lang/Object;Z)V", "jc_reflect_field_set_bool", "void", "i64", "i32")
+	rf("java/lang/reflect/Field", "setAccessible", "(Z)V", "jc_noop", "void", "i32")
+	add("java/lang/Package", "getName", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_null_obj", Ret: "i64", Instance: true})
+	add("java/lang/Class", "getPackage", "()Ljava/lang/Package;", &Intrinsic{Sym: "jc_null_obj", Ret: "i64", Instance: true})
+	add("java/lang/Class", "getComponentType", "()Ljava/lang/Class;", &Intrinsic{Sym: "jc_class_getComponentType", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/lang/Class", "getInterfaces", "()[Ljava/lang/Class;", &Intrinsic{Sym: "jc_null_obj", Ret: "i64", Instance: true})
+	add("java/lang/Class", "getSuperclass", "()Ljava/lang/Class;", &Intrinsic{Sym: "jc_class_getSuperclass", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/lang/Class", "isArray", "()Z", &Intrinsic{Sym: "jc_class_isArray", Ret: "i32", Params: []string{"ptr"}, Instance: true})
+	add("java/lang/Class", "isPrimitive", "()Z", &Intrinsic{Sym: "jc_class_isPrimitive", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/lang/Class", "getComponentType", "()Ljava/lang/Class;", &Intrinsic{Sym: "jc_class_getComponentType", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	arrayReq := []string{"java/lang/reflect/Array", "java/lang/Object", "java/lang/Integer",
+		"java/lang/Long", "java/lang/Short", "java/lang/Byte", "java/lang/Character",
+		"java/lang/Boolean", "java/lang/Float", "java/lang/Double", "[Ljava/lang/Object;"}
+	add("java/lang/reflect/Array", "newInstance", "(Ljava/lang/Class;I)Ljava/lang/Object;",
+		&Intrinsic{Sym: "jc_array_newInstance", Ret: "i64", Params: []string{"i64", "i32"}, Requires: arrayReq})
+	add("java/lang/reflect/Array", "getLength", "(Ljava/lang/Object;)I",
+		&Intrinsic{Sym: "jc_arraylength", Ret: "i32", Params: []string{"i64"}, Requires: arrayReq})
+	add("java/lang/reflect/Array", "get", "(Ljava/lang/Object;I)Ljava/lang/Object;",
+		&Intrinsic{Sym: "jc_array_get", Ret: "i64", Params: []string{"i64", "i32"}, Requires: arrayReq})
+	add("java/lang/reflect/Array", "set", "(Ljava/lang/Object;ILjava/lang/Object;)V",
+		&Intrinsic{Sym: "jc_array_set", Ret: "void", Params: []string{"i64", "i32", "i64"}, Requires: arrayReq})
+
+	// java.lang.reflect.Array (enough for libraries that inspect array lengths)
+	add("java/lang/reflect/Array", "getLength", "(Ljava/lang/Object;)I", &Intrinsic{Sym: "jc_arraylength", Ret: "i32", Params: []string{"i64"}})
+	add("java/lang/reflect/Array", "get", "(Ljava/lang/Object;I)Ljava/lang/Object;", &Intrinsic{Sym: "jc_reflect_array_get", Ret: "i64", Params: []string{"i64", "i32"}})
+	// Reflection entry points that real libraries touch but that a native
+	// build cannot support: signatures compile, the runtime path throws.
+	for _, m := range []struct{ name, desc string }{
+		{"getConstructors", "()[Ljava/lang/reflect/Constructor;"},
+		{"getDeclaredConstructors", "()[Ljava/lang/reflect/Constructor;"},
+	} {
+		add("java/lang/Class", m.name, m.desc, &Intrinsic{Sym: "jc_unsupported_obj", Ret: "i64", Instance: true, DropArgs: true})
+	}
+	add("java/lang/Class", "getClassLoader", "()Ljava/lang/ClassLoader;", &Intrinsic{Sym: "jc_classloader_getSystem", Ret: "i64", Requires: []string{"java/lang/ClassLoader"}})
+	add("java/lang/reflect/Modifier", "isStatic", "(I)Z", &Intrinsic{Sym: "jc_modifier_isStatic", Ret: "i32", Params: []string{"i32"}})
+	add("java/lang/reflect/Modifier", "isPublic", "(I)Z", &Intrinsic{Sym: "jc_modifier_isPublic", Ret: "i32", Params: []string{"i32"}})
+	add("java/lang/reflect/Modifier", "isTransient", "(I)Z", &Intrinsic{Sym: "jc_modifier_isTransient", Ret: "i32", Params: []string{"i32"}})
+	add("java/lang/reflect/Modifier", "isPrivate", "(I)Z", &Intrinsic{Sym: "jc_modifier_isPrivate", Ret: "i32", Params: []string{"i32"}})
+	add("java/lang/reflect/Modifier", "isProtected", "(I)Z", &Intrinsic{Sym: "jc_modifier_isProtected", Ret: "i32", Params: []string{"i32"}})
+	add("java/lang/reflect/Modifier", "isFinal", "(I)Z", &Intrinsic{Sym: "jc_modifier_isFinal", Ret: "i32", Params: []string{"i32"}})
+	add("java/lang/reflect/Modifier", "isSynchronized", "(I)Z", &Intrinsic{Sym: "jc_modifier_isSynchronized", Ret: "i32", Params: []string{"i32"}})
+	add("java/lang/reflect/Modifier", "isVolatile", "(I)Z", &Intrinsic{Sym: "jc_modifier_isVolatile", Ret: "i32", Params: []string{"i32"}})
+	add("java/lang/reflect/Modifier", "isNative", "(I)Z", &Intrinsic{Sym: "jc_modifier_isNative", Ret: "i32", Params: []string{"i32"}})
+	add("java/lang/reflect/Modifier", "isInterface", "(I)Z", &Intrinsic{Sym: "jc_modifier_isInterface", Ret: "i32", Params: []string{"i32"}})
+	add("java/lang/reflect/Modifier", "isAbstract", "(I)Z", &Intrinsic{Sym: "jc_modifier_isAbstract", Ret: "i32", Params: []string{"i32"}})
+	add("java/lang/reflect/AccessibleObject", "setAccessible", "(Z)V", &Intrinsic{Sym: "jc_noop", Ret: "void", Instance: true})
+	// Runtime annotations (Class, Method, Constructor and Field).
+	annoReq := []string{"java/lang/annotation/Annotation", "[Ljava/lang/annotation/Annotation;",
+		"java/lang/reflect/Method", "java/lang/reflect/Field", "java/lang/reflect/Constructor"}
+	ann := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret, Params: params, Instance: true, Requires: annoReq})
+	}
+	ann("java/lang/Class", "getAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", "jc_class_getAnnotation", "i64", "i64", "i64")
+	ann("java/lang/Class", "isAnnotationPresent", "(Ljava/lang/Class;)Z", "jc_class_isAnnotationPresent", "i32", "i64", "i64")
+	ann("java/lang/Class", "getAnnotations", "()[Ljava/lang/annotation/Annotation;", "jc_class_getAnnotations", "i64", "i64")
+	ann("java/lang/Class", "getDeclaredAnnotations", "()[Ljava/lang/annotation/Annotation;", "jc_class_getAnnotations", "i64", "i64")
+	ann("java/lang/Class", "getAnnotationsByType", "(Ljava/lang/Class;)[Ljava/lang/annotation/Annotation;", "jc_class_getAnnotations", "i64", "i64", "i64")
+	ann("java/lang/Class", "getDeclaredAnnotationsByType", "(Ljava/lang/Class;)[Ljava/lang/annotation/Annotation;", "jc_class_getAnnotations", "i64", "i64", "i64")
+	for _, owner := range []string{"java/lang/reflect/Method", "java/lang/reflect/Constructor", "java/lang/reflect/Field"} {
+		ann(owner, "getDeclaringClass", "()Ljava/lang/Class;", "jc_member_class", "i64", "i64")
+		ann(owner, "getAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", "jc_member_getAnnotation", "i64", "i64", "i64")
+		ann(owner, "isAnnotationPresent", "(Ljava/lang/Class;)Z", "jc_member_isAnnotationPresent", "i32", "i64", "i64")
+		ann(owner, "getAnnotations", "()[Ljava/lang/annotation/Annotation;", "jc_member_getAnnotations", "i64", "i64")
+		ann(owner, "getDeclaredAnnotations", "()[Ljava/lang/annotation/Annotation;", "jc_member_getAnnotations", "i64", "i64")
+		ann(owner, "getAnnotationsByType", "(Ljava/lang/Class;)[Ljava/lang/annotation/Annotation;", "jc_member_getAnnotations", "i64", "i64", "i64")
+		ann(owner, "getDeclaredAnnotationsByType", "(Ljava/lang/Class;)[Ljava/lang/annotation/Annotation;", "jc_member_getAnnotations", "i64", "i64", "i64")
+	}
+	add("java/lang/reflect/Array", "set", "(Ljava/lang/Object;ILjava/lang/Object;)V", &Intrinsic{Sym: "jc_reflect_array_set", Ret: "void", Params: []string{"i64", "i32", "i64"}})
+
+	// java.util.regex (small backtracking-free engine in the runtime).
+	add("java/util/regex/Pattern", "compile", "(Ljava/lang/String;)Ljava/util/regex/Pattern;", &Intrinsic{Sym: "jc_pattern_compile", Ret: "i64", Params: []string{"i64"}})
+	add("java/util/regex/Pattern", "compile", "(Ljava/lang/String;I)Ljava/util/regex/Pattern;", &Intrinsic{Sym: "jc_pattern_compile_flags", Ret: "i64", Params: []string{"i64", "i32"}})
+	add("java/util/regex/Pattern", "matcher", "(Ljava/lang/CharSequence;)Ljava/util/regex/Matcher;", &Intrinsic{Sym: "jc_pattern_matcher", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/regex/Pattern", "pattern", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_pattern_source", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/regex/Matcher", "matches", "()Z", &Intrinsic{Sym: "jc_matcher_matches", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/regex/Matcher", "lookingAt", "()Z", &Intrinsic{Sym: "jc_matcher_lookingAt", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/regex/Matcher", "find", "()Z", &Intrinsic{Sym: "jc_matcher_find", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/regex/Matcher", "find", "(I)Z", &Intrinsic{Sym: "jc_matcher_find_from", Ret: "i32", Params: []string{"i64", "i32"}, Instance: true})
+	add("java/util/regex/Matcher", "group", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_matcher_group", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/regex/Matcher", "start", "()I", &Intrinsic{Sym: "jc_matcher_start", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/regex/Matcher", "end", "()I", &Intrinsic{Sym: "jc_matcher_end", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/regex/Matcher", "replaceAll", "(Ljava/lang/String;)Ljava/lang/String;", &Intrinsic{Sym: "jc_matcher_replaceAll", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/regex/Matcher", "replaceFirst", "(Ljava/lang/String;)Ljava/lang/String;", &Intrinsic{Sym: "jc_matcher_replaceFirst", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/regex/Matcher", "reset", "()Ljava/util/regex/Matcher;", &Intrinsic{Sym: "jc_noop", Ret: "void", Instance: true, Self: true})
+	add("java/lang/CharSequence", "length", "()I", &Intrinsic{Sym: "jc_str_length", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/lang/CharSequence", "charAt", "(I)C", &Intrinsic{Sym: "jc_str_charAt", Ret: "i32", Params: []string{"i64", "i32"}, Instance: true})
+	add("java/util/regex/Pattern", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_pattern_source", Ret: "i64", Params: []string{"i64"}, Instance: true})
+
+	// Records extend java.lang.Record; its constructor only marks identity.
+	add("java/lang/Record", "<init>", "()V", &Intrinsic{Sym: "", Ret: "void", Params: []string{"i64"}, Instance: true})
+
+	// Object monitors
+	add(obj, "wait", "()V", &Intrinsic{Sym: "jc_monitor_wait", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Extra: []string{"i64 -1"}, Requires: []string{"java/lang/IllegalMonitorStateException"}})
+	add(obj, "wait", "(J)V", &Intrinsic{Sym: "jc_monitor_wait", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/IllegalMonitorStateException"}})
+	add(obj, "wait", "(JI)V", &Intrinsic{Sym: "jc_monitor_wait2", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: []string{"java/lang/IllegalMonitorStateException"}})
+	add(obj, "notify", "()V", &Intrinsic{Sym: "jc_monitor_notify", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Extra: []string{"i32 0"}, Requires: []string{"java/lang/IllegalMonitorStateException"}})
+	add(obj, "notifyAll", "()V", &Intrinsic{Sym: "jc_monitor_notify", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Extra: []string{"i32 1"}, Requires: []string{"java/lang/IllegalMonitorStateException"}})
+
+	// java.lang.Thread
+	thd := func(name, desc, sym, ret string, params ...string) {
+		add("java/lang/Thread", name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Recv: true})
+	}
+	add("java/lang/Thread", "<init>", "()V", &Intrinsic{Sym: "jc_thread_init", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/lang/Thread", "<init>", "(Ljava/lang/Runnable;)V", &Intrinsic{Sym: "jc_thread_init_r", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/lang/Thread", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_thread_init_name", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/lang/Thread", "<init>", "(Ljava/lang/Runnable;Ljava/lang/String;)V", &Intrinsic{Sym: "jc_thread_init_rn", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true})
+	add("java/lang/Thread", "start", "()V", &Intrinsic{Sym: "jc_thread_start", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: []string{"java/lang/Thread", "java/lang/Runnable", "java/lang/IllegalThreadStateException"}})
+	add("java/lang/Thread", "run", "()V", &Intrinsic{Sym: "jc_noop", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/lang/Thread", "currentThread", "()Ljava/lang/Thread;", &Intrinsic{Sym: "jc_thread_current", Ret: "i64", Requires: []string{"java/lang/Thread"}})
+	add("java/lang/Thread", "sleep", "(J)V", &Intrinsic{Sym: "jc_thread_sleep", Ret: "void", Params: []string{"i64"}})
+	add("java/lang/Thread", "sleep", "(JI)V", &Intrinsic{Sym: "jc_thread_sleep2", Ret: "void", Params: []string{"i64", "i32"}})
+	thd("join", "()V", "jc_thread_join", "void")
+	thd("join", "(J)V", "jc_thread_join_ms", "void", "i64")
+	thd("getName", "()Ljava/lang/String;", "jc_thread_getName", "i64")
+	thd("toString", "()Ljava/lang/String;", "jc_thread_getName", "i64")
+	thd("setName", "(Ljava/lang/String;)V", "jc_thread_setName", "void", "i64")
+	thd("isAlive", "()Z", "jc_thread_isAlive", "i32")
+	thd("interrupt", "()V", "jc_thread_interrupt", "void")
+	thd("isInterrupted", "()Z", "jc_thread_isInterrupted", "i32")
+	add("java/lang/Thread", "interrupted", "()Z", &Intrinsic{Sym: "jc_thread_interrupted_clear", Ret: "i32", Requires: []string{"java/lang/Thread"}})
+	thd("getId", "()J", "jc_thread_id", "i64")
+	add("java/lang/Thread", "yield", "()V", &Intrinsic{Sym: "jc_thread_yield", Ret: "void"})
+	thd("setDaemon", "(Z)V", "jc_thread_setDaemon", "void", "i32")
+	thd("isDaemon", "()Z", "jc_thread_isDaemon", "i32")
+	thd("setPriority", "(I)V", "jc_thread_noop", "void", "i32")
+	thd("getPriority", "()I", "jc_thread_priority", "i32")
+	thd("setUncaughtExceptionHandler", "(Ljava/lang/Thread$UncaughtExceptionHandler;)V", "jc_thread_noop", "void", "i64")
+	thd("setContextClassLoader", "(Ljava/lang/ClassLoader;)V", "jc_thread_noop", "void", "i64")
+	thd("getContextClassLoader", "()Ljava/lang/ClassLoader;", "jc_null_obj", "i64")
+
+	// PriorityQueue: binary heap over list-compatible storage.
+	pqReq := []string{"java/util/PriorityQueue", "java/util/Comparator", "java/util/NoSuchElementException", "java/util/Iterator"}
+	// Interface-typed containers dispatch on the runtime class.
+	for _, owner := range []string{"java/util/Collection", "java/util/Set", "java/util/Queue"} {
+		add(owner, "size", "()I", &Intrinsic{Sym: "jc_coll_size", Ret: "i32", Params: []string{"i64"}, Instance: true})
+		add(owner, "isEmpty", "()Z", &Intrinsic{Sym: "jc_coll_isEmpty", Ret: "i32", Params: []string{"i64"}, Instance: true})
+		add(owner, "contains", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_coll_contains", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+		add(owner, "clear", "()V", &Intrinsic{Sym: "jc_coll_clear", Ret: "void", Params: []string{"i64"}, Instance: true})
+		add(owner, "iterator", "()Ljava/util/Iterator;", &Intrinsic{Sym: "jc_coll_iterator", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/util/Iterator", "java/util/NoSuchElementException"}})
+		add(owner, "toArray", "([Ljava/lang/Object;)[Ljava/lang/Object;", &Intrinsic{Sym: "jc_coll_to_array", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+		add(owner, "toArray", "()[Ljava/lang/Object;", &Intrinsic{Sym: "jc_coll_to_array", Ret: "i64", Params: []string{"i64", "i64"}, Extra: []string{"i64 0"}, Instance: true})
+		add(owner, "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_coll_to_string", Ret: "i64", Params: []string{"i64"}, Instance: true})
+		add(owner, "add", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_coll_add", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/Boolean"}})
+		add(owner, "offer", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_coll_add", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/Boolean"}})
+		add(owner, "remove", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_coll_remove_obj", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/Boolean"}})
+	}
+	// Queue head operations dispatch between list-backed queues and heaps.
+	add("java/util/Queue", "poll", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_coll_poll", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/Queue", "remove", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_coll_remove_head", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/util/NoSuchElementException"}})
+	add("java/util/Queue", "peek", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_coll_peek", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/Queue", "element", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_coll_element", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/util/NoSuchElementException"}})
+	add("java/util/PriorityQueue", "<init>", "()V", &Intrinsic{Sym: "jc_pq_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: pqReq})
+	add("java/util/PriorityQueue", "<init>", "(I)V", &Intrinsic{Sym: "jc_pq_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: pqReq})
+	add("java/util/PriorityQueue", "<init>", "(Ljava/util/Comparator;)V", &Intrinsic{Sym: "jc_pq_init_cmp", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: pqReq})
+	add("java/util/PriorityQueue", "add", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_pq_add", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: pqReq})
+	add("java/util/PriorityQueue", "offer", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_pq_add", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: pqReq})
+	add("java/util/PriorityQueue", "peek", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_pq_peek", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/PriorityQueue", "poll", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_pq_poll", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/PriorityQueue", "remove", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_pq_poll", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/PriorityQueue", "remove", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_pq_remove_obj", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: pqReq})
+	add("java/util/PriorityQueue", "contains", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_pq_contains", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/PriorityQueue", "size", "()I", &Intrinsic{Sym: "jc_pq_size", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/PriorityQueue", "isEmpty", "()Z", &Intrinsic{Sym: "jc_pq_isEmpty", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/PriorityQueue", "clear", "()V", &Intrinsic{Sym: "jc_pq_clear", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/util/PriorityQueue", "iterator", "()Ljava/util/Iterator;", &Intrinsic{Sym: "jc_pq_iterator", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: pqReq})
+	add("java/util/PriorityQueue", "toArray", "([Ljava/lang/Object;)[Ljava/lang/Object;", &Intrinsic{Sym: "jc_pq_to_array", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: pqReq})
+	add("java/util/PriorityQueue", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_pq_to_string", Ret: "i64", Params: []string{"i64"}, Instance: true})
+
+	// java.util.stream subset (eager backing list, identity of sources).
+	streamReq := []string{"java/util/stream/Stream", "java/util/stream/IntStream", "java/util/stream/Collector",
+		"java/util/stream/Collectors", "java/util/function/Function", "java/util/function/Predicate",
+		"java/util/function/Consumer", "java/util/function/Supplier", "java/util/function/ToIntFunction",
+		"java/util/function/IntUnaryOperator", "java/util/function/IntPredicate", "java/util/function/IntConsumer",
+		"java/util/Comparator", "java/util/ArrayList", "java/util/Optional", "java/util/Iterator",
+		"java/util/HashMap", "java/util/Set", "java/lang/StringBuilder", "java/lang/Integer",
+		"java/lang/Long", "java/lang/Boolean", "java/lang/Double"}
+	for _, owner := range []string{"java/util/ArrayList", "java/util/LinkedList", "java/util/ArrayDeque",
+		"java/util/TreeSet", "java/util/List", "java/util/Set", "java/util/Collection"} {
+		add(owner, "stream", "()Ljava/util/stream/Stream;", &Intrinsic{Sym: "jc_stream_source", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: streamReq})
+		// Parallel streams are evaluated eagerly, like the rest of this subset.
+		add(owner, "parallelStream", "()Ljava/util/stream/Stream;", &Intrinsic{Sym: "jc_stream_source_parallel", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: streamReq})
+	}
+	add("java/util/Arrays", "stream", "([I)Ljava/util/stream/IntStream;", &Intrinsic{Sym: "jc_intstream_of_array", Ret: "i64", Params: []string{"i64"}, Requires: streamReq})
+	add("java/util/Arrays", "stream", "([Ljava/lang/Object;)Ljava/util/stream/Stream;", &Intrinsic{Sym: "jc_stream_of_array", Ret: "i64", Params: []string{"i64"}, Requires: streamReq})
+	streamIntr := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret, Params: params, Instance: true, Requires: streamReq})
+	}
+	add("java/util/stream/Stream", "of", "([Ljava/lang/Object;)Ljava/util/stream/Stream;", &Intrinsic{Sym: "jc_stream_of_array", Ret: "i64", Params: []string{"i64"}, Requires: streamReq})
+	streamIntr("java/util/stream/Stream", "map", "(Ljava/util/function/Function;)Ljava/util/stream/Stream;", "jc_stream_map", "i64", "i64", "i64")
+	streamIntr("java/util/stream/Stream", "filter", "(Ljava/util/function/Predicate;)Ljava/util/stream/Stream;", "jc_stream_filter", "i64", "i64", "i64")
+	streamIntr("java/util/stream/Stream", "forEach", "(Ljava/util/function/Consumer;)V", "jc_stream_forEach", "void", "i64", "i64")
+	streamIntr("java/util/stream/Stream", "count", "()J", "jc_stream_count", "i64", "i64")
+	streamIntr("java/util/stream/Stream", "sorted", "()Ljava/util/stream/Stream;", "jc_stream_sorted", "i64", "i64")
+	streamIntr("java/util/stream/Stream", "sorted", "(Ljava/util/Comparator;)Ljava/util/stream/Stream;", "jc_stream_sorted_cmp", "i64", "i64", "i64")
+	streamIntr("java/util/stream/Stream", "distinct", "()Ljava/util/stream/Stream;", "jc_stream_distinct", "i64", "i64")
+	streamIntr("java/util/stream/Stream", "limit", "(J)Ljava/util/stream/Stream;", "jc_stream_limit", "i64", "i64", "i32")
+	streamIntr("java/util/stream/Stream", "skip", "(J)Ljava/util/stream/Stream;", "jc_stream_skip", "i64", "i64", "i32")
+	streamIntr("java/util/stream/Stream", "collect", "(Ljava/util/stream/Collector;)Ljava/lang/Object;", "jc_stream_collect", "i64", "i64", "i64")
+	streamIntr("java/util/stream/Stream", "anyMatch", "(Ljava/util/function/Predicate;)Z", "jc_stream_anyMatch", "i32", "i64", "i64")
+	streamIntr("java/util/stream/Stream", "allMatch", "(Ljava/util/function/Predicate;)Z", "jc_stream_allMatch", "i32", "i64", "i64")
+	streamIntr("java/util/stream/Stream", "noneMatch", "(Ljava/util/function/Predicate;)Z", "jc_stream_noneMatch", "i32", "i64", "i64")
+	streamIntr("java/util/stream/Stream", "findFirst", "()Ljava/util/Optional;", "jc_stream_findFirst", "i64", "i64")
+	streamIntr("java/util/stream/Stream", "toArray", "()[Ljava/lang/Object;", "jc_stream_toArray", "i64", "i64")
+	streamIntr("java/util/stream/Stream", "toArray", "([Ljava/lang/Object;)[Ljava/lang/Object;", "jc_stream_toArray_fill", "i64", "i64", "i64")
+	streamIntr("java/util/stream/Stream", "mapToInt", "(Ljava/util/function/ToIntFunction;)Ljava/util/stream/IntStream;", "jc_stream_mapToInt", "i64", "i64", "i64")
+	streamIntr("java/util/stream/Stream", "reduce", "(Ljava/lang/Object;Ljava/util/function/BinaryOperator;)Ljava/lang/Object;", "jc_stream_reduce", "i64", "i64", "i64", "i64")
+	streamIntr("java/util/stream/Stream", "isParallel", "()Z", "jc_stream_isParallel", "i32", "i64")
+	streamIntr("java/util/stream/IntStream", "isParallel", "()Z", "jc_stream_isParallel", "i32", "i64")
+	for _, owner := range []string{"java/util/stream/Stream", "java/util/stream/IntStream"} {
+		for _, name := range []string{"unordered"} {
+			add(owner, name, "()Ljava/util/stream/Stream;", &Intrinsic{Sym: "", Self: true, Ret: "i64",
+				Params: []string{"i64"}, Instance: true})
+		}
+		add(owner, "parallel", "()Ljava/util/stream/Stream;", &Intrinsic{Sym: "jc_stream_parallel", Ret: "i64", Params: []string{"i64"}, Instance: true})
+		add(owner, "sequential", "()Ljava/util/stream/Stream;", &Intrinsic{Sym: "jc_stream_sequential", Ret: "i64", Params: []string{"i64"}, Instance: true})
+		add(owner, "parallel", "()Ljava/util/stream/BaseStream;", &Intrinsic{Sym: "jc_stream_parallel", Ret: "i64", Params: []string{"i64"}, Instance: true})
+		add(owner, "sequential", "()Ljava/util/stream/BaseStream;", &Intrinsic{Sym: "jc_stream_sequential", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	}
+	// IntStream parallel() has a covariant IntStream return.
+	add("java/util/stream/IntStream", "parallel", "()Ljava/util/stream/IntStream;", &Intrinsic{Sym: "jc_stream_parallel", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/stream/IntStream", "sequential", "()Ljava/util/stream/IntStream;", &Intrinsic{Sym: "jc_stream_sequential", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	streamIntr("java/util/stream/Stream", "reduce", "(Ljava/util/function/BinaryOperator;)Ljava/util/Optional;", "jc_stream_reduce_opt", "i64", "i64", "i64")
+	streamIntr("java/util/stream/Stream", "mapToObj", "(Ljava/util/function/Function;)Ljava/util/stream/Stream;", "jc_stream_map", "i64", "i64", "i64")
+
+	add("java/util/stream/IntStream", "range", "(II)Ljava/util/stream/IntStream;", &Intrinsic{Sym: "jc_intstream_range", Ret: "i64", Params: []string{"i32", "i32", "i32"}, Extra: []string{"i32 0"}, Requires: streamReq})
+	add("java/util/stream/IntStream", "rangeClosed", "(II)Ljava/util/stream/IntStream;", &Intrinsic{Sym: "jc_intstream_range", Ret: "i64", Params: []string{"i32", "i32", "i32"}, Extra: []string{"i32 1"}, Requires: streamReq})
+	add("java/util/stream/IntStream", "of", "([I)Ljava/util/stream/IntStream;", &Intrinsic{Sym: "jc_intstream_of_array", Ret: "i64", Params: []string{"i64"}, Requires: streamReq})
+	streamIntr("java/util/stream/IntStream", "map", "(Ljava/util/function/IntUnaryOperator;)Ljava/util/stream/IntStream;", "jc_intstream_map", "i64", "i64", "i64")
+	streamIntr("java/util/stream/IntStream", "filter", "(Ljava/util/function/IntPredicate;)Ljava/util/stream/IntStream;", "jc_stream_filter", "i64", "i64", "i64")
+	streamIntr("java/util/stream/IntStream", "forEach", "(Ljava/util/function/IntConsumer;)V", "jc_stream_forEach", "void", "i64", "i64")
+	streamIntr("java/util/stream/IntStream", "sorted", "()Ljava/util/stream/IntStream;", "jc_stream_sorted", "i64", "i64")
+	streamIntr("java/util/stream/IntStream", "distinct", "()Ljava/util/stream/IntStream;", "jc_stream_distinct", "i64", "i64")
+	streamIntr("java/util/stream/IntStream", "limit", "(J)Ljava/util/stream/IntStream;", "jc_stream_limit", "i64", "i64", "i32")
+	streamIntr("java/util/stream/IntStream", "skip", "(J)Ljava/util/stream/IntStream;", "jc_stream_skip", "i64", "i64", "i32")
+	streamIntr("java/util/stream/IntStream", "sum", "()I", "jc_intstream_sum", "i32", "i64")
+	streamIntr("java/util/stream/IntStream", "count", "()J", "jc_stream_count", "i64", "i64")
+	streamIntr("java/util/stream/IntStream", "max", "()Ljava/util/OptionalInt;", "jc_intstream_maxopt", "i64", "i64")
+	streamIntr("java/util/stream/IntStream", "min", "()Ljava/util/OptionalInt;", "jc_intstream_minopt", "i64", "i64")
+	add("java/util/OptionalInt", "isPresent", "()Z", &Intrinsic{Sym: "jc_optint_isPresent", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/OptionalInt", "isEmpty", "()Z", &Intrinsic{Sym: "jc_optint_isPresent", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/OptionalInt", "getAsInt", "()I", &Intrinsic{Sym: "jc_optint_get", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: []string{"java/util/NoSuchElementException"}})
+	add("java/util/OptionalInt", "orElse", "(I)I", &Intrinsic{Sym: "jc_optint_orElse", Ret: "i32", Params: []string{"i64", "i32"}, Instance: true})
+	streamIntr("java/util/stream/IntStream", "boxed", "()Ljava/util/stream/Stream;", "jc_intstream_boxed", "i64", "i64")
+	streamIntr("java/util/stream/IntStream", "toArray", "()[I", "jc_intstream_toArray", "i64", "i64")
+	streamIntr("java/util/stream/IntStream", "distinct", "()Ljava/util/stream/IntStream;", "jc_stream_distinct", "i64", "i64")
+	streamIntr("java/util/stream/IntStream", "limit", "(J)Ljava/util/stream/IntStream;", "jc_stream_limit", "i64", "i64", "i32")
+	streamIntr("java/util/stream/IntStream", "skip", "(J)Ljava/util/stream/IntStream;", "jc_stream_skip", "i64", "i64", "i32")
+
+	add("java/util/stream/Collectors", "toList", "()Ljava/util/stream/Collector;", &Intrinsic{Sym: "jc_collector_toList", Ret: "i64", Requires: streamReq})
+	add("java/util/stream/Collectors", "toSet", "()Ljava/util/stream/Collector;", &Intrinsic{Sym: "jc_collector_toSet", Ret: "i64", Requires: streamReq})
+	add("java/util/stream/Collectors", "toUnmodifiableList", "()Ljava/util/stream/Collector;", &Intrinsic{Sym: "jc_collector_toList", Ret: "i64", Requires: streamReq})
+	add("java/util/stream/Collectors", "joining", "()Ljava/util/stream/Collector;", &Intrinsic{Sym: "jc_collector_joining", Ret: "i64", Requires: streamReq})
+	add("java/util/stream/Collectors", "joining", "(Ljava/lang/CharSequence;)Ljava/util/stream/Collector;", &Intrinsic{Sym: "jc_collector_joining_sep", Ret: "i64", Params: []string{"i64"}, Requires: streamReq})
+	add("java/util/stream/Collectors", "joining", "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Ljava/util/stream/Collector;", &Intrinsic{Sym: "jc_collector_joining3", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Requires: streamReq})
+	add("java/util/stream/Collectors", "counting", "()Ljava/util/stream/Collector;", &Intrinsic{Sym: "jc_collector_counting", Ret: "i64", Requires: streamReq})
+	cmpReq := []string{"java/util/Comparator", "java/util/Collections$ReverseComparator", "java/util/Collections$NaturalComparator", "java/lang/Comparable"}
+	add("java/util/Comparator", "reverseOrder", "()Ljava/util/Comparator;", &Intrinsic{Sym: "jc_comparator_reverse", Ret: "i64", Requires: cmpReq})
+	add("java/util/Comparator", "naturalOrder", "()Ljava/util/Comparator;", &Intrinsic{Sym: "jc_comparator_natural", Ret: "i64", Requires: cmpReq})
+
+	// java.util.Date / TimeZone / SimpleDateFormat / DecimalFormat.
+	dfReq := []string{"java/util/Date", "java/text/DecimalFormat", "java/text/NumberFormat",
+		"java/text/ParseException", "java/lang/Double"}
+	add("java/util/Date", "<init>", "()V", &Intrinsic{Sym: "jc_date_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: dfReq})
+	add("java/util/Date", "<init>", "(J)V", &Intrinsic{Sym: "jc_date_init_long", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: dfReq})
+	add("java/util/Date", "getTime", "()J", &Intrinsic{Sym: "jc_date_getTime", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/Date", "setTime", "(J)V", &Intrinsic{Sym: "jc_date_setTime", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/Date", "before", "(Ljava/util/Date;)Z", &Intrinsic{Sym: "jc_date_before", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/Date", "after", "(Ljava/util/Date;)Z", &Intrinsic{Sym: "jc_date_after", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/Date", "compareTo", "(Ljava/util/Date;)I", &Intrinsic{Sym: "jc_date_compareTo", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/Date", "equals", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_date_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/Date", "hashCode", "()I", &Intrinsic{Sym: "jc_date_hashCode", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/Date", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_date_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/TimeZone", "getDefault", "()Ljava/util/TimeZone;", &Intrinsic{Sym: "jc_timezone_getDefault", Ret: "i64", Requires: dfReq})
+	add("java/util/TimeZone", "getTimeZone", "(Ljava/lang/String;)Ljava/util/TimeZone;", &Intrinsic{Sym: "jc_timezone_getTimeZone", Ret: "i64", Params: []string{"i64"}, Requires: dfReq})
+	add("java/util/TimeZone", "getID", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_timezone_getID", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/TimeZone", "getOffset", "(J)I", &Intrinsic{Sym: "jc_timezone_getOffset", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/text/SimpleDateFormat", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_sdf_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: dfReq})
+	add("java/text/SimpleDateFormat", "<init>", "(Ljava/lang/String;Ljava/util/Locale;)V", &Intrinsic{Sym: "jc_sdf_init_locale", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: dfReq})
+	add("java/text/SimpleDateFormat", "format", "(Ljava/util/Date;)Ljava/lang/String;", &Intrinsic{Sym: "jc_sdf_format_date", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/text/SimpleDateFormat", "format", "(Ljava/lang/Object;)Ljava/lang/String;", &Intrinsic{Sym: "jc_sdf_format_obj", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/text/DateFormat", "format", "(Ljava/util/Date;)Ljava/lang/String;", &Intrinsic{Sym: "jc_sdf_format_date", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/text/SimpleDateFormat", "parse", "(Ljava/lang/String;)Ljava/util/Date;", &Intrinsic{Sym: "jc_sdf_parse", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: dfReq})
+	add("java/text/SimpleDateFormat", "setTimeZone", "(Ljava/util/TimeZone;)V", &Intrinsic{Sym: "jc_sdf_setTimeZone", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/text/SimpleDateFormat", "getTimeZone", "()Ljava/util/TimeZone;", &Intrinsic{Sym: "jc_sdf_getTimeZone", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/text/SimpleDateFormat", "applyPattern", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_sdf_applyPattern", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/text/DecimalFormat", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_df_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: dfReq})
+	add("java/text/NumberFormat", "getNumberInstance", "()Ljava/text/NumberFormat;", &Intrinsic{Sym: "jc_numberformat_default", Ret: "i64", Requires: dfReq})
+	add("java/text/NumberFormat", "getPercentInstance", "()Ljava/text/NumberFormat;", &Intrinsic{Sym: "jc_numberformat_percent", Ret: "i64", Requires: dfReq})
+	for _, owner := range []string{"java/text/DecimalFormat", "java/text/NumberFormat", "java/text/Format"} {
+		add(owner, "format", "(D)Ljava/lang/String;", &Intrinsic{Sym: "jc_df_format_double", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+		add(owner, "format", "(J)Ljava/lang/String;", &Intrinsic{Sym: "jc_df_format_long", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+		add(owner, "format", "(Ljava/lang/Object;)Ljava/lang/String;", &Intrinsic{Sym: "jc_df_format_obj", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	}
+	add("java/text/DecimalFormat", "parse", "(Ljava/lang/String;)Ljava/lang/Number;", &Intrinsic{Sym: "jc_df_parse", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: dfReq})
+	add("java/util/Locale", "getDefault", "()Ljava/util/Locale;", &Intrinsic{Sym: "jc_locale_root", Ret: "i64", Requires: []string{"java/util/Locale"}})
+	add("java/util/Locale", "getDefault", "(Ljava/util/Locale$Category;)Ljava/util/Locale;", &Intrinsic{Sym: "jc_locale_root", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/Locale"}})
+
+	// java.time subset.
+	timeReq := []string{"java/time/LocalDate", "java/time/LocalTime", "java/time/LocalDateTime",
+		"java/time/Instant", "java/time/Duration", "java/time/Month", "java/time/DayOfWeek",
+		"java/time/format/DateTimeFormatter", "java/time/DateTimeException",
+		"java/time/format/DateTimeParseException"}
+	tstatic := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret, Params: params, Requires: timeReq})
+	}
+	tinst := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: timeReq})
+	}
+	ld := func(name, desc, sym, ret string, params ...string) {
+		tinst("java/time/LocalDate", name, desc, sym, ret, params...)
+	}
+	tstatic("java/time/LocalDate", "now", "()Ljava/time/LocalDate;", "jc_localdate_now", "i64")
+	tstatic("java/time/LocalDate", "of", "(III)Ljava/time/LocalDate;", "jc_localdate_of", "i64", "i32", "i32", "i32")
+	periodReq := append(append([]string{}, timeReq...), "java/time/Period")
+	add("java/time/Period", "of", "(III)Ljava/time/Period;", &Intrinsic{Sym: "jc_period_of", Ret: "i64", Params: []string{"i32", "i32", "i32"}, Requires: periodReq})
+	add("java/time/Period", "between", "(Ljava/time/LocalDate;Ljava/time/LocalDate;)Ljava/time/Period;",
+		&Intrinsic{Sym: "jc_period_between", Ret: "i64", Params: []string{"i64", "i64"}, Requires: periodReq})
+	add("java/time/Period", "ofYears", "(I)Ljava/time/Period;", &Intrinsic{Sym: "jc_period_of_years", Ret: "i64", Params: []string{"i32"}, Requires: periodReq})
+	add("java/time/Period", "ofMonths", "(I)Ljava/time/Period;", &Intrinsic{Sym: "jc_period_of_months", Ret: "i64", Params: []string{"i32"}, Requires: periodReq})
+	add("java/time/Period", "ofWeeks", "(I)Ljava/time/Period;", &Intrinsic{Sym: "jc_period_of_weeks", Ret: "i64", Params: []string{"i32"}, Requires: periodReq})
+	add("java/time/Period", "ofDays", "(I)Ljava/time/Period;", &Intrinsic{Sym: "jc_period_of_days", Ret: "i64", Params: []string{"i32"}, Requires: periodReq})
+	add("java/time/Period", "getYears", "()I", &Intrinsic{Sym: "jc_period_getYears", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/time/Period", "getMonths", "()I", &Intrinsic{Sym: "jc_period_getMonths", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/time/Period", "getDays", "()I", &Intrinsic{Sym: "jc_period_getDays", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/time/Period", "normalized", "()Ljava/time/Period;", &Intrinsic{Sym: "jc_period_normalized", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/time/Period", "plus", "(Ljava/time/temporal/TemporalAmount;)Ljava/time/Period;",
+		&Intrinsic{Sym: "jc_period_plus", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/time/Period", "minus", "(Ljava/time/temporal/TemporalAmount;)Ljava/time/Period;",
+		&Intrinsic{Sym: "jc_period_minus", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/time/Period", "multipliedBy", "(I)Ljava/time/Period;",
+		&Intrinsic{Sym: "jc_period_multipliedBy", Ret: "i64", Params: []string{"i64", "i32"}, Instance: true})
+	add("java/time/Period", "negated", "()Ljava/time/Period;", &Intrinsic{Sym: "jc_period_negated", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/time/Period", "isZero", "()Z", &Intrinsic{Sym: "jc_period_isZero", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/time/Period", "isNegative", "()Z", &Intrinsic{Sym: "jc_period_isNegative", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/time/Period", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_period_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	for _, desc := range []string{"(Ljava/time/temporal/TemporalAmount;)Ljava/time/LocalDate;"} {
+		add("java/time/LocalDate", "plus", desc, &Intrinsic{Sym: "jc_localdate_plus_period", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: periodReq})
+		add("java/time/LocalDate", "minus", desc, &Intrinsic{Sym: "jc_localdate_minus_period", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: periodReq})
+	}
+	staticKinds["java/time/Period.ZERO"] = "period_zero"
+	add("java/time/YearMonth", "of", "(II)Ljava/time/YearMonth;", &Intrinsic{Sym: "jc_yearmonth_of", Ret: "i64", Params: []string{"i32", "i32"}, Requires: timeReq})
+	add("java/time/YearMonth", "getYear", "()I", &Intrinsic{Sym: "jc_yearmonth_getYear", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/time/YearMonth", "getMonthValue", "()I", &Intrinsic{Sym: "jc_yearmonth_getMonthValue", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/time/YearMonth", "getMonth", "()Ljava/time/Month;", &Intrinsic{Sym: "jc_yearmonth_getMonth", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/time/YearMonth", "lengthOfMonth", "()I", &Intrinsic{Sym: "jc_yearmonth_lengthOfMonth", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/time/YearMonth", "isLeapYear", "()Z", &Intrinsic{Sym: "jc_yearmonth_isLeapYear", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/time/YearMonth", "atDay", "(I)Ljava/time/LocalDate;", &Intrinsic{Sym: "jc_yearmonth_atDay", Ret: "i64", Params: []string{"i64", "i32"}, Instance: true})
+	add("java/time/YearMonth", "atEndOfMonth", "()Ljava/time/LocalDate;", &Intrinsic{Sym: "jc_yearmonth_atEndOfMonth", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/time/YearMonth", "plusYears", "(J)Ljava/time/YearMonth;", &Intrinsic{Sym: "jc_yearmonth_plusYears", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/time/YearMonth", "plusMonths", "(J)Ljava/time/YearMonth;", &Intrinsic{Sym: "jc_yearmonth_plusMonths", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/time/YearMonth", "minusYears", "(J)Ljava/time/YearMonth;", &Intrinsic{Sym: "jc_yearmonth_minusYears", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/time/YearMonth", "minusMonths", "(J)Ljava/time/YearMonth;", &Intrinsic{Sym: "jc_yearmonth_minusMonths", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/time/YearMonth", "isBefore", "(Ljava/time/YearMonth;)Z", &Intrinsic{Sym: "jc_yearmonth_isBefore", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/time/YearMonth", "isAfter", "(Ljava/time/YearMonth;)Z", &Intrinsic{Sym: "jc_yearmonth_isAfter", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/time/YearMonth", "compareTo", "(Ljava/time/YearMonth;)I", &Intrinsic{Sym: "jc_yearmonth_compareTo", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/time/YearMonth", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_yearmonth_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/time/MonthDay", "of", "(II)Ljava/time/MonthDay;", &Intrinsic{Sym: "jc_monthday_of", Ret: "i64", Params: []string{"i32", "i32"}, Requires: timeReq})
+	add("java/time/MonthDay", "of", "(Ljava/time/Month;I)Ljava/time/MonthDay;", &Intrinsic{Sym: "jc_monthday_of_month", Ret: "i64", Params: []string{"i64", "i32"}, Requires: timeReq})
+	add("java/time/YearMonth", "of", "(ILjava/time/Month;)Ljava/time/YearMonth;", &Intrinsic{Sym: "jc_yearmonth_of_month", Ret: "i64", Params: []string{"i32", "i64"}, Requires: timeReq})
+	add("java/time/MonthDay", "getMonthValue", "()I", &Intrinsic{Sym: "jc_monthday_getMonthValue", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/time/MonthDay", "getDayOfMonth", "()I", &Intrinsic{Sym: "jc_monthday_getDayOfMonth", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/time/MonthDay", "getMonth", "()Ljava/time/Month;", &Intrinsic{Sym: "jc_monthday_getMonth", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/time/MonthDay", "atYear", "(I)Ljava/time/LocalDate;", &Intrinsic{Sym: "jc_monthday_atYear", Ret: "i64", Params: []string{"i64", "i32"}, Instance: true})
+	add("java/time/MonthDay", "isValidYear", "(I)Z", &Intrinsic{Sym: "jc_monthday_isValidYear", Ret: "i32", Params: []string{"i64", "i32"}, Instance: true})
+	add("java/time/MonthDay", "compareTo", "(Ljava/time/MonthDay;)I", &Intrinsic{Sym: "jc_monthday_compareTo", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/time/MonthDay", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_monthday_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/time/ZoneId", "of", "(Ljava/lang/String;)Ljava/time/ZoneId;", &Intrinsic{Sym: "jc_zone_id_of", Ret: "i64", Params: []string{"i64"}, Requires: timeReq})
+	add("java/time/ZoneId", "systemDefault", "()Ljava/time/ZoneId;", &Intrinsic{Sym: "jc_zone_system_default", Ret: "i64", Requires: timeReq})
+	add("java/time/ZoneId", "getId", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_zone_get_id", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/time/ZoneId", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_zone_get_id", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/time/ZoneOffset", "of", "(Ljava/lang/String;)Ljava/time/ZoneOffset;", &Intrinsic{Sym: "jc_zoneoffset_of", Ret: "i64", Params: []string{"i64"}, Requires: timeReq})
+	add("java/time/ZoneOffset", "ofHours", "(I)Ljava/time/ZoneOffset;", &Intrinsic{Sym: "jc_zoneoffset_of_hours", Ret: "i64", Params: []string{"i32"}, Requires: timeReq})
+	add("java/time/ZoneOffset", "ofHoursMinutes", "(II)Ljava/time/ZoneOffset;", &Intrinsic{Sym: "jc_zoneoffset_of_hours_minutes", Ret: "i64", Params: []string{"i32", "i32"}, Requires: timeReq})
+	add("java/time/ZoneOffset", "getTotalSeconds", "()I", &Intrinsic{Sym: "jc_zone_get_offset", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/time/ZoneOffset", "getId", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_zone_get_id", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/time/ZoneOffset", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_zone_get_id", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	staticKinds["java/time/ZoneOffset.UTC"] = "zone_utc"
+	add("java/time/ZonedDateTime", "of", "(Ljava/time/LocalDate;Ljava/time/LocalTime;Ljava/time/ZoneId;)Ljava/time/ZonedDateTime;",
+		&Intrinsic{Sym: "jc_zoned_of_date_time", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Requires: timeReq})
+	add("java/time/ZonedDateTime", "of", "(Ljava/time/LocalDateTime;Ljava/time/ZoneId;)Ljava/time/ZonedDateTime;",
+		&Intrinsic{Sym: "jc_zoned_of_lt", Ret: "i64", Params: []string{"i64", "i64"}, Requires: timeReq})
+	add("java/time/ZonedDateTime", "ofInstant", "(Ljava/time/Instant;Ljava/time/ZoneId;)Ljava/time/ZonedDateTime;",
+		&Intrinsic{Sym: "jc_zoned_of_instant", Ret: "i64", Params: []string{"i64", "i64"}, Requires: timeReq})
+	add("java/time/LocalDateTime", "atZone", "(Ljava/time/ZoneId;)Ljava/time/ZonedDateTime;",
+		&Intrinsic{Sym: "jc_localdatetime_at_zone", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: timeReq})
+	add("java/time/Instant", "atZone", "(Ljava/time/ZoneId;)Ljava/time/ZonedDateTime;",
+		&Intrinsic{Sym: "jc_zoned_of_instant", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: timeReq})
+	for _, m := range []struct{ name, desc, sym, ret string }{
+		{"toLocalDate", "()Ljava/time/LocalDate;", "jc_zoned_to_local_date", "i64"},
+		{"toLocalTime", "()Ljava/time/LocalTime;", "jc_zoned_to_local_time", "i64"},
+		{"toLocalDateTime", "()Ljava/time/LocalDateTime;", "jc_zoned_to_local_datetime", "i64"},
+		{"getOffset", "()Ljava/time/ZoneOffset;", "jc_zoned_get_offset", "i64"},
+		{"getZone", "()Ljava/time/ZoneId;", "jc_zoned_get_zone", "i64"},
+		{"getYear", "()I", "jc_zoned_get_year", "i32"},
+		{"getMonthValue", "()I", "jc_zoned_get_month", "i32"},
+		{"getDayOfMonth", "()I", "jc_zoned_get_day", "i32"},
+		{"getHour", "()I", "jc_zoned_get_hour", "i32"},
+		{"getMinute", "()I", "jc_zoned_get_minute", "i32"},
+		{"getSecond", "()I", "jc_zoned_get_second", "i32"},
+		{"toInstant", "()Ljava/time/Instant;", "jc_zoned_to_instant", "i64"},
+		{"toEpochSecond", "()J", "jc_zoned_to_epoch_second", "i64"},
+		{"withZoneSameInstant", "(Ljava/time/ZoneId;)Ljava/time/ZonedDateTime;", "jc_zoned_with_zone_same_instant", "i64"},
+		{"plusDays", "(J)Ljava/time/ZonedDateTime;", "jc_zoned_plus_days", "i64"},
+		{"plusHours", "(J)Ljava/time/ZonedDateTime;", "jc_zoned_plus_hours", "i64"},
+		{"plusMonths", "(J)Ljava/time/ZonedDateTime;", "jc_zoned_plus_months", "i64"},
+		{"toString", "()Ljava/lang/String;", "jc_zoned_toString", "i64"},
+	} {
+		params := []string{"i64"}
+		if m.desc == "(J)Ljava/time/ZonedDateTime;" || m.desc == "(Ljava/time/ZoneId;)Ljava/time/ZonedDateTime;" {
+			params = append(params, "i64")
+		}
+		add("java/time/ZonedDateTime", m.name, m.desc, &Intrinsic{Sym: m.sym, Ret: m.ret, Params: params, Instance: true, Requires: timeReq})
+	}
+	tstatic("java/time/LocalDate", "ofEpochDay", "(J)Ljava/time/LocalDate;", "jc_localdate_of_epoch", "i64", "i64")
+	tstatic("java/time/LocalDate", "parse", "(Ljava/lang/CharSequence;)Ljava/time/LocalDate;", "jc_localdate_parse", "i64", "i64")
+	ld("toEpochDay", "()J", "jc_localdate_toEpochDay", "i64")
+	ld("getYear", "()I", "jc_localdate_getYear", "i32")
+	ld("getMonthValue", "()I", "jc_localdate_getMonthValue", "i32")
+	ld("getDayOfMonth", "()I", "jc_localdate_getDayOfMonth", "i32")
+	ld("getDayOfYear", "()I", "jc_localdate_getDayOfYear", "i32")
+	ld("getMonth", "()Ljava/time/Month;", "jc_localdate_getMonth", "i64")
+	ld("getDayOfWeek", "()Ljava/time/DayOfWeek;", "jc_localdate_getDayOfWeekEnum", "i64")
+	ld("lengthOfMonth", "()I", "jc_localdate_lengthOfMonth", "i32")
+	ld("isLeapYear", "()Z", "jc_localdate_isLeapYear", "i32")
+	ld("plusDays", "(J)Ljava/time/LocalDate;", "jc_localdate_plusDays", "i64", "i64")
+	ld("plusWeeks", "(J)Ljava/time/LocalDate;", "jc_localdate_plusWeeks", "i64", "i64")
+	ld("plusMonths", "(J)Ljava/time/LocalDate;", "jc_localdate_plusMonths", "i64", "i64")
+	ld("plusYears", "(J)Ljava/time/LocalDate;", "jc_localdate_plusYears", "i64", "i64")
+	ld("minusDays", "(J)Ljava/time/LocalDate;", "jc_localdate_minusDays", "i64", "i64")
+	ld("minusWeeks", "(J)Ljava/time/LocalDate;", "jc_localdate_plusWeeks", "i64", "i64")
+	ld("minusMonths", "(J)Ljava/time/LocalDate;", "jc_localdate_minusMonths", "i64", "i64")
+	ld("minusYears", "(J)Ljava/time/LocalDate;", "jc_localdate_minusYears", "i64", "i64")
+	ld("withYear", "(I)Ljava/time/LocalDate;", "jc_localdate_withYear", "i64", "i32")
+	ld("withMonth", "(I)Ljava/time/LocalDate;", "jc_localdate_withMonth", "i64", "i32")
+	ld("withDayOfMonth", "(I)Ljava/time/LocalDate;", "jc_localdate_withDayOfMonth", "i64", "i32")
+	ld("isBefore", "(Ljava/time/LocalDate;)Z", "jc_localdate_isBefore", "i32", "i64")
+	ld("isAfter", "(Ljava/time/LocalDate;)Z", "jc_localdate_isAfter", "i32", "i64")
+	ld("isEqual", "(Ljava/time/LocalDate;)Z", "jc_localdate_isEqual", "i32", "i64")
+	ld("compareTo", "(Ljava/time/LocalDate;)I", "jc_localdate_compareTo", "i32", "i64")
+	ld("compareTo", "(Ljava/time/chrono/ChronoLocalDate;)I", "jc_localdate_compareTo", "i32", "i64")
+	ld("isBefore", "(Ljava/time/chrono/ChronoLocalDate;)Z", "jc_localdate_isBefore", "i32", "i64")
+	ld("isAfter", "(Ljava/time/chrono/ChronoLocalDate;)Z", "jc_localdate_isAfter", "i32", "i64")
+	ld("isEqual", "(Ljava/time/chrono/ChronoLocalDate;)Z", "jc_localdate_isEqual", "i32", "i64")
+	ld("equals", "(Ljava/lang/Object;)Z", "jc_localdate_equals", "i32", "i64")
+	ld("hashCode", "()I", "jc_localdate_hashCode", "i32")
+	ld("toString", "()Ljava/lang/String;", "jc_localdate_toString", "i64")
+	ld("atStartOfDay", "()Ljava/time/LocalDateTime;", "jc_localdate_atStartOfDay", "i64")
+	ld("atTime", "(Ljava/time/LocalTime;)Ljava/time/LocalDateTime;", "jc_localdate_atTime", "i64", "i64")
+	ld("atTime", "(II)Ljava/time/LocalDateTime;", "jc_localdate_atTime_hm", "i64", "i32", "i32")
+	ld("atTime", "(III)Ljava/time/LocalDateTime;", "jc_localdate_atTime_hms", "i64", "i32", "i32", "i32")
+	ld("format", "(Ljava/time/format/DateTimeFormatter;)Ljava/lang/String;", "jc_localdate_format", "i64", "i64")
+
+	lt := func(name, desc, sym, ret string, params ...string) {
+		tinst("java/time/LocalTime", name, desc, sym, ret, params...)
+	}
+	tstatic("java/time/LocalTime", "now", "()Ljava/time/LocalTime;", "jc_localtime_now", "i64")
+	tstatic("java/time/LocalTime", "of", "(II)Ljava/time/LocalTime;", "jc_localtime_of_hm", "i64", "i32", "i32")
+	tstatic("java/time/LocalTime", "of", "(III)Ljava/time/LocalTime;", "jc_localtime_of_hms", "i64", "i32", "i32", "i32")
+	tstatic("java/time/LocalTime", "of", "(IIII)Ljava/time/LocalTime;", "jc_localtime_of_hmsn", "i64", "i32", "i32", "i32", "i32")
+	tstatic("java/time/LocalTime", "ofNanoOfDay", "(J)Ljava/time/LocalTime;", "jc_localtime_ofNanoOfDay", "i64", "i64")
+	tstatic("java/time/LocalTime", "parse", "(Ljava/lang/CharSequence;)Ljava/time/LocalTime;", "jc_localtime_parse", "i64", "i64")
+	lt("toNanoOfDay", "()J", "jc_localtime_toNanoOfDay", "i64")
+	lt("getHour", "()I", "jc_localtime_getHour", "i32")
+	lt("getMinute", "()I", "jc_localtime_getMinute", "i32")
+	lt("getSecond", "()I", "jc_localtime_getSecond", "i32")
+	lt("getNano", "()I", "jc_localtime_getNano", "i32")
+	lt("plusHours", "(J)Ljava/time/LocalTime;", "jc_localtime_plusHours", "i64", "i64")
+	lt("plusMinutes", "(J)Ljava/time/LocalTime;", "jc_localtime_plusMinutes", "i64", "i64")
+	lt("plusSeconds", "(J)Ljava/time/LocalTime;", "jc_localtime_plusSeconds", "i64", "i64")
+	lt("plusNanos", "(J)Ljava/time/LocalTime;", "jc_localtime_plusNanos", "i64", "i64")
+	lt("minusHours", "(J)Ljava/time/LocalTime;", "jc_localtime_minusHours", "i64", "i64")
+	lt("minusMinutes", "(J)Ljava/time/LocalTime;", "jc_localtime_minusMinutes", "i64", "i64")
+	lt("minusSeconds", "(J)Ljava/time/LocalTime;", "jc_localtime_minusSeconds", "i64", "i64")
+	lt("isBefore", "(Ljava/time/LocalTime;)Z", "jc_localtime_isBefore", "i32", "i64")
+	lt("isAfter", "(Ljava/time/LocalTime;)Z", "jc_localtime_isAfter", "i32", "i64")
+	lt("compareTo", "(Ljava/time/LocalTime;)I", "jc_localtime_compareTo", "i32", "i64")
+	lt("equals", "(Ljava/lang/Object;)Z", "jc_localtime_equals", "i32", "i64")
+	lt("hashCode", "()I", "jc_localtime_hashCode", "i32")
+	lt("toString", "()Ljava/lang/String;", "jc_localtime_toString", "i64")
+	lt("format", "(Ljava/time/format/DateTimeFormatter;)Ljava/lang/String;", "jc_localtime_format", "i64", "i64")
+
+	ldt := func(name, desc, sym, ret string, params ...string) {
+		tinst("java/time/LocalDateTime", name, desc, sym, ret, params...)
+	}
+	tstatic("java/time/LocalDateTime", "now", "()Ljava/time/LocalDateTime;", "jc_localdatetime_now", "i64")
+	tstatic("java/time/LocalDateTime", "of", "(Ljava/time/LocalDate;Ljava/time/LocalTime;)Ljava/time/LocalDateTime;", "jc_localdatetime_of", "i64", "i64", "i64")
+	tstatic("java/time/LocalDateTime", "of", "(IIIII)Ljava/time/LocalDateTime;", "jc_localdatetime_of_5", "i64", "i32", "i32", "i32", "i32", "i32")
+	tstatic("java/time/LocalDateTime", "of", "(IIIIII)Ljava/time/LocalDateTime;", "jc_localdatetime_of_6", "i64", "i32", "i32", "i32", "i32", "i32", "i32")
+	tstatic("java/time/LocalDateTime", "of", "(IIIIIII)Ljava/time/LocalDateTime;", "jc_localdatetime_of_8", "i64", "i32", "i32", "i32", "i32", "i32", "i32", "i32")
+	tstatic("java/time/LocalDateTime", "parse", "(Ljava/lang/CharSequence;)Ljava/time/LocalDateTime;", "jc_localdatetime_parse", "i64", "i64")
+	ldt("toLocalDate", "()Ljava/time/LocalDate;", "jc_localdatetime_toLocalDate", "i64")
+	ldt("toLocalTime", "()Ljava/time/LocalTime;", "jc_localdatetime_toLocalTime", "i64")
+	ldt("getYear", "()I", "jc_localdatetime_getYear", "i32")
+	ldt("getMonthValue", "()I", "jc_localdatetime_getMonthValue", "i32")
+	ldt("getDayOfMonth", "()I", "jc_localdatetime_getDayOfMonth", "i32")
+	ldt("getDayOfWeek", "()Ljava/time/DayOfWeek;", "jc_localdatetime_getDayOfWeekEnum", "i64")
+	ldt("getHour", "()I", "jc_localdatetime_getHour", "i32")
+	ldt("getMinute", "()I", "jc_localdatetime_getMinute", "i32")
+	ldt("getSecond", "()I", "jc_localdatetime_getSecond", "i32")
+	ldt("getNano", "()I", "jc_localdatetime_getNano", "i32")
+	ldt("plusDays", "(J)Ljava/time/LocalDateTime;", "jc_localdatetime_plusDays", "i64", "i64")
+	ldt("plusWeeks", "(J)Ljava/time/LocalDateTime;", "jc_localdatetime_plusWeeks", "i64", "i64")
+	ldt("minusDays", "(J)Ljava/time/LocalDateTime;", "jc_localdatetime_minusDays", "i64", "i64")
+	ldt("plusHours", "(J)Ljava/time/LocalDateTime;", "jc_localdatetime_plusHours", "i64", "i64")
+	ldt("plusMinutes", "(J)Ljava/time/LocalDateTime;", "jc_localdatetime_plusMinutes", "i64", "i64")
+	ldt("plusSeconds", "(J)Ljava/time/LocalDateTime;", "jc_localdatetime_plusSeconds", "i64", "i64")
+	ldt("minusHours", "(J)Ljava/time/LocalDateTime;", "jc_localdatetime_minusHours", "i64", "i64")
+	ldt("isBefore", "(Ljava/time/LocalDateTime;)Z", "jc_localdatetime_isBefore", "i32", "i64")
+	ldt("isAfter", "(Ljava/time/LocalDateTime;)Z", "jc_localdatetime_isAfter", "i32", "i64")
+	ldt("isBefore", "(Ljava/time/chrono/ChronoLocalDateTime;)Z", "jc_localdatetime_isBefore", "i32", "i64")
+	ldt("isAfter", "(Ljava/time/chrono/ChronoLocalDateTime;)Z", "jc_localdatetime_isAfter", "i32", "i64")
+	ldt("compareTo", "(Ljava/time/LocalDateTime;)I", "jc_localdatetime_compareTo", "i32", "i64")
+	ldt("compareTo", "(Ljava/time/chrono/ChronoLocalDateTime;)I", "jc_localdatetime_compareTo", "i32", "i64")
+	ldt("equals", "(Ljava/lang/Object;)Z", "jc_localdatetime_equals", "i32", "i64")
+	ldt("toString", "()Ljava/lang/String;", "jc_localdatetime_toString", "i64")
+	ldt("format", "(Ljava/time/format/DateTimeFormatter;)Ljava/lang/String;", "jc_localdatetime_format", "i64", "i64")
+
+	inst := func(name, desc, sym, ret string, params ...string) {
+		tinst("java/time/Instant", name, desc, sym, ret, params...)
+	}
+	tstatic("java/time/Instant", "now", "()Ljava/time/Instant;", "jc_instant_now", "i64")
+	tstatic("java/time/Instant", "ofEpochSecond", "(J)Ljava/time/Instant;", "jc_instant_ofEpochSecond", "i64", "i64")
+	tstatic("java/time/Instant", "ofEpochSecond", "(JJ)Ljava/time/Instant;", "jc_instant_ofEpochSecondNano", "i64", "i64", "i64")
+	tstatic("java/time/Instant", "ofEpochMilli", "(J)Ljava/time/Instant;", "jc_instant_ofEpochMilli", "i64", "i64")
+	tstatic("java/time/Instant", "parse", "(Ljava/lang/CharSequence;)Ljava/time/Instant;", "jc_instant_parse", "i64", "i64")
+	inst("getEpochSecond", "()J", "jc_instant_getEpochSecond", "i64")
+	inst("getNano", "()I", "jc_instant_getNano", "i32")
+	inst("toEpochMilli", "()J", "jc_instant_toEpochMilli", "i64")
+	inst("plusSeconds", "(J)Ljava/time/Instant;", "jc_instant_plusSeconds", "i64", "i64")
+	inst("plusMillis", "(J)Ljava/time/Instant;", "jc_instant_plusMillis", "i64", "i64")
+	inst("minusSeconds", "(J)Ljava/time/Instant;", "jc_instant_minusSeconds", "i64", "i64")
+	inst("minusMillis", "(J)Ljava/time/Instant;", "jc_instant_minusMillis", "i64", "i64")
+	inst("isBefore", "(Ljava/time/Instant;)Z", "jc_instant_isBefore", "i32", "i64")
+	inst("isAfter", "(Ljava/time/Instant;)Z", "jc_instant_isAfter", "i32", "i64")
+	inst("compareTo", "(Ljava/time/Instant;)I", "jc_instant_compareTo", "i32", "i64")
+	inst("equals", "(Ljava/lang/Object;)Z", "jc_instant_equals", "i32", "i64")
+	inst("toString", "()Ljava/lang/String;", "jc_instant_toString", "i64")
+	inst("format", "(Ljava/time/format/DateTimeFormatter;)Ljava/lang/String;", "jc_instant_format", "i64", "i64")
+
+	dur := func(name, desc, sym, ret string, params ...string) {
+		tinst("java/time/Duration", name, desc, sym, ret, params...)
+	}
+	tstatic("java/time/Duration", "ofSeconds", "(J)Ljava/time/Duration;", "jc_duration_ofSeconds", "i64", "i64")
+	tstatic("java/time/Duration", "ofMillis", "(J)Ljava/time/Duration;", "jc_duration_ofMillis", "i64", "i64")
+	tstatic("java/time/Duration", "ofMinutes", "(J)Ljava/time/Duration;", "jc_duration_ofMinutes", "i64", "i64")
+	tstatic("java/time/Duration", "ofHours", "(J)Ljava/time/Duration;", "jc_duration_ofHours", "i64", "i64")
+	tstatic("java/time/Duration", "ofDays", "(J)Ljava/time/Duration;", "jc_duration_ofDays", "i64", "i64")
+	dur("getSeconds", "()J", "jc_duration_getSeconds", "i64")
+	dur("getNano", "()I", "jc_duration_getNano", "i32")
+	dur("toMillis", "()J", "jc_duration_toMillis", "i64")
+	dur("toSeconds", "()J", "jc_duration_toSeconds", "i64")
+	dur("plusSeconds", "(J)Ljava/time/Duration;", "jc_duration_plusSeconds", "i64", "i64")
+	dur("plusMillis", "(J)Ljava/time/Duration;", "jc_duration_plusMillis", "i64", "i64")
+	dur("plusMinutes", "(J)Ljava/time/Duration;", "jc_duration_plusMinutes", "i64", "i64")
+	dur("plusHours", "(J)Ljava/time/Duration;", "jc_duration_plusHours", "i64", "i64")
+	dur("minusSeconds", "(J)Ljava/time/Duration;", "jc_duration_minusSeconds", "i64", "i64")
+	dur("minusMillis", "(J)Ljava/time/Duration;", "jc_duration_minusMillis", "i64", "i64")
+	dur("isZero", "()Z", "jc_duration_isZero", "i32")
+	dur("isNegative", "()Z", "jc_duration_isNegative", "i32")
+	dur("compareTo", "(Ljava/time/Duration;)I", "jc_duration_compareTo", "i32", "i64")
+	dur("equals", "(Ljava/lang/Object;)Z", "jc_duration_equals", "i32", "i64")
+	dur("toString", "()Ljava/lang/String;", "jc_duration_toString", "i64")
+
+	tinst("java/time/Month", "getValue", "()I", "jc_month_getValue", "i32")
+	tinst("java/time/Month", "name", "()Ljava/lang/String;", "jc_month_name", "i64")
+	tinst("java/time/Month", "toString", "()Ljava/lang/String;", "jc_month_name", "i64")
+	tinst("java/time/Month", "compareTo", "(Ljava/time/Month;)I", "jc_month_compareTo", "i32", "i64")
+	tinst("java/time/DayOfWeek", "getValue", "()I", "jc_dow_getValue", "i32")
+	tinst("java/time/DayOfWeek", "name", "()Ljava/lang/String;", "jc_dow_name", "i64")
+	tinst("java/time/DayOfWeek", "toString", "()Ljava/lang/String;", "jc_dow_name", "i64")
+	tinst("java/time/DayOfWeek", "compareTo", "(Ljava/time/DayOfWeek;)I", "jc_dow_compareTo", "i32", "i64")
+
+	tstatic("java/time/format/DateTimeFormatter", "ofPattern", "(Ljava/lang/String;)Ljava/time/format/DateTimeFormatter;", "jc_dtf_ofPattern", "i64", "i64")
+	tinst("java/time/format/DateTimeFormatter", "format", "(Ljava/time/temporal/TemporalAccessor;)Ljava/lang/String;", "jc_dtf_format", "i64", "i64")
+	tinst("java/time/format/DateTimeFormatter", "toString", "()Ljava/lang/String;", "jc_dtf_toString", "i64")
+
+	// StringBuilder editing beyond append/toString.
+	sbe := func(name, desc, sym, ret string, self bool, params ...string) {
+		add(sb, name, desc, &Intrinsic{Sym: sym, Ret: ret, Params: params, Instance: true, Self: self})
+	}
+	sbe("insert", "(ILjava/lang/String;)Ljava/lang/StringBuilder;", "jc_sb_insert_str", "void", true, "i64", "i32", "i64")
+	sbe("insert", "(IC)Ljava/lang/StringBuilder;", "jc_sb_insert_char", "void", true, "i64", "i32", "i32")
+	sbe("insert", "(ILjava/lang/Object;)Ljava/lang/StringBuilder;", "jc_sb_insert_obj", "void", true, "i64", "i32", "i64")
+	sbe("delete", "(II)Ljava/lang/StringBuilder;", "jc_sb_delete_range", "void", true, "i64", "i32", "i32")
+	sbe("deleteCharAt", "(I)Ljava/lang/StringBuilder;", "jc_sb_delete_char_at", "void", true, "i64", "i32")
+	sbe("replace", "(IILjava/lang/String;)Ljava/lang/StringBuilder;", "jc_sb_replace_range", "void", true, "i64", "i32", "i32", "i64")
+	sbe("setCharAt", "(IC)V", "jc_sb_set_char_at", "void", false, "i64", "i32", "i32")
+	sbe("charAt", "(I)C", "jc_sb_char_at", "i32", false, "i64", "i32")
+	sbe("indexOf", "(Ljava/lang/String;)I", "jc_sb_index_of_str", "i32", false, "i64", "i64")
+	sbe("substring", "(I)Ljava/lang/String;", "jc_sb_substring_from", "i64", false, "i64", "i32")
+	sbe("substring", "(II)Ljava/lang/String;", "jc_sb_substring", "i64", false, "i64", "i32", "i32")
+	sbe("setLength", "(I)V", "jc_sb_set_length", "void", false, "i64", "i32")
+	sbe("append", "([C)Ljava/lang/StringBuilder;", "jc_sb_append_chars", "void", true, "i64", "i64")
+	sbe("append", "([CII)Ljava/lang/StringBuilder;", "jc_sb_append_chars_range", "void", true, "i64", "i64", "i32", "i32")
+	sbe("append", "(Ljava/lang/CharSequence;)Ljava/lang/StringBuilder;", "jc_sb_append_seq", "void", true, "i64", "i64")
+	sbe("insert", "(II)Ljava/lang/StringBuilder;", "jc_sb_insert_int", "void", true, "i64", "i32", "i32")
+	sbe("insert", "(IJ)Ljava/lang/StringBuilder;", "jc_sb_insert_long", "void", true, "i64", "i32", "i64")
+	sbe("indexOf", "(Ljava/lang/String;I)I", "jc_sb_index_of_str_from", "i32", false, "i64", "i64", "i32")
+	sbe("lastIndexOf", "(Ljava/lang/String;)I", "jc_sb_last_index_of_str", "i32", false, "i64", "i64")
+	sbe("capacity", "()I", "jc_sb_capacity", "i32", false, "i64")
+	sbe("ensureCapacity", "(I)V", "jc_sb_ensure_capacity", "void", false, "i64", "i32")
+	sbe("codePointAt", "(I)I", "jc_sb_code_point_at", "i32", false, "i64", "i32")
+	sbe("trimToSize", "()V", "jc_noop", "void", false, "i64")
+
+	// LinkedList and ArrayDeque share the ArrayList storage layout.
+	dequeReq := []string{"java/util/NoSuchElementException", "java/util/Iterator", "java/util/ArrayList"}
+	deck := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret, Params: params, Instance: true, Requires: dequeReq})
+	}
+	// Queue call sites use the runtime dispatchers below, not list intrinsics.
+	for _, owner := range []string{"java/util/LinkedList", "java/util/ArrayDeque", "java/util/Deque"} {
+		add(owner, "<init>", "()V", &Intrinsic{Sym: "jc_list_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: dequeReq})
+		add(owner, "<init>", "(I)V", &Intrinsic{Sym: "jc_list_init_cap", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Requires: dequeReq})
+		add(owner, "<init>", "(Ljava/util/Collection;)V", &Intrinsic{Sym: "jc_list_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: dequeReq})
+		deck(owner, "add", "(Ljava/lang/Object;)Z", "jc_list_add", "i32", "i64", "i64")
+		deck(owner, "offer", "(Ljava/lang/Object;)Z", "jc_list_add", "i32", "i64", "i64")
+		deck(owner, "addLast", "(Ljava/lang/Object;)V", "jc_list_add", "i32", "i64", "i64")
+		deck(owner, "offerLast", "(Ljava/lang/Object;)Z", "jc_list_add", "i32", "i64", "i64")
+		deck(owner, "addFirst", "(Ljava/lang/Object;)V", "jc_list_push", "void", "i64", "i64")
+		deck(owner, "offerFirst", "(Ljava/lang/Object;)Z", "jc_list_push", "i32", "i64", "i64")
+		deck(owner, "push", "(Ljava/lang/Object;)V", "jc_list_push", "void", "i64", "i64")
+		deck(owner, "size", "()I", "jc_list_size", "i32", "i64")
+		deck(owner, "isEmpty", "()Z", "jc_list_isEmpty", "i32", "i64")
+		deck(owner, "clear", "()V", "jc_list_clear", "void", "i64")
+		deck(owner, "contains", "(Ljava/lang/Object;)Z", "jc_list_contains", "i32", "i64", "i64")
+		deck(owner, "iterator", "()Ljava/util/Iterator;", "jc_list_iterator", "i64", "i64")
+		deck(owner, "toString", "()Ljava/lang/String;", "jc_list_to_string", "i64", "i64")
+		deck(owner, "remove", "()Ljava/lang/Object;", "jc_list_remove_first", "i64", "i64")
+		deck(owner, "remove", "(Ljava/lang/Object;)Z", "jc_list_remove_obj", "i32", "i64", "i64")
+		deck(owner, "removeFirst", "()Ljava/lang/Object;", "jc_list_remove_first", "i64", "i64")
+		deck(owner, "removeLast", "()Ljava/lang/Object;", "jc_list_remove_last", "i64", "i64")
+		deck(owner, "poll", "()Ljava/lang/Object;", "jc_list_poll", "i64", "i64")
+		deck(owner, "pollFirst", "()Ljava/lang/Object;", "jc_list_poll", "i64", "i64")
+		deck(owner, "pollLast", "()Ljava/lang/Object;", "jc_list_poll_last", "i64", "i64")
+		deck(owner, "pop", "()Ljava/lang/Object;", "jc_list_pop", "i64", "i64")
+		deck(owner, "peek", "()Ljava/lang/Object;", "jc_list_peek_first", "i64", "i64")
+		deck(owner, "peekFirst", "()Ljava/lang/Object;", "jc_list_peek_first", "i64", "i64")
+		deck(owner, "peekLast", "()Ljava/lang/Object;", "jc_list_peek_last", "i64", "i64")
+		deck(owner, "element", "()Ljava/lang/Object;", "jc_list_get_first", "i64", "i64")
+		deck(owner, "getFirst", "()Ljava/lang/Object;", "jc_list_get_first", "i64", "i64")
+		deck(owner, "getLast", "()Ljava/lang/Object;", "jc_list_get_last", "i64", "i64")
+		deck(owner, "get", "(I)Ljava/lang/Object;", "jc_list_get", "i64", "i64", "i32")
+		deck(owner, "set", "(ILjava/lang/Object;)Ljava/lang/Object;", "jc_list_set", "i64", "i64", "i32", "i64")
+		deck(owner, "indexOf", "(Ljava/lang/Object;)I", "jc_list_index_of", "i32", "i64", "i64")
+		deck(owner, "toArray", "()[Ljava/lang/Object;", "jc_list_to_array", "i64", "i64", "i64")
+		deck(owner, "removeFirstOccurrence", "(Ljava/lang/Object;)Z", "jc_list_remove_obj", "i32", "i64", "i64")
+	}
+	add("java/util/LinkedList", "remove", "(I)Ljava/lang/Object;", &Intrinsic{Sym: "jc_list_remove_at", Ret: "i64", Params: []string{"i64", "i32"}, Instance: true})
+	add("java/util/LinkedList", "add", "(ILjava/lang/Object;)V", &Intrinsic{Sym: "jc_list_add_at", Ret: "void", Params: []string{"i64", "i32", "i64"}, Instance: true})
+
+	// Dynamic proxies.
+	proxyReq := []string{"java/lang/reflect/Proxy", "java/lang/reflect/InvocationHandler",
+		"java/lang/reflect/Method", "java/util/ArrayList"}
+	add("java/lang/reflect/Proxy", "newProxyInstance", "(Ljava/lang/ClassLoader;[Ljava/lang/Class;Ljava/lang/reflect/InvocationHandler;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_proxy_new_instance", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Requires: proxyReq})
+	add("java/lang/reflect/Proxy", "getInvocationHandler", "(Ljava/lang/Object;)Ljava/lang/reflect/InvocationHandler;", &Intrinsic{Sym: "jc_proxy_get_handler", Ret: "i64", Params: []string{"i64"}, Requires: proxyReq})
+	add("java/lang/reflect/Proxy", "isProxyClass", "(Ljava/lang/Class;)Z", &Intrinsic{Sym: "jc_proxy_is_proxy", Ret: "i32", Params: []string{"i64"}, Requires: proxyReq})
+
+	// Byte-array, data and buffered streams.
+	dataReq := []string{"java/io/ByteArrayOutputStream", "java/io/ByteArrayInputStream",
+		"java/io/DataOutputStream", "java/io/DataInputStream",
+		"java/io/BufferedInputStream", "java/io/BufferedOutputStream",
+		"java/io/InputStream", "java/io/OutputStream", "java/io/EOFException",
+		"java/io/IOException"}
+	dm := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: dataReq})
+	}
+	dm("java/io/ByteArrayOutputStream", "<init>", "()V", "jc_baos_init", "void")
+	dm("java/io/ByteArrayOutputStream", "<init>", "(I)V", "jc_baos_init", "void", "i32")
+	dm("java/io/ByteArrayOutputStream", "write", "(I)V", "jc_baos_write1", "void", "i32")
+	add("java/io/ByteArrayOutputStream", "write", "([B)V", &Intrinsic{Sym: "jc_baos_write", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true, Extra: []string{"i32 0", "i32 -1"}, Requires: dataReq})
+	dm("java/io/ByteArrayOutputStream", "write", "([BII)V", "jc_baos_write", "void", "i64", "i32", "i32")
+	dm("java/io/ByteArrayOutputStream", "toByteArray", "()[B", "jc_baos_toByteArray", "i64")
+	dm("java/io/ByteArrayOutputStream", "size", "()I", "jc_baos_size", "i32")
+	dm("java/io/ByteArrayOutputStream", "reset", "()V", "jc_baos_reset", "void")
+	dm("java/io/ByteArrayOutputStream", "toString", "()Ljava/lang/String;", "jc_baos_to_string", "i64")
+	dm("java/io/ByteArrayOutputStream", "toString", "(Ljava/lang/String;)Ljava/lang/String;", "jc_baos_to_string", "i64", "i64")
+	dm("java/io/ByteArrayOutputStream", "writeTo", "(Ljava/io/OutputStream;)V", "jc_baos_writeTo", "void", "i64")
+	dm("java/io/ByteArrayOutputStream", "flush", "()V", "jc_noop", "void")
+	dm("java/io/ByteArrayOutputStream", "close", "()V", "jc_noop", "void")
+
+	add("java/io/ByteArrayInputStream", "<init>", "([B)V", &Intrinsic{Sym: "jc_bais_init", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true, Extra: []string{"i32 0", "i32 -1"}, Requires: dataReq})
+	dm("java/io/ByteArrayInputStream", "<init>", "([BII)V", "jc_bais_init", "void", "i64", "i32", "i32")
+	dm("java/io/ByteArrayInputStream", "read", "()I", "jc_is_read1", "i32")
+	dm("java/io/ByteArrayInputStream", "read", "([B)I", "jc_is_read_arr_all", "i32", "i64")
+	dm("java/io/ByteArrayInputStream", "read", "([BII)I", "jc_is_read_arr", "i32", "i64", "i32", "i32")
+	dm("java/io/ByteArrayInputStream", "available", "()I", "jc_is_available", "i32")
+	dm("java/io/ByteArrayInputStream", "skip", "(J)J", "jc_is_skip", "i64", "i64")
+	dm("java/io/ByteArrayInputStream", "close", "()V", "jc_is_close", "void")
+
+	dm("java/io/DataOutputStream", "<init>", "(Ljava/io/OutputStream;)V", "jc_dos_init", "void", "i64")
+	dm("java/io/DataOutputStream", "write", "(I)V", "jc_dos_write1", "void", "i32")
+	add("java/io/DataOutputStream", "write", "([B)V", &Intrinsic{Sym: "jc_dos_write", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true, Extra: []string{"i32 0", "i32 -1"}, Requires: dataReq})
+	dm("java/io/DataOutputStream", "write", "([BII)V", "jc_dos_write", "void", "i64", "i32", "i32")
+	dm("java/io/DataOutputStream", "writeBoolean", "(Z)V", "jc_dos_writeBoolean", "void", "i32")
+	dm("java/io/DataOutputStream", "writeByte", "(I)V", "jc_dos_writeByte", "void", "i32")
+	dm("java/io/DataOutputStream", "writeShort", "(I)V", "jc_dos_writeShort", "void", "i32")
+	dm("java/io/DataOutputStream", "writeChar", "(I)V", "jc_dos_writeChar", "void", "i32")
+	dm("java/io/DataOutputStream", "writeInt", "(I)V", "jc_dos_writeInt", "void", "i32")
+	dm("java/io/DataOutputStream", "writeLong", "(J)V", "jc_dos_writeLong", "void", "i64")
+	dm("java/io/DataOutputStream", "writeFloat", "(F)V", "jc_dos_writeFloat", "void", "i64")
+	dm("java/io/DataOutputStream", "writeDouble", "(D)V", "jc_dos_writeDouble", "void", "i64")
+	dm("java/io/DataOutputStream", "writeUTF", "(Ljava/lang/String;)V", "jc_dos_writeUTF", "void", "i64")
+	dm("java/io/DataOutputStream", "flush", "()V", "jc_dos_flush", "void")
+	dm("java/io/DataOutputStream", "size", "()I", "jc_dos_size", "i32")
+	dm("java/io/DataOutputStream", "close", "()V", "jc_dos_close", "void")
+
+	dm("java/io/DataInputStream", "<init>", "(Ljava/io/InputStream;)V", "jc_dis_init", "void", "i64")
+	dm("java/io/DataInputStream", "read", "()I", "jc_dis_read1", "i32")
+	dm("java/io/DataInputStream", "read", "([B)I", "jc_dis_read", "i32", "i64", "i32", "i32")
+	dm("java/io/DataInputStream", "read", "([BII)I", "jc_dis_read", "i32", "i64", "i32", "i32")
+	dm("java/io/DataInputStream", "readBoolean", "()Z", "jc_dis_readBoolean", "i32")
+	dm("java/io/DataInputStream", "readByte", "()B", "jc_dis_readByte", "i32")
+	dm("java/io/DataInputStream", "readUnsignedByte", "()I", "jc_dis_readUnsignedByte", "i32")
+	dm("java/io/DataInputStream", "readShort", "()S", "jc_dis_readShort", "i32")
+	dm("java/io/DataInputStream", "readUnsignedShort", "()I", "jc_dis_readUnsignedShort", "i32")
+	dm("java/io/DataInputStream", "readChar", "()C", "jc_dis_readChar", "i32")
+	dm("java/io/DataInputStream", "readInt", "()I", "jc_dis_readInt", "i32")
+	dm("java/io/DataInputStream", "readLong", "()J", "jc_dis_readLong", "i64")
+	dm("java/io/DataInputStream", "readFloat", "()F", "jc_dis_readFloat", "i64")
+	dm("java/io/DataInputStream", "readDouble", "()D", "jc_dis_readDouble", "i64")
+	dm("java/io/DataInputStream", "readFully", "([B)V", "jc_dis_readFully", "void", "i64")
+	dm("java/io/DataInputStream", "readUTF", "()Ljava/lang/String;", "jc_dis_readUTF", "i64")
+	dm("java/io/DataInputStream", "available", "()I", "jc_dis_available", "i32")
+	dm("java/io/DataInputStream", "skipBytes", "(I)I", "jc_dis_skipBytes", "i64", "i64")
+	dm("java/io/DataInputStream", "close", "()V", "jc_dis_close", "void")
+
+	dm("java/io/BufferedInputStream", "<init>", "(Ljava/io/InputStream;)V", "jc_buffered_in_init", "void", "i64")
+	dm("java/io/BufferedInputStream", "<init>", "(Ljava/io/InputStream;I)V", "jc_buffered_in_init", "void", "i64", "i32")
+	dm("java/io/BufferedInputStream", "read", "()I", "jc_is_read1", "i32")
+	dm("java/io/BufferedInputStream", "read", "([B)I", "jc_is_read_arr_all", "i32", "i64")
+	dm("java/io/BufferedInputStream", "read", "([BII)I", "jc_is_read_arr", "i32", "i64", "i32", "i32")
+	dm("java/io/BufferedInputStream", "available", "()I", "jc_is_available", "i32")
+	dm("java/io/BufferedInputStream", "skip", "(J)J", "jc_is_skip", "i64", "i64")
+	dm("java/io/BufferedInputStream", "close", "()V", "jc_is_close", "void")
+	dm("java/io/BufferedOutputStream", "<init>", "(Ljava/io/OutputStream;)V", "jc_buffered_out_init", "void", "i64")
+	dm("java/io/BufferedOutputStream", "<init>", "(Ljava/io/OutputStream;I)V", "jc_buffered_out_init", "void", "i64", "i32")
+	dm("java/io/BufferedOutputStream", "write", "(I)V", "jc_os_write1", "void", "i32")
+	add("java/io/BufferedOutputStream", "write", "([B)V", &Intrinsic{Sym: "jc_os_write_arr", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true, Extra: []string{"i32 0", "i32 -1"}, Requires: dataReq})
+	dm("java/io/BufferedOutputStream", "write", "([BII)V", "jc_os_write_arr", "void", "i64", "i32", "i32")
+	dm("java/io/BufferedOutputStream", "flush", "()V", "jc_os_flush", "void")
+	dm("java/io/BufferedOutputStream", "close", "()V", "jc_os_close", "void")
+
+	// Blocking queues.
+	qReq := []string{"java/util/concurrent/BlockingQueue", "java/util/concurrent/TimeUnit",
+		"java/util/Collection", "java/util/Iterator", "java/util/AbstractQueue", "java/util/Queue"}
+	bq := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: qReq})
+	}
+	for _, owner := range []string{"java/util/concurrent/ArrayBlockingQueue", "java/util/concurrent/LinkedBlockingQueue",
+		"java/util/concurrent/BlockingQueue", "java/util/concurrent/Queue"} {
+		if owner != "java/util/concurrent/BlockingQueue" && owner != "java/util/concurrent/Queue" {
+			bq(owner, "<init>", "(I)V", "jc_bq_init", "void", "i32")
+			bq(owner, "<init>", "(IZ)V", "jc_bq_init", "void", "i32")
+			add(owner, "<init>", "()V", &Intrinsic{Sym: "jc_bq_init", Ret: "void",
+				Params: []string{"i64", "i32"}, Extra: []string{"i32 0"}, Instance: true, Requires: qReq})
+		}
+		bq(owner, "put", "(Ljava/lang/Object;)V", "jc_bq_put", "void", "i64")
+		bq(owner, "offer", "(Ljava/lang/Object;)Z", "jc_bq_offer", "i32", "i64")
+		bq(owner, "offer", "(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;)Z", "jc_bq_offer_timeout", "i32", "i64", "i64")
+		bq(owner, "take", "()Ljava/lang/Object;", "jc_bq_take", "i64")
+		bq(owner, "poll", "()Ljava/lang/Object;", "jc_bq_poll", "i64")
+		bq(owner, "poll", "(JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;", "jc_bq_poll_timeout", "i64", "i64")
+		bq(owner, "peek", "()Ljava/lang/Object;", "jc_bq_peek", "i64")
+		bq(owner, "size", "()I", "jc_bq_size", "i32")
+		bq(owner, "remainingCapacity", "()I", "jc_bq_remaining", "i32")
+		bq(owner, "isEmpty", "()Z", "jc_bq_isEmpty", "i32")
+		bq(owner, "clear", "()V", "jc_bq_clear", "void")
+		bq(owner, "contains", "(Ljava/lang/Object;)Z", "jc_bq_contains", "i32", "i64")
+		bq(owner, "remove", "(Ljava/lang/Object;)Z", "jc_bq_remove", "i32", "i64")
+	}
+
+	// PriorityBlockingQueue and SynchronousQueue.
+	cpReq := []string{"java/util/concurrent/PriorityBlockingQueue", "java/util/concurrent/SynchronousQueue",
+		"java/util/Comparator", "java/lang/Comparable", "java/util/AbstractQueue", "java/util/Queue"}
+	pbq := func(name, desc, sym, ret string, params ...string) {
+		add("java/util/concurrent/PriorityBlockingQueue", name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: cpReq})
+	}
+	add("java/util/concurrent/PriorityBlockingQueue", "<init>", "()V", &Intrinsic{Sym: "jc_pbq_init", Ret: "void",
+		Params: []string{"i64"}, Instance: true, Requires: cpReq})
+	pbq("<init>", "(I)V", "jc_pbq_init_cap", "void", "i32")
+	pbq("<init>", "(ILjava/util/Comparator;)V", "jc_pbq_init_cap_cmp", "void", "i32", "i64")
+	pbq("add", "(Ljava/lang/Object;)Z", "jc_pbq_add", "i32", "i64")
+	pbq("offer", "(Ljava/lang/Object;)Z", "jc_pbq_add", "i32", "i64")
+	pbq("put", "(Ljava/lang/Object;)V", "jc_pbq_add", "void", "i64")
+	pbq("take", "()Ljava/lang/Object;", "jc_pbq_take", "i64")
+	pbq("poll", "()Ljava/lang/Object;", "jc_pbq_poll", "i64")
+	pbq("peek", "()Ljava/lang/Object;", "jc_pbq_peek", "i64")
+	pbq("size", "()I", "jc_pbq_size", "i32")
+	pbq("isEmpty", "()Z", "jc_pbq_isEmpty", "i32")
+	pbq("comparator", "()Ljava/util/Comparator;", "jc_pbq_comparator", "i64")
+	pbq("clear", "()V", "jc_pbq_clear", "void")
+	pbq("contains", "(Ljava/lang/Object;)Z", "jc_pbq_contains", "i32", "i64")
+	pbq("remove", "(Ljava/lang/Object;)Z", "jc_pbq_remove", "i32", "i64")
+	sq := func(name, desc, sym, ret string, params ...string) {
+		add("java/util/concurrent/SynchronousQueue", name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: cpReq})
+	}
+	add("java/util/concurrent/SynchronousQueue", "<init>", "()V", &Intrinsic{Sym: "jc_sq_init", Ret: "void",
+		Params: []string{"i64"}, Instance: true, Requires: cpReq})
+	add("java/util/concurrent/SynchronousQueue", "<init>", "(Z)V", &Intrinsic{Sym: "jc_sq_init", Ret: "void",
+		Params: []string{"i64", "i32"}, Extra: []string{"i32 0"}, Instance: true, Requires: cpReq})
+	sq("put", "(Ljava/lang/Object;)V", "jc_sq_put", "void", "i64")
+	sq("take", "()Ljava/lang/Object;", "jc_sq_take", "i64")
+	sq("offer", "(Ljava/lang/Object;)Z", "jc_sq_offer", "i32", "i64")
+	sq("poll", "()Ljava/lang/Object;", "jc_sq_poll", "i64")
+	sq("peek", "()Ljava/lang/Object;", "jc_sq_peek", "i64")
+	sq("size", "()I", "jc_sq_size", "i32")
+	sq("isEmpty", "()Z", "jc_sq_isEmpty", "i32")
+	sq("clear", "()V", "jc_sq_clear", "void")
+
+	// LinkedBlockingDeque.
+	dqReq := []string{"java/util/concurrent/BlockingDeque", "java/util/Deque",
+		"java/util/Collection", "java/util/Iterator", "java/util/AbstractQueue", "java/util/Queue"}
+	dq := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: dqReq})
+	}
+	add("java/util/concurrent/LinkedBlockingDeque", "<init>", "()V", &Intrinsic{Sym: "jc_dq_init", Ret: "void",
+		Params: []string{"i64", "i32"}, Extra: []string{"i32 0"}, Instance: true, Requires: dqReq})
+	dq("java/util/concurrent/LinkedBlockingDeque", "<init>", "(I)V", "jc_dq_init", "void", "i32")
+	// Not the shared java/util/Deque: ArrayDeque/LinkedList use a different layout.
+	for _, owner := range []string{"java/util/concurrent/LinkedBlockingDeque", "java/util/concurrent/BlockingDeque"} {
+		dq(owner, "putFirst", "(Ljava/lang/Object;)V", "jc_dq_putFirst", "void", "i64")
+		dq(owner, "putLast", "(Ljava/lang/Object;)V", "jc_dq_putLast", "void", "i64")
+		dq(owner, "addFirst", "(Ljava/lang/Object;)V", "jc_dq_putFirst", "void", "i64")
+		dq(owner, "addLast", "(Ljava/lang/Object;)V", "jc_dq_putLast", "void", "i64")
+		dq(owner, "offerFirst", "(Ljava/lang/Object;)Z", "jc_dq_offerFirst", "i32", "i64")
+		dq(owner, "offerLast", "(Ljava/lang/Object;)Z", "jc_dq_offerLast", "i32", "i64")
+		dq(owner, "takeFirst", "()Ljava/lang/Object;", "jc_dq_takeFirst", "i64")
+		dq(owner, "takeLast", "()Ljava/lang/Object;", "jc_dq_takeLast", "i64")
+		dq(owner, "pollFirst", "()Ljava/lang/Object;", "jc_dq_pollFirst", "i64")
+		dq(owner, "pollLast", "()Ljava/lang/Object;", "jc_dq_pollLast", "i64")
+		dq(owner, "peekFirst", "()Ljava/lang/Object;", "jc_dq_peekFirst", "i64")
+		dq(owner, "peekLast", "()Ljava/lang/Object;", "jc_dq_peekLast", "i64")
+		dq(owner, "size", "()I", "jc_dq_size", "i32")
+		dq(owner, "isEmpty", "()Z", "jc_dq_isEmpty", "i32")
+		dq(owner, "remainingCapacity", "()I", "jc_dq_remaining", "i32")
+		dq(owner, "clear", "()V", "jc_dq_clear", "void")
+		dq(owner, "contains", "(Ljava/lang/Object;)Z", "jc_dq_contains", "i32", "i64")
+	}
+
+	// Semaphore, CyclicBarrier and Lock.newCondition.
+	syncReq := []string{"java/util/concurrent/Semaphore", "java/util/concurrent/CyclicBarrier",
+		"java/util/concurrent/locks/Condition", "java/util/concurrent/TimeUnit",
+		"java/lang/Runnable", "java/util/concurrent/locks/ReentrantLock",
+		"java/util/concurrent/locks/ReentrantLock$Cond"}
+	sm := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: syncReq})
+	}
+	sm("java/util/concurrent/Semaphore", "<init>", "(I)V", "jc_sem_init", "void", "i32")
+	sm("java/util/concurrent/Semaphore", "<init>", "(IZ)V", "jc_sem_init", "void", "i32")
+	sm("java/util/concurrent/Semaphore", "acquire", "()V", "jc_sem_acquire", "void")
+	sm("java/util/concurrent/Semaphore", "acquire", "(I)V", "jc_sem_acquire_n", "void", "i32")
+	sm("java/util/concurrent/Semaphore", "tryAcquire", "()Z", "jc_sem_tryAcquire", "i32")
+	sm("java/util/concurrent/Semaphore", "tryAcquire", "(JLjava/util/concurrent/TimeUnit;)Z", "jc_sem_tryAcquire_timeout", "i32", "i64", "i64")
+	sm("java/util/concurrent/Semaphore", "release", "()V", "jc_sem_release", "void")
+	sm("java/util/concurrent/Semaphore", "release", "(I)V", "jc_sem_release_n", "void", "i32")
+	sm("java/util/concurrent/Semaphore", "availablePermits", "()I", "jc_sem_available", "i32")
+	sm("java/util/concurrent/Semaphore", "drainPermits", "()I", "jc_sem_drain", "i32")
+	sm("java/util/concurrent/CyclicBarrier", "<init>", "(I)V", "jc_barrier_init", "void", "i32")
+	sm("java/util/concurrent/CyclicBarrier", "<init>", "(ILjava/lang/Runnable;)V", "jc_barrier_init_action", "void", "i32", "i64")
+	sm("java/util/concurrent/CyclicBarrier", "await", "()I", "jc_barrier_await", "i32")
+	sm("java/util/concurrent/CyclicBarrier", "getParties", "()I", "jc_barrier_parties", "i32")
+	sm("java/util/concurrent/CyclicBarrier", "getNumberWaiting", "()I", "jc_barrier_waiting", "i32")
+	sm("java/util/concurrent/CyclicBarrier", "reset", "()V", "jc_barrier_reset", "void")
+	add("java/util/concurrent/locks/ReentrantLock", "newCondition", "()Ljava/util/concurrent/locks/Condition;", &Intrinsic{Sym: "jc_condition_new", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: syncReq})
+	for _, owner := range []string{"java/util/concurrent/locks/Condition", "java/util/concurrent/locks/ReentrantLock$Cond"} {
+		sm(owner, "await", "()V", "jc_condition_await", "void")
+		sm(owner, "awaitUninterruptibly", "()V", "jc_condition_await", "void")
+		sm(owner, "await", "(JLjava/util/concurrent/TimeUnit;)Z", "jc_condition_await_timeout", "i32", "i64", "i64")
+		sm(owner, "signal", "()V", "jc_condition_signal", "void")
+		sm(owner, "signalAll", "()V", "jc_condition_signalAll", "void")
+	}
+
+	// Comparator.comparing/comparingInt/thenComparing*/reversed.
+	cmpCmpReq := []string{"java/util/Comparator", "java/util/function/Function",
+		"java/util/function/ToIntFunction"}
+	add("java/util/Comparator", "comparing", "(Ljava/util/function/Function;)Ljava/util/Comparator;",
+		&Intrinsic{Sym: "jc_comparator_comparing", Ret: "i64", Params: []string{"i64"}, Requires: cmpCmpReq})
+	add("java/util/Comparator", "comparingInt", "(Ljava/util/function/ToIntFunction;)Ljava/util/Comparator;",
+		&Intrinsic{Sym: "jc_comparator_comparing_int", Ret: "i64", Params: []string{"i64"}, Requires: cmpCmpReq})
+	add("java/util/Comparator", "thenComparing", "(Ljava/util/function/Function;)Ljava/util/Comparator;",
+		&Intrinsic{Sym: "jc_comparator_then_comparing", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: cmpCmpReq})
+	add("java/util/Comparator", "thenComparingInt", "(Ljava/util/function/ToIntFunction;)Ljava/util/Comparator;",
+		&Intrinsic{Sym: "jc_comparator_then_comparing_int", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: cmpCmpReq})
+	add("java/util/Comparator", "reversed", "()Ljava/util/Comparator;",
+		&Intrinsic{Sym: "jc_comparator_reversed_cmp", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: cmpCmpReq})
+
+	// java.util.zip checksums.
+	for _, cs := range []struct{ owner, init, update1, updateArr, value string }{
+		{"java/util/zip/CRC32", "jc_crc32_init", "jc_crc32_update1", "jc_crc32_update_arr", "jc_crc32_value"},
+		{"java/util/zip/Adler32", "jc_adler32_init", "jc_adler32_update1", "jc_adler32_update_arr", "jc_adler32_value"},
+	} {
+		add(cs.owner, "<init>", "()V", &Intrinsic{Sym: cs.init, Ret: "void", Params: []string{"i64"}, Instance: true})
+		add(cs.owner, "reset", "()V", &Intrinsic{Sym: cs.init, Ret: "void", Params: []string{"i64"}, Instance: true})
+		add(cs.owner, "update", "(I)V", &Intrinsic{Sym: cs.update1, Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
+		add(cs.owner, "update", "([B)V", &Intrinsic{Sym: cs.updateArr, Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Extra: []string{"i32 0", "i32 -1"}, Instance: true})
+		add(cs.owner, "update", "([BII)V", &Intrinsic{Sym: cs.updateArr, Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true})
+		add(cs.owner, "getValue", "()J", &Intrinsic{Sym: cs.value, Ret: "i64", Params: []string{"i64"}, Instance: true})
+	}
+
+	// java.util.zip Deflater/Inflater and stream wrappers.
+	zipReq := []string{"java/util/zip/Deflater", "java/util/zip/Inflater",
+		"java/util/zip/InflaterInputStream", "java/util/zip/GZIPInputStream",
+		"java/io/InputStream", "java/io/IOException"}
+	add("java/util/zip/Deflater", "<init>", "()V", &Intrinsic{Sym: "jc_deflater_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: zipReq})
+	add("java/util/zip/Deflater", "<init>", "(I)V", &Intrinsic{Sym: "jc_deflater_init_level", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Requires: zipReq})
+	add("java/util/zip/Deflater", "setInput", "([B)V", &Intrinsic{Sym: "jc_deflater_set_input", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Extra: []string{"i32 0", "i32 -1"}, Instance: true, Requires: zipReq})
+	add("java/util/zip/Deflater", "setInput", "([BII)V", &Intrinsic{Sym: "jc_deflater_set_input", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true, Requires: zipReq})
+	add("java/util/zip/Deflater", "deflate", "([B)I", &Intrinsic{Sym: "jc_deflater_deflate", Ret: "i32", Params: []string{"i64", "i64", "i32", "i32"}, Extra: []string{"i32 0", "i32 -1"}, Instance: true, Requires: zipReq})
+	add("java/util/zip/Deflater", "deflate", "([BII)I", &Intrinsic{Sym: "jc_deflater_deflate", Ret: "i32", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true, Requires: zipReq})
+	add("java/util/zip/Deflater", "finish", "()V", &Intrinsic{Sym: "jc_deflater_finish", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/util/zip/Deflater", "finished", "()Z", &Intrinsic{Sym: "jc_deflater_finished", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/zip/Deflater", "needsInput", "()Z", &Intrinsic{Sym: "jc_deflater_needs_input", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/zip/Deflater", "getTotalOut", "()J", &Intrinsic{Sym: "jc_deflater_total_out", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/zip/Deflater", "reset", "()V", &Intrinsic{Sym: "jc_deflater_reset", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/util/zip/Deflater", "end", "()V", &Intrinsic{Sym: "jc_deflater_end", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/util/zip/Inflater", "<init>", "()V", &Intrinsic{Sym: "jc_inflater_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: zipReq})
+	add("java/util/zip/Inflater", "setInput", "([B)V", &Intrinsic{Sym: "jc_inflater_set_input", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Extra: []string{"i32 0", "i32 -1"}, Instance: true, Requires: zipReq})
+	add("java/util/zip/Inflater", "setInput", "([BII)V", &Intrinsic{Sym: "jc_inflater_set_input", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true, Requires: zipReq})
+	add("java/util/zip/Inflater", "inflate", "([B)I", &Intrinsic{Sym: "jc_inflater_inflate", Ret: "i32", Params: []string{"i64", "i64", "i32", "i32"}, Extra: []string{"i32 0", "i32 -1"}, Instance: true, Requires: zipReq})
+	add("java/util/zip/Inflater", "inflate", "([BII)I", &Intrinsic{Sym: "jc_inflater_inflate", Ret: "i32", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true, Requires: zipReq})
+	add("java/util/zip/Inflater", "finished", "()Z", &Intrinsic{Sym: "jc_inflater_finished", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/zip/Inflater", "needsInput", "()Z", &Intrinsic{Sym: "jc_inflater_needs_input", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/zip/Inflater", "getTotalOut", "()J", &Intrinsic{Sym: "jc_inflater_total_out", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/zip/Inflater", "getRemaining", "()I", &Intrinsic{Sym: "jc_inflater_remaining", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/zip/Inflater", "reset", "()V", &Intrinsic{Sym: "jc_inflater_reset", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/util/zip/Inflater", "end", "()V", &Intrinsic{Sym: "jc_inflater_end", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/util/zip/InflaterInputStream", "<init>", "(Ljava/io/InputStream;)V", &Intrinsic{Sym: "jc_inflater_stream_init", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: zipReq})
+	add("java/util/zip/GZIPInputStream", "<init>", "(Ljava/io/InputStream;)V", &Intrinsic{Sym: "jc_gzip_stream_init", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: zipReq})
+	for _, owner := range []string{"java/util/zip/InflaterInputStream", "java/util/zip/GZIPInputStream"} {
+		add(owner, "read", "()I", &Intrinsic{Sym: "jc_inflater_stream_read1", Ret: "i32", Params: []string{"i64"}, Instance: true})
+		add(owner, "read", "([B)I", &Intrinsic{Sym: "jc_inflater_stream_read", Ret: "i32", Params: []string{"i64", "i64", "i32", "i32"}, Extra: []string{"i32 0", "i32 -1"}, Instance: true})
+		add(owner, "read", "([BII)I", &Intrinsic{Sym: "jc_inflater_stream_read", Ret: "i32", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true})
+		add(owner, "close", "()V", &Intrinsic{Sym: "jc_inflater_stream_close", Ret: "void", Params: []string{"i64"}, Instance: true})
+	}
+
+	// ZIP archives.
+	zipArcReq := append(append([]string{}, zipReq...), "java/util/zip/ZipEntry",
+		"java/util/zip/ZipOutputStream", "java/util/zip/ZipInputStream",
+		"java/io/ByteArrayOutputStream", "java/io/OutputStream")
+	add("java/util/zip/ZipEntry", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_zent_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: zipArcReq})
+	add("java/util/zip/ZipEntry", "getName", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_zent_getName", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/zip/ZipEntry", "getSize", "()J", &Intrinsic{Sym: "jc_zent_getSize", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/zip/ZipEntry", "getCompressedSize", "()J", &Intrinsic{Sym: "jc_zent_getCompressedSize", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/zip/ZipEntry", "getCrc", "()J", &Intrinsic{Sym: "jc_zent_getCrc", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/zip/ZipEntry", "getMethod", "()I", &Intrinsic{Sym: "jc_zent_getMethod", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/zip/ZipEntry", "isDirectory", "()Z", &Intrinsic{Sym: "jc_zent_isDirectory", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/zip/ZipEntry", "setMethod", "(I)V", &Intrinsic{Sym: "jc_zent_setMethod", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
+	add("java/util/zip/ZipEntry", "setTime", "(J)V", &Intrinsic{Sym: "jc_zent_setTime", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/zip/ZipEntry", "setSize", "(J)V", &Intrinsic{Sym: "jc_zent_setSize", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/zip/ZipEntry", "setCrc", "(J)V", &Intrinsic{Sym: "jc_zent_setCrc", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/zip/ZipEntry", "setCompressedSize", "(J)V", &Intrinsic{Sym: "jc_zent_setSize", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/zip/ZipOutputStream", "<init>", "(Ljava/io/OutputStream;)V", &Intrinsic{Sym: "jc_zipout_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: zipArcReq})
+	add("java/util/zip/ZipOutputStream", "putNextEntry", "(Ljava/util/zip/ZipEntry;)V", &Intrinsic{Sym: "jc_zipout_putNextEntry", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/zip/ZipOutputStream", "write", "(I)V", &Intrinsic{Sym: "jc_zipout_write1", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
+	add("java/util/zip/ZipOutputStream", "write", "([B)V", &Intrinsic{Sym: "jc_zipout_write_arr", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Extra: []string{"i32 0", "i32 -1"}, Instance: true})
+	add("java/util/zip/ZipOutputStream", "write", "([BII)V", &Intrinsic{Sym: "jc_zipout_write_arr", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true})
+	add("java/util/zip/ZipOutputStream", "closeEntry", "()V", &Intrinsic{Sym: "jc_zipout_closeEntry", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/util/zip/ZipOutputStream", "finish", "()V", &Intrinsic{Sym: "jc_zipout_finish", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/util/zip/ZipOutputStream", "close", "()V", &Intrinsic{Sym: "jc_zipout_close", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/util/zip/ZipOutputStream", "setLevel", "(I)V", &Intrinsic{Sym: "jc_noop", Ret: "void", Instance: true})
+	add("java/util/zip/ZipOutputStream", "setMethod", "(I)V", &Intrinsic{Sym: "jc_noop", Ret: "void", Instance: true})
+	add("java/util/zip/ZipInputStream", "<init>", "(Ljava/io/InputStream;)V", &Intrinsic{Sym: "jc_zipin_init", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: zipArcReq})
+	add("java/util/zip/ZipInputStream", "getNextEntry", "()Ljava/util/zip/ZipEntry;", &Intrinsic{Sym: "jc_zipin_getNextEntry", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/zip/ZipInputStream", "read", "()I", &Intrinsic{Sym: "jc_zipin_read1", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/zip/ZipInputStream", "read", "([B)I", &Intrinsic{Sym: "jc_zipin_read_arr", Ret: "i32", Params: []string{"i64", "i64", "i32", "i32"}, Extra: []string{"i32 0", "i32 -1"}, Instance: true})
+	add("java/util/zip/ZipInputStream", "read", "([BII)I", &Intrinsic{Sym: "jc_zipin_read_arr", Ret: "i32", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true})
+	add("java/util/zip/ZipInputStream", "closeEntry", "()V", &Intrinsic{Sym: "jc_zipin_closeEntry", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/util/zip/ZipInputStream", "close", "()V", &Intrinsic{Sym: "jc_zipin_close", Ret: "void", Params: []string{"i64"}, Instance: true})
+
+	// java.util.zip.ZipFile / JarFile.
+	zipFileReq := append(append([]string{}, zipArcReq...), "java/util/zip/ZipFile",
+		"java/util/jar/JarFile", "jc/EntryEnum", "java/util/Enumeration", "java/util/ArrayList",
+		"java/io/File", "java/io/FileNotFoundException", "java/util/NoSuchElementException")
+	for _, zf := range []string{"java/util/zip/ZipFile", "java/util/jar/JarFile"} {
+		add(zf, "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_zipfile_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: zipFileReq})
+		add(zf, "<init>", "(Ljava/io/File;)V", &Intrinsic{Sym: "jc_zipfile_init_file", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: zipFileReq})
+		add(zf, "size", "()I", &Intrinsic{Sym: "jc_zipfile_size", Ret: "i32", Params: []string{"i64"}, Instance: true})
+		add(zf, "getName", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_zipfile_getName", Ret: "i64", Params: []string{"i64"}, Instance: true})
+		add(zf, "getEntry", "(Ljava/lang/String;)Ljava/util/zip/ZipEntry;", &Intrinsic{Sym: "jc_zipfile_getEntry", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+		add(zf, "getInputStream", "(Ljava/util/zip/ZipEntry;)Ljava/io/InputStream;", &Intrinsic{Sym: "jc_zipfile_getInputStream", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+		add(zf, "entries", "()Ljava/util/Enumeration;", &Intrinsic{Sym: "jc_zipfile_entries", Ret: "i64", Params: []string{"i64"}, Instance: true})
+		add(zf, "close", "()V", &Intrinsic{Sym: "jc_zipfile_close", Ret: "void", Params: []string{"i64"}, Instance: true})
+	}
+	add("java/util/Enumeration", "hasMoreElements", "()Z", &Intrinsic{Sym: "jc_enum_hasMore", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/Enumeration", "nextElement", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_enum_next", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/util/NoSuchElementException"}})
+
+	// java.util.Random and java.util.Scanner.
+	rndReq := []string{"java/util/Random", "java/util/Scanner", "java/util/InputMismatchException",
+		"java/util/NoSuchElementException", "java/io/InputStream", "java/io/File",
+		"java/io/FileInputStream", "java/lang/IllegalArgumentException"}
+	rm := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: rndReq})
+	}
+	add("java/util/Random", "<init>", "()V", &Intrinsic{Sym: "jc_random_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: rndReq})
+	add("java/util/Random", "<init>", "(J)V", &Intrinsic{Sym: "jc_random_init_seed", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: rndReq})
+	rm("java/util/Random", "setSeed", "(J)V", "jc_random_setSeed", "void", "i64")
+	rm("java/util/Random", "nextInt", "()I", "jc_random_nextInt", "i32")
+	rm("java/util/Random", "nextInt", "(I)I", "jc_random_nextIntBound", "i32", "i32")
+	rm("java/util/Random", "nextLong", "()J", "jc_random_nextLong", "i64")
+	rm("java/util/Random", "nextBoolean", "()Z", "jc_random_nextBoolean", "i32")
+	rm("java/util/Random", "nextDouble", "()D", "jc_random_nextDouble", "i64")
+	rm("java/util/Random", "nextFloat", "()F", "jc_random_nextFloat", "i64")
+	add("java/lang/Math", "random", "()D", &Intrinsic{Sym: "jc_math_random", Ret: "i64", Requires: rndReq})
+	add("java/lang/StrictMath", "random", "()D", &Intrinsic{Sym: "jc_math_random", Ret: "i64", Requires: rndReq})
+
+	add("java/util/Scanner", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_scanner_init_string", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: rndReq})
+	add("java/util/Scanner", "<init>", "(Ljava/io/InputStream;)V", &Intrinsic{Sym: "jc_scanner_init_stream", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: rndReq})
+	add("java/util/Scanner", "<init>", "(Ljava/io/File;)V", &Intrinsic{Sym: "jc_scanner_init_file", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: rndReq})
+	add("java/util/Scanner", "useDelimiter", "(Ljava/lang/String;)Ljava/util/Scanner;", &Intrinsic{Sym: "jc_scanner_useDelimiter", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Self: true, Requires: rndReq})
+	rm("java/util/Scanner", "hasNext", "()Z", "jc_scanner_hasNext", "i32")
+	rm("java/util/Scanner", "hasNextLine", "()Z", "jc_scanner_hasNextLine", "i32")
+	rm("java/util/Scanner", "next", "()Ljava/lang/String;", "jc_scanner_next", "i64")
+	rm("java/util/Scanner", "nextLine", "()Ljava/lang/String;", "jc_scanner_nextLine", "i64")
+	rm("java/util/Scanner", "nextInt", "()I", "jc_scanner_nextInt", "i32")
+	rm("java/util/Scanner", "nextLong", "()J", "jc_scanner_nextLong", "i64")
+	rm("java/util/Scanner", "nextDouble", "()D", "jc_scanner_nextDouble", "i64")
+	rm("java/util/Scanner", "nextFloat", "()F", "jc_scanner_nextFloat", "i64")
+	rm("java/util/Scanner", "nextBoolean", "()Z", "jc_scanner_nextBoolean", "i32")
+	rm("java/util/Scanner", "close", "()V", "jc_scanner_close", "void")
+
+	// java.nio charsets, Files, ByteBuffer and Base64.
+	nioReq := []string{"java/nio/charset/Charset", "java/nio/charset/StandardCharsets",
+		"java/nio/file/Path", "java/nio/file/Paths", "java/nio/file/Files",
+		"java/nio/ByteBuffer", "java/nio/ByteOrder", "java/util/Base64",
+		"java/util/Base64$Encoder", "java/util/Base64$Decoder", "java/util/ArrayList",
+		"java/io/BufferedReader", "java/io/BufferedWriter", "java/io/File",
+		"java/io/IOException", "java/io/PrintWriter"}
+	nstatic := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret, Params: params, Requires: nioReq})
+	}
+	ninst := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: nioReq})
+	}
+	add("java/nio/charset/Charset", "name", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_charset_name", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: nioReq})
+	add("java/lang/String", "getBytes", "(Ljava/nio/charset/Charset;)[B", &Intrinsic{Sym: "jc_str_getbytes_cs", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: nioReq})
+	add("java/lang/String", "<init>", "([BLjava/nio/charset/Charset;)V", &Intrinsic{Sym: "jc_str_init_bytes_cs", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: nioReq})
+	add("java/lang/String", "<init>", "([BIILjava/nio/charset/Charset;)V", &Intrinsic{Sym: "jc_str_init_bytes_range_cs", Ret: "void", Params: []string{"i64", "i64", "i32", "i32", "i64"}, Instance: true, Requires: nioReq})
+
+	nstatic("java/nio/file/Paths", "get", "(Ljava/lang/String;[Ljava/lang/String;)Ljava/nio/file/Path;", "jc_paths_get", "i64", "i64", "i64")
+	for _, name := range []string{"toString", "toAbsolutePath", "toFile", "getFileName", "getParent", "toUri"} {
+		ret, sym := "i64", "jc_path_"+name
+		ninst("java/nio/file/Path", name, "()Ljava/lang/String;", sym, ret)
+	}
+	ninst("java/nio/file/Path", "toString", "()Ljava/lang/String;", "jc_path_toString", "i64")
+	ninst("java/nio/file/Path", "toAbsolutePath", "()Ljava/nio/file/Path;", "jc_path_toAbsolutePath", "i64")
+	ninst("java/nio/file/Path", "toFile", "()Ljava/io/File;", "jc_path_toFile", "i64")
+	ninst("java/nio/file/Path", "getFileName", "()Ljava/nio/file/Path;", "jc_path_getFileName", "i64")
+	ninst("java/nio/file/Path", "getParent", "()Ljava/nio/file/Path;", "jc_path_getParent", "i64")
+	ninst("java/nio/file/Path", "resolve", "(Ljava/lang/String;)Ljava/nio/file/Path;", "jc_path_resolve_str", "i64", "i64")
+	ninst("java/nio/file/Path", "resolve", "(Ljava/nio/file/Path;)Ljava/nio/file/Path;", "jc_path_resolve_path", "i64", "i64")
+	ninst("java/nio/file/Path", "relativize", "(Ljava/nio/file/Path;)Ljava/nio/file/Path;", "jc_path_relativize", "i64", "i64")
+	ninst("java/nio/file/Path", "isAbsolute", "()Z", "jc_path_isAbsolute", "i32")
+	ninst("java/nio/file/Path", "toUri", "()Ljava/net/URI;", "jc_path_toUri", "i64")
+	add("java/io/File", "toPath", "()Ljava/nio/file/Path;", &Intrinsic{Sym: "jc_file_toPath", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: nioReq})
+	rafReq := []string{"java/io/RandomAccessFile", "java/nio/channels/FileChannel", "java/io/File",
+		"java/io/FileNotFoundException", "java/io/EOFException", "java/io/IOException",
+		"java/nio/ByteBuffer"}
+	add("java/io/RandomAccessFile", "<init>", "(Ljava/lang/String;Ljava/lang/String;)V",
+		&Intrinsic{Sym: "jc_raf_init", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: rafReq})
+	add("java/io/RandomAccessFile", "<init>", "(Ljava/io/File;Ljava/lang/String;)V",
+		&Intrinsic{Sym: "jc_raf_init_file", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: rafReq})
+	add("java/io/RandomAccessFile", "read", "()I", &Intrinsic{Sym: "jc_raf_read", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/io/RandomAccessFile", "read", "([B)I", &Intrinsic{Sym: "jc_raf_read_arr", Ret: "i32", Params: []string{"i64", "i64", "i32", "i32"}, Extra: []string{"i32 0", "i32 -1"}, Instance: true})
+	add("java/io/RandomAccessFile", "read", "([BII)I", &Intrinsic{Sym: "jc_raf_read_arr", Ret: "i32", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true})
+	add("java/io/RandomAccessFile", "readFully", "([B)V", &Intrinsic{Sym: "jc_raf_read_fully", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Extra: []string{"i32 0", "i32 -1"}, Instance: true})
+	add("java/io/RandomAccessFile", "readFully", "([BII)V", &Intrinsic{Sym: "jc_raf_read_fully", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true})
+	add("java/io/RandomAccessFile", "write", "(I)V", &Intrinsic{Sym: "jc_raf_write1", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
+	add("java/io/RandomAccessFile", "write", "([B)V", &Intrinsic{Sym: "jc_raf_write_arr", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Extra: []string{"i32 0", "i32 -1"}, Instance: true})
+	add("java/io/RandomAccessFile", "write", "([BII)V", &Intrinsic{Sym: "jc_raf_write_arr", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true})
+	add("java/io/RandomAccessFile", "seek", "(J)V", &Intrinsic{Sym: "jc_raf_seek", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/io/RandomAccessFile", "getFilePointer", "()J", &Intrinsic{Sym: "jc_raf_pos", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/io/RandomAccessFile", "length", "()J", &Intrinsic{Sym: "jc_raf_length", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/io/RandomAccessFile", "setLength", "(J)V", &Intrinsic{Sym: "jc_raf_set_length", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/io/RandomAccessFile", "close", "()V", &Intrinsic{Sym: "jc_raf_close", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/io/RandomAccessFile", "getChannel", "()Ljava/nio/channels/FileChannel;", &Intrinsic{Sym: "jc_raf_getChannel", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: rafReq})
+	add("java/nio/channels/FileChannel", "read", "(Ljava/nio/ByteBuffer;)I", &Intrinsic{Sym: "jc_fc_read", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: rafReq})
+	add("java/nio/channels/FileChannel", "write", "(Ljava/nio/ByteBuffer;)I", &Intrinsic{Sym: "jc_fc_write", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: rafReq})
+	add("java/nio/channels/FileChannel", "read", "(Ljava/nio/ByteBuffer;J)I", &Intrinsic{Sym: "jc_fc_read_at", Ret: "i32", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: rafReq})
+	add("java/nio/channels/FileChannel", "write", "(Ljava/nio/ByteBuffer;J)I", &Intrinsic{Sym: "jc_fc_write_at", Ret: "i32", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: rafReq})
+	add("java/nio/channels/FileChannel", "size", "()J", &Intrinsic{Sym: "jc_fc_size", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/nio/channels/FileChannel", "position", "()J", &Intrinsic{Sym: "jc_fc_position", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/nio/channels/FileChannel", "position", "(J)Ljava/nio/channels/FileChannel;", &Intrinsic{Sym: "jc_fc_position_set", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/nio/channels/FileChannel", "truncate", "(J)Ljava/nio/channels/FileChannel;", &Intrinsic{Sym: "jc_fc_truncate", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/nio/channels/FileChannel", "force", "()V", &Intrinsic{Sym: "jc_fc_force", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/nio/channels/FileChannel", "force", "(Z)V", &Intrinsic{Sym: "jc_fc_force", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
+	add("java/nio/channels/FileChannel", "close", "()V", &Intrinsic{Sym: "jc_fc_close", Ret: "void", Params: []string{"i64"}, Instance: true})
+	nstatic("java/nio/file/Files", "lines", "(Ljava/nio/file/Path;)Ljava/util/stream/Stream;", "jc_files_lines", "i64", "i64")
+	nstatic("java/nio/file/Files", "lines", "(Ljava/nio/file/Path;Ljava/nio/charset/Charset;)Ljava/util/stream/Stream;", "jc_files_lines", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "list", "(Ljava/nio/file/Path;)Ljava/util/stream/Stream;", "jc_files_list", "i64", "i64")
+	nstatic("java/nio/file/Files", "walk", "(Ljava/nio/file/Path;[Ljava/nio/file/FileVisitOption;)Ljava/util/stream/Stream;", "jc_files_walk", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "walk", "(Ljava/nio/file/Path;I[Ljava/nio/file/FileVisitOption;)Ljava/util/stream/Stream;", "jc_files_walk_depth", "i64", "i64", "i32", "i64")
+	nstatic("java/nio/file/Files", "find", "(Ljava/nio/file/Path;ILjava/util/function/BiPredicate;)Ljava/util/stream/Stream;", "jc_files_find", "i64", "i64", "i32", "i64")
+	nstatic("java/nio/file/Files", "find", "(Ljava/nio/file/Path;ILjava/util/function/BiPredicate;[Ljava/nio/file/FileVisitOption;)Ljava/util/stream/Stream;", "jc_files_find_opts", "i64", "i64", "i32", "i64", "i64")
+	streambuf := append(append([]string{}, nioReq...), "java/io/FileInputStream", "java/io/FileOutputStream")
+	add("java/nio/file/Files", "newInputStream", "(Ljava/nio/file/Path;[Ljava/nio/file/OpenOption;)Ljava/io/InputStream;",
+		&Intrinsic{Sym: "jc_files_newInputStream", Ret: "i64", Params: []string{"i64", "i64"}, Requires: streambuf})
+	add("java/nio/file/Files", "newOutputStream", "(Ljava/nio/file/Path;[Ljava/nio/file/OpenOption;)Ljava/io/OutputStream;",
+		&Intrinsic{Sym: "jc_files_newOutputStream", Ret: "i64", Params: []string{"i64", "i64"}, Requires: streambuf})
+	nstatic("java/nio/file/Files", "walkFileTree", "(Ljava/nio/file/Path;Ljava/nio/file/FileVisitor;)Ljava/nio/file/Path;",
+		"jc_files_walkFileTree", "i64", "i64", "i64")
+	add("java/nio/file/attribute/BasicFileAttributes", "size", "()J",
+		&Intrinsic{Sym: "jc_attrs_size", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/nio/file/attribute/BasicFileAttributes", "isDirectory", "()Z",
+		&Intrinsic{Sym: "jc_attrs_isDirectory", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/nio/file/attribute/BasicFileAttributes", "isRegularFile", "()Z",
+		&Intrinsic{Sym: "jc_attrs_isRegularFile", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	for _, fvr := range []struct{ name, kind string }{
+		{"CONTINUE", "0"}, {"TERMINATE", "1"}, {"SKIP_SUBTREE", "2"}, {"SKIP_SIBLINGS", "3"},
+	} {
+		staticKinds["java/nio/file/FileVisitResult."+fvr.name] = "fvr_" + fvr.kind
+	}
+
+	nstatic("java/nio/file/Files", "readAllBytes", "(Ljava/nio/file/Path;)[B", "jc_files_readAllBytes", "i64", "i64")
+	nstatic("java/nio/file/Files", "write", "(Ljava/nio/file/Path;[B[Ljava/nio/file/OpenOption;)Ljava/nio/file/Path;", "jc_files_write", "i64", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "exists", "(Ljava/nio/file/Path;[Ljava/nio/file/LinkOption;)Z", "jc_files_exists", "i32", "i64", "i64")
+	nstatic("java/nio/file/Files", "notExists", "(Ljava/nio/file/Path;[Ljava/nio/file/LinkOption;)Z", "jc_files_notExists", "i32", "i64", "i64")
+	nstatic("java/nio/file/Files", "isDirectory", "(Ljava/nio/file/Path;[Ljava/nio/file/LinkOption;)Z", "jc_files_isDirectory", "i32", "i64", "i64")
+	nstatic("java/nio/file/Files", "isRegularFile", "(Ljava/nio/file/Path;[Ljava/nio/file/LinkOption;)Z", "jc_files_isRegularFile", "i32", "i64", "i64")
+	nstatic("java/nio/file/Files", "size", "(Ljava/nio/file/Path;)J", "jc_files_size", "i64", "i64")
+	nstatic("java/nio/file/Files", "createDirectories", "(Ljava/nio/file/Path;[Ljava/nio/file/attribute/FileAttribute;)Ljava/nio/file/Path;", "jc_files_createDirectories", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "createDirectory", "(Ljava/nio/file/Path;[Ljava/nio/file/attribute/FileAttribute;)Ljava/nio/file/Path;", "jc_files_createDirectories", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "createFile", "(Ljava/nio/file/Path;[Ljava/nio/file/attribute/FileAttribute;)Ljava/nio/file/Path;", "jc_files_createFile", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "delete", "(Ljava/nio/file/Path;)V", "jc_files_delete", "void", "i64")
+	nstatic("java/nio/file/Files", "deleteIfExists", "(Ljava/nio/file/Path;)Z", "jc_files_deleteIfExists", "i32", "i64")
+	nstatic("java/nio/file/Files", "copy", "(Ljava/nio/file/Path;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)Ljava/nio/file/Path;", "jc_files_copy", "i64", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "move", "(Ljava/nio/file/Path;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)Ljava/nio/file/Path;", "jc_files_move", "i64", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "readAllLines", "(Ljava/nio/file/Path;)Ljava/util/List;", "jc_files_readAllLines", "i64", "i64")
+	nstatic("java/nio/file/Files", "readAllLines", "(Ljava/nio/file/Path;Ljava/nio/charset/Charset;)Ljava/util/List;", "jc_files_readAllLines", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "newBufferedReader", "(Ljava/nio/file/Path;)Ljava/io/BufferedReader;", "jc_files_newBufferedReader", "i64", "i64")
+	nstatic("java/nio/file/Files", "newBufferedReader", "(Ljava/nio/file/Path;Ljava/nio/charset/Charset;)Ljava/io/BufferedReader;", "jc_files_newBufferedReader", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "newBufferedWriter", "(Ljava/nio/file/Path;[Ljava/nio/file/OpenOption;)Ljava/io/BufferedWriter;", "jc_files_newBufferedWriter", "i64", "i64", "i64")
+
+	bb := func(name, desc, sym, ret string, params ...string) {
+		ninst("java/nio/ByteBuffer", name, desc, sym, ret, params...)
+	}
+	nstatic("java/nio/ByteBuffer", "allocate", "(I)Ljava/nio/ByteBuffer;", "jc_bb_allocate", "i64", "i32")
+	nstatic("java/nio/ByteBuffer", "allocateDirect", "(I)Ljava/nio/ByteBuffer;", "jc_bb_allocate", "i64", "i32")
+	nstatic("java/nio/ByteBuffer", "wrap", "([B)Ljava/nio/ByteBuffer;", "jc_bb_wrap", "i64", "i64")
+	nstatic("java/nio/ByteBuffer", "wrap", "([BII)Ljava/nio/ByteBuffer;", "jc_bb_wrap_range", "i64", "i64", "i32", "i32")
+	bb("array", "()[B", "jc_bb_array", "i64")
+	bb("arrayOffset", "()I", "jc_bb_arrayOffset", "i32")
+	bb("capacity", "()I", "jc_bb_capacity", "i32")
+	bb("position", "()I", "jc_bb_position", "i32")
+	bb("limit", "()I", "jc_bb_limit", "i32")
+	bb("remaining", "()I", "jc_bb_remaining", "i32")
+	bb("hasRemaining", "()Z", "jc_bb_hasRemaining", "i32")
+	bb("position", "(I)Ljava/nio/ByteBuffer;", "jc_bb_position_set", "i64", "i32")
+	bb("limit", "(I)Ljava/nio/ByteBuffer;", "jc_bb_limit_set", "i64", "i32")
+	bb("flip", "()Ljava/nio/ByteBuffer;", "jc_bb_flip", "i64")
+	bb("clear", "()Ljava/nio/ByteBuffer;", "jc_bb_clear", "i64")
+	bb("rewind", "()Ljava/nio/ByteBuffer;", "jc_bb_rewind", "i64")
+	bb("order", "(Ljava/nio/ByteOrder;)Ljava/nio/ByteBuffer;", "jc_bb_order", "i64", "i32")
+	// Java 8 declares flip/clear/rewind/position/limit as returning Buffer.
+	for _, m := range []struct{ name, desc, sym string }{
+		{"flip", "()Ljava/nio/Buffer;", "jc_bb_flip"},
+		{"clear", "()Ljava/nio/Buffer;", "jc_bb_clear"},
+		{"rewind", "()Ljava/nio/Buffer;", "jc_bb_rewind"},
+		{"position", "(I)Ljava/nio/Buffer;", "jc_bb_position_set"},
+		{"limit", "(I)Ljava/nio/Buffer;", "jc_bb_limit_set"},
+	} {
+		ps := []string{"i64"}
+		if m.desc[0] == '(' && m.desc[1] != ')' {
+			ps = []string{"i64", "i32"}
+		}
+		add("java/nio/ByteBuffer", m.name, m.desc, &Intrinsic{Sym: m.sym, Ret: "i64", Params: ps, Instance: true, Requires: nioReq})
+	}
+	bb("get", "()B", "jc_bb_get", "i32")
+	bb("get", "(I)B", "jc_bb_get_index", "i32", "i32")
+	add("java/nio/ByteBuffer", "get", "([B)Ljava/nio/ByteBuffer;", &Intrinsic{Sym: "jc_bb_get_bytes", Ret: "i64", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true, Extra: []string{"i32 0", "i32 -1"}, Requires: nioReq})
+	bb("get", "([BII)Ljava/nio/ByteBuffer;", "jc_bb_get_bytes", "i64", "i64", "i32", "i32")
+	bb("put", "(B)Ljava/nio/ByteBuffer;", "jc_bb_put_byte", "i64", "i32")
+	add("java/nio/ByteBuffer", "put", "([B)Ljava/nio/ByteBuffer;", &Intrinsic{Sym: "jc_bb_put_bytes", Ret: "i64", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true, Extra: []string{"i32 0", "i32 -1"}, Requires: nioReq})
+	bb("put", "([BII)Ljava/nio/ByteBuffer;", "jc_bb_put_bytes", "i64", "i64", "i32", "i32")
+	bb("put", "(Ljava/nio/ByteBuffer;)Ljava/nio/ByteBuffer;", "jc_bb_put_buffer", "i64", "i64")
+	bb("getShort", "()S", "jc_bb_getShort", "i32")
+	bb("getInt", "()I", "jc_bb_getInt", "i32")
+	bb("getLong", "()J", "jc_bb_getLong", "i64")
+	bb("getFloat", "()F", "jc_bb_getFloat", "i64")
+	bb("getDouble", "()D", "jc_bb_getDouble", "i64")
+	bb("putShort", "(S)Ljava/nio/ByteBuffer;", "jc_bb_putShort", "i64", "i32")
+	bb("putInt", "(I)Ljava/nio/ByteBuffer;", "jc_bb_putInt", "i64", "i32")
+	bb("putLong", "(J)Ljava/nio/ByteBuffer;", "jc_bb_putLong", "i64", "i64")
+	bb("putFloat", "(F)Ljava/nio/ByteBuffer;", "jc_bb_putFloat", "i64", "i64")
+	bb("putDouble", "(D)Ljava/nio/ByteBuffer;", "jc_bb_putDouble", "i64", "i64")
+
+	add("java/util/Base64", "getEncoder", "()Ljava/util/Base64$Encoder;", &Intrinsic{Sym: "jc_base64_encoder", Ret: "i64", Params: []string{"i32"}, Extra: []string{"i32 0"}, Requires: nioReq})
+	add("java/util/Base64", "getUrlEncoder", "()Ljava/util/Base64$Encoder;", &Intrinsic{Sym: "jc_base64_encoder", Ret: "i64", Params: []string{"i32"}, Extra: []string{"i32 1"}, Requires: nioReq})
+	add("java/util/Base64", "getDecoder", "()Ljava/util/Base64$Decoder;", &Intrinsic{Sym: "jc_base64_decoder", Ret: "i64", Params: []string{"i32"}, Extra: []string{"i32 0"}, Requires: nioReq})
+	add("java/util/Base64", "getUrlDecoder", "()Ljava/util/Base64$Decoder;", &Intrinsic{Sym: "jc_base64_decoder", Ret: "i64", Params: []string{"i32"}, Extra: []string{"i32 1"}, Requires: nioReq})
+	ninst("java/util/Base64$Encoder", "encodeToString", "([B)Ljava/lang/String;", "jc_base64_encodeString", "i64", "i64")
+	ninst("java/util/Base64$Encoder", "encode", "([B)[B", "jc_base64_encode", "i64", "i64")
+	ninst("java/util/Base64$Encoder", "withoutPadding", "()Ljava/util/Base64$Encoder;", "jc_noop", "void")
+	ninst("java/util/Base64$Decoder", "decode", "(Ljava/lang/String;)[B", "jc_base64_decode", "i64", "i64")
+
+	// CompletableFuture, read/write locks and ConcurrentLinkedQueue.
+	cfReq := []string{"java/util/concurrent/CompletableFuture", "java/util/concurrent/Future",
+		"java/util/function/Supplier", "java/util/function/Function",
+		"java/util/function/Consumer", "java/lang/Runnable",
+		"java/util/concurrent/locks/Lock", "java/util/concurrent/locks/ReadWriteLock",
+		"java/util/concurrent/locks/ReentrantReadWriteLock",
+		"java/util/concurrent/locks/ReentrantReadWriteLock$ReadLock",
+		"java/util/concurrent/locks/ReentrantReadWriteLock$WriteLock",
+		"java/util/concurrent/ConcurrentLinkedQueue", "java/util/Iterator"}
+	cf := func(name, desc, sym, ret string, params ...string) {
+		add("java/util/concurrent/CompletableFuture", name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: cfReq})
+	}
+	add("java/util/concurrent/CompletableFuture", "supplyAsync", "(Ljava/util/function/Supplier;)Ljava/util/concurrent/CompletableFuture;", &Intrinsic{Sym: "jc_cf_supply_async", Ret: "i64", Params: []string{"i64", "i64"}, Extra: []string{"i64 0"}, Requires: cfReq})
+	add("java/util/concurrent/CompletableFuture", "supplyAsync", "(Ljava/util/function/Supplier;Ljava/util/concurrent/Executor;)Ljava/util/concurrent/CompletableFuture;", &Intrinsic{Sym: "jc_cf_supply_async", Ret: "i64", Params: []string{"i64", "i64"}, Requires: cfReq})
+	add("java/util/concurrent/CompletableFuture", "runAsync", "(Ljava/lang/Runnable;)Ljava/util/concurrent/CompletableFuture;", &Intrinsic{Sym: "jc_cf_run_async", Ret: "i64", Params: []string{"i64", "i64"}, Extra: []string{"i64 0"}, Requires: cfReq})
+	add("java/util/concurrent/CompletableFuture", "runAsync", "(Ljava/lang/Runnable;Ljava/util/concurrent/Executor;)Ljava/util/concurrent/CompletableFuture;", &Intrinsic{Sym: "jc_cf_run_async", Ret: "i64", Params: []string{"i64", "i64"}, Requires: cfReq})
+	add("java/util/concurrent/CompletableFuture", "completedFuture", "(Ljava/lang/Object;)Ljava/util/concurrent/CompletableFuture;", &Intrinsic{Sym: "jc_cf_completed", Ret: "i64", Params: []string{"i64"}, Requires: cfReq})
+	cf("complete", "(Ljava/lang/Object;)Z", "jc_cf_complete", "i32", "i64")
+	cf("join", "()Ljava/lang/Object;", "jc_cf_join", "i64")
+	cf("get", "()Ljava/lang/Object;", "jc_cf_join", "i64")
+	cf("isDone", "()Z", "jc_cf_isDone", "i32")
+	cf("<init>", "()V", "jc_cf_init", "void")
+	cf("thenApply", "(Ljava/util/function/Function;)Ljava/util/concurrent/CompletableFuture;", "jc_cf_thenApply", "i64", "i64")
+	cf("thenApplyAsync", "(Ljava/util/function/Function;)Ljava/util/concurrent/CompletableFuture;", "jc_cf_thenApply", "i64", "i64")
+	cf("thenAccept", "(Ljava/util/function/Consumer;)Ljava/util/concurrent/CompletableFuture;", "jc_cf_thenAccept", "i64", "i64")
+	cf("thenRun", "(Ljava/lang/Runnable;)Ljava/util/concurrent/CompletableFuture;", "jc_cf_thenRun", "i64", "i64")
+	cf("thenCompose", "(Ljava/util/function/Function;)Ljava/util/concurrent/CompletableFuture;", "jc_cf_thenCompose", "i64", "i64")
+	cf("exceptionally", "(Ljava/util/function/Function;)Ljava/util/concurrent/CompletableFuture;", "jc_cf_exceptionally", "i64", "i64")
+	cf("handle", "(Ljava/util/function/BiFunction;)Ljava/util/concurrent/CompletableFuture;", "jc_cf_handle", "i64", "i64")
+	cf("whenComplete", "(Ljava/util/function/BiConsumer;)Ljava/util/concurrent/CompletableFuture;", "jc_cf_whenComplete", "i64", "i64")
+	cf("completeExceptionally", "(Ljava/lang/Throwable;)Z", "jc_cf_completeExceptionally", "i32", "i64")
+	cf("isCompletedExceptionally", "()Z", "jc_cf_completedExceptionally", "i32")
+
+	add("java/util/concurrent/locks/ReentrantReadWriteLock", "<init>", "()V", &Intrinsic{Sym: "jc_rwlock_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: cfReq})
+	add("java/util/concurrent/locks/ReentrantReadWriteLock", "<init>", "(Z)V", &Intrinsic{Sym: "jc_rwlock_init", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Requires: cfReq})
+	for _, owner := range []string{"java/util/concurrent/locks/ReentrantReadWriteLock", "java/util/concurrent/locks/ReadWriteLock"} {
+		add(owner, "readLock", "()Ljava/util/concurrent/locks/Lock;", &Intrinsic{Sym: "jc_rwlock_readLock", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: cfReq})
+		add(owner, "writeLock", "()Ljava/util/concurrent/locks/Lock;", &Intrinsic{Sym: "jc_rwlock_writeLock", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: cfReq})
+	}
+	for _, owner := range []string{"java/util/concurrent/locks/Lock", "java/util/concurrent/locks/ReentrantReadWriteLock$ReadLock", "java/util/concurrent/locks/ReentrantReadWriteLock$WriteLock"} {
+		add(owner, "lock", "()V", &Intrinsic{Sym: "jc_lock_lock", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: cfReq})
+		add(owner, "lockInterruptibly", "()V", &Intrinsic{Sym: "jc_lock_lock", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: cfReq})
+		add(owner, "unlock", "()V", &Intrinsic{Sym: "jc_lock_unlock", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: cfReq})
+		add(owner, "tryLock", "()Z", &Intrinsic{Sym: "jc_lock_tryLock", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: cfReq})
+	}
+	add("java/util/concurrent/ConcurrentLinkedQueue", "<init>", "()V", &Intrinsic{Sym: "jc_list_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: cfReq})
+	add("java/util/concurrent/ConcurrentLinkedQueue", "<init>", "(Ljava/util/Collection;)V", &Intrinsic{Sym: "jc_list_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: cfReq})
+	clq := func(name, desc, sym, ret string, params ...string) {
+		add("java/util/concurrent/ConcurrentLinkedQueue", name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: cfReq})
+	}
+	clq("add", "(Ljava/lang/Object;)Z", "jc_clq_add", "i32", "i64")
+	clq("offer", "(Ljava/lang/Object;)Z", "jc_clq_add", "i32", "i64")
+	clq("poll", "()Ljava/lang/Object;", "jc_clq_poll", "i64")
+	clq("peek", "()Ljava/lang/Object;", "jc_clq_peek", "i64")
+	clq("size", "()I", "jc_clq_size", "i32")
+	clq("isEmpty", "()Z", "jc_clq_isEmpty", "i32")
+	clq("contains", "(Ljava/lang/Object;)Z", "jc_clq_contains", "i32", "i64")
+	clq("remove", "(Ljava/lang/Object;)Z", "jc_clq_remove_obj", "i32", "i64")
+	clq("clear", "()V", "jc_clq_clear", "void")
+	clq("iterator", "()Ljava/util/Iterator;", "jc_clq_iterator", "i64")
+	clq("toString", "()Ljava/lang/String;", "jc_clq_to_string", "i64")
+
+	// InetAddress, URL and the HTTP client.
+	httpReq := []string{"java/net/InetAddress", "java/net/URL", "java/net/URLConnection",
+		"java/net/HttpURLConnection", "java/net/UnknownHostException",
+		"java/net/MalformedURLException", "java/io/IOException", "java/io/InputStream",
+		"java/util/HashMap", "java/net/ConnectException"}
+	http := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: httpReq})
+	}
+	hstatic := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret, Params: params, Requires: httpReq})
+	}
+	hstatic("java/net/InetAddress", "getByName", "(Ljava/lang/String;)Ljava/net/InetAddress;", "jc_inet_getByName", "i64", "i64")
+	hstatic("java/net/InetAddress", "getLocalHost", "()Ljava/net/InetAddress;", "jc_inet_getLocalHost", "i64")
+	http("java/net/InetAddress", "getHostAddress", "()Ljava/lang/String;", "jc_inet_getHostAddress", "i64")
+	http("java/net/InetAddress", "getHostName", "()Ljava/lang/String;", "jc_inet_getHostName", "i64")
+	http("java/net/InetAddress", "isLoopbackAddress", "()Z", "jc_inet_isLoopback", "i32")
+	http("java/net/InetAddress", "toString", "()Ljava/lang/String;", "jc_inet_toString", "i64")
+	add("java/net/Socket", "<init>", "(Ljava/net/InetAddress;I)V", &Intrinsic{Sym: "jc_socket_init_inet", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: append(append([]string{}, httpReq...), "java/net/Socket")})
+	add("java/net/URL", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_url_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: httpReq})
+	http("java/net/URL", "getProtocol", "()Ljava/lang/String;", "jc_url_getProtocol", "i64")
+	http("java/net/URL", "getHost", "()Ljava/lang/String;", "jc_url_getHost", "i64")
+	http("java/net/URL", "getFile", "()Ljava/lang/String;", "jc_url_getFile", "i64")
+	http("java/net/URL", "getPath", "()Ljava/lang/String;", "jc_url_getPath", "i64")
+	http("java/net/URL", "getQuery", "()Ljava/lang/String;", "jc_url_getQuery", "i64")
+	http("java/net/URL", "getPort", "()I", "jc_url_getPort", "i32")
+	http("java/net/URL", "getDefaultPort", "()I", "jc_url_getDefaultPort", "i32")
+	http("java/net/URL", "toString", "()Ljava/lang/String;", "jc_url_toString", "i64")
+	http("java/net/URL", "openConnection", "()Ljava/net/URLConnection;", "jc_url_openConnection", "i64")
+	http("java/net/URL", "openStream", "()Ljava/io/InputStream;", "jc_url_openStream", "i64")
+	http("java/net/URLConnection", "getInputStream", "()Ljava/io/InputStream;", "jc_conn_getInputStream", "i64")
+	http("java/net/URLConnection", "connect", "()V", "jc_conn_connect", "void")
+	http("java/net/URLConnection", "setConnectTimeout", "(I)V", "jc_conn_setConnectTimeout", "void", "i32")
+	http("java/net/URLConnection", "setReadTimeout", "(I)V", "jc_conn_setReadTimeout", "void", "i32")
+	for _, owner := range []string{"java/net/HttpURLConnection", "java/net/URLConnection"} {
+		http(owner, "getInputStream", "()Ljava/io/InputStream;", "jc_conn_getInputStream", "i64")
+		http(owner, "disconnect", "()V", "jc_conn_disconnect", "void")
+	}
+	http("java/net/HttpURLConnection", "setRequestMethod", "(Ljava/lang/String;)V", "jc_conn_setRequestMethod", "void", "i64")
+	http("java/net/HttpURLConnection", "setDoOutput", "(Z)V", "jc_conn_setDoOutput", "void", "i32")
+	http("java/net/HttpURLConnection", "setDoInput", "(Z)V", "jc_conn_setDoInput", "void", "i32")
+	http("java/net/HttpURLConnection", "setRequestProperty", "(Ljava/lang/String;Ljava/lang/String;)V", "jc_conn_setRequestProperty", "void", "i64", "i64")
+	http("java/net/HttpURLConnection", "addRequestProperty", "(Ljava/lang/String;Ljava/lang/String;)V", "jc_conn_setRequestProperty", "void", "i64", "i64")
+	http("java/net/URLConnection", "getOutputStream", "()Ljava/io/OutputStream;", "jc_conn_getOutputStream", "i64")
+	http("java/net/HttpURLConnection", "getOutputStream", "()Ljava/io/OutputStream;", "jc_conn_getOutputStream", "i64")
+	http("java/net/HttpURLConnection", "getResponseCode", "()I", "jc_conn_getResponseCode", "i32")
+	http("java/net/HttpURLConnection", "getResponseMessage", "()Ljava/lang/String;", "jc_conn_getResponseMessage", "i64")
+	http("java/net/HttpURLConnection", "getHeaderField", "(Ljava/lang/String;)Ljava/lang/String;", "jc_conn_getHeaderField", "i64", "i64")
+	http("java/net/HttpURLConnection", "getHeaderFieldInt", "(Ljava/lang/String;I)I", "jc_conn_getHeaderFieldInt", "i32", "i64", "i32")
+	http("java/net/HttpURLConnection", "getContentLength", "()I", "jc_conn_getContentLength", "i32")
+
+	// Atomics, locks, ThreadLocal, TimeUnit and ConcurrentHashMap.
+	conc2Req := []string{"java/util/concurrent/atomic/AtomicInteger",
+		"java/util/concurrent/atomic/AtomicLong", "java/util/concurrent/atomic/AtomicBoolean",
+		"java/util/concurrent/atomic/AtomicReference", "java/util/concurrent/locks/ReentrantLock",
+		"java/lang/ThreadLocal", "java/util/concurrent/TimeUnit",
+		"java/util/concurrent/ConcurrentHashMap", "java/util/AbstractMap",
+		"java/util/function/Supplier", "java/util/Set", "java/util/Iterator"}
+	atom := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: conc2Req})
+	}
+	for _, owner := range []string{"java/util/concurrent/atomic/AtomicInteger", "java/util/concurrent/atomic/AtomicLong"} {
+		add(owner, "<init>", "()V", &Intrinsic{Sym: "jc_noop", Ret: "void", Instance: true})
+		add(owner, "<init>", "(J)V", &Intrinsic{Sym: "jc_atomic_set", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: conc2Req})
+		atom(owner, "get", "()J", "jc_atomic_get", "i64")
+		atom(owner, "set", "(J)V", "jc_atomic_set", "void", "i64")
+		atom(owner, "lazySet", "(J)V", "jc_atomic_set", "void", "i64")
+		atom(owner, "getAndSet", "(J)J", "jc_atomic_getAndSet", "i64", "i64")
+		atom(owner, "compareAndSet", "(JJ)Z", "jc_atomic_compareAndSet", "i32", "i64", "i64")
+		atom(owner, "addAndGet", "(J)J", "jc_atomic_addAndGet", "i64", "i64")
+		atom(owner, "getAndAdd", "(J)J", "jc_atomic_getAndAdd", "i64", "i64")
+		atom(owner, "incrementAndGet", "()J", "jc_atomic_incrementAndGet", "i64")
+		atom(owner, "getAndIncrement", "()J", "jc_atomic_getAndIncrement", "i64")
+		atom(owner, "decrementAndGet", "()J", "jc_atomic_decrementAndGet", "i64")
+		atom(owner, "intValue", "()I", "jc_atomic_get", "i32")
+		atom(owner, "longValue", "()J", "jc_atomic_get", "i64")
+	}
+	for _, m := range []struct{ name, desc, sym, ret string }{
+		{"get", "()I", "jc_atomic_get", "i32"},
+		{"set", "(I)V", "jc_atomic_set", "void"},
+		{"getAndSet", "(I)I", "jc_atomic_getAndSet", "i32"},
+		{"compareAndSet", "(II)Z", "jc_atomic_compareAndSet", "i32"},
+		{"addAndGet", "(I)I", "jc_atomic_addAndGet", "i32"},
+		{"getAndAdd", "(I)I", "jc_atomic_getAndAdd", "i32"},
+		{"incrementAndGet", "()I", "jc_atomic_incrementAndGet", "i32"},
+		{"getAndIncrement", "()I", "jc_atomic_getAndIncrement", "i32"},
+		{"decrementAndGet", "()I", "jc_atomic_decrementAndGet", "i32"},
+	} {
+		ps := []string{"i64"}
+		if m.desc == "(I)V" || m.desc == "(I)I" {
+			ps = []string{"i64", "i32"}
+		} else if m.desc == "(II)Z" {
+			ps = []string{"i64", "i32", "i32"}
+		}
+		add("java/util/concurrent/atomic/AtomicInteger", m.name, m.desc, &Intrinsic{Sym: m.sym, Ret: m.ret, Params: ps, Instance: true, Requires: conc2Req})
+	}
+	add("java/util/concurrent/atomic/AtomicInteger", "<init>", "(I)V", &Intrinsic{Sym: "jc_atomic_set", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Requires: conc2Req})
+	for _, owner := range []string{"java/util/concurrent/atomic/AtomicBoolean", "java/util/concurrent/atomic/AtomicReference"} {
+		add(owner, "<init>", "()V", &Intrinsic{Sym: "jc_noop", Ret: "void", Instance: true})
+		add(owner, "<init>", "(Z)V", &Intrinsic{Sym: "jc_atomic_set", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Requires: conc2Req})
+		add(owner, "<init>", "(Ljava/lang/Object;)V", &Intrinsic{Sym: "jc_atomic_set", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: conc2Req})
+		atom(owner, "get", "()Z", "jc_atomic_get", "i32")
+		atom(owner, "get", "()Ljava/lang/Object;", "jc_atomic_get", "i64")
+		atom(owner, "set", "(Z)V", "jc_atomic_set", "void", "i32")
+		atom(owner, "set", "(Ljava/lang/Object;)V", "jc_atomic_set", "void", "i64")
+		atom(owner, "lazySet", "(Ljava/lang/Object;)V", "jc_atomic_set", "void", "i64")
+		atom(owner, "getAndSet", "(Z)Z", "jc_atomic_getAndSet", "i32", "i32")
+		atom(owner, "getAndSet", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_atomic_getAndSet", "i64", "i64")
+		atom(owner, "compareAndSet", "(ZZ)Z", "jc_atomic_compareAndSet", "i32", "i32", "i32")
+		atom(owner, "compareAndSet", "(Ljava/lang/Object;Ljava/lang/Object;)Z", "jc_atomic_compareAndSet", "i32", "i64", "i64")
+	}
+	add("java/util/concurrent/locks/ReentrantLock", "<init>", "()V", &Intrinsic{Sym: "jc_lock_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: conc2Req})
+	add("java/util/concurrent/locks/ReentrantLock", "<init>", "(Z)V", &Intrinsic{Sym: "jc_lock_init", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Requires: conc2Req})
+	add("java/util/concurrent/locks/ReentrantLock", "lock", "()V", &Intrinsic{Sym: "jc_lock_lock", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: conc2Req})
+	add("java/util/concurrent/locks/ReentrantLock", "lockInterruptibly", "()V", &Intrinsic{Sym: "jc_lock_lock", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: conc2Req})
+	add("java/util/concurrent/locks/ReentrantLock", "unlock", "()V", &Intrinsic{Sym: "jc_lock_unlock", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: conc2Req})
+	add("java/util/concurrent/locks/ReentrantLock", "tryLock", "()Z", &Intrinsic{Sym: "jc_lock_tryLock", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: conc2Req})
+	add("java/util/concurrent/locks/ReentrantLock", "isHeldByCurrentThread", "()Z", &Intrinsic{Sym: "jc_lock_isHeldByCurrent", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: conc2Req})
+	add("java/lang/ThreadLocal", "<init>", "()V", &Intrinsic{Sym: "jc_tls_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: conc2Req})
+	add("java/lang/ThreadLocal", "withInitial", "(Ljava/util/function/Supplier;)Ljava/lang/ThreadLocal;", &Intrinsic{Sym: "jc_tls_with", Ret: "i64", Params: []string{"i64"}, Requires: conc2Req})
+	add("java/lang/ThreadLocal", "get", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_tls_get", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: conc2Req})
+	add("java/lang/ThreadLocal", "set", "(Ljava/lang/Object;)V", &Intrinsic{Sym: "jc_tls_set", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: conc2Req})
+	add("java/lang/ThreadLocal", "remove", "()V", &Intrinsic{Sym: "jc_tls_remove", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: conc2Req})
+	add("java/util/concurrent/TimeUnit", "toMillis", "(J)J", &Intrinsic{Sym: "jc_timeunit_toMillis", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: conc2Req})
+	atom("java/util/concurrent/Future", "get", "(JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;", "jc_future_get_unit", "i64", "i64", "i64")
+	atom("java/util/concurrent/FutureTask", "get", "(JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;", "jc_future_get_unit", "i64", "i64", "i64")
+	atom("java/util/concurrent/CountDownLatch", "await", "(JLjava/util/concurrent/TimeUnit;)Z", "jc_latch_await_unit", "i32", "i64", "i64")
+	chm := func(name, desc, sym, ret string, params ...string) {
+		add("java/util/concurrent/ConcurrentHashMap", name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: conc2Req})
+	}
+	add("java/util/concurrent/ConcurrentHashMap", "<init>", "()V", &Intrinsic{Sym: "jc_map_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: conc2Req})
+	add("java/util/concurrent/ConcurrentHashMap", "<init>", "(I)V", &Intrinsic{Sym: "jc_map_init_cap", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Requires: conc2Req})
+	chm("put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", "jc_chm_put", "i64", "i64", "i64")
+	chm("get", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_chm_get", "i64", "i64")
+	chm("putIfAbsent", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", "jc_chm_putIfAbsent", "i64", "i64", "i64")
+	chm("remove", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_chm_remove", "i64", "i64")
+	chm("containsKey", "(Ljava/lang/Object;)Z", "jc_chm_contains", "i32", "i64")
+	chm("size", "()I", "jc_chm_size", "i32")
+	chm("isEmpty", "()Z", "jc_chm_isEmpty", "i32")
+	chm("clear", "()V", "jc_chm_clear", "void")
+	chm("keySet", "()Ljava/util/Set;", "jc_chm_keySet", "i64")
+	chm("entrySet", "()Ljava/util/Set;", "jc_chm_entrySet", "i64")
+	chm("values", "()Ljava/util/Collection;", "jc_chm_values", "i64")
+	chm("toString", "()Ljava/lang/String;", "jc_map_to_string", "i64")
+	chm("forEach", "(Ljava/util/function/BiConsumer;)V", "jc_map_forEach", "void", "i64")
+	chm("replaceAll", "(Ljava/util/function/BiFunction;)V", "jc_map_replaceAll", "void", "i64")
+	chm("search", "(Ljava/util/function/BiFunction;)Ljava/lang/Object;", "jc_map_search", "i64", "i64")
+	add("java/util/concurrent/ConcurrentHashMap", "search", "(JLjava/util/function/BiFunction;)Ljava/lang/Object;",
+		&Intrinsic{Sym: "jc_map_search_threshold", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: []string{"java/util/function/BiFunction"}})
+	chm("getOrDefault", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", "jc_chm_getOrDefault", "i64", "i64", "i64")
+	chm("replace", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", "jc_chm_replace_kv", "i64", "i64", "i64")
+	chm("replace", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Z", "jc_chm_replace_kvv", "i32", "i64", "i64", "i64")
+	chm("remove", "(Ljava/lang/Object;Ljava/lang/Object;)Z", "jc_chm_remove_kv", "i32", "i64", "i64")
+	chm("computeIfAbsent", "(Ljava/lang/Object;Ljava/util/function/Function;)Ljava/lang/Object;", "jc_chm_computeIfAbsent", "i64", "i64", "i64")
+	chm("computeIfPresent", "(Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;", "jc_chm_computeIfPresent", "i64", "i64", "i64")
+	chm("compute", "(Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;", "jc_chm_compute", "i64", "i64", "i64")
+	chm("merge", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;", "jc_chm_merge", "i64", "i64", "i64", "i64")
+
+	// java.net datagrams.
+	udpReq := []string{"java/net/DatagramSocket", "java/net/DatagramPacket", "java/net/InetAddress",
+		"java/net/SocketException", "java/net/SocketTimeoutException", "java/io/IOException"}
+	udp := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: udpReq})
+	}
+	add("java/net/DatagramSocket", "<init>", "()V", &Intrinsic{Sym: "jc_dgram_init", Ret: "void",
+		Params: []string{"i64", "i32"}, Extra: []string{"i32 0"}, Instance: true, Requires: udpReq})
+	add("java/net/DatagramSocket", "<init>", "(I)V", &Intrinsic{Sym: "jc_dgram_init", Ret: "void",
+		Params: []string{"i64", "i32"}, Instance: true, Requires: udpReq})
+	udp("java/net/DatagramSocket", "send", "(Ljava/net/DatagramPacket;)V", "jc_dgram_send", "void", "i64")
+	udp("java/net/DatagramSocket", "receive", "(Ljava/net/DatagramPacket;)V", "jc_dgram_receive", "void", "i64")
+	udp("java/net/DatagramSocket", "close", "()V", "jc_dgram_close", "void")
+	udp("java/net/DatagramSocket", "getLocalPort", "()I", "jc_dgram_getLocalPort", "i32")
+	udp("java/net/DatagramSocket", "setSoTimeout", "(I)V", "jc_dgram_setSoTimeout", "void", "i32")
+	add("java/net/DatagramPacket", "<init>", "([BI)V", &Intrinsic{Sym: "jc_packet_init", Ret: "void",
+		Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: udpReq})
+	add("java/net/DatagramPacket", "<init>", "([BII)V", &Intrinsic{Sym: "jc_packet_init_off", Ret: "void",
+		Params: []string{"i64", "i64", "i32", "i32"}, Instance: true, Requires: udpReq})
+	add("java/net/DatagramPacket", "<init>", "([BILjava/net/InetAddress;I)V", &Intrinsic{Sym: "jc_packet_init_addr", Ret: "void",
+		Params: []string{"i64", "i64", "i32", "i64", "i32"}, Instance: true, Requires: udpReq})
+	add("java/net/DatagramPacket", "<init>", "([BIILjava/net/InetAddress;I)V", &Intrinsic{Sym: "jc_packet_init_addr_off", Ret: "void",
+		Params: []string{"i64", "i64", "i32", "i32", "i64", "i32"}, Instance: true, Requires: udpReq})
+	udp("java/net/DatagramPacket", "getData", "()[B", "jc_packet_getData", "i64")
+	udp("java/net/DatagramPacket", "getLength", "()I", "jc_packet_getLength", "i32")
+	udp("java/net/DatagramPacket", "getOffset", "()I", "jc_packet_getOffset", "i32")
+	udp("java/net/DatagramPacket", "getAddress", "()Ljava/net/InetAddress;", "jc_packet_getAddress", "i64")
+	udp("java/net/DatagramPacket", "getPort", "()I", "jc_packet_getPort", "i32")
+	udp("java/net/DatagramPacket", "setData", "([B)V", "jc_packet_setData", "void", "i64")
+	udp("java/net/DatagramPacket", "setLength", "(I)V", "jc_packet_setLength", "void", "i32")
+	udp("java/net/DatagramPacket", "setPort", "(I)V", "jc_packet_setPort", "void", "i32")
+	udp("java/net/DatagramPacket", "setAddress", "(Ljava/net/InetAddress;)V", "jc_packet_setAddress", "void", "i64")
+
+	// java.net: TCP sockets and server sockets.
+	netReq := []string{"java/net/Socket", "java/net/ServerSocket", "java/io/InputStream",
+		"java/io/OutputStream", "java/io/PrintWriter", "java/io/IOException",
+		"java/net/ConnectException", "java/net/BindException", "java/net/SocketException"}
+	netm := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: netReq})
+	}
+	add("java/net/Socket", "<init>", "(Ljava/lang/String;I)V", &Intrinsic{Sym: "jc_socket_init_host", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: netReq})
+	add("java/net/Socket", "<init>", "()V", &Intrinsic{Sym: "jc_noop", Ret: "void", Instance: true})
+	netm("java/net/Socket", "getInputStream", "()Ljava/io/InputStream;", "jc_socket_getInputStream", "i64")
+	netm("java/net/Socket", "getOutputStream", "()Ljava/io/OutputStream;", "jc_socket_getOutputStream", "i64")
+	netm("java/net/Socket", "getPort", "()I", "jc_socket_getPort", "i32")
+	netm("java/net/Socket", "getLocalPort", "()I", "jc_socket_getPort", "i32")
+	netm("java/net/Socket", "close", "()V", "jc_socket_close", "void")
+	netm("java/net/Socket", "isClosed", "()Z", "jc_socket_isClosed", "i32")
+	netm("java/net/Socket", "setSoTimeout", "(I)V", "jc_socket_setSoTimeout", "void", "i32")
+	netm("java/net/Socket", "shutdownOutput", "()V", "jc_noop", "void")
+	netm("java/net/Socket", "shutdownInput", "()V", "jc_noop", "void")
+	add("java/net/ServerSocket", "<init>", "(I)V", &Intrinsic{Sym: "jc_serversocket_init", Ret: "void", Params: []string{"i64", "i32", "i32"}, Instance: true, Extra: []string{"i32 64"}, Requires: netReq})
+	add("java/net/ServerSocket", "<init>", "(II)V", &Intrinsic{Sym: "jc_serversocket_init", Ret: "void", Params: []string{"i64", "i32", "i32"}, Instance: true, Requires: netReq})
+	netm("java/net/ServerSocket", "accept", "()Ljava/net/Socket;", "jc_serversocket_accept", "i64")
+	netm("java/net/ServerSocket", "getLocalPort", "()I", "jc_serversocket_getLocalPort", "i32")
+	netm("java/net/ServerSocket", "close", "()V", "jc_serversocket_close", "void")
+	netm("java/net/ServerSocket", "isClosed", "()Z", "jc_serversocket_isClosed", "i32")
+	netm("java/net/ServerSocket", "setSoTimeout", "(I)V", "jc_serversocket_setSoTimeout", "void", "i32")
+	netm("java/net/ServerSocket", "setReuseAddress", "(Z)V", "jc_noop", "void", "i32")
+	add("java/io/PrintWriter", "<init>", "(Ljava/io/OutputStream;)V", &Intrinsic{Sym: "jc_writer_stream_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: netReq})
+	add("java/io/PrintWriter", "<init>", "(Ljava/io/OutputStream;Z)V", &Intrinsic{Sym: "jc_writer_stream_init", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: netReq})
+
+	// java.util.concurrent subset: executors, futures and a latch.
+	concReq := []string{"java/util/concurrent/Executor", "java/util/concurrent/ExecutorService",
+		"java/util/concurrent/ThreadPoolExecutor", "java/util/concurrent/Executors",
+		"java/util/concurrent/Future", "java/util/concurrent/FutureTask",
+		"java/util/concurrent/CountDownLatch", "java/util/concurrent/Callable",
+		"java/lang/Runnable"}
+	add("java/util/concurrent/Callable", "call", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_noop", Ret: "void", Instance: true})
+	add("java/util/concurrent/Executors", "newFixedThreadPool", "(I)Ljava/util/concurrent/ExecutorService;", &Intrinsic{Sym: "jc_exec_new_fixed", Ret: "i64", Params: []string{"i32"}, Requires: concReq})
+	add("java/util/concurrent/Executors", "newSingleThreadExecutor", "()Ljava/util/concurrent/ExecutorService;", &Intrinsic{Sym: "jc_exec_new_single", Ret: "i64", Requires: concReq})
+	add("java/util/concurrent/Executors", "newCachedThreadPool", "()Ljava/util/concurrent/ExecutorService;", &Intrinsic{Sym: "jc_exec_new_cached", Ret: "i64", Requires: concReq})
+	add("java/util/concurrent/Executors", "newWorkStealingPool", "()Ljava/util/concurrent/ExecutorService;", &Intrinsic{Sym: "jc_exec_new_work_stealing", Ret: "i64", Requires: concReq})
+	for _, owner := range []string{"java/util/concurrent/Executor", "java/util/concurrent/ExecutorService", "java/util/concurrent/ThreadPoolExecutor"} {
+		add(owner, "execute", "(Ljava/lang/Runnable;)V", &Intrinsic{Sym: "jc_exec_execute", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: concReq})
+		add(owner, "submit", "(Ljava/util/concurrent/Callable;)Ljava/util/concurrent/Future;", &Intrinsic{Sym: "jc_exec_submit", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: concReq})
+		add(owner, "submit", "(Ljava/lang/Runnable;)Ljava/util/concurrent/Future;", &Intrinsic{Sym: "jc_exec_submit_runnable", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: concReq})
+		add(owner, "shutdown", "()V", &Intrinsic{Sym: "jc_exec_shutdown", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: concReq})
+		add(owner, "shutdownNow", "()Ljava/util/List;", &Intrinsic{Sym: "jc_exec_shutdown_now_list", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: concReq})
+		add(owner, "isShutdown", "()Z", &Intrinsic{Sym: "jc_exec_isShutdown", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: concReq})
+	}
+	for _, owner := range []string{"java/util/concurrent/Future", "java/util/concurrent/FutureTask"} {
+		add(owner, "get", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_future_get", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: concReq})
+		add(owner, "isDone", "()Z", &Intrinsic{Sym: "jc_future_isDone", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: concReq})
+		add(owner, "cancel", "(Z)Z", &Intrinsic{Sym: "jc_future_cancel", Ret: "i32", Params: []string{"i64", "i32"}, Instance: true, Requires: concReq})
+	}
+	add("java/util/concurrent/CountDownLatch", "<init>", "(I)V", &Intrinsic{Sym: "jc_latch_new", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Requires: concReq})
+	add("java/util/concurrent/CountDownLatch", "countDown", "()V", &Intrinsic{Sym: "jc_latch_countDown", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: concReq})
+	add("java/util/concurrent/CountDownLatch", "await", "()V", &Intrinsic{Sym: "jc_latch_await", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: concReq})
+	add("java/util/concurrent/CountDownLatch", "getCount", "()J", &Intrinsic{Sym: "jc_latch_getCount", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: concReq})
+
+	// Classpath resources, Properties and ServiceLoader.
+	resReq := []string{"java/lang/ClassLoader", "java/util/Properties", "java/util/ServiceLoader",
+		"java/io/InputStream", "java/util/Set", "java/util/Iterator", "java/util/ArrayList"}
+	propReq := []string{"java/util/Properties", "java/util/Hashtable", "java/io/InputStream",
+		"java/util/Set", "java/util/Iterator"}
+	rfp := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: propReq})
+	}
+	add("java/lang/Class", "getResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;", &Intrinsic{Sym: "jc_class_resource_stream", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: resReq})
+	add("java/lang/ClassLoader", "getSystemClassLoader", "()Ljava/lang/ClassLoader;", &Intrinsic{Sym: "jc_classloader_getSystem", Ret: "i64", Requires: resReq})
+	rfp("java/lang/ClassLoader", "getResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;", "jc_classloader_resource_stream", "i64", "i64")
+	add("java/lang/Class", "getResource", "(Ljava/lang/String;)Ljava/net/URL;", &Intrinsic{Sym: "jc_null_obj", Ret: "i64", Instance: true, DropArgs: true})
+	add("java/lang/ClassLoader", "getResource", "(Ljava/lang/String;)Ljava/net/URL;", &Intrinsic{Sym: "jc_null_obj", Ret: "i64", Instance: true, DropArgs: true})
+	rfp("java/util/Properties", "<init>", "()V", "jc_props_init", "void")
+	rfp("java/util/Properties", "<init>", "(Ljava/util/Properties;)V", "jc_props_init_defaults", "void", "i64")
+	rfp("java/util/Properties", "load", "(Ljava/io/InputStream;)V", "jc_props_load_stream", "void", "i64")
+	rfp("java/util/Properties", "getProperty", "(Ljava/lang/String;)Ljava/lang/String;", "jc_props_get", "i64", "i64")
+	rfp("java/util/Properties", "getProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", "jc_props_get_or", "i64", "i64", "i64")
+	rfp("java/util/Properties", "setProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;", "jc_props_set", "i64", "i64", "i64")
+	rfp("java/util/Properties", "stringPropertyNames", "()Ljava/util/Set;", "jc_props_names", "i64")
+	rfp("java/util/Properties", "size", "()I", "jc_props_size", "i32")
+	rfp("java/util/Properties", "isEmpty", "()Z", "jc_map_isEmpty", "i32")
+	rfp("java/util/Properties", "containsKey", "(Ljava/lang/Object;)Z", "jc_map_contains", "i32", "i64")
+	rfp("java/util/Properties", "get", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_map_get", "i64", "i64")
+	rfp("java/util/Properties", "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", "jc_map_put", "i64", "i64", "i64")
+	rfp("java/util/Properties", "clear", "()V", "jc_map_clear", "void")
+	rfp("java/util/Properties", "toString", "()Ljava/lang/String;", "jc_map_to_string", "i64")
+	// Providers are instantiated through the reflection table, so the reflect
+	// classes must be present even if the program uses no reflection API.
+	serviceReq := append(append([]string{}, resReq...), "java/lang/reflect/Method",
+		"java/lang/reflect/Field", "java/lang/reflect/Constructor",
+		"java/lang/ReflectiveOperationException", "java/lang/InstantiationException")
+	add("java/util/ServiceLoader", "load", "(Ljava/lang/Class;)Ljava/util/ServiceLoader;", &Intrinsic{Sym: "jc_service_load", Ret: "i64", Params: []string{"i64"}, Requires: serviceReq})
+	add("java/util/ServiceLoader", "load", "(Ljava/lang/Class;Ljava/lang/ClassLoader;)Ljava/util/ServiceLoader;", &Intrinsic{Sym: "jc_service_load_loader", Ret: "i64", Params: []string{"i64", "i64"}, Requires: serviceReq})
+	rfp("java/util/ServiceLoader", "iterator", "()Ljava/util/Iterator;", "jc_service_iterator", "i64")
+
+	// java.util.Arrays helpers and Collections min/max.
+	for _, e := range []struct{ desc, sym string }{
+		{"([Ljava/lang/Object;)Ljava/lang/String;", "jc_arrays_to_string_obj"},
+		{"([I)Ljava/lang/String;", "jc_arrays_to_string_int"},
+		{"([J)Ljava/lang/String;", "jc_arrays_to_string_long"},
+		{"([C)Ljava/lang/String;", "jc_arrays_to_string_char"},
+		{"([B)Ljava/lang/String;", "jc_arrays_to_string_byte"},
+		{"([S)Ljava/lang/String;", "jc_arrays_to_string_short"},
+		{"([Z)Ljava/lang/String;", "jc_arrays_to_string_boolean"},
+		{"([D)Ljava/lang/String;", "jc_arrays_to_string_double"},
+		{"([F)Ljava/lang/String;", "jc_arrays_to_string_float"},
+	} {
+		add("java/util/Arrays", "toString", e.desc, &Intrinsic{Sym: e.sym, Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/lang/StringBuilder"}})
+	}
+	add("java/util/Arrays", "asList", "([Ljava/lang/Object;)Ljava/util/List;", &Intrinsic{Sym: "jc_arrays_as_list", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/ArrayList"}})
+	for _, e := range []struct{ desc string }{
+		{"([Ljava/lang/Object;I)[Ljava/lang/Object;"},
+		{"([II)[I"},
+		{"([JI)[J"},
+		{"([CI)[C"},
+		{"([BI)[B"},
+		{"([SI)[S"},
+		{"([ZI)[Z"},
+		{"([DI)[D"},
+		{"([FI)[F"},
+	} {
+		add("java/util/Arrays", "copyOf", e.desc, &Intrinsic{Sym: "jc_arrays_copy_of", Ret: "i64", Params: []string{"i64", "i32"}})
+	}
+	for _, e := range []struct{ desc string }{
+		{"([Ljava/lang/Object;II)[Ljava/lang/Object;"},
+		{"([III)[I"},
+		{"([JII)[J"},
+		{"([CII)[C"},
+		{"([BII)[B"},
+	} {
+		add("java/util/Arrays", "copyOfRange", e.desc, &Intrinsic{Sym: "jc_arrays_copy_of_range", Ret: "i64", Params: []string{"i64", "i32", "i32"}})
+	}
+	minmaxReq := []string{"java/util/Comparator"}
+	add("java/util/Collections", "min", "(Ljava/util/Collection;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_collections_min", Ret: "i64", Params: []string{"i64"}, Requires: minmaxReq})
+	add("java/util/Collections", "max", "(Ljava/util/Collection;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_collections_max", Ret: "i64", Params: []string{"i64"}, Requires: minmaxReq})
+	add("java/util/Collections", "min", "(Ljava/util/Collection;Ljava/util/Comparator;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_collections_min_cmp", Ret: "i64", Params: []string{"i64", "i64"}, Requires: minmaxReq})
+	add("java/util/Collections", "max", "(Ljava/util/Collection;Ljava/util/Comparator;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_collections_max_cmp", Ret: "i64", Params: []string{"i64", "i64"}, Requires: minmaxReq})
+
+	// Math and Integer/Long exact arithmetic.
+	for _, mowner := range []string{"java/lang/Math", "java/lang/StrictMath"} {
+		add(mowner, "floorMod", "(II)I", &Intrinsic{Sym: "jc_math_floorMod_i", Ret: "i32", Params: []string{"i32", "i32"}})
+		add(mowner, "floorMod", "(JJ)J", &Intrinsic{Sym: "jc_math_floorMod_l", Ret: "i64", Params: []string{"i64", "i64"}})
+		add(mowner, "floorDiv", "(II)I", &Intrinsic{Sym: "jc_math_floorDiv_i", Ret: "i32", Params: []string{"i32", "i32"}})
+		add(mowner, "addExact", "(II)I", &Intrinsic{Sym: "jc_math_addExact_i", Ret: "i32", Params: []string{"i32", "i32"}, Requires: []string{"java/lang/ArithmeticException"}})
+		add(mowner, "multiplyExact", "(II)I", &Intrinsic{Sym: "jc_math_multiplyExact_i", Ret: "i32", Params: []string{"i32", "i32"}, Requires: []string{"java/lang/ArithmeticException"}})
+		add(mowner, "toIntExact", "(J)I", &Intrinsic{Sym: "jc_math_toIntExact", Ret: "i32", Params: []string{"i64"}, Requires: []string{"java/lang/ArithmeticException"}})
+	}
+	add("java/lang/Integer", "sum", "(II)I", &Intrinsic{Sym: "jc_math_sum_i", Ret: "i32", Params: []string{"i32", "i32"}})
+	add("java/lang/Long", "sum", "(JJ)J", &Intrinsic{Sym: "jc_math_sum_l", Ret: "i64", Params: []string{"i64", "i64"}})
+
+	// java.util.Objects
+	add("java/util/Objects", "requireNonNull", "(Ljava/lang/Object;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_require_nonnull", Ret: "i64", Params: []string{"i64"}})
+	add("java/util/Objects", "requireNonNull", "(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_require_nonnull", Ret: "i64", Params: []string{"i64", "i64"}})
+	add("java/util/Objects", "isNull", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_obj_isnull", Ret: "i32", Params: []string{"i64"}})
+	add("java/util/Objects", "nonNull", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_obj_nonnull", Ret: "i32", Params: []string{"i64"}})
+	add("java/util/Objects", "equals", "(Ljava/lang/Object;Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_obj_equals", Ret: "i32", Params: []string{"i64", "i64"}})
+	add("java/util/Objects", "hash", "([Ljava/lang/Object;)I", &Intrinsic{Sym: "jc_objects_hash", Ret: "i32", Params: []string{"i64"}, Requires: []string{"[Ljava/lang/Object;"}})
+
+	// java.io.File
+	add("java/io/File", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_file_init_str", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/io/File", "<init>", "(Ljava/lang/String;Ljava/lang/String;)V", &Intrinsic{Sym: "jc_file_init_parent_str", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true})
+	add("java/io/File", "<init>", "(Ljava/io/File;Ljava/lang/String;)V", &Intrinsic{Sym: "jc_file_init_parent", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true})
+	add("java/io/File", "getName", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_file_getName", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/io/File", "getPath", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_file_getPath", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/io/File", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_file_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/io/File", "getAbsolutePath", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_file_getAbsolutePath", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/io/File", "getCanonicalPath", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_file_getCanonicalPath", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/io/IOException"}})
+	add("java/io/File", "getParent", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_file_getParent", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/io/File", "getParentFile", "()Ljava/io/File;", &Intrinsic{Sym: "jc_file_getParentFile", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/io/File", "getAbsoluteFile", "()Ljava/io/File;", &Intrinsic{Sym: "jc_file_getAbsoluteFile", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/io/File", "getCanonicalFile", "()Ljava/io/File;", &Intrinsic{Sym: "jc_file_getCanonicalFile", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/io/IOException"}})
+	add("java/io/File", "exists", "()Z", &Intrinsic{Sym: "jc_file_exists", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/io/File", "isFile", "()Z", &Intrinsic{Sym: "jc_file_isFile", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/io/File", "isDirectory", "()Z", &Intrinsic{Sym: "jc_file_isDirectory", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/io/File", "isHidden", "()Z", &Intrinsic{Sym: "jc_file_isHidden", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/io/File", "canRead", "()Z", &Intrinsic{Sym: "jc_file_canRead", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/io/File", "canWrite", "()Z", &Intrinsic{Sym: "jc_file_canWrite", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/io/File", "canExecute", "()Z", &Intrinsic{Sym: "jc_file_canExecute", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/io/File", "length", "()J", &Intrinsic{Sym: "jc_file_length", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/io/File", "lastModified", "()J", &Intrinsic{Sym: "jc_file_lastModified", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/io/File", "setLastModified", "(J)Z", &Intrinsic{Sym: "jc_file_setLastModified", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/io/File", "mkdir", "()Z", &Intrinsic{Sym: "jc_file_mkdir", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/io/File", "mkdirs", "()Z", &Intrinsic{Sym: "jc_file_mkdirs", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/io/File", "delete", "()Z", &Intrinsic{Sym: "jc_file_delete", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/io/File", "createNewFile", "()Z", &Intrinsic{Sym: "jc_file_createNewFile", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: []string{"java/io/IOException"}})
+	add("java/io/File", "deleteOnExit", "()V", &Intrinsic{Sym: "jc_file_deleteOnExit", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/io/File", "list", "()[Ljava/lang/String;", &Intrinsic{Sym: "jc_file_list", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"[Ljava/lang/String;"}})
+	add("java/io/File", "listFiles", "()[Ljava/io/File;", &Intrinsic{Sym: "jc_file_listFiles", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"[Ljava/io/File;"}})
+	add("java/io/File", "equals", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_obj_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/io/File", "hashCode", "()I", &Intrinsic{Sym: "jc_obj_hashCode", Ret: "i32", Params: []string{"i64"}, Instance: true})
+
+	// Byte streams
+	add("java/io/InputStream", "read", "()I", &Intrinsic{Sym: "jc_is_read1", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/io/InputStream", "read", "([B)I", &Intrinsic{Sym: "jc_is_read_arr_all", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/io/InputStream", "read", "([BII)I", &Intrinsic{Sym: "jc_is_read_arr", Ret: "i32", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true})
+	add("java/io/InputStream", "skip", "(J)J", &Intrinsic{Sym: "jc_is_skip", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/io/InputStream", "available", "()I", &Intrinsic{Sym: "jc_is_available", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/io/InputStream", "close", "()V", &Intrinsic{Sym: "jc_is_close", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/io/InputStream", "markSupported", "()Z", &Intrinsic{Sym: "jc_false", Ret: "i32", Instance: true})
+	add("java/io/FileInputStream", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_is_init_file", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/io/FileNotFoundException"}})
+	add("java/io/FileInputStream", "<init>", "(Ljava/io/File;)V", &Intrinsic{Sym: "jc_is_init_file_obj", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/io/FileNotFoundException"}})
+	add("java/io/FileInputStream", "read", "()I", &Intrinsic{Sym: "jc_is_read1", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/io/FileInputStream", "read", "([B)I", &Intrinsic{Sym: "jc_is_read_arr_all", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/io/FileInputStream", "read", "([BII)I", &Intrinsic{Sym: "jc_is_read_arr", Ret: "i32", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true})
+	add("java/io/FileInputStream", "skip", "(J)J", &Intrinsic{Sym: "jc_is_skip", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/io/FileInputStream", "available", "()I", &Intrinsic{Sym: "jc_is_available", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/io/FileInputStream", "close", "()V", &Intrinsic{Sym: "jc_is_close", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/io/OutputStream", "write", "(I)V", &Intrinsic{Sym: "jc_os_write1", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
+	add("java/io/OutputStream", "write", "([B)V", &Intrinsic{Sym: "jc_os_write_arr", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true, Extra: []string{"i32 0", "i32 -1"}})
+	add("java/io/OutputStream", "write", "([BII)V", &Intrinsic{Sym: "jc_os_write_arr", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true})
+	add("java/io/OutputStream", "flush", "()V", &Intrinsic{Sym: "jc_os_flush", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/io/OutputStream", "close", "()V", &Intrinsic{Sym: "jc_os_close", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/io/FileOutputStream", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_os_init_file", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true, Extra: []string{"i32 0"}, Requires: []string{"java/io/FileNotFoundException"}})
+	add("java/io/FileOutputStream", "<init>", "(Ljava/lang/String;Z)V", &Intrinsic{Sym: "jc_os_init_file", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: []string{"java/io/FileNotFoundException"}})
+	add("java/io/FileOutputStream", "<init>", "(Ljava/io/File;)V", &Intrinsic{Sym: "jc_os_init_file_obj", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true, Extra: []string{"i32 0"}, Requires: []string{"java/io/FileNotFoundException"}})
+	add("java/io/FileOutputStream", "<init>", "(Ljava/io/File;Z)V", &Intrinsic{Sym: "jc_os_init_file_obj", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: []string{"java/io/FileNotFoundException"}})
+	add("java/io/FileOutputStream", "write", "(I)V", &Intrinsic{Sym: "jc_os_write1", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
+	add("java/io/FileOutputStream", "write", "([B)V", &Intrinsic{Sym: "jc_os_write_arr", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true, Extra: []string{"i32 0", "i32 -1"}})
+	add("java/io/FileOutputStream", "write", "([BII)V", &Intrinsic{Sym: "jc_os_write_arr", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true})
+	add("java/io/FileOutputStream", "flush", "()V", &Intrinsic{Sym: "jc_os_flush", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/io/FileOutputStream", "close", "()V", &Intrinsic{Sym: "jc_os_close", Ret: "void", Params: []string{"i64"}, Instance: true})
+
+	// Character readers and writers over files
+	add("java/io/FileReader", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_reader_open_file", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/io/FileNotFoundException"}})
+	add("java/io/FileReader", "<init>", "(Ljava/io/File;)V", &Intrinsic{Sym: "jc_reader_open_file_obj", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/io/FileNotFoundException"}})
+	add("java/io/InputStreamReader", "<init>", "(Ljava/io/InputStream;)V", &Intrinsic{Sym: "jc_reader_wrap_stream", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/io/InputStreamReader", "<init>", "(Ljava/io/InputStream;Ljava/lang/String;)V", &Intrinsic{Sym: "jc_reader_wrap_stream", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true})
+	add("java/io/Reader", "close", "()V", &Intrinsic{Sym: "jc_reader_close", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/io/BufferedReader", "close", "()V", &Intrinsic{Sym: "jc_reader_close", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/io/FileReader", "close", "()V", &Intrinsic{Sym: "jc_reader_close", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/io/FileWriter", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_writer_file_init", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true, Extra: []string{"i32 0"}, Requires: []string{"java/io/FileNotFoundException"}})
+	add("java/io/FileWriter", "<init>", "(Ljava/lang/String;Z)V", &Intrinsic{Sym: "jc_writer_file_init", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: []string{"java/io/FileNotFoundException"}})
+	add("java/io/FileWriter", "<init>", "(Ljava/io/File;)V", &Intrinsic{Sym: "jc_writer_file_init_obj", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true, Extra: []string{"i32 0"}, Requires: []string{"java/io/FileNotFoundException"}})
+	add("java/io/FileWriter", "<init>", "(Ljava/io/File;Z)V", &Intrinsic{Sym: "jc_writer_file_init_obj", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: []string{"java/io/FileNotFoundException"}})
+	add("java/io/BufferedWriter", "<init>", "(Ljava/io/Writer;)V", &Intrinsic{Sym: "jc_writer_wrap", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/io/BufferedWriter", "write", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_writer_write_str", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/io/BufferedWriter", "write", "(Ljava/lang/String;II)V", &Intrinsic{Sym: "jc_writer_write_str_range", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true})
+	add("java/io/BufferedWriter", "write", "(I)V", &Intrinsic{Sym: "jc_writer_write_char", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
+	add("java/io/BufferedWriter", "write", "([CII)V", &Intrinsic{Sym: "jc_writer_write_chars", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true})
+	add("java/io/BufferedWriter", "flush", "()V", &Intrinsic{Sym: "jc_writer_flush", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/io/BufferedWriter", "close", "()V", &Intrinsic{Sym: "jc_writer_close", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/io/Writer", "write", "(C)V", &Intrinsic{Sym: "jc_writer_write_char", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
+	add("java/io/Writer", "flush", "()V", &Intrinsic{Sym: "jc_writer_flush", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/io/Writer", "close", "()V", &Intrinsic{Sym: "jc_writer_close", Ret: "void", Params: []string{"i64"}, Instance: true})
+
+	// PrintWriter shares the PrintStream implementations through Writer
+	// receivers, so the same receiver-aware runtime entry points apply.
+	pwm := func(name, desc, sym, ret string, params ...string) {
+		add("java/io/PrintWriter", name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Recv: true})
+	}
+	pwm("print", "(Ljava/lang/String;)V", "jc_pw_print_str", "void", "i64")
+	pwm("print", "(Ljava/lang/Object;)V", "jc_pw_print_object", "void", "i64")
+	pwm("print", "(I)V", "jc_pw_print_int", "void", "i32")
+	pwm("print", "(J)V", "jc_pw_print_long", "void", "i64")
+	pwm("print", "(C)V", "jc_pw_print_char", "void", "i32")
+	pwm("print", "(Z)V", "jc_pw_print_bool", "void", "i32")
+	pwm("print", "(D)V", "jc_pw_print_double", "void", "i64")
+	pwm("print", "(F)V", "jc_pw_print_float", "void", "i64")
+	pwm("println", "()V", "jc_pw_println_nl", "void")
+	pwm("println", "(Ljava/lang/String;)V", "jc_pw_println_str", "void", "i64")
+	pwm("println", "(Ljava/lang/Object;)V", "jc_pw_println_object", "void", "i64")
+	pwm("println", "(I)V", "jc_pw_println_int", "void", "i32")
+	pwm("println", "(J)V", "jc_pw_println_long", "void", "i64")
+	pwm("println", "(C)V", "jc_pw_println_char", "void", "i32")
+	pwm("println", "(Z)V", "jc_pw_println_bool", "void", "i32")
+	pwm("println", "(D)V", "jc_pw_println_double", "void", "i64")
+	pwm("println", "(F)V", "jc_pw_println_float", "void", "i64")
+	pwm("printf", "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/io/PrintWriter;", "jc_pw_printf", "void", "i64", "i64")
+	pwm("format", "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/io/PrintWriter;", "jc_pw_printf", "void", "i64", "i64")
+	pwm("write", "(Ljava/lang/String;)V", "jc_pw_print_str", "void", "i64")
+	pwm("flush", "()V", "jc_pw_flush", "void")
+	pwm("close", "()V", "jc_pw_close", "void")
+	add("java/io/PrintWriter", "<init>", "(Ljava/io/Writer;)V", &Intrinsic{Sym: "jc_writer_wrap", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/io/PrintWriter", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_writer_file_init", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true, Extra: []string{"i32 0"}, Requires: []string{"java/io/FileNotFoundException"}})
+	add("java/io/PrintWriter", "<init>", "(Ljava/io/File;)V", &Intrinsic{Sym: "jc_writer_file_init_obj", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true, Extra: []string{"i32 0"}, Requires: []string{"java/io/FileNotFoundException"}})
+
+	// Text formatting and system properties
+	add(str, "format", "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;", &Intrinsic{Sym: "jc_format", Ret: "i64", Params: []string{"i64", "i64"}})
+	add(str, "format", "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;", &Intrinsic{Sym: "jc_format_locale", Ret: "i64", Params: []string{"i64", "i64", "i64"}})
+	add(sys, "getProperty", "(Ljava/lang/String;)Ljava/lang/String;", &Intrinsic{Sym: "jc_system_getProperty", Ret: "i64", Params: []string{"i64"}})
+	add(sys, "getProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", &Intrinsic{Sym: "jc_system_getPropertyOr", Ret: "i64", Params: []string{"i64", "i64"}})
+	add(sys, "getenv", "(Ljava/lang/String;)Ljava/lang/String;", &Intrinsic{Sym: "jc_system_getenv", Ret: "i64", Params: []string{"i64"}})
+
+	// printf/format/append return the receiver so chained calls keep working.
+	for _, key := range []string{
+		"java/io/PrintStream|printf|(Ljava/lang/String;[Ljava/lang/Object;)Ljava/io/PrintStream;",
+		"java/io/PrintStream|format|(Ljava/lang/String;[Ljava/lang/Object;)Ljava/io/PrintStream;",
+		"java/io/PrintStream|append|(Ljava/lang/CharSequence;)Ljava/io/PrintStream;",
+		"java/io/PrintWriter|printf|(Ljava/lang/String;[Ljava/lang/Object;)Ljava/io/PrintWriter;",
+		"java/io/PrintWriter|format|(Ljava/lang/String;[Ljava/lang/Object;)Ljava/io/PrintWriter;",
+	} {
+		m[key].Self = true
+	}
+
+	return m
+}
+
+// intrinsicFor looks up a JDK method intrinsic, following superclasses so that
+// e.g. println(Object) handles any receiver type.
+func (w *World) intrinsicFor(owner, name, desc string) *Intrinsic {
+	ci := w.mustClass(owner)
+	if ci == nil {
+		return nil
+	}
+	for c := ci; c != nil; c = c.Sup {
+		if c.CF != nil {
+			// A class file method always wins over a runtime intrinsic.
+			if _, ok := c.Methods[name+desc]; ok {
+				return nil
+			}
+			continue
+		}
+		if in, ok := intrinsics[intKey(c.Name, name, desc)]; ok {
+			return in
+		}
+	}
+	return nil
+}
