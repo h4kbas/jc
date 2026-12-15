@@ -40,6 +40,7 @@ typedef struct jc_class {
   int32_t permitted_count;
   int32_t _pad2;
   void (*init)(void);         /* class initialiser body, else NULL */
+  void *fill_in_stack_trace; /* compiled override of Throwable.fillInStackTrace, else NULL */
 } jc_class;
 
 typedef struct jc_iface_method {
@@ -110,6 +111,8 @@ typedef struct jc_throwable {
   jc_class *klass;
   jc_string *message;
   struct jc_throwable *cause;
+  int64_t stack_trace; /* jc_array* of StackTraceElement captured at construction */
+  int64_t suppressed;  /* jc_array* of Throwable suppressed exceptions */
 } jc_throwable;
 
 /* java.io reader/writer backing state. A reader/writer either wraps an
@@ -755,10 +758,13 @@ int64_t jc_take_pending(void);
 void jc_throwable_init(int64_t obj, int64_t msg);
 void jc_throwable_init_obj(int64_t obj, int64_t detail);
 void jc_throwable_init_cause(int64_t obj, int64_t msg, int64_t cause);
+void jc_throwable_init_cause_only(int64_t obj, int64_t cause);
 void jc_eie_init_cause(int64_t obj, int64_t cause);
 int64_t jc_throwable_getMessage(int64_t obj);
 int64_t jc_throwable_getCause(int64_t obj);
 int64_t jc_throwable_initCause(int64_t obj, int64_t cause);
+int64_t jc_throwable_fillInStackTrace(int64_t obj);
+int64_t jc_throwable_fillInStackTraceVirtual(int64_t obj);
 void jc_print_stack_trace(int64_t obj);
 
 /* setjmp based handler frames, driven by generated code */

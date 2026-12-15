@@ -49,6 +49,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/ComparatorChain.java` | 10 classes | Java 8 | exact stdout | `Comparator.comparing`/`comparingInt`/`thenComparing`/`reversed` with sort, `PriorityQueue`, `TreeMap`, `Arrays.sort` |
 | `testdata/corpus/ComparatorTail.java` | 2 classes | Java 8 | exact stdout | `thenComparing(Comparator)`, downstream key-comparator forms, `nullsFirst`/`nullsLast`, chained reversed/nulled comparators |
 | `testdata/corpus/StackTraces.java` | 2 classes | Java 8 | exact stdout | `getStackTrace` frames (class/method/file/line), repeated calls, recursion depth |
+| `testdata/corpus/SuppressedExceptions.java` | 5 classes | Java 8 | exact stdout | construction/fillInStackTrace capture, overrides, cause, suppressed exceptions, try-with-resources close order |
 | `testdata/corpus/NioFiles.java` | 9 classes | Java 8 | exact stdout | `Files.lines/list/walk`, `newInputStream`/`newOutputStream`, `File.toPath`, `Path.relativize`, `Stream.reduce`, try-with-resources |
 | `testdata/corpus/ReflectionTypes.java` | 5 classes | Java 8 | exact stdout | method/constructor/field types, primitive classes, `Array.newInstance/get/set`, `getComponentType` |
 | `testdata/corpus/MapScale.java` | 2 classes | Java 8 | exact stdout | 5000-entry `HashMap` inserts/lookups/removals, `HashSet` de-duplication, `ConcurrentHashMap`, `Properties`, insertion order |
@@ -360,9 +361,8 @@ Runtime classes:
 - `TreeMap` range views (`subMap`/`headMap`/`tailMap`, `descendingMap`) are
   snapshot copies: reads and iteration match, writes through a view do not
   update the backing map
-- Throwables do not track suppressed exceptions (`addSuppressed` is a no-op,
-  `getSuppressed` is empty), and stack traces contain only frames compiled into
-  the program (no JVM runtime frames)
+- Stack traces contain only frames compiled into the program (no JVM runtime
+  frames)
 - `String` text blocks and `indent`/`transform` are absent (strip/isBlank/repeat/
   lines/chars/codePoints are supported)
 - `java.util.zip`: jar manifests (`Manifest`/`JarEntry`) are absent;

@@ -345,7 +345,7 @@ var builtinDefs = map[string]builtinDef{
 	"java/lang/Boolean":                     {Name: "java/lang/Boolean", Super: "java/lang/Object", Size: 16},
 	"java/lang/Character":                   {Name: "java/lang/Character", Super: "java/lang/Object", Size: 16},
 	"java/lang/Number":                      {Name: "java/lang/Number", Super: "java/lang/Object", Size: 8},
-	"java/lang/Throwable":                   {Name: "java/lang/Throwable", Super: "java/lang/Object", Size: 24},
+	"java/lang/Throwable":                   {Name: "java/lang/Throwable", Super: "java/lang/Object", Size: 40},
 	"java/lang/Exception":                   {Name: "java/lang/Exception", Super: "java/lang/Throwable", Size: 24},
 	"java/lang/Error":                       {Name: "java/lang/Error", Super: "java/lang/Throwable", Size: 24},
 	"java/lang/LinkageError":                {Name: "java/lang/LinkageError", Super: "java/lang/Error", Size: 24},
@@ -1154,15 +1154,17 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add(thr, "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_throwable_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/lang/AssertionError", "<init>", "(Ljava/lang/Object;)V", &Intrinsic{Sym: "jc_throwable_init_obj", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
 	add(thr, "<init>", "(Ljava/lang/String;Ljava/lang/Throwable;)V", &Intrinsic{Sym: "jc_throwable_init_cause", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true})
+	add(thr, "<init>", "(Ljava/lang/Throwable;)V", &Intrinsic{Sym: "jc_throwable_init_cause_only", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
 	add(thr, "getMessage", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_throwable_getMessage", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add(thr, "getCause", "()Ljava/lang/Throwable;", &Intrinsic{Sym: "jc_throwable_getCause", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add(thr, "initCause", "(Ljava/lang/Throwable;)Ljava/lang/Throwable;", &Intrinsic{Sym: "jc_throwable_initCause", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Self: true})
+	add(thr, "fillInStackTrace", "()Ljava/lang/Throwable;", &Intrinsic{Sym: "jc_throwable_fillInStackTrace", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/lang/StackTraceElement"}})
 	add("java/lang/ExceptionInInitializerError", "getException", "()Ljava/lang/Throwable;", &Intrinsic{Sym: "jc_throwable_getCause", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("java/lang/ExceptionInInitializerError", "<init>", "()V", &Intrinsic{Sym: "jc_throwable_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Extra: []string{"i64 0"}})
 	add("java/lang/ExceptionInInitializerError", "<init>", "(Ljava/lang/Throwable;)V", &Intrinsic{Sym: "jc_eie_init_cause", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
 	add(thr, "printStackTrace", "()V", &Intrinsic{Sym: "jc_print_stack_trace", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: []string{"java/lang/StackTraceElement"}})
 	add(thr, "getStackTrace", "()[Ljava/lang/StackTraceElement;", &Intrinsic{Sym: "jc_throwable_getStackTrace", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/lang/StackTraceElement"}})
-	add(thr, "addSuppressed", "(Ljava/lang/Throwable;)V", &Intrinsic{Sym: "jc_throwable_addSuppressed", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add(thr, "addSuppressed", "(Ljava/lang/Throwable;)V", &Intrinsic{Sym: "jc_throwable_addSuppressed", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"[Ljava/lang/Throwable;"}})
 	add(thr, "getSuppressed", "()[Ljava/lang/Throwable;", &Intrinsic{Sym: "jc_throwable_getSuppressed", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"[Ljava/lang/Throwable;"}})
 	add(thr, "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_throwable_to_string", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	ste := "java/lang/StackTraceElement"
