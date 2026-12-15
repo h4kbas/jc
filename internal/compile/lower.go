@@ -16,7 +16,7 @@ func LowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module) erro
 	if m.Code == nil {
 		return nil
 	}
-	an, err := Analyze(cf, m)
+	an, err := analyze(cf, m, w)
 	if err != nil {
 		return err
 	}
@@ -97,6 +97,9 @@ func LowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module) erro
 
 	leaders := map[int]bool{0: true}
 	for _, in := range an.Instrs {
+		if _, reachable := an.Before[in.PC]; !reachable {
+			continue
+		}
 		switch {
 		case in.IsBranch():
 			leaders[in.Off] = true
@@ -117,6 +120,9 @@ func LowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module) erro
 
 	var b *llvm.Block
 	for _, in := range an.Instrs {
+		if _, reachable := an.Before[in.PC]; !reachable {
+			continue
+		}
 		if leaders[in.PC] || b == nil {
 			if l.b != nil && l.b.Term == "" {
 				l.b.Br(l.label(in.PC))
@@ -1113,6 +1119,9 @@ func (l *lowerer) emitHandlerDispatch() error {
 	b.Br("chk0")
 	next := "chk0"
 	for i, e := range entries {
+		if _, ok := l.a.Before[int(e.HandlerPC)]; !ok {
+			continue // unreachable handler in legacy bytecode
+		}
 		chk := fn.Block(next)
 		ge := chk.Icmp("sge", "i32", pcv, fmt.Sprint(int(e.StartPC)))
 		lt := chk.Icmp("slt", "i32", pcv, fmt.Sprint(int(e.EndPC)))

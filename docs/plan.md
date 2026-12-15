@@ -15,7 +15,7 @@ fallback that makes 100% coverage achievable.
 | Area | Status |
 | --- | --- |
 | Class file parser (CP, attributes, Code) | done (`internal/classfile`) |
-| Bytecode analysis, stack kinds | done (`internal/compile/analyze.go`) |
+| Bytecode verifier | done (`internal/compile/verify.go`: StackMapTable validation, full verification types, type merging, locals/stack/max limits, handler frames, unreachable-code checks; legacy inference for class versions <50) |
 | Lowering, i64 slots, `mem2reg` | done (`internal/compile/lower.go`) |
 | Reachability (only reachable methods) | done (`internal/compile/reach.go`) |
 | Layout, vtables, itables, lazy clinit | done (`internal/compile/world.go`) |
@@ -307,8 +307,9 @@ the JVM additionally requires every item below (tracked as cards on the JC
 board; todo/backlog columns):
 
 - **Frontend and language**: class-file versions 45-69 + preview flags;
-  complete verifier (StackMapTable, type merging, unreachable code, legacy
-  jsr/ret, wide); default/static interface methods and invokespecial rules;
+  legacy jsr/ret verifier support (StackMapTable, type merging, unreachable
+  code and wide instructions are done); default/static interface methods and
+  invokespecial rules;
   nestmates, inner/enclosing metadata, generic signatures and bridges;
   repeatable/type-use annotations; records, sealed types, pattern matching,
   switch expressions, text blocks, hidden classes, ConstantDynamic; JPMS

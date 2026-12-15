@@ -234,10 +234,11 @@ type Method struct {
 }
 
 type ExceptionEntry struct {
-	StartPC   uint16
-	EndPC     uint16
-	HandlerPC uint16
-	CatchType string // "" means catch-all (finally)
+	StartPC        uint16
+	EndPC          uint16
+	HandlerPC      uint16
+	CatchType      string // "" means catch-all (finally)
+	CatchTypeIndex uint16 // raw constant pool index, 0 for catch-all
 }
 
 type Code struct {
@@ -493,11 +494,13 @@ func parseCode(data []byte, pool Pool) *Code {
 	c.Bytes = r.bytes(l)
 	n := int(r.u2())
 	for i := 0; i < n; i++ {
+		start, end, handler, catchIdx := r.u2(), r.u2(), r.u2(), r.u2()
 		c.Exceptions = append(c.Exceptions, ExceptionEntry{
-			StartPC:   r.u2(),
-			EndPC:     r.u2(),
-			HandlerPC: r.u2(),
-			CatchType: pool.ClassName(r.u2()),
+			StartPC:        start,
+			EndPC:          end,
+			HandlerPC:      handler,
+			CatchType:      pool.ClassName(catchIdx),
+			CatchTypeIndex: catchIdx,
 		})
 	}
 	c.Attributes = parseAttributes(r, pool)

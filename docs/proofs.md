@@ -1517,3 +1517,20 @@ queues (objects with finalizers run after weak links clear and before phantom
 links clear). `TestReferencesAndFinalization` checks the whole lifecycle,
 including inherited finalizers, a blocking `ReferenceQueue.remove` on another
 thread, and manual `clear`/`enqueue`.
+
+## Bytecode verifier (W1)
+
+`internal/compile/verify.go` validates methods before lowering. For class-file
+versions 51+ (and version 50 when a `StackMapTable` is present) it parses and
+validates every stack map frame, installs declared frames as authoritative,
+checks fallthrough/branch/exception-handler frame assignability, and verifies
+every instruction including framed dead code. It tracks full JVM verification
+types for locals and operand stack (including category-2 slots, uninitialized
+objects/`uninitializedThis`, array element types and reference assignability),
+enforces `max_locals`/`max_stack`, and requires stack map frames at branch
+targets, handlers and instructions after unconditional transfers. Older class
+files use reachable dataflow inference with type merging; unreachable legacy
+instructions are not lowered. `go test ./internal/compile` covers valid and
+malformed StackMapTables, branch/handler type mismatches, local type checks,
+uninitialized-object rules, unreachable code, stack/local limits and legacy
+version 49/50 behavior.
