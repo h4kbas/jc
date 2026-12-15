@@ -325,38 +325,41 @@ func init() {
 }
 
 var builtinDefs = map[string]builtinDef{
-	"java/lang/Object":            {Name: "java/lang/Object", Size: 8},
-	"java/lang/String":            {Name: "java/lang/String", Super: "java/lang/Object", Size: 24},
-	"java/lang/StringBuilder":     {Name: "java/lang/StringBuilder", Super: "java/lang/Object", Size: 24},
-	"java/lang/StringBuffer":      {Name: "java/lang/StringBuffer", Super: "java/lang/Object", Size: 24},
-	"java/lang/Class":             {Name: "java/lang/Class", Super: "java/lang/Object", Size: 8},
-	"java/io/PrintStream":         {Name: "java/io/PrintStream", Super: "java/lang/Object", Size: 16},
-	"java/lang/System":            {Name: "java/lang/System", Super: "java/lang/Object", Size: 8},
-	"java/lang/Runtime":           {Name: "java/lang/Runtime", Super: "java/lang/Object", Size: 8},
-	"java/lang/Math":              {Name: "java/lang/Math", Super: "java/lang/Object", Size: 8},
-	"java/lang/Integer":           {Name: "java/lang/Integer", Super: "java/lang/Number", Size: 16},
-	"java/lang/Long":              {Name: "java/lang/Long", Super: "java/lang/Number", Size: 16},
-	"java/lang/Short":             {Name: "java/lang/Short", Super: "java/lang/Number", Size: 16},
-	"java/lang/Byte":              {Name: "java/lang/Byte", Super: "java/lang/Number", Size: 16},
-	"java/lang/Float":             {Name: "java/lang/Float", Super: "java/lang/Number", Size: 16},
-	"java/lang/Double":            {Name: "java/lang/Double", Super: "java/lang/Number", Size: 16},
-	"java/lang/Boolean":           {Name: "java/lang/Boolean", Super: "java/lang/Object", Size: 16},
-	"java/lang/Character":         {Name: "java/lang/Character", Super: "java/lang/Object", Size: 16},
-	"java/lang/Number":            {Name: "java/lang/Number", Super: "java/lang/Object", Size: 8},
-	"java/lang/Throwable":         {Name: "java/lang/Throwable", Super: "java/lang/Object", Size: 24},
-	"java/lang/Exception":         {Name: "java/lang/Exception", Super: "java/lang/Throwable", Size: 24},
-	"java/lang/Error":             {Name: "java/lang/Error", Super: "java/lang/Throwable", Size: 24},
-	"java/lang/RuntimeException":  {Name: "java/lang/RuntimeException", Super: "java/lang/Exception", Size: 24},
-	"java/lang/StackTraceElement": {Name: "java/lang/StackTraceElement", Super: "java/lang/Object", Size: 40},
-	"int":                         {Name: "int", Super: "java/lang/Object", Size: 8},
-	"long":                        {Name: "long", Super: "java/lang/Object", Size: 8},
-	"short":                       {Name: "short", Super: "java/lang/Object", Size: 8},
-	"byte":                        {Name: "byte", Super: "java/lang/Object", Size: 8},
-	"char":                        {Name: "char", Super: "java/lang/Object", Size: 8},
-	"boolean":                     {Name: "boolean", Super: "java/lang/Object", Size: 8},
-	"float":                       {Name: "float", Super: "java/lang/Object", Size: 8},
-	"double":                      {Name: "double", Super: "java/lang/Object", Size: 8},
-	"void":                        {Name: "void", Super: "java/lang/Object", Size: 8},
+	"java/lang/Object":                      {Name: "java/lang/Object", Size: 8},
+	"java/lang/String":                      {Name: "java/lang/String", Super: "java/lang/Object", Size: 24},
+	"java/lang/StringBuilder":               {Name: "java/lang/StringBuilder", Super: "java/lang/Object", Size: 24},
+	"java/lang/StringBuffer":                {Name: "java/lang/StringBuffer", Super: "java/lang/Object", Size: 24},
+	"java/lang/Class":                       {Name: "java/lang/Class", Super: "java/lang/Object", Size: 8},
+	"java/io/PrintStream":                   {Name: "java/io/PrintStream", Super: "java/lang/Object", Size: 16},
+	"java/lang/System":                      {Name: "java/lang/System", Super: "java/lang/Object", Size: 8},
+	"java/lang/Runtime":                     {Name: "java/lang/Runtime", Super: "java/lang/Object", Size: 8},
+	"java/lang/Math":                        {Name: "java/lang/Math", Super: "java/lang/Object", Size: 8},
+	"java/lang/Integer":                     {Name: "java/lang/Integer", Super: "java/lang/Number", Size: 16},
+	"java/lang/Long":                        {Name: "java/lang/Long", Super: "java/lang/Number", Size: 16},
+	"java/lang/Short":                       {Name: "java/lang/Short", Super: "java/lang/Number", Size: 16},
+	"java/lang/Byte":                        {Name: "java/lang/Byte", Super: "java/lang/Number", Size: 16},
+	"java/lang/Float":                       {Name: "java/lang/Float", Super: "java/lang/Number", Size: 16},
+	"java/lang/Double":                      {Name: "java/lang/Double", Super: "java/lang/Number", Size: 16},
+	"java/lang/Boolean":                     {Name: "java/lang/Boolean", Super: "java/lang/Object", Size: 16},
+	"java/lang/Character":                   {Name: "java/lang/Character", Super: "java/lang/Object", Size: 16},
+	"java/lang/Number":                      {Name: "java/lang/Number", Super: "java/lang/Object", Size: 8},
+	"java/lang/Throwable":                   {Name: "java/lang/Throwable", Super: "java/lang/Object", Size: 24},
+	"java/lang/Exception":                   {Name: "java/lang/Exception", Super: "java/lang/Throwable", Size: 24},
+	"java/lang/Error":                       {Name: "java/lang/Error", Super: "java/lang/Throwable", Size: 24},
+	"java/lang/LinkageError":                {Name: "java/lang/LinkageError", Super: "java/lang/Error", Size: 24},
+	"java/lang/ExceptionInInitializerError": {Name: "java/lang/ExceptionInInitializerError", Super: "java/lang/LinkageError", Size: 24},
+	"java/lang/NoClassDefFoundError":        {Name: "java/lang/NoClassDefFoundError", Super: "java/lang/LinkageError", Size: 24},
+	"java/lang/RuntimeException":            {Name: "java/lang/RuntimeException", Super: "java/lang/Exception", Size: 24},
+	"java/lang/StackTraceElement":           {Name: "java/lang/StackTraceElement", Super: "java/lang/Object", Size: 40},
+	"int":                                   {Name: "int", Super: "java/lang/Object", Size: 8},
+	"long":                                  {Name: "long", Super: "java/lang/Object", Size: 8},
+	"short":                                 {Name: "short", Super: "java/lang/Object", Size: 8},
+	"byte":                                  {Name: "byte", Super: "java/lang/Object", Size: 8},
+	"char":                                  {Name: "char", Super: "java/lang/Object", Size: 8},
+	"boolean":                               {Name: "boolean", Super: "java/lang/Object", Size: 8},
+	"float":                                 {Name: "float", Super: "java/lang/Object", Size: 8},
+	"double":                                {Name: "double", Super: "java/lang/Object", Size: 8},
+	"void":                                  {Name: "void", Super: "java/lang/Object", Size: 8},
 	"java/util/concurrent/CompletionException": {Name: "java/util/concurrent/CompletionException", Super: "java/lang/RuntimeException", Size: 24},
 	"java/util/concurrent/ExecutionException":  {Name: "java/util/concurrent/ExecutionException", Super: "java/lang/Exception", Size: 24},
 	"java/lang/MatchException":                 {Name: "java/lang/MatchException", Super: "java/lang/RuntimeException", Size: 24},
@@ -1150,6 +1153,11 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/lang/AssertionError", "<init>", "(Ljava/lang/Object;)V", &Intrinsic{Sym: "jc_throwable_init_obj", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
 	add(thr, "<init>", "(Ljava/lang/String;Ljava/lang/Throwable;)V", &Intrinsic{Sym: "jc_throwable_init_cause", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true})
 	add(thr, "getMessage", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_throwable_getMessage", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add(thr, "getCause", "()Ljava/lang/Throwable;", &Intrinsic{Sym: "jc_throwable_getCause", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add(thr, "initCause", "(Ljava/lang/Throwable;)Ljava/lang/Throwable;", &Intrinsic{Sym: "jc_throwable_initCause", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Self: true})
+	add("java/lang/ExceptionInInitializerError", "getException", "()Ljava/lang/Throwable;", &Intrinsic{Sym: "jc_throwable_getCause", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/lang/ExceptionInInitializerError", "<init>", "()V", &Intrinsic{Sym: "jc_throwable_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Extra: []string{"i64 0"}})
+	add("java/lang/ExceptionInInitializerError", "<init>", "(Ljava/lang/Throwable;)V", &Intrinsic{Sym: "jc_eie_init_cause", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
 	add(thr, "printStackTrace", "()V", &Intrinsic{Sym: "jc_print_stack_trace", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: []string{"java/lang/StackTraceElement"}})
 	add(thr, "getStackTrace", "()[Ljava/lang/StackTraceElement;", &Intrinsic{Sym: "jc_throwable_getStackTrace", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/lang/StackTraceElement"}})
 	add(thr, "addSuppressed", "(Ljava/lang/Throwable;)V", &Intrinsic{Sym: "jc_throwable_addSuppressed", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
@@ -1178,7 +1186,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 			Params: append([]string{"i64"}, params...), Instance: true, Requires: reflReq})
 	}
 	add("java/lang/Class", "forName", "(Ljava/lang/String;)Ljava/lang/Class;", &Intrinsic{Sym: "jc_reflect_forName", Ret: "i64", Params: []string{"i64"}, Requires: reflReq})
-	add("java/lang/Class", "forName", "(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;", &Intrinsic{Sym: "jc_reflect_forName", Ret: "i64", Params: []string{"i64", "i32", "i64"}, Requires: reflReq})
+	add("java/lang/Class", "forName", "(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;", &Intrinsic{Sym: "jc_reflect_forName_init", Ret: "i64", Params: []string{"i64", "i32", "i64"}, Requires: reflReq})
 	rf("java/lang/Class", "getMethod", "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;", "jc_reflect_getMethod", "i64", "i64", "i64")
 	rf("java/lang/Class", "getDeclaredMethod", "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;", "jc_reflect_getDeclaredMethod", "i64", "i64", "i64")
 	rf("java/lang/Class", "getDeclaredMethods", "()[Ljava/lang/reflect/Method;", "jc_reflect_getDeclaredMethods", "i64")

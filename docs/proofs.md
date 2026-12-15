@@ -1719,9 +1719,11 @@ classes and interfaces dispatch to the overridden covariant method. Static
 interface methods lower as direct `invokestatic` calls with their declaring
 interface initialised. `invokespecial` for `Interface.super.m()` resolves the
 named interface method directly, while `super.m()` where a superclass only
-inherits a default resolves through the class's interface closure. Class and
-interface initialisation also initialises superinterfaces that declare default
-methods, matching HotSpot's clinit order (seen in the `Tracked` line).
+inherits a default resolves through the class's interface closure. Class
+initialisation also initialises superinterfaces that declare default methods
+(in superinterface-first order), while initialising an interface itself does
+not initialise its superinterfaces, matching HotSpot's clinit order (seen in
+the `Tracked` line).
 `TestCorpus/InterfaceMethods` compares every line and the exit code with the
 JVM.
 
@@ -1775,3 +1777,46 @@ returning 0, and the default uncaught exception handler is consulted for the
 main thread and for worker threads (worker failures terminate only that thread;
 main failures exit 1 after hooks). `TestCorpus/{ShutdownHooks,ExitOrdering,
 UncaughtHandler,HookFailure}` compare stdout and exit status with HotSpot.
+
+## Class initialization edge cases (W2)
+
+```
+$ ./build/jc build -o /tmp/classinit testdata/corpus/ClassInit.java && /tmp/classinit
+self=0/42 log=SelfRec,
+cycle=5/5 log=CycleB,CycleA,
+conc=99/99 log=Slow,
+fail1=java.lang.ExceptionInInitializerError/null/true/y/java.lang.IllegalStateException:clinit boom
+fail2=java.lang.NoClassDefFoundError/Could not initialize class ClassInit$Failing/true/true
+err1=java.lang.AssertionError/error boom/true
+err2=java.lang.NoClassDefFoundError/Could not initialize class ClassInit$FailingError
+sub1=java.lang.ExceptionInInitializerError/java.lang.IllegalArgumentException:base boom
+sub2=java.lang.NoClassDefFoundError/Could not initialize class ClassInit$BadSub
+base=java.lang.NoClassDefFoundError/Could not initialize class ClassInit$BadBase
+badLog=
+implNo=ImplNoDefault,
+implWith=WithDefault,ImplWithDefault,
+subNo=1 log=SubNoDefault,
+subWith=1 log=SubWithDefault,
+noDef=1 log=NoDefault,
+implChain=BaseDefault,MidDefault,ImplChain,
+inheritedIface=1 log=ParentField,
+inheritedClass=1 log=BaseField,
+```
+
+`jc_ensure_class` keeps a per-class state record (uninitialized, running with
+owner thread, done, failed) and holds no lock while the initializer body runs.
+Recursive requests on the owning thread return immediately, other threads wait
+on a condition variable, and superclass/default-interface initialization runs
+before `<clinit>`. A failure records the error as erroneous state: subsequent
+active use throws `NoClassDefFoundError` with `Could not initialize class ...`;
+the first failure rethrows `Error` subclasses unchanged and wraps other
+throwables in `ExceptionInInitializerError` with the original cause.
+`Throwable.getCause`/`initCause` and
+`ExceptionInInitializerError.getException` are available to inspect the wrap.
+Interface initialization does not initialize superinterfaces, while class
+initialization initializes only superinterfaces that declare default methods
+in superinterface-first order. Inherited static field access triggers
+initialization of the declaring class/interface, and reflective class
+initialization (`Class.forName` with initialize=true, static member access)
+uses the same state machine. `TestCorpus/ClassInit` compares every line and
+the exit code with the JVM.

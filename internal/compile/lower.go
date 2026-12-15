@@ -1003,7 +1003,8 @@ func (l *lowerer) emitGetstatic(in classfile.Instr, after []byte) error {
 	if err != nil {
 		return err
 	}
-	l.ensureInit(owner)
+	l.setPC(in.PC)
+	l.ensureInit(sf.Owner.Name)
 	l.push(after, l.b.Load("i64", "@"+sf.Sym))
 	return nil
 }
@@ -1017,7 +1018,8 @@ func (l *lowerer) emitPutstatic(in classfile.Instr, before []byte) error {
 	if err != nil {
 		return err
 	}
-	l.ensureInit(owner)
+	l.setPC(in.PC)
+	l.ensureInit(sf.Owner.Name)
 	l.b.Store("i64", l.operand(before, 1), "@"+sf.Sym)
 	return nil
 }
@@ -1116,10 +1118,10 @@ func (l *lowerer) callInvoke(in classfile.Instr, owner, name, desc string, sig c
 		if _, exists := l.w.allocSpecs[specSym]; !exists {
 			l.w.allocSpecs[specSym] = &allocSpec{ci: sc.target.Owner, mi: sc.target, allocPC: sc.allocPC, sym: specSym}
 		}
-		if in.Op == classfile.OpInvokestatic {
-			l.ensureInit(owner)
-		}
 		l.setPC(in.PC)
+		if in.Op == classfile.OpInvokestatic {
+			l.ensureInit(sc.target.Owner.Name)
+		}
 		out := l.callRet(rtype, specSym, append(args, llvm.Arg{Type: "ptr", Val: slot.ptr})...)
 		if sig.Return.Kind == classfile.Void {
 			return "", false, nil
@@ -1136,8 +1138,8 @@ func (l *lowerer) callInvoke(in classfile.Instr, owner, name, desc string, sig c
 		if mi.M == nil || mi.M.Code == nil {
 			return "", false, fmt.Errorf("no implementation for %s.%s%s", owner, name, desc)
 		}
-		l.ensureInit(owner)
 		l.setPC(in.PC)
+		l.ensureInit(mi.Owner.Name)
 		out = l.callRet(rtype, mi.Sym, args...)
 	case classfile.OpInvokespecial:
 		mi, err := l.w.lookupMethod(owner, name, desc)

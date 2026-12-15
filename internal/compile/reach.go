@@ -515,9 +515,8 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						continue
 					}
 					if ci := w.mustClass(owner); ci != nil {
-						addInit(ci)
-						if _, err := w.StaticField(owner, name, desc); err != nil {
-							continue
+						if sf, err := w.StaticField(owner, name, desc); err == nil {
+							addInit(sf.Owner)
 						}
 					}
 				case classfile.OpNew:

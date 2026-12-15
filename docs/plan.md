@@ -19,6 +19,7 @@ fallback that makes 100% coverage achievable.
 | Lowering, i64 slots, `mem2reg` | done (`internal/compile/lower.go`) |
 | Reachability (only reachable methods) | done (`internal/compile/reach.go`) |
 | Layout, vtables, itables, lazy clinit | done (`internal/compile/world.go`) |
+| Class initialization edge cases | done (W2: per-class runtime state machine with recursive/concurrent init, erroneous state, `ExceptionInInitializerError`/`NoClassDefFoundError`, interface/superinterface rules, reflection init) |
 | Exceptions (`setjmp` frames, pc dispatch) | done |
 | Runtime primitives | `runtime/jc_runtime.c` |
 | Regex, big numbers | `runtime/jc_regex.c`, `runtime/jc_big.c` |
@@ -330,7 +331,7 @@ board; todo/backlog columns):
   interpreter/JIT fallback for arbitrary runtime bytecode.
 - **VM semantics**: complete Thread API and interrupt semantics, daemon
   threads, thread groups/context loader, shutdown hooks, uncaught handlers;
-  class initialization edge cases; construction-time stack traces and real
+  construction-time stack traces and real
   suppressed exceptions; JMM/volatile/final semantics; Cleaner, class
   unloading, per-loader metadata lifetime; large heaps and GC observability;
   virtual threads (Loom).

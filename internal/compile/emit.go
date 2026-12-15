@@ -17,7 +17,7 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 		return nil, err
 	}
 	w.allocSpecs = map[string]*allocSpec{}
-	mod.AddType("%jc_class = type { ptr, ptr, i32, i32, i32, i32, ptr, ptr, ptr, i32, i32, ptr, ptr, i32, i32 }")
+	mod.AddType("%jc_class = type { ptr, ptr, i32, i32, i32, i32, ptr, ptr, ptr, i32, i32, ptr, ptr, i32, i32, ptr }")
 	mod.AddType("%jc_iface_method = type { ptr, ptr, ptr }")
 	mod.AddType("%jc_iface_map = type { ptr, i32, i32, ptr }")
 	mod.AddType("%jc_run_entry = type { ptr, ptr }")
@@ -160,6 +160,7 @@ func declareRuntime(m *llvm.Module) {
 	list := []fn{
 		{"jc_init", "void", nil},
 		{"jc_register_classes", "void", []string{"ptr", "i32"}},
+		{"jc_ensure_class", "void", []string{"ptr"}},
 		{"jc_exit", "void", []string{"i32"}},
 		{"jc_shutdown", "void", nil},
 		{"jc_runtime_getRuntime", "i64", nil},
@@ -503,6 +504,9 @@ func declareRuntime(m *llvm.Module) {
 		{"jc_throwable_init_obj", "void", []string{"i64", "i64"}},
 		{"jc_throwable_init_cause", "void", []string{"i64", "i64", "i64"}},
 		{"jc_throwable_getMessage", "i64", []string{"i64"}},
+		{"jc_throwable_getCause", "i64", []string{"i64"}},
+		{"jc_throwable_initCause", "i64", []string{"i64", "i64"}},
+		{"jc_eie_init_cause", "void", []string{"i64", "i64"}},
 		{"jc_throwable_to_string", "i64", []string{"i64"}},
 		{"jc_print_stack_trace", "void", []string{"i64"}},
 		{"jc_throw", "void", []string{"i64"}},
@@ -1326,6 +1330,7 @@ func declareRuntime(m *llvm.Module) {
 
 		{"jc_register_reflection", "void", []string{"ptr", "i32"}},
 		{"jc_reflect_forName", "i64", []string{"i64"}},
+		{"jc_reflect_forName_init", "i64", []string{"i64", "i32", "i64"}},
 		{"jc_reflect_getDeclaredMethod", "i64", []string{"i64", "i64", "i64"}},
 		{"jc_reflect_getMethod", "i64", []string{"i64", "i64", "i64"}},
 		{"jc_reflect_getDeclaredConstructor", "i64", []string{"i64", "i64"}},
@@ -1889,8 +1894,12 @@ func (w *World) emitClassMeta(m *llvm.Module) {
 					permittedSym(name), len(entries), strings.Join(entries, ", ")))
 			}
 		}
-		m.AddGlobal(fmt.Sprintf("@%s = internal global %%jc_class { ptr %s, %s, i32 %d, i32 %d, i32 %d, i32 %d, %s, %s, %s, i32 %d, i32 0, %s, %s, i32 %d, i32 0 }",
-			classSym(name), nameRef, super, kind, size, vtLen, sealed, vt, comp, ifaces, ifCount, fin, permitted, permittedCount))
+		initRef := "ptr null"
+		if ci.CF != nil && w.InitSet[name] {
+			initRef = "ptr @" + initBodySym(name)
+		}
+		m.AddGlobal(fmt.Sprintf("@%s = internal global %%jc_class { ptr %s, %s, i32 %d, i32 %d, i32 %d, i32 %d, %s, %s, %s, i32 %d, i32 0, %s, %s, i32 %d, i32 0, %s }",
+			classSym(name), nameRef, super, kind, size, vtLen, sealed, vt, comp, ifaces, ifCount, fin, permitted, permittedCount, initRef))
 	}
 }
 
@@ -2005,36 +2014,33 @@ func (w *World) classInitOrder() []*ClassInfo {
 	return out
 }
 
-// emitClassInits emits one guarded initialiser per touched class.
+// emitClassInits emits one initialiser body per touched class plus a wrapper
+// that delegates to the runtime state machine (concurrency, recursion,
+// erroneous state and ExceptionInInitializerError wrapping).
 func (w *World) emitClassInits(m *llvm.Module) {
 	for _, name := range w.Order {
 		ci := w.Classes[name]
 		if ci.CF == nil || !w.InitSet[name] {
 			continue
 		}
-		m.AddGlobal(fmt.Sprintf("@%s = internal global i32 0", initFlagSym(name)))
-		fn := m.Function(ensureSym(name), "void", nil)
-		b := fn.Cur()
-		flag := "@" + initFlagSym(name)
-		v := b.Load("i32", flag)
-		done := b.Icmp("ne", "i32", v, "0")
-		b.CondBr(done, "ret", "run")
-		run := fn.Block("run")
-		run.Store("i32", "1", flag)
+		body := m.Function(initBodySym(name), "void", nil)
+		b := body.Cur()
 		if ci.Sup != nil && ci.Sup.CF != nil && w.InitSet[ci.Sup.Name] {
-			run.CallVoid("@" + ensureSym(ci.Sup.Name))
+			b.CallVoid("@" + ensureSym(ci.Sup.Name))
 		}
 		for _, in := range w.defaultInitIfaces(ci) {
 			if in.CF != nil && w.InitSet[in.Name] {
-				run.CallVoid("@" + ensureSym(in.Name))
+				b.CallVoid("@" + ensureSym(in.Name))
 			}
 		}
 		if ci.Clinit != "" && w.IsReached(ci.Clinit) {
-			run.CallVoid("@" + ci.Clinit)
+			b.CallVoid("@" + ci.Clinit)
 		}
-		run.Br("ret")
-		ret := fn.Block("ret")
-		ret.RetVoid()
+		b.RetVoid()
+		fn := m.Function(ensureSym(name), "void", nil)
+		eb := fn.Cur()
+		eb.CallVoid("@jc_ensure_class", llvm.Arg{Type: "ptr", Val: "@" + classSym(name)})
+		eb.RetVoid()
 	}
 }
 

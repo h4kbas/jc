@@ -164,6 +164,9 @@ var coreClasses = []string{
 	"java/lang/Exception",
 	"java/lang/RuntimeException",
 	"java/lang/Error",
+	"java/lang/LinkageError",
+	"java/lang/ExceptionInInitializerError",
+	"java/lang/NoClassDefFoundError",
 	"java/lang/NullPointerException",
 	"java/lang/ArrayIndexOutOfBoundsException",
 	"java/lang/IndexOutOfBoundsException",
@@ -854,32 +857,37 @@ func hasDefaultMethod(ci *ClassInfo) bool {
 	return false
 }
 
-// defaultInitIfaces returns the transitive superinterfaces in ci's hierarchy
-// that declare default methods, in deterministic declaration order.
+// defaultInitIfaces returns the superinterfaces in a class's hierarchy that
+// declare default methods, ordered so superinterfaces precede subinterfaces.
+// Initializing an interface itself does not initialize its superinterfaces,
+// so interfaces return nil.
 func (w *World) defaultInitIfaces(ci *ClassInfo) []*ClassInfo {
+	if ci == nil || ci.IsIface {
+		return nil
+	}
 	seen := map[string]bool{}
+	done := map[string]bool{}
 	var out []*ClassInfo
-	var walk func(*ClassInfo)
-	walk = func(c *ClassInfo) {
-		if c == nil {
+	var walkIface func(*ClassInfo)
+	walkIface = func(in *ClassInfo) {
+		if in == nil || seen[in.Name] {
 			return
 		}
-		for _, in := range c.Ifaces {
-			if in == nil || seen[in.Name] {
-				continue
-			}
-			seen[in.Name] = true
-			if hasDefaultMethod(in) {
-				out = append(out, in)
-			}
-			walk(in)
+		seen[in.Name] = true
+		for _, sup := range in.Ifaces {
+			walkIface(sup)
+		}
+		if done[in.Name] {
+			return
+		}
+		done[in.Name] = true
+		if hasDefaultMethod(in) {
+			out = append(out, in)
 		}
 	}
-	if ci.IsIface {
-		walk(ci)
-	} else {
-		for c := ci; c != nil; c = c.Sup {
-			walk(c)
+	for c := ci; c != nil; c = c.Sup {
+		for _, in := range c.Ifaces {
+			walkIface(in)
 		}
 	}
 	return out
@@ -1154,7 +1162,25 @@ func (w *World) StaticField(owner, name, desc string) (*StaticField, error) {
 	if ci == nil {
 		return nil, fmt.Errorf("unknown class %s", owner)
 	}
-	if sf, ok := ci.Statics[name+desc]; ok {
+	key := name + desc
+	seen := map[string]bool{}
+	var find func(*ClassInfo) *StaticField
+	find = func(c *ClassInfo) *StaticField {
+		if c == nil || seen[c.Name] {
+			return nil
+		}
+		seen[c.Name] = true
+		if sf, ok := c.Statics[key]; ok {
+			return sf
+		}
+		for _, in := range c.Ifaces {
+			if sf := find(in); sf != nil {
+				return sf
+			}
+		}
+		return find(c.Sup)
+	}
+	if sf := find(ci); sf != nil {
 		return sf, nil
 	}
 	return nil, fmt.Errorf("no static field %s.%s:%s", owner, name, desc)
@@ -1228,6 +1254,8 @@ func permittedSym(name string) string { return "PERM_" + mangle(name) }
 func initFlagSym(name string) string { return "JC_IF_" + mangle(name) }
 
 func ensureSym(name string) string { return "JC_ENSURE_" + mangle(name) }
+
+func initBodySym(name string) string { return "JC_INIT_" + mangle(name) }
 
 func vtableSym(name string) string { return "VT_" + mangle(name) }
 
