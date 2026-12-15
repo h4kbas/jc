@@ -253,6 +253,8 @@ func init() {
 			Methods: [][2]string{{"compareTo", "(Ljava/lang/Object;)I"}}},
 		"java/lang/Runnable": {Name: "java/lang/Runnable", Super: "java/lang/Object", IsIface: true,
 			Methods: [][2]string{{"run", "()V"}}},
+		"java/lang/Thread$UncaughtExceptionHandler": {Name: "java/lang/Thread$UncaughtExceptionHandler", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"uncaughtException", "(Ljava/lang/Thread;Ljava/lang/Throwable;)V"}}},
 		"java/lang/Iterable": {Name: "java/lang/Iterable", Super: "java/lang/Object", IsIface: true,
 			Methods: [][2]string{{"iterator", "()Ljava/util/Iterator;"}}},
 		"java/lang/CharSequence": {Name: "java/lang/CharSequence", Super: "java/lang/Object", IsIface: true,
@@ -330,6 +332,7 @@ var builtinDefs = map[string]builtinDef{
 	"java/lang/Class":             {Name: "java/lang/Class", Super: "java/lang/Object", Size: 8},
 	"java/io/PrintStream":         {Name: "java/io/PrintStream", Super: "java/lang/Object", Size: 16},
 	"java/lang/System":            {Name: "java/lang/System", Super: "java/lang/Object", Size: 8},
+	"java/lang/Runtime":           {Name: "java/lang/Runtime", Super: "java/lang/Object", Size: 8},
 	"java/lang/Math":              {Name: "java/lang/Math", Super: "java/lang/Object", Size: 8},
 	"java/lang/Integer":           {Name: "java/lang/Integer", Super: "java/lang/Number", Size: 16},
 	"java/lang/Long":              {Name: "java/lang/Long", Super: "java/lang/Number", Size: 16},
@@ -620,6 +623,11 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add(sys, "currentTimeMillis", "()J", &Intrinsic{Sym: "jc_system_currentTimeMillis", Ret: "i64"})
 	add(sys, "nanoTime", "()J", &Intrinsic{Sym: "jc_system_nanoTime", Ret: "i64"})
 	add(sys, "exit", "(I)V", &Intrinsic{Sym: "jc_exit", Ret: "void", Params: []string{"i32"}})
+	// java.lang.Runtime shutdown lifecycle
+	rt := "java/lang/Runtime"
+	add(rt, "getRuntime", "()Ljava/lang/Runtime;", &Intrinsic{Sym: "jc_runtime_getRuntime", Ret: "i64", Requires: []string{rt}})
+	add(rt, "addShutdownHook", "(Ljava/lang/Thread;)V", &Intrinsic{Sym: "jc_runtime_addShutdownHook", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/Thread", "java/lang/Runnable"}})
+	add(rt, "removeShutdownHook", "(Ljava/lang/Thread;)Z", &Intrinsic{Sym: "jc_runtime_removeShutdownHook", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/Thread", "java/lang/Runnable"}})
 	add(sys, "gc", "()V", &Intrinsic{Sym: "jc_system_gc", Ret: "void"})
 	add(sys, "runFinalization", "()V", &Intrinsic{Sym: "jc_system_runFinalization", Ret: "void"})
 	add(sys, "arraycopy", "(Ljava/lang/Object;ILjava/lang/Object;II)V", &Intrinsic{Sym: "jc_arraycopy", Ret: "void", Params: []string{"i64", "i32", "i64", "i32", "i32"}})
@@ -1357,7 +1365,10 @@ func buildIntrinsics() map[string]*Intrinsic {
 	thd("isDaemon", "()Z", "jc_thread_isDaemon", "i32")
 	thd("setPriority", "(I)V", "jc_thread_noop", "void", "i32")
 	thd("getPriority", "()I", "jc_thread_priority", "i32")
-	thd("setUncaughtExceptionHandler", "(Ljava/lang/Thread$UncaughtExceptionHandler;)V", "jc_thread_noop", "void", "i64")
+	thd("setUncaughtExceptionHandler", "(Ljava/lang/Thread$UncaughtExceptionHandler;)V", "jc_thread_setUncaughtExceptionHandler", "void", "i64")
+	thd("getUncaughtExceptionHandler", "()Ljava/lang/Thread$UncaughtExceptionHandler;", "jc_thread_getUncaughtExceptionHandler", "i64")
+	add("java/lang/Thread", "setDefaultUncaughtExceptionHandler", "(Ljava/lang/Thread$UncaughtExceptionHandler;)V", &Intrinsic{Sym: "jc_thread_setDefaultUncaughtExceptionHandler", Ret: "void", Params: []string{"i64"}})
+	add("java/lang/Thread", "getDefaultUncaughtExceptionHandler", "()Ljava/lang/Thread$UncaughtExceptionHandler;", &Intrinsic{Sym: "jc_thread_getDefaultUncaughtExceptionHandler", Ret: "i64"})
 	thd("setContextClassLoader", "(Ljava/lang/ClassLoader;)V", "jc_thread_noop", "void", "i64")
 	thd("getContextClassLoader", "()Ljava/lang/ClassLoader;", "jc_null_obj", "i64")
 

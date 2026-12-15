@@ -18,6 +18,10 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/Core.java` | 1 class | Java 8 | exact stdout | generics, collections, exceptions, inner classes |
 | `testdata/corpus/IoBasics.java` | 1 class | Java 8 | exact stdout | `File`, text/byte streams, `PrintWriter`, `System.in`, `String.format` |
 | `testdata/corpus/ThreadsBasics.java` | 3 classes | Java 8 | exact stdout | threads, monitors, `wait`/`notify`, synchronized methods |
+| `testdata/corpus/ShutdownHooks.java` | 1 class | Java 8 | exact stdout | `Runtime.add/removeShutdownHook`, duplicate/null rejection, default uncaught handler get/set, normal-exit hooks |
+| `testdata/corpus/ExitOrdering.java` | 1 class | Java 8 | exact stdout | `System.exit` status code, hooks before termination, no return |
+| `testdata/corpus/UncaughtHandler.java` | 1 class | Java 8 | exact stdout | default uncaught exception handler on worker and main threads, hooks after uncaught main |
+| `testdata/corpus/HookFailure.java` | 1 class | Java 8 | exact stdout | throwing shutdown hook does not stop remaining hooks or change exit status |
 | `testdata/corpus/LambdaBasics.java` | 8 classes | Java 8 | exact stdout | lambdas, capturing lambdas, static/bound/unbound/constructor method references, boxing bridges |
 | `testdata/corpus/InterfaceMethods.java` | 18 classes | Java 8 | exact stdout | default/static interface methods, `Interface.super`/class `super` calls, inherited and overridden defaults, interface/class bridges, default-method initialization |
 | `testdata/corpus/CollectionsText.java` | 5 classes | Java 8 | exact stdout | collection utilities and views, `TreeMap`/`TreeSet`/`LinkedList`/`ArrayDeque`, `Optional`, text/regex APIs, formatted output, parser/templating pass |
@@ -135,11 +139,18 @@ Runtime classes:
 - `java.lang.Math` and `StrictMath` (trig, log/exp, pow, hypot, rounding,
   `ulp`, `toRadians`, `IEEEremainder`)
 - `java.lang.System` (`out`, `err`, `in`, `arraycopy`, `getProperty`,
-  `getenv`, `currentTimeMillis`, `nanoTime`, `exit`, `gc`)
+  `getenv`, `currentTimeMillis`, `nanoTime`, `exit`, `gc`); `exit` runs
+  registered shutdown hooks before terminating
+- `java.lang.Runtime`: `getRuntime`, `addShutdownHook`/`removeShutdownHook`
+  (duplicate, null and shutdown-in-progress checks); hooks also run on normal
+  main return, and a throwing hook does not stop the remaining hooks
 - `java.lang.Thread`: `start`, `run`, `join`, `sleep`, `yield`,
   `currentThread`, `getName`/`setName`, `isAlive`, `interrupt`,
-  `isInterrupted`, `getId`, daemon flags; `synchronized` blocks, synchronized
-  methods, `Object.wait/notify/notifyAll` with real kernel-thread monitors
+  `isInterrupted`, `getId`, daemon flags; `set/getDefaultUncaughtExceptionHandler`
+  and per-thread `set/getUncaughtExceptionHandler` (worker uncaught exceptions
+  invoke the handler or print and terminate only that thread); `synchronized`
+  blocks, synchronized methods, `Object.wait/notify/notifyAll` with real
+  kernel-thread monitors
 - `java.lang.ref`: `WeakReference`, `SoftReference` and `PhantomReference`
   (`get`, `clear`, `isEnqueued`, `enqueue`; phantom `get` is always null),
   `ReferenceQueue` (`poll`, blocking `remove`, timed `remove`); referents are

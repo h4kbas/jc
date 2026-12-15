@@ -946,6 +946,35 @@ than allocation. `TestAllocationCache` checks object/array integrity, weak
 clearing for an object sharing a size class with live objects, and finalization;
 `TestReferencesAndFinalization` and `TestThreadGCStress` stay green.
 
+## Link-time optimization and PGO (W10)
+
+`-lto` compiles the runtime C sources to LLVM bitcode, links them with the
+generated Java IR into one module, runs `opt -O<level>`, then emits the object
+with `llc`. `-pgo generate` runs the same merged module through
+`pgo-instr-gen,instrprof`; the instrumented binary writes a `.profraw` file
+(default `<output>.profraw`, overridable with `-pgo-out` or
+`LLVM_PROFILE_FILE`). `-pgo <path>` accepts `.profdata`, or merges `.profraw`
+with `llvm-profdata`, and runs `pgo-instr-use` before the optimization pipeline.
+
+```
+$ ./build/jc build -lto -o hello-lto examples/hello/Hello.java
+$ ./hello-lto
+hello from jc
+$ ./build/jc build -pgo generate -o hello-gen examples/hello/Hello.java
+$ ./hello-gen
+hello from jc
+$ ls hello-gen.profraw
+$ ./build/jc build -pgo hello-gen.profraw -o hello-pgo examples/hello/Hello.java
+$ ./hello-pgo
+hello from jc
+```
+
+Methods with exception handlers keep local/stack slots volatile so LLVM's
+full optimizer cannot promote them to SSA values across `setjmp`/`longjmp`;
+`TestLTOAndPGO` builds and runs the LTO, instrumented and profile-optimized
+variants of a program with a live local across `try`/`catch` and a hot loop,
+and verifies the instrumented run creates its baked profile.
+
 ## LinkedBlockingDeque (W2 follow-up)
 
 ```
@@ -1696,3 +1725,28 @@ renames the result into place. The binary keeps its `LC_UUID` and ad-hoc
 signature, so modern dyld accepts it while artifacts stay byte-identical across
 output names. `TestDeterministicBuild` also executes the resulting binary to
 catch linker/signature regressions.
+
+## Shutdown hooks and uncaught handlers (W2)
+
+```
+$ ./build/jc build -o hooks testdata/corpus/ShutdownHooks.java && ./hooks
+removed=true
+again=false
+dup
+null
+default-same=true
+default-cleared=true
+main-done
+sub-hook:exit-hook
+```
+
+`Runtime.addShutdownHook`/`removeShutdownHook` maintain an identity set of
+unstarted `Thread` hooks and reject null, duplicate, already-started and
+shutdown-in-progress calls. Hook threads run through the same virtual/interface
+`run()` dispatch as normal threads; the runner catches and reports hook
+exceptions so remaining hooks still execute. `System.exit(code)` runs hooks
+before `exit(code)`, normal return from `main` runs them via `jc_shutdown` before
+returning 0, and the default uncaught exception handler is consulted for the
+main thread and for worker threads (worker failures terminate only that thread;
+main failures exit 1 after hooks). `TestCorpus/{ShutdownHooks,ExitOrdering,
+UncaughtHandler,HookFailure}` compare stdout and exit status with HotSpot.
