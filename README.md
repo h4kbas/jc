@@ -89,6 +89,33 @@ The archive is rebuilt automatically when any runtime `.c`/`.h` changes. Host
 archives link against Boehm GC; cross-target archives are built with
 `-DJC_NO_GC` (see [Cross compilation](#cross-compilation)).
 
+### Link-time and profile-guided optimization
+
+`-lto` compiles the C runtime to LLVM bitcode, links it with the generated Java
+IR into one module, optimizes that module with `opt`, and emits the result. LLVM
+can then inline and specialize runtime helpers at their Java call sites.
+`-pgo` uses the same merged-bitcode path with profile instrumentation:
+
+```sh
+# LTO across generated IR and the C runtime
+./build/jc build -lto -o hello examples/hello/Hello.java
+
+# Instrumented build; writes hello-gen.profraw by default
+./build/jc build -pgo generate -o hello-gen examples/hello/Hello.java
+./hello-gen
+# For a custom path: -pgo-out /tmp/hello.profraw, or set LLVM_PROFILE_FILE.
+
+# Optimize using the profile (.profdata, .profraw, or a directory of .profraw)
+./build/jc build -pgo hello-gen.profraw -o hello-pgo examples/hello/Hello.java
+```
+
+`-pgo <path>` accepts `.profdata` files directly and merges `.profraw` input
+with `llvm-profdata` automatically. `-pgo auto` uses `default.pgo` if present.
+`-pgo-generate`, `-pgo-use <path>` and `-pgo-out <path>` are aliases for the
+corresponding forms. Profile generation requires the host target; `-lto` also
+supports cross targets through zig-compiled runtime bitcode. `-runtime-lib`
+cannot be combined with `-lto` or PGO.
+
 ### Value representation
 
 Every JVM local and operand stack slot is an `i64` LLVM alloca. Primitives use

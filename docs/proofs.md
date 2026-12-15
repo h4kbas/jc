@@ -946,6 +946,35 @@ than allocation. `TestAllocationCache` checks object/array integrity, weak
 clearing for an object sharing a size class with live objects, and finalization;
 `TestReferencesAndFinalization` and `TestThreadGCStress` stay green.
 
+## Link-time optimization and PGO (W10)
+
+`-lto` compiles the runtime C sources to LLVM bitcode, links them with the
+generated Java IR into one module, runs `opt -O<level>`, then emits the object
+with `llc`. `-pgo generate` runs the same merged module through
+`pgo-instr-gen,instrprof`; the instrumented binary writes a `.profraw` file
+(default `<output>.profraw`, overridable with `-pgo-out` or
+`LLVM_PROFILE_FILE`). `-pgo <path>` accepts `.profdata`, or merges `.profraw`
+with `llvm-profdata`, and runs `pgo-instr-use` before the optimization pipeline.
+
+```
+$ ./build/jc build -lto -o hello-lto examples/hello/Hello.java
+$ ./hello-lto
+hello from jc
+$ ./build/jc build -pgo generate -o hello-gen examples/hello/Hello.java
+$ ./hello-gen
+hello from jc
+$ ls hello-gen.profraw
+$ ./build/jc build -pgo hello-gen.profraw -o hello-pgo examples/hello/Hello.java
+$ ./hello-pgo
+hello from jc
+```
+
+Methods with exception handlers keep local/stack slots volatile so LLVM's
+full optimizer cannot promote them to SSA values across `setjmp`/`longjmp`;
+`TestLTOAndPGO` builds and runs the LTO, instrumented and profile-optimized
+variants of a program with a live local across `try`/`catch` and a hot loop,
+and verifies the instrumented run creates its baked profile.
+
 ## LinkedBlockingDeque (W2 follow-up)
 
 ```
