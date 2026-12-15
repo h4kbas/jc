@@ -198,6 +198,7 @@ func declareRuntime(m *llvm.Module) {
 		{"jc_instanceof", "i32", []string{"i64", "ptr"}},
 		{"jc_checkcast", "i64", []string{"i64", "ptr"}},
 		{"jc_itab_lookup", "ptr", []string{"ptr", "ptr", "ptr", "ptr"}},
+		{"jc_ic_resolve", "ptr", []string{"ptr", "ptr", "ptr", "ptr", "ptr"}},
 		{"jc_string_from_utf8", "i64", []string{"ptr", "i32"}},
 		{"jc_str_length", "i32", []string{"i64"}},
 		{"jc_str_charAt", "i32", []string{"i64", "i32"}},

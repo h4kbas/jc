@@ -192,6 +192,7 @@ int32_t jc_switch_type(int64_t target, int32_t restart, const jc_switch_label *l
 int32_t jc_switch_enum(int64_t target, int32_t restart, const jc_switch_label *labels, int32_t count);
 void *jc_itab_lookup(jc_class *k, jc_class *iface, const char *name, const char *desc);
 void *jc_itab_lookup_opt(jc_class *k, jc_class *iface, const char *name, const char *desc);
+void *jc_ic_resolve(jc_class *k, jc_class *iface, const char *name, const char *desc, void **cache);
 jc_class *jc_class_for_name(const char *name);
 
 /* strings */

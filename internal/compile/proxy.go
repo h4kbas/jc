@@ -121,7 +121,7 @@ func (w *World) emitProxyBody(m *llvm.Module, pm *proxyMethod) error {
 	}
 	fn := m.Function(pm.sym, ret, params)
 	b := fn.Cur()
-	l := &lowerer{w: w, ci: w.ProxyClass, fn: fn, b: b}
+	l := &lowerer{w: w, ci: w.ProxyClass, fn: fn, mod: m, b: b}
 
 	objClass := w.mustClass("[Ljava/lang/Object;")
 	if objClass == nil {

@@ -1000,6 +1000,34 @@ void *jc_itab_lookup(jc_class *k, jc_class *iface, const char *name, const char 
   abort();
 }
 
+/* Per-call-site inline cache entries. The generated code reads the published
+   entry atomically, compares its receiver class, and loads the function
+   pointer; only misses call back into this resolver. A site keeps its first
+   cached receiver class, so polymorphic sites miss without allocating. */
+typedef struct jc_ic_entry {
+  jc_class *klass;
+  void *fn;
+} jc_ic_entry;
+
+void *jc_ic_resolve(jc_class *k, jc_class *iface, const char *name, const char *desc, void **cache) {
+  jc_ic_entry *e = __atomic_load_n((jc_ic_entry **)cache, __ATOMIC_ACQUIRE);
+  if (e && e->klass == k) return e->fn;
+  void *fn = jc_itab_lookup(k, iface, name, desc);
+  if (!e) {
+    jc_ic_entry *n = (jc_ic_entry *)GC_MALLOC(sizeof(jc_ic_entry));
+    n->klass = k;
+    n->fn = fn;
+    jc_ic_entry *expected = NULL;
+    if (!__atomic_compare_exchange_n((jc_ic_entry **)cache, &expected, n, 0,
+                                     __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)) {
+      /* Another thread installed an entry; if it is the same class its
+         function pointer is identical, otherwise keep resolving dynamically. */
+      if (expected && expected->klass == k) return expected->fn;
+    }
+  }
+  return fn;
+}
+
 /* ---------------------------------------------------------------- strings */
 
 static uint16_t *utf16_dup(const uint8_t *s, int32_t n, int32_t *out_len) {

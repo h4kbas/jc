@@ -975,6 +975,31 @@ full optimizer cannot promote them to SSA values across `setjmp`/`longjmp`;
 variants of a program with a live local across `try`/`catch` and a hot loop,
 and verifies the instrumented run creates its baked profile.
 
+## CHA calls, interface inline caches and bounds-check elimination (W10)
+
+Virtual call sites now also bind directly when every concrete subtype in the
+closed world resolves the method to the same implementation (for example an
+inherited base-class method shared by all subclasses). Remaining dynamic
+interface sites use a per-call-site inline cache: generated code atomically
+loads an immutable `{klass, fn}` entry, compares the receiver class, and calls
+the cached function pointer; only misses call `jc_ic_resolve`, which looks up
+the interface table and publishes the first entry without allocating on
+polymorphic misses.
+
+Bounds-check elimination is a conservative must-analysis over bytecode CFG
+states. It tracks non-negative int locals, `idx < array.length` facts from
+branch comparisons and int locals holding an array-length copy. Stores,
+increments that could wrap, ref reassignments and exception handler entries
+kill or omit facts. `arrayPtr` then drops the upper/lower check when proven and
+still keeps the null check and any unproven bound.
+
+`TestW10CallsAndBounds` verifies the IR: the CHA call is a direct
+`M_Base__shared` call, the interface call contains `@jc_ic_resolve`, the
+ascending loop `sum` has no `@jc_throw_index`, and unchecked `oob` retains it.
+`TestCorpus/DispatchBounds` compares polymorphic calls, inherited dispatch,
+ascending loops (direct length and length-local), writes and caught negative /
+upper-bound exceptions against HotSpot.
+
 ## LinkedBlockingDeque (W2 follow-up)
 
 ```
