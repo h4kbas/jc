@@ -888,6 +888,36 @@ after:  real 10.85, 10.86, 10.94
 ~13% on this benchmark. `make verify` green; corpus output unchanged
 (including char/short/float/double arrays and out-of-bounds messages).
 
+## Per-thread allocation cache (W10)
+
+`jc_alloc`, `jc_newarray`, string creation and `StringBuilder` buffers now take
+small blocks (<=512 bytes) from a per-thread free-list cache filled with
+`GC_malloc_many` batches, instead of calling Boehm's allocation lock for every
+small object. We use Boehm's batch free lists rather than carving Java objects
+out of one large slab: every cached block remains an independently collected
+Boehm object, so `WeakReference`/`SoftReference`/`PhantomReference` disappear at
+the right granularity and per-object `finalize()` registration still works.
+Cached lists are rooted through a global cache list, and a pthread key
+destructor removes a thread's cache when it exits so leftover blocks can be
+collected. `jc_init` also tunes Boehm before initialization: free-space divisor
+2, full-collection frequency 20, a 1 MiB minimum allocation interval, no
+incremental time limit, and an initial 4 MiB heap.
+
+Microbenchmark: 8 rounds of 3,000,000 small `Node` allocations plus 3,000,000
+`long[4]` arrays, same checksum `40499986500000` (Linux x86_64):
+
+```
+before: 1320, 1302, 1397 ms
+after:   415,  411,  425 ms
+```
+
+JBox2D bench (801 bodies, 900 steps, checksum `4617.079106178251`) is unchanged
+(about 8.2 s here); GC stats show only ~6 collections and a few milliseconds of
+collector time, so that workload is dominated by array/helper dispatch rather
+than allocation. `TestAllocationCache` checks object/array integrity, weak
+clearing for an object sharing a size class with live objects, and finalization;
+`TestReferencesAndFinalization` and `TestThreadGCStress` stay green.
+
 ## LinkedBlockingDeque (W2 follow-up)
 
 ```
