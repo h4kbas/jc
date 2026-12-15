@@ -3,14 +3,26 @@ package compile
 import (
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 
 	"github.com/h4kbas/jc/internal/classfile"
 	"github.com/h4kbas/jc/internal/llvm"
 )
 
+// lowerOpts customises a lowered function. It is used to emit specialized
+// factory clones that write their returned object into a caller stack slot.
+type lowerOpts struct {
+	sym     string
+	allocPC int
+}
+
 // LowerMethod emits one Java method as LLVM IR.
 func LowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module) error {
+	return lowerMethod(w, ci, mi, mod, nil)
+}
+
+func lowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module, opts *lowerOpts) error {
 	cf := ci.CF
 	m := mi.M
 	if m.Code == nil {
@@ -31,13 +43,33 @@ func LowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module) erro
 	for range mi.Sig.Params {
 		params = append(params, llvm.Arg{Type: "i64"})
 	}
-	fn := mod.Function(mi.Sym, ret, params)
+	fnSym := mi.Sym
+	allocPtr := ""
+	if opts != nil {
+		if opts.sym != "" {
+			fnSym = opts.sym
+		}
+		if opts.allocPC >= 0 {
+			allocPtr = fmt.Sprintf("%%a%d", len(params))
+			params = append(params, llvm.Arg{Type: "ptr"})
+		}
+	}
+	fn := mod.Function(fnSym, ret, params)
 	l := &lowerer{
 		w: w, ci: ci, cf: cf, mi: mi, a: an, fn: fn,
 		maxLocals: int(m.Code.MaxLocals), maxStack: int(m.Code.MaxStack),
 		labels: map[int]string{}, hasHandlers: len(m.Code.Exceptions) > 0,
-		traceOn: w.Traces,
+		traceOn: w.Traces, stackAllocs: map[int]*stackAlloc{},
+		stackCalls: map[int]callStackSite{}, allocPtrs: map[int]string{},
 	}
+	if opts != nil && opts.allocPC >= 0 && allocPtr != "" {
+		l.allocPtrs[opts.allocPC] = allocPtr
+	}
+	plan, err := w.analyzeMethodEscape(ci, mi, an)
+	if err != nil {
+		return err
+	}
+	stackSites := plan.newSites
 	if w.Traces {
 		l.lines = map[int]int{}
 		for pc, line := range m.Code.LineNumberTable(cf.Pool) {
@@ -52,6 +84,30 @@ func LowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module) erro
 	l.stackP = entry.Alloca(l.stackType, "stack")
 	if l.hasHandlers || l.w.Traces {
 		l.frameP = entry.Alloca("ptr", "frame")
+	}
+	if len(stackSites) > 0 || len(plan.callSites) > 0 {
+		allSites := map[int]int{}
+		for pc, site := range stackSites {
+			allSites[pc] = site.size
+		}
+		for pc, site := range plan.callSites {
+			allSites[pc] = site.size
+			l.stackCalls[pc] = site
+		}
+		pcs := make([]int, 0, len(allSites))
+		for pc := range allSites {
+			pcs = append(pcs, pc)
+		}
+		sort.Ints(pcs)
+		for _, pc := range pcs {
+			words := (allSites[pc] + 7) / 8
+			if words < 1 {
+				words = 1
+			}
+			name := l.fn.Tmp()
+			entry.Raw("%s = alloca [%d x i64], align 8", name, words)
+			l.stackAllocs[pc] = &stackAlloc{ptr: name, words: words}
+		}
 	}
 
 	// Copy parameters into local slots.
@@ -172,6 +228,12 @@ type lowerer struct {
 	// syncMon holds the monitor object of a synchronized method, empty when
 	// the method is not synchronized.
 	syncMon string
+	// stackAllocs maps new and factory-call PCs proven non-escaping to stack slots.
+	stackAllocs map[int]*stackAlloc
+	// stackCalls maps factory call PCs that use a specialized callee and slot.
+	stackCalls map[int]callStackSite
+	// allocPtrs maps new PCs in a specialized clone to the hidden stack-slot arg.
+	allocPtrs map[int]string
 }
 
 func (l *lowerer) label(pc int) string {
@@ -658,6 +720,29 @@ func (l *lowerer) emit(in classfile.Instr) error {
 			return fmt.Errorf("class %s", name)
 		}
 		l.ensureInit(name)
+		if ptr, ok := l.allocPtrs[in.PC]; ok {
+			cls := l.w.mustClass(name)
+			words := (cls.Size + 7) / 8
+			if words < 1 {
+				words = 1
+			}
+			for w := 0; w < words; w++ {
+				p := l.b.GEP1("i8", ptr, fmt.Sprint(w*8))
+				l.b.Store("i64", "0", p)
+			}
+			l.b.Store("ptr", "@"+classSym(name), ptr)
+			l.push(after, l.fromPtr(ptr))
+			break
+		}
+		if sa := l.stackAllocs[in.PC]; sa != nil {
+			for w := 0; w < sa.words; w++ {
+				p := l.b.GEP1("i8", sa.ptr, fmt.Sprint(w*8))
+				l.b.Store("i64", "0", p)
+			}
+			l.b.Store("ptr", "@"+classSym(name), sa.ptr)
+			l.push(after, l.fromPtr(sa.ptr))
+			break
+		}
 		sym := "jc_alloc"
 		res := l.callRet("ptr", sym, llvm.Arg{Type: "ptr", Val: "@" + classSym(name)})
 		l.push(after, l.fromPtr(res))
@@ -1068,6 +1153,22 @@ func (l *lowerer) callInvoke(in classfile.Instr, owner, name, desc string, sig c
 		args = append(args, llvm.Arg{Type: "i64", Val: v})
 	}
 	rtype := retLLVM(sig.Return)
+	if sc, ok := l.stackCalls[in.PC]; ok {
+		slot := l.stackAllocs[in.PC]
+		specSym := sc.target.Sym + "$stk"
+		if _, exists := l.w.allocSpecs[specSym]; !exists {
+			l.w.allocSpecs[specSym] = &allocSpec{ci: sc.target.Owner, mi: sc.target, allocPC: sc.allocPC, sym: specSym}
+		}
+		if in.Op == classfile.OpInvokestatic {
+			l.ensureInit(owner)
+		}
+		l.setPC(in.PC)
+		out := l.callRet(rtype, specSym, append(args, llvm.Arg{Type: "ptr", Val: slot.ptr})...)
+		if sig.Return.Kind == classfile.Void {
+			return "", false, nil
+		}
+		return out, true, nil
+	}
 	var out string
 	switch in.Op {
 	case classfile.OpInvokestatic:

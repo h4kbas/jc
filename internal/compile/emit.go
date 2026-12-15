@@ -13,6 +13,10 @@ import (
 func (w *World) Compile(source string) (*llvm.Module, error) {
 	mod := llvm.NewModule(source)
 	declareRuntime(mod)
+	if err := w.buildEscapeSummaries(); err != nil {
+		return nil, err
+	}
+	w.allocSpecs = map[string]*allocSpec{}
 	mod.AddType("%jc_class = type { ptr, ptr, i32, i32, i32, i32, ptr, ptr, ptr, i32, i32, ptr }")
 	mod.AddType("%jc_iface_method = type { ptr, ptr, ptr }")
 	mod.AddType("%jc_iface_map = type { ptr, i32, i32, ptr }")
@@ -49,6 +53,26 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 		}
 	}
 
+	// Emit any specialized factory clones requested by non-escaping call
+	// sites discovered while lowering (including nested requests from clones).
+	for {
+		var pending []*allocSpec
+		for _, sp := range w.allocSpecs {
+			if !sp.emitted {
+				pending = append(pending, sp)
+			}
+		}
+		if len(pending) == 0 {
+			break
+		}
+		sort.Slice(pending, func(i, j int) bool { return pending[i].sym < pending[j].sym })
+		for _, sp := range pending {
+			sp.emitted = true
+			if err := lowerMethod(w, sp.ci, sp.mi, mod, &lowerOpts{sym: sp.sym, allocPC: sp.allocPC}); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if w.syntheticDirty {
 		// Lambda call sites add closure classes while lowering runs. Their
 		// layout is fixed when the class is created, so only the dispatch

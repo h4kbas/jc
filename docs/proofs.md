@@ -862,6 +862,34 @@ after:  real 10.85, 10.86, 10.94
 ~13% on this benchmark. `make verify` green; corpus output unchanged
 (including char/short/float/double arrays and out-of-bounds messages).
 
+## Escape analysis and stack storage (W10)
+
+Escape analysis runs on reachable bytecode before lowering. It traces
+reference tokens through locals and operand stack slots, merges across branches
+and exception-handler edges, and checks method parameter summaries at direct,
+devirtualized and monomorphic-interface calls. An allocation is eligible for
+stack storage only when it never escapes through a return, field/static/array
+store, monitor, throw, or opaque call; objects with a `finalize()` override and
+builtin/runtime layouts stay on the GC heap. Loop reuse of one stack slot is
+allowed only when the previous instance is dead at the `new` instruction (local
+liveness), so two live instances never alias.
+
+Factory methods whose sole returned value is one fresh allocation (for example
+`new Vec2(...)` returned from a value method) get a specialized `$stk` clone
+taking a caller-owned stack-slot pointer. A direct call uses the clone only
+when the caller's analysis proves the result does not escape; escaping callers
+keep the normal heap-allocating function. `TestEscapeAnalysis` covers local
+objects, fluent/identity aliases, factory calls in loops, a loop retaining the
+previous object, reference fields across `System.gc()`, identity checks,
+escaping stores/returns, and checks the emitted IR has stack storage without
+`jc_alloc` for a non-escaping method. `make verify` remains green.
+
+On the JBox2D bench the compiler selects 8 stack sites, including the per-step
+`BodyDef`/`FixtureDef` loop locals (about 1,600 allocations avoided per run);
+the dominant `Vec2`/`Contact`/`ManifoldPoint` allocations escape into the
+persistent World/Contact graph and correctly remain GC allocations. Output and
+checksum are unchanged (`4617.079106178251`), and timing is within noise.
+
 ## LinkedBlockingDeque (W2 follow-up)
 
 ```
