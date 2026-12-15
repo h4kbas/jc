@@ -612,13 +612,20 @@ func escapeLLVMString(s string) string {
 	return sb.String()
 }
 
-func bakeProfileFilename(path, profilePath string) error {
+func bakeProfileFilename(path, profilePath, triple string) error {
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
 	data := []byte(profilePath)
+	// Match clang's lowering for the target: Mach-O does not support COMDATs
+	// and uses a weak hidden definition instead.
+	if strings.Contains(triple, "apple") || strings.Contains(triple, "darwin") {
+		_, err = fmt.Fprintf(f, "\n@__llvm_profile_filename = weak hidden constant [%d x i8] c\"%s\\00\"\n",
+			len(data)+1, escapeLLVMString(profilePath))
+		return err
+	}
 	_, err = fmt.Fprintf(f, "\n$__llvm_profile_filename = comdat any\n@__llvm_profile_filename = hidden constant [%d x i8] c\"%s\\00\", comdat\n",
 		len(data)+1, escapeLLVMString(profilePath))
 	return err
@@ -674,7 +681,7 @@ func buildMergedObject(o *options, t target, irPath, objPath string, plan pgoPla
 	case "generate":
 		instLL := filepath.Join(tmp, "instrumented.ll")
 		runCmd(o, opt, "-S", "-passes=pgo-instr-gen,instrprof", merged, "-o", instLL)
-		if err := bakeProfileFilename(instLL, plan.out); err != nil {
+		if err := bakeProfileFilename(instLL, plan.out, t.Triple); err != nil {
 			return nil, false, err
 		}
 		compile(instLL)
