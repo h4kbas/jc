@@ -4,6 +4,7 @@
 #include <ctype.h>
 #include <float.h>
 #include <math.h>
+#include <pthread.h>
 #include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -233,12 +234,119 @@ int32_t jc_get_pc(void) { return g_throw_pc; }
 
 /* ---------------------------------------------------------------- init */
 
+/* Per-thread allocation cache. Small objects are handed out from batches
+   obtained with GC_malloc_many instead of taking the collector lock for every
+   allocation. Each block is still an independently collected Boehm object, so
+   weak links and finalizers retain per-object semantics (unlike carving Java
+   objects out of one slab). The global list keeps cached blocks visible to the
+   collector; thread exit removes the cache so its remaining blocks can be
+   collected. */
+#ifndef JC_NO_GC
+#define JC_TLAB_MAX 512
+#define JC_TLAB_GRAIN 16
+#define JC_TLAB_CLASSES (JC_TLAB_MAX / JC_TLAB_GRAIN)
+
+typedef struct jc_tlab {
+  struct jc_tlab *next;
+  void *free_list[JC_TLAB_CLASSES];
+} jc_tlab;
+
+static jc_tlab *g_tlabs;
+static pthread_mutex_t g_tlab_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_key_t g_tlab_key;
+static int32_t g_tlab_key_ready;
+static _Thread_local jc_tlab *tls_tlab;
+
+static void jc_tlab_thread_exit(void *p) {
+  jc_tlab *t = (jc_tlab *)p;
+  tls_tlab = NULL;
+  if (t == NULL) return;
+  pthread_mutex_lock(&g_tlab_lock);
+  jc_tlab **pp = &g_tlabs;
+  while (*pp != NULL && *pp != t) pp = &(*pp)->next;
+  if (*pp == t) *pp = t->next;
+  pthread_mutex_unlock(&g_tlab_lock);
+}
+
+static jc_tlab *jc_tlab_get(void) {
+  jc_tlab *t = tls_tlab;
+  if (t != NULL) return t;
+  t = (jc_tlab *)GC_MALLOC(sizeof(jc_tlab));
+  if (t == NULL) return NULL;
+  pthread_mutex_lock(&g_tlab_lock);
+  t->next = g_tlabs;
+  g_tlabs = t;
+  pthread_mutex_unlock(&g_tlab_lock);
+  tls_tlab = t;
+  if (g_tlab_key_ready) pthread_setspecific(g_tlab_key, t);
+  return t;
+}
+
+static void *jc_tlab_refill(jc_tlab *t, int32_t idx, size_t cls) {
+  void *list = GC_malloc_many(cls);
+  if (list == NULL) return GC_MALLOC(cls);
+  /* GC_malloc_many links blocks through their first word; leave that link
+     intact and clear the rest so cached blocks do not retain stale pointers. */
+  for (void *p = list; p != NULL;) {
+    void *next = *(void **)p;
+    memset((char *)p + sizeof(void *), 0, cls - sizeof(void *));
+    *(void **)p = next;
+    p = next;
+  }
+  void *obj = list;
+  t->free_list[idx] = *(void **)obj;
+  *(void **)obj = NULL;
+  return obj;
+}
+
+static void *jc_gc_alloc(size_t bytes) {
+  if (bytes == 0) bytes = 1;
+  if (bytes <= JC_TLAB_MAX) {
+    jc_tlab *t = tls_tlab;
+    if (t == NULL) t = jc_tlab_get();
+    if (t != NULL) {
+      size_t cls = (bytes + (JC_TLAB_GRAIN - 1)) & ~(size_t)(JC_TLAB_GRAIN - 1);
+      int32_t idx = (int32_t)(cls / JC_TLAB_GRAIN) - 1;
+      void *p = t->free_list[idx];
+      if (p != NULL) {
+        t->free_list[idx] = *(void **)p;
+        *(void **)p = NULL;
+        return p;
+      }
+      return jc_tlab_refill(t, idx, cls);
+    }
+  }
+  return GC_MALLOC(bytes);
+}
+#else
+static void *jc_gc_alloc(size_t bytes) {
+  if (bytes == 0) bytes = 1;
+  return GC_MALLOC(bytes);
+}
+#endif
+
 void jc_init(void) {
+#ifndef JC_NO_GC
+  /* Favor throughput over minimum footprint for the short-lived native
+     programs: keep more free space between collections, avoid frequent full
+     collections, and allow a modest amount of allocation before the first GC.
+     These run before GC_INIT so they override the library defaults. */
+  GC_set_free_space_divisor(2);
+  GC_set_full_freq(20);
+  GC_set_min_bytes_allocd(1024 * 1024);
+  GC_set_time_limit(GC_TIME_UNLIMITED);
+#endif
   GC_INIT();
   jc_net_init();
 #ifndef JC_NO_GC
   /* Generated code may create threads that allocate through the collector. */
   GC_allow_register_threads();
+  if (GC_get_heap_size() < 4u * 1024u * 1024u) {
+    GC_expand_hp(4u * 1024u * 1024u - GC_get_heap_size());
+  }
+  if (pthread_key_create(&g_tlab_key, jc_tlab_thread_exit) == 0) {
+    g_tlab_key_ready = 1;
+  }
 #endif
   bind_builtins();
   jc_ref_init();
@@ -254,7 +362,7 @@ void jc_exit(int32_t code) {
 /* ---------------------------------------------------------------- alloc */
 
 void *jc_alloc(jc_class *k) {
-  jc_object *o = (jc_object *)GC_MALLOC((size_t)k->size);
+  jc_object *o = (jc_object *)jc_gc_alloc((size_t)k->size);
   o->klass = k;
   if (k->finalizer != NULL) jc_finalizer_register(o, k->finalizer);
   return o;
@@ -264,7 +372,7 @@ void *jc_newarray(jc_class *k, int32_t len, int32_t elem_size) {
   if (len < 0) jc_throw_negarr();
   size_t bytes = sizeof(jc_array) + (size_t)len * (size_t)elem_size;
   bytes = (bytes + 7u) & ~(size_t)7u;
-  jc_array *a = (jc_array *)GC_MALLOC(bytes);
+  jc_array *a = (jc_array *)jc_gc_alloc(bytes);
   a->klass = k;
   a->length = len;
   a->elem_size = elem_size;
@@ -776,7 +884,7 @@ void *jc_itab_lookup(jc_class *k, jc_class *iface, const char *name, const char 
 /* ---------------------------------------------------------------- strings */
 
 static uint16_t *utf16_dup(const uint8_t *s, int32_t n, int32_t *out_len) {
-  uint16_t *out = (uint16_t *)GC_MALLOC(sizeof(uint16_t) * (size_t)(n + 1));
+  uint16_t *out = (uint16_t *)jc_gc_alloc(sizeof(uint16_t) * (size_t)(n + 1));
   int32_t o = 0;
   for (int32_t i = 0; i < n;) {
     uint32_t c = s[i++];
@@ -808,7 +916,7 @@ static uint16_t *utf16_dup(const uint8_t *s, int32_t n, int32_t *out_len) {
 
 int64_t jc_string_from_utf8(const char *bytes, int32_t len) {
   int32_t n;
-  jc_string *s = (jc_string *)GC_MALLOC(sizeof(jc_string));
+  jc_string *s = (jc_string *)jc_gc_alloc(sizeof(jc_string));
   s->klass = g_string;
   s->chars = utf16_dup((const uint8_t *)bytes, len, &n);
   s->length = n;
@@ -819,14 +927,14 @@ static void sb_reserve(jc_sb *sb, int32_t extra) {
   if (sb->len + extra + 1 <= sb->cap) return;
   int32_t cap = sb->cap ? sb->cap : 16;
   while (cap < sb->len + extra + 1) cap *= 2;
-  uint16_t *data = (uint16_t *)GC_MALLOC(sizeof(uint16_t) * (size_t)cap);
+  uint16_t *data = (uint16_t *)jc_gc_alloc(sizeof(uint16_t) * (size_t)cap);
   if (sb->data && sb->len) memcpy(data, sb->data, sizeof(uint16_t) * (size_t)sb->len);
   sb->data = data;
   sb->cap = cap;
 }
 
 int64_t jc_sb_new(void) {
-  jc_sb *sb = (jc_sb *)GC_MALLOC(sizeof(jc_sb));
+  jc_sb *sb = (jc_sb *)jc_gc_alloc(sizeof(jc_sb));
   sb->klass = g_sb;
   sb->len = 0;
   sb->cap = 0;

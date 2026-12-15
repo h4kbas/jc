@@ -333,8 +333,6 @@ as per-target workflow artifacts.
 - Only `LambdaMetafactory`, `StringConcatFactory`, `ObjectMethods`,
   `ConstantBootstraps` and `SwitchBootstraps` bootstraps are lowered; other
   bootstraps are rejected at compile time.
-- Default interface methods are not invoked (only abstract interface methods
-  resolve through the itable).
 - Monitors live in a runtime side table keyed by object address; `synchronized`
   blocks and methods, `wait`/`notify` and cross-thread locking work. Executors,
   futures, `CompletableFuture` chains and `CountDownLatch` exist, as do

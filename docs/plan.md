@@ -44,6 +44,8 @@ fallback that makes 100% coverage achievable.
 | `Random`, `Scanner` | done (W4: JVM-compatible `java.util.Random` LCG and `Math.random`; `java.util.Scanner` over strings/files with delimiters) |
 | Devirtualization (W10 start) | done: final methods/classes and classes without subclasses bind directly, monomorphic interfaces bind directly (lambda/proxy interfaces stay dynamic) |
 | Inline checks (W10) | done: null checks on field access and array bounds checks plus typed array loads/stores are emitted inline with cold throw blocks; `arraylength` reads the header directly |
+| Escape analysis (W10) | done: local escape analysis with interprocedural parameter summaries and field/return escape tracking; non-escaping `new` sites use stack storage (loop reuse gated by local liveness), and factory methods returning a single fresh allocation get a specialized clone that writes into a caller stack slot when the result does not escape |
+| Allocation strategy (W10) | done: per-thread small-object allocation cache backed by Boehm `GC_malloc_many` batches (objects, arrays, strings, builders), retaining per-object weak/finalizer semantics; tuned free-space divisor, full-collection frequency, minimum allocation interval and initial heap |
 | Sync utilities | done: `Semaphore`, `CyclicBarrier` (with barrier action), `Lock.newCondition` await/signal |
 | Blocking queues | done: `ArrayBlockingQueue`, `LinkedBlockingQueue` (put/take/offer/poll with timeouts, bounded and unbounded) |
 | Blocking deque | done: `LinkedBlockingDeque` (`putFirst`/`putLast`/`takeFirst`/`takeLast`, offer/poll/peek both ends, bounded or unbounded) |
@@ -76,6 +78,7 @@ fallback that makes 100% coverage achievable.
 | Files.find / walk depth | done: `Files.find(start,maxDepth,BiPredicate)` (includes the start path, attributes predicates) and `Files.walk(start,maxDepth)`; `BasicFileAttributes.isRegularFile` |
 | Records' generated members | done (W4: `ObjectMethods` lowered to `toString`/`equals`/`hashCode`) |
 | Sealed types and pattern matching | done (W1: `PermittedSubclasses`, `Class.isSealed`/`getPermittedSubclasses`, `instanceof` patterns, switch patterns via `SwitchBootstraps.typeSwitch`/`enumSwitch` with guards, `null`, enum/boxed labels and record deconstruction) |
+| Default/static interface methods | done (W1: default and static interface methods, `invokespecial` class/interface super calls, maximally-specific default resolution, interface/class bridges, default-method interface initialization) |
 | Class loading, general reflection, NIO, sockets, JNI, GUI | **missing** |
 
 ## Definition of done
@@ -309,9 +312,8 @@ board; todo/backlog columns):
 
 - **Frontend and language**: class-file versions 45-69 + preview flags;
   legacy jsr/ret verifier support (StackMapTable, type merging, unreachable
-  code and wide instructions are done); default/static interface methods and
-  invokespecial rules;
-  nestmates, inner/enclosing metadata, generic signatures and bridges;
+  code and wide instructions are done); nestmates, inner/enclosing metadata,
+  generic signatures and bridges;
   repeatable/type-use annotations; records, sealed types, pattern matching,
   switch expressions, text blocks, hidden classes, ConstantDynamic; JPMS
   module-info, module path/layers, module ServiceLoader.

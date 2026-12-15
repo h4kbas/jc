@@ -910,6 +910,64 @@ after:  real 10.85, 10.86, 10.94
 ~13% on this benchmark. `make verify` green; corpus output unchanged
 (including char/short/float/double arrays and out-of-bounds messages).
 
+## Escape analysis and stack storage (W10)
+
+Escape analysis runs on reachable bytecode before lowering. It traces
+reference tokens through locals and operand stack slots, merges across branches
+and exception-handler edges, and checks method parameter summaries at direct,
+devirtualized and monomorphic-interface calls. An allocation is eligible for
+stack storage only when it never escapes through a return, field/static/array
+store, monitor, throw, or opaque call; objects with a `finalize()` override and
+builtin/runtime layouts stay on the GC heap. Loop reuse of one stack slot is
+allowed only when the previous instance is dead at the `new` instruction (local
+liveness), so two live instances never alias.
+
+Factory methods whose sole returned value is one fresh allocation (for example
+`new Vec2(...)` returned from a value method) get a specialized `$stk` clone
+taking a caller-owned stack-slot pointer. A direct call uses the clone only
+when the caller's analysis proves the result does not escape; escaping callers
+keep the normal heap-allocating function. `TestEscapeAnalysis` covers local
+objects, fluent/identity aliases, factory calls in loops, a loop retaining the
+previous object, reference fields across `System.gc()`, identity checks,
+escaping stores/returns, and checks the emitted IR has stack storage without
+`jc_alloc` for a non-escaping method. `make verify` remains green.
+
+On the JBox2D bench the compiler selects 8 stack sites, including the per-step
+`BodyDef`/`FixtureDef` loop locals (about 1,600 allocations avoided per run);
+the dominant `Vec2`/`Contact`/`ManifoldPoint` allocations escape into the
+persistent World/Contact graph and correctly remain GC allocations. Output and
+checksum are unchanged (`4617.079106178251`), and timing is within noise.
+
+## Per-thread allocation cache (W10)
+
+`jc_alloc`, `jc_newarray`, string creation and `StringBuilder` buffers now take
+small blocks (<=512 bytes) from a per-thread free-list cache filled with
+`GC_malloc_many` batches, instead of calling Boehm's allocation lock for every
+small object. We use Boehm's batch free lists rather than carving Java objects
+out of one large slab: every cached block remains an independently collected
+Boehm object, so `WeakReference`/`SoftReference`/`PhantomReference` disappear at
+the right granularity and per-object `finalize()` registration still works.
+Cached lists are rooted through a global cache list, and a pthread key
+destructor removes a thread's cache when it exits so leftover blocks can be
+collected. `jc_init` also tunes Boehm before initialization: free-space divisor
+2, full-collection frequency 20, a 1 MiB minimum allocation interval, no
+incremental time limit, and an initial 4 MiB heap.
+
+Microbenchmark: 8 rounds of 3,000,000 small `Node` allocations plus 3,000,000
+`long[4]` arrays, same checksum `40499986500000` (Linux x86_64):
+
+```
+before: 1320, 1302, 1397 ms
+after:   415,  411,  425 ms
+```
+
+JBox2D bench (801 bodies, 900 steps, checksum `4617.079106178251`) is unchanged
+(about 8.2 s here); GC stats show only ~6 collections and a few milliseconds of
+collector time, so that workload is dominated by array/helper dispatch rather
+than allocation. `TestAllocationCache` checks object/array integrity, weak
+clearing for an object sharing a size class with live objects, and finalization;
+`TestReferencesAndFinalization` and `TestThreadGCStress` stay green.
+
 ## LinkedBlockingDeque (W2 follow-up)
 
 ```
@@ -1596,3 +1654,41 @@ instructions are not lowered. `go test ./internal/compile` covers valid and
 malformed StackMapTables, branch/handler type mismatches, local type checks,
 uninitialized-object rules, unreachable code, stack/local limits and legacy
 version 49/50 behavior.
+
+## Default and static interface methods (W1)
+
+```
+$ ./build/jc build -o /tmp/iface testdata/corpus/InterfaceMethods.java && /tmp/iface
+hi a
+hi base-ivs|[hi chain]
+HELLO
+hi b!
+[hi chain!]:loud
+hi base-ivs|[hi chain]:hi child
+hi z
+muted m
+[muted chain]
+boxed/boxed
+sub-boxed/sub-boxed
+iface-default/iface-default
+override/override
+43
+1,2,registry:ok
+before=
+initial=1 log=Tracked,
+```
+
+Default methods are resolved through the class hierarchy first and then the
+maximally-specific default across transitively implemented interfaces, with
+abstract subinterface redeclarations shadowing inherited defaults. Both vtables
+(for `invokevirtual` on a class receiver) and itables (for `invokeinterface`)
+contain the resolved default symbol, and compiler-generated bridge methods in
+classes and interfaces dispatch to the overridden covariant method. Static
+interface methods lower as direct `invokestatic` calls with their declaring
+interface initialised. `invokespecial` for `Interface.super.m()` resolves the
+named interface method directly, while `super.m()` where a superclass only
+inherits a default resolves through the class's interface closure. Class and
+interface initialisation also initialises superinterfaces that declare default
+methods, matching HotSpot's clinit order (seen in the `Tracked` line).
+`TestCorpus/InterfaceMethods` compares every line and the exit code with the
+JVM.

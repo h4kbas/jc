@@ -19,6 +19,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/IoBasics.java` | 1 class | Java 8 | exact stdout | `File`, text/byte streams, `PrintWriter`, `System.in`, `String.format` |
 | `testdata/corpus/ThreadsBasics.java` | 3 classes | Java 8 | exact stdout | threads, monitors, `wait`/`notify`, synchronized methods |
 | `testdata/corpus/LambdaBasics.java` | 8 classes | Java 8 | exact stdout | lambdas, capturing lambdas, static/bound/unbound/constructor method references, boxing bridges |
+| `testdata/corpus/InterfaceMethods.java` | 18 classes | Java 8 | exact stdout | default/static interface methods, `Interface.super`/class `super` calls, inherited and overridden defaults, interface/class bridges, default-method initialization |
 | `testdata/corpus/CollectionsText.java` | 5 classes | Java 8 | exact stdout | collection utilities and views, `TreeMap`/`TreeSet`/`LinkedList`/`ArrayDeque`, `Optional`, text/regex APIs, formatted output, parser/templating pass |
 | `testdata/corpus/BigNumbers.java` | 1 class | Java 8 | exact stdout | `BigInteger`/`BigDecimal` arithmetic, rounding modes, overflow detection |
 | `testdata/corpus/StreamsBasics.java` | 9 classes | Java 8 | exact stdout | `Stream`/`IntStream`, `Collectors`, `PriorityQueue`, interface-typed collection dispatch |
@@ -95,7 +96,10 @@ bounds-checked helpers and there is no JIT.
 Closed-world devirtualization (final methods/classes, classes without
 subclasses, monomorphic interfaces) trims a few percent, and inlining the
 null/bounds checks with typed array loads and stores (instead of calling the
-runtime helpers) trims another ~13% on the same benchmark.
+runtime helpers) trims another ~13% on the same benchmark. Local escape
+analysis moves non-escaping allocations (including loop locals and factory
+results whose call result does not escape) to stack storage; the JBox2D hot
+object graph escapes into the World/Contact structures and stays on the GC heap.
 
 ## Supported JDK surface
 
@@ -107,7 +111,9 @@ arrays (all primitive types and reference arrays, multi-dimensional), varargs,
 boxing/unboxing, `switch` (tables/lookups), string switches, enums, enhanced
 `for` over arrays, try/catch/finally, multi-catch, rethrow, `assert`,
 lambdas, method and constructor references (`invokedynamic` through
-`LambdaMetafactory`), `String` concatenation through `StringConcatFactory`
+`LambdaMetafactory`), default and static interface methods (including
+`Interface.super` calls and maximally-specific default resolution),
+generic/interface bridge methods, `String` concatenation through `StringConcatFactory`
 (`--release 9` and newer), text blocks, switch expressions, records including the
 compiler-generated `toString`/`equals`/`hashCode` (`ObjectMethods`
 bootstrap), sealed classes/interfaces (`PermittedSubclasses` metadata and
