@@ -2,6 +2,7 @@ package compile
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/h4kbas/jc/internal/classfile"
@@ -658,8 +659,13 @@ func (w *World) buildVtables() {
 				declaredMethods = append(declaredMethods, declared{flags: m.AccessFlags, mi: ci.Methods[m.Name+m.Descriptor]})
 			}
 		} else {
-			for _, mi := range ci.Methods {
-				declaredMethods = append(declaredMethods, declared{mi: mi})
+			keys := make([]string, 0, len(ci.Methods))
+			for k := range ci.Methods {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				declaredMethods = append(declaredMethods, declared{mi: ci.Methods[k]})
 			}
 		}
 		for _, m := range declaredMethods {
@@ -753,7 +759,13 @@ func (w *World) buildVtables() {
 					appendMethod(m.Name, m.Descriptor)
 				}
 			} else {
-				for _, m := range ci.Methods {
+				keys := make([]string, 0, len(ci.Methods))
+				for k := range ci.Methods {
+					keys = append(keys, k)
+				}
+				sort.Strings(keys)
+				for _, k := range keys {
+					m := ci.Methods[k]
 					appendMethod(m.Name, m.Desc)
 				}
 			}
@@ -842,8 +854,13 @@ func allIfaceMethods(ci *ClassInfo, seen map[string]bool) []*MethodInfo {
 			out = append(out, ci.Methods[m.Name+m.Descriptor])
 		}
 	} else {
-		for _, m := range ci.Methods {
-			out = append(out, m)
+		keys := make([]string, 0, len(ci.Methods))
+		for k := range ci.Methods {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			out = append(out, ci.Methods[k])
 		}
 	}
 	for _, in := range ci.Ifaces {
@@ -1248,5 +1265,6 @@ func referenced(cf *classfile.Class) []string {
 	for k := range set {
 		out = append(out, k)
 	}
+	sort.Strings(out)
 	return out
 }

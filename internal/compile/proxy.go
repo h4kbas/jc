@@ -2,6 +2,7 @@ package compile
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/h4kbas/jc/internal/classfile"
@@ -48,7 +49,12 @@ func (w *World) buildProxyClass() {
 				}{m.Name, m.Descriptor, m.AccessFlags})
 			}
 		} else {
+			keys := make([]string, 0, len(ci.Methods))
 			for key := range ci.Methods {
+				keys = append(keys, key)
+			}
+			sort.Strings(keys)
+			for _, key := range keys {
 				declared = append(declared, struct {
 					name, desc string
 					access     uint16
