@@ -1408,3 +1408,53 @@ and `getInputStream` (stored copy or raw inflate). `entries()` returns an
 `Enumeration` backed by a snapshot list of `ZipEntry` objects
 (`hasMoreElements`/`nextElement`). `TestCorpus/ZipFileBasics` compares with
 HotSpot.
+
+
+## References and finalization (W2)
+
+```
+$ ./build/jc build -cp /tmp/refclasses -o refs RefBasics.java && ./refs
+weak.before=true
+soft.before=true
+phantom.get.before=false
+weak.before=true
+weak.after=false
+weak.enqueued=true
+q.poll.weak=true
+q.poll.empty=true
+weak.enqueued.afterPoll=false
+soft.after=false enqueued=false
+phantom.get.after=false
+phantom.enqueued=true
+pq.poll.phantom=true
+pq.poll.again=true
+phantom.enqueued.afterPoll=false
+ordered.finalized=true enqueued=true
+finalized=149
+weak.finalized.enqueued=true
+remove.thread=true
+remove.timeout=true
+manual.get=true
+manual.clear=true enqueued=false
+manual.enqueue=true again=false
+manual.poll=true
+manual.reenqueue=false
+keep=true
+```
+
+`WeakReference` and `SoftReference` store their referent in a GC-atomic cell
+registered with `GC_general_register_disappearing_link`, so Boehm clears it
+when the referent becomes unreachable; `PhantomReference` uses a Boehm long
+link so it clears only after finalization. A registry of live references is
+scanned by `System.gc`, `System.runFinalization`, `isEnqueued` and
+`ReferenceQueue` operations, moving cleared references onto their
+`ReferenceQueue` (`poll`, blocking `remove`, timed `remove`). `clear()`
+unregisters the link without enqueueing, and `enqueue()` moves the reference
+manually and returns false when already enqueued or unqueued. Every class's
+`jc_class` metadata carries its resolved `finalize()V` pointer; `jc_alloc`
+registers Boehm no-order finalizers for objects whose class overrides it, and
+`System.gc`/`runFinalization` invoke the finalizers before processing phantom
+queues (objects with finalizers run after weak links clear and before phantom
+links clear). `TestReferencesAndFinalization` checks the whole lifecycle,
+including inherited finalizers, a blocking `ReferenceQueue.remove` on another
+thread, and manual `clear`/`enqueue`.

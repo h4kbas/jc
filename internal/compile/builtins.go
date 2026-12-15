@@ -35,6 +35,11 @@ type builtinDef struct {
 func init() {
 	for name, def := range map[string]builtinDef{
 		"java/lang/Enum":                                              {Name: "java/lang/Enum", Super: "java/lang/Object", Size: 24},
+		"java/lang/ref/Reference":                                     {Name: "java/lang/ref/Reference", Super: "java/lang/Object", Size: 16},
+		"java/lang/ref/WeakReference":                                 {Name: "java/lang/ref/WeakReference", Super: "java/lang/ref/Reference", Size: 16},
+		"java/lang/ref/SoftReference":                                 {Name: "java/lang/ref/SoftReference", Super: "java/lang/ref/Reference", Size: 16},
+		"java/lang/ref/PhantomReference":                              {Name: "java/lang/ref/PhantomReference", Super: "java/lang/ref/Reference", Size: 16},
+		"java/lang/ref/ReferenceQueue":                                {Name: "java/lang/ref/ReferenceQueue", Super: "java/lang/Object", Size: 16},
 		"java/util/HashMap":                                           {Name: "java/util/HashMap", Super: "java/lang/Object", Size: 48},
 		"java/util/IdentityHashMap":                                   {Name: "java/util/IdentityHashMap", Super: "java/lang/Object", Size: 48},
 		"java/util/LinkedHashMap":                                     {Name: "java/util/LinkedHashMap", Super: "java/lang/Object", Size: 48},
@@ -520,6 +525,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add(obj, "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_obj_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add(obj, "getClass", "()Ljava/lang/Class;", &Intrinsic{Sym: "jc_obj_class", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add(obj, "clone", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_obj_clone", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add(obj, "finalize", "()V", &Intrinsic{Sym: "jc_noop", Ret: "void", Params: []string{"i64"}, Instance: true})
 
 	// String
 	add(str, "<init>", "()V", &Intrinsic{Ret: "void", Instance: true})
@@ -613,7 +619,8 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add(sys, "currentTimeMillis", "()J", &Intrinsic{Sym: "jc_system_currentTimeMillis", Ret: "i64"})
 	add(sys, "nanoTime", "()J", &Intrinsic{Sym: "jc_system_nanoTime", Ret: "i64"})
 	add(sys, "exit", "(I)V", &Intrinsic{Sym: "jc_exit", Ret: "void", Params: []string{"i32"}})
-	add(sys, "gc", "()V", &Intrinsic{Ret: "void"})
+	add(sys, "gc", "()V", &Intrinsic{Sym: "jc_system_gc", Ret: "void"})
+	add(sys, "runFinalization", "()V", &Intrinsic{Sym: "jc_system_runFinalization", Ret: "void"})
 	add(sys, "arraycopy", "(Ljava/lang/Object;ILjava/lang/Object;II)V", &Intrinsic{Sym: "jc_arraycopy", Ret: "void", Params: []string{"i64", "i32", "i64", "i32", "i32"}})
 
 	// Boxed numbers / text conversions
@@ -1290,6 +1297,26 @@ func buildIntrinsics() map[string]*Intrinsic {
 
 	// Records extend java.lang.Record; its constructor only marks identity.
 	add("java/lang/Record", "<init>", "()V", &Intrinsic{Sym: "", Ret: "void", Params: []string{"i64"}, Instance: true})
+
+	// java.lang.ref reference types and ReferenceQueue
+	refm := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret, Params: params, Instance: true})
+	}
+	refm("java/lang/ref/Reference", "get", "()Ljava/lang/Object;", "jc_ref_get", "i64", "i64")
+	refm("java/lang/ref/Reference", "clear", "()V", "jc_ref_clear", "void", "i64")
+	refm("java/lang/ref/Reference", "isEnqueued", "()Z", "jc_ref_isEnqueued", "i32", "i64")
+	refm("java/lang/ref/Reference", "enqueue", "()Z", "jc_ref_enqueue", "i32", "i64")
+	add("java/lang/ref/Reference", "reachabilityFence", "(Ljava/lang/Object;)V", &Intrinsic{Sym: "jc_noop", Ret: "void", DropArgs: true})
+	add("java/lang/ref/WeakReference", "<init>", "(Ljava/lang/Object;)V", &Intrinsic{Sym: "jc_ref_init_weak", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Extra: []string{"i64 0"}})
+	add("java/lang/ref/WeakReference", "<init>", "(Ljava/lang/Object;Ljava/lang/ref/ReferenceQueue;)V", &Intrinsic{Sym: "jc_ref_init_weak", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true})
+	add("java/lang/ref/SoftReference", "<init>", "(Ljava/lang/Object;)V", &Intrinsic{Sym: "jc_ref_init_soft", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Extra: []string{"i64 0"}})
+	add("java/lang/ref/SoftReference", "<init>", "(Ljava/lang/Object;Ljava/lang/ref/ReferenceQueue;)V", &Intrinsic{Sym: "jc_ref_init_soft", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true})
+	add("java/lang/ref/PhantomReference", "<init>", "(Ljava/lang/Object;Ljava/lang/ref/ReferenceQueue;)V", &Intrinsic{Sym: "jc_ref_init_phantom", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true})
+	refm("java/lang/ref/ReferenceQueue", "<init>", "()V", "jc_refqueue_init", "void", "i64")
+	refm("java/lang/ref/ReferenceQueue", "poll", "()Ljava/lang/ref/Reference;", "jc_refqueue_poll", "i64", "i64")
+	refm("java/lang/ref/ReferenceQueue", "peek", "()Ljava/lang/ref/Reference;", "jc_refqueue_peek", "i64", "i64")
+	refm("java/lang/ref/ReferenceQueue", "remove", "()Ljava/lang/ref/Reference;", "jc_refqueue_remove", "i64", "i64")
+	refm("java/lang/ref/ReferenceQueue", "remove", "(J)Ljava/lang/ref/Reference;", "jc_refqueue_remove_timeout", "i64", "i64", "i64")
 
 	// Object monitors
 	add(obj, "wait", "()V", &Intrinsic{Sym: "jc_monitor_wait", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Extra: []string{"i64 -1"}, Requires: []string{"java/lang/IllegalMonitorStateException"}})

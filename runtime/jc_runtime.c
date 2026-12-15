@@ -241,6 +241,7 @@ void jc_init(void) {
   GC_allow_register_threads();
 #endif
   bind_builtins();
+  jc_ref_init();
 }
 
 void jc_exit(int32_t code) {
@@ -255,6 +256,7 @@ void jc_exit(int32_t code) {
 void *jc_alloc(jc_class *k) {
   jc_object *o = (jc_object *)GC_MALLOC((size_t)k->size);
   o->klass = k;
+  if (k->finalizer != NULL) jc_finalizer_register(o, k->finalizer);
   return o;
 }
 

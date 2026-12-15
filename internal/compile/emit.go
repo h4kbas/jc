@@ -13,7 +13,7 @@ import (
 func (w *World) Compile(source string) (*llvm.Module, error) {
 	mod := llvm.NewModule(source)
 	declareRuntime(mod)
-	mod.AddType("%jc_class = type { ptr, ptr, i32, i32, i32, i32, ptr, ptr, ptr, i32, i32 }")
+	mod.AddType("%jc_class = type { ptr, ptr, i32, i32, i32, i32, ptr, ptr, ptr, i32, i32, ptr }")
 	mod.AddType("%jc_iface_method = type { ptr, ptr, ptr }")
 	mod.AddType("%jc_iface_map = type { ptr, i32, i32, ptr }")
 	mod.AddType("%jc_run_entry = type { ptr, ptr }")
@@ -135,6 +135,20 @@ func declareRuntime(m *llvm.Module) {
 		{"jc_init", "void", nil},
 		{"jc_register_classes", "void", []string{"ptr", "i32"}},
 		{"jc_exit", "void", []string{"i32"}},
+		{"jc_system_gc", "void", nil},
+		{"jc_system_runFinalization", "void", nil},
+		{"jc_ref_init_weak", "void", []string{"i64", "i64", "i64"}},
+		{"jc_ref_init_soft", "void", []string{"i64", "i64", "i64"}},
+		{"jc_ref_init_phantom", "void", []string{"i64", "i64", "i64"}},
+		{"jc_ref_get", "i64", []string{"i64"}},
+		{"jc_ref_clear", "void", []string{"i64"}},
+		{"jc_ref_isEnqueued", "i32", []string{"i64"}},
+		{"jc_ref_enqueue", "i32", []string{"i64"}},
+		{"jc_refqueue_init", "void", []string{"i64"}},
+		{"jc_refqueue_poll", "i64", []string{"i64"}},
+		{"jc_refqueue_peek", "i64", []string{"i64"}},
+		{"jc_refqueue_remove", "i64", []string{"i64"}},
+		{"jc_refqueue_remove_timeout", "i64", []string{"i64", "i64"}},
 		{"jc_alloc", "ptr", []string{"ptr"}},
 		{"jc_newarray", "ptr", []string{"ptr", "i32", "i32"}},
 		{"jc_multianewarray", "ptr", []string{"ptr", "i32", "ptr"}},
@@ -1807,8 +1821,12 @@ func (w *World) emitClassMeta(m *llvm.Module) {
 			m.AddGlobal(fmt.Sprintf("@%s = internal global [%d x %%jc_iface_map] [%s]",
 				ifaceSym(name), ifCount, strings.Join(maps, ", ")))
 		}
-		m.AddGlobal(fmt.Sprintf("@%s = internal global %%jc_class { ptr %s, %s, i32 %d, i32 %d, i32 %d, i32 0, %s, %s, %s, i32 %d, i32 0 }",
-			classSym(name), nameRef, super, kind, size, vtLen, vt, comp, ifaces, ifCount))
+		fin := "ptr null"
+		if fm := w.resolveFinalizeMI(ci); fm != nil && w.IsReached(fm.Sym) {
+			fin = "ptr @" + fm.Sym
+		}
+		m.AddGlobal(fmt.Sprintf("@%s = internal global %%jc_class { ptr %s, %s, i32 %d, i32 %d, i32 %d, i32 0, %s, %s, %s, i32 %d, i32 0, %s }",
+			classSym(name), nameRef, super, kind, size, vtLen, vt, comp, ifaces, ifCount, fin))
 	}
 }
 

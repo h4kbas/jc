@@ -53,7 +53,7 @@ directory of classes.
 | lowering | `internal/compile/lower.go` | bytecode to typed LLVM IR |
 | IR emitter | `internal/llvm` | small text IR builder |
 | runtime | `runtime/jc_runtime.c` | objects, arrays, strings, exceptions, printing, GC hooks |
-| runtime modules | `runtime/jc_io.c`, `runtime/jc_thread.c`, `runtime/jc_regex.c`, `runtime/jc_big.c` | files/streams/formatting, threads/monitors, regex, big numbers |
+| runtime modules | `runtime/jc_io.c`, `runtime/jc_thread.c`, `runtime/jc_ref.c`, `runtime/jc_regex.c`, `runtime/jc_big.c` | files/streams/formatting, threads/monitors, references/finalization, regex, big numbers |
 | driver | `cmd/jc` | javac invocation, main discovery, llc, linking, cross targets |
 
 ### Running all JVM apps: `jc bundle`
@@ -147,6 +147,9 @@ Implemented as runtime intrinsics today:
 - `java.lang.Thread`: `start`, `run`, `join`, `sleep`, `yield`,
   `currentThread`, names, `isAlive`, `interrupt`, ids, daemon flags;
   `synchronized` blocks and methods, `Object.wait`/`notify`/`notifyAll`
+- `java.lang.ref`: `WeakReference`/`SoftReference`/`PhantomReference`,
+  `ReferenceQueue` (`poll`/blocking `remove`/timed `remove`),
+  `Object.finalize()` overrides and `System.gc`/`System.runFinalization`
 - `java.lang.System.getProperty`/`getenv`, `java.util.Objects.requireNonNull`
 - `java.util.Date`, `TimeZone`, `java.text.SimpleDateFormat` (numeric pattern
   subset, format and parse), `java.text.DecimalFormat`/`NumberFormat`,

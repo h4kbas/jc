@@ -119,6 +119,13 @@ Runtime classes:
   `currentThread`, `getName`/`setName`, `isAlive`, `interrupt`,
   `isInterrupted`, `getId`, daemon flags; `synchronized` blocks, synchronized
   methods, `Object.wait/notify/notifyAll` with real kernel-thread monitors
+- `java.lang.ref`: `WeakReference`, `SoftReference` and `PhantomReference`
+  (`get`, `clear`, `isEnqueued`, `enqueue`; phantom `get` is always null),
+  `ReferenceQueue` (`poll`, blocking `remove`, timed `remove`); referents are
+  tracked with Boehm disappearing links (long links for phantoms) and enqueued
+  when cleared. `Object.finalize()` overrides run once on unreachable objects
+  during collection (`System.gc`/`System.runFinalization`); `super.finalize()`
+  is a no-op. Soft references are cleared like weak references.
 - `java.lang.String.format` and the `PrintStream`/`PrintWriter` `print`/
   `println`/`printf`/`format` family (`%s %d %i %x %X %o %c %b %f %e %g %n`
   with width, flags, precision and HALF_UP rounding)
@@ -320,6 +327,8 @@ Runtime classes:
   and `ZipFile` read stored and deflated entries (64-bit zip64 archives and
   encrypted entries are not handled); `Deflater` writes stored blocks and
   `Inflater` decodes any deflate stream
+- `java.lang.ref.Cleaner` and `WeakHashMap` are absent; soft references are
+  treated like weak references and cleared promptly
 - `java.util` beyond the classes above: live `TreeMap` view mutation,
   stream short-circuit laziness with infinite sources,
   `Comparator.thenComparing(Comparator)`/`nullsFirst`/`nullsLast`

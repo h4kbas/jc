@@ -808,6 +808,20 @@ func (w *World) resolveVirtualMI(ci *ClassInfo, name, desc string) *MethodInfo {
 	return nil
 }
 
+// resolveFinalizeMI finds the effective non-private finalize()V override.
+func (w *World) resolveFinalizeMI(ci *ClassInfo) *MethodInfo {
+	for c := ci; c != nil; c = c.Sup {
+		if c.CF == nil {
+			continue
+		}
+		if m, ok := c.Methods["finalize()V"]; ok && !m.Abstract && !m.Static &&
+			m.M != nil && m.M.AccessFlags&classfile.AccPrivate == 0 {
+			return m
+		}
+	}
+	return nil
+}
+
 // resolveVirtual finds the implementation symbol of name+desc in ci's hierarchy.
 func (w *World) resolveVirtual(ci *ClassInfo, name, desc string) string {
 	for c := ci; c != nil; c = c.Sup {
