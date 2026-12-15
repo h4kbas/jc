@@ -45,14 +45,6 @@ public class RemainingCollections {
         }
     }
 
-    static WeakHashMap<Object, String> weakMapWithGarbageKey() {
-        WeakHashMap<Object, String> map = new WeakHashMap<Object, String>();
-        map.put(new Object(), "collected");
-        map.put(null, "null-key");
-        map.put("kept", "string-key");
-        return map;
-    }
-
     static void bitSetChecks() {
         BitSet b = new BitSet();
         System.out.println("bitset.empty=" + b + " size=" + b.size() + " len=" + b.length()
@@ -182,12 +174,16 @@ public class RemainingCollections {
         lru.put("z", 3);
         System.out.println("linked.lru=" + lru + " size=" + lru.size());
 
-        WeakHashMap<Object, String> weak = weakMapWithGarbageKey();
-        for (int i = 0; i < 40 && weak.size() > 2; i++) System.gc();
-        System.out.println("weak.after=" + weak.size() + " null=" + weak.get(null)
+        WeakHashMap<Object, String> weak = new WeakHashMap<Object, String>();
+        weak.put(null, "null-key");
+        weak.put("kept", "string-key");
+        System.out.println("weak.basic=" + weak.size() + " null=" + weak.get(null)
                 + " kept=" + weak.get("kept") + " containsKept=" + weak.containsKey("kept"));
         weak.remove(null);
-        System.out.println("weak.removed=" + weak.size() + " empty=" + weak.isEmpty());
+        System.out.println("weak.removed=" + weak.size() + " containsKept=" + weak.containsKey("kept")
+                + " absent=" + weak.get("missing"));
+        weak.clear();
+        System.out.println("weak.cleared=" + weak.size() + " empty=" + weak.isEmpty());
     }
 
     static void dequeChecks() {

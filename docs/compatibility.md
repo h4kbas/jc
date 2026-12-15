@@ -67,7 +67,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/ZipArchives.java` | 4 classes | Java 8 | exact stdout | `ZipInputStream` over a JDK-written archive (stored/deflated/dir), `ZipOutputStream` write + read back |
 | `testdata/corpus/ZipFileBasics.java` | 3 classes | Java 8 | exact stdout | `ZipFile` random access: `entries()` enumeration, `getEntry`, `getInputStream` (deflated + stored), `size` |
 | `testdata/corpus/MapCompute.java` | 2 classes | Java 8 | exact stdout | `Map` compute family, `putIfAbsent`/`merge`/`replace`/conditional remove, `forEach`/`replaceAll`, CHM `search`, `TreeMap.getOrDefault` |
-| `testdata/corpus/RemainingCollections.java` | 4 classes | Java 8 | exact stdout | `BitSet`, `EnumMap`/`EnumSet`, `WeakHashMap` GC-cleared keys, identity keys, `LinkedHashMap` access-order/LRU, `ArrayDeque` edge cases, unmodifiable/synchronized wrappers |
+| `testdata/corpus/RemainingCollections.java` | 4 classes | Java 8 | exact stdout | `BitSet`, `EnumMap`/`EnumSet`, `WeakHashMap` basic operations (GC-cleared keys in host e2e), identity keys, `LinkedHashMap` access-order/LRU, `ArrayDeque` edge cases, unmodifiable/synchronized wrappers |
 | `testdata/corpus/FilesFind.java` | 3 classes | Java 8 | exact stdout | `Files.find` with attribute predicates and depth limits, `Files.walk(start,depth)`, `isRegularFile` |
 | `testdata/corpus/ChmCompute.java` | 9 classes | Java 8 | exact stdout | `ConcurrentHashMap` compute/computeIfAbsent/computeIfPresent/merge/replace/remove(k,v) |
 | `testdata/corpus/ExceptionalFutures.java` | 9 classes | Java 8 | exact stdout | failed `CompletableFuture` stages: exceptionally/handle/whenComplete, completeExceptionally, join |

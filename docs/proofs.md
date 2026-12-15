@@ -1867,7 +1867,7 @@ enummap={RED=1, BLUE=4} size=2 get=4 has=true hasValue=true
 identity.size=3 a=10 b=20 null=30 keyEq=true
 linked.access={a=1, b=2, c=30} first=a
 linked.lru={x=1, z=3} size=2
-weak.after=2 null=null-key kept=string-key containsKept=true
+weak.basic=2 null=null-key kept=string-key containsKept=true
 deque.desc=lycbazf remFirst=true remLast=true now=[f, z, c, y, l]
 deque.emptyRemove / deque.null
 wrap.listAdd / wrap.mapPut / wrap.keysetAdd / wrap.entrySetValue
@@ -1876,8 +1876,9 @@ wrap.sortedSet=[a, b, c] first=a last=c navFirst=a
 
 `TestCorpus/RemainingCollections` compares every output line and the exit
 status with HotSpot. It exercises `BitSet` ranges/bitwise ops/array and stream
-round trips, `EnumSet`/`EnumMap` ordering and factories, GC-cleared
-`WeakHashMap` keys, `IdentityHashMap` reference equality, `LinkedHashMap`
+round trips, `EnumSet`/`EnumMap` ordering and factories, `WeakHashMap`
+basic operations (with `TestWeakHashMapGC` covering GC-cleared weak keys on
+the host runtime), `IdentityHashMap` reference equality, `LinkedHashMap`
 access order and `removeEldestEntry` LRU eviction, `ArrayDeque` capacity
 growth/null/exceptions/`descendingIterator`, and unmodifiable/synchronized
 wrappers (including their views and mutation failures).

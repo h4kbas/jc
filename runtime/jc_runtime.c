@@ -3909,6 +3909,11 @@ static int32_t map_find(jc_map *m, int64_t k) {
 }
 
 static void map_reset(jc_map *m, int32_t flags) {
+#ifdef JC_NO_GC
+  /* Without a collector, weak keys can never be cleared; keep them strong so
+     no-GC cross builds still behave like an ordinary map. */
+  flags &= ~JC_MAP_WEAK;
+#endif
   m->size = 0;
   m->cap = 0;
   m->keys = NULL;
