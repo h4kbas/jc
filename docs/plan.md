@@ -19,6 +19,7 @@ fallback that makes 100% coverage achievable.
 | Lowering, i64 slots, `mem2reg` | done (`internal/compile/lower.go`) |
 | Reachability (only reachable methods) | done (`internal/compile/reach.go`) |
 | Layout, vtables, itables, lazy clinit | done (`internal/compile/world.go`) |
+| Class initialization edge cases | done (W2: per-class runtime state machine with recursive/concurrent init, erroneous state, `ExceptionInInitializerError`/`NoClassDefFoundError`, interface/superinterface rules, reflection init) |
 | Exceptions (`setjmp` frames, pc dispatch) | done |
 | Runtime primitives | `runtime/jc_runtime.c` |
 | Regex, big numbers | `runtime/jc_regex.c`, `runtime/jc_big.c` |
@@ -44,10 +45,12 @@ fallback that makes 100% coverage achievable.
 | Binary streams | done (W3: `ByteArrayInputStream`/`OutputStream`, `DataInputStream`/`OutputStream` primitives + `writeUTF`, buffered streams) |
 | `Random`, `Scanner` | done (W4: JVM-compatible `java.util.Random` LCG and `Math.random`; `java.util.Scanner` over strings/files with delimiters) |
 | Devirtualization (W10 start) | done: final methods/classes and classes without subclasses bind directly, monomorphic interfaces bind directly (lambda/proxy interfaces stay dynamic) |
+| CHA and interface inline caches (W10 follow-up) | done: virtual sites bind directly when every concrete subtype resolves to the same implementation; remaining interface sites use a per-call-site receiver-class inline cache with atomic publish and dynamic fallback |
 | Inline checks (W10) | done: null checks on field access and array bounds checks plus typed array loads/stores are emitted inline with cold throw blocks; `arraylength` reads the header directly |
 | Escape analysis (W10) | done: local escape analysis with interprocedural parameter summaries and field/return escape tracking; non-escaping `new` sites use stack storage (loop reuse gated by local liveness), and factory methods returning a single fresh allocation get a specialized clone that writes into a caller stack slot when the result does not escape |
 | Allocation strategy (W10) | done: per-thread small-object allocation cache backed by Boehm `GC_malloc_many` batches (objects, arrays, strings, builders), retaining per-object weak/finalizer semantics; tuned free-space divisor, full-collection frequency, minimum allocation interval and initial heap |
 | LTO and PGO (W10) | done: runtime C compiled to LLVM bitcode and merged with generated Java IR for `opt`/`llc`; `-lto`; `-pgo generate` instruments the merged module and bakes a default `.profraw` path; `-pgo <profile>` applies `.profdata`/`.profraw` profiles with `pgo-instr-use` before optimization |
+| Bounds-check elimination (W10 follow-up) | done: must-analysis tracks non-negative locals and `idx < array.length` facts through branches and length aliases; provably redundant lower/upper checks are dropped from array loads and stores and facts are killed on stores, increments and exceptional edges |
 | Sync utilities | done: `Semaphore`, `CyclicBarrier` (with barrier action), `Lock.newCondition` await/signal |
 | Blocking queues | done: `ArrayBlockingQueue`, `LinkedBlockingQueue` (put/take/offer/poll with timeouts, bounded and unbounded) |
 | Blocking deque | done: `LinkedBlockingDeque` (`putFirst`/`putLast`/`takeFirst`/`takeLast`, offer/poll/peek both ends, bounded or unbounded) |
@@ -59,7 +62,7 @@ fallback that makes 100% coverage achievable.
 | Exceptional futures | done: `exceptionally`/`handle`/`whenComplete`/`completeExceptionally`; failures propagate through chains and `join` throws `CompletionException` |
 | Handler pc fix | done: intrinsics now record the call-site pc, so exceptions raised inside runtime helpers are caught by the right handler range |
 | Target matrix (W9) | 11 triples: macOS arm64/x86_64, Linux gnu/musl x86_64/aarch64, Windows gnu x86_64/aarch64, FreeBSD x86_64, riscv64 and powerpc64le Linux (RISC-V needs `-target-abi=lp64d`) |
-| Fuzzing (W11 start) | done: class-file parser has a fuzz target and returns errors instead of panicking on corrupt/truncated input (`make fuzz`) |
+| Fuzzing and deterministic builds (W11) | done: class-file parser fuzz target (`make fuzz`), seeded random Java programs diffed against HotSpot (`make diff-fuzz`), and byte-identical repeated builds of IR and binaries |
 | Stack traces | done: `Throwable.getStackTrace()` returns `StackTraceElement[]` with class, method, file and line (captured at construction/`fillInStackTrace`); `printStackTrace` prints the same frames, causes and suppressed exceptions |
 | NIO files | done: `Files.lines`/`list`/`walk`, `newInputStream`/`newOutputStream`, `File.toPath`, `Path.relativize`, `Stream.reduce` |
 | Suppressed exceptions | done: real `Throwable.addSuppressed`/`getSuppressed`, `getCause`/`initCause`, and try-with-resources close order |
@@ -329,7 +332,7 @@ board; todo/backlog columns):
   interpreter/JIT fallback for arbitrary runtime bytecode.
 - **VM semantics**: complete Thread API and interrupt semantics, daemon
   threads, thread groups/context loader, shutdown hooks, uncaught handlers;
-  class initialization edge cases; construction-time stack traces and real
+  construction-time stack traces and real
   suppressed exceptions; JMM/volatile/final semantics; Cleaner, class
   unloading, per-loader metadata lifetime; large heaps and GC observability;
   virtual threads (Loom).

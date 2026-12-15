@@ -172,8 +172,12 @@ Implemented as runtime intrinsics today:
 - `String.format` and formatted output (`%s %d %x %o %c %b %f %e %g %n`, width,
   flags, precision, HALF_UP rounding), `String.getBytes`, `new String(byte[])`
 - `java.lang.Thread`: `start`, `run`, `join`, `sleep`, `yield`,
-  `currentThread`, names, `isAlive`, `interrupt`, ids, daemon flags;
-  `synchronized` blocks and methods, `Object.wait`/`notify`/`notifyAll`
+  `currentThread`, names, `isAlive`, `interrupt`, ids, priorities, daemon
+  flags (daemon threads do not keep the process alive), thread groups,
+  context class loaders, per-thread/default uncaught exception handlers;
+  `interrupt` clears the flag and throws `InterruptedException` from
+  `sleep`/`join`, `Object.wait` and blocking socket/stream I/O; `synchronized`
+  blocks and methods, `Object.wait`/`notify`/`notifyAll`
 - `java.lang.ref`: `WeakReference`/`SoftReference`/`PhantomReference`,
   `ReferenceQueue` (`poll`/blocking `remove`/timed `remove`),
   `Object.finalize()` overrides and `System.gc`/`System.runFinalization`
@@ -270,7 +274,7 @@ Implemented as runtime intrinsics today:
 - `java.lang.Class.isInstance`, `isAssignableFrom`, `desiredAssertionStatus`
 - `Float`/`Double` bit conversions and comparisons
 - `java.lang.reflect.Array.getLength`
-- `java.lang.Throwable`: `<init>`, `getMessage`/`getCause`/`initCause`, `toString`, `fillInStackTrace`, `getStackTrace`/`printStackTrace`, `addSuppressed`/`getSuppressed`
+- `java.lang.Throwable`: `<init>`, `getMessage`/`getCause`/`initCause`, `toString`, `fillInStackTrace`, `getStackTrace`/`printStackTrace`, `addSuppressed`/`getSuppressed`; class initialization wraps failures in `ExceptionInInitializerError` and marks erroneous classes with `NoClassDefFoundError`
 - `java.lang.Class`: `getName`
 
 Everything else from the JDK is not available; calls fail at compile time with
@@ -359,8 +363,6 @@ x86_64/aarch64, FreeBSD x86_64, and riscv64/powerpc64le Linux.
   and the blocking queues/deques. `ForkJoinPool` and `ConcurrentHashMap` bulk
   methods do not. Parallel streams are accepted but evaluated eagerly on one
   thread (results match the JVM).
-- `Thread.interrupt` sets the interrupt flag; it does not wake blocked
-  `sleep`/`wait` calls with `InterruptedException`.
 - The native containers are approximations: `TreeMap` range views are snapshot
   copies (writes through a view do not update the backing map),
   `LinkedList`/`ArrayDeque` share the array list storage (correct semantics,
@@ -394,12 +396,17 @@ x86_64/aarch64, FreeBSD x86_64, and riscv64/powerpc64le Linux.
 scripts/fetch-test-jars.sh
 make verify        # gofmt check, go vet, full test suite
 make fuzz          # 30s class-file parser fuzzing
+make diff-fuzz     # seeded random Java programs diffed against HotSpot (N=40 SEED=1)
 make bench         # JBox2D benchmark (JVM vs native)
 ```
 
 `go test ./...` builds every example and every program in `testdata/corpus`
 with `javac`, runs them on the JVM and on the native binary, and compares
-results. The bundle test packages a jar and
+results. `TestDifferentialFuzz` generates seeded random Java programs and diffs
+their stdout and exit code against HotSpot (`JC_DIFF_FUZZ` and
+`JC_DIFF_FUZZ_SEED` override the count and base seed). `TestDeterministicBuild`
+rebuilds the same program from different source and output paths and requires
+byte-identical LLVM IR and binaries. The bundle test packages a jar and
 runs the bundled runtime. Tests skip when `javac`, `java`, `jlink` or `llc` are
 missing. `.github/workflows/ci.yml` runs the same on Linux and macOS.
 The repository is MIT licensed. `make install` installs `jc`, `libjc.a` and the

@@ -138,7 +138,7 @@ func (w *World) EmitLambdaBody(mod *llvm.Module, site *LambdaSite) error {
 	}
 	fn := mod.Function(site.Sam.Sym, retType, params)
 	b := fn.Cur()
-	l := &lowerer{w: w, ci: site.Class, fn: fn, b: b}
+	l := &lowerer{w: w, ci: site.Class, fn: fn, mod: mod, b: b}
 
 	objp := b.Cast("inttoptr", "i64", "ptr", "%a0")
 	vals := make([]string, 0, len(site.CapTypes)+samParamCount)

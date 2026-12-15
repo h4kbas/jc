@@ -55,8 +55,10 @@ func lowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module, opts
 		}
 	}
 	fn := mod.Function(fnSym, ret, params)
+	bounds := analyzeBounds(cf, m, an)
 	l := &lowerer{
-		w: w, ci: ci, cf: cf, mi: mi, a: an, fn: fn,
+		w: w, ci: ci, cf: cf, mi: mi, a: an, fn: fn, mod: mod,
+		bounds:    bounds,
 		maxLocals: int(m.Code.MaxLocals), maxStack: int(m.Code.MaxStack),
 		labels: map[int]string{}, hasHandlers: len(m.Code.Exceptions) > 0,
 		traceOn: w.Traces, stackAllocs: map[int]*stackAlloc{},
@@ -218,7 +220,9 @@ type lowerer struct {
 	mi          *MethodInfo
 	a           *Analysis
 	fn          *llvm.Func
+	mod         *llvm.Module
 	b           *llvm.Block
+	bounds      map[int]boundsCheck
 	localsP     string
 	stackP      string
 	frameP      string
@@ -282,17 +286,38 @@ func (l *lowerer) nullChecked(recv string) string {
 // kind: 0 bool, 1 char, 2 short, 3 int, 4 long, 5 ref, 6 float, 7 double.
 func (l *lowerer) arrayPtr(arr, idx32 string, kind int, pc int) string {
 	objp := l.nullChecked(arr)
-	lenp := l.b.GEP1("i8", objp, "8")
-	length := l.b.Load("i32", lenp)
-	cond := l.fn.Tmp()
-	l.b.Raw("%s = icmp ult i32 %s, %s", cond, idx32, length)
-	base := strings.TrimPrefix(l.fn.Tmp(), "%")
-	badLbl, okLbl := "oob_"+base, "idx_"+base
-	l.b.CondBr(cond, okLbl, badLbl)
-	bb := l.fn.Block(badLbl)
-	bb.CallVoid("@jc_throw_index", llvm.Arg{Type: "i32", Val: idx32}, llvm.Arg{Type: "i32", Val: length})
-	bb.Raw("unreachable")
-	l.b = l.fn.Block(okLbl)
+	check := l.bounds[pc]
+	lowerProven := check.flags&boundLowerProven != 0
+	upperProven := check.flags&boundUpperProven != 0
+	if !lowerProven || !upperProven {
+		var cond, length string
+		if !upperProven {
+			lenp := l.b.GEP1("i8", objp, "8")
+			length = l.b.Load("i32", lenp)
+		}
+		switch {
+		case !lowerProven && !upperProven:
+			cond = l.fn.Tmp()
+			l.b.Raw("%s = icmp ult i32 %s, %s", cond, idx32, length)
+		case lowerProven:
+			cond = l.fn.Tmp()
+			l.b.Raw("%s = icmp slt i32 %s, %s", cond, idx32, length)
+		default: // upper proven, only the lower bound remains
+			cond = l.fn.Tmp()
+			l.b.Raw("%s = icmp sge i32 %s, 0", cond, idx32)
+		}
+		base := strings.TrimPrefix(l.fn.Tmp(), "%")
+		badLbl, okLbl := "oob_"+base, "idx_"+base
+		l.b.CondBr(cond, okLbl, badLbl)
+		bb := l.fn.Block(badLbl)
+		if length == "" {
+			lenp := bb.GEP1("i8", objp, "8")
+			length = bb.Load("i32", lenp)
+		}
+		bb.CallVoid("@jc_throw_index", llvm.Arg{Type: "i32", Val: idx32}, llvm.Arg{Type: "i32", Val: length})
+		bb.Raw("unreachable")
+		l.b = l.fn.Block(okLbl)
+	}
 	size := []int{1, 2, 2, 4, 8, 8, 4, 8}[kind]
 	idx64 := l.fn.Tmp()
 	l.b.Raw("%s = sext i32 %s to i64", idx64, idx32)
@@ -978,7 +1003,8 @@ func (l *lowerer) emitGetstatic(in classfile.Instr, after []byte) error {
 	if err != nil {
 		return err
 	}
-	l.ensureInit(owner)
+	l.setPC(in.PC)
+	l.ensureInit(sf.Owner.Name)
 	l.push(after, l.b.Load("i64", "@"+sf.Sym))
 	return nil
 }
@@ -992,7 +1018,8 @@ func (l *lowerer) emitPutstatic(in classfile.Instr, before []byte) error {
 	if err != nil {
 		return err
 	}
-	l.ensureInit(owner)
+	l.setPC(in.PC)
+	l.ensureInit(sf.Owner.Name)
 	l.b.Store("i64", l.operand(before, 1), "@"+sf.Sym)
 	return nil
 }
@@ -1095,10 +1122,10 @@ func (l *lowerer) callInvoke(in classfile.Instr, owner, name, desc string, sig c
 		if _, exists := l.w.allocSpecs[specSym]; !exists {
 			l.w.allocSpecs[specSym] = &allocSpec{ci: sc.target.Owner, mi: sc.target, allocPC: sc.allocPC, sym: specSym}
 		}
-		if in.Op == classfile.OpInvokestatic {
-			l.ensureInit(owner)
-		}
 		l.setPC(in.PC)
+		if in.Op == classfile.OpInvokestatic {
+			l.ensureInit(sc.target.Owner.Name)
+		}
 		out := l.callRet(rtype, specSym, append(args, llvm.Arg{Type: "ptr", Val: slot.ptr})...)
 		if sig.Return.Kind == classfile.Void {
 			return "", false, nil
@@ -1115,8 +1142,8 @@ func (l *lowerer) callInvoke(in classfile.Instr, owner, name, desc string, sig c
 		if mi.M == nil || mi.M.Code == nil {
 			return "", false, fmt.Errorf("no implementation for %s.%s%s", owner, name, desc)
 		}
-		l.ensureInit(owner)
 		l.setPC(in.PC)
+		l.ensureInit(mi.Owner.Name)
 		out = l.callRet(rtype, mi.Sym, args...)
 	case classfile.OpInvokespecial:
 		mi, err := l.w.lookupMethod(owner, name, desc)
@@ -1133,9 +1160,10 @@ func (l *lowerer) callInvoke(in classfile.Instr, owner, name, desc string, sig c
 		if ci == nil {
 			return "", false, fmt.Errorf("unknown class %s", owner)
 		}
-		// Closed-world devirtualization: final methods, final classes and
-		// classes without compiled subclasses bind directly.
-		if target, err := l.w.lookupMethod(owner, name, desc); err == nil && l.w.devirtualizable(ci, target) {
+		// Closed-world specialization: final methods/classes, classes
+		// without compiled subclasses, and class hierarchies where every
+		// concrete subtype resolves to the same implementation bind directly.
+		if target := l.w.virtualTarget(ci, name, desc); target != nil {
 			l.setPC(in.PC)
 			out = l.callRet(rtype, target.Sym, args...)
 			break
@@ -1164,10 +1192,7 @@ func (l *lowerer) callInvoke(in classfile.Instr, owner, name, desc string, sig c
 		klass := l.b.Load("ptr", obj)
 		nameID := l.w.RawID(name)
 		descID := l.w.RawID(desc)
-		fn := l.callRet("ptr", "jc_itab_lookup", llvm.Arg{Type: "ptr", Val: klass},
-			llvm.Arg{Type: "ptr", Val: "@" + classSym(owner)},
-			llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", nameID)},
-			llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", descID)})
+		fn := l.interfaceTarget(klass, owner, nameID, descID)
 		out = l.callFrom(rtype, fn, args...)
 	default:
 		return "", false, fmt.Errorf("bad invoke opcode")
@@ -1176,6 +1201,45 @@ func (l *lowerer) callInvoke(in classfile.Instr, owner, name, desc string, sig c
 		return "", false, nil
 	}
 	return out, true, nil
+}
+
+// interfaceTarget resolves an interface method through a per-call-site inline
+// cache. The hot path checks the cached receiver class and loads the cached
+// function pointer; only a miss enters jc_itab_lookup via jc_ic_resolve.
+func (l *lowerer) interfaceTarget(klass, iface string, nameID, descID int) string {
+	icName := fmt.Sprintf("ic.%d", l.w.icSeq)
+	l.w.icSeq++
+	l.mod.AddGlobal("@" + icName + " = internal global ptr null")
+	entry := l.fn.Tmp()
+	l.b.Raw("%s = load atomic ptr, ptr @%s acquire, align 8", entry, icName)
+	has := l.b.Icmp("ne", "ptr", entry, "null")
+	base := strings.TrimPrefix(l.fn.Tmp(), "%")
+	checkLbl, missLbl, hitLbl, doneLbl := "ic_chk_"+base, "ic_miss_"+base, "ic_hit_"+base, "ic_done_"+base
+	l.b.CondBr(has, checkLbl, missLbl)
+
+	check := l.fn.Block(checkLbl)
+	cachedK := check.Load("ptr", entry)
+	same := check.Icmp("eq", "ptr", klass, cachedK)
+	check.CondBr(same, hitLbl, missLbl)
+
+	hit := l.fn.Block(hitLbl)
+	fnHit := hit.Load("ptr", hit.GEP1("i8", entry, "8"))
+	hit.Br(doneLbl)
+
+	miss := l.fn.Block(missLbl)
+	fnMiss := miss.Call("ptr", "@jc_ic_resolve",
+		llvm.Arg{Type: "ptr", Val: klass},
+		llvm.Arg{Type: "ptr", Val: "@" + classSym(iface)},
+		llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", nameID)},
+		llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", descID)},
+		llvm.Arg{Type: "ptr", Val: "@" + icName})
+	miss.Br(doneLbl)
+
+	done := l.fn.Block(doneLbl)
+	fn := l.fn.Tmp()
+	done.Raw("%s = phi ptr [ %s, %%%s ], [ %s, %%%s ]", fn, fnHit, hitLbl, fnMiss, missLbl)
+	l.b = done
+	return fn
 }
 
 func (l *lowerer) callFrom(ret, fn string, args ...llvm.Arg) string {

@@ -3,7 +3,7 @@ JC := ./build/jc
 LLVM_PREFIX ?= $(shell ls -d /opt/homebrew/opt/llvm* 2>/dev/null | tail -1)
 export PATH := $(LLVM_PREFIX)/bin:$(PATH)
 
-.PHONY: build runtime install test fmt fmt-check vet clean examples verify bench
+.PHONY: build runtime install test fmt fmt-check vet clean examples verify bench fuzz diff-fuzz
 
 PREFIX ?= /usr/local
 
@@ -39,6 +39,11 @@ bench: build
 
 fuzz:
 	$(GO) test ./internal/classfile -run Fuzz -fuzz FuzzParse -fuzztime 30s
+
+N ?= 40
+SEED ?= 1
+diff-fuzz: build
+	JC_DIFF_FUZZ=$(N) JC_DIFF_FUZZ_SEED=$(SEED) $(GO) test ./internal/e2e -run TestDifferentialFuzz -count=1
 
 examples: build
 	@mkdir -p build/examples
