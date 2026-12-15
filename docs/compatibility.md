@@ -91,12 +91,14 @@ go test ./... -count=1
 | HotSpot 27 | 2.7 s | checksum 4617.079106178251 |
 | jc native (`-O 3`) | 13.3 s | checksum 4617.079106178251 |
 
-The gap is allocation and runtime-call overhead: array accesses go through
-bounds-checked helpers and there is no JIT.
+The gap is allocation and runtime-call overhead and there is no JIT.
 Closed-world devirtualization (final methods/classes, classes without
-subclasses, monomorphic interfaces) trims a few percent, and inlining the
-null/bounds checks with typed array loads and stores (instead of calling the
-runtime helpers) trims another ~13% on the same benchmark. Local escape
+Closed-world devirtualization (final methods/classes, classes without
+subclasses, monomorphic interfaces), class-hierarchy specialization for
+inherited implementations and per-call-site interface inline caches trim a few
+percent, and inlining the null/bounds checks with typed array loads and stores
+(instead of calling the runtime helpers) plus eliminating provably redundant
+bounds checks trims further overhead on the same benchmark. Local escape
 analysis moves non-escaping allocations (including loop locals and factory
 results whose call result does not escape) to stack storage; the JBox2D hot
 object graph escapes into the World/Contact structures and stays on the GC heap.

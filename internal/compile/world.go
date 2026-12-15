@@ -130,6 +130,8 @@ type World struct {
 	// generated proxy then implements every interface, so interface calls must
 	// stay dynamic.
 	proxyUsed bool
+	// icSeq numbers per-call-site inline cache globals.
+	icSeq int
 	// Runtime annotation metadata collected from class files.
 	annoClasses    map[string]*annoInstance
 	annoEntities   []*annoEntity
@@ -515,6 +517,52 @@ func (w *World) devirtualizable(ci *ClassInfo, mi *MethodInfo) bool {
 		return true
 	}
 	return !w.subclasses[ci.Name]
+}
+
+// virtualTarget returns the unique direct target for a virtual call when the
+// closed-world class hierarchy proves one, or nil when dynamic dispatch is
+// still required.
+func (w *World) virtualTarget(ci *ClassInfo, name, desc string) *MethodInfo {
+	target, err := w.lookupMethod(ci.Name, name, desc)
+	if err != nil || target == nil {
+		return nil
+	}
+	if w.devirtualizable(ci, target) {
+		return target
+	}
+	if ci.CF == nil || ci.IsIface || ci.IsArray || ci.Name == "java/lang/Object" {
+		return nil
+	}
+	if target.Static || target.Abstract || target.M == nil || target.M.Code == nil || !w.IsReached(target.Sym) {
+		return nil
+	}
+	// Every concrete compiled subtype of ci must resolve to the same method.
+	for _, cn := range w.Order {
+		c := w.Classes[cn]
+		if c == nil || c.IsIface || c.IsArray || !w.isSubclassOf(c, ci) {
+			continue
+		}
+		if c.CF == nil && !c.Synthetic {
+			return nil
+		}
+		if c.CF != nil && c.CF.AccessFlags&classfile.AccAbstract != 0 {
+			continue
+		}
+		impl := w.resolveVirtualMI(c, name, desc)
+		if impl == nil || impl.Sym != target.Sym || impl.M == nil || impl.M.Code == nil || !w.IsReached(impl.Sym) {
+			return nil
+		}
+	}
+	return target
+}
+
+func (w *World) isSubclassOf(c, base *ClassInfo) bool {
+	for cur := c; cur != nil; cur = cur.Sup {
+		if cur == base || cur.Name == base.Name {
+			return true
+		}
+	}
+	return false
 }
 
 func (w *World) mustClass(name string) *ClassInfo {
