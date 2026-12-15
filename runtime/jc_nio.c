@@ -1150,12 +1150,22 @@ static int32_t call_visitor(int64_t visitor, const char *name, int64_t p1, int64
   return jc_fvr_ordinal(r);
 }
 
+/* FileVisitResult ordinals: 0 CONTINUE, 1 TERMINATE, 2 SKIP_SUBTREE, 3 SKIP_SIBLINGS. */
+static int32_t walk_result(int32_t r) {
+  if (r == 1) return 1;
+  if (r == 3) return 3;
+  return 0;
+}
+
 static int32_t walk_path(int64_t path, int64_t visitor) {
   int64_t fileObj = jc_path_toFile(path);
-  if (!jc_file_exists(fileObj)) return call_visitor(visitor, "visitFileFailed", path, 0) == 1;
+  if (!jc_file_exists(fileObj)) {
+    return walk_result(call_visitor(visitor, "visitFileFailed", path, 0));
+  }
   if (jc_file_isDirectory(fileObj)) {
     int32_t r = call_visitor(visitor, "preVisitDirectory", path, attrs_for(fileObj));
     if (r == 1) return 1;
+    if (r == 3) return 3;
     if (r != 2) {
       int64_t kids = jc_file_listFiles(fileObj);
       if (kids != 0) {
@@ -1163,14 +1173,16 @@ static int32_t walk_path(int64_t path, int64_t visitor) {
         for (int32_t i = 0; i < a->length; i++) {
           int64_t kid = *(int64_t *)(a->data + (size_t)i * 8);
           int64_t p = jc_path_of_string(jc_file_getPath(kid));
-          if (walk_path(p, visitor)) return 1;
+          int32_t cr = walk_path(p, visitor);
+          if (cr == 1) return 1;
+          if (cr == 3) break;
         }
       }
     }
     r = call_visitor(visitor, "postVisitDirectory", path, 0);
-    return r == 1;
+    return walk_result(r);
   }
-  return call_visitor(visitor, "visitFile", path, attrs_for(fileObj)) == 1;
+  return walk_result(call_visitor(visitor, "visitFile", path, attrs_for(fileObj)));
 }
 
 int64_t jc_files_walkFileTree(int64_t path, int64_t visitor) {
