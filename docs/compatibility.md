@@ -97,7 +97,10 @@ runtime helpers) trims another ~13% on the same benchmark.
 
 ## Supported JDK surface
 
-Language: classes, interfaces, inheritance, fields, statics, constructors,
+Language: bytecode verification (StackMapTable frames, type merging, locals and
+operand-stack limits, exception-handler frames, unreachable-code checks, with
+legacy type inference for pre-Java-6 class files), classes, interfaces,
+inheritance, fields, statics, constructors,
 arrays (all primitive types and reference arrays, multi-dimensional), varargs,
 boxing/unboxing, `switch` (tables/lookups), string switches, enums, enhanced
 `for` over arrays, try/catch/finally, multi-catch, rethrow, `assert`,
