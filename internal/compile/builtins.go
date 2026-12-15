@@ -356,6 +356,7 @@ var builtinDefs = map[string]builtinDef{
 	"void":                        {Name: "void", Super: "java/lang/Object", Size: 8},
 	"java/util/concurrent/CompletionException": {Name: "java/util/concurrent/CompletionException", Super: "java/lang/RuntimeException", Size: 24},
 	"java/util/concurrent/ExecutionException":  {Name: "java/util/concurrent/ExecutionException", Super: "java/lang/Exception", Size: 24},
+	"java/lang/MatchException":                 {Name: "java/lang/MatchException", Super: "java/lang/RuntimeException", Size: 24},
 	"java/lang/NullPointerException":           {Name: "java/lang/NullPointerException", Super: "java/lang/RuntimeException", Size: 24},
 	"java/lang/ArithmeticException":            {Name: "java/lang/ArithmeticException", Super: "java/lang/RuntimeException", Size: 24},
 	"java/lang/ClassCastException":             {Name: "java/lang/ClassCastException", Super: "java/lang/RuntimeException", Size: 24},
@@ -1214,6 +1215,8 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/lang/Class", "getComponentType", "()Ljava/lang/Class;", &Intrinsic{Sym: "jc_class_getComponentType", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("java/lang/Class", "getInterfaces", "()[Ljava/lang/Class;", &Intrinsic{Sym: "jc_null_obj", Ret: "i64", Instance: true})
 	add("java/lang/Class", "getSuperclass", "()Ljava/lang/Class;", &Intrinsic{Sym: "jc_class_getSuperclass", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/lang/Class", "isSealed", "()Z", &Intrinsic{Sym: "jc_class_isSealed", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/lang/Class", "getPermittedSubclasses", "()[Ljava/lang/Class;", &Intrinsic{Sym: "jc_class_getPermittedSubclasses", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"[Ljava/lang/Class;"}})
 	add("java/lang/Class", "isArray", "()Z", &Intrinsic{Sym: "jc_class_isArray", Ret: "i32", Params: []string{"ptr"}, Instance: true})
 	add("java/lang/Class", "isPrimitive", "()Z", &Intrinsic{Sym: "jc_class_isPrimitive", Ret: "i32", Params: []string{"i64"}, Instance: true})
 	add("java/lang/Class", "getComponentType", "()Ljava/lang/Class;", &Intrinsic{Sym: "jc_class_getComponentType", Ret: "i64", Params: []string{"i64"}, Instance: true})

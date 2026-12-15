@@ -1292,6 +1292,46 @@ seconds for `toInstant`, `ofInstant` and `withZoneSameInstant`. Named IANA zones
 and DST are not modelled (documented). `TestCorpus/ZonedDateTimeBasics`
 compares with HotSpot.
 
+## Sealed types and pattern matching (W1)
+
+```
+$ ./build/jc build -release 17 -o sp testdata/corpus/SealedPatterns.java && ./sp
+big circle 3.0 area=27.0
+circle 1.0 area=3.0
+square 4.0 area=16.0
+rect 2.0x5.0 area=10.0
+2.0 false
+false
+dog cat
+true true false
+true
+true true true true true false
+$ ./build/jc build -release 21 -o swp testdata/corpus/SwitchPatterns.java && ./swp
+num 5 = 5
+pair 2,3 = 5
+other = 6
+other = -9
+num 3 | num 3
+big num 20 | num 20
+pair 1,2 | add 1+2
+str hi | none
+long hello | none
+int 7 | none
+color GREEN | none
+null | none
+other | none
+rgnoneb
+one two other null
+4Num[v=6]
+```
+
+`SealedPatterns` covers sealed interfaces and classes at `--release 17`, `instanceof`
+type patterns and `Class.isSealed`/`getPermittedSubclasses`; `SwitchPatterns`
+covers `SwitchBootstraps.typeSwitch`/`enumSwitch` at `--release 21` with guards
+(restart indices), `null`, enum and boxed-constant labels, record deconstruction
+and exhaustive sealed switches. `TestCorpus/SealedPatterns` and
+`TestCorpus/SwitchPatterns` require byte-identical stdout from HotSpot.
+
 ## Java 11 string helpers (W4)
 
 ```

@@ -321,9 +321,9 @@ x86_64/aarch64, FreeBSD x86_64, and riscv64/powerpc64le Linux.
   runtime bytecode generation. `Class.forName` and `ServiceLoader` only see
   classes that are part of the compiled closure; resources are embedded at
   compile time.
-- Only `LambdaMetafactory`, `StringConcatFactory` and `ObjectMethods`
-  bootstraps are lowered; other bootstraps (`ConstantBootstraps`) are rejected
-  at compile time.
+- Only `LambdaMetafactory`, `StringConcatFactory`, `ObjectMethods`,
+  `ConstantBootstraps` and `SwitchBootstraps` bootstraps are lowered; other
+  bootstraps are rejected at compile time.
 - Default interface methods are not invoked (only abstract interface methods
   resolve through the itable).
 - Monitors live in a runtime side table keyed by object address; `synchronized`

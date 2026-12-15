@@ -1930,6 +1930,26 @@ int64_t jc_class_getSuperclass(int64_t k) {
 
 int32_t jc_class_isArray(jc_class *k) { return k && k->kind == JC_KIND_ARRAY ? 1 : 0; }
 
+int32_t jc_class_isSealed(int64_t cls) {
+  if (cls == 0) return 0;
+  jc_class *k = (jc_class *)(intptr_t)cls;
+  return (k->flags & 1) != 0;
+}
+
+int64_t jc_class_getPermittedSubclasses(int64_t cls) {
+  if (cls == 0) jc_throw_null();
+  jc_class *k = (jc_class *)(intptr_t)cls;
+  if ((k->flags & 1) == 0) return 0;
+  jc_class *arrk = jc_class_for_name("[Ljava/lang/Class;");
+  if (arrk == NULL) arrk = jc_class_for_name("[Ljava/lang/Object;");
+  jc_array *a = (jc_array *)jc_newarray(arrk, k->permitted_count, 8);
+  for (int32_t i = 0; i < k->permitted_count; i++) {
+    *(int64_t *)(a->data + (size_t)i * 8) =
+        k->permitted[i] == NULL ? 0 : (int64_t)(intptr_t)k->permitted[i];
+  }
+  return (int64_t)(intptr_t)a;
+}
+
 static jc_string *string_alloc(int32_t len) {
   jc_string *s = (jc_string *)GC_MALLOC(sizeof(jc_string));
   s->klass = g_string;
@@ -2614,6 +2634,93 @@ static int64_t boxed_value(jc_object *obj) {
 static int is_boxed(jc_class *k) {
   return k && (k == g_integer || k == g_long || k == g_short || k == g_byte ||
                k == g_floatbox || k == g_doublebox || k == g_boolean || k == g_character);
+}
+
+static int32_t switch_number_int(jc_class *k, int64_t raw, int32_t *out) {
+  if (k == g_integer || k == g_long) {
+    *out = (int32_t)raw;
+    return 1;
+  }
+  if (k == g_short) {
+    *out = (int32_t)(int16_t)raw;
+    return 1;
+  }
+  if (k == g_byte) {
+    *out = (int32_t)(int8_t)raw;
+    return 1;
+  }
+  if (k == g_character) {
+    *out = (int32_t)(uint16_t)raw;
+    return 1;
+  }
+  if (k == g_floatbox) {
+    float f;
+    uint32_t u = (uint32_t)raw;
+    memcpy(&f, &u, 4);
+    if (isnan(f)) *out = 0;
+    else if (f >= 2147483647.0f) *out = INT32_MAX;
+    else if (f <= -2147483648.0f) *out = INT32_MIN;
+    else *out = (int32_t)f;
+    return 1;
+  }
+  if (k == g_doublebox) {
+    double d;
+    memcpy(&d, &raw, 8);
+    if (isnan(d)) *out = 0;
+    else if (d >= 2147483647.0) *out = INT32_MAX;
+    else if (d <= -2147483648.0) *out = INT32_MIN;
+    else *out = (int32_t)d;
+    return 1;
+  }
+  return 0;
+}
+
+static int32_t switch_check_restart(int32_t restart, int32_t count) {
+  if (restart < 0 || restart > count) {
+    jc_throw_class(jc_class_for_name("java/lang/IndexOutOfBoundsException"),
+                   "Index out of bounds");
+    return 0;
+  }
+  return 1;
+}
+
+int32_t jc_switch_type(int64_t target, int32_t restart, const jc_switch_label *labels,
+                       int32_t count) {
+  if (!switch_check_restart(restart, count)) return -1;
+  if (target == 0) return -1;
+  jc_object *obj = (jc_object *)(intptr_t)target;
+  for (int32_t i = restart; i < count; i++) {
+    const jc_switch_label *l = &labels[i];
+    if (l->kind == 0) {
+      if (jc_instanceof(target, (jc_class *)l->ptr)) return i;
+    } else if (l->kind == 1) {
+      if (obj->klass == g_string) {
+        int64_t s = *(const int64_t *)l->ptr;
+        if (jc_str_equals(target, s)) return i;
+      }
+    } else if (l->kind == 2) {
+      int32_t v;
+      if (switch_number_int(obj->klass, boxed_value(obj), &v) && v == l->intval) return i;
+    }
+  }
+  return count;
+}
+
+int32_t jc_switch_enum(int64_t target, int32_t restart, const jc_switch_label *labels,
+                       int32_t count) {
+  if (!switch_check_restart(restart, count)) return -1;
+  if (target == 0) return -1;
+  for (int32_t i = restart; i < count; i++) {
+    const jc_switch_label *l = &labels[i];
+    if (l->kind == 0) {
+      if (jc_instanceof(target, (jc_class *)l->ptr)) return i;
+    } else if (l->kind == 1) {
+      int64_t name = jc_enum_name(target);
+      int64_t s = *(const int64_t *)l->ptr;
+      if (jc_str_equals(name, s)) return i;
+    }
+  }
+  return count;
 }
 
 static int64_t box_to_string(jc_object *obj) {

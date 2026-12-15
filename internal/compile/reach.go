@@ -427,6 +427,19 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							}
 							continue
 						}
+						if owner == "java/lang/runtime/SwitchBootstraps" {
+							if site, err := parseSwitchSite(mi.Owner.CF, in.Idx, bsm); err == nil {
+								for _, lab := range site.Labels {
+									switch lab.Kind {
+									case switchLabelClass:
+										w.mustClass(lab.Class)
+									case switchLabelString:
+										w.StrID(lab.Str)
+									}
+								}
+							}
+							continue
+						}
 					}
 					if rm, ok := w.recordSite(mi.Owner.CF, in.Idx); ok {
 						w.mustClass(rm.Class)

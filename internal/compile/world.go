@@ -134,6 +134,8 @@ type World struct {
 	annoClasses    map[string]*annoInstance
 	annoEntities   []*annoEntity
 	hasAnnotations bool
+	// SwitchTables holds static case-label tables for SwitchBootstraps sites.
+	SwitchTables []switchTable
 }
 
 func NewWorld(l *Loader) *World {
@@ -754,9 +756,9 @@ func (w *World) buildVtables() {
 			for _, om := range objectIfaceMethods {
 				appendMethod(om[0], om[1])
 			}
-			if len(methods) > 0 {
-				ci.IfaceMaps = append(ci.IfaceMaps, IfaceMap{Iface: in, Methods: methods})
-			}
+			// Keep the interface identity even when no method of it is reachable;
+			// instanceof and class metadata depend on the iface map entry.
+			ci.IfaceMaps = append(ci.IfaceMaps, IfaceMap{Iface: in, Methods: methods})
 		}
 	}
 }
@@ -955,6 +957,8 @@ func staticSym(owner, name, desc string) string {
 }
 
 func classSym(name string) string { return "CL_" + mangle(name) }
+
+func permittedSym(name string) string { return "PERM_" + mangle(name) }
 
 func initFlagSym(name string) string { return "JC_IF_" + mangle(name) }
 

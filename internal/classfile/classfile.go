@@ -267,6 +267,10 @@ type Class struct {
 	Attributes   []Attribute
 	SourceFile   string
 	Bootstraps   []BootstrapMethod
+	// Sealed reports whether the class declares a PermittedSubclasses attribute.
+	Sealed bool
+	// Permitted holds the direct permitted subclasses named by that attribute.
+	Permitted []string
 	// EnclosingMethod for anonymous classes.
 	EnclosingClass  string
 	EnclosingMethod string
@@ -379,6 +383,19 @@ func Parse(data []byte) (c *Class, err error) {
 		if nt := binary.BigEndian.Uint16(d[2:]); nt != 0 {
 			name, desc := pool.NameAndType(nt)
 			c.EnclosingMethod = name + desc
+		}
+	}
+	if d, ok := findAttr(c.Attributes, "PermittedSubclasses"); ok && len(d) >= 2 {
+		c.Sealed = true
+		n := int(binary.BigEndian.Uint16(d))
+		for i := 0; i < n; i++ {
+			off := 2 + i*2
+			if off+2 > len(d) {
+				break
+			}
+			if name := pool.ClassName(binary.BigEndian.Uint16(d[off:])); name != "" {
+				c.Permitted = append(c.Permitted, name)
+			}
 		}
 	}
 	if c.EnclosingClass == "" {
