@@ -807,6 +807,12 @@ func link(o *options, t target, objs []string, out string) {
 		if runtime.GOOS == "linux" {
 			args = append(args, "-no-pie")
 		}
+		if runtime.GOOS == "darwin" {
+			// ld64/lld derive LC_UUID from the output filename and use it as
+			// the ad-hoc code-signing identifier. Pin both so binaries stay
+			// byte-identical across output names while remaining signed.
+			args = append(args, "-Wl,-no_uuid", "-Wl,-install_name,jc")
+		}
 		if _, lib := gcPrefix(); lib != "" {
 			args = append(args, "-L"+lib, "-lgc")
 			if lib != "/usr/lib" && lib != "/usr/local/lib" {

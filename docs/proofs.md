@@ -1688,4 +1688,7 @@ ok  	github.com/h4kbas/jc/internal/e2e
 
 The LLVM module now emits a stable `source_filename = "jc"` instead of letting
 `llc` derive the STT_FILE symbol from the output-derived `.ll` path, so the
-object file and linked binary no longer vary with the `-o` name.
+object file and linked binary no longer vary with the `-o` name. On macOS the
+linker is given `-no_uuid` and a fixed `-install_name jc` because ld64/lld
+otherwise hash the output filename into `LC_UUID` and the ad-hoc code-signing
+identifier; the binary keeps its ad-hoc signature.
