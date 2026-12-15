@@ -27,6 +27,7 @@ fallback that makes 100% coverage achievable.
 | Lambdas / method refs / `String` concat | done (W1: `LambdaMetafactory`, `StringConcatFactory`) |
 | Differential corpus gate | done (`TestCorpus` over `testdata/corpus`) |
 | Threads, monitors, `wait`/`notify` | done (W2: pthreads + monitor table, thread-aware GC) |
+| Shutdown hooks and uncaught handlers | done (W2: `Runtime.add/removeShutdownHook`, hooks on `System.exit` and normal exit, default/per-thread uncaught exception handlers) |
 | References and finalization | done (W2: `WeakReference`/`SoftReference`/`PhantomReference`, `ReferenceQueue` on Boehm links, `finalize()` override dispatch, `System.gc`/`runFinalization`) |
 | File/stdio I/O, `System.in`, `PrintWriter` | done (W3: `java.io.File`, streams, text/byte I/O) |
 | `String.format`/`printf` | done (W4 starter: `Formatter` subset) |
@@ -46,6 +47,7 @@ fallback that makes 100% coverage achievable.
 | Inline checks (W10) | done: null checks on field access and array bounds checks plus typed array loads/stores are emitted inline with cold throw blocks; `arraylength` reads the header directly |
 | Escape analysis (W10) | done: local escape analysis with interprocedural parameter summaries and field/return escape tracking; non-escaping `new` sites use stack storage (loop reuse gated by local liveness), and factory methods returning a single fresh allocation get a specialized clone that writes into a caller stack slot when the result does not escape |
 | Allocation strategy (W10) | done: per-thread small-object allocation cache backed by Boehm `GC_malloc_many` batches (objects, arrays, strings, builders), retaining per-object weak/finalizer semantics; tuned free-space divisor, full-collection frequency, minimum allocation interval and initial heap |
+| LTO and PGO (W10) | done: runtime C compiled to LLVM bitcode and merged with generated Java IR for `opt`/`llc`; `-lto`; `-pgo generate` instruments the merged module and bakes a default `.profraw` path; `-pgo <profile>` applies `.profdata`/`.profraw` profiles with `pgo-instr-use` before optimization |
 | Sync utilities | done: `Semaphore`, `CyclicBarrier` (with barrier action), `Lock.newCondition` await/signal |
 | Blocking queues | done: `ArrayBlockingQueue`, `LinkedBlockingQueue` (put/take/offer/poll with timeouts, bounded and unbounded) |
 | Blocking deque | done: `LinkedBlockingDeque` (`putFirst`/`putLast`/`takeFirst`/`takeLast`, offer/poll/peek both ends, bounded or unbounded) |

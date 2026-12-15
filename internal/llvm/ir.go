@@ -146,6 +146,18 @@ func (b *Block) Store(typ, val, ptr string) {
 	b.emit(fmt.Sprintf("store %s %s, ptr %s", typ, val, ptr))
 }
 
+// LoadVolatile loads a value that must not be promoted across setjmp/longjmp.
+func (b *Block) LoadVolatile(typ, ptr string) string {
+	n := b.f.Tmp()
+	b.emit(fmt.Sprintf("%s = load volatile %s, ptr %s", n, typ, ptr))
+	return n
+}
+
+// StoreVolatile writes a value that must not be promoted across setjmp/longjmp.
+func (b *Block) StoreVolatile(typ, val, ptr string) {
+	b.emit(fmt.Sprintf("store volatile %s %s, ptr %s", typ, val, ptr))
+}
+
 // Binop emits a binary instruction.
 func (b *Block) Binop(op, typ, a, c string) string {
 	n := b.f.Tmp()

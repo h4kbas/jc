@@ -144,6 +144,11 @@ enum {
 /* initialization */
 void jc_init(void);
 void jc_exit(int32_t code);
+void jc_shutdown(void);
+void jc_run_caught(void (*fn)(int64_t), int64_t arg);
+int64_t jc_runtime_getRuntime(void);
+void jc_runtime_addShutdownHook(int64_t runtime, int64_t hook);
+int32_t jc_runtime_removeShutdownHook(int64_t runtime, int64_t hook);
 void jc_ref_init(void);
 void jc_system_gc(void);
 void jc_system_runFinalization(void);
@@ -810,6 +815,12 @@ void jc_thread_yield(void);
 void jc_thread_setDaemon(int64_t o, int32_t v);
 int32_t jc_thread_isDaemon(int64_t o);
 void jc_thread_noop(int64_t o);
+void jc_thread_setDefaultUncaughtExceptionHandler(int64_t h);
+int64_t jc_thread_getDefaultUncaughtExceptionHandler(void);
+void jc_thread_setUncaughtExceptionHandler(int64_t o, int64_t h);
+int64_t jc_thread_getUncaughtExceptionHandler(int64_t o);
+void jc_thread_run_hook(int64_t o);
+int32_t jc_thread_wasStarted(int64_t o);
 int32_t jc_thread_priority(int64_t o);
 int32_t jc_thread_holds_lock(int64_t o);
 
