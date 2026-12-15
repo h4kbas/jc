@@ -1175,7 +1175,7 @@ func declareRuntime(m *llvm.Module) {
 		{"jc_latch_await_unit", "i32", []string{"i64", "i64", "i64"}},
 		{"jc_chm_put", "i64", []string{"i64", "i64", "i64"}},
 		{"jc_chm_get", "i64", []string{"i64", "i64"}},
-		{"jc_chm_putIfAbsent", "i32", []string{"i64", "i64", "i64"}},
+		{"jc_chm_putIfAbsent", "i64", []string{"i64", "i64", "i64"}},
 		{"jc_chm_remove", "i64", []string{"i64", "i64"}},
 		{"jc_chm_contains", "i32", []string{"i64", "i64"}},
 		{"jc_chm_size", "i32", []string{"i64"}},

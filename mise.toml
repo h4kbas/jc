@@ -1,0 +1,14 @@
+# Development toolchain for jc.
+# The linker step also needs a C compiler; LLVM provides `llc`/`llvm-ar`,
+# Boehm GC supplies the host runtime, and zig handles cross-target links.
+[env]
+# jc emits UTF-8; keep the JVM's default charset in sync on minimal images.
+LANG = "C.UTF-8"
+
+[tools]
+go = "1.22.12"
+java = "21.0.13.1+2.0.LTS"
+zig = "0.15.2"
+"conda:clang" = "21.1.8"
+"conda:llvm-tools" = "21.1.8"
+"conda:bdw-gc" = "8.2.12"
