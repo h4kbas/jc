@@ -270,7 +270,7 @@ Implemented as runtime intrinsics today:
 - `java.lang.Class.isInstance`, `isAssignableFrom`, `desiredAssertionStatus`
 - `Float`/`Double` bit conversions and comparisons
 - `java.lang.reflect.Array.getLength`
-- `java.lang.Throwable`: `<init>`, `getMessage`, `toString`, `printStackTrace`
+- `java.lang.Throwable`: `<init>`, `getMessage`, `getCause`/`initCause`, `toString`, `printStackTrace`; class initialization wraps failures in `ExceptionInInitializerError` and marks erroneous classes with `NoClassDefFoundError`
 - `java.lang.Class`: `getName`
 
 Everything else from the JDK is not available; calls fail at compile time with

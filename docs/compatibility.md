@@ -24,6 +24,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/HookFailure.java` | 1 class | Java 8 | exact stdout | throwing shutdown hook does not stop remaining hooks or change exit status |
 | `testdata/corpus/LambdaBasics.java` | 8 classes | Java 8 | exact stdout | lambdas, capturing lambdas, static/bound/unbound/constructor method references, boxing bridges |
 | `testdata/corpus/InterfaceMethods.java` | 18 classes | Java 8 | exact stdout | default/static interface methods, `Interface.super`/class `super` calls, inherited and overridden defaults, interface/class bridges, default-method initialization |
+| `testdata/corpus/ClassInit.java` | 25 classes | Java 8 | exact stdout | recursive/concurrent class init, `ExceptionInInitializerError` wrapping, erroneous state/`NoClassDefFoundError`, interface init rules, superinterface ordering |
 | `testdata/corpus/CollectionsText.java` | 5 classes | Java 8 | exact stdout | collection utilities and views, `TreeMap`/`TreeSet`/`LinkedList`/`ArrayDeque`, `Optional`, text/regex APIs, formatted output, parser/templating pass |
 | `testdata/corpus/BigNumbers.java` | 1 class | Java 8 | exact stdout | `BigInteger`/`BigDecimal` arithmetic, rounding modes, overflow detection |
 | `testdata/corpus/StreamsBasics.java` | 9 classes | Java 8 | exact stdout | `Stream`/`IntStream`, `Collectors`, `PriorityQueue`, interface-typed collection dispatch |
