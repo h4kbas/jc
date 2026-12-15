@@ -30,14 +30,22 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		queue = append(queue, mi)
 	}
 	addInit := func(ci *ClassInfo) {
-		for c := ci; c != nil && c.CF != nil; c = c.Sup {
-			if w.InitSet[c.Name] {
-				break
+		mark := func(c *ClassInfo) {
+			if c == nil || c.CF == nil || w.InitSet[c.Name] {
+				return
 			}
 			w.InitSet[c.Name] = true
 			if c.Clinit != "" {
 				add(c.Methods["<clinit>()V"])
 			}
+		}
+		for c := ci; c != nil && c.CF != nil; c = c.Sup {
+			mark(c)
+		}
+		// Initializing a class or interface also initializes its
+		// superinterfaces that declare default methods.
+		for _, in := range w.defaultInitIfaces(ci) {
+			mark(in)
 		}
 	}
 
@@ -53,9 +61,91 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 	}
 
+	markConstantPlan := func(plan *constantBootstrapPlan) {
+		switch plan.Kind {
+		case "primitiveClass":
+			w.mustClass(plan.PrimClass)
+		case "enumConstant", "getStaticFinal":
+			if plan.Owner != "" {
+				if ci := w.mustClass(plan.Owner); ci != nil && ci.CF != nil {
+					addInit(ci)
+				}
+			}
+		case "invoke":
+			owner, name, desc := plan.HandleOwn, plan.HandleName, plan.HandleDesc
+			if plan.HandleKind == 8 {
+				owner = plan.HandleOwn
+				name = "<init>"
+				desc = ctorDescOf(plan.HandleDesc)
+			}
+			if intr := w.intrinsicFor(owner, name, desc); intr != nil {
+				for _, req := range intr.Requires {
+					w.mustClass(req)
+				}
+				if strings.HasPrefix(intr.Sym, "jc_reflect_") {
+					w.reflection = true
+				}
+				switch intr.Sym {
+				case "jc_thread_start":
+					addImpls("run", "()V")
+					addImpls("uncaughtException", "(Ljava/lang/Thread;Ljava/lang/Throwable;)V")
+					w.mustClass("java/lang/Thread")
+					w.mustClass("java/lang/Runnable")
+					w.mustClass("java/lang/Thread$UncaughtExceptionHandler")
+				case "jc_runtime_addShutdownHook":
+					addImpls("run", "()V")
+					w.mustClass("java/lang/Thread")
+					w.mustClass("java/lang/Runnable")
+				case "jc_thread_setUncaughtExceptionHandler", "jc_thread_setDefaultUncaughtExceptionHandler",
+					"jc_threadgroup_uncaughtException":
+					addImpls("uncaughtException", "(Ljava/lang/Thread;Ljava/lang/Throwable;)V")
+					w.mustClass("java/lang/Thread$UncaughtExceptionHandler")
+					w.mustClass("java/lang/Thread")
+				case "jc_print_stack_trace", "jc_throwable_getStackTrace",
+					"jc_throwable_fillInStackTrace":
+					w.Traces = true
+					w.mustClass("[Ljava/lang/StackTraceElement;")
+				}
+				if stringifyIntrinsics[intr.Sym] {
+					addImpls("toString", "()Ljava/lang/String;")
+				}
+				return
+			}
+			if plan.HandleKind == 5 || plan.HandleKind == 9 {
+				addImpls(name, desc)
+			}
+			if callee, err := w.lookupMethod(owner, name, desc); err == nil {
+				add(callee)
+				if plan.HandleKind == 6 || plan.HandleKind == 7 || plan.HandleKind == 8 {
+					addInit(callee.Owner)
+				}
+			} else if ci := w.mustClass(owner); ci != nil && plan.HandleKind == 8 {
+				addInit(ci)
+			}
+		}
+	}
+
 	add(entry)
 	if entry != nil {
 		addInit(entry.Owner)
+	}
+	// Runtime finalization invokes finalize() directly on unreachable
+	// instances, so overrides must be present even without a call site.
+	for _, name := range w.Order {
+		ci := w.Classes[name]
+		if ci.CF == nil {
+			continue
+		}
+		if mi, ok := ci.Methods["finalize()V"]; ok && !mi.Static && !mi.Abstract &&
+			mi.M != nil && mi.M.AccessFlags&classfile.AccPrivate == 0 {
+			add(mi)
+		}
+		// Throwable constructors dispatch fillInStackTrace virtually.
+		if mi, ok := ci.Methods["fillInStackTrace()Ljava/lang/Throwable;"]; ok &&
+			!mi.Static && !mi.Abstract && mi.M != nil &&
+			mi.M.AccessFlags&classfile.AccPrivate == 0 {
+			add(mi)
+		}
 	}
 	for _, pm := range w.ProxyMethods {
 		w.Reached[pm.sym] = true
@@ -168,11 +258,26 @@ func (w *World) Reachable(entry *MethodInfo) error {
 								w.mustClass(c)
 							}
 						}
-						if intr.Sym == "jc_print_stack_trace" || intr.Sym == "jc_throwable_getStackTrace" {
+						if intr.Sym == "jc_print_stack_trace" || intr.Sym == "jc_throwable_getStackTrace" ||
+							intr.Sym == "jc_throwable_fillInStackTrace" {
 							w.Traces = true
 							w.mustClass("[Ljava/lang/StackTraceElement;")
 						}
 						if intr.Sym == "jc_thread_start" {
+							addImpls("run", "()V")
+							addImpls("uncaughtException", "(Ljava/lang/Thread;Ljava/lang/Throwable;)V")
+							w.mustClass("java/lang/Thread")
+							w.mustClass("java/lang/Runnable")
+							w.mustClass("java/lang/Thread$UncaughtExceptionHandler")
+						}
+						if intr.Sym == "jc_thread_setUncaughtExceptionHandler" ||
+							intr.Sym == "jc_thread_setDefaultUncaughtExceptionHandler" ||
+							intr.Sym == "jc_threadgroup_uncaughtException" {
+							addImpls("uncaughtException", "(Ljava/lang/Thread;Ljava/lang/Throwable;)V")
+							w.mustClass("java/lang/Thread$UncaughtExceptionHandler")
+							w.mustClass("java/lang/Thread")
+						}
+						if intr.Sym == "jc_runtime_addShutdownHook" {
 							addImpls("run", "()V")
 							w.mustClass("java/lang/Thread")
 							w.mustClass("java/lang/Runnable")
@@ -247,12 +352,36 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							addImpls("compareTo", "(Ljava/lang/Object;)I")
 							w.mustClass("java/util/Comparator")
 							w.mustClass("java/lang/Comparable")
-						case "jc_comparator_comparing", "jc_comparator_then_comparing":
+						case "jc_comparator_comparing":
 							addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
 							w.mustClass("java/util/function/Function")
-						case "jc_comparator_comparing_int", "jc_comparator_then_comparing_int":
+						case "jc_comparator_then_comparing":
+							addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
+							addImpls("compare", "(Ljava/lang/Object;Ljava/lang/Object;)I")
+							w.mustClass("java/util/function/Function")
+							w.mustClass("java/util/Comparator")
+						case "jc_comparator_comparing_int":
 							addImpls("applyAsInt", "(Ljava/lang/Object;)I")
 							w.mustClass("java/util/function/ToIntFunction")
+						case "jc_comparator_then_comparing_int":
+							addImpls("applyAsInt", "(Ljava/lang/Object;)I")
+							addImpls("compare", "(Ljava/lang/Object;Ljava/lang/Object;)I")
+							w.mustClass("java/util/function/ToIntFunction")
+							w.mustClass("java/util/Comparator")
+						case "jc_comparator_comparing_cmp":
+							addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
+							addImpls("compare", "(Ljava/lang/Object;Ljava/lang/Object;)I")
+							w.mustClass("java/util/function/Function")
+							w.mustClass("java/util/Comparator")
+						case "jc_comparator_then_comparing_cmp":
+							addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
+							addImpls("compare", "(Ljava/lang/Object;Ljava/lang/Object;)I")
+							w.mustClass("java/util/function/Function")
+							w.mustClass("java/util/Comparator")
+						case "jc_comparator_then_comparing_comparator", "jc_comparator_reversed_cmp",
+							"jc_comparator_nulls_first", "jc_comparator_nulls_last":
+							addImpls("compare", "(Ljava/lang/Object;Ljava/lang/Object;)I")
+							w.mustClass("java/util/Comparator")
 						case "jc_cf_exceptionally":
 							addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
 							w.mustClass("java/util/function/Function")
@@ -324,7 +453,36 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							addInit(callee.Owner)
 						}
 					}
+				case classfile.OpLdc, classfile.OpLdcW, classfile.OpLdc2W:
+					if mi.Owner.CF.Pool.Tag(in.Idx) == classfile.TagDynamic {
+						if plan, err := w.planConstantBootstrap(mi.Owner.CF, in.Idx); err == nil {
+							markConstantPlan(plan)
+						}
+					}
 				case classfile.OpInvokedynamic:
+					bsmIdx, _, _ := mi.Owner.CF.Pool.InvokeDynamic(in.Idx)
+					if bsm := mi.Owner.CF.Bootstrap(bsmIdx); bsm != nil {
+						_, owner, _, _ := mi.Owner.CF.Pool.MethodHandle(bsm.MethodHandle)
+						if owner == "java/lang/invoke/ConstantBootstraps" {
+							if plan, err := w.planConstantBootstrap(mi.Owner.CF, in.Idx); err == nil {
+								markConstantPlan(plan)
+							}
+							continue
+						}
+						if owner == "java/lang/runtime/SwitchBootstraps" {
+							if site, err := parseSwitchSite(mi.Owner.CF, in.Idx, bsm); err == nil {
+								for _, lab := range site.Labels {
+									switch lab.Kind {
+									case switchLabelClass:
+										w.mustClass(lab.Class)
+									case switchLabelString:
+										w.StrID(lab.Str)
+									}
+								}
+							}
+							continue
+						}
+					}
 					if rm, ok := w.recordSite(mi.Owner.CF, in.Idx); ok {
 						w.mustClass(rm.Class)
 						for _, part := range rm.Parts {
@@ -372,9 +530,8 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						continue
 					}
 					if ci := w.mustClass(owner); ci != nil {
-						addInit(ci)
-						if _, err := w.StaticField(owner, name, desc); err != nil {
-							continue
+						if sf, err := w.StaticField(owner, name, desc); err == nil {
+							addInit(sf.Owner)
 						}
 					}
 				case classfile.OpNew:

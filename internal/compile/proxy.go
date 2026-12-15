@@ -2,6 +2,7 @@ package compile
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/h4kbas/jc/internal/classfile"
@@ -48,7 +49,12 @@ func (w *World) buildProxyClass() {
 				}{m.Name, m.Descriptor, m.AccessFlags})
 			}
 		} else {
+			keys := make([]string, 0, len(ci.Methods))
 			for key := range ci.Methods {
+				keys = append(keys, key)
+			}
+			sort.Strings(keys)
+			for _, key := range keys {
 				declared = append(declared, struct {
 					name, desc string
 					access     uint16
@@ -81,11 +87,12 @@ func (w *World) buildProxyClass() {
 	obj := w.mustClass("java/lang/Object")
 	pc := &ClassInfo{
 		Name: "jc/Proxy", Synthetic: true, Sup: obj, Ifaces: ifaces,
-		Fields:  map[string]int{"handler J": objectHeaderSize},
-		Statics: map[string]*StaticField{},
-		Methods: map[string]*MethodInfo{},
-		Slots:   map[string]int{},
-		Size:    objectHeaderSize + 8,
+		SynFields: []SynField{{Name: "handler", Desc: "J"}},
+		Fields:    map[string]int{"handler J": objectHeaderSize},
+		Statics:   map[string]*StaticField{},
+		Methods:   map[string]*MethodInfo{},
+		Slots:     map[string]int{},
+		Size:      objectHeaderSize + 8,
 	}
 	for i, pm := range methods {
 		pm.sym = fmt.Sprintf("PXM_%d", i)
@@ -121,7 +128,7 @@ func (w *World) emitProxyBody(m *llvm.Module, pm *proxyMethod) error {
 	}
 	fn := m.Function(pm.sym, ret, params)
 	b := fn.Cur()
-	l := &lowerer{w: w, ci: w.ProxyClass, fn: fn, b: b}
+	l := &lowerer{w: w, ci: w.ProxyClass, fn: fn, mod: m, b: b}
 
 	objClass := w.mustClass("[Ljava/lang/Object;")
 	if objClass == nil {

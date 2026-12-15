@@ -18,7 +18,14 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/Core.java` | 1 class | Java 8 | exact stdout | generics, collections, exceptions, inner classes |
 | `testdata/corpus/IoBasics.java` | 1 class | Java 8 | exact stdout | `File`, text/byte streams, `PrintWriter`, `System.in`, `String.format` |
 | `testdata/corpus/ThreadsBasics.java` | 3 classes | Java 8 | exact stdout | threads, monitors, `wait`/`notify`, synchronized methods |
+| `testdata/corpus/ThreadSemantics.java` | 15 classes | Java 8 | exact stdout | daemon/priority, ids, groups, context loader, interrupt waking sleep/wait/join, uncaught handlers |
+| `testdata/corpus/ShutdownHooks.java` | 1 class | Java 8 | exact stdout | `Runtime.add/removeShutdownHook`, duplicate/null rejection, default uncaught handler get/set, normal-exit hooks |
+| `testdata/corpus/ExitOrdering.java` | 1 class | Java 8 | exact stdout | `System.exit` status code, hooks before termination, no return |
+| `testdata/corpus/UncaughtHandler.java` | 1 class | Java 8 | exact stdout | default uncaught exception handler on worker and main threads, hooks after uncaught main |
+| `testdata/corpus/HookFailure.java` | 1 class | Java 8 | exact stdout | throwing shutdown hook does not stop remaining hooks or change exit status |
 | `testdata/corpus/LambdaBasics.java` | 8 classes | Java 8 | exact stdout | lambdas, capturing lambdas, static/bound/unbound/constructor method references, boxing bridges |
+| `testdata/corpus/InterfaceMethods.java` | 18 classes | Java 8 | exact stdout | default/static interface methods, `Interface.super`/class `super` calls, inherited and overridden defaults, interface/class bridges, default-method initialization |
+| `testdata/corpus/ClassInit.java` | 25 classes | Java 8 | exact stdout | recursive/concurrent class init, `ExceptionInInitializerError` wrapping, erroneous state/`NoClassDefFoundError`, interface init rules, superinterface ordering |
 | `testdata/corpus/CollectionsText.java` | 5 classes | Java 8 | exact stdout | collection utilities and views, `TreeMap`/`TreeSet`/`LinkedList`/`ArrayDeque`, `Optional`, text/regex APIs, formatted output, parser/templating pass |
 | `testdata/corpus/BigNumbers.java` | 1 class | Java 8 | exact stdout | `BigInteger`/`BigDecimal` arithmetic, rounding modes, overflow detection |
 | `testdata/corpus/StreamsBasics.java` | 9 classes | Java 8 | exact stdout | `Stream`/`IntStream`, `Collectors`, `PriorityQueue`, interface-typed collection dispatch |
@@ -43,7 +50,9 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/HttpChunked.java` | 2 classes | Java 8 | exact stdout | chunked/fixed-length streaming uploads, chunked response decoding, HEAD responses |
 | `testdata/corpus/HttpProxy.java` | 4 classes | Java 8 | exact stdout | `http.proxyHost`/`http.proxyPort`/`http.nonProxyHosts`, `Proxy`/`Proxy.Type`/`Proxy.NO_PROXY`, `InetSocketAddress`, `System.setProperty`/`clearProperty` |
 | `testdata/corpus/ComparatorChain.java` | 10 classes | Java 8 | exact stdout | `Comparator.comparing`/`comparingInt`/`thenComparing`/`reversed` with sort, `PriorityQueue`, `TreeMap`, `Arrays.sort` |
+| `testdata/corpus/ComparatorTail.java` | 2 classes | Java 8 | exact stdout | `thenComparing(Comparator)`, downstream key-comparator forms, `nullsFirst`/`nullsLast`, chained reversed/nulled comparators |
 | `testdata/corpus/StackTraces.java` | 2 classes | Java 8 | exact stdout | `getStackTrace` frames (class/method/file/line), repeated calls, recursion depth |
+| `testdata/corpus/SuppressedExceptions.java` | 5 classes | Java 8 | exact stdout | construction/fillInStackTrace capture, overrides, cause, suppressed exceptions, try-with-resources close order |
 | `testdata/corpus/NioFiles.java` | 9 classes | Java 8 | exact stdout | `Files.lines/list/walk`, `newInputStream`/`newOutputStream`, `File.toPath`, `Path.relativize`, `Stream.reduce`, try-with-resources |
 | `testdata/corpus/ReflectionTypes.java` | 5 classes | Java 8 | exact stdout | method/constructor/field types, primitive classes, `Array.newInstance/get/set`, `getComponentType` |
 | `testdata/corpus/MapScale.java` | 2 classes | Java 8 | exact stdout | 5000-entry `HashMap` inserts/lookups/removals, `HashSet` de-duplication, `ConcurrentHashMap`, `Properties`, insertion order |
@@ -70,7 +79,10 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/ScannerBasics.java` | 1 class | Java 8 | exact stdout | `Scanner` over strings/files, custom delimiter, typed tokens |
 | `testdata/corpus/ProxyBasics.java` | 5 classes | Java 8 | exact stdout | `Proxy.newProxyInstance`, `InvocationHandler`, argument boxing, `isProxyClass`, `getInvocationHandler` |
 | `testdata/corpus/AnnotationBasics.java` | 6 classes | Java 8 | exact stdout | `@Retention(RUNTIME)` annotations on class/method/field, defaults, `annotationType()` |
+| `testdata/corpus/SealedPatterns.java` | 7 classes | Java 17 | exact stdout | sealed interfaces/classes, `PermittedSubclasses`, `Class.isSealed`/`getPermittedSubclasses`, `instanceof` patterns |
+| `testdata/corpus/SwitchPatterns.java` | 9 classes | Java 21 | exact stdout | switch patterns with guards, `null`, records/deconstruction, enum and boxed switch, `SwitchBootstraps` |
 | `internal/e2e/TestModernRelease` | 3 classes | Java 17 | exact stdout | text blocks, switch expressions, records (generated `toString`/`equals`/`hashCode`) |
+| `internal/e2e/TestConstantBootstraps` | 3 classes | Java 21 | exact stdout | `ConstantBootstraps` dynamic constants (`getStaticFinal`, `enumConstant`, `primitiveClass`, `nullConstant`, `explicitCast`, `invoke`) |
 
 Run all of it:
 
@@ -89,24 +101,41 @@ go test ./... -count=1
 | HotSpot 27 | 2.7 s | checksum 4617.079106178251 |
 | jc native (`-O 3`) | 13.3 s | checksum 4617.079106178251 |
 
-The gap is allocation and runtime-call overhead: array accesses go through
-bounds-checked helpers and there is no JIT.
+The gap is allocation and runtime-call overhead and there is no JIT.
 Closed-world devirtualization (final methods/classes, classes without
-subclasses, monomorphic interfaces) trims a few percent, and inlining the
-null/bounds checks with typed array loads and stores (instead of calling the
-runtime helpers) trims another ~13% on the same benchmark.
+subclasses, monomorphic interfaces), class-hierarchy specialization for
+inherited implementations and per-call-site interface inline caches trim a few
+percent, and inlining the null/bounds checks with typed array loads and stores
+(instead of calling the runtime helpers) plus eliminating provably redundant
+bounds checks trims further overhead on the same benchmark. Local escape
+analysis moves non-escaping allocations (including loop locals and factory
+results whose call result does not escape) to stack storage; the JBox2D hot
+object graph escapes into the World/Contact structures and stays on the GC heap.
 
 ## Supported JDK surface
 
-Language: classes, interfaces, inheritance, fields, statics, constructors,
+Language: bytecode verification (StackMapTable frames, type merging, locals and
+operand-stack limits, exception-handler frames, unreachable-code checks, with
+legacy type inference for pre-Java-6 class files), classes, interfaces,
+inheritance, fields, statics, constructors,
 arrays (all primitive types and reference arrays, multi-dimensional), varargs,
 boxing/unboxing, `switch` (tables/lookups), string switches, enums, enhanced
 `for` over arrays, try/catch/finally, multi-catch, rethrow, `assert`,
 lambdas, method and constructor references (`invokedynamic` through
-`LambdaMetafactory`), `String` concatenation through `StringConcatFactory`
+`LambdaMetafactory`), default and static interface methods (including
+`Interface.super` calls and maximally-specific default resolution),
+generic/interface bridge methods, `String` concatenation through `StringConcatFactory`
 (`--release 9` and newer), text blocks, switch expressions, records including the
 compiler-generated `toString`/`equals`/`hashCode` (`ObjectMethods`
-bootstrap).
+bootstrap), sealed classes/interfaces (`PermittedSubclasses` metadata and
+`Class.isSealed`/`getPermittedSubclasses`), `instanceof` type patterns,
+switch patterns (`SwitchBootstraps.typeSwitch`/`enumSwitch` including guards,
+`null`, enum and boxed-constant labels, and record deconstruction), and
+dynamic constants through `ConstantBootstraps` (`nullConstant`,
+`primitiveClass`, `enumConstant`, `getStaticFinal`, `explicitCast`, `invoke`).
+Class files with major versions 45–69 are accepted,
+including preview class files using minor version `0xFFFF` (`jc build
+-enable-preview` passes `--enable-preview` to `javac`).
 
 Runtime classes:
 
@@ -117,11 +146,33 @@ Runtime classes:
 - `java.lang.Math` and `StrictMath` (trig, log/exp, pow, hypot, rounding,
   `ulp`, `toRadians`, `IEEEremainder`)
 - `java.lang.System` (`out`, `err`, `in`, `arraycopy`, `getProperty`,
-  `getenv`, `currentTimeMillis`, `nanoTime`, `exit`, `gc`)
-- `java.lang.Thread`: `start`, `run`, `join`, `sleep`, `yield`,
-  `currentThread`, `getName`/`setName`, `isAlive`, `interrupt`,
-  `isInterrupted`, `getId`, daemon flags; `synchronized` blocks, synchronized
-  methods, `Object.wait/notify/notifyAll` with real kernel-thread monitors
+  `getenv`, `currentTimeMillis`, `nanoTime`, `exit`, `gc`); `exit` runs
+  registered shutdown hooks before terminating
+- `java.lang.Runtime`: `getRuntime`, `addShutdownHook`/`removeShutdownHook`
+  (duplicate, null and shutdown-in-progress checks); hooks also run on normal
+  main return, and a throwing hook does not stop the remaining hooks
+- `java.lang.Thread`: `start`, `run`, `join` (incl. timed and nanos),
+  `sleep` (incl. nanos), `yield`, `currentThread`, `getName`/`setName`/
+  `toString`, `isAlive`, `interrupt`, `isInterrupted`/`interrupted`,
+  `getId`/`threadId`, priorities, daemon flags, `getThreadGroup`,
+  `get/setContextClassLoader`, `get/setUncaughtExceptionHandler`,
+  `get/setDefaultUncaughtExceptionHandler`, `holdsLock`; `interrupt` wakes
+  `sleep`/`join`, `Object.wait`, and blocking socket/stream reads and
+  `ServerSocket.accept`, clearing the status and throwing
+  `InterruptedException`; daemon threads do not keep the process alive;
+  worker uncaught exceptions invoke the handler or print and terminate only
+  that thread; `synchronized` blocks, synchronized methods,
+  `Object.wait/notify/notifyAll` with real kernel-thread monitors
+- `java.lang.ThreadGroup`: constructors, `getName`, `getParent`,
+  `activeCount`, `enumerate`, `isDaemon`/`setDaemon`, `destroy`,
+  `parentOf`, `get/setMaxPriority`, `interrupt`, `uncaughtException`
+- `java.lang.ref`: `WeakReference`, `SoftReference` and `PhantomReference`
+  (`get`, `clear`, `isEnqueued`, `enqueue`; phantom `get` is always null),
+  `ReferenceQueue` (`poll`, blocking `remove`, timed `remove`); referents are
+  tracked with Boehm disappearing links (long links for phantoms) and enqueued
+  when cleared. `Object.finalize()` overrides run once on unreachable objects
+  during collection (`System.gc`/`System.runFinalization`); `super.finalize()`
+  is a no-op. Soft references are cleared like weak references.
 - `java.lang.String.format` and the `PrintStream`/`PrintWriter` `print`/
   `println`/`printf`/`format` family (`%s %d %i %x %X %o %c %b %f %e %g %n`
   with width, flags, precision and HALF_UP rounding)
@@ -154,8 +205,8 @@ Runtime classes:
   `IntStream.range`/`rangeClosed`/`of`/`map`/`filter`/`forEach`/`sum`/`count`/
   `boxed`/`toArray`; `Comparator.naturalOrder`/`reverseOrder`, key-extractor
   chains (`comparing`, `comparingInt`, `thenComparing`, `thenComparingInt`,
-  `reversed`) implemented by a generated comparator class (evaluation is
-  eager, not lazy)
+  `reversed`, downstream key-comparator overloads, `nullsFirst`/`nullsLast`)
+  implemented by a generated comparator class (evaluation is eager, not lazy)
 - Text: `String.split` (with limit), `matches`, `replaceAll`,
   `replaceFirst`, `contains`, `lastIndexOf`, `join`, `repeat` (`--release 11`),
   `String.valueOf(char[],int,int)`, `Integer/Long/Character.compare`,
@@ -329,9 +380,8 @@ Runtime classes:
 - `TreeMap` range views (`subMap`/`headMap`/`tailMap`, `descendingMap`) are
   snapshot copies: reads and iteration match, writes through a view do not
   update the backing map
-- Throwables do not track suppressed exceptions (`addSuppressed` is a no-op,
-  `getSuppressed` is empty), and stack traces contain only frames compiled into
-  the program (no JVM runtime frames)
+- Stack traces contain only frames compiled into the program (no JVM runtime
+  frames)
 - `String` text blocks and `indent`/`transform` are absent (strip/isBlank/repeat/
   lines/chars/codePoints are supported)
 - `java.util.zip`: jar manifests (`Manifest`/`JarEntry`) are absent;
@@ -339,12 +389,15 @@ Runtime classes:
   and `ZipFile` read stored and deflated entries (64-bit zip64 archives and
   encrypted entries are not handled); `Deflater` writes stored blocks and
   `Inflater` decodes any deflate stream
+- `java.lang.ref.Cleaner` and `WeakHashMap` are absent; soft references are
+  treated like weak references and cleared promptly
 - `java.util` beyond the classes above: live `TreeMap` view mutation,
-  stream short-circuit laziness with infinite sources,
-  `Comparator.thenComparing(Comparator)`/`nullsFirst`/`nullsLast`
+  stream short-circuit laziness with infinite sources
 - `invokedynamic` bootstraps other than `LambdaMetafactory`,
-  `StringConcatFactory` and `ObjectMethods` (for example
-  `ConstantBootstraps`)
+  `StringConcatFactory`, `ObjectMethods`, `ConstantBootstraps` and
+  `SwitchBootstraps`; the `ConstantBootstraps` VarHandle factories
+  (`fieldVarHandle`, `staticFieldVarHandle`, `arrayVarHandle`) are not
+  implemented
 - Reflection beyond the compiled classes: custom class loaders and dynamically
   generated bytecode. Generated proxies implement every
   interface in the compiled world, so `instanceof` checks against interfaces a
@@ -382,7 +435,9 @@ The runtime is also installed as a static archive (see README), so generated
 objects can be linked with a prebuilt `libjc.a`.
 
 The class-file parser is fuzzed (`make fuzz`); malformed input is reported as
-an error rather than a panic.
+an error rather than a panic. Random Java programs are generated and diffed
+against HotSpot (`make diff-fuzz`), and repeated builds from different source
+and output paths must produce byte-identical IR and binaries.
 
 The repository ships tests, CI and reproducible proofs. Use `jc build` for
 closed-world programs inside the surface above; use `jc bundle` for everything

@@ -10,6 +10,7 @@
 static inline void *jc_gc_malloc(size_t n) { return calloc(1, n); }
 #define GC_INIT() ((void)0)
 #define GC_MALLOC(n) jc_gc_malloc(n)
+#define GC_MALLOC_ATOMIC(n) jc_gc_malloc(n)
 #define GC_gcollect() ((void)0)
 #else
 #ifndef GC_THREADS
@@ -34,6 +35,12 @@ typedef struct jc_class {
   struct jc_iface_map *ifaces;
   int32_t iface_count;
   int32_t _pad;
+  void *finalizer;             /* compiled finalize()V override, else NULL */
+  const struct jc_class *const *permitted; /* sealed PermittedSubclasses, else NULL */
+  int32_t permitted_count;
+  int32_t _pad2;
+  void (*init)(void);         /* class initialiser body, else NULL */
+  void *fill_in_stack_trace; /* compiled override of Throwable.fillInStackTrace, else NULL */
 } jc_class;
 
 typedef struct jc_iface_method {
@@ -104,6 +111,8 @@ typedef struct jc_throwable {
   jc_class *klass;
   jc_string *message;
   struct jc_throwable *cause;
+  int64_t stack_trace; /* jc_array* of StackTraceElement captured at construction */
+  int64_t suppressed;  /* jc_array* of Throwable suppressed exceptions */
 } jc_throwable;
 
 /* java.io reader/writer backing state. A reader/writer either wraps an
@@ -139,6 +148,15 @@ enum {
 /* initialization */
 void jc_init(void);
 void jc_exit(int32_t code);
+void jc_shutdown(void);
+void jc_run_caught(void (*fn)(int64_t), int64_t arg);
+int64_t jc_runtime_getRuntime(void);
+void jc_runtime_addShutdownHook(int64_t runtime, int64_t hook);
+int32_t jc_runtime_removeShutdownHook(int64_t runtime, int64_t hook);
+void jc_ref_init(void);
+void jc_system_gc(void);
+void jc_system_runFinalization(void);
+void jc_finalizer_register(void *obj, void *fn);
 
 /* allocation */
 void *jc_alloc(jc_class *k);
@@ -165,9 +183,22 @@ int64_t jc_d2l(int64_t bits);
 /* classes */
 jc_class *jc_class_of(int64_t obj);
 int32_t jc_instanceof(int64_t obj, jc_class *k);
+int32_t jc_class_isSealed(int64_t cls);
+int64_t jc_class_getPermittedSubclasses(int64_t cls);
+
+/* SwitchBootstraps label tables */
+typedef struct jc_switch_label {
+  int32_t kind;   /* 0 class, 1 string, 2 int */
+  int32_t intval;
+  const void *ptr; /* jc_class* for 0, pointer to interned string slot for 1 */
+} jc_switch_label;
+int32_t jc_switch_type(int64_t target, int32_t restart, const jc_switch_label *labels, int32_t count);
+int32_t jc_switch_enum(int64_t target, int32_t restart, const jc_switch_label *labels, int32_t count);
 void *jc_itab_lookup(jc_class *k, jc_class *iface, const char *name, const char *desc);
 void *jc_itab_lookup_opt(jc_class *k, jc_class *iface, const char *name, const char *desc);
+void *jc_ic_resolve(jc_class *k, jc_class *iface, const char *name, const char *desc, void **cache);
 jc_class *jc_class_for_name(const char *name);
+void jc_ensure_class(jc_class *k);
 
 /* strings */
 int64_t jc_string_from_utf8(const char *bytes, int32_t len);
@@ -502,11 +533,17 @@ int64_t jc_coll_iterator(int64_t o);
 int64_t jc_coll_to_array(int64_t o, int64_t arr);
 int64_t jc_coll_to_string(int64_t o);
 int64_t jc_comparator_natural(void);
+int32_t jc_comparator_compare(int64_t self, int64_t a, int64_t b);
 int64_t jc_comparator_comparing(int64_t fn);
+int64_t jc_comparator_comparing_cmp(int64_t fn, int64_t cmp);
 int64_t jc_comparator_comparing_int(int64_t fn);
 int64_t jc_comparator_then_comparing(int64_t self, int64_t fn);
+int64_t jc_comparator_then_comparing_cmp(int64_t self, int64_t fn, int64_t cmp);
+int64_t jc_comparator_then_comparing_comparator(int64_t self, int64_t cmp);
 int64_t jc_comparator_then_comparing_int(int64_t self, int64_t fn);
 int64_t jc_comparator_reversed_cmp(int64_t self);
+int64_t jc_comparator_nulls_first(int64_t cmp);
+int64_t jc_comparator_nulls_last(int64_t cmp);
 int64_t jc_comparator_reverse(void);
 int64_t jc_stream_new(int64_t list, int32_t is_int);
 int64_t jc_stream_source(int64_t coll);
@@ -721,7 +758,13 @@ int64_t jc_take_pending(void);
 void jc_throwable_init(int64_t obj, int64_t msg);
 void jc_throwable_init_obj(int64_t obj, int64_t detail);
 void jc_throwable_init_cause(int64_t obj, int64_t msg, int64_t cause);
+void jc_throwable_init_cause_only(int64_t obj, int64_t cause);
+void jc_eie_init_cause(int64_t obj, int64_t cause);
 int64_t jc_throwable_getMessage(int64_t obj);
+int64_t jc_throwable_getCause(int64_t obj);
+int64_t jc_throwable_initCause(int64_t obj, int64_t cause);
+int64_t jc_throwable_fillInStackTrace(int64_t obj);
+int64_t jc_throwable_fillInStackTraceVirtual(int64_t obj);
 void jc_print_stack_trace(int64_t obj);
 
 /* setjmp based handler frames, driven by generated code */
@@ -742,6 +785,9 @@ void jc_frame_pop(void);
 void jc_set_pc(int32_t pc);
 int32_t jc_get_pc(void);
 void jc_rethrow(void);
+int64_t jc_catch_call1(void *fn, int64_t a);
+int64_t jc_catch_call3(void *fn, int64_t a, int64_t b, int64_t c);
+void jc_print_uncaught(int64_t thread, int64_t exc);
 
 /* implementation helpers (not part of the ABI used by generated code) */
 void jc_throw_class(jc_class *k, const char *msg);
@@ -767,14 +813,19 @@ void jc_thread_init(int64_t o);
 void jc_thread_init_r(int64_t o, int64_t runnable);
 void jc_thread_init_name(int64_t o, int64_t name);
 void jc_thread_init_rn(int64_t o, int64_t runnable, int64_t name);
+void jc_thread_init_ex(int64_t o, int64_t group, int64_t runnable, int64_t name);
+void jc_thread_init_ex_stack(int64_t o, int64_t group, int64_t runnable, int64_t name, int64_t stack_size);
+void jc_thread_init_group_name(int64_t o, int64_t group, int64_t name);
 void jc_thread_start(int64_t o);
 void jc_thread_join(int64_t o);
 void jc_thread_join_ms(int64_t o, int64_t millis);
+void jc_thread_join_nanos(int64_t o, int64_t millis, int32_t nanos);
 void jc_thread_sleep(int64_t millis);
 void jc_thread_sleep2(int64_t millis, int32_t nanos);
 int64_t jc_thread_current(void);
 int64_t jc_thread_getName(int64_t o);
 void jc_thread_setName(int64_t o, int64_t name);
+int64_t jc_thread_toString(int64_t o);
 int32_t jc_thread_isAlive(int64_t o);
 void jc_thread_interrupt(int64_t o);
 int32_t jc_thread_isInterrupted(int64_t o);
@@ -784,8 +835,39 @@ void jc_thread_yield(void);
 void jc_thread_setDaemon(int64_t o, int32_t v);
 int32_t jc_thread_isDaemon(int64_t o);
 void jc_thread_noop(int64_t o);
+void jc_thread_setDefaultUncaughtExceptionHandler(int64_t h);
+int64_t jc_thread_getDefaultUncaughtExceptionHandler(void);
+void jc_thread_setUncaughtExceptionHandler(int64_t o, int64_t h);
+int64_t jc_thread_getUncaughtExceptionHandler(int64_t o);
+void jc_thread_run_hook(int64_t o);
+int32_t jc_thread_wasStarted(int64_t o);
 int32_t jc_thread_priority(int64_t o);
+void jc_thread_setPriority(int64_t o, int32_t p);
+int64_t jc_thread_getThreadGroup(int64_t o);
+void jc_thread_setContextClassLoader(int64_t o, int64_t loader);
+int64_t jc_thread_getContextClassLoader(int64_t o);
+void jc_thread_dispatch_uncaught(int64_t thread_obj, int64_t exc);
+void jc_thread_shutdown(void);
+int32_t jc_thread_wait_readable(int32_t fd);
 int32_t jc_thread_holds_lock(int64_t o);
+
+/* ThreadGroup */
+void jc_threadgroup_init_name(int64_t o, int64_t name);
+void jc_threadgroup_init(int64_t o, int64_t parent, int64_t name);
+int64_t jc_threadgroup_getName(int64_t o);
+int64_t jc_threadgroup_getParent(int64_t o);
+int32_t jc_threadgroup_activeCount(int64_t o);
+int32_t jc_threadgroup_enumerate(int64_t o, int64_t arr, int32_t recurse);
+int32_t jc_threadgroup_isDaemon(int64_t o);
+void jc_threadgroup_setDaemon(int64_t o, int32_t v);
+void jc_threadgroup_destroy(int64_t o);
+int32_t jc_threadgroup_parentOf(int64_t o, int64_t child);
+int32_t jc_threadgroup_getMaxPriority(int64_t o);
+void jc_threadgroup_setMaxPriority(int64_t o, int32_t p);
+void jc_threadgroup_uncaughtException(int64_t o, int64_t thread, int64_t exc);
+int64_t jc_threadgroup_toString(int64_t o);
+void jc_threadgroup_interrupt(int64_t o);
+void jc_io_wait_file(void *fp);
 
 /* atomics, locks, ThreadLocal, TimeUnit, ConcurrentHashMap */
 int64_t jc_atomic_get(int64_t o);
@@ -1396,6 +1478,7 @@ int32_t jc_props_size(int64_t o);
 typedef struct jc_reflect_class jc_reflect_class;
 void jc_register_reflection(const jc_reflect_class *classes, int32_t count);
 int64_t jc_reflect_forName(int64_t name);
+int64_t jc_reflect_forName_init(int64_t name, int32_t initialize, int64_t loader);
 int64_t jc_reflect_getDeclaredMethod(int64_t cls, int64_t name, int64_t params);
 int64_t jc_reflect_getMethod(int64_t cls, int64_t name, int64_t params);
 int64_t jc_reflect_getDeclaredConstructor(int64_t cls, int64_t params);
@@ -1812,5 +1895,20 @@ int64_t jc_system_setProperty(int64_t key, int64_t value);
 int64_t jc_system_clearProperty(int64_t key);
 int64_t jc_system_getProperties(void);
 int64_t jc_system_getenv(int64_t key);
+
+/* java.lang.ref reference types and ReferenceQueue */
+void jc_ref_init_weak(int64_t self, int64_t referent, int64_t queue);
+void jc_ref_init_soft(int64_t self, int64_t referent, int64_t queue);
+void jc_ref_init_phantom(int64_t self, int64_t referent, int64_t queue);
+int64_t jc_ref_get(int64_t self);
+void jc_ref_clear(int64_t self);
+int32_t jc_ref_isEnqueued(int64_t self);
+int32_t jc_ref_enqueue(int64_t self);
+void jc_ref_process(void);
+void jc_refqueue_init(int64_t self);
+int64_t jc_refqueue_poll(int64_t self);
+int64_t jc_refqueue_peek(int64_t self);
+int64_t jc_refqueue_remove(int64_t self);
+int64_t jc_refqueue_remove_timeout(int64_t self, int64_t millis);
 
 #endif

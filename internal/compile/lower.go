@@ -3,20 +3,32 @@ package compile
 import (
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 
 	"github.com/h4kbas/jc/internal/classfile"
 	"github.com/h4kbas/jc/internal/llvm"
 )
 
+// lowerOpts customises a lowered function. It is used to emit specialized
+// factory clones that write their returned object into a caller stack slot.
+type lowerOpts struct {
+	sym     string
+	allocPC int
+}
+
 // LowerMethod emits one Java method as LLVM IR.
 func LowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module) error {
+	return lowerMethod(w, ci, mi, mod, nil)
+}
+
+func lowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module, opts *lowerOpts) error {
 	cf := ci.CF
 	m := mi.M
 	if m.Code == nil {
 		return nil
 	}
-	an, err := Analyze(cf, m)
+	an, err := analyze(cf, m, w)
 	if err != nil {
 		return err
 	}
@@ -31,13 +43,35 @@ func LowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module) erro
 	for range mi.Sig.Params {
 		params = append(params, llvm.Arg{Type: "i64"})
 	}
-	fn := mod.Function(mi.Sym, ret, params)
+	fnSym := mi.Sym
+	allocPtr := ""
+	if opts != nil {
+		if opts.sym != "" {
+			fnSym = opts.sym
+		}
+		if opts.allocPC >= 0 {
+			allocPtr = fmt.Sprintf("%%a%d", len(params))
+			params = append(params, llvm.Arg{Type: "ptr"})
+		}
+	}
+	fn := mod.Function(fnSym, ret, params)
+	bounds := analyzeBounds(cf, m, an)
 	l := &lowerer{
-		w: w, ci: ci, cf: cf, mi: mi, a: an, fn: fn,
+		w: w, ci: ci, cf: cf, mi: mi, a: an, fn: fn, mod: mod,
+		bounds:    bounds,
 		maxLocals: int(m.Code.MaxLocals), maxStack: int(m.Code.MaxStack),
 		labels: map[int]string{}, hasHandlers: len(m.Code.Exceptions) > 0,
-		traceOn: w.Traces,
+		traceOn: w.Traces, stackAllocs: map[int]*stackAlloc{},
+		stackCalls: map[int]callStackSite{}, allocPtrs: map[int]string{},
 	}
+	if opts != nil && opts.allocPC >= 0 && allocPtr != "" {
+		l.allocPtrs[opts.allocPC] = allocPtr
+	}
+	plan, err := w.analyzeMethodEscape(ci, mi, an)
+	if err != nil {
+		return err
+	}
+	stackSites := plan.newSites
 	if w.Traces {
 		l.lines = map[int]int{}
 		for pc, line := range m.Code.LineNumberTable(cf.Pool) {
@@ -53,17 +87,41 @@ func LowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module) erro
 	if l.hasHandlers || l.w.Traces {
 		l.frameP = entry.Alloca("ptr", "frame")
 	}
+	if len(stackSites) > 0 || len(plan.callSites) > 0 {
+		allSites := map[int]int{}
+		for pc, site := range stackSites {
+			allSites[pc] = site.size
+		}
+		for pc, site := range plan.callSites {
+			allSites[pc] = site.size
+			l.stackCalls[pc] = site
+		}
+		pcs := make([]int, 0, len(allSites))
+		for pc := range allSites {
+			pcs = append(pcs, pc)
+		}
+		sort.Ints(pcs)
+		for _, pc := range pcs {
+			words := (allSites[pc] + 7) / 8
+			if words < 1 {
+				words = 1
+			}
+			name := l.fn.Tmp()
+			entry.Raw("%s = alloca [%d x i64], align 8", name, words)
+			l.stackAllocs[pc] = &stackAlloc{ptr: name, words: words}
+		}
+	}
 
 	// Copy parameters into local slots.
 	slot := 0
 	arg := 0
 	if !mi.Static {
-		entry.Store("i64", "%a0", l.localPtr(0))
+		l.storeVal(l.localPtr(0), "%a0")
 		arg = 1
 		slot = 1
 	}
 	for i := range mi.Sig.Params {
-		entry.Store("i64", fmt.Sprintf("%%a%d", arg+i), l.localPtr(slot))
+		l.storeVal(l.localPtr(slot), fmt.Sprintf("%%a%d", arg+i))
 		slot += mi.Sig.Params[i].Kind.Slots()
 	}
 
@@ -85,7 +143,7 @@ func LowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module) erro
 		}
 		if l.hasHandlers {
 			entry.CallVoid("@jc_frame_arm")
-			r := entry.Call("i32", "@setjmp", llvm.Arg{Type: "ptr", Val: f})
+			r := l.callSetjmp(entry, f)
 			failed := entry.Icmp("ne", "i32", r, "0")
 			entry.CondBr(failed, "catch", l.label(0))
 		} else {
@@ -97,6 +155,9 @@ func LowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module) erro
 
 	leaders := map[int]bool{0: true}
 	for _, in := range an.Instrs {
+		if _, reachable := an.Before[in.PC]; !reachable {
+			continue
+		}
 		switch {
 		case in.IsBranch():
 			leaders[in.Off] = true
@@ -117,6 +178,9 @@ func LowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module) erro
 
 	var b *llvm.Block
 	for _, in := range an.Instrs {
+		if _, reachable := an.Before[in.PC]; !reachable {
+			continue
+		}
 		if leaders[in.PC] || b == nil {
 			if l.b != nil && l.b.Term == "" {
 				l.b.Br(l.label(in.PC))
@@ -142,6 +206,22 @@ func LowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module) erro
 	return nil
 }
 
+// callSetjmp emits the platform setjmp call into a handler frame. Windows
+// routes setjmp through _setjmpex; AArch64 also needs the entry stack pointer.
+func (l *lowerer) callSetjmp(b *llvm.Block, frame string) string {
+	if strings.Contains(l.w.Target, "windows") {
+		var ctx string
+		if strings.HasPrefix(l.w.Target, "aarch64") {
+			ctx = b.Call("ptr", "@llvm.sponentry.p0")
+		} else {
+			ctx = b.Call("ptr", "@llvm.frameaddress.p0", llvm.Arg{Type: "i32", Val: "0"})
+		}
+		return b.Call("i32", "@__intrinsic_setjmpex",
+			llvm.Arg{Type: "ptr", Val: frame}, llvm.Arg{Type: "ptr", Val: ctx})
+	}
+	return b.Call("i32", "@setjmp", llvm.Arg{Type: "ptr", Val: frame})
+}
+
 func maxInt(a, b int) int {
 	if a > b {
 		return a
@@ -156,7 +236,9 @@ type lowerer struct {
 	mi          *MethodInfo
 	a           *Analysis
 	fn          *llvm.Func
+	mod         *llvm.Module
 	b           *llvm.Block
+	bounds      map[int]boundsCheck
 	localsP     string
 	stackP      string
 	frameP      string
@@ -172,6 +254,12 @@ type lowerer struct {
 	// syncMon holds the monitor object of a synchronized method, empty when
 	// the method is not synchronized.
 	syncMon string
+	// stackAllocs maps new and factory-call PCs proven non-escaping to stack slots.
+	stackAllocs map[int]*stackAlloc
+	// stackCalls maps factory call PCs that use a specialized callee and slot.
+	stackCalls map[int]callStackSite
+	// allocPtrs maps new PCs in a specialized clone to the hidden stack-slot arg.
+	allocPtrs map[int]string
 }
 
 func (l *lowerer) label(pc int) string {
@@ -214,17 +302,38 @@ func (l *lowerer) nullChecked(recv string) string {
 // kind: 0 bool, 1 char, 2 short, 3 int, 4 long, 5 ref, 6 float, 7 double.
 func (l *lowerer) arrayPtr(arr, idx32 string, kind int, pc int) string {
 	objp := l.nullChecked(arr)
-	lenp := l.b.GEP1("i8", objp, "8")
-	length := l.b.Load("i32", lenp)
-	cond := l.fn.Tmp()
-	l.b.Raw("%s = icmp ult i32 %s, %s", cond, idx32, length)
-	base := strings.TrimPrefix(l.fn.Tmp(), "%")
-	badLbl, okLbl := "oob_"+base, "idx_"+base
-	l.b.CondBr(cond, okLbl, badLbl)
-	bb := l.fn.Block(badLbl)
-	bb.CallVoid("@jc_throw_index", llvm.Arg{Type: "i32", Val: idx32}, llvm.Arg{Type: "i32", Val: length})
-	bb.Raw("unreachable")
-	l.b = l.fn.Block(okLbl)
+	check := l.bounds[pc]
+	lowerProven := check.flags&boundLowerProven != 0
+	upperProven := check.flags&boundUpperProven != 0
+	if !lowerProven || !upperProven {
+		var cond, length string
+		if !upperProven {
+			lenp := l.b.GEP1("i8", objp, "8")
+			length = l.b.Load("i32", lenp)
+		}
+		switch {
+		case !lowerProven && !upperProven:
+			cond = l.fn.Tmp()
+			l.b.Raw("%s = icmp ult i32 %s, %s", cond, idx32, length)
+		case lowerProven:
+			cond = l.fn.Tmp()
+			l.b.Raw("%s = icmp slt i32 %s, %s", cond, idx32, length)
+		default: // upper proven, only the lower bound remains
+			cond = l.fn.Tmp()
+			l.b.Raw("%s = icmp sge i32 %s, 0", cond, idx32)
+		}
+		base := strings.TrimPrefix(l.fn.Tmp(), "%")
+		badLbl, okLbl := "oob_"+base, "idx_"+base
+		l.b.CondBr(cond, okLbl, badLbl)
+		bb := l.fn.Block(badLbl)
+		if length == "" {
+			lenp := bb.GEP1("i8", objp, "8")
+			length = bb.Load("i32", lenp)
+		}
+		bb.CallVoid("@jc_throw_index", llvm.Arg{Type: "i32", Val: idx32}, llvm.Arg{Type: "i32", Val: length})
+		bb.Raw("unreachable")
+		l.b = l.fn.Block(okLbl)
+	}
 	size := []int{1, 2, 2, 4, 8, 8, 4, 8}[kind]
 	idx64 := l.fn.Tmp()
 	l.b.Raw("%s = sext i32 %s to i64", idx64, idx32)
@@ -269,8 +378,23 @@ func (l *lowerer) stackPtr(off int) string {
 	return n
 }
 
-func (l *lowerer) loadVal(ptr string) string { return l.b.Load("i64", ptr) }
-func (l *lowerer) storeVal(ptr, v string)    { l.b.Store("i64", v, ptr) }
+// Methods that arm a setjmp frame can resume in the catch block via longjmp.
+// LLVM must treat local/stack slots as memory that survives that second return
+// instead of promoting them to SSA values along only the normal CFG path.
+func (l *lowerer) loadVal(ptr string) string {
+	if l.hasHandlers {
+		return l.b.LoadVolatile("i64", ptr)
+	}
+	return l.b.Load("i64", ptr)
+}
+
+func (l *lowerer) storeVal(ptr, v string) {
+	if l.hasHandlers {
+		l.b.StoreVolatile("i64", v, ptr)
+		return
+	}
+	l.b.Store("i64", v, ptr)
+}
 
 // operand loads the n-th value counted from the top (1 = top).
 func (l *lowerer) operand(before []byte, fromEnd int) string {
@@ -658,6 +782,29 @@ func (l *lowerer) emit(in classfile.Instr) error {
 			return fmt.Errorf("class %s", name)
 		}
 		l.ensureInit(name)
+		if ptr, ok := l.allocPtrs[in.PC]; ok {
+			cls := l.w.mustClass(name)
+			words := (cls.Size + 7) / 8
+			if words < 1 {
+				words = 1
+			}
+			for w := 0; w < words; w++ {
+				p := l.b.GEP1("i8", ptr, fmt.Sprint(w*8))
+				l.b.Store("i64", "0", p)
+			}
+			l.b.Store("ptr", "@"+classSym(name), ptr)
+			l.push(after, l.fromPtr(ptr))
+			break
+		}
+		if sa := l.stackAllocs[in.PC]; sa != nil {
+			for w := 0; w < sa.words; w++ {
+				p := l.b.GEP1("i8", sa.ptr, fmt.Sprint(w*8))
+				l.b.Store("i64", "0", p)
+			}
+			l.b.Store("ptr", "@"+classSym(name), sa.ptr)
+			l.push(after, l.fromPtr(sa.ptr))
+			break
+		}
 		sym := "jc_alloc"
 		res := l.callRet("ptr", sym, llvm.Arg{Type: "ptr", Val: "@" + classSym(name)})
 		l.push(after, l.fromPtr(res))
@@ -826,6 +973,17 @@ func (l *lowerer) emitLdc(in classfile.Instr, after []byte) error {
 			return fmt.Errorf("class %s", name)
 		}
 		l.push(after, l.fromPtr(l.b.GlobalAddr("%jc_class", classSym(name))))
+	case classfile.TagDynamic:
+		plan, err := l.w.planConstantBootstrap(l.cf, in.Idx)
+		if err != nil {
+			return err
+		}
+		l.setPC(in.PC)
+		v, err := l.emitConstantBootstrap(plan)
+		if err != nil {
+			return err
+		}
+		l.push(after, v)
 	default:
 		return fmt.Errorf("unsupported ldc constant tag %d", pool.Tag(in.Idx))
 	}
@@ -850,128 +1008,19 @@ func (l *lowerer) emitGetstatic(in classfile.Instr, after []byte) error {
 		return nil
 	}
 	if kind, ok := staticFieldIntrinsic(owner, name); ok {
-		if strings.HasPrefix(kind, "month_") {
-			l.push(after, l.callRet("i64", "jc_month_of", llvm.Arg{Type: "i32", Val: kind[6:]}))
-			return nil
+		v, err := l.emitStaticIntrinsic(kind)
+		if err != nil {
+			return err
 		}
-		if strings.HasPrefix(kind, "dow_") {
-			l.push(after, l.callRet("i64", "jc_dow_of", llvm.Arg{Type: "i32", Val: kind[4:]}))
-			return nil
-		}
-		if kind == "zone_utc" {
-			l.push(after, l.callRet("i64", "jc_zoneoffset_utc"))
-			return nil
-		}
-		if kind == "period_zero" {
-			l.push(after, l.callRet("i64", "jc_period_zero"))
-			return nil
-		}
-		if strings.HasPrefix(kind, "fvr_") {
-			if l.w.ClassRef("java/nio/file/FileVisitResult") == nil {
-				l.w.mustClass("java/nio/file/FileVisitResult")
-			}
-			l.push(after, l.callRet("i64", "jc_fvr", llvm.Arg{Type: "i32", Val: kind[4:]}))
-			return nil
-		}
-		if strings.HasPrefix(kind, "proxy_type_") {
-			if l.w.ClassRef("java/net/Proxy$Type") == nil {
-				l.w.mustClass("java/net/Proxy$Type")
-			}
-			l.push(after, l.callRet("i64", "jc_proxy_type", llvm.Arg{Type: "i32", Val: kind[11:]}))
-			return nil
-		}
-		switch kind {
-		case "out":
-			l.push(after, l.callRet("i64", "jc_system_out"))
-			return nil
-		case "in":
-			l.push(after, l.callRet("i64", "jc_system_in"))
-			return nil
-		case "err":
-			l.push(after, l.callRet("i64", "jc_system_err"))
-			return nil
-		case "int_max":
-			l.push(after, "2147483647")
-			return nil
-		case "int_min":
-			l.push(after, "-2147483648")
-			return nil
-		case "long_max":
-			l.push(after, "9223372036854775807")
-			return nil
-		case "long_min":
-			l.push(after, "-9223372036854775808")
-			return nil
-		case "bool_true":
-			l.push(after, l.callRet("i64", "jc_box_true"))
-			return nil
-		case "bool_false":
-			l.push(after, l.callRet("i64", "jc_box_false"))
-			return nil
-		case "null_obj":
-			l.push(after, "0")
-			return nil
-		case "proxy_no":
-			l.push(after, l.callRet("i64", "jc_proxy_no_proxy"))
-			return nil
-		case "bigint_zero":
-			l.push(after, l.callRet("i64", "jc_bigint_zero"))
-			return nil
-		case "bigint_one":
-			l.push(after, l.callRet("i64", "jc_bigint_one"))
-			return nil
-		case "bigint_ten":
-			l.push(after, l.callRet("i64", "jc_bigint_ten"))
-			return nil
-		case "bigdec_zero":
-			l.push(after, l.callRet("i64", "jc_bigdec_zero"))
-			return nil
-		case "bigdec_one":
-			l.push(after, l.callRet("i64", "jc_bigdec_one"))
-			return nil
-		case "bigdec_ten":
-			l.push(after, l.callRet("i64", "jc_bigdec_ten"))
-			return nil
-		case "locale_root":
-			l.push(after, l.callRet("i64", "jc_locale_root"))
-			return nil
-		case "rm0", "rm1", "rm2", "rm3", "rm4", "rm5", "rm6", "rm7":
-			l.push(after, kind[2:])
-			return nil
-		case "cs_0", "cs_1", "cs_2", "cs_3", "cs_4", "cs_5":
-			l.push(after, l.callRet("i64", "jc_charset", llvm.Arg{Type: "i32", Val: kind[3:]}))
-			return nil
-		case "bo_0", "bo_1":
-			l.push(after, kind[3:])
-			return nil
-		case "tu_0", "tu_1", "tu_2", "tu_3", "tu_4", "tu_5", "tu_6":
-			l.push(after, l.callRet("i64", "jc_timeunit_of", llvm.Arg{Type: "i32", Val: kind[3:]}))
-			return nil
-		case "dtf_date":
-			l.push(after, l.callRet("i64", "jc_dtf_iso_local_date"))
-			return nil
-		case "dtf_time":
-			l.push(after, l.callRet("i64", "jc_dtf_iso_local_time"))
-			return nil
-		case "dtf_datetime":
-			l.push(after, l.callRet("i64", "jc_dtf_iso_local_date_time"))
-			return nil
-		case "dtf_instant":
-			l.push(after, l.callRet("i64", "jc_dtf_iso_instant"))
-			return nil
-		case "duration_zero":
-			l.push(after, l.callRet("i64", "jc_duration_ofSeconds", llvm.Arg{Type: "i64", Val: "0"}))
-			return nil
-		case "instant_epoch":
-			l.push(after, l.callRet("i64", "jc_instant_ofEpochSecond", llvm.Arg{Type: "i64", Val: "0"}))
-			return nil
-		}
+		l.push(after, v)
+		return nil
 	}
 	sf, err := l.w.StaticField(owner, name, desc)
 	if err != nil {
 		return err
 	}
-	l.ensureInit(owner)
+	l.setPC(in.PC)
+	l.ensureInit(sf.Owner.Name)
 	l.push(after, l.b.Load("i64", "@"+sf.Sym))
 	return nil
 }
@@ -985,7 +1034,8 @@ func (l *lowerer) emitPutstatic(in classfile.Instr, before []byte) error {
 	if err != nil {
 		return err
 	}
-	l.ensureInit(owner)
+	l.setPC(in.PC)
+	l.ensureInit(sf.Owner.Name)
 	l.b.Store("i64", l.operand(before, 1), "@"+sf.Sym)
 	return nil
 }
@@ -1060,7 +1110,11 @@ func (l *lowerer) callInvoke(in classfile.Instr, owner, name, desc string, sig c
 			}
 			return "", false, nil
 		}
-		out := l.callRet(intr.Ret, intr.Sym, callArgs...)
+		sym := intr.Sym
+		if intr.Sym == "jc_throwable_fillInStackTrace" && in.Op == classfile.OpInvokevirtual {
+			sym = "jc_throwable_fillInStackTraceVirtual"
+		}
+		out := l.callRet(intr.Ret, sym, callArgs...)
 		if sig.Return.Kind == classfile.Void {
 			return "", false, nil
 		}
@@ -1078,6 +1132,22 @@ func (l *lowerer) callInvoke(in classfile.Instr, owner, name, desc string, sig c
 		args = append(args, llvm.Arg{Type: "i64", Val: v})
 	}
 	rtype := retLLVM(sig.Return)
+	if sc, ok := l.stackCalls[in.PC]; ok {
+		slot := l.stackAllocs[in.PC]
+		specSym := sc.target.Sym + "$stk"
+		if _, exists := l.w.allocSpecs[specSym]; !exists {
+			l.w.allocSpecs[specSym] = &allocSpec{ci: sc.target.Owner, mi: sc.target, allocPC: sc.allocPC, sym: specSym}
+		}
+		l.setPC(in.PC)
+		if in.Op == classfile.OpInvokestatic {
+			l.ensureInit(sc.target.Owner.Name)
+		}
+		out := l.callRet(rtype, specSym, append(args, llvm.Arg{Type: "ptr", Val: slot.ptr})...)
+		if sig.Return.Kind == classfile.Void {
+			return "", false, nil
+		}
+		return out, true, nil
+	}
 	var out string
 	switch in.Op {
 	case classfile.OpInvokestatic:
@@ -1088,8 +1158,8 @@ func (l *lowerer) callInvoke(in classfile.Instr, owner, name, desc string, sig c
 		if mi.M == nil || mi.M.Code == nil {
 			return "", false, fmt.Errorf("no implementation for %s.%s%s", owner, name, desc)
 		}
-		l.ensureInit(owner)
 		l.setPC(in.PC)
+		l.ensureInit(mi.Owner.Name)
 		out = l.callRet(rtype, mi.Sym, args...)
 	case classfile.OpInvokespecial:
 		mi, err := l.w.lookupMethod(owner, name, desc)
@@ -1106,9 +1176,10 @@ func (l *lowerer) callInvoke(in classfile.Instr, owner, name, desc string, sig c
 		if ci == nil {
 			return "", false, fmt.Errorf("unknown class %s", owner)
 		}
-		// Closed-world devirtualization: final methods, final classes and
-		// classes without compiled subclasses bind directly.
-		if target, err := l.w.lookupMethod(owner, name, desc); err == nil && l.w.devirtualizable(ci, target) {
+		// Closed-world specialization: final methods/classes, classes
+		// without compiled subclasses, and class hierarchies where every
+		// concrete subtype resolves to the same implementation bind directly.
+		if target := l.w.virtualTarget(ci, name, desc); target != nil {
 			l.setPC(in.PC)
 			out = l.callRet(rtype, target.Sym, args...)
 			break
@@ -1137,10 +1208,7 @@ func (l *lowerer) callInvoke(in classfile.Instr, owner, name, desc string, sig c
 		klass := l.b.Load("ptr", obj)
 		nameID := l.w.RawID(name)
 		descID := l.w.RawID(desc)
-		fn := l.callRet("ptr", "jc_itab_lookup", llvm.Arg{Type: "ptr", Val: klass},
-			llvm.Arg{Type: "ptr", Val: "@" + classSym(owner)},
-			llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", nameID)},
-			llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", descID)})
+		fn := l.interfaceTarget(klass, owner, nameID, descID)
 		out = l.callFrom(rtype, fn, args...)
 	default:
 		return "", false, fmt.Errorf("bad invoke opcode")
@@ -1149,6 +1217,45 @@ func (l *lowerer) callInvoke(in classfile.Instr, owner, name, desc string, sig c
 		return "", false, nil
 	}
 	return out, true, nil
+}
+
+// interfaceTarget resolves an interface method through a per-call-site inline
+// cache. The hot path checks the cached receiver class and loads the cached
+// function pointer; only a miss enters jc_itab_lookup via jc_ic_resolve.
+func (l *lowerer) interfaceTarget(klass, iface string, nameID, descID int) string {
+	icName := fmt.Sprintf("ic.%d", l.w.icSeq)
+	l.w.icSeq++
+	l.mod.AddGlobal("@" + icName + " = internal global ptr null")
+	entry := l.fn.Tmp()
+	l.b.Raw("%s = load atomic ptr, ptr @%s acquire, align 8", entry, icName)
+	has := l.b.Icmp("ne", "ptr", entry, "null")
+	base := strings.TrimPrefix(l.fn.Tmp(), "%")
+	checkLbl, missLbl, hitLbl, doneLbl := "ic_chk_"+base, "ic_miss_"+base, "ic_hit_"+base, "ic_done_"+base
+	l.b.CondBr(has, checkLbl, missLbl)
+
+	check := l.fn.Block(checkLbl)
+	cachedK := check.Load("ptr", entry)
+	same := check.Icmp("eq", "ptr", klass, cachedK)
+	check.CondBr(same, hitLbl, missLbl)
+
+	hit := l.fn.Block(hitLbl)
+	fnHit := hit.Load("ptr", hit.GEP1("i8", entry, "8"))
+	hit.Br(doneLbl)
+
+	miss := l.fn.Block(missLbl)
+	fnMiss := miss.Call("ptr", "@jc_ic_resolve",
+		llvm.Arg{Type: "ptr", Val: klass},
+		llvm.Arg{Type: "ptr", Val: "@" + classSym(iface)},
+		llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", nameID)},
+		llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", descID)},
+		llvm.Arg{Type: "ptr", Val: "@" + icName})
+	miss.Br(doneLbl)
+
+	done := l.fn.Block(doneLbl)
+	fn := l.fn.Tmp()
+	done.Raw("%s = phi ptr [ %s, %%%s ], [ %s, %%%s ]", fn, fnHit, hitLbl, fnMiss, missLbl)
+	l.b = done
+	return fn
 }
 
 func (l *lowerer) callFrom(ret, fn string, args ...llvm.Arg) string {
@@ -1212,6 +1319,9 @@ func (l *lowerer) emitHandlerDispatch() error {
 	b.Br("chk0")
 	next := "chk0"
 	for i, e := range entries {
+		if _, ok := l.a.Before[int(e.HandlerPC)]; !ok {
+			continue // unreachable handler in legacy bytecode
+		}
 		chk := fn.Block(next)
 		ge := chk.Icmp("sge", "i32", pcv, fmt.Sprint(int(e.StartPC)))
 		lt := chk.Icmp("slt", "i32", pcv, fmt.Sprint(int(e.EndPC)))
@@ -1242,7 +1352,7 @@ func (l *lowerer) emitHandlerDispatch() error {
 				llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", l.w.RawID(l.mi.Name))})
 		}
 		take.CallVoid("@jc_frame_arm")
-		r := take.Call("i32", "@setjmp", llvm.Arg{Type: "ptr", Val: f})
+		r := l.callSetjmp(take, f)
 		failed := take.Icmp("ne", "i32", r, "0")
 		take.CondBr(failed, "catch", l.label(int(e.HandlerPC)))
 		next = nextLabel

@@ -53,7 +53,7 @@ directory of classes.
 | lowering | `internal/compile/lower.go` | bytecode to typed LLVM IR |
 | IR emitter | `internal/llvm` | small text IR builder |
 | runtime | `runtime/jc_runtime.c` | objects, arrays, strings, exceptions, printing, GC hooks |
-| runtime modules | `runtime/jc_io.c`, `runtime/jc_thread.c`, `runtime/jc_regex.c`, `runtime/jc_big.c` | files/streams/formatting, threads/monitors, regex, big numbers |
+| runtime modules | `runtime/jc_io.c`, `runtime/jc_thread.c`, `runtime/jc_ref.c`, `runtime/jc_regex.c`, `runtime/jc_big.c` | files/streams/formatting, threads/monitors, references/finalization, regex, big numbers |
 | driver | `cmd/jc` | javac invocation, main discovery, llc, linking, cross targets |
 
 ### Running all JVM apps: `jc bundle`
@@ -88,6 +88,33 @@ make install PREFIX=/usr/local   # jc, libjc.a and runtime headers
 The archive is rebuilt automatically when any runtime `.c`/`.h` changes. Host
 archives link against Boehm GC; cross-target archives are built with
 `-DJC_NO_GC` (see [Cross compilation](#cross-compilation)).
+
+### Link-time and profile-guided optimization
+
+`-lto` compiles the C runtime to LLVM bitcode, links it with the generated Java
+IR into one module, optimizes that module with `opt`, and emits the result. LLVM
+can then inline and specialize runtime helpers at their Java call sites.
+`-pgo` uses the same merged-bitcode path with profile instrumentation:
+
+```sh
+# LTO across generated IR and the C runtime
+./build/jc build -lto -o hello examples/hello/Hello.java
+
+# Instrumented build; writes hello-gen.profraw by default
+./build/jc build -pgo generate -o hello-gen examples/hello/Hello.java
+./hello-gen
+# For a custom path: -pgo-out /tmp/hello.profraw, or set LLVM_PROFILE_FILE.
+
+# Optimize using the profile (.profdata, .profraw, or a directory of .profraw)
+./build/jc build -pgo hello-gen.profraw -o hello-pgo examples/hello/Hello.java
+```
+
+`-pgo <path>` accepts `.profdata` files directly and merges `.profraw` input
+with `llvm-profdata` automatically. `-pgo auto` uses `default.pgo` if present.
+`-pgo-generate`, `-pgo-use <path>` and `-pgo-out <path>` are aliases for the
+corresponding forms. Profile generation requires the host target; `-lto` also
+supports cross targets through zig-compiled runtime bitcode. `-runtime-lib`
+cannot be combined with `-lto` or PGO.
 
 ### Value representation
 
@@ -145,8 +172,15 @@ Implemented as runtime intrinsics today:
 - `String.format` and formatted output (`%s %d %x %o %c %b %f %e %g %n`, width,
   flags, precision, HALF_UP rounding), `String.getBytes`, `new String(byte[])`
 - `java.lang.Thread`: `start`, `run`, `join`, `sleep`, `yield`,
-  `currentThread`, names, `isAlive`, `interrupt`, ids, daemon flags;
-  `synchronized` blocks and methods, `Object.wait`/`notify`/`notifyAll`
+  `currentThread`, names, `isAlive`, `interrupt`, ids, priorities, daemon
+  flags (daemon threads do not keep the process alive), thread groups,
+  context class loaders, per-thread/default uncaught exception handlers;
+  `interrupt` clears the flag and throws `InterruptedException` from
+  `sleep`/`join`, `Object.wait` and blocking socket/stream I/O; `synchronized`
+  blocks and methods, `Object.wait`/`notify`/`notifyAll`
+- `java.lang.ref`: `WeakReference`/`SoftReference`/`PhantomReference`,
+  `ReferenceQueue` (`poll`/blocking `remove`/timed `remove`),
+  `Object.finalize()` overrides and `System.gc`/`System.runFinalization`
 - `java.lang.System.getProperty`/`getenv`, `java.util.Objects.requireNonNull`
 - `java.util.Date`, `TimeZone`, `java.text.SimpleDateFormat` (numeric pattern
   subset, format and parse), `java.text.DecimalFormat`/`NumberFormat`,
@@ -224,7 +258,10 @@ Implemented as runtime intrinsics today:
   `forEach`/`count`/`sorted`/`distinct`/`limit`/`skip`, `collect` with
   `Collectors.toList`/`toSet`/`joining`/`counting`, match/find/first/toArray,
   `mapToInt`, `IntStream.range`/`of`/`map`/`filter`/`sum`/`boxed`/`toArray`,
-  `Comparator.naturalOrder`/`reverseOrder` (eager evaluation)
+  `Comparator.naturalOrder`/`reverseOrder` and key-extractor comparator
+  chains (`comparing`, `comparingInt`, `thenComparing`, `thenComparingInt`,
+  `reversed`, downstream key-comparator overloads, `nullsFirst`/`nullsLast`;
+  eager evaluation)
 - `java.lang.Enum` (`<init>`, `name`, `ordinal`, `toString`, `compareTo`)
 - `java.util.regex` `Pattern`/`Matcher` (classes, quantifiers, groups,
   alternation, anchors, `matches`/`find`/`group`/`replaceAll`, case flag)
@@ -239,7 +276,7 @@ Implemented as runtime intrinsics today:
 - `java.lang.Class.isInstance`, `isAssignableFrom`, `desiredAssertionStatus`
 - `Float`/`Double` bit conversions and comparisons
 - `java.lang.reflect.Array.getLength`
-- `java.lang.Throwable`: `<init>`, `getMessage`, `toString`, `printStackTrace`
+- `java.lang.Throwable`: `<init>`, `getMessage`/`getCause`/`initCause`, `toString`, `fillInStackTrace`, `getStackTrace`/`printStackTrace`, `addSuppressed`/`getSuppressed`; class initialization wraps failures in `ExceptionInInitializerError` and marks erroneous classes with `NoClassDefFoundError`
 - `java.lang.Class`: `getName`
 
 Everything else from the JDK is not available; calls fail at compile time with
@@ -311,17 +348,24 @@ Targets live in `cmd/jc/main.go` and are listed by `jc targets`: macOS
 arm64/x86_64, Linux gnu and musl on x86_64/aarch64, Windows gnu on
 x86_64/aarch64, FreeBSD x86_64, and riscv64/powerpc64le Linux.
 
+The corpus gate is target-aware: `JC_TARGET=<triple> go test ./internal/e2e
+-run TestCorpus` cross-builds every corpus program for that triple and checks
+the executable header. Targets runnable on the host (including static musl on
+Linux) are executed and diffed against the JVM; set `JC_TARGET_RUNNER`, for
+example `qemu-aarch64`, to execute another target through an emulator. Set
+`JC_CORPUS_ARTIFACT_DIR` to keep the built binaries under `<dir>/<triple>/`.
+CI runs this for all 11 triples and uploads `libjc.a` plus the corpus binaries
+as per-target workflow artifacts.
+
 ## Limitations
 
 - No custom class loaders, dynamic proxies (`Proxy`), runtime annotations or
   runtime bytecode generation. `Class.forName` and `ServiceLoader` only see
   classes that are part of the compiled closure; resources are embedded at
   compile time.
-- Only `LambdaMetafactory`, `StringConcatFactory` and `ObjectMethods`
-  bootstraps are lowered; other bootstraps (`ConstantBootstraps`) are rejected
-  at compile time.
-- Default interface methods are not invoked (only abstract interface methods
-  resolve through the itable).
+- Only `LambdaMetafactory`, `StringConcatFactory`, `ObjectMethods`,
+  `ConstantBootstraps` and `SwitchBootstraps` bootstraps are lowered; other
+  bootstraps are rejected at compile time.
 - Monitors live in a runtime side table keyed by object address; `synchronized`
   blocks and methods, `wait`/`notify` and cross-thread locking work. Executors,
   futures, `CompletableFuture` chains and `CountDownLatch` exist, as do
@@ -330,16 +374,15 @@ x86_64/aarch64, FreeBSD x86_64, and riscv64/powerpc64le Linux.
   and the blocking queues/deques. `ForkJoinPool` and `ConcurrentHashMap` bulk
   methods do not. Parallel streams are accepted but evaluated eagerly on one
   thread (results match the JVM).
-- `Thread.interrupt` sets the interrupt flag; it does not wake blocked
-  `sleep`/`wait` calls with `InterruptedException`.
 - The native containers are approximations: `TreeMap` range views are snapshot
   copies (writes through a view do not update the backing map),
   `LinkedList`/`ArrayDeque` share the array list storage (correct semantics,
   no linked-node performance), and `PriorityQueue` is a heap rather than the
   JDK's array layout.
-- `Comparator.comparing`/`comparingInt`/`thenComparing`/`reversed` are
-  supported through a generated comparator class; `thenComparing(Comparator)`
-  and the null-friendly helpers are not.
+- `Comparator.comparing`/`comparingInt`/`thenComparing`/`thenComparingInt`/
+  `reversed` are supported through a generated comparator class, including
+  `thenComparing(Comparator)`, downstream-comparator key overloads and
+  `nullsFirst`/`nullsLast`.
 - `HashMap` iteration order is insertion order; the JVM's order is unspecified.
 - Reflection covers compiled classes: lookup, invocation, parameter/return/field
   types and primitive `Class` objects (`int.class`, `Integer.TYPE`); custom
@@ -364,13 +407,20 @@ x86_64/aarch64, FreeBSD x86_64, and riscv64/powerpc64le Linux.
 scripts/fetch-test-jars.sh
 make verify        # gofmt check, go vet, full test suite
 make fuzz          # 30s class-file parser fuzzing
+make diff-fuzz     # seeded random Java programs diffed against HotSpot (N=40 SEED=1)
 make bench         # JBox2D benchmark (JVM vs native)
 ```
 
 `go test ./...` builds every example and every program in `testdata/corpus`
 with `javac`, runs them on the JVM and on the native binary, and compares
-results. The bundle test packages a jar and
+results. `TestDifferentialFuzz` generates seeded random Java programs and diffs
+their stdout and exit code against HotSpot (`JC_DIFF_FUZZ` and
+`JC_DIFF_FUZZ_SEED` override the count and base seed). `TestDeterministicBuild`
+rebuilds the same program from different source and output paths and requires
+byte-identical LLVM IR and binaries. The bundle test packages a jar and
 runs the bundled runtime. Tests skip when `javac`, `java`, `jlink` or `llc` are
-missing. `.github/workflows/ci.yml` runs the same on Linux and macOS.
+missing. `.github/workflows/ci.yml` runs the same on Linux and macOS and a
+separate matrix runs `TestCorpus` for all 11 target triples, publishing the
+cross-built runtime archive and corpus binaries as artifacts.
 The repository is MIT licensed. `make install` installs `jc`, `libjc.a` and the
 runtime headers under `PREFIX` (default `/usr/local`).

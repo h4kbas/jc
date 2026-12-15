@@ -108,7 +108,13 @@ int64_t jc_classloader_resource_stream(int64_t loader, int64_t name) {
 }
 
 int64_t jc_classloader_getSystem(void) {
-  return (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/lang/ClassLoader"));
+  static int64_t system_loader;
+  if (system_loader == 0) {
+    jc_class *k = jc_class_for_name("java/lang/ClassLoader");
+    if (k == NULL) return 0;
+    system_loader = (int64_t)(intptr_t)jc_alloc(k);
+  }
+  return system_loader;
 }
 
 /* --------------------------------------------------------- ServiceLoader */

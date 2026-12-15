@@ -12,8 +12,12 @@ import (
 // Compile lowers the whole world into a single LLVM module.
 func (w *World) Compile(source string) (*llvm.Module, error) {
 	mod := llvm.NewModule(source)
-	declareRuntime(mod)
-	mod.AddType("%jc_class = type { ptr, ptr, i32, i32, i32, i32, ptr, ptr, ptr, i32, i32 }")
+	declareRuntime(mod, w.Target)
+	if err := w.buildEscapeSummaries(); err != nil {
+		return nil, err
+	}
+	w.allocSpecs = map[string]*allocSpec{}
+	mod.AddType("%jc_class = type { ptr, ptr, i32, i32, i32, i32, ptr, ptr, ptr, i32, i32, ptr, ptr, i32, i32, ptr, ptr }")
 	mod.AddType("%jc_iface_method = type { ptr, ptr, ptr }")
 	mod.AddType("%jc_iface_map = type { ptr, i32, i32, ptr }")
 	mod.AddType("%jc_run_entry = type { ptr, ptr }")
@@ -23,6 +27,7 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 	mod.AddType("%jc_resource = type { ptr, ptr, i32 }")
 	mod.AddType("%jc_proxy_method = type { ptr, ptr, ptr, i32, i32 }")
 	mod.AddType("%jc_annotation = type { ptr, ptr, i32, ptr, ptr }")
+	mod.AddType("%jc_switch_label = type { i32, i32, ptr }")
 
 	// Method bodies first: lowering discovers string and raw-string constants.
 	for _, name := range w.Order {
@@ -49,6 +54,26 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 		}
 	}
 
+	// Emit any specialized factory clones requested by non-escaping call
+	// sites discovered while lowering (including nested requests from clones).
+	for {
+		var pending []*allocSpec
+		for _, sp := range w.allocSpecs {
+			if !sp.emitted {
+				pending = append(pending, sp)
+			}
+		}
+		if len(pending) == 0 {
+			break
+		}
+		sort.Slice(pending, func(i, j int) bool { return pending[i].sym < pending[j].sym })
+		for _, sp := range pending {
+			sp.emitted = true
+			if err := lowerMethod(w, sp.ci, sp.mi, mod, &lowerOpts{sym: sp.sym, allocPC: sp.allocPC}); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if w.syntheticDirty {
 		// Lambda call sites add closure classes while lowering runs. Their
 		// layout is fixed when the class is created, so only the dispatch
@@ -75,6 +100,7 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 	resSym, resCount := w.EmitResources(mod)
 
 	w.emitClassMeta(mod)
+	w.emitSwitchTables(mod)
 	w.emitStatics(mod)
 	w.emitClassTable(mod)
 	w.emitClassInits(mod)
@@ -124,8 +150,16 @@ func (w *World) emitRunEntries(m *llvm.Module) (string, int) {
 	return "@jc_run_entries", len(entries)
 }
 
-func declareRuntime(m *llvm.Module) {
-	m.RawDecl("declare i32 @setjmp(ptr) returns_twice")
+func declareRuntime(m *llvm.Module, target string) {
+	if strings.Contains(target, "windows") {
+		// The mingw CRT exposes setjmp through the _setjmpex intrinsic on
+		// Windows; on AArch64 it needs the function entry SP for unwinding.
+		m.RawDecl("declare i32 @__intrinsic_setjmpex(ptr, ptr) returns_twice")
+		m.RawDecl("declare ptr @llvm.sponentry.p0()")
+		m.RawDecl("declare ptr @llvm.frameaddress.p0(i32 immarg)")
+	} else {
+		m.RawDecl("declare i32 @setjmp(ptr) returns_twice")
+	}
 	type fn struct {
 		name   string
 		ret    string
@@ -134,7 +168,26 @@ func declareRuntime(m *llvm.Module) {
 	list := []fn{
 		{"jc_init", "void", nil},
 		{"jc_register_classes", "void", []string{"ptr", "i32"}},
+		{"jc_ensure_class", "void", []string{"ptr"}},
 		{"jc_exit", "void", []string{"i32"}},
+		{"jc_shutdown", "void", nil},
+		{"jc_runtime_getRuntime", "i64", nil},
+		{"jc_runtime_addShutdownHook", "void", []string{"i64", "i64"}},
+		{"jc_runtime_removeShutdownHook", "i32", []string{"i64", "i64"}},
+		{"jc_system_gc", "void", nil},
+		{"jc_system_runFinalization", "void", nil},
+		{"jc_ref_init_weak", "void", []string{"i64", "i64", "i64"}},
+		{"jc_ref_init_soft", "void", []string{"i64", "i64", "i64"}},
+		{"jc_ref_init_phantom", "void", []string{"i64", "i64", "i64"}},
+		{"jc_ref_get", "i64", []string{"i64"}},
+		{"jc_ref_clear", "void", []string{"i64"}},
+		{"jc_ref_isEnqueued", "i32", []string{"i64"}},
+		{"jc_ref_enqueue", "i32", []string{"i64"}},
+		{"jc_refqueue_init", "void", []string{"i64"}},
+		{"jc_refqueue_poll", "i64", []string{"i64"}},
+		{"jc_refqueue_peek", "i64", []string{"i64"}},
+		{"jc_refqueue_remove", "i64", []string{"i64"}},
+		{"jc_refqueue_remove_timeout", "i64", []string{"i64", "i64"}},
 		{"jc_alloc", "ptr", []string{"ptr"}},
 		{"jc_newarray", "ptr", []string{"ptr", "i32", "i32"}},
 		{"jc_multianewarray", "ptr", []string{"ptr", "i32", "ptr"}},
@@ -154,6 +207,7 @@ func declareRuntime(m *llvm.Module) {
 		{"jc_instanceof", "i32", []string{"i64", "ptr"}},
 		{"jc_checkcast", "i64", []string{"i64", "ptr"}},
 		{"jc_itab_lookup", "ptr", []string{"ptr", "ptr", "ptr", "ptr"}},
+		{"jc_ic_resolve", "ptr", []string{"ptr", "ptr", "ptr", "ptr", "ptr"}},
 		{"jc_string_from_utf8", "i64", []string{"ptr", "i32"}},
 		{"jc_str_length", "i32", []string{"i64"}},
 		{"jc_str_charAt", "i32", []string{"i64", "i32"}},
@@ -391,6 +445,10 @@ func declareRuntime(m *llvm.Module) {
 		{"jc_class_getSuperclass", "i64", []string{"i64"}},
 		{"jc_class_getComponentType", "i64", []string{"i64"}},
 		{"jc_class_isArray", "i32", []string{"ptr"}},
+		{"jc_class_isSealed", "i32", []string{"i64"}},
+		{"jc_class_getPermittedSubclasses", "i64", []string{"i64"}},
+		{"jc_switch_type", "i32", []string{"i64", "i32", "ptr", "i32"}},
+		{"jc_switch_enum", "i32", []string{"i64", "i32", "ptr", "i32"}},
 		{"jc_modifier_isStatic", "i32", []string{"i32"}},
 		{"jc_modifier_isPublic", "i32", []string{"i32"}},
 		{"jc_modifier_isTransient", "i32", []string{"i32"}},
@@ -453,7 +511,13 @@ func declareRuntime(m *llvm.Module) {
 		{"jc_throwable_init", "void", []string{"i64", "i64"}},
 		{"jc_throwable_init_obj", "void", []string{"i64", "i64"}},
 		{"jc_throwable_init_cause", "void", []string{"i64", "i64", "i64"}},
+		{"jc_throwable_init_cause_only", "void", []string{"i64", "i64"}},
 		{"jc_throwable_getMessage", "i64", []string{"i64"}},
+		{"jc_throwable_getCause", "i64", []string{"i64"}},
+		{"jc_throwable_initCause", "i64", []string{"i64", "i64"}},
+		{"jc_throwable_fillInStackTrace", "i64", []string{"i64"}},
+		{"jc_throwable_fillInStackTraceVirtual", "i64", []string{"i64"}},
+		{"jc_eie_init_cause", "void", []string{"i64", "i64"}},
 		{"jc_throwable_to_string", "i64", []string{"i64"}},
 		{"jc_print_stack_trace", "void", []string{"i64"}},
 		{"jc_throw", "void", []string{"i64"}},
@@ -533,14 +597,19 @@ func declareRuntime(m *llvm.Module) {
 		{"jc_thread_init_r", "void", []string{"i64", "i64"}},
 		{"jc_thread_init_name", "void", []string{"i64", "i64"}},
 		{"jc_thread_init_rn", "void", []string{"i64", "i64", "i64"}},
+		{"jc_thread_init_ex", "void", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_thread_init_ex_stack", "void", []string{"i64", "i64", "i64", "i64", "i64"}},
+		{"jc_thread_init_group_name", "void", []string{"i64", "i64", "i64"}},
 		{"jc_thread_start", "void", []string{"i64"}},
 		{"jc_thread_join", "void", []string{"i64"}},
 		{"jc_thread_join_ms", "void", []string{"i64", "i64"}},
+		{"jc_thread_join_nanos", "void", []string{"i64", "i64", "i32"}},
 		{"jc_thread_sleep", "void", []string{"i64"}},
 		{"jc_thread_sleep2", "void", []string{"i64", "i32"}},
 		{"jc_thread_current", "i64", nil},
 		{"jc_thread_getName", "i64", []string{"i64"}},
 		{"jc_thread_setName", "void", []string{"i64", "i64"}},
+		{"jc_thread_toString", "i64", []string{"i64"}},
 		{"jc_thread_isAlive", "i32", []string{"i64"}},
 		{"jc_thread_interrupt", "void", []string{"i64"}},
 		{"jc_thread_isInterrupted", "i32", []string{"i64"}},
@@ -550,7 +619,32 @@ func declareRuntime(m *llvm.Module) {
 		{"jc_thread_setDaemon", "void", []string{"i64", "i32"}},
 		{"jc_thread_isDaemon", "i32", []string{"i64"}},
 		{"jc_thread_noop", "void", []string{"i64"}},
+		{"jc_thread_setDefaultUncaughtExceptionHandler", "void", []string{"i64"}},
+		{"jc_thread_getDefaultUncaughtExceptionHandler", "i64", nil},
+		{"jc_thread_setUncaughtExceptionHandler", "void", []string{"i64", "i64"}},
+		{"jc_thread_getUncaughtExceptionHandler", "i64", []string{"i64"}},
 		{"jc_thread_priority", "i32", []string{"i64"}},
+		{"jc_thread_holds_lock", "i32", []string{"i64"}},
+		{"jc_thread_setPriority", "void", []string{"i64", "i32"}},
+		{"jc_thread_getThreadGroup", "i64", []string{"i64"}},
+		{"jc_thread_setContextClassLoader", "void", []string{"i64", "i64"}},
+		{"jc_thread_getContextClassLoader", "i64", []string{"i64"}},
+		{"jc_thread_shutdown", "void", nil},
+		{"jc_threadgroup_init_name", "void", []string{"i64", "i64"}},
+		{"jc_threadgroup_init", "void", []string{"i64", "i64", "i64"}},
+		{"jc_threadgroup_getName", "i64", []string{"i64"}},
+		{"jc_threadgroup_getParent", "i64", []string{"i64"}},
+		{"jc_threadgroup_activeCount", "i32", []string{"i64"}},
+		{"jc_threadgroup_enumerate", "i32", []string{"i64", "i64", "i32"}},
+		{"jc_threadgroup_isDaemon", "i32", []string{"i64"}},
+		{"jc_threadgroup_setDaemon", "void", []string{"i64", "i32"}},
+		{"jc_threadgroup_destroy", "void", []string{"i64"}},
+		{"jc_threadgroup_parentOf", "i32", []string{"i64", "i64"}},
+		{"jc_threadgroup_getMaxPriority", "i32", []string{"i64"}},
+		{"jc_threadgroup_setMaxPriority", "void", []string{"i64", "i32"}},
+		{"jc_threadgroup_uncaughtException", "void", []string{"i64", "i64", "i64"}},
+		{"jc_threadgroup_toString", "i64", []string{"i64"}},
+		{"jc_threadgroup_interrupt", "void", []string{"i64"}},
 		{"jc_file_init_str", "void", []string{"i64", "i64"}},
 		{"jc_file_init_parent_str", "void", []string{"i64", "i64", "i64"}},
 		{"jc_file_init_parent", "void", []string{"i64", "i64", "i64"}},
@@ -1339,6 +1433,7 @@ func declareRuntime(m *llvm.Module) {
 
 		{"jc_register_reflection", "void", []string{"ptr", "i32"}},
 		{"jc_reflect_forName", "i64", []string{"i64"}},
+		{"jc_reflect_forName_init", "i64", []string{"i64", "i32", "i64"}},
 		{"jc_reflect_getDeclaredMethod", "i64", []string{"i64", "i64", "i64"}},
 		{"jc_reflect_getMethod", "i64", []string{"i64", "i64", "i64"}},
 		{"jc_reflect_getDeclaredConstructor", "i64", []string{"i64", "i64"}},
@@ -1661,11 +1756,17 @@ func declareRuntime(m *llvm.Module) {
 		{"jc_coll_to_string", "i64", []string{"i64"}},
 		{"jc_comparator_natural", "i64", nil},
 		{"jc_natural_compare", "i32", []string{"i64", "i64"}},
+		{"jc_comparator_compare", "i32", []string{"i64", "i64", "i64"}},
 		{"jc_comparator_comparing", "i64", []string{"i64"}},
+		{"jc_comparator_comparing_cmp", "i64", []string{"i64", "i64"}},
 		{"jc_comparator_comparing_int", "i64", []string{"i64"}},
 		{"jc_comparator_then_comparing", "i64", []string{"i64", "i64"}},
+		{"jc_comparator_then_comparing_cmp", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_comparator_then_comparing_comparator", "i64", []string{"i64", "i64"}},
 		{"jc_comparator_then_comparing_int", "i64", []string{"i64", "i64"}},
 		{"jc_comparator_reversed_cmp", "i64", []string{"i64"}},
+		{"jc_comparator_nulls_first", "i64", []string{"i64"}},
+		{"jc_comparator_nulls_last", "i64", []string{"i64"}},
 
 		{"jc_comparator_reverse", "i64", nil},
 		{"jc_stream_source", "i64", []string{"i64"}},
@@ -1822,7 +1923,8 @@ func (w *World) emitClassMeta(m *llvm.Module) {
 		}
 		if ci.IsIface {
 			kind = 0
-			size = 0
+			// Runtime-backed interface views (Iterator/Set) are allocated
+			// as objects, so keep their declared layout size.
 		}
 		vtLen := len(ci.VTable)
 		vt := "ptr null"
@@ -1862,13 +1964,14 @@ func (w *World) emitClassMeta(m *llvm.Module) {
 				entries = append(entries, fmt.Sprintf("%%jc_iface_method { ptr @raw.%d, ptr @raw.%d, ptr @%s }",
 					w.RawID(mm.Name), w.RawID(mm.Desc), mm.Sym))
 			}
-			if len(entries) == 0 {
-				continue
+			methodsPtr := "null"
+			if len(entries) > 0 {
+				methodsPtr = methods
+				m.AddGlobal(fmt.Sprintf("%s = internal global [%d x %%jc_iface_method] [%s]",
+					methods, len(entries), strings.Join(entries, ", ")))
 			}
-			m.AddGlobal(fmt.Sprintf("%s = internal global [%d x %%jc_iface_method] [%s]",
-				methods, len(entries), strings.Join(entries, ", ")))
 			maps = append(maps, fmt.Sprintf("%%jc_iface_map { ptr @%s, i32 %d, i32 0, ptr %s }",
-				classSym(im.Iface.Name), len(entries), methods))
+				classSym(im.Iface.Name), len(entries), methodsPtr))
 		}
 		if len(maps) > 0 {
 			ifaces = "ptr @" + ifaceSym(name)
@@ -1876,8 +1979,38 @@ func (w *World) emitClassMeta(m *llvm.Module) {
 			m.AddGlobal(fmt.Sprintf("@%s = internal global [%d x %%jc_iface_map] [%s]",
 				ifaceSym(name), ifCount, strings.Join(maps, ", ")))
 		}
-		m.AddGlobal(fmt.Sprintf("@%s = internal global %%jc_class { ptr %s, %s, i32 %d, i32 %d, i32 %d, i32 0, %s, %s, %s, i32 %d, i32 0 }",
-			classSym(name), nameRef, super, kind, size, vtLen, vt, comp, ifaces, ifCount))
+		fin := "ptr null"
+		if fm := w.resolveFinalizeMI(ci); fm != nil && w.IsReached(fm.Sym) {
+			fin = "ptr @" + fm.Sym
+		}
+		fillSt := "ptr null"
+		if fm := w.resolveFillInStackTraceMI(ci); fm != nil && w.IsReached(fm.Sym) {
+			fillSt = "ptr @" + fm.Sym
+		}
+		sealed := 0
+		permitted := "ptr null"
+		permittedCount := 0
+		if ci.CF != nil && ci.CF.Sealed {
+			sealed = 1
+			var entries []string
+			for _, p := range ci.CF.Permitted {
+				if _, ok := idx[p]; ok {
+					entries = append(entries, "ptr @"+classSym(p))
+				}
+			}
+			if len(entries) > 0 {
+				permitted = "ptr @" + permittedSym(name)
+				permittedCount = len(entries)
+				m.AddGlobal(fmt.Sprintf("@%s = internal global [%d x ptr] [%s]",
+					permittedSym(name), len(entries), strings.Join(entries, ", ")))
+			}
+		}
+		initRef := "ptr null"
+		if ci.CF != nil && w.InitSet[name] {
+			initRef = "ptr @" + initBodySym(name)
+		}
+		m.AddGlobal(fmt.Sprintf("@%s = internal global %%jc_class { ptr %s, %s, i32 %d, i32 %d, i32 %d, i32 %d, %s, %s, %s, i32 %d, i32 0, %s, %s, i32 %d, i32 0, %s, %s }",
+			classSym(name), nameRef, super, kind, size, vtLen, sealed, vt, comp, ifaces, ifCount, fin, permitted, permittedCount, initRef, fillSt))
 	}
 }
 
@@ -1992,31 +2125,33 @@ func (w *World) classInitOrder() []*ClassInfo {
 	return out
 }
 
-// emitClassInits emits one guarded initialiser per touched class.
+// emitClassInits emits one initialiser body per touched class plus a wrapper
+// that delegates to the runtime state machine (concurrency, recursion,
+// erroneous state and ExceptionInInitializerError wrapping).
 func (w *World) emitClassInits(m *llvm.Module) {
 	for _, name := range w.Order {
 		ci := w.Classes[name]
 		if ci.CF == nil || !w.InitSet[name] {
 			continue
 		}
-		m.AddGlobal(fmt.Sprintf("@%s = internal global i32 0", initFlagSym(name)))
-		fn := m.Function(ensureSym(name), "void", nil)
-		b := fn.Cur()
-		flag := "@" + initFlagSym(name)
-		v := b.Load("i32", flag)
-		done := b.Icmp("ne", "i32", v, "0")
-		b.CondBr(done, "ret", "run")
-		run := fn.Block("run")
-		run.Store("i32", "1", flag)
+		body := m.Function(initBodySym(name), "void", nil)
+		b := body.Cur()
 		if ci.Sup != nil && ci.Sup.CF != nil && w.InitSet[ci.Sup.Name] {
-			run.CallVoid("@" + ensureSym(ci.Sup.Name))
+			b.CallVoid("@" + ensureSym(ci.Sup.Name))
+		}
+		for _, in := range w.defaultInitIfaces(ci) {
+			if in.CF != nil && w.InitSet[in.Name] {
+				b.CallVoid("@" + ensureSym(in.Name))
+			}
 		}
 		if ci.Clinit != "" && w.IsReached(ci.Clinit) {
-			run.CallVoid("@" + ci.Clinit)
+			b.CallVoid("@" + ci.Clinit)
 		}
-		run.Br("ret")
-		ret := fn.Block("ret")
-		ret.RetVoid()
+		b.RetVoid()
+		fn := m.Function(ensureSym(name), "void", nil)
+		eb := fn.Cur()
+		eb.CallVoid("@jc_ensure_class", llvm.Arg{Type: "ptr", Val: "@" + classSym(name)})
+		eb.RetVoid()
 	}
 }
 
@@ -2069,7 +2204,8 @@ func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym
 		argv = llvm.Arg{Type: "i64", Val: "0"}
 	}
 	b.CallVoid("@"+mi.Sym, argv)
-	b.CallVoid("@jc_print_flush")
+	b.CallVoid("@jc_thread_shutdown")
+	b.CallVoid("@jc_shutdown")
 	b.Ret("i32", "0")
 }
 

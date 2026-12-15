@@ -156,6 +156,15 @@ thread-aware collector and compares the total with HotSpot; `TestMonitors`
 checks synchronized blocks, synchronized methods and `wait`/`notify` totals
 over five runs.
 
+`TestCorpus/ThreadSemantics` compares with HotSpot the daemon/priority flags,
+unique ids, thread groups and enumeration, context class loader identity and
+inheritance, interrupt waking `sleep`/`join`/`Object.wait` with the status
+cleared, and per-thread/default uncaught exception handlers. `TestThreadUncaughtDefault`
+checks the default worker report does not kill the process, and
+`TestThreadInterruptBlockingIO` checks interrupt waking `ServerSocket.accept`
+and socket input with `InterruptedException` (jc extends classic blocking I/O
+with interruptible waits).
+
 ## Lambdas and method references (W1)
 
 ```
@@ -200,6 +209,32 @@ line2|1|val
 
 `StringConcatFactory` call sites are lowered to `StringBuilder` appends, so
 `--release 9` and newer compile without the previous `invokedynamic` rejection.
+
+## ConstantBootstraps and class-file versions
+
+`TestConstantBootstraps` generates a class file with `CONSTANT_Dynamic` entries
+using `java.lang.invoke.ConstantBootstraps` and compares native output with
+HotSpot:
+
+```
+2147483647
+42
+GREEN
+null
+int
+42
+44
+42
+hi
+42
+```
+
+The cases cover `getStaticFinal` (both overloads, including an intrinsic JDK
+constant and a user `static final` field), `enumConstant`, `nullConstant`,
+`primitiveClass`, `explicitCast` (narrowing, widening and boxing) and `invoke`
+through a static method handle. `internal/classfile` tests parse major versions
+45 through 69, preview minor `0xFFFF`, and reject versions outside the range or
+invalid minor versions for major 56+.
 
 ## Collections, text and time-adjacent APIs (W4)
 
@@ -737,6 +772,28 @@ verified with `file`). RISC-V needs `-mattr=+m,+a,+f,+d,+c` and
 `-target-abi=lp64d`, otherwise llc emits the soft-float ABI and the link fails
 against zig's lp64d sysroot; the driver now passes those per target.
 
+The corpus gate now runs per target:
+
+```
+$ JC_TARGET=aarch64-pc-windows-gnu JC_CORPUS_ARTIFACT_DIR=corpus-artifacts \
+    go test ./internal/e2e -run '^TestCorpus$' -count=1 -v
+ok  github.com/h4kbas/jc/internal/e2e  37.7s
+$ JC_TARGET=x86_64-unknown-linux-musl \
+    go test ./internal/e2e -run '^TestCorpus$' -count=1
+ok  github.com/h4kbas/jc/internal/e2e  37.8s
+```
+
+`TestCorpus` builds all 55 corpus programs for `JC_TARGET`, validates ELF/PE/
+Mach-O machine headers, and executes/diffs them when the target runs on this
+host (x86_64 gnu and static musl on Linux). `JC_TARGET_RUNNER` runs a foreign
+binary through an emulator. `.github/workflows/ci.yml` runs the matrix for all
+11 triples and uploads `build/lib/<triple>/libjc.a` and the 55 corpus binaries
+per target. Running the corpus on the no-GC musl runtime exposed three
+cross-target bugs fixed here: generated IR now uses the Windows
+`__intrinsic_setjmpex` ABI (with the entry SP on AArch64), runtime-backed
+interface classes keep their allocation size (`java/util/Iterator`), and the
+synthetic `jc/Proxy` layout now includes its handler field.
+
 ## Class-file parser fuzzing (W11)
 
 ```
@@ -861,6 +918,118 @@ after:  real 10.85, 10.86, 10.94
 
 ~13% on this benchmark. `make verify` green; corpus output unchanged
 (including char/short/float/double arrays and out-of-bounds messages).
+
+## Escape analysis and stack storage (W10)
+
+Escape analysis runs on reachable bytecode before lowering. It traces
+reference tokens through locals and operand stack slots, merges across branches
+and exception-handler edges, and checks method parameter summaries at direct,
+devirtualized and monomorphic-interface calls. An allocation is eligible for
+stack storage only when it never escapes through a return, field/static/array
+store, monitor, throw, or opaque call; objects with a `finalize()` override and
+builtin/runtime layouts stay on the GC heap. Loop reuse of one stack slot is
+allowed only when the previous instance is dead at the `new` instruction (local
+liveness), so two live instances never alias.
+
+Factory methods whose sole returned value is one fresh allocation (for example
+`new Vec2(...)` returned from a value method) get a specialized `$stk` clone
+taking a caller-owned stack-slot pointer. A direct call uses the clone only
+when the caller's analysis proves the result does not escape; escaping callers
+keep the normal heap-allocating function. `TestEscapeAnalysis` covers local
+objects, fluent/identity aliases, factory calls in loops, a loop retaining the
+previous object, reference fields across `System.gc()`, identity checks,
+escaping stores/returns, and checks the emitted IR has stack storage without
+`jc_alloc` for a non-escaping method. `make verify` remains green.
+
+On the JBox2D bench the compiler selects 8 stack sites, including the per-step
+`BodyDef`/`FixtureDef` loop locals (about 1,600 allocations avoided per run);
+the dominant `Vec2`/`Contact`/`ManifoldPoint` allocations escape into the
+persistent World/Contact graph and correctly remain GC allocations. Output and
+checksum are unchanged (`4617.079106178251`), and timing is within noise.
+
+## Per-thread allocation cache (W10)
+
+`jc_alloc`, `jc_newarray`, string creation and `StringBuilder` buffers now take
+small blocks (<=512 bytes) from a per-thread free-list cache filled with
+`GC_malloc_many` batches, instead of calling Boehm's allocation lock for every
+small object. We use Boehm's batch free lists rather than carving Java objects
+out of one large slab: every cached block remains an independently collected
+Boehm object, so `WeakReference`/`SoftReference`/`PhantomReference` disappear at
+the right granularity and per-object `finalize()` registration still works.
+Cached lists are rooted through a global cache list, and a pthread key
+destructor removes a thread's cache when it exits so leftover blocks can be
+collected. `jc_init` also tunes Boehm before initialization: free-space divisor
+2, full-collection frequency 20, a 1 MiB minimum allocation interval, no
+incremental time limit, and an initial 4 MiB heap.
+
+Microbenchmark: 8 rounds of 3,000,000 small `Node` allocations plus 3,000,000
+`long[4]` arrays, same checksum `40499986500000` (Linux x86_64):
+
+```
+before: 1320, 1302, 1397 ms
+after:   415,  411,  425 ms
+```
+
+JBox2D bench (801 bodies, 900 steps, checksum `4617.079106178251`) is unchanged
+(about 8.2 s here); GC stats show only ~6 collections and a few milliseconds of
+collector time, so that workload is dominated by array/helper dispatch rather
+than allocation. `TestAllocationCache` checks object/array integrity, weak
+clearing for an object sharing a size class with live objects, and finalization;
+`TestReferencesAndFinalization` and `TestThreadGCStress` stay green.
+
+## Link-time optimization and PGO (W10)
+
+`-lto` compiles the runtime C sources to LLVM bitcode, links them with the
+generated Java IR into one module, runs `opt -O<level>`, then emits the object
+with `llc`. `-pgo generate` runs the same merged module through
+`pgo-instr-gen,instrprof`; the instrumented binary writes a `.profraw` file
+(default `<output>.profraw`, overridable with `-pgo-out` or
+`LLVM_PROFILE_FILE`). `-pgo <path>` accepts `.profdata`, or merges `.profraw`
+with `llvm-profdata`, and runs `pgo-instr-use` before the optimization pipeline.
+
+```
+$ ./build/jc build -lto -o hello-lto examples/hello/Hello.java
+$ ./hello-lto
+hello from jc
+$ ./build/jc build -pgo generate -o hello-gen examples/hello/Hello.java
+$ ./hello-gen
+hello from jc
+$ ls hello-gen.profraw
+$ ./build/jc build -pgo hello-gen.profraw -o hello-pgo examples/hello/Hello.java
+$ ./hello-pgo
+hello from jc
+```
+
+Methods with exception handlers keep local/stack slots volatile so LLVM's
+full optimizer cannot promote them to SSA values across `setjmp`/`longjmp`;
+`TestLTOAndPGO` builds and runs the LTO, instrumented and profile-optimized
+variants of a program with a live local across `try`/`catch` and a hot loop,
+and verifies the instrumented run creates its baked profile.
+
+## CHA calls, interface inline caches and bounds-check elimination (W10)
+
+Virtual call sites now also bind directly when every concrete subtype in the
+closed world resolves the method to the same implementation (for example an
+inherited base-class method shared by all subclasses). Remaining dynamic
+interface sites use a per-call-site inline cache: generated code atomically
+loads an immutable `{klass, fn}` entry, compares the receiver class, and calls
+the cached function pointer; only misses call `jc_ic_resolve`, which looks up
+the interface table and publishes the first entry without allocating on
+polymorphic misses.
+
+Bounds-check elimination is a conservative must-analysis over bytecode CFG
+states. It tracks non-negative int locals, `idx < array.length` facts from
+branch comparisons and int locals holding an array-length copy. Stores,
+increments that could wrap, ref reassignments and exception handler entries
+kill or omit facts. `arrayPtr` then drops the upper/lower check when proven and
+still keeps the null check and any unproven bound.
+
+`TestW10CallsAndBounds` verifies the IR: the CHA call is a direct
+`M_Base__shared` call, the interface call contains `@jc_ic_resolve`, the
+ascending loop `sum` has no `@jc_throw_index`, and unchecked `oob` retains it.
+`TestCorpus/DispatchBounds` compares polymorphic calls, inherited dispatch,
+ascending loops (direct length and length-local), writes and caught negative /
+upper-bound exceptions against HotSpot.
 
 ## LinkedBlockingDeque (W2 follow-up)
 
@@ -1031,11 +1200,44 @@ done
 ```
 
 `Comparator.comparing`/`comparingInt` allocate a generated
-`jc/ComparatorImpl` (key extractor, tie-break extractor and reversed flag; the
-`compare` body calls the `Function`/`ToIntFunction` through the itab and falls
-back to `jc_natural_compare`). `thenComparing` copies the primary extractor and
-adds a tie-break one, `reversed` flips the flag. `Arrays.sort(T[], Comparator)`
-was added at the same time. `TestCorpus/ComparatorChain` compares with HotSpot.
+`jc/ComparatorImpl` backed by an immutable list of runtime comparison steps
+(key extraction, sub-comparator, null policy or negation). The generated
+`compare` body delegates to `jc_comparator_compare`, which calls
+`Function`/`ToIntFunction`/`Comparator` through their itabs and falls back to
+`jc_natural_compare`; `Arrays.sort(T[], Comparator)` uses the same comparator
+interface. `TestCorpus/ComparatorChain` compares with HotSpot.
+
+## Comparator tail (W4)
+
+```
+$ ./build/jc build -o cmpt testdata/corpus/ComparatorTail.java && ./cmpt
+age+name=[ai/27, bo/27, cy/27, bo/31, ana/34, di/41]
+revAge+name=[di/41, ana/34, bo/31, ai/27, bo/27, cy/27]
+revAll=[di/41, ana/34, bo/31, cy/27, bo/27, ai/27]
+descAge+name=[di/41, ana/34, bo/31, ai/27, bo/27, cy/27]
+name+descAge=[ai/27, ana/34, bo/31, bo/27, cy/27, di/41]
+age+descName=[cy/27, bo/27, ai/27, bo/31, ana/34, di/41]
+descName=[di/41, cy/27, bo/27, bo/31, ana/34, ai/27]
+age+custom=[cy/27, bo/27, ai/27, bo/31, ana/34, di/41]
+nullsFirst=[null, null, apple, fig, kiwi, pear]
+nullsLast=[apple, fig, kiwi, pear, null, null]
+nullsFirstRev=[pear, kiwi, fig, apple, null, null]
+nullsFirstDesc=[null, null, pear, kiwi, fig, apple]
+nullsFirstNull=[null, null, b, a, c]
+len+desc=[fig, plum, pear, kiwi, apple]
+natural+desc=[apple, fig, kiwi, pear, plum]
+pq=z/5 x/5 y/3
+tree=[n/2, a/9, m/9, o/9]
+done
+```
+
+`thenComparing(Comparator)` appends a sub-comparator step, while
+`thenComparing(Function, Comparator)` and `Comparator.comparing(Function,
+Comparator)` use the supplied comparator for extracted keys. `nullsFirst` and
+`nullsLast` wrap any comparator (including `null`, which treats non-null values
+as equal), and `reversed()` negates the comparator it is called on, so a
+downstream tie-break added afterwards stays in forward order.
+`TestCorpus/ComparatorTail` compares with HotSpot.
 
 ## Stack traces with line numbers (W11)
 
@@ -1050,14 +1252,16 @@ deep=deep@11 frames=4
 done
 ```
 
-When the program uses `getStackTrace`/`printStackTrace`, every method pushes a
-frame that records its class, method and source line (updated by
-`jc_set_pc_line` at each call site from the `LineNumberTable`). `jc_throw`
-snapshots the frame chain into `StackTraceElement` objects before unwinding, so
-repeated calls and catches see the same trace; `printStackTrace` prints those
-frames. Frames that only carry trace metadata (no handler installed) are skipped
-when unwinding, so `longjmp` only targets real `setjmp` frames.
-`TestCorpus/StackTraces` compares with HotSpot.
+When the program uses `getStackTrace`/`printStackTrace`/`fillInStackTrace`,
+every method pushes a frame that records its class, method and source line
+(updated by `jc_set_pc_line` at each call site from the `LineNumberTable`).
+`Throwable` constructors and `fillInStackTrace` snapshot the frame chain into
+`StackTraceElement` objects stored on the throwable itself, so construction time
+and repeated calls see a stable trace; `getStackTrace` returns a fresh array
+with the same elements. Frames that only carry trace metadata (no handler
+installed) are skipped when unwinding, so `longjmp` only targets real `setjmp`
+frames. `TestCorpus/StackTraces` and `TestCorpus/SuppressedExceptions` compare
+with HotSpot.
 
 ## Stack traces with line numbers (W11)
 
@@ -1072,13 +1276,15 @@ deep=deep@11 frames=4
 done
 ```
 
-When a program uses `getStackTrace`/`printStackTrace`, every method pushes a
-frame recording its class, method and source line (updated at each call site by
-`jc_set_pc_line` from the `LineNumberTable`). `jc_throw` snapshots the chain into
-`StackTraceElement` objects before unwinding, so repeated calls and catches see
-the same trace; `printStackTrace` prints those frames. Frames that only carry
-trace metadata (no handler installed) are skipped while unwinding, so `longjmp`
-never targets an unarmed frame. `TestCorpus/StackTraces` compares with HotSpot.
+When a program uses `getStackTrace`/`printStackTrace`/`fillInStackTrace`, every
+method pushes a frame recording its class, method and source line (updated at
+each call site by `jc_set_pc_line` from the `LineNumberTable`). `Throwable`
+constructors and `fillInStackTrace` capture the chain into `StackTraceElement`
+objects stored on the throwable; `getStackTrace` returns a fresh array with the
+same elements. Frames that only carry trace metadata (no handler installed) are
+skipped while unwinding, so `longjmp` never targets an unarmed frame.
+`TestCorpus/StackTraces` and `TestCorpus/SuppressedExceptions` compare with
+HotSpot.
 
 ## NIO files, walk and streams (W4/W6 breadth)
 
@@ -1102,7 +1308,7 @@ build path lists from `File.listFiles` (recursive for `walk`) and wrap them too.
 `jc_class_for_name` returns null and allocation crashes). `Path.relativize`
 strips a shared prefix (empty path when equal), `Stream.reduce(identity,
 BinaryOperator)` dispatches through a new `BinaryOperator` interface, and
-`Throwable.addSuppressed` is a no-op so try-with-resources compiles.
+`Throwable.addSuppressed`/`getSuppressed` track suppressed exceptions in order, so try-with-resources close order matches HotSpot (`TestCorpus/SuppressedExceptions`).
 `TestCorpus/NioFiles` compares with HotSpot.
 
 ## Reflection types and arrays (W5)
@@ -1304,6 +1510,46 @@ seconds for `toInstant`, `ofInstant` and `withZoneSameInstant`. Named IANA zones
 and DST are not modelled (documented). `TestCorpus/ZonedDateTimeBasics`
 compares with HotSpot.
 
+## Sealed types and pattern matching (W1)
+
+```
+$ ./build/jc build -release 17 -o sp testdata/corpus/SealedPatterns.java && ./sp
+big circle 3.0 area=27.0
+circle 1.0 area=3.0
+square 4.0 area=16.0
+rect 2.0x5.0 area=10.0
+2.0 false
+false
+dog cat
+true true false
+true
+true true true true true false
+$ ./build/jc build -release 21 -o swp testdata/corpus/SwitchPatterns.java && ./swp
+num 5 = 5
+pair 2,3 = 5
+other = 6
+other = -9
+num 3 | num 3
+big num 20 | num 20
+pair 1,2 | add 1+2
+str hi | none
+long hello | none
+int 7 | none
+color GREEN | none
+null | none
+other | none
+rgnoneb
+one two other null
+4Num[v=6]
+```
+
+`SealedPatterns` covers sealed interfaces and classes at `--release 17`, `instanceof`
+type patterns and `Class.isSealed`/`getPermittedSubclasses`; `SwitchPatterns`
+covers `SwitchBootstraps.typeSwitch`/`enumSwitch` at `--release 21` with guards
+(restart indices), `null`, enum and boxed-constant labels, record deconstruction
+and exhaustive sealed switches. `TestCorpus/SealedPatterns` and
+`TestCorpus/SwitchPatterns` require byte-identical stdout from HotSpot.
+
 ## Java 11 string helpers (W4)
 
 ```
@@ -1479,3 +1725,204 @@ and `getInputStream` (stored copy or raw inflate). `entries()` returns an
 `Enumeration` backed by a snapshot list of `ZipEntry` objects
 (`hasMoreElements`/`nextElement`). `TestCorpus/ZipFileBasics` compares with
 HotSpot.
+
+
+## References and finalization (W2)
+
+```
+$ ./build/jc build -cp /tmp/refclasses -o refs RefBasics.java && ./refs
+weak.before=true
+soft.before=true
+phantom.get.before=false
+weak.before=true
+weak.after=false
+weak.enqueued=true
+q.poll.weak=true
+q.poll.empty=true
+weak.enqueued.afterPoll=false
+soft.after=false enqueued=false
+phantom.get.after=false
+phantom.enqueued=true
+pq.poll.phantom=true
+pq.poll.again=true
+phantom.enqueued.afterPoll=false
+ordered.finalized=true enqueued=true
+finalized=149
+weak.finalized.enqueued=true
+remove.thread=true
+remove.timeout=true
+manual.get=true
+manual.clear=true enqueued=false
+manual.enqueue=true again=false
+manual.poll=true
+manual.reenqueue=false
+keep=true
+```
+
+`WeakReference` and `SoftReference` store their referent in a GC-atomic cell
+registered with `GC_general_register_disappearing_link`, so Boehm clears it
+when the referent becomes unreachable; `PhantomReference` uses a Boehm long
+link so it clears only after finalization. A registry of live references is
+scanned by `System.gc`, `System.runFinalization`, `isEnqueued` and
+`ReferenceQueue` operations, moving cleared references onto their
+`ReferenceQueue` (`poll`, blocking `remove`, timed `remove`). `clear()`
+unregisters the link without enqueueing, and `enqueue()` moves the reference
+manually and returns false when already enqueued or unqueued. Every class's
+`jc_class` metadata carries its resolved `finalize()V` pointer; `jc_alloc`
+registers Boehm no-order finalizers for objects whose class overrides it, and
+`System.gc`/`runFinalization` invoke the finalizers before processing phantom
+queues (objects with finalizers run after weak links clear and before phantom
+links clear). `TestReferencesAndFinalization` checks the whole lifecycle,
+including inherited finalizers, a blocking `ReferenceQueue.remove` on another
+thread, and manual `clear`/`enqueue`.
+
+## Bytecode verifier (W1)
+
+`internal/compile/verify.go` validates methods before lowering. For class-file
+versions 51+ (and version 50 when a `StackMapTable` is present) it parses and
+validates every stack map frame, installs declared frames as authoritative,
+checks fallthrough/branch/exception-handler frame assignability, and verifies
+every instruction including framed dead code. It tracks full JVM verification
+types for locals and operand stack (including category-2 slots, uninitialized
+objects/`uninitializedThis`, array element types and reference assignability),
+enforces `max_locals`/`max_stack`, and requires stack map frames at branch
+targets, handlers and instructions after unconditional transfers. Older class
+files use reachable dataflow inference with type merging; unreachable legacy
+instructions are not lowered. `go test ./internal/compile` covers valid and
+malformed StackMapTables, branch/handler type mismatches, local type checks,
+uninitialized-object rules, unreachable code, stack/local limits and legacy
+version 49/50 behavior.
+
+## Default and static interface methods (W1)
+
+```
+$ ./build/jc build -o /tmp/iface testdata/corpus/InterfaceMethods.java && /tmp/iface
+hi a
+hi base-ivs|[hi chain]
+HELLO
+hi b!
+[hi chain!]:loud
+hi base-ivs|[hi chain]:hi child
+hi z
+muted m
+[muted chain]
+boxed/boxed
+sub-boxed/sub-boxed
+iface-default/iface-default
+override/override
+43
+1,2,registry:ok
+before=
+initial=1 log=Tracked,
+```
+
+Default methods are resolved through the class hierarchy first and then the
+maximally-specific default across transitively implemented interfaces, with
+abstract subinterface redeclarations shadowing inherited defaults. Both vtables
+(for `invokevirtual` on a class receiver) and itables (for `invokeinterface`)
+contain the resolved default symbol, and compiler-generated bridge methods in
+classes and interfaces dispatch to the overridden covariant method. Static
+interface methods lower as direct `invokestatic` calls with their declaring
+interface initialised. `invokespecial` for `Interface.super.m()` resolves the
+named interface method directly, while `super.m()` where a superclass only
+inherits a default resolves through the class's interface closure. Class
+initialisation also initialises superinterfaces that declare default methods
+(in superinterface-first order), while initialising an interface itself does
+not initialise its superinterfaces, matching HotSpot's clinit order (seen in
+the `Tracked` line).
+`TestCorpus/InterfaceMethods` compares every line and the exit code with the
+JVM.
+
+## Differential fuzzing and deterministic builds (W11)
+
+`TestDifferentialFuzz` generates seeded Java programs covering integer/long
+arithmetic, shifts, safe division, comparisons, branches, arrays, loops with
+break/continue, static helper methods and string operations, then requires
+HotSpot and native `jc` stdout and exit codes to match. `TestDeterministicBuild`
+builds the same source from different directories with different output names
+and compares the generated LLVM IR and final binaries byte-for-byte.
+
+```
+$ make diff-fuzz N=30 SEED=1
+...
+ok  	github.com/h4kbas/jc/internal/e2e
+```
+
+The LLVM module now emits a stable `source_filename = "jc"` instead of letting
+`llc` derive the STT_FILE symbol from the output-derived `.ll` path, so the
+object file and linked binary no longer vary with the `-o` name. On macOS Apple
+ld64 hashes the output leaf filename into `LC_UUID` and uses it as the ad-hoc
+code-signing identifier. `jc` links through a fixed leaf name in a temporary
+sibling directory, passes `-install_name jc` to pin the signing identifier, and
+renames the result into place. The binary keeps its `LC_UUID` and ad-hoc
+signature, so modern dyld accepts it while artifacts stay byte-identical across
+output names. `TestDeterministicBuild` also executes the resulting binary to
+catch linker/signature regressions.
+
+## Shutdown hooks and uncaught handlers (W2)
+
+```
+$ ./build/jc build -o hooks testdata/corpus/ShutdownHooks.java && ./hooks
+removed=true
+again=false
+dup
+null
+default-same=true
+default-cleared=true
+main-done
+sub-hook:exit-hook
+```
+
+`Runtime.addShutdownHook`/`removeShutdownHook` maintain an identity set of
+unstarted `Thread` hooks and reject null, duplicate, already-started and
+shutdown-in-progress calls. Hook threads run through the same virtual/interface
+`run()` dispatch as normal threads; the runner catches and reports hook
+exceptions so remaining hooks still execute. `System.exit(code)` runs hooks
+before `exit(code)`, normal return from `main` runs them via `jc_shutdown` before
+returning 0, and the default uncaught exception handler is consulted for the
+main thread and for worker threads (worker failures terminate only that thread;
+main failures exit 1 after hooks). `TestCorpus/{ShutdownHooks,ExitOrdering,
+UncaughtHandler,HookFailure}` compare stdout and exit status with HotSpot.
+
+## Class initialization edge cases (W2)
+
+```
+$ ./build/jc build -o /tmp/classinit testdata/corpus/ClassInit.java && /tmp/classinit
+self=0/42 log=SelfRec,
+cycle=5/5 log=CycleB,CycleA,
+conc=99/99 log=Slow,
+fail1=java.lang.ExceptionInInitializerError/null/true/y/java.lang.IllegalStateException:clinit boom
+fail2=java.lang.NoClassDefFoundError/Could not initialize class ClassInit$Failing/true/true
+err1=java.lang.AssertionError/error boom/true
+err2=java.lang.NoClassDefFoundError/Could not initialize class ClassInit$FailingError
+sub1=java.lang.ExceptionInInitializerError/java.lang.IllegalArgumentException:base boom
+sub2=java.lang.NoClassDefFoundError/Could not initialize class ClassInit$BadSub
+base=java.lang.NoClassDefFoundError/Could not initialize class ClassInit$BadBase
+badLog=
+implNo=ImplNoDefault,
+implWith=WithDefault,ImplWithDefault,
+subNo=1 log=SubNoDefault,
+subWith=1 log=SubWithDefault,
+noDef=1 log=NoDefault,
+implChain=BaseDefault,MidDefault,ImplChain,
+inheritedIface=1 log=ParentField,
+inheritedClass=1 log=BaseField,
+```
+
+`jc_ensure_class` keeps a per-class state record (uninitialized, running with
+owner thread, done, failed) and holds no lock while the initializer body runs.
+Recursive requests on the owning thread return immediately, other threads wait
+on a condition variable, and superclass/default-interface initialization runs
+before `<clinit>`. A failure records the error as erroneous state: subsequent
+active use throws `NoClassDefFoundError` with `Could not initialize class ...`;
+the first failure rethrows `Error` subclasses unchanged and wraps other
+throwables in `ExceptionInInitializerError` with the original cause.
+`Throwable.getCause`/`initCause` and
+`ExceptionInInitializerError.getException` are available to inspect the wrap.
+Interface initialization does not initialize superinterfaces, while class
+initialization initializes only superinterfaces that declare default methods
+in superinterface-first order. Inherited static field access triggers
+initialization of the declaring class/interface, and reflective class
+initialization (`Class.forName` with initialize=true, static member access)
+uses the same state machine. `TestCorpus/ClassInit` compares every line and
+the exit code with the JVM.

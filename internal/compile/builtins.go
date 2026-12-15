@@ -35,6 +35,11 @@ type builtinDef struct {
 func init() {
 	for name, def := range map[string]builtinDef{
 		"java/lang/Enum":                                              {Name: "java/lang/Enum", Super: "java/lang/Object", Size: 24},
+		"java/lang/ref/Reference":                                     {Name: "java/lang/ref/Reference", Super: "java/lang/Object", Size: 16},
+		"java/lang/ref/WeakReference":                                 {Name: "java/lang/ref/WeakReference", Super: "java/lang/ref/Reference", Size: 16},
+		"java/lang/ref/SoftReference":                                 {Name: "java/lang/ref/SoftReference", Super: "java/lang/ref/Reference", Size: 16},
+		"java/lang/ref/PhantomReference":                              {Name: "java/lang/ref/PhantomReference", Super: "java/lang/ref/Reference", Size: 16},
+		"java/lang/ref/ReferenceQueue":                                {Name: "java/lang/ref/ReferenceQueue", Super: "java/lang/Object", Size: 16},
 		"java/util/HashMap":                                           {Name: "java/util/HashMap", Super: "java/lang/Object", Size: 48},
 		"java/util/IdentityHashMap":                                   {Name: "java/util/IdentityHashMap", Super: "java/lang/Object", Size: 48},
 		"java/util/LinkedHashMap":                                     {Name: "java/util/LinkedHashMap", Super: "java/lang/Object", Size: 48},
@@ -75,6 +80,8 @@ func init() {
 		"java/io/UnsupportedEncodingException":                        {Name: "java/io/UnsupportedEncodingException", Super: "java/io/IOException", Size: 24},
 		"java/lang/SecurityException":                                 {Name: "java/lang/SecurityException", Super: "java/lang/RuntimeException", Size: 24},
 		"java/lang/Thread":                                            {Name: "java/lang/Thread", Super: "java/lang/Object", Size: 16},
+		"java/lang/ThreadGroup":                                       {Name: "java/lang/ThreadGroup", Super: "java/lang/Object", Size: 16},
+		"java/lang/IllegalThreadStateException":                       {Name: "java/lang/IllegalThreadStateException", Super: "java/lang/IllegalArgumentException", Size: 24},
 		"java/lang/Record":                                            {Name: "java/lang/Record", Super: "java/lang/Object", Size: 8},
 		"java/util/Optional":                                          {Name: "java/util/Optional", Super: "java/lang/Object", Size: 16},
 		"java/util/OptionalInt":                                       {Name: "java/util/OptionalInt", Super: "java/lang/Object", Size: 24},
@@ -254,13 +261,15 @@ func init() {
 			Methods: [][2]string{{"compareTo", "(Ljava/lang/Object;)I"}}},
 		"java/lang/Runnable": {Name: "java/lang/Runnable", Super: "java/lang/Object", IsIface: true,
 			Methods: [][2]string{{"run", "()V"}}},
+		"java/lang/Thread$UncaughtExceptionHandler": {Name: "java/lang/Thread$UncaughtExceptionHandler", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"uncaughtException", "(Ljava/lang/Thread;Ljava/lang/Throwable;)V"}}},
 		"java/lang/Iterable": {Name: "java/lang/Iterable", Super: "java/lang/Object", IsIface: true,
 			Methods: [][2]string{{"iterator", "()Ljava/util/Iterator;"}}},
 		"java/lang/CharSequence": {Name: "java/lang/CharSequence", Super: "java/lang/Object", IsIface: true,
 			Methods: [][2]string{{"length", "()I"}, {"charAt", "(I)C"}, {"subSequence", "(II)Ljava/lang/CharSequence;"}, {"toString", "()Ljava/lang/String;"}}},
 		"java/lang/Cloneable":  {Name: "java/lang/Cloneable", Super: "java/lang/Object", IsIface: true},
 		"java/io/Serializable": {Name: "java/io/Serializable", Super: "java/lang/Object", IsIface: true},
-		"java/util/Iterator": {Name: "java/util/Iterator", Super: "java/lang/Object", IsIface: true,
+		"java/util/Iterator": {Name: "java/util/Iterator", Super: "java/lang/Object", Size: 24, IsIface: true,
 			Methods: [][2]string{{"hasNext", "()Z"}, {"next", "()Ljava/lang/Object;"}, {"remove", "()V"}}},
 		"java/util/Collection": {Name: "java/util/Collection", Super: "java/lang/Object", IsIface: true,
 			Methods: [][2]string{{"size", "()I"}, {"isEmpty", "()Z"}, {"contains", "(Ljava/lang/Object;)Z"},
@@ -324,39 +333,44 @@ func init() {
 }
 
 var builtinDefs = map[string]builtinDef{
-	"java/lang/Object":            {Name: "java/lang/Object", Size: 8},
-	"java/lang/String":            {Name: "java/lang/String", Super: "java/lang/Object", Size: 24},
-	"java/lang/StringBuilder":     {Name: "java/lang/StringBuilder", Super: "java/lang/Object", Size: 24},
-	"java/lang/StringBuffer":      {Name: "java/lang/StringBuffer", Super: "java/lang/Object", Size: 24},
-	"java/lang/Class":             {Name: "java/lang/Class", Super: "java/lang/Object", Size: 8},
-	"java/io/PrintStream":         {Name: "java/io/PrintStream", Super: "java/lang/Object", Size: 16},
-	"java/lang/System":            {Name: "java/lang/System", Super: "java/lang/Object", Size: 8},
-	"java/lang/Math":              {Name: "java/lang/Math", Super: "java/lang/Object", Size: 8},
-	"java/lang/Integer":           {Name: "java/lang/Integer", Super: "java/lang/Number", Size: 16},
-	"java/lang/Long":              {Name: "java/lang/Long", Super: "java/lang/Number", Size: 16},
-	"java/lang/Short":             {Name: "java/lang/Short", Super: "java/lang/Number", Size: 16},
-	"java/lang/Byte":              {Name: "java/lang/Byte", Super: "java/lang/Number", Size: 16},
-	"java/lang/Float":             {Name: "java/lang/Float", Super: "java/lang/Number", Size: 16},
-	"java/lang/Double":            {Name: "java/lang/Double", Super: "java/lang/Number", Size: 16},
-	"java/lang/Boolean":           {Name: "java/lang/Boolean", Super: "java/lang/Object", Size: 16},
-	"java/lang/Character":         {Name: "java/lang/Character", Super: "java/lang/Object", Size: 16},
-	"java/lang/Number":            {Name: "java/lang/Number", Super: "java/lang/Object", Size: 8},
-	"java/lang/Throwable":         {Name: "java/lang/Throwable", Super: "java/lang/Object", Size: 24},
-	"java/lang/Exception":         {Name: "java/lang/Exception", Super: "java/lang/Throwable", Size: 24},
-	"java/lang/Error":             {Name: "java/lang/Error", Super: "java/lang/Throwable", Size: 24},
-	"java/lang/RuntimeException":  {Name: "java/lang/RuntimeException", Super: "java/lang/Exception", Size: 24},
-	"java/lang/StackTraceElement": {Name: "java/lang/StackTraceElement", Super: "java/lang/Object", Size: 40},
-	"int":                         {Name: "int", Super: "java/lang/Object", Size: 8},
-	"long":                        {Name: "long", Super: "java/lang/Object", Size: 8},
-	"short":                       {Name: "short", Super: "java/lang/Object", Size: 8},
-	"byte":                        {Name: "byte", Super: "java/lang/Object", Size: 8},
-	"char":                        {Name: "char", Super: "java/lang/Object", Size: 8},
-	"boolean":                     {Name: "boolean", Super: "java/lang/Object", Size: 8},
-	"float":                       {Name: "float", Super: "java/lang/Object", Size: 8},
-	"double":                      {Name: "double", Super: "java/lang/Object", Size: 8},
-	"void":                        {Name: "void", Super: "java/lang/Object", Size: 8},
+	"java/lang/Object":                      {Name: "java/lang/Object", Size: 8},
+	"java/lang/String":                      {Name: "java/lang/String", Super: "java/lang/Object", Size: 24},
+	"java/lang/StringBuilder":               {Name: "java/lang/StringBuilder", Super: "java/lang/Object", Size: 24},
+	"java/lang/StringBuffer":                {Name: "java/lang/StringBuffer", Super: "java/lang/Object", Size: 24},
+	"java/lang/Class":                       {Name: "java/lang/Class", Super: "java/lang/Object", Size: 8},
+	"java/io/PrintStream":                   {Name: "java/io/PrintStream", Super: "java/lang/Object", Size: 16},
+	"java/lang/System":                      {Name: "java/lang/System", Super: "java/lang/Object", Size: 8},
+	"java/lang/Runtime":                     {Name: "java/lang/Runtime", Super: "java/lang/Object", Size: 8},
+	"java/lang/Math":                        {Name: "java/lang/Math", Super: "java/lang/Object", Size: 8},
+	"java/lang/Integer":                     {Name: "java/lang/Integer", Super: "java/lang/Number", Size: 16},
+	"java/lang/Long":                        {Name: "java/lang/Long", Super: "java/lang/Number", Size: 16},
+	"java/lang/Short":                       {Name: "java/lang/Short", Super: "java/lang/Number", Size: 16},
+	"java/lang/Byte":                        {Name: "java/lang/Byte", Super: "java/lang/Number", Size: 16},
+	"java/lang/Float":                       {Name: "java/lang/Float", Super: "java/lang/Number", Size: 16},
+	"java/lang/Double":                      {Name: "java/lang/Double", Super: "java/lang/Number", Size: 16},
+	"java/lang/Boolean":                     {Name: "java/lang/Boolean", Super: "java/lang/Object", Size: 16},
+	"java/lang/Character":                   {Name: "java/lang/Character", Super: "java/lang/Object", Size: 16},
+	"java/lang/Number":                      {Name: "java/lang/Number", Super: "java/lang/Object", Size: 8},
+	"java/lang/Throwable":                   {Name: "java/lang/Throwable", Super: "java/lang/Object", Size: 40},
+	"java/lang/Exception":                   {Name: "java/lang/Exception", Super: "java/lang/Throwable", Size: 24},
+	"java/lang/Error":                       {Name: "java/lang/Error", Super: "java/lang/Throwable", Size: 24},
+	"java/lang/LinkageError":                {Name: "java/lang/LinkageError", Super: "java/lang/Error", Size: 24},
+	"java/lang/ExceptionInInitializerError": {Name: "java/lang/ExceptionInInitializerError", Super: "java/lang/LinkageError", Size: 24},
+	"java/lang/NoClassDefFoundError":        {Name: "java/lang/NoClassDefFoundError", Super: "java/lang/LinkageError", Size: 24},
+	"java/lang/RuntimeException":            {Name: "java/lang/RuntimeException", Super: "java/lang/Exception", Size: 24},
+	"java/lang/StackTraceElement":           {Name: "java/lang/StackTraceElement", Super: "java/lang/Object", Size: 40},
+	"int":                                   {Name: "int", Super: "java/lang/Object", Size: 8},
+	"long":                                  {Name: "long", Super: "java/lang/Object", Size: 8},
+	"short":                                 {Name: "short", Super: "java/lang/Object", Size: 8},
+	"byte":                                  {Name: "byte", Super: "java/lang/Object", Size: 8},
+	"char":                                  {Name: "char", Super: "java/lang/Object", Size: 8},
+	"boolean":                               {Name: "boolean", Super: "java/lang/Object", Size: 8},
+	"float":                                 {Name: "float", Super: "java/lang/Object", Size: 8},
+	"double":                                {Name: "double", Super: "java/lang/Object", Size: 8},
+	"void":                                  {Name: "void", Super: "java/lang/Object", Size: 8},
 	"java/util/concurrent/CompletionException": {Name: "java/util/concurrent/CompletionException", Super: "java/lang/RuntimeException", Size: 24},
 	"java/util/concurrent/ExecutionException":  {Name: "java/util/concurrent/ExecutionException", Super: "java/lang/Exception", Size: 24},
+	"java/lang/MatchException":                 {Name: "java/lang/MatchException", Super: "java/lang/RuntimeException", Size: 24},
 	"java/lang/NullPointerException":           {Name: "java/lang/NullPointerException", Super: "java/lang/RuntimeException", Size: 24},
 	"java/lang/ArithmeticException":            {Name: "java/lang/ArithmeticException", Super: "java/lang/RuntimeException", Size: 24},
 	"java/lang/ClassCastException":             {Name: "java/lang/ClassCastException", Super: "java/lang/RuntimeException", Size: 24},
@@ -534,6 +548,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add(obj, "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_obj_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add(obj, "getClass", "()Ljava/lang/Class;", &Intrinsic{Sym: "jc_obj_class", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add(obj, "clone", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_obj_clone", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add(obj, "finalize", "()V", &Intrinsic{Sym: "jc_noop", Ret: "void", Params: []string{"i64"}, Instance: true})
 
 	// String
 	add(str, "<init>", "()V", &Intrinsic{Ret: "void", Instance: true})
@@ -627,7 +642,13 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add(sys, "currentTimeMillis", "()J", &Intrinsic{Sym: "jc_system_currentTimeMillis", Ret: "i64"})
 	add(sys, "nanoTime", "()J", &Intrinsic{Sym: "jc_system_nanoTime", Ret: "i64"})
 	add(sys, "exit", "(I)V", &Intrinsic{Sym: "jc_exit", Ret: "void", Params: []string{"i32"}})
-	add(sys, "gc", "()V", &Intrinsic{Ret: "void"})
+	// java.lang.Runtime shutdown lifecycle
+	rt := "java/lang/Runtime"
+	add(rt, "getRuntime", "()Ljava/lang/Runtime;", &Intrinsic{Sym: "jc_runtime_getRuntime", Ret: "i64", Requires: []string{rt}})
+	add(rt, "addShutdownHook", "(Ljava/lang/Thread;)V", &Intrinsic{Sym: "jc_runtime_addShutdownHook", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/Thread", "java/lang/Runnable"}})
+	add(rt, "removeShutdownHook", "(Ljava/lang/Thread;)Z", &Intrinsic{Sym: "jc_runtime_removeShutdownHook", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/Thread", "java/lang/Runnable"}})
+	add(sys, "gc", "()V", &Intrinsic{Sym: "jc_system_gc", Ret: "void"})
+	add(sys, "runFinalization", "()V", &Intrinsic{Sym: "jc_system_runFinalization", Ret: "void"})
 	add(sys, "arraycopy", "(Ljava/lang/Object;ILjava/lang/Object;II)V", &Intrinsic{Sym: "jc_arraycopy", Ret: "void", Params: []string{"i64", "i32", "i64", "i32", "i32"}})
 
 	// Boxed numbers / text conversions
@@ -1147,10 +1168,17 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add(thr, "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_throwable_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/lang/AssertionError", "<init>", "(Ljava/lang/Object;)V", &Intrinsic{Sym: "jc_throwable_init_obj", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
 	add(thr, "<init>", "(Ljava/lang/String;Ljava/lang/Throwable;)V", &Intrinsic{Sym: "jc_throwable_init_cause", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true})
+	add(thr, "<init>", "(Ljava/lang/Throwable;)V", &Intrinsic{Sym: "jc_throwable_init_cause_only", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
 	add(thr, "getMessage", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_throwable_getMessage", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add(thr, "getCause", "()Ljava/lang/Throwable;", &Intrinsic{Sym: "jc_throwable_getCause", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add(thr, "initCause", "(Ljava/lang/Throwable;)Ljava/lang/Throwable;", &Intrinsic{Sym: "jc_throwable_initCause", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Self: true})
+	add(thr, "fillInStackTrace", "()Ljava/lang/Throwable;", &Intrinsic{Sym: "jc_throwable_fillInStackTrace", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/lang/StackTraceElement"}})
+	add("java/lang/ExceptionInInitializerError", "getException", "()Ljava/lang/Throwable;", &Intrinsic{Sym: "jc_throwable_getCause", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/lang/ExceptionInInitializerError", "<init>", "()V", &Intrinsic{Sym: "jc_throwable_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Extra: []string{"i64 0"}})
+	add("java/lang/ExceptionInInitializerError", "<init>", "(Ljava/lang/Throwable;)V", &Intrinsic{Sym: "jc_eie_init_cause", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
 	add(thr, "printStackTrace", "()V", &Intrinsic{Sym: "jc_print_stack_trace", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: []string{"java/lang/StackTraceElement"}})
 	add(thr, "getStackTrace", "()[Ljava/lang/StackTraceElement;", &Intrinsic{Sym: "jc_throwable_getStackTrace", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/lang/StackTraceElement"}})
-	add(thr, "addSuppressed", "(Ljava/lang/Throwable;)V", &Intrinsic{Sym: "jc_throwable_addSuppressed", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add(thr, "addSuppressed", "(Ljava/lang/Throwable;)V", &Intrinsic{Sym: "jc_throwable_addSuppressed", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"[Ljava/lang/Throwable;"}})
 	add(thr, "getSuppressed", "()[Ljava/lang/Throwable;", &Intrinsic{Sym: "jc_throwable_getSuppressed", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"[Ljava/lang/Throwable;"}})
 	add(thr, "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_throwable_to_string", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	ste := "java/lang/StackTraceElement"
@@ -1176,7 +1204,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 			Params: append([]string{"i64"}, params...), Instance: true, Requires: reflReq})
 	}
 	add("java/lang/Class", "forName", "(Ljava/lang/String;)Ljava/lang/Class;", &Intrinsic{Sym: "jc_reflect_forName", Ret: "i64", Params: []string{"i64"}, Requires: reflReq})
-	add("java/lang/Class", "forName", "(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;", &Intrinsic{Sym: "jc_reflect_forName", Ret: "i64", Params: []string{"i64", "i32", "i64"}, Requires: reflReq})
+	add("java/lang/Class", "forName", "(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;", &Intrinsic{Sym: "jc_reflect_forName_init", Ret: "i64", Params: []string{"i64", "i32", "i64"}, Requires: reflReq})
 	rf("java/lang/Class", "getMethod", "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;", "jc_reflect_getMethod", "i64", "i64", "i64")
 	rf("java/lang/Class", "getDeclaredMethod", "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;", "jc_reflect_getDeclaredMethod", "i64", "i64", "i64")
 	rf("java/lang/Class", "getDeclaredMethods", "()[Ljava/lang/reflect/Method;", "jc_reflect_getDeclaredMethods", "i64")
@@ -1221,6 +1249,8 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/lang/Class", "getComponentType", "()Ljava/lang/Class;", &Intrinsic{Sym: "jc_class_getComponentType", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("java/lang/Class", "getInterfaces", "()[Ljava/lang/Class;", &Intrinsic{Sym: "jc_null_obj", Ret: "i64", Instance: true})
 	add("java/lang/Class", "getSuperclass", "()Ljava/lang/Class;", &Intrinsic{Sym: "jc_class_getSuperclass", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/lang/Class", "isSealed", "()Z", &Intrinsic{Sym: "jc_class_isSealed", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/lang/Class", "getPermittedSubclasses", "()[Ljava/lang/Class;", &Intrinsic{Sym: "jc_class_getPermittedSubclasses", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"[Ljava/lang/Class;"}})
 	add("java/lang/Class", "isArray", "()Z", &Intrinsic{Sym: "jc_class_isArray", Ret: "i32", Params: []string{"ptr"}, Instance: true})
 	add("java/lang/Class", "isPrimitive", "()Z", &Intrinsic{Sym: "jc_class_isPrimitive", Ret: "i32", Params: []string{"i64"}, Instance: true})
 	add("java/lang/Class", "getComponentType", "()Ljava/lang/Class;", &Intrinsic{Sym: "jc_class_getComponentType", Ret: "i64", Params: []string{"i64"}, Instance: true})
@@ -1305,6 +1335,26 @@ func buildIntrinsics() map[string]*Intrinsic {
 	// Records extend java.lang.Record; its constructor only marks identity.
 	add("java/lang/Record", "<init>", "()V", &Intrinsic{Sym: "", Ret: "void", Params: []string{"i64"}, Instance: true})
 
+	// java.lang.ref reference types and ReferenceQueue
+	refm := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret, Params: params, Instance: true})
+	}
+	refm("java/lang/ref/Reference", "get", "()Ljava/lang/Object;", "jc_ref_get", "i64", "i64")
+	refm("java/lang/ref/Reference", "clear", "()V", "jc_ref_clear", "void", "i64")
+	refm("java/lang/ref/Reference", "isEnqueued", "()Z", "jc_ref_isEnqueued", "i32", "i64")
+	refm("java/lang/ref/Reference", "enqueue", "()Z", "jc_ref_enqueue", "i32", "i64")
+	add("java/lang/ref/Reference", "reachabilityFence", "(Ljava/lang/Object;)V", &Intrinsic{Sym: "jc_noop", Ret: "void", DropArgs: true})
+	add("java/lang/ref/WeakReference", "<init>", "(Ljava/lang/Object;)V", &Intrinsic{Sym: "jc_ref_init_weak", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Extra: []string{"i64 0"}})
+	add("java/lang/ref/WeakReference", "<init>", "(Ljava/lang/Object;Ljava/lang/ref/ReferenceQueue;)V", &Intrinsic{Sym: "jc_ref_init_weak", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true})
+	add("java/lang/ref/SoftReference", "<init>", "(Ljava/lang/Object;)V", &Intrinsic{Sym: "jc_ref_init_soft", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Extra: []string{"i64 0"}})
+	add("java/lang/ref/SoftReference", "<init>", "(Ljava/lang/Object;Ljava/lang/ref/ReferenceQueue;)V", &Intrinsic{Sym: "jc_ref_init_soft", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true})
+	add("java/lang/ref/PhantomReference", "<init>", "(Ljava/lang/Object;Ljava/lang/ref/ReferenceQueue;)V", &Intrinsic{Sym: "jc_ref_init_phantom", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true})
+	refm("java/lang/ref/ReferenceQueue", "<init>", "()V", "jc_refqueue_init", "void", "i64")
+	refm("java/lang/ref/ReferenceQueue", "poll", "()Ljava/lang/ref/Reference;", "jc_refqueue_poll", "i64", "i64")
+	refm("java/lang/ref/ReferenceQueue", "peek", "()Ljava/lang/ref/Reference;", "jc_refqueue_peek", "i64", "i64")
+	refm("java/lang/ref/ReferenceQueue", "remove", "()Ljava/lang/ref/Reference;", "jc_refqueue_remove", "i64", "i64")
+	refm("java/lang/ref/ReferenceQueue", "remove", "(J)Ljava/lang/ref/Reference;", "jc_refqueue_remove_timeout", "i64", "i64", "i64")
+
 	// Object monitors
 	add(obj, "wait", "()V", &Intrinsic{Sym: "jc_monitor_wait", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Extra: []string{"i64 -1"}, Requires: []string{"java/lang/IllegalMonitorStateException"}})
 	add(obj, "wait", "(J)V", &Intrinsic{Sym: "jc_monitor_wait", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/IllegalMonitorStateException"}})
@@ -1317,33 +1367,74 @@ func buildIntrinsics() map[string]*Intrinsic {
 		add("java/lang/Thread", name, desc, &Intrinsic{Sym: sym, Ret: ret,
 			Params: append([]string{"i64"}, params...), Instance: true, Recv: true})
 	}
-	add("java/lang/Thread", "<init>", "()V", &Intrinsic{Sym: "jc_thread_init", Ret: "void", Params: []string{"i64"}, Instance: true})
-	add("java/lang/Thread", "<init>", "(Ljava/lang/Runnable;)V", &Intrinsic{Sym: "jc_thread_init_r", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
-	add("java/lang/Thread", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_thread_init_name", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
-	add("java/lang/Thread", "<init>", "(Ljava/lang/Runnable;Ljava/lang/String;)V", &Intrinsic{Sym: "jc_thread_init_rn", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true})
+	thdReq := []string{"java/lang/Thread", "java/lang/ThreadGroup", "java/lang/ClassLoader"}
+	threadCtor := func(desc, sym string, params []string, extra ...string) {
+		add("java/lang/Thread", "<init>", desc, &Intrinsic{Sym: sym, Ret: "void",
+			Params: params, Instance: true, Extra: extra, Requires: thdReq})
+	}
+	threadCtor("()V", "jc_thread_init", []string{"i64"})
+	threadCtor("(Ljava/lang/Runnable;)V", "jc_thread_init_r", []string{"i64", "i64"})
+	threadCtor("(Ljava/lang/String;)V", "jc_thread_init_name", []string{"i64", "i64"})
+	threadCtor("(Ljava/lang/Runnable;Ljava/lang/String;)V", "jc_thread_init_rn", []string{"i64", "i64", "i64"})
+	threadCtor("(Ljava/lang/ThreadGroup;Ljava/lang/Runnable;Ljava/lang/String;)V", "jc_thread_init_ex", []string{"i64", "i64", "i64", "i64"})
+	threadCtor("(Ljava/lang/ThreadGroup;Ljava/lang/Runnable;)V", "jc_thread_init_ex", []string{"i64", "i64", "i64", "i64"}, "i64 0")
+	threadCtor("(Ljava/lang/ThreadGroup;Ljava/lang/String;)V", "jc_thread_init_group_name", []string{"i64", "i64", "i64"})
+	threadCtor("(Ljava/lang/ThreadGroup;Ljava/lang/Runnable;Ljava/lang/String;J)V", "jc_thread_init_ex_stack", []string{"i64", "i64", "i64", "i64", "i64"})
 	add("java/lang/Thread", "start", "()V", &Intrinsic{Sym: "jc_thread_start", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: []string{"java/lang/Thread", "java/lang/Runnable", "java/lang/IllegalThreadStateException"}})
 	add("java/lang/Thread", "run", "()V", &Intrinsic{Sym: "jc_noop", Ret: "void", Params: []string{"i64"}, Instance: true})
-	add("java/lang/Thread", "currentThread", "()Ljava/lang/Thread;", &Intrinsic{Sym: "jc_thread_current", Ret: "i64", Requires: []string{"java/lang/Thread"}})
-	add("java/lang/Thread", "sleep", "(J)V", &Intrinsic{Sym: "jc_thread_sleep", Ret: "void", Params: []string{"i64"}})
-	add("java/lang/Thread", "sleep", "(JI)V", &Intrinsic{Sym: "jc_thread_sleep2", Ret: "void", Params: []string{"i64", "i32"}})
+	add("java/lang/Thread", "currentThread", "()Ljava/lang/Thread;", &Intrinsic{Sym: "jc_thread_current", Ret: "i64", Requires: []string{"java/lang/Thread", "java/lang/ThreadGroup", "java/lang/ClassLoader"}})
+	add("java/lang/Thread", "sleep", "(J)V", &Intrinsic{Sym: "jc_thread_sleep", Ret: "void", Params: []string{"i64"}, Requires: []string{"java/lang/InterruptedException"}})
+	add("java/lang/Thread", "sleep", "(JI)V", &Intrinsic{Sym: "jc_thread_sleep2", Ret: "void", Params: []string{"i64", "i32"}, Requires: []string{"java/lang/InterruptedException"}})
 	thd("join", "()V", "jc_thread_join", "void")
 	thd("join", "(J)V", "jc_thread_join_ms", "void", "i64")
+	thd("join", "(JI)V", "jc_thread_join_nanos", "void", "i64", "i32")
 	thd("getName", "()Ljava/lang/String;", "jc_thread_getName", "i64")
-	thd("toString", "()Ljava/lang/String;", "jc_thread_getName", "i64")
+	thd("toString", "()Ljava/lang/String;", "jc_thread_toString", "i64")
 	thd("setName", "(Ljava/lang/String;)V", "jc_thread_setName", "void", "i64")
 	thd("isAlive", "()Z", "jc_thread_isAlive", "i32")
 	thd("interrupt", "()V", "jc_thread_interrupt", "void")
 	thd("isInterrupted", "()Z", "jc_thread_isInterrupted", "i32")
 	add("java/lang/Thread", "interrupted", "()Z", &Intrinsic{Sym: "jc_thread_interrupted_clear", Ret: "i32", Requires: []string{"java/lang/Thread"}})
 	thd("getId", "()J", "jc_thread_id", "i64")
+	thd("threadId", "()J", "jc_thread_id", "i64")
 	add("java/lang/Thread", "yield", "()V", &Intrinsic{Sym: "jc_thread_yield", Ret: "void"})
 	thd("setDaemon", "(Z)V", "jc_thread_setDaemon", "void", "i32")
 	thd("isDaemon", "()Z", "jc_thread_isDaemon", "i32")
-	thd("setPriority", "(I)V", "jc_thread_noop", "void", "i32")
+	thd("setPriority", "(I)V", "jc_thread_setPriority", "void", "i32")
 	thd("getPriority", "()I", "jc_thread_priority", "i32")
-	thd("setUncaughtExceptionHandler", "(Ljava/lang/Thread$UncaughtExceptionHandler;)V", "jc_thread_noop", "void", "i64")
-	thd("setContextClassLoader", "(Ljava/lang/ClassLoader;)V", "jc_thread_noop", "void", "i64")
-	thd("getContextClassLoader", "()Ljava/lang/ClassLoader;", "jc_null_obj", "i64")
+	thd("getThreadGroup", "()Ljava/lang/ThreadGroup;", "jc_thread_getThreadGroup", "i64")
+	thd("setContextClassLoader", "(Ljava/lang/ClassLoader;)V", "jc_thread_setContextClassLoader", "void", "i64")
+	thd("getContextClassLoader", "()Ljava/lang/ClassLoader;", "jc_thread_getContextClassLoader", "i64")
+	thd("setUncaughtExceptionHandler", "(Ljava/lang/Thread$UncaughtExceptionHandler;)V", "jc_thread_setUncaughtExceptionHandler", "void", "i64")
+	thd("getUncaughtExceptionHandler", "()Ljava/lang/Thread$UncaughtExceptionHandler;", "jc_thread_getUncaughtExceptionHandler", "i64")
+	add("java/lang/Thread", "setDefaultUncaughtExceptionHandler", "(Ljava/lang/Thread$UncaughtExceptionHandler;)V", &Intrinsic{Sym: "jc_thread_setDefaultUncaughtExceptionHandler", Ret: "void", Params: []string{"i64"}, Requires: []string{"java/lang/Thread$UncaughtExceptionHandler"}})
+	add("java/lang/Thread", "getDefaultUncaughtExceptionHandler", "()Ljava/lang/Thread$UncaughtExceptionHandler;", &Intrinsic{Sym: "jc_thread_getDefaultUncaughtExceptionHandler", Ret: "i64", Requires: []string{"java/lang/Thread$UncaughtExceptionHandler"}})
+	add("java/lang/Thread", "holdsLock", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_thread_holds_lock", Ret: "i32", Params: []string{"i64"}, Requires: []string{"java/lang/Thread"}})
+	add("java/lang/Thread", "checkAccess", "()V", &Intrinsic{Sym: "", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/lang/ClassLoader", "<init>", "()V", &Intrinsic{Sym: "", Ret: "void", Params: []string{"i64"}, Instance: true})
+
+	// java.lang.ThreadGroup
+	tg := func(name, desc, sym, ret string, params ...string) {
+		add("java/lang/ThreadGroup", name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true})
+	}
+	add("java/lang/ThreadGroup", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_threadgroup_init_name", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/lang/ThreadGroup", "<init>", "(Ljava/lang/ThreadGroup;Ljava/lang/String;)V", &Intrinsic{Sym: "jc_threadgroup_init", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true})
+	tg("getName", "()Ljava/lang/String;", "jc_threadgroup_getName", "i64")
+	tg("getParent", "()Ljava/lang/ThreadGroup;", "jc_threadgroup_getParent", "i64")
+	tg("activeCount", "()I", "jc_threadgroup_activeCount", "i32")
+	add("java/lang/ThreadGroup", "enumerate", "([Ljava/lang/Thread;Z)I", &Intrinsic{Sym: "jc_threadgroup_enumerate", Ret: "i32", Params: []string{"i64", "i64", "i32"}, Instance: true})
+	add("java/lang/ThreadGroup", "enumerate", "([Ljava/lang/Thread;)I", &Intrinsic{Sym: "jc_threadgroup_enumerate", Ret: "i32", Params: []string{"i64", "i64", "i32"}, Instance: true, Extra: []string{"i32 1"}})
+	tg("isDaemon", "()Z", "jc_threadgroup_isDaemon", "i32")
+	tg("setDaemon", "(Z)V", "jc_threadgroup_setDaemon", "void", "i32")
+	tg("destroy", "()V", "jc_threadgroup_destroy", "void")
+	tg("parentOf", "(Ljava/lang/ThreadGroup;)Z", "jc_threadgroup_parentOf", "i32", "i64")
+	tg("getMaxPriority", "()I", "jc_threadgroup_getMaxPriority", "i32")
+	tg("setMaxPriority", "(I)V", "jc_threadgroup_setMaxPriority", "void", "i32")
+	tg("uncaughtException", "(Ljava/lang/Thread;Ljava/lang/Throwable;)V", "jc_threadgroup_uncaughtException", "void", "i64", "i64")
+	tg("toString", "()Ljava/lang/String;", "jc_threadgroup_toString", "i64")
+	tg("interrupt", "()V", "jc_threadgroup_interrupt", "void")
+	tg("checkAccess", "()V", "jc_noop", "void")
 
 	// PriorityQueue: binary heap over list-compatible storage.
 	pqReq := []string{"java/util/PriorityQueue", "java/util/Comparator", "java/util/NoSuchElementException", "java/util/Iterator"}
@@ -2094,19 +2185,30 @@ func buildIntrinsics() map[string]*Intrinsic {
 		sm(owner, "signalAll", "()V", "jc_condition_signalAll", "void")
 	}
 
-	// Comparator.comparing/comparingInt/thenComparing*/reversed.
+	// Comparator.comparing/comparingInt/thenComparing*/reversed and null helpers.
 	cmpCmpReq := []string{"java/util/Comparator", "java/util/function/Function",
 		"java/util/function/ToIntFunction"}
+	cmpOnlyReq := []string{"java/util/Comparator"}
 	add("java/util/Comparator", "comparing", "(Ljava/util/function/Function;)Ljava/util/Comparator;",
 		&Intrinsic{Sym: "jc_comparator_comparing", Ret: "i64", Params: []string{"i64"}, Requires: cmpCmpReq})
+	add("java/util/Comparator", "comparing", "(Ljava/util/function/Function;Ljava/util/Comparator;)Ljava/util/Comparator;",
+		&Intrinsic{Sym: "jc_comparator_comparing_cmp", Ret: "i64", Params: []string{"i64", "i64"}, Requires: cmpCmpReq})
 	add("java/util/Comparator", "comparingInt", "(Ljava/util/function/ToIntFunction;)Ljava/util/Comparator;",
 		&Intrinsic{Sym: "jc_comparator_comparing_int", Ret: "i64", Params: []string{"i64"}, Requires: cmpCmpReq})
+	add("java/util/Comparator", "thenComparing", "(Ljava/util/Comparator;)Ljava/util/Comparator;",
+		&Intrinsic{Sym: "jc_comparator_then_comparing_comparator", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: cmpOnlyReq})
 	add("java/util/Comparator", "thenComparing", "(Ljava/util/function/Function;)Ljava/util/Comparator;",
 		&Intrinsic{Sym: "jc_comparator_then_comparing", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: cmpCmpReq})
+	add("java/util/Comparator", "thenComparing", "(Ljava/util/function/Function;Ljava/util/Comparator;)Ljava/util/Comparator;",
+		&Intrinsic{Sym: "jc_comparator_then_comparing_cmp", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: cmpCmpReq})
 	add("java/util/Comparator", "thenComparingInt", "(Ljava/util/function/ToIntFunction;)Ljava/util/Comparator;",
 		&Intrinsic{Sym: "jc_comparator_then_comparing_int", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: cmpCmpReq})
 	add("java/util/Comparator", "reversed", "()Ljava/util/Comparator;",
 		&Intrinsic{Sym: "jc_comparator_reversed_cmp", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: cmpCmpReq})
+	add("java/util/Comparator", "nullsFirst", "(Ljava/util/Comparator;)Ljava/util/Comparator;",
+		&Intrinsic{Sym: "jc_comparator_nulls_first", Ret: "i64", Params: []string{"i64"}, Requires: cmpOnlyReq})
+	add("java/util/Comparator", "nullsLast", "(Ljava/util/Comparator;)Ljava/util/Comparator;",
+		&Intrinsic{Sym: "jc_comparator_nulls_last", Ret: "i64", Params: []string{"i64"}, Requires: cmpOnlyReq})
 
 	// java.util.zip checksums.
 	for _, cs := range []struct{ owner, init, update1, updateArr, value string }{

@@ -4,6 +4,7 @@
 #include <ctype.h>
 #include <float.h>
 #include <math.h>
+#include <pthread.h>
 #include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -140,11 +141,10 @@ static int64_t ste_new(const char *cls, const char *method, int32_t line) {
   int64_t name = (int64_t)(intptr_t)jc_string_from_utf8(buf, n);
   char file[256];
   int32_t fn = 0;
-  const char *lastDollar = base;
-  for (const char *p = base; *p; p++) {
-    if (*p == '$') lastDollar = p + 1;
-  }
-  for (const char *p = lastDollar; *p && fn < 200; p++) file[fn++] = *p;
+  const char *end = base + strlen(base);
+  const char *dollar = strchr(base, '$');
+  if (dollar != NULL && dollar > base) end = dollar;
+  for (const char *p = base; p < end && fn < 200; p++) file[fn++] = *p;
   const char *suffix = ".java";
   for (int32_t i = 0; suffix[i] && fn < 250; i++) file[fn++] = suffix[i];
   int64_t fname = (int64_t)(intptr_t)jc_string_from_utf8(file, fn);
@@ -156,25 +156,40 @@ static int64_t ste_new(const char *cls, const char *method, int32_t line) {
   return (int64_t)(intptr_t)o;
 }
 
-/* Traces captured at throw time, keyed by the throwable object. */
-#define JC_TRACE_SLOTS 64
-static struct {
-  int64_t obj;
-  int64_t arr;
-} g_trace_table[JC_TRACE_SLOTS];
-static int32_t g_trace_next;
+/* Stack traces are captured into the Throwable object when it is constructed
+   or when fillInStackTrace() is called. Like HotSpot, leading frames belonging
+   to the exception's own constructor chain (and fillInStackTrace override)
+   are omitted. */
+static int frame_is_throwable_internal(const jc_frame *f, jc_class *exc) {
+  if (f->cls == NULL || f->method == NULL) return 0;
+  if (strcmp(f->method, "<init>") != 0 && strcmp(f->method, "fillInStackTrace") != 0) return 0;
+  jc_class *c = jc_class_for_name(f->cls);
+  if (c == NULL || exc == NULL) return 0;
+  for (jc_class *k = exc; k != NULL; k = k->super) {
+    if (k == c) return 1;
+  }
+  return 0;
+}
 
-static int64_t build_trace_array(void) {
+static int64_t build_trace_array(int64_t obj) {
+  jc_class *exc = obj ? ((jc_object *)(intptr_t)obj)->klass : NULL;
   int32_t count = 0;
+  int skipping = 1;
   for (jc_frame *f = g_frames; f != NULL; f = f->prev) {
-    if (f->cls != NULL) count++;
+    if (f->cls == NULL) continue;
+    if (skipping && frame_is_throwable_internal(f, exc)) continue;
+    skipping = 0;
+    count++;
   }
   jc_class *arrk = jc_class_for_name("[Ljava/lang/StackTraceElement;");
   int64_t arr = (int64_t)(intptr_t)jc_newarray(arrk, count, 8);
   jc_array *a = (jc_array *)(intptr_t)arr;
   int32_t i = 0;
+  skipping = 1;
   for (jc_frame *f = g_frames; f != NULL && i < count; f = f->prev) {
     if (f->cls == NULL) continue;
+    if (skipping && frame_is_throwable_internal(f, exc)) continue;
+    skipping = 0;
     int64_t e = ste_new(f->cls, f->method, f->line);
     *(int64_t *)(a->data + (size_t)i * 8) = e;
     i++;
@@ -182,22 +197,40 @@ static int64_t build_trace_array(void) {
   return arr;
 }
 
-static void snapshot_trace(int64_t obj) {
+static void throwable_capture(int64_t obj) {
+  if (!g_traces || obj == 0) return;
+  jc_throwable *t = (jc_throwable *)(intptr_t)obj;
+  t->stack_trace = build_trace_array(obj);
+}
+
+static void throwable_capture_ctor(int64_t obj) {
   if (obj == 0) return;
-  int64_t arr = build_trace_array();
-  int32_t slot = g_trace_next;
-  g_trace_next = (g_trace_next + 1) % JC_TRACE_SLOTS;
-  g_trace_table[slot].obj = obj;
-  g_trace_table[slot].arr = arr;
+  jc_class *k = ((jc_object *)(intptr_t)obj)->klass;
+  if (k != NULL && k->fill_in_stack_trace != NULL) {
+    int64_t (*fn)(int64_t) = (int64_t (*)(int64_t))k->fill_in_stack_trace;
+    fn(obj);
+    return;
+  }
+  throwable_capture(obj);
+}
+
+static int64_t copy_trace_array(int64_t arr) {
+  jc_class *arrk = jc_class_for_name("[Ljava/lang/StackTraceElement;");
+  if (arr == 0) return (int64_t)(intptr_t)jc_newarray(arrk, 0, 8);
+  jc_array *src = (jc_array *)(intptr_t)arr;
+  int32_t n = src->length;
+  jc_array *out = (jc_array *)jc_newarray(arrk, n, 8);
+  if (n > 0) memcpy(out->data, src->data, (size_t)n * 8);
+  return (int64_t)(intptr_t)out;
 }
 
 int64_t jc_throwable_getStackTrace(int64_t o) {
-  for (int32_t i = 0; i < JC_TRACE_SLOTS; i++) {
-    if (g_trace_table[i].obj == o && o != 0) return g_trace_table[i].arr;
+  if (o == 0) {
+    jc_throw_null();
+    return 0;
   }
-  if (g_traces) return build_trace_array();
-  jc_class *arrk = jc_class_for_name("[Ljava/lang/StackTraceElement;");
-  return (int64_t)(intptr_t)jc_newarray(arrk, 0, 8);
+  jc_throwable *t = (jc_throwable *)(intptr_t)o;
+  return copy_trace_array(t->stack_trace);
 }
 
 int64_t jc_ste_class(int64_t o) { return *(int64_t *)((char *)(intptr_t)o + 8); }
@@ -233,28 +266,256 @@ int32_t jc_get_pc(void) { return g_throw_pc; }
 
 /* ---------------------------------------------------------------- init */
 
+/* Per-thread allocation cache. Small objects are handed out from batches
+   obtained with GC_malloc_many instead of taking the collector lock for every
+   allocation. Each block is still an independently collected Boehm object, so
+   weak links and finalizers retain per-object semantics (unlike carving Java
+   objects out of one slab). The global list keeps cached blocks visible to the
+   collector; thread exit removes the cache so its remaining blocks can be
+   collected. */
+#ifndef JC_NO_GC
+#define JC_TLAB_MAX 512
+#define JC_TLAB_GRAIN 16
+#define JC_TLAB_CLASSES (JC_TLAB_MAX / JC_TLAB_GRAIN)
+
+typedef struct jc_tlab {
+  struct jc_tlab *next;
+  void *free_list[JC_TLAB_CLASSES];
+} jc_tlab;
+
+static jc_tlab *g_tlabs;
+static pthread_mutex_t g_tlab_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_key_t g_tlab_key;
+static int32_t g_tlab_key_ready;
+static _Thread_local jc_tlab *tls_tlab;
+
+static void jc_tlab_thread_exit(void *p) {
+  jc_tlab *t = (jc_tlab *)p;
+  tls_tlab = NULL;
+  if (t == NULL) return;
+  pthread_mutex_lock(&g_tlab_lock);
+  jc_tlab **pp = &g_tlabs;
+  while (*pp != NULL && *pp != t) pp = &(*pp)->next;
+  if (*pp == t) *pp = t->next;
+  pthread_mutex_unlock(&g_tlab_lock);
+}
+
+static jc_tlab *jc_tlab_get(void) {
+  jc_tlab *t = tls_tlab;
+  if (t != NULL) return t;
+  t = (jc_tlab *)GC_MALLOC(sizeof(jc_tlab));
+  if (t == NULL) return NULL;
+  pthread_mutex_lock(&g_tlab_lock);
+  t->next = g_tlabs;
+  g_tlabs = t;
+  pthread_mutex_unlock(&g_tlab_lock);
+  tls_tlab = t;
+  if (g_tlab_key_ready) pthread_setspecific(g_tlab_key, t);
+  return t;
+}
+
+static void *jc_tlab_refill(jc_tlab *t, int32_t idx, size_t cls) {
+  void *list = GC_malloc_many(cls);
+  if (list == NULL) return GC_MALLOC(cls);
+  /* GC_malloc_many links blocks through their first word; leave that link
+     intact and clear the rest so cached blocks do not retain stale pointers. */
+  for (void *p = list; p != NULL;) {
+    void *next = *(void **)p;
+    memset((char *)p + sizeof(void *), 0, cls - sizeof(void *));
+    *(void **)p = next;
+    p = next;
+  }
+  void *obj = list;
+  t->free_list[idx] = *(void **)obj;
+  *(void **)obj = NULL;
+  return obj;
+}
+
+static void *jc_gc_alloc(size_t bytes) {
+  if (bytes == 0) bytes = 1;
+  if (bytes <= JC_TLAB_MAX) {
+    jc_tlab *t = tls_tlab;
+    if (t == NULL) t = jc_tlab_get();
+    if (t != NULL) {
+      size_t cls = (bytes + (JC_TLAB_GRAIN - 1)) & ~(size_t)(JC_TLAB_GRAIN - 1);
+      int32_t idx = (int32_t)(cls / JC_TLAB_GRAIN) - 1;
+      void *p = t->free_list[idx];
+      if (p != NULL) {
+        t->free_list[idx] = *(void **)p;
+        *(void **)p = NULL;
+        return p;
+      }
+      return jc_tlab_refill(t, idx, cls);
+    }
+  }
+  return GC_MALLOC(bytes);
+}
+#else
+static void *jc_gc_alloc(size_t bytes) {
+  if (bytes == 0) bytes = 1;
+  return GC_MALLOC(bytes);
+}
+#endif
+
 void jc_init(void) {
+#ifndef JC_NO_GC
+  /* Favor throughput over minimum footprint for the short-lived native
+     programs: keep more free space between collections, avoid frequent full
+     collections, and allow a modest amount of allocation before the first GC.
+     These run before GC_INIT so they override the library defaults. */
+  GC_set_free_space_divisor(2);
+  GC_set_full_freq(20);
+  GC_set_min_bytes_allocd(1024 * 1024);
+  GC_set_time_limit(GC_TIME_UNLIMITED);
+#endif
   GC_INIT();
   jc_net_init();
 #ifndef JC_NO_GC
   /* Generated code may create threads that allocate through the collector. */
   GC_allow_register_threads();
+  if (GC_get_heap_size() < 4u * 1024u * 1024u) {
+    GC_expand_hp(4u * 1024u * 1024u - GC_get_heap_size());
+  }
+  if (pthread_key_create(&g_tlab_key, jc_tlab_thread_exit) == 0) {
+    g_tlab_key_ready = 1;
+  }
 #endif
   bind_builtins();
+  jc_ref_init();
+}
+
+typedef struct jc_shutdown_hook {
+  int64_t thread;
+  struct jc_shutdown_hook *next;
+} jc_shutdown_hook;
+
+static pthread_mutex_t g_shutdown_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_shutdown_cv = PTHREAD_COND_INITIALIZER;
+/* 0 = running, 1 = hooks running, 2 = hooks complete */
+static int32_t g_shutdown_state;
+static jc_shutdown_hook *g_hook_head;
+static jc_shutdown_hook *g_hook_tail;
+static _Thread_local int32_t tls_in_shutdown_hook;
+
+void jc_shutdown(void) {
+  pthread_mutex_lock(&g_shutdown_lock);
+  if (g_shutdown_state == 0) {
+    g_shutdown_state = 1;
+    jc_shutdown_hook *hooks = g_hook_head;
+    g_hook_head = NULL;
+    g_hook_tail = NULL;
+    pthread_mutex_unlock(&g_shutdown_lock);
+    for (jc_shutdown_hook *h = hooks; h != NULL;) {
+      jc_shutdown_hook *next = h->next;
+      int32_t prev = tls_in_shutdown_hook;
+      tls_in_shutdown_hook = 1;
+      jc_thread_run_hook(h->thread);
+      tls_in_shutdown_hook = prev;
+      h = next;
+    }
+    pthread_mutex_lock(&g_shutdown_lock);
+    g_shutdown_state = 2;
+    pthread_cond_broadcast(&g_shutdown_cv);
+    pthread_mutex_unlock(&g_shutdown_lock);
+  } else if (g_shutdown_state == 1) {
+    if (!tls_in_shutdown_hook) {
+      while (g_shutdown_state != 2) pthread_cond_wait(&g_shutdown_cv, &g_shutdown_lock);
+    }
+    pthread_mutex_unlock(&g_shutdown_lock);
+    fflush(stdout);
+    fflush(stderr);
+    return;
+  } else {
+    pthread_mutex_unlock(&g_shutdown_lock);
+  }
+  fflush(stdout);
+  fflush(stderr);
 }
 
 void jc_exit(int32_t code) {
-  fflush(stdout);
-  fflush(stderr);
+  jc_shutdown();
   GC_gcollect();
   exit(code);
+}
+
+int64_t jc_runtime_getRuntime(void) {
+  static int64_t instance;
+  if (instance == 0) {
+    jc_class *k = jc_class_for_name("java/lang/Runtime");
+    instance = (int64_t)(intptr_t)jc_alloc(k);
+  }
+  return instance;
+}
+
+void jc_runtime_addShutdownHook(int64_t runtime, int64_t hook) {
+  (void)runtime;
+  if (hook == 0) {
+    jc_throw_null();
+    return;
+  }
+  pthread_mutex_lock(&g_shutdown_lock);
+  if (g_shutdown_state != 0) {
+    pthread_mutex_unlock(&g_shutdown_lock);
+    jc_throw_class(jc_class_for_name("java/lang/IllegalStateException"), "Shutdown in progress");
+    return;
+  }
+  if (jc_thread_wasStarted(hook)) {
+    pthread_mutex_unlock(&g_shutdown_lock);
+    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "Hook already started");
+    return;
+  }
+  for (jc_shutdown_hook *h = g_hook_head; h != NULL; h = h->next) {
+    if (h->thread == hook) {
+      pthread_mutex_unlock(&g_shutdown_lock);
+      jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "Hook already registered");
+      return;
+    }
+  }
+  jc_shutdown_hook *h = (jc_shutdown_hook *)GC_MALLOC(sizeof(jc_shutdown_hook));
+  h->thread = hook;
+  h->next = NULL;
+  if (g_hook_tail != NULL) g_hook_tail->next = h;
+  else g_hook_head = h;
+  g_hook_tail = h;
+  pthread_mutex_unlock(&g_shutdown_lock);
+}
+
+int32_t jc_runtime_removeShutdownHook(int64_t runtime, int64_t hook) {
+  (void)runtime;
+  if (hook == 0) {
+    jc_throw_null();
+    return 0;
+  }
+  pthread_mutex_lock(&g_shutdown_lock);
+  if (g_shutdown_state != 0) {
+    pthread_mutex_unlock(&g_shutdown_lock);
+    jc_throw_class(jc_class_for_name("java/lang/IllegalStateException"), "Shutdown in progress");
+    return 0;
+  }
+  jc_shutdown_hook **pp = &g_hook_head;
+  jc_shutdown_hook *prev = NULL;
+  int32_t found = 0;
+  while (*pp != NULL) {
+    if ((*pp)->thread == hook) {
+      jc_shutdown_hook *dead = *pp;
+      *pp = dead->next;
+      if (g_hook_tail == dead) g_hook_tail = prev;
+      found = 1;
+      break;
+    }
+    prev = *pp;
+    pp = &(*pp)->next;
+  }
+  pthread_mutex_unlock(&g_shutdown_lock);
+  return found;
 }
 
 /* ---------------------------------------------------------------- alloc */
 
 void *jc_alloc(jc_class *k) {
-  jc_object *o = (jc_object *)GC_MALLOC((size_t)k->size);
+  jc_object *o = (jc_object *)jc_gc_alloc((size_t)k->size);
   o->klass = k;
+  if (k->finalizer != NULL) jc_finalizer_register(o, k->finalizer);
   return o;
 }
 
@@ -262,7 +523,7 @@ void *jc_newarray(jc_class *k, int32_t len, int32_t elem_size) {
   if (len < 0) jc_throw_negarr();
   size_t bytes = sizeof(jc_array) + (size_t)len * (size_t)elem_size;
   bytes = (bytes + 7u) & ~(size_t)7u;
-  jc_array *a = (jc_array *)GC_MALLOC(bytes);
+  jc_array *a = (jc_array *)jc_gc_alloc(bytes);
   a->klass = k;
   a->length = len;
   a->elem_size = elem_size;
@@ -476,48 +737,186 @@ static int32_t w_cmp_reverse(int64_t self, int64_t a, int64_t b) {
   return natural_compare(b, a);
 }
 
+enum { CMP_KEY = 0, CMP_SUB = 1, CMP_NULLS = 2, CMP_NEGATE = 3 };
+
+typedef struct jc_cmp_step {
+  int32_t kind; /* CMP_* */
+  int32_t aux;  /* KEY: 0 object/1 int; NULLS: 0 first/1 last */
+  int64_t fn;   /* KEY: key extractor; otherwise unused */
+  int64_t cmp;  /* KEY: key comparator (0 natural); delegate/wrapped comparator */
+} jc_cmp_step;
+
+typedef struct jc_cmp_state {
+  int32_t count;
+  int32_t cap;
+  jc_cmp_step *steps;
+} jc_cmp_state;
+
+static jc_cmp_state *cmp_state_of(int64_t self) {
+  if (self == 0) jc_throw_null();
+  jc_cmp_state *st = *(jc_cmp_state **)((char *)(intptr_t)self + 8);
+  if (st == NULL) jc_throw_null();
+  return st;
+}
+
 static int64_t cmp_impl_new(void) {
-  return (int64_t)(intptr_t)jc_alloc(jc_class_for_name("jc/ComparatorImpl"));
+  int64_t o = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("jc/ComparatorImpl"));
+  jc_cmp_state *st = (jc_cmp_state *)GC_MALLOC(sizeof(jc_cmp_state));
+  st->count = 0;
+  st->cap = 2;
+  st->steps = (jc_cmp_step *)GC_MALLOC(sizeof(jc_cmp_step) * (size_t)st->cap);
+  *(jc_cmp_state **)((char *)(intptr_t)o + 8) = st;
+  return o;
+}
+
+static void cmp_append(jc_cmp_state *st, jc_cmp_step step) {
+  if (st->count == st->cap) {
+    int32_t cap = st->cap ? st->cap * 2 : 2;
+    jc_cmp_step *grown = (jc_cmp_step *)GC_MALLOC(sizeof(jc_cmp_step) * (size_t)cap);
+    if (st->count > 0) memcpy(grown, st->steps, sizeof(jc_cmp_step) * (size_t)st->count);
+    st->steps = grown;
+    st->cap = cap;
+  }
+  st->steps[st->count++] = step;
+}
+
+static int is_cmp_impl(int64_t o) {
+  jc_class *k = jc_class_of(o);
+  return k != NULL && strcmp(k->name, "jc/ComparatorImpl") == 0;
+}
+
+static int64_t cmp_new_with(jc_cmp_step step) {
+  int64_t o = cmp_impl_new();
+  cmp_append(cmp_state_of(o), step);
+  return o;
+}
+
+static int64_t cmp_copy_append(int64_t self, jc_cmp_step step) {
+  if (self == 0) jc_throw_null();
+  int64_t o = cmp_impl_new();
+  jc_cmp_state *dst = cmp_state_of(o);
+  if (is_cmp_impl(self)) {
+    jc_cmp_state *src = cmp_state_of(self);
+    for (int32_t i = 0; i < src->count; i++) cmp_append(dst, src->steps[i]);
+  } else {
+    jc_cmp_step sub = {CMP_SUB, 0, 0, self};
+    cmp_append(dst, sub);
+  }
+  cmp_append(dst, step);
+  return o;
+}
+
+static int64_t cmp_apply_key(int64_t fn, int64_t arg) {
+  jc_class *iface = jc_class_for_name("java/util/function/Function");
+  void *p = jc_itab_lookup(jc_class_of(fn), iface, "apply", "(Ljava/lang/Object;)Ljava/lang/Object;");
+  return ((int64_t (*)(int64_t, int64_t))p)(fn, arg);
+}
+
+static int32_t cmp_apply_int_key(int64_t fn, int64_t arg) {
+  jc_class *iface = jc_class_for_name("java/util/function/ToIntFunction");
+  void *p = jc_itab_lookup(jc_class_of(fn), iface, "applyAsInt", "(Ljava/lang/Object;)I");
+  return ((int32_t (*)(int64_t, int64_t))p)(fn, arg);
+}
+
+static int32_t cmp_call(int64_t cmp, int64_t a, int64_t b) {
+  if (cmp == 0) jc_throw_null();
+  jc_class *iface = jc_class_for_name("java/util/Comparator");
+  void *p = jc_itab_lookup(jc_class_of(cmp), iface, "compare", "(Ljava/lang/Object;Ljava/lang/Object;)I");
+  return ((int32_t (*)(int64_t, int64_t, int64_t))p)(cmp, a, b);
+}
+
+static int32_t cmp_eval_step(const jc_cmp_step *s, int64_t a, int64_t b) {
+  switch (s->kind) {
+    case CMP_KEY: {
+      if (s->aux == 1) {
+        int64_t ka = (int64_t)cmp_apply_int_key(s->fn, a);
+        int64_t kb = (int64_t)cmp_apply_int_key(s->fn, b);
+        if (s->cmp != 0) return cmp_call(s->cmp, ka, kb);
+        return ka < kb ? -1 : (ka > kb ? 1 : 0);
+      }
+      int64_t ka = cmp_apply_key(s->fn, a);
+      int64_t kb = cmp_apply_key(s->fn, b);
+      if (s->cmp != 0) return cmp_call(s->cmp, ka, kb);
+      return natural_compare(ka, kb);
+    }
+    case CMP_SUB:
+      return cmp_call(s->cmp, a, b);
+    case CMP_NULLS:
+      if (a == 0 && b == 0) return 0;
+      if (a == 0) return s->aux == 0 ? -1 : 1;
+      if (b == 0) return s->aux == 0 ? 1 : -1;
+      return s->cmp != 0 ? cmp_call(s->cmp, a, b) : 0;
+    case CMP_NEGATE:
+      return (int32_t)(0u - (uint32_t)cmp_call(s->cmp, a, b));
+  }
+  return 0;
+}
+
+int32_t jc_comparator_compare(int64_t self, int64_t a, int64_t b) {
+  jc_cmp_state *st = cmp_state_of(self);
+  for (int32_t i = 0; i < st->count; i++) {
+    int32_t r = cmp_eval_step(&st->steps[i], a, b);
+    if (r != 0) return r;
+  }
+  return 0;
 }
 
 int64_t jc_comparator_comparing(int64_t fn) {
-  int64_t o = cmp_impl_new();
-  *(int64_t *)((char *)(intptr_t)o + 8) = fn;
-  return o;
+  if (fn == 0) jc_throw_null();
+  jc_cmp_step step = {CMP_KEY, 0, fn, 0};
+  return cmp_new_with(step);
+}
+
+int64_t jc_comparator_comparing_cmp(int64_t fn, int64_t cmp) {
+  if (fn == 0 || cmp == 0) jc_throw_null();
+  jc_cmp_step step = {CMP_KEY, 0, fn, cmp};
+  return cmp_new_with(step);
 }
 
 int64_t jc_comparator_comparing_int(int64_t fn) {
-  int64_t o = jc_comparator_comparing(fn);
-  *(int32_t *)((char *)(intptr_t)o + 16) = 1;
-  return o;
-}
-
-static int64_t cmp_impl_copy(int64_t self, int64_t fn2, int32_t kind2) {
-  int64_t o = cmp_impl_new();
-  *(int64_t *)((char *)(intptr_t)o + 8) = *(int64_t *)((char *)(intptr_t)self + 8);
-  *(int32_t *)((char *)(intptr_t)o + 16) = *(int32_t *)((char *)(intptr_t)self + 16);
-  *(int64_t *)((char *)(intptr_t)o + 24) = fn2;
-  *(int32_t *)((char *)(intptr_t)o + 32) = kind2;
-  *(int32_t *)((char *)(intptr_t)o + 40) = *(int32_t *)((char *)(intptr_t)self + 40);
-  return o;
+  if (fn == 0) jc_throw_null();
+  jc_cmp_step step = {CMP_KEY, 1, fn, 0};
+  return cmp_new_with(step);
 }
 
 int64_t jc_comparator_then_comparing(int64_t self, int64_t fn) {
-  if (self == 0) jc_throw_null();
-  return cmp_impl_copy(self, fn, 0);
+  if (self == 0 || fn == 0) jc_throw_null();
+  jc_cmp_step step = {CMP_KEY, 0, fn, 0};
+  return cmp_copy_append(self, step);
+}
+
+int64_t jc_comparator_then_comparing_cmp(int64_t self, int64_t fn, int64_t cmp) {
+  if (self == 0 || fn == 0 || cmp == 0) jc_throw_null();
+  jc_cmp_step step = {CMP_KEY, 0, fn, cmp};
+  return cmp_copy_append(self, step);
+}
+
+int64_t jc_comparator_then_comparing_comparator(int64_t self, int64_t cmp) {
+  if (self == 0 || cmp == 0) jc_throw_null();
+  jc_cmp_step step = {CMP_SUB, 0, 0, cmp};
+  return cmp_copy_append(self, step);
 }
 
 int64_t jc_comparator_then_comparing_int(int64_t self, int64_t fn) {
-  if (self == 0) jc_throw_null();
-  return cmp_impl_copy(self, fn, 1);
+  if (self == 0 || fn == 0) jc_throw_null();
+  jc_cmp_step step = {CMP_KEY, 1, fn, 0};
+  return cmp_copy_append(self, step);
 }
 
 int64_t jc_comparator_reversed_cmp(int64_t self) {
   if (self == 0) jc_throw_null();
-  int64_t o = cmp_impl_copy(self, *(int64_t *)((char *)(intptr_t)self + 24),
-                            *(int32_t *)((char *)(intptr_t)self + 32));
-  *(int32_t *)((char *)(intptr_t)o + 40) = !*(int32_t *)((char *)(intptr_t)self + 40);
-  return o;
+  jc_cmp_step step = {CMP_NEGATE, 0, 0, self};
+  return cmp_new_with(step);
+}
+
+int64_t jc_comparator_nulls_first(int64_t cmp) {
+  jc_cmp_step step = {CMP_NULLS, 0, 0, cmp};
+  return cmp_new_with(step);
+}
+
+int64_t jc_comparator_nulls_last(int64_t cmp) {
+  jc_cmp_step step = {CMP_NULLS, 1, 0, cmp};
+  return cmp_new_with(step);
 }
 
 int64_t jc_comparator_natural(void) {
@@ -557,10 +956,19 @@ static int64_t w_set_remove(int64_t s, int64_t v) { return jc_set_remove(s, v); 
 static int64_t w_set_contains(int64_t s, int64_t v) { return jc_set_contains(s, v); }
 static int64_t w_map_entrySet(int64_t m) { return jc_map_entrySet(m); }
 
+static void w_threadgroup_uncaught(int64_t self, int64_t thread, int64_t exc) {
+  jc_threadgroup_uncaughtException(self, thread, exc);
+}
+
 /* Native containers expose their JDK interfaces through this table. */
 static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name, const char *desc) {
   if (!k || !iface) return NULL;
   const char *in = iface->name;
+  if (strcmp(in, "java/lang/Thread$UncaughtExceptionHandler") == 0 &&
+      strcmp(name, "uncaughtException") == 0 &&
+      strcmp(desc, "(Ljava/lang/Thread;Ljava/lang/Throwable;)V") == 0) {
+    if (strcmp(k->name, "java/lang/ThreadGroup") == 0) return (void *)w_threadgroup_uncaught;
+  }
   int isMap = strcmp(in, "java/util/Map") == 0;
   int isList = strcmp(in, "java/util/List") == 0 || strcmp(in, "java/util/Collection") == 0;
   int isSet = strcmp(in, "java/util/Set") == 0;
@@ -633,10 +1041,38 @@ void *jc_itab_lookup(jc_class *k, jc_class *iface, const char *name, const char 
   abort();
 }
 
+/* Per-call-site inline cache entries. The generated code reads the published
+   entry atomically, compares its receiver class, and loads the function
+   pointer; only misses call back into this resolver. A site keeps its first
+   cached receiver class, so polymorphic sites miss without allocating. */
+typedef struct jc_ic_entry {
+  jc_class *klass;
+  void *fn;
+} jc_ic_entry;
+
+void *jc_ic_resolve(jc_class *k, jc_class *iface, const char *name, const char *desc, void **cache) {
+  jc_ic_entry *e = __atomic_load_n((jc_ic_entry **)cache, __ATOMIC_ACQUIRE);
+  if (e && e->klass == k) return e->fn;
+  void *fn = jc_itab_lookup(k, iface, name, desc);
+  if (!e) {
+    jc_ic_entry *n = (jc_ic_entry *)GC_MALLOC(sizeof(jc_ic_entry));
+    n->klass = k;
+    n->fn = fn;
+    jc_ic_entry *expected = NULL;
+    if (!__atomic_compare_exchange_n((jc_ic_entry **)cache, &expected, n, 0,
+                                     __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)) {
+      /* Another thread installed an entry; if it is the same class its
+         function pointer is identical, otherwise keep resolving dynamically. */
+      if (expected && expected->klass == k) return expected->fn;
+    }
+  }
+  return fn;
+}
+
 /* ---------------------------------------------------------------- strings */
 
 static uint16_t *utf16_dup(const uint8_t *s, int32_t n, int32_t *out_len) {
-  uint16_t *out = (uint16_t *)GC_MALLOC(sizeof(uint16_t) * (size_t)(n + 1));
+  uint16_t *out = (uint16_t *)jc_gc_alloc(sizeof(uint16_t) * (size_t)(n + 1));
   int32_t o = 0;
   for (int32_t i = 0; i < n;) {
     uint32_t c = s[i++];
@@ -668,7 +1104,7 @@ static uint16_t *utf16_dup(const uint8_t *s, int32_t n, int32_t *out_len) {
 
 int64_t jc_string_from_utf8(const char *bytes, int32_t len) {
   int32_t n;
-  jc_string *s = (jc_string *)GC_MALLOC(sizeof(jc_string));
+  jc_string *s = (jc_string *)jc_gc_alloc(sizeof(jc_string));
   s->klass = g_string;
   s->chars = utf16_dup((const uint8_t *)bytes, len, &n);
   s->length = n;
@@ -679,14 +1115,14 @@ static void sb_reserve(jc_sb *sb, int32_t extra) {
   if (sb->len + extra + 1 <= sb->cap) return;
   int32_t cap = sb->cap ? sb->cap : 16;
   while (cap < sb->len + extra + 1) cap *= 2;
-  uint16_t *data = (uint16_t *)GC_MALLOC(sizeof(uint16_t) * (size_t)cap);
+  uint16_t *data = (uint16_t *)jc_gc_alloc(sizeof(uint16_t) * (size_t)cap);
   if (sb->data && sb->len) memcpy(data, sb->data, sizeof(uint16_t) * (size_t)sb->len);
   sb->data = data;
   sb->cap = cap;
 }
 
 int64_t jc_sb_new(void) {
-  jc_sb *sb = (jc_sb *)GC_MALLOC(sizeof(jc_sb));
+  jc_sb *sb = (jc_sb *)jc_gc_alloc(sizeof(jc_sb));
   sb->klass = g_sb;
   sb->len = 0;
   sb->cap = 0;
@@ -1174,6 +1610,7 @@ static int32_t read_utf8_char(jc_reader *r) {
     return c;
   }
   FILE *fp = (FILE *)r->fp;
+  jc_io_wait_file(fp);
   int c = fgetc(fp);
   if (c == EOF) return -1;
   if (c < 0x80) return c;
@@ -1192,6 +1629,7 @@ static int32_t read_utf8_char(jc_reader *r) {
     return 0xFFFD;
   }
   for (int i = 0; i < extra; i++) {
+    jc_io_wait_file(fp);
     int d = fgetc(fp);
     if (d == EOF) return 0xFFFD;
     cp = (cp << 6) | ((uint32_t)d & 0x3F);
@@ -1789,6 +2227,26 @@ int64_t jc_class_getSuperclass(int64_t k) {
 }
 
 int32_t jc_class_isArray(jc_class *k) { return k && k->kind == JC_KIND_ARRAY ? 1 : 0; }
+
+int32_t jc_class_isSealed(int64_t cls) {
+  if (cls == 0) return 0;
+  jc_class *k = (jc_class *)(intptr_t)cls;
+  return (k->flags & 1) != 0;
+}
+
+int64_t jc_class_getPermittedSubclasses(int64_t cls) {
+  if (cls == 0) jc_throw_null();
+  jc_class *k = (jc_class *)(intptr_t)cls;
+  if ((k->flags & 1) == 0) return 0;
+  jc_class *arrk = jc_class_for_name("[Ljava/lang/Class;");
+  if (arrk == NULL) arrk = jc_class_for_name("[Ljava/lang/Object;");
+  jc_array *a = (jc_array *)jc_newarray(arrk, k->permitted_count, 8);
+  for (int32_t i = 0; i < k->permitted_count; i++) {
+    *(int64_t *)(a->data + (size_t)i * 8) =
+        k->permitted[i] == NULL ? 0 : (int64_t)(intptr_t)k->permitted[i];
+  }
+  return (int64_t)(intptr_t)a;
+}
 
 static jc_string *string_alloc(int32_t len) {
   jc_string *s = (jc_string *)GC_MALLOC(sizeof(jc_string));
@@ -2430,8 +2888,12 @@ int64_t jc_throwable_to_string(int64_t o) {
   if (o == 0) return jc_string_from_utf8("null", 4);
   jc_throwable *t = (jc_throwable *)(intptr_t)o;
   const char *n = t->klass ? t->klass->name : "?";
+  char buf[256];
+  size_t len = 0;
+  for (; n[len] && len < sizeof buf - 1; len++) buf[len] = n[len] == '/' ? '.' : n[len];
+  buf[len] = 0;
   int64_t sb = jc_sb_new();
-  jc_sb_append_str(sb, jc_string_from_utf8(n, (int32_t)strlen(n)));
+  jc_sb_append_str(sb, jc_string_from_utf8(buf, (int32_t)len));
   if (t->message) {
     jc_sb_append_str(sb, jc_string_from_utf8(": ", 2));
     jc_sb_append_str(sb, (int64_t)(intptr_t)t->message);
@@ -2474,6 +2936,93 @@ static int64_t boxed_value(jc_object *obj) {
 static int is_boxed(jc_class *k) {
   return k && (k == g_integer || k == g_long || k == g_short || k == g_byte ||
                k == g_floatbox || k == g_doublebox || k == g_boolean || k == g_character);
+}
+
+static int32_t switch_number_int(jc_class *k, int64_t raw, int32_t *out) {
+  if (k == g_integer || k == g_long) {
+    *out = (int32_t)raw;
+    return 1;
+  }
+  if (k == g_short) {
+    *out = (int32_t)(int16_t)raw;
+    return 1;
+  }
+  if (k == g_byte) {
+    *out = (int32_t)(int8_t)raw;
+    return 1;
+  }
+  if (k == g_character) {
+    *out = (int32_t)(uint16_t)raw;
+    return 1;
+  }
+  if (k == g_floatbox) {
+    float f;
+    uint32_t u = (uint32_t)raw;
+    memcpy(&f, &u, 4);
+    if (isnan(f)) *out = 0;
+    else if (f >= 2147483647.0f) *out = INT32_MAX;
+    else if (f <= -2147483648.0f) *out = INT32_MIN;
+    else *out = (int32_t)f;
+    return 1;
+  }
+  if (k == g_doublebox) {
+    double d;
+    memcpy(&d, &raw, 8);
+    if (isnan(d)) *out = 0;
+    else if (d >= 2147483647.0) *out = INT32_MAX;
+    else if (d <= -2147483648.0) *out = INT32_MIN;
+    else *out = (int32_t)d;
+    return 1;
+  }
+  return 0;
+}
+
+static int32_t switch_check_restart(int32_t restart, int32_t count) {
+  if (restart < 0 || restart > count) {
+    jc_throw_class(jc_class_for_name("java/lang/IndexOutOfBoundsException"),
+                   "Index out of bounds");
+    return 0;
+  }
+  return 1;
+}
+
+int32_t jc_switch_type(int64_t target, int32_t restart, const jc_switch_label *labels,
+                       int32_t count) {
+  if (!switch_check_restart(restart, count)) return -1;
+  if (target == 0) return -1;
+  jc_object *obj = (jc_object *)(intptr_t)target;
+  for (int32_t i = restart; i < count; i++) {
+    const jc_switch_label *l = &labels[i];
+    if (l->kind == 0) {
+      if (jc_instanceof(target, (jc_class *)l->ptr)) return i;
+    } else if (l->kind == 1) {
+      if (obj->klass == g_string) {
+        int64_t s = *(const int64_t *)l->ptr;
+        if (jc_str_equals(target, s)) return i;
+      }
+    } else if (l->kind == 2) {
+      int32_t v;
+      if (switch_number_int(obj->klass, boxed_value(obj), &v) && v == l->intval) return i;
+    }
+  }
+  return count;
+}
+
+int32_t jc_switch_enum(int64_t target, int32_t restart, const jc_switch_label *labels,
+                       int32_t count) {
+  if (!switch_check_restart(restart, count)) return -1;
+  if (target == 0) return -1;
+  for (int32_t i = restart; i < count; i++) {
+    const jc_switch_label *l = &labels[i];
+    if (l->kind == 0) {
+      if (jc_instanceof(target, (jc_class *)l->ptr)) return i;
+    } else if (l->kind == 1) {
+      int64_t name = jc_enum_name(target);
+      int64_t s = *(const int64_t *)l->ptr;
+      if (jc_str_equals(name, s)) return i;
+    }
+  }
+  return count;
 }
 
 static int64_t box_to_string(jc_object *obj) {
@@ -3237,6 +3786,7 @@ void jc_throw_class(jc_class *k, const char *msg) {
   }
   jc_throwable *t = (jc_throwable *)jc_alloc(k);
   if (msg) t->message = (jc_string *)(intptr_t)jc_string_from_utf8(msg, (int32_t)strlen(msg));
+  throwable_capture((int64_t)(intptr_t)t);
   jc_throw((int64_t)(intptr_t)t);
 }
 
@@ -3251,26 +3801,61 @@ static void print_class_name(FILE *f, jc_class *k) {
   for (; *n; n++) fputc(*n == '/' ? '.' : *n, f);
 }
 
-static void uncaught(int64_t obj) {
+void jc_print_uncaught(int64_t thread, int64_t obj) {
   fflush(stdout);
-  if (obj == 0) {
-    fputs("jc: uncaught exception (null)\n", stderr);
+  int64_t nameObj = thread != 0 ? jc_thread_getName(thread) : 0;
+  jc_string *name = nameObj != 0 ? (jc_string *)(intptr_t)nameObj : NULL;
+  fputs("Exception in thread \"", stderr);
+  if (name != NULL) {
+    print_utf8(stderr, name->chars, name->length);
   } else {
-    jc_throwable *t = (jc_throwable *)(intptr_t)obj;
-    fprintf(stderr, "Exception in thread \"main\" ");
-    print_class_name(stderr, t->klass);
-    if (t->message) {
-      fputs(": ", stderr);
-      print_utf8(stderr, t->message->chars, t->message->length);
-    }
-    fputc('\n', stderr);
+    fputs("main", stderr);
   }
-  exit(1);
+  fputs("\" ", stderr);
+  if (obj == 0) {
+    fputs("java.lang.NullPointerException\n", stderr);
+    return;
+  }
+  jc_throwable *t = (jc_throwable *)(intptr_t)obj;
+  print_class_name(stderr, t->klass);
+  if (t->message) {
+    fputs(": ", stderr);
+    print_utf8(stderr, t->message->chars, t->message->length);
+  }
+  fputc('\n', stderr);
+}
+
+static void report_uncaught(int64_t obj) {
+  fflush(stdout);
+  int64_t cur = 0;
+  if (jc_class_for_name("java/lang/Thread") != NULL) cur = jc_thread_current();
+  jc_thread_dispatch_uncaught(cur, obj);
+}
+
+void jc_run_caught(void (*fn)(int64_t), int64_t arg) {
+  jc_frame *f = jc_frame_push();
+  jc_frame_arm();
+  if (setjmp(f->env) == 0) {
+    fn(arg);
+    if (g_frames == f) jc_frame_pop();
+  } else {
+    int64_t ex = jc_take_pending();
+    free(f);
+    report_uncaught(ex);
+  }
+}
+
+static void uncaught(int64_t obj) {
+  report_uncaught(obj);
+  jc_exit(1);
 }
 
 void jc_throw(int64_t obj) {
-  g_pending = obj ? obj : (int64_t)(intptr_t)jc_alloc(g_npe);
-  if (g_traces) snapshot_trace(g_pending);
+  if (obj == 0) {
+    obj = (int64_t)(intptr_t)jc_alloc(g_npe);
+    throwable_capture(obj);
+  }
+  g_pending = obj;
   jc_frame *f = g_frames;
   /* Skip frames that only carry trace metadata (no handler installed). */
   while (f != NULL && !f->armed) {
@@ -3294,6 +3879,28 @@ int64_t jc_take_pending(void) {
   return v;
 }
 
+int64_t jc_catch_call1(void *fn, int64_t a) {
+  jc_frame *f = (jc_frame *)jc_frame_push();
+  jc_frame_arm();
+  if (setjmp(f->env) == 0) {
+    ((void (*)(int64_t))fn)(a);
+    jc_frame_pop();
+    return 0;
+  }
+  return jc_take_pending();
+}
+
+int64_t jc_catch_call3(void *fn, int64_t a, int64_t b, int64_t c) {
+  jc_frame *f = (jc_frame *)jc_frame_push();
+  jc_frame_arm();
+  if (setjmp(f->env) == 0) {
+    ((void (*)(int64_t, int64_t, int64_t))fn)(a, b, c);
+    jc_frame_pop();
+    return 0;
+  }
+  return jc_take_pending();
+}
+
 void jc_rethrow(void) {
   jc_frame *f = g_frames;
   if (!f) uncaught(g_pending);
@@ -3302,40 +3909,270 @@ void jc_rethrow(void) {
   longjmp(f->env, 1);
 }
 
+/* ------------------------------------------------------ class initialization */
+
+enum {
+  JC_INIT_UNINITIALIZED = 0,
+  JC_INIT_RUNNING = 1,
+  JC_INIT_DONE = 2,
+  JC_INIT_FAILED = 3
+};
+
+typedef struct jc_init_rec {
+  jc_class *cls;
+  pthread_mutex_t mu;
+  pthread_cond_t cv;
+  int32_t state;
+  pthread_t owner;
+  int64_t error;
+  struct jc_init_rec *next;
+} jc_init_rec;
+
+static pthread_mutex_t g_init_table_mu = PTHREAD_MUTEX_INITIALIZER;
+static jc_init_rec *g_init_recs;
+
+static jc_init_rec *init_rec_for(jc_class *k) {
+  pthread_mutex_lock(&g_init_table_mu);
+  jc_init_rec *rec = g_init_recs;
+  while (rec != NULL && rec->cls != k) rec = rec->next;
+  if (rec == NULL) {
+    rec = (jc_init_rec *)GC_MALLOC(sizeof(jc_init_rec));
+    memset(rec, 0, sizeof *rec);
+    rec->cls = k;
+    pthread_mutex_init(&rec->mu, NULL);
+    pthread_cond_init(&rec->cv, NULL);
+    rec->state = JC_INIT_UNINITIALIZED;
+    rec->next = g_init_recs;
+    g_init_recs = rec;
+  }
+  pthread_mutex_unlock(&g_init_table_mu);
+  return rec;
+}
+
+/* append_name copies a class name into buf, replacing '/' with '.'. */
+static void append_dotted(char *buf, size_t cap, const char *name) {
+  size_t i = 0;
+  if (name == NULL) name = "?";
+  for (; name[i] != '\0' && i + 1 < cap; i++) {
+    buf[i] = name[i] == '/' ? '.' : name[i];
+  }
+  buf[i] = '\0';
+}
+
+static void throw_class_init_failed(jc_class *k, int64_t cause) {
+  jc_class *ek = jc_class_for_name("java/lang/NoClassDefFoundError");
+  if (ek == NULL) ek = jc_class_for_name("java/lang/Error");
+  jc_throwable *t = (jc_throwable *)jc_alloc(ek);
+  char buf[512] = "Could not initialize class ";
+  size_t base = strlen(buf);
+  append_dotted(buf + base, sizeof(buf) - base, k ? k->name : "?");
+  t->message = (jc_string *)(intptr_t)jc_string_from_utf8(buf, (int32_t)strlen(buf));
+  t->cause = (jc_throwable *)(intptr_t)cause;
+  throwable_capture((int64_t)(intptr_t)t);
+  jc_throw((int64_t)(intptr_t)t);
+}
+
+static int64_t wrap_class_init_error(int64_t exc) {
+  jc_class *err = jc_class_for_name("java/lang/Error");
+  if (err != NULL && jc_instanceof(exc, err)) return exc;
+  jc_class *eie = jc_class_for_name("java/lang/ExceptionInInitializerError");
+  if (eie == NULL) return exc;
+  jc_throwable *t = (jc_throwable *)jc_alloc(eie);
+  t->message = NULL;
+  t->cause = (jc_throwable *)(intptr_t)exc;
+  throwable_capture((int64_t)(intptr_t)t);
+  return (int64_t)(intptr_t)t;
+}
+
+/* jc_ensure_class initializes a class or interface exactly once, following
+ * the JLS procedure: recursive requests on the initializing thread return,
+ * other threads wait, superclasses/default interfaces run before <clinit>,
+ * failures mark the class erroneous, and non-Error throws are wrapped in
+ * ExceptionInInitializerError. Locks are per class and released while the
+ * initializer body runs, so superclass/interface initialization cannot form
+ * implementation lock cycles. */
+void jc_ensure_class(jc_class *k) {
+  if (k == NULL || k->init == NULL) return;
+  jc_init_rec *rec = init_rec_for(k);
+  pthread_mutex_lock(&rec->mu);
+  for (;;) {
+    if (rec->state == JC_INIT_DONE) {
+      pthread_mutex_unlock(&rec->mu);
+      return;
+    }
+    if (rec->state == JC_INIT_FAILED) {
+      int64_t cause = rec->error;
+      pthread_mutex_unlock(&rec->mu);
+      throw_class_init_failed(k, cause);
+      return;
+    }
+    if (rec->state == JC_INIT_RUNNING) {
+      if (pthread_equal(rec->owner, pthread_self())) {
+        pthread_mutex_unlock(&rec->mu);
+        return;
+      }
+      pthread_cond_wait(&rec->cv, &rec->mu);
+      continue;
+    }
+    rec->state = JC_INIT_RUNNING;
+    rec->owner = pthread_self();
+    void (*body)(void) = k->init;
+    pthread_mutex_unlock(&rec->mu);
+
+    jc_frame *f = (jc_frame *)jc_frame_push();
+    jc_frame_arm();
+    int r = setjmp(f->env);
+    if (r == 0) {
+      body();
+      jc_frame_pop();
+      pthread_mutex_lock(&rec->mu);
+      rec->state = JC_INIT_DONE;
+      pthread_cond_broadcast(&rec->cv);
+      pthread_mutex_unlock(&rec->mu);
+      return;
+    }
+    /* jc_throw already removed the frame from the active stack. */
+    free(f);
+    int64_t exc = jc_take_pending();
+    int64_t wrapped = wrap_class_init_error(exc);
+    pthread_mutex_lock(&rec->mu);
+    rec->state = JC_INIT_FAILED;
+    rec->error = wrapped;
+    pthread_cond_broadcast(&rec->cv);
+    pthread_mutex_unlock(&rec->mu);
+    jc_throw(wrapped);
+    return;
+  }
+}
+
 void jc_throwable_init(int64_t obj, int64_t msg) {
+  if (obj == 0) { jc_throw_null(); return; }
   jc_throwable *t = (jc_throwable *)(intptr_t)obj;
   t->message = (jc_string *)(intptr_t)msg;
+  throwable_capture_ctor(obj);
 }
 
 void jc_throwable_init_cause(int64_t obj, int64_t msg, int64_t cause) {
+  if (obj == 0) { jc_throw_null(); return; }
   jc_throwable *t = (jc_throwable *)(intptr_t)obj;
   t->message = (jc_string *)(intptr_t)msg;
   t->cause = (jc_throwable *)(intptr_t)cause;
+  throwable_capture_ctor(obj);
+}
+
+void jc_throwable_init_cause_only(int64_t obj, int64_t cause) {
+  if (obj == 0) { jc_throw_null(); return; }
+  jc_throwable *t = (jc_throwable *)(intptr_t)obj;
+  t->cause = (jc_throwable *)(intptr_t)cause;
+  if (cause != 0) t->message = (jc_string *)(intptr_t)jc_throwable_to_string(cause);
+  throwable_capture_ctor(obj);
+}
+
+void jc_eie_init_cause(int64_t obj, int64_t cause) {
+  if (obj == 0) { jc_throw_null(); return; }
+  jc_throwable *t = (jc_throwable *)(intptr_t)obj;
+  t->message = NULL;
+  t->cause = (jc_throwable *)(intptr_t)cause;
+  throwable_capture_ctor(obj);
 }
 
 void jc_throwable_init_obj(int64_t obj, int64_t detail) {
+  if (obj == 0) { jc_throw_null(); return; }
   jc_throwable *t = (jc_throwable *)(intptr_t)obj;
   if (detail == 0) {
     t->message = NULL;
-    return;
-  }
-  jc_object *o = (jc_object *)(intptr_t)detail;
-  if (g_string && o->klass == g_string) {
-    t->message = (jc_string *)o;
   } else {
-    t->message = (jc_string *)(intptr_t)jc_obj_toString(detail);
+    jc_object *o = (jc_object *)(intptr_t)detail;
+    if (g_string && o->klass == g_string) {
+      t->message = (jc_string *)o;
+    } else {
+      t->message = (jc_string *)(intptr_t)jc_obj_toString(detail);
+    }
   }
+  throwable_capture_ctor(obj);
+}
+
+int64_t jc_throwable_fillInStackTrace(int64_t obj) {
+  if (obj == 0) { jc_throw_null(); return 0; }
+  throwable_capture(obj);
+  return obj;
+}
+
+int64_t jc_throwable_fillInStackTraceVirtual(int64_t obj) {
+  if (obj == 0) { jc_throw_null(); return 0; }
+  jc_class *k = ((jc_object *)(intptr_t)obj)->klass;
+  if (k != NULL && k->fill_in_stack_trace != NULL) {
+    int64_t (*fn)(int64_t) = (int64_t (*)(int64_t))k->fill_in_stack_trace;
+    return fn(obj);
+  }
+  return jc_throwable_fillInStackTrace(obj);
+}
+
+int64_t jc_throwable_getCause(int64_t obj) {
+  if (obj == 0) { jc_throw_null(); return 0; }
+  return (int64_t)(intptr_t)((jc_throwable *)(intptr_t)obj)->cause;
+}
+
+int64_t jc_throwable_initCause(int64_t obj, int64_t cause) {
+  if (obj == 0) { jc_throw_null(); return 0; }
+  if (cause == obj) {
+    jc_class *k = jc_class_for_name("java/lang/IllegalArgumentException");
+    jc_throwable *iae = (jc_throwable *)jc_alloc(k);
+    iae->message = (jc_string *)(intptr_t)jc_string_from_utf8(
+        "Self-causation not permitted", 28);
+    iae->cause = (jc_throwable *)(intptr_t)obj;
+    throwable_capture((int64_t)(intptr_t)iae);
+    jc_throw((int64_t)(intptr_t)iae);
+    return 0;
+  }
+  jc_throwable *t = (jc_throwable *)(intptr_t)obj;
+  if (t->cause != NULL) {
+    jc_throw_class(jc_class_for_name("java/lang/IllegalStateException"), "cause already initialized");
+    return 0;
+  }
+  t->cause = (jc_throwable *)(intptr_t)cause;
+  return obj;
 }
 
 void jc_throwable_addSuppressed(int64_t obj, int64_t other) {
-  (void)obj;
-  (void)other;
+  if (obj == 0) { jc_throw_null(); return; }
+  if (other == 0) {
+    jc_throwable *npe = (jc_throwable *)jc_alloc(g_npe);
+    npe->message = (jc_string *)(intptr_t)jc_string_from_utf8(
+        "Cannot suppress a null exception.", 33);
+    throwable_capture((int64_t)(intptr_t)npe);
+    jc_throw((int64_t)(intptr_t)npe);
+    return;
+  }
+  if (obj == other) {
+    jc_class *k = jc_class_for_name("java/lang/IllegalArgumentException");
+    jc_throwable *iae = (jc_throwable *)jc_alloc(k);
+    iae->message = (jc_string *)(intptr_t)jc_string_from_utf8(
+        "Self-suppression not permitted", 30);
+    iae->cause = (jc_throwable *)(intptr_t)obj;
+    throwable_capture((int64_t)(intptr_t)iae);
+    jc_throw((int64_t)(intptr_t)iae);
+    return;
+  }
+  jc_throwable *t = (jc_throwable *)(intptr_t)obj;
+  jc_class *k = jc_class_for_name("[Ljava/lang/Throwable;");
+  jc_array *old = (jc_array *)(intptr_t)t->suppressed;
+  int32_t n = old ? old->length : 0;
+  jc_array *na = (jc_array *)jc_newarray(k, n + 1, 8);
+  if (n > 0) memcpy(na->data, old->data, (size_t)n * 8);
+  *(int64_t *)(na->data + (size_t)n * 8) = other;
+  t->suppressed = (int64_t)(intptr_t)na;
 }
 
 int64_t jc_throwable_getSuppressed(int64_t obj) {
-  (void)obj;
+  if (obj == 0) { jc_throw_null(); return 0; }
+  jc_throwable *t = (jc_throwable *)(intptr_t)obj;
   jc_class *k = jc_class_for_name("[Ljava/lang/Throwable;");
-  return (int64_t)(intptr_t)jc_newarray(k, 0, 8);
+  jc_array *src = (jc_array *)(intptr_t)t->suppressed;
+  int32_t n = src ? src->length : 0;
+  jc_array *out = (jc_array *)jc_newarray(k, n, 8);
+  if (n > 0) memcpy(out->data, src->data, (size_t)n * 8);
+  return (int64_t)(intptr_t)out;
 }
 
 int64_t jc_throwable_getMessage(int64_t obj) {
@@ -3343,15 +4180,51 @@ int64_t jc_throwable_getMessage(int64_t obj) {
   return (int64_t)(intptr_t)((jc_throwable *)(intptr_t)obj)->message;
 }
 
-void jc_print_stack_trace(int64_t obj) {
-  if (obj == 0) return;
+static void print_throwable_at(int64_t obj, const char *indent, const char *prefix, int depth) {
+  if (obj == 0 || depth > 16) return;
   jc_throwable *t = (jc_throwable *)(intptr_t)obj;
+  fputs(indent, stderr);
+  fputs(prefix, stderr);
   print_class_name(stderr, t->klass);
   if (t->message) {
     fputs(": ", stderr);
     print_utf8(stderr, t->message->chars, t->message->length);
   }
   fputc('\n', stderr);
+  jc_array *frames = (jc_array *)(intptr_t)t->stack_trace;
+  if (frames) {
+    for (int32_t i = 0; i < frames->length; i++) {
+      int64_t e = *(int64_t *)(frames->data + (size_t)i * 8);
+      int64_t s = jc_ste_toString(e);
+      jc_string *ss = (jc_string *)(intptr_t)s;
+      fputs(indent, stderr);
+      fputs("\tat ", stderr);
+      print_utf8(stderr, ss->chars, ss->length);
+      fputc('\n', stderr);
+    }
+  }
+  jc_array *sup = (jc_array *)(intptr_t)t->suppressed;
+  if (sup) {
+    char childIndent[128];
+    size_t n = strlen(indent);
+    if (n > sizeof childIndent - 2) n = sizeof childIndent - 2;
+    memcpy(childIndent, indent, n);
+    childIndent[n] = '\t';
+    childIndent[n + 1] = 0;
+    for (int32_t i = 0; i < sup->length; i++) {
+      int64_t s = *(int64_t *)(sup->data + (size_t)i * 8);
+      if (s == 0) continue;
+      print_throwable_at(s, childIndent, "Suppressed: ", depth + 1);
+    }
+  }
+  if (t->cause) {
+    print_throwable_at((int64_t)(intptr_t)t->cause, indent, "Caused by: ", depth + 1);
+  }
+}
+
+void jc_print_stack_trace(int64_t obj) {
+  if (obj == 0) return;
+  print_throwable_at(obj, "", "", 0);
 }
 
 /* --------------------------------------------------- W4 collection helpers */
