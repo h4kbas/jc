@@ -39,6 +39,7 @@ typedef struct jc_class {
   const struct jc_class *const *permitted; /* sealed PermittedSubclasses, else NULL */
   int32_t permitted_count;
   int32_t _pad2;
+  void (*init)(void);         /* class initialiser body, else NULL */
 } jc_class;
 
 typedef struct jc_iface_method {
@@ -144,6 +145,11 @@ enum {
 /* initialization */
 void jc_init(void);
 void jc_exit(int32_t code);
+void jc_shutdown(void);
+void jc_run_caught(void (*fn)(int64_t), int64_t arg);
+int64_t jc_runtime_getRuntime(void);
+void jc_runtime_addShutdownHook(int64_t runtime, int64_t hook);
+int32_t jc_runtime_removeShutdownHook(int64_t runtime, int64_t hook);
 void jc_ref_init(void);
 void jc_system_gc(void);
 void jc_system_runFinalization(void);
@@ -187,7 +193,9 @@ int32_t jc_switch_type(int64_t target, int32_t restart, const jc_switch_label *l
 int32_t jc_switch_enum(int64_t target, int32_t restart, const jc_switch_label *labels, int32_t count);
 void *jc_itab_lookup(jc_class *k, jc_class *iface, const char *name, const char *desc);
 void *jc_itab_lookup_opt(jc_class *k, jc_class *iface, const char *name, const char *desc);
+void *jc_ic_resolve(jc_class *k, jc_class *iface, const char *name, const char *desc, void **cache);
 jc_class *jc_class_for_name(const char *name);
+void jc_ensure_class(jc_class *k);
 
 /* strings */
 int64_t jc_string_from_utf8(const char *bytes, int32_t len);
@@ -747,7 +755,10 @@ int64_t jc_take_pending(void);
 void jc_throwable_init(int64_t obj, int64_t msg);
 void jc_throwable_init_obj(int64_t obj, int64_t detail);
 void jc_throwable_init_cause(int64_t obj, int64_t msg, int64_t cause);
+void jc_eie_init_cause(int64_t obj, int64_t cause);
 int64_t jc_throwable_getMessage(int64_t obj);
+int64_t jc_throwable_getCause(int64_t obj);
+int64_t jc_throwable_initCause(int64_t obj, int64_t cause);
 void jc_print_stack_trace(int64_t obj);
 
 /* setjmp based handler frames, driven by generated code */
@@ -818,15 +829,17 @@ void jc_thread_yield(void);
 void jc_thread_setDaemon(int64_t o, int32_t v);
 int32_t jc_thread_isDaemon(int64_t o);
 void jc_thread_noop(int64_t o);
+void jc_thread_setDefaultUncaughtExceptionHandler(int64_t h);
+int64_t jc_thread_getDefaultUncaughtExceptionHandler(void);
+void jc_thread_setUncaughtExceptionHandler(int64_t o, int64_t h);
+int64_t jc_thread_getUncaughtExceptionHandler(int64_t o);
+void jc_thread_run_hook(int64_t o);
+int32_t jc_thread_wasStarted(int64_t o);
 int32_t jc_thread_priority(int64_t o);
 void jc_thread_setPriority(int64_t o, int32_t p);
 int64_t jc_thread_getThreadGroup(int64_t o);
 void jc_thread_setContextClassLoader(int64_t o, int64_t loader);
 int64_t jc_thread_getContextClassLoader(int64_t o);
-void jc_thread_setUncaughtExceptionHandler(int64_t o, int64_t handler);
-int64_t jc_thread_getUncaughtExceptionHandler(int64_t o);
-void jc_thread_setDefaultUncaughtExceptionHandler(int64_t handler);
-int64_t jc_thread_getDefaultUncaughtExceptionHandler(void);
 void jc_thread_dispatch_uncaught(int64_t thread_obj, int64_t exc);
 void jc_thread_shutdown(void);
 int32_t jc_thread_wait_readable(int32_t fd);
@@ -1389,6 +1402,7 @@ int32_t jc_props_size(int64_t o);
 typedef struct jc_reflect_class jc_reflect_class;
 void jc_register_reflection(const jc_reflect_class *classes, int32_t count);
 int64_t jc_reflect_forName(int64_t name);
+int64_t jc_reflect_forName_init(int64_t name, int32_t initialize, int64_t loader);
 int64_t jc_reflect_getDeclaredMethod(int64_t cls, int64_t name, int64_t params);
 int64_t jc_reflect_getMethod(int64_t cls, int64_t name, int64_t params);
 int64_t jc_reflect_getDeclaredConstructor(int64_t cls, int64_t params);

@@ -42,6 +42,8 @@ typedef struct jc_thread {
   int32_t interrupted;
   int32_t daemon;
   int32_t priority;
+  int32_t ever_started;
+  int32_t name_seq;
   pthread_mutex_t mu;
   pthread_cond_t cv;
   jc_mon *waiting_mon;
@@ -72,6 +74,7 @@ static _Thread_local int64_t g_current;
 static pthread_mutex_t g_threads_lock = PTHREAD_MUTEX_INITIALIZER;
 static jc_thread *g_threads;
 static int64_t g_next_id = 1;
+static int32_t g_next_name;
 static int64_t g_default_uncaught;
 static pthread_mutex_t g_group_lock = PTHREAD_MUTEX_INITIALIZER;
 static jc_group *g_system_group;
@@ -190,6 +193,7 @@ static jc_thread *thread_state_alloc(int64_t target, int64_t id) {
   t->target = target;
   t->id = id;
   t->priority = 5;
+  t->name_seq = -1;
   t->context_loader = jc_classloader_getSystem();
   pthread_mutex_init(&t->mu, NULL);
   pthread_cond_init(&t->cv, NULL);
@@ -457,6 +461,7 @@ static void thread_init_common(int64_t o, int64_t group_obj, int64_t runnable, i
   }
   if (t->priority < 1) t->priority = 1;
   t->context_loader = parent->context_loader;
+  if (t->name_seq < 0) t->name_seq = __sync_fetch_and_add(&g_next_name, 1);
 }
 
 void jc_thread_init(int64_t o) { thread_init_common(o, 0, 0, 0); }
@@ -506,8 +511,7 @@ static void dispatch_run(int64_t t) {
 static void *thread_main(void *arg) {
   jc_thread *t = (jc_thread *)arg;
   g_current = t->target;
-  int64_t exc = jc_catch_call1((void *)dispatch_run, t->target);
-  if (exc != 0) jc_thread_dispatch_uncaught(t->target, exc);
+  jc_run_caught(dispatch_run, t->target);
   pthread_mutex_lock(&t->mu);
   t->alive = 0;
   pthread_cond_broadcast(&t->cv);
@@ -543,6 +547,7 @@ void jc_thread_start(int64_t o) {
     return;
   }
   t->started = 1;
+  t->ever_started = 1;
   t->alive = 1;
   t->joined = 0;
   pthread_mutex_unlock(&t->mu);
@@ -679,7 +684,8 @@ int64_t jc_thread_getName(int64_t o) {
   jc_thread *t = thread_of(o);
   if (t->name != 0) return t->name;
   char buf[64];
-  snprintf(buf, sizeof buf, "Thread-%lld", (long long)t->id);
+  long long n = t->name_seq >= 0 ? (long long)t->name_seq : (long long)(t->id > 0 ? t->id - 1 : 0);
+  snprintf(buf, sizeof buf, "Thread-%lld", n);
   t->name = str_new(buf);
   return t->name;
 }
@@ -756,6 +762,8 @@ void jc_thread_setDaemon(int64_t o, int32_t v) {
 
 int32_t jc_thread_isDaemon(int64_t o) { return thread_of(o)->daemon; }
 
+void jc_thread_noop(int64_t o) { (void)o; }
+
 int32_t jc_thread_priority(int64_t o) { return thread_of(o)->priority; }
 
 void jc_thread_setPriority(int64_t o, int32_t p) {
@@ -794,6 +802,10 @@ static void call_uncaught_handler(int64_t handler, int64_t thread, int64_t exc) 
 }
 
 void jc_thread_dispatch_uncaught(int64_t thread_obj, int64_t exc) {
+  if (thread_obj == 0) {
+    jc_print_uncaught(0, exc);
+    return;
+  }
   jc_thread *t = thread_of(thread_obj);
   int64_t handler = t->handler;
   if (handler != 0) {
@@ -837,6 +849,22 @@ int64_t jc_thread_getDefaultUncaughtExceptionHandler(void) {
   int64_t h = g_default_uncaught;
   pthread_mutex_unlock(&g_threads_lock);
   return h;
+}
+
+int32_t jc_thread_wasStarted(int64_t o) {
+  if (o == 0) jc_throw_null();
+  return thread_of(o)->ever_started;
+}
+
+void jc_thread_run_hook(int64_t o) {
+  if (o == 0) return;
+  jc_thread *t = thread_of(o);
+  int64_t prev = g_current;
+  g_current = o;
+  t->alive = 1;
+  jc_run_caught(dispatch_run, o);
+  t->alive = 0;
+  g_current = prev;
 }
 
 int32_t jc_thread_holds_lock(int64_t o) {

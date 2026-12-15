@@ -88,6 +88,13 @@ flags:
   -enable-preview  pass --enable-preview to javac
   -O <level>       llc optimization level (default: 2)
   -runtime-lib <p> use a prebuilt libjc.a instead of building one
+  -lto             link-time optimization across generated IR and the C runtime
+  -pgo <mode>      off, generate (instrument; profile written to -pgo-out), auto,
+                   or path to a .profdata/.profraw profile to optimize with
+  -pgo-out <path>  default profile path baked into a -pgo generate build
+                   (default: <output>.profraw)
+  -pgo-generate    alias for -pgo generate
+  -pgo-use <path>  alias for -pgo <path> (use an existing profile)
 
 bundle flags:
   -o <dir>         output directory (required)
@@ -289,17 +296,22 @@ func hostTriple() string {
 }
 
 type options struct {
-	out        string
-	main       string
-	cp         string
-	target     string
-	release    string
-	enablePrev bool
-	opt        string
-	runtimeLib string
-	emitIR     bool
-	asm        bool
-	verbose    bool
+	out         string
+	main        string
+	cp          string
+	target      string
+	release     string
+	enablePrev  bool
+	opt         string
+	runtimeLib  string
+	lto         bool
+	pgo         string
+	pgoOut      string
+	pgoGenerate bool
+	pgoUse      string
+	emitIR      bool
+	asm         bool
+	verbose     bool
 }
 
 func parseFlags(args []string) (*options, []string, error) {
@@ -313,6 +325,12 @@ func parseFlags(args []string) (*options, []string, error) {
 	fs.BoolVar(&o.enablePrev, "enable-preview", false, "javac --enable-preview")
 	fs.StringVar(&o.opt, "O", "2", "llc -O level")
 	fs.StringVar(&o.runtimeLib, "runtime-lib", "", "use this prebuilt libjc.a")
+	fs.BoolVar(&o.lto, "lto", false, "link-time optimization across IR and runtime")
+	fs.BoolVar(&o.lto, "flto", false, "alias for -lto")
+	fs.StringVar(&o.pgo, "pgo", "", "PGO mode: off, generate, auto, or profile path")
+	fs.StringVar(&o.pgoOut, "pgo-out", "", "default profile path for -pgo generate")
+	fs.BoolVar(&o.pgoGenerate, "pgo-generate", false, "alias for -pgo generate")
+	fs.StringVar(&o.pgoUse, "pgo-use", "", "alias for -pgo <profile>")
 	fs.BoolVar(&o.emitIR, "emit-ir", false, "keep IR")
 	fs.BoolVar(&o.asm, "S", false, "keep assembly")
 	fs.BoolVar(&o.verbose, "v", false, "verbose")
@@ -435,28 +453,58 @@ func buildInput(o *options, inputs []string) error {
 	if !ok {
 		return fmt.Errorf("unknown target %q (see `jc targets`)", tgt)
 	}
+	plan, err := resolvePGO(o)
+	if err != nil {
+		return err
+	}
+	if o.runtimeLib != "" && (o.lto || plan.mode != "") {
+		return fmt.Errorf("-runtime-lib cannot be combined with -lto or PGO")
+	}
+	profilePath := plan.profile
+	if plan.mode == "use" {
+		var cleanupProfile func()
+		profilePath, cleanupProfile, err = prepareProfile(o, plan.profile)
+		if err != nil {
+			return err
+		}
+		defer cleanupProfile()
+	}
+	if plan.mode == "generate" && t.Triple != hostTriple() {
+		return fmt.Errorf("PGO profile generation is only supported for the host target")
+	}
 
 	irPath := strings.TrimSuffix(o.out, filepath.Ext(o.out)) + ".ll"
+	mod.Triple = t.Triple
 	if err := os.WriteFile(irPath, []byte(mod.String()), 0o644); err != nil {
 		return err
 	}
 	objPath := strings.TrimSuffix(o.out, filepath.Ext(o.out)) + ".o"
-	llc, err := findLLC()
-	if err != nil {
-		return err
-	}
-	llcArgs := []string{"-O=" + o.opt, "-filetype=obj", "-mtriple=" + t.Triple, "-o", objPath}
-	llcArgs = append(llcArgs, targetLLCFlags(t)...)
-	llcArgs = append(llcArgs, irPath)
-	runCmd(o, llc, llcArgs...)
-	rtLib := o.runtimeLib
-	if rtLib == "" {
-		rtLib, err = ensureRuntimeLib(o, t)
+	var objs []string
+	profileRuntime := false
+	if o.lto || plan.mode != "" {
+		objs, profileRuntime, err = buildMergedObject(o, t, irPath, objPath, plan, profilePath)
 		if err != nil {
 			return err
 		}
+	} else {
+		llc, err := findLLC()
+		if err != nil {
+			return err
+		}
+		llcArgs := []string{"-O=" + o.opt, "-filetype=obj", "-mtriple=" + t.Triple, "-o", objPath}
+		llcArgs = append(llcArgs, targetLLCFlags(t)...)
+		llcArgs = append(llcArgs, irPath)
+		runCmd(o, llc, llcArgs...)
+		rtLib := o.runtimeLib
+		if rtLib == "" {
+			rtLib, err = ensureRuntimeLib(o, t)
+			if err != nil {
+				return err
+			}
+		}
+		objs = []string{objPath, rtLib}
 	}
-	link(o, t, []string{objPath, rtLib}, o.out)
+	link(o, t, objs, o.out, profileRuntime)
 	if !o.emitIR {
 		os.Remove(irPath)
 	}
@@ -465,6 +513,190 @@ func buildInput(o *options, inputs []string) error {
 	}
 	fmt.Println("built", o.out)
 	return nil
+}
+
+type pgoPlan struct {
+	mode    string // "", "generate", or "use"
+	profile string
+	out     string
+}
+
+func resolvePGO(o *options) (pgoPlan, error) {
+	plan := pgoPlan{out: o.pgoOut}
+	use := strings.TrimSpace(o.pgoUse)
+	gen := o.pgoGenerate
+	if raw := strings.TrimSpace(o.pgo); raw != "" {
+		lower := strings.ToLower(raw)
+		switch {
+		case lower == "off" || lower == "none" || lower == "false":
+		case lower == "generate" || lower == "gen" || lower == "instrument":
+			gen = true
+		case lower == "auto":
+			if _, err := os.Stat("default.pgo"); err == nil {
+				use = "default.pgo"
+			}
+		case strings.HasPrefix(lower, "use:") || strings.HasPrefix(lower, "use="):
+			use = raw[len("use:"):]
+		case strings.HasPrefix(lower, "generate:") || strings.HasPrefix(lower, "generate="):
+			gen = true
+			if rest := raw[len("generate:"):]; rest != "" {
+				plan.out = rest
+			}
+		default:
+			use = raw
+		}
+	}
+	if gen && use != "" {
+		return plan, fmt.Errorf("-pgo generate and -pgo use cannot be combined")
+	}
+	switch {
+	case gen:
+		plan.mode = "generate"
+		if plan.out == "" {
+			plan.out = o.out + ".profraw"
+		}
+	case use != "":
+		plan.mode = "use"
+		plan.profile = use
+		if o.pgoOut != "" {
+			return plan, fmt.Errorf("-pgo-out is only valid with profile generation")
+		}
+		if _, err := os.Stat(plan.profile); err != nil {
+			return plan, fmt.Errorf("PGO profile %s: %w", plan.profile, err)
+		}
+	}
+	return plan, nil
+}
+
+// prepareProfile returns a .profdata file for opt, merging .profraw input
+// (or a directory of raw profiles) when needed.
+func prepareProfile(o *options, path string) (string, func(), error) {
+	st, err := os.Stat(path)
+	if err != nil {
+		return "", nil, err
+	}
+	var raw []string
+	if st.IsDir() {
+		raw, err = filepath.Glob(filepath.Join(path, "*.profraw"))
+		if err != nil || len(raw) == 0 {
+			return "", nil, fmt.Errorf("no .profraw files in %s", path)
+		}
+	} else if strings.HasSuffix(path, ".profraw") {
+		raw = []string{path}
+	} else {
+		return path, func() {}, nil
+	}
+	profdata, err := findLLVMTool("llvm-profdata")
+	if err != nil {
+		return "", nil, err
+	}
+	tmp, err := os.CreateTemp("", "jc-profile-*.profdata")
+	if err != nil {
+		return "", nil, err
+	}
+	tmpName := tmp.Name()
+	tmp.Close()
+	runCmd(o, profdata, append([]string{"merge", "-o", tmpName}, raw...)...)
+	return tmpName, func() { os.Remove(tmpName) }, nil
+}
+
+func escapeLLVMString(s string) string {
+	var sb strings.Builder
+	for _, b := range []byte(s) {
+		if b >= 32 && b < 127 && b != '"' && b != '\\' {
+			sb.WriteByte(b)
+		} else {
+			fmt.Fprintf(&sb, "\\%02X", b)
+		}
+	}
+	return sb.String()
+}
+
+func bakeProfileFilename(path, profilePath, triple string) error {
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	data := []byte(profilePath)
+	// Match clang's lowering for the target: Mach-O does not support COMDATs
+	// and uses a weak hidden definition instead.
+	if strings.Contains(triple, "apple") || strings.Contains(triple, "darwin") {
+		_, err = fmt.Fprintf(f, "\n@__llvm_profile_filename = weak hidden constant [%d x i8] c\"%s\\00\"\n",
+			len(data)+1, escapeLLVMString(profilePath))
+		return err
+	}
+	_, err = fmt.Fprintf(f, "\n$__llvm_profile_filename = comdat any\n@__llvm_profile_filename = hidden constant [%d x i8] c\"%s\\00\", comdat\n",
+		len(data)+1, escapeLLVMString(profilePath))
+	return err
+}
+
+func optLevel(v string) string {
+	switch v {
+	case "s":
+		return "Os"
+	case "z":
+		return "Oz"
+	}
+	return "O" + v
+}
+
+func buildMergedObject(o *options, t target, irPath, objPath string, plan pgoPlan, profilePath string) ([]string, bool, error) {
+	tmp, err := os.MkdirTemp("", "jc-lto-")
+	if err != nil {
+		return nil, false, err
+	}
+	defer os.RemoveAll(tmp)
+	rtBC, err := ensureRuntimeBitcode(o, t)
+	if err != nil {
+		return nil, false, err
+	}
+	genBC := filepath.Join(tmp, "generated.bc")
+	if _, err := exec.LookPath("clang"); err != nil {
+		return nil, false, fmt.Errorf("clang not found")
+	}
+	runCmd(o, "clang", "--target="+t.Triple, "-O0", "-x", "ir", "-c", "-emit-llvm", irPath, "-o", genBC)
+	merged := filepath.Join(tmp, "merged.bc")
+	llvmLink, err := findLLVMTool("llvm-link")
+	if err != nil {
+		return nil, false, err
+	}
+	runCmd(o, llvmLink, "-o", merged, rtBC, genBC)
+	opt, err := findLLVMTool("opt")
+	if err != nil {
+		return nil, false, err
+	}
+	llc, err := findLLC()
+	if err != nil {
+		return nil, false, err
+	}
+	compile := func(input string) {
+		args := []string{"-O=" + o.opt, "-filetype=obj", "-mtriple=" + t.Triple, "-o", objPath}
+		args = append(args, targetLLCFlags(t)...)
+		args = append(args, input)
+		runCmd(o, llc, args...)
+	}
+	profileRuntime := false
+	switch plan.mode {
+	case "generate":
+		instLL := filepath.Join(tmp, "instrumented.ll")
+		runCmd(o, opt, "-S", "-passes=pgo-instr-gen,instrprof", merged, "-o", instLL)
+		if err := bakeProfileFilename(instLL, plan.out, t.Triple); err != nil {
+			return nil, false, err
+		}
+		compile(instLL)
+		profileRuntime = true
+	case "use":
+		optimized := filepath.Join(tmp, "optimized.bc")
+		runCmd(o, opt, "-passes=pgo-instr-use,default<"+optLevel(o.opt)+">",
+			"--pgo-test-profile-file="+profilePath, merged, "-o", optimized)
+		compile(optimized)
+	default:
+		optimized := filepath.Join(tmp, "optimized.bc")
+		runCmd(o, opt, "-"+optLevel(o.opt), merged, "-o", optimized)
+		compile(optimized)
+	}
+	return []string{objPath}, profileRuntime, nil
 }
 
 func lookupTarget(triple string) (target, bool) {
@@ -619,6 +851,25 @@ func findLLC() (string, error) {
 		return p, nil
 	}
 	return "", fmt.Errorf("llc not found: install LLVM (brew install llvm)")
+}
+
+func findLLVMTool(name string) (string, error) {
+	if p, err := exec.LookPath(name); err == nil {
+		return p, nil
+	}
+	if llc, err := findLLC(); err == nil {
+		cand := filepath.Join(filepath.Dir(llc), name)
+		if _, err := os.Stat(cand); err == nil {
+			return cand, nil
+		}
+	}
+	for _, pat := range []string{"/opt/homebrew/opt/llvm*/bin/" + name, "/usr/local/opt/llvm*/bin/" + name} {
+		matches, _ := filepath.Glob(pat)
+		if len(matches) > 0 {
+			return matches[len(matches)-1], nil
+		}
+	}
+	return "", fmt.Errorf("%s not found: install LLVM", name)
 }
 
 func runtimePaths() (dir string) {
@@ -799,13 +1050,115 @@ func ensureRuntimeLib(o *options, t target) (string, error) {
 	return lib, nil
 }
 
-func link(o *options, t target, objs []string, out string) {
+// runtimeBitcodePath is the merged LLVM bitcode runtime for LTO/PGO.
+func runtimeBitcodePath(t target) string {
+	return filepath.Join(repoDir(), "build", "lib", t.Triple, "libjc.bc")
+}
+
+func pathFresh(lib string, srcs, hdrs []string) bool {
+	st, err := os.Stat(lib)
+	if err != nil {
+		return false
+	}
+	for _, f := range append(append([]string(nil), srcs...), hdrs...) {
+		fi, err := os.Stat(f)
+		if err != nil || fi.ModTime().After(st.ModTime()) {
+			return false
+		}
+	}
+	return true
+}
+
+// ensureRuntimeBitcode compiles the C runtime sources to LLVM bitcode so LTO
+// and PGO can optimize across the generated Java IR and runtime calls.
+func ensureRuntimeBitcode(o *options, t target) (string, error) {
+	srcs, hdrs, err := runtimeSources()
+	if err != nil {
+		return "", err
+	}
+	lib := runtimeBitcodePath(t)
+	if pathFresh(lib, srcs, hdrs) {
+		return lib, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(lib), 0o755); err != nil {
+		return "", err
+	}
+	host := t.Triple == hostTriple()
+	var cc string
+	if host {
+		cc = "clang"
+		if _, err := exec.LookPath(cc); err != nil {
+			return "", fmt.Errorf("clang not found")
+		}
+	} else {
+		cc = "zig"
+		if _, err := exec.LookPath(cc); err != nil {
+			return "", fmt.Errorf("cross compilation needs zig in PATH")
+		}
+	}
+	objDir := filepath.Join(filepath.Dir(lib), "obj-bc")
+	if err := os.MkdirAll(objDir, 0o755); err != nil {
+		return "", err
+	}
+	var objs []string
+	for _, src := range srcs {
+		obj := filepath.Join(objDir, strings.TrimSuffix(filepath.Base(src), ".c")+".bc")
+		var args []string
+		if host {
+			args = []string{"--target=" + t.Triple, "-O2", "-emit-llvm", "-c", src, "-o", obj, "-I" + runtimePaths()}
+			if inc, _ := gcPrefix(); inc != "" {
+				args = append(args, inc)
+			}
+		} else {
+			args = []string{"cc", "-target", t.Zig, "-O2", "-DJC_NO_GC", "-emit-llvm", "-c", src, "-o", obj, "-I" + runtimePaths()}
+		}
+		runCmd(o, cc, args...)
+		objs = append(objs, obj)
+	}
+	llvmLink, err := findLLVMTool("llvm-link")
+	if err != nil {
+		return "", err
+	}
+	os.Remove(lib)
+	runCmd(o, llvmLink, append([]string{"-o", lib}, objs...)...)
+	if o.verbose {
+		fmt.Fprintln(os.Stderr, "runtime bitcode:", lib)
+	}
+	return lib, nil
+}
+
+func link(o *options, t target, objs []string, out string, profileRuntime bool) {
 	host := t.Triple == hostTriple()
 	extra := windowsLinkFlags(t)
 	if host {
-		args := append(append([]string(nil), objs...), "-o", out)
+		linkOut := out
+		linkDir := ""
+		if runtime.GOOS == "darwin" {
+			// Apple ld64 hashes the output leaf filename into LC_UUID and uses
+			// it as the ad-hoc code-signing identifier. Link to a stable leaf
+			// in a temporary sibling directory, pin the signing identifier with
+			// -install_name, then rename into place. -no_uuid is not an option:
+			// modern dyld refuses binaries without LC_UUID.
+			dir, err := os.MkdirTemp(filepath.Dir(out), ".jc-link-")
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "jc: %v\n", err)
+				os.Exit(1)
+			}
+			linkDir = dir
+			defer os.RemoveAll(linkDir)
+			linkOut = filepath.Join(linkDir, "jc")
+		}
+		var args []string
+		if profileRuntime {
+			args = append(args, "-fprofile-instr-generate")
+		}
+		args = append(args, objs...)
+		args = append(args, "-o", linkOut)
 		if runtime.GOOS == "linux" {
 			args = append(args, "-no-pie")
+		}
+		if runtime.GOOS == "darwin" {
+			args = append(args, "-Wl,-install_name,jc")
 		}
 		if _, lib := gcPrefix(); lib != "" {
 			args = append(args, "-L"+lib, "-lgc")
@@ -816,9 +1169,20 @@ func link(o *options, t target, objs []string, out string) {
 		args = append(args, extra...)
 		args = append(args, "-lm")
 		runCmd(o, "clang", args...)
+		if linkDir != "" {
+			if err := os.Rename(linkOut, out); err != nil {
+				fmt.Fprintf(os.Stderr, "jc: %v\n", err)
+				os.Exit(1)
+			}
+		}
 		return
 	}
-	args := append(append([]string{"cc", "-target", t.Zig}, objs...), "-o", out)
+	args := []string{"cc", "-target", t.Zig}
+	if profileRuntime {
+		args = append(args, "-fprofile-instr-generate")
+	}
+	args = append(args, objs...)
+	args = append(args, "-o", out)
 	args = append(args, extra...)
 	runCmd(o, "zig", args...)
 }

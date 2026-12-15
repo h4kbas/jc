@@ -2,6 +2,7 @@ package compile
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/h4kbas/jc/internal/classfile"
@@ -130,6 +131,8 @@ type World struct {
 	// generated proxy then implements every interface, so interface calls must
 	// stay dynamic.
 	proxyUsed bool
+	// icSeq numbers per-call-site inline cache globals.
+	icSeq int
 	// Runtime annotation metadata collected from class files.
 	annoClasses    map[string]*annoInstance
 	annoEntities   []*annoEntity
@@ -161,6 +164,9 @@ var coreClasses = []string{
 	"java/lang/Exception",
 	"java/lang/RuntimeException",
 	"java/lang/Error",
+	"java/lang/LinkageError",
+	"java/lang/ExceptionInInitializerError",
+	"java/lang/NoClassDefFoundError",
 	"java/lang/NullPointerException",
 	"java/lang/ArrayIndexOutOfBoundsException",
 	"java/lang/IndexOutOfBoundsException",
@@ -523,6 +529,52 @@ func (w *World) devirtualizable(ci *ClassInfo, mi *MethodInfo) bool {
 	return !w.subclasses[ci.Name]
 }
 
+// virtualTarget returns the unique direct target for a virtual call when the
+// closed-world class hierarchy proves one, or nil when dynamic dispatch is
+// still required.
+func (w *World) virtualTarget(ci *ClassInfo, name, desc string) *MethodInfo {
+	target, err := w.lookupMethod(ci.Name, name, desc)
+	if err != nil || target == nil {
+		return nil
+	}
+	if w.devirtualizable(ci, target) {
+		return target
+	}
+	if ci.CF == nil || ci.IsIface || ci.IsArray || ci.Name == "java/lang/Object" {
+		return nil
+	}
+	if target.Static || target.Abstract || target.M == nil || target.M.Code == nil || !w.IsReached(target.Sym) {
+		return nil
+	}
+	// Every concrete compiled subtype of ci must resolve to the same method.
+	for _, cn := range w.Order {
+		c := w.Classes[cn]
+		if c == nil || c.IsIface || c.IsArray || !w.isSubclassOf(c, ci) {
+			continue
+		}
+		if c.CF == nil && !c.Synthetic {
+			return nil
+		}
+		if c.CF != nil && c.CF.AccessFlags&classfile.AccAbstract != 0 {
+			continue
+		}
+		impl := w.resolveVirtualMI(c, name, desc)
+		if impl == nil || impl.Sym != target.Sym || impl.M == nil || impl.M.Code == nil || !w.IsReached(impl.Sym) {
+			return nil
+		}
+	}
+	return target
+}
+
+func (w *World) isSubclassOf(c, base *ClassInfo) bool {
+	for cur := c; cur != nil; cur = cur.Sup {
+		if cur == base || cur.Name == base.Name {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *World) mustClass(name string) *ClassInfo {
 	if ci, ok := w.Classes[name]; ok {
 		return ci
@@ -664,8 +716,13 @@ func (w *World) buildVtables() {
 				declaredMethods = append(declaredMethods, declared{flags: m.AccessFlags, mi: ci.Methods[m.Name+m.Descriptor]})
 			}
 		} else {
-			for _, mi := range ci.Methods {
-				declaredMethods = append(declaredMethods, declared{mi: mi})
+			keys := make([]string, 0, len(ci.Methods))
+			for k := range ci.Methods {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				declaredMethods = append(declaredMethods, declared{mi: ci.Methods[k]})
 			}
 		}
 		for _, m := range declaredMethods {
@@ -759,7 +816,13 @@ func (w *World) buildVtables() {
 					appendMethod(m.Name, m.Descriptor)
 				}
 			} else {
-				for _, m := range ci.Methods {
+				keys := make([]string, 0, len(ci.Methods))
+				for k := range ci.Methods {
+					keys = append(keys, k)
+				}
+				sort.Strings(keys)
+				for _, k := range keys {
+					m := ci.Methods[k]
 					appendMethod(m.Name, m.Desc)
 				}
 			}
@@ -781,6 +844,61 @@ var objectIfaceMethods = [][2]string{
 	{"getClass", "()Ljava/lang/Class;"},
 }
 
+// hasDefaultMethod reports whether an interface declares a concrete instance
+// method (a default method), which makes initializing it part of initializing
+// implementing classes.
+func hasDefaultMethod(ci *ClassInfo) bool {
+	if ci == nil || !ci.IsIface || ci.CF == nil {
+		return false
+	}
+	for _, m := range ci.CF.Methods {
+		if m.AccessFlags&(classfile.AccStatic|classfile.AccAbstract|classfile.AccPrivate) != 0 {
+			continue
+		}
+		if m.Name == "<clinit>" || m.Name == "<init>" || m.Code == nil {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// defaultInitIfaces returns the superinterfaces in a class's hierarchy that
+// declare default methods, ordered so superinterfaces precede subinterfaces.
+// Initializing an interface itself does not initialize its superinterfaces,
+// so interfaces return nil.
+func (w *World) defaultInitIfaces(ci *ClassInfo) []*ClassInfo {
+	if ci == nil || ci.IsIface {
+		return nil
+	}
+	seen := map[string]bool{}
+	done := map[string]bool{}
+	var out []*ClassInfo
+	var walkIface func(*ClassInfo)
+	walkIface = func(in *ClassInfo) {
+		if in == nil || seen[in.Name] {
+			return
+		}
+		seen[in.Name] = true
+		for _, sup := range in.Ifaces {
+			walkIface(sup)
+		}
+		if done[in.Name] {
+			return
+		}
+		done[in.Name] = true
+		if hasDefaultMethod(in) {
+			out = append(out, in)
+		}
+	}
+	for c := ci; c != nil; c = c.Sup {
+		for _, in := range c.Ifaces {
+			walkIface(in)
+		}
+	}
+	return out
+}
+
 func allIfaceMethods(ci *ClassInfo, seen map[string]bool) []*MethodInfo {
 	if seen[ci.Name] {
 		return nil
@@ -789,7 +907,7 @@ func allIfaceMethods(ci *ClassInfo, seen map[string]bool) []*MethodInfo {
 	var out []*MethodInfo
 	if ci.CF != nil {
 		for _, m := range ci.CF.Methods {
-			if m.AccessFlags&(classfile.AccStatic) != 0 {
+			if m.AccessFlags&(classfile.AccStatic|classfile.AccPrivate) != 0 {
 				continue
 			}
 			if m.Name == "<clinit>" || m.Name == "<init>" {
@@ -798,8 +916,13 @@ func allIfaceMethods(ci *ClassInfo, seen map[string]bool) []*MethodInfo {
 			out = append(out, ci.Methods[m.Name+m.Descriptor])
 		}
 	} else {
-		for _, m := range ci.Methods {
-			out = append(out, m)
+		keys := make([]string, 0, len(ci.Methods))
+		for k := range ci.Methods {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			out = append(out, ci.Methods[k])
 		}
 	}
 	for _, in := range ci.Ifaces {
@@ -808,17 +931,143 @@ func allIfaceMethods(ci *ClassInfo, seen map[string]bool) []*MethodInfo {
 	return out
 }
 
-// resolveVirtualMI finds the implementation method of name+desc.
+// resolveVirtualMI finds the implementation method of name+desc. Class
+// methods (including inherited ones) take precedence over interface defaults;
+// if no class method exists, the maximally-specific default interface method
+// is selected.
 func (w *World) resolveVirtualMI(ci *ClassInfo, name, desc string) *MethodInfo {
 	for c := ci; c != nil; c = c.Sup {
 		if c.CF == nil && !c.Synthetic {
 			continue
 		}
-		if m, ok := c.Methods[name+desc]; ok && !m.Abstract && !m.Static {
+		if m, ok := c.Methods[name+desc]; ok && !m.Abstract && !m.Static &&
+			!isPrivateMethod(m) {
 			return m
 		}
 	}
-	return nil
+	return w.resolveDefaultMI(ci, name, desc)
+}
+
+func isPrivateMethod(m *MethodInfo) bool {
+	return m != nil && m.M != nil && m.M.AccessFlags&classfile.AccPrivate != 0
+}
+
+// ifaceMethodDecl returns an interface's own non-static, non-private method
+// declaration for name+desc, including abstract redeclarations.
+func ifaceMethodDecl(ci *ClassInfo, name, desc string) *MethodInfo {
+	if ci == nil || !ci.IsIface || ci.CF == nil {
+		return nil
+	}
+	m := ci.Methods[name+desc]
+	if m == nil || m.Static || isPrivateMethod(m) {
+		return nil
+	}
+	if m.M == nil {
+		return nil
+	}
+	return m
+}
+
+// ifaceExtends reports whether sub is a (transitive) superinterface of sup.
+func ifaceExtends(sub, sup *ClassInfo) bool {
+	if sub == nil || sup == nil || sub == sup {
+		return false
+	}
+	seen := map[string]bool{}
+	var walk func(*ClassInfo) bool
+	walk = func(c *ClassInfo) bool {
+		if c == nil || seen[c.Name] {
+			return false
+		}
+		seen[c.Name] = true
+		for _, in := range c.Ifaces {
+			if in == nil {
+				continue
+			}
+			if in.Name == sup.Name {
+				return true
+			}
+			if walk(in) {
+				return true
+			}
+		}
+		return false
+	}
+	return walk(sub)
+}
+
+// resolveDefaultMI picks the unique maximally-specific default method from the
+// interfaces implemented by ci (or inherited from its superclasses). It returns
+// nil when no concrete default exists or when competing defaults are ambiguous.
+func (w *World) resolveDefaultMI(ci *ClassInfo, name, desc string) *MethodInfo {
+	if ci == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var ifaces []*ClassInfo
+	var walk func(*ClassInfo)
+	walk = func(c *ClassInfo) {
+		if c == nil {
+			return
+		}
+		for _, in := range c.Ifaces {
+			if in == nil || seen[in.Name] {
+				continue
+			}
+			seen[in.Name] = true
+			ifaces = append(ifaces, in)
+			walk(in)
+		}
+	}
+	if ci.IsIface {
+		seen[ci.Name] = true
+		ifaces = append(ifaces, ci)
+		walk(ci)
+	} else {
+		for c := ci; c != nil; c = c.Sup {
+			walk(c)
+		}
+	}
+	type decl struct {
+		iface *ClassInfo
+		mi    *MethodInfo
+	}
+	var decls []decl
+	for _, in := range ifaces {
+		if m := ifaceMethodDecl(in, name, desc); m != nil {
+			decls = append(decls, decl{iface: in, mi: m})
+		}
+	}
+	if len(decls) == 0 {
+		return nil
+	}
+	// Drop declarations shadowed by a more specific subinterface declaration.
+	var maximal []decl
+	for _, d := range decls {
+		shadowed := false
+		for _, other := range decls {
+			if other.iface != d.iface && ifaceExtends(other.iface, d.iface) {
+				shadowed = true
+				break
+			}
+		}
+		if !shadowed {
+			maximal = append(maximal, d)
+		}
+	}
+	var chosen *MethodInfo
+	for _, d := range maximal {
+		m := d.mi
+		if m.Abstract || m.M == nil || m.M.Code == nil {
+			continue
+		}
+		if chosen != nil && chosen != m {
+			// Multiple unrelated defaults: no unambiguous implementation.
+			return nil
+		}
+		chosen = m
+	}
+	return chosen
 }
 
 // resolveFinalizeMI finds the effective non-private finalize()V override.
@@ -835,20 +1084,19 @@ func (w *World) resolveFinalizeMI(ci *ClassInfo) *MethodInfo {
 	return nil
 }
 
-// resolveVirtual finds the implementation symbol of name+desc in ci's hierarchy.
+// resolveVirtual finds the implementation symbol of name+desc in ci's
+// hierarchy, including inherited default interface methods.
 func (w *World) resolveVirtual(ci *ClassInfo, name, desc string) string {
-	for c := ci; c != nil; c = c.Sup {
-		if c.CF == nil && !c.Synthetic {
-			continue
-		}
-		if m, ok := c.Methods[name+desc]; ok && !m.Abstract && !m.Static {
-			return m.Sym
-		}
+	if m := w.resolveVirtualMI(ci, name, desc); m != nil {
+		return m.Sym
 	}
 	return ""
 }
 
-// lookupMethod resolves a method reference from the constant pool.
+// lookupMethod resolves a method reference from the constant pool. Direct
+// class/interface declarations win; otherwise interface defaults are resolved
+// using maximally-specific interface rules, with a fallback to any inherited
+// interface declaration for abstract calls.
 func (w *World) lookupMethod(owner, name, desc string) (*MethodInfo, error) {
 	ci := w.mustClass(owner)
 	if ci == nil {
@@ -862,22 +1110,42 @@ func (w *World) lookupMethod(owner, name, desc string) (*MethodInfo, error) {
 			return m, nil
 		}
 	}
-	for _, in := range ci.Ifaces {
-		if m := findIfaceMethod(in, name, desc); m != nil {
+	if ci.IsIface {
+		if m := findIfaceMethod(ci, name, desc); m != nil {
 			return m, nil
+		}
+		return nil, fmt.Errorf("no method %s.%s%s", owner, name, desc)
+	}
+	if m := w.resolveDefaultMI(ci, name, desc); m != nil {
+		return m, nil
+	}
+	seen := map[string]bool{}
+	for c := ci; c != nil; c = c.Sup {
+		for _, in := range c.Ifaces {
+			if m := findIfaceMethodSeen(in, name, desc, seen); m != nil {
+				return m, nil
+			}
 		}
 	}
 	return nil, fmt.Errorf("no method %s.%s%s", owner, name, desc)
 }
 
 func findIfaceMethod(ci *ClassInfo, name, desc string) *MethodInfo {
+	return findIfaceMethodSeen(ci, name, desc, map[string]bool{})
+}
+
+func findIfaceMethodSeen(ci *ClassInfo, name, desc string, seen map[string]bool) *MethodInfo {
+	if ci == nil || seen[ci.Name] {
+		return nil
+	}
+	seen[ci.Name] = true
 	if ci.CF != nil {
 		if m, ok := ci.Methods[name+desc]; ok {
 			return m
 		}
 	}
 	for _, in := range ci.Ifaces {
-		if m := findIfaceMethod(in, name, desc); m != nil {
+		if m := findIfaceMethodSeen(in, name, desc, seen); m != nil {
 			return m
 		}
 	}
@@ -900,7 +1168,25 @@ func (w *World) StaticField(owner, name, desc string) (*StaticField, error) {
 	if ci == nil {
 		return nil, fmt.Errorf("unknown class %s", owner)
 	}
-	if sf, ok := ci.Statics[name+desc]; ok {
+	key := name + desc
+	seen := map[string]bool{}
+	var find func(*ClassInfo) *StaticField
+	find = func(c *ClassInfo) *StaticField {
+		if c == nil || seen[c.Name] {
+			return nil
+		}
+		seen[c.Name] = true
+		if sf, ok := c.Statics[key]; ok {
+			return sf
+		}
+		for _, in := range c.Ifaces {
+			if sf := find(in); sf != nil {
+				return sf
+			}
+		}
+		return find(c.Sup)
+	}
+	if sf := find(ci); sf != nil {
 		return sf, nil
 	}
 	return nil, fmt.Errorf("no static field %s.%s:%s", owner, name, desc)
@@ -974,6 +1260,8 @@ func permittedSym(name string) string { return "PERM_" + mangle(name) }
 func initFlagSym(name string) string { return "JC_IF_" + mangle(name) }
 
 func ensureSym(name string) string { return "JC_ENSURE_" + mangle(name) }
+
+func initBodySym(name string) string { return "JC_INIT_" + mangle(name) }
 
 func vtableSym(name string) string { return "VT_" + mangle(name) }
 
@@ -1059,5 +1347,6 @@ func referenced(cf *classfile.Class) []string {
 	for k := range set {
 		out = append(out, k)
 	}
+	sort.Strings(out)
 	return out
 }

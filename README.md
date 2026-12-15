@@ -89,6 +89,33 @@ The archive is rebuilt automatically when any runtime `.c`/`.h` changes. Host
 archives link against Boehm GC; cross-target archives are built with
 `-DJC_NO_GC` (see [Cross compilation](#cross-compilation)).
 
+### Link-time and profile-guided optimization
+
+`-lto` compiles the C runtime to LLVM bitcode, links it with the generated Java
+IR into one module, optimizes that module with `opt`, and emits the result. LLVM
+can then inline and specialize runtime helpers at their Java call sites.
+`-pgo` uses the same merged-bitcode path with profile instrumentation:
+
+```sh
+# LTO across generated IR and the C runtime
+./build/jc build -lto -o hello examples/hello/Hello.java
+
+# Instrumented build; writes hello-gen.profraw by default
+./build/jc build -pgo generate -o hello-gen examples/hello/Hello.java
+./hello-gen
+# For a custom path: -pgo-out /tmp/hello.profraw, or set LLVM_PROFILE_FILE.
+
+# Optimize using the profile (.profdata, .profraw, or a directory of .profraw)
+./build/jc build -pgo hello-gen.profraw -o hello-pgo examples/hello/Hello.java
+```
+
+`-pgo <path>` accepts `.profdata` files directly and merges `.profraw` input
+with `llvm-profdata` automatically. `-pgo auto` uses `default.pgo` if present.
+`-pgo-generate`, `-pgo-use <path>` and `-pgo-out <path>` are aliases for the
+corresponding forms. Profile generation requires the host target; `-lto` also
+supports cross targets through zig-compiled runtime bitcode. `-runtime-lib`
+cannot be combined with `-lto` or PGO.
+
 ### Value representation
 
 Every JVM local and operand stack slot is an `i64` LLVM alloca. Primitives use
@@ -247,7 +274,7 @@ Implemented as runtime intrinsics today:
 - `java.lang.Class.isInstance`, `isAssignableFrom`, `desiredAssertionStatus`
 - `Float`/`Double` bit conversions and comparisons
 - `java.lang.reflect.Array.getLength`
-- `java.lang.Throwable`: `<init>`, `getMessage`, `toString`, `printStackTrace`
+- `java.lang.Throwable`: `<init>`, `getMessage`, `getCause`/`initCause`, `toString`, `printStackTrace`; class initialization wraps failures in `ExceptionInInitializerError` and marks erroneous classes with `NoClassDefFoundError`
 - `java.lang.Class`: `getName`
 
 Everything else from the JDK is not available; calls fail at compile time with
@@ -328,8 +355,6 @@ x86_64/aarch64, FreeBSD x86_64, and riscv64/powerpc64le Linux.
 - Only `LambdaMetafactory`, `StringConcatFactory`, `ObjectMethods`,
   `ConstantBootstraps` and `SwitchBootstraps` bootstraps are lowered; other
   bootstraps are rejected at compile time.
-- Default interface methods are not invoked (only abstract interface methods
-  resolve through the itable).
 - Monitors live in a runtime side table keyed by object address; `synchronized`
   blocks and methods, `wait`/`notify` and cross-thread locking work. Executors,
   futures, `CompletableFuture` chains and `CountDownLatch` exist, as do
@@ -371,12 +396,17 @@ x86_64/aarch64, FreeBSD x86_64, and riscv64/powerpc64le Linux.
 scripts/fetch-test-jars.sh
 make verify        # gofmt check, go vet, full test suite
 make fuzz          # 30s class-file parser fuzzing
+make diff-fuzz     # seeded random Java programs diffed against HotSpot (N=40 SEED=1)
 make bench         # JBox2D benchmark (JVM vs native)
 ```
 
 `go test ./...` builds every example and every program in `testdata/corpus`
 with `javac`, runs them on the JVM and on the native binary, and compares
-results. The bundle test packages a jar and
+results. `TestDifferentialFuzz` generates seeded random Java programs and diffs
+their stdout and exit code against HotSpot (`JC_DIFF_FUZZ` and
+`JC_DIFF_FUZZ_SEED` override the count and base seed). `TestDeterministicBuild`
+rebuilds the same program from different source and output paths and requires
+byte-identical LLVM IR and binaries. The bundle test packages a jar and
 runs the bundled runtime. Tests skip when `javac`, `java`, `jlink` or `llc` are
 missing. `.github/workflows/ci.yml` runs the same on Linux and macOS.
 The repository is MIT licensed. `make install` installs `jc`, `libjc.a` and the

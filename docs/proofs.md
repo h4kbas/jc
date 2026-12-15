@@ -955,6 +955,60 @@ than allocation. `TestAllocationCache` checks object/array integrity, weak
 clearing for an object sharing a size class with live objects, and finalization;
 `TestReferencesAndFinalization` and `TestThreadGCStress` stay green.
 
+## Link-time optimization and PGO (W10)
+
+`-lto` compiles the runtime C sources to LLVM bitcode, links them with the
+generated Java IR into one module, runs `opt -O<level>`, then emits the object
+with `llc`. `-pgo generate` runs the same merged module through
+`pgo-instr-gen,instrprof`; the instrumented binary writes a `.profraw` file
+(default `<output>.profraw`, overridable with `-pgo-out` or
+`LLVM_PROFILE_FILE`). `-pgo <path>` accepts `.profdata`, or merges `.profraw`
+with `llvm-profdata`, and runs `pgo-instr-use` before the optimization pipeline.
+
+```
+$ ./build/jc build -lto -o hello-lto examples/hello/Hello.java
+$ ./hello-lto
+hello from jc
+$ ./build/jc build -pgo generate -o hello-gen examples/hello/Hello.java
+$ ./hello-gen
+hello from jc
+$ ls hello-gen.profraw
+$ ./build/jc build -pgo hello-gen.profraw -o hello-pgo examples/hello/Hello.java
+$ ./hello-pgo
+hello from jc
+```
+
+Methods with exception handlers keep local/stack slots volatile so LLVM's
+full optimizer cannot promote them to SSA values across `setjmp`/`longjmp`;
+`TestLTOAndPGO` builds and runs the LTO, instrumented and profile-optimized
+variants of a program with a live local across `try`/`catch` and a hot loop,
+and verifies the instrumented run creates its baked profile.
+
+## CHA calls, interface inline caches and bounds-check elimination (W10)
+
+Virtual call sites now also bind directly when every concrete subtype in the
+closed world resolves the method to the same implementation (for example an
+inherited base-class method shared by all subclasses). Remaining dynamic
+interface sites use a per-call-site inline cache: generated code atomically
+loads an immutable `{klass, fn}` entry, compares the receiver class, and calls
+the cached function pointer; only misses call `jc_ic_resolve`, which looks up
+the interface table and publishes the first entry without allocating on
+polymorphic misses.
+
+Bounds-check elimination is a conservative must-analysis over bytecode CFG
+states. It tracks non-negative int locals, `idx < array.length` facts from
+branch comparisons and int locals holding an array-length copy. Stores,
+increments that could wrap, ref reassignments and exception handler entries
+kill or omit facts. `arrayPtr` then drops the upper/lower check when proven and
+still keeps the null check and any unproven bound.
+
+`TestW10CallsAndBounds` verifies the IR: the CHA call is a direct
+`M_Base__shared` call, the interface call contains `@jc_ic_resolve`, the
+ascending loop `sum` has no `@jc_throw_index`, and unchecked `oob` retains it.
+`TestCorpus/DispatchBounds` compares polymorphic calls, inherited dispatch,
+ascending loops (direct length and length-local), writes and caught negative /
+upper-bound exceptions against HotSpot.
+
 ## LinkedBlockingDeque (W2 follow-up)
 
 ```
@@ -1641,3 +1695,137 @@ instructions are not lowered. `go test ./internal/compile` covers valid and
 malformed StackMapTables, branch/handler type mismatches, local type checks,
 uninitialized-object rules, unreachable code, stack/local limits and legacy
 version 49/50 behavior.
+
+## Default and static interface methods (W1)
+
+```
+$ ./build/jc build -o /tmp/iface testdata/corpus/InterfaceMethods.java && /tmp/iface
+hi a
+hi base-ivs|[hi chain]
+HELLO
+hi b!
+[hi chain!]:loud
+hi base-ivs|[hi chain]:hi child
+hi z
+muted m
+[muted chain]
+boxed/boxed
+sub-boxed/sub-boxed
+iface-default/iface-default
+override/override
+43
+1,2,registry:ok
+before=
+initial=1 log=Tracked,
+```
+
+Default methods are resolved through the class hierarchy first and then the
+maximally-specific default across transitively implemented interfaces, with
+abstract subinterface redeclarations shadowing inherited defaults. Both vtables
+(for `invokevirtual` on a class receiver) and itables (for `invokeinterface`)
+contain the resolved default symbol, and compiler-generated bridge methods in
+classes and interfaces dispatch to the overridden covariant method. Static
+interface methods lower as direct `invokestatic` calls with their declaring
+interface initialised. `invokespecial` for `Interface.super.m()` resolves the
+named interface method directly, while `super.m()` where a superclass only
+inherits a default resolves through the class's interface closure. Class
+initialisation also initialises superinterfaces that declare default methods
+(in superinterface-first order), while initialising an interface itself does
+not initialise its superinterfaces, matching HotSpot's clinit order (seen in
+the `Tracked` line).
+`TestCorpus/InterfaceMethods` compares every line and the exit code with the
+JVM.
+
+## Differential fuzzing and deterministic builds (W11)
+
+`TestDifferentialFuzz` generates seeded Java programs covering integer/long
+arithmetic, shifts, safe division, comparisons, branches, arrays, loops with
+break/continue, static helper methods and string operations, then requires
+HotSpot and native `jc` stdout and exit codes to match. `TestDeterministicBuild`
+builds the same source from different directories with different output names
+and compares the generated LLVM IR and final binaries byte-for-byte.
+
+```
+$ make diff-fuzz N=30 SEED=1
+...
+ok  	github.com/h4kbas/jc/internal/e2e
+```
+
+The LLVM module now emits a stable `source_filename = "jc"` instead of letting
+`llc` derive the STT_FILE symbol from the output-derived `.ll` path, so the
+object file and linked binary no longer vary with the `-o` name. On macOS Apple
+ld64 hashes the output leaf filename into `LC_UUID` and uses it as the ad-hoc
+code-signing identifier. `jc` links through a fixed leaf name in a temporary
+sibling directory, passes `-install_name jc` to pin the signing identifier, and
+renames the result into place. The binary keeps its `LC_UUID` and ad-hoc
+signature, so modern dyld accepts it while artifacts stay byte-identical across
+output names. `TestDeterministicBuild` also executes the resulting binary to
+catch linker/signature regressions.
+
+## Shutdown hooks and uncaught handlers (W2)
+
+```
+$ ./build/jc build -o hooks testdata/corpus/ShutdownHooks.java && ./hooks
+removed=true
+again=false
+dup
+null
+default-same=true
+default-cleared=true
+main-done
+sub-hook:exit-hook
+```
+
+`Runtime.addShutdownHook`/`removeShutdownHook` maintain an identity set of
+unstarted `Thread` hooks and reject null, duplicate, already-started and
+shutdown-in-progress calls. Hook threads run through the same virtual/interface
+`run()` dispatch as normal threads; the runner catches and reports hook
+exceptions so remaining hooks still execute. `System.exit(code)` runs hooks
+before `exit(code)`, normal return from `main` runs them via `jc_shutdown` before
+returning 0, and the default uncaught exception handler is consulted for the
+main thread and for worker threads (worker failures terminate only that thread;
+main failures exit 1 after hooks). `TestCorpus/{ShutdownHooks,ExitOrdering,
+UncaughtHandler,HookFailure}` compare stdout and exit status with HotSpot.
+
+## Class initialization edge cases (W2)
+
+```
+$ ./build/jc build -o /tmp/classinit testdata/corpus/ClassInit.java && /tmp/classinit
+self=0/42 log=SelfRec,
+cycle=5/5 log=CycleB,CycleA,
+conc=99/99 log=Slow,
+fail1=java.lang.ExceptionInInitializerError/null/true/y/java.lang.IllegalStateException:clinit boom
+fail2=java.lang.NoClassDefFoundError/Could not initialize class ClassInit$Failing/true/true
+err1=java.lang.AssertionError/error boom/true
+err2=java.lang.NoClassDefFoundError/Could not initialize class ClassInit$FailingError
+sub1=java.lang.ExceptionInInitializerError/java.lang.IllegalArgumentException:base boom
+sub2=java.lang.NoClassDefFoundError/Could not initialize class ClassInit$BadSub
+base=java.lang.NoClassDefFoundError/Could not initialize class ClassInit$BadBase
+badLog=
+implNo=ImplNoDefault,
+implWith=WithDefault,ImplWithDefault,
+subNo=1 log=SubNoDefault,
+subWith=1 log=SubWithDefault,
+noDef=1 log=NoDefault,
+implChain=BaseDefault,MidDefault,ImplChain,
+inheritedIface=1 log=ParentField,
+inheritedClass=1 log=BaseField,
+```
+
+`jc_ensure_class` keeps a per-class state record (uninitialized, running with
+owner thread, done, failed) and holds no lock while the initializer body runs.
+Recursive requests on the owning thread return immediately, other threads wait
+on a condition variable, and superclass/default-interface initialization runs
+before `<clinit>`. A failure records the error as erroneous state: subsequent
+active use throws `NoClassDefFoundError` with `Could not initialize class ...`;
+the first failure rethrows `Error` subclasses unchanged and wraps other
+throwables in `ExceptionInInitializerError` with the original cause.
+`Throwable.getCause`/`initCause` and
+`ExceptionInInitializerError.getException` are available to inspect the wrap.
+Interface initialization does not initialize superinterfaces, while class
+initialization initializes only superinterfaces that declare default methods
+in superinterface-first order. Inherited static field access triggers
+initialization of the declaring class/interface, and reflective class
+initialization (`Class.forName` with initialize=true, static member access)
+uses the same state machine. `TestCorpus/ClassInit` compares every line and
+the exit code with the JVM.

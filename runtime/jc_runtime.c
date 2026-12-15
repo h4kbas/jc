@@ -352,11 +352,130 @@ void jc_init(void) {
   jc_ref_init();
 }
 
-void jc_exit(int32_t code) {
+typedef struct jc_shutdown_hook {
+  int64_t thread;
+  struct jc_shutdown_hook *next;
+} jc_shutdown_hook;
+
+static pthread_mutex_t g_shutdown_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_shutdown_cv = PTHREAD_COND_INITIALIZER;
+/* 0 = running, 1 = hooks running, 2 = hooks complete */
+static int32_t g_shutdown_state;
+static jc_shutdown_hook *g_hook_head;
+static jc_shutdown_hook *g_hook_tail;
+static _Thread_local int32_t tls_in_shutdown_hook;
+
+void jc_shutdown(void) {
+  pthread_mutex_lock(&g_shutdown_lock);
+  if (g_shutdown_state == 0) {
+    g_shutdown_state = 1;
+    jc_shutdown_hook *hooks = g_hook_head;
+    g_hook_head = NULL;
+    g_hook_tail = NULL;
+    pthread_mutex_unlock(&g_shutdown_lock);
+    for (jc_shutdown_hook *h = hooks; h != NULL;) {
+      jc_shutdown_hook *next = h->next;
+      int32_t prev = tls_in_shutdown_hook;
+      tls_in_shutdown_hook = 1;
+      jc_thread_run_hook(h->thread);
+      tls_in_shutdown_hook = prev;
+      h = next;
+    }
+    pthread_mutex_lock(&g_shutdown_lock);
+    g_shutdown_state = 2;
+    pthread_cond_broadcast(&g_shutdown_cv);
+    pthread_mutex_unlock(&g_shutdown_lock);
+  } else if (g_shutdown_state == 1) {
+    if (!tls_in_shutdown_hook) {
+      while (g_shutdown_state != 2) pthread_cond_wait(&g_shutdown_cv, &g_shutdown_lock);
+    }
+    pthread_mutex_unlock(&g_shutdown_lock);
+    fflush(stdout);
+    fflush(stderr);
+    return;
+  } else {
+    pthread_mutex_unlock(&g_shutdown_lock);
+  }
   fflush(stdout);
   fflush(stderr);
+}
+
+void jc_exit(int32_t code) {
+  jc_shutdown();
   GC_gcollect();
   exit(code);
+}
+
+int64_t jc_runtime_getRuntime(void) {
+  static int64_t instance;
+  if (instance == 0) {
+    jc_class *k = jc_class_for_name("java/lang/Runtime");
+    instance = (int64_t)(intptr_t)jc_alloc(k);
+  }
+  return instance;
+}
+
+void jc_runtime_addShutdownHook(int64_t runtime, int64_t hook) {
+  (void)runtime;
+  if (hook == 0) {
+    jc_throw_null();
+    return;
+  }
+  pthread_mutex_lock(&g_shutdown_lock);
+  if (g_shutdown_state != 0) {
+    pthread_mutex_unlock(&g_shutdown_lock);
+    jc_throw_class(jc_class_for_name("java/lang/IllegalStateException"), "Shutdown in progress");
+    return;
+  }
+  if (jc_thread_wasStarted(hook)) {
+    pthread_mutex_unlock(&g_shutdown_lock);
+    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "Hook already started");
+    return;
+  }
+  for (jc_shutdown_hook *h = g_hook_head; h != NULL; h = h->next) {
+    if (h->thread == hook) {
+      pthread_mutex_unlock(&g_shutdown_lock);
+      jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "Hook already registered");
+      return;
+    }
+  }
+  jc_shutdown_hook *h = (jc_shutdown_hook *)GC_MALLOC(sizeof(jc_shutdown_hook));
+  h->thread = hook;
+  h->next = NULL;
+  if (g_hook_tail != NULL) g_hook_tail->next = h;
+  else g_hook_head = h;
+  g_hook_tail = h;
+  pthread_mutex_unlock(&g_shutdown_lock);
+}
+
+int32_t jc_runtime_removeShutdownHook(int64_t runtime, int64_t hook) {
+  (void)runtime;
+  if (hook == 0) {
+    jc_throw_null();
+    return 0;
+  }
+  pthread_mutex_lock(&g_shutdown_lock);
+  if (g_shutdown_state != 0) {
+    pthread_mutex_unlock(&g_shutdown_lock);
+    jc_throw_class(jc_class_for_name("java/lang/IllegalStateException"), "Shutdown in progress");
+    return 0;
+  }
+  jc_shutdown_hook **pp = &g_hook_head;
+  jc_shutdown_hook *prev = NULL;
+  int32_t found = 0;
+  while (*pp != NULL) {
+    if ((*pp)->thread == hook) {
+      jc_shutdown_hook *dead = *pp;
+      *pp = dead->next;
+      if (g_hook_tail == dead) g_hook_tail = prev;
+      found = 1;
+      break;
+    }
+    prev = *pp;
+    pp = &(*pp)->next;
+  }
+  pthread_mutex_unlock(&g_shutdown_lock);
+  return found;
 }
 
 /* ---------------------------------------------------------------- alloc */
@@ -888,6 +1007,34 @@ void *jc_itab_lookup(jc_class *k, jc_class *iface, const char *name, const char 
   if (fn) return fn;
   fprintf(stderr, "jc: no interface implementation of %s.%s%s\n", iface->name, name, desc);
   abort();
+}
+
+/* Per-call-site inline cache entries. The generated code reads the published
+   entry atomically, compares its receiver class, and loads the function
+   pointer; only misses call back into this resolver. A site keeps its first
+   cached receiver class, so polymorphic sites miss without allocating. */
+typedef struct jc_ic_entry {
+  jc_class *klass;
+  void *fn;
+} jc_ic_entry;
+
+void *jc_ic_resolve(jc_class *k, jc_class *iface, const char *name, const char *desc, void **cache) {
+  jc_ic_entry *e = __atomic_load_n((jc_ic_entry **)cache, __ATOMIC_ACQUIRE);
+  if (e && e->klass == k) return e->fn;
+  void *fn = jc_itab_lookup(k, iface, name, desc);
+  if (!e) {
+    jc_ic_entry *n = (jc_ic_entry *)GC_MALLOC(sizeof(jc_ic_entry));
+    n->klass = k;
+    n->fn = fn;
+    jc_ic_entry *expected = NULL;
+    if (!__atomic_compare_exchange_n((jc_ic_entry **)cache, &expected, n, 0,
+                                     __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)) {
+      /* Another thread installed an entry; if it is the same class its
+         function pointer is identical, otherwise keep resolving dynamically. */
+      if (expected && expected->klass == k) return expected->fn;
+    }
+  }
+  return fn;
 }
 
 /* ---------------------------------------------------------------- strings */
@@ -3637,9 +3784,29 @@ void jc_print_uncaught(int64_t thread, int64_t obj) {
   fputc('\n', stderr);
 }
 
+static void report_uncaught(int64_t obj) {
+  fflush(stdout);
+  int64_t cur = 0;
+  if (jc_class_for_name("java/lang/Thread") != NULL) cur = jc_thread_current();
+  jc_thread_dispatch_uncaught(cur, obj);
+}
+
+void jc_run_caught(void (*fn)(int64_t), int64_t arg) {
+  jc_frame *f = jc_frame_push();
+  jc_frame_arm();
+  if (setjmp(f->env) == 0) {
+    fn(arg);
+    if (g_frames == f) jc_frame_pop();
+  } else {
+    int64_t ex = jc_take_pending();
+    free(f);
+    report_uncaught(ex);
+  }
+}
+
 static void uncaught(int64_t obj) {
-  jc_thread_dispatch_uncaught(jc_thread_current(), obj);
-  exit(1);
+  report_uncaught(obj);
+  jc_exit(1);
 }
 
 void jc_throw(int64_t obj) {
@@ -3698,6 +3865,140 @@ void jc_rethrow(void) {
   longjmp(f->env, 1);
 }
 
+/* ------------------------------------------------------ class initialization */
+
+enum {
+  JC_INIT_UNINITIALIZED = 0,
+  JC_INIT_RUNNING = 1,
+  JC_INIT_DONE = 2,
+  JC_INIT_FAILED = 3
+};
+
+typedef struct jc_init_rec {
+  jc_class *cls;
+  pthread_mutex_t mu;
+  pthread_cond_t cv;
+  int32_t state;
+  pthread_t owner;
+  int64_t error;
+  struct jc_init_rec *next;
+} jc_init_rec;
+
+static pthread_mutex_t g_init_table_mu = PTHREAD_MUTEX_INITIALIZER;
+static jc_init_rec *g_init_recs;
+
+static jc_init_rec *init_rec_for(jc_class *k) {
+  pthread_mutex_lock(&g_init_table_mu);
+  jc_init_rec *rec = g_init_recs;
+  while (rec != NULL && rec->cls != k) rec = rec->next;
+  if (rec == NULL) {
+    rec = (jc_init_rec *)GC_MALLOC(sizeof(jc_init_rec));
+    memset(rec, 0, sizeof *rec);
+    rec->cls = k;
+    pthread_mutex_init(&rec->mu, NULL);
+    pthread_cond_init(&rec->cv, NULL);
+    rec->state = JC_INIT_UNINITIALIZED;
+    rec->next = g_init_recs;
+    g_init_recs = rec;
+  }
+  pthread_mutex_unlock(&g_init_table_mu);
+  return rec;
+}
+
+/* append_name copies a class name into buf, replacing '/' with '.'. */
+static void append_dotted(char *buf, size_t cap, const char *name) {
+  size_t i = 0;
+  if (name == NULL) name = "?";
+  for (; name[i] != '\0' && i + 1 < cap; i++) {
+    buf[i] = name[i] == '/' ? '.' : name[i];
+  }
+  buf[i] = '\0';
+}
+
+static void throw_class_init_failed(jc_class *k, int64_t cause) {
+  jc_class *ek = jc_class_for_name("java/lang/NoClassDefFoundError");
+  if (ek == NULL) ek = jc_class_for_name("java/lang/Error");
+  jc_throwable *t = (jc_throwable *)jc_alloc(ek);
+  char buf[512] = "Could not initialize class ";
+  size_t base = strlen(buf);
+  append_dotted(buf + base, sizeof(buf) - base, k ? k->name : "?");
+  t->message = (jc_string *)(intptr_t)jc_string_from_utf8(buf, (int32_t)strlen(buf));
+  t->cause = (jc_throwable *)(intptr_t)cause;
+  jc_throw((int64_t)(intptr_t)t);
+}
+
+static int64_t wrap_class_init_error(int64_t exc) {
+  jc_class *err = jc_class_for_name("java/lang/Error");
+  if (err != NULL && jc_instanceof(exc, err)) return exc;
+  jc_class *eie = jc_class_for_name("java/lang/ExceptionInInitializerError");
+  if (eie == NULL) return exc;
+  jc_throwable *t = (jc_throwable *)jc_alloc(eie);
+  t->message = NULL;
+  t->cause = (jc_throwable *)(intptr_t)exc;
+  return (int64_t)(intptr_t)t;
+}
+
+/* jc_ensure_class initializes a class or interface exactly once, following
+ * the JLS procedure: recursive requests on the initializing thread return,
+ * other threads wait, superclasses/default interfaces run before <clinit>,
+ * failures mark the class erroneous, and non-Error throws are wrapped in
+ * ExceptionInInitializerError. Locks are per class and released while the
+ * initializer body runs, so superclass/interface initialization cannot form
+ * implementation lock cycles. */
+void jc_ensure_class(jc_class *k) {
+  if (k == NULL || k->init == NULL) return;
+  jc_init_rec *rec = init_rec_for(k);
+  pthread_mutex_lock(&rec->mu);
+  for (;;) {
+    if (rec->state == JC_INIT_DONE) {
+      pthread_mutex_unlock(&rec->mu);
+      return;
+    }
+    if (rec->state == JC_INIT_FAILED) {
+      int64_t cause = rec->error;
+      pthread_mutex_unlock(&rec->mu);
+      throw_class_init_failed(k, cause);
+      return;
+    }
+    if (rec->state == JC_INIT_RUNNING) {
+      if (pthread_equal(rec->owner, pthread_self())) {
+        pthread_mutex_unlock(&rec->mu);
+        return;
+      }
+      pthread_cond_wait(&rec->cv, &rec->mu);
+      continue;
+    }
+    rec->state = JC_INIT_RUNNING;
+    rec->owner = pthread_self();
+    void (*body)(void) = k->init;
+    pthread_mutex_unlock(&rec->mu);
+
+    jc_frame *f = (jc_frame *)jc_frame_push();
+    jc_frame_arm();
+    int r = setjmp(f->env);
+    if (r == 0) {
+      body();
+      jc_frame_pop();
+      pthread_mutex_lock(&rec->mu);
+      rec->state = JC_INIT_DONE;
+      pthread_cond_broadcast(&rec->cv);
+      pthread_mutex_unlock(&rec->mu);
+      return;
+    }
+    /* jc_throw already removed the frame from the active stack. */
+    free(f);
+    int64_t exc = jc_take_pending();
+    int64_t wrapped = wrap_class_init_error(exc);
+    pthread_mutex_lock(&rec->mu);
+    rec->state = JC_INIT_FAILED;
+    rec->error = wrapped;
+    pthread_cond_broadcast(&rec->cv);
+    pthread_mutex_unlock(&rec->mu);
+    jc_throw(wrapped);
+    return;
+  }
+}
+
 void jc_throwable_init(int64_t obj, int64_t msg) {
   jc_throwable *t = (jc_throwable *)(intptr_t)obj;
   t->message = (jc_string *)(intptr_t)msg;
@@ -3706,6 +4007,12 @@ void jc_throwable_init(int64_t obj, int64_t msg) {
 void jc_throwable_init_cause(int64_t obj, int64_t msg, int64_t cause) {
   jc_throwable *t = (jc_throwable *)(intptr_t)obj;
   t->message = (jc_string *)(intptr_t)msg;
+  t->cause = (jc_throwable *)(intptr_t)cause;
+}
+
+void jc_eie_init_cause(int64_t obj, int64_t cause) {
+  jc_throwable *t = (jc_throwable *)(intptr_t)obj;
+  t->message = NULL;
   t->cause = (jc_throwable *)(intptr_t)cause;
 }
 
@@ -3737,6 +4044,22 @@ int64_t jc_throwable_getSuppressed(int64_t obj) {
 int64_t jc_throwable_getMessage(int64_t obj) {
   if (obj == 0) jc_throw_null();
   return (int64_t)(intptr_t)((jc_throwable *)(intptr_t)obj)->message;
+}
+
+int64_t jc_throwable_getCause(int64_t obj) {
+  if (obj == 0) jc_throw_null();
+  return (int64_t)(intptr_t)((jc_throwable *)(intptr_t)obj)->cause;
+}
+
+int64_t jc_throwable_initCause(int64_t obj, int64_t cause) {
+  if (obj == 0) jc_throw_null();
+  jc_throwable *t = (jc_throwable *)(intptr_t)obj;
+  if (t->cause != NULL) {
+    jc_throw_class(jc_class_for_name("java/lang/IllegalStateException"), "cause already initialized");
+    return 0;
+  }
+  t->cause = (jc_throwable *)(intptr_t)cause;
+  return obj;
 }
 
 void jc_print_stack_trace(int64_t obj) {

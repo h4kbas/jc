@@ -30,14 +30,22 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		queue = append(queue, mi)
 	}
 	addInit := func(ci *ClassInfo) {
-		for c := ci; c != nil && c.CF != nil; c = c.Sup {
-			if w.InitSet[c.Name] {
-				break
+		mark := func(c *ClassInfo) {
+			if c == nil || c.CF == nil || w.InitSet[c.Name] {
+				return
 			}
 			w.InitSet[c.Name] = true
 			if c.Clinit != "" {
 				add(c.Methods["<clinit>()V"])
 			}
+		}
+		for c := ci; c != nil && c.CF != nil; c = c.Sup {
+			mark(c)
+		}
+		// Initializing a class or interface also initializes its
+		// superinterfaces that declare default methods.
+		for _, in := range w.defaultInitIfaces(ci) {
+			mark(in)
 		}
 	}
 
@@ -84,12 +92,15 @@ func (w *World) Reachable(entry *MethodInfo) error {
 					w.mustClass("java/lang/Thread")
 					w.mustClass("java/lang/Runnable")
 					w.mustClass("java/lang/Thread$UncaughtExceptionHandler")
-				case "jc_thread_setUncaughtExceptionHandler", "jc_thread_setDefaultUncaughtExceptionHandler":
+				case "jc_runtime_addShutdownHook":
+					addImpls("run", "()V")
+					w.mustClass("java/lang/Thread")
+					w.mustClass("java/lang/Runnable")
+				case "jc_thread_setUncaughtExceptionHandler", "jc_thread_setDefaultUncaughtExceptionHandler",
+					"jc_threadgroup_uncaughtException":
 					addImpls("uncaughtException", "(Ljava/lang/Thread;Ljava/lang/Throwable;)V")
 					w.mustClass("java/lang/Thread$UncaughtExceptionHandler")
-				case "jc_threadgroup_uncaughtException":
-					addImpls("uncaughtException", "(Ljava/lang/Thread;Ljava/lang/Throwable;)V")
-					w.mustClass("java/lang/Thread$UncaughtExceptionHandler")
+					w.mustClass("java/lang/Thread")
 				case "jc_print_stack_trace", "jc_throwable_getStackTrace":
 					w.Traces = true
 				}
@@ -255,6 +266,12 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							intr.Sym == "jc_threadgroup_uncaughtException" {
 							addImpls("uncaughtException", "(Ljava/lang/Thread;Ljava/lang/Throwable;)V")
 							w.mustClass("java/lang/Thread$UncaughtExceptionHandler")
+							w.mustClass("java/lang/Thread")
+						}
+						if intr.Sym == "jc_runtime_addShutdownHook" {
+							addImpls("run", "()V")
+							w.mustClass("java/lang/Thread")
+							w.mustClass("java/lang/Runnable")
 						}
 						// Sorting calls Comparable.compareTo dynamically.
 						if intr.Sym == "jc_arrays_sort_obj_cmp" || intr.Sym == "jc_arrays_sort_obj_cmp_all" {
@@ -504,9 +521,8 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						continue
 					}
 					if ci := w.mustClass(owner); ci != nil {
-						addInit(ci)
-						if _, err := w.StaticField(owner, name, desc); err != nil {
-							continue
+						if sf, err := w.StaticField(owner, name, desc); err == nil {
+							addInit(sf.Owner)
 						}
 					}
 				case classfile.OpNew:
