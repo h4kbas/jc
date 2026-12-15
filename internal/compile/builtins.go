@@ -97,7 +97,7 @@ func init() {
 		"java/util/zip/InflaterInputStream":                           {Name: "java/util/zip/InflaterInputStream", Super: "java/io/InputStream", Size: 16},
 		"java/util/zip/GZIPInputStream":                               {Name: "java/util/zip/GZIPInputStream", Super: "java/util/zip/InflaterInputStream", Size: 16},
 		"java/util/zip/Adler32":                                       {Name: "java/util/zip/Adler32", Super: "java/lang/Object", Size: 16},
-		"java/util/TreeMap":                                           {Name: "java/util/TreeMap", Super: "java/lang/Object", Size: 48},
+		"java/util/TreeMap":                                           {Name: "java/util/TreeMap", Super: "java/lang/Object", Size: 88},
 		"java/util/TreeSet":                                           {Name: "java/util/TreeSet", Super: "java/lang/Object", Size: 16},
 		"java/util/LinkedList":                                        {Name: "java/util/LinkedList", Super: "java/lang/Object", Size: 24},
 		"java/util/ArrayDeque":                                        {Name: "java/util/ArrayDeque", Super: "java/lang/Object", Size: 24},
@@ -920,7 +920,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/lang/Long", "min", "(JJ)J", &Intrinsic{Sym: "jc_math_min_l", Ret: "i64", Params: []string{"i64", "i64"}})
 
 	// Sorted collections: TreeMap keeps keys in order, TreeSet wraps one.
-	treeReq := []string{"java/util/TreeMap", "java/util/TreeSet", "java/util/Comparator", "java/util/NoSuchElementException", "java/util/Set", "java/util/Iterator"}
+	treeReq := []string{"java/util/TreeMap", "java/util/TreeSet", "java/util/Comparator", "java/util/NoSuchElementException", "java/util/Set", "java/util/Iterator", "java/lang/IllegalArgumentException"}
 	add("java/util/TreeMap", "<init>", "()V", &Intrinsic{Sym: "jc_tree_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: treeReq})
 	add("java/util/TreeMap", "<init>", "(Ljava/util/Comparator;)V", &Intrinsic{Sym: "jc_tree_init_cmp", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: treeReq})
 	add("java/util/TreeMap", "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_tree_put", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: treeReq})
@@ -962,6 +962,36 @@ func buildIntrinsics() map[string]*Intrinsic {
 			&Intrinsic{Sym: "jc_tree_values", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: treeReq})
 		add(treeOwner, "toString", "()Ljava/lang/String;",
 			&Intrinsic{Sym: "jc_map_to_string", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	}
+	for _, treeOwner := range []string{"java/util/TreeMap", "java/util/NavigableMap", "java/util/SortedMap"} {
+		add(treeOwner, "putAll", "(Ljava/util/Map;)V",
+			&Intrinsic{Sym: "jc_map_put_all", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+		add(treeOwner, "containsValue", "(Ljava/lang/Object;)Z",
+			&Intrinsic{Sym: "jc_map_contains_value", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+		add(treeOwner, "remove", "(Ljava/lang/Object;Ljava/lang/Object;)Z",
+			&Intrinsic{Sym: "jc_map_remove_kv", Ret: "i32", Params: []string{"i64", "i64", "i64"}, Instance: true})
+		add(treeOwner, "putIfAbsent", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_map_putIfAbsent", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true})
+		add(treeOwner, "replace", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_map_replace", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true})
+		add(treeOwner, "replace", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Z",
+			&Intrinsic{Sym: "jc_map_replace_kvv", Ret: "i32", Params: []string{"i64", "i64", "i64", "i64"}, Instance: true})
+		add(treeOwner, "computeIfAbsent", "(Ljava/lang/Object;Ljava/util/function/Function;)Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_map_computeIfAbsent", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: []string{"java/util/function/Function"}})
+		add(treeOwner, "computeIfPresent", "(Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_map_computeIfPresent", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: []string{"java/util/function/BiFunction"}})
+		add(treeOwner, "compute", "(Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_map_compute", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: []string{"java/util/function/BiFunction"}})
+		add(treeOwner, "merge", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_map_merge", Ret: "i64", Params: []string{"i64", "i64", "i64", "i64"}, Instance: true, Requires: []string{"java/util/function/BiFunction"}})
+		add(treeOwner, "forEach", "(Ljava/util/function/BiConsumer;)V",
+			&Intrinsic{Sym: "jc_map_forEach", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/util/function/BiConsumer"}})
+		add(treeOwner, "replaceAll", "(Ljava/util/function/BiFunction;)V",
+			&Intrinsic{Sym: "jc_map_replaceAll", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/util/function/BiFunction"}})
+	}
+	for _, treeOwner := range []string{"java/util/NavigableMap", "java/util/SortedMap"} {
+		add(treeOwner, "getOrDefault", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_map_get_or", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true})
 	}
 	for _, treeOwner := range []string{"java/util/TreeMap", "java/util/NavigableMap", "java/util/SortedMap"} {
 		add(treeOwner, "subMap", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/util/SortedMap;",

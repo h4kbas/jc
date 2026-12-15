@@ -3355,6 +3355,11 @@ int64_t jc_list_to_array(int64_t li, int64_t arr) {
 
 static int32_t is_tree_map(int64_t o);
 int64_t jc_tree_put(int64_t o, int64_t k, int64_t v);
+int64_t jc_tree_get(int64_t o, int64_t k);
+int64_t jc_tree_get_or(int64_t o, int64_t k, int64_t def);
+int32_t jc_tree_contains(int64_t o, int64_t k);
+int64_t jc_tree_remove(int64_t o, int64_t k);
+void jc_tree_clear(int64_t o);
 static int32_t key_equals(int64_t a, int64_t b) {
   if (a == b) return 1;
   if (a == 0 || b == 0) return 0;
@@ -3457,6 +3462,7 @@ int64_t jc_map_put(int64_t mi, int64_t k, int64_t v) {
 
 int64_t jc_map_get(int64_t mi, int64_t k) {
   if (mi == 0) jc_throw_null();
+  if (is_tree_map(mi)) return jc_tree_get(mi, k);
   jc_map *m = (jc_map *)(intptr_t)mi;
   int32_t i = map_find(m, k);
   return i >= 0 ? m->vals[i] : 0;
@@ -3464,11 +3470,13 @@ int64_t jc_map_get(int64_t mi, int64_t k) {
 
 int32_t jc_map_contains(int64_t mi, int64_t k) {
   if (mi == 0) jc_throw_null();
+  if (is_tree_map(mi)) return jc_tree_contains(mi, k);
   return map_find((jc_map *)(intptr_t)mi, k) >= 0 ? 1 : 0;
 }
 
 int64_t jc_map_remove(int64_t mi, int64_t k) {
   if (mi == 0) jc_throw_null();
+  if (is_tree_map(mi)) return jc_tree_remove(mi, k);
   jc_map *m = (jc_map *)(intptr_t)mi;
   int32_t i = map_find(m, k);
   if (i < 0) return 0;
@@ -3499,6 +3507,10 @@ int32_t jc_map_size(int64_t mi) {
 
 void jc_map_clear(int64_t mi) {
   if (mi == 0) jc_throw_null();
+  if (is_tree_map(mi)) {
+    jc_tree_clear(mi);
+    return;
+  }
   jc_map *m = (jc_map *)(intptr_t)mi;
   m->size = 0;
   if (m->idxcap > 0) memset(m->idx, 0, sizeof(int32_t) * (size_t)m->idxcap);
@@ -4324,6 +4336,8 @@ int64_t jc_list_to_string(int64_t li) {
 }
 
 int64_t jc_map_get_or(int64_t mi, int64_t k, int64_t def) {
+  if (mi == 0) jc_throw_null();
+  if (is_tree_map(mi)) return jc_tree_get_or(mi, k, def);
   int32_t i = map_find(native_map_of(mi), k);
   return i >= 0 ? ((jc_map *)(intptr_t)mi)->vals[i] : def;
 }
@@ -4350,26 +4364,23 @@ static void map_call_biconsumer(int64_t fn, int64_t a, int64_t b) {
 }
 
 int64_t jc_map_putIfAbsent(int64_t mi, int64_t k, int64_t v) {
-  jc_map *m = (jc_map *)(intptr_t)mi;
-  int32_t i = map_find(m, k);
-  if (i >= 0) return m->vals[i];
+  if (mi == 0) jc_throw_null();
+  if (jc_map_contains(mi, k)) return jc_map_get(mi, k);
   return jc_map_put(mi, k, v);
 }
 
 int64_t jc_map_computeIfAbsent(int64_t mi, int64_t k, int64_t fn) {
-  jc_map *m = (jc_map *)(intptr_t)mi;
-  int32_t i = map_find(m, k);
-  if (i >= 0) return m->vals[i];
+  if (mi == 0) jc_throw_null();
+  if (jc_map_contains(mi, k)) return jc_map_get(mi, k);
   int64_t v = map_call_fn1(fn, k);
   if (v != 0) jc_map_put(mi, k, v);
   return v;
 }
 
 int64_t jc_map_computeIfPresent(int64_t mi, int64_t k, int64_t fn) {
-  jc_map *m = (jc_map *)(intptr_t)mi;
-  int32_t i = map_find(m, k);
-  if (i < 0) return 0;
-  int64_t v = map_call_bifn(fn, k, m->vals[i]);
+  if (mi == 0) jc_throw_null();
+  if (!jc_map_contains(mi, k)) return 0;
+  int64_t v = map_call_bifn(fn, k, jc_map_get(mi, k));
   if (v == 0) {
     jc_map_remove(mi, k);
   } else {
@@ -4379,9 +4390,8 @@ int64_t jc_map_computeIfPresent(int64_t mi, int64_t k, int64_t fn) {
 }
 
 int64_t jc_map_compute(int64_t mi, int64_t k, int64_t fn) {
-  jc_map *m = (jc_map *)(intptr_t)mi;
-  int32_t i = map_find(m, k);
-  int64_t old = i >= 0 ? m->vals[i] : 0;
+  if (mi == 0) jc_throw_null();
+  int64_t old = jc_map_contains(mi, k) ? jc_map_get(mi, k) : 0;
   int64_t v = map_call_bifn(fn, k, old);
   if (v == 0) {
     jc_map_remove(mi, k);
@@ -4392,13 +4402,12 @@ int64_t jc_map_compute(int64_t mi, int64_t k, int64_t fn) {
 }
 
 int64_t jc_map_merge(int64_t mi, int64_t k, int64_t v, int64_t fn) {
-  jc_map *m = (jc_map *)(intptr_t)mi;
-  int32_t i = map_find(m, k);
-  if (i < 0) {
+  if (mi == 0) jc_throw_null();
+  if (!jc_map_contains(mi, k)) {
     if (v != 0) jc_map_put(mi, k, v);
     return v;
   }
-  int64_t nv = map_call_bifn(fn, m->vals[i], v);
+  int64_t nv = map_call_bifn(fn, jc_map_get(mi, k), v);
   if (nv == 0) {
     jc_map_remove(mi, k);
   } else {
@@ -4408,19 +4417,19 @@ int64_t jc_map_merge(int64_t mi, int64_t k, int64_t v, int64_t fn) {
 }
 
 int64_t jc_map_replace(int64_t mi, int64_t k, int64_t v) {
-  jc_map *m = (jc_map *)(intptr_t)mi;
-  int32_t i = map_find(m, k);
-  if (i < 0) return 0;
-  int64_t old = m->vals[i];
-  m->vals[i] = v;
+  if (mi == 0) jc_throw_null();
+  if (!jc_map_contains(mi, k)) return 0;
+  int64_t old = jc_map_get(mi, k);
+  jc_map_put(mi, k, v);
   return old;
 }
 
 int32_t jc_map_replace_kvv(int64_t mi, int64_t k, int64_t expect, int64_t v) {
-  jc_map *m = (jc_map *)(intptr_t)mi;
-  int32_t i = map_find(m, k);
-  if (i < 0 || !key_equals(m->vals[i], expect)) return 0;
-  m->vals[i] = v;
+  if (mi == 0) jc_throw_null();
+  if (!jc_map_contains(mi, k)) return 0;
+  int64_t old = jc_map_get(mi, k);
+  if (!key_equals(old, expect)) return 0;
+  jc_map_put(mi, k, v);
   return 1;
 }
 
@@ -4430,6 +4439,18 @@ void jc_map_forEach(int64_t mi, int64_t fn) {
 }
 
 void jc_map_replaceAll(int64_t mi, int64_t fn) {
+  if (mi == 0) jc_throw_null();
+  if (is_tree_map(mi)) {
+    jc_map *m = (jc_map *)(intptr_t)mi;
+    int32_t n = m->size;
+    for (int32_t i = 0; i < n; i++) {
+      int64_t k = m->keys[i];
+      int64_t old = m->vals[i];
+      int64_t nv = map_call_bifn(fn, k, old);
+      jc_map_put(mi, k, nv);
+    }
+    return;
+  }
   jc_map *m = (jc_map *)(intptr_t)mi;
   for (int32_t i = 0; i < m->size; i++) {
     m->vals[i] = map_call_bifn(fn, m->keys[i], m->vals[i]);
@@ -4467,9 +4488,9 @@ int64_t jc_map_put_all(int64_t mi, int64_t other) {
 }
 
 int32_t jc_map_remove_kv(int64_t mi, int64_t k, int64_t v) {
-  jc_map *m = native_map_of(mi);
-  int32_t i = map_find(m, k);
-  if (i < 0 || !key_equals(m->vals[i], v)) return 0;
+  if (mi == 0) jc_throw_null();
+  if (!jc_map_contains(mi, k)) return 0;
+  if (!key_equals(jc_map_get(mi, k), v)) return 0;
   jc_map_remove(mi, k);
   return 1;
 }
@@ -4817,8 +4838,20 @@ typedef struct jc_treemap {
   int64_t *keys;
   int64_t *vals;
   int64_t cmp; /* Comparator object, 0 for natural ordering */
-  int32_t desc; /* 1 when this is a descendingMap view */
+  int32_t desc; /* 1 when this view iterates in descending order */
+  int32_t _pad;
+  int64_t root;      /* backing root object, 0 for a root map */
+  int64_t view_next; /* root: head of view list; view: next sibling */
+  int64_t from;      /* lower bound in root order */
+  int64_t to;        /* upper bound in root order */
+  int32_t flags;     /* TREE_HAS_FROM/FROM_INC/HAS_TO/TO_INC */
+  int32_t _pad2;
 } jc_treemap;
+
+#define TREE_HAS_FROM 1
+#define TREE_FROM_INC 2
+#define TREE_HAS_TO 4
+#define TREE_TO_INC 8
 
 int64_t jc_tree_put(int64_t o, int64_t k, int64_t v);
 
@@ -4832,16 +4865,18 @@ static jc_treemap *tree_of(int64_t o) {
   return (jc_treemap *)(intptr_t)o;
 }
 
+static jc_treemap *tree_root(jc_treemap *t) {
+  while (t->root != 0) t = (jc_treemap *)(intptr_t)t->root;
+  return t;
+}
+
+/* tree_compare orders keys using the backing comparator in ascending root order. */
 static int32_t tree_compare(jc_treemap *t, int64_t a, int64_t b) {
-  int32_t c;
-  if (t->cmp == 0) {
-    c = natural_compare(a, b);
-  } else {
-    jc_class *iface = jc_class_for_name("java/util/Comparator");
-    void *fn = jc_itab_lookup(jc_class_of(t->cmp), iface, "compare", "(Ljava/lang/Object;Ljava/lang/Object;)I");
-    c = ((int32_t (*)(int64_t, int64_t, int64_t))fn)(t->cmp, a, b);
-  }
-  return t->desc ? -c : c;
+  jc_treemap *r = tree_root(t);
+  if (r->cmp == 0) return natural_compare(a, b);
+  jc_class *iface = jc_class_for_name("java/util/Comparator");
+  void *fn = jc_itab_lookup(jc_class_of(r->cmp), iface, "compare", "(Ljava/lang/Object;Ljava/lang/Object;)I");
+  return ((int32_t (*)(int64_t, int64_t, int64_t))fn)(r->cmp, a, b);
 }
 
 static void tree_reset(jc_treemap *t, int64_t cmp) {
@@ -4851,6 +4886,13 @@ static void tree_reset(jc_treemap *t, int64_t cmp) {
   t->vals = NULL;
   t->cmp = cmp;
   t->desc = 0;
+  t->_pad = 0;
+  t->root = 0;
+  t->view_next = 0;
+  t->from = 0;
+  t->to = 0;
+  t->flags = 0;
+  t->_pad2 = 0;
 }
 
 void jc_tree_init(int64_t o) { tree_reset(tree_of(o), 0); }
@@ -4858,6 +4900,65 @@ void jc_tree_init(int64_t o) { tree_reset(tree_of(o), 0); }
 void jc_tree_init_cmp(int64_t o, int64_t cmp) {
   if (cmp == 0) jc_throw_null();
   tree_reset(tree_of(o), cmp);
+}
+
+static int32_t tree_key_in_range(jc_treemap *v, int64_t k) {
+  if (v->root == 0) return 1;
+  if (v->flags & TREE_HAS_FROM) {
+    int32_t c = tree_compare(v, k, v->from);
+    if (c < 0 || (c == 0 && !(v->flags & TREE_FROM_INC))) return 0;
+  }
+  if (v->flags & TREE_HAS_TO) {
+    int32_t c = tree_compare(v, k, v->to);
+    if (c > 0 || (c == 0 && !(v->flags & TREE_TO_INC))) return 0;
+  }
+  return 1;
+}
+
+static void tree_refresh_view(jc_treemap *v) {
+  jc_treemap *r = tree_root(v);
+  int32_t count = 0;
+  for (int32_t i = 0; i < r->size; i++) {
+    if (tree_key_in_range(v, r->keys[i])) count++;
+  }
+  if (count == 0) {
+    v->size = 0;
+    v->cap = 0;
+    v->keys = NULL;
+    v->vals = NULL;
+    return;
+  }
+  int64_t *keys = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)count);
+  int64_t *vals = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)count);
+  int32_t at = 0;
+  if (!v->desc) {
+    for (int32_t i = 0; i < r->size && at < count; i++) {
+      if (!tree_key_in_range(v, r->keys[i])) continue;
+      keys[at] = r->keys[i];
+      vals[at] = r->vals[i];
+      at++;
+    }
+  } else {
+    for (int32_t i = r->size; i-- > 0 && at < count;) {
+      if (!tree_key_in_range(v, r->keys[i])) continue;
+      keys[at] = r->keys[i];
+      vals[at] = r->vals[i];
+      at++;
+    }
+  }
+  v->size = count;
+  v->cap = count;
+  v->keys = keys;
+  v->vals = vals;
+}
+
+static void tree_refresh_all_views(jc_treemap *r) {
+  for (int64_t node = r->view_next; node != 0;) {
+    jc_treemap *v = (jc_treemap *)(intptr_t)node;
+    int64_t next = v->view_next;
+    tree_refresh_view(v);
+    node = next;
+  }
 }
 
 static void tree_grow(jc_treemap *t, int32_t need) {
@@ -4891,12 +4992,12 @@ static int32_t tree_search(jc_treemap *t, int64_t k) {
   return -(lo + 1);
 }
 
-int64_t jc_tree_put(int64_t o, int64_t k, int64_t v) {
-  jc_treemap *t = tree_of(o);
+static int64_t tree_put_raw(jc_treemap *t, int64_t k, int64_t v) {
   int32_t at = tree_search(t, k);
   if (at >= 0) {
     int64_t old = t->vals[at];
     t->vals[at] = v;
+    tree_refresh_all_views(t);
     return old;
   }
   int32_t ins = -at - 1;
@@ -4908,100 +5009,242 @@ int64_t jc_tree_put(int64_t o, int64_t k, int64_t v) {
   t->keys[ins] = k;
   t->vals[ins] = v;
   t->size++;
+  tree_refresh_all_views(t);
   return 0;
 }
 
-static int64_t tree_range(int64_t o, int32_t hasFrom, int64_t from, int32_t fromInc,
-                          int32_t hasTo, int64_t to, int32_t toInc) {
+int64_t jc_tree_put(int64_t o, int64_t k, int64_t v) {
   jc_treemap *t = tree_of(o);
-  jc_object *obj = (jc_object *)jc_alloc(jc_class_for_name("java/util/TreeMap"));
-  jc_treemap *dst = (jc_treemap *)(intptr_t)obj;
-  tree_reset(dst, t->cmp);
-  for (int32_t i = 0; i < t->size; i++) {
-    int64_t k = t->keys[i];
-    if (hasFrom) {
-      int32_t c = tree_compare(t, k, from);
-      if (c < 0 || (c == 0 && !fromInc)) continue;
+  if (t->root != 0) {
+    if (!tree_key_in_range(t, k)) {
+      jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "key out of range");
     }
-    if (hasTo) {
-      int32_t c = tree_compare(t, k, to);
-      if (c > 0 || (c == 0 && !toInc)) continue;
-    }
-    jc_tree_put((int64_t)(intptr_t)obj, k, t->vals[i]);
+    return tree_put_raw(tree_root(t), k, v);
   }
+  return tree_put_raw(t, k, v);
+}
+
+static int32_t tree_bound_allowed(jc_treemap *parent, int64_t key, int32_t inclusive) {
+  if (parent->root == 0) return 1;
+  if (parent->flags & TREE_HAS_FROM) {
+    int32_t c = tree_compare(parent, key, parent->from);
+    if (c < 0) return 0;
+    if (c == 0 && inclusive && !(parent->flags & TREE_FROM_INC)) return 0;
+  }
+  if (parent->flags & TREE_HAS_TO) {
+    int32_t c = tree_compare(parent, key, parent->to);
+    if (c > 0) return 0;
+    if (c == 0 && inclusive && !(parent->flags & TREE_TO_INC)) return 0;
+  }
+  return 1;
+}
+
+static int64_t tree_make_view(jc_treemap *parent, int32_t desc, int32_t reqFlags,
+                              int64_t reqFrom, int64_t reqTo) {
+  jc_treemap *root = tree_root(parent);
+  int64_t from = 0, to = 0;
+  int32_t flags = 0;
+  if (parent->root != 0) {
+    flags = parent->flags;
+    from = parent->from;
+    to = parent->to;
+  }
+  if (reqFlags & TREE_HAS_FROM) {
+    int32_t inc = (reqFlags & TREE_FROM_INC) != 0;
+    if (flags & TREE_HAS_FROM) {
+      int32_t c = tree_compare(parent, reqFrom, from);
+      if (c > 0) {
+        from = reqFrom;
+        flags = (flags & ~TREE_FROM_INC) | (inc ? TREE_FROM_INC : 0);
+      } else if (c == 0) {
+        int32_t both = ((flags & TREE_FROM_INC) != 0) && inc;
+        flags = (flags & ~TREE_FROM_INC) | (both ? TREE_FROM_INC : 0);
+      }
+    } else {
+      flags |= TREE_HAS_FROM;
+      from = reqFrom;
+      if (inc) flags |= TREE_FROM_INC;
+      else flags &= ~TREE_FROM_INC;
+    }
+  }
+  if (reqFlags & TREE_HAS_TO) {
+    int32_t inc = (reqFlags & TREE_TO_INC) != 0;
+    if (flags & TREE_HAS_TO) {
+      int32_t c = tree_compare(parent, reqTo, to);
+      if (c < 0) {
+        to = reqTo;
+        flags = (flags & ~TREE_TO_INC) | (inc ? TREE_TO_INC : 0);
+      } else if (c == 0) {
+        int32_t both = ((flags & TREE_TO_INC) != 0) && inc;
+        flags = (flags & ~TREE_TO_INC) | (both ? TREE_TO_INC : 0);
+      }
+    } else {
+      flags |= TREE_HAS_TO;
+      to = reqTo;
+      if (inc) flags |= TREE_TO_INC;
+      else flags &= ~TREE_TO_INC;
+    }
+  }
+  jc_object *obj = (jc_object *)jc_alloc(jc_class_for_name("java/util/TreeMap"));
+  jc_treemap *v = (jc_treemap *)(intptr_t)obj;
+  v->size = 0;
+  v->cap = 0;
+  v->keys = NULL;
+  v->vals = NULL;
+  v->cmp = root->cmp;
+  v->desc = desc;
+  v->_pad = 0;
+  v->root = (int64_t)(intptr_t)root;
+  v->view_next = root->view_next;
+  v->from = from;
+  v->to = to;
+  v->flags = flags;
+  v->_pad2 = 0;
+  root->view_next = (int64_t)(intptr_t)obj;
+  tree_refresh_view(v);
   return (int64_t)(intptr_t)obj;
 }
 
 int64_t jc_tree_sub_map(int64_t o, int64_t from, int32_t fromInc, int64_t to, int32_t toInc) {
   if (o == 0) jc_throw_null();
-  return tree_range(o, 1, from, fromInc, 1, to, toInc);
+  jc_treemap *p = tree_of(o);
+  if (!tree_bound_allowed(p, from, fromInc)) {
+    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "fromKey out of range");
+  }
+  if (!tree_bound_allowed(p, to, toInc)) {
+    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "toKey out of range");
+  }
+  int32_t c = tree_compare(p, from, to);
+  if ((!p->desc && c > 0) || (p->desc && c < 0)) {
+    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "fromKey > toKey");
+  }
+  int32_t flags;
+  int64_t lo, hi;
+  if (!p->desc) {
+    flags = TREE_HAS_FROM | TREE_HAS_TO | (fromInc ? TREE_FROM_INC : 0) | (toInc ? TREE_TO_INC : 0);
+    lo = from;
+    hi = to;
+  } else {
+    flags = TREE_HAS_FROM | TREE_HAS_TO | (toInc ? TREE_FROM_INC : 0) | (fromInc ? TREE_TO_INC : 0);
+    lo = to;
+    hi = from;
+  }
+  return tree_make_view(p, p->desc, flags, lo, hi);
 }
 
 int64_t jc_tree_sub_map_ii(int64_t o, int64_t from, int64_t to) {
   if (o == 0) jc_throw_null();
-  return tree_range(o, 1, from, 1, 1, to, 0);
+  return jc_tree_sub_map(o, from, 1, to, 0);
 }
 
 int64_t jc_tree_head_map_i(int64_t o, int64_t to) {
   if (o == 0) jc_throw_null();
-  return tree_range(o, 0, 0, 0, 1, to, 0);
+  return jc_tree_head_map(o, to, 0);
 }
 
 int64_t jc_tree_tail_map_i(int64_t o, int64_t from) {
   if (o == 0) jc_throw_null();
-  return tree_range(o, 1, from, 1, 0, 0, 0);
+  return jc_tree_tail_map(o, from, 1);
 }
 
 int64_t jc_tree_head_map(int64_t o, int64_t to, int32_t toInc) {
   if (o == 0) jc_throw_null();
-  return tree_range(o, 0, 0, 0, 1, to, toInc);
+  jc_treemap *p = tree_of(o);
+  if (!tree_bound_allowed(p, to, toInc)) {
+    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "toKey out of range");
+  }
+  if (!p->desc) {
+    int32_t flags = TREE_HAS_TO | (toInc ? TREE_TO_INC : 0);
+    return tree_make_view(p, p->desc, flags, 0, to);
+  }
+  int32_t flags = TREE_HAS_FROM | (toInc ? TREE_FROM_INC : 0);
+  return tree_make_view(p, p->desc, flags, to, 0);
 }
 
 int64_t jc_tree_tail_map(int64_t o, int64_t from, int32_t fromInc) {
   if (o == 0) jc_throw_null();
-  return tree_range(o, 1, from, fromInc, 0, 0, 0);
+  jc_treemap *p = tree_of(o);
+  if (!tree_bound_allowed(p, from, fromInc)) {
+    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "fromKey out of range");
+  }
+  if (!p->desc) {
+    int32_t flags = TREE_HAS_FROM | (fromInc ? TREE_FROM_INC : 0);
+    return tree_make_view(p, p->desc, flags, from, 0);
+  }
+  int32_t flags = TREE_HAS_TO | (fromInc ? TREE_TO_INC : 0);
+  return tree_make_view(p, p->desc, flags, 0, from);
 }
 
 int64_t jc_tree_descending_map(int64_t o) {
+  if (o == 0) jc_throw_null();
   jc_treemap *t = tree_of(o);
-  jc_object *obj = (jc_object *)jc_alloc(jc_class_for_name("java/util/TreeMap"));
-  jc_treemap *dst = (jc_treemap *)(intptr_t)obj;
-  tree_reset(dst, t->cmp);
-  dst->desc = !t->desc;
-  for (int32_t i = 0; i < t->size; i++) jc_tree_put((int64_t)(intptr_t)obj, t->keys[i], t->vals[i]);
-  return (int64_t)(intptr_t)obj;
+  int32_t flags = t->root != 0 ? t->flags : 0;
+  int64_t from = t->root != 0 ? t->from : 0;
+  int64_t to = t->root != 0 ? t->to : 0;
+  return tree_make_view(t, !t->desc, flags, from, to);
 }
 
 int64_t jc_tree_get(int64_t o, int64_t k) {
   jc_treemap *t = tree_of(o);
-  int32_t at = tree_search(t, k);
-  return at >= 0 ? t->vals[at] : 0;
+  if (!tree_key_in_range(t, k)) return 0;
+  jc_treemap *r = tree_root(t);
+  int32_t at = tree_search(r, k);
+  return at >= 0 ? r->vals[at] : 0;
 }
 
 int64_t jc_tree_get_or(int64_t o, int64_t k, int64_t def) {
   jc_treemap *t = tree_of(o);
-  int32_t at = tree_search(t, k);
-  return at >= 0 ? t->vals[at] : def;
+  if (!tree_key_in_range(t, k)) return def;
+  jc_treemap *r = tree_root(t);
+  int32_t at = tree_search(r, k);
+  return at >= 0 ? r->vals[at] : def;
 }
 
 void jc_tree_clear(int64_t o) {
   jc_treemap *t = tree_of(o);
-  t->size = 0;
+  if (t->root == 0) {
+    t->size = 0;
+    tree_refresh_all_views(t);
+    return;
+  }
+  jc_treemap *r = tree_root(t);
+  int32_t w = 0;
+  for (int32_t i = 0; i < r->size; i++) {
+    if (tree_key_in_range(t, r->keys[i])) continue;
+    r->keys[w] = r->keys[i];
+    r->vals[w] = r->vals[i];
+    w++;
+  }
+  r->size = w;
+  tree_refresh_all_views(r);
 }
 
-int32_t jc_tree_contains(int64_t o, int64_t k) { return tree_search(tree_of(o), k) >= 0; }
+int32_t jc_tree_contains(int64_t o, int64_t k) {
+  jc_treemap *t = tree_of(o);
+  if (!tree_key_in_range(t, k)) return 0;
+  return tree_search(tree_root(t), k) >= 0;
+}
+
+static int64_t tree_remove_raw(jc_treemap *r, int64_t k) {
+  int32_t at = tree_search(r, k);
+  if (at < 0) return 0;
+  int64_t old = r->vals[at];
+  if (at + 1 < r->size) {
+    memmove(r->keys + at, r->keys + at + 1, sizeof(int64_t) * (size_t)(r->size - at - 1));
+    memmove(r->vals + at, r->vals + at + 1, sizeof(int64_t) * (size_t)(r->size - at - 1));
+  }
+  r->size--;
+  tree_refresh_all_views(r);
+  return old;
+}
 
 int64_t jc_tree_remove(int64_t o, int64_t k) {
   jc_treemap *t = tree_of(o);
-  int32_t at = tree_search(t, k);
-  if (at < 0) return 0;
-  int64_t old = t->vals[at];
-  if (at + 1 < t->size) {
-    memmove(t->keys + at, t->keys + at + 1, sizeof(int64_t) * (size_t)(t->size - at - 1));
-    memmove(t->vals + at, t->vals + at + 1, sizeof(int64_t) * (size_t)(t->size - at - 1));
+  if (t->root != 0) {
+    if (!tree_key_in_range(t, k)) return 0;
+    return tree_remove_raw(tree_root(t), k);
   }
-  t->size--;
-  return old;
+  return tree_remove_raw(t, k);
 }
 
 static void tree_require_entry(jc_treemap *t) {

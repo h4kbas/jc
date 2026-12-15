@@ -57,6 +57,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/ReflectionTypes.java` | 5 classes | Java 8 | exact stdout | method/constructor/field types, primitive classes, `Array.newInstance/get/set`, `getComponentType` |
 | `testdata/corpus/MapScale.java` | 2 classes | Java 8 | exact stdout | 5000-entry `HashMap` inserts/lookups/removals, `HashSet` de-duplication, `ConcurrentHashMap`, `Properties`, insertion order |
 | `testdata/corpus/TreeRanges.java` | 2 classes | Java 8 | exact stdout | `TreeMap.subMap`/`headMap`/`tailMap` with inclusive flags, `descendingMap`, natural and `String` keys |
+| `testdata/corpus/TreeViewMutation.java` | 2 classes | Java 8 | exact stdout | live `TreeMap` view writes, range checks, removals, clears, nested and descending views |
 | `testdata/corpus/RandomAccessFileChannel.java` | 2 classes | Java 8 | exact stdout | `RandomAccessFile` read/write/seek/length/readFully, `FileChannel` ByteBuffer read/write, positional IO, truncate |
 | `testdata/corpus/WalkFileTree.java` | 4 classes | Java 8 | exact stdout | `Files.walkFileTree` with SimpleFileVisitor callbacks, attributes, SKIP_SIBLINGS/TERMINATE, delete tree |
 | `testdata/corpus/ParallelStreams.java` | 9 classes | Java 8 | exact stdout | `parallelStream`/`parallel`/`sequential`/`isParallel`, eager map/filter/sorted/collect, `IntStream` sum/max |
@@ -190,7 +191,8 @@ Runtime classes:
   `new String(byte[])`
 - `java.util`: `ArrayList` (full list surface), `HashMap`,
   `IdentityHashMap`, `LinkedHashMap`, `TreeMap` (natural or comparator
-  order, `firstKey`/`lastKey`), `TreeSet` (`first`/`last`), `LinkedList`
+  order, `firstKey`/`lastKey`, live `subMap`/`headMap`/`tailMap`/
+  `descendingMap` views), `TreeSet` (`first`/`last`), `LinkedList`
   and `ArrayDeque` (list/queue/deque operations), `PriorityQueue`
   (`add`/`offer`/`peek`/`poll`/`remove`, comparator constructor), `Iterator`, `Set`,
   `Map.Entry` views, `values()`, `putAll`, `getOrDefault`, `containsValue`,
@@ -307,8 +309,8 @@ Runtime classes:
   `getPort`/`getLocalPort`, `setSoTimeout`, `close`, `isClosed`
 - `Map` default methods (`putIfAbsent`, `compute*`, `merge`, `replace`,
   conditional `remove`, `forEach`, `replaceAll`) work on the hashed maps
-  (`HashMap`/`LinkedHashMap`/`IdentityHashMap`); `TreeMap` supports
-  `getOrDefault`/`clear` but not the compute family (different layout)
+  (`HashMap`/`LinkedHashMap`/`IdentityHashMap`) and `TreeMap`/its views
+  (`getOrDefault`/`clear` included)
 - `ConcurrentHashMap` compute family: `computeIfAbsent`, `computeIfPresent`,
   `compute`, `merge`, `replace`, conditional `remove`, `getOrDefault`
   (mutations under one global mutex; user callbacks run outside it)
@@ -377,9 +379,6 @@ Runtime classes:
 - `java.nio` selectors, memory mapping, socket channels and watch services
   (only `FileChannel` over a `RandomAccessFile` is supported); HTTP servers,
   HTTPS, TLS/JSSE, SOCKS proxies and proxy authentication
-- `TreeMap` range views (`subMap`/`headMap`/`tailMap`, `descendingMap`) are
-  snapshot copies: reads and iteration match, writes through a view do not
-  update the backing map
 - Stack traces contain only frames compiled into the program (no JVM runtime
   frames)
 - `String` text blocks and `indent`/`transform` are absent (strip/isBlank/repeat/
@@ -391,8 +390,8 @@ Runtime classes:
   `Inflater` decodes any deflate stream
 - `java.lang.ref.Cleaner` and `WeakHashMap` are absent; soft references are
   treated like weak references and cleared promptly
-- `java.util` beyond the classes above: live `TreeMap` view mutation,
-  stream short-circuit laziness with infinite sources
+- `java.util` beyond the classes above: stream short-circuit laziness with
+  infinite sources
 - `invokedynamic` bootstraps other than `LambdaMetafactory`,
   `StringConcatFactory`, `ObjectMethods`, `ConstantBootstraps` and
   `SwitchBootstraps`; the `ConstantBootstraps` VarHandle factories
