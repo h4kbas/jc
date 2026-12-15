@@ -268,8 +268,9 @@ Implemented as runtime intrinsics today:
   `reversed`, downstream key-comparator overloads, `nullsFirst`/`nullsLast`;
   eager evaluation)
 - `java.lang.Enum` (`<init>`, `name`, `ordinal`, `toString`, `compareTo`)
-- `java.util.regex` `Pattern`/`Matcher` (classes, quantifiers, groups,
-  alternation, anchors, `matches`/`find`/`group`/`replaceAll`, case flag)
+- `java.util.regex` `Pattern`/`Matcher` (capture and named groups, backrefs,
+  lookaround, greedy/reluctant/possessive quantifiers, embedded flags, split
+  limits, quoting/replacements, Unicode classes)
 - `java.io` readers and in-memory writers (`StringReader`, `BufferedReader`,
   `StringWriter`), `PrintStream`
 - `java.math.BigInteger`/`BigDecimal`/`MathContext`/`RoundingMode`:

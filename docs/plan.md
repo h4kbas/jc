@@ -35,6 +35,7 @@ fallback that makes 100% coverage achievable.
 | `String.format`/`printf` | done (W4 starter: `Formatter` subset) |
 | Collections breadth, `Optional`, text APIs | done (W4: list/map/set/deque views, `Collections` utilities, `TreeMap`/`TreeSet`/`LinkedList`/`ArrayDeque`, `String.split/matches/replaceAll/join`, `StringBuilder` editing, `Arrays.asList/toString/copyOf`, boxed compares) |
 | Remaining collections | done (W4: `BitSet`, `EnumMap`/`EnumSet`, `WeakHashMap` with GC-cleared weak keys, `IdentityHashMap` identity keys, `LinkedHashMap` access order + `removeEldestEntry`, `ArrayDeque` edge cases, unmodifiable/synchronized wrappers incl. sorted/navigable views) |
+| Regex engine | done (W4: capture groups, backrefs, lookaround, quantifier modes, named groups, embedded flags, split limits, quoting/replacements, Unicode classes) |
 | Big-number arithmetic | done (W4: `BigInteger` parse/format/radix/bytes, arithmetic, `modPow`/`modInverse`/`gcd`, bit operations; `BigDecimal` `MathContext`/`precision`/`ulp`/`pow`/`sqrt`/`divideAndRemainder` and rounding edge cases) |
 | Streams and priority queue | done (W4: eager `Stream`/`IntStream` subset, `Collectors`, `PriorityQueue`) |
 | Date and number text | done (W4: `java.util.Date`, `TimeZone`, `SimpleDateFormat` format/parse, `DecimalFormat`/`NumberFormat`, Formatter `%t`) |
@@ -342,7 +343,7 @@ board; todo/backlog columns):
 - **Core library**: full collections (BitSet, EnumMap/EnumSet, WeakHashMap,
   skip lists, COW, queues, atomics/adders, StampedLock, Phaser, Exchanger),
   full streams incl. primitive streams and true parallelism, full
-  CompletableFuture; regex capture groups/lookaround/backrefs; full
+  CompletableFuture; full
   java.math/Formatter; Locale/ResourceBundle/CLDR/tzdb/collation; complete
   java.text; all charsets + CharsetProvider; remaining java.io classes and
   full serialization protocol; deflate compression + GZIP/Jar streams +

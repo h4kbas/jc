@@ -27,6 +27,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/InterfaceMethods.java` | 18 classes | Java 8 | exact stdout | default/static interface methods, `Interface.super`/class `super` calls, inherited and overridden defaults, interface/class bridges, default-method initialization |
 | `testdata/corpus/ClassInit.java` | 25 classes | Java 8 | exact stdout | recursive/concurrent class init, `ExceptionInInitializerError` wrapping, erroneous state/`NoClassDefFoundError`, interface init rules, superinterface ordering |
 | `testdata/corpus/CollectionsText.java` | 5 classes | Java 8 | exact stdout | collection utilities and views, `TreeMap`/`TreeSet`/`LinkedList`/`ArrayDeque`, `Optional`, text/regex APIs, formatted output, parser/templating pass |
+| `testdata/corpus/RegexFull.java` | 1 class | Java 8 | exact stdout | `java.util.regex` groups/backrefs/lookaround, quantifier modes, named groups, embedded flags, split limits, quoting/replacements, Unicode classes |
 | `testdata/corpus/BigNumbers.java` | 1 class | Java 8 | exact stdout | `BigInteger`/`BigDecimal` arithmetic, rounding modes, overflow detection |
 | `testdata/corpus/MathEdgeCases.java` | 1 class | Java 17 | exact stdout | `BigInteger` radix/byte/bit/modular operations, `BigDecimal` `MathContext`/`precision`/`ulp`/`pow`/`sqrt`/`divideAndRemainder` |
 | `testdata/corpus/StreamsBasics.java` | 9 classes | Java 8 | exact stdout | `Stream`/`IntStream`, `Collectors`, `PriorityQueue`, interface-typed collection dispatch |
@@ -236,9 +237,12 @@ Runtime classes:
   type, `copyOf`/`copyOfRange`; `Collections.min/max` (natural or comparator);
   `Math.floorMod`/`floorDiv`/`addExact`/`multiplyExact`/`toIntExact`,
   `Integer/Long.sum`
-- `java.util.regex`: `Pattern`, `Matcher` (`matches`, `find`, `group`,
-  `replaceAll/First`, char classes, quantifiers, alternation, groups, anchors,
-  CASE_INSENSITIVE)
+- `java.util.regex`: `Pattern`/`Matcher` capture groups (`group(i)`,
+  `groupCount`, `start/end` by index/name), numeric/named backreferences,
+  lookahead/lookbehind, greedy/reluctant/possessive quantifiers, named groups,
+  embedded flags (`i m s x u U d`), `Pattern.split` limits, `Pattern.quote`,
+  `Matcher.quoteReplacement`, replacement `$n`/`${name}` expansion, Unicode
+  classes/properties/scripts/blocks, character-class intersection
 - `java.math`: `BigInteger` (parse in any radix, `toString(radix)`,
   `toByteArray`/byte-array constructors, add/subtract/multiply/divide/
   remainder/mod/`divideAndRemainder`, `pow`, `gcd`, `modPow`, `modInverse`,

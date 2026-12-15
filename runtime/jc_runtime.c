@@ -6517,17 +6517,6 @@ int64_t jc_collections_empty_set(void) {
   return jc_map_keySet(jc_collections_empty_map());
 }
 
-int64_t jc_string_split_limit(int64_t s, int64_t regex, int32_t limit) {
-  int64_t arr = jc_string_split(s, regex);
-  if (limit <= 0 || arr == 0) return arr;
-  jc_array *a = (jc_array *)(intptr_t)arr;
-  if (a->length <= limit) return arr;
-  jc_array *out = (jc_array *)jc_newarray(a->klass, limit, 8);
-  int64_t *src = (int64_t *)a->data;
-  int64_t *dst = (int64_t *)out->data;
-  for (int32_t i = 0; i < limit; i++) dst[i] = src[i];
-  return (int64_t)(intptr_t)out;
-}
 
 int64_t jc_collections_unmodifiable_list(int64_t l) {
   return wrapper_new("java/util/Collections$UnmodifiableList", l);
