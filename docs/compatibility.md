@@ -28,6 +28,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/ClassInit.java` | 25 classes | Java 8 | exact stdout | recursive/concurrent class init, `ExceptionInInitializerError` wrapping, erroneous state/`NoClassDefFoundError`, interface init rules, superinterface ordering |
 | `testdata/corpus/CollectionsText.java` | 5 classes | Java 8 | exact stdout | collection utilities and views, `TreeMap`/`TreeSet`/`LinkedList`/`ArrayDeque`, `Optional`, text/regex APIs, formatted output, parser/templating pass |
 | `testdata/corpus/BigNumbers.java` | 1 class | Java 8 | exact stdout | `BigInteger`/`BigDecimal` arithmetic, rounding modes, overflow detection |
+| `testdata/corpus/MathEdgeCases.java` | 1 class | Java 17 | exact stdout | `BigInteger` radix/byte/bit/modular operations, `BigDecimal` `MathContext`/`precision`/`ulp`/`pow`/`sqrt`/`divideAndRemainder` |
 | `testdata/corpus/StreamsBasics.java` | 9 classes | Java 8 | exact stdout | `Stream`/`IntStream`, `Collectors`, `PriorityQueue`, interface-typed collection dispatch |
 | `testdata/corpus/DateText.java` | 1 class | Java 8 | exact stdout | `Date`, `SimpleDateFormat` (format/parse, UTC/local), `DecimalFormat`, `NumberFormat`, Formatter `%t` |
 | `testdata/corpus/JavaTime.java` | 1 class | Java 8 | exact stdout | `LocalDate`/`LocalTime`/`LocalDateTime`/`Instant`/`Duration`, `Month`/`DayOfWeek`, `DateTimeFormatter` |
@@ -46,13 +47,18 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/PriorityQueues.java` | 8 classes | Java 8 | exact stdout | `PriorityBlockingQueue` natural/Comparator order, remove/clear, `SynchronousQueue` put/take/offer/poll |
 | `testdata/corpus/UdpBasics.java` | 2 classes | Java 8 | exact stdout | `DatagramSocket`/`DatagramPacket` loopback send/receive, sliced payload, accessors |
 | `testdata/corpus/HttpPost.java` | 3 classes | Java 8 | exact stdout | `HttpURLConnection` POST/PUT with request bodies, custom headers, response body against a loopback server |
+| `testdata/corpus/HttpRedirects.java` | 4 classes | Java 8 | exact stdout | 301/302/307 redirects, instance follow flag, 404 error stream, URL resolution/equality, complete URLConnection/HttpURLConnection surface |
+| `testdata/corpus/HttpChunked.java` | 2 classes | Java 8 | exact stdout | chunked/fixed-length streaming uploads, chunked response decoding, HEAD responses |
+| `testdata/corpus/HttpProxy.java` | 4 classes | Java 8 | exact stdout | `http.proxyHost`/`http.proxyPort`/`http.nonProxyHosts`, `Proxy`/`Proxy.Type`/`Proxy.NO_PROXY`, `InetSocketAddress`, `System.setProperty`/`clearProperty` |
 | `testdata/corpus/ComparatorChain.java` | 10 classes | Java 8 | exact stdout | `Comparator.comparing`/`comparingInt`/`thenComparing`/`reversed` with sort, `PriorityQueue`, `TreeMap`, `Arrays.sort` |
 | `testdata/corpus/ComparatorTail.java` | 2 classes | Java 8 | exact stdout | `thenComparing(Comparator)`, downstream key-comparator forms, `nullsFirst`/`nullsLast`, chained reversed/nulled comparators |
 | `testdata/corpus/StackTraces.java` | 2 classes | Java 8 | exact stdout | `getStackTrace` frames (class/method/file/line), repeated calls, recursion depth |
+| `testdata/corpus/SuppressedExceptions.java` | 5 classes | Java 8 | exact stdout | construction/fillInStackTrace capture, overrides, cause, suppressed exceptions, try-with-resources close order |
 | `testdata/corpus/NioFiles.java` | 9 classes | Java 8 | exact stdout | `Files.lines/list/walk`, `newInputStream`/`newOutputStream`, `File.toPath`, `Path.relativize`, `Stream.reduce`, try-with-resources |
 | `testdata/corpus/ReflectionTypes.java` | 5 classes | Java 8 | exact stdout | method/constructor/field types, primitive classes, `Array.newInstance/get/set`, `getComponentType` |
 | `testdata/corpus/MapScale.java` | 2 classes | Java 8 | exact stdout | 5000-entry `HashMap` inserts/lookups/removals, `HashSet` de-duplication, `ConcurrentHashMap`, `Properties`, insertion order |
 | `testdata/corpus/TreeRanges.java` | 2 classes | Java 8 | exact stdout | `TreeMap.subMap`/`headMap`/`tailMap` with inclusive flags, `descendingMap`, natural and `String` keys |
+| `testdata/corpus/TreeViewMutation.java` | 2 classes | Java 8 | exact stdout | live `TreeMap` view writes, range checks, removals, clears, nested and descending views |
 | `testdata/corpus/RandomAccessFileChannel.java` | 2 classes | Java 8 | exact stdout | `RandomAccessFile` read/write/seek/length/readFully, `FileChannel` ByteBuffer read/write, positional IO, truncate |
 | `testdata/corpus/WalkFileTree.java` | 4 classes | Java 8 | exact stdout | `Files.walkFileTree` with SimpleFileVisitor callbacks, attributes, SKIP_SIBLINGS/TERMINATE, delete tree |
 | `testdata/corpus/ParallelStreams.java` | 9 classes | Java 8 | exact stdout | `parallelStream`/`parallel`/`sequential`/`isParallel`, eager map/filter/sorted/collect, `IntStream` sum/max |
@@ -66,11 +72,13 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/ZipArchives.java` | 4 classes | Java 8 | exact stdout | `ZipInputStream` over a JDK-written archive (stored/deflated/dir), `ZipOutputStream` write + read back |
 | `testdata/corpus/ZipFileBasics.java` | 3 classes | Java 8 | exact stdout | `ZipFile` random access: `entries()` enumeration, `getEntry`, `getInputStream` (deflated + stored), `size` |
 | `testdata/corpus/MapCompute.java` | 2 classes | Java 8 | exact stdout | `Map` compute family, `putIfAbsent`/`merge`/`replace`/conditional remove, `forEach`/`replaceAll`, CHM `search`, `TreeMap.getOrDefault` |
+| `testdata/corpus/RemainingCollections.java` | 4 classes | Java 8 | exact stdout | `BitSet`, `EnumMap`/`EnumSet`, `WeakHashMap` basic operations (GC-cleared keys in host e2e), identity keys, `LinkedHashMap` access-order/LRU, `ArrayDeque` edge cases, unmodifiable/synchronized wrappers |
 | `testdata/corpus/FilesFind.java` | 3 classes | Java 8 | exact stdout | `Files.find` with attribute predicates and depth limits, `Files.walk(start,depth)`, `isRegularFile` |
 | `testdata/corpus/ChmCompute.java` | 9 classes | Java 8 | exact stdout | `ConcurrentHashMap` compute/computeIfAbsent/computeIfPresent/merge/replace/remove(k,v) |
 | `testdata/corpus/ExceptionalFutures.java` | 9 classes | Java 8 | exact stdout | failed `CompletableFuture` stages: exceptionally/handle/whenComplete, completeExceptionally, join |
 | `testdata/corpus/ParseErrors.java` | 2 classes | Java 8 | exact stdout | `Integer`/`Long` parse failures, radix checks and overflow messages |
 | `testdata/corpus/DataStreams.java` | 1 class | Java 8 | exact stdout | byte-array + data streams (primitives, `writeUTF`), file data stream round-trip |
+| `testdata/corpus/IoStreams.java` | 5 classes | Java 8 | exact stdout | filter/pushback/sequence/piped streams, `LineNumberReader`, `StreamTokenizer`, `FileDescriptor`, complete `PrintStream`/`PrintWriter`/`Reader`/`Writer` APIs |
 | `testdata/corpus/RandomBasics.java` | 1 class | Java 8 | exact stdout | seeded `Random` sequences (bit-identical to HotSpot), bounded ints, buckets |
 | `testdata/corpus/ScannerBasics.java` | 1 class | Java 8 | exact stdout | `Scanner` over strings/files, custom delimiter, typed tokens |
 | `testdata/corpus/ProxyBasics.java` | 5 classes | Java 8 | exact stdout | `Proxy.newProxyInstance`, `InvocationHandler`, argument boxing, `isProxyClass`, `getInvocationHandler` |
@@ -178,20 +186,35 @@ Runtime classes:
   `skipBytes`), `BufferedInputStream`/`BufferedOutputStream`
 - `java.io`: `File` (metadata, `mkdir(s)`, `delete`, `createNewFile`,
   `list`/`listFiles`, absolute/canonical paths), `FileInputStream`/
-  `FileOutputStream`, `FileReader`/`FileWriter`, `BufferedWriter`,
-  `PrintWriter`, `Reader`/`StringReader`/`BufferedReader`/
-  `InputStreamReader`, `Writer`/`StringWriter`, `PrintStream` over files,
-  stdout, stderr or an `OutputStream`, `IOException`/
-  `FileNotFoundException`/`EOFException`, `String.getBytes`,
+  `FileOutputStream` (including `FileDescriptor` and `getFD`), `FileReader`/
+  `FileWriter`, `BufferedReader`/`BufferedWriter` (incl. `lines`/`newLine`),
+  `PrintWriter`, `Reader`/`StringReader`/`InputStreamReader`/
+  `OutputStreamWriter`, `Writer`/`StringWriter` (`getBuffer`), complete
+  `PrintStream`/`PrintWriter` overloads (`char[]`, `write`, `append`,
+  `printf`/`format` with `Locale`, `checkError`), filter streams
+  (`FilterInputStream`/`FilterOutputStream`/`FilterReader`/`FilterWriter`),
+  `PushbackInputStream`/`PushbackReader`, `SequenceInputStream`,
+  `LineNumberReader`, `StreamTokenizer`, `PipedInputStream`/
+  `PipedOutputStream`/`PipedReader`/`PipedWriter`, `FileDescriptor`,
+  `Console`/`System.console()`, `IOException`/`FileNotFoundException`/
+  `EOFException`/`SyncFailedException`, `String.getBytes`,
   `new String(byte[])`
 - `java.util`: `ArrayList` (full list surface), `HashMap`,
-  `IdentityHashMap`, `LinkedHashMap`, `TreeMap` (natural or comparator
-  order, `firstKey`/`lastKey`), `TreeSet` (`first`/`last`), `LinkedList`
-  and `ArrayDeque` (list/queue/deque operations), `PriorityQueue`
+  `IdentityHashMap` (reference keys/values), `LinkedHashMap` (insertion or
+  access order with `removeEldestEntry` LRU hooks), `WeakHashMap` (weak keys
+  cleared by GC), `EnumMap`, `EnumSet` (`allOf`/`noneOf`/`of`/`copyOf`/
+  `complementOf`/`range`), `BitSet` (ranges, bit operations, next/previous
+  bits, array round trips, stream), `TreeMap` (natural or comparator
+  order, `firstKey`/`lastKey`, live `subMap`/`headMap`/`tailMap`/
+  `descendingMap` views), `TreeSet` (`first`/`last`), `LinkedList`
+  and `ArrayDeque` (list/queue/deque operations, null rejection, descending
+  iterator, occurrence removal), `PriorityQueue`
   (`add`/`offer`/`peek`/`poll`/`remove`, comparator constructor), `Iterator`, `Set`,
   `Map.Entry` views, `values()`, `putAll`, `getOrDefault`, `containsValue`,
   `Collections.sort/reverse/swap/frequency/min/max/empty*/singletonList/
-  unmodifiable*`, `newSetFromMap`, `Optional`
+  unmodifiableCollection/List/Set/Map/SortedSet/NavigableSet/SortedMap/
+  NavigableMap, synchronizedCollection/List/Set/Map/SortedSet/NavigableSet/
+  SortedMap/NavigableMap, newSetFromMap`, `Optional`
   (`empty/of/ofNullable/isPresent/isEmpty/get/orElse/orElseGet/ifPresent`),
   `Objects.requireNonNull/hash/equals`
 - `java.util.stream`: `Collection.stream`, `Stream.of`, `map`, `filter`,
@@ -216,12 +239,22 @@ Runtime classes:
 - `java.util.regex`: `Pattern`, `Matcher` (`matches`, `find`, `group`,
   `replaceAll/First`, char classes, quantifiers, alternation, groups, anchors,
   CASE_INSENSITIVE)
-- `java.math`: `BigInteger` (parse, add/subtract/multiply/divide/remainder/
-  mod, negate/abs/signum, `bitLength`, `intValue`, `longValue`, `compareTo`),
-  `BigDecimal` (parse, add/subtract/multiply/divide with scale and every
-  `RoundingMode`, `setScale`, `scale`, `signum`, `negate`/`abs`, `equals`,
-  `hashCode`, `valueOf(long/double)`, `toBigInteger`, `intValue`,
-  `longValue`, `doubleValue`)
+- `java.math`: `BigInteger` (parse in any radix, `toString(radix)`,
+  `toByteArray`/byte-array constructors, add/subtract/multiply/divide/
+  remainder/mod/`divideAndRemainder`, `pow`, `gcd`, `modPow`, `modInverse`,
+  abs/negate/signum, shifts, and/or/xor/not/andNot, `testBit`/set/clear/flip,
+  `bitLength`/`bitCount`/`getLowestSetBit`, `compareTo`/`equals`/`hashCode`,
+  primitive and exact conversions), `BigDecimal` (String/int/long/double/
+  `BigInteger` constructors, add/subtract/multiply/divide/`divideToIntegralValue`/
+  `remainder`/`divideAndRemainder` with scale, `RoundingMode`, or `MathContext`,
+  `setScale`, `scale`/`precision`/`ulp`/`unscaledValue`, `signum`,
+  `negate`/`abs`/`plus`/`round`, `pow`/`sqrt`, `stripTrailingZeros`,
+  `movePointLeft`/`movePointRight`/`scaleByPowerOfTen`, `toBigInteger`/
+  `toBigIntegerExact`, primitive and exact conversions, `valueOf`, `equals`,
+  `hashCode`, `toPlainString`/`toEngineeringString`), `MathContext`
+  (constructors, `DECIMAL32`/`64`/`128`/`UNLIMITED`, getters, equals/hashCode/
+  toString), and the eight `RoundingMode` constants with `valueOf`/`values`/
+  `name`/`ordinal`
 - `java.lang.reflect.Array` (`getLength`, `get`, `set`), `Modifier` bit tests,
   `Class.isInstance/isAssignableFrom/isArray/getSuperclass/getComponentType`
 - `java.time`: `LocalDate` (of/parse/epoch day, getters, plus/minus/with,
@@ -273,13 +306,29 @@ Runtime classes:
 - `RandomAccessFile` (read/write/seek/length/setLength/readFully/getChannel)
   and `FileChannel` (ByteBuffer read/write including positional, size,
   position, truncate, force, close)
-- HTTP: `URL` (parse, getters, `openConnection`, `openStream`),
-  `HttpURLConnection` (GET, `getResponseCode`/`getResponseMessage`,
-  `getHeaderField`/`getHeaderFieldInt`/`getContentLength`, `getInputStream`,
-  `setConnectTimeout`/`setReadTimeout`, `disconnect`; chunked responses are
-  de-chunked), request bodies for POST/PUT (`setRequestMethod`,
-  `setRequestProperty`/`addRequestProperty`, `setDoOutput`, `getOutputStream`
-  over a memory buffer, `Content-Length` sent automatically),
+- HTTP: `URL` (all string/component/context constructors, parse getters
+  `getProtocol`/`getHost`/`getPort`/`getDefaultPort`/`getFile`/`getPath`/
+  `getQuery`/`getRef`/`getAuthority`, `sameFile`/`equals`/`hashCode`,
+  `openConnection()`/`openConnection(Proxy)`, `openStream`, `getContent`),
+  `HttpURLConnection` (GET/POST/PUT/HEAD/etc, follow 3xx `Location`
+  redirects for 300–307 with POST→GET conversion except 307,
+  `setInstanceFollowRedirects`, static `setFollowRedirects`, response code/
+  message, ordered headers `getHeaderField`/`getHeaderFieldKey`/
+  `getHeaderFieldInt`/`getHeaderFieldLong`/`getHeaderFieldDate`/
+  `getHeaderFields`, `getContentType`/`getContentEncoding`/
+  `getContentLength`/`getContentLengthLong`, `getErrorStream`, 4xx
+  `getInputStream` throws `IOException`/`FileNotFoundException`,
+  `getRequestMethod`/`getRequestProperty`/`getRequestProperties`,
+  `getDoInput`/`getDoOutput`/`getUseCaches`/`getAllowUserInteraction`/
+  `getIfModifiedSince`/`setIfModifiedSince`, timeout getters/setters,
+  `disconnect`, `getURL`), request bodies for POST/PUT with
+  `setRequestProperty`/`addRequestProperty`, `setDoOutput`, memory-buffered
+  `Content-Length` bodies plus `setChunkedStreamingMode` (real chunked wire
+  framing) and `setFixedLengthStreamingMode(int/long)`, chunked responses
+  (including chunk extensions/trailers) are de-chunked,
+  `Proxy`/`Proxy.Type`/`Proxy.NO_PROXY`/`InetSocketAddress`, proxy selection
+  from `http.proxyHost`/`http.proxyPort`/`http.nonProxyHosts` (and
+  `https.*` properties), `usingProxy`,
   `InetAddress.getByName`/`getLocalHost`/`getHostAddress`/
   `isLoopbackAddress`, `Socket(InetAddress,int)`
 - Networking: `Socket(String,int)`, `ServerSocket(int[,backlog])`, `accept`,
@@ -287,8 +336,8 @@ Runtime classes:
   `getPort`/`getLocalPort`, `setSoTimeout`, `close`, `isClosed`
 - `Map` default methods (`putIfAbsent`, `compute*`, `merge`, `replace`,
   conditional `remove`, `forEach`, `replaceAll`) work on the hashed maps
-  (`HashMap`/`LinkedHashMap`/`IdentityHashMap`); `TreeMap` supports
-  `getOrDefault`/`clear` but not the compute family (different layout)
+  (`HashMap`/`LinkedHashMap`/`IdentityHashMap`) and `TreeMap`/its views
+  (`getOrDefault`/`clear` included)
 - `ConcurrentHashMap` compute family: `computeIfAbsent`, `computeIfPresent`,
   `compute`, `merge`, `replace`, conditional `remove`, `getOrDefault`
   (mutations under one global mutex; user callbacks run outside it)
@@ -366,13 +415,9 @@ Runtime classes:
   infinite sources, and parallel streams run on one thread (results match)
 - `java.nio` selectors, memory mapping, socket channels and watch services
   (only `FileChannel` over a `RandomAccessFile` is supported); HTTP servers,
-  HTTPS, redirects, proxies, chunked request bodies, TLS/JSSE
-- `TreeMap` range views (`subMap`/`headMap`/`tailMap`, `descendingMap`) are
-  snapshot copies: reads and iteration match, writes through a view do not
-  update the backing map
-- Throwables do not track suppressed exceptions (`addSuppressed` is a no-op,
-  `getSuppressed` is empty), and stack traces contain only frames compiled into
-  the program (no JVM runtime frames)
+  HTTPS, TLS/JSSE, SOCKS proxies and proxy authentication
+- Stack traces contain only frames compiled into the program (no JVM runtime
+  frames)
 - `String` text blocks and `indent`/`transform` are absent (strip/isBlank/repeat/
   lines/chars/codePoints are supported)
 - `java.util.zip`: jar manifests (`Manifest`/`JarEntry`) are absent;
@@ -380,10 +425,10 @@ Runtime classes:
   and `ZipFile` read stored and deflated entries (64-bit zip64 archives and
   encrypted entries are not handled); `Deflater` writes stored blocks and
   `Inflater` decodes any deflate stream
-- `java.lang.ref.Cleaner` and `WeakHashMap` are absent; soft references are
-  treated like weak references and cleared promptly
-- `java.util` beyond the classes above: live `TreeMap` view mutation,
-  stream short-circuit laziness with infinite sources
+- `java.lang.ref.Cleaner` is absent; soft references are treated like weak
+  references and cleared promptly
+- `java.util` beyond the classes above: stream short-circuit laziness with
+  infinite sources
 - `invokedynamic` bootstraps other than `LambdaMetafactory`,
   `StringConcatFactory`, `ObjectMethods`, `ConstantBootstraps` and
   `SwitchBootstraps`; the `ConstantBootstraps` VarHandle factories

@@ -352,11 +352,15 @@ overflow caught
 non-terminating caught
 ```
 
-`BigInteger` arithmetic is schoolbook decimal (`mag_add`/`mag_sub`/`mag_mul`/
-`mag_divmod` over digit arrays); `BigDecimal` aligns scales, and
-`setScale`/`divide` implement every `RoundingMode` (rounding away from zero for
-negative values). `TestCorpus/BigNumbers` requires byte-identical output from
-HotSpot, including the overflow and non-terminating exceptions.
+`BigInteger` uses base-2^32 magnitude limbs with schoolbook multiplication and
+Knuth division; decimal/radix formatting uses repeated small division, and bit
+operations apply two's-complement semantics for mixed signs. `BigDecimal`
+tracks an unscaled `BigInteger` plus a 32-bit scale; arithmetic aligns scales,
+`setScale`/`divide`/`MathContext` rounding implement every `RoundingMode`, and
+`sqrt` computes integer square roots with guard digits for correct rounding.
+`TestCorpus/BigNumbers` and `TestCorpus/MathEdgeCases` require byte-identical
+output from HotSpot, including overflow, non-terminating, square-root, and
+rounding exceptions.
 
 ## Streams and PriorityQueue (W4)
 
@@ -772,6 +776,28 @@ verified with `file`). RISC-V needs `-mattr=+m,+a,+f,+d,+c` and
 `-target-abi=lp64d`, otherwise llc emits the soft-float ABI and the link fails
 against zig's lp64d sysroot; the driver now passes those per target.
 
+The corpus gate now runs per target:
+
+```
+$ JC_TARGET=aarch64-pc-windows-gnu JC_CORPUS_ARTIFACT_DIR=corpus-artifacts \
+    go test ./internal/e2e -run '^TestCorpus$' -count=1 -v
+ok  github.com/h4kbas/jc/internal/e2e  37.7s
+$ JC_TARGET=x86_64-unknown-linux-musl \
+    go test ./internal/e2e -run '^TestCorpus$' -count=1
+ok  github.com/h4kbas/jc/internal/e2e  37.8s
+```
+
+`TestCorpus` builds all 55 corpus programs for `JC_TARGET`, validates ELF/PE/
+Mach-O machine headers, and executes/diffs them when the target runs on this
+host (x86_64 gnu and static musl on Linux). `JC_TARGET_RUNNER` runs a foreign
+binary through an emulator. `.github/workflows/ci.yml` runs the matrix for all
+11 triples and uploads `build/lib/<triple>/libjc.a` and the 55 corpus binaries
+per target. Running the corpus on the no-GC musl runtime exposed three
+cross-target bugs fixed here: generated IR now uses the Windows
+`__intrinsic_setjmpex` ABI (with the entry SP on AArch64), runtime-backed
+interface classes keep their allocation size (`java/util/Iterator`), and the
+synthetic `jc/Proxy` layout now includes its handler field.
+
 ## Class-file parser fuzzing (W11)
 
 ```
@@ -1091,6 +1117,77 @@ buffer (the same `jc_stream` used for resources, now writable); the body and any
 in a thread, so the test needs no external server. Chunked request bodies and
 redirects remain unsupported. `TestCorpus/HttpPost` compares with HotSpot.
 
+## HTTP redirects, proxies and streaming uploads (W6)
+
+```
+$ ./build/jc build -o hr testdata/corpus/HttpRedirects.java && ./hr
+get code=200 url=/final?x=1 method=GET
+get headers=two key1=X-Multi f1=one key2=X-Multi f2=two f0=HTTP/1.1 200 OK
+fields=2:one,two
+get body=final
+cfg=1234,2345,true,false,true,false,text/plain,5,5
+post302=200 url=/dest body=dest
+post307=200 url=/put body=put
+nofollow=302 url=/nofollow follow=false body=redir
+reqProps=1:req
+404=404 msg=Not Found req=req cache=false interact=true cl=7 cll=7 date=-5
+error=missing
+404 input=FileNotFoundException
+...
+```
+
+`HttpURLConnection` follows 300–307 `Location` redirects (resolving relative
+locations, preserving headers and method/body on 307, converting POST to GET
+and resetting request headers on 301/302/303, honoring the instance and static
+follow-redirect switches and the `http.maxRedirects` limit). Response headers
+are kept in order for `getHeaderField`/`getHeaderFieldKey`/`getHeaderFields`,
+error responses expose `getErrorStream`, and `getInputStream` throws
+`IOException`/`FileNotFoundException` for 4xx/5xx like the JDK. `URL` supports
+component/context constructors, resolution, `sameFile`/`equals` and all
+getters.
+
+```
+$ ./build/jc build -o hc testdata/corpus/HttpChunked.java && ./hc
+chunked code=200 body=ok
+fixed code=200 body=ok
+chunkresp code=200 len=-1 body=hello world
+head code=200 read=-1
+/chunk|chunked=true|cl=-1|body=hello world
+/fixed|chunked=false|cl=11|body=hello world
+/chunkresp|chunked=false|cl=-1|body=
+/head|chunked=false|cl=-1|body=
+```
+
+`setChunkedStreamingMode` opens the connection at `getOutputStream` and writes
+real chunked framing as bytes are flushed/closed (with a tee for possible
+redirect replay); `setFixedLengthStreamingMode(int/long)` streams a validated
+fixed `Content-Length`; default output remains buffered with an automatic
+`Content-Length`. Chunked responses handle extensions, trailers and multiline
+chunk bodies.
+
+```
+$ ./build/jc build -o hp testdata/corpus/HttpProxy.java && ./hp
+system proxy=200 body=via-proxy using=true
+explicit proxy=200 body=explicit using=true type=HTTP addrOk=true
+nonproxy=200 body=direct1 using=false
+no_proxy=200 body=direct2 using=false
+proxy log:
+GET http://proxy-target.test:8081/hello?x=1 HTTP/1.1|host=proxy-target.test:8081
+GET http://explicit.test/path HTTP/1.1|host=explicit.test
+target log:
+GET /direct HTTP/1.1
+GET /noproxy HTTP/1.1
+prop old=null next=one cleared=two after=none
+proxy cleared=none
+```
+
+Proxy selection honors `http.proxyHost`/`http.proxyPort`/`http.nonProxyHosts`
+(with wildcard matching), `https.*` properties, `Proxy`/`Proxy.NO_PROXY`
+instances and `URL.openConnection(Proxy)`; proxy requests use the absolute
+target URI and report `usingProxy()`. `System.setProperty`/`clearProperty`/
+`getProperties` back the settings. `TestCorpus/HttpRedirects`,
+`TestCorpus/HttpChunked` and `TestCorpus/HttpProxy` compare with HotSpot.
+
 ## Comparator chains (W4 breadth)
 
 ```
@@ -1159,14 +1256,16 @@ deep=deep@11 frames=4
 done
 ```
 
-When the program uses `getStackTrace`/`printStackTrace`, every method pushes a
-frame that records its class, method and source line (updated by
-`jc_set_pc_line` at each call site from the `LineNumberTable`). `jc_throw`
-snapshots the frame chain into `StackTraceElement` objects before unwinding, so
-repeated calls and catches see the same trace; `printStackTrace` prints those
-frames. Frames that only carry trace metadata (no handler installed) are skipped
-when unwinding, so `longjmp` only targets real `setjmp` frames.
-`TestCorpus/StackTraces` compares with HotSpot.
+When the program uses `getStackTrace`/`printStackTrace`/`fillInStackTrace`,
+every method pushes a frame that records its class, method and source line
+(updated by `jc_set_pc_line` at each call site from the `LineNumberTable`).
+`Throwable` constructors and `fillInStackTrace` snapshot the frame chain into
+`StackTraceElement` objects stored on the throwable itself, so construction time
+and repeated calls see a stable trace; `getStackTrace` returns a fresh array
+with the same elements. Frames that only carry trace metadata (no handler
+installed) are skipped when unwinding, so `longjmp` only targets real `setjmp`
+frames. `TestCorpus/StackTraces` and `TestCorpus/SuppressedExceptions` compare
+with HotSpot.
 
 ## Stack traces with line numbers (W11)
 
@@ -1181,13 +1280,15 @@ deep=deep@11 frames=4
 done
 ```
 
-When a program uses `getStackTrace`/`printStackTrace`, every method pushes a
-frame recording its class, method and source line (updated at each call site by
-`jc_set_pc_line` from the `LineNumberTable`). `jc_throw` snapshots the chain into
-`StackTraceElement` objects before unwinding, so repeated calls and catches see
-the same trace; `printStackTrace` prints those frames. Frames that only carry
-trace metadata (no handler installed) are skipped while unwinding, so `longjmp`
-never targets an unarmed frame. `TestCorpus/StackTraces` compares with HotSpot.
+When a program uses `getStackTrace`/`printStackTrace`/`fillInStackTrace`, every
+method pushes a frame recording its class, method and source line (updated at
+each call site by `jc_set_pc_line` from the `LineNumberTable`). `Throwable`
+constructors and `fillInStackTrace` capture the chain into `StackTraceElement`
+objects stored on the throwable; `getStackTrace` returns a fresh array with the
+same elements. Frames that only carry trace metadata (no handler installed) are
+skipped while unwinding, so `longjmp` never targets an unarmed frame.
+`TestCorpus/StackTraces` and `TestCorpus/SuppressedExceptions` compare with
+HotSpot.
 
 ## NIO files, walk and streams (W4/W6 breadth)
 
@@ -1211,7 +1312,7 @@ build path lists from `File.listFiles` (recursive for `walk`) and wrap them too.
 `jc_class_for_name` returns null and allocation crashes). `Path.relativize`
 strips a shared prefix (empty path when equal), `Stream.reduce(identity,
 BinaryOperator)` dispatches through a new `BinaryOperator` interface, and
-`Throwable.addSuppressed` is a no-op so try-with-resources compiles.
+`Throwable.addSuppressed`/`getSuppressed` track suppressed exceptions in order, so try-with-resources close order matches HotSpot (`TestCorpus/SuppressedExceptions`).
 `TestCorpus/NioFiles` compares with HotSpot.
 
 ## Reflection types and arrays (W5)
@@ -1272,12 +1373,41 @@ names={fig=2, kiwi=4} head={apple=1} tail={fig=2, kiwi=4, pear=3}
 empty=0 done
 ```
 
-`subMap`/`headMap`/`tailMap` build a new `TreeMap` holding a snapshot of the
-range (using the source comparator for bounds), so reads and iteration match the
-JVM. `descendingMap` copies into a tree whose comparison is negated (`desc`
-flag), giving descending order for iteration, `firstKey` and further views.
-Writes through a view do not reach the backing map (documented limitation).
-`TestCorpus/TreeRanges` compares with HotSpot.
+`subMap`/`headMap`/`tailMap` and `descendingMap` create live `TreeMap` views
+that reference the backing root and materialize their filtered range in the
+view's iteration order, refreshed on every backing mutation. Writes through a
+view update the backing map and all other views; out-of-range puts throw
+`IllegalArgumentException`, removals outside the range return null/false, and
+`clear` removes only the view's range. Nested range views are validated against
+their parent bounds like the JDK. `TestCorpus/TreeRanges` and
+`TestCorpus/TreeViewMutation` compare with HotSpot.
+
+## TreeMap live view mutation (W4)
+
+```
+$ ./build/jc build -o tview testdata/corpus/TreeViewMutation.java && ./tview
+put-in sub={2=v2, 3=v3, 4=v4, 5=changed, 6=v6, 7=v7} m5=changed
+put-out=IAE m8=v8
+root-to-view sub={2=v2, 3=v3, 4=root, 5=changed, 6=v6, 7=v7} has4=root
+remove-in=v6 m6=null
+remove-out=null sub={2=v2, 3=v3, 4=root, 5=changed, 7=v7}
+head={0=v0, 1=v1, 2=v2, 3=v3, 4=root, 5=head-edge} m5=head-edge
+head-out=IAE
+tail={8=tail, 9=v9} m8=tail
+tail-out=IAE
+plain-sub={1=v1, 2=v2, 3=plain} m3=plain
+plain-out=IAE
+nested={2=v2, 3=nested, 4=root, 5=head-edge} sub={2=v2, 3=nested, 4=root, 5=head-edge, 7=v7} m3=nested
+nested-out=IAE
+desc-first=11 m11=desc
+dsub={9=v9, 8=tail, 7=dsub, 5=head-edge, 4=root, 3=nested} m7=dsub
+dsub-out=IAE
+keyset-remove={3=nested, 4=root} m2=null
+cleared m={0=v0, 1=v1, 8=tail, 9=v9, 11=desc} view={} sub={}
+done
+```
+
+`TestCorpus/TreeViewMutation` compares with HotSpot.
 
 ## RandomAccessFile and FileChannel (W6)
 
@@ -1843,3 +1973,30 @@ waiting, exchanges, queue handoffs, delayed delivery, scheduled task dispatch
 and completion delivery; COW collections serialize mutations and snapshot
 iterators, while sorted concurrent collections protect the sorted map layout
 and return snapshot range/view data.
+## Remaining collections (W4)
+
+```
+$ ./build/jc build -o /tmp/remaining testdata/corpus/RemainingCollections.java
+$ /tmp/remaining
+bitset.basic={1, 3, 65, 70, 71, 72} len=73 size=128 card=6 get=true,false hash=1884
+...
+enumset.three=[GREEN, BLUE, GOLD] range=[GREEN, BLUE, GOLD] comp=[GREEN, GOLD]
+enummap={RED=1, BLUE=4} size=2 get=4 has=true hasValue=true
+identity.size=3 a=10 b=20 null=30 keyEq=true
+linked.access={a=1, b=2, c=30} first=a
+linked.lru={x=1, z=3} size=2
+weak.basic=2 null=null-key kept=string-key containsKept=true
+deque.desc=lycbazf remFirst=true remLast=true now=[f, z, c, y, l]
+deque.emptyRemove / deque.null
+wrap.listAdd / wrap.mapPut / wrap.keysetAdd / wrap.entrySetValue
+wrap.sortedSet=[a, b, c] first=a last=c navFirst=a
+```
+
+`TestCorpus/RemainingCollections` compares every output line and the exit
+status with HotSpot. It exercises `BitSet` ranges/bitwise ops/array and stream
+round trips, `EnumSet`/`EnumMap` ordering and factories, `WeakHashMap`
+basic operations (with `TestWeakHashMapGC` covering GC-cleared weak keys on
+the host runtime), `IdentityHashMap` reference equality, `LinkedHashMap`
+access order and `removeEldestEntry` LRU eviction, `ArrayDeque` capacity
+growth/null/exceptions/`descendingIterator`, and unmodifiable/synchronized
+wrappers (including their views and mutation failures).

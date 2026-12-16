@@ -2152,6 +2152,7 @@ void jc_phaser_init_parent(int64_t o, int64_t parent, int32_t parties) {
   pthread_mutex_init(&p->mu, NULL);
   pthread_cond_init(&p->cv, NULL);
   *(jc_phaser **)((char *)(intptr_t)o + 8) = p;
+  if (parent != 0 && parties != 0) jc_phaser_register(parent);
 }
 
 void jc_phaser_init(int64_t o, int32_t parties) { jc_phaser_init_parent(o, 0, parties); }
@@ -2176,11 +2177,15 @@ static int32_t phaser_arrive_locked(jc_phaser *p) {
 int32_t jc_phaser_register(int64_t o) {
   jc_phaser *p = phaser_of(o);
   pthread_mutex_lock(&p->mu);
-  if (!p->terminated) p->parties++;
+  int32_t parentReg = 0;
+  if (!p->terminated) {
+    if (p->parties == 0) parentReg = 1;
+    p->parties++;
+  }
   int32_t phase = p->phase;
   int64_t parent = p->parent;
   pthread_mutex_unlock(&p->mu);
-  if (parent != 0) jc_phaser_register(parent);
+  if (parentReg && parent != 0) jc_phaser_register(parent);
   return phase;
 }
 
@@ -2190,11 +2195,15 @@ int32_t jc_phaser_bulkRegister(int64_t o, int32_t parties) {
   }
   jc_phaser *p = phaser_of(o);
   pthread_mutex_lock(&p->mu);
-  if (!p->terminated) p->parties += parties;
+  int32_t parentReg = 0;
+  if (!p->terminated && parties > 0) {
+    if (p->parties == 0) parentReg = 1;
+    p->parties += parties;
+  }
   int32_t phase = p->phase;
   int64_t parent = p->parent;
   pthread_mutex_unlock(&p->mu);
-  if (parent != 0 && parties > 0) jc_phaser_bulkRegister(parent, parties);
+  if (parentReg && parent != 0) jc_phaser_register(parent);
   return phase;
 }
 
@@ -2215,13 +2224,18 @@ int32_t jc_phaser_arriveAndDeregister(int64_t o) {
   pthread_mutex_lock(&p->mu);
   int32_t old = p->phase;
   int32_t advanced = 0;
+  int32_t parentDereg = 0;
   if (!p->terminated) {
-    p->arrived++;
     if (p->parties > 0) p->parties--;
     if (p->parties == 0) {
-      p->terminated = 1;
-      p->phase++;
-      advanced = 1;
+      p->arrived = 0;
+      if (p->parent == 0) {
+        p->terminated = 1;
+        p->phase++;
+        advanced = 1;
+      } else {
+        parentDereg = 1;
+      }
       pthread_cond_broadcast(&p->cv);
     } else if (p->arrived >= p->parties) {
       p->phase++;
@@ -2234,8 +2248,10 @@ int32_t jc_phaser_arriveAndDeregister(int64_t o) {
   }
   int64_t parent = p->parent;
   pthread_mutex_unlock(&p->mu);
-  if (parent != 0) jc_phaser_arriveAndDeregister(parent);
-  (void)advanced;
+  if (parent != 0) {
+    if (advanced) jc_phaser_arrive(parent);
+    if (parentDereg) jc_phaser_arriveAndDeregister(parent);
+  }
   return old;
 }
 
@@ -2727,10 +2743,11 @@ int64_t jc_ltq_to_string(int64_t o) {
 
 int64_t jc_ltq_drainTo(int64_t o, int64_t coll, int32_t max) {
   if (coll == 0) jc_throw_null();
+  if (max <= 0) return 0;
   jc_ltq *q = ltq_of(o);
   int32_t moved = 0;
   for (;;) {
-    if (max > 0 && moved >= max) break;
+    if (moved >= max) break;
     pthread_mutex_lock(&q->mu);
     jc_ltq_node *n = ltq_pop_locked(q);
     pthread_mutex_unlock(&q->mu);
@@ -2990,9 +3007,10 @@ int64_t jc_delay_to_string(int64_t o) {
 
 int64_t jc_delay_drainTo(int64_t o, int64_t coll, int32_t max) {
   if (coll == 0) jc_throw_null();
+  if (max <= 0) return 0;
   int32_t moved = 0;
   for (;;) {
-    if (max > 0 && moved >= max) break;
+    if (moved >= max) break;
     int64_t v = jc_delay_poll(o);
     if (v == 0) break;
     jc_coll_add(coll, v);

@@ -190,8 +190,10 @@ Implemented as runtime intrinsics today:
   constants, `DateTimeFormatter.ofPattern` and the ISO formatter constants
 - TCP sockets: `Socket`, `ServerSocket`, socket `InputStream`/`OutputStream`
   (usable with the `java.io` readers/writers), accept threads, `setSoTimeout`;
-  `InetAddress`; `URL`/`HttpURLConnection` HTTP/1.1 GET (status, headers,
-  body, timeouts, chunked responses)
+  `InetAddress`; `URL`/`HttpURLConnection` HTTP/1.1 client (status, headers,
+  body, timeouts, error streams, 3xx redirects, HTTP proxies via system
+  properties or `Proxy`/`Proxy.NO_PROXY`, chunked/de-chunked bodies, request
+  bodies with streaming fixed-length and chunked uploads)
 - `java.nio` basics: `Paths`/`Files` (read/write/copy/move/delete,
   `list`/`walk`/`find`/`lines`/`walkFileTree`, stream access, `relativize`),
   charsets,
@@ -242,13 +244,18 @@ Implemented as runtime intrinsics today:
 - `java.util.Arrays.fill` and `Arrays.sort` for primitive and reference arrays
   (single threaded; reference sorts call `Comparable.compareTo`)
 - Native containers: `ArrayList` (full list surface), `HashMap`,
-  `LinkedHashMap`, `IdentityHashMap` (hashed, insertion order; Java 8 `Map`
-  default methods incl. `compute*`/`merge`/`forEach`), `TreeMap` (sorted by
-  natural order or a `Comparator`), `TreeSet`, `PriorityQueue`, `Set`/
-  `Map.Entry`/`values()` views
+  `LinkedHashMap` (insertion or access order, `removeEldestEntry`),
+  `IdentityHashMap` (reference keys), `WeakHashMap` (GC-cleared weak keys),
+  `EnumMap`, `EnumSet`, `BitSet` (ranges, bit operations, array/stream
+  round trips), `TreeMap` (natural/comparator order), `TreeSet`,
+  `LinkedList`, `ArrayDeque` (null rejection, descending iterator,
+  occurrence removal), `PriorityQueue`, `Set`/`Map.Entry`/`values()` views;
+  Java 8 `Map` default methods incl. `compute*`/`merge`/`forEach`
 - `java.util.Collections`: `sort` (natural and comparator), `reverse`, `swap`,
   `frequency`, `emptyList/emptyMap/emptySet`, `singletonList`,
-  `unmodifiableList/Map/Set`; `Optional`; `Objects.requireNonNull/hash/equals`
+  `unmodifiableCollection/List/Set/Map/SortedSet/NavigableSet/SortedMap/
+  NavigableMap`, `synchronizedCollection/List/Set/Map/SortedSet/NavigableSet/
+  SortedMap/NavigableMap`; `Optional`; `Objects.requireNonNull/hash/equals`
 - Text: `String.split`/`matches`/`replaceAll`/`replaceFirst`/`contains`/
   `lastIndexOf`/`join`/`repeat`, `StringBuilder` editing (`insert`, `delete`,
   `replace`, `setCharAt`, `substring`, `setLength`), `Integer/Long/Character
@@ -268,16 +275,18 @@ Implemented as runtime intrinsics today:
   alternation, anchors, `matches`/`find`/`group`/`replaceAll`, case flag)
 - `java.io` readers and in-memory writers (`StringReader`, `BufferedReader`,
   `StringWriter`), `PrintStream`
-- `java.math.BigInteger`/`BigDecimal`: parsing, conversion, comparison and
-  arithmetic (add/subtract/multiply/divide/remainder/mod, `setScale`, every
-  `RoundingMode`)
+- `java.math.BigInteger`/`BigDecimal`/`MathContext`/`RoundingMode`:
+  arbitrary-precision parse/format/radix/byte conversion, arithmetic,
+  `modPow`/`modInverse`/`gcd`, shifts and bit operations,
+  `divideAndRemainder`, `pow`/`sqrt`, `precision`/`ulp`, `MathContext`
+  rounding, `setScale`, and every `RoundingMode`
 - `java.util.Iterator`, `Set`, `Map.Entry` views over the native collections
 - `java.lang.System.arraycopy`
 - `java.lang.Object.clone` (arrays and shallow object copies)
 - `java.lang.Class.isInstance`, `isAssignableFrom`, `desiredAssertionStatus`
 - `Float`/`Double` bit conversions and comparisons
 - `java.lang.reflect.Array.getLength`
-- `java.lang.Throwable`: `<init>`, `getMessage`, `getCause`/`initCause`, `toString`, `printStackTrace`; class initialization wraps failures in `ExceptionInInitializerError` and marks erroneous classes with `NoClassDefFoundError`
+- `java.lang.Throwable`: `<init>`, `getMessage`/`getCause`/`initCause`, `toString`, `fillInStackTrace`, `getStackTrace`/`printStackTrace`, `addSuppressed`/`getSuppressed`; class initialization wraps failures in `ExceptionInInitializerError` and marks erroneous classes with `NoClassDefFoundError`
 - `java.lang.Class`: `getName`
 
 Everything else from the JDK is not available; calls fail at compile time with
@@ -349,6 +358,15 @@ Targets live in `cmd/jc/main.go` and are listed by `jc targets`: macOS
 arm64/x86_64, Linux gnu and musl on x86_64/aarch64, Windows gnu on
 x86_64/aarch64, FreeBSD x86_64, and riscv64/powerpc64le Linux.
 
+The corpus gate is target-aware: `JC_TARGET=<triple> go test ./internal/e2e
+-run TestCorpus` cross-builds every corpus program for that triple and checks
+the executable header. Targets runnable on the host (including static musl on
+Linux) are executed and diffed against the JVM; set `JC_TARGET_RUNNER`, for
+example `qemu-aarch64`, to execute another target through an emulator. Set
+`JC_CORPUS_ARTIFACT_DIR` to keep the built binaries under `<dir>/<triple>/`.
+CI runs this for all 11 triples and uploads `libjc.a` plus the corpus binaries
+as per-target workflow artifacts.
+
 ## Limitations
 
 - No custom class loaders, dynamic proxies (`Proxy`), runtime annotations or
@@ -384,10 +402,10 @@ x86_64/aarch64, FreeBSD x86_64, and riscv64/powerpc64le Linux.
 - `RandomAccessFile` and `FileChannel` (over a `RandomAccessFile`) cover
   ByteBuffer read/write and positional IO; selectors, memory mapping and
   socket channels are absent. No HTTP servers, HTTPS/TLS,
-  redirects, or named `java.time` zones/DST (fixed offsets and UTC work; the
+  or named `java.time` zones/DST (fixed offsets and UTC work; the
   system default is UTC) and `Year`; `Period`/`YearMonth`/`MonthDay` are
-  supported. TCP sockets, UDP
-  datagrams and a GET-only HTTP client are available.
+  supported. TCP sockets, UDP datagrams and an HTTP/1.1 client with redirects,
+  proxies and chunked uploads are available.
   Signatures of common reflection entry points compile, but the runtime path
   throws `UnsupportedOperationException`.
 - Floating point results can differ from the JVM in the last digit because the
@@ -411,6 +429,8 @@ their stdout and exit code against HotSpot (`JC_DIFF_FUZZ` and
 rebuilds the same program from different source and output paths and requires
 byte-identical LLVM IR and binaries. The bundle test packages a jar and
 runs the bundled runtime. Tests skip when `javac`, `java`, `jlink` or `llc` are
-missing. `.github/workflows/ci.yml` runs the same on Linux and macOS.
+missing. `.github/workflows/ci.yml` runs the same on Linux and macOS and a
+separate matrix runs `TestCorpus` for all 11 target triples, publishing the
+cross-built runtime archive and corpus binaries as artifacts.
 The repository is MIT licensed. `make install` installs `jc`, `libjc.a` and the
 runtime headers under `PREFIX` (default `/usr/local`).

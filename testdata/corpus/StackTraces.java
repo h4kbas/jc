@@ -34,6 +34,16 @@ public class StackTraces {
           + "@" + e.getStackTrace()[0].getLineNumber()
           + " frames=" + e.getStackTrace().length);
     }
+    try {
+      FileNameHelper.fail();
+    } catch (RuntimeException e) {
+      System.out.println("file=" + e.getStackTrace()[0].getClassName()
+          + "@" + e.getStackTrace()[0].getFileName());
+    }
     System.out.println("done");
   }
+}
+
+class FileNameHelper {
+  static void fail() { throw new RuntimeException("file"); }
 }

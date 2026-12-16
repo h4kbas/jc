@@ -61,6 +61,25 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 	}
 
+	ensureAllClassInit := func() {
+		for _, n := range w.Order {
+			c := w.Classes[n]
+			if c.CF != nil {
+				addInit(c)
+			}
+		}
+	}
+
+	hookCollectionIntrinsic := func(sym string) {
+		if strings.HasPrefix(sym, "jc_enumset_") || strings.HasPrefix(sym, "jc_enummap_") {
+			ensureAllClassInit()
+		}
+		if strings.HasPrefix(sym, "jc_map_") {
+			addImpls("removeEldestEntry", "(Ljava/util/Map$Entry;)Z")
+			w.mustClass("java/util/Map$Entry")
+		}
+	}
+
 	markConstantPlan := func(plan *constantBootstrapPlan) {
 		switch plan.Kind {
 		case "primitiveClass":
@@ -82,6 +101,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				for _, req := range intr.Requires {
 					w.mustClass(req)
 				}
+				hookCollectionIntrinsic(intr.Sym)
 				if strings.HasPrefix(intr.Sym, "jc_reflect_") {
 					w.reflection = true
 				}
@@ -101,8 +121,10 @@ func (w *World) Reachable(entry *MethodInfo) error {
 					addImpls("uncaughtException", "(Ljava/lang/Thread;Ljava/lang/Throwable;)V")
 					w.mustClass("java/lang/Thread$UncaughtExceptionHandler")
 					w.mustClass("java/lang/Thread")
-				case "jc_print_stack_trace", "jc_throwable_getStackTrace":
+				case "jc_print_stack_trace", "jc_throwable_getStackTrace",
+					"jc_throwable_fillInStackTrace":
 					w.Traces = true
+					w.mustClass("[Ljava/lang/StackTraceElement;")
 				}
 				if stringifyIntrinsics[intr.Sym] {
 					addImpls("toString", "()Ljava/lang/String;")
@@ -135,6 +157,17 @@ func (w *World) Reachable(entry *MethodInfo) error {
 			continue
 		}
 		if mi, ok := ci.Methods["finalize()V"]; ok && !mi.Static && !mi.Abstract &&
+			mi.M != nil && mi.M.AccessFlags&classfile.AccPrivate == 0 {
+			add(mi)
+		}
+		// Throwable constructors dispatch fillInStackTrace virtually.
+		if mi, ok := ci.Methods["fillInStackTrace()Ljava/lang/Throwable;"]; ok &&
+			!mi.Static && !mi.Abstract && mi.M != nil &&
+			mi.M.AccessFlags&classfile.AccPrivate == 0 {
+			add(mi)
+		}
+		// Runtime stream/reader/writer close helpers dispatch close() virtually.
+		if mi, ok := ci.Methods["close()V"]; ok && !mi.Static && !mi.Abstract &&
 			mi.M != nil && mi.M.AccessFlags&classfile.AccPrivate == 0 {
 			add(mi)
 		}
@@ -182,6 +215,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						continue
 					}
 					if intr := w.intrinsicFor(owner, name, desc); intr != nil {
+						hookCollectionIntrinsic(intr.Sym)
 						if strings.HasPrefix(intr.Sym, "jc_reflect_") {
 							w.reflection = true
 						}
@@ -195,6 +229,14 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						if intr.Sym == "jc_exec_submit" {
 							addImpls("call", "()Ljava/lang/Object;")
 							w.mustClass("java/util/concurrent/Callable")
+						}
+						if intr.Sym == "jc_os_write_arr" {
+							addImpls("write", "(I)V")
+						}
+						if intr.Sym == "jc_sequence_in_init_enum" {
+							addImpls("hasMoreElements", "()Z")
+							addImpls("nextElement", "()Ljava/lang/Object;")
+							w.mustClass("java/util/Enumeration")
 						}
 						if intr.Sym == "jc_exec_execute" || intr.Sym == "jc_exec_submit_runnable" ||
 							intr.Sym == "jc_exec_submit_runnable_result" {
@@ -297,7 +339,8 @@ func (w *World) Reachable(entry *MethodInfo) error {
 								w.mustClass(c)
 							}
 						}
-						if intr.Sym == "jc_print_stack_trace" || intr.Sym == "jc_throwable_getStackTrace" {
+						if intr.Sym == "jc_print_stack_trace" || intr.Sym == "jc_throwable_getStackTrace" ||
+							intr.Sym == "jc_throwable_fillInStackTrace" {
 							w.Traces = true
 							w.mustClass("[Ljava/lang/StackTraceElement;")
 						}
@@ -564,7 +607,17 @@ func (w *World) Reachable(entry *MethodInfo) error {
 					}
 				case classfile.OpGetstatic, classfile.OpPutstatic:
 					owner, name, desc := mi.Owner.CF.Pool.Member(in.Idx)
-					if _, ok := staticFieldIntrinsic(owner, name); ok {
+					if kind, ok := staticFieldIntrinsic(owner, name); ok {
+						switch {
+						case strings.HasPrefix(kind, "bigint_"):
+							w.mustClass("java/math/BigInteger")
+						case strings.HasPrefix(kind, "bigdec_"):
+							w.mustClass("java/math/BigDecimal")
+						case strings.HasPrefix(kind, "mc_"):
+							w.mustClass("java/math/MathContext")
+						case strings.HasPrefix(kind, "rmobj"):
+							w.mustClass("java/math/RoundingMode")
+						}
 						continue
 					}
 					if ci := w.mustClass(owner); ci != nil {

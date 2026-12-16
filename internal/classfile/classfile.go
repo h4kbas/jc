@@ -49,6 +49,7 @@ const (
 	AccAnnotation   = 0x2000
 	AccEnum         = 0x4000
 	AccModule       = 0x8000
+	AccMandated     = 0x8000
 )
 
 // Supported class-file versions. Java 1.1 is major 45 and Java 25 is major 69.
@@ -220,17 +221,70 @@ type Field struct {
 	AccessFlags uint16
 	Name        string
 	Descriptor  string
+	Signature   string
 	Attributes  []Attribute
 	Constant    any // value of ConstantValue attribute when present
 }
 
-type Method struct {
-	AccessFlags uint16
+// Attr finds a field-level attribute by name.
+func (f *Field) Attr(name string) ([]byte, bool) {
+	return findAttr(f.Attributes, name)
+}
+
+// Parameter is one entry of a method's MethodParameters attribute.
+type Parameter struct {
 	Name        string
-	Descriptor  string
-	Attributes  []Attribute
-	Code        *Code
-	Exceptions  []string // checked exception class names
+	AccessFlags uint16
+	Flags       uint16 // alias for AccessFlags
+}
+
+// MethodParameter is an alias for Parameter.
+type MethodParameter = Parameter
+
+type Method struct {
+	AccessFlags      uint16
+	Name             string
+	Descriptor       string
+	Signature        string
+	Parameters       []Parameter
+	MethodParameters []Parameter // alias for Parameters
+	Attributes       []Attribute
+	Code             *Code
+	Exceptions       []string // checked exception class names
+}
+
+// Attr finds a method-level attribute by name.
+func (m *Method) Attr(name string) ([]byte, bool) {
+	return findAttr(m.Attributes, name)
+}
+
+// InnerClass is one entry of the InnerClasses attribute.
+type InnerClass struct {
+	Inner       string // inner class internal name
+	Name        string // alias for Inner
+	Outer       string // outer/enclosing class internal name, empty if none
+	OuterName   string // alias for Outer
+	InnerName   string // original simple name, empty for anonymous classes
+	AccessFlags uint16
+}
+
+// RecordComponent is one component declared by a Record attribute.
+type RecordComponent struct {
+	Name       string
+	Descriptor string
+	Signature  string
+	Attributes []Attribute
+}
+
+// Attr finds a record-component attribute by name.
+func (r *RecordComponent) Attr(name string) ([]byte, bool) {
+	return findAttr(r.Attributes, name)
+}
+
+// LineNumber is one pc -> source line pair in a LineNumberTable.
+type LineNumber struct {
+	PC   uint16
+	Line uint16
 }
 
 type ExceptionEntry struct {
@@ -242,11 +296,18 @@ type ExceptionEntry struct {
 }
 
 type Code struct {
-	MaxStack   uint16
-	MaxLocals  uint16
-	Bytes      []byte
-	Exceptions []ExceptionEntry
-	Attributes []Attribute
+	MaxStack       uint16
+	MaxLocals      uint16
+	Bytes          []byte
+	Exceptions     []ExceptionEntry
+	Attributes     []Attribute
+	LineNumbers    []LineNumber
+	LocalVariables []LocalVar
+}
+
+// Attr finds a Code attribute by name.
+func (c *Code) Attr(name string) ([]byte, bool) {
+	return findAttr(c.Attributes, name)
 }
 
 type BootstrapMethod struct {
@@ -255,25 +316,41 @@ type BootstrapMethod struct {
 }
 
 type Class struct {
-	Minor, Major uint16
-	Preview      bool
-	Pool         Pool
-	AccessFlags  uint16
-	Name         string
-	SuperName    string // "" for java/lang/Object
-	Interfaces   []string
-	Fields       []*Field
-	Methods      []*Method
-	Attributes   []Attribute
-	SourceFile   string
-	Bootstraps   []BootstrapMethod
+	Minor, Major     uint16
+	Preview          bool
+	Pool             Pool
+	AccessFlags      uint16
+	Name             string
+	SuperName        string // "" for java/lang/Object
+	Interfaces       []string
+	Fields           []*Field
+	Methods          []*Method
+	Attributes       []Attribute
+	SourceFile       string
+	Signature        string
+	Bootstraps       []BootstrapMethod
+	BootstrapMethods []BootstrapMethod // alias for Bootstraps
 	// Sealed reports whether the class declares a PermittedSubclasses attribute.
 	Sealed bool
-	// Permitted holds the direct permitted subclasses named by that attribute.
-	Permitted []string
-	// EnclosingMethod for anonymous classes.
-	EnclosingClass  string
-	EnclosingMethod string
+	// Permitted and PermittedSubclasses hold the direct permitted subclasses
+	// named by that attribute.
+	Permitted           []string
+	PermittedSubclasses []string
+	// InnerClasses holds every decoded InnerClasses attribute entry.
+	InnerClasses []InnerClass
+	// Nestmate metadata.
+	NestHost    string
+	NestMembers []string
+	// Record metadata. HasRecord is true when a Record attribute is present,
+	// including for an empty record component list.
+	RecordComponents []RecordComponent
+	HasRecord        bool
+	// EnclosingMethod metadata for local and anonymous classes.
+	EnclosingClass            string
+	EnclosingMethod           string // concatenated name+descriptor, kept for compatibility
+	EnclosingMethodName       string
+	EnclosingMethodDescriptor string
+	HasEnclosingMethod        bool
 }
 
 func (c *Class) IsInterface() bool { return c.AccessFlags&AccInterface != 0 }
@@ -366,54 +443,66 @@ func Parse(data []byte) (c *Class, err error) {
 	if d, ok := findAttr(c.Attributes, "SourceFile"); ok && len(d) >= 2 {
 		c.SourceFile = pool.UTF8(binary.BigEndian.Uint16(d))
 	}
+	if d, ok := findAttr(c.Attributes, "Signature"); ok && len(d) >= 2 {
+		c.Signature = pool.UTF8(binary.BigEndian.Uint16(d))
+	}
 	if d, ok := findAttr(c.Attributes, "BootstrapMethods"); ok {
-		br := &reader{b: d}
-		bn := int(br.u2())
-		for i := 0; i < bn; i++ {
-			bm := BootstrapMethod{MethodHandle: br.u2()}
-			an := int(br.u2())
-			for j := 0; j < an; j++ {
-				bm.Args = append(bm.Args, br.u2())
-			}
-			c.Bootstraps = append(c.Bootstraps, bm)
-		}
+		c.Bootstraps = parseBootstrapMethods(d, pool)
+		c.BootstrapMethods = c.Bootstraps
 	}
 	if d, ok := findAttr(c.Attributes, "EnclosingMethod"); ok && len(d) >= 4 {
+		c.HasEnclosingMethod = true
 		c.EnclosingClass = pool.ClassName(binary.BigEndian.Uint16(d))
 		if nt := binary.BigEndian.Uint16(d[2:]); nt != 0 {
 			name, desc := pool.NameAndType(nt)
+			c.EnclosingMethodName = name
+			c.EnclosingMethodDescriptor = desc
 			c.EnclosingMethod = name + desc
 		}
 	}
-	if d, ok := findAttr(c.Attributes, "PermittedSubclasses"); ok && len(d) >= 2 {
+	if d, ok := findAttr(c.Attributes, "PermittedSubclasses"); ok {
 		c.Sealed = true
-		n := int(binary.BigEndian.Uint16(d))
-		for i := 0; i < n; i++ {
-			off := 2 + i*2
-			if off+2 > len(d) {
-				break
-			}
-			if name := pool.ClassName(binary.BigEndian.Uint16(d[off:])); name != "" {
-				c.Permitted = append(c.Permitted, name)
-			}
-		}
+		c.Permitted = parseClassList(d, pool)
+		c.PermittedSubclasses = c.Permitted
+	}
+	if d, ok := findAttr(c.Attributes, "InnerClasses"); ok {
+		c.InnerClasses = parseInnerClasses(d, pool)
 	}
 	if c.EnclosingClass == "" {
-		if d, ok := findAttr(c.Attributes, "InnerClasses"); ok && len(d) >= 2 {
-			ir := &reader{b: d}
-			count := int(ir.u2())
-			for i := 0; i < count; i++ {
-				inner := pool.ClassName(ir.u2())
-				outer := pool.ClassName(ir.u2())
-				ir.u2() // inner name
-				ir.u2() // flags
-				if inner == c.Name && outer != "" {
-					c.EnclosingClass = outer
-				}
+		for _, ic := range c.InnerClasses {
+			if ic.Inner == c.Name && ic.Outer != "" {
+				c.EnclosingClass = ic.Outer
+				break
 			}
 		}
 	}
+	if d, ok := findAttr(c.Attributes, "NestHost"); ok && len(d) >= 2 {
+		c.NestHost = pool.ClassName(binary.BigEndian.Uint16(d))
+	}
+	if d, ok := findAttr(c.Attributes, "NestMembers"); ok {
+		c.NestMembers = parseClassList(d, pool)
+	}
+	if d, ok := findAttr(c.Attributes, "Record"); ok {
+		c.HasRecord = true
+		c.RecordComponents = parseRecord(d, pool)
+	}
 	return c, nil
+}
+
+// Record returns the decoded components of the class's Record attribute.
+func (c *Class) Record() []RecordComponent { return c.RecordComponents }
+
+// IsRecord reports whether the class carries a Record attribute.
+func (c *Class) IsRecord() bool { return c.HasRecord }
+
+// InnerClass finds an InnerClasses entry for the named internal class.
+func (c *Class) InnerClass(name string) *InnerClass {
+	for i := range c.InnerClasses {
+		if c.InnerClasses[i].Inner == name {
+			return &c.InnerClasses[i]
+		}
+	}
+	return nil
 }
 
 func parsePool(r *reader) (Pool, error) {
@@ -463,6 +552,9 @@ func parseFields(r *reader, pool Pool) []*Field {
 	for i := 0; i < n; i++ {
 		f := &Field{AccessFlags: r.u2(), Name: pool.UTF8(r.u2()), Descriptor: pool.UTF8(r.u2())}
 		f.Attributes = parseAttributes(r, pool)
+		if d, ok := findAttr(f.Attributes, "Signature"); ok && len(d) >= 2 {
+			f.Signature = pool.UTF8(binary.BigEndian.Uint16(d))
+		}
 		if d, ok := findAttr(f.Attributes, "ConstantValue"); ok && len(d) >= 2 {
 			idx := binary.BigEndian.Uint16(d)
 			switch pool.Tag(idx) {
@@ -489,15 +581,18 @@ func parseMethods(r *reader, pool Pool) []*Method {
 	for i := 0; i < n; i++ {
 		m := &Method{AccessFlags: r.u2(), Name: pool.UTF8(r.u2()), Descriptor: pool.UTF8(r.u2())}
 		m.Attributes = parseAttributes(r, pool)
+		if d, ok := findAttr(m.Attributes, "Signature"); ok && len(d) >= 2 {
+			m.Signature = pool.UTF8(binary.BigEndian.Uint16(d))
+		}
+		if d, ok := findAttr(m.Attributes, "MethodParameters"); ok {
+			m.Parameters = parseParameters(d, pool)
+			m.MethodParameters = m.Parameters
+		}
 		if d, ok := findAttr(m.Attributes, "Code"); ok {
 			m.Code = parseCode(d, pool)
 		}
 		if d, ok := findAttr(m.Attributes, "Exceptions"); ok && len(d) >= 2 {
-			er := &reader{b: d}
-			en := int(er.u2())
-			for j := 0; j < en; j++ {
-				m.Exceptions = append(m.Exceptions, pool.ClassName(er.u2()))
-			}
+			m.Exceptions = parseClassList(d, pool)
 		}
 		out = append(out, m)
 	}
@@ -521,6 +616,8 @@ func parseCode(data []byte, pool Pool) *Code {
 		})
 	}
 	c.Attributes = parseAttributes(r, pool)
+	c.LineNumbers = parseLineNumbers(c.Attributes)
+	c.LocalVariables = parseLocalVariables(c.Attributes, pool)
 	return c
 }
 
@@ -535,34 +632,36 @@ func parseAttributes(r *reader, pool Pool) []Attribute {
 	return out
 }
 
-// LineNumberTable returns pc -> source line pairs.
+// LineNumberTable returns pc -> source line pairs. When multiple tables are
+// present, later entries for the same pc win.
 func (c *Code) LineNumberTable(pool Pool) map[uint16]uint16 {
 	out := map[uint16]uint16{}
-	d, ok := findAttr(c.Attributes, "LineNumberTable")
-	if !ok {
+	if c == nil {
 		return out
 	}
-	r := &reader{b: d}
-	n := int(r.u2())
-	for i := 0; i < n; i++ {
-		pc := r.u2()
-		out[pc] = r.u2()
+	lines := c.LineNumbers
+	if lines == nil {
+		lines = parseLineNumbers(c.Attributes)
+	}
+	for _, ln := range lines {
+		out[ln.PC] = ln.Line
 	}
 	return out
 }
 
-func (c *Code) LocalVariableTable(pool Pool) []LocalVar {
-	var out []LocalVar
-	d, ok := findAttr(c.Attributes, "LocalVariableTable")
-	if !ok {
+// LocalVariables returns the decoded LocalVariableTable entries.
+func (c *Code) LocalVarTable(pool Pool) []LocalVar {
+	if c == nil {
 		return nil
 	}
-	r := &reader{b: d}
-	n := int(r.u2())
-	for i := 0; i < n; i++ {
-		out = append(out, LocalVar{StartPC: r.u2(), Length: r.u2(), Name: pool.UTF8(r.u2()), Descriptor: pool.UTF8(r.u2()), Index: r.u2()})
+	if c.LocalVariables != nil {
+		return c.LocalVariables
 	}
-	return out
+	return parseLocalVariables(c.Attributes, pool)
+}
+
+func (c *Code) LocalVariableTable(pool Pool) []LocalVar {
+	return c.LocalVarTable(pool)
 }
 
 type LocalVar struct {
@@ -571,6 +670,7 @@ type LocalVar struct {
 	Name       string
 	Descriptor string
 	Index      uint16
+	Slot       uint16 // alias for Index
 }
 
 func (c *Class) String() string { return "class " + c.Name }

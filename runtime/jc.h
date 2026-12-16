@@ -15,8 +15,80 @@ static inline void *jc_gc_malloc(size_t n) { return calloc(1, n); }
 #else
 #ifndef GC_THREADS
 #define GC_THREADS 1
+/* StreamTokenizer, Console and FileDescriptor helpers */
+int64_t jc_system_console(void);
+void jc_st_init_reader(int64_t o, int64_t reader);
+void jc_st_init_stream(int64_t o, int64_t stream);
+void jc_st_resetSyntax(int64_t o);
+void jc_st_wordChars(int64_t o, int32_t low, int32_t hi);
+void jc_st_whitespaceChars(int64_t o, int32_t low, int32_t hi);
+void jc_st_ordinaryChars(int64_t o, int32_t low, int32_t hi);
+void jc_st_ordinaryChar(int64_t o, int32_t ch);
+void jc_st_commentChar(int64_t o, int32_t ch);
+void jc_st_quoteChar(int64_t o, int32_t ch);
+void jc_st_parseNumbers(int64_t o);
+void jc_st_eolIsSignificant(int64_t o, int32_t flag);
+void jc_st_slashStarComments(int64_t o, int32_t flag);
+void jc_st_slashSlashComments(int64_t o, int32_t flag);
+void jc_st_lowerCaseMode(int64_t o, int32_t flag);
+int32_t jc_st_nextToken(int64_t o);
+void jc_st_pushBack(int64_t o);
+int32_t jc_st_lineno(int64_t o);
+int64_t jc_st_toString(int64_t o);
+int64_t jc_console_writer(int64_t o);
+int64_t jc_console_reader(int64_t o);
+int64_t jc_console_format(int64_t o, int64_t fmt, int64_t args);
+int64_t jc_console_printf(int64_t o, int64_t fmt, int64_t args);
+int64_t jc_console_readLine_prompt(int64_t o, int64_t fmt, int64_t args);
+int64_t jc_console_readLine(int64_t o);
+int64_t jc_console_readPassword_prompt(int64_t o, int64_t fmt, int64_t args);
+int64_t jc_console_readPassword(int64_t o);
+void jc_console_flush(int64_t o);
+int64_t jc_console_charset(int64_t o);
+
+/* data/zip stream raw helpers used by generic output dispatch */
+void jc_baos_write_raw(int64_t o, const void *p, int32_t n);
+void jc_zipout_write_raw(int64_t o, const uint8_t *p, int32_t n);
+void jc_zipout_flush(int64_t o);
+
 #endif
 #include <gc.h>
+/* StreamTokenizer, Console and FileDescriptor helpers */
+int64_t jc_system_console(void);
+void jc_st_init_reader(int64_t o, int64_t reader);
+void jc_st_init_stream(int64_t o, int64_t stream);
+void jc_st_resetSyntax(int64_t o);
+void jc_st_wordChars(int64_t o, int32_t low, int32_t hi);
+void jc_st_whitespaceChars(int64_t o, int32_t low, int32_t hi);
+void jc_st_ordinaryChars(int64_t o, int32_t low, int32_t hi);
+void jc_st_ordinaryChar(int64_t o, int32_t ch);
+void jc_st_commentChar(int64_t o, int32_t ch);
+void jc_st_quoteChar(int64_t o, int32_t ch);
+void jc_st_parseNumbers(int64_t o);
+void jc_st_eolIsSignificant(int64_t o, int32_t flag);
+void jc_st_slashStarComments(int64_t o, int32_t flag);
+void jc_st_slashSlashComments(int64_t o, int32_t flag);
+void jc_st_lowerCaseMode(int64_t o, int32_t flag);
+int32_t jc_st_nextToken(int64_t o);
+void jc_st_pushBack(int64_t o);
+int32_t jc_st_lineno(int64_t o);
+int64_t jc_st_toString(int64_t o);
+int64_t jc_console_writer(int64_t o);
+int64_t jc_console_reader(int64_t o);
+int64_t jc_console_format(int64_t o, int64_t fmt, int64_t args);
+int64_t jc_console_printf(int64_t o, int64_t fmt, int64_t args);
+int64_t jc_console_readLine_prompt(int64_t o, int64_t fmt, int64_t args);
+int64_t jc_console_readLine(int64_t o);
+int64_t jc_console_readPassword_prompt(int64_t o, int64_t fmt, int64_t args);
+int64_t jc_console_readPassword(int64_t o);
+void jc_console_flush(int64_t o);
+int64_t jc_console_charset(int64_t o);
+
+/* data/zip stream raw helpers used by generic output dispatch */
+void jc_baos_write_raw(int64_t o, const void *p, int32_t n);
+void jc_zipout_write_raw(int64_t o, const uint8_t *p, int32_t n);
+void jc_zipout_flush(int64_t o);
+
 #endif
 
 #define JC_KIND_OBJECT 0
@@ -40,6 +112,7 @@ typedef struct jc_class {
   int32_t permitted_count;
   int32_t _pad2;
   void (*init)(void);         /* class initialiser body, else NULL */
+  void *fill_in_stack_trace; /* compiled override of Throwable.fillInStackTrace, else NULL */
 } jc_class;
 
 typedef struct jc_iface_method {
@@ -87,6 +160,11 @@ typedef struct jc_list {
   int64_t *elems;
 } jc_list;
 
+#define JC_MAP_IDENTITY   1
+#define JC_MAP_ACCESS     2
+#define JC_MAP_WEAK       4
+#define JC_MAP_ENUM_ORDER 8
+
 typedef struct jc_map {
   jc_class *klass;
   int32_t size;
@@ -97,6 +175,8 @@ typedef struct jc_map {
      otherwise slot index + 1) */
   int32_t *idx;
   int32_t idxcap;
+  int32_t flags;
+  int64_t aux; /* EnumMap key class or WeakHashMap link cells */
 } jc_map;
 
 typedef struct jc_enum {
@@ -110,10 +190,13 @@ typedef struct jc_throwable {
   jc_class *klass;
   jc_string *message;
   struct jc_throwable *cause;
+  int64_t stack_trace; /* jc_array* of StackTraceElement captured at construction */
+  int64_t suppressed;  /* jc_array* of Throwable suppressed exceptions */
 } jc_throwable;
 
 /* java.io reader/writer backing state. A reader/writer either wraps an
- * in-memory value (jc_string / StringBuilder) or a stdio stream. */
+ * in-memory value (jc_string / StringBuilder), a stdio stream, another
+ * reader/writer, an input/output stream, a pushback buffer or a pipe. */
 typedef struct jc_reader {
   jc_string *s;
   int32_t pos;
@@ -121,12 +204,38 @@ typedef struct jc_reader {
   void *fp;       /* FILE* when reading from a stream */
   int32_t pending; /* low surrogate carried over from a UTF-8 pair */
   int32_t eof;
+  int32_t kind;
+  int64_t inner;   /* wrapped Reader or InputStream object */
+  void *pipe;      /* char pipe state for PipedReader/PipedWriter */
+  uint16_t *pb;    /* pushback buffer */
+  int32_t pbcap;
+  int32_t pbpos;
+  uint16_t *markbuf;
+  int32_t marklen;
+  int32_t markcap;
+  int32_t markpos;
+  int32_t marking;
+  int32_t marklimit;
+  int32_t closed;
+  int32_t isLine;
+  int32_t lineNumber;
+  int32_t markedLineNumber;
+  int32_t skipLF;
+  int32_t peekSet;
+  int32_t peekChar;
+  int32_t linePending;
 } jc_reader;
 
 typedef struct jc_writer {
   int64_t sb;    /* StringBuilder target, 0 for stream writers */
   void *fp;      /* FILE* when writing to a stream */
   int32_t owned; /* non-zero when close() must fclose the stream */
+  int32_t kind;
+  int64_t target; /* wrapped Writer or OutputStream object */
+  void *pipe;     /* char pipe state for PipedWriter/PipedReader */
+  int32_t autoFlush;
+  int32_t closed;
+  int32_t error;
 } jc_writer;
 
 /* array element kinds for jc_arr_load/jc_arr_store */
@@ -390,30 +499,65 @@ int64_t jc_str_toUpperCase(int64_t s);
 
 void jc_reader_init(int64_t o, int64_t s);
 void jc_reader_wrap(int64_t o, int64_t inner);
+void jc_reader_wrap_size(int64_t o, int64_t inner, int32_t size);
 void jc_reader_open_file(int64_t o, int64_t path);
-void jc_reader_wrap_stream(int64_t o, int64_t inner);
 void jc_reader_open_file_obj(int64_t o, int64_t file);
+void jc_reader_open_fd(int64_t o, int64_t fd);
+void jc_reader_wrap_stream(int64_t o, int64_t inner);
+void jc_reader_wrap_stream_charset(int64_t o, int64_t inner, int64_t charset);
 void jc_reader_close(int64_t o);
+void jc_reader_close_virtual(int64_t o);
 int64_t jc_reader_readLine(int64_t o);
 int32_t jc_reader_read1(int64_t o);
 int32_t jc_reader_read_arr(int64_t o, int64_t arr);
 int32_t jc_reader_read_arr_range(int64_t o, int64_t arr, int32_t off, int32_t len);
 int64_t jc_reader_skip(int64_t o, int64_t n);
+int32_t jc_reader_ready(int64_t o);
+int32_t jc_reader_markSupported(int64_t o);
 void jc_reader_mark(int64_t o, int32_t readAhead);
 void jc_reader_reset(int64_t o);
+int64_t jc_reader_transferTo(int64_t o, int64_t writer);
+int64_t jc_reader_encoding(int64_t o);
+int64_t jc_reader_lines(int64_t o);
+int64_t jc_reader_null(void);
+void jc_filter_reader_init(int64_t o, int64_t inner);
+void jc_pushback_reader_init(int64_t o, int64_t inner, int32_t size);
+void jc_pushback_reader_unread1(int64_t o, int32_t c);
+void jc_pushback_reader_unread_chars(int64_t o, int64_t arr, int32_t off, int32_t len);
+void jc_line_reader_setLineNumber(int64_t o, int32_t n);
+int32_t jc_line_reader_getLineNumber(int64_t o);
+void jc_piped_reader_init(int64_t o, int32_t pipeSize);
+void jc_piped_reader_init_writer(int64_t o, int64_t writer, int32_t pipeSize);
+void jc_piped_reader_connect(int64_t o, int64_t writer);
+int32_t jc_piped_reader_ready(int64_t o);
+void jc_piped_writer_init(int64_t o);
+void jc_piped_writer_init_reader(int64_t o, int64_t reader);
+void jc_piped_writer_connect(int64_t o, int64_t reader);
 
 void jc_writer_init(int64_t o);
 void jc_writer_file_init(int64_t o, int64_t path, int32_t append);
 void jc_writer_stream_init(int64_t o, int64_t stream);
+void jc_writer_stream_init_flush(int64_t o, int64_t stream, int32_t autoFlush);
 void jc_writer_file_init_obj(int64_t o, int64_t file, int32_t append);
+void jc_writer_fd_init(int64_t o, int64_t fd, int32_t append);
 void jc_writer_wrap(int64_t o, int64_t inner);
+void jc_writer_wrap_size(int64_t o, int64_t inner, int32_t size);
+void jc_writer_wrap_flush(int64_t o, int64_t inner, int32_t autoFlush);
 void jc_writer_close(int64_t o);
+void jc_writer_close_virtual(int64_t o);
 void jc_writer_flush(int64_t o);
 void jc_writer_write_str(int64_t o, int64_t s);
 void jc_writer_write_char(int64_t o, int32_t c);
 void jc_writer_write_str_range(int64_t o, int64_t s, int32_t off, int32_t len);
 void jc_writer_write_chars(int64_t o, int64_t arr, int32_t off, int32_t len);
+void jc_writer_write_bytes(int64_t o, const uint8_t *p, int32_t n);
+void jc_writer_newLine(int64_t o);
+void jc_writer_append_seq(int64_t o, int64_t csq);
+void jc_writer_append_seq_range(int64_t o, int64_t csq, int32_t start, int32_t end);
+void jc_writer_append_char(int64_t o, int32_t c);
 int64_t jc_writer_to_string(int64_t o);
+void jc_writer_flush_auto(int64_t o);
+int64_t jc_stringwriter_getBuffer(int64_t o);
 
 int64_t jc_list_iterator(int64_t l);
 int32_t jc_list_isEmpty(int64_t l);
@@ -487,6 +631,9 @@ int64_t jc_treeset_iterator(int64_t o);
 int64_t jc_treeset_first(int64_t o);
 int64_t jc_treeset_last(int64_t o);
 int64_t jc_treeset_to_string(int64_t o);
+void jc_treeset_init_coll(int64_t o, int64_t coll);
+void jc_treeset_clear(int64_t o);
+int64_t jc_treeset_comparator(int64_t o);
 int32_t jc_set_isEmpty(int64_t s);
 int64_t jc_set_to_string(int64_t s);
 void jc_collections_sort(int64_t list);
@@ -502,6 +649,100 @@ int64_t jc_string_split_limit(int64_t s, int64_t regex, int32_t limit);
 int64_t jc_collections_unmodifiable_list(int64_t l);
 int64_t jc_collections_unmodifiable_map(int64_t m);
 int64_t jc_collections_unmodifiable_set(int64_t s);
+int64_t jc_collections_unmodifiable_collection(int64_t c, int32_t kind);
+int64_t jc_collections_synchronized_list(int64_t l);
+int64_t jc_collections_synchronized_map(int64_t m);
+int64_t jc_collections_synchronized_set(int64_t s);
+int64_t jc_collections_synchronized_collection(int64_t c, int32_t kind);
+int64_t jc_collections_unmodifiable_sorted_set(int64_t s);
+int64_t jc_collections_unmodifiable_navigable_set(int64_t s);
+int64_t jc_collections_unmodifiable_sorted_map(int64_t m);
+int64_t jc_collections_unmodifiable_navigable_map(int64_t m);
+int64_t jc_collections_synchronized_sorted_set(int64_t s);
+int64_t jc_collections_synchronized_navigable_set(int64_t s);
+int64_t jc_collections_synchronized_sorted_map(int64_t m);
+int64_t jc_collections_synchronized_navigable_map(int64_t m);
+void jc_map_init_identity(int64_t m, int32_t cap);
+void jc_map_init_access(int64_t m, int32_t cap, int32_t accessOrder);
+void jc_map_init_weak(int64_t m, int32_t cap);
+int64_t jc_map_init_copy(int64_t m, int64_t other, int32_t flags);
+void jc_map_init_copy_flags(int64_t m, int64_t other, int32_t flags);
+void jc_map_init_cap_f(int64_t m, int32_t cap, int64_t loadFactor);
+void jc_map_init_identity_f(int64_t m, int32_t cap, int64_t loadFactor);
+void jc_map_init_access_f(int64_t m, int32_t cap, int64_t loadFactor, int32_t accessOrder);
+void jc_map_init_weak_f(int64_t m, int32_t cap, int64_t loadFactor);
+void jc_map_put_entry(int64_t m, int64_t k, int64_t v);
+int64_t jc_map_clone(int64_t m);
+int32_t jc_map_equals(int64_t a, int64_t b);
+int32_t jc_map_hashCode(int64_t m);
+int32_t jc_list_equals(int64_t a, int64_t b);
+int32_t jc_list_hashCode(int64_t a);
+int32_t jc_set_equals(int64_t a, int64_t b);
+int32_t jc_set_hashCode(int64_t a);
+void jc_list_init_coll(int64_t l, int64_t coll);
+int32_t jc_list_remove_last_obj(int64_t l, int64_t v);
+int64_t jc_list_descending_iterator(int64_t l);
+int32_t jc_list_addAll(int64_t l, int64_t other);
+int32_t jc_coll_addAll(int64_t o, int64_t other);
+int32_t jc_coll_removeAll(int64_t o, int64_t other);
+int32_t jc_coll_retainAll(int64_t o, int64_t other);
+int32_t jc_coll_containsAll(int64_t o, int64_t other);
+int32_t jc_set_containsAll(int64_t s, int64_t other);
+int32_t jc_set_removeAll(int64_t s, int64_t other);
+int32_t jc_set_retainAll(int64_t s, int64_t other);
+int64_t jc_enummap_init_class(int64_t o, int64_t cls);
+int64_t jc_enummap_init_copy(int64_t o, int64_t other);
+int64_t jc_enummap_init_map(int64_t o, int64_t other);
+int64_t jc_enumset_allOf(int64_t cls);
+int64_t jc_enumset_noneOf(int64_t cls);
+int64_t jc_enumset_of_1(int64_t e1);
+int64_t jc_enumset_of_2(int64_t e1, int64_t e2);
+int64_t jc_enumset_of_3(int64_t e1, int64_t e2, int64_t e3);
+int64_t jc_enumset_of_4(int64_t e1, int64_t e2, int64_t e3, int64_t e4);
+int64_t jc_enumset_of_5(int64_t e1, int64_t e2, int64_t e3, int64_t e4, int64_t e5);
+int64_t jc_enumset_of_varargs(int64_t first, int64_t rest);
+int64_t jc_enumset_copyOf_set(int64_t other);
+int64_t jc_enumset_copyOf_coll(int64_t other);
+int64_t jc_enumset_complementOf(int64_t other);
+int64_t jc_enumset_range(int64_t from, int64_t to);
+int64_t jc_enumset_clone(int64_t o);
+int64_t jc_bitset_init(int64_t o, int32_t nbits);
+void jc_bitset_set(int64_t o, int32_t bit);
+void jc_bitset_set_value(int64_t o, int32_t bit, int32_t value);
+void jc_bitset_set_range(int64_t o, int32_t from, int32_t to);
+void jc_bitset_set_range_value(int64_t o, int32_t from, int32_t to, int32_t value);
+void jc_bitset_clear(int64_t o);
+void jc_bitset_clear_bit(int64_t o, int32_t bit);
+void jc_bitset_clear_range(int64_t o, int32_t from, int32_t to);
+void jc_bitset_flip(int64_t o, int32_t bit);
+void jc_bitset_flip_range(int64_t o, int32_t from, int32_t to);
+int32_t jc_bitset_get(int64_t o, int32_t bit);
+int32_t jc_bitset_cardinality(int64_t o);
+int32_t jc_bitset_size(int64_t o);
+int32_t jc_bitset_length(int64_t o);
+int32_t jc_bitset_isEmpty(int64_t o);
+int32_t jc_bitset_nextSetBit(int64_t o, int32_t from);
+int32_t jc_bitset_nextClearBit(int64_t o, int32_t from);
+int32_t jc_bitset_previousSetBit(int64_t o, int32_t from);
+int32_t jc_bitset_previousClearBit(int64_t o, int32_t from);
+int32_t jc_bitset_intersects(int64_t o, int64_t other);
+void jc_bitset_and(int64_t o, int64_t other);
+void jc_bitset_or(int64_t o, int64_t other);
+void jc_bitset_xor(int64_t o, int64_t other);
+void jc_bitset_andNot(int64_t o, int64_t other);
+int32_t jc_bitset_equals(int64_t a, int64_t b);
+int32_t jc_bitset_hashCode(int64_t o);
+int64_t jc_bitset_toString(int64_t o);
+int64_t jc_bitset_toLongArray(int64_t o);
+int64_t jc_bitset_toByteArray(int64_t o);
+int64_t jc_bitset_valueOf_long(int64_t arr);
+int64_t jc_bitset_valueOf_byte(int64_t arr);
+int64_t jc_bitset_clone(int64_t o);
+int64_t jc_bitset_get_range(int64_t o, int32_t from, int32_t to);
+int64_t jc_bitset_stream(int64_t o);
+int32_t jc_reflect_enum_constants(jc_class *k, int64_t *out, int32_t max);
+int32_t jc_reflect_has_instance_method(jc_class *k, const char *name);
+int32_t jc_reflect_call_bool_method(jc_class *k, const char *name, int64_t receiver, int64_t arg);
 void jc_pq_init(int64_t o);
 void jc_pq_init_cmp(int64_t o, int64_t cmp);
 int32_t jc_pq_add(int64_t o, int64_t v);
@@ -668,7 +909,7 @@ int32_t jc_set_remove(int64_t s, int64_t v);
 void jc_hashset_init(int64_t o);
 void jc_hashset_init_cap(int64_t o, int32_t cap);
 void jc_hashset_init_coll(int64_t o, int64_t coll);
-void jc_set_addAll(int64_t o, int64_t coll);
+int32_t jc_set_addAll(int64_t o, int64_t coll);
 void jc_set_clear(int64_t o);
 int32_t jc_set_size(int64_t s);
 int32_t jc_set_contains(int64_t s, int64_t v);
@@ -755,16 +996,20 @@ int64_t jc_take_pending(void);
 void jc_throwable_init(int64_t obj, int64_t msg);
 void jc_throwable_init_obj(int64_t obj, int64_t detail);
 void jc_throwable_init_cause(int64_t obj, int64_t msg, int64_t cause);
+void jc_throwable_init_cause_only(int64_t obj, int64_t cause);
 void jc_eie_init_cause(int64_t obj, int64_t cause);
 int64_t jc_throwable_getMessage(int64_t obj);
 int64_t jc_throwable_getCause(int64_t obj);
 int64_t jc_throwable_initCause(int64_t obj, int64_t cause);
+int64_t jc_throwable_fillInStackTrace(int64_t obj);
+int64_t jc_throwable_fillInStackTraceVirtual(int64_t obj);
 void jc_print_stack_trace(int64_t obj);
 
 /* setjmp based handler frames, driven by generated code */
 void *jc_frame_push(void);
 void jc_frame_arm(void);
 void jc_frame_meta(const char *cls, const char *method);
+void jc_frame_source(const char *file);
 void jc_set_pc_line(int32_t pc, int32_t line);
 void jc_enable_traces(void);
 int64_t jc_throwable_getStackTrace(int64_t o);
@@ -1551,27 +1796,97 @@ int32_t jc_inet_isLoopback(int64_t addr);
 int64_t jc_inet_toString(int64_t addr);
 int64_t jc_socket_init_inet(int64_t sock, int64_t addr, int32_t port);
 void jc_url_init(int64_t url, int64_t spec);
+void jc_url_init_ctx(int64_t url, int64_t context, int64_t spec);
+void jc_url_init_parts(int64_t url, int64_t proto, int64_t host, int32_t port, int64_t file);
+void jc_url_init_parts3(int64_t url, int64_t proto, int64_t host, int64_t file);
 int64_t jc_url_getProtocol(int64_t url);
 int64_t jc_url_getHost(int64_t url);
 int64_t jc_url_getFile(int64_t url);
 int64_t jc_url_getPath(int64_t url);
 int64_t jc_url_getQuery(int64_t url);
+int64_t jc_url_getRef(int64_t url);
+int64_t jc_url_getAuthority(int64_t url);
 int32_t jc_url_getPort(int64_t url);
 int32_t jc_url_getDefaultPort(int64_t url);
 int64_t jc_url_toString(int64_t url);
+int32_t jc_url_sameFile(int64_t a, int64_t b);
+int32_t jc_url_equals(int64_t a, int64_t b);
+int32_t jc_url_hashCode(int64_t url);
 int64_t jc_url_openConnection(int64_t url);
+int64_t jc_url_openConnectionProxy(int64_t url, int64_t proxy);
 int64_t jc_url_openStream(int64_t url);
+int64_t jc_url_getContent(int64_t url);
+int64_t jc_proxy_type(int32_t type);
+int64_t jc_proxy_no_proxy(void);
+void jc_proxy_init(int64_t proxy, int64_t type, int64_t address);
+int64_t jc_proxy_getType(int64_t proxy);
+int64_t jc_proxy_address(int64_t proxy);
+int64_t jc_proxy_toString(int64_t proxy);
+void jc_isaddr_init_host(int64_t addr, int64_t host, int32_t port);
+void jc_isaddr_init_inet(int64_t addr, int64_t inet, int32_t port);
+void jc_isaddr_init_port(int64_t addr, int32_t port);
+int64_t jc_isaddr_getHostString(int64_t addr);
+int64_t jc_isaddr_getHostName(int64_t addr);
+int32_t jc_isaddr_getPort(int64_t addr);
+int64_t jc_isaddr_getAddress(int64_t addr);
+int32_t jc_isaddr_isUnresolved(int64_t addr);
+int64_t jc_isaddr_toString(int64_t addr);
 void jc_conn_setRequestMethod(int64_t conn, int64_t method);
+int64_t jc_conn_getRequestMethod(int64_t conn);
 void jc_conn_setConnectTimeout(int64_t conn, int32_t millis);
+int32_t jc_conn_getConnectTimeout(int64_t conn);
 void jc_conn_setReadTimeout(int64_t conn, int32_t millis);
+int32_t jc_conn_getReadTimeout(int64_t conn);
 void jc_conn_connect(int64_t conn);
 int32_t jc_conn_getResponseCode(int64_t conn);
 int64_t jc_conn_getResponseMessage(int64_t conn);
 int64_t jc_conn_getHeaderField(int64_t conn, int64_t name);
 int32_t jc_conn_getHeaderFieldInt(int64_t conn, int64_t name, int32_t def);
+int64_t jc_conn_getHeaderFieldLong(int64_t conn, int64_t name, int64_t def);
+int64_t jc_conn_getHeaderFieldDate(int64_t conn, int64_t name, int64_t def);
+int64_t jc_conn_getHeaderFieldKey(int64_t conn, int32_t n);
+int64_t jc_conn_getHeaderFieldAt(int64_t conn, int32_t n);
+int64_t jc_conn_getHeaderFields(int64_t conn);
 int32_t jc_conn_getContentLength(int64_t conn);
+int64_t jc_conn_getContentLengthLong(int64_t conn);
+int64_t jc_conn_getContentType(int64_t conn);
+int64_t jc_conn_getContentEncoding(int64_t conn);
+int64_t jc_conn_getDate(int64_t conn);
+int64_t jc_conn_getLastModified(int64_t conn);
+int64_t jc_conn_getExpiration(int64_t conn);
 int64_t jc_conn_getInputStream(int64_t conn);
+int64_t jc_conn_getErrorStream(int64_t conn);
+int64_t jc_conn_getURL(int64_t conn);
+int64_t jc_conn_getContent(int64_t conn);
+int64_t jc_conn_getPermission(int64_t conn);
 void jc_conn_disconnect(int64_t conn);
+void jc_conn_setRequestProperty(int64_t conn, int64_t name, int64_t value);
+void jc_conn_addRequestProperty(int64_t conn, int64_t name, int64_t value);
+int64_t jc_conn_getRequestProperty(int64_t conn, int64_t name);
+int64_t jc_conn_getRequestProperties(int64_t conn);
+void jc_conn_setDoOutput(int64_t conn, int32_t flag);
+int32_t jc_conn_getDoOutput(int64_t conn);
+void jc_conn_setDoInput(int64_t conn, int32_t flag);
+int32_t jc_conn_getDoInput(int64_t conn);
+int64_t jc_conn_getOutputStream(int64_t conn);
+void jc_conn_setFollowRedirects(int64_t conn, int32_t flag);
+int32_t jc_conn_getFollowRedirects(int64_t conn);
+void jc_http_setFollowRedirects(int32_t flag);
+int32_t jc_http_getFollowRedirects(void);
+void jc_conn_setFixedLength(int64_t conn, int32_t len);
+void jc_conn_setFixedLengthLong(int64_t conn, int64_t len);
+void jc_conn_setChunkedStreamingMode(int64_t conn, int32_t chunk);
+int32_t jc_conn_usingProxy(int64_t conn);
+void jc_conn_setUseCaches(int64_t conn, int32_t flag);
+int32_t jc_conn_getUseCaches(int64_t conn);
+void jc_http_setDefaultUseCaches(int32_t flag);
+int32_t jc_http_getDefaultUseCaches(void);
+void jc_conn_setAllowUserInteraction(int64_t conn, int32_t flag);
+int32_t jc_conn_getAllowUserInteraction(int64_t conn);
+int32_t jc_http_getDefaultAllowUserInteraction(void);
+void jc_http_setDefaultAllowUserInteraction(int32_t flag);
+void jc_conn_setIfModifiedSince(int64_t conn, int64_t millis);
+int64_t jc_conn_getIfModifiedSince(int64_t conn);
 
 /* java.util.concurrent subset */
 int64_t jc_exec_new_fixed(int32_t n);
@@ -1641,6 +1956,7 @@ int64_t jc_reflect_method_invoke(int64_t method, int64_t receiver, int64_t args)
 int64_t jc_reflect_constructor_newInstance(int64_t ctor, int64_t args);
 int64_t jc_reflect_class_newInstance(int64_t cls);
 int64_t jc_reflect_field_get(int64_t field, int64_t receiver);
+int32_t jc_reflect_call_close(int64_t obj);
 void jc_reflect_field_set(int64_t field, int64_t receiver, int64_t value);
 int32_t jc_modifier_isPrivate(int32_t m);
 int32_t jc_modifier_isProtected(int32_t m);
@@ -1954,13 +2270,25 @@ int64_t jc_file_listFiles(int64_t o);
 int64_t jc_system_in(void);
 void jc_is_init_file(int64_t o, int64_t path);
 void jc_is_init_file_obj(int64_t o, int64_t file);
+void jc_is_init_fd(int64_t o, int64_t fd);
+int64_t jc_is_getFD(int64_t o);
 int32_t jc_is_read1(int64_t o);
 int32_t jc_is_read_arr(int64_t o, int64_t arr, int32_t off, int32_t len);
 int32_t jc_is_read_arr_all(int64_t o, int64_t arr);
 int64_t jc_is_skip(int64_t o, int64_t n);
 int32_t jc_is_available(int64_t o);
+void jc_is_mark(int64_t o, int32_t readAhead);
+void jc_is_reset(int64_t o);
+int32_t jc_is_markSupported(int64_t o);
+int64_t jc_is_read_all_bytes(int64_t o);
+int64_t jc_is_read_nbytes(int64_t o, int32_t n);
+int32_t jc_is_read_nbytes_arr(int64_t o, int64_t arr, int32_t off, int32_t len);
+int64_t jc_is_transferTo(int64_t o, int64_t out);
+void jc_is_skipNBytes(int64_t o, int64_t n);
 int64_t jc_stream_from_file(void *fp, int32_t owned);
 void jc_is_close(int64_t o);
+void jc_is_close_any(int64_t o);
+void jc_is_close_virtual(int64_t o);
 int64_t jc_input_stream_bytes(const void *data, int32_t len);
 char *jc_stream_slurp(int64_t stream, int32_t *outLen);
 const char *jc_stream_take_remaining(int64_t stream, int32_t *outLen);
@@ -1968,12 +2296,46 @@ int32_t jc_stream_read_bytes(int64_t stream, void *dst, int32_t n);
 void jc_stream_write_bytes(int64_t stream, const void *src, int32_t n);
 void jc_os_init_file(int64_t o, int64_t path, int32_t append);
 void jc_os_init_file_obj(int64_t o, int64_t file, int32_t append);
+void jc_os_init_fd(int64_t o, int64_t fd);
+int64_t jc_os_getFD(int64_t o);
 int64_t jc_output_stream_mem(void);
+typedef void (*jc_stream_write_fn)(void *ctx, const void *src, int32_t n);
+typedef void (*jc_stream_notify_fn)(void *ctx);
+int64_t jc_output_stream_callback(void *ctx, jc_stream_write_fn write_fn,
+                                  jc_stream_notify_fn flush_fn, jc_stream_notify_fn close_fn);
 int64_t jc_stream_mem_array(int64_t o);
+void jc_filter_out_write_arr_cb(int64_t o, int64_t arr, int32_t off, int32_t len,
+                                const jc_class *expect, void *fn);
+void jc_filter_out_write1_cb(int64_t o, int32_t b, const jc_class *expect, void *fn);
 void jc_os_write1(int64_t o, int32_t b);
 void jc_os_write_arr(int64_t o, int64_t arr, int32_t off, int32_t len);
 void jc_os_flush(int64_t o);
 void jc_os_close(int64_t o);
+void jc_out_write_bytes_any(int64_t o, const uint8_t *p, int32_t n);
+
+/* Filter/Pushback/Sequence/Piped byte streams */
+void jc_filter_in_init(int64_t o, int64_t in);
+void jc_filter_out_init(int64_t o, int64_t out);
+void jc_pushback_in_init(int64_t o, int64_t in, int32_t size);
+void jc_pushback_in_unread1(int64_t o, int32_t b);
+void jc_pushback_in_unread_arr(int64_t o, int64_t arr, int32_t off, int32_t len);
+void jc_sequence_in_init2(int64_t o, int64_t s1, int64_t s2);
+void jc_sequence_in_init_enum(int64_t o, int64_t e);
+void jc_piped_in_init(int64_t o, int32_t size);
+void jc_piped_in_init_out(int64_t o, int64_t out, int32_t size);
+void jc_piped_in_connect(int64_t o, int64_t out);
+void jc_piped_out_init(int64_t o);
+void jc_piped_out_init_in(int64_t o, int64_t in);
+void jc_piped_out_connect(int64_t o, int64_t in);
+void jc_piped_in_close_writer(int64_t o);
+
+/* FileDescriptor */
+void jc_fd_init(int64_t o);
+int32_t jc_fd_valid(int64_t o);
+void jc_fd_sync(int64_t o);
+int64_t jc_fd_in(void);
+int64_t jc_fd_out(void);
+int64_t jc_fd_err(void);
 
 /* PrintStream / PrintWriter (receiver aware) */
 void jc_ps_print_str(int64_t o, int64_t s);
@@ -1994,9 +2356,28 @@ void jc_ps_println_float(int64_t o, int64_t bits);
 void jc_ps_println_double(int64_t o, int64_t bits);
 void jc_ps_println_obj(int64_t o, int64_t v);
 void jc_ps_println_nl(int64_t o);
+void jc_ps_print_chars(int64_t o, int64_t arr);
+void jc_ps_println_chars(int64_t o, int64_t arr);
 void jc_ps_flush(int64_t o);
 void jc_ps_close(int64_t o);
 void jc_ps_printf(int64_t o, int64_t fmt, int64_t args);
+void jc_ps_printf_locale(int64_t o, int64_t loc, int64_t fmt, int64_t args);
+void jc_ps_append_range(int64_t o, int64_t csq, int32_t start, int32_t end);
+void jc_ps_checkError(int64_t o);
+int32_t jc_ps_checkError_r(int64_t o);
+void jc_ps_writeBytes(int64_t o, int64_t arr);
+void jc_ps_init_stream_flush(int64_t o, int64_t stream, int32_t autoFlush);
+void jc_ps_init_stream_flush_cs(int64_t o, int64_t stream, int32_t autoFlush, int64_t cs);
+void jc_ps_init_file_cs(int64_t o, int64_t path, int64_t cs);
+void jc_ps_init_file_obj_cs(int64_t o, int64_t f, int64_t cs);
+void jc_writer_stream_init_charset(int64_t o, int64_t stream, int64_t cs);
+void jc_writer_stream_init_flush_cs(int64_t o, int64_t stream, int32_t autoFlush, int64_t cs);
+void jc_writer_file_init_cs0(int64_t o, int64_t path, int64_t cs);
+void jc_writer_file_init_cs(int64_t o, int64_t path, int64_t cs, int32_t append);
+void jc_writer_file_init_obj_cs0(int64_t o, int64_t f, int64_t cs);
+void jc_writer_file_init_obj_cs(int64_t o, int64_t f, int64_t cs, int32_t append);
+void jc_reader_open_file_cs(int64_t o, int64_t path, int64_t cs);
+void jc_reader_open_file_obj_cs(int64_t o, int64_t f, int64_t cs);
 void jc_pw_println_str(int64_t o, int64_t s);
 void jc_pw_println_object(int64_t o, int64_t v);
 void jc_pw_println_int(int64_t o, int32_t v);
@@ -2014,9 +2395,15 @@ void jc_pw_print_char(int64_t o, int32_t v);
 void jc_pw_print_bool(int64_t o, int32_t v);
 void jc_pw_print_double(int64_t o, int64_t bits);
 void jc_pw_print_float(int64_t o, int64_t bits);
+void jc_pw_print_chars(int64_t o, int64_t arr);
+void jc_pw_println_chars(int64_t o, int64_t arr);
 void jc_pw_printf(int64_t o, int64_t fmt, int64_t args);
+void jc_pw_printf_locale(int64_t o, int64_t loc, int64_t fmt, int64_t args);
+void jc_pw_append_seq(int64_t o, int64_t csq);
+void jc_pw_append_range(int64_t o, int64_t csq, int32_t start, int32_t end);
 void jc_pw_flush(int64_t o);
 void jc_pw_close(int64_t o);
+int32_t jc_pw_checkError_r(int64_t o);
 
 /* text formatting and system properties */
 void jc_ps_init_file(int64_t o, int64_t path);
@@ -2032,6 +2419,9 @@ int64_t jc_format(int64_t fmt, int64_t args);
 int64_t jc_format_locale(int64_t loc, int64_t fmt, int64_t args);
 int64_t jc_system_getPropertyOr(int64_t key, int64_t fallback);
 int64_t jc_system_getProperty(int64_t key);
+int64_t jc_system_setProperty(int64_t key, int64_t value);
+int64_t jc_system_clearProperty(int64_t key);
+int64_t jc_system_getProperties(void);
 int64_t jc_system_getenv(int64_t key);
 
 /* java.lang.ref reference types and ReferenceQueue */
@@ -2048,5 +2438,41 @@ int64_t jc_refqueue_poll(int64_t self);
 int64_t jc_refqueue_peek(int64_t self);
 int64_t jc_refqueue_remove(int64_t self);
 int64_t jc_refqueue_remove_timeout(int64_t self, int64_t millis);
+
+/* StreamTokenizer, Console and FileDescriptor helpers */
+int64_t jc_system_console(void);
+void jc_st_init_reader(int64_t o, int64_t reader);
+void jc_st_init_stream(int64_t o, int64_t stream);
+void jc_st_resetSyntax(int64_t o);
+void jc_st_wordChars(int64_t o, int32_t low, int32_t hi);
+void jc_st_whitespaceChars(int64_t o, int32_t low, int32_t hi);
+void jc_st_ordinaryChars(int64_t o, int32_t low, int32_t hi);
+void jc_st_ordinaryChar(int64_t o, int32_t ch);
+void jc_st_commentChar(int64_t o, int32_t ch);
+void jc_st_quoteChar(int64_t o, int32_t ch);
+void jc_st_parseNumbers(int64_t o);
+void jc_st_eolIsSignificant(int64_t o, int32_t flag);
+void jc_st_slashStarComments(int64_t o, int32_t flag);
+void jc_st_slashSlashComments(int64_t o, int32_t flag);
+void jc_st_lowerCaseMode(int64_t o, int32_t flag);
+int32_t jc_st_nextToken(int64_t o);
+void jc_st_pushBack(int64_t o);
+int32_t jc_st_lineno(int64_t o);
+int64_t jc_st_toString(int64_t o);
+int64_t jc_console_writer(int64_t o);
+int64_t jc_console_reader(int64_t o);
+int64_t jc_console_format(int64_t o, int64_t fmt, int64_t args);
+int64_t jc_console_printf(int64_t o, int64_t fmt, int64_t args);
+int64_t jc_console_readLine_prompt(int64_t o, int64_t fmt, int64_t args);
+int64_t jc_console_readLine(int64_t o);
+int64_t jc_console_readPassword_prompt(int64_t o, int64_t fmt, int64_t args);
+int64_t jc_console_readPassword(int64_t o);
+void jc_console_flush(int64_t o);
+int64_t jc_console_charset(int64_t o);
+
+/* data/zip stream raw helpers used by generic output dispatch */
+void jc_baos_write_raw(int64_t o, const void *p, int32_t n);
+void jc_zipout_write_raw(int64_t o, const uint8_t *p, int32_t n);
+void jc_zipout_flush(int64_t o);
 
 #endif
