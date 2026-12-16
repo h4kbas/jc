@@ -1994,6 +1994,8 @@ $ ./build/jc build -release 21 -o /tmp/unsafe testdata/corpus/UnsafeBasics.java
 $ /tmp/unsafe
 addr=8 page=true
 const=16,4,8
+load=3,true,true,true,42.5
+loadOob=yes
 should=true
 alloc=1,0,0,null
 fields=42,1234567890123,via-unsafe
@@ -2028,4 +2030,7 @@ use the thread mutex/condition variable with a binary permit, and
 `TestInternalUnsafe` exercises `jdk.internal.misc.Unsafe` directly (compiled
 with `--add-exports java.base/jdk.internal.misc=ALL-UNNAMED`) including
 bitwise/CAS variants, release/acquire accesses, `park`/`unpark` with a worker
-thread, `copySwapMemory` and `defineClass` for a classpath class in the image.
+thread, `copySwapMemory` (including overlapping and invalid arguments),
+`getLoadAverage`, `isWritebackEnabled`, `objectFieldOffset(Class, String)` and
+`defineClass` validation (wrong name, corrupt bytes, duplicate definition) for
+a classpath class in the image.

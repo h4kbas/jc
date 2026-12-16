@@ -18,7 +18,7 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 		return nil, err
 	}
 	w.allocSpecs = map[string]*allocSpec{}
-	mod.AddType("%jc_class = type { ptr, ptr, i32, i32, i32, i32, ptr, ptr, ptr, i32, i32, ptr, ptr, i32, i32, ptr, ptr }")
+	mod.AddType("%jc_class = type { ptr, ptr, i32, i32, i32, i32, ptr, ptr, ptr, i32, i32, ptr, ptr, i32, i32, ptr, ptr, i64 }")
 	mod.AddType("%jc_iface_method = type { ptr, ptr, ptr }")
 	mod.AddType("%jc_iface_map = type { ptr, i32, i32, ptr }")
 	mod.AddType("%jc_run_entry = type { ptr, ptr }")
@@ -1504,6 +1504,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_unsafe_addressSize", "i32", nil},
 		{"jc_unsafe_pageSize", "i32", nil},
 		{"jc_unsafe_dataCacheLineFlushSize", "i32", nil},
+		{"jc_unsafe_isWritebackEnabled", "i32", nil},
 		{"jc_unsafe_dataCacheLineAlignDown", "i64", []string{"i64"}},
 		{"jc_unsafe_allocateInstance", "i64", []string{"i64"}},
 		{"jc_unsafe_allocateUninitializedArray", "i64", []string{"i64", "i32"}},
@@ -2429,8 +2430,8 @@ func (w *World) emitClassMeta(m *llvm.Module) {
 		if ci.CF != nil && w.InitSet[name] {
 			initRef = "ptr @" + initBodySym(name)
 		}
-		m.AddGlobal(fmt.Sprintf("@%s = internal global %%jc_class { ptr %s, %s, i32 %d, i32 %d, i32 %d, i32 %d, %s, %s, %s, i32 %d, i32 0, %s, %s, i32 %d, i32 0, %s, %s }",
-			classSym(name), nameRef, super, kind, size, vtLen, sealed, vt, comp, ifaces, ifCount, fin, permitted, permittedCount, initRef, fillSt))
+		m.AddGlobal(fmt.Sprintf("@%s = internal global %%jc_class { ptr %s, %s, i32 %d, i32 %d, i32 %d, i32 %d, %s, %s, %s, i32 %d, i32 0, %s, %s, i32 %d, i32 0, %s, %s, i64 %d }",
+			classSym(name), nameRef, super, kind, size, vtLen, sealed, vt, comp, ifaces, ifCount, fin, permitted, permittedCount, initRef, fillSt, ci.Hash))
 	}
 }
 

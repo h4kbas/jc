@@ -378,6 +378,9 @@ var builtinDefs = map[string]builtinDef{
 	"java/lang/Exception":                   {Name: "java/lang/Exception", Super: "java/lang/Throwable", Size: 24},
 	"java/lang/Error":                       {Name: "java/lang/Error", Super: "java/lang/Throwable", Size: 24},
 	"java/lang/LinkageError":                {Name: "java/lang/LinkageError", Super: "java/lang/Error", Size: 24},
+	"java/lang/ClassFormatError":            {Name: "java/lang/ClassFormatError", Super: "java/lang/LinkageError", Size: 24},
+	"java/lang/VirtualMachineError":         {Name: "java/lang/VirtualMachineError", Super: "java/lang/Error", Size: 24},
+	"java/lang/InternalError":               {Name: "java/lang/InternalError", Super: "java/lang/VirtualMachineError", Size: 24},
 	"java/lang/ExceptionInInitializerError": {Name: "java/lang/ExceptionInInitializerError", Super: "java/lang/LinkageError", Size: 24},
 	"java/lang/NoClassDefFoundError":        {Name: "java/lang/NoClassDefFoundError", Super: "java/lang/LinkageError", Size: 24},
 	"java/lang/RuntimeException":            {Name: "java/lang/RuntimeException", Super: "java/lang/Exception", Size: 24},
@@ -3885,7 +3888,9 @@ func buildIntrinsics() map[string]*Intrinsic {
 	unsafeReq := []string{"java/lang/reflect/Field", "java/lang/Class",
 		"java/lang/InstantiationException", "java/lang/IllegalArgumentException",
 		"java/lang/SecurityException", "java/lang/UnsupportedOperationException",
-		"java/lang/ArrayIndexOutOfBoundsException"}
+		"java/lang/ArrayIndexOutOfBoundsException", "java/lang/NullPointerException",
+		"java/lang/InternalError", "java/lang/ClassFormatError",
+		"java/lang/NoClassDefFoundError", "java/lang/LinkageError"}
 	unsafeTypes := []struct {
 		name string
 		desc string
@@ -4012,7 +4017,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 		uadd("pageSize", "()I", &Intrinsic{Sym: "jc_unsafe_pageSize", Ret: "i32"})
 		uadd("dataCacheLineFlushSize", "()I", &Intrinsic{Sym: "jc_unsafe_dataCacheLineFlushSize", Ret: "i32"})
 		uadd("dataCacheLineAlignDown", "(J)J", &Intrinsic{Sym: "jc_unsafe_dataCacheLineAlignDown", Ret: "i64", Params: []string{"i64"}})
-		uadd("isWritebackEnabled", "()Z", &Intrinsic{Sym: "jc_false", Ret: "i32"})
+		uadd("isWritebackEnabled", "()Z", &Intrinsic{Sym: "jc_unsafe_isWritebackEnabled", Ret: "i32"})
 		uadd("allocateInstance", "(Ljava/lang/Class;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_unsafe_allocateInstance", Ret: "i64", Params: []string{"i64"}})
 		uadd("allocateUninitializedArray", "(Ljava/lang/Class;I)Ljava/lang/Object;", &Intrinsic{Sym: "jc_unsafe_allocateUninitializedArray", Ret: "i64", Params: []string{"i64", "i32"}})
 		uadd("throwException", "(Ljava/lang/Throwable;)V", &Intrinsic{Sym: "jc_unsafe_throwException", Ret: "void", Params: []string{"i64"}})

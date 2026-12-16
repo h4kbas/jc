@@ -27,6 +27,29 @@ enum {
 static int64_t g_sun_unsafe_slot;
 static int64_t g_internal_unsafe_slot;
 
+static jc_class **g_defined_classes;
+static int32_t g_defined_count;
+static int32_t g_defined_cap;
+
+static int32_t class_already_defined(jc_class *k) {
+  for (int32_t i = 0; i < g_defined_count; i++) {
+    if (g_defined_classes[i] == k) return 1;
+  }
+  return 0;
+}
+
+static void remember_defined_class(jc_class *k) {
+  if (g_defined_count == g_defined_cap) {
+    int32_t cap = g_defined_cap == 0 ? 16 : g_defined_cap * 2;
+    jc_class **next = (jc_class **)GC_MALLOC(sizeof(jc_class *) * (size_t)cap);
+    if (next == NULL) return;
+    for (int32_t i = 0; i < g_defined_count; i++) next[i] = g_defined_classes[i];
+    g_defined_classes = next;
+    g_defined_cap = cap;
+  }
+  g_defined_classes[g_defined_count++] = k;
+}
+
 static int64_t make_unsafe_singleton(const char *name, int64_t *slot) {
   if (*slot != 0) return *slot;
   jc_class *k = jc_class_for_name(name);
@@ -427,12 +450,6 @@ int64_t jc_unsafe_bitwiseObj(int64_t obj, int64_t off, int64_t v, int32_t kind, 
   }
 }
 
-int64_t jc_unsafe_objectFieldOffsetName(int64_t cls, int64_t name) {
-  if (cls == 0 || name == 0) jc_throw_null();
-  int64_t field = jc_reflect_getField(cls, name);
-  return jc_unsafe_objectFieldOffset(field);
-}
-
 int32_t jc_unsafe_shouldBeInitialized(int64_t cls) {
   if (cls == 0) jc_throw_null();
   return jc_class_should_initialize((jc_class *)(intptr_t)cls);
@@ -486,10 +503,21 @@ int32_t jc_unsafe_pageSize(void) {
 #endif
 }
 
-int32_t jc_unsafe_dataCacheLineFlushSize(void) { return 64; }
+int32_t jc_unsafe_dataCacheLineFlushSize(void) {
+#if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
+  return 64;
+#else
+  return 0;
+#endif
+}
+
+int32_t jc_unsafe_isWritebackEnabled(void) {
+  return jc_unsafe_dataCacheLineFlushSize() != 0;
+}
 
 int64_t jc_unsafe_dataCacheLineAlignDown(int64_t addr) {
   int64_t size = jc_unsafe_dataCacheLineFlushSize();
+  if (size <= 1) return addr;
   return addr & ~(size - 1);
 }
 
@@ -592,24 +620,41 @@ void jc_unsafe_copyMemoryRaw(int64_t src, int64_t dst, int64_t len) {
   memmove(resolve_raw(dst), resolve_raw(src), (size_t)len);
 }
 
-static void swap_copy(char *dst, const char *src, int64_t len, int64_t elem) {
-  if (elem != 1 && elem != 2 && elem != 4 && elem != 8) {
-    throw_unsafe("java/lang/IllegalArgumentException", "unsupported element size");
-    return;
+static int32_t check_swap_args(int64_t len, int64_t elem) {
+  if (len < 0) {
+    throw_unsafe("java/lang/IllegalArgumentException", "negative length");
+    return 0;
   }
-  if (len < 0 || (len % elem) != 0) {
+  if (elem != 2 && elem != 4 && elem != 8) {
+    throw_unsafe("java/lang/IllegalArgumentException", "unsupported element size");
+    return 0;
+  }
+  if (len % elem != 0) {
     throw_unsafe("java/lang/IllegalArgumentException", "length must be a multiple of element size");
+    return 0;
+  }
+  return 1;
+}
+
+static void swap_copy(char *dst, const char *src, int64_t len, int64_t elem) {
+  if (len == 0) return;
+  char *tmp = (char *)GC_MALLOC((size_t)len);
+  if (tmp == NULL) {
+    throw_unsafe("java/lang/OutOfMemoryError", "copySwapMemory");
     return;
   }
   for (int64_t base = 0; base < len; base += elem) {
     for (int64_t i = 0; i < elem; i++) {
-      dst[base + i] = src[base + (elem - 1 - i)];
+      tmp[base + i] = src[base + (elem - 1 - i)];
     }
   }
+  memmove(dst, tmp, (size_t)len);
 }
 
 void jc_unsafe_copySwapMemoryObj(int64_t src, int64_t src_off, int64_t dst, int64_t dst_off,
                                  int64_t len, int64_t elem) {
+  if (!check_swap_args(len, elem)) return;
+  if (len == 0) return;
   int32_t s1 = 0, s2 = 0;
   char *ps = resolve_obj(src, src_off, &s1);
   char *pd = resolve_obj(dst, dst_off, &s2);
@@ -617,6 +662,8 @@ void jc_unsafe_copySwapMemoryObj(int64_t src, int64_t src_off, int64_t dst, int6
 }
 
 void jc_unsafe_copySwapMemoryRaw(int64_t src, int64_t dst, int64_t len, int64_t elem) {
+  if (!check_swap_args(len, elem)) return;
+  if (len == 0) return;
   swap_copy(resolve_raw(dst), resolve_raw(src), len, elem);
 }
 
@@ -647,71 +694,244 @@ static uint32_t be32(const uint8_t *p) {
   return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
 }
 
-/* Parse a class file's internal this_class name. Returns NULL on malformed
- * input. buf must be at least 512 bytes and outcap > 0. */
-static char *class_name_from_bytes(const uint8_t *data, int32_t len, char *out, size_t outcap) {
-  if (len < 10 || be32(data) != 0xCAFEBABEu) return NULL;
-  int32_t pos = 8;
-  int32_t cp_count = be16(data + pos);
-  pos += 2;
-  const char **strs = (const char **)calloc((size_t)cp_count, sizeof(const char *));
-  int32_t *lens = (int32_t *)calloc((size_t)cp_count, sizeof(int32_t));
-  if (!strs || !lens) {
-    free(strs); free(lens);
-    return NULL;
+typedef struct {
+  uint8_t tag;
+  const uint8_t *utf8;
+  int32_t utflen;
+  uint16_t a;
+  uint16_t b;
+} cf_cp_entry;
+
+typedef struct {
+  const uint8_t *data;
+  int32_t len;
+  int32_t pos;
+} cf_reader;
+
+static int32_t rd_u1(cf_reader *r, uint8_t *out) {
+  if (r->pos < 0 || r->pos >= r->len) return 0;
+  *out = r->data[r->pos++];
+  return 1;
+}
+
+static int32_t rd_u2(cf_reader *r, uint16_t *out) {
+  if (r->pos < 0 || r->len - r->pos < 2) return 0;
+  *out = (uint16_t)(((uint16_t)r->data[r->pos] << 8) | r->data[r->pos + 1]);
+  r->pos += 2;
+  return 1;
+}
+
+static int32_t rd_u4(cf_reader *r, uint32_t *out) {
+  if (r->pos < 0 || r->len - r->pos < 4) return 0;
+  *out = be32(r->data + r->pos);
+  r->pos += 4;
+  return 1;
+}
+
+static int32_t cp_utf8_ok(const cf_cp_entry *cp, int32_t count, uint16_t idx) {
+  return idx > 0 && (int32_t)idx < count && cp[idx].tag == 1;
+}
+
+static int32_t cp_tag_ok(const cf_cp_entry *cp, int32_t count, uint16_t idx, uint8_t tag) {
+  return idx > 0 && (int32_t)idx < count && cp[idx].tag == tag;
+}
+
+static int32_t skip_attributes(cf_reader *r, const cf_cp_entry *cp, int32_t count) {
+  uint16_t n = 0;
+  if (!rd_u2(r, &n)) return 0;
+  for (uint16_t i = 0; i < n; i++) {
+    uint16_t name = 0;
+    uint32_t alen = 0;
+    if (!rd_u2(r, &name) || !cp_utf8_ok(cp, count, name)) return 0;
+    if (!rd_u4(r, &alen)) return 0;
+    if (alen > (uint32_t)(r->len - r->pos)) return 0;
+    r->pos += (int32_t)alen;
   }
-  for (int32_t i = 1; i < cp_count; i++) {
-    if (pos >= len) { free(strs); free(lens); return NULL; }
-    uint8_t tag = data[pos++];
+  return 1;
+}
+
+/* Parse a class file's this_class name and validate its structure. Returns
+ * non-zero on success; on failure writes a diagnostic into err. */
+static int32_t parse_class_file(const uint8_t *data, int32_t len, char *out, size_t outcap,
+                                char *err, size_t errcap) {
+  if (len < 10) {
+    if (errcap) snprintf(err, errcap, "Truncated class file");
+    return 0;
+  }
+  uint32_t magic = be32(data);
+  if (magic != 0xCAFEBABEu) {
+    if (errcap) snprintf(err, errcap, "Incompatible magic value %u", magic);
+    return 0;
+  }
+  cf_reader r = {data, len, 4};
+  uint16_t minor = 0, major = 0, cp_count = 0;
+  if (!rd_u2(&r, &minor) || !rd_u2(&r, &major) || !rd_u2(&r, &cp_count) || cp_count == 0) {
+    if (errcap) snprintf(err, errcap, "Truncated class file");
+    return 0;
+  }
+  if (major < 45 || major > 69) {
+    if (errcap) snprintf(err, errcap, "Unsupported class file major version %u", major);
+    return 0;
+  }
+  if (minor != 0 && minor != 0xFFFF) {
+    if (errcap) snprintf(err, errcap, "Unsupported class file minor version %u", minor);
+    return 0;
+  }
+  cf_cp_entry *cp = (cf_cp_entry *)calloc((size_t)cp_count, sizeof(cf_cp_entry));
+  if (cp == NULL) {
+    if (errcap) snprintf(err, errcap, "Out of memory");
+    return 0;
+  }
+  int32_t ok = 1;
+  for (int32_t i = 1; i < (int32_t)cp_count && ok; i++) {
+    uint8_t tag = 0;
+    if (!rd_u1(&r, &tag)) { ok = 0; break; }
+    cp[i].tag = tag;
     switch (tag) {
       case 1: {
-        if (pos + 2 > len) { free(strs); free(lens); return NULL; }
-        int32_t n = be16(data + pos);
-        pos += 2;
-        if (pos + n > len) { free(strs); free(lens); return NULL; }
-        strs[i] = (const char *)(data + pos);
-        lens[i] = n;
-        pos += n;
+        uint16_t n = 0;
+        if (!rd_u2(&r, &n) || r.len - r.pos < (int32_t)n) { ok = 0; break; }
+        cp[i].utf8 = data + r.pos;
+        cp[i].utflen = (int32_t)n;
+        r.pos += (int32_t)n;
         break;
       }
-      case 3: case 4: case 9: case 10: case 11: case 12: case 17: case 18:
-        pos += 4; break;
-      case 5: case 6:
-        pos += 8; i++; break;
-      case 7: {
-        if (pos + 2 > len) { free(strs); free(lens); return NULL; }
-        int32_t ni = be16(data + pos);
-        /* temporarily stash the class name_index in lens[i] */
-        lens[i] = ni;
-        pos += 2;
+      case 3: case 4: {
+        uint32_t ignored = 0;
+        if (!rd_u4(&r, &ignored)) ok = 0;
         break;
       }
-      case 8: case 16: case 19: case 20:
-        pos += 2; break;
-      case 15:
-        pos += 3; break;
+      case 5: case 6: {
+        uint32_t hi = 0, lo = 0;
+        if (!rd_u4(&r, &hi) || !rd_u4(&r, &lo) || i + 1 >= (int32_t)cp_count) { ok = 0; break; }
+        i++;
+        cp[i].tag = 0;
+        break;
+      }
+      case 7: case 8: case 16: case 19: case 20: {
+        uint16_t idx = 0;
+        if (!rd_u2(&r, &idx)) ok = 0;
+        cp[i].a = idx;
+        break;
+      }
+      case 9: case 10: case 11: case 12: case 17: case 18: {
+        uint16_t a = 0, b = 0;
+        if (!rd_u2(&r, &a) || !rd_u2(&r, &b)) ok = 0;
+        cp[i].a = a;
+        cp[i].b = b;
+        break;
+      }
+      case 15: {
+        uint8_t kind = 0;
+        uint16_t ref = 0;
+        if (!rd_u1(&r, &kind) || !rd_u2(&r, &ref)) ok = 0;
+        cp[i].a = kind;
+        cp[i].b = ref;
+        break;
+      }
       default:
-        free(strs); free(lens); return NULL;
+        ok = 0;
+        break;
     }
   }
-  if (pos + 6 > len) { free(strs); free(lens); return NULL; }
-  int32_t this_class = be16(data + pos + 2);
-  if (this_class <= 0 || this_class >= cp_count || lens[this_class] <= 0) {
-    free(strs); free(lens);
-    return NULL;
+  if (!ok) {
+    if (errcap) snprintf(err, errcap, "Truncated or malformed class file");
+    free(cp);
+    return 0;
   }
-  int32_t name_index = lens[this_class];
-  if (name_index >= cp_count || strs[name_index] == NULL) {
-    free(strs); free(lens);
-    return NULL;
+  for (int32_t i = 1; i < (int32_t)cp_count && ok; i++) {
+    cf_cp_entry *e = &cp[i];
+    switch (e->tag) {
+      case 0: case 1: case 3: case 4: case 5: case 6:
+        break;
+      case 7: case 8: case 16: case 19: case 20:
+        if (!cp_utf8_ok(cp, cp_count, e->a)) ok = 0;
+        break;
+      case 9: case 10: case 11:
+        if (!cp_tag_ok(cp, cp_count, e->a, 7) ||
+            !cp_tag_ok(cp, cp_count, e->b, 12)) ok = 0;
+        break;
+      case 12:
+        if (!cp_utf8_ok(cp, cp_count, e->a) ||
+            !cp_utf8_ok(cp, cp_count, e->b)) ok = 0;
+        break;
+      case 15:
+        if (e->a < 1 || e->a > 9 ||
+            (cp_tag_ok(cp, cp_count, e->b, 9) == 0 &&
+             cp_tag_ok(cp, cp_count, e->b, 10) == 0 &&
+             cp_tag_ok(cp, cp_count, e->b, 11) == 0)) ok = 0;
+        break;
+      case 17: case 18:
+        if (!cp_tag_ok(cp, cp_count, e->b, 12)) ok = 0;
+        break;
+      default:
+        ok = 0;
+        break;
+    }
   }
-  int32_t n = lens[name_index];
-  if (n < 0) n = 0;
-  if ((size_t)n >= outcap) n = (int32_t)(outcap - 1);
-  memcpy(out, strs[name_index], (size_t)n);
+  if (!ok) {
+    if (errcap) snprintf(err, errcap, "Malformed constant pool");
+    free(cp);
+    return 0;
+  }
+  uint16_t access = 0, this_class = 0, super_class = 0, iface_count = 0;
+  if (!rd_u2(&r, &access) || !rd_u2(&r, &this_class) || !rd_u2(&r, &super_class) ||
+      !rd_u2(&r, &iface_count) || !cp_tag_ok(cp, cp_count, this_class, 7) ||
+      (super_class != 0 && !cp_tag_ok(cp, cp_count, super_class, 7))) {
+    if (errcap) snprintf(err, errcap, "Malformed class header");
+    free(cp);
+    return 0;
+  }
+  (void)access;
+  for (uint16_t i = 0; i < iface_count && ok; i++) {
+    uint16_t iface = 0;
+    if (!rd_u2(&r, &iface) || !cp_tag_ok(cp, cp_count, iface, 7)) ok = 0;
+  }
+  for (int32_t kind = 0; kind < 2 && ok; kind++) {
+    uint16_t count = 0;
+    if (!rd_u2(&r, &count)) { ok = 0; break; }
+    for (uint16_t i = 0; i < count && ok; i++) {
+      uint16_t flags = 0, name = 0, desc = 0;
+      if (!rd_u2(&r, &flags) || !rd_u2(&r, &name) || !rd_u2(&r, &desc) ||
+          !cp_utf8_ok(cp, cp_count, name) || !cp_utf8_ok(cp, cp_count, desc)) { ok = 0; break; }
+      (void)flags;
+      if (!skip_attributes(&r, cp, cp_count)) ok = 0;
+    }
+  }
+  if (ok && !skip_attributes(&r, cp, cp_count)) ok = 0;
+  if (ok && r.pos != r.len) ok = 0;
+  if (!ok) {
+    if (errcap) snprintf(err, errcap, "Malformed class file structure");
+    free(cp);
+    return 0;
+  }
+  cf_cp_entry *ce = &cp[this_class];
+  if (!cp_utf8_ok(cp, cp_count, ce->a)) {
+    if (errcap) snprintf(err, errcap, "Invalid class name");
+    free(cp);
+    return 0;
+  }
+  cf_cp_entry *ne = &cp[ce->a];
+  if (ne->utflen <= 0) {
+    if (errcap) snprintf(err, errcap, "Invalid class name");
+    free(cp);
+    return 0;
+  }
+  size_t n = (size_t)ne->utflen;
+  if (n >= outcap) n = outcap - 1;
+  memcpy(out, ne->utf8, n);
   out[n] = '\0';
-  free(strs); free(lens);
-  return out;
+  free(cp);
+  return 1;
+}
+
+static uint64_t fnv1a64(const uint8_t *data, int32_t len) {
+  uint64_t h = 14695981039346656037ULL;
+  for (int32_t i = 0; i < len; i++) {
+    h ^= (uint64_t)data[i];
+    h *= 1099511628211ULL;
+  }
+  return h;
 }
 
 int64_t jc_unsafe_defineClass(int64_t name, int64_t bytes, int32_t off, int32_t len,
@@ -723,25 +943,56 @@ int64_t jc_unsafe_defineClass(int64_t name, int64_t bytes, int32_t off, int32_t 
   if (off < 0 || len < 0 || (int64_t)off + (int64_t)len > (int64_t)a->length)
     jc_throw_aioobe();
   const uint8_t *data = (const uint8_t *)a->data + off;
-  char internal[512];
-  internal[0] = '\0';
+  char actual[512];
+  char err[160];
+  actual[0] = '\0';
+  err[0] = '\0';
+  if (!parse_class_file(data, len, actual, sizeof actual, err, sizeof err)) {
+    throw_unsafe("java/lang/ClassFormatError", err[0] ? err : "invalid class file");
+    return 0;
+  }
+  char requested[512];
+  requested[0] = '\0';
   if (name != 0) {
     char *s = unsafe_to_utf8(name);
     size_t n = strlen(s);
-    if (n >= sizeof internal) n = sizeof internal - 1;
-    for (size_t i = 0; i < n; i++) internal[i] = s[i] == '.' ? '/' : s[i];
-    internal[n] = '\0';
-  } else if (class_name_from_bytes(data, len, internal, sizeof internal) == NULL) {
-    throw_unsafe("java/lang/UnsupportedOperationException", "defineClass: invalid class file");
+    if (n >= sizeof requested) n = sizeof requested - 1;
+    for (size_t i = 0; i < n; i++) requested[i] = s[i] == '.' ? '/' : s[i];
+    requested[n] = '\0';
+  }
+  if (requested[0] != '\0' && strcmp(requested, actual) != 0) {
+    char msg[1200];
+    char dotted[512];
+    size_t rn = strlen(requested);
+    for (size_t i = 0; i <= rn && i < sizeof dotted; i++) dotted[i] = requested[i] == '/' ? '.' : requested[i];
+    snprintf(msg, sizeof msg, "%s (wrong name: %s)", dotted, actual);
+    throw_unsafe("java/lang/NoClassDefFoundError", msg);
     return 0;
   }
-  jc_class *k = jc_class_for_name(internal);
-  if (k != NULL) return (int64_t)(intptr_t)k;
-  char msg[600];
-  snprintf(msg, sizeof msg,
-           "defineClass: class %s is not part of this native image", internal);
-  throw_unsafe("java/lang/UnsupportedOperationException", msg);
-  return 0;
+  jc_class *k = jc_class_for_name(actual);
+  if (k == NULL) {
+    char msg[600];
+    snprintf(msg, sizeof msg,
+             "defineClass: class %s is not part of this native image", actual);
+    throw_unsafe("java/lang/UnsupportedOperationException", msg);
+    return 0;
+  }
+  if (k->class_hash == 0 || fnv1a64(data, len) != k->class_hash) {
+    char msg[600];
+    snprintf(msg, sizeof msg,
+             "defineClass: bytes do not match compiled class %s", actual);
+    throw_unsafe("java/lang/UnsupportedOperationException", msg);
+    return 0;
+  }
+  if (class_already_defined(k)) {
+    char msg[600];
+    snprintf(msg, sizeof msg,
+             "attempted duplicate class definition for %s", actual);
+    throw_unsafe("java/lang/LinkageError", msg);
+    return 0;
+  }
+  remember_defined_class(k);
+  return (int64_t)(intptr_t)k;
 }
 
 int64_t jc_unsafe_getUncompressedObject(int64_t addr) {
@@ -749,9 +1000,31 @@ int64_t jc_unsafe_getUncompressedObject(int64_t addr) {
 }
 
 int32_t jc_unsafe_getLoadAverage(int64_t arr, int32_t len) {
-  (void)arr;
-  (void)len;
+  if (len < 0 || len > 3) {
+    jc_throw_class(jc_class_for_name("java/lang/ArrayIndexOutOfBoundsException"), NULL);
+    return 0;
+  }
+  if (arr == 0) jc_throw_null();
+  jc_array *a = (jc_array *)(intptr_t)arr;
+  if (len > a->length) {
+    jc_throw_class(jc_class_for_name("java/lang/ArrayIndexOutOfBoundsException"), NULL);
+    return 0;
+  }
+  if (len == 0) return 0;
+#ifdef _WIN32
   return -1;
+#else
+  double vals[3];
+  int n = getloadavg(vals, len);
+  if (n < 0) return -1;
+  if (n > len) n = len;
+  for (int i = 0; i < n; i++) {
+    int64_t bits = 0;
+    memcpy(&bits, &vals[i], sizeof bits);
+    jc_arr_store(a, i, bits, JC_EL_DOUBLE);
+  }
+  return n;
+#endif
 }
 
 void jc_unsafe_loadFence(void) { __atomic_thread_fence(__ATOMIC_ACQUIRE); }

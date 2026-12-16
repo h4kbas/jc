@@ -854,6 +854,21 @@ int64_t jc_unsafe_objectFieldOffset(int64_t field) {
   return (int64_t)m->offset;
 }
 
+int64_t jc_unsafe_objectFieldOffsetName(int64_t cls, int64_t name) {
+  if (cls == 0 || name == 0) jc_throw_null();
+  int64_t field = find_field((jc_class *)(intptr_t)cls, to_utf8(name), 0);
+  if (field == 0) {
+    throw_reflective("java/lang/InternalError", NULL);
+    return 0;
+  }
+  jc_member *m = member_of(field);
+  if (m->kind != 2)
+    throw_reflective("java/lang/IllegalArgumentException", "not a field");
+  if ((m->access & 0x0008) != 0)
+    return jc_unsafe_staticFieldOffset(field);
+  return jc_unsafe_objectFieldOffset(field);
+}
+
 int64_t jc_unsafe_staticFieldOffset(int64_t field) {
   jc_member *m = member_of(field);
   if (m->kind != 2 || (m->access & 0x0008) == 0)

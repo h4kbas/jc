@@ -17,11 +17,12 @@ type Loader struct {
 	Dirs  []string
 	Jars  []*zip.Reader
 	cache map[string]*classfile.Class
+	raw   map[string][]byte
 }
 
 // NewLoader opens every classpath entry.
 func NewLoader(paths []string) (*Loader, error) {
-	l := &Loader{cache: map[string]*classfile.Class{}}
+	l := &Loader{cache: map[string]*classfile.Class{}, raw: map[string][]byte{}}
 	for _, p := range paths {
 		st, err := os.Stat(p)
 		if err != nil {
@@ -54,6 +55,7 @@ func (l *Loader) Resolve(name string) (*classfile.Class, error) {
 				return nil, err
 			}
 			l.cache[name] = c
+			l.raw[name] = data
 			return c, nil
 		}
 	}
@@ -76,10 +78,17 @@ func (l *Loader) Resolve(name string) (*classfile.Class, error) {
 				return nil, err
 			}
 			l.cache[name] = c
+			l.raw[name] = data
 			return c, nil
 		}
 	}
 	return nil, fmt.Errorf("not on classpath")
+}
+
+// RawBytes returns the class-file bytes for a resolved classpath class.
+func (l *Loader) RawBytes(name string) ([]byte, bool) {
+	b, ok := l.raw[name]
+	return b, ok
 }
 
 // ClassNames lists every class file in the classpath entries. It is only used

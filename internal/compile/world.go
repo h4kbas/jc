@@ -59,6 +59,8 @@ type ClassInfo struct {
 	// call site. It has no class file but carries a hand-written method.
 	Synthetic bool
 	SynFields []SynField
+	// Hash is the FNV-1a hash of the class-file bytes for classpath classes.
+	Hash uint64
 }
 
 // SynField is one captured-value field of a synthetic closure class.
@@ -167,6 +169,9 @@ var coreClasses = []string{
 	"java/lang/RuntimeException",
 	"java/lang/Error",
 	"java/lang/LinkageError",
+	"java/lang/ClassFormatError",
+	"java/lang/VirtualMachineError",
+	"java/lang/InternalError",
 	"java/lang/ExceptionInInitializerError",
 	"java/lang/NoClassDefFoundError",
 	"java/lang/NullPointerException",
@@ -287,6 +292,15 @@ func (w *World) Load(main string) error {
 	w.collectIndyInterfaces()
 	w.markMonomorphicInterfaces()
 	return nil
+}
+
+func classBytesHash(data []byte) uint64 {
+	h := uint64(14695981039346656037)
+	for _, b := range data {
+		h ^= uint64(b)
+		h *= 1099511628211
+	}
+	return h
 }
 
 // usesUnsafeDefineClass reports whether the program can define a class from
@@ -499,6 +513,9 @@ func (w *World) load(name string) error {
 	}
 	ci.CF = cf
 	ci.IsIface = cf.IsInterface()
+	if raw, ok := w.Loader.RawBytes(name); ok {
+		ci.Hash = classBytesHash(raw)
+	}
 	w.Order = append(w.Order, name)
 	return w.finish(ci)
 }

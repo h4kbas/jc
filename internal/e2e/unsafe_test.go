@@ -52,9 +52,37 @@ public class Main {
     System.out.println("const=" + Unsafe.ARRAY_BYTE_BASE_OFFSET + ","
         + Unsafe.ARRAY_BOOLEAN_INDEX_SCALE + "," + Unsafe.ADDRESS_SIZE);
     System.out.println("sizes=" + u.addressSize() + "," + (u.pageSize() > 0));
+    System.out.println("writeback=" + u.isWritebackEnabled());
+
+    double[] la = new double[4];
+    la[3] = 7.5;
+    int ln = u.getLoadAverage(la, 3);
+    System.out.println("load=" + ln + "," + Double.isFinite(la[0]) + ","
+        + Double.isFinite(la[1]) + "," + Double.isFinite(la[2]) + "," + la[3]);
+    double[] la0 = new double[2];
+    System.out.println("load0=" + u.getLoadAverage(la0, 0) + "," + la0[0]);
+    try {
+      u.getLoadAverage(la, 4);
+      System.out.println("loadOob=no");
+    } catch (Throwable t) {
+      System.out.println("loadOob=" + t.getClass().getSimpleName());
+    }
+    try {
+      u.getLoadAverage(la, -1);
+      System.out.println("loadNeg=no");
+    } catch (Throwable t) {
+      System.out.println("loadNeg=" + t.getClass().getSimpleName());
+    }
 
     Box b = new Box();
     long off = u.objectFieldOffset(Box.class, "v");
+    System.out.println("nameField=" + (u.objectFieldOffset(Box.class, "v") == off));
+    try {
+      u.objectFieldOffset(Box.class, "missing");
+      System.out.println("missingField=no");
+    } catch (Throwable t) {
+      System.out.println("missingField=" + t.getClass().getSimpleName());
+    }
     u.putInt(b, off, 5);
     System.out.println("v=" + b.v + "," + u.getInt(b, off));
     System.out.println("cas=" + u.compareAndSetInt(b, off, 5, 6) + ","
@@ -94,9 +122,47 @@ public class Main {
     u.freeMemory(mem);
     u.freeMemory(mem2);
 
+    long sw = u.allocateMemory(12);
+    long sw2 = u.allocateMemory(12);
+    for (int i = 0; i < 12; i++) {
+      u.putByte(sw + i, (byte) (i + 1));
+      u.putByte(sw2 + i, (byte) (i + 1));
+    }
+    u.copySwapMemory(sw, sw + 4, 8, 4);
+    u.copySwapMemory(sw2 + 4, sw2, 8, 4);
+    StringBuilder swb = new StringBuilder();
+    for (int i = 0; i < 12; i++) {
+      if (i > 0) swb.append(',');
+      swb.append(u.getByte(sw + i));
+    }
+    System.out.println("swapOverlap=" + swb);
+    swb.setLength(0);
+    for (int i = 0; i < 12; i++) {
+      if (i > 0) swb.append(',');
+      swb.append(u.getByte(sw2 + i));
+    }
+    System.out.println("swapOverlapRev=" + swb);
+    try {
+      u.copySwapMemory(0, 0, 3, 2);
+      System.out.println("swapBadLen=no");
+    } catch (Throwable t) {
+      System.out.println("swapBadLen=" + t.getClass().getSimpleName());
+    }
+    try {
+      u.copySwapMemory(0, 0, 4, 1);
+      System.out.println("swapBadElem=no");
+    } catch (Throwable t) {
+      System.out.println("swapBadElem=" + t.getClass().getSimpleName());
+    }
+    u.copySwapMemory(0, 0, 0, 4);
+    System.out.println("swapZero=ok");
+    u.freeMemory(sw);
+    u.freeMemory(sw2);
+
     Field sf = Box.class.getDeclaredField("s");
     long so = u.staticFieldOffset(sf);
     Object sb = u.staticFieldBase(sf);
+    System.out.println("nameStatic=" + (u.objectFieldOffset(Box.class, "s") == so));
     u.ensureClassInitialized(Box.class);
     System.out.println("static=" + u.getInt(sb, so));
     u.putInt(sb, so, 21);
@@ -116,7 +182,35 @@ public class Main {
     System.out.println("fenced=" + u.isBigEndian() + "," + u.unalignedAccess());
 
     byte[] bytes = Files.readAllBytes(Paths.get(%q));
+    byte[] bad = bytes.clone();
+    bad[0] = 0;
+    try {
+      u.defineClass("Helper", bad, 0, bad.length, null, null);
+      System.out.println("badClass=no");
+    } catch (Throwable t) {
+      System.out.println("badClass=" + t.getClass().getSimpleName());
+    }
+    byte[] truncated = new byte[bytes.length - 1];
+    for (int i = 0; i < truncated.length; i++) truncated[i] = bytes[i];
+    try {
+      u.defineClass("Helper", truncated, 0, truncated.length, null, null);
+      System.out.println("truncated=no");
+    } catch (Throwable t) {
+      System.out.println("truncated=" + t.getClass().getSimpleName());
+    }
+    try {
+      u.defineClass("Wrong", bytes, 0, bytes.length, null, null);
+      System.out.println("wrongName=no");
+    } catch (Throwable t) {
+      System.out.println("wrongName=" + t.getClass().getSimpleName());
+    }
     Class<?> c = u.defineClass(null, bytes, 0, bytes.length, null, null);
+    try {
+      u.defineClass(null, bytes, 0, bytes.length, null, null);
+      System.out.println("duplicate=no");
+    } catch (Throwable t) {
+      System.out.println("duplicate=" + t.getClass().getSimpleName());
+    }
     System.out.println("defined=" + c.getName() + "," + c.getSimpleName());
     Constructor<?> ctor = c.getDeclaredConstructor();
     ctor.setAccessible(true);

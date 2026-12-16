@@ -31,6 +31,17 @@ public class UnsafeBasics {
     System.out.println("addr=" + u.addressSize() + " page=" + (u.pageSize() > 0));
     System.out.println("const=" + Unsafe.ARRAY_BYTE_BASE_OFFSET + ","
         + Unsafe.ARRAY_INT_INDEX_SCALE + "," + Unsafe.ADDRESS_SIZE);
+    double[] load = new double[4];
+    load[3] = 42.5;
+    int ln = u.getLoadAverage(load, 3);
+    System.out.println("load=" + ln + "," + Double.isFinite(load[0]) + ","
+        + Double.isFinite(load[1]) + "," + Double.isFinite(load[2]) + "," + load[3]);
+    try {
+      u.getLoadAverage(load, 4);
+      System.out.println("loadOob=no");
+    } catch (ArrayIndexOutOfBoundsException e) {
+      System.out.println("loadOob=yes");
+    }
 
     System.out.println("should=" + u.shouldBeInitialized(Node.class));
     Node n = (Node) u.allocateInstance(Node.class);

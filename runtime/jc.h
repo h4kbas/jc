@@ -113,6 +113,7 @@ typedef struct jc_class {
   int32_t _pad2;
   void (*init)(void);         /* class initialiser body, else NULL */
   void *fill_in_stack_trace; /* compiled override of Throwable.fillInStackTrace, else NULL */
+  uint64_t class_hash;       /* FNV-1a of the class-file bytes, 0 if none */
 } jc_class;
 
 typedef struct jc_iface_method {
@@ -464,6 +465,7 @@ int32_t jc_unsafe_arrayIndexScale(int64_t cls);
 int32_t jc_unsafe_addressSize(void);
 int32_t jc_unsafe_pageSize(void);
 int32_t jc_unsafe_dataCacheLineFlushSize(void);
+int32_t jc_unsafe_isWritebackEnabled(void);
 int64_t jc_unsafe_dataCacheLineAlignDown(int64_t addr);
 int64_t jc_unsafe_allocateInstance(int64_t cls);
 int64_t jc_unsafe_allocateUninitializedArray(int64_t cls, int32_t len);
