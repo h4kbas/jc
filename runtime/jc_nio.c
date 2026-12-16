@@ -39,188 +39,6 @@ static char *to_utf8(int64_t s) {
 static int64_t str_cstr(const char *b) { return jc_string_from_utf8(b, (int32_t)strlen(b)); }
 static jc_array *A(int64_t v) { return (jc_array *)(intptr_t)v; }
 
-/* ------------------------------------------------------------ charsets */
-
-static const char *charset_names[6] = {"UTF-8", "UTF-16", "ISO-8859-1", "US-ASCII",
-                                       "UTF-16BE", "UTF-16LE"};
-
-int64_t jc_charset(int32_t id) {
-  static int64_t cache[6];
-  if (id < 0) id = 0;
-  if (id > 5) id = 0;
-  if (cache[id] == 0) {
-    jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/nio/charset/Charset"));
-    *(int64_t *)((char *)o + 8) = str_cstr(charset_names[id]);
-    cache[id] = (int64_t)(intptr_t)o;
-  }
-  return cache[id];
-}
-
-int64_t jc_charset_name(int64_t cs) {
-  if (cs == 0) jc_throw_null();
-  return *(int64_t *)((char *)(intptr_t)cs + 8);
-}
-
-static const char *charset_of(int64_t cs) {
-  if (cs == 0) return "UTF-8";
-  int64_t name = *(int64_t *)((char *)(intptr_t)cs + 8);
-  return name != 0 ? to_utf8(name) : "UTF-8";
-}
-
-/* encode_charset converts UTF-16 text to bytes with the requested charset. */
-static char *encode_charset(const jc_string *str, const char *charset, int32_t *outLen) {
-  if (strcmp(charset, "ISO-8859-1") == 0 || strcmp(charset, "US-ASCII") == 0) {
-    char *out = (char *)GC_MALLOC((size_t)str->length + 1);
-    for (int32_t i = 0; i < str->length; i++) {
-      uint16_t c = str->chars[i];
-      out[i] = (c < 256 && (charset[0] == 'I' || c < 128)) ? (char)c : '?';
-    }
-    *outLen = str->length;
-    return out;
-  }
-  if (strcmp(charset, "UTF-16BE") == 0 || strcmp(charset, "UTF-16LE") == 0 ||
-      strcmp(charset, "UTF-16") == 0) {
-    int le = strcmp(charset, "UTF-16LE") == 0;
-    int bom = strcmp(charset, "UTF-16") == 0;
-    int32_t n = str->length;
-    char *out = (char *)GC_MALLOC((size_t)n * 2 + 2);
-    int32_t k = 0;
-    if (bom) {
-      out[k++] = (char)0xFE;
-      out[k++] = (char)0xFF;
-    }
-    for (int32_t i = 0; i < n; i++) {
-      uint16_t c = str->chars[i];
-      if (le) {
-        out[k++] = (char)(c & 0xFF);
-        out[k++] = (char)(c >> 8);
-      } else {
-        out[k++] = (char)(c >> 8);
-        out[k++] = (char)(c & 0xFF);
-      }
-    }
-    *outLen = k;
-    return out;
-  }
-  /* UTF-8 */
-  size_t cap = (size_t)str->length * 3 + 1;
-  char *out = (char *)GC_MALLOC(cap);
-  size_t k = 0;
-  for (int32_t i = 0; i < str->length; i++) {
-    uint32_t c = str->chars[i];
-    if (c < 0x80) {
-      out[k++] = (char)c;
-    } else if (c < 0x800) {
-      out[k++] = (char)(0xC0 | (c >> 6));
-      out[k++] = (char)(0x80 | (c & 0x3F));
-    } else {
-      out[k++] = (char)(0xE0 | (c >> 12));
-      out[k++] = (char)(0x80 | ((c >> 6) & 0x3F));
-      out[k++] = (char)(0x80 | (c & 0x3F));
-    }
-  }
-  *outLen = (int32_t)k;
-  return out;
-}
-
-/* decode_charset converts bytes to a Java string. */
-static int64_t decode_charset(const char *data, int32_t len, const char *charset) {
-  if (strcmp(charset, "ISO-8859-1") == 0 || strcmp(charset, "US-ASCII") == 0) {
-    char *out = (char *)GC_MALLOC((size_t)len * 2 + 1);
-    int32_t k = 0;
-    for (int32_t i = 0; i < len; i++) {
-      uint8_t c = (uint8_t)data[i];
-      if (c < 0x80) {
-        out[k++] = (char)c;
-      } else {
-        out[k++] = (char)(0xC0 | (c >> 6));
-        out[k++] = (char)(0x80 | (c & 0x3F));
-      }
-    }
-    return jc_string_from_utf8(out, k);
-  }
-  if (strcmp(charset, "UTF-16BE") == 0 || strcmp(charset, "UTF-16LE") == 0 ||
-      strcmp(charset, "UTF-16") == 0) {
-    int le = strcmp(charset, "UTF-16LE") == 0;
-    int pos = 0;
-    if (strcmp(charset, "UTF-16") == 0 && len >= 2) {
-      if ((uint8_t)data[0] == 0xFE && (uint8_t)data[1] == 0xFF) {
-        pos = 2;
-      } else if ((uint8_t)data[0] == 0xFF && (uint8_t)data[1] == 0xFE) {
-        pos = 2;
-        le = 1;
-      }
-    }
-    char *out = (char *)GC_MALLOC((size_t)len * 2 + 1);
-    int32_t k = 0;
-    for (int32_t i = pos; i + 1 < len; i += 2) {
-      uint32_t c = le ? ((uint8_t)data[i] | ((uint32_t)(uint8_t)data[i + 1] << 8))
-                      : (((uint32_t)(uint8_t)data[i] << 8) | (uint8_t)data[i + 1]);
-      if (c < 0x80) {
-        out[k++] = (char)c;
-      } else if (c < 0x800) {
-        out[k++] = (char)(0xC0 | (c >> 6));
-        out[k++] = (char)(0x80 | (c & 0x3F));
-      } else {
-        out[k++] = (char)(0xE0 | (c >> 12));
-        out[k++] = (char)(0x80 | ((c >> 6) & 0x3F));
-        out[k++] = (char)(0x80 | (c & 0x3F));
-      }
-    }
-    return jc_string_from_utf8(out, k);
-  }
-  return jc_string_from_utf8(data, len);
-}
-
-int64_t jc_str_getbytes_cs(int64_t s, int64_t cs) {
-  if (s == 0) jc_throw_null();
-  int32_t len = 0;
-  char *bytes = encode_charset((jc_string *)(intptr_t)s, charset_of(cs), &len);
-  jc_array *a = (jc_array *)jc_newarray(jc_class_for_name("[B"), len, 1);
-  if (len > 0) memcpy(a->data, bytes, (size_t)len);
-  return (int64_t)(intptr_t)a;
-}
-
-void jc_str_init_bytes_cs(int64_t o, int64_t arr, int64_t cs) {
-  if (o == 0 || arr == 0) jc_throw_null();
-  jc_array *a = A(arr);
-  int64_t v = decode_charset((const char *)a->data, a->length, charset_of(cs));
-  jc_string *dst = (jc_string *)(intptr_t)o;
-  jc_string *src = (jc_string *)(intptr_t)v;
-  dst->length = src->length;
-  dst->hash = 0;
-  dst->chars = src->chars;
-}
-
-void jc_str_init_bytes_range(int64_t o, int64_t arr, int32_t off, int32_t len) {
-  if (o == 0 || arr == 0) jc_throw_null();
-  jc_array *a = A(arr);
-  if (off < 0 || len < 0 || off + len > a->length) jc_throw_aioobe();
-  int64_t v = decode_charset((const char *)a->data + off, len, "UTF-8");
-  jc_string *dst = (jc_string *)(intptr_t)o;
-  jc_string *src = (jc_string *)(intptr_t)v;
-  dst->length = src->length;
-  dst->hash = 0;
-  dst->chars = src->chars;
-}
-
-void jc_str_init_bytes_range_name(int64_t o, int64_t arr, int32_t off, int32_t len, int64_t name) {
-  (void)name;
-  jc_str_init_bytes_range(o, arr, off, len);
-}
-
-void jc_str_init_bytes_range_cs(int64_t o, int64_t arr, int32_t off, int32_t len, int64_t cs) {
-  if (arr == 0) jc_throw_null();
-  jc_array *a = A(arr);
-  if (off < 0 || len < 0 || off + len > a->length) jc_throw_aioobe();
-  int64_t v = decode_charset((const char *)a->data + off, len, charset_of(cs));
-  jc_string *dst = (jc_string *)(intptr_t)o;
-  jc_string *src = (jc_string *)(intptr_t)v;
-  dst->length = src->length;
-  dst->hash = 0;
-  dst->chars = src->chars;
-}
-
 /* --------------------------------------------------------------- Paths */
 
 int64_t jc_path_of_string(int64_t str);
@@ -261,6 +79,10 @@ int64_t jc_path_relativize(int64_t base, int64_t other) {
 
 int64_t jc_files_lines(int64_t path) {
   return jc_stream_new(jc_files_readAllLines(path), 0);
+}
+
+int64_t jc_files_lines_cs(int64_t path, int64_t cs) {
+  return jc_stream_new(jc_files_readAllLines_cs(path, cs), 0);
 }
 
 static int64_t new_path_list(void) {
@@ -556,35 +378,59 @@ int64_t jc_files_move(int64_t from, int64_t to) {
   return rename(path_cstr(from), path_cstr(to)) == 0 ? to : 0;
 }
 
-int64_t jc_files_readAllLines(int64_t p) {
+int64_t jc_files_readAllLines_cs(int64_t p, int64_t cs) {
   int64_t bytes = jc_files_readAllBytes(p);
   jc_array *a = A(bytes);
+  int64_t text = jc_charset_decode_bytes_obj((const uint8_t *)a->data, a->length, cs);
+  jc_string *str = (jc_string *)(intptr_t)text;
   int64_t list = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/util/ArrayList"));
   jc_list_init(list);
-  const char *data = (const char *)a->data;
   int32_t start = 0;
-  for (int32_t i = 0; i <= a->length; i++) {
-    if (i == a->length || data[i] == '\n') {
+  for (int32_t i = 0; i <= str->length; i++) {
+    if (i == str->length || str->chars[i] == '\n') {
       int32_t end = i;
-      if (end > start && data[end - 1] == '\r') end--;
-      if (i == a->length && end == start) break;
-      jc_list_add(list, decode_charset(data + start, end - start, "UTF-8"));
+      if (end > start && str->chars[end - 1] == '\r') end--;
+      if (i == str->length && end == start) break;
+      int64_t line = jc_string_from_utf8("", 0);
+      /* build substring directly */
+      jc_string *out = (jc_string *)jc_alloc(jc_class_for_name("java/lang/String"));
+      int32_t len = end - start;
+      out->length = len;
+      out->hash = 0;
+      out->chars = (uint16_t *)GC_MALLOC(sizeof(uint16_t) * (size_t)(len > 0 ? len : 1));
+      if (len > 0) memcpy(out->chars, str->chars + start, sizeof(uint16_t) * (size_t)len);
+      line = (int64_t)(intptr_t)out;
+      jc_list_add(list, line);
       start = i + 1;
     }
   }
   return list;
 }
 
-int64_t jc_files_newBufferedReader(int64_t p) {
+int64_t jc_files_readAllLines(int64_t p) {
+  return jc_files_readAllLines_cs(p, 0);
+}
+
+int64_t jc_files_newBufferedReader_cs(int64_t p, int64_t cs) {
   int64_t r = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/io/BufferedReader"));
-  jc_reader_open_file(r, path_str(p));
+  jc_reader_open_file_cs(r, path_str(p), cs);
   return r;
 }
 
-int64_t jc_files_newBufferedWriter(int64_t p) {
+int64_t jc_files_newBufferedReader(int64_t p) {
+  return jc_files_newBufferedReader_cs(p, 0);
+}
+
+int64_t jc_files_newBufferedWriter_cs(int64_t p, int64_t cs, int64_t opts) {
+  (void)opts;
   int64_t w = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/io/BufferedWriter"));
-  jc_writer_file_init(w, path_str(p), 0);
+  jc_writer_file_init_cs(w, path_str(p), cs, 0);
   return w;
+}
+
+int64_t jc_files_newBufferedWriter(int64_t p, int64_t opts) {
+  (void)opts;
+  return jc_files_newBufferedWriter_cs(p, 0, 0);
 }
 
 /* ----------------------------------------------------------- ByteBuffer */

@@ -109,6 +109,8 @@ type World struct {
 	Resources      []Resource
 	hasServices    bool
 	needsResources bool
+	// serialization is set when the program uses Object streams or descriptors.
+	serialization bool
 	// ProxyClass is the generated class implementing every interface in the
 	// world, used by Proxy.newProxyInstance.
 	ProxyClass   *ClassInfo
@@ -1298,6 +1300,9 @@ func ensureSym(name string) string { return "JC_ENSURE_" + mangle(name) }
 func initBodySym(name string) string { return "JC_INIT_" + mangle(name) }
 
 func vtableSym(name string) string { return "VT_" + mangle(name) }
+
+func nestMembersSym(name string) string     { return "NESTM_" + mangle(name) }
+func declaredClassesSym(name string) string { return "DECLC_" + mangle(name) }
 
 func ifaceSym(name string) string { return "IM_" + mangle(name) }
 
