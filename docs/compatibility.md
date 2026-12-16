@@ -73,6 +73,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/YearMonthMonthDay.java` | 2 classes | Java 8 | exact stdout | `YearMonth`/`MonthDay` construction, lengths, leap years, arithmetic, `atDay`/`atYear`, comparisons |
 | `testdata/corpus/ZonedDateTimeBasics.java` | 2 classes | Java 8 | exact stdout | `ZoneId`/`ZoneOffset` fixed offsets, `ZonedDateTime` construction/conversions, `withZoneSameInstant`, plus methods |
 | `testdata/corpus/StringApis.java` | 4 classes | Java 11 | exact stdout | `strip*`, `isBlank`, `repeat`, `lines`, `chars`/`codePoints` streams |
+| `testdata/corpus/UnicodeApis.java` | 1 class | Java 21 | exact stdout | `Character` Unicode properties/code point APIs, `String` Unicode/locale case and code point APIs, `java.text.Normalizer` NFC/NFD/NFKC/NFKD, regex Unicode categories and supplementary code points |
 | `testdata/corpus/StringBuilderEdits.java` | 2 classes | Java 8 | exact stdout | `StringBuilder` insert(int/long/char/String), append variants, indexOf, delete/replace/substring, capacity |
 | `testdata/corpus/ZipChecksums.java` | 2 classes | Java 8 | exact stdout | `CRC32`/`Adler32` byte and array updates, ranges, reset |
 | `testdata/corpus/ZipStreams.java` | 2 classes | Java 8 | exact stdout | `Deflater`/`Inflater` round trip, zlib fixture decode, `InflaterInputStream`, `GZIPInputStream` |
@@ -247,9 +248,13 @@ Runtime classes:
 - Text: `String.split` (with limit), `matches`, `replaceAll`,
   `replaceFirst`, `contains`, `lastIndexOf`, `join`, `repeat` (`--release 11`),
   `String.valueOf(char[],int,int)`, `Integer/Long/Character.compare`,
-  `Boolean.parseBoolean`/`valueOf`; `StringBuilder` editing (`insert`,
-  `delete`, `deleteCharAt`, `replace`, `setCharAt`, `charAt`, `indexOf`,
-  `substring`, `setLength`, `append(char[])`)
+  `Boolean.parseBoolean`/`valueOf`; full Unicode `Character` properties and
+  code point APIs, `String` code point/case/locale APIs (`equalsIgnoreCase`,
+  `compareToIgnoreCase`, `regionMatches`, `getChars`, `contentEquals`,
+  `toUpperCase`/`toLowerCase`, `CASE_INSENSITIVE_ORDER`), `java.text.Normalizer`
+  (`NFC`/`NFD`/`NFKC`/`NFKD`, `isNormalized`); `StringBuilder`/`StringBuffer`
+  editing (`insert`, `delete`, `deleteCharAt`, `replace`, `setCharAt`,
+  `charAt`, `indexOf`, `substring`, `setLength`, `append(char[])`)
 - `java.util.Arrays`: `fill`, `sort`, `asList`, `toString` for every array
   type, `copyOf`/`copyOfRange`; `Collections.min/max` (natural or comparator);
   `Math.floorMod`/`floorDiv`/`addExact`/`multiplyExact`/`toIntExact`,
@@ -259,7 +264,8 @@ Runtime classes:
   lookahead/lookbehind, greedy/reluctant/possessive quantifiers, named groups,
   embedded flags (`i m s x u U d`), `Pattern.split` limits, `Pattern.quote`,
   `Matcher.quoteReplacement`, replacement `$n`/`${name}` expansion, Unicode
-  classes/properties/scripts/blocks, character-class intersection
+  categories/properties/scripts/blocks, supplementary code points and case
+  folding, character-class intersection
 - `java.math`: `BigInteger` (parse in any radix, `toString(radix)`,
   `toByteArray`/byte-array constructors, add/subtract/multiply/divide/
   remainder/mod/`divideAndRemainder`, `pow`, `gcd`, `modPow`, `modInverse`,
