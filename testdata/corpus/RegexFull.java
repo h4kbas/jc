@@ -11,6 +11,24 @@ public class RegexFull {
     return Arrays.toString(parts);
   }
 
+  static String probeNoMatch(Matcher m, int op) {
+    try {
+      Object value;
+      if (op == 0) value = m.group();
+      else if (op == 1) value = m.group(1);
+      else if (op == 2) value = m.start();
+      else if (op == 3) value = m.end();
+      else if (op == 4) value = m.start(1);
+      else if (op == 5) value = m.end(1);
+      else if (op == 6) value = m.group("g");
+      else if (op == 7) value = m.start("g");
+      else value = m.end("g");
+      return String.valueOf(value);
+    } catch (IllegalStateException e) {
+      return e.getClass().getSimpleName() + ":" + e.getMessage();
+    }
+  }
+
   public static void main(String[] args) {
     Matcher m = Pattern.compile("(\\w+)-(\\d+)(?:-([a-z]+))?").matcher("item-42-ok");
     System.out.println("matches=" + m.matches() + " count=" + m.groupCount()
@@ -81,6 +99,36 @@ public class RegexFull {
     reset.reset("three four");
     System.out.println("afterResetSeq=" + reset.find() + " g=" + reset.group(1));
     System.out.println("pattern=" + reset.pattern().pattern() + " flags=" + reset.pattern().flags());
+
+    System.out.println("flagI=" + Pattern.compile("(?i)a").flags()
+        + " flagM=" + Pattern.compile("(?m)a").flags()
+        + " flagRestored=" + Pattern.compile("a(?i)b(?-i)c").flags()
+        + " flagScoped=" + Pattern.compile("(?i:a)").flags()
+        + " flagCombined=" + Pattern.compile("(?i)(?m)a").flags()
+        + " flagU=" + Pattern.compile("(?U)a").flags()
+        + " flagClearU=" + Pattern.compile("(?-U)a", Pattern.UNICODE_CHARACTER_CLASS).flags());
+    System.out.println("leadZero1=" + Pattern.compile("(a)").matcher("a").replaceAll("[$01]")
+        + " leadZero2=" + Pattern.compile("(a)(b)").matcher("ab").replaceAll("[$02]")
+        + " leadZero3=" + Pattern.compile("(a)(b)").matcher("ab").replaceAll("[$03]")
+        + " leadZero0=" + Pattern.compile("(a)(b)").matcher("ab").replaceAll("[$00]")
+        + " leadOverflow=" + Pattern.compile("(a)").matcher("a").replaceAll("[$10]"));
+
+    Matcher no = Pattern.compile("(?<g>a)").matcher("b");
+    System.out.println("noMatch=" + no.matches()
+        + " group0=" + probeNoMatch(no, 0)
+        + " group1=" + probeNoMatch(no, 1)
+        + " start0=" + probeNoMatch(no, 2)
+        + " end0=" + probeNoMatch(no, 3)
+        + " start1=" + probeNoMatch(no, 4)
+        + " end1=" + probeNoMatch(no, 5)
+        + " groupN=" + probeNoMatch(no, 6)
+        + " startN=" + probeNoMatch(no, 7)
+        + " endN=" + probeNoMatch(no, 8));
+    Matcher noFind = Pattern.compile("a").matcher("b");
+    System.out.println("noFind=" + noFind.find()
+        + " group0=" + probeNoMatch(noFind, 0)
+        + " start0=" + probeNoMatch(noFind, 2)
+        + " end0=" + probeNoMatch(noFind, 3));
 
     String uni = "\u03a9\u03b1\u00e9 42!";
     System.out.println("pL=" + Pattern.compile("\\p{L}+").matcher(uni).find()

@@ -951,7 +951,7 @@ static int flagBit(int c) {
     case 'm': return FLAG_MULTILINE;
     case 's': return FLAG_DOTALL;
     case 'u': return FLAG_UNICODE_CASE;
-    case 'U': return FLAG_UNICODE_CHARACTER_CLASS;
+    case 'U': return FLAG_UNICODE_CHARACTER_CLASS | FLAG_UNICODE_CASE;
     case 'c': return FLAG_CANON_EQ;
   }
   return 0;
@@ -1799,6 +1799,7 @@ int64_t jc_pattern_compile_flags(int64_t pat, int32_t flags) {
   } else {
     Parser ps = {src, len, 0, flags, p, 0};
     p->root = parseAlt(&ps);
+    p->flags = ps.flags;
     p->root = resolveNode(p->root, p);
   }
   jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/util/regex/Pattern"));
@@ -1961,20 +1962,24 @@ static int groupIndexValue(JcMatcher *m, int g, int *start, int *end) {
 
 int64_t jc_matcher_group_i(int64_t mo, int32_t g);
 
+static void matcher_check_match(JcMatcher *m) {
+  if (!m->found)
+    jc_throw_class(jc_class_for_name("java/lang/IllegalStateException"), "No match found");
+}
+
 int64_t jc_matcher_group(int64_t mo) {
   JcMatcher *m = matcher_of(mo);
-  if (!m->found) return 0;
+  matcher_check_match(m);
   return jc_matcher_group_i(mo, 0);
 }
 
 int64_t jc_matcher_group_i(int64_t mo, int32_t g) {
   JcMatcher *m = matcher_of(mo);
+  matcher_check_match(m);
+  if (g < 0 || g > m->pat->ngroups)
+    jc_throw_class(jc_class_for_name("java/lang/IndexOutOfBoundsException"), "No group");
   int s, e;
-  if (!groupIndexValue(m, g, &s, &e)) {
-    if (g < 0 || g > m->pat->ngroups)
-      jc_throw_class(jc_class_for_name("java/lang/IndexOutOfBoundsException"), "No group");
-    return 0;
-  }
+  if (!groupIndexValue(m, g, &s, &e)) return 0;
   return str_from_utf16(m->text + s, e - s);
 }
 
@@ -1983,6 +1988,7 @@ int64_t jc_matcher_group_name(int64_t mo, int64_t nameObj) {
   uint16_t *name;
   int len;
   seq_text(nameObj, &name, &len);
+  matcher_check_match(m);
   int g = lookupGroupName(m->pat, name, len);
   if (g < 0) {
     jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "No group with name");
@@ -1993,18 +1999,21 @@ int64_t jc_matcher_group_name(int64_t mo, int64_t nameObj) {
 
 int32_t jc_matcher_start(int64_t mo) {
   JcMatcher *m = matcher_of(mo);
+  matcher_check_match(m);
   int s, e;
   if (!groupIndexValue(m, 0, &s, &e)) return -1;
   return s;
 }
 int32_t jc_matcher_end(int64_t mo) {
   JcMatcher *m = matcher_of(mo);
+  matcher_check_match(m);
   int s, e;
   if (!groupIndexValue(m, 0, &s, &e)) return -1;
   return e;
 }
 int32_t jc_matcher_start_i(int64_t mo, int32_t g) {
   JcMatcher *m = matcher_of(mo);
+  matcher_check_match(m);
   int s, e;
   if (g < 0 || g > m->pat->ngroups) {
     jc_throw_class(jc_class_for_name("java/lang/IndexOutOfBoundsException"), "No group");
@@ -2015,6 +2024,7 @@ int32_t jc_matcher_start_i(int64_t mo, int32_t g) {
 }
 int32_t jc_matcher_end_i(int64_t mo, int32_t g) {
   JcMatcher *m = matcher_of(mo);
+  matcher_check_match(m);
   int s, e;
   if (g < 0 || g > m->pat->ngroups) {
     jc_throw_class(jc_class_for_name("java/lang/IndexOutOfBoundsException"), "No group");
@@ -2027,6 +2037,7 @@ int32_t jc_matcher_start_name(int64_t mo, int64_t nameObj) {
   JcMatcher *m = matcher_of(mo);
   uint16_t *name; int len;
   seq_text(nameObj, &name, &len);
+  matcher_check_match(m);
   int g = lookupGroupName(m->pat, name, len);
   if (g < 0) {
     jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "No group with name");
@@ -2038,6 +2049,7 @@ int32_t jc_matcher_end_name(int64_t mo, int64_t nameObj) {
   JcMatcher *m = matcher_of(mo);
   uint16_t *name; int len;
   seq_text(nameObj, &name, &len);
+  matcher_check_match(m);
   int g = lookupGroupName(m->pat, name, len);
   if (g < 0) {
     jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "No group with name");
@@ -2051,8 +2063,12 @@ static void append_replacement(int64_t sb, JcMatcher *m, const uint16_t *rep, in
   for (int i = 0; i < replen; i++) {
     uint16_t c = rep[i];
     if (c == '\\') {
-      i++;
-      if (i < replen) jc_sb_append_char(sb, rep[i]);
+      if (i + 1 >= replen) {
+        jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"),
+                       "character to be escaped is missing");
+        return;
+      }
+      jc_sb_append_char(sb, rep[++i]);
       continue;
     }
     if (c != '$') {
@@ -2075,29 +2091,33 @@ static void append_replacement(int64_t sb, JcMatcher *m, const uint16_t *rep, in
       continue;
     }
     int j = i + 1;
-    if (j < replen && rep[j] >= '0' && rep[j] <= '9') {
-      if (rep[j] == '0') {
-        int s, e;
-        if (groupIndexValue(m, 0, &s, &e))
-          for (int k = s; k < e; k++) jc_sb_append_char(sb, m->text[k]);
-        i = j;
-        continue;
-      }
-      int num = 0, usedEnd = j;
-      while (j < replen && rep[j] >= '0' && rep[j] <= '9') {
-        int cand = num * 10 + (rep[j] - '0');
-        if (cand <= m->pat->ngroups) { num = cand; usedEnd = j + 1; j++; }
-        else break;
-      }
-      if (usedEnd > i + 1) {
-        int s, e;
-        if (groupIndexValue(m, num, &s, &e))
-          for (int k = s; k < e; k++) jc_sb_append_char(sb, m->text[k]);
-        i = usedEnd - 1;
-        continue;
-      }
-      jc_throw_class(jc_class_for_name("java/lang/IndexOutOfBoundsException"), "No group");
+    if (j >= replen) {
+      jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"),
+                     "Illegal group reference: group index is missing");
       return;
+    }
+    if (rep[j] >= '0' && rep[j] <= '9') {
+      int refNum = rep[j] - '0';
+      j++;
+      while (j < replen) {
+        int nextDigit = rep[j] - '0';
+        if (nextDigit < 0 || nextDigit > 9) break;
+        int newRefNum = refNum * 10 + nextDigit;
+        if (newRefNum > m->pat->ngroups) break;
+        refNum = newRefNum;
+        j++;
+      }
+      if (refNum < 0 || refNum > m->pat->ngroups) {
+        char msg[40];
+        snprintf(msg, sizeof(msg), "No group %d", refNum);
+        jc_throw_class(jc_class_for_name("java/lang/IndexOutOfBoundsException"), msg);
+        return;
+      }
+      int s, e;
+      if (groupIndexValue(m, refNum, &s, &e))
+        for (int k = s; k < e; k++) jc_sb_append_char(sb, m->text[k]);
+      i = j - 1;
+      continue;
     }
     jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "Illegal group reference");
     return;
