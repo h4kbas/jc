@@ -902,6 +902,7 @@ enum {
   JC_BE_CHRONOUNIT,
   JC_BE_FS,
   JC_BE_TIMEUNIT,
+  JC_BE_LOCALE_CATEGORY,
 };
 
 static const char *const jc_be_retention_names[] = {"SOURCE", "CLASS", "RUNTIME"};
@@ -950,6 +951,7 @@ static const char *const jc_be_accessmode_names[] = {"READ", "WRITE", "EXECUTE"}
 static const char *const jc_be_timeunit_names[] = {
   "NANOSECONDS", "MICROSECONDS", "MILLISECONDS", "SECONDS", "MINUTES", "HOURS", "DAYS"
 };
+static const char *const jc_be_locale_category_names[] = {"DISPLAY", "FORMAT"};
 
 static const jc_builtin_enum_def jc_builtin_enums[] = {
   {"java/lang/annotation/RetentionPolicy", 3, jc_be_retention_names, JC_BE_ANNO0, 0},
@@ -967,6 +969,7 @@ static const jc_builtin_enum_def jc_builtin_enums[] = {
   {"java/nio/file/attribute/PosixFilePermission", 9, jc_be_posixperm_names, JC_BE_FS, 19},
   {"java/nio/file/AccessMode", 3, jc_be_accessmode_names, JC_BE_FS, 28},
   {"java/util/concurrent/TimeUnit", 7, jc_be_timeunit_names, JC_BE_TIMEUNIT, 0},
+  {"java/util/Locale$Category", 2, jc_be_locale_category_names, JC_BE_LOCALE_CATEGORY, 0},
 };
 
 static const jc_builtin_enum_def *jc_builtin_enum_lookup(const char *name) {
@@ -1002,6 +1005,7 @@ int64_t jc_builtin_enum_constant(const char *name, int32_t index) {
     case JC_BE_CHRONOUNIT: return jc_chronounit_of(index);
     case JC_BE_FS: return jc_fs_enum(d->base + index);
     case JC_BE_TIMEUNIT: return jc_timeunit_of(index);
+    case JC_BE_LOCALE_CATEGORY: return jc_locale_category(index);
   }
   return 0;
 }
@@ -1045,8 +1049,7 @@ int64_t jc_class_getEnumConstants(int64_t cls) {
 }
 
 int64_t jc_class_getSigners(int64_t cls) {
-  (void)cls;
-  return 0;
+  return jc_class_signers(cls);
 }
 
 int32_t jc_class_isAnnotation(int64_t cls) {
@@ -1599,9 +1602,99 @@ static int32_t primitive_size_from_desc(char c) {
   return 8;
 }
 
+/* Reflection primitive kinds in Array.getX/setX order:
+ * 0 Z, 1 B, 2 C, 3 S, 4 I, 5 J, 6 F, 7 D. */
+static int32_t reflect_prim_kind(char desc) {
+  switch (desc) {
+    case 'Z': return 0;
+    case 'B': return 1;
+    case 'C': return 2;
+    case 'S': return 3;
+    case 'I': return 4;
+    case 'J': return 5;
+    case 'F': return 6;
+    case 'D': return 7;
+  }
+  return -1;
+}
+
+static char reflect_prim_desc(int32_t kind) {
+  static const char descs[] = "ZBCSIJFD";
+  if (kind < 0 || kind > 7) return 0;
+  return descs[kind];
+}
+
+static int32_t reflect_prim_widens(int32_t src, int32_t dst) {
+  if (src < 0 || dst < 0) return 0;
+  if (src == dst) return 1;
+  switch (src) {
+    case 1: return dst == 3 || dst == 4 || dst == 5 || dst == 6 || dst == 7; /* byte */
+    case 2: return dst == 4 || dst == 5 || dst == 6 || dst == 7;             /* char */
+    case 3: return dst == 4 || dst == 5 || dst == 6 || dst == 7;             /* short */
+    case 4: return dst == 5 || dst == 6 || dst == 7;                        /* int */
+    case 5: return dst == 6 || dst == 7;                                    /* long */
+    case 6: return dst == 7;                                                /* float */
+    default: return 0; /* boolean only widens to itself */
+  }
+}
+
+static int32_t reflect_el_kind(int32_t kind) {
+  static const int32_t els[] = {JC_EL_BOOLEAN, JC_EL_BYTE, JC_EL_CHAR, JC_EL_SHORT,
+                                JC_EL_INT, JC_EL_LONG, JC_EL_FLOAT, JC_EL_DOUBLE};
+  if (kind < 0 || kind > 7) return JC_EL_REF;
+  return els[kind];
+}
+
+static int64_t reflect_prim_convert(int32_t src, int64_t v, int32_t dst) {
+  if (src == dst) return v;
+  if (src == 6) { /* float bits -> double bits */
+    float f;
+    uint32_t u = (uint32_t)v;
+    memcpy(&f, &u, 4);
+    double d = (double)f;
+    int64_t out;
+    memcpy(&out, &d, 8);
+    return out;
+  }
+  int64_t n = v;
+  switch (src) {
+    case 0: n = v != 0; break;
+    case 1: n = (int8_t)v; break;
+    case 2: n = (uint16_t)v; break;
+    case 3: n = (int16_t)v; break;
+    case 4: n = (int32_t)v; break;
+    default: break;
+  }
+  if (dst == 6) { /* integer -> float bits */
+    float f = (float)n;
+    uint32_t u;
+    memcpy(&u, &f, 4);
+    return (int64_t)u;
+  }
+  if (dst == 7) { /* integer -> double bits */
+    double d = (double)n;
+    int64_t out;
+    memcpy(&out, &d, 8);
+    return out;
+  }
+  switch (dst) {
+    case 0: return n != 0;
+    case 1: return (int8_t)n;
+    case 2: return (uint16_t)n;
+    case 3: return (int16_t)n;
+    case 4: return (int32_t)n;
+    case 5: return n;
+  }
+  return n;
+}
+
 int64_t jc_array_newInstance(int64_t cls, int32_t len) {
   if (cls == 0) jc_throw_null();
   const char *n = ((jc_class *)(intptr_t)cls)->name;
+  if (strcmp(n, "void") == 0) {
+    throw_reflective("java/lang/IllegalArgumentException", NULL);
+    return 0;
+  }
   char prim = primitive_descriptor(n);
   int32_t size = prim != 0 ? primitive_size_from_desc(prim) : 8;
   char arrName[300];
@@ -1643,6 +1736,10 @@ static int64_t jc_array_dims_alloc(const char *baseDesc, int32_t ndims, int32_t 
 int64_t jc_array_newInstance_dims(int64_t cls, int64_t dimsArr) {
   if (cls == 0 || dimsArr == 0) jc_throw_null();
   jc_class *base = (jc_class *)(intptr_t)cls;
+  if (base->name != NULL && strcmp(base->name, "void") == 0) {
+    throw_reflective("java/lang/IllegalArgumentException", NULL);
+    return 0;
+  }
   jc_array *da = (jc_array *)(intptr_t)dimsArr;
   if (da->length <= 0) {
     throw_reflective("java/lang/IllegalArgumentException", "zero dimensions");
@@ -1673,32 +1770,38 @@ int64_t jc_array_newInstance_dims(int64_t cls, int64_t dimsArr) {
 
 int64_t jc_reflect_array_get_prim(int64_t arr, int32_t idx, int32_t kind) {
   if (arr == 0) jc_throw_null();
-  static const char *const descs[] = {"[Z", "[B", "[C", "[S", "[I", "[J", "[F", "[D"};
+  jc_class *ak = jc_class_of(arr);
+  if (ak == NULL || ak->kind != JC_KIND_ARRAY || ak->name == NULL || ak->name[0] != '[') {
+    throw_reflective("java/lang/IllegalArgumentException", "Argument is not an array");
+    return 0;
+  }
   if (kind < 0 || kind > 7) return 0;
-  jc_array *a = (jc_array *)(intptr_t)arr;
-  if (a->klass == NULL || a->klass->name == NULL ||
-      strncmp(a->klass->name, descs[kind], 2) != 0) {
+  int32_t src = reflect_prim_kind(ak->name[1]);
+  if (src < 0 || !reflect_prim_widens(src, kind)) {
     throw_reflective("java/lang/IllegalArgumentException", "array has wrong component type");
     return 0;
   }
-  static const int32_t els[] = {JC_EL_BOOLEAN, JC_EL_BYTE, JC_EL_CHAR, JC_EL_SHORT,
-                                JC_EL_INT, JC_EL_LONG, JC_EL_FLOAT, JC_EL_DOUBLE};
-  return jc_arr_load(a, idx, els[kind]);
+  jc_array *a = (jc_array *)(intptr_t)arr;
+  int64_t raw = jc_arr_load(a, idx, reflect_el_kind(src));
+  return reflect_prim_convert(src, raw, kind);
 }
 
 void jc_reflect_array_set_prim(int64_t arr, int32_t idx, int64_t v, int32_t kind) {
   if (arr == 0) jc_throw_null();
-  static const char *const descs[] = {"[Z", "[B", "[C", "[S", "[I", "[J", "[F", "[D"};
+  jc_class *ak = jc_class_of(arr);
+  if (ak == NULL || ak->kind != JC_KIND_ARRAY || ak->name == NULL || ak->name[0] != '[') {
+    throw_reflective("java/lang/IllegalArgumentException", "Argument is not an array");
+    return;
+  }
   if (kind < 0 || kind > 7) return;
-  jc_array *a = (jc_array *)(intptr_t)arr;
-  if (a->klass == NULL || a->klass->name == NULL ||
-      strncmp(a->klass->name, descs[kind], 2) != 0) {
+  int32_t dst = reflect_prim_kind(ak->name[1]);
+  if (dst < 0 || !reflect_prim_widens(kind, dst)) {
     throw_reflective("java/lang/IllegalArgumentException", "array has wrong component type");
     return;
   }
-  static const int32_t els[] = {JC_EL_BOOLEAN, JC_EL_BYTE, JC_EL_CHAR, JC_EL_SHORT,
-                                JC_EL_INT, JC_EL_LONG, JC_EL_FLOAT, JC_EL_DOUBLE};
-  jc_arr_store(a, idx, v, els[kind]);
+  jc_array *a = (jc_array *)(intptr_t)arr;
+  int64_t converted = reflect_prim_convert(kind, v, dst);
+  jc_arr_store(a, idx, converted, reflect_el_kind(dst));
 }
 
 int64_t jc_array_get(int64_t arr, int32_t idx) {
@@ -1875,7 +1978,17 @@ int32_t jc_reflect_enum_constants(jc_class *k, int64_t *out, int32_t max) {
   if (k == NULL) return 0;
   ensure_class(k);
   const jc_reflect_class *rc = find_class(k);
-  if (rc == NULL) return jc_builtin_enum_constants(k, out, max);
+  if (rc == NULL) {
+    int32_t bn = jc_builtin_enum_count(k->name);
+    if (bn > 0) {
+      if (out != NULL) {
+        int32_t lim = bn < max ? bn : max;
+        for (int32_t i = 0; i < lim; i++) out[i] = jc_builtin_enum_constant(k->name, i);
+      }
+      return bn;
+    }
+    return jc_builtin_enum_constants(k, out, max);
+  }
   char desc[512];
   int n = snprintf(desc, sizeof desc, "L%s;", k->name);
   int32_t count = 0;

@@ -1162,6 +1162,7 @@ void jc_enum_init(int64_t e, int64_t name, int32_t ordinal);
 int64_t jc_enum_name(int64_t e);
 int32_t jc_enum_ordinal(int64_t e);
 int32_t jc_enum_compareTo(int64_t a, int64_t b);
+int64_t jc_enum_getDeclaringClass(int64_t e);
 
 /* characters */
 int32_t jc_char_isDigit(int32_t c);

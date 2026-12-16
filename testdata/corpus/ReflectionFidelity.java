@@ -133,6 +133,12 @@ public class ReflectionFidelity {
         + ":" + int.class.getEnumConstants() + ":" + Enum.class.getEnumConstants());
     System.out.println("enumBuiltin=" + Arrays.toString(RetentionPolicy.class.getEnumConstants())
         + ":" + Arrays.toString(java.time.DayOfWeek.class.getEnumConstants()));
+    System.out.println("enumDecl=" + Color.RED.getDeclaringClass().getName()
+        + ":" + Body.A.getDeclaringClass().getName()
+        + ":" + (Body.B.getDeclaringClass() == Body.class)
+        + ":" + (Body.A.getClass() != Body.class)
+        + ":" + java.util.concurrent.TimeUnit.SECONDS.getDeclaringClass().getName()
+        + ":" + java.util.Locale.Category.FORMAT.getDeclaringClass().getName());
 
     System.out.println("tags=" + vals(Tagged.class.getAnnotations())
         + " by=" + vals(Tagged.class.getAnnotationsByType(Tag.class))
@@ -227,6 +233,43 @@ public class ReflectionFidelity {
     try { Array.newInstance(Dyn.class, -1); } catch (Exception e) {
       System.out.println("negArray=" + e.getClass().getSimpleName());
     }
+    try { Array.newInstance(void.class, 1); } catch (Exception e) {
+      System.out.println("voidArray=" + e.getClass().getSimpleName());
+    }
+    try { Array.newInstance(void.class, new int[]{1}); } catch (Exception e) {
+      System.out.println("voidArrayDims=" + e.getClass().getSimpleName());
+    }
+    try { Array.newInstance(void.class, 0); } catch (Exception e) {
+      System.out.println("voidArrayZero=" + e.getClass().getSimpleName());
+    }
+    try { Array.set(new int[1], 0, null); } catch (Exception e) {
+      System.out.println("setNull=" + e.getClass().getSimpleName() + ":" + e.getMessage());
+    }
+    try { Array.set(new int[1], 0, Long.valueOf(5)); } catch (Exception e) {
+      System.out.println("setMismatch=" + e.getClass().getSimpleName() + ":" + e.getMessage());
+    }
+    try { Array.set(new String[1], 0, Integer.valueOf(1)); } catch (Exception e) {
+      System.out.println("setRefMismatch=" + e.getClass().getSimpleName() + ":" + e.getMessage());
+    }
+    System.out.println("widenGet=" + Array.getShort(new byte[]{1, -2}, 1)
+        + ":" + Array.getInt(new char[]{97, 65535}, 1)
+        + ":" + Array.getLong(new byte[]{-2}, 0)
+        + ":" + Array.getFloat(new int[]{3}, 0)
+        + ":" + Array.getDouble(new float[]{1.5f}, 0));
+    long[] wideLong = new long[1];
+    Array.setByte(wideLong, 0, (byte) 0xFF);
+    short[] wideShort = new short[1];
+    Array.setByte(wideShort, 0, (byte) -3);
+    double[] wideDouble = new double[1];
+    Array.setLong(wideDouble, 0, 5L);
+    float[] wideFloat = new float[1];
+    Array.setInt(wideFloat, 0, 7);
+    double[] wideDouble2 = new double[1];
+    Array.setFloat(wideDouble2, 0, 1.5f);
+    int[] boxedWide = new int[1];
+    Array.set(boxedWide, 0, Byte.valueOf((byte) -3));
+    System.out.println("widenSet=" + wideLong[0] + ":" + wideShort[0] + ":"
+        + wideDouble[0] + ":" + wideFloat[0] + ":" + wideDouble2[0] + ":" + boxedWide[0]);
 
     RecordComponent[] rcs = Point.class.getRecordComponents();
     for (RecordComponent rc : rcs) {

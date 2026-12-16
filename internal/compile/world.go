@@ -203,6 +203,7 @@ var builtinReflectEnums = map[string]bool{
 	"java/nio/file/attribute/PosixFilePermission": true,
 	"java/nio/file/AccessMode":                    true,
 	"java/util/concurrent/TimeUnit":               true,
+	"java/util/Locale$Category":                   true,
 }
 
 // coreClasses are always present so the runtime can raise implicit exceptions.

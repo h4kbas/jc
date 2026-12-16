@@ -440,6 +440,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_enum_name", "i64", []string{"i64"}},
 		{"jc_enum_ordinal", "i32", []string{"i64"}},
 		{"jc_enum_compareTo", "i32", []string{"i64", "i64"}},
+		{"jc_enum_getDeclaringClass", "i64", []string{"i64"}},
 		{"jc_float_isinfinite", "i32", []string{"i64"}},
 		{"jc_int_bits_to_float", "i64", []string{"i32"}},
 		{"jc_float_bits", "i32", []string{"i64"}},
@@ -4823,7 +4824,7 @@ func (w *World) emitClassMeta(m *llvm.Module) {
 		ifCount := 0
 		var maps []string
 		for i, im := range ci.IfaceMaps {
-			methods := fmt.Sprintf("@%s_%d", ifaceSym(name), i)
+			methods := fmt.Sprintf("@IMT_%s_%d", mangle(name), i)
 			var entries []string
 			for _, mm := range im.Methods {
 				if !w.IsReached(mm.Sym) {

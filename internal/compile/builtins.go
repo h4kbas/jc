@@ -130,7 +130,7 @@ func init() {
 		"java/math/BigDecimal":                    {Name: "java/math/BigDecimal", Super: "java/lang/Number", Size: 16},
 		"java/math/BigInteger":                    {Name: "java/math/BigInteger", Super: "java/lang/Number", Size: 16},
 		"java/math/MathContext":                   {Name: "java/math/MathContext", Super: "java/lang/Object", Size: 16},
-		"java/math/RoundingMode":                  {Name: "java/math/RoundingMode", Super: "java/lang/Object", Size: 16},
+		"java/math/RoundingMode":                  {Name: "java/math/RoundingMode", Super: "java/lang/Enum", Size: 24},
 		"java/io/File":                            {Name: "java/io/File", Super: "java/lang/Object", Size: 16},
 		"java/io/InputStream":                     {Name: "java/io/InputStream", Super: "java/lang/Object", Size: 16},
 		"java/io/FileInputStream":                 {Name: "java/io/FileInputStream", Super: "java/io/InputStream", Size: 16},
@@ -338,7 +338,7 @@ func init() {
 		"java/util/concurrent/atomic/AtomicReference":      {Name: "java/util/concurrent/atomic/AtomicReference", Super: "java/lang/Object", Size: 16},
 		"java/util/concurrent/locks/ReentrantLock":         {Name: "java/util/concurrent/locks/ReentrantLock", Super: "java/lang/Object", Size: 16},
 		"java/lang/ThreadLocal":                            {Name: "java/lang/ThreadLocal", Super: "java/lang/Object", Size: 16},
-		"java/util/concurrent/TimeUnit":                    {Name: "java/util/concurrent/TimeUnit", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/TimeUnit":                    {Name: "java/util/concurrent/TimeUnit", Super: "java/lang/Enum", Size: 24},
 		"java/util/concurrent/Phaser":                      {Name: "java/util/concurrent/Phaser", Super: "java/lang/Object", Size: 16},
 		"java/util/concurrent/Exchanger":                   {Name: "java/util/concurrent/Exchanger", Super: "java/lang/Object", Size: 16},
 		"java/util/concurrent/LinkedTransferQueue":         {Name: "java/util/concurrent/LinkedTransferQueue", Super: "java/util/AbstractQueue", Size: 16},
@@ -1761,6 +1761,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/lang/Enum", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_enum_name", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("java/lang/Enum", "equals", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_obj_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/lang/Enum", "compareTo", "(Ljava/lang/Enum;)I", &Intrinsic{Sym: "jc_enum_compareTo", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/lang/Enum", "getDeclaringClass", "()Ljava/lang/Class;", &Intrinsic{Sym: "jc_enum_getDeclaringClass", Ret: "i64", Params: []string{"i64"}, Instance: true})
 
 	// java.util.Arrays.sort (single threaded insertion sort in the runtime).
 	for _, f := range []struct{ desc, sym string }{

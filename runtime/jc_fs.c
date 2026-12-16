@@ -1146,7 +1146,7 @@ static int64_t filetime_ms(int64_t o) {
 }
 
 static int64_t unit_to_millis_scale(int64_t unit, int64_t v, int from_unit) {
-  int32_t ord = unit == 0 ? 2 : *(int32_t *)((char *)(intptr_t)unit + 8);
+  int32_t ord = unit == 0 ? 2 : jc_enum_ordinal(unit);
   if (from_unit) {
     switch (ord) {
       case 0: return v / 1000000;

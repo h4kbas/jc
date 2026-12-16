@@ -3692,12 +3692,59 @@ static int32_t array_box_class(const char *name) {
   return 0;
 }
 
+static int32_t reflect_prim_kind_from_desc(char desc) {
+  switch (desc) {
+    case 'Z': return 0;
+    case 'B': return 1;
+    case 'C': return 2;
+    case 'S': return 3;
+    case 'I': return 4;
+    case 'J': return 5;
+    case 'F': return 6;
+    case 'D': return 7;
+  }
+  return -1;
+}
+
+static int32_t reflect_boxed_kind(jc_class *k) {
+  if (k == NULL || k->name == NULL) return -1;
+  const char *n = k->name;
+  if (strcmp(n, "java/lang/Boolean") == 0) return 0;
+  if (strcmp(n, "java/lang/Byte") == 0) return 1;
+  if (strcmp(n, "java/lang/Character") == 0) return 2;
+  if (strcmp(n, "java/lang/Short") == 0) return 3;
+  if (strcmp(n, "java/lang/Integer") == 0) return 4;
+  if (strcmp(n, "java/lang/Long") == 0) return 5;
+  if (strcmp(n, "java/lang/Float") == 0) return 6;
+  if (strcmp(n, "java/lang/Double") == 0) return 7;
+  return -1;
+}
+
+static int32_t reflect_prim_widens(int32_t src, int32_t dst) {
+  if (src < 0 || dst < 0) return 0;
+  if (src == dst) return 1;
+  switch (src) {
+    case 1: return dst == 3 || dst == 4 || dst == 5 || dst == 6 || dst == 7;
+    case 2: return dst == 4 || dst == 5 || dst == 6 || dst == 7;
+    case 3: return dst == 4 || dst == 5 || dst == 6 || dst == 7;
+    case 4: return dst == 5 || dst == 6 || dst == 7;
+    case 5: return dst == 6 || dst == 7;
+    case 6: return dst == 7;
+    default: return 0;
+  }
+}
+
 int64_t jc_reflect_array_get(int64_t arr, int32_t idx) {
   if (arr == 0) jc_throw_null();
+  jc_class *ak = jc_class_of(arr);
+  if (ak == NULL || ak->kind != JC_KIND_ARRAY || ak->name == NULL || ak->name[0] != '[') {
+    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "Argument is not an array");
+    return 0;
+  }
   jc_array *a = (jc_array *)(intptr_t)arr;
   if (idx < 0 || idx >= a->length) jc_throw_aioobe();
   char *p = a->data + (size_t)idx * (size_t)a->elem_size;
-  int32_t box = array_box_class(a->klass->name);
+  int32_t box = array_box_class(ak->name);
   switch (box) {
     case 1: return jc_box(g_boolean, *((uint8_t *)p) != 0);
     case 2: return jc_box(g_byte, *((int8_t *)p));
@@ -3716,22 +3763,37 @@ int64_t jc_reflect_array_get(int64_t arr, int32_t idx) {
 
 void jc_reflect_array_set(int64_t arr, int32_t idx, int64_t v) {
   if (arr == 0) jc_throw_null();
+  jc_class *ak = jc_class_of(arr);
+  if (ak == NULL || ak->kind != JC_KIND_ARRAY || ak->name == NULL || ak->name[0] != '[') {
+    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "Argument is not an array");
+    return;
+  }
   jc_array *a = (jc_array *)(intptr_t)arr;
   if (idx < 0 || idx >= a->length) jc_throw_aioobe();
   char *p = a->data + (size_t)idx * (size_t)a->elem_size;
-  int32_t box = array_box_class(a->klass->name);
-  int64_t raw = v == 0 ? 0 : boxed_value((jc_object *)(intptr_t)v);
-  switch (box) {
-    case 1: *((uint8_t *)p) = raw != 0; break;
-    case 2: *((int8_t *)p) = (int8_t)raw; break;
-    case 3: *((uint16_t *)p) = (uint16_t)raw; break;
-    case 4: *((int16_t *)p) = (int16_t)raw; break;
-    case 5: *((int32_t *)p) = (int32_t)raw; break;
-    case 6: *((int64_t *)p) = raw; break;
-    case 7: *((uint32_t *)p) = (uint32_t)raw; break;
-    case 8: *((int64_t *)p) = raw; break;
-    default: *((int64_t *)p) = v; break;
+  int32_t comp = reflect_prim_kind_from_desc(ak->name[1]);
+  if (comp >= 0) {
+    if (v == 0) {
+      jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), NULL);
+      return;
+    }
+    int32_t src = reflect_boxed_kind(jc_class_of(v));
+    if (src < 0 || !reflect_prim_widens(src, comp)) {
+      jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "argument type mismatch");
+      return;
+    }
+    int64_t raw = boxed_value((jc_object *)(intptr_t)v);
+    jc_reflect_array_set_prim(arr, idx, raw, src);
+    return;
   }
+  if (v != 0) {
+    jc_class *component = ak->component != NULL ? ak->component : NULL;
+    if (component == NULL || !jc_instanceof(v, component)) {
+      jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "array element type mismatch");
+      return;
+    }
+  }
+  *((int64_t *)p) = v;
 }
 
 int32_t jc_modifier_isStatic(int32_t m) { return (m & 0x0008) != 0; }
@@ -5711,6 +5773,15 @@ int32_t jc_enum_ordinal(int64_t e) {
 int32_t jc_enum_compareTo(int64_t a, int64_t b) {
   if (a == 0 || b == 0) jc_throw_null();
   return ((jc_enum *)(intptr_t)a)->ordinal - ((jc_enum *)(intptr_t)b)->ordinal;
+}
+
+int64_t jc_enum_getDeclaringClass(int64_t e) {
+  if (e == 0) jc_throw_null();
+  jc_class *k = jc_class_of(e);
+  for (jc_class *c = k; c != NULL; c = c->super) {
+    if (jc_class_isEnum((int64_t)(intptr_t)c)) return (int64_t)(intptr_t)c;
+  }
+  return (int64_t)(intptr_t)k;
 }
 
 /* ---------------------------------------------------------------- chars */
