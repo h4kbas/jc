@@ -515,19 +515,47 @@ void jc_is_init_file(int64_t o, int64_t path) {
   *(jc_stream **)((char *)(intptr_t)o + 8) = stream_new(open_or_throw(path, "rb"), 1);
 }
 
-/* InflaterInputStream/GZIPInputStream are InputStreams but hold an inflater
- * state, so the InputStream helpers dispatch on the runtime class. */
+/* InflaterInputStream/GZIPInputStream and the other stream wrappers keep
+ * their own state at offset +8 instead of a jc_stream, so the generic
+ * byte-stream helpers dispatch on the runtime class. */
 static int32_t is_zip_stream(int64_t o) {
-  jc_class *k = jc_class_of(o);
-  if (k == NULL) return 0;
-  const char *n = k->name;
-  return strcmp(n, "java/util/zip/InflaterInputStream") == 0 ||
-         strcmp(n, "java/util/zip/GZIPInputStream") == 0;
+  return class_is(o, "java/util/zip/InflaterInputStream") ||
+         class_is(o, "java/util/zip/GZIPInputStream");
 }
 
 static int32_t is_zip_input(int64_t o) {
-  jc_class *k = jc_class_of(o);
-  return k != NULL && strcmp(k->name, "java/util/zip/ZipInputStream") == 0;
+  return class_is(o, "java/util/zip/ZipInputStream") ||
+         class_is(o, "java/util/jar/JarInputStream");
+}
+
+static int32_t is_checked_input(int64_t o) {
+  return class_is(o, "java/util/zip/CheckedInputStream");
+}
+
+static int32_t is_input_wrapper(int64_t o) {
+  return is_zip_stream(o) || is_zip_input(o) || is_checked_input(o);
+}
+
+static int32_t is_gzip_output(int64_t o) {
+  return class_is(o, "java/util/zip/GZIPOutputStream");
+}
+
+static int32_t is_deflater_output(int64_t o) {
+  return class_is(o, "java/util/zip/GZIPOutputStream") ||
+         class_is(o, "java/util/zip/DeflaterOutputStream");
+}
+
+static int32_t is_checked_output(int64_t o) {
+  return class_is(o, "java/util/zip/CheckedOutputStream");
+}
+
+static int32_t is_zip_output(int64_t o) {
+  return class_is(o, "java/util/zip/ZipOutputStream") ||
+         class_is(o, "java/util/jar/JarOutputStream");
+}
+
+static int32_t is_output_wrapper(int64_t o) {
+  return is_deflater_output(o) || is_checked_output(o) || is_zip_output(o);
 }
 
 /* --------------------------- byte pipes */
@@ -753,6 +781,7 @@ int32_t jc_is_read1(int64_t o) {
   if (o == 0) jc_throw_null();
   if (is_zip_stream(o)) return jc_inflater_stream_read1(o);
   if (is_zip_input(o)) return jc_zipin_read1(o);
+  if (is_checked_input(o)) return jc_checked_in_read1(o);
   if (class_is(o, "java/io/DataInputStream")) {
     int64_t inner = *(int64_t *)((char *)(intptr_t)o + 8);
     if (inner == 0) jc_throw_null();
@@ -765,6 +794,7 @@ int32_t jc_is_read1(int64_t o) {
 int32_t jc_is_read_arr(int64_t o, int64_t arr, int32_t off, int32_t len) {
   if (is_zip_stream(o)) return jc_inflater_stream_read(o, arr, off, len);
   if (is_zip_input(o)) return jc_zipin_read_arr(o, arr, off, len);
+  if (is_checked_input(o)) return jc_checked_in_read_arr(o, arr, off, len);
   if (arr == 0) jc_throw_null();
   jc_array *a = A(arr);
   if (off < 0 || len < 0 || off + len > a->length) jc_throw_aioobe();
@@ -813,12 +843,14 @@ int32_t jc_is_read_arr(int64_t o, int64_t arr, int32_t off, int32_t len) {
 int32_t jc_is_read_arr_all(int64_t o, int64_t arr) {
   if (is_zip_stream(o)) return jc_inflater_stream_read(o, arr, 0, -1);
   if (is_zip_input(o)) return jc_zipin_read_arr(o, arr, 0, -1);
+  if (is_checked_input(o)) return jc_checked_in_read_arr(o, arr, 0, -1);
   if (arr == 0) jc_throw_null();
   return jc_is_read_arr(o, arr, 0, A(arr)->length);
 }
 
 int64_t jc_is_skip(int64_t o, int64_t n) {
   if (n <= 0) return 0;
+  if (is_checked_input(o)) return jc_checked_in_skip(o, n);
   int64_t done = 0;
   while (done < n) {
     int32_t c = jc_is_read1(o);
@@ -830,7 +862,9 @@ int64_t jc_is_skip(int64_t o, int64_t n) {
 
 int32_t jc_is_available(int64_t o) {
   if (o == 0) jc_throw_null();
-  if (is_zip_stream(o) || is_zip_input(o)) return 0;
+  if (is_checked_input(o)) return jc_checked_in_available(o);
+  if (is_input_wrapper(o)) return 0;
+  if (class_is(o, "java/io/ByteArrayOutputStream")) return 0;
   if (class_is(o, "java/io/DataInputStream")) {
     int64_t inner = *(int64_t *)((char *)(intptr_t)o + 8);
     return inner ? jc_is_available(inner) : 0;
@@ -1000,7 +1034,13 @@ void jc_is_close_any(int64_t o) {
     if (inner) jc_is_close_virtual(inner);
     return;
   }
-  if (class_is(o, "java/util/zip/ZipOutputStream")) { jc_zipout_close(o); return; }
+  if (is_zip_output(o)) {
+    if (class_is(o, "java/util/jar/JarOutputStream")) jc_jarout_close(o);
+    else jc_zipout_close(o);
+    return;
+  }
+  if (is_deflater_output(o)) { jc_gzipout_close(o); return; }
+  if (is_checked_output(o)) { jc_checked_out_close(o); return; }
   if (class_is(o, "java/io/PrintStream")) { jc_writer_close(o); return; }
   if (is_zip_stream(o)) {
     jc_inflater_stream_close(o);
@@ -1008,6 +1048,10 @@ void jc_is_close_any(int64_t o) {
   }
   if (is_zip_input(o)) {
     jc_zipin_close(o);
+    return;
+  }
+  if (is_checked_input(o)) {
+    jc_checked_in_close(o);
     return;
   }
   if (class_is(o, "java/io/DataInputStream")) {
@@ -1150,6 +1194,7 @@ int32_t jc_stream_read_bytes(int64_t o, void *dst, int32_t n) {
     if (got > 0) memcpy(dst, a->data, (size_t)got);
     return got;
   }
+  if (is_checked_input(o)) return jc_checked_in_read_into(o, dst, n);
   if (class_is(o, "java/io/DataInputStream")) {
     int64_t inner = *(int64_t *)((char *)(intptr_t)o + 8);
     if (inner == 0) jc_throw_null();
@@ -1217,8 +1262,16 @@ void jc_out_write_bytes_any(int64_t o, const uint8_t *p, int32_t n) {
     jc_out_write_bytes_any(inner, p, n);
     return;
   }
-  if (class_is(o, "java/util/zip/ZipOutputStream")) {
-    jc_zipout_write_raw(o, p, n);
+  if (is_deflater_output(o)) {
+    jc_gzipout_write_bytes(o, p, n);
+    return;
+  }
+  if (is_checked_output(o)) {
+    jc_checked_out_write_bytes(o, p, n);
+    return;
+  }
+  if (is_zip_output(o)) {
+    jc_zipout_write_bytes(o, p, n);
     return;
   }
   if (class_is(o, "java/io/PrintStream")) {
@@ -1622,7 +1675,9 @@ void jc_os_flush(int64_t o) {
     if (inner) jc_os_flush(inner);
     return;
   }
-  if (class_is(o, "java/util/zip/ZipOutputStream")) { jc_zipout_flush(o); return; }
+  if (is_deflater_output(o)) { jc_gzipout_flush(o); return; }
+  if (is_checked_output(o)) { jc_checked_out_flush(o); return; }
+  if (is_zip_output(o)) { jc_zipout_flush(o); return; }
   if (class_is(o, "java/io/PrintStream")) { jc_writer_flush(o); return; }
   jc_stream *s = *(jc_stream **)((char *)(intptr_t)o + 8);
   if (s == NULL) return;
@@ -1639,7 +1694,13 @@ void jc_os_close(int64_t o) {
     if (inner) jc_is_close_virtual(inner);
     return;
   }
-  if (class_is(o, "java/util/zip/ZipOutputStream")) { jc_zipout_close(o); return; }
+  if (is_deflater_output(o)) { jc_gzipout_close(o); return; }
+  if (is_checked_output(o)) { jc_checked_out_close(o); return; }
+  if (is_zip_output(o)) {
+    if (class_is(o, "java/util/jar/JarOutputStream")) jc_jarout_close(o);
+    else jc_zipout_close(o);
+    return;
+  }
   if (class_is(o, "java/io/PrintStream")) { jc_writer_close(o); return; }
   jc_is_close_any(o);
 }

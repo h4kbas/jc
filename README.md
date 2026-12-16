@@ -198,10 +198,14 @@ Implemented as runtime intrinsics today:
   `list`/`walk`/`find`/`lines`/`walkFileTree`, stream access, `relativize`),
   charsets,
   `ByteBuffer` primitives and byte order, `java.util.Base64`
-- `java.util.zip` `CRC32`/`Adler32` checksums, `Deflater`/`Inflater` (inflate
-  handles all block types), `InflaterInputStream`/`GZIPInputStream` and
-  `ZipInputStream`/`ZipOutputStream`/`ZipEntry` and `ZipFile`/`JarFile`
-  random access (stored writes, stored/deflated reads)
+- `java.util.zip` `CRC32`/`Adler32` checksums, `Deflater`/`Inflater`
+  (levels/strategies/dictionaries, stored/fixed/dynamic Huffman),
+  `InflaterInputStream`/`GZIPInputStream`, `GZIPOutputStream`,
+  `CheckedInputStream`/`CheckedOutputStream`, `ZipInputStream`/
+  `ZipOutputStream`/`ZipEntry` (deflated or stored entries, zip64),
+  `ZipFile`/`JarFile` random access, and `JarInputStream`/`JarOutputStream`/
+  `JarEntry`/`Manifest`/`Attributes`; encrypted ZIP entries are rejected with
+  `ZipException` like the JDK
 - `java.util.Random` (JVM-compatible LCG), `Math.random`, `java.util.Scanner`
   (strings/files, delimiters, typed tokens)
 - `java.util.concurrent` subset: atomics, `ReentrantLock`/`ReadWriteLock`,
