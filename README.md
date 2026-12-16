@@ -250,6 +250,14 @@ Implemented as runtime intrinsics today:
   `ZipException` like the JDK
 - `java.util.Random` (JVM-compatible LCG), `Math.random`, `java.util.Scanner`
   (strings/files, delimiters, typed tokens)
+- JCA/JCE crypto over the vendored BearSSL library: `MessageDigest`
+  (MD5/SHA-1/SHA-224/SHA-256/SHA-384/SHA-512), `Signature`
+  (RSA PKCS#1 v1.5/PSS, ECDSA), `Cipher` (AES ECB/CBC/CTR/GCM, RSA
+  PKCS#1/OAEP), `Mac` (HMAC), `SecureRandom`, `KeyPairGenerator`
+  (RSA/EC), `KeyFactory` and key encoders/decoders (X.509/PKCS#8),
+  `KeyGenerator`, `KeyStore` (JKS and PKCS#12), `CertificateFactory` and
+  `X509Certificate`/`X500Principal`, and the `java.security.Security`/
+  `Provider` API
 - `java.util.concurrent` subset: atomics, `ReentrantLock`/`ReadWriteLock`,
   `Semaphore`, `CyclicBarrier`, `Condition`, `ArrayBlockingQueue`/
   `LinkedBlockingQueue`, `LinkedBlockingDeque`, `PriorityBlockingQueue`,

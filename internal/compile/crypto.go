@@ -20,6 +20,8 @@ func init() {
 		"java/security/UnrecoverableKeyException":            {Name: "java/security/UnrecoverableKeyException", Super: "java/security/UnrecoverableEntryException", Size: 24},
 		"java/security/InvalidKeySpecException":              {Name: "java/security/InvalidKeySpecException", Super: "java/security/GeneralSecurityException", Size: 24},
 		"java/security/InvalidParameterSpecException":        {Name: "java/security/InvalidParameterSpecException", Super: "java/security/GeneralSecurityException", Size: 24},
+		"java/security/spec/InvalidKeySpecException":         {Name: "java/security/spec/InvalidKeySpecException", Super: "java/security/GeneralSecurityException", Size: 24},
+		"java/security/spec/InvalidParameterSpecException":   {Name: "java/security/spec/InvalidParameterSpecException", Super: "java/security/GeneralSecurityException", Size: 24},
 		"java/security/AlgorithmParametersException":         {Name: "java/security/AlgorithmParametersException", Super: "java/security/GeneralSecurityException", Size: 24},
 		"java/security/DigestException":                      {Name: "java/security/DigestException", Super: "java/security/GeneralSecurityException", Size: 24},
 		"java/security/InvalidParameterException":            {Name: "java/security/InvalidParameterException", Super: "java/lang/IllegalArgumentException", Size: 24},
@@ -114,6 +116,9 @@ func init() {
 	for k, v := range ifaces {
 		builtinIfaces[k] = v
 	}
+	for i, nm := range []string{"SHA1", "SHA224", "SHA256", "SHA384", "SHA512"} {
+		staticKinds["java/security/spec/MGF1ParameterSpec."+nm] = []string{"mgf_sha1", "mgf_sha224", "mgf_sha256", "mgf_sha384", "mgf_sha512"}[i]
+	}
 	cryptoReq = []string{
 		"java/security/GeneralSecurityException", "java/security/NoSuchAlgorithmException",
 		"java/security/NoSuchProviderException", "java/security/KeyException",
@@ -121,7 +126,8 @@ func init() {
 		"java/security/InvalidAlgorithmParameterException", "java/security/ProviderException",
 		"java/security/KeyStoreException", "java/security/UnrecoverableEntryException",
 		"java/security/UnrecoverableKeyException", "java/security/InvalidKeySpecException",
-		"java/security/InvalidParameterSpecException", "java/security/AlgorithmParametersException",
+		"java/security/InvalidParameterSpecException", "java/security/spec/InvalidKeySpecException",
+		"java/security/spec/InvalidParameterSpecException", "java/security/AlgorithmParametersException",
 		"java/security/DigestException", "java/security/InvalidParameterException",
 		"javax/crypto/BadPaddingException", "javax/crypto/IllegalBlockSizeException",
 		"javax/crypto/ShortBufferException", "javax/crypto/NoSuchPaddingException",
@@ -138,7 +144,7 @@ func init() {
 		"javax/crypto/Cipher", "javax/crypto/Mac", "javax/crypto/KeyGenerator",
 		"javax/crypto/spec/SecretKeySpec", "javax/crypto/spec/IvParameterSpec", "javax/crypto/spec/GCMParameterSpec",
 		"java/security/spec/EncodedKeySpec", "java/security/spec/X509EncodedKeySpec", "java/security/spec/PKCS8EncodedKeySpec",
-		"java/security/spec/ECGenParameterSpec", "java/security/spec/PSSParameterSpec",
+		"java/security/spec/ECGenParameterSpec", "java/security/spec/PSSParameterSpec", "java/security/spec/MGF1ParameterSpec",
 		"java/security/spec/RSAPublicKeySpec", "java/security/spec/RSAPrivateKeySpec",
 		"java/security/spec/ECPoint", "java/security/spec/ECParameterSpec", "java/security/spec/EllipticCurve",
 		"java/security/Key", "java/security/PublicKey", "java/security/PrivateKey", "java/security/Principal",
@@ -187,6 +193,7 @@ func init() {
 	inst("java/security/MessageDigest", "digest", "([B)[B", "jc_md_digest_input", "i64", "i64")
 	inst("java/security/MessageDigest", "digest", "([BII)I", "jc_md_digest_into", "i32", "i64", "i32", "i32")
 	inst("java/security/MessageDigest", "reset", "()V", "jc_md_reset", "void")
+	inst("java/security/MessageDigest", "update", "(Ljava/nio/ByteBuffer;)V", "jc_md_update_bb", "void", "i64")
 	inst("java/security/MessageDigest", "getAlgorithm", "()Ljava/lang/String;", "jc_md_getAlgorithm", "i64")
 	inst("java/security/MessageDigest", "getDigestLength", "()I", "jc_md_getDigestLength", "i32")
 	inst("java/security/MessageDigest", "getProvider", "()Ljava/security/Provider;", "jc_md_getProvider", "i64")
@@ -225,6 +232,7 @@ func init() {
 	inst("javax/crypto/Mac", "doFinal", "([B)[B", "jc_mac_doFinal_input", "i64", "i64")
 	inst("javax/crypto/Mac", "doFinal", "([BI)V", "jc_mac_doFinal_to", "void", "i64", "i32")
 	inst("javax/crypto/Mac", "reset", "()V", "jc_mac_reset", "void")
+	inst("javax/crypto/Mac", "update", "(Ljava/nio/ByteBuffer;)V", "jc_mac_update_bb", "void", "i64")
 	inst("javax/crypto/Mac", "getMacLength", "()I", "jc_mac_getMacLength", "i32")
 	inst("javax/crypto/Mac", "getAlgorithm", "()Ljava/lang/String;", "jc_mac_getAlgorithm", "i64")
 	inst("javax/crypto/Mac", "getProvider", "()Ljava/security/Provider;", "jc_mac_getProvider", "i64")
@@ -347,6 +355,7 @@ func init() {
 	inst("java/security/Signature", "update", "(B)V", "jc_sig_update_byte", "void", "i32")
 	with("java/security/Signature", "update", "([B)V", "jc_sig_update_range", "void", []string{"i64", "i32", "i32"}, "i32 0", "i32 -1")
 	with("java/security/Signature", "update", "([BII)V", "jc_sig_update_range", "void", []string{"i64", "i32", "i32"})
+	inst("java/security/Signature", "update", "(Ljava/nio/ByteBuffer;)V", "jc_sig_update_bb", "void", "i64")
 	inst("java/security/Signature", "sign", "()[B", "jc_sig_sign", "i64")
 	inst("java/security/Signature", "sign", "([BII)I", "jc_sig_sign_into", "i32", "i64", "i32", "i32")
 	with("java/security/Signature", "verify", "([B)Z", "jc_sig_verify", "i32", []string{"i64", "i32", "i32"}, "i32 0", "i32 -1")
@@ -378,6 +387,8 @@ func init() {
 	inst("java/security/spec/PSSParameterSpec", "getSaltLength", "()I", "jc_pssspec_getSaltLength", "i32")
 	inst("java/security/spec/PSSParameterSpec", "getDigestAlgorithm", "()Ljava/lang/String;", "jc_pssspec_getDigestAlgorithm", "i64")
 	inst("java/security/spec/PSSParameterSpec", "getMGFParameters", "()Ljava/security/spec/AlgorithmParameterSpec;", "jc_pssspec_getMGFParameters", "i64")
+	inst("java/security/spec/MGF1ParameterSpec", "<init>", "(Ljava/lang/String;)V", "jc_ecgenspec_init", "void", "i64")
+	inst("java/security/spec/MGF1ParameterSpec", "getDigestAlgorithm", "()Ljava/lang/String;", "jc_ecgenspec_getName", "i64")
 	inst("java/security/spec/RSAPublicKeySpec", "<init>", "(Ljava/math/BigInteger;Ljava/math/BigInteger;)V", "jc_rsakeyspec_init", "void", "i64", "i64")
 	inst("java/security/spec/RSAPublicKeySpec", "getModulus", "()Ljava/math/BigInteger;", "jc_rsakeyspec_getModulus", "i64")
 	inst("java/security/spec/RSAPublicKeySpec", "getPublicExponent", "()Ljava/math/BigInteger;", "jc_rsakeyspec_getPublicExponent", "i64")
@@ -497,6 +508,7 @@ func init() {
 	inst("java/security/Provider", "getService", "(Ljava/lang/String;Ljava/lang/String;)Ljava/security/Provider$Service;", "jc_provider_getService", "i64", "i64", "i64")
 	inst("java/security/Provider", "getProperty", "(Ljava/lang/String;)Ljava/lang/String;", "jc_provider_getProperty", "i64", "i64")
 	inst("java/security/Provider", "isRegistered", "()Z", "jc_provider_isRegistered", "i32")
+	inst("java/security/Provider", "getServices", "()Ljava/util/Set;", "jc_provider_getServices", "i64")
 	inst("java/security/Provider$Service", "getType", "()Ljava/lang/String;", "jc_provider_service_getType", "i64")
 	inst("java/security/Provider$Service", "getAlgorithm", "()Ljava/lang/String;", "jc_provider_service_getAlgorithm", "i64")
 	inst("java/security/Provider$Service", "getProvider", "()Ljava/security/Provider;", "jc_provider_service_getProvider", "i64")
@@ -520,6 +532,7 @@ func declareCryptoRuntime(m *llvm.Module) {
 		{"jc_md_reset", "void", []string{"i64"}}, {"jc_md_getAlgorithm", "i64", []string{"i64"}},
 		{"jc_md_getDigestLength", "i32", []string{"i64"}}, {"jc_md_isEqual", "i32", []string{"i64", "i64"}},
 		{"jc_md_clone", "i64", []string{"i64"}}, {"jc_md_getProvider", "i64", []string{"i64"}},
+		{"jc_md_update_bb", "void", []string{"i64", "i64"}},
 		{"jc_securerandom_getInstance", "i64", []string{"i64"}}, {"jc_securerandom_getInstance_provider", "i64", []string{"i64", "i64"}},
 		{"jc_securerandom_init", "void", []string{"i64"}}, {"jc_securerandom_init_seed", "void", []string{"i64", "i64"}},
 		{"jc_securerandom_init_seed_alg", "void", []string{"i64", "i64", "i64"}}, {"jc_securerandom_setSeed", "void", []string{"i64", "i64"}},
@@ -536,6 +549,7 @@ func declareCryptoRuntime(m *llvm.Module) {
 		{"jc_mac_doFinal_to", "void", []string{"i64", "i64", "i32"}}, {"jc_mac_reset", "void", []string{"i64"}},
 		{"jc_mac_getMacLength", "i32", []string{"i64"}}, {"jc_mac_getAlgorithm", "i64", []string{"i64"}},
 		{"jc_mac_getProvider", "i64", []string{"i64"}},
+		{"jc_mac_update_bb", "void", []string{"i64", "i64"}},
 		{"jc_cipher_getInstance", "i64", []string{"i64"}}, {"jc_cipher_getInstance_provider", "i64", []string{"i64", "i64"}},
 		{"jc_cipher_init_key", "void", []string{"i64", "i32", "i64"}}, {"jc_cipher_init_key_rand", "void", []string{"i64", "i32", "i64", "i64"}},
 		{"jc_cipher_init_spec", "void", []string{"i64", "i32", "i64", "i64"}}, {"jc_cipher_init_spec_rand", "void", []string{"i64", "i32", "i64", "i64", "i64"}},
@@ -580,6 +594,7 @@ func declareCryptoRuntime(m *llvm.Module) {
 		{"jc_sig_verify", "i32", []string{"i64", "i64", "i32", "i32"}}, {"jc_sig_verify_arr", "i32", []string{"i64", "i64"}},
 		{"jc_sig_reset", "void", []string{"i64"}}, {"jc_sig_getAlgorithm", "i64", []string{"i64"}},
 		{"jc_sig_getProvider_impl", "i64", []string{"i64"}}, {"jc_sig_setParameter", "void", []string{"i64", "i64"}},
+		{"jc_sig_update_bb", "void", []string{"i64", "i64"}},
 		{"jc_secretkeyspec_init_simple", "void", []string{"i64", "i64", "i64"}}, {"jc_secretkeyspec_init", "void", []string{"i64", "i64", "i32", "i32", "i64"}},
 		{"jc_paramspec_init_iv_simple", "void", []string{"i64", "i64"}}, {"jc_paramspec_init_iv", "void", []string{"i64", "i64", "i32", "i32"}},
 		{"jc_paramspec_getIV", "i64", []string{"i64"}},
@@ -591,6 +606,7 @@ func declareCryptoRuntime(m *llvm.Module) {
 		{"jc_pssspec_init_full", "void", []string{"i64", "i64", "i64", "i64", "i32", "i32"}},
 		{"jc_pssspec_getSaltLength", "i32", []string{"i64"}}, {"jc_pssspec_getDigestAlgorithm", "i64", []string{"i64"}},
 		{"jc_pssspec_getMGFParameters", "i64", []string{"i64"}},
+		{"jc_mgf1spec_const", "i64", []string{"i32"}},
 		{"jc_rsakeyspec_init", "void", []string{"i64", "i64", "i64"}}, {"jc_rsakeyspec_init_priv", "void", []string{"i64", "i64", "i64"}},
 		{"jc_rsakeyspec_getModulus", "i64", []string{"i64"}}, {"jc_rsakeyspec_getPublicExponent", "i64", []string{"i64"}},
 		{"jc_rsakeyspec_getPrivateExponent", "i64", []string{"i64"}},
@@ -642,6 +658,7 @@ func declareCryptoRuntime(m *llvm.Module) {
 		{"jc_provider_toString", "i64", []string{"i64"}}, {"jc_provider_equals", "i32", []string{"i64", "i64"}},
 		{"jc_provider_hashCode", "i32", []string{"i64"}}, {"jc_provider_getService", "i64", []string{"i64", "i64", "i64"}},
 		{"jc_provider_getProperty", "i64", []string{"i64", "i64"}}, {"jc_provider_isRegistered", "i32", []string{"i64"}},
+		{"jc_provider_getServices", "i64", []string{"i64"}},
 		{"jc_provider_service_getType", "i64", []string{"i64"}}, {"jc_provider_service_getAlgorithm", "i64", []string{"i64"}},
 		{"jc_provider_service_getProvider", "i64", []string{"i64"}}, {"jc_provider_service_getClassName", "i64", []string{"i64"}},
 		{"jc_provider_service_newInstance", "i64", []string{"i64", "i64"}},

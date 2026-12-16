@@ -406,6 +406,9 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 		return l.callRet("i64", "jc_zoneoffset_utc"), nil
 	case "period_zero":
 		return l.callRet("i64", "jc_period_zero"), nil
+	case "mgf_sha1", "mgf_sha224", "mgf_sha256", "mgf_sha384", "mgf_sha512":
+		id := map[string]string{"mgf_sha1": "0", "mgf_sha224": "1", "mgf_sha256": "2", "mgf_sha384": "3", "mgf_sha512": "4"}[kind]
+		return l.callRet("i64", "jc_mgf1spec_const", llvm.Arg{Type: "i32", Val: id}), nil
 	case "file_sep":
 		return l.callRet("i64", "jc_fs_separator"), nil
 	case "file_sep_char":

@@ -31,6 +31,8 @@ static const uint8_t OID_X509_CERT[] = {0x2A,0x86,0x48,0x86,0xF7,0x0D,0x01,0x09,
 static const uint8_t OID_KEYBAG[] = {0x2A,0x86,0x48,0x86,0xF7,0x0D,0x01,0x0C,0x0A,0x01,0x01};
 static const uint8_t OID_SHUROUDED[] = {0x2A,0x86,0x48,0x86,0xF7,0x0D,0x01,0x0C,0x0A,0x01,0x02};
 static const uint8_t OID_CERTBAG[] = {0x2A,0x86,0x48,0x86,0xF7,0x0D,0x01,0x0C,0x0A,0x01,0x03};
+static const uint8_t OID_TRUSTED_USAGE[] = {0x60,0x86,0x48,0x01,0x86,0xF9,0x66,0xAD,0xCA,0x7B,0x01,0x01};
+static const uint8_t OID_ANY_USAGE[] = {0x55,0x1D,0x25,0x00};
 
 typedef struct { uint8_t *der; size_t len; } CertBlob;
 typedef struct {
@@ -216,17 +218,18 @@ static void pbe2_encrypt(const uint8_t *pw, size_t pwlen, const uint8_t *plain, 
   size_t pad = 16 - (plen % 16); uint8_t *buf = (uint8_t *)GC_MALLOC(plen + pad);
   memcpy(buf, plain, plen); memset(buf + plen, (int)pad, pad);
   jc_aes_cbc(1, key, 32, iv, buf, plen + pad);
-  JcBuf pbkdf2_params = {0}; jc_der_tlv(&pbkdf2_params, 0x04, salt, 20);
+  JcBuf params_body = {0};
+  JcBuf salt_tlv = {0}; jc_der_tlv(&salt_tlv, 0x04, salt, 20); jc_buf_put(&params_body, salt_tlv.data, salt_tlv.len);
   uint8_t itb[2] = {(uint8_t)(iter >> 8), (uint8_t)iter};
-  JcBuf ittmp = {0}; jc_der_uint(&ittmp, itb, 2); jc_buf_put(&pbkdf2_params, ittmp.data, ittmp.len);
+  JcBuf ittmp = {0}; jc_der_uint(&ittmp, itb, 2); jc_buf_put(&params_body, ittmp.data, ittmp.len);
   JcBuf prf_alg = {0}; jc_der_oid(&prf_alg, OID_HMAC_SHA256, sizeof OID_HMAC_SHA256);
   JcBuf prf_null = {0}; jc_der_tlv(&prf_null, 0x05, NULL, 0);
   JcBuf prf_seq = {0}; jc_buf_put(&prf_seq, prf_alg.data, prf_alg.len); jc_buf_put(&prf_seq, prf_null.data, prf_null.len);
   JcBuf prf_wrap = {0}; jc_der_wrap(&prf_wrap, 0x30, &prf_seq);
-  JcBuf pbkdf2_wrap = {0}; jc_der_wrap(&pbkdf2_wrap, 0x30, &pbkdf2_params);
+  jc_buf_put(&params_body, prf_wrap.data, prf_wrap.len);
+  JcBuf pbkdf2_wrap = {0}; jc_der_wrap(&pbkdf2_wrap, 0x30, &params_body);
   JcBuf kdf_alg = {0}; jc_der_oid(&kdf_alg, OID_PBKDF2, sizeof OID_PBKDF2);
   jc_buf_put(&kdf_alg, pbkdf2_wrap.data, pbkdf2_wrap.len);
-  jc_buf_put(&kdf_alg, prf_wrap.data, prf_wrap.len);
   JcBuf kdf_seq = {0}; jc_der_wrap(&kdf_seq, 0x30, &kdf_alg);
   JcBuf enc_alg = {0}; jc_der_oid(&enc_alg, OID_AES256_CBC, sizeof OID_AES256_CBC);
   JcBuf iv_wrap = {0}; jc_der_tlv(&iv_wrap, 0x04, iv, 16); jc_buf_put(&enc_alg, iv_wrap.data, iv_wrap.len);
@@ -335,7 +338,7 @@ static void jks_store(JcKeyStore *ks, JcBuf *out, const uint8_t *pw, size_t pwle
     if (e->type == 1) {
       jc_buf_u32be(&body, 1); jks_write_utf(&body, e->alias); jc_buf_u64be(&body, (uint64_t)e->date_ms);
       uint8_t *prot = e->protected_key; size_t protlen = e->protected_len;
-      if (e->key) { int64_t enc = jc_key_encode_obj(e->key); jc_array *a = jc_bytes_obj(enc); prot = jks_protect_key((const uint8_t *)a->data, (size_t)a->length, pw, pwlen, &protlen); }
+      if (!prot && e->key) { int64_t enc = jc_key_encode_obj(e->key); jc_array *a = jc_bytes_obj(enc); prot = jks_protect_key((const uint8_t *)a->data, (size_t)a->length, pw, pwlen, &protlen); }
       jc_buf_u32be(&body, (uint32_t)protlen); jc_buf_put(&body, prot, protlen);
       jc_buf_u32be(&body, (uint32_t)e->chain_len);
       for (int j = 0; j < e->chain_len; j++) { jks_write_utf(&body, "X.509"); jc_buf_u32be(&body, (uint32_t)e->chain[j].len); jc_buf_put(&body, e->chain[j].der, e->chain[j].len); }
@@ -534,7 +537,7 @@ static void pkcs12_load(JcKeyStore *ks, const uint8_t *d, size_t len, const uint
   link_p12_certs(ks, certs, ncerts);
 }
 
-static void p12_write_bag_attrs(JcBuf *bag, const char *alias, const uint8_t *keyid, size_t keyidlen) {
+static void p12_write_bag_attrs(JcBuf *bag, const char *alias, const uint8_t *keyid, size_t keyidlen, int trusted) {
   JcBuf attrs_body = {0};
   JcBuf fn_seq = {0}; jc_der_oid(&fn_seq, OID_FRIENDLY, sizeof OID_FRIENDLY);
   size_t al = strlen(alias); uint8_t *bmp = (uint8_t *)GC_MALLOC(al * 2 + 1);
@@ -550,16 +553,23 @@ static void p12_write_bag_attrs(JcBuf *bag, const char *alias, const uint8_t *ke
     JcBuf lattr = {0}; jc_buf_put(&lattr, lk.data, lk.len); jc_buf_put(&lattr, lset.data, lset.len);
     JcBuf lseq = {0}; jc_der_wrap(&lseq, 0x30, &lattr); jc_buf_put(&attrs_body, lseq.data, lseq.len);
   }
+  if (trusted) {
+    JcBuf toid = {0}; jc_der_oid(&toid, OID_TRUSTED_USAGE, sizeof OID_TRUSTED_USAGE);
+    JcBuf uoid = {0}; jc_der_oid(&uoid, OID_ANY_USAGE, sizeof OID_ANY_USAGE);
+    JcBuf uset = {0}; jc_der_wrap(&uset, 0x31, &uoid);
+    JcBuf tattr = {0}; jc_buf_put(&tattr, toid.data, toid.len); jc_buf_put(&tattr, uset.data, uset.len);
+    JcBuf tseq = {0}; jc_der_wrap(&tseq, 0x30, &tattr); jc_buf_put(&attrs_body, tseq.data, tseq.len);
+  }
   JcBuf all = {0}; jc_der_wrap(&all, 0x31, &attrs_body); jc_buf_put(bag, all.data, all.len);
 }
-static void add_cert_bag(JcBuf *certbags, const char *alias, const CertBlob *cert, const uint8_t *keyid, size_t keyidlen) {
+static void add_cert_bag(JcBuf *certbags, const char *alias, const CertBlob *cert, const uint8_t *keyid, size_t keyidlen, int trusted) {
   JcBuf cb = {0}; jc_der_oid(&cb, OID_X509_CERT, sizeof OID_X509_CERT);
   JcBuf co = {0}; jc_der_tlv(&co, 0x04, cert->der, cert->len);
   JcBuf cv = {0}; jc_der_wrap(&cv, 0xa0, &co); jc_buf_put(&cb, cv.data, cv.len);
   JcBuf cbs = {0}; jc_der_wrap(&cbs, 0x30, &cb);
   JcBuf body = {0}; jc_der_oid(&body, OID_CERTBAG, sizeof OID_CERTBAG);
   JcBuf bw = {0}; jc_der_wrap(&bw, 0xa0, &cbs); jc_buf_put(&body, bw.data, bw.len);
-  p12_write_bag_attrs(&body, alias, keyid, keyidlen);
+  p12_write_bag_attrs(&body, alias, keyid, keyidlen, trusted);
   JcBuf bag = {0}; jc_der_wrap(&bag, 0x30, &body); jc_buf_put(certbags, bag.data, bag.len);
 }
 static void pkcs12_store(JcKeyStore *ks, JcBuf *out, const uint8_t *pw8, size_t pw8len, const uint8_t *pw16, size_t pw16len) {
@@ -584,10 +594,10 @@ static void pkcs12_store(JcKeyStore *ks, JcBuf *out, const uint8_t *pw8, size_t 
       JcBuf epki = {0}; jc_der_wrap(&epki, 0x30, &body);
       JcBuf bagb = {0}; jc_der_oid(&bagb, OID_SHUROUDED, sizeof OID_SHUROUDED);
       JcBuf vw = {0}; jc_der_wrap(&vw, 0xa0, &epki); jc_buf_put(&bagb, vw.data, vw.len);
-      p12_write_bag_attrs(&bagb, e->alias, e->key_id, (size_t)e->key_id_len);
+      p12_write_bag_attrs(&bagb, e->alias, e->key_id, (size_t)e->key_id_len, 0);
       JcBuf bag = {0}; jc_der_wrap(&bag, 0x30, &bagb); jc_buf_put(&keybags, bag.data, bag.len);
-      for (int j = 0; j < e->chain_len; j++) { certcount++; add_cert_bag(&certbags, e->alias, &e->chain[j], e->key_id, (size_t)e->key_id_len); }
-    } else { certcount++; add_cert_bag(&certbags, e->alias, &e->cert, NULL, 0); }
+      for (int j = 0; j < e->chain_len; j++) { certcount++; add_cert_bag(&certbags, e->alias, &e->chain[j], e->key_id, (size_t)e->key_id_len, 0); }
+    } else { certcount++; add_cert_bag(&certbags, e->alias, &e->cert, NULL, 0, 1); }
   }
   JcBuf authsafe_body = {0};
   if (keycount > 0) {
@@ -603,7 +613,7 @@ static void pkcs12_store(JcKeyStore *ks, JcBuf *out, const uint8_t *pw8, size_t 
     pbe2_encrypt(pw8, pw8len, csc.data, csc.len, &alg, &cipher);
     JcBuf eci_body = {0}; jc_der_oid(&eci_body, OID_DATA, sizeof OID_DATA);
     jc_buf_put(&eci_body, alg.data, alg.len);
-    JcBuf ew = {0}; jc_der_tlv(&ew, 0xa0, cipher.data, cipher.len); jc_buf_put(&eci_body, ew.data, ew.len);
+    JcBuf ew = {0}; jc_der_tlv(&ew, 0x80, cipher.data, cipher.len); jc_buf_put(&eci_body, ew.data, ew.len);
     JcBuf eci = {0}; jc_der_wrap(&eci, 0x30, &eci_body);
     JcBuf ed_body = {0}; jc_der_uint(&ed_body, NULL, 0); jc_buf_put(&ed_body, eci.data, eci.len);
     JcBuf ed = {0}; jc_der_wrap(&ed, 0x30, &ed_body);
@@ -697,10 +707,15 @@ int64_t jc_keystore_getCreationDate(int64_t o, int64_t alias) {
 }
 int64_t jc_keystore_getCertificateAlias(int64_t o, int64_t certObj) {
   JcKeyStore *ks = ks_of(o); size_t clen = 0; const uint8_t *cder = jc_x509_der(certObj, &clen);
-  for (int i = 0; i < ks->count; i++) {
-    KsEntry *e = &ks->entries[i];
-    if (e->type == 2 && e->cert.len == clen && memcmp(e->cert.der, cder, clen) == 0) return jc_cstr(e->alias);
-    if (e->type == 1 && e->chain_len > 0 && e->chain[0].len == clen && memcmp(e->chain[0].der, cder, clen) == 0) return jc_cstr(e->alias);
+  int cert_first = strcmp(ks->type, "JKS") == 0;
+  for (int pass = 0; pass < 2; pass++) {
+    int want_type = (pass == 0) ? (cert_first ? 2 : 1) : (cert_first ? 1 : 2);
+    for (int i = 0; i < ks->count; i++) {
+      KsEntry *e = &ks->entries[i];
+      if (e->type != want_type) continue;
+      if (e->type == 2 && e->cert.len == clen && memcmp(e->cert.der, cder, clen) == 0) return jc_cstr(e->alias);
+      if (e->type == 1 && e->chain_len > 0 && e->chain[0].len == clen && memcmp(e->chain[0].der, cder, clen) == 0) return jc_cstr(e->alias);
+    }
   }
   return 0;
 }

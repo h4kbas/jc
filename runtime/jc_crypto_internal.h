@@ -95,6 +95,7 @@ int32_t jc_md_getDigestLength(int64_t o);
 int32_t jc_md_isEqual(int64_t a, int64_t b);
 int64_t jc_md_clone(int64_t o);
 int64_t jc_md_getProvider(int64_t o);
+void jc_md_update_bb(int64_t o, int64_t bb);
 
 /* Mac */
 int64_t jc_mac_getInstance(int64_t alg);
@@ -112,6 +113,7 @@ void jc_mac_reset(int64_t o);
 int32_t jc_mac_getMacLength(int64_t o);
 int64_t jc_mac_getAlgorithm(int64_t o);
 int64_t jc_mac_getProvider(int64_t o);
+void jc_mac_update_bb(int64_t o, int64_t bb);
 
 /* SecureRandom */
 int64_t jc_securerandom_getInstance(int64_t alg);
@@ -224,6 +226,7 @@ void jc_sig_reset(int64_t o);
 int64_t jc_sig_getAlgorithm(int64_t o);
 int64_t jc_sig_getProvider_impl(int64_t o);
 void jc_sig_setParameter(int64_t o, int64_t spec);
+void jc_sig_update_bb(int64_t o, int64_t bb);
 
 int64_t jc_cstr_x509(int64_t o);
 int64_t jc_cstr_pkcs8(int64_t o);
@@ -239,6 +242,7 @@ void jc_encodedspec_init(int64_t o, int64_t arr);
 int64_t jc_encodedspec_getEncoded(int64_t o);
 void jc_ecgenspec_init(int64_t o, int64_t name);
 int64_t jc_ecgenspec_getName(int64_t o);
+int64_t jc_mgf1spec_const(int32_t id);
 void jc_pssspec_init_full(int64_t o, int64_t digest, int64_t mgf, int64_t params, int32_t salt, int32_t trailer);
 int32_t jc_pssspec_getSaltLength(int64_t o);
 int64_t jc_pssspec_getDigestAlgorithm(int64_t o);
@@ -344,6 +348,7 @@ int64_t jc_provider_service_getClassName(int64_t o);
 int64_t jc_provider_service_newInstance(int64_t o, int64_t arg);
 int32_t jc_provider_service_supportsParameter(int64_t o, int64_t arg);
 int64_t jc_provider_service_toString(int64_t o);
+int64_t jc_provider_getServices(int64_t o);
 int64_t jc_security_getProviders(void);
 int64_t jc_security_getProvider(int64_t name);
 int64_t jc_security_getProviders_filter(int64_t filter);

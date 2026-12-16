@@ -18,7 +18,7 @@ typedef struct {
   uint8_t *subject_der; size_t subject_len;
   uint8_t *spki; size_t spki_len;
   int64_t not_before, not_after;
-  int is_ca, path_len, has_basic_constraints;
+  int is_ca, path_len, has_basic_constraints, has_path_len;
   uint8_t *key_usage; size_t key_usage_len;
   uint8_t *san; size_t san_len;
   uint8_t *eku; size_t eku_len;
@@ -160,9 +160,19 @@ int64_t jc_x500_from_string(const char *dn) {
     size_t olen = 0; const uint8_t *oid = dn_oid_for(keys[i], &olen); if (!oid) continue;
     JcBuf atv = {0}; jc_der_oid(&atv, oid, olen);
     size_t l = strlen(vals[i]);
+    int printable = l > 0;
+    for (size_t k = 0; k < l && printable; k++) {
+      unsigned char c = (unsigned char)vals[i][k];
+      int ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+               c == ' ' || c == '\'' || c == '(' || c == ')' || c == '+' || c == ',' ||
+               c == '-' || c == '.' || c == '/' || c == ':' || c == '=' || c == '?';
+      if (!ok) printable = 0;
+    }
     if (strcasecmp(keys[i], "C") == 0 && l == 2) jc_der_tlv(&atv, 0x13, vals[i], l);
+    else if (printable) jc_der_tlv(&atv, 0x13, vals[i], l);
     else jc_der_tlv(&atv, 0x0c, vals[i], l);
-    JcBuf set = {0}; jc_der_wrap(&set, 0x31, &atv); jc_buf_put(&seq, set.data, set.len);
+    JcBuf atvseq = {0}; jc_der_wrap(&atvseq, 0x30, &atv);
+    JcBuf set = {0}; jc_der_wrap(&set, 0x31, &atvseq); jc_buf_put(&seq, set.data, set.len);
   }
   JcBuf name = {0}; jc_der_wrap(&name, 0x30, &seq);
   return jc_x500_from_der(name.data, name.len);
@@ -205,7 +215,7 @@ static int cert_parse_extensions(JcCert *c, const uint8_t *exts, size_t extslen)
       if (jc_der_expect(v, vlen, &bp, 0x30, &bseq, &bslen)) {
         c->has_basic_constraints = 1; size_t rp = 0;
         if (rp < bslen && bseq[rp] == 0x01) { int t; const uint8_t *bv; size_t bl; if (jc_der_read(bseq, bslen, &rp, &t, &bv, &bl)) c->is_ca = bl > 0 && bv[0] != 0; }
-        if (rp < bslen && bseq[rp] == 0x02) { int t; const uint8_t *bv; size_t bl; if (jc_der_read(bseq, bslen, &rp, &t, &bv, &bl)) c->path_len = (int)jc_der_uint_u64(bv, bl); }
+        if (rp < bslen && bseq[rp] == 0x02) { int t; const uint8_t *bv; size_t bl; if (jc_der_read(bseq, bslen, &rp, &t, &bv, &bl)) { c->path_len = (int)jc_der_uint_u64(bv, bl); c->has_path_len = 1; } }
       }
     } else if (jc_der_oid_eq(oid, oidlen, OID_KEYUSE, sizeof OID_KEYUSE)) {
       size_t bp = 0; const uint8_t *bs; size_t bl;
@@ -343,7 +353,7 @@ void jc_x509_checkValidity_date(int64_t c, int64_t dateObj) {
   if (now > x->not_after) jc_throw_sec("java/security/cert/CertificateExpiredException", "Certificate expired");
 }
 int64_t jc_x509_getPublicKey(int64_t c) { return jc_x509_pubkey_obj(c); }
-int32_t jc_x509_getBasicConstraints(int64_t c) { JcCert *x = cert_of(c); if (!x->has_basic_constraints || !x->is_ca) return -1; return x->path_len ? x->path_len : 0; }
+int32_t jc_x509_getBasicConstraints(int64_t c) { JcCert *x = cert_of(c); if (!x->has_basic_constraints || !x->is_ca) return -1; return x->has_path_len ? x->path_len : 2147483647; }
 int64_t jc_x509_getKeyUsage(int64_t c) {
   JcCert *x = cert_of(c); if (!x->key_usage || x->key_usage_len == 0) return 0;
   jc_class *k = jc_class_for_name("[Z"); jc_array *a = (jc_array *)jc_newarray(k, 9, 1); uint8_t *d = (uint8_t *)a->data;

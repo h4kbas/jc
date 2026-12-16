@@ -242,8 +242,10 @@ static void encode_rsa_public_der(const JcKey *k, JcBuf *out) {
   JcBuf inner = {0}; jc_der_uint(&inner, k->n, k->nlen); jc_der_uint(&inner, k->e, k->elen);
   JcBuf rseq = {0}; jc_der_wrap(&rseq, 0x30, &inner);
   JcBuf bit = {0}; jc_buf_byte(&bit, 0); jc_buf_put(&bit, rseq.data, rseq.len);
+  JcBuf bittlv = {0}; jc_der_tlv(&bittlv, 0x03, bit.data, bit.len);
   JcBuf alg = {0}; jc_der_oid(&alg, OID_RSA, sizeof OID_RSA); jc_der_tlv(&alg, 0x05, NULL, 0);
-  JcBuf body = {0}; jc_buf_put(&body, alg.data, alg.len); jc_buf_put(&body, bit.data, bit.len);
+  JcBuf algs = {0}; jc_der_wrap(&algs, 0x30, &alg);
+  JcBuf body = {0}; jc_buf_put(&body, algs.data, algs.len); jc_buf_put(&body, bittlv.data, bittlv.len);
   JcBuf final = {0}; jc_der_wrap(&final, 0x30, &body); jc_buf_put(out, final.data, final.len);
 }
 static void encode_ec_public_der(const JcKey *k, JcBuf *out) {
@@ -251,8 +253,6 @@ static void encode_ec_public_der(const JcKey *k, JcBuf *out) {
   JcBuf alg = {0}; jc_der_oid(&alg, OID_EC_PUB, sizeof OID_EC_PUB); jc_der_oid(&alg, coid, coidlen);
   JcBuf algs = {0}; jc_der_wrap(&algs, 0x30, &alg);
   JcBuf bit = {0}; jc_buf_byte(&bit, 0); jc_buf_put(&bit, k->pub, k->publen);
-  JcBuf body = {0}; jc_buf_put(&body, algs.data, algs.len); jc_buf_put(&body, (JcBuf){.data=(uint8_t[]){0x03,0},0}.data, 0);
-  /* rebuild bit TLV explicitly */
   JcBuf bittlv = {0}; jc_der_tlv(&bittlv, 0x03, bit.data, bit.len);
   JcBuf body2 = {0}; jc_buf_put(&body2, algs.data, algs.len); jc_buf_put(&body2, bittlv.data, bittlv.len);
   JcBuf final = {0}; jc_der_wrap(&final, 0x30, &body2); jc_buf_put(out, final.data, final.len);
@@ -273,7 +273,8 @@ static void encode_rsa_private_pkcs8(const JcKey *k, JcBuf *out) {
   JcBuf rseq = {0}; jc_der_wrap(&rseq, 0x30, &pkcs1);
   JcBuf oct = {0}; jc_der_tlv(&oct, 0x04, rseq.data, rseq.len);
   JcBuf alg = {0}; jc_der_oid(&alg, OID_RSA, sizeof OID_RSA); jc_der_tlv(&alg, 0x05, NULL, 0);
-  JcBuf body = {0}; jc_der_uint(&body, NULL, 0); jc_buf_put(&body, alg.data, alg.len); jc_buf_put(&body, oct.data, oct.len);
+  JcBuf algs = {0}; jc_der_wrap(&algs, 0x30, &alg);
+  JcBuf body = {0}; jc_der_uint(&body, NULL, 0); jc_buf_put(&body, algs.data, algs.len); jc_buf_put(&body, oct.data, oct.len);
   JcBuf final = {0}; jc_der_wrap(&final, 0x30, &body); jc_buf_put(out, final.data, final.len);
 }
 static void encode_ec_private_pkcs8(const JcKey *k, JcBuf *out) {
@@ -290,7 +291,8 @@ static void encode_ec_private_pkcs8(const JcKey *k, JcBuf *out) {
   JcBuf sec1seq = {0}; jc_der_wrap(&sec1seq, 0x30, &sec1);
   JcBuf oct = {0}; jc_der_tlv(&oct, 0x04, sec1seq.data, sec1seq.len);
   JcBuf alg = {0}; jc_der_oid(&alg, OID_EC_PUB, sizeof OID_EC_PUB); jc_der_oid(&alg, coid, coidlen);
-  JcBuf body = {0}; jc_der_uint(&body, NULL, 0); jc_buf_put(&body, alg.data, alg.len); jc_buf_put(&body, oct.data, oct.len);
+  JcBuf algs = {0}; jc_der_wrap(&algs, 0x30, &alg);
+  JcBuf body = {0}; jc_der_uint(&body, NULL, 0); jc_buf_put(&body, algs.data, algs.len); jc_buf_put(&body, oct.data, oct.len);
   JcBuf final = {0}; jc_der_wrap(&final, 0x30, &body); jc_buf_put(out, final.data, final.len);
 }
 static const uint8_t *key_encode(JcKey *k, size_t *len) {
@@ -508,9 +510,26 @@ int64_t jc_kf_getInstance(int64_t algStr) {
   *(JcKF **)((char *)o + 8) = f; return (int64_t)(intptr_t)o;
 }
 int64_t jc_kf_getInstance_provider(int64_t alg, int64_t p) { (void)p; return jc_kf_getInstance(alg); }
+static uint8_t *bigint_to_be(int64_t obj, size_t *len) {
+  if (!obj) jc_throw_sec("java/security/spec/InvalidKeySpecException", "Missing key component");
+  int64_t arr = jc_bigint_toByteArray(obj); jc_array *a = jc_bytes_obj(arr);
+  const uint8_t *p = (const uint8_t *)a->data; size_t n = (size_t)a->length;
+  if (n > 0 && p[0] == 0) { p++; n--; }
+  *len = n; return dupbytes(p, n);
+}
 int64_t jc_kf_generatePublic(int64_t o, int64_t spec) {
   JcKF *f = kf_of(o);
-  int64_t arr = spec ? *(int64_t *)((char *)(intptr_t)spec + 8) : 0;
+  if (!spec) jc_throw_sec("java/security/spec/InvalidKeySpecException", "Null key spec");
+  jc_class *sk = jc_class_of(spec);
+  if (sk && strcmp(sk->name, "java/security/spec/RSAPublicKeySpec") == 0) {
+    if (strcmp(f->alg, "RSA") != 0) jc_throw_sec("java/security/spec/InvalidKeySpecException", "RSA key spec for non-RSA factory");
+    JcKey *k = key_new(JC_KEY_RSA_PUB);
+    k->n = bigint_to_be(*(int64_t *)((char *)(intptr_t)spec + 8), &k->nlen);
+    k->e = bigint_to_be(*(int64_t *)((char *)(intptr_t)spec + 16), &k->elen);
+    k->nbits = bitlen_be(k->n, k->nlen); snprintf(k->alg, sizeof k->alg, "RSA");
+    return jc_key_public_obj(k);
+  }
+  int64_t arr = *(int64_t *)((char *)(intptr_t)spec + 8);
   jc_array *a = jc_bytes_obj(arr); JcKey *k = NULL;
   if (!jc_key_parse_spki((const uint8_t *)a->data, (size_t)a->length, &k) ||
       (strcmp(f->alg, "RSA") == 0 && k->kind != JC_KEY_RSA_PUB) ||
@@ -680,9 +699,12 @@ int64_t jc_sig_getAlgorithm(int64_t o) { return jc_cstr(sig_of(o)->alg); }
 int64_t jc_sig_getProvider_impl(int64_t o) { return jc_provider_named(sig_of(o)->keyType == 3 ? "SunEC" : "SunRsaSign"); }
 void jc_sig_setParameter(int64_t o, int64_t spec) {
   JcSig *s = sig_of(o); if (!spec) return;
-  int32_t sl = *(int32_t *)((char *)(intptr_t)spec + 8); int64_t mgf = *(int64_t *)((char *)(intptr_t)spec + 16);
+  int32_t sl = *(int32_t *)((char *)(intptr_t)spec + 8);
+  int64_t mgf = *(int64_t *)((char *)(intptr_t)spec + 16);
+  int64_t dig = *(int64_t *)((char *)(intptr_t)spec + 32);
   if (sl > 0) s->pssSaltLen = sl;
   if (mgf) { int a = jc_hash_from_name(jc_utf8(mgf)); if (a) s->mgfHash = a; }
+  if (dig) { int a = jc_hash_from_name(jc_utf8(dig)); if (a) { s->hashAlg = a; if (!mgf) s->mgfHash = a; if (s->initialized) sig_hash_reset(s); } }
 }
 
 /* Specs / algorithm params */
@@ -716,23 +738,46 @@ int64_t jc_cstr_x509(int64_t o) { (void)o; return jc_cstr("X.509"); }
 int64_t jc_cstr_pkcs8(int64_t o) { (void)o; return jc_cstr("PKCS#8"); }
 void jc_ecgenspec_init(int64_t o, int64_t name) { *(int64_t *)((char *)(intptr_t)o + 8) = name; }
 int64_t jc_ecgenspec_getName(int64_t o) { return *(int64_t *)((char *)(intptr_t)o + 8); }
+int64_t jc_mgf1spec_const(int32_t id) {
+  static const char *names[] = {"SHA-1", "SHA-224", "SHA-256", "SHA-384", "SHA-512"};
+  if (id < 0 || id >= 5) id = 0;
+  jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/security/spec/MGF1ParameterSpec"));
+  *(int64_t *)((char *)o + 8) = jc_cstr(names[id]);
+  return (int64_t)(intptr_t)o;
+}
 void jc_pssspec_init_full(int64_t o, int64_t digest, int64_t mgf, int64_t params, int32_t salt, int32_t trailer) {
-  (void)digest; (void)params;
-  char *mg = jc_utf8(mgf); int alg = JC_HASH_SHA1;
-  if (mg) {
-    char up[64]; size_t j = 0;
-    for (const char *p = mg; *p && j < 63; p++) up[j++] = (char)((*p >= 'a' && *p <= 'z') ? *p - 'a' + 'A' : *p);
-    up[j] = 0;
-    if (strstr(up, "SHA256") || strstr(up, "SHA-256")) alg = JC_HASH_SHA256;
-    else if (strstr(up, "SHA384") || strstr(up, "SHA-384")) alg = JC_HASH_SHA384;
-    else if (strstr(up, "SHA512") || strstr(up, "SHA-512")) alg = JC_HASH_SHA512;
+  int alg = JC_HASH_SHA1;
+  if (digest) {
+    int a = jc_hash_from_name(jc_utf8(digest));
+    if (a) alg = a;
   }
-  *(int32_t *)((char *)(intptr_t)o + 8) = salt; *(int64_t *)((char *)(intptr_t)o + 16) = jc_cstr(jc_hash_name(alg));
+  int mgf_alg = alg;
+  int64_t mgf_name = 0;
+  if (params) {
+    jc_class *pk = jc_class_of(params);
+    if (pk && strcmp(pk->name, "java/security/spec/MGF1ParameterSpec") == 0) {
+      int64_t ds = *(int64_t *)((char *)(intptr_t)params + 8);
+      if (ds) {
+        mgf_name = ds;
+        int a = jc_hash_from_name(jc_utf8(ds));
+        if (a) mgf_alg = a;
+      }
+    }
+  }
+  if (!mgf_name) mgf_name = jc_cstr(jc_hash_name(mgf_alg));
+  (void)mgf;
+  *(int32_t *)((char *)(intptr_t)o + 8) = salt;
+  *(int64_t *)((char *)(intptr_t)o + 16) = mgf_name;
   *(int32_t *)((char *)(intptr_t)o + 24) = trailer;
+  *(int64_t *)((char *)(intptr_t)o + 32) = jc_cstr(jc_hash_name(alg));
 }
 int32_t jc_pssspec_getSaltLength(int64_t o) { return *(int32_t *)((char *)(intptr_t)o + 8); }
-int64_t jc_pssspec_getDigestAlgorithm(int64_t o) { return *(int64_t *)((char *)(intptr_t)o + 16); }
-int64_t jc_pssspec_getMGFParameters(int64_t o) { (void)o; return 0; }
+int64_t jc_pssspec_getDigestAlgorithm(int64_t o) { return *(int64_t *)((char *)(intptr_t)o + 32); }
+int64_t jc_pssspec_getMGFParameters(int64_t o) {
+  jc_object *ob = (jc_object *)jc_alloc(jc_class_for_name("java/security/spec/MGF1ParameterSpec"));
+  *(int64_t *)((char *)ob + 8) = *(int64_t *)((char *)(intptr_t)o + 16);
+  return (int64_t)(intptr_t)ob;
+}
 void jc_rsakeyspec_init(int64_t o, int64_t mod, int64_t exp) {
   *(int64_t *)((char *)(intptr_t)o + 8) = mod; *(int64_t *)((char *)(intptr_t)o + 16) = exp;
   *(int32_t *)((char *)(intptr_t)o + 24) = 0;
@@ -757,3 +802,8 @@ int64_t jc_algparams_getParameterSpec(int64_t o, int64_t cls) { (void)cls; retur
 int64_t jc_algparams_getEncoded(int64_t o) { (void)o; return jc_new_bytes(NULL, 0); }
 int64_t jc_algparams_getAlgorithm(int64_t o) { (void)o; return jc_cstr("AES"); }
 int64_t jc_algparams_getProvider(int64_t o) { (void)o; return jc_provider_named("SunJCE"); }
+
+void jc_sig_update_bb(int64_t o, int64_t bb) {
+  int32_t max = 0; void *p = jc_bb_read_ptr(bb, &max);
+  if (max > 0) { int64_t arr = jc_new_bytes(p, (size_t)max); jc_sig_update_range(o, arr, 0, max); jc_bb_commit_write(bb, max); }
+}

@@ -109,3 +109,39 @@ int64_t jc_security_getProperty(int64_t key) { (void)key; return 0; }
 int64_t jc_provider_getProperty(int64_t o, int64_t key) { (void)o; (void)key; return 0; }
 int64_t jc_security_addProvider(int64_t prov) { return (int32_t)prov; }
 int32_t jc_provider_isRegistered(int64_t o) { (void)o; return 1; }
+
+int64_t jc_provider_getServices(int64_t o) {
+  JcProv *p = prov_of(o);
+  jc_object *set = (jc_object *)jc_alloc(jc_class_for_name("java/util/HashSet"));
+  int64_t sid = (int64_t)(intptr_t)set; jc_hashset_init(sid);
+  struct { const char *type; const char *alg; } svcs[32]; int n = 0;
+  if (strcmp(p->name, "SUN") == 0) {
+    const char *digs[] = {"MD5", "SHA-1", "SHA-224", "SHA-256", "SHA-384", "SHA-512"};
+    for (int i = 0; i < 6; i++) { svcs[n].type = "MessageDigest"; svcs[n].alg = digs[i]; n++; }
+    svcs[n].type = "SecureRandom"; svcs[n].alg = "SHA1PRNG"; n++;
+    svcs[n].type = "KeyStore"; svcs[n].alg = "JKS"; n++;
+    svcs[n].type = "KeyStore"; svcs[n].alg = "PKCS12"; n++;
+    svcs[n].type = "CertificateFactory"; svcs[n].alg = "X.509"; n++;
+  } else if (strcmp(p->name, "SunJCE") == 0) {
+    const char *ciphers[] = {"AES/CBC/PKCS5Padding", "AES/ECB/PKCS5Padding", "AES/CTR/NoPadding", "AES/GCM/NoPadding", "RSA/ECB/PKCS1Padding", "RSA/ECB/OAEPWithSHA-1AndMGF1Padding"};
+    for (int i = 0; i < 6; i++) { svcs[n].type = "Cipher"; svcs[n].alg = ciphers[i]; n++; }
+    const char *macs[] = {"HmacSHA1", "HmacSHA256", "HmacSHA384", "HmacSHA512"};
+    for (int i = 0; i < 4; i++) { svcs[n].type = "Mac"; svcs[n].alg = macs[i]; n++; }
+    svcs[n].type = "KeyGenerator"; svcs[n].alg = "AES"; n++;
+  } else if (strcmp(p->name, "SunRsaSign") == 0) {
+    const char *sigs[] = {"MD5withRSA", "SHA1withRSA", "SHA256withRSA", "SHA384withRSA", "SHA512withRSA"};
+    for (int i = 0; i < 5; i++) { svcs[n].type = "Signature"; svcs[n].alg = sigs[i]; n++; }
+    svcs[n].type = "KeyPairGenerator"; svcs[n].alg = "RSA"; n++;
+    svcs[n].type = "KeyFactory"; svcs[n].alg = "RSA"; n++;
+  } else if (strcmp(p->name, "SunEC") == 0) {
+    const char *sigs[] = {"SHA1withECDSA", "SHA256withECDSA", "SHA384withECDSA", "SHA512withECDSA"};
+    for (int i = 0; i < 4; i++) { svcs[n].type = "Signature"; svcs[n].alg = sigs[i]; n++; }
+    svcs[n].type = "KeyPairGenerator"; svcs[n].alg = "EC"; n++;
+    svcs[n].type = "KeyFactory"; svcs[n].alg = "EC"; n++;
+  }
+  for (int i = 0; i < n; i++) {
+    int64_t svc = jc_provider_getService(o, jc_cstr(svcs[i].type), jc_cstr(svcs[i].alg));
+    if (svc) jc_set_add(sid, svc);
+  }
+  return sid;
+}

@@ -85,10 +85,11 @@ void jc_der_tlv(JcBuf *b, int tag, const void *p, size_t n) {
 void jc_der_uint(JcBuf *b, const uint8_t *be, size_t n) {
   if (!be) n = 0;
   while (n > 0 && *be == 0) { be++; n--; }
-  int pad = (n > 0 && (be[0] & 0x80)) ? 1 : 0;
+  if (n == 0) { jc_buf_byte(b, 0x02); jc_buf_byte(b, 1); jc_buf_byte(b, 0); return; }
+  int pad = (be[0] & 0x80) ? 1 : 0;
   jc_buf_byte(b, 0x02); jc_der_len(b, n + (size_t)pad);
   if (pad) jc_buf_byte(b, 0);
-  if (n > 0) jc_buf_put(b, be, n);
+  jc_buf_put(b, be, n);
 }
 void jc_der_oid(JcBuf *b, const uint8_t *oid, size_t n) { jc_der_tlv(b, 0x06, oid, n); }
 void jc_der_wrap(JcBuf *out, int tag, const JcBuf *inner) { jc_der_tlv(out, tag, inner->data, inner->len); }
@@ -505,7 +506,7 @@ int64_t jc_cipher_getInstance(int64_t transStr) {
         const char *pad = s2 + 1;
         if (strcmp(pad, "PKCS5PADDING") == 0) c->padding = 1;
         else if (strcmp(pad, "NOPADDING") == 0) c->padding = 0;
-        else jc_throw_sec("javax/crypto/NoSuchPaddingException", "Unsupported padding");
+        else jc_throw_sec("java/security/NoSuchAlgorithmException", "Unsupported padding");
       } else if (c->blockMode != MODE_GCM) c->padding = 1;
     }
   } else if (strcmp(alg, "RSA") == 0) {
@@ -524,7 +525,7 @@ int64_t jc_cipher_getInstance(int64_t transStr) {
           else if (strstr(pad, "SHA-384") || strstr(pad, "SHA384")) c->oaepHash = JC_HASH_SHA384;
           else if (strstr(pad, "SHA-512") || strstr(pad, "SHA512")) c->oaepHash = JC_HASH_SHA512;
           else c->oaepHash = JC_HASH_SHA1;
-        } else jc_throw_sec("javax/crypto/NoSuchPaddingException", "Unsupported RSA padding");
+        } else jc_throw_sec("java/security/NoSuchAlgorithmException", "Unsupported RSA padding");
       } else c->rsaPad = RSA_PKCS1;
     }
   } else jc_throw_sec("java/security/NoSuchAlgorithmException", "Unsupported Cipher algorithm");
@@ -568,6 +569,7 @@ void jc_cipher_set_iv(int64_t o, int64_t arr) {
   }
 }
 void jc_cipher_init_spec(int64_t o, int32_t mode, int64_t key, int64_t spec) {
+  jc_class *kc = jc_class_of(key); jc_class *sc = jc_class_of(spec);
   jc_cipher_init_key(o, mode, key);
   if (!spec) return;
   JcCipher *c = cipher_of(o);
@@ -890,3 +892,13 @@ int64_t jc_keygenerator_getAlgorithm(int64_t o) {
   return jc_cstr(g->alg);
 }
 int64_t jc_keygenerator_getProvider(int64_t o) { (void)o; return jc_provider_named("SunJCE"); }
+
+void jc_md_update_bb(int64_t o, int64_t bb) {
+  int32_t max = 0; void *p = jc_bb_read_ptr(bb, &max);
+  if (max > 0) { int64_t arr = jc_new_bytes(p, (size_t)max); jc_md_update_range(o, arr, 0, max); jc_bb_commit_write(bb, max); }
+}
+void jc_mac_update_bb(int64_t o, int64_t bb) {
+  int32_t max = 0; void *p = jc_bb_read_ptr(bb, &max);
+  if (max > 0) { int64_t arr = jc_new_bytes(p, (size_t)max); jc_mac_update_range(o, arr, 0, max); jc_bb_commit_write(bb, max); }
+}
+int64_t jc_cipher_update_bb_2(int64_t o, int64_t in, int64_t out) { return jc_cipher_update_bb(o, in, out); }
