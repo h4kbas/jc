@@ -453,6 +453,24 @@ static int64_t vh_normalize(int type, int64_t v) {
   }
 }
 
+/* atomic_class_desc returns the JVM field descriptor for a runtime Class. */
+static const char *atomic_class_desc(jc_class *c, char *buf, size_t n) {
+  if (c == NULL || c->name == NULL) return NULL;
+  const char *name = c->name;
+  if (strcmp(name, "boolean") == 0) return "Z";
+  if (strcmp(name, "byte") == 0) return "B";
+  if (strcmp(name, "short") == 0) return "S";
+  if (strcmp(name, "char") == 0) return "C";
+  if (strcmp(name, "int") == 0) return "I";
+  if (strcmp(name, "long") == 0) return "J";
+  if (strcmp(name, "float") == 0) return "F";
+  if (strcmp(name, "double") == 0) return "D";
+  if (strcmp(name, "void") == 0) return "V";
+  if (name[0] == '[') return name;
+  snprintf(buf, n, "L%s;", name);
+  return buf;
+}
+
 static int64_t fieldupd_new_common(int32_t kind, int64_t cls, int64_t name,
                                    int64_t vclass) {
   if (cls == 0 || name == 0) jc_throw_null();
@@ -473,24 +491,12 @@ static int64_t fieldupd_new_common(int32_t kind, int64_t cls, int64_t name,
     atomic_throw("java/lang/IllegalArgumentException", "Must be long type");
   if (kind == 2) {
     jc_class *vc = (jc_class *)(intptr_t)vclass;
-    if (vc != NULL) {
-      char expected[512];
-      if (strcmp(vc->name, "boolean") == 0) snprintf(expected, sizeof expected, "Z");
-      else if (strcmp(vc->name, "byte") == 0) snprintf(expected, sizeof expected, "B");
-      else if (strcmp(vc->name, "short") == 0) snprintf(expected, sizeof expected, "S");
-      else if (strcmp(vc->name, "char") == 0) snprintf(expected, sizeof expected, "C");
-      else if (strcmp(vc->name, "int") == 0) snprintf(expected, sizeof expected, "I");
-      else if (strcmp(vc->name, "long") == 0) snprintf(expected, sizeof expected, "J");
-      else if (strcmp(vc->name, "float") == 0) snprintf(expected, sizeof expected, "F");
-      else if (strcmp(vc->name, "double") == 0) snprintf(expected, sizeof expected, "D");
-      else if (strcmp(vc->name, "void") == 0) snprintf(expected, sizeof expected, "V");
-      else if (vc->name[0] == '[')
-        snprintf(expected, sizeof expected, "%s", vc->name);
-      else
-        snprintf(expected, sizeof expected, "L%s;", vc->name);
-      if (strcmp(expected, desc) != 0)
-        atomic_throw("java/lang/ClassCastException", "Field is not of the requested type");
-    }
+    if (vc == NULL)
+      atomic_throw("java/lang/ClassCastException", "Field is not of the requested type");
+    char expected[512];
+    const char *want = atomic_class_desc(vc, expected, sizeof expected);
+    if (want == NULL || strcmp(want, desc) != 0)
+      atomic_throw("java/lang/ClassCastException", "Field is not of the requested type");
     if (desc[0] != 'L' && desc[0] != '[')
       atomic_throw("java/lang/IllegalArgumentException", "Must be reference type");
   }
@@ -1045,8 +1051,7 @@ static int64_t vh_make(int32_t kind, int32_t type, jc_class *cls, int64_t offset
 int64_t jc_varhandle_new_field(int64_t lookup, int64_t cls, int64_t name,
                                int64_t field_type, int32_t is_static) {
   (void)lookup;
-  (void)field_type;
-  if (cls == 0 || name == 0) jc_throw_null();
+  if (cls == 0 || name == 0 || field_type == 0) jc_throw_null();
   jc_class *target = (jc_class *)(intptr_t)cls;
   char *fname = atomic_to_utf8(name);
   int32_t is_static_field = 0, offset = 0, access = 0;
@@ -1054,6 +1059,14 @@ int64_t jc_varhandle_new_field(int64_t lookup, int64_t cls, int64_t name,
   const char *desc = NULL;
   if (!jc_reflect_field_lookup(target, fname, 1, &is_static_field, &offset,
                                &addr, &desc, &access)) {
+    char msg[300];
+    snprintf(msg, sizeof msg, "%s", fname);
+    atomic_throw("java/lang/NoSuchFieldException", msg);
+  }
+  jc_class *want_class = (jc_class *)(intptr_t)field_type;
+  char want_buf[512];
+  const char *want_desc = atomic_class_desc(want_class, want_buf, sizeof want_buf);
+  if (want_desc == NULL || strcmp(want_desc, desc) != 0) {
     char msg[300];
     snprintf(msg, sizeof msg, "%s", fname);
     atomic_throw("java/lang/NoSuchFieldException", msg);

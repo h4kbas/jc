@@ -107,6 +107,7 @@ public class AtomicAdders {
     try { AtomicIntegerFieldUpdater.newUpdater(Bad.class, "x"); } catch (Throwable t) { System.out.println("nonVol=" + t.getClass().getSimpleName()); }
     try { AtomicIntegerFieldUpdater.newUpdater(Bad.class, "sx"); } catch (Throwable t) { System.out.println("static=" + t.getClass().getSimpleName()); }
     try { AtomicReferenceFieldUpdater.newUpdater(Holder.class, Integer.class, "s"); } catch (Throwable t) { System.out.println("refType=" + t.getClass().getSimpleName()); }
+    try { AtomicReferenceFieldUpdater.newUpdater(Holder.class, null, "s"); } catch (Throwable t) { System.out.println("nullRefClass=" + t.getClass().getSimpleName()); }
     try { ui.get((Holder) null); } catch (Throwable t) { System.out.println("null=" + t.getClass().getSimpleName()); }
     try { us.set(h, "x"); } catch (Throwable t) { System.out.println("refOk=" + false); }
     System.out.println("done");

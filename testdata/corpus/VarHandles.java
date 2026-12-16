@@ -10,6 +10,16 @@ public class VarHandles {
 
   static class Box { volatile int n; }
 
+  static String vhError(MethodHandles.Lookup lk, boolean isStatic, Class<?> owner, String name, Class<?> type) {
+    try {
+      if (isStatic) lk.findStaticVarHandle(owner, name, type);
+      else lk.findVarHandle(owner, name, type);
+      return "ok";
+    } catch (Throwable t) {
+      return t.getClass().getSimpleName();
+    }
+  }
+
   public static void main(String[] args) throws Throwable {
     VarHandles v = new VarHandles();
     MethodHandles.Lookup lk = MethodHandles.lookup();
@@ -50,6 +60,17 @@ public class VarHandles {
     vsi.set(7); vso.set("static");
     System.out.println("static=" + vsi.get() + "," + vsi.getAndAdd(5) + "," + vsi.getVolatile()
         + "," + vso.get() + "," + vso.compareAndSet("static", "next") + "," + vso.get());
+
+    System.out.println("vhType=" + vhError(lk, false, VarHandles.class, "i", long.class)
+        + "," + vhError(lk, true, VarHandles.class, "si", long.class)
+        + "," + vhError(lk, false, VarHandles.class, "o", Integer.class)
+        + "," + vhError(lk, false, VarHandles.class, "l", int.class)
+        + "," + vhError(lk, true, VarHandles.class, "so", int.class)
+        + "," + vhError(lk, false, VarHandles.class, "missing", int.class)
+        + "," + vhError(lk, false, VarHandles.class, "i", int.class)
+        + "," + vhError(lk, true, VarHandles.class, "si", int.class)
+        + "," + vhError(lk, false, VarHandles.class, "o", String.class)
+        + "," + vhError(lk, false, VarHandles.class, "i", null));
 
     int[] ia = new int[3];
     VarHandle vai = MethodHandles.arrayElementVarHandle(int[].class);
