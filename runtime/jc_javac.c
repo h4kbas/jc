@@ -643,7 +643,7 @@ static void temp_dir_create(char *out, size_t cap) {
 #ifdef _WIN32
   char base[1024];
   DWORD n = GetTempPathA(sizeof base, base);
-  if (n == 0 || n >= sizeof base) snprintf(base, sizeof base, ".\");
+  if (n == 0 || n >= sizeof base) snprintf(base, sizeof base, ".\\");
   snprintf(out, cap, "%sjc-compiler-XXXXXX", base);
   char *res = _mktemp(out);
   if (res == NULL) snprintf(out, cap, "jc-compiler-tmp");
@@ -739,9 +739,18 @@ static int run_command_capture(char **argv, char **outbuf, size_t *outlen,
     else if (WIFSIGNALED(st)) code = 128 + WTERMSIG(st);
   }
 #else
-  /* Best-effort Windows path through cmd.exe with redirected output. */
-  (void)argv;
-  code = 127;
+  int fdout = _open(outpath, _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY,
+                   _S_IREAD | _S_IWRITE);
+  int fderr = _open(errpath, _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY,
+                   _S_IREAD | _S_IWRITE);
+  int saved_out = _dup(1);
+  int saved_err = _dup(2);
+  if (fdout >= 0) { _dup2(fdout, 1); _close(fdout); }
+  if (fderr >= 0) { _dup2(fderr, 2); _close(fderr); }
+  intptr_t rc = _spawnvp(_P_WAIT, argv[0], (const char *const *)argv);
+  if (saved_out >= 0) { _dup2(saved_out, 1); _close(saved_out); }
+  if (saved_err >= 0) { _dup2(saved_err, 2); _close(saved_err); }
+  code = rc < 0 ? 127 : (int)rc;
 #endif
   *outbuf = read_file_all(outpath, outlen);
   *errbuf = read_file_all(errpath, errlen);
