@@ -365,6 +365,9 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 	if strings.HasPrefix(kind, "ser_const_") {
 		return kind[len("ser_const_"):], nil
 	}
+	if strings.HasPrefix(kind, "attr_") {
+		return l.callRet("i64", "jc_attr_const", llvm.Arg{Type: "i32", Val: kind[5:]}), nil
+	}
 	if strings.HasPrefix(kind, "locale_") {
 		return l.callRet("i64", "jc_locale_const", llvm.Arg{Type: "i32", Val: kind[7:]}), nil
 	}

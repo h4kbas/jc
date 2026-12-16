@@ -309,10 +309,18 @@ Runtime classes:
   `CollationKey` (strengths, Latin decomposition, common locale rules, simple
   rule strings), `BreakIterator` (word/line/sentence/character boundaries),
   `DateFormatSymbols`/`DecimalFormatSymbols`, and CLDR locale data for 29
-  locales; `java.text.SimpleDateFormat` (localized month/day/AM-PM names,
-  numeric patterns `y M d H h m s S E a Z z` with quoted literals, `format`
-  and `parse`), `java.text.DecimalFormat`/`NumberFormat` (patterns with `#`,
-  `0`, grouping, percent, prefixes/suffixes; `format`/`parse`),
+  locales; complete `java.text` formatting: `SimpleDateFormat`/`DateFormat`
+  (localized names, full pattern letters `G y Y M L d D E F w W a H k K h m s S
+  u Z X z` with quoting, factories/styles, lenient parsing, FieldPosition and
+  AttributedCharacterIterator), `DecimalFormat`/`NumberFormat` (positive and
+  negative subpatterns, prefixes/suffixes, grouping, percent/per-mille,
+  currency, scientific `E` patterns, all `RoundingMode`s, parseIntegerOnly and
+  BigDecimal parsing, localized patterns, custom `DecimalFormatSymbols`,
+  FieldPosition and AttributedCharacterIterator), `ChoiceFormat`,
+  `MessageFormat` (number/date/time/choice formats, templates, parse and
+  AttributedCharacterIterator), `ParsePosition`, `FieldPosition`,
+  `ParseException`, `AttributedString`/`AttributedCharacterIterator`/
+  `CharacterIterator`, `Format.Field` and the field constant classes, plus
   `Formatter` `%t` conversions (`%tY %ty %tm %td %tH %tM %tS %tL %tF %tT %tR
   %tD %ta %tA %ts`)
 - Reflection types: `Method`/`Constructor.getParameterTypes`/`getParameterCount`,

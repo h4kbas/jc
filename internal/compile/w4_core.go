@@ -94,8 +94,6 @@ func init() {
 		"java/util/StringJoiner":        {Name: "java/util/StringJoiner", Super: "java/lang/Object", Size: 16},
 		"java/util/UUID":                {Name: "java/util/UUID", Super: "java/lang/Object", Size: 24},
 		"java/util/StringTokenizer":     {Name: "java/util/StringTokenizer", Super: "java/lang/Object", Size: 16},
-		"java/text/ParsePosition": {Name: "java/text/ParsePosition", Super: "java/lang/Object", Size: 24,
-			Fields: map[string]int{"indexI": 8, "errorIndexI": 16}},
 		"java/text/ParseException": {Name: "java/text/ParseException", Super: "java/lang/Exception", Size: 48,
 			Fields: map[string]int{"errorOffsetI": 40}},
 		"java/util/logging/Level":          {Name: "java/util/logging/Level", Super: "java/lang/Object", Size: 16},
@@ -445,57 +443,6 @@ func init() {
 		&Intrinsic{Sym: "jc_dos_writeBytes", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/io/DataOutputStream", "writeChars", "(Ljava/lang/String;)V",
 		&Intrinsic{Sym: "jc_dos_writeChars", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
-
-	// java.text basics.
-	dfReq2 := []string{"java/util/Date", "java/text/ParseException", "java/text/ParsePosition",
-		"java/text/DateFormatSymbols", "java/text/NumberFormat", "java/util/Calendar",
-		"java/util/TimeZone", "java/lang/IllegalArgumentException"}
-	add("java/text/ParseException", "<init>", "(Ljava/lang/String;I)V",
-		&Intrinsic{Sym: "jc_parse_exception_init", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true})
-	add("java/text/ParseException", "getErrorOffset", "()I",
-		&Intrinsic{Sym: "jc_parse_exception_getErrorOffset", Ret: "i32", Params: []string{"i64"}, Instance: true})
-	add("java/text/ParsePosition", "<init>", "(I)V",
-		&Intrinsic{Sym: "jc_parse_position_init", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
-	add("java/text/ParsePosition", "getIndex", "()I",
-		&Intrinsic{Sym: "jc_parse_position_getIndex", Ret: "i32", Params: []string{"i64"}, Instance: true})
-	add("java/text/ParsePosition", "setIndex", "(I)V",
-		&Intrinsic{Sym: "jc_parse_position_setIndex", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
-	add("java/text/ParsePosition", "getErrorIndex", "()I",
-		&Intrinsic{Sym: "jc_parse_position_getErrorIndex", Ret: "i32", Params: []string{"i64"}, Instance: true})
-	add("java/text/ParsePosition", "setErrorIndex", "(I)V",
-		&Intrinsic{Sym: "jc_parse_position_setErrorIndex", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
-	add("java/text/ParsePosition", "toString", "()Ljava/lang/String;",
-		&Intrinsic{Sym: "jc_parse_position_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
-	add("java/text/SimpleDateFormat", "<init>", "()V",
-		&Intrinsic{Sym: "jc_sdf_init_default", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: dfReq2})
-	add("java/text/SimpleDateFormat", "toPattern", "()Ljava/lang/String;",
-		&Intrinsic{Sym: "jc_sdf_toPattern", Ret: "i64", Params: []string{"i64"}, Instance: true})
-	for _, owner := range []string{"java/text/DateFormat", "java/text/SimpleDateFormat"} {
-		add(owner, "parse", "(Ljava/lang/String;)Ljava/util/Date;",
-			&Intrinsic{Sym: "jc_sdf_parse", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: dfReq2})
-		add(owner, "parse", "(Ljava/lang/String;Ljava/text/ParsePosition;)Ljava/util/Date;",
-			&Intrinsic{Sym: "jc_sdf_parse_pos", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: dfReq2})
-		add(owner, "setLenient", "(Z)V",
-			&Intrinsic{Sym: "jc_sdf_setLenient", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
-		add(owner, "isLenient", "()Z",
-			&Intrinsic{Sym: "jc_sdf_isLenient", Ret: "i32", Params: []string{"i64"}, Instance: true})
-		add(owner, "setTimeZone", "(Ljava/util/TimeZone;)V",
-			&Intrinsic{Sym: "jc_sdf_setTimeZone", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
-		add(owner, "getTimeZone", "()Ljava/util/TimeZone;",
-			&Intrinsic{Sym: "jc_sdf_getTimeZone", Ret: "i64", Params: []string{"i64"}, Instance: true})
-		add(owner, "setCalendar", "(Ljava/util/Calendar;)V",
-			&Intrinsic{Sym: "jc_sdf_setCalendar", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
-		add(owner, "getCalendar", "()Ljava/util/Calendar;",
-			&Intrinsic{Sym: "jc_sdf_getCalendar", Ret: "i64", Params: []string{"i64"}, Instance: true})
-		add(owner, "setNumberFormat", "(Ljava/text/NumberFormat;)V",
-			&Intrinsic{Sym: "jc_sdf_setNumberFormat", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
-		add(owner, "getNumberFormat", "()Ljava/text/NumberFormat;",
-			&Intrinsic{Sym: "jc_sdf_getNumberFormat", Ret: "i64", Params: []string{"i64"}, Instance: true})
-		add(owner, "setDateFormatSymbols", "(Ljava/text/DateFormatSymbols;)V",
-			&Intrinsic{Sym: "jc_sdf_setDateFormatSymbols", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
-		add(owner, "getDateFormatSymbols", "()Ljava/text/DateFormatSymbols;",
-			&Intrinsic{Sym: "jc_sdf_getDateFormatSymbols", Ret: "i64", Params: []string{"i64"}, Instance: true})
-	}
 
 	// java.util.logging Level/Logger.
 	lvlReq := []string{"java/util/logging/Level", "java/lang/IllegalArgumentException"}

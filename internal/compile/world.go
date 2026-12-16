@@ -232,6 +232,7 @@ var builtinIfaces = map[string][]string{
 	"java/util/concurrent/TransferQueue":            {"java/util/concurrent/BlockingQueue"},
 	"java/util/concurrent/ScheduledFuture":          {"java/util/concurrent/Delayed", "java/util/concurrent/Future"},
 	"java/util/concurrent/ScheduledExecutorService": {"java/util/concurrent/ExecutorService"},
+	"jc/AttributedIterator":                         {"java/text/AttributedCharacterIterator", "java/text/CharacterIterator", "java/lang/Cloneable"},
 	"java/util/concurrent/RunnableFuture":           {"java/util/concurrent/Future", "java/lang/Runnable"},
 	"java/util/concurrent/ConcurrentMap":            {"java/util/Map"},
 	"java/util/SortedMap":                           {"java/util/Map"},

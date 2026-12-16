@@ -38,73 +38,82 @@ type builtinDef struct {
 // metadata for. Sizes must match the C structures in runtime/jc.h.
 func init() {
 	for name, def := range map[string]builtinDef{
-		"java/lang/Enum":                     {Name: "java/lang/Enum", Super: "java/lang/Object", Size: 24},
-		"java/lang/ref/Reference":            {Name: "java/lang/ref/Reference", Super: "java/lang/Object", Size: 16},
-		"java/lang/ref/WeakReference":        {Name: "java/lang/ref/WeakReference", Super: "java/lang/ref/Reference", Size: 16},
-		"java/lang/ref/SoftReference":        {Name: "java/lang/ref/SoftReference", Super: "java/lang/ref/Reference", Size: 16},
-		"java/lang/ref/PhantomReference":     {Name: "java/lang/ref/PhantomReference", Super: "java/lang/ref/Reference", Size: 16},
-		"java/lang/ref/ReferenceQueue":       {Name: "java/lang/ref/ReferenceQueue", Super: "java/lang/Object", Size: 16},
-		"java/util/HashMap":                  {Name: "java/util/HashMap", Super: "java/lang/Object", Size: 56},
-		"java/util/IdentityHashMap":          {Name: "java/util/IdentityHashMap", Super: "java/lang/Object", Size: 56},
-		"java/util/LinkedHashMap":            {Name: "java/util/LinkedHashMap", Super: "java/lang/Object", Size: 56},
-		"java/util/ArrayList":                {Name: "java/util/ArrayList", Super: "java/lang/Object", Size: 24},
-		"java/util/Iterator":                 {Name: "java/util/Iterator", Super: "java/lang/Object", Size: 24},
-		"java/util/Set":                      {Name: "java/util/Set", Super: "java/lang/Object", Size: 24},
-		"java/util/Map$Entry":                {Name: "java/util/Map$Entry", Super: "java/lang/Object", Size: 24},
-		"java/util/NoSuchElementException":   {Name: "java/util/NoSuchElementException", Super: "java/lang/RuntimeException", Size: 24},
-		"java/util/Locale":                   {Name: "java/util/Locale", Super: "java/lang/Object", Size: 16},
-		"java/util/Locale$Category":          {Name: "java/util/Locale$Category", Super: "java/lang/Enum", Size: 24},
-		"java/util/Locale$Builder":           {Name: "java/util/Locale$Builder", Super: "java/lang/Object", Size: 16},
-		"java/util/Currency":                 {Name: "java/util/Currency", Super: "java/lang/Object", Size: 16},
-		"java/util/ResourceBundle":           {Name: "java/util/ResourceBundle", Super: "java/lang/Object", Size: 16},
-		"java/util/PropertyResourceBundle":   {Name: "java/util/PropertyResourceBundle", Super: "java/util/ResourceBundle", Size: 16},
-		"java/util/ListResourceBundle":       {Name: "java/util/ListResourceBundle", Super: "java/util/ResourceBundle", Size: 16},
-		"java/util/ResourceBundle$Control":   {Name: "java/util/ResourceBundle$Control", Super: "java/lang/Object", Size: 16},
-		"java/util/MissingResourceException": {Name: "java/util/MissingResourceException", Super: "java/lang/RuntimeException", Size: 24},
-		"java/util/IllformedLocaleException": {Name: "java/util/IllformedLocaleException", Super: "java/lang/IllegalArgumentException", Size: 24},
-		"java/util/Calendar":                 {Name: "java/util/Calendar", Super: "java/lang/Object", Size: 16},
-		"java/util/GregorianCalendar":        {Name: "java/util/GregorianCalendar", Super: "java/util/Calendar", Size: 16},
-		"java/text/Normalizer":               {Name: "java/text/Normalizer", Super: "java/lang/Object", Size: 8},
-		"java/text/Normalizer$Form":          {Name: "java/text/Normalizer$Form", Super: "java/lang/Enum", Size: 24},
-		"java/text/Collator":                 {Name: "java/text/Collator", Super: "java/lang/Object", Size: 16},
-		"java/text/RuleBasedCollator":        {Name: "java/text/RuleBasedCollator", Super: "java/text/Collator", Size: 16},
-		"java/text/CollationKey":             {Name: "java/text/CollationKey", Super: "java/lang/Object", Size: 16},
-		"java/text/BreakIterator":            {Name: "java/text/BreakIterator", Super: "java/lang/Object", Size: 16},
-		"java/text/DateFormatSymbols":        {Name: "java/text/DateFormatSymbols", Super: "java/lang/Object", Size: 16},
-		"java/text/DecimalFormatSymbols":     {Name: "java/text/DecimalFormatSymbols", Super: "java/lang/Object", Size: 16},
-		"java/io/Reader":                     {Name: "java/io/Reader", Super: "java/lang/Object", Size: 16},
-		"java/io/StringReader":               {Name: "java/io/StringReader", Super: "java/io/Reader", Size: 16},
-		"java/io/BufferedReader":             {Name: "java/io/BufferedReader", Super: "java/io/Reader", Size: 16},
-		"java/io/InputStreamReader":          {Name: "java/io/InputStreamReader", Super: "java/io/Reader", Size: 16},
-		"java/io/FilterInputStream":          {Name: "java/io/FilterInputStream", Super: "java/io/InputStream", Size: 16},
-		"java/io/FilterOutputStream":         {Name: "java/io/FilterOutputStream", Super: "java/io/OutputStream", Size: 16},
-		"java/io/FilterReader":               {Name: "java/io/FilterReader", Super: "java/io/Reader", Size: 16},
-		"java/io/FilterWriter":               {Name: "java/io/FilterWriter", Super: "java/io/Writer", Size: 16},
-		"java/io/BufferedInputStream":        {Name: "java/io/BufferedInputStream", Super: "java/io/FilterInputStream", Size: 16},
-		"java/io/BufferedOutputStream":       {Name: "java/io/BufferedOutputStream", Super: "java/io/FilterOutputStream", Size: 16},
-		"java/io/PipedInputStream":           {Name: "java/io/PipedInputStream", Super: "java/io/InputStream", Size: 16},
-		"java/io/PipedOutputStream":          {Name: "java/io/PipedOutputStream", Super: "java/io/OutputStream", Size: 16},
-		"java/io/PipedReader":                {Name: "java/io/PipedReader", Super: "java/io/Reader", Size: 16},
-		"java/io/PipedWriter":                {Name: "java/io/PipedWriter", Super: "java/io/Writer", Size: 16},
-		"java/io/PushbackInputStream":        {Name: "java/io/PushbackInputStream", Super: "java/io/FilterInputStream", Size: 16},
-		"java/io/PushbackReader":             {Name: "java/io/PushbackReader", Super: "java/io/FilterReader", Size: 16},
-		"java/io/SequenceInputStream":        {Name: "java/io/SequenceInputStream", Super: "java/io/InputStream", Size: 16},
-		"java/io/LineNumberReader":           {Name: "java/io/LineNumberReader", Super: "java/io/BufferedReader", Size: 16},
-		"java/io/StreamTokenizer":            {Name: "java/io/StreamTokenizer", Super: "java/lang/Object", Size: 48, Fields: map[string]int{"ttypeI": 16, "svalLjava/lang/String;": 24, "nvalD": 32, "linenoI": 40}},
-		"java/io/FileDescriptor":             {Name: "java/io/FileDescriptor", Super: "java/lang/Object", Size: 16},
-		"java/io/Console":                    {Name: "java/io/Console", Super: "java/lang/Object", Size: 16},
-		"java/io/ObjectOutputStream":         {Name: "java/io/ObjectOutputStream", Super: "java/io/OutputStream", Size: 16},
-		"java/io/ObjectInputStream":          {Name: "java/io/ObjectInputStream", Super: "java/io/InputStream", Size: 16},
-		"java/io/ObjectStreamClass":          {Name: "java/io/ObjectStreamClass", Super: "java/lang/Object", Size: 16},
-		"java/io/ObjectStreamField":          {Name: "java/io/ObjectStreamField", Super: "java/lang/Object", Size: 16},
-		"java/io/ObjectStreamException":      {Name: "java/io/ObjectStreamException", Super: "java/io/IOException", Size: 24},
-		"java/io/NotSerializableException":   {Name: "java/io/NotSerializableException", Super: "java/io/ObjectStreamException", Size: 24},
-		"java/io/InvalidClassException":      {Name: "java/io/InvalidClassException", Super: "java/io/ObjectStreamException", Size: 24},
-		"java/io/StreamCorruptedException":   {Name: "java/io/StreamCorruptedException", Super: "java/io/ObjectStreamException", Size: 24},
-		"java/io/OptionalDataException":      {Name: "java/io/OptionalDataException", Super: "java/io/ObjectStreamException", Size: 24},
-		"java/io/WriteAbortedException":      {Name: "java/io/WriteAbortedException", Super: "java/io/ObjectStreamException", Size: 24},
-		"java/io/InvalidObjectException":     {Name: "java/io/InvalidObjectException", Super: "java/io/ObjectStreamException", Size: 24},
-		"java/io/NotActiveException":         {Name: "java/io/NotActiveException", Super: "java/io/ObjectStreamException", Size: 24},
+		"java/lang/Enum":                                  {Name: "java/lang/Enum", Super: "java/lang/Object", Size: 24},
+		"java/lang/ref/Reference":                         {Name: "java/lang/ref/Reference", Super: "java/lang/Object", Size: 16},
+		"java/lang/ref/WeakReference":                     {Name: "java/lang/ref/WeakReference", Super: "java/lang/ref/Reference", Size: 16},
+		"java/lang/ref/SoftReference":                     {Name: "java/lang/ref/SoftReference", Super: "java/lang/ref/Reference", Size: 16},
+		"java/lang/ref/PhantomReference":                  {Name: "java/lang/ref/PhantomReference", Super: "java/lang/ref/Reference", Size: 16},
+		"java/lang/ref/ReferenceQueue":                    {Name: "java/lang/ref/ReferenceQueue", Super: "java/lang/Object", Size: 16},
+		"java/util/HashMap":                               {Name: "java/util/HashMap", Super: "java/lang/Object", Size: 56},
+		"java/util/IdentityHashMap":                       {Name: "java/util/IdentityHashMap", Super: "java/lang/Object", Size: 56},
+		"java/util/LinkedHashMap":                         {Name: "java/util/LinkedHashMap", Super: "java/lang/Object", Size: 56},
+		"java/util/ArrayList":                             {Name: "java/util/ArrayList", Super: "java/lang/Object", Size: 24},
+		"java/util/Iterator":                              {Name: "java/util/Iterator", Super: "java/lang/Object", Size: 24},
+		"java/util/Set":                                   {Name: "java/util/Set", Super: "java/lang/Object", Size: 24},
+		"java/util/Map$Entry":                             {Name: "java/util/Map$Entry", Super: "java/lang/Object", Size: 24},
+		"java/util/NoSuchElementException":                {Name: "java/util/NoSuchElementException", Super: "java/lang/RuntimeException", Size: 24},
+		"java/util/Locale":                                {Name: "java/util/Locale", Super: "java/lang/Object", Size: 16},
+		"java/util/Locale$Category":                       {Name: "java/util/Locale$Category", Super: "java/lang/Enum", Size: 24},
+		"java/util/Locale$Builder":                        {Name: "java/util/Locale$Builder", Super: "java/lang/Object", Size: 16},
+		"java/util/Currency":                              {Name: "java/util/Currency", Super: "java/lang/Object", Size: 16},
+		"java/util/ResourceBundle":                        {Name: "java/util/ResourceBundle", Super: "java/lang/Object", Size: 16},
+		"java/util/PropertyResourceBundle":                {Name: "java/util/PropertyResourceBundle", Super: "java/util/ResourceBundle", Size: 16},
+		"java/util/ListResourceBundle":                    {Name: "java/util/ListResourceBundle", Super: "java/util/ResourceBundle", Size: 16},
+		"java/util/ResourceBundle$Control":                {Name: "java/util/ResourceBundle$Control", Super: "java/lang/Object", Size: 16},
+		"java/util/MissingResourceException":              {Name: "java/util/MissingResourceException", Super: "java/lang/RuntimeException", Size: 24},
+		"java/util/IllformedLocaleException":              {Name: "java/util/IllformedLocaleException", Super: "java/lang/IllegalArgumentException", Size: 24},
+		"java/util/Calendar":                              {Name: "java/util/Calendar", Super: "java/lang/Object", Size: 16},
+		"java/util/GregorianCalendar":                     {Name: "java/util/GregorianCalendar", Super: "java/util/Calendar", Size: 16},
+		"java/text/Normalizer":                            {Name: "java/text/Normalizer", Super: "java/lang/Object", Size: 8},
+		"java/text/Normalizer$Form":                       {Name: "java/text/Normalizer$Form", Super: "java/lang/Enum", Size: 24},
+		"java/text/Collator":                              {Name: "java/text/Collator", Super: "java/lang/Object", Size: 16},
+		"java/text/RuleBasedCollator":                     {Name: "java/text/RuleBasedCollator", Super: "java/text/Collator", Size: 16},
+		"java/text/CollationKey":                          {Name: "java/text/CollationKey", Super: "java/lang/Object", Size: 16},
+		"java/text/BreakIterator":                         {Name: "java/text/BreakIterator", Super: "java/lang/Object", Size: 16},
+		"java/text/DateFormatSymbols":                     {Name: "java/text/DateFormatSymbols", Super: "java/lang/Object", Size: 16},
+		"java/text/DecimalFormatSymbols":                  {Name: "java/text/DecimalFormatSymbols", Super: "java/lang/Object", Size: 16},
+		"java/text/ParsePosition":                         {Name: "java/text/ParsePosition", Super: "java/lang/Object", Size: 16},
+		"java/text/FieldPosition":                         {Name: "java/text/FieldPosition", Super: "java/lang/Object", Size: 16},
+		"java/text/AttributedString":                      {Name: "java/text/AttributedString", Super: "java/lang/Object", Size: 16},
+		"java/text/AttributedCharacterIterator$Attribute": {Name: "java/text/AttributedCharacterIterator$Attribute", Super: "java/lang/Object", Size: 16},
+		"java/text/Format$Field":                          {Name: "java/text/Format$Field", Super: "java/text/AttributedCharacterIterator$Attribute", Size: 16},
+		"java/text/DateFormat$Field":                      {Name: "java/text/DateFormat$Field", Super: "java/text/Format$Field", Size: 16},
+		"java/text/NumberFormat$Field":                    {Name: "java/text/NumberFormat$Field", Super: "java/text/Format$Field", Size: 16},
+		"java/text/MessageFormat$Field":                   {Name: "java/text/MessageFormat$Field", Super: "java/text/Format$Field", Size: 16},
+		"jc/AttributedIterator":                           {Name: "jc/AttributedIterator", Super: "java/lang/Object", Size: 16},
+		"java/io/Reader":                                  {Name: "java/io/Reader", Super: "java/lang/Object", Size: 16},
+		"java/io/StringReader":                            {Name: "java/io/StringReader", Super: "java/io/Reader", Size: 16},
+		"java/io/BufferedReader":                          {Name: "java/io/BufferedReader", Super: "java/io/Reader", Size: 16},
+		"java/io/InputStreamReader":                       {Name: "java/io/InputStreamReader", Super: "java/io/Reader", Size: 16},
+		"java/io/FilterInputStream":                       {Name: "java/io/FilterInputStream", Super: "java/io/InputStream", Size: 16},
+		"java/io/FilterOutputStream":                      {Name: "java/io/FilterOutputStream", Super: "java/io/OutputStream", Size: 16},
+		"java/io/FilterReader":                            {Name: "java/io/FilterReader", Super: "java/io/Reader", Size: 16},
+		"java/io/FilterWriter":                            {Name: "java/io/FilterWriter", Super: "java/io/Writer", Size: 16},
+		"java/io/BufferedInputStream":                     {Name: "java/io/BufferedInputStream", Super: "java/io/FilterInputStream", Size: 16},
+		"java/io/BufferedOutputStream":                    {Name: "java/io/BufferedOutputStream", Super: "java/io/FilterOutputStream", Size: 16},
+		"java/io/PipedInputStream":                        {Name: "java/io/PipedInputStream", Super: "java/io/InputStream", Size: 16},
+		"java/io/PipedOutputStream":                       {Name: "java/io/PipedOutputStream", Super: "java/io/OutputStream", Size: 16},
+		"java/io/PipedReader":                             {Name: "java/io/PipedReader", Super: "java/io/Reader", Size: 16},
+		"java/io/PipedWriter":                             {Name: "java/io/PipedWriter", Super: "java/io/Writer", Size: 16},
+		"java/io/PushbackInputStream":                     {Name: "java/io/PushbackInputStream", Super: "java/io/FilterInputStream", Size: 16},
+		"java/io/PushbackReader":                          {Name: "java/io/PushbackReader", Super: "java/io/FilterReader", Size: 16},
+		"java/io/SequenceInputStream":                     {Name: "java/io/SequenceInputStream", Super: "java/io/InputStream", Size: 16},
+		"java/io/LineNumberReader":                        {Name: "java/io/LineNumberReader", Super: "java/io/BufferedReader", Size: 16},
+		"java/io/StreamTokenizer":                         {Name: "java/io/StreamTokenizer", Super: "java/lang/Object", Size: 48, Fields: map[string]int{"ttypeI": 16, "svalLjava/lang/String;": 24, "nvalD": 32, "linenoI": 40}},
+		"java/io/FileDescriptor":                          {Name: "java/io/FileDescriptor", Super: "java/lang/Object", Size: 16},
+		"java/io/Console":                                 {Name: "java/io/Console", Super: "java/lang/Object", Size: 16},
+		"java/io/ObjectOutputStream":                      {Name: "java/io/ObjectOutputStream", Super: "java/io/OutputStream", Size: 16},
+		"java/io/ObjectInputStream":                       {Name: "java/io/ObjectInputStream", Super: "java/io/InputStream", Size: 16},
+		"java/io/ObjectStreamClass":                       {Name: "java/io/ObjectStreamClass", Super: "java/lang/Object", Size: 16},
+		"java/io/ObjectStreamField":                       {Name: "java/io/ObjectStreamField", Super: "java/lang/Object", Size: 16},
+		"java/io/ObjectStreamException":                   {Name: "java/io/ObjectStreamException", Super: "java/io/IOException", Size: 24},
+		"java/io/NotSerializableException":                {Name: "java/io/NotSerializableException", Super: "java/io/ObjectStreamException", Size: 24},
+		"java/io/InvalidClassException":                   {Name: "java/io/InvalidClassException", Super: "java/io/ObjectStreamException", Size: 24},
+		"java/io/StreamCorruptedException":                {Name: "java/io/StreamCorruptedException", Super: "java/io/ObjectStreamException", Size: 24},
+		"java/io/OptionalDataException":                   {Name: "java/io/OptionalDataException", Super: "java/io/ObjectStreamException", Size: 24},
+		"java/io/WriteAbortedException":                   {Name: "java/io/WriteAbortedException", Super: "java/io/ObjectStreamException", Size: 24},
+		"java/io/InvalidObjectException":                  {Name: "java/io/InvalidObjectException", Super: "java/io/ObjectStreamException", Size: 24},
+		"java/io/NotActiveException":                      {Name: "java/io/NotActiveException", Super: "java/io/ObjectStreamException", Size: 24},
 		"java/io/Externalizable": {Name: "java/io/Externalizable", Super: "java/lang/Object", IsIface: true,
 			Methods: [][2]string{{"writeExternal", "(Ljava/io/ObjectOutput;)V"}, {"readExternal", "(Ljava/io/ObjectInput;)V"}}},
 		"java/io/ObjectInput":                     {Name: "java/io/ObjectInput", Super: "java/lang/Object", IsIface: true},
@@ -190,7 +199,9 @@ func init() {
 		"java/text/SimpleDateFormat":              {Name: "java/text/SimpleDateFormat", Super: "java/text/DateFormat", Size: 16},
 		"java/text/NumberFormat":                  {Name: "java/text/NumberFormat", Super: "java/text/Format", Size: 16},
 		"java/text/DecimalFormat":                 {Name: "java/text/DecimalFormat", Super: "java/text/NumberFormat", Size: 16},
-		"java/text/ParseException":                {Name: "java/text/ParseException", Super: "java/lang/Exception", Size: 24},
+		"java/text/ChoiceFormat":                  {Name: "java/text/ChoiceFormat", Super: "java/text/NumberFormat", Size: 16},
+		"java/text/MessageFormat":                 {Name: "java/text/MessageFormat", Super: "java/text/Format", Size: 16},
+		"java/text/ParseException":                {Name: "java/text/ParseException", Super: "java/lang/Exception", Size: 48},
 		"java/time/LocalDate":                     {Name: "java/time/LocalDate", Super: "java/lang/Object", Size: 16},
 		"java/time/Period":                        {Name: "java/time/Period", Super: "java/lang/Object", Size: 24},
 		"java/time/YearMonth":                     {Name: "java/time/YearMonth", Super: "java/lang/Object", Size: 16},
@@ -586,6 +597,20 @@ func init() {
 		"jc/ProxySelectorHook": {Name: "jc/ProxySelectorHook", Super: "java/lang/Object", IsIface: true,
 			Methods: [][2]string{{"select", "(Ljava/net/URI;)Ljava/util/List;"},
 				{"connectFailed", "(Ljava/net/URI;Ljava/net/SocketAddress;Ljava/io/IOException;)V"}}},
+		"java/text/CharacterIterator": {Name: "java/text/CharacterIterator", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"first", "()C"}, {"last", "()C"}, {"current", "()C"},
+				{"next", "()C"}, {"previous", "()C"}, {"setIndex", "(I)C"},
+				{"getBeginIndex", "()I"}, {"getEndIndex", "()I"}, {"getIndex", "()I"},
+				{"clone", "()Ljava/lang/Object;"}}},
+		"java/text/AttributedCharacterIterator": {Name: "java/text/AttributedCharacterIterator", Super: "java/text/CharacterIterator", IsIface: true,
+			Methods: [][2]string{{"getRunStart", "()I"},
+				{"getRunStart", "(Ljava/text/AttributedCharacterIterator$Attribute;)I"},
+				{"getRunStart", "(Ljava/util/Set;)I"}, {"getRunLimit", "()I"},
+				{"getRunLimit", "(Ljava/text/AttributedCharacterIterator$Attribute;)I"},
+				{"getRunLimit", "(Ljava/util/Set;)I"},
+				{"getAttributes", "()Ljava/util/Map;"},
+				{"getAttribute", "(Ljava/text/AttributedCharacterIterator$Attribute;)Ljava/lang/Object;"},
+				{"getAllAttributeKeys", "()Ljava/util/Set;"}}},
 		"java/util/SortedMap": {Name: "java/util/SortedMap", Super: "java/lang/Object", IsIface: true,
 			Methods: [][2]string{
 				{"comparator", "()Ljava/util/Comparator;"},
@@ -1202,6 +1227,60 @@ func staticFieldIntrinsic(owner, name string) (kind string, ok bool) {
 			if name == n {
 				return fmt.Sprintf("anno_enum_1_%d", i), true
 			}
+		}
+	}
+	if owner == "java/text/AttributedCharacterIterator$Attribute" {
+		vals := map[string]int{"LANGUAGE": 0, "READING": 1, "INPUT_METHOD_SEGMENT": 2}
+		if v, ok := vals[name]; ok {
+			return fmt.Sprintf("attr_%d", v), true
+		}
+	}
+	if owner == "java/text/DateFormat$Field" {
+		vals := map[string]int{
+			"ERA": 10, "YEAR": 11, "MONTH": 12, "DAY_OF_MONTH": 13,
+			"HOUR_OF_DAY1": 14, "HOUR_OF_DAY0": 15, "MINUTE": 16, "SECOND": 17,
+			"MILLISECOND": 18, "DAY_OF_WEEK": 19, "DAY_OF_YEAR": 20,
+			"DAY_OF_WEEK_IN_MONTH": 21, "WEEK_OF_YEAR": 22, "WEEK_OF_MONTH": 23,
+			"AM_PM": 24, "HOUR1": 25, "HOUR0": 26, "TIME_ZONE": 27,
+		}
+		if v, ok := vals[name]; ok {
+			return fmt.Sprintf("attr_%d", v), true
+		}
+	}
+	if owner == "java/text/NumberFormat$Field" {
+		vals := map[string]int{
+			"INTEGER": 30, "FRACTION": 31, "EXPONENT": 32, "DECIMAL_SEPARATOR": 33,
+			"SIGN": 34, "GROUPING_SEPARATOR": 35, "EXPONENT_SYMBOL": 36, "PERCENT": 37,
+			"PERMILLE": 38, "CURRENCY": 39, "EXPONENT_SIGN": 40, "PREFIX": 41, "SUFFIX": 42,
+		}
+		if v, ok := vals[name]; ok {
+			return fmt.Sprintf("attr_%d", v), true
+		}
+	}
+	if owner == "java/text/MessageFormat$Field" && name == "ARGUMENT" {
+		return "attr_45", true
+	}
+	if owner == "java/text/CharacterIterator" && name == "DONE" {
+		return "lit_65535", true
+	}
+	if owner == "java/text/DateFormat" || owner == "java/text/SimpleDateFormat" {
+		vals := map[string]int{
+			"ERA_FIELD": 0, "YEAR_FIELD": 1, "MONTH_FIELD": 2, "DATE_FIELD": 3,
+			"HOUR_OF_DAY1_FIELD": 4, "HOUR_OF_DAY0_FIELD": 5, "MINUTE_FIELD": 6,
+			"SECOND_FIELD": 7, "MILLISECOND_FIELD": 8, "DAY_OF_WEEK_FIELD": 9,
+			"DAY_OF_YEAR_FIELD": 10, "DAY_OF_WEEK_IN_MONTH_FIELD": 11,
+			"WEEK_OF_YEAR_FIELD": 12, "WEEK_OF_MONTH_FIELD": 13, "AM_PM_FIELD": 14,
+			"HOUR1_FIELD": 15, "HOUR0_FIELD": 16, "TIMEZONE_FIELD": 17,
+			"FULL": 0, "LONG": 1, "MEDIUM": 2, "SHORT": 3, "DEFAULT": 2,
+		}
+		if v, ok := vals[name]; ok {
+			return fmt.Sprintf("lit_%d", v), true
+		}
+	}
+	if owner == "java/text/NumberFormat" || owner == "java/text/DecimalFormat" || owner == "java/text/ChoiceFormat" {
+		vals := map[string]int{"INTEGER_FIELD": 0, "FRACTION_FIELD": 1}
+		if v, ok := vals[name]; ok {
+			return fmt.Sprintf("lit_%d", v), true
 		}
 	}
 	if owner == "java/time/Month" {
@@ -2616,9 +2695,27 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/util/Comparator", "reverseOrder", "()Ljava/util/Comparator;", &Intrinsic{Sym: "jc_comparator_reverse", Ret: "i64", Requires: cmpReq})
 	add("java/util/Comparator", "naturalOrder", "()Ljava/util/Comparator;", &Intrinsic{Sym: "jc_comparator_natural", Ret: "i64", Requires: cmpReq})
 
-	// java.util.Date / TimeZone / SimpleDateFormat / DecimalFormat.
-	dfReq := []string{"java/util/Date", "java/text/DecimalFormat", "java/text/NumberFormat",
-		"java/text/ParseException", "java/lang/Double"}
+	// java.util.Date / TimeZone and the complete java.text surface.
+	textReq := []string{
+		"java/util/Date", "java/text/Format", "java/text/DateFormat",
+		"java/text/SimpleDateFormat", "java/text/NumberFormat", "java/text/DecimalFormat",
+		"java/text/ChoiceFormat", "java/text/MessageFormat", "java/text/ParseException",
+		"java/text/ParsePosition", "java/text/FieldPosition", "java/text/DecimalFormatSymbols",
+		"java/text/DateFormatSymbols", "java/text/AttributedString",
+		"java/text/AttributedCharacterIterator", "java/text/CharacterIterator",
+		"java/text/AttributedCharacterIterator$Attribute", "java/text/Format$Field",
+		"java/text/DateFormat$Field", "java/text/NumberFormat$Field",
+		"java/text/MessageFormat$Field", "jc/AttributedIterator", "java/util/Locale",
+		"java/util/Currency", "java/util/HashMap", "java/util/HashSet",
+		"java/lang/StringBuilder", "java/lang/StringBuffer", "java/lang/Double",
+		"java/lang/Long", "java/lang/Integer", "java/lang/IllegalArgumentException",
+		"java/lang/ArithmeticException", "java/lang/NullPointerException",
+		"java/lang/ClassCastException", "java/math/BigDecimal", "java/math/RoundingMode",
+		"java/util/TimeZone", "java/util/Calendar", "java/util/GregorianCalendar",
+		"[Ljava/lang/Object;", "[Ljava/lang/String;", "[D", "[Ljava/text/Format;",
+		"[Ljava/util/Locale;", "[Ljava/text/AttributedCharacterIterator$Attribute;",
+	}
+	dfReq := textReq
 	add("java/util/Date", "<init>", "()V", &Intrinsic{Sym: "jc_date_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: dfReq})
 	add("java/util/Date", "<init>", "(J)V", &Intrinsic{Sym: "jc_date_init_long", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: dfReq})
 	add("java/util/Date", "getTime", "()J", &Intrinsic{Sym: "jc_date_getTime", Ret: "i64", Params: []string{"i64"}, Instance: true})
@@ -2633,24 +2730,315 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/util/TimeZone", "getTimeZone", "(Ljava/lang/String;)Ljava/util/TimeZone;", &Intrinsic{Sym: "jc_timezone_getTimeZone", Ret: "i64", Params: []string{"i64"}, Requires: dfReq})
 	add("java/util/TimeZone", "getID", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_timezone_getID", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("java/util/TimeZone", "getOffset", "(J)I", &Intrinsic{Sym: "jc_timezone_getOffset", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
-	add("java/text/SimpleDateFormat", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_sdf_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: dfReq})
-	add("java/text/SimpleDateFormat", "<init>", "(Ljava/lang/String;Ljava/util/Locale;)V", &Intrinsic{Sym: "jc_sdf_init_locale", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: dfReq})
-	add("java/text/SimpleDateFormat", "format", "(Ljava/util/Date;)Ljava/lang/String;", &Intrinsic{Sym: "jc_sdf_format_date", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
-	add("java/text/SimpleDateFormat", "format", "(Ljava/lang/Object;)Ljava/lang/String;", &Intrinsic{Sym: "jc_sdf_format_obj", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
-	add("java/text/DateFormat", "format", "(Ljava/util/Date;)Ljava/lang/String;", &Intrinsic{Sym: "jc_sdf_format_date", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
-	add("java/text/SimpleDateFormat", "parse", "(Ljava/lang/String;)Ljava/util/Date;", &Intrinsic{Sym: "jc_sdf_parse", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: dfReq})
-	add("java/text/SimpleDateFormat", "setTimeZone", "(Ljava/util/TimeZone;)V", &Intrinsic{Sym: "jc_sdf_setTimeZone", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
-	add("java/text/SimpleDateFormat", "getTimeZone", "()Ljava/util/TimeZone;", &Intrinsic{Sym: "jc_sdf_getTimeZone", Ret: "i64", Params: []string{"i64"}, Instance: true})
-	add("java/text/SimpleDateFormat", "applyPattern", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_sdf_applyPattern", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
-	add("java/text/DecimalFormat", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_df_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: dfReq})
-	add("java/text/NumberFormat", "getNumberInstance", "()Ljava/text/NumberFormat;", &Intrinsic{Sym: "jc_numberformat_default", Ret: "i64", Requires: dfReq})
-	add("java/text/NumberFormat", "getPercentInstance", "()Ljava/text/NumberFormat;", &Intrinsic{Sym: "jc_numberformat_percent", Ret: "i64", Requires: dfReq})
-	for _, owner := range []string{"java/text/DecimalFormat", "java/text/NumberFormat", "java/text/Format"} {
-		add(owner, "format", "(D)Ljava/lang/String;", &Intrinsic{Sym: "jc_df_format_double", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
-		add(owner, "format", "(J)Ljava/lang/String;", &Intrinsic{Sym: "jc_df_format_long", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
-		add(owner, "format", "(Ljava/lang/Object;)Ljava/lang/String;", &Intrinsic{Sym: "jc_df_format_obj", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+
+	textInst := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: textReq})
 	}
-	add("java/text/DecimalFormat", "parse", "(Ljava/lang/String;)Ljava/lang/Number;", &Intrinsic{Sym: "jc_df_parse", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: dfReq})
+	textStat := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret, Params: params, Requires: textReq})
+	}
+
+	// ParsePosition / FieldPosition / ParseException
+	textInst("java/text/ParsePosition", "<init>", "(I)V", "jc_parsepos_init", "void", "i32")
+	textInst("java/text/ParsePosition", "getIndex", "()I", "jc_parsepos_getIndex", "i32")
+	textInst("java/text/ParsePosition", "setIndex", "(I)V", "jc_parsepos_setIndex", "void", "i32")
+	textInst("java/text/ParsePosition", "getErrorIndex", "()I", "jc_parsepos_getErrorIndex", "i32")
+	textInst("java/text/ParsePosition", "setErrorIndex", "(I)V", "jc_parsepos_setErrorIndex", "void", "i32")
+	textInst("java/text/ParsePosition", "equals", "(Ljava/lang/Object;)Z", "jc_parsepos_equals", "i32", "i64")
+	textInst("java/text/ParsePosition", "hashCode", "()I", "jc_parsepos_hashCode", "i32")
+	textInst("java/text/ParsePosition", "toString", "()Ljava/lang/String;", "jc_parsepos_toString", "i64")
+	textInst("java/text/FieldPosition", "<init>", "(I)V", "jc_fieldpos_init_field", "void", "i32")
+	textInst("java/text/FieldPosition", "<init>", "(Ljava/text/Format$Field;)V", "jc_fieldpos_init_attr", "void", "i64")
+	textInst("java/text/FieldPosition", "<init>", "(Ljava/text/Format$Field;I)V", "jc_fieldpos_init_attr_field", "void", "i64", "i32")
+	textInst("java/text/FieldPosition", "getFieldAttribute", "()Ljava/text/Format$Field;", "jc_fieldpos_getFieldAttribute", "i64")
+	textInst("java/text/FieldPosition", "getField", "()I", "jc_fieldpos_getField", "i32")
+	textInst("java/text/FieldPosition", "getBeginIndex", "()I", "jc_fieldpos_getBeginIndex", "i32")
+	textInst("java/text/FieldPosition", "getEndIndex", "()I", "jc_fieldpos_getEndIndex", "i32")
+	textInst("java/text/FieldPosition", "setBeginIndex", "(I)V", "jc_fieldpos_setBeginIndex", "void", "i32")
+	textInst("java/text/FieldPosition", "setEndIndex", "(I)V", "jc_fieldpos_setEndIndex", "void", "i32")
+	textInst("java/text/FieldPosition", "equals", "(Ljava/lang/Object;)Z", "jc_fieldpos_equals", "i32", "i64")
+	textInst("java/text/FieldPosition", "hashCode", "()I", "jc_fieldpos_hashCode", "i32")
+	textInst("java/text/FieldPosition", "toString", "()Ljava/lang/String;", "jc_fieldpos_toString", "i64")
+	textInst("java/text/ParseException", "<init>", "(Ljava/lang/String;I)V", "jc_parseexception_init", "void", "i64", "i32")
+	textInst("java/text/ParseException", "getErrorOffset", "()I", "jc_parseexception_getErrorOffset", "i32")
+
+	// Attribute and Format.Field classes
+	textInst("java/text/AttributedCharacterIterator$Attribute", "<init>", "(Ljava/lang/String;)V", "jc_attr_init", "void", "i64")
+	textInst("java/text/AttributedCharacterIterator$Attribute", "getName", "()Ljava/lang/String;", "jc_attr_getName", "i64")
+	textInst("java/text/AttributedCharacterIterator$Attribute", "equals", "(Ljava/lang/Object;)Z", "jc_attr_equals", "i32", "i64")
+	textInst("java/text/AttributedCharacterIterator$Attribute", "hashCode", "()I", "jc_attr_hashCode", "i32")
+	textInst("java/text/AttributedCharacterIterator$Attribute", "toString", "()Ljava/lang/String;", "jc_attr_toString", "i64")
+	textInst("java/text/Format$Field", "<init>", "(Ljava/lang/String;)V", "jc_attr_init", "void", "i64")
+	textInst("java/text/DateFormat$Field", "<init>", "(Ljava/lang/String;I)V", "jc_datefield_init", "void", "i64", "i32")
+	textStat("java/text/DateFormat$Field", "ofCalendarField", "(I)Ljava/text/DateFormat$Field;", "jc_datefield_ofCalendarField", "i64", "i32")
+	textInst("java/text/DateFormat$Field", "getCalendarField", "()I", "jc_datefield_getCalendarField", "i32")
+	textInst("java/text/NumberFormat$Field", "<init>", "(Ljava/lang/String;)V", "jc_attr_init", "void", "i64")
+	textInst("java/text/MessageFormat$Field", "<init>", "(Ljava/lang/String;)V", "jc_attr_init", "void", "i64")
+
+	// AttributedString and AttributedCharacterIterator
+	textInst("java/text/AttributedString", "<init>", "(Ljava/lang/String;)V", "jc_as_init_str", "void", "i64")
+	textInst("java/text/AttributedString", "<init>", "(Ljava/lang/String;Ljava/util/Map;)V", "jc_as_init_map", "void", "i64", "i64")
+	textInst("java/text/AttributedString", "<init>", "(Ljava/text/AttributedCharacterIterator;)V", "jc_as_init_iter", "void", "i64")
+	textInst("java/text/AttributedString", "<init>", "(Ljava/text/AttributedCharacterIterator;II)V", "jc_as_init_iter_range", "void", "i64", "i32", "i32")
+	textInst("java/text/AttributedString", "<init>", "(Ljava/text/AttributedCharacterIterator;II[Ljava/text/AttributedCharacterIterator$Attribute;)V", "jc_as_init_iter_filtered", "void", "i64", "i32", "i32", "i64")
+	textInst("java/text/AttributedString", "addAttribute", "(Ljava/text/AttributedCharacterIterator$Attribute;Ljava/lang/Object;)V", "jc_as_addAttribute_all", "void", "i64", "i64")
+	textInst("java/text/AttributedString", "addAttribute", "(Ljava/text/AttributedCharacterIterator$Attribute;Ljava/lang/Object;II)V", "jc_as_addAttribute_range", "void", "i64", "i64", "i32", "i32")
+	textInst("java/text/AttributedString", "addAttributes", "(Ljava/util/Map;II)V", "jc_as_addAttributes", "void", "i64", "i32", "i32")
+	textInst("java/text/AttributedString", "getIterator", "()Ljava/text/AttributedCharacterIterator;", "jc_as_getIterator", "i64")
+	textInst("java/text/AttributedString", "getIterator", "([Ljava/text/AttributedCharacterIterator$Attribute;)Ljava/text/AttributedCharacterIterator;", "jc_as_getIterator_filter", "i64", "i64")
+	textInst("java/text/AttributedString", "getIterator", "([Ljava/text/AttributedCharacterIterator$Attribute;II)Ljava/text/AttributedCharacterIterator;", "jc_as_getIterator_range", "i64", "i64", "i32", "i32")
+	for _, owner := range []string{"java/text/CharacterIterator", "java/text/AttributedCharacterIterator"} {
+		textInst(owner, "first", "()C", "jc_attriter_first", "i32")
+		textInst(owner, "last", "()C", "jc_attriter_last", "i32")
+		textInst(owner, "current", "()C", "jc_attriter_current", "i32")
+		textInst(owner, "next", "()C", "jc_attriter_next", "i32")
+		textInst(owner, "previous", "()C", "jc_attriter_previous", "i32")
+		textInst(owner, "setIndex", "(I)C", "jc_attriter_setIndex", "i32", "i32")
+		textInst(owner, "getBeginIndex", "()I", "jc_attriter_getBeginIndex", "i32")
+		textInst(owner, "getEndIndex", "()I", "jc_attriter_getEndIndex", "i32")
+		textInst(owner, "getIndex", "()I", "jc_attriter_getIndex", "i32")
+		textInst(owner, "clone", "()Ljava/lang/Object;", "jc_attriter_clone", "i64")
+	}
+	aci := "java/text/AttributedCharacterIterator"
+	textInst(aci, "getRunStart", "()I", "jc_attriter_getRunStart0", "i32")
+	textInst(aci, "getRunStart", "(Ljava/text/AttributedCharacterIterator$Attribute;)I", "jc_attriter_getRunStartAttr", "i32", "i64")
+	textInst(aci, "getRunStart", "(Ljava/util/Set;)I", "jc_attriter_getRunStartSet", "i32", "i64")
+	textInst(aci, "getRunLimit", "()I", "jc_attriter_getRunLimit0", "i32")
+	textInst(aci, "getRunLimit", "(Ljava/text/AttributedCharacterIterator$Attribute;)I", "jc_attriter_getRunLimitAttr", "i32", "i64")
+	textInst(aci, "getRunLimit", "(Ljava/util/Set;)I", "jc_attriter_getRunLimitSet", "i32", "i64")
+	textInst(aci, "getAttributes", "()Ljava/util/Map;", "jc_attriter_getAttributes", "i64")
+	textInst(aci, "getAttribute", "(Ljava/text/AttributedCharacterIterator$Attribute;)Ljava/lang/Object;", "jc_attriter_getAttribute", "i64", "i64")
+	textInst(aci, "getAllAttributeKeys", "()Ljava/util/Set;", "jc_attriter_getAllAttributeKeys", "i64")
+
+	// Format base class
+	add("java/text/Format", "<init>", "()V", &Intrinsic{Sym: "", Ret: "void", Params: []string{"i64"}, Instance: true})
+	textInst("java/text/Format", "format", "(Ljava/lang/Object;)Ljava/lang/String;", "jc_format_obj_string", "i64", "i64")
+	textInst("java/text/Format", "format", "(Ljava/lang/Object;Ljava/lang/StringBuffer;Ljava/text/FieldPosition;)Ljava/lang/StringBuffer;", "jc_format_obj_sb", "i64", "i64", "i64", "i64")
+	textInst("java/text/Format", "formatToCharacterIterator", "(Ljava/lang/Object;)Ljava/text/AttributedCharacterIterator;", "jc_format_to_attr_iter", "i64", "i64")
+	textInst("java/text/Format", "parseObject", "(Ljava/lang/String;Ljava/text/ParsePosition;)Ljava/lang/Object;", "jc_format_parse_object_pp", "i64", "i64", "i64")
+	textInst("java/text/Format", "parseObject", "(Ljava/lang/String;)Ljava/lang/Object;", "jc_format_parse_object_str", "i64", "i64")
+	textInst("java/text/Format", "clone", "()Ljava/lang/Object;", "jc_format_clone", "i64")
+
+	// NumberFormat factories and common methods
+	nfFact := func(name, desc, sym string, params []string, extra ...string) {
+		add("java/text/NumberFormat", name, desc, &Intrinsic{Sym: sym, Ret: "i64", Params: params, Extra: extra, Requires: textReq})
+	}
+	nfNoArg := func(name string, kind int) {
+		nfFact(name, "()Ljava/text/NumberFormat;", "jc_nf_get_kind", []string{"i32"}, fmt.Sprintf("i32 %d", kind))
+	}
+	nfLoc := func(name string, kind int) {
+		nfFact(name, "(Ljava/util/Locale;)Ljava/text/NumberFormat;", "jc_nf_get_locale", []string{"i64", "i32"}, fmt.Sprintf("i32 %d", kind))
+	}
+	nfNoArg("getInstance", 0)
+	nfLoc("getInstance", 0)
+	nfNoArg("getNumberInstance", 0)
+	nfLoc("getNumberInstance", 0)
+	nfNoArg("getIntegerInstance", 1)
+	nfLoc("getIntegerInstance", 1)
+	nfNoArg("getCurrencyInstance", 2)
+	nfLoc("getCurrencyInstance", 2)
+	nfNoArg("getPercentInstance", 3)
+	nfLoc("getPercentInstance", 3)
+	textStat("java/text/NumberFormat", "getAvailableLocales", "()[Ljava/util/Locale;", "jc_locale_getAvailableLocales", "i64")
+	nfCls := "java/text/NumberFormat"
+	textInst(nfCls, "format", "(D)Ljava/lang/String;", "jc_nf_format_double_str", "i64", "i64")
+	textInst(nfCls, "format", "(J)Ljava/lang/String;", "jc_nf_format_long_str", "i64", "i64")
+	textInst(nfCls, "format", "(Ljava/lang/Object;)Ljava/lang/String;", "jc_format_obj_string", "i64", "i64")
+	textInst(nfCls, "format", "(DLjava/lang/StringBuffer;Ljava/text/FieldPosition;)Ljava/lang/StringBuffer;", "jc_nf_format_double_sb", "i64", "i64", "i64", "i64")
+	textInst(nfCls, "format", "(JLjava/lang/StringBuffer;Ljava/text/FieldPosition;)Ljava/lang/StringBuffer;", "jc_nf_format_long_sb", "i64", "i64", "i64", "i64")
+	textInst(nfCls, "format", "(Ljava/lang/Object;Ljava/lang/StringBuffer;Ljava/text/FieldPosition;)Ljava/lang/StringBuffer;", "jc_format_obj_sb", "i64", "i64", "i64", "i64")
+	textInst(nfCls, "parse", "(Ljava/lang/String;)Ljava/lang/Number;", "jc_nf_parse_str", "i64", "i64")
+	textInst(nfCls, "parse", "(Ljava/lang/String;Ljava/text/ParsePosition;)Ljava/lang/Number;", "jc_nf_parse_pp", "i64", "i64", "i64")
+	textInst(nfCls, "parseObject", "(Ljava/lang/String;Ljava/text/ParsePosition;)Ljava/lang/Object;", "jc_nf_parse_obj_pp", "i64", "i64", "i64")
+	textInst(nfCls, "isParseIntegerOnly", "()Z", "jc_nf_isParseIntegerOnly", "i32")
+	textInst(nfCls, "setParseIntegerOnly", "(Z)V", "jc_nf_setParseIntegerOnly", "void", "i32")
+	textInst(nfCls, "isGroupingUsed", "()Z", "jc_nf_isGroupingUsed", "i32")
+	textInst(nfCls, "setGroupingUsed", "(Z)V", "jc_nf_setGroupingUsed", "void", "i32")
+	textInst(nfCls, "getMaximumIntegerDigits", "()I", "jc_nf_getMaximumIntegerDigits", "i32")
+	textInst(nfCls, "setMaximumIntegerDigits", "(I)V", "jc_nf_setMaximumIntegerDigits", "void", "i32")
+	textInst(nfCls, "getMinimumIntegerDigits", "()I", "jc_nf_getMinimumIntegerDigits", "i32")
+	textInst(nfCls, "setMinimumIntegerDigits", "(I)V", "jc_nf_setMinimumIntegerDigits", "void", "i32")
+	textInst(nfCls, "getMaximumFractionDigits", "()I", "jc_nf_getMaximumFractionDigits", "i32")
+	textInst(nfCls, "setMaximumFractionDigits", "(I)V", "jc_nf_setMaximumFractionDigits", "void", "i32")
+	textInst(nfCls, "getMinimumFractionDigits", "()I", "jc_nf_getMinimumFractionDigits", "i32")
+	textInst(nfCls, "setMinimumFractionDigits", "(I)V", "jc_nf_setMinimumFractionDigits", "void", "i32")
+	textInst(nfCls, "getCurrency", "()Ljava/util/Currency;", "jc_nf_getCurrency", "i64")
+	textInst(nfCls, "setCurrency", "(Ljava/util/Currency;)V", "jc_nf_setCurrency", "void", "i64")
+	textInst(nfCls, "getRoundingMode", "()Ljava/math/RoundingMode;", "jc_nf_getRoundingMode", "i64")
+	textInst(nfCls, "setRoundingMode", "(Ljava/math/RoundingMode;)V", "jc_nf_setRoundingMode", "void", "i64")
+	textInst(nfCls, "formatToCharacterIterator", "(Ljava/lang/Object;)Ljava/text/AttributedCharacterIterator;", "jc_nf_formatToCharacterIterator", "i64", "i64")
+	textInst(nfCls, "clone", "()Ljava/lang/Object;", "jc_nf_clone", "i64")
+	textInst(nfCls, "equals", "(Ljava/lang/Object;)Z", "jc_nf_equals", "i32", "i64")
+	textInst(nfCls, "hashCode", "()I", "jc_nf_hashCode", "i32")
+
+	// DecimalFormat
+	dfCls := "java/text/DecimalFormat"
+	textInst(dfCls, "<init>", "()V", "jc_df_init_default", "void")
+	textInst(dfCls, "<init>", "(Ljava/lang/String;)V", "jc_df_init", "void", "i64")
+	textInst(dfCls, "<init>", "(Ljava/lang/String;Ljava/text/DecimalFormatSymbols;)V", "jc_df_init_symbols", "void", "i64", "i64")
+	textInst(dfCls, "applyPattern", "(Ljava/lang/String;)V", "jc_df_applyPattern", "void", "i64")
+	textInst(dfCls, "applyLocalizedPattern", "(Ljava/lang/String;)V", "jc_df_applyLocalizedPattern", "void", "i64")
+	textInst(dfCls, "toPattern", "()Ljava/lang/String;", "jc_df_toPattern", "i64")
+	textInst(dfCls, "toLocalizedPattern", "()Ljava/lang/String;", "jc_df_toLocalizedPattern", "i64")
+	textInst(dfCls, "getDecimalFormatSymbols", "()Ljava/text/DecimalFormatSymbols;", "jc_df_getDecimalFormatSymbols", "i64")
+	textInst(dfCls, "setDecimalFormatSymbols", "(Ljava/text/DecimalFormatSymbols;)V", "jc_df_setDecimalFormatSymbols", "void", "i64")
+	textInst(dfCls, "getPositivePrefix", "()Ljava/lang/String;", "jc_df_getPositivePrefix", "i64")
+	textInst(dfCls, "setPositivePrefix", "(Ljava/lang/String;)V", "jc_df_setPositivePrefix", "void", "i64")
+	textInst(dfCls, "getPositiveSuffix", "()Ljava/lang/String;", "jc_df_getPositiveSuffix", "i64")
+	textInst(dfCls, "setPositiveSuffix", "(Ljava/lang/String;)V", "jc_df_setPositiveSuffix", "void", "i64")
+	textInst(dfCls, "getNegativePrefix", "()Ljava/lang/String;", "jc_df_getNegativePrefix", "i64")
+	textInst(dfCls, "setNegativePrefix", "(Ljava/lang/String;)V", "jc_df_setNegativePrefix", "void", "i64")
+	textInst(dfCls, "getNegativeSuffix", "()Ljava/lang/String;", "jc_df_getNegativeSuffix", "i64")
+	textInst(dfCls, "setNegativeSuffix", "(Ljava/lang/String;)V", "jc_df_setNegativeSuffix", "void", "i64")
+	textInst(dfCls, "getMultiplier", "()I", "jc_df_getMultiplier", "i32")
+	textInst(dfCls, "setMultiplier", "(I)V", "jc_df_setMultiplier", "void", "i32")
+	textInst(dfCls, "getGroupingSize", "()I", "jc_df_getGroupingSize", "i32")
+	textInst(dfCls, "setGroupingSize", "(I)V", "jc_df_setGroupingSize", "void", "i32")
+	textInst(dfCls, "isDecimalSeparatorAlwaysShown", "()Z", "jc_df_isDecimalSeparatorAlwaysShown", "i32")
+	textInst(dfCls, "setDecimalSeparatorAlwaysShown", "(Z)V", "jc_df_setDecimalSeparatorAlwaysShown", "void", "i32")
+	textInst(dfCls, "isParseBigDecimal", "()Z", "jc_df_isParseBigDecimal", "i32")
+	textInst(dfCls, "setParseBigDecimal", "(Z)V", "jc_df_setParseBigDecimal", "void", "i32")
+	textInst(dfCls, "formatToCharacterIterator", "(Ljava/lang/Object;)Ljava/text/AttributedCharacterIterator;", "jc_nf_formatToCharacterIterator", "i64", "i64")
+
+	// ChoiceFormat
+	cfCls := "java/text/ChoiceFormat"
+	textInst(cfCls, "<init>", "(Ljava/lang/String;)V", "jc_cf_init_pattern", "void", "i64")
+	textInst(cfCls, "<init>", "([D[Ljava/lang/String;)V", "jc_cf_init_arrays", "void", "i64", "i64")
+	textInst(cfCls, "applyPattern", "(Ljava/lang/String;)V", "jc_cf_applyPattern", "void", "i64")
+	textInst(cfCls, "toPattern", "()Ljava/lang/String;", "jc_cf_toPattern", "i64")
+	textInst(cfCls, "setChoices", "([D[Ljava/lang/String;)V", "jc_cf_setChoices", "void", "i64", "i64")
+	textInst(cfCls, "getLimits", "()[D", "jc_cf_getLimits", "i64")
+	textInst(cfCls, "getFormats", "()[Ljava/lang/Object;", "jc_cf_getFormats", "i64")
+	textInst(cfCls, "format", "(JLjava/lang/StringBuffer;Ljava/text/FieldPosition;)Ljava/lang/StringBuffer;", "jc_cf_format_long_sb", "i64", "i64", "i64", "i64")
+	textInst(cfCls, "format", "(DLjava/lang/StringBuffer;Ljava/text/FieldPosition;)Ljava/lang/StringBuffer;", "jc_cf_format_double_sb", "i64", "i64", "i64", "i64")
+	textInst(cfCls, "format", "(D)Ljava/lang/String;", "jc_cf_format_double_str", "i64", "i64")
+	textInst(cfCls, "format", "(J)Ljava/lang/String;", "jc_cf_format_long_str", "i64", "i64")
+	textInst(cfCls, "parse", "(Ljava/lang/String;Ljava/text/ParsePosition;)Ljava/lang/Number;", "jc_cf_parse_pp", "i64", "i64", "i64")
+	textInst(cfCls, "parse", "(Ljava/lang/String;)Ljava/lang/Number;", "jc_cf_parse_str", "i64", "i64")
+	textStat(cfCls, "nextDouble", "(D)D", "jc_cf_nextDouble", "i64", "i64")
+	textStat(cfCls, "nextDouble", "(DZ)D", "jc_cf_nextDouble_dir", "i64", "i64", "i32")
+	textStat(cfCls, "previousDouble", "(D)D", "jc_cf_previousDouble", "i64", "i64")
+	textInst(cfCls, "clone", "()Ljava/lang/Object;", "jc_cf_clone", "i64")
+	textInst(cfCls, "equals", "(Ljava/lang/Object;)Z", "jc_cf_equals", "i32", "i64")
+	textInst(cfCls, "hashCode", "()I", "jc_cf_hashCode", "i32")
+
+	// DateFormat factories and methods
+	dfFactNoArg := func(name, desc string, kind, s1, s2 int) {
+		add("java/text/DateFormat", name, desc, &Intrinsic{Sym: "jc_sdf_get_noargs", Ret: "i64",
+			Params: []string{"i32", "i32", "i32"}, Extra: []string{fmt.Sprintf("i32 %d", kind), fmt.Sprintf("i32 %d", s1), fmt.Sprintf("i32 %d", s2)}, Requires: textReq})
+	}
+	dfFactStyle := func(name, desc string, kind int) {
+		add("java/text/DateFormat", name, desc, &Intrinsic{Sym: "jc_sdf_get_style", Ret: "i64",
+			Params: []string{"i32", "i32"}, Extra: []string{fmt.Sprintf("i32 %d", kind)}, Requires: textReq})
+	}
+	dfFactStyles := func(name, desc string, kind int) {
+		add("java/text/DateFormat", name, desc, &Intrinsic{Sym: "jc_sdf_get_styles", Ret: "i64",
+			Params: []string{"i32", "i32", "i32"}, Extra: []string{fmt.Sprintf("i32 %d", kind)}, Requires: textReq})
+	}
+	dfFactLocDefault := func(name, desc string, kind int) {
+		add("java/text/DateFormat", name, desc, &Intrinsic{Sym: "jc_sdf_get_locale_default", Ret: "i64",
+			Params: []string{"i64", "i32"}, Extra: []string{fmt.Sprintf("i32 %d", kind)}, Requires: textReq})
+	}
+	dfFactLocStyle := func(name, desc string, kind int) {
+		add("java/text/DateFormat", name, desc, &Intrinsic{Sym: "jc_sdf_get_locale_style", Ret: "i64",
+			Params: []string{"i32", "i64", "i32"}, Extra: []string{fmt.Sprintf("i32 %d", kind)}, Requires: textReq})
+	}
+	dfFactLocStyles := func(name, desc string, kind int) {
+		add("java/text/DateFormat", name, desc, &Intrinsic{Sym: "jc_sdf_get_locale_styles", Ret: "i64",
+			Params: []string{"i32", "i32", "i64", "i32"}, Extra: []string{fmt.Sprintf("i32 %d", kind)}, Requires: textReq})
+	}
+	dfFactNoArg("getInstance", "()Ljava/text/DateFormat;", 3, 3, 3)
+	dfFactNoArg("getDateInstance", "()Ljava/text/DateFormat;", 0, -1, 0)
+	dfFactStyle("getDateInstance", "(I)Ljava/text/DateFormat;", 0)
+	dfFactLocDefault("getDateInstance", "(Ljava/util/Locale;)Ljava/text/DateFormat;", 0)
+	dfFactLocStyle("getDateInstance", "(ILjava/util/Locale;)Ljava/text/DateFormat;", 0)
+	dfFactNoArg("getTimeInstance", "()Ljava/text/DateFormat;", 1, -1, 0)
+	dfFactStyle("getTimeInstance", "(I)Ljava/text/DateFormat;", 1)
+	dfFactLocDefault("getTimeInstance", "(Ljava/util/Locale;)Ljava/text/DateFormat;", 1)
+	dfFactLocStyle("getTimeInstance", "(ILjava/util/Locale;)Ljava/text/DateFormat;", 1)
+	dfFactNoArg("getDateTimeInstance", "()Ljava/text/DateFormat;", 2, -1, -1)
+	dfFactStyles("getDateTimeInstance", "(II)Ljava/text/DateFormat;", 2)
+	dfFactLocDefault("getDateTimeInstance", "(Ljava/util/Locale;)Ljava/text/DateFormat;", 2)
+	dfFactLocStyles("getDateTimeInstance", "(IILjava/util/Locale;)Ljava/text/DateFormat;", 2)
+	textStat("java/text/DateFormat", "getAvailableLocales", "()[Ljava/util/Locale;", "jc_locale_getAvailableLocales", "i64")
+	dfmtCls := "java/text/DateFormat"
+	textInst(dfmtCls, "format", "(Ljava/util/Date;)Ljava/lang/String;", "jc_sdf_format_date", "i64", "i64")
+	textInst(dfmtCls, "format", "(Ljava/lang/Object;)Ljava/lang/String;", "jc_sdf_format_obj", "i64", "i64")
+	textInst(dfmtCls, "format", "(Ljava/util/Date;Ljava/lang/StringBuffer;Ljava/text/FieldPosition;)Ljava/lang/StringBuffer;", "jc_sdf_format_date_sb", "i64", "i64", "i64", "i64")
+	textInst(dfmtCls, "format", "(Ljava/lang/Object;Ljava/lang/StringBuffer;Ljava/text/FieldPosition;)Ljava/lang/StringBuffer;", "jc_sdf_format_obj_sb", "i64", "i64", "i64", "i64")
+	textInst(dfmtCls, "parse", "(Ljava/lang/String;)Ljava/util/Date;", "jc_sdf_parse", "i64", "i64")
+	textInst(dfmtCls, "parse", "(Ljava/lang/String;Ljava/text/ParsePosition;)Ljava/util/Date;", "jc_sdf_parse_pp", "i64", "i64", "i64")
+	textInst(dfmtCls, "parseObject", "(Ljava/lang/String;Ljava/text/ParsePosition;)Ljava/lang/Object;", "jc_sdf_parse_obj_pp", "i64", "i64", "i64")
+	textInst(dfmtCls, "setCalendar", "(Ljava/util/Calendar;)V", "jc_sdf_setCalendar", "void", "i64")
+	textInst(dfmtCls, "getCalendar", "()Ljava/util/Calendar;", "jc_sdf_getCalendar", "i64")
+	textInst(dfmtCls, "setNumberFormat", "(Ljava/text/NumberFormat;)V", "jc_sdf_setNumberFormat", "void", "i64")
+	textInst(dfmtCls, "getNumberFormat", "()Ljava/text/NumberFormat;", "jc_sdf_getNumberFormat", "i64")
+	textInst(dfmtCls, "setTimeZone", "(Ljava/util/TimeZone;)V", "jc_sdf_setTimeZone", "void", "i64")
+	textInst(dfmtCls, "getTimeZone", "()Ljava/util/TimeZone;", "jc_sdf_getTimeZone", "i64")
+	textInst(dfmtCls, "setLenient", "(Z)V", "jc_sdf_setLenient", "void", "i32")
+	textInst(dfmtCls, "isLenient", "()Z", "jc_sdf_isLenient", "i32")
+	textInst(dfmtCls, "clone", "()Ljava/lang/Object;", "jc_sdf_clone", "i64")
+	textInst(dfmtCls, "equals", "(Ljava/lang/Object;)Z", "jc_sdf_equals", "i32", "i64")
+	textInst(dfmtCls, "hashCode", "()I", "jc_sdf_hashCode", "i32")
+
+	// SimpleDateFormat
+	sdfCls := "java/text/SimpleDateFormat"
+	textInst(sdfCls, "<init>", "()V", "jc_sdf_init_default", "void")
+	textInst(sdfCls, "<init>", "(Ljava/lang/String;)V", "jc_sdf_init", "void", "i64")
+	textInst(sdfCls, "<init>", "(Ljava/lang/String;Ljava/util/Locale;)V", "jc_sdf_init_locale", "void", "i64", "i64")
+	textInst(sdfCls, "<init>", "(Ljava/lang/String;Ljava/text/DateFormatSymbols;)V", "jc_sdf_init_symbols", "void", "i64", "i64")
+	textInst(sdfCls, "applyPattern", "(Ljava/lang/String;)V", "jc_sdf_applyPattern", "void", "i64")
+	textInst(sdfCls, "applyLocalizedPattern", "(Ljava/lang/String;)V", "jc_sdf_applyLocalizedPattern", "void", "i64")
+	textInst(sdfCls, "toPattern", "()Ljava/lang/String;", "jc_sdf_toPattern", "i64")
+	textInst(sdfCls, "toLocalizedPattern", "()Ljava/lang/String;", "jc_sdf_toLocalizedPattern", "i64")
+	textInst(sdfCls, "format", "(Ljava/util/Date;)Ljava/lang/String;", "jc_sdf_format_date", "i64", "i64")
+	textInst(sdfCls, "format", "(Ljava/lang/Object;)Ljava/lang/String;", "jc_sdf_format_obj", "i64", "i64")
+	textInst(sdfCls, "format", "(Ljava/util/Date;Ljava/lang/StringBuffer;Ljava/text/FieldPosition;)Ljava/lang/StringBuffer;", "jc_sdf_format_date_sb", "i64", "i64", "i64", "i64")
+	textInst(sdfCls, "format", "(Ljava/lang/Object;Ljava/lang/StringBuffer;Ljava/text/FieldPosition;)Ljava/lang/StringBuffer;", "jc_sdf_format_obj_sb", "i64", "i64", "i64", "i64")
+	textInst(sdfCls, "parse", "(Ljava/lang/String;)Ljava/util/Date;", "jc_sdf_parse", "i64", "i64")
+	textInst(sdfCls, "parse", "(Ljava/lang/String;Ljava/text/ParsePosition;)Ljava/util/Date;", "jc_sdf_parse_pp", "i64", "i64", "i64")
+	textInst(sdfCls, "parseObject", "(Ljava/lang/String;Ljava/text/ParsePosition;)Ljava/lang/Object;", "jc_sdf_parse_obj_pp", "i64", "i64", "i64")
+	textInst(sdfCls, "setDateFormatSymbols", "(Ljava/text/DateFormatSymbols;)V", "jc_sdf_setDateFormatSymbols", "void", "i64")
+	textInst(sdfCls, "getDateFormatSymbols", "()Ljava/text/DateFormatSymbols;", "jc_sdf_getDateFormatSymbols", "i64")
+	textInst(sdfCls, "set2DigitYearStart", "(Ljava/util/Date;)V", "jc_sdf_set2DigitYearStart", "void", "i64")
+	textInst(sdfCls, "get2DigitYearStart", "()Ljava/util/Date;", "jc_sdf_get2DigitYearStart", "i64")
+	textInst(sdfCls, "setLenient", "(Z)V", "jc_sdf_setLenient", "void", "i32")
+	textInst(sdfCls, "isLenient", "()Z", "jc_sdf_isLenient", "i32")
+	textInst(sdfCls, "setTimeZone", "(Ljava/util/TimeZone;)V", "jc_sdf_setTimeZone", "void", "i64")
+	textInst(sdfCls, "getTimeZone", "()Ljava/util/TimeZone;", "jc_sdf_getTimeZone", "i64")
+	textInst(sdfCls, "setCalendar", "(Ljava/util/Calendar;)V", "jc_sdf_setCalendar", "void", "i64")
+	textInst(sdfCls, "getCalendar", "()Ljava/util/Calendar;", "jc_sdf_getCalendar", "i64")
+	textInst(sdfCls, "formatToCharacterIterator", "(Ljava/lang/Object;)Ljava/text/AttributedCharacterIterator;", "jc_sdf_formatToCharacterIterator", "i64", "i64")
+	textInst(sdfCls, "clone", "()Ljava/lang/Object;", "jc_sdf_clone", "i64")
+	textInst(sdfCls, "equals", "(Ljava/lang/Object;)Z", "jc_sdf_equals", "i32", "i64")
+	textInst(sdfCls, "hashCode", "()I", "jc_sdf_hashCode", "i32")
+
+	// MessageFormat
+	mfCls := "java/text/MessageFormat"
+	textInst(mfCls, "<init>", "(Ljava/lang/String;)V", "jc_mf_init", "void", "i64")
+	textInst(mfCls, "<init>", "(Ljava/lang/String;Ljava/util/Locale;)V", "jc_mf_init_locale", "void", "i64", "i64")
+	textInst(mfCls, "setLocale", "(Ljava/util/Locale;)V", "jc_mf_setLocale", "void", "i64")
+	textInst(mfCls, "getLocale", "()Ljava/util/Locale;", "jc_mf_getLocale", "i64")
+	textInst(mfCls, "applyPattern", "(Ljava/lang/String;)V", "jc_mf_applyPattern", "void", "i64")
+	textInst(mfCls, "toPattern", "()Ljava/lang/String;", "jc_mf_toPattern", "i64")
+	textInst(mfCls, "setFormatsByArgumentIndex", "([Ljava/text/Format;)V", "jc_mf_setFormatsByArgumentIndex", "void", "i64")
+	textInst(mfCls, "getFormatsByArgumentIndex", "()[Ljava/text/Format;", "jc_mf_getFormatsByArgumentIndex", "i64")
+	textInst(mfCls, "setFormats", "([Ljava/text/Format;)V", "jc_mf_setFormats", "void", "i64")
+	textInst(mfCls, "getFormats", "()[Ljava/text/Format;", "jc_mf_getFormats", "i64")
+	textInst(mfCls, "setFormatByArgumentIndex", "(ILjava/text/Format;)V", "jc_mf_setFormatByArgumentIndex", "void", "i32", "i64")
+	textInst(mfCls, "setFormat", "(ILjava/text/Format;)V", "jc_mf_setFormat", "void", "i32", "i64")
+	textInst(mfCls, "format", "([Ljava/lang/Object;Ljava/lang/StringBuffer;Ljava/text/FieldPosition;)Ljava/lang/StringBuffer;", "jc_mf_format_array_sb", "i64", "i64", "i64", "i64")
+	textInst(mfCls, "format", "(Ljava/lang/Object;Ljava/lang/StringBuffer;Ljava/text/FieldPosition;)Ljava/lang/StringBuffer;", "jc_mf_format_obj_sb", "i64", "i64", "i64", "i64")
+	textStat(mfCls, "format", "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;", "jc_mf_format_static", "i64", "i64", "i64")
+	textInst(mfCls, "formatToCharacterIterator", "(Ljava/lang/Object;)Ljava/text/AttributedCharacterIterator;", "jc_mf_formatToCharacterIterator", "i64", "i64")
+	textInst(mfCls, "parse", "(Ljava/lang/String;Ljava/text/ParsePosition;)[Ljava/lang/Object;", "jc_mf_parse_array_pp", "i64", "i64", "i64")
+	textInst(mfCls, "parse", "(Ljava/lang/String;)[Ljava/lang/Object;", "jc_mf_parse_array_str", "i64", "i64")
+	textInst(mfCls, "parseObject", "(Ljava/lang/String;Ljava/text/ParsePosition;)Ljava/lang/Object;", "jc_mf_parse_obj_pp", "i64", "i64", "i64")
+	textInst(mfCls, "clone", "()Ljava/lang/Object;", "jc_mf_clone", "i64")
+	textInst(mfCls, "equals", "(Ljava/lang/Object;)Z", "jc_mf_equals", "i32", "i64")
+	textInst(mfCls, "hashCode", "()I", "jc_mf_hashCode", "i32")
+
 	add("java/util/Locale", "getDefault", "()Ljava/util/Locale;", &Intrinsic{Sym: "jc_locale_getDefault", Ret: "i64", Requires: []string{"java/util/Locale"}})
 	add("java/util/Locale", "getDefault", "(Ljava/util/Locale$Category;)Ljava/util/Locale;", &Intrinsic{Sym: "jc_locale_getDefault_cat", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/Locale"}})
 	add("java/util/Locale", "setDefault", "(Ljava/util/Locale;)V", &Intrinsic{Sym: "jc_locale_setDefault", Ret: "void", Params: []string{"i64"}})
@@ -6901,9 +7289,25 @@ func buildIntrinsics() map[string]*Intrinsic {
 		{"getShortWeekdays", "()[Ljava/lang/String;", "jc_dfs_getShortWeekdays"},
 		{"getAmPmStrings", "()[Ljava/lang/String;", "jc_dfs_getAmPmStrings"},
 		{"getEras", "()[Ljava/lang/String;", "jc_dfs_getEras"},
+		{"getLocalPatternChars", "()Ljava/lang/String;", "jc_dfs_getLocalPatternChars"},
+		{"clone", "()Ljava/lang/Object;", "jc_dfs_clone"},
 	} {
 		add("java/text/DateFormatSymbols", mname.n, mname.d, &Intrinsic{Sym: mname.s, Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: dfsReq})
 	}
+	for _, mname := range []struct{ n, d, s string }{
+		{"setMonths", "([Ljava/lang/String;)V", "jc_dfs_setMonths"},
+		{"setShortMonths", "([Ljava/lang/String;)V", "jc_dfs_setShortMonths"},
+		{"setWeekdays", "([Ljava/lang/String;)V", "jc_dfs_setWeekdays"},
+		{"setShortWeekdays", "([Ljava/lang/String;)V", "jc_dfs_setShortWeekdays"},
+		{"setAmPmStrings", "([Ljava/lang/String;)V", "jc_dfs_setAmPmStrings"},
+		{"setEras", "([Ljava/lang/String;)V", "jc_dfs_setEras"},
+		{"setLocalPatternChars", "(Ljava/lang/String;)V", "jc_dfs_setLocalPatternChars"},
+	} {
+		add("java/text/DateFormatSymbols", mname.n, mname.d, &Intrinsic{Sym: mname.s, Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: dfsReq})
+	}
+	add("java/text/DateFormatSymbols", "equals", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_dfs_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: dfsReq})
+	add("java/text/DateFormatSymbols", "hashCode", "()I", &Intrinsic{Sym: "jc_dfs_hashCode", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: dfsReq})
+	add("java/text/DateFormatSymbols", "getAvailableLocales", "()[Ljava/util/Locale;", &Intrinsic{Sym: "jc_dfs_getAvailableLocales", Ret: "i64", Requires: append(dfsReq, "[Ljava/util/Locale;")})
 
 	decfsReq := []string{"java/text/DecimalFormatSymbols", "java/util/Locale"}
 	add("java/text/DecimalFormatSymbols", "<init>", "()V", &Intrinsic{Sym: "jc_decfs_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: decfsReq})
@@ -6920,6 +7324,14 @@ func buildIntrinsics() map[string]*Intrinsic {
 		{"getInternationalCurrencySymbol", "()Ljava/lang/String;", "jc_decfs_getInternationalCurrencySymbol"},
 		{"getNaN", "()Ljava/lang/String;", "jc_decfs_getNaN"},
 		{"getInfinity", "()Ljava/lang/String;", "jc_decfs_getInfinity"},
+		{"getPerMill", "()C", "jc_decfs_getPerMill"},
+		{"getPercent", "()C", "jc_decfs_getPercent"},
+		{"getDigit", "()C", "jc_decfs_getDigit"},
+		{"getPatternSeparator", "()C", "jc_decfs_getPatternSeparator"},
+		{"getMonetaryDecimalSeparator", "()C", "jc_decfs_getMonetaryDecimalSeparator"},
+		{"getMonetaryGroupingSeparator", "()C", "jc_decfs_getMonetaryGroupingSeparator"},
+		{"getExponentSeparator", "()Ljava/lang/String;", "jc_decfs_getExponentSeparator"},
+		{"getCurrency", "()Ljava/util/Currency;", "jc_decfs_getCurrency"},
 	} {
 		ret := "i64"
 		if mname.d == "()C" {
@@ -6927,6 +7339,34 @@ func buildIntrinsics() map[string]*Intrinsic {
 		}
 		add("java/text/DecimalFormatSymbols", mname.n, mname.d, &Intrinsic{Sym: mname.s, Ret: ret, Params: []string{"i64"}, Instance: true, Requires: decfsReq})
 	}
+	for _, mname := range []struct{ n, d, s string }{
+		{"setZeroDigit", "(C)V", "jc_decfs_setZeroDigit"},
+		{"setGroupingSeparator", "(C)V", "jc_decfs_setGroupingSeparator"},
+		{"setDecimalSeparator", "(C)V", "jc_decfs_setDecimalSeparator"},
+		{"setMinusSign", "(C)V", "jc_decfs_setMinusSign"},
+		{"setPerMill", "(C)V", "jc_decfs_setPerMill"},
+		{"setPercent", "(C)V", "jc_decfs_setPercent"},
+		{"setDigit", "(C)V", "jc_decfs_setDigit"},
+		{"setPatternSeparator", "(C)V", "jc_decfs_setPatternSeparator"},
+		{"setMonetaryDecimalSeparator", "(C)V", "jc_decfs_setMonetaryDecimalSeparator"},
+		{"setMonetaryGroupingSeparator", "(C)V", "jc_decfs_setMonetaryGroupingSeparator"},
+	} {
+		add("java/text/DecimalFormatSymbols", mname.n, mname.d, &Intrinsic{Sym: mname.s, Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Requires: decfsReq})
+	}
+	for _, mname := range []struct{ n, d, s string }{
+		{"setCurrencySymbol", "(Ljava/lang/String;)V", "jc_decfs_setCurrencySymbol"},
+		{"setInternationalCurrencySymbol", "(Ljava/lang/String;)V", "jc_decfs_setInternationalCurrencySymbol"},
+		{"setNaN", "(Ljava/lang/String;)V", "jc_decfs_setNaN"},
+		{"setInfinity", "(Ljava/lang/String;)V", "jc_decfs_setInfinity"},
+		{"setExponentSeparator", "(Ljava/lang/String;)V", "jc_decfs_setExponentSeparator"},
+		{"setCurrency", "(Ljava/util/Currency;)V", "jc_decfs_setCurrency"},
+	} {
+		add("java/text/DecimalFormatSymbols", mname.n, mname.d, &Intrinsic{Sym: mname.s, Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: append(decfsReq, "java/util/Currency")})
+	}
+	add("java/text/DecimalFormatSymbols", "getAvailableLocales", "()[Ljava/util/Locale;", &Intrinsic{Sym: "jc_locale_getAvailableLocales", Ret: "i64", Requires: append(decfsReq, "[Ljava/util/Locale;")})
+	add("java/text/DecimalFormatSymbols", "clone", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_decfs_clone", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: decfsReq})
+	add("java/text/DecimalFormatSymbols", "equals", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_decfs_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: decfsReq})
+	add("java/text/DecimalFormatSymbols", "hashCode", "()I", &Intrinsic{Sym: "jc_decfs_hashCode", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: decfsReq})
 
 	rbReq := []string{"java/util/ResourceBundle", "java/util/PropertyResourceBundle", "java/util/ListResourceBundle",
 		"java/util/ResourceBundle$Control", "java/util/MissingResourceException", "java/util/Locale",

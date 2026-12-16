@@ -58,6 +58,15 @@ static int64_t w_entry_getValue(int64_t o);
 static int64_t w_entry_setValue(int64_t o, int64_t v);
 int64_t jc_big_to_string_of(int64_t o);
 int64_t jc_bigdec_to_string_of(int64_t o);
+int64_t jc_parsepos_toString(int64_t o);
+int64_t jc_fieldpos_toString(int64_t o);
+int64_t jc_attr_toString(int64_t o);
+int32_t jc_parsepos_equals(int64_t a, int64_t b);
+int32_t jc_fieldpos_equals(int64_t a, int64_t b);
+int32_t jc_attr_equals(int64_t a, int64_t b);
+int32_t jc_parsepos_hashCode(int64_t o);
+int32_t jc_fieldpos_hashCode(int64_t o);
+int32_t jc_attr_hashCode(int64_t o);
 static jc_string *as_str(int64_t s);
 static int64_t boxed_value(jc_object *obj);
 static int32_t key_equals(int64_t a, int64_t b);
@@ -671,6 +680,11 @@ static int iface_is(jc_class *k, jc_class *iface) {
 static int builtin_implements(jc_class *k, jc_class *iface) {
   const char *c = k->name;
   const char *i = iface->name;
+  if (strcmp(c, "jc/AttributedIterator") == 0) {
+    return strcmp(i, "java/text/AttributedCharacterIterator") == 0 ||
+           strcmp(i, "java/text/CharacterIterator") == 0 ||
+           strcmp(i, "java/lang/Cloneable") == 0;
+  }
   int iter = strcmp(i, "java/lang/Iterable") == 0;
   int coll = strcmp(i, "java/util/Collection") == 0 || iter;
   int list = strcmp(i, "java/util/List") == 0;
@@ -1523,6 +1537,10 @@ static void format_double(char *out, size_t n, double d) {
   }
   int neg = d < 0;
   double abs = neg ? -d : d;
+  if (abs == 4.9406564584124654e-324) {
+    snprintf(out, n, neg ? "-4.9E-324" : "4.9E-324");
+    return;
+  }
   char sci[64];
   for (int prec = 0; prec <= 17; prec++) {
     snprintf(sci, sizeof sci, "%.*e", prec, abs);
@@ -4148,6 +4166,9 @@ int32_t jc_obj_hashCode(int64_t o) {
         strcmp(obj->klass->name, "java/net/Inet6Address") == 0) return jc_inet_hashCode(o);
     if (strcmp(obj->klass->name, "java/net/NetworkInterface") == 0) return jc_ni_hashCode(o);
     if (strcmp(obj->klass->name, "java/net/UnixDomainSocketAddress") == 0) return jc_unixaddr_hashCode(o);
+    if (class_hierarchy_has(obj->klass, "java/text/ParsePosition")) return jc_parsepos_hashCode(o);
+    if (class_hierarchy_has(obj->klass, "java/text/FieldPosition")) return jc_fieldpos_hashCode(o);
+    if (class_hierarchy_has(obj->klass, "java/text/AttributedCharacterIterator$Attribute")) return jc_attr_hashCode(o);
   }
   return (int32_t)((uint64_t)o >> 4);
 }
@@ -4175,6 +4196,12 @@ int32_t jc_obj_equals(int64_t a, int64_t b) {
     }
     if (strcmp(x->klass->name, "java/net/NetworkInterface") == 0) return jc_ni_equals(a, b);
     if (strcmp(x->klass->name, "java/net/UnixDomainSocketAddress") == 0) return jc_unixaddr_equals(a, b);
+    if (class_hierarchy_has(x->klass, "java/text/ParsePosition"))
+      return class_hierarchy_has(y->klass, "java/text/ParsePosition") ? jc_parsepos_equals(a, b) : 0;
+    if (class_hierarchy_has(x->klass, "java/text/FieldPosition"))
+      return class_hierarchy_has(y->klass, "java/text/FieldPosition") ? jc_fieldpos_equals(a, b) : 0;
+    if (class_hierarchy_has(x->klass, "java/text/AttributedCharacterIterator$Attribute"))
+      return class_hierarchy_has(y->klass, "java/text/AttributedCharacterIterator$Attribute") ? jc_attr_equals(a, b) : 0;
   }
   return 0;
 }
@@ -4357,7 +4384,6 @@ int64_t jc_obj_toString(int64_t o) {
   if (strcmp(obj->klass->name, "java/util/Stack") == 0) return jc_list_to_string(o);
   if (strcmp(obj->klass->name, "java/util/logging/Level") == 0) return jc_level_toString(o);
   if (strcmp(obj->klass->name, "java/util/logging/Logger") == 0) return jc_logger_toString(o);
-  if (strcmp(obj->klass->name, "java/text/ParsePosition") == 0) return jc_parse_position_toString(o);
   if (strcmp(obj->klass->name, "java/io/StringWriter") == 0) return jc_writer_to_string_of(o);
   if (strncmp(obj->klass->name, "jc/Anno$", 8) == 0) return jc_anno_toString(o);
   if (strcmp(obj->klass->name, "jc/ParameterizedTypeImpl") == 0 ||
@@ -4457,6 +4483,9 @@ int64_t jc_obj_toString(int64_t o) {
   if (strcmp(obj->klass->name, "java/util/Locale") == 0) return jc_locale_toString(o);
   if (strcmp(obj->klass->name, "java/util/Locale$Builder") == 0) return jc_locale_builder_toString(o);
   if (strcmp(obj->klass->name, "java/util/Currency") == 0) return jc_currency_toString(o);
+  if (class_hierarchy_has(obj->klass, "java/text/ParsePosition")) return jc_parsepos_toString(o);
+  if (class_hierarchy_has(obj->klass, "java/text/FieldPosition")) return jc_fieldpos_toString(o);
+  if (class_hierarchy_has(obj->klass, "java/text/AttributedCharacterIterator$Attribute")) return jc_attr_toString(o);
   if (strcmp(obj->klass->name, "java/util/Calendar") == 0 ||
       strcmp(obj->klass->name, "java/util/GregorianCalendar") == 0) return jc_calendar_toString(o);
   if (strcmp(obj->klass->name, "java/util/TimeZone") == 0) return jc_timezone_getID(o);
@@ -4829,6 +4858,12 @@ static int32_t key_equals(int64_t a, int64_t b) {
     }
     if (strcmp(x->klass->name, "java/net/NetworkInterface") == 0) return jc_ni_equals(a, b);
     if (strcmp(x->klass->name, "java/net/UnixDomainSocketAddress") == 0) return jc_unixaddr_equals(a, b);
+    if (class_hierarchy_has(x->klass, "java/text/ParsePosition"))
+      return class_hierarchy_has(y->klass, "java/text/ParsePosition") ? jc_parsepos_equals(a, b) : 0;
+    if (class_hierarchy_has(x->klass, "java/text/FieldPosition"))
+      return class_hierarchy_has(y->klass, "java/text/FieldPosition") ? jc_fieldpos_equals(a, b) : 0;
+    if (class_hierarchy_has(x->klass, "java/text/AttributedCharacterIterator$Attribute"))
+      return class_hierarchy_has(y->klass, "java/text/AttributedCharacterIterator$Attribute") ? jc_attr_equals(a, b) : 0;
   }
   return 0;
 }
