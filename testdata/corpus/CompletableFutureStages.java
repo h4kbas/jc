@@ -84,6 +84,40 @@ public class CompletableFutureStages {
     CompletableFuture<Integer> thenExec = CompletableFuture.completedFuture(2)
         .thenApplyAsync(v -> v * 3, direct);
     System.out.println("thenExec=" + thenExec.join() + " exec=" + executed.get());
+
+    CompletableFuture<Integer> doneSrc = CompletableFuture.completedFuture(1);
+    CompletableFuture<Integer> syncApply = doneSrc.thenApply(v -> v + 1);
+    System.out.println("syncApply=" + syncApply.isDone() + " " + syncApply.getNow(-1));
+    CompletableFuture<Integer> combA = CompletableFuture.completedFuture(1);
+    CompletableFuture<Integer> combB = CompletableFuture.completedFuture(2);
+    CompletableFuture<Integer> syncCombine = combA.thenCombine(combB, (x, y) -> x + y);
+    System.out.println("syncCombine=" + syncCombine.isDone() + " " + syncCombine.getNow(-1));
+    CompletableFuture<Integer> failedSrc =
+        CompletableFuture.failedFuture(new IllegalStateException("syncboom"));
+    final AtomicInteger whenRuns = new AtomicInteger();
+    CompletableFuture<Integer> syncWhen =
+        failedSrc.whenComplete((v, e) -> whenRuns.incrementAndGet());
+    System.out.println("syncWhen=" + syncWhen.isDone() + " runs=" + whenRuns.get());
+    CompletableFuture<Integer> pendingSync = new CompletableFuture<Integer>();
+    CompletableFuture<Integer> pendingStage = pendingSync.thenApply(v -> v * 3);
+    System.out.println("pendingBefore=" + pendingStage.isDone() + " "
+        + pendingStage.getNow(-1));
+    System.out.println("pendingComplete=" + pendingSync.complete(5) + " "
+        + pendingStage.isDone() + " " + pendingStage.getNow(-1));
+    CompletableFuture<Integer> failPending = new CompletableFuture<Integer>();
+    CompletableFuture<Integer> failStage = failPending.handle((v, e) ->
+        e instanceof CompletionException ? -7 : -8);
+    System.out.println("failBefore=" + failStage.isDone() + " "
+        + failStage.getNow(-1));
+    failPending.completeExceptionally(new IllegalArgumentException("pendingfail"));
+    System.out.println("failAfter=" + failStage.isDone() + " "
+        + failStage.getNow(-1));
+    final AtomicInteger inlineExec = new AtomicInteger();
+    Executor inline = r -> { inlineExec.incrementAndGet(); r.run(); };
+    CompletableFuture<Integer> asyncDone = CompletableFuture.completedFuture(2)
+        .thenApplyAsync(v -> v * 3, inline);
+    System.out.println("asyncDone=" + asyncDone.isDone() + " "
+        + asyncDone.getNow(-1) + " exec=" + inlineExec.get());
     try {
       CompletableFuture.supplyAsync(() -> 1, null);
       System.out.println("nullExec=no");
