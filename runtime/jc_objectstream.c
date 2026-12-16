@@ -54,6 +54,7 @@ enum {
 
 #define CD_FLAG_CUSTOM 1
 #define CD_FLAG_EXTERNAL 2
+#define CD_FLAG_BUILTIN 4
 
 static const jc_serial_class *g_ser_classes;
 static int32_t g_ser_count;
@@ -489,12 +490,61 @@ static void w_special_obj(jc_oser *w, int64_t obj, jc_class *k, enum ser_special
   }
 }
 
+static void w_builtin_data(jc_oser *w, int64_t obj, jc_class *k, enum ser_special sp) {
+  switch (sp) {
+    case SP_LIST: {
+      jc_list *l = (jc_list *)(intptr_t)obj;
+      w_i32(w, l->size);
+      for (int32_t i = 0; i < l->size; i++) write_object(w, l->elems[i], 0);
+      return;
+    }
+    case SP_MAP: {
+      jc_map *m = (jc_map *)(intptr_t)obj;
+      w_i32(w, m->size);
+      for (int32_t i = 0; i < m->size; i++) {
+        write_object(w, m->keys[i], 0);
+        write_object(w, m->vals[i], 0);
+      }
+      return;
+    }
+    case SP_SET: {
+      typedef struct { int32_t kind; int32_t idx; int64_t owner; } ser_iter;
+      ser_iter *it = *(ser_iter **)((char *)(intptr_t)obj + 8);
+      jc_map *m = it ? (jc_map *)(intptr_t)it->owner : NULL;
+      w_i32(w, m ? m->size : 0);
+      if (m) {
+        for (int32_t i = 0; i < m->size; i++) write_object(w, m->keys[i], 0);
+      }
+      return;
+    }
+    case SP_DATE:
+    case SP_BOXED:
+      w_i64(w, *(int64_t *)((char *)(intptr_t)obj + 8));
+      return;
+    case SP_BIGINT:
+    case SP_BIGDEC: {
+      int64_t s = sp == SP_BIGINT ? jc_bigint_toString(obj) : jc_bigdec_toString(obj);
+      w_jstr(w, s);
+      return;
+    }
+    case SP_STRING: {
+      w_i32(w, ((jc_string *)(intptr_t)obj)->length);
+      jc_string *s = (jc_string *)(intptr_t)obj;
+      for (int32_t i = 0; i < s->length; i++) w_u16(w, s->chars[i]);
+      return;
+    }
+    default:
+      (void)k;
+      return;
+  }
+}
+
 static void w_object_data(jc_oser *w, int64_t obj, jc_class *k) {
   jc_class *chain[256];
   int32_t n = 0;
   for (jc_class *c = k; c != NULL && n < 256; c = c->super) {
     if (!class_is_serializable(c)) break;
-    if (ser_info(c) == NULL && strcmp(c->name, "java/lang/Object") != 0) {
+    if (ser_info(c) == NULL && special_of(c) == SP_NONE) {
       /* A serializable hierarchy class we do not have metadata for. */
       break;
     }
@@ -517,11 +567,14 @@ static void w_object_data(jc_oser *w, int64_t obj, jc_class *k) {
   for (int32_t i = 0; i < n; i++) {
     jc_class *c = chain[i];
     const jc_serial_class *si = ser_info(c);
+    enum ser_special bsp = si == NULL ? special_of(c) : SP_NONE;
+    int32_t builtin = si == NULL && bsp != SP_NONE;
     int32_t ext = class_is_externalizable(c);
     int32_t custom = ext || jc_reflect_has_method(c, "writeObject", "(Ljava/io/ObjectOutputStream;)V", 0);
     w_cstr(w, c->name);
     w_i64(w, serial_uid_of(c));
-    w_u8(w, (ext ? CD_FLAG_EXTERNAL : 0) | (custom && !ext ? CD_FLAG_CUSTOM : 0));
+    w_u8(w, (ext ? CD_FLAG_EXTERNAL : 0) | (custom && !ext ? CD_FLAG_CUSTOM : 0) |
+                 (builtin ? CD_FLAG_BUILTIN : 0));
     int32_t fc = (si != NULL && !ext) ? si->fcount : 0;
     w_i32(w, fc);
     for (int32_t j = 0; j < fc; j++) {
@@ -532,9 +585,14 @@ static void w_object_data(jc_oser *w, int64_t obj, jc_class *k) {
   for (int32_t i = 0; i < n; i++) {
     jc_class *c = chain[i];
     const jc_serial_class *si = ser_info(c);
+    enum ser_special bsp = si == NULL ? special_of(c) : SP_NONE;
+    int32_t builtin = si == NULL && bsp != SP_NONE;
     int32_t ext = class_is_externalizable(c);
     int32_t custom = ext || jc_reflect_has_method(c, "writeObject", "(Ljava/io/ObjectOutputStream;)V", 0);
-    if (custom) {
+    if (builtin) {
+      w_u8(w, TAG_DEFAULT_START);
+      w_builtin_data(w, obj, c, bsp);
+    } else if (custom) {
       w_u8(w, TAG_CUSTOM_START);
       jc_class *old_cls = w->cur_cls;
       int64_t old_obj = w->cur_obj;
@@ -569,53 +627,66 @@ static void write_object(jc_oser *w, int64_t obj, int32_t unshared) {
     w_u8(w, TAG_NULL);
     return;
   }
-  if (!unshared && !w->in_replace) {
-    jc_class *rk = jc_class_of(obj);
-    if (rk != NULL && !class_is_enum(rk) && special_of(rk) == SP_NONE) {
-      int64_t rep = obj;
-      if (jc_reflect_call_obj0(rk, obj, "writeReplace", "()Ljava/lang/Object;", &rep)) {
-        if (rep != obj) {
-          w->in_replace = 1;
-          write_object(w, rep, unshared);
-          w->in_replace = 0;
-          return;
-        }
+  int64_t cur = obj;
+  if (!unshared) {
+    for (int32_t guard = 0; guard < 100; guard++) {
+      jc_class *rk = jc_class_of(cur);
+      if (rk == NULL || class_is_enum(rk) || special_of(rk) != SP_NONE) break;
+      int64_t rep = cur;
+      if (!jc_reflect_call_obj0(rk, cur, "writeReplace", "()Ljava/lang/Object;", &rep)) break;
+      if (rep == cur) break;
+      cur = rep;
+      if (cur == 0) {
+        w_u8(w, TAG_NULL);
+        return;
+      }
+    }
+  }
+  if (w->replace_enabled) {
+    jc_class *sk = jc_class_of(w->self);
+    int64_t rep = cur;
+    if (sk != NULL &&
+        jc_reflect_call_obj1_on(sk, w->self, "replaceObject",
+                                "(Ljava/lang/Object;)Ljava/lang/Object;", cur, &rep)) {
+      cur = rep;
+      if (cur == 0) {
+        w_u8(w, TAG_NULL);
+        return;
       }
     }
   }
   if (!unshared) {
-    int32_t h = w_handle_find(w, obj);
+    int32_t h = w_handle_find(w, cur);
     if (h >= 0) {
       w_u8(w, TAG_REF);
       w_i32(w, h);
       return;
     }
   }
-  jc_class *k = jc_class_of(obj);
+  jc_class *k = jc_class_of(cur);
   if (k == NULL) {
     w_u8(w, TAG_NULL);
     return;
   }
   if (k->kind == JC_KIND_ARRAY) {
-    w_array(w, obj);
+    w_array(w, cur);
     return;
   }
   if (class_is_enum(k)) {
-    w_enum(w, obj, k);
+    w_enum(w, cur, k);
     return;
   }
   enum ser_special sp = special_of(k);
   if (sp != SP_NONE) {
-    w_special_obj(w, obj, k, sp);
+    w_special_obj(w, cur, k, sp);
     return;
   }
   if (!class_is_serializable(k)) {
     ser_throw("java/io/NotSerializableException", k->name);
     return;
   }
-  w_object_data(w, obj, k);
+  w_object_data(w, cur, k);
 }
-
 void jc_ser_write_init_null(int64_t o) {
   if (o == 0) jc_throw_null();
   jc_oser *w = (jc_oser *)GC_MALLOC(sizeof(jc_oser));
@@ -707,6 +778,10 @@ void jc_ser_write_utf(int64_t o, int64_t str) {
       tmp[n++] = (uint8_t)(0x80 | ((c >> 6) & 0x3F));
       tmp[n++] = (uint8_t)(0x80 | (c & 0x3F));
     }
+  }
+  if (n - 2 > 65535) {
+    ser_throw("java/io/UTFDataFormatException", "encoded string too long");
+    return;
   }
   tmp[0] = (uint8_t)((n - 2) >> 8);
   tmp[1] = (uint8_t)(n - 2);
@@ -918,6 +993,11 @@ static int64_t r_handle_obj(jc_iser *r, int32_t h) {
     ser_throw("java/io/StreamCorruptedException", "invalid handle");
     return 0;
   }
+  if (r->handles[h] == -1) {
+    ser_throw("java/io/InvalidObjectException",
+              "cannot read back reference to unshared object");
+    return 0;
+  }
   return r->handles[h];
 }
 
@@ -936,6 +1016,10 @@ static void r_handle_set(jc_iser *r, int32_t h, int64_t obj) {
   }
   r->handles[h] = obj;
   if (h >= r->hcount) r->hcount = h + 1;
+}
+
+static void r_handle_set_result(jc_iser *r, int32_t h, int64_t obj, int32_t unshared) {
+  r_handle_set(r, h, unshared ? -1 : obj);
 }
 
 static void r_expect(jc_iser *r, uint32_t tag) {
@@ -1004,7 +1088,7 @@ static void r_fields_from(jc_iser *r, int64_t obj, ser_class_desc *d) {
   }
 }
 
-static int64_t r_read_array(jc_iser *r) {
+static int64_t r_read_array(jc_iser *r, int32_t unshared) {
   int32_t h = r_i32(r);
   char *name = r_cstr(r);
   int32_t len = r_i32(r);
@@ -1024,7 +1108,7 @@ static int64_t r_read_array(jc_iser *r) {
   else if (t == 'I' || t == 'F') esz = 4;
   jc_array *a = (jc_array *)jc_newarray(k, len, esz);
   int64_t obj = (int64_t)(intptr_t)a;
-  r_handle_set(r, h, obj);
+  r_handle_set_result(r, h, obj, unshared);
   if (len == 0) return obj;
   if (t == 'L' || t == '[') {
     int64_t *slots = (int64_t *)a->data;
@@ -1065,7 +1149,7 @@ static int64_t r_read_array(jc_iser *r) {
   return obj;
 }
 
-static int64_t r_read_string(jc_iser *r) {
+static int64_t r_read_string(jc_iser *r, int32_t unshared) {
   int32_t h = r_i32(r);
   int32_t n = r_i32(r);
   if (n < 0) {
@@ -1079,11 +1163,11 @@ static int64_t r_read_string(jc_iser *r) {
   s->chars = (uint16_t *)GC_MALLOC(sizeof(uint16_t) * (size_t)(n > 0 ? n : 1));
   for (int32_t i = 0; i < n; i++) s->chars[i] = (uint16_t)r_u16(r);
   int64_t obj = (int64_t)(intptr_t)s;
-  r_handle_set(r, h, obj);
+  r_handle_set_result(r, h, obj, unshared);
   return obj;
 }
 
-static int64_t r_read_boxed(jc_iser *r) {
+static int64_t r_read_boxed(jc_iser *r, int32_t unshared) {
   int32_t h = r_i32(r);
   char *name = r_cstr(r);
   int64_t raw = r_i64(r);
@@ -1093,11 +1177,11 @@ static int64_t r_read_boxed(jc_iser *r) {
     return 0;
   }
   int64_t obj = jc_box(k, raw);
-  r_handle_set(r, h, obj);
+  r_handle_set_result(r, h, obj, unshared);
   return obj;
 }
 
-static int64_t r_read_enum(jc_iser *r) {
+static int64_t r_read_enum(jc_iser *r, int32_t unshared) {
   int32_t h = r_i32(r);
   char *cname = r_cstr(r);
   char *ename = r_cstr(r);
@@ -1111,11 +1195,11 @@ static int64_t r_read_enum(jc_iser *r) {
     ser_throw("java/io/InvalidObjectException", "unknown enum constant");
     return 0;
   }
-  r_handle_set(r, h, val);
+  r_handle_set_result(r, h, val, unshared);
   return val;
 }
 
-static int64_t r_read_date(jc_iser *r) {
+static int64_t r_read_date(jc_iser *r, int32_t unshared) {
   int32_t h = r_i32(r);
   int64_t millis = r_i64(r);
   jc_class *k = jc_class_for_name("java/util/Date");
@@ -1125,11 +1209,11 @@ static int64_t r_read_date(jc_iser *r) {
   }
   int64_t obj = (int64_t)(intptr_t)jc_alloc(k);
   *(int64_t *)((char *)(intptr_t)obj + 8) = millis;
-  r_handle_set(r, h, obj);
+  r_handle_set_result(r, h, obj, unshared);
   return obj;
 }
 
-static int64_t r_read_big(jc_iser *r, int32_t is_dec) {
+static int64_t r_read_big(jc_iser *r, int32_t is_dec, int32_t unshared) {
   int32_t h = r_i32(r);
   int64_t s = r_jstr(r);
   jc_class *k = jc_class_for_name(is_dec ? "java/math/BigDecimal" : "java/math/BigInteger");
@@ -1138,13 +1222,13 @@ static int64_t r_read_big(jc_iser *r, int32_t is_dec) {
     return 0;
   }
   int64_t obj = (int64_t)(intptr_t)jc_alloc(k);
-  r_handle_set(r, h, obj);
+  r_handle_set_result(r, h, obj, unshared);
   if (is_dec) jc_bigdec_init(obj, s);
   else jc_bigint_init(obj, s);
   return obj;
 }
 
-static int64_t r_read_list(jc_iser *r) {
+static int64_t r_read_list(jc_iser *r, int32_t unshared) {
   int32_t h = r_i32(r);
   char *name = r_cstr(r);
   int32_t n = r_i32(r);
@@ -1155,7 +1239,7 @@ static int64_t r_read_list(jc_iser *r) {
   }
   int64_t obj = (int64_t)(intptr_t)jc_alloc(k);
   jc_list_init(obj);
-  r_handle_set(r, h, obj);
+  r_handle_set_result(r, h, obj, unshared);
   for (int32_t i = 0; i < n; i++) {
     int64_t v = read_object(r, 0);
     jc_list_add(obj, v);
@@ -1163,7 +1247,7 @@ static int64_t r_read_list(jc_iser *r) {
   return obj;
 }
 
-static int64_t r_read_map(jc_iser *r) {
+static int64_t r_read_map(jc_iser *r, int32_t unshared) {
   int32_t h = r_i32(r);
   char *name = r_cstr(r);
   int32_t n = r_i32(r);
@@ -1174,7 +1258,7 @@ static int64_t r_read_map(jc_iser *r) {
   }
   int64_t obj = (int64_t)(intptr_t)jc_alloc(k);
   jc_map_init(obj);
-  r_handle_set(r, h, obj);
+  r_handle_set_result(r, h, obj, unshared);
   for (int32_t i = 0; i < n; i++) {
     int64_t key = read_object(r, 0);
     int64_t val = read_object(r, 0);
@@ -1183,7 +1267,7 @@ static int64_t r_read_map(jc_iser *r) {
   return obj;
 }
 
-static int64_t r_read_set(jc_iser *r) {
+static int64_t r_read_set(jc_iser *r, int32_t unshared) {
   int32_t h = r_i32(r);
   char *name = r_cstr(r);
   int32_t n = r_i32(r);
@@ -1194,7 +1278,7 @@ static int64_t r_read_set(jc_iser *r) {
   }
   int64_t obj = (int64_t)(intptr_t)jc_alloc(k);
   jc_hashset_init(obj);
-  r_handle_set(r, h, obj);
+  r_handle_set_result(r, h, obj, unshared);
   for (int32_t i = 0; i < n; i++) {
     int64_t v = read_object(r, 0);
     jc_set_add(obj, v);
@@ -1223,7 +1307,72 @@ static ser_class_desc r_read_desc(jc_iser *r) {
   return d;
 }
 
-static int64_t r_read_object_data(jc_iser *r) {
+static void r_read_builtin_data(jc_iser *r, int64_t obj, ser_class_desc *d) {
+  switch (special_of(d->local)) {
+    case SP_LIST: {
+      jc_list_init(obj);
+      int32_t n = r_i32(r);
+      if (n < 0) {
+        ser_throw("java/io/StreamCorruptedException", "bad collection size");
+        return;
+      }
+      for (int32_t i = 0; i < n; i++) jc_list_add(obj, read_object(r, 0));
+      return;
+    }
+    case SP_MAP: {
+      jc_map_init(obj);
+      int32_t n = r_i32(r);
+      if (n < 0) {
+        ser_throw("java/io/StreamCorruptedException", "bad collection size");
+        return;
+      }
+      for (int32_t i = 0; i < n; i++) {
+        int64_t key = read_object(r, 0);
+        int64_t val = read_object(r, 0);
+        jc_map_put(obj, key, val);
+      }
+      return;
+    }
+    case SP_SET: {
+      jc_hashset_init(obj);
+      int32_t n = r_i32(r);
+      if (n < 0) {
+        ser_throw("java/io/StreamCorruptedException", "bad collection size");
+        return;
+      }
+      for (int32_t i = 0; i < n; i++) jc_set_add(obj, read_object(r, 0));
+      return;
+    }
+    case SP_DATE:
+    case SP_BOXED:
+      *(int64_t *)((char *)(intptr_t)obj + 8) = r_i64(r);
+      return;
+    case SP_BIGINT:
+    case SP_BIGDEC: {
+      int64_t s = r_jstr(r);
+      if (special_of(d->local) == SP_BIGDEC) jc_bigdec_init(obj, s);
+      else jc_bigint_init(obj, s);
+      return;
+    }
+    case SP_STRING: {
+      int32_t n = r_i32(r);
+      if (n < 0) {
+        ser_throw("java/io/StreamCorruptedException", "bad string length");
+        return;
+      }
+      jc_string *s = (jc_string *)(intptr_t)obj;
+      s->length = n;
+      s->hash = 0;
+      s->chars = (uint16_t *)GC_MALLOC(sizeof(uint16_t) * (size_t)(n > 0 ? n : 1));
+      for (int32_t i = 0; i < n; i++) s->chars[i] = (uint16_t)r_u16(r);
+      return;
+    }
+    default:
+      return;
+  }
+}
+
+static int64_t r_read_object_data(jc_iser *r, int32_t unshared) {
   int32_t h = r_i32(r);
   int32_t count = r_i32(r);
   if (count <= 0 || count > 256) {
@@ -1256,8 +1405,15 @@ static int64_t r_read_object_data(jc_iser *r) {
     }
   } else {
     obj = (int64_t)(intptr_t)jc_alloc(most->local);
+    jc_class *super_ns = descs[0].local != NULL ? descs[0].local->super : NULL;
+    if (super_ns != NULL && strcmp(super_ns->name, "java/lang/Object") != 0) {
+      if (!jc_reflect_call_ctor_noarg_on(super_ns, obj)) {
+        ser_throw("java/io/InvalidClassException", "no valid constructor");
+        return 0;
+      }
+    }
   }
-  r_handle_set(r, h, obj);
+  r_handle_set_result(r, h, obj, unshared);
   jc_read_ctx ctx;
   ctx.obj = obj;
   ctx.count = count;
@@ -1268,7 +1424,10 @@ static int64_t r_read_object_data(jc_iser *r) {
   for (int32_t i = 0; i < count; i++) {
     ser_class_desc *d = &descs[i];
     ctx.cur_index = i;
-    if ((d->flags & (CD_FLAG_CUSTOM | CD_FLAG_EXTERNAL)) != 0) {
+    if ((d->flags & CD_FLAG_BUILTIN) != 0) {
+      r_expect(r, TAG_DEFAULT_START);
+      r_read_builtin_data(r, obj, d);
+    } else if ((d->flags & (CD_FLAG_CUSTOM | CD_FLAG_EXTERNAL)) != 0) {
       r_expect(r, TAG_CUSTOM_START);
       int32_t ok;
       if ((d->flags & CD_FLAG_EXTERNAL) != 0) {
@@ -1290,14 +1449,31 @@ static int64_t r_read_object_data(jc_iser *r) {
   int64_t rv = 0;
   if (jc_reflect_call_obj0(most->local, obj, "readResolve", "()Ljava/lang/Object;", &rv)) {
     resolved = rv;
-    r_handle_set(r, h, resolved);
+    if (!unshared) r_handle_set(r, h, resolved);
   }
   return resolved;
 }
 
+static int64_t resolve_object(jc_iser *r, int64_t obj) {
+  if (obj == 0 || !r->replace_enabled) return obj;
+  jc_class *sk = jc_class_of(r->self);
+  int64_t rep = obj;
+  if (sk != NULL &&
+      jc_reflect_call_obj1_on(sk, r->self, "resolveObject",
+                              "(Ljava/lang/Object;)Ljava/lang/Object;", obj, &rep)) {
+    if (rep != obj) {
+      for (int32_t i = 0; i < r->hcount; i++) {
+        if (r->handles[i] == obj) r->handles[i] = rep;
+      }
+      return rep;
+    }
+  }
+  return obj;
+}
+
 static int64_t read_object(jc_iser *r, int32_t unshared) {
-  (void)unshared;
   if (r->closed) ser_throw_io("stream closed");
+  int64_t obj = 0;
   for (;;) {
     uint32_t tag = r_u8(r);
     switch (tag) {
@@ -1307,31 +1483,47 @@ static int64_t read_object(jc_iser *r, int32_t unshared) {
         r->hcount = 0;
         continue;
       case TAG_REF: {
+        if (unshared) {
+          ser_throw("java/io/InvalidObjectException",
+                    "cannot read back reference as unshared");
+          return 0;
+        }
         int32_t h = r_i32(r);
         return r_handle_obj(r, h);
       }
       case TAG_STRING:
-        return r_read_string(r);
+        obj = r_read_string(r, unshared);
+        break;
       case TAG_ARRAY:
-        return r_read_array(r);
+        obj = r_read_array(r, unshared);
+        break;
       case TAG_OBJECT:
-        return r_read_object_data(r);
+        obj = r_read_object_data(r, unshared);
+        break;
       case TAG_ENUM:
-        return r_read_enum(r);
+        obj = r_read_enum(r, unshared);
+        break;
       case TAG_BOXED:
-        return r_read_boxed(r);
+        obj = r_read_boxed(r, unshared);
+        break;
       case TAG_DATE:
-        return r_read_date(r);
+        obj = r_read_date(r, unshared);
+        break;
       case TAG_BIGINT:
-        return r_read_big(r, 0);
+        obj = r_read_big(r, 0, unshared);
+        break;
       case TAG_BIGDEC:
-        return r_read_big(r, 1);
+        obj = r_read_big(r, 1, unshared);
+        break;
       case TAG_LIST:
-        return r_read_list(r);
+        obj = r_read_list(r, unshared);
+        break;
       case TAG_MAP:
-        return r_read_map(r);
+        obj = r_read_map(r, unshared);
+        break;
       case TAG_SET:
-        return r_read_set(r);
+        obj = r_read_set(r, unshared);
+        break;
       default: {
         char msg[64];
         snprintf(msg, sizeof msg, "unknown token %u", tag);
@@ -1339,9 +1531,10 @@ static int64_t read_object(jc_iser *r, int32_t unshared) {
         return 0;
       }
     }
+    break;
   }
+  return resolve_object(r, obj);
 }
-
 void jc_ser_read_init_null(int64_t o) {
   if (o == 0) jc_throw_null();
   jc_iser *r = (jc_iser *)GC_MALLOC(sizeof(jc_iser));

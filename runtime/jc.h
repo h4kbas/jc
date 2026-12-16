@@ -2129,11 +2129,14 @@ int32_t jc_reflect_call_void1_on(jc_class *cls, int64_t obj, const char *name,
                                  const char *desc, int64_t arg);
 int32_t jc_reflect_call_obj0(jc_class *cls, int64_t obj, const char *name,
                              const char *desc, int64_t *out);
+int32_t jc_reflect_call_obj1_on(jc_class *cls, int64_t obj, const char *name,
+                                const char *desc, int64_t arg, int64_t *out);
 int32_t jc_reflect_has_method(jc_class *cls, const char *name, const char *desc,
                               int32_t supers);
 int32_t jc_reflect_static_field_value(jc_class *cls, const char *name,
                                       const char *desc, int64_t *out);
 int32_t jc_reflect_new_instance_noarg(jc_class *cls, int64_t *out);
+int32_t jc_reflect_call_ctor_noarg_on(jc_class *cls, int64_t obj);
 
 void jc_ser_write_init(int64_t o, int64_t out);
 void jc_ser_write_init_null(int64_t o);

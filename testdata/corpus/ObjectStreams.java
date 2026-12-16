@@ -181,6 +181,64 @@ public class ObjectStreams {
     }
   }
 
+  static class NonSerBase {
+    int x;
+
+    NonSerBase() {
+      x = 7;
+    }
+  }
+
+  static class NonSerSub extends NonSerBase implements Serializable {
+    private static final long serialVersionUID = 13L;
+    int y = 9;
+  }
+
+  static class MyList extends ArrayList<String> implements Serializable {
+    private static final long serialVersionUID = 14L;
+    int extra = 77;
+
+    MyList() {
+      super();
+    }
+  }
+
+  static class ReplacingOut extends ObjectOutputStream {
+    ReplacingOut(OutputStream out) throws IOException {
+      super(out);
+    }
+
+    void enableReplace() throws IOException {
+      enableReplaceObject(true);
+    }
+
+    protected Object replaceObject(Object obj) throws IOException {
+      if (obj instanceof Point) {
+        Point p = (Point) obj;
+        if (p.x == 1) return new Point(1001, p.y, p.label);
+      }
+      return obj;
+    }
+  }
+
+  static class ResolvingIn extends ObjectInputStream {
+    ResolvingIn(InputStream in) throws IOException {
+      super(in);
+    }
+
+    void enableResolve() throws IOException {
+      enableResolveObject(true);
+    }
+
+    protected Object resolveObject(Object obj) throws IOException {
+      if (obj instanceof Point) {
+        Point p = (Point) obj;
+        if (p.x == 1001) return new Point(3001, p.y, p.label);
+      }
+      return obj;
+    }
+  }
+
   enum Color { RED, GREEN, BLUE }
 
   public static void main(String[] args) throws Exception {
@@ -335,6 +393,67 @@ public class ObjectStreams {
     Object a2 = ri.readObject();
     Object a3 = ri.readObject();
     System.out.println("shared=" + (a1 == a2) + ":" + (a3 == a1) + ":" + a3);
+
+    // Non-serializable superclass constructors run during deserialization.
+    ByteArrayOutputStream nsb = new ByteArrayOutputStream();
+    ObjectOutputStream nso = new ObjectOutputStream(nsb);
+    nso.writeObject(new NonSerSub());
+    nso.close();
+    ObjectInputStream nsi = new ObjectInputStream(new ByteArrayInputStream(nsb.toByteArray()));
+    NonSerSub nss = (NonSerSub) nsi.readObject();
+    System.out.println("nonser=" + nss.x + "," + nss.y);
+
+    // Serializable subclasses of built-in collections keep inherited state.
+    ByteArrayOutputStream mlb = new ByteArrayOutputStream();
+    ObjectOutputStream mlo = new ObjectOutputStream(mlb);
+    MyList ml = new MyList();
+    ml.add("a");
+    ml.add("b");
+    mlo.writeObject(ml);
+    mlo.close();
+    ObjectInputStream mli = new ObjectInputStream(new ByteArrayInputStream(mlb.toByteArray()));
+    MyList mlr = (MyList) mli.readObject();
+    System.out.println("sublist=" + mlr.size() + ":" + mlr.get(0) + ":" + mlr.get(1) + ":" + mlr.extra);
+
+    // writeUTF rejects strings whose modified UTF-8 form exceeds 65535 bytes.
+    ByteArrayOutputStream utfBuf = new ByteArrayOutputStream();
+    ObjectOutputStream utfOut = new ObjectOutputStream(utfBuf);
+    StringBuilder big = new StringBuilder();
+    for (int i = 0; i < 40000; i++) big.append('\u00e9');
+    try {
+      utfOut.writeUTF(big.toString());
+      System.out.println("utfOverflow=no");
+    } catch (UTFDataFormatException e) {
+      System.out.println("utfOverflow=yes");
+    }
+
+    // readUnshared rejects back-references.
+    ByteArrayOutputStream usb = new ByteArrayOutputStream();
+    ObjectOutputStream uso = new ObjectOutputStream(usb);
+    Point up = new Point(3, 3, "u");
+    uso.writeObject(up);
+    uso.writeObject(up);
+    uso.close();
+    ObjectInputStream usi = new ObjectInputStream(new ByteArrayInputStream(usb.toByteArray()));
+    Point ur = (Point) usi.readUnshared();
+    try {
+      usi.readUnshared();
+      System.out.println("unshared=no");
+    } catch (InvalidObjectException e) {
+      System.out.println("unshared=yes:" + ur.x);
+    }
+
+    // enableReplaceObject and enableResolveObject hooks run during transfers.
+    ByteArrayOutputStream rsb = new ByteArrayOutputStream();
+    ReplacingOut rso = new ReplacingOut(rsb);
+    rso.enableReplace();
+    rso.writeObject(new Point(1, 2, "r"));
+    rso.close();
+    ResolvingIn rsi = new ResolvingIn(new ByteArrayInputStream(rsb.toByteArray()));
+    rsi.enableResolve();
+    Point rr = (Point) rsi.readObject();
+    System.out.println("hooks=" + rr.x + "," + rr.y + "," + rr.label);
+
     System.out.println("console=" + (System.console() == null));
   }
 }

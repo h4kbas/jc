@@ -199,7 +199,8 @@ Runtime classes:
   `Console`/`System.console()`, `IOException`/`FileNotFoundException`/
   `EOFException`/`SyncFailedException`, `ObjectOutputStream`/
   `ObjectInputStream` (native jc stream format with class descriptors,
-  `serialVersionUID`, handles/cycles, custom hooks and `Externalizable`),
+  `serialVersionUID`, handles/cycles, custom hooks, `Externalizable`,
+  replace/resolve hooks and `readUnshared` back-reference checks),
   `ObjectStreamClass`/`ObjectStreamField`, `String.getBytes`,
   `new String(byte[])`
 - `java.util`: `ArrayList` (full list surface), `HashMap`,

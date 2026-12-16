@@ -606,6 +606,8 @@ func (w *World) Reachable(entry *MethodInfo) error {
 			{"readObjectNoData", "()V"},
 			{"writeExternal", "(Ljava/io/ObjectOutput;)V"},
 			{"readExternal", "(Ljava/io/ObjectInput;)V"},
+			{"replaceObject", "(Ljava/lang/Object;)Ljava/lang/Object;"},
+			{"resolveObject", "(Ljava/lang/Object;)Ljava/lang/Object;"},
 		}
 		for _, name := range w.Order {
 			ci := w.Classes[name]
@@ -620,6 +622,19 @@ func (w *World) Reachable(entry *MethodInfo) error {
 			if w.classImplements(ci, "java/io/Externalizable") {
 				if mi, ok := ci.Methods["<init>()V"]; ok && !mi.Static && !mi.Abstract {
 					add(mi)
+				}
+			}
+			if w.classImplements(ci, "java/io/Serializable") || w.classExtendsName(ci, "java/lang/Enum") {
+				for sup := ci.Sup; sup != nil; sup = sup.Sup {
+					if w.classImplements(sup, "java/io/Serializable") || w.classExtendsName(sup, "java/lang/Enum") {
+						continue
+					}
+					if sup.CF != nil {
+						if mi, ok := sup.Methods["<init>()V"]; ok && !mi.Static && !mi.Abstract {
+							add(mi)
+						}
+					}
+					break
 				}
 			}
 		}
