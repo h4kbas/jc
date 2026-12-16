@@ -56,7 +56,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/SuppressedExceptions.java` | 5 classes | Java 8 | exact stdout | construction/fillInStackTrace capture, overrides, cause, suppressed exceptions, try-with-resources close order |
 | `testdata/corpus/NioFiles.java` | 9 classes | Java 8 | exact stdout | `Files.lines/list/walk`, `newInputStream`/`newOutputStream`, `File.toPath`, `Path.relativize`, `Stream.reduce`, try-with-resources |
 | `testdata/corpus/ReflectionTypes.java` | 5 classes | Java 8 | exact stdout | method/constructor/field types, primitive classes, `Array.newInstance/get/set`, `getComponentType` |
-| `testdata/corpus/Nestmates.java` | 14 classes | Java 17 | exact stdout | nestmate private access and reflection access checks, `getNestHost`/`getNestMembers`/`isNestmateOf`, inner/enclosing metadata, synthetic/bridge flags |
+| `testdata/corpus/Nestmates.java` | 15 classes | Java 17 | exact stdout | nestmate private access and reflection access checks, `getNestHost`/`getNestMembers`/`isNestmateOf`, inner/enclosing metadata, synthetic/bridge/abstract/default flags, public constructor filtering, array modifiers |
 | `testdata/corpus/MapScale.java` | 2 classes | Java 8 | exact stdout | 5000-entry `HashMap` inserts/lookups/removals, `HashSet` de-duplication, `ConcurrentHashMap`, `Properties`, insertion order |
 | `testdata/corpus/TreeRanges.java` | 2 classes | Java 8 | exact stdout | `TreeMap.subMap`/`headMap`/`tailMap` with inclusive flags, `descendingMap`, natural and `String` keys |
 | `testdata/corpus/TreeViewMutation.java` | 2 classes | Java 8 | exact stdout | live `TreeMap` view writes, range checks, removals, clears, nested and descending views |

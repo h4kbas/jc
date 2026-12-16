@@ -30,6 +30,7 @@ public class Nestmates {
   interface Box<T> {
     T value();
     default String extra() { return "default"; }
+    private int priv() { return 3; }
   }
 
   static class StringBox implements Box<String> {
@@ -57,6 +58,12 @@ public class Nestmates {
 
   private static class PrivateCtor {
     private PrivateCtor() {}
+  }
+
+  public static class CtorVisibility {
+    public CtorVisibility() {}
+    protected CtorVisibility(int v) {}
+    private CtorVisibility(String s) {}
   }
 
   static class ArrayModel {
@@ -163,6 +170,22 @@ public class Nestmates {
     System.out.println("fieldFlags=" + Inner.class.getDeclaredFields().length + "," + synthFields);
     System.out.println("arrays=" + ArrayModel.class.getDeclaredField("values").getType().getSimpleName()
         + "," + String[].class.getSimpleName() + "," + (String[].class.getModifiers() == int.class.getModifiers()));
+    System.out.println("arrayMods=" + String[].class.getModifiers() + "," + PrivateCtor[].class.getModifiers()
+        + "," + Member[].class.getModifiers() + "," + PrivateCtor[][].class.getModifiers());
+
+    Constructor<?>[] publicCtors = CtorVisibility.class.getConstructors();
+    Constructor<?>[] declaredCtors = CtorVisibility.class.getDeclaredConstructors();
+    System.out.println("ctorLists=" + publicCtors.length + "," + declaredCtors.length);
+
+    Method boxPriv = Box.class.getDeclaredMethod("priv");
+    boolean hasAbstract = false;
+    for (Method m : Box.class.getDeclaredMethods()) {
+      if (m.getName().equals("value") && !m.isDefault() && Modifier.isAbstract(m.getModifiers())) {
+        hasAbstract = true;
+      }
+    }
+    System.out.println("interfaceMethods=" + Box.class.getDeclaredMethods().length
+        + ",abstract:" + hasAbstract + ",privDefault:" + boxPriv.isDefault());
   }
 }
 

@@ -1738,6 +1738,7 @@ int64_t jc_reflect_getDeclaredMethod(int64_t cls, int64_t name, int64_t params);
 int64_t jc_reflect_getMethod(int64_t cls, int64_t name, int64_t params);
 int64_t jc_reflect_getDeclaredConstructor(int64_t cls, int64_t params);
 int64_t jc_reflect_getDeclaredMethods(int64_t cls);
+int64_t jc_reflect_getConstructors(int64_t cls);
 int64_t jc_reflect_getDeclaredConstructors(int64_t cls);
 int64_t jc_reflect_getDeclaredField(int64_t cls, int64_t name);
 int64_t jc_reflect_getField(int64_t cls, int64_t name);

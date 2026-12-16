@@ -1389,7 +1389,9 @@ func buildIntrinsics() map[string]*Intrinsic {
 		"java/lang/ClassNotFoundException", "java/lang/NoSuchMethodException",
 		"java/lang/NoSuchFieldException", "java/lang/IllegalAccessException",
 		"java/lang/InstantiationException", "java/lang/InvocationTargetException",
-		"[Ljava/lang/Class;"}
+		"[Ljava/lang/Class;", "java/lang/Boolean", "java/lang/Byte",
+		"java/lang/Character", "java/lang/Short", "java/lang/Integer",
+		"java/lang/Long", "java/lang/Float", "java/lang/Double"}
 	rf := func(owner, name, desc, sym, ret string, params ...string) {
 		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
 			Params: append([]string{"i64"}, params...), Instance: true, Requires: reflReq})
@@ -1498,7 +1500,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	// java.lang.reflect.Array (enough for libraries that inspect array lengths)
 	add("java/lang/reflect/Array", "getLength", "(Ljava/lang/Object;)I", &Intrinsic{Sym: "jc_arraylength", Ret: "i32", Params: []string{"i64"}})
 	add("java/lang/reflect/Array", "get", "(Ljava/lang/Object;I)Ljava/lang/Object;", &Intrinsic{Sym: "jc_reflect_array_get", Ret: "i64", Params: []string{"i64", "i32"}})
-	rf("java/lang/Class", "getConstructors", "()[Ljava/lang/reflect/Constructor;", "jc_reflect_getDeclaredConstructors", "i64")
+	rf("java/lang/Class", "getConstructors", "()[Ljava/lang/reflect/Constructor;", "jc_reflect_getConstructors", "i64")
 	rf("java/lang/Class", "getDeclaredConstructors", "()[Ljava/lang/reflect/Constructor;", "jc_reflect_getDeclaredConstructors", "i64")
 	add("java/lang/Class", "getClassLoader", "()Ljava/lang/ClassLoader;", &Intrinsic{Sym: "jc_classloader_getSystem", Ret: "i64", Requires: []string{"java/lang/ClassLoader"}})
 	add("java/lang/reflect/Modifier", "isStatic", "(I)Z", &Intrinsic{Sym: "jc_modifier_isStatic", Ret: "i32", Params: []string{"i32"}})

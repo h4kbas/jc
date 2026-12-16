@@ -1449,6 +1449,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_reflect_getMethod", "i64", []string{"i64", "i64", "i64"}},
 		{"jc_reflect_getDeclaredConstructor", "i64", []string{"i64", "i64"}},
 		{"jc_reflect_getDeclaredMethods", "i64", []string{"i64"}},
+		{"jc_reflect_getConstructors", "i64", []string{"i64"}},
 		{"jc_reflect_getDeclaredConstructors", "i64", []string{"i64"}},
 		{"jc_reflect_getDeclaredField", "i64", []string{"i64", "i64"}},
 		{"jc_reflect_getField", "i64", []string{"i64", "i64"}},

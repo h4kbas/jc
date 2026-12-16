@@ -225,7 +225,7 @@ static int32_t class_accessible(jc_class *k, jc_class *caller) {
   return 0;
 }
 
-static int32_t member_accessible(jc_member *m, jc_class *caller) {
+static int32_t member_accessible(jc_member *m, jc_class *caller, jc_class *receiver_cls) {
   if (m->accessible || caller == NULL) return 1;
   if (!class_accessible(m->cls, caller)) return 0;
   uint16_t flags = (uint16_t)m->access;
@@ -235,13 +235,18 @@ static int32_t member_accessible(jc_member *m, jc_class *caller) {
   }
   int32_t same_pkg = same_package_name(m->cls->name, caller->name);
   if (flags & 0x0004) { /* protected */
-    return same_pkg || class_is_subclass_of(caller, m->cls);
+    if (same_pkg) return 1;
+    if (!class_is_subclass_of(caller, m->cls)) return 0;
+    /* A protected instance member accessed from another package is only
+     * accessible through a receiver that is the caller or a subtype of it. */
+    if (receiver_cls != NULL && !class_is_subclass_of(receiver_cls, caller)) return 0;
+    return 1;
   }
   return same_pkg;
 }
 
-static void check_member_access(jc_member *m, jc_class *caller) {
-  if (member_accessible(m, caller)) return;
+static void check_member_access(jc_member *m, jc_class *caller, jc_class *receiver_cls) {
+  if (member_accessible(m, caller, receiver_cls)) return;
   char msg[256];
   snprintf(msg, sizeof msg, "%s cannot access member %s of %s",
            caller != NULL ? caller->name : "<unknown>", m->name,
@@ -358,17 +363,27 @@ int64_t jc_reflect_getDeclaredMethods(int64_t cls) {
   return member_array("[Ljava/lang/reflect/Method;", items, n);
 }
 
-int64_t jc_reflect_getDeclaredConstructors(int64_t cls) {
+static int64_t constructors_array(int64_t cls, int32_t public_only) {
   if (cls == 0) jc_throw_null();
   const jc_reflect_class *rc = find_class((jc_class *)(intptr_t)cls);
   if (rc == NULL) return member_array("[Ljava/lang/reflect/Constructor;", NULL, 0);
   int64_t *items = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)(rc->mcount > 0 ? rc->mcount : 1));
   int32_t n = 0;
   for (int32_t i = 0; i < rc->mcount; i++) {
-    if (!rc->methods[i].ctor) continue;
-    items[n++] = make_method(rc, &rc->methods[i]);
+    const jc_reflect_method *rm = &rc->methods[i];
+    if (!rm->ctor) continue;
+    if (public_only && !(rm->access & 0x0001)) continue;
+    items[n++] = make_method(rc, rm);
   }
   return member_array("[Ljava/lang/reflect/Constructor;", items, n);
+}
+
+int64_t jc_reflect_getDeclaredConstructors(int64_t cls) {
+  return constructors_array(cls, 0);
+}
+
+int64_t jc_reflect_getConstructors(int64_t cls) {
+  return constructors_array(cls, 1);
 }
 
 int64_t jc_reflect_getDeclaredFields(int64_t cls) {
@@ -522,7 +537,9 @@ int64_t jc_reflect_method_invoke_caller(int64_t method, int64_t receiver, int64_
                                              jc_class *caller) {
   jc_member *m = member_of(method);
   if (m->kind != 0) throw_reflective("java/lang/IllegalArgumentException", "not a method");
-  check_member_access(m, caller);
+  jc_class *receiver_cls = NULL;
+  if (!(m->access & 0x0008) && receiver != 0) receiver_cls = jc_class_of(receiver);
+  check_member_access(m, caller, receiver_cls);
   if (m->access & 0x0008) ensure_class(m->cls);
   int64_t argv[8];
   int32_t n = build_args(m, args, receiver, argv);
@@ -537,7 +554,7 @@ int64_t jc_reflect_method_invoke(int64_t method, int64_t receiver, int64_t args)
 int64_t jc_reflect_constructor_newInstance_caller(int64_t ctor, int64_t args, jc_class *caller) {
   jc_member *m = member_of(ctor);
   if (m->kind != 1) throw_reflective("java/lang/IllegalArgumentException", "not a constructor");
-  check_member_access(m, caller);
+  check_member_access(m, caller, m->cls);
   ensure_class(m->cls);
   jc_object *obj = (jc_object *)jc_alloc(m->cls);
   int64_t argv[8];
@@ -576,7 +593,9 @@ int64_t jc_reflect_class_newInstance(int64_t cls) {
 int64_t jc_reflect_field_get_caller(int64_t field, int64_t receiver, jc_class *caller) {
   jc_member *m = member_of(field);
   if (m->kind != 2) throw_reflective("java/lang/IllegalArgumentException", "not a field");
-  check_member_access(m, caller);
+  jc_class *receiver_cls = NULL;
+  if (!(m->access & 0x0008) && receiver != 0) receiver_cls = jc_class_of(receiver);
+  check_member_access(m, caller, receiver_cls);
   int64_t raw;
   if (m->access & 0x0008) {
     ensure_class(m->cls);
@@ -598,7 +617,9 @@ void jc_reflect_field_set_caller(int64_t field, int64_t receiver, int64_t value,
                                  jc_class *caller) {
   jc_member *m = member_of(field);
   if (m->kind != 2) throw_reflective("java/lang/IllegalArgumentException", "not a field");
-  check_member_access(m, caller);
+  jc_class *receiver_cls = NULL;
+  if (!(m->access & 0x0008) && receiver != 0) receiver_cls = jc_class_of(receiver);
+  check_member_access(m, caller, receiver_cls);
   const char *d = m->desc;
   char kind = (d[0] == '[' || d[0] == 'L') ? 'L' : d[0];
   int64_t raw = arg_to_raw(kind, value);
@@ -651,11 +672,19 @@ int64_t jc_class_getSimpleName(int64_t cls) {
   return class_simple_name((jc_class *)(intptr_t)cls);
 }
 
+static int32_t class_modifier_flags(jc_class *k) {
+  if (k == NULL) return 0;
+  if (k->kind == JC_KIND_ARRAY) {
+    int32_t visibility = k->component != NULL ? (class_modifier_flags(k->component) & 0x0007) : 0x0001;
+    return visibility | 0x0410; /* final | abstract */
+  }
+  if (k->kind == JC_KIND_PRIMITIVE || jc_class_isPrimitive((int64_t)(intptr_t)k)) return 0x411;
+  return (int32_t)(k->access_flags & 0x7E1F);
+}
+
 int32_t jc_class_getModifiers(int64_t cls) {
   if (cls == 0) jc_throw_null();
-  jc_class *k = (jc_class *)(intptr_t)cls;
-  if (k->kind == JC_KIND_ARRAY || jc_class_isPrimitive(cls)) return 0x411;
-  return (int32_t)(k->access_flags & 0x7E1F);
+  return class_modifier_flags((jc_class *)(intptr_t)cls);
 }
 
 int32_t jc_class_isSynthetic(int64_t cls) {
@@ -1098,7 +1127,8 @@ int32_t jc_reflect_member_isVarArgs(int64_t member) {
 int32_t jc_reflect_member_isDefault(int64_t member) {
   jc_member *m = member_of(member);
   if (m->kind != 0) return 0;
-  if (m->access & (0x0008 | 0x0400)) return 0;
+  if (m->access & (0x0008 | 0x0400)) return 0; /* static or abstract */
+  if (!(m->access & 0x0001)) return 0;         /* default methods are public */
   return m->cls != NULL && (m->cls->access_flags & 0x0200) != 0;
 }
 
