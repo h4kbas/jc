@@ -1330,6 +1330,7 @@ separators=/,:,/
 copyMove=hello,false,true
 basic=5,true,false,false,false,true,basic,5,1000000000000,2000,1000000000
 posix=rw-------,rw-------,rw-------,true,true
+dosSupported=true
 dos=false,false,false,false
 dosSet=true,true,true,true
 dosReset=false,false
@@ -1349,10 +1350,12 @@ deleted=true done
 relativization and case sensitivity (`Path` equality and glob matching),
 glob `**`, brace alternation and directory-aware `PathMatcher` behavior,
 POSIX permissions and `FileTime`, POSIX/DOS attributes including DOS setters
-and `setAttribute`, `Files.createDirectories` error types, symbolic links with
-`LinkOption.NOFOLLOW_LINKS`, `Files.copy`/`move` options, attribute views,
-and polling `WatchService` create/delete events. `TestCorpus/FilesystemSemantics`
-requires byte-identical output with HotSpot on the host platform.
+and `setAttribute` where the host provider supports DOS views (Linux and
+Windows; macOS rejects them like HotSpot), `Files.createDirectories` error
+types, symbolic links with `LinkOption.NOFOLLOW_LINKS`, `Files.copy`/`move`
+options, attribute views, and polling `WatchService` create/delete events.
+`TestCorpus/FilesystemSemantics` requires byte-identical output with HotSpot
+on the host platform.
 
 ## Reflection types and arrays (W5)
 

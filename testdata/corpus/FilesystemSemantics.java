@@ -97,23 +97,47 @@ public class FilesystemSemantics {
         + "," + PosixFilePermissions.toString(Files.getPosixFilePermissions(file))
         + "," + PosixFilePermissions.toString(posix.permissions())
         + "," + (posix.owner() != null) + "," + (posix.group() != null));
-    DosFileAttributes dos = Files.readAttributes(file, DosFileAttributes.class);
-    System.out.println("dos=" + dos.isHidden() + "," + dos.isReadOnly()
-        + "," + dos.isArchive() + "," + dos.isSystem());
-    DosFileAttributeView dosView = Files.getFileAttributeView(file, DosFileAttributeView.class);
-    dosView.setHidden(true);
-    dosView.setArchive(true);
-    DosFileAttributes dosSet = Files.readAttributes(file, DosFileAttributes.class);
-    System.out.println("dosSet=" + dosSet.isHidden() + "," + dosSet.isArchive()
-        + "," + Files.getAttribute(file, "dos:hidden")
-        + "," + Files.getAttribute(file, "dos:archive"));
-    dosView.setHidden(false);
-    dosView.setArchive(false);
-    DosFileAttributes dosReset = Files.readAttributes(file, DosFileAttributes.class);
-    System.out.println("dosReset=" + dosReset.isHidden() + "," + dosReset.isArchive());
-    Files.setAttribute(file, "dos:system", true);
-    System.out.println("dosAttr=" + Files.getAttribute(file, "dos:system"));
-    Files.setAttribute(file, "dos:system", false);
+    boolean dosSupported = FileSystems.getDefault().supportedFileAttributeViews().contains("dos");
+    System.out.println("dosSupported=" + dosSupported);
+    if (dosSupported) {
+      DosFileAttributes dos = Files.readAttributes(file, DosFileAttributes.class);
+      System.out.println("dos=" + dos.isHidden() + "," + dos.isReadOnly()
+          + "," + dos.isArchive() + "," + dos.isSystem());
+      DosFileAttributeView dosView = Files.getFileAttributeView(file, DosFileAttributeView.class);
+      dosView.setHidden(true);
+      dosView.setArchive(true);
+      DosFileAttributes dosSet = Files.readAttributes(file, DosFileAttributes.class);
+      System.out.println("dosSet=" + dosSet.isHidden() + "," + dosSet.isArchive()
+          + "," + Files.getAttribute(file, "dos:hidden")
+          + "," + Files.getAttribute(file, "dos:archive"));
+      dosView.setHidden(false);
+      dosView.setArchive(false);
+      DosFileAttributes dosReset = Files.readAttributes(file, DosFileAttributes.class);
+      System.out.println("dosReset=" + dosReset.isHidden() + "," + dosReset.isArchive());
+      Files.setAttribute(file, "dos:system", true);
+      System.out.println("dosAttr=" + Files.getAttribute(file, "dos:system"));
+      Files.setAttribute(file, "dos:system", false);
+    } else {
+      System.out.println("dosView=" + Files.getFileAttributeView(file, DosFileAttributeView.class));
+      try {
+        Files.readAttributes(file, DosFileAttributes.class);
+        System.out.println("dosRead=none");
+      } catch (Exception e) {
+        System.out.println("dosRead=" + e.getClass().getName());
+      }
+      try {
+        Files.getAttribute(file, "dos:hidden");
+        System.out.println("dosGet=none");
+      } catch (Exception e) {
+        System.out.println("dosGet=" + e.getClass().getName());
+      }
+      try {
+        Files.setAttribute(file, "dos:hidden", true);
+        System.out.println("dosSetAttr=none");
+      } catch (Exception e) {
+        System.out.println("dosSetAttr=" + e.getClass().getName());
+      }
+    }
     try {
       Files.createDirectories(file.resolve("sub"));
       System.out.println("createDirs=none");

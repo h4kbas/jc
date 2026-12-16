@@ -317,7 +317,8 @@ Runtime classes:
   `readAttributes` (`BasicFileAttributes`/`PosixFileAttributes`/
   `DosFileAttributes`, `FileTime`, `fileKey`, `isSymbolicLink`/`isOther`),
   POSIX permission get/set and `PosixFilePermissions`, DOS attribute view
-  emulation on POSIX and native attributes on Windows, attribute views and
+  emulation on Linux and native attributes on Windows (unsupported on macOS
+  like the HotSpot provider), attribute views and
   `getAttribute`/`setAttribute`, plus default polling `WatchService`/`WatchKey`/
   `WatchEvent` create/delete/modify events. `Charset` names and
   `StandardCharsets` constants, `String.getBytes(Charset)`/`new

@@ -31,12 +31,13 @@
 #include <grp.h>
 #if defined(__linux__)
 #include <sys/xattr.h>
-#elif defined(__APPLE__)
-/* Zig's macOS target ships without sys/xattr.h; declare the libc entry points. */
-#define JC_XATTR_NOFOLLOW 0x0001
-extern ssize_t getxattr(const char *, const char *, void *, size_t, unsigned int, int);
-extern int setxattr(const char *, const char *, const void *, size_t, unsigned int, int);
 #endif
+#endif
+
+#if defined(_WIN32) || defined(__linux__)
+#define JC_HAVE_DOS_ATTRS 1
+#else
+#define JC_HAVE_DOS_ATTRS 0
 #endif
 
 #ifndef S_ISDIR
@@ -310,9 +311,10 @@ static int fs_is_hidden(const char *path) {
 #endif
 }
 
-/* DOS attributes use native Windows flags and the JDK's user.DOSATTRIB xattr
-   convention on Unix providers. Internal bits: 1=readonly, 2=hidden,
+/* DOS attributes use native Windows flags and the Linux provider's
+   user.DOSATTRIB xattr convention. Internal bits: 1=readonly, 2=hidden,
    4=archive, 8=system; the xattr stores Windows' bits (archive is 0x20). */
+#if defined(__linux__)
 static int dos_internal_to_xattr(int flags) {
   int v = 0;
   if (flags & 1) v |= 0x01;
@@ -330,6 +332,7 @@ static int dos_xattr_to_internal(int v) {
   if (v & 0x20) flags |= 4;
   return flags;
 }
+#endif
 
 static int fs_read_dos_flags(const char *path, int follow) {
 #ifdef _WIN32
@@ -342,15 +345,10 @@ static int fs_read_dos_flags(const char *path, int follow) {
     if (attr & FILE_ATTRIBUTE_SYSTEM) f |= 8;
   }
   return f;
-#elif defined(__linux__) || defined(__APPLE__)
+#elif defined(__linux__)
   char buf[64];
-#if defined(__APPLE__)
-  ssize_t n = getxattr(path, "user.DOSATTRIB", buf, sizeof buf - 1, 0,
-                       follow ? 0 : JC_XATTR_NOFOLLOW);
-#else
   ssize_t n = follow ? getxattr(path, "user.DOSATTRIB", buf, sizeof buf - 1)
                      : lgetxattr(path, "user.DOSATTRIB", buf, sizeof buf - 1);
-#endif
   if (n <= 0) return 0;
   buf[n] = 0;
   const char *p = buf;
@@ -375,18 +373,13 @@ static int fs_write_dos_flags(const char *path, int flags, int follow) {
   if (flags & 4) attr |= FILE_ATTRIBUTE_ARCHIVE;
   if (flags & 8) attr |= FILE_ATTRIBUTE_SYSTEM;
   return SetFileAttributesA(path, attr) ? 0 : -1;
-#elif defined(__linux__) || defined(__APPLE__)
+#elif defined(__linux__)
   char buf[32];
   int len = snprintf(buf, sizeof buf, "0x%x", dos_internal_to_xattr(flags));
   if (len < 0) return -1;
   size_t sz = (size_t)len + 1;
-#if defined(__APPLE__)
-  return setxattr(path, "user.DOSATTRIB", buf, sz, 0,
-                  follow ? 0 : JC_XATTR_NOFOLLOW);
-#else
   return follow ? setxattr(path, "user.DOSATTRIB", buf, sz, 0)
                 : lsetxattr(path, "user.DOSATTRIB", buf, sz, 0);
-#endif
 #else
   (void)path; (void)flags; (void)follow;
   return 0;
@@ -1930,7 +1923,12 @@ int64_t jc_files_readAttributes(int64_t p, int64_t typeClass, int64_t opts) {
       return 0;
 #endif
     } else if (strcmp(want, "java/nio/file/attribute/DosFileAttributes") == 0) {
-      /* supported on Windows and emulated on POSIX like the JDK provider */
+#if JC_HAVE_DOS_ATTRS
+      /* supported natively on Windows and by the Linux provider */
+#else
+      fs_throw_unsupported("dos attributes not supported");
+      return 0;
+#endif
     } else if (strcmp(want, "java/nio/file/attribute/BasicFileAttributes") == 0) {
       want = NULL;
     }
@@ -2046,6 +2044,12 @@ int64_t jc_files_setAttribute(int64_t p, int64_t nameObj, int64_t value, int64_t
     view = attr;
     name = colon + 1;
   }
+#if !JC_HAVE_DOS_ATTRS
+  if (strcmp(view, "dos") == 0) {
+    fs_throw_unsupported("dos attributes not supported");
+    return p;
+  }
+#endif
   char *path = path_cstr(p);
   if (strcmp(name, "lastModifiedTime") == 0) {
     if (value == 0) jc_throw_null();
@@ -2197,7 +2201,11 @@ int64_t jc_files_getFileAttributeView(int64_t p, int64_t typeClass, int64_t opts
 #endif
   }
   if (strcmp(n, "java/nio/file/attribute/DosFileAttributeView") == 0) {
+#if JC_HAVE_DOS_ATTRS
     return new_attr_view(p, opts, n);
+#else
+    return 0;
+#endif
   }
   if (strcmp(n, "java/nio/file/attribute/FileOwnerAttributeView") == 0)
     return new_attr_view(p, opts, n);
@@ -2231,7 +2239,14 @@ int64_t jc_fs_view_read(int64_t view) {
   const char *n = k ? k->name : "";
   const char *cls = "java/nio/file/attribute/BasicFileAttributes";
   if (strstr(n, "Posix")) cls = "java/nio/file/attribute/PosixFileAttributes";
-  else if (strstr(n, "Dos")) cls = "java/nio/file/attribute/DosFileAttributes";
+  else if (strstr(n, "Dos")) {
+#if JC_HAVE_DOS_ATTRS
+    cls = "java/nio/file/attribute/DosFileAttributes";
+#else
+    fs_throw_unsupported("dos attributes not supported");
+    return 0;
+#endif
+  }
   int64_t obj = attrs_for_path(path, view_follow(view), cls);
   if (obj == 0) {
     fs_throw_nofile(path);
@@ -2270,6 +2285,10 @@ int64_t jc_fs_view_getOwner(int64_t view) {
 }
 
 void jc_fs_view_setDos(int64_t view, int32_t value, int32_t which) {
+#if !JC_HAVE_DOS_ATTRS
+  (void)view; (void)value; (void)which;
+  fs_throw_unsupported("dos attributes not supported");
+#else
   int64_t p = view_path(view);
   char *path = path_cstr(p);
   int follow = view_follow(view);
@@ -2286,6 +2305,7 @@ void jc_fs_view_setDos(int64_t view, int32_t value, int32_t which) {
   if (value) flags |= bit; else flags &= ~bit;
   if (fs_write_dos_flags(path, flags, follow) != 0)
     fs_throw_io("cannot set dos attributes");
+#endif
 }
 
 int64_t jc_fs_enum_values(int32_t group) {
@@ -2568,6 +2588,9 @@ int64_t jc_filesystem_supportedViews(int64_t fs) {
 #else
   jc_set_add(set, fs_str("posix"));
   jc_set_add(set, fs_str("unix"));
+#if defined(__linux__)
+  jc_set_add(set, fs_str("dos"));
+#endif
 #endif
   jc_set_add(set, fs_str("owner"));
   return set;
