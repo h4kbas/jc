@@ -76,6 +76,10 @@ public class RefBasics {
         }
     }
 
+    static class InheritedMaker extends Thread {
+        public void run() { makeInherited(); }
+    }
+
     public static void main(String[] args) throws Exception {
         ReferenceQueue<Object> q = new ReferenceQueue<>();
         WeakReference<Object> w = makeWeak(q);
@@ -93,7 +97,9 @@ public class RefBasics {
         waiter.start();
         Thread.sleep(50);
 
-        makeInherited();
+        InheritedMaker maker = new InheritedMaker();
+        maker.start();
+        maker.join();
         for (int i = 0; i < 100; i++) {
             System.gc();
             System.runFinalization();
