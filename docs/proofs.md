@@ -514,6 +514,32 @@ the reflection registry (so using `ServiceLoader` also enables the reflection
 reachability expansion). `TestCorpus/Resources` and `TestCorpus/Services`
 require identical output from HotSpot.
 
+## ClassLoader hierarchy and URL/jar loaders (W5)
+
+```
+$ ./build/jc build -cp helper -main Main -o cl main && ./cl helper helper.jar
+sys=true sysParent=true sysParentRoot=true
+dfltParent=true nullParent=true explicitParent=true
+loaded=Helper same=true now=true cl=true
+missing=ClassNotFoundException
+load=Helper overrideLoad=Helper
+wrong=NoClassDefFoundError bad=ClassFormatError defined=Helper cl=true dup=LinkageError
+findRes=true data=data-here overrideRes=direct:x
+dirClass=Helper urls=1 cl=true dirRes=true data=data-here
+jarClass=Helper urls=1 cl=true jarRes=true data=jar-data jarAll=1
+```
+
+Custom `ClassLoader` subclasses delegate to their parent and dispatch overridden
+`loadClass`, `findClass` and resource methods back into compiled Java code.
+`defineClass` validates the class-file structure, requested name and compiled
+bytes, then tracks defined names per loader for duplicate `LinkageError`
+detection. `URLClassLoader` searches directory and jar URLs for class bytes and
+resources; jar resources are read with the existing zip reader. Resources
+embedded from the build classpath carry their `file:`/`jar:file:` origin URL so
+`Class.getResource` and `ClassLoader.getResource` return a URL whose stream
+opens while returning the embedded bytes for `getResourceAsStream`.
+`TestClassLoaderHierarchy` compares every printed line with HotSpot.
+
 ## java.util.concurrent subset (W2 follow-up)
 
 ```
@@ -1954,19 +1980,50 @@ thread, and manual `clear`/`enqueue`.
 ## Bytecode verifier (W1)
 
 `internal/compile/verify.go` validates methods before lowering. For class-file
-versions 51+ (and version 50 when a `StackMapTable` is present) it parses and
-validates every stack map frame, installs declared frames as authoritative,
-checks fallthrough/branch/exception-handler frame assignability, and verifies
-every instruction including framed dead code. It tracks full JVM verification
-types for locals and operand stack (including category-2 slots, uninitialized
-objects/`uninitializedThis`, array element types and reference assignability),
-enforces `max_locals`/`max_stack`, and requires stack map frames at branch
-targets, handlers and instructions after unconditional transfers. Older class
-files use reachable dataflow inference with type merging; unreachable legacy
-instructions are not lowered. `go test ./internal/compile` covers valid and
-malformed StackMapTables, branch/handler type mismatches, local type checks,
-uninitialized-object rules, unreachable code, stack/local limits and legacy
-version 49/50 behavior.
+versions 51+ (and version 50 when a `StackMapTable` is present without legacy
+subroutines) it parses and validates every stack map frame, installs declared
+frames as authoritative, checks fallthrough/branch/exception-handler frame
+assignability, and verifies every instruction including framed dead code. It
+tracks full JVM verification types for locals and operand stack (including
+category-2 slots, uninitialized objects/`uninitializedThis`, array element
+types and reference assignability), enforces `max_locals`/`max_stack`, and
+requires stack map frames at branch targets, handlers and instructions after
+unconditional transfers. Older class files use reachable dataflow inference
+with type merging; unreachable legacy instructions are not lowered. Legacy
+`jsr`/`jsr_w`/`ret` subroutines are verified with a return-address
+verification type and lowered using return-address tokens and a dispatch at
+`ret`, while class files version 51+ reject them like HotSpot. Wide local
+loads/stores, `wide iinc` (signed 16-bit delta) and `wide ret` are decoded and
+lowered; reserved opcodes and malformed `invokeinterface`/`invokedynamic`
+trailing bytes fail decoding, and the verifier checks the `invokeinterface`
+argument-slot count (including the receiver and category-2 parameters) against
+the resolved method descriptor. The class-file parser rejects unknown or
+version-mismatched constant-pool tags, malformed references, invalid
+`MethodHandle` kinds, and long/double entries without their second slot.
+`go test ./internal/compile` covers valid and malformed StackMapTables,
+branch/handler type mismatches, local type checks, uninitialized-object rules,
+unreachable code, stack/local limits and legacy version 49/50 behavior,
+including `jsr`/`ret` and wide `ret`.
+
+`TestBytecodeConformance` in `internal/e2e` generates class files for the
+edge-case corpus and diffs each valid class against HotSpot (`java
+-Xverify:all`) and native `jc` stdout: class-file versions 45.3 through 52,
+shared `jsr`/`jsr_w` subroutines returning through normal and wide `ret`, wide
+`iload`/`istore`/`iinc`/`aload`/`astore` at local slots above 255, and
+unreferenced unusual constant-pool entries (long/double, `MethodHandle`,
+`MethodType`, interface method refs, `CONSTANT_Dynamic` and `InvokeDynamic`).
+Its rejection half generates reserved opcodes, modern `jsr`/`jsr_w`, `ret`
+without a `jsr`, invalid/out-of-range wide instructions, legacy type
+mismatches, missing stack maps, malformed/version-gated constant-pool entries,
+mismatched/zero/reserved-byte `invokeinterface` sites and unsupported class
+versions, and requires both HotSpot and `jc build` to
+reject them. `internal/classfile` tests decode edge instructions and validate
+the parser's pool checks directly.
+
+```
+$ go test ./internal/e2e -run TestBytecodeConformance -count=1
+ok  	github.com/h4kbas/jc/internal/e2e
+```
 
 ## Default and static interface methods (W1)
 

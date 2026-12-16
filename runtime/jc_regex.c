@@ -157,6 +157,11 @@ static uint32_t uni_fold(uint32_t cp) {
   return c ? c->fold : cp;
 }
 
+/* Shared Unicode simple case mappings for string helpers. */
+uint32_t jc_unicode_lower(uint32_t cp) { return uni_lower(cp); }
+uint32_t jc_unicode_upper(uint32_t cp) { return uni_upper(cp); }
+uint32_t jc_unicode_fold(uint32_t cp) { return uni_fold(cp); }
+
 static int uni_category_index(uint32_t cp) {
   int lo = 0, hi = uni_cat_count - 1;
   while (lo <= hi) {

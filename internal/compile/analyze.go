@@ -76,6 +76,23 @@ func Analyze(cf *classfile.Class, m *classfile.Method) (*Analysis, error) {
 	return analyze(cf, m, nil)
 }
 
+// subroutineReturnPCs lists the continuation offsets of every jsr/jsr_w in a
+// method, used by legacy subroutine control flow and lowering.
+func subroutineReturnPCs(ins []classfile.Instr) []int {
+	var out []int
+	seen := map[int]bool{}
+	for _, in := range ins {
+		if in.Op == classfile.OpJsr || in.Op == classfile.OpJsrW {
+			pc := in.PC + in.Len
+			if !seen[pc] {
+				seen[pc] = true
+				out = append(out, pc)
+			}
+		}
+	}
+	return out
+}
+
 // dupShuffle returns the resulting stack kinds and, for each destination slot,
 // the source slot it must be copied from.
 func dupShuffle(op byte, before []byte) ([]byte, []int, error) {

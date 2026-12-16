@@ -700,6 +700,9 @@ static int builtin_implements(jc_class *k, jc_class *iface) {
     return 0;
   }
   if (strcmp(c, "java/util/ArrayList") == 0) return coll || list;
+  if (strcmp(c, "java/util/Stack") == 0) return coll || list || iter;
+  if (strcmp(c, "java/io/DataInputStream") == 0 && strcmp(i, "java/io/DataInput") == 0) return 1;
+  if (strcmp(c, "java/io/DataOutputStream") == 0 && strcmp(i, "java/io/DataOutput") == 0) return 1;
   if (strcmp(c, "java/util/LinkedList") == 0) return coll || list || queue || deque;
   if (strcmp(c, "java/util/ArrayDeque") == 0) return coll || queue || deque;
   if (strcmp(c, "java/util/PriorityQueue") == 0) return coll || queue;
@@ -764,7 +767,7 @@ static int builtin_implements(jc_class *k, jc_class *iface) {
   if (strcmp(c, "java/lang/String$CaseInsensitiveComparator") == 0) {
     return strcmp(i, "java/util/Comparator") == 0;
   }
-  if (strcmp(c, "java/lang/StringBuilder") == 0 || strcmp(c, "java/lang/StringBuffer") == 0) return seq;
+  if (strcmp(c, "java/lang/StringBuilder") == 0 || strcmp(c, "java/lang/StringBuffer") == 0) return seq || cmpable;
   if (strcmp(c, "java/lang/Integer") == 0 || strcmp(c, "java/lang/Long") == 0 ||
       strcmp(c, "java/lang/Short") == 0 || strcmp(c, "java/lang/Byte") == 0 ||
       strcmp(c, "java/lang/Character") == 0 || strcmp(c, "java/lang/Boolean") == 0 ||
@@ -1142,6 +1145,36 @@ static int64_t w_set_add(int64_t s, int64_t v) { return jc_set_add(s, v); }
 static int64_t w_set_remove(int64_t s, int64_t v) { return jc_set_remove(s, v); }
 static int64_t w_set_contains(int64_t s, int64_t v) { return jc_set_contains(s, v); }
 static int64_t w_map_entrySet(int64_t m) { return jc_map_entrySet(m); }
+static int64_t w_sb_compareTo(int64_t a, int64_t b) { return jc_sb_compareTo(a, b); }
+static int64_t w_datain_readBoolean(int64_t o) { return jc_dis_readBoolean(o); }
+static int64_t w_datain_readByte(int64_t o) { return jc_dis_readByte(o); }
+static int64_t w_datain_readUnsignedByte(int64_t o) { return jc_dis_readUnsignedByte(o); }
+static int64_t w_datain_readShort(int64_t o) { return jc_dis_readShort(o); }
+static int64_t w_datain_readUnsignedShort(int64_t o) { return jc_dis_readUnsignedShort(o); }
+static int64_t w_datain_readChar(int64_t o) { return jc_dis_readChar(o); }
+static int64_t w_datain_readInt(int64_t o) { return jc_dis_readInt(o); }
+static int64_t w_datain_readLong(int64_t o) { return jc_dis_readLong(o); }
+static int64_t w_datain_readFloat(int64_t o) { return jc_dis_readFloat(o); }
+static int64_t w_datain_readDouble(int64_t o) { return jc_dis_readDouble(o); }
+static int64_t w_datain_readFully(int64_t o, int64_t arr) { jc_dis_readFully(o, arr); return 0; }
+static int64_t w_datain_readFullyRange(int64_t o, int64_t arr, int32_t off, int32_t len) { jc_dis_readFully_range(o, arr, off, len); return 0; }
+static int64_t w_datain_readLine(int64_t o) { return jc_dis_readLine(o); }
+static int64_t w_datain_readUTF(int64_t o) { return jc_dis_readUTF(o); }
+static int64_t w_datain_skipBytes(int64_t o, int32_t n) { return jc_dis_skipBytes(o, n); }
+static int64_t w_dataout_write1(int64_t o, int32_t v) { jc_dos_write1(o, v); return 0; }
+static int64_t w_dataout_writeArr(int64_t o, int64_t arr) { jc_dos_write(o, arr, 0, -1); return 0; }
+static int64_t w_dataout_writeRange(int64_t o, int64_t arr, int32_t off, int32_t len) { jc_dos_write(o, arr, off, len); return 0; }
+static int64_t w_dataout_writeBoolean(int64_t o, int32_t v) { jc_dos_writeBoolean(o, v); return 0; }
+static int64_t w_dataout_writeByte(int64_t o, int32_t v) { jc_dos_writeByte(o, v); return 0; }
+static int64_t w_dataout_writeShort(int64_t o, int32_t v) { jc_dos_writeShort(o, v); return 0; }
+static int64_t w_dataout_writeChar(int64_t o, int32_t v) { jc_dos_writeChar(o, v); return 0; }
+static int64_t w_dataout_writeInt(int64_t o, int32_t v) { jc_dos_writeInt(o, v); return 0; }
+static int64_t w_dataout_writeLong(int64_t o, int64_t v) { jc_dos_writeLong(o, v); return 0; }
+static int64_t w_dataout_writeFloat(int64_t o, int64_t v) { jc_dos_writeFloat(o, v); return 0; }
+static int64_t w_dataout_writeDouble(int64_t o, int64_t v) { jc_dos_writeDouble(o, v); return 0; }
+static int64_t w_dataout_writeBytes(int64_t o, int64_t s) { jc_dos_writeBytes(o, s); return 0; }
+static int64_t w_dataout_writeChars(int64_t o, int64_t s) { jc_dos_writeChars(o, s); return 0; }
+static int64_t w_dataout_writeUTF(int64_t o, int64_t s) { jc_dos_writeUTF(o, s); return 0; }
 
 static void w_threadgroup_uncaught(int64_t self, int64_t thread, int64_t exc) {
   jc_threadgroup_uncaughtException(self, thread, exc);
@@ -1163,6 +1196,8 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
   if (strcmp(in, "java/lang/Comparable") == 0 && strcmp(name, "compareTo") == 0) {
     if (strcmp(k->name, "java/nio/file/Path") == 0) return (void *)w_path_compareTo;
     if (strcmp(k->name, "java/nio/file/attribute/FileTime") == 0) return (void *)w_filetime_compareTo;
+    if (strcmp(k->name, "java/lang/StringBuilder") == 0 ||
+        strcmp(k->name, "java/lang/StringBuffer") == 0) return (void *)w_sb_compareTo;
   }
   if (strcmp(in, "java/lang/Object") == 0) {
     if (strcmp(name, "equals") == 0 && strstr(k->name, "Principal")) return (void *)w_principal_equals;
@@ -1195,6 +1230,43 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
     if (strcmp(name, "getKey") == 0) return (void *)w_entry_getKey;
     if (strcmp(name, "getValue") == 0) return (void *)w_entry_getValue;
     if (strcmp(name, "setValue") == 0) return (void *)w_entry_setValue;
+  }
+  if (strcmp(in, "java/io/DataInput") == 0 && strcmp(k->name, "java/io/DataInputStream") == 0) {
+    if (strcmp(name, "readBoolean") == 0) return (void *)w_datain_readBoolean;
+    if (strcmp(name, "readByte") == 0) return (void *)w_datain_readByte;
+    if (strcmp(name, "readUnsignedByte") == 0) return (void *)w_datain_readUnsignedByte;
+    if (strcmp(name, "readShort") == 0) return (void *)w_datain_readShort;
+    if (strcmp(name, "readUnsignedShort") == 0) return (void *)w_datain_readUnsignedShort;
+    if (strcmp(name, "readChar") == 0) return (void *)w_datain_readChar;
+    if (strcmp(name, "readInt") == 0) return (void *)w_datain_readInt;
+    if (strcmp(name, "readLong") == 0) return (void *)w_datain_readLong;
+    if (strcmp(name, "readFloat") == 0) return (void *)w_datain_readFloat;
+    if (strcmp(name, "readDouble") == 0) return (void *)w_datain_readDouble;
+    if (strcmp(name, "readFully") == 0) {
+      if (strcmp(desc, "([B)V") == 0) return (void *)w_datain_readFully;
+      return (void *)w_datain_readFullyRange;
+    }
+    if (strcmp(name, "readLine") == 0) return (void *)w_datain_readLine;
+    if (strcmp(name, "readUTF") == 0) return (void *)w_datain_readUTF;
+    if (strcmp(name, "skipBytes") == 0) return (void *)w_datain_skipBytes;
+  }
+  if (strcmp(in, "java/io/DataOutput") == 0 && strcmp(k->name, "java/io/DataOutputStream") == 0) {
+    if (strcmp(name, "write") == 0) {
+      if (strcmp(desc, "(I)V") == 0) return (void *)w_dataout_write1;
+      if (strcmp(desc, "([B)V") == 0) return (void *)w_dataout_writeArr;
+      return (void *)w_dataout_writeRange;
+    }
+    if (strcmp(name, "writeBoolean") == 0) return (void *)w_dataout_writeBoolean;
+    if (strcmp(name, "writeByte") == 0) return (void *)w_dataout_writeByte;
+    if (strcmp(name, "writeShort") == 0) return (void *)w_dataout_writeShort;
+    if (strcmp(name, "writeChar") == 0) return (void *)w_dataout_writeChar;
+    if (strcmp(name, "writeInt") == 0) return (void *)w_dataout_writeInt;
+    if (strcmp(name, "writeLong") == 0) return (void *)w_dataout_writeLong;
+    if (strcmp(name, "writeFloat") == 0) return (void *)w_dataout_writeFloat;
+    if (strcmp(name, "writeDouble") == 0) return (void *)w_dataout_writeDouble;
+    if (strcmp(name, "writeBytes") == 0) return (void *)w_dataout_writeBytes;
+    if (strcmp(name, "writeChars") == 0) return (void *)w_dataout_writeChars;
+    if (strcmp(name, "writeUTF") == 0) return (void *)w_dataout_writeUTF;
   }
   if (isList) {
     if (strcmp(name, "add") == 0) return (void *)w_list_add;
@@ -1630,7 +1702,16 @@ static jc_string *as_str(int64_t s) {
 
 int32_t jc_str_indexOf_char(int64_t s, int32_t ch, int32_t from) {
   jc_string *str = as_str(s);
+  if (ch < 0 || ch > 0x10FFFF) return -1;
   if (from < 0) from = 0;
+  if (ch >= 0x10000) {
+    uint16_t hi = (uint16_t)(0xD800 + ((ch - 0x10000) >> 10));
+    uint16_t lo = (uint16_t)(0xDC00 + ((ch - 0x10000) & 0x3FF));
+    for (int32_t i = from; i + 1 < str->length; i++) {
+      if (str->chars[i] == hi && str->chars[i + 1] == lo) return i;
+    }
+    return -1;
+  }
   for (int32_t i = from; i < str->length; i++) {
     if (str->chars[i] == (uint16_t)ch) return i;
   }
@@ -4263,6 +4344,7 @@ int64_t jc_obj_toString(int64_t o) {
   jc_object *obj = (jc_object *)(intptr_t)o;
   if (g_string && obj->klass == g_string) return o;
   if (is_boxed(obj->klass)) return box_to_string(obj);
+  if (strcmp(obj->klass->name, "java/time/temporal/ChronoUnit") == 0) return jc_chronounit_toString(o);
   if (g_enum && obj->klass->super == g_enum) return jc_enum_name(o);
   if (strcmp(obj->klass->name, "java/math/BigInteger") == 0) return jc_big_to_string_of(o);
   if (strcmp(obj->klass->name, "java/math/BigDecimal") == 0) return jc_bigdec_to_string_of(o);
@@ -4270,6 +4352,12 @@ int64_t jc_obj_toString(int64_t o) {
   if (strcmp(obj->klass->name, "java/math/RoundingMode") == 0) return jc_roundingmode_name(o);
   if (strcmp(obj->klass->name, "java/lang/StringBuilder") == 0 ||
       strcmp(obj->klass->name, "java/lang/StringBuffer") == 0) return jc_sb_to_string_of(o);
+  if (strcmp(obj->klass->name, "java/util/StringJoiner") == 0) return jc_sj_toString(o);
+  if (strcmp(obj->klass->name, "java/util/UUID") == 0) return jc_uuid_toString(o);
+  if (strcmp(obj->klass->name, "java/util/Stack") == 0) return jc_list_to_string(o);
+  if (strcmp(obj->klass->name, "java/util/logging/Level") == 0) return jc_level_toString(o);
+  if (strcmp(obj->klass->name, "java/util/logging/Logger") == 0) return jc_logger_toString(o);
+  if (strcmp(obj->klass->name, "java/text/ParsePosition") == 0) return jc_parse_position_toString(o);
   if (strcmp(obj->klass->name, "java/io/StringWriter") == 0) return jc_writer_to_string_of(o);
   if (strncmp(obj->klass->name, "jc/Anno$", 8) == 0) return jc_anno_toString(o);
   if (strcmp(obj->klass->name, "jc/ParameterizedTypeImpl") == 0 ||
@@ -5600,6 +5688,44 @@ int64_t jc_catch_call3(void *fn, int64_t a, int64_t b, int64_t c) {
     return 0;
   }
   return jc_take_pending();
+}
+
+/* jc_try_call* return the function's value, or 0 when it threw; the pending
+ * exception is cleared so a failed parent lookup can fall through. */
+int64_t jc_try_call1(void *fn, int64_t a) {
+  jc_frame *f = (jc_frame *)jc_frame_push();
+  jc_frame_arm();
+  if (setjmp(f->env) == 0) {
+    int64_t r = ((int64_t (*)(int64_t))fn)(a);
+    jc_frame_pop();
+    return r;
+  }
+  jc_take_pending();
+  return 0;
+}
+
+int64_t jc_try_call2(void *fn, int64_t a, int64_t b) {
+  jc_frame *f = (jc_frame *)jc_frame_push();
+  jc_frame_arm();
+  if (setjmp(f->env) == 0) {
+    int64_t r = ((int64_t (*)(int64_t, int64_t))fn)(a, b);
+    jc_frame_pop();
+    return r;
+  }
+  jc_take_pending();
+  return 0;
+}
+
+int64_t jc_try_call3(void *fn, int64_t a, int64_t b, int64_t c) {
+  jc_frame *f = (jc_frame *)jc_frame_push();
+  jc_frame_arm();
+  if (setjmp(f->env) == 0) {
+    int64_t r = ((int64_t (*)(int64_t, int64_t, int64_t))fn)(a, b, c);
+    jc_frame_pop();
+    return r;
+  }
+  jc_take_pending();
+  return 0;
 }
 
 void jc_rethrow(void) {
@@ -6941,11 +7067,7 @@ int32_t jc_string_contains(int64_t s, int64_t sub) {
 }
 
 int32_t jc_string_lastIndexOf_char(int64_t s, int32_t ch) {
-  jc_string *str = as_str(s);
-  for (int32_t i = str->length - 1; i >= 0; i--) {
-    if (str->chars[i] == (uint16_t)ch) return i;
-  }
-  return -1;
+  return jc_str_lastIndexOf_char_from(s, ch, 0x7fffffff);
 }
 
 int32_t jc_string_lastIndexOf_str(int64_t s, int64_t sub) {

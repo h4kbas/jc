@@ -159,11 +159,22 @@ func lowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module, opts
 	}
 
 	leaders := map[int]bool{0: true}
+	subReturns := subroutineReturnPCs(an.Instrs)
 	for _, in := range an.Instrs {
 		if _, reachable := an.Before[in.PC]; !reachable {
 			continue
 		}
+		op := in.Op
+		if in.Wide {
+			op = in.WideOp
+		}
 		switch {
+		case op == classfile.OpJsr || op == classfile.OpJsrW:
+			leaders[in.Off] = true
+		case op == classfile.OpRet:
+			for _, pc := range subReturns {
+				leaders[pc] = true
+			}
 		case in.IsBranch():
 			leaders[in.Off] = true
 			leaders[in.PC+in.Len] = true
@@ -515,7 +526,7 @@ func (l *lowerer) emit(in classfile.Instr) error {
 	case op == classfile.OpIinc:
 		ptr := l.localPtr(int(in.U16))
 		v := l.trunc32(l.loadVal(ptr))
-		sum := l.b.Binop("add", "i32", v, fmt.Sprint(int64(in.I8)))
+		sum := l.b.Binop("add", "i32", v, fmt.Sprint(int64(in.I16)))
 		l.storeVal(ptr, l.sext32(sum))
 
 	// ---------------------------------------------------------- arrays
@@ -731,6 +742,38 @@ func (l *lowerer) emit(in classfile.Instr) error {
 			l.b.CallVoid("@jc_safepoint_poll")
 		}
 		l.b.Br(l.label(in.Off))
+	case op == classfile.OpJsr || op == classfile.OpJsrW:
+		l.push(after, fmt.Sprint(int64(in.PC+in.Len)))
+		if in.Off <= in.PC {
+			l.b.CallVoid("@jc_safepoint_poll")
+		}
+		l.b.Br(l.label(in.Off))
+	case op == classfile.OpRet:
+		val := l.loadVal(l.localPtr(int(in.U16)))
+		returns := subroutineReturnPCs(l.a.Instrs)
+		if len(returns) == 0 {
+			return fmt.Errorf("ret without matching jsr")
+		}
+		if len(returns) == 1 {
+			if returns[0] <= in.PC {
+				l.b.CallVoid("@jc_safepoint_poll")
+			}
+			l.b.Br(l.label(returns[0]))
+			break
+		}
+		badLbl := fmt.Sprintf("ret_bad_%d", in.PC)
+		var sb strings.Builder
+		fmt.Fprintf(&sb, "switch i64 %s, label %%%s [", val, badLbl)
+		for _, rpc := range returns {
+			fmt.Fprintf(&sb, "\n    i64 %d, label %%%s", rpc, l.label(rpc))
+		}
+		sb.WriteString("\n  ]")
+		if returns[0] <= in.PC {
+			l.b.CallVoid("@jc_safepoint_poll")
+		}
+		l.b.RawTerm(sb.String())
+		bb := l.fn.Block(badLbl)
+		bb.Unreachable()
 	case op == classfile.OpTableswitch:
 		key := l.trunc32(l.operand(before, 1))
 		var sb strings.Builder
@@ -1167,6 +1210,9 @@ func (l *lowerer) callInvoke(in classfile.Instr, owner, name, desc string, sig c
 		sym := intr.Sym
 		if intr.Sym == "jc_throwable_fillInStackTrace" && in.Op == classfile.OpInvokevirtual {
 			sym = "jc_throwable_fillInStackTraceVirtual"
+		}
+		if in.Op == classfile.OpInvokevirtual && intr.VirtualSym != "" {
+			sym = intr.VirtualSym
 		}
 		out := l.callRet(intr.Ret, sym, callArgs...)
 		if sig.Return.Kind == classfile.Void {

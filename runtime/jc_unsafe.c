@@ -935,10 +935,7 @@ static uint64_t fnv1a64(const uint8_t *data, int32_t len) {
   return h;
 }
 
-int64_t jc_unsafe_defineClass(int64_t name, int64_t bytes, int32_t off, int32_t len,
-                              int64_t loader, int64_t pd) {
-  (void)loader;
-  (void)pd;
+jc_class *jc_validate_class_bytes(int64_t name, int64_t bytes, int32_t off, int32_t len) {
   if (bytes == 0) jc_throw_null();
   jc_array *a = (jc_array *)(intptr_t)bytes;
   if (off < 0 || len < 0 || (int64_t)off + (int64_t)len > (int64_t)a->length)
@@ -950,7 +947,7 @@ int64_t jc_unsafe_defineClass(int64_t name, int64_t bytes, int32_t off, int32_t 
   err[0] = '\0';
   if (!parse_class_file(data, len, actual, sizeof actual, err, sizeof err)) {
     throw_unsafe("java/lang/ClassFormatError", err[0] ? err : "invalid class file");
-    return 0;
+    return NULL;
   }
   char requested[512];
   requested[0] = '\0';
@@ -968,7 +965,7 @@ int64_t jc_unsafe_defineClass(int64_t name, int64_t bytes, int32_t off, int32_t 
     for (size_t i = 0; i <= rn && i < sizeof dotted; i++) dotted[i] = requested[i] == '/' ? '.' : requested[i];
     snprintf(msg, sizeof msg, "%s (wrong name: %s)", dotted, actual);
     throw_unsafe("java/lang/NoClassDefFoundError", msg);
-    return 0;
+    return NULL;
   }
   jc_class *k = jc_class_for_name(actual);
   if (k == NULL) {
@@ -976,19 +973,28 @@ int64_t jc_unsafe_defineClass(int64_t name, int64_t bytes, int32_t off, int32_t 
     snprintf(msg, sizeof msg,
              "defineClass: class %s is not part of this native image", actual);
     throw_unsafe("java/lang/UnsupportedOperationException", msg);
-    return 0;
+    return NULL;
   }
   if (k->class_hash == 0 || fnv1a64(data, len) != k->class_hash) {
     char msg[600];
     snprintf(msg, sizeof msg,
              "defineClass: bytes do not match compiled class %s", actual);
     throw_unsafe("java/lang/UnsupportedOperationException", msg);
-    return 0;
+    return NULL;
   }
+  return k;
+}
+
+int64_t jc_unsafe_defineClass(int64_t name, int64_t bytes, int32_t off, int32_t len,
+                              int64_t loader, int64_t pd) {
+  (void)loader;
+  (void)pd;
+  jc_class *k = jc_validate_class_bytes(name, bytes, off, len);
+  if (k == NULL) return 0;
   if (class_already_defined(k)) {
     char msg[600];
     snprintf(msg, sizeof msg,
-             "attempted duplicate class definition for %s", actual);
+             "attempted duplicate class definition for %s", k->name);
     throw_unsafe("java/lang/LinkageError", msg);
     return 0;
   }

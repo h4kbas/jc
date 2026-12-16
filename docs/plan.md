@@ -45,6 +45,7 @@ fallback that makes 100% coverage achievable.
 | `java.time` core | done (W4: `LocalDate`, `LocalTime`, `LocalDateTime`, `Instant`, `Duration`, `Month`/`DayOfWeek`, `DateTimeFormatter` patterns + ISO constants) |
 | Reflection (first slice) | done (W5: `Class.forName`, declared method/field/constructor lookup, `Method.invoke`, `Constructor.newInstance`, `Field` get/set, `Modifier`, `Proxy`/`InvocationHandler`, runtime annotations, class-init on active reflection use) |
 | Resources and `ServiceLoader` | done (W5/W3: classpath resources embedded at compile time, `getResourceAsStream`, `java.util.Properties`, `ServiceLoader` from `META-INF/services`) |
+| ClassLoader hierarchy and URL/jar loaders | done (W5: custom `ClassLoader` subclasses with parent delegation and overridable `loadClass`/`findClass`/resource methods, `defineClass` validation and duplicate detection, `URLClassLoader` over directories and jars, `Class.getResource`, cross-loader `getResource*`/`getResources`) |
 | Concurrency primitives | done (W2 follow-up: `Executors` pools, `ExecutorService`/`Future`/`CountDownLatch`, `CompletableFuture` chains, atomics, `ReentrantLock`/`ReadWriteLock`, `ThreadLocal`, `TimeUnit`, `ConcurrentHashMap`, `ConcurrentLinkedQueue`) |
 | Concurrency utilities | done (W2: `Phaser`, `Exchanger`, `LinkedTransferQueue`, `DelayQueue`, `ConcurrentSkipListMap`/`Set`, `CopyOnWriteArrayList`/`Set`, `ScheduledExecutorService`, `ExecutorCompletionService`) |
 | Networking (first slice) | done (W6: `Socket`/`ServerSocket` TCP, socket streams, timeouts, `InetAddress`, `URL`/`HttpURLConnection` HTTP/1.1 client with redirects, proxies, error streams and chunked/fixed streaming uploads; no TLS) |
@@ -328,8 +329,8 @@ the JVM additionally requires every item below (tracked as cards on the JC
 board; todo/backlog columns):
 
 - **Frontend and language**: class-file versions 45-69 + preview flags;
-  legacy jsr/ret verifier support (StackMapTable, type merging, unreachable
-  code and wide instructions are done); generic signatures and bridges;
+  legacy jsr/ret subroutines, StackMapTable/type merging, unreachable code and
+  wide instructions are done; generic signatures and bridges;
   repeatable/type-use annotations; records, sealed types, pattern matching,
   switch expressions, text blocks, hidden classes, ConstantDynamic; JPMS
   module-info, module path/layers, module ServiceLoader.

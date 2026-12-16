@@ -463,7 +463,8 @@ void jc_str_getChars(int64_t s, int32_t srcBegin, int32_t srcEnd, int64_t arr, i
     throw_sioobe("range out of bounds");
   if (arr == 0) jc_throw_null();
   jc_array *a = (jc_array *)(intptr_t)arr;
-  if (dstBegin < 0 || dstBegin + (srcEnd - srcBegin) > a->length) jc_throw_aioobe();
+  if (dstBegin < 0 || dstBegin + (srcEnd - srcBegin) > a->length)
+    throw_sioobe("range out of bounds");
   uint16_t *dst = (uint16_t *)a->data;
   if (srcEnd > srcBegin)
     memcpy(dst + dstBegin, str->chars + srcBegin,
