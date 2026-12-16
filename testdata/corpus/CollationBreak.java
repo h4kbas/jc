@@ -17,6 +17,7 @@ public class CollationBreak {
     }
     public static void main(String[] args) throws Exception {
         Collator c = Collator.getInstance(Locale.US);
+        System.out.println("decomp=" + c.getDecomposition());
         System.out.println("ascii=" + c.compare("apple", "Apple") + "|" + c.compare("a", "b") + "|"
                 + c.compare("b", "a") + "|" + c.compare("a", "A") + "|" + c.compare("A", "a"));
         System.out.println("accent=" + sign(c.compare("cafe", "caf\u00e9")) + "|"
@@ -38,6 +39,7 @@ public class CollationBreak {
         System.out.println("key=" + (k1.compareTo(k2) < 0) + "|" + k2.getSourceString() + "|"
                 + (k1.toByteArray().length > 0));
         RuleBasedCollator rb = new RuleBasedCollator("< c < b < a");
+        System.out.println("rbdecomp=" + rb.getDecomposition());
         System.out.println("rules=" + rb.getRules() + "|" + sign(rb.compare("c", "a"))
                 + "|" + (rb.getCollationKey("c").compareTo(rb.getCollationKey("b")) < 0));
 

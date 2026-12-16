@@ -60,6 +60,7 @@ func init() {
 		"java/util/ListResourceBundle":       {Name: "java/util/ListResourceBundle", Super: "java/util/ResourceBundle", Size: 16},
 		"java/util/ResourceBundle$Control":   {Name: "java/util/ResourceBundle$Control", Super: "java/lang/Object", Size: 16},
 		"java/util/MissingResourceException": {Name: "java/util/MissingResourceException", Super: "java/lang/RuntimeException", Size: 24},
+		"java/util/IllformedLocaleException": {Name: "java/util/IllformedLocaleException", Super: "java/lang/IllegalArgumentException", Size: 24},
 		"java/util/Calendar":                 {Name: "java/util/Calendar", Super: "java/lang/Object", Size: 16},
 		"java/util/GregorianCalendar":        {Name: "java/util/GregorianCalendar", Super: "java/util/Calendar", Size: 16},
 		"java/text/Collator":                 {Name: "java/text/Collator", Super: "java/lang/Object", Size: 16},
@@ -4418,7 +4419,8 @@ func buildIntrinsics() map[string]*Intrinsic {
 	}
 	// Locale, Currency, ResourceBundle, Calendar, TimeZone, collation and CLDR.
 	localeReq := []string{"java/util/Locale", "java/util/Locale$Category", "java/util/Locale$Builder",
-		"java/lang/Enum", "java/util/MissingResourceException", "[Ljava/lang/String;", "[Ljava/util/Locale;"}
+		"java/lang/Enum", "java/util/MissingResourceException", "java/util/IllformedLocaleException",
+		"[Ljava/lang/String;", "[Ljava/util/Locale;"}
 	locm := func(owner, name, desc, sym, ret string, params ...string) {
 		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
 			Params: append([]string{"i64"}, params...), Instance: true, Requires: localeReq})
@@ -4453,10 +4455,15 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/util/Locale", "getISOCountries", "()[Ljava/lang/String;", &Intrinsic{Sym: "jc_locale_getISOCountries", Ret: "i64", Requires: localeReq})
 	add("java/util/Locale", "getISOLanguages", "()[Ljava/lang/String;", &Intrinsic{Sym: "jc_locale_getISOLanguages", Ret: "i64", Requires: localeReq})
 	add("java/util/Locale$Builder", "<init>", "()V", &Intrinsic{Sym: "jc_locale_builder_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: localeReq})
+	add("java/util/Locale$Builder", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_locale_builder_init_tag", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: localeReq})
 	for _, name := range []string{"setLanguage", "setRegion", "setScript", "setVariant"} {
 		add("java/util/Locale$Builder", name, "(Ljava/lang/String;)Ljava/util/Locale$Builder;",
 			&Intrinsic{Sym: "jc_locale_builder_" + name, Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Self: true, Requires: localeReq})
 	}
+	add("java/util/Locale$Builder", "setLanguageTag", "(Ljava/lang/String;)Ljava/util/Locale$Builder;",
+		&Intrinsic{Sym: "jc_locale_builder_setLanguageTag", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Self: true, Requires: localeReq})
+	add("java/util/Locale$Builder", "toString", "()Ljava/lang/String;",
+		&Intrinsic{Sym: "jc_locale_builder_toString", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: localeReq})
 	add("java/util/Locale$Builder", "setLocale", "(Ljava/util/Locale;)Ljava/util/Locale$Builder;",
 		&Intrinsic{Sym: "jc_locale_builder_setLocale", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Self: true, Requires: localeReq})
 	add("java/util/Locale$Builder", "clear", "()Ljava/util/Locale$Builder;",

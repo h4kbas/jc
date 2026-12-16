@@ -1361,21 +1361,16 @@ int32_t jc_calendar_getActualMinimum(int64_t o, int32_t field) {
   (void)o;
   switch (field) {
     case F_YEAR: return 1;
-    case F_ERA: return 0;
+    case F_ERA: case F_MONTH: case F_WEEK_OF_MONTH: return 0;
+    case F_WEEK_OF_YEAR: case F_DATE: case F_DAY_OF_YEAR: case F_DAY_OF_WEEK:
+    case F_DAY_OF_WEEK_IN_MONTH: return 1;
+    case F_ZONE_OFFSET: return -46800000;
     default: return 0;
   }
 }
 
 int32_t jc_calendar_getMinimum(int64_t o, int32_t field) {
-  (void)o;
-  switch (field) {
-    case F_YEAR: return 1;
-    case F_ERA: return 0;
-    case F_WEEK_OF_YEAR: case F_WEEK_OF_MONTH: return 1;
-    case F_DATE: case F_DAY_OF_YEAR: case F_DAY_OF_WEEK:
-    case F_DAY_OF_WEEK_IN_MONTH: return 1;
-    default: return 0;
-  }
+  return jc_calendar_getActualMinimum(o, field);
 }
 
 int32_t jc_calendar_getMaximum(int64_t o, int32_t field) {

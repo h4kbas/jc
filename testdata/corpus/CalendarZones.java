@@ -54,7 +54,9 @@ public class CalendarZones {
         c.clear();
         c.set(2023, Calendar.JANUARY, 1);
         show(c, "eu");
-        System.out.println("leap=" + c.isLeapYear(2024) + "|" + c.getActualMaximum(Calendar.DAY_OF_MONTH));
+        System.out.println("leap=" + c.isLeapYear(2024) + "|" + c.getActualMaximum(Calendar.DAY_OF_MONTH)
+                + "|" + c.getActualMinimum(Calendar.DAY_OF_MONTH)
+                + "|" + c.getMinimum(Calendar.WEEK_OF_MONTH));
         c.setLenient(false);
         boolean threw = false;
         c.set(Calendar.MONTH, 13);

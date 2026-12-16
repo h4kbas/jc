@@ -15,8 +15,25 @@ public class LocaleCurrency {
                 + "|" + Locale.JAPAN.getDisplayCountry(Locale.JAPAN).equals("\u65e5\u672c"));
         System.out.println("tag=" + Locale.forLanguageTag("zh-Hant-TW").toLanguageTag()
                 + "|" + Locale.forLanguageTag("de-AT").toString());
+        Locale bad = Locale.forLanguageTag("en_US");
+        System.out.println("badtag=" + bad.toString().length() + "|" + bad.toLanguageTag());
+        Locale priv = Locale.forLanguageTag("x-private");
+        System.out.println("priv=" + priv.toString().length() + "|" + priv.toLanguageTag()
+                + "|" + priv.getLanguage());
+        System.out.println("partial=" + Locale.forLanguageTag("sr-Latn-RS-java").toLanguageTag()
+                + "|" + Locale.forLanguageTag("en--US").toLanguageTag());
         Locale built = new Locale.Builder().setLanguage("es").setRegion("MX").build();
         System.out.println("builder=" + built + "|" + built.toLanguageTag());
+        boolean badVariant = false;
+        try {
+            new Locale.Builder().setLanguage("sr").setScript("Latn").setRegion("RS")
+                    .setVariant("java").build();
+        } catch (IllformedLocaleException e) {
+            badVariant = true;
+        }
+        System.out.println("badVariant=" + badVariant);
+        Locale tagBuilt = new Locale.Builder().setLanguageTag("sr-Latn-RS-1901").build();
+        System.out.println("tagBuilder=" + tagBuilt.toLanguageTag());
         System.out.println("iso=" + Locale.getISOCountries().length + "|" + Locale.getISOLanguages().length
                 + "|" + (Locale.getAvailableLocales().length > 100));
 
