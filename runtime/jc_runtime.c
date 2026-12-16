@@ -37,7 +37,7 @@ int32_t jc_is_class_ptr(int64_t p) {
   for (int32_t i = 0; i < g_class_count; i++) {
     if ((int64_t)(intptr_t)g_classes[i] == p) return 1;
   }
-  return 0;
+  return jc_is_runtime_class_ptr(p);
 }
 
 static jc_class *g_npe, *g_aioobe, *g_arith, *g_cce, *g_negarr, *g_throwable;
@@ -929,6 +929,9 @@ static int builtin_implements(jc_class *k, jc_class *iface) {
     return isAE || strcmp(i, "java/lang/reflect/Member") == 0 ||
            strcmp(i, "java/lang/reflect/AnnotatedElement") == 0;
   }
+  if (strcmp(c, "javax/security/auth/x500/X500Principal") == 0) {
+    return strcmp(i, "java/security/Principal") == 0 || strcmp(i, "java/io/Serializable") == 0;
+  }
   if (strcmp(c, "java/net/StdSocketOption") == 0) {
     return strcmp(i, "java/net/SocketOption") == 0;
   }
@@ -1394,6 +1397,9 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
     if (strcmp(name, "getKey") == 0) return (void *)w_entry_getKey;
     if (strcmp(name, "getValue") == 0) return (void *)w_entry_getValue;
     if (strcmp(name, "setValue") == 0) return (void *)w_entry_setValue;
+  }
+  if (strcmp(in, "java/security/Principal") == 0 && strcmp(name, "getName") == 0) {
+    return (void *)jc_sign_principal_getName;
   }
   if (strcmp(in, "java/io/DataInput") == 0 && strcmp(k->name, "java/io/DataInputStream") == 0) {
     if (strcmp(name, "readBoolean") == 0) return (void *)w_datain_readBoolean;
@@ -4499,6 +4505,7 @@ static jc_class *registered_class_object(int64_t o) {
   for (int32_t i = 0; i < g_class_count; i++) {
     if ((int64_t)(intptr_t)g_classes[i] == o) return g_classes[i];
   }
+  if (o != 0 && jc_is_runtime_class_ptr(o)) return (jc_class *)(intptr_t)o;
   return NULL;
 }
 
@@ -4532,6 +4539,25 @@ int64_t jc_obj_toString(int64_t o) {
     return jc_string_from_utf8(buf, (int32_t)n);
   }
   jc_object *obj = (jc_object *)(intptr_t)o;
+  if (obj->klass != NULL && obj->klass->name != NULL &&
+      strcmp(obj->klass->name, "java/lang/Package") == 0)
+    return jc_package_toString(o);
+  if (obj->klass != NULL && obj->klass->name != NULL &&
+      strcmp(obj->klass->name, "java/lang/Module") == 0)
+    return jc_module_toString(o);
+  if (obj->klass != NULL && obj->klass->name != NULL &&
+      strcmp(obj->klass->name, "java/lang/ModuleLayer") == 0)
+    return jc_module_layer_toString(o);
+  if (obj->klass != NULL && obj->klass->name != NULL &&
+      strcmp(obj->klass->name, "java/lang/module/ModuleDescriptor") == 0)
+    return jc_module_descriptor_toString(o);
+  if (obj->klass != NULL && obj->klass->name != NULL &&
+      strcmp(obj->klass->name, "javax/security/auth/x500/X500Principal") == 0)
+    return jc_x500_toString(o);
+  if (obj->klass != NULL && obj->klass->name != NULL &&
+      (strcmp(obj->klass->name, "java/security/cert/X509Certificate") == 0 ||
+       strcmp(obj->klass->name, "java/security/cert/Certificate") == 0))
+    return jc_sign_cert_toString(o);
   if (g_string && obj->klass == g_string) return o;
   if (is_boxed(obj->klass)) return box_to_string(obj);
   if (strcmp(obj->klass->name, "java/time/temporal/ChronoUnit") == 0) return jc_chronounit_toString(o);
@@ -5965,6 +5991,67 @@ int64_t jc_try_call3(void *fn, int64_t a, int64_t b, int64_t c) {
 /* Invoke a compiled Java method (uniform i64 parameter convention) while
  * catching any Java exception into *exc. Used by JNI upcalls so exceptions
  * stay pending in the native thread instead of longjmping across C frames. */
+int32_t jc_try_invoke3(void *fn, int64_t a, int64_t b, int64_t c, int64_t *out) {
+  if (out != NULL) *out = 0;
+  jc_frame *frame = (jc_frame *)jc_frame_push();
+  jc_frame_arm();
+  if (setjmp(frame->env) == 0) {
+    int64_t (*f)(int64_t, int64_t, int64_t) = (int64_t (*)(int64_t, int64_t, int64_t))fn;
+    int64_t r = f(a, b, c);
+    jc_frame_pop();
+    if (out != NULL) *out = r;
+    return 0;
+  }
+  free(frame);
+  int64_t exc = jc_take_pending();
+  if (out != NULL) *out = exc;
+  return 1;
+}
+
+int32_t jc_call_with_loader_caught(jc_class *ctx, void *fn, const int64_t *argv, int32_t n, int64_t *exc) {
+  if (exc != NULL) *exc = 0;
+  int64_t a[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+  for (int32_t i = 0; i < n && i < 8; i++) a[i] = argv[i];
+  int64_t prev_loader = jc_class_set_active(ctx);
+  jc_frame *frame = (jc_frame *)jc_frame_push();
+  jc_frame_arm();
+  if (setjmp(frame->env) == 0) {
+    int64_t (*f)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t) =
+        (int64_t (*)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t))fn;
+    int64_t r = f(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
+    jc_frame_pop();
+    jc_method_leave(prev_loader);
+    if (exc != NULL) *exc = r;
+    return 0;
+  }
+  free(frame);
+  int64_t pending = jc_take_pending();
+  jc_method_leave(prev_loader);
+  if (exc != NULL) *exc = pending;
+  return 1;
+}
+
+int64_t jc_call_with_loader(jc_class *ctx, void *fn, const int64_t *argv, int32_t n) {
+  int64_t a[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+  for (int32_t i = 0; i < n && i < 8; i++) a[i] = argv[i];
+  int64_t prev_loader = jc_class_set_active(ctx);
+  jc_frame *frame = (jc_frame *)jc_frame_push();
+  jc_frame_arm();
+  if (setjmp(frame->env) == 0) {
+    int64_t (*f)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t) =
+        (int64_t (*)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t))fn;
+    int64_t r = f(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
+    jc_frame_pop();
+    jc_method_leave(prev_loader);
+    return r;
+  }
+  free(frame);
+  int64_t exc = jc_take_pending();
+  jc_method_leave(prev_loader);
+  jc_throw(exc);
+  return 0;
+}
+
 int32_t jc_java_call_caught(void *fn, int32_t nargs, const int64_t *args,
                             int32_t has_ret, int64_t *result, int64_t *exc) {
   if (result != NULL) *result = 0;
@@ -6114,7 +6201,9 @@ static int64_t wrap_class_init_error(int64_t exc) {
  * initializer body runs, so superclass/interface initialization cannot form
  * implementation lock cycles. */
 void jc_ensure_class(jc_class *k) {
-  if (k == NULL || k->init == NULL) return;
+  if (k == NULL) return;
+  k = jc_class_resolve_active(k);
+  if (k->init == NULL) return;
   jc_init_rec *rec = init_rec_for(k);
   pthread_mutex_lock(&rec->mu);
   for (;;) {
@@ -6141,12 +6230,14 @@ void jc_ensure_class(jc_class *k) {
     void (*body)(void) = k->init;
     pthread_mutex_unlock(&rec->mu);
 
+    int64_t prev_loader = jc_class_set_active(k);
     jc_frame *f = (jc_frame *)jc_frame_push();
     jc_frame_arm();
     int r = setjmp(f->env);
     if (r == 0) {
       body();
       jc_frame_pop();
+      jc_method_leave(prev_loader);
       pthread_mutex_lock(&rec->mu);
       rec->state = JC_INIT_DONE;
       pthread_cond_broadcast(&rec->cv);
@@ -6157,6 +6248,7 @@ void jc_ensure_class(jc_class *k) {
     free(f);
     int64_t exc = jc_take_pending();
     int64_t wrapped = wrap_class_init_error(exc);
+    jc_method_leave(prev_loader);
     pthread_mutex_lock(&rec->mu);
     rec->state = JC_INIT_FAILED;
     rec->error = wrapped;

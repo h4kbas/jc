@@ -542,6 +542,52 @@ embedded from the build classpath carry their `file:`/`jar:file:` origin URL so
 opens while returning the embedded bytes for `getResourceAsStream`.
 `TestClassLoaderHierarchy` compares every printed line with HotSpot.
 
+## Class loading semantics (W5)
+
+```
+$ ./build/jc build -cp helper -main Main -o sem main && ./sem helper helper.jar
+same=false names=Helper/Helper loaders=true/true
+supers=false baseName=Base
+bumps=2,4,2
+statics=4,2/8,7
+staticMethods=14,12/14,12
+cast=ClassCastException
+reg=true
+parallel=true,true sameLoader=true
+pkg=package p name=p sealed=true same=true neq=false
+dup=IllegalArgumentException
+sealed=p.A:A:p:true
+viol=SecurityException
+hi=signed signers=1
+cert=true subj=CN=Test Signer,O=JC,C=US
+loc=file:/tmp/.../plain.jar certs=1
+tampered=SecurityException
+boot=true
+strmod=java.base
+unnamed=true name=null
+cun=true
+find=true all=1
+mod=m named=true layer=true pkg=true desc=m
+class=p.M sameLayer=true hi=hi
+```
+
+Runtime class copies are represented by distinct `jc_class` clones keyed by
+defining loader; static fields are stored per copy and the compiler lowers
+static accesses to loader-aware helpers, with a thread-local active loader
+saved/restored around compiled methods, class initialisers and reflective
+calls. Parallel-capable loaders use per-(loader, class-name) gates, while
+non-parallel loaders serialize by loader. Package metadata and sealing are
+checked when a class is defined (including jar manifest `Sealed` entries).
+Signed jars verify manifest entry digests with SHA-1/256/384/512, parse X.509
+signer certificates and attach `CodeSource`/`ProtectionDomain` metadata.
+Symbolic call/field sites check loader constraints before use, raising
+`LinkageError` when signature types resolve to different class copies.
+Module finders parse `module-info.class` from directories and jars and create
+named modules, configurations and layers backed by URL loaders.
+`TestClassLoaderPerLoaderIdentityAndParallel`, `TestPackageSealing`,
+`TestSignedJarClassLoading`, `TestClassLoaderConstraints` and
+`TestModuleLayerLoading` compare output with HotSpot.
+
 ## java.util.concurrent subset (W2 follow-up)
 
 ```
