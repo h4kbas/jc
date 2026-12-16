@@ -6,6 +6,40 @@ import "fmt"
 // (docs/check-report.md). They cover P0 interface metadata and P1 core
 // language, collections and platform surface.
 
+// compatDeferToMasterDefs lists builtin classes that the base branch already
+// describes more accurately or completely. The compatibility layer keeps its
+// own additions for everything else (plus the enum and collection metadata
+// below that extends the base definitions).
+var compatDeferToMasterDefs = map[string]bool{
+	"java/io/Flushable":                         true,
+	"java/lang/Appendable":                      true,
+	"java/lang/IncompatibleClassChangeError":    true,
+	"java/lang/NoSuchFieldError":                true,
+	"java/lang/NoSuchMethodError":               true,
+	"java/lang/Readable":                        true,
+	"java/lang/UnsatisfiedLinkError":            true,
+	"java/lang/reflect/Member":                  true,
+	"java/nio/file/FileSystemNotFoundException": true,
+	"java/sql/Blob":                             true,
+	"java/sql/Clob":                             true,
+	"java/sql/NClob":                            true,
+	"java/text/ParsePosition":                   true,
+	"java/util/ListIterator":                    true,
+	"java/util/NavigableSet":                    true,
+	"java/util/RandomAccess":                    true,
+	"java/util/concurrent/ConcurrentMap":        true,
+	"java/util/function/UnaryOperator":          true,
+}
+
+func addCompatBuiltinDef(name string, def builtinDef) {
+	if compatDeferToMasterDefs[name] {
+		if _, exists := builtinDefs[name]; exists {
+			return
+		}
+	}
+	builtinDefs[name] = def
+}
+
 func init() {
 	// Core interfaces used in signatures and checked casts. The runtime
 	// itable resolver only needs method names/descriptors; builtinIfaces
@@ -118,7 +152,7 @@ func init() {
 		"java/util/logging/Formatter":       {Name: "java/util/logging/Formatter", Super: "java/lang/Object", Size: 8},
 		"java/util/logging/SimpleFormatter": {Name: "java/util/logging/SimpleFormatter", Super: "java/util/logging/Formatter", Size: 8},
 	} {
-		builtinDefs[name] = def
+		addCompatBuiltinDef(name, def)
 	}
 
 	// Interface inheritance for runtime-defined classes.
@@ -223,7 +257,9 @@ func addCompatIntrinsics(m map[string]*Intrinsic, add func(owner, name, desc str
 	add(str, "regionMatches", "(ZILjava/lang/String;II)Z", &Intrinsic{Sym: "jc_str_regionMatches", Ret: "i32", Params: []string{"i64", "i32", "i32", "i64", "i32", "i32"}, Instance: true})
 	add(str, "regionMatches", "(ILjava/lang/String;II)Z", &Intrinsic{Sym: "jc_str_regionMatches", Ret: "i32", Params: []string{"i64", "i32", "i32", "i64", "i32", "i32"}, Instance: true, Extra: []string{"i32 0"}})
 	// Fix argument order for the 4-arg form by using a dedicated wrapper.
-	m[intKey(str, "regionMatches", "(ILjava/lang/String;II)Z")] = &Intrinsic{Sym: "jc_str_regionMatches_noignore", Ret: "i32", Params: []string{"i64", "i32", "i64", "i32", "i32"}, Instance: true, Recv: true}
+	if _, exists := m[intKey(str, "regionMatches", "(ILjava/lang/String;II)Z")]; !exists {
+		m[intKey(str, "regionMatches", "(ILjava/lang/String;II)Z")] = &Intrinsic{Sym: "jc_str_regionMatches_noignore", Ret: "i32", Params: []string{"i64", "i32", "i64", "i32", "i32"}, Instance: true, Recv: true}
+	}
 	add(str, "lastIndexOf", "(II)I", &Intrinsic{Sym: "jc_string_lastIndexOf_char_from", Ret: "i32", Params: []string{"i64", "i32", "i32"}, Instance: true})
 	add(str, "lastIndexOf", "(Ljava/lang/String;I)I", &Intrinsic{Sym: "jc_string_lastIndexOf_str_from", Ret: "i32", Params: []string{"i64", "i64", "i32"}, Instance: true})
 	add(str, "compareToIgnoreCase", "(Ljava/lang/String;)I", &Intrinsic{Sym: "jc_str_compareToIgnoreCase", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
@@ -767,7 +803,7 @@ func init() {
 		"java/sql/SQLXML": {Name: "java/sql/SQLXML", Super: "java/lang/Object", IsIface: true, Size: 8},
 		"java/sql/NClob":  {Name: "java/sql/NClob", Super: "java/sql/Clob", IsIface: true, Size: 8},
 	} {
-		builtinDefs[name] = def
+		addCompatBuiltinDef(name, def)
 	}
 	// JDBC interface hierarchy.
 	extra := map[string][]string{
@@ -919,7 +955,10 @@ func init() {
 		if in.Instance && len(in.Params) > 0 {
 			in.Recv = true
 		}
-		intrinsics[intKey(owner, name, desc)] = in
+		key := intKey(owner, name, desc)
+		if _, exists := intrinsics[key]; !exists {
+			intrinsics[key] = in
+		}
 	}
 	for name, def := range map[string]builtinDef{
 		"java/lang/NoSuchFieldError":                {Name: "java/lang/NoSuchFieldError", Super: "java/lang/IncompatibleClassChangeError", Size: 40},
@@ -939,7 +978,7 @@ func init() {
 		"java/lang/ClassValue":                      {Name: "java/lang/ClassValue", Super: "java/lang/Object", Size: 16},
 		"java/lang/Throwable$WrappedPrintStream":    {Name: "java/lang/Throwable$WrappedPrintStream", Super: "java/lang/Object", Size: 16},
 	} {
-		builtinDefs[name] = def
+		addCompatBuiltinDef(name, def)
 	}
 	for _, name := range []string{"java/lang/NoSuchFieldError", "java/lang/NoSuchMethodError",
 		"java/lang/IllegalAccessError", "java/lang/InstantiationError", "java/lang/AbstractMethodError",
@@ -977,7 +1016,7 @@ func init() {
 	}
 	// String.CASE_INSENSITIVE_ORDER comparator.
 	staticKinds["java/lang/String.CASE_INSENSITIVE_ORDER"] = "str_case_insensitive_order"
-	builtinDefs["jc/CaseInsensitiveComparator"] = builtinDef{Name: "jc/CaseInsensitiveComparator", Super: "java/lang/Object", Size: 8}
+	addCompatBuiltinDef("jc/CaseInsensitiveComparator", builtinDef{Name: "jc/CaseInsensitiveComparator", Super: "java/lang/Object", Size: 8})
 }
 
 func init() {
@@ -988,13 +1027,16 @@ func init() {
 				{"reversed", "()Ljava/util/Comparator;"}, {"thenComparing", "(Ljava/util/Comparator;)Ljava/util/Comparator;"},
 				{"thenComparing", "(Ljava/util/function/Function;)Ljava/util/Comparator;"}}},
 	} {
-		builtinDefs[name] = def
+		addCompatBuiltinDef(name, def)
 	}
 	add := func(owner, name, desc string, in *Intrinsic) {
 		if in.Instance && len(in.Params) > 0 {
 			in.Recv = true
 		}
-		intrinsics[intKey(owner, name, desc)] = in
+		key := intKey(owner, name, desc)
+		if _, exists := intrinsics[key]; !exists {
+			intrinsics[key] = in
+		}
 	}
 	add("java/lang/reflect/InvocationTargetException", "<init>", "(Ljava/lang/Throwable;)V",
 		&Intrinsic{Sym: "jc_throwable_init_cause_only", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
@@ -1030,13 +1072,16 @@ func init() {
 				"requiredZ": 40,
 			}},
 	} {
-		builtinDefs[name] = def
+		addCompatBuiltinDef(name, def)
 	}
 	add := func(owner, name, desc string, in *Intrinsic) {
 		if in.Instance && len(in.Params) > 0 {
 			in.Recv = true
 		}
-		intrinsics[intKey(owner, name, desc)] = in
+		key := intKey(owner, name, desc)
+		if _, exists := intrinsics[key]; !exists {
+			intrinsics[key] = in
+		}
 	}
 
 	tlr := "java/util/concurrent/ThreadLocalRandom"

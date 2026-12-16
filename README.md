@@ -235,8 +235,11 @@ Implemented as runtime intrinsics today:
   normalization/resolve/relativize, `PathMatcher` glob/regex, symbolic links,
   `BasicFileAttributes`/`PosixFileAttributes`/`DosFileAttributes`, POSIX
   permissions, `FileTime`, attribute views, and the default polling
-  `WatchService`), `FileSystem`/`FileSystems`, charsets,
-  `ByteBuffer` primitives and byte order, `java.util.Base64`
+  `WatchService`), `FileSystem`/`FileSystems`, `FileSystemProvider` and the
+  default file provider, `jdk.zipfs` `jar:` filesystems (create/open/close,
+  ZipPath, `Files` operations, glob matchers, persisted archives),
+  `DirectoryStream`/`SeekableByteChannel`, charsets, `ByteBuffer` primitives
+  and byte order, `java.util.Base64`
 - `java.util.zip` `CRC32`/`Adler32` checksums, `Deflater`/`Inflater`
   (levels/strategies/dictionaries, stored/fixed/dynamic Huffman),
   `InflaterInputStream`/`GZIPInputStream`, `GZIPOutputStream`,
@@ -269,6 +272,13 @@ Implemented as runtime intrinsics today:
   are not matched; classes not in the compiled closure are invisible;
   reflection-only bodies that need unsupported JDK APIs become throwing stubs;
   a generated proxy implements every interface in the world)
+- JNI bridge: `System.load`/`loadLibrary`/`mapLibraryName`, native method
+  trampolines with short/long symbol resolution, `JNI_OnLoad` and
+  `RegisterNatives`, the `JNIEnv` table (methods, fields, objects, strings,
+  primitive/object arrays, references and monitors), native-to-Java upcalls
+  including constructors and virtual dispatch, pending exceptions across
+  native calls, and local/global reference management. Calls use the portable
+  C ABI trampoline from W9 rather than an external libffi dependency.
 - Lambdas, method references and constructor references through
   `LambdaMetafactory`; `String` concatenation through `StringConcatFactory`
   on `--release 9` and newer
@@ -455,6 +465,11 @@ as per-target workflow artifacts.
 - Reflection covers compiled classes: lookup, invocation, parameter/return/field
   types and primitive `Class` objects (`int.class`, `Integer.TYPE`); custom
   class loaders stay unsupported.
+- JNI libraries resolve symbols from the shared objects loaded by
+  `System.load`/`loadLibrary`; `DefineClass`/`ToReflected*` and direct
+  `ByteBuffer` JNI entry points are not implemented. Native calls require a
+  host with a compiled jc ABI trampoline (x86_64, ARM64, RISC-V); classes and
+  fields visible through `JNIEnv` are those in the compiled world.
 - Stack traces include class, method, file and line for program frames
   (`getStackTrace`/`printStackTrace`); frames inside the JVM runtime are absent.
 - `RandomAccessFile` and `FileChannel` (over a `RandomAccessFile`) cover

@@ -18,8 +18,12 @@ func (w *World) Reachable(entry *MethodInfo) error {
 	cur := "entry"
 	needEnumInit := false
 	add := func(mi *MethodInfo) {
-		if mi == nil || mi.M == nil || mi.M.Code == nil || mi.Abstract {
+		if mi == nil || mi.M == nil || (mi.M.Code == nil && !mi.Native) || mi.Abstract {
 			return
+		}
+		if mi.Native {
+			w.needsJNI = true
+			w.reflection = true
 		}
 		if w.Reached[mi.Sym] {
 			return
@@ -353,6 +357,9 @@ func (w *World) Reachable(entry *MethodInfo) error {
 					}
 				}
 			}
+			if mi.M == nil || mi.M.Code == nil {
+				continue
+			}
 
 			ins, err := classfile.Decode(mi.M.Code.Bytes)
 			if err != nil {
@@ -374,6 +381,11 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							needEnumInit = true
 						}
 						if strings.HasPrefix(intr.Sym, "jc_reflect_") {
+							w.reflection = true
+						}
+						if intr.Sym == "jc_system_loadLibrary" || intr.Sym == "jc_system_load" ||
+							intr.Sym == "jc_runtime_loadLibrary" || intr.Sym == "jc_runtime_load" {
+							w.needsJNI = true
 							w.reflection = true
 						}
 						if strings.HasPrefix(intr.Sym, "jc_ser_") {
@@ -943,6 +955,20 @@ func (w *World) Reachable(entry *MethodInfo) error {
 			return err
 		}
 	}
+	if w.needsJNI {
+		for _, n := range []string{
+			"[Z", "[B", "[C", "[S", "[I", "[J", "[F", "[D",
+			"[Ljava/lang/Object;", "[Ljava/lang/String;",
+			"java/lang/String", "java/lang/Throwable",
+			"java/lang/UnsatisfiedLinkError", "java/lang/NoSuchMethodError",
+			"java/lang/NoSuchFieldError", "java/lang/IllegalMonitorStateException",
+			"java/lang/ArrayIndexOutOfBoundsException", "java/lang/NegativeArraySizeException",
+			"java/lang/NullPointerException", "java/lang/ClassCastException",
+			"java/lang/NoClassDefFoundError", "java/lang/ExceptionInInitializerError",
+		} {
+			w.mustClass(n)
+		}
+	}
 	if needEnumInit {
 		ensureAllClassInit()
 		if err := drain(); err != nil {
@@ -966,7 +992,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 			}
 			addInit(ci)
 			for _, m := range ci.CF.Methods {
-				if m.Name == "<clinit>" || m.Code == nil {
+				if m.Name == "<clinit>" || (m.Code == nil && m.AccessFlags&classfile.AccNative == 0) {
 					continue
 				}
 				add(ci.Methods[m.Name+m.Descriptor])

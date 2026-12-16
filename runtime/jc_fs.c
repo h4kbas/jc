@@ -187,6 +187,9 @@ int64_t jc_fs_enum(int32_t id) {
     case 25: cls = "java/nio/file/attribute/PosixFilePermission"; name = "OTHERS_READ"; ordinal = 6; break;
     case 26: cls = "java/nio/file/attribute/PosixFilePermission"; name = "OTHERS_WRITE"; ordinal = 7; break;
     case 27: cls = "java/nio/file/attribute/PosixFilePermission"; name = "OTHERS_EXECUTE"; ordinal = 8; break;
+    case 28: cls = "java/nio/file/AccessMode"; name = "READ"; ordinal = 0; break;
+    case 29: cls = "java/nio/file/AccessMode"; name = "WRITE"; ordinal = 1; break;
+    case 30: cls = "java/nio/file/AccessMode"; name = "EXECUTE"; ordinal = 2; break;
     default: return 0;
   }
   jc_class *k = jc_class_for_name(cls);
@@ -679,6 +682,7 @@ static char *join_parts(const char *root, const char *prefix, char **parts, int 
 static int64_t new_path_raw(const char *s) {
   jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/nio/file/Path"));
   *(int64_t *)((char *)o + 8) = fs_str(s);
+  *(int64_t *)((char *)o + 16) = 0;
   return (int64_t)(intptr_t)o;
 }
 
@@ -730,6 +734,8 @@ int64_t jc_paths_get_uri(int64_t uri) {
       while (*p && *p != '/') p++;
     }
     if (*p == 0) p = "/";
+  } else if (strncmp(p, "jar:", 4) == 0) {
+    return jc_zipfs_path_from_uri(uri);
   } else if (strchr(p, ':') != NULL) {
     fs_throw_illegal("URI scheme is not file");
     return 0;
@@ -756,19 +762,23 @@ int64_t jc_paths_get_uri(int64_t uri) {
 }
 
 int64_t jc_path_getFileSystem(int64_t p) {
-  (void)p;
+  if (p == 0) jc_throw_null();
+  int64_t fs = *(int64_t *)((char *)(intptr_t)p + 16);
+  if (fs != 0) return fs;
   return jc_filesystem_default();
 }
 
 int64_t jc_path_toString(int64_t p) { return path_str_obj(p); }
 
 int64_t jc_path_toFile(int64_t p) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_path_toFile(p);
   int64_t f = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/io/File"));
   jc_file_init_str(f, path_str_obj(p));
   return f;
 }
 
 int32_t jc_path_isAbsolute(int64_t p) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_path_isAbsolute(p);
   char *s = path_cstr(p);
   path_parts pp;
   parse_parts(s, &pp);
@@ -778,6 +788,7 @@ int32_t jc_path_isAbsolute(int64_t p) {
 }
 
 int64_t jc_path_normalize(int64_t p) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_path_normalize(p);
   char *s = path_cstr(p);
   path_parts pp;
   parse_parts(s, &pp);
@@ -803,6 +814,7 @@ int64_t jc_path_normalize(int64_t p) {
 }
 
 int64_t jc_path_getRoot(int64_t p) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_path_getRoot(p);
   char *s = path_cstr(p);
   path_parts pp;
   parse_parts(s, &pp);
@@ -812,6 +824,7 @@ int64_t jc_path_getRoot(int64_t p) {
 }
 
 int64_t jc_path_getFileName(int64_t p) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_path_getFileName(p);
   char *s = path_cstr(p);
   path_parts pp;
   parse_parts(s, &pp);
@@ -822,6 +835,7 @@ int64_t jc_path_getFileName(int64_t p) {
 }
 
 int64_t jc_path_getParent(int64_t p) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_path_getParent(p);
   char *s = path_cstr(p);
   path_parts pp;
   parse_parts(s, &pp);
@@ -836,6 +850,7 @@ int64_t jc_path_getParent(int64_t p) {
 }
 
 int32_t jc_path_getNameCount(int64_t p) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_path_getNameCount(p);
   char *s = path_cstr(p);
   path_parts pp;
   parse_parts(s, &pp);
@@ -844,6 +859,7 @@ int32_t jc_path_getNameCount(int64_t p) {
 }
 
 int64_t jc_path_getName(int64_t p, int32_t idx) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_path_getName(p, idx);
   char *s = path_cstr(p);
   path_parts pp;
   parse_parts(s, &pp);
@@ -856,6 +872,7 @@ int64_t jc_path_getName(int64_t p, int32_t idx) {
 }
 
 int64_t jc_path_subpath(int64_t p, int32_t begin, int32_t end) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_path_subpath(p, begin, end);
   char *s = path_cstr(p);
   path_parts pp;
   parse_parts(s, &pp);
@@ -870,6 +887,7 @@ int64_t jc_path_subpath(int64_t p, int32_t begin, int32_t end) {
 
 int64_t jc_path_resolve_str(int64_t p, int64_t other) {
   if (other == 0) jc_throw_null();
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_path_resolve_str(p, other);
   char *o = fs_to_utf8(other);
   char *os = fs_norm_input(o);
   path_parts op;
@@ -888,11 +906,13 @@ int64_t jc_path_resolve_str(int64_t p, int64_t other) {
 
 int64_t jc_path_resolve_path(int64_t p, int64_t other) {
   if (other == 0) jc_throw_null();
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_path_resolve_path(p, other);
   return jc_path_resolve_str(p, path_str_obj(other));
 }
 
 int64_t jc_path_resolveSibling_str(int64_t p, int64_t other) {
   if (other == 0) jc_throw_null();
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_path_resolveSibling_str(p, other);
   int64_t parent = jc_path_getParent(p);
   if (parent == 0) return jc_path_resolve_str(new_path_raw(""), other);
   return jc_path_resolve_str(parent, other);
@@ -900,11 +920,14 @@ int64_t jc_path_resolveSibling_str(int64_t p, int64_t other) {
 
 int64_t jc_path_resolveSibling_path(int64_t p, int64_t other) {
   if (other == 0) jc_throw_null();
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_path_resolveSibling_path(p, other);
   return jc_path_resolveSibling_str(p, path_str_obj(other));
 }
 
 int64_t jc_path_relativize(int64_t base, int64_t other) {
   if (base == 0 || other == 0) jc_throw_null();
+  if (jc_zipfs_path_is_zip(base) || jc_zipfs_path_is_zip(other))
+    return jc_zipfs_path_relativize(base, other);
   char *bs = path_cstr(base);
   char *os = path_cstr(other);
   path_parts bp, op;
@@ -942,6 +965,7 @@ int64_t jc_path_relativize(int64_t base, int64_t other) {
 }
 
 int64_t jc_path_toAbsolutePath(int64_t p) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_path_toAbsolutePath(p);
   char *s = path_cstr(p);
   path_parts pp;
   parse_parts(s, &pp);
@@ -969,6 +993,7 @@ int64_t jc_path_toAbsolutePath(int64_t p) {
 }
 
 int64_t jc_path_toRealPath(int64_t p, int64_t opts) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_path_toRealPath(p, opts);
   int32_t nofollow = opts_has(opts, 0);
   int64_t abs = jc_path_toAbsolutePath(p);
   char *abs_s = path_cstr(abs);
@@ -1001,26 +1026,42 @@ static int path_compare_parts(int64_t p, int64_t other, int ends) {
   parse_parts(ps, &pp);
   parse_parts(os, &op);
   if (pp.empty && op.empty) return 1;
+  if (ends) {
+    if (op.absolute) return strcmp(ps, os) == 0;
+    if (op.nparts > pp.nparts) return 0;
+    int off = pp.nparts - op.nparts;
+    for (int i = 0; i < op.nparts; i++) {
+      if (part_cmp_os(pp.parts[off + i], op.parts[i]) != 0) return 0;
+    }
+    return 1;
+  }
   if (pp.absolute != op.absolute) return 0;
   if ((pp.root || op.root) && (!pp.root || !op.root || str_casecmp_os(pp.root, op.root) != 0)) return 0;
   if (op.nparts > pp.nparts) return 0;
-  int off = ends ? (pp.nparts - op.nparts) : 0;
   for (int i = 0; i < op.nparts; i++) {
-    if (part_cmp_os(pp.parts[off + i], op.parts[i]) != 0) return 0;
+    if (part_cmp_os(pp.parts[i], op.parts[i]) != 0) return 0;
   }
   return 1;
 }
 
-int32_t jc_path_startsWith_path(int64_t p, int64_t other) { return path_compare_parts(p, other, 0); }
-int32_t jc_path_endsWith_path(int64_t p, int64_t other) { return path_compare_parts(p, other, 1); }
+int32_t jc_path_startsWith_path(int64_t p, int64_t other) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_path_startsWith_path(p, other);
+  return path_compare_parts(p, other, 0);
+}
+int32_t jc_path_endsWith_path(int64_t p, int64_t other) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_path_endsWith_path(p, other);
+  return path_compare_parts(p, other, 1);
+}
 
 int32_t jc_path_startsWith_str(int64_t p, int64_t other) {
   if (other == 0) jc_throw_null();
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_path_startsWith_str(p, other);
   return jc_path_startsWith_path(p, jc_path_of_string(other));
 }
 
 int32_t jc_path_endsWith_str(int64_t p, int64_t other) {
   if (other == 0) jc_throw_null();
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_path_endsWith_str(p, other);
   return jc_path_endsWith_path(p, jc_path_of_string(other));
 }
 
@@ -1028,13 +1069,17 @@ int32_t jc_path_equals(int64_t p, int64_t other) {
   if (p == 0 || other == 0) return 0;
   if (p == other) return 1;
   jc_class *k = jc_class_of(other);
-  if (k == NULL || strcmp(k->name, "java/nio/file/Path") != 0) return 0;
+  if (k == NULL || (strcmp(k->name, "java/nio/file/Path") != 0 &&
+                    strcmp(k->name, "jdk/nio/zipfs/ZipPath") != 0)) return 0;
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_path_equals(p, other);
+  if (jc_zipfs_path_is_zip(other)) return 0;
   int64_t os = *(int64_t *)((char *)(intptr_t)other + 8);
   if (os == 0) return 0;
   return str_casecmp_os(path_cstr(p), fs_to_utf8(os)) == 0;
 }
 
 int32_t jc_path_hashCode(int64_t p) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_path_hashCode(p);
   const char *s = path_cstr(p);
   uint32_t h = 0;
   for (; *s; s++) {
@@ -1049,10 +1094,13 @@ int32_t jc_path_hashCode(int64_t p) {
 
 int32_t jc_path_compareTo(int64_t p, int64_t other) {
   if (p == 0 || other == 0) jc_throw_null();
+  if (jc_zipfs_path_is_zip(p) || jc_zipfs_path_is_zip(other))
+    return jc_zipfs_path_compareTo(p, other);
   return str_casecmp_os(path_cstr(p), path_cstr(other));
 }
 
 int64_t jc_path_iterator(int64_t p) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_path_iterator(p);
   char *s = path_cstr(p);
   path_parts pp;
   parse_parts(s, &pp);
@@ -1065,6 +1113,7 @@ int64_t jc_path_iterator(int64_t p) {
 
 int64_t jc_path_toUri(int64_t p) {
   if (p == 0) jc_throw_null();
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_path_toUri(p);
   return jc_file_toURI(jc_path_toFile(p));
 }
 
@@ -1260,10 +1309,11 @@ int64_t jc_attrs_creationTime(int64_t o) {
 }
 int64_t jc_attrs_fileKey(int64_t o) {
   if (o == 0) return 0;
+  int64_t dev = *(int64_t *)((char *)(intptr_t)o + ATTR_DEV_OFF);
+  int64_t ino = *(int64_t *)((char *)(intptr_t)o + ATTR_INO_OFF);
+  if (dev == 0 && ino == 0) return 0;
   char buf[96];
-  snprintf(buf, sizeof buf, "%lld:%lld",
-           (long long)*(int64_t *)((char *)(intptr_t)o + ATTR_DEV_OFF),
-           (long long)*(int64_t *)((char *)(intptr_t)o + ATTR_INO_OFF));
+  snprintf(buf, sizeof buf, "%lld:%lld", (long long)dev, (long long)ino);
   return fs_str(buf);
 }
 
@@ -1446,6 +1496,7 @@ static void apply_file_attrs(const char *path, int64_t attrs) {
 static int64_t nofollow_opts(int64_t opts) { return opts_has(opts, 0); }
 
 int64_t jc_files_readAllBytes(int64_t p) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_readAllBytes(p);
   char *path = path_cstr(p);
   FILE *f = fopen(path, "rb");
   if (f == NULL) {
@@ -1463,8 +1514,9 @@ int64_t jc_files_readAllBytes(int64_t p) {
   return (int64_t)(intptr_t)a;
 }
 
-int64_t jc_files_write(int64_t p, int64_t arr) {
+int64_t jc_files_write(int64_t p, int64_t arr, int64_t opts) {
   if (arr == 0) jc_throw_null();
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_write(p, arr, opts);
   jc_array *a = FA(arr);
   char *path = path_cstr(p);
   FILE *f = fopen(path, "wb");
@@ -1483,25 +1535,31 @@ static int fs_exists_cstr(const char *path, int follow) {
 }
 
 int32_t jc_files_exists(int64_t p, int64_t opts) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_exists(p, opts);
   return fs_exists_cstr(path_cstr(p), !nofollow_opts(opts));
 }
 int32_t jc_files_notExists(int64_t p, int64_t opts) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_notExists(p, opts);
   struct stat st;
   return fs_path_stat(path_cstr(p), !nofollow_opts(opts), &st) != 0;
 }
 int32_t jc_files_isDirectory(int64_t p, int64_t opts) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_isDirectory(p, opts);
   struct stat st;
   return fs_path_stat(path_cstr(p), !nofollow_opts(opts), &st) == 0 && S_ISDIR(st.st_mode);
 }
 int32_t jc_files_isRegularFile(int64_t p, int64_t opts) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_isRegularFile(p, opts);
   struct stat st;
   return fs_path_stat(path_cstr(p), !nofollow_opts(opts), &st) == 0 && S_ISREG(st.st_mode);
 }
 int32_t jc_files_isSymbolicLink(int64_t p) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_isSymbolicLink(p);
   struct stat st;
   return fs_path_stat(path_cstr(p), 0, &st) == 0 && S_ISLNK(st.st_mode);
 }
 int32_t jc_files_isHidden(int64_t p) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_isHidden(p);
   char *path = path_cstr(p);
 #ifdef _WIN32
   struct stat st;
@@ -1514,11 +1572,12 @@ int32_t jc_files_isHidden(int64_t p) {
 #endif
   return fs_is_hidden(path);
 }
-int32_t jc_files_isReadable(int64_t p) { return access(path_cstr(p), R_OK) == 0; }
-int32_t jc_files_isWritable(int64_t p) { return access(path_cstr(p), W_OK) == 0; }
-int32_t jc_files_isExecutable(int64_t p) { return access(path_cstr(p), X_OK) == 0; }
+int32_t jc_files_isReadable(int64_t p) { if (jc_zipfs_path_is_zip(p)) return jc_zipfs_isReadable(p); return access(path_cstr(p), R_OK) == 0; }
+int32_t jc_files_isWritable(int64_t p) { if (jc_zipfs_path_is_zip(p)) return jc_zipfs_isWritable(p); return access(path_cstr(p), W_OK) == 0; }
+int32_t jc_files_isExecutable(int64_t p) { if (jc_zipfs_path_is_zip(p)) return jc_zipfs_isExecutable(p); return access(path_cstr(p), X_OK) == 0; }
 
 int64_t jc_files_size(int64_t p) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_size(p);
   struct stat st;
   char *path = path_cstr(p);
   if (fs_path_stat(path, 1, &st) != 0) {
@@ -1529,6 +1588,7 @@ int64_t jc_files_size(int64_t p) {
 }
 
 int64_t jc_files_getLastModifiedTime(int64_t p, int64_t opts) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_getLastModifiedTime(p, opts);
   struct stat st;
   char *path = path_cstr(p);
   if (fs_path_stat(path, !nofollow_opts(opts), &st) != 0) {
@@ -1539,6 +1599,7 @@ int64_t jc_files_getLastModifiedTime(int64_t p, int64_t opts) {
 }
 
 int64_t jc_files_setLastModifiedTime(int64_t p, int64_t ft) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_setLastModifiedTime(p, ft);
   char *path = path_cstr(p);
   if (!fs_exists_cstr(path, 1)) {
     fs_throw_nofile(path);
@@ -1549,6 +1610,7 @@ int64_t jc_files_setLastModifiedTime(int64_t p, int64_t ft) {
 }
 
 int64_t jc_files_createDirectories(int64_t p, int64_t attrs) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_createDirectories(p, attrs);
   char *path = path_cstr(p);
   size_t n = strlen(path);
   if (n == 0) {
@@ -1590,6 +1652,7 @@ int64_t jc_files_createDirectories(int64_t p, int64_t attrs) {
 }
 
 int64_t jc_files_createDirectory(int64_t p, int64_t attrs) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_createDirectory(p, attrs);
   char *path = path_cstr(p);
   struct stat st;
   if (fs_path_stat(path, 1, &st) == 0) {
@@ -1605,6 +1668,7 @@ int64_t jc_files_createDirectory(int64_t p, int64_t attrs) {
 }
 
 int64_t jc_files_createFile(int64_t p, int64_t attrs) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_createFile(p, attrs);
   char *path = path_cstr(p);
   struct stat st;
   if (fs_path_stat(path, 0, &st) == 0) {
@@ -1622,6 +1686,7 @@ int64_t jc_files_createFile(int64_t p, int64_t attrs) {
 }
 
 void jc_files_delete(int64_t p) {
+  if (jc_zipfs_path_is_zip(p)) { jc_zipfs_delete(p); return; }
   char *path = path_cstr(p);
   struct stat st;
   if (fs_path_stat(path, 0, &st) != 0) {
@@ -1641,6 +1706,7 @@ void jc_files_delete(int64_t p) {
 }
 
 int32_t jc_files_deleteIfExists(int64_t p) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_deleteIfExists(p);
   char *path = path_cstr(p);
   struct stat st;
   if (fs_path_stat(path, 0, &st) != 0) return 0;
@@ -1665,6 +1731,8 @@ static int fs_copy_file(const char *from, const char *to) {
 }
 
 int64_t jc_files_copy(int64_t from, int64_t to, int64_t opts) {
+  if (jc_zipfs_path_is_zip(from) || jc_zipfs_path_is_zip(to))
+    return jc_zipfs_copy(from, to, opts);
   char *src = path_cstr(from);
   char *dst = path_cstr(to);
   int nofollow = opts_has(opts, 0);
@@ -1736,6 +1804,8 @@ int64_t jc_files_copy(int64_t from, int64_t to, int64_t opts) {
 }
 
 int64_t jc_files_move(int64_t from, int64_t to, int64_t opts) {
+  if (jc_zipfs_path_is_zip(from) || jc_zipfs_path_is_zip(to))
+    return jc_zipfs_move(from, to, opts);
   char *src = path_cstr(from);
   char *dst = path_cstr(to);
   int replace_existing = 0;
@@ -1777,6 +1847,8 @@ int64_t jc_files_move(int64_t from, int64_t to, int64_t opts) {
 }
 
 int64_t jc_files_createSymbolicLink(int64_t link, int64_t target, int64_t attrs) {
+  if (jc_zipfs_path_is_zip(link) || jc_zipfs_path_is_zip(target))
+    return jc_zipfs_createSymbolicLink(link, target, attrs);
   (void)attrs;
   char *lp = path_cstr(link);
   char *tp = path_cstr(target);
@@ -1788,6 +1860,8 @@ int64_t jc_files_createSymbolicLink(int64_t link, int64_t target, int64_t attrs)
 }
 
 int64_t jc_files_createLink(int64_t link, int64_t existing) {
+  if (jc_zipfs_path_is_zip(link) || jc_zipfs_path_is_zip(existing))
+    return jc_zipfs_createLink(link, existing);
   char *lp = path_cstr(link);
   char *ep = path_cstr(existing);
   if (fs_create_hardlink(ep, lp) != 0) {
@@ -1798,6 +1872,7 @@ int64_t jc_files_createLink(int64_t link, int64_t existing) {
 }
 
 int64_t jc_files_readSymbolicLink(int64_t p) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_readSymbolicLink(p);
   char *path = path_cstr(p);
   struct stat st;
   if (fs_path_stat(path, 0, &st) != 0) {
@@ -1817,6 +1892,8 @@ int64_t jc_files_readSymbolicLink(int64_t p) {
 }
 
 int32_t jc_files_isSameFile(int64_t a, int64_t b) {
+  if (jc_zipfs_path_is_zip(a) || jc_zipfs_path_is_zip(b))
+    return jc_zipfs_isSameFile(a, b);
   char *as = path_cstr(a);
   char *bs = path_cstr(b);
   struct stat ast, bst;
@@ -1836,6 +1913,7 @@ int32_t jc_files_isSameFile(int64_t a, int64_t b) {
 }
 
 int64_t jc_files_readAttributes(int64_t p, int64_t typeClass, int64_t opts) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_readAttributes(p, typeClass, opts);
   char *path = path_cstr(p);
   int follow = !nofollow_opts(opts);
   const char *want = NULL;
@@ -1869,6 +1947,7 @@ int64_t jc_files_readAttributes(int64_t p, int64_t typeClass, int64_t opts) {
 }
 
 int64_t jc_files_getPosixFilePermissions(int64_t p, int64_t opts) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_getPosixFilePermissions(p, opts);
 #ifndef _WIN32
   int64_t attrs = jc_files_readAttributes(p, (int64_t)(intptr_t)jc_class_for_name("java/nio/file/attribute/PosixFileAttributes"), opts);
   return jc_attrs_permissions(attrs);
@@ -1880,6 +1959,7 @@ int64_t jc_files_getPosixFilePermissions(int64_t p, int64_t opts) {
 }
 
 int64_t jc_files_setPosixFilePermissions(int64_t p, int64_t set) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_setPosixFilePermissions(p, set);
 #ifndef _WIN32
   char *path = path_cstr(p);
   if (!fs_exists_cstr(path, 1)) {
@@ -1934,6 +2014,7 @@ static int64_t attrs_value_by_name(int64_t attrs, const char *view, const char *
 
 int64_t jc_files_getAttribute(int64_t p, int64_t nameObj, int64_t opts) {
   if (nameObj == 0) jc_throw_null();
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_getAttribute(p, nameObj, opts);
   char *attr = fs_to_utf8(nameObj);
   char *colon = strchr(attr, ':');
   char *view = "basic";
@@ -1962,6 +2043,7 @@ int64_t jc_files_getAttribute(int64_t p, int64_t nameObj, int64_t opts) {
 
 int64_t jc_files_setAttribute(int64_t p, int64_t nameObj, int64_t value, int64_t opts) {
   if (nameObj == 0) jc_throw_null();
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_setAttribute(p, nameObj, value, opts);
   char *attr = fs_to_utf8(nameObj);
   char *colon = strchr(attr, ':');
   char *view = "basic";
@@ -2032,6 +2114,7 @@ int64_t jc_files_setAttribute(int64_t p, int64_t nameObj, int64_t value, int64_t
 
 int64_t jc_files_readAttributesMap(int64_t p, int64_t patternObj, int64_t opts) {
   if (patternObj == 0) jc_throw_null();
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_readAttributesMap(p, patternObj, opts);
   char *pat = fs_to_utf8(patternObj);
   char *colon = strchr(pat, ':');
   char *view = "basic";
@@ -2087,6 +2170,7 @@ int64_t jc_files_readAttributesMap(int64_t p, int64_t patternObj, int64_t opts) 
 }
 
 int64_t jc_files_getOwner(int64_t p, int64_t opts) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_getOwner(p, opts);
   int64_t attrs = jc_files_readAttributes(p, 0, opts);
   return jc_attrs_owner(attrs);
 }
@@ -2094,6 +2178,7 @@ int64_t jc_files_getOwner(int64_t p, int64_t opts) {
 int64_t jc_files_setOwner(int64_t p, int64_t owner) {
   (void)owner;
   if (p == 0) jc_throw_null();
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_setOwner(p, owner);
 #ifndef _WIN32
   fs_throw_unsupported("setOwner not supported");
 #else
@@ -2116,6 +2201,7 @@ static int64_t new_attr_view(int64_t p, int64_t opts, const char *cls) {
 
 int64_t jc_files_getFileAttributeView(int64_t p, int64_t typeClass, int64_t opts) {
   if (typeClass == 0) jc_throw_null();
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_getFileAttributeView(p, typeClass, opts);
   jc_class *k = (jc_class *)(intptr_t)typeClass;
   const char *n = k->name;
   if (strcmp(n, "java/nio/file/attribute/BasicFileAttributeView") == 0)
@@ -2161,6 +2247,12 @@ int64_t jc_fs_view_name(int64_t view) {
 
 int64_t jc_fs_view_read(int64_t view) {
   int64_t p = view_path(view);
+  if (jc_zipfs_path_is_zip(p)) {
+    jc_class *vk = jc_class_of(view);
+    const char *vn = vk ? vk->name : "";
+    if (strstr(vn, "Posix") || strstr(vn, "Dos")) fs_throw_unsupported("attribute view not supported");
+    return jc_zipfs_readAttributes(p, 0, 0);
+  }
   char *path = path_cstr(p);
   jc_class *k = jc_class_of(view);
   const char *n = k ? k->name : "";
@@ -2184,6 +2276,11 @@ int64_t jc_fs_view_read(int64_t view) {
 
 void jc_fs_view_setTimes(int64_t view, int64_t mtime, int64_t atime, int64_t ctime) {
   int64_t p = view_path(view);
+  if (jc_zipfs_path_is_zip(p)) {
+    (void)atime; (void)ctime;
+    if (mtime != 0) jc_zipfs_setLastModifiedTime(p, mtime);
+    return;
+  }
   char *path = path_cstr(p);
   int has_m = mtime != 0, has_a = atime != 0;
   int64_t m = has_m ? filetime_ms(mtime) : 0;
@@ -2194,7 +2291,9 @@ void jc_fs_view_setTimes(int64_t view, int64_t mtime, int64_t atime, int64_t cti
 }
 
 void jc_fs_view_setPermissions(int64_t view, int64_t set) {
-  jc_files_setPosixFilePermissions(view_path(view), set);
+  int64_t p = view_path(view);
+  if (jc_zipfs_path_is_zip(p)) fs_throw_unsupported("posix attributes not supported");
+  jc_files_setPosixFilePermissions(p, set);
 }
 
 void jc_fs_view_setOwner(int64_t view, int64_t owner) {
@@ -2244,6 +2343,7 @@ int64_t jc_fs_enum_values(int32_t group) {
     case 2: first = 4; count = 10; arr = "[Ljava/nio/file/StandardOpenOption;"; break;
     case 3: first = 14; count = 1; arr = "[Ljava/nio/file/FileVisitOption;"; break;
     case 4: first = 19; count = 9; arr = "[Ljava/nio/file/attribute/PosixFilePermission;"; break;
+    case 5: first = 28; count = 3; arr = "[Ljava/nio/file/AccessMode;"; break;
     default: return 0;
   }
   jc_array *a = (jc_array *)jc_newarray(jc_class_for_name(arr), count, 8);
@@ -2261,6 +2361,7 @@ int64_t jc_fs_enum_valueOf(int64_t str, int32_t group) {
     case 2: first = 4; count = 10; break;
     case 3: first = 14; count = 1; break;
     case 4: first = 19; count = 9; break;
+    case 5: first = 28; count = 3; break;
     default: return 0;
   }
   for (int32_t i = 0; i < count; i++) {
@@ -2287,15 +2388,19 @@ static int glob_char_eq(char a, char b, int ci) {
 static int glob_match_class(const char *pat, const char **next_pat, char c, int ci) {
   const char *p = pat + 1; /* after '[' */
   int neg = 0;
-  if (*p == '!' || *p == '^') { neg = 1; p++; }
+  if (*p == '!') { neg = 1; p++; }
   int hit = 0;
   int first = 1;
   while (*p && (*p != ']' || first)) {
     first = 0;
-    char lo = *p++;
+    char lo;
+    if (*p == '\\' && p[1]) { p++; lo = *p++; }
+    else lo = *p++;
     if (*p == '-' && p[1] && p[1] != ']') {
       p++;
-      char hi = *p++;
+      char hi;
+      if (*p == '\\' && p[1]) { p++; hi = *p++; }
+      else hi = *p++;
       char cc = ci ? (char)tolower((unsigned char)c) : c;
       char l = ci ? (char)tolower((unsigned char)lo) : lo;
       char h = ci ? (char)tolower((unsigned char)hi) : hi;
@@ -2308,6 +2413,59 @@ static int glob_match_class(const char *pat, const char **next_pat, char c, int 
   *next_pat = p;
   if (c == '/') return 0;
   return neg ? !hit : hit;
+}
+
+static int glob_validate(const char *pat) {
+  for (const char *p = pat; *p; p++) {
+    if (*p == '\\') {
+      if (!p[1]) return 0;
+      p++;
+      continue;
+    }
+    if (*p == '[') {
+      p++;
+      if (*p == '!') p++;
+      if (*p == ']') p++;
+      while (*p && *p != ']') {
+        if (*p == '\\') {
+          if (!p[1]) return 0;
+          p += 2;
+          continue;
+        }
+        p++;
+      }
+      if (!*p) return 0;
+      continue;
+    }
+    if (*p == '{') {
+      p++;
+      int in_class = 0;
+      while (*p && (*p != '}' || in_class)) {
+        if (*p == '\\') {
+          if (!p[1]) return 0;
+          p += 2;
+          continue;
+        }
+        if (in_class) {
+          if (*p == ']') in_class = 0;
+          p++;
+          continue;
+        }
+        if (*p == '{') return 0;
+        if (*p == '[') {
+          in_class = 1;
+          p++;
+          if (*p == '!') p++;
+          if (*p == ']') p++;
+          continue;
+        }
+        p++;
+      }
+      if (!*p) return 0;
+      continue;
+    }
+  }
+  return 1;
 }
 
 static int glob_match_rec(const char *pat, const char *text, int ci) {
@@ -2329,7 +2487,7 @@ static int glob_match_rec(const char *pat, const char *text, int ci) {
         if (*p == '\\' && p[1]) { p += 2; continue; }
         if (*p == '[') {
           p++;
-          if (*p == '!' || *p == '^') p++;
+          if (*p == '!') p++;
           if (*p == ']') p++;
           while (*p && *p != ']') {
             if (*p == '\\' && p[1]) p += 2;
@@ -2357,7 +2515,7 @@ static int glob_match_rec(const char *pat, const char *text, int ci) {
         if (*q == '\\' && q + 1 < close) { q += 2; continue; }
         if (*q == '[') {
           q++;
-          if (q < close && (*q == '!' || *q == '^')) q++;
+          if (q < close && *q == '!') q++;
           if (q < close && *q == ']') q++;
           while (q < close && *q != ']') {
             if (*q == '\\' && q + 1 < close) q += 2;
@@ -2413,6 +2571,8 @@ int64_t jc_filesystem_getPathMatcher(int64_t fs, int64_t syntaxObj) {
   if (strncmp(pat, "glob:", 5) == 0) {
     is_glob = 1;
     pat += 5;
+    if (!glob_validate(pat))
+      fs_throw("java/util/regex/PatternSyntaxException", "invalid glob pattern");
   } else if (strncmp(pat, "regex:", 6) == 0) {
     pat += 6;
   } else {
@@ -2422,6 +2582,7 @@ int64_t jc_filesystem_getPathMatcher(int64_t fs, int64_t syntaxObj) {
   jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/nio/file/PathMatcher"));
   *(int64_t *)((char *)o + 8) = fs_str(pat);
   *(int32_t *)((char *)o + 16) = is_glob;
+  *(int64_t *)((char *)o + 24) = jc_zipfs_fs_is_zip(fs) ? fs : 0;
   return (int64_t)(intptr_t)o;
 }
 
@@ -2431,10 +2592,14 @@ int32_t jc_pathmatcher_matches(int64_t m, int64_t p) {
   int is_glob = *(int32_t *)((char *)(intptr_t)m + 16);
   char *pattern = fs_to_utf8(patObj);
   char *target = path_cstr(p);
-  for (char *q = target; *q; q++) if (*q == '\\') *q = '/';
+  int64_t mfs = *(int64_t *)((char *)(intptr_t)m + 24);
+#ifdef _WIN32
+  if (!jc_zipfs_fs_is_zip(mfs))
+    for (char *q = target; *q; q++) if (*q == '\\') *q = '/';
+#endif
   int ci = 0;
 #ifdef _WIN32
-  ci = 1;
+  if (!jc_zipfs_fs_is_zip(mfs)) ci = 1;
 #endif
   if (is_glob) return glob_match_rec(pattern, target, ci) ? 1 : 0;
   int32_t flags = ci ? 2 : 0;
@@ -2449,6 +2614,8 @@ int64_t jc_filesystem_default(void) {
   static int64_t cached;
   if (cached == 0) {
     jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/nio/file/FileSystem"));
+    *(int64_t *)((char *)o + 8) = 0;
+    *(int32_t *)((char *)o + 16) = 0;
     cached = (int64_t)(intptr_t)o;
   }
   return cached;
@@ -2491,21 +2658,57 @@ int32_t jc_file_get_pathSeparator_char(int64_t f) {
   return jc_fs_path_separator_char();
 }
 
+int64_t jc_filesystem_provider(int64_t fs) {
+  if (fs == 0) jc_throw_null();
+  return jc_zipfs_provider_for_fs(fs);
+}
+
 int64_t jc_filesystem_getSeparator(int64_t fs) {
+  if (jc_zipfs_fs_is_zip(fs)) return jc_zipfs_getSeparator(fs);
   (void)fs;
   return jc_fs_separator();
 }
 
 int64_t jc_filesystem_getPath(int64_t fs, int64_t first, int64_t more) {
+  if (jc_zipfs_fs_is_zip(fs)) return jc_zipfs_getPath(fs, first, more);
   (void)fs;
   return jc_paths_get(first, more);
 }
 
-int32_t jc_filesystem_isOpen(int64_t fs) { (void)fs; return 1; }
-int32_t jc_filesystem_isReadOnly(int64_t fs) { (void)fs; return 0; }
-void jc_filesystem_close(int64_t fs) { (void)fs; }
+int32_t jc_filesystem_isOpen(int64_t fs) {
+  if (jc_zipfs_fs_is_zip(fs)) return jc_zipfs_isOpen(fs);
+  (void)fs;
+  return 1;
+}
+int32_t jc_filesystem_isReadOnly(int64_t fs) {
+  if (jc_zipfs_fs_is_zip(fs)) return jc_zipfs_isReadOnly(fs);
+  (void)fs;
+  return 0;
+}
+void jc_filesystem_close(int64_t fs) {
+  if (jc_zipfs_fs_is_zip(fs)) { jc_zipfs_close(fs); return; }
+  (void)fs;
+}
+
+int64_t jc_filesystem_getFileStores(int64_t fs) {
+  if (jc_zipfs_fs_is_zip(fs)) return jc_zipfs_getFileStores(fs);
+  int64_t list = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/util/ArrayList"));
+  jc_list_init(list);
+  int64_t store = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/nio/file/FileStore"));
+  *(int64_t *)((char *)(intptr_t)store + 8) = fs_str("jc");
+  *(int64_t *)((char *)(intptr_t)store + 16) = fs_str("basic");
+  jc_list_add(list, store);
+  return list;
+}
+
+int64_t jc_filesystem_getUserPrincipalLookupService(int64_t fs) {
+  if (jc_zipfs_fs_is_zip(fs)) return jc_zipfs_getUserPrincipalLookupService(fs);
+  (void)fs;
+  return 0;
+}
 
 int64_t jc_filesystem_supportedViews(int64_t fs) {
+  if (jc_zipfs_fs_is_zip(fs)) return jc_zipfs_supportedViews(fs);
   (void)fs;
   int64_t set = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/util/LinkedHashSet"));
   jc_hashset_init(set);
@@ -2524,6 +2727,7 @@ int64_t jc_filesystem_supportedViews(int64_t fs) {
 }
 
 int64_t jc_filesystem_getRootDirectories(int64_t fs) {
+  if (jc_zipfs_fs_is_zip(fs)) return jc_zipfs_getRootDirectories(fs);
   (void)fs;
   int64_t list = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/util/ArrayList"));
   jc_list_init(list);
@@ -2679,6 +2883,7 @@ static watch_dir *watch_dir_of_key(int64_t key) {
 }
 
 int64_t jc_filesystem_newWatchService(int64_t fs) {
+  if (jc_zipfs_fs_is_zip(fs)) return jc_zipfs_newWatchService(fs);
   (void)fs;
   jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/nio/file/WatchService"));
   watch_service *s = (watch_service *)GC_MALLOC(sizeof(watch_service));
@@ -2689,6 +2894,7 @@ int64_t jc_filesystem_newWatchService(int64_t fs) {
 }
 
 int64_t jc_path_register(int64_t p, int64_t ws, int64_t kinds, int64_t mods) {
+  if (p != 0 && jc_zipfs_path_is_zip(p)) return jc_zipfs_path_register(p, ws, kinds, mods);
   (void)mods;
   if (p == 0 || ws == 0 || kinds == 0) jc_throw_null();
   watch_service *s = watch_service_of(ws);
@@ -2913,8 +3119,9 @@ static void walk_collect(int64_t out, int64_t path, int follow, int depth, int m
   closedir(d);
 }
 
-int64_t jc_files_list(int64_t path) {
+int64_t jc_files_list_paths(int64_t path) {
   if (path == 0) jc_throw_null();
+  if (jc_zipfs_path_is_zip(path)) return jc_zipfs_list_paths(path);
   char *cpath = path_cstr(path);
   struct stat st;
   if (fs_path_stat(cpath, 1, &st) != 0) {
@@ -2935,11 +3142,56 @@ int64_t jc_files_list(int64_t path) {
     }
     closedir(d);
   }
-  return jc_stream_new(list, 0);
+  return list;
+}
+
+int64_t jc_files_list(int64_t path) {
+  if (path == 0) jc_throw_null();
+  if (jc_zipfs_path_is_zip(path)) return jc_zipfs_list(path);
+  return jc_stream_new(jc_files_list_paths(path), 0);
+}
+
+int64_t jc_files_newDirectoryStream(int64_t p) {
+  return jc_new_directory_stream(jc_files_list_paths(p));
+}
+
+int64_t jc_files_newDirectoryStream_glob(int64_t p, int64_t glob) {
+  if (glob == 0) jc_throw_null();
+  int64_t list = jc_files_list_paths(p);
+  char *pattern = fs_to_utf8(glob);
+  int64_t filtered = new_path_list();
+  int32_t n = jc_list_size(list);
+  int64_t fs = jc_path_getFileSystem(p);
+  size_t plen = strlen(pattern);
+  char *gp = (char *)GC_MALLOC(plen + 6);
+  snprintf(gp, plen + 6, "glob:%s", pattern);
+  int64_t m = jc_filesystem_getPathMatcher(fs, fs_str(gp));
+  for (int32_t i = 0; i < n; i++) {
+    int64_t item = jc_list_get(list, i);
+    if (jc_pathmatcher_matches(m, item)) jc_list_add(filtered, item);
+  }
+  return jc_new_directory_stream(filtered);
+}
+
+int64_t jc_files_newDirectoryStream_filter(int64_t p, int64_t filter) {
+  if (filter == 0) jc_throw_null();
+  int64_t list = jc_files_list_paths(p);
+  int64_t filtered = new_path_list();
+  jc_class *iface = jc_class_for_name("java/nio/file/DirectoryStream$Filter");
+  void *accept = jc_itab_lookup_opt(jc_class_of(filter), iface, "accept",
+                                    "(Ljava/lang/Object;)Z");
+  if (accept == NULL) fs_throw_unsupported("DirectoryStream filter is not implemented");
+  int32_t n = jc_list_size(list);
+  for (int32_t i = 0; i < n; i++) {
+    int64_t item = jc_list_get(list, i);
+    if (((int32_t (*)(int64_t, int64_t))accept)(filter, item)) jc_list_add(filtered, item);
+  }
+  return jc_new_directory_stream(filtered);
 }
 
 int64_t jc_files_walk(int64_t path, int64_t opts) {
   if (path == 0) jc_throw_null();
+  if (jc_zipfs_path_is_zip(path)) return jc_zipfs_walk(path, opts);
   int64_t list = new_path_list();
   int follow = follow_opts_array(opts);
   walk_collect(list, path, follow, 0, INT_MAX);
@@ -2948,6 +3200,7 @@ int64_t jc_files_walk(int64_t path, int64_t opts) {
 
 int64_t jc_files_walk_depth(int64_t path, int32_t maxDepth, int64_t opts) {
   if (path == 0) jc_throw_null();
+  if (jc_zipfs_path_is_zip(path)) return jc_zipfs_walk_depth(path, maxDepth, opts);
   if (maxDepth < 0) {
     fs_throw_illegal("maxDepth is negative");
     return 0;
@@ -2993,11 +3246,13 @@ static void find_collect(int64_t out, int64_t path, int depth, int maxDepth,
 }
 
 int64_t jc_files_find(int64_t path, int32_t maxDepth, int64_t pred) {
+  if (path != 0 && jc_zipfs_path_is_zip(path)) return jc_zipfs_find(path, maxDepth, pred);
   return jc_files_find_opts(path, maxDepth, pred, 0);
 }
 
 int64_t jc_files_find_opts(int64_t path, int32_t maxDepth, int64_t pred, int64_t opts) {
   if (path == 0 || pred == 0) jc_throw_null();
+  if (jc_zipfs_path_is_zip(path)) return jc_zipfs_find_opts(path, maxDepth, pred, opts);
   if (maxDepth < 0) {
     fs_throw_illegal("maxDepth is negative");
     return 0;
@@ -3043,6 +3298,7 @@ int64_t jc_files_lines_cs(int64_t p, int64_t cs) {
 }
 
 int64_t jc_files_newBufferedReader_cs(int64_t p, int64_t cs) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_newBufferedReader_cs(p, cs);
   int64_t r = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/io/BufferedReader"));
   jc_reader_open_file_cs(r, path_str_obj(p), cs);
   return r;
@@ -3055,6 +3311,7 @@ int64_t jc_files_newBufferedReader(int64_t p) {
 static int open_opts_has(int64_t opts, int32_t ord) { return opts_has(opts, ord); }
 
 int64_t jc_files_newBufferedWriter_cs(int64_t p, int64_t cs, int64_t opts) {
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_newBufferedWriter_cs(p, cs, opts);
   int append = open_opts_has(opts, 2);
   int64_t w = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/io/BufferedWriter"));
   jc_writer_file_init_cs(w, path_str_obj(p), cs, append);
@@ -3066,8 +3323,8 @@ int64_t jc_files_newBufferedWriter(int64_t p, int64_t opts) {
 }
 
 int64_t jc_files_newInputStream(int64_t p, int64_t opts) {
-  (void)opts;
   if (p == 0) jc_throw_null();
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_newInputStream(p, opts);
   int64_t o = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/io/FileInputStream"));
   jc_is_init_file(o, path_str_obj(p));
   return o;
@@ -3075,6 +3332,7 @@ int64_t jc_files_newInputStream(int64_t p, int64_t opts) {
 
 int64_t jc_files_newOutputStream(int64_t p, int64_t opts) {
   if (p == 0) jc_throw_null();
+  if (jc_zipfs_path_is_zip(p)) return jc_zipfs_newOutputStream(p, opts);
   char *path = path_cstr(p);
   int append = open_opts_has(opts, 2);
   int create_new = open_opts_has(opts, 5);
@@ -3165,12 +3423,14 @@ static int32_t walk_path(int64_t path, int64_t visitor, int follow, int depth, i
 
 int64_t jc_files_walkFileTree(int64_t path, int64_t visitor) {
   if (path == 0 || visitor == 0) jc_throw_null();
+  if (jc_zipfs_path_is_zip(path)) return jc_zipfs_walkFileTree(path, visitor);
   walk_path(path, visitor, 0, 0, INT_MAX);
   return path;
 }
 
 int64_t jc_files_walkFileTree_opts(int64_t path, int64_t optsSet, int32_t maxDepth, int64_t visitor) {
   if (path == 0 || visitor == 0) jc_throw_null();
+  if (jc_zipfs_path_is_zip(path)) return jc_zipfs_walkFileTree_opts(path, optsSet, maxDepth, visitor);
   if (maxDepth < 0) {
     fs_throw_illegal("maxDepth is negative");
     return path;

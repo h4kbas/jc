@@ -512,6 +512,7 @@ static void dispatch_run(int64_t t) {
 static void *thread_main(void *arg) {
   jc_thread *t = (jc_thread *)arg;
   g_current = t->target;
+  jc_stack_init_current();
   jc_safepoint_register_current();
   jc_run_caught(dispatch_run, t->target);
   jc_safepoint_unregister_current();

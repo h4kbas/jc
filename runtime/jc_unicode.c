@@ -416,6 +416,7 @@ int32_t jc_char_offsetByCodePoints_arr(int64_t arr, int32_t start, int32_t count
 
 int32_t jc_str_codePointAt(int64_t s, int32_t i) {
   jc_string *str = as_str(s);
+  if (i < 0 || i >= str->length) jc_throw_sioobe_index(i, str->length);
   return cp_at_units(str->chars, str->length, i, str->length);
 }
 int32_t jc_str_codePointBefore(int64_t s, int32_t i) {

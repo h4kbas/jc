@@ -939,14 +939,6 @@ void jc_uncheckedio_init(int64_t o, int64_t msg, int64_t cause) {
 
 /* ---------------------------------------------------------- java.text adds */
 
-void jc_parseexception_init(int64_t o, int64_t msg, int32_t offset) {
-  jc_throwable_init(o, msg);
-  *(int32_t *)((char *)(intptr_t)o + 40) = offset;
-}
-int32_t jc_parseexception_getErrorOffset(int64_t o) {
-  if (o == 0) jc_throw_null();
-  return *(int32_t *)((char *)(intptr_t)o + 40);
-}
 void jc_parseposition_init(int64_t o, int32_t index) {
   if (o == 0) jc_throw_null();
   *(int32_t *)((char *)(intptr_t)o + 8) = index;
@@ -1282,16 +1274,6 @@ int64_t jc_classloader_empty_enum_static(int64_t name) {
   (void)name;
   return cs_new_obj("java/util/Enumeration");
 }
-void jc_reflect_setAccessible_array(int64_t arr, int32_t flag) {
-  if (arr == 0) jc_throw_null();
-  jc_array *a = (jc_array *)(intptr_t)arr;
-  int64_t *p = (int64_t *)a->data;
-  for (int32_t i = 0; i < a->length; i++) {
-    if (p[i] != 0) jc_reflect_trySetAccessible(p[i]);
-  }
-  (void)flag;
-}
-
 /* ------------------------------------------- more concurrent / SQL helpers */
 
 static uint64_t cs_rand_state = 0x123456789abcdefULL;

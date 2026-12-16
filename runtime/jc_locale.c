@@ -1210,7 +1210,11 @@ int64_t jc_currency_toString(int64_t o) { return currency_code_of(o); }
 
 /* --------------------------------------------------- DateFormatSymbols */
 
-typedef struct jc_dfs { int64_t locale; } jc_dfs;
+typedef struct jc_dfs {
+  int64_t locale;
+  int64_t months, short_months, weekdays, short_weekdays, ampms, eras;
+  int64_t local_chars;
+} jc_dfs;
 
 static jc_dfs *dfs_of(int64_t o) {
   if (o == 0) jc_throw_null();
@@ -1219,8 +1223,29 @@ static jc_dfs *dfs_of(int64_t o) {
   return d;
 }
 
+static int64_t dfs_str_array_clone(int64_t arr) {
+  if (arr == 0) return 0;
+  jc_array *src = (jc_array *)(intptr_t)arr;
+  jc_class *ak = jc_class_for_name("[Ljava/lang/String;");
+  jc_array *a = (jc_array *)jc_newarray(ak, src->length, 8);
+  for (int32_t i = 0; i < src->length; i++)
+    ((int64_t *)a->data)[i] = ((int64_t *)src->data)[i];
+  return (int64_t)(intptr_t)a;
+}
+
+static int64_t dfs_str_array_copy(int64_t arr) {
+  if (arr == 0) jc_throw_null();
+  jc_array *src = (jc_array *)(intptr_t)arr;
+  jc_class *ak = jc_class_for_name("[Ljava/lang/String;");
+  jc_array *a = (jc_array *)jc_newarray(ak, src->length, 8);
+  for (int32_t i = 0; i < src->length; i++)
+    ((int64_t *)a->data)[i] = ((int64_t *)src->data)[i];
+  return (int64_t)(intptr_t)a;
+}
+
 void jc_dfs_init(int64_t o) {
   jc_dfs *d = (jc_dfs *)GC_MALLOC(sizeof(jc_dfs));
+  memset(d, 0, sizeof *d);
   d->locale = jc_locale_getDefault();
   *(jc_dfs **)((char *)(intptr_t)o + 8) = d;
 }
@@ -1228,6 +1253,7 @@ void jc_dfs_init(int64_t o) {
 void jc_dfs_init_locale(int64_t o, int64_t locale) {
   if (locale == 0) jc_throw_null();
   jc_dfs *d = (jc_dfs *)GC_MALLOC(sizeof(jc_dfs));
+  memset(d, 0, sizeof *d);
   d->locale = locale;
   *(jc_dfs **)((char *)(intptr_t)o + 8) = d;
 }
@@ -1247,89 +1273,205 @@ int64_t jc_dfs_getInstance_locale(int64_t locale) {
 int64_t jc_dfs_getLocale(int64_t o) { return dfs_of(o)->locale; }
 
 int64_t jc_dfs_getMonths(int64_t o) {
+  jc_dfs *d = dfs_of(o);
+  if (d->months != 0) return dfs_str_array_clone(d->months);
   jc_class *ak = jc_class_for_name("[Ljava/lang/String;");
   jc_array *a = (jc_array *)jc_newarray(ak, 13, 8);
-  for (int i = 0; i < 12; i++) ((int64_t *)a->data)[i] = jc_cldr_month_name(dfs_of(o)->locale, i, 2);
+  for (int i = 0; i < 12; i++) ((int64_t *)a->data)[i] = jc_cldr_month_name(d->locale, i, 2);
   ((int64_t *)a->data)[12] = str_cstr("");
   return (int64_t)(intptr_t)a;
 }
 
 int64_t jc_dfs_getShortMonths(int64_t o) {
+  jc_dfs *d = dfs_of(o);
+  if (d->short_months != 0) return dfs_str_array_clone(d->short_months);
   jc_class *ak = jc_class_for_name("[Ljava/lang/String;");
   jc_array *a = (jc_array *)jc_newarray(ak, 13, 8);
-  for (int i = 0; i < 12; i++) ((int64_t *)a->data)[i] = jc_cldr_month_name(dfs_of(o)->locale, i, 1);
+  for (int i = 0; i < 12; i++) ((int64_t *)a->data)[i] = jc_cldr_month_name(d->locale, i, 1);
   ((int64_t *)a->data)[12] = str_cstr("");
   return (int64_t)(intptr_t)a;
 }
 
 int64_t jc_dfs_getWeekdays(int64_t o) {
+  jc_dfs *d = dfs_of(o);
+  if (d->weekdays != 0) return dfs_str_array_clone(d->weekdays);
   jc_class *ak = jc_class_for_name("[Ljava/lang/String;");
   jc_array *a = (jc_array *)jc_newarray(ak, 8, 8);
   ((int64_t *)a->data)[0] = str_cstr("");
-  for (int i = 0; i < 7; i++) ((int64_t *)a->data)[i + 1] = jc_cldr_weekday_name(dfs_of(o)->locale, i, 2);
+  for (int i = 0; i < 7; i++) ((int64_t *)a->data)[i + 1] = jc_cldr_weekday_name(d->locale, i, 2);
   return (int64_t)(intptr_t)a;
 }
 
 int64_t jc_dfs_getShortWeekdays(int64_t o) {
+  jc_dfs *d = dfs_of(o);
+  if (d->short_weekdays != 0) return dfs_str_array_clone(d->short_weekdays);
   jc_class *ak = jc_class_for_name("[Ljava/lang/String;");
   jc_array *a = (jc_array *)jc_newarray(ak, 8, 8);
   ((int64_t *)a->data)[0] = str_cstr("");
-  for (int i = 0; i < 7; i++) ((int64_t *)a->data)[i + 1] = jc_cldr_weekday_name(dfs_of(o)->locale, i, 1);
+  for (int i = 0; i < 7; i++) ((int64_t *)a->data)[i + 1] = jc_cldr_weekday_name(d->locale, i, 1);
   return (int64_t)(intptr_t)a;
 }
 
 int64_t jc_dfs_getAmPmStrings(int64_t o) {
+  jc_dfs *d = dfs_of(o);
+  if (d->ampms != 0) return dfs_str_array_clone(d->ampms);
   jc_class *ak = jc_class_for_name("[Ljava/lang/String;");
   jc_array *a = (jc_array *)jc_newarray(ak, 2, 8);
-  ((int64_t *)a->data)[0] = jc_cldr_ampm(dfs_of(o)->locale, 0);
-  ((int64_t *)a->data)[1] = jc_cldr_ampm(dfs_of(o)->locale, 1);
+  ((int64_t *)a->data)[0] = jc_cldr_ampm(d->locale, 0);
+  ((int64_t *)a->data)[1] = jc_cldr_ampm(d->locale, 1);
   return (int64_t)(intptr_t)a;
 }
 
 int64_t jc_dfs_getEras(int64_t o) {
+  jc_dfs *d = dfs_of(o);
+  if (d->eras != 0) return dfs_str_array_clone(d->eras);
   jc_class *ak = jc_class_for_name("[Ljava/lang/String;");
   jc_array *a = (jc_array *)jc_newarray(ak, 2, 8);
-  ((int64_t *)a->data)[0] = jc_cldr_era(dfs_of(o)->locale, 0);
-  ((int64_t *)a->data)[1] = jc_cldr_era(dfs_of(o)->locale, 1);
+  ((int64_t *)a->data)[0] = jc_cldr_era(d->locale, 0);
+  ((int64_t *)a->data)[1] = jc_cldr_era(d->locale, 1);
   return (int64_t)(intptr_t)a;
 }
 
-/* DecimalFormatSymbols */
-typedef struct jc_decfs { int64_t locale; } jc_decfs;
-static jc_decfs *decfs_of(int64_t o) {
-  if (o == 0) jc_throw_null();
-  jc_decfs *d = *(jc_decfs **)((char *)(intptr_t)o + 8);
-  if (d == NULL) jc_throw_null();
-  return d;
+void jc_dfs_setMonths(int64_t o, int64_t arr) { dfs_of(o)->months = dfs_str_array_copy(arr); }
+void jc_dfs_setShortMonths(int64_t o, int64_t arr) { dfs_of(o)->short_months = dfs_str_array_copy(arr); }
+void jc_dfs_setWeekdays(int64_t o, int64_t arr) { dfs_of(o)->weekdays = dfs_str_array_copy(arr); }
+void jc_dfs_setShortWeekdays(int64_t o, int64_t arr) { dfs_of(o)->short_weekdays = dfs_str_array_copy(arr); }
+void jc_dfs_setAmPmStrings(int64_t o, int64_t arr) { dfs_of(o)->ampms = dfs_str_array_copy(arr); }
+void jc_dfs_setEras(int64_t o, int64_t arr) { dfs_of(o)->eras = dfs_str_array_copy(arr); }
+
+int64_t jc_dfs_month_name(int64_t o, int32_t month, int32_t style) {
+  jc_dfs *d = dfs_of(o);
+  int64_t arr = style == 1 ? d->short_months : d->months;
+  if (arr != 0) {
+    jc_array *a = (jc_array *)(intptr_t)arr;
+    if (month >= 0 && month < a->length) {
+      int64_t v = ((int64_t *)a->data)[month];
+      if (v != 0) return v;
+    }
+  }
+  return jc_cldr_month_name(d->locale, month, style);
 }
-void jc_decfs_init(int64_t o) {
-  jc_decfs *d = (jc_decfs *)GC_MALLOC(sizeof(jc_decfs));
-  d->locale = jc_locale_getDefault();
-  *(jc_decfs **)((char *)(intptr_t)o + 8) = d;
+
+int64_t jc_dfs_weekday_name(int64_t o, int32_t weekday, int32_t style) {
+  jc_dfs *d = dfs_of(o);
+  int64_t arr = style == 1 ? d->short_weekdays : d->weekdays;
+  if (arr != 0) {
+    jc_array *a = (jc_array *)(intptr_t)arr;
+    int32_t idx = weekday + 1;
+    if (idx >= 0 && idx < a->length) {
+      int64_t v = ((int64_t *)a->data)[idx];
+      if (v != 0) return v;
+    }
+  }
+  return jc_cldr_weekday_name(d->locale, weekday, style);
 }
-void jc_decfs_init_locale(int64_t o, int64_t locale) {
-  if (locale == 0) jc_throw_null();
-  jc_decfs *d = (jc_decfs *)GC_MALLOC(sizeof(jc_decfs));
-  d->locale = locale;
-  *(jc_decfs **)((char *)(intptr_t)o + 8) = d;
+
+int64_t jc_dfs_ampm(int64_t o, int32_t idx) {
+  jc_dfs *d = dfs_of(o);
+  if (d->ampms != 0) {
+    jc_array *a = (jc_array *)(intptr_t)d->ampms;
+    if (idx >= 0 && idx < a->length) {
+      int64_t v = ((int64_t *)a->data)[idx];
+      if (v != 0) return v;
+    }
+  }
+  return jc_cldr_ampm(d->locale, idx);
 }
-int64_t jc_decfs_getInstance(void) {
-  int64_t o = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/text/DecimalFormatSymbols"));
-  jc_decfs_init(o);
-  return o;
+
+int64_t jc_dfs_era(int64_t o, int32_t idx) {
+  jc_dfs *d = dfs_of(o);
+  if (d->eras != 0) {
+    jc_array *a = (jc_array *)(intptr_t)d->eras;
+    if (idx >= 0 && idx < a->length) {
+      int64_t v = ((int64_t *)a->data)[idx];
+      if (v != 0) return v;
+    }
+  }
+  return jc_cldr_era(d->locale, idx);
 }
-int64_t jc_decfs_getInstance_locale(int64_t locale) {
-  int64_t o = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/text/DecimalFormatSymbols"));
-  jc_decfs_init_locale(o, locale);
-  return o;
+
+int64_t jc_dfs_getLocalPatternChars(int64_t o) {
+  jc_dfs *d = dfs_of(o);
+  if (d->local_chars != 0) return d->local_chars;
+  return str_cstr("GyMdkHmsSEDFwWahKzZ");
 }
-static const jc_decsym_row *decfs_row(int64_t o) {
-  char buf[32];
-  const char *tag = cldr_tag(decfs_of(o)->locale, buf, sizeof buf);
-  const jc_decsym_row *r = decsym_find(tag);
+void jc_dfs_setLocalPatternChars(int64_t o, int64_t s) {
+  if (s == 0) jc_throw_null();
+  dfs_of(o)->local_chars = s;
+}
+
+int64_t jc_dfs_clone(int64_t o) {
+  jc_dfs *d = dfs_of(o);
+  int64_t r = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/text/DateFormatSymbols"));
+  jc_dfs *n = (jc_dfs *)GC_MALLOC(sizeof(jc_dfs));
+  *n = *d;
+  n->months = dfs_str_array_clone(d->months);
+  n->short_months = dfs_str_array_clone(d->short_months);
+  n->weekdays = dfs_str_array_clone(d->weekdays);
+  n->short_weekdays = dfs_str_array_clone(d->short_weekdays);
+  n->ampms = dfs_str_array_clone(d->ampms);
+  n->eras = dfs_str_array_clone(d->eras);
+  *(jc_dfs **)((char *)(intptr_t)r + 8) = n;
   return r;
 }
-int64_t jc_decfs_getLocale(int64_t o) { return decfs_of(o)->locale; }
+
+static int dfs_arr_equal(int64_t a, int64_t b) {
+  if (a == b) return 1;
+  if (a == 0 || b == 0) return 0;
+  jc_array *x = (jc_array *)(intptr_t)a;
+  jc_array *y = (jc_array *)(intptr_t)b;
+  if (x->length != y->length) return 0;
+  for (int32_t i = 0; i < x->length; i++) {
+    int64_t xv = ((int64_t *)x->data)[i];
+    int64_t yv = ((int64_t *)y->data)[i];
+    if (xv == yv) continue;
+    if (xv == 0 || yv == 0) return 0;
+    if (!jc_str_equals(xv, yv)) return 0;
+  }
+  return 1;
+}
+
+int32_t jc_dfs_equals(int64_t a, int64_t b) {
+  if (a == b) return 1;
+  if (a == 0 || b == 0) return 0;
+  if (jc_class_of(a) != jc_class_of(b)) return 0;
+  jc_dfs *x = dfs_of(a), *y = dfs_of(b);
+  if (!dfs_arr_equal(jc_dfs_getMonths(a), jc_dfs_getMonths(b))) return 0;
+  if (!dfs_arr_equal(jc_dfs_getShortMonths(a), jc_dfs_getShortMonths(b))) return 0;
+  if (!dfs_arr_equal(jc_dfs_getWeekdays(a), jc_dfs_getWeekdays(b))) return 0;
+  if (!dfs_arr_equal(jc_dfs_getShortWeekdays(a), jc_dfs_getShortWeekdays(b))) return 0;
+  if (!dfs_arr_equal(jc_dfs_getAmPmStrings(a), jc_dfs_getAmPmStrings(b))) return 0;
+  if (!dfs_arr_equal(jc_dfs_getEras(a), jc_dfs_getEras(b))) return 0;
+  return jc_str_equals(jc_dfs_getLocalPatternChars(a), jc_dfs_getLocalPatternChars(b));
+}
+
+int32_t jc_dfs_hashCode(int64_t o) {
+  int32_t h = 5;
+  int64_t arrays[6] = {jc_dfs_getMonths(o), jc_dfs_getShortMonths(o),
+                       jc_dfs_getWeekdays(o), jc_dfs_getShortWeekdays(o),
+                       jc_dfs_getAmPmStrings(o), jc_dfs_getEras(o)};
+  for (int k = 0; k < 6; k++) {
+    jc_array *a = (jc_array *)(intptr_t)arrays[k];
+    int32_t ah = 1;
+    for (int32_t i = 0; i < a->length; i++) {
+      int64_t v = ((int64_t *)a->data)[i];
+      ah = 31 * ah + (v ? jc_str_hashCode(v) : 0);
+    }
+    h = 11 * h + ah;
+  }
+  return h;
+}
+
+int64_t jc_dfs_getAvailableLocales(void) { return jc_locale_getAvailableLocales(); }
+
+/* DecimalFormatSymbols */
+typedef struct jc_decfs {
+  int64_t locale;
+  int32_t zero_digit, grouping_sep, decimal_sep, per_mill, percent,
+      digit, pattern_sep, minus_sign, monetary_decimal_sep, monetary_grouping_sep;
+  int64_t infinity, nan, currency_symbol, intl_currency_symbol, exponent_sep, currency;
+  int32_t has_currency;
+} jc_decfs;
 static int32_t first_utf8_cp(const char *s) {
   if (s == NULL || s[0] == '\0') return 0;
   unsigned char c = (unsigned char)s[0];
@@ -1344,14 +1486,152 @@ static int32_t first_utf8_cp(const char *s) {
   }
   return c;
 }
-int32_t jc_decfs_getDecimalSeparator(int64_t o) { const jc_decsym_row *r = decfs_row(o); return first_utf8_cp(r ? r->dec : "."); }
-int32_t jc_decfs_getGroupingSeparator(int64_t o) { const jc_decsym_row *r = decfs_row(o); return first_utf8_cp(r ? r->group : ","); }
-int32_t jc_decfs_getZeroDigit(int64_t o) { const jc_decsym_row *r = decfs_row(o); return first_utf8_cp(r ? r->zero : "0"); }
-int32_t jc_decfs_getMinusSign(int64_t o) { const jc_decsym_row *r = decfs_row(o); return first_utf8_cp(r ? r->minus : "-"); }
-int64_t jc_decfs_getCurrencySymbol(int64_t o) { const jc_decsym_row *r = decfs_row(o); return str_cstr(r ? r->cur : "$"); }
-int64_t jc_decfs_getInternationalCurrencySymbol(int64_t o) { const jc_decsym_row *r = decfs_row(o); return str_cstr(r ? r->intl : "USD"); }
-int64_t jc_decfs_getNaN(int64_t o) { (void)o; return str_cstr("NaN"); }
-int64_t jc_decfs_getInfinity(int64_t o) { (void)o; return str_cstr("∞"); }
+static jc_decfs *decfs_of(int64_t o) {
+  if (o == 0) jc_throw_null();
+  jc_decfs *d = *(jc_decfs **)((char *)(intptr_t)o + 8);
+  if (d == NULL) jc_throw_null();
+  return d;
+}
+static void decfs_load(jc_decfs *d, int64_t locale) {
+  memset(d, 0, sizeof *d);
+  d->locale = locale;
+  char buf[32];
+  const char *tag = cldr_tag(locale, buf, sizeof buf);
+  const jc_decsym_row *r = decsym_find(tag);
+  if (r == NULL) r = decsym_find("en-US");
+  d->decimal_sep = first_utf8_cp(r ? r->dec : ".");
+  d->grouping_sep = first_utf8_cp(r ? r->group : ",");
+  d->zero_digit = first_utf8_cp(r ? r->zero : "0");
+  d->minus_sign = first_utf8_cp(r ? r->minus : "-");
+  d->per_mill = 0x2030;
+  d->percent = '%';
+  d->digit = '#';
+  d->pattern_sep = ';';
+  d->monetary_decimal_sep = d->decimal_sep;
+  d->monetary_grouping_sep = d->grouping_sep;
+  d->currency_symbol = str_cstr(r ? r->cur : "$");
+  d->intl_currency_symbol = str_cstr(r ? r->intl : "USD");
+  d->infinity = str_cstr("\xE2\x88\x9E");
+  d->nan = str_cstr("NaN");
+  d->exponent_sep = str_cstr("E");
+  d->currency = 0;
+  d->has_currency = 0;
+}
+void jc_decfs_init(int64_t o) {
+  jc_decfs *d = (jc_decfs *)GC_MALLOC(sizeof(jc_decfs));
+  decfs_load(d, jc_locale_getDefault());
+  *(jc_decfs **)((char *)(intptr_t)o + 8) = d;
+}
+void jc_decfs_init_locale(int64_t o, int64_t locale) {
+  if (locale == 0) jc_throw_null();
+  jc_decfs *d = (jc_decfs *)GC_MALLOC(sizeof(jc_decfs));
+  decfs_load(d, locale);
+  *(jc_decfs **)((char *)(intptr_t)o + 8) = d;
+}
+int64_t jc_decfs_getInstance(void) {
+  int64_t o = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/text/DecimalFormatSymbols"));
+  jc_decfs_init(o);
+  return o;
+}
+int64_t jc_decfs_getInstance_locale(int64_t locale) {
+  int64_t o = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/text/DecimalFormatSymbols"));
+  jc_decfs_init_locale(o, locale);
+  return o;
+}
+int64_t jc_decfs_getLocale(int64_t o) { return decfs_of(o)->locale; }
+int32_t jc_decfs_getDecimalSeparator(int64_t o) { return decfs_of(o)->decimal_sep; }
+int32_t jc_decfs_getGroupingSeparator(int64_t o) { return decfs_of(o)->grouping_sep; }
+int32_t jc_decfs_getZeroDigit(int64_t o) { return decfs_of(o)->zero_digit; }
+int32_t jc_decfs_getMinusSign(int64_t o) { return decfs_of(o)->minus_sign; }
+int32_t jc_decfs_getPerMill(int64_t o) { return decfs_of(o)->per_mill; }
+int32_t jc_decfs_getPercent(int64_t o) { return decfs_of(o)->percent; }
+int32_t jc_decfs_getDigit(int64_t o) { return decfs_of(o)->digit; }
+int32_t jc_decfs_getPatternSeparator(int64_t o) { return decfs_of(o)->pattern_sep; }
+int32_t jc_decfs_getMonetaryDecimalSeparator(int64_t o) { return decfs_of(o)->monetary_decimal_sep; }
+int32_t jc_decfs_getMonetaryGroupingSeparator(int64_t o) { return decfs_of(o)->monetary_grouping_sep; }
+int64_t jc_decfs_getCurrencySymbol(int64_t o) { return decfs_of(o)->currency_symbol; }
+int64_t jc_decfs_getInternationalCurrencySymbol(int64_t o) { return decfs_of(o)->intl_currency_symbol; }
+int64_t jc_decfs_getNaN(int64_t o) { return decfs_of(o)->nan; }
+int64_t jc_decfs_getInfinity(int64_t o) { return decfs_of(o)->infinity; }
+int64_t jc_decfs_getExponentSeparator(int64_t o) { return decfs_of(o)->exponent_sep; }
+void jc_decfs_setZeroDigit(int64_t o, int32_t c) { decfs_of(o)->zero_digit = c; }
+void jc_decfs_setGroupingSeparator(int64_t o, int32_t c) { decfs_of(o)->grouping_sep = c; }
+void jc_decfs_setDecimalSeparator(int64_t o, int32_t c) { decfs_of(o)->decimal_sep = c; }
+void jc_decfs_setMinusSign(int64_t o, int32_t c) { decfs_of(o)->minus_sign = c; }
+void jc_decfs_setPerMill(int64_t o, int32_t c) { decfs_of(o)->per_mill = c; }
+void jc_decfs_setPercent(int64_t o, int32_t c) { decfs_of(o)->percent = c; }
+void jc_decfs_setDigit(int64_t o, int32_t c) { decfs_of(o)->digit = c; }
+void jc_decfs_setPatternSeparator(int64_t o, int32_t c) { decfs_of(o)->pattern_sep = c; }
+void jc_decfs_setMonetaryDecimalSeparator(int64_t o, int32_t c) { decfs_of(o)->monetary_decimal_sep = c; }
+void jc_decfs_setMonetaryGroupingSeparator(int64_t o, int32_t c) { decfs_of(o)->monetary_grouping_sep = c; }
+void jc_decfs_setCurrencySymbol(int64_t o, int64_t s) {
+  if (s == 0) jc_throw_null();
+  decfs_of(o)->currency_symbol = s;
+}
+void jc_decfs_setInternationalCurrencySymbol(int64_t o, int64_t s) {
+  if (s == 0) jc_throw_null();
+  decfs_of(o)->intl_currency_symbol = s;
+}
+void jc_decfs_setNaN(int64_t o, int64_t s) {
+  if (s == 0) jc_throw_null();
+  decfs_of(o)->nan = s;
+}
+void jc_decfs_setInfinity(int64_t o, int64_t s) {
+  if (s == 0) jc_throw_null();
+  decfs_of(o)->infinity = s;
+}
+void jc_decfs_setExponentSeparator(int64_t o, int64_t s) {
+  if (s == 0) jc_throw_null();
+  decfs_of(o)->exponent_sep = s;
+}
+int64_t jc_decfs_getCurrency(int64_t o) {
+  jc_decfs *d = decfs_of(o);
+  if (d->has_currency) return d->currency;
+  return jc_currency_getInstance_locale(d->locale);
+}
+void jc_decfs_setCurrency(int64_t o, int64_t cur) {
+  if (cur == 0) jc_throw_null();
+  jc_decfs *d = decfs_of(o);
+  d->currency = cur;
+  d->has_currency = 1;
+  int64_t loc = d->locale;
+  char buf[16];
+  (void)buf;
+  const char *code = to_utf8(jc_currency_getCurrencyCode(cur));
+  int64_t sym = jc_currency_getSymbol_locale(cur, loc);
+  d->currency_symbol = sym;
+  d->intl_currency_symbol = str_cstr(code);
+}
+int64_t jc_decfs_clone(int64_t o) {
+  int64_t r = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/text/DecimalFormatSymbols"));
+  jc_decfs *d = (jc_decfs *)GC_MALLOC(sizeof(jc_decfs));
+  *d = *decfs_of(o);
+  *(jc_decfs **)((char *)(intptr_t)r + 8) = d;
+  return r;
+}
+int32_t jc_decfs_equals(int64_t a, int64_t b) {
+  if (a == b) return 1;
+  if (a == 0 || b == 0) return 0;
+  jc_decfs *x = decfs_of(a), *y = decfs_of(b);
+  if (x->zero_digit != y->zero_digit || x->grouping_sep != y->grouping_sep ||
+      x->decimal_sep != y->decimal_sep || x->per_mill != y->per_mill ||
+      x->percent != y->percent || x->digit != y->digit || x->pattern_sep != y->pattern_sep ||
+      x->minus_sign != y->minus_sign || x->monetary_decimal_sep != y->monetary_decimal_sep ||
+      x->monetary_grouping_sep != y->monetary_grouping_sep) return 0;
+  return jc_str_equals(x->infinity, y->infinity) && jc_str_equals(x->nan, y->nan) &&
+         jc_str_equals(x->currency_symbol, y->currency_symbol) &&
+         jc_str_equals(x->intl_currency_symbol, y->intl_currency_symbol) &&
+         jc_str_equals(x->exponent_sep, y->exponent_sep);
+}
+int32_t jc_decfs_hashCode(int64_t o) {
+  jc_decfs *d = decfs_of(o);
+  int32_t h = d->zero_digit * 31 + d->decimal_sep * 17 + d->grouping_sep * 7 + d->minus_sign;
+  h = h * 31 + jc_str_hashCode(d->currency_symbol);
+  h = h * 31 + jc_str_hashCode(d->intl_currency_symbol);
+  h = h * 31 + jc_str_hashCode(d->nan);
+  h = h * 31 + jc_str_hashCode(d->infinity);
+  return h;
+}
 
 int64_t jc_rb_toResourceName_plain(const char *bundleName, const char *suffix);
 
