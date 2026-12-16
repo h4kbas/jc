@@ -269,6 +269,9 @@ func (w *World) planConstantBootstrap(cf *classfile.Class, idx uint16) (*constan
 // emitStaticIntrinsic emits an intrinsic-backed static field read and returns
 // its stack value.
 func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
+	if strings.HasPrefix(kind, "ser_const_") {
+		return kind[len("ser_const_"):], nil
+	}
 	if strings.HasPrefix(kind, "month_") {
 		return l.callRet("i64", "jc_month_of", llvm.Arg{Type: "i32", Val: kind[6:]}), nil
 	}

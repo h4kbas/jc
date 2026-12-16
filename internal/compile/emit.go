@@ -24,6 +24,8 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 	mod.AddType("%jc_reflect_method = type { ptr, ptr, ptr, i32, i32, i32 }")
 	mod.AddType("%jc_reflect_field = type { ptr, ptr, i64, i32, i32 }")
 	mod.AddType("%jc_reflect_class = type { ptr, ptr, i32, ptr, i32, ptr }")
+	mod.AddType("%jc_serial_field = type { ptr, ptr, i32, i32 }")
+	mod.AddType("%jc_serial_class = type { ptr, i64, ptr, i32, i32 }")
 	mod.AddType("%jc_resource = type { ptr, ptr, i32 }")
 	mod.AddType("%jc_proxy_method = type { ptr, ptr, ptr, i32, i32 }")
 	mod.AddType("%jc_annotation = type { ptr, ptr, i32, ptr, ptr }")
@@ -97,6 +99,7 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 	}
 	annoSym, annoCount := w.EmitAnnoTable(mod)
 	reflectSym, reflectCount := w.EmitReflectTables(mod)
+	serialSym, serialCount := w.EmitSerialTables(mod)
 	resSym, resCount := w.EmitResources(mod)
 
 	w.emitClassMeta(mod)
@@ -108,7 +111,7 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 	runSym, runCount := w.emitRunEntries(mod)
 	// Program init interns constant strings, so emit the data afterwards.
 	w.emitDataStrings(mod)
-	w.emitMain(mod, runSym, runCount, reflectSym, reflectCount, resSym, resCount, proxySym, proxyCount, annoSym, annoCount)
+	w.emitMain(mod, runSym, runCount, reflectSym, reflectCount, serialSym, serialCount, resSym, resCount, proxySym, proxyCount, annoSym, annoCount)
 	return mod, nil
 }
 
@@ -1442,6 +1445,67 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_props_size", "i32", []string{"i64"}},
 
 		{"jc_register_reflection", "void", []string{"ptr", "i32"}},
+		{"jc_register_serialization", "void", []string{"ptr", "i32"}},
+		{"jc_ser_write_init", "void", []string{"i64", "i64"}},
+		{"jc_ser_write_init_null", "void", []string{"i64"}},
+		{"jc_ser_write_object", "void", []string{"i64", "i64"}},
+		{"jc_ser_write_unshared", "void", []string{"i64", "i64"}},
+		{"jc_ser_write_default", "void", []string{"i64"}},
+		{"jc_ser_write_boolean", "void", []string{"i64", "i32"}},
+		{"jc_ser_write_byte", "void", []string{"i64", "i32"}},
+		{"jc_ser_write_short", "void", []string{"i64", "i32"}},
+		{"jc_ser_write_char", "void", []string{"i64", "i32"}},
+		{"jc_ser_write_int", "void", []string{"i64", "i32"}},
+		{"jc_ser_write_long", "void", []string{"i64", "i64"}},
+		{"jc_ser_write_float", "void", []string{"i64", "i64"}},
+		{"jc_ser_write_double", "void", []string{"i64", "i64"}},
+		{"jc_ser_write_utf", "void", []string{"i64", "i64"}},
+		{"jc_ser_write_bytes", "void", []string{"i64", "i64"}},
+		{"jc_ser_write_chars", "void", []string{"i64", "i64"}},
+		{"jc_ser_write_flush", "void", []string{"i64"}},
+		{"jc_ser_write_close", "void", []string{"i64"}},
+		{"jc_ser_write_reset", "void", []string{"i64"}},
+		{"jc_ser_write_protocol", "void", []string{"i64", "i32"}},
+		{"jc_ser_write_replace_enable", "i32", []string{"i64", "i32"}},
+		{"jc_ser_read_init", "void", []string{"i64", "i64"}},
+		{"jc_ser_read_init_null", "void", []string{"i64"}},
+		{"jc_ser_read_object", "i64", []string{"i64"}},
+		{"jc_ser_read_unshared", "i64", []string{"i64"}},
+		{"jc_ser_read_default", "void", []string{"i64"}},
+		{"jc_ser_read_boolean", "i32", []string{"i64"}},
+		{"jc_ser_read_byte", "i32", []string{"i64"}},
+		{"jc_ser_read_unsigned_byte", "i32", []string{"i64"}},
+		{"jc_ser_read_short", "i32", []string{"i64"}},
+		{"jc_ser_read_unsigned_short", "i32", []string{"i64"}},
+		{"jc_ser_read_char", "i32", []string{"i64"}},
+		{"jc_ser_read_int", "i32", []string{"i64"}},
+		{"jc_ser_read_long", "i64", []string{"i64"}},
+		{"jc_ser_read_float", "i64", []string{"i64"}},
+		{"jc_ser_read_double", "i64", []string{"i64"}},
+		{"jc_ser_read_utf", "i64", []string{"i64"}},
+		{"jc_ser_read_fully", "void", []string{"i64", "i64"}},
+		{"jc_ser_read_fully_range", "void", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_ser_read_skip", "i32", []string{"i64", "i32"}},
+		{"jc_ser_read_available", "i32", []string{"i64"}},
+		{"jc_ser_read_close", "void", []string{"i64"}},
+		{"jc_ser_read_replace_enable", "i32", []string{"i64", "i32"}},
+		{"jc_ser_class_lookup", "i64", []string{"i64", "i32"}},
+		{"jc_ser_class_getName", "i64", []string{"i64"}},
+		{"jc_ser_class_getSerialVersionUID", "i64", []string{"i64"}},
+		{"jc_ser_class_getFields", "i64", []string{"i64"}},
+		{"jc_ser_class_getField", "i64", []string{"i64", "i64"}},
+		{"jc_ser_class_forClass", "i64", []string{"i64"}},
+		{"jc_ser_class_toString", "i64", []string{"i64"}},
+		{"jc_ser_field_init", "void", []string{"i64", "i64", "i64"}},
+		{"jc_ser_field_init_unshared", "void", []string{"i64", "i64", "i64", "i32"}},
+		{"jc_ser_field_getName", "i64", []string{"i64"}},
+		{"jc_ser_field_getTypeCode", "i32", []string{"i64"}},
+		{"jc_ser_field_getTypeString", "i64", []string{"i64"}},
+		{"jc_ser_field_getType", "i64", []string{"i64"}},
+		{"jc_ser_field_isPrimitive", "i32", []string{"i64"}},
+		{"jc_ser_field_getOffset", "i32", []string{"i64"}},
+		{"jc_ser_field_isUnshared", "i32", []string{"i64"}},
+		{"jc_ser_field_toString", "i64", []string{"i64"}},
 		{"jc_reflect_forName", "i64", []string{"i64"}},
 		{"jc_reflect_forName_init", "i64", []string{"i64", "i32", "i64"}},
 		{"jc_reflect_getDeclaredMethod", "i64", []string{"i64", "i64", "i64"}},
@@ -2525,7 +2589,7 @@ func (w *World) emitClassInits(m *llvm.Module) {
 	}
 }
 
-func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym string, reflectCount int, resSym string, resCount int, proxySym string, proxyCount int, annoSym string, annoCount int) {
+func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym string, reflectCount int, serialSym string, serialCount int, resSym string, resCount int, proxySym string, proxyCount int, annoSym string, annoCount int) {
 	main := w.MainClassInfo
 	if main == nil || main.CF == nil {
 		return
@@ -2541,6 +2605,10 @@ func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym
 	if reflectCount > 0 {
 		b.CallVoid("@jc_register_reflection", llvm.Arg{Type: "ptr", Val: reflectSym},
 			llvm.Arg{Type: "i32", Val: fmt.Sprint(reflectCount)})
+	}
+	if serialCount > 0 {
+		b.CallVoid("@jc_register_serialization", llvm.Arg{Type: "ptr", Val: serialSym},
+			llvm.Arg{Type: "i32", Val: fmt.Sprint(serialCount)})
 	}
 	if resCount > 0 {
 		b.CallVoid("@jc_register_resources", llvm.Arg{Type: "ptr", Val: resSym},

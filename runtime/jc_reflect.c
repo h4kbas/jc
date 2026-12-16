@@ -801,3 +801,78 @@ int32_t jc_reflect_has_instance_method(jc_class *k, const char *name) {
   }
   return 0;
 }
+
+/* Reflection helpers used by the object serialization runtime. */
+static void *lookup_method_fn(jc_class *start, const char *name, const char *desc,
+                              int32_t supers, int32_t allow_ctor) {
+  for (jc_class *c = start; c != NULL; c = c->super) {
+    const jc_reflect_class *rc = find_class(c);
+    if (rc != NULL) {
+      for (int32_t i = 0; i < rc->mcount; i++) {
+        const jc_reflect_method *rm = &rc->methods[i];
+        if (!allow_ctor && rm->ctor) continue;
+        if (rm->access & 0x0008) continue; /* static */
+        if (c != start && (rm->access & 0x0002)) continue; /* private not inherited */
+        if (strcmp(rm->name, name) != 0 || strcmp(rm->desc, desc) != 0) continue;
+        if (rm->fn == NULL) continue;
+        return rm->fn;
+      }
+    }
+    if (!supers) break;
+  }
+  return NULL;
+}
+
+int32_t jc_reflect_call_void1_on(jc_class *cls, int64_t obj, const char *name,
+                                 const char *desc, int64_t arg) {
+  if (cls == NULL || obj == 0) return 0;
+  void *fn = lookup_method_fn(cls, name, desc, 0, 0);
+  if (fn == NULL) return 0;
+  ((void (*)(int64_t, int64_t))fn)(obj, arg);
+  return 1;
+}
+
+int32_t jc_reflect_call_obj0(jc_class *cls, int64_t obj, const char *name,
+                             const char *desc, int64_t *out) {
+  if (cls == NULL || obj == 0) return 0;
+  void *fn = lookup_method_fn(cls, name, desc, 1, 0);
+  if (fn == NULL) return 0;
+  int64_t v = ((int64_t (*)(int64_t))fn)(obj);
+  if (out != NULL) *out = v;
+  return 1;
+}
+
+int32_t jc_reflect_has_method(jc_class *cls, const char *name, const char *desc,
+                              int32_t supers) {
+  if (cls == NULL) return 0;
+  return lookup_method_fn(cls, name, desc, supers, 0) != NULL;
+}
+
+int32_t jc_reflect_static_field_value(jc_class *cls, const char *name,
+                                      const char *desc, int64_t *out) {
+  if (cls == NULL || name == NULL) return 0;
+  ensure_class(cls);
+  const jc_reflect_class *rc = find_class(cls);
+  if (rc == NULL) return 0;
+  for (int32_t i = 0; i < rc->fcount; i++) {
+    const jc_reflect_field *rf = &rc->fields[i];
+    if ((rf->access & 0x0008) == 0) continue;
+    if (rf->addr == 0) continue;
+    if (strcmp(rf->name, name) != 0) continue;
+    if (desc != NULL && strcmp(rf->desc, desc) != 0) continue;
+    if (out != NULL) *out = *(int64_t *)(intptr_t)rf->addr;
+    return 1;
+  }
+  return 0;
+}
+
+int32_t jc_reflect_new_instance_noarg(jc_class *cls, int64_t *out) {
+  if (cls == NULL) return 0;
+  jc_ensure_class(cls);
+  void *fn = lookup_method_fn(cls, "<init>", "()V", 0, 1);
+  if (fn == NULL) return 0;
+  void *obj = jc_alloc(cls);
+  ((void (*)(int64_t))fn)((int64_t)(intptr_t)obj);
+  if (out != NULL) *out = (int64_t)(intptr_t)obj;
+  return 1;
+}
