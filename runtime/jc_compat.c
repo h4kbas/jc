@@ -249,19 +249,6 @@ int32_t jc_string_lastIndexOf_char_from(int64_t s, int32_t ch, int32_t from) {
   }
   return -1;
 }
-int32_t jc_string_lastIndexOf_str_from(int64_t s, int64_t sub, int32_t from) {
-  jc_string *str = cs_str(s);
-  jc_string *t = cs_str(sub);
-  if (from < 0) return -1;
-  if (t->length == 0) return from > str->length ? str->length : from;
-  if (from > str->length - t->length) from = str->length - t->length;
-  for (int32_t i = from; i >= 0; i--) {
-    int32_t j = 0;
-    while (j < t->length && str->chars[i + j] == t->chars[j]) j++;
-    if (j == t->length) return i;
-  }
-  return -1;
-}
 
 static int32_t cs_seq_length(int64_t seq) {
   if (seq == 0) return 4;
@@ -321,68 +308,6 @@ void jc_sb_insert_chars_range(int64_t sb, int32_t at, int64_t arr, int32_t off, 
   if (len > 0) memcpy(b->data + at, a->data + (size_t)off * 2, sizeof(uint16_t) * (size_t)len);
   b->len += len;
   b->data[b->len] = 0;
-}
-
-/* ------------------------------------------------ Character / boxed helpers */
-
-int32_t jc_char_isHighSurrogate(int32_t c) { return c >= 0xD800 && c <= 0xDBFF; }
-int32_t jc_char_isLowSurrogate(int32_t c) { return c >= 0xDC00 && c <= 0xDFFF; }
-int32_t jc_char_isSurrogate(int32_t c) { return c >= 0xD800 && c <= 0xDFFF; }
-int32_t jc_char_isSurrogatePair(int32_t h, int32_t l) {
-  return jc_char_isHighSurrogate(h) && jc_char_isLowSurrogate(l);
-}
-int32_t jc_char_toCodePoint(int32_t h, int32_t l) {
-  if (!jc_char_isSurrogatePair(h, l)) return h;
-  return 0x10000 + ((h - 0xD800) << 10) + (l - 0xDC00);
-}
-int32_t jc_char_charCount(int32_t cp) {
-  if (cp < 0 || cp > 0x10FFFF) {
-    cs_throw("java/lang/IllegalArgumentException", "invalid code point");
-    return 0;
-  }
-  return cp >= 0x10000 ? 2 : 1;
-}
-int64_t jc_char_toChars(int32_t cp) {
-  if (cp < 0 || cp > 0x10FFFF) {
-    cs_throw("java/lang/IllegalArgumentException", "invalid code point");
-    return 0;
-  }
-  jc_class *ak = jc_class_for_name("[C");
-  int32_t n = cp >= 0x10000 ? 2 : 1;
-  jc_array *a = (jc_array *)jc_newarray(ak, n, 2);
-  uint16_t *out = (uint16_t *)a->data;
-  if (n == 2) {
-    cp -= 0x10000;
-    out[0] = (uint16_t)(0xD800 + (cp >> 10));
-    out[1] = (uint16_t)(0xDC00 + (cp & 0x3FF));
-  } else {
-    out[0] = (uint16_t)cp;
-  }
-  return (int64_t)(intptr_t)a;
-}
-int32_t jc_char_digit(int32_t c, int32_t radix) {
-  if (radix < 2 || radix > 36) return -1;
-  int32_t v = -1;
-  if (c >= '0' && c <= '9') v = c - '0';
-  else if (c >= 'a' && c <= 'z') v = c - 'a' + 10;
-  else if (c >= 'A' && c <= 'Z') v = c - 'A' + 10;
-  return v >= 0 && v < radix ? v : -1;
-}
-int32_t jc_char_forDigit(int32_t d, int32_t radix) {
-  if (radix < 2 || radix > 36 || d < 0 || d >= radix) return 0;
-  return d < 10 ? '0' + d : 'a' + (d - 10);
-}
-int32_t jc_char_getNumericValue(int32_t c) {
-  if (c >= '0' && c <= '9') return c - '0';
-  if (c >= 'a' && c <= 'z') return c - 'a' + 10;
-  if (c >= 'A' && c <= 'Z') return c - 'A' + 10;
-  return -1;
-}
-int32_t jc_char_isISOControl(int32_t c) {
-  return (c >= 0 && c <= 0x1F) || (c >= 0x7F && c <= 0x9F);
-}
-int32_t jc_char_isDefined(int32_t c) {
-  return c >= 0 && c <= 0x10FFFF && !(c >= 0xD800 && c <= 0xDFFF);
 }
 
 static int32_t cs_bit_count32(uint32_t v) {

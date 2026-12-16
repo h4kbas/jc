@@ -768,6 +768,9 @@ static int builtin_implements(jc_class *k, jc_class *iface) {
   if (strcmp(c, "java/text/Collator") == 0 || strcmp(c, "java/text/RuleBasedCollator") == 0) {
     return strcmp(i, "java/util/Comparator") == 0;
   }
+  if (strcmp(c, "java/lang/String$CaseInsensitiveComparator") == 0) {
+    return strcmp(i, "java/util/Comparator") == 0;
+  }
   if (strcmp(c, "java/lang/StringBuilder") == 0 || strcmp(c, "java/lang/StringBuffer") == 0) return seq || cmpable;
   if (strcmp(c, "java/lang/Integer") == 0 || strcmp(c, "java/lang/Long") == 0 ||
       strcmp(c, "java/lang/Short") == 0 || strcmp(c, "java/lang/Byte") == 0 ||
@@ -912,6 +915,11 @@ static int32_t w_cmp_collator(int64_t self, int64_t a, int64_t b) {
 static int32_t w_cmp_reverse(int64_t self, int64_t a, int64_t b) {
   (void)self;
   return natural_compare(b, a);
+}
+
+static int32_t w_cmp_string_ci(int64_t self, int64_t a, int64_t b) {
+  (void)self;
+  return jc_str_compareToIgnoreCase(a, b);
 }
 
 enum { CMP_KEY = 0, CMP_SUB = 1, CMP_NULLS = 2, CMP_NEGATE = 3 };
@@ -1101,6 +1109,15 @@ int64_t jc_comparator_natural(void) {
   return (int64_t)(intptr_t)o;
 }
 
+int64_t jc_string_ci_comparator(void) {
+  static int64_t cache;
+  if (cache == 0) {
+    jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/lang/String$CaseInsensitiveComparator"));
+    cache = (int64_t)(intptr_t)o;
+  }
+  return cache;
+}
+
 int64_t jc_comparator_reverse(void) {
   jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/util/Collections$ReverseComparator"));
   return (int64_t)(intptr_t)o;
@@ -1216,6 +1233,7 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
     if (strcmp(k->name, "jc/CaseInsensitiveComparator") == 0) return (void *)w_cmp_case_insensitive;
     if (strcmp(k->name, "java/util/Collections$ReverseComparator") == 0) return (void *)w_cmp_reverse;
     if (strcmp(k->name, "java/util/Collections$NaturalComparator") == 0) return (void *)w_cmp_natural;
+    if (strcmp(k->name, "java/lang/String$CaseInsensitiveComparator") == 0) return (void *)w_cmp_string_ci;
     if (strcmp(k->name, "java/text/Collator") == 0 || strcmp(k->name, "java/text/RuleBasedCollator") == 0) {
       return (void *)w_cmp_collator;
     }
@@ -1639,7 +1657,7 @@ int32_t jc_str_length(int64_t s) {
 int32_t jc_str_charAt(int64_t s, int32_t i) {
   if (s == 0) jc_throw_null();
   jc_string *str = (jc_string *)(intptr_t)s;
-  if (i < 0 || i >= str->length) jc_throw_aioobe();
+  if (i < 0 || i >= str->length) jc_throw_sioobe("index out of range");
   return str->chars[i];
 }
 
@@ -1678,7 +1696,7 @@ int64_t jc_str_substring_from(int64_t s, int32_t begin) {
 int64_t jc_str_substring(int64_t s, int32_t begin, int32_t end) {
   if (s == 0) jc_throw_null();
   jc_string *str = (jc_string *)(intptr_t)s;
-  if (begin < 0 || end > str->length || begin > end) jc_throw_aioobe();
+  if (begin < 0 || end > str->length || begin > end) jc_throw_sioobe("range out of bounds");
   jc_string *r = (jc_string *)GC_MALLOC(sizeof(jc_string));
   r->klass = g_string;
   r->length = end - begin;
@@ -1742,22 +1760,6 @@ int64_t jc_str_trim(int64_t s) {
   return jc_str_substring(s, begin, end);
 }
 
-int32_t jc_str_equalsIgnoreCase(int64_t a, int64_t b) {
-  if (a == b) return 1;
-  if (a == 0 || b == 0) return 0;
-  jc_string *x = (jc_string *)(intptr_t)a;
-  jc_string *y = (jc_string *)(intptr_t)b;
-  if (x->length != y->length) return 0;
-  for (int32_t i = 0; i < x->length; i++) {
-    uint16_t ca = x->chars[i], cb = y->chars[i];
-    if (ca == cb) continue;
-    uint32_t ua = jc_unicode_upper(ca), ub = jc_unicode_upper(cb);
-    if (ua == ub) continue;
-    if (jc_unicode_lower(ua) == jc_unicode_lower(ub)) continue;
-    return 0;
-  }
-  return 1;
-}
 
 int32_t jc_str_startsWith(int64_t s, int64_t prefix, int32_t from) {
   jc_string *a = as_str(s);
@@ -1797,6 +1799,11 @@ int64_t jc_str_replace_char(int64_t s, int32_t oldc, int32_t newc) {
 
 int64_t jc_str_replace_str(int64_t s, int64_t target, int64_t repl) {
   jc_string *str = as_str(s);
+  if (target == 0 || repl == 0) jc_throw_null();
+  jc_class *kt = jc_class_of(target);
+  if (kt == NULL || strcmp(kt->name, "java/lang/String") != 0) target = jc_obj_toString(target);
+  jc_class *kr = jc_class_of(repl);
+  if (kr == NULL || strcmp(kr->name, "java/lang/String") != 0) repl = jc_obj_toString(repl);
   jc_string *t = as_str(target);
   jc_string *r = as_str(repl);
   int64_t sb = jc_sb_new();
@@ -1814,29 +1821,6 @@ int64_t jc_str_replace_str(int64_t s, int64_t target, int64_t repl) {
     }
   }
   return jc_sb_to_string(sb);
-}
-
-int64_t jc_str_toLowerCase(int64_t s) {
-  jc_string *str = as_str(s);
-  int64_t r = jc_str_substring(s, 0, str->length);
-  jc_string *out = (jc_string *)(intptr_t)r;
-  for (int32_t i = 0; i < out->length; i++) {
-    out->chars[i] = (uint16_t)jc_unicode_lower((int32_t)out->chars[i]);
-  }
-  return r;
-}
-
-int64_t jc_str_toLowerCase_locale(int64_t s, int64_t loc) { (void)loc; return jc_str_toLowerCase(s); }
-int64_t jc_str_toUpperCase_locale(int64_t s, int64_t loc) { (void)loc; return jc_str_toUpperCase(s); }
-
-int64_t jc_str_toUpperCase(int64_t s) {
-  jc_string *str = as_str(s);
-  int64_t r = jc_str_substring(s, 0, str->length);
-  jc_string *out = (jc_string *)(intptr_t)r;
-  for (int32_t i = 0; i < out->length; i++) {
-    out->chars[i] = (uint16_t)jc_unicode_upper((int32_t)out->chars[i]);
-  }
-  return r;
 }
 
 /* ----------------------------------------------------------- readers */
@@ -5388,18 +5372,6 @@ int32_t jc_enum_compareTo(int64_t a, int64_t b) {
 int32_t jc_false(void) { return 0; }
 int32_t jc_true(void) { return 1; }
 
-int32_t jc_char_isDigit(int32_t c) { return c >= 0 && c < 0x110000 && iswdigit((wint_t)c) ? 1 : 0; }
-int32_t jc_char_isLetter(int32_t c) { return c >= 0 && c < 0x110000 && iswalpha((wint_t)c) ? 1 : 0; }
-int32_t jc_char_isLetterOrDigit(int32_t c) { return c >= 0 && c < 0x110000 && iswalnum((wint_t)c) ? 1 : 0; }
-int32_t jc_char_isWhitespace(int32_t c) { return c >= 0 && c < 0x110000 && iswspace((wint_t)c) ? 1 : 0; }
-int32_t jc_char_isSpaceChar(int32_t c) { return (c == ' ' || c == 0xA0 || (c >= 0x2000 && c <= 0x200A) || c == 0x1680 || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000) ? 1 : 0; }
-int32_t jc_char_isUpperCase(int32_t c) { return c >= 0 && c < 0x110000 && iswupper((wint_t)c) ? 1 : 0; }
-int32_t jc_char_isLowerCase(int32_t c) { return c >= 0 && c < 0x110000 && iswlower((wint_t)c) ? 1 : 0; }
-int32_t jc_char_isAlphabetic(int32_t c) { return c >= 0 && c < 0x110000 && iswalpha((wint_t)c) ? 1 : 0; }
-int32_t jc_char_isJavaIdentifierStart(int32_t c) { return (c == '_' || c == '$' || (c >= 0 && c < 0x110000 && iswalpha((wint_t)c))) ? 1 : 0; }
-int32_t jc_char_isJavaIdentifierPart(int32_t c) { return (c == '_' || c == '$' || (c >= 0 && c < 0x110000 && iswalnum((wint_t)c))) ? 1 : 0; }
-int32_t jc_char_toUpperCase(int32_t c) { return c >= 0 && c < 0x110000 ? (int32_t)jc_unicode_upper((uint32_t)c) : c; }
-int32_t jc_char_toLowerCase(int32_t c) { return c >= 0 && c < 0x110000 ? (int32_t)jc_unicode_lower((uint32_t)c) : c; }
 
 static int64_t new_list_obj(void);
 
@@ -5439,20 +5411,13 @@ int32_t jc_str_isBlank(int64_t s) {
   if (s == 0) jc_throw_null();
   jc_string *str = (jc_string *)(intptr_t)s;
   for (int32_t i = 0; i < str->length; i++) {
-    uint32_t c = str->chars[i];
-    if (!(c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 0x0B || c == 0x0C || c == 0xA0 ||
-          (c >= 0x2000 && c <= 0x200A) || c == 0x1680 || c == 0x2028 || c == 0x2029 || c == 0x202F ||
-          c == 0x205F || c == 0x3000)) {
-      return 0;
-    }
+    if (!jc_char_isWhitespace((int32_t)str->chars[i])) return 0;
   }
   return 1;
 }
 
 static int32_t is_space_char(uint32_t c) {
-  return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 0x0B || c == 0x0C || c == 0xA0 ||
-         (c >= 0x2000 && c <= 0x200A) || c == 0x1680 || c == 0x2028 || c == 0x2029 || c == 0x202F ||
-         c == 0x205F || c == 0x3000;
+  return jc_char_isWhitespace((int32_t)c);
 }
 
 static int64_t str_slice(int64_t s, int32_t from, int32_t to) {
@@ -5518,17 +5483,7 @@ int64_t jc_str_lines(int64_t s) {
   return jc_stream_new(list, 0);
 }
 
-int32_t jc_str_codePointAt(int64_t s, int32_t i) {
-  if (s == 0) jc_throw_null();
-  jc_string *str = (jc_string *)(intptr_t)s;
-  if (i < 0 || i >= str->length) jc_throw_aioobe();
-  uint32_t c = str->chars[i];
-  if (c >= 0xD800 && c <= 0xDBFF && i + 1 < str->length) {
-    uint32_t d = str->chars[i + 1];
-    if (d >= 0xDC00 && d <= 0xDFFF) return (int32_t)(0x10000 + ((c - 0xD800) << 10) + (d - 0xDC00));
-  }
-  return (int32_t)c;
-}
+
 
 /* ---------------------------------------------------------------- boxes */
 
@@ -5648,6 +5603,12 @@ void jc_throw_class(jc_class *k, const char *msg) {
 
 void jc_throw_null(void) { jc_throw_class(g_npe, "null"); }
 void jc_throw_aioobe(void) { jc_throw_class(g_aioobe, "array index out of bounds"); }
+void jc_throw_sioobe(const char *msg) {
+  jc_class *k = jc_class_for_name("java/lang/StringIndexOutOfBoundsException");
+  if (k == NULL) k = jc_class_for_name("java/lang/IndexOutOfBoundsException");
+  if (k == NULL) k = g_aioobe;
+  jc_throw_class(k, msg);
+}
 void jc_throw_arith(void) { jc_throw_class(g_arith, "/ by zero"); }
 void jc_throw_classcast(void) { jc_throw_class(g_cce, "class cast"); }
 void jc_throw_negarr(void) { jc_throw_class(g_negarr, "negative array size"); }
@@ -7127,7 +7088,12 @@ int64_t jc_optional_toString(int64_t o) {
 
 /* --------------------------------------------------------- W4 String text */
 
-int32_t jc_string_contains(int64_t s, int64_t sub) { return jc_str_indexOf_str(s, sub, 0) >= 0; }
+int32_t jc_string_contains(int64_t s, int64_t sub) {
+  if (sub == 0) jc_throw_null();
+  jc_class *k = jc_class_of(sub);
+  if (k == NULL || strcmp(k->name, "java/lang/String") != 0) sub = jc_obj_toString(sub);
+  return jc_str_indexOf_str(s, sub, 0) >= 0;
+}
 
 int32_t jc_string_lastIndexOf_char(int64_t s, int32_t ch) {
   return jc_str_lastIndexOf_char_from(s, ch, 0x7fffffff);

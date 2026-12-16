@@ -716,21 +716,6 @@ int32_t jc_stack_search(int64_t li, int64_t v) {
 
 /* ------------------------------------------------------- String / StringBuilder */
 
-static void w4_throw_sioobe(const char *msg) {
-  jc_throw_class(jc_class_for_name("java/lang/StringIndexOutOfBoundsException"), msg);
-}
-
-void jc_str_getChars(int64_t s, int32_t srcBegin, int32_t srcEnd, int64_t dst, int32_t dstBegin) {
-  if (s == 0 || dst == 0) jc_throw_null();
-  jc_string *str = (jc_string *)(intptr_t)s;
-  jc_array *a = (jc_array *)(intptr_t)dst;
-  if (srcBegin < 0 || srcEnd > str->length || srcBegin > srcEnd) w4_throw_sioobe("range");
-  int32_t n = srcEnd - srcBegin;
-  if (dstBegin < 0 || dstBegin > a->length - n) w4_throw_sioobe("range");
-  uint16_t *out = (uint16_t *)a->data;
-  for (int32_t i = 0; i < n; i++) out[dstBegin + i] = str->chars[srcBegin + i];
-}
-
 static uint16_t w4_cp_high(int32_t ch) { return (uint16_t)(0xD800 + ((ch - 0x10000) >> 10)); }
 static uint16_t w4_cp_low(int32_t ch) { return (uint16_t)(0xDC00 + ((ch - 0x10000) & 0x3FF)); }
 
@@ -770,64 +755,8 @@ int32_t jc_str_lastIndexOf_str_from(int64_t s, int64_t sub, int32_t from) {
   return -1;
 }
 
-static int32_t w4_case_equal(uint16_t a, uint16_t b) {
-  if (a == b) return 1;
-  uint32_t ua = jc_unicode_upper(a), ub = jc_unicode_upper(b);
-  if (ua == ub) return 1;
-  return jc_unicode_lower(ua) == jc_unicode_lower(ub);
-}
-
-static int32_t w4_region_same(jc_string *x, int32_t toff, jc_string *y, int32_t ooff, int32_t len, int32_t ignore) {
-  if (toff < 0 || ooff < 0 || len < 0 || toff > x->length - len || ooff > y->length - len) return 0;
-  for (int32_t i = 0; i < len; i++) {
-    uint16_t a = x->chars[toff + i], b = y->chars[ooff + i];
-    if (a == b) continue;
-    if (ignore && w4_case_equal(a, b)) continue;
-    return 0;
-  }
-  return 1;
-}
-
-int32_t jc_str_regionMatches(int64_t s, int32_t ignore, int32_t toff, int64_t other, int32_t ooff, int32_t len) {
-  if (s == 0 || other == 0) jc_throw_null();
-  return w4_region_same((jc_string *)(intptr_t)s, toff, (jc_string *)(intptr_t)other, ooff, len, ignore);
-}
-
 int32_t jc_str_regionMatches_plain(int64_t s, int32_t toff, int64_t other, int32_t ooff, int32_t len) {
   return jc_str_regionMatches(s, 0, toff, other, ooff, len);
-}
-
-int32_t jc_str_codePointCount(int64_t s, int32_t begin, int32_t end) {
-  if (s == 0) jc_throw_null();
-  jc_string *str = (jc_string *)(intptr_t)s;
-  if (begin < 0 || end > str->length || begin > end) jc_throw_aioobe();
-  int32_t n = 0;
-  for (int32_t i = begin; i < end;) {
-    uint16_t c = str->chars[i++];
-    if (c >= 0xD800 && c <= 0xDBFF && i < end) {
-      uint16_t d = str->chars[i];
-      if (d >= 0xDC00 && d <= 0xDFFF) i++;
-    }
-    n++;
-  }
-  return n;
-}
-
-int32_t jc_str_compareToIgnoreCase(int64_t a, int64_t b) {
-  if (a == 0 || b == 0) jc_throw_null();
-  jc_string *x = (jc_string *)(intptr_t)a, *y = (jc_string *)(intptr_t)b;
-  int32_t n = x->length < y->length ? x->length : y->length;
-  for (int32_t i = 0; i < n; i++) {
-    uint16_t ca = x->chars[i], cb = y->chars[i];
-    if (ca != cb && !w4_case_equal(ca, cb)) {
-      uint32_t ua = jc_unicode_upper(ca), ub = jc_unicode_upper(cb);
-      if (ua == ub) continue;
-      ua = jc_unicode_lower(ua);
-      ub = jc_unicode_lower(ub);
-      if (ua != ub) return (int32_t)ua - (int32_t)ub;
-    }
-  }
-  return x->length - y->length;
 }
 
 static void w4_sb_reserve(jc_sb *b, int32_t extra) {
