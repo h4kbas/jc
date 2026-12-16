@@ -14,6 +14,7 @@ static inline void *jc_gc_malloc(size_t n) { return calloc(1, n); }
 #define GC_INIT() ((void)0)
 #define GC_MALLOC(n) jc_gc_malloc(n)
 #define GC_MALLOC_ATOMIC(n) jc_gc_malloc(n)
+#define GC_FREE(p) free(p)
 #define GC_gcollect() ((void)0)
 #else
 #ifndef GC_THREADS
@@ -54,6 +55,37 @@ void jc_baos_write_raw(int64_t o, const void *p, int32_t n);
 void jc_zipout_write_raw(int64_t o, const uint8_t *p, int32_t n);
 void jc_zipout_flush(int64_t o);
 
+int32_t jc_attriter_previous(int64_t o);
+int32_t jc_attriter_previous_real(int64_t o);
+int32_t jc_attriter_setIndex(int64_t o, int32_t pos);
+int32_t jc_attriter_getBeginIndex(int64_t o);
+int32_t jc_attriter_getEndIndex(int64_t o);
+int32_t jc_attriter_getIndex(int64_t o);
+int64_t jc_attriter_clone(int64_t o);
+int32_t jc_attriter_getRunStart0(int64_t o);
+int32_t jc_attriter_getRunStartAttr(int64_t o, int64_t key);
+int32_t jc_attriter_getRunStartSet(int64_t o, int64_t setv);
+int32_t jc_attriter_getRunLimit0(int64_t o);
+int32_t jc_attriter_getRunLimitAttr(int64_t o, int64_t key);
+int32_t jc_attriter_getRunLimitSet(int64_t o, int64_t setv);
+int32_t jc_parsepos_getIndex(int64_t o);
+void jc_parsepos_setIndex(int64_t o, int32_t v);
+int32_t jc_parsepos_getErrorIndex(int64_t o);
+void jc_parsepos_setErrorIndex(int64_t o, int32_t v);
+int32_t jc_fieldpos_getField(int64_t o);
+int32_t jc_fieldpos_getBeginIndex(int64_t o);
+int32_t jc_fieldpos_getEndIndex(int64_t o);
+int64_t jc_sdf_get2DigitYearStart(int64_t o);
+int64_t jc_sdf_format_date_sb(int64_t o, int64_t date, int64_t sb, int64_t fp);
+int64_t jc_sdf_format_obj_sb(int64_t o, int64_t obj, int64_t sb, int64_t fp);
+int64_t jc_sdf_formatToCharacterIterator(int64_t o, int64_t obj);
+int64_t jc_sdf_parse_pp(int64_t o, int64_t text, int64_t ppObj);
+int64_t jc_sdf_parse_obj_pp(int64_t o, int64_t text, int64_t ppObj);
+int64_t jc_sdf_parse_obj_str(int64_t o, int64_t text);
+int64_t jc_sdf_clone(int64_t o);
+int32_t jc_sdf_equals(int64_t a, int64_t b);
+int32_t jc_sdf_hashCode(int64_t o);
+
 #endif
 #include <gc.h>
 /* StreamTokenizer, Console and FileDescriptor helpers */
@@ -92,11 +124,48 @@ void jc_baos_write_raw(int64_t o, const void *p, int32_t n);
 void jc_zipout_write_raw(int64_t o, const uint8_t *p, int32_t n);
 void jc_zipout_flush(int64_t o);
 
+int32_t jc_attriter_previous(int64_t o);
+int32_t jc_attriter_previous_real(int64_t o);
+int32_t jc_attriter_setIndex(int64_t o, int32_t pos);
+int32_t jc_attriter_getBeginIndex(int64_t o);
+int32_t jc_attriter_getEndIndex(int64_t o);
+int32_t jc_attriter_getIndex(int64_t o);
+int64_t jc_attriter_clone(int64_t o);
+int32_t jc_attriter_getRunStart0(int64_t o);
+int32_t jc_attriter_getRunStartAttr(int64_t o, int64_t key);
+int32_t jc_attriter_getRunStartSet(int64_t o, int64_t setv);
+int32_t jc_attriter_getRunLimit0(int64_t o);
+int32_t jc_attriter_getRunLimitAttr(int64_t o, int64_t key);
+int32_t jc_attriter_getRunLimitSet(int64_t o, int64_t setv);
+int32_t jc_parsepos_getIndex(int64_t o);
+void jc_parsepos_setIndex(int64_t o, int32_t v);
+int32_t jc_parsepos_getErrorIndex(int64_t o);
+void jc_parsepos_setErrorIndex(int64_t o, int32_t v);
+int32_t jc_fieldpos_getField(int64_t o);
+int32_t jc_fieldpos_getBeginIndex(int64_t o);
+int32_t jc_fieldpos_getEndIndex(int64_t o);
+int64_t jc_sdf_get2DigitYearStart(int64_t o);
+int64_t jc_sdf_format_date_sb(int64_t o, int64_t date, int64_t sb, int64_t fp);
+int64_t jc_sdf_format_obj_sb(int64_t o, int64_t obj, int64_t sb, int64_t fp);
+int64_t jc_sdf_formatToCharacterIterator(int64_t o, int64_t obj);
+int64_t jc_sdf_parse_pp(int64_t o, int64_t text, int64_t ppObj);
+int64_t jc_sdf_parse_obj_pp(int64_t o, int64_t text, int64_t ppObj);
+int64_t jc_sdf_parse_obj_str(int64_t o, int64_t text);
+int64_t jc_sdf_clone(int64_t o);
+int32_t jc_sdf_equals(int64_t a, int64_t b);
+int32_t jc_sdf_hashCode(int64_t o);
+
 #endif
 
 #define JC_KIND_OBJECT 0
 #define JC_KIND_ARRAY 1
 #define JC_KIND_PRIMITIVE 2
+
+typedef struct jc_record_component {
+  const char *name;
+  const char *desc;
+  const char *sig; /* generic signature, or NULL */
+} jc_record_component;
 
 typedef struct jc_class {
   const char *name;            /* internal name, e.g. "java/lang/Object" */
@@ -133,7 +202,29 @@ typedef struct jc_class {
   const struct jc_class *const *declared_classes;
   int32_t declared_classes_count;
   int32_t _pad5;
+  const struct jc_record_component *record_components;
+  int32_t record_components_count;
+  int32_t has_record;
+  const struct jc_class *const *interfaces; /* directly declared interfaces */
+  int32_t interfaces_count;
+  int32_t _pad6;
 } jc_class;
+
+/* Runtime wrappers backing java.lang.reflect.Parameter and RecordComponent. */
+typedef struct jc_parameter_impl {
+  jc_class *klass;
+  int64_t member; /* Method/Constructor object */
+  int32_t index;
+  int32_t _pad;
+} jc_parameter_impl;
+
+typedef struct jc_record_component_impl {
+  jc_class *klass;
+  jc_class *owner;
+  const char *name;
+  const char *desc;
+  const char *sig;
+} jc_record_component_impl;
 
 typedef struct jc_iface_method {
   const char *name;
@@ -147,6 +238,37 @@ typedef struct jc_iface_map {
   int32_t _pad;
   const jc_iface_method *methods;
 } jc_iface_map;
+
+/* JNI metadata tables emitted by the compiler for native method/field lookup. */
+typedef struct jc_jni_method {
+  jc_class *cls;
+  const char *name;
+  const char *desc;
+  void *fn;
+  int32_t access;
+  int32_t flags; /* bit0 static, bit1 constructor, bit2 native */
+} jc_jni_method;
+
+typedef struct jc_jni_field {
+  jc_class *cls;
+  const char *name;
+  const char *desc;
+  int64_t addr;
+  int32_t offset;
+  int32_t access;
+  int32_t flags; /* bit0 static */
+  int32_t _pad;
+} jc_jni_field;
+
+typedef struct jc_jni_class {
+  jc_class *cls;
+  const jc_jni_method *methods;
+  int32_t mcount;
+  int32_t _pad;
+  const jc_jni_field *fields;
+  int32_t fcount;
+  int32_t _pad2;
+} jc_jni_class;
 
 typedef struct jc_object {
   jc_class *klass;
@@ -277,6 +399,8 @@ enum {
 
 /* initialization */
 void jc_init(void);
+void jc_stack_init_current(void);
+void jc_stack_check(void);
 void jc_exit(int32_t code);
 void jc_shutdown(void);
 void jc_run_caught(void (*fn)(int64_t), int64_t arg);
@@ -297,6 +421,10 @@ void *jc_multianewarray(jc_class *k, int32_t dims, const int32_t *lengths);
 void *jc_obj(int64_t obj);
 int32_t jc_arraylength(int64_t a);
 void jc_throw_index(int32_t idx, int32_t len);
+void jc_throw_negarr(int32_t len);
+void jc_throw_sioobe_index(int32_t idx, int32_t len);
+void jc_throw_sioobe_range(int32_t begin, int32_t end, int32_t len);
+void jc_check_array_store(int64_t arr, int64_t val);
 int64_t jc_arr_load(void *a, int32_t idx, int32_t kind);
 void jc_arr_store(void *a, int32_t idx, int64_t v, int32_t kind);
 
@@ -1150,11 +1278,11 @@ int64_t jc_obj_toString(int64_t o);
 /* exceptions */
 void jc_throw(int64_t obj);
 void jc_throw_null(void);
+void jc_throw_null_msg(const char *msg);
 void jc_throw_aioobe(void);
 void jc_throw_sioobe(const char *msg);
 void jc_throw_arith(void);
 void jc_throw_classcast(void);
-void jc_throw_negarr(void);
 int64_t jc_pending(void);
 int64_t jc_take_pending(void);
 void jc_throwable_init(int64_t obj, int64_t msg);
@@ -1194,6 +1322,10 @@ int64_t jc_try_call1(void *fn, int64_t a);
 int64_t jc_try_call2(void *fn, int64_t a, int64_t b);
 int64_t jc_try_call3(void *fn, int64_t a, int64_t b, int64_t c);
 void jc_print_uncaught(int64_t thread, int64_t exc);
+/* Catch helpers for native code (JNI upcalls) that must not longjmp across C frames. */
+int32_t jc_java_call_caught(void *fn, int32_t nargs, const int64_t *args,
+                            int32_t has_ret, int64_t *result, int64_t *exc);
+int32_t jc_jni_ensure_class_caught(jc_class *cls, int64_t *exc);
 
 /* implementation helpers (not part of the ABI used by generated code) */
 void jc_throw_class(jc_class *k, const char *msg);
@@ -1678,6 +1810,17 @@ int32_t jc_cow_set_containsAll(int64_t o, int64_t coll);
 int32_t jc_cow_set_addAll(int64_t o, int64_t coll);
 int32_t jc_cow_set_addAllAbsent(int64_t o, int64_t coll);
 
+/* reflection metadata helpers shared across runtime modules */
+int64_t jc_reflect_member_by_desc(int64_t cls, const char *name, const char *desc);
+int64_t jc_reflect_record_component_getGenericType(int64_t rc);
+int64_t jc_reflect_record_component_getAnnotatedType(int64_t rc);
+int64_t jc_reflect_member_getParameterAnnotations(int64_t member);
+int64_t jc_type_equals(int64_t a, int64_t b);
+int32_t jc_type_hashCode(int64_t t);
+int64_t jc_annotated_type_getOwner(int64_t at);
+int64_t jc_reflect_record_component_toString(int64_t rc);
+int64_t jc_reflect_parameter_toString(int64_t param);
+
 /* runtime annotations and reflected types */
 typedef struct jc_annotation_entry jc_annotation_entry;
 typedef struct jc_anno_type jc_anno_type;
@@ -1731,6 +1874,8 @@ int64_t jc_annotated_wildcard_getLower(int64_t at);
 int64_t jc_annotated_wildcard_getUpper(int64_t at);
 int64_t jc_type_toString(int64_t t);
 int64_t jc_type_getTypeName(int64_t t);
+int32_t jc_reflect_class_isRecord(int64_t cls);
+int64_t jc_reflect_class_getRecordComponents(int64_t cls);
 int64_t jc_parameterized_getActualTypeArguments(int64_t t);
 int64_t jc_parameterized_getRawType(int64_t t);
 int64_t jc_parameterized_getOwnerType(int64_t t);
@@ -2313,6 +2458,9 @@ int64_t jc_fs_separator(void);
 int32_t jc_fs_path_separator_char(void);
 int64_t jc_fs_path_separator(void);
 int64_t jc_filesystem_default(void);
+int64_t jc_filesystem_provider(int64_t fs);
+int64_t jc_filesystem_getFileStores(int64_t fs);
+int64_t jc_filesystem_getUserPrincipalLookupService(int64_t fs);
 int64_t jc_filesystem_getSeparator(int64_t fs);
 int64_t jc_filesystem_getPath(int64_t fs, int64_t first, int64_t more);
 int64_t jc_filesystem_getPathMatcher(int64_t fs, int64_t syntax);
@@ -2370,7 +2518,7 @@ int32_t jc_filetime_hashCode(int64_t ft);
 int32_t jc_filetime_compareTo(int64_t a, int64_t b);
 int64_t jc_filetime_toString(int64_t ft);
 int64_t jc_files_readAllBytes(int64_t path);
-int64_t jc_files_write(int64_t path, int64_t bytes);
+int64_t jc_files_write(int64_t path, int64_t bytes, int64_t opts);
 int32_t jc_files_exists(int64_t path, int64_t opts);
 int32_t jc_files_notExists(int64_t path, int64_t opts);
 int32_t jc_files_isDirectory(int64_t path, int64_t opts);
@@ -2781,6 +2929,7 @@ int32_t jc_class_isLocalClass(int64_t cls);
 int32_t jc_class_isAnonymousClass(int64_t cls);
 int64_t jc_class_getEnclosingClass(int64_t cls);
 int64_t jc_class_getDeclaredClasses(int64_t cls);
+int64_t jc_class_getInterfaces(int64_t cls);
 int64_t jc_class_getClasses(int64_t cls);
 int64_t jc_class_getDeclaringClass(int64_t cls);
 int64_t jc_class_getNestHost(int64_t cls);
@@ -3477,6 +3626,22 @@ int64_t jc_dfs_getWeekdays(int64_t o);
 int64_t jc_dfs_getShortWeekdays(int64_t o);
 int64_t jc_dfs_getAmPmStrings(int64_t o);
 int64_t jc_dfs_getEras(int64_t o);
+void jc_dfs_setMonths(int64_t o, int64_t arr);
+void jc_dfs_setShortMonths(int64_t o, int64_t arr);
+void jc_dfs_setWeekdays(int64_t o, int64_t arr);
+void jc_dfs_setShortWeekdays(int64_t o, int64_t arr);
+void jc_dfs_setAmPmStrings(int64_t o, int64_t arr);
+void jc_dfs_setEras(int64_t o, int64_t arr);
+int64_t jc_dfs_month_name(int64_t o, int32_t month, int32_t style);
+int64_t jc_dfs_weekday_name(int64_t o, int32_t weekday, int32_t style);
+int64_t jc_dfs_ampm(int64_t o, int32_t idx);
+int64_t jc_dfs_era(int64_t o, int32_t idx);
+int64_t jc_dfs_getLocalPatternChars(int64_t o);
+void jc_dfs_setLocalPatternChars(int64_t o, int64_t s);
+int64_t jc_dfs_clone(int64_t o);
+int32_t jc_dfs_equals(int64_t a, int64_t b);
+int32_t jc_dfs_hashCode(int64_t o);
+int64_t jc_dfs_getAvailableLocales(void);
 void jc_decfs_init(int64_t o);
 void jc_decfs_init_locale(int64_t o, int64_t locale);
 int64_t jc_decfs_getInstance(void);
@@ -4036,6 +4201,226 @@ int64_t jc_log_dispatch_getTail(int64_t, int64_t);
 int64_t jc_log_dispatch_formatMessage(int64_t, int64_t);
 int32_t jc_caller_frame(int64_t *cls_out, int64_t *method_out);
 int64_t jc_collections_list_enum(int64_t en);
+
+/* java.text formatting runtime */
+void jc_parsepos_init(int64_t, int32_t);
+int32_t jc_parsepos_equals(int64_t, int64_t);
+int32_t jc_parsepos_hashCode(int64_t);
+int64_t jc_parsepos_toString(int64_t);
+void jc_fieldpos_init_attr_field(int64_t, int64_t, int32_t);
+int32_t jc_fieldpos_equals(int64_t, int64_t);
+int32_t jc_fieldpos_hashCode(int64_t);
+int64_t jc_fieldpos_toString(int64_t);
+void jc_parseexception_init(int64_t, int64_t, int32_t);
+int32_t jc_parseexception_getErrorOffset(int64_t);
+void jc_attr_init(int64_t, int64_t);
+int64_t jc_attr_const(int32_t);
+int32_t jc_attr_equals(int64_t, int64_t);
+int32_t jc_attr_hashCode(int64_t);
+int64_t jc_attr_toString(int64_t);
+int32_t jc_datefield_getCalendarField(int64_t);
+int64_t jc_datefield_ofCalendarField(int32_t);
+void jc_as_init_map(int64_t, int64_t, int64_t);
+void jc_as_addAttribute_all(int64_t, int64_t, int64_t);
+void jc_as_addAttribute_range(int64_t, int64_t, int64_t, int32_t, int32_t);
+void jc_as_addAttributes(int64_t, int64_t, int32_t, int32_t);
+int64_t jc_as_getIterator(int64_t);
+int64_t jc_as_getIterator_filter(int64_t, int64_t);
+int64_t jc_as_getIterator_range(int64_t, int64_t, int32_t, int32_t);
+int32_t jc_attriter_first(int64_t);
+int32_t jc_attriter_last(int64_t);
+int32_t jc_attriter_current(int64_t);
+int32_t jc_attriter_next(int64_t);
+int32_t jc_attriter_previous(int64_t);
+int32_t jc_attriter_previous_real(int64_t);
+int32_t jc_attriter_setIndex(int64_t, int32_t);
+int64_t jc_attriter_clone(int64_t);
+int64_t jc_attriter_getAttributes(int64_t);
+int64_t jc_attriter_getAttribute(int64_t, int64_t);
+int64_t jc_attriter_getAllAttributeKeys(int64_t);
+int32_t jc_attriter_getRunStart0(int64_t);
+int32_t jc_attriter_getRunStartAttr(int64_t, int64_t);
+int32_t jc_attriter_getRunStartSet(int64_t, int64_t);
+int32_t jc_attriter_getRunLimit0(int64_t);
+int32_t jc_attriter_getRunLimitAttr(int64_t, int64_t);
+int32_t jc_attriter_getRunLimitSet(int64_t, int64_t);
+void jc_df_init(int64_t, int64_t);
+void jc_df_init_symbols(int64_t, int64_t, int64_t);
+int64_t jc_nf_format_double_str(int64_t, int64_t);
+int64_t jc_nf_format_long_str(int64_t, int64_t);
+int64_t jc_nf_format_obj_str(int64_t, int64_t);
+int64_t jc_nf_format_double_sb(int64_t, int64_t, int64_t, int64_t);
+int64_t jc_nf_format_long_sb(int64_t, int64_t, int64_t, int64_t);
+int64_t jc_nf_format_obj_sb(int64_t, int64_t, int64_t, int64_t);
+void jc_cf_init_pattern(int64_t, int64_t);
+void jc_cf_init_arrays(int64_t, int64_t, int64_t);
+void jc_cf_setChoices(int64_t, int64_t, int64_t);
+void jc_cf_applyPattern(int64_t, int64_t);
+int64_t jc_cf_toPattern(int64_t);
+int64_t jc_cf_getLimits(int64_t);
+int64_t jc_cf_getFormats(int64_t);
+int64_t jc_cf_format_double_sb(int64_t, int64_t, int64_t, int64_t);
+int64_t jc_cf_format_long_sb(int64_t, int64_t, int64_t, int64_t);
+int64_t jc_cf_format_obj_sb(int64_t, int64_t, int64_t, int64_t);
+int64_t jc_cf_nextDouble(int64_t);
+int64_t jc_cf_nextDouble_dir(int64_t, int32_t);
+int64_t jc_cf_previousDouble(int64_t);
+void jc_nf_setMaximumIntegerDigits(int64_t, int32_t);
+void jc_nf_setMinimumIntegerDigits(int64_t, int32_t);
+void jc_nf_setMaximumFractionDigits(int64_t, int32_t);
+void jc_nf_setMinimumFractionDigits(int64_t, int32_t);
+int64_t jc_nf_getCurrency(int64_t);
+void jc_nf_setCurrency(int64_t, int64_t);
+int64_t jc_nf_getRoundingMode(int64_t);
+void jc_nf_setRoundingMode(int64_t, int64_t);
+int64_t jc_df_getPositivePrefix(int64_t);
+int64_t jc_df_getPositiveSuffix(int64_t);
+int64_t jc_df_getNegativePrefix(int64_t);
+int64_t jc_df_getNegativeSuffix(int64_t);
+void jc_df_setMultiplier(int64_t, int32_t);
+void jc_df_setGroupingSize(int64_t, int32_t);
+int64_t jc_df_toPattern(int64_t);
+int64_t jc_df_getDecimalFormatSymbols(int64_t);
+void jc_df_setDecimalFormatSymbols(int64_t, int64_t);
+int64_t jc_nf_parse_pp(int64_t, int64_t, int64_t);
+int64_t jc_nf_parse_str(int64_t, int64_t);
+int64_t jc_nf_parse_obj_pp(int64_t, int64_t, int64_t);
+int64_t jc_nf_clone(int64_t);
+int32_t jc_nf_equals(int64_t, int64_t);
+int32_t jc_nf_hashCode(int64_t);
+int64_t jc_nf_formatToCharacterIterator(int64_t, int64_t);
+void jc_sdf_init(int64_t, int64_t);
+void jc_sdf_init_locale(int64_t, int64_t, int64_t);
+void jc_sdf_init_symbols(int64_t, int64_t, int64_t);
+void jc_sdf_setTimeZone(int64_t, int64_t);
+int64_t jc_sdf_getTimeZone(int64_t);
+void jc_sdf_applyPattern(int64_t, int64_t);
+int64_t jc_sdf_getDateFormatSymbols(int64_t);
+void jc_sdf_setDateFormatSymbols(int64_t, int64_t);
+int64_t jc_sdf_get2DigitYearStart(int64_t);
+void jc_sdf_set2DigitYearStart(int64_t, int64_t);
+int64_t jc_sdf_getCalendar(int64_t);
+void jc_sdf_setCalendar(int64_t, int64_t);
+int64_t jc_sdf_getNumberFormat(int64_t);
+void jc_sdf_setNumberFormat(int64_t, int64_t);
+int64_t jc_sdf_factory(int32_t, int32_t, int32_t, int64_t);
+int64_t jc_sdf_format_date(int64_t, int64_t);
+int64_t jc_sdf_format_date_sb(int64_t, int64_t, int64_t, int64_t);
+int64_t jc_sdf_format_obj_sb(int64_t, int64_t, int64_t, int64_t);
+int64_t jc_sdf_format_obj(int64_t, int64_t);
+int64_t jc_sdf_formatToCharacterIterator(int64_t, int64_t);
+int64_t jc_sdf_parse_pp(int64_t, int64_t, int64_t);
+int64_t jc_sdf_parse(int64_t, int64_t);
+int64_t jc_sdf_parse_obj_pp(int64_t, int64_t, int64_t);
+int64_t jc_sdf_clone(int64_t);
+int32_t jc_sdf_equals(int64_t, int64_t);
+int32_t jc_sdf_hashCode(int64_t);
+void jc_mf_init(int64_t, int64_t);
+void jc_mf_init_locale(int64_t, int64_t, int64_t);
+void jc_mf_setLocale(int64_t, int64_t);
+void jc_mf_applyPattern(int64_t, int64_t);
+void jc_mf_setFormatsByArgumentIndex(int64_t, int64_t);
+int64_t jc_mf_getFormatsByArgumentIndex(int64_t);
+void jc_mf_setFormats(int64_t, int64_t);
+int64_t jc_mf_getFormats(int64_t);
+void jc_mf_setFormatByArgumentIndex(int64_t, int32_t, int64_t);
+void jc_mf_setFormat(int64_t, int32_t, int64_t);
+int64_t jc_mf_format_array_sb(int64_t, int64_t, int64_t, int64_t);
+int64_t jc_mf_format_obj_sb(int64_t, int64_t, int64_t, int64_t);
+int64_t jc_mf_format_obj_str(int64_t, int64_t);
+int64_t jc_mf_format_static(int64_t, int64_t);
+int64_t jc_mf_formatToCharacterIterator(int64_t, int64_t);
+int64_t jc_mf_parse_array_pp(int64_t, int64_t, int64_t);
+int64_t jc_mf_parse_array_str(int64_t, int64_t);
+int64_t jc_mf_parse_obj_pp(int64_t, int64_t, int64_t);
+int64_t jc_mf_parse_obj_str(int64_t, int64_t);
+int64_t jc_mf_clone(int64_t);
+int32_t jc_mf_equals(int64_t, int64_t);
+int32_t jc_mf_hashCode(int64_t);
+int64_t jc_cf_parse_pp(int64_t, int64_t, int64_t);
+int64_t jc_cf_parse_str(int64_t, int64_t);
+int64_t jc_cf_parse_obj_pp(int64_t, int64_t, int64_t);
+int64_t jc_format_obj_string(int64_t, int64_t);
+int64_t jc_format_obj_sb(int64_t, int64_t, int64_t, int64_t);
+int64_t jc_format_parse_object_pp(int64_t, int64_t, int64_t);
+int64_t jc_format_parse_object_str(int64_t, int64_t);
+int64_t jc_format_to_attr_iter(int64_t, int64_t);
+int64_t jc_format_clone(int64_t);
+int32_t jc_format_equals(int64_t, int64_t);
+int32_t jc_format_hashCode(int64_t);
+int32_t jc_decfs_getPerMill(int64_t o);
+int32_t jc_decfs_getPercent(int64_t o);
+int32_t jc_decfs_getDigit(int64_t o);
+int32_t jc_decfs_getPatternSeparator(int64_t o);
+int32_t jc_decfs_getMonetaryDecimalSeparator(int64_t o);
+int32_t jc_decfs_getMonetaryGroupingSeparator(int64_t o);
+int64_t jc_decfs_getExponentSeparator(int64_t o);
+void jc_decfs_setZeroDigit(int64_t o, int32_t c);
+void jc_decfs_setGroupingSeparator(int64_t o, int32_t c);
+void jc_decfs_setDecimalSeparator(int64_t o, int32_t c);
+void jc_decfs_setMinusSign(int64_t o, int32_t c);
+void jc_decfs_setPerMill(int64_t o, int32_t c);
+void jc_decfs_setPercent(int64_t o, int32_t c);
+void jc_decfs_setDigit(int64_t o, int32_t c);
+void jc_decfs_setPatternSeparator(int64_t o, int32_t c);
+void jc_decfs_setMonetaryDecimalSeparator(int64_t o, int32_t c);
+void jc_decfs_setMonetaryGroupingSeparator(int64_t o, int32_t c);
+void jc_decfs_setCurrencySymbol(int64_t o, int64_t s);
+void jc_decfs_setInternationalCurrencySymbol(int64_t o, int64_t s);
+void jc_decfs_setNaN(int64_t o, int64_t s);
+void jc_decfs_setInfinity(int64_t o, int64_t s);
+void jc_decfs_setExponentSeparator(int64_t o, int64_t s);
+int64_t jc_decfs_getCurrency(int64_t o);
+void jc_decfs_setCurrency(int64_t o, int64_t cur);
+int64_t jc_decfs_clone(int64_t o);
+int32_t jc_decfs_equals(int64_t a, int64_t b);
+int32_t jc_decfs_hashCode(int64_t o);
+void jc_sdf_init_default(int64_t o);
+int64_t jc_nf_get_kind(int32_t kind);
+int64_t jc_nf_get_locale(int64_t locale, int32_t kind);
+int64_t jc_sdf_get_noargs(int32_t kind, int32_t s1, int32_t s2);
+int64_t jc_sdf_get_style(int32_t style, int32_t kind);
+int64_t jc_sdf_get_styles(int32_t d, int32_t t, int32_t kind);
+int64_t jc_sdf_get_locale_default(int64_t locale, int32_t kind);
+int64_t jc_sdf_get_locale_style(int32_t style, int64_t locale, int32_t kind);
+int64_t jc_sdf_get_locale_styles(int32_t d, int32_t t, int64_t locale, int32_t kind);
+void jc_datefield_init(int64_t o, int64_t name, int32_t cal);
+void jc_as_init_iter(int64_t o, int64_t iter);
+void jc_as_init_iter_range(int64_t o, int64_t iter, int32_t start, int32_t end);
+void jc_as_init_iter_filtered(int64_t o, int64_t iter, int32_t start, int32_t end, int64_t attrs);
+
+int32_t jc_attriter_previous(int64_t o);
+int32_t jc_attriter_previous_real(int64_t o);
+int32_t jc_attriter_setIndex(int64_t o, int32_t pos);
+int32_t jc_attriter_getBeginIndex(int64_t o);
+int32_t jc_attriter_getEndIndex(int64_t o);
+int32_t jc_attriter_getIndex(int64_t o);
+int64_t jc_attriter_clone(int64_t o);
+int32_t jc_attriter_getRunStart0(int64_t o);
+int32_t jc_attriter_getRunStartAttr(int64_t o, int64_t key);
+int32_t jc_attriter_getRunStartSet(int64_t o, int64_t setv);
+int32_t jc_attriter_getRunLimit0(int64_t o);
+int32_t jc_attriter_getRunLimitAttr(int64_t o, int64_t key);
+int32_t jc_attriter_getRunLimitSet(int64_t o, int64_t setv);
+int32_t jc_parsepos_getIndex(int64_t o);
+void jc_parsepos_setIndex(int64_t o, int32_t v);
+int32_t jc_parsepos_getErrorIndex(int64_t o);
+void jc_parsepos_setErrorIndex(int64_t o, int32_t v);
+int32_t jc_fieldpos_getField(int64_t o);
+int32_t jc_fieldpos_getBeginIndex(int64_t o);
+int32_t jc_fieldpos_getEndIndex(int64_t o);
+int64_t jc_sdf_get2DigitYearStart(int64_t o);
+int64_t jc_sdf_format_date_sb(int64_t o, int64_t date, int64_t sb, int64_t fp);
+int64_t jc_sdf_format_obj_sb(int64_t o, int64_t obj, int64_t sb, int64_t fp);
+int64_t jc_sdf_formatToCharacterIterator(int64_t o, int64_t obj);
+int64_t jc_sdf_parse_pp(int64_t o, int64_t text, int64_t ppObj);
+int64_t jc_sdf_parse_obj_pp(int64_t o, int64_t text, int64_t ppObj);
+int64_t jc_sdf_parse_obj_str(int64_t o, int64_t text);
+int64_t jc_sdf_clone(int64_t o);
+int32_t jc_sdf_equals(int64_t a, int64_t b);
+int32_t jc_sdf_hashCode(int64_t o);
+
+
 /* XML/JAXP runtime dispatch */
 int64_t jc_xml_ref(int64_t self, int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f, int32_t op);
 int32_t jc_xml_int(int64_t self, int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f, int32_t op);
@@ -4148,20 +4533,171 @@ int32_t jc_chronofield_checkValidIntValue(int64_t o, int64_t v);
 int32_t jc_chronounit_isDateBased(int64_t o);
 int32_t jc_chronounit_isTimeBased(int64_t o);
 int64_t jc_zone_short_ids(void);
-void jc_sdf_init_default(int64_t o);
 int64_t jc_sdf_toPattern(int64_t o);
 int32_t jc_sdf_isLenient(int64_t o);
 void jc_sdf_setLenient(int64_t o, int32_t v);
-int64_t jc_sdf_getCalendar(int64_t o);
-void jc_sdf_setCalendar(int64_t o, int64_t c);
-int64_t jc_sdf_getNumberFormat(int64_t o);
-void jc_sdf_setNumberFormat(int64_t o, int64_t nf);
-int64_t jc_sdf_getDateFormatSymbols(int64_t o);
-void jc_sdf_setDateFormatSymbols(int64_t o, int64_t dfs);
 int64_t jc_sdf_parse_pos(int64_t o, int64_t text, int64_t posObj);
 void jc_dis_readFully_range(int64_t o, int64_t arr, int32_t off, int32_t len);
 int64_t jc_dis_readLine(int64_t o);
 void jc_dos_writeBytes(int64_t o, int64_t s);
 void jc_dos_writeChars(int64_t o, int64_t s);
+/* zip filesystem archive helpers (jc_zip.c) */
+typedef struct jc_zipfs_entry {
+  char *name;
+  uint8_t *data;
+  int32_t len;
+  int64_t mtime;
+  int32_t is_dir;
+} jc_zipfs_entry;
+int32_t jc_zipfs_read_archive(const char *path, jc_zipfs_entry **outEntries, int32_t *outCount);
+int32_t jc_zipfs_write_archive(const char *path, const jc_zipfs_entry *entries, int32_t count);
+
+/* FileSystemProvider / ZipFS (jc_zipfs.c) */
+int32_t jc_zipfs_path_is_zip(int64_t path);
+int32_t jc_zipfs_fs_is_zip(int64_t fs);
+int64_t jc_zipfs_provider_default(void);
+int64_t jc_zipfs_provider_jar(void);
+int64_t jc_zipfs_provider_for_fs(int64_t fs);
+int64_t jc_filesystems_getDefault(void);
+int64_t jc_filesystems_getFileSystem(int64_t uri);
+int64_t jc_filesystems_newFileSystem_uri(int64_t uri, int64_t env);
+int64_t jc_filesystems_newFileSystem_uri_cl(int64_t uri, int64_t env, int64_t cl);
+int64_t jc_filesystems_newFileSystem_path(int64_t path, int64_t env);
+int64_t jc_filesystems_newFileSystem_path_cl(int64_t path, int64_t env, int64_t cl);
+int64_t jc_filesystems_newFileSystem_path0(int64_t path);
+int64_t jc_filesystems_newFileSystem_path_cl0(int64_t path, int64_t cl);
+int64_t jc_zipfs_path_from_uri(int64_t uri);
+int64_t jc_fsp_installed(void);
+int64_t jc_fsp_getScheme(int64_t p);
+int64_t jc_fsp_newFileSystem_uri(int64_t p, int64_t uri, int64_t env);
+int64_t jc_fsp_newFileSystem_uri_cl(int64_t p, int64_t uri, int64_t env, int64_t cl);
+int64_t jc_fsp_getFileSystem(int64_t p, int64_t uri);
+int64_t jc_fsp_getPath(int64_t p, int64_t uri);
+int64_t jc_fsp_newFileSystem_path(int64_t p, int64_t path, int64_t env);
+int64_t jc_fsp_newFileSystem_path_cl(int64_t p, int64_t path, int64_t env, int64_t cl);
+int64_t jc_fsp_newInputStream(int64_t p, int64_t path, int64_t opts);
+int64_t jc_fsp_newOutputStream(int64_t p, int64_t path, int64_t opts);
+int64_t jc_fsp_newByteChannel(int64_t p, int64_t path, int64_t opts, int64_t attrs);
+int64_t jc_fsp_newDirectoryStream(int64_t p, int64_t path, int64_t filter);
+int64_t jc_fsp_createDirectory(int64_t p, int64_t path, int64_t attrs);
+int64_t jc_fsp_createSymbolicLink(int64_t p, int64_t link, int64_t target, int64_t attrs);
+int64_t jc_fsp_createLink(int64_t p, int64_t link, int64_t existing);
+void jc_fsp_delete(int64_t p, int64_t path);
+int32_t jc_fsp_deleteIfExists(int64_t p, int64_t path);
+int64_t jc_fsp_readSymbolicLink(int64_t p, int64_t path);
+void jc_fsp_copy(int64_t p, int64_t from, int64_t to, int64_t opts);
+void jc_fsp_move(int64_t p, int64_t from, int64_t to, int64_t opts);
+int32_t jc_fsp_isSameFile(int64_t p, int64_t a, int64_t b);
+int32_t jc_fsp_isHidden(int64_t p, int64_t path);
+int64_t jc_fsp_getFileStore(int64_t p, int64_t path);
+void jc_fsp_checkAccess(int64_t p, int64_t path, int64_t modes);
+int64_t jc_fsp_getFileAttributeView(int64_t p, int64_t path, int64_t typeClass, int64_t opts);
+int64_t jc_fsp_readAttributes_type(int64_t p, int64_t path, int64_t typeClass, int64_t opts);
+int64_t jc_fsp_readAttributes_str(int64_t p, int64_t path, int64_t attr, int64_t opts);
+int64_t jc_fsp_setAttribute(int64_t p, int64_t path, int64_t attr, int64_t value, int64_t opts);
+int32_t jc_fsp_exists(int64_t p, int64_t path, int64_t opts);
+int64_t jc_files_newByteChannel(int64_t path, int64_t opts, int64_t attrs);
+int64_t jc_zipfs_getPath(int64_t fs, int64_t first, int64_t more);
+int64_t jc_zipfs_getSeparator(int64_t fs);
+int64_t jc_zipfs_getRootDirectories(int64_t fs);
+int64_t jc_zipfs_supportedViews(int64_t fs);
+int64_t jc_zipfs_getFileStores(int64_t fs);
+int64_t jc_zipfs_getUserPrincipalLookupService(int64_t fs);
+int32_t jc_zipfs_isOpen(int64_t fs);
+int32_t jc_zipfs_isReadOnly(int64_t fs);
+void jc_zipfs_close(int64_t fs);
+int64_t jc_zipfs_newWatchService(int64_t fs);
+int32_t jc_zipfs_path_isAbsolute(int64_t p);
+int64_t jc_zipfs_path_getRoot(int64_t p);
+int64_t jc_zipfs_path_getFileName(int64_t p);
+int64_t jc_zipfs_path_getParent(int64_t p);
+int32_t jc_zipfs_path_getNameCount(int64_t p);
+int64_t jc_zipfs_path_getName(int64_t p, int32_t idx);
+int64_t jc_zipfs_path_subpath(int64_t p, int32_t begin, int32_t end);
+int64_t jc_zipfs_path_normalize(int64_t p);
+int64_t jc_zipfs_path_resolve_str(int64_t p, int64_t other);
+int64_t jc_zipfs_path_resolve_path(int64_t p, int64_t other);
+int64_t jc_zipfs_path_resolveSibling_str(int64_t p, int64_t other);
+int64_t jc_zipfs_path_resolveSibling_path(int64_t p, int64_t other);
+int64_t jc_zipfs_path_relativize(int64_t base, int64_t other);
+int32_t jc_zipfs_path_startsWith_path(int64_t p, int64_t other);
+int32_t jc_zipfs_path_startsWith_str(int64_t p, int64_t other);
+int32_t jc_zipfs_path_endsWith_path(int64_t p, int64_t other);
+int32_t jc_zipfs_path_endsWith_str(int64_t p, int64_t other);
+int32_t jc_zipfs_path_equals(int64_t p, int64_t other);
+int32_t jc_zipfs_path_hashCode(int64_t p);
+int32_t jc_zipfs_path_compareTo(int64_t p, int64_t other);
+int64_t jc_zipfs_path_iterator(int64_t p);
+int64_t jc_zipfs_path_toUri(int64_t p);
+int64_t jc_zipfs_path_toAbsolutePath(int64_t p);
+int64_t jc_zipfs_path_toRealPath(int64_t p, int64_t opts);
+int64_t jc_zipfs_path_toFile(int64_t p);
+int64_t jc_zipfs_path_register(int64_t p, int64_t ws, int64_t kinds, int64_t mods);
+int64_t jc_zipfs_readAllBytes(int64_t p);
+int64_t jc_zipfs_write(int64_t p, int64_t arr, int64_t opts);
+int32_t jc_zipfs_exists(int64_t p, int64_t opts);
+int32_t jc_zipfs_notExists(int64_t p, int64_t opts);
+int32_t jc_zipfs_isDirectory(int64_t p, int64_t opts);
+int32_t jc_zipfs_isRegularFile(int64_t p, int64_t opts);
+int32_t jc_zipfs_isSymbolicLink(int64_t p);
+int32_t jc_zipfs_isHidden(int64_t p);
+int32_t jc_zipfs_isReadable(int64_t p);
+int32_t jc_zipfs_isWritable(int64_t p);
+int32_t jc_zipfs_isExecutable(int64_t p);
+int64_t jc_zipfs_size(int64_t p);
+int64_t jc_zipfs_getLastModifiedTime(int64_t p, int64_t opts);
+int64_t jc_zipfs_setLastModifiedTime(int64_t p, int64_t ft);
+int64_t jc_zipfs_createDirectories(int64_t p, int64_t attrs);
+int64_t jc_zipfs_createDirectory(int64_t p, int64_t attrs);
+int64_t jc_zipfs_createFile(int64_t p, int64_t attrs);
+int64_t jc_zipfs_createSymbolicLink(int64_t link, int64_t target, int64_t attrs);
+int64_t jc_zipfs_createLink(int64_t link, int64_t existing);
+int64_t jc_zipfs_readSymbolicLink(int64_t p);
+void jc_zipfs_delete(int64_t p);
+int32_t jc_zipfs_deleteIfExists(int64_t p);
+int64_t jc_zipfs_copy(int64_t from, int64_t to, int64_t opts);
+int64_t jc_zipfs_move(int64_t from, int64_t to, int64_t opts);
+int32_t jc_zipfs_isSameFile(int64_t a, int64_t b);
+int64_t jc_zipfs_readAttributes(int64_t p, int64_t typeClass, int64_t opts);
+int64_t jc_zipfs_readAttributesMap(int64_t p, int64_t pattern, int64_t opts);
+int64_t jc_zipfs_getAttribute(int64_t p, int64_t name, int64_t opts);
+int64_t jc_zipfs_setAttribute(int64_t p, int64_t name, int64_t value, int64_t opts);
+int64_t jc_zipfs_getPosixFilePermissions(int64_t p, int64_t opts);
+int64_t jc_zipfs_setPosixFilePermissions(int64_t p, int64_t set);
+int64_t jc_zipfs_getOwner(int64_t p, int64_t opts);
+int64_t jc_zipfs_setOwner(int64_t p, int64_t owner);
+int64_t jc_zipfs_getFileAttributeView(int64_t p, int64_t typeClass, int64_t opts);
+int64_t jc_zipfs_newInputStream(int64_t p, int64_t opts);
+int64_t jc_zipfs_newOutputStream(int64_t p, int64_t opts);
+int64_t jc_zipfs_newBufferedReader_cs(int64_t p, int64_t cs);
+int64_t jc_zipfs_newBufferedWriter_cs(int64_t p, int64_t cs, int64_t opts);
+int64_t jc_zipfs_list(int64_t p);
+int64_t jc_zipfs_walk(int64_t p, int64_t opts);
+int64_t jc_zipfs_walk_depth(int64_t p, int32_t maxDepth, int64_t opts);
+int64_t jc_zipfs_find(int64_t p, int32_t maxDepth, int64_t pred);
+int64_t jc_zipfs_find_opts(int64_t p, int32_t maxDepth, int64_t pred, int64_t opts);
+int64_t jc_zipfs_walkFileTree(int64_t p, int64_t visitor);
+int64_t jc_zipfs_walkFileTree_opts(int64_t p, int64_t optsSet, int32_t maxDepth, int64_t visitor);
+int64_t jc_new_directory_stream(int64_t list);
+int64_t jc_zipfs_fs_toString(int64_t fs);
+int64_t jc_sbc_open(int64_t path, int64_t opts);
+int32_t jc_sbc_read(int64_t o, int64_t bb);
+int32_t jc_sbc_write(int64_t o, int64_t bb);
+int64_t jc_sbc_position(int64_t o);
+int64_t jc_sbc_position_set(int64_t o, int64_t pos);
+int64_t jc_sbc_size(int64_t o);
+int64_t jc_sbc_truncate(int64_t o, int64_t size);
+int32_t jc_sbc_isOpen(int64_t o);
+void jc_sbc_close(int64_t o);
+int64_t jc_directory_stream_iterator(int64_t ds);
+void jc_directory_stream_close(int64_t ds);
+int64_t jc_filestore_name(int64_t o);
+int64_t jc_filestore_type(int64_t o);
+int32_t jc_filestore_isReadOnly(int64_t o);
+int64_t jc_files_list_paths(int64_t p);
+int64_t jc_zipfs_list_paths(int64_t p);
+int64_t jc_files_newDirectoryStream(int64_t p);
+int64_t jc_files_newDirectoryStream_glob(int64_t p, int64_t glob);
+int64_t jc_files_newDirectoryStream_filter(int64_t p, int64_t filter);
 
 #endif

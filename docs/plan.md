@@ -40,7 +40,7 @@ fallback that makes 100% coverage achievable.
 | Unicode text APIs | done (W4: full `Character` Unicode properties, numeric/type/directionality/code point/surrogate APIs; `String` Unicode case/locale conversion, caseless comparison/region matching and code point APIs; `java.text.Normalizer` NFC/NFD/NFKC/NFKD with canonical ordering/composition; regex Unicode categories across supplementary code points) |
 | Big-number arithmetic | done (W4: `BigInteger` parse/format/radix/bytes, arithmetic, `modPow`/`modInverse`/`gcd`, bit operations; `BigDecimal` `MathContext`/`precision`/`ulp`/`pow`/`sqrt`/`divideAndRemainder` and rounding edge cases) |
 | Streams and priority queue | done (W4: eager `Stream`/`IntStream` subset, `Collectors`, `PriorityQueue`) |
-| Date and number text | done (W4: `java.util.Date`, `TimeZone` with tzdb, `SimpleDateFormat` format/parse, `DecimalFormat`/`NumberFormat`, Formatter `%t`) |
+| Date and number text | done (W4: `java.util.Date`, `TimeZone` with tzdb, complete `SimpleDateFormat`/`DateFormat`, `DecimalFormat`/`NumberFormat` full patterns, `ChoiceFormat`, `MessageFormat`, `ParsePosition`, `FieldPosition`, `AttributedString`/`AttributedCharacterIterator`, Formatter `%t`) |
 | Locale, bundles, calendar and collation | done (W4: `Locale`, `Currency`, `ResourceBundle`/`PropertyResourceBundle`/`ListResourceBundle`/`Control`, `GregorianCalendar`, `Collator`/`CollationKey`, `BreakIterator`, `DateFormatSymbols`/`DecimalFormatSymbols`, CLDR/localedata bundle) |
 | `java.time` core | done (W4: `LocalDate`, `LocalTime`, `LocalDateTime`, `Instant`, `Duration`, `Month`/`DayOfWeek`, `DateTimeFormatter` patterns + ISO constants) |
 | `java.util.logging` | done (W4: `LogManager` configuration properties, logger hierarchy/levels, `LogRecord`, console/stream/file/socket/memory handlers, `SimpleFormatter`/`XMLFormatter`, filters, custom handler/formatter/filter subclasses, `ErrorManager`, `LoggingMXBean`) |
@@ -98,7 +98,8 @@ fallback that makes 100% coverage achievable.
 | Records' generated members | done (W4: `ObjectMethods` lowered to `toString`/`equals`/`hashCode`) |
 | Sealed types and pattern matching | done (W1: `PermittedSubclasses`, `Class.isSealed`/`getPermittedSubclasses`, `instanceof` patterns, switch patterns via `SwitchBootstraps.typeSwitch`/`enumSwitch` with guards, `null`, enum/boxed labels and record deconstruction) |
 | Default/static interface methods | done (W1: default and static interface methods, `invokespecial` class/interface super calls, maximally-specific default resolution, interface/class bridges, default-method interface initialization) |
-| Class loading, general reflection, NIO, sockets, JNI, GUI | **missing** |
+| JNI bridge (W7 start) | done: `System.load`/`loadLibrary`, host C ABI native trampolines with short/long symbol resolution, `JNI_OnLoad`/`RegisterNatives`, `JNIEnv` table, native-to-Java upcalls, pending exceptions, local/global refs and monitors (`TestJNI`); JNA/JDBC/SWT/OpenGL remain W7 follow-ups |
+| Class loading, general reflection, NIO, sockets, GUI | **missing** |
 
 ## Definition of done
 
@@ -355,7 +356,7 @@ board; todo/backlog columns):
   java.math/Formatter; Locale/ResourceBundle/CLDR/tzdb/collation; complete
   java.text; all charsets + CharsetProvider; remaining java.io classes and
   full serialization protocol; deflate compression + GZIP/Jar streams +
-  zip64/encryption; Process API; FilesystemProvider/ZipFS; native OS watch APIs.
+  zip64/encryption; Process API; custom filesystem providers; native OS watch APIs.
 - **Networking and security**: full URL/URI/URLConnection, java.net.http
   HttpClient + WebSocket, HTTP/2; NIO selectors/memory mapping and
   DatagramChannel; TLS/JSSE + HTTPS (keystores, certs, truststore); JCA crypto

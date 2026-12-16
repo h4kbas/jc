@@ -2193,6 +2193,17 @@ int64_t jc_system_getProperty(int64_t key) {
   }
   if (strcmp(k, "file.encoding") == 0) return str_cstr("UTF-8");
   if (strcmp(k, "java.awt.headless") == 0) return str_cstr("true");
+  if (strcmp(k, "java.library.path") == 0) {
+#ifdef _WIN32
+    const char *lp = getenv("PATH");
+#elif defined(__APPLE__)
+    const char *lp = getenv("DYLD_LIBRARY_PATH");
+    if (lp == NULL) lp = getenv("LD_LIBRARY_PATH");
+#else
+    const char *lp = getenv("LD_LIBRARY_PATH");
+#endif
+    return str_cstr(lp != NULL && lp[0] != '\0' ? lp : ".");
+  }
   return 0;
 }
 
@@ -2253,7 +2264,7 @@ int64_t jc_system_getProperties(void) {
       "line.separator", "file.separator", "path.separator", "java.version",
       "java.vendor", "java.class.version", "os.name", "os.arch", "user.dir",
       "user.home", "user.name", "java.io.tmpdir", "file.encoding",
-      "java.awt.headless"};
+      "java.awt.headless", "java.library.path"};
   for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
     int64_t k = str_cstr(keys[i]);
     int64_t v = jc_system_getProperty(k);

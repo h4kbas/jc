@@ -816,6 +816,10 @@ static void w4_sb_check(jc_sb *b, int32_t at, int32_t max) {
   }
 }
 
+static void w4_sb_check_offset(jc_sb *b, int32_t at) {
+  if (at < 0 || at > b->len) jc_throw_sioobe_range(at, b->len, b->len);
+}
+
 void jc_sb_init_seq(int64_t o, int64_t seq) {
   if (seq == 0) jc_throw_null();
   jc_sb_init(o);
@@ -1018,7 +1022,7 @@ void jc_sb_insert_chars(int64_t o, int32_t at, int64_t arr, int32_t off, int32_t
   jc_array *a = (jc_array *)(intptr_t)arr;
   if (len < 0) len = a->length - off;
   if (off < 0 || len < 0 || off + len > a->length) jc_throw_aioobe();
-  w4_sb_check(b, at, b->len);
+  w4_sb_check_offset(b, at);
   w4_sb_reserve(b, len);
   if (len > 0) {
     memmove(b->data + at + len, b->data + at, sizeof(uint16_t) * (size_t)(b->len - at));
@@ -1030,7 +1034,7 @@ void jc_sb_insert_chars(int64_t o, int32_t at, int64_t arr, int32_t off, int32_t
 
 void jc_sb_insert_seq(int64_t o, int32_t at, int64_t seq) {
   jc_sb *b = w4_sb(o);
-  w4_sb_check(b, at, b->len);
+  w4_sb_check_offset(b, at);
   int32_t n;
   uint16_t *buf = w4_seq_copy(seq, &n);
   jc_sb *tmp = (jc_sb *)GC_MALLOC(sizeof(jc_sb));
@@ -1050,7 +1054,7 @@ void jc_sb_insert_seq(int64_t o, int32_t at, int64_t seq) {
 
 void jc_sb_insert_seq_range(int64_t o, int32_t at, int64_t seq, int32_t start, int32_t end) {
   jc_sb *b = w4_sb(o);
-  w4_sb_check(b, at, b->len);
+  w4_sb_check_offset(b, at);
   int32_t n;
   uint16_t *buf = w4_seq_copy(seq, &n);
   if (start < 0 || end > n || start > end) jc_throw_aioobe();

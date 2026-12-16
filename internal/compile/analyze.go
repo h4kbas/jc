@@ -43,13 +43,14 @@ func kindOfType(t classfile.Type) byte {
 
 // Analysis holds stack shapes for each bytecode offset.
 type Analysis struct {
-	Before map[int][]byte
-	After  map[int][]byte
-	Shuf   map[int][]int // dup family: destination slot -> source slot
-	Pops   map[int]int
-	Pushes map[int]int
-	Instrs []classfile.Instr
-	Index  map[int]classfile.Instr
+	Before    map[int][]byte
+	After     map[int][]byte
+	BeforeSrc map[int][]string // source labels for NPE messages, aligned with Before
+	Shuf      map[int][]int    // dup family: destination slot -> source slot
+	Pops      map[int]int
+	Pushes    map[int]int
+	Instrs    []classfile.Instr
+	Index     map[int]classfile.Instr
 }
 
 func slotOffsets(kinds []byte) []int {

@@ -18,13 +18,16 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 		return nil, err
 	}
 	w.allocSpecs = map[string]*allocSpec{}
-	mod.AddType("%jc_class = type { ptr, ptr, i32, i32, i32, i32, ptr, ptr, ptr, i32, i32, ptr, ptr, i32, i32, ptr, ptr, i64, i32, i32, i32, i32, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, ptr, i32, i32 }")
+	mod.AddType("%jc_class = type { ptr, ptr, i32, i32, i32, i32, ptr, ptr, ptr, i32, i32, ptr, ptr, i32, i32, ptr, ptr, i64, i32, i32, i32, i32, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, ptr, i32, i32, ptr, i32, i32, ptr, i32, i32 }")
 	mod.AddType("%jc_iface_method = type { ptr, ptr, ptr }")
 	mod.AddType("%jc_iface_map = type { ptr, i32, i32, ptr }")
 	mod.AddType("%jc_run_entry = type { ptr, ptr }")
-	mod.AddType("%jc_reflect_method = type { ptr, ptr, ptr, i32, i32, i32 }")
+	mod.AddType("%jc_reflect_method = type { ptr, ptr, ptr, i32, i32, i32, i32, ptr, ptr, i32, i32 }")
 	mod.AddType("%jc_reflect_field = type { ptr, ptr, i64, i32, i32 }")
 	mod.AddType("%jc_reflect_class = type { ptr, ptr, i32, ptr, i32, ptr }")
+	mod.AddType("%jc_jni_method = type { ptr, ptr, ptr, ptr, i32, i32 }")
+	mod.AddType("%jc_jni_field = type { ptr, ptr, ptr, i64, i32, i32, i32, i32 }")
+	mod.AddType("%jc_jni_class = type { ptr, ptr, i32, i32, ptr, i32, i32 }")
 	mod.AddType("%jc_serial_field = type { ptr, ptr, i32, i32 }")
 	mod.AddType("%jc_serial_class = type { ptr, i64, ptr, i32, i32 }")
 	mod.AddType("%jc_resource = type { ptr, ptr, i32, ptr }")
@@ -34,6 +37,7 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 	mod.AddType("%jc_anno_type = type { ptr, ptr, ptr, i32, i32, i32, i32, ptr }")
 	mod.AddType("%jc_type_node = type { i32, i32, ptr, ptr, ptr, i32, i32, i32, i32, i32, i32 }")
 	mod.AddType("%jc_annotated_root = type { ptr, ptr, ptr, i32, i32, ptr }")
+	mod.AddType("%jc_record_component = type { ptr, ptr, ptr }")
 	mod.AddType("%jc_switch_label = type { i32, i32, ptr }")
 
 	// Method bodies first: lowering discovers string and raw-string constants.
@@ -43,11 +47,14 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 			continue
 		}
 		for _, m := range ci.CF.Methods {
-			if m.Code == nil {
-				continue
-			}
 			mi := ci.Methods[m.Name+m.Descriptor]
 			if mi == nil || !w.IsReached(mi.Sym) {
+				continue
+			}
+			if m.Code == nil {
+				if mi.Native {
+					EmitJNIWrapper(w, mod, ci, mi)
+				}
 				continue
 			}
 			if err := LowerMethod(w, ci, mi, mod); err != nil {
@@ -145,6 +152,10 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 	annoSym, annoCount, annoTypeSym, annoTypeCount := w.EmitAnnoTable(mod)
 	annoRootSym, annoRootCount := w.EmitAnnotatedTypeTable(mod)
 	reflectSym, reflectCount := w.EmitReflectTables(mod)
+	jniSym, jniCount := "", 0
+	if w.needsJNI {
+		jniSym, jniCount = w.EmitJNITables(mod)
+	}
 	serialSym, serialCount := w.EmitSerialTables(mod)
 	resSym, resCount := w.EmitResources(mod)
 
@@ -157,7 +168,7 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 	runSym, runCount := w.emitRunEntries(mod)
 	// Program init interns constant strings, so emit the data afterwards.
 	w.emitDataStrings(mod)
-	w.emitMain(mod, runSym, runCount, reflectSym, reflectCount, serialSym, serialCount, resSym, resCount, proxySym, proxyCount,
+	w.emitMain(mod, runSym, runCount, reflectSym, reflectCount, jniSym, jniCount, serialSym, serialCount, resSym, resCount, proxySym, proxyCount,
 		annoSym, annoCount, annoTypeSym, annoTypeCount, annoRootSym, annoRootCount)
 	return mod, nil
 }
@@ -227,6 +238,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_system_gc", "void", nil},
 		{"jc_system_runFinalization", "void", nil},
 		{"jc_safepoint_poll", "void", nil},
+		{"jc_stack_check", "void", nil},
 		{"jc_ref_init_weak", "void", []string{"i64", "i64", "i64"}},
 		{"jc_ref_init_soft", "void", []string{"i64", "i64", "i64"}},
 		{"jc_ref_init_phantom", "void", []string{"i64", "i64", "i64"}},
@@ -246,6 +258,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_arraylength", "i32", []string{"i64"}},
 		{"jc_arr_load", "i64", []string{"ptr", "i32", "i32"}},
 		{"jc_arr_store", "void", []string{"ptr", "i32", "i64", "i32"}},
+		{"jc_check_array_store", "void", []string{"i64", "i64"}},
 		{"jc_idiv", "i64", []string{"i64", "i64"}},
 		{"jc_irem", "i64", []string{"i64", "i64"}},
 		{"jc_ldiv", "i64", []string{"i64", "i64"}},
@@ -661,6 +674,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_print_stack_trace", "void", []string{"i64"}},
 		{"jc_throw", "void", []string{"i64"}},
 		{"jc_throw_null", "void", nil},
+		{"jc_throw_null_msg", "void", []string{"ptr"}},
 		{"jc_throw_index", "void", []string{"i32", "i32"}},
 		{"jc_pending", "i64", nil},
 		{"jc_take_pending", "i64", nil},
@@ -1491,6 +1505,61 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_filesystem_getSeparator", "i64", []string{"i64"}},
 		{"jc_filesystem_getPath", "i64", []string{"i64", "i64", "i64"}},
 		{"jc_filesystem_getPathMatcher", "i64", []string{"i64", "i64"}},
+		{"jc_filesystem_provider", "i64", []string{"i64"}},
+		{"jc_filesystem_getFileStores", "i64", []string{"i64"}},
+		{"jc_filesystem_getUserPrincipalLookupService", "i64", []string{"i64"}},
+		{"jc_filesystems_getFileSystem", "i64", []string{"i64"}},
+		{"jc_filesystems_newFileSystem_uri", "i64", []string{"i64", "i64"}},
+		{"jc_filesystems_newFileSystem_uri_cl", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_filesystems_newFileSystem_path", "i64", []string{"i64", "i64"}},
+		{"jc_filesystems_newFileSystem_path_cl", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_filesystems_newFileSystem_path0", "i64", []string{"i64"}},
+		{"jc_filesystems_newFileSystem_path_cl0", "i64", []string{"i64", "i64"}},
+		{"jc_fsp_installed", "i64", nil},
+		{"jc_fsp_getScheme", "i64", []string{"i64"}},
+		{"jc_fsp_newFileSystem_uri", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_fsp_newFileSystem_path", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_fsp_getFileSystem", "i64", []string{"i64", "i64"}},
+		{"jc_fsp_getPath", "i64", []string{"i64", "i64"}},
+		{"jc_fsp_newInputStream", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_fsp_newOutputStream", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_fsp_newByteChannel", "i64", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_fsp_newDirectoryStream", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_fsp_createDirectory", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_fsp_createSymbolicLink", "i64", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_fsp_createLink", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_fsp_delete", "void", []string{"i64", "i64"}},
+		{"jc_fsp_deleteIfExists", "i32", []string{"i64", "i64"}},
+		{"jc_fsp_readSymbolicLink", "i64", []string{"i64", "i64"}},
+		{"jc_fsp_copy", "void", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_fsp_move", "void", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_fsp_isSameFile", "i32", []string{"i64", "i64", "i64"}},
+		{"jc_fsp_isHidden", "i32", []string{"i64", "i64"}},
+		{"jc_fsp_getFileStore", "i64", []string{"i64", "i64"}},
+		{"jc_fsp_checkAccess", "void", []string{"i64", "i64", "i64"}},
+		{"jc_fsp_getFileAttributeView", "i64", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_fsp_readAttributes_type", "i64", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_fsp_readAttributes_str", "i64", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_fsp_setAttribute", "i64", []string{"i64", "i64", "i64", "i64", "i64"}},
+		{"jc_fsp_exists", "i32", []string{"i64", "i64", "i64"}},
+		{"jc_files_newByteChannel", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_sbc_open", "i64", []string{"i64", "i64"}},
+		{"jc_sbc_read", "i32", []string{"i64", "i64"}},
+		{"jc_sbc_write", "i32", []string{"i64", "i64"}},
+		{"jc_sbc_position", "i64", []string{"i64"}},
+		{"jc_sbc_position_set", "i64", []string{"i64", "i64"}},
+		{"jc_sbc_size", "i64", []string{"i64"}},
+		{"jc_sbc_truncate", "i64", []string{"i64", "i64"}},
+		{"jc_sbc_isOpen", "i32", []string{"i64"}},
+		{"jc_sbc_close", "void", []string{"i64"}},
+		{"jc_directory_stream_iterator", "i64", []string{"i64"}},
+		{"jc_directory_stream_close", "void", []string{"i64"}},
+		{"jc_filestore_name", "i64", []string{"i64"}},
+		{"jc_filestore_type", "i64", []string{"i64"}},
+		{"jc_filestore_isReadOnly", "i32", []string{"i64"}},
+		{"jc_files_newDirectoryStream", "i64", []string{"i64"}},
+		{"jc_files_newDirectoryStream_glob", "i64", []string{"i64", "i64"}},
+		{"jc_files_newDirectoryStream_filter", "i64", []string{"i64", "i64"}},
 		{"jc_filesystem_newWatchService", "i64", []string{"i64"}},
 		{"jc_filesystem_isOpen", "i32", []string{"i64"}},
 		{"jc_filesystem_isReadOnly", "i32", []string{"i64"}},
@@ -1570,7 +1639,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_fc_force", "void", []string{"i64"}},
 		{"jc_fc_close", "void", []string{"i64"}},
 		{"jc_files_readAllBytes", "i64", []string{"i64"}},
-		{"jc_files_write", "i64", []string{"i64", "i64"}},
+		{"jc_files_write", "i64", []string{"i64", "i64", "i64"}},
 		{"jc_files_exists", "i32", []string{"i64", "i64"}},
 		{"jc_files_notExists", "i32", []string{"i64", "i64"}},
 		{"jc_files_isDirectory", "i32", []string{"i64", "i64"}},
@@ -1826,6 +1895,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_annotated_array_getComponent", "i64", []string{"i64"}},
 		{"jc_annotated_param_getArgs", "i64", []string{"i64"}},
 		{"jc_annotated_param_getOwner", "i64", []string{"i64"}},
+		{"jc_annotated_type_getOwner", "i64", []string{"i64"}},
 		{"jc_annotated_typevar_getBounds", "i64", []string{"i64"}},
 		{"jc_annotated_wildcard_getLower", "i64", []string{"i64"}},
 		{"jc_annotated_wildcard_getUpper", "i64", []string{"i64"}},
@@ -1840,6 +1910,9 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_typevar_getName", "i64", []string{"i64"}},
 		{"jc_typevar_getBounds", "i64", []string{"i64"}},
 		{"jc_typevar_getGenericDeclaration", "i64", []string{"i64"}},
+		{"jc_typevar_getAnnotatedBounds", "i64", []string{"i64"}},
+		{"jc_type_equals", "i32", []string{"i64", "i64"}},
+		{"jc_type_hashCode", "i32", []string{"i64"}},
 
 		{"jc_register_proxy_methods", "void", []string{"ptr", "i32"}},
 		{"jc_proxy_new", "i64", []string{"i64"}},
@@ -2287,6 +2360,13 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_props_size", "i32", []string{"i64"}},
 
 		{"jc_register_reflection", "void", []string{"ptr", "i32"}},
+		{"jc_register_jni", "void", []string{"ptr", "i32"}},
+		{"jc_jni_invoke_native", "i64", []string{"ptr", "ptr", "ptr", "i32", "i32", "i64", "ptr", "i32"}},
+		{"jc_system_loadLibrary", "void", []string{"i64"}},
+		{"jc_system_load", "void", []string{"i64"}},
+		{"jc_system_mapLibraryName", "i64", []string{"i64"}},
+		{"jc_runtime_loadLibrary", "void", []string{"i64", "i64"}},
+		{"jc_runtime_load", "void", []string{"i64", "i64"}},
 		{"jc_register_serialization", "void", []string{"ptr", "i32"}},
 		{"jc_ser_write_init", "void", []string{"i64", "i64"}},
 		{"jc_ser_write_init_null", "void", []string{"i64"}},
@@ -2383,6 +2463,31 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_reflect_member_type", "i64", []string{"i64"}},
 		{"jc_reflect_member_params", "i64", []string{"i64"}},
 		{"jc_reflect_member_param_count", "i32", []string{"i64"}},
+		{"jc_reflect_member_getParameters", "i64", []string{"i64"}},
+		{"jc_reflect_member_getParameterAnnotations", "i64", []string{"i64"}},
+		{"jc_reflect_parameter_getName", "i64", []string{"i64"}},
+		{"jc_reflect_parameter_isNamePresent", "i32", []string{"i64"}},
+		{"jc_reflect_parameter_getModifiers", "i32", []string{"i64"}},
+		{"jc_reflect_parameter_isImplicit", "i32", []string{"i64"}},
+		{"jc_reflect_parameter_isSynthetic", "i32", []string{"i64"}},
+		{"jc_reflect_parameter_isVarArgs", "i32", []string{"i64"}},
+		{"jc_reflect_parameter_getDeclaringExecutable", "i64", []string{"i64"}},
+		{"jc_reflect_parameter_getType", "i64", []string{"i64"}},
+		{"jc_reflect_parameter_getParameterizedType", "i64", []string{"i64"}},
+		{"jc_reflect_parameter_getAnnotatedType", "i64", []string{"i64"}},
+		{"jc_reflect_parameter_toString", "i64", []string{"i64"}},
+		{"jc_reflect_parameter_equals", "i32", []string{"i64", "i64"}},
+		{"jc_reflect_parameter_hashCode", "i32", []string{"i64"}},
+		{"jc_reflect_class_isRecord", "i32", []string{"i64"}},
+		{"jc_reflect_class_getRecordComponents", "i64", []string{"i64"}},
+		{"jc_reflect_record_component_getName", "i64", []string{"i64"}},
+		{"jc_reflect_record_component_getType", "i64", []string{"i64"}},
+		{"jc_reflect_record_component_getGenericSignature", "i64", []string{"i64"}},
+		{"jc_reflect_record_component_getGenericType", "i64", []string{"i64"}},
+		{"jc_reflect_record_component_getAnnotatedType", "i64", []string{"i64"}},
+		{"jc_reflect_record_component_getAccessor", "i64", []string{"i64"}},
+		{"jc_reflect_record_component_getDeclaringRecord", "i64", []string{"i64"}},
+		{"jc_reflect_record_component_toString", "i64", []string{"i64"}},
 		{"jc_reflect_getEnclosingMethod", "i64", []string{"i64"}},
 		{"jc_reflect_getEnclosingConstructor", "i64", []string{"i64"}},
 		{"jc_reflect_member_isBridge", "i32", []string{"i64"}},
@@ -2391,6 +2496,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_reflect_member_isDefault", "i32", []string{"i64"}},
 		{"jc_reflect_member_isEnumConstant", "i32", []string{"i64"}},
 		{"jc_reflect_setAccessible", "void", []string{"i64", "i32"}},
+		{"jc_reflect_setAccessible_array", "void", []string{"i64", "i32"}},
 		{"jc_reflect_isAccessible", "i32", []string{"i64"}},
 		{"jc_reflect_trySetAccessible", "i32", []string{"i64"}},
 		{"jc_reflect_method_invoke_caller", "i64", []string{"i64", "i64", "i64", "ptr"}},
@@ -2414,6 +2520,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_class_isAnonymousClass", "i32", []string{"i64"}},
 		{"jc_class_getEnclosingClass", "i64", []string{"i64"}},
 		{"jc_class_getDeclaredClasses", "i64", []string{"i64"}},
+		{"jc_class_getInterfaces", "i64", []string{"i64"}},
 		{"jc_class_getClasses", "i64", []string{"i64"}},
 		{"jc_class_getDeclaringClass", "i64", []string{"i64"}},
 		{"jc_class_getNestHost", "i64", []string{"i64"}},
@@ -3349,6 +3456,22 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_dfs_getShortWeekdays", "i64", []string{"i64"}},
 		{"jc_dfs_getAmPmStrings", "i64", []string{"i64"}},
 		{"jc_dfs_getEras", "i64", []string{"i64"}},
+		{"jc_dfs_setMonths", "void", []string{"i64", "i64"}},
+		{"jc_dfs_setShortMonths", "void", []string{"i64", "i64"}},
+		{"jc_dfs_setWeekdays", "void", []string{"i64", "i64"}},
+		{"jc_dfs_setShortWeekdays", "void", []string{"i64", "i64"}},
+		{"jc_dfs_setAmPmStrings", "void", []string{"i64", "i64"}},
+		{"jc_dfs_setEras", "void", []string{"i64", "i64"}},
+		{"jc_dfs_month_name", "i64", []string{"i64", "i32", "i32"}},
+		{"jc_dfs_weekday_name", "i64", []string{"i64", "i32", "i32"}},
+		{"jc_dfs_ampm", "i64", []string{"i64", "i32"}},
+		{"jc_dfs_era", "i64", []string{"i64", "i32"}},
+		{"jc_dfs_getLocalPatternChars", "i64", []string{"i64"}},
+		{"jc_dfs_setLocalPatternChars", "void", []string{"i64", "i64"}},
+		{"jc_dfs_clone", "i64", []string{"i64"}},
+		{"jc_dfs_equals", "i32", []string{"i64", "i64"}},
+		{"jc_dfs_hashCode", "i32", []string{"i64"}},
+		{"jc_dfs_getAvailableLocales", "i64", nil},
 		{"jc_rb_init", "void", []string{"i64"}},
 		{"jc_rb_prop_init_stream", "void", []string{"i64", "i64"}},
 		{"jc_rb_prop_init_reader", "void", []string{"i64", "i64"}},
@@ -4173,6 +4296,277 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_dos_writeBytes", "void", []string{"i64", "i64"}},
 		{"jc_dos_writeChars", "void", []string{"i64", "i64"}},
 	}...)
+
+	// java.text formatting and parsing runtime.
+	list = append(list, []fn{
+		{"jc_parsepos_init", "void", []string{"i64", "i32"}},
+		{"jc_parsepos_equals", "i32", []string{"i64", "i64"}},
+		{"jc_parsepos_hashCode", "i32", []string{"i64"}},
+		{"jc_parsepos_toString", "i64", []string{"i64"}},
+		{"jc_fieldpos_init_attr_field", "void", []string{"i64", "i64", "i32"}},
+		{"jc_fieldpos_equals", "i32", []string{"i64", "i64"}},
+		{"jc_fieldpos_hashCode", "i32", []string{"i64"}},
+		{"jc_fieldpos_toString", "i64", []string{"i64"}},
+		{"jc_parseexception_init", "void", []string{"i64", "i64", "i32"}},
+		{"jc_parseexception_getErrorOffset", "i32", []string{"i64"}},
+		{"jc_attr_init", "void", []string{"i64", "i64"}},
+		{"jc_attr_const", "i64", []string{"i32"}},
+		{"jc_attr_equals", "i32", []string{"i64", "i64"}},
+		{"jc_attr_hashCode", "i32", []string{"i64"}},
+		{"jc_attr_toString", "i64", []string{"i64"}},
+		{"jc_datefield_getCalendarField", "i32", []string{"i64"}},
+		{"jc_datefield_ofCalendarField", "i64", []string{"i32"}},
+		{"jc_as_init_map", "void", []string{"i64", "i64", "i64"}},
+		{"jc_as_addAttribute_all", "void", []string{"i64", "i64", "i64"}},
+		{"jc_as_addAttribute_range", "void", []string{"i64", "i64", "i64", "i32", "i32"}},
+		{"jc_as_addAttributes", "void", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_as_getIterator", "i64", []string{"i64"}},
+		{"jc_as_getIterator_filter", "i64", []string{"i64", "i64"}},
+		{"jc_as_getIterator_range", "i64", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_attriter_first", "i32", []string{"i64"}},
+		{"jc_attriter_last", "i32", []string{"i64"}},
+		{"jc_attriter_current", "i32", []string{"i64"}},
+		{"jc_attriter_next", "i32", []string{"i64"}},
+		{"jc_attriter_previous", "i32", []string{"i64"}},
+		{"jc_attriter_previous_real", "i32", []string{"i64"}},
+		{"jc_attriter_setIndex", "i32", []string{"i64", "i32"}},
+		{"jc_attriter_clone", "i64", []string{"i64"}},
+		{"jc_attriter_getAttributes", "i64", []string{"i64"}},
+		{"jc_attriter_getAttribute", "i64", []string{"i64", "i64"}},
+		{"jc_attriter_getAllAttributeKeys", "i64", []string{"i64"}},
+		{"jc_attriter_getRunStart0", "i32", []string{"i64"}},
+		{"jc_attriter_getRunStartAttr", "i32", []string{"i64", "i64"}},
+		{"jc_attriter_getRunStartSet", "i32", []string{"i64", "i64"}},
+		{"jc_attriter_getRunLimit0", "i32", []string{"i64"}},
+		{"jc_attriter_getRunLimitAttr", "i32", []string{"i64", "i64"}},
+		{"jc_attriter_getRunLimitSet", "i32", []string{"i64", "i64"}},
+		{"jc_df_init", "void", []string{"i64", "i64"}},
+		{"jc_df_init_symbols", "void", []string{"i64", "i64", "i64"}},
+		{"jc_nf_format_double_str", "i64", []string{"i64", "i64"}},
+		{"jc_nf_format_long_str", "i64", []string{"i64", "i64"}},
+		{"jc_nf_format_obj_str", "i64", []string{"i64", "i64"}},
+		{"jc_nf_format_double_sb", "i64", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_nf_format_long_sb", "i64", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_nf_format_obj_sb", "i64", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_cf_init_pattern", "void", []string{"i64", "i64"}},
+		{"jc_cf_init_arrays", "void", []string{"i64", "i64", "i64"}},
+		{"jc_cf_setChoices", "void", []string{"i64", "i64", "i64"}},
+		{"jc_cf_applyPattern", "void", []string{"i64", "i64"}},
+		{"jc_cf_toPattern", "i64", []string{"i64"}},
+		{"jc_cf_getLimits", "i64", []string{"i64"}},
+		{"jc_cf_getFormats", "i64", []string{"i64"}},
+		{"jc_cf_format_double_sb", "i64", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_cf_format_long_sb", "i64", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_cf_format_obj_sb", "i64", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_cf_nextDouble", "i64", []string{"i64"}},
+		{"jc_cf_nextDouble_dir", "i64", []string{"i64", "i32"}},
+		{"jc_cf_previousDouble", "i64", []string{"i64"}},
+		{"jc_nf_setMaximumIntegerDigits", "void", []string{"i64", "i32"}},
+		{"jc_nf_setMinimumIntegerDigits", "void", []string{"i64", "i32"}},
+		{"jc_nf_setMaximumFractionDigits", "void", []string{"i64", "i32"}},
+		{"jc_nf_setMinimumFractionDigits", "void", []string{"i64", "i32"}},
+		{"jc_nf_getCurrency", "i64", []string{"i64"}},
+		{"jc_nf_setCurrency", "void", []string{"i64", "i64"}},
+		{"jc_nf_getRoundingMode", "i64", []string{"i64"}},
+		{"jc_nf_setRoundingMode", "void", []string{"i64", "i64"}},
+		{"jc_df_getPositivePrefix", "i64", []string{"i64"}},
+		{"jc_df_getPositiveSuffix", "i64", []string{"i64"}},
+		{"jc_df_getNegativePrefix", "i64", []string{"i64"}},
+		{"jc_df_getNegativeSuffix", "i64", []string{"i64"}},
+		{"jc_df_setMultiplier", "void", []string{"i64", "i32"}},
+		{"jc_df_setGroupingSize", "void", []string{"i64", "i32"}},
+		{"jc_df_toPattern", "i64", []string{"i64"}},
+		{"jc_df_getDecimalFormatSymbols", "i64", []string{"i64"}},
+		{"jc_df_setDecimalFormatSymbols", "void", []string{"i64", "i64"}},
+		{"jc_nf_parse_pp", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_nf_parse_str", "i64", []string{"i64", "i64"}},
+		{"jc_nf_parse_obj_pp", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_nf_clone", "i64", []string{"i64"}},
+		{"jc_nf_equals", "i32", []string{"i64", "i64"}},
+		{"jc_nf_hashCode", "i32", []string{"i64"}},
+		{"jc_nf_formatToCharacterIterator", "i64", []string{"i64", "i64"}},
+		{"jc_sdf_init", "void", []string{"i64", "i64"}},
+		{"jc_sdf_init_locale", "void", []string{"i64", "i64", "i64"}},
+		{"jc_sdf_init_symbols", "void", []string{"i64", "i64", "i64"}},
+		{"jc_sdf_setTimeZone", "void", []string{"i64", "i64"}},
+		{"jc_sdf_getTimeZone", "i64", []string{"i64"}},
+		{"jc_sdf_applyPattern", "void", []string{"i64", "i64"}},
+		{"jc_sdf_getDateFormatSymbols", "i64", []string{"i64"}},
+		{"jc_sdf_setDateFormatSymbols", "void", []string{"i64", "i64"}},
+		{"jc_sdf_get2DigitYearStart", "i64", []string{"i64"}},
+		{"jc_sdf_set2DigitYearStart", "void", []string{"i64", "i64"}},
+		{"jc_sdf_getCalendar", "i64", []string{"i64"}},
+		{"jc_sdf_setCalendar", "void", []string{"i64", "i64"}},
+		{"jc_sdf_getNumberFormat", "i64", []string{"i64"}},
+		{"jc_sdf_setNumberFormat", "void", []string{"i64", "i64"}},
+		{"jc_sdf_factory", "i64", []string{"i32", "i32", "i32", "i64"}},
+		{"jc_sdf_format_date", "i64", []string{"i64", "i64"}},
+		{"jc_sdf_format_date_sb", "i64", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_sdf_format_obj_sb", "i64", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_sdf_format_obj", "i64", []string{"i64", "i64"}},
+		{"jc_sdf_formatToCharacterIterator", "i64", []string{"i64", "i64"}},
+		{"jc_sdf_parse_pp", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_sdf_parse", "i64", []string{"i64", "i64"}},
+		{"jc_sdf_parse_obj_pp", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_sdf_clone", "i64", []string{"i64"}},
+		{"jc_sdf_equals", "i32", []string{"i64", "i64"}},
+		{"jc_sdf_hashCode", "i32", []string{"i64"}},
+		{"jc_mf_init", "void", []string{"i64", "i64"}},
+		{"jc_mf_init_locale", "void", []string{"i64", "i64", "i64"}},
+		{"jc_mf_setLocale", "void", []string{"i64", "i64"}},
+		{"jc_mf_applyPattern", "void", []string{"i64", "i64"}},
+		{"jc_mf_setFormatsByArgumentIndex", "void", []string{"i64", "i64"}},
+		{"jc_mf_getFormatsByArgumentIndex", "i64", []string{"i64"}},
+		{"jc_mf_setFormats", "void", []string{"i64", "i64"}},
+		{"jc_mf_getFormats", "i64", []string{"i64"}},
+		{"jc_mf_setFormatByArgumentIndex", "void", []string{"i64", "i32", "i64"}},
+		{"jc_mf_setFormat", "void", []string{"i64", "i32", "i64"}},
+		{"jc_mf_format_array_sb", "i64", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_mf_format_obj_sb", "i64", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_mf_format_obj_str", "i64", []string{"i64", "i64"}},
+		{"jc_mf_format_static", "i64", []string{"i64", "i64"}},
+		{"jc_mf_formatToCharacterIterator", "i64", []string{"i64", "i64"}},
+		{"jc_mf_parse_array_pp", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_mf_parse_array_str", "i64", []string{"i64", "i64"}},
+		{"jc_mf_parse_obj_pp", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_mf_parse_obj_str", "i64", []string{"i64", "i64"}},
+		{"jc_mf_clone", "i64", []string{"i64"}},
+		{"jc_mf_equals", "i32", []string{"i64", "i64"}},
+		{"jc_mf_hashCode", "i32", []string{"i64"}},
+		{"jc_cf_parse_pp", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_cf_parse_str", "i64", []string{"i64", "i64"}},
+		{"jc_cf_parse_obj_pp", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_format_obj_string", "i64", []string{"i64", "i64"}},
+		{"jc_format_obj_sb", "i64", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_format_parse_object_pp", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_format_parse_object_str", "i64", []string{"i64", "i64"}},
+		{"jc_format_to_attr_iter", "i64", []string{"i64", "i64"}},
+		{"jc_format_clone", "i64", []string{"i64"}},
+		{"jc_format_equals", "i32", []string{"i64", "i64"}},
+		{"jc_format_hashCode", "i32", []string{"i64"}},
+		{"jc_decfs_getPerMill", "i32", []string{"i64"}},
+		{"jc_decfs_getPercent", "i32", []string{"i64"}},
+		{"jc_decfs_getDigit", "i32", []string{"i64"}},
+		{"jc_decfs_getPatternSeparator", "i32", []string{"i64"}},
+		{"jc_decfs_getMonetaryDecimalSeparator", "i32", []string{"i64"}},
+		{"jc_decfs_getMonetaryGroupingSeparator", "i32", []string{"i64"}},
+		{"jc_decfs_getExponentSeparator", "i64", []string{"i64"}},
+		{"jc_decfs_setZeroDigit", "void", []string{"i64", "i32"}},
+		{"jc_decfs_setGroupingSeparator", "void", []string{"i64", "i32"}},
+		{"jc_decfs_setDecimalSeparator", "void", []string{"i64", "i32"}},
+		{"jc_decfs_setMinusSign", "void", []string{"i64", "i32"}},
+		{"jc_decfs_setPerMill", "void", []string{"i64", "i32"}},
+		{"jc_decfs_setPercent", "void", []string{"i64", "i32"}},
+		{"jc_decfs_setDigit", "void", []string{"i64", "i32"}},
+		{"jc_decfs_setPatternSeparator", "void", []string{"i64", "i32"}},
+		{"jc_decfs_setMonetaryDecimalSeparator", "void", []string{"i64", "i32"}},
+		{"jc_decfs_setMonetaryGroupingSeparator", "void", []string{"i64", "i32"}},
+		{"jc_decfs_setCurrencySymbol", "void", []string{"i64", "i64"}},
+		{"jc_decfs_setInternationalCurrencySymbol", "void", []string{"i64", "i64"}},
+		{"jc_decfs_setNaN", "void", []string{"i64", "i64"}},
+		{"jc_decfs_setInfinity", "void", []string{"i64", "i64"}},
+		{"jc_decfs_setExponentSeparator", "void", []string{"i64", "i64"}},
+		{"jc_decfs_getCurrency", "i64", []string{"i64"}},
+		{"jc_decfs_setCurrency", "void", []string{"i64", "i64"}},
+		{"jc_decfs_clone", "i64", []string{"i64"}},
+		{"jc_decfs_equals", "i32", []string{"i64", "i64"}},
+		{"jc_decfs_hashCode", "i32", []string{"i64"}},
+		{"jc_sdf_init_default", "void", []string{"i64"}},
+		{"jc_nf_get_kind", "i64", []string{"i32"}},
+		{"jc_nf_get_locale", "i64", []string{"i64", "i32"}},
+		{"jc_sdf_get_noargs", "i64", []string{"i32", "i32", "i32"}},
+		{"jc_sdf_get_style", "i64", []string{"i32", "i32"}},
+		{"jc_sdf_get_styles", "i64", []string{"i32", "i32", "i32"}},
+		{"jc_sdf_get_locale_default", "i64", []string{"i64", "i32"}},
+		{"jc_sdf_get_locale_style", "i64", []string{"i32", "i64", "i32"}},
+		{"jc_sdf_get_locale_styles", "i64", []string{"i32", "i32", "i64", "i32"}},
+		{"jc_datefield_init", "void", []string{"i64", "i64", "i32"}},
+		{"jc_as_init_iter", "void", []string{"i64", "i64"}},
+		{"jc_as_init_iter_range", "void", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_as_init_iter_filtered", "void", []string{"i64", "i64", "i32", "i32", "i64"}},
+		{"jc_attriter_previous", "i32", []string{"i64"}},
+		{"jc_attriter_previous_real", "i32", []string{"i64"}},
+		{"jc_attriter_setIndex", "i32", []string{"i64", "i32"}},
+		{"jc_attriter_getBeginIndex", "i32", []string{"i64"}},
+		{"jc_attriter_getEndIndex", "i32", []string{"i64"}},
+		{"jc_attriter_getIndex", "i32", []string{"i64"}},
+		{"jc_attriter_clone", "i64", []string{"i64"}},
+		{"jc_attriter_getRunStart0", "i32", []string{"i64"}},
+		{"jc_attriter_getRunStartAttr", "i32", []string{"i64", "i64"}},
+		{"jc_attriter_getRunStartSet", "i32", []string{"i64", "i64"}},
+		{"jc_attriter_getRunLimit0", "i32", []string{"i64"}},
+		{"jc_attriter_getRunLimitAttr", "i32", []string{"i64", "i64"}},
+		{"jc_attriter_getRunLimitSet", "i32", []string{"i64", "i64"}},
+		{"jc_parsepos_getIndex", "i32", []string{"i64"}},
+		{"jc_parsepos_setIndex", "void", []string{"i64", "i32"}},
+		{"jc_parsepos_getErrorIndex", "i32", []string{"i64"}},
+		{"jc_parsepos_setErrorIndex", "void", []string{"i64", "i32"}},
+		{"jc_fieldpos_getField", "i32", []string{"i64"}},
+		{"jc_fieldpos_getBeginIndex", "i32", []string{"i64"}},
+		{"jc_fieldpos_getEndIndex", "i32", []string{"i64"}},
+		{"jc_sdf_get2DigitYearStart", "i64", []string{"i64"}},
+		{"jc_sdf_format_date_sb", "i64", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_sdf_format_obj_sb", "i64", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_sdf_formatToCharacterIterator", "i64", []string{"i64", "i64"}},
+		{"jc_sdf_parse_pp", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_sdf_parse_obj_pp", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_sdf_parse_obj_str", "i64", []string{"i64", "i64"}},
+		{"jc_sdf_clone", "i64", []string{"i64"}},
+		{"jc_sdf_equals", "i32", []string{"i64", "i64"}},
+		{"jc_sdf_hashCode", "i32", []string{"i64"}},
+	}...)
+
+	// Additional one-line java.text runtime helpers.
+	list = append(list, []fn{
+		{"jc_fieldpos_init_field", "void", []string{"i64", "i32"}},
+		{"jc_fieldpos_init_attr", "void", []string{"i64", "i64"}},
+		{"jc_fieldpos_getFieldAttribute", "i64", []string{"i64"}},
+		{"jc_fieldpos_setBeginIndex", "void", []string{"i64", "i32"}},
+		{"jc_fieldpos_setEndIndex", "void", []string{"i64", "i32"}},
+		{"jc_attr_getName", "i64", []string{"i64"}},
+		{"jc_as_init_str", "void", []string{"i64", "i64"}},
+		{"jc_nf_init_default", "void", []string{"i64"}},
+		{"jc_nf_factory", "i64", []string{"i32", "i64"}},
+		{"jc_numberformat_currency", "i64", nil},
+		{"jc_numberformat_integer", "i64", nil},
+		{"jc_cf_format_double_str", "i64", []string{"i64", "i64"}},
+		{"jc_cf_format_long_str", "i64", []string{"i64", "i64"}},
+		{"jc_cf_format_obj_str", "i64", []string{"i64", "i64"}},
+		{"jc_nf_isParseIntegerOnly", "i32", []string{"i64"}},
+		{"jc_nf_setParseIntegerOnly", "void", []string{"i64", "i32"}},
+		{"jc_nf_isGroupingUsed", "i32", []string{"i64"}},
+		{"jc_nf_setGroupingUsed", "void", []string{"i64", "i32"}},
+		{"jc_nf_getMaximumIntegerDigits", "i32", []string{"i64"}},
+		{"jc_nf_getMinimumIntegerDigits", "i32", []string{"i64"}},
+		{"jc_nf_getMaximumFractionDigits", "i32", []string{"i64"}},
+		{"jc_nf_getMinimumFractionDigits", "i32", []string{"i64"}},
+		{"jc_df_setPositivePrefix", "void", []string{"i64", "i64"}},
+		{"jc_df_setNegativePrefix", "void", []string{"i64", "i64"}},
+		{"jc_df_setPositiveSuffix", "void", []string{"i64", "i64"}},
+		{"jc_df_setNegativeSuffix", "void", []string{"i64", "i64"}},
+		{"jc_df_getMultiplier", "i32", []string{"i64"}},
+		{"jc_df_getGroupingSize", "i32", []string{"i64"}},
+		{"jc_df_isDecimalSeparatorAlwaysShown", "i32", []string{"i64"}},
+		{"jc_df_setDecimalSeparatorAlwaysShown", "void", []string{"i64", "i32"}},
+		{"jc_df_isParseBigDecimal", "i32", []string{"i64"}},
+		{"jc_df_setParseBigDecimal", "void", []string{"i64", "i32"}},
+		{"jc_df_applyPattern", "void", []string{"i64", "i64"}},
+		{"jc_df_toLocalizedPattern", "i64", []string{"i64"}},
+		{"jc_df_applyLocalizedPattern", "void", []string{"i64", "i64"}},
+		{"jc_nf_parse_obj_str", "i64", []string{"i64", "i64"}},
+		{"jc_sdf_toPattern", "i64", []string{"i64"}},
+		{"jc_sdf_toLocalizedPattern", "i64", []string{"i64"}},
+		{"jc_sdf_applyLocalizedPattern", "void", []string{"i64", "i64"}},
+		{"jc_sdf_setLenient", "void", []string{"i64", "i32"}},
+		{"jc_sdf_isLenient", "i32", []string{"i64"}},
+		{"jc_mf_getLocale", "i64", []string{"i64"}},
+		{"jc_mf_toPattern", "i64", []string{"i64"}},
+		{"jc_cf_parse_obj_str", "i64", []string{"i64", "i64"}},
+		{"jc_cf_clone", "i64", []string{"i64"}},
+		{"jc_cf_equals", "i32", []string{"i64", "i64"}},
+		{"jc_cf_hashCode", "i32", []string{"i64"}},
+		{"jc_attriter_previous_fixed", "i64", []string{"i64"}},
+	}...)
 	for _, f := range list {
 		m.Extern(f.name, f.ret, f.params, false)
 	}
@@ -4185,6 +4579,9 @@ func (w *World) classIndex() map[string]int {
 	}
 	return idx
 }
+
+func recordComponentsSym(name string) string { return "RC_" + mangle(name) }
+func directInterfacesSym(name string) string { return "DIF_" + mangle(name) }
 
 func (w *World) emitClassMeta(m *llvm.Module) {
 	idx := w.classIndex()
@@ -4255,6 +4652,18 @@ func (w *World) emitClassMeta(m *llvm.Module) {
 			maps = append(maps, fmt.Sprintf("%%jc_iface_map { ptr @%s, i32 %d, i32 0, ptr %s }",
 				classSym(im.Iface.Name), len(entries), methodsPtr))
 		}
+		if len(maps) == 0 && len(ci.Ifaces) > 0 {
+			// Runtime-defined builtin classes have no compiled methods, so
+			// buildVtables skips them. Emit identity-only interface maps so
+			// instanceof/array-store checks still see their interfaces.
+			for _, in := range ci.Ifaces {
+				if _, ok := idx[in.Name]; !ok {
+					continue
+				}
+				maps = append(maps, fmt.Sprintf("%%jc_iface_map { ptr @%s, i32 0, i32 0, ptr null }",
+					classSym(in.Name)))
+			}
+		}
 		if len(maps) > 0 {
 			ifaces = "ptr @" + ifaceSym(name)
 			ifCount = len(maps)
@@ -4288,6 +4697,25 @@ func (w *World) emitClassMeta(m *llvm.Module) {
 				permittedCount = len(entries)
 				m.AddGlobal(fmt.Sprintf("@%s = internal global [%d x ptr] [%s]",
 					permittedSym(name), len(entries), strings.Join(entries, ", ")))
+			}
+		}
+		directInterfaces := "ptr null"
+		directInterfaceCount := 0
+		if len(ci.Ifaces) > 0 {
+			var entries []string
+			for _, in := range ci.Ifaces {
+				if in == nil {
+					continue
+				}
+				if _, ok := idx[in.Name]; ok {
+					entries = append(entries, "ptr @"+classSym(in.Name))
+				}
+			}
+			if len(entries) > 0 {
+				directInterfaces = "ptr @" + directInterfacesSym(name)
+				directInterfaceCount = len(entries)
+				m.AddGlobal(fmt.Sprintf("@%s = internal global [%d x ptr] [%s]",
+					directInterfacesSym(name), len(entries), strings.Join(entries, ", ")))
 			}
 		}
 		initRef := "ptr null"
@@ -4398,10 +4826,32 @@ func (w *World) emitClassMeta(m *llvm.Module) {
 					declaredClassesSym(name), len(entries), strings.Join(entries, ", ")))
 			}
 		}
-		m.AddGlobal(fmt.Sprintf("@%s = internal global %%jc_class { ptr %s, %s, i32 %d, i32 %d, i32 %d, i32 %d, %s, %s, %s, i32 %d, i32 0, %s, %s, i32 %d, i32 0, %s, %s, i64 %d, i32 %d, i32 %d, i32 %d, i32 0, %s, %s, %s, %s, %s, %s, %s, i32 %d, i32 0, %s, i32 %d, i32 0 }",
+		recordComponents := "ptr null"
+		recordComponentCount := 0
+		hasRecord := 0
+		if ci.CF != nil && ci.CF.HasRecord {
+			hasRecord = 1
+			if len(ci.CF.RecordComponents) > 0 {
+				recordComponents = "ptr @" + recordComponentsSym(name)
+				recordComponentCount = len(ci.CF.RecordComponents)
+				var parts []string
+				for _, rc := range ci.CF.RecordComponents {
+					sig := "ptr null"
+					if rc.Signature != "" {
+						sig = rawName(rc.Signature)
+					}
+					parts = append(parts, fmt.Sprintf("%%jc_record_component { %s, %s, %s }",
+						rawName(rc.Name), rawName(rc.Descriptor), sig))
+				}
+				m.AddGlobal(fmt.Sprintf("@%s = internal global [%d x %%jc_record_component] [%s]",
+					recordComponentsSym(name), len(parts), strings.Join(parts, ", ")))
+			}
+		}
+		m.AddGlobal(fmt.Sprintf("@%s = internal global %%jc_class { ptr %s, %s, i32 %d, i32 %d, i32 %d, i32 %d, %s, %s, %s, i32 %d, i32 0, %s, %s, i32 %d, i32 0, %s, %s, i64 %d, i32 %d, i32 %d, i32 %d, i32 0, %s, %s, %s, %s, %s, %s, %s, i32 %d, i32 0, %s, i32 %d, i32 0, %s, i32 %d, i32 %d, %s, i32 %d, i32 0 }",
 			classSym(name), nameRef, super, kind, size, vtLen, classFlags, vt, comp, ifaces, ifCount, fin, permitted, permittedCount, initRef, fillSt,
 			ci.Hash, accessFlags, hasInner, hasEnclosingMethod, innerName, outerClass, enclosingClass, enclosingMethod, enclosingDesc, nestHost,
-			nestMembers, nestMemberCount, declaredClasses, declaredClassCount))
+			nestMembers, nestMemberCount, declaredClasses, declaredClassCount,
+			recordComponents, recordComponentCount, hasRecord, directInterfaces, directInterfaceCount))
 	}
 }
 
@@ -4546,7 +4996,7 @@ func (w *World) emitClassInits(m *llvm.Module) {
 	}
 }
 
-func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym string, reflectCount int, serialSym string, serialCount int, resSym string, resCount int, proxySym string, proxyCount int, annoSym string, annoCount int, annoTypeSym string, annoTypeCount int, annoRootSym string, annoRootCount int) {
+func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym string, reflectCount int, jniSym string, jniCount int, serialSym string, serialCount int, resSym string, resCount int, proxySym string, proxyCount int, annoSym string, annoCount int, annoTypeSym string, annoTypeCount int, annoRootSym string, annoRootCount int) {
 	main := w.MainClassInfo
 	if main == nil || main.CF == nil {
 		return
@@ -4562,6 +5012,10 @@ func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym
 	if reflectCount > 0 {
 		b.CallVoid("@jc_register_reflection", llvm.Arg{Type: "ptr", Val: reflectSym},
 			llvm.Arg{Type: "i32", Val: fmt.Sprint(reflectCount)})
+	}
+	if jniCount > 0 {
+		b.CallVoid("@jc_register_jni", llvm.Arg{Type: "ptr", Val: jniSym},
+			llvm.Arg{Type: "i32", Val: fmt.Sprint(jniCount)})
 	}
 	if serialCount > 0 {
 		b.CallVoid("@jc_register_serialization", llvm.Arg{Type: "ptr", Val: serialSym},

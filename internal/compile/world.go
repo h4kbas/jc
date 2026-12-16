@@ -106,6 +106,9 @@ type World struct {
 	// reflection is set when the program uses Class.forName / invoke / field
 	// access, which makes every compiled method a reachability root.
 	reflection bool
+	// needsJNI is set when the program declares/calls native methods or loads
+	// a native library. It enables the JNI metadata and wrapper tables.
+	needsJNI bool
 	// reflectionBase/reflectionOnly split the reachable set around the
 	// reflection expansion so unsupported bodies can become throwing stubs.
 	reflectionBase map[string]bool
@@ -195,7 +198,14 @@ var coreClasses = []string{
 	"java/lang/ArithmeticException",
 	"java/lang/ClassCastException",
 	"java/lang/NegativeArraySizeException",
+	"java/lang/ArrayStoreException",
+	"java/lang/StringIndexOutOfBoundsException",
+	"java/lang/NumberFormatException",
 	"java/lang/IllegalArgumentException",
+	"java/lang/IllegalStateException",
+	"java/lang/IllegalMonitorStateException",
+	"java/lang/StackOverflowError",
+	"java/lang/OutOfMemoryError",
 	"java/lang/UnsupportedOperationException",
 	"java/util/NoSuchElementException",
 	"java/io/IOException",
@@ -222,13 +232,18 @@ var builtinIfaces = map[string][]string{
 	"java/net/CookieManager":                        {"jc/CookieHandlerHook"},
 	"java/net/ProxySelector":                        {"jc/ProxySelectorHook"},
 	"jc/CookieStoreImpl":                            {"java/net/CookieStore"},
+	"jc/MemChannel":                                 {"java/nio/channels/SeekableByteChannel", "java/io/Closeable"},
 	"jc/CookiePolicyImpl":                           {"java/net/CookiePolicy"},
 	"java/util/zip/CRC32":                           {"java/util/zip/Checksum"},
 	"java/util/zip/Adler32":                         {"java/util/zip/Checksum"},
+	"java/nio/file/LinkOption":                      {"java/nio/file/CopyOption", "java/nio/file/OpenOption"},
+	"java/nio/file/StandardCopyOption":              {"java/nio/file/CopyOption"},
+	"java/nio/file/StandardOpenOption":              {"java/nio/file/OpenOption"},
 	"java/util/concurrent/Delayed":                  {"java/lang/Comparable"},
 	"java/util/concurrent/TransferQueue":            {"java/util/concurrent/BlockingQueue"},
 	"java/util/concurrent/ScheduledFuture":          {"java/util/concurrent/Delayed", "java/util/concurrent/Future"},
 	"java/util/concurrent/ScheduledExecutorService": {"java/util/concurrent/ExecutorService"},
+	"jc/AttributedIterator":                         {"java/text/AttributedCharacterIterator", "java/text/CharacterIterator", "java/lang/Cloneable"},
 	"java/util/concurrent/RunnableFuture":           {"java/util/concurrent/Future", "java/lang/Runnable"},
 	"java/util/concurrent/ConcurrentMap":            {"java/util/Map"},
 	"java/util/SortedMap":                           {"java/util/Map"},
@@ -244,6 +259,8 @@ var builtinIfaces = map[string][]string{
 	"java/lang/reflect/Field":                       {"java/lang/reflect/Member"},
 	"java/io/Closeable":                             {"java/lang/AutoCloseable"},
 	"java/sql/NClob":                                {"java/sql/Clob"},
+	"java/lang/reflect/Parameter":                   {"java/lang/reflect/AnnotatedElement"},
+	"java/lang/reflect/RecordComponent":             {"java/lang/reflect/AnnotatedElement"},
 }
 
 func (w *World) referencesResourceBundle() bool {

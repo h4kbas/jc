@@ -56,11 +56,12 @@ func lowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module, opts
 	}
 	fn := mod.Function(fnSym, ret, params)
 	bounds := analyzeBounds(cf, m, an)
+	synchronized := m.AccessFlags&classfile.AccSynchronized != 0
 	l := &lowerer{
 		w: w, ci: ci, cf: cf, mi: mi, a: an, fn: fn, mod: mod,
 		bounds:    bounds,
 		maxLocals: int(m.Code.MaxLocals), maxStack: int(m.Code.MaxStack),
-		labels: map[int]string{}, hasHandlers: len(m.Code.Exceptions) > 0,
+		labels: map[int]string{}, hasHandlers: len(m.Code.Exceptions) > 0 || synchronized,
 		traceOn: w.Traces, stackAllocs: map[int]*stackAlloc{},
 		stackCalls: map[int]callStackSite{}, allocPtrs: map[int]string{},
 	}
@@ -124,6 +125,8 @@ func lowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module, opts
 		l.storeVal(l.localPtr(slot), fmt.Sprintf("%%a%d", arg+i))
 		slot += mi.Sig.Params[i].Kind.Slots()
 	}
+	// Guard against native stack exhaustion before touching the frame.
+	l.b.CallVoid("@jc_stack_check")
 	// Entry safepoint poll so long-running calls observe collector requests.
 	l.b.CallVoid("@jc_safepoint_poll")
 
@@ -299,7 +302,7 @@ func (l *lowerer) ensureInit(name string) {
 
 // nullChecked returns the receiver as a pointer, throwing NPE in a cold block
 // when it is null. Inlining the check avoids a call on every field access.
-func (l *lowerer) nullChecked(recv string) string {
+func (l *lowerer) nullChecked(recv, msg string) string {
 	p := l.fn.Tmp()
 	l.b.Raw("%s = inttoptr i64 %s to ptr", p, recv)
 	cond := l.fn.Tmp()
@@ -308,16 +311,61 @@ func (l *lowerer) nullChecked(recv string) string {
 	nullLbl, okLbl := "npe_"+base, "nn_"+base
 	l.b.CondBr(cond, nullLbl, okLbl)
 	nb := l.fn.Block(nullLbl)
-	nb.CallVoid("@jc_throw_null")
+	if msg != "" {
+		id := l.w.RawID(msg)
+		nb.CallVoid("@jc_throw_null_msg", llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", id)})
+	} else {
+		nb.CallVoid("@jc_throw_null")
+	}
 	nb.Raw("unreachable")
 	l.b = l.fn.Block(okLbl)
 	return p
 }
 
+// npePlace returns the JDK-style quoted source clause for the operand fromEnd
+// (1 = top) at pc, falling back to a generic placeholder when unavailable.
+func (l *lowerer) npePlace(pc int, before []byte, fromEnd int) string {
+	srcs := l.a.BeforeSrc[pc]
+	i := len(before) - fromEnd
+	if i >= 0 && i < len(srcs) && srcs[i] != "" {
+		return srcs[i]
+	}
+	return `"<local?>"`
+}
+
+func (l *lowerer) npeMsg(pc int, before []byte, fromEnd int, format string, args ...interface{}) string {
+	place := l.npePlace(pc, before, fromEnd)
+	all := append([]interface{}{}, args...)
+	all = append(all, place)
+	return fmt.Sprintf(format, all...)
+}
+
+func arrayNpeType(kind int) string {
+	switch kind {
+	case 0:
+		return "byte/boolean"
+	case 1:
+		return "char"
+	case 2:
+		return "short"
+	case 3:
+		return "int"
+	case 4:
+		return "long"
+	case 5:
+		return "object"
+	case 6:
+		return "float"
+	case 7:
+		return "double"
+	}
+	return "object"
+}
+
 // arrayPtr validates the array and index and returns a pointer to the element.
 // kind: 0 bool, 1 char, 2 short, 3 int, 4 long, 5 ref, 6 float, 7 double.
-func (l *lowerer) arrayPtr(arr, idx32 string, kind int, pc int) string {
-	objp := l.nullChecked(arr)
+func (l *lowerer) arrayPtr(arr, idx32 string, kind int, pc int, nullMsg string) string {
+	objp := l.nullChecked(arr, nullMsg)
 	check := l.bounds[pc]
 	lowerProven := check.flags&boundLowerProven != 0
 	upperProven := check.flags&boundUpperProven != 0
@@ -538,7 +586,8 @@ func (l *lowerer) emit(in classfile.Instr) error {
 			classfile.OpAaload: 5, classfile.OpBaload: 0, classfile.OpCaload: 1, classfile.OpSaload: 2,
 		}[op]
 		pty := []string{"i8", "i16", "i16", "i32", "i64", "i64", "i32", "i64"}[kind]
-		res := l.b.Load(pty, l.arrayPtr(arr, idx, kind, in.PC))
+		msg := l.npeMsg(in.PC, before, 2, "Cannot load from %s array because %s is null", arrayNpeType(kind))
+		res := l.b.Load(pty, l.arrayPtr(arr, idx, kind, in.PC, msg))
 		switch kind {
 		case 0:
 			res = l.b.Cast("sext", "i8", "i64", res)
@@ -569,11 +618,17 @@ func (l *lowerer) emit(in classfile.Instr) error {
 		default:
 			sv = val
 		}
-		l.b.Store(pty, sv, l.arrayPtr(arr, idx, kind, in.PC))
+		msg := l.npeMsg(in.PC, before, 3, "Cannot store to %s array because %s is null", arrayNpeType(kind))
+		ptr := l.arrayPtr(arr, idx, kind, in.PC, msg)
+		if kind == 5 {
+			l.callRet("void", "jc_check_array_store", llvm.Arg{Type: "i64", Val: arr}, llvm.Arg{Type: "i64", Val: val})
+		}
+		l.b.Store(pty, sv, ptr)
 	case op == classfile.OpArraylength:
 		l.setPC(in.PC)
 		// jc_array: klass at +0, length at +8. Inline the null check and load.
-		objp := l.nullChecked(l.operand(before, 1))
+		msg := l.npeMsg(in.PC, before, 1, "Cannot read the array length because %s is null")
+		objp := l.nullChecked(l.operand(before, 1), msg)
 		p := l.b.GEP1("i8", objp, "8")
 		res := l.b.Load("i32", p)
 		l.push(after, l.sext32(res))
@@ -837,7 +892,8 @@ func (l *lowerer) emit(in classfile.Instr) error {
 		if err != nil {
 			return err
 		}
-		objp := l.nullChecked(l.operand(before, 1))
+		msg := l.npeMsg(in.PC, before, 1, "Cannot read field \"%s\" because %s is null", name)
+		objp := l.nullChecked(l.operand(before, 1), msg)
 		p := l.b.GEP1("i8", objp, fmt.Sprint(off))
 		l.push(after, l.loadVal(p))
 	case op == classfile.OpPutfield:
@@ -848,7 +904,8 @@ func (l *lowerer) emit(in classfile.Instr) error {
 			return err
 		}
 		val, recv := l.operand(before, 1), l.operand(before, 2)
-		objp := l.nullChecked(recv)
+		msg := l.npeMsg(in.PC, before, 2, "Cannot assign field \"%s\" because %s is null", name)
+		objp := l.nullChecked(recv, msg)
 		p := l.b.GEP1("i8", objp, fmt.Sprint(off))
 		l.storeVal(p, val)
 
@@ -911,14 +968,23 @@ func (l *lowerer) emit(in classfile.Instr) error {
 		l.push(after, l.sext32(res))
 	case op == classfile.OpAthrow:
 		l.setPC(in.PC)
-		l.callRet("void", "jc_throw", llvm.Arg{Type: "i64", Val: l.operand(before, 1)})
+		val := l.operand(before, 1)
+		msg := l.npeMsg(in.PC, before, 1, "Cannot throw exception because %s is null")
+		l.nullChecked(val, msg)
+		l.callRet("void", "jc_throw", llvm.Arg{Type: "i64", Val: val})
 		l.b.Unreachable()
 	case op == classfile.OpMonitorenter:
 		l.setPC(in.PC)
-		l.callRet("void", "jc_monitor_enter", llvm.Arg{Type: "i64", Val: l.operand(before, 1)})
+		val := l.operand(before, 1)
+		msg := l.npeMsg(in.PC, before, 1, "Cannot enter synchronized block because %s is null")
+		l.nullChecked(val, msg)
+		l.callRet("void", "jc_monitor_enter", llvm.Arg{Type: "i64", Val: val})
 	case op == classfile.OpMonitorexit:
 		l.setPC(in.PC)
-		l.callRet("void", "jc_monitor_exit", llvm.Arg{Type: "i64", Val: l.operand(before, 1)})
+		val := l.operand(before, 1)
+		msg := l.npeMsg(in.PC, before, 1, "Cannot exit synchronized block because %s is null")
+		l.nullChecked(val, msg)
+		l.callRet("void", "jc_monitor_exit", llvm.Arg{Type: "i64", Val: val})
 	}
 	return nil
 }
@@ -1138,6 +1204,12 @@ func (l *lowerer) emitInvoke(in classfile.Instr, before, after []byte) error {
 		vals = vals[1:]
 	}
 
+	if instance && name != "<init>" {
+		l.setPC(in.PC)
+		msg := l.npeMsg(in.PC, before, len(sig.Params)+1,
+			"Cannot invoke \"%s\" because %s is null", javaMethodDisplay(owner, name, desc))
+		l.nullChecked(recv, msg)
+	}
 	res, haveRes, err := l.callInvoke(in, owner, name, desc, sig, instance, recv, vals)
 	if err != nil {
 		return err
@@ -1258,7 +1330,7 @@ func (l *lowerer) callInvoke(in classfile.Instr, owner, name, desc string, sig c
 		if err != nil {
 			return "", false, err
 		}
-		if mi.M == nil || mi.M.Code == nil {
+		if mi.M == nil || (mi.M.Code == nil && !mi.Native) {
 			return "", false, fmt.Errorf("no implementation for %s.%s%s", owner, name, desc)
 		}
 		l.setPC(in.PC)
@@ -1384,7 +1456,7 @@ func (l *lowerer) tryFilterOutWrite(in classfile.Instr, owner, desc, recv string
 	var off, length string
 	if desc == "([B)V" {
 		off = "0"
-		arrp := l.nullChecked(arr)
+		arrp := l.nullChecked(arr, "")
 		length = l.b.Load("i32", l.b.GEP1("i8", arrp, "8"))
 	} else {
 		off = l.trunc32(vals[1])
