@@ -1999,6 +1999,7 @@ int64_t jc_mh_constant(int64_t cls, int64_t value) {
   if (cls == 0) jc_throw_null();
   jc_class *k = (jc_class *)(intptr_t)cls;
   char *td = mh_desc_of_class(k);
+  if (strcmp(td, "V") == 0) mh_illegal_arg("void type");
   MhSig hs;
   memset(&hs, 0, sizeof hs);
   hs.nparams = 0;
@@ -2013,8 +2014,11 @@ int64_t jc_mh_constant(int64_t cls, int64_t value) {
     }
     st->value = value;
   } else {
-    if (value == 0 && td[0] != 'V') jc_throw_null();
-    st->value = mh_unbox_to(value, td);
+    if (value == 0) jc_throw_null();
+    jc_class *ok = jc_class_of(value);
+    char from = mh_wrapper_kind(ok);
+    if (from != td[0]) jc_throw_classcast();
+    st->value = mh_convert_prim(from, td[0], jc_unbox(value));
   }
   return h;
 }
@@ -2022,6 +2026,7 @@ int64_t jc_mh_constant(int64_t cls, int64_t value) {
 int64_t jc_mh_identity(int64_t cls) {
   if (cls == 0) jc_throw_null();
   char *td = mh_desc_of_class((jc_class *)(intptr_t)cls);
+  if (strcmp(td, "V") == 0) mh_illegal_arg("parameter type cannot be void");
   MhSig hs;
   memset(&hs, 0, sizeof hs);
   hs.nparams = 1;
@@ -2035,7 +2040,6 @@ int64_t jc_mh_identity(int64_t cls) {
 int64_t jc_mh_zero(int64_t cls) {
   if (cls == 0) jc_throw_null();
   char *td = mh_desc_of_class((jc_class *)(intptr_t)cls);
-  if (strcmp(td, "V") == 0) mh_illegal_arg("void type");
   MhSig hs;
   memset(&hs, 0, sizeof hs);
   hs.nparams = 0;

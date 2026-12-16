@@ -146,6 +146,16 @@ public class MethodHandlesAdapters {
     System.out.println("const=" + (int) c.invokeExact() + ":" + (String) cr.invokeExact()
         + ":" + (String) identity.invokeExact("x") + ":" + (double) zero.invokeExact()
         + ":" + (int) empty.invokeExact("ignored"));
+    MethodHandle zeroVoid = MethodHandles.zero(void.class);
+    zeroVoid.invokeExact();
+    System.out.println("constErr="
+        + errorOf(() -> { MethodHandles.constant(int.class, Long.valueOf(1)); })
+        + ":" + errorOf(() -> { MethodHandles.constant(int.class, null); })
+        + ":" + errorOf(() -> { MethodHandles.constant(void.class, null); })
+        + ":" + errorOf(() -> { MethodHandles.identity(void.class); })
+        + ":" + zeroVoid.type()
+        + ":" + MethodHandles.identity(int.class).type()
+        + ":" + (int) MethodHandles.identity(int.class).invokeExact(9));
 
     MethodHandle virt = lk.findVirtual(Base.class, "v", MethodType.methodType(int.class, int.class));
     MethodHandle def = lk.findVirtual(Def.class, "twice", MethodType.methodType(int.class, int.class));
