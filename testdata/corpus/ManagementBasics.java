@@ -118,6 +118,11 @@ public class ManagementBasics {
         + ":" + ObjectName.unquote("\"a\\nb\""));
     try { new ObjectName("bad"); System.out.println("malformed=no"); } catch (MalformedObjectNameException e) { System.out.println("malformed=yes"); }
 
+    MBeanServer fs = MBeanServerFactory.createMBeanServer("tmp");
+    int before = MBeanServerFactory.findMBeanServer(null).size();
+    MBeanServerFactory.releaseMBeanServer(fs);
+    int after = MBeanServerFactory.findMBeanServer(null).size();
+    System.out.println("factory=" + (before > 0) + ":" + (after == before - 1));
     MBeanServer mbs = MBeanServerFactory.newMBeanServer("mgmt");
     System.out.println("mbs=" + mbs.getDefaultDomain() + ":" + mbs.isRegistered(MBeanServerDelegate.DELEGATE_NAME)
         + ":" + mbs.getAttribute(MBeanServerDelegate.DELEGATE_NAME, "SpecificationName"));
@@ -139,6 +144,7 @@ public class ManagementBasics {
     ObjectName dn = new ObjectName("mgmt:type=Dynamic"); Dynamic dyn = new Dynamic();
     mbs.registerMBean(dyn, dn); mbs.addNotificationListener(dn, listener, null, "dyn");
     Notification tick = new Notification("dyn.tick", dyn, 9L, "tick"); dyn.sendNotification(tick);
+    System.out.println("dynEv=" + events);
     System.out.println("dyn=" + mbs.getAttribute(dn, "Value") + ":" + mbs.invoke(dn, "echo", new Object[]{"x"}, new String[]{"java.lang.String"})
         + ":" + mbs.invoke(dn, "bump", new Object[0], new String[0]) + ":" + mbs.invoke(dn, "echo", new Object[]{"y"}, new String[]{"java.lang.String"})
         + ":" + mbs.getObjectInstance(dn).getClassName());
