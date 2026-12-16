@@ -53,7 +53,18 @@ func (v *verifier) simulate(in classfile.Instr, before *vFrame) (*vFrame, []int,
 			return t, err
 		}
 		switch t.kind {
-		case vNull, vRef, vUninitThis, vUninit, vAddr:
+		case vNull, vRef, vUninitThis, vUninit:
+			return t, nil
+		}
+		return t, fmt.Errorf("%s expects reference, got %s", what, t)
+	}
+	popRefStore := func(what string) (vType, error) {
+		t, err := pop()
+		if err != nil {
+			return t, err
+		}
+		switch t.kind {
+		case vNull, vRef, vUninitThis, vUninit, vReturn:
 			return t, nil
 		}
 		return t, fmt.Errorf("%s expects reference, got %s", what, t)
@@ -119,7 +130,7 @@ func (v *verifier) simulate(in classfile.Instr, before *vFrame) (*vFrame, []int,
 		var t vType
 		var err error
 		if kind == vRef {
-			t, err = popRefLike(what)
+			t, err = popRefStore(what)
 		} else {
 			t, err = popWant(vType{kind: kind}, what)
 		}
@@ -287,12 +298,14 @@ func (v *verifier) simulate(in classfile.Instr, before *vFrame) (*vFrame, []int,
 				err = fmt.Errorf("iinc expects int local %d, got %s", idx, got)
 			}
 		case classfile.OpRet:
-			if idx >= v.maxLocals || locals[idx].kind != vAddr {
+			if v.typeChecking {
+				err = fmt.Errorf("jsr/ret instructions are not allowed with type checking (class file version %d)", v.cf.Major)
+			} else if idx >= v.maxLocals || locals[idx].kind != vReturn {
 				got := vType{kind: vTop}
-				if idx >= 0 && idx < v.maxLocals {
+				if idx >= 0 && idx < len(locals) {
 					got = locals[idx]
 				}
-				err = fmt.Errorf("ret expects return address local %d, got %s", idx, got)
+				err = fmt.Errorf("ret expects returnAddress local %d, got %s", idx, got)
 			}
 		}
 		return finish(before, locals, st, shuf, err)
@@ -702,15 +715,21 @@ func (v *verifier) simulate(in classfile.Instr, before *vFrame) (*vFrame, []int,
 			return nil, nil, err
 		}
 	case op == classfile.OpJsr || op == classfile.OpJsrW:
-		push(vType{kind: vAddr})
+		if v.typeChecking {
+			return nil, nil, fmt.Errorf("jsr/ret instructions are not allowed with type checking (class file version %d)", v.cf.Major)
+		}
+		push(vType{kind: vReturn})
 	case op == classfile.OpRet:
+		if v.typeChecking {
+			return nil, nil, fmt.Errorf("jsr/ret instructions are not allowed with type checking (class file version %d)", v.cf.Major)
+		}
 		idx := int(in.U16)
-		if idx < 0 || idx >= v.maxLocals || locals[idx].kind != vAddr {
+		if idx >= v.maxLocals || locals[idx].kind != vReturn {
 			got := vType{kind: vTop}
-			if idx >= 0 && idx < v.maxLocals {
+			if idx >= 0 && idx < len(locals) {
 				got = locals[idx]
 			}
-			return nil, nil, fmt.Errorf("ret expects return address local %d, got %s", idx, got)
+			return nil, nil, fmt.Errorf("ret expects returnAddress local %d, got %s", idx, got)
 		}
 
 	// ---------------------------------------------------------- returns
@@ -816,6 +835,15 @@ func (v *verifier) simulate(in classfile.Instr, before *vFrame) (*vFrame, []int,
 		owner, name, sig, err := methodSig(in.Idx, classfile.OpcodeName(op))
 		if err != nil {
 			return nil, nil, err
+		}
+		if op == classfile.OpInvokeinterface {
+			expected := 1 // receiver slot
+			for _, p := range sig.Params {
+				expected += p.Kind.Slots()
+			}
+			if int(in.Idx2) != expected {
+				return nil, nil, fmt.Errorf("invokeinterface count %d does not match method descriptor (expected %d argument slots including receiver)", in.Idx2, expected)
+			}
 		}
 		if err := popArgs(sig, classfile.OpcodeName(op)); err != nil {
 			return nil, nil, err
@@ -1033,7 +1061,7 @@ func loadRefLocal(locals []vType, idx int, v *verifier, push func(vType)) error 
 	}
 	t := locals[idx]
 	switch t.kind {
-	case vNull, vRef, vUninitThis, vUninit, vAddr:
+	case vNull, vRef, vUninitThis, vUninit:
 		push(t)
 		return nil
 	}

@@ -128,7 +128,7 @@ Effort is rough engineer-months for one experienced compiler/runtime engineer.
 - Default/static interface methods; `invokespecial` rules for super calls.
 - Records, sealed types, pattern matching, text blocks, switch expressions.
 - Annotations (retention, repeatable) stored in metadata.
-- Generic bridges/signatures; `MethodHandle`/`VarHandle` call sites.
+- Generic bridges/signatures; `MethodHandle` call sites and general `MethodHandles` lookup beyond the VarHandle factories.
 - Complete verifier: `StackMapTable`, type merging, unreachable code.
 - Class-file versions 45–69, preview flags.
 
@@ -328,8 +328,8 @@ the JVM additionally requires every item below (tracked as cards on the JC
 board; todo/backlog columns):
 
 - **Frontend and language**: class-file versions 45-69 + preview flags;
-  legacy jsr/ret verifier support (StackMapTable, type merging, unreachable
-  code and wide instructions are done); generic signatures and bridges;
+  legacy jsr/ret subroutines, StackMapTable/type merging, unreachable code and
+  wide instructions are done; generic signatures and bridges;
   repeatable/type-use annotations; records, sealed types, pattern matching,
   switch expressions, text blocks, hidden classes, ConstantDynamic; JPMS
   module-info, module path/layers, module ServiceLoader.

@@ -266,6 +266,7 @@ func analyzeBounds(cf *classfile.Class, m *classfile.Method, an *Analysis) map[i
 		return out
 	}
 	states := map[int]*boundState{}
+	subReturns := subroutineReturnPCs(an.Instrs)
 	queue := make([]int, 0, len(an.Before))
 	inQueue := map[int]bool{}
 	enqueue := func(pc int) {
@@ -469,7 +470,7 @@ func analyzeBounds(cf *classfile.Class, m *classfile.Method, an *Analysis) map[i
 			drop(1)
 		case op == classfile.OpIinc:
 			slot := int(in.U16)
-			delta := int64(in.I8)
+			delta := int64(in.I16)
 			oldNonNeg := hasNonNeg(cur.facts, slot)
 			oldUpper := hasLtLen(cur.facts, slot)
 			killIntFacts(cur, slot)
@@ -588,6 +589,9 @@ func analyzeBounds(cf *classfile.Class, m *classfile.Method, an *Analysis) map[i
 		case op == classfile.OpIfnull || op == classfile.OpIfnonnull:
 			drop(1)
 		case op == classfile.OpGoto || op == classfile.OpGotoW:
+		case op == classfile.OpJsr || op == classfile.OpJsrW:
+			push(bval{})
+		case op == classfile.OpRet:
 		case op == classfile.OpTableswitch || op == classfile.OpLookupswitch:
 			drop(1)
 		case op == classfile.OpMonitorenter || op == classfile.OpMonitorexit:
@@ -609,6 +613,12 @@ func analyzeBounds(cf *classfile.Class, m *classfile.Method, an *Analysis) map[i
 		switch {
 		case op == classfile.OpGoto || op == classfile.OpGotoW:
 			propagate(in.Off, cur)
+		case op == classfile.OpJsr || op == classfile.OpJsrW:
+			propagate(in.Off, cur)
+		case op == classfile.OpRet:
+			for _, target := range subReturns {
+				propagate(target, cur)
+			}
 		case op == classfile.OpTableswitch || op == classfile.OpLookupswitch:
 			propagate(in.Def, cur)
 			for _, t := range in.Jmp {

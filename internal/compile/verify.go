@@ -22,7 +22,7 @@ const (
 	vRef
 	vUninitThis
 	vUninit
-	vAddr
+	vReturn
 )
 
 type vType struct {
@@ -53,10 +53,10 @@ func (t vType) String() string {
 		return t.name
 	case vUninitThis:
 		return "uninitializedThis"
-	case vAddr:
-		return "returnAddress"
 	case vUninit:
 		return fmt.Sprintf("uninitialized(%d)", t.offset)
+	case vReturn:
+		return "returnAddress"
 	}
 	return "?"
 }
@@ -73,7 +73,7 @@ func kindOfVType(t vType) byte {
 		return kDouble
 	case vNull, vRef, vUninitThis, vUninit:
 		return kRef
-	case vAddr:
+	case vReturn:
 		return kInt
 	}
 	return 0
@@ -382,16 +382,18 @@ func (r *vReader) u2() (int, error) {
 }
 
 type verifier struct {
-	cf         *classfile.Class
-	m          *classfile.Method
-	res        typeResolver
-	a          *Analysis
-	ins        []classfile.Instr
-	index      map[int]classfile.Instr
-	codeLen    int
-	maxLocals  int
-	maxStack   int
-	retTargets map[int][]int
+	cf        *classfile.Class
+	m         *classfile.Method
+	res       typeResolver
+	a         *Analysis
+	ins       []classfile.Instr
+	index     map[int]classfile.Instr
+	codeLen   int
+	maxLocals int
+	maxStack  int
+	// typeChecking is true when the class uses StackMapTable-based
+	// verification; legacy jsr/ret subroutines are only allowed otherwise.
+	typeChecking bool
 }
 
 func analyze(cf *classfile.Class, m *classfile.Method, res typeResolver) (*Analysis, error) {
@@ -412,7 +414,6 @@ func analyze(cf *classfile.Class, m *classfile.Method, res typeResolver) (*Analy
 	v := &verifier{
 		cf: cf, m: m, res: res, a: a, ins: ins, index: map[int]classfile.Instr{},
 		codeLen: len(m.Code.Bytes), maxLocals: int(m.Code.MaxLocals), maxStack: int(m.Code.MaxStack),
-		retTargets: legacyReturnTargets(ins),
 	}
 	for _, in := range ins {
 		if _, dup := v.index[in.PC]; dup {
@@ -434,7 +435,16 @@ func analyze(cf *classfile.Class, m *classfile.Method, res typeResolver) (*Analy
 			break
 		}
 	}
-	if cf.Major > 50 || (cf.Major == 50 && hasStackMap) {
+	hasSubroutine := false
+	for _, in := range ins {
+		if in.Op == classfile.OpJsr || in.Op == classfile.OpJsrW ||
+			(in.Wide && in.WideOp == classfile.OpRet) {
+			hasSubroutine = true
+			break
+		}
+	}
+	v.typeChecking = cf.Major > 50 || (cf.Major == 50 && hasStackMap && !hasSubroutine)
+	if v.typeChecking {
 		if err := v.verifyTypeChecking(); err != nil {
 			return nil, fmt.Errorf("%s.%s: %w", cf.Name, m.Name, err)
 		}
@@ -981,7 +991,11 @@ func (v *verifier) verifyTypeChecking() error {
 }
 
 func fallsThrough(in classfile.Instr) bool {
-	switch in.Op {
+	op := in.Op
+	if in.Wide {
+		op = in.WideOp
+	}
+	switch op {
 	case classfile.OpGoto, classfile.OpGotoW, classfile.OpJsr, classfile.OpJsrW,
 		classfile.OpRet, classfile.OpTableswitch, classfile.OpLookupswitch,
 		classfile.OpIreturn, classfile.OpLreturn, classfile.OpFreturn,
@@ -996,10 +1010,10 @@ func (v *verifier) verifyLegacy() error {
 	if err != nil {
 		return err
 	}
+	subReturns := subroutineReturnPCs(v.ins)
 	states := map[int]*vFrame{0: initial}
 	queued := map[int]bool{0: true}
 	queue := []int{0}
-	errAt := map[int]error{}
 	mergeState := func(pc int, incoming *vFrame) (bool, error) {
 		if _, ok := v.index[pc]; !ok {
 			return false, fmt.Errorf("bad branch target %d", pc)
@@ -1014,16 +1028,7 @@ func (v *verifier) verifyLegacy() error {
 		}
 		changed := false
 		for i := range cur.locals {
-			var m vType
-			if cur.locals[i].kind == vTop && incoming.locals[i].kind != vTop {
-				// Legacy jsr/ret subroutines can return to several call sites;
-				// keep the concrete type visible to later instructions.
-				m = incoming.locals[i]
-			} else if incoming.locals[i].kind == vTop && cur.locals[i].kind != vTop {
-				m = cur.locals[i]
-			} else {
-				m = v.mergeType(cur.locals[i], incoming.locals[i])
-			}
+			m := v.mergeType(cur.locals[i], incoming.locals[i])
 			if m != cur.locals[i] {
 				cur.locals[i] = m
 				changed = true
@@ -1055,27 +1060,28 @@ func (v *verifier) verifyLegacy() error {
 		}
 		after, shuf, err := v.simulate(in, before)
 		if err != nil {
-			// Legacy jsr/ret merging can visit an instruction while a local is
-			// still widened to Top; defer the error until the worklist settles.
-			errAt[pc] = fmt.Errorf("at pc %d (%s): %w", pc, classfile.OpcodeName(in.Op), err)
-			continue
+			return fmt.Errorf("at pc %d (%s): %w", pc, classfile.OpcodeName(in.Op), err)
 		}
-		delete(errAt, pc)
 		if err := v.record(pc, before, after, shuf); err != nil {
 			return err
 		}
 		var succ []int
-		if in.Op == classfile.OpJsr || in.Op == classfile.OpJsrW {
+		op := in.Op
+		if in.Wide {
+			op = in.WideOp
+		}
+		switch {
+		case op == classfile.OpJsr || op == classfile.OpJsrW:
 			succ = append(succ, in.Off)
-		} else if in.Op == classfile.OpRet {
-			succ = append(succ, v.retTargets[pc]...)
-		} else if in.IsBranch() {
+		case op == classfile.OpRet:
+			succ = append(succ, subReturns...)
+		case in.IsBranch():
 			succ = append(succ, in.Off)
-			if in.Op != classfile.OpGoto && in.Op != classfile.OpGotoW {
+			if op != classfile.OpGoto && op != classfile.OpGotoW {
 				succ = append(succ, pc+in.Len)
 			}
-		} else {
-			switch in.Op {
+		default:
+			switch op {
 			case classfile.OpTableswitch, classfile.OpLookupswitch:
 				succ = append(succ, in.Def)
 				succ = append(succ, in.Jmp...)
@@ -1123,15 +1129,6 @@ func (v *verifier) verifyLegacy() error {
 				}
 			}
 		}
-	}
-	if len(errAt) > 0 {
-		minPC := -1
-		for pc := range errAt {
-			if minPC < 0 || pc < minPC {
-				minPC = pc
-			}
-		}
-		return errAt[minPC]
 	}
 	return nil
 }

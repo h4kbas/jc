@@ -477,6 +477,10 @@ int64_t jc_unsafe_casExchangeObj(int64_t obj, int64_t off, int64_t expect, int64
 int64_t jc_unsafe_getAndSetObj(int64_t obj, int64_t off, int64_t v, int32_t kind);
 int64_t jc_unsafe_getAndAddObj(int64_t obj, int64_t off, int64_t delta, int32_t kind);
 int64_t jc_unsafe_bitwiseObj(int64_t obj, int64_t off, int64_t v, int32_t kind, int32_t op);
+int32_t jc_reflect_field_lookup(jc_class *cls, const char *name, int32_t supers,
+                                int32_t *out_static, int32_t *out_offset,
+                                int64_t *out_addr, const char **out_desc,
+                                int32_t *out_access);
 int64_t jc_unsafe_objectFieldOffset(int64_t field);
 int64_t jc_unsafe_objectFieldOffsetName(int64_t cls, int64_t name);
 int64_t jc_unsafe_staticFieldOffset(int64_t field);
@@ -1213,6 +1217,104 @@ void jc_threadgroup_interrupt(int64_t o);
 void jc_io_wait_file(void *fp);
 
 /* atomics, locks, ThreadLocal, TimeUnit, ConcurrentHashMap */
+
+/* Atomic adders, accumulators, reference pairs, field updaters, VarHandles */
+void jc_longadder_add(int64_t o, int64_t x);
+void jc_longadder_increment(int64_t o);
+void jc_longadder_decrement(int64_t o);
+int64_t jc_longadder_sum(int64_t o);
+void jc_longadder_reset(int64_t o);
+int64_t jc_longadder_sumThenReset(int64_t o);
+int32_t jc_longadder_intValue(int64_t o);
+int64_t jc_longadder_longValue(int64_t o);
+int64_t jc_longadder_floatValue(int64_t o);
+int64_t jc_longadder_doubleValue(int64_t o);
+int64_t jc_longadder_toString(int64_t o);
+void jc_doubleadder_add(int64_t o, int64_t xbits);
+int64_t jc_doubleadder_sum(int64_t o);
+void jc_doubleadder_reset(int64_t o);
+int64_t jc_doubleadder_sumThenReset(int64_t o);
+int64_t jc_doubleadder_doubleValue(int64_t o);
+int64_t jc_doubleadder_floatValue(int64_t o);
+int64_t jc_doubleadder_longValue(int64_t o);
+int32_t jc_doubleadder_intValue(int64_t o);
+int64_t jc_doubleadder_toString(int64_t o);
+void jc_longaccum_init(int64_t o, int64_t fn, int64_t identity);
+void jc_longaccum_accumulate(int64_t o, int64_t x);
+int64_t jc_longaccum_get(int64_t o);
+void jc_longaccum_reset(int64_t o);
+int64_t jc_longaccum_getThenReset(int64_t o);
+int32_t jc_longaccum_intValue(int64_t o);
+int64_t jc_longaccum_longValue(int64_t o);
+int64_t jc_longaccum_floatValue(int64_t o);
+int64_t jc_longaccum_doubleValue(int64_t o);
+int64_t jc_longaccum_toString(int64_t o);
+void jc_doubleaccum_init(int64_t o, int64_t fn, int64_t identity_bits);
+void jc_doubleaccum_accumulate(int64_t o, int64_t xbits);
+int64_t jc_doubleaccum_get(int64_t o);
+void jc_doubleaccum_reset(int64_t o);
+int64_t jc_doubleaccum_getThenReset(int64_t o);
+int64_t jc_doubleaccum_doubleValue(int64_t o);
+int64_t jc_doubleaccum_floatValue(int64_t o);
+int64_t jc_doubleaccum_longValue(int64_t o);
+int32_t jc_doubleaccum_intValue(int64_t o);
+int64_t jc_doubleaccum_toString(int64_t o);
+void jc_refpair_init(int64_t o, int64_t ref, int32_t flag);
+void jc_refpair_init_stamp(int64_t o, int64_t ref, int32_t stamp);
+void jc_refpair_set(int64_t o, int64_t ref, int32_t mark);
+void jc_refpair_set_stamp(int64_t o, int64_t ref, int32_t stamp);
+int64_t jc_refpair_getRef(int64_t o);
+int64_t jc_refpair_getRefMark(int64_t o, int64_t holder);
+int64_t jc_refpair_getRefStamp(int64_t o, int64_t holder);
+int32_t jc_refpair_isMarked(int64_t o);
+int32_t jc_refpair_getStamp(int64_t o);
+int32_t jc_refpair_cas(int64_t o, int64_t expRef, int64_t newRef, int32_t expFlag, int32_t newFlag);
+int32_t jc_refpair_cas_stamp(int64_t o, int64_t expRef, int64_t newRef, int32_t expStamp, int32_t newStamp);
+int32_t jc_refpair_attemptMark(int64_t o, int64_t expRef, int32_t newFlag);
+int32_t jc_refpair_attemptStamp(int64_t o, int64_t expRef, int32_t newStamp);
+int64_t jc_fieldupd_new_int(int64_t cls, int64_t name);
+int64_t jc_fieldupd_new_long(int64_t cls, int64_t name);
+int64_t jc_fieldupd_new_ref(int64_t cls, int64_t vcls, int64_t name);
+int64_t jc_fieldupd_get(int64_t o, int64_t obj);
+void jc_fieldupd_set(int64_t o, int64_t obj, int64_t v);
+int32_t jc_fieldupd_cas(int64_t o, int64_t obj, int64_t expect, int64_t update);
+int64_t jc_fieldupd_getAndSet(int64_t o, int64_t obj, int64_t v);
+int64_t jc_fieldupd_getAndAdd(int64_t o, int64_t obj, int64_t delta);
+int64_t jc_fieldupd_addAndGet(int64_t o, int64_t obj, int64_t delta);
+int64_t jc_fieldupd_getAndIncrement(int64_t o, int64_t obj);
+int64_t jc_fieldupd_getAndDecrement(int64_t o, int64_t obj);
+int64_t jc_fieldupd_incrementAndGet(int64_t o, int64_t obj);
+int64_t jc_fieldupd_decrementAndGet(int64_t o, int64_t obj);
+int64_t jc_fieldupd_getAndUpdate_int(int64_t o, int64_t obj, int64_t fn);
+int64_t jc_fieldupd_updateAndGet_int(int64_t o, int64_t obj, int64_t fn);
+int64_t jc_fieldupd_getAndAccumulate_int(int64_t o, int64_t obj, int64_t x, int64_t fn);
+int64_t jc_fieldupd_accumulateAndGet_int(int64_t o, int64_t obj, int64_t x, int64_t fn);
+int64_t jc_fieldupd_getAndUpdate_long(int64_t o, int64_t obj, int64_t fn);
+int64_t jc_fieldupd_updateAndGet_long(int64_t o, int64_t obj, int64_t fn);
+int64_t jc_fieldupd_getAndAccumulate_long(int64_t o, int64_t obj, int64_t x, int64_t fn);
+int64_t jc_fieldupd_accumulateAndGet_long(int64_t o, int64_t obj, int64_t x, int64_t fn);
+int64_t jc_fieldupd_getAndUpdate_ref(int64_t o, int64_t obj, int64_t fn);
+int64_t jc_fieldupd_updateAndGet_ref(int64_t o, int64_t obj, int64_t fn);
+int64_t jc_fieldupd_getAndAccumulate_ref(int64_t o, int64_t obj, int64_t x, int64_t fn);
+int64_t jc_fieldupd_accumulateAndGet_ref(int64_t o, int64_t obj, int64_t x, int64_t fn);
+void jc_aarray_init_len(int64_t o, int32_t len, int32_t kind);
+void jc_aarray_init_copy(int64_t o, int64_t src, int32_t kind);
+int32_t jc_aarray_length(int64_t o);
+int64_t jc_aarray_get(int64_t o, int32_t idx, int32_t kind);
+void jc_aarray_set(int64_t o, int32_t idx, int64_t v, int32_t kind);
+int64_t jc_aarray_getAndSet(int64_t o, int32_t idx, int64_t v, int32_t kind);
+int32_t jc_aarray_cas(int64_t o, int32_t idx, int64_t expect, int64_t update, int32_t kind);
+int64_t jc_aarray_compareExchange(int64_t o, int32_t idx, int64_t expect, int64_t update, int32_t kind);
+int64_t jc_aarray_add(int64_t o, int32_t idx, int64_t delta, int32_t kind, int32_t returnNew);
+int64_t jc_aarray_update(int64_t o, int32_t idx, int64_t fn, int32_t kind, int32_t returnNew);
+int64_t jc_aarray_accumulate(int64_t o, int32_t idx, int64_t x, int64_t fn, int32_t kind, int32_t returnNew);
+int64_t jc_aarray_toString(int64_t o, int32_t kind);
+int64_t jc_varhandle_new_field(int64_t lookup, int64_t cls, int64_t name, int64_t field_type, int32_t is_static);
+int64_t jc_varhandle_new_array(int64_t array_cls);
+int64_t jc_methodhandles_lookup(void);
+int64_t jc_varhandle_op(int64_t o, int64_t a0, int64_t a1, int64_t a2, int64_t a3, int32_t op, const char *desc);
+void jc_varhandle_fence(void);
+
 int64_t jc_atomic_get(int64_t o);
 void jc_atomic_set(int64_t o, int64_t v);
 int64_t jc_atomic_getAndSet(int64_t o, int64_t v);
@@ -3676,6 +3778,13 @@ void *jc_bb_write_ptr(int64_t o, int32_t *maxOut);
 void *jc_bb_read_ptr(int64_t o, int32_t *maxOut);
 void jc_bb_commit_write(int64_t o, int32_t n);
 
+/* XML/JAXP runtime dispatch */
+int64_t jc_xml_ref(int64_t self, int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f, int32_t op);
+int32_t jc_xml_int(int64_t self, int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f, int32_t op);
+int64_t jc_xml_sref(int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f, int32_t op);
+int32_t jc_xml_sint(int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f, int32_t op);
+int64_t jc_xml_const_string(int32_t id);
+int64_t jc_xml_qname_const(int32_t id);
 
 /* W4 core helper breadth runtime surface */
 int32_t jc_natural_compare(int64_t a, int64_t b);
