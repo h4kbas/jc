@@ -4746,6 +4746,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		m.Extern(f.name, f.ret, f.params, false)
 	}
 	declareCompatRuntime(m)
+	declareCryptoRuntime(m)
 }
 
 func (w *World) classIndex() map[string]int {
