@@ -91,6 +91,8 @@ public class CoreHelpers {
         Arrays.fill(bf, 1, 3, true);
         System.out.println("afill=" + Arrays.toString(fill) + " " + Arrays.toString(fullFill) + " " + new String(cf)
                 + " " + Arrays.toString(bf));
+        try { Arrays.fill(fill, 2, 1, 0); System.out.println("fillBad"); }
+        catch (IllegalArgumentException e) { System.out.println("fillBad=IAE"); }
         int[] sorted = new int[]{2, 4, 6, 8};
         System.out.println("abs=" + Arrays.binarySearch(sorted, 6) + "," + Arrays.binarySearch(sorted, 5)
                 + "," + Arrays.binarySearch(sorted, 1, 3, 4)
@@ -152,6 +154,19 @@ public class CoreHelpers {
                 + " region=" + s.regionMatches(true, 0, "hello", 0, 5)
                 + "," + s.regionMatches(6, "World", 0, 5)
                 + " ci=" + s.compareToIgnoreCase("hello world"));
+        System.out.println("uni=" + "\u00e4".compareToIgnoreCase("\u00c4")
+                + "," + "\u0130".compareToIgnoreCase("i")
+                + "," + "\u00e4BC".regionMatches(true, 0, "\u00c4bc", 0, 3)
+                + "," + "\u0130".regionMatches(true, 0, "i", 0, 1)
+                + "," + "\u00e4".equalsIgnoreCase("\u00c4"));
+        String supp = "a\uD83D\uDE00b";
+        System.out.println("supp=" + supp.length() + "," + supp.lastIndexOf(0x1F600)
+                + "," + supp.lastIndexOf(0x1F600, 0) + "," + supp.lastIndexOf(0x1F600, 2)
+                + "," + supp.indexOf(0x1F600) + "," + supp.indexOf(0x1F600, 2));
+        try { "abc".getChars(-1, 2, new char[2], 0); System.out.println("gcSrcBad"); }
+        catch (StringIndexOutOfBoundsException e) { System.out.println("gcSrcBad=SIOOBE"); }
+        try { "abc".getChars(0, 2, new char[1], 0); System.out.println("gcDstBad"); }
+        catch (StringIndexOutOfBoundsException e) { System.out.println("gcDstBad=SIOOBE"); }
         StringBuffer sb = new StringBuffer("ab");
         sb.append('c').append(1).append(2L).append(true).append(1.5f).append(2.5)
                 .append((Object) null).append(new char[]{'x', 'y', 'z'}, 1, 2)
@@ -183,6 +198,13 @@ public class CoreHelpers {
         sbd.getChars(1, 3, sd, 0);
         System.out.println("sbd=" + sbd + " len=" + sbd.length() + " g=" + new String(sd)
                 + " cp=" + sbd.codePointCount(0, sbd.length()) + " off=" + sbd.offsetByCodePoints(0, 2));
+        System.out.println("obcpSupp=" + new StringBuilder("a\uD83D\uDE00b").offsetByCodePoints(1, 1));
+        try { new StringBuilder("abc").offsetByCodePoints(0, 4); System.out.println("obcpHighBad"); }
+        catch (IndexOutOfBoundsException e) { System.out.println("obcpHigh=IOOBE"); }
+        try { new StringBuffer("abc").offsetByCodePoints(2, -3); System.out.println("obcpLowBad"); }
+        catch (IndexOutOfBoundsException e) { System.out.println("obcpLow=IOOBE"); }
+        try { new StringBuilder("abc").offsetByCodePoints(5, 0); System.out.println("obcpIdxBad"); }
+        catch (IndexOutOfBoundsException e) { System.out.println("obcpIdx=IOOBE"); }
     }
 
     static void langChecks() {
@@ -218,12 +240,26 @@ public class CoreHelpers {
                 + " filter=" + some.filter(x -> x.startsWith("a")).isPresent()
                 + "," + some.filter(x -> x.startsWith("z")).isPresent()
                 + " id=" + id.apply("same"));
+        try { none.map(null); System.out.println("mapNullBad"); }
+        catch (NullPointerException e) { System.out.println("mapNull=NPE"); }
+        try { none.filter(null); System.out.println("filterNullBad"); }
+        catch (NullPointerException e) { System.out.println("filterNull=NPE"); }
         StringJoiner sj = new StringJoiner(",", "[", "]");
         sj.add("a").add("b");
         StringJoiner sj2 = new StringJoiner("-");
         sj2.add("c");
         sj.merge(sj2);
         System.out.println("sj=" + sj + " len=" + sj.length());
+        StringJoiner mergeEmpty = new StringJoiner(",");
+        mergeEmpty.add("x");
+        StringJoiner otherEmpty = new StringJoiner(";");
+        otherEmpty.setEmptyValue("EMPTY");
+        mergeEmpty.merge(otherEmpty);
+        StringJoiner mergeWrapped = new StringJoiner(",", "[", "]");
+        mergeWrapped.merge(new StringJoiner("-", "<", ">").add("y").add("z"));
+        StringJoiner mergeIntoEmpty = new StringJoiner(",", "[", "]");
+        mergeIntoEmpty.merge(new StringJoiner("-", "<", ">").add("y"));
+        System.out.println("sjmerge=" + mergeEmpty + "|" + mergeWrapped + "|" + mergeIntoEmpty);
         StringJoiner empty = new StringJoiner(",");
         empty.setEmptyValue("none");
         System.out.println("sjempty=" + empty + " " + new StringJoiner(",").toString());

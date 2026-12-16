@@ -1684,7 +1684,16 @@ static jc_string *as_str(int64_t s) {
 
 int32_t jc_str_indexOf_char(int64_t s, int32_t ch, int32_t from) {
   jc_string *str = as_str(s);
+  if (ch < 0 || ch > 0x10FFFF) return -1;
   if (from < 0) from = 0;
+  if (ch >= 0x10000) {
+    uint16_t hi = (uint16_t)(0xD800 + ((ch - 0x10000) >> 10));
+    uint16_t lo = (uint16_t)(0xDC00 + ((ch - 0x10000) & 0x3FF));
+    for (int32_t i = from; i + 1 < str->length; i++) {
+      if (str->chars[i] == hi && str->chars[i + 1] == lo) return i;
+    }
+    return -1;
+  }
   for (int32_t i = from; i < str->length; i++) {
     if (str->chars[i] == (uint16_t)ch) return i;
   }
@@ -1719,11 +1728,11 @@ int32_t jc_str_equalsIgnoreCase(int64_t a, int64_t b) {
   jc_string *y = (jc_string *)(intptr_t)b;
   if (x->length != y->length) return 0;
   for (int32_t i = 0; i < x->length; i++) {
-    uint32_t ca = x->chars[i], cb = y->chars[i];
+    uint16_t ca = x->chars[i], cb = y->chars[i];
     if (ca == cb) continue;
-    if (ca < 128 && cb < 128) {
-      if (tolower((int)ca) == tolower((int)cb)) continue;
-    }
+    uint32_t ua = jc_unicode_upper(ca), ub = jc_unicode_upper(cb);
+    if (ua == ub) continue;
+    if (jc_unicode_lower(ua) == jc_unicode_lower(ub)) continue;
     return 0;
   }
   return 1;
@@ -7056,11 +7065,7 @@ int64_t jc_optional_toString(int64_t o) {
 int32_t jc_string_contains(int64_t s, int64_t sub) { return jc_str_indexOf_str(s, sub, 0) >= 0; }
 
 int32_t jc_string_lastIndexOf_char(int64_t s, int32_t ch) {
-  jc_string *str = as_str(s);
-  for (int32_t i = str->length - 1; i >= 0; i--) {
-    if (str->chars[i] == (uint16_t)ch) return i;
-  }
-  return -1;
+  return jc_str_lastIndexOf_char_from(s, ch, 0x7fffffff);
 }
 
 int32_t jc_string_lastIndexOf_str(int64_t s, int64_t sub) {

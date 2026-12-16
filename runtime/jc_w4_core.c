@@ -203,7 +203,12 @@ int64_t jc_arrays_deep_to_string(int64_t a) {
 void jc_arrays_fill_range(void *a, int32_t from, int32_t to, int64_t v, int32_t kind) {
   if (a == NULL) jc_throw_null();
   jc_array *arr = (jc_array *)a;
-  if (from < 0 || to > arr->length || from > to) {
+  if (from > to) {
+    char msg[96];
+    snprintf(msg, sizeof msg, "fromIndex(%d) > toIndex(%d)", from, to);
+    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), msg);
+  }
+  if (from < 0 || to > arr->length) {
     jc_throw_class(jc_class_for_name("java/lang/ArrayIndexOutOfBoundsException"), "range");
   }
   for (int32_t i = from; i < to; i++) w4_elem_set(arr, i, v, kind);
@@ -395,9 +400,9 @@ int64_t jc_function_identity(void) {
 
 int64_t jc_optional_map(int64_t o, int64_t fn) {
   if (o == 0) jc_throw_null();
+  if (fn == 0) jc_throw_null();
   int64_t v = *(int64_t *)((char *)(intptr_t)o + 8);
   if (v == 0) return jc_optional_empty();
-  if (fn == 0) jc_throw_null();
   void *f = jc_itab_lookup(jc_class_of(fn), jc_class_for_name("java/util/function/Function"),
                            "apply", "(Ljava/lang/Object;)Ljava/lang/Object;");
   int64_t r = ((int64_t (*)(int64_t, int64_t))f)(fn, v);
@@ -406,9 +411,9 @@ int64_t jc_optional_map(int64_t o, int64_t fn) {
 
 int64_t jc_optional_filter(int64_t o, int64_t pred) {
   if (o == 0) jc_throw_null();
+  if (pred == 0) jc_throw_null();
   int64_t v = *(int64_t *)((char *)(intptr_t)o + 8);
   if (v == 0) return o;
-  if (pred == 0) jc_throw_null();
   void *f = jc_itab_lookup(jc_class_of(pred), jc_class_for_name("java/util/function/Predicate"),
                            "test", "(Ljava/lang/Object;)Z");
   int32_t ok = ((int32_t (*)(int64_t, int64_t))f)(pred, v) != 0;
@@ -482,13 +487,11 @@ void jc_sj_setEmptyValue(int64_t o, int64_t seq) {
 }
 
 void jc_sj_merge(int64_t o, int64_t other) {
-  jc_sj *a = sj_of(o), *b = sj_of(other);
+  jc_sj *b = sj_of(other);
+  sj_of(o);
   if (b->has_value) {
     jc_sj_add(o, jc_sb_to_string(b->sb));
-  } else if (b->empty_value != 0) {
-    jc_sj_add(o, b->empty_value);
   }
-  (void)a;
 }
 
 /* ------------------------------------------------------------ UUID */
@@ -749,23 +752,41 @@ int32_t jc_stack_search(int64_t li, int64_t v) {
 
 /* ------------------------------------------------------- String / StringBuilder */
 
+static void w4_throw_sioobe(const char *msg) {
+  jc_throw_class(jc_class_for_name("java/lang/StringIndexOutOfBoundsException"), msg);
+}
+
 void jc_str_getChars(int64_t s, int32_t srcBegin, int32_t srcEnd, int64_t dst, int32_t dstBegin) {
   if (s == 0 || dst == 0) jc_throw_null();
   jc_string *str = (jc_string *)(intptr_t)s;
   jc_array *a = (jc_array *)(intptr_t)dst;
-  if (srcBegin < 0 || srcEnd > str->length || srcBegin > srcEnd) jc_throw_aioobe();
+  if (srcBegin < 0 || srcEnd > str->length || srcBegin > srcEnd) w4_throw_sioobe("range");
   int32_t n = srcEnd - srcBegin;
-  if (dstBegin < 0 || dstBegin + n > a->length) jc_throw_aioobe();
+  if (dstBegin < 0 || dstBegin > a->length - n) w4_throw_sioobe("range");
   uint16_t *out = (uint16_t *)a->data;
   for (int32_t i = 0; i < n; i++) out[dstBegin + i] = str->chars[srcBegin + i];
 }
 
+static uint16_t w4_cp_high(int32_t ch) { return (uint16_t)(0xD800 + ((ch - 0x10000) >> 10)); }
+static uint16_t w4_cp_low(int32_t ch) { return (uint16_t)(0xDC00 + ((ch - 0x10000) & 0x3FF)); }
+
 int32_t jc_str_lastIndexOf_char_from(int64_t s, int32_t ch, int32_t from) {
   if (s == 0) jc_throw_null();
+  if (ch < 0 || ch > 0x10FFFF || from < 0) return -1;
   jc_string *str = (jc_string *)(intptr_t)s;
-  if (from < 0) return -1;
-  if (from >= str->length) from = str->length - 1;
-  for (int32_t i = from; i >= 0; i--) if (str->chars[i] == (uint16_t)ch) return i;
+  if (ch >= 0x10000) {
+    uint16_t hi = w4_cp_high(ch), lo = w4_cp_low(ch);
+    int32_t start = str->length - 2;
+    if (from < start) start = from;
+    for (int32_t i = start; i >= 0; i--) {
+      if (str->chars[i] == hi && str->chars[i + 1] == lo) return i;
+    }
+    return -1;
+  }
+  uint16_t c = (uint16_t)ch;
+  int32_t start = str->length - 1;
+  if (from < start) start = from;
+  for (int32_t i = start; i >= 0; i--) if (str->chars[i] == c) return i;
   return -1;
 }
 
@@ -785,14 +806,19 @@ int32_t jc_str_lastIndexOf_str_from(int64_t s, int64_t sub, int32_t from) {
   return -1;
 }
 
+static int32_t w4_case_equal(uint16_t a, uint16_t b) {
+  if (a == b) return 1;
+  uint32_t ua = jc_unicode_upper(a), ub = jc_unicode_upper(b);
+  if (ua == ub) return 1;
+  return jc_unicode_lower(ua) == jc_unicode_lower(ub);
+}
+
 static int32_t w4_region_same(jc_string *x, int32_t toff, jc_string *y, int32_t ooff, int32_t len, int32_t ignore) {
-  if (toff < 0 || ooff < 0 || len < 0 || toff + len > x->length || ooff + len > y->length) return 0;
+  if (toff < 0 || ooff < 0 || len < 0 || toff > x->length - len || ooff > y->length - len) return 0;
   for (int32_t i = 0; i < len; i++) {
     uint16_t a = x->chars[toff + i], b = y->chars[ooff + i];
     if (a == b) continue;
-    if (ignore) {
-      if (a < 128 && b < 128 && tolower((int)a) == tolower((int)b)) continue;
-    }
+    if (ignore && w4_case_equal(a, b)) continue;
     return 0;
   }
   return 1;
@@ -829,9 +855,12 @@ int32_t jc_str_compareToIgnoreCase(int64_t a, int64_t b) {
   int32_t n = x->length < y->length ? x->length : y->length;
   for (int32_t i = 0; i < n; i++) {
     uint16_t ca = x->chars[i], cb = y->chars[i];
-    if (ca != cb) {
-      if (ca < 128 && cb < 128) ca = (uint16_t)tolower((int)ca), cb = (uint16_t)tolower((int)cb);
-      if (ca != cb) return (int32_t)ca - (int32_t)cb;
+    if (ca != cb && !w4_case_equal(ca, cb)) {
+      uint32_t ua = jc_unicode_upper(ca), ub = jc_unicode_upper(cb);
+      if (ua == ub) continue;
+      ua = jc_unicode_lower(ua);
+      ub = jc_unicode_lower(ub);
+      if (ua != ub) return (int32_t)ua - (int32_t)ub;
     }
   }
   return x->length - y->length;
@@ -934,9 +963,13 @@ void jc_sb_get_chars(int64_t o, int32_t begin, int32_t end, int64_t dst, int32_t
   jc_sb *b = w4_sb(o);
   if (dst == 0) jc_throw_null();
   jc_array *a = (jc_array *)(intptr_t)dst;
-  if (begin < 0 || end > b->len || begin > end) jc_throw_aioobe();
+  if (begin < 0 || end > b->len || begin > end) {
+    jc_throw_class(jc_class_for_name("java/lang/IndexOutOfBoundsException"), "range");
+  }
   int32_t n = end - begin;
-  if (dstBegin < 0 || dstBegin + n > a->length) jc_throw_aioobe();
+  if (dstBegin < 0 || dstBegin > a->length - n) {
+    jc_throw_class(jc_class_for_name("java/lang/IndexOutOfBoundsException"), "range");
+  }
   uint16_t *out = (uint16_t *)a->data;
   for (int32_t i = 0; i < n; i++) out[dstBegin + i] = b->data[begin + i];
 }
@@ -969,40 +1002,68 @@ int32_t jc_sb_code_point_count(int64_t o, int32_t begin, int32_t end) {
 
 int32_t jc_sb_offset_by_code_points(int64_t o, int32_t idx, int32_t offset) {
   jc_sb *b = w4_sb(o);
-  w4_sb_check(b, idx, b->len);
-  int32_t i = idx;
-  if (offset > 0) {
-    for (int32_t k = 0; k < offset && i < b->len; k++) {
-      uint16_t c = b->data[i++];
-      if (c >= 0xD800 && c <= 0xDBFF && i < b->len) {
-        uint16_t d = b->data[i];
-        if (d >= 0xDC00 && d <= 0xDFFF) i++;
+  if (idx < 0 || idx > b->len) {
+    jc_throw_class(jc_class_for_name("java/lang/IndexOutOfBoundsException"), "index");
+  }
+  int32_t x = idx;
+  if (offset >= 0) {
+    int32_t i;
+    for (i = 0; x < b->len && i < offset; i++) {
+      uint16_t c = b->data[x++];
+      if (c >= 0xD800 && c <= 0xDBFF && x < b->len) {
+        uint16_t d = b->data[x];
+        if (d >= 0xDC00 && d <= 0xDFFF) x++;
       }
+    }
+    if (i < offset) {
+      jc_throw_class(jc_class_for_name("java/lang/IndexOutOfBoundsException"), "offset");
     }
   } else {
-    for (int32_t k = 0; k < -offset && i > 0; k++) {
-      uint16_t c = b->data[--i];
-      if (c >= 0xDC00 && c <= 0xDFFF && i > 0) {
-        uint16_t h = b->data[i - 1];
-        if (h >= 0xD800 && h <= 0xDBFF) i--;
+    int32_t i;
+    for (i = offset; x > 0 && i < 0; i++) {
+      uint16_t c = b->data[--x];
+      if (c >= 0xDC00 && c <= 0xDFFF && x > 0) {
+        uint16_t h = b->data[x - 1];
+        if (h >= 0xD800 && h <= 0xDBFF) x--;
       }
     }
+    if (i < 0) {
+      jc_throw_class(jc_class_for_name("java/lang/IndexOutOfBoundsException"), "offset");
+    }
   }
-  return i;
+  return x;
 }
 
 int32_t jc_sb_index_of_char(int64_t o, int32_t ch, int32_t from) {
   jc_sb *b = w4_sb(o);
+  if (ch < 0 || ch > 0x10FFFF) return -1;
   if (from < 0) from = 0;
+  if (ch >= 0x10000) {
+    uint16_t hi = w4_cp_high(ch), lo = w4_cp_low(ch);
+    for (int32_t i = from; i + 1 < b->len; i++) {
+      if (b->data[i] == hi && b->data[i + 1] == lo) return i;
+    }
+    return -1;
+  }
   for (int32_t i = from; i < b->len; i++) if (b->data[i] == (uint16_t)ch) return i;
   return -1;
 }
 
 int32_t jc_sb_last_index_of_char(int64_t o, int32_t ch, int32_t from) {
   jc_sb *b = w4_sb(o);
-  if (from < 0) return -1;
-  if (from >= b->len) from = b->len - 1;
-  for (int32_t i = from; i >= 0; i--) if (b->data[i] == (uint16_t)ch) return i;
+  if (ch < 0 || ch > 0x10FFFF || from < 0) return -1;
+  if (ch >= 0x10000) {
+    uint16_t hi = w4_cp_high(ch), lo = w4_cp_low(ch);
+    int32_t start = b->len - 2;
+    if (from < start) start = from;
+    for (int32_t i = start; i >= 0; i--) {
+      if (b->data[i] == hi && b->data[i + 1] == lo) return i;
+    }
+    return -1;
+  }
+  int32_t start = b->len - 1;
+  if (from < start) start = from;
+  for (int32_t i = start; i >= 0; i--) if (b->data[i] == (uint16_t)ch) return i;
   return -1;
 }
 
