@@ -418,13 +418,15 @@ fmt=2023-11-15 09:13:20 2023 123
 fmt2=01/01/70 10:00 Sun
 ```
 
-`SimpleDateFormat` converts epoch millis through `localtime_r`/`gmtime_r`
-(UTC zones detected by name), formats the numeric pattern subset and parses it
-back with 4-digit (`y`) or 2-digit (`yy`) years. `DecimalFormat` parses the
-pattern into prefix/suffix, integer/fraction placeholders, grouping and percent
-flags; formatting uses `%.*f` (IEEE half-even, matching
-`RoundingMode.HALF_EVEN`) and trims fraction zeros down to the minimum.
-`TestCorpus/DateText` requires byte-identical output from HotSpot with
+`SimpleDateFormat` converts epoch millis through the tzdb helpers, formats the
+full pattern-letter surface and parses dates, localized names, numeric offsets
+and time zones via `ParsePosition`/`ParseException`. `DecimalFormat` supports
+positive/negative subpatterns, grouping, percent/per-mille, currency,
+scientific notation, custom symbols, localized patterns, all rounding modes and
+preserves `FieldPosition`/`AttributedCharacterIterator` attributes.
+`ChoiceFormat`, `MessageFormat`, `AttributedString` and `AttributedCharacterIterator`
+round out the `java.text` surface. `TestCorpus/DateText` and
+`TestCorpus/FormattingText` require byte-identical output from HotSpot with
 `Locale.US`, including the default-timezone lines.
 
 ## java.time core (W4)
@@ -539,6 +541,52 @@ embedded from the build classpath carry their `file:`/`jar:file:` origin URL so
 `Class.getResource` and `ClassLoader.getResource` return a URL whose stream
 opens while returning the embedded bytes for `getResourceAsStream`.
 `TestClassLoaderHierarchy` compares every printed line with HotSpot.
+
+## Class loading semantics (W5)
+
+```
+$ ./build/jc build -cp helper -main Main -o sem main && ./sem helper helper.jar
+same=false names=Helper/Helper loaders=true/true
+supers=false baseName=Base
+bumps=2,4,2
+statics=4,2/8,7
+staticMethods=14,12/14,12
+cast=ClassCastException
+reg=true
+parallel=true,true sameLoader=true
+pkg=package p name=p sealed=true same=true neq=false
+dup=IllegalArgumentException
+sealed=p.A:A:p:true
+viol=SecurityException
+hi=signed signers=1
+cert=true subj=CN=Test Signer,O=JC,C=US
+loc=file:/tmp/.../plain.jar certs=1
+tampered=SecurityException
+boot=true
+strmod=java.base
+unnamed=true name=null
+cun=true
+find=true all=1
+mod=m named=true layer=true pkg=true desc=m
+class=p.M sameLayer=true hi=hi
+```
+
+Runtime class copies are represented by distinct `jc_class` clones keyed by
+defining loader; static fields are stored per copy and the compiler lowers
+static accesses to loader-aware helpers, with a thread-local active loader
+saved/restored around compiled methods, class initialisers and reflective
+calls. Parallel-capable loaders use per-(loader, class-name) gates, while
+non-parallel loaders serialize by loader. Package metadata and sealing are
+checked when a class is defined (including jar manifest `Sealed` entries).
+Signed jars verify manifest entry digests with SHA-1/256/384/512, parse X.509
+signer certificates and attach `CodeSource`/`ProtectionDomain` metadata.
+Symbolic call/field sites check loader constraints before use, raising
+`LinkageError` when signature types resolve to different class copies.
+Module finders parse `module-info.class` from directories and jars and create
+named modules, configurations and layers backed by URL loaders.
+`TestClassLoaderPerLoaderIdentityAndParallel`, `TestPackageSealing`,
+`TestSignedJarClassLoading`, `TestClassLoaderConstraints` and
+`TestModuleLayerLoading` compare output with HotSpot.
 
 ## java.util.concurrent subset (W2 follow-up)
 
@@ -2031,6 +2079,24 @@ links clear). `TestReferencesAndFinalization` checks the whole lifecycle,
 including inherited finalizers, a blocking `ReferenceQueue.remove` on another
 thread, and manual `clear`/`enqueue`.
 
+## Exception and stack conformance
+
+`testdata/corpus/ExceptionConformance.java` runs differentially against
+HotSpot and covers recoverable repeated `StackOverflowError` (including a
+worker thread), deterministic `OutOfMemoryError` for arrays beyond the VM
+limit, helpful `NullPointerException` messages for field/array/invoke/
+throw/monitor sites, exact `ArrayIndexOutOfBoundsException`,
+`StringIndexOutOfBoundsException`, `NegativeArraySizeException`,
+`ClassCastException`, `ArrayStoreException` and `NumberFormatException`
+texts, multi-catch precise rethrow with finally, and finally completion paths.
+`TestExceptionHugeTable` builds a method with well over a thousand exception
+table entries and compares with HotSpot; `TestExceptionFinalizerSemantics`
+verifies finalizer exceptions are discarded, resurrection still works and an
+object is not finalized twice. Native entry stack checks raise
+`StackOverflowError` before the OS guard page, allocation failures and the VM
+array-size limit raise `OutOfMemoryError`, and the runtime bounds the GC heap
+by default (override with `JC_MAX_HEAP`).
+
 ## Bytecode verifier (W1)
 
 `internal/compile/verify.go` validates methods before lowering. For class-file
@@ -2367,8 +2433,103 @@ constructors, and computes array modifiers from component visibility.
 `TestCorpus/Nestmates` and `TestReflectionProtectedAccess` compare every
 line with HotSpot.
 
+## Reflection records, parameter names and type mirrors (W5)
+
+```
+$ javac --release 17 -parameters -d probe probe/ParameterProbe.java
+$ ./build/jc build -release 17 -cp probe -o /tmp/param probe/ParameterProbe.class && /tmp/param
+```
+
+`Class.isRecord`/`getRecordComponents` expose `Record` class-file metadata
+through `RecordComponent` (`getName`, `getType`, `getGenericType`,
+`getGenericSignature`, `getAccessor`, `getDeclaringRecord`, annotation and
+`AnnotatedType` queries). Record-component declaration and type-use annotations
+are indexed with their own context so they stay separate from the backing
+field; generic signatures are reflected through the existing `Type` mirror
+graph. `Executable.getParameters` and `getParameterAnnotations` share
+`MethodParameters` metadata (names when `javac -parameters` is used, access
+flags otherwise), with implicit leading constructor parameters aligned to
+descriptor indices. `TypeVariable.getGenericDeclaration`/`getAnnotatedBounds`,
+`AnnotatedType.getAnnotatedOwnerType`, structural `Type` equality/hashCode and
+the `AccessibleObject.setAccessible(AccessibleObject[], boolean)` overload are
+also covered. `TestCorpus/ReflectionRecords` and
+`TestReflectionParameterNamesAndRecords` compare every line with HotSpot.
+
 ## XML stack
 
 `testdata/corpus/XmlStack.java` and `testdata/corpus/XmlCrypto.java`
 compare DOM/SAX/StAX parsing, XPath, XSLT, schema validation and HMAC XML
 Signature signing/validation byte-for-byte with HotSpot.
+
+## JNI bridge (W7)
+
+`TestJNI` compiles a Java program and a shared C library against the JDK
+`jni.h`, loads it with `System.loadLibrary` through `java.library.path`, and
+compares every output line with HotSpot. It covers `JNI_OnLoad` +
+`RegisterNatives`, short/long symbol names including overloaded natives, the
+`JNIEnv` method/field/array/string tables, `NewObject` constructors, virtual
+upcalls and exceptions left pending across native calls, local/global
+references and `MonitorEnter`/`MonitorExit`:
+
+```
+map=libjnitest.so
+add=42
+mix=269
+greeting=hi world
+unicode=hi wörld
+primitives=92.75
+primUpcall=92.75
+squares=0,1,4,9
+arrays=218
+refs=true
+callback=53
+registered=22
+overload=104,220
+object=40
+join=a:4+b:6
+objectArray=xy
+string=bc:abc:abc:3
+counter=5,base=13
+throwIt=boom
+upcallCatch=7
+propagate=upcall-6
+monitor=true
+instance=3
+```
+
+`TestJNIAdvanced` extends the differential compare with weak-global-reference
+clearing after GC, distinct local/global handle identity, local frame stress,
+primitive-array/string critical sections, `Throw` with an existing throwable,
+`RegisterNatives`/`UnregisterNatives` around a symbol-free native, the
+`FromReflected*`/`ToReflected*` bridges, direct `ByteBuffer` address/capacity
+and JavaVM `GetEnv`, plus `JNI_OnLoad` failure. `TestJNIDefineClass` compares
+JNI `DefineClass` with HotSpot for named/derived names, custom and null loaders,
+duplicate definitions, wrong names and malformed bytes.
+`TestJNIInvocationAPI` checks the exported invocation entry points through
+`dlsym`.
+
+Native calls and upcalls use the portable C ABI classifier/trampoline from W9
+(the libffi role) so no external libffi library is required on the target
+matrix.
+
+## ForkJoinPool and ConcurrentHashMap bulk operations (W2)
+
+`testdata/corpus/ForkJoinBulk.java` compares with HotSpot. It covers
+`ForkJoinPool.commonPool()` and a custom `ForkJoinPool(2)`, `RecursiveTask`
+sums with `fork`/`compute`/`join`, `RecursiveAction` with `invokeAll`,
+`ForkJoinTask.invokeAll`, `submit(Callable)`/`submit(Runnable, result)`, and
+exception propagation through `invoke`. Forked tasks run on the pool's worker
+threads through the shared executor queue; a thread waiting in `join` drains
+queued tasks itself so `parallelism=1` or nested joins cannot deadlock.
+Exceptions captured from `compute` are stored on the task and rethrown by
+`join`/`invoke` (and wrapped as `ExecutionException` by `Future.get`).
+
+The CHM bulk helpers snapshot key/value pairs under the global CHM mutex and
+run all user callbacks outside it, so callbacks may mutate the map without
+deadlocking. `forEachEntry`/`searchEntries`/`reduceEntries` materialize
+`Map.Entry` objects whose `setValue` updates the backing CHM through its locked
+path. The corpus checks `reduce`/`reduceKeys`/`reduceValues`/`reduceEntries`
+(transformer and direct), `reduceToInt` plus key/value/entry `Long`/`Double`
+variants, `forEach`/`forEachKey`/`forEachValue`/`forEachEntry` (including
+transformer overloads), `search`/`searchKeys`/`searchValues`/`searchEntries`,
+and empty-map results.

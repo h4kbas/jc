@@ -235,8 +235,11 @@ Implemented as runtime intrinsics today:
   normalization/resolve/relativize, `PathMatcher` glob/regex, symbolic links,
   `BasicFileAttributes`/`PosixFileAttributes`/`DosFileAttributes`, POSIX
   permissions, `FileTime`, attribute views, and the default polling
-  `WatchService`), `FileSystem`/`FileSystems`, charsets,
-  `ByteBuffer` primitives and byte order, `java.util.Base64`
+  `WatchService`), `FileSystem`/`FileSystems`, `FileSystemProvider` and the
+  default file provider, `jdk.zipfs` `jar:` filesystems (create/open/close,
+  ZipPath, `Files` operations, glob matchers, persisted archives),
+  `DirectoryStream`/`SeekableByteChannel`, charsets, `ByteBuffer` primitives
+  and byte order, `java.util.Base64`
 - `java.util.zip` `CRC32`/`Adler32` checksums, `Deflater`/`Inflater`
   (levels/strategies/dictionaries, stored/fixed/dynamic Huffman),
   `InflaterInputStream`/`GZIPInputStream`, `GZIPOutputStream`,
@@ -250,15 +253,17 @@ Implemented as runtime intrinsics today:
 - `java.util.concurrent` subset: atomics, `ReentrantLock`/`ReadWriteLock`,
   `Semaphore`, `CyclicBarrier`, `Condition`, `ArrayBlockingQueue`/
   `LinkedBlockingQueue`, `LinkedBlockingDeque`, `PriorityBlockingQueue`,
-  `SynchronousQueue`, `ConcurrentHashMap` compute family, failed
+  `SynchronousQueue`, `ConcurrentHashMap` compute family and bulk
+  forEach/search/reduce operations, failed
   `CompletableFuture` stages (`exceptionally`, `handle`, `whenComplete`),
   `ThreadLocal`, `TimeUnit`, `ConcurrentHashMap`, `ConcurrentLinkedQueue`,
   `Executors` pools, `ExecutorService`, `Future`, `Callable`,
   `CountDownLatch`, `CompletableFuture`/`CompletionStage` combinators,
   timeouts, cancellation, delayed/custom executors, `Phaser`, `Exchanger`,
   `LinkedTransferQueue`, `DelayQueue`, `ConcurrentSkipListMap`/`Set`,
-  `CopyOnWriteArrayList`/`Set`, `ScheduledExecutorService` and
-  `ExecutorCompletionService`
+  `CopyOnWriteArrayList`/`Set`, `ScheduledExecutorService`,
+  `ExecutorCompletionService`, and `ForkJoinPool`/`ForkJoinTask`/
+  `RecursiveTask`/`RecursiveAction` (including `commonPool()`)
 - Classpath resources (embedded at compile time from the classpath entries),
   `Class.getResourceAsStream`, `ClassLoader.getResourceAsStream`,
   `java.util.Properties`, and `java.util.ServiceLoader` from
@@ -270,6 +275,18 @@ Implemented as runtime intrinsics today:
   are not matched; classes not in the compiled closure are invisible;
   reflection-only bodies that need unsupported JDK APIs become throwing stubs;
   a generated proxy implements every interface in the world)
+- JNI bridge: `System.load`/`loadLibrary`/`mapLibraryName`, native method
+  trampolines with short/long symbol resolution, `JNI_OnLoad` and
+  `RegisterNatives`/`UnregisterNatives`, the standard `JNIEnv`
+  table (classes, methods/constructors, fields, objects, strings, primitive
+  and object arrays, critical array/string sections, monitors, reflection
+  IDs and direct `ByteBuffer`s), handle-based local/global/weak references,
+  native-to-Java upcalls including constructors and virtual dispatch, pending
+  exceptions (`Throw`/`ThrowNew`, `ExceptionCheck`, `ExceptionOccurred`,
+  `ExceptionClear`), and the exported invocation API entry points
+  (`JNI_CreateJavaVM`, `JNI_GetCreatedJavaVMs`,
+  `JNI_GetDefaultJavaVMInitArgs`). Calls use the portable C ABI trampoline
+  from W9 rather than an external libffi dependency.
 - Lambdas, method references and constructor references through
   `LambdaMetafactory`; `String` concatenation through `StringConcatFactory`
   on `--release 9` and newer
@@ -438,10 +455,9 @@ as per-target workflow artifacts.
 - Monitors live in a runtime side table keyed by object address; `synchronized`
   blocks and methods, `wait`/`notify` and cross-thread locking work. Executors,
   futures, `CompletableFuture` chains and `CountDownLatch` exist, as do
-  atomics, `ReentrantLock`/`ReadWriteLock`, `ThreadLocal`, `ConcurrentHashMap`
-  and `ConcurrentLinkedQueue`, plus `Semaphore`, `CyclicBarrier`, `Condition`
-  and the blocking queues/deques. `ForkJoinPool` and `ConcurrentHashMap` bulk
-  methods do not. Parallel streams are accepted but evaluated eagerly on one
+  atomics, `ReentrantLock`/`ReadWriteLock`, `ThreadLocal`, `ConcurrentHashMap`,
+  `ConcurrentLinkedQueue`, `ForkJoinPool`/`ForkJoinTask` and the blocking
+  queues/deques. Parallel streams are accepted but evaluated eagerly on one
   thread (results match the JVM).
 - The native containers are approximations: `TreeMap` range views are snapshot
   copies (writes through a view do not update the backing map),
@@ -456,6 +472,12 @@ as per-target workflow artifacts.
 - Reflection covers compiled classes: lookup, invocation, parameter/return/field
   types and primitive `Class` objects (`int.class`, `Integer.TYPE`); custom
   class loaders stay unsupported.
+- JNI libraries resolve symbols from the shared objects loaded by
+  `System.load`/`loadLibrary`; `DefineClass` honors the supplied loader for
+  classes present in the compiled image, and native direct `ByteBuffer`s use
+  host memory supplied by the library. Native calls require a host with a
+  compiled jc ABI trampoline (x86_64, ARM64, RISC-V); classes and fields
+  visible through `JNIEnv` are those in the compiled world.
 - Stack traces include class, method, file and line for program frames
   (`getStackTrace`/`printStackTrace`); frames inside the JVM runtime are absent.
 - `RandomAccessFile` and `FileChannel` (over a `RandomAccessFile`) cover

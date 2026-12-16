@@ -40,12 +40,14 @@ fallback that makes 100% coverage achievable.
 | Unicode text APIs | done (W4: full `Character` Unicode properties, numeric/type/directionality/code point/surrogate APIs; `String` Unicode case/locale conversion, caseless comparison/region matching and code point APIs; `java.text.Normalizer` NFC/NFD/NFKC/NFKD with canonical ordering/composition; regex Unicode categories across supplementary code points) |
 | Big-number arithmetic | done (W4: `BigInteger` parse/format/radix/bytes, arithmetic, `modPow`/`modInverse`/`gcd`, bit operations; `BigDecimal` `MathContext`/`precision`/`ulp`/`pow`/`sqrt`/`divideAndRemainder` and rounding edge cases) |
 | Streams and priority queue | done (W4: eager `Stream`/`IntStream` subset, `Collectors`, `PriorityQueue`) |
-| Date and number text | done (W4: `java.util.Date`, `TimeZone` with tzdb, `SimpleDateFormat` format/parse, `DecimalFormat`/`NumberFormat`, Formatter `%t`) |
+| Date and number text | done (W4: `java.util.Date`, `TimeZone` with tzdb, complete `SimpleDateFormat`/`DateFormat`, `DecimalFormat`/`NumberFormat` full patterns, `ChoiceFormat`, `MessageFormat`, `ParsePosition`, `FieldPosition`, `AttributedString`/`AttributedCharacterIterator`, Formatter `%t`) |
 | Locale, bundles, calendar and collation | done (W4: `Locale`, `Currency`, `ResourceBundle`/`PropertyResourceBundle`/`ListResourceBundle`/`Control`, `GregorianCalendar`, `Collator`/`CollationKey`, `BreakIterator`, `DateFormatSymbols`/`DecimalFormatSymbols`, CLDR/localedata bundle) |
 | `java.time` core | done (W4: `LocalDate`, `LocalTime`, `LocalDateTime`, `Instant`, `Duration`, `Month`/`DayOfWeek`, `DateTimeFormatter` patterns + ISO constants) |
+| `java.util.logging` | done (W4: `LogManager` configuration properties, logger hierarchy/levels, `LogRecord`, console/stream/file/socket/memory handlers, `SimpleFormatter`/`XMLFormatter`, filters, custom handler/formatter/filter subclasses, `ErrorManager`, `LoggingMXBean`) |
 | Reflection (first slice) | done (W5: `Class.forName`, declared method/field/constructor lookup, `Method.invoke`, `Constructor.newInstance`, `Field` get/set, `Modifier`, `Proxy`/`InvocationHandler`, runtime annotations, class-init on active reflection use) |
 | Resources and `ServiceLoader` | done (W5/W3: classpath resources embedded at compile time, `getResourceAsStream`, `java.util.Properties`, `ServiceLoader` from `META-INF/services`) |
 | ClassLoader hierarchy and URL/jar loaders | done (W5: custom `ClassLoader` subclasses with parent delegation and overridable `loadClass`/`findClass`/resource methods, `defineClass` validation and duplicate detection, `URLClassLoader` over directories and jars, `Class.getResource`, cross-loader `getResource*`/`getResources`) |
+| Class loading semantics | done (W5: per-loader class identity and loader-scoped statics, parallel-capable loaders, package sealing, signed JAR digest/signer metadata, loader constraints, module layer loading) |
 | Concurrency primitives | done (W2 follow-up: `Executors` pools, `ExecutorService`/`Future`/`CountDownLatch`, complete `CompletableFuture`/`CompletionStage` combinators, timeouts, cancellation, delayed/custom executors, atomics, `ReentrantLock`/`ReadWriteLock`, `ThreadLocal`, `TimeUnit`, `ConcurrentHashMap`, `ConcurrentLinkedQueue`) |
 | Concurrency utilities | done (W2: `Phaser`, `Exchanger`, `LinkedTransferQueue`, `DelayQueue`, `ConcurrentSkipListMap`/`Set`, `CopyOnWriteArrayList`/`Set`, `ScheduledExecutorService`, `ExecutorCompletionService`) |
 | Networking (first slice) | done (W6: `Socket`/`ServerSocket` TCP, socket streams, timeouts, `InetAddress`, `URL`/`HttpURLConnection` HTTP/1.1 client with redirects, proxies, error streams and chunked/fixed streaming uploads; no TLS) |
@@ -70,6 +72,7 @@ fallback that makes 100% coverage achievable.
 | HTTP redirects, proxies, chunked uploads | done: follow 3xx `Location` (POST->GET for 301/302/303, preserve for 307), `setInstanceFollowRedirects`, `http.proxyHost`/`http.proxyPort`/`http.nonProxyHosts` + `Proxy`/`Proxy.NO_PROXY`, `setChunkedStreamingMode` and `setFixedLengthStreamingMode`; complete `URLConnection`/`HttpURLConnection` header, error-stream, timeout and streaming surface |
 | Comparator chains | done: `Comparator.comparing`/`comparingInt`/`thenComparing`/`thenComparingInt`/`reversed`, `thenComparing(Comparator)`, downstream key-comparator overloads and `nullsFirst`/`nullsLast` via a generated comparator class, plus `Arrays.sort(T[], Comparator)` |
 | CHM compute family | done: `computeIfAbsent`/`computeIfPresent`/`compute`/`merge`/`replace`/conditional `remove` on `ConcurrentHashMap` |
+| ForkJoinPool and CHM bulk | done: `ForkJoinPool`/`commonPool`/`ForkJoinTask`/`RecursiveTask`/`RecursiveAction` with parallel worker threads and queued-work helping; CHM `forEach*`/`search*`/`reduce*`/`reduceTo*` bulk operations |
 | Exceptional futures | done: `exceptionally`/`handle`/`whenComplete`/`completeExceptionally`; failures propagate through chains and `join` throws `CompletionException` |
 | Handler pc fix | done: intrinsics now record the call-site pc, so exceptions raised inside runtime helpers are caught by the right handler range |
 | Target matrix (W9) | 11 triples: macOS arm64/x86_64, Linux gnu/musl x86_64/aarch64, Windows gnu x86_64/aarch64, FreeBSD x86_64, riscv64 and powerpc64le Linux (RISC-V needs `-target-abi=lp64d`); CI matrix builds `TestCorpus` on every triple, runs host/musl targets, and publishes cross artifacts |
@@ -97,7 +100,8 @@ fallback that makes 100% coverage achievable.
 | Records' generated members | done (W4: `ObjectMethods` lowered to `toString`/`equals`/`hashCode`) |
 | Sealed types and pattern matching | done (W1: `PermittedSubclasses`, `Class.isSealed`/`getPermittedSubclasses`, `instanceof` patterns, switch patterns via `SwitchBootstraps.typeSwitch`/`enumSwitch` with guards, `null`, enum/boxed labels and record deconstruction) |
 | Default/static interface methods | done (W1: default and static interface methods, `invokespecial` class/interface super calls, maximally-specific default resolution, interface/class bridges, default-method interface initialization) |
-| Class loading, general reflection, NIO, sockets, JNI, GUI | **missing** |
+| JNI bridge (W7) | done: `System.load`/`loadLibrary`, host C ABI native trampolines with short/long symbol resolution, `JNI_OnLoad`/`RegisterNatives`/`UnregisterNatives`, `JNIEnv` table including `DefineClass`, reflection bridges and direct buffers, native-to-Java upcalls, pending exceptions, local/global/weak refs, critical sections, monitors and invocation API entry points (`TestJNI`, `TestJNIAdvanced`, `TestJNIDefineClass`, `TestJNIInvocationAPI`); JNA/JDBC/SWT/OpenGL remain W7 follow-ups |
+| Class loading, general reflection, NIO, sockets, GUI | **missing** |
 
 ## Definition of done
 
@@ -318,7 +322,7 @@ Next, in dependency order:
    evaluation.
 2. W5 remainder: `ClassLoader` hierarchy and jar/URL loading, and a class-file
    writer for generated code.
-3. W2 follow-up: `ForkJoinPool`, `Future` cancellation semantics, parallel
+3. W2 follow-up: `Future` cancellation semantics, parallel
    streams.
 4. W6 networking/TLS after that; the corpus grows one program per milestone.
 
@@ -354,17 +358,17 @@ board; todo/backlog columns):
   java.math/Formatter; Locale/ResourceBundle/CLDR/tzdb/collation; complete
   java.text; all charsets + CharsetProvider; remaining java.io classes and
   full serialization protocol; deflate compression + GZIP/Jar streams +
-  zip64/encryption; Process API; FilesystemProvider/ZipFS; native OS watch APIs.
+  zip64/encryption; Process API; custom filesystem providers; native OS watch APIs.
 - **Networking and security**: full URL/URI/URLConnection, java.net.http
   HttpClient + WebSocket, HTTP/2; NIO selectors/memory mapping and
   DatagramChannel; TLS/JSSE + HTTPS (keystores, certs, truststore); JCA crypto
   providers, JCE/JAAS/SASL, SecurityManager/AccessController/Policy, signed
   jars.
-- **JNI and native**: complete JNI spec (JNIEnv table, refs, critical
-  sections, RegisterNatives, JNI_OnLoad), native library extraction/loading,
-  JNA, Foreign Function & Memory API, per-platform C ABI/unwind/varargs/SEH,
-  Windows/macOS/Linux/FreeBSD/Android/iOS specifics, signals/timers/mmap/locks/
-  dlopen.
+- **JNI and native**: runtime-defined bytecode (`DefineClass` beyond the
+  compiled image)/unloading and full
+  native library extraction, JNA, Foreign Function & Memory API, per-platform
+  C ABI/unwind/varargs/SEH, Windows/macOS/Linux/FreeBSD/Android/iOS specifics,
+  signals/timers/mmap/locks/dlopen.
 - **Platform libraries**: java.sql/javax.sql/JDBC drivers, JNDI/RMI
   (distributed GC, registry), JMX and management MXBeans, XML stack
   (DOM/SAX/StAX/XPath/XSLT), java.compiler/javax.tools/annotation processing

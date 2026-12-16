@@ -9,6 +9,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 #ifndef JC_NO_GC
 #include <gc.h>
@@ -60,6 +63,23 @@ typedef struct jc_latch {
   pthread_cond_t cv;
 } jc_latch;
 
+typedef struct jc_fj_task {
+  jc_future fut;
+  int32_t status; /* 0 created, 1 queued, 2 running, 3 finished */
+  int32_t kind;   /* 0 compute, 1 callable, 2 runnable, 3 runnable with result */
+  int64_t pool;
+  int64_t fn;
+  int64_t value;
+} jc_fj_task;
+
+typedef struct jc_fj_pool {
+  jc_executor exec; /* first so ExecutorService helpers work on ForkJoinPool */
+  int32_t steal_count;
+  int32_t _pad;
+} jc_fj_pool;
+
+static JC_THREAD_LOCAL int64_t g_fj_current_pool;
+
 static jc_future *future_of(int64_t o) {
   if (o == 0) jc_throw_null();
   jc_future *f = *(jc_future **)((char *)(intptr_t)o + 8);
@@ -95,6 +115,8 @@ static int is_sched_obj(int64_t o);
 static int is_delayed_obj(int64_t o);
 static int is_internal_exec_obj(int64_t o);
 static void delayed_execute_o(int64_t o, int64_t runnable);
+static int64_t new_fj_pool(int32_t parallelism);
+static void fj_execute_obj(int64_t task_obj);
 static void sched_execute_o(int64_t o, int64_t runnable);
 static int64_t sched_submit_callable_o(int64_t o, int64_t callable);
 static int64_t sched_submit_runnable_o(int64_t o, int64_t runnable);
@@ -250,6 +272,10 @@ static void cf_complete_source_failure(jc_future *target, int64_t err) {
 }
 
 static void run_task(jc_task *task) {
+  if (task->kind == 4) {
+    fj_execute_obj(task->obj);
+    return;
+  }
   if (task->kind == 0 || task->kind == 2 || task->kind == 3) {
     void *fn = jc_itab_lookup(jc_class_of(task->obj), jc_class_for_name("java/lang/Runnable"),
                               "run", "()V");
@@ -266,11 +292,14 @@ static void run_task(jc_task *task) {
 
 static void *worker_main(void *arg) {
   jc_executor *e = (jc_executor *)arg;
+  jc_stack_init_current();
+  jc_safepoint_register_current();
   for (;;) {
     pthread_mutex_lock(&e->mu);
     while (e->size == 0 && !e->shutdown) pthread_cond_wait(&e->cv, &e->mu);
     if (e->shutdown && e->size == 0) {
       pthread_mutex_unlock(&e->mu);
+      jc_safepoint_unregister_current();
       return NULL;
     }
     jc_task task = e->tasks[0];
@@ -281,7 +310,7 @@ static void *worker_main(void *arg) {
     run_task(&task);
     pthread_mutex_lock(&e->mu);
     e->active--;
-    if (e->shutdown && e->size == 0 && e->active == 0) pthread_cond_broadcast(&e->cv);
+    pthread_cond_broadcast(&e->cv);
     pthread_mutex_unlock(&e->mu);
   }
 }
@@ -300,7 +329,7 @@ static int64_t new_executor(int32_t nthreads) {
 int64_t jc_exec_new_fixed(int32_t n) { return new_executor(n); }
 int64_t jc_exec_new_single(void) { return new_executor(1); }
 int64_t jc_exec_new_cached(void) { return new_executor(4); }
-int64_t jc_exec_new_work_stealing(void) { return new_executor(4); }
+int64_t jc_exec_new_work_stealing(void) { return new_fj_pool(0); }
 
 static void ensure_workers(jc_executor *e) {
   if (e->started) return;
@@ -440,6 +469,465 @@ int64_t jc_exec_shutdown_now_list(int64_t o) {
 int32_t jc_exec_isShutdown(int64_t o) {
   if (is_sched_obj(o)) return sched_is_shutdown_o(o);
   return exec_of(o)->shutdown;
+}
+
+/* ---------------------------------------------- ForkJoinPool / ForkJoinTask */
+
+static int32_t fj_default_parallelism(void) {
+#ifndef _WIN32
+  long n = sysconf(_SC_NPROCESSORS_ONLN);
+  if (n > 0) return (int32_t)n;
+#endif
+  return 4;
+}
+
+static jc_fj_pool *fj_pool_of(int64_t o) {
+  if (o == 0) jc_throw_null();
+  jc_fj_pool *p = *(jc_fj_pool **)((char *)(intptr_t)o + 8);
+  if (p == NULL) jc_throw_null();
+  return p;
+}
+
+static void fj_pool_attach(int64_t o, int32_t parallelism) {
+  if (o == 0) jc_throw_null();
+  if (parallelism <= 0) parallelism = fj_default_parallelism();
+  jc_fj_pool *p = (jc_fj_pool *)GC_MALLOC(sizeof(jc_fj_pool));
+  memset(p, 0, sizeof *p);
+  p->exec.nthreads = parallelism;
+  pthread_mutex_init(&p->exec.mu, NULL);
+  pthread_cond_init(&p->exec.cv, NULL);
+  *(jc_fj_pool **)((char *)(intptr_t)o + 8) = p;
+}
+
+static int64_t new_fj_pool(int32_t parallelism) {
+  jc_class *k = jc_class_for_name("java/util/concurrent/ForkJoinPool");
+  jc_object *o = (jc_object *)jc_alloc(k);
+  fj_pool_attach((int64_t)(intptr_t)o, parallelism);
+  return (int64_t)(intptr_t)o;
+}
+
+void jc_fj_pool_init(int64_t o, int32_t parallelism) { fj_pool_attach(o, parallelism); }
+
+void jc_fj_pool_init_full(int64_t o, int32_t parallelism, int64_t factory,
+                          int64_t handler, int32_t async_mode) {
+  (void)factory;
+  (void)handler;
+  (void)async_mode;
+  fj_pool_attach(o, parallelism);
+}
+
+void jc_fj_pool_init_full9(int64_t o, int32_t parallelism, int64_t factory,
+                           int64_t handler, int32_t async_mode, int32_t min_runnable,
+                           int64_t spare_factory, int32_t max_spares, int64_t keep_alive,
+                           int64_t unit) {
+  (void)factory;
+  (void)handler;
+  (void)async_mode;
+  (void)min_runnable;
+  (void)spare_factory;
+  (void)max_spares;
+  (void)keep_alive;
+  (void)unit;
+  fj_pool_attach(o, parallelism);
+}
+
+static pthread_mutex_t g_fj_common_lock = PTHREAD_MUTEX_INITIALIZER;
+static int64_t g_fj_common_obj;
+
+int64_t jc_fj_commonPool(void) {
+  pthread_mutex_lock(&g_fj_common_lock);
+  if (g_fj_common_obj == 0) g_fj_common_obj = new_fj_pool(0);
+  int64_t o = g_fj_common_obj;
+  pthread_mutex_unlock(&g_fj_common_lock);
+  return o;
+}
+
+static jc_fj_task *fj_task_alloc(int64_t o) {
+  jc_fj_task *t = (jc_fj_task *)GC_MALLOC(sizeof(jc_fj_task));
+  memset(t, 0, sizeof *t);
+  pthread_mutex_init(&t->fut.mu, NULL);
+  pthread_cond_init(&t->fut.cv, NULL);
+  *(jc_fj_task **)((char *)(intptr_t)o + 8) = t;
+  return t;
+}
+
+static jc_fj_task *fj_task_of(int64_t o) {
+  if (o == 0) jc_throw_null();
+  jc_fj_task **slot = (jc_fj_task **)((char *)(intptr_t)o + 8);
+  if (*slot == NULL) return fj_task_alloc(o);
+  return *slot;
+}
+
+typedef struct fj_exec_ctx {
+  int64_t task;
+  int32_t kind;
+  int64_t fn;
+  int64_t value;
+  int64_t result;
+} fj_exec_ctx;
+
+static void fj_exec_thunk(int64_t raw) {
+  fj_exec_ctx *c = (fj_exec_ctx *)(intptr_t)raw;
+  if (c->kind == 0) {
+    jc_class *k = jc_class_of(c->task);
+    if (jc_reflect_call_obj0(k, c->task, "compute", "()Ljava/lang/Object;", &c->result)) return;
+    if (jc_reflect_call_void0(k, c->task, "compute", "()V")) { c->result = 0; return; }
+    if (jc_reflect_try_invoke(c->task, "compute", 0, NULL, &c->result)) return;
+    jc_throw_class(jc_class_for_name("java/lang/RuntimeException"),
+                   "ForkJoinTask has no compute method");
+    return;
+  }
+  if (c->kind == 1) {
+    void *fp = jc_itab_lookup(jc_class_of(c->fn),
+                              jc_class_for_name("java/util/concurrent/Callable"),
+                              "call", "()Ljava/lang/Object;");
+    c->result = ((int64_t (*)(int64_t))fp)(c->fn);
+    return;
+  }
+  void *fp = jc_itab_lookup(jc_class_of(c->fn), jc_class_for_name("java/lang/Runnable"),
+                            "run", "()V");
+  ((void (*)(int64_t))fp)(c->fn);
+  c->result = c->kind == 3 ? c->value : 0;
+}
+
+static void fj_execute_obj(int64_t o) {
+  if (o == 0) return;
+  jc_fj_task *t = fj_task_of(o);
+  pthread_mutex_lock(&t->fut.mu);
+  if (t->fut.cancelled || t->fut.done || t->status == 2) {
+    if (t->fut.cancelled && !t->fut.done) t->status = 3;
+    pthread_mutex_unlock(&t->fut.mu);
+    return;
+  }
+  t->status = 2;
+  int64_t pool = t->pool;
+  int32_t kind = t->kind;
+  int64_t fn = t->fn;
+  int64_t value = t->value;
+  pthread_mutex_unlock(&t->fut.mu);
+
+  int64_t prev = g_fj_current_pool;
+  if (pool != 0) g_fj_current_pool = pool;
+  fj_exec_ctx c = {o, kind, fn, value, 0};
+  int64_t err = jc_catch_call1(fj_exec_thunk, (int64_t)(intptr_t)&c);
+  g_fj_current_pool = prev;
+  if (err != 0) complete_future_err(&t->fut, err);
+  else complete_future(&t->fut, c.result);
+  pthread_mutex_lock(&t->fut.mu);
+  t->status = 3;
+  pthread_mutex_unlock(&t->fut.mu);
+}
+
+static void fj_enqueue_task(int64_t pool_obj, int64_t task_obj) {
+  jc_fj_pool *p = fj_pool_of(pool_obj);
+  ensure_workers(&p->exec);
+  jc_task task = {4, 0, task_obj, NULL, 0};
+  enqueue(&p->exec, task);
+}
+
+static int32_t fj_help_once(int64_t pool_obj) {
+  jc_fj_pool *p = fj_pool_of(pool_obj);
+  jc_executor *e = &p->exec;
+  pthread_mutex_lock(&e->mu);
+  if (e->size == 0) {
+    pthread_mutex_unlock(&e->mu);
+    return 0;
+  }
+  jc_task task = e->tasks[0];
+  if (e->size > 1) memmove(e->tasks, e->tasks + 1, sizeof(jc_task) * (size_t)(e->size - 1));
+  e->size--;
+  e->active++;
+  pthread_mutex_unlock(&e->mu);
+  run_task(&task);
+  pthread_mutex_lock(&e->mu);
+  e->active--;
+  pthread_cond_broadcast(&e->cv);
+  pthread_mutex_unlock(&e->mu);
+  return 1;
+}
+
+static void fj_ensure_state(int64_t task_obj, int64_t pool_obj) {
+  jc_fj_task *t = fj_task_of(task_obj);
+  pthread_mutex_lock(&t->fut.mu);
+  if (t->pool == 0) t->pool = pool_obj;
+  pthread_mutex_unlock(&t->fut.mu);
+}
+
+static void fj_wait_task(int64_t task_obj) {
+  jc_fj_task *t = fj_task_of(task_obj);
+  for (;;) {
+    pthread_mutex_lock(&t->fut.mu);
+    int32_t finished = t->fut.done || t->fut.cancelled;
+    int32_t status = t->status;
+    int64_t pool = t->pool;
+    pthread_mutex_unlock(&t->fut.mu);
+    if (finished) return;
+    if (status == 0) {
+      int64_t prev = g_fj_current_pool;
+      if (pool != 0) g_fj_current_pool = pool;
+      fj_execute_obj(task_obj);
+      g_fj_current_pool = prev;
+      continue;
+    }
+    if ((status == 1 || status == 2) && pool != 0 && fj_help_once(pool)) continue;
+    pthread_mutex_lock(&t->fut.mu);
+    while (!t->fut.done && !t->fut.cancelled) pthread_cond_wait(&t->fut.cv, &t->fut.mu);
+    int32_t done = t->fut.done || t->fut.cancelled;
+    pthread_mutex_unlock(&t->fut.mu);
+    if (done) return;
+  }
+}
+
+static int64_t fj_task_result(int64_t task_obj) {
+  fj_wait_task(task_obj);
+  jc_fj_task *t = fj_task_of(task_obj);
+  pthread_mutex_lock(&t->fut.mu);
+  int32_t cancelled = t->fut.cancelled;
+  int32_t failed = t->fut.failed;
+  int64_t error = t->fut.error;
+  int64_t result = t->fut.result;
+  pthread_mutex_unlock(&t->fut.mu);
+  if (cancelled) {
+    jc_class *k = jc_class_for_name("java/util/concurrent/CancellationException");
+    if (k == NULL) k = jc_class_for_name("java/lang/IllegalStateException");
+    jc_throw_class(k, NULL);
+  }
+  if (failed) jc_throw(error);
+  return result;
+}
+
+int64_t jc_fj_fork(int64_t task_obj) {
+  if (task_obj == 0) jc_throw_null();
+  int64_t pool = g_fj_current_pool != 0 ? g_fj_current_pool : jc_fj_commonPool();
+  jc_fj_task *t = fj_task_of(task_obj);
+  int32_t do_enqueue = 0;
+  pthread_mutex_lock(&t->fut.mu);
+  if (t->pool == 0) t->pool = pool;
+  pool = t->pool;
+  if (t->status == 0 && !t->fut.cancelled && !t->fut.done) {
+    t->status = 1;
+    do_enqueue = 1;
+  }
+  pthread_mutex_unlock(&t->fut.mu);
+  if (do_enqueue) fj_enqueue_task(pool, task_obj);
+  return task_obj;
+}
+
+int64_t jc_fj_join(int64_t task_obj) {
+  if (task_obj == 0) jc_throw_null();
+  return fj_task_result(task_obj);
+}
+
+void jc_fj_quietlyJoin(int64_t task_obj) {
+  if (task_obj == 0) jc_throw_null();
+  fj_wait_task(task_obj);
+}
+
+int64_t jc_fj_invoke(int64_t task_obj) {
+  if (task_obj == 0) jc_throw_null();
+  int64_t pool = g_fj_current_pool != 0 ? g_fj_current_pool : jc_fj_commonPool();
+  jc_fj_task *t = fj_task_of(task_obj);
+  pthread_mutex_lock(&t->fut.mu);
+  if (t->pool == 0) t->pool = pool;
+  pool = t->pool;
+  int32_t status = t->status;
+  pthread_mutex_unlock(&t->fut.mu);
+  if (status == 0) {
+    int64_t prev = g_fj_current_pool;
+    g_fj_current_pool = pool;
+    fj_execute_obj(task_obj);
+    g_fj_current_pool = prev;
+  }
+  return fj_task_result(task_obj);
+}
+
+int64_t jc_fj_pool_invoke(int64_t pool_obj, int64_t task_obj) {
+  if (pool_obj == 0 || task_obj == 0) jc_throw_null();
+  fj_pool_of(pool_obj);
+  fj_task_of(task_obj);
+  fj_ensure_state(task_obj, pool_obj);
+  jc_fj_task *t = fj_task_of(task_obj);
+  pthread_mutex_lock(&t->fut.mu);
+  int32_t status = t->status;
+  pthread_mutex_unlock(&t->fut.mu);
+  if (status == 0) {
+    int64_t prev = g_fj_current_pool;
+    g_fj_current_pool = pool_obj;
+    fj_execute_obj(task_obj);
+    g_fj_current_pool = prev;
+  }
+  return fj_task_result(task_obj);
+}
+
+int64_t jc_fj_pool_submit(int64_t pool_obj, int64_t task_obj) {
+  if (pool_obj == 0 || task_obj == 0) jc_throw_null();
+  fj_pool_of(pool_obj);
+  jc_fj_task *t = fj_task_of(task_obj);
+  int32_t do_enqueue = 0;
+  pthread_mutex_lock(&t->fut.mu);
+  if (t->pool == 0) t->pool = pool_obj;
+  int64_t pool = t->pool;
+  if (t->status == 0 && !t->fut.cancelled && !t->fut.done) {
+    t->status = 1;
+    do_enqueue = 1;
+  }
+  pthread_mutex_unlock(&t->fut.mu);
+  if (do_enqueue) fj_enqueue_task(pool, task_obj);
+  return task_obj;
+}
+
+void jc_fj_pool_execute(int64_t pool_obj, int64_t task_obj) {
+  (void)jc_fj_pool_submit(pool_obj, task_obj);
+}
+
+static int64_t fj_new_adapted(int64_t pool_obj, int32_t kind, int64_t fn, int64_t value) {
+  if (fn == 0) jc_throw_null();
+  jc_class *k = jc_class_for_name("java/util/concurrent/ForkJoinTask");
+  jc_object *o = (jc_object *)jc_alloc(k);
+  int64_t obj = (int64_t)(intptr_t)o;
+  jc_fj_task *t = fj_task_alloc(obj);
+  t->kind = kind;
+  t->fn = fn;
+  t->value = value;
+  t->pool = pool_obj;
+  t->status = 1;
+  fj_enqueue_task(pool_obj, obj);
+  return obj;
+}
+
+int64_t jc_fj_pool_submit_callable(int64_t pool_obj, int64_t callable) {
+  if (pool_obj == 0) jc_throw_null();
+  fj_pool_of(pool_obj);
+  return fj_new_adapted(pool_obj, 1, callable, 0);
+}
+
+int64_t jc_fj_pool_submit_runnable(int64_t pool_obj, int64_t runnable) {
+  if (pool_obj == 0) jc_throw_null();
+  fj_pool_of(pool_obj);
+  return fj_new_adapted(pool_obj, 2, runnable, 0);
+}
+
+int64_t jc_fj_pool_submit_runnable_result(int64_t pool_obj, int64_t runnable, int64_t result) {
+  if (pool_obj == 0) jc_throw_null();
+  fj_pool_of(pool_obj);
+  return fj_new_adapted(pool_obj, 3, runnable, result);
+}
+
+void jc_fj_invokeAll_arr(int64_t arr) {
+  if (arr == 0) jc_throw_null();
+  jc_array *a = (jc_array *)(intptr_t)arr;
+  int64_t *elems = (int64_t *)a->data;
+  for (int32_t i = 0; i < a->length; i++) {
+    if (elems[i] == 0) jc_throw_null();
+    jc_fj_fork(elems[i]);
+  }
+  for (int32_t i = 0; i < a->length; i++) fj_task_result(elems[i]);
+}
+
+static void fj_join_thunk(int64_t task_obj) { (void)fj_task_result(task_obj); }
+
+void jc_fj_invokeAll_2(int64_t t1, int64_t t2) {
+  if (t1 == 0 || t2 == 0) jc_throw_null();
+  jc_fj_fork(t1);
+  jc_fj_fork(t2);
+  int64_t r2 = jc_catch_call1(fj_join_thunk, t2);
+  int64_t r1 = jc_catch_call1(fj_join_thunk, t1);
+  if (r2 != 0) jc_throw(r2);
+  if (r1 != 0) jc_throw(r1);
+}
+
+int32_t jc_fj_isCompletedNormally(int64_t task_obj) {
+  jc_fj_task *t = fj_task_of(task_obj);
+  pthread_mutex_lock(&t->fut.mu);
+  int32_t ok = t->fut.done && !t->fut.failed && !t->fut.cancelled;
+  pthread_mutex_unlock(&t->fut.mu);
+  return ok;
+}
+
+int32_t jc_fj_isCompletedAbnormally(int64_t task_obj) {
+  jc_fj_task *t = fj_task_of(task_obj);
+  pthread_mutex_lock(&t->fut.mu);
+  int32_t bad = t->fut.cancelled || (t->fut.done && t->fut.failed);
+  pthread_mutex_unlock(&t->fut.mu);
+  return bad;
+}
+
+int64_t jc_fj_getException(int64_t task_obj) {
+  jc_fj_task *t = fj_task_of(task_obj);
+  pthread_mutex_lock(&t->fut.mu);
+  int64_t err = t->fut.failed ? t->fut.error : 0;
+  pthread_mutex_unlock(&t->fut.mu);
+  return err;
+}
+
+void jc_fj_complete(int64_t task_obj, int64_t value) {
+  if (task_obj == 0) jc_throw_null();
+  jc_fj_task *t = fj_task_of(task_obj);
+  complete_future(&t->fut, value);
+  pthread_mutex_lock(&t->fut.mu);
+  t->status = 3;
+  pthread_mutex_unlock(&t->fut.mu);
+}
+
+void jc_fj_quietlyComplete(int64_t task_obj) { jc_fj_complete(task_obj, 0); }
+
+int32_t jc_fj_pool_parallelism(int64_t o) { return fj_pool_of(o)->exec.nthreads; }
+
+int32_t jc_fj_pool_size(int64_t o) {
+  jc_fj_pool *p = fj_pool_of(o);
+  return p->exec.started ? p->exec.nthreads : 0;
+}
+
+int32_t jc_fj_pool_active(int64_t o) { return fj_pool_of(o)->exec.active; }
+
+int64_t jc_fj_pool_queued(int64_t o) { return fj_pool_of(o)->exec.size; }
+
+int64_t jc_fj_pool_steal(int64_t o) { return fj_pool_of(o)->steal_count; }
+
+int32_t jc_fj_pool_quiescent(int64_t o) {
+  jc_fj_pool *p = fj_pool_of(o);
+  pthread_mutex_lock(&p->exec.mu);
+  int32_t q = p->exec.size == 0 && p->exec.active == 0;
+  pthread_mutex_unlock(&p->exec.mu);
+  return q;
+}
+
+int32_t jc_fj_pool_awaitQuiescence(int64_t o, int64_t timeout, int64_t unit) {
+  jc_fj_pool *p = fj_pool_of(o);
+  jc_executor *e = &p->exec;
+  int64_t millis = jc_timeunit_toMillis(unit, timeout);
+  struct timespec ts;
+  clock_gettime(CLOCK_REALTIME, &ts);
+  if (millis > 0) {
+    ts.tv_sec += (time_t)(millis / 1000);
+    ts.tv_nsec += (long)((millis % 1000) * 1000000L);
+    if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
+  }
+  pthread_mutex_lock(&e->mu);
+  int32_t q = 0;
+  for (;;) {
+    if (e->size == 0 && e->active == 0) { q = 1; break; }
+    if (millis <= 0) break;
+    if (pthread_cond_timedwait(&e->cv, &e->mu, &ts) != 0) break;
+  }
+  pthread_mutex_unlock(&e->mu);
+  return q;
+}
+
+int64_t jc_fj_pool_toString(int64_t o) {
+  jc_fj_pool *p = fj_pool_of(o);
+  int64_t sb = jc_sb_new();
+  jc_sb_append_str(sb, jc_string_from_utf8("ForkJoinPool[", 13));
+  jc_sb_append_str(sb, jc_string_from_utf8("parallelism=", 12));
+  jc_sb_append_int(sb, p->exec.nthreads);
+  jc_sb_append_str(sb, jc_string_from_utf8(",size=", 6));
+  jc_sb_append_int(sb, p->exec.started ? p->exec.nthreads : 0);
+  jc_sb_append_str(sb, jc_string_from_utf8(",active=", 8));
+  jc_sb_append_int(sb, p->exec.active);
+  jc_sb_append_str(sb, jc_string_from_utf8(",queued=", 8));
+  jc_sb_append_int(sb, p->exec.size);
+  jc_sb_append_char(sb, ']');
+  return jc_sb_to_string(sb);
 }
 
 int64_t jc_future_get(int64_t o) {
@@ -972,6 +1460,367 @@ int64_t jc_chm_merge(int64_t m, int64_t k, int64_t v, int64_t fn) {
 int64_t jc_chm_keySet(int64_t m) { return jc_map_keySet(m); }
 int64_t jc_chm_entrySet(int64_t m) { return jc_map_entrySet(m); }
 int64_t jc_chm_values(int64_t m) { return jc_map_values(m); }
+
+/* ConcurrentHashMap bulk operations. A snapshot is taken under the CHM lock
+   and callbacks run without holding it, matching CHM's weakly consistent
+   traversal while avoiding re-entrant deadlocks. */
+
+static int32_t chm_snapshot(int64_t m, int64_t **keys_out, int64_t **vals_out) {
+  if (m == 0) jc_throw_null();
+  pthread_mutex_lock(&g_chm_lock);
+  jc_map *mp = (jc_map *)(intptr_t)m;
+  int32_t n = mp->size;
+  int64_t *ks = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)(n > 0 ? n : 1));
+  int64_t *vs = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)(n > 0 ? n : 1));
+  if (n > 0) {
+    memcpy(ks, mp->keys, sizeof(int64_t) * (size_t)n);
+    memcpy(vs, mp->vals, sizeof(int64_t) * (size_t)n);
+  }
+  pthread_mutex_unlock(&g_chm_lock);
+  *keys_out = ks;
+  *vals_out = vs;
+  return n;
+}
+
+static void call_consumer(int64_t fn, int64_t a) {
+  if (fn == 0) jc_throw_null();
+  void *fp = jc_itab_lookup(jc_class_of(fn), jc_class_for_name("java/util/function/Consumer"),
+                            "accept", "(Ljava/lang/Object;)V");
+  ((void (*)(int64_t, int64_t))fp)(fn, a);
+}
+
+static void call_biconsumer(int64_t fn, int64_t a, int64_t b) {
+  if (fn == 0) jc_throw_null();
+  void *fp = jc_itab_lookup(jc_class_of(fn), jc_class_for_name("java/util/function/BiConsumer"),
+                            "accept", "(Ljava/lang/Object;Ljava/lang/Object;)V");
+  ((void (*)(int64_t, int64_t, int64_t))fp)(fn, a, b);
+}
+
+static int32_t call_toint_fn(int64_t fn, int64_t a) {
+  if (fn == 0) jc_throw_null();
+  void *fp = jc_itab_lookup(jc_class_of(fn), jc_class_for_name("java/util/function/ToIntFunction"),
+                            "applyAsInt", "(Ljava/lang/Object;)I");
+  return (int32_t)((int64_t (*)(int64_t, int64_t))fp)(fn, a);
+}
+
+static int32_t call_toint_bifn(int64_t fn, int64_t a, int64_t b) {
+  if (fn == 0) jc_throw_null();
+  void *fp = jc_itab_lookup(jc_class_of(fn), jc_class_for_name("java/util/function/ToIntBiFunction"),
+                            "applyAsInt", "(Ljava/lang/Object;Ljava/lang/Object;)I");
+  return (int32_t)((int64_t (*)(int64_t, int64_t, int64_t))fp)(fn, a, b);
+}
+
+static int64_t call_tolong_fn(int64_t fn, int64_t a) {
+  if (fn == 0) jc_throw_null();
+  void *fp = jc_itab_lookup(jc_class_of(fn), jc_class_for_name("java/util/function/ToLongFunction"),
+                            "applyAsLong", "(Ljava/lang/Object;)J");
+  return ((int64_t (*)(int64_t, int64_t))fp)(fn, a);
+}
+
+static int64_t call_tolong_bifn(int64_t fn, int64_t a, int64_t b) {
+  if (fn == 0) jc_throw_null();
+  void *fp = jc_itab_lookup(jc_class_of(fn), jc_class_for_name("java/util/function/ToLongBiFunction"),
+                            "applyAsLong", "(Ljava/lang/Object;Ljava/lang/Object;)J");
+  return ((int64_t (*)(int64_t, int64_t, int64_t))fp)(fn, a, b);
+}
+
+static int64_t call_todouble_fn(int64_t fn, int64_t a) {
+  if (fn == 0) jc_throw_null();
+  void *fp = jc_itab_lookup(jc_class_of(fn), jc_class_for_name("java/util/function/ToDoubleFunction"),
+                            "applyAsDouble", "(Ljava/lang/Object;)D");
+  return ((int64_t (*)(int64_t, int64_t))fp)(fn, a);
+}
+
+static int64_t call_todouble_bifn(int64_t fn, int64_t a, int64_t b) {
+  if (fn == 0) jc_throw_null();
+  void *fp = jc_itab_lookup(jc_class_of(fn), jc_class_for_name("java/util/function/ToDoubleBiFunction"),
+                            "applyAsDouble", "(Ljava/lang/Object;Ljava/lang/Object;)D");
+  return ((int64_t (*)(int64_t, int64_t, int64_t))fp)(fn, a, b);
+}
+
+static int32_t call_intbinary(int64_t fn, int32_t a, int32_t b) {
+  if (fn == 0) jc_throw_null();
+  void *fp = jc_itab_lookup(jc_class_of(fn), jc_class_for_name("java/util/function/IntBinaryOperator"),
+                            "applyAsInt", "(II)I");
+  return (int32_t)((int64_t (*)(int64_t, int64_t, int64_t))fp)(fn, a, b);
+}
+
+static int64_t call_longbinary(int64_t fn, int64_t a, int64_t b) {
+  if (fn == 0) jc_throw_null();
+  void *fp = jc_itab_lookup(jc_class_of(fn), jc_class_for_name("java/util/function/LongBinaryOperator"),
+                            "applyAsLong", "(JJ)J");
+  return ((int64_t (*)(int64_t, int64_t, int64_t))fp)(fn, a, b);
+}
+
+static int64_t call_doublebinary(int64_t fn, int64_t a, int64_t b) {
+  if (fn == 0) jc_throw_null();
+  void *fp = jc_itab_lookup(jc_class_of(fn), jc_class_for_name("java/util/function/DoubleBinaryOperator"),
+                            "applyAsDouble", "(DD)D");
+  return ((int64_t (*)(int64_t, int64_t, int64_t))fp)(fn, a, b);
+}
+
+void jc_chm_forEach(int64_t m, int64_t threshold, int64_t fn) {
+  (void)threshold;
+  if (fn == 0) jc_throw_null();
+  int64_t *ks, *vs;
+  int32_t n = chm_snapshot(m, &ks, &vs);
+  for (int32_t i = 0; i < n; i++) call_biconsumer(fn, ks[i], vs[i]);
+}
+
+void jc_chm_forEachTransform(int64_t m, int64_t threshold, int64_t transformer, int64_t action) {
+  (void)threshold;
+  if (transformer == 0 || action == 0) jc_throw_null();
+  int64_t *ks, *vs;
+  int32_t n = chm_snapshot(m, &ks, &vs);
+  for (int32_t i = 0; i < n; i++) {
+    int64_t x = call_bifunction(transformer, ks[i], vs[i]);
+    call_consumer(action, x);
+  }
+}
+
+void jc_chm_forEachKey(int64_t m, int64_t threshold, int64_t fn) {
+  (void)threshold;
+  if (fn == 0) jc_throw_null();
+  int64_t *ks, *vs;
+  int32_t n = chm_snapshot(m, &ks, &vs);
+  for (int32_t i = 0; i < n; i++) call_consumer(fn, ks[i]);
+}
+
+void jc_chm_forEachKeyTransform(int64_t m, int64_t threshold, int64_t transformer, int64_t action) {
+  (void)threshold;
+  if (transformer == 0 || action == 0) jc_throw_null();
+  int64_t *ks, *vs;
+  int32_t n = chm_snapshot(m, &ks, &vs);
+  for (int32_t i = 0; i < n; i++) call_consumer(action, call_function1(transformer, ks[i]));
+}
+
+void jc_chm_forEachValue(int64_t m, int64_t threshold, int64_t fn) {
+  (void)threshold;
+  if (fn == 0) jc_throw_null();
+  int64_t *ks, *vs;
+  int32_t n = chm_snapshot(m, &ks, &vs);
+  for (int32_t i = 0; i < n; i++) call_consumer(fn, vs[i]);
+}
+
+void jc_chm_forEachValueTransform(int64_t m, int64_t threshold, int64_t transformer, int64_t action) {
+  (void)threshold;
+  if (transformer == 0 || action == 0) jc_throw_null();
+  int64_t *ks, *vs;
+  int32_t n = chm_snapshot(m, &ks, &vs);
+  for (int32_t i = 0; i < n; i++) call_consumer(action, call_function1(transformer, vs[i]));
+}
+
+void jc_chm_forEachEntry(int64_t m, int64_t threshold, int64_t fn) {
+  (void)threshold;
+  if (fn == 0) jc_throw_null();
+  int64_t *ks, *vs;
+  int32_t n = chm_snapshot(m, &ks, &vs);
+  for (int32_t i = 0; i < n; i++) call_consumer(fn, jc_map_entry_new(m, ks[i], vs[i]));
+}
+
+void jc_chm_forEachEntryTransform(int64_t m, int64_t threshold, int64_t transformer, int64_t action) {
+  (void)threshold;
+  if (transformer == 0 || action == 0) jc_throw_null();
+  int64_t *ks, *vs;
+  int32_t n = chm_snapshot(m, &ks, &vs);
+  for (int32_t i = 0; i < n; i++) {
+    int64_t e = jc_map_entry_new(m, ks[i], vs[i]);
+    call_consumer(action, call_function1(transformer, e));
+  }
+}
+
+static int64_t chm_search_common(int64_t m, int64_t fn, int32_t mode) {
+  if (fn == 0) jc_throw_null();
+  int64_t *ks, *vs;
+  int32_t n = chm_snapshot(m, &ks, &vs);
+  for (int32_t i = 0; i < n; i++) {
+    int64_t r;
+    if (mode == 0) r = call_bifunction(fn, ks[i], vs[i]);
+    else if (mode == 1) r = call_function1(fn, ks[i]);
+    else if (mode == 2) r = call_function1(fn, vs[i]);
+    else r = call_function1(fn, jc_map_entry_new(m, ks[i], vs[i]));
+    if (r != 0) return r;
+  }
+  return 0;
+}
+
+int64_t jc_chm_search(int64_t m, int64_t threshold, int64_t fn) {
+  (void)threshold;
+  return chm_search_common(m, fn, 0);
+}
+int64_t jc_chm_searchKeys(int64_t m, int64_t threshold, int64_t fn) {
+  (void)threshold;
+  return chm_search_common(m, fn, 1);
+}
+int64_t jc_chm_searchValues(int64_t m, int64_t threshold, int64_t fn) {
+  (void)threshold;
+  return chm_search_common(m, fn, 2);
+}
+int64_t jc_chm_searchEntries(int64_t m, int64_t threshold, int64_t fn) {
+  (void)threshold;
+  return chm_search_common(m, fn, 3);
+}
+
+static int64_t chm_reduce_common(int64_t m, int64_t transformer, int64_t reducer, int32_t mode) {
+  if (transformer == 0 || reducer == 0) jc_throw_null();
+  int64_t *ks, *vs;
+  int32_t n = chm_snapshot(m, &ks, &vs);
+  int32_t have = 0;
+  int64_t acc = 0;
+  for (int32_t i = 0; i < n; i++) {
+    int64_t x;
+    if (mode == 0) x = call_bifunction(transformer, ks[i], vs[i]);
+    else if (mode == 1) x = call_function1(transformer, ks[i]);
+    else if (mode == 2) x = call_function1(transformer, vs[i]);
+    else x = call_function1(transformer, jc_map_entry_new(m, ks[i], vs[i]));
+    if (x == 0) continue;
+    if (!have) { acc = x; have = 1; }
+    else acc = call_bifunction(reducer, acc, x);
+  }
+  return have ? acc : 0;
+}
+
+int64_t jc_chm_reduce(int64_t m, int64_t threshold, int64_t transformer, int64_t reducer) {
+  (void)threshold;
+  return chm_reduce_common(m, transformer, reducer, 0);
+}
+int64_t jc_chm_reduceKeys(int64_t m, int64_t threshold, int64_t transformer, int64_t reducer) {
+  (void)threshold;
+  return chm_reduce_common(m, transformer, reducer, 1);
+}
+int64_t jc_chm_reduceValues(int64_t m, int64_t threshold, int64_t transformer, int64_t reducer) {
+  (void)threshold;
+  return chm_reduce_common(m, transformer, reducer, 2);
+}
+int64_t jc_chm_reduceEntries(int64_t m, int64_t threshold, int64_t transformer, int64_t reducer) {
+  (void)threshold;
+  return chm_reduce_common(m, transformer, reducer, 3);
+}
+
+static int64_t chm_reduce_direct(int64_t m, int64_t reducer, int32_t mode) {
+  if (reducer == 0) jc_throw_null();
+  int64_t *ks, *vs;
+  int32_t n = chm_snapshot(m, &ks, &vs);
+  if (n == 0) return 0;
+  int64_t acc = mode == 0 ? ks[0] : (mode == 1 ? vs[0] : jc_map_entry_new(m, ks[0], vs[0]));
+  for (int32_t i = 1; i < n; i++) {
+    int64_t x = mode == 0 ? ks[i] : (mode == 1 ? vs[i] : jc_map_entry_new(m, ks[i], vs[i]));
+    acc = call_bifunction(reducer, acc, x);
+  }
+  return acc;
+}
+
+int64_t jc_chm_reduceKeysDirect(int64_t m, int64_t threshold, int64_t reducer) {
+  (void)threshold;
+  return chm_reduce_direct(m, reducer, 0);
+}
+int64_t jc_chm_reduceValuesDirect(int64_t m, int64_t threshold, int64_t reducer) {
+  (void)threshold;
+  return chm_reduce_direct(m, reducer, 1);
+}
+int64_t jc_chm_reduceEntriesDirect(int64_t m, int64_t threshold, int64_t reducer) {
+  (void)threshold;
+  return chm_reduce_direct(m, reducer, 2);
+}
+
+static int32_t chm_reduce_to_int(int64_t m, int64_t fn, int32_t basis, int64_t reducer, int32_t mode) {
+  if (fn == 0 || reducer == 0) jc_throw_null();
+  int64_t *ks, *vs;
+  int32_t n = chm_snapshot(m, &ks, &vs);
+  int32_t r = basis;
+  for (int32_t i = 0; i < n; i++) {
+    int32_t x;
+    if (mode == 0) x = call_toint_bifn(fn, ks[i], vs[i]);
+    else if (mode == 1) x = call_toint_fn(fn, ks[i]);
+    else if (mode == 2) x = call_toint_fn(fn, vs[i]);
+    else x = call_toint_fn(fn, jc_map_entry_new(m, ks[i], vs[i]));
+    r = call_intbinary(reducer, r, x);
+  }
+  return r;
+}
+
+int32_t jc_chm_reduceToIntPairs(int64_t m, int64_t threshold, int64_t fn, int32_t basis, int64_t reducer) {
+  (void)threshold;
+  return chm_reduce_to_int(m, fn, basis, reducer, 0);
+}
+int32_t jc_chm_reduceToIntKeys(int64_t m, int64_t threshold, int64_t fn, int32_t basis, int64_t reducer) {
+  (void)threshold;
+  return chm_reduce_to_int(m, fn, basis, reducer, 1);
+}
+int32_t jc_chm_reduceToIntValues(int64_t m, int64_t threshold, int64_t fn, int32_t basis, int64_t reducer) {
+  (void)threshold;
+  return chm_reduce_to_int(m, fn, basis, reducer, 2);
+}
+int32_t jc_chm_reduceToIntEntries(int64_t m, int64_t threshold, int64_t fn, int32_t basis, int64_t reducer) {
+  (void)threshold;
+  return chm_reduce_to_int(m, fn, basis, reducer, 3);
+}
+
+static int64_t chm_reduce_to_long(int64_t m, int64_t fn, int64_t basis, int64_t reducer, int32_t mode) {
+  if (fn == 0 || reducer == 0) jc_throw_null();
+  int64_t *ks, *vs;
+  int32_t n = chm_snapshot(m, &ks, &vs);
+  int64_t r = basis;
+  for (int32_t i = 0; i < n; i++) {
+    int64_t x;
+    if (mode == 0) x = call_tolong_bifn(fn, ks[i], vs[i]);
+    else if (mode == 1) x = call_tolong_fn(fn, ks[i]);
+    else if (mode == 2) x = call_tolong_fn(fn, vs[i]);
+    else x = call_tolong_fn(fn, jc_map_entry_new(m, ks[i], vs[i]));
+    r = call_longbinary(reducer, r, x);
+  }
+  return r;
+}
+
+int64_t jc_chm_reduceToLongPairs(int64_t m, int64_t threshold, int64_t fn, int64_t basis, int64_t reducer) {
+  (void)threshold;
+  return chm_reduce_to_long(m, fn, basis, reducer, 0);
+}
+int64_t jc_chm_reduceToLongKeys(int64_t m, int64_t threshold, int64_t fn, int64_t basis, int64_t reducer) {
+  (void)threshold;
+  return chm_reduce_to_long(m, fn, basis, reducer, 1);
+}
+int64_t jc_chm_reduceToLongValues(int64_t m, int64_t threshold, int64_t fn, int64_t basis, int64_t reducer) {
+  (void)threshold;
+  return chm_reduce_to_long(m, fn, basis, reducer, 2);
+}
+int64_t jc_chm_reduceToLongEntries(int64_t m, int64_t threshold, int64_t fn, int64_t basis, int64_t reducer) {
+  (void)threshold;
+  return chm_reduce_to_long(m, fn, basis, reducer, 3);
+}
+
+static int64_t chm_reduce_to_double(int64_t m, int64_t fn, int64_t basis, int64_t reducer, int32_t mode) {
+  if (fn == 0 || reducer == 0) jc_throw_null();
+  int64_t *ks, *vs;
+  int32_t n = chm_snapshot(m, &ks, &vs);
+  int64_t r = basis;
+  for (int32_t i = 0; i < n; i++) {
+    int64_t x;
+    if (mode == 0) x = call_todouble_bifn(fn, ks[i], vs[i]);
+    else if (mode == 1) x = call_todouble_fn(fn, ks[i]);
+    else if (mode == 2) x = call_todouble_fn(fn, vs[i]);
+    else x = call_todouble_fn(fn, jc_map_entry_new(m, ks[i], vs[i]));
+    r = call_doublebinary(reducer, r, x);
+  }
+  return r;
+}
+
+int64_t jc_chm_reduceToDoublePairs(int64_t m, int64_t threshold, int64_t fn, int64_t basis, int64_t reducer) {
+  (void)threshold;
+  return chm_reduce_to_double(m, fn, basis, reducer, 0);
+}
+int64_t jc_chm_reduceToDoubleKeys(int64_t m, int64_t threshold, int64_t fn, int64_t basis, int64_t reducer) {
+  (void)threshold;
+  return chm_reduce_to_double(m, fn, basis, reducer, 1);
+}
+int64_t jc_chm_reduceToDoubleValues(int64_t m, int64_t threshold, int64_t fn, int64_t basis, int64_t reducer) {
+  (void)threshold;
+  return chm_reduce_to_double(m, fn, basis, reducer, 2);
+}
+int64_t jc_chm_reduceToDoubleEntries(int64_t m, int64_t threshold, int64_t fn, int64_t basis, int64_t reducer) {
+  (void)threshold;
+  return chm_reduce_to_double(m, fn, basis, reducer, 3);
+}
 
 /* --------------------------------------------- CompletableFuture support */
 

@@ -31,10 +31,12 @@ func init() {
 		"jc/AnnotatedParameterizedTypeImpl":            {Name: "jc/AnnotatedParameterizedTypeImpl", Super: "java/lang/Object", Size: 64},
 		"jc/AnnotatedTypeVariableImpl":                 {Name: "jc/AnnotatedTypeVariableImpl", Super: "java/lang/Object", Size: 64},
 		"jc/AnnotatedWildcardTypeImpl":                 {Name: "jc/AnnotatedWildcardTypeImpl", Super: "java/lang/Object", Size: 64},
-		"jc/ParameterizedTypeImpl":                     {Name: "jc/ParameterizedTypeImpl", Super: "java/lang/Object", Size: 24},
-		"jc/GenericArrayTypeImpl":                      {Name: "jc/GenericArrayTypeImpl", Super: "java/lang/Object", Size: 24},
-		"jc/WildcardTypeImpl":                          {Name: "jc/WildcardTypeImpl", Super: "java/lang/Object", Size: 24},
-		"jc/TypeVariableImpl":                          {Name: "jc/TypeVariableImpl", Super: "java/lang/Object", Size: 24},
+		"jc/ParameterizedTypeImpl":                     {Name: "jc/ParameterizedTypeImpl", Super: "java/lang/Object", Size: 64},
+		"jc/GenericArrayTypeImpl":                      {Name: "jc/GenericArrayTypeImpl", Super: "java/lang/Object", Size: 64},
+		"jc/WildcardTypeImpl":                          {Name: "jc/WildcardTypeImpl", Super: "java/lang/Object", Size: 64},
+		"jc/TypeVariableImpl":                          {Name: "jc/TypeVariableImpl", Super: "java/lang/Object", Size: 64},
+		"java/lang/reflect/Parameter":                  {Name: "java/lang/reflect/Parameter", Super: "java/lang/Object", Size: 24},
+		"java/lang/reflect/RecordComponent":            {Name: "java/lang/reflect/RecordComponent", Super: "java/lang/Object", Size: 40},
 	} {
 		builtinDefs[name] = def
 	}

@@ -158,3 +158,69 @@ int64_t jc_props_names(int64_t o) {
 }
 
 int32_t jc_props_size(int64_t o) { return jc_map_size(o); }
+
+/* Growable byte buffer for Properties.store. */
+typedef struct props_buf { char *p; int32_t len, cap; } props_buf;
+static void pb_need(props_buf *b, int32_t extra) {
+  if (b->len + extra + 1 <= b->cap) return;
+  int32_t cap = b->cap ? b->cap : 128;
+  while (cap < b->len + extra + 1) cap *= 2;
+  char *np = (char *)GC_MALLOC((size_t)cap);
+  if (b->len > 0) memcpy(np, b->p, (size_t)b->len);
+  b->p = np;
+  b->cap = cap;
+}
+static void pb_putc(props_buf *b, char c) { pb_need(b, 1); b->p[b->len++] = c; b->p[b->len] = '\0'; }
+static void pb_puts(props_buf *b, const char *s, int32_t n) {
+  pb_need(b, n);
+  if (n > 0) memcpy(b->p + b->len, s, (size_t)n);
+  b->len += n;
+  b->p[b->len] = '\0';
+}
+static void pb_escape_string(props_buf *b, int64_t so) {
+  if (so == 0) return;
+  jc_string *st = (jc_string *)(intptr_t)so;
+  for (int32_t i = 0; i < st->length; i++) {
+    uint32_t c = st->chars[i];
+    if (c == '\\') pb_puts(b, "\\\\", 2);
+    else if (c == '\t') pb_puts(b, "\\t", 2);
+    else if (c == '\n') pb_puts(b, "\\n", 2);
+    else if (c == '\r') pb_puts(b, "\\r", 2);
+    else if (c == '\f') pb_puts(b, "\\f", 2);
+    else if (c == '=' || c == ':' || c == '#' || c == '!') { pb_putc(b, '\\'); pb_putc(b, (char)c); }
+    else if (c > 0x7E) {
+      char tmp[8];
+      snprintf(tmp, sizeof tmp, "\\u%04X", (unsigned)c);
+      pb_puts(b, tmp, 6);
+    } else pb_putc(b, (char)c);
+  }
+}
+
+void jc_props_store_stream(int64_t o, int64_t stream, int64_t comments) {
+  if (o == 0 || stream == 0) jc_throw_null();
+  jc_map *m = (jc_map *)(intptr_t)o;
+  props_buf b;
+  memset(&b, 0, sizeof b);
+  pb_need(&b, 64);
+  b.p[0] = '\0';
+  if (comments != 0) {
+    jc_string *cs = (jc_string *)(intptr_t)comments;
+    pb_putc(&b, '#');
+    for (int32_t i = 0; i < cs->length; i++) {
+      uint32_t ch = cs->chars[i];
+      if (ch == '\n' || ch == '\r') break;
+      if (ch > 0x7E) ch = '?';
+      pb_putc(&b, (char)ch);
+    }
+    pb_putc(&b, '\n');
+  }
+  for (int32_t i = 0; i < m->size; i++) {
+    int64_t k = m->keys[i], v = m->vals[i];
+    if (k == 0 || v == 0) continue;
+    pb_escape_string(&b, k);
+    pb_putc(&b, '=');
+    pb_escape_string(&b, v);
+    pb_putc(&b, '\n');
+  }
+  jc_out_write_bytes_any(stream, (const uint8_t *)b.p, b.len);
+}

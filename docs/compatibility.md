@@ -33,6 +33,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/StreamsBasics.java` | 9 classes | Java 8 | exact stdout | `Stream`/`IntStream`, `Collectors`, `PriorityQueue`, interface-typed collection dispatch |
 | `testdata/corpus/DateText.java` | 1 class | Java 8 | exact stdout | `Date`, `SimpleDateFormat` (format/parse, UTC/local), `DecimalFormat`, `NumberFormat`, Formatter `%t` |
 | `testdata/corpus/JavaTime.java` | 1 class | Java 8 | exact stdout | `LocalDate`/`LocalTime`/`LocalDateTime`/`Instant`/`Duration`, `Month`/`DayOfWeek`, `DateTimeFormatter` |
+| `testdata/corpus/LoggingFull.java` | 9 classes | Java 17 | exact stdout | `java.util.logging`: `LogManager` properties, logger hierarchy, levels, custom handlers/formatters/filters, console/file/socket/memory handlers, `SimpleFormatter`/`XMLFormatter`, `LoggingMXBean` |
 | `testdata/corpus/ReflectionBasics.java` | 2 classes | Java 8 | exact stdout | `Class.forName`, method/field/constructor lookup and invocation, field get/set, `Modifier`, static init |
 | `testdata/corpus/Resources.java` | 1 class + `app.properties` | Java 8 | exact stdout | `getResourceAsStream`, `Properties.load`, escapes/continuations, `stringPropertyNames` |
 | `testdata/corpus/Services.java` | 3 classes + service file | Java 8 | exact stdout | `ServiceLoader` discovery and instantiation from `META-INF/services` |
@@ -59,6 +60,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/ComparatorTail.java` | 2 classes | Java 8 | exact stdout | `thenComparing(Comparator)`, downstream key-comparator forms, `nullsFirst`/`nullsLast`, chained reversed/nulled comparators |
 | `testdata/corpus/StackTraces.java` | 2 classes | Java 8 | exact stdout | `getStackTrace` frames (class/method/file/line), repeated calls, recursion depth |
 | `testdata/corpus/SuppressedExceptions.java` | 5 classes | Java 8 | exact stdout | construction/fillInStackTrace capture, overrides, cause, suppressed exceptions, try-with-resources close order |
+| `testdata/corpus/ExceptionConformance.java` | 9 classes | Java 8 | exact stdout | StackOverflowError recovery, OutOfMemoryError VM limit, helpful NPE texts, implicit exception messages, multi-catch, finally semantics |
 | `testdata/corpus/NioFiles.java` | 9 classes | Java 8 | exact stdout | `Files.lines/list/walk`, `newInputStream`/`newOutputStream`, `File.toPath`, `Path.relativize`, `Stream.reduce`, try-with-resources |
 | `testdata/corpus/ReflectionTypes.java` | 5 classes | Java 8 | exact stdout | method/constructor/field types, primitive classes, `Array.newInstance/get/set`, `getComponentType` |
 | `testdata/corpus/UnsafeBasics.java` | 5 classes | Java 21 | exact stdout | `sun.misc.Unsafe` memory/array/field access, CAS, allocateInstance, static fields, class init, park/unpark, fences |
@@ -86,7 +88,9 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/RemainingCollections.java` | 4 classes | Java 8 | exact stdout | `BitSet`, `EnumMap`/`EnumSet`, `WeakHashMap` basic operations (GC-cleared keys in host e2e), identity keys, `LinkedHashMap` access-order/LRU, `ArrayDeque` edge cases, unmodifiable/synchronized wrappers |
 | `testdata/corpus/FilesFind.java` | 3 classes | Java 8 | exact stdout | `Files.find` with attribute predicates and depth limits, `Files.walk(start,depth)`, `isRegularFile` |
 | `testdata/corpus/FilesystemSemantics.java` | 1 class | Java 8 | exact stdout | path normalize/relativize/absolute, case sensitivity, `PathMatcher`, POSIX permissions/attributes, `FileTime`, symlinks with `NOFOLLOW_LINKS`, copy/move options, attribute views, `WatchService` create/delete events |
+| `testdata/corpus/FileSystemProviderZipFs.java` | 2 classes | Java 17 | exact stdout | `FileSystemProvider` installed/default/file providers, default provider operations, `jdk.zipfs` `jar:` filesystems (create/open/close/update), ZipFS paths, `Files` operations and attributes, `Files.find`/`walkFileTree`, `SeekableByteChannel`, glob syntax and errors |
 | `testdata/corpus/ChmCompute.java` | 9 classes | Java 8 | exact stdout | `ConcurrentHashMap` compute/computeIfAbsent/computeIfPresent/merge/replace/remove(k,v) |
+| `testdata/corpus/ForkJoinBulk.java` | 5 classes | Java 8 | exact stdout | `ForkJoinPool.commonPool`/custom pool, `RecursiveTask`/`RecursiveAction`, `ForkJoinTask.fork`/join/submit/invoke/invokeAll, CHM forEach/search/reduce/reduceTo* bulk operations |
 | `testdata/corpus/ExceptionalFutures.java` | 9 classes | Java 8 | exact stdout | failed `CompletableFuture` stages: exceptionally/handle/whenComplete, completeExceptionally, join |
 | `testdata/corpus/ParseErrors.java` | 2 classes | Java 8 | exact stdout | `Integer`/`Long` parse failures, radix checks and overflow messages |
 | `testdata/corpus/DataStreams.java` | 1 class | Java 8 | exact stdout | byte-array + data streams (primitives, `writeUTF`), file data stream round-trip |
@@ -97,6 +101,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/AnnotationBasics.java` | 6 classes | Java 8 | exact stdout | `@Retention(RUNTIME)` annotations on class/method/field, defaults, `annotationType()` |
 | `testdata/corpus/AnnotationAdvanced.java` | 14 classes | Java 8 | exact stdout | repeatable containers, retention metadata, arrays/nested values, `TYPE_USE`, `AnnotatedType`/generic type reflection |
 | `testdata/corpus/SealedPatterns.java` | 7 classes | Java 17 | exact stdout | sealed interfaces/classes, `PermittedSubclasses`, `Class.isSealed`/`getPermittedSubclasses`, `instanceof` patterns |
+| `testdata/corpus/ReflectionRecords.java` | 12 classes | Java 17 | exact stdout | records (`isRecord`, `getRecordComponents`, accessors/generic types), record-component annotations/annotated types, parameter names/flags/toString, `TypeVariable` declaration and annotated bounds, `AccessibleObject.setAccessible` array overload |
 | `testdata/corpus/SwitchPatterns.java` | 9 classes | Java 21 | exact stdout | switch patterns with guards, `null`, records/deconstruction, enum and boxed switch, `SwitchBootstraps` |
 | `internal/e2e/TestModernRelease` | 3 classes | Java 17 | exact stdout | text blocks, switch expressions, records (generated `toString`/`equals`/`hashCode`) |
 | `internal/e2e/TestConstantBootstraps` | 3 classes | Java 21 | exact stdout | `ConstantBootstraps` dynamic constants (`getStaticFinal`, `enumConstant`, `primitiveClass`, `nullConstant`, `explicitCast`, `invoke`) |
@@ -236,6 +241,23 @@ Runtime classes:
   SortedMap/NavigableMap, newSetFromMap`, `Optional`
   (`empty/of/ofNullable/isPresent/isEmpty/get/orElse/orElseGet/ifPresent`),
   `Objects.requireNonNull/hash/equals`
+- `java.util.logging`: `Level` (standard constants, custom levels, `parse`,
+  names/values/hash), `LogRecord` (all accessors, parameters, thrown, millis /
+  `Instant`, sequence and thread ids), `Logger` hierarchy with parent
+  reparenting, global/anonymous loggers, levels, filters, handlers and
+  resource bundles, `log`/`logp`/`logrb`/`entering`/`exiting`/`throwing` and
+  convenience/supplier overloads, `LogManager` (`getLogger`, `addLogger`,
+  `getLoggerNames`, `getProperty`, `readConfiguration`, `reset`,
+  `updateConfiguration`, `LoggingMXBean`, configuration listeners),
+  `Handler`/`StreamHandler`/`ConsoleHandler`/`FileHandler`/
+  `SocketHandler`/`MemoryHandler` (levels, filters, encodings, formatters,
+  error managers, file patterns/append/limits/rotation/memory push),
+  `Formatter`/`SimpleFormatter`/`XMLFormatter` (message formatting,
+  resource bundles, thrown stack traces, custom format pattern, XML escaping
+  and head/tail), `ErrorManager`, `Filter`, `LoggingPermission`, and
+  configuration properties for handlers/formatters/loggers. Custom compiled
+  `Handler`/`Formatter`/`Filter` subclasses are dispatched through the
+  reflection table.
 - `java.util.stream`: `Collection.stream`, `Stream.of`, `map`, `filter`,
   `forEach`, `count`, `sorted` (natural or comparator), `distinct`, `limit`,
   `skip`, `collect` with `Collectors.toList/toSet/joining/counting`,
@@ -310,10 +332,18 @@ Runtime classes:
   `CollationKey` (strengths, Latin decomposition, common locale rules, simple
   rule strings), `BreakIterator` (word/line/sentence/character boundaries),
   `DateFormatSymbols`/`DecimalFormatSymbols`, and CLDR locale data for 29
-  locales; `java.text.SimpleDateFormat` (localized month/day/AM-PM names,
-  numeric patterns `y M d H h m s S E a Z z` with quoted literals, `format`
-  and `parse`), `java.text.DecimalFormat`/`NumberFormat` (patterns with `#`,
-  `0`, grouping, percent, prefixes/suffixes; `format`/`parse`),
+  locales; complete `java.text` formatting: `SimpleDateFormat`/`DateFormat`
+  (localized names, full pattern letters `G y Y M L d D E F w W a H k K h m s S
+  u Z X z` with quoting, factories/styles, lenient parsing, FieldPosition and
+  AttributedCharacterIterator), `DecimalFormat`/`NumberFormat` (positive and
+  negative subpatterns, prefixes/suffixes, grouping, percent/per-mille,
+  currency, scientific `E` patterns, all `RoundingMode`s, parseIntegerOnly and
+  BigDecimal parsing, localized patterns, custom `DecimalFormatSymbols`,
+  FieldPosition and AttributedCharacterIterator), `ChoiceFormat`,
+  `MessageFormat` (number/date/time/choice formats, templates, parse and
+  AttributedCharacterIterator), `ParsePosition`, `FieldPosition`,
+  `ParseException`, `AttributedString`/`AttributedCharacterIterator`/
+  `CharacterIterator`, `Format.Field` and the field constant classes, plus
   `Formatter` `%t` conversions (`%tY %ty %tm %td %tH %tM %tS %tL %tF %tT %tR
   %tD %ta %tA %ts`)
 - Reflection types: `Method`/`Constructor.getParameterTypes`/`getParameterCount`,
@@ -335,6 +365,14 @@ Runtime classes:
   metadata; `TYPE_USE` annotations and `AnnotatedType`/`AnnotatedArrayType`/
   `AnnotatedParameterizedType`/`AnnotatedTypeVariable`/`AnnotatedWildcardType`
   reflection including generic signatures and `ParameterizedType`/`TypeVariable`),
+  records (`Class.isRecord`/`getRecordComponents` and `RecordComponent`
+  name/type/generic type/signature/accessor/declaring record/annotations/annotated
+  type), `Parameter` reflection (names from `MethodParameters`, `isNamePresent`,
+  modifiers/implicit/synthetic/varargs flags, generic/annotated types, declaring
+  executable, annotations and `Executable.getParameterAnnotations`),
+  `TypeVariable.getGenericDeclaration`/`getAnnotatedBounds`,
+  `AnnotatedType.getAnnotatedOwnerType` and the static
+  `AccessibleObject.setAccessible(AccessibleObject[], boolean)` overload,
   `Class.newInstance`, `getSimpleName`, `Modifier` bit tests; reflective
   member access triggers class initialisation like the JVM does. Nestmate and
   member metadata APIs (`getNestHost`, `getNestMembers`, `isNestmateOf`,
@@ -354,7 +392,18 @@ Runtime classes:
   on POSIX), `iterator`, `toAbsolutePath`, `toRealPath`, `toUri`, `toFile`),
   `FileSystems`/`FileSystem` (`getSeparator`, `getPath`, `getPathMatcher`
   glob/regex with platform case rules, `newWatchService`,
-  `supportedFileAttributeViews`), `Files` `readAllBytes`/`write`/`readAllLines`/
+  `supportedFileAttributeViews`, `provider`, `getFileStores`,
+  `getRootDirectories`), `FileSystemProvider` (`installedProviders`,
+  `getScheme`, `getFileSystem`, `getPath`, URI/Path `newFileSystem`,
+  `newInputStream`, `newOutputStream`, `newByteChannel`, `newDirectoryStream`,
+  `createDirectory`/`delete`/`copy`/`move`/`checkAccess`/
+  `readAttributes`/`setAttribute`/`getFileAttributeView`), the default file
+  provider and the `jdk.zipfs` `jar:` provider (`newFileSystem` from
+  `jar:file:` URIs or archive paths, in-memory ZipPath trees, `Files`
+  read/write/create/delete/copy/move/list/walk/find/walkFileTree/attribute
+  support, persisted archives on close, glob matchers, `SeekableByteChannel`),
+  glob syntax validation with `PatternSyntaxException`, `Files`
+  `newDirectoryStream` and `newByteChannel`, `readAllBytes`/`write`/`readAllLines`/
   `newBufferedReader`/`newBufferedWriter`/`exists`/`notExists`/`isDirectory`/
   `isRegularFile`/`isSymbolicLink`/`isHidden`/`isReadable`/`isWritable`/
   `isExecutable`/`isSameFile`/`size`/`getLastModifiedTime`/
@@ -452,6 +501,18 @@ Runtime classes:
 - `ConcurrentHashMap` compute family: `computeIfAbsent`, `computeIfPresent`,
   `compute`, `merge`, `replace`, conditional `remove`, `getOrDefault`
   (mutations under one global mutex; user callbacks run outside it)
+- `ConcurrentHashMap` bulk operations: `forEach`/`forEachKey`/`forEachValue`/
+  `forEachEntry` (plain and transformer forms), `search`/`searchKeys`/
+  `searchValues`/`searchEntries`, `reduce`/`reduceKeys`/`reduceValues`/
+  `reduceEntries` (transformer and direct forms) and `reduceToInt`/
+  `reduceKeysToInt`/`reduceValuesToInt`/`reduceEntriesToInt` (plus `Long` and
+  `Double` variants); traversal snapshots entries under the CHM mutex and runs
+  callbacks outside it
+- `ForkJoinPool` (`commonPool`, custom parallelism, invoke/submit/execute,
+  shutdown/quiescence queries), `ForkJoinTask` (`fork`/join/invoke/get,
+  `invokeAll`, completion/cancellation queries) and `RecursiveTask`/
+  `RecursiveAction`; worker threads execute forked tasks in parallel and
+  `join` helps drain queued work
 - `PriorityBlockingQueue`: binary heap with natural order (via the runtime's
   boxed/natural comparison) or a supplied `Comparator`, `add`/`offer`/`put`,
   blocking `take`, `poll`/`peek`, `remove`/`clear`/`contains`
@@ -539,6 +600,25 @@ Runtime classes:
   classpath files, runtime directories and jars. Classes loaded at runtime must
   still be present in the compiled image (for example from a build classpath
   entry); arbitrary runtime-generated bytecode is not interpreted.
+  Per-loader class semantics: different loaders defining the same compiled class
+  get distinct `Class` objects with their own superclass/interface resolution
+  and loader-scoped static fields; cross-loader casts fail with
+  `ClassCastException`; symbolic method/field references check loader
+  constraints and throw `LinkageError` when signature types resolve
+  inconsistently. `ClassLoader.registerAsParallelCapable`/
+  `isRegisteredAsParallelCapable` are supported and parallel-capable loaders
+  use per-name loading gates. `java.lang.Package` supports
+  `ClassLoader.definePackage`/`getDefinedPackage`/`getDefinedPackages`,
+  `Class.getPackage`/`getPackageName`, sealing metadata and JAR manifest
+  `Sealed` enforcement. Signed JARs verify manifest entry digests, expose
+  signer X.509 certificate metadata through `Class.getSigners`,
+  `CodeSource` and `ProtectionDomain`, and reject tampered entries with
+  `SecurityException`. Basic JPMS support covers `Module`,
+  `ModuleLayer.boot`/`empty`, `ModuleFinder.of` over exploded directories
+  and jars, `Configuration.resolve`, `defineModulesWithOneLoader`/
+  `defineModulesWithManyLoaders`, `ModuleDescriptor.name`/`packages`,
+  `ModuleReference`/`ResolvedModule`, `Class.getModule` and
+  `ClassLoader.getUnnamedModule`.
 - `java.util.Random` (`<init>(long)`, `setSeed`, `nextInt`/`nextInt(bound)`/
   `nextLong`/`nextBoolean`/`nextDouble`/`nextFloat`, bit-identical to the JVM
   LCG), `Math.random`; `java.util.Scanner` (`<init>(String/InputStream/File)`,
@@ -562,19 +642,32 @@ Runtime classes:
   program calls `defineClass`); malformed bytes throw `ClassFormatError`, a
   mismatched name throws `NoClassDefFoundError`, and arbitrary
   runtime-generated bytecode is not interpreted.
+- JNI: `System.load`/`loadLibrary`/`mapLibraryName`, native method dispatch
+  through the portable C ABI trampoline (with `JNI_OnLoad`,
+  `RegisterNatives`/`UnregisterNatives`, short and long symbol names), the
+  standard `JNIEnv` vtable (classes including `DefineClass` with a supplied or
+  null loader for compiled-image classes, methods, constructors, fields,
+  strings, primitive and object arrays, critical array/string sections,
+  local/global/weak references with frame management, reflection ID bridges,
+  direct `ByteBuffer`s and monitors), native-to-Java upcalls with virtual dispatch
+  and constructor allocation, pending exceptions (`Throw`/`ThrowNew`,
+  `ExceptionCheck`, `ExceptionOccurred`, `ExceptionClear`) across native call
+  boundaries, and exported invocation API entry points
+  (`JNI_CreateJavaVM`/`JNI_GetCreatedJavaVMs`/`JNI_GetDefaultJavaVMInitArgs`).
 - `java.lang.Throwable` hierarchy, `AssertionError`
 
 ## Not supported
 
-- Parts of `java.util.concurrent`: `ForkJoinPool`, `ConcurrentHashMap`
-  forEach/search/reduce/bulk methods, `get` on failed futures (throws
+- Parts of `java.util.concurrent`: `get` on failed futures (throws
   `ExecutionException` with the cause's message)
 - Streams (sequential and `parallelStream`) are eager: no short-circuiting with
   infinite sources, and parallel streams run on one thread (results match)
-- `java.nio` selectors, memory mapping, socket channels, ZipFS/other filesystem
-  providers and native OS watch APIs (the default watch service is polling-based
-  and `FileChannel` is over a `RandomAccessFile`); HTTP servers, HTTPS,
-  TLS/JSSE, SOCKS proxies and proxy authentication
+- `java.nio` selectors, memory mapping, socket channels, custom/non-zip
+  filesystem providers and native OS watch APIs (the default watch service is
+  polling-based and `FileChannel` is over a `RandomAccessFile`); ZipFS channel
+  `truncate` is unsupported like HotSpot's `ByteArrayChannel`, and ZipFS
+  archives are written with stored entries; HTTP servers, HTTPS, TLS/JSSE,
+  SOCKS proxies and proxy authentication
 - Stack traces contain only frames compiled into the program (no JVM runtime
   frames)
 - `String` text blocks and `indent`/`transform` are absent (strip/isBlank/repeat/
@@ -587,17 +680,25 @@ Runtime classes:
   references and cleared promptly
 - `java.util` beyond the classes above: stream short-circuit laziness with
   infinite sources
+- `java.util.logging`: named resource bundles on `Logger` are loaded lazily
+  through `ResourceBundle`; custom handler/formatter/filter classes named only
+  in configuration must be on the compiled classpath; `FileHandler` rotation
+  triggers at the configured limit after a record is written rather than
+  mid-record
 - `invokedynamic` bootstraps other than `LambdaMetafactory`,
   `StringConcatFactory`, `ObjectMethods`, `ConstantBootstraps` and
   `SwitchBootstraps`; general `MethodHandle` invocation and `MethodHandles`
   lookup beyond the VarHandle factories are not implemented
 - Reflection beyond the compiled classes: dynamically generated bytecode.
-  `Unsafe.defineClass`/`defineClass0` and `ClassLoader.defineClass` can only
-  return a class already present in the compiled image; bytes for a class not
-  compiled at build time or bytes differing from the compiled class throw
-  `UnsupportedOperationException`. Class loaders share one compiled class
-  identity per class name (per-loader class mirrors and unloading are separate
-  VM work). Generated proxies implement every
+  `Unsafe.defineClass`/`defineClass0`, `ClassLoader.defineClass` and JNI
+  `DefineClass` can only resolve a class already present in the compiled image;
+  bytes for a class not compiled at build time or bytes differing from the
+  compiled class throw `UnsupportedOperationException`. Per-loader copies still share compiled
+  method bodies, and class unloading/per-loader metadata lifetime are not
+  implemented. Signed-JAR verification checks manifest digests and extracts
+  signer certificates, but does not cryptographically validate the PKCS#7
+  signature chain. Automatic modules and full modular boot-layer package graphs
+  are not implemented. Generated proxies implement every
   interface in the compiled world, so `instanceof` checks against interfaces a
   proxy was not created for are true (the JVM restricts this); `equals`,
   `hashCode` and `toString` calls are not forwarded to the handler. Lookups ignore
@@ -612,7 +713,8 @@ Runtime classes:
   `ServiceLoader` providers must be part of the compiled closure (they are
   loaded from the service files automatically).
 - Dynamic languages and runtime bytecode generation
-- JNI, AWT/Swing/SWT, applets, JavaBeans introspection
+- AWT/Swing/SWT, applets, JavaBeans introspection, arbitrary runtime class
+  definition from new bytecode and native library unloading hooks
 - `java.time.ZoneId`/`ZonedDateTime` still model fixed offsets only (named
   IANA zones fall back to UTC and `systemDefault()` is UTC); `TimeZone` and
   `GregorianCalendar`/`SimpleDateFormat` use the tzdb data. `Year` and full

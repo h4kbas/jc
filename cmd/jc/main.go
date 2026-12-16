@@ -326,6 +326,7 @@ type options struct {
 	emitIR      bool
 	asm         bool
 	verbose     bool
+	tolerant    bool
 }
 
 func parseFlags(args []string) (*options, []string, error) {
@@ -472,6 +473,7 @@ func loadProgram(o *options, inputs []string, check bool) (p *program, err error
 
 	w := compile.NewWorld(loader)
 	w.Target = t.Triple
+	w.Tolerant = o.tolerant
 	var loadErr error
 	if check {
 		loadErr = w.LoadForCheck(mainClass)
@@ -498,6 +500,7 @@ func checkInput(args []string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	o.tolerant = true
 	if len(rest) == 0 {
 		return false, fmt.Errorf("no input file")
 	}
@@ -1281,7 +1284,7 @@ func link(o *options, t target, objs []string, out string, profileRuntime bool) 
 		args = append(args, objs...)
 		args = append(args, "-o", linkOut)
 		if runtime.GOOS == "linux" {
-			args = append(args, "-no-pie")
+			args = append(args, "-no-pie", "-rdynamic")
 		}
 		if runtime.GOOS == "darwin" {
 			args = append(args, "-Wl,-install_name,jc")
@@ -1294,6 +1297,9 @@ func link(o *options, t target, objs []string, out string, profileRuntime bool) 
 		}
 		args = append(args, extra...)
 		args = append(args, "-lm")
+		if runtime.GOOS == "linux" {
+			args = append(args, "-ldl")
+		}
 		runCmd(o, "clang", args...)
 		if linkDir != "" {
 			if err := os.Rename(linkOut, out); err != nil {

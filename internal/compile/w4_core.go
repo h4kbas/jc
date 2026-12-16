@@ -94,12 +94,8 @@ func init() {
 		"java/util/StringJoiner":        {Name: "java/util/StringJoiner", Super: "java/lang/Object", Size: 16},
 		"java/util/UUID":                {Name: "java/util/UUID", Super: "java/lang/Object", Size: 24},
 		"java/util/StringTokenizer":     {Name: "java/util/StringTokenizer", Super: "java/lang/Object", Size: 16},
-		"java/text/ParsePosition": {Name: "java/text/ParsePosition", Super: "java/lang/Object", Size: 24,
-			Fields: map[string]int{"indexI": 8, "errorIndexI": 16}},
 		"java/text/ParseException": {Name: "java/text/ParseException", Super: "java/lang/Exception", Size: 48,
 			Fields: map[string]int{"errorOffsetI": 40}},
-		"java/util/logging/Level":          {Name: "java/util/logging/Level", Super: "java/lang/Object", Size: 16},
-		"java/util/logging/Logger":         {Name: "java/util/logging/Logger", Super: "java/lang/Object", Size: 16},
 		"java/time/temporal/ChronoField":   {Name: "java/time/temporal/ChronoField", Super: "java/lang/Enum", Size: 24},
 		"java/time/temporal/ChronoUnit":    {Name: "java/time/temporal/ChronoUnit", Super: "java/lang/Enum", Size: 24},
 		"java/time/temporal/TemporalField": {Name: "java/time/temporal/TemporalField", Super: "java/lang/Object", IsIface: true},
@@ -192,7 +188,7 @@ func init() {
 		&Intrinsic{Sym: "jc_collections_addAll", Ret: "i32", Params: []string{"i64", "i64"}, Requires: []string{"java/util/Collection"}})
 	add("java/util/Collections", "singleton", "(Ljava/lang/Object;)Ljava/util/Set;",
 		&Intrinsic{Sym: "jc_collections_singleton_set", Ret: "i64", Params: []string{"i64"},
-			Requires: []string{"java/util/HashSet", "java/util/Set", "java/util/Collections$UnmodifiableSet", "java/util/Collections$UnmodifiableCollection"}})
+			Requires: []string{"java/util/HashMap", "java/util/HashSet", "java/util/Set", "java/util/Collections$UnmodifiableSet", "java/util/Collections$UnmodifiableCollection"}})
 	add("java/util/Collections", "singletonMap", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/util/Map;",
 		&Intrinsic{Sym: "jc_collections_singleton_map", Ret: "i64", Params: []string{"i64", "i64"},
 			Requires: []string{"java/util/HashMap", "java/util/Map", "java/util/Collections$UnmodifiableMap", "java/util/Collections$UnmodifiableSet", "java/util/Collections$UnmodifiableCollection"}})
@@ -445,134 +441,6 @@ func init() {
 		&Intrinsic{Sym: "jc_dos_writeBytes", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/io/DataOutputStream", "writeChars", "(Ljava/lang/String;)V",
 		&Intrinsic{Sym: "jc_dos_writeChars", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
-
-	// java.text basics.
-	dfReq2 := []string{"java/util/Date", "java/text/ParseException", "java/text/ParsePosition",
-		"java/text/DateFormatSymbols", "java/text/NumberFormat", "java/util/Calendar",
-		"java/util/TimeZone", "java/lang/IllegalArgumentException"}
-	add("java/text/ParseException", "<init>", "(Ljava/lang/String;I)V",
-		&Intrinsic{Sym: "jc_parse_exception_init", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true})
-	add("java/text/ParseException", "getErrorOffset", "()I",
-		&Intrinsic{Sym: "jc_parse_exception_getErrorOffset", Ret: "i32", Params: []string{"i64"}, Instance: true})
-	add("java/text/ParsePosition", "<init>", "(I)V",
-		&Intrinsic{Sym: "jc_parse_position_init", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
-	add("java/text/ParsePosition", "getIndex", "()I",
-		&Intrinsic{Sym: "jc_parse_position_getIndex", Ret: "i32", Params: []string{"i64"}, Instance: true})
-	add("java/text/ParsePosition", "setIndex", "(I)V",
-		&Intrinsic{Sym: "jc_parse_position_setIndex", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
-	add("java/text/ParsePosition", "getErrorIndex", "()I",
-		&Intrinsic{Sym: "jc_parse_position_getErrorIndex", Ret: "i32", Params: []string{"i64"}, Instance: true})
-	add("java/text/ParsePosition", "setErrorIndex", "(I)V",
-		&Intrinsic{Sym: "jc_parse_position_setErrorIndex", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
-	add("java/text/ParsePosition", "toString", "()Ljava/lang/String;",
-		&Intrinsic{Sym: "jc_parse_position_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
-	add("java/text/SimpleDateFormat", "<init>", "()V",
-		&Intrinsic{Sym: "jc_sdf_init_default", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: dfReq2})
-	add("java/text/SimpleDateFormat", "toPattern", "()Ljava/lang/String;",
-		&Intrinsic{Sym: "jc_sdf_toPattern", Ret: "i64", Params: []string{"i64"}, Instance: true})
-	for _, owner := range []string{"java/text/DateFormat", "java/text/SimpleDateFormat"} {
-		add(owner, "parse", "(Ljava/lang/String;)Ljava/util/Date;",
-			&Intrinsic{Sym: "jc_sdf_parse", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: dfReq2})
-		add(owner, "parse", "(Ljava/lang/String;Ljava/text/ParsePosition;)Ljava/util/Date;",
-			&Intrinsic{Sym: "jc_sdf_parse_pos", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: dfReq2})
-		add(owner, "setLenient", "(Z)V",
-			&Intrinsic{Sym: "jc_sdf_setLenient", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
-		add(owner, "isLenient", "()Z",
-			&Intrinsic{Sym: "jc_sdf_isLenient", Ret: "i32", Params: []string{"i64"}, Instance: true})
-		add(owner, "setTimeZone", "(Ljava/util/TimeZone;)V",
-			&Intrinsic{Sym: "jc_sdf_setTimeZone", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
-		add(owner, "getTimeZone", "()Ljava/util/TimeZone;",
-			&Intrinsic{Sym: "jc_sdf_getTimeZone", Ret: "i64", Params: []string{"i64"}, Instance: true})
-		add(owner, "setCalendar", "(Ljava/util/Calendar;)V",
-			&Intrinsic{Sym: "jc_sdf_setCalendar", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
-		add(owner, "getCalendar", "()Ljava/util/Calendar;",
-			&Intrinsic{Sym: "jc_sdf_getCalendar", Ret: "i64", Params: []string{"i64"}, Instance: true})
-		add(owner, "setNumberFormat", "(Ljava/text/NumberFormat;)V",
-			&Intrinsic{Sym: "jc_sdf_setNumberFormat", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
-		add(owner, "getNumberFormat", "()Ljava/text/NumberFormat;",
-			&Intrinsic{Sym: "jc_sdf_getNumberFormat", Ret: "i64", Params: []string{"i64"}, Instance: true})
-		add(owner, "setDateFormatSymbols", "(Ljava/text/DateFormatSymbols;)V",
-			&Intrinsic{Sym: "jc_sdf_setDateFormatSymbols", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
-		add(owner, "getDateFormatSymbols", "()Ljava/text/DateFormatSymbols;",
-			&Intrinsic{Sym: "jc_sdf_getDateFormatSymbols", Ret: "i64", Params: []string{"i64"}, Instance: true})
-	}
-
-	// java.util.logging Level/Logger.
-	lvlReq := []string{"java/util/logging/Level", "java/lang/IllegalArgumentException"}
-	add("java/util/logging/Level", "<init>", "(Ljava/lang/String;I)V",
-		&Intrinsic{Sym: "jc_level_init", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true})
-	add("java/util/logging/Level", "<init>", "(Ljava/lang/String;ILjava/lang/String;)V",
-		&Intrinsic{Sym: "jc_level_init3", Ret: "void", Params: []string{"i64", "i64", "i32", "i64"}, Instance: true})
-	add("java/util/logging/Level", "getName", "()Ljava/lang/String;",
-		&Intrinsic{Sym: "jc_level_getName", Ret: "i64", Params: []string{"i64"}, Instance: true})
-	add("java/util/logging/Level", "getLocalizedName", "()Ljava/lang/String;",
-		&Intrinsic{Sym: "jc_level_getLocalizedName", Ret: "i64", Params: []string{"i64"}, Instance: true})
-	add("java/util/logging/Level", "getResourceBundleName", "()Ljava/lang/String;",
-		&Intrinsic{Sym: "jc_level_getResourceBundleName", Ret: "i64", Params: []string{"i64"}, Instance: true})
-	add("java/util/logging/Level", "intValue", "()I",
-		&Intrinsic{Sym: "jc_level_intValue", Ret: "i32", Params: []string{"i64"}, Instance: true})
-	add("java/util/logging/Level", "toString", "()Ljava/lang/String;",
-		&Intrinsic{Sym: "jc_level_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
-	add("java/util/logging/Level", "equals", "(Ljava/lang/Object;)Z",
-		&Intrinsic{Sym: "jc_level_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
-	add("java/util/logging/Level", "hashCode", "()I",
-		&Intrinsic{Sym: "jc_level_hashCode", Ret: "i32", Params: []string{"i64"}, Instance: true})
-	add("java/util/logging/Level", "compareTo", "(Ljava/util/logging/Level;)I",
-		&Intrinsic{Sym: "jc_level_compareTo", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
-	add("java/util/logging/Level", "parse", "(Ljava/lang/String;)Ljava/util/logging/Level;",
-		&Intrinsic{Sym: "jc_level_parse", Ret: "i64", Params: []string{"i64"}, Requires: lvlReq})
-	for i, nm := range []string{"OFF", "SEVERE", "WARNING", "INFO", "CONFIG", "FINE", "FINER", "FINEST", "ALL"} {
-		staticKinds["java/util/logging/Level."+nm] = fmt.Sprintf("level_%d", i)
-	}
-	logReq := append(append([]string{}, lvlReq...), "java/lang/Throwable")
-	add("java/util/logging/Logger", "getLogger", "(Ljava/lang/String;)Ljava/util/logging/Logger;",
-		&Intrinsic{Sym: "jc_logger_getLogger", Ret: "i64", Params: []string{"i64"}, Requires: logReq})
-	add("java/util/logging/Logger", "getLogger", "(Ljava/lang/String;Ljava/lang/String;)Ljava/util/logging/Logger;",
-		&Intrinsic{Sym: "jc_logger_getLogger2", Ret: "i64", Params: []string{"i64", "i64"}, Requires: logReq})
-	add("java/util/logging/Logger", "getAnonymousLogger", "()Ljava/util/logging/Logger;",
-		&Intrinsic{Sym: "jc_logger_anonymous", Ret: "i64", Params: []string{"i64"}, Extra: []string{"i64 0"}, Requires: logReq})
-	add("java/util/logging/Logger", "getAnonymousLogger", "(Ljava/lang/String;)Ljava/util/logging/Logger;",
-		&Intrinsic{Sym: "jc_logger_anonymous", Ret: "i64", Params: []string{"i64"}, Requires: logReq})
-	add("java/util/logging/Logger", "getGlobal", "()Ljava/util/logging/Logger;",
-		&Intrinsic{Sym: "jc_logger_global", Ret: "i64", Requires: logReq})
-	for _, m := range []struct {
-		name, desc, sym, ret string
-		params               []string
-	}{
-		{"getName", "()Ljava/lang/String;", "jc_logger_getName", "i64", []string{"i64"}},
-		{"getLevel", "()Ljava/util/logging/Level;", "jc_logger_getLevel", "i64", []string{"i64"}},
-		{"setLevel", "(Ljava/util/logging/Level;)V", "jc_logger_setLevel", "void", []string{"i64", "i64"}},
-		{"getParent", "()Ljava/util/logging/Logger;", "jc_logger_getParent", "i64", []string{"i64"}},
-		{"setParent", "(Ljava/util/logging/Logger;)V", "jc_logger_setParent", "void", []string{"i64", "i64"}},
-		{"getUseParentHandlers", "()Z", "jc_logger_getUseParentHandlers", "i32", []string{"i64"}},
-		{"setUseParentHandlers", "(Z)V", "jc_logger_setUseParentHandlers", "void", []string{"i64", "i32"}},
-		{"isLoggable", "(Ljava/util/logging/Level;)Z", "jc_logger_isLoggable", "i32", []string{"i64", "i64"}},
-		{"log", "(Ljava/util/logging/Level;Ljava/lang/String;)V", "jc_logger_log", "void", []string{"i64", "i64", "i64"}},
-		{"log", "(Ljava/util/logging/Level;Ljava/lang/String;Ljava/lang/Object;)V", "jc_logger_log_arg", "void", []string{"i64", "i64", "i64", "i64"}},
-		{"log", "(Ljava/util/logging/Level;Ljava/lang/String;[Ljava/lang/Object;)V", "jc_logger_log_args", "void", []string{"i64", "i64", "i64", "i64"}},
-		{"log", "(Ljava/util/logging/Level;Ljava/lang/String;Ljava/lang/Throwable;)V", "jc_logger_log_throw", "void", []string{"i64", "i64", "i64", "i64"}},
-		{"toString", "()Ljava/lang/String;", "jc_logger_toString", "i64", []string{"i64"}},
-	} {
-		in := &Intrinsic{Sym: m.sym, Ret: m.ret, Params: m.params, Instance: true, Requires: logReq}
-		if m.name == "toString" {
-			in.Requires = nil
-		}
-		add("java/util/logging/Logger", m.name, m.desc, in)
-	}
-	for i, nm := range []string{"severe", "warning", "info", "config", "fine", "finer", "finest"} {
-		idx := i + 1
-		if nm == "config" {
-			idx = 4
-		} else if nm == "fine" {
-			idx = 5
-		} else if nm == "finer" {
-			idx = 6
-		} else if nm == "finest" {
-			idx = 7
-		}
-		add("java/util/logging/Logger", nm, "(Ljava/lang/String;)V",
-			&Intrinsic{Sym: "jc_logger_log_simple", Ret: "void", Params: []string{"i64", "i64", "i32"}, Extra: []string{fmt.Sprintf("i32 %d", idx)}, Instance: true, Requires: logReq})
-	}
 
 	// java.time.temporal ChronoField / ChronoUnit constants and enum surface.
 	cfNames := []string{

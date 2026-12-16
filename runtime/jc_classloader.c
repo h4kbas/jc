@@ -2,6 +2,7 @@
 #include "jc.h"
 
 #include <ctype.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,6 +26,7 @@ typedef struct jc_loader_state {
   int64_t urls; /* java.net.URL[] */
   int32_t kind;
   int32_t closed;
+  int32_t module_first;
   jc_loaded_entry *loaded;
   struct jc_loader_state *next;
 } jc_loader_state;
@@ -35,10 +37,123 @@ typedef struct jc_class_binding {
   struct jc_class_binding *next;
 } jc_class_binding;
 
+typedef struct jc_static_slot {
+  void *addr;
+  int64_t value;
+  struct jc_static_slot *next;
+} jc_static_slot;
+
+typedef struct jc_clone_info {
+  jc_class *clone;
+  jc_class *canonical;
+  int64_t loader;
+  jc_static_slot *statics;
+  struct jc_clone_info *next;
+} jc_clone_info;
+
+typedef struct jc_static_init_entry {
+  void *addr;
+  int64_t value;
+  struct jc_static_init_entry *next;
+} jc_static_init_entry;
+
+typedef struct jc_parallel_entry {
+  jc_class *cls;
+  struct jc_parallel_entry *next;
+} jc_parallel_entry;
+
 static jc_loader_state *g_loaders;
 static jc_class_binding *g_bindings;
+static jc_clone_info *g_clones;
+static jc_static_init_entry *g_static_inits;
+static jc_parallel_entry *g_parallel_capable;
 static int64_t g_platform_loader;
 static int64_t g_system_loader;
+static JC_THREAD_LOCAL int64_t g_active_loader;
+static pthread_mutex_t g_loader_mu;
+static pthread_once_t g_loader_mu_once = PTHREAD_ONCE_INIT;
+static pthread_mutex_t g_gate_mu = PTHREAD_MUTEX_INITIALIZER;
+
+typedef struct load_gate {
+  int64_t loader;
+  char *name;
+  int32_t busy;
+  int32_t depth;
+  pthread_t owner;
+  pthread_cond_t cv;
+  struct load_gate *next;
+} load_gate;
+
+static load_gate *g_gates;
+
+static void init_loader_mutex(void) {
+  pthread_mutexattr_t attr;
+  pthread_mutexattr_init(&attr);
+  pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+  pthread_mutex_init(&g_loader_mu, &attr);
+  pthread_mutexattr_destroy(&attr);
+}
+
+static void loader_lock(void) {
+  pthread_once(&g_loader_mu_once, init_loader_mutex);
+  pthread_mutex_lock(&g_loader_mu);
+}
+
+static void loader_unlock(void) {
+  pthread_mutex_unlock(&g_loader_mu);
+}
+
+static void gate_acquire(int64_t loader, const char *name) {
+  pthread_mutex_lock(&g_gate_mu);
+  load_gate *g = g_gates;
+  while (g != NULL) {
+    if (g->loader == loader) {
+      if (name == NULL && g->name == NULL) break;
+      if (name != NULL && g->name != NULL && strcmp(g->name, name) == 0) break;
+    }
+    g = g->next;
+  }
+  if (g == NULL) {
+    g = (load_gate *)GC_MALLOC(sizeof(load_gate));
+    memset(g, 0, sizeof *g);
+    g->loader = loader;
+    if (name != NULL) {
+      size_t n = strlen(name);
+      g->name = (char *)GC_MALLOC(n + 1);
+      memcpy(g->name, name, n + 1);
+    }
+    pthread_cond_init(&g->cv, NULL);
+    g->next = g_gates;
+    g_gates = g;
+  }
+  pthread_t self = pthread_self();
+  while (g->busy && !pthread_equal(g->owner, self)) pthread_cond_wait(&g->cv, &g_gate_mu);
+  if (!g->busy) {
+    g->busy = 1;
+    g->owner = self;
+    g->depth = 1;
+  } else {
+    g->depth++;
+  }
+  pthread_mutex_unlock(&g_gate_mu);
+}
+
+static void gate_release(int64_t loader, const char *name) {
+  pthread_mutex_lock(&g_gate_mu);
+  for (load_gate *g = g_gates; g != NULL; g = g->next) {
+    if (g->loader == loader) {
+      if (!((name == NULL && g->name == NULL) ||
+            (name != NULL && g->name != NULL && strcmp(g->name, name) == 0))) continue;
+      if (--g->depth <= 0) {
+        g->depth = 0;
+        g->busy = 0;
+        pthread_cond_broadcast(&g->cv);
+      }
+      break;
+    }
+  }
+  pthread_mutex_unlock(&g_gate_mu);
+}
 
 static char *cl_to_utf8(int64_t s) {
   if (s == 0) return NULL;
@@ -72,14 +187,14 @@ static void cl_throw(const char *cls, const char *msg) {
   jc_throw_class(k, msg);
 }
 
-static jc_loader_state *find_state(int64_t obj) {
+static jc_loader_state *find_state_unlocked(int64_t obj) {
   for (jc_loader_state *st = g_loaders; st != NULL; st = st->next) {
     if (st->obj == obj) return st;
   }
   return NULL;
 }
 
-static jc_loader_state *new_state(int64_t obj, int32_t kind, int64_t parent) {
+static jc_loader_state *new_state_unlocked(int64_t obj, int32_t kind, int64_t parent) {
   jc_loader_state *st = (jc_loader_state *)GC_MALLOC(sizeof(jc_loader_state));
   memset(st, 0, sizeof *st);
   st->obj = obj;
@@ -87,6 +202,20 @@ static jc_loader_state *new_state(int64_t obj, int32_t kind, int64_t parent) {
   st->parent = parent;
   st->next = g_loaders;
   g_loaders = st;
+  return st;
+}
+
+static jc_loader_state *find_state(int64_t obj) {
+  loader_lock();
+  jc_loader_state *st = find_state_unlocked(obj);
+  loader_unlock();
+  return st;
+}
+
+static jc_loader_state *new_state(int64_t obj, int32_t kind, int64_t parent) {
+  loader_lock();
+  jc_loader_state *st = new_state_unlocked(obj, kind, parent);
+  loader_unlock();
   return st;
 }
 
@@ -112,11 +241,14 @@ static int64_t system_loader_obj(void) {
 
 static jc_loader_state *state_for(int64_t obj, int32_t create) {
   if (obj == 0) jc_throw_null();
-  jc_loader_state *st = find_state(obj);
-  if (st != NULL) return st;
-  if (!create) return NULL;
-  int64_t parent = obj == g_system_loader ? 0 : system_loader_obj();
-  return new_state(obj, JC_LOADER_DEFAULT, parent);
+  loader_lock();
+  jc_loader_state *st = find_state_unlocked(obj);
+  if (st == NULL && create) {
+    int64_t parent = obj == g_system_loader ? 0 : system_loader_obj();
+    st = new_state_unlocked(obj, JC_LOADER_DEFAULT, parent);
+  }
+  loader_unlock();
+  return st;
 }
 
 int64_t jc_classloader_getSystem(void) { return system_loader_obj(); }
@@ -221,6 +353,41 @@ void jc_urlclassloader_close(int64_t o) {
 
 /* ------------------------------------------------------- class bindings */
 
+static jc_clone_info *clone_info_for(jc_class *k) {
+  loader_lock();
+  for (jc_clone_info *ci = g_clones; ci != NULL; ci = ci->next) {
+    if (ci->clone == k) {
+      loader_unlock();
+      return ci;
+    }
+  }
+  loader_unlock();
+  return NULL;
+}
+
+jc_class *jc_class_canonical(jc_class *k) {
+  if (k == NULL) return NULL;
+  jc_clone_info *ci = clone_info_for(k);
+  return ci != NULL ? ci->canonical : k;
+}
+
+int64_t jc_class_effective_loader(jc_class *k) {
+  if (k == NULL) return 0;
+  jc_clone_info *ci = clone_info_for(k);
+  return ci != NULL ? ci->loader : 0;
+}
+
+int32_t jc_is_runtime_class_ptr(int64_t p) {
+  if (p == 0) return 0;
+  for (jc_class_binding *b = g_bindings; b != NULL; b = b->next) {
+    if ((int64_t)(intptr_t)b->klass == p) return 1;
+  }
+  for (jc_clone_info *ci = g_clones; ci != NULL; ci = ci->next) {
+    if ((int64_t)(intptr_t)ci->clone == p) return 1;
+  }
+  return 0;
+}
+
 static void bind_class_loader(jc_class *k, int64_t loader) {
   if (k == NULL) return;
   for (jc_class_binding *b = g_bindings; b != NULL; b = b->next) {
@@ -237,6 +404,8 @@ static void bind_class_loader(jc_class *k, int64_t loader) {
 }
 
 static int64_t bound_loader(jc_class *k) {
+  jc_clone_info *ci = clone_info_for(k);
+  if (ci != NULL) return ci->loader;
   for (jc_class_binding *b = g_bindings; b != NULL; b = b->next) {
     if (b->klass == k) return b->loader;
   }
@@ -270,6 +439,8 @@ int64_t jc_class_get_classloader(int64_t cls) {
   jc_class *k = (jc_class *)(intptr_t)cls;
   if (k->kind == JC_KIND_ARRAY && k->component != NULL)
     return jc_class_get_classloader((int64_t)(intptr_t)k->component);
+  jc_clone_info *ci = clone_info_for(k);
+  if (ci != NULL) return ci->loader;
   int64_t bound = bound_loader(k);
   if (bound != 0) return bound;
   if (is_bootstrap_class(k)) return 0;
@@ -277,25 +448,317 @@ int64_t jc_class_get_classloader(int64_t cls) {
 }
 
 static jc_class *loader_find_loaded(int64_t loader, const char *name) {
-  jc_loader_state *st = find_state(loader);
-  if (st == NULL) return NULL;
-  for (jc_loaded_entry *e = st->loaded; e != NULL; e = e->next) {
-    if (e->klass != NULL && e->klass->name != NULL && strcmp(e->klass->name, name) == 0)
-      return e->klass;
+  loader_lock();
+  jc_loader_state *st = find_state_unlocked(loader);
+  if (st == NULL) {
+    loader_unlock();
+    return NULL;
   }
+  for (jc_loaded_entry *e = st->loaded; e != NULL; e = e->next) {
+    if (e->klass != NULL && e->klass->name != NULL && strcmp(e->klass->name, name) == 0) {
+      jc_class *found = e->klass;
+      loader_unlock();
+      return found;
+    }
+  }
+  loader_unlock();
   return NULL;
+}
+
+static int32_t hierarchy_has_conflict(jc_class *cls, jc_class *other) {
+  if (cls == NULL || other == NULL) return 0;
+  if (cls->kind  == JC_KIND_ARRAY || cls->kind == JC_KIND_PRIMITIVE) return 0;
+  if (cls->name != NULL && other->name != NULL &&
+      strcmp(cls->name, other->name) == 0 && cls != other) return 1;
+  for (int32_t i = 0; i < cls->iface_count; i++) {
+    if (cls->ifaces[i].iface != NULL &&
+        hierarchy_has_conflict(cls->ifaces[i].iface, other)) return 1;
+  }
+  return hierarchy_has_conflict(cls->super, other);
+}
+
+static int32_t class_conflicts_with_loaded(jc_class *a, jc_class *b) {
+  if (a == NULL || b == NULL) return 0;
+  if (a == b) return 0;
+  if (a->kind == JC_KIND_ARRAY || a->kind == JC_KIND_PRIMITIVE) return 0;
+  if (b->kind == JC_KIND_ARRAY || b->kind == JC_KIND_PRIMITIVE) return 0;
+  if (hierarchy_has_conflict(a, b)) return 1;
+  if (hierarchy_has_conflict(b, a)) return 1;
+  return 0;
 }
 
 static void loader_record_loaded(int64_t loader, jc_class *k) {
   if (loader == 0 || k == NULL) return;
-  jc_loader_state *st = state_for(loader, 1);
+  loader_lock();
+  jc_loader_state *st = find_state(loader);
+  if (st == NULL) {
+    st = (jc_loader_state *)GC_MALLOC(sizeof(jc_loader_state));
+    memset(st, 0, sizeof *st);
+    st->obj = loader;
+    st->kind = JC_LOADER_DEFAULT;
+    st->parent = system_loader_obj();
+    st->next = g_loaders;
+    g_loaders = st;
+  }
   for (jc_loaded_entry *e = st->loaded; e != NULL; e = e->next) {
-    if (e->klass == k) return;
+    if (e->klass == k) {
+      loader_unlock();
+      return;
+    }
+    if (class_conflicts_with_loaded(k, e->klass)) {
+      char msg[768];
+      snprintf(msg, sizeof msg,
+               "loader constraint violation: loader wants to load class %s. "
+               "A different class with the same name was previously loaded.",
+               k->name != NULL ? k->name : "?");
+      loader_unlock();
+      cl_throw("java/lang/LinkageError", msg);
+      return;
+    }
   }
   jc_loaded_entry *e = (jc_loaded_entry *)GC_MALLOC(sizeof(jc_loaded_entry));
   e->klass = k;
   e->next = st->loaded;
   st->loaded = e;
+  loader_unlock();
+}
+
+/* -------------------------------------------------- loader context/statics */
+
+int32_t jc_classloader_registerAsParallelCapable(jc_class *cls) {
+  if (cls == NULL) return 0;
+  if (strcmp(cls->name, "java/lang/ClassLoader") == 0) return 0;
+  int32_t isSub = 0;
+  for (jc_class *c = cls; c != NULL; c = c->super) {
+    if (strcmp(c->name, "java/lang/ClassLoader") == 0) {
+      isSub = 1;
+      break;
+    }
+  }
+  if (!isSub) return 0;
+  for (jc_parallel_entry *e = g_parallel_capable; e != NULL; e = e->next) {
+    if (e->cls == cls) return 1;
+  }
+  jc_parallel_entry *e = (jc_parallel_entry *)GC_MALLOC(sizeof(jc_parallel_entry));
+  e->cls = cls;
+  e->next = g_parallel_capable;
+  g_parallel_capable = e;
+  return 1;
+}
+
+int32_t jc_classloader_isParallelCapable(int64_t loader) {
+  if (loader == 0) return 0;
+  jc_class *k = jc_class_of(loader);
+  if (k == NULL) return 0;
+  jc_class *canon = jc_class_canonical(k);
+  for (jc_parallel_entry *e = g_parallel_capable; e != NULL; e = e->next) {
+    if (e->cls == k || e->cls == canon ||
+        (e->cls->name != NULL && k->name != NULL && strcmp(e->cls->name, k->name) == 0)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+void jc_register_static_init(jc_class *cls, void *addr, int64_t value) {
+  (void)cls;
+  if (addr == NULL) return;
+  for (jc_static_init_entry *e = g_static_inits; e != NULL; e = e->next) {
+    if (e->addr == addr) {
+      e->value = value;
+      return;
+    }
+  }
+  jc_static_init_entry *e = (jc_static_init_entry *)GC_MALLOC(sizeof(jc_static_init_entry));
+  e->addr = addr;
+  e->value = value;
+  e->next = g_static_inits;
+  g_static_inits = e;
+}
+
+static int64_t static_init_for(void *addr) {
+  for (jc_static_init_entry *e = g_static_inits; e != NULL; e = e->next) {
+    if (e->addr == addr) return e->value;
+  }
+  return 0;
+}
+
+static jc_static_slot *static_slot_for(jc_clone_info *ci, void *addr, int32_t create) {
+  if (ci == NULL || addr == NULL) return NULL;
+  for (jc_static_slot *s = ci->statics; s != NULL; s = s->next) {
+    if (s->addr == addr) return s;
+  }
+  if (!create) return NULL;
+  jc_static_slot *s = (jc_static_slot *)GC_MALLOC(sizeof(jc_static_slot));
+  s->addr = addr;
+  s->value = static_init_for(addr);
+  s->next = ci->statics;
+  ci->statics = s;
+  return s;
+}
+
+int64_t jc_static_get_in(jc_class *cls, void *addr) {
+  if (addr == NULL) return 0;
+  jc_clone_info *ci = clone_info_for(cls);
+  if (ci == NULL) return *(int64_t *)addr;
+  jc_static_slot *s = static_slot_for(ci, addr, 1);
+  return s != NULL ? s->value : 0;
+}
+
+void jc_static_put_in(jc_class *cls, void *addr, int64_t value) {
+  if (addr == NULL) return;
+  jc_clone_info *ci = clone_info_for(cls);
+  if (ci == NULL) {
+    *(int64_t *)addr = value;
+    return;
+  }
+  jc_static_slot *s = static_slot_for(ci, addr, 1);
+  if (s != NULL) s->value = value;
+}
+
+static int32_t name_is_bootstrap(const char *n);
+
+static jc_class *resolve_loaded_under(jc_class *canonical, int64_t loader) {
+  if (canonical == NULL || loader == 0) return canonical;
+  const char *name = canonical->name;
+  int32_t has_system_parent = 0;
+  for (int64_t l = loader; l != 0; ) {
+    jc_class *k = loader_find_loaded(l, name);
+    if (k != NULL) return k;
+    jc_loader_state *st = find_state(l);
+    if (st == NULL) break;
+    if (st->kind == JC_LOADER_SYSTEM || st->kind == JC_LOADER_PLATFORM) has_system_parent = 1;
+    l = st->parent;
+  }
+  if (!has_system_parent && !name_is_bootstrap(name)) {
+    int64_t r = jc_try_call2((void *)jc_classloader_v_loadClass, loader, cl_str(name));
+    if (r != 0) {
+      jc_class *k = (jc_class *)(intptr_t)r;
+      if (k->name != NULL && strcmp(k->name, name) == 0) return k;
+    }
+  }
+  return canonical;
+}
+
+static void check_constraint_type(jc_class *canon, int64_t loader, int64_t target_loader) {
+  if (canon == NULL || name_is_bootstrap(canon->name)) return;
+  jc_class *under_caller = resolve_loaded_under(canon, loader);
+  jc_class *under_target = resolve_loaded_under(canon, target_loader);
+  if (under_caller != under_target) {
+    char msg[512];
+    snprintf(msg, sizeof msg,
+             "loader constraint violation: different Class objects for the type %s used in the signature",
+             canon->name);
+    cl_throw("java/lang/LinkageError", msg);
+  }
+}
+
+void jc_check_loader_constraint(jc_class *caller, jc_class *target, const char *desc) {
+  (void)caller;
+  int64_t loader = g_active_loader;
+  if (loader == 0 || target == NULL || desc == NULL) return;
+  jc_class *resolved_target = resolve_loaded_under(target, loader);
+  int64_t target_loader = jc_class_effective_loader(resolved_target);
+  if (target_loader == loader) return;
+  char name[512];
+  const char *p = desc;
+  if (*p == '(') {
+    p++;
+    while (*p && *p != ')') {
+      const char *start = p;
+      if (*p == '[') while (*p == '[') p++;
+      if (*p == 'L') {
+        p++;
+        size_t n = 0;
+        while (*p && *p != ';') {
+          if (n + 1 < sizeof name) name[n++] = *p;
+          p++;
+        }
+        name[n] = 0;
+        if (*p == ';') p++;
+        if (n > 0) check_constraint_type(jc_class_for_name(name), loader, target_loader);
+      } else if (*p) {
+        p++;
+      }
+      if (p == start) break;
+    }
+    if (*p == ')') p++;
+  }
+  if (*p) {
+    while (*p == '[') p++;
+    if (*p == 'L') {
+      p++;
+      size_t n = 0;
+      while (*p && *p != ';') {
+        if (n + 1 < sizeof name) name[n++] = *p;
+        p++;
+      }
+      name[n] = 0;
+      if (n > 0) check_constraint_type(jc_class_for_name(name), loader, target_loader);
+    }
+  }
+}
+
+jc_class *jc_class_resolve_active(jc_class *k) {
+  if (k == NULL || clone_info_for(k) != NULL) return k;
+  return resolve_loaded_under(k, g_active_loader);
+}
+
+int64_t jc_class_set_active(jc_class *k) {
+  int64_t prev = g_active_loader;
+  g_active_loader = jc_class_effective_loader(k);
+  return prev;
+}
+
+int64_t jc_method_enter(jc_class *canonical, int64_t self) {
+  int64_t prev = g_active_loader;
+  if (self != 0) {
+    jc_class *sk = jc_class_of(self);
+    if (sk != NULL) g_active_loader = jc_class_effective_loader(sk);
+  } else if (canonical != NULL) {
+    jc_class *resolved = resolve_loaded_under(canonical, prev);
+    g_active_loader = jc_class_effective_loader(resolved);
+  }
+  return prev;
+}
+
+void jc_method_reenter(jc_class *canonical, int64_t self, int64_t prev) {
+  if (self != 0) {
+    jc_class *sk = jc_class_of(self);
+    g_active_loader = sk != NULL ? jc_class_effective_loader(sk) : prev;
+  } else if (canonical != NULL) {
+    jc_class *resolved = resolve_loaded_under(canonical, prev);
+    g_active_loader = jc_class_effective_loader(resolved);
+  } else {
+    g_active_loader = prev;
+  }
+}
+
+void jc_method_leave(int64_t prev) { g_active_loader = prev; }
+
+int64_t jc_static_get(jc_class *canonical, int64_t self, void *addr) {
+  int64_t loader = g_active_loader;
+  if (self != 0) {
+    jc_class *sk = jc_class_of(self);
+    if (sk != NULL) loader = jc_class_effective_loader(sk);
+  }
+  jc_class *resolved = resolve_loaded_under(canonical, loader);
+  if (resolved == canonical) return *(int64_t *)addr;
+  return jc_static_get_in(resolved, addr);
+}
+
+void jc_static_put(jc_class *canonical, int64_t self, void *addr, int64_t value) {
+  int64_t loader = g_active_loader;
+  if (self != 0) {
+    jc_class *sk = jc_class_of(self);
+    if (sk != NULL) loader = jc_class_effective_loader(sk);
+  }
+  jc_class *resolved = resolve_loaded_under(canonical, loader);
+  if (resolved == canonical) {
+    *(int64_t *)addr = value;
+    return;
+  }
+  jc_static_put_in(resolved, addr, value);
 }
 
 static char *normalize_class_name(const char *s) {
@@ -558,7 +1021,18 @@ static int64_t url_find_class(int64_t loader, int64_t nameStr, const char *inter
       bytes = read_file_bytes_obj(full, &len);
     }
     if (bytes != 0 && len > 0) {
-      return jc_classloader_defineClass(loader, nameStr, bytes, 0, len);
+      char *source = cl_to_utf8(jc_url_toString(url));
+      int32_t manifest_sealed = 0;
+      int64_t signers = 0;
+      if (isJar) {
+        manifest_sealed = jc_jar_manifest_sealed(cl_str(path), internal);
+        signers = jc_sign_verify_jar(cl_str(path), entry, bytes);
+      }
+      int64_t defined = jc_classloader_defineClass_source(loader, nameStr, bytes, 0, len,
+                                                           source, manifest_sealed);
+      if (defined != 0)
+        jc_sign_attach_class((jc_class *)(intptr_t)defined, source, signers);
+      return defined;
     }
   }
   return 0;
@@ -577,7 +1051,7 @@ int64_t jc_classloader_loadClass(int64_t loader, int64_t name) {
   return jc_classloader_v_loadClass2(loader, name, 0);
 }
 
-int64_t jc_classloader_loadClass2(int64_t loader, int64_t name, int32_t resolve) {
+static int64_t loadClass2_impl(int64_t loader, int64_t name, int32_t resolve) {
   if (loader == 0) jc_throw_null();
   if (name == 0) jc_throw_null();
   char *utf8 = cl_to_utf8(name);
@@ -589,6 +1063,13 @@ int64_t jc_classloader_loadClass2(int64_t loader, int64_t name, int32_t resolve)
   }
   jc_class *already = loader_find_loaded(loader, internal);
   if (already != NULL) return (int64_t)(intptr_t)already;
+  if (st->module_first) {
+    int64_t r = jc_try_call2((void *)jc_classloader_v_findClass, loader, name);
+    if (r != 0) {
+      loader_record_loaded(loader, (jc_class *)(intptr_t)r);
+      return r;
+    }
+  }
   if (st->parent != 0) {
     void *ov = find_override(st->parent, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
     int64_t r = 0;
@@ -607,6 +1088,13 @@ int64_t jc_classloader_loadClass2(int64_t loader, int64_t name, int32_t resolve)
       return (int64_t)(intptr_t)k;
     }
   }
+  if (st->module_first && st->kind == JC_LOADER_URL) {
+    int64_t r = jc_try_call2((void *)jc_classloader_v_findClass, loader, name);
+    if (r != 0) {
+      loader_record_loaded(loader, (jc_class *)(intptr_t)r);
+      return r;
+    }
+  }
   int64_t r = jc_classloader_v_findClass(loader, name);
   if (r != 0) {
     loader_record_loaded(loader, (jc_class *)(intptr_t)r);
@@ -614,6 +1102,22 @@ int64_t jc_classloader_loadClass2(int64_t loader, int64_t name, int32_t resolve)
   }
   (void)resolve;
   return throw_cnfe(utf8);
+}
+
+int64_t jc_classloader_loadClass2(int64_t loader, int64_t name, int32_t resolve) {
+  char *key = NULL;
+  if (loader != 0 && name != 0 && jc_classloader_isParallelCapable(loader)) {
+    key = normalize_class_name(cl_to_utf8(name));
+  }
+  gate_acquire(loader, key);
+  int64_t out = 0;
+  if (jc_try_invoke3((void *)loadClass2_impl, loader, name, resolve, &out)) {
+    gate_release(loader, key);
+    jc_throw(out);
+    return 0;
+  }
+  gate_release(loader, key);
+  return out;
 }
 
 int64_t jc_classloader_v_loadClass(int64_t loader, int64_t name) {
@@ -636,6 +1140,11 @@ int64_t jc_classloader_findLoadedClass(int64_t loader, int64_t name) {
   char *internal = normalize_class_name(cl_to_utf8(name));
   jc_class *k = loader_find_loaded(loader, internal);
   return k != NULL ? (int64_t)(intptr_t)k : 0;
+}
+
+void jc_classloader_set_module_loader(int64_t loader) {
+  jc_loader_state *st = state_for(loader, 1);
+  st->module_first = 1;
 }
 
 int64_t jc_classloader_findClass(int64_t loader, int64_t name) {
@@ -663,20 +1172,116 @@ int64_t jc_classloader_v_findClass(int64_t loader, int64_t name) {
 
 /* --------------------------------------------------------- defineClass */
 
-static int64_t define_impl(int64_t loader, int64_t name, int64_t bytes,
-                           int32_t off, int32_t len) {
-  if (loader == 0) jc_throw_null();
-  jc_class *k = jc_validate_class_bytes(name, bytes, off, len);
-  if (k == NULL) return 0;
-  if (loader_find_loaded(loader, k->name) != NULL) {
+static int32_t name_is_bootstrap(const char *n) {
+  if (n == NULL) return 1;
+  return strncmp(n, "java/", 5) == 0 || strncmp(n, "javax/", 6) == 0 ||
+         strncmp(n, "jdk/", 4) == 0 || strncmp(n, "sun/", 4) == 0 ||
+         strncmp(n, "com/sun/", 8) == 0;
+}
+
+static jc_class *clone_resolve_related(jc_class *related, int64_t loader) {
+  if (related == NULL) return NULL;
+  if (name_is_bootstrap(related->name)) return related;
+  jc_class *existing = resolve_loaded_under(related, loader);
+  if (existing != related) return existing;
+  int64_t nameObj = cl_str(related->name);
+  int64_t loaded = jc_try_call2((void *)jc_classloader_v_loadClass, loader, nameObj);
+  if (loaded != 0) {
+    jc_class *k = (jc_class *)(intptr_t)loaded;
+    if (strcmp(k->name, related->name) == 0) return k;
+  }
+  loaded = jc_try_call2((void *)jc_classloader_v_findClass, loader, nameObj);
+  if (loaded != 0) {
+    jc_class *k = (jc_class *)(intptr_t)loaded;
+    if (strcmp(k->name, related->name) == 0) return k;
+  }
+  return related;
+}
+
+static jc_class *clone_class_for_loader(jc_class *canonical, int64_t loader) {
+  if (canonical == NULL) return NULL;
+  jc_class *clone = (jc_class *)GC_MALLOC(sizeof(jc_class));
+  *clone = *canonical;
+  jc_clone_info *ci = (jc_clone_info *)GC_MALLOC(sizeof(jc_clone_info));
+  memset(ci, 0, sizeof *ci);
+  ci->clone = clone;
+  ci->canonical = canonical;
+  ci->loader = loader;
+  loader_lock();
+  for (jc_clone_info *old = g_clones; old != NULL; old = old->next) {
+    if (old->clone == clone) {
+      loader_unlock();
+      return clone;
+    }
+  }
+  ci->next = g_clones;
+  g_clones = ci;
+  loader_unlock();
+
+  if (canonical->super != NULL && !name_is_bootstrap(canonical->super->name)) {
+    clone->super = clone_resolve_related(canonical->super, loader);
+  }
+  if (canonical->iface_count > 0 && canonical->ifaces != NULL) {
+    jc_iface_map *maps = (jc_iface_map *)GC_MALLOC(sizeof(jc_iface_map) * (size_t)canonical->iface_count);
+    memcpy(maps, canonical->ifaces, sizeof(jc_iface_map) * (size_t)canonical->iface_count);
+    for (int32_t i = 0; i < canonical->iface_count; i++) {
+      jc_class *ifc = maps[i].iface;
+      if (ifc != NULL && !name_is_bootstrap(ifc->name)) {
+        maps[i].iface = clone_resolve_related(ifc, loader);
+      }
+    }
+    clone->ifaces = maps;
+  }
+  return clone;
+}
+
+int64_t jc_classloader_defineClass_source(int64_t loader, int64_t name, int64_t bytes,
+                                               int32_t off, int32_t len, const char *source,
+                                               int32_t manifest_sealed) {
+  jc_class *canonical = jc_validate_class_bytes(name, bytes, off, len);
+  if (canonical == NULL) return 0;
+  if (loader == 0) {
+    /* NULL loader means the bootstrap loader.  The compiled world already
+       contains the canonical class, so give bootstrap definitions their own
+       loaderless copy and enforce per-loader duplicate detection. */
+    jc_class *existing = NULL;
+    loader_lock();
+    for (jc_clone_info *ci = g_clones; ci != NULL; ci = ci->next) {
+      if (ci->canonical == canonical && ci->loader == 0) {
+        existing = ci->clone;
+        break;
+      }
+    }
+    loader_unlock();
+    if (existing != NULL) {
+      char msg[600];
+      snprintf(msg, sizeof msg, "attempted duplicate class definition for %s", canonical->name);
+      cl_throw("java/lang/LinkageError", msg);
+      return 0;
+    }
+    jc_class *k = clone_class_for_loader(canonical, 0);
+    return (int64_t)(intptr_t)k;
+  }
+  if (loader_find_loaded(loader, canonical->name) != NULL) {
     char msg[600];
-    snprintf(msg, sizeof msg, "attempted duplicate class definition for %s", k->name);
+    snprintf(msg, sizeof msg, "attempted duplicate class definition for %s", canonical->name);
     cl_throw("java/lang/LinkageError", msg);
     return 0;
   }
+  jc_package_check_define(loader, canonical->name, source, manifest_sealed);
+  jc_loader_state *st = state_for(loader, 1);
+  jc_class *k = canonical;
+  if (st->kind != JC_LOADER_SYSTEM && st->kind != JC_LOADER_PLATFORM) {
+    k = clone_class_for_loader(canonical, loader);
+    bind_class_loader(k, loader);
+  }
   loader_record_loaded(loader, k);
-  bind_class_loader(k, loader);
   return (int64_t)(intptr_t)k;
+}
+
+static int64_t define_impl(int64_t loader, int64_t name, int64_t bytes,
+                           int32_t off, int32_t len) {
+  return jc_classloader_defineClass_source(loader, name, bytes, off, len, NULL, 0);
 }
 
 int64_t jc_classloader_defineClass(int64_t loader, int64_t name, int64_t bytes,
@@ -688,6 +1293,34 @@ int64_t jc_classloader_defineClass_pd(int64_t loader, int64_t name, int64_t byte
                                       int32_t off, int32_t len, int64_t pd) {
   (void)pd;
   return define_impl(loader, name, bytes, off, len);
+}
+
+static int64_t define_class_jni_call(int64_t loader, int64_t name, int64_t bytes,
+                                     int64_t off, int64_t len, int64_t a5, int64_t a6,
+                                     int64_t a7) {
+  (void)a5; (void)a6; (void)a7;
+  return jc_classloader_defineClass(loader, name, bytes, (int32_t)off, (int32_t)len);
+}
+
+/* Raw-byte entry point for JNI DefineClass.  Builds the Java name/byte[]
+   arguments and reuses the regular defineClass path, returning any thrown
+   exception through *exc instead of unwinding across native frames. */
+int64_t jc_classloader_defineClass_jni(int64_t loader, const char *name,
+                                       const uint8_t *buf, int32_t len, int64_t *exc) {
+  if (exc != NULL) *exc = 0;
+  jc_class *arrk = jc_class_for_name("[B");
+  if (arrk == NULL) return 0;
+  jc_array *a = (jc_array *)jc_newarray(arrk, len, 1);
+  if (a == NULL) return 0;
+  if (len > 0 && buf != NULL) memcpy(a->data, buf, (size_t)len);
+  int64_t nameObj = name != NULL ? cl_str(name) : 0;
+  int64_t argv[8] = {loader, nameObj, (int64_t)(intptr_t)a, 0, len, 0, 0, 0};
+  int64_t out = 0;
+  if (jc_call_with_loader_caught(NULL, (void *)define_class_jni_call, argv, 5, &out) != 0) {
+    if (exc != NULL) *exc = out;
+    return 0;
+  }
+  return out;
 }
 
 /* ---------------------------------------------------------- resources */

@@ -308,21 +308,6 @@ int64_t jc_collections_empty_iterator(void) {
 
 /* ------------------------------------------------------------ Enum / Class / System */
 
-int64_t jc_enum_valueOf(int64_t cls, int64_t name) {
-  if (cls == 0 || name == 0) jc_throw_null();
-  jc_class *k = (jc_class *)(intptr_t)cls;
-  jc_ensure_class(k);
-  int32_t n = jc_reflect_enum_constants(k, NULL, 0);
-  if (n > 0) {
-    int64_t *vals = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)n);
-    jc_reflect_enum_constants(k, vals, n);
-    for (int32_t i = 0; i < n; i++) {
-      if (jc_str_equals(jc_enum_name(vals[i]), name)) return vals[i];
-    }
-  }
-  jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "No enum constant");
-  return 0;
-}
 
 int64_t jc_class_cast(jc_class *k, int64_t o) {
   if (o == 0) return 0;
@@ -331,27 +316,6 @@ int64_t jc_class_cast(jc_class *k, int64_t o) {
   return 0;
 }
 
-int64_t jc_class_getCanonicalName(int64_t cls) {
-  if (cls == 0) jc_throw_null();
-  jc_class *k = (jc_class *)(intptr_t)cls;
-  if (k->kind == JC_KIND_ARRAY) {
-    int64_t comp = k->component ? jc_class_getCanonicalName((int64_t)(intptr_t)k->component)
-                                : jc_string_from_utf8("", 0);
-    int64_t sb = jc_sb_new();
-    jc_sb_append_str(sb, comp);
-    jc_sb_append_str(sb, jc_string_from_utf8("[]", 2));
-    return jc_sb_to_string(sb);
-  }
-  if (k->kind == JC_KIND_PRIMITIVE) {
-    return jc_string_from_utf8(k->name, (int32_t)strlen(k->name));
-  }
-  const char *n = k->name;
-  size_t len = strlen(n);
-  char *buf = (char *)GC_MALLOC(len + 1);
-  int32_t out = 0;
-  for (size_t i = 0; i < len; i++) buf[out++] = (n[i] == '/' || n[i] == '$') ? '.' : n[i];
-  return jc_string_from_utf8(buf, out);
-}
 
 int32_t jc_system_identityHashCode(int64_t o) {
   if (o == 0) return 0;
@@ -816,6 +780,10 @@ static void w4_sb_check(jc_sb *b, int32_t at, int32_t max) {
   }
 }
 
+static void w4_sb_check_offset(jc_sb *b, int32_t at) {
+  if (at < 0 || at > b->len) jc_throw_sioobe_range(at, b->len, b->len);
+}
+
 void jc_sb_init_seq(int64_t o, int64_t seq) {
   if (seq == 0) jc_throw_null();
   jc_sb_init(o);
@@ -893,7 +861,7 @@ void jc_sb_get_chars(int64_t o, int32_t begin, int32_t end, int64_t dst, int32_t
   if (dst == 0) jc_throw_null();
   jc_array *a = (jc_array *)(intptr_t)dst;
   if (begin < 0 || end > b->len || begin > end) {
-    jc_throw_class(jc_class_for_name("java/lang/IndexOutOfBoundsException"), "range");
+    jc_throw_class(jc_class_for_name("java/lang/StringIndexOutOfBoundsException"), "range");
   }
   int32_t n = end - begin;
   if (dstBegin < 0 || dstBegin > a->length - n) {
@@ -1018,7 +986,7 @@ void jc_sb_insert_chars(int64_t o, int32_t at, int64_t arr, int32_t off, int32_t
   jc_array *a = (jc_array *)(intptr_t)arr;
   if (len < 0) len = a->length - off;
   if (off < 0 || len < 0 || off + len > a->length) jc_throw_aioobe();
-  w4_sb_check(b, at, b->len);
+  w4_sb_check_offset(b, at);
   w4_sb_reserve(b, len);
   if (len > 0) {
     memmove(b->data + at + len, b->data + at, sizeof(uint16_t) * (size_t)(b->len - at));
@@ -1030,7 +998,7 @@ void jc_sb_insert_chars(int64_t o, int32_t at, int64_t arr, int32_t off, int32_t
 
 void jc_sb_insert_seq(int64_t o, int32_t at, int64_t seq) {
   jc_sb *b = w4_sb(o);
-  w4_sb_check(b, at, b->len);
+  w4_sb_check_offset(b, at);
   int32_t n;
   uint16_t *buf = w4_seq_copy(seq, &n);
   jc_sb *tmp = (jc_sb *)GC_MALLOC(sizeof(jc_sb));
@@ -1050,7 +1018,7 @@ void jc_sb_insert_seq(int64_t o, int32_t at, int64_t seq) {
 
 void jc_sb_insert_seq_range(int64_t o, int32_t at, int64_t seq, int32_t start, int32_t end) {
   jc_sb *b = w4_sb(o);
-  w4_sb_check(b, at, b->len);
+  w4_sb_check_offset(b, at);
   int32_t n;
   uint16_t *buf = w4_seq_copy(seq, &n);
   if (start < 0 || end > n || start > end) jc_throw_aioobe();
@@ -1138,276 +1106,6 @@ void jc_parse_exception_init(int64_t o, int64_t msg, int32_t off) {
 int32_t jc_parse_exception_getErrorOffset(int64_t o) {
   if (o == 0) jc_throw_null();
   return *(int32_t *)((char *)(intptr_t)o + PE_OFFSET);
-}
-
-/* ------------------------------------------------------------ logging */
-
-typedef struct jc_level {
-  int64_t name;
-  int32_t value;
-  int64_t rbname;
-} jc_level;
-
-static const char *w4_level_names[9] = {
-  "OFF", "SEVERE", "WARNING", "INFO", "CONFIG", "FINE", "FINER", "FINEST", "ALL"
-};
-static const int32_t w4_level_values[9] = {
-  2147483647, 1000, 900, 800, 700, 500, 400, 300, -2147483648
-};
-
-static jc_level *level_of(int64_t o) {
-  if (o == 0) jc_throw_null();
-  jc_level *l = *(jc_level **)((char *)(intptr_t)o + 8);
-  if (l == NULL) jc_throw_null();
-  return l;
-}
-
-void jc_level_init(int64_t o, int64_t name, int32_t value) {
-  if (o == 0 || name == 0) jc_throw_null();
-  jc_level *l = (jc_level *)GC_MALLOC(sizeof(jc_level));
-  l->name = name;
-  l->value = value;
-  l->rbname = 0;
-  *(jc_level **)((char *)(intptr_t)o + 8) = l;
-}
-
-void jc_level_init3(int64_t o, int64_t name, int32_t value, int64_t rbname) {
-  jc_level_init(o, name, value);
-  level_of(o)->rbname = rbname;
-}
-
-int64_t jc_level_const(int32_t idx) {
-  static int64_t cache[9];
-  if (idx < 0 || idx > 8) idx = 3;
-  if (cache[idx] == 0) {
-    int64_t o = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/util/logging/Level"));
-    jc_level **slot = (jc_level **)((char *)(intptr_t)o + 8);
-    jc_level *l = (jc_level *)GC_MALLOC(sizeof(jc_level));
-    l->name = jc_string_from_utf8(w4_level_names[idx], (int32_t)strlen(w4_level_names[idx]));
-    l->value = w4_level_values[idx];
-    l->rbname = 0;
-    *slot = l;
-    cache[idx] = o;
-  }
-  return cache[idx];
-}
-
-int64_t jc_level_getName(int64_t o) { return level_of(o)->name; }
-int64_t jc_level_getLocalizedName(int64_t o) { return level_of(o)->name; }
-int64_t jc_level_getResourceBundleName(int64_t o) { return level_of(o)->rbname; }
-int32_t jc_level_intValue(int64_t o) { return level_of(o)->value; }
-int64_t jc_level_toString(int64_t o) { return level_of(o)->name; }
-int32_t jc_level_equals(int64_t a, int64_t b) {
-  if (a == b) return 1;
-  if (a == 0 || b == 0) return 0;
-  if (strcmp(jc_class_of(a)->name, "java/util/logging/Level") != 0 ||
-      strcmp(jc_class_of(b)->name, "java/util/logging/Level") != 0) return 0;
-  jc_level *x = level_of(a), *y = level_of(b);
-  return x->value == y->value && jc_str_equals(x->name, y->name);
-}
-int32_t jc_level_hashCode(int64_t o) { return level_of(o)->value; }
-int32_t jc_level_compareTo(int64_t a, int64_t b) {
-  int32_t x = level_of(a)->value, y = level_of(b)->value;
-  return x < y ? -1 : (x > y ? 1 : 0);
-}
-
-int64_t jc_level_parse(int64_t s) {
-  if (s == 0) jc_throw_null();
-  jc_string *str = (jc_string *)(intptr_t)s;
-  for (int i = 0; i < 9; i++) {
-    int64_t nm = jc_string_from_utf8(w4_level_names[i], (int32_t)strlen(w4_level_names[i]));
-    if (jc_str_equals(s, nm)) return jc_level_const(i);
-  }
-  int ok = str->length > 0;
-  int64_t val = 0;
-  for (int32_t i = 0; i < str->length; i++) {
-    if (str->chars[i] < '0' || str->chars[i] > '9') { ok = 0; break; }
-    val = val * 10 + (str->chars[i] - '0');
-    if (val > 2147483647LL) { ok = 0; break; }
-  }
-  if (!ok) {
-    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "Bad level");
-    return 0;
-  }
-  int64_t o = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/util/logging/Level"));
-  jc_level_init(o, s, (int32_t)val);
-  return o;
-}
-
-typedef struct jc_logger {
-  int64_t name;
-  int64_t level;
-  int64_t parent;
-  int32_t use_parent;
-  int32_t _pad;
-} jc_logger;
-
-static jc_logger *logger_of(int64_t o) {
-  if (o == 0) jc_throw_null();
-  jc_logger *l = *(jc_logger **)((char *)(intptr_t)o + 8);
-  if (l == NULL) jc_throw_null();
-  return l;
-}
-
-typedef struct jc_logger_entry {
-  int64_t name;
-  int64_t logger;
-} jc_logger_entry;
-static jc_logger_entry g_loggers[128];
-static int32_t g_logger_count;
-static int64_t g_root_logger;
-
-static int64_t logger_new_internal(int64_t name, int64_t parent) {
-  int64_t o = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/util/logging/Logger"));
-  jc_logger *l = (jc_logger *)GC_MALLOC(sizeof(jc_logger));
-  memset(l, 0, sizeof *l);
-  l->name = name;
-  l->level = 0;
-  l->parent = parent;
-  l->use_parent = 1;
-  *(jc_logger **)((char *)(intptr_t)o + 8) = l;
-  return o;
-}
-
-static int64_t logger_root(void) {
-  if (g_root_logger == 0) {
-    g_root_logger = logger_new_internal(jc_string_from_utf8("", 0), 0);
-  }
-  return g_root_logger;
-}
-
-int64_t jc_logger_getLogger(int64_t name) {
-  if (name == 0) jc_throw_null();
-  for (int32_t i = 0; i < g_logger_count; i++) {
-    if (jc_str_equals(g_loggers[i].name, name)) return g_loggers[i].logger;
-  }
-  int64_t o = logger_new_internal(name, logger_root());
-  if (g_logger_count < 128) {
-    g_loggers[g_logger_count].name = name;
-    g_loggers[g_logger_count].logger = o;
-    g_logger_count++;
-  }
-  return o;
-}
-
-int64_t jc_logger_getLogger2(int64_t name, int64_t rb) {
-  (void)rb;
-  return jc_logger_getLogger(name);
-}
-
-int64_t jc_logger_anonymous(int64_t rb) {
-  (void)rb;
-  return logger_new_internal(0, logger_root());
-}
-
-int64_t jc_logger_global(void) { return jc_logger_getLogger(jc_string_from_utf8("global", 6)); }
-int64_t jc_logger_getName(int64_t o) { return logger_of(o)->name; }
-int64_t jc_logger_getLevel(int64_t o) { return logger_of(o)->level; }
-void jc_logger_setLevel(int64_t o, int64_t lv) { logger_of(o)->level = lv; }
-int64_t jc_logger_getParent(int64_t o) { return logger_of(o)->parent; }
-void jc_logger_setParent(int64_t o, int64_t p) { logger_of(o)->parent = p; }
-int32_t jc_logger_getUseParentHandlers(int64_t o) { return logger_of(o)->use_parent; }
-void jc_logger_setUseParentHandlers(int64_t o, int32_t v) { logger_of(o)->use_parent = v != 0; }
-
-int32_t jc_logger_isLoggable(int64_t o, int64_t lv) {
-  if (lv == 0) return 0;
-  jc_logger *l = logger_of(o);
-  int32_t threshold;
-  if (l->level != 0) threshold = level_of(l->level)->value;
-  else threshold = 800; /* INFO */
-  return level_of(lv)->value >= threshold;
-}
-
-static void w4_utf8_put(char *out, size_t cap, size_t *n, int64_t s) {
-  if (s == 0) return;
-  jc_string *str = (jc_string *)(intptr_t)s;
-  for (int32_t i = 0; i < str->length && *n + 4 < cap; i++) {
-    uint32_t c = str->chars[i];
-    if (c < 0x80) out[(*n)++] = (char)c;
-    else if (c < 0x800) {
-      out[(*n)++] = (char)(0xC0 | (c >> 6));
-      out[(*n)++] = (char)(0x80 | (c & 0x3F));
-    } else {
-      out[(*n)++] = (char)(0xE0 | (c >> 12));
-      out[(*n)++] = (char)(0x80 | ((c >> 6) & 0x3F));
-      out[(*n)++] = (char)(0x80 | (c & 0x3F));
-    }
-  }
-  out[*n] = 0;
-}
-
-static int64_t w4_format_message(int64_t fmt, int64_t args) {
-  if (args == 0) return fmt;
-  jc_array *a = w4_array(args);
-  if (a->length == 0) return fmt;
-  jc_string *f = (jc_string *)(intptr_t)fmt;
-  int64_t sb = jc_sb_new();
-  for (int32_t i = 0; i < f->length; i++) {
-    if (f->chars[i] == '{' && i + 1 < f->length && f->chars[i + 1] >= '0' && f->chars[i + 1] <= '9') {
-      int32_t idx = f->chars[i + 1] - '0';
-      int32_t j = i + 2;
-      while (j < f->length && f->chars[j] >= '0' && f->chars[j] <= '9') {
-        idx = idx * 10 + (f->chars[j] - '0');
-        j++;
-      }
-      if (j < f->length && f->chars[j] == '}' && idx >= 0 && idx < a->length) {
-        jc_sb_append_obj(sb, w4_elem_get(a, idx, JC_EL_REF));
-        i = j;
-        continue;
-      }
-    }
-    jc_sb_append_char(sb, f->chars[i]);
-  }
-  return jc_sb_to_string(sb);
-}
-
-void jc_logger_log(int64_t o, int64_t lv, int64_t msg) {
-  if (o == 0 || lv == 0) jc_throw_null();
-  if (!jc_logger_isLoggable(o, lv)) return;
-  char level[64], name[256], body[2048];
-  memset(level, 0, sizeof level); memset(name, 0, sizeof name); memset(body, 0, sizeof body);
-  size_t n = 0;
-  w4_utf8_put(level, sizeof level, &n, level_of(lv)->name);
-  n = 0;
-  w4_utf8_put(name, sizeof name, &n, logger_of(o)->name);
-  n = 0;
-  w4_utf8_put(body, sizeof body, &n, msg == 0 ? jc_string_from_utf8("null", 4) : msg);
-  fprintf(stderr, "%s: %s: %s\n", level, name, body);
-}
-
-void jc_logger_log_arg(int64_t o, int64_t lv, int64_t fmt, int64_t arg) {
-  jc_array *a = (jc_array *)jc_newarray(jc_class_for_name("[Ljava/lang/Object;"), 1, 8);
-  w4_elem_set(a, 0, arg, JC_EL_REF);
-  jc_logger_log(o, lv, w4_format_message(fmt, (int64_t)(intptr_t)a));
-}
-
-void jc_logger_log_args(int64_t o, int64_t lv, int64_t fmt, int64_t args) {
-  jc_logger_log(o, lv, w4_format_message(fmt, args));
-}
-
-void jc_logger_log_throw(int64_t o, int64_t lv, int64_t msg, int64_t th) {
-  int64_t text = msg;
-  if (th != 0) {
-    int64_t sb = jc_sb_new();
-    if (msg != 0) jc_sb_append_str(sb, msg);
-    else jc_sb_append_str(sb, jc_string_from_utf8("", 0));
-    jc_sb_append_str(sb, jc_string_from_utf8(": ", 2));
-    jc_sb_append_obj(sb, th);
-    text = jc_sb_to_string(sb);
-  }
-  jc_logger_log(o, lv, text);
-}
-
-void jc_logger_log_simple(int64_t o, int64_t msg, int32_t levelIdx) {
-  jc_logger_log(o, jc_level_const(levelIdx), msg);
-}
-
-int64_t jc_logger_toString(int64_t o) {
-  int64_t sb = jc_sb_new();
-  jc_sb_append_str(sb, jc_string_from_utf8("Logger[", 7));
-  if (logger_of(o)->name != 0) jc_sb_append_str(sb, logger_of(o)->name);
-  jc_sb_append_char(sb, ']');
-  return jc_sb_to_string(sb);
 }
 
 /* ------------------------------------------------------------ java.time temporal */

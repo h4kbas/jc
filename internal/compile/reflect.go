@@ -18,6 +18,7 @@ type reflectMethod struct {
 	ctor   bool
 	static bool
 	pcount int
+	params []classfile.Parameter
 }
 
 type reflectField struct {
@@ -50,10 +51,11 @@ func (w *World) EmitReflectTables(m *llvm.Module) (string, int) {
 				continue
 			}
 			abstract := cfm.AccessFlags&classfile.AccAbstract != 0
-			if cfm.Code == nil && !abstract {
+			native := cfm.AccessFlags&classfile.AccNative != 0
+			if cfm.Code == nil && !abstract && !native {
 				continue
 			}
-			if cfm.Code != nil && !w.IsReached(mi.Sym) {
+			if (cfm.Code != nil || native) && !w.IsReached(mi.Sym) {
 				continue
 			}
 			pcount := len(mi.Sig.Params)
@@ -62,12 +64,13 @@ func (w *World) EmitReflectTables(m *llvm.Module) (string, int) {
 				pcount++
 			}
 			sym := ""
-			if cfm.Code != nil {
+			if cfm.Code != nil || native {
 				sym = mi.Sym
 			}
 			ms = append(ms, reflectMethod{
 				ci: ci, name: cfm.Name, desc: cfm.Descriptor, sym: sym,
 				access: cfm.AccessFlags, ctor: cfm.Name == "<init>", static: static, pcount: pcount,
+				params: cfm.Parameters,
 			})
 		}
 		var fs []reflectField
@@ -128,8 +131,41 @@ func (w *World) EmitReflectTables(m *llvm.Module) (string, int) {
 				if rm.sym != "" {
 					fn = "ptr @" + rm.sym
 				}
-				fmt.Fprintf(&mb, "%%jc_reflect_method { ptr @raw.%d, ptr @raw.%d, %s, i32 %d, i32 %d, i32 %d }",
-					w.RawID(rm.name), w.RawID(rm.desc), fn, rm.access, rm.pcount, ctor)
+				paramNames, paramAccess, paramCount := "ptr null", "ptr null", 0
+				if len(rm.params) > 0 {
+					paramCount = len(rm.params)
+					namesSym := fmt.Sprintf("PN_%s_%d", mangle(ci.Name), j)
+					accessSym := fmt.Sprintf("PA_%s_%d", mangle(ci.Name), j)
+					var nb strings.Builder
+					fmt.Fprintf(&nb, "@%s = internal global [%d x ptr] [", namesSym, len(rm.params))
+					for k, prm := range rm.params {
+						if k > 0 {
+							nb.WriteString(", ")
+						}
+						if prm.Name != "" {
+							fmt.Fprintf(&nb, "ptr @raw.%d", w.RawID(prm.Name))
+						} else {
+							nb.WriteString("ptr null")
+						}
+					}
+					nb.WriteString("]")
+					m.AddGlobal(nb.String())
+					var ab strings.Builder
+					fmt.Fprintf(&ab, "@%s = internal global [%d x i32] [", accessSym, len(rm.params))
+					for k, prm := range rm.params {
+						if k > 0 {
+							ab.WriteString(", ")
+						}
+						fmt.Fprintf(&ab, "i32 %d", prm.AccessFlags)
+					}
+					ab.WriteString("]")
+					m.AddGlobal(ab.String())
+					paramNames = "ptr @" + namesSym
+					paramAccess = "ptr @" + accessSym
+				}
+				fmt.Fprintf(&mb, "%%jc_reflect_method { ptr @raw.%d, ptr @raw.%d, %s, i32 %d, i32 %d, i32 %d, i32 0, %s, %s, i32 %d, i32 0 }",
+					w.RawID(rm.name), w.RawID(rm.desc), fn, rm.access, rm.pcount, ctor,
+					paramNames, paramAccess, paramCount)
 			}
 			mb.WriteString("]")
 			m.AddGlobal(mb.String())

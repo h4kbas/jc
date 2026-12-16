@@ -16,9 +16,14 @@ func (w *World) Reachable(entry *MethodInfo) error {
 	w.InitSet = map[string]bool{}
 	queue := []*MethodInfo{}
 	cur := "entry"
+	needEnumInit := false
 	add := func(mi *MethodInfo) {
-		if mi == nil || mi.M == nil || mi.M.Code == nil || mi.Abstract {
+		if mi == nil || mi.M == nil || (mi.M.Code == nil && !mi.Native) || mi.Abstract {
 			return
+		}
+		if mi.Native {
+			w.needsJNI = true
+			w.reflection = true
 		}
 		if w.Reached[mi.Sym] {
 			return
@@ -77,6 +82,66 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		if strings.HasPrefix(sym, "jc_map_") {
 			addImpls("removeEldestEntry", "(Ljava/util/Map$Entry;)Z")
 			w.mustClass("java/util/Map$Entry")
+		}
+		if strings.HasPrefix(sym, "jc_chm_") {
+			for _, sig := range [][2]string{
+				{"apply", "(Ljava/lang/Object;)Ljava/lang/Object;"},
+				{"apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"},
+				{"accept", "(Ljava/lang/Object;)V"},
+				{"accept", "(Ljava/lang/Object;Ljava/lang/Object;)V"},
+				{"applyAsInt", "(Ljava/lang/Object;)I"},
+				{"applyAsInt", "(Ljava/lang/Object;Ljava/lang/Object;)I"},
+				{"applyAsInt", "(II)I"},
+				{"applyAsLong", "(Ljava/lang/Object;)J"},
+				{"applyAsLong", "(Ljava/lang/Object;Ljava/lang/Object;)J"},
+				{"applyAsLong", "(JJ)J"},
+				{"applyAsDouble", "(Ljava/lang/Object;)D"},
+				{"applyAsDouble", "(Ljava/lang/Object;Ljava/lang/Object;)D"},
+				{"applyAsDouble", "(DD)D"},
+			} {
+				addImpls(sig[0], sig[1])
+			}
+			for _, c := range []string{
+				"java/util/function/Function", "java/util/function/BiFunction",
+				"java/util/function/Consumer", "java/util/function/BiConsumer",
+				"java/util/function/ToIntFunction", "java/util/function/ToIntBiFunction",
+				"java/util/function/ToLongFunction", "java/util/function/ToLongBiFunction",
+				"java/util/function/ToDoubleFunction", "java/util/function/ToDoubleBiFunction",
+				"java/util/function/IntBinaryOperator", "java/util/function/LongBinaryOperator",
+				"java/util/function/DoubleBinaryOperator", "java/util/Map$Entry",
+			} {
+				w.mustClass(c)
+			}
+		}
+		if strings.HasPrefix(sym, "jc_fj_") {
+			for _, n := range w.Order {
+				c := w.Classes[n]
+				if c.CF == nil || c.Methods == nil {
+					continue
+				}
+				for sig, m := range c.Methods {
+					if strings.HasPrefix(sig, "compute(") && !m.Static && !m.Abstract {
+						add(m)
+					}
+				}
+			}
+			addImpls("compute", "()Ljava/lang/Object;")
+			addImpls("compute", "()V")
+			addImpls("call", "()Ljava/lang/Object;")
+			addImpls("run", "()V")
+			for _, c := range []string{
+				"java/util/concurrent/ForkJoinPool",
+				"java/util/concurrent/ForkJoinTask",
+				"java/util/concurrent/RecursiveTask",
+				"java/util/concurrent/RecursiveAction",
+				"java/util/concurrent/CancellationException",
+				"java/util/concurrent/ForkJoinPool$ForkJoinWorkerThreadFactory",
+				"java/util/concurrent/ForkJoinWorkerThread",
+				"java/util/concurrent/Callable", "java/lang/Runnable",
+				"java/util/concurrent/Future", "java/lang/Thread",
+			} {
+				w.mustClass(c)
+			}
 		}
 	}
 
@@ -165,6 +230,54 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		w.mustClass("jc/EntryEnum")
 	}
 
+	hookLoggingIntrinsic := func(sym string) {
+		if !strings.HasPrefix(sym, "jc_logger_") &&
+			!strings.HasPrefix(sym, "jc_logmanager_") &&
+			!strings.HasPrefix(sym, "jc_log_") &&
+			!strings.HasPrefix(sym, "jc_level_") &&
+			!strings.HasPrefix(sym, "jc_record_") &&
+			!strings.HasPrefix(sym, "jc_handler_") &&
+			!strings.HasPrefix(sym, "jc_filehandler_") &&
+			!strings.HasPrefix(sym, "jc_sockethandler_") &&
+			!strings.HasPrefix(sym, "jc_memoryhandler_") &&
+			!strings.HasPrefix(sym, "jc_formatter_") &&
+			!strings.HasPrefix(sym, "jc_simpleformatter_") &&
+			!strings.HasPrefix(sym, "jc_xmlformatter_") &&
+			!strings.HasPrefix(sym, "jc_errormanager_") &&
+			!strings.HasPrefix(sym, "jc_loggingpermission_") &&
+			!strings.HasPrefix(sym, "jc_permission_") {
+			return
+		}
+		w.Traces = true
+		w.needsResources = true
+		addImpls("publish", "(Ljava/util/logging/LogRecord;)V")
+		addImpls("flush", "()V")
+		addImpls("close", "()V")
+		addImpls("isLoggable", "(Ljava/util/logging/LogRecord;)Z")
+		addImpls("format", "(Ljava/util/logging/LogRecord;)Ljava/lang/String;")
+		addImpls("formatMessage", "(Ljava/util/logging/LogRecord;)Ljava/lang/String;")
+		addImpls("getHead", "(Ljava/util/logging/Handler;)Ljava/lang/String;")
+		addImpls("getTail", "(Ljava/util/logging/Handler;)Ljava/lang/String;")
+		addImpls("get", "()Ljava/lang/Object;")
+		addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
+		addImpls("apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")
+		for _, n := range w.Order {
+			c := w.Classes[n]
+			if c.CF == nil || c.Methods == nil {
+				continue
+			}
+			if !w.classExtendsName(c, "java/util/logging/Handler") &&
+				!w.classExtendsName(c, "java/util/logging/Formatter") &&
+				!w.classExtendsName(c, "java/util/logging/Logger") &&
+				!w.classImplements(c, "java/util/logging/Filter") {
+				continue
+			}
+			if mi, ok := c.Methods["<init>()V"]; ok && !mi.Static && !mi.Abstract {
+				add(mi)
+			}
+		}
+	}
+
 	markConstantPlan := func(plan *constantBootstrapPlan) {
 		switch plan.Kind {
 		case "primitiveClass":
@@ -205,6 +318,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				hookUnsafeIntrinsic(intr.Sym)
 				hookXmlIntrinsic(intr.Sym)
 				hookClassLoaderIntrinsic(intr.Sym)
+				hookLoggingIntrinsic(intr.Sym)
 				if strings.HasPrefix(intr.Sym, "jc_reflect_") ||
 					strings.HasPrefix(intr.Sym, "jc_class_getAnnotation") ||
 					strings.HasPrefix(intr.Sym, "jc_class_getAnnotated") ||
@@ -352,6 +466,9 @@ func (w *World) Reachable(entry *MethodInfo) error {
 					}
 				}
 			}
+			if mi.M == nil || mi.M.Code == nil {
+				continue
+			}
 
 			ins, err := classfile.Decode(mi.M.Code.Bytes)
 			if err != nil {
@@ -369,7 +486,16 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						hookUnsafeIntrinsic(intr.Sym)
 						hookXmlIntrinsic(intr.Sym)
 						hookClassLoaderIntrinsic(intr.Sym)
+						if intr.Sym == "jc_enum_valueOf" || intr.Sym == "jc_class_getEnumConstants" {
+							needEnumInit = true
+						}
+						hookLoggingIntrinsic(intr.Sym)
 						if strings.HasPrefix(intr.Sym, "jc_reflect_") {
+							w.reflection = true
+						}
+						if intr.Sym == "jc_system_loadLibrary" || intr.Sym == "jc_system_load" ||
+							intr.Sym == "jc_runtime_loadLibrary" || intr.Sym == "jc_runtime_load" {
+							w.needsJNI = true
 							w.reflection = true
 						}
 						if strings.HasPrefix(intr.Sym, "jc_ser_") {
@@ -869,7 +995,10 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						}
 					}
 				case classfile.OpLdc, classfile.OpLdcW, classfile.OpLdc2W:
-					if mi.Owner.CF.Pool.Tag(in.Idx) == classfile.TagDynamic {
+					switch mi.Owner.CF.Pool.Tag(in.Idx) {
+					case classfile.TagClass:
+						w.mustClass(mi.Owner.CF.Pool.ClassName(in.Idx))
+					case classfile.TagDynamic:
 						if plan, err := w.planConstantBootstrap(mi.Owner.CF, in.Idx); err == nil {
 							markConstantPlan(plan)
 						}
@@ -942,6 +1071,14 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				case classfile.OpGetstatic, classfile.OpPutstatic:
 					owner, name, desc := mi.Owner.CF.Pool.Member(in.Idx)
 					if kind, ok := staticFieldIntrinsic(owner, name); ok {
+						if kind == "zone_short_ids" {
+							w.mustClass("java/util/HashMap")
+							w.mustClass("java/util/Map")
+						}
+						if kind == "str_case_insensitive_order" {
+							w.mustClass("jc/CaseInsensitiveComparator")
+							w.mustClass("java/util/Comparator")
+						}
 						switch {
 						case strings.HasPrefix(kind, "bigint_"):
 							w.mustClass("java/math/BigInteger")
@@ -951,6 +1088,28 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							w.mustClass("java/math/MathContext")
 						case strings.HasPrefix(kind, "rmobj"):
 							w.mustClass("java/math/RoundingMode")
+						case strings.HasPrefix(kind, "level_") || kind == "logger_global" ||
+							kind == "logger_global_name" || kind == "log_mxbean_name":
+							w.mustClass(owner)
+							for _, c := range []string{
+								"java/util/logging/Level", "java/util/logging/LogRecord",
+								"java/util/logging/Logger", "java/util/logging/LogManager",
+								"java/util/logging/Handler", "java/util/logging/StreamHandler",
+								"java/util/logging/ConsoleHandler", "java/util/logging/FileHandler",
+								"java/util/logging/SocketHandler", "java/util/logging/MemoryHandler",
+								"java/util/logging/Formatter", "java/util/logging/SimpleFormatter",
+								"java/util/logging/XMLFormatter", "java/util/logging/ErrorManager",
+								"java/util/logging/Filter", "java/util/logging/LoggingMXBean",
+								"java/util/logging/Logging", "java/util/Properties", "java/util/ResourceBundle",
+								"java/time/Instant", "java/util/TimeZone", "java/util/Date",
+								"java/nio/charset/Charset",
+								"java/util/Enumeration", "java/util/ArrayList", "java/io/InputStream",
+								"jc/EntryEnum", "[Ljava/lang/Object;", "[Ljava/lang/String;",
+								"[Ljava/util/logging/Handler;", "[Ljava/lang/StackTraceElement;",
+							} {
+								w.mustClass(c)
+							}
+							hookLoggingIntrinsic("jc_log_static")
 						}
 						continue
 					}
@@ -1029,6 +1188,26 @@ func (w *World) Reachable(entry *MethodInfo) error {
 			return err
 		}
 	}
+	if w.needsJNI {
+		for _, n := range []string{
+			"[Z", "[B", "[C", "[S", "[I", "[J", "[F", "[D",
+			"[Ljava/lang/Object;", "[Ljava/lang/String;",
+			"java/lang/String", "java/lang/Throwable",
+			"java/lang/UnsatisfiedLinkError", "java/lang/NoSuchMethodError",
+			"java/lang/NoSuchFieldError", "java/lang/IllegalMonitorStateException",
+			"java/lang/ArrayIndexOutOfBoundsException", "java/lang/NegativeArraySizeException",
+			"java/lang/NullPointerException", "java/lang/ClassCastException",
+			"java/lang/NoClassDefFoundError", "java/lang/ExceptionInInitializerError",
+		} {
+			w.mustClass(n)
+		}
+	}
+	if needEnumInit {
+		ensureAllClassInit()
+		if err := drain(); err != nil {
+			return err
+		}
+	}
 	if w.reflection {
 		// Reflection may call any compiled method, so every method of every
 		// loaded class with a body becomes a root. Methods that were not
@@ -1046,7 +1225,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 			}
 			addInit(ci)
 			for _, m := range ci.CF.Methods {
-				if m.Name == "<clinit>" || m.Code == nil {
+				if m.Name == "<clinit>" || (m.Code == nil && m.AccessFlags&classfile.AccNative == 0) {
 					continue
 				}
 				add(ci.Methods[m.Name+m.Descriptor])

@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -2346,6 +2347,44 @@ int64_t jc_jar_entry_for(int64_t jarObj, int64_t nameStr) {
   return 0;
 }
 
+int32_t jc_zip_find_entry_prefix(int64_t pathStr, const char *prefix, int32_t skip, int64_t *outName) {
+  if (pathStr == 0 || prefix == NULL || outName == NULL) return 0;
+  char *path = zip_to_utf8(pathStr);
+  if (path == NULL) return 0;
+  FILE *f = fopen(path, "rb");
+  if (f == NULL) return 0;
+  fseek(f, 0, SEEK_END);
+  long sz = ftell(f);
+  fseek(f, 0, SEEK_SET);
+  if (sz <= 0) { fclose(f); return 0; }
+  uint8_t *arc = (uint8_t *)malloc((size_t)sz);
+  if (arc == NULL) { fclose(f); return 0; }
+  size_t got = fread(arc, 1, (size_t)sz, f);
+  fclose(f);
+  if ((long)got != sz) { free(arc); return 0; }
+  zip_entry **entries = NULL;
+  int32_t count = 0;
+  zip_parse(&entries, &count, arc, (int32_t)sz);
+  int32_t found = 0;
+  size_t plen = strlen(prefix);
+  for (int32_t i = 0; i < count; i++) {
+    if (entries[i]->dir || entries[i]->name == 0) continue;
+    jc_string *s = (jc_string *)(intptr_t)entries[i]->name;
+    if ((size_t)s->length < plen) continue;
+    int32_t ok = 1;
+    for (size_t j = 0; j < plen; j++) {
+      if ((uint32_t)s->chars[j] != (uint32_t)(unsigned char)prefix[j]) { ok = 0; break; }
+    }
+    if (!ok) continue;
+    if (skip > 0) { skip--; continue; }
+    *outName = entries[i]->name;
+    found = 1;
+    break;
+  }
+  free(arc);
+  return found;
+}
+
 int64_t jc_zip_read_entry_bytes(int64_t pathStr, int64_t entryStr) {
   if (pathStr == 0 || entryStr == 0) jc_throw_null();
   char *path = zip_to_utf8(pathStr);
@@ -2460,4 +2499,189 @@ int64_t jc_enum_next(int64_t o) {
 void jc_zipfile_close(int64_t o) {
   jc_zipfile *z = zipfile_of(o);
   z->count = 0;
+}
+
+/* ------------------------------------------------------- ZipFS archive I/O */
+
+typedef struct jc_zbuf {
+  uint8_t *p;
+  size_t len;
+  size_t cap;
+} jc_zbuf;
+
+static void zbuf_append(jc_zbuf *b, const uint8_t *p, size_t n) {
+  if (b->len + n > b->cap) {
+    size_t cap = b->cap ? b->cap : 256;
+    while (b->len + n > cap) cap *= 2;
+    uint8_t *np = (uint8_t *)GC_MALLOC(cap);
+    if (b->len > 0) memcpy(np, b->p, b->len);
+    b->p = np;
+    b->cap = cap;
+  }
+  if (n > 0) memcpy(b->p + b->len, p, n);
+  b->len += n;
+}
+
+static int32_t zip_has_eocd(const uint8_t *arc, int32_t len) {
+  if (len < 22) return 0;
+  int32_t min = len - 22 - 65535;
+  if (min < 0) min = 0;
+  for (int32_t i = len - 22; i >= min; i--) {
+    if (arc[i] == 0x50 && arc[i + 1] == 0x4b && arc[i + 2] == 5 && arc[i + 3] == 6)
+      return 1;
+  }
+  return 0;
+}
+
+int32_t jc_zipfs_read_archive(const char *path, jc_zipfs_entry **outEntries,
+                              int32_t *outCount) {
+  *outEntries = NULL;
+  *outCount = 0;
+  FILE *f = fopen(path, "rb");
+  if (f == NULL) return -1;
+  if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return -1; }
+  long n = ftell(f);
+  if (n < 0) { fclose(f); return -1; }
+  fseek(f, 0, SEEK_SET);
+  uint8_t *arc = (uint8_t *)GC_MALLOC((size_t)(n > 0 ? n : 1));
+  size_t got = n > 0 ? fread(arc, 1, (size_t)n, f) : 0;
+  fclose(f);
+  if ((long)got != n) return -1;
+  int32_t len = (int32_t)n;
+  if (!zip_has_eocd(arc, len)) return -2;
+  zip_entry **entries = NULL;
+  int32_t count = 0;
+  zip_parse(&entries, &count, arc, len);
+  jc_zipfs_entry *out = (jc_zipfs_entry *)GC_MALLOC(
+      sizeof(jc_zipfs_entry) * (size_t)(count > 0 ? count : 1));
+  int32_t k = 0;
+  for (int32_t i = 0; i < count; i++) {
+    zip_entry *e = entries[i];
+    if (e == NULL || e->name == 0) continue;
+    zip_entry_unpack(e);
+    if (e->encrypted) throw_zip("encrypted ZIP entry not supported");
+    if (e->method != 0 && e->method != 8 && !e->dir)
+      throw_zip("unsupported compression method");
+    unsigned char *nb = (unsigned char *)zip_to_utf8(e->name);
+    if (nb == NULL) continue;
+    int32_t nl = (int32_t)strlen((char *)nb);
+    if (nl == 0) continue;
+    int32_t isdir = e->dir || nb[nl - 1] == '/';
+    char *name = (char *)GC_MALLOC((size_t)nl + 1);
+    memcpy(name, nb, (size_t)nl + 1);
+    out[k].name = name;
+    out[k].is_dir = isdir;
+    out[k].mtime = e->time;
+    if (!isdir && e->plain != NULL && e->plainLen > 0) {
+      out[k].data = (uint8_t *)GC_MALLOC((size_t)e->plainLen);
+      memcpy(out[k].data, e->plain, (size_t)e->plainLen);
+      out[k].len = e->plainLen;
+    } else {
+      out[k].data = NULL;
+      out[k].len = 0;
+    }
+    k++;
+  }
+  *outEntries = out;
+  *outCount = k;
+  return 0;
+}
+
+int32_t jc_zipfs_write_archive(const char *path, const jc_zipfs_entry *entries,
+                               int32_t count) {
+  jc_zbuf b;
+  memset(&b, 0, sizeof b);
+  uint32_t *offsets = (uint32_t *)GC_MALLOC(sizeof(uint32_t) * (size_t)(count > 0 ? count : 1));
+  uint32_t *crcs = (uint32_t *)GC_MALLOC(sizeof(uint32_t) * (size_t)(count > 0 ? count : 1));
+  uint32_t *sizes = (uint32_t *)GC_MALLOC(sizeof(uint32_t) * (size_t)(count > 0 ? count : 1));
+  uint16_t *dates = (uint16_t *)GC_MALLOC(sizeof(uint16_t) * (size_t)(count > 0 ? count : 1));
+  uint16_t *times = (uint16_t *)GC_MALLOC(sizeof(uint16_t) * (size_t)(count > 0 ? count : 1));
+  for (int32_t i = 0; i < count; i++) {
+    const jc_zipfs_entry *e = &entries[i];
+    const char *raw = e->name ? e->name : "";
+    while (*raw == '/') raw++;
+    size_t nl = strlen(raw);
+    int isdir = e->is_dir || (nl > 0 && raw[nl - 1] == '/');
+    size_t nameLen = nl + ((isdir && (nl == 0 || raw[nl - 1] != '/')) ? 1 : 0);
+    char *name = (char *)GC_MALLOC(nameLen + 1);
+    memcpy(name, raw, nl);
+    if (nameLen > nl) name[nl] = '/';
+    name[nameLen] = 0;
+    uint32_t usize = isdir ? 0 : (uint32_t)(e->len > 0 ? e->len : 0);
+    const uint8_t *data = isdir ? NULL : e->data;
+    uint32_t crc = data && usize > 0 ? crc_of(data, (int32_t)usize) : 0;
+    uint16_t dosDate = 0, dosTime = 0;
+    dos_time_from_ms(e->mtime, &dosDate, &dosTime);
+    offsets[i] = (uint32_t)b.len;
+    crcs[i] = crc;
+    sizes[i] = usize;
+    dates[i] = dosDate;
+    times[i] = dosTime;
+    uint8_t hdr[30];
+    memset(hdr, 0, sizeof hdr);
+    put32(hdr, 0x04034b50u);
+    put16(hdr + 4, 20);
+    put16(hdr + 6, 0x0800);
+    put16(hdr + 8, 0);
+    put16(hdr + 10, dosTime);
+    put16(hdr + 12, dosDate);
+    put32(hdr + 14, crc);
+    put32(hdr + 18, usize);
+    put32(hdr + 22, usize);
+    put16(hdr + 26, (uint32_t)nameLen);
+    put16(hdr + 28, 0);
+    zbuf_append(&b, hdr, sizeof hdr);
+    zbuf_append(&b, (const uint8_t *)name, nameLen);
+    if (data && usize > 0) zbuf_append(&b, data, usize);
+  }
+  uint32_t cdStart = (uint32_t)b.len;
+  static const uint8_t empty[1] = {0};
+  for (int32_t i = 0; i < count; i++) {
+    const jc_zipfs_entry *e = &entries[i];
+    const char *raw = e->name ? e->name : "";
+    while (*raw == '/') raw++;
+    size_t nl = strlen(raw);
+    int isdir = e->is_dir || (nl > 0 && raw[nl - 1] == '/');
+    size_t nameLen = nl + ((isdir && (nl == 0 || raw[nl - 1] != '/')) ? 1 : 0);
+    char *name = (char *)GC_MALLOC(nameLen + 1);
+    memcpy(name, raw, nl);
+    if (nameLen > nl) name[nl] = '/';
+    name[nameLen] = 0;
+    (void)empty;
+    uint8_t c[46];
+    memset(c, 0, sizeof c);
+    put32(c, 0x02014b50u);
+    put16(c + 4, 20);
+    put16(c + 6, 20);
+    put16(c + 8, 0x0800);
+    put16(c + 10, 0);
+    put16(c + 12, times[i]);
+    put16(c + 14, dates[i]);
+    put32(c + 16, crcs[i]);
+    put32(c + 20, sizes[i]);
+    put32(c + 24, sizes[i]);
+    put16(c + 28, (uint32_t)nameLen);
+    put16(c + 30, 0);
+    put16(c + 32, 0);
+    put16(c + 34, 0);
+    put16(c + 36, 0);
+    put32(c + 38, 0);
+    put32(c + 42, offsets[i]);
+    zbuf_append(&b, c, sizeof c);
+    zbuf_append(&b, (const uint8_t *)name, nameLen);
+  }
+  uint32_t cdSize = (uint32_t)b.len - cdStart;
+  uint8_t eocd[22];
+  memset(eocd, 0, sizeof eocd);
+  put32(eocd, 0x06054b50u);
+  put16(eocd + 8, (uint32_t)count);
+  put16(eocd + 10, (uint32_t)count);
+  put32(eocd + 12, cdSize);
+  put32(eocd + 16, cdStart);
+  zbuf_append(&b, eocd, sizeof eocd);
+  FILE *f = fopen(path, "wb");
+  if (f == NULL) return -1;
+  size_t wrote = b.len > 0 ? fwrite(b.p, 1, b.len, f) : 0;
+  int close_rc = fclose(f);
+  return wrote == b.len && close_rc == 0 ? 0 : -1;
 }

@@ -137,7 +137,10 @@ static void notify_phantoms_finalized(void *obj) {
 static void GC_CALLBACK java_finalize_cb(void *obj, void *cd) {
   if (obj == NULL || cd == NULL) return;
   void (*fn)(int64_t) = (void (*)(int64_t))cd;
-  fn((int64_t)(intptr_t)obj);
+  /* Finalizers run on the collector's invocation path, not a Java call stack.
+     Catch and discard exceptions thrown by finalize(), as the JVM does, so
+     they cannot unwind into an unrelated Java caller. */
+  (void)jc_catch_call1((void *)fn, (int64_t)(intptr_t)obj);
   notify_phantoms_finalized(obj);
 }
 #endif
