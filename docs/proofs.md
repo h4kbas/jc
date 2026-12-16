@@ -2401,6 +2401,17 @@ the `AccessibleObject.setAccessible(AccessibleObject[], boolean)` overload are
 also covered. `TestCorpus/ReflectionRecords` and
 `TestReflectionParameterNamesAndRecords` compare every line with HotSpot.
 
+## Java compiler and annotation processing
+
+`testdata/corpus/JavaCompilerTools.java` compares the `java.compiler`
+surface against HotSpot: `ToolProvider`, `JavaCompiler.run`/`getTask`,
+`StandardJavaFileManager` locations, in-memory `SimpleJavaFileObject`
+sources, a forwarding file manager capturing class bytes, `Diagnostic`
+kind/line/column/message/code, custom `DiagnosticListener`, `SourceVersion`,
+`Processor`/`AbstractProcessor` annotation metadata, host-javac annotation
+processing with generated source and class output, and
+`com.sun.tools.javac.Main.compile`. Both sides print identical output.
+
 ## XML stack
 
 `testdata/corpus/XmlStack.java` and `testdata/corpus/XmlCrypto.java`

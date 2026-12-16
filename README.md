@@ -267,6 +267,14 @@ Implemented as runtime intrinsics today:
   `Class.getResourceAsStream`, `ClassLoader.getResourceAsStream`,
   `java.util.Properties`, and `java.util.ServiceLoader` from
   `META-INF/services`
+- `java.compiler` / `javax.tools`: `ToolProvider.getSystemJavaCompiler`/
+  `getSystemDocumentationTool`, `JavaCompiler.run`/`getTask` and
+  `com.sun.tools.javac.Main.compile`, `StandardJavaFileManager` locations and
+  file objects, custom `JavaFileObject`/`JavaFileManager` input/output,
+  `Diagnostic`/`DiagnosticCollector` diagnostics, `SourceVersion`, and
+  annotation-processing `Processor`/`AbstractProcessor` metadata. Actual
+  compilation and annotation processing use the host JDK tools (processing
+  `-processor`/`-processorpath` processors)
 - Reflection over the compiled world: `Class.forName`, declared
   method/field/constructor lookup, `Method.invoke`, `Constructor.newInstance`,
   `Field` get/set, `Modifier`, `Proxy`/`InvocationHandler` and runtime
