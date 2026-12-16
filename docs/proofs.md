@@ -1969,7 +1969,9 @@ verification type and lowered using return-address tokens and a dispatch at
 `ret`, while class files version 51+ reject them like HotSpot. Wide local
 loads/stores, `wide iinc` (signed 16-bit delta) and `wide ret` are decoded and
 lowered; reserved opcodes and malformed `invokeinterface`/`invokedynamic`
-trailing bytes fail decoding. The class-file parser rejects unknown or
+trailing bytes fail decoding, and the verifier checks the `invokeinterface`
+argument-slot count (including the receiver and category-2 parameters) against
+the resolved method descriptor. The class-file parser rejects unknown or
 version-mismatched constant-pool tags, malformed references, invalid
 `MethodHandle` kinds, and long/double entries without their second slot.
 `go test ./internal/compile` covers valid and malformed StackMapTables,
@@ -1986,8 +1988,9 @@ unreferenced unusual constant-pool entries (long/double, `MethodHandle`,
 `MethodType`, interface method refs, `CONSTANT_Dynamic` and `InvokeDynamic`).
 Its rejection half generates reserved opcodes, modern `jsr`/`jsr_w`, `ret`
 without a `jsr`, invalid/out-of-range wide instructions, legacy type
-mismatches, missing stack maps, malformed/version-gated constant-pool entries
-and unsupported class versions, and requires both HotSpot and `jc build` to
+mismatches, missing stack maps, malformed/version-gated constant-pool entries,
+mismatched/zero/reserved-byte `invokeinterface` sites and unsupported class
+versions, and requires both HotSpot and `jc build` to
 reject them. `internal/classfile` tests decode edge instructions and validate
 the parser's pool checks directly.
 

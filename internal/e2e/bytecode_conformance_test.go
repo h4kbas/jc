@@ -452,6 +452,41 @@ func TestBytecodeConformanceRejects(t *testing.T) {
 		})
 	}
 
+	t.Run("InvalidInvokeinterfaceCount", func(t *testing.T) {
+		cp := newConfPool()
+		ref := cp.imethodref("java/util/List", "size", "()I")
+		code := []byte{0x01} // aconst_null
+		code = append(code, 0xB9)
+		code = bcU2(code, ref)
+		code = append(code, 0x02, 0x00) // count=2 for ()I (should be 1)
+		code = append(code, 0x57, 0xB1) // pop; return
+		data := buildConfClass(cp, "InvokeinterfaceBadCount", 52, 0, 0x0021,
+			[]confMethod{conformanceMain(cp, code, 1, 1)}, nil)
+		requireBothReject(t, jc, tmp, "InvokeinterfaceBadCount", data)
+	})
+
+	t.Run("ZeroInvokeinterfaceCount", func(t *testing.T) {
+		cp := newConfPool()
+		ref := cp.imethodref("java/util/List", "size", "()I")
+		code := []byte{0x01, 0xB9}
+		code = bcU2(code, ref)
+		code = append(code, 0x00, 0x00, 0x57, 0xB1)
+		data := buildConfClass(cp, "InvokeinterfaceZeroCount", 52, 0, 0x0021,
+			[]confMethod{conformanceMain(cp, code, 1, 1)}, nil)
+		requireBothReject(t, jc, tmp, "InvokeinterfaceZeroCount", data)
+	})
+
+	t.Run("InvokeinterfaceReservedByte", func(t *testing.T) {
+		cp := newConfPool()
+		ref := cp.imethodref("java/util/List", "size", "()I")
+		code := []byte{0x01, 0xB9}
+		code = bcU2(code, ref)
+		code = append(code, 0x01, 0x01, 0x57, 0xB1)
+		data := buildConfClass(cp, "InvokeinterfaceReservedByte", 52, 0, 0x0021,
+			[]confMethod{conformanceMain(cp, code, 1, 1)}, nil)
+		requireBothReject(t, jc, tmp, "InvokeinterfaceReservedByte", data)
+	})
+
 	t.Run("ModernJsr", func(t *testing.T) {
 		cp := newConfPool()
 		data := buildConfClass(cp, "ModernJsr", 52, 0, 0x0021,

@@ -836,6 +836,15 @@ func (v *verifier) simulate(in classfile.Instr, before *vFrame) (*vFrame, []int,
 		if err != nil {
 			return nil, nil, err
 		}
+		if op == classfile.OpInvokeinterface {
+			expected := 1 // receiver slot
+			for _, p := range sig.Params {
+				expected += p.Kind.Slots()
+			}
+			if int(in.Idx2) != expected {
+				return nil, nil, fmt.Errorf("invokeinterface count %d does not match method descriptor (expected %d argument slots including receiver)", in.Idx2, expected)
+			}
+		}
 		if err := popArgs(sig, classfile.OpcodeName(op)); err != nil {
 			return nil, nil, err
 		}
