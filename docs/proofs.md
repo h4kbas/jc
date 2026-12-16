@@ -1369,12 +1369,41 @@ names={fig=2, kiwi=4} head={apple=1} tail={fig=2, kiwi=4, pear=3}
 empty=0 done
 ```
 
-`subMap`/`headMap`/`tailMap` build a new `TreeMap` holding a snapshot of the
-range (using the source comparator for bounds), so reads and iteration match the
-JVM. `descendingMap` copies into a tree whose comparison is negated (`desc`
-flag), giving descending order for iteration, `firstKey` and further views.
-Writes through a view do not reach the backing map (documented limitation).
-`TestCorpus/TreeRanges` compares with HotSpot.
+`subMap`/`headMap`/`tailMap` and `descendingMap` create live `TreeMap` views
+that reference the backing root and materialize their filtered range in the
+view's iteration order, refreshed on every backing mutation. Writes through a
+view update the backing map and all other views; out-of-range puts throw
+`IllegalArgumentException`, removals outside the range return null/false, and
+`clear` removes only the view's range. Nested range views are validated against
+their parent bounds like the JDK. `TestCorpus/TreeRanges` and
+`TestCorpus/TreeViewMutation` compare with HotSpot.
+
+## TreeMap live view mutation (W4)
+
+```
+$ ./build/jc build -o tview testdata/corpus/TreeViewMutation.java && ./tview
+put-in sub={2=v2, 3=v3, 4=v4, 5=changed, 6=v6, 7=v7} m5=changed
+put-out=IAE m8=v8
+root-to-view sub={2=v2, 3=v3, 4=root, 5=changed, 6=v6, 7=v7} has4=root
+remove-in=v6 m6=null
+remove-out=null sub={2=v2, 3=v3, 4=root, 5=changed, 7=v7}
+head={0=v0, 1=v1, 2=v2, 3=v3, 4=root, 5=head-edge} m5=head-edge
+head-out=IAE
+tail={8=tail, 9=v9} m8=tail
+tail-out=IAE
+plain-sub={1=v1, 2=v2, 3=plain} m3=plain
+plain-out=IAE
+nested={2=v2, 3=nested, 4=root, 5=head-edge} sub={2=v2, 3=nested, 4=root, 5=head-edge, 7=v7} m3=nested
+nested-out=IAE
+desc-first=11 m11=desc
+dsub={9=v9, 8=tail, 7=dsub, 5=head-edge, 4=root, 3=nested} m7=dsub
+dsub-out=IAE
+keyset-remove={3=nested, 4=root} m2=null
+cleared m={0=v0, 1=v1, 8=tail, 9=v9, 11=desc} view={} sub={}
+done
+```
+
+`TestCorpus/TreeViewMutation` compares with HotSpot.
 
 ## RandomAccessFile and FileChannel (W6)
 

@@ -69,7 +69,7 @@ fallback that makes 100% coverage achievable.
 | Suppressed exceptions | done: real `Throwable.addSuppressed`/`getSuppressed`, `getCause`/`initCause`, and try-with-resources close order |
 | Reflection types | done: `getParameterTypes`/`getParameterCount`/`getReturnType`/`getType`, primitive `Class` objects (`int.class`, `Integer.TYPE`), `isPrimitive`, `getComponentType`, `java.lang.reflect.Array` |
 | Hashed maps | done: map lookups use an open-addressing hash index while iteration stays insertion-ordered; `HashSet`/`LinkedHashSet` added |
-| TreeMap views | done: `subMap`/`headMap`/`tailMap` (inclusive flags) and `descendingMap` (snapshot copies with live-ordering comparator) |
+| TreeMap views | done: `subMap`/`headMap`/`tailMap` (inclusive flags) and `descendingMap` are live views: writes, removals, clears and nested views update the backing map with JDK range checks |
 | RandomAccessFile / FileChannel | done: RAF read/write/seek/length/setLength/readFully plus `FileChannel` ByteBuffer read/write (positional too), size/position/truncate/force |
 | walkFileTree | done: `Files.walkFileTree` with `SimpleFileVisitor`/`FileVisitor`, `BasicFileAttributes`, `SKIP_SUBTREE`/`SKIP_SIBLINGS`/`TERMINATE`; builtin classes can declare interfaces for subclass itab dispatch |
 | Parallel streams | done: `parallelStream`/`parallel`/`sequential`/`isParallel` (evaluation stays eager), `OptionalInt` terminals, extra `IntStream` ops |
