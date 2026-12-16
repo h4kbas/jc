@@ -158,6 +158,24 @@ void jc_frame_source(const char *file) {
   g_frames->file = file;
 }
 
+/* Return the first compiled caller frame outside java.util.logging. Used by
+ * LogRecord source inference when Logger.log builds a record. */
+int32_t jc_caller_frame(int64_t *cls_out, int64_t *method_out) {
+  for (jc_frame *f = g_frames; f != NULL; f = f->prev) {
+    if (f->cls == NULL || f->method == NULL) continue;
+    if (strncmp(f->cls, "java/util/logging/", 18) == 0) continue;
+    char buf[512];
+    size_t n = 0;
+    for (const char *c = f->cls; *c != 0 && n + 1 < sizeof buf; c++)
+      buf[n++] = *c == '/' ? '.' : *c;
+    buf[n] = '\0';
+    if (cls_out) *cls_out = jc_string_from_utf8(buf, (int32_t)n);
+    if (method_out) *method_out = jc_string_from_utf8(f->method, (int32_t)strlen(f->method));
+    return 1;
+  }
+  return 0;
+}
+
 void jc_set_pc_line(int32_t pc, int32_t line) {
   if (g_frames) {
     g_frames->pc = pc;
@@ -932,6 +950,14 @@ static int builtin_implements(jc_class *k, jc_class *iface) {
            strcmp(i, "java/io/Closeable") == 0 ||
            strcmp(i, "java/lang/AutoCloseable") == 0;
   }
+  if (strcmp(c, "java/util/logging/Logging") == 0)
+    return strcmp(i, "java/util/logging/LoggingMXBean") == 0;
+  if (strcmp(c, "java/util/logging/Logger") == 0 ||
+      strcmp(c, "java/util/logging/Level") == 0 ||
+      strcmp(c, "java/util/logging/LogRecord") == 0 ||
+      strcmp(c, "java/util/logging/LoggingPermission") == 0) {
+    return strcmp(i, "java/io/Serializable") == 0;
+  }
   return 0;
 }
 
@@ -1316,6 +1342,13 @@ static int64_t w_principal_hashCode(int64_t a) { return jc_principal_hashCode(a)
 static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name, const char *desc) {
   if (!k || !iface) return NULL;
   const char *in = iface->name;
+  if (strcmp(in, "java/util/logging/LoggingMXBean") == 0 &&
+      strcmp(k->name, "java/util/logging/Logging") == 0) {
+    if (strcmp(name, "getLoggerNames") == 0) return (void *)jc_log_mx_getLoggerNames;
+    if (strcmp(name, "getLoggerLevel") == 0) return (void *)jc_log_mx_getLoggerLevel;
+    if (strcmp(name, "setLoggerLevel") == 0) return (void *)jc_log_mx_setLoggerLevel;
+    if (strcmp(name, "getParentLoggerName") == 0) return (void *)jc_log_mx_getParentLoggerName;
+  }
   if (strcmp(in, "java/lang/Thread$UncaughtExceptionHandler") == 0 &&
       strcmp(name, "uncaughtException") == 0 &&
       strcmp(desc, "(Ljava/lang/Thread;Ljava/lang/Throwable;)V") == 0) {
@@ -4614,6 +4647,7 @@ int64_t jc_obj_toString(int64_t o) {
   if (strcmp(obj->klass->name, "java/net/InterfaceAddress") == 0) return jc_ifaddr_toString(o);
   if (strcmp(obj->klass->name, "java/net/UnixDomainSocketAddress") == 0) return jc_unixaddr_toString(o);
   if (strcmp(obj->klass->name, "java/net/StdSocketOption") == 0) return jc_sockopt_name(o);
+  if (class_hierarchy_has(obj->klass, "java/util/logging/Level")) return jc_level_toString(o);
   if (strcmp(obj->klass->name, "java/time/Month") == 0) return jc_month_name(o);
   if (strcmp(obj->klass->name, "java/time/DayOfWeek") == 0) return jc_dow_name(o);
   if (strcmp(obj->klass->name, "java/util/Locale") == 0) return jc_locale_toString(o);

@@ -1280,6 +1280,9 @@ func (l *lowerer) callInvoke(in classfile.Instr, owner, name, desc string, sig c
 			return "", false, nil
 		}
 		sym := intr.Sym
+		if intr.Dispatch != "" && in.Op != classfile.OpInvokespecial {
+			sym = intr.Dispatch
+		}
 		if intr.Sym == "jc_throwable_fillInStackTrace" && in.Op == classfile.OpInvokevirtual {
 			sym = "jc_throwable_fillInStackTraceVirtual"
 		}

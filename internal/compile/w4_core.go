@@ -96,8 +96,6 @@ func init() {
 		"java/util/StringTokenizer":     {Name: "java/util/StringTokenizer", Super: "java/lang/Object", Size: 16},
 		"java/text/ParseException": {Name: "java/text/ParseException", Super: "java/lang/Exception", Size: 48,
 			Fields: map[string]int{"errorOffsetI": 40}},
-		"java/util/logging/Level":          {Name: "java/util/logging/Level", Super: "java/lang/Object", Size: 16},
-		"java/util/logging/Logger":         {Name: "java/util/logging/Logger", Super: "java/lang/Object", Size: 16},
 		"java/time/temporal/ChronoField":   {Name: "java/time/temporal/ChronoField", Super: "java/lang/Enum", Size: 24},
 		"java/time/temporal/ChronoUnit":    {Name: "java/time/temporal/ChronoUnit", Super: "java/lang/Enum", Size: 24},
 		"java/time/temporal/TemporalField": {Name: "java/time/temporal/TemporalField", Super: "java/lang/Object", IsIface: true},
@@ -443,83 +441,6 @@ func init() {
 		&Intrinsic{Sym: "jc_dos_writeBytes", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/io/DataOutputStream", "writeChars", "(Ljava/lang/String;)V",
 		&Intrinsic{Sym: "jc_dos_writeChars", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
-
-	// java.util.logging Level/Logger.
-	lvlReq := []string{"java/util/logging/Level", "java/lang/IllegalArgumentException"}
-	add("java/util/logging/Level", "<init>", "(Ljava/lang/String;I)V",
-		&Intrinsic{Sym: "jc_level_init", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true})
-	add("java/util/logging/Level", "<init>", "(Ljava/lang/String;ILjava/lang/String;)V",
-		&Intrinsic{Sym: "jc_level_init3", Ret: "void", Params: []string{"i64", "i64", "i32", "i64"}, Instance: true})
-	add("java/util/logging/Level", "getName", "()Ljava/lang/String;",
-		&Intrinsic{Sym: "jc_level_getName", Ret: "i64", Params: []string{"i64"}, Instance: true})
-	add("java/util/logging/Level", "getLocalizedName", "()Ljava/lang/String;",
-		&Intrinsic{Sym: "jc_level_getLocalizedName", Ret: "i64", Params: []string{"i64"}, Instance: true})
-	add("java/util/logging/Level", "getResourceBundleName", "()Ljava/lang/String;",
-		&Intrinsic{Sym: "jc_level_getResourceBundleName", Ret: "i64", Params: []string{"i64"}, Instance: true})
-	add("java/util/logging/Level", "intValue", "()I",
-		&Intrinsic{Sym: "jc_level_intValue", Ret: "i32", Params: []string{"i64"}, Instance: true})
-	add("java/util/logging/Level", "toString", "()Ljava/lang/String;",
-		&Intrinsic{Sym: "jc_level_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
-	add("java/util/logging/Level", "equals", "(Ljava/lang/Object;)Z",
-		&Intrinsic{Sym: "jc_level_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
-	add("java/util/logging/Level", "hashCode", "()I",
-		&Intrinsic{Sym: "jc_level_hashCode", Ret: "i32", Params: []string{"i64"}, Instance: true})
-	add("java/util/logging/Level", "compareTo", "(Ljava/util/logging/Level;)I",
-		&Intrinsic{Sym: "jc_level_compareTo", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
-	add("java/util/logging/Level", "parse", "(Ljava/lang/String;)Ljava/util/logging/Level;",
-		&Intrinsic{Sym: "jc_level_parse", Ret: "i64", Params: []string{"i64"}, Requires: lvlReq})
-	for i, nm := range []string{"OFF", "SEVERE", "WARNING", "INFO", "CONFIG", "FINE", "FINER", "FINEST", "ALL"} {
-		staticKinds["java/util/logging/Level."+nm] = fmt.Sprintf("level_%d", i)
-	}
-	logReq := append(append([]string{}, lvlReq...), "java/lang/Throwable")
-	add("java/util/logging/Logger", "getLogger", "(Ljava/lang/String;)Ljava/util/logging/Logger;",
-		&Intrinsic{Sym: "jc_logger_getLogger", Ret: "i64", Params: []string{"i64"}, Requires: logReq})
-	add("java/util/logging/Logger", "getLogger", "(Ljava/lang/String;Ljava/lang/String;)Ljava/util/logging/Logger;",
-		&Intrinsic{Sym: "jc_logger_getLogger2", Ret: "i64", Params: []string{"i64", "i64"}, Requires: logReq})
-	add("java/util/logging/Logger", "getAnonymousLogger", "()Ljava/util/logging/Logger;",
-		&Intrinsic{Sym: "jc_logger_anonymous", Ret: "i64", Params: []string{"i64"}, Extra: []string{"i64 0"}, Requires: logReq})
-	add("java/util/logging/Logger", "getAnonymousLogger", "(Ljava/lang/String;)Ljava/util/logging/Logger;",
-		&Intrinsic{Sym: "jc_logger_anonymous", Ret: "i64", Params: []string{"i64"}, Requires: logReq})
-	add("java/util/logging/Logger", "getGlobal", "()Ljava/util/logging/Logger;",
-		&Intrinsic{Sym: "jc_logger_global", Ret: "i64", Requires: logReq})
-	for _, m := range []struct {
-		name, desc, sym, ret string
-		params               []string
-	}{
-		{"getName", "()Ljava/lang/String;", "jc_logger_getName", "i64", []string{"i64"}},
-		{"getLevel", "()Ljava/util/logging/Level;", "jc_logger_getLevel", "i64", []string{"i64"}},
-		{"setLevel", "(Ljava/util/logging/Level;)V", "jc_logger_setLevel", "void", []string{"i64", "i64"}},
-		{"getParent", "()Ljava/util/logging/Logger;", "jc_logger_getParent", "i64", []string{"i64"}},
-		{"setParent", "(Ljava/util/logging/Logger;)V", "jc_logger_setParent", "void", []string{"i64", "i64"}},
-		{"getUseParentHandlers", "()Z", "jc_logger_getUseParentHandlers", "i32", []string{"i64"}},
-		{"setUseParentHandlers", "(Z)V", "jc_logger_setUseParentHandlers", "void", []string{"i64", "i32"}},
-		{"isLoggable", "(Ljava/util/logging/Level;)Z", "jc_logger_isLoggable", "i32", []string{"i64", "i64"}},
-		{"log", "(Ljava/util/logging/Level;Ljava/lang/String;)V", "jc_logger_log", "void", []string{"i64", "i64", "i64"}},
-		{"log", "(Ljava/util/logging/Level;Ljava/lang/String;Ljava/lang/Object;)V", "jc_logger_log_arg", "void", []string{"i64", "i64", "i64", "i64"}},
-		{"log", "(Ljava/util/logging/Level;Ljava/lang/String;[Ljava/lang/Object;)V", "jc_logger_log_args", "void", []string{"i64", "i64", "i64", "i64"}},
-		{"log", "(Ljava/util/logging/Level;Ljava/lang/String;Ljava/lang/Throwable;)V", "jc_logger_log_throw", "void", []string{"i64", "i64", "i64", "i64"}},
-		{"toString", "()Ljava/lang/String;", "jc_logger_toString", "i64", []string{"i64"}},
-	} {
-		in := &Intrinsic{Sym: m.sym, Ret: m.ret, Params: m.params, Instance: true, Requires: logReq}
-		if m.name == "toString" {
-			in.Requires = nil
-		}
-		add("java/util/logging/Logger", m.name, m.desc, in)
-	}
-	for i, nm := range []string{"severe", "warning", "info", "config", "fine", "finer", "finest"} {
-		idx := i + 1
-		if nm == "config" {
-			idx = 4
-		} else if nm == "fine" {
-			idx = 5
-		} else if nm == "finer" {
-			idx = 6
-		} else if nm == "finest" {
-			idx = 7
-		}
-		add("java/util/logging/Logger", nm, "(Ljava/lang/String;)V",
-			&Intrinsic{Sym: "jc_logger_log_simple", Ret: "void", Params: []string{"i64", "i64", "i32"}, Extra: []string{fmt.Sprintf("i32 %d", idx)}, Instance: true, Requires: logReq})
-	}
 
 	// java.time.temporal ChronoField / ChronoUnit constants and enum surface.
 	cfNames := []string{

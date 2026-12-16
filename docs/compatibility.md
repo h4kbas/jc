@@ -33,6 +33,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/StreamsBasics.java` | 9 classes | Java 8 | exact stdout | `Stream`/`IntStream`, `Collectors`, `PriorityQueue`, interface-typed collection dispatch |
 | `testdata/corpus/DateText.java` | 1 class | Java 8 | exact stdout | `Date`, `SimpleDateFormat` (format/parse, UTC/local), `DecimalFormat`, `NumberFormat`, Formatter `%t` |
 | `testdata/corpus/JavaTime.java` | 1 class | Java 8 | exact stdout | `LocalDate`/`LocalTime`/`LocalDateTime`/`Instant`/`Duration`, `Month`/`DayOfWeek`, `DateTimeFormatter` |
+| `testdata/corpus/LoggingFull.java` | 9 classes | Java 17 | exact stdout | `java.util.logging`: `LogManager` properties, logger hierarchy, levels, custom handlers/formatters/filters, console/file/socket/memory handlers, `SimpleFormatter`/`XMLFormatter`, `LoggingMXBean` |
 | `testdata/corpus/ReflectionBasics.java` | 2 classes | Java 8 | exact stdout | `Class.forName`, method/field/constructor lookup and invocation, field get/set, `Modifier`, static init |
 | `testdata/corpus/Resources.java` | 1 class + `app.properties` | Java 8 | exact stdout | `getResourceAsStream`, `Properties.load`, escapes/continuations, `stringPropertyNames` |
 | `testdata/corpus/Services.java` | 3 classes + service file | Java 8 | exact stdout | `ServiceLoader` discovery and instantiation from `META-INF/services` |
@@ -238,6 +239,23 @@ Runtime classes:
   SortedMap/NavigableMap, newSetFromMap`, `Optional`
   (`empty/of/ofNullable/isPresent/isEmpty/get/orElse/orElseGet/ifPresent`),
   `Objects.requireNonNull/hash/equals`
+- `java.util.logging`: `Level` (standard constants, custom levels, `parse`,
+  names/values/hash), `LogRecord` (all accessors, parameters, thrown, millis /
+  `Instant`, sequence and thread ids), `Logger` hierarchy with parent
+  reparenting, global/anonymous loggers, levels, filters, handlers and
+  resource bundles, `log`/`logp`/`logrb`/`entering`/`exiting`/`throwing` and
+  convenience/supplier overloads, `LogManager` (`getLogger`, `addLogger`,
+  `getLoggerNames`, `getProperty`, `readConfiguration`, `reset`,
+  `updateConfiguration`, `LoggingMXBean`, configuration listeners),
+  `Handler`/`StreamHandler`/`ConsoleHandler`/`FileHandler`/
+  `SocketHandler`/`MemoryHandler` (levels, filters, encodings, formatters,
+  error managers, file patterns/append/limits/rotation/memory push),
+  `Formatter`/`SimpleFormatter`/`XMLFormatter` (message formatting,
+  resource bundles, thrown stack traces, custom format pattern, XML escaping
+  and head/tail), `ErrorManager`, `Filter`, `LoggingPermission`, and
+  configuration properties for handlers/formatters/loggers. Custom compiled
+  `Handler`/`Formatter`/`Filter` subclasses are dispatched through the
+  reflection table.
 - `java.util.stream`: `Collection.stream`, `Stream.of`, `map`, `filter`,
   `forEach`, `count`, `sorted` (natural or comparator), `distinct`, `limit`,
   `skip`, `collect` with `Collectors.toList/toSet/joining/counting`,
@@ -620,6 +638,11 @@ Runtime classes:
   references and cleared promptly
 - `java.util` beyond the classes above: stream short-circuit laziness with
   infinite sources
+- `java.util.logging`: named resource bundles on `Logger` are loaded lazily
+  through `ResourceBundle`; custom handler/formatter/filter classes named only
+  in configuration must be on the compiled classpath; `FileHandler` rotation
+  triggers at the configured limit after a record is written rather than
+  mid-record
 - `invokedynamic` bootstraps other than `LambdaMetafactory`,
   `StringConcatFactory`, `ObjectMethods`, `ConstantBootstraps` and
   `SwitchBootstraps`; general `MethodHandle` invocation and `MethodHandles`

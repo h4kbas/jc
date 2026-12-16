@@ -496,6 +496,12 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 		return l.callRet("i64", "jc_duration_ofSeconds", llvm.Arg{Type: "i64", Val: "0"}), nil
 	case "instant_epoch":
 		return l.callRet("i64", "jc_instant_ofEpochSecond", llvm.Arg{Type: "i64", Val: "0"}), nil
+	case "logger_global":
+		return l.callRet("i64", "jc_logger_getGlobal"), nil
+	case "logger_global_name":
+		return l.callRet("i64", "jc_log_global_name"), nil
+	case "log_mxbean_name":
+		return l.callRet("i64", "jc_log_mxbean_name"), nil
 	case "ld_min":
 		return l.callRet("i64", "jc_localdate_of_epoch", llvm.Arg{Type: "i64", Val: "-365243219162"}), nil
 	case "ld_max":
@@ -507,6 +513,9 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 			llvm.Arg{Type: "i64", Val: "31556889864403199"}, llvm.Arg{Type: "i64", Val: "999999999"}), nil
 	case "zone_short_ids":
 		return l.callRet("i64", "jc_zone_short_ids"), nil
+	}
+	if strings.HasPrefix(kind, "level_") {
+		return l.callRet("i64", "jc_level_const", llvm.Arg{Type: "i32", Val: kind[6:]}), nil
 	}
 	if kind == "str_ci_cmp" {
 		if l.w.ClassRef("java/lang/String$CaseInsensitiveComparator") == nil {

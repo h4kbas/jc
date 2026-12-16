@@ -279,6 +279,57 @@ func (w *World) referencesResourceBundle() bool {
 	return false
 }
 
+func (w *World) referencesLogging() bool {
+	for _, name := range w.Order {
+		ci := w.Classes[name]
+		if ci.CF == nil {
+			continue
+		}
+		for _, r := range referenced(ci.CF) {
+			if strings.HasPrefix(r, "java/util/logging/") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (w *World) isLoggingSubtype(name string) bool {
+	seen := map[string]bool{}
+	var walk func(string) bool
+	walk = func(n string) bool {
+		if n == "" || seen[n] {
+			return false
+		}
+		seen[n] = true
+		if strings.HasPrefix(n, "java/util/logging/") {
+			return n == "java/util/logging/Handler" || n == "java/util/logging/Formatter" ||
+				n == "java/util/logging/Filter" || n == "java/util/logging/Logger"
+		}
+		cf, err := w.Loader.Resolve(n)
+		if err != nil {
+			return false
+		}
+		for _, in := range cf.Interfaces {
+			if walk(in) {
+				return true
+			}
+		}
+		return walk(cf.SuperName)
+	}
+	cf, err := w.Loader.Resolve(name)
+	if err != nil {
+		return false
+	}
+	for _, in := range cf.Interfaces {
+		if walk(in) {
+			return true
+		}
+	}
+	return walk(cf.SuperName)
+
+}
+
 // LoadForCheck builds the class graph for a compatibility check. Missing
 // third-party classes become opaque stubs and are reported as unsupported
 // dependencies instead of aborting the whole check.
@@ -339,6 +390,31 @@ func (w *World) Load(main string) error {
 				}
 				super = sup.SuperName
 			}
+		}
+		for i := 0; i < len(w.Order); i++ {
+			ci := w.Classes[w.Order[i]]
+			if ci.CF == nil {
+				continue
+			}
+			for _, name := range referenced(ci.CF) {
+				if err := w.load(name); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	// LogManager can instantiate handler/formatter/filter classes named in
+	// logging configuration properties, so load classpath subclasses when the
+	// program uses java.util.logging.
+	if w.referencesLogging() {
+		for _, name := range w.Loader.ClassNames() {
+			if _, ok := w.Classes[name]; ok {
+				continue
+			}
+			if !w.isLoggingSubtype(name) {
+				continue
+			}
+			_ = w.load(name)
 		}
 		for i := 0; i < len(w.Order); i++ {
 			ci := w.Classes[w.Order[i]]
