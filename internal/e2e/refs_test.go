@@ -63,6 +63,10 @@ public class RefBasics {
         return new WeakReference<>(new Finalized(42), q);
     }
 
+    static void makeInherited() {
+        InheritedFinalized inf = new InheritedFinalized(100);
+    }
+
     static class Waiter extends Thread {
         final ReferenceQueue<Object> q;
         Reference<?> got;
@@ -89,9 +93,8 @@ public class RefBasics {
         waiter.start();
         Thread.sleep(50);
 
-        InheritedFinalized inf = new InheritedFinalized(100);
-        inf = null;
-        for (int i = 0; i < 5; i++) {
+        makeInherited();
+        for (int i = 0; i < 100; i++) {
             System.gc();
             System.runFinalization();
         }
