@@ -3654,6 +3654,12 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_mathcontext_equals", "i32", []string{"i64", "i64"}},
 		{"jc_mathcontext_hashCode", "i32", []string{"i64"}},
 		{"jc_mathcontext_toString", "i64", []string{"i64"}},
+		{"jc_xml_ref", "i64", []string{"i64", "i64", "i64", "i64", "i64", "i64", "i64", "i32"}},
+		{"jc_xml_int", "i32", []string{"i64", "i64", "i64", "i64", "i64", "i64", "i64", "i32"}},
+		{"jc_xml_sref", "i64", []string{"i64", "i64", "i64", "i64", "i64", "i64", "i32"}},
+		{"jc_xml_sint", "i32", []string{"i64", "i64", "i64", "i64", "i64", "i64", "i32"}},
+		{"jc_xml_const_string", "i64", []string{"i32"}},
+		{"jc_xml_qname_const", "i64", []string{"i32"}},
 	}...)
 	for _, f := range list {
 		m.Extern(f.name, f.ret, f.params, false)

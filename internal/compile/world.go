@@ -1387,7 +1387,8 @@ func (w *World) ClassRef(name string) *ClassInfo { return w.mustClass(name) }
 func isJdkClass(name string) bool {
 	return strings.HasPrefix(name, "java/") || strings.HasPrefix(name, "javax/") ||
 		strings.HasPrefix(name, "jdk/") || strings.HasPrefix(name, "sun/") ||
-		strings.HasPrefix(name, "com/sun/")
+		strings.HasPrefix(name, "com/sun/") || strings.HasPrefix(name, "org/w3c/dom/") ||
+		strings.HasPrefix(name, "org/xml/sax/")
 }
 
 func primitiveArrayName(b byte) string {

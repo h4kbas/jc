@@ -3631,4 +3631,12 @@ void *jc_bb_write_ptr(int64_t o, int32_t *maxOut);
 void *jc_bb_read_ptr(int64_t o, int32_t *maxOut);
 void jc_bb_commit_write(int64_t o, int32_t n);
 
+/* XML/JAXP runtime dispatch */
+int64_t jc_xml_ref(int64_t self, int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f, int32_t op);
+int32_t jc_xml_int(int64_t self, int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f, int32_t op);
+int64_t jc_xml_sref(int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f, int32_t op);
+int32_t jc_xml_sint(int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f, int32_t op);
+int64_t jc_xml_const_string(int32_t id);
+int64_t jc_xml_qname_const(int32_t id);
+
 #endif
