@@ -1149,6 +1149,13 @@ static int64_t w_list_isEmpty(int64_t l) { return jc_list_size(l) == 0; }
 static int64_t w_list_addAll(int64_t l, int64_t o) { return jc_list_addAll(l, o); }
 static int64_t w_list_toArray(int64_t l, int64_t a) { return jc_list_to_array(l, a); }
 static int64_t w_list_iterator(int64_t l) { return jc_list_iterator(l); }
+static int64_t w_iterable_iterator(int64_t o) {
+  jc_class *k = jc_class_of(o);
+  if (k != NULL && (strcmp(k->name, "java/nio/file/Path") == 0 ||
+                    strcmp(k->name, "jdk/nio/zipfs/ZipPath") == 0))
+    return jc_path_iterator(o);
+  return jc_coll_iterator(o);
+}
 static int64_t w_iter_hasNext(int64_t i) { return jc_iter_hasNext(i); }
 static int64_t w_iter_next(int64_t i) { return jc_iter_next(i); }
 static int64_t w_iter_remove(int64_t i) { jc_iter_remove(i); return 0; }
@@ -1208,7 +1215,8 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
     if (strcmp(k->name, "java/lang/ThreadGroup") == 0) return (void *)w_threadgroup_uncaught;
   }
   if (strcmp(in, "java/lang/Comparable") == 0 && strcmp(name, "compareTo") == 0) {
-    if (strcmp(k->name, "java/nio/file/Path") == 0) return (void *)w_path_compareTo;
+    if (strcmp(k->name, "java/nio/file/Path") == 0 ||
+        strcmp(k->name, "jdk/nio/zipfs/ZipPath") == 0) return (void *)w_path_compareTo;
     if (strcmp(k->name, "java/nio/file/attribute/FileTime") == 0) return (void *)w_filetime_compareTo;
     if (strcmp(k->name, "java/lang/StringBuilder") == 0 ||
         strcmp(k->name, "java/lang/StringBuffer") == 0) return (void *)w_sb_compareTo;
@@ -1217,6 +1225,8 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
     if (strcmp(name, "equals") == 0 && strstr(k->name, "Principal")) return (void *)w_principal_equals;
     if (strcmp(name, "hashCode") == 0 && strstr(k->name, "Principal")) return (void *)w_principal_hashCode;
   }
+  if (strcmp(in, "java/lang/Iterable") == 0 && strcmp(name, "iterator") == 0)
+    return (void *)w_iterable_iterator;
   int isMap = strcmp(in, "java/util/Map") == 0;
   int isList = strcmp(in, "java/util/List") == 0 || strcmp(in, "java/util/Collection") == 0;
   int isSet = strcmp(in, "java/util/Set") == 0;
@@ -4453,6 +4463,9 @@ int64_t jc_obj_toString(int64_t o) {
       strcmp(obj->klass->name, "java/time/ZoneOffset") == 0) {
     return jc_zone_get_id(o);
   }
+  if (strcmp(obj->klass->name, "java/nio/file/Path") == 0 ||
+      strcmp(obj->klass->name, "jdk/nio/zipfs/ZipPath") == 0) return jc_path_toString(o);
+  if (strcmp(obj->klass->name, "jdk/nio/zipfs/ZipFileSystem") == 0) return jc_zipfs_fs_toString(o);
   if (strcmp(obj->klass->name, "java/util/concurrent/atomic/AtomicIntegerArray") == 0) return jc_aarray_toString(o, 0);
   if (strcmp(obj->klass->name, "java/util/concurrent/atomic/AtomicLongArray") == 0) return jc_aarray_toString(o, 1);
   if (strcmp(obj->klass->name, "java/util/concurrent/atomic/AtomicReferenceArray") == 0) return jc_aarray_toString(o, 2);
@@ -4460,7 +4473,6 @@ int64_t jc_obj_toString(int64_t o) {
   if (strcmp(obj->klass->name, "java/util/concurrent/atomic/DoubleAdder") == 0) return jc_doubleadder_toString(o);
   if (strcmp(obj->klass->name, "java/util/concurrent/atomic/LongAccumulator") == 0) return jc_longaccum_toString(o);
   if (strcmp(obj->klass->name, "java/util/concurrent/atomic/DoubleAccumulator") == 0) return jc_doubleaccum_toString(o);
-  if (strcmp(obj->klass->name, "java/nio/file/Path") == 0) return jc_path_toString(o);
   if (strcmp(obj->klass->name, "java/nio/file/attribute/FileTime") == 0) return jc_filetime_toString(o);
   if (strcmp(obj->klass->name, "java/nio/file/attribute/UserPrincipal") == 0 ||
       strcmp(obj->klass->name, "java/nio/file/attribute/GroupPrincipal") == 0) return jc_principal_toString(o);
