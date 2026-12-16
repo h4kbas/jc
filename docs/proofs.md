@@ -2479,3 +2479,14 @@ path. The corpus checks `reduce`/`reduceKeys`/`reduceValues`/`reduceEntries`
 variants, `forEach`/`forEachKey`/`forEachValue`/`forEachEntry` (including
 transformer overloads), `search`/`searchKeys`/`searchValues`/`searchEntries`,
 and empty-map results.
+
+## JMX and management MXBeans
+
+`TestCorpus/ManagementBasics` compares HotSpot and native output for the
+platform MXBeans, `ObjectName`, `MBeanServer` with DynamicMBean/StandardMBean,
+notifications and metadata. `TestManagementRemote` exercises the in-process
+remote connector (`JMXConnectorFactory`/`JMXConnectorServerFactory`,
+connection notifications and close), and `TestManagementAgent` checks the
+precompiled `jdk.management.agent` entry points (`Agent.startAgent`,
+`ConnectorAddressLink`, `AgentConfigurationError` and
+`ConnectorBootstrap.startLocalConnectorServer`).
