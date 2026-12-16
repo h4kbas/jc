@@ -97,6 +97,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/AnnotationBasics.java` | 6 classes | Java 8 | exact stdout | `@Retention(RUNTIME)` annotations on class/method/field, defaults, `annotationType()` |
 | `testdata/corpus/AnnotationAdvanced.java` | 14 classes | Java 8 | exact stdout | repeatable containers, retention metadata, arrays/nested values, `TYPE_USE`, `AnnotatedType`/generic type reflection |
 | `testdata/corpus/SealedPatterns.java` | 7 classes | Java 17 | exact stdout | sealed interfaces/classes, `PermittedSubclasses`, `Class.isSealed`/`getPermittedSubclasses`, `instanceof` patterns |
+| `testdata/corpus/ReflectionRecords.java` | 12 classes | Java 17 | exact stdout | records (`isRecord`, `getRecordComponents`, accessors/generic types), record-component annotations/annotated types, parameter names/flags/toString, `TypeVariable` declaration and annotated bounds, `AccessibleObject.setAccessible` array overload |
 | `testdata/corpus/SwitchPatterns.java` | 9 classes | Java 21 | exact stdout | switch patterns with guards, `null`, records/deconstruction, enum and boxed switch, `SwitchBootstraps` |
 | `internal/e2e/TestModernRelease` | 3 classes | Java 17 | exact stdout | text blocks, switch expressions, records (generated `toString`/`equals`/`hashCode`) |
 | `internal/e2e/TestConstantBootstraps` | 3 classes | Java 21 | exact stdout | `ConstantBootstraps` dynamic constants (`getStaticFinal`, `enumConstant`, `primitiveClass`, `nullConstant`, `explicitCast`, `invoke`) |
@@ -343,6 +344,14 @@ Runtime classes:
   metadata; `TYPE_USE` annotations and `AnnotatedType`/`AnnotatedArrayType`/
   `AnnotatedParameterizedType`/`AnnotatedTypeVariable`/`AnnotatedWildcardType`
   reflection including generic signatures and `ParameterizedType`/`TypeVariable`),
+  records (`Class.isRecord`/`getRecordComponents` and `RecordComponent`
+  name/type/generic type/signature/accessor/declaring record/annotations/annotated
+  type), `Parameter` reflection (names from `MethodParameters`, `isNamePresent`,
+  modifiers/implicit/synthetic/varargs flags, generic/annotated types, declaring
+  executable, annotations and `Executable.getParameterAnnotations`),
+  `TypeVariable.getGenericDeclaration`/`getAnnotatedBounds`,
+  `AnnotatedType.getAnnotatedOwnerType` and the static
+  `AccessibleObject.setAccessible(AccessibleObject[], boolean)` overload,
   `Class.newInstance`, `getSimpleName`, `Modifier` bit tests; reflective
   member access triggers class initialisation like the JVM does. Nestmate and
   member metadata APIs (`getNestHost`, `getNestMembers`, `isNestmateOf`,

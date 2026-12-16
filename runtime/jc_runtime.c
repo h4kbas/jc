@@ -813,6 +813,10 @@ static int builtin_implements(jc_class *k, jc_class *iface) {
   }
   int isAT = strcmp(i, "java/lang/reflect/AnnotatedType") == 0;
   int isAE = strcmp(i, "java/lang/reflect/AnnotatedElement") == 0;
+  if (strcmp(c, "java/lang/reflect/Parameter") == 0 ||
+      strcmp(c, "java/lang/reflect/RecordComponent") == 0) {
+    return isAE;
+  }
   if (strcmp(c, "jc/AnnotatedArrayTypeImpl") == 0) {
     return strcmp(i, "java/lang/reflect/AnnotatedArrayType") == 0 || isAT || isAE;
   }
@@ -4168,6 +4172,8 @@ int32_t jc_obj_hashCode(int64_t o) {
   if (g_string && obj->klass == g_string) return jc_str_hashCode(o);
   if (is_boxed(obj->klass)) return jc_box_hashCode(o);
   if (obj->klass && obj->klass->name) {
+    if (strncmp(obj->klass->name, "jc/", 3) == 0 && strstr(obj->klass->name, "TypeImpl") != NULL)
+      return jc_type_hashCode(o);
     if (strcmp(obj->klass->name, "java/math/BigInteger") == 0) return jc_bigint_hashCode(o);
     if (strcmp(obj->klass->name, "java/math/BigDecimal") == 0) return jc_bigdec_hashCode(o);
     if (strcmp(obj->klass->name, "java/math/MathContext") == 0) return jc_mathcontext_hashCode(o);
@@ -4191,6 +4197,10 @@ int32_t jc_obj_equals(int64_t a, int64_t b) {
   if (x->klass == g_string && y->klass == g_string) return jc_str_equals(a, b);
   if (is_boxed(x->klass) && x->klass == y->klass) return jc_box_equals(a, b);
   if (x->klass && y->klass && x->klass->name && y->klass->name) {
+    if ((strncmp(x->klass->name, "jc/", 3) == 0 && strstr(x->klass->name, "TypeImpl") != NULL) ||
+        (strncmp(y->klass->name, "jc/", 3) == 0 && strstr(y->klass->name, "TypeImpl") != NULL)) {
+      return jc_type_equals(a, b);
+    }
     if (strcmp(x->klass->name, "java/math/BigInteger") == 0) return jc_bigint_equals(a, b);
     if (strcmp(x->klass->name, "java/math/BigDecimal") == 0) return jc_bigdec_equals(a, b);
     if (strcmp(x->klass->name, "java/math/MathContext") == 0) return jc_mathcontext_equals(a, b);
@@ -4396,6 +4406,10 @@ int64_t jc_obj_toString(int64_t o) {
   if (strcmp(obj->klass->name, "java/util/logging/Logger") == 0) return jc_logger_toString(o);
   if (strcmp(obj->klass->name, "java/io/StringWriter") == 0) return jc_writer_to_string_of(o);
   if (strncmp(obj->klass->name, "jc/Anno$", 8) == 0) return jc_anno_toString(o);
+  if (strcmp(obj->klass->name, "java/lang/reflect/RecordComponent") == 0)
+    return jc_reflect_record_component_toString(o);
+  if (strcmp(obj->klass->name, "java/lang/reflect/Parameter") == 0)
+    return jc_reflect_parameter_toString(o);
   if (strcmp(obj->klass->name, "jc/ParameterizedTypeImpl") == 0 ||
       strcmp(obj->klass->name, "jc/GenericArrayTypeImpl") == 0 ||
       strcmp(obj->klass->name, "jc/WildcardTypeImpl") == 0 ||
@@ -4855,6 +4869,10 @@ static int32_t key_equals(int64_t a, int64_t b) {
   if (x->klass == g_string && y->klass == g_string) return jc_str_equals(a, b);
   if (is_boxed(x->klass) && x->klass == y->klass) return jc_box_equals(a, b);
   if (x->klass && y->klass && x->klass->name && y->klass->name) {
+    if ((strncmp(x->klass->name, "jc/", 3) == 0 && strstr(x->klass->name, "TypeImpl") != NULL) ||
+        (strncmp(y->klass->name, "jc/", 3) == 0 && strstr(y->klass->name, "TypeImpl") != NULL)) {
+      return jc_type_equals(a, b);
+    }
     if (strcmp(x->klass->name, "java/math/BigInteger") == 0) return jc_bigint_equals(a, b);
     if (strcmp(x->klass->name, "java/math/BigDecimal") == 0) return jc_bigdec_equals(a, b);
     if (strcmp(x->klass->name, "java/math/MathContext") == 0) return jc_mathcontext_equals(a, b);

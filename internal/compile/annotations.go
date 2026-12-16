@@ -19,6 +19,11 @@ const (
 	retentionRuntime = 2
 )
 
+// recordComponentContext is an internal AnnotatedType context distinct from
+// the struct-field target (0x13), because a record component and its backing
+// field carry separate annotation attributes in the class file.
+const recordComponentContext = 0x30
+
 type builtinAnnoElem struct {
 	name string
 	desc string
@@ -86,12 +91,14 @@ type annoRecord struct {
 	retention int
 }
 
-// annoEntity is one annotated class/method/field occurrence.
+// annoEntity is one annotated class/method/field/record-component/parameter
+// occurrence. index is the parameter index for kind 4.
 type annoEntity struct {
-	kind   int32 // 0 class, 1 method/ctor, 2 field
+	kind   int32 // 0 class, 1 method/ctor, 2 field, 3 record component, 4 parameter
 	owner  *ClassInfo
 	member string // "" for class-level
 	desc   string // member descriptor, empty for class-level
+	index  int32
 	annos  []annoRecord
 }
 
@@ -270,6 +277,33 @@ func parseAnnotations(data []byte, pool classfile.Pool) []annotation {
 			break
 		}
 		out = append(out, a)
+	}
+	return out
+}
+
+// parseParameterAnnotations decodes Runtime[In]VisibleParameterAnnotations into
+// one annotation slice per descriptor parameter.
+func parseParameterAnnotations(data []byte, pool classfile.Pool) [][]annotation {
+	if len(data) < 1 {
+		return nil
+	}
+	n := int(data[0])
+	p := 1
+	out := make([][]annotation, n)
+	for i := 0; i < n; i++ {
+		if p+2 > len(data) {
+			break
+		}
+		cnt := int(binary.BigEndian.Uint16(data[p:]))
+		p += 2
+		for j := 0; j < cnt && p+2 <= len(data); j++ {
+			a, np, ok := parseAnnotation(data, p, pool)
+			if !ok {
+				break
+			}
+			p = np
+			out[i] = append(out[i], a)
+		}
 	}
 	return out
 }
@@ -489,13 +523,15 @@ func parseTypeAnnotations(data []byte, pool classfile.Pool) []typeAnnoEntity {
 // annotations. Both RuntimeVisible and RuntimeInvisible attributes are kept so
 // retention is represented in metadata; reflection filters to RUNTIME.
 func (w *World) collectAnnotations() {
-	var declRaw []struct {
+	type rawDecl struct {
 		kind          int32
 		owner         *ClassInfo
 		member, desc  string
+		index         int32
 		annos         []annotation
 		attrRetention int
 	}
+	var declRaw []rawDecl
 	var typeRaw []typeAnnoEntity
 
 	order := append([]string(nil), w.Order...)
@@ -504,7 +540,7 @@ func (w *World) collectAnnotations() {
 		if ci == nil || ci.CF == nil {
 			continue
 		}
-		addDecl := func(kind int32, member, desc string, attrs []classfile.Attribute) {
+		addDeclIdx := func(kind int32, member, desc string, idx int32, attrs []classfile.Attribute) {
 			for _, pair := range []struct {
 				attr string
 				ret  int
@@ -514,17 +550,17 @@ func (w *World) collectAnnotations() {
 					continue
 				}
 				for _, a := range parseAnnotations(data, ci.CF.Pool) {
-					declRaw = append(declRaw, struct {
-						kind          int32
-						owner         *ClassInfo
-						member, desc  string
-						annos         []annotation
-						attrRetention int
-					}{kind, ci, member, desc, []annotation{a}, pair.ret})
+					declRaw = append(declRaw, rawDecl{
+						kind: kind, owner: ci, member: member, desc: desc, index: idx,
+						annos: []annotation{a}, attrRetention: pair.ret,
+					})
 				}
 			}
 		}
-		addType := func(kind int32, member, desc string, attrs []classfile.Attribute) {
+		addDecl := func(kind int32, member, desc string, attrs []classfile.Attribute) {
+			addDeclIdx(kind, member, desc, 0, attrs)
+		}
+		addType := func(kind int32, member, desc string, attrs []classfile.Attribute, forcedTarget int32) {
 			for _, pair := range []struct {
 				attr string
 				ret  int
@@ -538,20 +574,45 @@ func (w *World) collectAnnotations() {
 					te.owner = ci
 					te.member = member
 					te.desc = desc
+					if forcedTarget != 0 {
+						te.target = forcedTarget
+						te.index = 0
+					}
 					te.retention = pair.ret
 					typeRaw = append(typeRaw, te)
 				}
 			}
 		}
 		addDecl(0, "", "", ci.CF.Attributes)
-		addType(0, "", "", ci.CF.Attributes)
+		addType(0, "", "", ci.CF.Attributes, 0)
 		for _, m := range ci.CF.Methods {
 			addDecl(1, m.Name, m.Descriptor, m.Attributes)
-			addType(1, m.Name, m.Descriptor, m.Attributes)
+			addType(1, m.Name, m.Descriptor, m.Attributes, 0)
+			for _, pair := range []struct {
+				attr string
+				ret  int
+			}{{"RuntimeVisibleParameterAnnotations", retentionRuntime}, {"RuntimeInvisibleParameterAnnotations", retentionClass}} {
+				data, ok := findAttrBytes(m.Attributes, pair.attr)
+				if !ok {
+					continue
+				}
+				for pi, list := range parseParameterAnnotations(data, ci.CF.Pool) {
+					for _, a := range list {
+						declRaw = append(declRaw, rawDecl{
+							kind: 4, owner: ci, member: m.Name, desc: m.Descriptor,
+							index: int32(pi), annos: []annotation{a}, attrRetention: pair.ret,
+						})
+					}
+				}
+			}
 		}
 		for _, f := range ci.CF.Fields {
 			addDecl(2, f.Name, f.Descriptor, f.Attributes)
-			addType(2, f.Name, f.Descriptor, f.Attributes)
+			addType(2, f.Name, f.Descriptor, f.Attributes, 0)
+		}
+		for _, rc := range ci.CF.RecordComponents {
+			addDecl(3, rc.Name, rc.Descriptor, rc.Attributes)
+			addType(3, rc.Name, rc.Descriptor, rc.Attributes, recordComponentContext)
 		}
 	}
 
@@ -644,7 +705,7 @@ func (w *World) collectAnnotations() {
 		}
 		registerValueTypes(a.Type, a, map[string]bool{})
 		entities = append(entities, &annoEntity{kind: raw.kind, owner: raw.owner,
-			member: raw.member, desc: raw.desc,
+			member: raw.member, desc: raw.desc, index: raw.index,
 			annos: []annoRecord{{anno: a, retention: ret}}})
 	}
 	// Merge declaration occurrences belonging to the same element so lookup
@@ -652,7 +713,7 @@ func (w *World) collectAnnotations() {
 	merged := map[string]*annoEntity{}
 	var mergedOrder []*annoEntity
 	for _, ent := range entities {
-		key := fmt.Sprintf("%d|%s|%s|%s", ent.kind, ent.owner.Name, ent.member, ent.desc)
+		key := fmt.Sprintf("%d|%s|%s|%s|%d", ent.kind, ent.owner.Name, ent.member, ent.desc, ent.index)
 		if old, ok := merged[key]; ok {
 			old.annos = append(old.annos, ent.annos...)
 			continue
@@ -768,7 +829,7 @@ func (w *World) EmitAnnoTable(m *llvm.Module) (annoSym string, annoCount int, ty
 			if w.annoClasses[rec.anno.Type] == nil {
 				continue
 			}
-			addFactory(ent.kind, ent.owner, ent.member, ent.desc, -1, 0, nil, rec.retention, rec.anno)
+			addFactory(ent.kind, ent.owner, ent.member, ent.desc, -1, ent.index, nil, rec.retention, rec.anno)
 		}
 	}
 	for _, te := range w.typeAnnoEntities {
@@ -1014,6 +1075,74 @@ func (w *World) classForDesc(desc string) *ClassInfo {
 	return nil
 }
 
+// nestedClassOwner resolves the lexical owner of a member class and whether
+// the link is a non-static inner-class link (which contributes an INNER_TYPE
+// step to JVMS type annotation paths). Top-level classes and classes without
+// InnerClasses metadata return ok=false.
+func (w *World) nestedClassOwner(name string) (outer string, inner bool, ok bool) {
+	ci := w.Classes[name]
+	if ci == nil {
+		ci = w.mustClass(name)
+	}
+	if ci != nil && ci.CF != nil {
+		if ic := ci.CF.InnerClass(name); ic != nil && ic.Outer != "" {
+			return ic.Outer, ic.AccessFlags&classfile.AccStatic == 0, true
+		}
+		if ci.CF.EnclosingClass != "" && ci.CF.EnclosingClass != name {
+			return ci.CF.EnclosingClass, true, true
+		}
+		return "", false, false
+	}
+	// Built-in/opaque JDK classes have no decoded class file; nested names
+	// conventionally join their enclosing class with '$'.
+	if i := strings.LastIndexByte(name, '$'); i > 0 {
+		return name[:i], false, true
+	}
+	return "", false, false
+}
+
+// attachNestedOwners expands class nodes into explicit owner chains using
+// class-file metadata. Descriptor-derived type trees (fields/arrays/records
+// without a Signature attribute) otherwise lose nested-class ownership.
+func (w *World) attachNestedOwners(n *typeNode) {
+	w.attachNestedOwnersSeen(n, map[*typeNode]bool{})
+}
+
+func (w *World) attachNestedOwnersSeen(n *typeNode, seen map[*typeNode]bool) {
+	if n == nil || seen[n] {
+		return
+	}
+	seen[n] = true
+	switch n.Kind {
+	case typeNodeClass:
+		if n.Owner == nil && n.LexicalOwner == nil && n.Name != "" {
+			if outer, inner, ok := w.nestedClassOwner(n.Name); ok {
+				owner := &typeNode{Kind: typeNodeClass, Name: outer, Desc: "L" + outer + ";"}
+				w.attachNestedOwnersSeen(owner, seen)
+				if inner {
+					n.Owner = owner
+				} else {
+					n.LexicalOwner = owner
+				}
+			}
+		}
+		w.attachNestedOwnersSeen(n.Owner, seen)
+		w.attachNestedOwnersSeen(n.LexicalOwner, seen)
+	case typeNodeArray:
+		w.attachNestedOwnersSeen(n.Elem, seen)
+	case typeNodeParam:
+		w.attachNestedOwnersSeen(n.Owner, seen)
+		w.attachNestedOwnersSeen(n.LexicalOwner, seen)
+		for _, a := range n.Args {
+			w.attachNestedOwnersSeen(a, seen)
+		}
+	case typeNodeVar, typeNodeWildcard:
+		for _, b := range n.Bounds {
+			w.attachNestedOwnersSeen(b, seen)
+		}
+	}
+}
+
 // emitTypeTree emits one root type tree as LLVM globals and returns the node
 // table symbol. Edges are stored as a flat i32 index array referenced by each
 // node.
@@ -1021,6 +1150,7 @@ func (w *World) emitTypeTree(m *llvm.Module, root *typeNode, seq int) string {
 	if root == nil {
 		root = &typeNode{Kind: typeNodeClass, Name: "java/lang/Object", Desc: "Ljava/lang/Object;"}
 	}
+	w.attachNestedOwners(root)
 	var nodes []*typeNode
 	seen := map[*typeNode]int{}
 	var add func(*typeNode) int
@@ -1035,6 +1165,9 @@ func (w *World) emitTypeTree(m *llvm.Module, root *typeNode, seq int) string {
 		seen[n] = idx
 		nodes = append(nodes, n)
 		switch n.Kind {
+		case typeNodeClass:
+			add(n.Owner)
+			add(n.LexicalOwner)
 		case typeNodeArray:
 			add(n.Elem)
 		case typeNodeParam:
@@ -1121,7 +1254,7 @@ func (w *World) emitTypeTree(m *llvm.Module, root *typeNode, seq int) string {
 			}
 			if n.Elem != nil {
 				comp = seen[n.Elem]
-			} else if n.Kind == typeNodeParam && n.LexicalOwner != nil {
+			} else if n.LexicalOwner != nil {
 				comp = seen[n.LexicalOwner]
 			}
 		}
@@ -1136,16 +1269,21 @@ func (w *World) emitTypeTree(m *llvm.Module, root *typeNode, seq int) string {
 // ensureAnnotatedTypeClasses loads every class referenced by the generic type
 // trees so reflection can materialize Type mirrors for their metadata.
 func (w *World) ensureAnnotatedTypeClasses() {
+	visited := map[*typeNode]bool{}
 	var visit func(*typeNode)
 	visit = func(n *typeNode) {
-		if n == nil {
+		if n == nil || visited[n] {
 			return
 		}
+		visited[n] = true
+		w.attachNestedOwners(n)
 		switch n.Kind {
 		case typeNodeClass:
 			if n.Name != "" && n.Name != "void" {
 				w.mustClass(n.Name)
 			}
+			visit(n.Owner)
+			visit(n.LexicalOwner)
 		case typeNodeArray:
 			if n.Desc != "" && n.Desc[0] == '[' {
 				w.mustClass(n.Desc)
@@ -1189,6 +1327,9 @@ func (w *World) ensureAnnotatedTypeClasses() {
 		}
 		for _, f := range cf.Fields {
 			visit(fieldTypeTree(f))
+		}
+		for _, rc := range cf.RecordComponents {
+			visit(recordComponentTypeTree(rc))
 		}
 		for _, m := range cf.Methods {
 			if m.Name == "<clinit>" {
@@ -1286,6 +1427,13 @@ func (w *World) EmitAnnotatedTypeTable(m *llvm.Module) (string, int) {
 				tree = attachVarBounds(tree, classVars, 1)
 			}
 			addRoot(ci, f.Name, f.Descriptor, 0x13, 0, tree)
+		}
+		for _, rc := range cf.RecordComponents {
+			tree := recordComponentTypeTree(rc)
+			if classVars != nil {
+				tree = attachVarBounds(tree, classVars, 1)
+			}
+			addRoot(ci, rc.Name, rc.Descriptor, recordComponentContext, 0, tree)
 		}
 		for _, meth := range cf.Methods {
 			if meth.Name == "<clinit>" {

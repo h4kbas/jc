@@ -2315,6 +2315,28 @@ constructors, and computes array modifiers from component visibility.
 `TestCorpus/Nestmates` and `TestReflectionProtectedAccess` compare every
 line with HotSpot.
 
+## Reflection records, parameter names and type mirrors (W5)
+
+```
+$ javac --release 17 -parameters -d probe probe/ParameterProbe.java
+$ ./build/jc build -release 17 -cp probe -o /tmp/param probe/ParameterProbe.class && /tmp/param
+```
+
+`Class.isRecord`/`getRecordComponents` expose `Record` class-file metadata
+through `RecordComponent` (`getName`, `getType`, `getGenericType`,
+`getGenericSignature`, `getAccessor`, `getDeclaringRecord`, annotation and
+`AnnotatedType` queries). Record-component declaration and type-use annotations
+are indexed with their own context so they stay separate from the backing
+field; generic signatures are reflected through the existing `Type` mirror
+graph. `Executable.getParameters` and `getParameterAnnotations` share
+`MethodParameters` metadata (names when `javac -parameters` is used, access
+flags otherwise), with implicit leading constructor parameters aligned to
+descriptor indices. `TypeVariable.getGenericDeclaration`/`getAnnotatedBounds`,
+`AnnotatedType.getAnnotatedOwnerType`, structural `Type` equality/hashCode and
+the `AccessibleObject.setAccessible(AccessibleObject[], boolean)` overload are
+also covered. `TestCorpus/ReflectionRecords` and
+`TestReflectionParameterNamesAndRecords` compare every line with HotSpot.
+
 ## XML stack
 
 `testdata/corpus/XmlStack.java` and `testdata/corpus/XmlCrypto.java`
