@@ -1022,12 +1022,7 @@ func init() {
 
 func init() {
 	for name, def := range map[string]builtinDef{
-		"java/util/concurrent/atomic/AtomicIntegerArray":          {Name: "java/util/concurrent/atomic/AtomicIntegerArray", Super: "java/lang/Object", Size: 24},
-		"java/util/concurrent/atomic/AtomicLongArray":             {Name: "java/util/concurrent/atomic/AtomicLongArray", Super: "java/lang/Object", Size: 24},
-		"java/util/concurrent/atomic/AtomicReferenceArray":        {Name: "java/util/concurrent/atomic/AtomicReferenceArray", Super: "java/lang/Object", Size: 24},
-		"java/util/concurrent/atomic/LongAdder":                   {Name: "java/util/concurrent/atomic/LongAdder", Super: "java/lang/Number", Size: 16},
-		"java/util/concurrent/ThreadLocalRandom":                  {Name: "java/util/concurrent/ThreadLocalRandom", Super: "java/lang/Object", Size: 16},
-		"java/util/concurrent/atomic/AtomicReferenceFieldUpdater": {Name: "java/util/concurrent/atomic/AtomicReferenceFieldUpdater", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/ThreadLocalRandom": {Name: "java/util/concurrent/ThreadLocalRandom", Super: "java/lang/Object", Size: 16},
 		"java/sql/DriverPropertyInfo": {Name: "java/sql/DriverPropertyInfo", Super: "java/lang/Object", Size: 48,
 			Fields: map[string]int{
 				"nameLjava/lang/String;": 8, "valueLjava/lang/String;": 16,
@@ -1043,56 +1038,6 @@ func init() {
 		}
 		intrinsics[intKey(owner, name, desc)] = in
 	}
-	req := []string{"java/util/concurrent/atomic/AtomicIntegerArray", "java/util/concurrent/atomic/AtomicLongArray",
-		"java/util/concurrent/atomic/AtomicReferenceArray", "java/lang/IndexOutOfBoundsException"}
-	for _, owner := range []string{"java/util/concurrent/atomic/AtomicIntegerArray", "java/util/concurrent/atomic/AtomicLongArray"} {
-		add(owner, "<init>", "(I)V", &Intrinsic{Sym: "jc_atomicarray_init", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Requires: req})
-		add(owner, "<init>", "([I)V", &Intrinsic{Sym: "jc_atomicarray_init_intarr", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: req})
-		add(owner, "<init>", "([J)V", &Intrinsic{Sym: "jc_atomicarray_init_longarr", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: req})
-		add(owner, "length", "()I", &Intrinsic{Sym: "jc_atomicarray_length", Ret: "i32", Params: []string{"i64"}, Instance: true})
-		add(owner, "get", "(I)I", &Intrinsic{Sym: "jc_atomicarray_get", Ret: "i64", Params: []string{"i64", "i32"}, Instance: true, Requires: []string{"java/lang/IndexOutOfBoundsException"}})
-		add(owner, "get", "(I)J", &Intrinsic{Sym: "jc_atomicarray_get", Ret: "i64", Params: []string{"i64", "i32"}, Instance: true, Requires: []string{"java/lang/IndexOutOfBoundsException"}})
-		add(owner, "set", "(II)V", &Intrinsic{Sym: "jc_atomicarray_set", Ret: "void", Params: []string{"i64", "i32", "i32"}, Instance: true, Requires: []string{"java/lang/IndexOutOfBoundsException"}})
-		add(owner, "set", "(IJ)V", &Intrinsic{Sym: "jc_atomicarray_set", Ret: "void", Params: []string{"i64", "i32", "i64"}, Instance: true, Requires: []string{"java/lang/IndexOutOfBoundsException"}})
-		add(owner, "lazySet", "(II)V", &Intrinsic{Sym: "jc_atomicarray_set", Ret: "void", Params: []string{"i64", "i32", "i32"}, Instance: true})
-		add(owner, "lazySet", "(IJ)V", &Intrinsic{Sym: "jc_atomicarray_set", Ret: "void", Params: []string{"i64", "i32", "i64"}, Instance: true})
-		add(owner, "getAndSet", "(II)I", &Intrinsic{Sym: "jc_atomicarray_getAndSet", Ret: "i64", Params: []string{"i64", "i32", "i32"}, Instance: true})
-		add(owner, "getAndSet", "(IJ)J", &Intrinsic{Sym: "jc_atomicarray_getAndSet", Ret: "i64", Params: []string{"i64", "i32", "i64"}, Instance: true})
-		add(owner, "compareAndSet", "(III)Z", &Intrinsic{Sym: "jc_atomicarray_compareAndSet", Ret: "i32", Params: []string{"i64", "i32", "i32", "i32"}, Instance: true})
-		add(owner, "compareAndSet", "(IJJ)Z", &Intrinsic{Sym: "jc_atomicarray_compareAndSet", Ret: "i32", Params: []string{"i64", "i32", "i64", "i64"}, Instance: true})
-		add(owner, "addAndGet", "(II)I", &Intrinsic{Sym: "jc_atomicarray_addAndGet", Ret: "i64", Params: []string{"i64", "i32", "i32"}, Instance: true})
-		add(owner, "addAndGet", "(IJ)J", &Intrinsic{Sym: "jc_atomicarray_addAndGet", Ret: "i64", Params: []string{"i64", "i32", "i64"}, Instance: true})
-		add(owner, "getAndAdd", "(II)I", &Intrinsic{Sym: "jc_atomicarray_getAndAdd", Ret: "i64", Params: []string{"i64", "i32", "i32"}, Instance: true})
-		add(owner, "getAndAdd", "(IJ)J", &Intrinsic{Sym: "jc_atomicarray_getAndAdd", Ret: "i64", Params: []string{"i64", "i32", "i64"}, Instance: true})
-		add(owner, "incrementAndGet", "(I)I", &Intrinsic{Sym: "jc_atomicarray_addAndGet", Ret: "i64", Params: []string{"i64", "i32", "i32"}, Extra: []string{"i32 1"}, Instance: true})
-		add(owner, "incrementAndGet", "(I)J", &Intrinsic{Sym: "jc_atomicarray_addAndGet", Ret: "i64", Params: []string{"i64", "i32", "i64"}, Extra: []string{"i64 1"}, Instance: true})
-		add(owner, "decrementAndGet", "(I)I", &Intrinsic{Sym: "jc_atomicarray_addAndGet", Ret: "i64", Params: []string{"i64", "i32", "i32"}, Extra: []string{"i32 -1"}, Instance: true})
-		add(owner, "decrementAndGet", "(I)J", &Intrinsic{Sym: "jc_atomicarray_addAndGet", Ret: "i64", Params: []string{"i64", "i32", "i64"}, Extra: []string{"i64 -1"}, Instance: true})
-		add(owner, "getAndIncrement", "(I)I", &Intrinsic{Sym: "jc_atomicarray_getAndAdd", Ret: "i64", Params: []string{"i64", "i32", "i32"}, Extra: []string{"i32 1"}, Instance: true})
-		add(owner, "getAndIncrement", "(I)J", &Intrinsic{Sym: "jc_atomicarray_getAndAdd", Ret: "i64", Params: []string{"i64", "i32", "i64"}, Extra: []string{"i64 1"}, Instance: true})
-		add(owner, "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_obj_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
-	}
-	ref := "java/util/concurrent/atomic/AtomicReferenceArray"
-	add(ref, "<init>", "(I)V", &Intrinsic{Sym: "jc_atomicarray_init", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Requires: req})
-	add(ref, "<init>", "([Ljava/lang/Object;)V", &Intrinsic{Sym: "jc_atomicarray_init_objarr", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: req})
-	add(ref, "length", "()I", &Intrinsic{Sym: "jc_atomicarray_length", Ret: "i32", Params: []string{"i64"}, Instance: true})
-	add(ref, "get", "(I)Ljava/lang/Object;", &Intrinsic{Sym: "jc_atomicarray_get", Ret: "i64", Params: []string{"i64", "i32"}, Instance: true, Requires: []string{"java/lang/IndexOutOfBoundsException"}})
-	add(ref, "set", "(ILjava/lang/Object;)V", &Intrinsic{Sym: "jc_atomicarray_set", Ret: "void", Params: []string{"i64", "i32", "i64"}, Instance: true, Requires: []string{"java/lang/IndexOutOfBoundsException"}})
-	add(ref, "lazySet", "(ILjava/lang/Object;)V", &Intrinsic{Sym: "jc_atomicarray_set", Ret: "void", Params: []string{"i64", "i32", "i64"}, Instance: true})
-	add(ref, "getAndSet", "(ILjava/lang/Object;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_atomicarray_getAndSet", Ret: "i64", Params: []string{"i64", "i32", "i64"}, Instance: true})
-	add(ref, "compareAndSet", "(ILjava/lang/Object;Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_atomicarray_compareAndSet", Ret: "i32", Params: []string{"i64", "i32", "i64", "i64"}, Instance: true})
-
-	la := "java/util/concurrent/atomic/LongAdder"
-	lreq := []string{"java/util/concurrent/atomic/LongAdder"}
-	add(la, "<init>", "()V", &Intrinsic{Sym: "jc_longadder_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: lreq})
-	add(la, "add", "(J)V", &Intrinsic{Sym: "jc_longadder_add", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
-	add(la, "increment", "()V", &Intrinsic{Sym: "jc_longadder_add", Ret: "void", Params: []string{"i64", "i64"}, Extra: []string{"i64 1"}, Instance: true})
-	add(la, "decrement", "()V", &Intrinsic{Sym: "jc_longadder_add", Ret: "void", Params: []string{"i64", "i64"}, Extra: []string{"i64 -1"}, Instance: true})
-	add(la, "sum", "()J", &Intrinsic{Sym: "jc_longadder_sum", Ret: "i64", Params: []string{"i64"}, Instance: true})
-	add(la, "longValue", "()J", &Intrinsic{Sym: "jc_longadder_sum", Ret: "i64", Params: []string{"i64"}, Instance: true})
-	add(la, "intValue", "()I", &Intrinsic{Sym: "jc_longadder_sum", Ret: "i64", Params: []string{"i64"}, Instance: true})
-	add(la, "reset", "()V", &Intrinsic{Sym: "jc_longadder_reset", Ret: "void", Params: []string{"i64"}, Instance: true})
-	add(la, "sumThenReset", "()J", &Intrinsic{Sym: "jc_longadder_sumThenReset", Ret: "i64", Params: []string{"i64"}, Instance: true})
 
 	tlr := "java/util/concurrent/ThreadLocalRandom"
 	tlreq := []string{"java/util/concurrent/ThreadLocalRandom"}
