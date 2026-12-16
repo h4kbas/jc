@@ -53,7 +53,7 @@ func (v *verifier) simulate(in classfile.Instr, before *vFrame) (*vFrame, []int,
 			return t, err
 		}
 		switch t.kind {
-		case vNull, vRef, vUninitThis, vUninit:
+		case vNull, vRef, vUninitThis, vUninit, vAddr:
 			return t, nil
 		}
 		return t, fmt.Errorf("%s expects reference, got %s", what, t)
@@ -287,7 +287,13 @@ func (v *verifier) simulate(in classfile.Instr, before *vFrame) (*vFrame, []int,
 				err = fmt.Errorf("iinc expects int local %d, got %s", idx, got)
 			}
 		case classfile.OpRet:
-			err = fmt.Errorf("ret/jsr legacy subroutines are not supported")
+			if idx >= v.maxLocals || locals[idx].kind != vAddr {
+				got := vType{kind: vTop}
+				if idx >= 0 && idx < v.maxLocals {
+					got = locals[idx]
+				}
+				err = fmt.Errorf("ret expects return address local %d, got %s", idx, got)
+			}
 		}
 		return finish(before, locals, st, shuf, err)
 	}
@@ -695,8 +701,17 @@ func (v *verifier) simulate(in classfile.Instr, before *vFrame) (*vFrame, []int,
 		if err := popInt("switch"); err != nil {
 			return nil, nil, err
 		}
-	case op == classfile.OpJsr || op == classfile.OpJsrW || op == classfile.OpRet:
-		return nil, nil, fmt.Errorf("jsr/ret legacy subroutines are not supported")
+	case op == classfile.OpJsr || op == classfile.OpJsrW:
+		push(vType{kind: vAddr})
+	case op == classfile.OpRet:
+		idx := int(in.U16)
+		if idx < 0 || idx >= v.maxLocals || locals[idx].kind != vAddr {
+			got := vType{kind: vTop}
+			if idx >= 0 && idx < v.maxLocals {
+				got = locals[idx]
+			}
+			return nil, nil, fmt.Errorf("ret expects return address local %d, got %s", idx, got)
+		}
 
 	// ---------------------------------------------------------- returns
 	case op == classfile.OpIreturn || op == classfile.OpLreturn || op == classfile.OpFreturn ||
@@ -1018,7 +1033,7 @@ func loadRefLocal(locals []vType, idx int, v *verifier, push func(vType)) error 
 	}
 	t := locals[idx]
 	switch t.kind {
-	case vNull, vRef, vUninitThis, vUninit:
+	case vNull, vRef, vUninitThis, vUninit, vAddr:
 		push(t)
 		return nil
 	}

@@ -1107,6 +1107,13 @@ static int64_t w_map_size(int64_t m) { return jc_map_size(m); }
 static int64_t w_map_isEmpty(int64_t m) { return jc_map_isEmpty(m); }
 static int64_t w_map_clear(int64_t m) { jc_map_clear(m); return 0; }
 static int64_t w_map_keySet(int64_t m) { return jc_map_keySet(m); }
+static int64_t w_identity_apply(int64_t self, int64_t v) { (void)self; return v; }
+static int32_t w_empty_enum_has(int64_t o) { (void)o; return 0; }
+static int64_t w_empty_enum_next(int64_t o) { (void)o; return 0; }
+static int32_t w_cmp_case_insensitive(int64_t self, int64_t a, int64_t b) {
+  (void)self;
+  return jc_str_compareToIgnoreCase((int64_t)(a ? jc_obj_toString(a) : 0), (int64_t)(b ? jc_obj_toString(b) : 0));
+}
 static int64_t w_list_add(int64_t l, int64_t v) { return jc_list_add(l, v); }
 static int64_t w_list_get(int64_t l, int64_t i) { return jc_list_get(l, (int32_t)i); }
 static int64_t w_list_size(int64_t l) { return jc_list_size(l); }
@@ -1167,11 +1174,23 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
     if (strcmp(name, "entrySet") == 0) return (void *)w_map_entrySet;
   }
   if (strcmp(in, "java/util/Comparator") == 0 && strcmp(name, "compare") == 0) {
+    if (strcmp(k->name, "jc/CaseInsensitiveComparator") == 0) return (void *)w_cmp_case_insensitive;
     if (strcmp(k->name, "java/util/Collections$ReverseComparator") == 0) return (void *)w_cmp_reverse;
     if (strcmp(k->name, "java/util/Collections$NaturalComparator") == 0) return (void *)w_cmp_natural;
     if (strcmp(k->name, "java/text/Collator") == 0 || strcmp(k->name, "java/text/RuleBasedCollator") == 0) {
       return (void *)w_cmp_collator;
     }
+  }
+  if ((strcmp(in, "java/util/function/Function") == 0 ||
+       strcmp(in, "java/util/function/UnaryOperator") == 0 ||
+       strcmp(in, "java/util/function/BiFunction") == 0) &&
+      strcmp(name, "apply") == 0 &&
+      strcmp(k->name, "jc/FunctionIdentity") == 0) {
+    return (void *)w_identity_apply;
+  }
+  if (strcmp(in, "java/util/Enumeration") == 0 && strcmp(k->name, "java/util/Enumeration") == 0) {
+    if (strcmp(name, "hasMoreElements") == 0) return (void *)w_empty_enum_has;
+    if (strcmp(name, "nextElement") == 0) return (void *)w_empty_enum_next;
   }
   if (strcmp(in, "java/util/Map$Entry") == 0) {
     if (strcmp(name, "getKey") == 0) return (void *)w_entry_getKey;
@@ -4288,6 +4307,10 @@ int64_t jc_obj_toString(int64_t o) {
   if (strcmp(obj->klass->name, "java/math/RoundingMode") == 0) return jc_roundingmode_name(o);
   if (strcmp(obj->klass->name, "java/lang/StringBuilder") == 0 ||
       strcmp(obj->klass->name, "java/lang/StringBuffer") == 0) return jc_sb_to_string_of(o);
+  if (strcmp(obj->klass->name, "java/util/StringJoiner") == 0) return jc_stringjoiner_toString(o);
+  if (strcmp(obj->klass->name, "java/util/UUID") == 0) return jc_uuid_toString(o);
+  if (strcmp(obj->klass->name, "java/util/logging/Logger") == 0) return jc_logger_getName(o);
+  if (strcmp(obj->klass->name, "java/util/logging/Level") == 0) return jc_log_level_getName(o);
   if (strcmp(obj->klass->name, "java/io/StringWriter") == 0) return jc_writer_to_string_of(o);
   if (strncmp(obj->klass->name, "jc/Anno$", 8) == 0) return jc_anno_toString(o);
   if (strcmp(obj->klass->name, "jc/ParameterizedTypeImpl") == 0 ||

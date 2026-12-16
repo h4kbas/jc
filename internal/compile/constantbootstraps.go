@@ -449,6 +449,33 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 		}
 		return l.callRet("i64", "jc_protocol_family", llvm.Arg{Type: "i32", Val: kind[3:]}), nil
 	}
+	if strings.HasPrefix(kind, "log_level_") {
+		return l.callRet("i64", "jc_log_level_of", llvm.Arg{Type: "i32", Val: kind[len("log_level_"):]}), nil
+	}
+	if strings.HasPrefix(kind, "chronofield_") {
+		return l.callRet("i64", "jc_chronofield_of", llvm.Arg{Type: "i32", Val: kind[len("chronofield_"):]}), nil
+	}
+	if strings.HasPrefix(kind, "chronounit_") {
+		return l.callRet("i64", "jc_chronounit_of", llvm.Arg{Type: "i32", Val: kind[len("chronounit_"):]}), nil
+	}
+	switch kind {
+	case "localdate_min":
+		return l.callRet("i64", "jc_localdate_min"), nil
+	case "localdate_max":
+		return l.callRet("i64", "jc_localdate_max"), nil
+	case "localtime_min":
+		return l.callRet("i64", "jc_localtime_min"), nil
+	case "localtime_max":
+		return l.callRet("i64", "jc_localtime_max"), nil
+	case "instant_min":
+		return l.callRet("i64", "jc_instant_min"), nil
+	case "instant_max":
+		return l.callRet("i64", "jc_instant_max"), nil
+	case "zone_short_ids":
+		return l.callRet("i64", "jc_zone_short_ids"), nil
+	case "str_case_insensitive_order":
+		return l.callRet("i64", "jc_string_case_insensitive_order"), nil
+	}
 	return "", fmt.Errorf("unknown static field intrinsic %q", kind)
 }
 

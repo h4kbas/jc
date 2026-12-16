@@ -155,6 +155,8 @@ typedef struct jc_sdf {
   int64_t pattern;
   int64_t zone; /* TimeZone object or 0 */
   int64_t locale;
+  int32_t lenient;
+  int32_t _pad;
 } jc_sdf;
 
 static jc_sdf *sdf_of(int64_t o) {
@@ -171,6 +173,7 @@ void jc_sdf_init(int64_t o, int64_t pattern) {
   s->pattern = pattern;
   s->zone = 0;
   s->locale = jc_locale_getDefault();
+  s->lenient = 1;
   *(jc_sdf **)((char *)(intptr_t)obj + 8) = s;
 }
 

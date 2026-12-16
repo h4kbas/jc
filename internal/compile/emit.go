@@ -107,7 +107,11 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 	for _, site := range w.LambdaSites {
 		if err := w.EmitLambdaBody(mod, site); err != nil {
 			if w.collectErrors {
-				w.issues = append(w.issues, CompileIssue{Method: "lambda " + site.Sam.Sym, Error: err.Error()})
+				name := "lambda"
+				if site != nil && site.Sam != nil {
+					name = "lambda " + site.Sam.Sym
+				}
+				w.issues = append(w.issues, CompileIssue{Method: name, Error: err.Error()})
 				continue
 			}
 			return nil, err
@@ -3658,6 +3662,7 @@ func declareRuntime(m *llvm.Module, target string) {
 	for _, f := range list {
 		m.Extern(f.name, f.ret, f.params, false)
 	}
+	declareCompatRuntime(m)
 }
 
 func (w *World) classIndex() map[string]int {

@@ -704,6 +704,14 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				case classfile.OpGetstatic, classfile.OpPutstatic:
 					owner, name, desc := mi.Owner.CF.Pool.Member(in.Idx)
 					if kind, ok := staticFieldIntrinsic(owner, name); ok {
+						if kind == "zone_short_ids" {
+							w.mustClass("java/util/HashMap")
+							w.mustClass("java/util/Map")
+						}
+						if kind == "str_case_insensitive_order" {
+							w.mustClass("jc/CaseInsensitiveComparator")
+							w.mustClass("java/util/Comparator")
+						}
 						switch {
 						case strings.HasPrefix(kind, "bigint_"):
 							w.mustClass("java/math/BigInteger")

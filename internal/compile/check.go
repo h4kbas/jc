@@ -164,13 +164,18 @@ func (w *World) scanUnsupportedDependencies() []Dependency {
 				return
 			}
 		}
+		ci := w.Classes[name]
+		if ci != nil && ci.Missing {
+			add("class", name, usedBy, reason)
+			return
+		}
 		if !isJdkClass(name) {
 			return
 		}
 		if _, ok := builtinClass(name); ok {
 			return
 		}
-		if ci := w.Classes[name]; ci != nil && ci.CF != nil {
+		if ci != nil && ci.CF != nil {
 			return
 		}
 		add("class", name, usedBy, reason)

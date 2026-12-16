@@ -63,6 +63,7 @@ func lowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module, opts
 		labels: map[int]string{}, hasHandlers: len(m.Code.Exceptions) > 0,
 		traceOn: w.Traces, stackAllocs: map[int]*stackAlloc{},
 		stackCalls: map[int]callStackSite{}, allocPtrs: map[int]string{},
+		retTargets: legacyReturnTargets(an.Instrs),
 	}
 	if opts != nil && opts.allocPC >= 0 && allocPtr != "" {
 		l.allocPtrs[opts.allocPC] = allocPtr
@@ -164,6 +165,9 @@ func lowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module, opts
 			continue
 		}
 		switch {
+		case in.Op == classfile.OpJsr || in.Op == classfile.OpJsrW:
+			leaders[in.Off] = true
+			leaders[in.PC+in.Len] = true
 		case in.IsBranch():
 			leaders[in.Off] = true
 			leaders[in.PC+in.Len] = true
@@ -265,6 +269,8 @@ type lowerer struct {
 	stackCalls map[int]callStackSite
 	// allocPtrs maps new PCs in a specialized clone to the hidden stack-slot arg.
 	allocPtrs map[int]string
+	// retTargets resolves legacy ret instructions to their jsr return PCs.
+	retTargets map[int][]int
 }
 
 func (l *lowerer) label(pc int) string {
@@ -770,6 +776,29 @@ func (l *lowerer) emit(in classfile.Instr) error {
 			l.b.CallVoid("@jc_safepoint_poll")
 		}
 		l.b.RawTerm(sb.String())
+
+	// ---------------------------------------------------------- legacy jsr/ret
+	case op == classfile.OpJsr || op == classfile.OpJsrW:
+		l.push(after, fmt.Sprint(in.PC+in.Len))
+		l.b.Br(l.label(in.Off))
+	case op == classfile.OpRet:
+		targets := l.retTargets[in.PC]
+		if len(targets) == 0 {
+			l.b.Unreachable()
+			return nil
+		}
+		v := l.asInt(l.loadVal(l.localPtr(int(in.U16))))
+		for i, t := range targets {
+			if i == len(targets)-1 {
+				l.b.Br(l.label(t))
+				break
+			}
+			cond := l.b.Icmp("eq", "i32", v, fmt.Sprint(t))
+			lbl := l.label(-100000 - in.PC*100 - i)
+			next := l.fn.Block(lbl)
+			l.b.CondBr(cond, l.label(t), lbl)
+			l.b = next
+		}
 
 	// ---------------------------------------------------------- returns
 	case op == classfile.OpIreturn || op == classfile.OpLreturn || op == classfile.OpFreturn || op == classfile.OpDreturn || op == classfile.OpAreturn:

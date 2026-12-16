@@ -326,6 +326,7 @@ type options struct {
 	emitIR      bool
 	asm         bool
 	verbose     bool
+	tolerant    bool
 }
 
 func parseFlags(args []string) (*options, []string, error) {
@@ -472,6 +473,7 @@ func loadProgram(o *options, inputs []string) (p *program, err error) {
 
 	w := compile.NewWorld(loader)
 	w.Target = t.Triple
+	w.Tolerant = o.tolerant
 	if err := w.Load(mainClass); err != nil {
 		return nil, err
 	}
@@ -492,6 +494,7 @@ func checkInput(args []string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	o.tolerant = true
 	if len(rest) == 0 {
 		return false, fmt.Errorf("no input file")
 	}

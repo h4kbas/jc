@@ -2295,7 +2295,8 @@ func buildIntrinsics() map[string]*Intrinsic {
 
 	// java.util.Date / TimeZone / SimpleDateFormat / DecimalFormat.
 	dfReq := []string{"java/util/Date", "java/text/DecimalFormat", "java/text/NumberFormat",
-		"java/text/ParseException", "java/lang/Double"}
+		"java/text/ParseException", "java/lang/Double", "java/util/TimeZone", "java/util/Locale",
+		"java/text/DateFormatSymbols", "java/text/DecimalFormatSymbols", "java/text/SimpleDateFormat"}
 	add("java/util/Date", "<init>", "()V", &Intrinsic{Sym: "jc_date_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: dfReq})
 	add("java/util/Date", "<init>", "(J)V", &Intrinsic{Sym: "jc_date_init_long", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: dfReq})
 	add("java/util/Date", "getTime", "()J", &Intrinsic{Sym: "jc_date_getTime", Ret: "i64", Params: []string{"i64"}, Instance: true})
@@ -6505,6 +6506,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	bim("isBoundary", "(I)Z", "jc_bi_isBoundary", "i32", "i32")
 	bim("clone", "()Ljava/lang/Object;", "jc_bi_clone", "i64")
 
+	addCompatIntrinsics(m, add)
 	return m
 }
 

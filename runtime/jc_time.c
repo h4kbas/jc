@@ -338,7 +338,9 @@ int64_t jc_localdate_toString(int64_t o) {
   int y, m, d;
   civil_from_days(date_day(o), &y, &m, &d);
   char buf[64];
-  snprintf(buf, sizeof buf, "%04d-%02d-%02d", y, m, d);
+  if (y > 9999) snprintf(buf, sizeof buf, "+%d-%02d-%02d", y, m, d);
+  else if (y < 0) snprintf(buf, sizeof buf, "-%04d-%02d-%02d", -y, m, d);
+  else snprintf(buf, sizeof buf, "%04d-%02d-%02d", y, m, d);
   return str_cstr(buf);
 }
 
