@@ -279,6 +279,18 @@ func init() {
 		"java/util/concurrent/locks/ReentrantLock":                    {Name: "java/util/concurrent/locks/ReentrantLock", Super: "java/lang/Object", Size: 16},
 		"java/lang/ThreadLocal":                                       {Name: "java/lang/ThreadLocal", Super: "java/lang/Object", Size: 16},
 		"java/util/concurrent/TimeUnit":                               {Name: "java/util/concurrent/TimeUnit", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/Phaser":                                 {Name: "java/util/concurrent/Phaser", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/Exchanger":                              {Name: "java/util/concurrent/Exchanger", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/LinkedTransferQueue":                    {Name: "java/util/concurrent/LinkedTransferQueue", Super: "java/util/AbstractQueue", Size: 16},
+		"java/util/concurrent/DelayQueue":                             {Name: "java/util/concurrent/DelayQueue", Super: "java/util/AbstractQueue", Size: 16},
+		"java/util/concurrent/ConcurrentSkipListMap":                  {Name: "java/util/concurrent/ConcurrentSkipListMap", Super: "java/util/AbstractMap", Size: 88},
+		"java/util/concurrent/ConcurrentSkipListSet":                  {Name: "java/util/concurrent/ConcurrentSkipListSet", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/CopyOnWriteArrayList":                   {Name: "java/util/concurrent/CopyOnWriteArrayList", Super: "java/lang/Object", Size: 24},
+		"java/util/concurrent/CopyOnWriteArraySet":                    {Name: "java/util/concurrent/CopyOnWriteArraySet", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/ScheduledThreadPoolExecutor":            {Name: "java/util/concurrent/ScheduledThreadPoolExecutor", Super: "java/util/concurrent/ThreadPoolExecutor", Size: 16},
+		"java/util/concurrent/ExecutorCompletionService":              {Name: "java/util/concurrent/ExecutorCompletionService", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/TimeoutException":                       {Name: "java/util/concurrent/TimeoutException", Super: "java/lang/Exception", Size: 24},
+		"java/util/concurrent/RejectedExecutionException":             {Name: "java/util/concurrent/RejectedExecutionException", Super: "java/lang/RuntimeException", Size: 24},
 		"java/util/concurrent/ConcurrentHashMap":                      {Name: "java/util/concurrent/ConcurrentHashMap", Super: "java/util/AbstractMap", Size: 56},
 		"java/util/AbstractMap":                                       {Name: "java/util/AbstractMap", Super: "java/lang/Object", Size: 32},
 		"java/nio/charset/Charset":                                    {Name: "java/nio/charset/Charset", Super: "java/lang/Object", Size: 32},
@@ -498,6 +510,28 @@ func init() {
 		"java/util/Set": {Name: "java/util/Set", Super: "java/lang/Object", Size: 24, IsIface: true,
 			Methods: [][2]string{{"size", "()I"}, {"isEmpty", "()Z"}, {"contains", "(Ljava/lang/Object;)Z"},
 				{"add", "(Ljava/lang/Object;)Z"}, {"remove", "(Ljava/lang/Object;)Z"}, {"clear", "()V"}}},
+		"java/util/concurrent/Delayed": {Name: "java/util/concurrent/Delayed", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"getDelay", "(Ljava/util/concurrent/TimeUnit;)J"}, {"compareTo", "(Ljava/lang/Object;)I"}}},
+		"java/util/concurrent/TransferQueue": {Name: "java/util/concurrent/TransferQueue", Super: "java/util/concurrent/BlockingQueue", IsIface: true,
+			Methods: [][2]string{{"transfer", "(Ljava/lang/Object;)V"}, {"tryTransfer", "(Ljava/lang/Object;)Z"},
+				{"tryTransfer", "(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;)Z"}}},
+		"java/util/concurrent/ScheduledFuture": {Name: "java/util/concurrent/ScheduledFuture", Super: "java/lang/Object", Size: 16, IsIface: true,
+			Methods: [][2]string{{"getDelay", "(Ljava/util/concurrent/TimeUnit;)J"}, {"cancel", "(Z)Z"},
+				{"isCancelled", "()Z"}, {"isDone", "()Z"}, {"get", "()Ljava/lang/Object;"},
+				{"get", "(JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;"}}},
+		"java/util/concurrent/ScheduledExecutorService": {Name: "java/util/concurrent/ScheduledExecutorService", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"schedule", "(Ljava/lang/Runnable;JLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/ScheduledFuture;"},
+				{"schedule", "(Ljava/util/concurrent/Callable;JLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/ScheduledFuture;"},
+				{"scheduleAtFixedRate", "(Ljava/lang/Runnable;JJLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/ScheduledFuture;"},
+				{"scheduleWithFixedDelay", "(Ljava/lang/Runnable;JJLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/ScheduledFuture;"},
+				{"shutdown", "()V"}, {"shutdownNow", "()Ljava/util/List;"}, {"isShutdown", "()Z"},
+				{"isTerminated", "()Z"}, {"awaitTermination", "(JLjava/util/concurrent/TimeUnit;)Z"}}},
+		"java/util/concurrent/CompletionService": {Name: "java/util/concurrent/CompletionService", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"submit", "(Ljava/util/concurrent/Callable;)Ljava/util/concurrent/Future;"},
+				{"submit", "(Ljava/lang/Runnable;Ljava/lang/Object;)Ljava/util/concurrent/Future;"},
+				{"take", "()Ljava/util/concurrent/Future;"},
+				{"poll", "()Ljava/util/concurrent/Future;"},
+				{"poll", "(JLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/Future;"}}},
 		"java/net/CookiePolicy": {Name: "java/net/CookiePolicy", Super: "java/lang/Object", IsIface: true,
 			Methods: [][2]string{{"shouldAccept", "(Ljava/net/URI;Ljava/net/HttpCookie;)Z"}}},
 		"java/net/CookieStore": {Name: "java/net/CookieStore", Super: "java/lang/Object", IsIface: true,
@@ -1562,7 +1596,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 		add(setOwner, "clear", "()V", &Intrinsic{Sym: "jc_set_clear", Ret: "void", Params: []string{"i64"}, Instance: true})
 		add(setOwner, "iterator", "()Ljava/util/Iterator;", &Intrinsic{Sym: "jc_set_iterator", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/util/Iterator", "java/util/NoSuchElementException"}})
 		add(setOwner, "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_set_to_string", Ret: "i64", Params: []string{"i64"}, Instance: true})
-		add(setOwner, "addAll", "(Ljava/util/Collection;)Z", &Intrinsic{Sym: "jc_set_addAll", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+		add(setOwner, "addAll", "(Ljava/util/Collection;)Z", &Intrinsic{Sym: "jc_set_addAll", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
 	}
 	add("java/util/HashSet", "<init>", "()V", &Intrinsic{Sym: "jc_hashset_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: setReq})
 	add("java/util/LinkedHashSet", "<init>", "()V", &Intrinsic{Sym: "jc_hashset_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: setReq})
@@ -2763,10 +2797,10 @@ func buildIntrinsics() map[string]*Intrinsic {
 		}
 		bq(owner, "put", "(Ljava/lang/Object;)V", "jc_bq_put", "void", "i64")
 		bq(owner, "offer", "(Ljava/lang/Object;)Z", "jc_bq_offer", "i32", "i64")
-		bq(owner, "offer", "(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;)Z", "jc_bq_offer_timeout", "i32", "i64", "i64")
+		bq(owner, "offer", "(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;)Z", "jc_bq_offer_timeout", "i32", "i64", "i64", "i64")
 		bq(owner, "take", "()Ljava/lang/Object;", "jc_bq_take", "i64")
 		bq(owner, "poll", "()Ljava/lang/Object;", "jc_bq_poll", "i64")
-		bq(owner, "poll", "(JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;", "jc_bq_poll_timeout", "i64", "i64")
+		bq(owner, "poll", "(JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;", "jc_bq_poll_timeout", "i64", "i64", "i64")
 		bq(owner, "peek", "()Ljava/lang/Object;", "jc_bq_peek", "i64")
 		bq(owner, "size", "()I", "jc_bq_size", "i32")
 		bq(owner, "remainingCapacity", "()I", "jc_bq_remaining", "i32")
@@ -5192,6 +5226,486 @@ func buildIntrinsics() map[string]*Intrinsic {
 		"java/io/PrintWriter|format|(Ljava/lang/String;[Ljava/lang/Object;)Ljava/io/PrintWriter;",
 	} {
 		m[key].Self = true
+	}
+
+	// W2: full concurrency utility surface.
+	{
+		// TimeUnit conversions beyond toMillis.
+		tuReq := []string{"java/util/concurrent/TimeUnit"}
+		tuM := func(name, desc, sym string, params ...string) {
+			add("java/util/concurrent/TimeUnit", name, desc, &Intrinsic{Sym: sym, Ret: "i64",
+				Params: append([]string{"i64"}, params...), Instance: true, Requires: tuReq})
+		}
+		tuM("convert", "(JLjava/util/concurrent/TimeUnit;)J", "jc_timeunit_convert", "i64", "i64")
+		tuM("toNanos", "(J)J", "jc_timeunit_toNanos", "i64")
+		tuM("toMicros", "(J)J", "jc_timeunit_toMicros", "i64")
+		tuM("toMillis", "(J)J", "jc_timeunit_toMillis", "i64")
+		tuM("toSeconds", "(J)J", "jc_timeunit_toSeconds", "i64")
+		tuM("toMinutes", "(J)J", "jc_timeunit_toMinutes", "i64")
+		tuM("toHours", "(J)J", "jc_timeunit_toHours", "i64")
+		tuM("toDays", "(J)J", "jc_timeunit_toDays", "i64")
+		add("java/util/concurrent/TimeUnit", "sleep", "(J)V", &Intrinsic{Sym: "jc_timeunit_sleep",
+			Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: tuReq})
+
+		// Phaser.
+		phReq := []string{"java/util/concurrent/Phaser", "java/util/concurrent/TimeUnit", "java/util/concurrent/TimeoutException"}
+		phm := func(name, desc, sym, ret string, params ...string) {
+			add("java/util/concurrent/Phaser", name, desc, &Intrinsic{Sym: sym, Ret: ret,
+				Params: append([]string{"i64"}, params...), Instance: true, Requires: phReq})
+		}
+		add("java/util/concurrent/Phaser", "<init>", "()V", &Intrinsic{Sym: "jc_phaser_init", Ret: "void",
+			Params: []string{"i64", "i32"}, Extra: []string{"i32 0"}, Instance: true, Requires: phReq})
+		add("java/util/concurrent/Phaser", "<init>", "(I)V", &Intrinsic{Sym: "jc_phaser_init", Ret: "void",
+			Params: []string{"i64", "i32"}, Instance: true, Requires: phReq})
+		add("java/util/concurrent/Phaser", "<init>", "(Ljava/util/concurrent/Phaser;)V",
+			&Intrinsic{Sym: "jc_phaser_init_parent", Ret: "void", Params: []string{"i64", "i64", "i32"},
+				Extra: []string{"i32 0"}, Instance: true, Requires: phReq})
+		add("java/util/concurrent/Phaser", "<init>", "(Ljava/util/concurrent/Phaser;I)V",
+			&Intrinsic{Sym: "jc_phaser_init_parent", Ret: "void", Params: []string{"i64", "i64", "i32"},
+				Instance: true, Requires: phReq})
+		phm("register", "()I", "jc_phaser_register", "i32")
+		phm("bulkRegister", "(I)I", "jc_phaser_bulkRegister", "i32", "i32")
+		phm("arrive", "()I", "jc_phaser_arrive", "i32")
+		phm("arriveAndDeregister", "()I", "jc_phaser_arriveAndDeregister", "i32")
+		phm("arriveAndAwaitAdvance", "()I", "jc_phaser_arriveAndAwaitAdvance", "i32")
+		phm("awaitAdvance", "(I)I", "jc_phaser_awaitAdvance", "i32", "i32")
+		phm("awaitAdvanceInterruptibly", "(I)I", "jc_phaser_awaitAdvanceInterruptibly", "i32", "i32")
+		phm("awaitAdvanceInterruptibly", "(IJLjava/util/concurrent/TimeUnit;)I",
+			"jc_phaser_awaitAdvanceInterruptibly_timeout", "i32", "i32", "i64", "i64")
+		phm("getPhase", "()I", "jc_phaser_getPhase", "i32")
+		phm("getRegisteredParties", "()I", "jc_phaser_getRegisteredParties", "i32")
+		phm("getArrivedParties", "()I", "jc_phaser_getArrivedParties", "i32")
+		phm("getUnarrivedParties", "()I", "jc_phaser_getUnarrivedParties", "i32")
+		phm("forceTermination", "()V", "jc_phaser_forceTermination", "void")
+		phm("isTerminated", "()Z", "jc_phaser_isTerminated", "i32")
+		phm("getParent", "()Ljava/util/concurrent/Phaser;", "jc_phaser_getParent", "i64")
+		phm("toString", "()Ljava/lang/String;", "jc_phaser_toString", "i64")
+
+		// Exchanger.
+		exReq := []string{"java/util/concurrent/Exchanger", "java/util/concurrent/TimeUnit",
+			"java/util/concurrent/TimeoutException"}
+		add("java/util/concurrent/Exchanger", "<init>", "()V", &Intrinsic{Sym: "jc_exchanger_init",
+			Ret: "void", Params: []string{"i64"}, Instance: true, Requires: exReq})
+		add("java/util/concurrent/Exchanger", "exchange", "(Ljava/lang/Object;)Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_exchanger_exchange", Ret: "i64", Params: []string{"i64", "i64"},
+				Instance: true, Requires: exReq})
+		add("java/util/concurrent/Exchanger", "exchange", "(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_exchanger_exchange_timeout", Ret: "i64",
+				Params: []string{"i64", "i64", "i64", "i64"}, Instance: true, Requires: exReq})
+
+		// LinkedTransferQueue / TransferQueue.
+		ltqReq := []string{"java/util/concurrent/LinkedTransferQueue",
+			"java/util/concurrent/TransferQueue", "java/util/concurrent/BlockingQueue",
+			"java/util/concurrent/TimeUnit", "java/util/Queue", "java/util/Collection",
+			"java/util/Iterator", "java/util/AbstractQueue", "java/util/ArrayList"}
+		ltqm := func(owner, name, desc, sym, ret string, params ...string) {
+			add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
+				Params: append([]string{"i64"}, params...), Instance: true, Requires: ltqReq})
+		}
+		ltqm("java/util/concurrent/LinkedTransferQueue", "<init>", "()V", "jc_ltq_init", "void")
+		ltqm("java/util/concurrent/LinkedTransferQueue", "<init>", "(Ljava/util/Collection;)V", "jc_ltq_init_coll", "void", "i64")
+		ltqm("java/util/concurrent/LinkedTransferQueue", "hasWaitingConsumer", "()Z", "jc_ltq_hasWaitingConsumer", "i32")
+		ltqm("java/util/concurrent/LinkedTransferQueue", "getWaitingConsumerCount", "()I", "jc_ltq_waitingConsumerCount", "i32")
+		add("java/util/concurrent/LinkedTransferQueue", "toArray", "()[Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_coll_to_array", Ret: "i64", Params: []string{"i64", "i64"},
+				Extra: []string{"i64 0"}, Instance: true, Requires: ltqReq})
+		ltqm("java/util/concurrent/LinkedTransferQueue", "toArray", "([Ljava/lang/Object;)[Ljava/lang/Object;", "jc_coll_to_array", "i64", "i64")
+		for _, owner := range []string{"java/util/concurrent/LinkedTransferQueue", "java/util/concurrent/TransferQueue"} {
+			ltqm(owner, "add", "(Ljava/lang/Object;)Z", "jc_ltq_add", "i32", "i64")
+			ltqm(owner, "offer", "(Ljava/lang/Object;)Z", "jc_ltq_offer", "i32", "i64")
+			ltqm(owner, "offer", "(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;)Z", "jc_ltq_offer_timeout", "i32", "i64", "i64", "i64")
+			ltqm(owner, "put", "(Ljava/lang/Object;)V", "jc_ltq_put", "void", "i64")
+			ltqm(owner, "transfer", "(Ljava/lang/Object;)V", "jc_ltq_transfer", "void", "i64")
+			ltqm(owner, "tryTransfer", "(Ljava/lang/Object;)Z", "jc_ltq_tryTransfer", "i32", "i64")
+			ltqm(owner, "tryTransfer", "(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;)Z", "jc_ltq_tryTransfer_timeout", "i32", "i64", "i64", "i64")
+			ltqm(owner, "take", "()Ljava/lang/Object;", "jc_ltq_take", "i64")
+			ltqm(owner, "poll", "()Ljava/lang/Object;", "jc_ltq_poll", "i64")
+			ltqm(owner, "poll", "(JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;", "jc_ltq_poll_timeout", "i64", "i64", "i64")
+			ltqm(owner, "peek", "()Ljava/lang/Object;", "jc_ltq_peek", "i64")
+			ltqm(owner, "size", "()I", "jc_ltq_size", "i32")
+			ltqm(owner, "isEmpty", "()Z", "jc_ltq_isEmpty", "i32")
+			ltqm(owner, "remainingCapacity", "()I", "jc_ltq_remaining", "i32")
+			ltqm(owner, "contains", "(Ljava/lang/Object;)Z", "jc_ltq_contains", "i32", "i64")
+			ltqm(owner, "remove", "(Ljava/lang/Object;)Z", "jc_ltq_remove", "i32", "i64")
+			ltqm(owner, "clear", "()V", "jc_ltq_clear", "void")
+			ltqm(owner, "iterator", "()Ljava/util/Iterator;", "jc_ltq_iterator", "i64")
+			ltqm(owner, "toString", "()Ljava/lang/String;", "jc_ltq_to_string", "i64")
+			add(owner, "drainTo", "(Ljava/util/Collection;)I",
+				&Intrinsic{Sym: "jc_ltq_drainTo", Ret: "i32", Params: []string{"i64", "i64", "i32"},
+					Extra: []string{"i32 2147483647"}, Instance: true, Requires: ltqReq})
+			ltqm(owner, "drainTo", "(Ljava/util/Collection;I)I", "jc_ltq_drainTo", "i32", "i64", "i32")
+		}
+
+		// DelayQueue.
+		delReq := []string{"java/util/concurrent/DelayQueue", "java/util/concurrent/Delayed",
+			"java/util/concurrent/BlockingQueue", "java/util/concurrent/TimeUnit",
+			"java/util/Queue", "java/util/Collection", "java/util/Iterator", "java/util/ArrayList"}
+		delm := func(name, desc, sym, ret string, params ...string) {
+			add("java/util/concurrent/DelayQueue", name, desc, &Intrinsic{Sym: sym, Ret: ret,
+				Params: append([]string{"i64"}, params...), Instance: true, Requires: delReq})
+		}
+		delm("<init>", "()V", "jc_delay_init", "void")
+		delm("<init>", "(Ljava/util/Collection;)V", "jc_delay_init_coll", "void", "i64")
+		delm("add", "(Ljava/lang/Object;)Z", "jc_delay_add", "i32", "i64")
+		delm("offer", "(Ljava/lang/Object;)Z", "jc_delay_offer", "i32", "i64")
+		delm("offer", "(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;)Z", "jc_delay_offer_timeout", "i32", "i64", "i64", "i64")
+		delm("put", "(Ljava/lang/Object;)V", "jc_delay_put", "void", "i64")
+		delm("take", "()Ljava/lang/Object;", "jc_delay_take", "i64")
+		delm("poll", "()Ljava/lang/Object;", "jc_delay_poll", "i64")
+		delm("poll", "(JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;", "jc_delay_poll_timeout", "i64", "i64", "i64")
+		delm("peek", "()Ljava/lang/Object;", "jc_delay_peek", "i64")
+		delm("size", "()I", "jc_delay_size", "i32")
+		delm("isEmpty", "()Z", "jc_delay_isEmpty", "i32")
+		delm("remainingCapacity", "()I", "jc_delay_remaining", "i32")
+		delm("contains", "(Ljava/lang/Object;)Z", "jc_delay_contains", "i32", "i64")
+		delm("remove", "(Ljava/lang/Object;)Z", "jc_delay_remove", "i32", "i64")
+		delm("clear", "()V", "jc_delay_clear", "void")
+		delm("iterator", "()Ljava/util/Iterator;", "jc_delay_iterator", "i64")
+		delm("toString", "()Ljava/lang/String;", "jc_delay_to_string", "i64")
+		add("java/util/concurrent/DelayQueue", "drainTo", "(Ljava/util/Collection;)I",
+			&Intrinsic{Sym: "jc_delay_drainTo", Ret: "i32", Params: []string{"i64", "i64", "i32"},
+				Extra: []string{"i32 2147483647"}, Instance: true, Requires: delReq})
+		delm("drainTo", "(Ljava/util/Collection;I)I", "jc_delay_drainTo", "i32", "i64", "i32")
+		add("java/util/concurrent/DelayQueue", "toArray", "()[Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_coll_to_array", Ret: "i64", Params: []string{"i64", "i64"},
+				Extra: []string{"i64 0"}, Instance: true, Requires: delReq})
+		delm("toArray", "([Ljava/lang/Object;)[Ljava/lang/Object;", "jc_coll_to_array", "i64", "i64")
+		// DelayQueue's public E extends Delayed, so bytecode method references use Delayed.
+		delm("add", "(Ljava/util/concurrent/Delayed;)Z", "jc_delay_add", "i32", "i64")
+		delm("offer", "(Ljava/util/concurrent/Delayed;)Z", "jc_delay_offer", "i32", "i64")
+		delm("offer", "(Ljava/util/concurrent/Delayed;JLjava/util/concurrent/TimeUnit;)Z", "jc_delay_offer_timeout", "i32", "i64", "i64", "i64")
+		delm("put", "(Ljava/util/concurrent/Delayed;)V", "jc_delay_put", "void", "i64")
+		delm("take", "()Ljava/util/concurrent/Delayed;", "jc_delay_take", "i64")
+		delm("poll", "()Ljava/util/concurrent/Delayed;", "jc_delay_poll", "i64")
+		delm("poll", "(JLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/Delayed;", "jc_delay_poll_timeout", "i64", "i64", "i64")
+		delm("peek", "()Ljava/util/concurrent/Delayed;", "jc_delay_peek", "i64")
+		delm("contains", "(Ljava/lang/Object;)Z", "jc_delay_contains", "i32", "i64")
+		delm("remove", "(Ljava/lang/Object;)Z", "jc_delay_remove", "i32", "i64")
+
+		// ConcurrentSkipListMap.
+		skipReq := []string{"java/util/concurrent/ConcurrentSkipListMap",
+			"java/util/Comparator", "java/util/Map$Entry", "java/util/Set",
+			"java/util/Iterator", "java/util/ArrayList", "java/util/function/BiConsumer",
+			"java/util/function/BiFunction", "java/util/function/Function"}
+		skm := func(name, desc, sym, ret string, params ...string) {
+			add("java/util/concurrent/ConcurrentSkipListMap", name, desc, &Intrinsic{Sym: sym, Ret: ret,
+				Params: append([]string{"i64"}, params...), Instance: true, Requires: skipReq})
+		}
+		add("java/util/concurrent/ConcurrentSkipListMap", "<init>", "()V",
+			&Intrinsic{Sym: "jc_skipmap_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: skipReq})
+		add("java/util/concurrent/ConcurrentSkipListMap", "<init>", "(Ljava/util/Comparator;)V",
+			&Intrinsic{Sym: "jc_skipmap_init_cmp", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: skipReq})
+		skm("put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", "jc_skipmap_put", "i64", "i64", "i64")
+		skm("get", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_skipmap_get", "i64", "i64")
+		skm("getOrDefault", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", "jc_skipmap_get_or", "i64", "i64", "i64")
+		skm("putIfAbsent", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", "jc_skipmap_putIfAbsent", "i64", "i64", "i64")
+		skm("remove", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_skipmap_remove", "i64", "i64")
+		skm("remove", "(Ljava/lang/Object;Ljava/lang/Object;)Z", "jc_skipmap_remove_kv", "i32", "i64", "i64")
+		skm("containsKey", "(Ljava/lang/Object;)Z", "jc_skipmap_contains", "i32", "i64")
+		skm("containsValue", "(Ljava/lang/Object;)Z", "jc_skipmap_contains_value", "i32", "i64")
+		skm("replace", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", "jc_skipmap_replace", "i64", "i64", "i64")
+		skm("replace", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Z", "jc_skipmap_replace_kvv", "i32", "i64", "i64", "i64")
+		skm("size", "()I", "jc_skipmap_size", "i32")
+		skm("isEmpty", "()Z", "jc_skipmap_isEmpty", "i32")
+		skm("clear", "()V", "jc_skipmap_clear", "void")
+		skm("comparator", "()Ljava/util/Comparator;", "jc_skipmap_comparator", "i64")
+		skm("firstKey", "()Ljava/lang/Object;", "jc_skipmap_firstKey", "i64")
+		skm("lastKey", "()Ljava/lang/Object;", "jc_skipmap_lastKey", "i64")
+		skm("ceilingKey", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_skipmap_ceilingKey", "i64", "i64")
+		skm("floorKey", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_skipmap_floorKey", "i64", "i64")
+		skm("higherKey", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_skipmap_higherKey", "i64", "i64")
+		skm("lowerKey", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_skipmap_lowerKey", "i64", "i64")
+		skm("firstEntry", "()Ljava/util/Map$Entry;", "jc_skipmap_firstEntry", "i64")
+		skm("lastEntry", "()Ljava/util/Map$Entry;", "jc_skipmap_lastEntry", "i64")
+		skm("ceilingEntry", "(Ljava/lang/Object;)Ljava/util/Map$Entry;", "jc_skipmap_ceilingEntry", "i64", "i64")
+		skm("floorEntry", "(Ljava/lang/Object;)Ljava/util/Map$Entry;", "jc_skipmap_floorEntry", "i64", "i64")
+		skm("higherEntry", "(Ljava/lang/Object;)Ljava/util/Map$Entry;", "jc_skipmap_higherEntry", "i64", "i64")
+		skm("lowerEntry", "(Ljava/lang/Object;)Ljava/util/Map$Entry;", "jc_skipmap_lowerEntry", "i64", "i64")
+		skm("pollFirstEntry", "()Ljava/util/Map$Entry;", "jc_skipmap_pollFirstEntry", "i64")
+		skm("pollLastEntry", "()Ljava/util/Map$Entry;", "jc_skipmap_pollLastEntry", "i64")
+		skm("keySet", "()Ljava/util/Set;", "jc_skipmap_keySet", "i64")
+		skm("keySet", "()Ljava/util/NavigableSet;", "jc_skipmap_keySet", "i64")
+		skm("navigableKeySet", "()Ljava/util/NavigableSet;", "jc_skipmap_keySet", "i64")
+		skm("entrySet", "()Ljava/util/Set;", "jc_skipmap_entrySet", "i64")
+		skm("values", "()Ljava/util/Collection;", "jc_skipmap_values", "i64")
+		skm("toString", "()Ljava/lang/String;", "jc_skipmap_to_string", "i64")
+		skm("putAll", "(Ljava/util/Map;)V", "jc_skipmap_putAll", "void", "i64")
+		skm("forEach", "(Ljava/util/function/BiConsumer;)V", "jc_skipmap_forEach", "void", "i64")
+		skm("replaceAll", "(Ljava/util/function/BiFunction;)V", "jc_skipmap_replaceAll", "void", "i64")
+		skm("computeIfAbsent", "(Ljava/lang/Object;Ljava/util/function/Function;)Ljava/lang/Object;", "jc_skipmap_computeIfAbsent", "i64", "i64", "i64")
+		skm("computeIfPresent", "(Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;", "jc_skipmap_computeIfPresent", "i64", "i64", "i64")
+		skm("compute", "(Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;", "jc_skipmap_compute", "i64", "i64", "i64")
+		skm("merge", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;", "jc_skipmap_merge", "i64", "i64", "i64", "i64")
+		skm("descendingMap", "()Ljava/util/concurrent/ConcurrentNavigableMap;", "jc_skipmap_descendingMap", "i64")
+		skm("descendingKeySet", "()Ljava/util/NavigableSet;", "jc_skipmap_descendingKeySet", "i64")
+		skm("headMap", "(Ljava/lang/Object;)Ljava/util/NavigableMap;", "jc_skipmap_headMap", "i64", "i64", "i32")
+		// overloads need explicit defaults:
+		add("java/util/concurrent/ConcurrentSkipListMap", "headMap", "(Ljava/lang/Object;)Ljava/util/NavigableMap;",
+			&Intrinsic{Sym: "jc_skipmap_headMap", Ret: "i64", Params: []string{"i64", "i64", "i32"},
+				Extra: []string{"i32 0"}, Instance: true, Requires: skipReq})
+		skm("headMap", "(Ljava/lang/Object;Z)Ljava/util/NavigableMap;", "jc_skipmap_headMap", "i64", "i64", "i32")
+		add("java/util/concurrent/ConcurrentSkipListMap", "tailMap", "(Ljava/lang/Object;)Ljava/util/NavigableMap;",
+			&Intrinsic{Sym: "jc_skipmap_tailMap", Ret: "i64", Params: []string{"i64", "i64", "i32"},
+				Extra: []string{"i32 1"}, Instance: true, Requires: skipReq})
+		skm("tailMap", "(Ljava/lang/Object;Z)Ljava/util/NavigableMap;", "jc_skipmap_tailMap", "i64", "i64", "i32")
+		skm("subMap", "(Ljava/lang/Object;ZLjava/lang/Object;Z)Ljava/util/NavigableMap;", "jc_skipmap_subMap", "i64", "i64", "i32", "i64", "i32")
+		skm("subMap", "(Ljava/lang/Object;ZLjava/lang/Object;Z)Ljava/util/concurrent/ConcurrentNavigableMap;", "jc_skipmap_subMap", "i64", "i64", "i32", "i64", "i32")
+		skm("headMap", "(Ljava/lang/Object;)Ljava/util/concurrent/ConcurrentNavigableMap;", "jc_skipmap_headMap", "i64", "i64", "i32")
+		add("java/util/concurrent/ConcurrentSkipListMap", "headMap", "(Ljava/lang/Object;)Ljava/util/concurrent/ConcurrentNavigableMap;",
+			&Intrinsic{Sym: "jc_skipmap_headMap", Ret: "i64", Params: []string{"i64", "i64", "i32"},
+				Extra: []string{"i32 0"}, Instance: true, Requires: skipReq})
+		skm("headMap", "(Ljava/lang/Object;Z)Ljava/util/concurrent/ConcurrentNavigableMap;", "jc_skipmap_headMap", "i64", "i64", "i32")
+		add("java/util/concurrent/ConcurrentSkipListMap", "tailMap", "(Ljava/lang/Object;)Ljava/util/concurrent/ConcurrentNavigableMap;",
+			&Intrinsic{Sym: "jc_skipmap_tailMap", Ret: "i64", Params: []string{"i64", "i64", "i32"},
+				Extra: []string{"i32 1"}, Instance: true, Requires: skipReq})
+		skm("tailMap", "(Ljava/lang/Object;Z)Ljava/util/concurrent/ConcurrentNavigableMap;", "jc_skipmap_tailMap", "i64", "i64", "i32")
+		// Sorted/NavigableMap interface call sites: core operations are shared with TreeMap
+		// via the tree runtime; navigation bounds dispatch through these helpers.
+		for _, owner := range []string{"java/util/SortedMap", "java/util/NavigableMap"} {
+			for _, e := range []struct {
+				name, desc, sym, ret string
+				params               []string
+			}{
+				{"comparator", "()Ljava/util/Comparator;", "jc_skipmap_comparator", "i64", nil},
+				{"ceilingKey", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_skipmap_ceilingKey", "i64", []string{"i64"}},
+				{"floorKey", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_skipmap_floorKey", "i64", []string{"i64"}},
+				{"higherKey", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_skipmap_higherKey", "i64", []string{"i64"}},
+				{"lowerKey", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_skipmap_lowerKey", "i64", []string{"i64"}},
+			} {
+				add(owner, e.name, e.desc, &Intrinsic{Sym: e.sym, Ret: e.ret,
+					Params: append([]string{"i64"}, e.params...), Instance: true, Requires: skipReq})
+			}
+		}
+		for _, owner := range []string{"java/util/concurrent/ConcurrentMap"} {
+			for _, e := range []struct {
+				name, desc, sym, ret string
+				params               []string
+			}{
+				{"put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", "jc_map_put", "i64", []string{"i64", "i64"}},
+				{"get", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_map_get", "i64", []string{"i64"}},
+				{"putIfAbsent", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", "jc_map_putIfAbsent", "i64", []string{"i64", "i64"}},
+				{"remove", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_map_remove", "i64", []string{"i64"}},
+				{"remove", "(Ljava/lang/Object;Ljava/lang/Object;)Z", "jc_map_remove_kv", "i32", []string{"i64", "i64"}},
+				{"containsKey", "(Ljava/lang/Object;)Z", "jc_map_contains", "i32", []string{"i64"}},
+				{"size", "()I", "jc_map_size", "i32", nil},
+				{"isEmpty", "()Z", "jc_map_isEmpty", "i32", nil},
+				{"clear", "()V", "jc_map_clear", "void", nil},
+				{"getOrDefault", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", "jc_map_get_or", "i64", []string{"i64", "i64"}},
+				{"replace", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", "jc_map_replace", "i64", []string{"i64", "i64"}},
+				{"computeIfAbsent", "(Ljava/lang/Object;Ljava/util/function/Function;)Ljava/lang/Object;", "jc_map_computeIfAbsent", "i64", []string{"i64", "i64"}},
+				{"computeIfPresent", "(Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;", "jc_map_computeIfPresent", "i64", []string{"i64", "i64"}},
+				{"compute", "(Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;", "jc_map_compute", "i64", []string{"i64", "i64"}},
+				{"merge", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;", "jc_map_merge", "i64", []string{"i64", "i64", "i64"}},
+			} {
+				add(owner, e.name, e.desc, &Intrinsic{Sym: e.sym, Ret: e.ret,
+					Params: append([]string{"i64"}, e.params...), Instance: true, Requires: skipReq})
+			}
+		}
+		// Map view methods work for all native map implementations.
+		for _, owner := range []string{"java/util/Map", "java/util/concurrent/ConcurrentMap",
+			"java/util/SortedMap", "java/util/NavigableMap"} {
+			add(owner, "keySet", "()Ljava/util/Set;", &Intrinsic{Sym: "jc_map_keySet", Ret: "i64", Params: []string{"i64"}, Instance: true})
+			add(owner, "entrySet", "()Ljava/util/Set;", &Intrinsic{Sym: "jc_map_entrySet", Ret: "i64", Params: []string{"i64"}, Instance: true})
+			add(owner, "values", "()Ljava/util/Collection;", &Intrinsic{Sym: "jc_map_values", Ret: "i64", Params: []string{"i64"}, Instance: true})
+		}
+
+		// ConcurrentSkipListSet.
+		sksReq := []string{"java/util/concurrent/ConcurrentSkipListSet",
+			"java/util/concurrent/ConcurrentSkipListMap", "java/util/Comparator",
+			"java/util/Collection", "java/util/Set", "java/util/Iterator",
+			"java/util/ArrayList"}
+		sksm := func(name, desc, sym, ret string, params ...string) {
+			add("java/util/concurrent/ConcurrentSkipListSet", name, desc, &Intrinsic{Sym: sym, Ret: ret,
+				Params: append([]string{"i64"}, params...), Instance: true, Requires: sksReq})
+		}
+		sksm("<init>", "()V", "jc_skipset_init", "void")
+		sksm("<init>", "(Ljava/util/Comparator;)V", "jc_skipset_init_cmp", "void", "i64")
+		sksm("<init>", "(Ljava/util/Collection;)V", "jc_skipset_init_coll", "void", "i64")
+		sksm("add", "(Ljava/lang/Object;)Z", "jc_skipset_add", "i32", "i64")
+		sksm("remove", "(Ljava/lang/Object;)Z", "jc_skipset_remove", "i32", "i64")
+		sksm("contains", "(Ljava/lang/Object;)Z", "jc_skipset_contains", "i32", "i64")
+		sksm("size", "()I", "jc_skipset_size", "i32")
+		sksm("isEmpty", "()Z", "jc_skipset_isEmpty", "i32")
+		sksm("clear", "()V", "jc_skipset_clear", "void")
+		sksm("comparator", "()Ljava/util/Comparator;", "jc_skipset_comparator", "i64")
+		sksm("first", "()Ljava/lang/Object;", "jc_skipset_first", "i64")
+		sksm("last", "()Ljava/lang/Object;", "jc_skipset_last", "i64")
+		sksm("ceiling", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_skipset_ceiling", "i64", "i64")
+		sksm("floor", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_skipset_floor", "i64", "i64")
+		sksm("higher", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_skipset_higher", "i64", "i64")
+		sksm("lower", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_skipset_lower", "i64", "i64")
+		sksm("pollFirst", "()Ljava/lang/Object;", "jc_skipset_pollFirst", "i64")
+		sksm("pollLast", "()Ljava/lang/Object;", "jc_skipset_pollLast", "i64")
+		sksm("iterator", "()Ljava/util/Iterator;", "jc_skipset_iterator", "i64")
+		sksm("descendingIterator", "()Ljava/util/Iterator;", "jc_skipset_descendingIterator", "i64")
+		sksm("toArray", "()[Ljava/lang/Object;", "jc_skipset_to_array", "i64", "i64")
+		add("java/util/concurrent/ConcurrentSkipListSet", "toArray", "()[Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_skipset_to_array", Ret: "i64", Params: []string{"i64", "i64"},
+				Extra: []string{"i64 0"}, Instance: true, Requires: sksReq})
+		sksm("toArray", "([Ljava/lang/Object;)[Ljava/lang/Object;", "jc_skipset_to_array", "i64", "i64")
+		sksm("toString", "()Ljava/lang/String;", "jc_skipset_to_string", "i64")
+
+		// CopyOnWriteArrayList.
+		cowReq := []string{"java/util/concurrent/CopyOnWriteArrayList",
+			"java/util/List", "java/util/Collection", "java/util/Iterator",
+			"java/util/ArrayList"}
+		cowm := func(name, desc, sym, ret string, params ...string) {
+			add("java/util/concurrent/CopyOnWriteArrayList", name, desc, &Intrinsic{Sym: sym, Ret: ret,
+				Params: append([]string{"i64"}, params...), Instance: true, Requires: cowReq})
+		}
+		cowm("<init>", "()V", "jc_cow_list_init", "void")
+		cowm("<init>", "(Ljava/util/Collection;)V", "jc_cow_list_init_coll", "void", "i64")
+		cowm("<init>", "([Ljava/lang/Object;)V", "jc_cow_list_init_array", "void", "i64")
+		cowm("add", "(Ljava/lang/Object;)Z", "jc_cow_list_add", "i32", "i64")
+		cowm("add", "(ILjava/lang/Object;)V", "jc_cow_list_add_at", "void", "i32", "i64")
+		cowm("addIfAbsent", "(Ljava/lang/Object;)Z", "jc_cow_list_add_if_absent", "i32", "i64")
+		cowm("addAll", "(Ljava/util/Collection;)Z", "jc_cow_list_addAll", "i32", "i64")
+		cowm("addAll", "(ILjava/util/Collection;)Z", "jc_cow_list_addAll_at", "i32", "i32", "i64")
+		cowm("addAllAbsent", "(Ljava/util/Collection;)I", "jc_cow_list_addAllAbsent", "i32", "i64")
+		cowm("set", "(ILjava/lang/Object;)Ljava/lang/Object;", "jc_cow_list_set", "i64", "i32", "i64")
+		cowm("get", "(I)Ljava/lang/Object;", "jc_cow_list_get", "i64", "i32")
+		cowm("remove", "(I)Ljava/lang/Object;", "jc_cow_list_remove_at", "i64", "i32")
+		cowm("remove", "(Ljava/lang/Object;)Z", "jc_cow_list_remove_obj", "i32", "i64")
+		cowm("removeAll", "(Ljava/util/Collection;)Z", "jc_cow_list_removeAll", "i32", "i64")
+		cowm("retainAll", "(Ljava/util/Collection;)Z", "jc_cow_list_retainAll", "i32", "i64")
+		cowm("containsAll", "(Ljava/util/Collection;)Z", "jc_cow_list_containsAll", "i32", "i64")
+		cowm("contains", "(Ljava/lang/Object;)Z", "jc_cow_list_contains", "i32", "i64")
+		cowm("indexOf", "(Ljava/lang/Object;)I", "jc_cow_list_indexOf", "i32", "i64")
+		cowm("lastIndexOf", "(Ljava/lang/Object;)I", "jc_cow_list_lastIndexOf", "i32", "i64")
+		cowm("size", "()I", "jc_cow_list_size", "i32")
+		cowm("isEmpty", "()Z", "jc_cow_list_isEmpty", "i32")
+		cowm("clear", "()V", "jc_cow_list_clear", "void")
+		cowm("iterator", "()Ljava/util/Iterator;", "jc_cow_list_iterator", "i64")
+		cowm("toString", "()Ljava/lang/String;", "jc_cow_list_to_string", "i64")
+		add("java/util/concurrent/CopyOnWriteArrayList", "toArray", "()[Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_cow_list_to_array", Ret: "i64", Params: []string{"i64", "i64"},
+				Extra: []string{"i64 0"}, Instance: true, Requires: cowReq})
+		cowm("toArray", "([Ljava/lang/Object;)[Ljava/lang/Object;", "jc_cow_list_to_array", "i64", "i64")
+
+		// CopyOnWriteArraySet.
+		cowsReq := []string{"java/util/concurrent/CopyOnWriteArraySet",
+			"java/util/concurrent/CopyOnWriteArrayList", "java/util/Set",
+			"java/util/Collection", "java/util/Iterator", "java/util/ArrayList"}
+		cowsm := func(name, desc, sym, ret string, params ...string) {
+			add("java/util/concurrent/CopyOnWriteArraySet", name, desc, &Intrinsic{Sym: sym, Ret: ret,
+				Params: append([]string{"i64"}, params...), Instance: true, Requires: cowsReq})
+		}
+		cowsm("<init>", "()V", "jc_cow_set_init", "void")
+		cowsm("<init>", "(Ljava/util/Collection;)V", "jc_cow_set_init_coll", "void", "i64")
+		cowsm("add", "(Ljava/lang/Object;)Z", "jc_cow_set_add", "i32", "i64")
+		cowsm("remove", "(Ljava/lang/Object;)Z", "jc_cow_set_remove", "i32", "i64")
+		cowsm("contains", "(Ljava/lang/Object;)Z", "jc_cow_set_contains", "i32", "i64")
+		cowsm("size", "()I", "jc_cow_set_size", "i32")
+		cowsm("isEmpty", "()Z", "jc_cow_set_isEmpty", "i32")
+		cowsm("clear", "()V", "jc_cow_set_clear", "void")
+		cowsm("iterator", "()Ljava/util/Iterator;", "jc_cow_set_iterator", "i64")
+		cowsm("toString", "()Ljava/lang/String;", "jc_cow_set_to_string", "i64")
+		cowsm("addAll", "(Ljava/util/Collection;)Z", "jc_cow_set_addAll", "i32", "i64")
+		cowsm("addAllAbsent", "(Ljava/util/Collection;)Z", "jc_cow_set_addAllAbsent", "i32", "i64")
+		cowsm("removeAll", "(Ljava/util/Collection;)Z", "jc_cow_set_removeAll", "i32", "i64")
+		cowsm("retainAll", "(Ljava/util/Collection;)Z", "jc_cow_set_retainAll", "i32", "i64")
+		cowsm("containsAll", "(Ljava/util/Collection;)Z", "jc_cow_set_containsAll", "i32", "i64")
+		add("java/util/concurrent/CopyOnWriteArraySet", "toArray", "()[Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_coll_to_array", Ret: "i64", Params: []string{"i64", "i64"},
+				Extra: []string{"i64 0"}, Instance: true, Requires: cowsReq})
+		cowsm("toArray", "([Ljava/lang/Object;)[Ljava/lang/Object;", "jc_coll_to_array", "i64", "i64")
+
+		// ScheduledExecutorService.
+		schedReq := []string{"java/util/concurrent/ScheduledThreadPoolExecutor",
+			"java/util/concurrent/ScheduledExecutorService", "java/util/concurrent/Executors",
+			"java/util/concurrent/ScheduledFuture", "java/util/concurrent/Future",
+			"java/util/concurrent/FutureTask", "java/util/concurrent/TimeUnit",
+			"java/lang/Runnable", "java/util/concurrent/Callable"}
+		add("java/util/concurrent/Executors", "newScheduledThreadPool",
+			"(I)Ljava/util/concurrent/ScheduledExecutorService;",
+			&Intrinsic{Sym: "jc_sched_new_fixed", Ret: "i64", Params: []string{"i32"}, Requires: schedReq})
+		add("java/util/concurrent/Executors", "newSingleThreadScheduledExecutor",
+			"()Ljava/util/concurrent/ScheduledExecutorService;",
+			&Intrinsic{Sym: "jc_sched_new_single", Ret: "i64", Requires: schedReq})
+		add("java/util/concurrent/Executors", "newScheduledThreadPool",
+			"(ILjava/util/concurrent/ThreadFactory;)Ljava/util/concurrent/ScheduledExecutorService;",
+			&Intrinsic{Sym: "jc_sched_new_fixed_tf", Ret: "i64", Params: []string{"i32", "i64"}, Requires: schedReq})
+		add("java/util/concurrent/Executors", "newSingleThreadScheduledExecutor",
+			"(Ljava/util/concurrent/ThreadFactory;)Ljava/util/concurrent/ScheduledExecutorService;",
+			&Intrinsic{Sym: "jc_sched_new_single_tf", Ret: "i64", Params: []string{"i64"}, Requires: schedReq})
+		add("java/util/concurrent/ScheduledThreadPoolExecutor", "<init>", "(I)V",
+			&Intrinsic{Sym: "jc_sched_init", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Requires: schedReq})
+		add("java/util/concurrent/ScheduledThreadPoolExecutor", "<init>", "(ILjava/util/concurrent/ThreadFactory;)V",
+			&Intrinsic{Sym: "jc_sched_init_tf", Ret: "void", Params: []string{"i64", "i32", "i64"}, Instance: true, Requires: schedReq})
+		add("java/util/concurrent/ScheduledThreadPoolExecutor", "<init>", "(ILjava/util/concurrent/RejectedExecutionHandler;)V",
+			&Intrinsic{Sym: "jc_sched_init_tf", Ret: "void", Params: []string{"i64", "i32", "i64"}, Instance: true, Requires: schedReq})
+		for _, owner := range []string{"java/util/concurrent/ScheduledExecutorService",
+			"java/util/concurrent/ScheduledThreadPoolExecutor"} {
+			add(owner, "schedule", "(Ljava/lang/Runnable;JLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/ScheduledFuture;",
+				&Intrinsic{Sym: "jc_sched_schedule_runnable", Ret: "i64", Params: []string{"i64", "i64", "i64", "i64"}, Instance: true, Requires: schedReq})
+			add(owner, "schedule", "(Ljava/util/concurrent/Callable;JLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/ScheduledFuture;",
+				&Intrinsic{Sym: "jc_sched_schedule_callable", Ret: "i64", Params: []string{"i64", "i64", "i64", "i64"}, Instance: true, Requires: schedReq})
+			add(owner, "scheduleAtFixedRate", "(Ljava/lang/Runnable;JJLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/ScheduledFuture;",
+				&Intrinsic{Sym: "jc_sched_schedule_at_fixed_rate", Ret: "i64", Params: []string{"i64", "i64", "i64", "i64", "i64"}, Instance: true, Requires: schedReq})
+			add(owner, "scheduleWithFixedDelay", "(Ljava/lang/Runnable;JJLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/ScheduledFuture;",
+				&Intrinsic{Sym: "jc_sched_schedule_with_fixed_delay", Ret: "i64", Params: []string{"i64", "i64", "i64", "i64", "i64"}, Instance: true, Requires: schedReq})
+			add(owner, "execute", "(Ljava/lang/Runnable;)V", &Intrinsic{Sym: "jc_exec_execute", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: schedReq})
+			add(owner, "submit", "(Ljava/util/concurrent/Callable;)Ljava/util/concurrent/Future;",
+				&Intrinsic{Sym: "jc_exec_submit", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: schedReq})
+			add(owner, "submit", "(Ljava/lang/Runnable;)Ljava/util/concurrent/Future;",
+				&Intrinsic{Sym: "jc_exec_submit_runnable", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: schedReq})
+			add(owner, "submit", "(Ljava/lang/Runnable;Ljava/lang/Object;)Ljava/util/concurrent/Future;",
+				&Intrinsic{Sym: "jc_exec_submit_runnable_result", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: schedReq})
+			add(owner, "shutdown", "()V", &Intrinsic{Sym: "jc_exec_shutdown", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: schedReq})
+			add(owner, "shutdownNow", "()Ljava/util/List;", &Intrinsic{Sym: "jc_exec_shutdown_now_list", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: schedReq})
+			add(owner, "isShutdown", "()Z", &Intrinsic{Sym: "jc_exec_isShutdown", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: schedReq})
+			add(owner, "isTerminated", "()Z", &Intrinsic{Sym: "jc_exec_isTerminated", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: schedReq})
+			add(owner, "awaitTermination", "(JLjava/util/concurrent/TimeUnit;)Z",
+				&Intrinsic{Sym: "jc_exec_awaitTermination", Ret: "i32", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: schedReq})
+		}
+		for _, owner := range []string{"java/util/concurrent/ExecutorService", "java/util/concurrent/ScheduledExecutorService"} {
+			add(owner, "submit", "(Ljava/lang/Runnable;Ljava/lang/Object;)Ljava/util/concurrent/Future;",
+				&Intrinsic{Sym: "jc_exec_submit_runnable_result", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: schedReq})
+			add(owner, "isTerminated", "()Z", &Intrinsic{Sym: "jc_exec_isTerminated", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: schedReq})
+			add(owner, "awaitTermination", "(JLjava/util/concurrent/TimeUnit;)Z",
+				&Intrinsic{Sym: "jc_exec_awaitTermination", Ret: "i32", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: schedReq})
+		}
+		schedFutReq := []string{"java/util/concurrent/ScheduledFuture", "java/util/concurrent/Delayed",
+			"java/util/concurrent/Future", "java/util/concurrent/TimeUnit"}
+		for _, owner := range []string{"java/util/concurrent/ScheduledFuture", "java/util/concurrent/FutureTask"} {
+			add(owner, "getDelay", "(Ljava/util/concurrent/TimeUnit;)J",
+				&Intrinsic{Sym: "jc_future_getDelay", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: schedFutReq})
+		}
+		for _, owner := range []string{"java/util/concurrent/ScheduledFuture", "java/util/concurrent/Future", "java/util/concurrent/FutureTask"} {
+			add(owner, "isCancelled", "()Z", &Intrinsic{Sym: "jc_future_isCancelled", Ret: "i32", Params: []string{"i64"}, Instance: true})
+		}
+		add("java/util/concurrent/ScheduledFuture", "get", "()Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_future_get", Ret: "i64", Params: []string{"i64"}, Instance: true})
+		add("java/util/concurrent/ScheduledFuture", "get", "(JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;",
+			&Intrinsic{Sym: "jc_future_get_unit", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: schedFutReq})
+		add("java/util/concurrent/ScheduledFuture", "cancel", "(Z)Z",
+			&Intrinsic{Sym: "jc_future_cancel", Ret: "i32", Params: []string{"i64", "i32"}, Instance: true})
+		add("java/util/concurrent/ScheduledFuture", "isDone", "()Z",
+			&Intrinsic{Sym: "jc_future_isDone", Ret: "i32", Params: []string{"i64"}, Instance: true})
+
+		// ExecutorCompletionService.
+		ecsReq := []string{"java/util/concurrent/ExecutorCompletionService",
+			"java/util/concurrent/CompletionService", "java/util/concurrent/Executor",
+			"java/util/concurrent/LinkedBlockingQueue", "java/util/concurrent/FutureTask",
+			"java/util/concurrent/BlockingQueue", "java/util/concurrent/TimeUnit",
+			"java/util/concurrent/Future", "java/util/concurrent/Callable",
+			"java/lang/Runnable"}
+		add("java/util/concurrent/ExecutorCompletionService", "<init>", "(Ljava/util/concurrent/Executor;)V",
+			&Intrinsic{Sym: "jc_ecs_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: ecsReq})
+		add("java/util/concurrent/ExecutorCompletionService", "<init>", "(Ljava/util/concurrent/Executor;Ljava/util/concurrent/BlockingQueue;)V",
+			&Intrinsic{Sym: "jc_ecs_init_queue", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: ecsReq})
+		for _, owner := range []string{"java/util/concurrent/ExecutorCompletionService", "java/util/concurrent/CompletionService"} {
+			add(owner, "submit", "(Ljava/util/concurrent/Callable;)Ljava/util/concurrent/Future;",
+				&Intrinsic{Sym: "jc_ecs_submit_callable", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: ecsReq})
+			add(owner, "submit", "(Ljava/lang/Runnable;Ljava/lang/Object;)Ljava/util/concurrent/Future;",
+				&Intrinsic{Sym: "jc_ecs_submit_runnable_result", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: ecsReq})
+			add(owner, "take", "()Ljava/util/concurrent/Future;",
+				&Intrinsic{Sym: "jc_ecs_take", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: ecsReq})
+			add(owner, "poll", "()Ljava/util/concurrent/Future;",
+				&Intrinsic{Sym: "jc_ecs_poll", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: ecsReq})
+			add(owner, "poll", "(JLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/Future;",
+				&Intrinsic{Sym: "jc_ecs_poll_timeout", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: ecsReq})
+		}
 	}
 
 	// Remaining java.util collections (W4 follow-up).

@@ -249,7 +249,10 @@ Implemented as runtime intrinsics today:
   `CompletableFuture` stages (`exceptionally`, `handle`, `whenComplete`),
   `ThreadLocal`, `TimeUnit`, `ConcurrentHashMap`, `ConcurrentLinkedQueue`,
   `Executors` pools, `ExecutorService`, `Future`, `Callable`,
-  `CountDownLatch`, `CompletableFuture` chains
+  `CountDownLatch`, `CompletableFuture` chains, `Phaser`, `Exchanger`,
+  `LinkedTransferQueue`, `DelayQueue`, `ConcurrentSkipListMap`/`Set`,
+  `CopyOnWriteArrayList`/`Set`, `ScheduledExecutorService` and
+  `ExecutorCompletionService`
 - Classpath resources (embedded at compile time from the classpath entries),
   `Class.getResourceAsStream`, `ClassLoader.getResourceAsStream`,
   `java.util.Properties`, and `java.util.ServiceLoader` from

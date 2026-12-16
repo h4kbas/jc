@@ -485,6 +485,16 @@ Runtime classes:
   newCachedThreadPool`, `ExecutorService.execute/submit/shutdown/shutdownNow/
   isShutdown`, `Future.get/isDone/cancel`, `CountDownLatch`
   (`countDown/await/getCount`), plus `Thread` and monitors from W2
+- Concurrency utilities: `Phaser` (registration, arrival, phase waiting and
+  termination), `Exchanger` (timed and untimed swaps), `LinkedTransferQueue`
+  (queue and transfer operations), `DelayQueue` (delayed elements, timed
+  take/poll), `ConcurrentSkipListMap`/`Set` (sorted concurrent operations and
+  views), `CopyOnWriteArrayList`/`Set` (snapshot iterators), and
+  `ScheduledExecutorService`/`ExecutorCompletionService` with
+  `Executors.newScheduledThreadPool`/`newSingleThreadScheduledExecutor`,
+  one-shot/fixed-rate/fixed-delay scheduling, cancellation, termination and
+  completion-order draining; range views of concurrent sorted maps are
+  snapshots
 - Classpath resources: `Class.getResourceAsStream` (absolute or
   package-relative), `ClassLoader.getSystemClassLoader()` +
   `getResourceAsStream`, embedded at compile time; `java.util.Properties`

@@ -45,6 +45,7 @@ fallback that makes 100% coverage achievable.
 | Reflection (first slice) | done (W5: `Class.forName`, declared method/field/constructor lookup, `Method.invoke`, `Constructor.newInstance`, `Field` get/set, `Modifier`, `Proxy`/`InvocationHandler`, runtime annotations, class-init on active reflection use) |
 | Resources and `ServiceLoader` | done (W5/W3: classpath resources embedded at compile time, `getResourceAsStream`, `java.util.Properties`, `ServiceLoader` from `META-INF/services`) |
 | Concurrency primitives | done (W2 follow-up: `Executors` pools, `ExecutorService`/`Future`/`CountDownLatch`, `CompletableFuture` chains, atomics, `ReentrantLock`/`ReadWriteLock`, `ThreadLocal`, `TimeUnit`, `ConcurrentHashMap`, `ConcurrentLinkedQueue`) |
+| Concurrency utilities | done (W2: `Phaser`, `Exchanger`, `LinkedTransferQueue`, `DelayQueue`, `ConcurrentSkipListMap`/`Set`, `CopyOnWriteArrayList`/`Set`, `ScheduledExecutorService`, `ExecutorCompletionService`) |
 | Networking (first slice) | done (W6: `Socket`/`ServerSocket` TCP, socket streams, timeouts, `InetAddress`, `URL`/`HttpURLConnection` HTTP/1.1 client with redirects, proxies, error streams and chunked/fixed streaming uploads; no TLS) |
 | Full `java.net` surface | done (W6: `URI` parsing/normalization/resolve/relativize, `IDN`, file/jar/jrt URL handlers and `URLConnection` subclasses, `Authenticator` Basic auth, `CookieHandler`/`CookieManager`/`HttpCookie`/`CookieStore`/`CookiePolicy`, `ProxySelector`, IPv4/IPv6 `InetAddress` and sockets, `NetworkInterface`/`InterfaceAddress`) |
 | `java.nio` basics | done (W3/W4: `Path`/`Paths`/`Files` read-write, path normalization/relativize/case rules, `PathMatcher`, symlinks, POSIX/DOS attributes and permissions, `FileTime`, polling `WatchService`, full standard charset catalogue (`UTF-16*`, `ISO-8859-1..16`, `windows-1250..1258`, `US-ASCII`, `GBK`, `Big5`, `Shift_JIS`), `CharsetEncoder`/`CharsetDecoder`/`CharBuffer`, `CharsetProvider` discovery, `ByteBuffer` primitives + byte order, `Base64`) |
@@ -344,7 +345,7 @@ board; todo/backlog columns):
   unloading, per-loader metadata lifetime; large heaps and GC observability;
   virtual threads (Loom).
 - **Core library**: full collections (BitSet, EnumMap/EnumSet, WeakHashMap,
-  skip lists, COW, queues, atomics/adders, StampedLock, Phaser, Exchanger),
+  atomics/adders, StampedLock, remaining concurrent collections),
   full streams incl. primitive streams and true parallelism, full
   CompletableFuture; full
   java.math/Formatter; Locale/ResourceBundle/CLDR/tzdb/collation; complete

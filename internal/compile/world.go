@@ -208,16 +208,20 @@ var coreClasses = []string{
 // builtinIfaces records the interfaces implemented by runtime-defined classes,
 // so subclasses (and itab dispatch) inherit them.
 var builtinIfaces = map[string][]string{
-	"java/nio/file/SimpleFileVisitor": {"java/nio/file/FileVisitor"},
-	"java/lang/ThreadGroup":           {"java/lang/Thread$UncaughtExceptionHandler"},
-	"java/net/Authenticator":          {"jc/AuthenticatorHook"},
-	"java/net/CookieHandler":          {"jc/CookieHandlerHook"},
-	"java/net/CookieManager":          {"jc/CookieHandlerHook"},
-	"java/net/ProxySelector":          {"jc/ProxySelectorHook"},
-	"jc/CookieStoreImpl":              {"java/net/CookieStore"},
-	"jc/CookiePolicyImpl":             {"java/net/CookiePolicy"},
-	"java/util/zip/CRC32":             {"java/util/zip/Checksum"},
-	"java/util/zip/Adler32":           {"java/util/zip/Checksum"},
+	"java/nio/file/SimpleFileVisitor":               {"java/nio/file/FileVisitor"},
+	"java/lang/ThreadGroup":                         {"java/lang/Thread$UncaughtExceptionHandler"},
+	"java/net/Authenticator":                        {"jc/AuthenticatorHook"},
+	"java/net/CookieHandler":                        {"jc/CookieHandlerHook"},
+	"java/net/CookieManager":                        {"jc/CookieHandlerHook"},
+	"java/net/ProxySelector":                        {"jc/ProxySelectorHook"},
+	"jc/CookieStoreImpl":                            {"java/net/CookieStore"},
+	"jc/CookiePolicyImpl":                           {"java/net/CookiePolicy"},
+	"java/util/zip/CRC32":                           {"java/util/zip/Checksum"},
+	"java/util/zip/Adler32":                         {"java/util/zip/Checksum"},
+	"java/util/concurrent/Delayed":                  {"java/lang/Comparable"},
+	"java/util/concurrent/TransferQueue":            {"java/util/concurrent/BlockingQueue"},
+	"java/util/concurrent/ScheduledFuture":          {"java/util/concurrent/Delayed", "java/util/concurrent/Future"},
+	"java/util/concurrent/ScheduledExecutorService": {"java/util/concurrent/ExecutorService"},
 }
 
 func (w *World) referencesResourceBundle() bool {

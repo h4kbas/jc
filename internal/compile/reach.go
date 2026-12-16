@@ -326,9 +326,56 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							addImpls("nextElement", "()Ljava/lang/Object;")
 							w.mustClass("java/util/Enumeration")
 						}
-						if intr.Sym == "jc_exec_execute" || intr.Sym == "jc_exec_submit_runnable" {
+						if intr.Sym == "jc_exec_execute" || intr.Sym == "jc_exec_submit_runnable" ||
+							intr.Sym == "jc_exec_submit_runnable_result" {
 							addImpls("run", "()V")
 							w.mustClass("java/lang/Runnable")
+						}
+						if intr.Sym == "jc_sched_schedule_callable" {
+							addImpls("call", "()Ljava/lang/Object;")
+							w.mustClass("java/util/concurrent/Callable")
+						}
+						if intr.Sym == "jc_sched_schedule_runnable" ||
+							intr.Sym == "jc_sched_schedule_at_fixed_rate" ||
+							intr.Sym == "jc_sched_schedule_with_fixed_delay" {
+							addImpls("run", "()V")
+							w.mustClass("java/lang/Runnable")
+						}
+						if intr.Sym == "jc_ecs_submit_callable" {
+							addImpls("call", "()Ljava/lang/Object;")
+							w.mustClass("java/util/concurrent/Callable")
+						}
+						if intr.Sym == "jc_ecs_submit_runnable_result" {
+							addImpls("run", "()V")
+							w.mustClass("java/lang/Runnable")
+						}
+						if strings.HasPrefix(intr.Sym, "jc_delay_") {
+							addImpls("compareTo", "(Ljava/lang/Object;)I")
+							addImpls("getDelay", "(Ljava/util/concurrent/TimeUnit;)J")
+							w.mustClass("java/util/concurrent/Delayed")
+							w.mustClass("java/lang/Comparable")
+							w.mustClass("java/util/concurrent/TimeUnit")
+						}
+						if strings.HasPrefix(intr.Sym, "jc_skipmap_") || strings.HasPrefix(intr.Sym, "jc_skipset_") {
+							addImpls("compareTo", "(Ljava/lang/Object;)I")
+							addImpls("compare", "(Ljava/lang/Object;Ljava/lang/Object;)I")
+							w.mustClass("java/lang/Comparable")
+							w.mustClass("java/util/Comparator")
+							if intr.Sym == "jc_skipmap_forEach" {
+								addImpls("accept", "(Ljava/lang/Object;Ljava/lang/Object;)V")
+								w.mustClass("java/util/function/BiConsumer")
+							}
+							if intr.Sym == "jc_skipmap_replaceAll" ||
+								intr.Sym == "jc_skipmap_computeIfPresent" ||
+								intr.Sym == "jc_skipmap_compute" ||
+								intr.Sym == "jc_skipmap_merge" {
+								addImpls("apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")
+								w.mustClass("java/util/function/BiFunction")
+							}
+							if intr.Sym == "jc_skipmap_computeIfAbsent" {
+								addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
+								w.mustClass("java/util/function/Function")
+							}
 						}
 						if strings.HasPrefix(intr.Sym, "jc_class_getAnnotation") ||
 							strings.HasPrefix(intr.Sym, "jc_class_isAnnotationPresent") ||
@@ -788,16 +835,23 @@ func (w *World) recordSite(cf *classfile.Class, idx uint16) (*recordMethod, bool
 
 // stringifyIntrinsics stringify their argument through dynamic toString.
 var stringifyIntrinsics = map[string]bool{
-	"jc_ps_print_obj":      true,
-	"jc_ps_println_obj":    true,
-	"jc_pw_print_object":   true,
-	"jc_pw_println_object": true,
-	"jc_list_to_string":    true,
-	"jc_map_to_string":     true,
-	"jc_set_to_string":     true,
-	"jc_string_join_array": true,
-	"jc_string_join_list":  true,
-	"jc_optional_toString": true,
+	"jc_ps_print_obj":       true,
+	"jc_ps_println_obj":     true,
+	"jc_pw_print_object":    true,
+	"jc_pw_println_object":  true,
+	"jc_list_to_string":     true,
+	"jc_map_to_string":      true,
+	"jc_set_to_string":      true,
+	"jc_string_join_array":  true,
+	"jc_string_join_list":   true,
+	"jc_optional_toString":  true,
+	"jc_ltq_to_string":      true,
+	"jc_delay_to_string":    true,
+	"jc_skipmap_to_string":  true,
+	"jc_skipset_to_string":  true,
+	"jc_cow_list_to_string": true,
+	"jc_cow_set_to_string":  true,
+	"jc_coll_to_string":     true,
 }
 
 // IsReached reports whether a method symbol must be emitted.

@@ -64,6 +64,13 @@ static int32_t key_equals(int64_t a, int64_t b);
 static int32_t class_hierarchy_has(jc_class *k, const char *name);
 static double d_of_bits(int64_t bits);
 static int64_t bits_of_d(double d);
+static int32_t is_cow_list_obj(int64_t o);
+static int32_t is_cow_set_obj(int64_t o);
+static int32_t is_treeset_obj(int64_t o);
+static int64_t treeset_map(int64_t o);
+static int32_t is_skipset_obj(int64_t o);
+static int32_t is_skipmap_obj(int64_t o);
+static int32_t skipmap_is_desc_class(int64_t o);
 
 static void bind_builtins(void) {
   g_npe = jc_class_for_name("java/lang/NullPointerException");
@@ -711,6 +718,37 @@ static int builtin_implements(jc_class *k, jc_class *iface) {
   if (strcmp(c, "java/util/Set") == 0) return set || coll;
   if (strcmp(c, "java/util/HashSet") == 0 || strcmp(c, "java/util/LinkedHashSet") == 0) {
     return set || coll || iter;
+  }
+  if (strcmp(c, "java/util/concurrent/CopyOnWriteArrayList") == 0) {
+    return coll || list || iter;
+  }
+  if (strcmp(c, "java/util/concurrent/CopyOnWriteArraySet") == 0) {
+    return coll || set || iter;
+  }
+  if (strcmp(c, "java/util/concurrent/ConcurrentSkipListMap") == 0) {
+    return map || strcmp(i, "java/util/SortedMap") == 0 ||
+           strcmp(i, "java/util/NavigableMap") == 0 ||
+           strcmp(i, "java/util/concurrent/ConcurrentMap") == 0;
+  }
+  if (strcmp(c, "java/util/concurrent/ConcurrentSkipListSet") == 0) {
+    return coll || set || iter || strcmp(i, "java/util/SortedSet") == 0 ||
+           strcmp(i, "java/util/NavigableSet") == 0;
+  }
+  if (strcmp(c, "java/util/concurrent/LinkedTransferQueue") == 0 ||
+      strcmp(c, "java/util/concurrent/DelayQueue") == 0 ||
+      strcmp(c, "java/util/concurrent/ArrayBlockingQueue") == 0 ||
+      strcmp(c, "java/util/concurrent/LinkedBlockingQueue") == 0 ||
+      strcmp(c, "java/util/concurrent/PriorityBlockingQueue") == 0) {
+    return coll || queue || iter || strcmp(i, "java/util/concurrent/BlockingQueue") == 0 ||
+           strcmp(i, "java/util/concurrent/TransferQueue") == 0;
+  }
+  if (strcmp(c, "java/util/concurrent/ScheduledThreadPoolExecutor") == 0) {
+    return strcmp(i, "java/util/concurrent/Executor") == 0 ||
+           strcmp(i, "java/util/concurrent/ExecutorService") == 0 ||
+           strcmp(i, "java/util/concurrent/ScheduledExecutorService") == 0;
+  }
+  if (strcmp(c, "java/util/concurrent/ExecutorCompletionService") == 0) {
+    return strcmp(i, "java/util/concurrent/CompletionService") == 0;
   }
   if (strcmp(c, "jc/CookieStoreImpl") == 0 && strcmp(i, "java/net/CookieStore") == 0) return 1;
   if (strcmp(c, "jc/CookiePolicyImpl") == 0 && strcmp(i, "java/net/CookiePolicy") == 0) return 1;
@@ -2815,9 +2853,15 @@ static int64_t list_iter_new(int64_t l, int32_t kind) {
   return out;
 }
 
-int64_t jc_list_iterator(int64_t l) { return list_iter_new(l, 0); }
+int64_t jc_list_iterator(int64_t l) {
+  if (is_cow_list_obj(l)) return jc_cow_list_iterator(l);
+  return list_iter_new(l, 0);
+}
 
-int64_t jc_list_descending_iterator(int64_t l) { return list_iter_new(l, 3); }
+int64_t jc_list_descending_iterator(int64_t l) {
+  if (is_cow_list_obj(l)) return jc_cow_list_iterator(l);
+  return list_iter_new(l, 3);
+}
 
 typedef struct JcEntry {
   int64_t map;
@@ -2848,6 +2892,7 @@ static int64_t make_entry(int64_t map, int32_t idx) {
 static int64_t map_view_set(int64_t m, int32_t kind);
 
 int64_t jc_map_entrySet(int64_t m) {
+  if (is_skipmap_obj(m)) return jc_skipmap_entrySet(m);
   int32_t wk = wrapper_kind(m);
   if (wk == JC_WRAP_UNMOD_MAP || wk == JC_WRAP_SYNC_MAP) {
     int64_t inner = jc_map_entrySet(wrapper_target_of(m));
@@ -2883,6 +2928,7 @@ static int64_t w_entry_setValue(int64_t o, int64_t v) {
 }
 
 int64_t jc_map_keySet(int64_t m) {
+  if (is_skipmap_obj(m)) return jc_skipmap_keySet(m);
   int32_t wk = wrapper_kind(m);
   if (wk == JC_WRAP_UNMOD_MAP || wk == JC_WRAP_SYNC_MAP) {
     int64_t inner = jc_map_keySet(wrapper_target_of(m));
@@ -2900,6 +2946,9 @@ int64_t jc_collections_newSetFromMap(int64_t m) {
 }
 
 int32_t jc_set_add(int64_t s, int64_t v) {
+  if (is_cow_set_obj(s)) return jc_cow_set_add(s, v);
+  if (is_skipset_obj(s)) return jc_skipset_add(s, v);
+  if (is_treeset_obj(s)) return jc_treeset_add(s, v);
   int64_t target; int32_t locked = wrapper_enter(s, 1, &target);
   int32_t r;
   if (target != s) {
@@ -2919,6 +2968,9 @@ int32_t jc_set_add(int64_t s, int64_t v) {
 }
 
 int32_t jc_set_remove(int64_t s, int64_t v) {
+  if (is_cow_set_obj(s)) return jc_cow_set_remove(s, v);
+  if (is_skipset_obj(s)) return jc_skipset_remove(s, v);
+  if (is_treeset_obj(s)) return jc_treeset_remove(s, v);
   int64_t target; int32_t locked = wrapper_enter(s, 1, &target);
   int32_t r;
   if (target != s) {
@@ -2938,6 +2990,9 @@ int32_t jc_set_remove(int64_t s, int64_t v) {
 }
 
 int64_t jc_set_iterator(int64_t s) {
+  if (is_cow_set_obj(s)) return jc_cow_set_iterator(s);
+  if (is_skipset_obj(s)) return jc_skipset_iterator(s);
+  if (is_treeset_obj(s)) return jc_treeset_iterator(s);
   int32_t unmod = wrapper_is_unmod(wrapper_kind(s));
   int64_t target; int32_t locked = wrapper_enter(s, 0, &target);
   int64_t r;
@@ -2959,6 +3014,9 @@ int64_t jc_set_iterator(int64_t s) {
 }
 
 int32_t jc_set_size(int64_t s) {
+  if (is_cow_set_obj(s)) return jc_cow_set_size(s);
+  if (is_skipset_obj(s)) return jc_skipset_size(s);
+  if (is_treeset_obj(s)) return jc_treeset_size(s);
   int64_t target; int32_t locked = wrapper_enter(s, 0, &target);
   int32_t r;
   if (target != s) {
@@ -2999,11 +3057,22 @@ void jc_hashset_init_coll(int64_t o, int64_t coll) {
 }
 
 int32_t jc_set_addAll(int64_t o, int64_t coll) {
+  if (is_cow_set_obj(o)) return jc_cow_set_addAll(o, coll);
   if (o == 0 || coll == 0) jc_throw_null();
   int64_t target; int32_t locked = wrapper_enter(o, 1, &target);
   int32_t changed = 0;
   if (target != o) {
     changed = jc_set_addAll(target, coll);
+  } else if (is_skipset_obj(o)) {
+    jc_list *l = (jc_list *)(intptr_t)coll_to_list(coll);
+    for (int32_t i = 0; i < l->size; i++) {
+      if (jc_skipset_add(o, l->elems[i])) changed = 1;
+    }
+  } else if (is_treeset_obj(o)) {
+    jc_list *l = (jc_list *)(intptr_t)coll_to_list(coll);
+    for (int32_t i = 0; i < l->size; i++) {
+      if (jc_treeset_add(o, l->elems[i])) changed = 1;
+    }
   } else {
     jc_list *l = (jc_list *)(intptr_t)coll_to_list(coll);
     for (int32_t i = 0; i < l->size; i++) {
@@ -3055,6 +3124,9 @@ int32_t jc_set_retainAll(int64_t s, int64_t other) {
 }
 
 void jc_set_clear(int64_t o) {
+  if (is_cow_set_obj(o)) { jc_cow_set_clear(o); return; }
+  if (is_skipset_obj(o)) { jc_skipset_clear(o); return; }
+  if (is_treeset_obj(o)) { jc_map_clear(treeset_map(o)); return; }
   int64_t target; int32_t locked = wrapper_enter(o, 1, &target);
   if (target != o) jc_set_clear(target);
   else {
@@ -3066,6 +3138,9 @@ void jc_set_clear(int64_t o) {
 }
 
 int32_t jc_set_contains(int64_t s, int64_t v) {
+  if (is_cow_set_obj(s)) return jc_cow_set_contains(s, v);
+  if (is_skipset_obj(s)) return jc_skipset_contains(s, v);
+  if (is_treeset_obj(s)) return jc_treeset_contains(s, v);
   int64_t target; int32_t locked = wrapper_enter(s, 0, &target);
   int32_t r;
   if (target != s) r = jc_set_contains(target, v);
@@ -3105,22 +3180,27 @@ int64_t jc_iter_next(int64_t o) {
     it->canRemove = 1;
     return jc_list_get(it->owner, it->idx--);
   }
+  int32_t total = jc_map_size(it->owner);
+  int32_t desc = skipmap_is_desc_class(it->owner);
+  int32_t at = desc ? total - 1 - it->idx : it->idx;
   if (it->kind == 2) {
-    if (it->idx >= jc_map_size(it->owner)) {
+    if (it->idx >= total) {
       jc_throw_class(jc_class_for_name("java/util/NoSuchElementException"), "no more elements");
     }
     jc_map *m = (jc_map *)(intptr_t)it->owner;
-    it->lastKey = m->keys[it->idx];
+    it->lastKey = m->keys[at];
     it->canRemove = 1;
-    return make_entry_guard(it->owner, it->idx++, it->guard);
+    it->idx++;
+    return make_entry_guard(it->owner, at, it->guard);
   }
-  if (it->idx >= jc_map_size(it->owner)) {
+  if (it->idx >= total) {
     jc_throw_class(jc_class_for_name("java/util/NoSuchElementException"), "no more elements");
   }
   jc_map *m = (jc_map *)(intptr_t)it->owner;
-  it->lastKey = m->keys[it->idx];
+  it->lastKey = m->keys[at];
   it->canRemove = 1;
-  return m->keys[it->idx++];
+  it->idx++;
+  return m->keys[at];
 }
 
 void jc_iter_remove(int64_t o) {
@@ -4240,6 +4320,12 @@ int64_t jc_obj_toString(int64_t o) {
     return jc_sb_to_string(sb);
   }
   if (strcmp(obj->klass->name, "java/util/PriorityQueue") == 0) return jc_pq_to_string(o);
+  if (strcmp(obj->klass->name, "java/util/concurrent/CopyOnWriteArrayList") == 0) return jc_cow_list_to_string(o);
+  if (strcmp(obj->klass->name, "java/util/concurrent/CopyOnWriteArraySet") == 0) return jc_cow_set_to_string(o);
+  if (strcmp(obj->klass->name, "java/util/concurrent/ConcurrentSkipListMap") == 0) return jc_skipmap_to_string(o);
+  if (strcmp(obj->klass->name, "java/util/concurrent/ConcurrentSkipListSet") == 0) return jc_skipset_to_string(o);
+  if (strcmp(obj->klass->name, "java/util/concurrent/LinkedTransferQueue") == 0) return jc_ltq_to_string(o);
+  if (strcmp(obj->klass->name, "java/util/concurrent/DelayQueue") == 0) return jc_delay_to_string(o);
   if (strcmp(obj->klass->name, "java/nio/charset/Charset") == 0) return jc_charset_name(o);
   if (strcmp(obj->klass->name, "java/nio/charset/CodingErrorAction") == 0) return jc_coding_action_toString(o);
   if (strcmp(obj->klass->name, "java/nio/charset/CoderResult") == 0) return jc_coder_result_toString(o);
@@ -4536,6 +4622,7 @@ void jc_list_ensure(int64_t li, int32_t cap) {
 }
 
 int32_t jc_list_addAll(int64_t li, int64_t other) {
+  if (is_cow_list_obj(li)) return jc_cow_list_addAll(li, other);
   int64_t target; int32_t locked = wrapper_enter(li, 1, &target);
   if (target != li) {
     int32_t r = jc_list_addAll(target, other);
@@ -4567,6 +4654,7 @@ int32_t jc_list_add(int64_t li, int64_t v) {
     return r;
   }
   if (li == 0) jc_throw_null();
+  if (is_cow_list_obj(li)) return jc_cow_list_add(li, v);
   list_check_null(li, v);
   jc_list *l = (jc_list *)(intptr_t)li;
   list_grow(l, 1);
@@ -4583,6 +4671,7 @@ int32_t jc_list_size(int64_t li) {
     return r;
   }
   if (li == 0) jc_throw_null();
+  if (is_cow_list_obj(li)) return jc_cow_list_size(li);
   int32_t r = ((jc_list *)(intptr_t)li)->size;
   if (locked) wrapper_exit(li);
   return r;
@@ -4596,6 +4685,7 @@ int64_t jc_list_get(int64_t li, int32_t i) {
     return r;
   }
   if (li == 0) jc_throw_null();
+  if (is_cow_list_obj(li)) return jc_cow_list_get(li, i);
   jc_list *l = (jc_list *)(intptr_t)li;
   if (i < 0 || i >= l->size) jc_throw_aioobe();
   int64_t r = l->elems[i];
@@ -4611,6 +4701,7 @@ int64_t jc_list_to_array(int64_t li, int64_t arr) {
     return r;
   }
   if (li == 0) jc_throw_null();
+  if (is_cow_list_obj(li)) return jc_cow_list_to_array(li, arr);
   jc_list *l = (jc_list *)(intptr_t)li;
   int64_t result;
   if (arr != 0) {
@@ -4948,6 +5039,7 @@ static void map_check_eldest(int64_t mi) {
 }
 
 int64_t jc_map_put(int64_t mi, int64_t k, int64_t v) {
+  if (is_skipmap_obj(mi)) return jc_skipmap_put(mi, k, v);
   int64_t target; int32_t locked = wrapper_enter(mi, 1, &target);
   if (target != mi) {
     int64_t r = jc_map_put(target, k, v);
@@ -5012,6 +5104,7 @@ void jc_map_put_entry(int64_t mi, int64_t k, int64_t v) {
 }
 
 int64_t jc_map_get(int64_t mi, int64_t k) {
+  if (is_skipmap_obj(mi)) return jc_skipmap_get(mi, k);
   int64_t target; int32_t locked = wrapper_enter(mi, 0, &target);
   if (target != mi) {
     int64_t r = jc_map_get(target, k);
@@ -5038,6 +5131,7 @@ int64_t jc_map_get(int64_t mi, int64_t k) {
 }
 
 int32_t jc_map_contains(int64_t mi, int64_t k) {
+  if (is_skipmap_obj(mi)) return jc_skipmap_contains(mi, k);
   int64_t target; int32_t locked = wrapper_enter(mi, 0, &target);
   if (target != mi) {
     int32_t r = jc_map_contains(target, k);
@@ -5062,6 +5156,7 @@ int32_t jc_map_contains(int64_t mi, int64_t k) {
 }
 
 int64_t jc_map_remove(int64_t mi, int64_t k) {
+  if (is_skipmap_obj(mi)) return jc_skipmap_remove(mi, k);
   int64_t target; int32_t locked = wrapper_enter(mi, 1, &target);
   if (target != mi) {
     int64_t r = jc_map_remove(target, k);
@@ -5110,6 +5205,7 @@ int32_t jc_map_size(int64_t mi) {
     return r;
   }
   if (mi == 0) jc_throw_null();
+  if (is_skipmap_obj(mi)) return jc_skipmap_size(mi);
   jc_map *m = (jc_map *)(intptr_t)mi;
   if (m->flags & JC_MAP_WEAK) map_weak_purge(m);
   int32_t r = m->size;
@@ -5125,6 +5221,7 @@ void jc_map_clear(int64_t mi) {
     return;
   }
   if (mi == 0) jc_throw_null();
+  if (is_skipmap_obj(mi)) { jc_skipmap_clear(mi); return; }
   if (is_tree_map(mi)) {
     jc_tree_clear(mi);
     if (locked) wrapper_exit(mi);
@@ -5909,6 +6006,7 @@ static jc_map *native_map_of(int64_t mi) {
 }
 
 int32_t jc_list_isEmpty(int64_t li) {
+  if (is_cow_list_obj(li)) return jc_cow_list_isEmpty(li);
   int64_t target; int32_t locked = wrapper_enter(li, 0, &target);
   if (target != li) {
     int32_t r = jc_list_isEmpty(target);
@@ -5922,6 +6020,7 @@ int32_t jc_list_isEmpty(int64_t li) {
 }
 
 void jc_list_clear(int64_t li) {
+  if (is_cow_list_obj(li)) { jc_cow_list_clear(li); return; }
   int64_t target; int32_t locked = wrapper_enter(li, 1, &target);
   if (target != li) {
     jc_list_clear(target);
@@ -5938,6 +6037,7 @@ static void list_bounds(jc_list *l, int32_t i) {
 }
 
 int64_t jc_list_set(int64_t li, int32_t i, int64_t v) {
+  if (is_cow_list_obj(li)) return jc_cow_list_set(li, i, v);
   int64_t target; int32_t locked = wrapper_enter(li, 1, &target);
   if (target != li) {
     int64_t r = jc_list_set(target, i, v);
@@ -5955,6 +6055,7 @@ int64_t jc_list_set(int64_t li, int32_t i, int64_t v) {
 }
 
 int64_t jc_list_remove_at(int64_t li, int32_t i) {
+  if (is_cow_list_obj(li)) return jc_cow_list_remove_at(li, i);
   int64_t target; int32_t locked = wrapper_enter(li, 1, &target);
   if (target != li) {
     int64_t r = jc_list_remove_at(target, i);
@@ -5971,6 +6072,7 @@ int64_t jc_list_remove_at(int64_t li, int32_t i) {
 }
 
 int32_t jc_list_index_of(int64_t li, int64_t v) {
+  if (is_cow_list_obj(li)) return jc_cow_list_indexOf(li, v);
   int64_t target; int32_t locked = wrapper_enter(li, 0, &target);
   if (target != li) {
     int32_t r = jc_list_index_of(target, v);
@@ -5989,6 +6091,7 @@ int32_t jc_list_index_of(int64_t li, int64_t v) {
 }
 
 int32_t jc_list_last_index_of(int64_t li, int64_t v) {
+  if (is_cow_list_obj(li)) return jc_cow_list_lastIndexOf(li, v);
   int64_t target; int32_t locked = wrapper_enter(li, 0, &target);
   if (target != li) {
     int32_t r = jc_list_last_index_of(target, v);
@@ -6006,9 +6109,13 @@ int32_t jc_list_last_index_of(int64_t li, int64_t v) {
   return -1;
 }
 
-int32_t jc_list_contains(int64_t li, int64_t v) { return jc_list_index_of(li, v) >= 0; }
+int32_t jc_list_contains(int64_t li, int64_t v) {
+  if (is_cow_list_obj(li)) return jc_cow_list_contains(li, v);
+  return jc_list_index_of(li, v) >= 0;
+}
 
 int32_t jc_list_remove_obj(int64_t li, int64_t v) {
+  if (is_cow_list_obj(li)) return jc_cow_list_remove_obj(li, v);
   int64_t target; int32_t locked = wrapper_enter(li, 1, &target);
   if (target != li) {
     int32_t r = jc_list_remove_obj(target, v);
@@ -6052,6 +6159,7 @@ int32_t jc_list_remove_last_obj(int64_t li, int64_t v) {
 }
 
 void jc_list_add_at(int64_t li, int32_t i, int64_t v) {
+  if (is_cow_list_obj(li)) { jc_cow_list_add_at(li, i, v); return; }
   int64_t target; int32_t locked = wrapper_enter(li, 1, &target);
   if (target != li) {
     jc_list_add_at(target, i, v);
@@ -6070,6 +6178,7 @@ void jc_list_add_at(int64_t li, int32_t i, int64_t v) {
 }
 
 int64_t jc_list_to_string(int64_t li) {
+  if (is_cow_list_obj(li)) return jc_cow_list_to_string(li);
   int64_t target; int32_t locked = wrapper_enter(li, 0, &target);
   if (target != li) {
     int64_t r = jc_list_to_string(target);
@@ -6090,6 +6199,7 @@ int64_t jc_list_to_string(int64_t li) {
 }
 
 int64_t jc_map_get_or(int64_t mi, int64_t k, int64_t def) {
+  if (is_skipmap_obj(mi)) return jc_skipmap_get_or(mi, k, def);
   int64_t target; int32_t locked = wrapper_enter(mi, 0, &target);
   if (target != mi) {
     int64_t r = jc_map_get_or(target, k, def);
@@ -6137,6 +6247,7 @@ static void map_call_biconsumer(int64_t fn, int64_t a, int64_t b) {
 }
 
 int64_t jc_map_putIfAbsent(int64_t mi, int64_t k, int64_t v) {
+  if (is_skipmap_obj(mi)) return jc_skipmap_putIfAbsent(mi, k, v);
   int64_t target; int32_t locked = wrapper_enter(mi, 1, &target);
   if (target != mi) {
     int64_t r = jc_map_putIfAbsent(target, k, v);
@@ -6155,6 +6266,7 @@ int64_t jc_map_putIfAbsent(int64_t mi, int64_t k, int64_t v) {
 }
 
 int64_t jc_map_computeIfAbsent(int64_t mi, int64_t k, int64_t fn) {
+  if (is_skipmap_obj(mi)) return jc_skipmap_computeIfAbsent(mi, k, fn);
   int64_t target; int32_t locked = wrapper_enter(mi, 1, &target);
   if (target != mi) {
     int64_t r = jc_map_computeIfAbsent(target, k, fn);
@@ -6174,6 +6286,7 @@ int64_t jc_map_computeIfAbsent(int64_t mi, int64_t k, int64_t fn) {
 }
 
 int64_t jc_map_computeIfPresent(int64_t mi, int64_t k, int64_t fn) {
+  if (is_skipmap_obj(mi)) return jc_skipmap_computeIfPresent(mi, k, fn);
   int64_t target; int32_t locked = wrapper_enter(mi, 1, &target);
   if (target != mi) {
     int64_t r = jc_map_computeIfPresent(target, k, fn);
@@ -6194,6 +6307,7 @@ int64_t jc_map_computeIfPresent(int64_t mi, int64_t k, int64_t fn) {
 }
 
 int64_t jc_map_compute(int64_t mi, int64_t k, int64_t fn) {
+  if (is_skipmap_obj(mi)) return jc_skipmap_compute(mi, k, fn);
   int64_t target; int32_t locked = wrapper_enter(mi, 1, &target);
   if (target != mi) {
     int64_t r = jc_map_compute(target, k, fn);
@@ -6210,6 +6324,7 @@ int64_t jc_map_compute(int64_t mi, int64_t k, int64_t fn) {
 }
 
 int64_t jc_map_merge(int64_t mi, int64_t k, int64_t v, int64_t fn) {
+  if (is_skipmap_obj(mi)) return jc_skipmap_merge(mi, k, v, fn);
   int64_t target; int32_t locked = wrapper_enter(mi, 1, &target);
   if (target != mi) {
     int64_t r = jc_map_merge(target, k, v, fn);
@@ -6231,6 +6346,7 @@ int64_t jc_map_merge(int64_t mi, int64_t k, int64_t v, int64_t fn) {
 }
 
 int64_t jc_map_replace(int64_t mi, int64_t k, int64_t v) {
+  if (is_skipmap_obj(mi)) return jc_skipmap_replace(mi, k, v);
   int64_t target; int32_t locked = wrapper_enter(mi, 1, &target);
   if (target != mi) {
     int64_t r = jc_map_replace(target, k, v);
@@ -6249,6 +6365,7 @@ int64_t jc_map_replace(int64_t mi, int64_t k, int64_t v) {
 }
 
 int32_t jc_map_replace_kvv(int64_t mi, int64_t k, int64_t expect, int64_t v) {
+  if (is_skipmap_obj(mi)) return jc_skipmap_replace_kvv(mi, k, expect, v);
   int64_t target; int32_t locked = wrapper_enter(mi, 1, &target);
   if (target != mi) {
     int32_t r = jc_map_replace_kvv(target, k, expect, v);
@@ -6271,6 +6388,7 @@ int32_t jc_map_replace_kvv(int64_t mi, int64_t k, int64_t expect, int64_t v) {
 }
 
 void jc_map_forEach(int64_t mi, int64_t fn) {
+  if (is_skipmap_obj(mi)) { jc_skipmap_forEach(mi, fn); return; }
   int64_t target; int32_t locked = wrapper_enter(mi, 0, &target);
   if (target != mi) {
     jc_map_forEach(target, fn);
@@ -6285,6 +6403,7 @@ void jc_map_forEach(int64_t mi, int64_t fn) {
 }
 
 void jc_map_replaceAll(int64_t mi, int64_t fn) {
+  if (is_skipmap_obj(mi)) { jc_skipmap_replaceAll(mi, fn); return; }
   int64_t target; int32_t locked = wrapper_enter(mi, 1, &target);
   if (target != mi) {
     jc_map_replaceAll(target, fn);
@@ -6339,6 +6458,7 @@ int64_t jc_map_search(int64_t mi, int64_t fn) {
 }
 
 int32_t jc_map_contains_value(int64_t mi, int64_t v) {
+  if (is_skipmap_obj(mi)) return jc_skipmap_contains_value(mi, v);
   int64_t target; int32_t locked = wrapper_enter(mi, 0, &target);
   if (target != mi) {
     int32_t r = jc_map_contains_value(target, v);
@@ -6358,6 +6478,7 @@ int32_t jc_map_contains_value(int64_t mi, int64_t v) {
 }
 
 int64_t jc_map_put_all(int64_t mi, int64_t other) {
+  if (is_skipmap_obj(mi)) { jc_skipmap_putAll(mi, other); return 0; }
   int64_t target; int32_t locked = wrapper_enter(mi, 1, &target);
   if (target != mi) {
     int64_t r = jc_map_put_all(target, other);
@@ -6377,6 +6498,7 @@ int64_t jc_map_put_all(int64_t mi, int64_t other) {
 }
 
 int32_t jc_map_remove_kv(int64_t mi, int64_t k, int64_t v) {
+  if (is_skipmap_obj(mi)) return jc_skipmap_remove_kv(mi, k, v);
   int64_t target; int32_t locked = wrapper_enter(mi, 1, &target);
   if (target != mi) {
     int32_t r = jc_map_remove_kv(target, k, v);
@@ -6399,6 +6521,7 @@ int32_t jc_map_remove_kv(int64_t mi, int64_t k, int64_t v) {
 }
 
 int64_t jc_map_values(int64_t mi) {
+  if (is_skipmap_obj(mi)) return jc_skipmap_values(mi);
   int64_t target; int32_t locked = wrapper_enter(mi, 0, &target);
   if (target != mi) {
     int64_t inner = jc_map_values(target);
@@ -6419,6 +6542,7 @@ int64_t jc_map_values(int64_t mi) {
 }
 
 int64_t jc_map_to_string(int64_t mi) {
+  if (is_skipmap_obj(mi)) return jc_skipmap_to_string(mi);
   int64_t target; int32_t locked = wrapper_enter(mi, 0, &target);
   if (target != mi) {
     int64_t r = jc_map_to_string(target);
@@ -6441,7 +6565,10 @@ int64_t jc_map_to_string(int64_t mi) {
   return r;
 }
 
-int32_t jc_map_isEmpty(int64_t mi) { return jc_map_size(mi) == 0; }
+int32_t jc_map_isEmpty(int64_t mi) {
+  if (is_skipmap_obj(mi)) return jc_skipmap_isEmpty(mi);
+  return jc_map_size(mi) == 0;
+}
 
 int32_t jc_set_isEmpty(int64_t s) { return jc_set_size(s) == 0; }
 
@@ -6453,6 +6580,9 @@ int64_t jc_set_to_string(int64_t s) {
     return r;
   }
   if (s == 0) jc_throw_null();
+  if (is_cow_set_obj(s)) return jc_cow_set_to_string(s);
+  if (is_skipset_obj(s)) return jc_skipset_to_string(s);
+  if (is_treeset_obj(s)) return jc_treeset_to_string(s);
   jc_class *sk = jc_class_of(s);
   if (sk != NULL && strcmp(sk->name, "java/util/TreeSet") == 0 && wrapper_kind(s) == 0) {
     return jc_treeset_to_string(s);
@@ -7450,6 +7580,11 @@ int64_t jc_tree_firstKey(int64_t o) {
     if (locked) wrapper_exit(o);
     return r;
   }
+  if (is_skipmap_obj(o)) {
+    int64_t r = jc_skipmap_firstKey(o);
+    if (locked) wrapper_exit(o);
+    return r;
+  }
   jc_treemap *t = tree_of(o);
   tree_require_entry(t);
   int64_t r = t->keys[0];
@@ -7461,6 +7596,11 @@ int64_t jc_tree_lastKey(int64_t o) {
   int64_t target; int32_t locked = wrapper_enter(o, 0, &target);
   if (target != o) {
     int64_t r = jc_tree_lastKey(target);
+    if (locked) wrapper_exit(o);
+    return r;
+  }
+  if (is_skipmap_obj(o)) {
+    int64_t r = jc_skipmap_lastKey(o);
     if (locked) wrapper_exit(o);
     return r;
   }
@@ -8487,6 +8627,28 @@ static int64_t coll_to_list(int64_t coll) {
     }
     return out;
   }
+  if (strcmp(n, "java/util/HashSet") == 0 || strcmp(n, "java/util/LinkedHashSet") == 0) {
+    jc_iter *it = *(jc_iter **)((char *)(intptr_t)coll + 8);
+    if (it == NULL) jc_throw_null();
+    jc_map *m = (jc_map *)(intptr_t)it->owner;
+    for (int32_t i = 0; i < m->size; i++) jc_list_add(out, m->keys[i]);
+    return out;
+  }
+  if (strcmp(n, "java/util/concurrent/CopyOnWriteArrayList") == 0) {
+    return jc_cow_list_snapshot(coll);
+  }
+  if (strcmp(n, "java/util/concurrent/CopyOnWriteArraySet") == 0 ||
+      strcmp(n, "java/util/concurrent/ConcurrentSkipListSet") == 0 ||
+      strcmp(n, "java/util/concurrent/LinkedTransferQueue") == 0 ||
+      strcmp(n, "java/util/concurrent/DelayQueue") == 0) {
+    int64_t it;
+    if (strcmp(n, "java/util/concurrent/CopyOnWriteArraySet") == 0) it = jc_cow_set_iterator(coll);
+    else if (strcmp(n, "java/util/concurrent/ConcurrentSkipListSet") == 0) it = jc_skipset_iterator(coll);
+    else if (strcmp(n, "java/util/concurrent/LinkedTransferQueue") == 0) it = jc_ltq_iterator(coll);
+    else it = jc_delay_iterator(coll);
+    while (jc_iter_hasNext(it)) jc_list_add(out, jc_iter_next(it));
+    return out;
+  }
   jc_throw_class(jc_class_for_name("java/lang/UnsupportedOperationException"), "stream source");
   return out;
 }
@@ -9463,9 +9625,13 @@ static int32_t coll_kind(int64_t o) {
   if (o == 0) jc_throw_null();
   const char *n = jc_class_of(o)->name;
   if (strcmp(n, "java/util/Set") == 0 || strcmp(n, "java/util/HashSet") == 0 ||
-      strcmp(n, "java/util/LinkedHashSet") == 0 || strcmp(n, "java/util/EnumSet") == 0) return 1;
+      strcmp(n, "java/util/LinkedHashSet") == 0 || strcmp(n, "java/util/EnumSet") == 0 ||
+      strcmp(n, "java/util/concurrent/CopyOnWriteArraySet") == 0 ||
+      strcmp(n, "java/util/concurrent/ConcurrentSkipListSet") == 0) return 1;
   if (strcmp(n, "java/util/TreeSet") == 0) return 2;
   if (strcmp(n, "java/util/PriorityQueue") == 0) return 3;
+  if (strcmp(n, "java/util/concurrent/LinkedTransferQueue") == 0) return 4;
+  if (strcmp(n, "java/util/concurrent/DelayQueue") == 0) return 5;
   return 0;
 }
 
@@ -9480,6 +9646,8 @@ int32_t jc_coll_size(int64_t o) {
     case 1: return jc_set_size(o);
     case 2: return jc_treeset_size(o);
     case 3: return jc_pq_size(o);
+    case 4: return jc_ltq_size(o);
+    case 5: return jc_delay_size(o);
   }
   return jc_list_size(o);
 }
@@ -9495,6 +9663,8 @@ int32_t jc_coll_isEmpty(int64_t o) {
     case 1: return jc_set_isEmpty(o);
     case 2: return jc_treeset_isEmpty(o);
     case 3: return jc_pq_isEmpty(o);
+    case 4: return jc_ltq_isEmpty(o);
+    case 5: return jc_delay_isEmpty(o);
   }
   return jc_list_isEmpty(o);
 }
@@ -9510,6 +9680,8 @@ int32_t jc_coll_add(int64_t o, int64_t v) {
     case 1: return jc_set_add(o, v);
     case 2: return jc_treeset_add(o, v);
     case 3: return jc_pq_add(o, v);
+    case 4: return jc_ltq_add(o, v);
+    case 5: return jc_delay_add(o, v);
   }
   return jc_list_add(o, v);
 }
@@ -9525,6 +9697,8 @@ int32_t jc_coll_contains(int64_t o, int64_t v) {
     case 1: return jc_set_contains(o, v);
     case 2: return jc_treeset_contains(o, v);
     case 3: return jc_pq_contains(o, v);
+    case 4: return jc_ltq_contains(o, v);
+    case 5: return jc_delay_contains(o, v);
   }
   return jc_list_contains(o, v);
 }
@@ -9540,6 +9714,8 @@ int32_t jc_coll_remove_obj(int64_t o, int64_t v) {
     case 1: return jc_set_remove(o, v);
     case 2: return jc_treeset_remove(o, v);
     case 3: return jc_pq_remove_obj(o, v);
+    case 4: return jc_ltq_remove(o, v);
+    case 5: return jc_delay_remove(o, v);
   }
   return jc_list_remove_obj(o, v);
 }
@@ -9555,6 +9731,8 @@ void jc_coll_clear(int64_t o) {
     case 1: jc_set_clear(o); return;
     case 2: jc_map_clear(treeset_map(o)); return;
     case 3: jc_pq_clear(o); return;
+    case 4: jc_ltq_clear(o); return;
+    case 5: jc_delay_clear(o); return;
   }
   jc_list_clear(o);
 }
@@ -9576,6 +9754,8 @@ int64_t jc_coll_iterator(int64_t o) {
     case 1: r = jc_set_iterator(o); break;
     case 2: r = jc_treeset_iterator(o); break;
     case 3: r = jc_pq_iterator(o); break;
+    case 4: r = jc_ltq_iterator(o); break;
+    case 5: r = jc_delay_iterator(o); break;
     default: r = jc_list_iterator(o); break;
   }
   if (locked) wrapper_exit(o);
@@ -9589,25 +9769,23 @@ int64_t jc_coll_to_array(int64_t o, int64_t arr) {
     if (locked) wrapper_exit(o);
     return r;
   }
-  switch (coll_kind(o)) {
-    case 1:
-    case 2:
-    case 3: {
-      jc_list *src = NULL;
-      if (coll_kind(o) == 3) {
-        src = (jc_list *)(intptr_t)o;
-      } else {
-        int64_t it = jc_coll_iterator(o);
-        int64_t l = new_list_obj();
-        while (jc_iter_hasNext(it)) jc_list_add(l, jc_iter_next(it));
-        src = (jc_list *)(intptr_t)l;
-      }
-      return jc_list_to_array((int64_t)(intptr_t)src, arr);
+  int32_t k = coll_kind(o);
+  if (k != 0) {
+    int64_t list = new_list_obj();
+    if (k == 3) {
+      for (int32_t i = 0; i < jc_pq_size(o); i++) jc_list_add(list, ((jc_list *)(intptr_t)o)->elems[i]);
+    } else {
+      int64_t it = jc_coll_iterator(o);
+      while (jc_iter_hasNext(it)) jc_list_add(list, jc_iter_next(it));
     }
+    int64_t r = jc_list_to_array(list, arr);
+    if (locked) wrapper_exit(o);
+    return r;
   }
-  return jc_list_to_array(o, arr);
+  int64_t r = jc_list_to_array(o, arr);
+  if (locked) wrapper_exit(o);
+  return r;
 }
-
 int64_t jc_coll_to_string(int64_t o) {
   int64_t target; int32_t locked = wrapper_enter(o, 0, &target);
   if (target != o) {
@@ -9619,6 +9797,8 @@ int64_t jc_coll_to_string(int64_t o) {
     case 1: return jc_set_to_string(o);
     case 2: return jc_treeset_to_string(o);
     case 3: return jc_pq_to_string(o);
+    case 4: return jc_ltq_to_string(o);
+    case 5: return jc_delay_to_string(o);
   }
   return jc_list_to_string(o);
 }
@@ -9630,7 +9810,10 @@ int64_t jc_coll_peek(int64_t o) {
     if (locked) wrapper_exit(o);
     return r;
   }
-  if (coll_kind(o) == 3) return jc_pq_peek(o);
+  int32_t k = coll_kind(o);
+  if (k == 3) return jc_pq_peek(o);
+  if (k == 4) return jc_ltq_peek(o);
+  if (k == 5) return jc_delay_peek(o);
   return jc_list_peek_first(o);
 }
 
@@ -9641,7 +9824,10 @@ int64_t jc_coll_poll(int64_t o) {
     if (locked) wrapper_exit(o);
     return r;
   }
-  if (coll_kind(o) == 3) return jc_pq_poll(o);
+  int32_t k = coll_kind(o);
+  if (k == 3) return jc_pq_poll(o);
+  if (k == 4) return jc_ltq_poll(o);
+  if (k == 5) return jc_delay_poll(o);
   return jc_list_poll(o);
 }
 
@@ -9651,6 +9837,22 @@ int64_t jc_coll_element(int64_t o) {
     int64_t r = jc_coll_element(target);
     if (locked) wrapper_exit(o);
     return r;
+  }
+  if (coll_kind(o) == 4) {
+    int64_t v = jc_ltq_peek(o);
+    if (v == 0) {
+      if (locked) wrapper_exit(o);
+      jc_throw_class(jc_class_for_name("java/util/NoSuchElementException"), "queue is empty");
+    }
+    return v;
+  }
+  if (coll_kind(o) == 5) {
+    int64_t v = jc_delay_peek(o);
+    if (v == 0) {
+      if (locked) wrapper_exit(o);
+      jc_throw_class(jc_class_for_name("java/util/NoSuchElementException"), "queue is empty");
+    }
+    return v;
   }
   if (coll_kind(o) == 3) {
     int64_t v = jc_pq_peek(o);
@@ -9670,6 +9872,22 @@ int64_t jc_coll_remove_head(int64_t o) {
     if (locked) wrapper_exit(o);
     return r;
   }
+  if (coll_kind(o) == 4) {
+    int64_t v = jc_ltq_poll(o);
+    if (v == 0) {
+      if (locked) wrapper_exit(o);
+      jc_throw_class(jc_class_for_name("java/util/NoSuchElementException"), "queue is empty");
+    }
+    return v;
+  }
+  if (coll_kind(o) == 5) {
+    int64_t v = jc_delay_poll(o);
+    if (v == 0) {
+      if (locked) wrapper_exit(o);
+      jc_throw_class(jc_class_for_name("java/util/NoSuchElementException"), "queue is empty");
+    }
+    return v;
+  }
   if (coll_kind(o) == 3) {
     int64_t v = jc_pq_poll(o);
     if (v == 0) {
@@ -9679,6 +9897,1216 @@ int64_t jc_coll_remove_head(int64_t o) {
     return v;
   }
   return jc_list_remove_first(o);
+}
+
+/* ================================================ W2 collection utilities */
+
+static pthread_mutex_t g_cow_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static int32_t is_cow_list_obj(int64_t o) {
+  if (o == 0) return 0;
+  jc_class *k = jc_class_of(o);
+  return k != NULL && strcmp(k->name, "java/util/concurrent/CopyOnWriteArrayList") == 0;
+}
+
+static int32_t is_cow_set_obj(int64_t o) {
+  if (o == 0) return 0;
+  jc_class *k = jc_class_of(o);
+  return k != NULL && strcmp(k->name, "java/util/concurrent/CopyOnWriteArraySet") == 0;
+}
+
+static int32_t is_treeset_obj(int64_t o) {
+  if (o == 0) return 0;
+  jc_class *k = jc_class_of(o);
+  return k != NULL && strcmp(k->name, "java/util/TreeSet") == 0;
+}
+
+static int32_t is_skipset_obj(int64_t o) {
+  if (o == 0) return 0;
+  jc_class *k = jc_class_of(o);
+  return k != NULL && strcmp(k->name, "java/util/concurrent/ConcurrentSkipListSet") == 0;
+}
+
+static int32_t is_skipmap_obj(int64_t o) {
+  if (o == 0) return 0;
+  jc_class *k = jc_class_of(o);
+  return k != NULL && strcmp(k->name, "java/util/concurrent/ConcurrentSkipListMap") == 0;
+}
+
+static int64_t new_arraylist_obj(void) {
+  int64_t o = (int64_t)(intptr_t)jc_alloc(g_list_class);
+  jc_list_init(o);
+  return o;
+}
+
+/* ---------------------------- CopyOnWriteArrayList */
+
+static int64_t cow_list_snapshot_locked(jc_list *l) {
+  int64_t snap = new_arraylist_obj();
+  jc_list *s = (jc_list *)(intptr_t)snap;
+  if (l->size > 0) {
+    jc_list_ensure(snap, l->size);
+    memcpy(s->elems, l->elems, sizeof(int64_t) * (size_t)l->size);
+    s->size = l->size;
+  }
+  return snap;
+}
+
+int64_t jc_cow_list_snapshot(int64_t o) {
+  if (o == 0) jc_throw_null();
+  jc_list *l = (jc_list *)(intptr_t)o;
+  pthread_mutex_lock(&g_cow_lock);
+  int64_t snap = cow_list_snapshot_locked(l);
+  pthread_mutex_unlock(&g_cow_lock);
+  return snap;
+}
+
+void jc_cow_list_init(int64_t o) {
+  if (o == 0) jc_throw_null();
+  jc_list *l = (jc_list *)(intptr_t)o;
+  pthread_mutex_lock(&g_cow_lock);
+  l->size = 0;
+  l->cap = 0;
+  l->elems = NULL;
+  pthread_mutex_unlock(&g_cow_lock);
+}
+
+void jc_cow_list_init_coll(int64_t o, int64_t coll) {
+  jc_cow_list_init(o);
+  int64_t src = coll_to_list(coll);
+  jc_list *s = (jc_list *)(intptr_t)src;
+  jc_list *l = (jc_list *)(intptr_t)o;
+  pthread_mutex_lock(&g_cow_lock);
+  if (s->size > 0) {
+    l->elems = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)s->size);
+    memcpy(l->elems, s->elems, sizeof(int64_t) * (size_t)s->size);
+    l->size = s->size;
+    l->cap = s->size;
+  }
+  pthread_mutex_unlock(&g_cow_lock);
+}
+
+void jc_cow_list_init_array(int64_t o, int64_t arr) {
+  jc_cow_list_init(o);
+  if (arr == 0) jc_throw_null();
+  jc_array *a = (jc_array *)(intptr_t)arr;
+  for (int32_t i = 0; i < a->length; i++) jc_cow_list_add(o, ((int64_t *)a->data)[i]);
+}
+
+static int32_t cow_index_of_locked(jc_list *l, int64_t v) {
+  for (int32_t i = 0; i < l->size; i++) {
+    if (key_equals(l->elems[i], v)) return i;
+  }
+  return -1;
+}
+
+static void cow_list_append_locked(jc_list *l, int64_t v) {
+  int32_t ncap = l->size + 1;
+  if (ncap < 8) ncap = 8;
+  int64_t *ne = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)ncap);
+  if (l->size) memcpy(ne, l->elems, sizeof(int64_t) * (size_t)l->size);
+  ne[l->size] = v;
+  l->elems = ne;
+  l->size++;
+  l->cap = ncap;
+}
+
+static void cow_list_insert_locked(jc_list *l, int32_t i, int64_t v) {
+  if (i < 0 || i > l->size) jc_throw_aioobe();
+  int32_t ncap = l->size + 1;
+  if (ncap < 8) ncap = 8;
+  int64_t *ne = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)ncap);
+  if (i > 0) memcpy(ne, l->elems, sizeof(int64_t) * (size_t)i);
+  ne[i] = v;
+  if (i < l->size) memcpy(ne + i + 1, l->elems + i, sizeof(int64_t) * (size_t)(l->size - i));
+  l->elems = ne;
+  l->size++;
+  l->cap = ncap;
+}
+
+int32_t jc_cow_list_add(int64_t o, int64_t v) {
+  if (o == 0) jc_throw_null();
+  jc_list *l = (jc_list *)(intptr_t)o;
+  pthread_mutex_lock(&g_cow_lock);
+  cow_list_append_locked(l, v);
+  pthread_mutex_unlock(&g_cow_lock);
+  return 1;
+}
+
+int32_t jc_cow_list_add_if_absent(int64_t o, int64_t v) {
+  if (o == 0) jc_throw_null();
+  jc_list *l = (jc_list *)(intptr_t)o;
+  pthread_mutex_lock(&g_cow_lock);
+  int32_t ok = cow_index_of_locked(l, v) < 0;
+  if (ok) cow_list_append_locked(l, v);
+  pthread_mutex_unlock(&g_cow_lock);
+  return ok;
+}
+
+void jc_cow_list_add_at(int64_t o, int32_t i, int64_t v) {
+  if (o == 0) jc_throw_null();
+  jc_list *l = (jc_list *)(intptr_t)o;
+  pthread_mutex_lock(&g_cow_lock);
+  cow_list_insert_locked(l, i, v);
+  pthread_mutex_unlock(&g_cow_lock);
+}
+
+int64_t jc_cow_list_set(int64_t o, int32_t i, int64_t v) {
+  if (o == 0) jc_throw_null();
+  jc_list *l = (jc_list *)(intptr_t)o;
+  pthread_mutex_lock(&g_cow_lock);
+  if (i < 0 || i >= l->size) { pthread_mutex_unlock(&g_cow_lock); jc_throw_aioobe(); }
+  int32_t cap = l->cap > 0 ? l->cap : (l->size > 0 ? l->size : 1);
+  int64_t *ne = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)cap);
+  if (l->size) memcpy(ne, l->elems, sizeof(int64_t) * (size_t)l->size);
+  int64_t old = ne[i];
+  ne[i] = v;
+  l->elems = ne;
+  l->cap = cap;
+  pthread_mutex_unlock(&g_cow_lock);
+  return old;
+}
+
+int64_t jc_cow_list_get(int64_t o, int32_t i) {
+  if (o == 0) jc_throw_null();
+  jc_list *l = (jc_list *)(intptr_t)o;
+  pthread_mutex_lock(&g_cow_lock);
+  if (i < 0 || i >= l->size) { pthread_mutex_unlock(&g_cow_lock); jc_throw_aioobe(); }
+  int64_t v = l->elems[i];
+  pthread_mutex_unlock(&g_cow_lock);
+  return v;
+}
+
+int64_t jc_cow_list_remove_at(int64_t o, int32_t i) {
+  if (o == 0) jc_throw_null();
+  jc_list *l = (jc_list *)(intptr_t)o;
+  pthread_mutex_lock(&g_cow_lock);
+  if (i < 0 || i >= l->size) { pthread_mutex_unlock(&g_cow_lock); jc_throw_aioobe(); }
+  int64_t old = l->elems[i];
+  int32_t nsize = l->size - 1;
+  int32_t ncap = nsize > 0 ? nsize : 0;
+  int64_t *ne = nsize > 0 ? (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)ncap) : NULL;
+  if (i > 0) memcpy(ne, l->elems, sizeof(int64_t) * (size_t)i);
+  if (i < nsize) memcpy(ne + i, l->elems + i + 1, sizeof(int64_t) * (size_t)(nsize - i));
+  l->elems = ne;
+  l->size = nsize;
+  l->cap = ncap;
+  pthread_mutex_unlock(&g_cow_lock);
+  return old;
+}
+
+int32_t jc_cow_list_remove_obj(int64_t o, int64_t v) {
+  if (o == 0) jc_throw_null();
+  jc_list *l = (jc_list *)(intptr_t)o;
+  pthread_mutex_lock(&g_cow_lock);
+  int32_t i = cow_index_of_locked(l, v);
+  if (i < 0) { pthread_mutex_unlock(&g_cow_lock); return 0; }
+  int32_t nsize = l->size - 1;
+  int64_t *ne = nsize > 0 ? (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)nsize) : NULL;
+  if (i > 0) memcpy(ne, l->elems, sizeof(int64_t) * (size_t)i);
+  if (i < nsize) memcpy(ne + i, l->elems + i + 1, sizeof(int64_t) * (size_t)(nsize - i));
+  l->elems = ne;
+  l->size = nsize;
+  l->cap = nsize;
+  pthread_mutex_unlock(&g_cow_lock);
+  return 1;
+}
+
+int32_t jc_cow_list_addAll(int64_t o, int64_t coll) {
+  if (o == 0 || coll == 0) jc_throw_null();
+  int64_t src = coll_to_list(coll);
+  jc_list *s = (jc_list *)(intptr_t)src;
+  if (s->size == 0) return 0;
+  jc_list *l = (jc_list *)(intptr_t)o;
+  pthread_mutex_lock(&g_cow_lock);
+  int32_t total = l->size + s->size;
+  int64_t *ne = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)total);
+  if (l->size) memcpy(ne, l->elems, sizeof(int64_t) * (size_t)l->size);
+  memcpy(ne + l->size, s->elems, sizeof(int64_t) * (size_t)s->size);
+  l->elems = ne;
+  l->size = total;
+  l->cap = total;
+  pthread_mutex_unlock(&g_cow_lock);
+  return 1;
+}
+
+int32_t jc_cow_list_addAll_at(int64_t o, int32_t i, int64_t coll) {
+  if (o == 0 || coll == 0) jc_throw_null();
+  int64_t src = coll_to_list(coll);
+  jc_list *s = (jc_list *)(intptr_t)src;
+  jc_list *l = (jc_list *)(intptr_t)o;
+  pthread_mutex_lock(&g_cow_lock);
+  if (i < 0 || i > l->size) { pthread_mutex_unlock(&g_cow_lock); jc_throw_aioobe(); }
+  if (s->size > 0) {
+    int32_t total = l->size + s->size;
+    int64_t *ne = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)total);
+    if (i > 0) memcpy(ne, l->elems, sizeof(int64_t) * (size_t)i);
+    memcpy(ne + i, s->elems, sizeof(int64_t) * (size_t)s->size);
+    if (i < l->size) memcpy(ne + i + s->size, l->elems + i, sizeof(int64_t) * (size_t)(l->size - i));
+    l->elems = ne;
+    l->size = total;
+    l->cap = total;
+  }
+  pthread_mutex_unlock(&g_cow_lock);
+  return s->size > 0;
+}
+
+int32_t jc_cow_list_addAllAbsent(int64_t o, int64_t coll) {
+  if (o == 0 || coll == 0) jc_throw_null();
+  int64_t src = coll_to_list(coll);
+  jc_list *s = (jc_list *)(intptr_t)src;
+  jc_list *l = (jc_list *)(intptr_t)o;
+  int32_t added = 0;
+  pthread_mutex_lock(&g_cow_lock);
+  int32_t cap = l->size + s->size;
+  int64_t *ne = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)(cap > 0 ? cap : 1));
+  int32_t n = 0;
+  for (int32_t i = 0; i < l->size; i++) ne[n++] = l->elems[i];
+  for (int32_t i = 0; i < s->size; i++) {
+    int32_t found = 0;
+    for (int32_t j = 0; j < n; j++) if (key_equals(ne[j], s->elems[i])) { found = 1; break; }
+    if (!found) { ne[n++] = s->elems[i]; added++; }
+  }
+  if (added > 0) {
+    l->elems = ne;
+    l->size = n;
+    l->cap = cap;
+  }
+  pthread_mutex_unlock(&g_cow_lock);
+  return added;
+}
+
+int32_t jc_cow_list_removeAll(int64_t o, int64_t coll) {
+  if (o == 0 || coll == 0) jc_throw_null();
+  int64_t src = coll_to_list(coll);
+  jc_list *s = (jc_list *)(intptr_t)src;
+  jc_list *l = (jc_list *)(intptr_t)o;
+  pthread_mutex_lock(&g_cow_lock);
+  int64_t *ne = l->size > 0 ? (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)l->size) : NULL;
+  int32_t n = 0;
+  for (int32_t i = 0; i < l->size; i++) {
+    int32_t found = 0;
+    for (int32_t j = 0; j < s->size; j++) if (key_equals(l->elems[i], s->elems[j])) { found = 1; break; }
+    if (!found) ne[n++] = l->elems[i];
+  }
+  int32_t changed = n != l->size;
+  if (changed) {
+    l->elems = ne;
+    l->size = n;
+    l->cap = n;
+  }
+  pthread_mutex_unlock(&g_cow_lock);
+  return changed;
+}
+
+int32_t jc_cow_list_retainAll(int64_t o, int64_t coll) {
+  if (o == 0 || coll == 0) jc_throw_null();
+  int64_t src = coll_to_list(coll);
+  jc_list *s = (jc_list *)(intptr_t)src;
+  jc_list *l = (jc_list *)(intptr_t)o;
+  pthread_mutex_lock(&g_cow_lock);
+  int64_t *ne = l->size > 0 ? (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)l->size) : NULL;
+  int32_t n = 0;
+  for (int32_t i = 0; i < l->size; i++) {
+    int32_t found = 0;
+    for (int32_t j = 0; j < s->size; j++) if (key_equals(l->elems[i], s->elems[j])) { found = 1; break; }
+    if (found) ne[n++] = l->elems[i];
+  }
+  int32_t changed = n != l->size;
+  if (changed) {
+    l->elems = ne;
+    l->size = n;
+    l->cap = n;
+  }
+  pthread_mutex_unlock(&g_cow_lock);
+  return changed;
+}
+
+int32_t jc_cow_list_containsAll(int64_t o, int64_t coll) {
+  if (o == 0 || coll == 0) jc_throw_null();
+  int64_t src = coll_to_list(coll);
+  jc_list *s = (jc_list *)(intptr_t)src;
+  jc_list *l = (jc_list *)(intptr_t)o;
+  pthread_mutex_lock(&g_cow_lock);
+  int32_t all = 1;
+  for (int32_t i = 0; i < s->size && all; i++) {
+    if (cow_index_of_locked(l, s->elems[i]) < 0) all = 0;
+  }
+  pthread_mutex_unlock(&g_cow_lock);
+  return all;
+}
+
+int32_t jc_cow_list_size(int64_t o) {
+  if (o == 0) jc_throw_null();
+  jc_list *l = (jc_list *)(intptr_t)o;
+  pthread_mutex_lock(&g_cow_lock);
+  int32_t n = l->size;
+  pthread_mutex_unlock(&g_cow_lock);
+  return n;
+}
+
+int32_t jc_cow_list_isEmpty(int64_t o) { return jc_cow_list_size(o) == 0; }
+
+int32_t jc_cow_list_contains(int64_t o, int64_t v) {
+  if (o == 0) jc_throw_null();
+  jc_list *l = (jc_list *)(intptr_t)o;
+  pthread_mutex_lock(&g_cow_lock);
+  int32_t found = cow_index_of_locked(l, v) >= 0;
+  pthread_mutex_unlock(&g_cow_lock);
+  return found;
+}
+
+int32_t jc_cow_list_indexOf(int64_t o, int64_t v) {
+  if (o == 0) jc_throw_null();
+  jc_list *l = (jc_list *)(intptr_t)o;
+  pthread_mutex_lock(&g_cow_lock);
+  int32_t idx = cow_index_of_locked(l, v);
+  pthread_mutex_unlock(&g_cow_lock);
+  return idx;
+}
+
+int32_t jc_cow_list_lastIndexOf(int64_t o, int64_t v) {
+  if (o == 0) jc_throw_null();
+  jc_list *l = (jc_list *)(intptr_t)o;
+  pthread_mutex_lock(&g_cow_lock);
+  int32_t idx = -1;
+  for (int32_t i = l->size - 1; i >= 0; i--) {
+    if (key_equals(l->elems[i], v)) { idx = i; break; }
+  }
+  pthread_mutex_unlock(&g_cow_lock);
+  return idx;
+}
+
+int64_t jc_cow_list_to_array(int64_t o, int64_t arr) {
+  int64_t snap = jc_cow_list_snapshot(o);
+  return jc_list_to_array(snap, arr);
+}
+
+void jc_cow_list_clear(int64_t o) {
+  if (o == 0) jc_throw_null();
+  jc_list *l = (jc_list *)(intptr_t)o;
+  pthread_mutex_lock(&g_cow_lock);
+  l->size = 0;
+  l->cap = 0;
+  l->elems = NULL;
+  pthread_mutex_unlock(&g_cow_lock);
+}
+
+int64_t jc_cow_list_iterator(int64_t o) {
+  return jc_list_iterator(jc_cow_list_snapshot(o));
+}
+
+int64_t jc_cow_list_to_string(int64_t o) {
+  int64_t snap = jc_cow_list_snapshot(o);
+  return jc_list_to_string(snap);
+}
+
+/* ---------------------------- CopyOnWriteArraySet */
+
+static int64_t cow_set_list(int64_t o) {
+  if (o == 0) jc_throw_null();
+  int64_t list = *(int64_t *)((char *)(intptr_t)o + 8);
+  if (list == 0) jc_throw_null();
+  return list;
+}
+
+static void cow_set_make(int64_t o, int64_t coll) {
+  int64_t list = (int64_t)(intptr_t)jc_alloc(
+      jc_class_for_name("java/util/concurrent/CopyOnWriteArrayList"));
+  jc_cow_list_init(list);
+  *(int64_t *)((char *)(intptr_t)o + 8) = list;
+  if (coll != 0) {
+    jc_list *src = (jc_list *)(intptr_t)coll_to_list(coll);
+    for (int32_t i = 0; i < src->size; i++) jc_cow_list_add_if_absent(list, src->elems[i]);
+  }
+}
+
+void jc_cow_set_init(int64_t o) {
+  if (o == 0) jc_throw_null();
+  cow_set_make(o, 0);
+}
+
+void jc_cow_set_init_coll(int64_t o, int64_t coll) {
+  if (o == 0) jc_throw_null();
+  if (coll == 0) jc_throw_null();
+  cow_set_make(o, coll);
+}
+
+int32_t jc_cow_set_add(int64_t o, int64_t v) {
+  return jc_cow_list_add_if_absent(cow_set_list(o), v);
+}
+
+int32_t jc_cow_set_remove(int64_t o, int64_t v) {
+  return jc_cow_list_remove_obj(cow_set_list(o), v);
+}
+
+int32_t jc_cow_set_contains(int64_t o, int64_t v) {
+  return jc_cow_list_contains(cow_set_list(o), v);
+}
+
+int32_t jc_cow_set_size(int64_t o) { return jc_cow_list_size(cow_set_list(o)); }
+int32_t jc_cow_set_isEmpty(int64_t o) { return jc_cow_list_isEmpty(cow_set_list(o)); }
+void jc_cow_set_clear(int64_t o) { jc_cow_list_clear(cow_set_list(o)); }
+int64_t jc_cow_set_iterator(int64_t o) { return jc_cow_list_iterator(cow_set_list(o)); }
+int64_t jc_cow_set_to_string(int64_t o) { return jc_cow_list_to_string(cow_set_list(o)); }
+
+int32_t jc_cow_set_removeAll(int64_t o, int64_t coll) {
+  return jc_cow_list_removeAll(cow_set_list(o), coll);
+}
+int32_t jc_cow_set_retainAll(int64_t o, int64_t coll) {
+  return jc_cow_list_retainAll(cow_set_list(o), coll);
+}
+int32_t jc_cow_set_containsAll(int64_t o, int64_t coll) {
+  return jc_cow_list_containsAll(cow_set_list(o), coll);
+}
+int32_t jc_cow_set_addAll(int64_t o, int64_t coll) {
+  if (coll == 0) jc_throw_null();
+  int64_t src = coll_to_list(coll);
+  jc_list *s = (jc_list *)(intptr_t)src;
+  int32_t added = 0;
+  for (int32_t i = 0; i < s->size; i++) added += jc_cow_set_add(o, s->elems[i]);
+  return added > 0;
+}
+
+int32_t jc_cow_set_addAllAbsent(int64_t o, int64_t coll) { return jc_cow_set_addAll(o, coll); }
+
+/* ---------------------------- ConcurrentSkipListMap */
+
+static pthread_mutex_t g_skip_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static int32_t skipmap_is_desc_class(int64_t o) {
+  if (o == 0) return 0;
+  jc_class *k = jc_class_of(o);
+  if (k == NULL || k->name == NULL ||
+      strcmp(k->name, "java/util/concurrent/ConcurrentSkipListMap") != 0) return 0;
+  return ((jc_treemap *)(intptr_t)o)->desc ? 1 : 0;
+}
+
+static int64_t skipmap_make_entry(int32_t aux, int64_t k, int64_t v) {
+  JcEntry *e = (JcEntry *)GC_MALLOC(sizeof(JcEntry));
+  e->key = k;
+  e->value = v;
+  jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/util/Map$Entry"));
+  *(JcEntry **)((char *)o + 8) = e;
+  (void)aux;
+  return (int64_t)(intptr_t)o;
+}
+
+void jc_skipmap_init_cmp(int64_t o, int64_t cmp) {
+  if (o == 0) jc_throw_null();
+  jc_treemap *t = (jc_treemap *)(intptr_t)o;
+  tree_reset(t, cmp);
+}
+
+void jc_skipmap_init(int64_t o) { jc_skipmap_init_cmp(o, 0); }
+
+int64_t jc_skipmap_put(int64_t o, int64_t k, int64_t v) {
+  if (o == 0) jc_throw_null();
+  pthread_mutex_lock(&g_skip_lock);
+  int64_t old = jc_tree_put(o, k, v);
+  pthread_mutex_unlock(&g_skip_lock);
+  return old;
+}
+
+int64_t jc_skipmap_get(int64_t o, int64_t k) {
+  if (o == 0) jc_throw_null();
+  pthread_mutex_lock(&g_skip_lock);
+  int64_t v = jc_tree_get(o, k);
+  pthread_mutex_unlock(&g_skip_lock);
+  return v;
+}
+
+int64_t jc_skipmap_get_or(int64_t o, int64_t k, int64_t def) {
+  if (o == 0) jc_throw_null();
+  pthread_mutex_lock(&g_skip_lock);
+  int64_t v = jc_tree_get_or(o, k, def);
+  pthread_mutex_unlock(&g_skip_lock);
+  return v;
+}
+
+int64_t jc_skipmap_putIfAbsent(int64_t o, int64_t k, int64_t v) {
+  if (o == 0) jc_throw_null();
+  pthread_mutex_lock(&g_skip_lock);
+  jc_treemap *t = (jc_treemap *)(intptr_t)o;
+  int32_t at = tree_search(t, k);
+  int64_t old = 0;
+  if (at >= 0) old = t->vals[at];
+  else jc_tree_put(o, k, v);
+  pthread_mutex_unlock(&g_skip_lock);
+  return old;
+}
+
+int64_t jc_skipmap_remove(int64_t o, int64_t k) {
+  if (o == 0) jc_throw_null();
+  pthread_mutex_lock(&g_skip_lock);
+  int64_t old = jc_tree_remove(o, k);
+  pthread_mutex_unlock(&g_skip_lock);
+  return old;
+}
+
+int32_t jc_skipmap_remove_kv(int64_t o, int64_t k, int64_t v) {
+  if (o == 0) jc_throw_null();
+  pthread_mutex_lock(&g_skip_lock);
+  jc_treemap *t = (jc_treemap *)(intptr_t)o;
+  int32_t at = tree_search(t, k);
+  int32_t ok = 0;
+  if (at >= 0 && key_equals(t->vals[at], v)) {
+    jc_tree_remove(o, k);
+    ok = 1;
+  }
+  pthread_mutex_unlock(&g_skip_lock);
+  return ok;
+}
+
+int32_t jc_skipmap_contains(int64_t o, int64_t k) {
+  if (o == 0) jc_throw_null();
+  pthread_mutex_lock(&g_skip_lock);
+  int32_t yes = jc_tree_contains(o, k);
+  pthread_mutex_unlock(&g_skip_lock);
+  return yes;
+}
+
+int32_t jc_skipmap_contains_value(int64_t o, int64_t v) {
+  if (o == 0) jc_throw_null();
+  pthread_mutex_lock(&g_skip_lock);
+  jc_treemap *t = (jc_treemap *)(intptr_t)o;
+  int32_t yes = 0;
+  for (int32_t i = 0; i < t->size; i++) {
+    if (key_equals(t->vals[i], v)) { yes = 1; break; }
+  }
+  pthread_mutex_unlock(&g_skip_lock);
+  return yes;
+}
+
+int64_t jc_skipmap_replace(int64_t o, int64_t k, int64_t v) {
+  if (o == 0) jc_throw_null();
+  pthread_mutex_lock(&g_skip_lock);
+  jc_treemap *t = (jc_treemap *)(intptr_t)o;
+  int32_t at = tree_search(t, k);
+  int64_t old = 0;
+  if (at >= 0) {
+    old = t->vals[at];
+    jc_tree_put(o, k, v);
+  }
+  pthread_mutex_unlock(&g_skip_lock);
+  return old;
+}
+
+int32_t jc_skipmap_replace_kvv(int64_t o, int64_t k, int64_t expect, int64_t v) {
+  if (o == 0) jc_throw_null();
+  pthread_mutex_lock(&g_skip_lock);
+  jc_treemap *t = (jc_treemap *)(intptr_t)o;
+  int32_t at = tree_search(t, k);
+  int32_t ok = 0;
+  if (at >= 0 && key_equals(t->vals[at], expect)) {
+    jc_tree_put(o, k, v);
+    ok = 1;
+  }
+  pthread_mutex_unlock(&g_skip_lock);
+  return ok;
+}
+
+int32_t jc_skipmap_size(int64_t o) {
+  if (o == 0) jc_throw_null();
+  pthread_mutex_lock(&g_skip_lock);
+  int32_t n = ((jc_treemap *)(intptr_t)o)->size;
+  pthread_mutex_unlock(&g_skip_lock);
+  return n;
+}
+
+int32_t jc_skipmap_isEmpty(int64_t o) { return jc_skipmap_size(o) == 0; }
+
+void jc_skipmap_clear(int64_t o) {
+  if (o == 0) jc_throw_null();
+  pthread_mutex_lock(&g_skip_lock);
+  jc_tree_clear(o);
+  pthread_mutex_unlock(&g_skip_lock);
+}
+
+int64_t jc_skipmap_comparator(int64_t o) {
+  int64_t target; int32_t locked = wrapper_enter(o, 0, &target);
+  if (target != o) {
+    int64_t r = jc_skipmap_comparator(target);
+    if (locked) wrapper_exit(o);
+    return r;
+  }
+  if (o == 0) jc_throw_null();
+  int64_t r = ((jc_treemap *)(intptr_t)o)->cmp;
+  if (locked) wrapper_exit(o);
+  return r;
+}
+
+int64_t jc_skipmap_firstKey(int64_t o) {
+  if (o == 0) jc_throw_null();
+  pthread_mutex_lock(&g_skip_lock);
+  jc_treemap *t = (jc_treemap *)(intptr_t)o;
+  if (t->size == 0) {
+    pthread_mutex_unlock(&g_skip_lock);
+    jc_throw_class(jc_class_for_name("java/util/NoSuchElementException"), "map is empty");
+  }
+  int64_t k = t->desc ? t->keys[t->size - 1] : t->keys[0];
+  pthread_mutex_unlock(&g_skip_lock);
+  return k;
+}
+
+int64_t jc_skipmap_lastKey(int64_t o) {
+  if (o == 0) jc_throw_null();
+  pthread_mutex_lock(&g_skip_lock);
+  jc_treemap *t = (jc_treemap *)(intptr_t)o;
+  if (t->size == 0) {
+    pthread_mutex_unlock(&g_skip_lock);
+    jc_throw_class(jc_class_for_name("java/util/NoSuchElementException"), "map is empty");
+  }
+  int64_t k = t->desc ? t->keys[0] : t->keys[t->size - 1];
+  pthread_mutex_unlock(&g_skip_lock);
+  return k;
+}
+
+static int64_t skipmap_find_key_locked(jc_treemap *t, int64_t k, int32_t mode) {
+  /* mode: 0 ceiling >=, 1 floor <=, 2 higher >, 3 lower < */
+  jc_treemap *r = tree_root(t);
+  int64_t result = 0;
+  for (int32_t i = 0; i < r->size; i++) {
+    int64_t key = r->keys[i];
+    if (t->root != 0 && !tree_key_in_range(t, key)) continue;
+    int32_t c = tree_compare(r, key, k);
+    if (mode == 0 && c >= 0) return key;
+    if (mode == 2 && c > 0) return key;
+    if ((mode == 1 && c <= 0) || (mode == 3 && c < 0)) result = key;
+  }
+  return result;
+}
+
+int64_t jc_skipmap_ceilingKey(int64_t o, int64_t k) {
+  int64_t target; int32_t locked = wrapper_enter(o, 0, &target);
+  if (target != o) {
+    int64_t r = jc_skipmap_ceilingKey(target, k);
+    if (locked) wrapper_exit(o);
+    return r;
+  }
+  if (o == 0) jc_throw_null();
+  pthread_mutex_lock(&g_skip_lock);
+  int64_t r = skipmap_find_key_locked((jc_treemap *)(intptr_t)o, k, 0);
+  pthread_mutex_unlock(&g_skip_lock);
+  if (locked) wrapper_exit(o);
+  return r;
+}
+int64_t jc_skipmap_floorKey(int64_t o, int64_t k) {
+  int64_t target; int32_t locked = wrapper_enter(o, 0, &target);
+  if (target != o) {
+    int64_t r = jc_skipmap_floorKey(target, k);
+    if (locked) wrapper_exit(o);
+    return r;
+  }
+  if (o == 0) jc_throw_null();
+  pthread_mutex_lock(&g_skip_lock);
+  int64_t r = skipmap_find_key_locked((jc_treemap *)(intptr_t)o, k, 1);
+  pthread_mutex_unlock(&g_skip_lock);
+  if (locked) wrapper_exit(o);
+  return r;
+}
+int64_t jc_skipmap_higherKey(int64_t o, int64_t k) {
+  int64_t target; int32_t locked = wrapper_enter(o, 0, &target);
+  if (target != o) {
+    int64_t r = jc_skipmap_higherKey(target, k);
+    if (locked) wrapper_exit(o);
+    return r;
+  }
+  if (o == 0) jc_throw_null();
+  pthread_mutex_lock(&g_skip_lock);
+  int64_t r = skipmap_find_key_locked((jc_treemap *)(intptr_t)o, k, 2);
+  pthread_mutex_unlock(&g_skip_lock);
+  if (locked) wrapper_exit(o);
+  return r;
+}
+int64_t jc_skipmap_lowerKey(int64_t o, int64_t k) {
+  int64_t target; int32_t locked = wrapper_enter(o, 0, &target);
+  if (target != o) {
+    int64_t r = jc_skipmap_lowerKey(target, k);
+    if (locked) wrapper_exit(o);
+    return r;
+  }
+  if (o == 0) jc_throw_null();
+  pthread_mutex_lock(&g_skip_lock);
+  int64_t r = skipmap_find_key_locked((jc_treemap *)(intptr_t)o, k, 3);
+  pthread_mutex_unlock(&g_skip_lock);
+  if (locked) wrapper_exit(o);
+  return r;
+}
+
+static int64_t skipmap_find_entry_locked(jc_treemap *t, int64_t k, int32_t mode) {
+  int64_t key = skipmap_find_key_locked(t, k, mode);
+  if (key == 0) return 0;
+  int32_t at = tree_search(t, key);
+  return skipmap_make_entry(0, key, t->vals[at]);
+}
+
+int64_t jc_skipmap_ceilingEntry(int64_t o, int64_t k) {
+  pthread_mutex_lock(&g_skip_lock);
+  int64_t r = skipmap_find_entry_locked((jc_treemap *)(intptr_t)o, k, 0);
+  pthread_mutex_unlock(&g_skip_lock);
+  return r;
+}
+int64_t jc_skipmap_floorEntry(int64_t o, int64_t k) {
+  pthread_mutex_lock(&g_skip_lock);
+  int64_t r = skipmap_find_entry_locked((jc_treemap *)(intptr_t)o, k, 1);
+  pthread_mutex_unlock(&g_skip_lock);
+  return r;
+}
+int64_t jc_skipmap_higherEntry(int64_t o, int64_t k) {
+  pthread_mutex_lock(&g_skip_lock);
+  int64_t r = skipmap_find_entry_locked((jc_treemap *)(intptr_t)o, k, 2);
+  pthread_mutex_unlock(&g_skip_lock);
+  return r;
+}
+int64_t jc_skipmap_lowerEntry(int64_t o, int64_t k) {
+  pthread_mutex_lock(&g_skip_lock);
+  int64_t r = skipmap_find_entry_locked((jc_treemap *)(intptr_t)o, k, 3);
+  pthread_mutex_unlock(&g_skip_lock);
+  return r;
+}
+
+int64_t jc_skipmap_firstEntry(int64_t o) {
+  pthread_mutex_lock(&g_skip_lock);
+  jc_treemap *t = (jc_treemap *)(intptr_t)o;
+  int32_t at = t->desc ? t->size - 1 : 0;
+  int64_t r = t->size > 0 ? skipmap_make_entry(0, t->keys[at], t->vals[at]) : 0;
+  pthread_mutex_unlock(&g_skip_lock);
+  return r;
+}
+
+int64_t jc_skipmap_lastEntry(int64_t o) {
+  pthread_mutex_lock(&g_skip_lock);
+  jc_treemap *t = (jc_treemap *)(intptr_t)o;
+  int32_t at = t->desc ? 0 : t->size - 1;
+  int64_t r = t->size > 0 ? skipmap_make_entry(0, t->keys[at], t->vals[at]) : 0;
+  pthread_mutex_unlock(&g_skip_lock);
+  return r;
+}
+
+int64_t jc_skipmap_pollFirstEntry(int64_t o) {
+  pthread_mutex_lock(&g_skip_lock);
+  jc_treemap *t = (jc_treemap *)(intptr_t)o;
+  int64_t r = 0;
+  if (t->size > 0) {
+    int32_t at = t->desc ? t->size - 1 : 0;
+    int64_t k = t->keys[at];
+    r = skipmap_make_entry(0, k, t->vals[at]);
+    jc_tree_remove(o, k);
+  }
+  pthread_mutex_unlock(&g_skip_lock);
+  return r;
+}
+
+int64_t jc_skipmap_pollLastEntry(int64_t o) {
+  pthread_mutex_lock(&g_skip_lock);
+  jc_treemap *t = (jc_treemap *)(intptr_t)o;
+  int64_t r = 0;
+  if (t->size > 0) {
+    int32_t at = t->desc ? 0 : t->size - 1;
+    int64_t k = t->keys[at];
+    r = skipmap_make_entry(0, k, t->vals[at]);
+    jc_tree_remove(o, k);
+  }
+  pthread_mutex_unlock(&g_skip_lock);
+  return r;
+}
+
+static int64_t skipmap_make_set_view(int64_t owner, int32_t kind) {
+  jc_class *k = jc_class_for_name("java/util/Set");
+  jc_object *o = (jc_object *)jc_alloc(k);
+  jc_iter *it = (jc_iter *)GC_MALLOC(sizeof(jc_iter));
+  it->kind = kind;
+  it->idx = 0;
+  it->owner = owner;
+  *(jc_iter **)((char *)o + 8) = it;
+  return (int64_t)(intptr_t)o;
+}
+
+static int64_t skipmap_range_obj_locked(jc_treemap *src, int32_t toggle_desc,
+                                        int32_t hasFrom, int64_t from, int32_t fromInc,
+                                        int32_t hasTo, int64_t to, int32_t toInc) {
+  int64_t obj = (int64_t)(intptr_t)jc_alloc(
+      jc_class_for_name("java/util/concurrent/ConcurrentSkipListMap"));
+  jc_treemap *dst = (jc_treemap *)(intptr_t)obj;
+  tree_reset(dst, src->cmp);
+  dst->desc = src->desc ^ toggle_desc;
+  for (int32_t i = 0; i < src->size; i++) {
+    int64_t k = src->keys[i];
+    if (hasFrom) {
+      int32_t c = tree_compare(src, k, from);
+      if (c < 0 || (c == 0 && !fromInc)) continue;
+    }
+    if (hasTo) {
+      int32_t c = tree_compare(src, k, to);
+      if (c > 0 || (c == 0 && !toInc)) continue;
+    }
+    jc_tree_put(obj, k, src->vals[i]);
+  }
+  return obj;
+}
+
+int64_t jc_skipmap_keySet(int64_t o) {
+  if (o == 0) jc_throw_null();
+  pthread_mutex_lock(&g_skip_lock);
+  int64_t snap = skipmap_range_obj_locked((jc_treemap *)(intptr_t)o, 0, 0, 0, 0, 0, 0, 0);
+  pthread_mutex_unlock(&g_skip_lock);
+  return skipmap_make_set_view(snap, 1);
+}
+
+int64_t jc_skipmap_entrySet(int64_t o) {
+  if (o == 0) jc_throw_null();
+  pthread_mutex_lock(&g_skip_lock);
+  int64_t snap = skipmap_range_obj_locked((jc_treemap *)(intptr_t)o, 0, 0, 0, 0, 0, 0, 0);
+  pthread_mutex_unlock(&g_skip_lock);
+  return skipmap_make_set_view(snap, 2);
+}
+
+int64_t jc_skipmap_values(int64_t o) {
+  if (o == 0) jc_throw_null();
+  int64_t list = new_arraylist_obj();
+  pthread_mutex_lock(&g_skip_lock);
+  jc_treemap *t = (jc_treemap *)(intptr_t)o;
+  for (int32_t i = 0; i < t->size; i++) {
+    int32_t at = t->desc ? t->size - 1 - i : i;
+    jc_list_add(list, t->vals[at]);
+  }
+  pthread_mutex_unlock(&g_skip_lock);
+  return list;
+}
+
+int64_t jc_skipmap_to_string(int64_t o) {
+  if (o == 0) jc_throw_null();
+  pthread_mutex_lock(&g_skip_lock);
+  jc_treemap *t = (jc_treemap *)(intptr_t)o;
+  int32_t n = t->size;
+  int64_t *ks = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)(n > 0 ? n : 1));
+  int64_t *vs = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)(n > 0 ? n : 1));
+  if (n > 0) {
+    memcpy(ks, t->keys, sizeof(int64_t) * (size_t)n);
+    memcpy(vs, t->vals, sizeof(int64_t) * (size_t)n);
+  }
+  pthread_mutex_unlock(&g_skip_lock);
+  int32_t desc = t->desc;
+  int64_t sb = jc_sb_new();
+  jc_sb_append_char(sb, '{');
+  for (int32_t i = 0; i < n; i++) {
+    int32_t at = desc ? n - 1 - i : i;
+    if (i > 0) jc_sb_append_str(sb, jc_string_from_utf8(", ", 2));
+    jc_sb_append_obj(sb, ks[at]);
+    jc_sb_append_char(sb, '=');
+    jc_sb_append_obj(sb, vs[at]);
+  }
+  jc_sb_append_char(sb, '}');
+  return jc_sb_to_string(sb);
+}
+
+void jc_skipmap_putAll(int64_t o, int64_t other) {
+  if (o == 0 || other == 0) jc_throw_null();
+  int64_t set = jc_map_keySet(other);
+  int64_t it = jc_set_iterator(set);
+  while (jc_iter_hasNext(it)) {
+    int64_t k = jc_iter_next(it);
+    int64_t v = jc_map_get(other, k);
+    jc_skipmap_put(o, k, v);
+  }
+}
+
+void jc_skipmap_forEach(int64_t o, int64_t fn) {
+  if (fn == 0) jc_throw_null();
+  pthread_mutex_lock(&g_skip_lock);
+  jc_treemap *t = (jc_treemap *)(intptr_t)o;
+  int32_t n = t->size;
+  int64_t *ks = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)(n > 0 ? n : 1));
+  int64_t *vs = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)(n > 0 ? n : 1));
+  if (n > 0) {
+    memcpy(ks, t->keys, sizeof(int64_t) * (size_t)n);
+    memcpy(vs, t->vals, sizeof(int64_t) * (size_t)n);
+  }
+  pthread_mutex_unlock(&g_skip_lock);
+  for (int32_t i = 0; i < n; i++) map_call_biconsumer(fn, ks[i], vs[i]);
+}
+
+void jc_skipmap_replaceAll(int64_t o, int64_t fn) {
+  if (fn == 0) jc_throw_null();
+  pthread_mutex_lock(&g_skip_lock);
+  jc_treemap *t = (jc_treemap *)(intptr_t)o;
+  int32_t n = t->size;
+  int64_t *ks = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)(n > 0 ? n : 1));
+  int64_t *vs = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)(n > 0 ? n : 1));
+  if (n > 0) {
+    memcpy(ks, t->keys, sizeof(int64_t) * (size_t)n);
+    memcpy(vs, t->vals, sizeof(int64_t) * (size_t)n);
+  }
+  pthread_mutex_unlock(&g_skip_lock);
+  for (int32_t i = 0; i < n; i++) vs[i] = map_call_bifn(fn, ks[i], vs[i]);
+  pthread_mutex_lock(&g_skip_lock);
+  for (int32_t i = 0; i < n; i++) jc_tree_put(o, ks[i], vs[i]);
+  pthread_mutex_unlock(&g_skip_lock);
+}
+
+int64_t jc_skipmap_computeIfAbsent(int64_t o, int64_t k, int64_t fn) {
+  int64_t old = jc_skipmap_get(o, k);
+  if (old != 0) return old;
+  int64_t v = map_call_fn1(fn, k);
+  if (v == 0) return 0;
+  return jc_skipmap_putIfAbsent(o, k, v) ? jc_skipmap_get(o, k) : v;
+}
+
+int64_t jc_skipmap_computeIfPresent(int64_t o, int64_t k, int64_t fn) {
+  int64_t old = jc_skipmap_get(o, k);
+  if (old == 0) return 0;
+  int64_t v = map_call_bifn(fn, k, old);
+  if (v == 0) {
+    jc_skipmap_remove_kv(o, k, old);
+    return 0;
+  }
+  jc_skipmap_put(o, k, v);
+  return v;
+}
+
+int64_t jc_skipmap_compute(int64_t o, int64_t k, int64_t fn) {
+  int64_t old = jc_skipmap_get(o, k);
+  int64_t v = map_call_bifn(fn, k, old);
+  if (v == 0) jc_skipmap_remove(o, k); else jc_skipmap_put(o, k, v);
+  return v;
+}
+
+int64_t jc_skipmap_merge(int64_t o, int64_t k, int64_t v, int64_t fn) {
+  int64_t old = jc_skipmap_get(o, k);
+  if (old == 0) {
+    if (v != 0) jc_skipmap_put(o, k, v);
+    return v;
+  }
+  int64_t nv = map_call_bifn(fn, old, v);
+  if (nv == 0) jc_skipmap_remove(o, k); else jc_skipmap_put(o, k, nv);
+  return nv;
+}
+
+int64_t jc_skipmap_descendingMap(int64_t o) {
+  pthread_mutex_lock(&g_skip_lock);
+  jc_treemap *src = (jc_treemap *)(intptr_t)o;
+  int64_t obj = (int64_t)(intptr_t)jc_alloc(
+      jc_class_for_name("java/util/concurrent/ConcurrentSkipListMap"));
+  jc_treemap *dst = (jc_treemap *)(intptr_t)obj;
+  tree_reset(dst, src->cmp);
+  dst->desc = !src->desc;
+  for (int32_t i = 0; i < src->size; i++) jc_tree_put(obj, src->keys[i], src->vals[i]);
+  pthread_mutex_unlock(&g_skip_lock);
+  return obj;
+}
+
+int64_t jc_skipmap_descendingKeySet(int64_t o) {
+  int64_t d = jc_skipmap_descendingMap(o);
+  return jc_skipmap_keySet(d);
+}
+
+int64_t jc_skipmap_headMap(int64_t o, int64_t to, int32_t inclusive) {
+  pthread_mutex_lock(&g_skip_lock);
+  int64_t obj = skipmap_range_obj_locked((jc_treemap *)(intptr_t)o, 0,
+                                         0, 0, 0, 1, to, inclusive);
+  pthread_mutex_unlock(&g_skip_lock);
+  return obj;
+}
+
+int64_t jc_skipmap_tailMap(int64_t o, int64_t from, int32_t inclusive) {
+  pthread_mutex_lock(&g_skip_lock);
+  int64_t obj = skipmap_range_obj_locked((jc_treemap *)(intptr_t)o, 0,
+                                         1, from, inclusive, 0, 0, 0);
+  pthread_mutex_unlock(&g_skip_lock);
+  return obj;
+}
+
+int64_t jc_skipmap_subMap(int64_t o, int64_t from, int32_t fromInc, int64_t to, int32_t toInc) {
+  pthread_mutex_lock(&g_skip_lock);
+  int64_t obj = skipmap_range_obj_locked((jc_treemap *)(intptr_t)o, 0,
+                                         1, from, fromInc, 1, to, toInc);
+  pthread_mutex_unlock(&g_skip_lock);
+  return obj;
+}
+
+/* ---------------------------- ConcurrentSkipListSet */
+
+static int64_t skipset_map(int64_t o) {
+  if (o == 0) jc_throw_null();
+  int64_t m = *(int64_t *)((char *)(intptr_t)o + 8);
+  if (m == 0) jc_throw_null();
+  return m;
+}
+
+void jc_skipset_init_cmp(int64_t o, int64_t cmp) {
+  if (o == 0) jc_throw_null();
+  int64_t m = (int64_t)(intptr_t)jc_alloc(
+      jc_class_for_name("java/util/concurrent/ConcurrentSkipListMap"));
+  jc_skipmap_init_cmp(m, cmp);
+  *(int64_t *)((char *)(intptr_t)o + 8) = m;
+}
+
+void jc_skipset_init(int64_t o) { jc_skipset_init_cmp(o, 0); }
+
+void jc_skipset_init_coll(int64_t o, int64_t coll) {
+  jc_skipset_init(o);
+  if (coll == 0) jc_throw_null();
+  int64_t src = coll_to_list(coll);
+  jc_list *s = (jc_list *)(intptr_t)src;
+  for (int32_t i = 0; i < s->size; i++) jc_skipset_add(o, s->elems[i]);
+}
+
+int32_t jc_skipset_add(int64_t o, int64_t v) {
+  int64_t m = skipset_map(o);
+  pthread_mutex_lock(&g_skip_lock);
+  int32_t had = jc_tree_contains(m, v);
+  if (!had) jc_tree_put(m, v, 1);
+  pthread_mutex_unlock(&g_skip_lock);
+  return had ? 0 : 1;
+}
+
+int32_t jc_skipset_remove(int64_t o, int64_t v) {
+  int64_t m = skipset_map(o);
+  pthread_mutex_lock(&g_skip_lock);
+  int32_t had = jc_tree_contains(m, v);
+  if (had) jc_tree_remove(m, v);
+  pthread_mutex_unlock(&g_skip_lock);
+  return had;
+}
+
+int32_t jc_skipset_contains(int64_t o, int64_t v) {
+  int64_t m = skipset_map(o);
+  pthread_mutex_lock(&g_skip_lock);
+  int32_t yes = jc_tree_contains(m, v);
+  pthread_mutex_unlock(&g_skip_lock);
+  return yes;
+}
+
+int32_t jc_skipset_size(int64_t o) {
+  int64_t m = skipset_map(o);
+  pthread_mutex_lock(&g_skip_lock);
+  int32_t n = ((jc_treemap *)(intptr_t)m)->size;
+  pthread_mutex_unlock(&g_skip_lock);
+  return n;
+}
+int32_t jc_skipset_isEmpty(int64_t o) { return jc_skipset_size(o) == 0; }
+
+void jc_skipset_clear(int64_t o) {
+  int64_t m = skipset_map(o);
+  pthread_mutex_lock(&g_skip_lock);
+  jc_tree_clear(m);
+  pthread_mutex_unlock(&g_skip_lock);
+}
+
+int64_t jc_skipset_comparator(int64_t o) {
+  return ((jc_treemap *)(intptr_t)skipset_map(o))->cmp;
+}
+int64_t jc_skipset_first(int64_t o) {
+  int64_t m = skipset_map(o);
+  pthread_mutex_lock(&g_skip_lock);
+  jc_treemap *t = (jc_treemap *)(intptr_t)m;
+  if (t->size == 0) {
+    pthread_mutex_unlock(&g_skip_lock);
+    jc_throw_class(jc_class_for_name("java/util/NoSuchElementException"), "set is empty");
+  }
+  int64_t v = t->keys[0];
+  pthread_mutex_unlock(&g_skip_lock);
+  return v;
+}
+int64_t jc_skipset_last(int64_t o) {
+  int64_t m = skipset_map(o);
+  pthread_mutex_lock(&g_skip_lock);
+  jc_treemap *t = (jc_treemap *)(intptr_t)m;
+  if (t->size == 0) {
+    pthread_mutex_unlock(&g_skip_lock);
+    jc_throw_class(jc_class_for_name("java/util/NoSuchElementException"), "set is empty");
+  }
+  int64_t v = t->keys[t->size - 1];
+  pthread_mutex_unlock(&g_skip_lock);
+  return v;
+}
+int64_t jc_skipset_ceiling(int64_t o, int64_t v) { return jc_skipmap_ceilingKey(skipset_map(o), v); }
+int64_t jc_skipset_floor(int64_t o, int64_t v) { return jc_skipmap_floorKey(skipset_map(o), v); }
+int64_t jc_skipset_higher(int64_t o, int64_t v) { return jc_skipmap_higherKey(skipset_map(o), v); }
+int64_t jc_skipset_lower(int64_t o, int64_t v) { return jc_skipmap_lowerKey(skipset_map(o), v); }
+
+int64_t jc_skipset_iterator(int64_t o) {
+  int64_t m = skipset_map(o);
+  pthread_mutex_lock(&g_skip_lock);
+  jc_treemap *t = (jc_treemap *)(intptr_t)m;
+  int32_t n = t->size;
+  int64_t *vals = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)(n > 0 ? n : 1));
+  if (n > 0) memcpy(vals, t->keys, sizeof(int64_t) * (size_t)n);
+  pthread_mutex_unlock(&g_skip_lock);
+  int64_t list = new_arraylist_obj();
+  for (int32_t i = 0; i < n; i++) jc_list_add(list, vals[i]);
+  return jc_list_iterator(list);
+}
+
+int64_t jc_skipset_descendingIterator(int64_t o) {
+  int64_t m = skipset_map(o);
+  pthread_mutex_lock(&g_skip_lock);
+  jc_treemap *t = (jc_treemap *)(intptr_t)m;
+  int32_t n = t->size;
+  int64_t *vals = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)(n > 0 ? n : 1));
+  if (n > 0) memcpy(vals, t->keys, sizeof(int64_t) * (size_t)n);
+  pthread_mutex_unlock(&g_skip_lock);
+  int64_t list = new_arraylist_obj();
+  for (int32_t i = n - 1; i >= 0; i--) jc_list_add(list, vals[i]);
+  return jc_list_iterator(list);
+}
+
+int64_t jc_skipset_pollFirst(int64_t o) {
+  int64_t m = skipset_map(o);
+  pthread_mutex_lock(&g_skip_lock);
+  jc_treemap *t = (jc_treemap *)(intptr_t)m;
+  int64_t v = 0;
+  if (t->size > 0) {
+    v = t->keys[0];
+    jc_tree_remove(m, v);
+  }
+  pthread_mutex_unlock(&g_skip_lock);
+  return v;
+}
+
+int64_t jc_skipset_pollLast(int64_t o) {
+  int64_t m = skipset_map(o);
+  pthread_mutex_lock(&g_skip_lock);
+  jc_treemap *t = (jc_treemap *)(intptr_t)m;
+  int64_t v = 0;
+  if (t->size > 0) {
+    v = t->keys[t->size - 1];
+    jc_tree_remove(m, v);
+  }
+  pthread_mutex_unlock(&g_skip_lock);
+  return v;
+}
+
+int64_t jc_skipset_to_array(int64_t o, int64_t arr) {
+  int64_t m = skipset_map(o);
+  pthread_mutex_lock(&g_skip_lock);
+  jc_treemap *t = (jc_treemap *)(intptr_t)m;
+  int32_t n = t->size;
+  int64_t *vals = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)(n > 0 ? n : 1));
+  if (n > 0) memcpy(vals, t->keys, sizeof(int64_t) * (size_t)n);
+  pthread_mutex_unlock(&g_skip_lock);
+  int64_t tmp = new_arraylist_obj();
+  for (int32_t i = 0; i < n; i++) jc_list_add(tmp, vals[i]);
+  return jc_list_to_array(tmp, arr);
+}
+
+int64_t jc_skipset_to_string(int64_t o) {
+  int64_t m = skipset_map(o);
+  pthread_mutex_lock(&g_skip_lock);
+  jc_treemap *t = (jc_treemap *)(intptr_t)m;
+  int32_t n = t->size;
+  int64_t *vals = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)(n > 0 ? n : 1));
+  if (n > 0) memcpy(vals, t->keys, sizeof(int64_t) * (size_t)n);
+  pthread_mutex_unlock(&g_skip_lock);
+  int64_t sb = jc_sb_new();
+  jc_sb_append_char(sb, '[');
+  for (int32_t i = 0; i < n; i++) {
+    if (i > 0) jc_sb_append_str(sb, jc_string_from_utf8(", ", 2));
+    jc_sb_append_obj(sb, vals[i]);
+  }
+  jc_sb_append_char(sb, ']');
+  return jc_sb_to_string(sb);
 }
 
 int32_t jc_coll_addAll(int64_t o, int64_t other) {

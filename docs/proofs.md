@@ -2060,6 +2060,20 @@ initialization of the declaring class/interface, and reflective class
 initialization (`Class.forName` with initialize=true, static member access)
 uses the same state machine. `TestCorpus/ClassInit` compares every line and
 the exit code with the JVM.
+
+## Concurrency utilities (W2)
+
+`testdata/corpus/ConcurrencyUtilities.java` differentially checks `Phaser`
+phases/registration/termination, `Exchanger` swaps and timeout, `LinkedTransferQueue`
+queue/transfer operations, `DelayQueue` ordering and timed polling,
+`ConcurrentSkipListMap`/`ConcurrentSkipListSet` ordering and navigation,
+`CopyOnWriteArrayList`/`Set` snapshot iterators, `ScheduledExecutorService`
+one-shot/periodic tasks and shutdown, and `ExecutorCompletionService` draining
+against the JVM. The runtime uses pthread mutex/condition primitives for phase
+waiting, exchanges, queue handoffs, delayed delivery, scheduled task dispatch
+and completion delivery; COW collections serialize mutations and snapshot
+iterators, while sorted concurrent collections protect the sorted map layout
+and return snapshot range/view data.
 ## Remaining collections (W4)
 
 ```
