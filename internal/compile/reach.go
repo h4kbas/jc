@@ -90,6 +90,34 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 	}
 
+	hookClassLoaderIntrinsic := func(sym string) {
+		if !strings.HasPrefix(sym, "jc_classloader") && !strings.HasPrefix(sym, "jc_urlclassloader") &&
+			sym != "jc_class_getResource" && sym != "jc_class_resource_stream" {
+			return
+		}
+		w.needsResources = true
+		if strings.Contains(sym, "loadClass") || strings.Contains(sym, "findClass") ||
+			strings.Contains(sym, "defineClass") || strings.HasPrefix(sym, "jc_urlclassloader") {
+			w.reflection = true
+		}
+		for _, sig := range [][2]string{
+			{"loadClass", "(Ljava/lang/String;)Ljava/lang/Class;"},
+			{"loadClass", "(Ljava/lang/String;Z)Ljava/lang/Class;"},
+			{"findClass", "(Ljava/lang/String;)Ljava/lang/Class;"},
+			{"findLoadedClass", "(Ljava/lang/String;)Ljava/lang/Class;"},
+			{"findResource", "(Ljava/lang/String;)Ljava/net/URL;"},
+			{"findResources", "(Ljava/lang/String;)Ljava/util/Enumeration;"},
+			{"getResource", "(Ljava/lang/String;)Ljava/net/URL;"},
+			{"getResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;"},
+			{"getResources", "(Ljava/lang/String;)Ljava/util/Enumeration;"},
+		} {
+			addImpls(sig[0], sig[1])
+		}
+		w.mustClass("java/net/URL")
+		w.mustClass("java/util/Enumeration")
+		w.mustClass("jc/EntryEnum")
+	}
+
 	markConstantPlan := func(plan *constantBootstrapPlan) {
 		switch plan.Kind {
 		case "primitiveClass":
@@ -113,6 +141,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				}
 				hookCollectionIntrinsic(intr.Sym)
 				hookUnsafeIntrinsic(intr.Sym)
+				hookClassLoaderIntrinsic(intr.Sym)
 				if strings.HasPrefix(intr.Sym, "jc_reflect_") ||
 					strings.HasPrefix(intr.Sym, "jc_class_getAnnotation") ||
 					strings.HasPrefix(intr.Sym, "jc_class_getAnnotated") ||
@@ -270,6 +299,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 					if intr := w.intrinsicFor(owner, name, desc); intr != nil {
 						hookCollectionIntrinsic(intr.Sym)
 						hookUnsafeIntrinsic(intr.Sym)
+						hookClassLoaderIntrinsic(intr.Sym)
 						if strings.HasPrefix(intr.Sym, "jc_reflect_") {
 							w.reflection = true
 						}

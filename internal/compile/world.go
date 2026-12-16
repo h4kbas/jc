@@ -339,7 +339,7 @@ func (w *World) Load(main string) error {
 		}
 	}
 
-	if w.usesUnsafeDefineClass() {
+	if w.usesUnsafeDefineClass() || w.usesClassLoading() {
 		for _, name := range w.Loader.ClassNames() {
 			_ = w.load(name)
 		}
@@ -401,6 +401,37 @@ func (w *World) usesUnsafeDefineClass() bool {
 			owner, mname, _ := ci.CF.Pool.Member(uint16(i))
 			if (owner == "jdk/internal/misc/Unsafe" || owner == "sun/misc/Unsafe") &&
 				(mname == "defineClass" || mname == "defineClass0") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// usesClassLoading reports whether the program can load or define classes at
+// runtime, in which case the classpath is compiled eagerly so loaders can
+// resolve any class in the image.
+func (w *World) usesClassLoading() bool {
+	for _, name := range w.Order {
+		ci := w.Classes[name]
+		if ci.CF == nil {
+			continue
+		}
+		for c := ci.Sup; c != nil; c = c.Sup {
+			if c.Name == "java/lang/ClassLoader" {
+				return true
+			}
+		}
+		for i := 1; i < len(ci.CF.Pool); i++ {
+			if ci.CF.Pool.Tag(uint16(i)) != classfile.TagMethodref {
+				continue
+			}
+			owner, mname, _ := ci.CF.Pool.Member(uint16(i))
+			if owner == "java/lang/ClassLoader" || owner == "java/net/URLClassLoader" ||
+				owner == "java/security/SecureClassLoader" {
+				return true
+			}
+			if mname == "defineClass" || mname == "findClass" || mname == "findLoadedClass" {
 				return true
 			}
 		}
