@@ -4746,6 +4746,17 @@ func declareRuntime(m *llvm.Module, target string) {
 		m.Extern(f.name, f.ret, f.params, false)
 	}
 	declareCompatRuntime(m)
+	for _, in := range intrinsics {
+		if in.Sym == "" {
+			continue
+		}
+		if strings.HasPrefix(in.Sym, "jc_jmx_") || strings.HasPrefix(in.Sym, "jc_mgmt_") || strings.HasPrefix(in.Sym, "jc_agent_") {
+			m.Extern(in.Sym, in.Ret, in.Params, false)
+		}
+	}
+	for _, f := range managementRuntimeExterns {
+		m.Extern(f.name, f.ret, f.params, false)
+	}
 }
 
 func (w *World) classIndex() map[string]int {

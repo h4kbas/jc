@@ -145,6 +145,56 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 	}
 
+	hookManagementIntrinsic := func(sym string) {
+		if !strings.HasPrefix(sym, "jc_jmx_") && !strings.HasPrefix(sym, "jc_mgmt_") && !strings.HasPrefix(sym, "jc_agent_") {
+			return
+		}
+		w.reflection = true
+		w.Traces = true
+		for _, cls := range []string{
+			"javax/management/ObjectName", "javax/management/ObjectInstance", "javax/management/Attribute",
+			"javax/management/AttributeList", "javax/management/ImmutableDescriptor", "javax/management/MBeanInfo",
+			"javax/management/MBeanAttributeInfo", "javax/management/MBeanOperationInfo", "javax/management/MBeanConstructorInfo",
+			"javax/management/MBeanParameterInfo", "javax/management/MBeanNotificationInfo", "javax/management/Notification",
+			"javax/management/NotificationBroadcasterSupport", "javax/management/StandardMBean", "javax/management/MBeanServer",
+			"javax/management/MBeanServerConnection", "javax/management/remote/JMXServiceURL", "javax/management/remote/JMXConnectorServer",
+			"javax/management/remote/rmi/RMIConnectorServer", "javax/management/remote/rmi/RMIConnector",
+			"java/lang/management/ManagementFactory", "java/lang/management/RuntimeMXBean", "java/lang/management/MemoryMXBean",
+			"java/lang/management/MemoryPoolMXBean", "java/lang/management/MemoryManagerMXBean", "java/lang/management/ThreadMXBean",
+			"java/lang/management/ClassLoadingMXBean", "java/lang/management/GarbageCollectorMXBean", "java/lang/management/OperatingSystemMXBean",
+			"java/lang/management/CompilationMXBean", "java/lang/management/MemoryUsage", "java/lang/management/MemoryType",
+			"java/lang/management/ThreadInfo", "java/lang/Thread$State", "java/lang/management/PlatformManagedObject",
+			"java/lang/management/BufferPoolMXBean", "com/sun/management/OperatingSystemMXBean", "com/sun/management/ThreadMXBean",
+			"java/util/ArrayList", "java/util/HashSet", "java/util/HashMap", "java/util/Vector", "java/util/Properties", "java/util/Hashtable",
+			"java/lang/Boolean", "java/lang/Integer", "java/lang/Long", "java/lang/Short", "java/lang/Byte", "java/lang/Character",
+			"java/lang/Float", "java/lang/Double", "java/lang/IllegalStateException", "java/io/IOException",
+			"jc/MBeanServerImpl", "jdk/internal/agent/Agent", "jdk/internal/agent/AgentConfigurationError", "jdk/internal/agent/ConnectorAddressLink",
+			"javax/management/remote/JMXConnector", "javax/management/remote/JMXConnectorServerMBean", "javax/management/remote/JMXAddressable",
+			"javax/management/DynamicMBean", "javax/management/MBeanRegistration", "javax/management/NotificationListener",
+			"javax/management/NotificationFilter", "javax/management/NotificationBroadcaster", "javax/management/NotificationEmitter",
+			"javax/management/QueryExp", "javax/management/Descriptor", "javax/management/DescriptorSupport",
+			"javax/management/MBeanServerFactory", "javax/management/MBeanServerDelegate", "javax/management/MBeanServerDelegateMBean",
+			"javax/management/JMException", "javax/management/OperationsException", "javax/management/RuntimeOperationsException",
+			"javax/management/MalformedObjectNameException", "javax/management/InstanceNotFoundException",
+			"javax/management/InstanceAlreadyExistsException", "javax/management/NotCompliantMBeanException",
+			"javax/management/AttributeNotFoundException", "javax/management/IntrospectionException",
+			"javax/management/InvalidAttributeValueException", "javax/management/ListenerNotFoundException",
+			"javax/management/ServiceNotFoundException", "javax/management/ReflectionException", "javax/management/MBeanException",
+			"javax/management/MBeanRegistrationException", "javax/management/BadAttributeValueExpException",
+			"javax/management/remote/JMXProviderException", "javax/management/remote/JMXServerErrorException",
+			"javax/management/remote/rmi/RMIServer", "javax/management/remote/rmi/RMIConnection", "javax/management/remote/rmi/RMIServerImpl",
+			"javax/security/auth/Subject", "javax/management/loading/ClassLoaderRepository",
+			"java/lang/reflect/Method", "java/lang/reflect/Constructor", "java/lang/reflect/Field",
+			"[Ljava/lang/reflect/Method;", "[Ljava/lang/reflect/Constructor;", "[Ljava/lang/reflect/Field;",
+			"[Ljava/lang/Object;", "[Ljava/lang/String;", "[Ljava/lang/Class;", "[J", "[Ljava/lang/management/ThreadInfo;",
+			"[Ljava/lang/StackTraceElement;", "java/lang/StackTraceElement", "[Ljava/lang/management/MemoryType;",
+			"[Ljava/lang/Thread$State;", "[Ljava/lang/management/MemoryPoolMXBean;",
+			"[Ljava/lang/management/MemoryManagerMXBean;", "[Ljava/lang/management/GarbageCollectorMXBean;",
+		} {
+			w.mustClass(cls)
+		}
+	}
+
 	hookUnsafeIntrinsic := func(sym string) {
 		switch sym {
 		case "jc_unsafe_allocateInstance", "jc_unsafe_ensureClassInitialized",
@@ -315,6 +365,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 					w.mustClass(req)
 				}
 				hookCollectionIntrinsic(intr.Sym)
+				hookManagementIntrinsic(intr.Sym)
 				hookUnsafeIntrinsic(intr.Sym)
 				hookXmlIntrinsic(intr.Sym)
 				hookClassLoaderIntrinsic(intr.Sym)
@@ -483,6 +534,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 					}
 					if intr := w.intrinsicFor(owner, name, desc); intr != nil {
 						hookCollectionIntrinsic(intr.Sym)
+						hookManagementIntrinsic(intr.Sym)
 						hookUnsafeIntrinsic(intr.Sym)
 						hookXmlIntrinsic(intr.Sym)
 						hookClassLoaderIntrinsic(intr.Sym)
