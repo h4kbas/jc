@@ -1,0 +1,200 @@
+#!/bin/sh
+# Runs `jc check -json` against a matrix of popular Java jars and applications.
+# Raw reports are written to build/check-report/<name>.json (.err/.status too).
+#
+# Usage:
+#   scripts/check-popular-jars.sh                 # all artifacts
+#   scripts/check-popular-jars.sh GuavaProbe ...  # selected artifacts
+#
+# Set JC_CHECK_SKIP_ES=1 to skip the large Elasticsearch distribution.
+set -eu
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+
+JARS="$root/testdata/jars/report"
+ES_DIR="$root/testdata/jars/es/elasticsearch-8.13.4"
+ES_TAR="$root/testdata/jars/es/es.tar.gz"
+OUT="${JC_CHECK_OUT:-$root/build/check-report}"
+JC="${JC:-$root/build/jc}"
+mkdir -p "$JARS" "$OUT"
+
+if [ ! -x "$JC" ]; then
+  make build
+fi
+
+if ! javac -version >/dev/null 2>&1; then
+  for dir in "${JAVA_HOME:-}/bin" /opt/homebrew/opt/openjdk*/bin /usr/local/opt/openjdk*/bin; do
+    if [ -x "$dir/javac" ] && "$dir/javac" -version >/dev/null 2>&1; then
+      PATH="$dir:$PATH"
+      export PATH
+      break
+    fi
+  done
+fi
+if ! javac -version >/dev/null 2>&1; then
+  echo "javac not found; set JAVA_HOME or add a JDK to PATH" >&2
+  exit 1
+fi
+
+mirrors="
+https://repo1.maven.org/maven2
+https://repo.maven.apache.org/maven2
+https://maven-central.storage-download.googleapis.com/maven2
+"
+
+fetch_maven() {
+  path="$1"
+  out="$JARS/$(basename "$path")"
+  [ -s "$out" ] && return 0
+  tmp="$out.tmp.$$"
+  for base in $mirrors; do
+    if curl -sfL --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 20 --max-time 180 \
+      "$base/$path" -o "$tmp"; then
+      if [ -s "$tmp" ] && [ "$(dd if="$tmp" bs=1 count=2 2>/dev/null)" = "PK" ]; then
+        mv "$tmp" "$out"
+        return 0
+      fi
+    fi
+    rm -f "$tmp"
+  done
+  echo "failed to download $path from all mirrors" >&2
+  return 1
+}
+
+fetch_elasticsearch() {
+  [ -d "$ES_DIR" ] && return 0
+  mkdir -p "$(dirname "$ES_TAR")"
+  if [ ! -s "$ES_TAR" ]; then
+    curl -sfL --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 20 --max-time 900 \
+      "https://artifacts.elastic.co/downloads/elasticsearch/elasticsearch-8.13.4-darwin-aarch64.tar.gz" \
+      -o "$ES_TAR"
+  fi
+  tar xzf "$ES_TAR" -C "$(dirname "$ES_DIR")"
+}
+
+# Core dependency jars.
+for path in \
+  com/google/guava/guava/33.0.0-jre/guava-33.0.0-jre.jar \
+  com/fasterxml/jackson/core/jackson-databind/2.17.1/jackson-databind-2.17.1.jar \
+  com/fasterxml/jackson/core/jackson-core/2.17.1/jackson-core-2.17.1.jar \
+  com/fasterxml/jackson/core/jackson-annotations/2.17.1/jackson-annotations-2.17.1.jar \
+  com/google/code/gson/gson/2.10.1/gson-2.10.1.jar \
+  io/netty/netty-common/4.1.108.Final/netty-common-4.1.108.Final.jar \
+  io/netty/netty-buffer/4.1.108.Final/netty-buffer-4.1.108.Final.jar \
+  io/netty/netty-transport/4.1.108.Final/netty-transport-4.1.108.Final.jar \
+  io/netty/netty-resolver/4.1.108.Final/netty-resolver-4.1.108.Final.jar \
+  io/netty/netty-codec/4.1.108.Final/netty-codec-4.1.108.Final.jar \
+  io/netty/netty-handler/4.1.108.Final/netty-handler-4.1.108.Final.jar \
+  io/netty/netty-codec-http/4.1.108.Final/netty-codec-http-4.1.108.Final.jar \
+  io/netty/netty-transport-native-unix-common/4.1.108.Final/netty-transport-native-unix-common-4.1.108.Final.jar \
+  org/springframework/spring-core/6.1.8/spring-core-6.1.8.jar \
+  org/springframework/spring-jcl/6.1.8/spring-jcl-6.1.8.jar \
+  org/springframework/spring-beans/6.1.8/spring-beans-6.1.8.jar \
+  org/springframework/spring-context/6.1.8/spring-context-6.1.8.jar \
+  org/springframework/spring-aop/6.1.8/spring-aop-6.1.8.jar \
+  org/springframework/spring-expression/6.1.8/spring-expression-6.1.8.jar \
+  com/squareup/okhttp3/okhttp/4.12.0/okhttp-4.12.0.jar \
+  com/squareup/okio/okio-jvm/3.6.0/okio-jvm-3.6.0.jar \
+  org/apache/logging/log4j/log4j-core/2.23.1/log4j-core-2.23.1.jar \
+  org/apache/logging/log4j/log4j-api/2.23.1/log4j-api-2.23.1.jar \
+  org/slf4j/slf4j-api/2.0.13/slf4j-api-2.0.13.jar \
+  org/junit/jupiter/junit-jupiter-api/5.10.2/junit-jupiter-api-5.10.2.jar \
+  org/junit/jupiter/junit-jupiter-engine/5.10.2/junit-jupiter-engine-5.10.2.jar \
+  org/junit/platform/junit-platform-commons/1.10.2/junit-platform-commons-1.10.2.jar \
+  org/junit/platform/junit-platform-engine/1.10.2/junit-platform-engine-1.10.2.jar \
+  org/junit/platform/junit-platform-launcher/1.10.2/junit-platform-launcher-1.10.2.jar \
+  org/opentest4j/opentest4j/1.3.0/opentest4j-1.3.0.jar \
+  org/apiguardian/apiguardian-api/1.1.2/apiguardian-api-1.1.2.jar \
+  org/xerial/sqlite-jdbc/3.45.3.0/sqlite-jdbc-3.45.3.0.jar \
+  org/apache/lucene/lucene-core/9.9.2/lucene-core-9.9.2.jar \
+  org/apache/lucene/lucene-analysis-common/9.9.2/lucene-analysis-common-9.9.2.jar \
+  com/h2database/h2/2.2.224/h2-2.2.224.jar \
+  org/jetbrains/kotlin/kotlin-stdlib/2.0.0/kotlin-stdlib-2.0.0.jar \
+  org/jetbrains/kotlin/kotlin-reflect/2.0.0/kotlin-reflect-2.0.0.jar \
+  org/jetbrains/kotlin/kotlin-compiler-embeddable/2.0.0/kotlin-compiler-embeddable-2.0.0.jar \
+  org/apache/groovy/groovy/4.0.21/groovy-4.0.21.jar \
+  org/jetbrains/annotations/24.1.0/annotations-24.1.0.jar \
+  com/lmax/disruptor/3.4.4/disruptor-3.4.4.jar \
+  org/osgi/org.osgi.core/6.0.0/org.osgi.core-6.0.0.jar \
+  org/fusesource/jansi/jansi/2.4.0/jansi-2.4.0.jar \
+  org/crac/crac/1.5.0/crac-1.5.0.jar \
+  io/projectreactor/tools/blockhound/1.0.11.RELEASE/blockhound-1.0.11.RELEASE.jar \
+  org/reactivestreams/reactive-streams/1.0.4/reactive-streams-1.0.4.jar \
+  jakarta/ejb/jakarta.ejb-api/4.0.1/jakarta.ejb-api-4.0.1.jar \
+  jakarta/annotation/jakarta.annotation-api/2.1.1/jakarta.annotation-api-2.1.1.jar \
+  org/locationtech/jts/jts-core/1.19.0/jts-core-1.19.0.jar \
+  com/thoughtworks/xstream/xstream/1.4.20/xstream-1.4.20.jar \
+  xmlpull/xmlpull/1.1.3.1/xmlpull-1.1.3.1.jar \
+  xpp3/xpp3_min/1.1.4c/xpp3_min-1.1.4c.jar \
+  xml-apis/xml-apis/1.4.01/xml-apis-1.4.01.jar \
+  log4j/log4j/1.2.17/log4j-1.2.17.jar \
+  com/google/android/android/4.1.1.4/android-4.1.1.4.jar \
+  org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.8.1/kotlinx-coroutines-core-jvm-1.8.1.jar \
+  org/jetbrains/kotlinx/kotlinx-coroutines-reactor/1.8.1/kotlinx-coroutines-reactor-1.8.1.jar \
+  io/projectreactor/reactor-core/3.6.6/reactor-core-3.6.6.jar; do
+  fetch_maven "$path"
+done
+
+# The existing commons-lang3 fixture is fetched by scripts/fetch-test-jars.sh.
+if [ ! -s "$root/testdata/jars/commons-lang3-3.12.0.jar" ]; then
+  "$root/scripts/fetch-test-jars.sh"
+fi
+
+want() {
+  [ -z "${ONLY:-}" ] && return 0
+  case " ${ONLY} " in *" $1 "*) return 0 ;; esac
+  return 1
+}
+ONLY="$*"
+
+run_probe() {
+  name="$1"; rel="$2"; cp="$3"
+  want "$name" || return 0
+  echo "== $name"
+  set +e
+  "$JC" check -json -release "$rel" -cp "$cp" "$root/scripts/check-drivers/$name.java" \
+    > "$OUT/$name.json" 2> "$OUT/$name.err"
+  code=$?
+  set -e
+  echo "$code" > "$OUT/$name.status"
+  echo "   exit $code ($(basename "$name"))"
+}
+
+run_es() {
+  want "Elasticsearch" || return 0
+  [ "${JC_CHECK_SKIP_ES:-0}" = "1" ] && return 0
+  fetch_elasticsearch
+  echo "== Elasticsearch"
+  cp=""
+  for jar in "$ES_DIR"/lib/*.jar; do
+    cp="$cp:$jar"
+  done
+  cp="${cp#:}:$JARS/xml-apis-1.4.01.jar:$JARS/disruptor-3.4.4.jar:$JARS/org.osgi.core-6.0.0.jar:$JARS/jansi-2.4.0.jar"
+  set +e
+  "$JC" check -json -main org.elasticsearch.bootstrap.Elasticsearch -cp "$cp" \
+    "$ES_DIR/lib/elasticsearch-8.13.4.jar" > "$OUT/Elasticsearch.json" 2> "$OUT/Elasticsearch.err"
+  code=$?
+  set -e
+  echo "$code" > "$OUT/Elasticsearch.status"
+  echo "   exit $code"
+}
+
+run_probe CommonsLangProbe 8 "$root/testdata/jars/commons-lang3-3.12.0.jar"
+run_probe GuavaProbe 8 "$JARS/guava-33.0.0-jre.jar"
+run_probe JacksonProbe 8 "$JARS/jackson-databind-2.17.1.jar:$JARS/jackson-core-2.17.1.jar:$JARS/jackson-annotations-2.17.1.jar:$JARS/xml-apis-1.4.01.jar"
+run_probe GsonProbe 8 "$JARS/gson-2.10.1.jar"
+run_probe NettyProbe 8 "$JARS/netty-common-4.1.108.Final.jar:$JARS/netty-buffer-4.1.108.Final.jar:$JARS/netty-transport-4.1.108.Final.jar:$JARS/netty-resolver-4.1.108.Final.jar:$JARS/netty-codec-4.1.108.Final.jar:$JARS/netty-handler-4.1.108.Final.jar:$JARS/netty-codec-http-4.1.108.Final.jar:$JARS/netty-transport-native-unix-common-4.1.108.Final.jar:$JARS/annotations-24.1.0.jar:$JARS/log4j-api-2.23.1.jar:$JARS/log4j-core-2.23.1.jar:$JARS/slf4j-api-2.0.13.jar:$JARS/log4j-1.2.17.jar:$JARS/org.osgi.core-6.0.0.jar:$JARS/blockhound-1.0.11.RELEASE.jar:$JARS/disruptor-3.4.4.jar:$JARS/jansi-2.4.0.jar"
+run_probe Log4jProbe 8 "$JARS/log4j-core-2.23.1.jar:$JARS/log4j-api-2.23.1.jar:$JARS/slf4j-api-2.0.13.jar:$JARS/disruptor-3.4.4.jar:$JARS/org.osgi.core-6.0.0.jar:$JARS/jansi-2.4.0.jar"
+run_probe Log4jApiProbe 8 "$JARS/log4j-api-2.23.1.jar:$JARS/org.osgi.core-6.0.0.jar"
+run_probe JUnitProbe 8 "$JARS/junit-jupiter-api-5.10.2.jar:$JARS/junit-jupiter-engine-5.10.2.jar:$JARS/junit-platform-commons-1.10.2.jar:$JARS/junit-platform-engine-1.10.2.jar:$JARS/junit-platform-launcher-1.10.2.jar:$JARS/opentest4j-1.3.0.jar:$JARS/apiguardian-api-1.1.2.jar"
+run_probe JUnitApiProbe 8 "$JARS/junit-jupiter-api-5.10.2.jar:$JARS/junit-platform-commons-1.10.2.jar:$JARS/opentest4j-1.3.0.jar:$JARS/apiguardian-api-1.1.2.jar"
+run_probe SQLiteProbe 8 "$JARS/sqlite-jdbc-3.45.3.0.jar:$JARS/slf4j-api-2.0.13.jar"
+run_probe LuceneProbe 11 "$JARS/lucene-core-9.9.2.jar:$JARS/lucene-analysis-common-9.9.2.jar:$JARS/xml-apis-1.4.01.jar"
+run_probe H2Probe 8 "$JARS/h2-2.2.224.jar:$JARS/xml-apis-1.4.01.jar:$JARS/jts-core-1.19.0.jar:$JARS/org.osgi.core-6.0.0.jar"
+run_probe GroovyProbe 8 "$JARS/groovy-4.0.21.jar:$JARS/xml-apis-1.4.01.jar:$JARS/xstream-1.4.20.jar:$JARS/xmlpull-1.1.3.1.jar:$JARS/xpp3_min-1.1.4c.jar"
+run_probe KotlinProbe 8 "$JARS/kotlin-stdlib-2.0.0.jar"
+run_probe OkHttpProbe 8 "$JARS/okhttp-4.12.0.jar:$JARS/okio-jvm-3.6.0.jar:$JARS/kotlin-stdlib-2.0.0.jar:$JARS/android-4.1.1.4.jar"
+run_probe SpringProbe 17 "$JARS/spring-core-6.1.8.jar:$JARS/spring-jcl-6.1.8.jar:$JARS/spring-beans-6.1.8.jar:$JARS/spring-context-6.1.8.jar:$JARS/spring-aop-6.1.8.jar:$JARS/spring-expression-6.1.8.jar:$JARS/xml-apis-1.4.01.jar:$JARS/kotlin-stdlib-2.0.0.jar:$JARS/crac-1.5.0.jar:$JARS/kotlin-reflect-2.0.0.jar:$JARS/reactive-streams-1.0.4.jar:$JARS/jakarta.ejb-api-4.0.1.jar:$JARS/jakarta.annotation-api-2.1.1.jar:$JARS/log4j-api-2.23.1.jar:$JARS/slf4j-api-2.0.13.jar:$JARS/groovy-4.0.21.jar:$JARS/kotlinx-coroutines-core-jvm-1.8.1.jar:$JARS/kotlinx-coroutines-reactor-1.8.1.jar:$JARS/reactor-core-3.6.6.jar"
+run_es
+
+echo "reports written to $OUT"
