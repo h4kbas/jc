@@ -645,6 +645,23 @@ func (w *World) collectIndyInterfaces() {
 func (w *World) markMonomorphicInterfaces() {
 	w.ifaceMono = map[string]string{}
 	impls := map[string]map[string]bool{}
+	// JMX and management callbacks can receive runtime-created listener/proxy
+	// objects, so keep their interface calls dynamic.
+	for name := range w.Classes {
+		if strings.HasPrefix(name, "javax/management/") || strings.HasPrefix(name, "java/lang/management/") {
+			for _, in := range []string{
+				"javax/management/NotificationListener", "javax/management/NotificationFilter",
+				"javax/management/QueryExp", "javax/management/DynamicMBean",
+				"javax/management/MBeanRegistration", "javax/management/NotificationBroadcaster",
+				"javax/management/NotificationEmitter", "javax/management/remote/JMXConnector",
+				"javax/management/remote/JMXConnectorServerMBean", "javax/management/MBeanServer",
+				"javax/management/MBeanServerConnection", "java/lang/management/PlatformManagedObject",
+			} {
+				w.indyIfaces[in] = true
+			}
+			break
+		}
+	}
 	if w.proxyUsed {
 		for _, name := range w.Order {
 			if w.Classes[name].IsIface {

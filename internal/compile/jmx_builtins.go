@@ -61,6 +61,7 @@ func init() {
 		"javax/management/MBeanServerFactory":                {Name: "javax/management/MBeanServerFactory", Super: "java/lang/Object", Size: 8},
 		"javax/management/JMX":                               {Name: "javax/management/JMX", Super: "java/lang/Object", Size: 8},
 		"jc/MBeanServerImpl":                                 {Name: "jc/MBeanServerImpl", Super: "java/lang/Object", Size: 16},
+		"jc/JmxListener":                                     {Name: "jc/JmxListener", Super: "java/lang/Object", Size: 16},
 		"javax/management/loading/ClassLoaderRepository": {Name: "javax/management/loading/ClassLoaderRepository", Super: "java/lang/Object", IsIface: true,
 			Methods: [][2]string{{"loadClass", "(Ljava/lang/String;)Ljava/lang/Class;"}, {"loadClassWithout", "(Ljava/lang/ClassLoader;Ljava/lang/String;)Ljava/lang/Class;"}, {"loadClassBefore", "(Ljava/lang/ClassLoader;Ljava/lang/String;)Ljava/lang/Class;"}}},
 
@@ -805,10 +806,10 @@ func init() {
 		n, d, s, r string
 		p          []string
 	}{
-		{"put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", "jc_map_put", "i64", []string{"i64", "i64", "i64", "i64"}},
-		{"get", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_map_get", "i64", []string{"i64", "i64", "i64"}},
-		{"containsKey", "(Ljava/lang/Object;)Z", "jc_map_contains", "i32", []string{"i64", "i64", "i64"}},
-		{"remove", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_map_remove", "i64", []string{"i64", "i64", "i64"}},
+		{"put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", "jc_map_put", "i64", []string{"i64", "i64", "i64"}},
+		{"get", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_map_get", "i64", []string{"i64", "i64"}},
+		{"containsKey", "(Ljava/lang/Object;)Z", "jc_map_contains", "i32", []string{"i64", "i64"}},
+		{"remove", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_map_remove", "i64", []string{"i64", "i64"}},
 		{"size", "()I", "jc_map_size", "i32", []string{"i64"}},
 		{"isEmpty", "()Z", "jc_map_isEmpty", "i32", []string{"i64"}},
 		{"clear", "()V", "jc_map_clear", "void", []string{"i64"}},

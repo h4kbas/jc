@@ -168,7 +168,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 			"java/util/ArrayList", "java/util/HashSet", "java/util/HashMap", "java/util/Vector", "java/util/Properties", "java/util/Hashtable",
 			"java/lang/Boolean", "java/lang/Integer", "java/lang/Long", "java/lang/Short", "java/lang/Byte", "java/lang/Character",
 			"java/lang/Float", "java/lang/Double", "java/lang/IllegalStateException", "java/io/IOException",
-			"jc/MBeanServerImpl", "jdk/internal/agent/Agent", "jdk/internal/agent/AgentConfigurationError", "jdk/internal/agent/ConnectorAddressLink",
+			"jc/MBeanServerImpl", "jc/JmxListener", "jdk/internal/agent/Agent", "jdk/internal/agent/AgentConfigurationError", "jdk/internal/agent/ConnectorAddressLink",
 			"javax/management/remote/JMXConnector", "javax/management/remote/JMXConnectorServerMBean", "javax/management/remote/JMXAddressable",
 			"javax/management/DynamicMBean", "javax/management/MBeanRegistration", "javax/management/NotificationListener",
 			"javax/management/NotificationFilter", "javax/management/NotificationBroadcaster", "javax/management/NotificationEmitter",

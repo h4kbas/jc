@@ -631,34 +631,34 @@ static int64_t param_news(const char *desc) {
 static int64_t member_ret_type(int64_t m) {
   const char *d = jc_member_desc_c(m), *p = strchr(d, ')'); return p ? type_from_str(p + 1) : mgmt_str("void");
 }
-void jc_jmx_attrinfo_init_desc(int64_t s, int64_t n, int64_t d, int64_t t, int32_t rd, int32_t wr, int32_t is, int64_t desc) {
+void jc_jmx_attrinfo_init_desc(int64_t s, int64_t n, int64_t t, int64_t d, int32_t rd, int32_t wr, int32_t is, int64_t desc) {
   jmx_ai *x = (jmx_ai *)feat_init(s, n, d, desc); x->type = t ? t : mgmt_str("java.lang.Object"); x->rd = rd != 0; x->wr = wr != 0; x->is = is != 0;
 }
-void jc_jmx_attrinfo_init(int64_t s, int64_t n, int64_t d, int64_t t, int32_t rd, int32_t wr, int32_t is) {
-  jc_jmx_attrinfo_init_desc(s, n, d, t, rd, wr, is, 0);
+void jc_jmx_attrinfo_init(int64_t s, int64_t n, int64_t t, int64_t d, int32_t rd, int32_t wr, int32_t is) {
+  jc_jmx_attrinfo_init_desc(s, n, t, d, rd, wr, is, 0);
 }
 void jc_jmx_attrinfo_init_methods(int64_t s, int64_t n, int64_t d, int64_t g, int64_t st) {
   int64_t t = 0; int32_t rd = g != 0, wr = st != 0, is = 0;
   if (g) { const char *gn = jc_member_name_c(g); if (gn && !strncmp(gn, "is", 2)) is = 1; t = member_ret_type(g); }
   else if (st) { const char *md = jc_member_desc_c(st), *p = strchr(md, '('); if (p) { p++; char tmp[512]; desc_next(&p, tmp, sizeof tmp); t = type_from_str(tmp); } }
-  jc_jmx_attrinfo_init(s, n, d, t ? t : mgmt_str("java.lang.Object"), rd, wr, is);
+  jc_jmx_attrinfo_init(s, n, t ? t : mgmt_str("java.lang.Object"), d, rd, wr, is);
 }
 int64_t jc_jmx_attrinfo_clone(int64_t s) {
   jmx_ai *x = (jmx_ai *)mgmt_state(s); if (!x) return 0;
   int64_t o = mgmt_obj("javax/management/MBeanAttributeInfo");
-  jc_jmx_attrinfo_init_desc(o, x->b.name, x->b.desc, x->type, x->rd, x->wr, x->is, x->b.descriptor); return o;
+  jc_jmx_attrinfo_init_desc(o, x->b.name, x->type, x->b.desc, x->rd, x->wr, x->is, x->b.descriptor); return o;
 }
 int64_t jc_jmx_attrinfo_getType(int64_t s) { jmx_ai *x = (jmx_ai *)mgmt_state(s); return x ? x->type : 0; }
 int32_t jc_jmx_attrinfo_isReadable(int64_t s) { jmx_ai *x = (jmx_ai *)mgmt_state(s); return x ? x->rd : 0; }
 int32_t jc_jmx_attrinfo_isWritable(int64_t s) { jmx_ai *x = (jmx_ai *)mgmt_state(s); return x ? x->wr : 0; }
 int32_t jc_jmx_attrinfo_isIs(int64_t s) { jmx_ai *x = (jmx_ai *)mgmt_state(s); return x ? x->is : 0; }
-void jc_jmx_paraminfo_init_desc(int64_t s, int64_t n, int64_t d, int64_t t, int64_t desc) {
+void jc_jmx_paraminfo_init_desc(int64_t s, int64_t n, int64_t t, int64_t d, int64_t desc) {
   jmx_pi *x = (jmx_pi *)feat_init(s, n, d, desc); x->type = t;
 }
-void jc_jmx_paraminfo_init(int64_t s, int64_t n, int64_t d, int64_t t) { jc_jmx_paraminfo_init_desc(s, n, d, t, 0); }
+void jc_jmx_paraminfo_init(int64_t s, int64_t n, int64_t t, int64_t d) { jc_jmx_paraminfo_init_desc(s, n, t, d, 0); }
 int64_t jc_jmx_paraminfo_clone(int64_t s) {
   jmx_pi *x = (jmx_pi *)mgmt_state(s); if (!x) return 0;
-  int64_t o = mgmt_obj("javax/management/MBeanParameterInfo"); jc_jmx_paraminfo_init_desc(o, x->b.name, x->b.desc, x->type, x->b.descriptor); return o;
+  int64_t o = mgmt_obj("javax/management/MBeanParameterInfo"); jc_jmx_paraminfo_init_desc(o, x->b.name, x->type, x->b.desc, x->b.descriptor); return o;
 }
 int64_t jc_jmx_paraminfo_getType(int64_t s) { jmx_pi *x = (jmx_pi *)mgmt_state(s); return x ? x->type : 0; }
 void jc_jmx_opinfo_init_desc(int64_t s, int64_t n, int64_t d, int64_t sig, int64_t ret, int32_t impact, int64_t desc) {
@@ -961,7 +961,7 @@ static int64_t build_info_from_class(int64_t cls, const char *cname) {
     int64_t o = mgmt_obj("javax/management/MBeanAttributeInfo"), t = 0;
     if (attrs[i].g) t = member_ret_type(attrs[i].g);
     else if (attrs[i].s) { const char *d = jc_member_desc_c(attrs[i].s), *p = strchr(d, '('); if (p) { p++; char tmp[512]; desc_next(&p, tmp, sizeof tmp); t = type_from_str(tmp); } }
-    jc_jmx_attrinfo_init(o, mgmt_str(attrs[i].name), mgmt_str(""), t ? t : mgmt_str("java.lang.Object"), attrs[i].g != 0, attrs[i].s != 0, attrs[i].is);
+    jc_jmx_attrinfo_init(o, mgmt_str(attrs[i].name), t ? t : mgmt_str("java.lang.Object"), mgmt_str(""), attrs[i].g != 0, attrs[i].s != 0, attrs[i].is);
     mgmt_aset(aa, i, o);
   }
   int64_t oa = mgmt_array("[Ljavax/management/MBeanOperationInfo;", no);
@@ -1432,7 +1432,7 @@ static int64_t pinfo(int64_t o) {
     case MGMT_GC: sp=a_gc; n=sizeof(a_gc)/sizeof(a_gc[0]); break; case MGMT_DELEGATE: sp=a_del; n=sizeof(a_del)/sizeof(a_del[0]); break;
   }
   int64_t aa = mgmt_array("[Ljavax/management/MBeanAttributeInfo;", n);
-  for (int32_t i = 0; i < n; i++) { int64_t x = mgmt_obj("javax/management/MBeanAttributeInfo"); jc_jmx_attrinfo_init(x, mgmt_str(sp[i].n), mgmt_str(""), mgmt_str(sp[i].t), sp[i].r, sp[i].w, 0); mgmt_aset(aa, i, x); }
+  for (int32_t i = 0; i < n; i++) { int64_t x = mgmt_obj("javax/management/MBeanAttributeInfo"); jc_jmx_attrinfo_init(x, mgmt_str(sp[i].n), mgmt_str(sp[i].t), mgmt_str(""), sp[i].r, sp[i].w, 0); mgmt_aset(aa, i, x); }
   char *cn = mgmt_utf8(mgmt_class_str(o));
   return mi_new(mgmt_str(cn ? cn : ""), mgmt_str(""), aa, mgmt_array("[Ljavax/management/MBeanConstructorInfo;",0), mgmt_array("[Ljavax/management/MBeanOperationInfo;",0), mgmt_array("[Ljavax/management/MBeanNotificationInfo;",0), 0);
 }
@@ -1480,12 +1480,28 @@ static void mbs_forward(int64_t source, int64_t notif) {
   }
 }
 static void forward_notification(int64_t source, int64_t notif) { mbs_forward(source, notif); }
+typedef struct { int64_t source; } jmx_bridge;
+void jc_jmx_listener_handle(int64_t self, int64_t notif, int64_t hb) {
+  (void)hb; jmx_bridge *b = (jmx_bridge *)mgmt_state(self); if (b) forward_notification(b->source, notif);
+}
 static int64_t mbs_register(int64_t self, int64_t obj, int64_t name) {
   jmx_mbserver *m = mbs_of(self); if (!obj || !name) jc_throw_null();
   if (mbs_find(m, name)) { mgmt_throw("javax/management/InstanceAlreadyExistsException", "already exists"); return 0; }
   int64_t fn = jc_jmx_mbeanreg_preRegister(obj, self, name); if (!fn) fn = name;
   if (mbs_find(m, fn)) { mgmt_throw("javax/management/InstanceAlreadyExistsException", "already exists"); return 0; }
-  mbs_add(m, fn, obj); jc_jmx_mbeanreg_postRegister(obj, mgmt_box_bool(1)); return oi_new(fn, mbs_obj_class(obj));
+  mbs_add(m, fn, obj);
+  jc_class *nb = jc_class_for_name("javax/management/NotificationBroadcaster");
+  if (nb && jc_instanceof(obj, nb)) {
+    jc_class *oi = jc_class_for_name("jc/JmxListener");
+    if (oi) {
+      void *add = jc_itab_lookup_opt(jc_class_of(obj), nb, "addNotificationListener", "(Ljavax/management/NotificationListener;Ljavax/management/NotificationFilter;Ljava/lang/Object;)V");
+      if (add) {
+        int64_t bridge = mgmt_obj("jc/JmxListener");
+        if (bridge) { jmx_bridge *b = (jmx_bridge *)mgmt_salloc(bridge, sizeof(jmx_bridge)); b->source = obj; ((void (*)(int64_t,int64_t,int64_t,int64_t))add)(obj, bridge, 0, 0); }
+      }
+    }
+  }
+  jc_jmx_mbeanreg_postRegister(obj, mgmt_box_bool(1)); return oi_new(fn, mbs_obj_class(obj));
 }
 int64_t jc_jmx_mbs_register(int64_t s, int64_t obj, int64_t name) { return mbs_register(s, obj, name); }
 int64_t jc_jmx_mbs_create_args(int64_t s, int64_t cls, int64_t name, int64_t args, int64_t sig);

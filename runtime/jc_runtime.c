@@ -981,6 +981,7 @@ static int builtin_implements(jc_class *k, jc_class *iface) {
     return strcmp(i, "java/io/Serializable") == 0;
   }
   if (!strcmp(c, "jc/MBeanServerImpl")) return !strcmp(i, "javax/management/MBeanServer") || !strcmp(i, "javax/management/MBeanServerConnection");
+  if (!strcmp(c, "jc/JmxListener")) return !strcmp(i, "javax/management/NotificationListener");
   if (!strcmp(c, "javax/management/ObjectName")) return cmpable || !strcmp(i, "javax/management/QueryExp") || !strcmp(i, "java/io/Serializable");
   if (!strcmp(c, "javax/management/AttributeList")) return list || coll || iter || !strcmp(i, "java/io/Serializable");
   if (!strcmp(c, "java/util/Hashtable") || !strcmp(c, "java/util/Properties")) return map || !strcmp(i, "java/io/Serializable") || !strcmp(i, "java/lang/Cloneable");
@@ -1395,6 +1396,10 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
     if (strcmp(name, "getLoggerLevel") == 0) return (void *)jc_log_mx_getLoggerLevel;
     if (strcmp(name, "setLoggerLevel") == 0) return (void *)jc_log_mx_setLoggerLevel;
     if (strcmp(name, "getParentLoggerName") == 0) return (void *)jc_log_mx_getParentLoggerName;
+  }
+  if (!strcmp(k->name, "jc/JmxListener") && !strcmp(in, "javax/management/NotificationListener") &&
+      !strcmp(name, "handleNotification") && !strcmp(desc, "(Ljavax/management/Notification;Ljava/lang/Object;)V")) {
+    return (void *)jc_jmx_listener_handle;
   }
   if (strcmp(in, "java/lang/Thread$UncaughtExceptionHandler") == 0 &&
       strcmp(name, "uncaughtException") == 0 &&

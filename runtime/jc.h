@@ -3121,6 +3121,7 @@ int64_t jc_mgmt_ti_toString(int64_t o);
 int64_t jc_jmx_jmxurl_toString(int64_t o);
 int64_t jc_jmx_connector_toString(int64_t o);
 int64_t jc_jmx_event_toString(int64_t o);
+void jc_jmx_listener_handle(int64_t self, int64_t notif, int64_t hb);
 /* reflection subset */
 typedef struct jc_reflect_class jc_reflect_class;
 void jc_register_reflection(const jc_reflect_class *classes, int32_t count);
