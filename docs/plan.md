@@ -39,14 +39,16 @@ fallback that makes 100% coverage achievable.
 | Regex engine | done (W4: capture groups, backrefs, lookaround, quantifier modes, named groups, embedded flags, split limits, quoting/replacements, Unicode classes) |
 | Big-number arithmetic | done (W4: `BigInteger` parse/format/radix/bytes, arithmetic, `modPow`/`modInverse`/`gcd`, bit operations; `BigDecimal` `MathContext`/`precision`/`ulp`/`pow`/`sqrt`/`divideAndRemainder` and rounding edge cases) |
 | Streams and priority queue | done (W4: eager `Stream`/`IntStream` subset, `Collectors`, `PriorityQueue`) |
-| Date and number text | done (W4: `java.util.Date`, `TimeZone`, `SimpleDateFormat` format/parse, `DecimalFormat`/`NumberFormat`, Formatter `%t`) |
+| Date and number text | done (W4: `java.util.Date`, `TimeZone` with tzdb, `SimpleDateFormat` format/parse, `DecimalFormat`/`NumberFormat`, Formatter `%t`) |
+| Locale, bundles, calendar and collation | done (W4: `Locale`, `Currency`, `ResourceBundle`/`PropertyResourceBundle`/`ListResourceBundle`/`Control`, `GregorianCalendar`, `Collator`/`CollationKey`, `BreakIterator`, `DateFormatSymbols`/`DecimalFormatSymbols`, CLDR/localedata bundle) |
 | `java.time` core | done (W4: `LocalDate`, `LocalTime`, `LocalDateTime`, `Instant`, `Duration`, `Month`/`DayOfWeek`, `DateTimeFormatter` patterns + ISO constants) |
 | Reflection (first slice) | done (W5: `Class.forName`, declared method/field/constructor lookup, `Method.invoke`, `Constructor.newInstance`, `Field` get/set, `Modifier`, `Proxy`/`InvocationHandler`, runtime annotations, class-init on active reflection use) |
 | Resources and `ServiceLoader` | done (W5/W3: classpath resources embedded at compile time, `getResourceAsStream`, `java.util.Properties`, `ServiceLoader` from `META-INF/services`) |
 | Concurrency primitives | done (W2 follow-up: `Executors` pools, `ExecutorService`/`Future`/`CountDownLatch`, `CompletableFuture` chains, atomics, `ReentrantLock`/`ReadWriteLock`, `ThreadLocal`, `TimeUnit`, `ConcurrentHashMap`, `ConcurrentLinkedQueue`) |
 | Concurrency utilities | done (W2: `Phaser`, `Exchanger`, `LinkedTransferQueue`, `DelayQueue`, `ConcurrentSkipListMap`/`Set`, `CopyOnWriteArrayList`/`Set`, `ScheduledExecutorService`, `ExecutorCompletionService`) |
 | Networking (first slice) | done (W6: `Socket`/`ServerSocket` TCP, socket streams, timeouts, `InetAddress`, `URL`/`HttpURLConnection` HTTP/1.1 client with redirects, proxies, error streams and chunked/fixed streaming uploads; no TLS) |
-| `java.nio` basics | done (W3/W4: `Path`/`Paths`/`Files` read-write, full standard charset catalogue (`UTF-16*`, `ISO-8859-1..16`, `windows-1250..1258`, `US-ASCII`, `GBK`, `Big5`, `Shift_JIS`), `CharsetEncoder`/`CharsetDecoder`/`CharBuffer`, `CharsetProvider` discovery, `ByteBuffer` primitives + byte order, `Base64`) |
+| Full `java.net` surface | done (W6: `URI` parsing/normalization/resolve/relativize, `IDN`, file/jar/jrt URL handlers and `URLConnection` subclasses, `Authenticator` Basic auth, `CookieHandler`/`CookieManager`/`HttpCookie`/`CookieStore`/`CookiePolicy`, `ProxySelector`, IPv4/IPv6 `InetAddress` and sockets, `NetworkInterface`/`InterfaceAddress`) |
+| `java.nio` basics | done (W3/W4: `Path`/`Paths`/`Files` read-write, path normalization/relativize/case rules, `PathMatcher`, symlinks, POSIX/DOS attributes and permissions, `FileTime`, polling `WatchService`, full standard charset catalogue (`UTF-16*`, `ISO-8859-1..16`, `windows-1250..1258`, `US-ASCII`, `GBK`, `Big5`, `Shift_JIS`), `CharsetEncoder`/`CharsetDecoder`/`CharBuffer`, `CharsetProvider` discovery, `ByteBuffer` primitives + byte order, `Base64`) |
 | Binary streams | done (W3: `ByteArrayInputStream`/`OutputStream`, `DataInputStream`/`OutputStream` primitives + `writeUTF`, buffered streams) |
 | `Random`, `Scanner` | done (W4: JVM-compatible `java.util.Random` LCG and `Math.random`; `java.util.Scanner` over strings/files with delimiters) |
 | Devirtualization (W10 start) | done: final methods/classes and classes without subclasses bind directly, monomorphic interfaces bind directly (lambda/proxy interfaces stay dynamic) |
@@ -61,6 +63,7 @@ fallback that makes 100% coverage achievable.
 | Blocking deque | done: `LinkedBlockingDeque` (`putFirst`/`putLast`/`takeFirst`/`takeLast`, offer/poll/peek both ends, bounded or unbounded) |
 | Priority/Synchronous queues | done: `PriorityBlockingQueue` (natural order and Comparator) and `SynchronousQueue` handshakes |
 | UDP | done: `DatagramSocket`/`DatagramPacket` send, receive, sliced payloads, SO_TIMEOUT, packet accessors |
+| Socket options, IPv6, multicast, Unix sockets | done: full `Socket`/`ServerSocket`/`DatagramSocket` options + `StandardSocketOptions`/`SocketOption`, `Inet4Address`/`Inet6Address` IPv6 TCP/UDP, `MulticastSocket`/`NetworkInterface`, JDK 16 Unix `SocketChannel`/`ServerSocketChannel` + `UnixDomainSocketAddress` |
 | HTTP request bodies | done: `setRequestMethod`/`setRequestProperty`/`setDoOutput`/`getOutputStream` for POST/PUT with Content-Length |
 | HTTP redirects, proxies, chunked uploads | done: follow 3xx `Location` (POST->GET for 301/302/303, preserve for 307), `setInstanceFollowRedirects`, `http.proxyHost`/`http.proxyPort`/`http.nonProxyHosts` + `Proxy`/`Proxy.NO_PROXY`, `setChunkedStreamingMode` and `setFixedLengthStreamingMode`; complete `URLConnection`/`HttpURLConnection` header, error-stream, timeout and streaming surface |
 | Comparator chains | done: `Comparator.comparing`/`comparingInt`/`thenComparing`/`thenComparingInt`/`reversed`, `thenComparing(Comparator)`, downstream key-comparator overloads and `nullsFirst`/`nullsLast` via a generated comparator class, plus `Arrays.sort(T[], Comparator)` |
@@ -84,8 +87,8 @@ fallback that makes 100% coverage achievable.
 | String helpers (Java 11) | done: `strip`/`stripLeading`/`stripTrailing`, `isBlank`, `repeat`, `lines`, `chars`/`codePoints` streams; corpus harness honours a `// release: N` header |
 | StringBuilder tail | done: `insert(int,int/long)`, `append(CharSequence)`/`append(char[],off,len)`, `indexOf`/`lastIndexOf`, `capacity`/`ensureCapacity`, `codePointAt`, `trimToSize` |
 | Zip checksums | done: `java.util.zip.CRC32` and `Adler32` (reset, byte/array/range updates, getValue) |
-| Deflate stream support | done: `Deflater` (stored-block zlib output), `Inflater` (full inflate: stored/fixed/dynamic Huffman), `InflaterInputStream`, `GZIPInputStream` |
-| Zip archives | done: `ZipEntry`, `ZipOutputStream` (writes stored entries + central directory), `ZipInputStream` (reads stored and deflated entries from real archives), `ZipFile`/`JarFile` random access (`entries`, `getEntry`, `getInputStream`, `size`) |
+| Deflate stream support | done: `Deflater` (stored/fixed/dynamic Huffman with levels, strategies and preset dictionaries), `Inflater` (full inflate including dictionaries/raw mode), `InflaterInputStream`, `GZIPInputStream`, `GZIPOutputStream`, `CheckedInputStream`/`CheckedOutputStream` |
+| Zip archives | done: `ZipEntry`, `ZipOutputStream` (deflated/stored entries, zip64 counts/offsets), `ZipInputStream` (stored/deflated/zip64 real archives, encrypted entries rejected), `ZipFile`/`JarFile` random access (`entries`, `getEntry`, `getInputStream`, `size`), `JarInputStream`/`JarOutputStream`/`Manifest`/`Attributes` |
 | Map default methods | done: `putIfAbsent`/`compute*`/`merge`/`replace`/conditional `remove`/`forEach`/`replaceAll` on `Map`/`HashMap`/`LinkedHashMap`/`IdentityHashMap`, `ConcurrentHashMap.search`; fixed `TreeMap.getOrDefault`/`clear` |
 | Files.find / walk depth | done: `Files.find(start,maxDepth,BiPredicate)` (includes the start path, attributes predicates) and `Files.walk(start,maxDepth)`; `BasicFileAttributes.isRegularFile` |
 | Records' generated members | done (W4: `ObjectMethods` lowered to `toString`/`equals`/`hashCode`) |
@@ -348,12 +351,12 @@ board; todo/backlog columns):
   java.math/Formatter; Locale/ResourceBundle/CLDR/tzdb/collation; complete
   java.text; all charsets + CharsetProvider; remaining java.io classes and
   full serialization protocol; deflate compression + GZIP/Jar streams +
-  zip64/encryption; Process API; FilesystemProvider/ZipFS/attributes/watch.
+  zip64/encryption; Process API; FilesystemProvider/ZipFS; native OS watch APIs.
 - **Networking and security**: full URL/URI/URLConnection, java.net.http
-  HttpClient + WebSocket, HTTP/2, socket options, IPv6/multicast/Unix domain
-  sockets; NIO selectors/socket channels/memory mapping; TLS/JSSE + HTTPS
-  (keystores, certs, truststore); JCA crypto providers, JCE/JAAS/SASL,
-  SecurityManager/AccessController/Policy, signed jars.
+  HttpClient + WebSocket, HTTP/2; NIO selectors/memory mapping and
+  DatagramChannel; TLS/JSSE + HTTPS (keystores, certs, truststore); JCA crypto
+  providers, JCE/JAAS/SASL, SecurityManager/AccessController/Policy, signed
+  jars.
 - **JNI and native**: complete JNI spec (JNIEnv table, refs, critical
   sections, RegisterNatives, JNI_OnLoad), native library extraction/loading,
   JNA, Foreign Function & Memory API, per-platform C ABI/unwind/varargs/SEH,

@@ -269,8 +269,44 @@ func (w *World) planConstantBootstrap(cf *classfile.Class, idx uint16) (*constan
 // emitStaticIntrinsic emits an intrinsic-backed static field read and returns
 // its stack value.
 func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
+	if strings.HasPrefix(kind, "lit_") {
+		return kind[4:], nil
+	}
+	if strings.HasPrefix(kind, "an_") {
+		return l.callRet("i64", "jc_jattr_name_const", llvm.Arg{Type: "i32", Val: kind[3:]}), nil
+	}
+	if strings.HasPrefix(kind, "anno_enum_") {
+		parts := strings.Split(kind, "_")
+		if len(parts) == 4 {
+			if parts[2] == "0" {
+				l.w.mustClass("java/lang/annotation/RetentionPolicy")
+			} else {
+				l.w.mustClass("java/lang/annotation/ElementType")
+			}
+			return l.callRet("i64", "jc_anno_enum_of", llvm.Arg{Type: "i32", Val: parts[2]},
+				llvm.Arg{Type: "i32", Val: parts[3]}), nil
+		}
+	}
 	if strings.HasPrefix(kind, "ser_const_") {
 		return kind[len("ser_const_"):], nil
+	}
+	if strings.HasPrefix(kind, "locale_") {
+		return l.callRet("i64", "jc_locale_const", llvm.Arg{Type: "i32", Val: kind[7:]}), nil
+	}
+	if strings.HasPrefix(kind, "category_") {
+		return l.callRet("i64", "jc_locale_category", llvm.Arg{Type: "i32", Val: kind[9:]}), nil
+	}
+	if strings.HasPrefix(kind, "lit_") {
+		return kind[4:], nil
+	}
+	if kind == "rb_fmt_class" {
+		return l.callRet("i64", "jc_rb_format_class"), nil
+	}
+	if kind == "rb_fmt_properties" {
+		return l.callRet("i64", "jc_rb_format_properties"), nil
+	}
+	if kind == "rb_fmt_default" {
+		return l.callRet("i64", "jc_rb_format_default"), nil
 	}
 	if strings.HasPrefix(kind, "month_") {
 		return l.callRet("i64", "jc_month_of", llvm.Arg{Type: "i32", Val: kind[6:]}), nil
@@ -283,6 +319,14 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 		return l.callRet("i64", "jc_zoneoffset_utc"), nil
 	case "period_zero":
 		return l.callRet("i64", "jc_period_zero"), nil
+	case "file_sep":
+		return l.callRet("i64", "jc_fs_separator"), nil
+	case "file_sep_char":
+		return l.callRet("i32", "jc_fs_separator_char"), nil
+	case "file_pathsep":
+		return l.callRet("i64", "jc_fs_path_separator"), nil
+	case "file_pathsep_char":
+		return l.callRet("i32", "jc_fs_path_separator_char"), nil
 	case "out":
 		return l.callRet("i64", "jc_system_out"), nil
 	case "in":
@@ -366,6 +410,9 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 	case "instant_epoch":
 		return l.callRet("i64", "jc_instant_ofEpochSecond", llvm.Arg{Type: "i64", Val: "0"}), nil
 	}
+	if strings.HasPrefix(kind, "fsenum_") {
+		return l.callRet("i64", "jc_fs_enum", llvm.Arg{Type: "i32", Val: kind[7:]}), nil
+	}
 	if strings.HasPrefix(kind, "fvr_") {
 		if l.w.ClassRef("java/nio/file/FileVisitResult") == nil {
 			return "", fmt.Errorf("class java/nio/file/FileVisitResult")
@@ -377,6 +424,30 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 			l.w.mustClass("java/net/Proxy$Type")
 		}
 		return l.callRet("i64", "jc_proxy_type", llvm.Arg{Type: "i32", Val: kind[11:]}), nil
+	}
+	if strings.HasPrefix(kind, "auth_type_") {
+		if l.w.ClassRef("java/net/Authenticator$RequestorType") == nil {
+			l.w.mustClass("java/net/Authenticator$RequestorType")
+		}
+		return l.callRet("i64", "jc_auth_type", llvm.Arg{Type: "i32", Val: kind[10:]}), nil
+	}
+	if strings.HasPrefix(kind, "cookie_policy_") {
+		return l.callRet("i64", "jc_cookie_policy", llvm.Arg{Type: "i32", Val: kind[14:]}), nil
+	}
+	if strings.HasPrefix(kind, "sso_") {
+		if l.w.ClassRef("java/net/StdSocketOption") == nil {
+			l.w.mustClass("java/net/StdSocketOption")
+			l.w.mustClass("java/net/SocketOption")
+			l.w.mustClass("java/net/StandardSocketOptions")
+		}
+		return l.callRet("i64", "jc_sockopt", llvm.Arg{Type: "i32", Val: kind[4:]}), nil
+	}
+	if strings.HasPrefix(kind, "pf_") {
+		if l.w.ClassRef("java/net/StandardProtocolFamily") == nil {
+			l.w.mustClass("java/net/StandardProtocolFamily")
+			l.w.mustClass("java/net/ProtocolFamily")
+		}
+		return l.callRet("i64", "jc_protocol_family", llvm.Arg{Type: "i32", Val: kind[3:]}), nil
 	}
 	return "", fmt.Errorf("unknown static field intrinsic %q", kind)
 }

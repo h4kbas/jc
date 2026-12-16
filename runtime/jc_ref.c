@@ -117,10 +117,28 @@ static void GC_CALLBACK ref_cleanup_cb(void *obj, void *cd) {
   pthread_mutex_unlock(&g_ref_lock);
 }
 
+/* Phantom references become enqueueable once the referent has been
+   finalized.  Boehm's long link only clears after the object is reclaimed,
+   which conservative stack scanning can delay indefinitely on some targets. */
+static void notify_phantoms_finalized(void *obj) {
+  if (obj == NULL) return;
+  pthread_mutex_lock(&g_ref_lock);
+  for (jc_ref_node *n = g_ref_nodes; n != NULL; n = n->next) {
+    jc_ref *r = n->ref;
+    if (r == NULL || r->kind != JC_REF_PHANTOM ||
+        r->state != JC_REF_ACTIVE || r->cell == NULL) {
+      continue;
+    }
+    if (*(void *volatile *)r->cell == obj) clear_cell(r);
+  }
+  pthread_mutex_unlock(&g_ref_lock);
+}
+
 static void GC_CALLBACK java_finalize_cb(void *obj, void *cd) {
   if (obj == NULL || cd == NULL) return;
   void (*fn)(int64_t) = (void (*)(int64_t))cd;
   fn((int64_t)(intptr_t)obj);
+  notify_phantoms_finalized(obj);
 }
 #endif
 

@@ -1,5 +1,7 @@
 # jc
 
+[Public project board](https://aglio.xyz/b/Aao46_UP71LT6RweFCh_cFhZZhiDvji7)
+
 Java to native compiler: `javac` produces bytecode, `jc` lowers it to LLVM IR,
 `llc` emits an object file, and a small C runtime plus the platform linker build
 a standalone binary. Same idea as Rust: one frontend, many target triples.
@@ -42,6 +44,23 @@ make build
 Input can be a `.java` file (compiled with `javac --release 8` by default, or
 `-release <n>`), a `.class` file, a `.jar` (Main-Class from the manifest) or a
 directory of classes.
+
+### Check native compatibility
+
+`jc check` dry-runs native lowering without invoking LLVM and reports whether
+the reachable dependency closure is fully supported, or which JDK classes,
+methods, fields and bootstraps are missing:
+
+```sh
+./build/jc check examples/hello/Hello.java
+./build/jc check -release 21 -json myapp.jar
+```
+
+Exit status is 0 when fully supported, 1 when unsupported dependencies are
+found (including reflection-only methods that would become runtime-throwing
+stubs), and 2 for input or javac errors. The report includes application/JDK
+dependency counts, unsupported dependency names and the calling method, and
+recommends `jc bundle` when full JVM compatibility is required.
 
 ## How it works
 
@@ -182,26 +201,45 @@ Implemented as runtime intrinsics today:
   `ReferenceQueue` (`poll`/blocking `remove`/timed `remove`),
   `Object.finalize()` overrides and `System.gc`/`System.runFinalization`
 - `java.lang.System.getProperty`/`getenv`, `java.util.Objects.requireNonNull`
-- `java.util.Date`, `TimeZone`, `java.text.SimpleDateFormat` (numeric pattern
-  subset, format and parse), `java.text.DecimalFormat`/`NumberFormat`,
-  `Formatter` `%t` date/time conversions
+- `java.util.Date`, `TimeZone` (IANA tzdb transitions and POSIX future rules),
+  `GregorianCalendar`, `java.util.Locale`, `Currency`, `ResourceBundle`
+  (`PropertyResourceBundle`/`ListResourceBundle`/`Control`),
+  `java.text.Collator`/`RuleBasedCollator`/`CollationKey`,
+  `BreakIterator` (word/line/sentence/character), `DateFormatSymbols`,
+  `DecimalFormatSymbols`, CLDR locale data, `java.text.SimpleDateFormat`
+  (localized names, numeric pattern subset, format and parse),
+  `java.text.DecimalFormat`/`NumberFormat`, `Formatter` `%t` date/time conversions
 - `java.time`: `LocalDate`/`LocalTime`/`LocalDateTime`/`Instant`/`Duration`
   (of/parse/getters/plus/minus/compare/ISO toString), `Month`/`DayOfWeek`
   constants, `DateTimeFormatter.ofPattern` and the ISO formatter constants
-- TCP sockets: `Socket`, `ServerSocket`, socket `InputStream`/`OutputStream`
-  (usable with the `java.io` readers/writers), accept threads, `setSoTimeout`;
-  `InetAddress`; `URL`/`HttpURLConnection` HTTP/1.1 client (status, headers,
+- TCP/UDP sockets: `Socket`, `ServerSocket`, socket `InputStream`/`OutputStream`
+  (usable with the `java.io` readers/writers), accept threads, timeouts,
+  connect/bind, full socket options (`setTcpNoDelay`, `setReuseAddress`,
+  `setKeepAlive`, buffers, linger, traffic class, OOB inline,
+  `StandardSocketOptions`/`setOption`/`getOption`/`supportedOptions`),
+  IPv4/IPv6 and multicast (`DatagramSocket`, `DatagramPacket`,
+  `MulticastSocket`, `NetworkInterface`), Unix domain `SocketChannel`/
+  `ServerSocketChannel` with `StandardProtocolFamily.UNIX` and
+  `UnixDomainSocketAddress`; `InetAddress`/`Inet4Address`/`Inet6Address`;
+  `URL`/`HttpURLConnection` HTTP/1.1 client (status, headers,
   body, timeouts, error streams, 3xx redirects, HTTP proxies via system
   properties or `Proxy`/`Proxy.NO_PROXY`, chunked/de-chunked bodies, request
   bodies with streaming fixed-length and chunked uploads)
 - `java.nio` basics: `Paths`/`Files` (read/write/copy/move/delete,
-  `list`/`walk`/`find`/`lines`/`walkFileTree`, stream access, `relativize`),
-  charsets,
+  `list`/`walk`/`find`/`lines`/`walkFileTree`, stream access, path
+  normalization/resolve/relativize, `PathMatcher` glob/regex, symbolic links,
+  `BasicFileAttributes`/`PosixFileAttributes`/`DosFileAttributes`, POSIX
+  permissions, `FileTime`, attribute views, and the default polling
+  `WatchService`), `FileSystem`/`FileSystems`, charsets,
   `ByteBuffer` primitives and byte order, `java.util.Base64`
-- `java.util.zip` `CRC32`/`Adler32` checksums, `Deflater`/`Inflater` (inflate
-  handles all block types), `InflaterInputStream`/`GZIPInputStream` and
-  `ZipInputStream`/`ZipOutputStream`/`ZipEntry` and `ZipFile`/`JarFile`
-  random access (stored writes, stored/deflated reads)
+- `java.util.zip` `CRC32`/`Adler32` checksums, `Deflater`/`Inflater`
+  (levels/strategies/dictionaries, stored/fixed/dynamic Huffman),
+  `InflaterInputStream`/`GZIPInputStream`, `GZIPOutputStream`,
+  `CheckedInputStream`/`CheckedOutputStream`, `ZipInputStream`/
+  `ZipOutputStream`/`ZipEntry` (deflated or stored entries, zip64),
+  `ZipFile`/`JarFile` random access, and `JarInputStream`/`JarOutputStream`/
+  `JarEntry`/`Manifest`/`Attributes`; encrypted ZIP entries are rejected with
+  `ZipException` like the JDK
 - `java.util.Random` (JVM-compatible LCG), `Math.random`, `java.util.Scanner`
   (strings/files, delimiters, typed tokens)
 - `java.util.concurrent` subset: atomics, `ReentrantLock`/`ReadWriteLock`,

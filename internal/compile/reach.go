@@ -80,6 +80,16 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 	}
 
+	hookUnsafeIntrinsic := func(sym string) {
+		switch sym {
+		case "jc_unsafe_allocateInstance", "jc_unsafe_ensureClassInitialized",
+			"jc_unsafe_shouldBeInitialized":
+			ensureAllClassInit()
+		case "jc_unsafe_defineClass":
+			w.reflection = true
+		}
+	}
+
 	markConstantPlan := func(plan *constantBootstrapPlan) {
 		switch plan.Kind {
 		case "primitiveClass":
@@ -102,11 +112,21 @@ func (w *World) Reachable(entry *MethodInfo) error {
 					w.mustClass(req)
 				}
 				hookCollectionIntrinsic(intr.Sym)
-				if strings.HasPrefix(intr.Sym, "jc_reflect_") {
+				hookUnsafeIntrinsic(intr.Sym)
+				if strings.HasPrefix(intr.Sym, "jc_reflect_") ||
+					strings.HasPrefix(intr.Sym, "jc_class_getAnnotation") ||
+					strings.HasPrefix(intr.Sym, "jc_class_getAnnotated") ||
+					strings.HasPrefix(intr.Sym, "jc_member_getAnnotation") ||
+					strings.HasPrefix(intr.Sym, "jc_member_getAnnotated") ||
+					strings.HasPrefix(intr.Sym, "jc_annotated_") {
 					w.reflection = true
 				}
 				if strings.HasPrefix(intr.Sym, "jc_ser_") {
 					w.serialization = true
+				}
+				if strings.HasPrefix(intr.Sym, "jc_rb_") {
+					w.needsResources = true
+					w.reflection = true
 				}
 				switch intr.Sym {
 				case "jc_thread_start":
@@ -148,6 +168,11 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 	}
 
+	if len(w.annoEnumClasses) > 0 {
+		for _, en := range w.annoEnumClasses {
+			addInit(en)
+		}
+	}
 	add(entry)
 	if entry != nil {
 		addInit(entry.Owner)
@@ -173,6 +198,31 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		if mi, ok := ci.Methods["close()V"]; ok && !mi.Static && !mi.Abstract &&
 			mi.M != nil && mi.M.AccessFlags&classfile.AccPrivate == 0 {
 			add(mi)
+		}
+	}
+	// Runtime callback hooks (Authenticator, CookieHandler/CookieStore/
+	// CookiePolicy, ProxySelector) dispatch through internal interfaces.
+	for _, sig := range []string{
+		"getPasswordAuthentication()Ljava/net/PasswordAuthentication;",
+		"get(Ljava/net/URI;Ljava/util/Map;)Ljava/util/Map;",
+		"put(Ljava/net/URI;Ljava/util/Map;)V",
+		"select(Ljava/net/URI;)Ljava/util/List;",
+		"connectFailed(Ljava/net/URI;Ljava/net/SocketAddress;Ljava/io/IOException;)V",
+		"shouldAccept(Ljava/net/URI;Ljava/net/HttpCookie;)Z",
+		"add(Ljava/net/URI;Ljava/net/HttpCookie;)V",
+		"get(Ljava/net/URI;)Ljava/util/List;",
+		"getCookies()Ljava/util/List;",
+		"remove(Ljava/net/URI;Ljava/net/HttpCookie;)Z",
+		"removeAll()V",
+	} {
+		for _, name := range w.Order {
+			ci := w.Classes[name]
+			if ci.CF == nil || ci.Methods == nil {
+				continue
+			}
+			if mi, ok := ci.Methods[sig]; ok && !mi.Static && !mi.Abstract {
+				add(mi)
+			}
 		}
 	}
 	for _, pm := range w.ProxyMethods {
@@ -219,6 +269,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 					}
 					if intr := w.intrinsicFor(owner, name, desc); intr != nil {
 						hookCollectionIntrinsic(intr.Sym)
+						hookUnsafeIntrinsic(intr.Sym)
 						if strings.HasPrefix(intr.Sym, "jc_reflect_") {
 							w.reflection = true
 						}
@@ -231,7 +282,8 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							strings.HasPrefix(intr.Sym, "jc_props") ||
 							strings.HasPrefix(intr.Sym, "jc_service") ||
 							strings.HasPrefix(intr.Sym, "jc_charset") ||
-							strings.Contains(intr.Sym, "charset") {
+							strings.Contains(intr.Sym, "charset") ||
+							strings.HasPrefix(intr.Sym, "jc_rb_") {
 							w.needsResources = true
 							if strings.HasPrefix(intr.Sym, "jc_charset") ||
 								strings.HasPrefix(intr.Sym, "jc_str_getbytes_charset") ||
@@ -255,6 +307,12 @@ func (w *World) Reachable(entry *MethodInfo) error {
 									}
 								}
 							}
+						}
+						if strings.HasPrefix(intr.Sym, "jc_rb_") {
+							// ResourceBundle instantiates bundles and invokes
+							// getContents/handleGetObject/Control hooks through
+							// the reflection table.
+							w.reflection = true
 						}
 						if intr.Sym == "jc_exec_submit" {
 							addImpls("call", "()Ljava/lang/Object;")
@@ -324,7 +382,15 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							strings.HasPrefix(intr.Sym, "jc_class_getAnnotations") ||
 							strings.HasPrefix(intr.Sym, "jc_member_getAnnotation") ||
 							strings.HasPrefix(intr.Sym, "jc_member_isAnnotationPresent") ||
-							strings.HasPrefix(intr.Sym, "jc_member_getAnnotations") {
+							strings.HasPrefix(intr.Sym, "jc_member_getAnnotations") ||
+							strings.HasPrefix(intr.Sym, "jc_class_getAnnotated") ||
+							strings.HasPrefix(intr.Sym, "jc_member_getAnnotated") ||
+							strings.HasPrefix(intr.Sym, "jc_annotated_") ||
+							strings.HasPrefix(intr.Sym, "jc_type_") ||
+							strings.HasPrefix(intr.Sym, "jc_parameterized_") ||
+							strings.HasPrefix(intr.Sym, "jc_wildcard_") ||
+							strings.HasPrefix(intr.Sym, "jc_generic_array_") ||
+							strings.HasPrefix(intr.Sym, "jc_typevar_") {
 							w.reflection = true
 						}
 						if intr.Sym == "jc_proxy_new_instance" || intr.Sym == "jc_proxy_new" {

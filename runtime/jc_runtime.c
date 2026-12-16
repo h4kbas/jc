@@ -32,6 +32,14 @@ jc_class *jc_class_for_name(const char *name) {
   return NULL;
 }
 
+int32_t jc_is_class_ptr(int64_t p) {
+  if (p == 0) return 0;
+  for (int32_t i = 0; i < g_class_count; i++) {
+    if ((int64_t)(intptr_t)g_classes[i] == p) return 1;
+  }
+  return 0;
+}
+
 static jc_class *g_npe, *g_aioobe, *g_arith, *g_cce, *g_negarr, *g_throwable;
 static jc_class *g_string, *g_sb, *g_printstream;
 static jc_class *g_integer, *g_long, *g_short, *g_byte, *g_floatbox, *g_doublebox, *g_boolean, *g_character;
@@ -742,11 +750,16 @@ static int builtin_implements(jc_class *k, jc_class *iface) {
   if (strcmp(c, "java/util/concurrent/ExecutorCompletionService") == 0) {
     return strcmp(i, "java/util/concurrent/CompletionService") == 0;
   }
+  if (strcmp(c, "jc/CookieStoreImpl") == 0 && strcmp(i, "java/net/CookieStore") == 0) return 1;
+  if (strcmp(c, "jc/CookiePolicyImpl") == 0 && strcmp(i, "java/net/CookiePolicy") == 0) return 1;
   if (strcmp(c, "java/lang/String") == 0) return seq || cmpable;
   if (strcmp(c, "java/nio/CharBuffer") == 0) {
     return seq || cmpable || strcmp(i, "java/lang/Appendable") == 0;
   }
   if (strcmp(c, "java/nio/charset/Charset") == 0) return cmpable;
+  if (strcmp(c, "java/text/Collator") == 0 || strcmp(c, "java/text/RuleBasedCollator") == 0) {
+    return strcmp(i, "java/util/Comparator") == 0;
+  }
   if (strcmp(c, "java/lang/StringBuilder") == 0 || strcmp(c, "java/lang/StringBuffer") == 0) return seq;
   if (strcmp(c, "java/lang/Integer") == 0 || strcmp(c, "java/lang/Long") == 0 ||
       strcmp(c, "java/lang/Short") == 0 || strcmp(c, "java/lang/Byte") == 0 ||
@@ -777,6 +790,71 @@ static int builtin_implements(jc_class *k, jc_class *iface) {
       strcmp(c, "java/time/DayOfWeek") == 0) {
     return cmpable;
   }
+  int isAT = strcmp(i, "java/lang/reflect/AnnotatedType") == 0;
+  int isAE = strcmp(i, "java/lang/reflect/AnnotatedElement") == 0;
+  if (strcmp(c, "jc/AnnotatedArrayTypeImpl") == 0) {
+    return strcmp(i, "java/lang/reflect/AnnotatedArrayType") == 0 || isAT || isAE;
+  }
+  if (strcmp(c, "jc/AnnotatedParameterizedTypeImpl") == 0) {
+    return strcmp(i, "java/lang/reflect/AnnotatedParameterizedType") == 0 || isAT || isAE;
+  }
+  if (strcmp(c, "jc/AnnotatedTypeVariableImpl") == 0) {
+    return strcmp(i, "java/lang/reflect/AnnotatedTypeVariable") == 0 || isAT || isAE;
+  }
+  if (strcmp(c, "jc/AnnotatedWildcardTypeImpl") == 0) {
+    return strcmp(i, "java/lang/reflect/AnnotatedWildcardType") == 0 || isAT || isAE;
+  }
+  if (strcmp(c, "jc/AnnotatedTypeImpl") == 0) return isAT || isAE;
+  int isType = strcmp(i, "java/lang/reflect/Type") == 0;
+  if (strcmp(c, "jc/ParameterizedTypeImpl") == 0) {
+    return strcmp(i, "java/lang/reflect/ParameterizedType") == 0 || isType;
+  }
+  if (strcmp(c, "jc/GenericArrayTypeImpl") == 0) {
+    return strcmp(i, "java/lang/reflect/GenericArrayType") == 0 || isType;
+  }
+  if (strcmp(c, "jc/WildcardTypeImpl") == 0) {
+    return strcmp(i, "java/lang/reflect/WildcardType") == 0 || isType;
+  }
+  if (strcmp(c, "jc/TypeVariableImpl") == 0) {
+    return strcmp(i, "java/lang/reflect/TypeVariable") == 0 || isType;
+  }
+  if (strcmp(c, "java/lang/Class") == 0) {
+    return isType || isAE || strcmp(i, "java/lang/reflect/GenericDeclaration") == 0 ||
+           strcmp(i, "java/lang/reflect/Type") == 0 ||
+           strcmp(i, "java/io/Serializable") == 0;
+  }
+  if (strcmp(c, "java/lang/reflect/Method") == 0 ||
+      strcmp(c, "java/lang/reflect/Constructor") == 0) {
+    return isAE || strcmp(i, "java/lang/reflect/GenericDeclaration") == 0 ||
+           strcmp(i, "java/lang/reflect/Executable") == 0 ||
+           strcmp(i, "java/lang/reflect/Member") == 0 ||
+           strcmp(i, "java/lang/reflect/AnnotatedElement") == 0;
+  }
+  if (strcmp(c, "java/lang/reflect/Field") == 0) {
+    return isAE || strcmp(i, "java/lang/reflect/Member") == 0 ||
+           strcmp(i, "java/lang/reflect/AnnotatedElement") == 0;
+  }
+  if (strcmp(c, "java/net/StdSocketOption") == 0) {
+    return strcmp(i, "java/net/SocketOption") == 0;
+  }
+  if (strcmp(c, "java/net/StandardProtocolFamily") == 0) {
+    return strcmp(i, "java/net/ProtocolFamily") == 0;
+  }
+  if (strcmp(c, "java/nio/channels/SocketChannel") == 0) {
+    return strcmp(i, "java/nio/channels/Channel") == 0 ||
+           strcmp(i, "java/nio/channels/NetworkChannel") == 0 ||
+           strcmp(i, "java/nio/channels/ReadableByteChannel") == 0 ||
+           strcmp(i, "java/nio/channels/WritableByteChannel") == 0 ||
+           strcmp(i, "java/nio/channels/ByteChannel") == 0 ||
+           strcmp(i, "java/io/Closeable") == 0 ||
+           strcmp(i, "java/lang/AutoCloseable") == 0;
+  }
+  if (strcmp(c, "java/nio/channels/ServerSocketChannel") == 0) {
+    return strcmp(i, "java/nio/channels/Channel") == 0 ||
+           strcmp(i, "java/nio/channels/NetworkChannel") == 0 ||
+           strcmp(i, "java/io/Closeable") == 0 ||
+           strcmp(i, "java/lang/AutoCloseable") == 0;
+  }
   return 0;
 }
 
@@ -788,6 +866,15 @@ int64_t jc_checkcast(int64_t obj, jc_class *k) {
 int32_t jc_instanceof(int64_t obj, jc_class *k) {
   if (obj == 0) return 0;
   if (k == NULL) return 0;
+  if (jc_is_class_object(obj)) {
+    if (strcmp(k->name, "java/lang/Object") == 0) return 1;
+    jc_class *ck = jc_class_for_name("java/lang/Class");
+    if (ck == NULL) return 0;
+    for (jc_class *cc = ck; cc; cc = cc->super) {
+      if (cc == k || iface_is(cc, k)) return 1;
+    }
+    return builtin_implements(ck, k);
+  }
   jc_class *c = ((jc_object *)(intptr_t)obj)->klass;
   if (strcmp(k->name, "java/lang/Object") == 0) return 1;
   if (k->kind == JC_KIND_ARRAY) {
@@ -808,6 +895,10 @@ static int32_t natural_compare(int64_t a, int64_t b);
 static int32_t w_cmp_natural(int64_t self, int64_t a, int64_t b) {
   (void)self;
   return natural_compare(a, b);
+}
+
+static int32_t w_cmp_collator(int64_t self, int64_t a, int64_t b) {
+  return jc_collator_compare(self, a, b);
 }
 
 static int32_t w_cmp_reverse(int64_t self, int64_t a, int64_t b) {
@@ -1037,6 +1128,10 @@ static int64_t w_map_entrySet(int64_t m) { return jc_map_entrySet(m); }
 static void w_threadgroup_uncaught(int64_t self, int64_t thread, int64_t exc) {
   jc_threadgroup_uncaughtException(self, thread, exc);
 }
+static int64_t w_path_compareTo(int64_t a, int64_t b) { return jc_path_compareTo(a, b); }
+static int64_t w_filetime_compareTo(int64_t a, int64_t b) { return jc_filetime_compareTo(a, b); }
+static int64_t w_principal_equals(int64_t a, int64_t b) { return jc_principal_equals(a, b); }
+static int64_t w_principal_hashCode(int64_t a) { return jc_principal_hashCode(a); }
 
 /* Native containers expose their JDK interfaces through this table. */
 static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name, const char *desc) {
@@ -1046,6 +1141,14 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
       strcmp(name, "uncaughtException") == 0 &&
       strcmp(desc, "(Ljava/lang/Thread;Ljava/lang/Throwable;)V") == 0) {
     if (strcmp(k->name, "java/lang/ThreadGroup") == 0) return (void *)w_threadgroup_uncaught;
+  }
+  if (strcmp(in, "java/lang/Comparable") == 0 && strcmp(name, "compareTo") == 0) {
+    if (strcmp(k->name, "java/nio/file/Path") == 0) return (void *)w_path_compareTo;
+    if (strcmp(k->name, "java/nio/file/attribute/FileTime") == 0) return (void *)w_filetime_compareTo;
+  }
+  if (strcmp(in, "java/lang/Object") == 0) {
+    if (strcmp(name, "equals") == 0 && strstr(k->name, "Principal")) return (void *)w_principal_equals;
+    if (strcmp(name, "hashCode") == 0 && strstr(k->name, "Principal")) return (void *)w_principal_hashCode;
   }
   int isMap = strcmp(in, "java/util/Map") == 0;
   int isList = strcmp(in, "java/util/List") == 0 || strcmp(in, "java/util/Collection") == 0;
@@ -1065,6 +1168,9 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
   if (strcmp(in, "java/util/Comparator") == 0 && strcmp(name, "compare") == 0) {
     if (strcmp(k->name, "java/util/Collections$ReverseComparator") == 0) return (void *)w_cmp_reverse;
     if (strcmp(k->name, "java/util/Collections$NaturalComparator") == 0) return (void *)w_cmp_natural;
+    if (strcmp(k->name, "java/text/Collator") == 0 || strcmp(k->name, "java/text/RuleBasedCollator") == 0) {
+      return (void *)w_cmp_collator;
+    }
   }
   if (strcmp(in, "java/util/Map$Entry") == 0) {
     if (strcmp(name, "getKey") == 0) return (void *)w_entry_getKey;
@@ -1620,12 +1726,6 @@ int64_t jc_str_toLowerCase(int64_t s) {
 
 int64_t jc_str_toLowerCase_locale(int64_t s, int64_t loc) { (void)loc; return jc_str_toLowerCase(s); }
 int64_t jc_str_toUpperCase_locale(int64_t s, int64_t loc) { (void)loc; return jc_str_toUpperCase(s); }
-
-int64_t jc_locale_root(void) {
-  static int64_t v;
-  if (!v) v = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/util/Locale"));
-  return v;
-}
 
 int64_t jc_str_toUpperCase(int64_t s) {
   jc_string *str = as_str(s);
@@ -3979,6 +4079,11 @@ int32_t jc_obj_hashCode(int64_t o) {
     if (strcmp(obj->klass->name, "java/math/BigInteger") == 0) return jc_bigint_hashCode(o);
     if (strcmp(obj->klass->name, "java/math/BigDecimal") == 0) return jc_bigdec_hashCode(o);
     if (strcmp(obj->klass->name, "java/math/MathContext") == 0) return jc_mathcontext_hashCode(o);
+    if (strcmp(obj->klass->name, "java/net/InetAddress") == 0 ||
+        strcmp(obj->klass->name, "java/net/Inet4Address") == 0 ||
+        strcmp(obj->klass->name, "java/net/Inet6Address") == 0) return jc_inet_hashCode(o);
+    if (strcmp(obj->klass->name, "java/net/NetworkInterface") == 0) return jc_ni_hashCode(o);
+    if (strcmp(obj->klass->name, "java/net/UnixDomainSocketAddress") == 0) return jc_unixaddr_hashCode(o);
   }
   return (int32_t)((uint64_t)o >> 4);
 }
@@ -3994,6 +4099,18 @@ int32_t jc_obj_equals(int64_t a, int64_t b) {
     if (strcmp(x->klass->name, "java/math/BigInteger") == 0) return jc_bigint_equals(a, b);
     if (strcmp(x->klass->name, "java/math/BigDecimal") == 0) return jc_bigdec_equals(a, b);
     if (strcmp(x->klass->name, "java/math/MathContext") == 0) return jc_mathcontext_equals(a, b);
+    if (strncmp(x->klass->name, "jc/Anno$", 8) == 0) return (int32_t)jc_anno_equals(a, b);
+    if (strcmp(x->klass->name, "java/net/InetAddress") == 0 ||
+        strcmp(x->klass->name, "java/net/Inet4Address") == 0 ||
+        strcmp(x->klass->name, "java/net/Inet6Address") == 0) {
+      const char *yn = y->klass->name;
+      if (strcmp(yn, "java/net/InetAddress") == 0 ||
+          strcmp(yn, "java/net/Inet4Address") == 0 ||
+          strcmp(yn, "java/net/Inet6Address") == 0) return jc_inet_equals(a, b);
+      return 0;
+    }
+    if (strcmp(x->klass->name, "java/net/NetworkInterface") == 0) return jc_ni_equals(a, b);
+    if (strcmp(x->klass->name, "java/net/UnixDomainSocketAddress") == 0) return jc_unixaddr_equals(a, b);
   }
   return 0;
 }
@@ -4124,8 +4241,42 @@ static int64_t box_to_string(jc_object *obj) {
   return jc_string_from_utf8(buf, (int32_t)strlen(buf));
 }
 
+static jc_class *registered_class_object(int64_t o) {
+  for (int32_t i = 0; i < g_class_count; i++) {
+    if ((int64_t)(intptr_t)g_classes[i] == o) return g_classes[i];
+  }
+  return NULL;
+}
+
+int32_t jc_is_class_object(int64_t o) {
+  return o != 0 && registered_class_object(o) != NULL;
+}
+
 int64_t jc_obj_toString(int64_t o) {
   if (o == 0) return jc_string_from_utf8("null", 4);
+  jc_class *co = registered_class_object(o);
+  if (co != NULL) {
+    const char *name = co->name;
+    // Build a dotted name. Array descriptors stay in descriptor form.
+    char buf[512];
+    size_t n = 0;
+    if (strcmp(name, "void") == 0 || strcmp(name, "int") == 0 || strcmp(name, "long") == 0 ||
+        strcmp(name, "short") == 0 || strcmp(name, "byte") == 0 || strcmp(name, "char") == 0 ||
+        strcmp(name, "boolean") == 0 || strcmp(name, "float") == 0 || strcmp(name, "double") == 0) {
+      n = (size_t)snprintf(buf, sizeof buf, "%s", name);
+    } else if (name[0] == '[') {
+      const char *prefix = "class ";
+      for (size_t i = 0; prefix[i] && n + 1 < sizeof buf; i++) buf[n++] = prefix[i];
+      for (size_t i = 0; name[i] && n + 1 < sizeof buf; i++)
+        buf[n++] = name[i] == '/' ? '.' : name[i];
+      buf[n] = '\0';
+    } else {
+      const char *prefix = (co->flags & 2) ? "interface " : "class ";
+      for (size_t i = 0; prefix[i] && n + 1 < sizeof buf; i++) buf[n++] = prefix[i];
+      for (size_t i = 0; name[i] && n + 1 < sizeof buf; i++) buf[n++] = name[i] == '/' ? '.' : name[i];
+    }
+    return jc_string_from_utf8(buf, (int32_t)n);
+  }
   jc_object *obj = (jc_object *)(intptr_t)o;
   if (g_string && obj->klass == g_string) return o;
   if (is_boxed(obj->klass)) return box_to_string(obj);
@@ -4137,6 +4288,11 @@ int64_t jc_obj_toString(int64_t o) {
   if (strcmp(obj->klass->name, "java/lang/StringBuilder") == 0 ||
       strcmp(obj->klass->name, "java/lang/StringBuffer") == 0) return jc_sb_to_string_of(o);
   if (strcmp(obj->klass->name, "java/io/StringWriter") == 0) return jc_writer_to_string_of(o);
+  if (strncmp(obj->klass->name, "jc/Anno$", 8) == 0) return jc_anno_toString(o);
+  if (strcmp(obj->klass->name, "jc/ParameterizedTypeImpl") == 0 ||
+      strcmp(obj->klass->name, "jc/GenericArrayTypeImpl") == 0 ||
+      strcmp(obj->klass->name, "jc/WildcardTypeImpl") == 0 ||
+      strcmp(obj->klass->name, "jc/TypeVariableImpl") == 0) return jc_type_toString(o);
   int32_t wk = wrapper_kind(o);
   if (wk != JC_WRAP_NONE) {
     if (wk == JC_WRAP_UNMOD_MAP || wk == JC_WRAP_SYNC_MAP) return jc_map_to_string(o);
@@ -4201,14 +4357,31 @@ int64_t jc_obj_toString(int64_t o) {
     return jc_zone_get_id(o);
   }
   if (strcmp(obj->klass->name, "java/nio/file/Path") == 0) return jc_path_toString(o);
+  if (strcmp(obj->klass->name, "java/nio/file/attribute/FileTime") == 0) return jc_filetime_toString(o);
+  if (strcmp(obj->klass->name, "java/nio/file/attribute/UserPrincipal") == 0 ||
+      strcmp(obj->klass->name, "java/nio/file/attribute/GroupPrincipal") == 0) return jc_principal_toString(o);
   if (strcmp(obj->klass->name, "java/net/URL") == 0) return jc_url_toString(o);
-  if (strcmp(obj->klass->name, "java/net/InetAddress") == 0) return jc_inet_toString(o);
+  if (strcmp(obj->klass->name, "java/net/URI") == 0) return jc_uri_toString(o);
+  if (strcmp(obj->klass->name, "java/net/InetAddress") == 0 ||
+      strcmp(obj->klass->name, "java/net/Inet4Address") == 0 ||
+      strcmp(obj->klass->name, "java/net/Inet6Address") == 0) return jc_inet_toString(o);
   if (strcmp(obj->klass->name, "java/net/Proxy") == 0) return jc_proxy_toString(o);
   if (strcmp(obj->klass->name, "java/net/InetSocketAddress") == 0) return jc_isaddr_toString(o);
+  if (strcmp(obj->klass->name, "java/net/HttpCookie") == 0) return jc_httpcookie_toString(o);
   if (strcmp(obj->klass->name, "java/io/ObjectStreamClass") == 0) return jc_ser_class_toString(o);
   if (strcmp(obj->klass->name, "java/io/ObjectStreamField") == 0) return jc_ser_field_toString(o);
+  if (strcmp(obj->klass->name, "java/net/NetworkInterface") == 0) return jc_ni_toString(o);
+  if (strcmp(obj->klass->name, "java/net/InterfaceAddress") == 0) return jc_ifaddr_toString(o);
+  if (strcmp(obj->klass->name, "java/net/UnixDomainSocketAddress") == 0) return jc_unixaddr_toString(o);
+  if (strcmp(obj->klass->name, "java/net/StdSocketOption") == 0) return jc_sockopt_name(o);
   if (strcmp(obj->klass->name, "java/time/Month") == 0) return jc_month_name(o);
   if (strcmp(obj->klass->name, "java/time/DayOfWeek") == 0) return jc_dow_name(o);
+  if (strcmp(obj->klass->name, "java/util/Locale") == 0) return jc_locale_toString(o);
+  if (strcmp(obj->klass->name, "java/util/Locale$Builder") == 0) return jc_locale_builder_toString(o);
+  if (strcmp(obj->klass->name, "java/util/Currency") == 0) return jc_currency_toString(o);
+  if (strcmp(obj->klass->name, "java/util/Calendar") == 0 ||
+      strcmp(obj->klass->name, "java/util/GregorianCalendar") == 0) return jc_calendar_toString(o);
+  if (strcmp(obj->klass->name, "java/util/TimeZone") == 0) return jc_timezone_getID(o);
   // vtable slot 0 is reserved for toString.
   if (obj->klass->vtable_len > 0 && obj->klass->vtable && obj->klass->vtable[0]) {
     int64_t (*fn)(int64_t) = (int64_t (*)(int64_t))obj->klass->vtable[0];
@@ -4221,6 +4394,10 @@ int64_t jc_obj_toString(int64_t o) {
 
 int64_t jc_obj_class(int64_t o) {
   if (o == 0) jc_throw_null();
+  if (jc_is_class_object(o)) {
+    jc_class *ck = jc_class_for_name("java/lang/Class");
+    return ck == NULL ? 0 : (int64_t)(intptr_t)ck;
+  }
   return (int64_t)(intptr_t)((jc_object *)(intptr_t)o)->klass;
 }
 
@@ -4562,6 +4739,18 @@ static int32_t key_equals(int64_t a, int64_t b) {
     if (strcmp(x->klass->name, "java/math/BigInteger") == 0) return jc_bigint_equals(a, b);
     if (strcmp(x->klass->name, "java/math/BigDecimal") == 0) return jc_bigdec_equals(a, b);
     if (strcmp(x->klass->name, "java/math/MathContext") == 0) return jc_mathcontext_equals(a, b);
+    if (strncmp(x->klass->name, "jc/Anno$", 8) == 0) return (int32_t)jc_anno_equals(a, b);
+    if (strcmp(x->klass->name, "java/net/InetAddress") == 0 ||
+        strcmp(x->klass->name, "java/net/Inet4Address") == 0 ||
+        strcmp(x->klass->name, "java/net/Inet6Address") == 0) {
+      const char *yn = y->klass->name;
+      if (strcmp(yn, "java/net/InetAddress") == 0 ||
+          strcmp(yn, "java/net/Inet4Address") == 0 ||
+          strcmp(yn, "java/net/Inet6Address") == 0) return jc_inet_equals(a, b);
+      return 0;
+    }
+    if (strcmp(x->klass->name, "java/net/NetworkInterface") == 0) return jc_ni_equals(a, b);
+    if (strcmp(x->klass->name, "java/net/UnixDomainSocketAddress") == 0) return jc_unixaddr_equals(a, b);
   }
   return 0;
 }
@@ -5595,6 +5784,15 @@ void jc_ensure_class(jc_class *k) {
     jc_throw(wrapped);
     return;
   }
+}
+
+int32_t jc_class_should_initialize(jc_class *k) {
+  if (k == NULL || k->init == NULL) return 0;
+  jc_init_rec *rec = init_rec_for(k);
+  pthread_mutex_lock(&rec->mu);
+  int32_t need = rec->state == JC_INIT_UNINITIALIZED;
+  pthread_mutex_unlock(&rec->mu);
+  return need;
 }
 
 void jc_throwable_init(int64_t obj, int64_t msg) {

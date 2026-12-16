@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/h4kbas/jc/internal/classfile"
@@ -16,11 +17,12 @@ type Loader struct {
 	Dirs  []string
 	Jars  []*zip.Reader
 	cache map[string]*classfile.Class
+	raw   map[string][]byte
 }
 
 // NewLoader opens every classpath entry.
 func NewLoader(paths []string) (*Loader, error) {
-	l := &Loader{cache: map[string]*classfile.Class{}}
+	l := &Loader{cache: map[string]*classfile.Class{}, raw: map[string][]byte{}}
 	for _, p := range paths {
 		st, err := os.Stat(p)
 		if err != nil {
@@ -53,6 +55,7 @@ func (l *Loader) Resolve(name string) (*classfile.Class, error) {
 				return nil, err
 			}
 			l.cache[name] = c
+			l.raw[name] = data
 			return c, nil
 		}
 	}
@@ -75,10 +78,55 @@ func (l *Loader) Resolve(name string) (*classfile.Class, error) {
 				return nil, err
 			}
 			l.cache[name] = c
+			l.raw[name] = data
 			return c, nil
 		}
 	}
 	return nil, fmt.Errorf("not on classpath")
+}
+
+// RawBytes returns the class-file bytes for a resolved classpath class.
+func (l *Loader) RawBytes(name string) ([]byte, bool) {
+	b, ok := l.raw[name]
+	return b, ok
+}
+
+// ClassNames lists every compiled class file available on the classpath.
+func (l *Loader) ClassNames() []string {
+	seen := map[string]bool{}
+	var out []string
+	addFile := func(rel string) {
+		rel = strings.TrimSuffix(rel, ".class")
+		name := strings.TrimPrefix(filepath.ToSlash(rel), "/")
+		if name == "" || name == "module-info" || strings.HasPrefix(name, "META-INF/") {
+			return
+		}
+		if !seen[name] {
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+	for _, d := range l.Dirs {
+		_ = filepath.Walk(d, func(p string, info os.FileInfo, err error) error {
+			if err != nil || info == nil || info.IsDir() || !strings.HasSuffix(p, ".class") {
+				return nil
+			}
+			rel, err := filepath.Rel(d, p)
+			if err == nil {
+				addFile(rel)
+			}
+			return nil
+		})
+	}
+	for _, zr := range l.Jars {
+		for _, f := range zr.File {
+			if !f.FileInfo().IsDir() && strings.HasSuffix(f.Name, ".class") {
+				addFile(f.Name)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // Resource is one non-class file found on the classpath.

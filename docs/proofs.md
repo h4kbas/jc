@@ -548,6 +548,33 @@ plain socket API. `setSoTimeout` maps to `SO_RCVTIMEO`. `TestCorpus/NetworkBasic
 compares against HotSpot and passes for windows-gnu, linux-musl and linux-gnu
 cross builds (compile-only for the non-host targets).
 
+## Socket options, IPv6, multicast and Unix domain sockets (W6)
+
+```
+$ ./build/jc build -release 16 -o opts testdata/corpus/SocketOptionsIpv6.java && ./opts
+v4=127.0.0.1 true true true
+v6=0:0:0:0:0:0:0:1 true 16 true false false
+...
+opt=true,-1,false,true
+ss=true,false,true,1200,0.0.0.0
+v6tcp=true true 0:0:0:0:0:0:0:1 true true
+u6=v6-dgram,0:0:0:0:0:0:0:1,16
+ni=true,true,true,true,true,true
+all=true
+```
+
+`InetAddress` stores the raw byte address and allocates `Inet4Address` or
+`Inet6Address`, with Java-formatted IPv6 text. `Socket`, `ServerSocket` and
+datagram sockets cache options before bind/connect and apply them with
+`setsockopt`; `StandardSocketOptions` values map to the same getter/setter
+surface on sockets and channels. `MulticastSocket` uses
+`IP_ADD_MEMBERSHIP`/`IPV6_JOIN_GROUP` and multicast TTL/loopback/interface
+options. `NetworkInterface` walks `getifaddrs`; `UnixDomainSocketAddress` and
+`StandardProtocolFamily.UNIX` drive `AF_UNIX` `SocketChannel` and
+`ServerSocketChannel` ByteBuffer I/O. `TestCorpus/SocketOptionsIpv6`,
+`TestCorpus/MulticastBasics` and `TestCorpus/UnixDomainSockets` compare
+against HotSpot.
+
 ## Concurrency breadth (W2 follow-up)
 
 ```
@@ -612,15 +639,22 @@ unmarked=true present=false
 field=field level=9 present=true
 ```
 
-The compiler parses `RuntimeVisibleAnnotations` on classes, methods and fields,
-loads the annotation interfaces, and generates one synthetic implementation per
-annotation type with a field per element and field-returning accessors plus
-`annotationType()`. A factory per occurrence fills the instance with declared
-values or the `AnnotationDefault` fallback (strings, primitives, `Class`
-constants and enum names; arrays and nested annotations are skipped). The
-runtime table maps `(kind, owner, member, annotation class)` to the factory and
-backs `getAnnotation`/`isAnnotationPresent`/`getAnnotations`.
-`TestCorpus/AnnotationBasics` compares with HotSpot.
+The compiler parses `RuntimeVisibleAnnotations`, `RuntimeInvisibleAnnotations`
+and both type-annotation attributes on classes, fields and methods, tracks the
+annotation type's `@Retention` (defaulting to CLASS) and `@Repeatable`
+container in metadata, and generates one synthetic implementation per annotation
+type with a field per element, field-returning accessors and `annotationType()`.
+A factory per occurrence fills the instance with declared values or the
+`AnnotationDefault` fallback, including primitives, strings, classes, enum
+constants, arrays and nested annotations. The runtime table records declaration
+and type-use entries with retention, target/type-path keys, and filters
+reflection to RUNTIME entries; `getAnnotationsByType` expands repeatable
+containers. Generic signatures are lowered into a type-node graph backing
+`AnnotatedType`, `AnnotatedArrayType`, `AnnotatedParameterizedType`,
+`AnnotatedTypeVariable` and `AnnotatedWildcardType` reflection on classes,
+fields, method/constructor parameters, return types, receivers, throws clauses
+and supertypes. `TestCorpus/AnnotationBasics` and
+`TestCorpus/AnnotationAdvanced` compare with HotSpot.
 
 ## HTTP client and InetAddress (W6)
 
@@ -1340,6 +1374,48 @@ BinaryOperator)` dispatches through a new `BinaryOperator` interface, and
 `Throwable.addSuppressed`/`getSuppressed` track suppressed exceptions in order, so try-with-resources close order matches HotSpot (`TestCorpus/SuppressedExceptions`).
 `TestCorpus/NioFiles` compares with HotSpot.
 
+## Filesystem semantics, attributes and watch service (W3)
+
+```
+$ ./build/jc build -o fsem testdata/corpus/FilesystemSemantics.java && ./fsem
+norm=a/c normUp=../b rel=../c/d
+parts=/,c,/a/b,3,b,b/c
+match=true,true,a/b/c,a/b/d,true
+caseEq=false globCase=false
+glob=true,false
+globDir=false,true,true
+brace=true,true,false
+separators=/,:,/
+copyMove=hello,false,true
+basic=5,true,false,false,false,true,basic,5,1000000000000,2000,1000000000
+posix=rw-------,rw-------,rw-------,true,true
+dosSupported=true
+dos=false,false,false,false
+dosSet=true,true,true,true
+dosReset=false,false
+dosAttr=true
+createDirs=java.nio.file.FileSystemException
+attr=5,rw-------
+link=true,sub/data.txt,true,true,true,false,hello,data.txt
+linkAttrs=true,false
+hidden=true,false
+uri=file,data.txt
+watchCreate=true,true,true
+watchDelete=true
+deleted=true done
+```
+
+`testdata/corpus/FilesystemSemantics.java` covers OS path normalization,
+relativization and case sensitivity (`Path` equality and glob matching),
+glob `**`, brace alternation and directory-aware `PathMatcher` behavior,
+POSIX permissions and `FileTime`, POSIX/DOS attributes including DOS setters
+and `setAttribute` where the host provider supports DOS views (Linux and
+Windows; macOS rejects them like HotSpot), `Files.createDirectories` error
+types, symbolic links with `LinkOption.NOFOLLOW_LINKS`, `Files.copy`/`move`
+options, attribute views, and polling `WatchService` create/delete events.
+`TestCorpus/FilesystemSemantics` requires byte-identical output with HotSpot
+on the host platform.
+
 ## Reflection types and arrays (W5)
 
 ```
@@ -2025,6 +2101,73 @@ the host runtime), `IdentityHashMap` reference equality, `LinkedHashMap`
 access order and `removeEldestEntry` LRU eviction, `ArrayDeque` capacity
 growth/null/exceptions/`descendingIterator`, and unmodifiable/synchronized
 wrappers (including their views and mutation failures).
+
+## sun.misc.Unsafe and jdk.internal.misc.Unsafe (W5)
+
+```
+$ ./build/jc build -release 21 -o /tmp/unsafe testdata/corpus/UnsafeBasics.java
+$ /tmp/unsafe
+addr=8 page=true
+const=16,4,8
+load=3,true,true,true,42.5
+loadOob=yes
+should=true
+alloc=1,0,0,null
+fields=42,1234567890123,via-unsafe
+raw=42,1234567890123,via-unsafe
+volatile=7
+ordered=8
+cas=true,false,8
+anda=8,13,100
+iarr=77,77
+oarr=obj,true
+barr=-54,-54
+mem=12345678,1122334455667788
+grown=1122334455667788
+staticBefore=true
+static=13 after=false
+staticSet=21
+laterBefore=true
+later-init
+laterAfter=false
+parked+fenced
+thrown=thrown
+unsafe-security
+```
+
+`TestCorpus/UnsafeBasics` compares every line with HotSpot (the only intentional
+layout difference is `ARRAY_OBJECT_INDEX_SCALE`: jc reference slots are 8 bytes
+rather than HotSpot's compressed 4-byte oops). Object/static field offsets come
+from the reflection field table and match jc's 8-byte slot layout; object raw
+accesses normalize field slots so compiled code sees consistent values, while
+array and native-address accesses use the exact element width. `park`/`unpark`
+use the thread mutex/condition variable with a binary permit, and
+`TestInternalUnsafe` exercises `jdk.internal.misc.Unsafe` directly (compiled
+with `--add-exports java.base/jdk.internal.misc=ALL-UNNAMED`) including
+bitwise/CAS variants, release/acquire accesses, `park`/`unpark` with a worker
+thread, `copySwapMemory` (including overlapping and invalid arguments),
+`getLoadAverage`, `isWritebackEnabled`, `objectFieldOffset(Class, String)` and
+`defineClass` validation (wrong name, corrupt bytes, duplicate definition) for
+a classpath class in the image.
+
+## Full java.net surface (W6)
+
+`testdata/corpus/JavaNetSurface.java` and
+`testdata/corpus/JavaNetHttpHooks.java` run the extended networking surface
+differentially against HotSpot:
+
+- URI component/raw getters, normalization, resolve/relativize, constructors,
+  equality/ordering, `toASCIIString` and `URISyntaxException` input/reason/index
+- IDN punycode encode/decode, file/jar/jrt URL handlers and `JarURLConnection`
+  accessors plus JRT module class reading, IPv4/IPv6 `InetAddress`/
+  `InetSocketAddress`, IPv6 loopback sockets, `NetworkInterface` and
+  `InterfaceAddress` lookups
+- `HttpCookie` parsing, `CookieManager` storage/request map, `ProxySelector.of`,
+  loopback HTTP Basic auth through a custom `Authenticator` with credential
+  caching, cookie persistence across connections and a custom `ProxySelector`
+  routing requests through a loopback HTTP proxy
+
+Both corpus programs match HotSpot stdout exactly.
 
 ## Nestmates and inner/enclosing metadata (W1)
 
