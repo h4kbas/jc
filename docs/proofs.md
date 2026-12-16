@@ -1979,6 +1979,24 @@ links clear). `TestReferencesAndFinalization` checks the whole lifecycle,
 including inherited finalizers, a blocking `ReferenceQueue.remove` on another
 thread, and manual `clear`/`enqueue`.
 
+## Exception and stack conformance
+
+`testdata/corpus/ExceptionConformance.java` runs differentially against
+HotSpot and covers recoverable repeated `StackOverflowError` (including a
+worker thread), deterministic `OutOfMemoryError` for arrays beyond the VM
+limit, helpful `NullPointerException` messages for field/array/invoke/
+throw/monitor sites, exact `ArrayIndexOutOfBoundsException`,
+`StringIndexOutOfBoundsException`, `NegativeArraySizeException`,
+`ClassCastException`, `ArrayStoreException` and `NumberFormatException`
+texts, multi-catch precise rethrow with finally, and finally completion paths.
+`TestExceptionHugeTable` builds a method with well over a thousand exception
+table entries and compares with HotSpot; `TestExceptionFinalizerSemantics`
+verifies finalizer exceptions are discarded, resurrection still works and an
+object is not finalized twice. Native entry stack checks raise
+`StackOverflowError` before the OS guard page, allocation failures and the VM
+array-size limit raise `OutOfMemoryError`, and the runtime bounds the GC heap
+by default (override with `JC_MAX_HEAP`).
+
 ## Bytecode verifier (W1)
 
 `internal/compile/verify.go` validates methods before lowering. For class-file

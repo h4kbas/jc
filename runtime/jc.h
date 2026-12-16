@@ -399,6 +399,8 @@ enum {
 
 /* initialization */
 void jc_init(void);
+void jc_stack_init_current(void);
+void jc_stack_check(void);
 void jc_exit(int32_t code);
 void jc_shutdown(void);
 void jc_run_caught(void (*fn)(int64_t), int64_t arg);
@@ -419,6 +421,10 @@ void *jc_multianewarray(jc_class *k, int32_t dims, const int32_t *lengths);
 void *jc_obj(int64_t obj);
 int32_t jc_arraylength(int64_t a);
 void jc_throw_index(int32_t idx, int32_t len);
+void jc_throw_negarr(int32_t len);
+void jc_throw_sioobe_index(int32_t idx, int32_t len);
+void jc_throw_sioobe_range(int32_t begin, int32_t end, int32_t len);
+void jc_check_array_store(int64_t arr, int64_t val);
 int64_t jc_arr_load(void *a, int32_t idx, int32_t kind);
 void jc_arr_store(void *a, int32_t idx, int64_t v, int32_t kind);
 
@@ -1272,11 +1278,11 @@ int64_t jc_obj_toString(int64_t o);
 /* exceptions */
 void jc_throw(int64_t obj);
 void jc_throw_null(void);
+void jc_throw_null_msg(const char *msg);
 void jc_throw_aioobe(void);
 void jc_throw_sioobe(const char *msg);
 void jc_throw_arith(void);
 void jc_throw_classcast(void);
-void jc_throw_negarr(void);
 int64_t jc_pending(void);
 int64_t jc_take_pending(void);
 void jc_throwable_init(int64_t obj, int64_t msg);
