@@ -1143,12 +1143,15 @@ func ensureRuntimeLib(o *options, t target) (string, error) {
 		obj := filepath.Join(objDir, strings.TrimSuffix(filepath.Base(src), ".c")+".o")
 		var args []string
 		if host {
-			args = []string{"-O2", "-c", src, "-o", obj, "-I" + runtimePaths()}
+			args = []string{"-O2", "-funwind-tables", "-c", src, "-o", obj, "-I" + runtimePaths()}
+			if !strings.Contains(t.Triple, "windows") {
+				args = append(args, "-fasynchronous-unwind-tables")
+			}
 			if inc, _ := gcPrefix(); inc != "" {
 				args = append(args, inc)
 			}
 		} else {
-			args = []string{"cc", "-target", t.Zig, "-O2", "-DJC_NO_GC", "-c", src, "-o", obj, "-I" + runtimePaths()}
+			args = []string{"cc", "-target", t.Zig, "-O2", "-funwind-tables", "-DJC_NO_GC", "-c", src, "-o", obj, "-I" + runtimePaths()}
 		}
 		runCmd(o, cc, args...)
 		objs = append(objs, obj)
@@ -1219,12 +1222,15 @@ func ensureRuntimeBitcode(o *options, t target) (string, error) {
 		obj := filepath.Join(objDir, strings.TrimSuffix(filepath.Base(src), ".c")+".bc")
 		var args []string
 		if host {
-			args = []string{"--target=" + t.Triple, "-O2", "-emit-llvm", "-c", src, "-o", obj, "-I" + runtimePaths()}
+			args = []string{"--target=" + t.Triple, "-O2", "-funwind-tables", "-emit-llvm", "-c", src, "-o", obj, "-I" + runtimePaths()}
+			if !strings.Contains(t.Triple, "windows") {
+				args = append(args, "-fasynchronous-unwind-tables")
+			}
 			if inc, _ := gcPrefix(); inc != "" {
 				args = append(args, inc)
 			}
 		} else {
-			args = []string{"cc", "-target", t.Zig, "-O2", "-DJC_NO_GC", "-emit-llvm", "-c", src, "-o", obj, "-I" + runtimePaths()}
+			args = []string{"cc", "-target", t.Zig, "-O2", "-funwind-tables", "-DJC_NO_GC", "-emit-llvm", "-c", src, "-o", obj, "-I" + runtimePaths()}
 		}
 		runCmd(o, cc, args...)
 		objs = append(objs, obj)

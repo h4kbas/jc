@@ -124,6 +124,8 @@ func lowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module, opts
 		l.storeVal(l.localPtr(slot), fmt.Sprintf("%%a%d", arg+i))
 		slot += mi.Sig.Params[i].Kind.Slots()
 	}
+	// Entry safepoint poll so long-running calls observe collector requests.
+	l.b.CallVoid("@jc_safepoint_poll")
 
 	if mi.M.AccessFlags&classfile.AccSynchronized != 0 {
 		mon := l.loadVal(l.localPtr(0))
@@ -689,12 +691,18 @@ func (l *lowerer) emit(in classfile.Instr) error {
 		pred := map[byte]string{classfile.OpIfeq: "eq", classfile.OpIfne: "ne", classfile.OpIflt: "slt",
 			classfile.OpIfge: "sge", classfile.OpIfgt: "sgt", classfile.OpIfle: "sle"}[op]
 		cond := l.b.Icmp(pred, "i32", a, "0")
+		if in.Off <= in.PC {
+			l.b.CallVoid("@jc_safepoint_poll")
+		}
 		l.b.CondBr(cond, l.label(in.Off), l.label(in.PC+in.Len))
 	case op >= classfile.OpIfIcmpeq && op <= classfile.OpIfIcmple:
 		a, c := l.trunc32(l.operand(before, 2)), l.trunc32(l.operand(before, 1))
 		pred := map[byte]string{classfile.OpIfIcmpeq: "eq", classfile.OpIfIcmpne: "ne", classfile.OpIfIcmplt: "slt",
 			classfile.OpIfIcmpge: "sge", classfile.OpIfIcmpgt: "sgt", classfile.OpIfIcmple: "sle"}[op]
 		cond := l.b.Icmp(pred, "i32", a, c)
+		if in.Off <= in.PC {
+			l.b.CallVoid("@jc_safepoint_poll")
+		}
 		l.b.CondBr(cond, l.label(in.Off), l.label(in.PC+in.Len))
 	case op == classfile.OpIfAcmpeq || op == classfile.OpIfAcmpne:
 		a, c := l.operand(before, 2), l.operand(before, 1)
@@ -703,6 +711,9 @@ func (l *lowerer) emit(in classfile.Instr) error {
 			pred = "ne"
 		}
 		cond := l.b.Icmp(pred, "i64", a, c)
+		if in.Off <= in.PC {
+			l.b.CallVoid("@jc_safepoint_poll")
+		}
 		l.b.CondBr(cond, l.label(in.Off), l.label(in.PC+in.Len))
 	case op == classfile.OpIfnull || op == classfile.OpIfnonnull:
 		a := l.operand(before, 1)
@@ -711,8 +722,14 @@ func (l *lowerer) emit(in classfile.Instr) error {
 			pred = "ne"
 		}
 		cond := l.b.Icmp(pred, "i64", a, "0")
+		if in.Off <= in.PC {
+			l.b.CallVoid("@jc_safepoint_poll")
+		}
 		l.b.CondBr(cond, l.label(in.Off), l.label(in.PC+in.Len))
 	case op == classfile.OpGoto || op == classfile.OpGotoW:
+		if in.Off <= in.PC {
+			l.b.CallVoid("@jc_safepoint_poll")
+		}
 		l.b.Br(l.label(in.Off))
 	case op == classfile.OpTableswitch:
 		key := l.trunc32(l.operand(before, 1))
@@ -722,6 +739,18 @@ func (l *lowerer) emit(in classfile.Instr) error {
 			fmt.Fprintf(&sb, "\n    i32 %d, label %%%s", int64(in.Low)+int64(i), l.label(t))
 		}
 		sb.WriteString("\n  ]")
+		lp := false
+		for _, t := range in.Jmp {
+			if t <= in.PC {
+				lp = true
+			}
+		}
+		if in.Def <= in.PC {
+			lp = true
+		}
+		if lp {
+			l.b.CallVoid("@jc_safepoint_poll")
+		}
 		l.b.RawTerm(sb.String())
 	case op == classfile.OpLookupswitch:
 		key := l.trunc32(l.operand(before, 1))
@@ -731,6 +760,15 @@ func (l *lowerer) emit(in classfile.Instr) error {
 			fmt.Fprintf(&sb, "\n    i32 %d, label %%%s", in.Key[i], l.label(t))
 		}
 		sb.WriteString("\n  ]")
+		lp := in.Def <= in.PC
+		for _, t := range in.Jmp {
+			if t <= in.PC {
+				lp = true
+			}
+		}
+		if lp {
+			l.b.CallVoid("@jc_safepoint_poll")
+		}
 		l.b.RawTerm(sb.String())
 
 	// ---------------------------------------------------------- returns

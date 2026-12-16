@@ -405,6 +405,9 @@ int64_t jc_refqueue_remove_timeout(int64_t self, int64_t millis) {
 
 void jc_system_gc(void) {
 #ifndef JC_NO_GC
+  /* Boehm GC performs its own stop-the-world pass.  Do not wrap it in an
+     asynchronous safepoint stop: a thread interrupted while holding the
+     collector or runtime locks would park here and deadlock the collection. */
   /* First pass finds unreachable objects and clears weak/soft links.
      Finalizers run afterwards; a second pass lets phantom long links clear
      once finalization is complete. */

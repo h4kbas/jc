@@ -219,6 +219,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_runtime_removeShutdownHook", "i32", []string{"i64", "i64"}},
 		{"jc_system_gc", "void", nil},
 		{"jc_system_runFinalization", "void", nil},
+		{"jc_safepoint_poll", "void", nil},
 		{"jc_ref_init_weak", "void", []string{"i64", "i64", "i64"}},
 		{"jc_ref_init_soft", "void", []string{"i64", "i64", "i64"}},
 		{"jc_ref_init_phantom", "void", []string{"i64", "i64", "i64"}},
