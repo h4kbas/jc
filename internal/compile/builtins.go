@@ -64,6 +64,8 @@ func init() {
 		"java/util/IllformedLocaleException": {Name: "java/util/IllformedLocaleException", Super: "java/lang/IllegalArgumentException", Size: 24},
 		"java/util/Calendar":                 {Name: "java/util/Calendar", Super: "java/lang/Object", Size: 16},
 		"java/util/GregorianCalendar":        {Name: "java/util/GregorianCalendar", Super: "java/util/Calendar", Size: 16},
+		"java/text/Normalizer":               {Name: "java/text/Normalizer", Super: "java/lang/Object", Size: 8},
+		"java/text/Normalizer$Form":          {Name: "java/text/Normalizer$Form", Super: "java/lang/Enum", Size: 24},
 		"java/text/Collator":                 {Name: "java/text/Collator", Super: "java/lang/Object", Size: 16},
 		"java/text/RuleBasedCollator":        {Name: "java/text/RuleBasedCollator", Super: "java/text/Collator", Size: 16},
 		"java/text/CollationKey":             {Name: "java/text/CollationKey", Super: "java/lang/Object", Size: 16},
@@ -780,27 +782,28 @@ var builtinDefs = map[string]builtinDef{
 	"float":                                 {Name: "float", Super: "java/lang/Object", Size: 8},
 	"double":                                {Name: "double", Super: "java/lang/Object", Size: 8},
 	"void":                                  {Name: "void", Super: "java/lang/Object", Size: 8},
-	"java/util/concurrent/CompletionException":  {Name: "java/util/concurrent/CompletionException", Super: "java/lang/RuntimeException", Size: 24},
-	"java/util/concurrent/ExecutionException":   {Name: "java/util/concurrent/ExecutionException", Super: "java/lang/Exception", Size: 24},
-	"java/lang/MatchException":                  {Name: "java/lang/MatchException", Super: "java/lang/RuntimeException", Size: 24},
-	"java/lang/NullPointerException":            {Name: "java/lang/NullPointerException", Super: "java/lang/RuntimeException", Size: 24},
-	"java/lang/ArithmeticException":             {Name: "java/lang/ArithmeticException", Super: "java/lang/RuntimeException", Size: 24},
-	"java/lang/ClassCastException":              {Name: "java/lang/ClassCastException", Super: "java/lang/RuntimeException", Size: 24},
-	"java/lang/NegativeArraySizeException":      {Name: "java/lang/NegativeArraySizeException", Super: "java/lang/RuntimeException", Size: 24},
-	"java/lang/ArrayStoreException":             {Name: "java/lang/ArrayStoreException", Super: "java/lang/RuntimeException", Size: 24},
-	"java/lang/IndexOutOfBoundsException":       {Name: "java/lang/IndexOutOfBoundsException", Super: "java/lang/RuntimeException", Size: 24},
-	"java/lang/ArrayIndexOutOfBoundsException":  {Name: "java/lang/ArrayIndexOutOfBoundsException", Super: "java/lang/IndexOutOfBoundsException", Size: 24},
-	"java/lang/StringIndexOutOfBoundsException": {Name: "java/lang/StringIndexOutOfBoundsException", Super: "java/lang/IndexOutOfBoundsException", Size: 24},
-	"java/lang/IllegalArgumentException":        {Name: "java/lang/IllegalArgumentException", Super: "java/lang/RuntimeException", Size: 24},
-	"java/lang/NumberFormatException":           {Name: "java/lang/NumberFormatException", Super: "java/lang/IllegalArgumentException", Size: 24},
-	"java/lang/IllegalStateException":           {Name: "java/lang/IllegalStateException", Super: "java/lang/RuntimeException", Size: 24},
-	"java/lang/IllegalMonitorStateException":    {Name: "java/lang/IllegalMonitorStateException", Super: "java/lang/RuntimeException", Size: 24},
-	"java/lang/UnsupportedOperationException":   {Name: "java/lang/UnsupportedOperationException", Super: "java/lang/RuntimeException", Size: 24},
-	"java/lang/StackOverflowError":              {Name: "java/lang/StackOverflowError", Super: "java/lang/Error", Size: 24},
-	"java/lang/OutOfMemoryError":                {Name: "java/lang/OutOfMemoryError", Super: "java/lang/Error", Size: 24},
-	"java/lang/AssertionError":                  {Name: "java/lang/AssertionError", Super: "java/lang/Error", Size: 24},
-	"java/lang/CloneNotSupportedException":      {Name: "java/lang/CloneNotSupportedException", Super: "java/lang/Exception", Size: 24},
-	"java/lang/InterruptedException":            {Name: "java/lang/InterruptedException", Super: "java/lang/Exception", Size: 24},
+	"java/util/concurrent/CompletionException":   {Name: "java/util/concurrent/CompletionException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/util/concurrent/ExecutionException":    {Name: "java/util/concurrent/ExecutionException", Super: "java/lang/Exception", Size: 24},
+	"java/lang/MatchException":                   {Name: "java/lang/MatchException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/NullPointerException":             {Name: "java/lang/NullPointerException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/ArithmeticException":              {Name: "java/lang/ArithmeticException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/ClassCastException":               {Name: "java/lang/ClassCastException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/NegativeArraySizeException":       {Name: "java/lang/NegativeArraySizeException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/ArrayStoreException":              {Name: "java/lang/ArrayStoreException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/IndexOutOfBoundsException":        {Name: "java/lang/IndexOutOfBoundsException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/ArrayIndexOutOfBoundsException":   {Name: "java/lang/ArrayIndexOutOfBoundsException", Super: "java/lang/IndexOutOfBoundsException", Size: 24},
+	"java/lang/StringIndexOutOfBoundsException":  {Name: "java/lang/StringIndexOutOfBoundsException", Super: "java/lang/IndexOutOfBoundsException", Size: 24},
+	"java/lang/String$CaseInsensitiveComparator": {Name: "java/lang/String$CaseInsensitiveComparator", Super: "java/lang/Object", Size: 8},
+	"java/lang/IllegalArgumentException":         {Name: "java/lang/IllegalArgumentException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/NumberFormatException":            {Name: "java/lang/NumberFormatException", Super: "java/lang/IllegalArgumentException", Size: 24},
+	"java/lang/IllegalStateException":            {Name: "java/lang/IllegalStateException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/IllegalMonitorStateException":     {Name: "java/lang/IllegalMonitorStateException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/UnsupportedOperationException":    {Name: "java/lang/UnsupportedOperationException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/StackOverflowError":               {Name: "java/lang/StackOverflowError", Super: "java/lang/Error", Size: 24},
+	"java/lang/OutOfMemoryError":                 {Name: "java/lang/OutOfMemoryError", Super: "java/lang/Error", Size: 24},
+	"java/lang/AssertionError":                   {Name: "java/lang/AssertionError", Super: "java/lang/Error", Size: 24},
+	"java/lang/CloneNotSupportedException":       {Name: "java/lang/CloneNotSupportedException", Super: "java/lang/Exception", Size: 24},
+	"java/lang/InterruptedException":             {Name: "java/lang/InterruptedException", Super: "java/lang/Exception", Size: 24},
 }
 
 func builtinClass(name string) (builtinDef, bool) {
@@ -816,6 +819,53 @@ var staticKinds = map[string]string{}
 func staticFieldIntrinsic(owner, name string) (kind string, ok bool) {
 	if k, ok := staticKinds[owner+"."+name]; ok {
 		return k, true
+	}
+	if owner == "java/lang/String" && name == "CASE_INSENSITIVE_ORDER" {
+		return "str_ci_cmp", true
+	}
+	if owner == "java/lang/Character" {
+		vals := map[string]int{
+			"MIN_RADIX": 2, "MAX_RADIX": 36, "MIN_VALUE": 0, "MAX_VALUE": 65535,
+			"SIZE": 16, "BYTES": 2,
+			"UNASSIGNED": 0, "UPPERCASE_LETTER": 1, "LOWERCASE_LETTER": 2,
+			"TITLECASE_LETTER": 3, "MODIFIER_LETTER": 4, "OTHER_LETTER": 5,
+			"NON_SPACING_MARK": 6, "ENCLOSING_MARK": 7, "COMBINING_SPACING_MARK": 8,
+			"DECIMAL_DIGIT_NUMBER": 9, "LETTER_NUMBER": 10, "OTHER_NUMBER": 11,
+			"SPACE_SEPARATOR": 12, "LINE_SEPARATOR": 13, "PARAGRAPH_SEPARATOR": 14,
+			"CONTROL": 15, "FORMAT": 16, "PRIVATE_USE": 18, "SURROGATE": 19,
+			"DASH_PUNCTUATION": 20, "START_PUNCTUATION": 21, "END_PUNCTUATION": 22,
+			"CONNECTOR_PUNCTUATION": 23, "OTHER_PUNCTUATION": 24, "MATH_SYMBOL": 25,
+			"CURRENCY_SYMBOL": 26, "MODIFIER_SYMBOL": 27, "OTHER_SYMBOL": 28,
+			"INITIAL_QUOTE_PUNCTUATION": 29, "FINAL_QUOTE_PUNCTUATION": 30,
+			"DIRECTIONALITY_UNDEFINED": -1, "DIRECTIONALITY_LEFT_TO_RIGHT": 0,
+			"DIRECTIONALITY_RIGHT_TO_LEFT": 1, "DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC": 2,
+			"DIRECTIONALITY_EUROPEAN_NUMBER": 3, "DIRECTIONALITY_EUROPEAN_NUMBER_SEPARATOR": 4,
+			"DIRECTIONALITY_EUROPEAN_NUMBER_TERMINATOR": 5, "DIRECTIONALITY_ARABIC_NUMBER": 6,
+			"DIRECTIONALITY_COMMON_NUMBER_SEPARATOR": 7, "DIRECTIONALITY_NONSPACING_MARK": 8,
+			"DIRECTIONALITY_BOUNDARY_NEUTRAL": 9, "DIRECTIONALITY_PARAGRAPH_SEPARATOR": 10,
+			"DIRECTIONALITY_SEGMENT_SEPARATOR": 11, "DIRECTIONALITY_WHITESPACE": 12,
+			"DIRECTIONALITY_OTHER_NEUTRALS": 13, "DIRECTIONALITY_LEFT_TO_RIGHT_EMBEDDING": 14,
+			"DIRECTIONALITY_LEFT_TO_RIGHT_OVERRIDE": 15, "DIRECTIONALITY_RIGHT_TO_LEFT_EMBEDDING": 16,
+			"DIRECTIONALITY_RIGHT_TO_LEFT_OVERRIDE": 17, "DIRECTIONALITY_POP_DIRECTIONAL_FORMAT": 18,
+			"DIRECTIONALITY_LEFT_TO_RIGHT_ISOLATE": 19, "DIRECTIONALITY_RIGHT_TO_LEFT_ISOLATE": 20,
+			"DIRECTIONALITY_FIRST_STRONG_ISOLATE": 21, "DIRECTIONALITY_POP_DIRECTIONAL_ISOLATE": 22,
+			"MIN_HIGH_SURROGATE": 0xD800, "MAX_HIGH_SURROGATE": 0xDBFF,
+			"MIN_LOW_SURROGATE": 0xDC00, "MAX_LOW_SURROGATE": 0xDFFF,
+			"MIN_SURROGATE": 0xD800, "MAX_SURROGATE": 0xDFFF,
+			"MIN_SUPPLEMENTARY_CODE_POINT": 0x10000, "MIN_CODE_POINT": 0,
+			"MAX_CODE_POINT": 0x10FFFF,
+		}
+		if v, ok := vals[name]; ok {
+			return fmt.Sprintf("lit_%d", v), true
+		}
+	}
+	if owner == "java/text/Normalizer$Form" {
+		// Normalizer.Form declaration order is NFD, NFC, NFKD, NFKC.
+		for i, n := range []string{"NFD", "NFC", "NFKD", "NFKC"} {
+			if name == n {
+				return fmt.Sprintf("normform_%d", i), true
+			}
+		}
 	}
 	switch owner + "." + name {
 	case "java/lang/System.out":
@@ -1209,8 +1259,8 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add(str, "concat", "(Ljava/lang/String;)Ljava/lang/String;", &Intrinsic{Sym: "jc_str_concat", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
 	add(str, "substring", "(I)Ljava/lang/String;", &Intrinsic{Sym: "jc_str_substring_from", Ret: "i64", Params: []string{"i64", "i32"}, Instance: true})
 	add(str, "substring", "(II)Ljava/lang/String;", &Intrinsic{Sym: "jc_str_substring", Ret: "i64", Params: []string{"i64", "i32", "i32"}, Instance: true})
-	add(str, "indexOf", "(I)I", &Intrinsic{Sym: "jc_str_indexOf_char", Ret: "i32", Params: []string{"i64", "i32", "i32"}, Instance: true, Extra: []string{"i32 0"}})
-	add(str, "indexOf", "(II)I", &Intrinsic{Sym: "jc_str_indexOf_char", Ret: "i32", Params: []string{"i64", "i32", "i32"}, Instance: true})
+	add(str, "indexOf", "(I)I", &Intrinsic{Sym: "jc_str_indexOf_codePoint", Ret: "i32", Params: []string{"i64", "i32", "i32"}, Instance: true, Extra: []string{"i32 0"}})
+	add(str, "indexOf", "(II)I", &Intrinsic{Sym: "jc_str_indexOf_codePoint", Ret: "i32", Params: []string{"i64", "i32", "i32"}, Instance: true})
 	add(str, "indexOf", "(Ljava/lang/String;)I", &Intrinsic{Sym: "jc_str_indexOf_str", Ret: "i32", Params: []string{"i64", "i64", "i32"}, Instance: true, Extra: []string{"i32 0"}})
 	add(str, "indexOf", "(Ljava/lang/String;I)I", &Intrinsic{Sym: "jc_str_indexOf_str", Ret: "i32", Params: []string{"i64", "i64", "i32"}, Instance: true})
 	add(str, "trim", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_str_trim", Ret: "i64", Params: []string{"i64"}, Instance: true})
@@ -1396,19 +1446,76 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/lang/Integer", "valueOf", "(Ljava/lang/String;)Ljava/lang/Integer;", &Intrinsic{Sym: "jc_int_valueOf_str", Ret: "i64", Params: []string{"i64"}})
 	add("java/lang/Long", "valueOf", "(Ljava/lang/String;)Ljava/lang/Long;", &Intrinsic{Sym: "jc_long_valueOf_str", Ret: "i64", Params: []string{"i64"}})
 	add("java/lang/Double", "toString", "(D)Ljava/lang/String;", &Intrinsic{Sym: "jc_double_to_string", Ret: "i64", Params: []string{"i64"}})
-	// Character classification and case conversion (ASCII via the C locale).
+	// Character classification and Unicode queries.
+	ch := "java/lang/Character"
 	for _, cc := range []struct{ name, sym string }{
 		{"isDigit", "jc_char_isDigit"}, {"isLetter", "jc_char_isLetter"},
 		{"isLetterOrDigit", "jc_char_isLetterOrDigit"}, {"isWhitespace", "jc_char_isWhitespace"},
-		{"isSpaceChar", "jc_char_isSpaceChar"}, {"isUpperCase", "jc_char_isUpperCase"},
-		{"isLowerCase", "jc_char_isLowerCase"}, {"isAlphabetic", "jc_char_isAlphabetic"},
+		{"isSpaceChar", "jc_char_isSpaceChar"}, {"isSpace", "jc_char_isSpace"},
+		{"isUpperCase", "jc_char_isUpperCase"}, {"isLowerCase", "jc_char_isLowerCase"},
+		{"isTitleCase", "jc_char_isTitleCase"}, {"isAlphabetic", "jc_char_isAlphabetic"},
+		{"isIdeographic", "jc_char_isIdeographic"}, {"isDefined", "jc_char_isDefined"},
 		{"isJavaIdentifierStart", "jc_char_isJavaIdentifierStart"},
 		{"isJavaIdentifierPart", "jc_char_isJavaIdentifierPart"},
-		{"toUpperCase", "jc_char_toUpperCase"}, {"toLowerCase", "jc_char_toLowerCase"},
+		{"isUnicodeIdentifierStart", "jc_char_isUnicodeIdentifierStart"},
+		{"isUnicodeIdentifierPart", "jc_char_isUnicodeIdentifierPart"},
+		{"isIdentifierIgnorable", "jc_char_isIdentifierIgnorable"},
+		{"isISOControl", "jc_char_isISOControl"}, {"isMirrored", "jc_char_isMirrored"},
+		{"isJavaLetter", "jc_char_isJavaLetter"},
+		{"isJavaLetterOrDigit", "jc_char_isJavaLetterOrDigit"},
+		{"isEmoji", "jc_char_isEmoji"}, {"isEmojiComponent", "jc_char_isEmojiComponent"},
+		{"isEmojiModifier", "jc_char_isEmojiModifier"},
+		{"isEmojiModifierBase", "jc_char_isEmojiModifierBase"},
+		{"isEmojiPresentation", "jc_char_isEmojiPresentation"},
+		{"isExtendedPictographic", "jc_char_isExtendedPictographic"},
 	} {
-		add("java/lang/Character", cc.name, "(C)Z", &Intrinsic{Sym: cc.sym, Ret: "i32", Params: []string{"i32"}})
-		add("java/lang/Character", cc.name, "(C)C", &Intrinsic{Sym: cc.sym, Ret: "i32", Params: []string{"i32"}})
+		add(ch, cc.name, "(C)Z", &Intrinsic{Sym: cc.sym, Ret: "i32", Params: []string{"i32"}})
+		add(ch, cc.name, "(I)Z", &Intrinsic{Sym: cc.sym, Ret: "i32", Params: []string{"i32"}})
 	}
+	for _, cc := range []struct{ name, sym string }{
+		{"toUpperCase", "jc_char_toUpperCase"}, {"toLowerCase", "jc_char_toLowerCase"},
+		{"toTitleCase", "jc_char_toTitleCase"},
+	} {
+		add(ch, cc.name, "(C)C", &Intrinsic{Sym: cc.sym, Ret: "i32", Params: []string{"i32"}})
+		add(ch, cc.name, "(I)I", &Intrinsic{Sym: cc.sym, Ret: "i32", Params: []string{"i32"}})
+	}
+	for _, cc := range []struct{ name, sym string }{
+		{"getType", "jc_char_getType"}, {"getNumericValue", "jc_char_getNumericValue"},
+	} {
+		add(ch, cc.name, "(C)I", &Intrinsic{Sym: cc.sym, Ret: "i32", Params: []string{"i32"}})
+		add(ch, cc.name, "(I)I", &Intrinsic{Sym: cc.sym, Ret: "i32", Params: []string{"i32"}})
+	}
+	add(ch, "getDirectionality", "(C)B", &Intrinsic{Sym: "jc_char_getDirectionality", Ret: "i32", Params: []string{"i32"}})
+	add(ch, "getDirectionality", "(I)B", &Intrinsic{Sym: "jc_char_getDirectionality", Ret: "i32", Params: []string{"i32"}})
+	add(ch, "digit", "(CI)I", &Intrinsic{Sym: "jc_char_digit", Ret: "i32", Params: []string{"i32", "i32"}})
+	add(ch, "digit", "(II)I", &Intrinsic{Sym: "jc_char_digit", Ret: "i32", Params: []string{"i32", "i32"}})
+	add(ch, "forDigit", "(II)C", &Intrinsic{Sym: "jc_char_forDigit", Ret: "i32", Params: []string{"i32", "i32"}})
+	add(ch, "hashCode", "(C)I", &Intrinsic{Sym: "jc_char_hashCode", Ret: "i32", Params: []string{"i32"}})
+	add(ch, "toString", "(I)Ljava/lang/String;", &Intrinsic{Sym: "jc_char_toString_cp", Ret: "i64", Params: []string{"i32"}, Requires: []string{"java/lang/IllegalArgumentException"}})
+	add(ch, "reverseBytes", "(C)C", &Intrinsic{Sym: "jc_char_reverseBytes", Ret: "i32", Params: []string{"i32"}})
+	add(ch, "isValidCodePoint", "(I)Z", &Intrinsic{Sym: "jc_char_isValidCodePoint", Ret: "i32", Params: []string{"i32"}})
+	add(ch, "isBmpCodePoint", "(I)Z", &Intrinsic{Sym: "jc_char_isBMPCodePoint", Ret: "i32", Params: []string{"i32"}})
+	add(ch, "isSupplementaryCodePoint", "(I)Z", &Intrinsic{Sym: "jc_char_isSupplementaryCodePoint", Ret: "i32", Params: []string{"i32"}})
+	add(ch, "isHighSurrogate", "(C)Z", &Intrinsic{Sym: "jc_char_isHighSurrogate", Ret: "i32", Params: []string{"i32"}})
+	add(ch, "isLowSurrogate", "(C)Z", &Intrinsic{Sym: "jc_char_isLowSurrogate", Ret: "i32", Params: []string{"i32"}})
+	add(ch, "isSurrogate", "(C)Z", &Intrinsic{Sym: "jc_char_isSurrogate", Ret: "i32", Params: []string{"i32"}})
+	add(ch, "isSurrogatePair", "(CC)Z", &Intrinsic{Sym: "jc_char_isSurrogatePair", Ret: "i32", Params: []string{"i32", "i32"}})
+	add(ch, "toCodePoint", "(CC)I", &Intrinsic{Sym: "jc_char_toCodePoint", Ret: "i32", Params: []string{"i32", "i32"}})
+	add(ch, "charCount", "(I)I", &Intrinsic{Sym: "jc_char_charCount", Ret: "i32", Params: []string{"i32"}})
+	add(ch, "highSurrogate", "(I)C", &Intrinsic{Sym: "jc_char_highSurrogate", Ret: "i32", Params: []string{"i32"}})
+	add(ch, "lowSurrogate", "(I)C", &Intrinsic{Sym: "jc_char_lowSurrogate", Ret: "i32", Params: []string{"i32"}})
+	add(ch, "toChars", "(I)[C", &Intrinsic{Sym: "jc_char_toChars", Ret: "i64", Params: []string{"i32"}, Requires: []string{"[C", "java/lang/IllegalArgumentException"}})
+	add(ch, "toChars", "(I[CI)I", &Intrinsic{Sym: "jc_char_toChars_into", Ret: "i32", Params: []string{"i32", "i64", "i32"}, Requires: []string{"java/lang/IllegalArgumentException"}})
+	add(ch, "codePointAt", "(Ljava/lang/CharSequence;I)I", &Intrinsic{Sym: "jc_char_codePointAt_seq", Ret: "i32", Params: []string{"i64", "i32"}, Requires: []string{"java/lang/StringIndexOutOfBoundsException"}})
+	add(ch, "codePointBefore", "(Ljava/lang/CharSequence;I)I", &Intrinsic{Sym: "jc_char_codePointBefore_seq", Ret: "i32", Params: []string{"i64", "i32"}, Requires: []string{"java/lang/StringIndexOutOfBoundsException"}})
+	add(ch, "codePointCount", "(Ljava/lang/CharSequence;II)I", &Intrinsic{Sym: "jc_char_codePointCount_seq", Ret: "i32", Params: []string{"i64", "i32", "i32"}, Requires: []string{"java/lang/StringIndexOutOfBoundsException"}})
+	add(ch, "offsetByCodePoints", "(Ljava/lang/CharSequence;II)I", &Intrinsic{Sym: "jc_char_offsetByCodePoints_seq", Ret: "i32", Params: []string{"i64", "i32", "i32"}, Requires: []string{"java/lang/StringIndexOutOfBoundsException"}})
+	add(ch, "codePointAt", "([CI)I", &Intrinsic{Sym: "jc_char_codePointAt_arr", Ret: "i32", Params: []string{"i64", "i32"}, Requires: []string{"java/lang/StringIndexOutOfBoundsException"}})
+	add(ch, "codePointAt", "([CII)I", &Intrinsic{Sym: "jc_char_codePointAt_arr_range", Ret: "i32", Params: []string{"i64", "i32", "i32"}, Requires: []string{"java/lang/StringIndexOutOfBoundsException"}})
+	add(ch, "codePointBefore", "([CI)I", &Intrinsic{Sym: "jc_char_codePointBefore_arr", Ret: "i32", Params: []string{"i64", "i32"}, Requires: []string{"java/lang/StringIndexOutOfBoundsException"}})
+	add(ch, "codePointBefore", "([CII)I", &Intrinsic{Sym: "jc_char_codePointBefore_arr_range", Ret: "i32", Params: []string{"i64", "i32", "i32"}, Requires: []string{"java/lang/StringIndexOutOfBoundsException"}})
+	add(ch, "codePointCount", "([CII)I", &Intrinsic{Sym: "jc_char_codePointCount_arr", Ret: "i32", Params: []string{"i64", "i32", "i32"}, Requires: []string{"java/lang/StringIndexOutOfBoundsException"}})
+	add(ch, "offsetByCodePoints", "([CIIII)I", &Intrinsic{Sym: "jc_char_offsetByCodePoints_arr", Ret: "i32", Params: []string{"i64", "i32", "i32", "i32", "i32"}, Requires: []string{"java/lang/StringIndexOutOfBoundsException"}})
 	add(str, "<init>", "([B)V", &Intrinsic{Sym: "jc_str_init_bytes", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
 	strCharsetReq := []string{"java/nio/charset/Charset", "java/nio/charset/StandardCharsets",
 		"java/io/UnsupportedEncodingException", "java/nio/charset/IllegalCharsetNameException",
@@ -1425,6 +1532,20 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/lang/String", "getBytes", "()[B", &Intrinsic{Sym: "jc_str_getbytes_utf8", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"[B"}})
 	add("java/lang/String", "getBytes", "(Ljava/lang/String;)[B", &Intrinsic{Sym: "jc_str_getbytes_charset", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: strCharsetReq})
 	add("java/lang/String", "codePointAt", "(I)I", &Intrinsic{Sym: "jc_str_codePointAt", Ret: "i32", Params: []string{"i64", "i32"}, Instance: true})
+	add(str, "codePointBefore", "(I)I", &Intrinsic{Sym: "jc_str_codePointBefore", Ret: "i32", Params: []string{"i64", "i32"}, Instance: true, Requires: []string{"java/lang/StringIndexOutOfBoundsException"}})
+	add(str, "codePointCount", "(II)I", &Intrinsic{Sym: "jc_str_codePointCount", Ret: "i32", Params: []string{"i64", "i32", "i32"}, Instance: true, Requires: []string{"java/lang/StringIndexOutOfBoundsException"}})
+	add(str, "offsetByCodePoints", "(II)I", &Intrinsic{Sym: "jc_str_offsetByCodePoints", Ret: "i32", Params: []string{"i64", "i32", "i32"}, Instance: true, Requires: []string{"java/lang/StringIndexOutOfBoundsException"}})
+	add(str, "<init>", "([III)V", &Intrinsic{Sym: "jc_str_init_codepoints", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true, Requires: []string{"java/lang/StringIndexOutOfBoundsException", "java/lang/IllegalArgumentException"}})
+	add(str, "<init>", "(Ljava/lang/StringBuilder;)V", &Intrinsic{Sym: "jc_str_init_seq", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add(str, "<init>", "(Ljava/lang/StringBuffer;)V", &Intrinsic{Sym: "jc_str_init_seq", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add(str, "copyValueOf", "([C)Ljava/lang/String;", &Intrinsic{Sym: "jc_string_from_chars", Ret: "i64", Params: []string{"i64"}})
+	add(str, "copyValueOf", "([CII)Ljava/lang/String;", &Intrinsic{Sym: "jc_string_from_chars_range", Ret: "i64", Params: []string{"i64", "i32", "i32"}})
+	add(str, "getChars", "(II[CI)V", &Intrinsic{Sym: "jc_str_getChars", Ret: "void", Params: []string{"i64", "i32", "i32", "i64", "i32"}, Instance: true, Requires: []string{"java/lang/StringIndexOutOfBoundsException"}})
+	add(str, "contentEquals", "(Ljava/lang/CharSequence;)Z", &Intrinsic{Sym: "jc_str_contentEquals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add(str, "contentEquals", "(Ljava/lang/StringBuffer;)Z", &Intrinsic{Sym: "jc_str_contentEquals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add(str, "compareToIgnoreCase", "(Ljava/lang/String;)I", &Intrinsic{Sym: "jc_str_compareToIgnoreCase", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add(str, "regionMatches", "(ZILjava/lang/String;II)Z", &Intrinsic{Sym: "jc_str_regionMatches", Ret: "i32", Params: []string{"i64", "i32", "i32", "i64", "i32", "i32"}, Instance: true})
+	add(str, "regionMatches", "(ILjava/lang/String;II)Z", &Intrinsic{Sym: "jc_str_regionMatches_nc", Ret: "i32", Params: []string{"i64", "i32", "i64", "i32", "i32"}, Instance: true})
 	add("java/lang/Float", "toString", "(F)Ljava/lang/String;", &Intrinsic{Sym: "jc_float_to_string", Ret: "i64", Params: []string{"i64"}})
 
 	// java.util.Arrays.fill / copyOf for the primitive and reference arrays we
@@ -1545,8 +1666,11 @@ func buildIntrinsics() map[string]*Intrinsic {
 
 	// String text APIs
 	lst(str, "contains", "(Ljava/lang/CharSequence;)Z", "jc_string_contains", "i32", "i64", "i64")
-	lst(str, "lastIndexOf", "(I)I", "jc_string_lastIndexOf_char", "i32", "i64", "i32")
+	lst(str, "lastIndexOf", "(I)I", "jc_str_lastIndexOf_codePoint", "i32", "i64", "i32", "i32")
+	m[intKey(str, "lastIndexOf", "(I)I")].Extra = []string{"i32 2147483647"}
+	add(str, "lastIndexOf", "(II)I", &Intrinsic{Sym: "jc_str_lastIndexOf_codePoint", Ret: "i32", Params: []string{"i64", "i32", "i32"}, Instance: true})
 	lst(str, "lastIndexOf", "(Ljava/lang/String;)I", "jc_string_lastIndexOf_str", "i32", "i64", "i64")
+	add(str, "lastIndexOf", "(Ljava/lang/String;I)I", &Intrinsic{Sym: "jc_string_lastIndexOf_str_from", Ret: "i32", Params: []string{"i64", "i64", "i32"}, Instance: true})
 	lst(str, "repeat", "(I)Ljava/lang/String;", "jc_string_repeat", "i64", "i64", "i32")
 	add(str, "split", "(Ljava/lang/String;)[Ljava/lang/String;", &Intrinsic{Sym: "jc_string_split", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/util/regex/Pattern", "java/util/regex/Matcher", "[Ljava/lang/String;"}})
 	add(str, "split", "(Ljava/lang/String;I)[Ljava/lang/String;", &Intrinsic{Sym: "jc_string_split_limit", Ret: "i64", Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: []string{"java/util/regex/Pattern", "java/util/regex/Matcher", "[Ljava/lang/String;"}})
@@ -6991,6 +7115,29 @@ func buildIntrinsics() map[string]*Intrinsic {
 	bim("preceding", "(I)I", "jc_bi_preceding", "i32", "i32")
 	bim("isBoundary", "(I)Z", "jc_bi_isBoundary", "i32", "i32")
 	bim("clone", "()Ljava/lang/Object;", "jc_bi_clone", "i64")
+
+	// java.text.Normalizer and java.text.Normalizer.Form
+	normReq := []string{"java/text/Normalizer", "java/text/Normalizer$Form"}
+	add("java/text/Normalizer", "normalize", "(Ljava/lang/CharSequence;Ljava/text/Normalizer$Form;)Ljava/lang/String;", &Intrinsic{Sym: "jc_normalizer_normalize", Ret: "i64", Params: []string{"i64", "i64"}, Requires: normReq})
+	add("java/text/Normalizer", "isNormalized", "(Ljava/lang/CharSequence;Ljava/text/Normalizer$Form;)Z", &Intrinsic{Sym: "jc_normalizer_isNormalized", Ret: "i32", Params: []string{"i64", "i64"}, Requires: normReq})
+	add("java/text/Normalizer$Form", "values", "()[Ljava/text/Normalizer$Form;", &Intrinsic{Sym: "jc_normalizer_form_values", Ret: "i64", Requires: []string{"[Ljava/text/Normalizer$Form;"}})
+	add("java/text/Normalizer$Form", "valueOf", "(Ljava/lang/String;)Ljava/text/Normalizer$Form;", &Intrinsic{Sym: "jc_normalizer_form_valueOf", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/text/Normalizer$Form", "java/lang/IllegalArgumentException"}})
+	add("java/text/Normalizer$Form", "name", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_enum_name", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/text/Normalizer$Form", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_enum_name", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/text/Normalizer$Form", "ordinal", "()I", &Intrinsic{Sym: "jc_enum_ordinal", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/text/Normalizer$Form", "compareTo", "(Ljava/lang/Enum;)I", &Intrinsic{Sym: "jc_enum_compareTo", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+
+	// java.lang.StringBuffer shares the StringBuilder backing layout and
+	// ABI; mirror its intrinsics with StringBuffer return descriptors.
+	for key, in := range m {
+		parts := strings.SplitN(key, "|", 3)
+		if len(parts) != 3 || parts[0] != "java/lang/StringBuilder" {
+			continue
+		}
+		desc := strings.ReplaceAll(parts[2], "Ljava/lang/StringBuilder;", "Ljava/lang/StringBuffer;")
+		copied := *in
+		m[intKey("java/lang/StringBuffer", parts[1], desc)] = &copied
+	}
 
 	return m
 }

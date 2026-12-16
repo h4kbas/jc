@@ -505,6 +505,18 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 	case "zone_short_ids":
 		return l.callRet("i64", "jc_zone_short_ids"), nil
 	}
+	if kind == "str_ci_cmp" {
+		if l.w.ClassRef("java/lang/String$CaseInsensitiveComparator") == nil {
+			l.w.mustClass("java/lang/String$CaseInsensitiveComparator")
+		}
+		return l.callRet("i64", "jc_string_ci_comparator"), nil
+	}
+	if strings.HasPrefix(kind, "normform_") {
+		if l.w.ClassRef("java/text/Normalizer$Form") == nil {
+			l.w.mustClass("java/text/Normalizer$Form")
+		}
+		return l.callRet("i64", "jc_normalizer_form", llvm.Arg{Type: "i32", Val: kind[9:]}), nil
+	}
 	if strings.HasPrefix(kind, "fsenum_") {
 		return l.callRet("i64", "jc_fs_enum", llvm.Arg{Type: "i32", Val: kind[7:]}), nil
 	}

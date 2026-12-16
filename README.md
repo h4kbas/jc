@@ -168,12 +168,17 @@ implemented interface maps emitted for each class.
 Implemented as runtime intrinsics today:
 
 - `java.lang.Object`: `<init>`, `hashCode`, `equals`, `toString`, `getClass`
-- `java.lang.String`: `length`, `charAt`, `codePointAt`, `equals`, `hashCode`,
-  `isEmpty`, `toString`, `concat`, `substring`, `toCharArray`, `strip`/
-  `stripLeading`/`stripTrailing`, `isBlank`, `repeat`, `lines`,
-  `chars`/`codePoints` streams, `<init>` from
-  `char[]`, `<init>(String)`, `valueOf` for `int`/`long`/`boolean`/`char`/
-  `float`/`double`/`Object`/`char[]`
+- `java.lang.String`: `length`, `charAt`, code point APIs (`codePointAt`/
+  `codePointBefore`/`codePointCount`/`offsetByCodePoints`, `chars`/
+  `codePoints` streams, `int[]` code point constructor), `equals`, `hashCode`,
+  `isEmpty`, `toString`, `concat`, `substring`, `toCharArray`, `getChars`,
+  `contentEquals`, `regionMatches` (with Unicode case folding),
+  `equalsIgnoreCase`/`compareToIgnoreCase`, full Unicode `toUpperCase`/
+  `toLowerCase` with locale-sensitive rules (Turkish/Azeri/Lithuanian/Greek
+  final sigma), `strip`/`stripLeading`/`stripTrailing`, `isBlank`, `repeat`,
+  `lines`, `<init>` from `char[]`/`String`/`StringBuilder`/`StringBuffer`,
+  `valueOf`/`copyValueOf` for `int`/`long`/`boolean`/`char`/`float`/`double`/
+  `Object`/`char[]`, `CASE_INSENSITIVE_ORDER`
 - `java.lang.StringBuilder`: `<init>` variants, `append` (all common types,
   `CharSequence`, `char[]` ranges), `insert`, `delete`/`deleteCharAt`,
   `replace`, `setCharAt`, `substring`, `indexOf`/`lastIndexOf`, `reverse`,
@@ -276,9 +281,16 @@ Implemented as runtime intrinsics today:
   `tan`, `asin`, `acos`, `atan`, `atan2`, `pow`, `exp`, `log`, `log10`,
   `log1p`, `expm1`, `cbrt`, `hypot`, `floor`, `ceil`, `rint`, `round`,
   `toRadians`, `toDegrees`, `ulp`, `signum`, `copySign`, `IEEEremainder`
-- `java.lang.Character`: `isDigit`, `isLetter`, `isLetterOrDigit`,
-  `isWhitespace`, `isSpaceChar`, `isUpperCase`, `isLowerCase`, `isAlphabetic`,
-  `isJavaIdentifierStart`/`Part`, `toUpperCase`, `toLowerCase`
+- `java.lang.Character`: full Unicode classification (`isDigit`, `isLetter`,
+  `isLetterOrDigit`, `isWhitespace`, `isSpaceChar`, `isUpperCase`,
+  `isLowerCase`, `isTitleCase`, `isAlphabetic`, `isIdeographic`, `isDefined`,
+  `isISOControl`, `isMirrored`, `isIdentifierIgnorable`, Java/Unicode
+  identifier start/part, emoji properties), `getType`, `getDirectionality`,
+  `digit`/`getNumericValue`/`forDigit`, case conversion (`toUpperCase`/
+  `toLowerCase`/`toTitleCase`), code point and surrogate APIs, `toString`,
+  `compare`, `hashCode`, `reverseBytes` and type/codepoint constants
+- `java.text.Normalizer`: `NFC`, `NFD`, `NFKC`, `NFKD`, `isNormalized` and
+  the `Normalizer.Form` enum
 - `java.util.Arrays.fill` and `Arrays.sort` for primitive and reference arrays
   (single threaded; reference sorts call `Comparable.compareTo`)
 - Native containers: `ArrayList` (full list surface), `HashMap`,
