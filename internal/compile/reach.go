@@ -90,6 +90,53 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 	}
 
+	hookXmlIntrinsic := func(sym string) {
+		if !strings.HasPrefix(sym, "jc_xml_") {
+			return
+		}
+		for _, sig := range []string{
+			"setDocumentLocator(Lorg/xml/sax/Locator;)V",
+			"startDocument()V", "endDocument()V",
+			"startPrefixMapping(Ljava/lang/String;Ljava/lang/String;)V",
+			"endPrefixMapping(Ljava/lang/String;)V",
+			"startElement(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lorg/xml/sax/Attributes;)V",
+			"endElement(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+			"characters([CII)V", "ignorableWhitespace([CII)V",
+			"processingInstruction(Ljava/lang/String;Ljava/lang/String;)V",
+			"skippedEntity(Ljava/lang/String;)V",
+			"warning(Lorg/xml/sax/SAXParseException;)V",
+			"error(Lorg/xml/sax/SAXParseException;)V",
+			"fatalError(Lorg/xml/sax/SAXParseException;)V",
+			"resolveEntity(Ljava/lang/String;Ljava/lang/String;)Lorg/xml/sax/InputSource;",
+			"notationDecl(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+			"unparsedEntityDecl(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+			"startDTD(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", "endDTD()V",
+			"startEntity(Ljava/lang/String;)V", "endEntity(Ljava/lang/String;)V",
+			"startCDATA()V", "endCDATA()V", "comment([CII)V",
+			"getNamespaceURI(Ljava/lang/String;)Ljava/lang/String;",
+			"getPrefix(Ljava/lang/String;)Ljava/lang/String;",
+			"getPrefixes(Ljava/lang/String;)Ljava/util/Iterator;",
+			"resolveVariable(Ljavax/xml/namespace/QName;)Ljava/lang/Object;",
+			"resolveFunction(Ljavax/xml/namespace/QName;I)Ljavax/xml/xpath/XPathFunction;",
+			"evaluate(Ljava/util/List;)Ljava/lang/Object;",
+			"warning(Ljavax/xml/transform/TransformerException;)V",
+			"error(Ljavax/xml/transform/TransformerException;)V",
+			"fatalError(Ljavax/xml/transform/TransformerException;)V",
+			"resolve(Ljava/lang/String;Ljava/lang/String;)Ljavax/xml/transform/Source;",
+			"select(Ljavax/xml/crypto/XMLValidateContext;)Ljavax/xml/crypto/KeySelectorResult;",
+			"getKey()Ljava/security/Key;",
+		} {
+			addImpls(sig[:strings.IndexByte(sig, '(')], sig[strings.IndexByte(sig, '('):])
+		}
+		w.mustClass("org/xml/sax/ContentHandler")
+		w.mustClass("org/xml/sax/ErrorHandler")
+		w.mustClass("org/xml/sax/EntityResolver")
+		w.mustClass("org/xml/sax/DTDHandler")
+		w.mustClass("org/xml/sax/LexicalHandler")
+		w.mustClass("org/xml/sax/Attributes")
+		w.mustClass("javax/xml/namespace/NamespaceContext")
+	}
+
 	hookClassLoaderIntrinsic := func(sym string) {
 		if !strings.HasPrefix(sym, "jc_classloader") && !strings.HasPrefix(sym, "jc_urlclassloader") &&
 			sym != "jc_class_getResource" && sym != "jc_class_resource_stream" {
@@ -156,6 +203,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				}
 				hookCollectionIntrinsic(intr.Sym)
 				hookUnsafeIntrinsic(intr.Sym)
+				hookXmlIntrinsic(intr.Sym)
 				hookClassLoaderIntrinsic(intr.Sym)
 				if strings.HasPrefix(intr.Sym, "jc_reflect_") ||
 					strings.HasPrefix(intr.Sym, "jc_class_getAnnotation") ||
@@ -319,6 +367,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 					if intr := w.intrinsicFor(owner, name, desc); intr != nil {
 						hookCollectionIntrinsic(intr.Sym)
 						hookUnsafeIntrinsic(intr.Sym)
+						hookXmlIntrinsic(intr.Sym)
 						hookClassLoaderIntrinsic(intr.Sym)
 						if strings.HasPrefix(intr.Sym, "jc_reflect_") {
 							w.reflection = true

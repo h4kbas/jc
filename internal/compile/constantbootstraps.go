@@ -338,6 +338,15 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 	if strings.HasPrefix(kind, "lit_") {
 		return kind[4:], nil
 	}
+	if strings.HasPrefix(kind, "xml_str_") {
+		return l.callRet("i64", "jc_xml_const_string", llvm.Arg{Type: "i32", Val: kind[8:]}), nil
+	}
+	if strings.HasPrefix(kind, "xml_qname_") {
+		return l.callRet("i64", "jc_xml_qname_const", llvm.Arg{Type: "i32", Val: kind[10:]}), nil
+	}
+	if strings.HasPrefix(kind, "xml_qname_") {
+		return l.callRet("i64", "jc_xml_qname_const", llvm.Arg{Type: "i32", Val: kind[10:]}), nil
+	}
 	if strings.HasPrefix(kind, "an_") {
 		return l.callRet("i64", "jc_jattr_name_const", llvm.Arg{Type: "i32", Val: kind[3:]}), nil
 	}
@@ -362,8 +371,8 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 	if strings.HasPrefix(kind, "category_") {
 		return l.callRet("i64", "jc_locale_category", llvm.Arg{Type: "i32", Val: kind[9:]}), nil
 	}
-	if strings.HasPrefix(kind, "lit_") {
-		return kind[4:], nil
+	if strings.HasPrefix(kind, "xml_str_") {
+		return l.callRet("i64", "jc_xml_const_string", llvm.Arg{Type: "i32", Val: kind[8:]}), nil
 	}
 	if kind == "rb_fmt_class" {
 		return l.callRet("i64", "jc_rb_format_class"), nil

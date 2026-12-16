@@ -628,6 +628,26 @@ A native full JVM-equivalent runtime is out of scope: it would require
 reimplementing the JVM, the JDK class library, JNI and the platform GUI/network
 stacks.
 
+## XML stack
+
+`java.xml` has a native implementation (`runtime/jc_xml.c`) covering:
+
+- DOM: namespace-aware and plain parsing, document/element/attribute/text/
+  comment/CDATA/PI nodes, tree mutation and serialization via Transformer.
+- SAX: `SAXParserFactory`/`SAXParser`/`XMLReader` with ContentHandler,
+  ErrorHandler, EntityResolver, DTDHandler and LexicalHandler callbacks.
+- StAX: `XMLStreamReader` event traversal and `XMLStreamWriter` output.
+- XPath 1.0 expressions over DOM nodes (paths, predicates, standard functions,
+  namespace contexts and variable resolvers).
+- XSLT subset: templates, apply-templates, value-of, for-each, if/choose,
+  attribute/copy/copy-of and output properties.
+- Schema validation for common XSD element/attribute/sequence/simple-type
+  declarations including patterns, enumerations and numeric ranges.
+- `javax.xml.crypto` DOM XMLSignatures with SHA-1/SHA-256 digests,
+  HMAC-SHA1/HMAC-SHA256 signature methods, enveloped transform and KeyInfo.
+
+See `testdata/corpus/XmlStack.java` and `testdata/corpus/XmlCrypto.java`.
+
 ## Production status
 
 The runtime is also installed as a static archive (see README), so generated
