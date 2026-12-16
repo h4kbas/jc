@@ -146,6 +146,25 @@ int32_t jc_bb_get(int64_t o) {
   jc_bb *b = bb_of(o);
   return bb_ptr(b, 1)[0];
 }
+
+void *jc_bb_write_ptr(int64_t o, int32_t *maxOut) {
+  jc_bb *b = bb_of(o);
+  int32_t rem = b->limit - b->pos;
+  if (maxOut) *maxOut = rem > 0 ? rem : 0;
+  if (rem <= 0) return NULL;
+  return (uint8_t *)A(b->arr)->data + b->pos;
+}
+
+void *jc_bb_read_ptr(int64_t o, int32_t *maxOut) {
+  return jc_bb_write_ptr(o, maxOut);
+}
+
+void jc_bb_commit_write(int64_t o, int32_t n) {
+  jc_bb *b = bb_of(o);
+  if (n <= 0) return;
+  if (b->pos + n > b->limit) n = b->limit - b->pos;
+  b->pos += n;
+}
 int64_t jc_bb_get_bytes(int64_t o, int64_t dst, int32_t off, int32_t len) {
   jc_bb *b = bb_of(o);
   if (dst == 0) jc_throw_null();

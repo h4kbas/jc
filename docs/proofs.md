@@ -548,6 +548,33 @@ plain socket API. `setSoTimeout` maps to `SO_RCVTIMEO`. `TestCorpus/NetworkBasic
 compares against HotSpot and passes for windows-gnu, linux-musl and linux-gnu
 cross builds (compile-only for the non-host targets).
 
+## Socket options, IPv6, multicast and Unix domain sockets (W6)
+
+```
+$ ./build/jc build -release 16 -o opts testdata/corpus/SocketOptionsIpv6.java && ./opts
+v4=127.0.0.1 true true true
+v6=0:0:0:0:0:0:0:1 true 16 true false false
+...
+opt=true,-1,false,true
+ss=true,false,true,1200,0.0.0.0
+v6tcp=true true 0:0:0:0:0:0:0:1 true true
+u6=v6-dgram,0:0:0:0:0:0:0:1,16
+ni=true,true,true,true,true,true
+all=true
+```
+
+`InetAddress` stores the raw byte address and allocates `Inet4Address` or
+`Inet6Address`, with Java-formatted IPv6 text. `Socket`, `ServerSocket` and
+datagram sockets cache options before bind/connect and apply them with
+`setsockopt`; `StandardSocketOptions` values map to the same getter/setter
+surface on sockets and channels. `MulticastSocket` uses
+`IP_ADD_MEMBERSHIP`/`IPV6_JOIN_GROUP` and multicast TTL/loopback/interface
+options. `NetworkInterface` walks `getifaddrs`; `UnixDomainSocketAddress` and
+`StandardProtocolFamily.UNIX` drive `AF_UNIX` `SocketChannel` and
+`ServerSocketChannel` ByteBuffer I/O. `TestCorpus/SocketOptionsIpv6`,
+`TestCorpus/MulticastBasics` and `TestCorpus/UnixDomainSockets` compare
+against HotSpot.
+
 ## Concurrency breadth (W2 follow-up)
 
 ```

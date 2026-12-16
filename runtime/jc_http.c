@@ -206,264 +206,7 @@ static char *trim_inplace(char *s) {
 
 /* --------------------------------------------------------- InetAddress */
 
-static int64_t inet_class_for_numeric(const char *numeric) {
-  int v6 = strchr(numeric, ':') != NULL;
-  jc_class *k = jc_class_for_name(v6 ? "java/net/Inet6Address" : "java/net/Inet4Address");
-  if (k == NULL) k = jc_class_for_name("java/net/InetAddress");
-  return (int64_t)(intptr_t)k;
-}
-
-int64_t jc_inet_new(const char *host, const char *numeric) {
-  if (numeric == NULL) numeric = host != NULL ? host : "";
-  if (host == NULL) host = numeric;
-  jc_class *k = (jc_class *)(intptr_t)inet_class_for_numeric(numeric);
-  jc_object *o = (jc_object *)jc_alloc(k);
-  *(int64_t *)((char *)o + 8) = str_cstr(host);
-  *(int64_t *)((char *)o + 16) = str_cstr(numeric);
-  return (int64_t)(intptr_t)o;
-}
-
-static int64_t new_inet(int64_t host) {
-  if (host == 0) return jc_inet_new("", "");
-  char *h = to_utf8(host);
-  uint8_t bytes[16];
-  int32_t blen = 0, family = 0;
-  char numeric[128];
-  if (jc_net_resolve_bytes(h, bytes, &blen, &family)) {
-    jc_net_format_bytes(bytes, blen, numeric, (int32_t)sizeof numeric);
-  } else {
-    snprintf(numeric, sizeof numeric, "%s", h);
-  }
-  return jc_inet_new(h, numeric);
-}
-
-static char *inet_numeric_cstr(int64_t o) {
-  if (o == 0) jc_throw_null();
-  int64_t num = *(int64_t *)((char *)(intptr_t)o + 16);
-  if (num != 0) return to_utf8(num);
-  int64_t host = *(int64_t *)((char *)(intptr_t)o + 8);
-  char *h = host != 0 ? to_utf8(host) : (char *)"127.0.0.1";
-  uint8_t bytes[16];
-  int32_t blen = 0, family = 0;
-  char buf[128];
-  if (jc_net_resolve_bytes(h, bytes, &blen, &family)) {
-    jc_net_format_bytes(bytes, blen, buf, (int32_t)sizeof buf);
-    return dup_c(buf);
-  }
-  return dup_c(h);
-}
-
-static int32_t inet_bytes(int64_t o, uint8_t *out, int32_t *outLen) {
-  char *num = inet_numeric_cstr(o);
-  int32_t blen = 0, family = 0;
-  if (!jc_net_resolve_bytes(num, out, &blen, &family)) return 0;
-  *outLen = blen;
-  return 1;
-}
-
-int64_t jc_inet_getByName(int64_t name) {
-  if (name == 0) jc_throw_null();
-  char *h = to_utf8(name);
-  uint8_t bytes[16];
-  int32_t blen = 0, family = 0;
-  if (!jc_net_resolve_bytes(h, bytes, &blen, &family)) {
-    jc_class *k = jc_class_for_name("java/net/UnknownHostException");
-    if (k == NULL) k = jc_class_for_name("java/io/IOException");
-    jc_throw_class(k, h);
-    return 0;
-  }
-  char numeric[128];
-  jc_net_format_bytes(bytes, blen, numeric, (int32_t)sizeof numeric);
-  return jc_inet_new(h, numeric);
-}
-
-int64_t jc_inet_getAllByName(int64_t name) {
-  if (name == 0) jc_throw_null();
-  char *h = to_utf8(name);
-  char addrs[64][128];
-  int32_t count = jc_net_resolve_all(h, addrs, 64);
-  if (count <= 0) {
-    jc_class *k = jc_class_for_name("java/net/UnknownHostException");
-    if (k == NULL) k = jc_class_for_name("java/io/IOException");
-    jc_throw_class(k, h);
-    return 0;
-  }
-  jc_array *arr = (jc_array *)jc_newarray(jc_class_for_name("[Ljava/net/InetAddress;"), count, 8);
-  int64_t *slots = (int64_t *)arr->data;
-  for (int32_t i = 0; i < count; i++) slots[i] = jc_inet_new(h, addrs[i]);
-  return (int64_t)(intptr_t)arr;
-}
-
-static int64_t inet_from_bytes(int64_t hostObj, const uint8_t *bytes, int32_t len) {
-  char numeric[128];
-  jc_net_format_bytes(bytes, len, numeric, (int32_t)sizeof numeric);
-  const char *host = hostObj != 0 ? to_utf8(hostObj) : numeric;
-  jc_class *k = jc_class_for_name(len == 16 ? "java/net/Inet6Address" : "java/net/Inet4Address");
-  if (k == NULL) k = jc_class_for_name("java/net/InetAddress");
-  jc_object *o = (jc_object *)jc_alloc(k);
-  *(int64_t *)((char *)o + 8) = str_cstr(host);
-  *(int64_t *)((char *)o + 16) = str_cstr(numeric);
-  return (int64_t)(intptr_t)o;
-}
-
-int64_t jc_inet_getByAddress(int64_t addrArr) {
-  return jc_inet_getByAddress_host(0, addrArr);
-}
-
-int64_t jc_inet_getByAddress_host(int64_t host, int64_t addrArr) {
-  if (addrArr == 0) jc_throw_null();
-  jc_array *a = (jc_array *)(intptr_t)addrArr;
-  if (a->length != 4 && a->length != 16) {
-    throw_named("java/net/UnknownHostException", "invalid address length");
-    return 0;
-  }
-  uint8_t bytes[16];
-  for (int32_t i = 0; i < a->length; i++) bytes[i] = *(uint8_t *)(a->data + (size_t)i * (size_t)a->elem_size);
-  if (a->length == 16) {
-    int mapped = 1;
-    for (int i = 0; i < 10; i++)
-      if (bytes[i] != 0) mapped = 0;
-    if (mapped && bytes[10] == 0xff && bytes[11] == 0xff) {
-      uint8_t v4[4];
-      memcpy(v4, bytes + 12, 4);
-      return inet_from_bytes(host, v4, 4);
-    }
-    return inet_from_bytes(host, bytes, 16);
-  }
-  return inet_from_bytes(host, bytes, 4);
-}
-
-int64_t jc_inet_getHostAddress(int64_t o) {
-  if (o == 0) jc_throw_null();
-  return str_cstr(inet_numeric_cstr(o));
-}
-
-int64_t jc_inet_getHostName(int64_t o) {
-  if (o == 0) jc_throw_null();
-  int64_t host = *(int64_t *)((char *)(intptr_t)o + 8);
-  return host != 0 ? host : jc_inet_getHostAddress(o);
-}
-
-int64_t jc_inet_getCanonicalHostName(int64_t o) { return jc_inet_getHostName(o); }
-
-int64_t jc_inet_getLocalHost(void) {
-  return jc_inet_new("localhost", "127.0.0.1");
-}
-
-int64_t jc_inet_getLoopbackAddress(void) {
-  static int64_t cached;
-  if (cached == 0) cached = jc_inet_new("localhost", "127.0.0.1");
-  return cached;
-}
-
-int32_t jc_inet_isLoopback(int64_t o) {
-  if (o == 0) jc_throw_null();
-  uint8_t b[16];
-  int32_t n = 0;
-  if (!inet_bytes(o, b, &n)) return 0;
-  if (n == 4) return b[0] == 127;
-  int zero = 1;
-  for (int i = 0; i < 15; i++)
-    if (b[i] != 0) zero = 0;
-  return zero && b[15] == 1;
-}
-
-int32_t jc_inet_isAnyLocalAddress(int64_t o) {
-  if (o == 0) jc_throw_null();
-  uint8_t b[16];
-  int32_t n = 0;
-  if (!inet_bytes(o, b, &n)) return 0;
-  for (int i = 0; i < n; i++)
-    if (b[i] != 0) return 0;
-  return 1;
-}
-
-int32_t jc_inet_isLinkLocalAddress(int64_t o) {
-  if (o == 0) jc_throw_null();
-  uint8_t b[16];
-  int32_t n = 0;
-  if (!inet_bytes(o, b, &n)) return 0;
-  if (n == 4) return b[0] == 169 && b[1] == 254;
-  return b[0] == 0xfe && (b[1] & 0xc0) == 0x80;
-}
-
-int32_t jc_inet_isSiteLocalAddress(int64_t o) {
-  if (o == 0) jc_throw_null();
-  uint8_t b[16];
-  int32_t n = 0;
-  if (!inet_bytes(o, b, &n)) return 0;
-  if (n == 4) {
-    return b[0] == 10 || (b[0] == 172 && (b[1] & 0xf0) == 16) ||
-           (b[0] == 192 && b[1] == 168);
-  }
-  return b[0] == 0xfe && (b[1] & 0xc0) == 0xc0;
-}
-
-int32_t jc_inet_isMulticastAddress(int64_t o) {
-  if (o == 0) jc_throw_null();
-  uint8_t b[16];
-  int32_t n = 0;
-  if (!inet_bytes(o, b, &n)) return 0;
-  if (n == 4) return (b[0] & 0xf0) == 0xe0;
-  return b[0] == 0xff;
-}
-
-int64_t jc_inet_getAddress(int64_t o) {
-  if (o == 0) jc_throw_null();
-  uint8_t b[16];
-  int32_t n = 0;
-  if (!inet_bytes(o, b, &n)) n = 4;
-  jc_array *a = (jc_array *)jc_newarray(jc_class_for_name("[B"), n, 1);
-  memcpy(a->data, b, (size_t)n);
-  return (int64_t)(intptr_t)a;
-}
-
-int64_t jc_inet_toString(int64_t o) {
-  if (o == 0) jc_throw_null();
-  char *numeric = inet_numeric_cstr(o);
-  int64_t host = *(int64_t *)((char *)(intptr_t)o + 8);
-  char *h = host != 0 ? to_utf8(host) : numeric;
-  size_t cap = strlen(h) + strlen(numeric) + 4;
-  char *out = (char *)GC_MALLOC(cap);
-  snprintf(out, cap, "%s/%s", h, numeric);
-  return str_cstr(out);
-}
-
-int32_t jc_inet_equals(int64_t aObj, int64_t bObj) {
-  if (aObj == bObj) return 1;
-  if (aObj == 0 || bObj == 0) return 0;
-  jc_class *k = jc_class_of(bObj);
-  if (k == NULL || strncmp(k->name, "java/net/Inet", 13) != 0) return 0;
-  if (!jc_instanceof(bObj, jc_class_for_name("java/net/InetAddress"))) return 0;
-  uint8_t a[16], b[16];
-  int32_t an = 0, bn = 0;
-  if (!inet_bytes(aObj, a, &an) || !inet_bytes(bObj, b, &bn)) return 0;
-  return an == bn && memcmp(a, b, (size_t)an) == 0;
-}
-
-int32_t jc_inet_hashCode(int64_t o) {
-  if (o == 0) jc_throw_null();
-  uint8_t b[16];
-  int32_t n = 0;
-  if (!inet_bytes(o, b, &n)) return 0;
-  int32_t h = 0;
-  for (int32_t i = 0; i < n; i++) h = h * 31 + b[i];
-  return h;
-}
-
-int32_t jc_inet_isReachable(int64_t o, int32_t timeout) {
-  (void)timeout;
-  if (o == 0) jc_throw_null();
-  return jc_inet_isLoopback(o);
-}
-
-int64_t jc_socket_init_inet(int64_t sock, int64_t addr, int32_t port) {
-  if (sock == 0 || addr == 0) jc_throw_null();
-  int64_t num = *(int64_t *)((char *)(intptr_t)addr + 16);
-  int64_t host = num != 0 ? num : *(int64_t *)((char *)(intptr_t)addr + 8);
-  jc_socket_init_host(sock, host, port);
-  return sock;
-}
+/* InetAddress storage lives in runtime/jc_net_addr.c. */
 
 /* ------------------------------------------------------------------ URL */
 
@@ -1180,7 +923,7 @@ void jc_isaddr_init_host(int64_t o, int64_t host, int32_t port) {
         break;
       }
     int64_t hostStored = numericInput ? str_cstr(numeric) : host;
-    inet = jc_inet_new(numericInput ? numeric : h, numeric);
+    inet = jc_inet_make_host(numericInput ? str_cstr(numeric) : host);
     isaddr_set(o, hostStored, inet, port);
   } else {
     isaddr_set(o, host, inet, port);
@@ -1196,14 +939,13 @@ int64_t jc_isaddr_createUnresolved(int64_t host, int32_t port) {
 
 void jc_isaddr_init_inet(int64_t o, int64_t inetAddr, int32_t port) {
   if (o == 0 || inetAddr == 0) jc_throw_null();
-  int64_t host = *(int64_t *)((char *)(intptr_t)inetAddr + 8);
-  if (host == 0) host = *(int64_t *)((char *)(intptr_t)inetAddr + 16);
+  int64_t host = jc_inet_getHostString(inetAddr);
   isaddr_set(o, host, inetAddr, port);
 }
 
 void jc_isaddr_init_port(int64_t o, int32_t port) {
   if (o == 0) jc_throw_null();
-  isaddr_set(o, str_cstr("0.0.0.0"), jc_inet_new("0.0.0.0", "0.0.0.0"), port);
+  isaddr_set(o, str_cstr("0.0.0.0"), jc_inet_make_host(str_cstr("0.0.0.0")), port);
 }
 
 int64_t jc_isaddr_getHostString(int64_t o) {

@@ -62,6 +62,7 @@ fallback that makes 100% coverage achievable.
 | Blocking deque | done: `LinkedBlockingDeque` (`putFirst`/`putLast`/`takeFirst`/`takeLast`, offer/poll/peek both ends, bounded or unbounded) |
 | Priority/Synchronous queues | done: `PriorityBlockingQueue` (natural order and Comparator) and `SynchronousQueue` handshakes |
 | UDP | done: `DatagramSocket`/`DatagramPacket` send, receive, sliced payloads, SO_TIMEOUT, packet accessors |
+| Socket options, IPv6, multicast, Unix sockets | done: full `Socket`/`ServerSocket`/`DatagramSocket` options + `StandardSocketOptions`/`SocketOption`, `Inet4Address`/`Inet6Address` IPv6 TCP/UDP, `MulticastSocket`/`NetworkInterface`, JDK 16 Unix `SocketChannel`/`ServerSocketChannel` + `UnixDomainSocketAddress` |
 | HTTP request bodies | done: `setRequestMethod`/`setRequestProperty`/`setDoOutput`/`getOutputStream` for POST/PUT with Content-Length |
 | HTTP redirects, proxies, chunked uploads | done: follow 3xx `Location` (POST->GET for 301/302/303, preserve for 307), `setInstanceFollowRedirects`, `http.proxyHost`/`http.proxyPort`/`http.nonProxyHosts` + `Proxy`/`Proxy.NO_PROXY`, `setChunkedStreamingMode` and `setFixedLengthStreamingMode`; complete `URLConnection`/`HttpURLConnection` header, error-stream, timeout and streaming surface |
 | Comparator chains | done: `Comparator.comparing`/`comparingInt`/`thenComparing`/`thenComparingInt`/`reversed`, `thenComparing(Comparator)`, downstream key-comparator overloads and `nullsFirst`/`nullsLast` via a generated comparator class, plus `Arrays.sort(T[], Comparator)` |
@@ -351,10 +352,10 @@ board; todo/backlog columns):
   full serialization protocol; deflate compression + GZIP/Jar streams +
   zip64/encryption; Process API; FilesystemProvider/ZipFS; native OS watch APIs.
 - **Networking and security**: full URL/URI/URLConnection, java.net.http
-  HttpClient + WebSocket, HTTP/2, socket options, IPv6/multicast/Unix domain
-  sockets; NIO selectors/socket channels/memory mapping; TLS/JSSE + HTTPS
-  (keystores, certs, truststore); JCA crypto providers, JCE/JAAS/SASL,
-  SecurityManager/AccessController/Policy, signed jars.
+  HttpClient + WebSocket, HTTP/2; NIO selectors/memory mapping and
+  DatagramChannel; TLS/JSSE + HTTPS (keystores, certs, truststore); JCA crypto
+  providers, JCE/JAAS/SASL, SecurityManager/AccessController/Policy, signed
+  jars.
 - **JNI and native**: complete JNI spec (JNIEnv table, refs, critical
   sections, RegisterNatives, JNI_OnLoad), native library extraction/loading,
   JNA, Foreign Function & Memory API, per-platform C ABI/unwind/varargs/SEH,
