@@ -97,7 +97,8 @@ fallback that makes 100% coverage achievable.
 | Records' generated members | done (W4: `ObjectMethods` lowered to `toString`/`equals`/`hashCode`) |
 | Sealed types and pattern matching | done (W1: `PermittedSubclasses`, `Class.isSealed`/`getPermittedSubclasses`, `instanceof` patterns, switch patterns via `SwitchBootstraps.typeSwitch`/`enumSwitch` with guards, `null`, enum/boxed labels and record deconstruction) |
 | Default/static interface methods | done (W1: default and static interface methods, `invokespecial` class/interface super calls, maximally-specific default resolution, interface/class bridges, default-method interface initialization) |
-| Class loading, general reflection, NIO, sockets, JNI, GUI | **missing** |
+| JNI bridge (W7 start) | done: `System.load`/`loadLibrary`, host C ABI native trampolines with short/long symbol resolution, `JNI_OnLoad`/`RegisterNatives`, `JNIEnv` table, native-to-Java upcalls, pending exceptions, local/global refs and monitors (`TestJNI`); JNA/JDBC/SWT/OpenGL remain W7 follow-ups |
+| Class loading, general reflection, NIO, sockets, GUI | **missing** |
 
 ## Definition of done
 

@@ -139,6 +139,11 @@ func init() {
 		"java/io/UTFDataFormatException":          {Name: "java/io/UTFDataFormatException", Super: "java/io/IOException", Size: 24},
 		"java/io/UnsupportedEncodingException":    {Name: "java/io/UnsupportedEncodingException", Super: "java/io/IOException", Size: 24},
 		"java/lang/SecurityException":             {Name: "java/lang/SecurityException", Super: "java/lang/RuntimeException", Size: 24},
+		"java/lang/UnsatisfiedLinkError":          {Name: "java/lang/UnsatisfiedLinkError", Super: "java/lang/LinkageError", Size: 24},
+		"java/lang/NoSuchMethodError":             {Name: "java/lang/NoSuchMethodError", Super: "java/lang/IncompatibleClassChangeError", Size: 24},
+		"java/lang/NoSuchFieldError":              {Name: "java/lang/NoSuchFieldError", Super: "java/lang/IncompatibleClassChangeError", Size: 24},
+		"java/lang/IncompatibleClassChangeError":  {Name: "java/lang/IncompatibleClassChangeError", Super: "java/lang/LinkageError", Size: 24},
+		"java/lang/IllegalMonitorStateException":  {Name: "java/lang/IllegalMonitorStateException", Super: "java/lang/RuntimeException", Size: 24},
 		"java/lang/Thread":                        {Name: "java/lang/Thread", Super: "java/lang/Object", Size: 16},
 		"java/lang/ThreadGroup":                   {Name: "java/lang/ThreadGroup", Super: "java/lang/Object", Size: 16},
 		"java/lang/IllegalThreadStateException":   {Name: "java/lang/IllegalThreadStateException", Super: "java/lang/IllegalArgumentException", Size: 24},
@@ -1346,6 +1351,13 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add(sys, "gc", "()V", &Intrinsic{Sym: "jc_system_gc", Ret: "void"})
 	add(sys, "runFinalization", "()V", &Intrinsic{Sym: "jc_system_runFinalization", Ret: "void"})
 	add(sys, "arraycopy", "(Ljava/lang/Object;ILjava/lang/Object;II)V", &Intrinsic{Sym: "jc_arraycopy", Ret: "void", Params: []string{"i64", "i32", "i64", "i32", "i32"}})
+
+	// JNI native library loading.
+	add(sys, "loadLibrary", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_system_loadLibrary", Ret: "void", Params: []string{"i64"}, Requires: []string{"java/lang/UnsatisfiedLinkError"}})
+	add(sys, "load", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_system_load", Ret: "void", Params: []string{"i64"}, Requires: []string{"java/lang/UnsatisfiedLinkError"}})
+	add(sys, "mapLibraryName", "(Ljava/lang/String;)Ljava/lang/String;", &Intrinsic{Sym: "jc_system_mapLibraryName", Ret: "i64", Params: []string{"i64"}})
+	add(rt, "loadLibrary", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_runtime_loadLibrary", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/UnsatisfiedLinkError"}})
+	add(rt, "load", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_runtime_load", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/UnsatisfiedLinkError"}})
 
 	// Boxed numbers / text conversions
 	add("java/lang/Integer", "parseInt", "(Ljava/lang/String;)I", &Intrinsic{Sym: "jc_string_to_int", Ret: "i32", Params: []string{"i64"}})

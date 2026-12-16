@@ -25,6 +25,9 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 	mod.AddType("%jc_reflect_method = type { ptr, ptr, ptr, i32, i32, i32 }")
 	mod.AddType("%jc_reflect_field = type { ptr, ptr, i64, i32, i32 }")
 	mod.AddType("%jc_reflect_class = type { ptr, ptr, i32, ptr, i32, ptr }")
+	mod.AddType("%jc_jni_method = type { ptr, ptr, ptr, ptr, i32, i32 }")
+	mod.AddType("%jc_jni_field = type { ptr, ptr, ptr, i64, i32, i32, i32, i32 }")
+	mod.AddType("%jc_jni_class = type { ptr, ptr, i32, i32, ptr, i32, i32 }")
 	mod.AddType("%jc_serial_field = type { ptr, ptr, i32, i32 }")
 	mod.AddType("%jc_serial_class = type { ptr, i64, ptr, i32, i32 }")
 	mod.AddType("%jc_resource = type { ptr, ptr, i32, ptr }")
@@ -43,11 +46,14 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 			continue
 		}
 		for _, m := range ci.CF.Methods {
-			if m.Code == nil {
-				continue
-			}
 			mi := ci.Methods[m.Name+m.Descriptor]
 			if mi == nil || !w.IsReached(mi.Sym) {
+				continue
+			}
+			if m.Code == nil {
+				if mi.Native {
+					EmitJNIWrapper(w, mod, ci, mi)
+				}
 				continue
 			}
 			if err := LowerMethod(w, ci, mi, mod); err != nil {
@@ -145,6 +151,10 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 	annoSym, annoCount, annoTypeSym, annoTypeCount := w.EmitAnnoTable(mod)
 	annoRootSym, annoRootCount := w.EmitAnnotatedTypeTable(mod)
 	reflectSym, reflectCount := w.EmitReflectTables(mod)
+	jniSym, jniCount := "", 0
+	if w.needsJNI {
+		jniSym, jniCount = w.EmitJNITables(mod)
+	}
 	serialSym, serialCount := w.EmitSerialTables(mod)
 	resSym, resCount := w.EmitResources(mod)
 
@@ -157,7 +167,7 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 	runSym, runCount := w.emitRunEntries(mod)
 	// Program init interns constant strings, so emit the data afterwards.
 	w.emitDataStrings(mod)
-	w.emitMain(mod, runSym, runCount, reflectSym, reflectCount, serialSym, serialCount, resSym, resCount, proxySym, proxyCount,
+	w.emitMain(mod, runSym, runCount, reflectSym, reflectCount, jniSym, jniCount, serialSym, serialCount, resSym, resCount, proxySym, proxyCount,
 		annoSym, annoCount, annoTypeSym, annoTypeCount, annoRootSym, annoRootCount)
 	return mod, nil
 }
@@ -2286,6 +2296,13 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_props_size", "i32", []string{"i64"}},
 
 		{"jc_register_reflection", "void", []string{"ptr", "i32"}},
+		{"jc_register_jni", "void", []string{"ptr", "i32"}},
+		{"jc_jni_invoke_native", "i64", []string{"ptr", "ptr", "ptr", "i32", "i32", "i64", "ptr", "i32"}},
+		{"jc_system_loadLibrary", "void", []string{"i64"}},
+		{"jc_system_load", "void", []string{"i64"}},
+		{"jc_system_mapLibraryName", "i64", []string{"i64"}},
+		{"jc_runtime_loadLibrary", "void", []string{"i64", "i64"}},
+		{"jc_runtime_load", "void", []string{"i64", "i64"}},
 		{"jc_register_serialization", "void", []string{"ptr", "i32"}},
 		{"jc_ser_write_init", "void", []string{"i64", "i64"}},
 		{"jc_ser_write_init_null", "void", []string{"i64"}},
@@ -4390,7 +4407,7 @@ func (w *World) emitClassInits(m *llvm.Module) {
 	}
 }
 
-func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym string, reflectCount int, serialSym string, serialCount int, resSym string, resCount int, proxySym string, proxyCount int, annoSym string, annoCount int, annoTypeSym string, annoTypeCount int, annoRootSym string, annoRootCount int) {
+func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym string, reflectCount int, jniSym string, jniCount int, serialSym string, serialCount int, resSym string, resCount int, proxySym string, proxyCount int, annoSym string, annoCount int, annoTypeSym string, annoTypeCount int, annoRootSym string, annoRootCount int) {
 	main := w.MainClassInfo
 	if main == nil || main.CF == nil {
 		return
@@ -4406,6 +4423,10 @@ func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym
 	if reflectCount > 0 {
 		b.CallVoid("@jc_register_reflection", llvm.Arg{Type: "ptr", Val: reflectSym},
 			llvm.Arg{Type: "i32", Val: fmt.Sprint(reflectCount)})
+	}
+	if jniCount > 0 {
+		b.CallVoid("@jc_register_jni", llvm.Arg{Type: "ptr", Val: jniSym},
+			llvm.Arg{Type: "i32", Val: fmt.Sprint(jniCount)})
 	}
 	if serialCount > 0 {
 		b.CallVoid("@jc_register_serialization", llvm.Arg{Type: "ptr", Val: serialSym},

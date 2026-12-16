@@ -1255,7 +1255,7 @@ func (l *lowerer) callInvoke(in classfile.Instr, owner, name, desc string, sig c
 		if err != nil {
 			return "", false, err
 		}
-		if mi.M == nil || mi.M.Code == nil {
+		if mi.M == nil || (mi.M.Code == nil && !mi.Native) {
 			return "", false, fmt.Errorf("no implementation for %s.%s%s", owner, name, desc)
 		}
 		l.setPC(in.PC)

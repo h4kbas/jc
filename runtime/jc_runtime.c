@@ -5735,6 +5735,67 @@ int64_t jc_try_call3(void *fn, int64_t a, int64_t b, int64_t c) {
   return 0;
 }
 
+/* Invoke a compiled Java method (uniform i64 parameter convention) while
+ * catching any Java exception into *exc. Used by JNI upcalls so exceptions
+ * stay pending in the native thread instead of longjmping across C frames. */
+int32_t jc_java_call_caught(void *fn, int32_t nargs, const int64_t *args,
+                            int32_t has_ret, int64_t *result, int64_t *exc) {
+  if (result != NULL) *result = 0;
+  if (exc != NULL) *exc = 0;
+  if (fn == NULL) return -1;
+  jc_abi_type *types = NULL;
+  jc_abi_value *vals = NULL;
+  if (nargs > 0) {
+    if (args == NULL) return -1;
+    types = (jc_abi_type *)malloc(sizeof(jc_abi_type) * (size_t)nargs);
+    vals = (jc_abi_value *)malloc(sizeof(jc_abi_value) * (size_t)nargs);
+    if (types == NULL || vals == NULL) {
+      free(types);
+      free(vals);
+      return -1;
+    }
+    for (int32_t i = 0; i < nargs; i++) {
+      types[i] = jc_abi_scalar(JC_ABI_I64);
+      vals[i].data = &args[i];
+      vals[i].size = sizeof(int64_t);
+    }
+  }
+  jc_abi_type rettype = jc_abi_scalar(has_ret ? JC_ABI_I64 : JC_ABI_VOID);
+  int64_t out = 0;
+  jc_frame *f = (jc_frame *)jc_frame_push();
+  jc_frame_arm();
+  if (setjmp(f->env) == 0) {
+    int rc = jc_abi_call(fn, &rettype, types, nargs, -1, vals,
+                         has_ret ? (void *)&out : NULL);
+    jc_frame_pop();
+    free(types);
+    free(vals);
+    if (rc != 0) return -1;
+    if (result != NULL) *result = out;
+    return 0;
+  }
+  free(types);
+  free(vals);
+  free(f);
+  if (exc != NULL) *exc = jc_take_pending();
+  return 1;
+}
+
+int32_t jc_jni_ensure_class_caught(jc_class *cls, int64_t *exc) {
+  if (exc != NULL) *exc = 0;
+  if (cls == NULL) return 0;
+  jc_frame *f = (jc_frame *)jc_frame_push();
+  jc_frame_arm();
+  if (setjmp(f->env) == 0) {
+    jc_ensure_class(cls);
+    jc_frame_pop();
+    return 0;
+  }
+  free(f);
+  if (exc != NULL) *exc = jc_take_pending();
+  return 1;
+}
+
 void jc_rethrow(void) {
   jc_frame *f = g_frames;
   if (!f) uncaught(g_pending);

@@ -14,6 +14,7 @@ static inline void *jc_gc_malloc(size_t n) { return calloc(1, n); }
 #define GC_INIT() ((void)0)
 #define GC_MALLOC(n) jc_gc_malloc(n)
 #define GC_MALLOC_ATOMIC(n) jc_gc_malloc(n)
+#define GC_FREE(p) free(p)
 #define GC_gcollect() ((void)0)
 #else
 #ifndef GC_THREADS
@@ -147,6 +148,37 @@ typedef struct jc_iface_map {
   int32_t _pad;
   const jc_iface_method *methods;
 } jc_iface_map;
+
+/* JNI metadata tables emitted by the compiler for native method/field lookup. */
+typedef struct jc_jni_method {
+  jc_class *cls;
+  const char *name;
+  const char *desc;
+  void *fn;
+  int32_t access;
+  int32_t flags; /* bit0 static, bit1 constructor, bit2 native */
+} jc_jni_method;
+
+typedef struct jc_jni_field {
+  jc_class *cls;
+  const char *name;
+  const char *desc;
+  int64_t addr;
+  int32_t offset;
+  int32_t access;
+  int32_t flags; /* bit0 static */
+  int32_t _pad;
+} jc_jni_field;
+
+typedef struct jc_jni_class {
+  jc_class *cls;
+  const jc_jni_method *methods;
+  int32_t mcount;
+  int32_t _pad;
+  const jc_jni_field *fields;
+  int32_t fcount;
+  int32_t _pad2;
+} jc_jni_class;
 
 typedef struct jc_object {
   jc_class *klass;
@@ -1194,6 +1226,10 @@ int64_t jc_try_call1(void *fn, int64_t a);
 int64_t jc_try_call2(void *fn, int64_t a, int64_t b);
 int64_t jc_try_call3(void *fn, int64_t a, int64_t b, int64_t c);
 void jc_print_uncaught(int64_t thread, int64_t exc);
+/* Catch helpers for native code (JNI upcalls) that must not longjmp across C frames. */
+int32_t jc_java_call_caught(void *fn, int32_t nargs, const int64_t *args,
+                            int32_t has_ret, int64_t *result, int64_t *exc);
+int32_t jc_jni_ensure_class_caught(jc_class *cls, int64_t *exc);
 
 /* implementation helpers (not part of the ABI used by generated code) */
 void jc_throw_class(jc_class *k, const char *msg);

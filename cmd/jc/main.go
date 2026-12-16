@@ -1294,6 +1294,9 @@ func link(o *options, t target, objs []string, out string, profileRuntime bool) 
 		}
 		args = append(args, extra...)
 		args = append(args, "-lm")
+		if runtime.GOOS == "linux" {
+			args = append(args, "-ldl")
+		}
 		runCmd(o, "clang", args...)
 		if linkDir != "" {
 			if err := os.Rename(linkOut, out); err != nil {
