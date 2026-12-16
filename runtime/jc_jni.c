@@ -79,31 +79,44 @@ static const jc_jni_field *jni_find_field(jc_class *cls, const char *name,
 
 /* ----------------------------------------------------- local/global refs */
 
+#define JNI_REF_MAGIC 0x4a4e4952u
+enum {
+  JNI_REF_LOCAL = 1,
+  JNI_REF_GLOBAL = 2,
+  JNI_REF_WEAK = 3
+};
+
+typedef struct jni_ref {
+  uint32_t magic;
+  int32_t kind;
+  void *obj;          /* referent for local/global refs */
+  void **weak_cell;   /* GC-atomic cell for weak global refs */
+  struct jni_ref *next;
+} jni_ref;
+
 typedef struct jni_local_frame {
   struct jni_local_frame *prev;
-  jobject *refs;
+  jni_ref **refs;
   int32_t count;
   int32_t cap;
+  int32_t depth;
 } jni_local_frame;
 
 typedef struct jni_state {
   jni_local_frame *frame;
-  int64_t pending; /* pending Java exception jobject */
+  int64_t pending; /* pending Java exception (raw object) */
   struct jni_state *all_next;
 } jni_state;
 
-typedef struct jni_global_ref {
-  void *obj;
-  int32_t weak;
-  int32_t pad;
-  struct jni_global_ref *next;
-} jni_global_ref;
-
 static JC_THREAD_LOCAL jni_state *tls_jni_state;
+#ifndef JC_NO_GC
+static JC_THREAD_LOCAL int32_t tls_jni_gc_registered;
+#endif
+static JC_THREAD_LOCAL int32_t tls_jni_attached;
 static JNIEnv g_jni_env_handle;
 static JavaVM g_java_vm_handle;
 static pthread_mutex_t g_jni_ref_lock = PTHREAD_MUTEX_INITIALIZER;
-static jni_global_ref *g_jni_global_refs;
+static jni_ref *g_jni_global_refs;
 static jni_state *g_jni_states;
 
 static jni_state *jni_state_get(void) {
@@ -124,7 +137,7 @@ static jni_local_frame *jni_frame_new(int32_t cap) {
   if (f == NULL) return NULL;
   memset(f, 0, sizeof *f);
   f->cap = cap > 0 ? cap : 16;
-  f->refs = (jobject *)GC_MALLOC(sizeof(jobject) * (size_t)f->cap);
+  f->refs = (jni_ref **)GC_MALLOC(sizeof(jni_ref *) * (size_t)f->cap);
   if (f->refs == NULL) {
     GC_FREE(f);
     return NULL;
@@ -132,109 +145,188 @@ static jni_local_frame *jni_frame_new(int32_t cap) {
   return f;
 }
 
-static void jni_local_add(jobject obj) {
-  if (obj == NULL) return;
+static jobject jni_new_local_raw(void *raw) {
+  if (raw == NULL) return NULL;
   jni_state *st = jni_state_get();
-  if (st == NULL) return;
+  if (st == NULL) return NULL;
   if (st->frame == NULL) {
     st->frame = jni_frame_new(16);
-    if (st->frame == NULL) return;
+    if (st->frame == NULL) return NULL;
   }
   jni_local_frame *f = st->frame;
   if (f->count == f->cap) {
     int32_t cap = f->cap * 2;
-    jobject *grown = (jobject *)GC_MALLOC((size_t)cap * sizeof(jobject));
-    if (grown == NULL) return;
-    memcpy(grown, f->refs, (size_t)f->count * sizeof(jobject));
+    jni_ref **grown = (jni_ref **)GC_MALLOC(sizeof(jni_ref *) * (size_t)cap);
+    if (grown == NULL) return NULL;
+    memcpy(grown, f->refs, (size_t)f->count * sizeof(jni_ref *));
     GC_FREE(f->refs);
     f->refs = grown;
     f->cap = cap;
   }
-  f->refs[f->count++] = obj;
+  jni_ref *r = (jni_ref *)GC_MALLOC(sizeof *r);
+  if (r == NULL) return NULL;
+  memset(r, 0, sizeof *r);
+  r->magic = JNI_REF_MAGIC;
+  r->kind = JNI_REF_LOCAL;
+  r->obj = raw;
+  f->refs[f->count++] = r;
+  return (jobject)r;
 }
 
-static void jni_local_push(int32_t capacity) {
-  jni_state *st = jni_state_get();
-  if (st == NULL) return;
-  jni_local_frame *f = jni_frame_new(capacity);
+static void *jni_unwrap(jobject ref) {
+  if (ref == NULL) return NULL;
+  jni_ref *r = (jni_ref *)(void *)ref;
+  if (r->magic != JNI_REF_MAGIC) return (void *)ref;
+  if (r->kind == JNI_REF_LOCAL || r->kind == JNI_REF_GLOBAL) return r->obj;
+  if (r->kind == JNI_REF_WEAK && r->weak_cell != NULL) {
+    return *(void *volatile *)r->weak_cell;
+  }
+  return NULL;
+}
+
+static jobject jni_local_ref_raw(int64_t raw) {
+  return jni_new_local_raw((void *)(intptr_t)raw);
+}
+
+static void jni_frame_free(jni_local_frame *f) {
   if (f == NULL) return;
+  for (int32_t i = 0; i < f->count; i++) {
+    if (f->refs[i] != NULL) {
+      f->refs[i]->magic = 0;
+      GC_FREE(f->refs[i]);
+    }
+  }
+  GC_FREE(f->refs);
+  GC_FREE(f);
+}
+
+static int jni_local_push(int32_t capacity) {
+  jni_state *st = jni_state_get();
+  if (st == NULL) return 0;
+  jni_local_frame *f = jni_frame_new(capacity);
+  if (f == NULL) return 0;
   f->prev = st->frame;
+  f->depth = st->frame != NULL ? st->frame->depth + 1 : 1;
   st->frame = f;
+  return 1;
+}
+
+static void jni_local_pop_to_depth(int32_t depth) {
+  jni_state *st = tls_jni_state;
+  if (st == NULL) return;
+  while (st->frame != NULL && st->frame->depth > depth) {
+    jni_local_frame *f = st->frame;
+    st->frame = f->prev;
+    jni_frame_free(f);
+  }
 }
 
 static jobject jni_local_pop(jobject result) {
   jni_state *st = jni_state_get();
   if (st == NULL || st->frame == NULL) return result;
+  void *raw = jni_unwrap(result);
   jni_local_frame *f = st->frame;
   st->frame = f->prev;
-  GC_FREE(f->refs);
-  GC_FREE(f);
-  if (result != NULL) jni_local_add(result);
-  return result;
+  jni_frame_free(f);
+  if (raw != NULL) return jni_new_local_raw(raw);
+  return NULL;
 }
 
 static void jni_local_delete(jobject obj) {
   if (obj == NULL) return;
+  jni_ref *target = (jni_ref *)(void *)obj;
   jni_state *st = tls_jni_state;
   if (st == NULL) return;
   for (jni_local_frame *f = st->frame; f != NULL; f = f->prev) {
     for (int32_t i = f->count - 1; i >= 0; i--) {
-      if (f->refs[i] == obj) {
+      if (f->refs[i] == target) {
         f->refs[i] = f->refs[--f->count];
+        target->magic = 0;
+        GC_FREE(target);
         return;
       }
     }
   }
 }
 
-static jobject jni_global_ref_new(jobject obj, int32_t weak) {
-  if (obj == NULL) return NULL;
-  jni_global_ref *n = (jni_global_ref *)GC_MALLOC(sizeof *n);
+static jobject jni_global_ref_new(jobject ref, int32_t weak) {
+  void *raw = jni_unwrap(ref);
+  if (raw == NULL) return NULL;
+  jni_ref *n = (jni_ref *)GC_MALLOC(sizeof *n);
   if (n == NULL) return NULL;
   memset(n, 0, sizeof *n);
-  n->obj = obj;
-  n->weak = weak;
+  n->magic = JNI_REF_MAGIC;
+  if (weak) {
+    n->kind = JNI_REF_WEAK;
+    n->weak_cell = (void **)GC_MALLOC_ATOMIC(sizeof(void *));
+    if (n->weak_cell == NULL) {
+      GC_FREE(n);
+      return NULL;
+    }
+    *(void **)n->weak_cell = raw;
+#ifndef JC_NO_GC
+    GC_general_register_disappearing_link(n->weak_cell, raw);
+#endif
+  } else {
+    n->kind = JNI_REF_GLOBAL;
+    n->obj = raw;
+  }
   pthread_mutex_lock(&g_jni_ref_lock);
   n->next = g_jni_global_refs;
   g_jni_global_refs = n;
   pthread_mutex_unlock(&g_jni_ref_lock);
-  return obj;
+  return (jobject)n;
 }
 
-static void jni_global_ref_delete(jobject obj) {
-  if (obj == NULL) return;
+static void jni_global_ref_delete(jobject ref) {
+  if (ref == NULL) return;
+  jni_ref *target = (jni_ref *)(void *)ref;
   pthread_mutex_lock(&g_jni_ref_lock);
-  for (jni_global_ref **pp = &g_jni_global_refs; *pp != NULL; pp = &(*pp)->next) {
-    if ((*pp)->obj == obj) {
-      jni_global_ref *dead = *pp;
-      *pp = dead->next;
-      dead->obj = NULL;
-      GC_FREE(dead);
+  int found = 0;
+  for (jni_ref **pp = &g_jni_global_refs; *pp != NULL; pp = &(*pp)->next) {
+    if (*pp == target) {
+      *pp = target->next;
+      found = 1;
       break;
     }
   }
   pthread_mutex_unlock(&g_jni_ref_lock);
+  if (!found) return;
+  if (target->magic != JNI_REF_MAGIC ||
+      (target->kind != JNI_REF_GLOBAL && target->kind != JNI_REF_WEAK)) {
+    return;
+  }
+  if (target->weak_cell != NULL) {
+#ifndef JC_NO_GC
+    GC_unregister_disappearing_link(target->weak_cell);
+#endif
+    GC_FREE(target->weak_cell);
+    target->weak_cell = NULL;
+  }
+  target->magic = 0;
+  GC_FREE(target);
 }
 
 static jobjectRefType jni_object_ref_type(jobject obj) {
   if (obj == NULL) return JNIInvalidRefType;
+  jni_ref *target = (jni_ref *)(void *)obj;
+  jni_state *st = tls_jni_state;
+  if (st != NULL) {
+    for (jni_local_frame *f = st->frame; f != NULL; f = f->prev) {
+      for (int32_t i = 0; i < f->count; i++) {
+        if (f->refs[i] == target) return JNILocalRefType;
+      }
+    }
+  }
   pthread_mutex_lock(&g_jni_ref_lock);
-  for (jni_global_ref *n = g_jni_global_refs; n != NULL; n = n->next) {
-    if (n->obj == obj) {
-      jobjectRefType t = n->weak ? JNIWeakGlobalRefType : JNIGlobalRefType;
+  for (jni_ref *n = g_jni_global_refs; n != NULL; n = n->next) {
+    if (n == target) {
+      jobjectRefType t = n->kind == JNI_REF_WEAK ? JNIWeakGlobalRefType : JNIGlobalRefType;
       pthread_mutex_unlock(&g_jni_ref_lock);
       return t;
     }
   }
   pthread_mutex_unlock(&g_jni_ref_lock);
-  jni_state *st = tls_jni_state;
-  if (st != NULL) {
-    for (jni_local_frame *f = st->frame; f != NULL; f = f->prev) {
-      for (int32_t i = 0; i < f->count; i++) {
-        if (f->refs[i] == obj) return JNILocalRefType;
-      }
-    }
-  }
   return JNIInvalidRefType;
 }
 
@@ -372,8 +464,7 @@ static jstring jni_new_string_utf16(const uint16_t *chars, int32_t len) {
   s->chars = (uint16_t *)GC_MALLOC(sizeof(uint16_t) * (size_t)(len + 1));
   if (len > 0 && chars != NULL) memcpy(s->chars, chars, sizeof(uint16_t) * (size_t)len);
   s->chars[len] = 0;
-  jni_local_add(s);
-  return (jstring)s;
+  return (jstring)jni_new_local_raw(s);
 }
 
 static jstring jni_new_string_mutf8(const char *utf) {
@@ -459,7 +550,7 @@ static void jni_read_va_args(const jc_jni_method *m, va_list ap, jvalue *out, in
 
 static void jni_jvalue_to_i64(char kind, const jvalue *v, int64_t *out) {
   if (kind == 'L' || kind == '[') {
-    *out = (int64_t)(intptr_t)(v ? v->l : NULL);
+    *out = (int64_t)(intptr_t)jni_unwrap(v ? v->l : NULL);
     return;
   }
   if (v == NULL) {
@@ -505,7 +596,7 @@ static double jni_i64_to_double(int64_t raw) {
 /* ------------------------------------------------ Java upcalls from JNI */
 
 /* mode: 0 virtual instance, 1 static, 2 nonvirtual instance, 3 constructor */
-static int64_t jni_call_common(jobject obj, jclass cls, jmethodID mid,
+static int64_t jni_call_common(jobject obj_ref, jclass cls_ref, jmethodID mid,
                                const jvalue *args, int32_t mode) {
   jni_state *st = jni_state_get();
   if (st != NULL && st->pending != 0) return 0;
@@ -514,6 +605,8 @@ static int64_t jni_call_common(jobject obj, jclass cls, jmethodID mid,
     jni_raise("java/lang/NoSuchMethodError", "null jmethodID");
     return 0;
   }
+  jobject obj = (jobject)jni_unwrap(obj_ref);
+  jclass cls = (jclass)jni_unwrap(cls_ref);
   jc_class *target_cls = m->cls;
   if (mode == 0) {
     if (obj == NULL) {
@@ -588,36 +681,40 @@ static int64_t jni_call_common(jobject obj, jclass cls, jmethodID mid,
 
 /* --------------------------------------------------------- field access */
 
-static int64_t jni_field_slot(jobject obj, jclass cls, jfieldID fid, int want_static) {
+static int64_t jni_field_slot(jobject obj_ref, jclass cls, jfieldID fid, int want_static) {
   const jc_jni_field *f = (const jc_jni_field *)(const void *)fid;
   if (f == NULL) return 0;
   if (want_static) {
     if (f->addr == 0) return 0;
     return *(int64_t *)(intptr_t)f->addr;
   }
+  jobject obj = (jobject)jni_unwrap(obj_ref);
   if (obj == NULL) return 0;
   return *(int64_t *)((char *)(intptr_t)obj + f->offset);
 }
 
-static void jni_field_store(jobject obj, jclass cls, jfieldID fid, int want_static, int64_t raw) {
+static void jni_field_store(jobject obj_ref, jclass cls, jfieldID fid, int want_static, int64_t raw) {
   const jc_jni_field *f = (const jc_jni_field *)(const void *)(intptr_t)fid;
   if (f == NULL) return;
   if (want_static) {
     if (f->addr != 0) *(int64_t *)(intptr_t)f->addr = raw;
     return;
   }
+  jobject obj = (jobject)jni_unwrap(obj_ref);
   if (obj == NULL) return;
   *(int64_t *)((char *)(intptr_t)obj + f->offset) = raw;
 }
 
 /* ------------------------------------------------------- array helpers */
 
-static int32_t jni_array_len(jarray arr) {
+static int32_t jni_array_len(jarray arr_ref) {
+  jarray arr = (jarray)jni_unwrap(arr_ref);
   if (arr == NULL) return 0;
   return ((jc_array *)(intptr_t)arr)->length;
 }
 
-static char *jni_array_data(jarray arr) {
+static char *jni_array_data(jarray arr_ref) {
+  jarray arr = (jarray)jni_unwrap(arr_ref);
   if (arr == NULL) return NULL;
   return ((jc_array *)(intptr_t)arr)->data;
 }
@@ -640,15 +737,16 @@ static jobject jni_new_prim_array(const char *name, int32_t len) {
     default: esize = 8; break;
   }
   jc_array *a = (jc_array *)jc_newarray(k, len, esize);
-  jni_local_add(a);
-  return (jobject)a;
+  return jni_new_local_raw(a);
 }
 
-static void jni_array_region_check(jarray arr, int32_t start, int32_t len) {
+static int jni_array_region_check(jarray arr, int32_t start, int32_t len) {
   int32_t alen = jni_array_len(arr);
-  if (arr == NULL || start < 0 || len < 0 || start + len > alen) {
+  if (jni_unwrap(arr) == NULL || start < 0 || len < 0 || start + len > alen) {
     jni_raise("java/lang/ArrayIndexOutOfBoundsException", "array region out of bounds");
+    return 0;
   }
+  return 1;
 }
 
 static void *jni_array_copy_out(jarray arr, int32_t esize, jboolean *isCopy) {
@@ -725,6 +823,14 @@ static void *jni_dlsym_default(const char *name) {
 #endif
 }
 
+static void jni_dlclose(void *handle) {
+#ifdef _WIN32
+  if (handle != NULL) FreeLibrary((HMODULE)handle);
+#else
+  if (handle != NULL) dlclose(handle);
+#endif
+}
+
 static const char *jni_platform_libname(const char *name, char *buf, size_t cap) {
 #ifdef _WIN32
   snprintf(buf, cap, "%s.dll", name);
@@ -767,6 +873,36 @@ static int jni_open_library(const char *path, char **err) {
   }
   pthread_mutex_lock(&g_jni_lib_lock);
   int already = jni_library_loaded(path);
+  pthread_mutex_unlock(&g_jni_lib_lock);
+  if (already) {
+    jni_dlclose(handle);
+    return 0;
+  }
+  typedef jint(JNICALL *onload_fn)(JavaVM *, void *);
+  onload_fn onload = (onload_fn)jni_dlsym(handle, "JNI_OnLoad");
+  if (onload != NULL) {
+    jni_state *st = jni_state_get();
+    int64_t saved_pending = st != NULL ? st->pending : 0;
+    int32_t base_depth = st != NULL && st->frame != NULL ? st->frame->depth : 0;
+    if (st != NULL) st->pending = 0;
+    jni_local_push(32);
+    jint ver = onload(&g_java_vm_handle, NULL);
+    int64_t pending = st != NULL ? st->pending : 0;
+    if (st != NULL) st->pending = saved_pending;
+    jni_local_pop_to_depth(base_depth);
+    if (pending != 0) {
+      if (st != NULL) st->pending = pending;
+      if (err) *err = jni_strdup("JNI_OnLoad threw an exception");
+      jni_dlclose(handle);
+      return -1;
+    }
+    if (ver < 0) {
+      if (err) *err = jni_strdup("JNI_OnLoad failed");
+      jni_dlclose(handle);
+      return -1;
+    }
+  }
+  pthread_mutex_lock(&g_jni_lib_lock);
   jni_library *lib = (jni_library *)calloc(1, sizeof *lib);
   if (lib != NULL) {
     lib->handle = handle;
@@ -776,17 +912,6 @@ static int jni_open_library(const char *path, char **err) {
     g_jni_libs_tail = lib;
   }
   pthread_mutex_unlock(&g_jni_lib_lock);
-  if (!already) {
-    typedef jint(JNICALL *onload_fn)(JavaVM *, void *);
-    onload_fn onload = (onload_fn)jni_dlsym(handle, "JNI_OnLoad");
-    if (onload != NULL) {
-      jint ver = onload(&g_java_vm_handle, NULL);
-      if (ver < 0) {
-        if (err) *err = jni_strdup("JNI_OnLoad failed");
-        return -1;
-      }
-    }
-  }
   return 0;
 }
 
@@ -985,6 +1110,7 @@ int64_t jc_jni_invoke_native(jc_class *cls, const char *name, const char *desc,
                              int32_t is_static, int32_t sync, int64_t receiver,
                              const int64_t *args, int32_t nargs) {
   if (cls == NULL || name == NULL || desc == NULL) return 0;
+  tls_jni_attached = 1;
   void *fn = jni_resolve_symbol(cls, name, desc);
   if (fn == NULL) {
     char msg[512];
@@ -995,32 +1121,13 @@ int64_t jc_jni_invoke_native(jc_class *cls, const char *name, const char *desc,
     return 0;
   }
   jni_state *st = jni_state_get();
-  jni_state saved;
-  memset(&saved, 0, sizeof saved);
-  if (st != NULL) {
-    saved = *st;
-    st->pending = 0;
-    st->frame = NULL;
-  }
-  int32_t pushed = 0;
-  if (st != NULL) {
-    jni_local_push(24);
-    pushed = 1;
-  }
-  if (receiver != 0 && !is_static) jni_local_add((jobject)(intptr_t)receiver);
-  for (int32_t i = 0; i < nargs; i++) {
-    const char *p = strchr(desc, '(');
-    if (p == NULL) break;
-    p++;
-    for (int32_t j = 0; j < i && *p != ')' && *p != '\0'; j++) {
-      char k = 0;
-      jni_skip_one_type(&p, &k);
-    }
-    if (*p == ')' || *p == '\0') break;
-    char k = 0;
-    jni_skip_one_type(&p, &k);
-    if (k == 'L' || k == '[') jni_local_add((jobject)(intptr_t)args[i]);
-  }
+  int64_t saved_pending = st != NULL ? st->pending : 0;
+  int32_t base_depth = st != NULL && st->frame != NULL ? st->frame->depth : 0;
+  if (st != NULL) st->pending = 0;
+  if (st != NULL) jni_local_push(24);
+  jobject cls_ref = is_static && cls != NULL ? jni_new_local_raw(cls) : NULL;
+  jobject receiver_ref = !is_static && receiver != 0
+                             ? jni_new_local_raw((void *)(intptr_t)receiver) : NULL;
   int64_t monitor = 0;
   if (sync) {
     monitor = is_static ? (int64_t)(intptr_t)cls : receiver;
@@ -1041,8 +1148,8 @@ int64_t jc_jni_invoke_native(jc_class *cls, const char *name, const char *desc,
   types[nabi] = jc_abi_scalar(JC_ABI_PTR);
   vals[nabi].data = &storage[nabi * 8];
   vals[nabi].size = 8;
-  if (is_static) *(void **)&storage[nabi * 8] = (void *)cls;
-  else *(void **)&storage[nabi * 8] = (void *)(intptr_t)receiver;
+  if (is_static) *(void **)&storage[nabi * 8] = (void *)cls_ref;
+  else *(void **)&storage[nabi * 8] = (void *)receiver_ref;
   nabi++;
   const char *p = strchr(desc, '(');
   if (p != NULL) p++;
@@ -1065,7 +1172,10 @@ int64_t jc_jni_invoke_native(jc_class *cls, const char *name, const char *desc,
       case 'J': *(int64_t *)&storage[nabi * 8] = raw; break;
       case 'F': *(float *)&storage[nabi * 8] = jni_i64_to_float(raw); break;
       case 'D': *(double *)&storage[nabi * 8] = jni_i64_to_double(raw); break;
-      case 'L': default: *(void **)&storage[nabi * 8] = (void *)(intptr_t)raw; break;
+      case 'L': default:
+        *(void **)&storage[nabi * 8] =
+            raw != 0 ? (void *)jni_new_local_raw((void *)(intptr_t)raw) : NULL;
+        break;
     }
     (void)esize;
     nabi++;
@@ -1082,15 +1192,32 @@ int64_t jc_jni_invoke_native(jc_class *cls, const char *name, const char *desc,
   memset(retstore, 0, sizeof retstore);
   int rc = jc_abi_call(fn, &rettype, types, nabi, -1, vals, &retstore);
 
-  if (pushed) jni_local_pop(NULL);
+  int64_t result = 0;
+  if (rc == 0) {
+    switch (rk) {
+      case 'V': result = 0; break;
+      case 'Z': result = *(uint8_t *)retstore != 0; break;
+      case 'B': result = (int64_t)(int8_t)retstore[0]; break;
+      case 'C': { uint16_t v = 0; memcpy(&v, retstore, 2); result = v; break; }
+      case 'S': { int16_t v = 0; memcpy(&v, retstore, 2); result = (int64_t)v; break; }
+      case 'I': { int32_t v = 0; memcpy(&v, retstore, 4); result = (int64_t)v; break; }
+      case 'J': { int64_t v = 0; memcpy(&v, retstore, 8); result = v; break; }
+      case 'F': { float f = 0; memcpy(&f, retstore, 4); uint32_t bits = 0; memcpy(&bits, &f, 4); result = (int64_t)(uint64_t)bits; break; }
+      case 'D': { int64_t bits = 0; memcpy(&bits, retstore, 8); result = bits; break; }
+      case 'L': default: {
+        jobject h = NULL;
+        memcpy(&h, retstore, sizeof h);
+        result = (int64_t)(intptr_t)jni_unwrap(h);
+        break;
+      }
+    }
+  }
+  jni_local_pop_to_depth(base_depth);
   if (sync && monitor != 0) {
     if (jc_monitor_owned_by_current(monitor)) jc_monitor_exit(monitor);
   }
   int64_t pending = st != NULL ? st->pending : 0;
-  if (st != NULL) {
-    st->pending = saved.pending;
-    st->frame = saved.frame;
-  }
+  if (st != NULL) st->pending = saved_pending;
   if (rc != 0) {
     jc_class *k = jc_class_for_name("java/lang/UnsatisfiedLinkError");
     if (k == NULL) k = jc_class_for_name("java/lang/RuntimeException");
@@ -1101,19 +1228,6 @@ int64_t jc_jni_invoke_native(jc_class *cls, const char *name, const char *desc,
     jc_throw(pending);
     return 0;
   }
-  int64_t result = 0;
-  switch (rk) {
-    case 'V': result = 0; break;
-    case 'Z': result = *(uint8_t *)retstore != 0; break;
-    case 'B': result = (int64_t)(int8_t)retstore[0]; break;
-    case 'C': { uint16_t v = 0; memcpy(&v, retstore, 2); result = v; break; }
-    case 'S': { int16_t v = 0; memcpy(&v, retstore, 2); result = (int64_t)v; break; }
-    case 'I': { int32_t v = 0; memcpy(&v, retstore, 4); result = (int64_t)v; break; }
-    case 'J': { int64_t v = 0; memcpy(&v, retstore, 8); result = v; break; }
-    case 'F': { float f = 0; memcpy(&f, retstore, 4); uint32_t bits = 0; memcpy(&bits, &f, 4); result = (int64_t)(uint64_t)bits; break; }
-    case 'D': { int64_t bits = 0; memcpy(&bits, retstore, 8); result = bits; break; }
-    case 'L': default: { void *v = NULL; memcpy(&v, retstore, sizeof v); result = (int64_t)(intptr_t)v; break; }
-  }
   return result;
 }
 
@@ -1121,6 +1235,7 @@ int64_t jc_jni_invoke_native(jc_class *cls, const char *name, const char *desc,
 
 void jc_system_loadLibrary(int64_t name) {
   if (name == 0) jc_throw_null();
+  tls_jni_attached = 1;
   char *s = jni_utf8_from_jstring((jobject)(intptr_t)name);
   char *err = NULL;
   int rc = s != NULL ? jni_load_library_named(s, &err) : -1;
@@ -1129,6 +1244,11 @@ void jc_system_loadLibrary(int64_t name) {
     snprintf(msg, sizeof msg, "no %s in java.library.path", s != NULL ? s : "(null)");
     free(s);
     free(err);
+    int64_t pending = jni_take_pending();
+    if (pending != 0) {
+      jc_throw(pending);
+      return;
+    }
     jc_class *k = jc_class_for_name("java/lang/UnsatisfiedLinkError");
     if (k == NULL) k = jc_class_for_name("java/lang/RuntimeException");
     jc_throw_class(k, msg);
@@ -1138,6 +1258,7 @@ void jc_system_loadLibrary(int64_t name) {
 
 void jc_system_load(int64_t path) {
   if (path == 0) jc_throw_null();
+  tls_jni_attached = 1;
   char *s = jni_utf8_from_jstring((jobject)(intptr_t)path);
   char *err = NULL;
   int rc = s != NULL ? jni_open_library(s, &err) : -1;
@@ -1146,6 +1267,11 @@ void jc_system_load(int64_t path) {
     snprintf(msg, sizeof msg, "%s", s ? s : "(null)");
     free(s);
     free(err);
+    int64_t pending = jni_take_pending();
+    if (pending != 0) {
+      jc_throw(pending);
+      return;
+    }
     jc_class *k = jc_class_for_name("java/lang/UnsatisfiedLinkError");
     if (k == NULL) k = jc_class_for_name("java/lang/RuntimeException");
     jc_throw_class(k, msg);
@@ -1175,9 +1301,7 @@ void jc_runtime_load(int64_t runtime, int64_t path) {
 
 
 static jobject jni_local_ref_obj(int64_t raw) {
-  jobject o = (jobject)(intptr_t)raw;
-  if (o != NULL) jni_local_add(o);
-  return o;
+  return jni_local_ref_raw(raw);
 }
 
 static int64_t jni_float_to_i64(jfloat v) {
@@ -2024,7 +2148,7 @@ static jdouble JNICALL jni_GetDoubleField(JNIEnv *env, jobject obj, jfieldID fid
 }
 static void JNICALL jni_SetObjectField(JNIEnv *env, jobject obj, jfieldID fid, jobject val) {
   (void)env;
-  jni_field_store(obj, NULL, fid, 0, (int64_t)(intptr_t)val);
+  jni_field_store(obj, NULL, fid, 0, (int64_t)(intptr_t)jni_unwrap(val));
 }
 static void JNICALL jni_SetBooleanField(JNIEnv *env, jobject obj, jfieldID fid, jboolean val) {
   (void)env;
@@ -2105,7 +2229,7 @@ static jdouble JNICALL jni_GetStaticDoubleField(JNIEnv *env, jclass clazz, jfiel
 }
 static void JNICALL jni_SetStaticObjectField(JNIEnv *env, jclass clazz, jfieldID fid, jobject val) {
   (void)env; (void)clazz;
-  jni_field_store(NULL, clazz, fid, 1, (int64_t)(intptr_t)val);
+  jni_field_store(NULL, clazz, fid, 1, (int64_t)(intptr_t)jni_unwrap(val));
 }
 static void JNICALL jni_SetStaticBooleanField(JNIEnv *env, jclass clazz, jfieldID fid, jboolean val) {
   (void)env; (void)clazz;
@@ -2156,12 +2280,12 @@ static void JNICALL jni_ReleaseBooleanArrayElements(JNIEnv *env, jbooleanArray a
 }
 static void JNICALL jni_GetBooleanArrayRegion(JNIEnv *env, jbooleanArray arr, jsize start, jsize len, jboolean *buf) {
   (void)env;
-  jni_array_region_check((jarray)arr, start, len);
+  if (!jni_array_region_check((jarray)arr, start, len)) return;
   if (len > 0) memcpy(buf, jni_array_data((jarray)arr) + (size_t)start * 1, (size_t)len * 1);
 }
 static void JNICALL jni_SetBooleanArrayRegion(JNIEnv *env, jbooleanArray arr, jsize start, jsize len, const jboolean *buf) {
   (void)env;
-  jni_array_region_check((jarray)arr, start, len);
+  if (!jni_array_region_check((jarray)arr, start, len)) return;
   if (len > 0) memcpy(jni_array_data((jarray)arr) + (size_t)start * 1, buf, (size_t)len * 1);
 }
 static jbyteArray JNICALL jni_NewByteArray(JNIEnv *env, jsize len) {
@@ -2178,12 +2302,12 @@ static void JNICALL jni_ReleaseByteArrayElements(JNIEnv *env, jbyteArray arr, jb
 }
 static void JNICALL jni_GetByteArrayRegion(JNIEnv *env, jbyteArray arr, jsize start, jsize len, jbyte *buf) {
   (void)env;
-  jni_array_region_check((jarray)arr, start, len);
+  if (!jni_array_region_check((jarray)arr, start, len)) return;
   if (len > 0) memcpy(buf, jni_array_data((jarray)arr) + (size_t)start * 1, (size_t)len * 1);
 }
 static void JNICALL jni_SetByteArrayRegion(JNIEnv *env, jbyteArray arr, jsize start, jsize len, const jbyte *buf) {
   (void)env;
-  jni_array_region_check((jarray)arr, start, len);
+  if (!jni_array_region_check((jarray)arr, start, len)) return;
   if (len > 0) memcpy(jni_array_data((jarray)arr) + (size_t)start * 1, buf, (size_t)len * 1);
 }
 static jcharArray JNICALL jni_NewCharArray(JNIEnv *env, jsize len) {
@@ -2200,12 +2324,12 @@ static void JNICALL jni_ReleaseCharArrayElements(JNIEnv *env, jcharArray arr, jc
 }
 static void JNICALL jni_GetCharArrayRegion(JNIEnv *env, jcharArray arr, jsize start, jsize len, jchar *buf) {
   (void)env;
-  jni_array_region_check((jarray)arr, start, len);
+  if (!jni_array_region_check((jarray)arr, start, len)) return;
   if (len > 0) memcpy(buf, jni_array_data((jarray)arr) + (size_t)start * 2, (size_t)len * 2);
 }
 static void JNICALL jni_SetCharArrayRegion(JNIEnv *env, jcharArray arr, jsize start, jsize len, const jchar *buf) {
   (void)env;
-  jni_array_region_check((jarray)arr, start, len);
+  if (!jni_array_region_check((jarray)arr, start, len)) return;
   if (len > 0) memcpy(jni_array_data((jarray)arr) + (size_t)start * 2, buf, (size_t)len * 2);
 }
 static jshortArray JNICALL jni_NewShortArray(JNIEnv *env, jsize len) {
@@ -2222,12 +2346,12 @@ static void JNICALL jni_ReleaseShortArrayElements(JNIEnv *env, jshortArray arr, 
 }
 static void JNICALL jni_GetShortArrayRegion(JNIEnv *env, jshortArray arr, jsize start, jsize len, jshort *buf) {
   (void)env;
-  jni_array_region_check((jarray)arr, start, len);
+  if (!jni_array_region_check((jarray)arr, start, len)) return;
   if (len > 0) memcpy(buf, jni_array_data((jarray)arr) + (size_t)start * 2, (size_t)len * 2);
 }
 static void JNICALL jni_SetShortArrayRegion(JNIEnv *env, jshortArray arr, jsize start, jsize len, const jshort *buf) {
   (void)env;
-  jni_array_region_check((jarray)arr, start, len);
+  if (!jni_array_region_check((jarray)arr, start, len)) return;
   if (len > 0) memcpy(jni_array_data((jarray)arr) + (size_t)start * 2, buf, (size_t)len * 2);
 }
 static jintArray JNICALL jni_NewIntArray(JNIEnv *env, jsize len) {
@@ -2244,12 +2368,12 @@ static void JNICALL jni_ReleaseIntArrayElements(JNIEnv *env, jintArray arr, jint
 }
 static void JNICALL jni_GetIntArrayRegion(JNIEnv *env, jintArray arr, jsize start, jsize len, jint *buf) {
   (void)env;
-  jni_array_region_check((jarray)arr, start, len);
+  if (!jni_array_region_check((jarray)arr, start, len)) return;
   if (len > 0) memcpy(buf, jni_array_data((jarray)arr) + (size_t)start * 4, (size_t)len * 4);
 }
 static void JNICALL jni_SetIntArrayRegion(JNIEnv *env, jintArray arr, jsize start, jsize len, const jint *buf) {
   (void)env;
-  jni_array_region_check((jarray)arr, start, len);
+  if (!jni_array_region_check((jarray)arr, start, len)) return;
   if (len > 0) memcpy(jni_array_data((jarray)arr) + (size_t)start * 4, buf, (size_t)len * 4);
 }
 static jlongArray JNICALL jni_NewLongArray(JNIEnv *env, jsize len) {
@@ -2266,12 +2390,12 @@ static void JNICALL jni_ReleaseLongArrayElements(JNIEnv *env, jlongArray arr, jl
 }
 static void JNICALL jni_GetLongArrayRegion(JNIEnv *env, jlongArray arr, jsize start, jsize len, jlong *buf) {
   (void)env;
-  jni_array_region_check((jarray)arr, start, len);
+  if (!jni_array_region_check((jarray)arr, start, len)) return;
   if (len > 0) memcpy(buf, jni_array_data((jarray)arr) + (size_t)start * 8, (size_t)len * 8);
 }
 static void JNICALL jni_SetLongArrayRegion(JNIEnv *env, jlongArray arr, jsize start, jsize len, const jlong *buf) {
   (void)env;
-  jni_array_region_check((jarray)arr, start, len);
+  if (!jni_array_region_check((jarray)arr, start, len)) return;
   if (len > 0) memcpy(jni_array_data((jarray)arr) + (size_t)start * 8, buf, (size_t)len * 8);
 }
 static jfloatArray JNICALL jni_NewFloatArray(JNIEnv *env, jsize len) {
@@ -2288,12 +2412,12 @@ static void JNICALL jni_ReleaseFloatArrayElements(JNIEnv *env, jfloatArray arr, 
 }
 static void JNICALL jni_GetFloatArrayRegion(JNIEnv *env, jfloatArray arr, jsize start, jsize len, jfloat *buf) {
   (void)env;
-  jni_array_region_check((jarray)arr, start, len);
+  if (!jni_array_region_check((jarray)arr, start, len)) return;
   if (len > 0) memcpy(buf, jni_array_data((jarray)arr) + (size_t)start * 4, (size_t)len * 4);
 }
 static void JNICALL jni_SetFloatArrayRegion(JNIEnv *env, jfloatArray arr, jsize start, jsize len, const jfloat *buf) {
   (void)env;
-  jni_array_region_check((jarray)arr, start, len);
+  if (!jni_array_region_check((jarray)arr, start, len)) return;
   if (len > 0) memcpy(jni_array_data((jarray)arr) + (size_t)start * 4, buf, (size_t)len * 4);
 }
 static jdoubleArray JNICALL jni_NewDoubleArray(JNIEnv *env, jsize len) {
@@ -2310,12 +2434,12 @@ static void JNICALL jni_ReleaseDoubleArrayElements(JNIEnv *env, jdoubleArray arr
 }
 static void JNICALL jni_GetDoubleArrayRegion(JNIEnv *env, jdoubleArray arr, jsize start, jsize len, jdouble *buf) {
   (void)env;
-  jni_array_region_check((jarray)arr, start, len);
+  if (!jni_array_region_check((jarray)arr, start, len)) return;
   if (len > 0) memcpy(buf, jni_array_data((jarray)arr) + (size_t)start * 8, (size_t)len * 8);
 }
 static void JNICALL jni_SetDoubleArrayRegion(JNIEnv *env, jdoubleArray arr, jsize start, jsize len, const jdouble *buf) {
   (void)env;
-  jni_array_region_check((jarray)arr, start, len);
+  if (!jni_array_region_check((jarray)arr, start, len)) return;
   if (len > 0) memcpy(jni_array_data((jarray)arr) + (size_t)start * 8, buf, (size_t)len * 8);
 }
 
@@ -2328,9 +2452,27 @@ static jint JNICALL jni_GetVersion(JNIEnv *env) {
 
 static jclass JNICALL jni_DefineClass(JNIEnv *env, const char *name, jobject loader,
                                       const jbyte *buf, jsize len) {
-  (void)env; (void)name; (void)loader; (void)buf; (void)len;
-  jni_raise("java/lang/UnsupportedOperationException", "DefineClass is not supported");
-  return NULL;
+  (void)env;
+  if (len < 0) {
+    jni_raise("java/lang/IllegalArgumentException", "negative class size");
+    return NULL;
+  }
+  if (buf == NULL && len > 0) {
+    jni_raise("java/lang/NullPointerException", "class bytes are null");
+    return NULL;
+  }
+  int64_t loaderRaw = (int64_t)(intptr_t)jni_unwrap(loader);
+  int64_t exc = 0;
+  int64_t defined = jc_classloader_defineClass_jni(loaderRaw, name, (const uint8_t *)buf, len, &exc);
+  if (exc != 0) {
+    jni_set_pending(exc);
+    return NULL;
+  }
+  if (defined == 0) {
+    jni_raise("java/lang/ClassFormatError", "could not define class");
+    return NULL;
+  }
+  return (jclass)jni_new_local_raw((void *)(intptr_t)defined);
 }
 
 static jclass JNICALL jni_FindClass(JNIEnv *env, const char *name) {
@@ -2348,58 +2490,90 @@ static jclass JNICALL jni_FindClass(JNIEnv *env, const char *name) {
     jni_set_pending(exc);
     return NULL;
   }
-  jni_local_add((jobject)(intptr_t)k);
-  return (jclass)(intptr_t)k;
+  return (jclass)jni_new_local_raw(k);
 }
 
 static jmethodID JNICALL jni_FromReflectedMethod(JNIEnv *env, jobject method) {
-  (void)env; (void)method;
-  return NULL;
+  (void)env;
+  jc_class *cls = NULL;
+  const char *name = NULL;
+  const char *desc = NULL;
+  int32_t is_field = 0;
+  int32_t access = 0;
+  if (jc_reflect_member_jni_info((int64_t)(intptr_t)jni_unwrap(method), &cls, &name, &desc,
+                                 &is_field, &access) == 0 || is_field != 0) {
+    return NULL;
+  }
+  return (jmethodID)(const void *)jni_find_method(cls, name, desc, -1);
 }
 
 static jfieldID JNICALL jni_FromReflectedField(JNIEnv *env, jobject field) {
-  (void)env; (void)field;
-  return NULL;
+  (void)env;
+  jc_class *cls = NULL;
+  const char *name = NULL;
+  const char *desc = NULL;
+  int32_t is_field = 0;
+  int32_t access = 0;
+  if (jc_reflect_member_jni_info((int64_t)(intptr_t)jni_unwrap(field), &cls, &name, &desc,
+                                 &is_field, &access) == 0 || is_field == 0) {
+    return NULL;
+  }
+  return (jfieldID)(const void *)jni_find_field(cls, name, desc, (access & 0x0008) != 0);
 }
 
 static jobject JNICALL jni_ToReflectedMethod(JNIEnv *env, jclass cls, jmethodID mid, jboolean isStatic) {
-  (void)env; (void)cls; (void)mid; (void)isStatic;
-  jni_raise("java/lang/UnsupportedOperationException", "ToReflectedMethod is not supported");
-  return NULL;
+  (void)env; (void)isStatic;
+  const jc_jni_method *m = (const jc_jni_method *)(const void *)mid;
+  if (m == NULL) return NULL;
+  jc_class *k = (jc_class *)jni_unwrap(cls);
+  if (k == NULL) k = m->cls;
+  int64_t member = jc_reflect_method_member(k, m->name, m->desc);
+  if (member == 0) return NULL;
+  return jni_new_local_raw((void *)(intptr_t)member);
 }
 
 static jobject JNICALL jni_ToReflectedField(JNIEnv *env, jclass cls, jfieldID fid, jboolean isStatic) {
-  (void)env; (void)cls; (void)fid; (void)isStatic;
-  jni_raise("java/lang/UnsupportedOperationException", "ToReflectedField is not supported");
-  return NULL;
+  (void)env; (void)isStatic;
+  const jc_jni_field *f = (const jc_jni_field *)(const void *)fid;
+  if (f == NULL) return NULL;
+  jc_class *k = (jc_class *)jni_unwrap(cls);
+  if (k == NULL) k = f->cls;
+  int64_t member = jc_reflect_field_member(k, f->name, f->desc);
+  if (member == 0) return NULL;
+  return jni_new_local_raw((void *)(intptr_t)member);
 }
 
 static jclass JNICALL jni_GetSuperclass(JNIEnv *env, jclass sub) {
   (void)env;
-  if (sub == NULL) return NULL;
-  jc_class *k = (jc_class *)(intptr_t)sub;
-  return (jclass)(intptr_t)(k->super);
+  jc_class *k = (jc_class *)jni_unwrap(sub);
+  if (k == NULL) return NULL;
+  if (k->kind == JC_KIND_PRIMITIVE || (k->access_flags & 0x0200) != 0) return NULL;
+  if (k->super == NULL) return NULL;
+  return (jclass)jni_new_local_raw(k->super);
 }
 
 static jboolean JNICALL jni_IsAssignableFrom(JNIEnv *env, jclass sub, jclass sup) {
   (void)env;
-  if (sub == NULL || sup == NULL) return JNI_FALSE;
-  return jc_class_isAssignableFrom((jc_class *)(intptr_t)sup, (jc_class *)(intptr_t)sub)
-             ? JNI_TRUE : JNI_FALSE;
+  jc_class *k_sub = (jc_class *)jni_unwrap(sub);
+  jc_class *k_sup = (jc_class *)jni_unwrap(sup);
+  if (k_sub == NULL || k_sup == NULL) return JNI_FALSE;
+  return jc_class_isAssignableFrom(k_sup, k_sub) ? JNI_TRUE : JNI_FALSE;
 }
 
 static jint JNICALL jni_Throw(JNIEnv *env, jthrowable obj) {
   (void)env;
-  if (obj == NULL) return JC_JNI_ERR;
+  void *raw = jni_unwrap(obj);
+  if (raw == NULL) return JC_JNI_ERR;
   jni_state *st = jni_state_get();
-  if (st != NULL) st->pending = (int64_t)(intptr_t)obj;
+  if (st != NULL) st->pending = (int64_t)(intptr_t)raw;
   return JC_JNI_OK;
 }
 
 static jint JNICALL jni_ThrowNew(JNIEnv *env, jclass clazz, const char *msg) {
   (void)env;
-  if (clazz == NULL) return JC_JNI_ERR;
-  int64_t exc = jni_make_exception((jc_class *)(intptr_t)clazz, msg);
+  jc_class *k = (jc_class *)jni_unwrap(clazz);
+  if (k == NULL) return JC_JNI_ERR;
+  int64_t exc = jni_make_exception(k, msg);
   if (exc == 0) return JC_JNI_ERR;
   jni_state *st = jni_state_get();
   if (st != NULL) st->pending = exc;
@@ -2410,9 +2584,7 @@ static jthrowable JNICALL jni_ExceptionOccurred(JNIEnv *env) {
   (void)env;
   jni_state *st = jni_state_get();
   if (st == NULL || st->pending == 0) return NULL;
-  jobject o = (jobject)(intptr_t)st->pending;
-  jni_local_add(o);
-  return (jthrowable)o;
+  return (jthrowable)jni_local_ref_raw(st->pending);
 }
 
 static void JNICALL jni_ExceptionDescribe(JNIEnv *env) {
@@ -2448,8 +2620,7 @@ static void JNICALL jni_FatalError(JNIEnv *env, const char *msg) {
 static jint JNICALL jni_PushLocalFrame(JNIEnv *env, jint capacity) {
   (void)env;
   if (capacity < 0) return JC_JNI_ENOMEM;
-  jni_local_push(capacity);
-  return JC_JNI_OK;
+  return jni_local_push(capacity) ? JC_JNI_OK : JC_JNI_ENOMEM;
 }
 
 static jobject JNICALL jni_PopLocalFrame(JNIEnv *env, jobject result) {
@@ -2474,13 +2645,14 @@ static void JNICALL jni_DeleteLocalRef(JNIEnv *env, jobject obj) {
 
 static jboolean JNICALL jni_IsSameObject(JNIEnv *env, jobject obj1, jobject obj2) {
   (void)env;
-  return obj1 == obj2 ? JNI_TRUE : JNI_FALSE;
+  return jni_unwrap(obj1) == jni_unwrap(obj2) ? JNI_TRUE : JNI_FALSE;
 }
 
 static jobject JNICALL jni_NewLocalRef(JNIEnv *env, jobject ref) {
   (void)env;
-  if (ref != NULL) jni_local_add(ref);
-  return ref;
+  void *raw = jni_unwrap(ref);
+  if (raw == NULL) return NULL;
+  return jni_new_local_raw(raw);
 }
 
 static jint JNICALL jni_EnsureLocalCapacity(JNIEnv *env, jint capacity) {
@@ -2490,31 +2662,27 @@ static jint JNICALL jni_EnsureLocalCapacity(JNIEnv *env, jint capacity) {
 
 static jobject JNICALL jni_AllocObject(JNIEnv *env, jclass clazz) {
   (void)env;
-  if (clazz == NULL) return NULL;
-  jc_class *k = (jc_class *)(intptr_t)clazz;
+  jc_class *k = (jc_class *)jni_unwrap(clazz);
+  if (k == NULL) return NULL;
   int64_t exc = 0;
   if (jc_jni_ensure_class_caught(k, &exc) != 0) {
     jni_set_pending(exc);
     return NULL;
   }
-  jobject o = (jobject)jc_alloc(k);
-  jni_local_add(o);
-  return o;
+  return jni_new_local_raw(jc_alloc(k));
 }
 
 static jobject JNICALL jni_NewObjectA(JNIEnv *env, jclass clazz, jmethodID mid, const jvalue *args) {
   (void)env;
   const jc_jni_method *m = (const jc_jni_method *)(const void *)mid;
-  if (m == NULL || clazz == NULL) return NULL;
-  jc_class *k = (jc_class *)(intptr_t)clazz;
+  jc_class *k = (jc_class *)jni_unwrap(clazz);
+  if (m == NULL || k == NULL) return NULL;
   int64_t exc = 0;
   if (jc_jni_ensure_class_caught(k, &exc) != 0) {
     jni_set_pending(exc);
     return NULL;
   }
-  jobject o = (jobject)jc_alloc(k);
-  jni_local_add(o);
-  int64_t *unused = NULL; (void)unused;
+  jobject o = jni_new_local_raw(jc_alloc(k));
   (void)jni_call_common(o, clazz, mid, args, 3);
   jni_state *st = jni_state_get();
   if (st != NULL && st->pending != 0) return NULL;
@@ -2542,23 +2710,23 @@ static jobject JNICALL jni_NewObject(JNIEnv *env, jclass clazz, jmethodID mid, .
 
 static jclass JNICALL jni_GetObjectClass(JNIEnv *env, jobject obj) {
   (void)env;
-  if (obj == NULL) return NULL;
-  jc_class *k = jc_class_of((int64_t)(intptr_t)obj);
-  jni_local_add((jobject)(intptr_t)k);
-  return (jclass)(intptr_t)k;
+  void *raw = jni_unwrap(obj);
+  if (raw == NULL) return NULL;
+  jc_class *k = jc_class_of((int64_t)(intptr_t)raw);
+  return (jclass)jni_new_local_raw(k);
 }
 
 static jboolean JNICALL jni_IsInstanceOf(JNIEnv *env, jobject obj, jclass clazz) {
   (void)env;
-  if (clazz == NULL) return JNI_FALSE;
-  return jc_instanceof((int64_t)(intptr_t)obj, (jc_class *)(intptr_t)clazz)
-             ? JNI_TRUE : JNI_FALSE;
+  jc_class *k = (jc_class *)jni_unwrap(clazz);
+  if (k == NULL) return JNI_FALSE;
+  return jc_instanceof((int64_t)(intptr_t)jni_unwrap(obj), k) ? JNI_TRUE : JNI_FALSE;
 }
 
 static jmethodID JNICALL jni_GetMethodID(JNIEnv *env, jclass clazz, const char *name, const char *sig) {
   (void)env;
-  if (clazz == NULL || name == NULL || sig == NULL) return NULL;
-  jc_class *k = (jc_class *)(intptr_t)clazz;
+  jc_class *k = (jc_class *)jni_unwrap(clazz);
+  if (k == NULL || name == NULL || sig == NULL) return NULL;
   int64_t exc = 0;
   if (jc_jni_ensure_class_caught(k, &exc) != 0) {
     jni_set_pending(exc);
@@ -2576,8 +2744,9 @@ static jmethodID JNICALL jni_GetMethodID(JNIEnv *env, jclass clazz, const char *
 
 static jfieldID JNICALL jni_GetFieldID(JNIEnv *env, jclass clazz, const char *name, const char *sig) {
   (void)env;
-  if (clazz == NULL || name == NULL || sig == NULL) return NULL;
-  const jc_jni_field *f = jni_find_field((jc_class *)(intptr_t)clazz, name, sig, 0);
+  jc_class *k = (jc_class *)jni_unwrap(clazz);
+  if (k == NULL || name == NULL || sig == NULL) return NULL;
+  const jc_jni_field *f = jni_find_field(k, name, sig, 0);
   if (f == NULL) {
     char msg[512];
     snprintf(msg, sizeof msg, "%s:%s", name, sig);
@@ -2589,8 +2758,8 @@ static jfieldID JNICALL jni_GetFieldID(JNIEnv *env, jclass clazz, const char *na
 
 static jmethodID JNICALL jni_GetStaticMethodID(JNIEnv *env, jclass clazz, const char *name, const char *sig) {
   (void)env;
-  if (clazz == NULL || name == NULL || sig == NULL) return NULL;
-  jc_class *k = (jc_class *)(intptr_t)clazz;
+  jc_class *k = (jc_class *)jni_unwrap(clazz);
+  if (k == NULL || name == NULL || sig == NULL) return NULL;
   int64_t exc = 0;
   if (jc_jni_ensure_class_caught(k, &exc) != 0) {
     jni_set_pending(exc);
@@ -2608,13 +2777,14 @@ static jmethodID JNICALL jni_GetStaticMethodID(JNIEnv *env, jclass clazz, const 
 
 static jfieldID JNICALL jni_GetStaticFieldID(JNIEnv *env, jclass clazz, const char *name, const char *sig) {
   (void)env;
-  if (clazz == NULL || name == NULL || sig == NULL) return NULL;
+  jc_class *k = (jc_class *)jni_unwrap(clazz);
+  if (k == NULL || name == NULL || sig == NULL) return NULL;
   int64_t exc = 0;
-  if (jc_jni_ensure_class_caught((jc_class *)(intptr_t)clazz, &exc) != 0) {
+  if (jc_jni_ensure_class_caught(k, &exc) != 0) {
     jni_set_pending(exc);
     return NULL;
   }
-  const jc_jni_field *f = jni_find_field((jc_class *)(intptr_t)clazz, name, sig, 1);
+  const jc_jni_field *f = jni_find_field(k, name, sig, 1);
   if (f == NULL) {
     char msg[512];
     snprintf(msg, sizeof msg, "%s:%s", name, sig);
@@ -2632,15 +2802,17 @@ static jstring JNICALL jni_NewString(JNIEnv *env, const jchar *unicode, jsize le
 
 static jsize JNICALL jni_GetStringLength(JNIEnv *env, jstring str) {
   (void)env;
-  if (str == NULL) return 0;
-  return ((jc_string *)(intptr_t)str)->length;
+  jc_string *s = (jc_string *)jni_unwrap(str);
+  if (s == NULL) return 0;
+  return s->length;
 }
 
 static const jchar *JNICALL jni_GetStringChars(JNIEnv *env, jstring str, jboolean *isCopy) {
   (void)env;
   if (isCopy != NULL) *isCopy = JNI_FALSE;
-  if (str == NULL) return NULL;
-  return (const jchar *)((jc_string *)(intptr_t)str)->chars;
+  jc_string *s = (jc_string *)jni_unwrap(str);
+  if (s == NULL) return NULL;
+  return (const jchar *)s->chars;
 }
 
 static void JNICALL jni_ReleaseStringChars(JNIEnv *env, jstring str, const jchar *chars) {
@@ -2654,15 +2826,15 @@ static jstring JNICALL jni_NewStringUTF(JNIEnv *env, const char *utf) {
 
 static jsize JNICALL jni_GetStringUTFLength(JNIEnv *env, jstring str) {
   (void)env;
-  if (str == NULL) return 0;
-  jc_string *s = (jc_string *)(intptr_t)str;
+  jc_string *s = (jc_string *)jni_unwrap(str);
+  if (s == NULL) return 0;
   return jni_mutf8_len(s->chars, s->length);
 }
 
 static const char *JNICALL jni_GetStringUTFChars(JNIEnv *env, jstring str, jboolean *isCopy) {
   (void)env;
-  if (str == NULL) return NULL;
-  jc_string *s = (jc_string *)(intptr_t)str;
+  jc_string *s = (jc_string *)jni_unwrap(str);
+  if (s == NULL) return NULL;
   int32_t len = 0;
   char *out = jni_mutf8_from_utf16(s->chars, s->length, &len);
   if (isCopy != NULL) *isCopy = JNI_TRUE;
@@ -2685,8 +2857,8 @@ static jobjectArray JNICALL jni_NewObjectArray(JNIEnv *env, jsize len, jclass cl
     jni_raise("java/lang/NegativeArraySizeException", "negative array size");
     return NULL;
   }
-  if (clazz == NULL) return NULL;
-  jc_class *ck = (jc_class *)(intptr_t)clazz;
+  jc_class *ck = (jc_class *)jni_unwrap(clazz);
+  if (ck == NULL) return NULL;
   char name[1024];
   if (ck->name != NULL && ck->name[0] == '[') {
     snprintf(name, sizeof name, "[%s", ck->name);
@@ -2699,38 +2871,59 @@ static jobjectArray JNICALL jni_NewObjectArray(JNIEnv *env, jsize len, jclass cl
     return NULL;
   }
   jc_array *a = (jc_array *)jc_newarray(ak, len, 8);
+  void *init_raw = jni_unwrap(init);
   for (int32_t i = 0; i < len; i++) {
-    *(int64_t *)(a->data + (size_t)i * 8) = (int64_t)(intptr_t)init;
+    *(int64_t *)(a->data + (size_t)i * 8) = (int64_t)(intptr_t)init_raw;
   }
-  jni_local_add(a);
-  return (jobjectArray)a;
+  return (jobjectArray)jni_new_local_raw(a);
 }
 
 static jobject JNICALL jni_GetObjectArrayElement(JNIEnv *env, jobjectArray array, jsize index) {
   (void)env;
-  jni_array_region_check((jarray)array, index, 1);
-  if (jni_array_len((jarray)array) <= index || index < 0) return NULL;
+  if (!jni_array_region_check((jarray)array, index, 1)) return NULL;
   int64_t v = *(int64_t *)(jni_array_data((jarray)array) + (size_t)index * 8);
   return jni_local_ref_obj(v);
 }
 
 static void JNICALL jni_SetObjectArrayElement(JNIEnv *env, jobjectArray array, jsize index, jobject val) {
   (void)env;
-  jni_array_region_check((jarray)array, index, 1);
-  if (jni_array_len((jarray)array) <= index || index < 0) return;
-  *(int64_t *)(jni_array_data((jarray)array) + (size_t)index * 8) = (int64_t)(intptr_t)val;
+  if (!jni_array_region_check((jarray)array, index, 1)) return;
+  void *raw = jni_unwrap(val);
+  jc_array *a = (jc_array *)jni_unwrap((jarray)array);
+  if (raw != NULL && a != NULL && a->klass != NULL && a->klass->component != NULL &&
+      !jc_instanceof((int64_t)(intptr_t)raw, a->klass->component)) {
+    jni_raise("java/lang/ArrayStoreException", "incompatible object array element");
+    return;
+  }
+  *(int64_t *)(a->data + (size_t)index * 8) = (int64_t)(intptr_t)raw;
 }
 
 static jint JNICALL jni_RegisterNatives(JNIEnv *env, jclass clazz, const JNINativeMethod *methods, jint nMethods) {
   (void)env;
-  if (clazz == NULL || (methods == NULL && nMethods > 0) || nMethods < 0) return JC_JNI_ERR;
+  jc_class *k = (jc_class *)jni_unwrap(clazz);
+  if (k == NULL || (methods == NULL && nMethods > 0) || nMethods < 0) {
+    if (k == NULL) jni_raise("java/lang/NullPointerException", "null class");
+    return JC_JNI_ERR;
+  }
+  for (jint i = 0; i < nMethods; i++) {
+    const JNINativeMethod *m = &methods[i];
+    if (m->name == NULL || m->signature == NULL) {
+      jni_raise("java/lang/NoSuchMethodError", "invalid native method");
+      return JC_JNI_ERR;
+    }
+    if (jni_find_method(k, m->name, m->signature, -1) == NULL) {
+      char msg[512];
+      snprintf(msg, sizeof msg, "%.240s%.200s", m->name, m->signature);
+      jni_raise("java/lang/NoSuchMethodError", msg);
+      return JC_JNI_ERR;
+    }
+  }
   pthread_mutex_lock(&g_jni_lib_lock);
   for (jint i = 0; i < nMethods; i++) {
     const JNINativeMethod *m = &methods[i];
-    if (m->name == NULL || m->signature == NULL) continue;
     jni_registered_native *found = NULL;
     for (jni_registered_native *r = g_jni_registered; r != NULL; r = r->next) {
-      if (r->cls == (jc_class *)(intptr_t)clazz && strcmp(r->name, m->name) == 0 &&
+      if (r->cls == k && strcmp(r->name, m->name) == 0 &&
           strcmp(r->desc, m->signature) == 0) {
         found = r;
         break;
@@ -2741,7 +2934,7 @@ static jint JNICALL jni_RegisterNatives(JNIEnv *env, jclass clazz, const JNINati
     } else {
       found = (jni_registered_native *)calloc(1, sizeof *found);
       if (found == NULL) continue;
-      found->cls = (jc_class *)(intptr_t)clazz;
+      found->cls = k;
       found->name = jni_strdup(m->name);
       found->desc = jni_strdup(m->signature);
       found->fn = m->fnPtr;
@@ -2755,9 +2948,11 @@ static jint JNICALL jni_RegisterNatives(JNIEnv *env, jclass clazz, const JNINati
 
 static jint JNICALL jni_UnregisterNatives(JNIEnv *env, jclass clazz) {
   (void)env;
+  jc_class *k = (jc_class *)jni_unwrap(clazz);
+  if (k == NULL) return JC_JNI_ERR;
   pthread_mutex_lock(&g_jni_lib_lock);
   for (jni_registered_native **pp = &g_jni_registered; *pp != NULL;) {
-    if ((*pp)->cls == (jc_class *)(intptr_t)clazz) {
+    if ((*pp)->cls == k) {
       jni_registered_native *dead = *pp;
       *pp = dead->next;
       free(dead->name);
@@ -2773,19 +2968,21 @@ static jint JNICALL jni_UnregisterNatives(JNIEnv *env, jclass clazz) {
 
 static jint JNICALL jni_MonitorEnter(JNIEnv *env, jobject obj) {
   (void)env;
-  if (obj == NULL) return JC_JNI_ERR;
-  jc_monitor_enter((int64_t)(intptr_t)obj);
+  void *raw = jni_unwrap(obj);
+  if (raw == NULL) return JC_JNI_ERR;
+  jc_monitor_enter((int64_t)(intptr_t)raw);
   return JC_JNI_OK;
 }
 
 static jint JNICALL jni_MonitorExit(JNIEnv *env, jobject obj) {
   (void)env;
-  if (obj == NULL) return JC_JNI_ERR;
-  if (!jc_monitor_owned_by_current((int64_t)(intptr_t)obj)) {
+  void *raw = jni_unwrap(obj);
+  if (raw == NULL) return JC_JNI_ERR;
+  if (!jc_monitor_owned_by_current((int64_t)(intptr_t)raw)) {
     jni_raise("java/lang/IllegalMonitorStateException", "current thread is not owner");
     return JC_JNI_ERR;
   }
-  jc_monitor_exit((int64_t)(intptr_t)obj);
+  jc_monitor_exit((int64_t)(intptr_t)raw);
   return JC_JNI_OK;
 }
 
@@ -2798,8 +2995,8 @@ static jint JNICALL jni_GetJavaVM(JNIEnv *env, JavaVM **vm) {
 
 static void JNICALL jni_GetStringRegion(JNIEnv *env, jstring str, jsize start, jsize len, jchar *buf) {
   (void)env;
-  if (str == NULL) return;
-  jc_string *s = (jc_string *)(intptr_t)str;
+  jc_string *s = (jc_string *)jni_unwrap(str);
+  if (s == NULL) return;
   if (start < 0 || len < 0 || start + len > s->length) {
     jni_raise("java/lang/StringIndexOutOfBoundsException", "string region out of bounds");
     return;
@@ -2809,8 +3006,8 @@ static void JNICALL jni_GetStringRegion(JNIEnv *env, jstring str, jsize start, j
 
 static void JNICALL jni_GetStringUTFRegion(JNIEnv *env, jstring str, jsize start, jsize len, char *buf) {
   (void)env;
-  if (str == NULL) return;
-  jc_string *s = (jc_string *)(intptr_t)str;
+  jc_string *s = (jc_string *)jni_unwrap(str);
+  if (s == NULL) return;
   if (start < 0 || len < 0 || start + len > s->length) {
     jni_raise("java/lang/StringIndexOutOfBoundsException", "string region out of bounds");
     return;
@@ -2826,7 +3023,7 @@ static void JNICALL jni_GetStringUTFRegion(JNIEnv *env, jstring str, jsize start
 static void *JNICALL jni_GetPrimitiveArrayCritical(JNIEnv *env, jarray array, jboolean *isCopy) {
   (void)env;
   if (isCopy != NULL) *isCopy = JNI_FALSE;
-  if (array == NULL) return NULL;
+  if (jni_unwrap(array) == NULL) return NULL;
   return jni_array_data(array);
 }
 
@@ -2837,8 +3034,9 @@ static void JNICALL jni_ReleasePrimitiveArrayCritical(JNIEnv *env, jarray array,
 static const jchar *JNICALL jni_GetStringCritical(JNIEnv *env, jstring str, jboolean *isCopy) {
   (void)env;
   if (isCopy != NULL) *isCopy = JNI_FALSE;
-  if (str == NULL) return NULL;
-  return (const jchar *)((jc_string *)(intptr_t)str)->chars;
+  jc_string *s = (jc_string *)jni_unwrap(str);
+  if (s == NULL) return NULL;
+  return (const jchar *)s->chars;
 }
 
 static void JNICALL jni_ReleaseStringCritical(JNIEnv *env, jstring str, const jchar *cstring) {
@@ -2862,19 +3060,27 @@ static jboolean JNICALL jni_ExceptionCheck(JNIEnv *env) {
 }
 
 static jobject JNICALL jni_NewDirectByteBuffer(JNIEnv *env, void *address, jlong capacity) {
-  (void)env; (void)address; (void)capacity;
-  jni_raise("java/lang/UnsupportedOperationException", "NewDirectByteBuffer is not supported");
-  return NULL;
+  (void)env;
+  if (capacity < 0 || capacity > 0x7fffffffLL) {
+    jni_raise("java/lang/IllegalArgumentException", "direct buffer capacity out of range");
+    return NULL;
+  }
+  int64_t bb = jc_bb_new_direct(address, capacity);
+  return jni_new_local_raw((void *)(intptr_t)bb);
 }
 
 static void *JNICALL jni_GetDirectBufferAddress(JNIEnv *env, jobject buf) {
-  (void)env; (void)buf;
-  return NULL;
+  (void)env;
+  void *raw = jni_unwrap(buf);
+  if (raw == NULL) return NULL;
+  return jc_bb_direct_address((int64_t)(intptr_t)raw);
 }
 
 static jlong JNICALL jni_GetDirectBufferCapacity(JNIEnv *env, jobject buf) {
-  (void)env; (void)buf;
-  return 0;
+  (void)env;
+  void *raw = jni_unwrap(buf);
+  if (raw == NULL) return -1;
+  return (jlong)jc_bb_direct_capacity((int64_t)(intptr_t)raw);
 }
 
 static jobjectRefType JNICALL jni_GetObjectRefType(JNIEnv *env, jobject obj) {
@@ -2898,20 +3104,30 @@ static jint JNICALL jni_DestroyJavaVM(JavaVM *vm) { (void)vm; return JC_JNI_OK; 
 
 static jint JNICALL jni_AttachCurrentThread(JavaVM *vm, void **penv, void *args) {
   (void)vm; (void)args;
+#ifndef JC_NO_GC
+  if (!tls_jni_gc_registered && !GC_thread_is_registered()) {
+    struct GC_stack_base sb;
+    if (GC_get_stack_base(&sb) == GC_SUCCESS &&
+        GC_register_my_thread(&sb) == GC_SUCCESS) {
+      tls_jni_gc_registered = 1;
+    }
+  }
+#endif
   if (penv != NULL) *penv = (void *)&g_jni_env_handle;
+  tls_jni_attached = 1;
   jni_state_get();
   return JC_JNI_OK;
 }
 
 static jint JNICALL jni_DetachCurrentThread(JavaVM *vm) {
   (void)vm;
+  tls_jni_attached = 0;
   jni_state *st = tls_jni_state;
   if (st != NULL) {
     while (st->frame != NULL) {
       jni_local_frame *f = st->frame;
       st->frame = f->prev;
-      GC_FREE(f->refs);
-      GC_FREE(f);
+      jni_frame_free(f);
     }
     pthread_mutex_lock(&g_jni_ref_lock);
     for (jni_state **pp = &g_jni_states; *pp != NULL; pp = &(*pp)->all_next) {
@@ -2924,6 +3140,12 @@ static jint JNICALL jni_DetachCurrentThread(JavaVM *vm) {
     tls_jni_state = NULL;
     GC_FREE(st);
   }
+#ifndef JC_NO_GC
+  if (tls_jni_gc_registered) {
+    tls_jni_gc_registered = 0;
+    GC_unregister_my_thread();
+  }
+#endif
   return JC_JNI_OK;
 }
 
@@ -2931,6 +3153,10 @@ static jint JNICALL jni_GetEnv(JavaVM *vm, void **penv, jint version) {
   (void)vm;
   if (penv == NULL) return JC_JNI_EINVAL;
   if (version < JC_JNI_VERSION_1_1 || version > 0x00150000) return JC_JNI_EVERSION;
+  if (!tls_jni_attached) {
+    *penv = NULL;
+    return JC_JNI_EDETACHED;
+  }
   *penv = (void *)&g_jni_env_handle;
   return JC_JNI_OK;
 }
@@ -3185,3 +3411,34 @@ static const struct JNINativeInterface_ g_jni_native_table = {
 
 static JNIEnv g_jni_env_handle = &g_jni_native_table;
 static JavaVM g_java_vm_handle = &g_jni_vm_table;
+
+/* ----------------------------------------------------- invocation API */
+
+jint JNICALL JNI_GetDefaultJavaVMInitArgs(void *args) {
+  if (args == NULL) return JC_JNI_EINVAL;
+  JavaVMInitArgs *init = (JavaVMInitArgs *)args;
+  if (init->version < JC_JNI_VERSION_1_1 || init->version > 0x00150000) {
+    return JC_JNI_EVERSION;
+  }
+  return JC_JNI_OK;
+}
+
+jint JNICALL JNI_GetCreatedJavaVMs(JavaVM **vmBuf, jsize bufLen, jsize *nVMs) {
+  if (nVMs != NULL) *nVMs = 1;
+  if (vmBuf != NULL && bufLen >= 1) vmBuf[0] = &g_java_vm_handle;
+  return JC_JNI_OK;
+}
+
+jint JNICALL JNI_CreateJavaVM(JavaVM **pvm, void **penv, void *args) {
+  if (args != NULL) {
+    JavaVMInitArgs *init = (JavaVMInitArgs *)args;
+    if (init->version < JC_JNI_VERSION_1_1 || init->version > 0x00150000) {
+      return JC_JNI_EVERSION;
+    }
+  }
+  if (pvm != NULL) *pvm = &g_java_vm_handle;
+  if (penv != NULL) *penv = (void *)&g_jni_env_handle;
+  tls_jni_attached = 1;
+  jni_state_get();
+  return JC_JNI_OK;
+}

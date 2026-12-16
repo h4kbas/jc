@@ -89,6 +89,18 @@ typedef struct jc_jni_native_method {
   void *fnPtr;
 } JNINativeMethod;
 
+typedef struct JavaVMOption {
+  char *optionString;
+  void *extraInfo;
+} JavaVMOption;
+
+typedef struct JavaVMInitArgs {
+  jint version;
+  jint nOptions;
+  JavaVMOption *options;
+  jboolean ignoreUnrecognized;
+} JavaVMInitArgs;
+
 typedef enum jc_jobjectType {
   JNIInvalidRefType = 0,
   JNILocalRefType = 1,
@@ -352,6 +364,11 @@ struct JNIInvokeInterface_ {
 
 struct JNIEnv_ { const struct JNINativeInterface_ *functions; };
 struct JavaVM_ { const struct JNIInvokeInterface_ *functions; };
+
+/* Invocation API entry points exported by the runtime. */
+jint JNICALL JNI_GetDefaultJavaVMInitArgs(void *args);
+jint JNICALL JNI_CreateJavaVM(JavaVM **pvm, void **penv, void *args);
+jint JNICALL JNI_GetCreatedJavaVMs(JavaVM **vmBuf, jsize bufLen, jsize *nVMs);
 
 #ifdef __cplusplus
 }

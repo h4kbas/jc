@@ -47,6 +47,8 @@ typedef struct jc_bb {
   int32_t limit;
   int32_t cap;
   int32_t le;
+  int32_t is_direct;
+  void *direct;
 } jc_bb;
 
 static jc_bb *bb_of(int64_t o) {
@@ -65,6 +67,33 @@ static int64_t new_bb(int64_t arr) {
   b->limit = b->cap;
   *(jc_bb **)((char *)o + 8) = b;
   return (int64_t)(intptr_t)o;
+}
+
+static uint8_t *bb_base(jc_bb *b) {
+  if (b->is_direct) return (uint8_t *)b->direct;
+  return (uint8_t *)A(b->arr)->data;
+}
+
+int64_t jc_bb_new_direct(void *address, int64_t capacity) {
+  jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/nio/ByteBuffer"));
+  jc_bb *b = (jc_bb *)GC_MALLOC(sizeof(jc_bb));
+  memset(b, 0, sizeof *b);
+  b->direct = address;
+  b->is_direct = 1;
+  b->cap = (int32_t)capacity;
+  b->limit = b->cap;
+  *(jc_bb **)((char *)o + 8) = b;
+  return (int64_t)(intptr_t)o;
+}
+
+void *jc_bb_direct_address(int64_t o) {
+  jc_bb *b = bb_of(o);
+  return b->direct;
+}
+
+int64_t jc_bb_direct_capacity(int64_t o) {
+  jc_bb *b = bb_of(o);
+  return b->is_direct ? (int64_t)b->cap : -1;
 }
 
 int64_t jc_bb_allocate(int32_t n) {
@@ -86,8 +115,23 @@ int64_t jc_bb_wrap_range(int64_t arr, int32_t off, int32_t len) {
   return new_bb((int64_t)(intptr_t)copy);
 }
 
-int64_t jc_bb_array(int64_t o) { return bb_of(o)->arr; }
-int32_t jc_bb_arrayOffset(int64_t o) { (void)o; return 0; }
+int64_t jc_bb_array(int64_t o) {
+  jc_bb *b = bb_of(o);
+  if (b->is_direct) {
+    jc_throw_class(jc_class_for_name("java/lang/UnsupportedOperationException"),
+                   "direct buffer has no accessible backing array");
+    return 0;
+  }
+  return b->arr;
+}
+int32_t jc_bb_arrayOffset(int64_t o) {
+  if (bb_of(o)->is_direct) {
+    jc_throw_class(jc_class_for_name("java/lang/UnsupportedOperationException"),
+                   "direct buffer has no accessible backing array");
+    return 0;
+  }
+  return 0;
+}
 int32_t jc_bb_capacity(int64_t o) { return bb_of(o)->cap; }
 int32_t jc_bb_position(int64_t o) { return bb_of(o)->pos; }
 int32_t jc_bb_limit(int64_t o) { return bb_of(o)->limit; }
@@ -130,16 +174,15 @@ int64_t jc_bb_order(int64_t o, int32_t le) {
 
 static uint8_t *bb_ptr(jc_bb *b, int32_t need) {
   if (b->pos + need > b->limit) jc_throw_aioobe();
-  uint8_t *p = (uint8_t *)A(b->arr)->data + b->pos;
+  uint8_t *p = bb_base(b) + b->pos;
   b->pos += need;
   return p;
 }
 
 int32_t jc_bb_get_index(int64_t o, int32_t idx) {
   jc_bb *b = bb_of(o);
-  jc_array *a = A(b->arr);
   if (idx < 0 || idx >= b->limit) jc_throw_aioobe();
-  return ((uint8_t *)a->data)[idx];
+  return bb_base(b)[idx];
 }
 
 int32_t jc_bb_get(int64_t o) {
@@ -152,7 +195,7 @@ void *jc_bb_write_ptr(int64_t o, int32_t *maxOut) {
   int32_t rem = b->limit - b->pos;
   if (maxOut) *maxOut = rem > 0 ? rem : 0;
   if (rem <= 0) return NULL;
-  return (uint8_t *)A(b->arr)->data + b->pos;
+  return bb_base(b) + b->pos;
 }
 
 void *jc_bb_read_ptr(int64_t o, int32_t *maxOut) {
@@ -172,7 +215,7 @@ int64_t jc_bb_get_bytes(int64_t o, int64_t dst, int32_t off, int32_t len) {
   if (len < 0) len = a->length - off;
   if (off < 0 || len < 0 || off + len > a->length) jc_throw_aioobe();
   if (len > b->limit - b->pos) len = b->limit - b->pos;
-  if (len > 0) memcpy((char *)a->data + off, (char *)A(b->arr)->data + b->pos, (size_t)len);
+  if (len > 0) memcpy((char *)a->data + off, (char *)bb_base(b) + b->pos, (size_t)len);
   b->pos += len;
   return o;
 }
@@ -188,7 +231,7 @@ int64_t jc_bb_put_bytes(int64_t o, int64_t src, int32_t off, int32_t len) {
   if (len < 0) len = a->length - off;
   if (off < 0 || len < 0 || off + len > a->length) jc_throw_aioobe();
   if (len > b->limit - b->pos) len = b->limit - b->pos;
-  if (len > 0) memcpy((char *)A(b->arr)->data + b->pos, (char *)a->data + off, (size_t)len);
+  if (len > 0) memcpy((char *)bb_base(b) + b->pos, (char *)a->data + off, (size_t)len);
   b->pos += len;
   return o;
 }
@@ -197,7 +240,7 @@ int64_t jc_bb_put_buffer(int64_t o, int64_t src) {
   jc_bb *s = bb_of(src);
   int32_t len = s->limit - s->pos;
   if (len > b->limit - b->pos) len = b->limit - b->pos;
-  if (len > 0) memcpy((char *)A(b->arr)->data + b->pos, (char *)A(s->arr)->data + s->pos, (size_t)len);
+  if (len > 0) memcpy((char *)bb_base(b) + b->pos, (char *)bb_base(s) + s->pos, (size_t)len);
   b->pos += len;
   s->pos += len;
   return o;
@@ -485,8 +528,7 @@ int32_t jc_fc_read(int64_t o, int64_t bb) {
   jc_bb *b = bb_of(bb);
   int32_t n = b->limit - b->pos;
   if (n <= 0) return 0;
-  jc_array *a = A(b->arr);
-  size_t got = fread(a->data + b->pos, 1, (size_t)n, r->fp);
+  size_t got = fread(bb_base(b) + b->pos, 1, (size_t)n, r->fp);
   b->pos += (int32_t)got;
   return got == 0 ? -1 : (int32_t)got;
 }
@@ -496,8 +538,7 @@ int32_t jc_fc_write(int64_t o, int64_t bb) {
   jc_bb *b = bb_of(bb);
   int32_t n = b->limit - b->pos;
   if (n <= 0) return 0;
-  jc_array *a = A(b->arr);
-  size_t put = fwrite(a->data + b->pos, 1, (size_t)n, r->fp);
+  size_t put = fwrite(bb_base(b) + b->pos, 1, (size_t)n, r->fp);
   fflush(r->fp);
   b->pos += (int32_t)put;
   return (int32_t)put;

@@ -439,6 +439,8 @@ int64_t jc_class_get_classloader(int64_t cls) {
   jc_class *k = (jc_class *)(intptr_t)cls;
   if (k->kind == JC_KIND_ARRAY && k->component != NULL)
     return jc_class_get_classloader((int64_t)(intptr_t)k->component);
+  jc_clone_info *ci = clone_info_for(k);
+  if (ci != NULL) return ci->loader;
   int64_t bound = bound_loader(k);
   if (bound != 0) return bound;
   if (is_bootstrap_class(k)) return 0;
@@ -1236,9 +1238,30 @@ static jc_class *clone_class_for_loader(jc_class *canonical, int64_t loader) {
 int64_t jc_classloader_defineClass_source(int64_t loader, int64_t name, int64_t bytes,
                                                int32_t off, int32_t len, const char *source,
                                                int32_t manifest_sealed) {
-  if (loader == 0) jc_throw_null();
   jc_class *canonical = jc_validate_class_bytes(name, bytes, off, len);
   if (canonical == NULL) return 0;
+  if (loader == 0) {
+    /* NULL loader means the bootstrap loader.  The compiled world already
+       contains the canonical class, so give bootstrap definitions their own
+       loaderless copy and enforce per-loader duplicate detection. */
+    jc_class *existing = NULL;
+    loader_lock();
+    for (jc_clone_info *ci = g_clones; ci != NULL; ci = ci->next) {
+      if (ci->canonical == canonical && ci->loader == 0) {
+        existing = ci->clone;
+        break;
+      }
+    }
+    loader_unlock();
+    if (existing != NULL) {
+      char msg[600];
+      snprintf(msg, sizeof msg, "attempted duplicate class definition for %s", canonical->name);
+      cl_throw("java/lang/LinkageError", msg);
+      return 0;
+    }
+    jc_class *k = clone_class_for_loader(canonical, 0);
+    return (int64_t)(intptr_t)k;
+  }
   if (loader_find_loaded(loader, canonical->name) != NULL) {
     char msg[600];
     snprintf(msg, sizeof msg, "attempted duplicate class definition for %s", canonical->name);
@@ -1270,6 +1293,34 @@ int64_t jc_classloader_defineClass_pd(int64_t loader, int64_t name, int64_t byte
                                       int32_t off, int32_t len, int64_t pd) {
   (void)pd;
   return define_impl(loader, name, bytes, off, len);
+}
+
+static int64_t define_class_jni_call(int64_t loader, int64_t name, int64_t bytes,
+                                     int64_t off, int64_t len, int64_t a5, int64_t a6,
+                                     int64_t a7) {
+  (void)a5; (void)a6; (void)a7;
+  return jc_classloader_defineClass(loader, name, bytes, (int32_t)off, (int32_t)len);
+}
+
+/* Raw-byte entry point for JNI DefineClass.  Builds the Java name/byte[]
+   arguments and reuses the regular defineClass path, returning any thrown
+   exception through *exc instead of unwinding across native frames. */
+int64_t jc_classloader_defineClass_jni(int64_t loader, const char *name,
+                                       const uint8_t *buf, int32_t len, int64_t *exc) {
+  if (exc != NULL) *exc = 0;
+  jc_class *arrk = jc_class_for_name("[B");
+  if (arrk == NULL) return 0;
+  jc_array *a = (jc_array *)jc_newarray(arrk, len, 1);
+  if (a == NULL) return 0;
+  if (len > 0 && buf != NULL) memcpy(a->data, buf, (size_t)len);
+  int64_t nameObj = name != NULL ? cl_str(name) : 0;
+  int64_t argv[8] = {loader, nameObj, (int64_t)(intptr_t)a, 0, len, 0, 0, 0};
+  int64_t out = 0;
+  if (jc_call_with_loader_caught(NULL, (void *)define_class_jni_call, argv, 5, &out) != 0) {
+    if (exc != NULL) *exc = out;
+    return 0;
+  }
+  return out;
 }
 
 /* ---------------------------------------------------------- resources */

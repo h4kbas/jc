@@ -99,7 +99,7 @@ fallback that makes 100% coverage achievable.
 | Records' generated members | done (W4: `ObjectMethods` lowered to `toString`/`equals`/`hashCode`) |
 | Sealed types and pattern matching | done (W1: `PermittedSubclasses`, `Class.isSealed`/`getPermittedSubclasses`, `instanceof` patterns, switch patterns via `SwitchBootstraps.typeSwitch`/`enumSwitch` with guards, `null`, enum/boxed labels and record deconstruction) |
 | Default/static interface methods | done (W1: default and static interface methods, `invokespecial` class/interface super calls, maximally-specific default resolution, interface/class bridges, default-method interface initialization) |
-| JNI bridge (W7 start) | done: `System.load`/`loadLibrary`, host C ABI native trampolines with short/long symbol resolution, `JNI_OnLoad`/`RegisterNatives`, `JNIEnv` table, native-to-Java upcalls, pending exceptions, local/global refs and monitors (`TestJNI`); JNA/JDBC/SWT/OpenGL remain W7 follow-ups |
+| JNI bridge (W7) | done: `System.load`/`loadLibrary`, host C ABI native trampolines with short/long symbol resolution, `JNI_OnLoad`/`RegisterNatives`/`UnregisterNatives`, `JNIEnv` table including `DefineClass`, reflection bridges and direct buffers, native-to-Java upcalls, pending exceptions, local/global/weak refs, critical sections, monitors and invocation API entry points (`TestJNI`, `TestJNIAdvanced`, `TestJNIDefineClass`, `TestJNIInvocationAPI`); JNA/JDBC/SWT/OpenGL remain W7 follow-ups |
 | Class loading, general reflection, NIO, sockets, GUI | **missing** |
 
 ## Definition of done
@@ -363,11 +363,11 @@ board; todo/backlog columns):
   DatagramChannel; TLS/JSSE + HTTPS (keystores, certs, truststore); JCA crypto
   providers, JCE/JAAS/SASL, SecurityManager/AccessController/Policy, signed
   jars.
-- **JNI and native**: complete JNI spec (JNIEnv table, refs, critical
-  sections, RegisterNatives, JNI_OnLoad), native library extraction/loading,
-  JNA, Foreign Function & Memory API, per-platform C ABI/unwind/varargs/SEH,
-  Windows/macOS/Linux/FreeBSD/Android/iOS specifics, signals/timers/mmap/locks/
-  dlopen.
+- **JNI and native**: runtime-defined bytecode (`DefineClass` beyond the
+  compiled image)/unloading and full
+  native library extraction, JNA, Foreign Function & Memory API, per-platform
+  C ABI/unwind/varargs/SEH, Windows/macOS/Linux/FreeBSD/Android/iOS specifics,
+  signals/timers/mmap/locks/dlopen.
 - **Platform libraries**: java.sql/javax.sql/JDBC drivers, JNDI/RMI
   (distributed GC, registry), JMX and management MXBeans, XML stack
   (DOM/SAX/StAX/XPath/XSLT), java.compiler/javax.tools/annotation processing

@@ -308,6 +308,47 @@ int64_t jc_reflect_member_by_desc(int64_t cls, const char *name, const char *des
   return 0;
 }
 
+int32_t jc_reflect_member_jni_info(int64_t member, jc_class **cls, const char **name,
+                                   const char **desc, int32_t *is_field, int32_t *access) {
+  if (member == 0) return 0;
+  jc_member *m = *(jc_member **)((char *)(intptr_t)member + 8);
+  if (m == NULL || m->cls == NULL || m->name == NULL || m->desc == NULL) return 0;
+  if (cls != NULL) *cls = m->cls;
+  if (name != NULL) *name = m->name;
+  if (desc != NULL) *desc = m->desc;
+  if (is_field != NULL) *is_field = m->kind == 2 ? 1 : 0;
+  if (access != NULL) *access = m->access;
+  return 1;
+}
+
+int64_t jc_reflect_method_member(jc_class *cls, const char *name, const char *desc) {
+  if (cls == NULL || name == NULL || desc == NULL) return 0;
+  for (jc_class *c = cls; c != NULL; c = c->super) {
+    const jc_reflect_class *rc = find_class(c);
+    if (rc == NULL) continue;
+    for (int32_t i = 0; i < rc->mcount; i++) {
+      const jc_reflect_method *rm = &rc->methods[i];
+      if (strcmp(rm->name, name) != 0 || strcmp(rm->desc, desc) != 0) continue;
+      return make_method(rc, rm, c);
+    }
+  }
+  return 0;
+}
+
+int64_t jc_reflect_field_member(jc_class *cls, const char *name, const char *desc) {
+  if (cls == NULL || name == NULL || desc == NULL) return 0;
+  for (jc_class *c = cls; c != NULL; c = c->super) {
+    const jc_reflect_class *rc = find_class(c);
+    if (rc == NULL) continue;
+    for (int32_t i = 0; i < rc->fcount; i++) {
+      const jc_reflect_field *rf = &rc->fields[i];
+      if (strcmp(rf->name, name) != 0 || strcmp(rf->desc, desc) != 0) continue;
+      return make_field(rc, rf, c);
+    }
+  }
+  return 0;
+}
+
 static int64_t unsafe_make_field(jc_class *cls, const char *name) {
   if (cls == NULL || cls->name == NULL) return 0;
   const char *decl = NULL;

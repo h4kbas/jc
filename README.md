@@ -274,11 +274,16 @@ Implemented as runtime intrinsics today:
   a generated proxy implements every interface in the world)
 - JNI bridge: `System.load`/`loadLibrary`/`mapLibraryName`, native method
   trampolines with short/long symbol resolution, `JNI_OnLoad` and
-  `RegisterNatives`, the `JNIEnv` table (methods, fields, objects, strings,
-  primitive/object arrays, references and monitors), native-to-Java upcalls
-  including constructors and virtual dispatch, pending exceptions across
-  native calls, and local/global reference management. Calls use the portable
-  C ABI trampoline from W9 rather than an external libffi dependency.
+  `RegisterNatives`/`UnregisterNatives`, the standard `JNIEnv`
+  table (classes, methods/constructors, fields, objects, strings, primitive
+  and object arrays, critical array/string sections, monitors, reflection
+  IDs and direct `ByteBuffer`s), handle-based local/global/weak references,
+  native-to-Java upcalls including constructors and virtual dispatch, pending
+  exceptions (`Throw`/`ThrowNew`, `ExceptionCheck`, `ExceptionOccurred`,
+  `ExceptionClear`), and the exported invocation API entry points
+  (`JNI_CreateJavaVM`, `JNI_GetCreatedJavaVMs`,
+  `JNI_GetDefaultJavaVMInitArgs`). Calls use the portable C ABI trampoline
+  from W9 rather than an external libffi dependency.
 - Lambdas, method references and constructor references through
   `LambdaMetafactory`; `String` concatenation through `StringConcatFactory`
   on `--release 9` and newer
@@ -466,10 +471,11 @@ as per-target workflow artifacts.
   types and primitive `Class` objects (`int.class`, `Integer.TYPE`); custom
   class loaders stay unsupported.
 - JNI libraries resolve symbols from the shared objects loaded by
-  `System.load`/`loadLibrary`; `DefineClass`/`ToReflected*` and direct
-  `ByteBuffer` JNI entry points are not implemented. Native calls require a
-  host with a compiled jc ABI trampoline (x86_64, ARM64, RISC-V); classes and
-  fields visible through `JNIEnv` are those in the compiled world.
+  `System.load`/`loadLibrary`; `DefineClass` honors the supplied loader for
+  classes present in the compiled image, and native direct `ByteBuffer`s use
+  host memory supplied by the library. Native calls require a host with a
+  compiled jc ABI trampoline (x86_64, ARM64, RISC-V); classes and fields
+  visible through `JNIEnv` are those in the compiled world.
 - Stack traces include class, method, file and line for program frames
   (`getStackTrace`/`printStackTrace`); frames inside the JVM runtime are absent.
 - `RandomAccessFile` and `FileChannel` (over a `RandomAccessFile`) cover
