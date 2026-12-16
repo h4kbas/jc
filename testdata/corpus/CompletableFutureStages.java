@@ -6,6 +6,7 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -123,6 +124,31 @@ public class CompletableFutureStages {
       System.out.println("nullExec=no");
     } catch (NullPointerException e) {
       System.out.println("nullExec=NPE");
+    }
+    Executor reject = r -> { throw new RejectedExecutionException("no"); };
+    CompletableFuture<Integer> rejectSrc = new CompletableFuture<Integer>();
+    CompletableFuture<Integer> rejectDep =
+        rejectSrc.thenApplyAsync(v -> v + 1, reject);
+    try {
+      System.out.println("rejectComplete=" + rejectSrc.complete(1)
+          + " depDone=" + rejectDep.isDone());
+    } catch (Throwable t) {
+      System.out.println("rejectCompleteThrew=" + t.getClass().getSimpleName());
+    }
+    try {
+      rejectDep.join();
+      System.out.println("rejectJoin=ok");
+    } catch (CompletionException e) {
+      System.out.println("rejectJoin="
+          + (e.getCause() == null ? "null"
+              : e.getCause().getClass().getSimpleName()));
+    }
+    try {
+      CompletableFuture<Integer> rejectDirect =
+          CompletableFuture.supplyAsync(() -> 1, reject);
+      System.out.println("rejectSupply=no done=" + rejectDirect.isDone());
+    } catch (RejectedExecutionException e) {
+      System.out.println("rejectSupply=REE");
     }
     ExecutorService pool = Executors.newFixedThreadPool(2);
     CompletableFuture<Integer> pooled = CompletableFuture.supplyAsync(() -> 7, pool)

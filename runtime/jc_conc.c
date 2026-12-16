@@ -1201,9 +1201,23 @@ static void cf_execute_link(cf_link *l);
 static void cf_trigger_link(cf_link *l);
 static void cf_add_source(cf_link *l, int64_t src);
 
+static int cf_direct_async_kind(int32_t kind) {
+  return kind == CF_SUPPLY || kind == CF_RUN_ASYNC || kind == CF_COMPLETE_ASYNC;
+}
+
 static void cf_dispatch_executor(int64_t executor, cf_link *l) {
   if (executor == 0) jc_throw_null();
+  cf_jframe *fr = (cf_jframe *)jc_frame_push();
+  jc_frame_arm();
+  if (setjmp(fr->env) != 0) {
+    int64_t err = jc_take_pending();
+    free(fr);
+    if (cf_direct_async_kind(l->kind)) jc_throw(err);
+    complete_future_err(future_of(l->target), cf_encode_throwable(err));
+    return;
+  }
   jc_exec_execute(executor, cf_new_task(l));
+  jc_frame_pop();
 }
 
 static void cf_execute_link(cf_link *l) {
