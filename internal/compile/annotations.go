@@ -28,6 +28,7 @@ type builtinAnnoType struct {
 	elems     []builtinAnnoElem
 	retention int
 	container string
+	inherited bool
 }
 
 var builtinAnnoTypes = map[string]builtinAnnoType{
@@ -119,6 +120,7 @@ type annoInstance struct {
 	Retention     int
 	Container     string // repeatable container annotation internal name
 	ContainerElem string
+	Inherited     bool
 }
 
 type annoElem struct {
@@ -136,8 +138,9 @@ func (w *World) annoInstanceFor(iface *ClassInfo) *annoInstance {
 	ai := &annoInstance{Iface: iface, Retention: retentionClass}
 	if iface.CF != nil {
 		ai.Retention, ai.Container = annotationTypeMeta(iface.CF)
+		ai.Inherited = annotationTypeInherited(iface.CF)
 	} else if def, ok := builtinAnnoTypes[iface.Name]; ok {
-		ai.Retention, ai.Container = def.retention, def.container
+		ai.Retention, ai.Container, ai.Inherited = def.retention, def.container, def.inherited
 	}
 	ifaceClass := w.mustClass("java/lang/annotation/Annotation")
 	ci := &ClassInfo{
@@ -227,6 +230,21 @@ func annotationTypeMeta(cf *classfile.Class) (retention int, container string) {
 		}
 	}
 	return retention, container
+}
+
+// annotationTypeInherited reports whether an annotation interface is marked
+// @Inherited (which is only meaningful for class declarations).
+func annotationTypeInherited(cf *classfile.Class) bool {
+	data, ok := findAttrBytes(cf.Attributes, "RuntimeVisibleAnnotations")
+	if !ok {
+		return false
+	}
+	for _, a := range parseAnnotations(data, cf.Pool) {
+		if a.Type == "java/lang/annotation/Inherited" {
+			return true
+		}
+	}
+	return false
 }
 
 func descClassName(desc string) string {
@@ -825,8 +843,12 @@ func (w *World) EmitAnnoTable(m *llvm.Module) (annoSym string, annoCount int, ty
 				container = "ptr @" + classSym(ci.Name)
 			}
 		}
-		fmt.Fprintf(&tb, "%%jc_anno_type { ptr @%s, ptr @%s, %s, i32 %d, i32 %d, %s }",
-			classSym(ai.Iface.Name), classSym(ai.Class.Name), container, ai.Retention, len(ai.Elems), elemsSym)
+		flags := 0
+		if ai.Inherited {
+			flags |= 1
+		}
+		fmt.Fprintf(&tb, "%%jc_anno_type { ptr @%s, ptr @%s, %s, i32 %d, i32 %d, i32 %d, i32 0, %s }",
+			classSym(ai.Iface.Name), classSym(ai.Class.Name), container, ai.Retention, flags, len(ai.Elems), elemsSym)
 	}
 	tb.WriteString("]")
 	m.AddGlobal(tb.String())
@@ -1017,6 +1039,7 @@ func (w *World) emitTypeTree(m *llvm.Module, root *typeNode, seq int) string {
 			add(n.Elem)
 		case typeNodeParam:
 			add(n.Owner)
+			add(n.LexicalOwner)
 			for _, a := range n.Args {
 				add(a)
 			}
@@ -1077,6 +1100,8 @@ func (w *World) emitTypeTree(m *llvm.Module, root *typeNode, seq int) string {
 		flags := 0
 		if n.Kind == typeNodeWildcard && n.Lower {
 			flags = 1
+		} else if n.Kind == typeNodeVar {
+			flags = n.BoundOffset
 		}
 		name := "ptr null"
 		if n.Name != "" {
@@ -1096,6 +1121,8 @@ func (w *World) emitTypeTree(m *llvm.Module, root *typeNode, seq int) string {
 			}
 			if n.Elem != nil {
 				comp = seen[n.Elem]
+			} else if n.Kind == typeNodeParam && n.LexicalOwner != nil {
+				comp = seen[n.LexicalOwner]
 			}
 		}
 		fmt.Fprintf(&sb, "%%jc_type_node { i32 %d, i32 %d, %s, %s, %s, i32 %d, i32 %d, i32 %d, i32 %d, i32 %d, i32 %d }",
@@ -1104,6 +1131,91 @@ func (w *World) emitTypeTree(m *llvm.Module, root *typeNode, seq int) string {
 	sb.WriteString("]")
 	m.AddGlobal(sb.String())
 	return fmt.Sprintf("@jc_tnodes.%d", seq)
+}
+
+// ensureAnnotatedTypeClasses loads every class referenced by the generic type
+// trees so reflection can materialize Type mirrors for their metadata.
+func (w *World) ensureAnnotatedTypeClasses() {
+	var visit func(*typeNode)
+	visit = func(n *typeNode) {
+		if n == nil {
+			return
+		}
+		switch n.Kind {
+		case typeNodeClass:
+			if n.Name != "" && n.Name != "void" {
+				w.mustClass(n.Name)
+			}
+		case typeNodeArray:
+			if n.Desc != "" && n.Desc[0] == '[' {
+				w.mustClass(n.Desc)
+			}
+			visit(n.Elem)
+		case typeNodeParam:
+			visit(n.Owner)
+			visit(n.LexicalOwner)
+			for _, a := range n.Args {
+				visit(a)
+			}
+		case typeNodeVar:
+			for _, b := range n.Bounds {
+				visit(b)
+			}
+		case typeNodeWildcard:
+			for _, b := range n.Bounds {
+				visit(b)
+			}
+		}
+	}
+	for i := 0; i < len(w.Order); i++ {
+		ci := w.Classes[w.Order[i]]
+		if ci == nil || ci.CF == nil {
+			continue
+		}
+		cf := ci.CF
+		var classVars map[string]typeVarInfo
+		if cf.Signature != "" {
+			s, ins, vars := parseClassSignature(cf.Signature)
+			classVars = vars
+			visit(s)
+			for _, in := range ins {
+				visit(in)
+			}
+			for _, tv := range orderedTypeVars(classVars) {
+				for _, b := range tv.info.bounds {
+					visit(b)
+				}
+			}
+		}
+		for _, f := range cf.Fields {
+			visit(fieldTypeTree(f))
+		}
+		for _, m := range cf.Methods {
+			if m.Name == "<clinit>" {
+				continue
+			}
+			mt := methodTypeTrees(m, cf.Name)
+			for _, p := range mt.Params {
+				visit(p)
+			}
+			visit(mt.Return)
+			for _, t := range mt.Throws {
+				visit(t)
+			}
+			for _, tv := range orderedTypeVars(mt.Vars) {
+				for _, b := range tv.info.bounds {
+					visit(b)
+				}
+			}
+			if classVars != nil {
+				for _, tv := range orderedTypeVars(classVars) {
+					for _, b := range tv.info.bounds {
+						visit(b)
+					}
+				}
+			}
+		}
+	}
 }
 
 // EmitAnnotatedTypeTable emits AnnotatedType root metadata for classes,
@@ -1143,6 +1255,10 @@ func (w *World) EmitAnnotatedTypeTable(m *llvm.Module) (string, int) {
 			for _, in := range ins {
 				ifaces = append(ifaces, attachVarBounds(in, classVars, 1))
 			}
+			for _, tv := range orderedTypeVars(classVars) {
+				addRoot(ci, "", "", 0x00, int32(tv.info.index),
+					declVarNode(tv.name, tv.info, 1, classVars))
+			}
 		}
 		if super == nil && cf.SuperName != "" {
 			super = &typeNode{Kind: typeNodeClass, Name: cf.SuperName, Desc: "L" + cf.SuperName + ";"}
@@ -1176,12 +1292,24 @@ func (w *World) EmitAnnotatedTypeTable(m *llvm.Module) (string, int) {
 				continue
 			}
 			mt := methodTypeTrees(meth, cf.Name)
+			for _, tv := range orderedTypeVars(mt.Vars) {
+				v := declVarNode(tv.name, tv.info, 2, mt.Vars)
+				if classVars != nil {
+					for i := range v.Bounds {
+						v.Bounds[i] = attachVarBounds(v.Bounds[i], classVars, 1)
+					}
+				}
+				addRoot(ci, meth.Name, meth.Descriptor, 0x01, int32(tv.info.index), v)
+			}
 			if classVars != nil {
 				for i := range mt.Params {
 					mt.Params[i] = attachVarBounds(mt.Params[i], classVars, 1)
 				}
 				if mt.Return != nil {
 					mt.Return = attachVarBounds(mt.Return, classVars, 1)
+				}
+				for i := range mt.Throws {
+					mt.Throws[i] = attachVarBounds(mt.Throws[i], classVars, 1)
 				}
 			}
 			if mt.Return != nil {
@@ -1190,10 +1318,11 @@ func (w *World) EmitAnnotatedTypeTable(m *llvm.Module) (string, int) {
 			for i, p := range mt.Params {
 				addRoot(ci, meth.Name, meth.Descriptor, 0x16, int32(i), p)
 			}
-			// Non-static methods and constructors have a receiver type.
+			// Non-static methods and constructors have a receiver type; preserve
+			// the declaring class's type parameters on generic classes.
 			if meth.AccessFlags&classfile.AccStatic == 0 {
 				addRoot(ci, meth.Name, meth.Descriptor, 0x15, 0,
-					&typeNode{Kind: typeNodeClass, Name: cf.Name, Desc: "L" + cf.Name + ";"})
+					classReceiverTree(cf.Name, classVars))
 			}
 			throws := mt.Throws
 			if len(throws) == 0 {

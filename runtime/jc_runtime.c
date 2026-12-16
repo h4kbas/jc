@@ -763,6 +763,22 @@ static int builtin_implements(jc_class *k, jc_class *iface) {
   if (strcmp(c, "jc/TypeVariableImpl") == 0) {
     return strcmp(i, "java/lang/reflect/TypeVariable") == 0 || isType;
   }
+  if (strcmp(c, "java/lang/Class") == 0) {
+    return isType || isAE || strcmp(i, "java/lang/reflect/GenericDeclaration") == 0 ||
+           strcmp(i, "java/lang/reflect/Type") == 0 ||
+           strcmp(i, "java/io/Serializable") == 0;
+  }
+  if (strcmp(c, "java/lang/reflect/Method") == 0 ||
+      strcmp(c, "java/lang/reflect/Constructor") == 0) {
+    return isAE || strcmp(i, "java/lang/reflect/GenericDeclaration") == 0 ||
+           strcmp(i, "java/lang/reflect/Executable") == 0 ||
+           strcmp(i, "java/lang/reflect/Member") == 0 ||
+           strcmp(i, "java/lang/reflect/AnnotatedElement") == 0;
+  }
+  if (strcmp(c, "java/lang/reflect/Field") == 0) {
+    return isAE || strcmp(i, "java/lang/reflect/Member") == 0 ||
+           strcmp(i, "java/lang/reflect/AnnotatedElement") == 0;
+  }
   return 0;
 }
 
@@ -774,6 +790,15 @@ int64_t jc_checkcast(int64_t obj, jc_class *k) {
 int32_t jc_instanceof(int64_t obj, jc_class *k) {
   if (obj == 0) return 0;
   if (k == NULL) return 0;
+  if (jc_is_class_object(obj)) {
+    if (strcmp(k->name, "java/lang/Object") == 0) return 1;
+    jc_class *ck = jc_class_for_name("java/lang/Class");
+    if (ck == NULL) return 0;
+    for (jc_class *cc = ck; cc; cc = cc->super) {
+      if (cc == k || iface_is(cc, k)) return 1;
+    }
+    return builtin_implements(ck, k);
+  }
   jc_class *c = ((jc_object *)(intptr_t)obj)->klass;
   if (strcmp(k->name, "java/lang/Object") == 0) return 1;
   if (k->kind == JC_KIND_ARRAY) {
@@ -4094,7 +4119,11 @@ int64_t jc_obj_toString(int64_t o) {
         strcmp(name, "boolean") == 0 || strcmp(name, "float") == 0 || strcmp(name, "double") == 0) {
       n = (size_t)snprintf(buf, sizeof buf, "%s", name);
     } else if (name[0] == '[') {
-      n = (size_t)snprintf(buf, sizeof buf, "class %s", name);
+      const char *prefix = "class ";
+      for (size_t i = 0; prefix[i] && n + 1 < sizeof buf; i++) buf[n++] = prefix[i];
+      for (size_t i = 0; name[i] && n + 1 < sizeof buf; i++)
+        buf[n++] = name[i] == '/' ? '.' : name[i];
+      buf[n] = '\0';
     } else {
       const char *prefix = (co->flags & 2) ? "interface " : "class ";
       for (size_t i = 0; prefix[i] && n + 1 < sizeof buf; i++) buf[n++] = prefix[i];
@@ -4190,6 +4219,10 @@ int64_t jc_obj_toString(int64_t o) {
 
 int64_t jc_obj_class(int64_t o) {
   if (o == 0) jc_throw_null();
+  if (jc_is_class_object(o)) {
+    jc_class *ck = jc_class_for_name("java/lang/Class");
+    return ck == NULL ? 0 : (int64_t)(intptr_t)ck;
+  }
   return (int64_t)(intptr_t)((jc_object *)(intptr_t)o)->klass;
 }
 

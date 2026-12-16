@@ -24,6 +24,7 @@ func init() {
 		"java/lang/reflect/GenericArrayType":           {Name: "java/lang/reflect/GenericArrayType", Super: "java/lang/Object", IsIface: true, Size: 8},
 		"java/lang/reflect/WildcardType":               {Name: "java/lang/reflect/WildcardType", Super: "java/lang/Object", IsIface: true, Size: 8},
 		"java/lang/reflect/TypeVariable":               {Name: "java/lang/reflect/TypeVariable", Super: "java/lang/Object", IsIface: true, Size: 8},
+		"java/lang/reflect/GenericDeclaration":         {Name: "java/lang/reflect/GenericDeclaration", Super: "java/lang/Object", IsIface: true, Size: 8},
 		"java/lang/reflect/Executable":                 {Name: "java/lang/reflect/Executable", Super: "java/lang/Object", Size: 16},
 		"jc/AnnotatedTypeImpl":                         {Name: "jc/AnnotatedTypeImpl", Super: "java/lang/Object", Size: 64},
 		"jc/AnnotatedArrayTypeImpl":                    {Name: "jc/AnnotatedArrayTypeImpl", Super: "java/lang/Object", Size: 64},

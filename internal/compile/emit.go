@@ -28,7 +28,7 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 	mod.AddType("%jc_proxy_method = type { ptr, ptr, ptr, i32, i32 }")
 	mod.AddType("%jc_annotation = type { ptr, ptr, ptr, i32, i32, i32, i32, ptr, i32, ptr, ptr }")
 	mod.AddType("%jc_anno_elem = type { ptr, ptr, i32, i32 }")
-	mod.AddType("%jc_anno_type = type { ptr, ptr, ptr, i32, i32, ptr }")
+	mod.AddType("%jc_anno_type = type { ptr, ptr, ptr, i32, i32, i32, i32, ptr }")
 	mod.AddType("%jc_type_node = type { i32, i32, ptr, ptr, ptr, i32, i32, i32, i32, i32, i32 }")
 	mod.AddType("%jc_annotated_root = type { ptr, ptr, ptr, i32, i32, ptr }")
 	mod.AddType("%jc_switch_label = type { i32, i32, ptr }")
@@ -1312,6 +1312,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_element_getAnnotation", "i64", []string{"i64", "i64"}},
 		{"jc_element_isAnnotationPresent", "i32", []string{"i64", "i64"}},
 		{"jc_element_getAnnotations", "i64", []string{"i64"}},
+		{"jc_element_getDeclaredAnnotations", "i64", []string{"i64"}},
 		{"jc_element_getAnnotationsByType", "i64", []string{"i64", "i64"}},
 		{"jc_element_getDeclaredAnnotationsByType", "i64", []string{"i64", "i64"}},
 		{"jc_anno_toString", "i64", []string{"i64"}},
@@ -1320,6 +1321,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_class_getAnnotation", "i64", []string{"i64", "i64"}},
 		{"jc_class_isAnnotationPresent", "i32", []string{"i64", "i64"}},
 		{"jc_class_getAnnotations", "i64", []string{"i64"}},
+		{"jc_class_getDeclaredAnnotations", "i64", []string{"i64"}},
 		{"jc_class_getAnnotationsByType", "i64", []string{"i64", "i64"}},
 		{"jc_class_getDeclaredAnnotationsByType", "i64", []string{"i64", "i64"}},
 		{"jc_member_getAnnotation", "i64", []string{"i64", "i64"}},
@@ -1338,6 +1340,15 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_member_getAnnotatedParameterTypes", "i64", []string{"i64"}},
 		{"jc_member_getAnnotatedReceiverType", "i64", []string{"i64"}},
 		{"jc_member_getAnnotatedExceptionTypes", "i64", []string{"i64"}},
+		{"jc_class_getGenericSuperclass", "i64", []string{"i64"}},
+		{"jc_class_getGenericInterfaces", "i64", []string{"i64"}},
+		{"jc_class_getTypeParameters", "i64", []string{"i64"}},
+		{"jc_member_getGenericType", "i64", []string{"i64"}},
+		{"jc_member_getGenericReturnType", "i64", []string{"i64"}},
+		{"jc_member_getGenericParameterTypes", "i64", []string{"i64"}},
+		{"jc_member_getGenericExceptionTypes", "i64", []string{"i64"}},
+		{"jc_member_getTypeParameters", "i64", []string{"i64"}},
+		{"jc_generic_getTypeParameters", "i64", []string{"i64"}},
 		{"jc_annotated_type_getAnnotation", "i64", []string{"i64", "i64"}},
 		{"jc_annotated_type_isAnnotationPresent", "i32", []string{"i64", "i64"}},
 		{"jc_annotated_type_getAnnotations", "i64", []string{"i64"}},

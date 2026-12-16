@@ -255,6 +255,7 @@ func (w *World) Load(main string) error {
 	w.annoClasses = map[string]*annoInstance{}
 	w.markSubclasses()
 	w.collectAnnotations()
+	w.ensureAnnotatedTypeClasses()
 	w.proxyUsed = w.usesProxy()
 	if w.proxyUsed {
 		w.buildProxyClass()

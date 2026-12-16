@@ -21,21 +21,24 @@ const (
 // types and primitive types; param nodes carry type arguments; var and
 // wildcard nodes carry bounds.
 type typeNode struct {
-	Kind       int
-	Name       string // internal class/primitive name, or type variable name
-	Desc       string // JVM descriptor for class/primitive/array raw types
-	Args       []*typeNode
-	Elem       *typeNode
-	Bounds     []*typeNode
-	Lower      bool // wildcard super bound
-	Owner      *typeNode
-	ParamKind  int // type variable declaration: 0 unknown, 1 class, 2 method
-	ParamIndex int // type variable declaration index
+	Kind         int
+	Name         string // internal class/primitive name, or type variable name
+	Desc         string // JVM descriptor for class/primitive/array raw types
+	Args         []*typeNode
+	Elem         *typeNode
+	Bounds       []*typeNode
+	Lower        bool // wildcard super bound
+	Owner        *typeNode
+	LexicalOwner *typeNode // enclosing class for a nested class (static or inner)
+	ParamKind    int       // type variable declaration: 0 unknown, 1 class, 2 method
+	ParamIndex   int       // type variable declaration index
+	BoundOffset  int       // skipped empty class-bound slot in the JVMS signature
 }
 
 type typeVarInfo struct {
-	bounds []*typeNode
-	index  int
+	bounds      []*typeNode
+	index       int
+	boundOffset int
 }
 
 func primitiveName(desc string) string {
@@ -177,6 +180,8 @@ func (sp *sigParser) parseTypeParams() map[string]typeVarInfo {
 			break
 		}
 		var bounds []*typeNode
+		boundIndex := 0
+		boundOffset := 0
 		for sp.take(':') {
 			var b *typeNode
 			switch sp.peek() {
@@ -187,13 +192,17 @@ func (sp *sigParser) parseTypeParams() map[string]typeVarInfo {
 				b = nil
 			}
 			if b != nil {
+				if len(bounds) == 0 {
+					boundOffset = boundIndex
+				}
 				bounds = append(bounds, b)
 			}
+			boundIndex++
 		}
 		if len(bounds) == 0 {
 			bounds = append(bounds, &typeNode{Kind: typeNodeClass, Name: "java/lang/Object", Desc: "Ljava/lang/Object;"})
 		}
-		out[name] = typeVarInfo{bounds: bounds, index: idx}
+		out[name] = typeVarInfo{bounds: bounds, index: idx, boundOffset: boundOffset}
 		idx++
 	}
 	sp.take('>')
@@ -281,10 +290,18 @@ func (sp *sigParser) parseClassType() *typeNode {
 		rawName := nameBuilder.String()
 		args := sp.parseTypeArgs()
 		node := &typeNode{Kind: typeNodeClass, Name: rawName, Desc: "L" + rawName + ";"}
-		if len(args) > 0 {
+		if len(args) > 0 || cur != nil {
+			// A member class of a parameterized owner is itself exposed as a
+			// ParameterizedType (possibly with zero own type arguments).
 			node = &typeNode{Kind: typeNodeParam, Name: rawName, Desc: "L" + rawName + ";", Args: args, Owner: cur}
-		} else if cur != nil {
-			node.Owner = cur
+		}
+		if cur == nil {
+			// Nested classes written with '$' still expose their enclosing
+			// class as ParameterizedType.getOwnerType(), even when static.
+			if dollar := strings.LastIndexByte(rawName, '$'); dollar > 0 {
+				ownerName := rawName[:dollar]
+				node.LexicalOwner = &typeNode{Kind: typeNodeClass, Name: ownerName, Desc: "L" + ownerName + ";"}
+			}
 		}
 		cur = node
 		if sp.take('.') {
@@ -363,6 +380,7 @@ func attachVarBounds(n *typeNode, vars map[string]typeVarInfo, kind int) *typeNo
 		if info, ok := vars[n.Name]; ok && n.ParamKind == 0 {
 			n.ParamKind = kind
 			n.ParamIndex = info.index
+			n.BoundOffset = info.boundOffset
 			n.Bounds = info.bounds
 		}
 	case typeNodeArray:
@@ -373,10 +391,53 @@ func attachVarBounds(n *typeNode, vars map[string]typeVarInfo, kind int) *typeNo
 			n.Args[i] = attachVarBounds(n.Args[i], vars, kind)
 		}
 		n.Owner = attachVarBounds(n.Owner, vars, kind)
+		n.LexicalOwner = attachVarBounds(n.LexicalOwner, vars, kind)
 	case typeNodeWildcard:
 		for i := range n.Bounds {
 			n.Bounds[i] = attachVarBounds(n.Bounds[i], vars, kind)
 		}
+	}
+	return n
+}
+
+type namedTypeVar struct {
+	name string
+	info typeVarInfo
+}
+
+// orderedTypeVars returns type parameters in declaration order.
+func orderedTypeVars(vars map[string]typeVarInfo) []namedTypeVar {
+	out := make([]namedTypeVar, 0, len(vars))
+	for i := 0; i < len(vars); i++ {
+		for name, info := range vars {
+			if info.index == i {
+				out = append(out, namedTypeVar{name: name, info: info})
+				break
+			}
+		}
+	}
+	return out
+}
+
+// declVarNode builds a TypeVariable tree for a type parameter declaration.
+func declVarNode(name string, info typeVarInfo, kind int, scope map[string]typeVarInfo) *typeNode {
+	n := &typeNode{Kind: typeNodeVar, Name: name, ParamKind: kind, ParamIndex: info.index, BoundOffset: info.boundOffset}
+	for _, b := range info.bounds {
+		n.Bounds = append(n.Bounds, attachVarBounds(b, scope, kind))
+	}
+	return n
+}
+
+// classReceiverTree returns the generic receiver type of an instance method or
+// constructor: the declaring class instantiated with its own type parameters.
+func classReceiverTree(className string, vars map[string]typeVarInfo) *typeNode {
+	raw := &typeNode{Kind: typeNodeClass, Name: className, Desc: "L" + className + ";"}
+	if len(vars) == 0 {
+		return raw
+	}
+	n := &typeNode{Kind: typeNodeParam, Name: className, Desc: "L" + className + ";"}
+	for _, tv := range orderedTypeVars(vars) {
+		n.Args = append(n.Args, declVarNode(tv.name, tv.info, 1, vars))
 	}
 	return n
 }

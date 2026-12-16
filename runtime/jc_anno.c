@@ -31,7 +31,9 @@ typedef struct jc_anno_type {
   jc_class *impl;
   jc_class *container;
   int32_t retention;
+  int32_t flags; /* bit 0: @Inherited */
   int32_t elem_count;
+  int32_t _pad;
   const jc_anno_elem *elems;
 } jc_anno_type;
 
@@ -112,6 +114,19 @@ static const jc_anno_type *anno_type_for_impl(jc_class *impl) {
     if (g_types[i].impl == impl) return &g_types[i];
   }
   return NULL;
+}
+
+static int anno_is_inherited(jc_class *anno) {
+  const jc_anno_type *t = anno_type_for(anno);
+  return t != NULL && (t->flags & 1) != 0;
+}
+
+static int entry_is_inheritable(jc_class *anno) {
+  if (anno_is_inherited(anno)) return 1;
+  for (int32_t i = 0; i < g_type_count; i++) {
+    if (g_types[i].container == anno && (g_types[i].flags & 1) != 0) return 1;
+  }
+  return 0;
 }
 
 static int str_eq(const char *a, const char *b) {
@@ -221,10 +236,13 @@ static int64_t annotation_array_name(jc_class *anno, char *buf, size_t cap) {
 
 int64_t jc_class_getAnnotation(int64_t cls, int64_t anno) {
   if (cls == 0 || anno == 0) return 0;
-  for (int32_t i = 0; i < g_count; i++) {
-    const jc_annotation_entry *e = &g_annos[i];
-    if (!decl_match(e, 0, cls, NULL, NULL)) continue;
-    if ((int64_t)(intptr_t)e->anno == anno) return e->factory();
+  for (jc_class *c = (jc_class *)(intptr_t)cls; c != NULL; c = c->super) {
+    for (int32_t i = 0; i < g_count; i++) {
+      const jc_annotation_entry *e = &g_annos[i];
+      if (!decl_match(e, 0, (int64_t)(intptr_t)c, NULL, NULL)) continue;
+      if ((int64_t)(intptr_t)e->anno == anno) return e->factory();
+    }
+    if (!anno_is_inherited((jc_class *)(intptr_t)anno)) break;
   }
   return 0;
 }
@@ -233,7 +251,7 @@ int32_t jc_class_isAnnotationPresent(int64_t cls, int64_t anno) {
   return jc_class_getAnnotation(cls, anno) != 0;
 }
 
-int64_t jc_class_getAnnotations(int64_t cls) {
+int64_t jc_class_getDeclaredAnnotations(int64_t cls) {
   if (cls == 0) return 0;
   anno_buf b = {0};
   for (int32_t i = 0; i < g_count; i++) {
@@ -243,7 +261,33 @@ int64_t jc_class_getAnnotations(int64_t cls) {
   return make_array("[Ljava/lang/annotation/Annotation;", &b);
 }
 
-int64_t jc_class_getAnnotationsByType(int64_t cls, int64_t anno) {
+int64_t jc_class_getAnnotations(int64_t cls) {
+  if (cls == 0) return 0;
+  anno_buf b = {0};
+  int32_t cap = g_count > 0 ? g_count : 1;
+  jc_class **seen = (jc_class **)GC_MALLOC(sizeof(jc_class *) * (size_t)cap);
+  int32_t seen_n = 0;
+  for (jc_class *c = (jc_class *)(intptr_t)cls; c != NULL; c = c->super) {
+    for (int32_t i = 0; i < g_count; i++) {
+      const jc_annotation_entry *e = &g_annos[i];
+      if (!decl_match(e, 0, (int64_t)(intptr_t)c, NULL, NULL)) continue;
+      if (c != (jc_class *)(intptr_t)cls && !entry_is_inheritable(e->anno)) continue;
+      int have = 0;
+      for (int32_t j = 0; j < seen_n; j++) {
+        if (seen[j] == e->anno) {
+          have = 1;
+          break;
+        }
+      }
+      if (have) continue;
+      if (seen_n < cap) seen[seen_n++] = e->anno;
+      buf_push(&b, e->factory());
+    }
+  }
+  return make_array("[Ljava/lang/annotation/Annotation;", &b);
+}
+
+int64_t jc_class_getDeclaredAnnotationsByType(int64_t cls, int64_t anno) {
   if (cls == 0 || anno == 0) return 0;
   anno_buf b = {0};
   for (int32_t i = 0; i < g_count; i++) {
@@ -256,8 +300,22 @@ int64_t jc_class_getAnnotationsByType(int64_t cls, int64_t anno) {
   return make_array(arr[0] ? arr : "[Ljava/lang/annotation/Annotation;", &b);
 }
 
-int64_t jc_class_getDeclaredAnnotationsByType(int64_t cls, int64_t anno) {
-  return jc_class_getAnnotationsByType(cls, anno);
+int64_t jc_class_getAnnotationsByType(int64_t cls, int64_t anno) {
+  if (cls == 0 || anno == 0) return 0;
+  jc_class *target = (jc_class *)(intptr_t)anno;
+  anno_buf b = {0};
+  for (jc_class *c = (jc_class *)(intptr_t)cls; c != NULL; c = c->super) {
+    for (int32_t i = 0; i < g_count; i++) {
+      const jc_annotation_entry *e = &g_annos[i];
+      if (!decl_match(e, 0, (int64_t)(intptr_t)c, NULL, NULL)) continue;
+      collect_by_type_entry(e, target, &b);
+    }
+    if (b.n > 0) break;
+    if (!anno_is_inherited(target)) break;
+  }
+  char arr[512];
+  annotation_array_name(target, arr, sizeof arr);
+  return make_array(arr[0] ? arr : "[Ljava/lang/annotation/Annotation;", &b);
 }
 
 /* ------------------------------------------------------ member annotations */
@@ -398,9 +456,47 @@ static int64_t make_annotated_from_key(const jc_type_node *nodes, int32_t node_i
   return (int64_t)(intptr_t)o;
 }
 
+static const jc_type_node g_object_node = {
+  0, 0, "java/lang/Object", "Ljava/lang/Object;", NULL, -1, -1, 0, 0, 0, 0
+};
+
+/* Number of enclosing-class INNER_TYPE steps for a class/parameterized node. */
+static int type_node_inner_depth(const jc_type_node *nodes, int32_t idx) {
+  int depth = 0;
+  while (nodes != NULL && idx >= 0) {
+    const jc_type_node *n = &nodes[idx];
+    if (n->kind != 2 || n->owner < 0) break;
+    depth++;
+    idx = n->owner;
+  }
+  return depth;
+}
+
+/* Build an AnnotatedType for node_index whose JVMS type_path starts with the
+ * given prefix (array/wildcard/type-argument steps) followed by INNER_TYPE
+ * steps for enclosing class layers. */
+static int64_t make_annotated_prefixed(const jc_type_node *nodes, int32_t node_index,
+                                       int64_t owner, const char *member, const char *desc,
+                                       int32_t context, int32_t index,
+                                       const uint8_t *prefix, int32_t prefix_len) {
+  if (nodes == NULL || node_index < 0) return 0;
+  int depth = type_node_inner_depth(nodes, node_index);
+  int32_t len = prefix_len + depth * 2;
+  uint8_t *p = NULL;
+  if (len > 0) {
+    p = (uint8_t *)GC_MALLOC((size_t)len);
+    if (prefix_len > 0 && prefix != NULL) memcpy(p, prefix, (size_t)prefix_len);
+    for (int i = 0; i < depth; i++) {
+      p[prefix_len + i * 2] = 1;     /* INNER_TYPE */
+      p[prefix_len + i * 2 + 1] = 0;
+    }
+  }
+  return make_annotated_from_key(nodes, node_index, owner, member, desc, context, index, p, len);
+}
+
 static int64_t make_annotated_from_root(const jc_annotated_root *r) {
   if (r == NULL || r->nodes == NULL) return 0;
-  return make_annotated_from_key(r->nodes, 0, (int64_t)(intptr_t)r->owner,
+  return make_annotated_prefixed(r->nodes, 0, (int64_t)(intptr_t)r->owner,
                                  r->member, r->desc, r->context, r->index, NULL, 0);
 }
 
@@ -412,13 +508,9 @@ static int64_t annotated_child(jc_annotated_impl *o, int32_t child_index, uint8_
   if (o->path_len > 0 && o->path != NULL) memcpy(p, o->path, (size_t)o->path_len);
   p[o->path_len] = path_kind;
   p[o->path_len + 1] = path_index;
-  return make_annotated_from_key(o->nodes, child_index, o->owner, o->member, o->desc,
+  return make_annotated_prefixed(o->nodes, child_index, o->owner, o->member, o->desc,
                                  o->context, o->index, p, len);
 }
-
-static const jc_type_node g_object_node = {
-  0, 0, "java/lang/Object", "Ljava/lang/Object;", NULL, -1, -1, 0, 0, 0, 0
-};
 
 static int64_t make_type_from_node(const jc_type_node *nodes, int32_t node_index);
 
@@ -548,8 +640,19 @@ int64_t jc_annotated_param_getArgs(int64_t at) {
 int64_t jc_annotated_param_getOwner(int64_t at) {
   jc_annotated_impl *o = (jc_annotated_impl *)(intptr_t)annotated_impl_or_throw(at);
   const jc_type_node *n = &o->nodes[o->node_index];
-  if (n->kind != 2 || n->owner < 0) return 0;
-  return annotated_child(o, n->owner, 1, 0);
+  if (n->kind != 2) return 0;
+  if (n->owner >= 0) {
+    int32_t len = o->path_len;
+    if (len >= 2 && o->path != NULL && o->path[len - 2] == 1 && o->path[len - 1] == 0)
+      len -= 2;
+    return make_annotated_from_key(o->nodes, n->owner, o->owner, o->member, o->desc,
+                                   o->context, o->index, o->path, len);
+  }
+  if (n->comp >= 0) {
+    return make_annotated_prefixed(o->nodes, n->comp, o->owner, o->member, o->desc,
+                                   o->context, o->index, NULL, 0);
+  }
+  return 0;
 }
 
 static int64_t annotated_bounds_array(jc_annotated_impl *o, const jc_type_node *n, int use_bound) {
@@ -572,7 +675,7 @@ static int64_t annotated_bounds_array(jc_annotated_impl *o, const jc_type_node *
           member = NULL;
           desc = NULL;
         }
-        int32_t idx = (int32_t)((uint32_t)n->comp << 8) | i;
+        int32_t idx = (int32_t)((uint32_t)n->comp << 8) | (i + n->flags);
         buf_push(&b, make_annotated_from_key(o->nodes, child, owner, member, desc,
                                              ctx, idx, NULL, 0));
       } else {
@@ -654,19 +757,19 @@ static void format_type_node(const jc_type_node *nodes, int32_t idx, char *buf, 
   } else if (n->kind == 2) {
     if (n->owner >= 0) {
       format_type_node(nodes, n->owner, buf, cap, pos);
-      fmt_append(buf, cap, pos, ".");
+      fmt_append(buf, cap, pos, "$");
       fmt_dotted_name(n->name, 1, buf, cap, pos);
     } else {
       fmt_dotted_name(n->name, 0, buf, cap, pos);
     }
-    fmt_append(buf, cap, pos, "<");
-    if (n->edges != NULL) {
+    if (n->edges != NULL && n->arg_count > 0) {
+      fmt_append(buf, cap, pos, "<");
       for (int32_t i = 0; i < n->arg_count; i++) {
         if (i > 0) fmt_append(buf, cap, pos, ", ");
         format_type_node(nodes, n->edges[n->arg_start + i], buf, cap, pos);
       }
+      fmt_append(buf, cap, pos, ">");
     }
-    fmt_append(buf, cap, pos, ">");
   } else if (n->kind == 3) {
     fmt_append(buf, cap, pos, n->name ? n->name : "T");
   } else if (n->kind == 4) {
@@ -740,6 +843,7 @@ int64_t jc_type_getTypeName(int64_t t) {
 }
 
 int64_t jc_type_toString(int64_t t) {
+  if (jc_is_class_object(t)) return jc_obj_toString(t);
   return type_name_string(t);
 }
 
@@ -783,8 +887,10 @@ int64_t jc_parameterized_getOwnerType(int64_t t) {
   if (t == 0) jc_throw_null();
   jc_type_impl *o = (jc_type_impl *)(intptr_t)t;
   const jc_type_node *n = &o->nodes[o->node_index];
-  if (n->kind != 2 || n->owner < 0) return 0;
-  return make_type_from_node(o->nodes, n->owner);
+  if (n->kind != 2) return 0;
+  if (n->owner >= 0) return make_type_from_node(o->nodes, n->owner);
+  if (n->comp >= 0) return make_type_from_node(o->nodes, n->comp);
+  return 0;
 }
 
 int64_t jc_generic_array_getComponentType(int64_t t) {
@@ -931,6 +1037,135 @@ int64_t jc_member_getAnnotatedExceptionTypes(int64_t member) {
     if (r != NULL) buf_push(&b, make_annotated_from_root(r));
   }
   return make_array("[Ljava/lang/reflect/AnnotatedType;", &b);
+}
+
+
+/* ----------------------------------------- generic reflection entry points */
+
+static int64_t type_from_root(const jc_annotated_root *r) {
+  if (r == NULL || r->nodes == NULL) return 0;
+  return make_type_from_node(r->nodes, 0);
+}
+
+int64_t jc_class_getGenericSuperclass(int64_t cls) {
+  if (cls == 0) jc_throw_null();
+  jc_class *k = (jc_class *)(intptr_t)cls;
+  if (k->name != NULL && strcmp(k->name, "java/lang/Object") == 0) return 0;
+  const jc_annotated_root *r = find_root(cls, NULL, NULL, 0x10, 65535);
+  if (r == NULL) return 0;
+  return type_from_root(r);
+}
+
+int64_t jc_class_getGenericInterfaces(int64_t cls) {
+  if (cls == 0) jc_throw_null();
+  int32_t maxIdx = -1;
+  for (int32_t i = 0; i < g_root_count; i++) {
+    const jc_annotated_root *r = &g_roots[i];
+    if ((int64_t)(intptr_t)r->owner != cls) continue;
+    if (r->member != NULL || r->desc != NULL) continue;
+    if (r->context != 0x10 || r->index == 65535) continue;
+    if (r->index > maxIdx) maxIdx = r->index;
+  }
+  anno_buf b = {0};
+  for (int32_t idx = 0; idx <= maxIdx; idx++) {
+    const jc_annotated_root *r = find_root(cls, NULL, NULL, 0x10, idx);
+    if (r != NULL) buf_push(&b, type_from_root(r));
+  }
+  return make_array("[Ljava/lang/reflect/Type;", &b);
+}
+
+static int64_t type_parameters_array(int64_t owner, const char *member, const char *desc,
+                                     int32_t context) {
+  int32_t maxIdx = -1;
+  for (int32_t i = 0; i < g_root_count; i++) {
+    const jc_annotated_root *r = &g_roots[i];
+    if ((int64_t)(intptr_t)r->owner != owner) continue;
+    if (!str_eq(r->member, member) || !str_eq(r->desc, desc)) continue;
+    if (r->context != context) continue;
+    if (r->index > maxIdx) maxIdx = r->index;
+  }
+  anno_buf b = {0};
+  for (int32_t idx = 0; idx <= maxIdx; idx++) {
+    const jc_annotated_root *r = find_root(owner, member, desc, context, idx);
+    if (r != NULL) buf_push(&b, type_from_root(r));
+  }
+  return make_array("[Ljava/lang/reflect/TypeVariable;", &b);
+}
+
+int64_t jc_class_getTypeParameters(int64_t cls) {
+  if (cls == 0) jc_throw_null();
+  return type_parameters_array(cls, NULL, NULL, 0x00);
+}
+
+int64_t jc_member_getTypeParameters(int64_t member) {
+  if (member == 0) jc_throw_null();
+  return type_parameters_array(jc_member_class(member), jc_member_name_c(member),
+                               jc_member_desc_c(member), 0x01);
+}
+
+int64_t jc_generic_getTypeParameters(int64_t element) {
+  if (element == 0) jc_throw_null();
+  if (jc_is_class_object(element)) return jc_class_getTypeParameters(element);
+  return jc_member_getTypeParameters(element);
+}
+
+int64_t jc_member_getGenericType(int64_t member) {
+  if (member == 0) jc_throw_null();
+  const jc_annotated_root *r = find_root(jc_member_class(member), jc_member_name_c(member),
+                                         jc_member_desc_c(member), 0x13, 0);
+  if (r != NULL) return type_from_root(r);
+  return jc_reflect_member_type(member);
+}
+
+int64_t jc_member_getGenericReturnType(int64_t member) {
+  if (member == 0) jc_throw_null();
+  const jc_annotated_root *r = find_root(jc_member_class(member), jc_member_name_c(member),
+                                         jc_member_desc_c(member), 0x14, 0);
+  if (r != NULL) return type_from_root(r);
+  return jc_reflect_member_type(member);
+}
+
+int64_t jc_member_getGenericParameterTypes(int64_t member) {
+  if (member == 0) jc_throw_null();
+  int32_t n = jc_reflect_member_param_count(member);
+  int64_t fallback = jc_reflect_member_params(member);
+  jc_array *fa = (jc_array *)(intptr_t)fallback;
+  int64_t owner = jc_member_class(member);
+  const char *name = jc_member_name_c(member);
+  const char *desc = jc_member_desc_c(member);
+  anno_buf b = {0};
+  for (int32_t i = 0; i < n; i++) {
+    const jc_annotated_root *r = find_root(owner, name, desc, 0x16, i);
+    if (r != NULL) {
+      buf_push(&b, type_from_root(r));
+    } else if (fa != NULL && i < fa->length) {
+      buf_push(&b, *(int64_t *)(fa->data + (size_t)i * 8));
+    } else {
+      buf_push(&b, 0);
+    }
+  }
+  return make_array("[Ljava/lang/reflect/Type;", &b);
+}
+
+int64_t jc_member_getGenericExceptionTypes(int64_t member) {
+  if (member == 0) jc_throw_null();
+  int64_t owner = jc_member_class(member);
+  const char *name = jc_member_name_c(member);
+  const char *desc = jc_member_desc_c(member);
+  int32_t maxIdx = -1;
+  for (int32_t i = 0; i < g_root_count; i++) {
+    const jc_annotated_root *r = &g_roots[i];
+    if ((int64_t)(intptr_t)r->owner != owner) continue;
+    if (!str_eq(r->member, name) || !str_eq(r->desc, desc)) continue;
+    if (r->context != 0x17) continue;
+    if (r->index > maxIdx) maxIdx = r->index;
+  }
+  anno_buf b = {0};
+  for (int32_t idx = 0; idx <= maxIdx; idx++) {
+    const jc_annotated_root *r = find_root(owner, name, desc, 0x17, idx);
+    if (r != NULL) buf_push(&b, type_from_root(r));
+  }
+  return make_array("[Ljava/lang/reflect/Type;", &b);
 }
 
 
@@ -1240,6 +1475,15 @@ int64_t jc_element_getDeclaredAnnotationsByType(int64_t element, int64_t anno) {
   if (k != NULL && strncmp(k->name, "jc/Annotated", 12) == 0)
     return jc_annotated_type_getDeclaredAnnotationsByType(element, anno);
   return jc_member_getDeclaredAnnotationsByType(element, anno);
+}
+
+int64_t jc_element_getDeclaredAnnotations(int64_t element) {
+  if (element == 0) jc_throw_null();
+  if (jc_is_class_object(element)) return jc_class_getDeclaredAnnotations(element);
+  jc_class *k = ((jc_object *)(intptr_t)element)->klass;
+  if (k != NULL && strncmp(k->name, "jc/Annotated", 12) == 0)
+    return jc_annotated_type_getAnnotations(element);
+  return jc_member_getAnnotations(element);
 }
 
 
