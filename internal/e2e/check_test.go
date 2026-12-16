@@ -86,3 +86,132 @@ func TestCheckUnsupported(t *testing.T) {
 		t.Fatalf("missing unsupported dependencies in report: %+v", report.Unsupported)
 	}
 }
+
+// TestCheckP0Regressions covers the check/compiler blockers found by the
+// popular-JAR compatibility pass: colliding lambda call sites, platform JDK
+// namespaces, missing optional third-party classes and interface metadata.
+func TestCheckP0Regressions(t *testing.T) {
+	need(t, "javac")
+	jc := buildJC(t)
+	tmp := t.TempDir()
+
+	t.Run("lambda call sites", func(t *testing.T) {
+		src := filepath.Join(tmp, "LambdaCallSites.java")
+		if err := os.WriteFile(src, []byte(`import java.util.function.Supplier;
+public class LambdaCallSites {
+    static Runnable first() { return () -> {}; }
+    static Supplier<String> second() { return () -> "ok"; }
+    public static void main(String[] args) {
+        first().run();
+        System.out.println(second().get());
+    }
+}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got := run(t, "", jc, "check", "--release", "8", src)
+		if got.code != 0 || !strings.Contains(got.out, "status: fully supported") {
+			t.Fatalf("check failed: code=%d stdout=%s stderr=%s", got.code, got.out, got.err)
+		}
+	})
+
+	t.Run("interface metadata", func(t *testing.T) {
+		src := filepath.Join(tmp, "ReflectReturn.java")
+		if err := os.WriteFile(src, []byte(`import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
+public class ReflectReturn {
+    static final class P implements ParameterizedType {
+        public Type[] getActualTypeArguments() { return new Type[0]; }
+        public Type getRawType() { return P.class; }
+        public Type getOwnerType() { return null; }
+    }
+    static Type make() { return new P(); }
+    public static void main(String[] args) {
+        System.out.println(make().getClass() == P.class);
+    }
+}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got := run(t, "", jc, "check", "--release", "8", src)
+		if got.code != 0 || !strings.Contains(got.out, "status: fully supported") {
+			t.Fatalf("check failed: code=%d stdout=%s stderr=%s", got.code, got.out, got.err)
+		}
+	})
+
+	t.Run("platform namespaces", func(t *testing.T) {
+		src := filepath.Join(tmp, "PlatformNamespaces.java")
+		if err := os.WriteFile(src, []byte(`import org.w3c.dom.Document;
+import org.xml.sax.SAXException;
+public class PlatformNamespaces {
+    static Document doc;
+    static SAXException err;
+    public static void main(String[] args) {
+        if (doc != null) doc.getDocumentElement();
+        if (err != null) err.getMessage();
+    }
+}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got := run(t, "", jc, "check", "--release", "8", "-json", src)
+		if got.code != 1 {
+			t.Fatalf("check exit = %d, want 1; stdout=%s stderr=%s", got.code, got.out, got.err)
+		}
+		if strings.Contains(got.err, "class not found") {
+			t.Fatalf("platform namespace failed class loading: %s", got.err)
+		}
+		if !strings.Contains(got.out, "org/w3c/dom/Document") ||
+			!strings.Contains(got.out, "org/xml/sax/SAXException") {
+			t.Fatalf("missing platform namespace dependencies:\n%s", got.out)
+		}
+	})
+
+	t.Run("missing third-party class", func(t *testing.T) {
+		dir := filepath.Join(tmp, "missing")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		mainSrc := filepath.Join(dir, "MissingMain.java")
+		depSrc := filepath.Join(dir, "MissingDep.java")
+		if err := os.WriteFile(mainSrc, []byte(`public class MissingMain {
+    static MissingDep make() { return new MissingDep(); }
+    public static void main(String[] args) { make().ping(); }
+}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(depSrc, []byte(`public class MissingDep { void ping() {} }`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		javac(t, "--release", "8", "-d", dir, mainSrc, depSrc)
+		if err := os.Remove(filepath.Join(dir, "MissingDep.class")); err != nil {
+			t.Fatal(err)
+		}
+		got := run(t, "", jc, "check", "--release", "8", "-json", "-cp", dir, "-main", "MissingMain",
+			filepath.Join(dir, "MissingMain.class"))
+		if got.code != 1 {
+			t.Fatalf("check exit = %d, want 1; stdout=%s stderr=%s", got.code, got.out, got.err)
+		}
+		var report struct {
+			Supported   bool   `json:"supported"`
+			Buildable   bool   `json:"buildable"`
+			Error       string `json:"error"`
+			Unsupported []struct {
+				Kind string `json:"kind"`
+				Name string `json:"name"`
+			} `json:"unsupportedDependencies"`
+		}
+		if err := json.Unmarshal([]byte(got.out), &report); err != nil {
+			t.Fatalf("invalid JSON: %v\n%s", err, got.out)
+		}
+		if report.Supported || report.Buildable || report.Error != "" {
+			t.Fatalf("unexpected report: %+v", report)
+		}
+		found := false
+		for _, d := range report.Unsupported {
+			if d.Kind == "class" && d.Name == "MissingDep" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("missing dependency not reported: %+v", report.Unsupported)
+		}
+	})
+}
