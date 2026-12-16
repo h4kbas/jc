@@ -186,59 +186,7 @@ static char *trim_inplace(char *s) {
 
 /* --------------------------------------------------------- InetAddress */
 
-static int64_t new_inet(int64_t host) {
-  jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/net/InetAddress"));
-  *(int64_t *)((char *)o + 8) = host;
-  return (int64_t)(intptr_t)o;
-}
-
-int64_t jc_inet_getByName(int64_t name) {
-  if (name == 0) jc_throw_null();
-  char *h = to_utf8(name);
-  char buf[256];
-  if (!jc_net_resolve(h, buf, (int32_t)sizeof buf)) {
-    jc_class *k = jc_class_for_name("java/net/UnknownHostException");
-    if (k == NULL) k = jc_class_for_name("java/io/IOException");
-    jc_throw_class(k, h);
-  }
-  return new_inet(name);
-}
-
-int64_t jc_inet_getHostAddress(int64_t o) {
-  if (o == 0) jc_throw_null();
-  int64_t host = *(int64_t *)((char *)(intptr_t)o + 8);
-  char *h = host != 0 ? to_utf8(host) : (char *)"127.0.0.1";
-  char buf[256];
-  if (jc_net_resolve(h, buf, (int32_t)sizeof buf)) return str_cstr(buf);
-  return str_cstr(h);
-}
-
-int64_t jc_inet_getHostName(int64_t o) {
-  if (o == 0) jc_throw_null();
-  int64_t host = *(int64_t *)((char *)(intptr_t)o + 8);
-  return host != 0 ? host : str_cstr("localhost");
-}
-
-int64_t jc_inet_getLocalHost(void) { return jc_inet_getByName(str_cstr("127.0.0.1")); }
-
-int32_t jc_inet_isLoopback(int64_t o) {
-  if (o == 0) jc_throw_null();
-  int64_t host = *(int64_t *)((char *)(intptr_t)o + 8);
-  if (host == 0) return 0;
-  char *h = to_utf8(host);
-  char buf[256];
-  if (jc_net_resolve(h, buf, (int32_t)sizeof buf)) return strncmp(buf, "127.", 4) == 0 || strcmp(buf, "::1") == 0;
-  return strcmp(h, "localhost") == 0;
-}
-
-int64_t jc_inet_toString(int64_t o) { return jc_inet_getHostAddress(o); }
-
-int64_t jc_socket_init_inet(int64_t sock, int64_t addr, int32_t port) {
-  if (sock == 0 || addr == 0) jc_throw_null();
-  int64_t host = *(int64_t *)((char *)(intptr_t)addr + 8);
-  jc_socket_init_host(sock, host, port);
-  return sock;
-}
+/* InetAddress storage lives in runtime/jc_net_addr.c. */
 
 /* ------------------------------------------------------------------ URL */
 
@@ -717,13 +665,13 @@ void jc_isaddr_init_host(int64_t o, int64_t host, int32_t port) {
   /* Resolve eagerly like the JDK (loopback/numeric names work offline). */
   char *h = to_utf8(host);
   char buf[256];
-  if (jc_net_resolve(h, buf, (int32_t)sizeof buf)) inet = new_inet(host);
+  if (jc_net_resolve(h, buf, (int32_t)sizeof buf)) inet = jc_inet_make_host(host);
   isaddr_set(o, host, inet, port);
 }
 
 void jc_isaddr_init_inet(int64_t o, int64_t inetAddr, int32_t port) {
   if (o == 0 || inetAddr == 0) jc_throw_null();
-  int64_t host = *(int64_t *)((char *)(intptr_t)inetAddr + 8);
+  int64_t host = jc_inet_getHostString(inetAddr);
   isaddr_set(o, host, inetAddr, port);
 }
 

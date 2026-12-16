@@ -306,7 +306,19 @@ func init() {
 		"java/util/Base64":                                            {Name: "java/util/Base64", Super: "java/lang/Object", Size: 8},
 		"java/util/Base64$Encoder":                                    {Name: "java/util/Base64$Encoder", Super: "java/lang/Object", Size: 16},
 		"java/util/Base64$Decoder":                                    {Name: "java/util/Base64$Decoder", Super: "java/lang/Object", Size: 16},
-		"java/net/InetAddress":                                        {Name: "java/net/InetAddress", Super: "java/lang/Object", Size: 16},
+		"java/net/InetAddress":                                        {Name: "java/net/InetAddress", Super: "java/lang/Object", Size: 32},
+		"java/net/Inet4Address":                                       {Name: "java/net/Inet4Address", Super: "java/net/InetAddress", Size: 32},
+		"java/net/Inet6Address":                                       {Name: "java/net/Inet6Address", Super: "java/net/InetAddress", Size: 32},
+		"java/net/NetworkInterface":                                   {Name: "java/net/NetworkInterface", Super: "java/lang/Object", Size: 32},
+		"java/net/InterfaceAddress":                                   {Name: "java/net/InterfaceAddress", Super: "java/lang/Object", Size: 32},
+		"java/net/UnixDomainSocketAddress":                            {Name: "java/net/UnixDomainSocketAddress", Super: "java/net/SocketAddress", Size: 16},
+		"java/net/StandardProtocolFamily":                             {Name: "java/net/StandardProtocolFamily", Super: "java/lang/Enum", Size: 24},
+		"java/net/StandardSocketOptions":                              {Name: "java/net/StandardSocketOptions", Super: "java/lang/Object", Size: 8},
+		"java/net/StdSocketOption":                                    {Name: "java/net/StdSocketOption", Super: "java/lang/Object", Size: 32},
+		"java/net/MulticastSocket":                                    {Name: "java/net/MulticastSocket", Super: "java/net/DatagramSocket", Size: 16},
+		"java/nio/channels/SocketChannel":                             {Name: "java/nio/channels/SocketChannel", Super: "java/lang/Object", Size: 16},
+		"java/nio/channels/ServerSocketChannel":                       {Name: "java/nio/channels/ServerSocketChannel", Super: "java/lang/Object", Size: 16},
+		"java/nio/channels/SelectableChannel":                         {Name: "java/nio/channels/SelectableChannel", Super: "java/lang/Object", Size: 16},
 		"java/net/URL":                                                {Name: "java/net/URL", Super: "java/lang/Object", Size: 16},
 		"java/net/URLConnection":                                      {Name: "java/net/URLConnection", Super: "java/lang/Object", Size: 16},
 		"java/net/HttpURLConnection":                                  {Name: "java/net/HttpURLConnection", Super: "java/net/URLConnection", Size: 16},
@@ -445,6 +457,27 @@ func init() {
 				{"peekFirst", "()Ljava/lang/Object;"}, {"peekLast", "()Ljava/lang/Object;"},
 				{"push", "(Ljava/lang/Object;)V"}, {"pop", "()Ljava/lang/Object;"},
 				{"removeFirstOccurrence", "(Ljava/lang/Object;)Z"}, {"removeLastOccurrence", "(Ljava/lang/Object;)Z"}}},
+		"java/net/ProtocolFamily": {Name: "java/net/ProtocolFamily", Super: "java/lang/Object", IsIface: true},
+		"java/net/SocketOption": {Name: "java/net/SocketOption", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"name", "()Ljava/lang/String;"}, {"type", "()Ljava/lang/Class;"}}},
+		"java/io/Closeable": {Name: "java/io/Closeable", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"close", "()V"}}},
+		"java/lang/AutoCloseable": {Name: "java/lang/AutoCloseable", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"close", "()V"}}},
+		"java/nio/channels/Channel": {Name: "java/nio/channels/Channel", Super: "java/io/Closeable", IsIface: true,
+			Methods: [][2]string{{"isOpen", "()Z"}, {"close", "()V"}}},
+		"java/nio/channels/ReadableByteChannel": {Name: "java/nio/channels/ReadableByteChannel", Super: "java/nio/channels/Channel", IsIface: true,
+			Methods: [][2]string{{"read", "(Ljava/nio/ByteBuffer;)I"}}},
+		"java/nio/channels/WritableByteChannel": {Name: "java/nio/channels/WritableByteChannel", Super: "java/nio/channels/Channel", IsIface: true,
+			Methods: [][2]string{{"write", "(Ljava/nio/ByteBuffer;)I"}}},
+		"java/nio/channels/ByteChannel": {Name: "java/nio/channels/ByteChannel", Super: "java/nio/channels/ReadableByteChannel", IsIface: true,
+			Methods: [][2]string{{"read", "(Ljava/nio/ByteBuffer;)I"}, {"write", "(Ljava/nio/ByteBuffer;)I"}}},
+		"java/nio/channels/NetworkChannel": {Name: "java/nio/channels/NetworkChannel", Super: "java/nio/channels/Channel", IsIface: true,
+			Methods: [][2]string{{"bind", "(Ljava/net/SocketAddress;)Ljava/nio/channels/NetworkChannel;"},
+				{"getLocalAddress", "()Ljava/net/SocketAddress;"},
+				{"setOption", "(Ljava/net/SocketOption;Ljava/lang/Object;)Ljava/nio/channels/NetworkChannel;"},
+				{"getOption", "(Ljava/net/SocketOption;)Ljava/lang/Object;"},
+				{"supportedOptions", "()Ljava/util/Set;"}}},
 		"java/util/Set": {Name: "java/util/Set", Super: "java/lang/Object", Size: 24, IsIface: true,
 			Methods: [][2]string{{"size", "()I"}, {"isEmpty", "()Z"}, {"contains", "(Ljava/lang/Object;)Z"},
 				{"add", "(Ljava/lang/Object;)Z"}, {"remove", "(Ljava/lang/Object;)Z"}, {"clear", "()V"}}},
@@ -3978,16 +4011,16 @@ func buildIntrinsics() map[string]*Intrinsic {
 			Params: append([]string{"i64"}, params...), Instance: true, Requires: netReq})
 	}
 	add("java/net/Socket", "<init>", "(Ljava/lang/String;I)V", &Intrinsic{Sym: "jc_socket_init_host", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: netReq})
-	add("java/net/Socket", "<init>", "()V", &Intrinsic{Sym: "jc_noop", Ret: "void", Instance: true})
+	add("java/net/Socket", "<init>", "()V", &Intrinsic{Sym: "jc_socket_init_empty", Ret: "void", Params: []string{"i64"}, Instance: true})
 	netm("java/net/Socket", "getInputStream", "()Ljava/io/InputStream;", "jc_socket_getInputStream", "i64")
 	netm("java/net/Socket", "getOutputStream", "()Ljava/io/OutputStream;", "jc_socket_getOutputStream", "i64")
 	netm("java/net/Socket", "getPort", "()I", "jc_socket_getPort", "i32")
-	netm("java/net/Socket", "getLocalPort", "()I", "jc_socket_getPort", "i32")
+	netm("java/net/Socket", "getLocalPort", "()I", "jc_socket_getLocalPort", "i32")
 	netm("java/net/Socket", "close", "()V", "jc_socket_close", "void")
 	netm("java/net/Socket", "isClosed", "()Z", "jc_socket_isClosed", "i32")
 	netm("java/net/Socket", "setSoTimeout", "(I)V", "jc_socket_setSoTimeout", "void", "i32")
-	netm("java/net/Socket", "shutdownOutput", "()V", "jc_noop", "void")
-	netm("java/net/Socket", "shutdownInput", "()V", "jc_noop", "void")
+	netm("java/net/Socket", "shutdownOutput", "()V", "jc_socket_shutdownOutput", "void")
+	netm("java/net/Socket", "shutdownInput", "()V", "jc_socket_shutdownInput", "void")
 	add("java/net/ServerSocket", "<init>", "(I)V", &Intrinsic{Sym: "jc_serversocket_init", Ret: "void", Params: []string{"i64", "i32", "i32"}, Instance: true, Extra: []string{"i32 64"}, Requires: netReq})
 	add("java/net/ServerSocket", "<init>", "(II)V", &Intrinsic{Sym: "jc_serversocket_init", Ret: "void", Params: []string{"i64", "i32", "i32"}, Instance: true, Requires: netReq})
 	netm("java/net/ServerSocket", "accept", "()Ljava/net/Socket;", "jc_serversocket_accept", "i64")
@@ -3995,9 +4028,290 @@ func buildIntrinsics() map[string]*Intrinsic {
 	netm("java/net/ServerSocket", "close", "()V", "jc_serversocket_close", "void")
 	netm("java/net/ServerSocket", "isClosed", "()Z", "jc_serversocket_isClosed", "i32")
 	netm("java/net/ServerSocket", "setSoTimeout", "(I)V", "jc_serversocket_setSoTimeout", "void", "i32")
-	netm("java/net/ServerSocket", "setReuseAddress", "(Z)V", "jc_noop", "void", "i32")
+	netm("java/net/ServerSocket", "setReuseAddress", "(Z)V", "jc_serversocket_setReuseAddress", "void", "i32")
 	add("java/io/PrintWriter", "<init>", "(Ljava/io/OutputStream;)V", &Intrinsic{Sym: "jc_writer_stream_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: netReq})
 	add("java/io/PrintWriter", "<init>", "(Ljava/io/OutputStream;Z)V", &Intrinsic{Sym: "jc_writer_stream_init", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: netReq})
+
+	// Extended java.net surface: socket options, IPv6, multicast, Unix domains.
+	sockReq := []string{"java/net/Socket", "java/net/ServerSocket", "java/net/DatagramSocket",
+		"java/net/MulticastSocket", "java/net/DatagramPacket", "java/net/InetAddress",
+		"java/net/Inet4Address", "java/net/Inet6Address", "java/net/InetSocketAddress",
+		"java/net/NetworkInterface", "java/net/InterfaceAddress", "java/net/SocketAddress",
+		"java/net/UnixDomainSocketAddress", "java/net/StandardProtocolFamily",
+		"java/net/StandardSocketOptions", "java/net/StdSocketOption", "java/net/SocketOption",
+		"java/net/ProtocolFamily", "java/net/SocketException", "java/net/BindException",
+		"java/net/ConnectException", "java/net/SocketTimeoutException", "java/net/UnknownHostException",
+		"java/io/IOException", "java/io/InputStream", "java/io/OutputStream", "java/io/PrintWriter",
+		"java/util/ArrayList", "java/util/HashMap", "java/util/HashSet", "java/util/Set", "java/util/Enumeration",
+		"jc/EntryEnum", "java/lang/Boolean", "java/lang/Integer", "java/lang/UnsupportedOperationException",
+		"java/lang/IllegalArgumentException", "[B", "[Ljava/net/InetAddress;"}
+	sinst := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: sockReq})
+	}
+	sstatic := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret, Params: params, Requires: sockReq})
+	}
+
+	// InetAddress / Inet4Address / Inet6Address.
+	sstatic("java/net/InetAddress", "getByName", "(Ljava/lang/String;)Ljava/net/InetAddress;", "jc_inet_getByName", "i64", "i64")
+	sstatic("java/net/InetAddress", "getAllByName", "(Ljava/lang/String;)[Ljava/net/InetAddress;", "jc_inet_getAllByName", "i64", "i64")
+	sstatic("java/net/InetAddress", "getLocalHost", "()Ljava/net/InetAddress;", "jc_inet_getLocalHost", "i64")
+	sstatic("java/net/InetAddress", "getLoopbackAddress", "()Ljava/net/InetAddress;", "jc_inet_getLoopbackAddress", "i64")
+	sstatic("java/net/InetAddress", "getByAddress", "(Ljava/lang/String;[B)Ljava/net/InetAddress;", "jc_inet_getByAddress", "i64", "i64", "i64")
+	sstatic("java/net/InetAddress", "getByAddress", "([B)Ljava/net/InetAddress;", "jc_inet_getByAddress_arr", "i64", "i64")
+	sstatic("java/net/Inet6Address", "getByAddress", "(Ljava/lang/String;[B)Ljava/net/Inet6Address;", "jc_inet_getByAddress", "i64", "i64", "i64")
+	sstatic("java/net/Inet6Address", "getByAddress", "(Ljava/lang/String;[BI)Ljava/net/Inet6Address;", "jc_inet_getByAddress6", "i64", "i64", "i64", "i32")
+	sstatic("java/net/Inet6Address", "getByAddress", "(Ljava/lang/String;[BLjava/net/NetworkInterface;)Ljava/net/Inet6Address;", "jc_inet_getByAddress_nif", "i64", "i64", "i64", "i64")
+	for _, m := range []struct {
+		name, desc, sym, ret string
+		params               []string
+	}{
+		{"getHostAddress", "()Ljava/lang/String;", "jc_inet_getHostAddress", "i64", nil},
+		{"getHostName", "()Ljava/lang/String;", "jc_inet_getHostName", "i64", nil},
+		{"getCanonicalHostName", "()Ljava/lang/String;", "jc_inet_getHostName", "i64", nil},
+		{"toString", "()Ljava/lang/String;", "jc_inet_toString", "i64", nil},
+		{"getAddress", "()[B", "jc_inet_getAddress", "i64", nil},
+		{"isLoopbackAddress", "()Z", "jc_inet_isLoopback", "i32", nil},
+		{"isMulticastAddress", "()Z", "jc_inet_isMulticast", "i32", nil},
+		{"isAnyLocalAddress", "()Z", "jc_inet_isAnyLocal", "i32", nil},
+		{"isLinkLocalAddress", "()Z", "jc_inet_isLinkLocal", "i32", nil},
+		{"isSiteLocalAddress", "()Z", "jc_inet_isSiteLocal", "i32", nil},
+		{"isMCGlobal", "()Z", "jc_inet_isMCGlobal", "i32", nil},
+		{"isMCNodeLocal", "()Z", "jc_inet_isMCNodeLocal", "i32", nil},
+		{"isMCLinkLocal", "()Z", "jc_inet_isMCLinkLocal", "i32", nil},
+		{"isMCSiteLocal", "()Z", "jc_inet_isMCSiteLocal", "i32", nil},
+		{"isMCOrgLocal", "()Z", "jc_inet_isMCOrgLocal", "i32", nil},
+		{"equals", "(Ljava/lang/Object;)Z", "jc_inet_equals", "i32", []string{"i64"}},
+		{"hashCode", "()I", "jc_inet_hashCode", "i32", nil},
+	} {
+		sinst("java/net/InetAddress", m.name, m.desc, m.sym, m.ret, m.params...)
+	}
+	sinst("java/net/Inet6Address", "getScopeId", "()I", "jc_inet_getScopeId", "i32")
+	sinst("java/net/Inet6Address", "getScopedInterface", "()Ljava/net/NetworkInterface;", "jc_inet_getScopedInterface", "i64")
+
+	// NetworkInterface / InterfaceAddress.
+	sstatic("java/net/NetworkInterface", "getByName", "(Ljava/lang/String;)Ljava/net/NetworkInterface;", "jc_ni_getByName", "i64", "i64")
+	sstatic("java/net/NetworkInterface", "getByIndex", "(I)Ljava/net/NetworkInterface;", "jc_ni_getByIndex", "i64", "i32")
+	sstatic("java/net/NetworkInterface", "getByInetAddress", "(Ljava/net/InetAddress;)Ljava/net/NetworkInterface;", "jc_ni_getByInetAddress", "i64", "i64")
+	sstatic("java/net/NetworkInterface", "getNetworkInterfaces", "()Ljava/util/Enumeration;", "jc_ni_getNetworkInterfaces", "i64")
+	for _, m := range []struct {
+		name, desc, sym, ret string
+		params               []string
+	}{
+		{"getName", "()Ljava/lang/String;", "jc_ni_getName", "i64", nil},
+		{"getDisplayName", "()Ljava/lang/String;", "jc_ni_getDisplayName", "i64", nil},
+		{"getIndex", "()I", "jc_ni_getIndex", "i32", nil},
+		{"getInetAddresses", "()Ljava/util/Enumeration;", "jc_ni_getInetAddresses", "i64", nil},
+		{"getInterfaceAddresses", "()Ljava/util/List;", "jc_ni_getInterfaceAddresses", "i64", nil},
+		{"getSubInterfaces", "()Ljava/util/Enumeration;", "jc_ni_getSubInterfaces", "i64", nil},
+		{"getParent", "()Ljava/net/NetworkInterface;", "jc_ni_getParent", "i64", nil},
+		{"isUp", "()Z", "jc_ni_isUp", "i32", nil},
+		{"isLoopback", "()Z", "jc_ni_isLoopback", "i32", nil},
+		{"isPointToPoint", "()Z", "jc_ni_isPointToPoint", "i32", nil},
+		{"supportsMulticast", "()Z", "jc_ni_supportsMulticast", "i32", nil},
+		{"getMTU", "()I", "jc_ni_getMTU", "i32", nil},
+		{"getHardwareAddress", "()[B", "jc_ni_getHardwareAddress", "i64", nil},
+		{"isVirtual", "()Z", "jc_ni_isVirtual", "i32", nil},
+		{"equals", "(Ljava/lang/Object;)Z", "jc_ni_equals", "i32", []string{"i64"}},
+		{"hashCode", "()I", "jc_ni_hashCode", "i32", nil},
+		{"toString", "()Ljava/lang/String;", "jc_ni_toString", "i64", nil},
+	} {
+		sinst("java/net/NetworkInterface", m.name, m.desc, m.sym, m.ret, m.params...)
+	}
+	sinst("java/net/InterfaceAddress", "getAddress", "()Ljava/net/InetAddress;", "jc_ifaddr_getAddress", "i64")
+	sinst("java/net/InterfaceAddress", "getBroadcast", "()Ljava/net/InetAddress;", "jc_ifaddr_getBroadcast", "i64")
+	sinst("java/net/InterfaceAddress", "getNetworkPrefixLength", "()S", "jc_ifaddr_getNetworkPrefixLength", "i32")
+
+	// UnixDomainSocketAddress, ProtocolFamily, socket options.
+	sstatic("java/net/UnixDomainSocketAddress", "of", "(Ljava/lang/String;)Ljava/net/UnixDomainSocketAddress;", "jc_unixaddr_of_string", "i64", "i64")
+	sstatic("java/net/UnixDomainSocketAddress", "of", "(Ljava/nio/file/Path;)Ljava/net/UnixDomainSocketAddress;", "jc_unixaddr_of_path", "i64", "i64")
+	sinst("java/net/UnixDomainSocketAddress", "getPath", "()Ljava/nio/file/Path;", "jc_unixaddr_getPath", "i64")
+	sinst("java/net/UnixDomainSocketAddress", "toString", "()Ljava/lang/String;", "jc_unixaddr_toString", "i64")
+	sinst("java/net/UnixDomainSocketAddress", "equals", "(Ljava/lang/Object;)Z", "jc_unixaddr_equals", "i32", "i64")
+	sinst("java/net/UnixDomainSocketAddress", "hashCode", "()I", "jc_unixaddr_hashCode", "i32")
+	sinst("java/net/SocketOption", "name", "()Ljava/lang/String;", "jc_sockopt_name", "i64")
+	sinst("java/net/SocketOption", "type", "()Ljava/lang/Class;", "jc_sockopt_type", "i64")
+	sinst("java/net/StdSocketOption", "name", "()Ljava/lang/String;", "jc_sockopt_name", "i64")
+	sinst("java/net/StdSocketOption", "type", "()Ljava/lang/Class;", "jc_sockopt_type", "i64")
+	for i, name := range []string{"SO_BROADCAST", "SO_KEEPALIVE", "SO_SNDBUF", "SO_RCVBUF",
+		"SO_REUSEADDR", "SO_REUSEPORT", "SO_LINGER", "IP_TOS", "IP_MULTICAST_IF",
+		"IP_MULTICAST_TTL", "IP_MULTICAST_LOOP", "TCP_NODELAY"} {
+		staticKinds["java/net/StandardSocketOptions."+name] = fmt.Sprintf("sso_%d", i)
+	}
+	for i, name := range []string{"INET", "INET6", "UNIX"} {
+		staticKinds["java/net/StandardProtocolFamily."+name] = fmt.Sprintf("pf_%d", i)
+	}
+
+	// Socket options and extended Socket API.
+	add("java/net/Socket", "<init>", "(Ljava/lang/String;ILjava/net/InetAddress;I)V", &Intrinsic{Sym: "jc_socket_init_host_local", Ret: "void", Params: []string{"i64", "i64", "i32", "i64", "i32"}, Instance: true, Requires: sockReq})
+	add("java/net/Socket", "<init>", "(Ljava/net/InetAddress;ILjava/net/InetAddress;I)V", &Intrinsic{Sym: "jc_socket_init_inet_local", Ret: "void", Params: []string{"i64", "i64", "i32", "i64", "i32"}, Instance: true, Requires: sockReq})
+	add("java/net/Socket", "connect", "(Ljava/net/SocketAddress;)V", &Intrinsic{Sym: "jc_socket_connect", Ret: "void", Params: []string{"i64", "i64", "i32"}, Extra: []string{"i32 0"}, Instance: true, Requires: sockReq})
+	sinst("java/net/Socket", "connect", "(Ljava/net/SocketAddress;I)V", "jc_socket_connect", "void", "i64", "i32")
+	sinst("java/net/Socket", "bind", "(Ljava/net/SocketAddress;)V", "jc_socket_bind", "void", "i64")
+	sinst("java/net/Socket", "getInetAddress", "()Ljava/net/InetAddress;", "jc_socket_getInetAddress", "i64")
+	sinst("java/net/Socket", "getLocalAddress", "()Ljava/net/InetAddress;", "jc_socket_getLocalAddress", "i64")
+	sinst("java/net/Socket", "getRemoteSocketAddress", "()Ljava/net/SocketAddress;", "jc_socket_getRemoteSocketAddress", "i64")
+	sinst("java/net/Socket", "getLocalSocketAddress", "()Ljava/net/SocketAddress;", "jc_socket_getLocalSocketAddress", "i64")
+	sinst("java/net/Socket", "isConnected", "()Z", "jc_socket_isConnected", "i32")
+	sinst("java/net/Socket", "isBound", "()Z", "jc_socket_isBound", "i32")
+	sinst("java/net/Socket", "isInputShutdown", "()Z", "jc_socket_isInputShutdown", "i32")
+	sinst("java/net/Socket", "isOutputShutdown", "()Z", "jc_socket_isOutputShutdown", "i32")
+	sinst("java/net/Socket", "getSoTimeout", "()I", "jc_socket_getSoTimeout", "i32")
+	sinst("java/net/Socket", "setTcpNoDelay", "(Z)V", "jc_socket_setTcpNoDelay", "void", "i32")
+	sinst("java/net/Socket", "getTcpNoDelay", "()Z", "jc_socket_getTcpNoDelay", "i32")
+	sinst("java/net/Socket", "setReuseAddress", "(Z)V", "jc_socket_setReuseAddress", "void", "i32")
+	sinst("java/net/Socket", "getReuseAddress", "()Z", "jc_socket_getReuseAddress", "i32")
+	sinst("java/net/Socket", "setKeepAlive", "(Z)V", "jc_socket_setKeepAlive", "void", "i32")
+	sinst("java/net/Socket", "getKeepAlive", "()Z", "jc_socket_getKeepAlive", "i32")
+	sinst("java/net/Socket", "setSendBufferSize", "(I)V", "jc_socket_setSendBufferSize", "void", "i32")
+	sinst("java/net/Socket", "getSendBufferSize", "()I", "jc_socket_getSendBufferSize", "i32")
+	sinst("java/net/Socket", "setReceiveBufferSize", "(I)V", "jc_socket_setReceiveBufferSize", "void", "i32")
+	sinst("java/net/Socket", "getReceiveBufferSize", "()I", "jc_socket_getReceiveBufferSize", "i32")
+	sinst("java/net/Socket", "setOOBInline", "(Z)V", "jc_socket_setOOBInline", "void", "i32")
+	sinst("java/net/Socket", "getOOBInline", "()Z", "jc_socket_getOOBInline", "i32")
+	sinst("java/net/Socket", "setTrafficClass", "(I)V", "jc_socket_setTrafficClass", "void", "i32")
+	sinst("java/net/Socket", "getTrafficClass", "()I", "jc_socket_getTrafficClass", "i32")
+	sinst("java/net/Socket", "setSoLinger", "(ZI)V", "jc_socket_setSoLinger", "void", "i32", "i32")
+	sinst("java/net/Socket", "getSoLinger", "()I", "jc_socket_getSoLinger", "i32")
+	sinst("java/net/Socket", "sendUrgentData", "(I)V", "jc_socket_sendUrgentData", "void", "i32")
+	sinst("java/net/Socket", "setPerformancePreferences", "(III)V", "jc_noop", "void", "i32", "i32", "i32")
+	sinst("java/net/Socket", "setOption", "(Ljava/net/SocketOption;Ljava/lang/Object;)Ljava/net/Socket;", "jc_socket_setOption", "i64", "i64", "i64")
+	sinst("java/net/Socket", "getOption", "(Ljava/net/SocketOption;)Ljava/lang/Object;", "jc_socket_getOption", "i64", "i64")
+	sinst("java/net/Socket", "supportedOptions", "()Ljava/util/Set;", "jc_socket_supportedOptions", "i64")
+
+	// ServerSocket constructors and options.
+	add("java/net/ServerSocket", "<init>", "()V", &Intrinsic{Sym: "jc_serversocket_init_empty", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: sockReq})
+	add("java/net/ServerSocket", "<init>", "(IILjava/net/InetAddress;)V", &Intrinsic{Sym: "jc_serversocket_init_addr", Ret: "void", Params: []string{"i64", "i32", "i32", "i64"}, Instance: true, Requires: sockReq})
+	add("java/net/ServerSocket", "bind", "(Ljava/net/SocketAddress;)V", &Intrinsic{Sym: "jc_serversocket_bind", Ret: "void", Params: []string{"i64", "i64", "i32"}, Extra: []string{"i32 64"}, Instance: true, Requires: sockReq})
+	sinst("java/net/ServerSocket", "bind", "(Ljava/net/SocketAddress;I)V", "jc_serversocket_bind", "void", "i64", "i32")
+	sinst("java/net/ServerSocket", "getInetAddress", "()Ljava/net/InetAddress;", "jc_serversocket_getInetAddress", "i64")
+	sinst("java/net/ServerSocket", "getLocalSocketAddress", "()Ljava/net/SocketAddress;", "jc_serversocket_getLocalSocketAddress", "i64")
+	sinst("java/net/ServerSocket", "isBound", "()Z", "jc_serversocket_isBound", "i32")
+	sinst("java/net/ServerSocket", "getSoTimeout", "()I", "jc_serversocket_getSoTimeout", "i32")
+	sinst("java/net/ServerSocket", "getReuseAddress", "()Z", "jc_serversocket_getReuseAddress", "i32")
+	sinst("java/net/ServerSocket", "setReceiveBufferSize", "(I)V", "jc_serversocket_setReceiveBufferSize", "void", "i32")
+	sinst("java/net/ServerSocket", "getReceiveBufferSize", "()I", "jc_serversocket_getReceiveBufferSize", "i32")
+	sinst("java/net/ServerSocket", "setPerformancePreferences", "(III)V", "jc_noop", "void", "i32", "i32", "i32")
+	sinst("java/net/ServerSocket", "setOption", "(Ljava/net/SocketOption;Ljava/lang/Object;)Ljava/net/ServerSocket;", "jc_serversocket_setOption", "i64", "i64", "i64")
+	sinst("java/net/ServerSocket", "getOption", "(Ljava/net/SocketOption;)Ljava/lang/Object;", "jc_serversocket_getOption", "i64", "i64")
+	sinst("java/net/ServerSocket", "supportedOptions", "()Ljava/util/Set;", "jc_serversocket_supportedOptions", "i64")
+
+	// DatagramSocket / MulticastSocket extended surface.
+	add("java/net/DatagramSocket", "<init>", "(ILjava/net/InetAddress;)V", &Intrinsic{Sym: "jc_dgram_init_addr", Ret: "void", Params: []string{"i64", "i32", "i64"}, Instance: true, Requires: sockReq})
+	add("java/net/DatagramSocket", "<init>", "(Ljava/net/SocketAddress;)V", &Intrinsic{Sym: "jc_dgram_init_sockaddr", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: sockReq})
+	sinst("java/net/DatagramSocket", "getLocalAddress", "()Ljava/net/InetAddress;", "jc_dgram_getLocalAddress", "i64")
+	sinst("java/net/DatagramSocket", "getLocalSocketAddress", "()Ljava/net/SocketAddress;", "jc_dgram_getLocalSocketAddress", "i64")
+	sinst("java/net/DatagramSocket", "getRemoteSocketAddress", "()Ljava/net/SocketAddress;", "jc_dgram_getRemoteSocketAddress", "i64")
+	sinst("java/net/DatagramSocket", "getInetAddress", "()Ljava/net/InetAddress;", "jc_dgram_getInetAddress", "i64")
+	sinst("java/net/DatagramSocket", "getPort", "()I", "jc_dgram_getPort", "i32")
+	sinst("java/net/DatagramSocket", "isClosed", "()Z", "jc_dgram_isClosed", "i32")
+	sinst("java/net/DatagramSocket", "isBound", "()Z", "jc_dgram_isBound", "i32")
+	sinst("java/net/DatagramSocket", "isConnected", "()Z", "jc_dgram_isConnected", "i32")
+	sinst("java/net/DatagramSocket", "getSoTimeout", "()I", "jc_dgram_getSoTimeout", "i32")
+	sinst("java/net/DatagramSocket", "setReuseAddress", "(Z)V", "jc_dgram_setReuseAddress", "void", "i32")
+	sinst("java/net/DatagramSocket", "getReuseAddress", "()Z", "jc_dgram_getReuseAddress", "i32")
+	sinst("java/net/DatagramSocket", "setBroadcast", "(Z)V", "jc_dgram_setBroadcast", "void", "i32")
+	sinst("java/net/DatagramSocket", "getBroadcast", "()Z", "jc_dgram_getBroadcast", "i32")
+	sinst("java/net/DatagramSocket", "setSendBufferSize", "(I)V", "jc_dgram_setSendBufferSize", "void", "i32")
+	sinst("java/net/DatagramSocket", "getSendBufferSize", "()I", "jc_dgram_getSendBufferSize", "i32")
+	sinst("java/net/DatagramSocket", "setReceiveBufferSize", "(I)V", "jc_dgram_setReceiveBufferSize", "void", "i32")
+	sinst("java/net/DatagramSocket", "getReceiveBufferSize", "()I", "jc_dgram_getReceiveBufferSize", "i32")
+	sinst("java/net/DatagramSocket", "setTrafficClass", "(I)V", "jc_dgram_setTrafficClass", "void", "i32")
+	sinst("java/net/DatagramSocket", "getTrafficClass", "()I", "jc_dgram_getTrafficClass", "i32")
+	sinst("java/net/DatagramSocket", "connect", "(Ljava/net/InetAddress;I)V", "jc_dgram_connect_inet", "void", "i64", "i32")
+	sinst("java/net/DatagramSocket", "connect", "(Ljava/net/SocketAddress;)V", "jc_dgram_connect_sockaddr", "void", "i64")
+	sinst("java/net/DatagramSocket", "disconnect", "()V", "jc_dgram_disconnect", "void")
+	sinst("java/net/DatagramSocket", "setOption", "(Ljava/net/SocketOption;Ljava/lang/Object;)Ljava/net/DatagramSocket;", "jc_dgram_setOption", "i64", "i64", "i64")
+	sinst("java/net/DatagramSocket", "getOption", "(Ljava/net/SocketOption;)Ljava/lang/Object;", "jc_dgram_getOption", "i64", "i64")
+	sinst("java/net/DatagramSocket", "supportedOptions", "()Ljava/util/Set;", "jc_dgram_supportedOptions", "i64")
+	sinst("java/net/DatagramSocket", "joinGroup", "(Ljava/net/SocketAddress;Ljava/net/NetworkInterface;)V", "jc_dgram_joinGroup", "void", "i64", "i64")
+	sinst("java/net/DatagramSocket", "leaveGroup", "(Ljava/net/SocketAddress;Ljava/net/NetworkInterface;)V", "jc_dgram_leaveGroup", "void", "i64", "i64")
+	add("java/net/MulticastSocket", "<init>", "()V", &Intrinsic{Sym: "jc_dgram_init", Ret: "void", Params: []string{"i64", "i32"}, Extra: []string{"i32 0"}, Instance: true, Requires: sockReq})
+	add("java/net/MulticastSocket", "<init>", "(I)V", &Intrinsic{Sym: "jc_dgram_init", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Requires: sockReq})
+	add("java/net/MulticastSocket", "<init>", "(Ljava/net/SocketAddress;)V", &Intrinsic{Sym: "jc_dgram_init_sockaddr", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: sockReq})
+	sinst("java/net/MulticastSocket", "setTTL", "(B)V", "jc_dgram_setTimeToLive", "void", "i32")
+	sinst("java/net/MulticastSocket", "setTimeToLive", "(I)V", "jc_dgram_setTimeToLive", "void", "i32")
+	sinst("java/net/MulticastSocket", "getTTL", "()B", "jc_dgram_getTimeToLive", "i32")
+	sinst("java/net/MulticastSocket", "getTimeToLive", "()I", "jc_dgram_getTimeToLive", "i32")
+	sinst("java/net/MulticastSocket", "joinGroup", "(Ljava/net/InetAddress;)V", "jc_dgram_joinGroup_inet", "void", "i64")
+	sinst("java/net/MulticastSocket", "leaveGroup", "(Ljava/net/InetAddress;)V", "jc_dgram_leaveGroup_inet", "void", "i64")
+	sinst("java/net/MulticastSocket", "setInterface", "(Ljava/net/InetAddress;)V", "jc_dgram_setInterface", "void", "i64")
+	sinst("java/net/MulticastSocket", "getInterface", "()Ljava/net/InetAddress;", "jc_dgram_getInterface", "i64")
+	sinst("java/net/MulticastSocket", "setNetworkInterface", "(Ljava/net/NetworkInterface;)V", "jc_dgram_setNetworkInterface", "void", "i64")
+	sinst("java/net/MulticastSocket", "getNetworkInterface", "()Ljava/net/NetworkInterface;", "jc_dgram_getNetworkInterface", "i64")
+	sinst("java/net/MulticastSocket", "setLoopbackMode", "(Z)V", "jc_dgram_setLoopbackMode", "void", "i32")
+	sinst("java/net/MulticastSocket", "getLoopbackMode", "()Z", "jc_dgram_getLoopbackMode", "i32")
+	sinst("java/net/MulticastSocket", "send", "(Ljava/net/DatagramPacket;B)V", "jc_dgram_send_ttl", "void", "i64", "i32")
+
+	// java.nio.channels.SocketChannel / ServerSocketChannel (including UNIX).
+	chanReq := append(append([]string{}, sockReq...), "java/nio/channels/SocketChannel",
+		"java/nio/channels/ServerSocketChannel", "java/nio/channels/Channel",
+		"java/nio/channels/NetworkChannel", "java/nio/channels/ReadableByteChannel",
+		"java/nio/channels/WritableByteChannel", "java/nio/channels/ByteChannel",
+		"java/nio/channels/SelectableChannel", "java/nio/ByteBuffer",
+		"java/io/Closeable", "java/lang/AutoCloseable")
+	cinst := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: chanReq})
+	}
+	cstatic := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret, Params: params, Requires: chanReq})
+	}
+	cstatic("java/nio/channels/SocketChannel", "open", "()Ljava/nio/channels/SocketChannel;", "jc_socketchannel_open", "i64")
+	add("java/nio/channels/SocketChannel", "open", "()Ljava/nio/channels/SocketChannel;", &Intrinsic{Sym: "jc_socketchannel_open", Ret: "i64", Params: []string{"i64"}, Extra: []string{"i64 0"}, Requires: chanReq})
+	cstatic("java/nio/channels/SocketChannel", "open", "(Ljava/net/ProtocolFamily;)Ljava/nio/channels/SocketChannel;", "jc_socketchannel_open", "i64", "i64")
+	cstatic("java/nio/channels/SocketChannel", "open", "(Ljava/net/SocketAddress;)Ljava/nio/channels/SocketChannel;", "jc_socketchannel_open_addr", "i64", "i64")
+	cstatic("java/nio/channels/ServerSocketChannel", "open", "()Ljava/nio/channels/ServerSocketChannel;", "jc_serversocketchannel_open", "i64")
+	add("java/nio/channels/ServerSocketChannel", "open", "()Ljava/nio/channels/ServerSocketChannel;", &Intrinsic{Sym: "jc_serversocketchannel_open", Ret: "i64", Params: []string{"i64"}, Extra: []string{"i64 0"}, Requires: chanReq})
+	cstatic("java/nio/channels/ServerSocketChannel", "open", "(Ljava/net/ProtocolFamily;)Ljava/nio/channels/ServerSocketChannel;", "jc_serversocketchannel_open", "i64", "i64")
+	for _, owner := range []string{"java/nio/channels/SocketChannel", "java/nio/channels/ServerSocketChannel"} {
+		ret := "i64"
+		for _, m := range []struct {
+			name, desc, sym, ret string
+			params               []string
+		}{
+			{"isOpen", "()Z", "jc_chan_isOpen", "i32", nil},
+			{"close", "()V", "jc_chan_close", "void", nil},
+			{"isBlocking", "()Z", "jc_chan_isBlocking", "i32", nil},
+			{"configureBlocking", "(Z)Ljava/nio/channels/SelectableChannel;", "jc_chan_configureBlocking", "i64", []string{"i32"}},
+			{"getLocalAddress", "()Ljava/net/SocketAddress;", "jc_chan_getLocalAddress", "i64", nil},
+			{"setOption", "(Ljava/net/SocketOption;Ljava/lang/Object;)Ljava/nio/channels/NetworkChannel;", "jc_chan_setOption", "i64", []string{"i64", "i64"}},
+			{"getOption", "(Ljava/net/SocketOption;)Ljava/lang/Object;", "jc_chan_getOption", "i64", []string{"i64"}},
+			{"supportedOptions", "()Ljava/util/Set;", "jc_chan_supportedOptions", "i64", nil},
+		} {
+			cinst(owner, m.name, m.desc, m.sym, m.ret, m.params...)
+		}
+		_ = ret
+	}
+	// Covariant channel-specific options/bind/connect return types.
+	cinst("java/nio/channels/SocketChannel", "bind", "(Ljava/net/SocketAddress;)Ljava/nio/channels/SocketChannel;", "jc_socketchannel_bind", "i64", "i64")
+	cinst("java/nio/channels/SocketChannel", "connect", "(Ljava/net/SocketAddress;)Z", "jc_socketchannel_connect", "i32", "i64")
+	cinst("java/nio/channels/SocketChannel", "isConnected", "()Z", "jc_socketchannel_isConnected", "i32")
+	cinst("java/nio/channels/SocketChannel", "isConnectionPending", "()Z", "jc_socketchannel_isConnectionPending", "i32")
+	cinst("java/nio/channels/SocketChannel", "finishConnect", "()Z", "jc_socketchannel_finishConnect", "i32")
+	cinst("java/nio/channels/SocketChannel", "read", "(Ljava/nio/ByteBuffer;)I", "jc_chan_read", "i32", "i64")
+	cinst("java/nio/channels/SocketChannel", "write", "(Ljava/nio/ByteBuffer;)I", "jc_chan_write", "i32", "i64")
+	cinst("java/nio/channels/SocketChannel", "getRemoteAddress", "()Ljava/net/SocketAddress;", "jc_chan_getRemoteAddress", "i64")
+	cinst("java/nio/channels/SocketChannel", "shutdownInput", "()Ljava/nio/channels/SocketChannel;", "jc_socketchannel_shutdownInput", "i64")
+	cinst("java/nio/channels/SocketChannel", "shutdownOutput", "()Ljava/nio/channels/SocketChannel;", "jc_socketchannel_shutdownOutput", "i64")
+	cinst("java/nio/channels/SocketChannel", "socket", "()Ljava/net/Socket;", "jc_socketchannel_socket", "i64")
+	cinst("java/nio/channels/SocketChannel", "validOps", "()I", "jc_noop", "i32")
+	cinst("java/nio/channels/SocketChannel", "setOption", "(Ljava/net/SocketOption;Ljava/lang/Object;)Ljava/nio/channels/SocketChannel;", "jc_chan_setOption", "i64", "i64", "i64")
+	add("java/nio/channels/ServerSocketChannel", "bind", "(Ljava/net/SocketAddress;)Ljava/nio/channels/ServerSocketChannel;", &Intrinsic{Sym: "jc_serversocketchannel_bind", Ret: "i64", Params: []string{"i64", "i64", "i32"}, Extra: []string{"i32 0"}, Instance: true, Requires: chanReq})
+	cinst("java/nio/channels/ServerSocketChannel", "bind", "(Ljava/net/SocketAddress;I)Ljava/nio/channels/ServerSocketChannel;", "jc_serversocketchannel_bind", "i64", "i64", "i32")
+	cinst("java/nio/channels/ServerSocketChannel", "accept", "()Ljava/nio/channels/SocketChannel;", "jc_serversocketchannel_accept", "i64")
+	cinst("java/nio/channels/ServerSocketChannel", "socket", "()Ljava/net/ServerSocket;", "jc_serversocketchannel_socket", "i64")
+	cinst("java/nio/channels/ServerSocketChannel", "validOps", "()I", "jc_noop", "i32")
+	cinst("java/nio/channels/ServerSocketChannel", "setOption", "(Ljava/net/SocketOption;Ljava/lang/Object;)Ljava/nio/channels/ServerSocketChannel;", "jc_chan_setOption", "i64", "i64", "i64")
+	// Interface-typed channel calls.
+	cinst("java/nio/channels/Channel", "isOpen", "()Z", "jc_chan_isOpen", "i32")
+	cinst("java/nio/channels/Channel", "close", "()V", "jc_chan_close", "void")
+	cinst("java/nio/channels/ReadableByteChannel", "read", "(Ljava/nio/ByteBuffer;)I", "jc_chan_read", "i32", "i64")
+	cinst("java/nio/channels/WritableByteChannel", "write", "(Ljava/nio/ByteBuffer;)I", "jc_chan_write", "i32", "i64")
+	cinst("java/nio/channels/ByteChannel", "read", "(Ljava/nio/ByteBuffer;)I", "jc_chan_read", "i32", "i64")
+	cinst("java/nio/channels/ByteChannel", "write", "(Ljava/nio/ByteBuffer;)I", "jc_chan_write", "i32", "i64")
+	cinst("java/nio/channels/NetworkChannel", "bind", "(Ljava/net/SocketAddress;)Ljava/nio/channels/NetworkChannel;", "jc_socketchannel_bind", "i64", "i64")
 
 	// java.util.concurrent subset: executors, futures and a latch.
 	concReq := []string{"java/util/concurrent/Executor", "java/util/concurrent/ExecutorService",

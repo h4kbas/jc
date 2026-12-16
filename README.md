@@ -195,9 +195,16 @@ Implemented as runtime intrinsics today:
 - `java.time`: `LocalDate`/`LocalTime`/`LocalDateTime`/`Instant`/`Duration`
   (of/parse/getters/plus/minus/compare/ISO toString), `Month`/`DayOfWeek`
   constants, `DateTimeFormatter.ofPattern` and the ISO formatter constants
-- TCP sockets: `Socket`, `ServerSocket`, socket `InputStream`/`OutputStream`
-  (usable with the `java.io` readers/writers), accept threads, `setSoTimeout`;
-  `InetAddress`; `URL`/`HttpURLConnection` HTTP/1.1 client (status, headers,
+- TCP/UDP sockets: `Socket`, `ServerSocket`, socket `InputStream`/`OutputStream`
+  (usable with the `java.io` readers/writers), accept threads, timeouts,
+  connect/bind, full socket options (`setTcpNoDelay`, `setReuseAddress`,
+  `setKeepAlive`, buffers, linger, traffic class, OOB inline,
+  `StandardSocketOptions`/`setOption`/`getOption`/`supportedOptions`),
+  IPv4/IPv6 and multicast (`DatagramSocket`, `DatagramPacket`,
+  `MulticastSocket`, `NetworkInterface`), Unix domain `SocketChannel`/
+  `ServerSocketChannel` with `StandardProtocolFamily.UNIX` and
+  `UnixDomainSocketAddress`; `InetAddress`/`Inet4Address`/`Inet6Address`;
+  `URL`/`HttpURLConnection` HTTP/1.1 client (status, headers,
   body, timeouts, error streams, 3xx redirects, HTTP proxies via system
   properties or `Proxy`/`Proxy.NO_PROXY`, chunked/de-chunked bodies, request
   bodies with streaming fixed-length and chunked uploads)

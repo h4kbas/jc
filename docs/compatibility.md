@@ -47,6 +47,9 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/DequeBasics.java` | 4 classes | Java 8 | exact stdout | `LinkedBlockingDeque` both ends, bounded capacity, producer/consumer |
 | `testdata/corpus/PriorityQueues.java` | 8 classes | Java 8 | exact stdout | `PriorityBlockingQueue` natural/Comparator order, remove/clear, `SynchronousQueue` put/take/offer/poll |
 | `testdata/corpus/UdpBasics.java` | 2 classes | Java 8 | exact stdout | `DatagramSocket`/`DatagramPacket` loopback send/receive, sliced payload, accessors |
+| `testdata/corpus/SocketOptionsIpv6.java` | 1 class | Java 16 | exact stdout | socket options/getOption/supportedOptions, IPv4/IPv6 addresses, IPv6 TCP/UDP loopback, `NetworkInterface` |
+| `testdata/corpus/MulticastBasics.java` | 1 class | Java 8 | exact stdout | `MulticastSocket` TTL/interface/loopback/join/leave, loopback multicast send/receive |
+| `testdata/corpus/UnixDomainSockets.java` | 1 class | Java 16 | exact stdout | `StandardProtocolFamily.UNIX`, `UnixDomainSocketAddress`, Unix `ServerSocketChannel`/`SocketChannel` ByteBuffer I/O |
 | `testdata/corpus/HttpPost.java` | 3 classes | Java 8 | exact stdout | `HttpURLConnection` POST/PUT with request bodies, custom headers, response body against a loopback server |
 | `testdata/corpus/HttpRedirects.java` | 4 classes | Java 8 | exact stdout | 301/302/307 redirects, instance follow flag, 404 error stream, URL resolution/equality, complete URLConnection/HttpURLConnection surface |
 | `testdata/corpus/HttpChunked.java` | 2 classes | Java 8 | exact stdout | chunked/fixed-length streaming uploads, chunked response decoding, HEAD responses |
@@ -400,9 +403,20 @@ Runtime classes:
   `https.*` properties), `usingProxy`,
   `InetAddress.getByName`/`getLocalHost`/`getHostAddress`/
   `isLoopbackAddress`, `Socket(InetAddress,int)`
-- Networking: `Socket(String,int)`, `ServerSocket(int[,backlog])`, `accept`,
-  `getInputStream`/`getOutputStream` (share `java.io` readers/writers),
-  `getPort`/`getLocalPort`, `setSoTimeout`, `close`, `isClosed`
+- Networking: `Socket(String,int)`/`Socket(InetAddress,int)`/unconnected
+  `connect`/`bind`, `ServerSocket(int[,backlog][,InetAddress])`/`bind`,
+  `accept`, `getInputStream`/`getOutputStream` (share `java.io`
+  readers/writers), `getPort`/`getLocalPort`/local and remote addresses,
+  TCP_NODELAY/SO_REUSEADDR/keepalive/send+receive buffers/SO_LINGER/traffic
+  class/OOB inline, `setSoTimeout`, shutdown input/output, `close`, `isClosed`;
+  `DatagramSocket` options (broadcast, reuse, buffers, traffic class, connect)
+  and `MulticastSocket` TTL/interface/network interface/loopback/join/leave;
+  `StandardSocketOptions`/`SocketOption` and `setOption`/`getOption`/
+  `supportedOptions` on sockets and channels; `Inet4Address`/`Inet6Address`,
+  `getAllByName`/`getByAddress`/`getLoopbackAddress`, IPv6 and multicast
+  address predicates, `NetworkInterface`/`InterfaceAddress`; Unix domain
+  `SocketChannel`/`ServerSocketChannel` via `StandardProtocolFamily.UNIX` and
+  `UnixDomainSocketAddress` (JDK 16+)
 - `Map` default methods (`putIfAbsent`, `compute*`, `merge`, `replace`,
   conditional `remove`, `forEach`, `replaceAll`) work on the hashed maps
   (`HashMap`/`LinkedHashMap`/`IdentityHashMap`) and `TreeMap`/its views

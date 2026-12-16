@@ -422,6 +422,21 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 		}
 		return l.callRet("i64", "jc_proxy_type", llvm.Arg{Type: "i32", Val: kind[11:]}), nil
 	}
+	if strings.HasPrefix(kind, "sso_") {
+		if l.w.ClassRef("java/net/StdSocketOption") == nil {
+			l.w.mustClass("java/net/StdSocketOption")
+			l.w.mustClass("java/net/SocketOption")
+			l.w.mustClass("java/net/StandardSocketOptions")
+		}
+		return l.callRet("i64", "jc_sockopt", llvm.Arg{Type: "i32", Val: kind[4:]}), nil
+	}
+	if strings.HasPrefix(kind, "pf_") {
+		if l.w.ClassRef("java/net/StandardProtocolFamily") == nil {
+			l.w.mustClass("java/net/StandardProtocolFamily")
+			l.w.mustClass("java/net/ProtocolFamily")
+		}
+		return l.callRet("i64", "jc_protocol_family", llvm.Arg{Type: "i32", Val: kind[3:]}), nil
+	}
 	return "", fmt.Errorf("unknown static field intrinsic %q", kind)
 }
 
