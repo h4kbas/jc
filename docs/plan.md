@@ -39,7 +39,7 @@ fallback that makes 100% coverage achievable.
 | Regex engine | done (W4: capture groups, backrefs, lookaround, quantifier modes, named groups, embedded flags, split limits, quoting/replacements, Unicode classes) |
 | Big-number arithmetic | done (W4: `BigInteger` parse/format/radix/bytes, arithmetic, `modPow`/`modInverse`/`gcd`, bit operations; `BigDecimal` `MathContext`/`precision`/`ulp`/`pow`/`sqrt`/`divideAndRemainder` and rounding edge cases) |
 | Streams and priority queue | done (W4: eager `Stream`/`IntStream` subset, `Collectors`, `PriorityQueue`) |
-| Date and number text | done (W4: `java.util.Date`, `TimeZone` with tzdb, `SimpleDateFormat` format/parse, `DecimalFormat`/`NumberFormat`, Formatter `%t`) |
+| Date and number text | done (W4: `java.util.Date`, `TimeZone` with tzdb, complete `SimpleDateFormat`/`DateFormat`, `DecimalFormat`/`NumberFormat` full patterns, `ChoiceFormat`, `MessageFormat`, `ParsePosition`, `FieldPosition`, `AttributedString`/`AttributedCharacterIterator`, Formatter `%t`) |
 | Locale, bundles, calendar and collation | done (W4: `Locale`, `Currency`, `ResourceBundle`/`PropertyResourceBundle`/`ListResourceBundle`/`Control`, `GregorianCalendar`, `Collator`/`CollationKey`, `BreakIterator`, `DateFormatSymbols`/`DecimalFormatSymbols`, CLDR/localedata bundle) |
 | `java.time` core | done (W4: `LocalDate`, `LocalTime`, `LocalDateTime`, `Instant`, `Duration`, `Month`/`DayOfWeek`, `DateTimeFormatter` patterns + ISO constants) |
 | Reflection (first slice) | done (W5: `Class.forName`, declared method/field/constructor lookup, `Method.invoke`, `Constructor.newInstance`, `Field` get/set, `Modifier`, `Proxy`/`InvocationHandler`, runtime annotations, class-init on active reflection use) |

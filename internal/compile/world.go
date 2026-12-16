@@ -222,6 +222,7 @@ var builtinIfaces = map[string][]string{
 	"java/util/concurrent/TransferQueue":            {"java/util/concurrent/BlockingQueue"},
 	"java/util/concurrent/ScheduledFuture":          {"java/util/concurrent/Delayed", "java/util/concurrent/Future"},
 	"java/util/concurrent/ScheduledExecutorService": {"java/util/concurrent/ExecutorService"},
+	"jc/AttributedIterator":                         {"java/text/AttributedCharacterIterator", "java/text/CharacterIterator", "java/lang/Cloneable"},
 }
 
 func (w *World) referencesResourceBundle() bool {

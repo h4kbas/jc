@@ -418,13 +418,15 @@ fmt=2023-11-15 09:13:20 2023 123
 fmt2=01/01/70 10:00 Sun
 ```
 
-`SimpleDateFormat` converts epoch millis through `localtime_r`/`gmtime_r`
-(UTC zones detected by name), formats the numeric pattern subset and parses it
-back with 4-digit (`y`) or 2-digit (`yy`) years. `DecimalFormat` parses the
-pattern into prefix/suffix, integer/fraction placeholders, grouping and percent
-flags; formatting uses `%.*f` (IEEE half-even, matching
-`RoundingMode.HALF_EVEN`) and trims fraction zeros down to the minimum.
-`TestCorpus/DateText` requires byte-identical output from HotSpot with
+`SimpleDateFormat` converts epoch millis through the tzdb helpers, formats the
+full pattern-letter surface and parses dates, localized names, numeric offsets
+and time zones via `ParsePosition`/`ParseException`. `DecimalFormat` supports
+positive/negative subpatterns, grouping, percent/per-mille, currency,
+scientific notation, custom symbols, localized patterns, all rounding modes and
+preserves `FieldPosition`/`AttributedCharacterIterator` attributes.
+`ChoiceFormat`, `MessageFormat`, `AttributedString` and `AttributedCharacterIterator`
+round out the `java.text` surface. `TestCorpus/DateText` and
+`TestCorpus/FormattingText` require byte-identical output from HotSpot with
 `Locale.US`, including the default-timezone lines.
 
 ## java.time core (W4)
