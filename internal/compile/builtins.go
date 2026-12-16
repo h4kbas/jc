@@ -6668,9 +6668,25 @@ func buildIntrinsics() map[string]*Intrinsic {
 		{"getShortWeekdays", "()[Ljava/lang/String;", "jc_dfs_getShortWeekdays"},
 		{"getAmPmStrings", "()[Ljava/lang/String;", "jc_dfs_getAmPmStrings"},
 		{"getEras", "()[Ljava/lang/String;", "jc_dfs_getEras"},
+		{"getLocalPatternChars", "()Ljava/lang/String;", "jc_dfs_getLocalPatternChars"},
+		{"clone", "()Ljava/lang/Object;", "jc_dfs_clone"},
 	} {
 		add("java/text/DateFormatSymbols", mname.n, mname.d, &Intrinsic{Sym: mname.s, Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: dfsReq})
 	}
+	for _, mname := range []struct{ n, d, s string }{
+		{"setMonths", "([Ljava/lang/String;)V", "jc_dfs_setMonths"},
+		{"setShortMonths", "([Ljava/lang/String;)V", "jc_dfs_setShortMonths"},
+		{"setWeekdays", "([Ljava/lang/String;)V", "jc_dfs_setWeekdays"},
+		{"setShortWeekdays", "([Ljava/lang/String;)V", "jc_dfs_setShortWeekdays"},
+		{"setAmPmStrings", "([Ljava/lang/String;)V", "jc_dfs_setAmPmStrings"},
+		{"setEras", "([Ljava/lang/String;)V", "jc_dfs_setEras"},
+		{"setLocalPatternChars", "(Ljava/lang/String;)V", "jc_dfs_setLocalPatternChars"},
+	} {
+		add("java/text/DateFormatSymbols", mname.n, mname.d, &Intrinsic{Sym: mname.s, Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: dfsReq})
+	}
+	add("java/text/DateFormatSymbols", "equals", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_dfs_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: dfsReq})
+	add("java/text/DateFormatSymbols", "hashCode", "()I", &Intrinsic{Sym: "jc_dfs_hashCode", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: dfsReq})
+	add("java/text/DateFormatSymbols", "getAvailableLocales", "()[Ljava/util/Locale;", &Intrinsic{Sym: "jc_dfs_getAvailableLocales", Ret: "i64", Requires: append(dfsReq, "[Ljava/util/Locale;")})
 
 	decfsReq := []string{"java/text/DecimalFormatSymbols", "java/util/Locale"}
 	add("java/text/DecimalFormatSymbols", "<init>", "()V", &Intrinsic{Sym: "jc_decfs_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: decfsReq})

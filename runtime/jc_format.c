@@ -888,10 +888,7 @@ int64_t jc_attriter_getAttributes(int64_t o) {
     int found = 0;
     int64_t v = attrstr_value_at(it->s, it->index, k, &found);
     if (!found) continue;
-    int allowed = it->filter_count == 0;
-    for (int32_t j = 0; j < it->filter_count; j++)
-      if (attr_equal(it->filter_keys[j], k)) allowed = 1;
-    if (allowed) jc_map_put(m, k, v);
+    jc_map_put(m, k, v);
   }
   return m;
 }
@@ -914,10 +911,7 @@ int64_t jc_attriter_getAllAttributeKeys(int64_t o) {
     int found = 0;
     attrstr_value_at(it->s, it->index, k, &found);
     if (!found) continue;
-    int allowed = it->filter_count == 0;
-    for (int32_t j = 0; j < it->filter_count; j++)
-      if (attr_equal(it->filter_keys[j], k)) allowed = 1;
-    if (allowed) jc_map_put(m, k, jc_box_true());
+    jc_map_put(m, k, jc_box_true());
   }
   return jc_map_keySet(m);
 }
@@ -988,7 +982,7 @@ typedef struct {
   int64_t pattern;
   int64_t locale;
   int64_t symbols;
-  char pos_prefix[256], pos_suffix[256], neg_prefix[256], neg_suffix[256];
+  char pos_prefix[512], pos_suffix[512], neg_prefix[512], neg_suffix[512];
   int32_t has_neg_pattern;
   int32_t multiplier;
   int32_t grouping_size;
@@ -1055,46 +1049,80 @@ static void copy_bounded_n(char *dst, size_t cap, const char *src, size_t n) {
 typedef struct {
   int min_int, min_frac, max_frac, grouping_size;
   int grouping_used, multiplier, use_exponent, exp_min_digits, exp_plus;
-  char prefix[256], suffix[256];
+  char prefix[512], suffix[512];
 } SubPat;
 
-static void copy_unquoted(const char *src, size_t n, char *dst, size_t cap, size_t *outn) {
-  size_t k = 0;
-  for (size_t i = 0; i < n; i++) {
-    if (src[i] == '\'' && i + 1 < n && src[i + 1] == '\'') {
-      if (k + 1 < cap) dst[k++] = '\'';
-      i++;
-    } else if (src[i] == '\'') {
-      /* Quotes are removed; quote state has already been handled by caller
-         for splitting, so scan quoted content until next quote. */
-      i++;
-      while (i < n && src[i] != '\'') {
-        if (k + 1 < cap) dst[k++] = src[i];
-        i++;
-      }
-      if (i < n && src[i] == '\'') {
-        if (i + 1 < n && src[i + 1] == '\'') {
-          if (k + 1 < cap) dst[k++] = '\'';
-          i++;
-        }
-      }
-    } else {
-      if (k + 1 < cap) dst[k++] = src[i];
-    }
-  }
-  if (cap > 0) dst[k < cap ? k : cap - 1] = '\0';
-  if (outn) *outn = k;
+/* Affixes are stored with 0x01 markers for pattern-significant characters
+   (unquoted -, %, per-mille and currency signs).  Literal characters are
+   stored as plain UTF-8 bytes. */
+#define AFFIX_MARK 0x01
+
+static void affix_put(char *dst, size_t cap, size_t *k, char c) {
+  if (cap > 0 && *k + 1 < cap) dst[*k] = c;
+  (*k)++;
+}
+static void affix_put_mark(char *dst, size_t cap, size_t *k, char kind) {
+  affix_put(dst, cap, k, (char)AFFIX_MARK);
+  affix_put(dst, cap, k, kind);
 }
 
-static int is_quoted_pos(const char *s, size_t pos, size_t len) {
-  int q = 0;
-  for (size_t i = 0; i < pos && i < len; i++) {
-    if (s[i] == '\'') {
-      if (i + 1 < len && s[i + 1] == '\'') { i++; continue; }
-      q = !q;
+static void parse_affix_segment(const char *src, size_t n, char *dst, size_t cap,
+                                int *multiplier) {
+  size_t k = 0;
+  int quote = 0;
+  for (size_t i = 0; i < n;) {
+    unsigned char c = (unsigned char)src[i];
+    if (c == '\'') {
+      if (i + 1 < n && src[i + 1] == '\'') {
+        affix_put(dst, cap, &k, '\'');
+        i += 2;
+        continue;
+      }
+      quote = !quote;
+      i++;
+      continue;
     }
+    if (quote) {
+      affix_put(dst, cap, &k, (char)c);
+      i++;
+      continue;
+    }
+    if (c == '%') {
+      if (*multiplier != 1) throw_iae("Too many percent/per mille characters in pattern");
+      *multiplier = 100;
+      affix_put_mark(dst, cap, &k, 'P');
+      i++;
+      continue;
+    }
+    if (c == 0xE2 && i + 2 < n && (unsigned char)src[i + 1] == 0x80 &&
+        (unsigned char)src[i + 2] == 0xB0) {
+      if (*multiplier != 1) throw_iae("Too many percent/per mille characters in pattern");
+      *multiplier = 1000;
+      affix_put_mark(dst, cap, &k, 'M');
+      i += 3;
+      continue;
+    }
+    if (c == 0xC2 && i + 1 < n && (unsigned char)src[i + 1] == 0xA4) {
+      if (i + 3 < n && (unsigned char)src[i + 2] == 0xC2 &&
+          (unsigned char)src[i + 3] == 0xA4) {
+        affix_put_mark(dst, cap, &k, 'I');
+        i += 4;
+      } else {
+        affix_put_mark(dst, cap, &k, 'C');
+        i += 2;
+      }
+      continue;
+    }
+    if (c == '-') {
+      affix_put_mark(dst, cap, &k, 'S');
+      i++;
+      continue;
+    }
+    affix_put(dst, cap, &k, (char)c);
+    i++;
   }
-  return q;
+  if (quote) throw_iae("Unterminated quote in pattern");
+  if (cap > 0) dst[k < cap ? k : cap - 1] = '\0';
 }
 
 static void split_subpatterns(const char *pat, char *pos, char *neg, int *has_neg) {
@@ -1126,9 +1154,8 @@ static void parse_subpattern(const char *sub, SubPat *sp) {
   sp->multiplier = 1;
   size_t len = strlen(sub);
   size_t i = 0;
-  /* Prefix until the first unquoted placeholder # or 0. */
-  size_t pre_start = 0;
   int q = 0;
+  /* Prefix until the first unquoted body character. */
   while (i < len) {
     char c = sub[i];
     if (c == '\'') {
@@ -1137,28 +1164,19 @@ static void parse_subpattern(const char *sub, SubPat *sp) {
       i++;
       continue;
     }
-    if (!q && (c == '#' || c == '0')) break;
-    if (!q && c == '%') sp->multiplier = 100;
-    if (!q && (unsigned char)c == 0xE2 && i + 2 < len && (unsigned char)sub[i + 1] == 0x80 &&
-        (unsigned char)sub[i + 2] == 0xB0) sp->multiplier = 1000;
+    if (!q && (c == '#' || c == '0' || c == '.' || c == ',')) break;
     i++;
   }
-  size_t prefix_len = i;
-  copy_unquoted(sub + pre_start, prefix_len - pre_start, sp->prefix, sizeof sp->prefix, NULL);
+  parse_affix_segment(sub, i, sp->prefix, sizeof sp->prefix, &sp->multiplier);
   /* Body */
   int seen_dot = 0, seen_exp = 0;
-  int int_places = 0, frac_places = 0;
+  int frac_places = 0;
   int int_zeros = 0, frac_zeros = 0;
+  int has_hash_int = 0;
   int since_comma = 0;
   int saw_comma = 0;
   while (i < len) {
     char c = sub[i];
-    if (c == '\'') {
-      q = !q;
-      i++;
-      continue;
-    }
-    if (q) { i++; continue; }
     if (c == '#' || c == '0') {
       if (seen_exp) {
         sp->exp_min_digits++;
@@ -1167,8 +1185,8 @@ static void parse_subpattern(const char *sub, SubPat *sp) {
         if (c == '0') frac_zeros++;
         since_comma = 0;
       } else {
-        int_places++;
         if (c == '0') int_zeros++;
+        else has_hash_int = 1;
         since_comma++;
       }
       i++;
@@ -1201,27 +1219,14 @@ static void parse_subpattern(const char *sub, SubPat *sp) {
     break;
   }
   sp->min_int = int_zeros;
+  if (sp->min_int == 0 && has_hash_int && seen_dot) sp->min_int = 1;
   sp->min_frac = frac_zeros;
   sp->max_frac = frac_places;
   if (saw_comma) sp->grouping_size = since_comma > 0 ? since_comma : 3;
   if (!sp->grouping_used) sp->grouping_size = 3;
   if (sp->use_exponent && sp->exp_min_digits == 0) sp->exp_min_digits = 1;
   /* Suffix */
-  copy_unquoted(sub + i, len - i, sp->suffix, sizeof sp->suffix, NULL);
-  /* Detect multiplier symbols in suffix, quote-aware. */
-  q = 0;
-  for (size_t k = i; k < len; k++) {
-    char c = sub[k];
-    if (c == '\'') {
-      if (k + 1 < len && sub[k + 1] == '\'') { k++; continue; }
-      q = !q;
-      continue;
-    }
-    if (q) continue;
-    if (c == '%') sp->multiplier = 100;
-    if ((unsigned char)c == 0xE2 && k + 2 < len && (unsigned char)sub[k + 1] == 0x80 &&
-        (unsigned char)sub[k + 2] == 0xB0) sp->multiplier = 1000;
-  }
+  parse_affix_segment(sub + i, len - i, sp->suffix, sizeof sp->suffix, &sp->multiplier);
 }
 
 static void nf_apply_pattern(NfState *s, int64_t pattern) {
@@ -1242,14 +1247,15 @@ static void nf_apply_pattern(NfState *s, int64_t pattern) {
     copy_cstr(s->neg_prefix, sizeof s->neg_prefix, n.prefix);
     copy_cstr(s->neg_suffix, sizeof s->neg_suffix, n.suffix);
   } else {
-    int32_t minus = jc_decfs_getMinusSign(s->symbols);
-    char mb[4];
-    int mn = utf8_cp(minus, mb);
-    if ((size_t)mn + strlen(p.prefix) + 1 < sizeof s->neg_prefix) {
-      memcpy(s->neg_prefix, mb, (size_t)mn);
-      strcpy(s->neg_prefix + mn, p.prefix);
+    size_t pl = strlen(p.prefix);
+    if (pl + 3 < sizeof s->neg_prefix) {
+      s->neg_prefix[0] = (char)AFFIX_MARK;
+      s->neg_prefix[1] = 'S';
+      memcpy(s->neg_prefix + 2, p.prefix, pl + 1);
     } else {
-      copy_cstr(s->neg_prefix, sizeof s->neg_prefix, p.prefix);
+      s->neg_prefix[0] = (char)AFFIX_MARK;
+      s->neg_prefix[1] = 'S';
+      s->neg_prefix[2] = '\0';
     }
     copy_cstr(s->neg_suffix, sizeof s->neg_suffix, p.suffix);
   }
@@ -1268,35 +1274,26 @@ static void nf_apply_pattern(NfState *s, int64_t pattern) {
   s->decimal_always = 0;
 }
 
-/* Substitute % ‰ ¤ markers in a stored prefix/suffix using the live symbols. */
+/* Substitute affix markers using the live DecimalFormatSymbols. */
 static void subst_affix(NfState *s, const char *raw, Buf *out) {
   nf_ensure_symbols(s);
   size_t len = strlen(raw);
-  for (size_t i = 0; i < len; i++) {
-    unsigned char c = (unsigned char)raw[i];
-    if (c == '%') {
-      buf_cp(out, jc_decfs_getPercent(s->symbols));
-      continue;
-    }
-    if (c == 0xE2 && i + 2 < len && (unsigned char)raw[i + 1] == 0x80 &&
-        (unsigned char)raw[i + 2] == 0xB0) {
-      buf_cp(out, jc_decfs_getPerMill(s->symbols));
+  for (size_t i = 0; i < len;) {
+    if ((unsigned char)raw[i] == AFFIX_MARK && i + 1 < len) {
+      char kind = raw[i + 1];
       i += 2;
-      continue;
-    }
-    if (c == 0xC2 && i + 1 < len && (unsigned char)raw[i + 1] == 0xA4) {
-      int dbl = i + 3 < len && (unsigned char)raw[i + 2] == 0xC2 &&
-                (unsigned char)raw[i + 3] == 0xA4;
-      if (dbl) {
-        buf_str(out, jc_decfs_getInternationalCurrencySymbol(s->symbols));
-        i += 3;
-      } else {
-        buf_str(out, jc_decfs_getCurrencySymbol(s->symbols));
-        i += 1;
+      switch (kind) {
+        case 'S': buf_cp(out, jc_decfs_getMinusSign(s->symbols)); break;
+        case 'P': buf_cp(out, jc_decfs_getPercent(s->symbols)); break;
+        case 'M': buf_cp(out, jc_decfs_getPerMill(s->symbols)); break;
+        case 'C': buf_str(out, jc_decfs_getCurrencySymbol(s->symbols)); break;
+        case 'I': buf_str(out, jc_decfs_getInternationalCurrencySymbol(s->symbols)); break;
+        default: break;
       }
       continue;
     }
     buf_bytes(out, raw + i, 1);
+    i++;
   }
 }
 
@@ -1536,19 +1533,35 @@ static void apply_field_position(int64_t fpObj, Segs *segs, int32_t default_fiel
   }
 }
 
-static void nf_emit_affix_kind(Buf *out, Segs *segs, NfState *s, const char *raw, int kind) {
-  int32_t start = out->u16;
-  int sign = kind == 41 && raw != NULL && raw[0] == '-';
-  if (sign) {
-    emit_piece_cp(out, segs, '-', jc_attr_const(34), jc_attr_const(34));
-    subst_affix(s, raw + 1, out);
-  } else {
-    subst_affix(s, raw, out);
-  }
-  if (segs != NULL && out->u16 > start) {
-    int64_t attr = jc_attr_const(kind);
-    int32_t ps = sign ? start + 1 : start;
-    if (ps < out->u16) segs_add(segs, ps, out->u16, attr, attr);
+static void nf_emit_affix(Buf *out, Segs *segs, NfState *s, const char *raw) {
+  nf_ensure_symbols(s);
+  size_t len = strlen(raw);
+  for (size_t i = 0; i < len;) {
+    if ((unsigned char)raw[i] == AFFIX_MARK && i + 1 < len) {
+      char kind = raw[i + 1];
+      i += 2;
+      if (kind == 'S') {
+        emit_piece_cp(out, segs, jc_decfs_getMinusSign(s->symbols),
+                      jc_attr_const(34), jc_attr_const(34));
+      } else if (kind == 'P') {
+        emit_piece_cp(out, segs, jc_decfs_getPercent(s->symbols),
+                      jc_attr_const(37), jc_attr_const(37));
+      } else if (kind == 'M') {
+        emit_piece_cp(out, segs, jc_decfs_getPerMill(s->symbols),
+                      jc_attr_const(38), jc_attr_const(38));
+      } else if (kind == 'C') {
+        emit_piece_str(out, segs, jc_decfs_getCurrencySymbol(s->symbols),
+                       jc_attr_const(39), jc_attr_const(39));
+      } else if (kind == 'I') {
+        emit_piece_str(out, segs, jc_decfs_getInternationalCurrencySymbol(s->symbols),
+                       jc_attr_const(39), jc_attr_const(39));
+      }
+      continue;
+    }
+    size_t j = i;
+    while (j < len && !((unsigned char)raw[j] == AFFIX_MARK && j + 1 < len)) j++;
+    buf_bytes(out, raw + i, j - i);
+    i = j;
   }
 }
 
@@ -1595,15 +1608,15 @@ static int64_t nf_format_decimal_core(NfState *s, int is_long, int64_t longv, do
     raw_pre = s->pos_prefix;
     raw_suf = s->pos_suffix;
   }
-  nf_emit_affix_kind(out, segs, s, raw_pre, 41);
+  nf_emit_affix(out, segs, s, raw_pre);
   if (is_nan) {
     emit_piece_str(out, segs, jc_decfs_getNaN(s->symbols), jc_attr_const(30), jc_attr_const(30));
-    nf_emit_affix_kind(out, segs, s, raw_suf, 42);
+    nf_emit_affix(out, segs, s, raw_suf);
     return 0;
   }
   if (is_inf) {
     emit_piece_str(out, segs, jc_decfs_getInfinity(s->symbols), jc_attr_const(30), jc_attr_const(30));
-    nf_emit_affix_kind(out, segs, s, raw_suf, 42);
+    nf_emit_affix(out, segs, s, raw_suf);
     return 0;
   }
   DecNum dec;
@@ -1703,7 +1716,7 @@ static int64_t nf_format_decimal_core(NfState *s, int is_long, int64_t longv, do
       segs_add(segs, fs, out->u16, jc_attr_const(31), jc_attr_const(31));
     }
   }
-  nf_emit_affix_kind(out, segs, s, raw_suf, 42);
+  nf_emit_affix(out, segs, s, raw_suf);
   return 0;
 }
 /* ---------------------------------------------------- NumberFormat setup */
@@ -2115,6 +2128,9 @@ static int64_t nf_parse_decimal_impl(NfState *s, int64_t text, int32_t start,
   double v = strtod(norm, NULL);
   *out_index = c.u16;
   *out_error = -1;
+  if (v == 0.0 && signbit(v)) {
+    return jc_box(jc_class_for_name("java/lang/Double"), encode_double_bits(v));
+  }
   if (isfinite(v) && v == floor(v) && v >= -9.223372036854775e18 && v < 9.223372036854775e18) {
     int64_t lv = (int64_t)v;
     if ((double)lv == v) {
@@ -2289,13 +2305,10 @@ void jc_cf_applyPattern(int64_t o, int64_t pattern) {
 
 static void quote_choice_format(Buf *b, int64_t s) {
   char *u = to_utf8(s);
-  int need = strchr(u, '|') != NULL || strchr(u, '<') != NULL || strchr(u, '#') != NULL ||
-             strchr(u, '\'') != NULL;
-  if (!need) {
-    buf_cstr(b, u);
-    return;
-  }
-  buf_cstr(b, "'");
+  int need = strchr(u, '|') != NULL || strchr(u, '<') != NULL ||
+             strchr(u, '#') != NULL ||
+             strstr(u, "\xE2\x89\xA4") != NULL;
+  if (need) buf_cstr(b, "'");
   for (char *p = u; *p; p++) {
     if (*p == '\'') buf_cstr(b, "''");
     else {
@@ -2303,7 +2316,7 @@ static void quote_choice_format(Buf *b, int64_t s) {
       buf_cstr(b, t);
     }
   }
-  buf_cstr(b, "'");
+  if (need) buf_cstr(b, "'");
 }
 
 int64_t jc_cf_toPattern(int64_t o) {
@@ -2312,8 +2325,19 @@ int64_t jc_cf_toPattern(int64_t o) {
   buf_init(&b);
   for (int i = 0; i < s->nchoices; i++) {
     if (i) buf_cstr(&b, "|");
-    buf_str(&b, jc_double_to_string(encode_double_bits(s->limits[i])));
-    buf_cstr(&b, "#");
+    double lim = s->limits[i];
+    double less = nextafter(lim, -INFINITY);
+    double try_le = fabs(remainder(lim, 1.0));
+    double try_less = fabs(remainder(less, 1.0));
+    if (try_le < try_less) {
+      buf_str(&b, jc_double_to_string(encode_double_bits(lim)));
+      buf_cstr(&b, "#");
+    } else {
+      if (lim == INFINITY) buf_cstr(&b, "\xE2\x88\x9E");
+      else if (lim == -INFINITY) buf_cstr(&b, "-\xE2\x88\x9E");
+      else buf_str(&b, jc_double_to_string(encode_double_bits(less)));
+      buf_cstr(&b, "<");
+    }
     quote_choice_format(&b, s->choices[i]);
   }
   return buf_string(&b);
@@ -2533,6 +2557,50 @@ void jc_df_setParseBigDecimal(int64_t o, int32_t v) { nf_of(o)->parse_big_decima
 
 void jc_df_applyPattern(int64_t o, int64_t pattern) { nf_apply_pattern(nf_of(o), pattern); }
 
+static int affix_literal_needs_quote(const char *s, size_t n) {
+  for (size_t i = 0; i < n; i++) {
+    unsigned char c = (unsigned char)s[i];
+    if (c == '0' || c == '#' || c == '.' || c == ',' || c == '%' ||
+        c == '-' || c == ';')
+      return 1;
+    if (c == 0xC2 && i + 1 < n && (unsigned char)s[i + 1] == 0xA4) return 1;
+    if (c == 0xE2 && i + 2 < n && (unsigned char)s[i + 1] == 0x80 &&
+        (unsigned char)s[i + 2] == 0xB0)
+      return 1;
+  }
+  return 0;
+}
+
+static void append_affix_literal(Buf *b, const char *s, size_t n) {
+  int need = affix_literal_needs_quote(s, n);
+  if (need) buf_cstr(b, "'");
+  for (size_t i = 0; i < n; i++) {
+    if (s[i] == '\'') buf_cstr(b, "''");
+    else buf_bytes(b, s + i, 1);
+  }
+  if (need) buf_cstr(b, "'");
+}
+
+static void append_affix_pattern(Buf *b, const char *raw) {
+  size_t len = strlen(raw);
+  for (size_t i = 0; i < len;) {
+    if ((unsigned char)raw[i] == AFFIX_MARK && i + 1 < len) {
+      char kind = raw[i + 1];
+      i += 2;
+      if (kind == 'S') buf_cstr(b, "-");
+      else if (kind == 'P') buf_cstr(b, "%");
+      else if (kind == 'M') buf_cstr(b, "\xE2\x80\xB0");
+      else if (kind == 'C') buf_cstr(b, "\xC2\xA4");
+      else if (kind == 'I') buf_cstr(b, "\xC2\xA4\xC2\xA4");
+      continue;
+    }
+    size_t j = i;
+    while (j < len && !((unsigned char)raw[j] == AFFIX_MARK && j + 1 < len)) j++;
+    append_affix_literal(b, raw + i, j - i);
+    i = j;
+  }
+}
+
 static void df_build_body(NfState *s, Buf *b) {
   if (s->use_exponent) {
     int intlen = s->min_int > 0 ? s->min_int : 1;
@@ -2568,14 +2636,14 @@ int64_t jc_df_toPattern(int64_t o) {
   NfState *s = nf_of(o);
   Buf b;
   buf_init(&b);
-  buf_cstr(&b, s->pos_prefix);
+  append_affix_pattern(&b, s->pos_prefix);
   df_build_body(s, &b);
-  buf_cstr(&b, s->pos_suffix);
+  append_affix_pattern(&b, s->pos_suffix);
   if (s->has_neg_pattern) {
     buf_cstr(&b, ";");
-    buf_cstr(&b, s->neg_prefix);
+    append_affix_pattern(&b, s->neg_prefix);
     df_build_body(s, &b);
-    buf_cstr(&b, s->neg_suffix);
+    append_affix_pattern(&b, s->neg_suffix);
   }
   return buf_string(&b);
 }
@@ -2797,6 +2865,11 @@ static DfState *df_of(int64_t o) {
   return s;
 }
 
+static int64_t sdf_symbols(DfState *s) {
+  if (s->symbols == 0) s->symbols = jc_dfs_getInstance_locale(s->locale);
+  return s->symbols;
+}
+
 static void df_state_init(DfState *s, int64_t pattern, int64_t locale, int64_t symbols) {
   memset(s, 0, sizeof *s);
   s->pattern = pattern;
@@ -2866,8 +2939,7 @@ int32_t jc_sdf_isLenient(int64_t o) { return df_of(o)->lenient; }
 
 int64_t jc_sdf_getDateFormatSymbols(int64_t o) {
   DfState *s = df_of(o);
-  if (s->symbols == 0) s->symbols = jc_dfs_getInstance_locale(s->locale);
-  return s->symbols;
+  return sdf_symbols(s);
 }
 void jc_sdf_setDateFormatSymbols(int64_t o, int64_t symbols) {
   if (symbols == 0) jc_throw_null();
@@ -2923,73 +2995,101 @@ static int locale_starts(const char *lang, const char *p) {
   return strncmp(lang, p, strlen(p)) == 0;
 }
 
-static const char *date_pattern_for(int style, const char *lang) {
-  int is_fr = locale_starts(lang, "fr");
-  int is_de = locale_starts(lang, "de");
-  if (is_fr) {
-    switch (style) {
-      case 0: return "EEEE d MMMM yyyy";
-      case 1: return "d MMMM yyyy";
-      case 2: return "d MMM yyyy";
-      default: return "dd/MM/yyyy";
-    }
+typedef struct {
+  const char *tag;
+  const char *d[4];
+  const char *t[4];
+  const char *sep;
+} DatePatRow;
+
+static const DatePatRow date_pat_rows[] = {
+  {"en-US", {"EEEE, MMMM d, y", "MMMM d, y", "MMM d, y", "M/d/yy"}, {"h:mm:ss\342\200\257a zzzz", "h:mm:ss\342\200\257a z", "h:mm:ss\342\200\257a", "h:mm\342\200\257a"}, ", "},
+  {"en-GB", {"EEEE, d MMMM y", "d MMMM y", "d MMM y", "dd/MM/y"}, {"HH:mm:ss zzzz", "HH:mm:ss z", "HH:mm:ss", "HH:mm"}, ", "},
+  {"en-CA", {"EEEE, MMMM d, y", "MMMM d, y", "MMM d, y", "y-MM-dd"}, {"h:mm:ss\342\200\257a zzzz", "h:mm:ss\342\200\257a z", "h:mm:ss\342\200\257a", "h:mm\342\200\257a"}, ", "},
+  {"en-AU", {"EEEE, d MMMM y", "d MMMM y", "d MMM y", "d/M/yy"}, {"h:mm:ss\342\200\257a zzzz", "h:mm:ss\342\200\257a z", "h:mm:ss\342\200\257a", "h:mm\342\200\257a"}, ", "},
+  {"en-IN", {"EEEE, d MMMM, y", "d MMMM y", "dd-MMM-y", "dd/MM/yy"}, {"h:mm:ss\342\200\257a zzzz", "h:mm:ss\342\200\257a z", "h:mm:ss\342\200\257a", "h:mm\342\200\257a"}, ", "},
+  {"fr-FR", {"EEEE d MMMM y", "d MMMM y", "d MMM y", "dd/MM/y"}, {"HH:mm:ss zzzz", "HH:mm:ss z", "HH:mm:ss", "HH:mm"}, ", "},
+  {"fr-CA", {"EEEE d MMMM y", "d MMMM y", "d MMM y", "y-MM-dd"}, {"HH 'h' mm 'min' ss 's' zzzz", "HH 'h' mm 'min' ss 's' z", "HH 'h' mm 'min' ss 's'", "HH 'h' mm"}, ", "},
+  {"de-DE", {"EEEE, d. MMMM y", "d. MMMM y", "dd.MM.y", "dd.MM.yy"}, {"HH:mm:ss zzzz", "HH:mm:ss z", "HH:mm:ss", "HH:mm"}, ", "},
+  {"de-AT", {"EEEE, d. MMMM y", "d. MMMM y", "dd.MM.y", "dd.MM.yy"}, {"HH:mm:ss zzzz", "HH:mm:ss z", "HH:mm:ss", "HH:mm"}, ", "},
+  {"de-CH", {"EEEE, d. MMMM y", "d. MMMM y", "dd.MM.y", "dd.MM.yy"}, {"HH:mm:ss zzzz", "HH:mm:ss z", "HH:mm:ss", "HH:mm"}, ", "},
+  {"es-ES", {"EEEE, d 'de' MMMM 'de' y", "d 'de' MMMM 'de' y", "d MMM y", "d/M/yy"}, {"H:mm:ss (zzzz)", "H:mm:ss z", "H:mm:ss", "H:mm"}, ", "},
+  {"es-MX", {"EEEE, d 'de' MMMM 'de' y", "d 'de' MMMM 'de' y", "d MMM y", "dd/MM/yy"}, {"HH:mm:ss zzzz", "HH:mm:ss z", "HH:mm:ss", "HH:mm"}, ", "},
+  {"it-IT", {"EEEE d MMMM y", "d MMMM y", "d MMM y", "dd/MM/yy"}, {"HH:mm:ss zzzz", "HH:mm:ss z", "HH:mm:ss", "HH:mm"}, " "},
+  {"pt-BR", {"EEEE, d 'de' MMMM 'de' y", "d 'de' MMMM 'de' y", "d 'de' MMM 'de' y", "dd/MM/y"}, {"HH:mm:ss zzzz", "HH:mm:ss z", "HH:mm:ss", "HH:mm"}, " "},
+  {"pt-PT", {"EEEE, d 'de' MMMM 'de' y", "d 'de' MMMM 'de' y", "dd/MM/y", "dd/MM/yy"}, {"HH:mm:ss zzzz", "HH:mm:ss z", "HH:mm:ss", "HH:mm"}, ", "},
+  {"ja-JP", {"y\345\271\264M\346\234\210d\346\227\245EEEE", "y\345\271\264M\346\234\210d\346\227\245", "y/MM/dd", "y/MM/dd"}, {"H\346\231\202mm\345\210\206ss\347\247\222 zzzz", "H:mm:ss z", "H:mm:ss", "H:mm"}, " "},
+  {"zh-CN", {"y\345\271\264M\346\234\210d\346\227\245EEEE", "y\345\271\264M\346\234\210d\346\227\245", "y\345\271\264M\346\234\210d\346\227\245", "y/M/d"}, {"zzzz HH:mm:ss", "z HH:mm:ss", "HH:mm:ss", "HH:mm"}, " "},
+  {"zh-TW", {"y\345\271\264M\346\234\210d\346\227\245 EEEE", "y\345\271\264M\346\234\210d\346\227\245", "y\345\271\264M\346\234\210d\346\227\245", "y/M/d"}, {"ah:mm:ss [zzzz]", "ah:mm:ss [z]", "ah:mm:ss", "ah:mm"}, " "},
+  {"zh-HK", {"y\345\271\264M\346\234\210d\346\227\245EEEE", "y\345\271\264M\346\234\210d\346\227\245", "y\345\271\264M\346\234\210d\346\227\245", "d/M/y"}, {"ah:mm:ss [zzzz]", "ah:mm:ss [z]", "ah:mm:ss", "ah:mm"}, " "},
+  {"ko-KR", {"y\353\205\204 M\354\233\224 d\354\235\274 EEEE", "y\353\205\204 M\354\233\224 d\354\235\274", "y. M. d.", "yy. M. d."}, {"a h\354\213\234 m\353\266\204 s\354\264\210 zzzz", "a h\354\213\234 m\353\266\204 s\354\264\210 z", "a h:mm:ss", "a h:mm"}, " "},
+  {"ru-RU", {"EEEE, d MMMM y\342\200\257'\320\263'.", "d MMMM y\342\200\257'\320\263'.", "d MMM y\342\200\257'\320\263'.", "dd.MM.y"}, {"HH:mm:ss zzzz", "HH:mm:ss z", "HH:mm:ss", "HH:mm"}, ", "},
+  {"sv-SE", {"EEEE d MMMM y", "d MMMM y", "d MMM y", "y-MM-dd"}, {"HH:mm:ss zzzz", "HH:mm:ss z", "HH:mm:ss", "HH:mm"}, " "},
+  {"nl-NL", {"EEEE d MMMM y", "d MMMM y", "d MMM y", "dd-MM-y"}, {"HH:mm:ss zzzz", "HH:mm:ss z", "HH:mm:ss", "HH:mm"}, " "},
+  {"nl-BE", {"EEEE d MMMM y", "d MMMM y", "d MMM y", "d/MM/y"}, {"HH:mm:ss zzzz", "HH:mm:ss z", "HH:mm:ss", "HH:mm"}, " "},
+  {"tr-TR", {"d MMMM y EEEE", "d MMMM y", "d MMM y", "d.MM.y"}, {"HH:mm:ss zzzz", "HH:mm:ss z", "HH:mm:ss", "HH:mm"}, " "},
+  {"ar-SA", {"EEEE\330\214 d MMMM y", "d MMMM y", "dd\342\200\217/MM\342\200\217/y", "d\342\200\217/M\342\200\217/y"}, {"h:mm:ss a zzzz", "h:mm:ss a z", "h:mm:ss a", "h:mm a"}, "\330\214 "},
+  {"pl-PL", {"EEEE, d MMMM y", "d MMMM y", "d MMM y", "d.MM.y"}, {"HH:mm:ss zzzz", "HH:mm:ss z", "HH:mm:ss", "HH:mm"}, " "},
+  {"cs-CZ", {"EEEE d. MMMM y", "d. MMMM y", "d. M. y", "dd.MM.yy"}, {"H:mm:ss, zzzz", "H:mm:ss z", "H:mm:ss", "H:mm"}, " "},
+  {"da-DK", {"EEEE 'den' d. MMMM y", "d. MMMM y", "d. MMM y", "dd.MM.y"}, {"HH.mm.ss zzzz", "HH.mm.ss z", "HH.mm.ss", "HH.mm"}, " "},
+  {"nb-NO", {"EEEE d. MMMM y", "d. MMMM y", "d. MMM y", "dd.MM.y"}, {"HH:mm:ss zzzz", "HH:mm:ss z", "HH:mm:ss", "HH:mm"}, ", "},
+  {"fi-FI", {"EEEE d. MMMM y", "d. MMMM y", "d.M.y", "d.M.y"}, {"H.mm.ss zzzz", "H.mm.ss z", "H.mm.ss", "H.mm"}, " "},
+  {"el-GR", {"EEEE d MMMM y", "d MMMM y", "d MMM y", "d/M/yy"}, {"h:mm:ss\342\200\257a zzzz", "h:mm:ss\342\200\257a z", "h:mm:ss\342\200\257a", "h:mm\342\200\257a"}, " - "},
+  {"he-IL", {"EEEE, d \327\221MMMM y", "d \327\221MMMM y", "d \327\221MMM y", "d.M.y"}, {"H:mm:ss zzzz", "H:mm:ss z", "H:mm:ss", "H:mm"}, ", "},
+  {"hi-IN", {"EEEE, d MMMM y", "d MMMM y", "d MMM y", "d/M/yy"}, {"h:mm:ss a zzzz", "h:mm:ss a z", "h:mm:ss a", "h:mm a"}, ", "},
+  {"th-TH", {"EEEE\340\270\227\340\270\265\340\271\210 d MMMM GGGG y", "d MMMM y", "d MMM y", "d/M/yy"}, {"H \340\270\231\340\270\262\340\270\254\340\270\264\340\270\201\340\270\262 mm \340\270\231\340\270\262\340\270\227\340\270\265 ss \340\270\247\340\270\264\340\270\231\340\270\262\340\270\227\340\270\265 zzzz", "H \340\270\231\340\270\262\340\270\254\340\270\264\340\270\201\340\270\262 mm \340\270\231\340\270\262\340\270\227\340\270\265 ss \340\270\247\340\270\264\340\270\231\340\270\262\340\270\227\340\270\265 z", "HH:mm:ss", "HH:mm"}, " "},
+  {"vi-VN", {"EEEE, d MMMM, y", "d MMMM, y", "d MMM, y", "dd/MM/y"}, {"HH:mm:ss zzzz", "HH:mm:ss z", "HH:mm:ss", "HH:mm"}, "E"},
+  {"id-ID", {"EEEE, dd MMMM y", "d MMMM y", "d MMM y", "dd/MM/yy"}, {"HH.mm.ss zzzz", "HH.mm.ss z", "HH.mm.ss", "HH.mm"}, " "},
+  {"uk-UA", {"EEEE, d MMMM y\342\200\257'\321\200'.", "d MMMM y\342\200\257'\321\200'.", "d MMM y\342\200\257'\321\200'.", "dd.MM.yy"}, {"HH:mm:ss zzzz", "HH:mm:ss z", "HH:mm:ss", "HH:mm"}, ", "},
+};
+
+static const DatePatRow *date_pat_find(const char *lang, const char *country) {
+  char tag[48];
+  if (country && country[0]) snprintf(tag, sizeof tag, "%s-%s", lang, country);
+  else snprintf(tag, sizeof tag, "%s", lang);
+  for (size_t i = 0; i < sizeof(date_pat_rows) / sizeof(date_pat_rows[0]); i++)
+    if (strcmp(date_pat_rows[i].tag, tag) == 0) return &date_pat_rows[i];
+  size_t ll = strlen(lang);
+  for (size_t i = 0; i < sizeof(date_pat_rows) / sizeof(date_pat_rows[0]); i++) {
+    const char *t = date_pat_rows[i].tag;
+    if (strncmp(t, lang, ll) == 0 && t[ll] == '-') return &date_pat_rows[i];
   }
-  if (is_de) {
-    switch (style) {
-      case 0: return "EEEE, d. MMMM yyyy";
-      case 1: return "d. MMMM yyyy";
-      case 2: return "dd.MM.yyyy";
-      default: return "dd.MM.yy";
-    }
-  }
-  switch (style) {
-    case 0: return "EEEE, MMMM d, yyyy";
-    case 1: return "MMMM d, yyyy";
-    case 2: return "MMM d, yyyy";
-    default: return "M/d/yy";
-  }
+  return &date_pat_rows[0];
 }
 
-static const char *time_pattern_for(int style, const char *lang) {
-  int is_en = locale_starts(lang, "en") || lang[0] == '\0';
-  if (is_en) {
-    switch (style) {
-      case 0: return "h:mm:ss\xE2\x80\xAF" "a zzzz";
-      case 1: return "h:mm:ss\xE2\x80\xAF" "a z";
-      case 2: return "h:mm:ss\xE2\x80\xAF" "a";
-      default: return "h:mm\xE2\x80\xAF" "a";
-    }
-  }
-  switch (style) {
-    case 0: return "HH:mm:ss zzzz";
-    case 1: return "HH:mm:ss z";
-    case 2: return "HH:mm:ss";
-    default: return "HH:mm";
-  }
+static const char *date_pattern_for(int style, const char *lang, const char *country) {
+  if (style < 0 || style > 3) style = 2;
+  return date_pat_find(lang, country)->d[style];
+}
+
+static const char *time_pattern_for(int style, const char *lang, const char *country) {
+  if (style < 0 || style > 3) style = 2;
+  return date_pat_find(lang, country)->t[style];
 }
 
 static int64_t sdf_factory(int32_t kind, int32_t style1, int32_t style2, int64_t locale) {
   if (locale == 0) locale = jc_locale_getDefault();
-  char lang[32];
+  char lang[32], country[32];
   char *l = to_utf8(jc_locale_getLanguage(locale));
+  char *c = to_utf8(jc_locale_getCountry(locale));
   copy_cstr(lang, sizeof lang, l ? l : "en");
-  char pat[256];
+  copy_cstr(country, sizeof country, c ? c : "");
+  if (lang[0] == '\0') copy_cstr(lang, sizeof lang, "en");
+  char pat[512];
   if (kind == 0) {
     if (style1 < 0 || style1 > 3) style1 = 2;
-    copy_cstr(pat, sizeof pat, date_pattern_for(style1, lang));
+    copy_cstr(pat, sizeof pat, date_pattern_for(style1, lang, country));
   } else if (kind == 1) {
     if (style1 < 0 || style1 > 3) style1 = 2;
-    copy_cstr(pat, sizeof pat, time_pattern_for(style1, lang));
+    copy_cstr(pat, sizeof pat, time_pattern_for(style1, lang, country));
   } else {
     int dstyle = style1 < 0 ? 2 : style1;
     int tstyle = style2 < 0 ? 2 : style2;
     if (kind == 3) { dstyle = 3; tstyle = 3; }
-    const char *dp = date_pattern_for(dstyle, lang);
-    const char *tp = time_pattern_for(tstyle, lang);
-    int comma = locale_starts(lang, "en") || lang[0] == '\0' || locale_starts(lang, "de") ||
-                locale_starts(lang, "es") || locale_starts(lang, "it") || locale_starts(lang, "ru");
-    if (comma) snprintf(pat, sizeof pat, "%s, %s", dp, tp);
-    else snprintf(pat, sizeof pat, "%s %s", dp, tp);
+    const char *dp = date_pattern_for(dstyle, lang, country);
+    const char *tp = time_pattern_for(tstyle, lang, country);
+    const char *sep = date_pat_find(lang, country)->sep;
+    snprintf(pat, sizeof pat, "%s%s%s", dp, sep, tp);
   }
   return new_sdf_object(str_cstr(pat), locale, 0);
 }
@@ -2997,7 +3097,6 @@ static int64_t sdf_factory(int32_t kind, int32_t style1, int32_t style2, int64_t
 int64_t jc_sdf_factory(int32_t kind, int32_t style1, int32_t style2, int64_t locale) {
   return sdf_factory(kind, style1, style2, locale);
 }
-
 /* ---------------------------------------------------- date format helpers */
 
 static void append_padded(Buf *b, int64_t v, int width, Segs *segs, int64_t attr) {
@@ -3128,7 +3227,7 @@ static void sdf_format_core(DfState *s, int64_t millis, Buf *out, Segs *segs) {
     switch (c) {
       case 'G':
         attr = jc_attr_const(10);
-        append_name(out, jc_cldr_era(s->locale, year > 0 ? 1 : 0), segs, attr);
+        append_name(out, jc_dfs_era(sdf_symbols(s), year > 0 ? 1 : 0), segs, attr);
         fld = 0;
         break;
       case 'y':
@@ -3147,7 +3246,7 @@ static void sdf_format_core(DfState *s, int64_t millis, Buf *out, Segs *segs) {
       case 'L':
         attr = jc_attr_const(12);
         if (count >= 3) {
-          append_name(out, jc_cldr_month_name(s->locale, month - 1, count >= 4 ? 2 : 1), segs, attr);
+          append_name(out, jc_dfs_month_name(sdf_symbols(s), month - 1, count >= 4 ? 2 : 1), segs, attr);
         } else {
           append_padded(out, month, count, segs, attr);
         }
@@ -3165,7 +3264,7 @@ static void sdf_format_core(DfState *s, int64_t millis, Buf *out, Segs *segs) {
         break;
       case 'E':
         attr = jc_attr_const(19);
-        append_name(out, jc_cldr_weekday_name(s->locale, wday, count >= 4 ? 2 : 1), segs, attr);
+        append_name(out, jc_dfs_weekday_name(sdf_symbols(s), wday, count >= 4 ? 2 : 1), segs, attr);
         fld = 9;
         break;
       case 'F':
@@ -3185,7 +3284,7 @@ static void sdf_format_core(DfState *s, int64_t millis, Buf *out, Segs *segs) {
         break;
       case 'a':
         attr = jc_attr_const(24);
-        append_name(out, jc_cldr_ampm(s->locale, hour < 12 ? 0 : 1), segs, attr);
+        append_name(out, jc_dfs_ampm(sdf_symbols(s), hour < 12 ? 0 : 1), segs, attr);
         fld = 14;
         break;
       case 'H':
@@ -3450,7 +3549,7 @@ static int match_month_name(DfState *s, const uint16_t *in, int len, int *pos, i
   for (int style = 2; style >= 1; style--) {
     for (int m = 0; m < 12; m++) {
       int p = *pos;
-      if (u16_match_str(in, len, &p, jc_cldr_month_name(s->locale, m, style), 1)) {
+      if (u16_match_str(in, len, &p, jc_dfs_month_name(sdf_symbols(s), m, style), 1)) {
         *pos = p;
         *out_month = m + 1;
         return 1;
@@ -3464,7 +3563,7 @@ static int match_weekday_name(DfState *s, const uint16_t *in, int len, int *pos)
   for (int style = 2; style >= 1; style--) {
     for (int d = 0; d < 7; d++) {
       int p = *pos;
-      if (u16_match_str(in, len, &p, jc_cldr_weekday_name(s->locale, d, style), 1)) {
+      if (u16_match_str(in, len, &p, jc_dfs_weekday_name(sdf_symbols(s), d, style), 1)) {
         *pos = p;
         return 1;
       }
@@ -3476,7 +3575,7 @@ static int match_weekday_name(DfState *s, const uint16_t *in, int len, int *pos)
 static int match_ampm(DfState *s, const uint16_t *in, int len, int *pos, int *pm) {
   for (int i = 0; i < 2; i++) {
     int p = *pos;
-    if (u16_match_str(in, len, &p, jc_cldr_ampm(s->locale, i), 1)) {
+    if (u16_match_str(in, len, &p, jc_dfs_ampm(sdf_symbols(s), i), 1)) {
       *pos = p;
       *pm = i;
       return 1;
@@ -3534,6 +3633,56 @@ static int parse_tz_offset_value(const uint16_t *in, int len, int *pos, int32_t 
   return 1;
 }
 
+static int parse_tz_iso_value(const uint16_t *in, int len, int *pos, int count,
+                              int32_t *out, int *fail_pos) {
+  int p = *pos;
+  if (p >= len) { *fail_pos = p; return 0; }
+  int sign;
+  if (in[p] == '+') sign = 1;
+  else if (in[p] == '-') sign = -1;
+  else { *fail_pos = p; return 0; }
+  p++;
+  int h = 0, hd = 0;
+  while (p < len && hd < 2 && in[p] >= '0' && in[p] <= '9') {
+    h = h * 10 + (in[p] - '0');
+    p++; hd++;
+  }
+  if (hd != 2) { *fail_pos = p; return 0; }
+  if (h > 23) { *fail_pos = p; return 0; }
+  int m = 0, sec = 0;
+  if (count == 1) {
+    *pos = p; *out = sign * h * 3600;
+    return 1;
+  }
+  if (count == 3 || count == 5) {
+    if (p >= len || in[p] != ':') { *fail_pos = p; return 0; }
+    p++;
+  }
+  if (p + 2 > len || in[p] < '0' || in[p] > '9' ||
+      in[p + 1] < '0' || in[p + 1] > '9') {
+    *fail_pos = p; return 0;
+  }
+  m = (in[p] - '0') * 10 + (in[p + 1] - '0');
+  p += 2;
+  if (m > 59) { *fail_pos = p; return 0; }
+  if (count >= 4) {
+    if (count == 5) {
+      if (p >= len || in[p] != ':') { *fail_pos = p; return 0; }
+      p++;
+    }
+    if (p + 2 > len || in[p] < '0' || in[p] > '9' ||
+        in[p + 1] < '0' || in[p + 1] > '9') {
+      *fail_pos = p; return 0;
+    }
+    sec = (in[p] - '0') * 10 + (in[p + 1] - '0');
+    p += 2;
+    if (sec > 59) { *fail_pos = p; return 0; }
+  }
+  *pos = p;
+  *out = sign * (h * 3600 + m * 60 + sec);
+  return 1;
+}
+
 static int64_t sdf_parse_impl(DfState *s, int64_t text, int32_t start,
                               int32_t *out_index, int32_t *out_error) {
   if (text == 0) jc_throw_null();
@@ -3583,7 +3732,7 @@ static int64_t sdf_parse_impl(DfState *s, int64_t text, int32_t start,
         int matched = 0;
         for (int e = 1; e >= 0 && !matched; e--) {
           int qq = pos;
-          if (u16_match_str(in, len, &qq, jc_cldr_era(s->locale, e), 1)) { pos = qq; matched = 1; }
+          if (u16_match_str(in, len, &qq, jc_dfs_era(sdf_symbols(s), e), 1)) { pos = qq; matched = 1; }
         }
         if (!matched) {
           int qq = pos;
@@ -3725,11 +3874,23 @@ static int64_t sdf_parse_impl(DfState *s, int64_t text, int32_t start,
       }
       case 'Z': {
         int q = pos;
-        if (u16_match_cstr(in, len, &q, "GMT", 1)) pos = q;
-        int32_t off2 = 0;
-        if (parse_tz_offset_value(in, len, &pos, &off2)) {
-          has_offset = 1; tz_offset = off2;
-        } else { failed = 1; fail_pos = pos; }
+        if (u16_match_cstr(in, len, &q, "GMT", 1)) {
+          if (q >= len || (in[q] != '+' && in[q] != '-')) {
+            pos = q; has_offset = 1; tz_offset = 0;
+          } else {
+            int32_t off2 = 0; int fp = q;
+            if (parse_tz_iso_value(in, len, &q, 3, &off2, &fp)) {
+              pos = q; has_offset = 1; tz_offset = off2;
+            } else { failed = 1; fail_pos = fp; }
+          }
+        } else if (pos < len && (in[pos] == '+' || in[pos] == '-')) {
+          int32_t off2 = 0; int fp = pos;
+          if (parse_tz_iso_value(in, len, &pos, 2, &off2, &fp)) {
+            has_offset = 1; tz_offset = off2;
+          } else { failed = 1; fail_pos = fp; }
+        } else {
+          failed = 1; fail_pos = pos;
+        }
         break;
       }
       case 'X':
@@ -3738,10 +3899,13 @@ static int64_t sdf_parse_impl(DfState *s, int64_t text, int32_t start,
           pos++;
           has_offset = 1; tz_offset = 0;
         } else {
-          int32_t off2 = 0;
-          if (parse_tz_offset_value(in, len, &pos, &off2)) {
+          int cnt = count;
+          if (cnt < 1) cnt = 1;
+          if (cnt > 5) cnt = 5;
+          int32_t off2 = 0; int fp = pos;
+          if (parse_tz_iso_value(in, len, &pos, cnt, &off2, &fp)) {
             has_offset = 1; tz_offset = off2;
-          } else { failed = 1; fail_pos = pos; }
+          } else { failed = 1; fail_pos = fp; }
         }
         break;
       }
@@ -3998,6 +4162,17 @@ void jc_mf_applyPattern(int64_t o, int64_t pattern) {
   s->pattern = pattern;
   mf_clear_formats(s);
 }
+typedef struct {
+  int32_t argidx;
+  int32_t has_comma;
+  char type[64];
+  char style[512];
+} MfElem;
+
+static int mf_find_match(const uint16_t *pat, int plen, int open);
+static int mf_scan_elements(MfState *s, MfElem *elems, int cap);
+static int64_t mf_make_elem_format(MfState *s, MfElem *e);
+
 static void mf_spec_for_format(int64_t fmt, Buf *b) {
   if (fmt == 0) return;
   if (family_is(fmt, "java/text/ChoiceFormat")) {
@@ -4020,51 +4195,62 @@ static void mf_spec_for_format(int64_t fmt, Buf *b) {
   }
 }
 
+static void mf_copy_literal_fixed(const uint16_t *p, int from, int to, Buf *out) {
+  int quoted = 0;
+  for (int i = from; i < to; i++) {
+    uint16_t c = p[i];
+    if (c == '{') {
+      if (!quoted) { buf_cstr(out, "'"); quoted = 1; }
+      buf_bytes(out, "{" , 1);
+    } else if (c == '\'') {
+      buf_cstr(out, "''");
+    } else {
+      if (quoted) { buf_cstr(out, "'"); quoted = 0; }
+      char tmp[4];
+      int n = utf8_cp(c, tmp);
+      buf_bytes(out, tmp, (size_t)n);
+    }
+  }
+  if (quoted) buf_cstr(out, "'");
+}
+
+static int64_t lower_ascii(const char *s) {
+  size_t n = strlen(s);
+  char *b = (char *)GC_MALLOC(n + 1);
+  for (size_t i = 0; i < n; i++) b[i] = (char)tolower((unsigned char)s[i]);
+  b[n] = '\0';
+  return str_new(b, (int32_t)n);
+}
+
+static int ascii_ieq(const char *a, const char *b) {
+  while (*a && *b) {
+    if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) return 0;
+    a++; b++;
+  }
+  return *a == '\0' && *b == '\0';
+}
+
 static int64_t mf_toPattern_rebuilt(MfState *s) {
   jc_string *pat = as_str(s->pattern);
   const uint16_t *p = pat->chars;
   int plen = pat->length;
   Buf out; buf_init(&out);
+  MfElem elems[128];
+  int elem_count = mf_scan_elements(s, elems, 128);
+  if (elem_count > 128) elem_count = 128;
   int elem = 0;
+  int last_lit = 0;
   for (int i = 0; i < plen;) {
     uint16_t c = p[i];
-    if (c == '\'' ) {
-      if (i + 1 < plen && p[i + 1] == '\'') {
-        buf_cstr(&out, "''");
-        i += 2;
-        continue;
-      }
-      buf_cstr(&out, "'");
+    if (c == '\'') {
+      if (i + 1 < plen && p[i + 1] == '\'') { i += 2; continue; }
       i++;
       continue;
     }
-    if (c != '{') {
-      char tmp[4];
-      int n = utf8_cp(c, tmp);
-      buf_bytes(&out, tmp, (size_t)n);
-      i++;
-      continue;
-    }
-    int close = -1;
-    {
-      int depth = 1;
-      int q = 0;
-      for (int k = i + 1; k < plen; k++) {
-        uint16_t pc = p[k];
-        if (pc == '\'') {
-          if (k + 1 < plen && p[k + 1] == '\'') { k++; continue; }
-          q = !q; continue;
-        }
-        if (q) continue;
-        if (pc == '{') depth++;
-        else if (pc == '}') { depth--; if (depth == 0) { close = k; break; } }
-      }
-    }
-    if (close < 0) {
-      buf_cstr(&out, "{");
-      i++;
-      continue;
-    }
+    if (c != '{') { i++; continue; }
+    int close = mf_find_match(p, plen, i);
+    if (close < 0) { i++; continue; }
+    mf_copy_literal_fixed(p, last_lit, i, &out);
     int slen = close - i - 1;
     char *spec = (char *)GC_MALLOC((size_t)slen * 3 + 1);
     size_t sn = 0;
@@ -4080,22 +4266,91 @@ static int64_t mf_toPattern_rebuilt(MfState *s) {
     if (elem < s->n_order && s->fmt_order && s->fmt_order[elem] != 0) custom = s->fmt_order[elem];
     else if (argidx >= 0 && argidx < s->n_by_arg && s->fmt_by_arg && s->fmt_by_arg[argidx] != 0)
       custom = s->fmt_by_arg[argidx];
+    MfElem *el = elem < elem_count ? &elems[elem] : NULL;
     elem++;
+
+    int handled = 0;
     if (custom != 0) {
+      int64_t fmt = custom;
       buf_cstr(&out, "{");
       buf_i64(&out, argidx);
       buf_cstr(&out, ",");
-      mf_spec_for_format(custom, &out);
+      if (family_is(fmt, "java/text/NumberFormat") ||
+          family_is(fmt, "java/text/DateFormat")) {
+        mf_spec_for_format(fmt, &out);
+      } else {
+        buf_cstr(&out, "number");
+      }
       buf_cstr(&out, "}");
-    } else {
+      handled = 1;
+    } else if (el != NULL) {
+      if (!el->has_comma || el->type[0] == '\0') {
+        buf_cstr(&out, "{");
+        buf_i64(&out, argidx);
+        buf_cstr(&out, "}");
+        handled = 1;
+      } else if (ascii_ieq(el->type, "number")) {
+        const char *style = el->style;
+        if (style[0] == '\0' || ascii_ieq(style, "integer") ||
+            ascii_ieq(style, "currency") || ascii_ieq(style, "percent")) {
+          buf_cstr(&out, "{");
+          buf_i64(&out, argidx);
+          buf_cstr(&out, ",number");
+          if (style[0] != '\0') { buf_cstr(&out, ","); buf_str(&out, lower_ascii(style)); }
+          buf_cstr(&out, "}");
+          handled = 1;
+        }
+      } else if (ascii_ieq(el->type, "date") || ascii_ieq(el->type, "time")) {
+        const char *style = el->style;
+        int is_date = ascii_ieq(el->type, "date");
+        if (style[0] == '\0' || ascii_ieq(style, "medium")) {
+          buf_cstr(&out, "{");
+          buf_i64(&out, argidx);
+          buf_cstr(&out, is_date ? ",date}" : ",time}");
+          handled = 1;
+        } else if (ascii_ieq(style, "short") || ascii_ieq(style, "long") ||
+                   ascii_ieq(style, "full")) {
+          buf_cstr(&out, "{");
+          buf_i64(&out, argidx);
+          buf_cstr(&out, is_date ? ",date," : ",time,");
+          buf_str(&out, lower_ascii(style));
+          buf_cstr(&out, "}");
+          handled = 1;
+        }
+      }
+      if (!handled) {
+        int64_t fmt = mf_make_elem_format(s, el);
+        if (fmt != 0) {
+          buf_cstr(&out, "{");
+          buf_i64(&out, argidx);
+          if (family_is(fmt, "java/text/ChoiceFormat")) {
+            buf_cstr(&out, ",choice,");
+            buf_str(&out, jc_cf_toPattern(fmt));
+          } else if (family_is(fmt, "java/text/NumberFormat")) {
+            buf_cstr(&out, ",number,");
+            buf_str(&out, jc_df_toPattern(fmt));
+          } else if (family_is(fmt, "java/text/DateFormat")) {
+            buf_cstr(&out, ",date,");
+            buf_str(&out, jc_sdf_toPattern(fmt));
+          } else {
+            buf_cstr(&out, ",number");
+          }
+          buf_cstr(&out, "}");
+          handled = 1;
+        }
+      }
+    }
+    if (!handled) {
       for (int k = i; k <= close; k++) {
         char tmp[4];
         int n = utf8_cp(p[k], tmp);
         buf_bytes(&out, tmp, (size_t)n);
       }
     }
+    last_lit = close + 1;
     i = close + 1;
   }
+  mf_copy_literal_fixed(p, last_lit, plen, &out);
   return buf_string(&out);
 }
 
@@ -4110,17 +4365,9 @@ void jc_mf_setFormatsByArgumentIndex(int64_t o, int64_t arr) {
     mf_set_arg_format(s, i, ((int64_t *)a->data)[i]);
   }
 }
-static int mf_find_match(const uint16_t *pat, int plen, int open);
 static void trim_ascii(char *s);
 static int64_t mf_number_format_for(int64_t locale, const char *style, int32_t kind);
 static int date_style_code(const char *style, int *out_style, int *is_pattern);
-
-typedef struct {
-  int32_t argidx;
-  int32_t has_comma;
-  char type[64];
-  char style[512];
-} MfElem;
 
 static int mf_scan_elements(MfState *s, MfElem *elems, int cap) {
   jc_string *pat = as_str(s->pattern);
@@ -4681,13 +4928,15 @@ static int mf_parse_pattern_impl(MfState *s, int64_t text, int32_t start,
     if (custom != 0) {
       if (family_is(custom, "java/text/NumberFormat")) {
         int32_t end = pos, err = -1;
+        int32_t sub_start = pos;
         value = nf_parse_dispatch(custom, text, pos, &end, &err);
-        if (value == 0 || err >= 0) { *out_pos = start; *out_err = start; return 0; }
+        if (value == 0 || err >= 0) { *out_pos = start; *out_err = sub_start; return 0; }
         pos = end;
       } else if (family_is(custom, "java/text/DateFormat")) {
         int32_t end = pos, err = -1;
+        int32_t sub_start = pos;
         value = sdf_parse_impl(df_of(custom), text, pos, &end, &err);
-        if (value == 0) { *out_pos = start; *out_err = err; return 0; }
+        if (value == 0) { *out_pos = start; *out_err = sub_start; return 0; }
         pos = end;
       } else {
         *out_pos = start; *out_err = pos; return 0;
@@ -4737,7 +4986,7 @@ static int mf_parse_pattern_impl(MfState *s, int64_t text, int32_t start,
             }
             if (same) { ok = 1; break; }
           }
-          if (!ok) { *out_pos = start; *out_err = (int32_t)found; return 0; }
+          if (!ok) { *out_pos = start; *out_err = pos; return 0; }
           value = mf_literal_substring(in, pos, (int32_t)found);
           pos = (int32_t)found;
         }
@@ -4751,8 +5000,9 @@ static int mf_parse_pattern_impl(MfState *s, int64_t text, int32_t start,
       else if (stylebuf[0]) style = stylebuf;
       int64_t fmt = mf_number_format_for(s->locale, style, nkind);
       int32_t end = pos, err = -1;
+      int32_t sub_start = pos;
       value = nf_parse_dispatch(fmt, text, pos, &end, &err);
-      if (value == 0 || err >= 0) { *out_pos = start; *out_err = start; return 0; }
+      if (value == 0 || err >= 0) { *out_pos = start; *out_err = sub_start; return 0; }
       pos = end;
     } else if (strcmp(typebuf, "date") == 0 || strcmp(typebuf, "time") == 0) {
       int kind = strcmp(typebuf, "date") == 0 ? 0 : 1;
@@ -4761,8 +5011,9 @@ static int mf_parse_pattern_impl(MfState *s, int64_t text, int32_t start,
       int64_t fmt = is_pat ? new_sdf_object(str_cstr(stylebuf), s->locale, 0)
                            : sdf_factory(kind, style_code, 0, s->locale);
       int32_t end = pos, err = -1;
+      int32_t sub_start = pos;
       value = sdf_parse_impl(df_of(fmt), text, pos, &end, &err);
-      if (value == 0) { *out_pos = start; *out_err = err; return 0; }
+      if (value == 0) { *out_pos = start; *out_err = sub_start; return 0; }
       pos = end;
     } else if (strcmp(typebuf, "choice") == 0) {
       /* Try each clause as a MessageFormat pattern; fall back to literal match. */
@@ -4834,7 +5085,7 @@ int64_t jc_mf_parse_array_pp(int64_t o, int64_t text, int64_t ppObj) {
   if (ppObj != 0) {
     jc_pp *p = pp_of(ppObj);
     p->index = ok ? end : start;
-    p->error_index = ok ? -1 : start;
+    p->error_index = ok ? -1 : err;
   }
   if (!ok) return 0;
   return parsed_to_array(&r);

@@ -275,5 +275,58 @@ public class FormattingText {
         System.out.println("attr=" + AttributedCharacterIterator.Attribute.LANGUAGE + "|"
                 + NumberFormat.Field.INTEGER + "|" + DateFormat.Field.ofCalendarField(Calendar.MONTH)
                 + "|" + DateFormat.Field.MONTH.getCalendarField() + "|" + (int) CharacterIterator.DONE);
+
+        // Focused differential regressions for quoted affixes, pattern normalization,
+        // parse error positions, negative zero, locale date patterns and attributes.
+        DecimalFormat qs = new DecimalFormat("'#'0.0'x'");
+        System.out.println("quoted=" + qs.format(1234.56) + "|" + qs.toPattern());
+        ChoiceFormat c2 = new ChoiceFormat("0#no|0<one|1<many");
+        System.out.println("c2pat=" + c2.toPattern());
+        System.out.println("mpat=" + new MessageFormat("{0,choice,0#no|0<one|1<many}", Locale.US).toPattern()
+                + "|" + new MessageFormat("{0,number,#.##}", Locale.US).toPattern());
+        ParsePosition mferr = new ParsePosition(0);
+        Object mferrRes = new MessageFormat("x {0,number,#.##} y {1,date,yyyy-MM-dd}", Locale.US)
+                .parse("x 12.5", mferr);
+        System.out.println("mferr=" + mferrRes + "|" + mferr.getIndex() + "|" + mferr.getErrorIndex());
+        SimpleDateFormat badz = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US);
+        ParsePosition zp = new ParsePosition(0);
+        System.out.println("xxxbad=" + badz.parse("2023-11-14T22:13:20-0800", zp) + "|"
+                + zp.getIndex() + "|" + zp.getErrorIndex());
+        DecimalFormat nz = new DecimalFormat("0.0");
+        Number nz0 = nz.parse("-0.0");
+        System.out.println("negzero=" + nz0 + "|" + nz0.getClass().getSimpleName());
+        SimpleDateFormat jp = (SimpleDateFormat) DateFormat.getDateInstance(DateFormat.FULL, Locale.JAPAN);
+        jp.setTimeZone(TimeZone.getTimeZone("UTC"));
+        System.out.println("jp=" + jp.toPattern() + "|" + jp.format(d));
+        DecimalFormat negattr = new DecimalFormat("#,##0.00;(#,##0.00)");
+        AttributedCharacterIterator nai = negattr.formatToCharacterIterator(-1234.5);
+        StringBuilder nas = new StringBuilder();
+        for (char c = nai.first(); c != CharacterIterator.DONE; c = nai.next()) nas.append(c);
+        nai.setIndex(0);
+        int n0 = nai.getAttributes().size();
+        nai.setIndex(1);
+        System.out.println("negattr=" + nas + "|" + n0 + "|" + nai.getAttributes().size() + "|"
+                + nai.getAttributes().containsKey(NumberFormat.Field.INTEGER) + "|"
+                + nai.getAttributes().containsKey(NumberFormat.Field.SIGN));
+        AttributedString fs = new AttributedString("abcdef");
+        fs.addAttribute(AttributedCharacterIterator.Attribute.LANGUAGE, "en");
+        fs.addAttribute(NumberFormat.Field.INTEGER, "x", 0, 3);
+        AttributedCharacterIterator.Attribute[] filter2 = {AttributedCharacterIterator.Attribute.LANGUAGE};
+        AttributedCharacterIterator f3 = fs.getIterator(filter2, 1, 5);
+        f3.setIndex(1);
+        System.out.println("filter2=" + f3.getAttributes().size() + "|"
+                + f3.getAllAttributeKeys().size() + "|"
+                + f3.getAttribute(NumberFormat.Field.INTEGER));
+        DateFormatSymbols customDfs = DateFormatSymbols.getInstance(Locale.US);
+        String[] cms = new String[13];
+        for (int i = 0; i < 13; i++) cms[i] = "M" + (i + 1);
+        customDfs.setMonths(cms);
+        customDfs.setShortMonths(new String[]{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", ""});
+        customDfs.setAmPmStrings(new String[]{"aa", "pp"});
+        SimpleDateFormat customSdf = new SimpleDateFormat("MMMM MMM a", Locale.US);
+        customSdf.setDateFormatSymbols(customDfs);
+        customSdf.setTimeZone(TimeZone.getTimeZone("UTC"));
+        System.out.println("dfs=" + customDfs.getMonths()[0] + "|" + customDfs.getShortMonths()[5] + "|"
+                + customDfs.getAmPmStrings()[1] + "|" + customSdf.format(d));
     }
 }
