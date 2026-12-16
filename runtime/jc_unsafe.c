@@ -532,7 +532,8 @@ static int is_primitive_class(jc_class *k) {
 int64_t jc_unsafe_allocateInstance(int64_t cls) {
   if (cls == 0) jc_throw_null();
   jc_class *k = (jc_class *)(intptr_t)cls;
-  if (k->kind == JC_KIND_ARRAY || is_primitive_class(k) || (k->flags & 2) != 0) {
+  if (k->kind == JC_KIND_ARRAY || is_primitive_class(k) || (k->flags & 2) != 0 ||
+      (k->access_flags & 0x0400) != 0) {
     throw_unsafe("java/lang/InstantiationException", "class is abstract, interface or array");
     return 0;
   }

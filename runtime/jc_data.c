@@ -42,15 +42,19 @@ void jc_baos_write1(int64_t o, int32_t v) {
   b->buf[b->len++] = (uint8_t)v;
 }
 
+void jc_baos_write_bytes(int64_t o, const void *p, int32_t n) {
+  jc_baos *b = baos_of(o);
+  baos_ensure(b, n);
+  if (n > 0) memcpy(b->buf + b->len, p, (size_t)n);
+  b->len += n;
+}
+
 void jc_baos_write(int64_t o, int64_t arr, int32_t off, int32_t len) {
   if (arr == 0) jc_throw_null();
   jc_array *a = (jc_array *)(intptr_t)arr;
   if (len < 0) len = a->length - off;
   if (off < 0 || len < 0 || off + len > a->length) jc_throw_aioobe();
-  jc_baos *b = baos_of(o);
-  baos_ensure(b, len);
-  if (len > 0) memcpy(b->buf + b->len, (uint8_t *)a->data + off, (size_t)len);
-  b->len += len;
+  jc_baos_write_bytes(o, (uint8_t *)a->data + off, len);
 }
 
 void jc_baos_write_raw(int64_t o, const void *p, int32_t n) {

@@ -45,7 +45,7 @@ fallback that makes 100% coverage achievable.
 | Resources and `ServiceLoader` | done (W5/W3: classpath resources embedded at compile time, `getResourceAsStream`, `java.util.Properties`, `ServiceLoader` from `META-INF/services`) |
 | Concurrency primitives | done (W2 follow-up: `Executors` pools, `ExecutorService`/`Future`/`CountDownLatch`, `CompletableFuture` chains, atomics, `ReentrantLock`/`ReadWriteLock`, `ThreadLocal`, `TimeUnit`, `ConcurrentHashMap`, `ConcurrentLinkedQueue`) |
 | Networking (first slice) | done (W6: `Socket`/`ServerSocket` TCP, socket streams, timeouts, `InetAddress`, `URL`/`HttpURLConnection` HTTP/1.1 client with redirects, proxies, error streams and chunked/fixed streaming uploads; no TLS) |
-| `java.nio` basics | done (W3/W4: `Path`/`Paths`/`Files` read-write, full standard charset catalogue (`UTF-16*`, `ISO-8859-1..16`, `windows-1250..1258`, `US-ASCII`, `GBK`, `Big5`, `Shift_JIS`), `CharsetEncoder`/`CharsetDecoder`/`CharBuffer`, `CharsetProvider` discovery, `ByteBuffer` primitives + byte order, `Base64`) |
+| `java.nio` basics | done (W3/W4: `Path`/`Paths`/`Files` read-write, path normalization/relativize/case rules, `PathMatcher`, symlinks, POSIX/DOS attributes and permissions, `FileTime`, polling `WatchService`, full standard charset catalogue (`UTF-16*`, `ISO-8859-1..16`, `windows-1250..1258`, `US-ASCII`, `GBK`, `Big5`, `Shift_JIS`), `CharsetEncoder`/`CharsetDecoder`/`CharBuffer`, `CharsetProvider` discovery, `ByteBuffer` primitives + byte order, `Base64`) |
 | Binary streams | done (W3: `ByteArrayInputStream`/`OutputStream`, `DataInputStream`/`OutputStream` primitives + `writeUTF`, buffered streams) |
 | `Random`, `Scanner` | done (W4: JVM-compatible `java.util.Random` LCG and `Math.random`; `java.util.Scanner` over strings/files with delimiters) |
 | Devirtualization (W10 start) | done: final methods/classes and classes without subclasses bind directly, monomorphic interfaces bind directly (lambda/proxy interfaces stay dynamic) |
@@ -83,8 +83,8 @@ fallback that makes 100% coverage achievable.
 | String helpers (Java 11) | done: `strip`/`stripLeading`/`stripTrailing`, `isBlank`, `repeat`, `lines`, `chars`/`codePoints` streams; corpus harness honours a `// release: N` header |
 | StringBuilder tail | done: `insert(int,int/long)`, `append(CharSequence)`/`append(char[],off,len)`, `indexOf`/`lastIndexOf`, `capacity`/`ensureCapacity`, `codePointAt`, `trimToSize` |
 | Zip checksums | done: `java.util.zip.CRC32` and `Adler32` (reset, byte/array/range updates, getValue) |
-| Deflate stream support | done: `Deflater` (stored-block zlib output), `Inflater` (full inflate: stored/fixed/dynamic Huffman), `InflaterInputStream`, `GZIPInputStream` |
-| Zip archives | done: `ZipEntry`, `ZipOutputStream` (writes stored entries + central directory), `ZipInputStream` (reads stored and deflated entries from real archives), `ZipFile`/`JarFile` random access (`entries`, `getEntry`, `getInputStream`, `size`) |
+| Deflate stream support | done: `Deflater` (stored/fixed/dynamic Huffman with levels, strategies and preset dictionaries), `Inflater` (full inflate including dictionaries/raw mode), `InflaterInputStream`, `GZIPInputStream`, `GZIPOutputStream`, `CheckedInputStream`/`CheckedOutputStream` |
+| Zip archives | done: `ZipEntry`, `ZipOutputStream` (deflated/stored entries, zip64 counts/offsets), `ZipInputStream` (stored/deflated/zip64 real archives, encrypted entries rejected), `ZipFile`/`JarFile` random access (`entries`, `getEntry`, `getInputStream`, `size`), `JarInputStream`/`JarOutputStream`/`Manifest`/`Attributes` |
 | Map default methods | done: `putIfAbsent`/`compute*`/`merge`/`replace`/conditional `remove`/`forEach`/`replaceAll` on `Map`/`HashMap`/`LinkedHashMap`/`IdentityHashMap`, `ConcurrentHashMap.search`; fixed `TreeMap.getOrDefault`/`clear` |
 | Files.find / walk depth | done: `Files.find(start,maxDepth,BiPredicate)` (includes the start path, attributes predicates) and `Files.walk(start,maxDepth)`; `BasicFileAttributes.isRegularFile` |
 | Records' generated members | done (W4: `ObjectMethods` lowered to `toString`/`equals`/`hashCode`) |
@@ -347,7 +347,7 @@ board; todo/backlog columns):
   java.math/Formatter; Locale/ResourceBundle/CLDR/tzdb/collation; complete
   java.text; all charsets + CharsetProvider; remaining java.io classes and
   full serialization protocol; deflate compression + GZIP/Jar streams +
-  zip64/encryption; Process API; FilesystemProvider/ZipFS/attributes/watch.
+  zip64/encryption; Process API; FilesystemProvider/ZipFS; native OS watch APIs.
 - **Networking and security**: full URL/URI/URLConnection, java.net.http
   HttpClient + WebSocket, HTTP/2, socket options, IPv6/multicast/Unix domain
   sockets; NIO selectors/socket channels/memory mapping; TLS/JSSE + HTTPS

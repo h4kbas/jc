@@ -272,6 +272,21 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 	if strings.HasPrefix(kind, "lit_") {
 		return kind[4:], nil
 	}
+	if strings.HasPrefix(kind, "an_") {
+		return l.callRet("i64", "jc_jattr_name_const", llvm.Arg{Type: "i32", Val: kind[3:]}), nil
+	}
+	if strings.HasPrefix(kind, "anno_enum_") {
+		parts := strings.Split(kind, "_")
+		if len(parts) == 4 {
+			if parts[2] == "0" {
+				l.w.mustClass("java/lang/annotation/RetentionPolicy")
+			} else {
+				l.w.mustClass("java/lang/annotation/ElementType")
+			}
+			return l.callRet("i64", "jc_anno_enum_of", llvm.Arg{Type: "i32", Val: parts[2]},
+				llvm.Arg{Type: "i32", Val: parts[3]}), nil
+		}
+	}
 	if strings.HasPrefix(kind, "ser_const_") {
 		return kind[len("ser_const_"):], nil
 	}
@@ -286,6 +301,14 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 		return l.callRet("i64", "jc_zoneoffset_utc"), nil
 	case "period_zero":
 		return l.callRet("i64", "jc_period_zero"), nil
+	case "file_sep":
+		return l.callRet("i64", "jc_fs_separator"), nil
+	case "file_sep_char":
+		return l.callRet("i32", "jc_fs_separator_char"), nil
+	case "file_pathsep":
+		return l.callRet("i64", "jc_fs_path_separator"), nil
+	case "file_pathsep_char":
+		return l.callRet("i32", "jc_fs_path_separator_char"), nil
 	case "out":
 		return l.callRet("i64", "jc_system_out"), nil
 	case "in":
@@ -368,6 +391,9 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 		return l.callRet("i64", "jc_duration_ofSeconds", llvm.Arg{Type: "i64", Val: "0"}), nil
 	case "instant_epoch":
 		return l.callRet("i64", "jc_instant_ofEpochSecond", llvm.Arg{Type: "i64", Val: "0"}), nil
+	}
+	if strings.HasPrefix(kind, "fsenum_") {
+		return l.callRet("i64", "jc_fs_enum", llvm.Arg{Type: "i32", Val: kind[7:]}), nil
 	}
 	if strings.HasPrefix(kind, "fvr_") {
 		if l.w.ClassRef("java/nio/file/FileVisitResult") == nil {

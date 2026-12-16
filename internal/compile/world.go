@@ -140,9 +140,11 @@ type World struct {
 	// icSeq numbers per-call-site inline cache globals.
 	icSeq int
 	// Runtime annotation metadata collected from class files.
-	annoClasses    map[string]*annoInstance
-	annoEntities   []*annoEntity
-	hasAnnotations bool
+	annoClasses      map[string]*annoInstance
+	annoEntities     []*annoEntity
+	typeAnnoEntities []typeAnnoEntity
+	annoEnumClasses  []*ClassInfo
+	hasAnnotations   bool
 	// Escape-analysis summaries for reachable bytecode methods, keyed by
 	// method symbol (see escape.go).
 	escSummaries map[string]*escSummary
@@ -185,6 +187,9 @@ var coreClasses = []string{
 	"java/lang/IllegalArgumentException",
 	"java/lang/UnsupportedOperationException",
 	"java/util/NoSuchElementException",
+	"java/io/IOException",
+	"java/util/zip/ZipException",
+	"java/util/zip/DataFormatException",
 	"java/util/Set",
 	"java/util/Map$Entry",
 	"java/lang/Thread",
@@ -201,6 +206,8 @@ var coreClasses = []string{
 var builtinIfaces = map[string][]string{
 	"java/nio/file/SimpleFileVisitor": {"java/nio/file/FileVisitor"},
 	"java/lang/ThreadGroup":           {"java/lang/Thread$UncaughtExceptionHandler"},
+	"java/util/zip/CRC32":             {"java/util/zip/Checksum"},
+	"java/util/zip/Adler32":           {"java/util/zip/Checksum"},
 }
 
 // Load builds the class graph rooted at main.
@@ -277,6 +284,7 @@ func (w *World) Load(main string) error {
 	w.annoClasses = map[string]*annoInstance{}
 	w.markSubclasses()
 	w.collectAnnotations()
+	w.ensureAnnotatedTypeClasses()
 	w.proxyUsed = w.usesProxy()
 	if w.proxyUsed {
 		w.buildProxyClass()
