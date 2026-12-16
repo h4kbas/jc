@@ -178,6 +178,7 @@ typedef struct {
   jc_abi_platform plat;
   int gpr_used;
   int fpr_used;
+  int pos_used;
   int stack_off;
   int error;
 } classify_ctx;
@@ -265,6 +266,7 @@ static void classify_return(classify_ctx *c, const jc_abi_type *ret) {
       sig->ret_via_memory = 1;
       sig->hidden_ret_gpr = 0;
       c->gpr_used = 1;
+      c->pos_used = 1;
     }
     return;
   case JC_ABI_PLATFORM_AAPCS64:
@@ -359,33 +361,49 @@ static void classify_arg(classify_ctx *c, const jc_abi_type *t,
                          int is_vararg, int arg) {
   int ts = type_size(t);
   switch (c->plat) {
-  case JC_ABI_PLATFORM_WIN_X64:
+  case JC_ABI_PLATFORM_WIN_X64: {
+    /* One shared 4-slot positional counter: integer, floating and
+       by-reference arguments all consume a position in RCX/RDX/R8/R9
+       (or XMM0..XMM3 at the same position). */
+    int pos = c->pos_used++;
     if (t->kind != JC_ABI_STRUCT) {
       if (kind_is_float(t->kind)) {
-        if (c->fpr_used < 4) {
-          add_slot(c, JC_ABI_SLOT_FPR, c->fpr_used++, ts, 0, 0, 0, arg);
+        if (pos < 4) {
+          add_slot(c, JC_ABI_SLOT_FPR, pos, ts, 0, 0, 0, arg);
+          if (pos + 1 > c->fpr_used) c->fpr_used = pos + 1;
           /* The Windows x64 variadic ABI mirrors floating arguments in the
              corresponding integer register while one is still available. */
-          if (is_vararg && c->gpr_used < 4) {
-            add_slot(c, JC_ABI_SLOT_GPR, c->gpr_used++, ts, 0, 0, 0, arg);
+          if (is_vararg) {
+            add_slot(c, JC_ABI_SLOT_GPR, pos, ts, 0, 0, 0, arg);
+            if (pos + 1 > c->gpr_used) c->gpr_used = pos + 1;
           }
         } else {
           add_stack_scalar(c, t, arg, is_vararg);
         }
-      } else if (c->gpr_used < 4) {
-        add_slot(c, JC_ABI_SLOT_GPR, c->gpr_used++, ts, 0, 0, 0, arg);
+      } else if (pos < 4) {
+        add_slot(c, JC_ABI_SLOT_GPR, pos, ts, 0, 0, 0, arg);
+        if (pos + 1 > c->gpr_used) c->gpr_used = pos + 1;
       } else {
         add_stack_scalar(c, t, arg, is_vararg);
       }
       return;
     }
     if (ts == 1 || ts == 2 || ts == 4 || ts == 8) {
-      if (c->gpr_used < 4) add_slot(c, JC_ABI_SLOT_GPR, c->gpr_used++, ts, 0, 0, 0, arg);
-      else add_stack_scalar(c, t, arg, is_vararg);
+      if (pos < 4) {
+        add_slot(c, JC_ABI_SLOT_GPR, pos, ts, 0, 0, 0, arg);
+        if (pos + 1 > c->gpr_used) c->gpr_used = pos + 1;
+      } else {
+        add_stack_scalar(c, t, arg, is_vararg);
+      }
+    } else if (pos < 4) {
+      add_slot(c, JC_ABI_SLOT_GPR, pos, 8, 1, 0, 0, arg);
+      if (pos + 1 > c->gpr_used) c->gpr_used = pos + 1;
     } else {
-      add_byref_arg(c, arg, 4);
+      int off = alloc_stack_area(c, 8, 8);
+      add_slot(c, JC_ABI_SLOT_STACK, 0, 8, 1, 0, off, arg);
     }
     return;
+  }
 
   case JC_ABI_PLATFORM_AAPCS64:
   case JC_ABI_PLATFORM_APPLE_ARM64:
@@ -446,7 +464,7 @@ static void classify_arg(classify_ctx *c, const jc_abi_type *t,
 
   case JC_ABI_PLATFORM_RISCV64:
   case JC_ABI_PLATFORM_PPC64LE: {
-    int max_gpr = c->plat == JC_ABI_PLATFORM_PPC64LE ? 10 : 8;
+    int max_gpr = 8;
     int max_fpr = c->plat == JC_ABI_PLATFORM_PPC64LE ? 13 : 8;
     if (t->kind != JC_ABI_STRUCT) {
       if (kind_is_float(t->kind)) {

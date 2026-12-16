@@ -336,13 +336,51 @@ static int check_classification(void) {
   {
     jc_abi_type a[2] = {i32, f64};
     CHECK(jc_abi_classify(JC_ABI_PLATFORM_WIN_X64, NULL, a, 2, 1, &s) == 0);
+    CHECK(s.slots[0].arg == 0 && s.slots[0].kind == JC_ABI_SLOT_GPR && s.slots[0].reg == 0);
+    CHECK(s.slots[1].arg == 1 && s.slots[1].kind == JC_ABI_SLOT_FPR && s.slots[1].reg == 1);
     int fp=0, gp=0;
     for (int i=0;i<s.nslots;i++) {
       if (s.slots[i].arg != 1) continue;
-      if (s.slots[i].kind == JC_ABI_SLOT_FPR) fp++;
-      if (s.slots[i].kind == JC_ABI_SLOT_GPR) gp++;
+      if (s.slots[i].kind == JC_ABI_SLOT_FPR) { fp++; CHECK(s.slots[i].reg == 1); }
+      if (s.slots[i].kind == JC_ABI_SLOT_GPR) { gp++; CHECK(s.slots[i].reg == 1); }
     }
     CHECK(fp == 1 && gp == 1);
+  }
+  {
+    /* Mixed integer/floating arguments share one positional register slot. */
+    jc_abi_type a[2] = {f64, i32};
+    CHECK(jc_abi_classify(JC_ABI_PLATFORM_WIN_X64, NULL, a, 2, -1, &s) == 0);
+    CHECK(s.slots[0].kind == JC_ABI_SLOT_FPR && s.slots[0].reg == 0);
+    CHECK(s.slots[1].kind == JC_ABI_SLOT_GPR && s.slots[1].reg == 1);
+  }
+  {
+    /* Variadic FP duplication shares the positional slot and does not let a
+       fifth argument use an XMM register. */
+    jc_abi_type a[5] = {i32, f64, f64, f64, f64};
+    CHECK(jc_abi_classify(JC_ABI_PLATFORM_WIN_X64, NULL, a, 5, 1, &s) == 0);
+    int arg4_fp=0, arg4_gp=0;
+    for (int i=0;i<s.nslots;i++) {
+      if (s.slots[i].arg == 4) {
+        CHECK(s.slots[i].kind == JC_ABI_SLOT_STACK);
+        if (s.slots[i].kind == JC_ABI_SLOT_FPR) arg4_fp++;
+        if (s.slots[i].kind == JC_ABI_SLOT_GPR) arg4_gp++;
+      }
+    }
+    CHECK(arg4_fp == 0 && arg4_gp == 0);
+    int arg3_fp=0, arg3_gp=0;
+    for (int i=0;i<s.nslots;i++) {
+      if (s.slots[i].arg != 3) continue;
+      if (s.slots[i].kind == JC_ABI_SLOT_FPR) { arg3_fp++; CHECK(s.slots[i].reg == 3); }
+      if (s.slots[i].kind == JC_ABI_SLOT_GPR) { arg3_gp++; CHECK(s.slots[i].reg == 3); }
+    }
+    CHECK(arg3_fp == 1 && arg3_gp == 1);
+  }
+  {
+    /* Integer arguments fill all four positions, so a variadic float spills. */
+    jc_abi_type a[5] = {i32, i32, i32, i32, f64};
+    CHECK(jc_abi_classify(JC_ABI_PLATFORM_WIN_X64, NULL, a, 5, 4, &s) == 0);
+    CHECK(s.slots[s.nslots - 1].arg == 4);
+    CHECK(s.slots[s.nslots - 1].kind == JC_ABI_SLOT_STACK);
   }
 
   /* AArch64 AAPCS64 */
@@ -408,9 +446,11 @@ static int check_classification(void) {
   CHECK(jc_abi_classify(JC_ABI_PLATFORM_PPC64LE, &pair, NULL, 0, -1, &s) == 0);
   CHECK(s.nret == 2 && s.ret_slots[0].kind == JC_ABI_SLOT_GPR && s.ret_slots[1].reg == 1);
   {
-    jc_abi_type a[11]; for (int i=0;i<11;i++) a[i]=i64;
-    CHECK(jc_abi_classify(JC_ABI_PLATFORM_PPC64LE, NULL, a, 11, -1, &s) == 0);
-    CHECK(s.slots[10].kind == JC_ABI_SLOT_STACK);
+    /* ELFv2 integer arguments use r3-r10 (8 GPRs); the 9th goes on stack. */
+    jc_abi_type a[9]; for (int i=0;i<9;i++) a[i]=i64;
+    CHECK(jc_abi_classify(JC_ABI_PLATFORM_PPC64LE, NULL, a, 9, -1, &s) == 0);
+    CHECK(s.slots[7].kind == JC_ABI_SLOT_GPR && s.slots[7].reg == 7);
+    CHECK(s.slots[8].kind == JC_ABI_SLOT_STACK);
   }
   CHECK(jc_abi_classify(JC_ABI_PLATFORM_PPC64LE, &big, NULL, 0, -1, &s) == 0);
   CHECK(s.ret_via_memory && s.hidden_ret_gpr == 0);
