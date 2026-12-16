@@ -182,9 +182,14 @@ Implemented as runtime intrinsics today:
   `ReferenceQueue` (`poll`/blocking `remove`/timed `remove`),
   `Object.finalize()` overrides and `System.gc`/`System.runFinalization`
 - `java.lang.System.getProperty`/`getenv`, `java.util.Objects.requireNonNull`
-- `java.util.Date`, `TimeZone`, `java.text.SimpleDateFormat` (numeric pattern
-  subset, format and parse), `java.text.DecimalFormat`/`NumberFormat`,
-  `Formatter` `%t` date/time conversions
+- `java.util.Date`, `TimeZone` (IANA tzdb transitions and POSIX future rules),
+  `GregorianCalendar`, `java.util.Locale`, `Currency`, `ResourceBundle`
+  (`PropertyResourceBundle`/`ListResourceBundle`/`Control`),
+  `java.text.Collator`/`RuleBasedCollator`/`CollationKey`,
+  `BreakIterator` (word/line/sentence/character), `DateFormatSymbols`,
+  `DecimalFormatSymbols`, CLDR locale data, `java.text.SimpleDateFormat`
+  (localized names, numeric pattern subset, format and parse),
+  `java.text.DecimalFormat`/`NumberFormat`, `Formatter` `%t` date/time conversions
 - `java.time`: `LocalDate`/`LocalTime`/`LocalDateTime`/`Instant`/`Duration`
   (of/parse/getters/plus/minus/compare/ISO toString), `Month`/`DayOfWeek`
   constants, `DateTimeFormatter.ofPattern` and the ISO formatter constants

@@ -196,6 +196,22 @@ var builtinIfaces = map[string][]string{
 	"java/lang/ThreadGroup":           {"java/lang/Thread$UncaughtExceptionHandler"},
 }
 
+func (w *World) referencesResourceBundle() bool {
+	for _, name := range w.Order {
+		ci := w.Classes[name]
+		if ci.CF == nil {
+			continue
+		}
+		for _, r := range referenced(ci.CF) {
+			if r == "java/util/ResourceBundle" || r == "java/util/ListResourceBundle" ||
+				r == "java/util/PropertyResourceBundle" || r == "java/util/ResourceBundle$Control" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Load builds the class graph rooted at main.
 func (w *World) Load(main string) error {
 	for _, name := range coreClasses {
@@ -215,6 +231,49 @@ func (w *World) Load(main string) error {
 		for _, name := range referenced(ci.CF) {
 			if err := w.load(name); err != nil {
 				return err
+			}
+		}
+	}
+	// ResourceBundle.getBundle discovers subclasses by name, so load every
+	// classpath class whose hierarchy derives from ResourceBundle or
+	// ResourceBundle.Control when the program uses resource bundles.
+	if w.referencesResourceBundle() {
+		for _, name := range w.Loader.ClassNames() {
+			if _, ok := w.Classes[name]; ok {
+				continue
+			}
+			cf, err := w.Loader.Resolve(name)
+			if err != nil {
+				continue
+			}
+			super := cf.SuperName
+			for super != "" {
+				if super == "java/util/ResourceBundle" || super == "java/util/ListResourceBundle" ||
+					super == "java/util/PropertyResourceBundle" || super == "java/util/ResourceBundle$Control" {
+					if err := w.load(name); err == nil {
+						_ = w.load(super)
+					}
+					break
+				}
+				if strings.HasPrefix(super, "java/") {
+					break
+				}
+				sup, err := w.Loader.Resolve(super)
+				if err != nil {
+					break
+				}
+				super = sup.SuperName
+			}
+		}
+		for i := 0; i < len(w.Order); i++ {
+			ci := w.Classes[w.Order[i]]
+			if ci.CF == nil {
+				continue
+			}
+			for _, name := range referenced(ci.CF) {
+				if err := w.load(name); err != nil {
+					return err
+				}
 			}
 		}
 	}

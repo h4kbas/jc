@@ -504,6 +504,35 @@ static int64_t call_member(jc_member *m, int64_t *argv, int32_t n) {
   return f(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
 }
 
+/* jc_reflect_has_noarg_ctor reports whether a compiled class has a
+ * no-argument constructor in the reflection table. */
+int32_t jc_reflect_has_noarg_ctor(int64_t cls) {
+  if (cls == 0) return 0;
+  int64_t m = find_method((jc_class *)(intptr_t)cls, "<init>", 0, 1, 0);
+  return m != 0;
+}
+
+/* jc_reflect_try_invoke calls a virtual method by name if the compiled class
+ * (or a superclass) provides it. Arguments are raw ABI values at this level
+ * (reference arguments and primitive bits both pass as i64). */
+int32_t jc_reflect_try_invoke(int64_t obj, const char *name, int32_t argc,
+                              int64_t *args, int64_t *out) {
+  if (obj == 0 || name == NULL) return 0;
+  int64_t m = find_method(jc_class_of(obj), name, argc, 0, 1);
+  if (m == 0) return 0;
+  jc_member *mm = member_of(m);
+  if (mm->fn == NULL) return 0;
+  if (argc + 1 > 8) return 0;
+  int64_t a[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+  a[0] = obj;
+  for (int32_t i = 0; i < argc; i++) a[i + 1] = args[i];
+  int64_t (*fn)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t) =
+      (int64_t (*)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t))mm->fn;
+  int64_t raw = fn(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
+  if (out != NULL) *out = raw;
+  return 1;
+}
+
 /* build_args converts the Object[] arguments for a member call. */
 static int32_t build_args(jc_member *m, int64_t args, int64_t receiver, int64_t *argv) {
   int32_t n = 0;

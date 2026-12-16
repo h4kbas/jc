@@ -272,6 +272,24 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 	if strings.HasPrefix(kind, "ser_const_") {
 		return kind[len("ser_const_"):], nil
 	}
+	if strings.HasPrefix(kind, "locale_") {
+		return l.callRet("i64", "jc_locale_const", llvm.Arg{Type: "i32", Val: kind[7:]}), nil
+	}
+	if strings.HasPrefix(kind, "category_") {
+		return l.callRet("i64", "jc_locale_category", llvm.Arg{Type: "i32", Val: kind[9:]}), nil
+	}
+	if strings.HasPrefix(kind, "lit_") {
+		return kind[4:], nil
+	}
+	if kind == "rb_fmt_class" {
+		return l.callRet("i64", "jc_rb_format_class"), nil
+	}
+	if kind == "rb_fmt_properties" {
+		return l.callRet("i64", "jc_rb_format_properties"), nil
+	}
+	if kind == "rb_fmt_default" {
+		return l.callRet("i64", "jc_rb_format_default"), nil
+	}
 	if strings.HasPrefix(kind, "month_") {
 		return l.callRet("i64", "jc_month_of", llvm.Arg{Type: "i32", Val: kind[6:]}), nil
 	}

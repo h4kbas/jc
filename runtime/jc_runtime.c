@@ -709,6 +709,9 @@ static int builtin_implements(jc_class *k, jc_class *iface) {
     return seq || cmpable || strcmp(i, "java/lang/Appendable") == 0;
   }
   if (strcmp(c, "java/nio/charset/Charset") == 0) return cmpable;
+  if (strcmp(c, "java/text/Collator") == 0 || strcmp(c, "java/text/RuleBasedCollator") == 0) {
+    return strcmp(i, "java/util/Comparator") == 0;
+  }
   if (strcmp(c, "java/lang/StringBuilder") == 0 || strcmp(c, "java/lang/StringBuffer") == 0) return seq;
   if (strcmp(c, "java/lang/Integer") == 0 || strcmp(c, "java/lang/Long") == 0 ||
       strcmp(c, "java/lang/Short") == 0 || strcmp(c, "java/lang/Byte") == 0 ||
@@ -770,6 +773,10 @@ static int32_t natural_compare(int64_t a, int64_t b);
 static int32_t w_cmp_natural(int64_t self, int64_t a, int64_t b) {
   (void)self;
   return natural_compare(a, b);
+}
+
+static int32_t w_cmp_collator(int64_t self, int64_t a, int64_t b) {
+  return jc_collator_compare(self, a, b);
 }
 
 static int32_t w_cmp_reverse(int64_t self, int64_t a, int64_t b) {
@@ -1027,6 +1034,9 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
   if (strcmp(in, "java/util/Comparator") == 0 && strcmp(name, "compare") == 0) {
     if (strcmp(k->name, "java/util/Collections$ReverseComparator") == 0) return (void *)w_cmp_reverse;
     if (strcmp(k->name, "java/util/Collections$NaturalComparator") == 0) return (void *)w_cmp_natural;
+    if (strcmp(k->name, "java/text/Collator") == 0 || strcmp(k->name, "java/text/RuleBasedCollator") == 0) {
+      return (void *)w_cmp_collator;
+    }
   }
   if (strcmp(in, "java/util/Map$Entry") == 0) {
     if (strcmp(name, "getKey") == 0) return (void *)w_entry_getKey;
@@ -1582,12 +1592,6 @@ int64_t jc_str_toLowerCase(int64_t s) {
 
 int64_t jc_str_toLowerCase_locale(int64_t s, int64_t loc) { (void)loc; return jc_str_toLowerCase(s); }
 int64_t jc_str_toUpperCase_locale(int64_t s, int64_t loc) { (void)loc; return jc_str_toUpperCase(s); }
-
-int64_t jc_locale_root(void) {
-  static int64_t v;
-  if (!v) v = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/util/Locale"));
-  return v;
-}
 
 int64_t jc_str_toUpperCase(int64_t s) {
   jc_string *str = as_str(s);
@@ -4123,6 +4127,12 @@ int64_t jc_obj_toString(int64_t o) {
   if (strcmp(obj->klass->name, "java/io/ObjectStreamField") == 0) return jc_ser_field_toString(o);
   if (strcmp(obj->klass->name, "java/time/Month") == 0) return jc_month_name(o);
   if (strcmp(obj->klass->name, "java/time/DayOfWeek") == 0) return jc_dow_name(o);
+  if (strcmp(obj->klass->name, "java/util/Locale") == 0) return jc_locale_toString(o);
+  if (strcmp(obj->klass->name, "java/util/Locale$Builder") == 0) return jc_locale_builder_toString(o);
+  if (strcmp(obj->klass->name, "java/util/Currency") == 0) return jc_currency_toString(o);
+  if (strcmp(obj->klass->name, "java/util/Calendar") == 0 ||
+      strcmp(obj->klass->name, "java/util/GregorianCalendar") == 0) return jc_calendar_toString(o);
+  if (strcmp(obj->klass->name, "java/util/TimeZone") == 0) return jc_timezone_getID(o);
   // vtable slot 0 is reserved for toString.
   if (obj->klass->vtable_len > 0 && obj->klass->vtable && obj->klass->vtable[0]) {
     int64_t (*fn)(int64_t) = (int64_t (*)(int64_t))obj->klass->vtable[0];
