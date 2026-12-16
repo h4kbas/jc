@@ -460,7 +460,37 @@ int64_t jc_sockopt_get_fd(int32_t fd, int32_t id) {
 
 /* ------------------------------------------------------------- shared net */
 
-int32_t jc_net_resolve(const char *host, char *buf, int32_t len) {
+/* jc_net_format_bytes renders an IPv4 or IPv6 address in the same form as
+ * the JDK's InetAddress.getHostAddress (eight uncompressed IPv6 groups). */
+void jc_net_format_bytes(const uint8_t *bytes, int32_t len, char *buf, int32_t cap) {
+  if (len == 4) {
+    snprintf(buf, (size_t)cap, "%u.%u.%u.%u", bytes[0], bytes[1], bytes[2], bytes[3]);
+    return;
+  }
+  if (len == 16) {
+    /* IPv4-mapped IPv6 address formats as IPv4. */
+    int mapped = 1;
+    for (int i = 0; i < 10; i++)
+      if (bytes[i] != 0) mapped = 0;
+    if (mapped && bytes[10] == 0xff && bytes[11] == 0xff) {
+      snprintf(buf, (size_t)cap, "%u.%u.%u.%u", bytes[12], bytes[13], bytes[14], bytes[15]);
+      return;
+    }
+    size_t at = 0;
+    for (int i = 0; i < 8; i++) {
+      unsigned v = ((unsigned)bytes[i * 2] << 8) | (unsigned)bytes[i * 2 + 1];
+      if (at + 8 < (size_t)cap) {
+        at += (size_t)snprintf(buf + at, (size_t)cap - at, "%s%x", i == 0 ? "" : ":", v);
+      }
+    }
+    buf[at] = '\0';
+    return;
+  }
+  if (cap > 0) buf[0] = '\0';
+}
+
+int32_t jc_net_resolve_bytes(const char *host, uint8_t *out, int32_t *outLen, int32_t *family) {
+  if (host == NULL) return 0;
   struct addrinfo hints;
   memset(&hints, 0, sizeof hints);
   hints.ai_family = AF_UNSPEC;
@@ -468,12 +498,85 @@ int32_t jc_net_resolve(const char *host, char *buf, int32_t len) {
   struct addrinfo *res = NULL;
   if (getaddrinfo(host, NULL, &hints, &res) != 0 || res == NULL) return 0;
   int ok = 0;
-  if (getnameinfo(res->ai_addr, (socklen_t)res->ai_addrlen, buf, (socklen_t)len, NULL, 0,
-                  NI_NUMERICHOST) == 0) {
-    ok = 1;
+  for (struct addrinfo *ai = res; ai != NULL; ai = ai->ai_next) {
+    if (ai->ai_family == AF_INET) {
+      struct sockaddr_in *sin = (struct sockaddr_in *)ai->ai_addr;
+      memcpy(out, &sin->sin_addr, 4);
+      *outLen = 4;
+      *family = AF_INET;
+      ok = 1;
+      break;
+    }
+    if (ai->ai_family == AF_INET6) {
+      struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)ai->ai_addr;
+      uint8_t *b = (uint8_t *)&sin6->sin6_addr;
+      int mapped = 1;
+      for (int i = 0; i < 10; i++)
+        if (b[i] != 0) mapped = 0;
+      if (mapped && b[10] == 0xff && b[11] == 0xff) {
+        memcpy(out, b + 12, 4);
+        *outLen = 4;
+        *family = AF_INET;
+      } else {
+        memcpy(out, b, 16);
+        *outLen = 16;
+        *family = AF_INET6;
+      }
+      ok = 1;
+      break;
+    }
   }
   freeaddrinfo(res);
   return ok;
+}
+
+int32_t jc_net_resolve_all(const char *host, char out[][128], int32_t max) {
+  if (host == NULL || max <= 0) return 0;
+  struct addrinfo hints;
+  memset(&hints, 0, sizeof hints);
+  hints.ai_family = AF_UNSPEC;
+  hints.ai_socktype = SOCK_STREAM;
+  struct addrinfo *res = NULL;
+  if (getaddrinfo(host, NULL, &hints, &res) != 0 || res == NULL) return 0;
+  int32_t count = 0;
+  for (struct addrinfo *ai = res; ai != NULL && count < max; ai = ai->ai_next) {
+    uint8_t bytes[16];
+    int32_t blen = 0;
+    if (ai->ai_family == AF_INET) {
+      struct sockaddr_in *sin = (struct sockaddr_in *)ai->ai_addr;
+      memcpy(bytes, &sin->sin_addr, 4);
+      blen = 4;
+    } else if (ai->ai_family == AF_INET6) {
+      struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)ai->ai_addr;
+      memcpy(bytes, &sin6->sin6_addr, 16);
+      blen = 16;
+    } else {
+      continue;
+    }
+    char buf[128];
+    jc_net_format_bytes(bytes, blen, buf, (int32_t)sizeof buf);
+    int dup = 0;
+    for (int32_t i = 0; i < count; i++)
+      if (strcmp(out[i], buf) == 0) dup = 1;
+    if (!dup) {
+      snprintf(out[count], 128, "%s", buf);
+      count++;
+    }
+  }
+  freeaddrinfo(res);
+  return count;
+}
+
+/* jc_net_resolve fills buf with the numeric form of host, or returns 0. */
+int32_t jc_net_resolve(const char *host, char *buf, int32_t len) {
+  uint8_t bytes[16];
+  int32_t blen = 0, family = 0;
+  if (!jc_net_resolve_bytes(host, bytes, &blen, &family)) return 0;
+  char tmp[128];
+  jc_net_format_bytes(bytes, blen, tmp, (int32_t)sizeof tmp);
+  if ((int32_t)strlen(tmp) + 1 > len) return 0;
+  strcpy(buf, tmp);
+  return 1;
 }
 
 int jc_net_connect(const char *host, int port) {
@@ -1173,13 +1276,41 @@ static void apply_server_options(jc_serversocket *s) {
 
 static void server_bind_bytes(jc_serversocket *s, int32_t family, const unsigned char *bytes,
                               int32_t port, int32_t backlog) {
-  jc_sock fd = socket(family == 4 ? AF_INET : AF_INET6, SOCK_STREAM, 0);
+  int dual = 0;
+  int wildcard = family == 4;
+  if (wildcard) {
+    for (int i = 0; i < 4; i++) if (bytes[i] != 0) wildcard = 0;
+  }
+  jc_sock fd = INVALID_SOCKET;
+#ifdef AF_INET6
+  if (wildcard) {
+    fd = socket(AF_INET6, SOCK_STREAM, 0);
+    if (fd != INVALID_SOCKET) {
+      dual = 1;
+#ifdef IPV6_V6ONLY
+      int off = 0;
+      setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, (const char *)&off, sizeof off);
+#endif
+    }
+  }
+#endif
+  if (fd == INVALID_SOCKET) fd = socket(family == 4 ? AF_INET : AF_INET6, SOCK_STREAM, 0);
   if (fd == INVALID_SOCKET) { throw_net("cannot create server socket"); return; }
   s->fd = fd;
   s->family = family;
   apply_server_options(s);
   struct sockaddr_storage ss;
-  socklen_t len = make_sockaddr(family, bytes, port, 0, &ss);
+  socklen_t len;
+  if (dual) {
+    struct sockaddr_in6 *a6 = (struct sockaddr_in6 *)&ss;
+    memset(&ss, 0, sizeof ss);
+    a6->sin6_family = AF_INET6;
+    a6->sin6_addr = in6addr_any;
+    a6->sin6_port = htons((unsigned short)port);
+    len = sizeof *a6;
+  } else {
+    len = make_sockaddr(family, bytes, port, 0, &ss);
+  }
   if (bind(fd, (struct sockaddr *)&ss, len) != 0) {
     JC_SOCK_CLOSE(fd);
     s->fd = INVALID_SOCKET;
@@ -1197,7 +1328,12 @@ static void server_bind_bytes(jc_serversocket *s, int32_t family, const unsigned
   socklen_t gl = sizeof got;
   if (getsockname(fd, (struct sockaddr *)&got, &gl) == 0) {
     s->port = sockaddr_port((struct sockaddr *)&got);
-    s->localAddr = inet_from_sockaddr((struct sockaddr *)&got);
+    if (dual) {
+      unsigned char z4[4] = {0, 0, 0, 0};
+      s->localAddr = jc_inet_make_bytes(4, z4, 4, NULL);
+    } else {
+      s->localAddr = inet_from_sockaddr((struct sockaddr *)&got);
+    }
   } else {
     s->port = port;
   }

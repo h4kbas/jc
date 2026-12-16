@@ -113,6 +113,7 @@ typedef struct jc_class {
   int32_t _pad2;
   void (*init)(void);         /* class initialiser body, else NULL */
   void *fill_in_stack_trace; /* compiled override of Throwable.fillInStackTrace, else NULL */
+  uint64_t class_hash;       /* FNV-1a of the class-file bytes, 0 if none */
   int32_t access_flags;      /* class-file/InnerClasses access flags */
   int32_t has_inner;         /* has an InnerClasses entry for this class */
   int32_t has_enclosing_method; /* EnclosingMethod attribute present */
@@ -457,6 +458,58 @@ int64_t jc_double_bits(int64_t bits);
 int32_t jc_float_compare(int64_t a, int64_t b);
 int32_t jc_double_compare(int64_t a, int64_t b);
 int64_t jc_class_getName(jc_class *k);
+int32_t jc_is_class_ptr(int64_t p);
+int32_t jc_class_should_initialize(jc_class *k);
+
+/* Unsafe / raw memory / synchronization primitives */
+int64_t jc_unsafe_sun_getUnsafe(void);
+int64_t jc_unsafe_internal_getUnsafe(void);
+int64_t jc_unsafe_theUnsafe_slot(int64_t cls);
+int64_t jc_unsafe_getObj(int64_t obj, int64_t off, int32_t kind);
+void jc_unsafe_putObj(int64_t obj, int64_t off, int64_t v, int32_t kind);
+int64_t jc_unsafe_getRaw(int64_t addr, int32_t kind);
+void jc_unsafe_putRaw(int64_t addr, int64_t v, int32_t kind);
+int32_t jc_unsafe_casObj(int64_t obj, int64_t off, int64_t expect, int64_t update, int32_t kind);
+int64_t jc_unsafe_casExchangeObj(int64_t obj, int64_t off, int64_t expect, int64_t update, int32_t kind);
+int64_t jc_unsafe_getAndSetObj(int64_t obj, int64_t off, int64_t v, int32_t kind);
+int64_t jc_unsafe_getAndAddObj(int64_t obj, int64_t off, int64_t delta, int32_t kind);
+int64_t jc_unsafe_bitwiseObj(int64_t obj, int64_t off, int64_t v, int32_t kind, int32_t op);
+int64_t jc_unsafe_objectFieldOffset(int64_t field);
+int64_t jc_unsafe_objectFieldOffsetName(int64_t cls, int64_t name);
+int64_t jc_unsafe_staticFieldOffset(int64_t field);
+int64_t jc_unsafe_staticFieldBase(int64_t field);
+int32_t jc_unsafe_shouldBeInitialized(int64_t cls);
+void jc_unsafe_ensureClassInitialized(int64_t cls);
+int32_t jc_unsafe_arrayBaseOffset(int64_t cls);
+int32_t jc_unsafe_arrayIndexScale(int64_t cls);
+int32_t jc_unsafe_addressSize(void);
+int32_t jc_unsafe_pageSize(void);
+int32_t jc_unsafe_dataCacheLineFlushSize(void);
+int32_t jc_unsafe_isWritebackEnabled(void);
+int64_t jc_unsafe_dataCacheLineAlignDown(int64_t addr);
+int64_t jc_unsafe_allocateInstance(int64_t cls);
+int64_t jc_unsafe_allocateUninitializedArray(int64_t cls, int32_t len);
+void jc_unsafe_throwException(int64_t obj);
+int64_t jc_unsafe_allocateMemory(int64_t n);
+int64_t jc_unsafe_reallocateMemory(int64_t p, int64_t n);
+void jc_unsafe_freeMemory(int64_t p);
+void jc_unsafe_setMemoryObj(int64_t obj, int64_t off, int64_t len, int32_t val);
+void jc_unsafe_setMemoryRaw(int64_t addr, int64_t len, int32_t val);
+void jc_unsafe_copyMemoryObj(int64_t src, int64_t src_off, int64_t dst, int64_t dst_off, int64_t len);
+void jc_unsafe_copyMemoryRaw(int64_t src, int64_t dst, int64_t len);
+void jc_unsafe_copySwapMemoryObj(int64_t src, int64_t src_off, int64_t dst, int64_t dst_off, int64_t len, int64_t elem);
+void jc_unsafe_copySwapMemoryRaw(int64_t src, int64_t dst, int64_t len, int64_t elem);
+int64_t jc_unsafe_defineClass(int64_t name, int64_t bytes, int32_t off, int32_t len, int64_t loader, int64_t pd);
+int64_t jc_unsafe_getUncompressedObject(int64_t addr);
+int32_t jc_unsafe_getLoadAverage(int64_t arr, int32_t len);
+void jc_unsafe_park(int32_t is_absolute, int64_t time);
+void jc_unsafe_unpark(int64_t thread);
+void jc_unsafe_loadFence(void);
+void jc_unsafe_storeFence(void);
+void jc_unsafe_fullFence(void);
+int64_t jc_unsafe_getUnaligned(int64_t obj, int64_t off, int32_t be, int32_t kind);
+void jc_unsafe_putUnaligned(int64_t obj, int64_t off, int64_t v, int32_t be, int32_t kind);
+int32_t jc_unsafe_neg1(void);
 int32_t jc_class_isInstance(jc_class *k, int64_t o);
 int32_t jc_class_isAssignableFrom(jc_class *k, jc_class *sub);
 int64_t jc_throwable_to_string(int64_t o);
@@ -1835,9 +1888,7 @@ int64_t jc_file_get_separator(int64_t f);
 int32_t jc_file_get_separator_char(int64_t f);
 int64_t jc_file_get_pathSeparator(int64_t f);
 int32_t jc_file_get_pathSeparator_char(int64_t f);
-int64_t jc_uri_from_string(int64_t s);
 void jc_uri_init(int64_t o, int64_t s);
-int64_t jc_uri_to_string(int64_t o);
 int64_t jc_uri_getScheme(int64_t o);
 int64_t jc_uri_getPath(int64_t o);
 int64_t jc_uri_getRawPath(int64_t o);
@@ -2029,6 +2080,53 @@ int64_t jc_base64_decoder(int32_t url);
 int64_t jc_base64_encode(int64_t enc, int64_t arr);
 int64_t jc_base64_encodeString(int64_t enc, int64_t arr);
 int64_t jc_base64_decode(int64_t dec, int64_t text);
+
+/* java.net URL/URI/handlers and extended network helpers */
+void jc_net_format_bytes(const uint8_t *bytes, int32_t len, char *buf, int32_t cap);
+int32_t jc_net_resolve_bytes(const char *host, uint8_t *out, int32_t *outLen, int32_t *family);
+int32_t jc_net_resolve_all(const char *host, char out[][128], int32_t max);
+int64_t jc_inet_new(const char *host, const char *numeric);
+int64_t jc_inet_getAllByName(int64_t name);
+int64_t jc_inet_getByAddress_host(int64_t host, int64_t addrArr);
+int64_t jc_inet_getLoopbackAddress(void);
+int64_t jc_inet_getCanonicalHostName(int64_t addr);
+int64_t jc_inet_getAddress(int64_t addr);
+int32_t jc_inet_isAnyLocalAddress(int64_t addr);
+int32_t jc_inet_isLinkLocalAddress(int64_t addr);
+int32_t jc_inet_isSiteLocalAddress(int64_t addr);
+int32_t jc_inet_isMulticastAddress(int64_t addr);
+int32_t jc_inet_isReachable(int64_t addr, int32_t timeout);
+int32_t jc_inet_equals(int64_t a, int64_t b);
+int64_t jc_isaddr_createUnresolved(int64_t host, int32_t port);
+int64_t jc_url_getUserInfo(int64_t url);
+int64_t jc_url_toExternalForm(int64_t url);
+int64_t jc_url_toURI(int64_t url);
+int64_t jc_url_getContentClass(int64_t url, int64_t classes);
+int64_t jc_conn_getContentClass(int64_t conn, int64_t classes);
+int64_t jc_conn_getJarFile(int64_t conn);
+int64_t jc_conn_getJarFileURL(int64_t conn);
+int64_t jc_conn_getEntryName(int64_t conn);
+int64_t jc_conn_getJarEntry(int64_t conn);
+int64_t jc_conn_getManifest(int64_t conn);
+int64_t jc_conn_getCertificates(int64_t conn);
+int64_t jc_file_toURI(int64_t file);
+int64_t jc_file_toURL(int64_t file);
+int64_t jc_uri_parse_new(int64_t spec);
+int64_t jc_uri_toURL(int64_t uri);
+int64_t jc_uri_toString(int64_t uri);
+int64_t jc_httpcookie_toString(int64_t cookie);
+int64_t jc_networkinterface_toString(int64_t ni);
+int64_t jc_interfaceaddress_toString(int64_t ia);
+int64_t jc_jar_entry_for(int64_t jarObj, int64_t nameStr);
+int64_t jc_zip_read_entry_bytes(int64_t pathStr, int64_t entryStr);
+int32_t jc_cookiehandler_has_default(void);
+int64_t jc_cookiehandler_get_for(int64_t urlObj, int64_t requestHeaders);
+void jc_cookiehandler_put_for(int64_t urlObj, int64_t responseHeaders);
+int64_t jc_auth_basic_response(int64_t urlObj, int32_t proxy, int64_t authHeader);
+int64_t jc_auth_cached_header(int64_t urlObj, int32_t proxy);
+int32_t jc_proxyselector_custom_active(void);
+int64_t jc_proxyselector_select_for(int64_t urlObj);
+void jc_proxyselector_connect_failed_for(int64_t urlObj, int64_t hostObj, int32_t port);
 
 /* java.net InetAddress / URL / HTTP client */
 int64_t jc_inet_getByName(int64_t name);

@@ -276,7 +276,41 @@ static int64_t find_method(jc_class *cls, const char *name, int32_t nargs, int32
   return 0;
 }
 
+static int64_t unsafe_make_field(jc_class *cls, const char *name) {
+  if (cls == NULL || cls->name == NULL) return 0;
+  const char *decl = NULL;
+  const char *desc = NULL;
+  if (strcmp(cls->name, "sun/misc/Unsafe") == 0) {
+    if (strcmp(name, "theUnsafe") == 0) {
+      decl = "sun/misc/Unsafe";
+      desc = "Lsun/misc/Unsafe;";
+    } else if (strcmp(name, "theInternalUnsafe") == 0) {
+      decl = "jdk/internal/misc/Unsafe";
+      desc = "Ljdk/internal/misc/Unsafe;";
+    }
+  } else if (strcmp(cls->name, "jdk/internal/misc/Unsafe") == 0) {
+    if (strcmp(name, "theUnsafe") == 0) {
+      decl = "jdk/internal/misc/Unsafe";
+      desc = "Ljdk/internal/misc/Unsafe;";
+    }
+  }
+  if (decl == NULL) return 0;
+  jc_class *declcls = jc_class_for_name(decl);
+  if (declcls == NULL) return 0;
+  jc_member *m = (jc_member *)GC_MALLOC(sizeof(jc_member));
+  memset(m, 0, sizeof *m);
+  m->kind = 2;
+  m->access = 0x001A; /* private static final */
+  m->cls = cls;
+  m->name = name;
+  m->desc = desc;
+  m->addr = jc_unsafe_theUnsafe_slot((int64_t)(intptr_t)declcls);
+  return member_new("java/lang/reflect/Field", m);
+}
+
 static int64_t find_field(jc_class *cls, const char *name, int32_t supers) {
+  int64_t uf = unsafe_make_field(cls, name);
+  if (uf != 0) return uf;
   for (jc_class *c = cls; c != NULL; c = c->super) {
     const jc_reflect_class *rc = find_class(c);
     if (rc != NULL) {
@@ -388,7 +422,18 @@ int64_t jc_reflect_getConstructors(int64_t cls) {
 
 int64_t jc_reflect_getDeclaredFields(int64_t cls) {
   if (cls == 0) jc_throw_null();
-  const jc_reflect_class *rc = find_class((jc_class *)(intptr_t)cls);
+  jc_class *uk = (jc_class *)(intptr_t)cls;
+  if (uk->name != NULL && strcmp(uk->name, "sun/misc/Unsafe") == 0) {
+    int64_t items[2];
+    items[0] = unsafe_make_field(uk, "theUnsafe");
+    items[1] = unsafe_make_field(uk, "theInternalUnsafe");
+    return member_array("[Ljava/lang/reflect/Field;", items, 2);
+  }
+  if (uk->name != NULL && strcmp(uk->name, "jdk/internal/misc/Unsafe") == 0) {
+    int64_t item = unsafe_make_field(uk, "theUnsafe");
+    return member_array("[Ljava/lang/reflect/Field;", &item, 1);
+  }
+  const jc_reflect_class *rc = find_class(uk);
   if (rc == NULL) return member_array("[Ljava/lang/reflect/Field;", NULL, 0);
   int64_t *items = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)(rc->fcount > 0 ? rc->fcount : 1));
   int32_t n = 0;
@@ -1268,6 +1313,42 @@ int32_t jc_reflect_has_instance_method(jc_class *k, const char *name) {
     if (!rm->ctor && strcmp(rm->name, name) == 0) return 1;
   }
   return 0;
+}
+
+int64_t jc_unsafe_objectFieldOffset(int64_t field) {
+  jc_member *m = member_of(field);
+  if (m->kind != 2 || (m->access & 0x0008) != 0)
+    throw_reflective("java/lang/IllegalArgumentException", "not an instance field");
+  return (int64_t)m->offset;
+}
+
+int64_t jc_unsafe_objectFieldOffsetName(int64_t cls, int64_t name) {
+  if (cls == 0 || name == 0) jc_throw_null();
+  int64_t field = find_field((jc_class *)(intptr_t)cls, to_utf8(name), 0);
+  if (field == 0) {
+    throw_reflective("java/lang/InternalError", NULL);
+    return 0;
+  }
+  jc_member *m = member_of(field);
+  if (m->kind != 2)
+    throw_reflective("java/lang/IllegalArgumentException", "not a field");
+  if ((m->access & 0x0008) != 0)
+    return jc_unsafe_staticFieldOffset(field);
+  return jc_unsafe_objectFieldOffset(field);
+}
+
+int64_t jc_unsafe_staticFieldOffset(int64_t field) {
+  jc_member *m = member_of(field);
+  if (m->kind != 2 || (m->access & 0x0008) == 0)
+    throw_reflective("java/lang/IllegalArgumentException", "not a static field");
+  return m->addr;
+}
+
+int64_t jc_unsafe_staticFieldBase(int64_t field) {
+  jc_member *m = member_of(field);
+  if (m->kind != 2 || (m->access & 0x0008) == 0)
+    throw_reflective("java/lang/IllegalArgumentException", "not a static field");
+  return (int64_t)(intptr_t)m->cls;
 }
 
 /* Reflection helpers used by the object serialization runtime. */

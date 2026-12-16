@@ -59,6 +59,8 @@ type ClassInfo struct {
 	// call site. It has no class file but carries a hand-written method.
 	Synthetic bool
 	SynFields []SynField
+	// Hash is the FNV-1a hash of the class-file bytes for classpath classes.
+	Hash uint64
 }
 
 // SynField is one captured-value field of a synthetic closure class.
@@ -171,6 +173,9 @@ var coreClasses = []string{
 	"java/lang/RuntimeException",
 	"java/lang/Error",
 	"java/lang/LinkageError",
+	"java/lang/ClassFormatError",
+	"java/lang/VirtualMachineError",
+	"java/lang/InternalError",
 	"java/lang/ExceptionInInitializerError",
 	"java/lang/NoClassDefFoundError",
 	"java/lang/NullPointerException",
@@ -192,6 +197,8 @@ var coreClasses = []string{
 	"java/lang/Thread$UncaughtExceptionHandler",
 	"java/lang/ClassLoader",
 	"java/lang/IllegalThreadStateException",
+	"sun/misc/Unsafe",
+	"jdk/internal/misc/Unsafe",
 }
 
 // builtinIfaces records the interfaces implemented by runtime-defined classes,
@@ -199,6 +206,12 @@ var coreClasses = []string{
 var builtinIfaces = map[string][]string{
 	"java/nio/file/SimpleFileVisitor": {"java/nio/file/FileVisitor"},
 	"java/lang/ThreadGroup":           {"java/lang/Thread$UncaughtExceptionHandler"},
+	"java/net/Authenticator":          {"jc/AuthenticatorHook"},
+	"java/net/CookieHandler":          {"jc/CookieHandlerHook"},
+	"java/net/CookieManager":          {"jc/CookieHandlerHook"},
+	"java/net/ProxySelector":          {"jc/ProxySelectorHook"},
+	"jc/CookieStoreImpl":              {"java/net/CookieStore"},
+	"jc/CookiePolicyImpl":             {"java/net/CookiePolicy"},
 	"java/util/zip/CRC32":             {"java/util/zip/Checksum"},
 	"java/util/zip/Adler32":           {"java/util/zip/Checksum"},
 }
@@ -318,6 +331,21 @@ func (w *World) Load(main string) error {
 		}
 	}
 
+	if w.usesUnsafeDefineClass() {
+		for _, name := range w.Loader.ClassNames() {
+			_ = w.load(name)
+		}
+		for i := 0; i < len(w.Order); i++ {
+			ci := w.Classes[w.Order[i]]
+			if ci.CF == nil {
+				continue
+			}
+			for _, name := range referenced(ci.CF) {
+				_ = w.load(name)
+			}
+		}
+	}
+
 	w.annoClasses = map[string]*annoInstance{}
 	w.markSubclasses()
 	w.collectAnnotations()
@@ -339,6 +367,37 @@ func (w *World) Load(main string) error {
 	w.collectIndyInterfaces()
 	w.markMonomorphicInterfaces()
 	return nil
+}
+
+func classBytesHash(data []byte) uint64 {
+	h := uint64(14695981039346656037)
+	for _, b := range data {
+		h ^= uint64(b)
+		h *= 1099511628211
+	}
+	return h
+}
+
+// usesUnsafeDefineClass reports whether the program can define a class from
+// runtime-supplied bytes, in which case the classpath is compiled eagerly.
+func (w *World) usesUnsafeDefineClass() bool {
+	for _, name := range w.Order {
+		ci := w.Classes[name]
+		if ci.CF == nil {
+			continue
+		}
+		for i := 1; i < len(ci.CF.Pool); i++ {
+			if ci.CF.Pool.Tag(uint16(i)) != classfile.TagMethodref {
+				continue
+			}
+			owner, mname, _ := ci.CF.Pool.Member(uint16(i))
+			if (owner == "jdk/internal/misc/Unsafe" || owner == "sun/misc/Unsafe") &&
+				(mname == "defineClass" || mname == "defineClass0") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // usesProxy reports whether any loaded class calls Proxy.newProxyInstance.
@@ -529,6 +588,9 @@ func (w *World) load(name string) error {
 	}
 	ci.CF = cf
 	ci.IsIface = cf.IsInterface()
+	if raw, ok := w.Loader.RawBytes(name); ok {
+		ci.Hash = classBytesHash(raw)
+	}
 	w.Order = append(w.Order, name)
 	return w.finish(ci)
 }

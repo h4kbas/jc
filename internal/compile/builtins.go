@@ -319,9 +319,26 @@ func init() {
 		"java/nio/channels/SocketChannel":                             {Name: "java/nio/channels/SocketChannel", Super: "java/lang/Object", Size: 16},
 		"java/nio/channels/ServerSocketChannel":                       {Name: "java/nio/channels/ServerSocketChannel", Super: "java/lang/Object", Size: 16},
 		"java/nio/channels/SelectableChannel":                         {Name: "java/nio/channels/SelectableChannel", Super: "java/lang/Object", Size: 16},
+		"java/net/URISyntaxException":                                 {Name: "java/net/URISyntaxException", Super: "java/lang/Exception", Size: 64},
 		"java/net/URL":                                                {Name: "java/net/URL", Super: "java/lang/Object", Size: 16},
+		"java/net/URLStreamHandler":                                   {Name: "java/net/URLStreamHandler", Super: "java/lang/Object", Size: 16},
 		"java/net/URLConnection":                                      {Name: "java/net/URLConnection", Super: "java/lang/Object", Size: 16},
 		"java/net/HttpURLConnection":                                  {Name: "java/net/HttpURLConnection", Super: "java/net/URLConnection", Size: 16},
+		"java/net/JarURLConnection":                                   {Name: "java/net/JarURLConnection", Super: "java/net/URLConnection", Size: 16},
+		"sun/net/www/protocol/file/FileURLConnection":                 {Name: "sun/net/www/protocol/file/FileURLConnection", Super: "java/net/URLConnection", Size: 16},
+		"sun/net/www/protocol/jar/JarURLConnection":                   {Name: "sun/net/www/protocol/jar/JarURLConnection", Super: "java/net/JarURLConnection", Size: 16},
+		"sun/net/www/protocol/jrt/JavaRuntimeURLConnection":           {Name: "sun/net/www/protocol/jrt/JavaRuntimeURLConnection", Super: "java/net/URLConnection", Size: 16},
+		"java/net/IDN":                                                {Name: "java/net/IDN", Super: "java/lang/Object", Size: 8},
+		"java/net/PasswordAuthentication":                             {Name: "java/net/PasswordAuthentication", Super: "java/lang/Object", Size: 24},
+		"java/net/Authenticator":                                      {Name: "java/net/Authenticator", Super: "java/lang/Object", Size: 16},
+		"java/net/Authenticator$RequestorType":                        {Name: "java/net/Authenticator$RequestorType", Super: "java/lang/Enum", Size: 24},
+		"java/net/CookieHandler":                                      {Name: "java/net/CookieHandler", Super: "java/lang/Object", Size: 16},
+		"java/net/CookieManager":                                      {Name: "java/net/CookieManager", Super: "java/net/CookieHandler", Size: 16},
+		"jc/CookieStoreImpl":                                          {Name: "jc/CookieStoreImpl", Super: "java/lang/Object", Size: 16},
+		"jc/CookiePolicyImpl":                                         {Name: "jc/CookiePolicyImpl", Super: "java/lang/Object", Size: 16},
+		"java/net/HttpCookie":                                         {Name: "java/net/HttpCookie", Super: "java/lang/Object", Size: 16},
+		"java/net/ProxySelector":                                      {Name: "java/net/ProxySelector", Super: "java/lang/Object", Size: 16},
+		"jc/ProxySelectorImpl":                                        {Name: "jc/ProxySelectorImpl", Super: "java/net/ProxySelector", Size: 24},
 		"java/net/ProtocolException":                                  {Name: "java/net/ProtocolException", Super: "java/io/IOException", Size: 24},
 		"java/net/Proxy":                                              {Name: "java/net/Proxy", Super: "java/lang/Object", Size: 16},
 		"java/net/Proxy$Type":                                         {Name: "java/net/Proxy$Type", Super: "java/lang/Enum", Size: 24},
@@ -481,6 +498,20 @@ func init() {
 		"java/util/Set": {Name: "java/util/Set", Super: "java/lang/Object", Size: 24, IsIface: true,
 			Methods: [][2]string{{"size", "()I"}, {"isEmpty", "()Z"}, {"contains", "(Ljava/lang/Object;)Z"},
 				{"add", "(Ljava/lang/Object;)Z"}, {"remove", "(Ljava/lang/Object;)Z"}, {"clear", "()V"}}},
+		"java/net/CookiePolicy": {Name: "java/net/CookiePolicy", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"shouldAccept", "(Ljava/net/URI;Ljava/net/HttpCookie;)Z"}}},
+		"java/net/CookieStore": {Name: "java/net/CookieStore", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"add", "(Ljava/net/URI;Ljava/net/HttpCookie;)V"},
+				{"get", "(Ljava/net/URI;)Ljava/util/List;"}, {"getCookies", "()Ljava/util/List;"},
+				{"remove", "(Ljava/net/URI;Ljava/net/HttpCookie;)Z"}, {"removeAll", "()V"}}},
+		"jc/AuthenticatorHook": {Name: "jc/AuthenticatorHook", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"getPasswordAuthentication", "()Ljava/net/PasswordAuthentication;"}}},
+		"jc/CookieHandlerHook": {Name: "jc/CookieHandlerHook", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"get", "(Ljava/net/URI;Ljava/util/Map;)Ljava/util/Map;"},
+				{"put", "(Ljava/net/URI;Ljava/util/Map;)V"}}},
+		"jc/ProxySelectorHook": {Name: "jc/ProxySelectorHook", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"select", "(Ljava/net/URI;)Ljava/util/List;"},
+				{"connectFailed", "(Ljava/net/URI;Ljava/net/SocketAddress;Ljava/io/IOException;)V"}}},
 	} {
 		builtinDefs[name] = def
 	}
@@ -492,6 +523,8 @@ var builtinDefs = map[string]builtinDef{
 	"java/lang/StringBuilder":               {Name: "java/lang/StringBuilder", Super: "java/lang/Object", Size: 24},
 	"java/lang/StringBuffer":                {Name: "java/lang/StringBuffer", Super: "java/lang/Object", Size: 24},
 	"java/lang/Class":                       {Name: "java/lang/Class", Super: "java/lang/Object", Size: 8},
+	"sun/misc/Unsafe":                       {Name: "sun/misc/Unsafe", Super: "java/lang/Object", Size: 8},
+	"jdk/internal/misc/Unsafe":              {Name: "jdk/internal/misc/Unsafe", Super: "java/lang/Object", Size: 8},
 	"java/io/PrintStream":                   {Name: "java/io/PrintStream", Super: "java/io/FilterOutputStream", Size: 16},
 	"java/lang/System":                      {Name: "java/lang/System", Super: "java/lang/Object", Size: 8},
 	"java/lang/Runtime":                     {Name: "java/lang/Runtime", Super: "java/lang/Object", Size: 8},
@@ -509,6 +542,9 @@ var builtinDefs = map[string]builtinDef{
 	"java/lang/Exception":                   {Name: "java/lang/Exception", Super: "java/lang/Throwable", Size: 24},
 	"java/lang/Error":                       {Name: "java/lang/Error", Super: "java/lang/Throwable", Size: 24},
 	"java/lang/LinkageError":                {Name: "java/lang/LinkageError", Super: "java/lang/Error", Size: 24},
+	"java/lang/ClassFormatError":            {Name: "java/lang/ClassFormatError", Super: "java/lang/LinkageError", Size: 24},
+	"java/lang/VirtualMachineError":         {Name: "java/lang/VirtualMachineError", Super: "java/lang/Error", Size: 24},
+	"java/lang/InternalError":               {Name: "java/lang/InternalError", Super: "java/lang/VirtualMachineError", Size: 24},
 	"java/lang/ExceptionInInitializerError": {Name: "java/lang/ExceptionInInitializerError", Super: "java/lang/LinkageError", Size: 24},
 	"java/lang/NoClassDefFoundError":        {Name: "java/lang/NoClassDefFoundError", Super: "java/lang/LinkageError", Size: 24},
 	"java/lang/RuntimeException":            {Name: "java/lang/RuntimeException", Super: "java/lang/Exception", Size: 24},
@@ -639,6 +675,16 @@ func staticFieldIntrinsic(owner, name string) (kind string, ok bool) {
 		return "proxy_type_1", true
 	case "java/net/Proxy$Type.SOCKS":
 		return "proxy_type_2", true
+	case "java/net/Authenticator$RequestorType.SERVER":
+		return "auth_type_0", true
+	case "java/net/Authenticator$RequestorType.PROXY":
+		return "auth_type_1", true
+	case "java/net/CookiePolicy.ACCEPT_ALL":
+		return "cookie_policy_0", true
+	case "java/net/CookiePolicy.ACCEPT_NONE":
+		return "cookie_policy_1", true
+	case "java/net/CookiePolicy.ACCEPT_ORIGINAL_SERVER":
+		return "cookie_policy_2", true
 	case "java/lang/Integer.MAX_VALUE":
 		return "int_max", true
 	case "java/lang/Integer.MIN_VALUE":
@@ -805,6 +851,26 @@ func staticFieldIntrinsic(owner, name string) (kind string, ok bool) {
 		return "rmobj6", true
 	case "java/math/RoundingMode.UNNECESSARY":
 		return "rmobj7", true
+	}
+	if owner == "sun/misc/Unsafe" || owner == "jdk/internal/misc/Unsafe" {
+		switch name {
+		case "INVALID_FIELD_OFFSET":
+			return "lit_-1", true
+		case "ARRAY_BOOLEAN_BASE_OFFSET", "ARRAY_BYTE_BASE_OFFSET", "ARRAY_SHORT_BASE_OFFSET",
+			"ARRAY_CHAR_BASE_OFFSET", "ARRAY_INT_BASE_OFFSET", "ARRAY_LONG_BASE_OFFSET",
+			"ARRAY_FLOAT_BASE_OFFSET", "ARRAY_DOUBLE_BASE_OFFSET", "ARRAY_OBJECT_BASE_OFFSET":
+			return "lit_16", true
+		case "ARRAY_BOOLEAN_INDEX_SCALE", "ARRAY_BYTE_INDEX_SCALE":
+			return "lit_1", true
+		case "ARRAY_SHORT_INDEX_SCALE", "ARRAY_CHAR_INDEX_SCALE":
+			return "lit_2", true
+		case "ARRAY_INT_INDEX_SCALE", "ARRAY_FLOAT_INDEX_SCALE":
+			return "lit_4", true
+		case "ARRAY_LONG_INDEX_SCALE", "ARRAY_DOUBLE_INDEX_SCALE", "ARRAY_OBJECT_INDEX_SCALE":
+			return "lit_8", true
+		case "ADDRESS_SIZE":
+			return "lit_8", true
+		}
 	}
 	if owner == "java/util/Calendar" || owner == "java/util/GregorianCalendar" {
 		vals := map[string]int{
@@ -3168,7 +3234,8 @@ func buildIntrinsics() map[string]*Intrinsic {
 		"java/nio/ByteBuffer", "java/nio/ByteOrder", "java/util/Base64",
 		"java/util/Base64$Encoder", "java/util/Base64$Decoder", "java/util/ArrayList",
 		"java/io/BufferedReader", "java/io/BufferedWriter", "java/io/File",
-		"java/io/IOException", "java/io/PrintWriter"}
+		"java/io/IOException", "java/io/PrintWriter", "java/net/URI",
+		"java/net/URISyntaxException", "java/net/URL"}
 	nstatic := func(owner, name, desc, sym, ret string, params ...string) {
 		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret, Params: params, Requires: nioReq})
 	}
@@ -3366,19 +3433,6 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/io/File", "toPath", "()Ljava/nio/file/Path;", &Intrinsic{Sym: "jc_file_toPath", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: nioReq})
 	add("java/io/File", "toURI", "()Ljava/net/URI;", &Intrinsic{Sym: "jc_file_toUri", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: nioReq})
 	add("java/io/File", "isAbsolute", "()Z", &Intrinsic{Sym: "jc_file_isAbsolute", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: nioReq})
-
-	// java.net.URI (file URIs used by Path.toUri/Paths.get(URI)).
-	ninst("java/net/URI", "<init>", "(Ljava/lang/String;)V", "jc_uri_init", "void", "i64")
-	nstatic("java/net/URI", "create", "(Ljava/lang/String;)Ljava/net/URI;", "jc_uri_from_string", "i64", "i64")
-	for _, m := range []struct{ name, desc, sym, ret string }{
-		{"toString", "()Ljava/lang/String;", "jc_uri_to_string", "i64"},
-		{"getScheme", "()Ljava/lang/String;", "jc_uri_getScheme", "i64"},
-		{"getPath", "()Ljava/lang/String;", "jc_uri_getPath", "i64"},
-		{"getRawPath", "()Ljava/lang/String;", "jc_uri_getRawPath", "i64"},
-		{"isAbsolute", "()Z", "jc_uri_isAbsolute", "i32"},
-	} {
-		ninst("java/net/URI", m.name, m.desc, m.sym, m.ret)
-	}
 
 	// FileSystem / FileSystems / PathMatcher.
 	nstatic("java/nio/file/FileSystems", "getDefault", "()Ljava/nio/file/FileSystem;", "jc_filesystem_default", "i64")
@@ -3731,13 +3785,26 @@ func buildIntrinsics() map[string]*Intrinsic {
 
 	// InetAddress, URL, proxies and the HTTP client.
 	httpReq := []string{"java/net/InetAddress", "java/net/Inet4Address", "java/net/Inet6Address",
-		"java/net/URL", "java/net/URLConnection",
-		"java/net/HttpURLConnection", "java/net/UnknownHostException",
+		"java/net/URL", "java/net/URI", "java/net/URISyntaxException", "java/net/URLConnection",
+		"java/net/HttpURLConnection", "java/net/JarURLConnection",
+		"sun/net/www/protocol/file/FileURLConnection",
+		"sun/net/www/protocol/jar/JarURLConnection",
+		"sun/net/www/protocol/jrt/JavaRuntimeURLConnection",
+		"java/net/UnknownHostException",
 		"java/net/MalformedURLException", "java/net/ProtocolException",
 		"java/net/Proxy", "java/net/Proxy$Type", "java/net/SocketAddress",
 		"java/net/InetSocketAddress", "java/io/IOException", "java/io/FileNotFoundException",
 		"java/io/InputStream", "java/io/OutputStream", "java/util/HashMap",
-		"java/util/ArrayList", "java/util/List", "java/net/ConnectException"}
+		"java/util/ArrayList", "java/util/List", "java/net/ConnectException",
+		"java/util/jar/JarFile", "java/util/jar/JarEntry", "java/util/zip/ZipEntry",
+		"java/util/jar/Manifest", "java/security/cert/Certificate", "java/util/Enumeration",
+		"java/net/IDN", "java/net/PasswordAuthentication", "java/net/Authenticator",
+		"java/net/Authenticator$RequestorType", "java/net/CookieHandler", "java/net/CookieManager",
+		"java/net/HttpCookie", "java/net/CookieStore", "java/net/CookiePolicy",
+		"jc/CookieStoreImpl", "jc/CookiePolicyImpl", "jc/CookieHandlerHook",
+		"jc/AuthenticatorHook", "java/net/ProxySelector", "jc/ProxySelectorImpl",
+		"jc/ProxySelectorHook", "java/net/NetworkInterface", "java/net/InterfaceAddress",
+		"jc/EntryEnum", "java/lang/IllegalArgumentException"}
 	http := func(owner, name, desc, sym, ret string, params ...string) {
 		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
 			Params: append([]string{"i64"}, params...), Instance: true, Requires: httpReq})
@@ -3793,7 +3860,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	http("java/net/URLConnection", "getInputStream", "()Ljava/io/InputStream;", "jc_conn_getInputStream", "i64")
 	http("java/net/URLConnection", "getOutputStream", "()Ljava/io/OutputStream;", "jc_conn_getOutputStream", "i64")
 	http("java/net/URLConnection", "getContent", "()Ljava/lang/Object;", "jc_conn_getContent", "i64")
-	http("java/net/URLConnection", "getContent", "([Ljava/lang/Class;)Ljava/lang/Object;", "jc_conn_getContent", "i64", "i64")
+	http("java/net/URLConnection", "getContent", "([Ljava/lang/Class;)Ljava/lang/Object;", "jc_conn_getContentClass", "i64", "i64")
 	http("java/net/URLConnection", "getPermission", "()Ljava/security/Permission;", "jc_conn_getPermission", "i64")
 	http("java/net/URLConnection", "connect", "()V", "jc_conn_connect", "void")
 	http("java/net/URLConnection", "disconnect", "()V", "jc_conn_disconnect", "void")
@@ -3859,6 +3926,188 @@ func buildIntrinsics() map[string]*Intrinsic {
 	http("java/net/HttpURLConnection", "setFixedLengthStreamingMode", "(J)V", "jc_conn_setFixedLengthLong", "void", "i64")
 	http("java/net/HttpURLConnection", "setChunkedStreamingMode", "(I)V", "jc_conn_setChunkedStreamingMode", "void", "i32")
 	http("java/net/HttpURLConnection", "usingProxy", "()Z", "jc_conn_usingProxy", "i32")
+
+	// java.net.URI full surface.
+	uriReq := []string{"java/net/URI", "java/net/URISyntaxException", "java/net/URL",
+		"java/net/MalformedURLException", "java/lang/IllegalArgumentException"}
+	uri := func(name, desc, sym, ret string, params ...string) {
+		add("java/net/URI", name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: uriReq})
+	}
+	add("java/net/URI", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_uri_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: uriReq})
+	add("java/net/URI", "<init>", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", &Intrinsic{Sym: "jc_uri_init3", Ret: "void", Params: []string{"i64", "i64", "i64", "i64"}, Instance: true, Requires: uriReq})
+	add("java/net/URI", "<init>", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", &Intrinsic{Sym: "jc_uri_init7", Ret: "void", Params: []string{"i64", "i64", "i64", "i64", "i32", "i64", "i64", "i64"}, Instance: true, Requires: uriReq})
+	add("java/net/URI", "<init>", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", &Intrinsic{Sym: "jc_uri_init4", Ret: "void", Params: []string{"i64", "i64", "i64", "i64", "i64"}, Instance: true, Requires: uriReq})
+	add("java/net/URI", "<init>", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", &Intrinsic{Sym: "jc_uri_init5", Ret: "void", Params: []string{"i64", "i64", "i64", "i64", "i64", "i64"}, Instance: true, Requires: uriReq})
+	add("java/net/URI", "create", "(Ljava/lang/String;)Ljava/net/URI;", &Intrinsic{Sym: "jc_uri_create", Ret: "i64", Params: []string{"i64"}, Requires: uriReq})
+	uri("getScheme", "()Ljava/lang/String;", "jc_uri_getScheme", "i64")
+	uri("getRawSchemeSpecificPart", "()Ljava/lang/String;", "jc_uri_getRawSchemeSpecificPart", "i64")
+	uri("getSchemeSpecificPart", "()Ljava/lang/String;", "jc_uri_getSchemeSpecificPart", "i64")
+	uri("getRawAuthority", "()Ljava/lang/String;", "jc_uri_getRawAuthority", "i64")
+	uri("getAuthority", "()Ljava/lang/String;", "jc_uri_getAuthority", "i64")
+	uri("getRawUserInfo", "()Ljava/lang/String;", "jc_uri_getRawUserInfo", "i64")
+	uri("getUserInfo", "()Ljava/lang/String;", "jc_uri_getUserInfo", "i64")
+	uri("getHost", "()Ljava/lang/String;", "jc_uri_getHost", "i64")
+	uri("getPort", "()I", "jc_uri_getPort", "i32")
+	uri("getRawPath", "()Ljava/lang/String;", "jc_uri_getRawPath", "i64")
+	uri("getPath", "()Ljava/lang/String;", "jc_uri_getPath", "i64")
+	uri("getRawQuery", "()Ljava/lang/String;", "jc_uri_getRawQuery", "i64")
+	uri("getQuery", "()Ljava/lang/String;", "jc_uri_getQuery", "i64")
+	uri("getRawFragment", "()Ljava/lang/String;", "jc_uri_getRawFragment", "i64")
+	uri("getFragment", "()Ljava/lang/String;", "jc_uri_getFragment", "i64")
+	uri("isAbsolute", "()Z", "jc_uri_isAbsolute", "i32")
+	uri("isOpaque", "()Z", "jc_uri_isOpaque", "i32")
+	uri("normalize", "()Ljava/net/URI;", "jc_uri_normalize", "i64")
+	uri("resolve", "(Ljava/net/URI;)Ljava/net/URI;", "jc_uri_resolve_uri", "i64", "i64")
+	uri("resolve", "(Ljava/lang/String;)Ljava/net/URI;", "jc_uri_resolve_str", "i64", "i64")
+	uri("relativize", "(Ljava/net/URI;)Ljava/net/URI;", "jc_uri_relativize", "i64", "i64")
+	uri("parseServerAuthority", "()Ljava/net/URI;", "jc_uri_parseServerAuthority", "i64")
+	uri("toURL", "()Ljava/net/URL;", "jc_uri_toURL", "i64")
+	uri("toString", "()Ljava/lang/String;", "jc_uri_toString", "i64")
+	uri("toASCIIString", "()Ljava/lang/String;", "jc_uri_toASCIIString", "i64")
+	uri("equals", "(Ljava/lang/Object;)Z", "jc_uri_equals", "i32", "i64")
+	uri("hashCode", "()I", "jc_uri_hashCode", "i32")
+	uri("compareTo", "(Ljava/net/URI;)I", "jc_uri_compareTo", "i32", "i64")
+
+	// URISyntaxException
+	useReq := []string{"java/net/URISyntaxException"}
+	add("java/net/URISyntaxException", "<init>", "(Ljava/lang/String;Ljava/lang/String;I)V", &Intrinsic{Sym: "jc_urise_init", Ret: "void", Params: []string{"i64", "i64", "i64", "i32"}, Instance: true, Requires: useReq})
+	add("java/net/URISyntaxException", "<init>", "(Ljava/lang/String;Ljava/lang/String;)V", &Intrinsic{Sym: "jc_urise_init", Ret: "void", Params: []string{"i64", "i64", "i64"}, Extra: []string{"i32 -1"}, Instance: true, Requires: useReq})
+	add("java/net/URISyntaxException", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_urise_init_reason", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: useReq})
+	add("java/net/URISyntaxException", "getInput", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_urise_getInput", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/net/URISyntaxException", "getReason", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_urise_getReason", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/net/URISyntaxException", "getIndex", "()I", &Intrinsic{Sym: "jc_urise_getIndex", Ret: "i32", Params: []string{"i64"}, Instance: true})
+
+	// Additional URL surface and handler constructors.
+	http("java/net/URL", "getUserInfo", "()Ljava/lang/String;", "jc_url_getUserInfo", "i64")
+	http("java/net/URL", "toExternalForm", "()Ljava/lang/String;", "jc_url_toExternalForm", "i64")
+	http("java/net/URL", "toURI", "()Ljava/net/URI;", "jc_url_toURI", "i64")
+	http("java/net/URL", "getContent", "([Ljava/lang/Class;)Ljava/lang/Object;", "jc_url_getContentClass", "i64", "i64")
+
+	// Full InetAddress/IPv6 surface.
+	http("java/net/InetAddress", "getAddress", "()[B", "jc_inet_getAddress", "i64")
+	http("java/net/InetAddress", "getCanonicalHostName", "()Ljava/lang/String;", "jc_inet_getCanonicalHostName", "i64")
+	http("java/net/InetAddress", "isAnyLocalAddress", "()Z", "jc_inet_isAnyLocalAddress", "i32")
+	http("java/net/InetAddress", "isLinkLocalAddress", "()Z", "jc_inet_isLinkLocalAddress", "i32")
+	http("java/net/InetAddress", "isSiteLocalAddress", "()Z", "jc_inet_isSiteLocalAddress", "i32")
+	http("java/net/InetAddress", "isMulticastAddress", "()Z", "jc_inet_isMulticastAddress", "i32")
+	http("java/net/InetAddress", "isReachable", "(I)Z", "jc_inet_isReachable", "i32", "i32")
+	http("java/net/InetAddress", "equals", "(Ljava/lang/Object;)Z", "jc_inet_equals", "i32", "i64")
+	http("java/net/InetAddress", "hashCode", "()I", "jc_inet_hashCode", "i32")
+	hstatic("java/net/InetAddress", "getByAddress", "([B)Ljava/net/InetAddress;", "jc_inet_getByAddress", "i64", "i64")
+	hstatic("java/net/InetAddress", "getByAddress", "(Ljava/lang/String;[B)Ljava/net/InetAddress;", "jc_inet_getByAddress_host", "i64", "i64", "i64")
+	hstatic("java/net/InetAddress", "getAllByName", "(Ljava/lang/String;)[Ljava/net/InetAddress;", "jc_inet_getAllByName", "i64", "i64")
+	hstatic("java/net/InetAddress", "getLoopbackAddress", "()Ljava/net/InetAddress;", "jc_inet_getLoopbackAddress", "i64")
+	hstatic("java/net/InetSocketAddress", "createUnresolved", "(Ljava/lang/String;I)Ljava/net/InetSocketAddress;", "jc_isaddr_createUnresolved", "i64", "i64", "i32")
+
+	// URLConnection subclasses: file/jar/jrt accessors.
+	http("java/net/JarURLConnection", "getJarFile", "()Ljava/util/jar/JarFile;", "jc_conn_getJarFile", "i64")
+	http("java/net/JarURLConnection", "getJarFileURL", "()Ljava/net/URL;", "jc_conn_getJarFileURL", "i64")
+	http("java/net/JarURLConnection", "getEntryName", "()Ljava/lang/String;", "jc_conn_getEntryName", "i64")
+	http("java/net/JarURLConnection", "getJarEntry", "()Ljava/util/jar/JarEntry;", "jc_conn_getJarEntry", "i64")
+	http("java/net/JarURLConnection", "getManifest", "()Ljava/util/jar/Manifest;", "jc_conn_getManifest", "i64")
+	http("java/net/JarURLConnection", "getCertificates", "()[Ljava/security/cert/Certificate;", "jc_conn_getCertificates", "i64")
+
+	// IDN.
+	idnReq := []string{"java/net/IDN"}
+	add("java/net/IDN", "toASCII", "(Ljava/lang/String;)Ljava/lang/String;", &Intrinsic{Sym: "jc_idn_toASCII", Ret: "i64", Params: []string{"i64"}, Requires: idnReq})
+	add("java/net/IDN", "toASCII", "(Ljava/lang/String;I)Ljava/lang/String;", &Intrinsic{Sym: "jc_idn_toASCII_flag", Ret: "i64", Params: []string{"i64", "i32"}, Requires: idnReq})
+	add("java/net/IDN", "toUnicode", "(Ljava/lang/String;)Ljava/lang/String;", &Intrinsic{Sym: "jc_idn_toUnicode", Ret: "i64", Params: []string{"i64"}, Requires: idnReq})
+	add("java/net/IDN", "toUnicode", "(Ljava/lang/String;I)Ljava/lang/String;", &Intrinsic{Sym: "jc_idn_toUnicode_flag", Ret: "i64", Params: []string{"i64", "i32"}, Requires: idnReq})
+
+	// Authenticator / PasswordAuthentication.
+	authReq := []string{"java/net/Authenticator", "java/net/Authenticator$RequestorType",
+		"java/net/PasswordAuthentication", "java/net/URL", "java/net/InetAddress",
+		"jc/AuthenticatorHook", "java/lang/IllegalStateException"}
+	add("java/net/Authenticator", "<init>", "()V", &Intrinsic{Sym: "jc_noop", Ret: "void", Instance: true, Requires: authReq})
+	hstatic("java/net/Authenticator", "getDefault", "()Ljava/net/Authenticator;", "jc_authenticator_getDefault", "i64")
+	hstatic("java/net/Authenticator", "setDefault", "(Ljava/net/Authenticator;)V", "jc_authenticator_setDefault", "void", "i64")
+	add("java/net/Authenticator", "requestPasswordAuthentication", "(Ljava/lang/String;Ljava/net/InetAddress;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/net/PasswordAuthentication;", &Intrinsic{Sym: "jc_auth_req6", Ret: "i64", Params: []string{"i64", "i64", "i32", "i64", "i64", "i64"}, Requires: authReq})
+	add("java/net/Authenticator", "requestPasswordAuthentication", "(Ljava/net/InetAddress;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/net/PasswordAuthentication;", &Intrinsic{Sym: "jc_auth_req5", Ret: "i64", Params: []string{"i64", "i32", "i64", "i64", "i64"}, Requires: authReq})
+	add("java/net/Authenticator", "requestPasswordAuthentication", "(Ljava/net/Authenticator;Ljava/lang/String;Ljava/net/InetAddress;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/net/PasswordAuthentication;", &Intrinsic{Sym: "jc_auth_req7", Ret: "i64", Params: []string{"i64", "i64", "i64", "i32", "i64", "i64", "i64"}, Requires: authReq})
+	add("java/net/Authenticator", "requestPasswordAuthentication", "(Ljava/lang/String;Ljava/net/InetAddress;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/net/URL;Ljava/net/Authenticator$RequestorType;)Ljava/net/PasswordAuthentication;", &Intrinsic{Sym: "jc_auth_req8", Ret: "i64", Params: []string{"i64", "i64", "i32", "i64", "i64", "i64", "i64", "i64"}, Requires: authReq})
+	add("java/net/Authenticator", "getPasswordAuthentication", "()Ljava/net/PasswordAuthentication;", &Intrinsic{Sym: "jc_authenticator_getPasswordAuthentication", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: authReq})
+	add("java/net/Authenticator", "getRequestingHost", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_authenticator_getRequestingHost", Ret: "i64", Instance: true, Requires: authReq})
+	add("java/net/Authenticator", "getRequestingSite", "()Ljava/net/InetAddress;", &Intrinsic{Sym: "jc_authenticator_getRequestingSite", Ret: "i64", Instance: true, Requires: authReq})
+	add("java/net/Authenticator", "getRequestingProtocol", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_authenticator_getRequestingProtocol", Ret: "i64", Instance: true, Requires: authReq})
+	add("java/net/Authenticator", "getRequestingPrompt", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_authenticator_getRequestingPrompt", Ret: "i64", Instance: true, Requires: authReq})
+	add("java/net/Authenticator", "getRequestingScheme", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_authenticator_getRequestingScheme", Ret: "i64", Instance: true, Requires: authReq})
+	add("java/net/Authenticator", "getRequestingURL", "()Ljava/net/URL;", &Intrinsic{Sym: "jc_authenticator_getRequestingURL", Ret: "i64", Instance: true, Requires: authReq})
+	add("java/net/Authenticator", "getRequestorType", "()Ljava/net/Authenticator$RequestorType;", &Intrinsic{Sym: "jc_authenticator_getRequestorType", Ret: "i64", Instance: true, Requires: authReq})
+	add("java/net/Authenticator", "getRequestingPort", "()I", &Intrinsic{Sym: "jc_authenticator_getRequestingPort", Ret: "i32", Instance: true, Requires: authReq})
+	add("java/net/PasswordAuthentication", "<init>", "(Ljava/lang/String;[C)V", &Intrinsic{Sym: "jc_pwauth_init", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: authReq})
+	add("java/net/PasswordAuthentication", "getUserName", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_pwauth_getUserName", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: authReq})
+	add("java/net/PasswordAuthentication", "getPassword", "()[C", &Intrinsic{Sym: "jc_pwauth_getPassword", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: authReq})
+
+	// CookieHandler / CookieManager / CookieStore / CookiePolicy / HttpCookie.
+	cookieReq := []string{"java/net/CookieHandler", "java/net/CookieManager", "java/net/HttpCookie",
+		"java/net/CookieStore", "java/net/CookiePolicy", "jc/CookieStoreImpl", "jc/CookiePolicyImpl",
+		"jc/CookieHandlerHook", "java/net/URI", "java/util/HashMap", "java/util/ArrayList",
+		"java/util/List", "java/util/Map"}
+	add("java/net/CookieHandler", "<init>", "()V", &Intrinsic{Sym: "jc_noop", Ret: "void", Instance: true, Requires: cookieReq})
+	hstatic("java/net/CookieHandler", "getDefault", "()Ljava/net/CookieHandler;", "jc_cookiehandler_getDefault", "i64")
+	hstatic("java/net/CookieHandler", "setDefault", "(Ljava/net/CookieHandler;)V", "jc_cookiehandler_setDefault", "void", "i64")
+	add("java/net/CookieHandler", "get", "(Ljava/net/URI;Ljava/util/Map;)Ljava/util/Map;", &Intrinsic{Sym: "jc_cookiehandler_get", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: cookieReq})
+	add("java/net/CookieHandler", "put", "(Ljava/net/URI;Ljava/util/Map;)V", &Intrinsic{Sym: "jc_cookiehandler_put", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: cookieReq})
+	add("java/net/CookieManager", "<init>", "()V", &Intrinsic{Sym: "jc_cookiemanager_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: cookieReq})
+	add("java/net/CookieManager", "<init>", "(Ljava/net/CookieStore;Ljava/net/CookiePolicy;)V", &Intrinsic{Sym: "jc_cookiemanager_init2", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: cookieReq})
+	add("java/net/CookieManager", "getCookieStore", "()Ljava/net/CookieStore;", &Intrinsic{Sym: "jc_cookiemanager_getCookieStore", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: cookieReq})
+	add("java/net/CookieManager", "setCookieStore", "(Ljava/net/CookieStore;)V", &Intrinsic{Sym: "jc_cookiemanager_setCookieStore", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: cookieReq})
+	add("java/net/CookieManager", "getCookiePolicy", "()Ljava/net/CookiePolicy;", &Intrinsic{Sym: "jc_cookiemanager_getCookiePolicy", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: cookieReq})
+	add("java/net/CookieManager", "setCookiePolicy", "(Ljava/net/CookiePolicy;)V", &Intrinsic{Sym: "jc_cookiemanager_setCookiePolicy", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: cookieReq})
+	add("java/net/CookieStore", "add", "(Ljava/net/URI;Ljava/net/HttpCookie;)V", &Intrinsic{Sym: "jc_cookiestore_add", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: cookieReq})
+	add("java/net/CookieStore", "get", "(Ljava/net/URI;)Ljava/util/List;", &Intrinsic{Sym: "jc_cookiestore_get", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: cookieReq})
+	add("java/net/CookieStore", "getCookies", "()Ljava/util/List;", &Intrinsic{Sym: "jc_cookiestore_getCookies", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: cookieReq})
+	add("java/net/CookieStore", "remove", "(Ljava/net/URI;Ljava/net/HttpCookie;)Z", &Intrinsic{Sym: "jc_cookiestore_remove", Ret: "i32", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: cookieReq})
+	add("java/net/CookieStore", "removeAll", "()V", &Intrinsic{Sym: "jc_cookiestore_removeAll", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: cookieReq})
+	add("java/net/CookiePolicy", "shouldAccept", "(Ljava/net/URI;Ljava/net/HttpCookie;)Z", &Intrinsic{Sym: "jc_cookie_policy_accept", Ret: "i32", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: cookieReq})
+	hc := func(name, desc, sym, ret string, params ...string) {
+		add("java/net/HttpCookie", name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: cookieReq})
+	}
+	add("java/net/HttpCookie", "<init>", "(Ljava/lang/String;Ljava/lang/String;)V", &Intrinsic{Sym: "jc_httpcookie_init", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: cookieReq})
+	hstatic("java/net/HttpCookie", "parse", "(Ljava/lang/String;)Ljava/util/List;", "jc_httpcookie_parse", "i64", "i64")
+	hc("getName", "()Ljava/lang/String;", "jc_httpcookie_getName", "i64")
+	hc("getValue", "()Ljava/lang/String;", "jc_httpcookie_getValue", "i64")
+	hc("getComment", "()Ljava/lang/String;", "jc_httpcookie_getComment", "i64")
+	hc("setComment", "(Ljava/lang/String;)V", "jc_httpcookie_setComment", "void", "i64")
+	hc("getCommentURL", "()Ljava/lang/String;", "jc_httpcookie_getCommentURL", "i64")
+	hc("setCommentURL", "(Ljava/lang/String;)V", "jc_httpcookie_setCommentURL", "void", "i64")
+	hc("getDomain", "()Ljava/lang/String;", "jc_httpcookie_getDomain", "i64")
+	hc("setDomain", "(Ljava/lang/String;)V", "jc_httpcookie_setDomain", "void", "i64")
+	hc("getMaxAge", "()J", "jc_httpcookie_getMaxAge", "i64")
+	hc("setMaxAge", "(J)V", "jc_httpcookie_setMaxAge", "void", "i64")
+	hc("getPath", "()Ljava/lang/String;", "jc_httpcookie_getPath", "i64")
+	hc("setPath", "(Ljava/lang/String;)V", "jc_httpcookie_setPath", "void", "i64")
+	hc("getPortlist", "()Ljava/lang/String;", "jc_httpcookie_getPortlist", "i64")
+	hc("setPortlist", "(Ljava/lang/String;)V", "jc_httpcookie_setPortlist", "void", "i64")
+	hc("getSecure", "()Z", "jc_httpcookie_getSecure", "i32")
+	hc("setSecure", "(Z)V", "jc_httpcookie_setSecure", "void", "i32")
+	hc("getVersion", "()I", "jc_httpcookie_getVersion", "i32")
+	hc("setVersion", "(I)V", "jc_httpcookie_setVersion", "void", "i32")
+	hc("isHttpOnly", "()Z", "jc_httpcookie_isHttpOnly", "i32")
+	hc("setHttpOnly", "(Z)V", "jc_httpcookie_setHttpOnly", "void", "i32")
+	hc("hasExpired", "()Z", "jc_httpcookie_hasExpired", "i32")
+	hc("getAttribute", "(Ljava/lang/String;)Ljava/lang/String;", "jc_httpcookie_getAttribute", "i64", "i64")
+	hc("setAttribute", "(Ljava/lang/String;Ljava/lang/String;)V", "jc_httpcookie_setAttribute", "void", "i64", "i64")
+	hc("toString", "()Ljava/lang/String;", "jc_httpcookie_toString", "i64")
+	hc("equals", "(Ljava/lang/Object;)Z", "jc_httpcookie_equals", "i32", "i64")
+	hc("hashCode", "()I", "jc_httpcookie_hashCode", "i32")
+
+	// ProxySelector.
+	psReq := []string{"java/net/ProxySelector", "jc/ProxySelectorImpl", "jc/ProxySelectorHook",
+		"java/net/Proxy", "java/net/Proxy$Type", "java/net/InetSocketAddress", "java/net/URI",
+		"java/net/SocketAddress", "java/io/IOException", "java/util/ArrayList", "java/util/List"}
+	add("java/net/ProxySelector", "<init>", "()V", &Intrinsic{Sym: "jc_noop", Ret: "void", Instance: true, Requires: psReq})
+	hstatic("java/net/ProxySelector", "getDefault", "()Ljava/net/ProxySelector;", "jc_proxyselector_getDefault", "i64")
+	hstatic("java/net/ProxySelector", "setDefault", "(Ljava/net/ProxySelector;)V", "jc_proxyselector_setDefault", "void", "i64")
+	hstatic("java/net/ProxySelector", "of", "(Ljava/net/InetSocketAddress;)Ljava/net/ProxySelector;", "jc_proxyselector_of", "i64", "i64")
+	add("java/net/ProxySelector", "select", "(Ljava/net/URI;)Ljava/util/List;", &Intrinsic{Sym: "jc_proxyselector_select", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: psReq})
+	add("java/net/ProxySelector", "connectFailed", "(Ljava/net/URI;Ljava/net/SocketAddress;Ljava/io/IOException;)V", &Intrinsic{Sym: "jc_proxyselector_connectFailed", Ret: "void", Params: []string{"i64", "i64", "i64", "i64"}, Instance: true, Requires: psReq})
+
+	// File URI conversions.
+	add("java/io/File", "toURI", "()Ljava/net/URI;", &Intrinsic{Sym: "jc_file_toURI", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/net/URI", "java/net/URISyntaxException"}})
+	add("java/io/File", "toURL", "()Ljava/net/URL;", &Intrinsic{Sym: "jc_file_toURL", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/net/URL", "java/net/URI", "java/net/URISyntaxException"}})
 
 	// Atomics, locks, ThreadLocal, TimeUnit and ConcurrentHashMap.
 	conc2Req := []string{"java/util/concurrent/atomic/AtomicInteger",
@@ -5239,6 +5488,176 @@ func buildIntrinsics() map[string]*Intrinsic {
 			&Intrinsic{Sym: "jc_list_descending_iterator", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: dequeReq})
 		add(owner, "toArray", "([Ljava/lang/Object;)[Ljava/lang/Object;",
 			&Intrinsic{Sym: "jc_list_to_array", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: dequeReq})
+	}
+
+	// sun.misc.Unsafe and jdk.internal.misc.Unsafe. The runtime functions take
+	// the raw ABI values directly; the Java receiver is ignored.
+	unsafeReq := []string{"java/lang/reflect/Field", "java/lang/Class",
+		"java/lang/InstantiationException", "java/lang/IllegalArgumentException",
+		"java/lang/SecurityException", "java/lang/UnsupportedOperationException",
+		"java/lang/ArrayIndexOutOfBoundsException", "java/lang/NullPointerException",
+		"java/lang/InternalError", "java/lang/ClassFormatError",
+		"java/lang/NoClassDefFoundError", "java/lang/LinkageError"}
+	unsafeTypes := []struct {
+		name string
+		desc string
+		kind int
+	}{
+		{"Boolean", "Z", 0}, {"Byte", "B", 1}, {"Short", "S", 2}, {"Char", "C", 3},
+		{"Int", "I", 4}, {"Long", "J", 5}, {"Float", "F", 6}, {"Double", "D", 7},
+		{"Object", "Ljava/lang/Object;", 8}, {"Reference", "Ljava/lang/Object;", 8},
+	}
+	for _, owner := range []string{"sun/misc/Unsafe", "jdk/internal/misc/Unsafe"} {
+		uadd := func(name, desc string, in *Intrinsic) {
+			in.Requires = unsafeReq
+			for range in.Extra {
+				in.Params = append(in.Params, "i32")
+			}
+			add(owner, name, desc, in)
+		}
+		if owner == "sun/misc/Unsafe" {
+			uadd("getUnsafe", "()Lsun/misc/Unsafe;", &Intrinsic{Sym: "jc_unsafe_sun_getUnsafe", Ret: "i64"})
+		} else {
+			uadd("getUnsafe", "()Ljdk/internal/misc/Unsafe;", &Intrinsic{Sym: "jc_unsafe_internal_getUnsafe", Ret: "i64"})
+		}
+		for _, t := range unsafeTypes {
+			kind := fmt.Sprintf("i32 %d", t.kind)
+			getObjDesc := "(Ljava/lang/Object;J)" + t.desc
+			putObjDesc := "(Ljava/lang/Object;J" + t.desc + ")V"
+			for _, pfx := range []string{"", "Volatile", "Acquire", "Opaque"} {
+				uadd("get"+t.name+pfx, getObjDesc,
+					&Intrinsic{Sym: "jc_unsafe_getObj", Ret: "i64", Params: []string{"i64", "i64"}, Extra: []string{kind}})
+			}
+			for _, pfx := range []string{"", "Volatile", "Release", "Opaque"} {
+				uadd("put"+t.name+pfx, putObjDesc,
+					&Intrinsic{Sym: "jc_unsafe_putObj", Ret: "void", Params: []string{"i64", "i64", "i64"}, Extra: []string{kind}})
+			}
+			uadd("putOrdered"+t.name, putObjDesc,
+				&Intrinsic{Sym: "jc_unsafe_putObj", Ret: "void", Params: []string{"i64", "i64", "i64"}, Extra: []string{kind}})
+			uadd("get"+t.name, "(J)"+t.desc,
+				&Intrinsic{Sym: "jc_unsafe_getRaw", Ret: "i64", Params: []string{"i64"}, Extra: []string{kind}})
+			uadd("put"+t.name, "(J"+t.desc+")V",
+				&Intrinsic{Sym: "jc_unsafe_putRaw", Ret: "void", Params: []string{"i64", "i64"}, Extra: []string{kind}})
+			casDesc := "(Ljava/lang/Object;J" + t.desc + t.desc + ")Z"
+			exchDesc := "(Ljava/lang/Object;J" + t.desc + t.desc + ")" + t.desc
+			for _, nm := range []string{"compareAndSwap" + t.name, "compareAndSet" + t.name} {
+				uadd(nm, casDesc, &Intrinsic{Sym: "jc_unsafe_casObj", Ret: "i32",
+					Params: []string{"i64", "i64", "i64", "i64"}, Extra: []string{kind}})
+			}
+			for _, sfx := range []string{"", "Plain", "Acquire", "Release"} {
+				uadd("weakCompareAndSet"+t.name+sfx, casDesc, &Intrinsic{Sym: "jc_unsafe_casObj", Ret: "i32",
+					Params: []string{"i64", "i64", "i64", "i64"}, Extra: []string{kind}})
+			}
+			for _, sfx := range []string{"", "Acquire", "Release"} {
+				uadd("compareAndExchange"+t.name+sfx, exchDesc, &Intrinsic{Sym: "jc_unsafe_casExchangeObj", Ret: "i64",
+					Params: []string{"i64", "i64", "i64", "i64"}, Extra: []string{kind}})
+			}
+			gsDesc := "(Ljava/lang/Object;J" + t.desc + ")" + t.desc
+			for _, sfx := range []string{"", "Acquire", "Release"} {
+				uadd("getAndSet"+t.name+sfx, gsDesc, &Intrinsic{Sym: "jc_unsafe_getAndSetObj", Ret: "i64",
+					Params: []string{"i64", "i64", "i64"}, Extra: []string{kind}})
+				uadd("getAndAdd"+t.name+sfx, gsDesc, &Intrinsic{Sym: "jc_unsafe_getAndAddObj", Ret: "i64",
+					Params: []string{"i64", "i64", "i64"}, Extra: []string{kind}})
+			}
+		}
+		uadd("getAddress", "(Ljava/lang/Object;J)J", &Intrinsic{Sym: "jc_unsafe_getObj", Ret: "i64",
+			Params: []string{"i64", "i64"}, Extra: []string{"i32 5"}})
+		uadd("putAddress", "(Ljava/lang/Object;JJ)V", &Intrinsic{Sym: "jc_unsafe_putObj", Ret: "void",
+			Params: []string{"i64", "i64", "i64"}, Extra: []string{"i32 5"}})
+		uadd("getAddress", "(J)J", &Intrinsic{Sym: "jc_unsafe_getRaw", Ret: "i64",
+			Params: []string{"i64"}, Extra: []string{"i32 5"}})
+		uadd("putAddress", "(JJ)V", &Intrinsic{Sym: "jc_unsafe_putRaw", Ret: "void",
+			Params: []string{"i64", "i64"}, Extra: []string{"i32 5"}})
+		uadd("getUncompressedObject", "(J)Ljava/lang/Object;", &Intrinsic{Sym: "jc_unsafe_getUncompressedObject", Ret: "i64", Params: []string{"i64"}})
+		for _, t := range unsafeTypes {
+			if t.name == "Object" || t.name == "Reference" || t.name == "Boolean" || t.name == "Float" || t.name == "Double" {
+				continue
+			}
+			kind := fmt.Sprintf("i32 %d", t.kind)
+			for _, op := range []struct {
+				name string
+				op   int
+			}{{"Or", 0}, {"And", 1}, {"Xor", 2}} {
+				desc := "(Ljava/lang/Object;J" + t.desc + ")" + t.desc
+				for _, sfx := range []string{"", "Acquire", "Release"} {
+					uadd("getAndBitwise"+op.name+t.name+sfx, desc, &Intrinsic{Sym: "jc_unsafe_bitwiseObj", Ret: "i64",
+						Params: []string{"i64", "i64", "i64"}, Extra: []string{kind, fmt.Sprintf("i32 %d", op.op)}})
+				}
+			}
+		}
+		for _, op := range []struct {
+			name string
+			op   int
+		}{{"Or", 0}, {"And", 1}, {"Xor", 2}} {
+			uadd("getAndBitwise"+op.name+"Boolean", "(Ljava/lang/Object;JZ)Z", &Intrinsic{Sym: "jc_unsafe_bitwiseObj", Ret: "i64",
+				Params: []string{"i64", "i64", "i64"}, Extra: []string{"i32 0", fmt.Sprintf("i32 %d", op.op)}})
+			for _, sfx := range []string{"Acquire", "Release"} {
+				uadd("getAndBitwise"+op.name+"Boolean"+sfx, "(Ljava/lang/Object;JZ)Z", &Intrinsic{Sym: "jc_unsafe_bitwiseObj", Ret: "i64",
+					Params: []string{"i64", "i64", "i64"}, Extra: []string{"i32 0", fmt.Sprintf("i32 %d", op.op)}})
+			}
+		}
+		uadd("allocateMemory", "(J)J", &Intrinsic{Sym: "jc_unsafe_allocateMemory", Ret: "i64", Params: []string{"i64"}})
+		uadd("reallocateMemory", "(JJ)J", &Intrinsic{Sym: "jc_unsafe_reallocateMemory", Ret: "i64", Params: []string{"i64", "i64"}})
+		uadd("freeMemory", "(J)V", &Intrinsic{Sym: "jc_unsafe_freeMemory", Ret: "void", Params: []string{"i64"}})
+		uadd("setMemory", "(Ljava/lang/Object;JJB)V", &Intrinsic{Sym: "jc_unsafe_setMemoryObj", Ret: "void",
+			Params: []string{"i64", "i64", "i64", "i32"}})
+		uadd("setMemory", "(JJB)V", &Intrinsic{Sym: "jc_unsafe_setMemoryRaw", Ret: "void",
+			Params: []string{"i64", "i64", "i32"}})
+		uadd("copyMemory", "(Ljava/lang/Object;JLjava/lang/Object;JJ)V", &Intrinsic{Sym: "jc_unsafe_copyMemoryObj", Ret: "void",
+			Params: []string{"i64", "i64", "i64", "i64", "i64"}})
+		uadd("copyMemory", "(JJJ)V", &Intrinsic{Sym: "jc_unsafe_copyMemoryRaw", Ret: "void",
+			Params: []string{"i64", "i64", "i64"}})
+		uadd("copySwapMemory", "(Ljava/lang/Object;JLjava/lang/Object;JJJ)V", &Intrinsic{Sym: "jc_unsafe_copySwapMemoryObj", Ret: "void",
+			Params: []string{"i64", "i64", "i64", "i64", "i64", "i64"}})
+		uadd("copySwapMemory", "(JJJJ)V", &Intrinsic{Sym: "jc_unsafe_copySwapMemoryRaw", Ret: "void",
+			Params: []string{"i64", "i64", "i64", "i64"}})
+		uadd("writebackMemory", "(JJ)V", &Intrinsic{Sym: "jc_noop", Ret: "void", DropArgs: true})
+		uadd("objectFieldOffset", "(Ljava/lang/reflect/Field;)J", &Intrinsic{Sym: "jc_unsafe_objectFieldOffset", Ret: "i64", Params: []string{"i64"}})
+		uadd("objectFieldOffset", "(Ljava/lang/Class;Ljava/lang/String;)J", &Intrinsic{Sym: "jc_unsafe_objectFieldOffsetName", Ret: "i64", Params: []string{"i64", "i64"}})
+		uadd("staticFieldOffset", "(Ljava/lang/reflect/Field;)J", &Intrinsic{Sym: "jc_unsafe_staticFieldOffset", Ret: "i64", Params: []string{"i64"}})
+		uadd("staticFieldBase", "(Ljava/lang/reflect/Field;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_unsafe_staticFieldBase", Ret: "i64", Params: []string{"i64"}})
+		uadd("shouldBeInitialized", "(Ljava/lang/Class;)Z", &Intrinsic{Sym: "jc_unsafe_shouldBeInitialized", Ret: "i32", Params: []string{"i64"}})
+		uadd("ensureClassInitialized", "(Ljava/lang/Class;)V", &Intrinsic{Sym: "jc_unsafe_ensureClassInitialized", Ret: "void", Params: []string{"i64"}})
+		uadd("arrayBaseOffset", "(Ljava/lang/Class;)I", &Intrinsic{Sym: "jc_unsafe_arrayBaseOffset", Ret: "i32", Params: []string{"i64"}})
+		uadd("arrayIndexScale", "(Ljava/lang/Class;)I", &Intrinsic{Sym: "jc_unsafe_arrayIndexScale", Ret: "i32", Params: []string{"i64"}})
+		uadd("addressSize", "()I", &Intrinsic{Sym: "jc_unsafe_addressSize", Ret: "i32"})
+		uadd("pageSize", "()I", &Intrinsic{Sym: "jc_unsafe_pageSize", Ret: "i32"})
+		uadd("dataCacheLineFlushSize", "()I", &Intrinsic{Sym: "jc_unsafe_dataCacheLineFlushSize", Ret: "i32"})
+		uadd("dataCacheLineAlignDown", "(J)J", &Intrinsic{Sym: "jc_unsafe_dataCacheLineAlignDown", Ret: "i64", Params: []string{"i64"}})
+		uadd("isWritebackEnabled", "()Z", &Intrinsic{Sym: "jc_unsafe_isWritebackEnabled", Ret: "i32"})
+		uadd("allocateInstance", "(Ljava/lang/Class;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_unsafe_allocateInstance", Ret: "i64", Params: []string{"i64"}})
+		uadd("allocateUninitializedArray", "(Ljava/lang/Class;I)Ljava/lang/Object;", &Intrinsic{Sym: "jc_unsafe_allocateUninitializedArray", Ret: "i64", Params: []string{"i64", "i32"}})
+		uadd("throwException", "(Ljava/lang/Throwable;)V", &Intrinsic{Sym: "jc_unsafe_throwException", Ret: "void", Params: []string{"i64"}})
+		uadd("defineClass", "(Ljava/lang/String;[BIILjava/lang/ClassLoader;Ljava/security/ProtectionDomain;)Ljava/lang/Class;",
+			&Intrinsic{Sym: "jc_unsafe_defineClass", Ret: "i64", Params: []string{"i64", "i64", "i32", "i32", "i64", "i64"}})
+		uadd("defineClass0", "(Ljava/lang/String;[BIILjava/lang/ClassLoader;Ljava/security/ProtectionDomain;)Ljava/lang/Class;",
+			&Intrinsic{Sym: "jc_unsafe_defineClass", Ret: "i64", Params: []string{"i64", "i64", "i32", "i32", "i64", "i64"}})
+		uadd("getLoadAverage", "([DI)I", &Intrinsic{Sym: "jc_unsafe_getLoadAverage", Ret: "i32", Params: []string{"i64", "i32"}})
+		uadd("park", "(ZJ)V", &Intrinsic{Sym: "jc_unsafe_park", Ret: "void", Params: []string{"i32", "i64"}})
+		uadd("unpark", "(Ljava/lang/Object;)V", &Intrinsic{Sym: "jc_unsafe_unpark", Ret: "void", Params: []string{"i64"}})
+		uadd("loadFence", "()V", &Intrinsic{Sym: "jc_unsafe_loadFence", Ret: "void"})
+		uadd("loadLoadFence", "()V", &Intrinsic{Sym: "jc_unsafe_loadFence", Ret: "void"})
+		uadd("storeFence", "()V", &Intrinsic{Sym: "jc_unsafe_storeFence", Ret: "void"})
+		uadd("storeStoreFence", "()V", &Intrinsic{Sym: "jc_unsafe_storeFence", Ret: "void"})
+		uadd("fullFence", "()V", &Intrinsic{Sym: "jc_unsafe_fullFence", Ret: "void"})
+		uadd("invokeCleaner", "(Ljava/nio/ByteBuffer;)V", &Intrinsic{Sym: "jc_noop", Ret: "void", DropArgs: true})
+		uadd("isBigEndian", "()Z", &Intrinsic{Sym: "jc_false", Ret: "i32"})
+		uadd("unalignedAccess", "()Z", &Intrinsic{Sym: "jc_true", Ret: "i32"})
+		for _, t := range []struct {
+			name string
+			desc string
+			kind int
+		}{{"Long", "J", 5}, {"Int", "I", 4}, {"Short", "S", 2}, {"Char", "C", 3}} {
+			kind := fmt.Sprintf("i32 %d", t.kind)
+			uadd("get"+t.name+"Unaligned", "(Ljava/lang/Object;J)"+t.desc, &Intrinsic{Sym: "jc_unsafe_getObj", Ret: "i64",
+				Params: []string{"i64", "i64"}, Extra: []string{kind}})
+			uadd("get"+t.name+"Unaligned", "(Ljava/lang/Object;JZ)"+t.desc, &Intrinsic{Sym: "jc_unsafe_getUnaligned", Ret: "i64",
+				Params: []string{"i64", "i64", "i32"}, Extra: []string{kind}})
+			uadd("put"+t.name+"Unaligned", "(Ljava/lang/Object;J"+t.desc+")V", &Intrinsic{Sym: "jc_unsafe_putObj", Ret: "void",
+				Params: []string{"i64", "i64", "i64"}, Extra: []string{kind}})
+			uadd("put"+t.name+"Unaligned", "(Ljava/lang/Object;J"+t.desc+"Z)V", &Intrinsic{Sym: "jc_unsafe_putUnaligned", Ret: "void",
+				Params: []string{"i64", "i64", "i64", "i32"}, Extra: []string{kind}})
+		}
 	}
 
 	// Every java.math operation can raise the standard runtime exceptions even

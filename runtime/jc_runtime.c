@@ -32,6 +32,14 @@ jc_class *jc_class_for_name(const char *name) {
   return NULL;
 }
 
+int32_t jc_is_class_ptr(int64_t p) {
+  if (p == 0) return 0;
+  for (int32_t i = 0; i < g_class_count; i++) {
+    if ((int64_t)(intptr_t)g_classes[i] == p) return 1;
+  }
+  return 0;
+}
+
 static jc_class *g_npe, *g_aioobe, *g_arith, *g_cce, *g_negarr, *g_throwable;
 static jc_class *g_string, *g_sb, *g_printstream;
 static jc_class *g_integer, *g_long, *g_short, *g_byte, *g_floatbox, *g_doublebox, *g_boolean, *g_character;
@@ -704,6 +712,8 @@ static int builtin_implements(jc_class *k, jc_class *iface) {
   if (strcmp(c, "java/util/HashSet") == 0 || strcmp(c, "java/util/LinkedHashSet") == 0) {
     return set || coll || iter;
   }
+  if (strcmp(c, "jc/CookieStoreImpl") == 0 && strcmp(i, "java/net/CookieStore") == 0) return 1;
+  if (strcmp(c, "jc/CookiePolicyImpl") == 0 && strcmp(i, "java/net/CookiePolicy") == 0) return 1;
   if (strcmp(c, "java/lang/String") == 0) return seq || cmpable;
   if (strcmp(c, "java/nio/CharBuffer") == 0) {
     return seq || cmpable || strcmp(i, "java/lang/Appendable") == 0;
@@ -4261,16 +4271,17 @@ int64_t jc_obj_toString(int64_t o) {
     return jc_zone_get_id(o);
   }
   if (strcmp(obj->klass->name, "java/nio/file/Path") == 0) return jc_path_toString(o);
-  if (strcmp(obj->klass->name, "java/net/URI") == 0) return jc_uri_to_string(o);
   if (strcmp(obj->klass->name, "java/nio/file/attribute/FileTime") == 0) return jc_filetime_toString(o);
   if (strcmp(obj->klass->name, "java/nio/file/attribute/UserPrincipal") == 0 ||
       strcmp(obj->klass->name, "java/nio/file/attribute/GroupPrincipal") == 0) return jc_principal_toString(o);
   if (strcmp(obj->klass->name, "java/net/URL") == 0) return jc_url_toString(o);
+  if (strcmp(obj->klass->name, "java/net/URI") == 0) return jc_uri_toString(o);
   if (strcmp(obj->klass->name, "java/net/InetAddress") == 0 ||
       strcmp(obj->klass->name, "java/net/Inet4Address") == 0 ||
       strcmp(obj->klass->name, "java/net/Inet6Address") == 0) return jc_inet_toString(o);
   if (strcmp(obj->klass->name, "java/net/Proxy") == 0) return jc_proxy_toString(o);
   if (strcmp(obj->klass->name, "java/net/InetSocketAddress") == 0) return jc_isaddr_toString(o);
+  if (strcmp(obj->klass->name, "java/net/HttpCookie") == 0) return jc_httpcookie_toString(o);
   if (strcmp(obj->klass->name, "java/io/ObjectStreamClass") == 0) return jc_ser_class_toString(o);
   if (strcmp(obj->klass->name, "java/io/ObjectStreamField") == 0) return jc_ser_field_toString(o);
   if (strcmp(obj->klass->name, "java/net/NetworkInterface") == 0) return jc_ni_toString(o);
@@ -5676,6 +5687,15 @@ void jc_ensure_class(jc_class *k) {
     jc_throw(wrapped);
     return;
   }
+}
+
+int32_t jc_class_should_initialize(jc_class *k) {
+  if (k == NULL || k->init == NULL) return 0;
+  jc_init_rec *rec = init_rec_for(k);
+  pthread_mutex_lock(&rec->mu);
+  int32_t need = rec->state == JC_INIT_UNINITIALIZED;
+  pthread_mutex_unlock(&rec->mu);
+  return need;
 }
 
 void jc_throwable_init(int64_t obj, int64_t msg) {

@@ -241,6 +241,13 @@ static int host_is_numeric(const char *host) {
   return inet_pton(AF_INET, buf, tmp) == 1 || inet_pton(AF_INET6, buf, tmp) == 1;
 }
 
+/* Compatibility constructor for callers that pass host and numeric strings;
+ * the active InetAddress layout below stores host and address bytes. */
+int64_t jc_inet_new(const char *host, const char *numeric) {
+  const char *s = host != NULL ? host : (numeric != NULL ? numeric : "");
+  return jc_inet_make_host(str_cstr(s));
+}
+
 int64_t jc_inet_make_host(int64_t hostStr) {
   if (hostStr == 0) jc_throw_null();
   char *host = to_utf8(hostStr);
@@ -575,6 +582,24 @@ int64_t jc_inet_hashCode(int64_t o) {
     h ^= w;
   }
   return h;
+}
+
+int64_t jc_inet_getCanonicalHostName(int64_t o) { return jc_inet_getHostName(o); }
+int32_t jc_inet_isAnyLocalAddress(int64_t o) { return jc_inet_isAnyLocal(o); }
+int32_t jc_inet_isLinkLocalAddress(int64_t o) { return jc_inet_isLinkLocal(o); }
+int32_t jc_inet_isSiteLocalAddress(int64_t o) { return jc_inet_isSiteLocal(o); }
+int32_t jc_inet_isMulticastAddress(int64_t o) { return jc_inet_isMulticast(o); }
+
+int64_t jc_inet_getByAddress(int64_t hostname, int64_t arr);
+
+int64_t jc_inet_getByAddress_host(int64_t host, int64_t arr) {
+  return jc_inet_getByAddress(host, arr);
+}
+
+int32_t jc_inet_isReachable(int64_t o, int32_t timeout) {
+  (void)timeout;
+  if (o == 0) jc_throw_null();
+  return jc_inet_isLoopback(o);
 }
 
 int32_t jc_inet_equals(int64_t a, int64_t b) {

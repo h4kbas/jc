@@ -80,6 +80,16 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 	}
 
+	hookUnsafeIntrinsic := func(sym string) {
+		switch sym {
+		case "jc_unsafe_allocateInstance", "jc_unsafe_ensureClassInitialized",
+			"jc_unsafe_shouldBeInitialized":
+			ensureAllClassInit()
+		case "jc_unsafe_defineClass":
+			w.reflection = true
+		}
+	}
+
 	markConstantPlan := func(plan *constantBootstrapPlan) {
 		switch plan.Kind {
 		case "primitiveClass":
@@ -102,6 +112,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 					w.mustClass(req)
 				}
 				hookCollectionIntrinsic(intr.Sym)
+				hookUnsafeIntrinsic(intr.Sym)
 				if strings.HasPrefix(intr.Sym, "jc_reflect_") ||
 					strings.HasPrefix(intr.Sym, "jc_class_getAnnotation") ||
 					strings.HasPrefix(intr.Sym, "jc_class_getAnnotated") ||
@@ -189,6 +200,31 @@ func (w *World) Reachable(entry *MethodInfo) error {
 			add(mi)
 		}
 	}
+	// Runtime callback hooks (Authenticator, CookieHandler/CookieStore/
+	// CookiePolicy, ProxySelector) dispatch through internal interfaces.
+	for _, sig := range []string{
+		"getPasswordAuthentication()Ljava/net/PasswordAuthentication;",
+		"get(Ljava/net/URI;Ljava/util/Map;)Ljava/util/Map;",
+		"put(Ljava/net/URI;Ljava/util/Map;)V",
+		"select(Ljava/net/URI;)Ljava/util/List;",
+		"connectFailed(Ljava/net/URI;Ljava/net/SocketAddress;Ljava/io/IOException;)V",
+		"shouldAccept(Ljava/net/URI;Ljava/net/HttpCookie;)Z",
+		"add(Ljava/net/URI;Ljava/net/HttpCookie;)V",
+		"get(Ljava/net/URI;)Ljava/util/List;",
+		"getCookies()Ljava/util/List;",
+		"remove(Ljava/net/URI;Ljava/net/HttpCookie;)Z",
+		"removeAll()V",
+	} {
+		for _, name := range w.Order {
+			ci := w.Classes[name]
+			if ci.CF == nil || ci.Methods == nil {
+				continue
+			}
+			if mi, ok := ci.Methods[sig]; ok && !mi.Static && !mi.Abstract {
+				add(mi)
+			}
+		}
+	}
 	for _, pm := range w.ProxyMethods {
 		w.Reached[pm.sym] = true
 	}
@@ -233,6 +269,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 					}
 					if intr := w.intrinsicFor(owner, name, desc); intr != nil {
 						hookCollectionIntrinsic(intr.Sym)
+						hookUnsafeIntrinsic(intr.Sym)
 						if strings.HasPrefix(intr.Sym, "jc_reflect_") {
 							w.reflection = true
 						}
