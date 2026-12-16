@@ -3811,6 +3811,9 @@ func (w *World) emitClassMeta(m *llvm.Module) {
 		if ci.CF == nil && ci.IsIface {
 			accessFlags |= classfile.AccInterface | classfile.AccAbstract
 		}
+		if ci.IsEnum {
+			accessFlags |= classfile.AccEnum
+		}
 		hasInner := 0
 		innerName := "ptr null"
 		outerClass := "ptr null"

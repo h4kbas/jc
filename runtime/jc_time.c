@@ -817,19 +817,17 @@ int64_t jc_month_of(int32_t idx) {
   if (idx < 0) idx = 0;
   if (idx > 11) idx = 11;
   if (cache[idx] == 0) {
-    int64_t o = obj_new("java/time/Month", 16);
-    *(int32_t *)((char *)(intptr_t)o + 8) = idx;
+    int64_t o = obj_new("java/time/Month", 24);
+    jc_enum_init(o, str_cstr(month_names[idx]), idx);
     cache[idx] = o;
   }
   return cache[idx];
 }
 
-int32_t jc_month_getValue(int64_t o) { return (*(int32_t *)((char *)(intptr_t)o + 8)) + 1; }
-int64_t jc_month_name(int64_t o) {
-  return str_cstr(month_names[*(int32_t *)((char *)(intptr_t)o + 8)]);
-}
+int32_t jc_month_getValue(int64_t o) { return jc_enum_ordinal(o) + 1; }
+int64_t jc_month_name(int64_t o) { return jc_enum_name(o); }
 int32_t jc_month_compareTo(int64_t o, int64_t other) {
-  return jc_month_getValue(o) - jc_month_getValue(other);
+  return jc_enum_ordinal(o) - jc_enum_ordinal(other);
 }
 
 int64_t jc_dow_of(int32_t idx) {
@@ -837,16 +835,18 @@ int64_t jc_dow_of(int32_t idx) {
   if (idx < 0) idx = 0;
   if (idx > 6) idx = 6;
   if (cache[idx] == 0) {
-    int64_t o = obj_new("java/time/DayOfWeek", 16);
-    *(int32_t *)((char *)(intptr_t)o + 8) = idx;
+    int64_t o = obj_new("java/time/DayOfWeek", 24);
+    jc_enum_init(o, str_cstr(dow_names[idx]), idx);
     cache[idx] = o;
   }
   return cache[idx];
 }
 
-int32_t jc_dow_getValue(int64_t o) { return (*(int32_t *)((char *)(intptr_t)o + 8)) + 1; }
-int64_t jc_dow_name(int64_t o) { return str_cstr(dow_names[*(int32_t *)((char *)(intptr_t)o + 8)]); }
-int32_t jc_dow_compareTo(int64_t o, int64_t other) { return jc_dow_getValue(o) - jc_dow_getValue(other); }
+int32_t jc_dow_getValue(int64_t o) { return jc_enum_ordinal(o) + 1; }
+int64_t jc_dow_name(int64_t o) { return jc_enum_name(o); }
+int32_t jc_dow_compareTo(int64_t o, int64_t other) {
+  return jc_enum_ordinal(o) - jc_enum_ordinal(other);
+}
 
 /* --------------------------------------------------- DateTimeFormatter */
 

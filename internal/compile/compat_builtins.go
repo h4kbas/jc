@@ -393,41 +393,19 @@ func addCompatIntrinsics(m map[string]*Intrinsic, add func(owner, name, desc str
 	}
 	add("java/util/Arrays", "sort", "([Ljava/lang/Object;IILjava/util/Comparator;)V",
 		&Intrinsic{Sym: "jc_arrays_sort_range_cmp", Ret: "void", Params: []string{"i64", "i32", "i32", "i64"}, Requires: []string{"java/util/Comparator"}})
-	binKinds := []struct{ sig, keyTy, tag string }{
-		{"[B", "i32", "0"}, {"[C", "i32", "1"}, {"[S", "i32", "2"}, {"[I", "i32", "3"},
-		{"[J", "i64", "4"}, {"[Ljava/lang/Object;", "i64", "5"}, {"[F", "i64", "6"}, {"[D", "i64", "7"},
+	binKinds := []struct{ desc, keyTy, tag string }{
+		{"([BB)I", "i32", "0"}, {"([CC)I", "i32", "1"}, {"([SS)I", "i32", "2"},
+		{"([II)I", "i32", "3"}, {"([JJ)I", "i64", "4"},
+		{"([Ljava/lang/Object;Ljava/lang/Object;)I", "i64", "5"},
+		{"([FF)I", "i64", "6"}, {"([DD)I", "i64", "7"},
 	}
 	for _, k := range binKinds {
 		in := &Intrinsic{Sym: "jc_arrays_binarySearch", Ret: "i32", Params: []string{"i64", k.keyTy, "i32"}, Extra: []string{"i32 " + k.tag}}
 		if k.tag == "5" {
 			in.StaticClass = "java/lang/Comparable"
+			in.Requires = []string{"java/util/Arrays"}
 		}
-		add("java/util/Arrays", "binarySearch", "("+k.sig+k.keyTy[0:1]+")I", in)
-	}
-	// Adjust descriptors for primitive binarySearch overloads.
-	for _, k := range binKinds {
-		if k.tag == "5" {
-			continue
-		}
-		var desc string
-		switch k.tag {
-		case "0":
-			desc = "([BB)I"
-		case "1":
-			desc = "([CC)I"
-		case "2":
-			desc = "([SS)I"
-		case "3":
-			desc = "([II)I"
-		case "4":
-			desc = "([JJ)I"
-		case "6":
-			desc = "([FF)I"
-		case "7":
-			desc = "([DD)I"
-		}
-		add("java/util/Arrays", "binarySearch", desc,
-			&Intrinsic{Sym: "jc_arrays_binarySearch", Ret: "i32", Params: []string{"i64", k.keyTy, "i32"}, Extra: []string{"i32 " + k.tag}})
+		add("java/util/Arrays", "binarySearch", k.desc, in)
 	}
 	add("java/util/Arrays", "deepToString", "([Ljava/lang/Object;)Ljava/lang/String;",
 		&Intrinsic{Sym: "jc_arrays_deepToString", Ret: "i64", Params: []string{"i64"}, Requires: []string{"[Ljava/lang/Object;"}})
@@ -442,13 +420,13 @@ func addCompatIntrinsics(m map[string]*Intrinsic, add func(owner, name, desc str
 	add("java/util/Collections", "addAll", "(Ljava/util/Collection;[Ljava/lang/Object;)Z",
 		&Intrinsic{Sym: "jc_collections_addAll", Ret: "i32", Params: []string{"i64", "i64"}, Requires: []string{"[Ljava/lang/Object;"}})
 	add("java/util/Collections", "singleton", "(Ljava/lang/Object;)Ljava/util/Set;",
-		&Intrinsic{Sym: "jc_collections_singleton", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/HashSet"}})
+		&Intrinsic{Sym: "jc_collections_singleton", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/HashSet", "java/util/HashMap", "java/util/Collections$UnmodifiableSet"}})
 	add("java/util/Collections", "singletonMap", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/util/Map;",
-		&Intrinsic{Sym: "jc_collections_singletonMap", Ret: "i64", Params: []string{"i64", "i64"}, Requires: []string{"java/util/HashMap"}})
+		&Intrinsic{Sym: "jc_collections_singletonMap", Ret: "i64", Params: []string{"i64", "i64"}, Requires: []string{"java/util/HashMap", "java/util/Collections$UnmodifiableMap", "java/util/Collections$UnmodifiableSet", "java/util/Collections$UnmodifiableCollection"}})
 	add("java/util/Collections", "emptyIterator", "()Ljava/util/Iterator;",
 		&Intrinsic{Sym: "jc_collections_emptyIterator", Ret: "i64", Requires: []string{"java/util/ArrayList", "java/util/Iterator"}})
 	add("java/util/Collections", "nCopies", "(ILjava/lang/Object;)Ljava/util/List;",
-		&Intrinsic{Sym: "jc_collections_nCopies", Ret: "i64", Params: []string{"i32", "i64"}, Requires: []string{"java/util/ArrayList"}})
+		&Intrinsic{Sym: "jc_collections_nCopies", Ret: "i64", Params: []string{"i32", "i64"}, Requires: []string{"java/util/ArrayList", "java/util/Collections$UnmodifiableList"}})
 	add("java/util/Collections", "fill", "(Ljava/util/List;Ljava/lang/Object;)V",
 		&Intrinsic{Sym: "jc_collections_fill", Ret: "void", Params: []string{"i64", "i64"}, Requires: []string{"java/util/List"}})
 	add("java/util/Collections", "copy", "(Ljava/util/List;Ljava/util/List;)V",
@@ -576,7 +554,7 @@ func addCompatIntrinsics(m map[string]*Intrinsic, add func(owner, name, desc str
 	add("java/util/logging/Logger", "setLevel", "(Ljava/util/logging/Level;)V",
 		&Intrinsic{Sym: "jc_logger_setLevel", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/util/logging/Logger", "getLevel", "()Ljava/util/logging/Level;",
-		&Intrinsic{Sym: "jc_log_level_info", Ret: "i64", Params: []string{"i64"}, Instance: true})
+		&Intrinsic{Sym: "jc_logger_getLevel", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("java/util/logging/LogManager", "getLogManager", "()Ljava/util/logging/LogManager;",
 		&Intrinsic{Sym: "jc_logmanager_get", Ret: "i64", Requires: []string{"java/util/logging/LogManager"}})
 	add("java/util/logging/Logger", "addHandler", "(Ljava/util/logging/Handler;)V",
@@ -630,7 +608,7 @@ func addCompatIntrinsics(m map[string]*Intrinsic, add func(owner, name, desc str
 	add("java/util/LinkedHashSet", "<init>", "(IF)V", &Intrinsic{Sym: "jc_hashset_init_cap_f", Ret: "void", Params: []string{"i64", "i32", "i64"}, Instance: true})
 
 	add("java/util/StringJoiner", "<init>", "(Ljava/lang/CharSequence;)V",
-		&Intrinsic{Sym: "jc_stringjoiner_init", Ret: "void", Params: []string{"i64", "i64", "i64", "i64"}, Extra: []string{"i64 0", "i64 0"}, Instance: true})
+		&Intrinsic{Sym: "jc_stringjoiner_init1", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/util/StringJoiner", "<init>", "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;Ljava/lang/CharSequence;)V",
 		&Intrinsic{Sym: "jc_stringjoiner_init", Ret: "void", Params: []string{"i64", "i64", "i64", "i64"}, Instance: true})
 	add("java/util/StringJoiner", "add", "(Ljava/lang/CharSequence;)Ljava/util/StringJoiner;",

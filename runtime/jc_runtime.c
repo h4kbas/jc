@@ -12,6 +12,7 @@
 #include <string.h>
 #include <errno.h>
 #include <limits.h>
+#include <locale.h>
 #include <time.h>
 #include <wctype.h>
 
@@ -398,6 +399,9 @@ void jc_init(void) {
   GC_set_time_limit(GC_TIME_UNLIMITED);
 #endif
   GC_INIT();
+  if (!setlocale(LC_CTYPE, "C.UTF-8") && !setlocale(LC_CTYPE, "C.utf8")) {
+    setlocale(LC_CTYPE, "");
+  }
   jc_net_init();
   jc_safepoint_init();
 #ifndef JC_NO_GC
@@ -1524,26 +1528,24 @@ void jc_sb_append_obj(int64_t sb, int64_t o) {
 
 void jc_sb_reverse(int64_t sb) {
   jc_sb *b = (jc_sb *)(intptr_t)sb;
-  int32_t i = 0, j = b->len - 1;
-  while (i < j) {
-    uint16_t lo = b->data[i], hi = b->data[j];
-    b->data[i] = hi;
-    b->data[j] = lo;
-    i++;
-    j--;
-  }
-  /* fix surrogate pairs that got split */
-  for (i = 0; i < b->len; i++) {
-    if (b->data[i] >= 0xD800 && b->data[i] <= 0xDBFF) {
-      int32_t k = i + 1;
-      while (k < b->len && b->data[k] >= 0xD800 && b->data[k] <= 0xDBFF) k++;
-      if (k < b->len && b->data[k] >= 0xDC00 && b->data[k] <= 0xDFFF) {
-        uint16_t tmp = b->data[i];
-        b->data[i] = b->data[k];
-        b->data[k] = tmp;
-      }
+  if (b->len <= 1) return;
+  uint16_t *out = (uint16_t *)GC_MALLOC(sizeof(uint16_t) * (size_t)(b->len + 1));
+  int32_t n = 0;
+  for (int32_t i = b->len - 1; i >= 0; i--) {
+    uint16_t c = b->data[i];
+    if (c >= 0xDC00 && c <= 0xDFFF && i > 0 &&
+        b->data[i - 1] >= 0xD800 && b->data[i - 1] <= 0xDBFF) {
+      out[n++] = b->data[i - 1];
+      out[n++] = c;
+      i--;
+    } else {
+      out[n++] = c;
     }
   }
+  out[n] = 0;
+  memcpy(b->data, out, sizeof(uint16_t) * (size_t)n);
+  b->len = n;
+  b->data[b->len] = 0;
 }
 
 int64_t jc_sb_to_string(int64_t sb) {
@@ -1631,9 +1633,18 @@ static jc_string *as_str(int64_t s) {
 
 int32_t jc_str_indexOf_char(int64_t s, int32_t ch, int32_t from) {
   jc_string *str = as_str(s);
+  if (ch < 0 || ch > 0x10FFFF) return -1;
   if (from < 0) from = 0;
-  for (int32_t i = from; i < str->length; i++) {
-    if (str->chars[i] == (uint16_t)ch) return i;
+  if (ch <= 0xFFFF) {
+    for (int32_t i = from; i < str->length; i++) {
+      if (str->chars[i] == (uint16_t)ch) return i;
+    }
+    return -1;
+  }
+  uint16_t hi = (uint16_t)(0xD800 + ((ch - 0x10000) >> 10));
+  uint16_t lo = (uint16_t)(0xDC00 + ((ch - 0x10000) & 0x3FF));
+  for (int32_t i = from; i + 1 < str->length; i++) {
+    if (str->chars[i] == hi && str->chars[i + 1] == lo) return i;
   }
   return -1;
 }
@@ -1668,9 +1679,7 @@ int32_t jc_str_equalsIgnoreCase(int64_t a, int64_t b) {
   for (int32_t i = 0; i < x->length; i++) {
     uint32_t ca = x->chars[i], cb = y->chars[i];
     if (ca == cb) continue;
-    if (ca < 128 && cb < 128) {
-      if (tolower((int)ca) == tolower((int)cb)) continue;
-    }
+    if (jc_unicode_fold((int32_t)ca) == jc_unicode_fold((int32_t)cb)) continue;
     return 0;
   }
   return 1;
@@ -1738,8 +1747,7 @@ int64_t jc_str_toLowerCase(int64_t s) {
   int64_t r = jc_str_substring(s, 0, str->length);
   jc_string *out = (jc_string *)(intptr_t)r;
   for (int32_t i = 0; i < out->length; i++) {
-    uint32_t c = out->chars[i];
-    if (c < 0x110000) out->chars[i] = (uint16_t)towlower((wint_t)c);
+    out->chars[i] = (uint16_t)jc_unicode_lower((int32_t)out->chars[i]);
   }
   return r;
 }
@@ -1752,8 +1760,7 @@ int64_t jc_str_toUpperCase(int64_t s) {
   int64_t r = jc_str_substring(s, 0, str->length);
   jc_string *out = (jc_string *)(intptr_t)r;
   for (int32_t i = 0; i < out->length; i++) {
-    uint32_t c = out->chars[i];
-    if (c < 0x110000) out->chars[i] = (uint16_t)towupper((wint_t)c);
+    out->chars[i] = (uint16_t)jc_unicode_upper((int32_t)out->chars[i]);
   }
   return r;
 }
@@ -5307,8 +5314,17 @@ int32_t jc_char_isLowerCase(int32_t c) { return c >= 0 && c < 0x110000 && iswlow
 int32_t jc_char_isAlphabetic(int32_t c) { return c >= 0 && c < 0x110000 && iswalpha((wint_t)c) ? 1 : 0; }
 int32_t jc_char_isJavaIdentifierStart(int32_t c) { return (c == '_' || c == '$' || (c >= 0 && c < 0x110000 && iswalpha((wint_t)c))) ? 1 : 0; }
 int32_t jc_char_isJavaIdentifierPart(int32_t c) { return (c == '_' || c == '$' || (c >= 0 && c < 0x110000 && iswalnum((wint_t)c))) ? 1 : 0; }
-int32_t jc_char_toUpperCase(int32_t c) { return c >= 0 && c < 0x110000 ? (int32_t)towupper((wint_t)c) : c; }
-int32_t jc_char_toLowerCase(int32_t c) { return c >= 0 && c < 0x110000 ? (int32_t)towlower((wint_t)c) : c; }
+int32_t jc_unicode_upper(int32_t c) {
+  return c >= 0 && c < 0x110000 ? (int32_t)towupper((wint_t)c) : c;
+}
+int32_t jc_unicode_lower(int32_t c) {
+  return c >= 0 && c < 0x110000 ? (int32_t)towlower((wint_t)c) : c;
+}
+int64_t jc_unicode_fold(int32_t c) {
+  return (int64_t)jc_unicode_lower(jc_unicode_upper(c));
+}
+int32_t jc_char_toUpperCase(int32_t c) { return jc_unicode_upper(c); }
+int32_t jc_char_toLowerCase(int32_t c) { return jc_unicode_lower(c); }
 
 static int64_t new_list_obj(void);
 
@@ -6865,7 +6881,7 @@ int64_t jc_collections_empty_list(void) { return new_array_list(); }
 int64_t jc_collections_singleton_list(int64_t v) {
   int64_t l = new_array_list();
   jc_list_add(l, v);
-  return l;
+  return jc_collections_unmodifiable_list(l);
 }
 
 int64_t jc_collections_empty_map(void) {
@@ -6979,6 +6995,7 @@ int64_t jc_optional_orElseGet(int64_t o, int64_t supplier) {
 
 void jc_optional_ifPresent(int64_t o, int64_t consumer) {
   int64_t v = optional_value(o);
+  if (consumer == 0) jc_throw_null();
   if (v == 0) return;
   jc_class *iface = jc_class_for_name("java/util/function/Consumer");
   void *fn = jc_itab_lookup(jc_class_of(consumer), iface, "accept", "(Ljava/lang/Object;)V");
@@ -7000,11 +7017,8 @@ int64_t jc_optional_toString(int64_t o) {
 int32_t jc_string_contains(int64_t s, int64_t sub) { return jc_str_indexOf_str(s, sub, 0) >= 0; }
 
 int32_t jc_string_lastIndexOf_char(int64_t s, int32_t ch) {
-  jc_string *str = as_str(s);
-  for (int32_t i = str->length - 1; i >= 0; i--) {
-    if (str->chars[i] == (uint16_t)ch) return i;
-  }
-  return -1;
+  as_str(s);
+  return jc_string_lastIndexOf_char_from(s, ch, 0x7fffffff);
 }
 
 int32_t jc_string_lastIndexOf_str(int64_t s, int64_t sub) {
@@ -7878,6 +7892,7 @@ int32_t jc_sb_char_at(int64_t v, int32_t at) {
 static int32_t sb_find(jc_sb *b, jc_string *t, int32_t from) {
   if (t == NULL) return -1;
   if (from < 0) from = 0;
+  if (t->length == 0) return from > b->len ? b->len : from;
   for (int32_t i = from; i + t->length <= b->len; i++) {
     int32_t j = 0;
     while (j < t->length && b->data[i + j] == t->chars[j]) j++;

@@ -42,6 +42,7 @@ type ClassInfo struct {
 	IsIface   bool
 	IsArray   bool
 	IsBuiltin bool
+	IsEnum    bool
 	Prim      byte
 	Elem      *ClassInfo
 	Size      int
@@ -194,6 +195,7 @@ var coreClasses = []string{
 	"java/lang/NullPointerException",
 	"java/lang/ArrayIndexOutOfBoundsException",
 	"java/lang/IndexOutOfBoundsException",
+	"java/lang/StringIndexOutOfBoundsException",
 	"java/lang/ArithmeticException",
 	"java/lang/ClassCastException",
 	"java/lang/NegativeArraySizeException",
@@ -205,6 +207,7 @@ var coreClasses = []string{
 	"java/util/zip/DataFormatException",
 	"java/util/Set",
 	"java/util/Map$Entry",
+	"java/lang/Boolean",
 	"java/lang/Thread",
 	"java/lang/ThreadGroup",
 	"java/lang/Thread$UncaughtExceptionHandler",
@@ -573,6 +576,7 @@ func (w *World) load(name string) error {
 		ci.IsBuiltin = true
 		ci.Size = b.Size
 		ci.IsIface = b.IsIface
+		ci.IsEnum = b.Super == "java/lang/Enum"
 		w.Order = append(w.Order, name)
 		ci.Loaded = true
 		if b.Super != "" {

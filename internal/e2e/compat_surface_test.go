@@ -136,6 +136,117 @@ public class Compat {
 	}
 }
 
+// TestCompatReviewRegressions covers the behavioral defects found by the
+// differential probe against Java 21 on the compatibility surface.
+func TestCompatReviewRegressions(t *testing.T) {
+	need(t, "javac", "java")
+	jc := buildJC(t)
+	tmp := t.TempDir()
+	src := filepath.Join(tmp, "CompatProbe.java")
+	if err := os.WriteFile(src, []byte(`import java.util.*;
+import java.util.logging.*;
+import java.time.*;
+
+enum C { A, B }
+class Outer { static class Inner {} }
+
+public class CompatProbe {
+    static void catchName(Runnable r) {
+        try { r.run(); System.out.println("none"); }
+        catch (RuntimeException e) { System.out.println(e.getClass().getSimpleName()); }
+    }
+    public static void main(String[] args) {
+        System.out.println(Enum.valueOf(C.class, "A") + ":" + C.class.getEnumConstants().length);
+        DayOfWeek[] dows = DayOfWeek.class.getEnumConstants();
+        System.out.println(dows.length + ":" + dows[0] + ":"
+                + Enum.valueOf(DayOfWeek.class, "MONDAY") + ":" + dows[0].ordinal()
+                + ":" + dows[0].getValue());
+        System.out.println(Month.class.getEnumConstants().length + ":"
+                + Month.JANUARY.ordinal() + ":" + Month.JANUARY.getValue());
+
+        Logger lg = Logger.getLogger("compatReview");
+        lg.setLevel(Level.WARNING);
+        System.out.println(lg.getName() + ":" + lg.getLevel() + ":"
+                + lg.isLoggable(Level.INFO) + ":" + lg.isLoggable(Level.WARNING)
+                + ":" + lg.isLoggable(Level.SEVERE));
+
+        Runnable anon = new Runnable() { public void run() {} };
+        System.out.println(String[].class.getCanonicalName() + ":"
+                + int[].class.getCanonicalName() + ":" + String.class.getCanonicalName()
+                + ":" + Outer.Inner.class.getCanonicalName() + ":"
+                + anon.getClass().getCanonicalName());
+
+        catchName(() -> Optional.empty().map(null));
+        catchName(() -> Optional.empty().filter(null));
+        catchName(() -> Arrays.fill(new int[4], 2, 1, 0));
+
+        Set<String> sing = Collections.singleton("x");
+        System.out.println(sing + ":" + sing.contains("x"));
+        catchName(() -> sing.add("y"));
+        List<String> nc = Collections.nCopies(2, "z");
+        System.out.println(nc);
+        catchName(() -> nc.add("q"));
+        catchName(() -> Collections.copy(new ArrayList<String>(), Arrays.asList("a", "b")));
+
+        StringJoiner a = new StringJoiner(",", "[", "]");
+        a.add("a");
+        StringJoiner b = new StringJoiner(";", "<", ">");
+        b.add("b");
+        b.add("c");
+        System.out.println(a.merge(b));
+        catchName(() -> new StringJoiner(null));
+        catchName(() -> a.setEmptyValue(null));
+
+        catchName(() -> new StringBuilder("x").insert(2, 'c'));
+        StringBuilder rev = new StringBuilder("a\uD83D\uDE00b").reverse();
+        System.out.println(rev.length() + ":" + (int) rev.charAt(0) + ":" + (int) rev.charAt(1)
+                + ":" + (int) rev.charAt(2) + ":" + (int) rev.charAt(3));
+        StringBuffer rev2 = new StringBuffer("x\uD83D\uDE00y").reverse();
+        System.out.println(rev2.length() + ":" + (int) rev2.charAt(0) + ":" + (int) rev2.charAt(1)
+                + ":" + (int) rev2.charAt(2) + ":" + (int) rev2.charAt(3));
+        catchName(() -> "x".getChars(0, 2, new char[2], 0));
+        catchName(() -> new StringBuilder("x").getChars(0, 2, new char[2], 0));
+
+        String emoji = "a\uD83D\uDE00b\uD83D\uDE00c";
+        System.out.println(emoji.indexOf(0x1F600) + ":" + emoji.indexOf(0x1F600, 2)
+                + ":" + emoji.lastIndexOf(0x1F600) + ":" + emoji.lastIndexOf(0x1F600, 2));
+        System.out.println(emoji.indexOf("\uD83D\uDE00") + ":"
+                + emoji.lastIndexOf("\uD83D\uDE00", 2) + ":"
+                + emoji.lastIndexOf("", 2) + ":" + emoji.lastIndexOf("", -1));
+
+        System.out.println("\u00C4".compareToIgnoreCase("\u00E4") + ":"
+                + "\u03A3".compareToIgnoreCase("\u03C2") + ":"
+                + "abc".compareToIgnoreCase("ABD"));
+        System.out.println("\u00C4BC".regionMatches(true, 0, "\u00E4bc", 0, 3) + ":"
+                + "\u03A3x".regionMatches(true, 0, "\u03C2X", 0, 2));
+        System.out.println(Arrays.binarySearch(new String[]{"a", "b", "c"}, "b"));
+    }
+}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	classes := filepath.Join(tmp, "classes")
+	if err := os.MkdirAll(classes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	javac(t, "--release", "17", "-d", classes, src)
+	want := run(t, "", "java", "-cp", classes, "CompatProbe")
+	if want.code != 0 {
+		t.Fatalf("java failed: %s", want.err)
+	}
+	bin := filepath.Join(tmp, "compatprobe")
+	if r := run(t, "", jc, "build", "-release", "17", "-o", bin, src); r.code != 0 {
+		t.Fatalf("jc build failed: %s", r.err)
+	}
+	got := run(t, "", bin)
+	if got.code != 0 {
+		t.Fatalf("jc run failed: exit %d: %s", got.code, got.err)
+	}
+	if got.out != want.out {
+		t.Fatalf("stdout mismatch\n--- java ---\n%s--- jc ---\n%s--- stderr ---\n%s",
+			want.out, got.out, got.err)
+	}
+}
+
 // TestCheckTolerantMissingOptional verifies check reports a missing optional
 // third-party class instead of aborting with a load error.
 func TestCheckTolerantMissingOptional(t *testing.T) {

@@ -50,7 +50,43 @@ static void cs_throw(const char *cls, const char *msg) {
   jc_throw_class(jc_class_for_name(cls), msg);
 }
 
+static void cs_throw_sioobe(const char *msg) {
+  cs_throw("java/lang/StringIndexOutOfBoundsException", msg);
+}
+
 /* --------------------------------------------------------------- Enum/Class */
+
+int32_t jc_builtin_enum_constants(jc_class *k, int64_t *out, int32_t max) {
+  if (k == NULL || k->name == NULL) return 0;
+  const char *name = k->name;
+  int64_t (*make)(int32_t) = NULL;
+  int32_t count = 0;
+  int32_t which_anno = -1;
+  if (strcmp(name, "java/time/Month") == 0) { make = jc_month_of; count = 12; }
+  else if (strcmp(name, "java/time/DayOfWeek") == 0) { make = jc_dow_of; count = 7; }
+  else if (strcmp(name, "java/time/temporal/ChronoField") == 0) { make = jc_chronofield_of; count = 30; }
+  else if (strcmp(name, "java/time/temporal/ChronoUnit") == 0) { make = jc_chronounit_of; count = 16; }
+  else if (strcmp(name, "java/util/Locale$Category") == 0) { make = jc_locale_category; count = 2; }
+  else if (strcmp(name, "java/nio/file/LinkOption") == 0) { make = jc_fs_enum; count = 1; }
+  else if (strcmp(name, "java/nio/file/StandardCopyOption") == 0) { make = jc_fs_enum; count = 3; }
+  else if (strcmp(name, "java/nio/file/StandardOpenOption") == 0) { make = jc_fs_enum; count = 10; }
+  else if (strcmp(name, "java/nio/file/FileVisitOption") == 0) { make = jc_fs_enum; count = 1; }
+  else if (strcmp(name, "java/nio/file/attribute/PosixFilePermission") == 0) { make = jc_fs_enum; count = 9; }
+  else if (strcmp(name, "java/lang/annotation/RetentionPolicy") == 0) { which_anno = 0; count = 3; }
+  else if (strcmp(name, "java/lang/annotation/ElementType") == 0) { which_anno = 1; count = 12; }
+  if (make == NULL && which_anno < 0) return 0;
+  int32_t base = 0;
+  if (strcmp(name, "java/nio/file/StandardCopyOption") == 0) base = 1;
+  else if (strcmp(name, "java/nio/file/StandardOpenOption") == 0) base = 4;
+  else if (strcmp(name, "java/nio/file/FileVisitOption") == 0) base = 14;
+  else if (strcmp(name, "java/nio/file/attribute/PosixFilePermission") == 0) base = 19;
+  for (int32_t i = 0; i < count; i++) {
+    if (out != NULL && i < max) {
+      out[i] = which_anno >= 0 ? jc_anno_enum_of(which_anno, i) : make(base + i);
+    }
+  }
+  return count;
+}
 
 int64_t jc_enum_valueOf(int64_t cls, int64_t name) {
   if (cls == 0 || name == 0) jc_throw_null();
@@ -93,9 +129,47 @@ int64_t jc_class_cast(int64_t cls, int64_t obj) {
   return obj;
 }
 
-int64_t jc_class_getCanonicalName(int64_t cls) {
-  if (cls == 0) jc_throw_null();
-  jc_class *k = (jc_class *)(intptr_t)cls;
+static int64_t cs_concat_str(int64_t a, const char *b) {
+  jc_string *as = (jc_string *)(intptr_t)a;
+  size_t bl = strlen(b);
+  int64_t sb = jc_sb_new();
+  jc_sb_append_str(sb, a);
+  jc_sb_append_str(sb, cs_str_new(b, (int32_t)bl));
+  return jc_sb_to_string(sb);
+}
+
+static int64_t cs_canonical_name(jc_class *k) {
+  if (k == NULL) return 0;
+  if (k->kind == JC_KIND_PRIMITIVE) {
+    const char *n = k->name ? k->name : "";
+    return cs_str_new(n, (int32_t)strlen(n));
+  }
+  if (k->kind == JC_KIND_ARRAY) {
+    if (k->component == NULL) return 0;
+    int64_t base = cs_canonical_name(k->component);
+    if (base == 0) return 0;
+    return cs_concat_str(base, "[]");
+  }
+  if (k->has_inner) {
+    if (k->inner_name == NULL || k->inner_name[0] == '\0') return 0;
+    if (k->has_enclosing_method) return 0;
+    if (k->outer_class != NULL && k->outer_class[0] != '\0') {
+      jc_class *oc = jc_class_for_name(k->outer_class);
+      int64_t outer = oc != NULL ? cs_canonical_name(oc) : 0;
+      if (outer == 0) {
+        const char *n = k->outer_class;
+        char buf[512];
+        size_t o = 0;
+        for (size_t i = 0; n[i] && o + 1 < sizeof buf; i++)
+          buf[o++] = (n[i] == '/' || n[i] == '$') ? '.' : n[i];
+        buf[o] = '\0';
+        outer = cs_str_new(buf, (int32_t)o);
+      }
+      int64_t outerDot = cs_concat_str(outer, ".");
+      return cs_concat_str(outerDot, k->inner_name);
+    }
+  }
+  if (k->has_enclosing_method) return 0;
   const char *n = k->name ? k->name : "";
   char buf[512];
   size_t o = 0;
@@ -106,6 +180,11 @@ int64_t jc_class_getCanonicalName(int64_t cls) {
   }
   buf[o] = '\0';
   return cs_str_new(buf, (int32_t)o);
+}
+
+int64_t jc_class_getCanonicalName(int64_t cls) {
+  if (cls == 0) jc_throw_null();
+  return cs_canonical_name((jc_class *)(intptr_t)cls);
 }
 
 int64_t jc_reflect_classloader_loadClass(int64_t loader, int64_t name) {
@@ -154,7 +233,7 @@ int64_t jc_access_doPrivileged2(int64_t action, int64_t ctx) {
 
 void jc_str_getChars(int64_t s, int32_t srcBegin, int32_t srcEnd, int64_t arr, int32_t dstBegin) {
   jc_string *str = cs_str(s);
-  if (srcBegin < 0 || srcEnd > str->length || srcBegin > srcEnd) jc_throw_aioobe();
+  if (srcBegin < 0 || srcEnd > str->length || srcBegin > srcEnd) cs_throw_sioobe("string index out of range");
   if (arr == 0) jc_throw_null();
   jc_array *a = (jc_array *)(intptr_t)arr;
   if (dstBegin < 0 || dstBegin + (srcEnd - srcBegin) > a->length) jc_throw_aioobe();
@@ -192,9 +271,7 @@ int32_t jc_str_regionMatches(int64_t s, int32_t ignore, int32_t toff,
   for (int32_t i = 0; i < len; i++) {
     uint32_t ca = a->chars[toff + i], cb = b->chars[ooff + i];
     if (ca == cb) continue;
-    if (ignore) {
-      if (ca < 128 && cb < 128 && tolower((int)ca) == tolower((int)cb)) continue;
-    }
+    if (ignore && jc_unicode_fold((int32_t)ca) == jc_unicode_fold((int32_t)cb)) continue;
     return 0;
   }
   return 1;
@@ -205,17 +282,28 @@ int32_t jc_str_regionMatches_noignore(int64_t s, int32_t toff, int64_t other, in
 
 int32_t jc_string_lastIndexOf_char_from(int64_t s, int32_t ch, int32_t from) {
   jc_string *str = cs_str(s);
-  if (from >= str->length) from = str->length - 1;
+  if (from < 0 || ch < 0 || ch > 0x10FFFF) return -1;
+  if (ch <= 0xFFFF) {
+    if (from >= str->length) from = str->length - 1;
+    for (int32_t i = from; i >= 0; i--) {
+      if (str->chars[i] == (uint16_t)ch) return i;
+    }
+    return -1;
+  }
+  uint16_t hi = (uint16_t)(0xD800 + ((ch - 0x10000) >> 10));
+  uint16_t lo = (uint16_t)(0xDC00 + ((ch - 0x10000) & 0x3FF));
+  if (from > str->length - 2) from = str->length - 2;
   for (int32_t i = from; i >= 0; i--) {
-    if (str->chars[i] == (uint16_t)ch) return i;
+    if (str->chars[i] == hi && str->chars[i + 1] == lo) return i;
   }
   return -1;
 }
 int32_t jc_string_lastIndexOf_str_from(int64_t s, int64_t sub, int32_t from) {
   jc_string *str = cs_str(s);
   jc_string *t = cs_str(sub);
+  if (from < 0) return -1;
+  if (t->length == 0) return from > str->length ? str->length : from;
   if (from > str->length - t->length) from = str->length - t->length;
-  if (t->length == 0) return from < 0 ? 0 : from;
   for (int32_t i = from; i >= 0; i--) {
     int32_t j = 0;
     while (j < t->length && str->chars[i + j] == t->chars[j]) j++;
@@ -229,11 +317,9 @@ int32_t jc_str_compareToIgnoreCase(int64_t a, int64_t b) {
   for (int32_t i = 0; i < n; i++) {
     uint32_t ca = x->chars[i], cb = y->chars[i];
     if (ca != cb) {
-      if (ca < 128 && cb < 128) {
-        ca = (uint32_t)tolower((int)ca);
-        cb = (uint32_t)tolower((int)cb);
-      }
-      if (ca != cb) return (int32_t)ca - (int32_t)cb;
+      int64_t fa = jc_unicode_fold((int32_t)ca);
+      int64_t fb = jc_unicode_fold((int32_t)cb);
+      if (fa != fb) return (int32_t)(fa - fb);
     }
   }
   return x->length - y->length;
@@ -296,7 +382,7 @@ void jc_sb_append_codepoint(int64_t sb, int32_t cp) {
 
 void jc_sb_get_chars(int64_t sb, int32_t srcBegin, int32_t srcEnd, int64_t arr, int32_t dstBegin) {
   jc_sb *b = (jc_sb *)(intptr_t)sb;
-  if (srcBegin < 0 || srcEnd > b->len || srcBegin > srcEnd) jc_throw_aioobe();
+  if (srcBegin < 0 || srcEnd > b->len || srcBegin > srcEnd) cs_throw_sioobe("string index out of range");
   if (arr == 0) jc_throw_null();
   jc_array *a = (jc_array *)(intptr_t)arr;
   if (dstBegin < 0 || dstBegin + (srcEnd - srcBegin) > a->length) jc_throw_aioobe();
@@ -310,8 +396,9 @@ int32_t jc_sb_last_index_of_str_from(int64_t sb, int64_t s, int32_t from) {
   jc_sb *b = (jc_sb *)(intptr_t)sb;
   if (s == 0) return -1;
   jc_string *t = (jc_string *)(intptr_t)s;
+  if (from < 0) return -1;
+  if (t->length == 0) return from > b->len ? b->len : from;
   if (from > b->len - t->length) from = b->len - t->length;
-  if (t->length == 0) return from < 0 ? 0 : from;
   for (int32_t i = from; i >= 0; i--) {
     int32_t j = 0;
     while (j < t->length && b->data[i + j] == t->chars[j]) j++;
@@ -329,7 +416,7 @@ void jc_sb_insert_chars(int64_t sb, int32_t at, int64_t arr) {
   if (arr == 0) { cs_throw("java/lang/NullPointerException", "null char[]"); return; }
   jc_array *a = (jc_array *)(intptr_t)arr;
   jc_sb *b = (jc_sb *)(intptr_t)sb;
-  if (at < 0 || at > b->len) jc_throw_aioobe();
+  if (at < 0 || at > b->len) cs_throw_sioobe("insert index out of range");
   int32_t n = a->length;
   // Reuse insertion by creating a temporary Java string slice is expensive;
   // shift directly.
@@ -351,7 +438,7 @@ void jc_sb_insert_chars_range(int64_t sb, int32_t at, int64_t arr, int32_t off, 
   jc_array *a = (jc_array *)(intptr_t)arr;
   if (off < 0 || len < 0 || off + len > a->length) jc_throw_aioobe();
   jc_sb *b = (jc_sb *)(intptr_t)sb;
-  if (at < 0 || at > b->len) jc_throw_aioobe();
+  if (at < 0 || at > b->len) cs_throw_sioobe("insert index out of range");
   if (b->len + len + 1 > b->cap) {
     int32_t cap = b->cap ? b->cap : 16;
     while (cap < b->len + len + 1) cap *= 2;
@@ -795,7 +882,8 @@ int32_t jc_arrays_hash(int64_t arr, int32_t kind) {
 void jc_arrays_fill_range(int64_t arr, int32_t from, int32_t to, int64_t val, int32_t kind) {
   if (arr == 0) jc_throw_null();
   jc_array *a = (jc_array *)(intptr_t)arr;
-  if (from < 0 || from > to || to > a->length) jc_throw_aioobe();
+  if (from > to) cs_throw("java/lang/IllegalArgumentException", "fromIndex > toIndex");
+  if (from < 0 || to > a->length) jc_throw_aioobe();
   if (kind == 5) {
     int64_t *p = (int64_t *)a->data;
     for (int32_t i = from; i < to; i++) p[i] = val;
@@ -830,7 +918,26 @@ static int64_t cs_natural_compare(int64_t a, int64_t b) {
   if (a == b) return 0;
   if (a == 0) return -1;
   if (b == 0) return 1;
-  jc_class *ka = jc_class_of(a);
+  jc_class *ka = jc_class_of(a), *kb = jc_class_of(b);
+  if (ka != NULL && kb != NULL && ka->name != NULL && kb->name != NULL) {
+    if (strcmp(ka->name, "java/lang/String") == 0 && strcmp(kb->name, "java/lang/String") == 0)
+      return jc_str_compareTo(a, b);
+    if (strcmp(ka->name, kb->name) == 0) {
+      if (strcmp(ka->name, "java/lang/Double") == 0)
+        return jc_double_compare(jc_number_double(a), jc_number_double(b));
+      if (strcmp(ka->name, "java/lang/Float") == 0)
+        return jc_float_compare(jc_number_float(a), jc_number_float(b));
+      if (strcmp(ka->name, "java/lang/Boolean") == 0 ||
+          strcmp(ka->name, "java/lang/Integer") == 0 ||
+          strcmp(ka->name, "java/lang/Long") == 0 ||
+          strcmp(ka->name, "java/lang/Short") == 0 ||
+          strcmp(ka->name, "java/lang/Byte") == 0 ||
+          strcmp(ka->name, "java/lang/Character") == 0) {
+        int64_t x = jc_number_long(a), y = jc_number_long(b);
+        return x < y ? -1 : (x > y ? 1 : 0);
+      }
+    }
+  }
   jc_class *iface = jc_class_for_name("java/lang/Comparable");
   if (iface != NULL) {
     void *fn = jc_itab_lookup_opt(ka, iface, "compareTo", "(Ljava/lang/Object;)I");
@@ -1050,13 +1157,13 @@ int64_t jc_collections_singleton(int64_t v) {
   int64_t s = cs_new_obj("java/util/HashSet");
   jc_hashset_init(s);
   jc_set_add(s, v);
-  return s;
+  return jc_collections_unmodifiable_set(s);
 }
 int64_t jc_collections_singletonMap(int64_t k, int64_t v) {
   int64_t m = cs_new_obj("java/util/HashMap");
   jc_map_init(m);
   jc_map_put(m, k, v);
-  return m;
+  return jc_collections_unmodifiable_map(m);
 }
 int64_t jc_collections_emptyIterator(void) {
   int64_t l = cs_new_obj("java/util/ArrayList");
@@ -1068,7 +1175,7 @@ int64_t jc_collections_nCopies(int32_t n, int64_t v) {
   int64_t l = cs_new_obj("java/util/ArrayList");
   jc_list_init_cap(l, n);
   for (int32_t i = 0; i < n; i++) jc_list_add(l, v);
-  return l;
+  return jc_collections_unmodifiable_list(l);
 }
 void jc_collections_fill(int64_t list, int64_t v) {
   int32_t n = jc_list_size(list);
@@ -1076,6 +1183,11 @@ void jc_collections_fill(int64_t list, int64_t v) {
 }
 void jc_collections_copy(int64_t dst, int64_t src) {
   int32_t n = jc_list_size(src);
+  int32_t dn = jc_list_size(dst);
+  if (n > dn) {
+    cs_throw("java/lang/IndexOutOfBoundsException", "Source does not fit in dest");
+    return;
+  }
   for (int32_t i = 0; i < n; i++) jc_list_set(dst, i, jc_list_get(src, i));
 }
 int64_t jc_stack_push(int64_t self, int64_t v) {
@@ -1120,6 +1232,7 @@ static int64_t cs_opt_val(int64_t o) {
 }
 int64_t jc_optional_map(int64_t o, int64_t fn) {
   int64_t v = cs_opt_val(o);
+  if (fn == 0) jc_throw_null();
   if (v == 0) return jc_optional_empty();
   jc_class *iface = jc_class_for_name("java/util/function/Function");
   void *f = jc_itab_lookup_opt(jc_class_of(fn), iface, "apply", "(Ljava/lang/Object;)Ljava/lang/Object;");
@@ -1128,6 +1241,7 @@ int64_t jc_optional_map(int64_t o, int64_t fn) {
 }
 int64_t jc_optional_flatMap(int64_t o, int64_t fn) {
   int64_t v = cs_opt_val(o);
+  if (fn == 0) jc_throw_null();
   if (v == 0) return jc_optional_empty();
   jc_class *iface = jc_class_for_name("java/util/function/Function");
   void *f = jc_itab_lookup_opt(jc_class_of(fn), iface, "apply", "(Ljava/lang/Object;)Ljava/lang/Object;");
@@ -1137,6 +1251,7 @@ int64_t jc_optional_flatMap(int64_t o, int64_t fn) {
 }
 int64_t jc_optional_filter(int64_t o, int64_t pred) {
   int64_t v = cs_opt_val(o);
+  if (pred == 0) jc_throw_null();
   if (v == 0) return o;
   jc_class *iface = jc_class_for_name("java/util/function/Predicate");
   void *f = jc_itab_lookup_opt(jc_class_of(pred), iface, "test", "(Ljava/lang/Object;)Z");
@@ -1144,6 +1259,7 @@ int64_t jc_optional_filter(int64_t o, int64_t pred) {
 }
 int64_t jc_optional_or(int64_t o, int64_t supplier) {
   int64_t v = cs_opt_val(o);
+  if (supplier == 0) jc_throw_null();
   if (v != 0) return o;
   jc_class *iface = jc_class_for_name("java/util/function/Supplier");
   void *f = jc_itab_lookup_opt(jc_class_of(supplier), iface, "get", "()Ljava/lang/Object;");
@@ -1153,6 +1269,7 @@ int64_t jc_optional_or(int64_t o, int64_t supplier) {
 }
 void jc_optional_ifPresentOrElse(int64_t o, int64_t consumer, int64_t runnable) {
   int64_t v = cs_opt_val(o);
+  if (consumer == 0 || runnable == 0) jc_throw_null();
   if (v != 0) {
     jc_class *iface = jc_class_for_name("java/util/function/Consumer");
     void *f = jc_itab_lookup_opt(jc_class_of(consumer), iface, "accept", "(Ljava/lang/Object;)V");
@@ -1300,9 +1417,22 @@ void jc_logger_log_plain(int64_t o, int64_t msg) {
   char *m = cs_utf8(msg);
   fprintf(stderr, "%s\n", m ? m : "null");
 }
-int32_t jc_logger_isLoggable(int64_t o, int64_t level) { (void)o; (void)level; return 1; }
+int32_t jc_logger_isLoggable(int64_t o, int64_t level) {
+  if (o == 0 || level == 0) jc_throw_null();
+  int64_t cur = *(int64_t *)((char *)(intptr_t)o + 16);
+  if (cur == 0) return 0;
+  int32_t lv = *(int32_t *)((char *)(intptr_t)level + 16);
+  int32_t cv = *(int32_t *)((char *)(intptr_t)cur + 16);
+  if (lv == 2147483647) return 0;
+  return lv >= cv ? 1 : 0;
+}
+int64_t jc_logger_getLevel(int64_t o) {
+  if (o == 0) jc_throw_null();
+  return *(int64_t *)((char *)(intptr_t)o + 16);
+}
 void jc_logger_setLevel(int64_t o, int64_t level) {
-  if (o != 0) *(int64_t *)((char *)(intptr_t)o + 16) = level;
+  if (o == 0 || level == 0) jc_throw_null();
+  *(int64_t *)((char *)(intptr_t)o + 16) = level;
 }
 void jc_logger_addHandler(int64_t o, int64_t h) { (void)o; (void)h; }
 void jc_logger_removeHandler(int64_t o, int64_t h) { (void)o; (void)h; }
@@ -1395,15 +1525,19 @@ static cs_joiner *cs_joiner_of(int64_t o) {
   return *(cs_joiner **)((char *)(intptr_t)o + 8);
 }
 void jc_stringjoiner_init(int64_t o, int64_t delim, int64_t prefix, int64_t suffix) {
-  if (o == 0) jc_throw_null();
+  if (o == 0 || delim == 0 || prefix == 0 || suffix == 0) jc_throw_null();
   cs_joiner *j = (cs_joiner *)GC_MALLOC(sizeof(cs_joiner));
-  j->delim = delim ? delim : cs_str_cstr("");
-  j->prefix = prefix ? prefix : cs_str_cstr("");
-  j->suffix = suffix ? suffix : cs_str_cstr("");
+  j->delim = delim;
+  j->prefix = prefix;
+  j->suffix = suffix;
   j->empty = 0;
   j->has_value = 0;
   j->sb = jc_sb_new();
   *(cs_joiner **)((char *)(intptr_t)o + 8) = j;
+}
+void jc_stringjoiner_init1(int64_t o, int64_t delim) {
+  if (o == 0 || delim == 0) jc_throw_null();
+  jc_stringjoiner_init(o, delim, cs_str_cstr(""), cs_str_cstr(""));
 }
 void jc_stringjoiner_add(int64_t o, int64_t s) {
   cs_joiner *j = cs_joiner_of(o);
@@ -1426,13 +1560,13 @@ int32_t jc_stringjoiner_length(int64_t o) {
   return jc_str_length(j->prefix) + jc_sb_length(j->sb) + jc_str_length(j->suffix);
 }
 void jc_stringjoiner_setEmptyValue(int64_t o, int64_t v) {
-  cs_joiner_of(o)->empty = v == 0 ? cs_str_cstr("") : v;
+  if (v == 0) jc_throw_null();
+  cs_joiner_of(o)->empty = v;
 }
 void jc_stringjoiner_merge(int64_t o, int64_t other) {
-  cs_joiner *j = cs_joiner_of(o);
+  cs_joiner_of(o);
   cs_joiner *k = cs_joiner_of(other);
-  int64_t none = jc_stringjoiner_toString(other);
-  if (k->has_value) jc_stringjoiner_add(o, none);
+  if (k->has_value) jc_stringjoiner_add(o, jc_sb_to_string(k->sb));
 }
 
 typedef struct cs_uuid {

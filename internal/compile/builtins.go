@@ -194,8 +194,8 @@ func init() {
 		"java/time/LocalDateTime":                                     {Name: "java/time/LocalDateTime", Super: "java/lang/Object", Size: 24},
 		"java/time/Instant":                                           {Name: "java/time/Instant", Super: "java/lang/Object", Size: 24},
 		"java/time/Duration":                                          {Name: "java/time/Duration", Super: "java/lang/Object", Size: 24},
-		"java/time/Month":                                             {Name: "java/time/Month", Super: "java/lang/Object", Size: 16},
-		"java/time/DayOfWeek":                                         {Name: "java/time/DayOfWeek", Super: "java/lang/Object", Size: 16},
+		"java/time/Month":                                             {Name: "java/time/Month", Super: "java/lang/Enum", Size: 24},
+		"java/time/DayOfWeek":                                         {Name: "java/time/DayOfWeek", Super: "java/lang/Enum", Size: 24},
 		"java/time/format/DateTimeFormatter":                          {Name: "java/time/format/DateTimeFormatter", Super: "java/lang/Object", Size: 24},
 		"java/time/DateTimeException":                                 {Name: "java/time/DateTimeException", Super: "java/lang/RuntimeException", Size: 24},
 		"java/time/format/DateTimeParseException":                     {Name: "java/time/format/DateTimeParseException", Super: "java/time/DateTimeException", Size: 24},
@@ -592,24 +592,25 @@ var builtinDefs = map[string]builtinDef{
 	"float":                                 {Name: "float", Super: "java/lang/Object", Size: 8},
 	"double":                                {Name: "double", Super: "java/lang/Object", Size: 8},
 	"void":                                  {Name: "void", Super: "java/lang/Object", Size: 8},
-	"java/util/concurrent/CompletionException": {Name: "java/util/concurrent/CompletionException", Super: "java/lang/RuntimeException", Size: 24},
-	"java/util/concurrent/ExecutionException":  {Name: "java/util/concurrent/ExecutionException", Super: "java/lang/Exception", Size: 24},
-	"java/lang/MatchException":                 {Name: "java/lang/MatchException", Super: "java/lang/RuntimeException", Size: 24},
-	"java/lang/NullPointerException":           {Name: "java/lang/NullPointerException", Super: "java/lang/RuntimeException", Size: 24},
-	"java/lang/ArithmeticException":            {Name: "java/lang/ArithmeticException", Super: "java/lang/RuntimeException", Size: 24},
-	"java/lang/ClassCastException":             {Name: "java/lang/ClassCastException", Super: "java/lang/RuntimeException", Size: 24},
-	"java/lang/NegativeArraySizeException":     {Name: "java/lang/NegativeArraySizeException", Super: "java/lang/RuntimeException", Size: 24},
-	"java/lang/IndexOutOfBoundsException":      {Name: "java/lang/IndexOutOfBoundsException", Super: "java/lang/RuntimeException", Size: 24},
-	"java/lang/ArrayIndexOutOfBoundsException": {Name: "java/lang/ArrayIndexOutOfBoundsException", Super: "java/lang/IndexOutOfBoundsException", Size: 24},
-	"java/lang/IllegalArgumentException":       {Name: "java/lang/IllegalArgumentException", Super: "java/lang/RuntimeException", Size: 24},
-	"java/lang/NumberFormatException":          {Name: "java/lang/NumberFormatException", Super: "java/lang/IllegalArgumentException", Size: 24},
-	"java/lang/IllegalStateException":          {Name: "java/lang/IllegalStateException", Super: "java/lang/RuntimeException", Size: 24},
-	"java/lang/UnsupportedOperationException":  {Name: "java/lang/UnsupportedOperationException", Super: "java/lang/RuntimeException", Size: 24},
-	"java/lang/StackOverflowError":             {Name: "java/lang/StackOverflowError", Super: "java/lang/Error", Size: 24},
-	"java/lang/OutOfMemoryError":               {Name: "java/lang/OutOfMemoryError", Super: "java/lang/Error", Size: 24},
-	"java/lang/AssertionError":                 {Name: "java/lang/AssertionError", Super: "java/lang/Error", Size: 24},
-	"java/lang/CloneNotSupportedException":     {Name: "java/lang/CloneNotSupportedException", Super: "java/lang/Exception", Size: 24},
-	"java/lang/InterruptedException":           {Name: "java/lang/InterruptedException", Super: "java/lang/Exception", Size: 24},
+	"java/util/concurrent/CompletionException":  {Name: "java/util/concurrent/CompletionException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/util/concurrent/ExecutionException":   {Name: "java/util/concurrent/ExecutionException", Super: "java/lang/Exception", Size: 24},
+	"java/lang/MatchException":                  {Name: "java/lang/MatchException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/NullPointerException":            {Name: "java/lang/NullPointerException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/ArithmeticException":             {Name: "java/lang/ArithmeticException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/ClassCastException":              {Name: "java/lang/ClassCastException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/NegativeArraySizeException":      {Name: "java/lang/NegativeArraySizeException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/IndexOutOfBoundsException":       {Name: "java/lang/IndexOutOfBoundsException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/ArrayIndexOutOfBoundsException":  {Name: "java/lang/ArrayIndexOutOfBoundsException", Super: "java/lang/IndexOutOfBoundsException", Size: 24},
+	"java/lang/StringIndexOutOfBoundsException": {Name: "java/lang/StringIndexOutOfBoundsException", Super: "java/lang/IndexOutOfBoundsException", Size: 24},
+	"java/lang/IllegalArgumentException":        {Name: "java/lang/IllegalArgumentException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/NumberFormatException":           {Name: "java/lang/NumberFormatException", Super: "java/lang/IllegalArgumentException", Size: 24},
+	"java/lang/IllegalStateException":           {Name: "java/lang/IllegalStateException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/UnsupportedOperationException":   {Name: "java/lang/UnsupportedOperationException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/StackOverflowError":              {Name: "java/lang/StackOverflowError", Super: "java/lang/Error", Size: 24},
+	"java/lang/OutOfMemoryError":                {Name: "java/lang/OutOfMemoryError", Super: "java/lang/Error", Size: 24},
+	"java/lang/AssertionError":                  {Name: "java/lang/AssertionError", Super: "java/lang/Error", Size: 24},
+	"java/lang/CloneNotSupportedException":      {Name: "java/lang/CloneNotSupportedException", Super: "java/lang/Exception", Size: 24},
+	"java/lang/InterruptedException":            {Name: "java/lang/InterruptedException", Super: "java/lang/Exception", Size: 24},
 }
 
 func builtinClass(name string) (builtinDef, bool) {
@@ -1328,7 +1329,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/util/Collections", "swap", "(Ljava/util/List;II)V", &Intrinsic{Sym: "jc_collections_swap", Ret: "void", Params: []string{"i64", "i32", "i32"}})
 	add("java/util/Collections", "frequency", "(Ljava/util/Collection;Ljava/lang/Object;)I", &Intrinsic{Sym: "jc_collections_frequency", Ret: "i32", Params: []string{"i64", "i64"}})
 	add("java/util/Collections", "emptyList", "()Ljava/util/List;", &Intrinsic{Sym: "jc_collections_empty_list", Ret: "i64", Requires: []string{"java/util/ArrayList"}})
-	add("java/util/Collections", "singletonList", "(Ljava/lang/Object;)Ljava/util/List;", &Intrinsic{Sym: "jc_collections_singleton_list", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/ArrayList"}})
+	add("java/util/Collections", "singletonList", "(Ljava/lang/Object;)Ljava/util/List;", &Intrinsic{Sym: "jc_collections_singleton_list", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/ArrayList", "java/util/Collections$UnmodifiableList"}})
 	add("java/util/Collections", "unmodifiableList", "(Ljava/util/List;)Ljava/util/List;", &Intrinsic{Sym: "jc_collections_unmodifiable_list", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/Collections$UnmodifiableList"}})
 	add("java/util/Collections", "unmodifiableMap", "(Ljava/util/Map;)Ljava/util/Map;", &Intrinsic{Sym: "jc_collections_unmodifiable_map", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/Collections$UnmodifiableMap", "java/util/Collections$UnmodifiableSet", "java/util/Collections$UnmodifiableCollection"}})
 	add("java/util/Collections", "unmodifiableSet", "(Ljava/util/Set;)Ljava/util/Set;", &Intrinsic{Sym: "jc_collections_unmodifiable_set", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/Collections$UnmodifiableSet"}})

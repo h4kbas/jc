@@ -16,6 +16,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 	w.InitSet = map[string]bool{}
 	queue := []*MethodInfo{}
 	cur := "entry"
+	needEnumInit := false
 	add := func(mi *MethodInfo) {
 		if mi == nil || mi.M == nil || mi.M.Code == nil || mi.Abstract {
 			return
@@ -270,6 +271,9 @@ func (w *World) Reachable(entry *MethodInfo) error {
 					if intr := w.intrinsicFor(owner, name, desc); intr != nil {
 						hookCollectionIntrinsic(intr.Sym)
 						hookUnsafeIntrinsic(intr.Sym)
+						if intr.Sym == "jc_enum_valueOf" || intr.Sym == "jc_class_getEnumConstants" {
+							needEnumInit = true
+						}
 						if strings.HasPrefix(intr.Sym, "jc_reflect_") {
 							w.reflection = true
 						}
@@ -631,7 +635,10 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						}
 					}
 				case classfile.OpLdc, classfile.OpLdcW, classfile.OpLdc2W:
-					if mi.Owner.CF.Pool.Tag(in.Idx) == classfile.TagDynamic {
+					switch mi.Owner.CF.Pool.Tag(in.Idx) {
+					case classfile.TagClass:
+						w.mustClass(mi.Owner.CF.Pool.ClassName(in.Idx))
+					case classfile.TagDynamic:
 						if plan, err := w.planConstantBootstrap(mi.Owner.CF, in.Idx); err == nil {
 							markConstantPlan(plan)
 						}
@@ -783,6 +790,12 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				}
 			}
 		}
+		if err := drain(); err != nil {
+			return err
+		}
+	}
+	if needEnumInit {
+		ensureAllClassInit()
 		if err := drain(); err != nil {
 			return err
 		}
