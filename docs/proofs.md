@@ -2012,3 +2012,48 @@ access order and `removeEldestEntry` LRU eviction, `ArrayDeque` capacity
 growth/null/exceptions/`descendingIterator`, and unmodifiable/synchronized
 wrappers (including their views and mutation failures).
 
+## Nestmates and inner/enclosing metadata (W1)
+
+```
+$ ./build/jc build -release 17 -o /tmp/nestmates testdata/corpus/Nestmates.java && /tmp/nestmates
+direct=81,43,41
+nestInvoke=43
+innerReflect=44
+outsiderMethod=denied
+nestField=41
+outsiderField=denied
+outsiderCtor=denied
+outsiderAccessible=v=45,resetDenied=true
+set=true try=true
+reset=false
+nestHost=Nestmates
+nestMembers=14:Nestmates,ArrayModel,CtorVisibility,PrivateCtor,CtorHolder,,LocalMaker,,Local,Vars,StringBox,Box,Inner,Member
+isNestmate=true,false,false
+innerNestHost=Nestmates innerMembers=14
+declared=10:Member,Inner,LocalMaker,CtorHolder,PrivateCtor,Box,StringBox,Vars,ArrayModel,CtorVisibility
+member=Nestmates,Nestmates,true,false,false,Member
+inner=Nestmates,true,Inner
+localEnclosing=LocalMaker,make,true,false,false,Local
+anonEnclosing=LocalMaker,make,false,true,''
+ctorEnclosing=CtorHolder,Nestmates$CtorHolder,null,true
+mods=true,true,true,false,false
+types=false,true,false,false
+methodFlags=bridge:1,synthetic:1,default:1,varargs:1
+ctorFlags=false,1
+fieldFlags=2,1
+arrays=String[],String[],true
+arrayMods=1041,1042,1040,1042
+ctorLists=1,3
+interfaceMethods=3,abstract:true,privDefault:false
+```
+
+Class metadata now carries access flags, inner/enclosing class details,
+nest host/member references and declared member classes. Reflective
+member access enforces Java access checks with Java 11 nestmate rules for
+private access, including the cross-package protected receiver rule, and
+`setAccessible` updates per-member state. Member reflection reports bridge,
+synthetic, varargs, default and enum flags from class-file access flags,
+includes abstract interface methods, filters `getConstructors` to public
+constructors, and computes array modifiers from component visibility.
+`TestCorpus/Nestmates` and `TestReflectionProtectedAccess` compare every
+line with HotSpot.

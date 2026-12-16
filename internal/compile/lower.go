@@ -1113,6 +1113,13 @@ func (l *lowerer) callInvoke(in classfile.Instr, owner, name, desc string, sig c
 			}
 			callArgs = append(callArgs, llvm.Arg{Type: "ptr", Val: "@" + classSym(intr.StaticClass)})
 		}
+		if intr.CallerArg {
+			caller := "null"
+			if l.ci != nil && l.ci.Name != "" {
+				caller = "@" + classSym(l.ci.Name)
+			}
+			callArgs = append(callArgs, llvm.Arg{Type: "ptr", Val: caller})
+		}
 		if intr.Sym == "" {
 			if intr.Self {
 				return recv, true, nil
