@@ -510,6 +510,7 @@ func (w *World) analyzeMethodEscape(ci *ClassInfo, mi *MethodInfo, an *Analysis)
 // buildCFG returns normal and exception-handler successors per bytecode PC.
 func buildCFG(a *Analysis, m *classfile.Method) map[int][]int {
 	succ := map[int][]int{}
+	subReturns := subroutineReturnPCs(a.Instrs)
 	for _, in := range a.Instrs {
 		var s []int
 		op := in.Op
@@ -517,6 +518,10 @@ func buildCFG(a *Analysis, m *classfile.Method) map[int][]int {
 			op = in.WideOp
 		}
 		switch {
+		case op == classfile.OpJsr || op == classfile.OpJsrW:
+			s = append(s, in.Off)
+		case op == classfile.OpRet:
+			s = append(s, subReturns...)
 		case op >= classfile.OpIfeq && op <= classfile.OpIfle,
 			op >= classfile.OpIfIcmpeq && op <= classfile.OpIfIcmple,
 			op == classfile.OpIfAcmpeq || op == classfile.OpIfAcmpne,
@@ -565,11 +570,9 @@ func prevLiveAtSite(st *escState, live bitset, tok int) bool {
 // localRW returns the local slots read and written by an instruction.
 func localRW(in classfile.Instr) (uses, defs []int) {
 	op := in.Op
-	idx := -1
-	wide := in.Wide
-	if wide {
+	idx := int(in.U16)
+	if in.Wide {
 		op = in.WideOp
-		idx = int(in.U16)
 	}
 	base := func(v byte, start byte) int { return int(v - start) }
 	switch {
@@ -817,6 +820,10 @@ func (r *escRunner) normalSucc(in classfile.Instr) []int {
 		op = in.WideOp
 	}
 	switch {
+	case op == classfile.OpJsr || op == classfile.OpJsrW:
+		s = append(s, in.Off)
+	case op == classfile.OpRet:
+		s = append(s, subroutineReturnPCs(r.an.Instrs)...)
 	case op >= classfile.OpIfeq && op <= classfile.OpIfle,
 		op >= classfile.OpIfIcmpeq && op <= classfile.OpIfIcmple,
 		op == classfile.OpIfAcmpeq || op == classfile.OpIfAcmpne,
@@ -1053,6 +1060,9 @@ func (r *escRunner) simulate(in classfile.Instr, before *escState) (*escState, e
 	case op == classfile.OpIfnull || op == classfile.OpIfnonnull:
 		pop()
 	case op == classfile.OpGoto || op == classfile.OpGotoW:
+	case op == classfile.OpJsr || op == classfile.OpJsrW:
+		push(nil)
+	case op == classfile.OpRet:
 	case op == classfile.OpTableswitch || op == classfile.OpLookupswitch:
 		pop()
 	case op == classfile.OpAreturn:

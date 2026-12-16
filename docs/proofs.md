@@ -1954,19 +1954,47 @@ thread, and manual `clear`/`enqueue`.
 ## Bytecode verifier (W1)
 
 `internal/compile/verify.go` validates methods before lowering. For class-file
-versions 51+ (and version 50 when a `StackMapTable` is present) it parses and
-validates every stack map frame, installs declared frames as authoritative,
-checks fallthrough/branch/exception-handler frame assignability, and verifies
-every instruction including framed dead code. It tracks full JVM verification
-types for locals and operand stack (including category-2 slots, uninitialized
-objects/`uninitializedThis`, array element types and reference assignability),
-enforces `max_locals`/`max_stack`, and requires stack map frames at branch
-targets, handlers and instructions after unconditional transfers. Older class
-files use reachable dataflow inference with type merging; unreachable legacy
-instructions are not lowered. `go test ./internal/compile` covers valid and
-malformed StackMapTables, branch/handler type mismatches, local type checks,
-uninitialized-object rules, unreachable code, stack/local limits and legacy
-version 49/50 behavior.
+versions 51+ (and version 50 when a `StackMapTable` is present without legacy
+subroutines) it parses and validates every stack map frame, installs declared
+frames as authoritative, checks fallthrough/branch/exception-handler frame
+assignability, and verifies every instruction including framed dead code. It
+tracks full JVM verification types for locals and operand stack (including
+category-2 slots, uninitialized objects/`uninitializedThis`, array element
+types and reference assignability), enforces `max_locals`/`max_stack`, and
+requires stack map frames at branch targets, handlers and instructions after
+unconditional transfers. Older class files use reachable dataflow inference
+with type merging; unreachable legacy instructions are not lowered. Legacy
+`jsr`/`jsr_w`/`ret` subroutines are verified with a return-address
+verification type and lowered using return-address tokens and a dispatch at
+`ret`, while class files version 51+ reject them like HotSpot. Wide local
+loads/stores, `wide iinc` (signed 16-bit delta) and `wide ret` are decoded and
+lowered; reserved opcodes and malformed `invokeinterface`/`invokedynamic`
+trailing bytes fail decoding. The class-file parser rejects unknown or
+version-mismatched constant-pool tags, malformed references, invalid
+`MethodHandle` kinds, and long/double entries without their second slot.
+`go test ./internal/compile` covers valid and malformed StackMapTables,
+branch/handler type mismatches, local type checks, uninitialized-object rules,
+unreachable code, stack/local limits and legacy version 49/50 behavior,
+including `jsr`/`ret` and wide `ret`.
+
+`TestBytecodeConformance` in `internal/e2e` generates class files for the
+edge-case corpus and diffs each valid class against HotSpot (`java
+-Xverify:all`) and native `jc` stdout: class-file versions 45.3 through 52,
+shared `jsr`/`jsr_w` subroutines returning through normal and wide `ret`, wide
+`iload`/`istore`/`iinc`/`aload`/`astore` at local slots above 255, and
+unreferenced unusual constant-pool entries (long/double, `MethodHandle`,
+`MethodType`, interface method refs, `CONSTANT_Dynamic` and `InvokeDynamic`).
+Its rejection half generates reserved opcodes, modern `jsr`/`jsr_w`, `ret`
+without a `jsr`, invalid/out-of-range wide instructions, legacy type
+mismatches, missing stack maps, malformed/version-gated constant-pool entries
+and unsupported class versions, and requires both HotSpot and `jc build` to
+reject them. `internal/classfile` tests decode edge instructions and validate
+the parser's pool checks directly.
+
+```
+$ go test ./internal/e2e -run TestBytecodeConformance -count=1
+ok  	github.com/h4kbas/jc/internal/e2e
+```
 
 ## Default and static interface methods (W1)
 

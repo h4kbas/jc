@@ -327,8 +327,8 @@ the JVM additionally requires every item below (tracked as cards on the JC
 board; todo/backlog columns):
 
 - **Frontend and language**: class-file versions 45-69 + preview flags;
-  legacy jsr/ret verifier support (StackMapTable, type merging, unreachable
-  code and wide instructions are done); generic signatures and bridges;
+  legacy jsr/ret subroutines, StackMapTable/type merging, unreachable code and
+  wide instructions are done; generic signatures and bridges;
   repeatable/type-use annotations; records, sealed types, pattern matching,
   switch expressions, text blocks, hidden classes, ConstantDynamic; JPMS
   module-info, module path/layers, module ServiceLoader.

@@ -58,6 +58,17 @@ func (v *verifier) simulate(in classfile.Instr, before *vFrame) (*vFrame, []int,
 		}
 		return t, fmt.Errorf("%s expects reference, got %s", what, t)
 	}
+	popRefStore := func(what string) (vType, error) {
+		t, err := pop()
+		if err != nil {
+			return t, err
+		}
+		switch t.kind {
+		case vNull, vRef, vUninitThis, vUninit, vReturn:
+			return t, nil
+		}
+		return t, fmt.Errorf("%s expects reference, got %s", what, t)
+	}
 	popRefInit := func(what string) (vType, error) {
 		t, err := popRefLike(what)
 		if err != nil {
@@ -119,7 +130,7 @@ func (v *verifier) simulate(in classfile.Instr, before *vFrame) (*vFrame, []int,
 		var t vType
 		var err error
 		if kind == vRef {
-			t, err = popRefLike(what)
+			t, err = popRefStore(what)
 		} else {
 			t, err = popWant(vType{kind: kind}, what)
 		}
@@ -287,7 +298,15 @@ func (v *verifier) simulate(in classfile.Instr, before *vFrame) (*vFrame, []int,
 				err = fmt.Errorf("iinc expects int local %d, got %s", idx, got)
 			}
 		case classfile.OpRet:
-			err = fmt.Errorf("ret/jsr legacy subroutines are not supported")
+			if v.typeChecking {
+				err = fmt.Errorf("jsr/ret instructions are not allowed with type checking (class file version %d)", v.cf.Major)
+			} else if idx >= v.maxLocals || locals[idx].kind != vReturn {
+				got := vType{kind: vTop}
+				if idx >= 0 && idx < len(locals) {
+					got = locals[idx]
+				}
+				err = fmt.Errorf("ret expects returnAddress local %d, got %s", idx, got)
+			}
 		}
 		return finish(before, locals, st, shuf, err)
 	}
@@ -695,8 +714,23 @@ func (v *verifier) simulate(in classfile.Instr, before *vFrame) (*vFrame, []int,
 		if err := popInt("switch"); err != nil {
 			return nil, nil, err
 		}
-	case op == classfile.OpJsr || op == classfile.OpJsrW || op == classfile.OpRet:
-		return nil, nil, fmt.Errorf("jsr/ret legacy subroutines are not supported")
+	case op == classfile.OpJsr || op == classfile.OpJsrW:
+		if v.typeChecking {
+			return nil, nil, fmt.Errorf("jsr/ret instructions are not allowed with type checking (class file version %d)", v.cf.Major)
+		}
+		push(vType{kind: vReturn})
+	case op == classfile.OpRet:
+		if v.typeChecking {
+			return nil, nil, fmt.Errorf("jsr/ret instructions are not allowed with type checking (class file version %d)", v.cf.Major)
+		}
+		idx := int(in.U16)
+		if idx >= v.maxLocals || locals[idx].kind != vReturn {
+			got := vType{kind: vTop}
+			if idx >= 0 && idx < len(locals) {
+				got = locals[idx]
+			}
+			return nil, nil, fmt.Errorf("ret expects returnAddress local %d, got %s", idx, got)
+		}
 
 	// ---------------------------------------------------------- returns
 	case op == classfile.OpIreturn || op == classfile.OpLreturn || op == classfile.OpFreturn ||
