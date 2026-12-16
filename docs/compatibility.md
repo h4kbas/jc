@@ -73,6 +73,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/YearMonthMonthDay.java` | 2 classes | Java 8 | exact stdout | `YearMonth`/`MonthDay` construction, lengths, leap years, arithmetic, `atDay`/`atYear`, comparisons |
 | `testdata/corpus/ZonedDateTimeBasics.java` | 2 classes | Java 8 | exact stdout | `ZoneId`/`ZoneOffset` fixed offsets, `ZonedDateTime` construction/conversions, `withZoneSameInstant`, plus methods |
 | `testdata/corpus/StringApis.java` | 4 classes | Java 11 | exact stdout | `strip*`, `isBlank`, `repeat`, `lines`, `chars`/`codePoints` streams |
+| `testdata/corpus/UnicodeApis.java` | 1 class | Java 21 | exact stdout | `Character` Unicode properties/code point APIs, `String` Unicode/locale case and code point APIs, `java.text.Normalizer` NFC/NFD/NFKC/NFKD, regex Unicode categories and supplementary code points |
 | `testdata/corpus/StringBuilderEdits.java` | 2 classes | Java 8 | exact stdout | `StringBuilder` insert(int/long/char/String), append variants, indexOf, delete/replace/substring, capacity |
 | `testdata/corpus/ZipChecksums.java` | 2 classes | Java 8 | exact stdout | `CRC32`/`Adler32` byte and array updates, ranges, reset |
 | `testdata/corpus/ZipStreams.java` | 2 classes | Java 8 | exact stdout | `Deflater`/`Inflater` round trip, zlib fixture decode, `InflaterInputStream`, `GZIPInputStream` |
@@ -99,6 +100,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/SwitchPatterns.java` | 9 classes | Java 21 | exact stdout | switch patterns with guards, `null`, records/deconstruction, enum and boxed switch, `SwitchBootstraps` |
 | `internal/e2e/TestModernRelease` | 3 classes | Java 17 | exact stdout | text blocks, switch expressions, records (generated `toString`/`equals`/`hashCode`) |
 | `internal/e2e/TestConstantBootstraps` | 3 classes | Java 21 | exact stdout | `ConstantBootstraps` dynamic constants (`getStaticFinal`, `enumConstant`, `primitiveClass`, `nullConstant`, `explicitCast`, `invoke`) |
+| `internal/e2e/TestBytecodeConformance` | generated classes | Java 1.1–11 | exact stdout / rejection | legacy `jsr`/`ret`, wide locals, reserved opcodes, unusual constant-pool entries, old class versions, malformed bytecode and constant pools; valid cases diffed against HotSpot and invalid cases rejected by both |
 
 Run all of it:
 
@@ -132,7 +134,8 @@ object graph escapes into the World/Contact structures and stays on the GC heap.
 
 Language: bytecode verification (StackMapTable frames, type merging, locals and
 operand-stack limits, exception-handler frames, unreachable-code checks, with
-legacy type inference for pre-Java-6 class files), classes, interfaces,
+legacy type inference and `jsr`/`ret` subroutines for class files up to version
+50, wide instructions and reserved-opcode rejection), classes, interfaces,
 inheritance, fields, statics, constructors,
 arrays (all primitive types and reference arrays, multi-dimensional), varargs,
 boxing/unboxing, `switch` (tables/lookups), string switches, enums, enhanced
@@ -262,9 +265,13 @@ Runtime classes:
 - Text: `String.split` (with limit), `matches`, `replaceAll`,
   `replaceFirst`, `contains`, `lastIndexOf`, `join`, `repeat` (`--release 11`),
   `String.valueOf(char[],int,int)`, `Integer/Long/Character.compare`,
-  `Boolean.parseBoolean`/`valueOf`; `StringBuilder` editing (`insert`,
-  `delete`, `deleteCharAt`, `replace`, `setCharAt`, `charAt`, `indexOf`,
-  `substring`, `setLength`, `append(char[])`)
+  `Boolean.parseBoolean`/`valueOf`; full Unicode `Character` properties and
+  code point APIs, `String` code point/case/locale APIs (`equalsIgnoreCase`,
+  `compareToIgnoreCase`, `regionMatches`, `getChars`, `contentEquals`,
+  `toUpperCase`/`toLowerCase`, `CASE_INSENSITIVE_ORDER`), `java.text.Normalizer`
+  (`NFC`/`NFD`/`NFKC`/`NFKD`, `isNormalized`); `StringBuilder`/`StringBuffer`
+  editing (`insert`, `delete`, `deleteCharAt`, `replace`, `setCharAt`,
+  `charAt`, `indexOf`, `substring`, `setLength`, `append(char[])`)
 - `java.util.Arrays`: `fill`, `sort`, `asList`, `toString` for every array
   type, `copyOf`/`copyOfRange`; `Collections.min/max` (natural or comparator);
   `Math.floorMod`/`floorDiv`/`addExact`/`multiplyExact`/`toIntExact`,
@@ -274,7 +281,8 @@ Runtime classes:
   lookahead/lookbehind, greedy/reluctant/possessive quantifiers, named groups,
   embedded flags (`i m s x u U d`), `Pattern.split` limits, `Pattern.quote`,
   `Matcher.quoteReplacement`, replacement `$n`/`${name}` expansion, Unicode
-  classes/properties/scripts/blocks, character-class intersection
+  categories/properties/scripts/blocks, supplementary code points and case
+  folding, character-class intersection
 - `java.math`: `BigInteger` (parse in any radix, `toString(radix)`,
   `toByteArray`/byte-array constructors, add/subtract/multiply/divide/
   remainder/mod/`divideAndRemainder`, `pow`, `gcd`, `modPow`, `modInverse`,
@@ -495,9 +503,21 @@ Runtime classes:
   `ConcurrentLinkedQueue` (`add`/`offer`/`poll`/`peek`/`size`/`isEmpty`/
   `contains`/`remove`/`clear`/`iterator`), `AtomicInteger`/`AtomicLong`/`AtomicBoolean`/
   `AtomicReference` (`get/set/getAndSet/compareAndSet/addAndGet/getAndAdd/
-  incrementAndGet/...`), `ThreadLocal` (incl. `withInitial`), `ReentrantLock`
-  (`lock/unlock/tryLock/isHeldByCurrentThread`), `TimeUnit` constants and
-  `toMillis`, `ConcurrentHashMap` (`put/get/putIfAbsent/remove/containsKey/
+  incrementAndGet/...`), `AtomicIntegerArray`/`AtomicLongArray`/
+  `AtomicReferenceArray` (copying constructors, get/set, CAS/exchange, add,
+  update/accumulate, toString), `LongAdder`/`DoubleAdder`/`LongAccumulator`/
+  `DoubleAccumulator`, `AtomicMarkableReference`/`AtomicStampedReference`,
+  `AtomicIntegerFieldUpdater`/`AtomicLongFieldUpdater`/
+  `AtomicReferenceFieldUpdater` (volatile field validation, get/set, CAS,
+  add, update/accumulate), `java.lang.invoke.VarHandle` via
+  `MethodHandles.lookup().findVarHandle`/`findStaticVarHandle`,
+  `MethodHandles.arrayElementVarHandle`, and the `ConstantBootstraps`
+  `fieldVarHandle`/`staticFieldVarHandle`/`arrayVarHandle` factories (plain
+  and volatile/opaque/acquire/release get/set, CAS/exchange, add and bitwise
+  modes, with boxing/unboxing for Object-erased call shapes), `ThreadLocal`
+  (incl. `withInitial`), `ReentrantLock` (`lock/unlock/tryLock/
+  isHeldByCurrentThread`), `TimeUnit` constants and `toMillis`,
+  `ConcurrentHashMap` (`put/get/putIfAbsent/remove/containsKey/
   size/clear/views`)
 - Concurrency: `Executors.newFixedThreadPool/newSingleThreadExecutor/
   newCachedThreadPool`, `ExecutorService.execute/submit/shutdown/shutdownNow/
@@ -585,9 +605,8 @@ Runtime classes:
   mid-record
 - `invokedynamic` bootstraps other than `LambdaMetafactory`,
   `StringConcatFactory`, `ObjectMethods`, `ConstantBootstraps` and
-  `SwitchBootstraps`; the `ConstantBootstraps` VarHandle factories
-  (`fieldVarHandle`, `staticFieldVarHandle`, `arrayVarHandle`) are not
-  implemented
+  `SwitchBootstraps`; general `MethodHandle` invocation and `MethodHandles`
+  lookup beyond the VarHandle factories are not implemented
 - Reflection beyond the compiled classes: dynamically generated bytecode.
   `Unsafe.defineClass`/`defineClass0` and `ClassLoader.defineClass` can only
   return a class already present in the compiled image; bytes for a class not
@@ -637,6 +656,26 @@ a JVM distribution, not a native binary. `TestBundle` builds and runs one.
 A native full JVM-equivalent runtime is out of scope: it would require
 reimplementing the JVM, the JDK class library, JNI and the platform GUI/network
 stacks.
+
+## XML stack
+
+`java.xml` has a native implementation (`runtime/jc_xml.c`) covering:
+
+- DOM: namespace-aware and plain parsing, document/element/attribute/text/
+  comment/CDATA/PI nodes, tree mutation and serialization via Transformer.
+- SAX: `SAXParserFactory`/`SAXParser`/`XMLReader` with ContentHandler,
+  ErrorHandler, EntityResolver, DTDHandler and LexicalHandler callbacks.
+- StAX: `XMLStreamReader` event traversal and `XMLStreamWriter` output.
+- XPath 1.0 expressions over DOM nodes (paths, predicates, standard functions,
+  namespace contexts and variable resolvers).
+- XSLT subset: templates, apply-templates, value-of, for-each, if/choose,
+  attribute/copy/copy-of and output properties.
+- Schema validation for common XSD element/attribute/sequence/simple-type
+  declarations including patterns, enumerations and numeric ranges.
+- `javax.xml.crypto` DOM XMLSignatures with SHA-1/SHA-256 digests,
+  HMAC-SHA1/HMAC-SHA256 signature methods, enveloped transform and KeyInfo.
+
+See `testdata/corpus/XmlStack.java` and `testdata/corpus/XmlCrypto.java`.
 
 ## Production status
 

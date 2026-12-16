@@ -422,12 +422,22 @@ func Parse(data []byte) (c *Class, err error) {
 		return nil, fmt.Errorf("classfile: invalid minor version %d for major version %d", c.Minor, c.Major)
 	}
 	c.Preview = c.IsPreview()
-	pool, err := parsePool(r)
+	pool, err := parsePool(r, c.Major)
 	if err != nil {
+		return nil, err
+	}
+	if err := validatePool(pool); err != nil {
 		return nil, err
 	}
 	c.Pool = pool
 	c.AccessFlags = r.u2()
+	if c.AccessFlags&AccModule == 0 {
+		for i := 1; i < len(pool); i++ {
+			if pool[i].tag == TagModule || pool[i].tag == TagPackage {
+				return nil, fmt.Errorf("classfile: constant pool entry #%d uses module/package tag outside a module class", i)
+			}
+		}
+	}
 	c.Name = pool.ClassName(r.u2())
 	super := r.u2()
 	if super != 0 {
@@ -505,12 +515,24 @@ func (c *Class) InnerClass(name string) *InnerClass {
 	return nil
 }
 
-func parsePool(r *reader) (Pool, error) {
+func parsePool(r *reader, major uint16) (Pool, error) {
 	n := int(r.u2())
 	pool := make(Pool, n)
 	for i := 1; i < n; i++ {
 		tag := r.u1()
 		e := entry{tag: tag}
+		minMajor := uint16(0)
+		switch tag {
+		case TagMethodHandle, TagMethodType, TagInvokeDynamic:
+			minMajor = 51
+		case TagDynamic:
+			minMajor = 55
+		case TagModule, TagPackage:
+			minMajor = 53
+		}
+		if minMajor != 0 && major < minMajor {
+			return nil, fmt.Errorf("constant pool: tag %d at %d requires class file version %d", tag, i, minMajor)
+		}
 		switch tag {
 		case TagUtf8:
 			l := int(r.u2())
@@ -520,11 +542,17 @@ func parsePool(r *reader) (Pool, error) {
 		case TagFloat:
 			e.f32 = float32frombits(r.u4())
 		case TagLong:
+			if i+1 >= n {
+				return nil, fmt.Errorf("constant pool: long entry at %d has no second slot", i)
+			}
 			e.i64 = int64(r.u8())
 			pool[i] = e
 			i++
 			continue
 		case TagDouble:
+			if i+1 >= n {
+				return nil, fmt.Errorf("constant pool: double entry at %d has no second slot", i)
+			}
 			e.f64 = float64frombits(r.u8())
 			pool[i] = e
 			i++
@@ -544,6 +572,67 @@ func parsePool(r *reader) (Pool, error) {
 		pool[i] = e
 	}
 	return pool, nil
+}
+
+func validatePool(pool Pool) error {
+	for i := 1; i < len(pool); i++ {
+		e := pool[i]
+		switch e.tag {
+		case 0, TagUtf8, TagInteger, TagFloat, TagLong, TagDouble:
+		case TagClass, TagString, TagMethodType, TagModule, TagPackage:
+			if pool.Tag(e.a) != TagUtf8 {
+				return fmt.Errorf("constant pool: entry #%d references non-Utf8 index %d", i, e.a)
+			}
+		case TagFieldref, TagMethodref, TagInterfaceMethodref:
+			if pool.Tag(e.a) != TagClass {
+				return fmt.Errorf("constant pool: entry #%d references non-Class index %d", i, e.a)
+			}
+			if pool.Tag(e.b) != TagNameAndType {
+				return fmt.Errorf("constant pool: entry #%d references non-NameAndType index %d", i, e.b)
+			}
+		case TagNameAndType:
+			if pool.Tag(e.a) != TagUtf8 || pool.Tag(e.b) != TagUtf8 {
+				return fmt.Errorf("constant pool: NameAndType #%d does not reference Utf8 entries", i)
+			}
+		case TagMethodHandle:
+			kind := uint8(e.a)
+			if kind < 1 || kind > 9 {
+				return fmt.Errorf("constant pool: MethodHandle #%d has invalid kind %d", i, kind)
+			}
+			refTag := pool.Tag(e.b)
+			switch {
+			case kind <= 4:
+				if refTag != TagFieldref {
+					return fmt.Errorf("constant pool: MethodHandle #%d kind %d must reference a field", i, kind)
+				}
+			case kind >= 5 && kind <= 8:
+				if refTag != TagMethodref {
+					return fmt.Errorf("constant pool: MethodHandle #%d kind %d must reference a method", i, kind)
+				}
+			case kind == 9:
+				if refTag != TagInterfaceMethodref {
+					return fmt.Errorf("constant pool: MethodHandle #%d kind %d must reference an interface method", i, kind)
+				}
+			}
+			if kind >= 5 && kind <= 9 {
+				_, name, _ := pool.Member(e.b)
+				if kind == 8 {
+					if name != "<init>" {
+						return fmt.Errorf("constant pool: MethodHandle #%d kind 8 must reference <init>", i)
+					}
+				} else if name == "<init>" || name == "<clinit>" {
+					return fmt.Errorf("constant pool: MethodHandle #%d kind %d cannot reference %s", i, kind, name)
+				}
+			}
+		case TagDynamic, TagInvokeDynamic:
+			if pool.Tag(e.b) != TagNameAndType {
+				return fmt.Errorf("constant pool: entry #%d references non-NameAndType index %d", i, e.b)
+			}
+		default:
+			return fmt.Errorf("constant pool: unknown tag %d at %d", e.tag, i)
+		}
+	}
+	return nil
 }
 
 func parseFields(r *reader, pool Pool) []*Field {

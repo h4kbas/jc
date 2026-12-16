@@ -280,6 +280,10 @@ int64_t jc_level_getLocalizedName(int64_t o) {
 int64_t jc_level_toString(int64_t o) { return jc_level_getName(o); }
 int32_t jc_level_intValue(int64_t o) { return level_of(o)->value; }
 int32_t jc_level_hashCode(int64_t o) { return level_of(o)->value; }
+int32_t jc_level_compareTo(int64_t a, int64_t b) {
+  int32_t x = level_of(a)->value, y = level_of(b)->value;
+  return x < y ? -1 : (x > y ? 1 : 0);
+}
 int32_t jc_level_equals(int64_t o, int64_t other) {
   if (o == other) return 1;
   if (o == 0 || other == 0) return 0;
@@ -2515,6 +2519,14 @@ void jc_logger_setLevel(int64_t o, int64_t lvl) { logger_of(o)->level = lvl; }
 int64_t jc_logger_getLevel(int64_t o) { return logger_of(o)->level; }
 int32_t jc_logger_isLoggable(int64_t o, int64_t lvl) { return logger_is_loggable_level(o, lvl); }
 int64_t jc_logger_getName(int64_t o) { return logger_of(o)->name; }
+int64_t jc_logger_toString(int64_t o) {
+  jc_logger_state *st = logger_of(o);
+  int64_t sb = jc_sb_new();
+  jc_sb_append_str(sb, str_cstr("Logger["));
+  if (st->name != 0) jc_sb_append_str(sb, st->name);
+  jc_sb_append_char(sb, ']');
+  return jc_sb_to_string(sb);
+}
 void jc_logger_setFilter(int64_t o, int64_t f) { logger_of(o)->filter = f; }
 int64_t jc_logger_getFilter(int64_t o) { return logger_of(o)->filter; }
 void jc_logger_setResourceBundle(int64_t o, int64_t rb) { logger_of(o)->rb = rb; }

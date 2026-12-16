@@ -37,6 +37,7 @@ fallback that makes 100% coverage achievable.
 | Collections breadth, `Optional`, text APIs | done (W4: list/map/set/deque views, `Collections` utilities, `TreeMap`/`TreeSet`/`LinkedList`/`ArrayDeque`, `String.split/matches/replaceAll/join`, `StringBuilder` editing, `Arrays.asList/toString/copyOf`, boxed compares) |
 | Remaining collections | done (W4: `BitSet`, `EnumMap`/`EnumSet`, `WeakHashMap` with GC-cleared weak keys, `IdentityHashMap` identity keys, `LinkedHashMap` access order + `removeEldestEntry`, `ArrayDeque` edge cases, unmodifiable/synchronized wrappers incl. sorted/navigable views) |
 | Regex engine | done (W4: capture groups, backrefs, lookaround, quantifier modes, named groups, embedded flags, split limits, quoting/replacements, Unicode classes) |
+| Unicode text APIs | done (W4: full `Character` Unicode properties, numeric/type/directionality/code point/surrogate APIs; `String` Unicode case/locale conversion, caseless comparison/region matching and code point APIs; `java.text.Normalizer` NFC/NFD/NFKC/NFKD with canonical ordering/composition; regex Unicode categories across supplementary code points) |
 | Big-number arithmetic | done (W4: `BigInteger` parse/format/radix/bytes, arithmetic, `modPow`/`modInverse`/`gcd`, bit operations; `BigDecimal` `MathContext`/`precision`/`ulp`/`pow`/`sqrt`/`divideAndRemainder` and rounding edge cases) |
 | Streams and priority queue | done (W4: eager `Stream`/`IntStream` subset, `Collectors`, `PriorityQueue`) |
 | Date and number text | done (W4: `java.util.Date`, `TimeZone` with tzdb, `SimpleDateFormat` format/parse, `DecimalFormat`/`NumberFormat`, Formatter `%t`) |
@@ -129,7 +130,7 @@ Effort is rough engineer-months for one experienced compiler/runtime engineer.
 - Default/static interface methods; `invokespecial` rules for super calls.
 - Records, sealed types, pattern matching, text blocks, switch expressions.
 - Annotations (retention, repeatable) stored in metadata.
-- Generic bridges/signatures; `MethodHandle`/`VarHandle` call sites.
+- Generic bridges/signatures; `MethodHandle` call sites and general `MethodHandles` lookup beyond the VarHandle factories.
 - Complete verifier: `StackMapTable`, type merging, unreachable code.
 - Class-file versions 45–69, preview flags.
 
@@ -329,8 +330,8 @@ the JVM additionally requires every item below (tracked as cards on the JC
 board; todo/backlog columns):
 
 - **Frontend and language**: class-file versions 45-69 + preview flags;
-  legacy jsr/ret verifier support (StackMapTable, type merging, unreachable
-  code and wide instructions are done); generic signatures and bridges;
+  legacy jsr/ret subroutines, StackMapTable/type merging, unreachable code and
+  wide instructions are done; generic signatures and bridges;
   repeatable/type-use annotations; records, sealed types, pattern matching,
   switch expressions, text blocks, hidden classes, ConstantDynamic; JPMS
   module-info, module path/layers, module ServiceLoader.

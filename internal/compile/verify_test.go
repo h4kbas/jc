@@ -76,6 +76,11 @@ func (b *testClass) fieldRef(owner, name, desc string) uint16 {
 	return b.add(9, byte(c>>8), byte(c), byte(nt>>8), byte(nt))
 }
 
+func (b *testClass) interfaceMethodRef(owner, name, desc string) uint16 {
+	c, nt := b.class(owner), b.nameType(name, desc)
+	return b.add(11, byte(c>>8), byte(c), byte(nt>>8), byte(nt))
+}
+
 func (b *testClass) build(t *testing.T, name string, methods []testMethod) (*classfile.Class, *classfile.Method) {
 	t.Helper()
 	b.utf8("Code")
