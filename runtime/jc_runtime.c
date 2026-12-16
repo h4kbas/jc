@@ -32,6 +32,14 @@ jc_class *jc_class_for_name(const char *name) {
   return NULL;
 }
 
+int32_t jc_is_class_ptr(int64_t p) {
+  if (p == 0) return 0;
+  for (int32_t i = 0; i < g_class_count; i++) {
+    if ((int64_t)(intptr_t)g_classes[i] == p) return 1;
+  }
+  return 0;
+}
+
 static jc_class *g_npe, *g_aioobe, *g_arith, *g_cce, *g_negarr, *g_throwable;
 static jc_class *g_string, *g_sb, *g_printstream;
 static jc_class *g_integer, *g_long, *g_short, *g_byte, *g_floatbox, *g_doublebox, *g_boolean, *g_character;
@@ -5631,6 +5639,15 @@ void jc_ensure_class(jc_class *k) {
     jc_throw(wrapped);
     return;
   }
+}
+
+int32_t jc_class_should_initialize(jc_class *k) {
+  if (k == NULL || k->init == NULL) return 0;
+  jc_init_rec *rec = init_rec_for(k);
+  pthread_mutex_lock(&rec->mu);
+  int32_t need = rec->state == JC_INIT_UNINITIALIZED;
+  pthread_mutex_unlock(&rec->mu);
+  return need;
 }
 
 void jc_throwable_init(int64_t obj, int64_t msg) {

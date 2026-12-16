@@ -2061,6 +2061,54 @@ access order and `removeEldestEntry` LRU eviction, `ArrayDeque` capacity
 growth/null/exceptions/`descendingIterator`, and unmodifiable/synchronized
 wrappers (including their views and mutation failures).
 
+## sun.misc.Unsafe and jdk.internal.misc.Unsafe (W5)
+
+```
+$ ./build/jc build -release 21 -o /tmp/unsafe testdata/corpus/UnsafeBasics.java
+$ /tmp/unsafe
+addr=8 page=true
+const=16,4,8
+load=3,true,true,true,42.5
+loadOob=yes
+should=true
+alloc=1,0,0,null
+fields=42,1234567890123,via-unsafe
+raw=42,1234567890123,via-unsafe
+volatile=7
+ordered=8
+cas=true,false,8
+anda=8,13,100
+iarr=77,77
+oarr=obj,true
+barr=-54,-54
+mem=12345678,1122334455667788
+grown=1122334455667788
+staticBefore=true
+static=13 after=false
+staticSet=21
+laterBefore=true
+later-init
+laterAfter=false
+parked+fenced
+thrown=thrown
+unsafe-security
+```
+
+`TestCorpus/UnsafeBasics` compares every line with HotSpot (the only intentional
+layout difference is `ARRAY_OBJECT_INDEX_SCALE`: jc reference slots are 8 bytes
+rather than HotSpot's compressed 4-byte oops). Object/static field offsets come
+from the reflection field table and match jc's 8-byte slot layout; object raw
+accesses normalize field slots so compiled code sees consistent values, while
+array and native-address accesses use the exact element width. `park`/`unpark`
+use the thread mutex/condition variable with a binary permit, and
+`TestInternalUnsafe` exercises `jdk.internal.misc.Unsafe` directly (compiled
+with `--add-exports java.base/jdk.internal.misc=ALL-UNNAMED`) including
+bitwise/CAS variants, release/acquire accesses, `park`/`unpark` with a worker
+thread, `copySwapMemory` (including overlapping and invalid arguments),
+`getLoadAverage`, `isWritebackEnabled`, `objectFieldOffset(Class, String)` and
+`defineClass` validation (wrong name, corrupt bytes, duplicate definition) for
+a classpath class in the image.
+
 ## Full java.net surface (W6)
 
 `testdata/corpus/JavaNetSurface.java` and

@@ -44,6 +44,7 @@ typedef struct jc_thread {
   int32_t priority;
   int32_t ever_started;
   int32_t name_seq;
+  int32_t park_permit;
   pthread_mutex_t mu;
   pthread_cond_t cv;
   jc_mon *waiting_mon;
@@ -871,6 +872,59 @@ int32_t jc_thread_holds_lock(int64_t o) {
   if (o == 0) return 0;
   jc_mon *m = mon_get((void *)(intptr_t)o);
   return m->owner == pthread_self();
+}
+
+void jc_unsafe_unpark(int64_t o) {
+  if (o == 0) return;
+  jc_thread *t = thread_of(o);
+  pthread_mutex_lock(&t->mu);
+  t->park_permit = 1;
+  pthread_cond_broadcast(&t->cv);
+  pthread_mutex_unlock(&t->mu);
+}
+
+void jc_unsafe_park(int32_t is_absolute, int64_t time) {
+  jc_thread *cur = current_thread_state();
+  pthread_mutex_lock(&cur->mu);
+  if (cur->park_permit) {
+    cur->park_permit = 0;
+    pthread_mutex_unlock(&cur->mu);
+    return;
+  }
+  if (thread_is_interrupted(cur)) {
+    pthread_mutex_unlock(&cur->mu);
+    return;
+  }
+  if (time < 0) {
+    pthread_mutex_unlock(&cur->mu);
+    return;
+  }
+  int32_t timed = time > 0;
+  struct timespec ts;
+  if (timed) {
+    if (is_absolute) {
+      clock_gettime(CLOCK_REALTIME, &ts);
+      int64_t target_sec = time / 1000;
+      int64_t target_ns = (time % 1000) * 1000000LL;
+      ts.tv_sec = (time_t)target_sec;
+      ts.tv_nsec = (long)target_ns;
+    } else {
+      int64_t millis = time / 1000000LL;
+      int32_t nanos = (int32_t)(time % 1000000LL);
+      deadline_from(&ts, millis, nanos);
+    }
+  }
+  while (!cur->park_permit && !thread_is_interrupted(cur)) {
+    if (!timed) {
+      pthread_cond_wait(&cur->cv, &cur->mu);
+    } else {
+      int r = pthread_cond_timedwait(&cur->cv, &cur->mu, &ts);
+      if (r == ETIMEDOUT) break;
+      if (r != 0) break;
+    }
+  }
+  if (cur->park_permit) cur->park_permit = 0;
+  pthread_mutex_unlock(&cur->mu);
 }
 
 void jc_thread_shutdown(void) {
