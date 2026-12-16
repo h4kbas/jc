@@ -1,5 +1,6 @@
 /* Reflection subset: Class.forName, Method/Constructor.invoke, Field get/set. */
 #include "jc.h"
+#include "jc_big.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -879,10 +880,173 @@ int32_t jc_class_isInterface(int64_t cls) {
   return (k->access_flags & 0x0200) != 0;
 }
 
+/* Built-in runtime enum catalogue. These classes have hand-written
+ * representations rather than class files, so their constants are materialised
+ * through the corresponding runtime constructors. */
+typedef struct jc_builtin_enum_def {
+  const char *cls;
+  int32_t count;
+  const char *const *names;
+  int32_t mode;
+  int32_t base;
+} jc_builtin_enum_def;
+
+enum {
+  JC_BE_ANNO0 = 1,
+  JC_BE_ANNO1,
+  JC_BE_MONTH,
+  JC_BE_DOW,
+  JC_BE_ROUNDING,
+  JC_BE_NORMALIZER,
+  JC_BE_CHRONOFIELD,
+  JC_BE_CHRONOUNIT,
+  JC_BE_FS,
+  JC_BE_TIMEUNIT,
+};
+
+static const char *const jc_be_retention_names[] = {"SOURCE", "CLASS", "RUNTIME"};
+static const char *const jc_be_element_names[] = {
+  "TYPE", "FIELD", "METHOD", "PARAMETER", "CONSTRUCTOR", "LOCAL_VARIABLE",
+  "ANNOTATION_TYPE", "PACKAGE", "TYPE_PARAMETER", "TYPE_USE", "MODULE", "RECORD_COMPONENT"
+};
+static const char *const jc_be_month_names[] = {
+  "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE",
+  "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER"
+};
+static const char *const jc_be_dow_names[] = {
+  "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"
+};
+static const char *const jc_be_rounding_names[] = {
+  "UP", "DOWN", "CEILING", "FLOOR", "HALF_UP", "HALF_DOWN", "HALF_EVEN", "UNNECESSARY"
+};
+static const char *const jc_be_normalizer_names[] = {"NFD", "NFC", "NFKD", "NFKC"};
+static const char *const jc_be_chronofield_names[] = {
+  "NANO_OF_SECOND", "NANO_OF_DAY", "MICRO_OF_SECOND", "MICRO_OF_DAY",
+  "MILLI_OF_SECOND", "MILLI_OF_DAY", "SECOND_OF_MINUTE", "SECOND_OF_DAY",
+  "MINUTE_OF_HOUR", "MINUTE_OF_DAY", "HOUR_OF_AMPM", "CLOCK_HOUR_OF_AMPM",
+  "HOUR_OF_DAY", "CLOCK_HOUR_OF_DAY", "AMPM_OF_DAY", "DAY_OF_WEEK",
+  "ALIGNED_DAY_OF_WEEK_IN_MONTH", "ALIGNED_DAY_OF_WEEK_IN_YEAR", "DAY_OF_MONTH",
+  "DAY_OF_YEAR", "EPOCH_DAY", "ALIGNED_WEEK_OF_MONTH", "ALIGNED_WEEK_OF_YEAR",
+  "MONTH_OF_YEAR", "PROLEPTIC_MONTH", "YEAR_OF_ERA", "YEAR", "ERA",
+  "INSTANT_SECONDS", "OFFSET_SECONDS"
+};
+static const char *const jc_be_chronounit_names[] = {
+  "NANOS", "MICROS", "MILLIS", "SECONDS", "MINUTES", "HOURS", "HALF_DAYS",
+  "DAYS", "WEEKS", "MONTHS", "YEARS", "DECADES", "CENTURIES", "MILLENNIA",
+  "ERAS", "FOREVER"
+};
+static const char *const jc_be_linkoption_names[] = {"NOFOLLOW_LINKS"};
+static const char *const jc_be_copyoption_names[] = {"REPLACE_EXISTING", "COPY_ATTRIBUTES", "ATOMIC_MOVE"};
+static const char *const jc_be_openoption_names[] = {
+  "READ", "WRITE", "APPEND", "TRUNCATE_EXISTING", "CREATE", "CREATE_NEW",
+  "DELETE_ON_CLOSE", "SPARSE", "SYNC", "DSYNC"
+};
+static const char *const jc_be_visitoption_names[] = {"FOLLOW_LINKS"};
+static const char *const jc_be_posixperm_names[] = {
+  "OWNER_READ", "OWNER_WRITE", "OWNER_EXECUTE", "GROUP_READ", "GROUP_WRITE",
+  "GROUP_EXECUTE", "OTHERS_READ", "OTHERS_WRITE", "OTHERS_EXECUTE"
+};
+static const char *const jc_be_accessmode_names[] = {"READ", "WRITE", "EXECUTE"};
+static const char *const jc_be_timeunit_names[] = {
+  "NANOSECONDS", "MICROSECONDS", "MILLISECONDS", "SECONDS", "MINUTES", "HOURS", "DAYS"
+};
+
+static const jc_builtin_enum_def jc_builtin_enums[] = {
+  {"java/lang/annotation/RetentionPolicy", 3, jc_be_retention_names, JC_BE_ANNO0, 0},
+  {"java/lang/annotation/ElementType", 12, jc_be_element_names, JC_BE_ANNO1, 0},
+  {"java/time/Month", 12, jc_be_month_names, JC_BE_MONTH, 0},
+  {"java/time/DayOfWeek", 7, jc_be_dow_names, JC_BE_DOW, 0},
+  {"java/math/RoundingMode", 8, jc_be_rounding_names, JC_BE_ROUNDING, 0},
+  {"java/text/Normalizer$Form", 4, jc_be_normalizer_names, JC_BE_NORMALIZER, 0},
+  {"java/time/temporal/ChronoField", 30, jc_be_chronofield_names, JC_BE_CHRONOFIELD, 0},
+  {"java/time/temporal/ChronoUnit", 16, jc_be_chronounit_names, JC_BE_CHRONOUNIT, 0},
+  {"java/nio/file/LinkOption", 1, jc_be_linkoption_names, JC_BE_FS, 0},
+  {"java/nio/file/StandardCopyOption", 3, jc_be_copyoption_names, JC_BE_FS, 1},
+  {"java/nio/file/StandardOpenOption", 10, jc_be_openoption_names, JC_BE_FS, 4},
+  {"java/nio/file/FileVisitOption", 1, jc_be_visitoption_names, JC_BE_FS, 14},
+  {"java/nio/file/attribute/PosixFilePermission", 9, jc_be_posixperm_names, JC_BE_FS, 19},
+  {"java/nio/file/AccessMode", 3, jc_be_accessmode_names, JC_BE_FS, 28},
+  {"java/util/concurrent/TimeUnit", 7, jc_be_timeunit_names, JC_BE_TIMEUNIT, 0},
+};
+
+static const jc_builtin_enum_def *jc_builtin_enum_lookup(const char *name) {
+  if (name == NULL) return NULL;
+  for (size_t i = 0; i < sizeof jc_builtin_enums / sizeof jc_builtin_enums[0]; i++) {
+    if (strcmp(jc_builtin_enums[i].cls, name) == 0) return &jc_builtin_enums[i];
+  }
+  return NULL;
+}
+
+int32_t jc_builtin_enum_count(const char *name) {
+  const jc_builtin_enum_def *d = jc_builtin_enum_lookup(name);
+  return d == NULL ? 0 : d->count;
+}
+
+const char *jc_builtin_enum_name(const char *name, int32_t index) {
+  const jc_builtin_enum_def *d = jc_builtin_enum_lookup(name);
+  if (d == NULL || index < 0 || index >= d->count) return NULL;
+  return d->names[index];
+}
+
+int64_t jc_builtin_enum_constant(const char *name, int32_t index) {
+  const jc_builtin_enum_def *d = jc_builtin_enum_lookup(name);
+  if (d == NULL || index < 0 || index >= d->count) return 0;
+  switch (d->mode) {
+    case JC_BE_ANNO0: return jc_anno_enum_of(0, index);
+    case JC_BE_ANNO1: return jc_anno_enum_of(1, index);
+    case JC_BE_MONTH: return jc_month_of(index);
+    case JC_BE_DOW: return jc_dow_of(index);
+    case JC_BE_ROUNDING: return jc_roundingmode_of(index);
+    case JC_BE_NORMALIZER: return jc_normalizer_form(index);
+    case JC_BE_CHRONOFIELD: return jc_chronofield_of(index);
+    case JC_BE_CHRONOUNIT: return jc_chronounit_of(index);
+    case JC_BE_FS: return jc_fs_enum(d->base + index);
+    case JC_BE_TIMEUNIT: return jc_timeunit_of(index);
+  }
+  return 0;
+}
+
 int32_t jc_class_isEnum(int64_t cls) {
   if (cls == 0) return 0;
   jc_class *k = (jc_class *)(intptr_t)cls;
-  return (k->access_flags & 0x4000) != 0;
+  if (jc_builtin_enum_count(k->name) > 0) return 1;
+  if ((k->access_flags & 0x4000) != 0)
+    return k->super != NULL && strcmp(k->super->name, "java/lang/Enum") == 0;
+  return 0;
+}
+
+int64_t jc_class_getEnumConstants(int64_t cls) {
+  if (cls == 0) jc_throw_null();
+  jc_class *k = (jc_class *)(intptr_t)cls;
+  if (!jc_class_isEnum(cls)) return 0;
+  int32_t count = 0;
+  int32_t builtin = 0;
+  if (jc_builtin_enum_count(k->name) > 0) {
+    builtin = 1;
+    count = jc_builtin_enum_count(k->name);
+  } else {
+    ensure_class(k);
+    count = jc_reflect_enum_constants(k, NULL, 0);
+  }
+  char arrName[512];
+  snprintf(arrName, sizeof arrName, "[L%s;", k->name);
+  jc_class *arrk = jc_class_for_name(arrName);
+  if (arrk == NULL) arrk = jc_intern_array_class(arrName);
+  if (arrk == NULL) arrk = jc_class_for_name("[Ljava/lang/Object;");
+  jc_array *a = (jc_array *)jc_newarray(arrk, count, 8);
+  if (builtin) {
+    int64_t *slots = (int64_t *)a->data;
+    for (int32_t i = 0; i < count; i++)
+      slots[i] = jc_builtin_enum_constant(k->name, i);
+  } else if (count > 0) {
+    jc_reflect_enum_constants(k, (int64_t *)a->data, count);
+  }
+  return (int64_t)(intptr_t)a;
+}
+
+int64_t jc_class_getSigners(int64_t cls) {
+  (void)cls;
+  return 0;
 }
 
 int32_t jc_class_isAnnotation(int64_t cls) {
@@ -1413,34 +1577,34 @@ int32_t jc_class_isPrimitive(int64_t cls) {
          strcmp(n, "float") == 0 || strcmp(n, "double") == 0 || strcmp(n, "void") == 0;
 }
 
+static char primitive_descriptor(const char *n) {
+  if (strcmp(n, "boolean") == 0) return 'Z';
+  if (strcmp(n, "byte") == 0) return 'B';
+  if (strcmp(n, "char") == 0) return 'C';
+  if (strcmp(n, "short") == 0) return 'S';
+  if (strcmp(n, "int") == 0) return 'I';
+  if (strcmp(n, "long") == 0) return 'J';
+  if (strcmp(n, "float") == 0) return 'F';
+  if (strcmp(n, "double") == 0) return 'D';
+  return 0;
+}
+
+static int32_t primitive_size_from_desc(char c) {
+  switch (c) {
+    case 'Z': case 'B': return 1;
+    case 'C': case 'S': return 2;
+    case 'I': case 'F': return 4;
+    case 'J': case 'D': return 8;
+  }
+  return 8;
+}
+
 int64_t jc_array_newInstance(int64_t cls, int32_t len) {
   if (cls == 0) jc_throw_null();
   const char *n = ((jc_class *)(intptr_t)cls)->name;
-  int32_t size = 8;
-  if (n[0] == '[') {
-    switch (n[1]) {
-      case 'Z': case 'B': size = 1; break;
-      case 'C': case 'S': size = 2; break;
-      case 'I': case 'F': size = 4; break;
-      default: size = 8; break;
-    }
-  } else if (strcmp(n, "boolean") == 0 || strcmp(n, "byte") == 0) {
-    size = 1;
-  } else if (strcmp(n, "char") == 0 || strcmp(n, "short") == 0) {
-    size = 2;
-  } else if (strcmp(n, "int") == 0 || strcmp(n, "float") == 0) {
-    size = 4;
-  }
+  char prim = primitive_descriptor(n);
+  int32_t size = prim != 0 ? primitive_size_from_desc(prim) : 8;
   char arrName[300];
-  char prim = 0;
-  if (strcmp(n, "boolean") == 0) prim = 'Z';
-  else if (strcmp(n, "byte") == 0) prim = 'B';
-  else if (strcmp(n, "char") == 0) prim = 'C';
-  else if (strcmp(n, "short") == 0) prim = 'S';
-  else if (strcmp(n, "int") == 0) prim = 'I';
-  else if (strcmp(n, "long") == 0) prim = 'J';
-  else if (strcmp(n, "float") == 0) prim = 'F';
-  else if (strcmp(n, "double") == 0) prim = 'D';
   if (n[0] == '[') {
     snprintf(arrName, sizeof arrName, "[%s", n);
   } else if (prim != 0) {
@@ -1449,8 +1613,92 @@ int64_t jc_array_newInstance(int64_t cls, int32_t len) {
     snprintf(arrName, sizeof arrName, "[L%s;", n);
   }
   jc_class *arrk = jc_class_for_name(arrName);
+  if (arrk == NULL) arrk = jc_intern_array_class(arrName);
   if (arrk == NULL) arrk = jc_class_for_name("[Ljava/lang/Object;");
   return (int64_t)(intptr_t)jc_newarray(arrk, len, size);
+}
+
+static int64_t jc_array_dims_alloc(const char *baseDesc, int32_t ndims, int32_t level,
+                                   const int32_t *dims) {
+  char arrName[512];
+  size_t pos = 0;
+  for (int32_t i = level; i < ndims && pos + 1 < sizeof arrName; i++) arrName[pos++] = '[';
+  for (size_t i = 0; baseDesc[i] != 0 && pos + 1 < sizeof arrName; i++) arrName[pos++] = baseDesc[i];
+  arrName[pos] = 0;
+  jc_class *arrk = jc_class_for_name(arrName);
+  if (arrk == NULL) arrk = jc_intern_array_class(arrName);
+  if (arrk == NULL) arrk = jc_class_for_name("[Ljava/lang/Object;");
+  int32_t elemSize = 8;
+  if (level == ndims - 1 && baseDesc[0] != '[')
+    elemSize = baseDesc[0] == 'L' ? 8 : primitive_size_from_desc(baseDesc[0]);
+  jc_array *a = (jc_array *)jc_newarray(arrk, dims[level], elemSize);
+  if (level < ndims - 1 && a->length > 0) {
+    int64_t *slots = (int64_t *)a->data;
+    for (int32_t i = 0; i < a->length; i++)
+      slots[i] = jc_array_dims_alloc(baseDesc, ndims, level + 1, dims);
+  }
+  return (int64_t)(intptr_t)a;
+}
+
+int64_t jc_array_newInstance_dims(int64_t cls, int64_t dimsArr) {
+  if (cls == 0 || dimsArr == 0) jc_throw_null();
+  jc_class *base = (jc_class *)(intptr_t)cls;
+  jc_array *da = (jc_array *)(intptr_t)dimsArr;
+  if (da->length <= 0) {
+    throw_reflective("java/lang/IllegalArgumentException", "zero dimensions");
+    return 0;
+  }
+  int32_t *dims = (int32_t *)GC_MALLOC(sizeof(int32_t) * (size_t)da->length);
+  for (int32_t i = 0; i < da->length; i++) {
+    int32_t d = *(int32_t *)(da->data + (size_t)i * (size_t)da->elem_size);
+    if (d < 0) {
+      throw_reflective("java/lang/NegativeArraySizeException", "negative array size");
+      return 0;
+    }
+    dims[i] = d;
+  }
+  const char *n = base->name;
+  char prim = primitive_descriptor(n);
+  char baseDesc[300];
+  if (n[0] == '[') {
+    snprintf(baseDesc, sizeof baseDesc, "%s", n);
+  } else if (prim != 0) {
+    baseDesc[0] = prim;
+    baseDesc[1] = 0;
+  } else {
+    snprintf(baseDesc, sizeof baseDesc, "L%s;", n);
+  }
+  return jc_array_dims_alloc(baseDesc, da->length, 0, dims);
+}
+
+int64_t jc_reflect_array_get_prim(int64_t arr, int32_t idx, int32_t kind) {
+  if (arr == 0) jc_throw_null();
+  static const char *const descs[] = {"[Z", "[B", "[C", "[S", "[I", "[J", "[F", "[D"};
+  if (kind < 0 || kind > 7) return 0;
+  jc_array *a = (jc_array *)(intptr_t)arr;
+  if (a->klass == NULL || a->klass->name == NULL ||
+      strncmp(a->klass->name, descs[kind], 2) != 0) {
+    throw_reflective("java/lang/IllegalArgumentException", "array has wrong component type");
+    return 0;
+  }
+  static const int32_t els[] = {JC_EL_BOOLEAN, JC_EL_BYTE, JC_EL_CHAR, JC_EL_SHORT,
+                                JC_EL_INT, JC_EL_LONG, JC_EL_FLOAT, JC_EL_DOUBLE};
+  return jc_arr_load(a, idx, els[kind]);
+}
+
+void jc_reflect_array_set_prim(int64_t arr, int32_t idx, int64_t v, int32_t kind) {
+  if (arr == 0) jc_throw_null();
+  static const char *const descs[] = {"[Z", "[B", "[C", "[S", "[I", "[J", "[F", "[D"};
+  if (kind < 0 || kind > 7) return;
+  jc_array *a = (jc_array *)(intptr_t)arr;
+  if (a->klass == NULL || a->klass->name == NULL ||
+      strncmp(a->klass->name, descs[kind], 2) != 0) {
+    throw_reflective("java/lang/IllegalArgumentException", "array has wrong component type");
+    return;
+  }
+  static const int32_t els[] = {JC_EL_BOOLEAN, JC_EL_BYTE, JC_EL_CHAR, JC_EL_SHORT,
+                                JC_EL_INT, JC_EL_LONG, JC_EL_FLOAT, JC_EL_DOUBLE};
+  jc_arr_store(a, idx, v, els[kind]);
 }
 
 int64_t jc_array_get(int64_t arr, int32_t idx) {

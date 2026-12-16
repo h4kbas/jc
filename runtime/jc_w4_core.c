@@ -1165,6 +1165,28 @@ int64_t jc_chronounit_values(void) {
   return (int64_t)(intptr_t)a;
 }
 
+int64_t jc_chronofield_toString(int64_t o) {
+  int32_t ord = jc_enum_ordinal(o);
+  if (ord < 0 || ord >= W4_CF_COUNT) ord = 0;
+  const char *src = w4_cf_names[ord];
+  char buf[128];
+  size_t n = 0;
+  int upper = 1;
+  for (size_t i = 0; src[i] != 0 && n + 1 < sizeof buf; i++) {
+    char c = src[i];
+    if (c == '_') { upper = 1; continue; }
+    if (upper) {
+      if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+      upper = 0;
+    } else if (c >= 'A' && c <= 'Z') {
+      c = (char)(c - 'A' + 'a');
+    }
+    buf[n++] = c;
+  }
+  buf[n] = 0;
+  return jc_string_from_utf8(buf, (int32_t)n);
+}
+
 int64_t jc_chronofield_valueOf(int64_t name) {
   if (name == 0) jc_throw_null();
   for (int32_t i = 0; i < W4_CF_COUNT; i++) {

@@ -1134,6 +1134,24 @@ int64_t jc_timeunit_of(int32_t ordinal) {
   return (int64_t)(intptr_t)o;
 }
 
+static const char *const jc_tu_names[] = {
+  "NANOSECONDS", "MICROSECONDS", "MILLISECONDS", "SECONDS", "MINUTES", "HOURS", "DAYS"
+};
+
+int64_t jc_timeunit_name(int64_t unit) {
+  if (unit == 0) jc_throw_null();
+  int32_t ord = *(int32_t *)((char *)(intptr_t)unit + 8);
+  if (ord < 0 || ord > 6) ord = 0;
+  const char *n = jc_tu_names[ord];
+  return jc_string_from_utf8(n, (int32_t)strlen(n));
+}
+
+int64_t jc_timeunit_toString(int64_t unit) { return jc_timeunit_name(unit); }
+int32_t jc_timeunit_ordinal(int64_t unit) {
+  if (unit == 0) jc_throw_null();
+  return *(int32_t *)((char *)(intptr_t)unit + 8);
+}
+
 int64_t jc_timeunit_convert(int64_t unit, int64_t value, int64_t source) {
   if (unit == 0 || source == 0) jc_throw_null();
   int32_t to = *(int32_t *)((char *)(intptr_t)unit + 8);

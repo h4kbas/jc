@@ -20,17 +20,81 @@
 
 static jc_class **g_classes;
 static int32_t g_class_count;
+static jc_class **g_dyn_classes;
+static int32_t g_dyn_count;
+static int32_t g_dyn_cap;
 
 void jc_register_classes(jc_class **classes, int32_t count) {
   g_classes = classes;
   g_class_count = count;
 }
 
+static jc_class *dynamic_class_for_name(const char *name) {
+  for (int32_t i = 0; i < g_dyn_count; i++) {
+    if (strcmp(g_dyn_classes[i]->name, name) == 0) return g_dyn_classes[i];
+  }
+  return NULL;
+}
+
 jc_class *jc_class_for_name(const char *name) {
   for (int32_t i = 0; i < g_class_count; i++) {
     if (strcmp(g_classes[i]->name, name) == 0) return g_classes[i];
   }
-  return NULL;
+  return dynamic_class_for_name(name);
+}
+
+jc_class *jc_intern_array_class(const char *name) {
+  if (name == NULL || name[0] != '[') return NULL;
+  jc_class *existing = jc_class_for_name(name);
+  if (existing != NULL) return existing;
+  const char *compDesc = name + 1;
+  jc_class *comp = NULL;
+  if (compDesc[0] == '[') {
+    comp = jc_class_for_name(compDesc);
+    if (comp == NULL) comp = jc_intern_array_class(compDesc);
+  } else if (compDesc[0] == 'L') {
+    const char *end = strchr(compDesc, ';');
+    if (end == NULL) return NULL;
+    size_t n = (size_t)(end - compDesc - 1);
+    char *cname = (char *)GC_MALLOC(n + 1);
+    memcpy(cname, compDesc + 1, n);
+    cname[n] = 0;
+    comp = jc_class_for_name(cname);
+  } else if (compDesc[0] != 0 && compDesc[1] == 0) {
+    const char *pname = NULL;
+    switch (compDesc[0]) {
+      case 'Z': pname = "boolean"; break;
+      case 'B': pname = "byte"; break;
+      case 'C': pname = "char"; break;
+      case 'S': pname = "short"; break;
+      case 'I': pname = "int"; break;
+      case 'J': pname = "long"; break;
+      case 'F': pname = "float"; break;
+      case 'D': pname = "double"; break;
+    }
+    if (pname != NULL) comp = jc_class_for_name(pname);
+  }
+  if (comp == NULL) return NULL;
+  jc_class *k = (jc_class *)GC_MALLOC(sizeof(jc_class));
+  memset(k, 0, sizeof *k);
+  size_t n = strlen(name);
+  char *copy = (char *)GC_MALLOC(n + 1);
+  memcpy(copy, name, n + 1);
+  k->name = copy;
+  k->kind = JC_KIND_ARRAY;
+  k->size = (int32_t)sizeof(jc_array);
+  k->component = comp;
+  k->super = jc_class_for_name("java/lang/Object");
+  k->access_flags = 0x0411;
+  if (g_dyn_count == g_dyn_cap) {
+    int32_t nc = g_dyn_cap ? g_dyn_cap * 2 : 8;
+    jc_class **nd = (jc_class **)GC_MALLOC(sizeof(jc_class *) * (size_t)nc);
+    if (g_dyn_count > 0) memcpy(nd, g_dyn_classes, sizeof(jc_class *) * (size_t)g_dyn_count);
+    g_dyn_classes = nd;
+    g_dyn_cap = nc;
+  }
+  g_dyn_classes[g_dyn_count++] = k;
+  return k;
 }
 
 int32_t jc_is_class_ptr(int64_t p) {
@@ -38,7 +102,11 @@ int32_t jc_is_class_ptr(int64_t p) {
   for (int32_t i = 0; i < g_class_count; i++) {
     if ((int64_t)(intptr_t)g_classes[i] == p) return 1;
   }
-  return jc_is_runtime_class_ptr(p);
+  if (jc_is_runtime_class_ptr(p)) return 1;
+  for (int32_t i = 0; i < g_dyn_count; i++) {
+    if ((int64_t)(intptr_t)g_dyn_classes[i] == p) return 1;
+  }
+  return 0;
 }
 
 static jc_class *g_npe, *g_aioobe, *g_arith, *g_cce, *g_negarr, *g_throwable;
@@ -1019,6 +1087,34 @@ static void throw_classcast_from(int64_t obj, jc_class *k) {
   jc_throw_class(g_cce != NULL ? g_cce : jc_class_for_name("java/lang/ClassCastException"), msg);
 }
 
+static int32_t class_is_assignable(jc_class *sup, jc_class *sub) {
+  if (!sup || !sub) return 0;
+  if (sup == sub) return 1;
+  if (strcmp(sup->name, "java/lang/Object") == 0) return 1;
+  if (sup->kind == JC_KIND_ARRAY) {
+    if (sub->kind != JC_KIND_ARRAY) return 0;
+    jc_class *sc = sup->component;
+    jc_class *tc = sub->component;
+    if (!sc || !tc) return 0;
+    if (jc_class_isPrimitive((int64_t)(intptr_t)sc))
+      return sc == tc || strcmp(sc->name, tc->name) == 0;
+    if (jc_class_isPrimitive((int64_t)(intptr_t)tc)) return 0;
+    return class_is_assignable(sc, tc);
+  }
+  if (sub->kind == JC_KIND_ARRAY) {
+    return strcmp(sup->name, "java/lang/Cloneable") == 0 ||
+           strcmp(sup->name, "java/io/Serializable") == 0;
+  }
+  for (jc_class *c = sub; c; c = c->super) {
+    if (c == sup || strcmp(c->name, sup->name) == 0) return 1;
+    for (int32_t i = 0; i < c->iface_count; i++) {
+      if (c->ifaces[i].iface == sup || strcmp(c->ifaces[i].iface->name, sup->name) == 0)
+        return 1;
+    }
+  }
+  return builtin_implements(sub, sup);
+}
+
 int64_t jc_checkcast(int64_t obj, jc_class *k) {
   if (obj != 0 && !jc_instanceof(obj, k)) throw_classcast_from(obj, k);
   return obj;
@@ -1038,12 +1134,8 @@ int32_t jc_instanceof(int64_t obj, jc_class *k) {
   }
   jc_class *c = ((jc_object *)(intptr_t)obj)->klass;
   if (strcmp(k->name, "java/lang/Object") == 0) return 1;
-  if (k->kind == JC_KIND_ARRAY) {
-    for (; c; c = c->super) {
-      if (c == k) return 1;
-    }
-    return 0;
-  }
+  if (k->kind == JC_KIND_ARRAY || c->kind == JC_KIND_ARRAY)
+    return class_is_assignable(k, c);
   for (; c; c = c->super) {
     if (c == k) return 1;
     if (iface_is(c, k)) return 1;
@@ -3664,6 +3756,7 @@ int64_t jc_class_getComponentType(int64_t k) {
 
 int64_t jc_class_getSuperclass(int64_t k) {
   if (k == 0) jc_throw_null();
+  if (jc_class_isPrimitive(k)) return 0;
   return (int64_t)(intptr_t)((jc_class *)(intptr_t)k)->super;
 }
 
@@ -4311,16 +4404,7 @@ int32_t jc_math_round_f(int64_t bits) {
 int32_t jc_class_isInstance(jc_class *k, int64_t o) { return jc_instanceof(o, k); }
 
 int32_t jc_class_isAssignableFrom(jc_class *k, jc_class *sub) {
-  if (!k || !sub) return 0;
-  if (k == sub) return 1;
-  if (strcmp(k->name, "java/lang/Object") == 0) return 1;
-  for (jc_class *c = sub; c; c = c->super) {
-    if (c == k) return 1;
-    for (int32_t i = 0; i < c->iface_count; i++) {
-      if (c->ifaces[i].iface == k) return 1;
-    }
-  }
-  return 0;
+  return class_is_assignable(k, sub);
 }
 
 int64_t jc_class_getName(jc_class *k) {
@@ -4543,6 +4627,9 @@ static jc_class *registered_class_object(int64_t o) {
     if ((int64_t)(intptr_t)g_classes[i] == o) return g_classes[i];
   }
   if (o != 0 && jc_is_runtime_class_ptr(o)) return (jc_class *)(intptr_t)o;
+  for (int32_t i = 0; i < g_dyn_count; i++) {
+    if ((int64_t)(intptr_t)g_dyn_classes[i] == o) return g_dyn_classes[i];
+  }
   return NULL;
 }
 
@@ -4598,7 +4685,15 @@ int64_t jc_obj_toString(int64_t o) {
   if (g_string && obj->klass == g_string) return o;
   if (is_boxed(obj->klass)) return box_to_string(obj);
   if (strcmp(obj->klass->name, "java/time/temporal/ChronoUnit") == 0) return jc_chronounit_toString(o);
-  if (g_enum && obj->klass->super == g_enum) return jc_enum_name(o);
+  if (strcmp(obj->klass->name, "java/time/temporal/ChronoField") == 0) return jc_chronofield_toString(o);
+  if (strcmp(obj->klass->name, "java/util/concurrent/TimeUnit") == 0) return jc_timeunit_toString(o);
+  if (g_enum && class_hierarchy_has(obj->klass, "java/lang/Enum")) {
+    int32_t overridden = 0;
+    for (jc_class *c = obj->klass; c != NULL; c = c->super) {
+      if (jc_reflect_has_instance_method(c, "toString")) { overridden = 1; break; }
+    }
+    if (!overridden) return jc_enum_name(o);
+  }
   if (strcmp(obj->klass->name, "java/math/BigInteger") == 0) return jc_big_to_string_of(o);
   if (strcmp(obj->klass->name, "java/math/BigDecimal") == 0) return jc_bigdec_to_string_of(o);
   if (strcmp(obj->klass->name, "java/math/MathContext") == 0) return jc_mathcontext_toString(o);

@@ -70,6 +70,11 @@ func builtinAnnoRetention(name string) (int, bool) {
 	return 0, false
 }
 
+func builtinAnnoRetentionExists(name string) bool {
+	_, ok := builtinAnnoTypes[name]
+	return ok
+}
+
 // annoVal is one annotation element value.
 type annoVal struct {
 	kind     byte   // B C S I J F D Z s c e @ [
