@@ -216,8 +216,22 @@ func init() {
 		"java/util/concurrent/TimeUnit":                               {Name: "java/util/concurrent/TimeUnit", Super: "java/lang/Object", Size: 16},
 		"java/util/concurrent/ConcurrentHashMap":                      {Name: "java/util/concurrent/ConcurrentHashMap", Super: "java/util/AbstractMap", Size: 56},
 		"java/util/AbstractMap":                                       {Name: "java/util/AbstractMap", Super: "java/lang/Object", Size: 32},
-		"java/nio/charset/Charset":                                    {Name: "java/nio/charset/Charset", Super: "java/lang/Object", Size: 16},
+		"java/nio/charset/Charset":                                    {Name: "java/nio/charset/Charset", Super: "java/lang/Object", Size: 32},
 		"java/nio/charset/StandardCharsets":                           {Name: "java/nio/charset/StandardCharsets", Super: "java/lang/Object", Size: 8},
+		"java/nio/charset/CharsetEncoder":                             {Name: "java/nio/charset/CharsetEncoder", Super: "java/lang/Object", Size: 16},
+		"java/nio/charset/CharsetDecoder":                             {Name: "java/nio/charset/CharsetDecoder", Super: "java/lang/Object", Size: 16},
+		"java/nio/CharBuffer":                                         {Name: "java/nio/CharBuffer", Super: "java/nio/Buffer", Size: 16},
+		"java/nio/charset/CoderResult":                                {Name: "java/nio/charset/CoderResult", Super: "java/lang/Object", Size: 16},
+		"java/nio/charset/CodingErrorAction":                          {Name: "java/nio/charset/CodingErrorAction", Super: "java/lang/Object", Size: 16},
+		"java/nio/charset/spi/CharsetProvider":                        {Name: "java/nio/charset/spi/CharsetProvider", Super: "java/lang/Object", Size: 8},
+		"java/nio/charset/CharacterCodingException":                   {Name: "java/nio/charset/CharacterCodingException", Super: "java/io/IOException", Size: 24},
+		"java/nio/charset/MalformedInputException":                    {Name: "java/nio/charset/MalformedInputException", Super: "java/nio/charset/CharacterCodingException", Size: 24},
+		"java/nio/charset/UnmappableCharacterException":               {Name: "java/nio/charset/UnmappableCharacterException", Super: "java/nio/charset/CharacterCodingException", Size: 24},
+		"java/nio/charset/IllegalCharsetNameException":                {Name: "java/nio/charset/IllegalCharsetNameException", Super: "java/lang/IllegalArgumentException", Size: 24},
+		"java/nio/charset/UnsupportedCharsetException":                {Name: "java/nio/charset/UnsupportedCharsetException", Super: "java/lang/IllegalArgumentException", Size: 24},
+		"java/nio/BufferUnderflowException":                           {Name: "java/nio/BufferUnderflowException", Super: "java/lang/RuntimeException", Size: 24},
+		"java/nio/BufferOverflowException":                            {Name: "java/nio/BufferOverflowException", Super: "java/lang/RuntimeException", Size: 24},
+		"java/nio/ReadOnlyBufferException":                            {Name: "java/nio/ReadOnlyBufferException", Super: "java/lang/UnsupportedOperationException", Size: 24},
 		"java/nio/file/Path":                                          {Name: "java/nio/file/Path", Super: "java/lang/Object", Size: 16},
 		"java/nio/file/Paths":                                         {Name: "java/nio/file/Paths", Super: "java/lang/Object", Size: 8},
 		"java/nio/file/Files":                                         {Name: "java/nio/file/Files", Super: "java/lang/Object", Size: 8},
@@ -576,6 +590,16 @@ func staticFieldIntrinsic(owner, name string) (kind string, ok bool) {
 		return "cs_4", true
 	case "java/nio/charset/StandardCharsets.UTF_16LE":
 		return "cs_5", true
+	case "java/nio/charset/CoderResult.UNDERFLOW":
+		return "cr_underflow", true
+	case "java/nio/charset/CoderResult.OVERFLOW":
+		return "cr_overflow", true
+	case "java/nio/charset/CodingErrorAction.IGNORE":
+		return "cea_0", true
+	case "java/nio/charset/CodingErrorAction.REPLACE":
+		return "cea_1", true
+	case "java/nio/charset/CodingErrorAction.REPORT":
+		return "cea_2", true
 	case "java/nio/ByteOrder.BIG_ENDIAN":
 		return "bo_0", true
 	case "java/nio/ByteOrder.LITTLE_ENDIAN":
@@ -890,11 +914,20 @@ func buildIntrinsics() map[string]*Intrinsic {
 		add("java/lang/Character", cc.name, "(C)C", &Intrinsic{Sym: cc.sym, Ret: "i32", Params: []string{"i32"}})
 	}
 	add(str, "<init>", "([B)V", &Intrinsic{Sym: "jc_str_init_bytes", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
-	add(str, "<init>", "([BLjava/lang/String;)V", &Intrinsic{Sym: "jc_str_init_bytes_charset", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true})
+	strCharsetReq := []string{"java/nio/charset/Charset", "java/nio/charset/StandardCharsets",
+		"java/io/UnsupportedEncodingException", "java/nio/charset/IllegalCharsetNameException",
+		"java/nio/charset/UnsupportedCharsetException", "java/nio/CharBuffer",
+		"java/nio/charset/CharsetEncoder", "java/nio/charset/CharsetDecoder",
+		"java/nio/charset/CoderResult", "java/nio/charset/CodingErrorAction",
+		"java/nio/charset/CharacterCodingException", "java/nio/charset/MalformedInputException",
+		"java/nio/charset/UnmappableCharacterException", "java/nio/charset/spi/CharsetProvider",
+		"java/nio/ByteBuffer", "java/util/TreeMap", "java/util/HashSet", "java/util/HashMap",
+		"java/util/Iterator", "java/util/Set", "java/lang/Boolean", "[B"}
+	add(str, "<init>", "([BLjava/lang/String;)V", &Intrinsic{Sym: "jc_str_init_bytes_charset", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: strCharsetReq})
 	add(str, "<init>", "([BII)V", &Intrinsic{Sym: "jc_str_init_bytes_range", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true})
-	add(str, "<init>", "([BIILjava/lang/String;)V", &Intrinsic{Sym: "jc_str_init_bytes_range_name", Ret: "void", Params: []string{"i64", "i64", "i32", "i32", "i64"}, Instance: true})
+	add(str, "<init>", "([BIILjava/lang/String;)V", &Intrinsic{Sym: "jc_str_init_bytes_range_name", Ret: "void", Params: []string{"i64", "i64", "i32", "i32", "i64"}, Instance: true, Requires: strCharsetReq})
 	add("java/lang/String", "getBytes", "()[B", &Intrinsic{Sym: "jc_str_getbytes_utf8", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"[B"}})
-	add("java/lang/String", "getBytes", "(Ljava/lang/String;)[B", &Intrinsic{Sym: "jc_str_getbytes_charset", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"[B"}})
+	add("java/lang/String", "getBytes", "(Ljava/lang/String;)[B", &Intrinsic{Sym: "jc_str_getbytes_charset", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: strCharsetReq})
 	add("java/lang/String", "codePointAt", "(I)I", &Intrinsic{Sym: "jc_str_codePointAt", Ret: "i32", Params: []string{"i64", "i32"}, Instance: true})
 	add("java/lang/Float", "toString", "(F)Ljava/lang/String;", &Intrinsic{Sym: "jc_float_to_string", Ret: "i64", Params: []string{"i64"}})
 
@@ -2665,10 +2698,157 @@ func buildIntrinsics() map[string]*Intrinsic {
 		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
 			Params: append([]string{"i64"}, params...), Instance: true, Requires: nioReq})
 	}
-	add("java/nio/charset/Charset", "name", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_charset_name", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: nioReq})
-	add("java/lang/String", "getBytes", "(Ljava/nio/charset/Charset;)[B", &Intrinsic{Sym: "jc_str_getbytes_cs", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: nioReq})
-	add("java/lang/String", "<init>", "([BLjava/nio/charset/Charset;)V", &Intrinsic{Sym: "jc_str_init_bytes_cs", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: nioReq})
-	add("java/lang/String", "<init>", "([BIILjava/nio/charset/Charset;)V", &Intrinsic{Sym: "jc_str_init_bytes_range_cs", Ret: "void", Params: []string{"i64", "i64", "i32", "i32", "i64"}, Instance: true, Requires: nioReq})
+	csReq := []string{"java/nio/charset/Charset", "java/nio/charset/StandardCharsets",
+		"java/nio/charset/CharsetEncoder", "java/nio/charset/CharsetDecoder",
+		"java/nio/CharBuffer", "java/nio/charset/CoderResult",
+		"java/nio/charset/CodingErrorAction", "java/nio/charset/CharacterCodingException",
+		"java/nio/charset/MalformedInputException", "java/nio/charset/UnmappableCharacterException",
+		"java/nio/charset/IllegalCharsetNameException", "java/nio/charset/UnsupportedCharsetException",
+		"java/nio/charset/spi/CharsetProvider", "java/util/TreeMap", "java/util/HashSet",
+		"java/util/HashMap", "java/util/Iterator", "java/util/Set", "java/lang/Boolean", "java/nio/ByteBuffer",
+		"java/nio/Buffer", "java/nio/BufferUnderflowException", "java/nio/BufferOverflowException",
+		"java/nio/ReadOnlyBufferException"}
+	cs := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: csReq})
+	}
+	css := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret, Params: params, Requires: csReq})
+	}
+	cs("java/nio/charset/Charset", "name", "()Ljava/lang/String;", "jc_charset_name", "i64")
+	cs("java/nio/charset/Charset", "aliases", "()Ljava/util/Set;", "jc_charset_aliases", "i64")
+	cs("java/nio/charset/Charset", "displayName", "()Ljava/lang/String;", "jc_charset_name", "i64")
+	cs("java/nio/charset/Charset", "displayName", "(Ljava/util/Locale;)Ljava/lang/String;", "jc_charset_name", "i64", "i64")
+	cs("java/nio/charset/Charset", "isRegistered", "()Z", "jc_charset_isRegistered", "i32")
+	cs("java/nio/charset/Charset", "contains", "(Ljava/nio/charset/Charset;)Z", "jc_charset_contains", "i32", "i64")
+	cs("java/nio/charset/Charset", "newDecoder", "()Ljava/nio/charset/CharsetDecoder;", "jc_charset_newDecoder", "i64")
+	cs("java/nio/charset/Charset", "newEncoder", "()Ljava/nio/charset/CharsetEncoder;", "jc_charset_newEncoder", "i64")
+	cs("java/nio/charset/Charset", "canEncode", "()Z", "jc_charset_canEncode", "i32")
+	cs("java/nio/charset/Charset", "decode", "(Ljava/nio/ByteBuffer;)Ljava/nio/CharBuffer;", "jc_charset_decode_bb", "i64", "i64")
+	cs("java/nio/charset/Charset", "encode", "(Ljava/nio/CharBuffer;)Ljava/nio/ByteBuffer;", "jc_charset_encode_cb", "i64", "i64")
+	cs("java/nio/charset/Charset", "encode", "(Ljava/lang/String;)Ljava/nio/ByteBuffer;", "jc_charset_encode_str", "i64", "i64")
+	cs("java/nio/charset/Charset", "compareTo", "(Ljava/nio/charset/Charset;)I", "jc_charset_compareTo", "i32", "i64")
+	cs("java/nio/charset/Charset", "hashCode", "()I", "jc_charset_hashCode", "i32")
+	cs("java/nio/charset/Charset", "equals", "(Ljava/lang/Object;)Z", "jc_charset_equals", "i32", "i64")
+	cs("java/nio/charset/Charset", "toString", "()Ljava/lang/String;", "jc_charset_name", "i64")
+	cs("java/nio/charset/Charset", "<init>", "(Ljava/lang/String;[Ljava/lang/String;)V", "jc_charset_init", "void", "i64", "i64")
+	css("java/nio/charset/Charset", "forName", "(Ljava/lang/String;)Ljava/nio/charset/Charset;", "jc_charset_forName", "i64", "i64")
+	css("java/nio/charset/Charset", "forName", "(Ljava/lang/String;Ljava/nio/charset/Charset;)Ljava/nio/charset/Charset;", "jc_charset_forName_or", "i64", "i64", "i64")
+	css("java/nio/charset/Charset", "isSupported", "(Ljava/lang/String;)Z", "jc_charset_isSupported", "i32", "i64")
+	css("java/nio/charset/Charset", "availableCharsets", "()Ljava/util/SortedMap;", "jc_charset_available", "i64")
+	css("java/nio/charset/Charset", "defaultCharset", "()Ljava/nio/charset/Charset;", "jc_charset_default", "i64")
+	cs("java/lang/String", "getBytes", "(Ljava/nio/charset/Charset;)[B", "jc_str_getbytes_cs", "i64", "i64")
+	cs("java/lang/String", "<init>", "([BLjava/nio/charset/Charset;)V", "jc_str_init_bytes_cs", "void", "i64", "i64")
+	cs("java/lang/String", "<init>", "([BIILjava/nio/charset/Charset;)V", "jc_str_init_bytes_range_cs", "void", "i64", "i32", "i32", "i64")
+
+	// CharsetEncoder / CharsetDecoder
+	cs("java/nio/charset/CharsetEncoder", "<init>", "(Ljava/nio/charset/Charset;FF)V", "jc_encoder_init", "void", "i64", "i64", "i64")
+	cs("java/nio/charset/CharsetEncoder", "<init>", "(Ljava/nio/charset/Charset;FF[B)V", "jc_encoder_init_repl", "void", "i64", "i64", "i64", "i64")
+	cs("java/nio/charset/CharsetEncoder", "charset", "()Ljava/nio/charset/Charset;", "jc_encoder_charset", "i64")
+	cs("java/nio/charset/CharsetEncoder", "replacement", "()[B", "jc_encoder_replacement", "i64")
+	cs("java/nio/charset/CharsetEncoder", "replaceWith", "([B)Ljava/nio/charset/CharsetEncoder;", "jc_encoder_replaceWith", "i64", "i64")
+	cs("java/nio/charset/CharsetEncoder", "isLegalReplacement", "([B)Z", "jc_encoder_isLegalReplacement", "i32", "i64")
+	cs("java/nio/charset/CharsetEncoder", "malformedInputAction", "()Ljava/nio/charset/CodingErrorAction;", "jc_encoder_malformedAction", "i64")
+	cs("java/nio/charset/CharsetEncoder", "onMalformedInput", "(Ljava/nio/charset/CodingErrorAction;)Ljava/nio/charset/CharsetEncoder;", "jc_encoder_onMalformed", "i64", "i64")
+	cs("java/nio/charset/CharsetEncoder", "unmappableCharacterAction", "()Ljava/nio/charset/CodingErrorAction;", "jc_encoder_unmappableAction", "i64")
+	cs("java/nio/charset/CharsetEncoder", "onUnmappableCharacter", "(Ljava/nio/charset/CodingErrorAction;)Ljava/nio/charset/CharsetEncoder;", "jc_encoder_onUnmappable", "i64", "i64")
+	cs("java/nio/charset/CharsetEncoder", "averageBytesPerChar", "()F", "jc_encoder_avg", "i64")
+	cs("java/nio/charset/CharsetEncoder", "maxBytesPerChar", "()F", "jc_encoder_max", "i64")
+	cs("java/nio/charset/CharsetEncoder", "encode", "(Ljava/nio/CharBuffer;Ljava/nio/ByteBuffer;Z)Ljava/nio/charset/CoderResult;", "jc_encoder_encode_loop", "i64", "i64", "i64", "i32")
+	cs("java/nio/charset/CharsetEncoder", "flush", "(Ljava/nio/ByteBuffer;)Ljava/nio/charset/CoderResult;", "jc_encoder_flush", "i64", "i64")
+	cs("java/nio/charset/CharsetEncoder", "reset", "()Ljava/nio/charset/CharsetEncoder;", "jc_encoder_reset", "i64")
+	cs("java/nio/charset/CharsetEncoder", "encode", "(Ljava/nio/CharBuffer;)Ljava/nio/ByteBuffer;", "jc_encoder_encode", "i64", "i64")
+	cs("java/nio/charset/CharsetEncoder", "canEncode", "(C)Z", "jc_encoder_canEncode_char", "i32", "i32")
+	cs("java/nio/charset/CharsetEncoder", "canEncode", "(Ljava/lang/CharSequence;)Z", "jc_encoder_canEncode_seq", "i32", "i64")
+	cs("java/nio/charset/CharsetEncoder", "implOnMalformedInput", "(Ljava/nio/charset/CodingErrorAction;)V", "jc_noop", "void", "i64")
+	cs("java/nio/charset/CharsetEncoder", "implOnUnmappableCharacter", "(Ljava/nio/charset/CodingErrorAction;)V", "jc_noop", "void", "i64")
+	cs("java/nio/charset/CharsetEncoder", "implReset", "()V", "jc_noop", "void")
+	cs("java/nio/charset/CharsetDecoder", "<init>", "(Ljava/nio/charset/Charset;FF)V", "jc_decoder_init", "void", "i64", "i64", "i64")
+	cs("java/nio/charset/CharsetDecoder", "charset", "()Ljava/nio/charset/Charset;", "jc_decoder_charset", "i64")
+	cs("java/nio/charset/CharsetDecoder", "replacement", "()Ljava/lang/String;", "jc_decoder_replacement", "i64")
+	cs("java/nio/charset/CharsetDecoder", "replaceWith", "(Ljava/lang/String;)Ljava/nio/charset/CharsetDecoder;", "jc_decoder_replaceWith", "i64", "i64")
+	cs("java/nio/charset/CharsetDecoder", "malformedInputAction", "()Ljava/nio/charset/CodingErrorAction;", "jc_decoder_malformedAction", "i64")
+	cs("java/nio/charset/CharsetDecoder", "onMalformedInput", "(Ljava/nio/charset/CodingErrorAction;)Ljava/nio/charset/CharsetDecoder;", "jc_decoder_onMalformed", "i64", "i64")
+	cs("java/nio/charset/CharsetDecoder", "unmappableCharacterAction", "()Ljava/nio/charset/CodingErrorAction;", "jc_decoder_unmappableAction", "i64")
+	cs("java/nio/charset/CharsetDecoder", "onUnmappableCharacter", "(Ljava/nio/charset/CodingErrorAction;)Ljava/nio/charset/CharsetDecoder;", "jc_decoder_onUnmappable", "i64", "i64")
+	cs("java/nio/charset/CharsetDecoder", "averageCharsPerByte", "()F", "jc_decoder_avg", "i64")
+	cs("java/nio/charset/CharsetDecoder", "maxCharsPerByte", "()F", "jc_decoder_max", "i64")
+	cs("java/nio/charset/CharsetDecoder", "decode", "(Ljava/nio/ByteBuffer;Ljava/nio/CharBuffer;Z)Ljava/nio/charset/CoderResult;", "jc_decoder_decode_loop", "i64", "i64", "i64", "i32")
+	cs("java/nio/charset/CharsetDecoder", "flush", "(Ljava/nio/CharBuffer;)Ljava/nio/charset/CoderResult;", "jc_decoder_flush", "i64", "i64")
+	cs("java/nio/charset/CharsetDecoder", "reset", "()Ljava/nio/charset/CharsetDecoder;", "jc_decoder_reset", "i64")
+	cs("java/nio/charset/CharsetDecoder", "decode", "(Ljava/nio/ByteBuffer;)Ljava/nio/CharBuffer;", "jc_decoder_decode", "i64", "i64")
+	cs("java/nio/charset/CharsetDecoder", "isAutoDetecting", "()Z", "jc_decoder_isAutoDetecting", "i32")
+	cs("java/nio/charset/CharsetDecoder", "isCharsetDetected", "()Z", "jc_decoder_isCharsetDetected", "i32")
+	cs("java/nio/charset/CharsetDecoder", "detectedCharset", "()Ljava/nio/charset/Charset;", "jc_decoder_detectedCharset", "i64")
+	cs("java/nio/charset/CharsetDecoder", "implOnMalformedInput", "(Ljava/nio/charset/CodingErrorAction;)V", "jc_noop", "void", "i64")
+	cs("java/nio/charset/CharsetDecoder", "implOnUnmappableCharacter", "(Ljava/nio/charset/CodingErrorAction;)V", "jc_noop", "void", "i64")
+	cs("java/nio/charset/CharsetDecoder", "implReset", "()V", "jc_noop", "void")
+
+	// CharBuffer
+	cb := func(name, desc, sym, ret string, params ...string) {
+		cs("java/nio/CharBuffer", name, desc, sym, ret, params...)
+	}
+	css("java/nio/CharBuffer", "allocate", "(I)Ljava/nio/CharBuffer;", "jc_cb_allocate", "i64", "i32")
+	css("java/nio/CharBuffer", "wrap", "([C)Ljava/nio/CharBuffer;", "jc_cb_wrap_chars", "i64", "i64")
+	css("java/nio/CharBuffer", "wrap", "([CII)Ljava/nio/CharBuffer;", "jc_cb_wrap_chars_range", "i64", "i64", "i32", "i32")
+	css("java/nio/CharBuffer", "wrap", "(Ljava/lang/CharSequence;)Ljava/nio/CharBuffer;", "jc_cb_wrap_seq", "i64", "i64")
+	css("java/nio/CharBuffer", "wrap", "(Ljava/lang/CharSequence;II)Ljava/nio/CharBuffer;", "jc_cb_wrap_seq_range", "i64", "i64", "i32", "i32")
+	cb("array", "()[C", "jc_cb_array", "i64")
+	cb("arrayOffset", "()I", "jc_cb_arrayOffset", "i32")
+	cb("capacity", "()I", "jc_cb_capacity", "i32")
+	cb("position", "()I", "jc_cb_position", "i32")
+	cb("limit", "()I", "jc_cb_limit", "i32")
+	cb("remaining", "()I", "jc_cb_remaining", "i32")
+	cb("hasRemaining", "()Z", "jc_cb_hasRemaining", "i32")
+	cb("position", "(I)Ljava/nio/CharBuffer;", "jc_cb_position_set", "i64", "i32")
+	cb("limit", "(I)Ljava/nio/CharBuffer;", "jc_cb_limit_set", "i64", "i32")
+	cb("flip", "()Ljava/nio/CharBuffer;", "jc_cb_flip", "i64")
+	cb("clear", "()Ljava/nio/CharBuffer;", "jc_cb_clear", "i64")
+	cb("rewind", "()Ljava/nio/CharBuffer;", "jc_cb_rewind", "i64")
+	cs("java/nio/Buffer", "capacity", "()I", "jc_buffer_capacity", "i32")
+	cs("java/nio/Buffer", "position", "()I", "jc_buffer_position", "i32")
+	cs("java/nio/Buffer", "limit", "()I", "jc_buffer_limit", "i32")
+	cs("java/nio/Buffer", "remaining", "()I", "jc_buffer_remaining", "i32")
+	cs("java/nio/Buffer", "hasRemaining", "()Z", "jc_buffer_hasRemaining", "i32")
+	cs("java/nio/Buffer", "flip", "()Ljava/nio/Buffer;", "jc_buffer_flip", "i64")
+	cs("java/nio/Buffer", "clear", "()Ljava/nio/Buffer;", "jc_buffer_clear", "i64")
+	cs("java/nio/Buffer", "rewind", "()Ljava/nio/Buffer;", "jc_buffer_rewind", "i64")
+	cs("java/nio/Buffer", "position", "(I)Ljava/nio/Buffer;", "jc_buffer_position_set", "i64", "i32")
+	cs("java/nio/Buffer", "limit", "(I)Ljava/nio/Buffer;", "jc_buffer_limit_set", "i64", "i32")
+	cb("get", "()C", "jc_cb_get", "i32")
+	cb("get", "(I)C", "jc_cb_get_at", "i32", "i32")
+	cb("put", "(C)Ljava/nio/CharBuffer;", "jc_cb_put", "i64", "i32")
+	cb("put", "(IC)Ljava/nio/CharBuffer;", "jc_cb_put_at", "i64", "i32", "i32")
+	cb("get", "([CII)Ljava/nio/CharBuffer;", "jc_cb_get_arr", "i64", "i64", "i32", "i32")
+	cb("get", "([C)Ljava/nio/CharBuffer;", "jc_cb_get_arr_all", "i64", "i64")
+	cb("put", "([CII)Ljava/nio/CharBuffer;", "jc_cb_put_arr", "i64", "i64", "i32", "i32")
+	cb("put", "([C)Ljava/nio/CharBuffer;", "jc_cb_put_arr_all", "i64", "i64")
+	cb("put", "(Ljava/lang/String;II)Ljava/nio/CharBuffer;", "jc_cb_put_str", "i64", "i64", "i32", "i32")
+	cb("put", "(Ljava/lang/String;)Ljava/nio/CharBuffer;", "jc_cb_put_str_all", "i64", "i64")
+	cb("toString", "()Ljava/lang/String;", "jc_cb_toString", "i64")
+	cb("length", "()I", "jc_cb_length", "i32")
+	cb("charAt", "(I)C", "jc_cb_charAt", "i32", "i32")
+	cb("isEmpty", "()Z", "jc_cb_isEmpty", "i32")
+	cb("subSequence", "(II)Ljava/nio/CharBuffer;", "jc_cb_subSequence", "i64", "i32", "i32")
+
+	// CoderResult / CodingErrorAction
+	cr := func(name, desc, sym, ret string, params ...string) {
+		cs("java/nio/charset/CoderResult", name, desc, sym, ret, params...)
+	}
+	cr("isUnderflow", "()Z", "jc_coder_result_isUnderflow", "i32")
+	cr("isOverflow", "()Z", "jc_coder_result_isOverflow", "i32")
+	cr("isError", "()Z", "jc_coder_result_isError", "i32")
+	cr("isMalformed", "()Z", "jc_coder_result_isMalformed", "i32")
+	cr("isUnmappable", "()Z", "jc_coder_result_isUnmappable", "i32")
+	cr("length", "()I", "jc_coder_result_length", "i32")
+	cr("toString", "()Ljava/lang/String;", "jc_coder_result_toString", "i64")
+	cr("throwException", "()V", "jc_coder_result_throwException", "void")
+	css("java/nio/charset/CoderResult", "malformedForLength", "(I)Ljava/nio/charset/CoderResult;", "jc_coder_result_malformed", "i64", "i32")
+	css("java/nio/charset/CoderResult", "unmappableForLength", "(I)Ljava/nio/charset/CoderResult;", "jc_coder_result_unmappable", "i64", "i32")
+	cs("java/nio/charset/CodingErrorAction", "toString", "()Ljava/lang/String;", "jc_coding_action_toString", "i64")
+	cs("java/nio/charset/spi/CharsetProvider", "<init>", "()V", "jc_noop", "void")
+	cs("java/nio/charset/spi/CharsetProvider", "charsets", "()Ljava/util/Iterator;", "jc_provider_charsets", "i64")
+	cs("java/nio/charset/spi/CharsetProvider", "charsetForName", "(Ljava/lang/String;)Ljava/nio/charset/Charset;", "jc_provider_charsetForName", "i64", "i64")
 
 	nstatic("java/nio/file/Paths", "get", "(Ljava/lang/String;[Ljava/lang/String;)Ljava/nio/file/Path;", "jc_paths_get", "i64", "i64", "i64")
 	for _, name := range []string{"toString", "toAbsolutePath", "toFile", "getFileName", "getParent", "toUri"} {
@@ -2719,7 +2899,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/nio/channels/FileChannel", "force", "(Z)V", &Intrinsic{Sym: "jc_fc_force", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
 	add("java/nio/channels/FileChannel", "close", "()V", &Intrinsic{Sym: "jc_fc_close", Ret: "void", Params: []string{"i64"}, Instance: true})
 	nstatic("java/nio/file/Files", "lines", "(Ljava/nio/file/Path;)Ljava/util/stream/Stream;", "jc_files_lines", "i64", "i64")
-	nstatic("java/nio/file/Files", "lines", "(Ljava/nio/file/Path;Ljava/nio/charset/Charset;)Ljava/util/stream/Stream;", "jc_files_lines", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "lines", "(Ljava/nio/file/Path;Ljava/nio/charset/Charset;)Ljava/util/stream/Stream;", "jc_files_lines_cs", "i64", "i64", "i64")
 	nstatic("java/nio/file/Files", "list", "(Ljava/nio/file/Path;)Ljava/util/stream/Stream;", "jc_files_list", "i64", "i64")
 	nstatic("java/nio/file/Files", "walk", "(Ljava/nio/file/Path;[Ljava/nio/file/FileVisitOption;)Ljava/util/stream/Stream;", "jc_files_walk", "i64", "i64", "i64")
 	nstatic("java/nio/file/Files", "walk", "(Ljava/nio/file/Path;I[Ljava/nio/file/FileVisitOption;)Ljava/util/stream/Stream;", "jc_files_walk_depth", "i64", "i64", "i32", "i64")
@@ -2759,10 +2939,11 @@ func buildIntrinsics() map[string]*Intrinsic {
 	nstatic("java/nio/file/Files", "copy", "(Ljava/nio/file/Path;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)Ljava/nio/file/Path;", "jc_files_copy", "i64", "i64", "i64", "i64")
 	nstatic("java/nio/file/Files", "move", "(Ljava/nio/file/Path;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)Ljava/nio/file/Path;", "jc_files_move", "i64", "i64", "i64", "i64")
 	nstatic("java/nio/file/Files", "readAllLines", "(Ljava/nio/file/Path;)Ljava/util/List;", "jc_files_readAllLines", "i64", "i64")
-	nstatic("java/nio/file/Files", "readAllLines", "(Ljava/nio/file/Path;Ljava/nio/charset/Charset;)Ljava/util/List;", "jc_files_readAllLines", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "readAllLines", "(Ljava/nio/file/Path;Ljava/nio/charset/Charset;)Ljava/util/List;", "jc_files_readAllLines_cs", "i64", "i64", "i64")
 	nstatic("java/nio/file/Files", "newBufferedReader", "(Ljava/nio/file/Path;)Ljava/io/BufferedReader;", "jc_files_newBufferedReader", "i64", "i64")
-	nstatic("java/nio/file/Files", "newBufferedReader", "(Ljava/nio/file/Path;Ljava/nio/charset/Charset;)Ljava/io/BufferedReader;", "jc_files_newBufferedReader", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "newBufferedReader", "(Ljava/nio/file/Path;Ljava/nio/charset/Charset;)Ljava/io/BufferedReader;", "jc_files_newBufferedReader_cs", "i64", "i64", "i64")
 	nstatic("java/nio/file/Files", "newBufferedWriter", "(Ljava/nio/file/Path;[Ljava/nio/file/OpenOption;)Ljava/io/BufferedWriter;", "jc_files_newBufferedWriter", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "newBufferedWriter", "(Ljava/nio/file/Path;Ljava/nio/charset/Charset;[Ljava/nio/file/OpenOption;)Ljava/io/BufferedWriter;", "jc_files_newBufferedWriter_cs", "i64", "i64", "i64", "i64")
 
 	bb := func(name, desc, sym, ret string, params ...string) {
 		ninst("java/nio/ByteBuffer", name, desc, sym, ret, params...)
@@ -3387,10 +3568,15 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/io/FileOutputStream", "close", "()V", &Intrinsic{Sym: "jc_os_close", Ret: "void", Params: []string{"i64"}, Instance: true})
 
 	// Character readers and writers over files
-	add("java/io/FileReader", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_reader_open_file", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/io/FileNotFoundException"}})
-	add("java/io/FileReader", "<init>", "(Ljava/io/File;)V", &Intrinsic{Sym: "jc_reader_open_file_obj", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/io/FileNotFoundException"}})
+	rwCharsetReq := []string{"java/io/FileNotFoundException", "java/io/UnsupportedEncodingException",
+		"java/nio/charset/Charset", "java/nio/charset/StandardCharsets"}
+	add("java/io/FileReader", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_reader_open_file", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: rwCharsetReq})
+	add("java/io/FileReader", "<init>", "(Ljava/io/File;)V", &Intrinsic{Sym: "jc_reader_open_file_obj", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: rwCharsetReq})
+	add("java/io/FileReader", "<init>", "(Ljava/lang/String;Ljava/nio/charset/Charset;)V", &Intrinsic{Sym: "jc_reader_open_file_cs", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: rwCharsetReq})
+	add("java/io/FileReader", "<init>", "(Ljava/io/File;Ljava/nio/charset/Charset;)V", &Intrinsic{Sym: "jc_reader_open_file_obj_cs", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: rwCharsetReq})
 	add("java/io/InputStreamReader", "<init>", "(Ljava/io/InputStream;)V", &Intrinsic{Sym: "jc_reader_wrap_stream", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
-	add("java/io/InputStreamReader", "<init>", "(Ljava/io/InputStream;Ljava/lang/String;)V", &Intrinsic{Sym: "jc_reader_wrap_stream", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true})
+	add("java/io/InputStreamReader", "<init>", "(Ljava/io/InputStream;Ljava/lang/String;)V", &Intrinsic{Sym: "jc_reader_wrap_stream_name", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: rwCharsetReq})
+	add("java/io/InputStreamReader", "<init>", "(Ljava/io/InputStream;Ljava/nio/charset/Charset;)V", &Intrinsic{Sym: "jc_reader_wrap_stream_cs", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: rwCharsetReq})
 	add("java/io/Reader", "close", "()V", &Intrinsic{Sym: "jc_reader_close", Ret: "void", Params: []string{"i64"}, Instance: true})
 	add("java/io/BufferedReader", "close", "()V", &Intrinsic{Sym: "jc_reader_close", Ret: "void", Params: []string{"i64"}, Instance: true})
 	add("java/io/FileReader", "close", "()V", &Intrinsic{Sym: "jc_reader_close", Ret: "void", Params: []string{"i64"}, Instance: true})
@@ -3398,10 +3584,26 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/io/FileWriter", "<init>", "(Ljava/lang/String;Z)V", &Intrinsic{Sym: "jc_writer_file_init", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: []string{"java/io/FileNotFoundException"}})
 	add("java/io/FileWriter", "<init>", "(Ljava/io/File;)V", &Intrinsic{Sym: "jc_writer_file_init_obj", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true, Extra: []string{"i32 0"}, Requires: []string{"java/io/FileNotFoundException"}})
 	add("java/io/FileWriter", "<init>", "(Ljava/io/File;Z)V", &Intrinsic{Sym: "jc_writer_file_init_obj", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: []string{"java/io/FileNotFoundException"}})
+	add("java/io/FileWriter", "<init>", "(Ljava/lang/String;Ljava/nio/charset/Charset;)V", &Intrinsic{Sym: "jc_writer_file_init_cs0", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: rwCharsetReq})
+	add("java/io/FileWriter", "<init>", "(Ljava/io/File;Ljava/nio/charset/Charset;)V", &Intrinsic{Sym: "jc_writer_file_init_obj_cs0", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: rwCharsetReq})
+	add("java/io/OutputStreamWriter", "<init>", "(Ljava/io/OutputStream;)V", &Intrinsic{Sym: "jc_writer_stream_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/io/OutputStreamWriter", "<init>", "(Ljava/io/OutputStream;Ljava/lang/String;)V", &Intrinsic{Sym: "jc_writer_stream_init_name", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: rwCharsetReq})
+	add("java/io/OutputStreamWriter", "<init>", "(Ljava/io/OutputStream;Ljava/nio/charset/Charset;)V", &Intrinsic{Sym: "jc_writer_stream_init_cs", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: rwCharsetReq})
+	add("java/io/OutputStreamWriter", "write", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_writer_write_str", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/io/OutputStreamWriter", "write", "(Ljava/lang/String;II)V", &Intrinsic{Sym: "jc_writer_write_str_range", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true})
+	add("java/io/OutputStreamWriter", "write", "(I)V", &Intrinsic{Sym: "jc_writer_write_char", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
+	add("java/io/OutputStreamWriter", "write", "([CII)V", &Intrinsic{Sym: "jc_writer_write_chars", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true})
+	add("java/io/OutputStreamWriter", "flush", "()V", &Intrinsic{Sym: "jc_writer_flush", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/io/OutputStreamWriter", "close", "()V", &Intrinsic{Sym: "jc_writer_close", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/io/Writer", "write", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_writer_write_str", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/io/Writer", "write", "(Ljava/lang/String;II)V", &Intrinsic{Sym: "jc_writer_write_str_range", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true})
+	add("java/io/Writer", "write", "([C)V", &Intrinsic{Sym: "jc_writer_write_chars", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true, Extra: []string{"i32 0", "i32 -1"}})
+	add("java/io/Writer", "write", "([CII)V", &Intrinsic{Sym: "jc_writer_write_chars", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true})
 	add("java/io/BufferedWriter", "<init>", "(Ljava/io/Writer;)V", &Intrinsic{Sym: "jc_writer_wrap", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/io/BufferedWriter", "write", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_writer_write_str", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/io/BufferedWriter", "write", "(Ljava/lang/String;II)V", &Intrinsic{Sym: "jc_writer_write_str_range", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true})
 	add("java/io/BufferedWriter", "write", "(I)V", &Intrinsic{Sym: "jc_writer_write_char", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
+	add("java/io/BufferedWriter", "newLine", "()V", &Intrinsic{Sym: "jc_writer_write_char", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Extra: []string{"i32 10"}})
 	add("java/io/BufferedWriter", "write", "([CII)V", &Intrinsic{Sym: "jc_writer_write_chars", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true})
 	add("java/io/BufferedWriter", "flush", "()V", &Intrinsic{Sym: "jc_writer_flush", Ret: "void", Params: []string{"i64"}, Instance: true})
 	add("java/io/BufferedWriter", "close", "()V", &Intrinsic{Sym: "jc_writer_close", Ret: "void", Params: []string{"i64"}, Instance: true})
