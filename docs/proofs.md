@@ -2334,3 +2334,9 @@ descriptor indices. `TypeVariable.getGenericDeclaration`/`getAnnotatedBounds`,
 the `AccessibleObject.setAccessible(AccessibleObject[], boolean)` overload are
 also covered. `TestCorpus/ReflectionRecords` and
 `TestReflectionParameterNamesAndRecords` compare every line with HotSpot.
+
+## XML stack
+
+`testdata/corpus/XmlStack.java` and `testdata/corpus/XmlCrypto.java`
+compare DOM/SAX/StAX parsing, XPath, XSLT, schema validation and HMAC XML
+Signature signing/validation byte-for-byte with HotSpot.

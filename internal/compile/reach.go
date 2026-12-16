@@ -90,6 +90,53 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 	}
 
+	hookXmlIntrinsic := func(sym string) {
+		if !strings.HasPrefix(sym, "jc_xml_") {
+			return
+		}
+		for _, sig := range []string{
+			"setDocumentLocator(Lorg/xml/sax/Locator;)V",
+			"startDocument()V", "endDocument()V",
+			"startPrefixMapping(Ljava/lang/String;Ljava/lang/String;)V",
+			"endPrefixMapping(Ljava/lang/String;)V",
+			"startElement(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lorg/xml/sax/Attributes;)V",
+			"endElement(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+			"characters([CII)V", "ignorableWhitespace([CII)V",
+			"processingInstruction(Ljava/lang/String;Ljava/lang/String;)V",
+			"skippedEntity(Ljava/lang/String;)V",
+			"warning(Lorg/xml/sax/SAXParseException;)V",
+			"error(Lorg/xml/sax/SAXParseException;)V",
+			"fatalError(Lorg/xml/sax/SAXParseException;)V",
+			"resolveEntity(Ljava/lang/String;Ljava/lang/String;)Lorg/xml/sax/InputSource;",
+			"notationDecl(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+			"unparsedEntityDecl(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+			"startDTD(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", "endDTD()V",
+			"startEntity(Ljava/lang/String;)V", "endEntity(Ljava/lang/String;)V",
+			"startCDATA()V", "endCDATA()V", "comment([CII)V",
+			"getNamespaceURI(Ljava/lang/String;)Ljava/lang/String;",
+			"getPrefix(Ljava/lang/String;)Ljava/lang/String;",
+			"getPrefixes(Ljava/lang/String;)Ljava/util/Iterator;",
+			"resolveVariable(Ljavax/xml/namespace/QName;)Ljava/lang/Object;",
+			"resolveFunction(Ljavax/xml/namespace/QName;I)Ljavax/xml/xpath/XPathFunction;",
+			"evaluate(Ljava/util/List;)Ljava/lang/Object;",
+			"warning(Ljavax/xml/transform/TransformerException;)V",
+			"error(Ljavax/xml/transform/TransformerException;)V",
+			"fatalError(Ljavax/xml/transform/TransformerException;)V",
+			"resolve(Ljava/lang/String;Ljava/lang/String;)Ljavax/xml/transform/Source;",
+			"select(Ljavax/xml/crypto/XMLValidateContext;)Ljavax/xml/crypto/KeySelectorResult;",
+			"getKey()Ljava/security/Key;",
+		} {
+			addImpls(sig[:strings.IndexByte(sig, '(')], sig[strings.IndexByte(sig, '('):])
+		}
+		w.mustClass("org/xml/sax/ContentHandler")
+		w.mustClass("org/xml/sax/ErrorHandler")
+		w.mustClass("org/xml/sax/EntityResolver")
+		w.mustClass("org/xml/sax/DTDHandler")
+		w.mustClass("org/xml/sax/LexicalHandler")
+		w.mustClass("org/xml/sax/Attributes")
+		w.mustClass("javax/xml/namespace/NamespaceContext")
+	}
+
 	hookClassLoaderIntrinsic := func(sym string) {
 		if !strings.HasPrefix(sym, "jc_classloader") && !strings.HasPrefix(sym, "jc_urlclassloader") &&
 			sym != "jc_class_getResource" && sym != "jc_class_resource_stream" {
@@ -128,6 +175,21 @@ func (w *World) Reachable(entry *MethodInfo) error {
 					addInit(ci)
 				}
 			}
+		case "fieldVarHandle", "staticFieldVarHandle", "arrayVarHandle":
+			if plan.ClassA != "" {
+				w.mustClass(plan.ClassA)
+			}
+			if plan.ClassB != "" {
+				w.mustClass(plan.ClassB)
+			}
+			for _, c := range []string{"java/lang/invoke/VarHandle", "java/lang/Boolean",
+				"java/lang/Byte", "java/lang/Character", "java/lang/Short",
+				"java/lang/Integer", "java/lang/Long", "java/lang/Float", "java/lang/Double"} {
+				w.mustClass(c)
+			}
+			if plan.Kind == "fieldVarHandle" || plan.Kind == "staticFieldVarHandle" {
+				w.StrID(plan.Site.Name)
+			}
 		case "invoke":
 			owner, name, desc := plan.HandleOwn, plan.HandleName, plan.HandleDesc
 			if plan.HandleKind == 8 {
@@ -141,6 +203,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				}
 				hookCollectionIntrinsic(intr.Sym)
 				hookUnsafeIntrinsic(intr.Sym)
+				hookXmlIntrinsic(intr.Sym)
 				hookClassLoaderIntrinsic(intr.Sym)
 				if strings.HasPrefix(intr.Sym, "jc_reflect_") ||
 					strings.HasPrefix(intr.Sym, "jc_class_getAnnotation") ||
@@ -304,6 +367,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 					if intr := w.intrinsicFor(owner, name, desc); intr != nil {
 						hookCollectionIntrinsic(intr.Sym)
 						hookUnsafeIntrinsic(intr.Sym)
+						hookXmlIntrinsic(intr.Sym)
 						hookClassLoaderIntrinsic(intr.Sym)
 						if strings.HasPrefix(intr.Sym, "jc_reflect_") {
 							w.reflection = true
@@ -619,6 +683,44 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						case "jc_chm_computeIfPresent", "jc_chm_compute", "jc_chm_merge":
 							addImpls("apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")
 							w.mustClass("java/util/function/BiFunction")
+						case "jc_aarray_update":
+							addImpls("applyAsInt", "(I)I")
+							addImpls("applyAsLong", "(J)J")
+							addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
+							w.mustClass("java/util/function/IntUnaryOperator")
+							w.mustClass("java/util/function/LongUnaryOperator")
+							w.mustClass("java/util/function/UnaryOperator")
+						case "jc_aarray_accumulate":
+							addImpls("applyAsInt", "(II)I")
+							addImpls("applyAsLong", "(JJ)J")
+							addImpls("apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")
+							w.mustClass("java/util/function/IntBinaryOperator")
+							w.mustClass("java/util/function/LongBinaryOperator")
+							w.mustClass("java/util/function/BinaryOperator")
+						case "jc_longaccum_accumulate":
+							addImpls("applyAsLong", "(JJ)J")
+							w.mustClass("java/util/function/LongBinaryOperator")
+						case "jc_doubleaccum_accumulate":
+							addImpls("applyAsDouble", "(DD)D")
+							w.mustClass("java/util/function/DoubleBinaryOperator")
+						case "jc_fieldupd_getAndUpdate_int", "jc_fieldupd_updateAndGet_int":
+							addImpls("applyAsInt", "(I)I")
+							w.mustClass("java/util/function/IntUnaryOperator")
+						case "jc_fieldupd_getAndAccumulate_int", "jc_fieldupd_accumulateAndGet_int":
+							addImpls("applyAsInt", "(II)I")
+							w.mustClass("java/util/function/IntBinaryOperator")
+						case "jc_fieldupd_getAndUpdate_long", "jc_fieldupd_updateAndGet_long":
+							addImpls("applyAsLong", "(J)J")
+							w.mustClass("java/util/function/LongUnaryOperator")
+						case "jc_fieldupd_getAndAccumulate_long", "jc_fieldupd_accumulateAndGet_long":
+							addImpls("applyAsLong", "(JJ)J")
+							w.mustClass("java/util/function/LongBinaryOperator")
+						case "jc_fieldupd_getAndUpdate_ref", "jc_fieldupd_updateAndGet_ref":
+							addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
+							w.mustClass("java/util/function/UnaryOperator")
+						case "jc_fieldupd_getAndAccumulate_ref", "jc_fieldupd_accumulateAndGet_ref":
+							addImpls("apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")
+							w.mustClass("java/util/function/BinaryOperator")
 						case "jc_barrier_init_action":
 							addImpls("run", "()V")
 							w.mustClass("java/lang/Runnable")
