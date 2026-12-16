@@ -198,8 +198,11 @@ int32_t jc_char_isEmojiModifierBase(int32_t c) { return has_prop((uint32_t)c, 20
 int32_t jc_char_isEmojiPresentation(int32_t c) { return has_prop((uint32_t)c, 21); }
 int32_t jc_char_isExtendedPictographic(int32_t c) { return has_prop((uint32_t)c, 22); }
 int32_t jc_char_isDefined(int32_t c) { return info_of((uint32_t)c)->cat != 0; }
-int32_t jc_char_isJavaLetter(int32_t c) { return jc_char_isLetter(c); }
-int32_t jc_char_isJavaLetterOrDigit(int32_t c) { return jc_char_isLetterOrDigit(c); }
+int32_t jc_char_isSpace(int32_t c) {
+  return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r';
+}
+int32_t jc_char_isJavaLetter(int32_t c) { return jc_char_isJavaIdentifierStart(c); }
+int32_t jc_char_isJavaLetterOrDigit(int32_t c) { return jc_char_isJavaIdentifierPart(c); }
 
 int32_t jc_char_getType(int32_t c) { return (int32_t)info_of((uint32_t)c)->cat; }
 int32_t jc_char_getDirectionality(int32_t c) {

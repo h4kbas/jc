@@ -1261,7 +1261,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	for _, cc := range []struct{ name, sym string }{
 		{"isDigit", "jc_char_isDigit"}, {"isLetter", "jc_char_isLetter"},
 		{"isLetterOrDigit", "jc_char_isLetterOrDigit"}, {"isWhitespace", "jc_char_isWhitespace"},
-		{"isSpaceChar", "jc_char_isSpaceChar"}, {"isSpace", "jc_char_isSpaceChar"},
+		{"isSpaceChar", "jc_char_isSpaceChar"}, {"isSpace", "jc_char_isSpace"},
 		{"isUpperCase", "jc_char_isUpperCase"}, {"isLowerCase", "jc_char_isLowerCase"},
 		{"isTitleCase", "jc_char_isTitleCase"}, {"isAlphabetic", "jc_char_isAlphabetic"},
 		{"isIdeographic", "jc_char_isIdeographic"}, {"isDefined", "jc_char_isDefined"},

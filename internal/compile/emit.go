@@ -427,6 +427,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_char_isLetterOrDigit", "i32", []string{"i32"}},
 		{"jc_char_isWhitespace", "i32", []string{"i32"}},
 		{"jc_char_isSpaceChar", "i32", []string{"i32"}},
+		{"jc_char_isSpace", "i32", []string{"i32"}},
 		{"jc_char_isUpperCase", "i32", []string{"i32"}},
 		{"jc_char_isLowerCase", "i32", []string{"i32"}},
 		{"jc_char_isTitleCase", "i32", []string{"i32"}},

@@ -1035,6 +1035,7 @@ int32_t jc_char_isLetter(int32_t c);
 int32_t jc_char_isLetterOrDigit(int32_t c);
 int32_t jc_char_isWhitespace(int32_t c);
 int32_t jc_char_isSpaceChar(int32_t c);
+int32_t jc_char_isSpace(int32_t c);
 int32_t jc_char_isUpperCase(int32_t c);
 int32_t jc_char_isLowerCase(int32_t c);
 int32_t jc_char_isAlphabetic(int32_t c);

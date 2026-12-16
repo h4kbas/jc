@@ -53,6 +53,17 @@ public class UnicodeApis {
     System.out.println("digit=" + Character.digit('A', 16) + "," + Character.digit('\uFF11', 10)
         + "," + Character.digit('2', 2) + " for=" + Character.forDigit(10, 16)
         + "," + Character.forDigit(35, 36) + "," + (int) Character.forDigit(40, 36));
+    System.out.println("deprecatedChar=" + Character.isSpace(' ') + ","
+        + Character.isSpace('\t') + "," + Character.isSpace('\n') + ","
+        + Character.isSpace('\u000B') + "," + Character.isSpace('\f') + ","
+        + Character.isSpace('\r') + "," + Character.isSpace('\u001C') + ","
+        + Character.isSpace('\u00A0') + "," + Character.isSpace('\u2000') + ","
+        + Character.isJavaLetter('$') + "," + Character.isJavaLetter('_') + ","
+        + Character.isJavaLetter('A') + "," + Character.isJavaLetter('0') + ","
+        + Character.isJavaLetter('\u00A2') + "," + Character.isJavaLetter('\u0300') + ","
+        + Character.isJavaLetterOrDigit('$') + "," + Character.isJavaLetterOrDigit('0') + ","
+        + Character.isJavaLetterOrDigit('\u0300') + "," + Character.isJavaLetterOrDigit('\u200C') + ","
+        + Character.isJavaLetterOrDigit(' '));
     System.out.println("charCase=" + Integer.toHexString(Character.toUpperCase('a'))
         + "," + Integer.toHexString(Character.toLowerCase('\u03A3'))
         + "," + Integer.toHexString(Character.toUpperCase(0x10428))
