@@ -1197,6 +1197,9 @@ func (l *lowerer) callInvoke(in classfile.Instr, owner, name, desc string, sig c
 		if intr.Sym == "jc_throwable_fillInStackTrace" && in.Op == classfile.OpInvokevirtual {
 			sym = "jc_throwable_fillInStackTraceVirtual"
 		}
+		if in.Op == classfile.OpInvokevirtual && intr.VirtualSym != "" {
+			sym = intr.VirtualSym
+		}
 		out := l.callRet(intr.Ret, sym, callArgs...)
 		if sig.Return.Kind == classfile.Void {
 			return "", false, nil

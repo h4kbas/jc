@@ -324,30 +324,40 @@ static int64_t find_field(jc_class *cls, const char *name, int32_t supers) {
   return 0;
 }
 
-static int64_t reflect_forName_impl(int64_t name, int32_t initialize) {
+static int64_t reflect_forName_impl(int64_t name, int32_t initialize, int64_t loader,
+                                    int32_t useLoader) {
   if (name == 0) jc_throw_null();
-  char *src = to_utf8(name);
-  size_t n = strlen(src);
-  char *buf = (char *)GC_MALLOC(n + 1);
-  for (size_t i = 0; i < n; i++) buf[i] = src[i] == '.' ? '/' : src[i];
-  buf[n] = '\0';
-  jc_class *k = jc_class_for_name(buf);
-  if (k == NULL) {
-    char msg[256];
-    snprintf(msg, sizeof msg, "%s", src);
-    throw_reflective("java/lang/ClassNotFoundException", msg);
+  jc_class *k = NULL;
+  if (useLoader && loader != 0) {
+    int64_t loaded = jc_classloader_v_loadClass(loader, name);
+    if (loaded == 0) {
+      char *src = to_utf8(name);
+      throw_reflective("java/lang/ClassNotFoundException", src);
+    }
+    k = (jc_class *)(intptr_t)loaded;
+  } else {
+    char *src = to_utf8(name);
+    size_t n = strlen(src);
+    char *buf = (char *)GC_MALLOC(n + 1);
+    for (size_t i = 0; i < n; i++) buf[i] = src[i] == '.' ? '/' : src[i];
+    buf[n] = '\0';
+    k = jc_class_for_name(buf);
+    if (k == NULL) {
+      char msg[256];
+      snprintf(msg, sizeof msg, "%s", src);
+      throw_reflective("java/lang/ClassNotFoundException", msg);
+    }
   }
   if (initialize) ensure_class(k);
   return (int64_t)(intptr_t)k;
 }
 
 int64_t jc_reflect_forName(int64_t name) {
-  return reflect_forName_impl(name, 1);
+  return reflect_forName_impl(name, 1, 0, 0);
 }
 
 int64_t jc_reflect_forName_init(int64_t name, int32_t initialize, int64_t loader) {
-  (void)loader;
-  return reflect_forName_impl(name, initialize);
+  return reflect_forName_impl(name, initialize, loader, loader != 0);
 }
 
 /* array_length returns the length of a Class[]/Object[] or 0 for null. */

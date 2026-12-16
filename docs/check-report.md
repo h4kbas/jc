@@ -26,6 +26,17 @@ artifacts; 3 artifacts crashed the compiler with a nil pointer in
 `EmitLambdaBody` and 2 aborted during class loading on optional Android/Kotlin
 dependencies. None of the 12 successful reports was fully supported or buildable.
 
+P0 follow-up: the five blockers below have been fixed. Re-running the affected
+probes (`Log4jProbe`, `Log4jApiProbe`, `JUnitProbe`, `OkHttpProbe`,
+`SpringProbe`, `LuceneProbe`, `GuavaProbe`, `GsonProbe`, `SQLiteProbe`,
+`NettyProbe`, `H2Probe`) now completes `jc check` with exit 1 (unsupported
+dependencies) instead of compiler panics or class-loading aborts. Lambda call
+sites no longer collide across methods, JDK platform namespaces and missing
+optional third-party classes are reported as unsupported dependencies, the
+listed JDK interface hierarchies are understood by the verifier, and JDK XML
+helpers are no longer lowered as user bytecode. The tables below preserve the
+original baseline run for comparison.
+
 Reproduce with:
 
 ```sh

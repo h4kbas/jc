@@ -190,13 +190,9 @@ func addCompatIntrinsics(m map[string]*Intrinsic, add func(owner, name, desc str
 	add("java/lang/Class", "getEnumConstants", "()[Ljava/lang/Object;",
 		&Intrinsic{Sym: "jc_class_getEnumConstants", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"[Ljava/lang/Object;"}})
 	add("java/lang/Class", "cast", "(Ljava/lang/Object;)Ljava/lang/Object;",
-		&Intrinsic{Sym: "jc_class_cast", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/ClassCastException"}})
+		&Intrinsic{Sym: "jc_class_cast", Ret: "i64", Params: []string{"ptr", "i64"}, Instance: true, Requires: []string{"java/lang/ClassCastException"}})
 	add("java/lang/Class", "getCanonicalName", "()Ljava/lang/String;",
 		&Intrinsic{Sym: "jc_class_getCanonicalName", Ret: "i64", Params: []string{"i64"}, Instance: true})
-	add("java/lang/ClassLoader", "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;",
-		&Intrinsic{Sym: "jc_reflect_classloader_loadClass", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/ClassNotFoundException"}})
-	add("java/lang/ClassLoader", "loadClass", "(Ljava/lang/String;Z)Ljava/lang/Class;",
-		&Intrinsic{Sym: "jc_reflect_classloader_loadClass2", Ret: "i64", Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: []string{"java/lang/ClassNotFoundException"}})
 	add("java/lang/System", "identityHashCode", "(Ljava/lang/Object;)I",
 		&Intrinsic{Sym: "jc_system_identityHashCode", Ret: "i32", Params: []string{"i64"}})
 	add("java/lang/System", "lineSeparator", "()Ljava/lang/String;",
@@ -248,7 +244,7 @@ func addCompatIntrinsics(m map[string]*Intrinsic, add func(owner, name, desc str
 	add(sb, "codePointCount", "(II)I",
 		&Intrinsic{Sym: "jc_sb_code_point_count", Ret: "i32", Params: []string{"i64", "i32", "i32"}, Instance: true})
 	add(sb, "insert", "(I[C)Ljava/lang/StringBuilder;",
-		&Intrinsic{Sym: "jc_sb_insert_chars", Ret: "void", Params: []string{"i64", "i32", "i64"}, Instance: true, Self: true})
+		&Intrinsic{Sym: "jc_sb_insert_chars", Ret: "void", Params: []string{"i64", "i32", "i64", "i32", "i32"}, Extra: []string{"i32 0", "i32 -1"}, Instance: true, Self: true})
 	add(sb, "insert", "(I[CII)Ljava/lang/StringBuilder;",
 		&Intrinsic{Sym: "jc_sb_insert_chars_range", Ret: "void", Params: []string{"i64", "i32", "i64", "i32", "i32"}, Instance: true, Self: true})
 	add(sb, "insert", "(IZ)Ljava/lang/StringBuilder;",
@@ -960,12 +956,6 @@ func init() {
 		&Intrinsic{Sym: "jc_print_stack_trace", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/lang/Class", "asSubclass", "(Ljava/lang/Class;)Ljava/lang/Class;",
 		&Intrinsic{Sym: "jc_class_asSubclass", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/ClassCastException"}})
-	add("java/lang/ClassLoader", "getParent", "()Ljava/lang/ClassLoader;",
-		&Intrinsic{Sym: "jc_null_obj", Ret: "i64", Instance: true})
-	add("java/lang/ClassLoader", "getResources", "(Ljava/lang/String;)Ljava/util/Enumeration;",
-		&Intrinsic{Sym: "jc_classloader_empty_enum", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/util/Enumeration"}})
-	add("java/lang/ClassLoader", "getSystemResources", "(Ljava/lang/String;)Ljava/util/Enumeration;",
-		&Intrinsic{Sym: "jc_classloader_empty_enum_static", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/Enumeration"}})
 	add("java/time/ZoneOffset", "ofHours", "(I)Ljava/time/ZoneOffset;",
 		&Intrinsic{Sym: "jc_zoneoffset_ofHours", Ret: "i64", Params: []string{"i32"}, Requires: []string{"java/time/ZoneOffset"}})
 	add("java/time/ZoneOffset", "ofTotalSeconds", "(I)Ljava/time/ZoneOffset;",

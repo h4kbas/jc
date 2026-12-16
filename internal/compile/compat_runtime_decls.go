@@ -10,7 +10,7 @@ func declareCompatRuntime(m *llvm.Module) {
 	}{
 		{"jc_enum_valueOf", "i64", []string{"i64", "i64"}},
 		{"jc_class_getEnumConstants", "i64", []string{"i64"}},
-		{"jc_class_cast", "i64", []string{"i64", "i64"}},
+		{"jc_class_cast", "i64", []string{"ptr", "i64"}},
 		{"jc_class_getCanonicalName", "i64", []string{"i64"}},
 		{"jc_reflect_classloader_loadClass", "i64", []string{"i64", "i64"}},
 		{"jc_reflect_classloader_loadClass2", "i64", []string{"i64", "i64", "i32"}},
@@ -31,7 +31,7 @@ func declareCompatRuntime(m *llvm.Module) {
 		{"jc_sb_get_chars", "void", []string{"i64", "i32", "i32", "i64", "i32"}},
 		{"jc_sb_last_index_of_str_from", "i32", []string{"i64", "i64", "i32"}},
 		{"jc_sb_code_point_count", "i32", []string{"i64", "i32", "i32"}},
-		{"jc_sb_insert_chars", "void", []string{"i64", "i32", "i64"}},
+		{"jc_sb_insert_chars", "void", []string{"i64", "i32", "i64", "i32", "i32"}},
 		{"jc_sb_insert_chars_range", "void", []string{"i64", "i32", "i64", "i32", "i32"}},
 		{"jc_sb_insert_bool", "void", []string{"i64", "i32", "i32"}},
 		{"jc_sb_insert_float", "void", []string{"i64", "i32", "i64"}},

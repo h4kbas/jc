@@ -65,10 +65,10 @@ func parseLambdaSite(cf *classfile.Class, idx uint16) (*lambdaCallSite, error) {
 }
 
 // lambdaClassName names the synthetic closure class of one call site. The
-// method name and descriptor are part of the key because two methods in the
-// same class can have lambdas at the same bytecode offset.
-func lambdaClassName(owner, method, desc string, pc int) string {
-	return "jc/Lambda$" + mangle(owner) + "$" + mangle(method) + "$" + mangle(desc) + "$" + fmt.Sprint(pc)
+// containing method is part of the name because different methods in the same
+// class can have invokedynamic instructions at the same bytecode offset.
+func lambdaClassName(owner, methodName, methodDesc string, pc int) string {
+	return "jc/Lambda$" + mangle(owner) + "$" + mangle(methodName+methodDesc) + "$" + fmt.Sprint(pc)
 }
 
 func samSymFor(className string) string {
@@ -79,7 +79,12 @@ func samSymFor(className string) string {
 // interface of one call site.
 func (w *World) lambdaClass(site *lambdaCallSite, name string, ifaceName string, capTypes []classfile.Type) (*ClassInfo, error) {
 	if ci, ok := w.Classes[name]; ok {
-		return ci, nil
+		if ci.Synthetic {
+			if _, ok := ci.Methods[site.SamName+site.SamDesc]; ok {
+				return ci, nil
+			}
+		}
+		return nil, fmt.Errorf("lambda: synthetic class %s already exists for another call site", name)
 	}
 	iface := w.mustClass(ifaceName)
 	if iface == nil {
@@ -130,7 +135,7 @@ type LambdaSite struct {
 // the captured values and the SAM arguments.
 func (w *World) EmitLambdaBody(mod *llvm.Module, site *LambdaSite) error {
 	if site == nil || site.Class == nil || site.Sam == nil {
-		return fmt.Errorf("lambda: incomplete call site metadata")
+		return fmt.Errorf("lambda: missing synthetic class or SAM method")
 	}
 	retType := "i64"
 	if site.SamSig.Return.Kind == classfile.Void {
@@ -333,18 +338,26 @@ func (l *lowerer) emitInvokedynamic(in classfile.Instr, before, after []byte) er
 	l.push(after, l.fromPtr(objp))
 	sam := ci.Methods[site.SamName+site.SamDesc]
 	if sam == nil {
-		return fmt.Errorf("lambda %s: missing SAM method %s%s", ci.Name, site.SamName, site.SamDesc)
+		return fmt.Errorf("lambda: synthetic class %s has no SAM method %s%s", name, site.SamName, site.SamDesc)
 	}
-	key := ci.Name + "|" + site.SamName + "|" + site.SamDesc
-	if !l.w.lambdaKeys[key] {
-		l.w.lambdaKeys[key] = true
-		l.w.LambdaSites = append(l.w.LambdaSites, &LambdaSite{
-			Class: ci, Sam: sam,
-			SamSig: site.SamSig, ImplKind: site.ImplKind, ImplOwner: site.ImplOwner,
-			ImplName: site.ImplName, ImplDesc: site.ImplDesc, ImplSig: site.ImplSig,
-			CapTypes: capTypes, SamParams: site.SamSig.Params, ImplParams: site.ImplSig.Params,
-		})
-	}
+	l.w.addLambdaSite(&LambdaSite{
+		Class: ci, Sam: sam,
+		SamSig: site.SamSig, ImplKind: site.ImplKind, ImplOwner: site.ImplOwner,
+		ImplName: site.ImplName, ImplDesc: site.ImplDesc, ImplSig: site.ImplSig,
+		CapTypes: capTypes, SamParams: site.SamSig.Params, ImplParams: site.ImplSig.Params,
+	})
 	l.w.syntheticDirty = true
 	return nil
+}
+
+// addLambdaSite registers a synthetic lambda body once. Specialized clones
+// re-lower the same call site, which must reuse the existing class and body.
+func (w *World) addLambdaSite(site *LambdaSite) {
+	for _, existing := range w.LambdaSites {
+		if existing.Class == site.Class && existing.Sam != nil && site.Sam != nil &&
+			existing.Sam.Sym == site.Sam.Sym {
+			return
+		}
+	}
+	w.LambdaSites = append(w.LambdaSites, site)
 }

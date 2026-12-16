@@ -341,3 +341,44 @@ void jc_buffered_in_init(int64_t o, int64_t in) {
 void jc_buffered_out_init(int64_t o, int64_t out) {
   jc_filter_out_init(o, out);
 }
+
+void jc_dis_readFully_range(int64_t o, int64_t arr, int32_t off, int32_t len) {
+  if (arr == 0) jc_throw_null();
+  jc_array *a = (jc_array *)(intptr_t)arr;
+  if (off < 0 || len < 0 || off + len > a->length) jc_throw_aioobe();
+  read_exact(dis_of(o), (uint8_t *)a->data + off, len);
+}
+
+int64_t jc_dis_readLine(int64_t o) {
+  int64_t in = dis_of(o);
+  int64_t sb = jc_sb_new();
+  int any = 0;
+  for (;;) {
+    int c = jc_is_read1(in);
+    if (c < 0) break;
+    any = 1;
+    if (c == '\n') break;
+    if (c == '\r') {
+      int c2 = jc_is_read1(in);
+      if (c2 >= 0 && c2 != '\n') {
+        /* no general pushback available; preserve common CRLF files */
+      }
+      break;
+    }
+    jc_sb_append_char(sb, c);
+  }
+  if (!any) return 0;
+  return jc_sb_to_string(sb);
+}
+
+void jc_dos_writeBytes(int64_t o, int64_t s) {
+  if (s == 0) jc_throw_null();
+  jc_string *str = (jc_string *)(intptr_t)s;
+  for (int32_t i = 0; i < str->length; i++) jc_dos_write1(o, (uint8_t)str->chars[i]);
+}
+
+void jc_dos_writeChars(int64_t o, int64_t s) {
+  if (s == 0) jc_throw_null();
+  jc_string *str = (jc_string *)(intptr_t)s;
+  for (int32_t i = 0; i < str->length; i++) jc_dos_writeChar(o, str->chars[i]);
+}

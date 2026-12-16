@@ -157,6 +157,9 @@ typedef struct jc_sdf {
   int64_t locale;
   int32_t lenient;
   int32_t _pad;
+  int64_t calendar;
+  int64_t number_format;
+  int64_t symbols;
 } jc_sdf;
 
 static jc_sdf *sdf_of(int64_t o) {
@@ -174,7 +177,14 @@ void jc_sdf_init(int64_t o, int64_t pattern) {
   s->zone = 0;
   s->locale = jc_locale_getDefault();
   s->lenient = 1;
+  s->calendar = 0;
+  s->number_format = 0;
+  s->symbols = 0;
   *(jc_sdf **)((char *)(intptr_t)obj + 8) = s;
+}
+
+void jc_sdf_init_default(int64_t o) {
+  jc_sdf_init(o, str_cstr("M/d/yy h:mm a"));
 }
 
 void jc_sdf_init_locale(int64_t o, int64_t pattern, int64_t locale) {
@@ -344,26 +354,29 @@ int64_t jc_sdf_format_obj(int64_t o, int64_t obj) {
 }
 
 /* jc_sdf_parse parses the numeric subset of the pattern into epoch millis. */
-int64_t jc_sdf_parse(int64_t o, int64_t text) {
+static int64_t sdf_parse_core(int64_t o, int64_t text, int32_t *errOut, int32_t *consumedOut) {
   jc_sdf *s = sdf_of(o);
+  if (text == 0) jc_throw_null();
   char *pattern = to_utf8(s->pattern);
   char *input = to_utf8(text);
+  size_t input_len = strlen(input);
   int year = 1970, mon = 1, day = 1, hour = 0, minute = 0, sec = 0;
   int pm = 0, hasAmPm = 0, yearDigits = 0;
   size_t pos = 0;
   int32_t msPart = 0;
+  int parsedAny = 0;
   for (size_t i = 0; pattern[i] != '\0'; i++) {
     char c = pattern[i];
     if (c == '\'') {
       i++;
       while (pattern[i] != '\0' && pattern[i] != '\'') {
-        if (input[pos] == pattern[i]) pos++;
+        if (input[pos] == pattern[i]) { pos++; parsedAny = 1; }
         i++;
       }
       continue;
     }
     if (!isalpha((unsigned char)c)) {
-      if (input[pos] == c) pos++;
+      if (input[pos] == c) { pos++; parsedAny = 1; }
       continue;
     }
     int count = 1;
@@ -375,6 +388,8 @@ int64_t jc_sdf_parse(int64_t o, int64_t text) {
         v = v * 10 + (input[pos + got] - '0');
         got++;
       }
+      if (got == 0) { if (errOut) *errOut = (int32_t)pos; return 0; }
+      parsedAny = 1;
       pos += (size_t)got;
       if (c == 'y') {
         year = (int)v;
@@ -400,6 +415,8 @@ int64_t jc_sdf_parse(int64_t o, int64_t text) {
         v = v * 10 + (input[pos + got] - '0');
         got++;
       }
+      if (got == 0) { if (errOut) *errOut = (int32_t)pos; return 0; }
+      parsedAny = 1;
       hour = v % 12;
       pos += (size_t)got;
     } else if (c == 'a') {
@@ -407,23 +424,32 @@ int64_t jc_sdf_parse(int64_t o, int64_t text) {
         pm = 1;
       }
       hasAmPm = 1;
-      pos += 2;
+      if (pos + 2 <= input_len) pos += 2;
+      else if (errOut) { *errOut = (int32_t)pos; return 0; }
     } else {
-      pos += (size_t)count;
+      if (pos + (size_t)count <= input_len) pos += (size_t)count;
+      else if (errOut) { *errOut = (int32_t)pos; return 0; }
+      else pos = input_len;
     }
     i += count - 1;
   }
+  if (!parsedAny) { if (errOut) *errOut = 0; return 0; }
   if (yearDigits == 2 && year < 100) year = year < 80 ? 2000 + year : 1900 + year;
   if (hasAmPm && pm && hour < 12) hour += 12;
-  struct tm t;
-  memset(&t, 0, sizeof t);
-  t.tm_year = year - 1900;
-  t.tm_mon = mon - 1;
-  t.tm_mday = day;
-  t.tm_hour = hour;
-  t.tm_min = minute;
-  t.tm_sec = sec;
-  t.tm_isdst = -1;
+  if (!s->lenient) {
+    static const int mdays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    int maxd = 31;
+    if (mon >= 1 && mon <= 12) {
+      maxd = mdays[mon - 1];
+      if (mon == 2 && ((year % 4 == 0 && year % 100 != 0) || year % 400 == 0)) maxd = 29;
+    }
+    if (mon < 1 || mon > 12 || day < 1 || day > maxd || hour < 0 || hour > 23 ||
+        minute < 0 || minute > 59 || sec < 0 || sec > 59) {
+      if (errOut) *errOut = (int32_t)pos;
+      return 0;
+    }
+  }
+  if (consumedOut) *consumedOut = (int32_t)pos;
   int64_t zone = s->zone != 0 ? s->zone : jc_timezone_getDefault();
   char *zid = to_utf8(jc_timezone_getID(zone));
   int64_t millis = jc_tz_millis_from_civil(year, mon, day, hour, minute, sec, msPart, zid);
@@ -431,6 +457,64 @@ int64_t jc_sdf_parse(int64_t o, int64_t text) {
   date_set(date, millis);
   return date;
 }
+
+int64_t jc_sdf_parse(int64_t o, int64_t text) {
+  int32_t err = 0, consumed = 0;
+  int64_t date = sdf_parse_core(o, text, &err, &consumed);
+  if (date == 0) {
+    char msg[128];
+    snprintf(msg, sizeof msg, "Unparseable date at offset %d", err);
+    int64_t exc = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/text/ParseException"));
+    jc_throwable_init(exc, str_cstr(msg));
+    *(int32_t *)((char *)(intptr_t)exc + 40) = err;
+    jc_throw(exc);
+    return 0;
+  }
+  return date;
+}
+
+int64_t jc_sdf_parse_pos(int64_t o, int64_t text, int64_t posObj) {
+  if (text == 0 || posObj == 0) jc_throw_null();
+  int32_t start = *(int32_t *)((char *)(intptr_t)posObj + 8);
+  jc_string *str = (jc_string *)(intptr_t)text;
+  if (start < 0 || start > str->length) {
+    *(int32_t *)((char *)(intptr_t)posObj + 16) = 0;
+    return 0;
+  }
+  int64_t sub = start == 0 ? text : jc_str_substring(text, start, str->length);
+  int32_t err = 0, consumed = 0;
+  int64_t date = sdf_parse_core(o, sub, &err, &consumed);
+  if (date == 0) {
+    *(int32_t *)((char *)(intptr_t)posObj + 8) = start;
+    *(int32_t *)((char *)(intptr_t)posObj + 16) = start + err;
+    return 0;
+  }
+  *(int32_t *)((char *)(intptr_t)posObj + 8) = start + consumed;
+  *(int32_t *)((char *)(intptr_t)posObj + 16) = -1;
+  return date;
+}
+
+int64_t jc_sdf_toPattern(int64_t o) { return sdf_of(o)->pattern; }
+int32_t jc_sdf_isLenient(int64_t o) { return sdf_of(o)->lenient != 0; }
+void jc_sdf_setLenient(int64_t o, int32_t v) { sdf_of(o)->lenient = v != 0; }
+int64_t jc_sdf_getCalendar(int64_t o) {
+  jc_sdf *s = sdf_of(o);
+  if (s->calendar == 0) s->calendar = jc_calendar_getInstance_tz(jc_sdf_getTimeZone(o));
+  return s->calendar;
+}
+void jc_sdf_setCalendar(int64_t o, int64_t c) { sdf_of(o)->calendar = c; }
+int64_t jc_sdf_getNumberFormat(int64_t o) {
+  jc_sdf *s = sdf_of(o);
+  if (s->number_format == 0) s->number_format = jc_numberformat_default();
+  return s->number_format;
+}
+void jc_sdf_setNumberFormat(int64_t o, int64_t nf) { sdf_of(o)->number_format = nf; }
+int64_t jc_sdf_getDateFormatSymbols(int64_t o) {
+  jc_sdf *s = sdf_of(o);
+  if (s->symbols != 0) return s->symbols;
+  return jc_dfs_getInstance_locale(s->locale);
+}
+void jc_sdf_setDateFormatSymbols(int64_t o, int64_t dfs) { sdf_of(o)->symbols = dfs; }
 
 /* ------------------------------------------------------- DecimalFormat */
 
