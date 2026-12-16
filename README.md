@@ -471,11 +471,11 @@ as per-target workflow artifacts.
   types and primitive `Class` objects (`int.class`, `Integer.TYPE`); custom
   class loaders stay unsupported.
 - JNI libraries resolve symbols from the shared objects loaded by
-  `System.load`/`loadLibrary`; `DefineClass` is not implemented, and native
-  direct `ByteBuffer`s use host memory supplied by the library. Native calls
-  require a host with a compiled jc ABI trampoline (x86_64, ARM64, RISC-V);
-  classes and fields visible through `JNIEnv` are those in the compiled
-  world.
+  `System.load`/`loadLibrary`; `DefineClass` honors the supplied loader for
+  classes present in the compiled image, and native direct `ByteBuffer`s use
+  host memory supplied by the library. Native calls require a host with a
+  compiled jc ABI trampoline (x86_64, ARM64, RISC-V); classes and fields
+  visible through `JNIEnv` are those in the compiled world.
 - Stack traces include class, method, file and line for program frames
   (`getStackTrace`/`printStackTrace`); frames inside the JVM runtime are absent.
 - `RandomAccessFile` and `FileChannel` (over a `RandomAccessFile`) cover

@@ -2848,6 +2848,8 @@ int64_t jc_classloader_defineClass_source(int64_t loader, int64_t name, int64_t 
                                           int32_t off, int32_t len, const char *source,
                                           int32_t manifest_sealed);
 int64_t jc_classloader_defineClass_pd(int64_t loader, int64_t name, int64_t bytes, int32_t off, int32_t len, int64_t pd);
+int64_t jc_classloader_defineClass_jni(int64_t loader, const char *name,
+                                       const uint8_t *buf, int32_t len, int64_t *exc);
 int64_t jc_classloader_getResource(int64_t loader, int64_t name);
 int64_t jc_classloader_v_getResource(int64_t loader, int64_t name);
 int64_t jc_classloader_getResourceAsStream(int64_t loader, int64_t name);

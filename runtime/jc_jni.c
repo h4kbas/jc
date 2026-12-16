@@ -2452,9 +2452,27 @@ static jint JNICALL jni_GetVersion(JNIEnv *env) {
 
 static jclass JNICALL jni_DefineClass(JNIEnv *env, const char *name, jobject loader,
                                       const jbyte *buf, jsize len) {
-  (void)env; (void)name; (void)loader; (void)buf; (void)len;
-  jni_raise("java/lang/UnsupportedOperationException", "DefineClass is not supported");
-  return NULL;
+  (void)env;
+  if (len < 0) {
+    jni_raise("java/lang/IllegalArgumentException", "negative class size");
+    return NULL;
+  }
+  if (buf == NULL && len > 0) {
+    jni_raise("java/lang/NullPointerException", "class bytes are null");
+    return NULL;
+  }
+  int64_t loaderRaw = (int64_t)(intptr_t)jni_unwrap(loader);
+  int64_t exc = 0;
+  int64_t defined = jc_classloader_defineClass_jni(loaderRaw, name, (const uint8_t *)buf, len, &exc);
+  if (exc != 0) {
+    jni_set_pending(exc);
+    return NULL;
+  }
+  if (defined == 0) {
+    jni_raise("java/lang/ClassFormatError", "could not define class");
+    return NULL;
+  }
+  return (jclass)jni_new_local_raw((void *)(intptr_t)defined);
 }
 
 static jclass JNICALL jni_FindClass(JNIEnv *env, const char *name) {

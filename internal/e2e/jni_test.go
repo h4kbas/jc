@@ -603,26 +603,44 @@ public class JniAdv {
 
     static int cbStatic(int x) { return x * 5 + 2; }
 
+    static Object weakKeep;
     static boolean weakAlivePhase() {
         Object o = new Object();
+        weakKeep = o;
         if (!weakSetup(o)) return false;
         System.gc();
         System.runFinalization();
         System.gc();
-        return weakPresent() && weakTypeIsWeak();
+        boolean alive = weakPresent() && weakTypeIsWeak();
+        weakKeep = null;
+        return alive;
     }
 
-    public static void main(String[] args) {
+    static boolean weakSetupFromThread() throws Exception {
+        final boolean[] ok = new boolean[1];
+        Thread t = new Thread(new Runnable() {
+            public void run() {
+                Object o = new Object();
+                ok[0] = weakSetup(o);
+            }
+        });
+        t.start();
+        t.join();
+        return ok[0];
+    }
+
+    public static void main(String[] args) throws Exception {
         System.setProperty("java.library.path", args[0]);
         System.loadLibrary("jniadv");
 
         weakCleanup();
         boolean alive = weakAlivePhase();
-        for (int i = 0; i < 4; i++) {
+        boolean setup = weakSetupFromThread();
+        for (int i = 0; i < 100; i++) {
             System.gc();
             System.runFinalization();
         }
-        boolean cleared = !weakPresent();
+        boolean cleared = setup && !weakPresent();
         boolean weakType = weakTypeIsWeak();
         weakCleanup();
         System.out.println("weak=" + alive + "," + cleared + "," + weakType);
@@ -899,6 +917,169 @@ const jniFailC = `
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
     (void)vm; (void)reserved;
     return JNI_ERR;
+}
+`
+
+// TestJNIDefineClass exercises JNI DefineClass with named and derived names,
+// custom and null loaders, duplicate detection and error paths, comparing the
+// result with HotSpot.
+func TestJNIDefineClass(t *testing.T) {
+	need(t, "clang", "javac", "java")
+	jc := buildJC(t)
+	root := repoRoot(t)
+	tmp := t.TempDir()
+
+	targetSrc := filepath.Join(tmp, "JniTarget.java")
+	if err := os.WriteFile(targetSrc, []byte(jniDefTargetJava), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	javaSrc := filepath.Join(tmp, "JniDef.java")
+	if err := os.WriteFile(javaSrc, []byte(jniDefJava), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	classes := filepath.Join(tmp, "classes")
+	if err := os.MkdirAll(classes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	javac(t, "--release", "8", "-d", classes, targetSrc, javaSrc)
+
+	javacPath, err := exec.LookPath("javac")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved, err := filepath.EvalSymlinks(javacPath); err == nil {
+		javacPath = resolved
+	}
+	jdkHome := filepath.Dir(filepath.Dir(javacPath))
+	include := filepath.Join(jdkHome, "include")
+	platformInclude := filepath.Join(include, map[string]string{
+		"linux": "linux", "darwin": "darwin", "windows": "win32",
+	}[runtime.GOOS])
+	if _, err := os.Stat(filepath.Join(include, "jni.h")); err != nil {
+		t.Skipf("JDK jni.h not found under %s", include)
+	}
+
+	ext := ".so"
+	cargs := []string{"-shared", "-fPIC"}
+	if runtime.GOOS != "windows" {
+		cargs = append(cargs, "-pthread")
+	}
+	if runtime.GOOS == "darwin" {
+		ext = ".dylib"
+		cargs = []string{"-dynamiclib", "-fPIC", "-pthread"}
+	}
+	if runtime.GOOS == "windows" {
+		ext = ".dll"
+	}
+	cSrc := filepath.Join(tmp, "jnidef.c")
+	if err := os.WriteFile(cSrc, []byte(jniDefC), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lib := filepath.Join(tmp, "libjnidef"+ext)
+	args := append(append([]string{}, cargs...), "-I", include, "-I", platformInclude, cSrc, "-o", lib)
+	if r := run(t, root, "clang", args...); r.code != 0 {
+		t.Fatalf("compile jnidef: %s", r.err)
+	}
+
+	targetClass := filepath.Join(classes, "JniTarget.class")
+	want := run(t, root, "java", "-Djava.library.path="+tmp, "-cp", classes, "JniDef", tmp, targetClass)
+	if want.code != 0 {
+		t.Fatalf("java failed: %s\n%s", want.err, want.out)
+	}
+	bin := filepath.Join(tmp, "jnidef-bin")
+	if r := run(t, root, jc, "build", "-release", "8", "-cp", classes, "-main", "JniDef", "-o", bin, classes); r.code != 0 {
+		t.Fatalf("jc build: %s\n%s", r.err, r.out)
+	}
+	got := run(t, tmp, bin, tmp, targetClass)
+	if got.out != want.out {
+		t.Fatalf("stdout mismatch\n--- java ---\n%s\n--- jc ---\n%s\n--- jc stderr ---\n%s",
+			want.out, got.out, got.err)
+	}
+	if got.code != want.code {
+		t.Fatalf("exit code %d, want %d (stderr: %s)", got.code, want.code, got.err)
+	}
+}
+
+const jniDefTargetJava = `
+public class JniTarget {
+    public int value() { return 42; }
+}
+`
+
+const jniDefJava = `
+import java.nio.file.Files;
+import java.nio.file.Paths;
+
+public class JniDef {
+    static class NativeLoader extends ClassLoader {
+        NativeLoader() { super(null); }
+    }
+
+    static native Class<?> define(String name, byte[] bytes, ClassLoader loader);
+
+    static String probe(Class<?> c, ClassLoader l) throws Exception {
+        Object o = c.getDeclaredConstructor().newInstance();
+        return c.getName() + ":" + (c.getClassLoader() == l) + ":"
+            + c.getMethod("value").invoke(o);
+    }
+
+    public static void main(String[] args) throws Exception {
+        System.setProperty("java.library.path", args[0]);
+        System.loadLibrary("jnidef");
+        byte[] bytes = Files.readAllBytes(Paths.get(args[1]));
+        NativeLoader l1 = new NativeLoader();
+        Class<?> c1 = define("JniTarget", bytes, l1);
+        System.out.println("named=" + probe(c1, l1));
+        try {
+            define("JniTarget", bytes, l1);
+            System.out.println("dup=none");
+        } catch (Throwable t) {
+            System.out.println("dup=" + t.getClass().getSimpleName());
+        }
+        NativeLoader l2 = new NativeLoader();
+        Class<?> c2 = define("JniTarget", bytes, l2);
+        System.out.println("distinct=" + (c1 != c2) + ":" + probe(c2, l2));
+        NativeLoader l3 = new NativeLoader();
+        Class<?> c3 = define(null, bytes, l3);
+        System.out.println("derived=" + probe(c3, l3));
+        Class<?> c4 = define("JniTarget", bytes, null);
+        Object o4 = c4.getDeclaredConstructor().newInstance();
+        System.out.println("bootstrap=" + c4.getName() + ":"
+            + (c4.getClassLoader() == null) + ":" + c4.getMethod("value").invoke(o4));
+        try {
+            define("Wrong", bytes, new NativeLoader());
+            System.out.println("wrong=none");
+        } catch (Throwable t) {
+            System.out.println("wrong=" + t.getClass().getSimpleName());
+        }
+        byte[] bad = bytes.clone();
+        bad[0] = 0;
+        try {
+            define("JniTarget", bad, new NativeLoader());
+            System.out.println("bad=none");
+        } catch (Throwable t) {
+            System.out.println("bad=" + t.getClass().getSimpleName());
+        }
+    }
+}
+`
+
+const jniDefC = `
+#include <jni.h>
+#include <stdlib.h>
+
+JNIEXPORT jclass JNICALL Java_JniDef_define(JNIEnv *env, jclass cls, jstring name,
+                                             jbyteArray arr, jobject loader) {
+    (void)cls;
+    const char *n = name != 0 ? (*env)->GetStringUTFChars(env, name, 0) : 0;
+    jsize len = (*env)->GetArrayLength(env, arr);
+    jbyte *buf = (jbyte *)malloc(len > 0 ? (size_t)len : 1);
+    if (buf == 0) return 0;
+    if (len > 0) (*env)->GetByteArrayRegion(env, arr, 0, len, buf);
+    jclass r = (*env)->DefineClass(env, n, loader, buf, len);
+    free(buf);
+    if (n != 0) (*env)->ReleaseStringUTFChars(env, name, n);
+    return r;
 }
 `
 

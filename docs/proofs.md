@@ -2448,8 +2448,11 @@ clearing after GC, distinct local/global handle identity, local frame stress,
 primitive-array/string critical sections, `Throw` with an existing throwable,
 `RegisterNatives`/`UnregisterNatives` around a symbol-free native, the
 `FromReflected*`/`ToReflected*` bridges, direct `ByteBuffer` address/capacity
-and JavaVM `GetEnv`, plus `JNI_OnLoad` failure. `TestJNIInvocationAPI` checks
-the exported invocation entry points through `dlsym`.
+and JavaVM `GetEnv`, plus `JNI_OnLoad` failure. `TestJNIDefineClass` compares
+JNI `DefineClass` with HotSpot for named/derived names, custom and null loaders,
+duplicate definitions, wrong names and malformed bytes.
+`TestJNIInvocationAPI` checks the exported invocation entry points through
+`dlsym`.
 
 Native calls and upcalls use the portable C ABI classifier/trampoline from W9
 (the libffi role) so no external libffi library is required on the target

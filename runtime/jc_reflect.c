@@ -329,7 +329,7 @@ int64_t jc_reflect_method_member(jc_class *cls, const char *name, const char *de
     for (int32_t i = 0; i < rc->mcount; i++) {
       const jc_reflect_method *rm = &rc->methods[i];
       if (strcmp(rm->name, name) != 0 || strcmp(rm->desc, desc) != 0) continue;
-      return make_method(rc, rm);
+      return make_method(rc, rm, c);
     }
   }
   return 0;
@@ -343,7 +343,7 @@ int64_t jc_reflect_field_member(jc_class *cls, const char *name, const char *des
     for (int32_t i = 0; i < rc->fcount; i++) {
       const jc_reflect_field *rf = &rc->fields[i];
       if (strcmp(rf->name, name) != 0 || strcmp(rf->desc, desc) != 0) continue;
-      return make_field(rc, rf);
+      return make_field(rc, rf, c);
     }
   }
   return 0;
