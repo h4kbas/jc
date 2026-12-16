@@ -1347,6 +1347,48 @@ BinaryOperator)` dispatches through a new `BinaryOperator` interface, and
 `Throwable.addSuppressed`/`getSuppressed` track suppressed exceptions in order, so try-with-resources close order matches HotSpot (`TestCorpus/SuppressedExceptions`).
 `TestCorpus/NioFiles` compares with HotSpot.
 
+## Filesystem semantics, attributes and watch service (W3)
+
+```
+$ ./build/jc build -o fsem testdata/corpus/FilesystemSemantics.java && ./fsem
+norm=a/c normUp=../b rel=../c/d
+parts=/,c,/a/b,3,b,b/c
+match=true,true,a/b/c,a/b/d,true
+caseEq=false globCase=false
+glob=true,false
+globDir=false,true,true
+brace=true,true,false
+separators=/,:,/
+copyMove=hello,false,true
+basic=5,true,false,false,false,true,basic,5,1000000000000,2000,1000000000
+posix=rw-------,rw-------,rw-------,true,true
+dosSupported=true
+dos=false,false,false,false
+dosSet=true,true,true,true
+dosReset=false,false
+dosAttr=true
+createDirs=java.nio.file.FileSystemException
+attr=5,rw-------
+link=true,sub/data.txt,true,true,true,false,hello,data.txt
+linkAttrs=true,false
+hidden=true,false
+uri=file,data.txt
+watchCreate=true,true,true
+watchDelete=true
+deleted=true done
+```
+
+`testdata/corpus/FilesystemSemantics.java` covers OS path normalization,
+relativization and case sensitivity (`Path` equality and glob matching),
+glob `**`, brace alternation and directory-aware `PathMatcher` behavior,
+POSIX permissions and `FileTime`, POSIX/DOS attributes including DOS setters
+and `setAttribute` where the host provider supports DOS views (Linux and
+Windows; macOS rejects them like HotSpot), `Files.createDirectories` error
+types, symbolic links with `LinkOption.NOFOLLOW_LINKS`, `Files.copy`/`move`
+options, attribute views, and polling `WatchService` create/delete events.
+`TestCorpus/FilesystemSemantics` requires byte-identical output with HotSpot
+on the host platform.
+
 ## Reflection types and arrays (W5)
 
 ```

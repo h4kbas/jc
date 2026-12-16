@@ -1052,6 +1052,10 @@ static int64_t w_map_entrySet(int64_t m) { return jc_map_entrySet(m); }
 static void w_threadgroup_uncaught(int64_t self, int64_t thread, int64_t exc) {
   jc_threadgroup_uncaughtException(self, thread, exc);
 }
+static int64_t w_path_compareTo(int64_t a, int64_t b) { return jc_path_compareTo(a, b); }
+static int64_t w_filetime_compareTo(int64_t a, int64_t b) { return jc_filetime_compareTo(a, b); }
+static int64_t w_principal_equals(int64_t a, int64_t b) { return jc_principal_equals(a, b); }
+static int64_t w_principal_hashCode(int64_t a) { return jc_principal_hashCode(a); }
 
 /* Native containers expose their JDK interfaces through this table. */
 static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name, const char *desc) {
@@ -1061,6 +1065,14 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
       strcmp(name, "uncaughtException") == 0 &&
       strcmp(desc, "(Ljava/lang/Thread;Ljava/lang/Throwable;)V") == 0) {
     if (strcmp(k->name, "java/lang/ThreadGroup") == 0) return (void *)w_threadgroup_uncaught;
+  }
+  if (strcmp(in, "java/lang/Comparable") == 0 && strcmp(name, "compareTo") == 0) {
+    if (strcmp(k->name, "java/nio/file/Path") == 0) return (void *)w_path_compareTo;
+    if (strcmp(k->name, "java/nio/file/attribute/FileTime") == 0) return (void *)w_filetime_compareTo;
+  }
+  if (strcmp(in, "java/lang/Object") == 0) {
+    if (strcmp(name, "equals") == 0 && strstr(k->name, "Principal")) return (void *)w_principal_equals;
+    if (strcmp(name, "hashCode") == 0 && strstr(k->name, "Principal")) return (void *)w_principal_hashCode;
   }
   int isMap = strcmp(in, "java/util/Map") == 0;
   int isList = strcmp(in, "java/util/List") == 0 || strcmp(in, "java/util/Collection") == 0;
@@ -4208,6 +4220,10 @@ int64_t jc_obj_toString(int64_t o) {
     return jc_zone_get_id(o);
   }
   if (strcmp(obj->klass->name, "java/nio/file/Path") == 0) return jc_path_toString(o);
+  if (strcmp(obj->klass->name, "java/net/URI") == 0) return jc_uri_to_string(o);
+  if (strcmp(obj->klass->name, "java/nio/file/attribute/FileTime") == 0) return jc_filetime_toString(o);
+  if (strcmp(obj->klass->name, "java/nio/file/attribute/UserPrincipal") == 0 ||
+      strcmp(obj->klass->name, "java/nio/file/attribute/GroupPrincipal") == 0) return jc_principal_toString(o);
   if (strcmp(obj->klass->name, "java/net/URL") == 0) return jc_url_toString(o);
   if (strcmp(obj->klass->name, "java/net/InetAddress") == 0) return jc_inet_toString(o);
   if (strcmp(obj->klass->name, "java/net/Proxy") == 0) return jc_proxy_toString(o);
