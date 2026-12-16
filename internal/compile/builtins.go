@@ -3806,7 +3806,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	nstatic("java/nio/file/Files", "newDirectoryStream", "(Ljava/nio/file/Path;)Ljava/nio/file/DirectoryStream;", "jc_files_newDirectoryStream", "i64", "i64")
 	nstatic("java/nio/file/Files", "newDirectoryStream", "(Ljava/nio/file/Path;Ljava/lang/String;)Ljava/nio/file/DirectoryStream;", "jc_files_newDirectoryStream_glob", "i64", "i64", "i64")
 	nstatic("java/nio/file/Files", "newDirectoryStream", "(Ljava/nio/file/Path;Ljava/nio/file/DirectoryStream$Filter;)Ljava/nio/file/DirectoryStream;", "jc_files_newDirectoryStream_filter", "i64", "i64", "i64")
-	nstatic("java/nio/file/Files", "newByteChannel", "(Ljava/nio/file/Path;Ljava/util/Set;[Ljava/nio/file/attribute/FileAttribute;)Ljava/nio/channels/SeekableByteChannel;", "jc_sbc_open", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "newByteChannel", "(Ljava/nio/file/Path;Ljava/util/Set;[Ljava/nio/file/attribute/FileAttribute;)Ljava/nio/channels/SeekableByteChannel;", "jc_files_newByteChannel", "i64", "i64", "i64", "i64")
 	nstatic("java/nio/file/Files", "newByteChannel", "(Ljava/nio/file/Path;[Ljava/nio/file/OpenOption;)Ljava/nio/channels/SeekableByteChannel;", "jc_sbc_open", "i64", "i64", "i64")
 	nstatic("java/nio/file/Files", "walk", "(Ljava/nio/file/Path;[Ljava/nio/file/FileVisitOption;)Ljava/util/stream/Stream;", "jc_files_walk", "i64", "i64", "i64")
 	nstatic("java/nio/file/Files", "walk", "(Ljava/nio/file/Path;I[Ljava/nio/file/FileVisitOption;)Ljava/util/stream/Stream;", "jc_files_walk_depth", "i64", "i64", "i32", "i64")

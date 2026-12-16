@@ -3884,6 +3884,7 @@ int64_t jc_fsp_readAttributes_type(int64_t p, int64_t path, int64_t typeClass, i
 int64_t jc_fsp_readAttributes_str(int64_t p, int64_t path, int64_t attr, int64_t opts);
 int64_t jc_fsp_setAttribute(int64_t p, int64_t path, int64_t attr, int64_t value, int64_t opts);
 int32_t jc_fsp_exists(int64_t p, int64_t path, int64_t opts);
+int64_t jc_files_newByteChannel(int64_t path, int64_t opts, int64_t attrs);
 int64_t jc_zipfs_getPath(int64_t fs, int64_t first, int64_t more);
 int64_t jc_zipfs_getSeparator(int64_t fs);
 int64_t jc_zipfs_getRootDirectories(int64_t fs);

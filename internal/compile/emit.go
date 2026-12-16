@@ -1460,6 +1460,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_fsp_readAttributes_str", "i64", []string{"i64", "i64", "i64", "i64"}},
 		{"jc_fsp_setAttribute", "i64", []string{"i64", "i64", "i64", "i64", "i64"}},
 		{"jc_fsp_exists", "i32", []string{"i64", "i64", "i64"}},
+		{"jc_files_newByteChannel", "i64", []string{"i64", "i64", "i64"}},
 		{"jc_sbc_open", "i64", []string{"i64", "i64"}},
 		{"jc_sbc_read", "i32", []string{"i64", "i64"}},
 		{"jc_sbc_write", "i32", []string{"i64", "i64"}},

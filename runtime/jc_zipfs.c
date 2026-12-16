@@ -2058,6 +2058,9 @@ int64_t jc_fsp_newByteChannel(int64_t p, int64_t path, int64_t opts, int64_t att
   (void)p; (void)attrs;
   return jc_sbc_open(path, opts);
 }
+int64_t jc_files_newByteChannel(int64_t path, int64_t opts, int64_t attrs) {
+  return jc_fsp_newByteChannel(0, path, opts, attrs);
+}
 int64_t jc_fsp_createDirectory(int64_t p, int64_t path, int64_t attrs) {
   (void)p;
   return jc_files_createDirectory(path, attrs);
@@ -2227,6 +2230,7 @@ int64_t jc_sbc_open(int64_t path, int64_t opts) {
   if (path == 0) jc_throw_null();
   zsbc_opts o;
   zsbc_parse_opts(opts, &o);
+  if (o.append && o.trunc) z_illegal("APPEND + TRUNCATE_EXISTING not allowed");
   zchan *c = (zchan *)GC_MALLOC(sizeof(zchan));
   memset(c, 0, sizeof *c);
   c->open = 1;
@@ -2241,7 +2245,8 @@ int64_t jc_sbc_open(int64_t path, int64_t opts) {
     if (n != NULL) {
       if (n->is_dir) z_io("Is a directory");
       if (o.create_new) z_exists(z_path_raw(path));
-      if (o.trunc && o.write) {
+      /* jdk.zipfs replaces an existing entry on any write open except APPEND. */
+      if (o.write && !o.append) {
         n->len = 0;
         n->data = NULL;
         n->mtime = z_now_ms();
