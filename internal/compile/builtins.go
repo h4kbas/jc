@@ -19,6 +19,7 @@ type Intrinsic struct {
 	DropArgs    bool     // consume Java arguments without passing them
 	Self        bool     // the Java method returns the receiver (StringBuilder.append)
 	VirtualSym  string   // override target for virtual (non-super) calls
+	Dispatch    string   // runtime virtual-dispatch symbol for invokevirtual calls
 	Extra       []string // extra constant args appended to the call
 }
 
@@ -891,6 +892,42 @@ func staticFieldIntrinsic(owner, name string) (kind string, ok bool) {
 		return "rmobj6", true
 	case "java/math/RoundingMode.UNNECESSARY":
 		return "rmobj7", true
+	case "java/util/logging/Level.OFF":
+		return "level_0", true
+	case "java/util/logging/Level.SEVERE":
+		return "level_1", true
+	case "java/util/logging/Level.WARNING":
+		return "level_2", true
+	case "java/util/logging/Level.INFO":
+		return "level_3", true
+	case "java/util/logging/Level.CONFIG":
+		return "level_4", true
+	case "java/util/logging/Level.FINE":
+		return "level_5", true
+	case "java/util/logging/Level.FINER":
+		return "level_6", true
+	case "java/util/logging/Level.FINEST":
+		return "level_7", true
+	case "java/util/logging/Level.ALL":
+		return "level_8", true
+	case "java/util/logging/Logger.global":
+		return "logger_global", true
+	case "java/util/logging/Logger.GLOBAL_LOGGER_NAME":
+		return "logger_global_name", true
+	case "java/util/logging/LogManager.LOGGING_MXBEAN_NAME":
+		return "log_mxbean_name", true
+	case "java/util/logging/ErrorManager.GENERIC_FAILURE":
+		return "lit_0", true
+	case "java/util/logging/ErrorManager.WRITE_FAILURE":
+		return "lit_1", true
+	case "java/util/logging/ErrorManager.FLUSH_FAILURE":
+		return "lit_2", true
+	case "java/util/logging/ErrorManager.CLOSE_FAILURE":
+		return "lit_3", true
+	case "java/util/logging/ErrorManager.OPEN_FAILURE":
+		return "lit_4", true
+	case "java/util/logging/ErrorManager.FORMAT_FAILURE":
+		return "lit_5", true
 	}
 	if owner == "sun/misc/Unsafe" || owner == "jdk/internal/misc/Unsafe" {
 		switch name {
@@ -4702,6 +4739,8 @@ func buildIntrinsics() map[string]*Intrinsic {
 	rfp("java/util/Properties", "<init>", "()V", "jc_props_init", "void")
 	rfp("java/util/Properties", "<init>", "(Ljava/util/Properties;)V", "jc_props_init_defaults", "void", "i64")
 	rfp("java/util/Properties", "load", "(Ljava/io/InputStream;)V", "jc_props_load_stream", "void", "i64")
+	add("java/util/Properties", "store", "(Ljava/io/OutputStream;Ljava/lang/String;)V",
+		&Intrinsic{Sym: "jc_props_store_stream", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: []string{"java/io/OutputStream"}})
 	rfp("java/util/Properties", "getProperty", "(Ljava/lang/String;)Ljava/lang/String;", "jc_props_get", "i64", "i64")
 	rfp("java/util/Properties", "getProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", "jc_props_get_or", "i64", "i64", "i64")
 	rfp("java/util/Properties", "setProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;", "jc_props_set", "i64", "i64", "i64")
@@ -6559,6 +6598,265 @@ func buildIntrinsics() map[string]*Intrinsic {
 	bim("isBoundary", "(I)Z", "jc_bi_isBoundary", "i32", "i32")
 	bim("clone", "()Ljava/lang/Object;", "jc_bi_clone", "i64")
 
+	// java.util.logging: levels, records, logger hierarchy, handlers,
+	// formatters and LogManager configuration.
+	logReq := []string{
+		"java/util/logging/Level", "java/util/logging/LogRecord",
+		"java/util/logging/Logger", "java/util/logging/LogManager",
+		"java/util/logging/Handler", "java/util/logging/StreamHandler",
+		"java/util/logging/ConsoleHandler", "java/util/logging/FileHandler",
+		"java/util/logging/SocketHandler", "java/util/logging/MemoryHandler",
+		"java/util/logging/Formatter", "java/util/logging/SimpleFormatter",
+		"java/util/logging/XMLFormatter", "java/util/logging/ErrorManager",
+		"java/util/logging/Filter", "java/util/logging/LoggingMXBean",
+		"java/util/logging/LoggingPermission", "java/security/Permission",
+		"java/security/BasicPermission", "java/util/logging/Logging",
+		"java/lang/IllegalArgumentException", "java/lang/IllegalStateException",
+		"java/lang/SecurityException", "java/lang/NullPointerException",
+		"java/lang/RuntimeException", "java/io/IOException",
+		"java/io/FileNotFoundException", "java/io/UnsupportedEncodingException",
+		"java/io/PrintStream", "java/io/OutputStream", "java/io/InputStream", "java/util/Properties",
+		"java/util/Enumeration", "java/util/ArrayList", "java/util/List",
+		"java/util/ResourceBundle", "java/time/Instant", "java/net/Socket",
+		"java/lang/System", "java/lang/Throwable", "java/lang/String",
+		"java/util/TimeZone", "java/util/Date", "java/time/Instant",
+		"java/nio/charset/Charset",
+		"java/lang/Object", "java/util/function/Supplier",
+		"java/util/function/Function", "java/util/function/BiFunction",
+		"jc/EntryEnum", "[Ljava/lang/Object;", "[Ljava/lang/String;",
+		"[Ljava/util/logging/Handler;", "[Ljava/util/logging/LogRecord;",
+		"[Ljava/util/logging/Logger;", "[Ljava/lang/StackTraceElement;",
+	}
+	lmgi := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: logReq})
+	}
+	lmgiD := func(owner, name, desc, sym, disp, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Dispatch: disp, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: logReq})
+	}
+	lvl := "java/util/logging/Level"
+	lmgi(lvl, "<init>", "(Ljava/lang/String;I)V", "jc_level_init", "void", "i64", "i32")
+	lmgi(lvl, "<init>", "(Ljava/lang/String;ILjava/lang/String;)V", "jc_level_init_rb", "void", "i64", "i32", "i64")
+	lmgi(lvl, "getResourceBundleName", "()Ljava/lang/String;", "jc_level_getResourceBundleName", "i64")
+	lmgi(lvl, "getName", "()Ljava/lang/String;", "jc_level_getName", "i64")
+	lmgi(lvl, "getLocalizedName", "()Ljava/lang/String;", "jc_level_getLocalizedName", "i64")
+	lmgi(lvl, "toString", "()Ljava/lang/String;", "jc_level_toString", "i64")
+	lmgi(lvl, "intValue", "()I", "jc_level_intValue", "i32")
+	lmgi(lvl, "equals", "(Ljava/lang/Object;)Z", "jc_level_equals", "i32", "i64")
+	lmgi(lvl, "hashCode", "()I", "jc_level_hashCode", "i32")
+	add(lvl, "parse", "(Ljava/lang/String;)Ljava/util/logging/Level;",
+		&Intrinsic{Sym: "jc_level_parse", Ret: "i64", Params: []string{"i64"}, Requires: logReq})
+
+	rec := "java/util/logging/LogRecord"
+	lmgi(rec, "<init>", "(Ljava/util/logging/Level;Ljava/lang/String;)V", "jc_record_init", "void", "i64", "i64")
+	lmgi(rec, "getLoggerName", "()Ljava/lang/String;", "jc_record_getLoggerName", "i64")
+	lmgi(rec, "setLoggerName", "(Ljava/lang/String;)V", "jc_record_setLoggerName", "void", "i64")
+	lmgi(rec, "getResourceBundle", "()Ljava/util/ResourceBundle;", "jc_record_getResourceBundle", "i64")
+	lmgi(rec, "setResourceBundle", "(Ljava/util/ResourceBundle;)V", "jc_record_setResourceBundle", "void", "i64")
+	lmgi(rec, "getResourceBundleName", "()Ljava/lang/String;", "jc_record_getResourceBundleName", "i64")
+	lmgi(rec, "setResourceBundleName", "(Ljava/lang/String;)V", "jc_record_setResourceBundleName", "void", "i64")
+	lmgi(rec, "getLevel", "()Ljava/util/logging/Level;", "jc_record_getLevel", "i64")
+	lmgi(rec, "setLevel", "(Ljava/util/logging/Level;)V", "jc_record_setLevel", "void", "i64")
+	lmgi(rec, "getSequenceNumber", "()J", "jc_record_getSequenceNumber", "i64")
+	lmgi(rec, "setSequenceNumber", "(J)V", "jc_record_setSequenceNumber", "void", "i64")
+	lmgi(rec, "getSourceClassName", "()Ljava/lang/String;", "jc_record_getSourceClassName", "i64")
+	lmgi(rec, "setSourceClassName", "(Ljava/lang/String;)V", "jc_record_setSourceClassName", "void", "i64")
+	lmgi(rec, "getSourceMethodName", "()Ljava/lang/String;", "jc_record_getSourceMethodName", "i64")
+	lmgi(rec, "setSourceMethodName", "(Ljava/lang/String;)V", "jc_record_setSourceMethodName", "void", "i64")
+	lmgi(rec, "getMessage", "()Ljava/lang/String;", "jc_record_getMessage", "i64")
+	lmgi(rec, "setMessage", "(Ljava/lang/String;)V", "jc_record_setMessage", "void", "i64")
+	lmgi(rec, "getParameters", "()[Ljava/lang/Object;", "jc_record_getParameters", "i64")
+	lmgi(rec, "setParameters", "([Ljava/lang/Object;)V", "jc_record_setParameters", "void", "i64")
+	lmgi(rec, "getThreadID", "()I", "jc_record_getThreadID", "i32")
+	lmgi(rec, "setThreadID", "(I)V", "jc_record_setThreadID", "void", "i32")
+	lmgi(rec, "getLongThreadID", "()J", "jc_record_getLongThreadID", "i64")
+	add(rec, "setLongThreadID", "(J)Ljava/util/logging/LogRecord;",
+		&Intrinsic{Sym: "jc_record_setLongThreadID", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Self: true, Requires: logReq})
+	lmgi(rec, "getMillis", "()J", "jc_record_getMillis", "i64")
+	lmgi(rec, "setMillis", "(J)V", "jc_record_setMillis", "void", "i64")
+	lmgi(rec, "getInstant", "()Ljava/time/Instant;", "jc_record_getInstant", "i64")
+	lmgi(rec, "setInstant", "(Ljava/time/Instant;)V", "jc_record_setInstant", "void", "i64")
+	lmgi(rec, "getThrown", "()Ljava/lang/Throwable;", "jc_record_getThrown", "i64")
+	lmgi(rec, "setThrown", "(Ljava/lang/Throwable;)V", "jc_record_setThrown", "void", "i64")
+
+	logger := "java/util/logging/Logger"
+	add(logger, "getLogger", "(Ljava/lang/String;)Ljava/util/logging/Logger;",
+		&Intrinsic{Sym: "jc_logger_getLogger", Ret: "i64", Params: []string{"i64"}, Requires: logReq})
+	add(logger, "getLogger", "(Ljava/lang/String;Ljava/lang/String;)Ljava/util/logging/Logger;",
+		&Intrinsic{Sym: "jc_logger_getLogger_rb", Ret: "i64", Params: []string{"i64", "i64"}, Requires: logReq})
+	add(logger, "getAnonymousLogger", "()Ljava/util/logging/Logger;",
+		&Intrinsic{Sym: "jc_logger_getAnonymousLogger", Ret: "i64", Requires: logReq})
+	add(logger, "getAnonymousLogger", "(Ljava/lang/String;)Ljava/util/logging/Logger;",
+		&Intrinsic{Sym: "jc_logger_getAnonymousLogger_rb", Ret: "i64", Params: []string{"i64"}, Requires: logReq})
+	add(logger, "getGlobal", "()Ljava/util/logging/Logger;",
+		&Intrinsic{Sym: "jc_logger_getGlobal", Ret: "i64", Requires: logReq})
+	lmgi(logger, "<init>", "(Ljava/lang/String;Ljava/lang/String;)V", "jc_logger_init", "void", "i64", "i64")
+	lmgi(logger, "getResourceBundle", "()Ljava/util/ResourceBundle;", "jc_logger_getResourceBundle", "i64")
+	lmgi(logger, "getResourceBundleName", "()Ljava/lang/String;", "jc_logger_getResourceBundleName", "i64")
+	lmgi(logger, "setResourceBundle", "(Ljava/util/ResourceBundle;)V", "jc_logger_setResourceBundle", "void", "i64")
+	lmgi(logger, "setFilter", "(Ljava/util/logging/Filter;)V", "jc_logger_setFilter", "void", "i64")
+	lmgi(logger, "getFilter", "()Ljava/util/logging/Filter;", "jc_logger_getFilter", "i64")
+	lmgi(logger, "log", "(Ljava/util/logging/LogRecord;)V", "jc_logger_log_record", "void", "i64")
+	lmgi(logger, "log", "(Ljava/util/logging/Level;Ljava/lang/String;)V", "jc_logger_log_level", "void", "i64", "i64")
+	lmgi(logger, "log", "(Ljava/util/logging/Level;Ljava/util/function/Supplier;)V", "jc_logger_log_supplier", "void", "i64", "i64")
+	lmgi(logger, "log", "(Ljava/util/logging/Level;Ljava/lang/String;Ljava/lang/Object;)V", "jc_logger_log_obj", "void", "i64", "i64", "i64")
+	lmgi(logger, "log", "(Ljava/util/logging/Level;Ljava/lang/String;[Ljava/lang/Object;)V", "jc_logger_log_arr", "void", "i64", "i64", "i64")
+	lmgi(logger, "log", "(Ljava/util/logging/Level;Ljava/lang/String;Ljava/lang/Throwable;)V", "jc_logger_log_throw", "void", "i64", "i64", "i64")
+	lmgi(logger, "log", "(Ljava/util/logging/Level;Ljava/lang/Throwable;Ljava/util/function/Supplier;)V", "jc_logger_log_throw_supplier", "void", "i64", "i64", "i64")
+	lmgi(logger, "logp", "(Ljava/util/logging/Level;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", "jc_logger_logp_msg", "void", "i64", "i64", "i64", "i64")
+	lmgi(logger, "logp", "(Ljava/util/logging/Level;Ljava/lang/String;Ljava/lang/String;Ljava/util/function/Supplier;)V", "jc_logger_logp_supplier", "void", "i64", "i64", "i64", "i64")
+	lmgi(logger, "logp", "(Ljava/util/logging/Level;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Object;)V", "jc_logger_logp_obj", "void", "i64", "i64", "i64", "i64", "i64")
+	lmgi(logger, "logp", "(Ljava/util/logging/Level;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V", "jc_logger_logp_arr", "void", "i64", "i64", "i64", "i64", "i64")
+	lmgi(logger, "logp", "(Ljava/util/logging/Level;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)V", "jc_logger_logp_throw", "void", "i64", "i64", "i64", "i64", "i64")
+	lmgi(logger, "logp", "(Ljava/util/logging/Level;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;Ljava/util/function/Supplier;)V", "jc_logger_logp_throw_supplier", "void", "i64", "i64", "i64", "i64", "i64")
+	lmgi(logger, "logrb", "(Ljava/util/logging/Level;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", "jc_logger_logrb_msg", "void", "i64", "i64", "i64", "i64", "i64")
+	lmgi(logger, "logrb", "(Ljava/util/logging/Level;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Object;)V", "jc_logger_logrb_obj", "void", "i64", "i64", "i64", "i64", "i64", "i64")
+	lmgi(logger, "logrb", "(Ljava/util/logging/Level;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V", "jc_logger_logrb_arr", "void", "i64", "i64", "i64", "i64", "i64", "i64")
+	lmgi(logger, "logrb", "(Ljava/util/logging/Level;Ljava/lang/String;Ljava/lang/String;Ljava/util/logging/ResourceBundle;Ljava/lang/String;[Ljava/lang/Object;)V", "jc_logger_logrb_rb_arr", "void", "i64", "i64", "i64", "i64", "i64", "i64", "i64")
+	lmgi(logger, "logrb", "(Ljava/util/logging/Level;Ljava/util/logging/ResourceBundle;Ljava/lang/String;[Ljava/lang/Object;)V", "jc_logger_logrb_rb_arr2", "void", "i64", "i64", "i64", "i64")
+	lmgi(logger, "logrb", "(Ljava/util/logging/Level;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)V", "jc_logger_logrb_throw", "void", "i64", "i64", "i64", "i64", "i64", "i64")
+	lmgi(logger, "logrb", "(Ljava/util/logging/Level;Ljava/lang/String;Ljava/lang/String;Ljava/util/logging/ResourceBundle;Ljava/lang/String;Ljava/lang/Throwable;)V", "jc_logger_logrb_rb_throw", "void", "i64", "i64", "i64", "i64", "i64", "i64", "i64")
+	lmgi(logger, "logrb", "(Ljava/util/logging/Level;Ljava/util/logging/ResourceBundle;Ljava/lang/String;Ljava/lang/Throwable;)V", "jc_logger_logrb_rb_throw2", "void", "i64", "i64", "i64", "i64")
+	lmgi(logger, "entering", "(Ljava/lang/String;Ljava/lang/String;)V", "jc_logger_entering", "void", "i64", "i64")
+	lmgi(logger, "entering", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Object;)V", "jc_logger_entering_obj", "void", "i64", "i64", "i64")
+	lmgi(logger, "entering", "(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V", "jc_logger_entering_arr", "void", "i64", "i64", "i64")
+	lmgi(logger, "exiting", "(Ljava/lang/String;Ljava/lang/String;)V", "jc_logger_exiting", "void", "i64", "i64")
+	lmgi(logger, "exiting", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Object;)V", "jc_logger_exiting_obj", "void", "i64", "i64", "i64")
+	lmgi(logger, "throwing", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)V", "jc_logger_throwing", "void", "i64", "i64", "i64")
+	for i, name := range []string{"severe", "warning", "info", "config", "fine", "finer", "finest"} {
+		add(logger, name, "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_logger_log_const", Ret: "void",
+			Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: logReq, Extra: []string{fmt.Sprintf("i32 %d", i)}})
+		add(logger, name, "(Ljava/util/function/Supplier;)V", &Intrinsic{Sym: "jc_logger_log_const_supplier", Ret: "void",
+			Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: logReq, Extra: []string{fmt.Sprintf("i32 %d", i)}})
+	}
+	lmgi(logger, "setLevel", "(Ljava/util/logging/Level;)V", "jc_logger_setLevel", "void", "i64")
+	lmgi(logger, "getLevel", "()Ljava/util/logging/Level;", "jc_logger_getLevel", "i64")
+	lmgi(logger, "isLoggable", "(Ljava/util/logging/Level;)Z", "jc_logger_isLoggable", "i32", "i64")
+	lmgi(logger, "getName", "()Ljava/lang/String;", "jc_logger_getName", "i64")
+	lmgi(logger, "addHandler", "(Ljava/util/logging/Handler;)V", "jc_logger_addHandler", "void", "i64")
+	lmgi(logger, "removeHandler", "(Ljava/util/logging/Handler;)V", "jc_logger_removeHandler", "void", "i64")
+	lmgi(logger, "getHandlers", "()[Ljava/util/logging/Handler;", "jc_logger_getHandlers", "i64")
+	lmgi(logger, "setUseParentHandlers", "(Z)V", "jc_logger_setUseParentHandlers", "void", "i32")
+	lmgi(logger, "getUseParentHandlers", "()Z", "jc_logger_getUseParentHandlers", "i32")
+	lmgi(logger, "getParent", "()Ljava/util/logging/Logger;", "jc_logger_getParent", "i64")
+	lmgi(logger, "setParent", "(Ljava/util/logging/Logger;)V", "jc_logger_setParent", "void", "i64")
+
+	lm := "java/util/logging/LogManager"
+	add(lm, "getLogManager", "()Ljava/util/logging/LogManager;",
+		&Intrinsic{Sym: "jc_logmanager_get", Ret: "i64", Requires: logReq})
+	lmgi(lm, "addLogger", "(Ljava/util/logging/Logger;)Z", "jc_logmanager_addLogger", "i32", "i64")
+	lmgi(lm, "getLogger", "(Ljava/lang/String;)Ljava/util/logging/Logger;", "jc_logmanager_getLogger", "i64", "i64")
+	lmgi(lm, "getLoggerNames", "()Ljava/util/Enumeration;", "jc_logmanager_getLoggerNames", "i64")
+	lmgi(lm, "readConfiguration", "()V", "jc_logmanager_readConfiguration", "void")
+	lmgi(lm, "reset", "()V", "jc_logmanager_reset", "void")
+	lmgi(lm, "readConfiguration", "(Ljava/io/InputStream;)V", "jc_logmanager_readConfiguration_stream", "void", "i64")
+	lmgi(lm, "updateConfiguration", "(Ljava/util/function/Function;)V", "jc_logmanager_updateConfiguration", "void", "i64")
+	lmgi(lm, "updateConfiguration", "(Ljava/io/InputStream;Ljava/util/function/Function;)V", "jc_logmanager_updateConfiguration_stream", "void", "i64", "i64")
+	lmgi(lm, "getProperty", "(Ljava/lang/String;)Ljava/lang/String;", "jc_logmanager_getProperty", "i64", "i64")
+	lmgi(lm, "checkAccess", "()V", "jc_logmanager_checkAccess", "void")
+	add(lm, "getLoggingMXBean", "()Ljava/util/logging/LoggingMXBean;",
+		&Intrinsic{Sym: "jc_logmanager_getLoggingMXBean", Ret: "i64", Requires: logReq})
+	lmgi(lm, "addConfigurationListener", "(Ljava/lang/Runnable;)Ljava/util/logging/LogManager;", "jc_logmanager_addConfigurationListener", "i64", "i64")
+	lmgi(lm, "removeConfigurationListener", "(Ljava/lang/Runnable;)V", "jc_logmanager_removeConfigurationListener", "void", "i64")
+
+	handler := "java/util/logging/Handler"
+	lmgi(handler, "<init>", "()V", "jc_handler_init", "void")
+	lmgi(handler, "setFormatter", "(Ljava/util/logging/Formatter;)V", "jc_handler_setFormatter", "void", "i64")
+	lmgi(handler, "getFormatter", "()Ljava/util/logging/Formatter;", "jc_handler_getFormatter", "i64")
+	lmgi(handler, "setEncoding", "(Ljava/lang/String;)V", "jc_handler_setEncoding", "void", "i64")
+	lmgi(handler, "getEncoding", "()Ljava/lang/String;", "jc_handler_getEncoding", "i64")
+	lmgi(handler, "setFilter", "(Ljava/util/logging/Filter;)V", "jc_handler_setFilter", "void", "i64")
+	lmgi(handler, "getFilter", "()Ljava/util/logging/Filter;", "jc_handler_getFilter", "i64")
+	lmgi(handler, "setErrorManager", "(Ljava/util/logging/ErrorManager;)V", "jc_handler_setErrorManager", "void", "i64")
+	lmgi(handler, "getErrorManager", "()Ljava/util/logging/ErrorManager;", "jc_handler_getErrorManager", "i64")
+	lmgi(handler, "setLevel", "(Ljava/util/logging/Level;)V", "jc_handler_setLevel", "void", "i64")
+	lmgi(handler, "getLevel", "()Ljava/util/logging/Level;", "jc_handler_getLevel", "i64")
+	lmgi(handler, "reportError", "(Ljava/lang/String;Ljava/lang/Exception;I)V", "jc_handler_reportError", "void", "i64", "i64", "i32")
+	lmgiD(handler, "isLoggable", "(Ljava/util/logging/LogRecord;)Z", "jc_handler_isLoggable", "jc_log_dispatch_isLoggable", "i32", "i64")
+	lmgiD(handler, "publish", "(Ljava/util/logging/LogRecord;)V", "jc_handler_publish_base", "jc_log_dispatch_publish", "void", "i64")
+	lmgiD(handler, "flush", "()V", "jc_handler_flush_base", "jc_log_dispatch_flush", "void")
+	lmgiD(handler, "close", "()V", "jc_handler_close_base", "jc_log_dispatch_close", "void")
+
+	stream := "java/util/logging/StreamHandler"
+	lmgi(stream, "<init>", "()V", "jc_log_stream_init", "void")
+	lmgi(stream, "<init>", "(Ljava/io/OutputStream;Ljava/util/logging/Formatter;)V", "jc_log_stream_init_out", "void", "i64", "i64")
+	lmgi(stream, "setOutputStream", "(Ljava/io/OutputStream;)V", "jc_log_stream_setOutputStream", "void", "i64")
+	lmgiD(stream, "publish", "(Ljava/util/logging/LogRecord;)V", "jc_log_stream_publish", "jc_log_dispatch_publish", "void", "i64")
+	lmgiD(stream, "flush", "()V", "jc_log_stream_flush", "jc_log_dispatch_flush", "void")
+	lmgiD(stream, "close", "()V", "jc_log_stream_close", "jc_log_dispatch_close", "void")
+	lmgiD(stream, "isLoggable", "(Ljava/util/logging/LogRecord;)Z", "jc_handler_isLoggable", "jc_log_dispatch_isLoggable", "i32", "i64")
+
+	console := "java/util/logging/ConsoleHandler"
+	lmgi(console, "<init>", "()V", "jc_log_console_init", "void")
+	lmgiD(console, "publish", "(Ljava/util/logging/LogRecord;)V", "jc_log_console_publish", "jc_log_dispatch_publish", "void", "i64")
+	lmgiD(console, "close", "()V", "jc_log_console_close", "jc_log_dispatch_close", "void")
+
+	fileh := "java/util/logging/FileHandler"
+	lmgi(fileh, "<init>", "()V", "jc_filehandler_init", "void")
+	lmgi(fileh, "<init>", "(Ljava/lang/String;)V", "jc_filehandler_init_pattern", "void", "i64")
+	lmgi(fileh, "<init>", "(Ljava/lang/String;Z)V", "jc_filehandler_init_pattern_append", "void", "i64", "i32")
+	lmgi(fileh, "<init>", "(Ljava/lang/String;II)V", "jc_filehandler_init_pattern_limit_count", "void", "i64", "i32", "i32")
+	lmgi(fileh, "<init>", "(Ljava/lang/String;IIZ)V", "jc_filehandler_init_pattern_limit_count_append", "void", "i64", "i32", "i32", "i32")
+	lmgi(fileh, "<init>", "(Ljava/lang/String;JIZ)V", "jc_filehandler_init_pattern_long_count_append", "void", "i64", "i64", "i32", "i32")
+	lmgiD(fileh, "publish", "(Ljava/util/logging/LogRecord;)V", "jc_filehandler_publish", "jc_log_dispatch_publish", "void", "i64")
+	lmgiD(fileh, "close", "()V", "jc_filehandler_close", "jc_log_dispatch_close", "void")
+
+	sockh := "java/util/logging/SocketHandler"
+	lmgi(sockh, "<init>", "()V", "jc_sockethandler_init", "void")
+	lmgi(sockh, "<init>", "(Ljava/lang/String;I)V", "jc_sockethandler_init_host", "void", "i64", "i32")
+	lmgiD(sockh, "publish", "(Ljava/util/logging/LogRecord;)V", "jc_sockethandler_publish", "jc_log_dispatch_publish", "void", "i64")
+	lmgiD(sockh, "close", "()V", "jc_sockethandler_close", "jc_log_dispatch_close", "void")
+
+	memh := "java/util/logging/MemoryHandler"
+	lmgi(memh, "<init>", "()V", "jc_memoryhandler_init", "void")
+	lmgi(memh, "<init>", "(Ljava/util/logging/Handler;ILjava/util/logging/Level;)V", "jc_memoryhandler_init_target", "void", "i64", "i32", "i64")
+	lmgiD(memh, "publish", "(Ljava/util/logging/LogRecord;)V", "jc_memoryhandler_publish", "jc_log_dispatch_publish", "void", "i64")
+	lmgi(memh, "push", "()V", "jc_memoryhandler_push", "void")
+	lmgiD(memh, "flush", "()V", "jc_memoryhandler_flush", "jc_log_dispatch_flush", "void")
+	lmgiD(memh, "close", "()V", "jc_memoryhandler_close", "jc_log_dispatch_close", "void")
+	lmgi(memh, "setPushLevel", "(Ljava/util/logging/Level;)V", "jc_memoryhandler_setPushLevel", "void", "i64")
+	lmgi(memh, "getPushLevel", "()Ljava/util/logging/Level;", "jc_memoryhandler_getPushLevel", "i64")
+	lmgiD(memh, "isLoggable", "(Ljava/util/logging/LogRecord;)Z", "jc_handler_isLoggable", "jc_log_dispatch_isLoggable", "i32", "i64")
+
+	fmtcls := "java/util/logging/Formatter"
+	lmgi(fmtcls, "<init>", "()V", "jc_formatter_init", "void")
+	lmgiD(fmtcls, "format", "(Ljava/util/logging/LogRecord;)Ljava/lang/String;", "jc_formatter_format_base", "jc_log_dispatch_format", "i64", "i64")
+	lmgiD(fmtcls, "getHead", "(Ljava/util/logging/Handler;)Ljava/lang/String;", "jc_formatter_getHead", "jc_log_dispatch_getHead", "i64", "i64")
+	lmgiD(fmtcls, "getTail", "(Ljava/util/logging/Handler;)Ljava/lang/String;", "jc_formatter_getTail", "jc_log_dispatch_getTail", "i64", "i64")
+	lmgiD(fmtcls, "formatMessage", "(Ljava/util/logging/LogRecord;)Ljava/lang/String;", "jc_formatter_formatMessage", "jc_log_dispatch_formatMessage", "i64", "i64")
+
+	simple := "java/util/logging/SimpleFormatter"
+	lmgi(simple, "<init>", "()V", "jc_simpleformatter_init", "void")
+	lmgiD(simple, "format", "(Ljava/util/logging/LogRecord;)Ljava/lang/String;", "jc_simpleformatter_format", "jc_log_dispatch_format", "i64", "i64")
+
+	xmlf := "java/util/logging/XMLFormatter"
+	lmgi(xmlf, "<init>", "()V", "jc_xmlformatter_init", "void")
+	lmgiD(xmlf, "format", "(Ljava/util/logging/LogRecord;)Ljava/lang/String;", "jc_xmlformatter_format", "jc_log_dispatch_format", "i64", "i64")
+	lmgiD(xmlf, "getHead", "(Ljava/util/logging/Handler;)Ljava/lang/String;", "jc_xmlformatter_getHead", "jc_log_dispatch_getHead", "i64", "i64")
+	lmgiD(xmlf, "getTail", "(Ljava/util/logging/Handler;)Ljava/lang/String;", "jc_xmlformatter_getTail", "jc_log_dispatch_getTail", "i64", "i64")
+
+	em := "java/util/logging/ErrorManager"
+	lmgi(em, "<init>", "()V", "jc_errormanager_init", "void")
+	lmgi(em, "error", "(Ljava/lang/String;Ljava/lang/Exception;I)V", "jc_errormanager_error", "void", "i64", "i64", "i32")
+
+	lp := "java/util/logging/LoggingPermission"
+	lmgi(lp, "<init>", "(Ljava/lang/String;Ljava/lang/String;)V", "jc_loggingpermission_init", "void", "i64", "i64")
+	lmgi("java/security/Permission", "getName", "()Ljava/lang/String;", "jc_permission_getName", "i64")
+	lmgi("java/security/Permission", "getActions", "()Ljava/lang/String;", "jc_permission_getActions", "i64")
+	lmgi("java/security/Permission", "implies", "(Ljava/security/Permission;)Z", "jc_permission_implies", "i32", "i64")
+	lmgi("java/security/Permission", "hashCode", "()I", "jc_permission_hashCode", "i32")
+	lmgi("java/security/Permission", "getName", "()Ljava/lang/String;", "jc_permission_getName", "i64")
+
+	mx := "java/util/logging/Logging"
+	lmgi(mx, "getLoggerNames", "()Ljava/util/List;", "jc_log_mx_getLoggerNames", "i64")
+	lmgi(mx, "getLoggerLevel", "(Ljava/lang/String;)Ljava/lang/String;", "jc_log_mx_getLoggerLevel", "i64", "i64")
+	lmgi(mx, "setLoggerLevel", "(Ljava/lang/String;Ljava/lang/String;)V", "jc_log_mx_setLoggerLevel", "void", "i64", "i64")
+	lmgi(mx, "getParentLoggerName", "(Ljava/lang/String;)Ljava/lang/String;", "jc_log_mx_getParentLoggerName", "i64", "i64")
+	add("java/util/Collections", "list", "(Ljava/util/Enumeration;)Ljava/util/ArrayList;",
+		&Intrinsic{Sym: "jc_collections_list_enum", Ret: "i64", Params: []string{"i64"},
+			Requires: []string{"java/util/ArrayList", "jc/EntryEnum", "java/util/Enumeration"}})
+
 	return m
 }
 
@@ -6611,4 +6909,42 @@ func init() {
 	} {
 		builtinDefs[name] = def
 	}
+}
+
+// java.util.logging and permission type layouts.
+func init() {
+	for name, def := range map[string]builtinDef{
+		"java/security/Permission":            {Name: "java/security/Permission", Super: "java/lang/Object", Size: 16},
+		"java/security/BasicPermission":       {Name: "java/security/BasicPermission", Super: "java/security/Permission", Size: 16},
+		"java/util/logging/LoggingPermission": {Name: "java/util/logging/LoggingPermission", Super: "java/security/BasicPermission", Size: 16},
+		"java/util/logging/Level":             {Name: "java/util/logging/Level", Super: "java/lang/Object", Size: 16},
+		"java/util/logging/LogRecord":         {Name: "java/util/logging/LogRecord", Super: "java/lang/Object", Size: 16},
+		"java/util/logging/Logger":            {Name: "java/util/logging/Logger", Super: "java/lang/Object", Size: 16},
+		"java/util/logging/LogManager":        {Name: "java/util/logging/LogManager", Super: "java/lang/Object", Size: 16},
+		"java/util/logging/Handler":           {Name: "java/util/logging/Handler", Super: "java/lang/Object", Size: 16},
+		"java/util/logging/StreamHandler":     {Name: "java/util/logging/StreamHandler", Super: "java/util/logging/Handler", Size: 16},
+		"java/util/logging/ConsoleHandler":    {Name: "java/util/logging/ConsoleHandler", Super: "java/util/logging/StreamHandler", Size: 16},
+		"java/util/logging/FileHandler":       {Name: "java/util/logging/FileHandler", Super: "java/util/logging/StreamHandler", Size: 16},
+		"java/util/logging/SocketHandler":     {Name: "java/util/logging/SocketHandler", Super: "java/util/logging/StreamHandler", Size: 16},
+		"java/util/logging/MemoryHandler":     {Name: "java/util/logging/MemoryHandler", Super: "java/util/logging/Handler", Size: 16},
+		"java/util/logging/Formatter":         {Name: "java/util/logging/Formatter", Super: "java/lang/Object", Size: 16},
+		"java/util/logging/SimpleFormatter":   {Name: "java/util/logging/SimpleFormatter", Super: "java/util/logging/Formatter", Size: 16},
+		"java/util/logging/XMLFormatter":      {Name: "java/util/logging/XMLFormatter", Super: "java/util/logging/Formatter", Size: 16},
+		"java/util/logging/ErrorManager":      {Name: "java/util/logging/ErrorManager", Super: "java/lang/Object", Size: 16},
+		"java/util/logging/Filter": {Name: "java/util/logging/Filter", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"isLoggable", "(Ljava/util/logging/LogRecord;)Z"}}},
+		"java/util/logging/LoggingMXBean": {Name: "java/util/logging/LoggingMXBean", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"getLoggerNames", "()Ljava/util/List;"},
+				{"getLoggerLevel", "(Ljava/lang/String;)Ljava/lang/String;"},
+				{"setLoggerLevel", "(Ljava/lang/String;Ljava/lang/String;)V"},
+				{"getParentLoggerName", "(Ljava/lang/String;)Ljava/lang/String;"}}},
+		"java/util/logging/Logging": {Name: "java/util/logging/Logging", Super: "java/lang/Object", Size: 16},
+	} {
+		builtinDefs[name] = def
+	}
+	builtinIfaces["java/util/logging/Logging"] = []string{"java/util/logging/LoggingMXBean"}
+	builtinIfaces["java/util/logging/Logger"] = []string{"java/io/Serializable"}
+	builtinIfaces["java/util/logging/Level"] = []string{"java/io/Serializable"}
+	builtinIfaces["java/util/logging/LogRecord"] = []string{"java/io/Serializable"}
+	builtinIfaces["java/util/logging/LoggingPermission"] = []string{"java/io/Serializable"}
 }

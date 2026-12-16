@@ -409,6 +409,15 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 		return l.callRet("i64", "jc_duration_ofSeconds", llvm.Arg{Type: "i64", Val: "0"}), nil
 	case "instant_epoch":
 		return l.callRet("i64", "jc_instant_ofEpochSecond", llvm.Arg{Type: "i64", Val: "0"}), nil
+	case "logger_global":
+		return l.callRet("i64", "jc_logger_getGlobal"), nil
+	case "logger_global_name":
+		return l.callRet("i64", "jc_log_global_name"), nil
+	case "log_mxbean_name":
+		return l.callRet("i64", "jc_log_mxbean_name"), nil
+	}
+	if strings.HasPrefix(kind, "level_") {
+		return l.callRet("i64", "jc_level_const", llvm.Arg{Type: "i32", Val: kind[6:]}), nil
 	}
 	if strings.HasPrefix(kind, "fsenum_") {
 		return l.callRet("i64", "jc_fs_enum", llvm.Arg{Type: "i32", Val: kind[7:]}), nil
