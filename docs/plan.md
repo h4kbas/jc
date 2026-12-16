@@ -83,8 +83,8 @@ fallback that makes 100% coverage achievable.
 | String helpers (Java 11) | done: `strip`/`stripLeading`/`stripTrailing`, `isBlank`, `repeat`, `lines`, `chars`/`codePoints` streams; corpus harness honours a `// release: N` header |
 | StringBuilder tail | done: `insert(int,int/long)`, `append(CharSequence)`/`append(char[],off,len)`, `indexOf`/`lastIndexOf`, `capacity`/`ensureCapacity`, `codePointAt`, `trimToSize` |
 | Zip checksums | done: `java.util.zip.CRC32` and `Adler32` (reset, byte/array/range updates, getValue) |
-| Deflate stream support | done: `Deflater` (stored-block zlib output), `Inflater` (full inflate: stored/fixed/dynamic Huffman), `InflaterInputStream`, `GZIPInputStream` |
-| Zip archives | done: `ZipEntry`, `ZipOutputStream` (writes stored entries + central directory), `ZipInputStream` (reads stored and deflated entries from real archives), `ZipFile`/`JarFile` random access (`entries`, `getEntry`, `getInputStream`, `size`) |
+| Deflate stream support | done: `Deflater` (stored/fixed/dynamic Huffman with levels, strategies and preset dictionaries), `Inflater` (full inflate including dictionaries/raw mode), `InflaterInputStream`, `GZIPInputStream`, `GZIPOutputStream`, `CheckedInputStream`/`CheckedOutputStream` |
+| Zip archives | done: `ZipEntry`, `ZipOutputStream` (deflated/stored entries, zip64 counts/offsets), `ZipInputStream` (stored/deflated/zip64 real archives, encrypted entries rejected), `ZipFile`/`JarFile` random access (`entries`, `getEntry`, `getInputStream`, `size`), `JarInputStream`/`JarOutputStream`/`Manifest`/`Attributes` |
 | Map default methods | done: `putIfAbsent`/`compute*`/`merge`/`replace`/conditional `remove`/`forEach`/`replaceAll` on `Map`/`HashMap`/`LinkedHashMap`/`IdentityHashMap`, `ConcurrentHashMap.search`; fixed `TreeMap.getOrDefault`/`clear` |
 | Files.find / walk depth | done: `Files.find(start,maxDepth,BiPredicate)` (includes the start path, attributes predicates) and `Files.walk(start,maxDepth)`; `BasicFileAttributes.isRegularFile` |
 | Records' generated members | done (W4: `ObjectMethods` lowered to `toString`/`equals`/`hashCode`) |

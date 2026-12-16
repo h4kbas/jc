@@ -73,6 +73,9 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/ZipStreams.java` | 2 classes | Java 8 | exact stdout | `Deflater`/`Inflater` round trip, zlib fixture decode, `InflaterInputStream`, `GZIPInputStream` |
 | `testdata/corpus/ZipArchives.java` | 4 classes | Java 8 | exact stdout | `ZipInputStream` over a JDK-written archive (stored/deflated/dir), `ZipOutputStream` write + read back |
 | `testdata/corpus/ZipFileBasics.java` | 3 classes | Java 8 | exact stdout | `ZipFile` random access: `entries()` enumeration, `getEntry`, `getInputStream` (deflated + stored), `size` |
+| `testdata/corpus/ZipAdvanced.java` | 3 classes | Java 8 | exact stdout | Deflater levels/strategies/dictionaries, GZIPOutputStream, Checked streams, deflated/stored ZipOutputStream, Jar streams/manifests, encrypted ZIP rejection |
+| `testdata/corpus/Zip64Streams.java` | 2 classes | Java 8 | exact stdout | ZIP64 archive with >65535 entries written and read back |
+| `testdata/corpus/ZipRegression.java` | 1 class | Java 8 | exact stdout | Deflater/Inflater streaming and SYNC_FLUSH, DeflaterOutputStream constructors, GZIP sync flush/write-after-finish, live Manifest entries, Attributes.Name hash, ZipEntry time |
 | `testdata/corpus/MapCompute.java` | 2 classes | Java 8 | exact stdout | `Map` compute family, `putIfAbsent`/`merge`/`replace`/conditional remove, `forEach`/`replaceAll`, CHM `search`, `TreeMap.getOrDefault` |
 | `testdata/corpus/RemainingCollections.java` | 4 classes | Java 8 | exact stdout | `BitSet`, `EnumMap`/`EnumSet`, `WeakHashMap` basic operations (GC-cleared keys in host e2e), identity keys, `LinkedHashMap` access-order/LRU, `ArrayDeque` edge cases, unmodifiable/synchronized wrappers |
 | `testdata/corpus/FilesFind.java` | 3 classes | Java 8 | exact stdout | `Files.find` with attribute predicates and depth limits, `Files.walk(start,depth)`, `isRegularFile` |
@@ -462,11 +465,10 @@ Runtime classes:
   frames)
 - `String` text blocks and `indent`/`transform` are absent (strip/isBlank/repeat/
   lines/chars/codePoints are supported)
-- `java.util.zip`: jar manifests (`Manifest`/`JarEntry`) are absent;
-  `ZipOutputStream` writes stored (uncompressed) entries, while `ZipInputStream`
-  and `ZipFile` read stored and deflated entries (64-bit zip64 archives and
-  encrypted entries are not handled); `Deflater` writes stored blocks and
-  `Inflater` decodes any deflate stream
+- `java.util.zip`: encrypted entries and encrypted ZIP headers are rejected
+  with `ZipException` (there is no password API in the standard library);
+  `Deflater` supports stored/fixed/dynamic-Huffman output with levels,
+  strategies and preset dictionaries, and zip64 counts/offsets are handled
 - `java.lang.ref.Cleaner` is absent; soft references are treated like weak
   references and cleared promptly
 - `java.util` beyond the classes above: stream short-circuit laziness with
