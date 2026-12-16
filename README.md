@@ -1,5 +1,7 @@
 # jc
 
+[Public project board](https://aglio.xyz/b/Aao46_UP71LT6RweFCh_cFhZZhiDvji7)
+
 Java to native compiler: `javac` produces bytecode, `jc` lowers it to LLVM IR,
 `llc` emits an object file, and a small C runtime plus the platform linker build
 a standalone binary. Same idea as Rust: one frontend, many target triples.
