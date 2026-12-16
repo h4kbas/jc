@@ -322,15 +322,15 @@ func (l *lowerer) nullChecked(recv, msg string) string {
 	return p
 }
 
-// npePlace returns the JDK-style source label for the operand fromEnd (1 =
-// top) at pc, falling back to a generic placeholder when unavailable.
+// npePlace returns the JDK-style quoted source clause for the operand fromEnd
+// (1 = top) at pc, falling back to a generic placeholder when unavailable.
 func (l *lowerer) npePlace(pc int, before []byte, fromEnd int) string {
 	srcs := l.a.BeforeSrc[pc]
 	i := len(before) - fromEnd
 	if i >= 0 && i < len(srcs) && srcs[i] != "" {
 		return srcs[i]
 	}
-	return "<local?>"
+	return `"<local?>"`
 }
 
 func (l *lowerer) npeMsg(pc int, before []byte, fromEnd int, format string, args ...interface{}) string {
@@ -586,7 +586,7 @@ func (l *lowerer) emit(in classfile.Instr) error {
 			classfile.OpAaload: 5, classfile.OpBaload: 0, classfile.OpCaload: 1, classfile.OpSaload: 2,
 		}[op]
 		pty := []string{"i8", "i16", "i16", "i32", "i64", "i64", "i32", "i64"}[kind]
-		msg := l.npeMsg(in.PC, before, 2, "Cannot load from %s array because \"%s\" is null", arrayNpeType(kind))
+		msg := l.npeMsg(in.PC, before, 2, "Cannot load from %s array because %s is null", arrayNpeType(kind))
 		res := l.b.Load(pty, l.arrayPtr(arr, idx, kind, in.PC, msg))
 		switch kind {
 		case 0:
@@ -618,7 +618,7 @@ func (l *lowerer) emit(in classfile.Instr) error {
 		default:
 			sv = val
 		}
-		msg := l.npeMsg(in.PC, before, 3, "Cannot store to %s array because \"%s\" is null", arrayNpeType(kind))
+		msg := l.npeMsg(in.PC, before, 3, "Cannot store to %s array because %s is null", arrayNpeType(kind))
 		ptr := l.arrayPtr(arr, idx, kind, in.PC, msg)
 		if kind == 5 {
 			l.callRet("void", "jc_check_array_store", llvm.Arg{Type: "i64", Val: arr}, llvm.Arg{Type: "i64", Val: val})
@@ -627,7 +627,7 @@ func (l *lowerer) emit(in classfile.Instr) error {
 	case op == classfile.OpArraylength:
 		l.setPC(in.PC)
 		// jc_array: klass at +0, length at +8. Inline the null check and load.
-		msg := l.npeMsg(in.PC, before, 1, "Cannot read the array length because \"%s\" is null")
+		msg := l.npeMsg(in.PC, before, 1, "Cannot read the array length because %s is null")
 		objp := l.nullChecked(l.operand(before, 1), msg)
 		p := l.b.GEP1("i8", objp, "8")
 		res := l.b.Load("i32", p)
@@ -892,7 +892,7 @@ func (l *lowerer) emit(in classfile.Instr) error {
 		if err != nil {
 			return err
 		}
-		msg := l.npeMsg(in.PC, before, 1, "Cannot read field \"%s\" because \"%s\" is null", name)
+		msg := l.npeMsg(in.PC, before, 1, "Cannot read field \"%s\" because %s is null", name)
 		objp := l.nullChecked(l.operand(before, 1), msg)
 		p := l.b.GEP1("i8", objp, fmt.Sprint(off))
 		l.push(after, l.loadVal(p))
@@ -904,7 +904,7 @@ func (l *lowerer) emit(in classfile.Instr) error {
 			return err
 		}
 		val, recv := l.operand(before, 1), l.operand(before, 2)
-		msg := l.npeMsg(in.PC, before, 2, "Cannot assign field \"%s\" because \"%s\" is null", name)
+		msg := l.npeMsg(in.PC, before, 2, "Cannot assign field \"%s\" because %s is null", name)
 		objp := l.nullChecked(recv, msg)
 		p := l.b.GEP1("i8", objp, fmt.Sprint(off))
 		l.storeVal(p, val)
@@ -969,20 +969,20 @@ func (l *lowerer) emit(in classfile.Instr) error {
 	case op == classfile.OpAthrow:
 		l.setPC(in.PC)
 		val := l.operand(before, 1)
-		msg := l.npeMsg(in.PC, before, 1, "Cannot throw exception because \"%s\" is null")
+		msg := l.npeMsg(in.PC, before, 1, "Cannot throw exception because %s is null")
 		l.nullChecked(val, msg)
 		l.callRet("void", "jc_throw", llvm.Arg{Type: "i64", Val: val})
 		l.b.Unreachable()
 	case op == classfile.OpMonitorenter:
 		l.setPC(in.PC)
 		val := l.operand(before, 1)
-		msg := l.npeMsg(in.PC, before, 1, "Cannot enter synchronized block because \"%s\" is null")
+		msg := l.npeMsg(in.PC, before, 1, "Cannot enter synchronized block because %s is null")
 		l.nullChecked(val, msg)
 		l.callRet("void", "jc_monitor_enter", llvm.Arg{Type: "i64", Val: val})
 	case op == classfile.OpMonitorexit:
 		l.setPC(in.PC)
 		val := l.operand(before, 1)
-		msg := l.npeMsg(in.PC, before, 1, "Cannot exit synchronized block because \"%s\" is null")
+		msg := l.npeMsg(in.PC, before, 1, "Cannot exit synchronized block because %s is null")
 		l.nullChecked(val, msg)
 		l.callRet("void", "jc_monitor_exit", llvm.Arg{Type: "i64", Val: val})
 	}
@@ -1207,7 +1207,7 @@ func (l *lowerer) emitInvoke(in classfile.Instr, before, after []byte) error {
 	if instance && name != "<init>" {
 		l.setPC(in.PC)
 		msg := l.npeMsg(in.PC, before, len(sig.Params)+1,
-			"Cannot invoke \"%s\" because \"%s\" is null", javaMethodDisplay(owner, name, desc))
+			"Cannot invoke \"%s\" because %s is null", javaMethodDisplay(owner, name, desc))
 		l.nullChecked(recv, msg)
 	}
 	res, haveRes, err := l.callInvoke(in, owner, name, desc, sig, instance, recv, vals)

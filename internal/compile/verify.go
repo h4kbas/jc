@@ -30,6 +30,7 @@ type vType struct {
 	name   string // internal class name or array descriptor for vRef
 	offset int    // bytecode offset for vUninit
 	src    string // source label for helpful NullPointerException messages
+	srcRet bool   // src names a method return value rather than a source expression
 }
 
 func sameVType(a, b vType) bool {
@@ -906,7 +907,11 @@ func (v *verifier) record(pc int, before, after *vFrame, shuf []int) error {
 	v.a.After[pc] = kindsOfStack(after.stack)
 	srcs := make([]string, len(before.stack))
 	for i, t := range before.stack {
-		srcs[i] = t.src
+		if t.srcRet && t.src != "" {
+			srcs[i] = `the return value of "` + t.src + `"`
+		} else if t.src != "" {
+			srcs[i] = `"` + t.src + `"`
+		}
 	}
 	v.a.BeforeSrc[pc] = srcs
 	v.a.Pops[pc] = len(before.stack)
@@ -1051,6 +1056,7 @@ func (v *verifier) verifyLegacy() error {
 				changed = true
 			} else if cur.locals[i].src == "" && m.src != "" {
 				cur.locals[i].src = m.src
+				cur.locals[i].srcRet = m.srcRet
 			}
 		}
 		if len(cur.stack) != len(incoming.stack) {
@@ -1063,6 +1069,7 @@ func (v *verifier) verifyLegacy() error {
 				changed = true
 			} else if cur.stack[i].src == "" && m.src != "" {
 				cur.stack[i].src = m.src
+				cur.stack[i].srcRet = m.srcRet
 			}
 		}
 		return changed, nil

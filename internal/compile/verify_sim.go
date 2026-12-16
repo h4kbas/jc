@@ -152,16 +152,16 @@ func (v *verifier) simulate(in classfile.Instr, before *vFrame) (*vFrame, []int,
 		t, err = typeFromDesc(ft)
 		return owner, t, err
 	}
-	methodSig := func(idx uint16, what string) (owner, name string, sig classfile.MethodSig, err error) {
-		owner, name, desc := v.cf.Pool.Member(idx)
+	methodSig := func(idx uint16, what string) (owner, name, desc string, sig classfile.MethodSig, err error) {
+		owner, name, desc = v.cf.Pool.Member(idx)
 		if owner == "" || desc == "" {
-			return "", "", sig, fmt.Errorf("%s: bad method reference #%d", what, idx)
+			return "", "", "", sig, fmt.Errorf("%s: bad method reference #%d", what, idx)
 		}
 		sig, err = classfile.ParseMethodSig(desc)
 		if err != nil {
-			return "", "", sig, fmt.Errorf("%s: bad method reference %s.%s%s", what, owner, name, desc)
+			return "", "", "", sig, fmt.Errorf("%s: bad method reference %s.%s%s", what, owner, name, desc)
 		}
-		return owner, name, sig, nil
+		return owner, name, desc, sig, nil
 	}
 	popArgs := func(sig classfile.MethodSig, what string) error {
 		for i := len(sig.Params) - 1; i >= 0; i-- {
@@ -175,13 +175,17 @@ func (v *verifier) simulate(in classfile.Instr, before *vFrame) (*vFrame, []int,
 		}
 		return nil
 	}
-	pushReturn := func(sig classfile.MethodSig) error {
+	pushReturn := func(sig classfile.MethodSig, src string, srcRet bool) error {
 		if sig.Return.Kind == classfile.Void {
 			return nil
 		}
 		t, err := typeFromDesc(sig.Return)
 		if err != nil {
 			return err
+		}
+		if (t.kind == vRef || t.kind == vNull) && src != "" {
+			t.src = src
+			t.srcRet = srcRet
 		}
 		push(t)
 		return nil
@@ -812,6 +816,7 @@ func (v *verifier) simulate(in classfile.Instr, before *vFrame) (*vFrame, []int,
 			if ref.src != "" {
 				t.src = ref.src + "." + fname
 			}
+			t.srcRet = false
 		}
 		push(t)
 	case op == classfile.OpPutfield:
@@ -842,7 +847,7 @@ func (v *verifier) simulate(in classfile.Instr, before *vFrame) (*vFrame, []int,
 	// ---------------------------------------------------------- invocations
 	case op == classfile.OpInvokevirtual || op == classfile.OpInvokespecial ||
 		op == classfile.OpInvokestatic || op == classfile.OpInvokeinterface:
-		owner, name, sig, err := methodSig(in.Idx, classfile.OpcodeName(op))
+		owner, name, desc, sig, err := methodSig(in.Idx, classfile.OpcodeName(op))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -859,7 +864,8 @@ func (v *verifier) simulate(in classfile.Instr, before *vFrame) (*vFrame, []int,
 			return nil, nil, err
 		}
 		if op == classfile.OpInvokestatic {
-			if err := pushReturn(sig); err != nil {
+			disp := javaMethodDisplay(owner, name, desc)
+			if err := pushReturn(sig, disp, true); err != nil {
 				return nil, nil, err
 			}
 			break
@@ -899,7 +905,8 @@ func (v *verifier) simulate(in classfile.Instr, before *vFrame) (*vFrame, []int,
 		if recv.kind == vRef && !v.assignable(recv, refType(owner)) {
 			return nil, nil, fmt.Errorf("%s receiver %s is not assignable to %s", classfile.OpcodeName(op), recv, owner)
 		}
-		if err := pushReturn(sig); err != nil {
+		disp := javaMethodDisplay(owner, name, desc)
+		if err := pushReturn(sig, disp, true); err != nil {
 			return nil, nil, err
 		}
 	case op == classfile.OpInvokedynamic:
@@ -911,7 +918,7 @@ func (v *verifier) simulate(in classfile.Instr, before *vFrame) (*vFrame, []int,
 		if err := popArgs(sig, "invokedynamic"); err != nil {
 			return nil, nil, err
 		}
-		if err := pushReturn(sig); err != nil {
+		if err := pushReturn(sig, "", false); err != nil {
 			return nil, nil, err
 		}
 
@@ -988,6 +995,7 @@ func (v *verifier) simulate(in classfile.Instr, before *vFrame) (*vFrame, []int,
 		}
 		out := refType(name)
 		out.src = castRef.src
+		out.srcRet = castRef.srcRet
 		push(out)
 	case op == classfile.OpInstanceof:
 		if v.cf.Pool.Tag(in.Idx) != classfile.TagClass {
@@ -1076,6 +1084,7 @@ func loadRefLocal(locals []vType, idx int, v *verifier, push func(vType)) error 
 	switch t.kind {
 	case vNull, vRef, vUninitThis, vUninit:
 		t.src = v.localPlace(idx)
+		t.srcRet = false
 		push(t)
 		return nil
 	}

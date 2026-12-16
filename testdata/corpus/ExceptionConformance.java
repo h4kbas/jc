@@ -91,6 +91,9 @@ public class ExceptionConformance {
     void noop() {}
   }
 
+  static Box nullBox() { return null; }
+  static Box boxWithNullInner() { return new Box(); }
+
   public static void main(String[] args) throws Exception {
     // StackOverflowError is recoverable and repeated.
     for (int i = 0; i < 2; i++) {
@@ -132,6 +135,11 @@ public class ExceptionConformance {
     show("sb.charAt", () -> new StringBuilder("abc").charAt(9));
     show("sb.substring", () -> new StringBuilder("abc").substring(2, 1));
     show("sb.delete", () -> new StringBuilder("abc").delete(5, 6));
+    show("sb.insertChar", () -> new StringBuilder("x").insert(5, 'a'));
+    show("sb.insertCharNeg", () -> new StringBuilder("x").insert(-1, 'a'));
+    show("sb.insertStr", () -> new StringBuilder("x").insert(5, "abc"));
+    show("sb.insertSeq", () -> new StringBuilder("x").insert(-1, (CharSequence) "abc"));
+    show("sb.insertChars", () -> new StringBuilder("x").insert(5, new char[]{'a'}));
 
     show("parse.bad", () -> Integer.parseInt("abc"));
     show("parse.null", () -> Integer.parseInt(null));
@@ -149,6 +157,9 @@ public class ExceptionConformance {
     show("npe.invoke", () -> { Box b = null; b.noop(); });
     show("npe.field", () -> { Box b = null; int v = b.value; });
     show("npe.fieldWrite", () -> { Box b = null; b.value = 1; });
+    show("npe.fieldReadReturn", () -> { int v = nullBox().value; });
+    show("npe.fieldWriteReturn", () -> { nullBox().value = 1; });
+    show("npe.fieldWriteReturnChain", () -> { boxWithNullInner().inner.value = 1; });
     show("npe.arrayLoad", () -> { int[] a = null; int v = a[0]; });
     show("npe.arrayStore", () -> { int[] a = null; a[0] = 1; });
     show("npe.arrayLength", () -> { int[] a = null; int n = a.length; });

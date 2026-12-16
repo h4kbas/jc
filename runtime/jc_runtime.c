@@ -8059,7 +8059,7 @@ static void sb_check_index(jc_sb *b, int32_t at) {
 }
 
 static void sb_check_offset(jc_sb *b, int32_t at) {
-  if (at < 0 || at > b->len) jc_throw_sioobe_index(at, b->len);
+  if (at < 0 || at > b->len) jc_throw_sioobe_range(at, b->len, b->len);
 }
 
 static void sb_check_range(jc_sb *b, int32_t start, int32_t end) {
