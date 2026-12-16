@@ -353,7 +353,7 @@ board; todo/backlog columns):
   java.math/Formatter; Locale/ResourceBundle/CLDR/tzdb/collation; complete
   java.text; all charsets + CharsetProvider; remaining java.io classes and
   full serialization protocol; deflate compression + GZIP/Jar streams +
-  zip64/encryption; Process API; FilesystemProvider/ZipFS; native OS watch APIs.
+  zip64/encryption; Process API; custom filesystem providers; native OS watch APIs.
 - **Networking and security**: full URL/URI/URLConnection, java.net.http
   HttpClient + WebSocket, HTTP/2; NIO selectors/memory mapping and
   DatagramChannel; TLS/JSSE + HTTPS (keystores, certs, truststore); JCA crypto
