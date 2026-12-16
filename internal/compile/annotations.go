@@ -11,11 +11,67 @@ import (
 	"github.com/h4kbas/jc/internal/llvm"
 )
 
-// annoVal is one annotation element value (only the constant subset).
+// Annotation retention values match java.lang.annotation.RetentionPolicy
+// ordinals and the runtime metadata table.
+const (
+	retentionSource  = 0
+	retentionClass   = 1
+	retentionRuntime = 2
+)
+
+type builtinAnnoElem struct {
+	name string
+	desc string
+}
+
+type builtinAnnoType struct {
+	elems     []builtinAnnoElem
+	retention int
+	container string
+}
+
+var builtinAnnoTypes = map[string]builtinAnnoType{
+	"java/lang/annotation/Annotation": {retention: retentionRuntime},
+	"java/lang/annotation/Retention": {retention: retentionRuntime, elems: []builtinAnnoElem{
+		{"value", "Ljava/lang/annotation/RetentionPolicy;"}}},
+	"java/lang/annotation/Repeatable": {retention: retentionRuntime, elems: []builtinAnnoElem{
+		{"value", "Ljava/lang/Class;"}}},
+	"java/lang/annotation/Target": {retention: retentionRuntime, elems: []builtinAnnoElem{
+		{"value", "[Ljava/lang/annotation/ElementType;"}}},
+	"java/lang/annotation/Documented": {retention: retentionRuntime},
+	"java/lang/annotation/Inherited":  {retention: retentionRuntime},
+}
+
+var builtinEnumNames = map[string][]string{
+	"java/lang/annotation/RetentionPolicy": {"SOURCE", "CLASS", "RUNTIME"},
+	"java/lang/annotation/ElementType": {
+		"TYPE", "FIELD", "METHOD", "PARAMETER", "CONSTRUCTOR", "LOCAL_VARIABLE",
+		"ANNOTATION_TYPE", "PACKAGE", "TYPE_PARAMETER", "TYPE_USE", "MODULE", "RECORD_COMPONENT",
+	},
+}
+
+func isAnnoInterfaceName(name string) bool {
+	if _, ok := builtinAnnoTypes[name]; ok {
+		return true
+	}
+	return false
+}
+
+func builtinAnnoRetention(name string) (int, bool) {
+	if def, ok := builtinAnnoTypes[name]; ok {
+		return def.retention, true
+	}
+	return 0, false
+}
+
+// annoVal is one annotation element value.
 type annoVal struct {
-	kind byte   // B C S I J F D Z s c e
-	str  string // for 's' and 'c'/'e' names
-	i    int64  // primitives (bits for float/double)
+	kind     byte   // B C S I J F D Z s c e @ [
+	str      string // text for 's', descriptor for 'c'/'e'
+	enumName string // enum constant name for 'e'
+	i        int64  // primitives (bits for float/double)
+	nested   *annotation
+	arr      []annoVal
 }
 
 // annotation is one parsed @Annotation with its element values.
@@ -24,35 +80,65 @@ type annotation struct {
 	Elems map[string]annoVal
 }
 
+type annoRecord struct {
+	anno      annotation
+	retention int
+}
+
 // annoEntity is one annotated class/method/field occurrence.
 type annoEntity struct {
 	kind   int32 // 0 class, 1 method/ctor, 2 field
 	owner  *ClassInfo
 	member string // "" for class-level
-	annos  []annotation
+	desc   string // member descriptor, empty for class-level
+	annos  []annoRecord
+}
+
+// typeAnnoEntity is one type-use annotation occurrence. target is the JVMS
+// target_type and index is the target_info index (supertype/parameter/throws
+// index, etc). path is the raw type_path entry sequence.
+type typeAnnoEntity struct {
+	kind      int32
+	owner     *ClassInfo
+	member    string
+	desc      string
+	target    int32
+	index     int32
+	path      []byte
+	anno      annotation
+	retention int
 }
 
 // annoInstance is one synthetic annotation class plus its element layout.
 type annoInstance struct {
-	Iface  *ClassInfo
-	Class  *ClassInfo
-	Elems  []annoElem
-	Sym    int // base index for method symbols
-	Method []*MethodInfo
+	Iface         *ClassInfo
+	Class         *ClassInfo
+	Elems         []annoElem
+	Sym           int
+	Method        []*MethodInfo
+	Retention     int
+	Container     string // repeatable container annotation internal name
+	ContainerElem string
 }
 
 type annoElem struct {
-	name string
-	desc string
-	typ  classfile.Type
-	off  int
+	name    string
+	desc    string
+	retDesc string
+	typ     classfile.Type
+	off     int
 }
 
 func (w *World) annoInstanceFor(iface *ClassInfo) *annoInstance {
 	if ai, ok := w.annoClasses[iface.Name]; ok {
 		return ai
 	}
-	ai := &annoInstance{Iface: iface}
+	ai := &annoInstance{Iface: iface, Retention: retentionClass}
+	if iface.CF != nil {
+		ai.Retention, ai.Container = annotationTypeMeta(iface.CF)
+	} else if def, ok := builtinAnnoTypes[iface.Name]; ok {
+		ai.Retention, ai.Container = def.retention, def.container
+	}
 	ifaceClass := w.mustClass("java/lang/annotation/Annotation")
 	ci := &ClassInfo{
 		Name: "jc/Anno$" + mangle(iface.Name), Synthetic: true, Sup: w.mustClass("java/lang/Object"),
@@ -67,17 +153,32 @@ func (w *World) annoInstanceFor(iface *ClassInfo) *annoInstance {
 	ci.Ifaces = append(ci.Ifaces, iface)
 	off := objectHeaderSize
 	idx := 0
-	for _, m := range iface.CF.Methods {
-		sig, err := classfile.ParseMethodSig(m.Descriptor)
+	type annoMethod struct{ name, desc string }
+	var methods []annoMethod
+	if iface.CF != nil {
+		for _, m := range iface.CF.Methods {
+			methods = append(methods, annoMethod{m.Name, m.Descriptor})
+		}
+	} else if def, ok := builtinAnnoTypes[iface.Name]; ok {
+		for _, el := range def.elems {
+			methods = append(methods, annoMethod{el.name, "()" + el.desc})
+		}
+	}
+	for _, m := range methods {
+		sig, err := classfile.ParseMethodSig(m.desc)
 		if err != nil || len(sig.Params) != 0 || sig.Return.Kind == classfile.Void {
 			continue
 		}
-		ai.Elems = append(ai.Elems, annoElem{name: m.Name, desc: m.Descriptor, typ: sig.Return, off: off})
-		ci.Fields[m.Name+m.Descriptor] = off
-		ci.SynFields = append(ci.SynFields, SynField{Name: m.Name, Desc: m.Descriptor})
-		mi := &MethodInfo{Owner: ci, Name: m.Name, Desc: m.Descriptor, Sig: sig,
+		retDesc := m.desc
+		if i := strings.IndexByte(retDesc, ')'); i >= 0 {
+			retDesc = retDesc[i+1:]
+		}
+		ai.Elems = append(ai.Elems, annoElem{name: m.name, desc: m.desc, retDesc: retDesc, typ: sig.Return, off: off})
+		ci.Fields[m.name+m.desc] = off
+		ci.SynFields = append(ci.SynFields, SynField{Name: m.name, Desc: m.desc})
+		mi := &MethodInfo{Owner: ci, Name: m.name, Desc: m.desc, Sig: sig,
 			Sym: fmt.Sprintf("ANM_%s_%d", mangle(iface.Name), idx)}
-		ci.Methods[m.Name+m.Descriptor] = mi
+		ci.Methods[m.name+m.desc] = mi
 		ai.Method = append(ai.Method, mi)
 		off += 8
 		idx++
@@ -98,7 +199,44 @@ func (w *World) annoInstanceFor(iface *ClassInfo) *annoInstance {
 	return ai
 }
 
-// parseAnnotations decodes RuntimeVisibleAnnotations attribute data.
+// annotationTypeMeta reads @Retention and @Repeatable from an annotation
+// interface class file. The default retention is CLASS, per the JLS.
+func annotationTypeMeta(cf *classfile.Class) (retention int, container string) {
+	retention = retentionClass
+	data, ok := findAttrBytes(cf.Attributes, "RuntimeVisibleAnnotations")
+	if !ok {
+		return retention, ""
+	}
+	for _, a := range parseAnnotations(data, cf.Pool) {
+		switch a.Type {
+		case "java/lang/annotation/Retention":
+			if v, ok := a.Elems["value"]; ok && v.kind == 'e' {
+				switch v.enumName {
+				case "RUNTIME":
+					retention = retentionRuntime
+				case "CLASS":
+					retention = retentionClass
+				case "SOURCE":
+					retention = retentionSource
+				}
+			}
+		case "java/lang/annotation/Repeatable":
+			if v, ok := a.Elems["value"]; ok && v.kind == 'c' {
+				container = descClassName(v.str)
+			}
+		}
+	}
+	return retention, container
+}
+
+func descClassName(desc string) string {
+	if strings.HasPrefix(desc, "L") && strings.HasSuffix(desc, ";") {
+		return desc[1 : len(desc)-1]
+	}
+	return ""
+}
+
+// parseAnnotations decodes an annotations attribute (declaration or type).
 func parseAnnotations(data []byte, pool classfile.Pool) []annotation {
 	if len(data) < 2 {
 		return nil
@@ -210,83 +348,327 @@ func parseElementValue(data []byte, p int, pool classfile.Pool) (annoVal, int, b
 		if !ok {
 			return annoVal{}, p, false
 		}
-		return annoVal{kind: tag, str: pool.UTF8(t) + "." + pool.UTF8(name)}, p, true
+		return annoVal{kind: tag, str: pool.UTF8(t), enumName: pool.UTF8(name)}, p, true
 	case '@':
-		_, np, _ := parseAnnotation(data, p, pool)
-		return annoVal{kind: tag}, np, true
+		nested, np, ok := parseAnnotation(data, p, pool)
+		if !ok {
+			return annoVal{}, np, false
+		}
+		return annoVal{kind: tag, nested: &nested}, np, true
 	case '[':
 		if p+2 > len(data) {
 			return annoVal{}, p, false
 		}
 		n := int(binary.BigEndian.Uint16(data[p:]))
 		p += 2
+		arr := make([]annoVal, 0, n)
 		for i := 0; i < n; i++ {
-			var ok bool
-			_, p, ok = parseElementValue(data, p, pool)
+			v, np, ok := parseElementValue(data, p, pool)
 			if !ok {
-				break
+				return annoVal{}, np, false
 			}
+			arr = append(arr, v)
+			p = np
 		}
-		return annoVal{kind: tag}, p, true
+		return annoVal{kind: tag, arr: arr}, p, true
 	}
 	return annoVal{}, p, false
 }
 
-// collectAnnotations scans every loaded class for RuntimeVisibleAnnotations.
+// parseTypeAnnotations decodes Runtime[In]VisibleTypeAnnotations.
+func parseTypeAnnotations(data []byte, pool classfile.Pool) []typeAnnoEntity {
+	if len(data) < 2 {
+		return nil
+	}
+	n := int(binary.BigEndian.Uint16(data))
+	p := 2
+	var out []typeAnnoEntity
+	for i := 0; i < n && p < len(data); i++ {
+		target := data[p]
+		p++
+		var index int32
+		switch target {
+		case 0x00, 0x01: // class/method type parameter
+			if p+1 > len(data) {
+				return out
+			}
+			index = int32(data[p])
+			p++
+		case 0x10: // class extends / implements
+			if p+2 > len(data) {
+				return out
+			}
+			index = int32(binary.BigEndian.Uint16(data[p:]))
+			p += 2
+		case 0x11, 0x12: // type parameter bound
+			if p+2 > len(data) {
+				return out
+			}
+			index = int32(data[p])<<8 | int32(data[p+1])
+			p += 2
+		case 0x13, 0x14, 0x15: // field, method return, receiver
+			// empty_target
+		case 0x16: // formal parameter
+			if p+1 > len(data) {
+				return out
+			}
+			index = int32(data[p])
+			p++
+		case 0x17: // throws
+			if p+2 > len(data) {
+				return out
+			}
+			index = int32(binary.BigEndian.Uint16(data[p:]))
+			p += 2
+		case 0x40, 0x41, 0x42: // local variable, resource, exception parameter
+			if p+2 > len(data) {
+				return out
+			}
+			cnt := int(binary.BigEndian.Uint16(data[p:]))
+			p += 2
+			if p+cnt*6 > len(data) {
+				return out
+			}
+			if cnt > 0 {
+				index = int32(binary.BigEndian.Uint16(data[p+4:]))
+			}
+			p += cnt * 6
+		case 0x43, 0x44, 0x45, 0x46, 0x47: // offset targets
+			if p+2 > len(data) {
+				return out
+			}
+			p += 2
+		case 0x48, 0x49, 0x4A, 0x4B: // type argument targets
+			if p+3 > len(data) {
+				return out
+			}
+			index = int32(data[p+2])
+			p += 3
+		default:
+			return out
+		}
+		if p+1 > len(data) {
+			return out
+		}
+		plen := int(data[p])
+		p++
+		if p+plen*2 > len(data) {
+			return out
+		}
+		path := append([]byte(nil), data[p:p+plen*2]...)
+		p += plen * 2
+		a, np, ok := parseAnnotation(data, p, pool)
+		if !ok {
+			return out
+		}
+		p = np
+		out = append(out, typeAnnoEntity{target: int32(target), index: index, path: path, anno: a})
+	}
+	return out
+}
+
+// collectAnnotations scans every loaded class for declaration and type-use
+// annotations. Both RuntimeVisible and RuntimeInvisible attributes are kept so
+// retention is represented in metadata; reflection filters to RUNTIME.
 func (w *World) collectAnnotations() {
-	var entities []*annoEntity
-	for _, name := range w.Order {
+	var declRaw []struct {
+		kind          int32
+		owner         *ClassInfo
+		member, desc  string
+		annos         []annotation
+		attrRetention int
+	}
+	var typeRaw []typeAnnoEntity
+
+	order := append([]string(nil), w.Order...)
+	for _, name := range order {
 		ci := w.Classes[name]
-		if ci.CF == nil {
+		if ci == nil || ci.CF == nil {
 			continue
 		}
-		if data, ok := ci.CF.Attr("RuntimeVisibleAnnotations"); ok {
-			if annos := parseAnnotations(data, ci.CF.Pool); len(annos) > 0 {
-				entities = append(entities, &annoEntity{kind: 0, owner: ci, annos: annos})
+		addDecl := func(kind int32, member, desc string, attrs []classfile.Attribute) {
+			for _, pair := range []struct {
+				attr string
+				ret  int
+			}{{"RuntimeVisibleAnnotations", retentionRuntime}, {"RuntimeInvisibleAnnotations", retentionClass}} {
+				data, ok := findAttrBytes(attrs, pair.attr)
+				if !ok {
+					continue
+				}
+				for _, a := range parseAnnotations(data, ci.CF.Pool) {
+					declRaw = append(declRaw, struct {
+						kind          int32
+						owner         *ClassInfo
+						member, desc  string
+						annos         []annotation
+						attrRetention int
+					}{kind, ci, member, desc, []annotation{a}, pair.ret})
+				}
 			}
 		}
+		addType := func(kind int32, member, desc string, attrs []classfile.Attribute) {
+			for _, pair := range []struct {
+				attr string
+				ret  int
+			}{{"RuntimeVisibleTypeAnnotations", retentionRuntime}, {"RuntimeInvisibleTypeAnnotations", retentionClass}} {
+				data, ok := findAttrBytes(attrs, pair.attr)
+				if !ok {
+					continue
+				}
+				for _, te := range parseTypeAnnotations(data, ci.CF.Pool) {
+					te.kind = kind
+					te.owner = ci
+					te.member = member
+					te.desc = desc
+					te.retention = pair.ret
+					typeRaw = append(typeRaw, te)
+				}
+			}
+		}
+		addDecl(0, "", "", ci.CF.Attributes)
+		addType(0, "", "", ci.CF.Attributes)
 		for _, m := range ci.CF.Methods {
-			data, ok := findAttrBytes(m.Attributes, "RuntimeVisibleAnnotations")
-			if !ok {
-				continue
-			}
-			if annos := parseAnnotations(data, ci.CF.Pool); len(annos) > 0 {
-				entities = append(entities, &annoEntity{kind: 1, owner: ci, member: m.Name, annos: annos})
-			}
+			addDecl(1, m.Name, m.Descriptor, m.Attributes)
+			addType(1, m.Name, m.Descriptor, m.Attributes)
 		}
 		for _, f := range ci.CF.Fields {
-			data, ok := findAttrBytes(f.Attributes, "RuntimeVisibleAnnotations")
-			if !ok {
-				continue
-			}
-			if annos := parseAnnotations(data, ci.CF.Pool); len(annos) > 0 {
-				entities = append(entities, &annoEntity{kind: 2, owner: ci, member: f.Name, annos: annos})
-			}
+			addDecl(2, f.Name, f.Descriptor, f.Attributes)
+			addType(2, f.Name, f.Descriptor, f.Attributes)
 		}
 	}
-	if len(entities) == 0 {
-		return
-	}
-	for _, ent := range entities {
-		for i := range ent.annos {
-			a := &ent.annos[i]
-			iface := w.mustClass(a.Type)
-			if iface == nil || iface.CF == nil || !iface.CF.IsInterface() {
-				continue
+
+	// Build a retention cache by reading each annotation interface class file.
+	retCache := map[string]int{}
+	var registerValueTypes func(ifaceName string, a annotation, seen map[string]bool)
+	registerValueTypes = func(ifaceName string, a annotation, seen map[string]bool) {
+		ci := w.mustClass(ifaceName)
+		if ci == nil || !(isAnnoInterfaceName(ifaceName) || (ci.CF != nil && ci.CF.IsInterface())) {
+			return
+		}
+		ai := w.annoInstanceFor(ci)
+		// Ensure the annotation array class used by getAnnotationsByType exists.
+		w.mustClass("[L" + ci.Name + ";")
+		if seen[ifaceName] {
+			return
+		}
+		seen[ifaceName] = true
+		var walkVal func(v annoVal)
+		walkVal = func(v annoVal) {
+			switch v.kind {
+			case 'c':
+				if name := descClassName(v.str); name != "" {
+					w.mustClass(name)
+				} else if strings.HasPrefix(v.str, "[") {
+					w.mustClass(v.str)
+				}
+			case 'e':
+				if name := descClassName(v.str); name != "" {
+					w.mustClass(name)
+					if en := w.Classes[name]; en != nil {
+						w.annoEnumClasses = appendUniqueClass(w.annoEnumClasses, en)
+					}
+				}
+			case '@':
+				if v.nested != nil {
+					registerValueTypes(v.nested.Type, *v.nested, seen)
+				}
+			case '[':
+				for _, item := range v.arr {
+					walkVal(item)
+				}
 			}
-			if a.Elems == nil {
-				a.Elems = map[string]annoVal{}
+		}
+		for _, el := range ai.Elems {
+			if v, ok := a.Elems[el.name]; ok {
+				walkVal(v)
 			}
-			w.annoInstanceFor(iface)
-			for _, v := range a.Elems {
-				if v.kind == 'c' && strings.HasPrefix(v.str, "L") && strings.HasSuffix(v.str, ";") {
-					w.mustClass(strings.TrimSuffix(strings.TrimPrefix(v.str, "L"), ";"))
+			if ci.CF != nil {
+				if mref := ci.CF.Method(el.name, el.desc); mref != nil {
+					if d, ok := annoDefault(ci.CF, mref); ok {
+						walkVal(d)
+					}
 				}
 			}
 		}
 	}
+
+	var entities []*annoEntity
+	effectiveRetention := func(ifaceName string, attrRet int) (int, bool) {
+		if ret, ok := builtinAnnoRetention(ifaceName); ok {
+			ci := w.mustClass(ifaceName)
+			if ci == nil {
+				return 0, false
+			}
+			return ret, true
+		}
+		ci := w.mustClass(ifaceName)
+		if ci == nil || ci.CF == nil || !ci.CF.IsInterface() {
+			return 0, false
+		}
+		ret, cached := retCache[ifaceName]
+		if !cached {
+			ret, _ = annotationTypeMeta(ci.CF)
+			retCache[ifaceName] = ret
+		}
+		return ret, true
+	}
+
+	for _, raw := range declRaw {
+		a := raw.annos[0]
+		ret, ok := effectiveRetention(a.Type, raw.attrRetention)
+		if !ok || ret == retentionSource {
+			continue
+		}
+		// A visible attribute is required for runtime retention; metadata still
+		// records CLASS-retained annotations with their CLASS classification.
+		if ret == retentionRuntime && raw.attrRetention != retentionRuntime {
+			ret = retentionClass
+		}
+		registerValueTypes(a.Type, a, map[string]bool{})
+		entities = append(entities, &annoEntity{kind: raw.kind, owner: raw.owner,
+			member: raw.member, desc: raw.desc,
+			annos: []annoRecord{{anno: a, retention: ret}}})
+	}
+	// Merge declaration occurrences belonging to the same element so lookup
+	// lists preserve metadata grouping per element.
+	merged := map[string]*annoEntity{}
+	var mergedOrder []*annoEntity
+	for _, ent := range entities {
+		key := fmt.Sprintf("%d|%s|%s|%s", ent.kind, ent.owner.Name, ent.member, ent.desc)
+		if old, ok := merged[key]; ok {
+			old.annos = append(old.annos, ent.annos...)
+			continue
+		}
+		merged[key] = ent
+		mergedOrder = append(mergedOrder, ent)
+	}
+	entities = mergedOrder
+
+	var typeEntities []typeAnnoEntity
+	for _, te := range typeRaw {
+		ret, ok := effectiveRetention(te.anno.Type, te.retention)
+		if !ok || ret == retentionSource {
+			continue
+		}
+		if ret == retentionRuntime && te.retention != retentionRuntime {
+			ret = retentionClass
+		}
+		registerValueTypes(te.anno.Type, te.anno, map[string]bool{})
+		te.retention = ret
+		typeEntities = append(typeEntities, te)
+	}
 	w.annoEntities = entities
-	w.hasAnnotations = true
+	w.typeAnnoEntities = typeEntities
+	w.hasAnnotations = len(entities) > 0 || len(typeEntities) > 0
+}
+
+func appendUniqueClass(list []*ClassInfo, ci *ClassInfo) []*ClassInfo {
+	for _, have := range list {
+		if have == ci || have.Name == ci.Name {
+			return list
+		}
+	}
+	return append(list, ci)
 }
 
 func findAttrBytes(attrs []classfile.Attribute, name string) ([]byte, bool) {
@@ -308,8 +690,7 @@ func annoDefault(iface *classfile.Class, method *classfile.Method) (annoVal, boo
 	return v, ok
 }
 
-// EmitAnnoBodies emits field-returning accessors and one factory per annotation
-// occurrence, then the lookup table.
+// EmitAnnoBodies emits field-returning accessors for annotation instances.
 func (w *World) EmitAnnoBodies(m *llvm.Module) error {
 	keys := make([]string, 0, len(w.annoClasses))
 	for k := range w.annoClasses {
@@ -334,90 +715,518 @@ func (w *World) EmitAnnoBodies(m *llvm.Module) error {
 	return nil
 }
 
-// EmitAnnoTable emits the annotation lookup table and its factories.
-func (w *World) EmitAnnoTable(m *llvm.Module) (string, int) {
-	if !w.hasAnnotations {
-		return "", 0
-	}
+// EmitAnnoTable emits the annotation lookup table, annotation type metadata
+// and one factory per annotation occurrence.
+func (w *World) EmitAnnoTable(m *llvm.Module) (annoSym string, annoCount int, typeSym string, typeCount int) {
 	type entry struct {
-		ent *annoEntity
-		ai  *annoInstance
-		fn  string
+		kind      int32
+		owner     *ClassInfo
+		member    string
+		desc      string
+		target    int32
+		index     int32
+		path      []byte
+		retention int
+		ai        *annoInstance
+		fn        string
 	}
 	var entries []entry
+	addFactory := func(kind int32, owner *ClassInfo, member, desc string, target, index int32, path []byte, ret int, a annotation) string {
+		ai := w.annoClasses[a.Type]
+		if ai == nil {
+			return ""
+		}
+		fnName := fmt.Sprintf("ANNF_%d", len(entries))
+		fn := m.Function(fnName, "i64", nil)
+		b := fn.Cur()
+		obj := w.emitAnnoObject(b, ai, a, map[*annoInstance]bool{})
+		b.Ret("i64", obj)
+		entries = append(entries, entry{kind: kind, owner: owner, member: member, desc: desc,
+			target: target, index: index, path: path, retention: ret, ai: ai, fn: fnName})
+		return fnName
+	}
 	for _, ent := range w.annoEntities {
-		for _, a := range ent.annos {
-			ai := w.annoClasses[a.Type]
-			if ai == nil {
+		for _, rec := range ent.annos {
+			if w.annoClasses[rec.anno.Type] == nil {
 				continue
 			}
-			fnName := fmt.Sprintf("ANNF_%d", len(entries))
-			entries = append(entries, entry{ent: ent, ai: ai, fn: fnName})
-			defaults := map[string]annoVal{}
-			for _, mref := range ai.Iface.CF.Methods {
-				if v, ok := annoDefault(ai.Iface.CF, mref); ok {
-					defaults[mref.Name] = v
-				}
-			}
-			fn := m.Function(fnName, "i64", nil)
-			b := fn.Cur()
-			alloc := b.Call("ptr", "@jc_alloc", llvm.Arg{Type: "ptr", Val: "@" + classSym(ai.Class.Name)})
-			obj := b.Cast("ptrtoint", "ptr", "i64", alloc)
-			for _, el := range ai.Elems {
-				v, ok := a.Elems[el.name]
-				if !ok {
-					v, ok = defaults[el.name]
-				}
-				val := "0"
-				if ok {
-					val = w.annoValueIR(b, v)
-				}
-				p := b.GEP1("i8", alloc, fmt.Sprint(el.off))
-				b.Store("i64", val, p)
-			}
-			b.Ret("i64", obj)
+			addFactory(ent.kind, ent.owner, ent.member, ent.desc, -1, 0, nil, rec.retention, rec.anno)
 		}
 	}
-	if len(entries) == 0 {
-		return "", 0
+	for _, te := range w.typeAnnoEntities {
+		if w.annoClasses[te.anno.Type] == nil {
+			continue
+		}
+		addFactory(te.kind, te.owner, te.member, te.desc, te.target, te.index, te.path, te.retention, te.anno)
 	}
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "@jc_annotations = internal global [%d x %%jc_annotation] [", len(entries))
-	for i, e := range entries {
+	if len(entries) == 0 && len(w.annoClasses) == 0 {
+		return "", 0, "", 0
+	}
+	if len(entries) > 0 {
+		var sb strings.Builder
+		fmt.Fprintf(&sb, "@jc_annotations = internal global [%d x %%jc_annotation] [", len(entries))
+		for i, e := range entries {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			member := "ptr null"
+			if e.member != "" {
+				member = fmt.Sprintf("ptr @raw.%d", w.RawID(e.member))
+			}
+			desc := "ptr null"
+			if e.desc != "" {
+				desc = fmt.Sprintf("ptr @raw.%d", w.RawID(e.desc))
+			}
+			path := "ptr null"
+			if len(e.path) > 0 {
+				path = fmt.Sprintf("ptr @raw.%d", w.RawID(string(e.path)))
+			}
+			fmt.Fprintf(&sb, "%%jc_annotation { ptr @%s, %s, %s, i32 %d, i32 %d, i32 %d, i32 %d, %s, i32 %d, ptr @%s, ptr @%s }",
+				classSym(e.owner.Name), member, desc, e.kind, e.target, e.index, e.retention,
+				path, len(e.path), classSym(e.ai.Iface.Name), e.fn)
+		}
+		sb.WriteString("]")
+		m.AddGlobal(sb.String())
+		annoSym, annoCount = "@jc_annotations", len(entries)
+	}
+
+	// Emit metadata for every synthetic annotation interface (retention,
+	// repeatable container and element layout for runtime unwrapping).
+	keys := make([]string, 0, len(w.annoClasses))
+	for k := range w.annoClasses {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var tb strings.Builder
+	fmt.Fprintf(&tb, "@jc_anno_types = internal global [%d x %%jc_anno_type] [", len(keys))
+	for i, key := range keys {
+		ai := w.annoClasses[key]
 		if i > 0 {
-			sb.WriteString(", ")
+			tb.WriteString(", ")
 		}
-		member := "ptr null"
-		if e.ent.member != "" {
-			member = fmt.Sprintf("ptr @raw.%d", w.RawID(e.ent.member))
+		elemsSym := "ptr null"
+		if len(ai.Elems) > 0 {
+			elemsSym = "ptr @" + annoElemsSym(key)
+			var eb strings.Builder
+			fmt.Fprintf(&eb, "@%s = internal global [%d x %%jc_anno_elem] [", annoElemsSym(key), len(ai.Elems))
+			for j, el := range ai.Elems {
+				if j > 0 {
+					eb.WriteString(", ")
+				}
+				fmt.Fprintf(&eb, "%%jc_anno_elem { ptr @raw.%d, ptr @raw.%d, i32 %d, i32 0 }",
+					w.RawID(el.name), w.RawID(el.retDesc), el.off)
+			}
+			eb.WriteString("]")
+			m.AddGlobal(eb.String())
 		}
-		fmt.Fprintf(&sb, "%%jc_annotation { ptr @%s, %s, i32 %d, ptr @%s, ptr @%s }",
-			classSym(e.ent.owner.Name), member, e.ent.kind,
-			classSym(e.ai.Iface.Name), e.fn)
+		container := "ptr null"
+		if ai.Container != "" {
+			if ci := w.Classes[ai.Container]; ci != nil && ci.CF != nil {
+				container = "ptr @" + classSym(ci.Name)
+			}
+		}
+		fmt.Fprintf(&tb, "%%jc_anno_type { ptr @%s, ptr @%s, %s, i32 %d, i32 %d, %s }",
+			classSym(ai.Iface.Name), classSym(ai.Class.Name), container, ai.Retention, len(ai.Elems), elemsSym)
 	}
-	sb.WriteString("]")
-	m.AddGlobal(sb.String())
-	return "@jc_annotations", len(entries)
+	tb.WriteString("]")
+	m.AddGlobal(tb.String())
+	return annoSym, annoCount, "@jc_anno_types", len(keys)
 }
 
-// annoValueIR materialises one element value as an i64 SSA value.
-func (w *World) annoValueIR(b *llvm.Block, v annoVal) string {
+func annoElemsSym(name string) string { return "ANE_" + mangle(name) }
+
+// emitAnnoObject emits code constructing one synthetic annotation instance and
+// recursively materialises nested annotations, arrays, enums and classes.
+func (w *World) emitAnnoObject(b *llvm.Block, ai *annoInstance, a annotation, visiting map[*annoInstance]bool) string {
+	alloc := b.Call("ptr", "@jc_alloc", llvm.Arg{Type: "ptr", Val: "@" + classSym(ai.Class.Name)})
+	obj := b.Cast("ptrtoint", "ptr", "i64", alloc)
+	defaults := map[string]annoVal{}
+	if ai.Iface.CF != nil {
+		for _, mref := range ai.Iface.CF.Methods {
+			if v, ok := annoDefault(ai.Iface.CF, mref); ok {
+				defaults[mref.Name] = v
+			}
+		}
+	}
+	for _, el := range ai.Elems {
+		v, ok := a.Elems[el.name]
+		if !ok {
+			v, ok = defaults[el.name]
+		}
+		val := "0"
+		if ok {
+			val = w.emitAnnoValue(b, el.retDesc, v, visiting)
+		}
+		p := b.GEP1("i8", alloc, fmt.Sprint(el.off))
+		b.Store("i64", val, p)
+	}
+	return obj
+}
+
+func (w *World) emitAnnoValue(b *llvm.Block, desc string, v annoVal, visiting map[*annoInstance]bool) string {
 	switch v.kind {
 	case 's':
 		id := w.StrID(v.str)
 		return b.Load("i64", fmt.Sprintf("@str.%d", id))
 	case 'c':
 		desc := v.str
-		name := desc
-		if strings.HasPrefix(desc, "L") && strings.HasSuffix(desc, ";") {
-			name = desc[1 : len(desc)-1]
-		} else if strings.HasPrefix(desc, "[") {
-			name = desc
-		}
-		if ci := w.mustClass(name); ci != nil {
+		if ci := w.classForDesc(desc); ci != nil {
 			return b.Cast("ptrtoint", "ptr", "i64", "@"+classSym(ci.Name))
 		}
 		return "0"
+	case 'e':
+		owner := descClassName(v.str)
+		ci := w.mustClass(owner)
+		if ci == nil {
+			return "0"
+		}
+		if names, ok := builtinEnumNames[owner]; ok {
+			which := 0
+			if owner == "java/lang/annotation/ElementType" {
+				which = 1
+			}
+			ord := 0
+			for i, n := range names {
+				if n == v.enumName {
+					ord = i
+					break
+				}
+			}
+			return b.Call("i64", "@jc_anno_enum_of", llvm.Arg{Type: "i32", Val: fmt.Sprint(which)},
+				llvm.Arg{Type: "i32", Val: fmt.Sprint(ord)})
+		}
+		key := v.enumName + v.str
+		sf := ci.Statics[key]
+		if sf == nil {
+			return "0"
+		}
+		if ci.CF != nil {
+			b.CallVoid("@jc_ensure_class", llvm.Arg{Type: "ptr", Val: "@" + classSym(ci.Name)})
+		}
+		return b.Load("i64", "@"+sf.Sym)
+	case '@':
+		if v.nested == nil {
+			return "0"
+		}
+		nestedIface := w.mustClass(v.nested.Type)
+		if nestedIface == nil || nestedIface.CF == nil {
+			return "0"
+		}
+		ai := w.annoInstanceFor(nestedIface)
+		if visiting[ai] {
+			return "0"
+		}
+		visiting[ai] = true
+		defer delete(visiting, ai)
+		return w.emitAnnoObject(b, ai, *v.nested, visiting)
+	case '[':
+		elemDesc := strings.TrimPrefix(desc, "[")
+		arrayDesc := desc
+		if !strings.HasPrefix(arrayDesc, "[") {
+			arrayDesc = "[" + elemDesc
+		}
+		ci := w.classForDesc(arrayDesc)
+		if ci == nil {
+			return "0"
+		}
+		elemSize := 8
+		kind := int64(5) // JC_EL_REF
+		switch elemDesc {
+		case "Z":
+			elemSize, kind = 1, 8
+		case "B":
+			elemSize, kind = 1, 0
+		case "C":
+			elemSize, kind = 2, 1
+		case "S":
+			elemSize, kind = 2, 2
+		case "I":
+			elemSize, kind = 4, 3
+		case "J":
+			elemSize, kind = 8, 4
+		case "F":
+			elemSize, kind = 4, 6
+		case "D":
+			elemSize, kind = 8, 7
+		}
+		arrPtr := b.Call("ptr", "@jc_newarray", llvm.Arg{Type: "ptr", Val: "@" + classSym(ci.Name)},
+			llvm.Arg{Type: "i32", Val: fmt.Sprint(len(v.arr))}, llvm.Arg{Type: "i32", Val: fmt.Sprint(elemSize)})
+		for i, item := range v.arr {
+			val := w.emitAnnoValue(b, elemDesc, item, visiting)
+			b.CallVoid("@jc_arr_store", llvm.Arg{Type: "ptr", Val: arrPtr},
+				llvm.Arg{Type: "i32", Val: fmt.Sprint(i)}, llvm.Arg{Type: "i64", Val: val},
+				llvm.Arg{Type: "i32", Val: fmt.Sprint(kind)})
+		}
+		return b.Cast("ptrtoint", "ptr", "i64", arrPtr)
 	}
 	return fmt.Sprint(v.i)
+}
+
+func (w *World) classForDesc(desc string) *ClassInfo {
+	if strings.HasPrefix(desc, "L") && strings.HasSuffix(desc, ";") {
+		return w.mustClass(desc[1 : len(desc)-1])
+	}
+	if strings.HasPrefix(desc, "[") {
+		return w.mustClass(desc)
+	}
+	switch desc {
+	case "Z":
+		return w.mustClass("boolean")
+	case "B":
+		return w.mustClass("byte")
+	case "C":
+		return w.mustClass("char")
+	case "S":
+		return w.mustClass("short")
+	case "I":
+		return w.mustClass("int")
+	case "J":
+		return w.mustClass("long")
+	case "F":
+		return w.mustClass("float")
+	case "D":
+		return w.mustClass("double")
+	case "V":
+		return w.mustClass("void")
+	}
+	return nil
+}
+
+// emitTypeTree emits one root type tree as LLVM globals and returns the node
+// table symbol. Edges are stored as a flat i32 index array referenced by each
+// node.
+func (w *World) emitTypeTree(m *llvm.Module, root *typeNode, seq int) string {
+	if root == nil {
+		root = &typeNode{Kind: typeNodeClass, Name: "java/lang/Object", Desc: "Ljava/lang/Object;"}
+	}
+	var nodes []*typeNode
+	seen := map[*typeNode]int{}
+	var add func(*typeNode) int
+	add = func(n *typeNode) int {
+		if n == nil {
+			return -1
+		}
+		if idx, ok := seen[n]; ok {
+			return idx
+		}
+		idx := len(nodes)
+		seen[n] = idx
+		nodes = append(nodes, n)
+		switch n.Kind {
+		case typeNodeArray:
+			add(n.Elem)
+		case typeNodeParam:
+			add(n.Owner)
+			for _, a := range n.Args {
+				add(a)
+			}
+		case typeNodeVar:
+			for _, b := range n.Bounds {
+				add(b)
+			}
+		case typeNodeWildcard:
+			for _, b := range n.Bounds {
+				add(b)
+			}
+		}
+		return idx
+	}
+	add(root)
+	// Build edges grouped per node: type args then bounds. Node stores starts.
+	argStart := make([]int, len(nodes))
+	argCount := make([]int, len(nodes))
+	boundStart := make([]int, len(nodes))
+	boundCount := make([]int, len(nodes))
+	var edges []int
+	for i, n := range nodes {
+		argStart[i] = len(edges)
+		if n.Kind == typeNodeParam {
+			for _, a := range n.Args {
+				edges = append(edges, seen[a])
+				argCount[i]++
+			}
+		}
+		boundStart[i] = len(edges)
+		if n.Kind == typeNodeVar || n.Kind == typeNodeWildcard {
+			for _, b := range n.Bounds {
+				edges = append(edges, seen[b])
+				boundCount[i]++
+			}
+		}
+	}
+	edgesSym := "ptr null"
+	if len(edges) > 0 {
+		edgesSym = fmt.Sprintf("ptr @jc_tedges.%d", seq)
+		var eb strings.Builder
+		fmt.Fprintf(&eb, "@jc_tedges.%d = internal global [%d x i32] [", seq, len(edges))
+		for i, e := range edges {
+			if i > 0 {
+				eb.WriteString(", ")
+			}
+			fmt.Fprintf(&eb, "i32 %d", e)
+		}
+		eb.WriteString("]")
+		m.AddGlobal(eb.String())
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "@jc_tnodes.%d = internal global [%d x %%jc_type_node] [", seq, len(nodes))
+	for i, n := range nodes {
+		if i > 0 {
+			sb.WriteString(", ")
+		}
+		flags := 0
+		if n.Kind == typeNodeWildcard && n.Lower {
+			flags = 1
+		}
+		name := "ptr null"
+		if n.Name != "" {
+			name = fmt.Sprintf("ptr @raw.%d", w.RawID(n.Name))
+		}
+		desc := "ptr null"
+		if n.Desc != "" {
+			desc = fmt.Sprintf("ptr @raw.%d", w.RawID(n.Desc))
+		}
+		owner, comp := -1, -1
+		if n.Kind == typeNodeVar {
+			owner = n.ParamKind
+			comp = n.ParamIndex
+		} else {
+			if n.Owner != nil {
+				owner = seen[n.Owner]
+			}
+			if n.Elem != nil {
+				comp = seen[n.Elem]
+			}
+		}
+		fmt.Fprintf(&sb, "%%jc_type_node { i32 %d, i32 %d, %s, %s, %s, i32 %d, i32 %d, i32 %d, i32 %d, i32 %d, i32 %d }",
+			n.Kind, flags, name, desc, edgesSym, owner, comp, argStart[i], argCount[i], boundStart[i], boundCount[i])
+	}
+	sb.WriteString("]")
+	m.AddGlobal(sb.String())
+	return fmt.Sprintf("@jc_tnodes.%d", seq)
+}
+
+// EmitAnnotatedTypeTable emits AnnotatedType root metadata for classes,
+// fields and methods (including generic type trees parsed from signatures).
+func (w *World) EmitAnnotatedTypeTable(m *llvm.Module) (string, int) {
+	type rootEntry struct {
+		owner   *ClassInfo
+		member  string
+		desc    string
+		context int32
+		index   int32
+		nodes   string
+	}
+	var roots []rootEntry
+	seq := 0
+	addRoot := func(ci *ClassInfo, member, desc string, context, index int32, n *typeNode) {
+		sym := w.emitTypeTree(m, n, seq)
+		seq++
+		roots = append(roots, rootEntry{owner: ci, member: member, desc: desc, context: context, index: index, nodes: sym})
+	}
+	objectNode := func() *typeNode {
+		return &typeNode{Kind: typeNodeClass, Name: "java/lang/Object", Desc: "Ljava/lang/Object;"}
+	}
+	for _, name := range w.Order {
+		ci := w.Classes[name]
+		if ci == nil || ci.CF == nil {
+			continue
+		}
+		cf := ci.CF
+		var classVars map[string]typeVarInfo
+		var super *typeNode
+		var ifaces []*typeNode
+		if cf.Signature != "" {
+			s, ins, vars := parseClassSignature(cf.Signature)
+			classVars = vars
+			super = attachVarBounds(s, classVars, 1)
+			for _, in := range ins {
+				ifaces = append(ifaces, attachVarBounds(in, classVars, 1))
+			}
+		}
+		if super == nil && cf.SuperName != "" {
+			super = &typeNode{Kind: typeNodeClass, Name: cf.SuperName, Desc: "L" + cf.SuperName + ";"}
+		}
+		if len(ifaces) == 0 {
+			for _, in := range cf.Interfaces {
+				ifaces = append(ifaces, &typeNode{Kind: typeNodeClass, Name: in, Desc: "L" + in + ";"})
+			}
+		}
+		if cf.Name != "java/lang/Object" && !cf.IsInterface() && cf.SuperName != "" {
+			if super == nil {
+				super = objectNode()
+			}
+			addRoot(ci, "", "", 0x10, 65535, super)
+		}
+		for i, in := range ifaces {
+			if in == nil {
+				in = objectNode()
+			}
+			addRoot(ci, "", "", 0x10, int32(i), in)
+		}
+		for _, f := range cf.Fields {
+			tree := fieldTypeTree(f)
+			if classVars != nil {
+				tree = attachVarBounds(tree, classVars, 1)
+			}
+			addRoot(ci, f.Name, f.Descriptor, 0x13, 0, tree)
+		}
+		for _, meth := range cf.Methods {
+			if meth.Name == "<clinit>" {
+				continue
+			}
+			mt := methodTypeTrees(meth, cf.Name)
+			if classVars != nil {
+				for i := range mt.Params {
+					mt.Params[i] = attachVarBounds(mt.Params[i], classVars, 1)
+				}
+				if mt.Return != nil {
+					mt.Return = attachVarBounds(mt.Return, classVars, 1)
+				}
+			}
+			if mt.Return != nil {
+				addRoot(ci, meth.Name, meth.Descriptor, 0x14, 0, mt.Return)
+			}
+			for i, p := range mt.Params {
+				addRoot(ci, meth.Name, meth.Descriptor, 0x16, int32(i), p)
+			}
+			// Non-static methods and constructors have a receiver type.
+			if meth.AccessFlags&classfile.AccStatic == 0 {
+				addRoot(ci, meth.Name, meth.Descriptor, 0x15, 0,
+					&typeNode{Kind: typeNodeClass, Name: cf.Name, Desc: "L" + cf.Name + ";"})
+			}
+			throws := mt.Throws
+			if len(throws) == 0 {
+				for _, ex := range meth.Exceptions {
+					throws = append(throws, &typeNode{Kind: typeNodeClass, Name: ex, Desc: "L" + ex + ";"})
+				}
+			}
+			for i, ex := range throws {
+				addRoot(ci, meth.Name, meth.Descriptor, 0x17, int32(i), ex)
+			}
+		}
+	}
+	if len(roots) == 0 {
+		return "", 0
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "@jc_annotated_roots = internal global [%d x %%jc_annotated_root] [", len(roots))
+	for i, r := range roots {
+		if i > 0 {
+			sb.WriteString(", ")
+		}
+		member := "ptr null"
+		if r.member != "" {
+			member = fmt.Sprintf("ptr @raw.%d", w.RawID(r.member))
+		}
+		desc := "ptr null"
+		if r.desc != "" {
+			desc = fmt.Sprintf("ptr @raw.%d", w.RawID(r.desc))
+		}
+		fmt.Fprintf(&sb, "%%jc_annotated_root { ptr @%s, %s, %s, i32 %d, i32 %d, ptr %s }",
+			classSym(r.owner.Name), member, desc, r.context, r.index, r.nodes)
+	}
+	sb.WriteString("]")
+	m.AddGlobal(sb.String())
+	return "@jc_annotated_roots", len(roots)
 }

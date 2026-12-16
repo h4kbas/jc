@@ -612,15 +612,22 @@ unmarked=true present=false
 field=field level=9 present=true
 ```
 
-The compiler parses `RuntimeVisibleAnnotations` on classes, methods and fields,
-loads the annotation interfaces, and generates one synthetic implementation per
-annotation type with a field per element and field-returning accessors plus
-`annotationType()`. A factory per occurrence fills the instance with declared
-values or the `AnnotationDefault` fallback (strings, primitives, `Class`
-constants and enum names; arrays and nested annotations are skipped). The
-runtime table maps `(kind, owner, member, annotation class)` to the factory and
-backs `getAnnotation`/`isAnnotationPresent`/`getAnnotations`.
-`TestCorpus/AnnotationBasics` compares with HotSpot.
+The compiler parses `RuntimeVisibleAnnotations`, `RuntimeInvisibleAnnotations`
+and both type-annotation attributes on classes, fields and methods, tracks the
+annotation type's `@Retention` (defaulting to CLASS) and `@Repeatable`
+container in metadata, and generates one synthetic implementation per annotation
+type with a field per element, field-returning accessors and `annotationType()`.
+A factory per occurrence fills the instance with declared values or the
+`AnnotationDefault` fallback, including primitives, strings, classes, enum
+constants, arrays and nested annotations. The runtime table records declaration
+and type-use entries with retention, target/type-path keys, and filters
+reflection to RUNTIME entries; `getAnnotationsByType` expands repeatable
+containers. Generic signatures are lowered into a type-node graph backing
+`AnnotatedType`, `AnnotatedArrayType`, `AnnotatedParameterizedType`,
+`AnnotatedTypeVariable` and `AnnotatedWildcardType` reflection on classes,
+fields, method/constructor parameters, return types, receivers, throws clauses
+and supertypes. `TestCorpus/AnnotationBasics` and
+`TestCorpus/AnnotationAdvanced` compare with HotSpot.
 
 ## HTTP client and InetAddress (W6)
 

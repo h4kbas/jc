@@ -83,6 +83,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/ScannerBasics.java` | 1 class | Java 8 | exact stdout | `Scanner` over strings/files, custom delimiter, typed tokens |
 | `testdata/corpus/ProxyBasics.java` | 5 classes | Java 8 | exact stdout | `Proxy.newProxyInstance`, `InvocationHandler`, argument boxing, `isProxyClass`, `getInvocationHandler` |
 | `testdata/corpus/AnnotationBasics.java` | 6 classes | Java 8 | exact stdout | `@Retention(RUNTIME)` annotations on class/method/field, defaults, `annotationType()` |
+| `testdata/corpus/AnnotationAdvanced.java` | 14 classes | Java 8 | exact stdout | repeatable containers, retention metadata, arrays/nested values, `TYPE_USE`, `AnnotatedType`/generic type reflection |
 | `testdata/corpus/SealedPatterns.java` | 7 classes | Java 17 | exact stdout | sealed interfaces/classes, `PermittedSubclasses`, `Class.isSealed`/`getPermittedSubclasses`, `instanceof` patterns |
 | `testdata/corpus/SwitchPatterns.java` | 9 classes | Java 21 | exact stdout | switch patterns with guards, `null`, records/deconstruction, enum and boxed switch, `SwitchBootstraps` |
 | `internal/e2e/TestModernRelease` | 3 classes | Java 17 | exact stdout | text blocks, switch expressions, records (generated `toString`/`equals`/`hashCode`) |
@@ -287,8 +288,12 @@ Runtime classes:
   boxed argument array), runtime annotations (`getAnnotation`,
   `isAnnotationPresent`, `getAnnotations`/`getDeclaredAnnotations` on `Class`,
   `Method`, `Constructor` and `Field`; `RetentionPolicy.RUNTIME` values of
-  string, primitive, `Class` and enum types; declared values fall back to
-  `AnnotationDefault`),
+  string, primitive, `Class`, enum, array and nested annotation types; declared
+  values fall back to `AnnotationDefault`; repeatable container unwrapping via
+  `getAnnotationsByType`; CLASS/SOURCE retained annotations stay out of runtime
+  metadata; `TYPE_USE` annotations and `AnnotatedType`/`AnnotatedArrayType`/
+  `AnnotatedParameterizedType`/`AnnotatedTypeVariable`/`AnnotatedWildcardType`
+  reflection including generic signatures and `ParameterizedType`/`TypeVariable`),
   `Class.newInstance`, `getSimpleName`, `Modifier` bit tests; reflective
   member access triggers class initialisation like the JVM does. Declaring a
   program that uses reflection makes every compiled method a reachability
