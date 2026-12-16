@@ -43,6 +43,7 @@ fallback that makes 100% coverage achievable.
 | Resources and `ServiceLoader` | done (W5/W3: classpath resources embedded at compile time, `getResourceAsStream`, `java.util.Properties`, `ServiceLoader` from `META-INF/services`) |
 | Concurrency primitives | done (W2 follow-up: `Executors` pools, `ExecutorService`/`Future`/`CountDownLatch`, `CompletableFuture` chains, atomics, `ReentrantLock`/`ReadWriteLock`, `ThreadLocal`, `TimeUnit`, `ConcurrentHashMap`, `ConcurrentLinkedQueue`) |
 | Networking (first slice) | done (W6: `Socket`/`ServerSocket` TCP, socket streams, timeouts, `InetAddress`, `URL`/`HttpURLConnection` HTTP/1.1 client with redirects, proxies, error streams and chunked/fixed streaming uploads; no TLS) |
+| Full `java.net` surface | done (W6: `URI` parsing/normalization/resolve/relativize, `IDN`, file/jar/jrt URL handlers and `URLConnection` subclasses, `Authenticator` Basic auth, `CookieHandler`/`CookieManager`/`HttpCookie`/`CookieStore`/`CookiePolicy`, `ProxySelector`, IPv4/IPv6 `InetAddress` and sockets, `NetworkInterface`/`InterfaceAddress`) |
 | `java.nio` basics | done (W3/W4: `Path`/`Paths`/`Files` read-write, `Charset`/`StandardCharsets`, `ByteBuffer` primitives + byte order, `Base64`) |
 | Binary streams | done (W3: `ByteArrayInputStream`/`OutputStream`, `DataInputStream`/`OutputStream` primitives + `writeUTF`, buffered streams) |
 | `Random`, `Scanner` | done (W4: JVM-compatible `java.util.Random` LCG and `Math.random`; `java.util.Scanner` over strings/files with delimiters) |

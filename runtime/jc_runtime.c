@@ -704,6 +704,8 @@ static int builtin_implements(jc_class *k, jc_class *iface) {
   if (strcmp(c, "java/util/HashSet") == 0 || strcmp(c, "java/util/LinkedHashSet") == 0) {
     return set || coll || iter;
   }
+  if (strcmp(c, "jc/CookieStoreImpl") == 0 && strcmp(i, "java/net/CookieStore") == 0) return 1;
+  if (strcmp(c, "jc/CookiePolicyImpl") == 0 && strcmp(i, "java/net/CookiePolicy") == 0) return 1;
   if (strcmp(c, "java/lang/String") == 0) return seq || cmpable;
   if (strcmp(c, "java/lang/StringBuilder") == 0 || strcmp(c, "java/lang/StringBuffer") == 0) return seq;
   if (strcmp(c, "java/lang/Integer") == 0 || strcmp(c, "java/lang/Long") == 0 ||
@@ -4109,9 +4111,17 @@ int64_t jc_obj_toString(int64_t o) {
   }
   if (strcmp(obj->klass->name, "java/nio/file/Path") == 0) return jc_path_toString(o);
   if (strcmp(obj->klass->name, "java/net/URL") == 0) return jc_url_toString(o);
-  if (strcmp(obj->klass->name, "java/net/InetAddress") == 0) return jc_inet_toString(o);
+  if (strcmp(obj->klass->name, "java/net/URI") == 0) return jc_uri_toString(o);
+  if (strcmp(obj->klass->name, "java/net/InetAddress") == 0 ||
+      strcmp(obj->klass->name, "java/net/Inet4Address") == 0 ||
+      strcmp(obj->klass->name, "java/net/Inet6Address") == 0) return jc_inet_toString(o);
   if (strcmp(obj->klass->name, "java/net/Proxy") == 0) return jc_proxy_toString(o);
   if (strcmp(obj->klass->name, "java/net/InetSocketAddress") == 0) return jc_isaddr_toString(o);
+  if (strcmp(obj->klass->name, "java/net/HttpCookie") == 0) return jc_httpcookie_toString(o);
+  if (strcmp(obj->klass->name, "java/net/NetworkInterface") == 0)
+    return jc_networkinterface_toString(o);
+  if (strcmp(obj->klass->name, "java/net/InterfaceAddress") == 0)
+    return jc_interfaceaddress_toString(o);
   if (strcmp(obj->klass->name, "java/time/Month") == 0) return jc_month_name(o);
   if (strcmp(obj->klass->name, "java/time/DayOfWeek") == 0) return jc_dow_name(o);
   // vtable slot 0 is reserved for toString.

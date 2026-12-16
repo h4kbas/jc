@@ -1190,6 +1190,67 @@ int32_t jc_zipfile_size(int64_t o) { return zipfile_of(o)->count; }
 
 int64_t jc_zipfile_getName(int64_t o) { return zipfile_of(o)->name; }
 
+static char *zip_to_utf8(int64_t s) {
+  if (s == 0) return NULL;
+  jc_string *str = (jc_string *)(intptr_t)s;
+  char *out = (char *)GC_MALLOC((size_t)str->length * 3 + 1);
+  size_t n = 0;
+  for (int32_t i = 0; i < str->length; i++) {
+    uint32_t c = str->chars[i];
+    if (c < 0x80) {
+      out[n++] = (char)c;
+    } else if (c < 0x800) {
+      out[n++] = (char)(0xC0 | (c >> 6));
+      out[n++] = (char)(0x80 | (c & 0x3F));
+    } else {
+      out[n++] = (char)(0xE0 | (c >> 12));
+      out[n++] = (char)(0x80 | ((c >> 6) & 0x3F));
+      out[n++] = (char)(0x80 | (c & 0x3F));
+    }
+  }
+  out[n] = '\0';
+  return out;
+}
+
+int64_t jc_jar_entry_for(int64_t jarObj, int64_t nameStr) {
+  jc_zipfile *z = zipfile_of(jarObj);
+  if (nameStr == 0) return 0;
+  for (int32_t i = 0; i < z->count; i++) {
+    if (jc_str_equals(z->entries[i]->name, nameStr)) {
+      jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/util/jar/JarEntry"));
+      *(zip_entry **)((char *)o + 8) = z->entries[i];
+      return (int64_t)(intptr_t)o;
+    }
+  }
+  return 0;
+}
+
+int64_t jc_zip_read_entry_bytes(int64_t pathStr, int64_t entryStr) {
+  if (pathStr == 0 || entryStr == 0) jc_throw_null();
+  char *path = zip_to_utf8(pathStr);
+  int32_t len = 0;
+  uint8_t *arc = read_file_bytes(path, &len);
+  /* JMOD files carry a four-byte magic header before the zip payload. */
+  if (len >= 4 && arc[0] == 'J' && arc[1] == 'M') {
+    arc += 4;
+    len -= 4;
+  }
+  zip_entry **entries = NULL;
+  int32_t count = 0;
+  zip_parse(&entries, &count, arc, len);
+  for (int32_t i = 0; i < count; i++) {
+    if (jc_str_equals(entries[i]->name, entryStr)) {
+      zip_entry_unpack(entries[i]);
+      if (entries[i]->plain == NULL) return 0;
+      jc_array *a = (jc_array *)jc_newarray(jc_class_for_name("[B"), entries[i]->plainLen, 1);
+      if (entries[i]->plainLen > 0)
+        memcpy(a->data, entries[i]->plain, (size_t)entries[i]->plainLen);
+      return (int64_t)(intptr_t)a;
+    }
+  }
+  return 0;
+}
+
 int64_t jc_zipfile_getEntry(int64_t o, int64_t name) {
   jc_zipfile *z = zipfile_of(o);
   if (name == 0) return 0;

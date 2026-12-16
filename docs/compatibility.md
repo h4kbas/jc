@@ -331,6 +331,24 @@ Runtime classes:
   `https.*` properties), `usingProxy`,
   `InetAddress.getByName`/`getLocalHost`/`getHostAddress`/
   `isLoopbackAddress`, `Socket(InetAddress,int)`
+- Full `java.net` surface: `java.net.URI` (all constructors, component
+  getters/raw and decoded forms, `normalize`, `resolve`, `relativize`,
+  `parseServerAuthority`, `toURL`, `toASCIIString`, `equals`/`hashCode`/
+  `compareTo`, `URISyntaxException` accessors); URL handlers for `file:`
+  (`FileURLConnection`), `jar:` (`JarURLConnection` with `getJarFileURL`/
+  `getEntryName`/`getJarFile`/`getJarEntry`) and `jrt:`
+  (`JavaRuntimeURLConnection` reading JDK modules), plus `URL.toURI`/
+  `toExternalForm`/`getUserInfo` and `File.toURI`/`toURL`/`Path.toUri`;
+  `Authenticator`/`PasswordAuthentication` with Basic HTTP auth, request
+  context getters and credential caching; `CookieHandler`/`CookieManager`/
+  `HttpCookie`/`CookieStore`/`CookiePolicy` with HTTP cookie request/response
+  integration; `ProxySelector` (`getDefault`/`setDefault`/`of`/`select`/
+  `connectFailed`) used by the HTTP client alongside system properties;
+  `IDN.toASCII`/`toUnicode` punycode; IPv4/IPv6 `InetAddress`/`Inet4Address`/
+  `Inet6Address` (`getByAddress`, `getAllByName`, `getAddress`, local/any/
+  link/site/multicast predicates), IPv6 URL/InetSocketAddress/Socket/
+  ServerSocket/DatagramSocket; `NetworkInterface` and `InterfaceAddress`
+  enumeration/accessors
 - Networking: `Socket(String,int)`, `ServerSocket(int[,backlog])`, `accept`,
   `getInputStream`/`getOutputStream` (share `java.io` readers/writers),
   `getPort`/`getLocalPort`, `setSoTimeout`, `close`, `isClosed`

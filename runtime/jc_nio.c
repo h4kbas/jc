@@ -450,7 +450,7 @@ int64_t jc_path_resolve_str(int64_t p, int64_t other) {
 }
 int64_t jc_path_resolve_path(int64_t p, int64_t other) { return jc_path_resolve_str(p, path_str(other)); }
 int32_t jc_path_isAbsolute(int64_t p) { return to_utf8(path_str(p))[0] == '/'; }
-int64_t jc_path_toUri(int64_t p) { return path_str(p); }
+int64_t jc_path_toUri(int64_t p) { return jc_file_toURI(jc_path_toFile(p)); }
 
 /* --------------------------------------------------------------- Files */
 
