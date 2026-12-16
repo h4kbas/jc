@@ -65,6 +65,12 @@ public class LoggingFull {
     try { Level.parse("NOPE"); } catch (Exception e) {
       System.out.println("badlevel=" + e.getClass().getSimpleName());
     }
+    try { Level.parse(" 800"); System.out.println("space=ok"); } catch (Exception e) {
+      System.out.println("space=" + e.getClass().getSimpleName());
+    }
+    try { Level.parse("800 "); System.out.println("trail=ok"); } catch (Exception e) {
+      System.out.println("trail=" + e.getClass().getSimpleName());
+    }
 
     LogRecord r = new LogRecord(Level.WARNING, "hello {0} {1}");
     r.setLoggerName("x.y"); r.setSourceClassName("C"); r.setSourceMethodName("m");
@@ -198,6 +204,18 @@ public class LoggingFull {
     System.out.println("cfgLog=" + cfgLog.getLevel() + "|" + cfgLog.getHandlers().length + "|" +
         cfgLog.getUseParentHandlers());
 
+    try { new FileHandler("x.log", -1, 1); System.out.println("limit=ok"); } catch (Exception e) {
+      System.out.println("limit=" + e.getClass().getSimpleName());
+    }
+    try { new FileHandler("x.log", 0, 0); System.out.println("count=ok"); } catch (Exception e) {
+      System.out.println("count=" + e.getClass().getSimpleName());
+    }
+    try { new FileHandler("x.log", 0, 0, true); System.out.println("countAppend=ok"); } catch (Exception e) {
+      System.out.println("countAppend=" + e.getClass().getSimpleName());
+    }
+    try { new FileHandler("x.log", -1L, 1, true); System.out.println("limitLong=ok"); } catch (Exception e) {
+      System.out.println("limitLong=" + e.getClass().getSimpleName());
+    }
     new File("logcheck.log").delete(); new File("logcheck.log.lck").delete();
     FileHandler fh = new FileHandler("logcheck.log", true);
     fh.setFormatter(new Formatter() {

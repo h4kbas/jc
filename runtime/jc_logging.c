@@ -3,6 +3,7 @@
 #include "jc.h"
 
 #include <ctype.h>
+#include <errno.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -319,13 +320,23 @@ int64_t jc_level_parse(int64_t nameObj) {
   char *name = to_utf8(nameObj);
   int64_t found = find_level_by_name(name);
   if (found != 0) return found;
-  char *end = NULL;
-  long v = strtol(name, &end, 10);
-  if (end != name && end != NULL && *end == '\0' && v >= -2147483647L - 1 && v <= 2147483647L) {
-    found = find_level_by_value((int)v);
-    if (found != 0) return found;
-    int64_t lv = make_level(name, (int)v, NULL, 1);
-    return lv;
+  const char *p = name;
+  if (*p == '+' || *p == '-') p++;
+  int numeric = *p != '\0';
+  for (const char *q = p; *q != '\0'; q++) {
+    if (*q < '0' || *q > '9') { numeric = 0; break; }
+  }
+  if (numeric) {
+    errno = 0;
+    char *end = NULL;
+    long v = strtol(name, &end, 10);
+    if (errno == 0 && end != name && end != NULL && *end == '\0' &&
+        v >= -2147483647L - 1 && v <= 2147483647L) {
+      found = find_level_by_value((int)v);
+      if (found != 0) return found;
+      int64_t lv = make_level(name, (int)v, NULL, 1);
+      return lv;
+    }
   }
   char msg[256];
   snprintf(msg, sizeof msg, "Bad level \"%s\"", name);
@@ -1861,6 +1872,10 @@ static int choose_unique(const char *pat, int append) {
 }
 
 static void filehandler_common_init(int64_t o, int64_t pattern, int64_t limit, int32_t count, int32_t append) {
+  if (limit < 0 || count < 1) {
+    throw_exc("java/lang/IllegalArgumentException", "Invalid FileHandler limits");
+    return;
+  }
   handler_prepare(o, HK_FILE);
   jc_log_handler_state *h = handler_of(o);
   h->level = jc_level_const(LVL_ALL);
@@ -1911,10 +1926,6 @@ void jc_filehandler_init_pattern_limit_count_append(int64_t o, int64_t pattern, 
   filehandler_common_init(o, pattern, limit, count, append);
 }
 void jc_filehandler_init_pattern_long_count_append(int64_t o, int64_t pattern, int64_t limit, int32_t count, int32_t append) {
-  if (limit < 0 || count < 1) {
-    throw_exc("java/lang/IllegalArgumentException", "Invalid FileHandler limits");
-    return;
-  }
   filehandler_common_init(o, pattern, limit, count, append);
 }
 
