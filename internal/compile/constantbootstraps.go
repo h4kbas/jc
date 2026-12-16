@@ -281,6 +281,9 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 				llvm.Arg{Type: "i32", Val: parts[3]}), nil
 		}
 	}
+	if strings.HasPrefix(kind, "ser_const_") {
+		return kind[len("ser_const_"):], nil
+	}
 	if strings.HasPrefix(kind, "month_") {
 		return l.callRet("i64", "jc_month_of", llvm.Arg{Type: "i32", Val: kind[6:]}), nil
 	}

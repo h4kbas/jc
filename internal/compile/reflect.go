@@ -42,11 +42,18 @@ func (w *World) EmitReflectTables(m *llvm.Module) (string, int) {
 		}
 		var ms []reflectMethod
 		for _, cfm := range ci.CF.Methods {
-			if cfm.Code == nil || cfm.Name == "<clinit>" {
+			if cfm.Name == "<clinit>" {
 				continue
 			}
 			mi := ci.Methods[cfm.Name+cfm.Descriptor]
-			if mi == nil || !w.IsReached(mi.Sym) {
+			if mi == nil {
+				continue
+			}
+			abstract := cfm.AccessFlags&classfile.AccAbstract != 0
+			if cfm.Code == nil && !abstract {
+				continue
+			}
+			if cfm.Code != nil && !w.IsReached(mi.Sym) {
 				continue
 			}
 			pcount := len(mi.Sig.Params)
@@ -54,8 +61,12 @@ func (w *World) EmitReflectTables(m *llvm.Module) (string, int) {
 			if !static {
 				pcount++
 			}
+			sym := ""
+			if cfm.Code != nil {
+				sym = mi.Sym
+			}
 			ms = append(ms, reflectMethod{
-				ci: ci, name: cfm.Name, desc: cfm.Descriptor, sym: mi.Sym,
+				ci: ci, name: cfm.Name, desc: cfm.Descriptor, sym: sym,
 				access: cfm.AccessFlags, ctor: cfm.Name == "<init>", static: static, pcount: pcount,
 			})
 		}
@@ -113,8 +124,12 @@ func (w *World) EmitReflectTables(m *llvm.Module) (string, int) {
 				if rm.ctor {
 					ctor = 1
 				}
-				fmt.Fprintf(&mb, "%%jc_reflect_method { ptr @raw.%d, ptr @raw.%d, ptr @%s, i32 %d, i32 %d, i32 %d }",
-					w.RawID(rm.name), w.RawID(rm.desc), rm.sym, rm.access, rm.pcount, ctor)
+				fn := "ptr null"
+				if rm.sym != "" {
+					fn = "ptr @" + rm.sym
+				}
+				fmt.Fprintf(&mb, "%%jc_reflect_method { ptr @raw.%d, ptr @raw.%d, %s, i32 %d, i32 %d, i32 %d }",
+					w.RawID(rm.name), w.RawID(rm.desc), fn, rm.access, rm.pcount, ctor)
 			}
 			mb.WriteString("]")
 			m.AddGlobal(mb.String())
