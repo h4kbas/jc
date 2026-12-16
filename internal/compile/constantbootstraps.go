@@ -380,6 +380,15 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 	if strings.HasPrefix(kind, "dow_") {
 		return l.callRet("i64", "jc_dow_of", llvm.Arg{Type: "i32", Val: kind[4:]}), nil
 	}
+	if strings.HasPrefix(kind, "level_") {
+		return l.callRet("i64", "jc_level_const", llvm.Arg{Type: "i32", Val: kind[6:]}), nil
+	}
+	if strings.HasPrefix(kind, "cf_") {
+		return l.callRet("i64", "jc_chronofield_of", llvm.Arg{Type: "i32", Val: kind[3:]}), nil
+	}
+	if strings.HasPrefix(kind, "cu_") {
+		return l.callRet("i64", "jc_chronounit_of", llvm.Arg{Type: "i32", Val: kind[3:]}), nil
+	}
 	switch kind {
 	case "zone_utc":
 		return l.callRet("i64", "jc_zoneoffset_utc"), nil
@@ -475,6 +484,17 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 		return l.callRet("i64", "jc_duration_ofSeconds", llvm.Arg{Type: "i64", Val: "0"}), nil
 	case "instant_epoch":
 		return l.callRet("i64", "jc_instant_ofEpochSecond", llvm.Arg{Type: "i64", Val: "0"}), nil
+	case "ld_min":
+		return l.callRet("i64", "jc_localdate_of_epoch", llvm.Arg{Type: "i64", Val: "-365243219162"}), nil
+	case "ld_max":
+		return l.callRet("i64", "jc_localdate_of_epoch", llvm.Arg{Type: "i64", Val: "365241780471"}), nil
+	case "inst_min":
+		return l.callRet("i64", "jc_instant_ofEpochSecond", llvm.Arg{Type: "i64", Val: "-31557014167219200"}), nil
+	case "inst_max":
+		return l.callRet("i64", "jc_instant_ofEpochSecondNano",
+			llvm.Arg{Type: "i64", Val: "31556889864403199"}, llvm.Arg{Type: "i64", Val: "999999999"}), nil
+	case "zone_short_ids":
+		return l.callRet("i64", "jc_zone_short_ids"), nil
 	}
 	if strings.HasPrefix(kind, "fsenum_") {
 		return l.callRet("i64", "jc_fs_enum", llvm.Arg{Type: "i32", Val: kind[7:]}), nil
