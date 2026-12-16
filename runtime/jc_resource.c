@@ -9,6 +9,7 @@ typedef struct jc_resource {
   const char *name;
   const char *data;
   int32_t len;
+  const char *url;
 } jc_resource;
 
 static const jc_resource *g_res;
@@ -27,6 +28,15 @@ const char *jc_find_resource(const char *name, int32_t *len) {
       if (len != NULL) *len = g_res[i].len;
       return g_res[i].data;
     }
+  }
+  return NULL;
+}
+
+const char *jc_find_resource_url(const char *name) {
+  if (name == NULL) return NULL;
+  if (name[0] == '/') name++;
+  for (int32_t i = 0; i < g_count; i++) {
+    if (strcmp(g_res[i].name, name) == 0) return g_res[i].url;
   }
   return NULL;
 }
@@ -79,42 +89,6 @@ int64_t jc_resource_stream(int64_t name) {
   const char *data = jc_find_resource(str_utf8(name), &len);
   if (data == NULL) return 0;
   return jc_input_stream_bytes(data, len);
-}
-
-/* Class.getResourceAsStream resolves names without a leading slash relative
- * to the class's package. */
-int64_t jc_class_resource_stream(int64_t cls, int64_t name) {
-  if (cls == 0 || name == 0) jc_throw_null();
-  char *n = str_utf8(name);
-  if (n[0] == '/') return jc_resource_stream(name);
-  const char *clsName = ((jc_class *)(intptr_t)cls)->name;
-  const char *slash = strrchr(clsName, '/');
-  char buf[512];
-  if (slash == NULL) {
-    snprintf(buf, sizeof buf, "%s", n);
-  } else {
-    size_t pkg = (size_t)(slash - clsName) + 1;
-    snprintf(buf, sizeof buf, "%.*s%s", (int)pkg, clsName, n);
-  }
-  int32_t len = 0;
-  const char *data = jc_find_resource(buf, &len);
-  if (data == NULL) return 0;
-  return jc_input_stream_bytes(data, len);
-}
-
-int64_t jc_classloader_resource_stream(int64_t loader, int64_t name) {
-  (void)loader;
-  return jc_resource_stream(name);
-}
-
-int64_t jc_classloader_getSystem(void) {
-  static int64_t system_loader;
-  if (system_loader == 0) {
-    jc_class *k = jc_class_for_name("java/lang/ClassLoader");
-    if (k == NULL) return 0;
-    system_loader = (int64_t)(intptr_t)jc_alloc(k);
-  }
-  return system_loader;
 }
 
 /* --------------------------------------------------------- ServiceLoader */

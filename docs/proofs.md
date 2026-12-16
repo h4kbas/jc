@@ -514,6 +514,32 @@ the reflection registry (so using `ServiceLoader` also enables the reflection
 reachability expansion). `TestCorpus/Resources` and `TestCorpus/Services`
 require identical output from HotSpot.
 
+## ClassLoader hierarchy and URL/jar loaders (W5)
+
+```
+$ ./build/jc build -cp helper -main Main -o cl main && ./cl helper helper.jar
+sys=true sysParent=true sysParentRoot=true
+dfltParent=true nullParent=true explicitParent=true
+loaded=Helper same=true now=true cl=true
+missing=ClassNotFoundException
+load=Helper overrideLoad=Helper
+wrong=NoClassDefFoundError bad=ClassFormatError defined=Helper cl=true dup=LinkageError
+findRes=true data=data-here overrideRes=direct:x
+dirClass=Helper urls=1 cl=true dirRes=true data=data-here
+jarClass=Helper urls=1 cl=true jarRes=true data=jar-data jarAll=1
+```
+
+Custom `ClassLoader` subclasses delegate to their parent and dispatch overridden
+`loadClass`, `findClass` and resource methods back into compiled Java code.
+`defineClass` validates the class-file structure, requested name and compiled
+bytes, then tracks defined names per loader for duplicate `LinkageError`
+detection. `URLClassLoader` searches directory and jar URLs for class bytes and
+resources; jar resources are read with the existing zip reader. Resources
+embedded from the build classpath carry their `file:`/`jar:file:` origin URL so
+`Class.getResource` and `ClassLoader.getResource` return a URL whose stream
+opens while returning the embedded bytes for `getResourceAsStream`.
+`TestClassLoaderHierarchy` compares every printed line with HotSpot.
+
 ## java.util.concurrent subset (W2 follow-up)
 
 ```

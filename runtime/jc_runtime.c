@@ -5643,6 +5643,44 @@ int64_t jc_catch_call3(void *fn, int64_t a, int64_t b, int64_t c) {
   return jc_take_pending();
 }
 
+/* jc_try_call* return the function's value, or 0 when it threw; the pending
+ * exception is cleared so a failed parent lookup can fall through. */
+int64_t jc_try_call1(void *fn, int64_t a) {
+  jc_frame *f = (jc_frame *)jc_frame_push();
+  jc_frame_arm();
+  if (setjmp(f->env) == 0) {
+    int64_t r = ((int64_t (*)(int64_t))fn)(a);
+    jc_frame_pop();
+    return r;
+  }
+  jc_take_pending();
+  return 0;
+}
+
+int64_t jc_try_call2(void *fn, int64_t a, int64_t b) {
+  jc_frame *f = (jc_frame *)jc_frame_push();
+  jc_frame_arm();
+  if (setjmp(f->env) == 0) {
+    int64_t r = ((int64_t (*)(int64_t, int64_t))fn)(a, b);
+    jc_frame_pop();
+    return r;
+  }
+  jc_take_pending();
+  return 0;
+}
+
+int64_t jc_try_call3(void *fn, int64_t a, int64_t b, int64_t c) {
+  jc_frame *f = (jc_frame *)jc_frame_push();
+  jc_frame_arm();
+  if (setjmp(f->env) == 0) {
+    int64_t r = ((int64_t (*)(int64_t, int64_t, int64_t))fn)(a, b, c);
+    jc_frame_pop();
+    return r;
+  }
+  jc_take_pending();
+  return 0;
+}
+
 void jc_rethrow(void) {
   jc_frame *f = g_frames;
   if (!f) uncaught(g_pending);

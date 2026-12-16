@@ -27,7 +27,7 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 	mod.AddType("%jc_reflect_class = type { ptr, ptr, i32, ptr, i32, ptr }")
 	mod.AddType("%jc_serial_field = type { ptr, ptr, i32, i32 }")
 	mod.AddType("%jc_serial_class = type { ptr, i64, ptr, i32, i32 }")
-	mod.AddType("%jc_resource = type { ptr, ptr, i32 }")
+	mod.AddType("%jc_resource = type { ptr, ptr, i32, ptr }")
 	mod.AddType("%jc_proxy_method = type { ptr, ptr, ptr, i32, i32 }")
 	mod.AddType("%jc_annotation = type { ptr, ptr, ptr, i32, i32, i32, i32, ptr, i32, ptr, ptr }")
 	mod.AddType("%jc_anno_elem = type { ptr, ptr, i32, i32 }")
@@ -2064,6 +2064,44 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_class_resource_stream", "i64", []string{"i64", "i64"}},
 		{"jc_classloader_getSystem", "i64", nil},
 		{"jc_classloader_resource_stream", "i64", []string{"i64", "i64"}},
+		{"jc_class_get_classloader", "i64", []string{"i64"}},
+		{"jc_class_getResource", "i64", []string{"i64", "i64"}},
+		{"jc_classloader_init", "void", []string{"i64"}},
+		{"jc_classloader_init_parent", "void", []string{"i64", "i64"}},
+		{"jc_classloader_init_name", "void", []string{"i64", "i64", "i64"}},
+		{"jc_classloader_getParent", "i64", []string{"i64"}},
+		{"jc_classloader_loadClass", "i64", []string{"i64", "i64"}},
+		{"jc_classloader_v_loadClass", "i64", []string{"i64", "i64"}},
+		{"jc_classloader_loadClass2", "i64", []string{"i64", "i64", "i32"}},
+		{"jc_classloader_v_loadClass2", "i64", []string{"i64", "i64", "i32"}},
+		{"jc_classloader_findLoadedClass", "i64", []string{"i64", "i64"}},
+		{"jc_classloader_findClass", "i64", []string{"i64", "i64"}},
+		{"jc_classloader_v_findClass", "i64", []string{"i64", "i64"}},
+		{"jc_classloader_defineClass", "i64", []string{"i64", "i64", "i64", "i32", "i32"}},
+		{"jc_classloader_defineClass_pd", "i64", []string{"i64", "i64", "i64", "i32", "i32", "i64"}},
+		{"jc_classloader_getResource", "i64", []string{"i64", "i64"}},
+		{"jc_classloader_v_getResource", "i64", []string{"i64", "i64"}},
+		{"jc_classloader_getResourceAsStream", "i64", []string{"i64", "i64"}},
+		{"jc_classloader_v_getResourceAsStream", "i64", []string{"i64", "i64"}},
+		{"jc_classloader_getResources", "i64", []string{"i64", "i64"}},
+		{"jc_classloader_v_getResources", "i64", []string{"i64", "i64"}},
+		{"jc_classloader_findResource", "i64", []string{"i64", "i64"}},
+		{"jc_classloader_v_findResource", "i64", []string{"i64", "i64"}},
+		{"jc_classloader_findResources", "i64", []string{"i64", "i64"}},
+		{"jc_classloader_v_findResources", "i64", []string{"i64", "i64"}},
+		{"jc_classloader_getPlatform", "i64", nil},
+		{"jc_classloader_getSystemResource", "i64", []string{"i64"}},
+		{"jc_classloader_getSystemResourceAsStream", "i64", []string{"i64"}},
+		{"jc_classloader_getSystemResources", "i64", []string{"i64"}},
+		{"jc_urlclassloader_init", "void", []string{"i64", "i64"}},
+		{"jc_urlclassloader_init_parent", "void", []string{"i64", "i64", "i64"}},
+		{"jc_urlclassloader_init_factory", "void", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_urlclassloader_init_name", "void", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_urlclassloader_init_name_factory", "void", []string{"i64", "i64", "i64", "i64", "i64"}},
+		{"jc_urlclassloader_getURLs", "i64", []string{"i64"}},
+		{"jc_urlclassloader_close", "void", []string{"i64"}},
+		{"jc_urlclassloader_newInstance", "i64", []string{"i64"}},
+		{"jc_urlclassloader_newInstance_parent", "i64", []string{"i64", "i64"}},
 		{"jc_service_load", "i64", []string{"i64"}},
 		{"jc_service_load_loader", "i64", []string{"i64", "i64"}},
 		{"jc_service_iterator", "i64", []string{"i64"}},

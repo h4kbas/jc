@@ -14,10 +14,11 @@ import (
 
 // Loader resolves JVM internal class names against a classpath.
 type Loader struct {
-	Dirs  []string
-	Jars  []*zip.Reader
-	cache map[string]*classfile.Class
-	raw   map[string][]byte
+	Dirs     []string
+	Jars     []*zip.Reader
+	JarPaths []string
+	cache    map[string]*classfile.Class
+	raw      map[string][]byte
 }
 
 // NewLoader opens every classpath entry.
@@ -37,6 +38,7 @@ func NewLoader(paths []string) (*Loader, error) {
 			return nil, fmt.Errorf("classpath %s: %w", p, err)
 		}
 		l.Jars = append(l.Jars, &zr.Reader)
+		l.JarPaths = append(l.JarPaths, p)
 	}
 	return l, nil
 }
@@ -133,6 +135,19 @@ func (l *Loader) ClassNames() []string {
 type Resource struct {
 	Name string
 	Data []byte
+	URL  string
+}
+
+func fileURLForPath(p string) string {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		abs = p
+	}
+	abs = filepath.ToSlash(abs)
+	if strings.HasPrefix(abs, "/") {
+		return "file:" + abs
+	}
+	return "file:///" + abs
 }
 
 // Resources collects non-class resources from every classpath entry.
@@ -160,14 +175,18 @@ func (l *Loader) Resources() ([]Resource, error) {
 				return nil
 			}
 			seen[name] = true
-			out = append(out, Resource{Name: name, Data: data})
+			out = append(out, Resource{Name: name, Data: data, URL: fileURLForPath(p)})
 			return nil
 		})
 		if err != nil {
 			return nil, err
 		}
 	}
-	for _, zr := range l.Jars {
+	for i, zr := range l.Jars {
+		jarPath := ""
+		if i < len(l.JarPaths) {
+			jarPath = fileURLForPath(l.JarPaths[i])
+		}
 		for _, f := range zr.File {
 			if f.FileInfo().IsDir() || strings.HasSuffix(f.Name, ".class") {
 				continue
@@ -185,7 +204,11 @@ func (l *Loader) Resources() ([]Resource, error) {
 				continue
 			}
 			seen[f.Name] = true
-			out = append(out, Resource{Name: f.Name, Data: data})
+			u := ""
+			if jarPath != "" {
+				u = "jar:" + jarPath + "!/" + f.Name
+			}
+			out = append(out, Resource{Name: f.Name, Data: data, URL: u})
 		}
 	}
 	return out, nil
