@@ -425,6 +425,15 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 		}
 		return l.callRet("i64", "jc_proxy_type", llvm.Arg{Type: "i32", Val: kind[11:]}), nil
 	}
+	if strings.HasPrefix(kind, "auth_type_") {
+		if l.w.ClassRef("java/net/Authenticator$RequestorType") == nil {
+			l.w.mustClass("java/net/Authenticator$RequestorType")
+		}
+		return l.callRet("i64", "jc_auth_type", llvm.Arg{Type: "i32", Val: kind[10:]}), nil
+	}
+	if strings.HasPrefix(kind, "cookie_policy_") {
+		return l.callRet("i64", "jc_cookie_policy", llvm.Arg{Type: "i32", Val: kind[14:]}), nil
+	}
 	return "", fmt.Errorf("unknown static field intrinsic %q", kind)
 }
 

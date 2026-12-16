@@ -712,6 +712,8 @@ static int builtin_implements(jc_class *k, jc_class *iface) {
   if (strcmp(c, "java/util/HashSet") == 0 || strcmp(c, "java/util/LinkedHashSet") == 0) {
     return set || coll || iter;
   }
+  if (strcmp(c, "jc/CookieStoreImpl") == 0 && strcmp(i, "java/net/CookieStore") == 0) return 1;
+  if (strcmp(c, "jc/CookiePolicyImpl") == 0 && strcmp(i, "java/net/CookiePolicy") == 0) return 1;
   if (strcmp(c, "java/lang/String") == 0) return seq || cmpable;
   if (strcmp(c, "java/nio/CharBuffer") == 0) {
     return seq || cmpable || strcmp(i, "java/lang/Appendable") == 0;
@@ -4232,14 +4234,21 @@ int64_t jc_obj_toString(int64_t o) {
     return jc_zone_get_id(o);
   }
   if (strcmp(obj->klass->name, "java/nio/file/Path") == 0) return jc_path_toString(o);
-  if (strcmp(obj->klass->name, "java/net/URI") == 0) return jc_uri_to_string(o);
   if (strcmp(obj->klass->name, "java/nio/file/attribute/FileTime") == 0) return jc_filetime_toString(o);
   if (strcmp(obj->klass->name, "java/nio/file/attribute/UserPrincipal") == 0 ||
       strcmp(obj->klass->name, "java/nio/file/attribute/GroupPrincipal") == 0) return jc_principal_toString(o);
   if (strcmp(obj->klass->name, "java/net/URL") == 0) return jc_url_toString(o);
-  if (strcmp(obj->klass->name, "java/net/InetAddress") == 0) return jc_inet_toString(o);
+  if (strcmp(obj->klass->name, "java/net/URI") == 0) return jc_uri_toString(o);
+  if (strcmp(obj->klass->name, "java/net/InetAddress") == 0 ||
+      strcmp(obj->klass->name, "java/net/Inet4Address") == 0 ||
+      strcmp(obj->klass->name, "java/net/Inet6Address") == 0) return jc_inet_toString(o);
   if (strcmp(obj->klass->name, "java/net/Proxy") == 0) return jc_proxy_toString(o);
   if (strcmp(obj->klass->name, "java/net/InetSocketAddress") == 0) return jc_isaddr_toString(o);
+  if (strcmp(obj->klass->name, "java/net/HttpCookie") == 0) return jc_httpcookie_toString(o);
+  if (strcmp(obj->klass->name, "java/net/NetworkInterface") == 0)
+    return jc_networkinterface_toString(o);
+  if (strcmp(obj->klass->name, "java/net/InterfaceAddress") == 0)
+    return jc_interfaceaddress_toString(o);
   if (strcmp(obj->klass->name, "java/io/ObjectStreamClass") == 0) return jc_ser_class_toString(o);
   if (strcmp(obj->klass->name, "java/io/ObjectStreamField") == 0) return jc_ser_field_toString(o);
   if (strcmp(obj->klass->name, "java/time/Month") == 0) return jc_month_name(o);

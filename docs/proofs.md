@@ -2109,6 +2109,25 @@ thread, `copySwapMemory` (including overlapping and invalid arguments),
 `defineClass` validation (wrong name, corrupt bytes, duplicate definition) for
 a classpath class in the image.
 
+## Full java.net surface (W6)
+
+`testdata/corpus/JavaNetSurface.java` and
+`testdata/corpus/JavaNetHttpHooks.java` run the extended networking surface
+differentially against HotSpot:
+
+- URI component/raw getters, normalization, resolve/relativize, constructors,
+  equality/ordering, `toASCIIString` and `URISyntaxException` input/reason/index
+- IDN punycode encode/decode, file/jar/jrt URL handlers and `JarURLConnection`
+  accessors plus JRT module class reading, IPv4/IPv6 `InetAddress`/
+  `InetSocketAddress`, IPv6 loopback sockets, `NetworkInterface` and
+  `InterfaceAddress` lookups
+- `HttpCookie` parsing, `CookieManager` storage/request map, `ProxySelector.of`,
+  loopback HTTP Basic auth through a custom `Authenticator` with credential
+  caching, cookie persistence across connections and a custom `ProxySelector`
+  routing requests through a loopback HTTP proxy
+
+Both corpus programs match HotSpot stdout exactly.
+
 ## Nestmates and inner/enclosing metadata (W1)
 
 ```

@@ -172,8 +172,37 @@ int jc_net_connect(const char *host, int port) {
   return (int)fd;
 }
 
-/* jc_net_resolve fills buf with the numeric form of host, or returns 0. */
-int32_t jc_net_resolve(const char *host, char *buf, int32_t len) {
+/* jc_net_format_bytes renders an IPv4 or IPv6 address in the same form as
+ * the JDK's InetAddress.getHostAddress (eight uncompressed IPv6 groups). */
+void jc_net_format_bytes(const uint8_t *bytes, int32_t len, char *buf, int32_t cap) {
+  if (len == 4) {
+    snprintf(buf, (size_t)cap, "%u.%u.%u.%u", bytes[0], bytes[1], bytes[2], bytes[3]);
+    return;
+  }
+  if (len == 16) {
+    /* IPv4-mapped IPv6 address formats as IPv4. */
+    int mapped = 1;
+    for (int i = 0; i < 10; i++)
+      if (bytes[i] != 0) mapped = 0;
+    if (mapped && bytes[10] == 0xff && bytes[11] == 0xff) {
+      snprintf(buf, (size_t)cap, "%u.%u.%u.%u", bytes[12], bytes[13], bytes[14], bytes[15]);
+      return;
+    }
+    size_t at = 0;
+    for (int i = 0; i < 8; i++) {
+      unsigned v = ((unsigned)bytes[i * 2] << 8) | (unsigned)bytes[i * 2 + 1];
+      if (at + 8 < (size_t)cap) {
+        at += (size_t)snprintf(buf + at, (size_t)cap - at, "%s%x", i == 0 ? "" : ":", v);
+      }
+    }
+    buf[at] = '\0';
+    return;
+  }
+  if (cap > 0) buf[0] = '\0';
+}
+
+int32_t jc_net_resolve_bytes(const char *host, uint8_t *out, int32_t *outLen, int32_t *family) {
+  if (host == NULL) return 0;
   struct addrinfo hints;
   memset(&hints, 0, sizeof hints);
   hints.ai_family = AF_UNSPEC;
@@ -181,12 +210,85 @@ int32_t jc_net_resolve(const char *host, char *buf, int32_t len) {
   struct addrinfo *res = NULL;
   if (getaddrinfo(host, NULL, &hints, &res) != 0 || res == NULL) return 0;
   int ok = 0;
-  if (getnameinfo(res->ai_addr, (socklen_t)res->ai_addrlen, buf, (socklen_t)len, NULL, 0,
-                  NI_NUMERICHOST) == 0) {
-    ok = 1;
+  for (struct addrinfo *ai = res; ai != NULL; ai = ai->ai_next) {
+    if (ai->ai_family == AF_INET) {
+      struct sockaddr_in *sin = (struct sockaddr_in *)ai->ai_addr;
+      memcpy(out, &sin->sin_addr, 4);
+      *outLen = 4;
+      *family = AF_INET;
+      ok = 1;
+      break;
+    }
+    if (ai->ai_family == AF_INET6) {
+      struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)ai->ai_addr;
+      uint8_t *b = (uint8_t *)&sin6->sin6_addr;
+      int mapped = 1;
+      for (int i = 0; i < 10; i++)
+        if (b[i] != 0) mapped = 0;
+      if (mapped && b[10] == 0xff && b[11] == 0xff) {
+        memcpy(out, b + 12, 4);
+        *outLen = 4;
+        *family = AF_INET;
+      } else {
+        memcpy(out, b, 16);
+        *outLen = 16;
+        *family = AF_INET6;
+      }
+      ok = 1;
+      break;
+    }
   }
   freeaddrinfo(res);
   return ok;
+}
+
+int32_t jc_net_resolve_all(const char *host, char out[][128], int32_t max) {
+  if (host == NULL || max <= 0) return 0;
+  struct addrinfo hints;
+  memset(&hints, 0, sizeof hints);
+  hints.ai_family = AF_UNSPEC;
+  hints.ai_socktype = SOCK_STREAM;
+  struct addrinfo *res = NULL;
+  if (getaddrinfo(host, NULL, &hints, &res) != 0 || res == NULL) return 0;
+  int32_t count = 0;
+  for (struct addrinfo *ai = res; ai != NULL && count < max; ai = ai->ai_next) {
+    uint8_t bytes[16];
+    int32_t blen = 0;
+    if (ai->ai_family == AF_INET) {
+      struct sockaddr_in *sin = (struct sockaddr_in *)ai->ai_addr;
+      memcpy(bytes, &sin->sin_addr, 4);
+      blen = 4;
+    } else if (ai->ai_family == AF_INET6) {
+      struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)ai->ai_addr;
+      memcpy(bytes, &sin6->sin6_addr, 16);
+      blen = 16;
+    } else {
+      continue;
+    }
+    char buf[128];
+    jc_net_format_bytes(bytes, blen, buf, (int32_t)sizeof buf);
+    int dup = 0;
+    for (int32_t i = 0; i < count; i++)
+      if (strcmp(out[i], buf) == 0) dup = 1;
+    if (!dup) {
+      snprintf(out[count], 128, "%s", buf);
+      count++;
+    }
+  }
+  freeaddrinfo(res);
+  return count;
+}
+
+/* jc_net_resolve fills buf with the numeric form of host, or returns 0. */
+int32_t jc_net_resolve(const char *host, char *buf, int32_t len) {
+  uint8_t bytes[16];
+  int32_t blen = 0, family = 0;
+  if (!jc_net_resolve_bytes(host, bytes, &blen, &family)) return 0;
+  char tmp[128];
+  jc_net_format_bytes(bytes, blen, tmp, (int32_t)sizeof tmp);
+  if ((int32_t)strlen(tmp) + 1 > len) return 0;
+  strcpy(buf, tmp);
+  return 1;
 }
 
 int32_t jc_net_set_timeout(int fd, int32_t millis) {
@@ -280,19 +382,41 @@ int64_t jc_serversocket_new(void) {
 void jc_serversocket_init(int64_t o, int32_t port, int32_t backlog) {
   if (o == 0) jc_throw_null();
   jc_serversocket *s = srv_ensure(o);
-  jc_sock fd = socket(AF_INET, SOCK_STREAM, 0);
+  int one = 1;
+  jc_sock fd = INVALID_SOCKET;
+#ifdef AF_INET6
+  fd = socket(AF_INET6, SOCK_STREAM, 0);
+#endif
+  int isv6 = fd != INVALID_SOCKET;
+  if (!isv6) fd = socket(AF_INET, SOCK_STREAM, 0);
   if (fd == INVALID_SOCKET) {
     throw_net("cannot create server socket");
     return;
   }
-  int one = 1;
   setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, (const char *)&one, sizeof one);
-  struct sockaddr_in addr;
-  memset(&addr, 0, sizeof addr);
-  addr.sin_family = AF_INET;
-  addr.sin_addr.s_addr = htonl(INADDR_ANY);
-  addr.sin_port = htons((unsigned short)port);
-  if (bind(fd, (struct sockaddr *)&addr, sizeof addr) != 0) {
+#ifdef IPV6_V6ONLY
+  if (isv6) {
+    int off = 0;
+    setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, (const char *)&off, sizeof off);
+  }
+#endif
+  struct sockaddr_storage ss;
+  memset(&ss, 0, sizeof ss);
+  socklen_t slen;
+  if (isv6) {
+    struct sockaddr_in6 *a6 = (struct sockaddr_in6 *)&ss;
+    a6->sin6_family = AF_INET6;
+    a6->sin6_addr = in6addr_any;
+    a6->sin6_port = htons((unsigned short)port);
+    slen = sizeof *a6;
+  } else {
+    struct sockaddr_in *a4 = (struct sockaddr_in *)&ss;
+    a4->sin_family = AF_INET;
+    a4->sin_addr.s_addr = htonl(INADDR_ANY);
+    a4->sin_port = htons((unsigned short)port);
+    slen = sizeof *a4;
+  }
+  if (bind(fd, (struct sockaddr *)&ss, slen) != 0) {
     JC_SOCK_CLOSE(fd);
     throw_net("address already in use");
     return;
@@ -302,9 +426,10 @@ void jc_serversocket_init(int64_t o, int32_t port, int32_t backlog) {
     throw_net("cannot listen");
     return;
   }
-  socklen_t alen = sizeof addr;
-  if (getsockname(fd, (struct sockaddr *)&addr, &alen) == 0) {
-    port = ntohs(addr.sin_port);
+  socklen_t alen = sizeof ss;
+  if (getsockname(fd, (struct sockaddr *)&ss, &alen) == 0) {
+    if (ss.ss_family == AF_INET6) port = ntohs(((struct sockaddr_in6 *)&ss)->sin6_port);
+    else port = ntohs(((struct sockaddr_in *)&ss)->sin_port);
   }
   s->fd = fd;
   s->port = port;
@@ -325,9 +450,9 @@ int64_t jc_serversocket_accept(int64_t o) {
     jc_throw_class(k, "Accept timed out");
     return 0;
   }
-  struct sockaddr_in addr;
-  socklen_t alen = sizeof addr;
-  jc_sock fd = accept(s->fd, (struct sockaddr *)&addr, &alen);
+  struct sockaddr_storage ss;
+  socklen_t alen = sizeof ss;
+  jc_sock fd = accept(s->fd, (struct sockaddr *)&ss, &alen);
   if (fd == INVALID_SOCKET) {
     throw_net("accept failed");
     return 0;
@@ -335,7 +460,8 @@ int64_t jc_serversocket_accept(int64_t o) {
   int64_t so = jc_socket_new();
   jc_socket *client = sock_of(so);
   client->fd = fd;
-  client->port = ntohs(addr.sin_port);
+  if (ss.ss_family == AF_INET6) client->port = ntohs(((struct sockaddr_in6 *)&ss)->sin6_port);
+  else client->port = ntohs(((struct sockaddr_in *)&ss)->sin_port);
   return so;
 }
 
@@ -381,6 +507,7 @@ typedef struct jc_dgram {
   jc_sock fd;
   int32_t closed;
   int32_t port;
+  int32_t family;
 } jc_dgram;
 
 typedef struct jc_packet {
@@ -405,38 +532,56 @@ static jc_packet *pkt_of(int64_t o) {
   return p;
 }
 
-static void dgram_sockaddr(const char *host, int32_t port, struct sockaddr_in *sa) {
-  memset(sa, 0, sizeof *sa);
-  sa->sin_family = AF_INET;
-  sa->sin_port = htons((uint16_t)port);
-  char numeric[256];
-  if (host != NULL && jc_net_resolve(host, numeric, (int32_t)sizeof numeric)) {
-    sa->sin_addr.s_addr = inet_addr(numeric);
-  } else {
-    sa->sin_addr.s_addr = htonl(INADDR_ANY);
-  }
-}
-
 void jc_dgram_init(int64_t o, int32_t port) {
   if (o == 0) jc_throw_null();
   jc_dgram *d = (jc_dgram *)GC_MALLOC(sizeof(jc_dgram));
-  d->fd = socket(AF_INET, SOCK_DGRAM, 0);
+  int32_t family = AF_INET;
+  d->fd = INVALID_SOCKET;
+#ifdef AF_INET6
+  d->fd = socket(AF_INET6, SOCK_DGRAM, 0);
+  if (d->fd != INVALID_SOCKET) {
+    family = AF_INET6;
+#ifdef IPV6_V6ONLY
+    int off = 0;
+    setsockopt(d->fd, IPPROTO_IPV6, IPV6_V6ONLY, (const char *)&off, sizeof off);
+#endif
+  }
+#endif
+  if (d->fd == INVALID_SOCKET) {
+    d->fd = socket(AF_INET, SOCK_DGRAM, 0);
+    family = AF_INET;
+  }
   d->closed = 0;
   d->port = port;
+  d->family = family;
   if (d->fd == INVALID_SOCKET) {
     jc_class *k = jc_class_for_name("java/net/SocketException");
     jc_throw_class(k, "cannot create datagram socket");
   }
-  struct sockaddr_in sa;
-  dgram_sockaddr(NULL, port, &sa);
-  if (bind(d->fd, (struct sockaddr *)&sa, sizeof sa) != 0) {
+  struct sockaddr_storage ss;
+  memset(&ss, 0, sizeof ss);
+  socklen_t sl;
+  if (family == AF_INET6) {
+    struct sockaddr_in6 *a6 = (struct sockaddr_in6 *)&ss;
+    a6->sin6_family = AF_INET6;
+    a6->sin6_addr = in6addr_any;
+    a6->sin6_port = htons((uint16_t)port);
+    sl = sizeof *a6;
+  } else {
+    struct sockaddr_in *a4 = (struct sockaddr_in *)&ss;
+    a4->sin_family = AF_INET;
+    a4->sin_addr.s_addr = htonl(INADDR_ANY);
+    a4->sin_port = htons((uint16_t)port);
+    sl = sizeof *a4;
+  }
+  if (bind(d->fd, (struct sockaddr *)&ss, sl) != 0) {
     jc_class *k = jc_class_for_name("java/net/BindException");
     jc_throw_class(k, "cannot bind datagram socket");
   }
-  struct sockaddr_in local;
-  socklen_t sl = (socklen_t)sizeof local;
-  if (getsockname(d->fd, (struct sockaddr *)&local, &sl) == 0) {
-    d->port = ntohs(local.sin_port);
+  socklen_t gl = sizeof ss;
+  if (getsockname(d->fd, (struct sockaddr *)&ss, &gl) == 0) {
+    if (ss.ss_family == AF_INET6) d->port = ntohs(((struct sockaddr_in6 *)&ss)->sin6_port);
+    else d->port = ntohs(((struct sockaddr_in *)&ss)->sin_port);
   }
   *(jc_dgram **)((char *)(intptr_t)o + 8) = d;
 }
@@ -514,9 +659,49 @@ void jc_dgram_send(int64_t o, int64_t pkt) {
   if (len < 0) len = 0;
   int64_t hostStr = p->addr != 0 ? *(int64_t *)((char *)(intptr_t)p->addr + 8) : 0;
   char *host = hostStr != 0 ? to_utf8(hostStr) : NULL;
-  struct sockaddr_in sa;
-  dgram_sockaddr(host, p->port, &sa);
-  if (sendto(d->fd, a->data + off, len, 0, (struct sockaddr *)&sa, sizeof sa) < 0) {
+  struct sockaddr_storage ss;
+  memset(&ss, 0, sizeof ss);
+  socklen_t sl = 0;
+  uint8_t bytes[16];
+  int32_t blen = 0, family = 0;
+  if (host != NULL && jc_net_resolve_bytes(host, bytes, &blen, &family)) {
+    if (d->family == AF_INET6) {
+      struct sockaddr_in6 *a6 = (struct sockaddr_in6 *)&ss;
+      a6->sin6_family = AF_INET6;
+      a6->sin6_port = htons((uint16_t)p->port);
+      if (blen == 4) {
+        memset(&a6->sin6_addr, 0, 10);
+        a6->sin6_addr.s6_addr[10] = 0xff;
+        a6->sin6_addr.s6_addr[11] = 0xff;
+        memcpy(&a6->sin6_addr.s6_addr[12], bytes, 4);
+      } else {
+        memcpy(&a6->sin6_addr, bytes, 16);
+      }
+      sl = sizeof *a6;
+    } else if (blen == 4) {
+      struct sockaddr_in *a4 = (struct sockaddr_in *)&ss;
+      a4->sin_family = AF_INET;
+      a4->sin_port = htons((uint16_t)p->port);
+      memcpy(&a4->sin_addr, bytes, 4);
+      sl = sizeof *a4;
+    }
+  }
+  if (sl == 0) {
+    if (d->family == AF_INET6) {
+      struct sockaddr_in6 *a6 = (struct sockaddr_in6 *)&ss;
+      a6->sin6_family = AF_INET6;
+      a6->sin6_addr = in6addr_any;
+      a6->sin6_port = htons((uint16_t)p->port);
+      sl = sizeof *a6;
+    } else {
+      struct sockaddr_in *a4 = (struct sockaddr_in *)&ss;
+      a4->sin_family = AF_INET;
+      a4->sin_addr.s_addr = htonl(INADDR_ANY);
+      a4->sin_port = htons((uint16_t)p->port);
+      sl = sizeof *a4;
+    }
+  }
+  if (sendto(d->fd, a->data + off, len, 0, (struct sockaddr *)&ss, sl) < 0) {
     jc_class *k = jc_class_for_name("java/io/IOException");
     jc_throw_class(k, "datagram send failed");
   }
@@ -538,8 +723,8 @@ void jc_dgram_receive(int64_t o, int64_t pkt) {
     jc_throw_class(k, "datagram receive timed out");
     return;
   }
-  struct sockaddr_in src;
-  socklen_t sl = (socklen_t)sizeof src;
+  struct sockaddr_storage src;
+  socklen_t sl = sizeof src;
   ssize_t n = recvfrom(d->fd, a->data + off, len, 0, (struct sockaddr *)&src, &sl);
   if (n < 0) {
     jc_class *k = jc_class_for_name("java/net/SocketTimeoutException");
@@ -547,12 +732,37 @@ void jc_dgram_receive(int64_t o, int64_t pkt) {
     jc_throw_class(k, "datagram receive timed out");
   }
   p->len = (int32_t)n;
-  char numeric[64];
-  const char *ip = inet_ntoa(src.sin_addr);
-  snprintf(numeric, sizeof numeric, "%s", ip);
+  uint8_t addrBytes[16];
+  int32_t addrLen = 4;
+  int32_t port = 0;
+  if (src.ss_family == AF_INET6) {
+    struct sockaddr_in6 *s6 = (struct sockaddr_in6 *)&src;
+    uint8_t *b = (uint8_t *)&s6->sin6_addr;
+    int mapped = 1;
+    for (int i = 0; i < 10; i++)
+      if (b[i] != 0) mapped = 0;
+    if (mapped && b[10] == 0xff && b[11] == 0xff) {
+      memcpy(addrBytes, b + 12, 4);
+      addrLen = 4;
+    } else {
+      memcpy(addrBytes, b, 16);
+      addrLen = 16;
+    }
+    port = ntohs(s6->sin6_port);
+  } else {
+    struct sockaddr_in *s4 = (struct sockaddr_in *)&src;
+    memcpy(addrBytes, &s4->sin_addr, 4);
+    addrLen = 4;
+    port = ntohs(s4->sin_port);
+  }
+  char numeric[128];
+  jc_net_format_bytes(addrBytes, addrLen, numeric, (int32_t)sizeof numeric);
   int64_t name = (int64_t)(intptr_t)jc_string_from_utf8(numeric, (int32_t)strlen(numeric));
-  jc_object *addr = (jc_object *)jc_alloc(jc_class_for_name("java/net/InetAddress"));
+  jc_class *ak = jc_class_for_name(addrLen == 16 ? "java/net/Inet6Address" : "java/net/Inet4Address");
+  if (ak == NULL) ak = jc_class_for_name("java/net/InetAddress");
+  jc_object *addr = (jc_object *)jc_alloc(ak);
   *(int64_t *)((char *)addr + 8) = name;
+  *(int64_t *)((char *)addr + 16) = name;
   p->addr = (int64_t)(intptr_t)addr;
-  p->port = ntohs(src.sin_port);
+  p->port = port;
 }
