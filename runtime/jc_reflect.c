@@ -70,8 +70,9 @@ static void ensure_class(jc_class *k) {
 }
 
 static const jc_reflect_class *find_class(jc_class *k) {
+  jc_class *canon = jc_class_canonical(k);
   for (int32_t i = 0; i < g_count; i++) {
-    if (g_classes[i].cls == k) return &g_classes[i];
+    if (g_classes[i].cls == canon) return &g_classes[i];
   }
   return NULL;
 }
@@ -148,7 +149,8 @@ static jc_member *member_of(int64_t o) {
   return m;
 }
 
-static int64_t make_method(const jc_reflect_class *rc, const jc_reflect_method *rm) {
+static int64_t make_method(const jc_reflect_class *rc, const jc_reflect_method *rm,
+                           jc_class *decl_cls) {
   jc_member *m = (jc_member *)GC_MALLOC(sizeof(jc_member));
   memset(m, 0, sizeof *m);
   m->accessible = 0;
@@ -156,7 +158,7 @@ static int64_t make_method(const jc_reflect_class *rc, const jc_reflect_method *
   m->access = rm->access;
   m->pcount = rm->pcount;
   m->offset = 0;
-  m->cls = rc->cls;
+  m->cls = decl_cls != NULL ? decl_cls : rc->cls;
   m->name = rm->name;
   m->desc = rm->desc;
   m->fn = rm->fn;
@@ -167,7 +169,8 @@ static int64_t make_method(const jc_reflect_class *rc, const jc_reflect_method *
   return member_new(rm->ctor ? "java/lang/reflect/Constructor" : "java/lang/reflect/Method", m);
 }
 
-static int64_t make_field(const jc_reflect_class *rc, const jc_reflect_field *rf) {
+static int64_t make_field(const jc_reflect_class *rc, const jc_reflect_field *rf,
+                          jc_class *decl_cls) {
   jc_member *m = (jc_member *)GC_MALLOC(sizeof(jc_member));
   memset(m, 0, sizeof *m);
   m->accessible = 0;
@@ -175,7 +178,7 @@ static int64_t make_field(const jc_reflect_class *rc, const jc_reflect_field *rf
   m->access = rf->access;
   m->pcount = 0;
   m->offset = rf->offset;
-  m->cls = rc->cls;
+  m->cls = decl_cls != NULL ? decl_cls : rc->cls;
   m->name = rf->name;
   m->desc = rf->desc;
   m->fn = NULL;
@@ -283,7 +286,7 @@ static int64_t find_method(jc_class *cls, const char *name, int32_t nargs, int32
           int32_t want = (rm->access & 0x0008) ? rm->pcount : rm->pcount - 1;
           if (want != nargs) continue;
         }
-        return make_method(rc, rm);
+        return make_method(rc, rm, c);
       }
     }
     if (!supers) break;
@@ -300,7 +303,7 @@ int64_t jc_reflect_member_by_desc(int64_t cls, const char *name, const char *des
     const jc_reflect_method *rm = &rc->methods[i];
     if (strcmp(rm->name, name) != 0) continue;
     if (strcmp(rm->desc, desc) != 0) continue;
-    return make_method(rc, rm);
+    return make_method(rc, rm, c);
   }
   return 0;
 }
@@ -345,7 +348,7 @@ static int64_t find_field(jc_class *cls, const char *name, int32_t supers) {
     if (rc != NULL) {
       for (int32_t i = 0; i < rc->fcount; i++) {
         const jc_reflect_field *rf = &rc->fields[i];
-        if (strcmp(rf->name, name) == 0) return make_field(rc, rf);
+        if (strcmp(rf->name, name) == 0) return make_field(rc, rf, c);
       }
     }
     if (!supers) break;
@@ -431,7 +434,7 @@ int64_t jc_reflect_getDeclaredMethods(int64_t cls) {
   int32_t n = 0;
   for (int32_t i = 0; i < rc->mcount; i++) {
     if (rc->methods[i].ctor) continue;
-    items[n++] = make_method(rc, &rc->methods[i]);
+    items[n++] = make_method(rc, &rc->methods[i], (jc_class *)(intptr_t)cls);
   }
   return member_array("[Ljava/lang/reflect/Method;", items, n);
 }
@@ -446,7 +449,7 @@ static int64_t constructors_array(int64_t cls, int32_t public_only) {
     const jc_reflect_method *rm = &rc->methods[i];
     if (!rm->ctor) continue;
     if (public_only && !(rm->access & 0x0001)) continue;
-    items[n++] = make_method(rc, rm);
+    items[n++] = make_method(rc, rm, (jc_class *)(intptr_t)cls);
   }
   return member_array("[Ljava/lang/reflect/Constructor;", items, n);
 }
@@ -476,7 +479,7 @@ int64_t jc_reflect_getDeclaredFields(int64_t cls) {
   if (rc == NULL) return member_array("[Ljava/lang/reflect/Field;", NULL, 0);
   int64_t *items = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)(rc->fcount > 0 ? rc->fcount : 1));
   int32_t n = 0;
-  for (int32_t i = 0; i < rc->fcount; i++) items[n++] = make_field(rc, &rc->fields[i]);
+  for (int32_t i = 0; i < rc->fcount; i++) items[n++] = make_field(rc, &rc->fields[i], uk);
   return member_array("[Ljava/lang/reflect/Field;", items, n);
 }
 
@@ -582,10 +585,19 @@ static int64_t call_member(jc_member *m, int64_t *argv, int32_t n) {
     throw_reflective("java/lang/UnsupportedOperationException", "more than 8 reflective arguments");
     return 0;
   }
-  int64_t a[8] = {0, 0, 0, 0, 0, 0, 0, 0};
-  for (int32_t i = 0; i < n; i++) a[i] = argv[i];
-  Fn8 f = (Fn8)m->fn;
-  return f(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
+  int64_t exc = 0;
+  if (jc_call_with_loader_caught(m->cls, m->fn, argv, n, &exc) != 0) {
+    jc_class *eie = jc_class_for_name("java/lang/reflect/InvocationTargetException");
+    if (eie == NULL) {
+      jc_throw(exc);
+      return 0;
+    }
+    jc_object *t = (jc_object *)jc_alloc(eie);
+    jc_throwable_init_cause_only((int64_t)(intptr_t)t, exc);
+    jc_throw((int64_t)(intptr_t)t);
+    return 0;
+  }
+  return exc;
 }
 
 /* jc_reflect_has_noarg_ctor reports whether a compiled class has a
@@ -726,7 +738,7 @@ int64_t jc_reflect_field_get_caller(int64_t field, int64_t receiver, jc_class *c
   int64_t raw;
   if (m->access & 0x0008) {
     ensure_class(m->cls);
-    raw = *(int64_t *)(intptr_t)m->addr;
+    raw = jc_static_get_in(m->cls, (void *)(intptr_t)m->addr);
   } else {
     if (receiver == 0) jc_throw_null();
     raw = *(int64_t *)((char *)(intptr_t)receiver + m->offset);
@@ -752,7 +764,7 @@ void jc_reflect_field_set_caller(int64_t field, int64_t receiver, int64_t value,
   int64_t raw = arg_to_raw(kind, value);
   if (m->access & 0x0008) {
     ensure_class(m->cls);
-    *(int64_t *)(intptr_t)m->addr = raw;
+    jc_static_put_in(m->cls, (void *)(intptr_t)m->addr, raw);
   } else {
     if (receiver == 0) jc_throw_null();
     *(int64_t *)((char *)(intptr_t)receiver + m->offset) = raw;
@@ -990,7 +1002,7 @@ static int64_t enclosing_member(int64_t cls, int32_t ctor) {
     const jc_reflect_method *rm = &rc->methods[i];
     if (strcmp(rm->name, k->enclosing_method) != 0) continue;
     if (k->enclosing_desc != NULL && strcmp(rm->desc, k->enclosing_desc) != 0) continue;
-    return make_method(rc, rm);
+    return make_method(rc, rm, ec);
   }
   return 0;
 }

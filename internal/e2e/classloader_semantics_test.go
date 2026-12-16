@@ -1,0 +1,405 @@
+package e2e
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func writeFileT(t *testing.T, path, data string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func buildAndCompare(t *testing.T, jc string, args []string, cp, main, outDir, mainSrc string, javaArgs, nativeArgs []string, release string) string {
+	t.Helper()
+	classes := filepath.Join(outDir, "classes")
+	if err := os.MkdirAll(classes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(outDir, "Main.java")
+	writeFileT(t, src, mainSrc)
+	javacArgs := []string{}
+	if release != "" {
+		javacArgs = append(javacArgs, "--release", release)
+	}
+	if cp != "" {
+		javacArgs = append(javacArgs, "-cp", cp)
+	}
+	javacArgs = append(javacArgs, "-d", classes, src)
+	javac(t, javacArgs...)
+	javaCmd := []string{"-cp", classes}
+	if cp != "" {
+		javaCmd = []string{"-cp", classes + string(os.PathListSeparator) + cp}
+	}
+	javaCmd = append(javaCmd, main)
+	javaCmd = append(javaCmd, javaArgs...)
+	want := run(t, "", "java", javaCmd...)
+	bin := filepath.Join(outDir, "bin")
+	buildArgs := []string{"build"}
+	if cp != "" {
+		buildArgs = append(buildArgs, "-cp", cp)
+	}
+	buildArgs = append(buildArgs, "-main", main, "-o", bin, classes)
+	built := run(t, "", jc, buildArgs...)
+	if built.code != 0 {
+		t.Fatalf("jc build failed: %s\n%s", built.err, built.out)
+	}
+	got := run(t, "", bin, nativeArgs...)
+	if got.code != want.code {
+		t.Fatalf("exit code %d, want %d\nstdout:\n%s\nstderr:\n%s", got.code, want.code, got.out, got.err)
+	}
+	if got.out != want.out {
+		t.Fatalf("stdout mismatch\n--- java ---\n%s--- jc ---\n%s--- stderr ---\n%s", want.out, got.out, got.err)
+	}
+	return got.out
+}
+
+const perLoaderBaseSrc = `public class Base {
+  public static int baseCount = 7;
+  public int bumpBase() { baseCount++; return baseCount; }
+}`
+
+const perLoaderHelperSrc = `public class Helper extends Base {
+  public static int n = 0;
+  public int bump() { n += 2; return n; }
+  public static int bumpStatic() { n += 10; return n; }
+}`
+
+const perLoaderMainSrc = `import java.io.*;
+import java.net.*;
+import java.nio.file.*;
+import java.lang.reflect.*;
+import java.util.*;
+import java.util.concurrent.*;
+
+public class Main {
+  static class PathLoader extends ClassLoader {
+    final String dir;
+    PathLoader(String d, ClassLoader p) { super(p); this.dir = d; }
+    protected Class<?> findClass(String name) throws ClassNotFoundException {
+      try {
+        byte[] b = Files.readAllBytes(Paths.get(dir, name.replace('.', '/') + ".class"));
+        return defineClass(name, b, 0, b.length);
+      } catch (IOException e) { throw new ClassNotFoundException(name); }
+    }
+  }
+  static class ParallelLoader extends ClassLoader {
+    static { System.out.println("reg=" + registerAsParallelCapable()); }
+    final String dir;
+    final CountDownLatch both;
+    ParallelLoader(String d, CountDownLatch b) { super(null); dir = d; both = b; }
+    protected Class<?> findClass(String name) throws ClassNotFoundException {
+      try {
+        both.countDown();
+        both.await();
+        byte[] b = Files.readAllBytes(Paths.get(dir, name + ".class"));
+        return defineClass(name, b, 0, b.length);
+      } catch (Exception e) { throw new ClassNotFoundException(name); }
+    }
+  }
+  static Class<?> pa, pb;
+  public static void main(String[] args) throws Exception {
+    String dir = args[0];
+    PathLoader l1 = new PathLoader(dir, null);
+    PathLoader l2 = new PathLoader(dir, null);
+    Class<?> c1 = l1.loadClass("Helper");
+    Class<?> c2 = l2.loadClass("Helper");
+    System.out.println("same=" + (c1 == c2) + " names=" + c1.getName() + "/" + c2.getName()
+        + " loaders=" + (c1.getClassLoader() == l1) + "/" + (c2.getClassLoader() == l2));
+    System.out.println("supers=" + (c1.getSuperclass() == c2.getSuperclass())
+        + " baseName=" + c1.getSuperclass().getName());
+    Object o1 = c1.getDeclaredConstructor().newInstance();
+    Object o2 = c2.getDeclaredConstructor().newInstance();
+    Method m1 = c1.getMethod("bump");
+    Method m2 = c2.getMethod("bump");
+    System.out.println("bumps=" + m1.invoke(o1) + "," + m1.invoke(o1) + "," + m2.invoke(o2));
+    Field n1 = c1.getDeclaredField("n");
+    Field n2 = c2.getDeclaredField("n");
+    Field b1 = c1.getSuperclass().getDeclaredField("baseCount");
+    Field b2 = c2.getSuperclass().getDeclaredField("baseCount");
+    Method mb1 = c1.getSuperclass().getMethod("bumpBase");
+    mb1.invoke(o1);
+    System.out.println("statics=" + n1.getInt(null) + "," + n2.getInt(null) + "/"
+        + b1.getInt(null) + "," + b2.getInt(null));
+    Method s1 = c1.getMethod("bumpStatic");
+    Method s2 = c2.getMethod("bumpStatic");
+    System.out.println("staticMethods=" + s1.invoke(null) + "," + s2.invoke(null)
+        + "/" + n1.getInt(null) + "," + n2.getInt(null));
+    try { c1.cast(o2); System.out.println("cast=ok"); }
+    catch (Throwable t) { System.out.println("cast=" + t.getClass().getSimpleName()); }
+
+    CountDownLatch both = new CountDownLatch(2);
+    final ParallelLoader pl = new ParallelLoader(dir, both);
+    Thread t1 = new Thread(new Runnable() { public void run() {
+      try { pa = pl.loadClass("Base"); } catch (Exception e) { e.printStackTrace(); }
+    }});
+    Thread t2 = new Thread(new Runnable() { public void run() {
+      try { pb = pl.loadClass("Helper"); } catch (Exception e) { e.printStackTrace(); }
+    }});
+    t1.start(); t2.start(); t1.join(); t2.join();
+    System.out.println("parallel=" + (pa != null) + "," + (pb != null)
+        + " sameLoader=" + (pa.getClassLoader() == pb.getClassLoader()));
+  }
+}`
+
+func TestClassLoaderPerLoaderIdentityAndParallel(t *testing.T) {
+	need(t, "javac", "java")
+	jc := buildJC(t)
+	tmp := t.TempDir()
+	helperDir := filepath.Join(tmp, "helper")
+	if err := os.MkdirAll(helperDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFileT(t, filepath.Join(tmp, "Base.java"), perLoaderBaseSrc)
+	writeFileT(t, filepath.Join(tmp, "Helper.java"), perLoaderHelperSrc)
+	javac(t, "--release", "8", "-d", helperDir, filepath.Join(tmp, "Base.java"), filepath.Join(tmp, "Helper.java"))
+	got := buildAndCompare(t, jc, nil, helperDir, "Main", tmp, perLoaderMainSrc, []string{helperDir}, []string{helperDir}, "8")
+	if !strings.Contains(got, "same=false") || !strings.Contains(got, "cast=ClassCastException") ||
+		!strings.Contains(got, "parallel=true,true") {
+		t.Fatalf("unexpected output:\n%s", got)
+	}
+}
+
+const sealedMainSrc = `import java.net.*;
+import java.nio.file.*;
+import java.lang.reflect.*;
+
+public class Main {
+  static class PathLoader extends ClassLoader {
+    final String dir;
+    PathLoader(String d, ClassLoader p) { super(p); dir = d; }
+    protected Class<?> findClass(String n) throws ClassNotFoundException {
+      try {
+        byte[] b = Files.readAllBytes(Paths.get(dir, n.replace('.', '/') + ".class"));
+        return defineClass(n, b, 0, b.length);
+      } catch (Exception e) { throw new ClassNotFoundException(n); }
+    }
+    void mk(String n, URL u) { definePackage(n, null, null, null, null, null, null, u); }
+    void mkPlain(String n) { definePackage(n, null, null, null, null, null, null, null); }
+  }
+  static String load(URLClassLoader l, String n) throws Exception {
+    Class<?> c = l.loadClass(n);
+    Object o = c.getDeclaredConstructor().newInstance();
+    return c.getName() + ":" + c.getMethod("hi").invoke(o) + ":" + c.getPackage().getName()
+        + ":" + c.getPackage().isSealed();
+  }
+  public static void main(String[] a) throws Exception {
+    URL u1 = new URL("file:" + a[0]);
+    PathLoader l = new PathLoader(a[1], null);
+    l.mk("p", u1);
+    Class<?> c = l.loadClass("p.A");
+    Package p = c.getPackage();
+    System.out.println("pkg=" + p + " name=" + p.getName() + " sealed=" + p.isSealed()
+        + " same=" + p.isSealed(u1) + " neq=" + p.isSealed(new URL("file:/other.jar")));
+    try { l.mkPlain("p"); System.out.println("dup=no"); }
+    catch (Throwable t) { System.out.println("dup=" + t.getClass().getSimpleName()); }
+    URLClassLoader l1 = new URLClassLoader(new URL[]{new URL("file:" + a[2]), new URL("file:" + a[3])}, null);
+    System.out.println("sealed=" + load(l1, "p.A"));
+    try { System.out.println("viol=" + load(l1, "p.B")); }
+    catch (Throwable t) { System.out.println("viol=" + t.getClass().getSimpleName()); }
+    l1.close();
+  }
+}`
+
+func TestPackageSealing(t *testing.T) {
+	need(t, "javac", "java", "jar")
+	jc := buildJC(t)
+	tmp := t.TempDir()
+	classes := filepath.Join(tmp, "pclasses")
+	writeFileT(t, filepath.Join(tmp, "A.java"), "package p; public class A { public String hi(){return \"A\";} }")
+	writeFileT(t, filepath.Join(tmp, "B.java"), "package p; public class B { public String hi(){return \"B\";} }")
+	javac(t, "--release", "8", "-d", classes, filepath.Join(tmp, "A.java"), filepath.Join(tmp, "B.java"))
+	j1 := filepath.Join(tmp, "j1")
+	j2 := filepath.Join(tmp, "j2")
+	aBytes, _ := os.ReadFile(filepath.Join(classes, "p", "A.class"))
+	bBytes, _ := os.ReadFile(filepath.Join(classes, "p", "B.class"))
+	writeFileT(t, filepath.Join(j1, "p", "A.class"), string(aBytes))
+	writeFileT(t, filepath.Join(j2, "p", "B.class"), string(bBytes))
+	mf := filepath.Join(tmp, "mf.txt")
+	writeFileT(t, mf, "Manifest-Version: 1.0\nSealed: true\n\n")
+	jar1 := filepath.Join(tmp, "a1.jar")
+	jar2 := filepath.Join(tmp, "a2.jar")
+	run(t, j1, "jar", "cfm", jar1, mf, "p/A.class")
+	run(t, j2, "jar", "cfm", jar2, mf, "p/B.class")
+	buildAndCompare(t, jc, nil, classes, "Main", tmp, sealedMainSrc,
+		[]string{classes, classes, jar1, jar2}, []string{classes, classes, jar1, jar2}, "8")
+}
+
+const signedMainSrc = `import java.net.*;
+import java.security.*;
+import java.security.cert.*;
+
+public class Main {
+  public static void main(String[] a) throws Exception {
+    URLClassLoader l = new URLClassLoader(new URL[]{new URL("file:" + a[0])}, null);
+    Class<?> c = l.loadClass("p.A");
+    Object o = c.getDeclaredConstructor().newInstance();
+    Object[] s = c.getSigners();
+    System.out.println("hi=" + c.getMethod("hi").invoke(o) + " signers=" + (s == null ? "null" : s.length));
+    if (s != null && s.length > 0) {
+      X509Certificate x = (X509Certificate) s[0];
+      System.out.println("cert=" + (s[0] instanceof X509Certificate) + " subj=" + x.getSubjectX500Principal().getName());
+    }
+    ProtectionDomain pd = c.getProtectionDomain();
+    CodeSource cs = pd.getCodeSource();
+    System.out.println("loc=" + cs.getLocation() + " certs=" + (cs.getCertificates() == null ? "null" : cs.getCertificates().length));
+    l.close();
+    URLClassLoader t = new URLClassLoader(new URL[]{new URL("file:" + a[1])}, null);
+    try { t.loadClass("p.A"); System.out.println("tampered=loaded"); }
+    catch (Throwable e) { System.out.println("tampered=" + e.getClass().getSimpleName()); }
+    t.close();
+  }
+}`
+
+func TestSignedJarClassLoading(t *testing.T) {
+	need(t, "javac", "java", "jar", "keytool", "jarsigner")
+	jc := buildJC(t)
+	tmp := t.TempDir()
+	classes := filepath.Join(tmp, "classes")
+	writeFileT(t, filepath.Join(tmp, "A.java"), "package p; public class A { public String hi(){return \"signed\";} }")
+	javac(t, "--release", "8", "-d", classes, filepath.Join(tmp, "A.java"))
+	plain := filepath.Join(tmp, "plain.jar")
+	run(t, classes, "jar", "cf", plain, "p/A.class")
+	ks := filepath.Join(tmp, "ks.jks")
+	if r := run(t, "", "keytool", "-genkeypair", "-keystore", ks, "-storepass", "changeit",
+		"-keypass", "changeit", "-alias", "test", "-keyalg", "RSA", "-keysize", "2048",
+		"-validity", "3650", "-dname", "CN=Test Signer,O=JC,C=US"); r.code != 0 {
+		t.Fatalf("keytool failed: %s", r.err)
+	}
+	if r := run(t, "", "jarsigner", "-keystore", ks, "-storepass", "changeit", "-keypass",
+		"changeit", plain, "test"); r.code != 0 {
+		t.Fatalf("jarsigner failed: %s", r.err)
+	}
+	// Extract signed jar contents, replace the class, and re-jar without manifest.
+	unz := filepath.Join(tmp, "unz")
+	if err := os.MkdirAll(unz, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run(t, unz, "jar", "xf", plain)
+	tamperSrc := filepath.Join(tmp, "tamper-src", "A.java")
+	writeFileT(t, tamperSrc, "package p; public class A { public String hi(){return \"TAMPER\";} }")
+	tamperClasses := filepath.Join(tmp, "tamper")
+	javac(t, "--release", "8", "-d", tamperClasses, tamperSrc)
+	bad, _ := os.ReadFile(filepath.Join(tamperClasses, "p", "A.class"))
+	if err := os.WriteFile(filepath.Join(unz, "p", "A.class"), bad, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tampered := filepath.Join(tmp, "tampered.jar")
+	run(t, unz, "jar", "cfM", tampered, ".")
+	buildAndCompare(t, jc, nil, classes, "Main", tmp, signedMainSrc,
+		[]string{plain, tampered}, []string{plain, tampered}, "8")
+}
+
+const constraintMainSrc = `import java.io.*;
+import java.nio.file.*;
+
+public class Main {
+  static class L extends ClassLoader {
+    final String dir;
+    final String first;
+    L(String d, ClassLoader p, String f) { super(p); dir = d; first = f; }
+    protected Class<?> findClass(String n) throws ClassNotFoundException {
+      try {
+        byte[] b = Files.readAllBytes(Paths.get(dir, n + ".class"));
+        return defineClass(n, b, 0, b.length);
+      } catch (Exception e) { throw new ClassNotFoundException(n); }
+    }
+    public Class<?> loadClass(String n) throws ClassNotFoundException {
+      if (first.equals(n)) {
+        Class<?> c = findLoadedClass(n);
+        if (c == null) c = findClass(n);
+        return c;
+      }
+      return super.loadClass(n);
+    }
+  }
+  public static void main(String[] a) throws Exception {
+    L pl = new L(a[0], null, "NONE");
+    Class<?> t1 = pl.loadClass("T");
+    pl.loadClass("B");
+    L cl = new L(a[1], pl, "T");
+    try {
+      Class<?> t2 = cl.loadClass("T");
+      System.out.println("t2same=" + (t1 == t2));
+      Class<?> ac = cl.loadClass("A");
+      Object ao = ac.getDeclaredConstructor().newInstance();
+      Object to = t2.getDeclaredConstructor().newInstance();
+      ac.getMethod("go", t2).invoke(ao, to);
+      System.out.println("constraint=ok");
+    } catch (Throwable t) {
+      System.out.println("err=" + t.getClass().getSimpleName());
+      System.out.println("cause=" + (t.getCause() == null ? "null" : t.getCause().getClass().getSimpleName()));
+    }
+  }
+}`
+
+func TestClassLoaderConstraints(t *testing.T) {
+	need(t, "javac", "java")
+	jc := buildJC(t)
+	tmp := t.TempDir()
+	pDir := filepath.Join(tmp, "parent")
+	cDir := filepath.Join(tmp, "child")
+	writeFileT(t, filepath.Join(tmp, "T.java"), "public class T { public String id(){return \"T\";} }")
+	writeFileT(t, filepath.Join(tmp, "B.java"), "public class B { public void m(T t){ System.out.println(\"B.m \" + t.id()); } }")
+	writeFileT(t, filepath.Join(tmp, "A.java"), "public class A { public void go(T t){ new B().m(t); } }")
+	javac(t, "--release", "8", "-d", pDir, filepath.Join(tmp, "T.java"), filepath.Join(tmp, "B.java"))
+	javac(t, "--release", "8", "-cp", pDir, "-d", cDir, filepath.Join(tmp, "A.java"))
+	tBytes, _ := os.ReadFile(filepath.Join(pDir, "T.class"))
+	writeFileT(t, filepath.Join(cDir, "T.class"), string(tBytes))
+	cp := pDir + string(os.PathListSeparator) + cDir
+	got := buildAndCompare(t, jc, nil, cp, "Main", tmp, constraintMainSrc,
+		[]string{pDir, cDir}, []string{pDir, cDir}, "8")
+	if !strings.Contains(got, "err=InvocationTargetException") || !strings.Contains(got, "cause=LinkageError") {
+		t.Fatalf("constraint violation not reported like HotSpot:\n%s", got)
+	}
+}
+
+const moduleMainSrc = `import java.lang.module.*;
+import java.lang.ModuleLayer;
+import java.util.*;
+import java.nio.file.*;
+
+public class Main {
+  public static void main(String[] a) throws Exception {
+    ModuleLayer boot = ModuleLayer.boot();
+    System.out.println("boot=" + boot.findModule("java.base").isPresent());
+    System.out.println("strmod=" + String.class.getModule().getName());
+    System.out.println("unnamed=" + !Main.class.getModule().isNamed() + " name=" + Main.class.getModule().getName());
+    System.out.println("cun=" + (Main.class.getClassLoader().getUnnamedModule() == Main.class.getModule()));
+    ModuleFinder f = ModuleFinder.of(Paths.get(a[0]));
+    System.out.println("find=" + f.find("m").isPresent() + " all=" + f.findAll().size());
+    HashSet<String> roots = new HashSet<>();
+    roots.add("m");
+    Configuration cfg = Configuration.resolve(f, Collections.singletonList(ModuleLayer.boot().configuration()),
+        ModuleFinder.of(), roots);
+    ModuleLayer layer = ModuleLayer.defineModulesWithOneLoader(cfg,
+        Collections.singletonList(ModuleLayer.boot()), ClassLoader.getSystemClassLoader()).layer();
+    Module mod = layer.findModule("m").get();
+    System.out.println("mod=" + mod.getName() + " named=" + mod.isNamed()
+        + " layer=" + (mod.getLayer() == layer) + " pkg=" + mod.getPackages().contains("p")
+        + " desc=" + mod.getDescriptor().name());
+    Class<?> c = mod.getClassLoader().loadClass("p.M");
+    System.out.println("class=" + c.getName() + " sameLayer=" + (c.getModule() == mod)
+        + " hi=" + c.getMethod("hi").invoke(null));
+  }
+}`
+
+func TestModuleLayerLoading(t *testing.T) {
+	need(t, "javac", "java", "jar")
+	jc := buildJC(t)
+	tmp := t.TempDir()
+	mods := filepath.Join(tmp, "mods")
+	writeFileT(t, filepath.Join(tmp, "module-info.java"), "module m { exports p; }")
+	writeFileT(t, filepath.Join(tmp, "M.java"), "package p; public class M { public static String hi(){return \"hi\";} }")
+	javac(t, "-d", mods, filepath.Join(tmp, "module-info.java"), filepath.Join(tmp, "M.java"))
+	jarPath := filepath.Join(tmp, "m.jar")
+	run(t, mods, "jar", "--create", "--file", jarPath, ".")
+	buildAndCompare(t, jc, nil, mods, "Main", tmp, moduleMainSrc, []string{jarPath}, []string{jarPath}, "")
+}

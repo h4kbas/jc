@@ -127,6 +127,19 @@ func lowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module, opts
 	}
 	// Guard against native stack exhaustion before touching the frame.
 	l.b.CallVoid("@jc_stack_check")
+	// Track the defining loader of the executing class so static field
+	// accesses and class initialisation are scoped to the right class copy.
+	l.enterClass = "@" + classSym(ci.Name)
+	if mi.Static {
+		l.enterSelf = "0"
+	} else {
+		l.enterSelf = "%a0"
+	}
+	loaderSlot := entry.Alloca("i64", "loader")
+	prevLoader := entry.Call("i64", "@jc_method_enter",
+		llvm.Arg{Type: "ptr", Val: l.enterClass}, llvm.Arg{Type: "i64", Val: l.enterSelf})
+	entry.Store("i64", prevLoader, loaderSlot)
+	l.loaderP = loaderSlot
 	// Entry safepoint poll so long-running calls observe collector requests.
 	l.b.CallVoid("@jc_safepoint_poll")
 
@@ -261,6 +274,9 @@ type lowerer struct {
 	localsP     string
 	stackP      string
 	frameP      string
+	loaderP     string
+	enterClass  string
+	enterSelf   string
 	localsType  string
 	stackType   string
 	maxLocals   int
@@ -288,6 +304,21 @@ func (l *lowerer) label(pc int) string {
 	s := fmt.Sprintf("L%d", pc)
 	l.labels[pc] = s
 	return s
+}
+
+// checkLoaderConstraint validates that a symbolic reference from this class
+// resolves to consistent class identities across the two defining loaders.
+func (l *lowerer) checkLoaderConstraint(owner, desc string) {
+	if l.ci == nil || l.ci.Name == "" || owner == "" {
+		return
+	}
+	if l.w.ClassRef(owner) == nil || l.w.ClassRef(l.ci.Name) == nil {
+		return
+	}
+	l.callRet("void", "jc_check_loader_constraint",
+		llvm.Arg{Type: "ptr", Val: "@" + classSym(l.ci.Name)},
+		llvm.Arg{Type: "ptr", Val: "@" + classSym(owner)},
+		llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", l.w.RawID(desc))})
 }
 
 // ensureInit runs the class initialiser before first use.
@@ -874,10 +905,12 @@ func (l *lowerer) emit(in classfile.Instr) error {
 		v := l.operand(before, 1)
 		l.releaseLock()
 		l.framePop()
+		l.leaveLoader()
 		l.b.Ret("i64", v)
 	case op == classfile.OpReturn:
 		l.releaseLock()
 		l.framePop()
+		l.leaveLoader()
 		l.b.RetVoid()
 
 	// ---------------------------------------------------------- fields
@@ -888,6 +921,7 @@ func (l *lowerer) emit(in classfile.Instr) error {
 	case op == classfile.OpGetfield:
 		l.setPC(in.PC)
 		owner, name, desc := l.cf.Pool.Member(in.Idx)
+		l.checkLoaderConstraint(owner, desc)
 		off, err := l.w.FieldOffset(owner, name, desc)
 		if err != nil {
 			return err
@@ -899,6 +933,7 @@ func (l *lowerer) emit(in classfile.Instr) error {
 	case op == classfile.OpPutfield:
 		l.setPC(in.PC)
 		owner, name, desc := l.cf.Pool.Member(in.Idx)
+		l.checkLoaderConstraint(owner, desc)
 		off, err := l.w.FieldOffset(owner, name, desc)
 		if err != nil {
 			return err
@@ -1083,6 +1118,23 @@ func (l *lowerer) framePop() {
 	}
 }
 
+func (l *lowerer) leaveLoader() {
+	if l.loaderP == "" {
+		return
+	}
+	prev := l.b.Load("i64", l.loaderP)
+	l.b.CallVoid("@jc_method_leave", llvm.Arg{Type: "i64", Val: prev})
+}
+
+func (l *lowerer) reenterLoader() {
+	if l.loaderP == "" {
+		return
+	}
+	prev := l.b.Load("i64", l.loaderP)
+	l.b.CallVoid("@jc_method_reenter", llvm.Arg{Type: "ptr", Val: l.enterClass},
+		llvm.Arg{Type: "i64", Val: l.enterSelf}, llvm.Arg{Type: "i64", Val: prev})
+}
+
 func elemSize(prim byte) int {
 	switch prim {
 	case 'Z', 'B':
@@ -1170,8 +1222,16 @@ func (l *lowerer) emitGetstatic(in classfile.Instr, after []byte) error {
 		return err
 	}
 	l.setPC(in.PC)
+	l.checkLoaderConstraint(sf.Owner.Name, desc)
 	l.ensureInit(sf.Owner.Name)
-	l.push(after, l.b.Load("i64", "@"+sf.Sym))
+	self := "0"
+	if !l.mi.Static {
+		self = l.loadVal(l.localPtr(0))
+	}
+	l.push(after, l.callRet("i64", "jc_static_get",
+		llvm.Arg{Type: "ptr", Val: "@" + classSym(sf.Owner.Name)},
+		llvm.Arg{Type: "i64", Val: self},
+		llvm.Arg{Type: "ptr", Val: "@" + sf.Sym}))
 	return nil
 }
 
@@ -1185,8 +1245,17 @@ func (l *lowerer) emitPutstatic(in classfile.Instr, before []byte) error {
 		return err
 	}
 	l.setPC(in.PC)
+	l.checkLoaderConstraint(sf.Owner.Name, desc)
 	l.ensureInit(sf.Owner.Name)
-	l.b.Store("i64", l.operand(before, 1), "@"+sf.Sym)
+	self := "0"
+	if !l.mi.Static {
+		self = l.loadVal(l.localPtr(0))
+	}
+	l.callRet("void", "jc_static_put",
+		llvm.Arg{Type: "ptr", Val: "@" + classSym(sf.Owner.Name)},
+		llvm.Arg{Type: "i64", Val: self},
+		llvm.Arg{Type: "ptr", Val: "@" + sf.Sym},
+		llvm.Arg{Type: "i64", Val: l.operand(before, 1)})
 	return nil
 }
 
@@ -1280,6 +1349,9 @@ func (l *lowerer) callInvoke(in classfile.Instr, owner, name, desc string, sig c
 			return "", false, nil
 		}
 		sym := intr.Sym
+		if intr.Dispatch != "" && in.Op != classfile.OpInvokespecial {
+			sym = intr.Dispatch
+		}
 		if intr.Sym == "jc_throwable_fillInStackTrace" && in.Op == classfile.OpInvokevirtual {
 			sym = "jc_throwable_fillInStackTraceVirtual"
 		}
@@ -1296,6 +1368,7 @@ func (l *lowerer) callInvoke(in classfile.Instr, owner, name, desc string, sig c
 		return l.convRet(intr.Ret, out), true, nil
 	}
 
+	l.checkLoaderConstraint(owner, desc)
 	var args []llvm.Arg
 	if instance {
 		args = append(args, llvm.Arg{Type: "i64", Val: recv})
@@ -1590,6 +1663,7 @@ func (l *lowerer) emitHandlerDispatch() error {
 		}
 		take := fn.Block(fmt.Sprintf("take%d", i))
 		l.b = take
+		l.reenterLoader()
 		exc := take.Call("i64", "@jc_take_pending")
 		l.storeVal(l.stackPtr(0), exc)
 		f := take.Call("ptr", "@jc_frame_push")
@@ -1610,6 +1684,7 @@ func (l *lowerer) emitHandlerDispatch() error {
 	last := fn.Block(next)
 	l.b = last
 	l.releaseLock()
+	l.leaveLoader()
 	last.CallVoid("@jc_rethrow")
 	last.Unreachable()
 	return nil

@@ -170,6 +170,54 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		w.mustClass("jc/EntryEnum")
 	}
 
+	hookLoggingIntrinsic := func(sym string) {
+		if !strings.HasPrefix(sym, "jc_logger_") &&
+			!strings.HasPrefix(sym, "jc_logmanager_") &&
+			!strings.HasPrefix(sym, "jc_log_") &&
+			!strings.HasPrefix(sym, "jc_level_") &&
+			!strings.HasPrefix(sym, "jc_record_") &&
+			!strings.HasPrefix(sym, "jc_handler_") &&
+			!strings.HasPrefix(sym, "jc_filehandler_") &&
+			!strings.HasPrefix(sym, "jc_sockethandler_") &&
+			!strings.HasPrefix(sym, "jc_memoryhandler_") &&
+			!strings.HasPrefix(sym, "jc_formatter_") &&
+			!strings.HasPrefix(sym, "jc_simpleformatter_") &&
+			!strings.HasPrefix(sym, "jc_xmlformatter_") &&
+			!strings.HasPrefix(sym, "jc_errormanager_") &&
+			!strings.HasPrefix(sym, "jc_loggingpermission_") &&
+			!strings.HasPrefix(sym, "jc_permission_") {
+			return
+		}
+		w.Traces = true
+		w.needsResources = true
+		addImpls("publish", "(Ljava/util/logging/LogRecord;)V")
+		addImpls("flush", "()V")
+		addImpls("close", "()V")
+		addImpls("isLoggable", "(Ljava/util/logging/LogRecord;)Z")
+		addImpls("format", "(Ljava/util/logging/LogRecord;)Ljava/lang/String;")
+		addImpls("formatMessage", "(Ljava/util/logging/LogRecord;)Ljava/lang/String;")
+		addImpls("getHead", "(Ljava/util/logging/Handler;)Ljava/lang/String;")
+		addImpls("getTail", "(Ljava/util/logging/Handler;)Ljava/lang/String;")
+		addImpls("get", "()Ljava/lang/Object;")
+		addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
+		addImpls("apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")
+		for _, n := range w.Order {
+			c := w.Classes[n]
+			if c.CF == nil || c.Methods == nil {
+				continue
+			}
+			if !w.classExtendsName(c, "java/util/logging/Handler") &&
+				!w.classExtendsName(c, "java/util/logging/Formatter") &&
+				!w.classExtendsName(c, "java/util/logging/Logger") &&
+				!w.classImplements(c, "java/util/logging/Filter") {
+				continue
+			}
+			if mi, ok := c.Methods["<init>()V"]; ok && !mi.Static && !mi.Abstract {
+				add(mi)
+			}
+		}
+	}
+
 	markConstantPlan := func(plan *constantBootstrapPlan) {
 		switch plan.Kind {
 		case "primitiveClass":
@@ -210,6 +258,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				hookUnsafeIntrinsic(intr.Sym)
 				hookXmlIntrinsic(intr.Sym)
 				hookClassLoaderIntrinsic(intr.Sym)
+				hookLoggingIntrinsic(intr.Sym)
 				if strings.HasPrefix(intr.Sym, "jc_reflect_") ||
 					strings.HasPrefix(intr.Sym, "jc_class_getAnnotation") ||
 					strings.HasPrefix(intr.Sym, "jc_class_getAnnotated") ||
@@ -380,6 +429,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						if intr.Sym == "jc_enum_valueOf" || intr.Sym == "jc_class_getEnumConstants" {
 							needEnumInit = true
 						}
+						hookLoggingIntrinsic(intr.Sym)
 						if strings.HasPrefix(intr.Sym, "jc_reflect_") {
 							w.reflection = true
 						}
@@ -877,6 +927,28 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							w.mustClass("java/math/MathContext")
 						case strings.HasPrefix(kind, "rmobj"):
 							w.mustClass("java/math/RoundingMode")
+						case strings.HasPrefix(kind, "level_") || kind == "logger_global" ||
+							kind == "logger_global_name" || kind == "log_mxbean_name":
+							w.mustClass(owner)
+							for _, c := range []string{
+								"java/util/logging/Level", "java/util/logging/LogRecord",
+								"java/util/logging/Logger", "java/util/logging/LogManager",
+								"java/util/logging/Handler", "java/util/logging/StreamHandler",
+								"java/util/logging/ConsoleHandler", "java/util/logging/FileHandler",
+								"java/util/logging/SocketHandler", "java/util/logging/MemoryHandler",
+								"java/util/logging/Formatter", "java/util/logging/SimpleFormatter",
+								"java/util/logging/XMLFormatter", "java/util/logging/ErrorManager",
+								"java/util/logging/Filter", "java/util/logging/LoggingMXBean",
+								"java/util/logging/Logging", "java/util/Properties", "java/util/ResourceBundle",
+								"java/time/Instant", "java/util/TimeZone", "java/util/Date",
+								"java/nio/charset/Charset",
+								"java/util/Enumeration", "java/util/ArrayList", "java/io/InputStream",
+								"jc/EntryEnum", "[Ljava/lang/Object;", "[Ljava/lang/String;",
+								"[Ljava/util/logging/Handler;", "[Ljava/lang/StackTraceElement;",
+							} {
+								w.mustClass(c)
+							}
+							hookLoggingIntrinsic("jc_log_static")
 						}
 						continue
 					}

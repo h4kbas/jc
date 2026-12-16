@@ -11,24 +11,25 @@ import "fmt"
 // own additions for everything else (plus the enum and collection metadata
 // below that extends the base definitions).
 var compatDeferToMasterDefs = map[string]bool{
-	"java/io/Flushable":                         true,
-	"java/lang/Appendable":                      true,
-	"java/lang/IncompatibleClassChangeError":    true,
-	"java/lang/NoSuchFieldError":                true,
-	"java/lang/NoSuchMethodError":               true,
-	"java/lang/Readable":                        true,
-	"java/lang/UnsatisfiedLinkError":            true,
-	"java/lang/reflect/Member":                  true,
-	"java/nio/file/FileSystemNotFoundException": true,
-	"java/sql/Blob":                             true,
-	"java/sql/Clob":                             true,
-	"java/sql/NClob":                            true,
-	"java/text/ParsePosition":                   true,
-	"java/util/ListIterator":                    true,
-	"java/util/NavigableSet":                    true,
-	"java/util/RandomAccess":                    true,
-	"java/util/concurrent/ConcurrentMap":        true,
-	"java/util/function/UnaryOperator":          true,
+	"java/io/Flushable":                           true,
+	"java/lang/Appendable":                        true,
+	"java/lang/IncompatibleClassChangeError":      true,
+	"java/lang/NoSuchFieldError":                  true,
+	"java/lang/NoSuchMethodError":                 true,
+	"java/lang/Readable":                          true,
+	"java/lang/UnsatisfiedLinkError":              true,
+	"java/lang/reflect/InvocationTargetException": true,
+	"java/lang/reflect/Member":                    true,
+	"java/nio/file/FileSystemNotFoundException":   true,
+	"java/sql/Blob":                               true,
+	"java/sql/Clob":                               true,
+	"java/sql/NClob":                              true,
+	"java/text/ParsePosition":                     true,
+	"java/util/ListIterator":                      true,
+	"java/util/NavigableSet":                      true,
+	"java/util/RandomAccess":                      true,
+	"java/util/concurrent/ConcurrentMap":          true,
+	"java/util/function/UnaryOperator":            true,
 }
 
 func addCompatBuiltinDef(name string, def builtinDef) {
@@ -140,17 +141,6 @@ func init() {
 		// java.time temporal enums and constants.
 		"java/time/temporal/ChronoField": {Name: "java/time/temporal/ChronoField", Super: "java/lang/Enum", Size: 24},
 		"java/time/temporal/ChronoUnit":  {Name: "java/time/temporal/ChronoUnit", Super: "java/lang/Enum", Size: 24},
-
-		// Logging basics.
-		"java/util/logging/Level":           {Name: "java/util/logging/Level", Super: "java/lang/Object", Size: 24},
-		"java/util/logging/Logger":          {Name: "java/util/logging/Logger", Super: "java/lang/Object", Size: 24},
-		"java/util/logging/LogManager":      {Name: "java/util/logging/LogManager", Super: "java/lang/Object", Size: 16},
-		"java/util/logging/LogRecord":       {Name: "java/util/logging/LogRecord", Super: "java/lang/Object", Size: 32},
-		"java/util/logging/Handler":         {Name: "java/util/logging/Handler", Super: "java/lang/Object", Size: 24},
-		"java/util/logging/ConsoleHandler":  {Name: "java/util/logging/ConsoleHandler", Super: "java/util/logging/Handler", Size: 24},
-		"java/util/logging/FileHandler":     {Name: "java/util/logging/FileHandler", Super: "java/util/logging/Handler", Size: 24},
-		"java/util/logging/Formatter":       {Name: "java/util/logging/Formatter", Super: "java/lang/Object", Size: 8},
-		"java/util/logging/SimpleFormatter": {Name: "java/util/logging/SimpleFormatter", Super: "java/util/logging/Formatter", Size: 8},
 	} {
 		addCompatBuiltinDef(name, def)
 	}
@@ -533,10 +523,7 @@ func addCompatIntrinsics(m map[string]*Intrinsic, add func(owner, name, desc str
 	add("java/text/DateFormat", "parse", "(Ljava/lang/String;)Ljava/util/Date;",
 		&Intrinsic{Sym: "jc_sdf_parse", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/text/ParseException"}})
 
-	// ---- java.util.logging basics -----------------------------------------
-	for i, lvl := range []string{"OFF", "SEVERE", "WARNING", "INFO", "CONFIG", "FINE", "FINER", "FINEST", "ALL"} {
-		staticKinds["java/util/logging/Level."+lvl] = fmt.Sprintf("log_level_%d", i)
-	}
+	// ---- java.time constants ----------------------------------------------
 	for i, field := range []string{"NANO_OF_SECOND", "NANO_OF_DAY", "MICRO_OF_SECOND", "MICRO_OF_DAY",
 		"MILLI_OF_SECOND", "MILLI_OF_DAY", "SECOND_OF_MINUTE", "SECOND_OF_DAY", "MINUTE_OF_HOUR",
 		"MINUTE_OF_DAY", "HOUR_OF_AMPM", "CLOCK_HOUR_OF_AMPM", "HOUR_OF_DAY", "CLOCK_HOUR_OF_DAY",
@@ -557,46 +544,6 @@ func addCompatIntrinsics(m map[string]*Intrinsic, add func(owner, name, desc str
 	staticKinds["java/time/Instant.MAX"] = "instant_max"
 	staticKinds["java/time/ZoneOffset.UTC"] = "zone_utc"
 	staticKinds["java/time/ZoneId.SHORT_IDS"] = "zone_short_ids"
-	add("java/util/logging/Level", "getName", "()Ljava/lang/String;",
-		&Intrinsic{Sym: "jc_log_level_getName", Ret: "i64", Params: []string{"i64"}, Instance: true})
-	add("java/util/logging/Level", "toString", "()Ljava/lang/String;",
-		&Intrinsic{Sym: "jc_log_level_getName", Ret: "i64", Params: []string{"i64"}, Instance: true})
-	add("java/util/logging/Level", "intValue", "()I",
-		&Intrinsic{Sym: "jc_log_level_intValue", Ret: "i32", Params: []string{"i64"}, Instance: true})
-	add("java/util/logging/Level", "parse", "(Ljava/lang/String;)Ljava/util/logging/Level;",
-		&Intrinsic{Sym: "jc_log_level_parse", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/lang/IllegalArgumentException"}})
-	add("java/util/logging/Logger", "getLogger", "(Ljava/lang/String;)Ljava/util/logging/Logger;",
-		&Intrinsic{Sym: "jc_logger_getLogger", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/logging/Logger"}})
-	add("java/util/logging/Logger", "getLogger", "(Ljava/lang/String;Ljava/lang/String;)Ljava/util/logging/Logger;",
-		&Intrinsic{Sym: "jc_logger_getLogger2", Ret: "i64", Params: []string{"i64", "i64"}, Requires: []string{"java/util/logging/Logger"}})
-	add("java/util/logging/Logger", "getName", "()Ljava/lang/String;",
-		&Intrinsic{Sym: "jc_logger_getName", Ret: "i64", Params: []string{"i64"}, Instance: true})
-	add("java/util/logging/Logger", "log", "(Ljava/util/logging/Level;Ljava/lang/String;)V",
-		&Intrinsic{Sym: "jc_logger_log", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true})
-	add("java/util/logging/Logger", "info", "(Ljava/lang/String;)V",
-		&Intrinsic{Sym: "jc_logger_log_plain", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
-	add("java/util/logging/Logger", "warning", "(Ljava/lang/String;)V",
-		&Intrinsic{Sym: "jc_logger_log_plain", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
-	add("java/util/logging/Logger", "severe", "(Ljava/lang/String;)V",
-		&Intrinsic{Sym: "jc_logger_log_plain", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
-	add("java/util/logging/Logger", "fine", "(Ljava/lang/String;)V",
-		&Intrinsic{Sym: "jc_logger_log_plain", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
-	add("java/util/logging/Logger", "isLoggable", "(Ljava/util/logging/Level;)Z",
-		&Intrinsic{Sym: "jc_logger_isLoggable", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
-	add("java/util/logging/Logger", "setLevel", "(Ljava/util/logging/Level;)V",
-		&Intrinsic{Sym: "jc_logger_setLevel", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
-	add("java/util/logging/Logger", "getLevel", "()Ljava/util/logging/Level;",
-		&Intrinsic{Sym: "jc_logger_getLevel", Ret: "i64", Params: []string{"i64"}, Instance: true})
-	add("java/util/logging/LogManager", "getLogManager", "()Ljava/util/logging/LogManager;",
-		&Intrinsic{Sym: "jc_logmanager_get", Ret: "i64", Requires: []string{"java/util/logging/LogManager"}})
-	add("java/util/logging/Logger", "addHandler", "(Ljava/util/logging/Handler;)V",
-		&Intrinsic{Sym: "jc_logger_addHandler", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
-	add("java/util/logging/Logger", "removeHandler", "(Ljava/util/logging/Handler;)V",
-		&Intrinsic{Sym: "jc_logger_removeHandler", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
-	add("java/util/logging/Handler", "setLevel", "(Ljava/util/logging/Level;)V",
-		&Intrinsic{Sym: "jc_handler_setLevel", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
-	add("java/util/logging/Handler", "setFormatter", "(Ljava/util/logging/Formatter;)V",
-		&Intrinsic{Sym: "jc_handler_setFormatter", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
 
 	// ---- abstract collection base constructors/helpers --------------------
 	for _, owner := range []string{"java/util/AbstractCollection", "java/util/AbstractList", "java/util/AbstractSet", "java/util/AbstractQueue", "java/util/AbstractSequentialList"} {

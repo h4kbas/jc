@@ -496,6 +496,12 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 		return l.callRet("i64", "jc_duration_ofSeconds", llvm.Arg{Type: "i64", Val: "0"}), nil
 	case "instant_epoch":
 		return l.callRet("i64", "jc_instant_ofEpochSecond", llvm.Arg{Type: "i64", Val: "0"}), nil
+	case "logger_global":
+		return l.callRet("i64", "jc_logger_getGlobal"), nil
+	case "logger_global_name":
+		return l.callRet("i64", "jc_log_global_name"), nil
+	case "log_mxbean_name":
+		return l.callRet("i64", "jc_log_mxbean_name"), nil
 	case "ld_min":
 		return l.callRet("i64", "jc_localdate_of_epoch", llvm.Arg{Type: "i64", Val: "-365243219162"}), nil
 	case "ld_max":
@@ -507,6 +513,9 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 			llvm.Arg{Type: "i64", Val: "31556889864403199"}, llvm.Arg{Type: "i64", Val: "999999999"}), nil
 	case "zone_short_ids":
 		return l.callRet("i64", "jc_zone_short_ids"), nil
+	}
+	if strings.HasPrefix(kind, "level_") {
+		return l.callRet("i64", "jc_level_const", llvm.Arg{Type: "i32", Val: kind[6:]}), nil
 	}
 	if kind == "str_ci_cmp" {
 		if l.w.ClassRef("java/lang/String$CaseInsensitiveComparator") == nil {
@@ -559,9 +568,6 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 		}
 		return l.callRet("i64", "jc_protocol_family", llvm.Arg{Type: "i32", Val: kind[3:]}), nil
 	}
-	if strings.HasPrefix(kind, "log_level_") {
-		return l.callRet("i64", "jc_log_level_of", llvm.Arg{Type: "i32", Val: kind[len("log_level_"):]}), nil
-	}
 	if strings.HasPrefix(kind, "chronofield_") {
 		return l.callRet("i64", "jc_chronofield_of", llvm.Arg{Type: "i32", Val: kind[len("chronofield_"):]}), nil
 	}
@@ -601,7 +607,14 @@ func (l *lowerer) emitStaticRead(owner, name, desc, staticKind string) (string, 
 		return "", err
 	}
 	l.ensureInit(owner)
-	return l.b.Load("i64", "@"+sf.Sym), nil
+	self := "0"
+	if !l.mi.Static {
+		self = l.loadVal(l.localPtr(0))
+	}
+	return l.callRet("i64", "jc_static_get",
+		llvm.Arg{Type: "ptr", Val: "@" + classSym(owner)},
+		llvm.Arg{Type: "i64", Val: self},
+		llvm.Arg{Type: "ptr", Val: "@" + sf.Sym}), nil
 }
 
 // emitBootstrapArg loads one constant-pool static bootstrap argument as a
