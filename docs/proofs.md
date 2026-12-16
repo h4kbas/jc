@@ -659,12 +659,37 @@ deleted=true
 ```
 
 `Files` maps onto POSIX stdio/stat; `Path` is a thin wrapper over the path
-string. Charset conversions support UTF-8, ISO-8859-1, US-ASCII, UTF-16 (with
-BOM) and explicit BE/LE variants. `ByteBuffer` keeps `{byte[], position, limit,
-capacity, byte order}` and reads/writes primitives big- or little-endian with
-bounds checks. The Java 8 descriptors that return `Buffer` from
-`flip`/`clear`/`rewind`/`position`/`limit` are registered too.
-`TestCorpus/NioBasics` compares with HotSpot.
+string. `ByteBuffer` keeps `{byte[], position, limit, capacity, byte order}` and
+reads/writes primitives big- or little-endian with bounds checks. The Java 8
+descriptors that return `Buffer` from `flip`/`clear`/`rewind`/`position`/
+`limit` are registered too. `TestCorpus/NioBasics` compares with HotSpot.
+
+## Standard charsets, encoders/decoders and providers (W3)
+
+```
+$ ./build/jc build -o charset testdata/corpus/CharsetBasics.java && ./charset
+UTF-8=41c3a9e282ace4b8ad:Aé€中:false:true
+UTF-16=feff004100e920ac4e2d:Aé€中:false:true
+GBK=41a8a6a2e3d6d0:Aé€中:true:true
+...
+actions=REPORT,REPORT,max=1.0,repl=3f
+default=UnmappableCharacterException
+lines=1:A?€?
+available=true:true:true:true:true:true
+```
+
+`Charset.forName` resolves the supported catalogue from JDK-generated mapping
+tables: UTF-8, UTF-16/BE/LE, US-ASCII, ISO-8859-1..9/13/15/16,
+windows-1250..1258, GBK, Big5 and Shift_JIS, with their JDK aliases. String,
+`Files.*(Charset)` and reader/writer charset constructors share the conversion
+engine; `CharsetEncoder`/`CharsetDecoder` implement REPORT/REPLACE/IGNORE,
+replacement values and convenience encode/decode through `CharBuffer`/
+`ByteBuffer`/`CoderResult`. `CharsetProvider` implementations registered in
+`META-INF/services/java.nio.charset.spi.CharsetProvider` are discovered for
+`forName`, `isSupported`, `availableCharsets` and `ServiceLoader`; custom
+`Charset` subclasses can supply `encodeLoop`/`decodeLoop`.
+`TestCorpus/CharsetBasics` and `TestCorpus/CharsetProviderTest` compare with
+HotSpot.
 
 ## CompletableFuture, read/write locks, ConcurrentLinkedQueue (W2 follow-up)
 

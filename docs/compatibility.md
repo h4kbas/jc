@@ -298,8 +298,19 @@ Runtime classes:
   `Files.readAllBytes`/`write`/`readAllLines`/`newBufferedReader`/
   `newBufferedWriter`/`exists`/`notExists`/`isDirectory`/`isRegularFile`/
   `size`/`createDirectories`/`createFile`/`delete`/`deleteIfExists`/`copy`/
-  `move`, `Charset` names and `StandardCharsets` constants,
-  `String.getBytes(Charset)`/`new String(byte[],Charset)`, `ByteBuffer`
+  `move`, `Charset` names/aliases/`availableCharsets`/`defaultCharset`/
+  `forName`/`isSupported`/`contains`/`canEncode`/`encode`/`decode` and
+  `StandardCharsets` constants, `CharsetEncoder`/`CharsetDecoder` (REPORT/
+  REPLACE/IGNORE actions, replacement bytes/strings, convenience and loop
+  methods), `CharBuffer` (`allocate`/`wrap`, position/limit/flip/clear/get/
+  put/toString/subSequence), `CoderResult` and `CodingErrorAction`,
+  `CharsetProvider` discovery via `META-INF/services` and the
+  `java.nio.charset.spi.CharsetProvider` API, `String.getBytes(String/
+  Charset)` and `new String(byte[],String/Charset)`, `InputStreamReader`/
+  `OutputStreamWriter`/`FileReader`/`FileWriter` charset constructors,
+  `Files.readAllLines`/`lines`/`newBufferedReader`/`newBufferedWriter` charset
+  overloads, standard charsets UTF-8, UTF-16/BE/LE, US-ASCII, ISO-8859-1..9/
+  13/15/16, windows-1250..1258, GBK, Big5 and Shift_JIS, `ByteBuffer`
   (`allocate`/`wrap`/`array`/`position`/`limit`/`flip`/`clear`/`rewind`/
   `order`, byte/short/int/long/float/double get-put, bulk byte array copies),
   `ByteOrder` constants, `java.util.Base64` encoders/decoders (basic and URL)
