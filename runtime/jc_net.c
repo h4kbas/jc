@@ -92,6 +92,7 @@ typedef struct jc_socket {
   int64_t remoteAddr;
   int32_t optNoDelay;
   int32_t optReuse;
+  int32_t optReusePort;
   int32_t optKeepAlive;
   int32_t optSendBuf;
   int32_t optRecvBuf;
@@ -152,10 +153,11 @@ static jc_socket *sock_of(int64_t o) {
     jc_socket *s = (jc_socket *)GC_MALLOC(sizeof(jc_socket));
     memset(s, 0, sizeof *s);
     s->fd = INVALID_SOCKET;
-    s->port = -1;
+    s->port = 0;
     s->localPort = -1;
     s->optNoDelay = -1;
     s->optReuse = -1;
+    s->optReusePort = -1;
     s->optKeepAlive = -1;
     s->optSendBuf = -1;
     s->optRecvBuf = -1;
@@ -175,6 +177,7 @@ static jc_serversocket *srv_of(int64_t o) {
     jc_serversocket *s = (jc_serversocket *)GC_MALLOC(sizeof(jc_serversocket));
     memset(s, 0, sizeof *s);
     s->fd = INVALID_SOCKET;
+    s->port = -1;
     s->reuseAddr = 1;
     s->recvBuf = -1;
     *slot = s;
@@ -515,6 +518,9 @@ static void apply_socket_options(jc_socket *s) {
   if (s->fd == INVALID_SOCKET) return;
   if (s->optNoDelay >= 0) setsock_int(s->fd, IPPROTO_TCP, TCP_NODELAY, s->optNoDelay);
   if (s->optReuse >= 0) setsock_int(s->fd, SOL_SOCKET, SO_REUSEADDR, s->optReuse);
+#ifdef SO_REUSEPORT
+  if (s->optReusePort >= 0) setsock_int(s->fd, SOL_SOCKET, SO_REUSEPORT, s->optReusePort);
+#endif
   if (s->optKeepAlive >= 0) setsock_int(s->fd, SOL_SOCKET, SO_KEEPALIVE, s->optKeepAlive);
   if (s->optSendBuf >= 0) setsock_int(s->fd, SOL_SOCKET, SO_SNDBUF, s->optSendBuf);
   if (s->optRecvBuf >= 0) setsock_int(s->fd, SOL_SOCKET, SO_RCVBUF, s->optRecvBuf);
@@ -553,31 +559,37 @@ int64_t jc_socket_new(void) {
   jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/net/Socket"));
   jc_socket *s = sock_of((int64_t)(intptr_t)o);
   s->fd = INVALID_SOCKET;
-  s->port = -1;
+  s->port = 0;
   s->localPort = -1;
   return (int64_t)(intptr_t)o;
 }
 
-int64_t jc_socket_wrap_fd(int32_t fd) {
+int64_t jc_socket_wrap_channel(int32_t fd, int32_t connected, int32_t bound) {
   int64_t so = jc_socket_new();
   jc_socket *s = sock_of(so);
+  if (fd >= 0) {
 #ifdef _WIN32
-  jc_sock dupfd = fd;
+    jc_sock dupfd = fd;
 #else
-  jc_sock dupfd = dup((int)fd);
+    jc_sock dupfd = dup((int)fd);
 #endif
-  s->fd = dupfd;
-  s->connected = 1;
-  s->bound = 1;
-  fill_socket_addresses(s);
+    s->fd = dupfd;
+    fill_socket_addresses(s);
+  }
+  s->connected = connected ? 1 : 0;
+  s->bound = bound ? 1 : 0;
   return so;
+}
+
+int64_t jc_socket_wrap_fd(int32_t fd) {
+  return jc_socket_wrap_channel(fd, 1, 1);
 }
 
 void jc_socket_init_empty(int64_t o) {
   if (o == 0) jc_throw_null();
   jc_socket *s = sock_of(o);
   if (s->fd == INVALID_SOCKET) {
-    s->port = -1;
+    s->port = 0;
     s->localPort = -1;
   }
 }
@@ -1075,52 +1087,79 @@ int32_t jc_socket_getSoLinger(int64_t o) {
   return s->optLingerOn > 0 ? s->optLinger : -1;
 }
 
+#define SOCKET_OPT_MASK ((1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | \
+                         (1 << 5) | (1 << 6) | (1 << 7) | (1 << 11))
+
+static int64_t sockopt_query_default(int32_t id, int type) {
+  jc_sock fd = socket(AF_INET, type, 0);
+  if (fd == INVALID_SOCKET) return 0;
+  int64_t result = jc_sockopt_get_fd((int32_t)fd, id);
+  JC_SOCK_CLOSE(fd);
+  return result;
+}
+
 int64_t jc_socket_setOption(int64_t o, int64_t opt, int64_t val) {
   jc_socket *s = sock_of(o);
   int32_t id = jc_sockopt_id(opt);
+  if ((SOCKET_OPT_MASK & (1 << id)) == 0) {
+    jc_sockopt_throw_unsupported(id);
+    return o;
+  }
   switch (id) {
-    case 0: break;
     case 1: jc_socket_setKeepAlive(o, val != 0 && jc_unbox(val)); break;
     case 2: jc_socket_setSendBufferSize(o, (int32_t)jc_unbox(val)); break;
     case 3: jc_socket_setReceiveBufferSize(o, (int32_t)jc_unbox(val)); break;
     case 4: jc_socket_setReuseAddress(o, val != 0 && jc_unbox(val)); break;
-    case 5: break;
+    case 5: {
+      int32_t on = val != 0 && jc_unbox(val) != 0;
+      s->optReusePort = on ? 1 : 0;
+#ifdef SO_REUSEPORT
+      if (s->fd != INVALID_SOCKET) setsock_int(s->fd, SOL_SOCKET, SO_REUSEPORT, s->optReusePort);
+#endif
+      break;
+    }
     case 6: {
       int32_t v = (int32_t)jc_unbox(val);
       jc_socket_setSoLinger(o, v >= 0, v);
       break;
     }
     case 7: jc_socket_setTrafficClass(o, (int32_t)jc_unbox(val)); break;
-    case 9: if (s->fd != INVALID_SOCKET) jc_sockopt_set_fd((int32_t)s->fd, id, val); break;
-    case 10: if (s->fd != INVALID_SOCKET) jc_sockopt_set_fd((int32_t)s->fd, id, val); break;
     case 11: jc_socket_setTcpNoDelay(o, val != 0 && jc_unbox(val)); break;
-    default: if (s->fd != INVALID_SOCKET) jc_sockopt_set_fd((int32_t)s->fd, id, val); break;
+    default: break;
   }
   return o;
 }
 int64_t jc_socket_getOption(int64_t o, int64_t opt) {
   jc_socket *s = sock_of(o);
   int32_t id = jc_sockopt_id(opt);
+  if ((SOCKET_OPT_MASK & (1 << id)) == 0) {
+    jc_sockopt_throw_unsupported(id);
+    return 0;
+  }
   if (s->fd == INVALID_SOCKET) {
     jc_class *boolc = jc_class_for_name("java/lang/Boolean");
     jc_class *intc = jc_class_for_name("java/lang/Integer");
     switch (id) {
       case 1: return jc_box(boolc, s->optKeepAlive > 0);
-      case 2: return jc_box(intc, s->optSendBuf >= 0 ? s->optSendBuf : 0);
-      case 3: return jc_box(intc, s->optRecvBuf >= 0 ? s->optRecvBuf : 0);
+      case 2:
+        return s->optSendBuf >= 0 ? jc_box(intc, s->optSendBuf)
+                                  : sockopt_query_default(id, SOCK_STREAM);
+      case 3:
+        return s->optRecvBuf >= 0 ? jc_box(intc, s->optRecvBuf)
+                                  : sockopt_query_default(id, SOCK_STREAM);
       case 4: return jc_box(boolc, s->optReuse > 0);
+      case 5: return jc_box(boolc, s->optReusePort > 0);
       case 6: return jc_box(intc, s->optLingerOn > 0 ? s->optLinger : -1);
       case 7: return jc_box(intc, s->optTraffic >= 0 ? s->optTraffic : 0);
       case 11: return jc_box(boolc, s->optNoDelay > 0);
-      default: return jc_box(intc, 0);
+      default: break;
     }
   }
   return jc_sockopt_get_fd((int32_t)s->fd, id);
 }
 int64_t jc_socket_supportedOptions(int64_t o) {
   (void)o;
-  int32_t mask = (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 6) | (1 << 7) | (1 << 11) | (1 << 5);
-  return jc_sockopt_supported_items(mask);
+  return jc_sockopt_supported_items(SOCKET_OPT_MASK);
 }
 
 /* ----------------------------------------------------------- ServerSocket */
@@ -1169,6 +1208,7 @@ int64_t jc_serversocket_new(void) {
   jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/net/ServerSocket"));
   jc_serversocket *s = srv_of((int64_t)(intptr_t)o);
   s->fd = INVALID_SOCKET;
+  s->port = -1;
   s->reuseAddr = 1;
   s->recvBuf = -1;
   return (int64_t)(intptr_t)o;
@@ -1253,6 +1293,7 @@ int64_t jc_serversocket_wrap_fd(int32_t fd) {
 int32_t jc_serversocket_getLocalPort(int64_t o) { return srv_of(o)->port; }
 int64_t jc_serversocket_getInetAddress(int64_t o) {
   jc_serversocket *s = srv_of(o);
+  if (!s->bound) return 0;
   if (s->localAddr != 0) return s->localAddr;
   unsigned char z[4] = {0,0,0,0};
   return jc_inet_make_bytes(4, z, 4, NULL);
@@ -1334,9 +1375,15 @@ int32_t jc_serversocket_getReceiveBufferSize(int64_t o) {
   if (s->fd != INVALID_SOCKET) return getsock_int(s->fd, SOL_SOCKET, SO_RCVBUF, 0);
   return s->recvBuf > 0 ? s->recvBuf : 0;
 }
+#define SERVERSOCKET_OPT_MASK ((1 << 3) | (1 << 4) | (1 << 5))
+
 int64_t jc_serversocket_setOption(int64_t o, int64_t opt, int64_t val) {
   jc_serversocket *s = srv_of(o);
   int32_t id = jc_sockopt_id(opt);
+  if ((SERVERSOCKET_OPT_MASK & (1 << id)) == 0) {
+    jc_sockopt_throw_unsupported(id);
+    return o;
+  }
   switch (id) {
     case 4: jc_serversocket_setReuseAddress(o, val != 0 && jc_unbox(val)); break;
     case 3: jc_serversocket_setReceiveBufferSize(o, (int32_t)jc_unbox(val)); break;
@@ -1348,28 +1395,33 @@ int64_t jc_serversocket_setOption(int64_t o, int64_t opt, int64_t val) {
 #endif
       }
       break;
-    default:
-      if (s->fd != INVALID_SOCKET) jc_sockopt_set_fd((int32_t)s->fd, id, val);
-      break;
+    default: break;
   }
   return o;
 }
 int64_t jc_serversocket_getOption(int64_t o, int64_t opt) {
   jc_serversocket *s = srv_of(o);
   int32_t id = jc_sockopt_id(opt);
+  if ((SERVERSOCKET_OPT_MASK & (1 << id)) == 0) {
+    jc_sockopt_throw_unsupported(id);
+    return 0;
+  }
   if (s->fd != INVALID_SOCKET) return jc_sockopt_get_fd((int32_t)s->fd, id);
   jc_class *boolc = jc_class_for_name("java/lang/Boolean");
   jc_class *intc = jc_class_for_name("java/lang/Integer");
   switch (id) {
     case 4: return jc_box(boolc, s->reuseAddr != 0);
-    case 3: return jc_box(intc, s->recvBuf > 0 ? s->recvBuf : 0);
+    case 3:
+      return s->recvBuf > 0 ? jc_box(intc, s->recvBuf)
+                            : sockopt_query_default(id, SOCK_STREAM);
     case 5: return jc_box(boolc, s->reusePort != 0);
-    default: return jc_box(intc, 0);
+    default: break;
   }
+  return jc_box(intc, 0);
 }
 int64_t jc_serversocket_supportedOptions(int64_t o) {
   (void)o;
-  return jc_sockopt_supported_items((1 << 3) | (1 << 4) | (1 << 5));
+  return jc_sockopt_supported_items(SERVERSOCKET_OPT_MASK);
 }
 
 /* ----------------------------------------------------------- UDP datagrams */
@@ -1609,9 +1661,16 @@ int64_t jc_dgram_getLocalSocketAddress(int64_t o) {
   return (int64_t)(intptr_t)obj;
 }
 
+#define DGRAM_OPT_MASK ((1 << 0) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5) | \
+                        (1 << 7) | (1 << 8) | (1 << 9) | (1 << 10))
+
 int64_t jc_dgram_setOption(int64_t o, int64_t opt, int64_t val) {
   jc_dgram *d = dgram_of(o);
   int32_t id = jc_sockopt_id(opt);
+  if ((DGRAM_OPT_MASK & (1 << id)) == 0) {
+    jc_sockopt_throw_unsupported(id);
+    return o;
+  }
   if (sockopt_is_bool(id)) {
     int on = val != 0 && jc_unbox(val) != 0;
     switch (id) {
@@ -1650,23 +1709,27 @@ int64_t jc_dgram_setOption(int64_t o, int64_t opt, int64_t val) {
 int64_t jc_dgram_getOption(int64_t o, int64_t opt) {
   jc_dgram *d = dgram_of(o);
   int32_t id = jc_sockopt_id(opt);
+  if ((DGRAM_OPT_MASK & (1 << id)) == 0) {
+    jc_sockopt_throw_unsupported(id);
+    return 0;
+  }
   if (d->fd != INVALID_SOCKET) return jc_sockopt_get_fd((int32_t)d->fd, id);
   jc_class *boolc = jc_class_for_name("java/lang/Boolean");
   jc_class *intc = jc_class_for_name("java/lang/Integer");
   switch (id) {
     case 0: return jc_box(boolc, d->broadcast != 0);
     case 4: return jc_box(boolc, d->reuseAddr != 0);
+    case 5: return jc_box(boolc, d->reusePort != 0);
     case 2: return jc_box(intc, d->sndBuf);
     case 3: return jc_box(intc, d->rcvBuf);
     case 9: return jc_box(intc, d->ttl);
+    case 10: return jc_box(boolc, 0);
     default: return jc_box(intc, 0);
   }
 }
 int64_t jc_dgram_supportedOptions(int64_t o) {
   (void)o;
-  int32_t mask = (1 << 0) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 7) |
-                 (1 << 8) | (1 << 9) | (1 << 10);
-  return jc_sockopt_supported_items(mask);
+  return jc_sockopt_supported_items(DGRAM_OPT_MASK);
 }
 
 /* Multicast operations. */

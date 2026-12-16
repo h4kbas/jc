@@ -2,7 +2,9 @@
 // SocketOptionsIpv6.java covers socket options, IPv6 addresses and loopback,
 // IPv6 TCP/UDP, and NetworkInterface on the local host.
 import java.net.*;
+import java.nio.channels.*;
 import java.util.Enumeration;
+import java.util.List;
 
 public class SocketOptionsIpv6 {
   public static void main(String[] a) throws Exception {
@@ -104,5 +106,136 @@ public class SocketOptionsIpv6 {
       if (ni.equals(lo)) found = true;
     }
     System.out.println("all=" + found);
+
+    // Unsupported StandardSocketOptions must throw, and channel options expose
+    // their real defaults (SO_LINGER -1) before connect.
+    Socket plain = new Socket();
+    try {
+      plain.getOption(StandardSocketOptions.SO_BROADCAST);
+      System.out.println("plainGet=no");
+    } catch (UnsupportedOperationException e) {
+      System.out.println("plainGet=unsupported");
+    }
+    try {
+      plain.setOption(StandardSocketOptions.SO_BROADCAST, Boolean.TRUE);
+      System.out.println("plainSet=no");
+    } catch (UnsupportedOperationException e) {
+      System.out.println("plainSet=unsupported");
+    }
+    plain.close();
+
+    ServerSocket unbound = new ServerSocket();
+    try {
+      unbound.getOption(StandardSocketOptions.TCP_NODELAY);
+      System.out.println("serverGet=no");
+    } catch (UnsupportedOperationException e) {
+      System.out.println("serverGet=unsupported");
+    }
+    try {
+      unbound.setOption(StandardSocketOptions.TCP_NODELAY, Boolean.TRUE);
+      System.out.println("serverSet=no");
+    } catch (UnsupportedOperationException e) {
+      System.out.println("serverSet=unsupported");
+    }
+    unbound.close();
+
+    DatagramSocket dgram = new DatagramSocket();
+    try {
+      dgram.getOption(StandardSocketOptions.SO_KEEPALIVE);
+      System.out.println("dgramGet=no");
+    } catch (UnsupportedOperationException e) {
+      System.out.println("dgramGet=unsupported");
+    }
+    try {
+      dgram.setOption(StandardSocketOptions.SO_KEEPALIVE, Boolean.TRUE);
+      System.out.println("dgramSet=no");
+    } catch (UnsupportedOperationException e) {
+      System.out.println("dgramSet=unsupported");
+    }
+    dgram.close();
+
+    SocketChannel openChannel = SocketChannel.open();
+    try {
+      openChannel.getOption(StandardSocketOptions.SO_BROADCAST);
+      System.out.println("chanGet=no");
+    } catch (UnsupportedOperationException e) {
+      System.out.println("chanGet=unsupported");
+    }
+    try {
+      openChannel.setOption(StandardSocketOptions.SO_BROADCAST, Boolean.TRUE);
+      System.out.println("chanSet=no");
+    } catch (UnsupportedOperationException e) {
+      System.out.println("chanSet=unsupported");
+    }
+    System.out.println("chanLinger=" + openChannel.getOption(StandardSocketOptions.SO_LINGER));
+    Socket openSock = openChannel.socket();
+    System.out.println("openChanSock=" + openSock.isConnected() + "," + openSock.isBound()
+        + "," + openSock.isClosed() + "," + openSock.getPort());
+    openSock.close();
+    openChannel.close();
+
+    ServerSocketChannel openServerChannel = ServerSocketChannel.open();
+    try {
+      openServerChannel.getOption(StandardSocketOptions.TCP_NODELAY);
+      System.out.println("serverChanGet=no");
+    } catch (UnsupportedOperationException e) {
+      System.out.println("serverChanGet=unsupported");
+    }
+    try {
+      openServerChannel.setOption(StandardSocketOptions.TCP_NODELAY, Boolean.TRUE);
+      System.out.println("serverChanSet=no");
+    } catch (UnsupportedOperationException e) {
+      System.out.println("serverChanSet=unsupported");
+    }
+    ServerSocket openServerSock = openServerChannel.socket();
+    System.out.println("openChanServerSock=" + openServerSock.isBound() + ","
+        + openServerSock.isClosed() + "," + openServerSock.getLocalPort());
+    openServerSock.close();
+    openServerChannel.close();
+
+    ServerSocketChannel boundServerChannel = ServerSocketChannel.open();
+    boundServerChannel.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
+    int boundChannelPort = ((InetSocketAddress) boundServerChannel.getLocalAddress()).getPort();
+    ServerSocket boundServerSock = boundServerChannel.socket();
+    System.out.println("boundChanServerSock=" + boundServerSock.isBound() + ","
+        + (boundServerSock.getLocalPort() == boundChannelPort));
+    boundServerSock.close();
+    boundServerChannel.close();
+
+    ServerSocket listener = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+    SocketChannel connectedChannel = SocketChannel.open(
+        new InetSocketAddress(InetAddress.getLoopbackAddress(), listener.getLocalPort()));
+    Socket connectedSock = connectedChannel.socket();
+    System.out.println("connChanSock=" + connectedSock.isConnected() + ","
+        + connectedSock.isBound() + "," + (connectedSock.getPort() == listener.getLocalPort())
+        + "," + connectedSock.getInetAddress().getHostAddress());
+    connectedSock.close();
+    connectedChannel.close();
+    listener.close();
+
+    // Scoped IPv6, loopback hardware address, and InterfaceAddress metadata.
+    byte[] raw6 = InetAddress.getByName("2001:db8::1").getAddress();
+    Inet6Address scoped = Inet6Address.getByAddress("x", raw6, lo);
+    String scopedIf = scoped.getScopedInterface() == null ? "null"
+        : scoped.getScopedInterface().getName();
+    System.out.println("scoped=" + scoped.getHostAddress() + " " + (scoped.getScopeId() == lo.getIndex())
+        + " " + scopedIf + " " + scoped.toString());
+    Inet6Address numScoped = Inet6Address.getByAddress("x", raw6, 7);
+    Inet6Address zeroScoped = Inet6Address.getByAddress("x", raw6, 0);
+    System.out.println("numScoped=" + numScoped.getHostAddress() + " " + numScoped.getScopeId()
+        + " " + (numScoped.getScopedInterface() == null));
+    System.out.println("zeroScoped=" + zeroScoped.getHostAddress() + " " + zeroScoped.getScopeId());
+    System.out.println("hwNull=" + (lo.getHardwareAddress() == null));
+    List<InterfaceAddress> first = lo.getInterfaceAddresses();
+    List<InterfaceAddress> second = lo.getInterfaceAddresses();
+    System.out.println("iaSize=" + first.size());
+    for (InterfaceAddress ia : first) {
+      System.out.println("ia=" + ia + "|" + ia.getAddress().getHostAddress() + "|"
+          + ia.getNetworkPrefixLength() + "|"
+          + (ia.getBroadcast() == null ? "null" : ia.getBroadcast().getHostAddress()));
+    }
+    System.out.println("iaEq=" + first.get(0).equals(second.get(0)) + ","
+        + (first.get(0).hashCode() == second.get(0).hashCode()) + ","
+        + first.get(0).equals(first.get(1)));
   }
 }

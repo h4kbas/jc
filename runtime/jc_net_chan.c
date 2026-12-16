@@ -494,8 +494,8 @@ int64_t jc_socketchannel_shutdownOutput(int64_t o) {
 
 int64_t jc_socketchannel_socket(int64_t o) {
   jc_chan *c = chan_of(o);
-  if (c->fd == JC_INVALID_SOCKET) throw_chan("java/nio/channels/NotYetConnectedException", "unconnected");
-  return jc_socket_wrap_fd((int32_t)c->fd);
+  if (c->fd == JC_INVALID_SOCKET) return jc_socket_new();
+  return jc_socket_wrap_channel((int32_t)c->fd, c->connected, c->bound);
 }
 
 /* ----------------------------------------------------- ServerSocketChannel */
@@ -632,7 +632,7 @@ int64_t jc_serversocketchannel_accept(int64_t o) {
 
 int64_t jc_serversocketchannel_socket(int64_t o) {
   jc_chan *c = chan_of(o);
-  if (c->fd == JC_INVALID_SOCKET) return 0;
+  if (c->fd == JC_INVALID_SOCKET) return jc_serversocket_new();
   return jc_serversocket_wrap_fd((int32_t)c->fd);
 }
 
@@ -658,10 +658,22 @@ int64_t jc_chan_configureBlocking(int64_t o, int32_t block) {
 }
 int32_t jc_chan_isBlocking(int64_t o) { return chan_of(o)->blocking; }
 
+static int32_t chan_supported_mask(int32_t kind) {
+  if (kind == 1) return (1 << 3) | (1 << 4) | (1 << 5);
+  if (kind == 2) return (1 << 0) | (1 << 2) | (1 << 3) | (1 << 4) |
+                         (1 << 5) | (1 << 7) | (1 << 8) | (1 << 9) | (1 << 10);
+  return (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5) |
+         (1 << 6) | (1 << 7) | (1 << 11);
+}
+
 int64_t jc_chan_setOption(int64_t o, int64_t opt, int64_t val) {
   jc_chan *c = chan_of(o);
   if (c->closed) throw_chan("java/nio/channels/ClosedChannelException", "closed");
   int32_t id = jc_sockopt_id(opt);
+  if ((chan_supported_mask(c->kind) & (1 << id)) == 0) {
+    jc_sockopt_throw_unsupported(id);
+    return o;
+  }
   if (c->fd == JC_INVALID_SOCKET) {
     int32_t fam = c->family == CHAN_FAM_UNKNOWN ? CHAN_FAM_4 : c->family;
     if (c->kind == 2) chan_socket(c, fam, SOCK_DGRAM);
@@ -674,20 +686,18 @@ int64_t jc_chan_getOption(int64_t o, int64_t opt) {
   jc_chan *c = chan_of(o);
   if (c->closed) throw_chan("java/nio/channels/ClosedChannelException", "closed");
   int32_t id = jc_sockopt_id(opt);
+  if ((chan_supported_mask(c->kind) & (1 << id)) == 0) {
+    jc_sockopt_throw_unsupported(id);
+    return 0;
+  }
   if (c->fd == JC_INVALID_SOCKET) {
-    jc_class *boolc = jc_class_for_name("java/lang/Boolean");
-    jc_class *intc = jc_class_for_name("java/lang/Integer");
-    if (id == 0 || id == 1 || id == 4 || id == 5 || id == 10 || id == 11)
-      return jc_box(boolc, 0);
-    return jc_box(intc, 0);
+    int32_t fam = c->family == CHAN_FAM_UNKNOWN ? CHAN_FAM_4 : c->family;
+    if (c->kind == 2) chan_socket(c, fam, SOCK_DGRAM);
+    else chan_socket(c, fam, SOCK_STREAM);
   }
   return jc_sockopt_get_fd((int32_t)c->fd, id);
 }
 int64_t jc_chan_supportedOptions(int64_t o) {
   jc_chan *c = chan_of(o);
-  int32_t mask;
-  if (c->kind == 1) mask = (1 << 3) | (1 << 4) | (1 << 5);
-  else if (c->kind == 2) mask = (1 << 0) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 7) | (1 << 8) | (1 << 9) | (1 << 10);
-  else mask = (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 6) | (1 << 7) | (1 << 11);
-  return jc_sockopt_supported_items(mask);
+  return jc_sockopt_supported_items(chan_supported_mask(c->kind));
 }

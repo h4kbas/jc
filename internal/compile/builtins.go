@@ -306,9 +306,9 @@ func init() {
 		"java/util/Base64":                                            {Name: "java/util/Base64", Super: "java/lang/Object", Size: 8},
 		"java/util/Base64$Encoder":                                    {Name: "java/util/Base64$Encoder", Super: "java/lang/Object", Size: 16},
 		"java/util/Base64$Decoder":                                    {Name: "java/util/Base64$Decoder", Super: "java/lang/Object", Size: 16},
-		"java/net/InetAddress":                                        {Name: "java/net/InetAddress", Super: "java/lang/Object", Size: 32},
-		"java/net/Inet4Address":                                       {Name: "java/net/Inet4Address", Super: "java/net/InetAddress", Size: 32},
-		"java/net/Inet6Address":                                       {Name: "java/net/Inet6Address", Super: "java/net/InetAddress", Size: 32},
+		"java/net/InetAddress":                                        {Name: "java/net/InetAddress", Super: "java/lang/Object", Size: 48},
+		"java/net/Inet4Address":                                       {Name: "java/net/Inet4Address", Super: "java/net/InetAddress", Size: 48},
+		"java/net/Inet6Address":                                       {Name: "java/net/Inet6Address", Super: "java/net/InetAddress", Size: 48},
 		"java/net/NetworkInterface":                                   {Name: "java/net/NetworkInterface", Super: "java/lang/Object", Size: 32},
 		"java/net/InterfaceAddress":                                   {Name: "java/net/InterfaceAddress", Super: "java/lang/Object", Size: 32},
 		"java/net/UnixDomainSocketAddress":                            {Name: "java/net/UnixDomainSocketAddress", Super: "java/net/SocketAddress", Size: 16},
@@ -3730,7 +3730,8 @@ func buildIntrinsics() map[string]*Intrinsic {
 	clq("toString", "()Ljava/lang/String;", "jc_clq_to_string", "i64")
 
 	// InetAddress, URL, proxies and the HTTP client.
-	httpReq := []string{"java/net/InetAddress", "java/net/URL", "java/net/URLConnection",
+	httpReq := []string{"java/net/InetAddress", "java/net/Inet4Address", "java/net/Inet6Address",
+		"java/net/URL", "java/net/URLConnection",
 		"java/net/HttpURLConnection", "java/net/UnknownHostException",
 		"java/net/MalformedURLException", "java/net/ProtocolException",
 		"java/net/Proxy", "java/net/Proxy$Type", "java/net/SocketAddress",
@@ -3970,6 +3971,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 
 	// java.net datagrams.
 	udpReq := []string{"java/net/DatagramSocket", "java/net/DatagramPacket", "java/net/InetAddress",
+		"java/net/Inet4Address", "java/net/Inet6Address",
 		"java/net/SocketException", "java/net/SocketTimeoutException", "java/io/IOException"}
 	udp := func(owner, name, desc, sym, ret string, params ...string) {
 		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
@@ -4005,7 +4007,8 @@ func buildIntrinsics() map[string]*Intrinsic {
 	// java.net: TCP sockets and server sockets.
 	netReq := []string{"java/net/Socket", "java/net/ServerSocket", "java/io/InputStream",
 		"java/io/OutputStream", "java/io/PrintWriter", "java/io/IOException",
-		"java/net/ConnectException", "java/net/BindException", "java/net/SocketException"}
+		"java/net/ConnectException", "java/net/BindException", "java/net/SocketException",
+		"java/net/InetAddress", "java/net/Inet4Address", "java/net/Inet6Address"}
 	netm := func(owner, name, desc, sym, ret string, params ...string) {
 		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
 			Params: append([]string{"i64"}, params...), Instance: true, Requires: netReq})
@@ -4122,6 +4125,9 @@ func buildIntrinsics() map[string]*Intrinsic {
 	sinst("java/net/InterfaceAddress", "getAddress", "()Ljava/net/InetAddress;", "jc_ifaddr_getAddress", "i64")
 	sinst("java/net/InterfaceAddress", "getBroadcast", "()Ljava/net/InetAddress;", "jc_ifaddr_getBroadcast", "i64")
 	sinst("java/net/InterfaceAddress", "getNetworkPrefixLength", "()S", "jc_ifaddr_getNetworkPrefixLength", "i32")
+	sinst("java/net/InterfaceAddress", "equals", "(Ljava/lang/Object;)Z", "jc_ifaddr_equals", "i32", "i64")
+	sinst("java/net/InterfaceAddress", "hashCode", "()I", "jc_ifaddr_hashCode", "i32")
+	sinst("java/net/InterfaceAddress", "toString", "()Ljava/lang/String;", "jc_ifaddr_toString", "i64")
 
 	// UnixDomainSocketAddress, ProtocolFamily, socket options.
 	sstatic("java/net/UnixDomainSocketAddress", "of", "(Ljava/lang/String;)Ljava/net/UnixDomainSocketAddress;", "jc_unixaddr_of_string", "i64", "i64")

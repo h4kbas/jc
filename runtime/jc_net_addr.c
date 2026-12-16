@@ -61,13 +61,18 @@ static void throw_socket_exc(const char *msg) {
 
 /* ------------------------------------------------------------ InetAddress */
 
-/* Layout (object size 32): +8 hostName jc_string or 0, +16 byte[] address,
-   +24 int32 scope id. */
+/* Layout (object size 48): +8 hostName jc_string or 0, +16 byte[] address,
+   +24 int32 scope id, +32 scoped NetworkInterface or 0, +40 int32 scope id set. */
 #define INET_HOST(o) (*(int64_t *)((char *)(intptr_t)(o) + 8))
 #define INET_BYTES(o) (*(int64_t *)((char *)(intptr_t)(o) + 16))
 #define INET_SCOPE(o) (*(int32_t *)((char *)(intptr_t)(o) + 24))
+#define INET_IFACE(o) (*(int64_t *)((char *)(intptr_t)(o) + 32))
+#define INET_SCOPE_SET(o) (*(int32_t *)((char *)(intptr_t)(o) + 40))
 
 static jc_array *A(int64_t v) { return (jc_array *)(intptr_t)v; }
+
+static jc_class fallback_inet4 = {.name = "java/net/Inet4Address", .size = 48};
+static jc_class fallback_inet6 = {.name = "java/net/Inet6Address", .size = 48};
 
 int64_t jc_inet_make_bytes(int32_t family, const unsigned char *bytes, int32_t len,
                            const char *hostname) {
@@ -86,12 +91,17 @@ int64_t jc_inet_make_bytes(int32_t family, const unsigned char *bytes, int32_t l
   jc_class *k = jc_class_for_name(family == 4 ? "java/net/Inet4Address" : "java/net/Inet6Address");
   if (k == NULL) k = jc_class_for_name("java/net/InetAddress");
   if (k == NULL) k = jc_class_for_name("java/lang/Object");
+  if (k == NULL || k->size < 48) {
+    k = family == 4 ? &fallback_inet4 : &fallback_inet6;
+  }
   jc_object *o = (jc_object *)jc_alloc(k);
   *(int64_t *)((char *)o + 8) = hostname != NULL ? str_cstr(hostname) : 0;
   jc_array *a = (jc_array *)jc_newarray(jc_class_for_name("[B"), len, 1);
   memcpy(a->data, bytes, (size_t)len);
   *(int64_t *)((char *)o + 16) = (int64_t)(intptr_t)a;
   *(int32_t *)((char *)o + 24) = 0;
+  *(int64_t *)((char *)o + 32) = 0;
+  *(int32_t *)((char *)o + 40) = 0;
   return (int64_t)(intptr_t)o;
 }
 
@@ -403,8 +413,21 @@ int64_t jc_inet_getByAddress_arr(int64_t arr) {
 }
 
 int64_t jc_inet_getByAddress_nif(int64_t hostname, int64_t arr, int64_t nif) {
-  (void)nif;
-  return jc_inet_getByAddress6(hostname, arr, 0);
+  if (arr == 0) jc_throw_null();
+  jc_array *a = A(arr);
+  if (a->length != 16) {
+    throw_unknown("addr is of illegal length");
+    return 0;
+  }
+  char *host = hostname != 0 ? to_utf8(hostname) : NULL;
+  int64_t o = jc_inet_make_bytes(6, (const unsigned char *)a->data, 16, host);
+  if (nif != 0) {
+    int32_t idx = jc_ni_getIndex(nif);
+    INET_IFACE(o) = nif;
+    INET_SCOPE(o) = idx;
+    INET_SCOPE_SET(o) = 1;
+  }
+  return o;
 }
 
 int64_t jc_inet_getByAddress6(int64_t hostname, int64_t arr, int32_t scope) {
@@ -416,7 +439,10 @@ int64_t jc_inet_getByAddress6(int64_t hostname, int64_t arr, int32_t scope) {
   }
   char *host = hostname != 0 ? to_utf8(hostname) : NULL;
   int64_t o = jc_inet_make_bytes(6, (const unsigned char *)a->data, 16, host);
-  INET_SCOPE(o) = scope;
+  if (scope >= 0) {
+    INET_SCOPE(o) = scope;
+    INET_SCOPE_SET(o) = 1;
+  }
   return o;
 }
 
@@ -447,10 +473,15 @@ int64_t jc_inet_getHostAddress(int64_t o) {
   } else {
     return str_cstr("");
   }
-  int32_t scope = INET_SCOPE(o);
-  if (len == 16 && scope != 0) {
+  if (len == 16) {
+    int64_t nif = INET_IFACE(o);
     size_t n = strlen(buf);
-    snprintf(buf + n, sizeof buf - n, "%%%d", scope);
+    if (nif != 0) {
+      char *name = to_utf8(jc_ni_getName(nif));
+      snprintf(buf + n, sizeof buf - n, "%%%s", name != NULL ? name : "");
+    } else if (INET_SCOPE_SET(o) || INET_SCOPE(o) != 0) {
+      snprintf(buf + n, sizeof buf - n, "%%%d", INET_SCOPE(o));
+    }
   }
   return str_cstr(buf);
 }
@@ -533,8 +564,16 @@ int64_t jc_inet_hashCode(int64_t o) {
   if (o == 0) jc_throw_null();
   unsigned char b[16];
   int32_t len = jc_inet_bytes(o, b);
+  if (len == 4) {
+    return (int32_t)(((uint32_t)b[0] << 24) | ((uint32_t)b[1] << 16) |
+                     ((uint32_t)b[2] << 8) | (uint32_t)b[3]);
+  }
   int32_t h = 0;
-  for (int32_t i = 0; i < len; i++) h = h * 31 + (int32_t)b[i];
+  for (int32_t i = 0; i + 3 < len; i += 4) {
+    int32_t w = (int32_t)(((uint32_t)b[i] << 24) | ((uint32_t)b[i + 1] << 16) |
+                          ((uint32_t)b[i + 2] << 8) | (uint32_t)b[i + 3]);
+    h ^= w;
+  }
   return h;
 }
 
@@ -561,8 +600,8 @@ int32_t jc_inet_getScopeId(int64_t o) {
 }
 
 int64_t jc_inet_getScopedInterface(int64_t o) {
-  (void)o;
-  return 0;
+  if (o == 0) jc_throw_null();
+  return INET_IFACE(o);
 }
 
 /* -------------------------------------------------------- NetworkInterface */
@@ -768,6 +807,15 @@ int64_t jc_sockopt_supported_all(void) {
   return jc_sockopt_supported_items(0xfff);
 }
 
+void jc_sockopt_throw_unsupported(int32_t id) {
+  const char *name = (id >= 0 && id < 12) ? sockopt_names[id] : "socket option";
+  char msg[96];
+  snprintf(msg, sizeof msg, "'%s' not supported", name);
+  jc_class *k = jc_class_for_name("java/lang/UnsupportedOperationException");
+  if (k == NULL) k = jc_class_for_name("java/lang/RuntimeException");
+  jc_throw_class(k, msg);
+}
+
 /* ------------------------------------------------ NetworkInterface methods */
 
 #ifndef _WIN32
@@ -820,18 +868,28 @@ int64_t jc_ni_getNetworkInterfaces(void) {
   jc_list_init(list);
   struct ifaddrs *ifs = NULL;
   if (getifaddrs(&ifs) == 0) {
+    const char **names = NULL;
+    int32_t count = 0, cap = 0;
     for (struct ifaddrs *ifa = ifs; ifa != NULL; ifa = ifa->ifa_next) {
       if (ifa->ifa_name == NULL) continue;
       int dup = 0;
-      for (int32_t i = 0; i < jc_list_size(list); i++) {
-        int64_t item = jc_list_get(list, i);
-        jc_string *s = (jc_string *)(intptr_t)NI_NAME(item);
-        char *n = to_utf8((int64_t)(intptr_t)s);
-        if (ni_name_matches(n, ifa->ifa_name)) { dup = 1; break; }
+      for (int32_t i = 0; i < count; i++) {
+        if (ni_name_matches(names[i], ifa->ifa_name)) { dup = 1; break; }
       }
       if (dup) continue;
-      int32_t idx = (int32_t)if_nametoindex(ifa->ifa_name);
-      jc_list_add(list, ni_new(ifa->ifa_name, idx, ifa->ifa_name));
+      if (count == cap) {
+        cap = cap > 0 ? cap * 2 : 8;
+        const char **grown = (const char **)GC_MALLOC((size_t)cap * sizeof(char *));
+        if (names != NULL) memcpy(grown, names, (size_t)count * sizeof(char *));
+        names = grown;
+      }
+      names[count++] = ifa->ifa_name;
+    }
+    /* HotSpot prepends interfaces while walking getifaddrs. */
+    for (int32_t i = count - 1; i >= 0; i--) {
+      const char *name = names[i];
+      int32_t idx = (int32_t)if_nametoindex(name);
+      jc_list_add(list, ni_new(name, idx, name));
     }
     freeifaddrs(ifs);
   }
@@ -848,19 +906,36 @@ int64_t jc_ni_getInetAddresses(int64_t ni) {
   jc_list_init(list);
   struct ifaddrs *ifs = NULL;
   if (getifaddrs(&ifs) == 0) {
+    int64_t *items = NULL;
+    int32_t count = 0, cap = 0;
     for (struct ifaddrs *ifa = ifs; ifa != NULL; ifa = ifa->ifa_next) {
       if (ifa->ifa_addr == NULL || !ni_name_matches(ifa->ifa_name, name)) continue;
+      int64_t o = 0;
       if (ifa->ifa_addr->sa_family == AF_INET) {
         unsigned char *p = (unsigned char *)&((struct sockaddr_in *)ifa->ifa_addr)->sin_addr;
-        jc_list_add(list, jc_inet_make_bytes(4, p, 4, NULL));
+        o = jc_inet_make_bytes(4, p, 4, NULL);
       } else if (ifa->ifa_addr->sa_family == AF_INET6) {
         unsigned char *p = (unsigned char *)&((struct sockaddr_in6 *)ifa->ifa_addr)->sin6_addr;
-        int64_t o = jc_inet_make_bytes(6, p, 16, NULL);
-        *(int32_t *)((char *)(intptr_t)o + 24) =
-            (int32_t)((struct sockaddr_in6 *)ifa->ifa_addr)->sin6_scope_id;
-        jc_list_add(list, o);
+        o = jc_inet_make_bytes(6, p, 16, NULL);
+        int32_t idx = NI_INDEX(ni);
+        if (idx == 0) idx = (int32_t)if_nametoindex(ifa->ifa_name);
+        if (idx != 0) {
+          INET_SCOPE(o) = idx;
+          INET_SCOPE_SET(o) = 1;
+          INET_IFACE(o) = ni;
+        }
+      }
+      if (o != 0) {
+        if (count == cap) {
+          cap = cap > 0 ? cap * 2 : 4;
+          int64_t *grown = (int64_t *)GC_MALLOC((size_t)cap * sizeof(int64_t));
+          if (items != NULL) memcpy(grown, items, (size_t)count * sizeof(int64_t));
+          items = grown;
+        }
+        items[count++] = o;
       }
     }
+    for (int32_t i = count - 1; i >= 0; i--) jc_list_add(list, items[i]);
     freeifaddrs(ifs);
   }
   jc_object *enumObj = (jc_object *)jc_alloc(jc_class_for_name("jc/EntryEnum"));
@@ -897,6 +972,8 @@ int64_t jc_ni_getInterfaceAddresses(int64_t ni) {
   jc_list_init(list);
   struct ifaddrs *ifs = NULL;
   if (getifaddrs(&ifs) == 0) {
+    int64_t *items = NULL;
+    int32_t count = 0, cap = 0;
     for (struct ifaddrs *ifa = ifs; ifa != NULL; ifa = ifa->ifa_next) {
       if (ifa->ifa_addr == NULL || !ni_name_matches(ifa->ifa_name, name)) continue;
       int fam = ifa->ifa_addr->sa_family;
@@ -905,20 +982,35 @@ int64_t jc_ni_getInterfaceAddresses(int64_t ni) {
       if (fam == AF_INET) {
         unsigned char *p = (unsigned char *)&((struct sockaddr_in *)ifa->ifa_addr)->sin_addr;
         addr = jc_inet_make_bytes(4, p, 4, NULL);
-        if (ifa->ifa_broadaddr != NULL) {
-          unsigned char *bp = (unsigned char *)&((struct sockaddr_in *)ifa->ifa_broadaddr)->sin_addr;
+        if ((ifa->ifa_flags & IFF_POINTOPOINT) == 0 &&
+            (ifa->ifa_flags & IFF_BROADCAST) && ifa->ifa_dstaddr != NULL) {
+          unsigned char *bp = (unsigned char *)&((struct sockaddr_in *)ifa->ifa_dstaddr)->sin_addr;
           bcast = jc_inet_make_bytes(4, bp, 4, NULL);
         }
       } else {
         unsigned char *p = (unsigned char *)&((struct sockaddr_in6 *)ifa->ifa_addr)->sin6_addr;
         addr = jc_inet_make_bytes(6, p, 16, NULL);
+        int32_t idx = NI_INDEX(ni);
+        if (idx == 0) idx = (int32_t)if_nametoindex(ifa->ifa_name);
+        if (idx != 0) {
+          INET_SCOPE(addr) = idx;
+          INET_SCOPE_SET(addr) = 1;
+          INET_IFACE(addr) = ni;
+        }
       }
       jc_object *ia = (jc_object *)jc_alloc(jc_class_for_name("java/net/InterfaceAddress"));
       *(int64_t *)((char *)ia + 8) = addr;
       *(int64_t *)((char *)ia + 16) = bcast;
       *(int32_t *)((char *)ia + 24) = (int32_t)prefix_bits(ifa->ifa_netmask, fam);
-      jc_list_add(list, (int64_t)(intptr_t)ia);
+      if (count == cap) {
+        cap = cap > 0 ? cap * 2 : 4;
+        int64_t *grown = (int64_t *)GC_MALLOC((size_t)cap * sizeof(int64_t));
+        if (items != NULL) memcpy(grown, items, (size_t)count * sizeof(int64_t));
+        items = grown;
+      }
+      items[count++] = (int64_t)(intptr_t)ia;
     }
+    for (int32_t i = count - 1; i >= 0; i--) jc_list_add(list, items[i]);
     freeifaddrs(ifs);
   }
   return list;
@@ -963,6 +1055,7 @@ int32_t jc_ni_getMTU(int64_t ni) {
 int64_t jc_ni_getHardwareAddress(int64_t ni) {
   if (ni == 0) jc_throw_null();
 #ifdef __linux__
+  if (ni_has_flag(ni, IFF_LOOPBACK)) return 0;
   int fd = socket(AF_INET, SOCK_DGRAM, 0);
   if (fd < 0) return 0;
   struct ifreq req;
@@ -978,9 +1071,7 @@ int64_t jc_ni_getHardwareAddress(int64_t ni) {
   close(fd);
   return result;
 #else
-  jc_class *arrk = jc_class_for_name("[B");
-  if (arrk == NULL) arrk = jc_class_for_name("[Ljava/lang/Object;");
-  return (int64_t)(intptr_t)jc_newarray(arrk, 0, 1);
+  return 0;
 #endif
 }
 
@@ -1039,15 +1130,20 @@ int32_t jc_ni_equals(int64_t a, int64_t b) {
   return NI_INDEX(a) == NI_INDEX(b) && jc_str_equals(NI_NAME(a), NI_NAME(b));
 }
 int32_t jc_ni_hashCode(int64_t o) {
-  int32_t h = NI_INDEX(o);
-  if (NI_NAME(o) != 0) h = h * 31 + jc_str_hashCode(NI_NAME(o));
-  return h;
+  if (o == 0) jc_throw_null();
+  return NI_NAME(o) != 0 ? jc_str_hashCode(NI_NAME(o)) : 0;
 }
 int64_t jc_ni_toString(int64_t o) {
   if (o == 0) jc_throw_null();
   char buf[256];
   char *n = to_utf8(NI_NAME(o));
-  snprintf(buf, sizeof buf, "%s", n ? n : "");
+  int64_t disp = NI_DISPLAY(o);
+  if (disp != 0) {
+    char *d = to_utf8(disp);
+    snprintf(buf, sizeof buf, "name:%s (%s)", n ? n : "null", d ? d : "null");
+  } else {
+    snprintf(buf, sizeof buf, "name:%s", n ? n : "null");
+  }
   return str_cstr(buf);
 }
 
@@ -1063,4 +1159,42 @@ int64_t jc_ifaddr_getBroadcast(int64_t o) {
 int32_t jc_ifaddr_getNetworkPrefixLength(int64_t o) {
   if (o == 0) jc_throw_null();
   return *(int32_t *)((char *)(intptr_t)o + 24);
+}
+
+static int32_t ifaddr_inet_equal(int64_t a, int64_t b) {
+  if (a == 0 || b == 0) return a == b;
+  return jc_inet_equals(a, b);
+}
+
+int32_t jc_ifaddr_equals(int64_t a, int64_t b) {
+  if (a == b) return 1;
+  if (a == 0 || b == 0) return 0;
+  jc_class *kb = jc_class_of(b);
+  if (kb == NULL || strcmp(kb->name, "java/net/InterfaceAddress") != 0) return 0;
+  return ifaddr_inet_equal(jc_ifaddr_getAddress(a), jc_ifaddr_getAddress(b)) &&
+         ifaddr_inet_equal(jc_ifaddr_getBroadcast(a), jc_ifaddr_getBroadcast(b)) &&
+         jc_ifaddr_getNetworkPrefixLength(a) == jc_ifaddr_getNetworkPrefixLength(b);
+}
+
+int32_t jc_ifaddr_hashCode(int64_t o) {
+  if (o == 0) jc_throw_null();
+  int64_t addr = jc_ifaddr_getAddress(o);
+  int64_t bcast = jc_ifaddr_getBroadcast(o);
+  int32_t h = addr != 0 ? (int32_t)jc_inet_hashCode(addr) : 0;
+  if (bcast != 0) h += (int32_t)jc_inet_hashCode(bcast);
+  h += jc_ifaddr_getNetworkPrefixLength(o);
+  return h;
+}
+
+int64_t jc_ifaddr_toString(int64_t o) {
+  if (o == 0) jc_throw_null();
+  int64_t addr = jc_ifaddr_getAddress(o);
+  int64_t bcast = jc_ifaddr_getBroadcast(o);
+  char *a = to_utf8(addr != 0 ? jc_inet_toString(addr) : str_cstr("null"));
+  char *b = to_utf8(bcast != 0 ? jc_inet_toString(bcast) : str_cstr("null"));
+  int32_t prefix = jc_ifaddr_getNetworkPrefixLength(o);
+  size_t cap = strlen(a) + strlen(b) + 64;
+  char *buf = (char *)GC_MALLOC(cap);
+  snprintf(buf, cap, "%s/%d [%s]", a, prefix, b);
+  return str_cstr(buf);
 }

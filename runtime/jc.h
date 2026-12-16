@@ -3150,6 +3150,9 @@ int64_t jc_ni_placeholder(void);
 int64_t jc_ifaddr_getAddress(int64_t o);
 int64_t jc_ifaddr_getBroadcast(int64_t o);
 int32_t jc_ifaddr_getNetworkPrefixLength(int64_t o);
+int32_t jc_ifaddr_equals(int64_t a, int64_t b);
+int32_t jc_ifaddr_hashCode(int64_t o);
+int64_t jc_ifaddr_toString(int64_t o);
 
 int64_t jc_unixaddr_of_path(int64_t path);
 int64_t jc_unixaddr_of_string(int64_t s);
@@ -3164,6 +3167,7 @@ int32_t jc_sockopt_id(int64_t o);
 int64_t jc_sockopt_name(int64_t o);
 int64_t jc_sockopt_type(int64_t o);
 int64_t jc_sockopt_supported_items(int32_t mask);
+void jc_sockopt_throw_unsupported(int32_t id);
 int64_t jc_sockopt_supported_all(void);
 void jc_sockopt_set_fd(int32_t fd, int32_t id, int64_t value);
 int64_t jc_sockopt_get_fd(int32_t fd, int32_t id);
@@ -3206,6 +3210,7 @@ int64_t jc_socket_setOption(int64_t o, int64_t opt, int64_t val);
 int64_t jc_socket_getOption(int64_t o, int64_t opt);
 int64_t jc_socket_supportedOptions(int64_t o);
 int64_t jc_socket_wrap_fd(int32_t fd);
+int64_t jc_socket_wrap_channel(int32_t fd, int32_t connected, int32_t bound);
 
 void jc_serversocket_init_empty(int64_t o);
 void jc_serversocket_init_addr(int64_t o, int32_t port, int32_t backlog, int64_t inetObj);

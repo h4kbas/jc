@@ -4274,6 +4274,7 @@ int64_t jc_obj_toString(int64_t o) {
   if (strcmp(obj->klass->name, "java/io/ObjectStreamClass") == 0) return jc_ser_class_toString(o);
   if (strcmp(obj->klass->name, "java/io/ObjectStreamField") == 0) return jc_ser_field_toString(o);
   if (strcmp(obj->klass->name, "java/net/NetworkInterface") == 0) return jc_ni_toString(o);
+  if (strcmp(obj->klass->name, "java/net/InterfaceAddress") == 0) return jc_ifaddr_toString(o);
   if (strcmp(obj->klass->name, "java/net/UnixDomainSocketAddress") == 0) return jc_unixaddr_toString(o);
   if (strcmp(obj->klass->name, "java/net/StdSocketOption") == 0) return jc_sockopt_name(o);
   if (strcmp(obj->klass->name, "java/time/Month") == 0) return jc_month_name(o);
