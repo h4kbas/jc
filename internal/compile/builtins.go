@@ -200,7 +200,42 @@ func init() {
 		"java/io/RandomAccessFile":                                    {Name: "java/io/RandomAccessFile", Super: "java/lang/Object", Size: 16},
 		"java/nio/channels/FileChannel":                               {Name: "java/nio/channels/FileChannel", Super: "java/lang/Object", Size: 16},
 		"java/nio/file/FileVisitResult":                               {Name: "java/nio/file/FileVisitResult", Super: "java/lang/Object", Size: 16},
-		"java/nio/file/attribute/BasicFileAttributes":                 {Name: "java/nio/file/attribute/BasicFileAttributes", Super: "java/lang/Object", Size: 24},
+		"java/nio/file/FileSystem":                                    {Name: "java/nio/file/FileSystem", Super: "java/lang/Object", Size: 16},
+		"java/nio/file/FileSystems":                                   {Name: "java/nio/file/FileSystems", Super: "java/lang/Object", Size: 8},
+		"java/nio/file/FileStore":                                     {Name: "java/nio/file/FileStore", Super: "java/lang/Object", Size: 16},
+		"java/nio/file/LinkOption":                                    {Name: "java/nio/file/LinkOption", Super: "java/lang/Enum", Size: 24},
+		"java/nio/file/StandardCopyOption":                            {Name: "java/nio/file/StandardCopyOption", Super: "java/lang/Enum", Size: 24},
+		"java/nio/file/StandardOpenOption":                            {Name: "java/nio/file/StandardOpenOption", Super: "java/lang/Enum", Size: 24},
+		"java/nio/file/FileVisitOption":                               {Name: "java/nio/file/FileVisitOption", Super: "java/lang/Enum", Size: 24},
+		"java/nio/file/CopyOption":                                    {Name: "java/nio/file/CopyOption", Super: "java/lang/Object", Size: 8},
+		"java/nio/file/OpenOption":                                    {Name: "java/nio/file/OpenOption", Super: "java/lang/Object", Size: 8},
+		"java/nio/file/WatchService":                                  {Name: "java/nio/file/WatchService", Super: "java/lang/Object", Size: 16},
+		"java/nio/file/WatchKey":                                      {Name: "java/nio/file/WatchKey", Super: "java/lang/Object", Size: 16},
+		"java/nio/file/WatchEvent":                                    {Name: "java/nio/file/WatchEvent", Super: "java/lang/Object", Size: 32},
+		"java/nio/file/WatchEvent$Kind":                               {Name: "java/nio/file/WatchEvent$Kind", Super: "java/lang/Object", Size: 24},
+		"java/nio/file/WatchEvent$Modifier":                           {Name: "java/nio/file/WatchEvent$Modifier", Super: "java/lang/Object", Size: 8},
+		"java/nio/file/StandardWatchEventKinds":                       {Name: "java/nio/file/StandardWatchEventKinds", Super: "java/lang/Object", Size: 8},
+		"java/nio/file/PathMatcher":                                   {Name: "java/nio/file/PathMatcher", Super: "java/lang/Object", Size: 24},
+		"java/nio/file/ClosedWatchServiceException":                   {Name: "java/nio/file/ClosedWatchServiceException", Super: "java/lang/IllegalStateException", Size: 24},
+		"java/nio/file/NoSuchFileException":                           {Name: "java/nio/file/NoSuchFileException", Super: "java/io/IOException", Size: 24},
+		"java/nio/file/FileAlreadyExistsException":                    {Name: "java/nio/file/FileAlreadyExistsException", Super: "java/io/IOException", Size: 24},
+		"java/nio/file/DirectoryNotEmptyException":                    {Name: "java/nio/file/DirectoryNotEmptyException", Super: "java/io/IOException", Size: 24},
+		"java/nio/file/NotDirectoryException":                         {Name: "java/nio/file/NotDirectoryException", Super: "java/io/IOException", Size: 24},
+		"java/nio/file/attribute/BasicFileAttributes":                 {Name: "java/nio/file/attribute/BasicFileAttributes", Super: "java/lang/Object", Size: 96},
+		"java/nio/file/attribute/PosixFileAttributes":                 {Name: "java/nio/file/attribute/PosixFileAttributes", Super: "java/nio/file/attribute/BasicFileAttributes", Size: 96},
+		"java/nio/file/attribute/DosFileAttributes":                   {Name: "java/nio/file/attribute/DosFileAttributes", Super: "java/nio/file/attribute/BasicFileAttributes", Size: 96},
+		"java/nio/file/attribute/FileTime":                            {Name: "java/nio/file/attribute/FileTime", Super: "java/lang/Object", Size: 16},
+		"java/nio/file/attribute/PosixFilePermission":                 {Name: "java/nio/file/attribute/PosixFilePermission", Super: "java/lang/Enum", Size: 24},
+		"java/nio/file/attribute/PosixFilePermissions":                {Name: "java/nio/file/attribute/PosixFilePermissions", Super: "java/lang/Object", Size: 8},
+		"java/nio/file/attribute/FileAttribute":                       {Name: "java/nio/file/attribute/FileAttribute", Super: "java/lang/Object", Size: 24},
+		"java/nio/file/attribute/FileAttributeView":                   {Name: "java/nio/file/attribute/FileAttributeView", Super: "java/lang/Object", Size: 8},
+		"java/nio/file/attribute/BasicFileAttributeView":              {Name: "java/nio/file/attribute/BasicFileAttributeView", Super: "java/lang/Object", Size: 24},
+		"java/nio/file/attribute/PosixFileAttributeView":              {Name: "java/nio/file/attribute/PosixFileAttributeView", Super: "java/nio/file/attribute/BasicFileAttributeView", Size: 24},
+		"java/nio/file/attribute/DosFileAttributeView":                {Name: "java/nio/file/attribute/DosFileAttributeView", Super: "java/nio/file/attribute/BasicFileAttributeView", Size: 24},
+		"java/nio/file/attribute/FileOwnerAttributeView":              {Name: "java/nio/file/attribute/FileOwnerAttributeView", Super: "java/nio/file/attribute/BasicFileAttributeView", Size: 24},
+		"java/nio/file/attribute/UserPrincipal":                       {Name: "java/nio/file/attribute/UserPrincipal", Super: "java/lang/Object", Size: 16},
+		"java/nio/file/attribute/GroupPrincipal":                      {Name: "java/nio/file/attribute/GroupPrincipal", Super: "java/nio/file/attribute/UserPrincipal", Size: 16},
+		"java/net/URI":                                                {Name: "java/net/URI", Super: "java/lang/Object", Size: 16},
 		"java/nio/file/SimpleFileVisitor":                             {Name: "java/nio/file/SimpleFileVisitor", Super: "java/lang/Object", Size: 8},
 		"java/util/LinkedHashSet":                                     {Name: "java/util/LinkedHashSet", Super: "java/lang/Object", Size: 16},
 		"java/util/concurrent/CyclicBarrier":                          {Name: "java/util/concurrent/CyclicBarrier", Super: "java/lang/Object", Size: 16},
@@ -508,6 +543,14 @@ func staticFieldIntrinsic(owner, name string) (kind string, ok bool) {
 		return "ser_const_1", true
 	case "java/io/ObjectStreamConstants.PROTOCOL_VERSION_2":
 		return "ser_const_2", true
+	case "java/io/File.separator":
+		return "file_sep", true
+	case "java/io/File.separatorChar":
+		return "file_sep_char", true
+	case "java/io/File.pathSeparator":
+		return "file_pathsep", true
+	case "java/io/File.pathSeparatorChar":
+		return "file_pathsep_char", true
 	case "java/net/Proxy.NO_PROXY":
 		return "proxy_no", true
 	case "java/net/Proxy$Type.DIRECT":
@@ -2596,9 +2639,31 @@ func buildIntrinsics() map[string]*Intrinsic {
 	rm("java/util/Scanner", "nextBoolean", "()Z", "jc_scanner_nextBoolean", "i32")
 	rm("java/util/Scanner", "close", "()V", "jc_scanner_close", "void")
 
-	// java.nio charsets, Files, ByteBuffer and Base64.
+	// java.nio charsets, filesystem semantics, attributes, watch and ByteBuffer.
 	nioReq := []string{"java/nio/charset/Charset", "java/nio/charset/StandardCharsets",
 		"java/nio/file/Path", "java/nio/file/Paths", "java/nio/file/Files",
+		"java/nio/file/FileSystem", "java/nio/file/FileSystems", "java/nio/file/FileStore",
+		"java/nio/file/LinkOption", "java/nio/file/StandardCopyOption", "java/nio/file/StandardOpenOption",
+		"java/nio/file/FileVisitOption", "java/nio/file/CopyOption", "java/nio/file/OpenOption",
+		"java/nio/file/WatchService", "java/nio/file/WatchKey", "java/nio/file/WatchEvent",
+		"java/nio/file/WatchEvent$Kind", "java/nio/file/WatchEvent$Modifier",
+		"java/nio/file/StandardWatchEventKinds", "java/nio/file/PathMatcher",
+		"java/nio/file/ClosedWatchServiceException", "java/nio/file/NoSuchFileException",
+		"java/nio/file/FileAlreadyExistsException", "java/nio/file/DirectoryNotEmptyException",
+		"java/nio/file/NotDirectoryException", "java/nio/file/FileVisitResult",
+		"java/nio/file/attribute/BasicFileAttributes", "java/nio/file/attribute/PosixFileAttributes",
+		"java/nio/file/attribute/DosFileAttributes", "java/nio/file/attribute/FileTime",
+		"java/nio/file/attribute/PosixFilePermission", "java/nio/file/attribute/PosixFilePermissions",
+		"java/nio/file/attribute/FileAttribute", "java/nio/file/attribute/FileAttributeView",
+		"java/nio/file/attribute/BasicFileAttributeView", "java/nio/file/attribute/PosixFileAttributeView",
+		"java/nio/file/attribute/DosFileAttributeView", "java/nio/file/attribute/FileOwnerAttributeView",
+		"java/nio/file/attribute/UserPrincipal", "java/nio/file/attribute/GroupPrincipal",
+		"java/net/URI", "java/util/LinkedHashSet", "java/util/HashSet", "java/util/Set",
+		"java/util/List", "java/util/Collection", "java/util/Map", "java/util/Map$Entry",
+		"java/util/Iterator", "java/util/HashMap", "java/util/ArrayList",
+		"java/lang/Boolean", "java/lang/Integer", "java/lang/Long",
+		"java/lang/Iterable", "java/util/stream/Stream",
+		"java/util/regex/Pattern", "java/util/regex/Matcher", "java/nio/file/Watchable",
 		"java/nio/ByteBuffer", "java/nio/ByteOrder", "java/util/Base64",
 		"java/util/Base64$Encoder", "java/util/Base64$Decoder", "java/util/ArrayList",
 		"java/io/BufferedReader", "java/io/BufferedWriter", "java/io/File",
@@ -2615,22 +2680,102 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/lang/String", "<init>", "([BLjava/nio/charset/Charset;)V", &Intrinsic{Sym: "jc_str_init_bytes_cs", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: nioReq})
 	add("java/lang/String", "<init>", "([BIILjava/nio/charset/Charset;)V", &Intrinsic{Sym: "jc_str_init_bytes_range_cs", Ret: "void", Params: []string{"i64", "i64", "i32", "i32", "i64"}, Instance: true, Requires: nioReq})
 
+	// Path creation and path semantics.
 	nstatic("java/nio/file/Paths", "get", "(Ljava/lang/String;[Ljava/lang/String;)Ljava/nio/file/Path;", "jc_paths_get", "i64", "i64", "i64")
-	for _, name := range []string{"toString", "toAbsolutePath", "toFile", "getFileName", "getParent", "toUri"} {
-		ret, sym := "i64", "jc_path_"+name
-		ninst("java/nio/file/Path", name, "()Ljava/lang/String;", sym, ret)
-	}
+	nstatic("java/nio/file/Paths", "get", "(Ljava/net/URI;)Ljava/nio/file/Path;", "jc_paths_get_uri", "i64", "i64")
+	nstatic("java/nio/file/Path", "of", "(Ljava/lang/String;[Ljava/lang/String;)Ljava/nio/file/Path;", "jc_paths_get", "i64", "i64", "i64")
+	nstatic("java/nio/file/Path", "of", "(Ljava/net/URI;)Ljava/nio/file/Path;", "jc_paths_get_uri", "i64", "i64")
 	ninst("java/nio/file/Path", "toString", "()Ljava/lang/String;", "jc_path_toString", "i64")
-	ninst("java/nio/file/Path", "toAbsolutePath", "()Ljava/nio/file/Path;", "jc_path_toAbsolutePath", "i64")
-	ninst("java/nio/file/Path", "toFile", "()Ljava/io/File;", "jc_path_toFile", "i64")
+	ninst("java/nio/file/Path", "getFileSystem", "()Ljava/nio/file/FileSystem;", "jc_path_getFileSystem", "i64")
+	ninst("java/nio/file/Path", "isAbsolute", "()Z", "jc_path_isAbsolute", "i32")
+	ninst("java/nio/file/Path", "getRoot", "()Ljava/nio/file/Path;", "jc_path_getRoot", "i64")
 	ninst("java/nio/file/Path", "getFileName", "()Ljava/nio/file/Path;", "jc_path_getFileName", "i64")
 	ninst("java/nio/file/Path", "getParent", "()Ljava/nio/file/Path;", "jc_path_getParent", "i64")
-	ninst("java/nio/file/Path", "resolve", "(Ljava/lang/String;)Ljava/nio/file/Path;", "jc_path_resolve_str", "i64", "i64")
+	ninst("java/nio/file/Path", "getNameCount", "()I", "jc_path_getNameCount", "i32")
+	ninst("java/nio/file/Path", "getName", "(I)Ljava/nio/file/Path;", "jc_path_getName", "i64", "i32")
+	ninst("java/nio/file/Path", "subpath", "(II)Ljava/nio/file/Path;", "jc_path_subpath", "i64", "i32", "i32")
+	ninst("java/nio/file/Path", "normalize", "()Ljava/nio/file/Path;", "jc_path_normalize", "i64")
 	ninst("java/nio/file/Path", "resolve", "(Ljava/nio/file/Path;)Ljava/nio/file/Path;", "jc_path_resolve_path", "i64", "i64")
+	ninst("java/nio/file/Path", "resolve", "(Ljava/lang/String;)Ljava/nio/file/Path;", "jc_path_resolve_str", "i64", "i64")
+	ninst("java/nio/file/Path", "resolveSibling", "(Ljava/nio/file/Path;)Ljava/nio/file/Path;", "jc_path_resolveSibling_path", "i64", "i64")
+	ninst("java/nio/file/Path", "resolveSibling", "(Ljava/lang/String;)Ljava/nio/file/Path;", "jc_path_resolveSibling_str", "i64", "i64")
 	ninst("java/nio/file/Path", "relativize", "(Ljava/nio/file/Path;)Ljava/nio/file/Path;", "jc_path_relativize", "i64", "i64")
-	ninst("java/nio/file/Path", "isAbsolute", "()Z", "jc_path_isAbsolute", "i32")
 	ninst("java/nio/file/Path", "toUri", "()Ljava/net/URI;", "jc_path_toUri", "i64")
+	ninst("java/nio/file/Path", "toAbsolutePath", "()Ljava/nio/file/Path;", "jc_path_toAbsolutePath", "i64")
+	ninst("java/nio/file/Path", "toRealPath", "([Ljava/nio/file/LinkOption;)Ljava/nio/file/Path;", "jc_path_toRealPath", "i64", "i64")
+	ninst("java/nio/file/Path", "toFile", "()Ljava/io/File;", "jc_path_toFile", "i64")
+	ninst("java/nio/file/Path", "startsWith", "(Ljava/nio/file/Path;)Z", "jc_path_startsWith_path", "i32", "i64")
+	ninst("java/nio/file/Path", "startsWith", "(Ljava/lang/String;)Z", "jc_path_startsWith_str", "i32", "i64")
+	ninst("java/nio/file/Path", "endsWith", "(Ljava/nio/file/Path;)Z", "jc_path_endsWith_path", "i32", "i64")
+	ninst("java/nio/file/Path", "endsWith", "(Ljava/lang/String;)Z", "jc_path_endsWith_str", "i32", "i64")
+	ninst("java/nio/file/Path", "equals", "(Ljava/lang/Object;)Z", "jc_path_equals", "i32", "i64")
+	ninst("java/nio/file/Path", "hashCode", "()I", "jc_path_hashCode", "i32")
+	ninst("java/nio/file/Path", "compareTo", "(Ljava/nio/file/Path;)I", "jc_path_compareTo", "i32", "i64")
+	ninst("java/nio/file/Path", "compareTo", "(Ljava/lang/Object;)I", "jc_path_compareTo", "i32", "i64")
+	ninst("java/nio/file/Path", "iterator", "()Ljava/util/Iterator;", "jc_path_iterator", "i64")
+	ninst("java/nio/file/Path", "register", "(Ljava/nio/file/WatchService;[Ljava/nio/file/WatchEvent$Kind;[Ljava/nio/file/WatchEvent$Modifier;)Ljava/nio/file/WatchKey;", "jc_path_register", "i64", "i64", "i64", "i64")
+	add("java/nio/file/Path", "register", "(Ljava/nio/file/WatchService;[Ljava/nio/file/WatchEvent$Kind;)Ljava/nio/file/WatchKey;", &Intrinsic{Sym: "jc_path_register", Ret: "i64", Params: []string{"i64", "i64", "i64", "i64"}, Extra: []string{"i64 0"}, Instance: true, Requires: nioReq})
 	add("java/io/File", "toPath", "()Ljava/nio/file/Path;", &Intrinsic{Sym: "jc_file_toPath", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: nioReq})
+	add("java/io/File", "toURI", "()Ljava/net/URI;", &Intrinsic{Sym: "jc_file_toUri", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: nioReq})
+	add("java/io/File", "isAbsolute", "()Z", &Intrinsic{Sym: "jc_file_isAbsolute", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: nioReq})
+
+	// java.net.URI (file URIs used by Path.toUri/Paths.get(URI)).
+	ninst("java/net/URI", "<init>", "(Ljava/lang/String;)V", "jc_uri_init", "void", "i64")
+	nstatic("java/net/URI", "create", "(Ljava/lang/String;)Ljava/net/URI;", "jc_uri_from_string", "i64", "i64")
+	for _, m := range []struct{ name, desc, sym, ret string }{
+		{"toString", "()Ljava/lang/String;", "jc_uri_to_string", "i64"},
+		{"getScheme", "()Ljava/lang/String;", "jc_uri_getScheme", "i64"},
+		{"getPath", "()Ljava/lang/String;", "jc_uri_getPath", "i64"},
+		{"getRawPath", "()Ljava/lang/String;", "jc_uri_getRawPath", "i64"},
+		{"isAbsolute", "()Z", "jc_uri_isAbsolute", "i32"},
+	} {
+		ninst("java/net/URI", m.name, m.desc, m.sym, m.ret)
+	}
+
+	// FileSystem / FileSystems / PathMatcher.
+	nstatic("java/nio/file/FileSystems", "getDefault", "()Ljava/nio/file/FileSystem;", "jc_filesystem_default", "i64")
+	ninst("java/nio/file/FileSystem", "getSeparator", "()Ljava/lang/String;", "jc_filesystem_getSeparator", "i64")
+	ninst("java/nio/file/FileSystem", "getPath", "(Ljava/lang/String;[Ljava/lang/String;)Ljava/nio/file/Path;", "jc_filesystem_getPath", "i64", "i64", "i64")
+	ninst("java/nio/file/FileSystem", "getPathMatcher", "(Ljava/lang/String;)Ljava/nio/file/PathMatcher;", "jc_filesystem_getPathMatcher", "i64", "i64")
+	ninst("java/nio/file/FileSystem", "newWatchService", "()Ljava/nio/file/WatchService;", "jc_filesystem_newWatchService", "i64")
+	ninst("java/nio/file/FileSystem", "isOpen", "()Z", "jc_filesystem_isOpen", "i32")
+	ninst("java/nio/file/FileSystem", "isReadOnly", "()Z", "jc_filesystem_isReadOnly", "i32")
+	ninst("java/nio/file/FileSystem", "close", "()V", "jc_filesystem_close", "void")
+	ninst("java/nio/file/FileSystem", "supportedFileAttributeViews", "()Ljava/util/Set;", "jc_filesystem_supportedViews", "i64")
+	ninst("java/nio/file/FileSystem", "getRootDirectories", "()Ljava/lang/Iterable;", "jc_filesystem_getRootDirectories", "i64")
+	ninst("java/nio/file/PathMatcher", "matches", "(Ljava/nio/file/Path;)Z", "jc_pathmatcher_matches", "i32", "i64")
+
+	// Static option and watch event constants.
+	for owner, fields := range map[string]map[string]string{
+		"java/nio/file/LinkOption":              {"NOFOLLOW_LINKS": "0"},
+		"java/nio/file/StandardCopyOption":      {"REPLACE_EXISTING": "1", "COPY_ATTRIBUTES": "2", "ATOMIC_MOVE": "3"},
+		"java/nio/file/StandardOpenOption":      {"READ": "4", "WRITE": "5", "APPEND": "6", "TRUNCATE_EXISTING": "7", "CREATE": "8", "CREATE_NEW": "9", "DELETE_ON_CLOSE": "10", "SPARSE": "11", "SYNC": "12", "DSYNC": "13"},
+		"java/nio/file/FileVisitOption":         {"FOLLOW_LINKS": "14"},
+		"java/nio/file/StandardWatchEventKinds": {"OVERFLOW": "15", "ENTRY_CREATE": "16", "ENTRY_DELETE": "17", "ENTRY_MODIFY": "18"},
+		"java/nio/file/attribute/PosixFilePermission": {
+			"OWNER_READ": "19", "OWNER_WRITE": "20", "OWNER_EXECUTE": "21",
+			"GROUP_READ": "22", "GROUP_WRITE": "23", "GROUP_EXECUTE": "24",
+			"OTHERS_READ": "25", "OTHERS_WRITE": "26", "OTHERS_EXECUTE": "27",
+		},
+	} {
+		for field, id := range fields {
+			staticKinds[owner+"."+field] = "fsenum_" + id
+		}
+	}
+	fsEnumMethods := []struct {
+		owner, item, group string
+	}{
+		{"java/nio/file/LinkOption", "Ljava/nio/file/LinkOption;", "0"},
+		{"java/nio/file/StandardCopyOption", "Ljava/nio/file/StandardCopyOption;", "1"},
+		{"java/nio/file/StandardOpenOption", "Ljava/nio/file/StandardOpenOption;", "2"},
+		{"java/nio/file/FileVisitOption", "Ljava/nio/file/FileVisitOption;", "3"},
+		{"java/nio/file/attribute/PosixFilePermission", "Ljava/nio/file/attribute/PosixFilePermission;", "4"},
+	}
+	for _, em := range fsEnumMethods {
+		add(em.owner, "values", "()["+em.item, &Intrinsic{Sym: "jc_fs_enum_values", Ret: "i64", Params: []string{"i32"}, Extra: []string{"i32 " + em.group}, Requires: nioReq})
+		add(em.owner, "valueOf", "(Ljava/lang/String;)"+em.item, &Intrinsic{Sym: "jc_fs_enum_valueOf", Ret: "i64", Params: []string{"i64", "i32"}, Extra: []string{"i32 " + em.group}, Requires: nioReq})
+	}
+
 	rafReq := []string{"java/io/RandomAccessFile", "java/nio/channels/FileChannel", "java/io/File",
 		"java/io/FileNotFoundException", "java/io/EOFException", "java/io/IOException",
 		"java/nio/ByteBuffer"}
@@ -2664,7 +2809,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/nio/channels/FileChannel", "force", "(Z)V", &Intrinsic{Sym: "jc_fc_force", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
 	add("java/nio/channels/FileChannel", "close", "()V", &Intrinsic{Sym: "jc_fc_close", Ret: "void", Params: []string{"i64"}, Instance: true})
 	nstatic("java/nio/file/Files", "lines", "(Ljava/nio/file/Path;)Ljava/util/stream/Stream;", "jc_files_lines", "i64", "i64")
-	nstatic("java/nio/file/Files", "lines", "(Ljava/nio/file/Path;Ljava/nio/charset/Charset;)Ljava/util/stream/Stream;", "jc_files_lines", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "lines", "(Ljava/nio/file/Path;Ljava/nio/charset/Charset;)Ljava/util/stream/Stream;", "jc_files_lines_cs", "i64", "i64", "i64")
 	nstatic("java/nio/file/Files", "list", "(Ljava/nio/file/Path;)Ljava/util/stream/Stream;", "jc_files_list", "i64", "i64")
 	nstatic("java/nio/file/Files", "walk", "(Ljava/nio/file/Path;[Ljava/nio/file/FileVisitOption;)Ljava/util/stream/Stream;", "jc_files_walk", "i64", "i64", "i64")
 	nstatic("java/nio/file/Files", "walk", "(Ljava/nio/file/Path;I[Ljava/nio/file/FileVisitOption;)Ljava/util/stream/Stream;", "jc_files_walk_depth", "i64", "i64", "i32", "i64")
@@ -2677,37 +2822,137 @@ func buildIntrinsics() map[string]*Intrinsic {
 		&Intrinsic{Sym: "jc_files_newOutputStream", Ret: "i64", Params: []string{"i64", "i64"}, Requires: streambuf})
 	nstatic("java/nio/file/Files", "walkFileTree", "(Ljava/nio/file/Path;Ljava/nio/file/FileVisitor;)Ljava/nio/file/Path;",
 		"jc_files_walkFileTree", "i64", "i64", "i64")
-	add("java/nio/file/attribute/BasicFileAttributes", "size", "()J",
-		&Intrinsic{Sym: "jc_attrs_size", Ret: "i64", Params: []string{"i64"}, Instance: true})
-	add("java/nio/file/attribute/BasicFileAttributes", "isDirectory", "()Z",
-		&Intrinsic{Sym: "jc_attrs_isDirectory", Ret: "i32", Params: []string{"i64"}, Instance: true})
-	add("java/nio/file/attribute/BasicFileAttributes", "isRegularFile", "()Z",
-		&Intrinsic{Sym: "jc_attrs_isRegularFile", Ret: "i32", Params: []string{"i64"}, Instance: true})
-	for _, fvr := range []struct{ name, kind string }{
-		{"CONTINUE", "0"}, {"TERMINATE", "1"}, {"SKIP_SUBTREE", "2"}, {"SKIP_SIBLINGS", "3"},
-	} {
-		staticKinds["java/nio/file/FileVisitResult."+fvr.name] = "fvr_" + fvr.kind
-	}
-
+	nstatic("java/nio/file/Files", "walkFileTree", "(Ljava/nio/file/Path;Ljava/util/Set;ILjava/nio/file/FileVisitor;)Ljava/nio/file/Path;",
+		"jc_files_walkFileTree_opts", "i64", "i64", "i64", "i32", "i64")
 	nstatic("java/nio/file/Files", "readAllBytes", "(Ljava/nio/file/Path;)[B", "jc_files_readAllBytes", "i64", "i64")
 	nstatic("java/nio/file/Files", "write", "(Ljava/nio/file/Path;[B[Ljava/nio/file/OpenOption;)Ljava/nio/file/Path;", "jc_files_write", "i64", "i64", "i64", "i64")
 	nstatic("java/nio/file/Files", "exists", "(Ljava/nio/file/Path;[Ljava/nio/file/LinkOption;)Z", "jc_files_exists", "i32", "i64", "i64")
 	nstatic("java/nio/file/Files", "notExists", "(Ljava/nio/file/Path;[Ljava/nio/file/LinkOption;)Z", "jc_files_notExists", "i32", "i64", "i64")
 	nstatic("java/nio/file/Files", "isDirectory", "(Ljava/nio/file/Path;[Ljava/nio/file/LinkOption;)Z", "jc_files_isDirectory", "i32", "i64", "i64")
 	nstatic("java/nio/file/Files", "isRegularFile", "(Ljava/nio/file/Path;[Ljava/nio/file/LinkOption;)Z", "jc_files_isRegularFile", "i32", "i64", "i64")
+	nstatic("java/nio/file/Files", "isSymbolicLink", "(Ljava/nio/file/Path;)Z", "jc_files_isSymbolicLink", "i32", "i64")
+	nstatic("java/nio/file/Files", "isHidden", "(Ljava/nio/file/Path;)Z", "jc_files_isHidden", "i32", "i64")
+	nstatic("java/nio/file/Files", "isReadable", "(Ljava/nio/file/Path;)Z", "jc_files_isReadable", "i32", "i64")
+	nstatic("java/nio/file/Files", "isWritable", "(Ljava/nio/file/Path;)Z", "jc_files_isWritable", "i32", "i64")
+	nstatic("java/nio/file/Files", "isExecutable", "(Ljava/nio/file/Path;)Z", "jc_files_isExecutable", "i32", "i64")
 	nstatic("java/nio/file/Files", "size", "(Ljava/nio/file/Path;)J", "jc_files_size", "i64", "i64")
+	nstatic("java/nio/file/Files", "getLastModifiedTime", "(Ljava/nio/file/Path;[Ljava/nio/file/LinkOption;)Ljava/nio/file/attribute/FileTime;", "jc_files_getLastModifiedTime", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "setLastModifiedTime", "(Ljava/nio/file/Path;Ljava/nio/file/attribute/FileTime;)Ljava/nio/file/Path;", "jc_files_setLastModifiedTime", "i64", "i64", "i64")
 	nstatic("java/nio/file/Files", "createDirectories", "(Ljava/nio/file/Path;[Ljava/nio/file/attribute/FileAttribute;)Ljava/nio/file/Path;", "jc_files_createDirectories", "i64", "i64", "i64")
-	nstatic("java/nio/file/Files", "createDirectory", "(Ljava/nio/file/Path;[Ljava/nio/file/attribute/FileAttribute;)Ljava/nio/file/Path;", "jc_files_createDirectories", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "createDirectory", "(Ljava/nio/file/Path;[Ljava/nio/file/attribute/FileAttribute;)Ljava/nio/file/Path;", "jc_files_createDirectory", "i64", "i64", "i64")
 	nstatic("java/nio/file/Files", "createFile", "(Ljava/nio/file/Path;[Ljava/nio/file/attribute/FileAttribute;)Ljava/nio/file/Path;", "jc_files_createFile", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "createSymbolicLink", "(Ljava/nio/file/Path;Ljava/nio/file/Path;[Ljava/nio/file/attribute/FileAttribute;)Ljava/nio/file/Path;", "jc_files_createSymbolicLink", "i64", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "createLink", "(Ljava/nio/file/Path;Ljava/nio/file/Path;)Ljava/nio/file/Path;", "jc_files_createLink", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "readSymbolicLink", "(Ljava/nio/file/Path;)Ljava/nio/file/Path;", "jc_files_readSymbolicLink", "i64", "i64")
 	nstatic("java/nio/file/Files", "delete", "(Ljava/nio/file/Path;)V", "jc_files_delete", "void", "i64")
 	nstatic("java/nio/file/Files", "deleteIfExists", "(Ljava/nio/file/Path;)Z", "jc_files_deleteIfExists", "i32", "i64")
 	nstatic("java/nio/file/Files", "copy", "(Ljava/nio/file/Path;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)Ljava/nio/file/Path;", "jc_files_copy", "i64", "i64", "i64", "i64")
 	nstatic("java/nio/file/Files", "move", "(Ljava/nio/file/Path;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)Ljava/nio/file/Path;", "jc_files_move", "i64", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "isSameFile", "(Ljava/nio/file/Path;Ljava/nio/file/Path;)Z", "jc_files_isSameFile", "i32", "i64", "i64")
 	nstatic("java/nio/file/Files", "readAllLines", "(Ljava/nio/file/Path;)Ljava/util/List;", "jc_files_readAllLines", "i64", "i64")
-	nstatic("java/nio/file/Files", "readAllLines", "(Ljava/nio/file/Path;Ljava/nio/charset/Charset;)Ljava/util/List;", "jc_files_readAllLines", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "readAllLines", "(Ljava/nio/file/Path;Ljava/nio/charset/Charset;)Ljava/util/List;", "jc_files_readAllLines_cs", "i64", "i64", "i64")
 	nstatic("java/nio/file/Files", "newBufferedReader", "(Ljava/nio/file/Path;)Ljava/io/BufferedReader;", "jc_files_newBufferedReader", "i64", "i64")
-	nstatic("java/nio/file/Files", "newBufferedReader", "(Ljava/nio/file/Path;Ljava/nio/charset/Charset;)Ljava/io/BufferedReader;", "jc_files_newBufferedReader", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "newBufferedReader", "(Ljava/nio/file/Path;Ljava/nio/charset/Charset;)Ljava/io/BufferedReader;", "jc_files_newBufferedReader_cs", "i64", "i64", "i64")
 	nstatic("java/nio/file/Files", "newBufferedWriter", "(Ljava/nio/file/Path;[Ljava/nio/file/OpenOption;)Ljava/io/BufferedWriter;", "jc_files_newBufferedWriter", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "readAttributes", "(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;)Ljava/nio/file/attribute/BasicFileAttributes;", "jc_files_readAttributes", "i64", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "readAttributes", "(Ljava/nio/file/Path;Ljava/lang/String;[Ljava/nio/file/LinkOption;)Ljava/util/Map;", "jc_files_readAttributesMap", "i64", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "getAttribute", "(Ljava/nio/file/Path;Ljava/lang/String;[Ljava/nio/file/LinkOption;)Ljava/lang/Object;", "jc_files_getAttribute", "i64", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "setAttribute", "(Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/Object;[Ljava/nio/file/LinkOption;)Ljava/nio/file/Path;", "jc_files_setAttribute", "i64", "i64", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "getFileAttributeView", "(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;)Ljava/nio/file/attribute/FileAttributeView;", "jc_files_getFileAttributeView", "i64", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "getPosixFilePermissions", "(Ljava/nio/file/Path;[Ljava/nio/file/LinkOption;)Ljava/util/Set;", "jc_files_getPosixFilePermissions", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "setPosixFilePermissions", "(Ljava/nio/file/Path;Ljava/util/Set;)Ljava/nio/file/Path;", "jc_files_setPosixFilePermissions", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "getOwner", "(Ljava/nio/file/Path;[Ljava/nio/file/LinkOption;)Ljava/nio/file/attribute/UserPrincipal;", "jc_files_getOwner", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "setOwner", "(Ljava/nio/file/Path;Ljava/nio/file/attribute/UserPrincipal;)Ljava/nio/file/Path;", "jc_files_setOwner", "i64", "i64", "i64")
+
+	// BasicFileAttributes / PosixFileAttributes / DosFileAttributes.
+	bfa := func(name, desc, sym, ret string) {
+		ninst("java/nio/file/attribute/BasicFileAttributes", name, desc, sym, ret)
+	}
+	bfa("size", "()J", "jc_attrs_size", "i64")
+	bfa("isDirectory", "()Z", "jc_attrs_isDirectory", "i32")
+	bfa("isRegularFile", "()Z", "jc_attrs_isRegularFile", "i32")
+	bfa("isSymbolicLink", "()Z", "jc_attrs_isSymbolicLink", "i32")
+	bfa("isOther", "()Z", "jc_attrs_isOther", "i32")
+	bfa("lastModifiedTime", "()Ljava/nio/file/attribute/FileTime;", "jc_attrs_lastModifiedTime", "i64")
+	bfa("lastAccessTime", "()Ljava/nio/file/attribute/FileTime;", "jc_attrs_lastAccessTime", "i64")
+	bfa("creationTime", "()Ljava/nio/file/attribute/FileTime;", "jc_attrs_creationTime", "i64")
+	bfa("fileKey", "()Ljava/lang/Object;", "jc_attrs_fileKey", "i64")
+	ninst("java/nio/file/attribute/PosixFileAttributes", "permissions", "()Ljava/util/Set;", "jc_attrs_permissions", "i64")
+	ninst("java/nio/file/attribute/PosixFileAttributes", "owner", "()Ljava/nio/file/attribute/UserPrincipal;", "jc_attrs_owner", "i64")
+	ninst("java/nio/file/attribute/PosixFileAttributes", "group", "()Ljava/nio/file/attribute/GroupPrincipal;", "jc_attrs_group", "i64")
+	ninst("java/nio/file/attribute/DosFileAttributes", "isReadOnly", "()Z", "jc_attrs_dos_isReadOnly", "i32")
+	ninst("java/nio/file/attribute/DosFileAttributes", "isHidden", "()Z", "jc_attrs_dos_isHidden", "i32")
+	ninst("java/nio/file/attribute/DosFileAttributes", "isArchive", "()Z", "jc_attrs_dos_isArchive", "i32")
+	ninst("java/nio/file/attribute/DosFileAttributes", "isSystem", "()Z", "jc_attrs_dos_isSystem", "i32")
+
+	// FileTime.
+	nstatic("java/nio/file/attribute/FileTime", "from", "(JLjava/util/concurrent/TimeUnit;)Ljava/nio/file/attribute/FileTime;", "jc_filetime_from", "i64", "i64", "i64")
+	nstatic("java/nio/file/attribute/FileTime", "fromMillis", "(J)Ljava/nio/file/attribute/FileTime;", "jc_filetime_fromMillis", "i64", "i64")
+	nstatic("java/nio/file/attribute/FileTime", "from", "(Ljava/time/Instant;)Ljava/nio/file/attribute/FileTime;", "jc_filetime_fromInstant", "i64", "i64")
+	ninst("java/nio/file/attribute/FileTime", "toMillis", "()J", "jc_filetime_toMillis", "i64")
+	ninst("java/nio/file/attribute/FileTime", "to", "(Ljava/util/concurrent/TimeUnit;)J", "jc_filetime_to", "i64", "i64")
+	ninst("java/nio/file/attribute/FileTime", "toInstant", "()Ljava/time/Instant;", "jc_filetime_toInstant", "i64")
+	ninst("java/nio/file/attribute/FileTime", "equals", "(Ljava/lang/Object;)Z", "jc_filetime_equals", "i32", "i64")
+	ninst("java/nio/file/attribute/FileTime", "hashCode", "()I", "jc_filetime_hashCode", "i32")
+	ninst("java/nio/file/attribute/FileTime", "compareTo", "(Ljava/nio/file/attribute/FileTime;)I", "jc_filetime_compareTo", "i32", "i64")
+	ninst("java/nio/file/attribute/FileTime", "compareTo", "(Ljava/lang/Object;)I", "jc_filetime_compareTo", "i32", "i64")
+	ninst("java/nio/file/attribute/FileTime", "toString", "()Ljava/lang/String;", "jc_filetime_toString", "i64")
+
+	// PosixFilePermissions / FileAttribute / principals.
+	nstatic("java/nio/file/attribute/PosixFilePermissions", "fromString", "(Ljava/lang/String;)Ljava/util/Set;", "jc_posixperms_fromString", "i64", "i64")
+	nstatic("java/nio/file/attribute/PosixFilePermissions", "toString", "(Ljava/util/Set;)Ljava/lang/String;", "jc_posixperms_toString", "i64", "i64")
+	nstatic("java/nio/file/attribute/PosixFilePermissions", "asFileAttribute", "(Ljava/util/Set;)Ljava/nio/file/attribute/FileAttribute;", "jc_posixperms_asFileAttribute", "i64", "i64")
+	ninst("java/nio/file/attribute/FileAttribute", "name", "()Ljava/lang/String;", "jc_fileattr_name", "i64")
+	ninst("java/nio/file/attribute/FileAttribute", "value", "()Ljava/lang/Object;", "jc_fileattr_value", "i64")
+	ninst("java/nio/file/attribute/UserPrincipal", "getName", "()Ljava/lang/String;", "jc_principal_getName", "i64")
+	ninst("java/nio/file/attribute/UserPrincipal", "toString", "()Ljava/lang/String;", "jc_principal_toString", "i64")
+	ninst("java/nio/file/attribute/UserPrincipal", "equals", "(Ljava/lang/Object;)Z", "jc_principal_equals", "i32", "i64")
+	ninst("java/nio/file/attribute/UserPrincipal", "hashCode", "()I", "jc_principal_hashCode", "i32")
+
+	// File attribute views.
+	ninst("java/nio/file/attribute/BasicFileAttributeView", "name", "()Ljava/lang/String;", "jc_fs_view_name", "i64")
+	ninst("java/nio/file/attribute/BasicFileAttributeView", "readAttributes", "()Ljava/nio/file/attribute/BasicFileAttributes;", "jc_fs_view_read", "i64")
+	ninst("java/nio/file/attribute/BasicFileAttributeView", "setTimes", "(Ljava/nio/file/attribute/FileTime;Ljava/nio/file/attribute/FileTime;Ljava/nio/file/attribute/FileTime;)V", "jc_fs_view_setTimes", "void", "i64", "i64", "i64")
+	ninst("java/nio/file/attribute/PosixFileAttributeView", "name", "()Ljava/lang/String;", "jc_fs_view_name", "i64")
+	ninst("java/nio/file/attribute/PosixFileAttributeView", "readAttributes", "()Ljava/nio/file/attribute/PosixFileAttributes;", "jc_fs_view_read", "i64")
+	ninst("java/nio/file/attribute/PosixFileAttributeView", "setPermissions", "(Ljava/util/Set;)V", "jc_fs_view_setPermissions", "void", "i64")
+	ninst("java/nio/file/attribute/PosixFileAttributeView", "setGroup", "(Ljava/nio/file/attribute/GroupPrincipal;)V", "jc_fs_view_setGroup", "void", "i64")
+	ninst("java/nio/file/attribute/PosixFileAttributeView", "getOwner", "()Ljava/nio/file/attribute/UserPrincipal;", "jc_fs_view_getOwner", "i64")
+	ninst("java/nio/file/attribute/PosixFileAttributeView", "setOwner", "(Ljava/nio/file/attribute/UserPrincipal;)V", "jc_fs_view_setOwner", "void", "i64")
+	ninst("java/nio/file/attribute/FileOwnerAttributeView", "name", "()Ljava/lang/String;", "jc_fs_view_name", "i64")
+	ninst("java/nio/file/attribute/FileOwnerAttributeView", "getOwner", "()Ljava/nio/file/attribute/UserPrincipal;", "jc_fs_view_getOwner", "i64")
+	ninst("java/nio/file/attribute/FileOwnerAttributeView", "setOwner", "(Ljava/nio/file/attribute/UserPrincipal;)V", "jc_fs_view_setOwner", "void", "i64")
+	ninst("java/nio/file/attribute/DosFileAttributeView", "name", "()Ljava/lang/String;", "jc_fs_view_name", "i64")
+	ninst("java/nio/file/attribute/DosFileAttributeView", "readAttributes", "()Ljava/nio/file/attribute/DosFileAttributes;", "jc_fs_view_read", "i64")
+	add("java/nio/file/attribute/DosFileAttributeView", "setReadOnly", "(Z)V",
+		&Intrinsic{Sym: "jc_fs_view_setDos", Ret: "void", Params: []string{"i64", "i32", "i32"}, Extra: []string{"i32 0"}, Instance: true, Requires: nioReq})
+	add("java/nio/file/attribute/DosFileAttributeView", "setHidden", "(Z)V",
+		&Intrinsic{Sym: "jc_fs_view_setDos", Ret: "void", Params: []string{"i64", "i32", "i32"}, Extra: []string{"i32 1"}, Instance: true, Requires: nioReq})
+	add("java/nio/file/attribute/DosFileAttributeView", "setSystem", "(Z)V",
+		&Intrinsic{Sym: "jc_fs_view_setDos", Ret: "void", Params: []string{"i64", "i32", "i32"}, Extra: []string{"i32 2"}, Instance: true, Requires: nioReq})
+	add("java/nio/file/attribute/DosFileAttributeView", "setArchive", "(Z)V",
+		&Intrinsic{Sym: "jc_fs_view_setDos", Ret: "void", Params: []string{"i64", "i32", "i32"}, Extra: []string{"i32 3"}, Instance: true, Requires: nioReq})
+
+	// Watch service, watch keys and events.
+	ninst("java/nio/file/WatchService", "close", "()V", "jc_watchservice_close", "void")
+	ninst("java/nio/file/WatchService", "poll", "()Ljava/nio/file/WatchKey;", "jc_watchservice_poll", "i64")
+	ninst("java/nio/file/WatchService", "poll", "(JLjava/util/concurrent/TimeUnit;)Ljava/nio/file/WatchKey;", "jc_watchservice_poll_timeout", "i64", "i64", "i64")
+	ninst("java/nio/file/WatchService", "take", "()Ljava/nio/file/WatchKey;", "jc_watchservice_take", "i64")
+	ninst("java/nio/file/WatchKey", "isValid", "()Z", "jc_watchkey_isValid", "i32")
+	ninst("java/nio/file/WatchKey", "pollEvents", "()Ljava/util/List;", "jc_watchkey_pollEvents", "i64")
+	ninst("java/nio/file/WatchKey", "reset", "()Z", "jc_watchkey_reset", "i32")
+	ninst("java/nio/file/WatchKey", "cancel", "()V", "jc_watchkey_cancel", "void")
+	ninst("java/nio/file/WatchKey", "watchable", "()Ljava/nio/file/Watchable;", "jc_watchkey_watchable", "i64")
+	ninst("java/nio/file/WatchEvent", "kind", "()Ljava/nio/file/WatchEvent$Kind;", "jc_watchevent_kind", "i64")
+	ninst("java/nio/file/WatchEvent", "count", "()I", "jc_watchevent_count", "i32")
+	ninst("java/nio/file/WatchEvent", "context", "()Ljava/lang/Object;", "jc_watchevent_context", "i64")
+	ninst("java/nio/file/WatchEvent$Kind", "name", "()Ljava/lang/String;", "jc_enum_name", "i64")
+	ninst("java/nio/file/WatchEvent$Kind", "toString", "()Ljava/lang/String;", "jc_enum_name", "i64")
+	for _, fvr := range []struct{ name, kind string }{
+		{"CONTINUE", "0"}, {"TERMINATE", "1"}, {"SKIP_SUBTREE", "2"}, {"SKIP_SIBLINGS", "3"},
+	} {
+		staticKinds["java/nio/file/FileVisitResult."+fvr.name] = "fvr_" + fvr.kind
+	}
 
 	bb := func(name, desc, sym, ret string, params ...string) {
 		ninst("java/nio/ByteBuffer", name, desc, sym, ret, params...)

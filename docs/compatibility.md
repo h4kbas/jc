@@ -74,6 +74,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/MapCompute.java` | 2 classes | Java 8 | exact stdout | `Map` compute family, `putIfAbsent`/`merge`/`replace`/conditional remove, `forEach`/`replaceAll`, CHM `search`, `TreeMap.getOrDefault` |
 | `testdata/corpus/RemainingCollections.java` | 4 classes | Java 8 | exact stdout | `BitSet`, `EnumMap`/`EnumSet`, `WeakHashMap` basic operations (GC-cleared keys in host e2e), identity keys, `LinkedHashMap` access-order/LRU, `ArrayDeque` edge cases, unmodifiable/synchronized wrappers |
 | `testdata/corpus/FilesFind.java` | 3 classes | Java 8 | exact stdout | `Files.find` with attribute predicates and depth limits, `Files.walk(start,depth)`, `isRegularFile` |
+| `testdata/corpus/FilesystemSemantics.java` | 1 class | Java 8 | exact stdout | path normalize/relativize/absolute, case sensitivity, `PathMatcher`, POSIX permissions/attributes, `FileTime`, symlinks with `NOFOLLOW_LINKS`, copy/move options, attribute views, `WatchService` create/delete events |
 | `testdata/corpus/ChmCompute.java` | 9 classes | Java 8 | exact stdout | `ConcurrentHashMap` compute/computeIfAbsent/computeIfPresent/merge/replace/remove(k,v) |
 | `testdata/corpus/ExceptionalFutures.java` | 9 classes | Java 8 | exact stdout | failed `CompletableFuture` stages: exceptionally/handle/whenComplete, completeExceptionally, join |
 | `testdata/corpus/ParseErrors.java` | 2 classes | Java 8 | exact stdout | `Integer`/`Long` parse failures, radix checks and overflow messages |
@@ -297,16 +298,33 @@ Runtime classes:
   member access triggers class initialisation like the JVM does. Declaring a
   program that uses reflection makes every compiled method a reachability
   root (unsupported bodies become runtime-throwing stubs).
-- `java.nio` basics: `Paths.get`, `Path` (`toString`, `getFileName`,
-  `getParent`, `resolve`, `toAbsolutePath`, `toFile`, `isAbsolute`),
-  `Files.readAllBytes`/`write`/`readAllLines`/`newBufferedReader`/
-  `newBufferedWriter`/`exists`/`notExists`/`isDirectory`/`isRegularFile`/
-  `size`/`createDirectories`/`createFile`/`delete`/`deleteIfExists`/`copy`/
-  `move`, `Charset` names and `StandardCharsets` constants,
-  `String.getBytes(Charset)`/`new String(byte[],Charset)`, `ByteBuffer`
-  (`allocate`/`wrap`/`array`/`position`/`limit`/`flip`/`clear`/`rewind`/
-  `order`, byte/short/int/long/float/double get-put, bulk byte array copies),
-  `ByteOrder` constants, `java.util.Base64` encoders/decoders (basic and URL)
+- `java.nio` filesystem and files: `Paths`/`Path` (`of`/`get`, `toString`,
+  `getFileSystem`, `isAbsolute`, `getRoot`, `getFileName`, `getParent`,
+  `getNameCount`/`getName`/`subpath`, `normalize`, `resolve`/`resolveSibling`,
+  `relativize`, `startsWith`/`endsWith`, `equals`/`hashCode`/`compareTo`
+  (case-insensitive on Windows, case-sensitive on POSIX), `iterator`,
+  `toAbsolutePath`, `toRealPath`, `toUri`, `toFile`), `FileSystems`/`FileSystem`
+  (`getSeparator`, `getPath`, `getPathMatcher` glob/regex with platform case
+  rules, `newWatchService`, `supportedFileAttributeViews`), `Files`
+  `readAllBytes`/`write`/`readAllLines`/`newBufferedReader`/`newBufferedWriter`/
+  `exists`/`notExists`/`isDirectory`/`isRegularFile`/`isSymbolicLink`/
+  `isHidden`/`isReadable`/`isWritable`/`isExecutable`/`isSameFile`/`size`/
+  `getLastModifiedTime`/`setLastModifiedTime`/`createDirectories`/
+  `createDirectory`/`createFile`/`createSymbolicLink`/`createLink`/
+  `readSymbolicLink`/`delete`/`deleteIfExists`/`copy`/`move` with
+  `LinkOption.NOFOLLOW_LINKS` and `StandardCopyOption`
+  (`REPLACE_EXISTING`/`COPY_ATTRIBUTES`/`ATOMIC_MOVE`),
+  `readAttributes` (`BasicFileAttributes`/`PosixFileAttributes`/
+  `DosFileAttributes`, `FileTime`, `fileKey`, `isSymbolicLink`/`isOther`),
+  POSIX permission get/set and `PosixFilePermissions`, DOS attribute view
+  emulation on POSIX and native attributes on Windows, attribute views and
+  `getAttribute`/`setAttribute`, plus default polling `WatchService`/`WatchKey`/
+  `WatchEvent` create/delete/modify events. `Charset` names and
+  `StandardCharsets` constants, `String.getBytes(Charset)`/`new
+  String(byte[],Charset)`, `ByteBuffer` (`allocate`/`wrap`/`array`/`position`/
+  `limit`/`flip`/`clear`/`rewind`/`order`, byte/short/int/long/float/double
+  get-put, bulk byte array copies), `ByteOrder` constants, `java.util.Base64`
+  encoders/decoders (basic and URL)
 - `RandomAccessFile` (read/write/seek/length/setLength/readFully/getChannel)
   and `FileChannel` (ByteBuffer read/write including positional, size,
   position, truncate, force, close)
@@ -407,9 +425,10 @@ Runtime classes:
   `ExecutionException` with the cause's message)
 - Streams (sequential and `parallelStream`) are eager: no short-circuiting with
   infinite sources, and parallel streams run on one thread (results match)
-- `java.nio` selectors, memory mapping, socket channels and watch services
-  (only `FileChannel` over a `RandomAccessFile` is supported); HTTP servers,
-  HTTPS, TLS/JSSE, SOCKS proxies and proxy authentication
+- `java.nio` selectors, memory mapping, socket channels, ZipFS/other filesystem
+  providers and native OS watch APIs (the default watch service is polling-based
+  and `FileChannel` is over a `RandomAccessFile`); HTTP servers, HTTPS,
+  TLS/JSSE, SOCKS proxies and proxy authentication
 - Stack traces contain only frames compiled into the program (no JVM runtime
   frames)
 - `String` text blocks and `indent`/`transform` are absent (strip/isBlank/repeat/

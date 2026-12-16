@@ -195,8 +195,11 @@ Implemented as runtime intrinsics today:
   properties or `Proxy`/`Proxy.NO_PROXY`, chunked/de-chunked bodies, request
   bodies with streaming fixed-length and chunked uploads)
 - `java.nio` basics: `Paths`/`Files` (read/write/copy/move/delete,
-  `list`/`walk`/`find`/`lines`/`walkFileTree`, stream access, `relativize`),
-  charsets,
+  `list`/`walk`/`find`/`lines`/`walkFileTree`, stream access, path
+  normalization/resolve/relativize, `PathMatcher` glob/regex, symbolic links,
+  `BasicFileAttributes`/`PosixFileAttributes`/`DosFileAttributes`, POSIX
+  permissions, `FileTime`, attribute views, and the default polling
+  `WatchService`), `FileSystem`/`FileSystems`, charsets,
   `ByteBuffer` primitives and byte order, `java.util.Base64`
 - `java.util.zip` `CRC32`/`Adler32` checksums, `Deflater`/`Inflater` (inflate
   handles all block types), `InflaterInputStream`/`GZIPInputStream` and

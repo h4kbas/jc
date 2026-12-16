@@ -283,6 +283,14 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 		return l.callRet("i64", "jc_zoneoffset_utc"), nil
 	case "period_zero":
 		return l.callRet("i64", "jc_period_zero"), nil
+	case "file_sep":
+		return l.callRet("i64", "jc_fs_separator"), nil
+	case "file_sep_char":
+		return l.callRet("i32", "jc_fs_separator_char"), nil
+	case "file_pathsep":
+		return l.callRet("i64", "jc_fs_path_separator"), nil
+	case "file_pathsep_char":
+		return l.callRet("i32", "jc_fs_path_separator_char"), nil
 	case "out":
 		return l.callRet("i64", "jc_system_out"), nil
 	case "in":
@@ -359,6 +367,9 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 		return l.callRet("i64", "jc_duration_ofSeconds", llvm.Arg{Type: "i64", Val: "0"}), nil
 	case "instant_epoch":
 		return l.callRet("i64", "jc_instant_ofEpochSecond", llvm.Arg{Type: "i64", Val: "0"}), nil
+	}
+	if strings.HasPrefix(kind, "fsenum_") {
+		return l.callRet("i64", "jc_fs_enum", llvm.Arg{Type: "i32", Val: kind[7:]}), nil
 	}
 	if strings.HasPrefix(kind, "fvr_") {
 		if l.w.ClassRef("java/nio/file/FileVisitResult") == nil {
