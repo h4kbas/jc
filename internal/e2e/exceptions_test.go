@@ -34,15 +34,22 @@ func TestExceptionFinalizerSemantics(t *testing.T) {
       super.finalize();
     }
   }
-  static void make() { new Bad(1); new Bad(2); new Bad(3); }
-  public static void main(String[] args) {
-    make();
-    for (int i = 0; i < 20; i++) { System.gc(); System.runFinalization(); }
+  static class Maker extends Thread {
+    public void run() { new Bad(1); new Bad(2); new Bad(3); }
+  }
+  public static void main(String[] args) throws Exception {
+    // Allocate on a worker thread so its stack is gone before collection;
+    // conservative stack scanning on the main thread can otherwise retain
+    // one of the objects and make finalization timing nondeterministic.
+    Maker maker = new Maker();
+    maker.start();
+    maker.join();
+    for (int i = 0; i < 100; i++) { System.gc(); System.runFinalization(); }
     System.out.println("count=" + count + " used=" + used + " res=" + (resurrected != null));
     if (resurrected != null) {
       int c = count;
       resurrected = null;
-      for (int i = 0; i < 10; i++) { System.gc(); System.runFinalization(); }
+      for (int i = 0; i < 100; i++) { System.gc(); System.runFinalization(); }
       System.out.println("again=" + (count - c));
     }
     System.out.println("done");
