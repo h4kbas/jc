@@ -4746,12 +4746,22 @@ func declareRuntime(m *llvm.Module, target string) {
 		m.Extern(f.name, f.ret, f.params, false)
 	}
 	declareCompatRuntime(m)
+	var mgmtSyms []string
 	for _, in := range intrinsics {
 		if in.Sym == "" {
 			continue
 		}
 		if strings.HasPrefix(in.Sym, "jc_jmx_") || strings.HasPrefix(in.Sym, "jc_mgmt_") || strings.HasPrefix(in.Sym, "jc_agent_") {
-			m.Extern(in.Sym, in.Ret, in.Params, false)
+			mgmtSyms = append(mgmtSyms, in.Sym)
+		}
+	}
+	sort.Strings(mgmtSyms)
+	for _, sym := range mgmtSyms {
+		for _, in := range intrinsics {
+			if in.Sym == sym {
+				m.Extern(in.Sym, in.Ret, in.Params, false)
+				break
+			}
 		}
 	}
 	for _, f := range managementRuntimeExterns {
