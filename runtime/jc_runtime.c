@@ -705,6 +705,10 @@ static int builtin_implements(jc_class *k, jc_class *iface) {
     return set || coll || iter;
   }
   if (strcmp(c, "java/lang/String") == 0) return seq || cmpable;
+  if (strcmp(c, "java/nio/CharBuffer") == 0) {
+    return seq || cmpable || strcmp(i, "java/lang/Appendable") == 0;
+  }
+  if (strcmp(c, "java/nio/charset/Charset") == 0) return cmpable;
   if (strcmp(c, "java/lang/StringBuilder") == 0 || strcmp(c, "java/lang/StringBuffer") == 0) return seq;
   if (strcmp(c, "java/lang/Integer") == 0 || strcmp(c, "java/lang/Long") == 0 ||
       strcmp(c, "java/lang/Short") == 0 || strcmp(c, "java/lang/Byte") == 0 ||
@@ -1697,64 +1701,33 @@ static int64_t mkstr16(const uint16_t *chars, int32_t n) {
   return out;
 }
 
-/* read_utf8_char decodes one code point from a FILE-backed reader. */
-static int32_t read_utf8_char(jc_reader *r) {
-  if (r->pending) {
-    int32_t c = r->pending;
-    r->pending = 0;
-    return c;
-  }
+/* Decode one code unit from a stream-backed reader using its charset. */
+typedef struct { jc_reader *r; } reader_get_ctx;
+static int reader_get_file_byte(void *ctx) {
+  jc_reader *r = ((reader_get_ctx *)ctx)->r;
   FILE *fp = (FILE *)r->fp;
   jc_io_wait_file(fp);
-  int c = fgetc(fp);
-  if (c == EOF) return -1;
-  if (c < 0x80) return c;
-  int extra;
-  uint32_t cp;
-  if ((c & 0xE0) == 0xC0) { extra = 1; cp = (uint32_t)c & 0x1F; }
-  else if ((c & 0xF0) == 0xE0) { extra = 2; cp = (uint32_t)c & 0x0F; }
-  else if ((c & 0xF8) == 0xF0) { extra = 3; cp = (uint32_t)c & 0x07; }
-  else return 0xFFFD;
-  for (int i = 0; i < extra; i++) {
-    jc_io_wait_file(fp);
-    int d = fgetc(fp);
-    if (d == EOF) return 0xFFFD;
-    cp = (cp << 6) | ((uint32_t)d & 0x3F);
-  }
-  if (cp >= 0x10000) {
-    cp -= 0x10000;
-    r->pending = (int32_t)(0xDC00 + (cp & 0x3FF));
-    return (int32_t)(0xD800 + (cp >> 10));
-  }
-  return (int32_t)cp;
+  return fgetc(fp);
 }
-
-static int32_t read_utf8_stream(jc_reader *r) {
-  if (r->pending) {
-    int32_t c = r->pending;
-    r->pending = 0;
-    return c;
-  }
+static int reader_get_stream_byte(void *ctx) {
+  jc_reader *r = ((reader_get_ctx *)ctx)->r;
   uint8_t b;
   if (jc_stream_read_bytes(r->inner, &b, 1) <= 0) return -1;
-  if (b < 0x80) return b;
-  int extra;
-  uint32_t cp;
-  if ((b & 0xE0) == 0xC0) { extra = 1; cp = (uint32_t)b & 0x1F; }
-  else if ((b & 0xF0) == 0xE0) { extra = 2; cp = (uint32_t)b & 0x0F; }
-  else if ((b & 0xF8) == 0xF0) { extra = 3; cp = (uint32_t)b & 0x07; }
-  else return 0xFFFD;
-  for (int i = 0; i < extra; i++) {
-    uint8_t d;
-    if (jc_stream_read_bytes(r->inner, &d, 1) <= 0) return 0xFFFD;
-    cp = (cp << 6) | ((uint32_t)d & 0x3F);
-  }
-  if (cp >= 0x10000) {
-    cp -= 0x10000;
-    r->pending = (int32_t)(0xDC00 + (cp & 0x3FF));
-    return (int32_t)(0xD800 + (cp >> 10));
-  }
-  return (int32_t)cp;
+  return b;
+}
+static int32_t read_utf8_char(jc_reader *r) {
+  reader_get_ctx ctx;
+  ctx.r = r;
+  void *info = r->cs != NULL ? r->cs : jc_charset_default_info();
+  return jc_charset_read_char(info, reader_get_file_byte, &ctx,
+                              &r->pending, &r->bomState);
+}
+static int32_t read_utf8_stream(jc_reader *r) {
+  reader_get_ctx ctx;
+  ctx.r = r;
+  void *info = r->cs != NULL ? r->cs : jc_charset_default_info();
+  return jc_charset_read_char(info, reader_get_stream_byte, &ctx,
+                              &r->pending, &r->bomState);
 }
 
 /* --------------------------- character pipes */
@@ -1981,29 +1954,53 @@ void jc_reader_init(int64_t o, int64_t s) {
   r->s = as_str(s);
   r->pos = 0;
   r->mark = 0;
+  r->cs = jc_charset_default_info();
   *(jc_reader **)((char *)(intptr_t)o + 8) = r;
 }
 
-void jc_reader_open_file(int64_t o, int64_t path) {
+void jc_reader_open_file_cs(int64_t o, int64_t path, int64_t cs) {
   jc_reader *r = (jc_reader *)GC_MALLOC(sizeof(jc_reader));
   memset(r, 0, sizeof *r);
   r->kind = JC_RK_FILE;
   r->fp = jc_open_file_for_read(path);
+  r->cs = jc_charset_info_from_obj(cs);
+  if (r->cs == NULL) r->cs = jc_charset_default_info();
   *(jc_reader **)((char *)(intptr_t)o + 8) = r;
 }
 
-void jc_reader_wrap_stream(int64_t o, int64_t inner) {
+void jc_reader_open_file(int64_t o, int64_t path) {
+  jc_reader_open_file_cs(o, path, 0);
+}
+
+void jc_reader_wrap_stream_cs(int64_t o, int64_t inner, int64_t cs) {
   if (inner == 0) jc_throw_null();
   jc_reader *r = (jc_reader *)GC_MALLOC(sizeof(jc_reader));
   memset(r, 0, sizeof *r);
   r->kind = JC_RK_STREAM;
   r->inner = inner;
+  r->cs = jc_charset_info_from_obj(cs);
+  if (r->cs == NULL) r->cs = jc_charset_default_info();
   *(jc_reader **)((char *)(intptr_t)o + 8) = r;
 }
 
-void jc_reader_wrap_stream_charset(int64_t o, int64_t inner, int64_t charset) {
-  (void)charset;
-  jc_reader_wrap_stream(o, inner);
+void jc_reader_wrap_stream(int64_t o, int64_t inner) {
+  jc_reader_wrap_stream_cs(o, inner, 0);
+}
+
+void jc_reader_wrap_stream_name(int64_t o, int64_t inner, int64_t name) {
+  int64_t cs = jc_charset_forName_io(name);
+  jc_reader_wrap_stream_cs(o, inner, cs);
+}
+
+void jc_reader_wrap_stream_charset(int64_t o, int64_t inner, int64_t arg) {
+  int64_t cs = arg;
+  if (arg != 0) {
+    jc_class *k = jc_class_of(arg);
+    if (k != NULL && strcmp(k->name, "java/lang/String") == 0) {
+      cs = jc_charset_forName_io(arg);
+    }
+  }
+  jc_reader_wrap_stream_cs(o, inner, cs);
 }
 
 void jc_reader_wrap(int64_t o, int64_t inner) {
@@ -2327,9 +2324,11 @@ int64_t jc_reader_encoding(int64_t o) {
                     strcmp(k->name, "java/io/FileWriter") == 0)) {
     jc_writer *w = *(jc_writer **)((char *)(intptr_t)o + 8);
     if (w == NULL || w->closed) return 0;
+    if (w->cs != NULL) return jc_charset_info_name(w->cs);
   } else {
     jc_reader *r = *(jc_reader **)((char *)(intptr_t)o + 8);
     if (r == NULL || r->closed) return 0;
+    if (r->cs != NULL) return jc_charset_info_name(r->cs);
   }
   return jc_string_from_utf8("UTF8", 4);
 }
@@ -2374,36 +2373,28 @@ static void writer_write_utf16_obj(int64_t o, const uint16_t *chars, int32_t n) 
   if (w->kind == JC_WK_STRING) {
     for (int32_t i = 0; i < n; i++) jc_sb_append_char(w->sb, chars[i]);
   } else if (w->kind == JC_WK_FILE) {
-    print_utf8((FILE *)w->fp, chars, n);
-    fflush((FILE *)w->fp);
+    void *info = w->cs != NULL ? w->cs : jc_charset_default_info();
+    uint8_t *buf = NULL;
+    int32_t k = 0;
+    int32_t wb = jc_charset_needs_bom(info) && !w->bomState;
+    jc_charset_encode_units_ex(info, chars, n, wb, &buf, &k);
+    if (wb) w->bomState = 1;
+    if (k > 0 && w->fp != NULL) {
+      fwrite(buf, 1, (size_t)k, (FILE *)w->fp);
+      fflush((FILE *)w->fp);
+    }
+    free(buf);
   } else if (w->kind == JC_WK_WRITER) {
     writer_write_utf16_obj(w->target, chars, n);
   } else if (w->kind == JC_WK_STREAM) {
-    uint8_t *buf = (uint8_t *)GC_MALLOC((size_t)n * 4 + 4);
+    void *info = w->cs != NULL ? w->cs : jc_charset_default_info();
+    uint8_t *buf = NULL;
     int32_t k = 0;
-    for (int32_t i = 0; i < n; i++) {
-      uint32_t c = chars[i];
-      if (c >= 0xD800 && c <= 0xDBFF && i + 1 < n && chars[i + 1] >= 0xDC00 && chars[i + 1] <= 0xDFFF) {
-        c = 0x10000 + ((c - 0xD800) << 10) + (chars[i + 1] - 0xDC00);
-        i++;
-      }
-      if (c < 0x80) {
-        buf[k++] = (uint8_t)c;
-      } else if (c < 0x800) {
-        buf[k++] = (uint8_t)(0xC0 | (c >> 6));
-        buf[k++] = (uint8_t)(0x80 | (c & 0x3F));
-      } else if (c < 0x10000) {
-        buf[k++] = (uint8_t)(0xE0 | (c >> 12));
-        buf[k++] = (uint8_t)(0x80 | ((c >> 6) & 0x3F));
-        buf[k++] = (uint8_t)(0x80 | (c & 0x3F));
-      } else {
-        buf[k++] = (uint8_t)(0xF0 | (c >> 18));
-        buf[k++] = (uint8_t)(0x80 | ((c >> 12) & 0x3F));
-        buf[k++] = (uint8_t)(0x80 | ((c >> 6) & 0x3F));
-        buf[k++] = (uint8_t)(0x80 | (c & 0x3F));
-      }
-    }
-    jc_out_write_bytes_any(w->target, buf, k);
+    int32_t wb = jc_charset_needs_bom(info) && !w->bomState;
+    jc_charset_encode_units_ex(info, chars, n, wb, &buf, &k);
+    if (wb) w->bomState = 1;
+    if (k > 0) jc_out_write_bytes_any(w->target, buf, k);
+    free(buf);
   } else if (w->kind == JC_WK_PIPE) {
     if (w->pipe == NULL) throw_io2("Pipe not connected");
     charpipe_write((jc_charpipe *)w->pipe, chars, n);
@@ -2439,16 +2430,28 @@ void jc_writer_init(int64_t o) {
   memset(w, 0, sizeof *w);
   w->kind = JC_WK_STRING;
   w->sb = jc_sb_new();
+  w->cs = jc_charset_default_info();
   *(jc_writer **)((char *)(intptr_t)o + 8) = w;
 }
 
-void jc_writer_file_init(int64_t o, int64_t path, int32_t append) {
+void jc_writer_file_init_cs(int64_t o, int64_t path, int64_t cs, int32_t append) {
   jc_writer *w = (jc_writer *)GC_MALLOC(sizeof(jc_writer));
   memset(w, 0, sizeof *w);
   w->kind = JC_WK_FILE;
   w->fp = jc_open_file_for_write(path, append);
   w->owned = 1;
+  w->cs = jc_charset_info_from_obj(cs);
+  if (w->cs == NULL) w->cs = jc_charset_default_info();
   *(jc_writer **)((char *)(intptr_t)o + 8) = w;
+}
+
+void jc_writer_file_init(int64_t o, int64_t path, int32_t append) {
+  jc_writer_file_init_cs(o, path, 0, append);
+}
+
+void jc_writer_file_init_name(int64_t o, int64_t path, int32_t append, int64_t name) {
+  int64_t cs = jc_charset_forName_io(name);
+  jc_writer_file_init_cs(o, path, cs, append);
 }
 
 void jc_writer_wrap(int64_t o, int64_t inner) {
@@ -4093,6 +4096,10 @@ int64_t jc_obj_toString(int64_t o) {
     return jc_sb_to_string(sb);
   }
   if (strcmp(obj->klass->name, "java/util/PriorityQueue") == 0) return jc_pq_to_string(o);
+  if (strcmp(obj->klass->name, "java/nio/charset/Charset") == 0) return jc_charset_name(o);
+  if (strcmp(obj->klass->name, "java/nio/charset/CodingErrorAction") == 0) return jc_coding_action_toString(o);
+  if (strcmp(obj->klass->name, "java/nio/charset/CoderResult") == 0) return jc_coder_result_toString(o);
+  if (strcmp(obj->klass->name, "java/nio/CharBuffer") == 0) return jc_cb_toString(o);
   if (!jc_reflect_has_instance_method(obj->klass, "toString")) {
     if (class_hierarchy_has(obj->klass, "java/util/LinkedHashMap") ||
         class_hierarchy_has(obj->klass, "java/util/HashMap") ||
@@ -6535,17 +6542,6 @@ int64_t jc_collections_empty_set(void) {
   return jc_map_keySet(jc_collections_empty_map());
 }
 
-int64_t jc_string_split_limit(int64_t s, int64_t regex, int32_t limit) {
-  int64_t arr = jc_string_split(s, regex);
-  if (limit <= 0 || arr == 0) return arr;
-  jc_array *a = (jc_array *)(intptr_t)arr;
-  if (a->length <= limit) return arr;
-  jc_array *out = (jc_array *)jc_newarray(a->klass, limit, 8);
-  int64_t *src = (int64_t *)a->data;
-  int64_t *dst = (int64_t *)out->data;
-  for (int32_t i = 0; i < limit; i++) dst[i] = src[i];
-  return (int64_t)(intptr_t)out;
-}
 
 int64_t jc_collections_unmodifiable_list(int64_t l) {
   return wrapper_new("java/util/Collections$UnmodifiableList", l);

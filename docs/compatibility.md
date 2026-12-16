@@ -27,6 +27,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/InterfaceMethods.java` | 18 classes | Java 8 | exact stdout | default/static interface methods, `Interface.super`/class `super` calls, inherited and overridden defaults, interface/class bridges, default-method initialization |
 | `testdata/corpus/ClassInit.java` | 25 classes | Java 8 | exact stdout | recursive/concurrent class init, `ExceptionInInitializerError` wrapping, erroneous state/`NoClassDefFoundError`, interface init rules, superinterface ordering |
 | `testdata/corpus/CollectionsText.java` | 5 classes | Java 8 | exact stdout | collection utilities and views, `TreeMap`/`TreeSet`/`LinkedList`/`ArrayDeque`, `Optional`, text/regex APIs, formatted output, parser/templating pass |
+| `testdata/corpus/RegexFull.java` | 1 class | Java 8 | exact stdout | `java.util.regex` groups/backrefs/lookaround, quantifier modes, named groups, embedded flags, split limits, quoting/replacements, Unicode classes |
 | `testdata/corpus/BigNumbers.java` | 1 class | Java 8 | exact stdout | `BigInteger`/`BigDecimal` arithmetic, rounding modes, overflow detection |
 | `testdata/corpus/MathEdgeCases.java` | 1 class | Java 17 | exact stdout | `BigInteger` radix/byte/bit/modular operations, `BigDecimal` `MathContext`/`precision`/`ulp`/`pow`/`sqrt`/`divideAndRemainder` |
 | `testdata/corpus/StreamsBasics.java` | 9 classes | Java 8 | exact stdout | `Stream`/`IntStream`, `Collectors`, `PriorityQueue`, interface-typed collection dispatch |
@@ -56,6 +57,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/SuppressedExceptions.java` | 5 classes | Java 8 | exact stdout | construction/fillInStackTrace capture, overrides, cause, suppressed exceptions, try-with-resources close order |
 | `testdata/corpus/NioFiles.java` | 9 classes | Java 8 | exact stdout | `Files.lines/list/walk`, `newInputStream`/`newOutputStream`, `File.toPath`, `Path.relativize`, `Stream.reduce`, try-with-resources |
 | `testdata/corpus/ReflectionTypes.java` | 5 classes | Java 8 | exact stdout | method/constructor/field types, primitive classes, `Array.newInstance/get/set`, `getComponentType` |
+| `testdata/corpus/Nestmates.java` | 15 classes | Java 17 | exact stdout | nestmate private access and reflection access checks, `getNestHost`/`getNestMembers`/`isNestmateOf`, inner/enclosing metadata, synthetic/bridge/abstract/default flags, public constructor filtering, array modifiers |
 | `testdata/corpus/MapScale.java` | 2 classes | Java 8 | exact stdout | 5000-entry `HashMap` inserts/lookups/removals, `HashSet` de-duplication, `ConcurrentHashMap`, `Properties`, insertion order |
 | `testdata/corpus/TreeRanges.java` | 2 classes | Java 8 | exact stdout | `TreeMap.subMap`/`headMap`/`tailMap` with inclusive flags, `descendingMap`, natural and `String` keys |
 | `testdata/corpus/TreeViewMutation.java` | 2 classes | Java 8 | exact stdout | live `TreeMap` view writes, range checks, removals, clears, nested and descending views |
@@ -241,9 +243,12 @@ Runtime classes:
   type, `copyOf`/`copyOfRange`; `Collections.min/max` (natural or comparator);
   `Math.floorMod`/`floorDiv`/`addExact`/`multiplyExact`/`toIntExact`,
   `Integer/Long.sum`
-- `java.util.regex`: `Pattern`, `Matcher` (`matches`, `find`, `group`,
-  `replaceAll/First`, char classes, quantifiers, alternation, groups, anchors,
-  CASE_INSENSITIVE)
+- `java.util.regex`: `Pattern`/`Matcher` capture groups (`group(i)`,
+  `groupCount`, `start/end` by index/name), numeric/named backreferences,
+  lookahead/lookbehind, greedy/reluctant/possessive quantifiers, named groups,
+  embedded flags (`i m s x u U d`), `Pattern.split` limits, `Pattern.quote`,
+  `Matcher.quoteReplacement`, replacement `$n`/`${name}` expansion, Unicode
+  classes/properties/scripts/blocks, character-class intersection
 - `java.math`: `BigInteger` (parse in any radix, `toString(radix)`,
   `toByteArray`/byte-array constructors, add/subtract/multiply/divide/
   remainder/mod/`divideAndRemainder`, `pow`, `gcd`, `modPow`, `modInverse`,
@@ -295,37 +300,55 @@ Runtime classes:
   string, primitive, `Class` and enum types; declared values fall back to
   `AnnotationDefault`),
   `Class.newInstance`, `getSimpleName`, `Modifier` bit tests; reflective
-  member access triggers class initialisation like the JVM does. Declaring a
-  program that uses reflection makes every compiled method a reachability
-  root (unsupported bodies become runtime-throwing stubs).
-- `java.nio` filesystem and files: `Paths`/`Path` (`of`/`get`, `toString`,
-  `getFileSystem`, `isAbsolute`, `getRoot`, `getFileName`, `getParent`,
-  `getNameCount`/`getName`/`subpath`, `normalize`, `resolve`/`resolveSibling`,
-  `relativize`, `startsWith`/`endsWith`, `equals`/`hashCode`/`compareTo`
-  (case-insensitive on Windows, case-sensitive on POSIX), `iterator`,
-  `toAbsolutePath`, `toRealPath`, `toUri`, `toFile`), `FileSystems`/`FileSystem`
-  (`getSeparator`, `getPath`, `getPathMatcher` glob/regex with platform case
-  rules, `newWatchService`, `supportedFileAttributeViews`), `Files`
-  `readAllBytes`/`write`/`readAllLines`/`newBufferedReader`/`newBufferedWriter`/
-  `exists`/`notExists`/`isDirectory`/`isRegularFile`/`isSymbolicLink`/
-  `isHidden`/`isReadable`/`isWritable`/`isExecutable`/`isSameFile`/`size`/
-  `getLastModifiedTime`/`setLastModifiedTime`/`createDirectories`/
-  `createDirectory`/`createFile`/`createSymbolicLink`/`createLink`/
-  `readSymbolicLink`/`delete`/`deleteIfExists`/`copy`/`move` with
-  `LinkOption.NOFOLLOW_LINKS` and `StandardCopyOption`
-  (`REPLACE_EXISTING`/`COPY_ATTRIBUTES`/`ATOMIC_MOVE`),
+  member access triggers class initialisation like the JVM does. Nestmate and
+  member metadata APIs (`getNestHost`, `getNestMembers`, `isNestmateOf`,
+  `getDeclaredClasses`/`getClasses`, `getEnclosingClass`,
+  `getEnclosingMethod`/`getEnclosingConstructor`, `isMemberClass`,
+  `isLocalClass`, `isAnonymousClass`, class `getModifiers`/`isSynthetic`),
+  synthetic/bridge/varargs/default/enum flags on members, nest-aware
+  `setAccessible`/`isAccessible`/access checks, and array/primitive simple
+  names are available. Declaring a program that uses reflection makes every
+  compiled method a reachability root (unsupported bodies become
+  runtime-throwing stubs).
+- `java.nio` filesystem, charsets and files: `Paths`/`Path` (`of`/`get`,
+  `toString`, `getFileSystem`, `isAbsolute`, `getRoot`, `getFileName`,
+  `getParent`, `getNameCount`/`getName`/`subpath`, `normalize`,
+  `resolve`/`resolveSibling`, `relativize`, `startsWith`/`endsWith`,
+  `equals`/`hashCode`/`compareTo` (case-insensitive on Windows, case-sensitive
+  on POSIX), `iterator`, `toAbsolutePath`, `toRealPath`, `toUri`, `toFile`),
+  `FileSystems`/`FileSystem` (`getSeparator`, `getPath`, `getPathMatcher`
+  glob/regex with platform case rules, `newWatchService`,
+  `supportedFileAttributeViews`), `Files` `readAllBytes`/`write`/`readAllLines`/
+  `newBufferedReader`/`newBufferedWriter`/`exists`/`notExists`/`isDirectory`/
+  `isRegularFile`/`isSymbolicLink`/`isHidden`/`isReadable`/`isWritable`/
+  `isExecutable`/`isSameFile`/`size`/`getLastModifiedTime`/
+  `setLastModifiedTime`/`createDirectories`/`createDirectory`/`createFile`/
+  `createSymbolicLink`/`createLink`/`readSymbolicLink`/`delete`/
+  `deleteIfExists`/`copy`/`move` with `LinkOption.NOFOLLOW_LINKS` and
+  `StandardCopyOption` (`REPLACE_EXISTING`/`COPY_ATTRIBUTES`/`ATOMIC_MOVE`),
   `readAttributes` (`BasicFileAttributes`/`PosixFileAttributes`/
   `DosFileAttributes`, `FileTime`, `fileKey`, `isSymbolicLink`/`isOther`),
   POSIX permission get/set and `PosixFilePermissions`, DOS attribute view
   emulation on Linux and native attributes on Windows (unsupported on macOS
   like the HotSpot provider), attribute views and
   `getAttribute`/`setAttribute`, plus default polling `WatchService`/`WatchKey`/
-  `WatchEvent` create/delete/modify events. `Charset` names and
-  `StandardCharsets` constants, `String.getBytes(Charset)`/`new
-  String(byte[],Charset)`, `ByteBuffer` (`allocate`/`wrap`/`array`/`position`/
-  `limit`/`flip`/`clear`/`rewind`/`order`, byte/short/int/long/float/double
-  get-put, bulk byte array copies), `ByteOrder` constants, `java.util.Base64`
-  encoders/decoders (basic and URL)
+  `WatchEvent` create/delete/modify events. `Charset` names/aliases/
+  `availableCharsets`/`defaultCharset`/`forName`/`isSupported`/`contains`/
+  `canEncode`/`encode`/`decode` and `StandardCharsets` constants,
+  `CharsetEncoder`/`CharsetDecoder` (REPORT/REPLACE/IGNORE actions,
+  replacement bytes/strings, convenience and loop methods), `CharBuffer`
+  (`allocate`/`wrap`, position/limit/flip/clear/get/put/toString/subSequence),
+  `CoderResult` and `CodingErrorAction`, `CharsetProvider` discovery via
+  `META-INF/services` and the `java.nio.charset.spi.CharsetProvider` API,
+  `String.getBytes(String/Charset)` and `new String(byte[],String/Charset)`,
+  `InputStreamReader`/`OutputStreamWriter`/`FileReader`/`FileWriter` charset
+  constructors, `Files.readAllLines`/`lines`/`newBufferedReader`/
+  `newBufferedWriter` charset overloads, standard charsets UTF-8, UTF-16/BE/LE,
+  US-ASCII, ISO-8859-1..9/13/15/16, windows-1250..1258, GBK, Big5 and
+  Shift_JIS, `ByteBuffer` (`allocate`/`wrap`/`array`/`position`/`limit`/`flip`/
+  `clear`/`rewind`/`order`, byte/short/int/long/float/double get-put, bulk byte
+  array copies), `ByteOrder` constants, `java.util.Base64` encoders/decoders
+  (basic and URL)
 - `RandomAccessFile` (read/write/seek/length/setLength/readFully/getChannel)
   and `FileChannel` (ByteBuffer read/write including positional, size,
   position, truncate, force, close)

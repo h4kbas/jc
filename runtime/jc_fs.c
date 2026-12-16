@@ -3080,54 +3080,62 @@ int64_t jc_files_find_opts(int64_t path, int32_t maxDepth, int64_t pred, int64_t
   return jc_stream_new(list, 0);
 }
 
-int64_t jc_files_readAllLines(int64_t p) {
+int64_t jc_files_readAllLines_cs(int64_t p, int64_t cs) {
   int64_t bytes = jc_files_readAllBytes(p);
   jc_array *a = FA(bytes);
+  int64_t text = jc_charset_decode_bytes_obj((const uint8_t *)a->data, a->length, cs);
+  jc_string *str = (jc_string *)(intptr_t)text;
   int64_t list = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/util/ArrayList"));
   jc_list_init(list);
-  const char *data = (const char *)a->data;
   int32_t start = 0;
-  for (int32_t i = 0; i <= a->length; i++) {
-    if (i == a->length || data[i] == '\n') {
+  for (int32_t i = 0; i <= str->length; i++) {
+    if (i == str->length || str->chars[i] == '\n') {
       int32_t end = i;
-      if (end > start && data[end - 1] == '\r') end--;
-      if (i == a->length && end == start) break;
-      jc_list_add(list, jc_string_from_utf8(data + start, end - start));
+      if (end > start && str->chars[end - 1] == '\r') end--;
+      if (i == str->length && end == start) break;
+      jc_string *out = (jc_string *)jc_alloc(jc_class_for_name("java/lang/String"));
+      int32_t len = end - start;
+      out->length = len;
+      out->hash = 0;
+      out->chars = (uint16_t *)GC_MALLOC(sizeof(uint16_t) * (size_t)(len > 0 ? len : 1));
+      if (len > 0) memcpy(out->chars, str->chars + start, sizeof(uint16_t) * (size_t)len);
+      jc_list_add(list, (int64_t)(intptr_t)out);
       start = i + 1;
     }
   }
   return list;
 }
 
-int64_t jc_files_readAllLines_cs(int64_t p, int64_t cs) {
-  (void)cs;
-  return jc_files_readAllLines(p);
+int64_t jc_files_readAllLines(int64_t p) {
+  return jc_files_readAllLines_cs(p, 0);
 }
 
 int64_t jc_files_lines(int64_t p) { return jc_stream_new(jc_files_readAllLines(p), 0); }
 int64_t jc_files_lines_cs(int64_t p, int64_t cs) {
-  (void)cs;
-  return jc_files_lines(p);
-}
-
-int64_t jc_files_newBufferedReader(int64_t p) {
-  int64_t r = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/io/BufferedReader"));
-  jc_reader_open_file(r, path_str_obj(p));
-  return r;
+  return jc_stream_new(jc_files_readAllLines_cs(p, cs), 0);
 }
 
 int64_t jc_files_newBufferedReader_cs(int64_t p, int64_t cs) {
-  (void)cs;
-  return jc_files_newBufferedReader(p);
+  int64_t r = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/io/BufferedReader"));
+  jc_reader_open_file_cs(r, path_str_obj(p), cs);
+  return r;
+}
+
+int64_t jc_files_newBufferedReader(int64_t p) {
+  return jc_files_newBufferedReader_cs(p, 0);
 }
 
 static int open_opts_has(int64_t opts, int32_t ord) { return opts_has(opts, ord); }
 
-int64_t jc_files_newBufferedWriter(int64_t p, int64_t opts) {
+int64_t jc_files_newBufferedWriter_cs(int64_t p, int64_t cs, int64_t opts) {
   int append = open_opts_has(opts, 2);
   int64_t w = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/io/BufferedWriter"));
-  jc_writer_file_init(w, path_str_obj(p), append);
+  jc_writer_file_init_cs(w, path_str_obj(p), cs, append);
   return w;
+}
+
+int64_t jc_files_newBufferedWriter(int64_t p, int64_t opts) {
+  return jc_files_newBufferedWriter_cs(p, 0, opts);
 }
 
 int64_t jc_files_newInputStream(int64_t p, int64_t opts) {
