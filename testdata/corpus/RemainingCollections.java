@@ -231,6 +231,8 @@ public class RemainingCollections {
         try { ul.add("d"); System.out.println("bad"); } catch (UnsupportedOperationException e) { System.out.println("wrap.listAdd"); }
         try { ul.set(0, "x"); System.out.println("bad"); } catch (UnsupportedOperationException e) { System.out.println("wrap.listSet"); }
         try { ul.remove(0); System.out.println("bad"); } catch (UnsupportedOperationException e) { System.out.println("wrap.listRemove"); }
+        try { ul.remove("zzz"); System.out.println("bad"); } catch (UnsupportedOperationException e) { System.out.println("wrap.listRemoveAbsent"); }
+        try { ul.remove("b"); System.out.println("bad"); } catch (UnsupportedOperationException e) { System.out.println("wrap.listRemovePresent"); }
         try { Collections.reverse(ul); System.out.println("bad"); } catch (UnsupportedOperationException e) { System.out.println("wrap.listReverse"); }
         Iterator<String> li = ul.iterator();
         li.next();

@@ -5108,13 +5108,20 @@ int32_t jc_list_last_index_of(int64_t li, int64_t v) {
 int32_t jc_list_contains(int64_t li, int64_t v) { return jc_list_index_of(li, v) >= 0; }
 
 int32_t jc_list_remove_obj(int64_t li, int64_t v) {
-  int32_t i = jc_list_index_of(li, v);
-  if (i < 0) return 0;
   int64_t target; int32_t locked = wrapper_enter(li, 1, &target);
   if (target != li) {
     int32_t r = jc_list_remove_obj(target, v);
     if (locked) wrapper_exit(li);
     return r;
+  }
+  jc_list *l = list_of(li);
+  int32_t i = -1;
+  for (int32_t j = 0; j < l->size; j++) {
+    if (key_equals(l->elems[j], v)) { i = j; break; }
+  }
+  if (i < 0) {
+    if (locked) wrapper_exit(li);
+    return 0;
   }
   jc_list_remove_at(li, i);
   if (locked) wrapper_exit(li);
