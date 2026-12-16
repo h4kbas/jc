@@ -45,7 +45,7 @@ fallback that makes 100% coverage achievable.
 | Resources and `ServiceLoader` | done (W5/W3: classpath resources embedded at compile time, `getResourceAsStream`, `java.util.Properties`, `ServiceLoader` from `META-INF/services`) |
 | Concurrency primitives | done (W2 follow-up: `Executors` pools, `ExecutorService`/`Future`/`CountDownLatch`, `CompletableFuture` chains, atomics, `ReentrantLock`/`ReadWriteLock`, `ThreadLocal`, `TimeUnit`, `ConcurrentHashMap`, `ConcurrentLinkedQueue`) |
 | Networking (first slice) | done (W6: `Socket`/`ServerSocket` TCP, socket streams, timeouts, `InetAddress`, `URL`/`HttpURLConnection` HTTP/1.1 client with redirects, proxies, error streams and chunked/fixed streaming uploads; no TLS) |
-| `java.nio` basics | done (W3/W4: `Path`/`Paths`/`Files` read-write, `Charset`/`StandardCharsets`, `ByteBuffer` primitives + byte order, `Base64`) |
+| `java.nio` basics | done (W3/W4: `Path`/`Paths`/`Files` read-write, full standard charset catalogue (`UTF-16*`, `ISO-8859-1..16`, `windows-1250..1258`, `US-ASCII`, `GBK`, `Big5`, `Shift_JIS`), `CharsetEncoder`/`CharsetDecoder`/`CharBuffer`, `CharsetProvider` discovery, `ByteBuffer` primitives + byte order, `Base64`) |
 | Binary streams | done (W3: `ByteArrayInputStream`/`OutputStream`, `DataInputStream`/`OutputStream` primitives + `writeUTF`, buffered streams) |
 | `Random`, `Scanner` | done (W4: JVM-compatible `java.util.Random` LCG and `Math.random`; `java.util.Scanner` over strings/files with delimiters) |
 | Devirtualization (W10 start) | done: final methods/classes and classes without subclasses bind directly, monomorphic interfaces bind directly (lambda/proxy interfaces stay dynamic) |
@@ -143,7 +143,7 @@ Exit: producer/consumer benchmark with N threads; JMM litmus tests; thread-aware
 
 - `java.io`: File, streams, readers/writers, buffered/data/object streams, `PrintWriter`, serialization.
 - `java.nio`: buffers, channels, selectors, memory mapping, file system provider, paths.
-- Charsets (UTF-8/16/ISO-8859-1, `CharsetProvider`), `java.util.zip`, jars/resources, `ClassLoader.getResource*`.
+- Charsets (all standard JDK charsets, `CharsetEncoder`/`CharsetDecoder`, `CharsetProvider`), `java.util.zip`, jars/resources, `ClassLoader.getResource*`.
 - `System.in/out/err` as real streams; console.
 
 Exit: `cat`, `grep`, zip/unzip, a copy of a real CLI tool; file-handle and encoding tests.

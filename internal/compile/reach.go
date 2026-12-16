@@ -102,7 +102,12 @@ func (w *World) Reachable(entry *MethodInfo) error {
 					w.mustClass(req)
 				}
 				hookCollectionIntrinsic(intr.Sym)
-				if strings.HasPrefix(intr.Sym, "jc_reflect_") {
+				if strings.HasPrefix(intr.Sym, "jc_reflect_") ||
+					strings.HasPrefix(intr.Sym, "jc_class_getAnnotation") ||
+					strings.HasPrefix(intr.Sym, "jc_class_getAnnotated") ||
+					strings.HasPrefix(intr.Sym, "jc_member_getAnnotation") ||
+					strings.HasPrefix(intr.Sym, "jc_member_getAnnotated") ||
+					strings.HasPrefix(intr.Sym, "jc_annotated_") {
 					w.reflection = true
 				}
 				if strings.HasPrefix(intr.Sym, "jc_ser_") {
@@ -148,6 +153,11 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 	}
 
+	if len(w.annoEnumClasses) > 0 {
+		for _, en := range w.annoEnumClasses {
+			addInit(en)
+		}
+	}
 	add(entry)
 	if entry != nil {
 		addInit(entry.Owner)
@@ -229,8 +239,32 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							strings.HasPrefix(intr.Sym, "jc_class_resource") ||
 							strings.HasPrefix(intr.Sym, "jc_classloader") ||
 							strings.HasPrefix(intr.Sym, "jc_props") ||
-							strings.HasPrefix(intr.Sym, "jc_service") {
+							strings.HasPrefix(intr.Sym, "jc_service") ||
+							strings.HasPrefix(intr.Sym, "jc_charset") ||
+							strings.Contains(intr.Sym, "charset") {
 							w.needsResources = true
+							if strings.HasPrefix(intr.Sym, "jc_charset") ||
+								strings.HasPrefix(intr.Sym, "jc_str_getbytes_charset") ||
+								strings.HasPrefix(intr.Sym, "jc_str_init_bytes_charset") ||
+								strings.HasPrefix(intr.Sym, "jc_str_init_bytes_range_name") ||
+								strings.HasPrefix(intr.Sym, "jc_reader_wrap_stream_name") ||
+								strings.HasPrefix(intr.Sym, "jc_writer_stream_init_name") {
+								addImpls("charsets", "()Ljava/util/Iterator;")
+								addImpls("charsetForName", "(Ljava/lang/String;)Ljava/nio/charset/Charset;")
+								addImpls("newEncoder", "()Ljava/nio/charset/CharsetEncoder;")
+								addImpls("newDecoder", "()Ljava/nio/charset/CharsetDecoder;")
+								addImpls("contains", "(Ljava/nio/charset/Charset;)Z")
+								addImpls("hasNext", "()Z")
+								addImpls("next", "()Ljava/lang/Object;")
+								addImpls("encodeLoop", "(Ljava/nio/CharBuffer;Ljava/nio/ByteBuffer;)Ljava/nio/charset/CoderResult;")
+								addImpls("decodeLoop", "(Ljava/nio/ByteBuffer;Ljava/nio/CharBuffer;)Ljava/nio/charset/CoderResult;")
+								for _, res := range w.Resources {
+									if res.Name == "META-INF/services/java.nio.charset.spi.CharsetProvider" {
+										w.reflection = true
+										break
+									}
+								}
+							}
 						}
 						if intr.Sym == "jc_exec_submit" {
 							addImpls("call", "()Ljava/lang/Object;")
@@ -253,7 +287,15 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							strings.HasPrefix(intr.Sym, "jc_class_getAnnotations") ||
 							strings.HasPrefix(intr.Sym, "jc_member_getAnnotation") ||
 							strings.HasPrefix(intr.Sym, "jc_member_isAnnotationPresent") ||
-							strings.HasPrefix(intr.Sym, "jc_member_getAnnotations") {
+							strings.HasPrefix(intr.Sym, "jc_member_getAnnotations") ||
+							strings.HasPrefix(intr.Sym, "jc_class_getAnnotated") ||
+							strings.HasPrefix(intr.Sym, "jc_member_getAnnotated") ||
+							strings.HasPrefix(intr.Sym, "jc_annotated_") ||
+							strings.HasPrefix(intr.Sym, "jc_type_") ||
+							strings.HasPrefix(intr.Sym, "jc_parameterized_") ||
+							strings.HasPrefix(intr.Sym, "jc_wildcard_") ||
+							strings.HasPrefix(intr.Sym, "jc_generic_array_") ||
+							strings.HasPrefix(intr.Sym, "jc_typevar_") {
 							w.reflection = true
 						}
 						if intr.Sym == "jc_proxy_new_instance" || intr.Sym == "jc_proxy_new" {

@@ -88,6 +88,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/ScannerBasics.java` | 1 class | Java 8 | exact stdout | `Scanner` over strings/files, custom delimiter, typed tokens |
 | `testdata/corpus/ProxyBasics.java` | 5 classes | Java 8 | exact stdout | `Proxy.newProxyInstance`, `InvocationHandler`, argument boxing, `isProxyClass`, `getInvocationHandler` |
 | `testdata/corpus/AnnotationBasics.java` | 6 classes | Java 8 | exact stdout | `@Retention(RUNTIME)` annotations on class/method/field, defaults, `annotationType()` |
+| `testdata/corpus/AnnotationAdvanced.java` | 14 classes | Java 8 | exact stdout | repeatable containers, retention metadata, arrays/nested values, `TYPE_USE`, `AnnotatedType`/generic type reflection |
 | `testdata/corpus/SealedPatterns.java` | 7 classes | Java 17 | exact stdout | sealed interfaces/classes, `PermittedSubclasses`, `Class.isSealed`/`getPermittedSubclasses`, `instanceof` patterns |
 | `testdata/corpus/SwitchPatterns.java` | 9 classes | Java 21 | exact stdout | switch patterns with guards, `null`, records/deconstruction, enum and boxed switch, `SwitchBootstraps` |
 | `internal/e2e/TestModernRelease` | 3 classes | Java 17 | exact stdout | text blocks, switch expressions, records (generated `toString`/`equals`/`hashCode`) |
@@ -299,8 +300,12 @@ Runtime classes:
   boxed argument array), runtime annotations (`getAnnotation`,
   `isAnnotationPresent`, `getAnnotations`/`getDeclaredAnnotations` on `Class`,
   `Method`, `Constructor` and `Field`; `RetentionPolicy.RUNTIME` values of
-  string, primitive, `Class` and enum types; declared values fall back to
-  `AnnotationDefault`),
+  string, primitive, `Class`, enum, array and nested annotation types; declared
+  values fall back to `AnnotationDefault`; repeatable container unwrapping via
+  `getAnnotationsByType`; CLASS/SOURCE retained annotations stay out of runtime
+  metadata; `TYPE_USE` annotations and `AnnotatedType`/`AnnotatedArrayType`/
+  `AnnotatedParameterizedType`/`AnnotatedTypeVariable`/`AnnotatedWildcardType`
+  reflection including generic signatures and `ParameterizedType`/`TypeVariable`),
   `Class.newInstance`, `getSimpleName`, `Modifier` bit tests; reflective
   member access triggers class initialisation like the JVM does. Nestmate and
   member metadata APIs (`getNestHost`, `getNestMembers`, `isNestmateOf`,
@@ -317,8 +322,19 @@ Runtime classes:
   `Files.readAllBytes`/`write`/`readAllLines`/`newBufferedReader`/
   `newBufferedWriter`/`exists`/`notExists`/`isDirectory`/`isRegularFile`/
   `size`/`createDirectories`/`createFile`/`delete`/`deleteIfExists`/`copy`/
-  `move`, `Charset` names and `StandardCharsets` constants,
-  `String.getBytes(Charset)`/`new String(byte[],Charset)`, `ByteBuffer`
+  `move`, `Charset` names/aliases/`availableCharsets`/`defaultCharset`/
+  `forName`/`isSupported`/`contains`/`canEncode`/`encode`/`decode` and
+  `StandardCharsets` constants, `CharsetEncoder`/`CharsetDecoder` (REPORT/
+  REPLACE/IGNORE actions, replacement bytes/strings, convenience and loop
+  methods), `CharBuffer` (`allocate`/`wrap`, position/limit/flip/clear/get/
+  put/toString/subSequence), `CoderResult` and `CodingErrorAction`,
+  `CharsetProvider` discovery via `META-INF/services` and the
+  `java.nio.charset.spi.CharsetProvider` API, `String.getBytes(String/
+  Charset)` and `new String(byte[],String/Charset)`, `InputStreamReader`/
+  `OutputStreamWriter`/`FileReader`/`FileWriter` charset constructors,
+  `Files.readAllLines`/`lines`/`newBufferedReader`/`newBufferedWriter` charset
+  overloads, standard charsets UTF-8, UTF-16/BE/LE, US-ASCII, ISO-8859-1..9/
+  13/15/16, windows-1250..1258, GBK, Big5 and Shift_JIS, `ByteBuffer`
   (`allocate`/`wrap`/`array`/`position`/`limit`/`flip`/`clear`/`rewind`/
   `order`, byte/short/int/long/float/double get-put, bulk byte array copies),
   `ByteOrder` constants, `java.util.Base64` encoders/decoders (basic and URL)

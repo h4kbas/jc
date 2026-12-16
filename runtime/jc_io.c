@@ -1667,6 +1667,21 @@ void jc_os_write_arr(int64_t o, int64_t arr, int32_t off, int32_t len) {
   jc_out_write_bytes_any(o, (uint8_t *)a->data + off, len);
 }
 
+void jc_os_write_raw(int64_t o, const void *src, int32_t n) {
+  if (n <= 0) return;
+  jc_stream *s = stream_of(o);
+  if (s->on_write != NULL) {
+    s->on_write(s->cb_ctx, (const uint8_t *)src, n);
+    return;
+  }
+  if (s->fp == NULL) {
+    stream_mem_write(s, (const uint8_t *)src, n);
+    return;
+  }
+  fwrite(src, 1, (size_t)n, s->fp);
+  fflush(s->fp);
+}
+
 void jc_os_flush(int64_t o) {
   if (o == 0) jc_throw_null();
   if (class_is(o, "java/io/ByteArrayOutputStream")) return;
@@ -2322,11 +2337,6 @@ int64_t jc_str_getbytes_utf8(int64_t s) {
   return (int64_t)(intptr_t)a;
 }
 
-int64_t jc_str_getbytes_charset(int64_t s, int64_t charset) {
-  (void)charset;
-  return jc_str_getbytes_utf8(s);
-}
-
 void jc_str_init_bytes(int64_t o, int64_t arr) {
   if (arr == 0) jc_throw_null();
   jc_array *a = A(arr);
@@ -2337,38 +2347,82 @@ void jc_str_init_bytes(int64_t o, int64_t arr) {
   dst->chars = src->chars;
 }
 
-void jc_str_init_bytes_charset(int64_t o, int64_t arr, int64_t charset) {
-  (void)charset;
-  jc_str_init_bytes(o, arr);
-}
-
 /* -------------------------------------------------- file-object overloads */
 
 void jc_is_init_file_obj(int64_t o, int64_t f) { jc_is_init_file(o, file_path(f)); }
 void jc_os_init_file_obj(int64_t o, int64_t f, int32_t append) { jc_os_init_file(o, file_path(f), append); }
 void jc_reader_open_file_obj(int64_t o, int64_t f) { jc_reader_open_file(o, file_path(f)); }
+
+static int64_t io_charset_arg(int64_t arg) {
+  if (arg == 0) return 0;
+  jc_class *k = jc_class_of(arg);
+  if (k != NULL && strcmp(k->name, "java/lang/String") == 0) {
+    return jc_charset_forName_io(arg);
+  }
+  return arg;
+}
+
 void jc_reader_open_fd(int64_t o, int64_t fd) {
   jc_reader *r = (jc_reader *)GC_MALLOC(sizeof(jc_reader));
   memset(r, 0, sizeof *r);
   r->kind = 1; /* file-backed reader */
   r->fp = open_fd_dup(fd, "rb");
+  r->cs = jc_charset_default_info();
   *(jc_reader **)((char *)(intptr_t)o + 8) = r;
 }
-void jc_writer_stream_init(int64_t o, int64_t stream) {
-  jc_writer_stream_init_flush(o, stream, 0);
+
+void jc_reader_open_file_obj_cs(int64_t o, int64_t f, int64_t cs) {
+  jc_reader_open_file_cs(o, file_path(f), cs);
 }
-void jc_writer_stream_init_flush(int64_t o, int64_t stream, int32_t autoFlush) {
+
+void jc_writer_stream_init_flush_cs(int64_t o, int64_t stream, int32_t autoFlush, int64_t arg) {
   if (stream == 0) jc_throw_null();
+  int64_t cs = io_charset_arg(arg);
   jc_writer *w = (jc_writer *)GC_MALLOC(sizeof(jc_writer));
   memset(w, 0, sizeof *w);
   w->kind = 3; /* stream-backed writer */
   w->target = stream;
   w->autoFlush = autoFlush;
+  w->cs = jc_charset_info_from_obj(cs);
+  if (w->cs == NULL) w->cs = jc_charset_default_info();
   *(jc_writer **)((char *)(intptr_t)o + 8) = w;
+}
+
+void jc_writer_stream_init_flush(int64_t o, int64_t stream, int32_t autoFlush) {
+  jc_writer_stream_init_flush_cs(o, stream, autoFlush, 0);
+}
+
+void jc_writer_stream_init_cs(int64_t o, int64_t stream, int64_t cs) {
+  jc_writer_stream_init_flush_cs(o, stream, 0, cs);
+}
+
+void jc_writer_stream_init_name(int64_t o, int64_t stream, int64_t name) {
+  int64_t cs = jc_charset_forName_io(name);
+  jc_writer_stream_init_cs(o, stream, cs);
+}
+
+void jc_writer_stream_init_charset(int64_t o, int64_t stream, int64_t arg) {
+  jc_writer_stream_init_flush_cs(o, stream, 0, arg);
+}
+
+void jc_writer_stream_init(int64_t o, int64_t stream) {
+  jc_writer_stream_init_flush(o, stream, 0);
 }
 
 void jc_writer_file_init_obj(int64_t o, int64_t f, int32_t append) {
   jc_writer_file_init(o, file_path(f), append);
+}
+
+void jc_writer_file_init_obj_cs(int64_t o, int64_t f, int64_t cs, int32_t append) {
+  jc_writer_file_init_cs(o, file_path(f), cs, append);
+}
+
+void jc_writer_file_init_cs0(int64_t o, int64_t path, int64_t cs) {
+  jc_writer_file_init_cs(o, path, io_charset_arg(cs), 0);
+}
+
+void jc_writer_file_init_obj_cs0(int64_t o, int64_t f, int64_t cs) {
+  jc_writer_file_init_obj_cs(o, f, io_charset_arg(cs), 0);
 }
 
 void jc_writer_fd_init(int64_t o, int64_t fd, int32_t append) {
@@ -2378,6 +2432,7 @@ void jc_writer_fd_init(int64_t o, int64_t fd, int32_t append) {
   w->kind = 1; /* file-backed writer */
   w->fp = open_fd_dup(fd, append ? "ab" : "wb");
   w->owned = 1;
+  w->cs = jc_charset_default_info();
   *(jc_writer **)((char *)(intptr_t)o + 8) = w;
 }
 
@@ -2391,48 +2446,15 @@ void jc_ps_init_stream_flush(int64_t o, int64_t stream, int32_t autoFlush) {
   jc_writer_stream_init_flush(o, stream, autoFlush);
 }
 void jc_ps_init_stream_flush_cs(int64_t o, int64_t stream, int32_t autoFlush, int64_t cs) {
-  (void)cs;
-  jc_writer_stream_init_flush(o, stream, autoFlush);
+  jc_writer_stream_init_flush_cs(o, stream, autoFlush, cs);
 }
 void jc_ps_init_file_cs(int64_t o, int64_t path, int64_t cs) {
-  (void)cs;
-  jc_writer_file_init(o, path, 0);
+  int64_t resolved = io_charset_arg(cs);
+  jc_writer_file_init_cs(o, path, resolved, 0);
 }
 void jc_ps_init_file_obj_cs(int64_t o, int64_t f, int64_t cs) {
-  (void)cs;
-  jc_writer_file_init(o, file_path(f), 0);
-}
-void jc_writer_stream_init_charset(int64_t o, int64_t stream, int64_t cs) {
-  (void)cs;
-  jc_writer_stream_init_flush(o, stream, 0);
-}
-void jc_writer_stream_init_flush_cs(int64_t o, int64_t stream, int32_t autoFlush, int64_t cs) {
-  (void)cs;
-  jc_writer_stream_init_flush(o, stream, autoFlush);
-}
-void jc_writer_file_init_cs0(int64_t o, int64_t path, int64_t cs) {
-  (void)cs;
-  jc_writer_file_init(o, path, 0);
-}
-void jc_writer_file_init_cs(int64_t o, int64_t path, int64_t cs, int32_t append) {
-  (void)cs;
-  jc_writer_file_init(o, path, append);
-}
-void jc_writer_file_init_obj_cs0(int64_t o, int64_t f, int64_t cs) {
-  (void)cs;
-  jc_writer_file_init(o, file_path(f), 0);
-}
-void jc_writer_file_init_obj_cs(int64_t o, int64_t f, int64_t cs, int32_t append) {
-  (void)cs;
-  jc_writer_file_init(o, file_path(f), append);
-}
-void jc_reader_open_file_cs(int64_t o, int64_t path, int64_t cs) {
-  (void)cs;
-  jc_reader_open_file(o, path);
-}
-void jc_reader_open_file_obj_cs(int64_t o, int64_t f, int64_t cs) {
-  (void)cs;
-  jc_reader_open_file(o, file_path(f));
+  int64_t resolved = io_charset_arg(cs);
+  jc_writer_file_init_cs(o, file_path(f), resolved, 0);
 }
 
 /* ------------------------------------------------------ runtime cross-links */

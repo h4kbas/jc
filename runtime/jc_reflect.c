@@ -575,6 +575,20 @@ int64_t jc_reflect_constructor_newInstance_caller(int64_t ctor, int64_t args, jc
   return (int64_t)(intptr_t)obj;
 }
 
+void *jc_reflect_method_fn(jc_class *cls, const char *name, const char *desc) {
+  if (cls == NULL || name == NULL || desc == NULL) return NULL;
+  for (jc_class *c = cls; c != NULL; c = c->super) {
+    const jc_reflect_class *rc = find_class(c);
+    if (rc == NULL) continue;
+    for (int32_t i = 0; i < rc->mcount; i++) {
+      const jc_reflect_method *rm = &rc->methods[i];
+      if (rm->ctor) continue;
+      if (strcmp(rm->name, name) == 0 && strcmp(rm->desc, desc) == 0) return rm->fn;
+    }
+  }
+  return NULL;
+}
+
 int64_t jc_reflect_constructor_newInstance(int64_t ctor, int64_t args) {
   return jc_reflect_constructor_newInstance_caller(ctor, args, NULL);
 }
@@ -873,6 +887,8 @@ int32_t jc_member_kind(int64_t member) {
 }
 
 const char *jc_member_name_c(int64_t member) { return member_of(member)->name; }
+
+const char *jc_member_desc_c(int64_t member) { return member_of(member)->desc; }
 
 int64_t jc_reflect_member_name(int64_t member) {
   jc_member *m = member_of(member);
