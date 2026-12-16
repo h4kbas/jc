@@ -36,42 +36,59 @@ type builtinDef struct {
 // metadata for. Sizes must match the C structures in runtime/jc.h.
 func init() {
 	for name, def := range map[string]builtinDef{
-		"java/lang/Enum":                                              {Name: "java/lang/Enum", Super: "java/lang/Object", Size: 24},
-		"java/lang/ref/Reference":                                     {Name: "java/lang/ref/Reference", Super: "java/lang/Object", Size: 16},
-		"java/lang/ref/WeakReference":                                 {Name: "java/lang/ref/WeakReference", Super: "java/lang/ref/Reference", Size: 16},
-		"java/lang/ref/SoftReference":                                 {Name: "java/lang/ref/SoftReference", Super: "java/lang/ref/Reference", Size: 16},
-		"java/lang/ref/PhantomReference":                              {Name: "java/lang/ref/PhantomReference", Super: "java/lang/ref/Reference", Size: 16},
-		"java/lang/ref/ReferenceQueue":                                {Name: "java/lang/ref/ReferenceQueue", Super: "java/lang/Object", Size: 16},
-		"java/util/HashMap":                                           {Name: "java/util/HashMap", Super: "java/lang/Object", Size: 56},
-		"java/util/IdentityHashMap":                                   {Name: "java/util/IdentityHashMap", Super: "java/lang/Object", Size: 56},
-		"java/util/LinkedHashMap":                                     {Name: "java/util/LinkedHashMap", Super: "java/lang/Object", Size: 56},
-		"java/util/ArrayList":                                         {Name: "java/util/ArrayList", Super: "java/lang/Object", Size: 24},
-		"java/util/Iterator":                                          {Name: "java/util/Iterator", Super: "java/lang/Object", Size: 24},
-		"java/util/Set":                                               {Name: "java/util/Set", Super: "java/lang/Object", Size: 24},
-		"java/util/Map$Entry":                                         {Name: "java/util/Map$Entry", Super: "java/lang/Object", Size: 24},
-		"java/util/NoSuchElementException":                            {Name: "java/util/NoSuchElementException", Super: "java/lang/RuntimeException", Size: 24},
-		"java/util/Locale":                                            {Name: "java/util/Locale", Super: "java/lang/Object", Size: 16},
-		"java/io/Reader":                                              {Name: "java/io/Reader", Super: "java/lang/Object", Size: 16},
-		"java/io/StringReader":                                        {Name: "java/io/StringReader", Super: "java/io/Reader", Size: 16},
-		"java/io/BufferedReader":                                      {Name: "java/io/BufferedReader", Super: "java/io/Reader", Size: 16},
-		"java/io/InputStreamReader":                                   {Name: "java/io/InputStreamReader", Super: "java/io/Reader", Size: 16},
-		"java/io/FilterInputStream":                                   {Name: "java/io/FilterInputStream", Super: "java/io/InputStream", Size: 16},
-		"java/io/FilterOutputStream":                                  {Name: "java/io/FilterOutputStream", Super: "java/io/OutputStream", Size: 16},
-		"java/io/FilterReader":                                        {Name: "java/io/FilterReader", Super: "java/io/Reader", Size: 16},
-		"java/io/FilterWriter":                                        {Name: "java/io/FilterWriter", Super: "java/io/Writer", Size: 16},
-		"java/io/BufferedInputStream":                                 {Name: "java/io/BufferedInputStream", Super: "java/io/FilterInputStream", Size: 16},
-		"java/io/BufferedOutputStream":                                {Name: "java/io/BufferedOutputStream", Super: "java/io/FilterOutputStream", Size: 16},
-		"java/io/PipedInputStream":                                    {Name: "java/io/PipedInputStream", Super: "java/io/InputStream", Size: 16},
-		"java/io/PipedOutputStream":                                   {Name: "java/io/PipedOutputStream", Super: "java/io/OutputStream", Size: 16},
-		"java/io/PipedReader":                                         {Name: "java/io/PipedReader", Super: "java/io/Reader", Size: 16},
-		"java/io/PipedWriter":                                         {Name: "java/io/PipedWriter", Super: "java/io/Writer", Size: 16},
-		"java/io/PushbackInputStream":                                 {Name: "java/io/PushbackInputStream", Super: "java/io/FilterInputStream", Size: 16},
-		"java/io/PushbackReader":                                      {Name: "java/io/PushbackReader", Super: "java/io/FilterReader", Size: 16},
-		"java/io/SequenceInputStream":                                 {Name: "java/io/SequenceInputStream", Super: "java/io/InputStream", Size: 16},
-		"java/io/LineNumberReader":                                    {Name: "java/io/LineNumberReader", Super: "java/io/BufferedReader", Size: 16},
-		"java/io/StreamTokenizer":                                     {Name: "java/io/StreamTokenizer", Super: "java/lang/Object", Size: 48, Fields: map[string]int{"ttypeI": 16, "svalLjava/lang/String;": 24, "nvalD": 32, "linenoI": 40}},
-		"java/io/FileDescriptor":                                      {Name: "java/io/FileDescriptor", Super: "java/lang/Object", Size: 16},
-		"java/io/Console":                                             {Name: "java/io/Console", Super: "java/lang/Object", Size: 16},
+		"java/lang/Enum":                   {Name: "java/lang/Enum", Super: "java/lang/Object", Size: 24},
+		"java/lang/ref/Reference":          {Name: "java/lang/ref/Reference", Super: "java/lang/Object", Size: 16},
+		"java/lang/ref/WeakReference":      {Name: "java/lang/ref/WeakReference", Super: "java/lang/ref/Reference", Size: 16},
+		"java/lang/ref/SoftReference":      {Name: "java/lang/ref/SoftReference", Super: "java/lang/ref/Reference", Size: 16},
+		"java/lang/ref/PhantomReference":   {Name: "java/lang/ref/PhantomReference", Super: "java/lang/ref/Reference", Size: 16},
+		"java/lang/ref/ReferenceQueue":     {Name: "java/lang/ref/ReferenceQueue", Super: "java/lang/Object", Size: 16},
+		"java/util/HashMap":                {Name: "java/util/HashMap", Super: "java/lang/Object", Size: 56},
+		"java/util/IdentityHashMap":        {Name: "java/util/IdentityHashMap", Super: "java/lang/Object", Size: 56},
+		"java/util/LinkedHashMap":          {Name: "java/util/LinkedHashMap", Super: "java/lang/Object", Size: 56},
+		"java/util/ArrayList":              {Name: "java/util/ArrayList", Super: "java/lang/Object", Size: 24},
+		"java/util/Iterator":               {Name: "java/util/Iterator", Super: "java/lang/Object", Size: 24},
+		"java/util/Set":                    {Name: "java/util/Set", Super: "java/lang/Object", Size: 24},
+		"java/util/Map$Entry":              {Name: "java/util/Map$Entry", Super: "java/lang/Object", Size: 24},
+		"java/util/NoSuchElementException": {Name: "java/util/NoSuchElementException", Super: "java/lang/RuntimeException", Size: 24},
+		"java/util/Locale":                 {Name: "java/util/Locale", Super: "java/lang/Object", Size: 16},
+		"java/io/Reader":                   {Name: "java/io/Reader", Super: "java/lang/Object", Size: 16},
+		"java/io/StringReader":             {Name: "java/io/StringReader", Super: "java/io/Reader", Size: 16},
+		"java/io/BufferedReader":           {Name: "java/io/BufferedReader", Super: "java/io/Reader", Size: 16},
+		"java/io/InputStreamReader":        {Name: "java/io/InputStreamReader", Super: "java/io/Reader", Size: 16},
+		"java/io/FilterInputStream":        {Name: "java/io/FilterInputStream", Super: "java/io/InputStream", Size: 16},
+		"java/io/FilterOutputStream":       {Name: "java/io/FilterOutputStream", Super: "java/io/OutputStream", Size: 16},
+		"java/io/FilterReader":             {Name: "java/io/FilterReader", Super: "java/io/Reader", Size: 16},
+		"java/io/FilterWriter":             {Name: "java/io/FilterWriter", Super: "java/io/Writer", Size: 16},
+		"java/io/BufferedInputStream":      {Name: "java/io/BufferedInputStream", Super: "java/io/FilterInputStream", Size: 16},
+		"java/io/BufferedOutputStream":     {Name: "java/io/BufferedOutputStream", Super: "java/io/FilterOutputStream", Size: 16},
+		"java/io/PipedInputStream":         {Name: "java/io/PipedInputStream", Super: "java/io/InputStream", Size: 16},
+		"java/io/PipedOutputStream":        {Name: "java/io/PipedOutputStream", Super: "java/io/OutputStream", Size: 16},
+		"java/io/PipedReader":              {Name: "java/io/PipedReader", Super: "java/io/Reader", Size: 16},
+		"java/io/PipedWriter":              {Name: "java/io/PipedWriter", Super: "java/io/Writer", Size: 16},
+		"java/io/PushbackInputStream":      {Name: "java/io/PushbackInputStream", Super: "java/io/FilterInputStream", Size: 16},
+		"java/io/PushbackReader":           {Name: "java/io/PushbackReader", Super: "java/io/FilterReader", Size: 16},
+		"java/io/SequenceInputStream":      {Name: "java/io/SequenceInputStream", Super: "java/io/InputStream", Size: 16},
+		"java/io/LineNumberReader":         {Name: "java/io/LineNumberReader", Super: "java/io/BufferedReader", Size: 16},
+		"java/io/StreamTokenizer":          {Name: "java/io/StreamTokenizer", Super: "java/lang/Object", Size: 48, Fields: map[string]int{"ttypeI": 16, "svalLjava/lang/String;": 24, "nvalD": 32, "linenoI": 40}},
+		"java/io/FileDescriptor":           {Name: "java/io/FileDescriptor", Super: "java/lang/Object", Size: 16},
+		"java/io/Console":                  {Name: "java/io/Console", Super: "java/lang/Object", Size: 16},
+		"java/io/ObjectOutputStream":       {Name: "java/io/ObjectOutputStream", Super: "java/io/OutputStream", Size: 16},
+		"java/io/ObjectInputStream":        {Name: "java/io/ObjectInputStream", Super: "java/io/InputStream", Size: 16},
+		"java/io/ObjectStreamClass":        {Name: "java/io/ObjectStreamClass", Super: "java/lang/Object", Size: 16},
+		"java/io/ObjectStreamField":        {Name: "java/io/ObjectStreamField", Super: "java/lang/Object", Size: 16},
+		"java/io/ObjectStreamException":    {Name: "java/io/ObjectStreamException", Super: "java/io/IOException", Size: 24},
+		"java/io/NotSerializableException": {Name: "java/io/NotSerializableException", Super: "java/io/ObjectStreamException", Size: 24},
+		"java/io/InvalidClassException":    {Name: "java/io/InvalidClassException", Super: "java/io/ObjectStreamException", Size: 24},
+		"java/io/StreamCorruptedException": {Name: "java/io/StreamCorruptedException", Super: "java/io/ObjectStreamException", Size: 24},
+		"java/io/OptionalDataException":    {Name: "java/io/OptionalDataException", Super: "java/io/ObjectStreamException", Size: 24},
+		"java/io/WriteAbortedException":    {Name: "java/io/WriteAbortedException", Super: "java/io/ObjectStreamException", Size: 24},
+		"java/io/InvalidObjectException":   {Name: "java/io/InvalidObjectException", Super: "java/io/ObjectStreamException", Size: 24},
+		"java/io/NotActiveException":       {Name: "java/io/NotActiveException", Super: "java/io/ObjectStreamException", Size: 24},
+		"java/io/Externalizable": {Name: "java/io/Externalizable", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"writeExternal", "(Ljava/io/ObjectOutput;)V"}, {"readExternal", "(Ljava/io/ObjectInput;)V"}}},
+		"java/io/ObjectInput":                                         {Name: "java/io/ObjectInput", Super: "java/lang/Object", IsIface: true},
+		"java/io/ObjectOutput":                                        {Name: "java/io/ObjectOutput", Super: "java/lang/Object", IsIface: true},
+		"java/io/ObjectStreamConstants":                               {Name: "java/io/ObjectStreamConstants", Super: "java/lang/Object", IsIface: true},
 		"java/io/OutputStreamWriter":                                  {Name: "java/io/OutputStreamWriter", Super: "java/io/Writer", Size: 16},
 		"java/io/SyncFailedException":                                 {Name: "java/io/SyncFailedException", Super: "java/io/IOException", Size: 24},
 		"java/io/Writer":                                              {Name: "java/io/Writer", Super: "java/lang/Object", Size: 16},
@@ -98,6 +115,7 @@ func init() {
 		"java/io/IOException":                                         {Name: "java/io/IOException", Super: "java/lang/Exception", Size: 24},
 		"java/io/FileNotFoundException":                               {Name: "java/io/FileNotFoundException", Super: "java/io/IOException", Size: 24},
 		"java/io/EOFException":                                        {Name: "java/io/EOFException", Super: "java/io/IOException", Size: 24},
+		"java/io/UTFDataFormatException":                              {Name: "java/io/UTFDataFormatException", Super: "java/io/IOException", Size: 24},
 		"java/io/UnsupportedEncodingException":                        {Name: "java/io/UnsupportedEncodingException", Super: "java/io/IOException", Size: 24},
 		"java/lang/SecurityException":                                 {Name: "java/lang/SecurityException", Super: "java/lang/RuntimeException", Size: 24},
 		"java/lang/Thread":                                            {Name: "java/lang/Thread", Super: "java/lang/Object", Size: 16},
@@ -444,6 +462,52 @@ func staticFieldIntrinsic(owner, name string) (kind string, ok bool) {
 		return "st_number", true
 	case "java/io/StreamTokenizer.TT_WORD":
 		return "st_word", true
+	case "java/io/ObjectStreamConstants.TC_NULL":
+		return "ser_const_112", true
+	case "java/io/ObjectStreamConstants.TC_REFERENCE":
+		return "ser_const_113", true
+	case "java/io/ObjectStreamConstants.TC_CLASSDESC":
+		return "ser_const_114", true
+	case "java/io/ObjectStreamConstants.TC_OBJECT":
+		return "ser_const_115", true
+	case "java/io/ObjectStreamConstants.TC_STRING":
+		return "ser_const_116", true
+	case "java/io/ObjectStreamConstants.TC_ARRAY":
+		return "ser_const_117", true
+	case "java/io/ObjectStreamConstants.TC_CLASS":
+		return "ser_const_118", true
+	case "java/io/ObjectStreamConstants.TC_BLOCKDATA":
+		return "ser_const_119", true
+	case "java/io/ObjectStreamConstants.TC_ENDBLOCKDATA":
+		return "ser_const_120", true
+	case "java/io/ObjectStreamConstants.TC_RESET":
+		return "ser_const_121", true
+	case "java/io/ObjectStreamConstants.TC_BLOCKDATALONG":
+		return "ser_const_122", true
+	case "java/io/ObjectStreamConstants.TC_EXCEPTION":
+		return "ser_const_123", true
+	case "java/io/ObjectStreamConstants.TC_LONGSTRING":
+		return "ser_const_124", true
+	case "java/io/ObjectStreamConstants.TC_PROXYCLASSDESC":
+		return "ser_const_125", true
+	case "java/io/ObjectStreamConstants.TC_ENUM":
+		return "ser_const_126", true
+	case "java/io/ObjectStreamConstants.baseWireHandle":
+		return "ser_const_8257536", true
+	case "java/io/ObjectStreamConstants.SC_WRITE_METHOD":
+		return "ser_const_1", true
+	case "java/io/ObjectStreamConstants.SC_BLOCK_DATA":
+		return "ser_const_8", true
+	case "java/io/ObjectStreamConstants.SC_SERIALIZABLE":
+		return "ser_const_2", true
+	case "java/io/ObjectStreamConstants.SC_EXTERNALIZABLE":
+		return "ser_const_4", true
+	case "java/io/ObjectStreamConstants.SC_ENUM":
+		return "ser_const_16", true
+	case "java/io/ObjectStreamConstants.PROTOCOL_VERSION_1":
+		return "ser_const_1", true
+	case "java/io/ObjectStreamConstants.PROTOCOL_VERSION_2":
+		return "ser_const_2", true
 	case "java/net/Proxy.NO_PROXY":
 		return "proxy_no", true
 	case "java/net/Proxy$Type.DIRECT":
@@ -1181,7 +1245,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/util/Set", "remove", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_set_remove", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
 	setReq := []string{"java/util/HashSet", "java/util/LinkedHashSet", "java/util/Set",
 		"java/util/HashMap", "java/util/Collection", "java/util/Iterator",
-		"java/util/NoSuchElementException"}
+		"java/util/NoSuchElementException", "java/lang/Boolean"}
 	for _, setOwner := range []string{"java/util/HashSet", "java/util/LinkedHashSet", "java/util/Set"} {
 		add(setOwner, "add", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_set_add", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
 		add(setOwner, "remove", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_set_remove", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
@@ -3538,6 +3602,125 @@ func buildIntrinsics() map[string]*Intrinsic {
 	io("java/io/Console", "readPassword", "(Ljava/lang/String;[Ljava/lang/Object;)[C", "jc_console_readPassword_prompt", "i64", "i64", "i64")
 	io("java/io/Console", "flush", "()V", "jc_console_flush", "void")
 	io("java/io/Console", "charset", "()Ljava/nio/charset/Charset;", "jc_console_charset", "i64")
+
+	// Object serialization: ObjectOutputStream, ObjectInputStream,
+	// ObjectStreamClass and ObjectStreamField.
+	serReq := []string{
+		"java/io/ObjectOutputStream", "java/io/ObjectInputStream",
+		"java/io/ObjectStreamClass", "java/io/ObjectStreamField",
+		"java/io/ObjectStreamException", "java/io/NotSerializableException",
+		"java/io/InvalidClassException", "java/io/StreamCorruptedException",
+		"java/io/OptionalDataException", "java/io/WriteAbortedException",
+		"java/io/InvalidObjectException", "java/io/NotActiveException",
+		"java/io/IOException", "java/io/EOFException", "java/io/UTFDataFormatException",
+		"java/io/ObjectInput", "java/io/ObjectOutput",
+		"[Ljava/io/ObjectStreamField;", "java/lang/Boolean",
+		"int", "long", "short", "byte", "char", "boolean", "float", "double", "void",
+	}
+	ser := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: serReq})
+	}
+	oser := "java/io/ObjectOutputStream"
+	ser(oser, "<init>", "(Ljava/io/OutputStream;)V", "jc_ser_write_init", "void", "i64")
+	ser(oser, "<init>", "()V", "jc_ser_write_init_null", "void")
+	ser(oser, "writeObject", "(Ljava/lang/Object;)V", "jc_ser_write_object", "void", "i64")
+	ser(oser, "writeUnshared", "(Ljava/lang/Object;)V", "jc_ser_write_unshared", "void", "i64")
+	ser(oser, "defaultWriteObject", "()V", "jc_ser_write_default", "void")
+	ser(oser, "writeBoolean", "(Z)V", "jc_ser_write_boolean", "void", "i32")
+	ser(oser, "writeByte", "(I)V", "jc_ser_write_byte", "void", "i32")
+	ser(oser, "writeShort", "(I)V", "jc_ser_write_short", "void", "i32")
+	ser(oser, "writeChar", "(I)V", "jc_ser_write_char", "void", "i32")
+	ser(oser, "writeInt", "(I)V", "jc_ser_write_int", "void", "i32")
+	ser(oser, "writeLong", "(J)V", "jc_ser_write_long", "void", "i64")
+	ser(oser, "writeFloat", "(F)V", "jc_ser_write_float", "void", "i64")
+	ser(oser, "writeDouble", "(D)V", "jc_ser_write_double", "void", "i64")
+	ser(oser, "writeUTF", "(Ljava/lang/String;)V", "jc_ser_write_utf", "void", "i64")
+	ser(oser, "writeBytes", "(Ljava/lang/String;)V", "jc_ser_write_bytes", "void", "i64")
+	ser(oser, "writeChars", "(Ljava/lang/String;)V", "jc_ser_write_chars", "void", "i64")
+	ser(oser, "flush", "()V", "jc_ser_write_flush", "void")
+	ser(oser, "close", "()V", "jc_ser_write_close", "void")
+	ser(oser, "reset", "()V", "jc_ser_write_reset", "void")
+	ser(oser, "useProtocolVersion", "(I)V", "jc_ser_write_protocol", "void", "i32")
+	ser(oser, "enableReplaceObject", "(Z)Z", "jc_ser_write_replace_enable", "i32", "i32")
+	iser := "java/io/ObjectInputStream"
+	ser(iser, "<init>", "(Ljava/io/InputStream;)V", "jc_ser_read_init", "void", "i64")
+	ser(iser, "<init>", "()V", "jc_ser_read_init_null", "void")
+	ser(iser, "readObject", "()Ljava/lang/Object;", "jc_ser_read_object", "i64")
+	ser(iser, "readUnshared", "()Ljava/lang/Object;", "jc_ser_read_unshared", "i64")
+	ser(iser, "defaultReadObject", "()V", "jc_ser_read_default", "void")
+	ser(iser, "readBoolean", "()Z", "jc_ser_read_boolean", "i32")
+	ser(iser, "readByte", "()B", "jc_ser_read_byte", "i32")
+	ser(iser, "readUnsignedByte", "()I", "jc_ser_read_unsigned_byte", "i32")
+	ser(iser, "readShort", "()S", "jc_ser_read_short", "i32")
+	ser(iser, "readUnsignedShort", "()I", "jc_ser_read_unsigned_short", "i32")
+	ser(iser, "readChar", "()C", "jc_ser_read_char", "i32")
+	ser(iser, "readInt", "()I", "jc_ser_read_int", "i32")
+	ser(iser, "readLong", "()J", "jc_ser_read_long", "i64")
+	ser(iser, "readFloat", "()F", "jc_ser_read_float", "i64")
+	ser(iser, "readDouble", "()D", "jc_ser_read_double", "i64")
+	ser(iser, "readUTF", "()Ljava/lang/String;", "jc_ser_read_utf", "i64")
+	ser(iser, "readFully", "([B)V", "jc_ser_read_fully", "void", "i64")
+	ser(iser, "readFully", "([BII)V", "jc_ser_read_fully_range", "void", "i64", "i32", "i32")
+	ser(iser, "skipBytes", "(I)I", "jc_ser_read_skip", "i32", "i32")
+	ser(iser, "available", "()I", "jc_ser_read_available", "i32")
+	ser(iser, "close", "()V", "jc_ser_read_close", "void")
+	ser(iser, "enableResolveObject", "(Z)Z", "jc_ser_read_replace_enable", "i32", "i32")
+	osc := "java/io/ObjectStreamClass"
+	add(osc, "lookup", "(Ljava/lang/Class;)Ljava/io/ObjectStreamClass;", &Intrinsic{Sym: "jc_ser_class_lookup", Ret: "i64", Params: []string{"i64", "i32"}, Extra: []string{"i32 0"}, Requires: serReq})
+	add(osc, "lookupAny", "(Ljava/lang/Class;)Ljava/io/ObjectStreamClass;", &Intrinsic{Sym: "jc_ser_class_lookup", Ret: "i64", Params: []string{"i64", "i32"}, Extra: []string{"i32 1"}, Requires: serReq})
+	ser(osc, "getName", "()Ljava/lang/String;", "jc_ser_class_getName", "i64")
+	ser(osc, "getSerialVersionUID", "()J", "jc_ser_class_getSerialVersionUID", "i64")
+	ser(osc, "getFields", "()[Ljava/io/ObjectStreamField;", "jc_ser_class_getFields", "i64")
+	ser(osc, "getField", "(Ljava/lang/String;)Ljava/io/ObjectStreamField;", "jc_ser_class_getField", "i64", "i64")
+	ser(osc, "forClass", "()Ljava/lang/Class;", "jc_ser_class_forClass", "i64")
+	ser(osc, "toString", "()Ljava/lang/String;", "jc_ser_class_toString", "i64")
+	osf := "java/io/ObjectStreamField"
+	ser(osf, "<init>", "(Ljava/lang/String;Ljava/lang/Class;)V", "jc_ser_field_init", "void", "i64", "i64")
+	ser(osf, "<init>", "(Ljava/lang/String;Ljava/lang/Class;Z)V", "jc_ser_field_init_unshared", "void", "i64", "i64", "i32")
+	ser(osf, "getName", "()Ljava/lang/String;", "jc_ser_field_getName", "i64")
+	ser(osf, "getTypeCode", "()C", "jc_ser_field_getTypeCode", "i32")
+	ser(osf, "getTypeString", "()Ljava/lang/String;", "jc_ser_field_getTypeString", "i64")
+	ser(osf, "getType", "()Ljava/lang/Class;", "jc_ser_field_getType", "i64")
+	ser(osf, "isPrimitive", "()Z", "jc_ser_field_isPrimitive", "i32")
+	ser(osf, "getOffset", "()I", "jc_ser_field_getOffset", "i32")
+	ser(osf, "isUnshared", "()Z", "jc_ser_field_isUnshared", "i32")
+	ser(osf, "toString", "()Ljava/lang/String;", "jc_ser_field_toString", "i64")
+	// Externalizable hook interfaces mirror the stream methods.
+	for _, iface := range []string{"java/io/ObjectOutput", "java/io/ObjectInput"} {
+		ser(iface, "writeObject", "(Ljava/lang/Object;)V", "jc_ser_write_object", "void", "i64")
+		ser(iface, "writeUnshared", "(Ljava/lang/Object;)V", "jc_ser_write_unshared", "void", "i64")
+		ser(iface, "writeBoolean", "(Z)V", "jc_ser_write_boolean", "void", "i32")
+		ser(iface, "writeByte", "(I)V", "jc_ser_write_byte", "void", "i32")
+		ser(iface, "writeShort", "(I)V", "jc_ser_write_short", "void", "i32")
+		ser(iface, "writeChar", "(I)V", "jc_ser_write_char", "void", "i32")
+		ser(iface, "writeInt", "(I)V", "jc_ser_write_int", "void", "i32")
+		ser(iface, "writeLong", "(J)V", "jc_ser_write_long", "void", "i64")
+		ser(iface, "writeFloat", "(F)V", "jc_ser_write_float", "void", "i64")
+		ser(iface, "writeDouble", "(D)V", "jc_ser_write_double", "void", "i64")
+		ser(iface, "writeUTF", "(Ljava/lang/String;)V", "jc_ser_write_utf", "void", "i64")
+		ser(iface, "writeBytes", "(Ljava/lang/String;)V", "jc_ser_write_bytes", "void", "i64")
+		ser(iface, "writeChars", "(Ljava/lang/String;)V", "jc_ser_write_chars", "void", "i64")
+		ser(iface, "flush", "()V", "jc_ser_write_flush", "void")
+		ser(iface, "readObject", "()Ljava/lang/Object;", "jc_ser_read_object", "i64")
+		ser(iface, "readUnshared", "()Ljava/lang/Object;", "jc_ser_read_unshared", "i64")
+		ser(iface, "readBoolean", "()Z", "jc_ser_read_boolean", "i32")
+		ser(iface, "readByte", "()B", "jc_ser_read_byte", "i32")
+		ser(iface, "readUnsignedByte", "()I", "jc_ser_read_unsigned_byte", "i32")
+		ser(iface, "readShort", "()S", "jc_ser_read_short", "i32")
+		ser(iface, "readUnsignedShort", "()I", "jc_ser_read_unsigned_short", "i32")
+		ser(iface, "readChar", "()C", "jc_ser_read_char", "i32")
+		ser(iface, "readInt", "()I", "jc_ser_read_int", "i32")
+		ser(iface, "readLong", "()J", "jc_ser_read_long", "i64")
+		ser(iface, "readFloat", "()F", "jc_ser_read_float", "i64")
+		ser(iface, "readDouble", "()D", "jc_ser_read_double", "i64")
+		ser(iface, "readUTF", "()Ljava/lang/String;", "jc_ser_read_utf", "i64")
+		ser(iface, "readFully", "([B)V", "jc_ser_read_fully", "void", "i64")
+		ser(iface, "readFully", "([BII)V", "jc_ser_read_fully_range", "void", "i64", "i32", "i32")
+		ser(iface, "skipBytes", "(I)I", "jc_ser_read_skip", "i32", "i32")
+		ser(iface, "available", "()I", "jc_ser_read_available", "i32")
+		ser(iface, "close", "()V", "jc_ser_read_close", "void")
+	}
 
 	// Text formatting and system properties
 	add(str, "format", "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;", &Intrinsic{Sym: "jc_format", Ret: "i64", Params: []string{"i64", "i64"}})

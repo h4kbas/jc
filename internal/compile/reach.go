@@ -105,6 +105,9 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				if strings.HasPrefix(intr.Sym, "jc_reflect_") {
 					w.reflection = true
 				}
+				if strings.HasPrefix(intr.Sym, "jc_ser_") {
+					w.serialization = true
+				}
 				switch intr.Sym {
 				case "jc_thread_start":
 					addImpls("run", "()V")
@@ -218,6 +221,9 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						hookCollectionIntrinsic(intr.Sym)
 						if strings.HasPrefix(intr.Sym, "jc_reflect_") {
 							w.reflection = true
+						}
+						if strings.HasPrefix(intr.Sym, "jc_ser_") {
+							w.serialization = true
 						}
 						if strings.HasPrefix(intr.Sym, "jc_resource") ||
 							strings.HasPrefix(intr.Sym, "jc_class_resource") ||
@@ -590,6 +596,51 @@ func (w *World) Reachable(entry *MethodInfo) error {
 	}
 	if err := drain(); err != nil {
 		return err
+	}
+	if w.serialization {
+		hooks := [][2]string{
+			{"writeObject", "(Ljava/io/ObjectOutputStream;)V"},
+			{"readObject", "(Ljava/io/ObjectInputStream;)V"},
+			{"writeReplace", "()Ljava/lang/Object;"},
+			{"readResolve", "()Ljava/lang/Object;"},
+			{"readObjectNoData", "()V"},
+			{"writeExternal", "(Ljava/io/ObjectOutput;)V"},
+			{"readExternal", "(Ljava/io/ObjectInput;)V"},
+			{"replaceObject", "(Ljava/lang/Object;)Ljava/lang/Object;"},
+			{"resolveObject", "(Ljava/lang/Object;)Ljava/lang/Object;"},
+		}
+		for _, name := range w.Order {
+			ci := w.Classes[name]
+			if ci.CF == nil {
+				continue
+			}
+			for _, h := range hooks {
+				if mi, ok := ci.Methods[h[0]+h[1]]; ok && !mi.Static && !mi.Abstract {
+					add(mi)
+				}
+			}
+			if w.classImplements(ci, "java/io/Externalizable") {
+				if mi, ok := ci.Methods["<init>()V"]; ok && !mi.Static && !mi.Abstract {
+					add(mi)
+				}
+			}
+			if w.classImplements(ci, "java/io/Serializable") || w.classExtendsName(ci, "java/lang/Enum") {
+				for sup := ci.Sup; sup != nil; sup = sup.Sup {
+					if w.classImplements(sup, "java/io/Serializable") || w.classExtendsName(sup, "java/lang/Enum") {
+						continue
+					}
+					if sup.CF != nil {
+						if mi, ok := sup.Methods["<init>()V"]; ok && !mi.Static && !mi.Abstract {
+							add(mi)
+						}
+					}
+					break
+				}
+			}
+		}
+		if err := drain(); err != nil {
+			return err
+		}
 	}
 	if w.reflection {
 		// Reflection may call any compiled method, so every method of every

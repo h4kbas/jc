@@ -109,6 +109,8 @@ type World struct {
 	Resources      []Resource
 	hasServices    bool
 	needsResources bool
+	// serialization is set when the program uses Object streams or descriptors.
+	serialization bool
 	// ProxyClass is the generated class implementing every interface in the
 	// world, used by Proxy.newProxyInstance.
 	ProxyClass   *ClassInfo

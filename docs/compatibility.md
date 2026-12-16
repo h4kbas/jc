@@ -197,7 +197,11 @@ Runtime classes:
   `LineNumberReader`, `StreamTokenizer`, `PipedInputStream`/
   `PipedOutputStream`/`PipedReader`/`PipedWriter`, `FileDescriptor`,
   `Console`/`System.console()`, `IOException`/`FileNotFoundException`/
-  `EOFException`/`SyncFailedException`, `String.getBytes`,
+  `EOFException`/`SyncFailedException`, `ObjectOutputStream`/
+  `ObjectInputStream` (native jc stream format with class descriptors,
+  `serialVersionUID`, handles/cycles, custom hooks, `Externalizable`,
+  replace/resolve hooks and `readUnshared` back-reference checks),
+  `ObjectStreamClass`/`ObjectStreamField`, `String.getBytes`,
   `new String(byte[])`
 - `java.util`: `ArrayList` (full list surface), `HashMap`,
   `IdentityHashMap` (reference keys/values), `LinkedHashMap` (insertion or

@@ -2108,6 +2108,99 @@ void jc_piped_out_init_in(int64_t o, int64_t in);
 void jc_piped_out_connect(int64_t o, int64_t in);
 void jc_piped_in_close_writer(int64_t o);
 
+/* Object serialization metadata and runtime helpers */
+typedef struct jc_serial_field {
+  const char *name;
+  const char *desc;
+  int32_t offset;
+  int32_t _pad;
+} jc_serial_field;
+
+typedef struct jc_serial_class {
+  jc_class *cls;
+  int64_t suid;
+  const jc_serial_field *fields;
+  int32_t fcount;
+  int32_t flags;
+} jc_serial_class;
+
+void jc_register_serialization(const jc_serial_class *classes, int32_t count);
+int32_t jc_reflect_call_void1_on(jc_class *cls, int64_t obj, const char *name,
+                                 const char *desc, int64_t arg);
+int32_t jc_reflect_call_obj0(jc_class *cls, int64_t obj, const char *name,
+                             const char *desc, int64_t *out);
+int32_t jc_reflect_call_obj1_on(jc_class *cls, int64_t obj, const char *name,
+                                const char *desc, int64_t arg, int64_t *out);
+int32_t jc_reflect_has_method(jc_class *cls, const char *name, const char *desc,
+                              int32_t supers);
+int32_t jc_reflect_static_field_value(jc_class *cls, const char *name,
+                                      const char *desc, int64_t *out);
+int32_t jc_reflect_new_instance_noarg(jc_class *cls, int64_t *out);
+int32_t jc_reflect_call_ctor_noarg_on(jc_class *cls, int64_t obj);
+
+void jc_ser_write_init(int64_t o, int64_t out);
+void jc_ser_write_init_null(int64_t o);
+void jc_ser_write_object(int64_t o, int64_t obj);
+void jc_ser_write_unshared(int64_t o, int64_t obj);
+void jc_ser_write_default(int64_t o);
+void jc_ser_write_boolean(int64_t o, int32_t v);
+void jc_ser_write_byte(int64_t o, int32_t v);
+void jc_ser_write_short(int64_t o, int32_t v);
+void jc_ser_write_char(int64_t o, int32_t v);
+void jc_ser_write_int(int64_t o, int32_t v);
+void jc_ser_write_long(int64_t o, int64_t v);
+void jc_ser_write_float(int64_t o, int64_t bits);
+void jc_ser_write_double(int64_t o, int64_t bits);
+void jc_ser_write_utf(int64_t o, int64_t s);
+void jc_ser_write_bytes(int64_t o, int64_t s);
+void jc_ser_write_chars(int64_t o, int64_t s);
+void jc_ser_write_flush(int64_t o);
+void jc_ser_write_close(int64_t o);
+void jc_ser_write_reset(int64_t o);
+void jc_ser_write_protocol(int64_t o, int32_t version);
+int32_t jc_ser_write_replace_enable(int64_t o, int32_t enable);
+
+void jc_ser_read_init(int64_t o, int64_t in);
+void jc_ser_read_init_null(int64_t o);
+int64_t jc_ser_read_object(int64_t o);
+int64_t jc_ser_read_unshared(int64_t o);
+void jc_ser_read_default(int64_t o);
+int32_t jc_ser_read_boolean(int64_t o);
+int32_t jc_ser_read_byte(int64_t o);
+int32_t jc_ser_read_unsigned_byte(int64_t o);
+int32_t jc_ser_read_short(int64_t o);
+int32_t jc_ser_read_unsigned_short(int64_t o);
+int32_t jc_ser_read_char(int64_t o);
+int32_t jc_ser_read_int(int64_t o);
+int64_t jc_ser_read_long(int64_t o);
+int64_t jc_ser_read_float(int64_t o);
+int64_t jc_ser_read_double(int64_t o);
+int64_t jc_ser_read_utf(int64_t o);
+void jc_ser_read_fully(int64_t o, int64_t arr);
+void jc_ser_read_fully_range(int64_t o, int64_t arr, int32_t off, int32_t len);
+int32_t jc_ser_read_skip(int64_t o, int32_t n);
+int32_t jc_ser_read_available(int64_t o);
+void jc_ser_read_close(int64_t o);
+int32_t jc_ser_read_replace_enable(int64_t o, int32_t enable);
+
+int64_t jc_ser_class_lookup(int64_t cls, int32_t all);
+int64_t jc_ser_class_getName(int64_t o);
+int64_t jc_ser_class_getSerialVersionUID(int64_t o);
+int64_t jc_ser_class_getFields(int64_t o);
+int64_t jc_ser_class_getField(int64_t o, int64_t name);
+int64_t jc_ser_class_forClass(int64_t o);
+int64_t jc_ser_class_toString(int64_t o);
+void jc_ser_field_init(int64_t o, int64_t name, int64_t type);
+void jc_ser_field_init_unshared(int64_t o, int64_t name, int64_t type, int32_t unshared);
+int64_t jc_ser_field_getName(int64_t o);
+int32_t jc_ser_field_getTypeCode(int64_t o);
+int64_t jc_ser_field_getTypeString(int64_t o);
+int64_t jc_ser_field_getType(int64_t o);
+int32_t jc_ser_field_isPrimitive(int64_t o);
+int32_t jc_ser_field_getOffset(int64_t o);
+int32_t jc_ser_field_isUnshared(int64_t o);
+int64_t jc_ser_field_toString(int64_t o);
+
 /* FileDescriptor */
 void jc_fd_init(int64_t o);
 int32_t jc_fd_valid(int64_t o);
