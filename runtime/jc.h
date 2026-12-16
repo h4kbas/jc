@@ -233,6 +233,7 @@ typedef struct jc_writer {
   void *fp;      /* FILE* when writing to a stream */
   int32_t owned; /* non-zero when close() must fclose the stream */
   void *cs;      /* charset info for stream encoding */
+  int32_t bomState;
   int32_t kind;
   int64_t target; /* wrapped Writer or OutputStream object */
   void *pipe;     /* char pipe state for PipedWriter/PipedReader */
@@ -1502,6 +1503,9 @@ int64_t jc_charset_decode_bytes_obj(const uint8_t *data, int32_t n, int64_t csOb
 int64_t jc_charset_decode_string_cs(int64_t s, int64_t csObj);
 int32_t jc_charset_encode_units(void *info, const uint16_t *chars, int32_t n,
                                 uint8_t **out, int32_t *outLen);
+int32_t jc_charset_encode_units_ex(void *info, const uint16_t *chars, int32_t n,
+                                   int32_t writeBom, uint8_t **out, int32_t *outLen);
+int32_t jc_charset_needs_bom(void *info);
 int32_t jc_charset_read_char(void *info, int (*get)(void *), void *ctx,
                              int32_t *pending, int32_t *bomState);
 /* Charset encoder/decoder */

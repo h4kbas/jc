@@ -1094,6 +1094,8 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_charset_available", "i64", nil},
 		{"jc_charset_default", "i64", nil},
 		{"jc_charset_info_name", "i64", []string{"ptr"}},
+		{"jc_charset_encode_units_ex", "i32", []string{"ptr", "ptr", "i32", "i32", "ptr", "ptr"}},
+		{"jc_charset_needs_bom", "i32", []string{"ptr"}},
 		{"jc_charset_init", "void", []string{"i64", "i64", "i64"}},
 		{"jc_charset_aliases", "i64", []string{"i64"}},
 		{"jc_charset_isRegistered", "i32", []string{"i64"}},

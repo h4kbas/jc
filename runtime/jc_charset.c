@@ -555,39 +555,54 @@ static int32_t decode_bytes(const uint8_t *data, int32_t n, jc_charset_info *ci,
                             int32_t malformedAction, const uint16_t *repl, int32_t replLen,
                             CharBuf *out) {
   int32_t i = 0;
-  if (ci->t->kind == 5) { /* UTF-16: handle BOM */
-    int le = 0;
-    if (n >= 2) {
-      if (data[0] == 0xFE && data[1] == 0xFF) {
-        i = 2;
-      } else if (data[0] == 0xFF && data[1] == 0xFE) {
-        i = 2;
-        le = 1;
+  if (ci->t->kind == 3 || ci->t->kind == 4 || ci->t->kind == 5) {
+    int le = ci->t->kind == 4;
+    if (ci->t->kind == 5) {
+      if (n >= 2) {
+        if (data[0] == 0xFE && data[1] == 0xFF) {
+          i = 2;
+        } else if (data[0] == 0xFF && data[1] == 0xFE) {
+          i = 2;
+          le = 1;
+        }
       }
     }
-    ci = ci; /* keep pointer for kind check below */
-    /* fall through using a local kind marker */
-    for (; i + 1 < n; i += 2) {
+    while (i < n) {
+      if (i + 1 >= n) {
+        if (malformedAction == 2) return 1;
+        if (malformedAction == 1) put_repl_chars(out, repl, replLen);
+        i = n;
+        break;
+      }
       uint16_t u = le ? (uint16_t)(data[i] | (data[i + 1] << 8))
                       : (uint16_t)((data[i] << 8) | data[i + 1]);
+      if (u >= 0xD800 && u <= 0xDBFF) {
+        if (i + 3 < n) {
+          uint16_t v = le ? (uint16_t)(data[i + 2] | (data[i + 3] << 8))
+                          : (uint16_t)((data[i + 2] << 8) | data[i + 3]);
+          if (v >= 0xDC00 && v <= 0xDFFF) {
+            cbuf_put(out, u);
+            cbuf_put(out, v);
+          } else {
+            if (malformedAction == 2) return 1;
+            if (malformedAction == 1) put_repl_chars(out, repl, replLen);
+          }
+          i += 4;
+        } else {
+          if (malformedAction == 2) return 1;
+          if (malformedAction == 1) put_repl_chars(out, repl, replLen);
+          i = n;
+        }
+        continue;
+      }
+      if (u >= 0xDC00 && u <= 0xDFFF) {
+        if (malformedAction == 2) return 1;
+        if (malformedAction == 1) put_repl_chars(out, repl, replLen);
+        i += 2;
+        continue;
+      }
       cbuf_put(out, u);
-    }
-    if (i < n) {
-      if (malformedAction == 2) return 1;
-      if (malformedAction == 1) put_repl_chars(out, repl, replLen);
-    }
-    return 0;
-  }
-  if (ci->t->kind == 3 || ci->t->kind == 4) {
-    int le = ci->t->kind == 4;
-    for (; i + 1 < n; i += 2) {
-      uint16_t u = le ? (uint16_t)(data[i] | (data[i + 1] << 8))
-                      : (uint16_t)((data[i] << 8) | data[i + 1]);
-      cbuf_put(out, u);
-    }
-    if (i < n) {
-      if (malformedAction == 2) return 1;
-      if (malformedAction == 1) put_repl_chars(out, repl, replLen);
+      i += 2;
     }
     return 0;
   }
@@ -864,16 +879,26 @@ void jc_str_init_bytes_range_name(int64_t o, int64_t arr, int32_t off, int32_t l
   jc_str_init_bytes_range_cs(o, arr, off, len, cs);
 }
 
-int32_t jc_charset_encode_units(void *info, const uint16_t *chars, int32_t n,
-                                 uint8_t **out, int32_t *outLen) {
+int32_t jc_charset_encode_units_ex(void *info, const uint16_t *chars, int32_t n,
+                                     int32_t writeBom, uint8_t **out, int32_t *outLen) {
   jc_charset_info *ci = (jc_charset_info *)info;
   if (ci == NULL) ci = find_info("UTF-8");
   ByteBuf b = {0};
   uint8_t q = '?';
-  encode_units(chars, n, ci, 1, 1, &q, 1, 0, &b);
+  encode_units(chars, n, ci, 1, 1, &q, 1, writeBom, &b);
   *out = b.p;
   *outLen = b.n;
   return 0;
+}
+
+int32_t jc_charset_encode_units(void *info, const uint16_t *chars, int32_t n,
+                                 uint8_t **out, int32_t *outLen) {
+  return jc_charset_encode_units_ex(info, chars, n, 0, out, outLen);
+}
+
+int32_t jc_charset_needs_bom(void *info) {
+  jc_charset_info *ci = (jc_charset_info *)info;
+  return ci != NULL && ci->t->kind == 5;
 }
 
 /* ------------------------------------------------------ CharBuffer */
@@ -977,7 +1002,10 @@ int64_t jc_cb_wrap_seq_range(int64_t seq, int32_t start, int32_t end) {
 
 int64_t jc_cb_array(int64_t o) {
   jc_cb *b = cb_of(o);
-  if (b->readOnly) throw_read_only();
+  if (b->readOnly) {
+    jc_throw_class(jc_class_for_name("java/lang/UnsupportedOperationException"),
+                   "Read-only buffer");
+  }
   return b->arr;
 }
 int32_t jc_cb_arrayOffset(int64_t o) { return cb_of(o)->off; }
@@ -2019,8 +2047,23 @@ int32_t jc_charset_read_char(void *info, int (*get)(void *), void *ctx,
     if (b0 < 0) return -1;
     int b1 = get(ctx);
     if (b1 < 0) return 0xFFFD;
-    return le ? (int32_t)((uint8_t)b0 | ((uint8_t)b1 << 8))
-              : (int32_t)(((uint8_t)b0 << 8) | (uint8_t)b1);
+    uint16_t u = le ? (uint16_t)((uint8_t)b0 | ((uint8_t)b1 << 8))
+                    : (uint16_t)(((uint8_t)b0 << 8) | (uint8_t)b1);
+    if (u >= 0xD800 && u <= 0xDBFF) {
+      int c0 = get(ctx);
+      if (c0 < 0) return 0xFFFD;
+      int c1 = get(ctx);
+      if (c1 < 0) return 0xFFFD;
+      uint16_t v = le ? (uint16_t)((uint8_t)c0 | ((uint8_t)c1 << 8))
+                      : (uint16_t)(((uint8_t)c0 << 8) | (uint8_t)c1);
+      if (v >= 0xDC00 && v <= 0xDFFF) {
+        if (pending != NULL) *pending = (int32_t)v;
+        return (int32_t)u;
+      }
+      return 0xFFFD;
+    }
+    if (u >= 0xDC00 && u <= 0xDFFF) return 0xFFFD;
+    return (int32_t)u;
   }
   if (ci->t->kind == 2) { /* UTF-8 */
     int b0 = get(ctx);
@@ -2028,15 +2071,25 @@ int32_t jc_charset_read_char(void *info, int (*get)(void *), void *ctx,
     if (b0 < 0x80) return b0;
     int need = 0;
     uint32_t cp = 0;
+    uint8_t lo = 0x80, hi = 0xBF;
     if (b0 >= 0xC2 && b0 <= 0xDF) { need = 1; cp = b0 & 0x1F; }
-    else if (b0 >= 0xE0 && b0 <= 0xEF) { need = 2; cp = b0 & 0x0F; }
-    else if (b0 >= 0xF0 && b0 <= 0xF4) { need = 3; cp = b0 & 0x07; }
+    else if (b0 == 0xE0) { need = 2; cp = b0 & 0x0F; lo = 0xA0; }
+    else if (b0 >= 0xE1 && b0 <= 0xEF) { need = 2; cp = b0 & 0x0F; }
+    else if (b0 == 0xF0) { need = 3; cp = b0 & 0x07; lo = 0x90; }
+    else if (b0 >= 0xF1 && b0 <= 0xF3) { need = 3; cp = b0 & 0x07; }
+    else if (b0 == 0xF4) { need = 3; cp = b0 & 0x07; hi = 0x8F; }
     else return 0xFFFD;
     for (int i = 0; i < need; i++) {
       int b = get(ctx);
       if (b < 0) return 0xFFFD;
+      if (i == 0) {
+        if (b < lo || b > hi) return 0xFFFD;
+      } else if (b < 0x80 || b > 0xBF) {
+        return 0xFFFD;
+      }
       cp = (cp << 6) | ((uint32_t)b & 0x3F);
     }
+    if (cp >= 0xD800 && cp <= 0xDFFF) return 0xFFFD;
     if (cp >= 0x10000) {
       cp -= 0x10000;
       if (pending != NULL) *pending = (int32_t)(0xDC00 + (cp & 0x3FF));

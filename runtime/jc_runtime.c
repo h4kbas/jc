@@ -2364,7 +2364,9 @@ static void writer_write_utf16_obj(int64_t o, const uint16_t *chars, int32_t n) 
     void *info = w->cs != NULL ? w->cs : jc_charset_default_info();
     uint8_t *buf = NULL;
     int32_t k = 0;
-    jc_charset_encode_units(info, chars, n, &buf, &k);
+    int32_t wb = jc_charset_needs_bom(info) && !w->bomState;
+    jc_charset_encode_units_ex(info, chars, n, wb, &buf, &k);
+    if (wb) w->bomState = 1;
     if (k > 0 && w->fp != NULL) {
       fwrite(buf, 1, (size_t)k, (FILE *)w->fp);
       fflush((FILE *)w->fp);
@@ -2376,7 +2378,9 @@ static void writer_write_utf16_obj(int64_t o, const uint16_t *chars, int32_t n) 
     void *info = w->cs != NULL ? w->cs : jc_charset_default_info();
     uint8_t *buf = NULL;
     int32_t k = 0;
-    jc_charset_encode_units(info, chars, n, &buf, &k);
+    int32_t wb = jc_charset_needs_bom(info) && !w->bomState;
+    jc_charset_encode_units_ex(info, chars, n, wb, &buf, &k);
+    if (wb) w->bomState = 1;
     if (k > 0) jc_out_write_bytes_any(w->target, buf, k);
     free(buf);
   } else if (w->kind == JC_WK_PIPE) {

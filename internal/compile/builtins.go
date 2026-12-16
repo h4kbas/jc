@@ -90,7 +90,6 @@ func init() {
 		"java/io/FileReader":                                          {Name: "java/io/FileReader", Super: "java/io/InputStreamReader", Size: 16},
 		"java/io/FileWriter":                                          {Name: "java/io/FileWriter", Super: "java/io/OutputStreamWriter", Size: 16},
 		"java/io/BufferedWriter":                                      {Name: "java/io/BufferedWriter", Super: "java/io/Writer", Size: 16},
-		"java/io/OutputStreamWriter":                                  {Name: "java/io/OutputStreamWriter", Super: "java/io/Writer", Size: 16},
 		"java/io/PrintWriter":                                         {Name: "java/io/PrintWriter", Super: "java/io/Writer", Size: 16},
 		"java/io/ByteArrayOutputStream":                               {Name: "java/io/ByteArrayOutputStream", Super: "java/io/OutputStream", Size: 16},
 		"java/io/ByteArrayInputStream":                                {Name: "java/io/ByteArrayInputStream", Super: "java/io/InputStream", Size: 16},
@@ -2621,7 +2620,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	css("java/nio/charset/Charset", "defaultCharset", "()Ljava/nio/charset/Charset;", "jc_charset_default", "i64")
 	cs("java/lang/String", "getBytes", "(Ljava/nio/charset/Charset;)[B", "jc_str_getbytes_cs", "i64", "i64")
 	cs("java/lang/String", "<init>", "([BLjava/nio/charset/Charset;)V", "jc_str_init_bytes_cs", "void", "i64", "i64")
-	cs("java/lang/String", "<init>", "([BIILjava/nio/charset/Charset;)V", "jc_str_init_bytes_range_cs", "void", "i64", "i64", "i32", "i32", "i64")
+	cs("java/lang/String", "<init>", "([BIILjava/nio/charset/Charset;)V", "jc_str_init_bytes_range_cs", "void", "i64", "i32", "i32", "i64")
 
 	// CharsetEncoder / CharsetDecoder
 	cs("java/nio/charset/CharsetEncoder", "<init>", "(Ljava/nio/charset/Charset;FF)V", "jc_encoder_init", "void", "i64", "i64", "i64")
