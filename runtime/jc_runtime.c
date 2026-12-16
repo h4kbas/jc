@@ -768,6 +768,65 @@ static int builtin_implements(jc_class *k, jc_class *iface) {
   int set = strcmp(i, "java/util/Set") == 0;
   int cmpable = strcmp(i, "java/lang/Comparable") == 0;
   int seq = strcmp(i, "java/lang/CharSequence") == 0;
+  if (strcmp(c, "jc/RsaPublicKey") == 0) {
+    return strcmp(i, "java/security/interfaces/RSAPublicKey") == 0 ||
+           strcmp(i, "java/security/interfaces/RSAKey") == 0 ||
+           strcmp(i, "java/security/PublicKey") == 0 ||
+           strcmp(i, "java/security/Key") == 0 ||
+           strcmp(i, "java/io/Serializable") == 0;
+  }
+  if (strcmp(c, "jc/RsaPrivateKey") == 0) {
+    return strcmp(i, "java/security/interfaces/RSAPrivateCrtKey") == 0 ||
+           strcmp(i, "java/security/interfaces/RSAPrivateKey") == 0 ||
+           strcmp(i, "java/security/interfaces/RSAKey") == 0 ||
+           strcmp(i, "java/security/PrivateKey") == 0 ||
+           strcmp(i, "java/security/Key") == 0 ||
+           strcmp(i, "java/io/Serializable") == 0;
+  }
+  if (strcmp(c, "jc/EcPublicKey") == 0) {
+    return strcmp(i, "java/security/interfaces/ECPublicKey") == 0 ||
+           strcmp(i, "java/security/interfaces/ECKey") == 0 ||
+           strcmp(i, "java/security/PublicKey") == 0 ||
+           strcmp(i, "java/security/Key") == 0 ||
+           strcmp(i, "java/io/Serializable") == 0;
+  }
+  if (strcmp(c, "jc/EcPrivateKey") == 0) {
+    return strcmp(i, "java/security/interfaces/ECPrivateKey") == 0 ||
+           strcmp(i, "java/security/interfaces/ECKey") == 0 ||
+           strcmp(i, "java/security/PrivateKey") == 0 ||
+           strcmp(i, "java/security/Key") == 0 ||
+           strcmp(i, "java/io/Serializable") == 0;
+  }
+  if (strcmp(c, "javax/crypto/spec/SecretKeySpec") == 0) {
+    return strcmp(i, "javax/crypto/SecretKey") == 0 ||
+           strcmp(i, "java/security/Key") == 0 ||
+           strcmp(i, "java/security/spec/KeySpec") == 0 ||
+           strcmp(i, "java/io/Serializable") == 0;
+  }
+  if (strcmp(c, "javax/crypto/spec/IvParameterSpec") == 0 ||
+      strcmp(c, "javax/crypto/spec/GCMParameterSpec") == 0 ||
+      strcmp(c, "java/security/spec/ECGenParameterSpec") == 0 ||
+      strcmp(c, "java/security/spec/PSSParameterSpec") == 0) {
+    return strcmp(i, "java/security/spec/AlgorithmParameterSpec") == 0;
+  }
+  if (strcmp(c, "java/security/spec/X509EncodedKeySpec") == 0 ||
+      strcmp(c, "java/security/spec/PKCS8EncodedKeySpec") == 0 ||
+      strcmp(c, "java/security/spec/EncodedKeySpec") == 0) {
+    return strcmp(i, "java/security/spec/KeySpec") == 0 ||
+           strcmp(i, "java/security/spec/EncodedKeySpec") == 0;
+  }
+  if (strcmp(c, "java/security/cert/X509Certificate") == 0) {
+    return strcmp(i, "java/security/cert/X509Extension") == 0;
+  }
+  if (strcmp(c, "javax/security/auth/x500/X500Principal") == 0) {
+    return strcmp(i, "java/security/Principal") == 0 || strcmp(i, "java/io/Serializable") == 0;
+  }
+  if (strcmp(c, "java/security/KeyStore$PasswordProtection") == 0) {
+    return strcmp(i, "java/security/KeyStore$ProtectionParameter") == 0 || strcmp(i, "java/io/Serializable") == 0;
+  }
+  if (strcmp(c, "java/security/SecureRandom") == 0) {
+    return strcmp(i, "java/io/Serializable") == 0;
+  }
   if (strncmp(c, "java/util/Collections$", 22) == 0) {
     const char *w = c + 22;
     if (strncmp(w, "Unmodifiable", 12) != 0 && strncmp(w, "Synchronized", 12) != 0) return 0;
