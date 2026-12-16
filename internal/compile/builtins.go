@@ -215,8 +215,8 @@ func init() {
 		"java/time/LocalDateTime":                 {Name: "java/time/LocalDateTime", Super: "java/lang/Object", Size: 24},
 		"java/time/Instant":                       {Name: "java/time/Instant", Super: "java/lang/Object", Size: 24},
 		"java/time/Duration":                      {Name: "java/time/Duration", Super: "java/lang/Object", Size: 24},
-		"java/time/Month":                         {Name: "java/time/Month", Super: "java/lang/Object", Size: 16},
-		"java/time/DayOfWeek":                     {Name: "java/time/DayOfWeek", Super: "java/lang/Object", Size: 16},
+		"java/time/Month":                         {Name: "java/time/Month", Super: "java/lang/Enum", Size: 24},
+		"java/time/DayOfWeek":                     {Name: "java/time/DayOfWeek", Super: "java/lang/Enum", Size: 24},
 		"java/time/format/DateTimeFormatter":      {Name: "java/time/format/DateTimeFormatter", Super: "java/lang/Object", Size: 24},
 		"java/time/DateTimeException":             {Name: "java/time/DateTimeException", Super: "java/lang/RuntimeException", Size: 24},
 		"java/time/format/DateTimeParseException": {Name: "java/time/format/DateTimeParseException", Super: "java/time/DateTimeException", Size: 24},
@@ -1808,7 +1808,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/util/Collections", "swap", "(Ljava/util/List;II)V", &Intrinsic{Sym: "jc_collections_swap", Ret: "void", Params: []string{"i64", "i32", "i32"}})
 	add("java/util/Collections", "frequency", "(Ljava/util/Collection;Ljava/lang/Object;)I", &Intrinsic{Sym: "jc_collections_frequency", Ret: "i32", Params: []string{"i64", "i64"}})
 	add("java/util/Collections", "emptyList", "()Ljava/util/List;", &Intrinsic{Sym: "jc_collections_empty_list", Ret: "i64", Requires: []string{"java/util/ArrayList"}})
-	add("java/util/Collections", "singletonList", "(Ljava/lang/Object;)Ljava/util/List;", &Intrinsic{Sym: "jc_collections_singleton_list", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/ArrayList"}})
+	add("java/util/Collections", "singletonList", "(Ljava/lang/Object;)Ljava/util/List;", &Intrinsic{Sym: "jc_collections_singleton_list", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/ArrayList", "java/util/Collections$UnmodifiableList"}})
 	add("java/util/Collections", "unmodifiableList", "(Ljava/util/List;)Ljava/util/List;", &Intrinsic{Sym: "jc_collections_unmodifiable_list", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/Collections$UnmodifiableList"}})
 	add("java/util/Collections", "unmodifiableMap", "(Ljava/util/Map;)Ljava/util/Map;", &Intrinsic{Sym: "jc_collections_unmodifiable_map", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/Collections$UnmodifiableMap", "java/util/Collections$UnmodifiableSet", "java/util/Collections$UnmodifiableCollection"}})
 	add("java/util/Collections", "unmodifiableSet", "(Ljava/util/Set;)Ljava/util/Set;", &Intrinsic{Sym: "jc_collections_unmodifiable_set", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/util/Collections$UnmodifiableSet"}})
@@ -8206,6 +8206,13 @@ func buildIntrinsics() map[string]*Intrinsic {
 		m[intKey("java/lang/StringBuffer", parts[1], desc)] = &copied
 	}
 
+	compatAdd := func(owner, name, desc string, in *Intrinsic) {
+		key := intKey(owner, name, desc)
+		if _, exists := m[key]; !exists {
+			add(owner, name, desc, in)
+		}
+	}
+	addCompatIntrinsics(m, compatAdd)
 	return m
 }
 

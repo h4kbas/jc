@@ -308,21 +308,6 @@ int64_t jc_collections_empty_iterator(void) {
 
 /* ------------------------------------------------------------ Enum / Class / System */
 
-int64_t jc_enum_valueOf(int64_t cls, int64_t name) {
-  if (cls == 0 || name == 0) jc_throw_null();
-  jc_class *k = (jc_class *)(intptr_t)cls;
-  jc_ensure_class(k);
-  int32_t n = jc_reflect_enum_constants(k, NULL, 0);
-  if (n > 0) {
-    int64_t *vals = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)n);
-    jc_reflect_enum_constants(k, vals, n);
-    for (int32_t i = 0; i < n; i++) {
-      if (jc_str_equals(jc_enum_name(vals[i]), name)) return vals[i];
-    }
-  }
-  jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "No enum constant");
-  return 0;
-}
 
 int64_t jc_class_cast(jc_class *k, int64_t o) {
   if (o == 0) return 0;
@@ -331,27 +316,6 @@ int64_t jc_class_cast(jc_class *k, int64_t o) {
   return 0;
 }
 
-int64_t jc_class_getCanonicalName(int64_t cls) {
-  if (cls == 0) jc_throw_null();
-  jc_class *k = (jc_class *)(intptr_t)cls;
-  if (k->kind == JC_KIND_ARRAY) {
-    int64_t comp = k->component ? jc_class_getCanonicalName((int64_t)(intptr_t)k->component)
-                                : jc_string_from_utf8("", 0);
-    int64_t sb = jc_sb_new();
-    jc_sb_append_str(sb, comp);
-    jc_sb_append_str(sb, jc_string_from_utf8("[]", 2));
-    return jc_sb_to_string(sb);
-  }
-  if (k->kind == JC_KIND_PRIMITIVE) {
-    return jc_string_from_utf8(k->name, (int32_t)strlen(k->name));
-  }
-  const char *n = k->name;
-  size_t len = strlen(n);
-  char *buf = (char *)GC_MALLOC(len + 1);
-  int32_t out = 0;
-  for (size_t i = 0; i < len; i++) buf[out++] = (n[i] == '/' || n[i] == '$') ? '.' : n[i];
-  return jc_string_from_utf8(buf, out);
-}
 
 int32_t jc_system_identityHashCode(int64_t o) {
   if (o == 0) return 0;
@@ -897,7 +861,7 @@ void jc_sb_get_chars(int64_t o, int32_t begin, int32_t end, int64_t dst, int32_t
   if (dst == 0) jc_throw_null();
   jc_array *a = (jc_array *)(intptr_t)dst;
   if (begin < 0 || end > b->len || begin > end) {
-    jc_throw_class(jc_class_for_name("java/lang/IndexOutOfBoundsException"), "range");
+    jc_throw_class(jc_class_for_name("java/lang/StringIndexOutOfBoundsException"), "range");
   }
   int32_t n = end - begin;
   if (dstBegin < 0 || dstBegin > a->length - n) {

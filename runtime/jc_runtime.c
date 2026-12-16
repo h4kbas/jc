@@ -12,6 +12,7 @@
 #include <string.h>
 #include <errno.h>
 #include <limits.h>
+#include <locale.h>
 #include <time.h>
 #include <wctype.h>
 
@@ -441,6 +442,9 @@ void jc_init(void) {
   GC_set_time_limit(GC_TIME_UNLIMITED);
 #endif
   GC_INIT();
+  if (!setlocale(LC_CTYPE, "C.UTF-8") && !setlocale(LC_CTYPE, "C.utf8")) {
+    setlocale(LC_CTYPE, "");
+  }
   jc_net_init();
   jc_safepoint_init();
 #ifndef JC_NO_GC
@@ -1277,6 +1281,13 @@ static int64_t w_map_size(int64_t m) { return jc_map_size(m); }
 static int64_t w_map_isEmpty(int64_t m) { return jc_map_isEmpty(m); }
 static int64_t w_map_clear(int64_t m) { jc_map_clear(m); return 0; }
 static int64_t w_map_keySet(int64_t m) { return jc_map_keySet(m); }
+static int64_t w_identity_apply(int64_t self, int64_t v) { (void)self; return v; }
+static int32_t w_empty_enum_has(int64_t o) { (void)o; return 0; }
+static int64_t w_empty_enum_next(int64_t o) { (void)o; return 0; }
+static int32_t w_cmp_case_insensitive(int64_t self, int64_t a, int64_t b) {
+  (void)self;
+  return jc_str_compareToIgnoreCase((int64_t)(a ? jc_obj_toString(a) : 0), (int64_t)(b ? jc_obj_toString(b) : 0));
+}
 static int64_t w_list_add(int64_t l, int64_t v) { return jc_list_add(l, v); }
 static int64_t w_list_get(int64_t l, int64_t i) { return jc_list_get(l, (int32_t)i); }
 static int64_t w_list_size(int64_t l) { return jc_list_size(l); }
@@ -1386,12 +1397,24 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
     if (strcmp(name, "entrySet") == 0) return (void *)w_map_entrySet;
   }
   if (strcmp(in, "java/util/Comparator") == 0 && strcmp(name, "compare") == 0) {
+    if (strcmp(k->name, "jc/CaseInsensitiveComparator") == 0) return (void *)w_cmp_case_insensitive;
     if (strcmp(k->name, "java/util/Collections$ReverseComparator") == 0) return (void *)w_cmp_reverse;
     if (strcmp(k->name, "java/util/Collections$NaturalComparator") == 0) return (void *)w_cmp_natural;
     if (strcmp(k->name, "java/lang/String$CaseInsensitiveComparator") == 0) return (void *)w_cmp_string_ci;
     if (strcmp(k->name, "java/text/Collator") == 0 || strcmp(k->name, "java/text/RuleBasedCollator") == 0) {
       return (void *)w_cmp_collator;
     }
+  }
+  if ((strcmp(in, "java/util/function/Function") == 0 ||
+       strcmp(in, "java/util/function/UnaryOperator") == 0 ||
+       strcmp(in, "java/util/function/BiFunction") == 0) &&
+      strcmp(name, "apply") == 0 &&
+      strcmp(k->name, "jc/FunctionIdentity") == 0) {
+    return (void *)w_identity_apply;
+  }
+  if (strcmp(in, "java/util/Enumeration") == 0 && strcmp(k->name, "java/util/Enumeration") == 0) {
+    if (strcmp(name, "hasMoreElements") == 0) return (void *)w_empty_enum_has;
+    if (strcmp(name, "nextElement") == 0) return (void *)w_empty_enum_next;
   }
   if (strcmp(in, "java/util/Map$Entry") == 0) {
     if (strcmp(name, "getKey") == 0) return (void *)w_entry_getKey;
@@ -1769,26 +1792,24 @@ void jc_sb_append_obj(int64_t sb, int64_t o) {
 
 void jc_sb_reverse(int64_t sb) {
   jc_sb *b = (jc_sb *)(intptr_t)sb;
-  int32_t i = 0, j = b->len - 1;
-  while (i < j) {
-    uint16_t lo = b->data[i], hi = b->data[j];
-    b->data[i] = hi;
-    b->data[j] = lo;
-    i++;
-    j--;
-  }
-  /* fix surrogate pairs that got split */
-  for (i = 0; i < b->len; i++) {
-    if (b->data[i] >= 0xD800 && b->data[i] <= 0xDBFF) {
-      int32_t k = i + 1;
-      while (k < b->len && b->data[k] >= 0xD800 && b->data[k] <= 0xDBFF) k++;
-      if (k < b->len && b->data[k] >= 0xDC00 && b->data[k] <= 0xDFFF) {
-        uint16_t tmp = b->data[i];
-        b->data[i] = b->data[k];
-        b->data[k] = tmp;
-      }
+  if (b->len <= 1) return;
+  uint16_t *out = (uint16_t *)GC_MALLOC(sizeof(uint16_t) * (size_t)(b->len + 1));
+  int32_t n = 0;
+  for (int32_t i = b->len - 1; i >= 0; i--) {
+    uint16_t c = b->data[i];
+    if (c >= 0xDC00 && c <= 0xDFFF && i > 0 &&
+        b->data[i - 1] >= 0xD800 && b->data[i - 1] <= 0xDBFF) {
+      out[n++] = b->data[i - 1];
+      out[n++] = c;
+      i--;
+    } else {
+      out[n++] = c;
     }
   }
+  out[n] = 0;
+  memcpy(b->data, out, sizeof(uint16_t) * (size_t)n);
+  b->len = n;
+  b->data[b->len] = 0;
 }
 
 int64_t jc_sb_to_string(int64_t sb) {
@@ -7314,7 +7335,7 @@ int64_t jc_collections_empty_list(void) { return new_array_list(); }
 int64_t jc_collections_singleton_list(int64_t v) {
   int64_t l = new_array_list();
   jc_list_add(l, v);
-  return l;
+  return jc_collections_unmodifiable_list(l);
 }
 
 int64_t jc_collections_empty_map(void) {
@@ -7428,6 +7449,7 @@ int64_t jc_optional_orElseGet(int64_t o, int64_t supplier) {
 
 void jc_optional_ifPresent(int64_t o, int64_t consumer) {
   int64_t v = optional_value(o);
+  if (consumer == 0) jc_throw_null();
   if (v == 0) return;
   jc_class *iface = jc_class_for_name("java/util/function/Consumer");
   void *fn = jc_itab_lookup(jc_class_of(consumer), iface, "accept", "(Ljava/lang/Object;)V");
@@ -8340,6 +8362,7 @@ int32_t jc_sb_char_at(int64_t v, int32_t at) {
 static int32_t sb_find(jc_sb *b, jc_string *t, int32_t from) {
   if (t == NULL) return -1;
   if (from < 0) from = 0;
+  if (t->length == 0) return from > b->len ? b->len : from;
   for (int32_t i = from; i + t->length <= b->len; i++) {
     int32_t j = 0;
     while (j < t->length && b->data[i + j] == t->chars[j]) j++;

@@ -294,3 +294,17 @@ matrix and expecting builds to reach `jc build` runtime stubs.
 - `build/check-report/<Probe>.err` - stderr (includes panics and load errors).
 - `build/check-report/<Probe>.status` - exit code (`0` supported, `1`
   unsupported dependencies, `2` input/compiler crash).
+
+## Follow-up implementation status
+
+The P0 trust issues were addressed: synthetic lambda classes now include the
+enclosing method in their name (fixing same-PC collisions such as the Log4j and
+JUnit engine panic), missing optional classes are reported under `jc check`
+instead of aborting loading, JDK XML namespaces and core interface hierarchies
+are recognized, legacy `jsr`/`ret` subroutines are verified and lowered, and
+key JDK interfaces expose method/type metadata. The P1 core surface was extended
+(Enum reflection, String/StringBuilder/StringBuffer, boxed helpers, Arrays/
+Collections, Optional/Objects, ParseException/ParsePosition/DateFormat,
+java.util.logging, java.time temporal constants, Class/System/AccessController
+and atomic arrays). `jc bundle` remains the escape hatch for P2/P3 platform and
+native gaps.

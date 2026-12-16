@@ -1586,7 +1586,7 @@ int32_t jc_reflect_enum_constants(jc_class *k, int64_t *out, int32_t max) {
   if (k == NULL) return 0;
   ensure_class(k);
   const jc_reflect_class *rc = find_class(k);
-  if (rc == NULL) return 0;
+  if (rc == NULL) return jc_builtin_enum_constants(k, out, max);
   char desc[512];
   int n = snprintf(desc, sizeof desc, "L%s;", k->name);
   int32_t count = 0;

@@ -16,6 +16,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 	w.InitSet = map[string]bool{}
 	queue := []*MethodInfo{}
 	cur := "entry"
+	needEnumInit := false
 	add := func(mi *MethodInfo) {
 		if mi == nil || mi.M == nil || (mi.M.Code == nil && !mi.Native) || mi.Abstract {
 			return
@@ -425,6 +426,9 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						hookUnsafeIntrinsic(intr.Sym)
 						hookXmlIntrinsic(intr.Sym)
 						hookClassLoaderIntrinsic(intr.Sym)
+						if intr.Sym == "jc_enum_valueOf" || intr.Sym == "jc_class_getEnumConstants" {
+							needEnumInit = true
+						}
 						hookLoggingIntrinsic(intr.Sym)
 						if strings.HasPrefix(intr.Sym, "jc_reflect_") {
 							w.reflection = true
@@ -830,7 +834,10 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						}
 					}
 				case classfile.OpLdc, classfile.OpLdcW, classfile.OpLdc2W:
-					if mi.Owner.CF.Pool.Tag(in.Idx) == classfile.TagDynamic {
+					switch mi.Owner.CF.Pool.Tag(in.Idx) {
+					case classfile.TagClass:
+						w.mustClass(mi.Owner.CF.Pool.ClassName(in.Idx))
+					case classfile.TagDynamic:
 						if plan, err := w.planConstantBootstrap(mi.Owner.CF, in.Idx); err == nil {
 							markConstantPlan(plan)
 						}
@@ -903,6 +910,14 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				case classfile.OpGetstatic, classfile.OpPutstatic:
 					owner, name, desc := mi.Owner.CF.Pool.Member(in.Idx)
 					if kind, ok := staticFieldIntrinsic(owner, name); ok {
+						if kind == "zone_short_ids" {
+							w.mustClass("java/util/HashMap")
+							w.mustClass("java/util/Map")
+						}
+						if kind == "str_case_insensitive_order" {
+							w.mustClass("jc/CaseInsensitiveComparator")
+							w.mustClass("java/util/Comparator")
+						}
 						switch {
 						case strings.HasPrefix(kind, "bigint_"):
 							w.mustClass("java/math/BigInteger")
@@ -1024,6 +1039,12 @@ func (w *World) Reachable(entry *MethodInfo) error {
 			"java/lang/NoClassDefFoundError", "java/lang/ExceptionInInitializerError",
 		} {
 			w.mustClass(n)
+		}
+	}
+	if needEnumInit {
+		ensureAllClassInit()
+		if err := drain(); err != nil {
+			return err
 		}
 	}
 	if w.reflection {

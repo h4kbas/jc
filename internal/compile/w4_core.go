@@ -188,7 +188,7 @@ func init() {
 		&Intrinsic{Sym: "jc_collections_addAll", Ret: "i32", Params: []string{"i64", "i64"}, Requires: []string{"java/util/Collection"}})
 	add("java/util/Collections", "singleton", "(Ljava/lang/Object;)Ljava/util/Set;",
 		&Intrinsic{Sym: "jc_collections_singleton_set", Ret: "i64", Params: []string{"i64"},
-			Requires: []string{"java/util/HashSet", "java/util/Set", "java/util/Collections$UnmodifiableSet", "java/util/Collections$UnmodifiableCollection"}})
+			Requires: []string{"java/util/HashMap", "java/util/HashSet", "java/util/Set", "java/util/Collections$UnmodifiableSet", "java/util/Collections$UnmodifiableCollection"}})
 	add("java/util/Collections", "singletonMap", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/util/Map;",
 		&Intrinsic{Sym: "jc_collections_singleton_map", Ret: "i64", Params: []string{"i64", "i64"},
 			Requires: []string{"java/util/HashMap", "java/util/Map", "java/util/Collections$UnmodifiableMap", "java/util/Collections$UnmodifiableSet", "java/util/Collections$UnmodifiableCollection"}})
