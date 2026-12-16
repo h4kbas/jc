@@ -9,7 +9,13 @@
 typedef struct { char name[32]; } JcProv;
 static const char *PROVIDER_NAMES[] = {
   "SUN", "SunRsaSign", "SunEC", "SunJSSE", "SunJCE", "SunJGSS",
-  "SunSASL", "XMLDSig", "SunPCSC", "JdkLDAP", "JdkSASL", "SunPKCS11"
+  "SunSASL", "XMLDSig", "SunPCSC", "JdkLDAP", "JdkSASL",
+#if defined(__APPLE__)
+  "Apple",
+#elif defined(_WIN32)
+  "SunMSCAPI",
+#endif
+  "SunPKCS11"
 };
 static JcProv *prov_of(int64_t o) { if (!o) jc_throw_null(); JcProv *p = *(JcProv **)((char *)(intptr_t)o + 8); if (!p) jc_throw_null(); return p; }
 int64_t jc_provider_named(const char *name) {

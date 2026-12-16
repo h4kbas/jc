@@ -71,6 +71,11 @@ public class SecurityCrypto {
         byte[] mo = new byte[32];
         mac.doFinal(mo, 0);
         System.out.println("mac out=" + hex(mo));
+        try {
+            Mac emptyMac = Mac.getInstance("HmacSHA256");
+            emptyMac.init(new SecretKeySpec(new byte[0], "HmacSHA256"));
+            System.out.println("mac empty=ok");
+        } catch (Exception e) { System.out.println("mac empty=" + err(e)); }
 
         // SecureRandom
         SecureRandom sr = new SecureRandom();
@@ -166,6 +171,11 @@ public class SecurityCrypto {
         v.initVerify(rpub);
         v.update("message".getBytes("UTF-8"));
         System.out.println("rsa bad=" + v.verify(mod));
+        Signature vshort = Signature.getInstance("SHA256withRSA");
+        vshort.initVerify(rpub);
+        vshort.update("message".getBytes("UTF-8"));
+        try { System.out.println("rsa short=" + vshort.verify(new byte[]{1, 2, 3})); }
+        catch (Exception e) { System.out.println("rsa short=" + err(e)); }
 
         KeyFactory rkf = KeyFactory.getInstance("RSA");
         PublicKey rpub2 = rkf.generatePublic(new X509EncodedKeySpec(rpub.getEncoded()));
@@ -191,6 +201,12 @@ public class SecurityCrypto {
         pv.initVerify(rpub);
         pv.update("pss".getBytes("UTF-8"));
         System.out.println("pss=" + pv.verify(pssSig) + " " + pssSpec.getSaltLength() + " " + pssSpec.getDigestAlgorithm() + " " + ((MGF1ParameterSpec) pssSpec.getMGFParameters()).getDigestAlgorithm());
+        Signature pvshort = Signature.getInstance("RSASSA-PSS");
+        pvshort.setParameter(pssSpec);
+        pvshort.initVerify(rpub);
+        pvshort.update("pss".getBytes("UTF-8"));
+        try { System.out.println("pss short=" + pvshort.verify(new byte[]{1, 2, 3})); }
+        catch (Exception e) { System.out.println("pss short=" + err(e)); }
 
         Cipher rsae = Cipher.getInstance("RSA/ECB/PKCS1Padding");
         rsae.init(Cipher.ENCRYPT_MODE, rpub);
@@ -220,6 +236,11 @@ public class SecurityCrypto {
         ev.initVerify(epub);
         ev.update("ec".getBytes("UTF-8"));
         System.out.println("ec ver=" + ev.verify(esig));
+        Signature evshort = Signature.getInstance("SHA256withECDSA");
+        evshort.initVerify(epub);
+        evshort.update("ec".getBytes("UTF-8"));
+        try { System.out.println("ec short=" + evshort.verify(new byte[]{1, 2, 3})); }
+        catch (Exception e) { System.out.println("ec short=" + err(e)); }
         KeyFactory ekf = KeyFactory.getInstance("EC");
         PublicKey epub2 = ekf.generatePublic(new X509EncodedKeySpec(epub.getEncoded()));
         PrivateKey epriv2 = ekf.generatePrivate(new PKCS8EncodedKeySpec(epriv.getEncoded()));

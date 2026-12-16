@@ -671,6 +671,17 @@ int32_t jc_sig_sign_into(int64_t o, int64_t arr, int32_t off, int32_t len) {
   if (off < 0 || len < src->length || off + src->length > dst->length) jc_throw_sec("java/security/SignatureException", "Output buffer too small");
   memcpy(dst->data + off, src->data, (size_t)src->length); return src->length;
 }
+static int ecdsa_sig_der_ok(const uint8_t *sig, size_t n) {
+  size_t off = 0; int tag; const uint8_t *seq; size_t seqlen;
+  if (!jc_der_read(sig, n, &off, &tag, &seq, &seqlen) || tag != 0x30 || off != n) return 0;
+  size_t p = 0; const uint8_t *v; size_t vl;
+  for (int i = 0; i < 2; i++) {
+    if (!jc_der_read(seq, seqlen, &p, &tag, &v, &vl) || tag != 0x02 || vl == 0) return 0;
+    if (v[0] & 0x80) return 0;
+    if (vl > 1 && v[0] == 0x00 && !(v[1] & 0x80)) return 0;
+  }
+  return p == seqlen;
+}
 int32_t jc_sig_verify(int64_t o, int64_t sigArr, int32_t off, int32_t len) {
   JcSig *s = sig_of(o); if (!s->initialized || s->op != 2) jc_throw_sec("java/security/SignatureException", "Signature not initialized for verification");
   jc_array *a = jc_bytes_obj(sigArr); if (len < 0) len = a->length - off;
@@ -681,13 +692,18 @@ int32_t jc_sig_verify(int64_t o, int64_t sigArr, int32_t off, int32_t len) {
   int ok = 0;
   if (s->keyType == 3) {
     br_ec_public_key pk; if (!jc_key_ec_public(k, &pk)) jc_throw_sec("java/security/InvalidKeyException", "Invalid EC public key");
+    if (!ecdsa_sig_der_ok(sig, siglen)) { sig_hash_reset(s); jc_throw_sec("java/security/SignatureException", "Invalid signature encoding"); }
     ok = (int)br_ecdsa_vrfy_asn1_get_default()(br_ec_get_default(), hash, hlen, &pk, sig, siglen);
   } else if (s->keyType == 2) {
     br_rsa_public_key pk; if (!jc_key_rsa_public(k, &pk)) jc_throw_sec("java/security/InvalidKeyException", "Invalid RSA public key");
+    size_t klen = (size_t)((k->nbits + 7) / 8); if (klen == 0) klen = k->nlen;
+    if (siglen != klen) { sig_hash_reset(s); jc_throw_sec("java/security/SignatureException", "Bad signature length"); }
     int salt = s->pssSaltLen < 0 ? jc_hash_size(s->hashAlg) : s->pssSaltLen; int mgf = s->mgfHash ? s->mgfHash : s->hashAlg;
     ok = (int)br_rsa_pss_vrfy_get_default()(sig, siglen, jc_hash_vtable(s->hashAlg), jc_hash_vtable(mgf), hash, (size_t)salt, &pk);
   } else {
     br_rsa_public_key pk; if (!jc_key_rsa_public(k, &pk)) jc_throw_sec("java/security/InvalidKeyException", "Invalid RSA public key");
+    size_t klen = (size_t)((k->nbits + 7) / 8); if (klen == 0) klen = k->nlen;
+    if (siglen != klen) { sig_hash_reset(s); jc_throw_sec("java/security/SignatureException", "Bad signature length"); }
     uint8_t got[64];
     if (br_rsa_pkcs1_vrfy_get_default()(sig, siglen, hash_oid_for(s->hashAlg), hlen, &pk, got)) ok = memcmp(got, hash, hlen) == 0;
   }
@@ -709,8 +725,10 @@ void jc_sig_setParameter(int64_t o, int64_t spec) {
 
 /* Specs / algorithm params */
 void jc_secretkeyspec_init(int64_t o, int64_t arr, int32_t off, int32_t len, int64_t algStr) {
+  if (!arr) jc_throw_sec("java/lang/IllegalArgumentException", "Empty key");
   jc_array *a = jc_bytes_obj(arr); if (len < 0) len = a->length - off;
   if (off < 0 || len < 0 || off + len > a->length) jc_throw_aioobe();
+  if (len == 0) jc_throw_sec("java/lang/IllegalArgumentException", "Empty key");
   char *alg = jc_utf8(algStr); JcKey *k = key_new(JC_KEY_SECRET);
   k->secret = dupbytes((const uint8_t *)a->data + off, (size_t)len); k->secret_len = (size_t)len;
   snprintf(k->alg, sizeof k->alg, "%s", alg ? alg : "");
