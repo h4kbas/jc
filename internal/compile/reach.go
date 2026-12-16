@@ -100,6 +100,21 @@ func (w *World) Reachable(entry *MethodInfo) error {
 					addInit(ci)
 				}
 			}
+		case "fieldVarHandle", "staticFieldVarHandle", "arrayVarHandle":
+			if plan.ClassA != "" {
+				w.mustClass(plan.ClassA)
+			}
+			if plan.ClassB != "" {
+				w.mustClass(plan.ClassB)
+			}
+			for _, c := range []string{"java/lang/invoke/VarHandle", "java/lang/Boolean",
+				"java/lang/Byte", "java/lang/Character", "java/lang/Short",
+				"java/lang/Integer", "java/lang/Long", "java/lang/Float", "java/lang/Double"} {
+				w.mustClass(c)
+			}
+			if plan.Kind == "fieldVarHandle" || plan.Kind == "staticFieldVarHandle" {
+				w.StrID(plan.Site.Name)
+			}
 		case "invoke":
 			owner, name, desc := plan.HandleOwn, plan.HandleName, plan.HandleDesc
 			if plan.HandleKind == 8 {
@@ -584,6 +599,44 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						case "jc_chm_computeIfPresent", "jc_chm_compute", "jc_chm_merge":
 							addImpls("apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")
 							w.mustClass("java/util/function/BiFunction")
+						case "jc_aarray_update":
+							addImpls("applyAsInt", "(I)I")
+							addImpls("applyAsLong", "(J)J")
+							addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
+							w.mustClass("java/util/function/IntUnaryOperator")
+							w.mustClass("java/util/function/LongUnaryOperator")
+							w.mustClass("java/util/function/UnaryOperator")
+						case "jc_aarray_accumulate":
+							addImpls("applyAsInt", "(II)I")
+							addImpls("applyAsLong", "(JJ)J")
+							addImpls("apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")
+							w.mustClass("java/util/function/IntBinaryOperator")
+							w.mustClass("java/util/function/LongBinaryOperator")
+							w.mustClass("java/util/function/BinaryOperator")
+						case "jc_longaccum_accumulate":
+							addImpls("applyAsLong", "(JJ)J")
+							w.mustClass("java/util/function/LongBinaryOperator")
+						case "jc_doubleaccum_accumulate":
+							addImpls("applyAsDouble", "(DD)D")
+							w.mustClass("java/util/function/DoubleBinaryOperator")
+						case "jc_fieldupd_getAndUpdate_int", "jc_fieldupd_updateAndGet_int":
+							addImpls("applyAsInt", "(I)I")
+							w.mustClass("java/util/function/IntUnaryOperator")
+						case "jc_fieldupd_getAndAccumulate_int", "jc_fieldupd_accumulateAndGet_int":
+							addImpls("applyAsInt", "(II)I")
+							w.mustClass("java/util/function/IntBinaryOperator")
+						case "jc_fieldupd_getAndUpdate_long", "jc_fieldupd_updateAndGet_long":
+							addImpls("applyAsLong", "(J)J")
+							w.mustClass("java/util/function/LongUnaryOperator")
+						case "jc_fieldupd_getAndAccumulate_long", "jc_fieldupd_accumulateAndGet_long":
+							addImpls("applyAsLong", "(JJ)J")
+							w.mustClass("java/util/function/LongBinaryOperator")
+						case "jc_fieldupd_getAndUpdate_ref", "jc_fieldupd_updateAndGet_ref":
+							addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
+							w.mustClass("java/util/function/UnaryOperator")
+						case "jc_fieldupd_getAndAccumulate_ref", "jc_fieldupd_accumulateAndGet_ref":
+							addImpls("apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")
+							w.mustClass("java/util/function/BinaryOperator")
 						case "jc_barrier_init_action":
 							addImpls("run", "()V")
 							w.mustClass("java/lang/Runnable")

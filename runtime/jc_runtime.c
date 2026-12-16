@@ -4357,6 +4357,13 @@ int64_t jc_obj_toString(int64_t o) {
       strcmp(obj->klass->name, "java/time/ZoneOffset") == 0) {
     return jc_zone_get_id(o);
   }
+  if (strcmp(obj->klass->name, "java/util/concurrent/atomic/AtomicIntegerArray") == 0) return jc_aarray_toString(o, 0);
+  if (strcmp(obj->klass->name, "java/util/concurrent/atomic/AtomicLongArray") == 0) return jc_aarray_toString(o, 1);
+  if (strcmp(obj->klass->name, "java/util/concurrent/atomic/AtomicReferenceArray") == 0) return jc_aarray_toString(o, 2);
+  if (strcmp(obj->klass->name, "java/util/concurrent/atomic/LongAdder") == 0) return jc_longadder_toString(o);
+  if (strcmp(obj->klass->name, "java/util/concurrent/atomic/DoubleAdder") == 0) return jc_doubleadder_toString(o);
+  if (strcmp(obj->klass->name, "java/util/concurrent/atomic/LongAccumulator") == 0) return jc_longaccum_toString(o);
+  if (strcmp(obj->klass->name, "java/util/concurrent/atomic/DoubleAccumulator") == 0) return jc_doubleaccum_toString(o);
   if (strcmp(obj->klass->name, "java/nio/file/Path") == 0) return jc_path_toString(o);
   if (strcmp(obj->klass->name, "java/nio/file/attribute/FileTime") == 0) return jc_filetime_toString(o);
   if (strcmp(obj->klass->name, "java/nio/file/attribute/UserPrincipal") == 0 ||
