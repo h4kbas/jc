@@ -57,6 +57,20 @@ public class MathEdgeCases {
         printBI("biDivRem2", qr[1]);
         printMsg("biShort", BigInteger.valueOf(1234567890123L).shortValue() + " "
                 + BigInteger.valueOf(1234567890123L).byteValue());
+        printMsg("biExact", new BigInteger("127").byteValueExact() + " "
+                + new BigInteger("-128").byteValueExact() + " "
+                + new BigInteger("32767").shortValueExact() + " "
+                + new BigInteger("-32768").shortValueExact());
+        try { new BigInteger("128").byteValueExact(); }
+        catch (ArithmeticException e) { System.out.println("biByteExact=caught"); }
+        try { new BigInteger("32768").shortValueExact(); }
+        catch (ArithmeticException e) { System.out.println("biShortExact=caught"); }
+        try { new BigInteger("4294967296").byteValueExact(); }
+        catch (ArithmeticException e) { System.out.println("biByteExactWrap=caught"); }
+        try { new BigInteger("4294967296").shortValueExact(); }
+        catch (ArithmeticException e) { System.out.println("biShortExactWrap=caught"); }
+        try { new BigInteger("2147483648").intValueExact(); }
+        catch (ArithmeticException e) { System.out.println("biIntExact=caught"); }
 
         // BigInteger bit operations
         BigInteger neg5 = new BigInteger("-5");
@@ -87,6 +101,13 @@ public class MathEdgeCases {
         printBD("bdPlain", new BigDecimal("1E+3"));
         printMsg("bdToPlain", new BigDecimal("1E+3").toPlainString());
         printMsg("bdToEng", new BigDecimal("12345E-8").toEngineeringString());
+        printMsg("bdToEngZeroPos", new BigDecimal("0E+4").toEngineeringString());
+        printMsg("bdToEngZero3", new BigDecimal("0E+3").toEngineeringString());
+        printMsg("bdToEngZero2", new BigDecimal("0E+2").toEngineeringString());
+        printMsg("bdToEngZeroNeg", new BigDecimal("0E-10").toEngineeringString());
+        printMsg("bdToEngZeroNeg2", new BigDecimal("0E-11").toEngineeringString());
+        printMsg("bdToEngZero12", new BigDecimal("0E-12").toEngineeringString());
+        printMsg("bdToEngZeroPlain", new BigDecimal("0.00").toEngineeringString());
         printBD("bdValueOf", BigDecimal.valueOf(12345L, 2));
         printBD("bdValueOfD", BigDecimal.valueOf(0.1));
         printBD("bdNewD", new BigDecimal(0.1));
@@ -153,6 +174,9 @@ public class MathEdgeCases {
         printBD("bdPow0", new BigDecimal("1.20").pow(0));
         printBD("bdPow2", new BigDecimal("1.20").pow(2));
         printBD("bdPowMC", new BigDecimal("1.20").pow(2, new MathContext(2)));
+        printBD("bdPowMC5", new BigDecimal("1.20").pow(5, new MathContext(3, RoundingMode.HALF_EVEN)));
+        printBD("bdPowMCNeg5", new BigDecimal("-1.20").pow(5, new MathContext(3, RoundingMode.HALF_EVEN)));
+        printBD("bdPowMCNegExp", new BigDecimal("2").pow(-3, new MathContext(5)));
         printBD("bdSqrt2", new BigDecimal("2").sqrt(new MathContext(10)));
         printBD("bdSqrt3down", new BigDecimal("3").sqrt(new MathContext(5, RoundingMode.DOWN)));
         printBD("bdSqrt4", new BigDecimal("4.00").sqrt(new MathContext(5)));
@@ -170,6 +194,19 @@ public class MathEdgeCases {
                 + new BigDecimal("0.1").floatValue());
         printMsg("bdHash", new BigDecimal("123.4500").hashCode() + " "
                 + new BigDecimal("0.00").hashCode());
+        printMsg("bdExactOk", new BigDecimal("-128").byteValueExact() + " "
+                + new BigDecimal("32767").shortValueExact() + " "
+                + new BigDecimal("-2147483648").intValueExact());
+        try { new BigDecimal("128").byteValueExact(); }
+        catch (ArithmeticException e) { System.out.println("bdByteExact=caught"); }
+        try { new BigDecimal("32768").shortValueExact(); }
+        catch (ArithmeticException e) { System.out.println("bdShortExact=caught"); }
+        try { new BigDecimal("18446744073709551616").intValueExact(); }
+        catch (ArithmeticException e) { System.out.println("bdIntExactWrap=caught"); }
+        try { new BigDecimal("18446744073709551616").shortValueExact(); }
+        catch (ArithmeticException e) { System.out.println("bdShortExactWrap=caught"); }
+        try { new BigDecimal("18446744073709551616").byteValueExact(); }
+        catch (ArithmeticException e) { System.out.println("bdByteExactWrap=caught"); }
 
         // errors
         try { new BigInteger("12z"); } catch (NumberFormatException e) { System.out.println("biBadParse=caught"); }

@@ -1139,14 +1139,12 @@ int64_t jc_bigint_longValueExact(int64_t o) {
   return jc_bigint_longValue(o);
 }
 int32_t jc_bigint_shortValueExact(int64_t o) {
-  int32_t v = jc_bigint_intValue(o);
-  if (v < -32768 || v > 32767) throw_arith("BigInteger out of short range");
-  return v;
+  if (jc_bigint_bitLength(o) > 15) throw_arith("BigInteger out of short range");
+  return jc_bigint_intValue(o);
 }
 int32_t jc_bigint_byteValueExact(int64_t o) {
-  int32_t v = jc_bigint_intValue(o);
-  if (v < -128 || v > 127) throw_arith("BigInteger out of byte range");
-  return v;
+  if (jc_bigint_bitLength(o) > 7) throw_arith("BigInteger out of byte range");
+  return jc_bigint_intValue(o);
 }
 
 int64_t jc_bigint_min(int64_t a, int64_t b) { return big_cmp_signed(big_of(a), big_of(b)) <= 0 ? a : b; }
@@ -1352,12 +1350,6 @@ int64_t jc_bigdec_toPlainString(int64_t o) {
   return jc_string_from_utf8(buf, p);
 }
 
-static int64_t floor_div3(int64_t v) {
-  int64_t q = v / 3;
-  if (v < 0 && v % 3 != 0) q--;
-  return q;
-}
-
 int64_t jc_bigdec_toEngineeringString(int64_t o) {
   JcBigDec *d = dec_of(o);
   char *digits = big_to_cstr(d->u);
@@ -1367,13 +1359,24 @@ int64_t jc_bigdec_toEngineeringString(int64_t o) {
   int64_t adj = (int64_t)len - 1 - (int64_t)d->scale;
   int sci = (d->scale < 0) || (adj < -6);
   if (!sci) return jc_bigdec_toString(o);
-  if (d->u->sign == 0) return jc_bigdec_toString(o);
-  int64_t eng = floor_div3(adj) * 3;
-  int lead = (int)(adj - eng) + 1; /* 1..3 digits before decimal */
+  int64_t sig = adj % 3;
+  if (sig < 0) sig += 3;
+  int64_t adjusted = adj - sig; /* multiple of 3 */
+  int lead = (int)sig + 1;      /* 1..3 digits before decimal */
   char *buf = (char *)GC_MALLOC((size_t)len + 64);
   int p = 0;
   if (neg) buf[p++] = '-';
-  if (len <= lead) {
+  if (d->u->sign == 0) {
+    if (lead == 1) {
+      buf[p++] = '0';
+    } else {
+      buf[p++] = '0';
+      buf[p++] = '.';
+      if (lead == 2) buf[p++] = '0';
+      buf[p++] = '0';
+      adjusted += 3;
+    }
+  } else if (len <= lead) {
     for (int i = 0; i < len; i++) buf[p++] = dg[i];
     for (int i = len; i < lead; i++) buf[p++] = '0';
   } else {
@@ -1381,10 +1384,10 @@ int64_t jc_bigdec_toEngineeringString(int64_t o) {
     buf[p++] = '.';
     for (int i = lead; i < len; i++) buf[p++] = dg[i];
   }
-  if (eng != 0) {
+  if (adjusted != 0) {
     buf[p++] = 'E';
-    if (eng >= 0) buf[p++] = '+';
-    p += snprintf(buf + p, (size_t)len + 64 - (size_t)p, "%lld", (long long)eng);
+    if (adjusted > 0) buf[p++] = '+';
+    p += snprintf(buf + p, (size_t)len + 64 - (size_t)p, "%lld", (long long)adjusted);
   }
   return jc_string_from_utf8(buf, p);
 }
@@ -1637,20 +1640,29 @@ static int64_t dec_adjusted_ratio(JcBigDec *a, JcBigDec *b) {
   return exp0;
 }
 
-int64_t jc_bigdec_divide_mc(int64_t o, int64_t other, int64_t mc) {
-  JcBigDec *a = dec_of(o), *b = dec_of(other);
-  JcMathContext *m = mc_of(mc);
+static JcBigDec *dec_divide_ctx(JcBigDec *a, JcBigDec *b, int32_t precision, int32_t mode) {
   if (b->u->sign == 0) throw_arith("Division by zero");
-  if (m->precision <= 0) return jc_bigdec_divide_exact(o, other);
+  if (precision <= 0) {
+    int ok = 0;
+    JcBigDec *r = dec_exact_divide(a, b, &ok);
+    if (!ok) throw_arith("Non-terminating decimal expansion; no exact representable decimal result.");
+    return r;
+  }
   int ok = 0;
   JcBigDec *ex = dec_exact_divide(a, b, &ok);
   if (ok) {
-    if (big_digits10(ex->u) <= m->precision) return make_dec(ex);
-    return make_dec(dec_round_mc(ex, m->precision, m->mode));
+    if (big_digits10(ex->u) <= precision) return ex;
+    return dec_round_mc(ex, precision, mode);
   }
   int64_t adj = dec_adjusted_ratio(a, b);
-  int64_t targetScale = (int64_t)m->precision - 1 - adj;
-  return make_dec(dec_divide_scale(a, b, targetScale, m->mode));
+  int64_t targetScale = (int64_t)precision - 1 - adj;
+  return dec_divide_scale(a, b, targetScale, mode);
+}
+
+int64_t jc_bigdec_divide_mc(int64_t o, int64_t other, int64_t mc) {
+  JcBigDec *a = dec_of(o), *b = dec_of(other);
+  JcMathContext *m = mc_of(mc);
+  return make_dec(dec_divide_ctx(a, b, m->precision, m->mode));
 }
 
 static JcBigDec *dec_div_int(JcBigDec *a, JcBigDec *b) {
@@ -1752,25 +1764,39 @@ int64_t jc_bigdec_pow(int64_t o, int32_t n) {
 }
 
 int64_t jc_bigdec_pow_mc(int64_t o, int32_t n, int64_t mc) {
-  if (n < 0 || n > 999999999) throw_arith("Invalid operation");
   JcBigDec *a = dec_of(o);
   JcMathContext *m = mc_of(mc);
+  if (m->precision == 0) return jc_bigdec_pow(o, n);
+  if (n < -999999999 || n > 999999999) throw_arith("Invalid operation");
   if (n == 0) return make_dec_u(big_from_i64(1), 0);
-  JcBigDec *res = dec_new(big_from_i64(1), 0);
-  JcBigDec *base = dec_new(big_clone(a->u), a->scale);
-  int e = n;
-  while (e > 0) {
-    if (e & 1) {
-      res = dec_new(big_mul_signed(res->u, base->u), (int64_t)res->scale + base->scale);
-      res = dec_round_mc(res, m->precision, m->mode);
+  uint32_t mag = (uint32_t)(n < 0 ? -n : n);
+  int elength = 1;
+  for (uint32_t t = mag; t >= 10; t /= 10) elength++;
+  if (elength > m->precision) throw_arith("Invalid operation");
+  int32_t workp = m->precision + elength + 1;
+  int32_t workmode = m->mode;
+  JcBigDec *lhs = dec_new(big_clone(a->u), a->scale);
+  JcBigDec *acc = dec_new(big_from_i64(1), 0);
+  int seenbit = 0;
+  for (int i = 1;; i++) {
+    mag <<= 1;
+    if ((mag & 0x80000000u) != 0) {
+      seenbit = 1;
+      acc = dec_new(big_mul_signed(acc->u, lhs->u), (int64_t)acc->scale + lhs->scale);
+      acc = dec_round_mc(acc, workp, workmode);
     }
-    e >>= 1;
-    if (e) {
-      base = dec_new(big_mul_signed(base->u, base->u), (int64_t)base->scale + base->scale);
-      base = dec_round_mc(base, m->precision, m->mode);
+    if (i == 31) break;
+    if (seenbit) {
+      acc = dec_new(big_mul_signed(acc->u, acc->u), (int64_t)acc->scale + acc->scale);
+      acc = dec_round_mc(acc, workp, workmode);
     }
   }
-  return make_dec(res);
+  if (n < 0) {
+    JcBigDec *one = dec_new(big_from_i64(1), 0);
+    acc = dec_divide_ctx(one, acc, workp, workmode);
+  }
+  acc = dec_round_mc(acc, m->precision, m->mode);
+  return make_dec(acc);
 }
 
 static JcBigDec *dec_sqrt(JcBigDec *a, int64_t mco) {
@@ -2016,24 +2042,16 @@ int32_t jc_bigdec_shortValue(int64_t o) { return (int16_t)jc_bigdec_intValue(o);
 int32_t jc_bigdec_byteValue(int64_t o) { return (int8_t)jc_bigdec_intValue(o); }
 
 int32_t jc_bigdec_intValueExact(int64_t o) {
-  int64_t v = jc_bigint_longValue(jc_bigdec_toBigIntegerExact(o));
-  if (v < INT_MIN || v > INT_MAX) throw_arith("Overflow");
-  return (int32_t)v;
+  return jc_bigint_intValueExact(jc_bigdec_toBigIntegerExact(o));
 }
 int64_t jc_bigdec_longValueExact(int64_t o) {
-  int64_t bi = jc_bigdec_toBigIntegerExact(o);
-  if (jc_bigint_bitLength(bi) > 63) throw_arith("Overflow");
-  return jc_bigint_longValue(bi);
+  return jc_bigint_longValueExact(jc_bigdec_toBigIntegerExact(o));
 }
 int32_t jc_bigdec_shortValueExact(int64_t o) {
-  int64_t v = jc_bigint_longValue(jc_bigdec_toBigIntegerExact(o));
-  if (v < -32768 || v > 32767) throw_arith("Overflow");
-  return (int32_t)v;
+  return jc_bigint_shortValueExact(jc_bigdec_toBigIntegerExact(o));
 }
 int32_t jc_bigdec_byteValueExact(int64_t o) {
-  int64_t v = jc_bigint_longValue(jc_bigdec_toBigIntegerExact(o));
-  if (v < -128 || v > 127) throw_arith("Overflow");
-  return (int32_t)v;
+  return jc_bigint_byteValueExact(jc_bigdec_toBigIntegerExact(o));
 }
 
 int64_t jc_bigdec_valueOf(long long v) { return make_dec(dec_from_i64((int64_t)v)); }
