@@ -359,8 +359,8 @@ The C ABI layer (`runtime/jc_abi.h`) classifies scalar, aggregate and varargs
 calls for all target ABIs and provides register/stack call trampolines on
 x86_64 (System V and Windows), ARM64 (AAPCS64/Apple) and RISC-V. Generated functions
 emit unwind tables (`uwtable`, SEH on Windows) and 16-byte stack alignment;
-the runtime uses per-platform TLS and signal-based collector safepoints with
-method/backedge polls.
+the runtime uses per-platform TLS and signal-based safepoints with
+method/backedge polls (Boehm GC keeps its own stop-the-world pass).
 
 The corpus gate is target-aware: `JC_TARGET=<triple> go test ./internal/e2e
 -run TestCorpus` cross-builds every corpus program for that triple and checks

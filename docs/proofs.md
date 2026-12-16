@@ -817,9 +817,11 @@ x64 uses SEH `.pdata` records, and the runtime uses `<platform>_thread`/
 `__declspec(thread)` TLS (initial-exec on ELF) for frames, pending exceptions,
 thread identity and TLABs. Generated methods poll `jc_safepoint_poll` at entry
 and loop backedges; `jc_safepoint_begin/end` stops registered threads with a
-collision-free POSIX signal (falling back to cooperative polling on Windows),
-and `System.gc()` brackets collection with a safepoint. `SIGPIPE` is ignored
-after runtime init so closed-socket writes surface as Java IO errors.
+collision-free POSIX signal (falling back to cooperative polling on Windows).
+`System.gc()` relies on Boehm GC's own stop-the-world pass rather than an
+asynchronous signal safepoint, since a thread parked inside the collector
+lock would deadlock collection. `SIGPIPE` is ignored after runtime init so
+closed-socket writes surface as Java IO errors.
 
 ```
 $ go test ./internal/e2e -run '^(TestPlatformABI|TestSafepointGC)$' -count=1 -v

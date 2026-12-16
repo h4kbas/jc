@@ -33,8 +33,8 @@ func TestPlatformABI(t *testing.T) {
 	}
 }
 
-// TestSafepointGC exercises safepoint signal suspension while Java threads are
-// running and the main thread triggers System.gc(), comparing with HotSpot.
+// TestSafepointGC runs Java workers allocating while the main thread triggers
+// System.gc(), checking that concurrent collection completes like HotSpot.
 func TestSafepointGC(t *testing.T) {
 	need(t, "javac", "java")
 	jc := buildJC(t)

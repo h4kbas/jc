@@ -573,11 +573,18 @@ int jc_abi_classify(jc_abi_platform platform,
 
 /* ---------------------------------------------------------- assembly shims */
 
+#if defined(__APPLE__)
+/* Mach-O prefixes C symbols with an underscore; ELF does not. */
+#define JC_ABI_RAW_SYM "_jc_abi_call_raw"
+#else
+#define JC_ABI_RAW_SYM "jc_abi_call_raw"
+#endif
+
 #if defined(__x86_64__) && !defined(_WIN32)
 __asm__(
     ".text\n"
-    ".globl jc_abi_call_raw\n"
-    "jc_abi_call_raw:\n"
+    ".globl " JC_ABI_RAW_SYM "\n"
+    JC_ABI_RAW_SYM ":\n"
     ".cfi_startproc\n"
     "  pushq %rbp\n"
     ".cfi_def_cfa_offset 16\n"
@@ -679,8 +686,8 @@ __asm__(
 #elif defined(__aarch64__) && !defined(_WIN32)
 __asm__(
     ".text\n"
-    ".globl jc_abi_call_raw\n"
-    "jc_abi_call_raw:\n"
+    ".globl " JC_ABI_RAW_SYM "\n"
+    JC_ABI_RAW_SYM ":\n"
     ".cfi_startproc\n"
     "  stp x29, x30, [sp, #-16]!\n"
     ".cfi_def_cfa_offset 16\n"
@@ -742,8 +749,8 @@ __asm__(
 #elif defined(__riscv) && __riscv_xlen == 64
 __asm__(
     ".text\n"
-    ".globl jc_abi_call_raw\n"
-    "jc_abi_call_raw:\n"
+    ".globl " JC_ABI_RAW_SYM "\n"
+    JC_ABI_RAW_SYM ":\n"
     ".cfi_startproc\n"
     "  addi sp, sp, -32\n"
     ".cfi_def_cfa_offset 32\n"
