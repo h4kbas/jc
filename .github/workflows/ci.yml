@@ -27,6 +27,13 @@ jobs:
       - name: install toolchain (linux)
         if: runner.os == 'Linux'
         run: |
+          # Hosted runner images may ship a third-party Microsoft apt repository
+          # that can return 403; llvm/clang/libgc come from Ubuntu's archive.
+          for f in /etc/apt/sources.list.d/*; do
+            if [ -f "$f" ] && grep -qi 'packages.microsoft.com' "$f"; then
+              sudo rm -f "$f"
+            fi
+          done
           sudo apt-get update
           sudo apt-get install -y llvm clang libgc-dev
           echo "$(llvm-config --bindir)" >> "$GITHUB_PATH"
@@ -84,6 +91,13 @@ jobs:
 
       - name: install toolchain
         run: |
+          # Hosted runner images may ship a third-party Microsoft apt repository
+          # that can return 403; llvm/clang/libgc come from Ubuntu's archive.
+          for f in /etc/apt/sources.list.d/*; do
+            if [ -f "$f" ] && grep -qi 'packages.microsoft.com' "$f"; then
+              sudo rm -f "$f"
+            fi
+          done
           sudo apt-get update
           sudo apt-get install -y llvm clang libgc-dev
           echo "$(llvm-config --bindir)" >> "$GITHUB_PATH"
