@@ -34,6 +34,7 @@ fallback that makes 100% coverage achievable.
 | Stream/reader breadth | done (W3: piped streams/readers/writers, pushback, `SequenceInputStream`, `LineNumberReader`, `StreamTokenizer`, filter streams, buffered/string/data complete APIs, `PrintStream`/`PrintWriter`/`Reader`/`Writer` complete surfaces) |
 | `String.format`/`printf` | done (W4 starter: `Formatter` subset) |
 | Collections breadth, `Optional`, text APIs | done (W4: list/map/set/deque views, `Collections` utilities, `TreeMap`/`TreeSet`/`LinkedList`/`ArrayDeque`, `String.split/matches/replaceAll/join`, `StringBuilder` editing, `Arrays.asList/toString/copyOf`, boxed compares) |
+| Remaining collections | done (W4: `BitSet`, `EnumMap`/`EnumSet`, `WeakHashMap` with GC-cleared weak keys, `IdentityHashMap` identity keys, `LinkedHashMap` access order + `removeEldestEntry`, `ArrayDeque` edge cases, unmodifiable/synchronized wrappers incl. sorted/navigable views) |
 | Big-number arithmetic | done (W4: `BigInteger` parse/format/radix/bytes, arithmetic, `modPow`/`modInverse`/`gcd`, bit operations; `BigDecimal` `MathContext`/`precision`/`ulp`/`pow`/`sqrt`/`divideAndRemainder` and rounding edge cases) |
 | Streams and priority queue | done (W4: eager `Stream`/`IntStream` subset, `Collectors`, `PriorityQueue`) |
 | Date and number text | done (W4: `java.util.Date`, `TimeZone`, `SimpleDateFormat` format/parse, `DecimalFormat`/`NumberFormat`, Formatter `%t`) |

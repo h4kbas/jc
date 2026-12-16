@@ -61,6 +61,25 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 	}
 
+	ensureAllClassInit := func() {
+		for _, n := range w.Order {
+			c := w.Classes[n]
+			if c.CF != nil {
+				addInit(c)
+			}
+		}
+	}
+
+	hookCollectionIntrinsic := func(sym string) {
+		if strings.HasPrefix(sym, "jc_enumset_") || strings.HasPrefix(sym, "jc_enummap_") {
+			ensureAllClassInit()
+		}
+		if strings.HasPrefix(sym, "jc_map_") {
+			addImpls("removeEldestEntry", "(Ljava/util/Map$Entry;)Z")
+			w.mustClass("java/util/Map$Entry")
+		}
+	}
+
 	markConstantPlan := func(plan *constantBootstrapPlan) {
 		switch plan.Kind {
 		case "primitiveClass":
@@ -82,6 +101,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				for _, req := range intr.Requires {
 					w.mustClass(req)
 				}
+				hookCollectionIntrinsic(intr.Sym)
 				if strings.HasPrefix(intr.Sym, "jc_reflect_") {
 					w.reflection = true
 				}
@@ -195,6 +215,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						continue
 					}
 					if intr := w.intrinsicFor(owner, name, desc); intr != nil {
+						hookCollectionIntrinsic(intr.Sym)
 						if strings.HasPrefix(intr.Sym, "jc_reflect_") {
 							w.reflection = true
 						}
