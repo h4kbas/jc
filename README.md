@@ -253,14 +253,16 @@ Implemented as runtime intrinsics today:
 - `java.util.concurrent` subset: atomics, `ReentrantLock`/`ReadWriteLock`,
   `Semaphore`, `CyclicBarrier`, `Condition`, `ArrayBlockingQueue`/
   `LinkedBlockingQueue`, `LinkedBlockingDeque`, `PriorityBlockingQueue`,
-  `SynchronousQueue`, `ConcurrentHashMap` compute family, failed
+  `SynchronousQueue`, `ConcurrentHashMap` compute family and bulk
+  forEach/search/reduce operations, failed
   `CompletableFuture` stages (`exceptionally`, `handle`, `whenComplete`),
   `ThreadLocal`, `TimeUnit`, `ConcurrentHashMap`, `ConcurrentLinkedQueue`,
   `Executors` pools, `ExecutorService`, `Future`, `Callable`,
   `CountDownLatch`, `CompletableFuture` chains, `Phaser`, `Exchanger`,
   `LinkedTransferQueue`, `DelayQueue`, `ConcurrentSkipListMap`/`Set`,
-  `CopyOnWriteArrayList`/`Set`, `ScheduledExecutorService` and
-  `ExecutorCompletionService`
+  `CopyOnWriteArrayList`/`Set`, `ScheduledExecutorService`,
+  `ExecutorCompletionService`, and `ForkJoinPool`/`ForkJoinTask`/
+  `RecursiveTask`/`RecursiveAction` (including `commonPool()`)
 - Classpath resources (embedded at compile time from the classpath entries),
   `Class.getResourceAsStream`, `ClassLoader.getResourceAsStream`,
   `java.util.Properties`, and `java.util.ServiceLoader` from
@@ -452,10 +454,9 @@ as per-target workflow artifacts.
 - Monitors live in a runtime side table keyed by object address; `synchronized`
   blocks and methods, `wait`/`notify` and cross-thread locking work. Executors,
   futures, `CompletableFuture` chains and `CountDownLatch` exist, as do
-  atomics, `ReentrantLock`/`ReadWriteLock`, `ThreadLocal`, `ConcurrentHashMap`
-  and `ConcurrentLinkedQueue`, plus `Semaphore`, `CyclicBarrier`, `Condition`
-  and the blocking queues/deques. `ForkJoinPool` and `ConcurrentHashMap` bulk
-  methods do not. Parallel streams are accepted but evaluated eagerly on one
+  atomics, `ReentrantLock`/`ReadWriteLock`, `ThreadLocal`, `ConcurrentHashMap`,
+  `ConcurrentLinkedQueue`, `ForkJoinPool`/`ForkJoinTask` and the blocking
+  queues/deques. Parallel streams are accepted but evaluated eagerly on one
   thread (results match the JVM).
 - The native containers are approximations: `TreeMap` range views are snapshot
   copies (writes through a view do not update the backing map),

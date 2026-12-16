@@ -1786,6 +1786,15 @@ int32_t jc_reflect_call_obj0(jc_class *cls, int64_t obj, const char *name,
   return 1;
 }
 
+int32_t jc_reflect_call_void0(jc_class *cls, int64_t obj, const char *name,
+                              const char *desc) {
+  if (cls == NULL || obj == 0) return 0;
+  void *fn = lookup_method_fn(cls, name, desc, 1, 0);
+  if (fn == NULL) return 0;
+  ((void (*)(int64_t))fn)(obj);
+  return 1;
+}
+
 int32_t jc_reflect_call_obj1_on(jc_class *cls, int64_t obj, const char *name,
                                 const char *desc, int64_t arg, int64_t *out) {
   if (cls == NULL || obj == 0) return 0;

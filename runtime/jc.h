@@ -813,6 +813,7 @@ void jc_map_forEach(int64_t m, int64_t fn);
 void jc_map_replaceAll(int64_t m, int64_t fn);
 int64_t jc_map_search(int64_t m, int64_t fn);
 int64_t jc_map_search_threshold(int64_t m, int64_t threshold, int64_t fn);
+int64_t jc_map_entry_new(int64_t m, int64_t k, int64_t v);
 int32_t jc_map_contains_value(int64_t m, int64_t v);
 int64_t jc_map_put_all(int64_t m, int64_t other);
 int32_t jc_map_remove_kv(int64_t m, int64_t k, int64_t v);
@@ -1601,6 +1602,70 @@ int64_t jc_chm_merge(int64_t m, int64_t k, int64_t v, int64_t fn);
 int64_t jc_chm_keySet(int64_t m);
 int64_t jc_chm_entrySet(int64_t m);
 int64_t jc_chm_values(int64_t m);
+
+/* ConcurrentHashMap bulk operations */
+void jc_chm_forEach(int64_t m, int64_t threshold, int64_t fn);
+void jc_chm_forEachTransform(int64_t m, int64_t threshold, int64_t transformer, int64_t action);
+void jc_chm_forEachKey(int64_t m, int64_t threshold, int64_t fn);
+void jc_chm_forEachKeyTransform(int64_t m, int64_t threshold, int64_t transformer, int64_t action);
+void jc_chm_forEachValue(int64_t m, int64_t threshold, int64_t fn);
+void jc_chm_forEachValueTransform(int64_t m, int64_t threshold, int64_t transformer, int64_t action);
+void jc_chm_forEachEntry(int64_t m, int64_t threshold, int64_t fn);
+void jc_chm_forEachEntryTransform(int64_t m, int64_t threshold, int64_t transformer, int64_t action);
+int64_t jc_chm_search(int64_t m, int64_t threshold, int64_t fn);
+int64_t jc_chm_searchKeys(int64_t m, int64_t threshold, int64_t fn);
+int64_t jc_chm_searchValues(int64_t m, int64_t threshold, int64_t fn);
+int64_t jc_chm_searchEntries(int64_t m, int64_t threshold, int64_t fn);
+int64_t jc_chm_reduce(int64_t m, int64_t threshold, int64_t transformer, int64_t reducer);
+int64_t jc_chm_reduceKeys(int64_t m, int64_t threshold, int64_t transformer, int64_t reducer);
+int64_t jc_chm_reduceKeysDirect(int64_t m, int64_t threshold, int64_t reducer);
+int64_t jc_chm_reduceValues(int64_t m, int64_t threshold, int64_t transformer, int64_t reducer);
+int64_t jc_chm_reduceValuesDirect(int64_t m, int64_t threshold, int64_t reducer);
+int64_t jc_chm_reduceEntries(int64_t m, int64_t threshold, int64_t transformer, int64_t reducer);
+int64_t jc_chm_reduceEntriesDirect(int64_t m, int64_t threshold, int64_t reducer);
+int32_t jc_chm_reduceToIntPairs(int64_t m, int64_t threshold, int64_t fn, int32_t basis, int64_t reducer);
+int32_t jc_chm_reduceToIntKeys(int64_t m, int64_t threshold, int64_t fn, int32_t basis, int64_t reducer);
+int32_t jc_chm_reduceToIntValues(int64_t m, int64_t threshold, int64_t fn, int32_t basis, int64_t reducer);
+int32_t jc_chm_reduceToIntEntries(int64_t m, int64_t threshold, int64_t fn, int32_t basis, int64_t reducer);
+int64_t jc_chm_reduceToLongPairs(int64_t m, int64_t threshold, int64_t fn, int64_t basis, int64_t reducer);
+int64_t jc_chm_reduceToLongKeys(int64_t m, int64_t threshold, int64_t fn, int64_t basis, int64_t reducer);
+int64_t jc_chm_reduceToLongValues(int64_t m, int64_t threshold, int64_t fn, int64_t basis, int64_t reducer);
+int64_t jc_chm_reduceToLongEntries(int64_t m, int64_t threshold, int64_t fn, int64_t basis, int64_t reducer);
+int64_t jc_chm_reduceToDoublePairs(int64_t m, int64_t threshold, int64_t fn, int64_t basis, int64_t reducer);
+int64_t jc_chm_reduceToDoubleKeys(int64_t m, int64_t threshold, int64_t fn, int64_t basis, int64_t reducer);
+int64_t jc_chm_reduceToDoubleValues(int64_t m, int64_t threshold, int64_t fn, int64_t basis, int64_t reducer);
+int64_t jc_chm_reduceToDoubleEntries(int64_t m, int64_t threshold, int64_t fn, int64_t basis, int64_t reducer);
+
+/* ForkJoinPool / ForkJoinTask */
+int64_t jc_fj_commonPool(void);
+void jc_fj_pool_init(int64_t o, int32_t parallelism);
+void jc_fj_pool_init_full(int64_t o, int32_t parallelism, int64_t factory, int64_t handler, int32_t async_mode);
+void jc_fj_pool_init_full9(int64_t o, int32_t parallelism, int64_t factory, int64_t handler, int32_t async_mode, int32_t min_runnable, int64_t spare_factory, int32_t max_spares, int64_t keep_alive, int64_t unit);
+int64_t jc_fj_fork(int64_t task);
+int64_t jc_fj_join(int64_t task);
+void jc_fj_quietlyJoin(int64_t task);
+int64_t jc_fj_invoke(int64_t task);
+int64_t jc_fj_pool_invoke(int64_t pool, int64_t task);
+int64_t jc_fj_pool_submit(int64_t pool, int64_t task);
+void jc_fj_pool_execute(int64_t pool, int64_t task);
+int64_t jc_fj_pool_submit_callable(int64_t pool, int64_t callable);
+int64_t jc_fj_pool_submit_runnable(int64_t pool, int64_t runnable);
+int64_t jc_fj_pool_submit_runnable_result(int64_t pool, int64_t runnable, int64_t result);
+void jc_fj_invokeAll_arr(int64_t arr);
+void jc_fj_invokeAll_2(int64_t t1, int64_t t2);
+int32_t jc_fj_isCompletedNormally(int64_t task);
+int32_t jc_fj_isCompletedAbnormally(int64_t task);
+int64_t jc_fj_getException(int64_t task);
+void jc_fj_complete(int64_t task, int64_t value);
+void jc_fj_quietlyComplete(int64_t task);
+int32_t jc_fj_pool_parallelism(int64_t o);
+int32_t jc_fj_pool_size(int64_t o);
+int32_t jc_fj_pool_active(int64_t o);
+int64_t jc_fj_pool_queued(int64_t o);
+int64_t jc_fj_pool_steal(int64_t o);
+int32_t jc_fj_pool_quiescent(int64_t o);
+int32_t jc_fj_pool_awaitQuiescence(int64_t o, int64_t timeout, int64_t unit);
+int64_t jc_fj_pool_toString(int64_t o);
 
 /* Phaser */
 void jc_phaser_init(int64_t o, int32_t parties);
@@ -3486,6 +3551,8 @@ int32_t jc_reflect_call_void1_on(jc_class *cls, int64_t obj, const char *name,
                                  const char *desc, int64_t arg);
 int32_t jc_reflect_call_obj0(jc_class *cls, int64_t obj, const char *name,
                              const char *desc, int64_t *out);
+int32_t jc_reflect_call_void0(jc_class *cls, int64_t obj, const char *name,
+                              const char *desc);
 int32_t jc_reflect_call_obj1_on(jc_class *cls, int64_t obj, const char *name,
                                 const char *desc, int64_t arg, int64_t *out);
 int32_t jc_reflect_has_method(jc_class *cls, const char *name, const char *desc,

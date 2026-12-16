@@ -2457,3 +2457,25 @@ duplicate definitions, wrong names and malformed bytes.
 Native calls and upcalls use the portable C ABI classifier/trampoline from W9
 (the libffi role) so no external libffi library is required on the target
 matrix.
+
+## ForkJoinPool and ConcurrentHashMap bulk operations (W2)
+
+`testdata/corpus/ForkJoinBulk.java` compares with HotSpot. It covers
+`ForkJoinPool.commonPool()` and a custom `ForkJoinPool(2)`, `RecursiveTask`
+sums with `fork`/`compute`/`join`, `RecursiveAction` with `invokeAll`,
+`ForkJoinTask.invokeAll`, `submit(Callable)`/`submit(Runnable, result)`, and
+exception propagation through `invoke`. Forked tasks run on the pool's worker
+threads through the shared executor queue; a thread waiting in `join` drains
+queued tasks itself so `parallelism=1` or nested joins cannot deadlock.
+Exceptions captured from `compute` are stored on the task and rethrown by
+`join`/`invoke` (and wrapped as `ExecutionException` by `Future.get`).
+
+The CHM bulk helpers snapshot key/value pairs under the global CHM mutex and
+run all user callbacks outside it, so callbacks may mutate the map without
+deadlocking. `forEachEntry`/`searchEntries`/`reduceEntries` materialize
+`Map.Entry` objects whose `setValue` updates the backing CHM through its locked
+path. The corpus checks `reduce`/`reduceKeys`/`reduceValues`/`reduceEntries`
+(transformer and direct), `reduceToInt` plus key/value/entry `Long`/`Double`
+variants, `forEach`/`forEachKey`/`forEachValue`/`forEachEntry` (including
+transformer overloads), `search`/`searchKeys`/`searchValues`/`searchEntries`,
+and empty-map results.
