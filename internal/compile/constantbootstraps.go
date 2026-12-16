@@ -332,6 +332,12 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 		return l.callRet("i64", "jc_locale_root"), nil
 	case "rm0", "rm1", "rm2", "rm3", "rm4", "rm5", "rm6", "rm7":
 		return kind[2:], nil
+	case "rmobj0", "rmobj1", "rmobj2", "rmobj3", "rmobj4", "rmobj5", "rmobj6", "rmobj7":
+		return l.callRet("i64", "jc_roundingmode_of", llvm.Arg{Type: "i32", Val: kind[5:]}), nil
+	case "mc_0", "mc_1", "mc_2", "mc_3":
+		return l.callRet("i64", "jc_mathcontext_const", llvm.Arg{Type: "i32", Val: kind[3:]}), nil
+	case "bigint_two":
+		return l.callRet("i64", "jc_bigint_two"), nil
 	case "cs_0", "cs_1", "cs_2", "cs_3", "cs_4", "cs_5":
 		return l.callRet("i64", "jc_charset", llvm.Arg{Type: "i32", Val: kind[3:]}), nil
 	case "bo_0", "bo_1":

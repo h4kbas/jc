@@ -1,5 +1,6 @@
 /* Minimal Java runtime for jc compiled programs. */
 #include "jc.h"
+#include "jc_big.h"
 
 #include <ctype.h>
 #include <float.h>
@@ -2725,8 +2726,11 @@ void jc_iter_remove(int64_t o) { (void)o; }
 int32_t jc_number_int(int64_t o) {
   if (o == 0) jc_throw_null();
   jc_object *obj = (jc_object *)(intptr_t)o;
-  if (strcmp(obj->klass->name, "java/math/BigDecimal") == 0 || strcmp(obj->klass->name, "java/math/BigInteger") == 0) {
-    return (int32_t)jc_bigdec_double_of(o);
+  if (strcmp(obj->klass->name, "java/math/BigDecimal") == 0) {
+    return (int32_t)jc_bigdec_intValue(o);
+  }
+  if (strcmp(obj->klass->name, "java/math/BigInteger") == 0) {
+    return jc_bigint_intValue(o);
   }
   int64_t v = boxed_value(obj);
   if (obj->klass == g_doublebox) return (int32_t)d_of_bits(v);
@@ -2742,8 +2746,11 @@ int32_t jc_number_int(int64_t o) {
 int64_t jc_number_long(int64_t o) {
   if (o == 0) jc_throw_null();
   jc_object *obj = (jc_object *)(intptr_t)o;
-  if (strcmp(obj->klass->name, "java/math/BigDecimal") == 0 || strcmp(obj->klass->name, "java/math/BigInteger") == 0) {
-    return (int64_t)jc_bigdec_double_of(o);
+  if (strcmp(obj->klass->name, "java/math/BigDecimal") == 0) {
+    return jc_bigdec_longValue(o);
+  }
+  if (strcmp(obj->klass->name, "java/math/BigInteger") == 0) {
+    return jc_bigint_longValue(o);
   }
   int64_t v = boxed_value(obj);
   if (obj->klass == g_doublebox) return (int64_t)d_of_bits(v);
@@ -2759,8 +2766,11 @@ int64_t jc_number_long(int64_t o) {
 int64_t jc_number_double(int64_t o) {
   if (o == 0) jc_throw_null();
   jc_object *obj = (jc_object *)(intptr_t)o;
-  if (strcmp(obj->klass->name, "java/math/BigDecimal") == 0 || strcmp(obj->klass->name, "java/math/BigInteger") == 0) {
-    return jc_bigdec_double_of(o);
+  if (strcmp(obj->klass->name, "java/math/BigDecimal") == 0) {
+    return jc_bigdec_doubleValue(o);
+  }
+  if (strcmp(obj->klass->name, "java/math/BigInteger") == 0) {
+    return jc_bigint_doubleValue(o);
   }
   int64_t v = boxed_value(obj);
   if (obj->klass == g_doublebox) return v;
@@ -2776,14 +2786,11 @@ int64_t jc_number_double(int64_t o) {
 int64_t jc_number_float(int64_t o) {
   if (o == 0) jc_throw_null();
   jc_object *obj = (jc_object *)(intptr_t)o;
-  if (strcmp(obj->klass->name, "java/math/BigDecimal") == 0 || strcmp(obj->klass->name, "java/math/BigInteger") == 0) {
-    double dd;
-    int64_t bits = jc_bigdec_double_of(o);
-    memcpy(&dd, &bits, 8);
-    float f = (float)dd;
-    uint32_t u;
-    memcpy(&u, &f, 4);
-    return (int64_t)u;
+  if (strcmp(obj->klass->name, "java/math/BigDecimal") == 0) {
+    return jc_bigdec_floatValue(o);
+  }
+  if (strcmp(obj->klass->name, "java/math/BigInteger") == 0) {
+    return jc_bigint_floatValue(o);
   }
   int64_t v = boxed_value(obj);
   float f;
@@ -3563,6 +3570,11 @@ int32_t jc_obj_hashCode(int64_t o) {
   jc_object *obj = (jc_object *)(intptr_t)o;
   if (g_string && obj->klass == g_string) return jc_str_hashCode(o);
   if (is_boxed(obj->klass)) return jc_box_hashCode(o);
+  if (obj->klass && obj->klass->name) {
+    if (strcmp(obj->klass->name, "java/math/BigInteger") == 0) return jc_bigint_hashCode(o);
+    if (strcmp(obj->klass->name, "java/math/BigDecimal") == 0) return jc_bigdec_hashCode(o);
+    if (strcmp(obj->klass->name, "java/math/MathContext") == 0) return jc_mathcontext_hashCode(o);
+  }
   return (int32_t)((uint64_t)o >> 4);
 }
 
@@ -3573,6 +3585,11 @@ int32_t jc_obj_equals(int64_t a, int64_t b) {
   jc_object *y = (jc_object *)(intptr_t)b;
   if (x->klass == g_string && y->klass == g_string) return jc_str_equals(a, b);
   if (is_boxed(x->klass) && x->klass == y->klass) return jc_box_equals(a, b);
+  if (x->klass && y->klass && x->klass->name && y->klass->name) {
+    if (strcmp(x->klass->name, "java/math/BigInteger") == 0) return jc_bigint_equals(a, b);
+    if (strcmp(x->klass->name, "java/math/BigDecimal") == 0) return jc_bigdec_equals(a, b);
+    if (strcmp(x->klass->name, "java/math/MathContext") == 0) return jc_mathcontext_equals(a, b);
+  }
   return 0;
 }
 
@@ -3710,6 +3727,8 @@ int64_t jc_obj_toString(int64_t o) {
   if (g_enum && obj->klass->super == g_enum) return jc_enum_name(o);
   if (strcmp(obj->klass->name, "java/math/BigInteger") == 0) return jc_big_to_string_of(o);
   if (strcmp(obj->klass->name, "java/math/BigDecimal") == 0) return jc_bigdec_to_string_of(o);
+  if (strcmp(obj->klass->name, "java/math/MathContext") == 0) return jc_mathcontext_toString(o);
+  if (strcmp(obj->klass->name, "java/math/RoundingMode") == 0) return jc_roundingmode_name(o);
   if (strcmp(obj->klass->name, "java/lang/StringBuilder") == 0 ||
       strcmp(obj->klass->name, "java/lang/StringBuffer") == 0) return jc_sb_to_string_of(o);
   if (strcmp(obj->klass->name, "java/io/StringWriter") == 0) return jc_writer_to_string_of(o);
@@ -4022,6 +4041,11 @@ static int32_t key_equals(int64_t a, int64_t b) {
   jc_object *y = (jc_object *)(intptr_t)b;
   if (x->klass == g_string && y->klass == g_string) return jc_str_equals(a, b);
   if (is_boxed(x->klass) && x->klass == y->klass) return jc_box_equals(a, b);
+  if (x->klass && y->klass && x->klass->name && y->klass->name) {
+    if (strcmp(x->klass->name, "java/math/BigInteger") == 0) return jc_bigint_equals(a, b);
+    if (strcmp(x->klass->name, "java/math/BigDecimal") == 0) return jc_bigdec_equals(a, b);
+    if (strcmp(x->klass->name, "java/math/MathContext") == 0) return jc_mathcontext_equals(a, b);
+  }
   return 0;
 }
 

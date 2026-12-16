@@ -539,7 +539,17 @@ func (w *World) Reachable(entry *MethodInfo) error {
 					}
 				case classfile.OpGetstatic, classfile.OpPutstatic:
 					owner, name, desc := mi.Owner.CF.Pool.Member(in.Idx)
-					if _, ok := staticFieldIntrinsic(owner, name); ok {
+					if kind, ok := staticFieldIntrinsic(owner, name); ok {
+						switch {
+						case strings.HasPrefix(kind, "bigint_"):
+							w.mustClass("java/math/BigInteger")
+						case strings.HasPrefix(kind, "bigdec_"):
+							w.mustClass("java/math/BigDecimal")
+						case strings.HasPrefix(kind, "mc_"):
+							w.mustClass("java/math/MathContext")
+						case strings.HasPrefix(kind, "rmobj"):
+							w.mustClass("java/math/RoundingMode")
+						}
 						continue
 					}
 					if ci := w.mustClass(owner); ci != nil {

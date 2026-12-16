@@ -267,9 +267,11 @@ Implemented as runtime intrinsics today:
   alternation, anchors, `matches`/`find`/`group`/`replaceAll`, case flag)
 - `java.io` readers and in-memory writers (`StringReader`, `BufferedReader`,
   `StringWriter`), `PrintStream`
-- `java.math.BigInteger`/`BigDecimal`: parsing, conversion, comparison and
-  arithmetic (add/subtract/multiply/divide/remainder/mod, `setScale`, every
-  `RoundingMode`)
+- `java.math.BigInteger`/`BigDecimal`/`MathContext`/`RoundingMode`:
+  arbitrary-precision parse/format/radix/byte conversion, arithmetic,
+  `modPow`/`modInverse`/`gcd`, shifts and bit operations,
+  `divideAndRemainder`, `pow`/`sqrt`, `precision`/`ulp`, `MathContext`
+  rounding, `setScale`, and every `RoundingMode`
 - `java.util.Iterator`, `Set`, `Map.Entry` views over the native collections
 - `java.lang.System.arraycopy`
 - `java.lang.Object.clone` (arrays and shallow object copies)
