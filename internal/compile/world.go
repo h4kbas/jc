@@ -106,6 +106,9 @@ type World struct {
 	// reflection is set when the program uses Class.forName / invoke / field
 	// access, which makes every compiled method a reachability root.
 	reflection bool
+	// needsJNI is set when the program declares/calls native methods or loads
+	// a native library. It enables the JNI metadata and wrapper tables.
+	needsJNI bool
 	// reflectionBase/reflectionOnly split the reachable set around the
 	// reflection expansion so unsupported bodies can become throwing stubs.
 	reflectionBase map[string]bool

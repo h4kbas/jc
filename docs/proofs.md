@@ -2312,3 +2312,44 @@ includes abstract interface methods, filters `getConstructors` to public
 constructors, and computes array modifiers from component visibility.
 `TestCorpus/Nestmates` and `TestReflectionProtectedAccess` compare every
 line with HotSpot.
+
+
+## JNI bridge (W7)
+
+`TestJNI` compiles a Java program and a shared C library against the JDK
+`jni.h`, loads it with `System.loadLibrary` through `java.library.path`, and
+compares every output line with HotSpot. It covers `JNI_OnLoad` +
+`RegisterNatives`, short/long symbol names including overloaded natives, the
+`JNIEnv` method/field/array/string tables, `NewObject` constructors, virtual
+upcalls and exceptions left pending across native calls, local/global
+references and `MonitorEnter`/`MonitorExit`:
+
+```
+map=libjnitest.so
+add=42
+mix=269
+greeting=hi world
+unicode=hi wörld
+primitives=92.75
+primUpcall=92.75
+squares=0,1,4,9
+arrays=218
+refs=true
+callback=53
+registered=22
+overload=104,220
+object=40
+join=a:4+b:6
+objectArray=xy
+string=bc:abc:abc:3
+counter=5,base=13
+throwIt=boom
+upcallCatch=7
+propagate=upcall-6
+monitor=true
+instance=3
+```
+
+Native calls and upcalls use the portable C ABI classifier/trampoline from W9
+(the libffi role) so no external libffi library is required on the target
+matrix.
