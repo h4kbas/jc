@@ -227,6 +227,23 @@ static int alloc_stack_area(classify_ctx *c, int size, int align) {
   return off;
 }
 
+/* Apple arm64 packs non-variadic stack arguments at their natural
+ * alignment and size, while variadic arguments still use 8-byte slots. */
+static int alloc_arg_stack(classify_ctx *c, int size, int align, int is_vararg) {
+  if (c->plat != JC_ABI_PLATFORM_APPLE_ARM64 || is_vararg)
+    return alloc_stack_area(c, size, align);
+  if (align < 1) align = 1;
+  if (align > 16) align = 16;
+  int off = align_up_int(c->stack_off, align);
+  int inc = size > 0 ? size : 1;
+  c->stack_off = off + inc;
+  if (c->stack_off > 1 << 20) {
+    c->error = -2;
+    return 0;
+  }
+  return off;
+}
+
 static void classify_return(classify_ctx *c, const jc_abi_type *ret) {
   jc_abi_signature *sig = c->sig;
   if (ret == NULL || ret->kind == JC_ABI_VOID) return;
@@ -323,8 +340,9 @@ static void classify_return(classify_ctx *c, const jc_abi_type *ret) {
   }
 }
 
-static void add_stack_scalar(classify_ctx *c, const jc_abi_type *t, int arg) {
-  int off = alloc_stack_area(c, 8, 8);
+static void add_stack_scalar(classify_ctx *c, const jc_abi_type *t, int arg,
+                             int is_vararg) {
+  int off = alloc_arg_stack(c, type_size(t), type_align(t), is_vararg);
   add_slot(c, JC_ABI_SLOT_STACK, 0, type_size(t), 0, 0, off, arg);
 }
 
@@ -352,18 +370,18 @@ static void classify_arg(classify_ctx *c, const jc_abi_type *t,
             add_slot(c, JC_ABI_SLOT_GPR, c->gpr_used++, ts, 0, 0, 0, arg);
           }
         } else {
-          add_stack_scalar(c, t, arg);
+          add_stack_scalar(c, t, arg, is_vararg);
         }
       } else if (c->gpr_used < 4) {
         add_slot(c, JC_ABI_SLOT_GPR, c->gpr_used++, ts, 0, 0, 0, arg);
       } else {
-        add_stack_scalar(c, t, arg);
+        add_stack_scalar(c, t, arg, is_vararg);
       }
       return;
     }
     if (ts == 1 || ts == 2 || ts == 4 || ts == 8) {
       if (c->gpr_used < 4) add_slot(c, JC_ABI_SLOT_GPR, c->gpr_used++, ts, 0, 0, 0, arg);
-      else add_stack_scalar(c, t, arg);
+      else add_stack_scalar(c, t, arg, is_vararg);
     } else {
       add_byref_arg(c, arg, 4);
     }
@@ -378,12 +396,12 @@ static void classify_arg(classify_ctx *c, const jc_abi_type *t,
         if (!force_stack && c->fpr_used < 8) {
           add_slot(c, JC_ABI_SLOT_FPR, c->fpr_used++, ts, 0, 0, 0, arg);
         } else {
-          add_stack_scalar(c, t, arg);
+          add_stack_scalar(c, t, arg, is_vararg);
         }
       } else if (!force_stack && c->gpr_used < 8) {
         add_slot(c, JC_ABI_SLOT_GPR, c->gpr_used++, ts, 0, 0, 0, arg);
       } else {
-        add_stack_scalar(c, t, arg);
+        add_stack_scalar(c, t, arg, is_vararg);
       }
       return;
     }
@@ -396,7 +414,7 @@ static void classify_arg(classify_ctx *c, const jc_abi_type *t,
                    t->fields[i].offset, 0, arg);
         }
       } else {
-        int base = alloc_stack_area(c, ts, type_align(t));
+        int base = alloc_arg_stack(c, ts, type_align(t), is_vararg);
         for (int i = 0; i < count; i++) {
           add_slot(c, JC_ABI_SLOT_STACK, 0, esz, 0,
                    t->fields[i].offset, base + t->fields[i].offset, arg);
@@ -416,7 +434,7 @@ static void classify_arg(classify_ctx *c, const jc_abi_type *t,
         add_slot(c, JC_ABI_SLOT_GPR, c->gpr_used++, sz, 0, i * 8, 0, arg);
       }
     } else {
-      int base = alloc_stack_area(c, ts, type_align(t));
+      int base = alloc_arg_stack(c, ts, type_align(t), is_vararg);
       for (int i = 0; i < chunks; i++) {
         int sz = ts - i * 8;
         if (sz > 8) sz = 8;
@@ -435,12 +453,12 @@ static void classify_arg(classify_ctx *c, const jc_abi_type *t,
         if (c->fpr_used < max_fpr) {
           add_slot(c, JC_ABI_SLOT_FPR, c->fpr_used++, ts, 0, 0, 0, arg);
         } else {
-          add_stack_scalar(c, t, arg);
+          add_stack_scalar(c, t, arg, is_vararg);
         }
       } else if (c->gpr_used < max_gpr) {
         add_slot(c, JC_ABI_SLOT_GPR, c->gpr_used++, ts, 0, 0, 0, arg);
       } else {
-        add_stack_scalar(c, t, arg);
+        add_stack_scalar(c, t, arg, is_vararg);
       }
       return;
     }
@@ -480,12 +498,12 @@ static void classify_arg(classify_ctx *c, const jc_abi_type *t,
         if (c->fpr_used < 8) {
           add_slot(c, JC_ABI_SLOT_FPR, c->fpr_used++, ts, 0, 0, 0, arg);
         } else {
-          add_stack_scalar(c, t, arg);
+          add_stack_scalar(c, t, arg, is_vararg);
         }
       } else if (c->gpr_used < 6) {
         add_slot(c, JC_ABI_SLOT_GPR, c->gpr_used++, ts, 0, 0, 0, arg);
       } else {
-        add_stack_scalar(c, t, arg);
+        add_stack_scalar(c, t, arg, is_vararg);
       }
       return;
     }

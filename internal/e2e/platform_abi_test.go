@@ -365,6 +365,36 @@ static int check_classification(void) {
     jc_abi_type a[2] = {i32, f64};
     CHECK(jc_abi_classify(JC_ABI_PLATFORM_APPLE_ARM64, NULL, a, 2, 1, &s) == 0);
     CHECK(s.slots[1].kind == JC_ABI_SLOT_STACK);
+    CHECK(s.slots[1].stack_off == 0);
+  }
+  {
+    /* Apple arm64 packs non-variadic stack args at natural size/alignment. */
+    jc_abi_type a[10];
+    for (int i = 0; i < 10; i++) a[i] = i32;
+    CHECK(jc_abi_classify(JC_ABI_PLATFORM_APPLE_ARM64, NULL, a, 10, -1, &s) == 0);
+    CHECK(s.slots[8].kind == JC_ABI_SLOT_STACK && s.slots[8].stack_off == 0);
+    CHECK(s.slots[9].kind == JC_ABI_SLOT_STACK && s.slots[9].stack_off == 4);
+  }
+  {
+    /* Spilled HFA and following int still pack naturally after the 12 bytes. */
+    jc_abi_type a[18];
+    for (int i = 0; i < 8; i++) a[i] = i32;
+    for (int i = 8; i < 16; i++) a[i] = f64;
+    a[16] = hfa;
+    a[17] = i32;
+    CHECK(jc_abi_classify(JC_ABI_PLATFORM_APPLE_ARM64, NULL, a, 18, -1, &s) == 0);
+    CHECK(s.slots[16].kind == JC_ABI_SLOT_STACK && s.slots[16].stack_off == 0);
+    CHECK(s.slots[17].kind == JC_ABI_SLOT_STACK && s.slots[17].stack_off == 4);
+    CHECK(s.slots[18].kind == JC_ABI_SLOT_STACK && s.slots[18].stack_off == 8);
+    CHECK(s.slots[19].kind == JC_ABI_SLOT_STACK && s.slots[19].stack_off == 12);
+  }
+  {
+    /* Apple arm64 variadic args remain in 8-byte stack slots. */
+    jc_abi_type a[3] = {i32, i32, f64};
+    CHECK(jc_abi_classify(JC_ABI_PLATFORM_APPLE_ARM64, NULL, a, 3, 1, &s) == 0);
+    CHECK(s.slots[0].kind == JC_ABI_SLOT_GPR);
+    CHECK(s.slots[1].kind == JC_ABI_SLOT_STACK && s.slots[1].stack_off == 0);
+    CHECK(s.slots[2].kind == JC_ABI_SLOT_STACK && s.slots[2].stack_off == 8);
   }
 
   /* RISC-V LP64D and PowerPC64 ELFv2 */
