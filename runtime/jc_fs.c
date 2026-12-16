@@ -720,9 +720,7 @@ int64_t jc_paths_get(int64_t first, int64_t more) {
 
 int64_t jc_paths_get_uri(int64_t uri) {
   if (uri == 0) jc_throw_null();
-  int64_t s = *(int64_t *)((char *)(intptr_t)uri + 8);
-  if (s == 0) jc_throw_null();
-  char *u = fs_to_utf8(s);
+  char *u = fs_to_utf8(jc_uri_toString(uri));
   const char *p = u;
   if (strncmp(p, "file:", 5) == 0) {
     p += 5;
@@ -1065,90 +1063,19 @@ int64_t jc_path_iterator(int64_t p) {
   return jc_list_iterator(list);
 }
 
-static int64_t uri_from_cstr(const char *s) {
-  jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/net/URI"));
-  *(int64_t *)((char *)o + 8) = fs_str(s);
-  return (int64_t)(intptr_t)o;
-}
-
-int64_t jc_uri_from_string(int64_t s) {
-  if (s == 0) jc_throw_null();
-  return uri_from_cstr(fs_to_utf8(s));
-}
-
-void jc_uri_init(int64_t o, int64_t s) {
-  if (o == 0 || s == 0) jc_throw_null();
-  *(int64_t *)((char *)(intptr_t)o + 8) = s;
-}
-
-int64_t jc_uri_to_string(int64_t o) {
-  if (o == 0) jc_throw_null();
-  return *(int64_t *)((char *)(intptr_t)o + 8);
-}
-
-int64_t jc_uri_getScheme(int64_t o) {
-  if (o == 0) jc_throw_null();
-  char *s = fs_to_utf8(*(int64_t *)((char *)(intptr_t)o + 8));
-  char *c = strchr(s, ':');
-  if (c == NULL) return 0;
-  *c = 0;
-  return fs_str(s);
-}
-
-int64_t jc_uri_getPath(int64_t o) {
-  if (o == 0) jc_throw_null();
-  char *s = fs_to_utf8(*(int64_t *)((char *)(intptr_t)o + 8));
-  char *p = s;
-  char *colon = strchr(p, ':');
-  if (colon != NULL) p = colon + 1;
-  if (p[0] == '/' && p[1] == '/') {
-    p += 2;
-    while (*p && *p != '/') p++;
-  }
-  if (*p == 0) return fs_str("");
-  return fs_str(p);
-}
-
-int64_t jc_uri_getRawPath(int64_t o) { return jc_uri_getPath(o); }
-
-int32_t jc_uri_isAbsolute(int64_t o) {
-  if (o == 0) jc_throw_null();
-  return strchr(fs_to_utf8(*(int64_t *)((char *)(intptr_t)o + 8)), ':') != NULL;
-}
-
 int64_t jc_path_toUri(int64_t p) {
-  int64_t abs = jc_path_toAbsolutePath(p);
-  char *s = path_cstr(abs);
-  sbuf b;
-  sb_init(&b);
-  sb_puts(&b, "file://");
-#ifdef _WIN32
-  for (char *q = s; *q; q++) if (*q == '\\') *q = '/';
-#endif
-  for (const unsigned char *q = (const unsigned char *)s; *q; q++) {
-    unsigned char c = *q;
-    int safe = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
-               (c >= '0' && c <= '9') || c == '/' || c == '-' || c == '_' ||
-               c == '.' || c == '~' || c == ':' || c == '@';
-    if (safe) {
-      sb_putc(&b, (char)c);
-    } else {
-      char hex[4];
-      snprintf(hex, sizeof hex, "%%%02X", c);
-      sb_puts(&b, hex);
-    }
-  }
-  return uri_from_cstr(b.p);
+  if (p == 0) jc_throw_null();
+  return jc_file_toURI(jc_path_toFile(p));
+}
+
+int64_t jc_file_toUri(int64_t f) {
+  if (f == 0) jc_throw_null();
+  return jc_file_toURI(f);
 }
 
 int64_t jc_file_toPath(int64_t f) {
   if (f == 0) jc_throw_null();
   return jc_path_of_string(jc_file_getPath(f));
-}
-
-int64_t jc_file_toUri(int64_t f) {
-  if (f == 0) jc_throw_null();
-  return jc_path_toUri(jc_file_toPath(f));
 }
 
 int32_t jc_file_isAbsolute(int64_t f) {

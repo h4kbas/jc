@@ -199,6 +199,12 @@ var coreClasses = []string{
 var builtinIfaces = map[string][]string{
 	"java/nio/file/SimpleFileVisitor": {"java/nio/file/FileVisitor"},
 	"java/lang/ThreadGroup":           {"java/lang/Thread$UncaughtExceptionHandler"},
+	"java/net/Authenticator":          {"jc/AuthenticatorHook"},
+	"java/net/CookieHandler":          {"jc/CookieHandlerHook"},
+	"java/net/CookieManager":          {"jc/CookieHandlerHook"},
+	"java/net/ProxySelector":          {"jc/ProxySelectorHook"},
+	"jc/CookieStoreImpl":              {"java/net/CookieStore"},
+	"jc/CookiePolicyImpl":             {"java/net/CookiePolicy"},
 	"java/util/zip/CRC32":             {"java/util/zip/Checksum"},
 	"java/util/zip/Adler32":           {"java/util/zip/Checksum"},
 }

@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #ifndef _WIN32
 #include <strings.h>
@@ -15,8 +16,13 @@ typedef struct jc_url {
   int64_t host;
   int64_t file;
   int64_t ref;
+  int64_t userinfo;
+  int64_t jarInner;
+  int64_t entryName;
   int32_t port;   /* -1 when not explicitly specified */
   int32_t secure;
+  int32_t kind;   /* 0 http, 1 https, 2 file, 3 jar, 4 jrt */
+  int32_t hasAuthority;
 } jc_url;
 
 typedef struct jc_header {
@@ -69,6 +75,17 @@ typedef struct jc_conn {
   int32_t allowUserInteraction;
   int32_t ifModifiedSinceSet;
   int64_t ifModifiedSince;
+  int32_t kind; /* 0 http, 1 file, 2 jar, 3 jrt */
+  int64_t jarFileObj;
+  int64_t jarEntryObj;
+  int64_t jarFileURL;
+  int64_t localLastModified;
+  int64_t localLength;
+  int64_t localContentType;
+  int32_t authTried;
+  int32_t customProxy;
+  int32_t connectFailedCalled;
+  int64_t proxyAddressObj;
 } jc_conn;
 
 typedef struct jc_proxy {
@@ -112,6 +129,9 @@ static char *to_utf8(int64_t s) {
 }
 
 static int64_t str_cstr(const char *b) { return jc_string_from_utf8(b, (int32_t)strlen(b)); }
+static int64_t str_n(const char *b, size_t n) {
+  return jc_string_from_utf8(b != NULL ? b : "", (int32_t)n);
+}
 
 static char *dup_n(const char *s, size_t n) {
   char *out = (char *)GC_MALLOC(n + 1);
@@ -186,56 +206,261 @@ static char *trim_inplace(char *s) {
 
 /* --------------------------------------------------------- InetAddress */
 
-static int64_t new_inet(int64_t host) {
-  jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/net/InetAddress"));
-  *(int64_t *)((char *)o + 8) = host;
+static int64_t inet_class_for_numeric(const char *numeric) {
+  int v6 = strchr(numeric, ':') != NULL;
+  jc_class *k = jc_class_for_name(v6 ? "java/net/Inet6Address" : "java/net/Inet4Address");
+  if (k == NULL) k = jc_class_for_name("java/net/InetAddress");
+  return (int64_t)(intptr_t)k;
+}
+
+int64_t jc_inet_new(const char *host, const char *numeric) {
+  if (numeric == NULL) numeric = host != NULL ? host : "";
+  if (host == NULL) host = numeric;
+  jc_class *k = (jc_class *)(intptr_t)inet_class_for_numeric(numeric);
+  jc_object *o = (jc_object *)jc_alloc(k);
+  *(int64_t *)((char *)o + 8) = str_cstr(host);
+  *(int64_t *)((char *)o + 16) = str_cstr(numeric);
   return (int64_t)(intptr_t)o;
+}
+
+static int64_t new_inet(int64_t host) {
+  if (host == 0) return jc_inet_new("", "");
+  char *h = to_utf8(host);
+  uint8_t bytes[16];
+  int32_t blen = 0, family = 0;
+  char numeric[128];
+  if (jc_net_resolve_bytes(h, bytes, &blen, &family)) {
+    jc_net_format_bytes(bytes, blen, numeric, (int32_t)sizeof numeric);
+  } else {
+    snprintf(numeric, sizeof numeric, "%s", h);
+  }
+  return jc_inet_new(h, numeric);
+}
+
+static char *inet_numeric_cstr(int64_t o) {
+  if (o == 0) jc_throw_null();
+  int64_t num = *(int64_t *)((char *)(intptr_t)o + 16);
+  if (num != 0) return to_utf8(num);
+  int64_t host = *(int64_t *)((char *)(intptr_t)o + 8);
+  char *h = host != 0 ? to_utf8(host) : (char *)"127.0.0.1";
+  uint8_t bytes[16];
+  int32_t blen = 0, family = 0;
+  char buf[128];
+  if (jc_net_resolve_bytes(h, bytes, &blen, &family)) {
+    jc_net_format_bytes(bytes, blen, buf, (int32_t)sizeof buf);
+    return dup_c(buf);
+  }
+  return dup_c(h);
+}
+
+static int32_t inet_bytes(int64_t o, uint8_t *out, int32_t *outLen) {
+  char *num = inet_numeric_cstr(o);
+  int32_t blen = 0, family = 0;
+  if (!jc_net_resolve_bytes(num, out, &blen, &family)) return 0;
+  *outLen = blen;
+  return 1;
 }
 
 int64_t jc_inet_getByName(int64_t name) {
   if (name == 0) jc_throw_null();
   char *h = to_utf8(name);
-  char buf[256];
-  if (!jc_net_resolve(h, buf, (int32_t)sizeof buf)) {
+  uint8_t bytes[16];
+  int32_t blen = 0, family = 0;
+  if (!jc_net_resolve_bytes(h, bytes, &blen, &family)) {
     jc_class *k = jc_class_for_name("java/net/UnknownHostException");
     if (k == NULL) k = jc_class_for_name("java/io/IOException");
     jc_throw_class(k, h);
+    return 0;
   }
-  return new_inet(name);
+  char numeric[128];
+  jc_net_format_bytes(bytes, blen, numeric, (int32_t)sizeof numeric);
+  return jc_inet_new(h, numeric);
+}
+
+int64_t jc_inet_getAllByName(int64_t name) {
+  if (name == 0) jc_throw_null();
+  char *h = to_utf8(name);
+  char addrs[64][128];
+  int32_t count = jc_net_resolve_all(h, addrs, 64);
+  if (count <= 0) {
+    jc_class *k = jc_class_for_name("java/net/UnknownHostException");
+    if (k == NULL) k = jc_class_for_name("java/io/IOException");
+    jc_throw_class(k, h);
+    return 0;
+  }
+  jc_array *arr = (jc_array *)jc_newarray(jc_class_for_name("[Ljava/net/InetAddress;"), count, 8);
+  int64_t *slots = (int64_t *)arr->data;
+  for (int32_t i = 0; i < count; i++) slots[i] = jc_inet_new(h, addrs[i]);
+  return (int64_t)(intptr_t)arr;
+}
+
+static int64_t inet_from_bytes(int64_t hostObj, const uint8_t *bytes, int32_t len) {
+  char numeric[128];
+  jc_net_format_bytes(bytes, len, numeric, (int32_t)sizeof numeric);
+  const char *host = hostObj != 0 ? to_utf8(hostObj) : numeric;
+  jc_class *k = jc_class_for_name(len == 16 ? "java/net/Inet6Address" : "java/net/Inet4Address");
+  if (k == NULL) k = jc_class_for_name("java/net/InetAddress");
+  jc_object *o = (jc_object *)jc_alloc(k);
+  *(int64_t *)((char *)o + 8) = str_cstr(host);
+  *(int64_t *)((char *)o + 16) = str_cstr(numeric);
+  return (int64_t)(intptr_t)o;
+}
+
+int64_t jc_inet_getByAddress(int64_t addrArr) {
+  return jc_inet_getByAddress_host(0, addrArr);
+}
+
+int64_t jc_inet_getByAddress_host(int64_t host, int64_t addrArr) {
+  if (addrArr == 0) jc_throw_null();
+  jc_array *a = (jc_array *)(intptr_t)addrArr;
+  if (a->length != 4 && a->length != 16) {
+    throw_named("java/net/UnknownHostException", "invalid address length");
+    return 0;
+  }
+  uint8_t bytes[16];
+  for (int32_t i = 0; i < a->length; i++) bytes[i] = *(uint8_t *)(a->data + (size_t)i * (size_t)a->elem_size);
+  if (a->length == 16) {
+    int mapped = 1;
+    for (int i = 0; i < 10; i++)
+      if (bytes[i] != 0) mapped = 0;
+    if (mapped && bytes[10] == 0xff && bytes[11] == 0xff) {
+      uint8_t v4[4];
+      memcpy(v4, bytes + 12, 4);
+      return inet_from_bytes(host, v4, 4);
+    }
+    return inet_from_bytes(host, bytes, 16);
+  }
+  return inet_from_bytes(host, bytes, 4);
 }
 
 int64_t jc_inet_getHostAddress(int64_t o) {
   if (o == 0) jc_throw_null();
-  int64_t host = *(int64_t *)((char *)(intptr_t)o + 8);
-  char *h = host != 0 ? to_utf8(host) : (char *)"127.0.0.1";
-  char buf[256];
-  if (jc_net_resolve(h, buf, (int32_t)sizeof buf)) return str_cstr(buf);
-  return str_cstr(h);
+  return str_cstr(inet_numeric_cstr(o));
 }
 
 int64_t jc_inet_getHostName(int64_t o) {
   if (o == 0) jc_throw_null();
   int64_t host = *(int64_t *)((char *)(intptr_t)o + 8);
-  return host != 0 ? host : str_cstr("localhost");
+  return host != 0 ? host : jc_inet_getHostAddress(o);
 }
 
-int64_t jc_inet_getLocalHost(void) { return jc_inet_getByName(str_cstr("127.0.0.1")); }
+int64_t jc_inet_getCanonicalHostName(int64_t o) { return jc_inet_getHostName(o); }
+
+int64_t jc_inet_getLocalHost(void) {
+  return jc_inet_new("localhost", "127.0.0.1");
+}
+
+int64_t jc_inet_getLoopbackAddress(void) {
+  static int64_t cached;
+  if (cached == 0) cached = jc_inet_new("localhost", "127.0.0.1");
+  return cached;
+}
 
 int32_t jc_inet_isLoopback(int64_t o) {
   if (o == 0) jc_throw_null();
-  int64_t host = *(int64_t *)((char *)(intptr_t)o + 8);
-  if (host == 0) return 0;
-  char *h = to_utf8(host);
-  char buf[256];
-  if (jc_net_resolve(h, buf, (int32_t)sizeof buf)) return strncmp(buf, "127.", 4) == 0 || strcmp(buf, "::1") == 0;
-  return strcmp(h, "localhost") == 0;
+  uint8_t b[16];
+  int32_t n = 0;
+  if (!inet_bytes(o, b, &n)) return 0;
+  if (n == 4) return b[0] == 127;
+  int zero = 1;
+  for (int i = 0; i < 15; i++)
+    if (b[i] != 0) zero = 0;
+  return zero && b[15] == 1;
 }
 
-int64_t jc_inet_toString(int64_t o) { return jc_inet_getHostAddress(o); }
+int32_t jc_inet_isAnyLocalAddress(int64_t o) {
+  if (o == 0) jc_throw_null();
+  uint8_t b[16];
+  int32_t n = 0;
+  if (!inet_bytes(o, b, &n)) return 0;
+  for (int i = 0; i < n; i++)
+    if (b[i] != 0) return 0;
+  return 1;
+}
+
+int32_t jc_inet_isLinkLocalAddress(int64_t o) {
+  if (o == 0) jc_throw_null();
+  uint8_t b[16];
+  int32_t n = 0;
+  if (!inet_bytes(o, b, &n)) return 0;
+  if (n == 4) return b[0] == 169 && b[1] == 254;
+  return b[0] == 0xfe && (b[1] & 0xc0) == 0x80;
+}
+
+int32_t jc_inet_isSiteLocalAddress(int64_t o) {
+  if (o == 0) jc_throw_null();
+  uint8_t b[16];
+  int32_t n = 0;
+  if (!inet_bytes(o, b, &n)) return 0;
+  if (n == 4) {
+    return b[0] == 10 || (b[0] == 172 && (b[1] & 0xf0) == 16) ||
+           (b[0] == 192 && b[1] == 168);
+  }
+  return b[0] == 0xfe && (b[1] & 0xc0) == 0xc0;
+}
+
+int32_t jc_inet_isMulticastAddress(int64_t o) {
+  if (o == 0) jc_throw_null();
+  uint8_t b[16];
+  int32_t n = 0;
+  if (!inet_bytes(o, b, &n)) return 0;
+  if (n == 4) return (b[0] & 0xf0) == 0xe0;
+  return b[0] == 0xff;
+}
+
+int64_t jc_inet_getAddress(int64_t o) {
+  if (o == 0) jc_throw_null();
+  uint8_t b[16];
+  int32_t n = 0;
+  if (!inet_bytes(o, b, &n)) n = 4;
+  jc_array *a = (jc_array *)jc_newarray(jc_class_for_name("[B"), n, 1);
+  memcpy(a->data, b, (size_t)n);
+  return (int64_t)(intptr_t)a;
+}
+
+int64_t jc_inet_toString(int64_t o) {
+  if (o == 0) jc_throw_null();
+  char *numeric = inet_numeric_cstr(o);
+  int64_t host = *(int64_t *)((char *)(intptr_t)o + 8);
+  char *h = host != 0 ? to_utf8(host) : numeric;
+  size_t cap = strlen(h) + strlen(numeric) + 4;
+  char *out = (char *)GC_MALLOC(cap);
+  snprintf(out, cap, "%s/%s", h, numeric);
+  return str_cstr(out);
+}
+
+int32_t jc_inet_equals(int64_t aObj, int64_t bObj) {
+  if (aObj == bObj) return 1;
+  if (aObj == 0 || bObj == 0) return 0;
+  jc_class *k = jc_class_of(bObj);
+  if (k == NULL || strncmp(k->name, "java/net/Inet", 13) != 0) return 0;
+  if (!jc_instanceof(bObj, jc_class_for_name("java/net/InetAddress"))) return 0;
+  uint8_t a[16], b[16];
+  int32_t an = 0, bn = 0;
+  if (!inet_bytes(aObj, a, &an) || !inet_bytes(bObj, b, &bn)) return 0;
+  return an == bn && memcmp(a, b, (size_t)an) == 0;
+}
+
+int32_t jc_inet_hashCode(int64_t o) {
+  if (o == 0) jc_throw_null();
+  uint8_t b[16];
+  int32_t n = 0;
+  if (!inet_bytes(o, b, &n)) return 0;
+  int32_t h = 0;
+  for (int32_t i = 0; i < n; i++) h = h * 31 + b[i];
+  return h;
+}
+
+int32_t jc_inet_isReachable(int64_t o, int32_t timeout) {
+  (void)timeout;
+  if (o == 0) jc_throw_null();
+  return jc_inet_isLoopback(o);
+}
 
 int64_t jc_socket_init_inet(int64_t sock, int64_t addr, int32_t port) {
   if (sock == 0 || addr == 0) jc_throw_null();
-  int64_t host = *(int64_t *)((char *)(intptr_t)addr + 8);
+  int64_t num = *(int64_t *)((char *)(intptr_t)addr + 16);
+  int64_t host = num != 0 ? num : *(int64_t *)((char *)(intptr_t)addr + 8);
   jc_socket_init_host(sock, host, port);
   return sock;
 }
@@ -262,129 +487,275 @@ static void throw_malformed(const char *msg) {
 
 static int32_t url_effective_port(const jc_url *u) {
   if (u->port >= 0) return u->port;
-  return u->secure ? 443 : 80;
+  if (u->kind == 1) return 443;
+  if (u->kind == 0) return 80;
+  return -1;
+}
+
+static int has_scheme_prefix(const char *s) {
+  if (s == NULL || !isalpha((unsigned char)s[0])) return 0;
+  for (const char *p = s + 1; *p; p++) {
+    if (*p == ':') return 1;
+    if (!(isalnum((unsigned char)*p) || *p == '+' || *p == '-' || *p == '.')) return 0;
+  }
+  return 0;
 }
 
 /* parse_url fills u from an absolute URL spec. */
 static void parse_url(const char *s, jc_url *u) {
   memset(u, 0, sizeof *u);
   u->port = -1;
-  const char *p = strstr(s, "://");
-  if (p == NULL) {
+  const char *colon = strchr(s, ':');
+  if (colon == NULL) {
     throw_malformed("no protocol");
     return;
   }
-  char *proto = dup_n(s, (size_t)(p - s));
+  char *proto = dup_n(s, (size_t)(colon - s));
   for (char *q = proto; *q; q++) *q = (char)tolower((unsigned char)*q);
-  int secure = strcmp(proto, "https") == 0;
-  if (!secure && strcmp(proto, "http") != 0) {
-    throw_malformed("unsupported protocol");
-    return;
-  }
-  const char *rest = p + 3;
-  const char *hash = strchr(rest, '#');
-  const char *end = hash != NULL ? hash : rest + strlen(rest);
-  int64_t ref = 0;
-  if (hash != NULL) ref = str_cstr(hash + 1);
-  const char *fileStart = end;
-  for (const char *q = rest; q < end; q++) {
-    if (*q == '/' || *q == '?') {
-      fileStart = q;
-      break;
-    }
-  }
-  const char *authEnd = fileStart;
-  /* Ignore userinfo if present. */
-  const char *authority = rest;
-  for (const char *q = rest; q < authEnd; q++) {
-    if (*q == '@') authority = q + 1;
-  }
-  char *host = NULL;
-  int32_t port = -1;
-  if (authority < authEnd && *authority == '[') {
-    const char *close = memchr(authority + 1, ']', (size_t)(authEnd - authority - 1));
-    if (close == NULL) {
-      throw_malformed("invalid host");
+  const char *rest = colon + 1;
+  u->proto = str_cstr(proto);
+  if (strcmp(proto, "http") == 0 || strcmp(proto, "https") == 0) {
+    u->secure = strcmp(proto, "https") == 0;
+    u->kind = u->secure ? 1 : 0;
+    if (!(rest[0] == '/' && rest[1] == '/')) {
+      throw_malformed("no host");
       return;
     }
-    host = dup_n(authority + 1, (size_t)(close - authority - 1));
-    if (close + 1 < authEnd) {
-      if (close[1] != ':') {
-        throw_malformed("invalid host");
-        return;
-      }
-      const char *ps = close + 2;
-      if (ps < authEnd) port = atoi(ps);
-    }
-  } else {
-    const char *colon = NULL;
-    for (const char *q = authEnd; q > authority; q--) {
-      if (q[-1] == ':') {
-        colon = q - 1;
+    rest += 2;
+    const char *hash = strchr(rest, '#');
+    const char *end = hash != NULL ? hash : rest + strlen(rest);
+    if (hash != NULL) u->ref = str_cstr(hash + 1);
+    const char *fileStart = end;
+    for (const char *q = rest; q < end; q++) {
+      if (*q == '/' || *q == '?') {
+        fileStart = q;
         break;
       }
     }
-    if (colon != NULL) {
-      host = dup_n(authority, (size_t)(colon - authority));
-      const char *ps = colon + 1;
-      if (ps < authEnd) {
-        for (const char *q = ps; q < authEnd; q++) {
-          if (!isdigit((unsigned char)*q)) {
+    const char *authEnd = fileStart;
+    const char *authority = rest;
+    for (const char *q = rest; q < authEnd; q++) {
+      if (*q == '@') {
+        if (q > rest) u->userinfo = str_n(rest, (size_t)(q - rest));
+        authority = q + 1;
+      }
+    }
+    char *host = NULL;
+    int32_t port = -1;
+    if (authority < authEnd && *authority == '[') {
+      const char *close = memchr(authority + 1, ']', (size_t)(authEnd - authority - 1));
+      if (close == NULL) {
+        throw_malformed("invalid host");
+        return;
+      }
+      host = dup_n(authority, (size_t)(close - authority + 1));
+      if (close + 1 < authEnd) {
+        if (close[1] != ':') {
+          throw_malformed("invalid host");
+          return;
+        }
+        const char *ps = close + 2;
+        if (ps < authEnd) {
+          for (const char *q = ps; q < authEnd; q++)
+            if (!isdigit((unsigned char)*q)) {
+              throw_malformed("invalid port");
+              return;
+            }
+          port = atoi(ps);
+          if (port < 0 || port > 65535) {
             throw_malformed("invalid port");
             return;
           }
         }
-        port = atoi(ps);
-        if (port < 0 || port > 65535) {
-          throw_malformed("invalid port");
-          return;
-        }
       }
     } else {
-      host = dup_n(authority, (size_t)(authEnd - authority));
+      const char *pcolon = NULL;
+      for (const char *q = authEnd; q > authority; q--) {
+        if (q[-1] == ':') {
+          pcolon = q - 1;
+          break;
+        }
+      }
+      if (pcolon != NULL) {
+        host = dup_n(authority, (size_t)(pcolon - authority));
+        const char *ps = pcolon + 1;
+        if (ps < authEnd) {
+          for (const char *q = ps; q < authEnd; q++)
+            if (!isdigit((unsigned char)*q)) {
+              throw_malformed("invalid port");
+              return;
+            }
+          port = atoi(ps);
+          if (port < 0 || port > 65535) {
+            throw_malformed("invalid port");
+            return;
+          }
+        }
+      } else {
+        host = dup_n(authority, (size_t)(authEnd - authority));
+      }
     }
-  }
-  if (host == NULL || host[0] == '\0') {
-    throw_malformed("invalid host");
+    if (host == NULL || host[0] == '\0') {
+      throw_malformed("invalid host");
+      return;
+    }
+    u->host = str_cstr(host);
+    u->file = str_n(fileStart, (size_t)(end - fileStart));
+    u->port = port;
+    u->hasAuthority = 1;
     return;
   }
-  int32_t fileLen = (int32_t)(end - fileStart);
-  char *file = dup_n(fileStart, (size_t)fileLen);
-  int64_t obj = 0; /* unused; silence no warnings on some compilers */
-  (void)obj;
-  u->proto = str_cstr(proto);
-  u->host = str_cstr(host);
-  u->file = str_cstr(file);
-  u->ref = ref;
-  u->port = port;
-  u->secure = secure;
+  if (strcmp(proto, "file") == 0) {
+    u->kind = 2;
+    u->secure = 0;
+    u->host = str_cstr("");
+    const char *hash = strchr(rest, '#');
+    const char *end = hash != NULL ? hash : rest + strlen(rest);
+    if (hash != NULL) u->ref = str_cstr(hash + 1);
+    if (rest + 1 < end && rest[0] == '/' && rest[1] == '/') {
+      u->hasAuthority = 1;
+      const char *authStart = rest + 2;
+      const char *authEnd = authStart;
+      while (authEnd < end && *authEnd != '/' && *authEnd != '?') authEnd++;
+      if (authEnd > authStart) {
+        char *h = dup_n(authStart, (size_t)(authEnd - authStart));
+        char *at = strrchr(h, '@');
+        if (at != NULL) {
+          u->userinfo = str_cstr(dup_n(h, (size_t)(at - h)));
+          h = at + 1;
+        }
+        u->host = str_cstr(h);
+      }
+      u->file = str_n(authEnd, (size_t)(end - authEnd));
+    } else {
+      u->hasAuthority = 0;
+      u->file = str_n(rest, (size_t)(end - rest));
+    }
+    if (u->file == 0) u->file = str_cstr("");
+    return;
+  }
+  if (strcmp(proto, "jar") == 0) {
+    u->kind = 3;
+    u->secure = 0;
+    u->host = str_cstr("");
+    const char *hash = strchr(rest, '#');
+    const char *end = hash != NULL ? hash : rest + strlen(rest);
+    if (hash != NULL) u->ref = str_cstr(hash + 1);
+    const char *bang = NULL;
+    for (const char *p = rest; p + 1 < end; p++)
+      if (p[0] == '!' && p[1] == '/') {
+        bang = p;
+        break;
+      }
+    if (bang == NULL) {
+      throw_malformed("no !/ in spec");
+      return;
+    }
+    char *inner = dup_n(rest, (size_t)(bang - rest));
+    const char *entryP = bang + 2;
+    char *entry = dup_n(entryP, (size_t)(end - entryP));
+    jc_url innerU;
+    parse_url(inner, &innerU);
+    if (innerU.kind != 2 && innerU.kind != 0 && innerU.kind != 1) {
+      throw_malformed("unsupported jar inner URL");
+      return;
+    }
+    u->jarInner = str_cstr(inner);
+    u->entryName = str_cstr(entry);
+    size_t cap = strlen(inner) + strlen(entry) + 8;
+    char *file = (char *)GC_MALLOC(cap);
+    if (entry[0] == '/') snprintf(file, cap, "%s!%s", inner, entry);
+    else snprintf(file, cap, "%s!/%s", inner, entry);
+    u->file = str_cstr(file);
+    return;
+  }
+  if (strcmp(proto, "jrt") == 0) {
+    u->kind = 4;
+    u->secure = 0;
+    u->host = str_cstr("");
+    const char *hash = strchr(rest, '#');
+    const char *end = hash != NULL ? hash : rest + strlen(rest);
+    if (hash != NULL) u->ref = str_cstr(hash + 1);
+    u->file = str_n(rest, (size_t)(end - rest));
+    return;
+  }
+  throw_malformed("unsupported protocol");
+}
+
+static const char *strip_host_brackets(const char *h) {
+  size_t n = strlen(h);
+  if (n >= 2 && h[0] == '[' && h[n - 1] == ']') {
+    static char buf[512];
+    if (n - 2 >= sizeof buf) n = sizeof buf + 1;
+    memcpy(buf, h + 1, n - 2);
+    buf[n - 2] = '\0';
+    return buf;
+  }
+  return h;
 }
 
 static char *url_authority_cstr(const jc_url *u, int include_port) {
-  char *host = to_utf8(u->host);
-  size_t cap = strlen(host) + 32;
+  char *host = u->host != 0 ? dup_c(to_utf8(u->host)) : dup_c("");
+  size_t cap = strlen(host) + 64;
   char *out = (char *)GC_MALLOC(cap);
-  if (strchr(host, ':') != NULL && host[0] != '[') {
-    snprintf(out, cap, "[%s]", host);
-  } else {
-    snprintf(out, cap, "%s", host);
-  }
-  if (include_port && u->port >= 0) {
-    size_t n = strlen(out);
-    snprintf(out + n, cap - n, ":%d", u->port);
-  }
+  const char *ui = u->userinfo != 0 ? to_utf8(u->userinfo) : NULL;
+  char hostPart[512];
+  if (strchr(host, ':') != NULL && host[0] != '[')
+    snprintf(hostPart, sizeof hostPart, "[%s]", host);
+  else
+    snprintf(hostPart, sizeof hostPart, "%s", host);
+  if (include_port && u->port >= 0)
+    snprintf(out, cap, "%s%s:%d", ui != NULL ? ui : "", ui != NULL ? "@" : "", 0);
+  else
+    out[0] = '\0';
+  /* Rebuild cleanly without the placeholders above. */
+  if (include_port && u->port >= 0)
+    snprintf(out, cap, "%s%s%s:%d", ui != NULL ? ui : "", ui != NULL ? "@" : "", hostPart, u->port);
+  else
+    snprintf(out, cap, "%s%s%s", ui != NULL ? ui : "", ui != NULL ? "@" : "", hostPart);
   return out;
 }
 
 static char *url_to_cstr(const jc_url *u, int include_ref) {
-  char *auth = url_authority_cstr(u, 1);
-  char *proto = to_utf8(u->proto);
-  char *file = to_utf8(u->file);
   char *ref = u->ref != 0 ? to_utf8(u->ref) : NULL;
-  size_t cap = strlen(proto) + strlen(auth) + strlen(file) + (ref ? strlen(ref) : 0) + 16;
-  char *out = (char *)GC_MALLOC(cap);
-  snprintf(out, cap, "%s://%s%s%s%s", proto, auth, file,
-           include_ref && ref != NULL ? "#" : "", include_ref && ref != NULL ? ref : "");
+  char *out = NULL;
+  if (u->kind == 0 || u->kind == 1) {
+    char *auth = url_authority_cstr(u, 1);
+    char *proto = to_utf8(u->proto);
+    char *file = to_utf8(u->file);
+    size_t cap = strlen(proto) + strlen(auth) + strlen(file) + (ref ? strlen(ref) : 0) + 16;
+    out = (char *)GC_MALLOC(cap);
+    snprintf(out, cap, "%s://%s%s%s%s", proto, auth, file,
+             include_ref && ref != NULL ? "#" : "", include_ref && ref != NULL ? ref : "");
+  } else if (u->kind == 2) {
+    char *file = to_utf8(u->file);
+    char *host = to_utf8(u->host);
+    size_t cap = strlen(file) + strlen(host) + (ref ? strlen(ref) : 0) + 16;
+    out = (char *)GC_MALLOC(cap);
+    if (u->hasAuthority)
+      snprintf(out, cap, "file://%s%s%s%s", host, file,
+               include_ref && ref != NULL ? "#" : "", include_ref && ref != NULL ? ref : "");
+    else
+      snprintf(out, cap, "file:%s%s%s", file,
+               include_ref && ref != NULL ? "#" : "", include_ref && ref != NULL ? ref : "");
+  } else if (u->kind == 3) {
+    char *inner = to_utf8(u->jarInner);
+    char *entry = to_utf8(u->entryName);
+    size_t cap = strlen(inner) + strlen(entry) + (ref ? strlen(ref) : 0) + 16;
+    out = (char *)GC_MALLOC(cap);
+    if (entry[0] == '/')
+      snprintf(out, cap, "jar:%s!%s%s%s", inner, entry,
+               include_ref && ref != NULL ? "#" : "", include_ref && ref != NULL ? ref : "");
+    else
+      snprintf(out, cap, "jar:%s!/%s%s%s", inner, entry,
+               include_ref && ref != NULL ? "#" : "", include_ref && ref != NULL ? ref : "");
+  } else {
+    char *file = to_utf8(u->file);
+    size_t cap = strlen(file) + (ref ? strlen(ref) : 0) + 16;
+    out = (char *)GC_MALLOC(cap);
+    snprintf(out, cap, "jrt:%s%s%s", file,
+             include_ref && ref != NULL ? "#" : "", include_ref && ref != NULL ? ref : "");
+  }
   return out;
 }
 
@@ -427,9 +798,7 @@ static char *resolve_ref(const jc_url *base, const char *spec_in) {
   char *spec = dup_c(spec_in);
   spec = trim_inplace(spec);
   if (spec[0] == '\0') return url_to_cstr(base, 1);
-  if (strstr(spec, "://") != NULL || ci_starts(spec, "http://") || ci_starts(spec, "https://")) {
-    return spec;
-  }
+  if (has_scheme_prefix(spec)) return spec;
   char *proto = to_utf8(base->proto);
   if (spec[0] == '/' && spec[1] == '/') {
     size_t cap = strlen(proto) + strlen(spec) + 8;
@@ -444,8 +813,6 @@ static char *resolve_ref(const jc_url *base, const char *spec_in) {
     snprintf(out, cap, "%s%s", baseStr, spec);
     return out;
   }
-  char *auth = url_authority_cstr(base, 1);
-  /* Split spec into path, query and fragment. */
   char *hash = strchr(spec, '#');
   char *frag = NULL;
   if (hash != NULL) {
@@ -458,7 +825,7 @@ static char *resolve_ref(const jc_url *base, const char *spec_in) {
     *query = '\0';
     specQuery = query + 1;
   }
-  char *baseFile = to_utf8(base->file);
+  char *baseFile = dup_c(to_utf8(base->file));
   char *baseQ = strchr(baseFile, '?');
   if (baseQ != NULL) *baseQ = '\0';
   char *newPath = NULL;
@@ -467,7 +834,6 @@ static char *resolve_ref(const jc_url *base, const char *spec_in) {
   } else {
     const char *lastSlash = strrchr(baseFile, '/');
     size_t dirLen = lastSlash != NULL ? (size_t)(lastSlash - baseFile + 1) : 1;
-    if (lastSlash == NULL) dirLen = 1;
     size_t cap = dirLen + strlen(spec) + 4;
     char *joined = (char *)GC_MALLOC(cap);
     if (lastSlash != NULL) {
@@ -479,12 +845,27 @@ static char *resolve_ref(const jc_url *base, const char *spec_in) {
     strncat(joined, spec, cap - strlen(joined) - 1);
     newPath = normalize_path(joined);
   }
-  size_t cap = strlen(proto) + strlen(auth) + strlen(newPath) + (specQuery ? strlen(specQuery) : 0) +
-               (frag ? strlen(frag) : 0) + 16;
-  char *out = (char *)GC_MALLOC(cap);
-  snprintf(out, cap, "%s://%s%s%s%s%s%s", proto, auth, newPath,
-           specQuery != NULL ? "?" : "", specQuery != NULL ? specQuery : "",
-           frag != NULL ? "#" : "", frag != NULL ? frag : "");
+  char *out = NULL;
+  if (base->kind == 2) {
+    char *host = to_utf8(base->host);
+    size_t cap = strlen(host) + strlen(newPath) + (specQuery ? strlen(specQuery) : 0) +
+                 (frag ? strlen(frag) : 0) + 32;
+    out = (char *)GC_MALLOC(cap);
+    if (base->hasAuthority)
+      snprintf(out, cap, "file://%s%s%s%s%s%s", host, newPath, specQuery ? "?" : "",
+               specQuery ? specQuery : "", frag ? "#" : "", frag ? frag : "");
+    else
+      snprintf(out, cap, "file:%s%s%s%s%s", newPath, specQuery ? "?" : "",
+               specQuery ? specQuery : "", frag ? "#" : "", frag ? frag : "");
+  } else {
+    char *auth = url_authority_cstr(base, 1);
+    size_t cap = strlen(proto) + strlen(auth) + strlen(newPath) +
+                 (specQuery ? strlen(specQuery) : 0) + (frag ? strlen(frag) : 0) + 16;
+    out = (char *)GC_MALLOC(cap);
+    snprintf(out, cap, "%s://%s%s%s%s%s%s", proto, auth, newPath,
+             specQuery != NULL ? "?" : "", specQuery != NULL ? specQuery : "",
+             frag != NULL ? "#" : "", frag != NULL ? frag : "");
+  }
   return out;
 }
 
@@ -521,12 +902,22 @@ void jc_url_init_parts(int64_t o, int64_t proto, int64_t host, int32_t port, int
   char *p = to_utf8(proto);
   char *h = to_utf8(host);
   char *f = to_utf8(file);
-  size_t cap = strlen(p) + strlen(h) + strlen(f) + 64;
+  char hostBuf[512];
+  if (strchr(h, ':') != NULL && h[0] != '[')
+    snprintf(hostBuf, sizeof hostBuf, "[%s]", h);
+  else
+    snprintf(hostBuf, sizeof hostBuf, "%s", h);
+  size_t cap = strlen(p) + strlen(hostBuf) + strlen(f) + 64;
   char *spec = (char *)GC_MALLOC(cap);
-  if (port >= 0) {
-    snprintf(spec, cap, "%s://%s:%d%s", p, h, port, f);
+  if (strcmp(p, "file") == 0) {
+    if (hostBuf[0] != '\0') snprintf(spec, cap, "file://%s%s", hostBuf, f);
+    else snprintf(spec, cap, "file:%s", f);
+  } else if (strcmp(p, "jar") == 0 || strcmp(p, "jrt") == 0) {
+    snprintf(spec, cap, "%s:%s", p, f);
+  } else if (port >= 0) {
+    snprintf(spec, cap, "%s://%s:%d%s", p, hostBuf, port, f);
   } else {
-    snprintf(spec, cap, "%s://%s%s", p, h, f);
+    snprintf(spec, cap, "%s://%s%s", p, hostBuf, f);
   }
   jc_url_init(o, str_cstr(spec));
 }
@@ -534,6 +925,7 @@ void jc_url_init_parts(int64_t o, int64_t proto, int64_t host, int32_t port, int
 int64_t jc_url_getProtocol(int64_t o) { return url_of(o)->proto; }
 int64_t jc_url_getHost(int64_t o) { return url_of(o)->host; }
 int64_t jc_url_getFile(int64_t o) { return url_of(o)->file; }
+int64_t jc_url_getUserInfo(int64_t o) { return url_of(o)->userinfo; }
 int64_t jc_url_getPath(int64_t o) {
   jc_url *u = url_of(o);
   char *f = to_utf8(u->file);
@@ -548,14 +940,24 @@ int64_t jc_url_getQuery(int64_t o) {
 }
 int64_t jc_url_getRef(int64_t o) { return url_of(o)->ref; }
 int32_t jc_url_getPort(int64_t o) { return url_of(o)->port; }
-int32_t jc_url_getDefaultPort(int64_t o) { return url_of(o)->secure ? 443 : 80; }
+int32_t jc_url_getDefaultPort(int64_t o) {
+  jc_url *u = url_of(o);
+  return u->kind == 1 ? 443 : (u->kind == 0 ? 80 : -1);
+}
 int64_t jc_url_getAuthority(int64_t o) {
   jc_url *u = url_of(o);
+  if (!u->hasAuthority) return 0;
   return str_cstr(url_authority_cstr(u, u->port >= 0));
 }
 int64_t jc_url_toString(int64_t o) {
   jc_url *u = url_of(o);
   return str_cstr(url_to_cstr(u, 1));
+}
+int64_t jc_url_toExternalForm(int64_t o) { return jc_url_toString(o); }
+
+int64_t jc_url_toURI(int64_t o) {
+  jc_url *u = url_of(o);
+  return jc_uri_parse_new(str_cstr(url_to_cstr(u, 1)));
 }
 
 int32_t jc_url_sameFile(int64_t aObj, int64_t bObj) {
@@ -583,6 +985,56 @@ int32_t jc_url_equals(int64_t aObj, int64_t bObj) {
   if (ar == br) return 1;
   if (ar == 0 || br == 0) return 0;
   return strcmp(to_utf8(ar), to_utf8(br)) == 0;
+}
+
+static int64_t encode_file_path(const char *path) {
+  size_t n = strlen(path);
+  char *out = (char *)GC_MALLOC(n * 3 + 2);
+  size_t k = 0;
+  static const char *hex = "0123456789ABCDEF";
+  for (size_t i = 0; i < n; i++) {
+    unsigned char c = (unsigned char)path[i];
+    if (isalnum(c) || strchr("/-._~!$&'()*+,;=:@", c) != NULL) {
+      out[k++] = (char)c;
+    } else {
+      out[k++] = '%';
+      out[k++] = hex[(c >> 4) & 0xF];
+      out[k++] = hex[c & 0xF];
+    }
+  }
+  out[k] = '\0';
+  return str_cstr(out);
+}
+
+int64_t jc_file_toURI(int64_t file) {
+  if (file == 0) jc_throw_null();
+  int64_t abs = jc_file_getAbsolutePath(file);
+  char *raw = to_utf8(abs);
+  struct stat st;
+  int isDir = stat(raw, &st) == 0 && S_ISDIR(st.st_mode);
+  size_t rl = strlen(raw);
+  size_t extra = isDir && (rl == 0 || raw[rl - 1] != '/') ? 1 : 0;
+  char *path = (char *)GC_MALLOC(rl + extra + 1);
+  memcpy(path, raw, rl);
+  if (extra) path[rl] = '/';
+  path[rl + extra] = '\0';
+  int64_t enc = encode_file_path(path);
+  char *e = to_utf8(enc);
+  if (e[0] == '/') {
+    size_t cap = strlen(e) + 8;
+    char *spec = (char *)GC_MALLOC(cap);
+    snprintf(spec, cap, "file:%s", e);
+    return jc_uri_parse_new(str_cstr(spec));
+  }
+  size_t cap = strlen(e) + 16;
+  char *spec = (char *)GC_MALLOC(cap);
+  snprintf(spec, cap, "file:///%s", e);
+  return jc_uri_parse_new(str_cstr(spec));
+}
+
+int64_t jc_file_toURL(int64_t file) {
+  int64_t uri = jc_file_toURI(file);
+  return jc_uri_toURL(uri);
 }
 
 int32_t jc_url_hashCode(int64_t o) {
@@ -714,22 +1166,44 @@ static void isaddr_set(int64_t o, int64_t host, int64_t inet, int32_t port) {
 void jc_isaddr_init_host(int64_t o, int64_t host, int32_t port) {
   if (o == 0 || host == 0) jc_throw_null();
   int64_t inet = 0;
-  /* Resolve eagerly like the JDK (loopback/numeric names work offline). */
+  /* Resolve eagerly like the JDK; unresolved names are kept unresolved. */
   char *h = to_utf8(host);
-  char buf[256];
-  if (jc_net_resolve(h, buf, (int32_t)sizeof buf)) inet = new_inet(host);
-  isaddr_set(o, host, inet, port);
+  uint8_t bytes[16];
+  int32_t blen = 0, family = 0;
+  if (jc_net_resolve_bytes(h, bytes, &blen, &family)) {
+    char numeric[128];
+    jc_net_format_bytes(bytes, blen, numeric, (int32_t)sizeof numeric);
+    int numericInput = 1;
+    for (const char *q = h; *q; q++)
+      if (!(isdigit((unsigned char)*q) || *q == '.' || *q == ':' || *q == '%')) {
+        numericInput = 0;
+        break;
+      }
+    int64_t hostStored = numericInput ? str_cstr(numeric) : host;
+    inet = jc_inet_new(numericInput ? numeric : h, numeric);
+    isaddr_set(o, hostStored, inet, port);
+  } else {
+    isaddr_set(o, host, inet, port);
+  }
+}
+
+int64_t jc_isaddr_createUnresolved(int64_t host, int32_t port) {
+  if (host == 0) jc_throw_null();
+  int64_t o = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/net/InetSocketAddress"));
+  isaddr_set(o, host, 0, port);
+  return o;
 }
 
 void jc_isaddr_init_inet(int64_t o, int64_t inetAddr, int32_t port) {
   if (o == 0 || inetAddr == 0) jc_throw_null();
   int64_t host = *(int64_t *)((char *)(intptr_t)inetAddr + 8);
+  if (host == 0) host = *(int64_t *)((char *)(intptr_t)inetAddr + 16);
   isaddr_set(o, host, inetAddr, port);
 }
 
 void jc_isaddr_init_port(int64_t o, int32_t port) {
   if (o == 0) jc_throw_null();
-  isaddr_set(o, str_cstr("0.0.0.0"), 0, port);
+  isaddr_set(o, str_cstr("0.0.0.0"), jc_inet_new("0.0.0.0", "0.0.0.0"), port);
 }
 
 int64_t jc_isaddr_getHostString(int64_t o) {
@@ -746,8 +1220,29 @@ int64_t jc_isaddr_getAddress(int64_t o) { return isaddr_of(o)->inet; }
 int32_t jc_isaddr_isUnresolved(int64_t o) { return isaddr_of(o)->resolved ? 0 : 1; }
 int64_t jc_isaddr_toString(int64_t o) {
   jc_isaddr *a = isaddr_of(o);
-  char buf[512];
-  snprintf(buf, sizeof buf, "%s:%d", a->host != 0 ? to_utf8(a->host) : "0.0.0.0", a->port);
+  char hostBuf[512];
+  const char *host = a->host != 0 ? to_utf8(a->host) : "0.0.0.0";
+  if (strchr(host, ':') != NULL && host[0] != '[')
+    snprintf(hostBuf, sizeof hostBuf, "[%s]", host);
+  else
+    snprintf(hostBuf, sizeof hostBuf, "%s", host);
+  char buf[1024];
+  if (!a->resolved) {
+    snprintf(buf, sizeof buf, "%s/<unresolved>:%d", host, a->port);
+  } else if (a->inet != 0) {
+    char *addr = to_utf8(jc_inet_getHostAddress(a->inet));
+    char addrBuf[256];
+    if (strchr(addr, ':') != NULL)
+      snprintf(addrBuf, sizeof addrBuf, "[%s]", addr);
+    else
+      snprintf(addrBuf, sizeof addrBuf, "%s", addr);
+    if (a->host != 0 && strcmp(host, addr) != 0)
+      snprintf(buf, sizeof buf, "%s/%s:%d", host, addrBuf, a->port);
+    else
+      snprintf(buf, sizeof buf, "/%s:%d", addrBuf, a->port);
+  } else {
+    snprintf(buf, sizeof buf, "%s:%d", hostBuf, a->port);
+  }
   return str_cstr(buf);
 }
 
@@ -908,7 +1403,37 @@ static int select_proxy(jc_conn *c, const jc_url *url, char **proxyHost, int32_t
     *proxyPort = c->proxyPort;
     return *proxyHost != NULL;
   }
-  char *host = to_utf8(url->host);
+  if (jc_proxyselector_custom_active()) {
+    int64_t list = jc_proxyselector_select_for(c->urlObj);
+    if (list == 0) return 0;
+    jc_list *pl = (jc_list *)(intptr_t)list;
+    for (int32_t i = 0; i < pl->size; i++) {
+      int64_t proxyObj = pl->elems[i];
+      if (proxyObj == 0) continue;
+      jc_class *pk = jc_class_of(proxyObj);
+      if (pk == NULL || strcmp(pk->name, "java/net/Proxy") != 0) continue;
+      jc_proxy *p = proxy_of(proxyObj);
+      if (p->type == 0) return 0;
+      if (p->type != 1) {
+        throw_named("java/io/IOException", "SOCKS proxy is not supported");
+        return 0;
+      }
+      int64_t hostObj = p->host;
+      int32_t port = p->port;
+      if (hostObj == 0 && p->address != 0) {
+        hostObj = jc_isaddr_getHostString(p->address);
+        port = jc_isaddr_getPort(p->address);
+      }
+      if (hostObj == 0) return 0;
+      *proxyHost = to_utf8(hostObj);
+      *proxyPort = port;
+      c->customProxy = 1;
+      c->proxyAddressObj = p->address;
+      return *proxyHost != NULL;
+    }
+    return 0;
+  }
+  char *host = dup_c(strip_host_brackets(to_utf8(url->host)));
   char *non = sysprop_str(url->secure ? "https.nonProxyHosts" : "http.nonProxyHosts");
   if (non != NULL && non_proxy_match(non, host)) return 0;
   if (non == NULL) {
@@ -944,10 +1469,238 @@ static void conn_close_fp(jc_conn *c) {
   }
 }
 
+static void format_http_date(int64_t millis, char *out, size_t cap);
+
+static char *decode_url_percent(const char *s) {
+  size_t n = strlen(s);
+  char *out = (char *)GC_MALLOC(n + 1);
+  size_t k = 0;
+  for (size_t i = 0; i < n; i++) {
+    if (s[i] == '%' && isxdigit((unsigned char)s[i + 1]) && isxdigit((unsigned char)s[i + 2])) {
+      int hi = isdigit((unsigned char)s[i + 1]) ? s[i + 1] - '0'
+               : (tolower((unsigned char)s[i + 1]) - 'a' + 10);
+      int lo = isdigit((unsigned char)s[i + 2]) ? s[i + 2] - '0'
+               : (tolower((unsigned char)s[i + 2]) - 'a' + 10);
+      out[k++] = (char)((hi << 4) | lo);
+      i += 2;
+    } else {
+      out[k++] = s[i];
+    }
+  }
+  out[k] = '\0';
+  return out;
+}
+
+static int64_t local_content_type(const char *path) {
+  const char *dot = strrchr(path, '.');
+  if (dot != NULL) {
+    if (ci_eq(dot, ".txt") || ci_eq(dot, ".java") || ci_eq(dot, ".properties"))
+      return str_cstr("text/plain");
+    if (ci_eq(dot, ".html") || ci_eq(dot, ".htm")) return str_cstr("text/html");
+    if (ci_eq(dot, ".xml")) return str_cstr("application/xml");
+    if (ci_eq(dot, ".json")) return str_cstr("application/json");
+    if (ci_eq(dot, ".css")) return str_cstr("text/css");
+    if (ci_eq(dot, ".js")) return str_cstr("text/javascript");
+    if (ci_eq(dot, ".jar")) return str_cstr("application/java-archive");
+    if (ci_eq(dot, ".class")) return str_cstr("application/java-vm");
+    if (ci_eq(dot, ".png")) return str_cstr("image/png");
+    if (ci_eq(dot, ".gif")) return str_cstr("image/gif");
+    if (ci_eq(dot, ".jpg") || ci_eq(dot, ".jpeg")) return str_cstr("image/jpeg");
+  }
+  return str_cstr("content/unknown");
+}
+
+static uint8_t *read_local_file(const char *path, int32_t *outLen, int64_t *outMtime) {
+  FILE *f = fopen(path, "rb");
+  if (f == NULL) {
+    throw_named("java/io/FileNotFoundException", path);
+    return NULL;
+  }
+  struct stat st;
+  if (stat(path, &st) == 0) {
+    *outMtime = (int64_t)st.st_mtime * 1000;
+  }
+  fseek(f, 0, SEEK_END);
+  long size = ftell(f);
+  fseek(f, 0, SEEK_SET);
+  if (size < 0) size = 0;
+  uint8_t *buf = (uint8_t *)GC_MALLOC((size_t)size + 1);
+  size_t got = size > 0 ? fread(buf, 1, (size_t)size, f) : 0;
+  fclose(f);
+  *outLen = (int32_t)got;
+  return buf;
+}
+
+static int jmod_path_for(const char *module, char *out, size_t cap) {
+  const char *home = getenv("JAVA_HOME");
+  if (home != NULL && *home != '\0') {
+    snprintf(out, cap, "%s/jmods/%s.jmod", home, module);
+    FILE *f = fopen(out, "rb");
+    if (f != NULL) {
+      fclose(f);
+      return 1;
+    }
+  }
+  const char *path = getenv("PATH");
+  if (path != NULL) {
+    char *copy = dup_c(path);
+    char *p = copy;
+    while (p != NULL && *p != '\0') {
+      char *dir = p;
+      char *sep = strchr(p, ':');
+      if (sep != NULL) {
+        *sep = '\0';
+        p = sep + 1;
+      } else {
+        p = NULL;
+      }
+      char candidate[1024];
+      snprintf(candidate, sizeof candidate, "%s/java", dir);
+      FILE *f = fopen(candidate, "rb");
+      if (f == NULL) continue;
+      fclose(f);
+      /* dir normally ends with /bin */
+      char prefix[1024];
+      snprintf(prefix, sizeof prefix, "%s", dir);
+      size_t l = strlen(prefix);
+      if (l >= 4 && strcmp(prefix + l - 4, "/bin") == 0) prefix[l - 4] = '\0';
+      snprintf(out, cap, "%s/jmods/%s.jmod", prefix, module);
+      FILE *jf = fopen(out, "rb");
+      if (jf != NULL) {
+        fclose(jf);
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+static void local_add_header(jc_conn *c, const char *name, const char *value) {
+  if (c->headers == 0) c->headers = new_headers_map();
+  resp_add_header(c, dup_c(name), dup_c(value));
+}
+
+static void conn_local_load(jc_conn *c) {
+  if (c->connected && c->responseRead) return;
+  if (c->headers == 0) c->headers = new_headers_map();
+  jc_url *u = &c->url;
+  if (c->kind == 1) {
+    char *raw = to_utf8(u->file);
+    char *q = strchr(raw, '?');
+    if (q != NULL) *q = '\0';
+    char *path = decode_url_percent(raw);
+#ifndef _WIN32
+    if (path[0] == '\0') path = dup_c("/");
+#else
+    if (path[0] == '/' && path[1] != '\0' && path[2] == ':') path++;
+#endif
+    int64_t mtime = 0;
+    int32_t len = 0;
+    uint8_t *data = read_local_file(path, &len, &mtime);
+    if (data == NULL) return;
+    jc_array *arr = (jc_array *)jc_newarray(jc_class_for_name("[B"), len, 1);
+    if (len > 0) memcpy(arr->data, data, (size_t)len);
+    c->body = (int64_t)(intptr_t)arr;
+    c->localLength = len;
+    c->localLastModified = mtime;
+    c->localContentType = local_content_type(path);
+    char num[32];
+    snprintf(num, sizeof num, "%d", len);
+    local_add_header(c, "content-length", num);
+    local_add_header(c, "content-type", to_utf8(c->localContentType));
+    char dateBuf[64];
+    format_http_date(mtime, dateBuf, sizeof dateBuf);
+    local_add_header(c, "last-modified", dateBuf);
+    c->connected = 1;
+    c->responseRead = 1;
+    return;
+  }
+  if (c->kind == 2) {
+    char *inner = to_utf8(u->jarInner);
+    int64_t innerObj = new_url_obj_from_spec(inner);
+    jc_url *iu = url_of(innerObj);
+    if (iu->kind != 2) {
+      throw_named("java/io/IOException", "unsupported jar URL source");
+      return;
+    }
+    char *raw = to_utf8(iu->file);
+    char *path = decode_url_percent(raw);
+    int64_t pathStr = str_cstr(path);
+    char *entry = to_utf8(u->entryName);
+    if (entry[0] == '/') entry++;
+    int64_t entryStr = str_cstr(entry);
+    int64_t jarObj = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/util/jar/JarFile"));
+    jc_zipfile_init(jarObj, pathStr);
+    int64_t jarEntry = jc_jar_entry_for(jarObj, entryStr);
+    if (jarEntry == 0) {
+      throw_named("java/io/FileNotFoundException", entry);
+      return;
+    }
+    int64_t bytes = jc_zip_read_entry_bytes(pathStr, entryStr);
+    if (bytes == 0) {
+      jc_array *empty = (jc_array *)jc_newarray(jc_class_for_name("[B"), 0, 1);
+      bytes = (int64_t)(intptr_t)empty;
+    }
+    jc_array *arr = (jc_array *)(intptr_t)bytes;
+    c->body = bytes;
+    c->jarFileObj = jarObj;
+    c->jarEntryObj = jarEntry;
+    c->jarFileURL = innerObj;
+    c->localLength = arr->length;
+    c->localContentType = local_content_type(entry);
+    struct stat jst;
+    c->localLastModified = stat(path, &jst) == 0 ? (int64_t)jst.st_mtime * 1000 : 0;
+    char num[32];
+    snprintf(num, sizeof num, "%d", arr->length);
+    local_add_header(c, "content-length", num);
+    local_add_header(c, "content-type", to_utf8(c->localContentType));
+    c->connected = 1;
+    c->responseRead = 1;
+    return;
+  }
+  if (c->kind == 3) {
+    char *path = to_utf8(u->file);
+    if (path[0] == '/') path++;
+    char *slash = strchr(path, '/');
+    if (slash == NULL) {
+      throw_named("java/io/FileNotFoundException", path);
+      return;
+    }
+    *slash = '\0';
+    char *module = path;
+    char *entryPath = slash + 1;
+    char jmod[1024];
+    if (!jmod_path_for(module, jmod, sizeof jmod)) {
+      throw_named("java/io/FileNotFoundException", module);
+      return;
+    }
+    size_t ecap = strlen(entryPath) + 16;
+    char *entry = (char *)GC_MALLOC(ecap);
+    snprintf(entry, ecap, "classes/%s", entryPath);
+    int64_t bytes = jc_zip_read_entry_bytes(str_cstr(jmod), str_cstr(entry));
+    if (bytes == 0) {
+      throw_named("java/io/FileNotFoundException", entryPath);
+      return;
+    }
+    jc_array *arr = (jc_array *)(intptr_t)bytes;
+    c->body = bytes;
+    c->localLength = arr->length;
+    c->localContentType = local_content_type(entryPath);
+    char num[32];
+    snprintf(num, sizeof num, "%d", arr->length);
+    local_add_header(c, "content-length", num);
+    local_add_header(c, "content-type", to_utf8(c->localContentType));
+    c->connected = 1;
+    c->responseRead = 1;
+    return;
+  }
+}
+
 /* Build the request target, Host header and connect destination. */
 static void conn_target(jc_conn *c, const jc_url *url, char **requestTarget, char **hostHeader,
                         char **connectHost, int32_t *connectPort) {
   char *host = to_utf8(url->host);
+  host = dup_c(strip_host_brackets(host));
   int32_t defaultPort = url->secure ? 443 : 80;
   int32_t port = url_effective_port(url);
   char *authNoPort = url_authority_cstr(url, 0);
@@ -1045,6 +1798,31 @@ static int parse_http_date(const char *s, int64_t *millisOut) {
   return 1;
 }
 
+static void conn_apply_cookies(jc_conn *c) {
+  if (c->kind != 0) return;
+  if (req_get(c, "Cookie") != NULL) return;
+  int64_t map = new_headers_map();
+  for (int32_t i = 0; i < c->reqCount; i++) {
+    int64_t key = str_cstr(c->reqHdrs[i].name);
+    int64_t list = new_array_list();
+    jc_list_add(list, str_cstr(c->reqHdrs[i].value));
+    jc_map_put(map, key, list);
+  }
+  int64_t out = jc_cookiehandler_get_for(c->urlObj, map);
+  if (out == 0) return;
+  jc_map *m = (jc_map *)(intptr_t)out;
+  for (int32_t i = 0; i < m->size; i++) {
+    if (m->keys[i] == 0 || !ci_eq(to_utf8(m->keys[i]), "Cookie")) continue;
+    int64_t vals = m->vals[i];
+    if (vals == 0) continue;
+    jc_list *vl = (jc_list *)(intptr_t)vals;
+    for (int32_t j = 0; j < vl->size; j++) {
+      hdr_array_add(&c->reqHdrs, &c->reqCount, &c->reqCap, dup_c("Cookie"),
+                    dup_c(to_utf8(vl->elems[j])));
+    }
+  }
+}
+
 static void conn_write_request(jc_conn *c, int32_t headerOnly, int32_t includeBody,
                                const uint8_t *body, int32_t bodyLen, int32_t chunkedMode,
                                int32_t fixedMode, int64_t fixedLen) {
@@ -1054,10 +1832,15 @@ static void conn_write_request(jc_conn *c, int32_t headerOnly, int32_t includeBo
   }
   char *requestTarget = NULL, *hostHeader = NULL, *connectHost = NULL;
   int32_t connectPort = 80;
+  conn_apply_cookies(c);
   conn_target(c, &c->url, &requestTarget, &hostHeader, &connectHost, &connectPort);
   conn_close_fp(c);
   int fd = jc_net_connect(connectHost, connectPort);
   if (fd < 0) {
+    if (c->customProxy && !c->connectFailedCalled) {
+      c->connectFailedCalled = 1;
+      jc_proxyselector_connect_failed_for(c->urlObj, str_cstr(connectHost), connectPort);
+    }
     throw_named("java/net/ConnectException", "Connection refused");
     return;
   }
@@ -1079,6 +1862,20 @@ static void conn_write_request(jc_conn *c, int32_t headerOnly, int32_t includeBo
     char dateBuf[64];
     format_http_date(c->ifModifiedSince, dateBuf, sizeof dateBuf);
     fprintf(f, "If-Modified-Since: %s\r\n", dateBuf);
+  }
+  if (req_get(c, "Authorization") == NULL) {
+    int64_t ah = jc_auth_cached_header(c->urlObj, 0);
+    if (ah != 0) {
+      hdr_array_add(&c->reqHdrs, &c->reqCount, &c->reqCap, dup_c("Authorization"),
+                    dup_c(to_utf8(ah)));
+    }
+  }
+  if (req_get(c, "Proxy-Authorization") == NULL) {
+    int64_t ah = jc_auth_cached_header(c->urlObj, 1);
+    if (ah != 0) {
+      hdr_array_add(&c->reqHdrs, &c->reqCount, &c->reqCap, dup_c("Proxy-Authorization"),
+                    dup_c(to_utf8(ah)));
+    }
   }
   int hasBody = !c->bodySuppressed &&
                 (includeBody || c->doOutput || c->out != 0);
@@ -1267,6 +2064,19 @@ static void conn_read_response_once(jc_conn *c) {
     if (ci_starts(name, "Transfer-Encoding") && contains_ci(value, "chunked")) chunked = 1;
     if (ci_eq(name, "Content-Length")) contentLength = atoll(value);
   }
+  {
+    int64_t respMap = new_headers_map();
+    for (int32_t i = 0; i < c->hdrCount; i++) {
+      int64_t key = str_cstr(c->hdrs[i].name);
+      int64_t list = jc_map_get(respMap, key);
+      if (list == 0) {
+        list = new_array_list();
+        jc_map_put(respMap, key, list);
+      }
+      jc_list_add(list, str_cstr(c->hdrs[i].value));
+    }
+    jc_cookiehandler_put_for(c->urlObj, respMap);
+  }
   const char *method = c->method != 0 ? to_utf8(c->method) : "GET";
   int noBody = ci_eq(method, "HEAD") || code == 204 || code == 304 || (code >= 100 && code < 200);
   char *body = NULL;
@@ -1381,6 +2191,10 @@ static int32_t max_redirects(void) {
 
 static void conn_finish_response(jc_conn *c) {
   if (c->connected && c->responseRead) return;
+  if (c->kind != 0) {
+    conn_local_load(c);
+    return;
+  }
   if (c->streaming && !c->outputClosed) conn_stream_close_cb(c);
   int32_t max = max_redirects();
   int32_t redirects = 0;
@@ -1398,6 +2212,22 @@ static void conn_finish_response(jc_conn *c) {
       }
       continue;
     }
+    if ((c->code == 401 || c->code == 407) && !c->authTried) {
+      c->authTried = 1;
+      int32_t isProxy = c->code == 407;
+      int64_t key = lower_str(isProxy ? "proxy-authenticate" : "www-authenticate",
+                              isProxy ? 18 : 16);
+      int64_t header = jc_map_get(c->headers, key);
+      int64_t auth = jc_auth_basic_response(c->urlObj, isProxy, header);
+      if (auth != 0) {
+        req_set(c, str_cstr(isProxy ? "Proxy-Authorization" : "Authorization"), auth, 0);
+        c->requestSent = 0;
+        c->connected = 0;
+        c->responseRead = 0;
+        resp_clear(c);
+        continue;
+      }
+    }
     break;
   }
 }
@@ -1406,11 +2236,24 @@ static void conn_finish_response(jc_conn *c) {
 
 int64_t jc_url_openConnection(int64_t o) {
   jc_url *u = url_of(o);
-  int64_t obj = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/net/HttpURLConnection"));
+  const char *cls = "java/net/HttpURLConnection";
+  int32_t kind = 0;
+  if (u->kind == 2) {
+    cls = "sun/net/www/protocol/file/FileURLConnection";
+    kind = 1;
+  } else if (u->kind == 3) {
+    cls = "sun/net/www/protocol/jar/JarURLConnection";
+    kind = 2;
+  } else if (u->kind == 4) {
+    cls = "sun/net/www/protocol/jrt/JavaRuntimeURLConnection";
+    kind = 3;
+  }
+  int64_t obj = (int64_t)(intptr_t)jc_alloc(jc_class_for_name(cls));
   jc_conn *c = (jc_conn *)GC_MALLOC(sizeof(jc_conn));
   memset(c, 0, sizeof *c);
   c->url = *u;
   c->urlObj = o;
+  c->kind = kind;
   c->fixedLength = -1;
   c->followRedirects = g_followRedirects;
   c->explicitProxy = -1;
@@ -1423,6 +2266,7 @@ int64_t jc_url_openConnection(int64_t o) {
 }
 
 int64_t jc_url_openConnectionProxy(int64_t o, int64_t proxyObj) {
+  if (url_of(o)->kind != 0 && url_of(o)->kind != 1) return jc_url_openConnection(o);
   int64_t obj = jc_url_openConnection(o);
   jc_conn *c = conn_of(obj);
   if (proxyObj == 0) jc_throw_null();
@@ -1589,6 +2433,10 @@ int32_t jc_conn_getReadTimeout(int64_t o) { return conn_of(o)->readTimeout; }
 
 void jc_conn_connect(int64_t o) {
   jc_conn *c = conn_of(o);
+  if (c->kind != 0) {
+    conn_local_load(c);
+    return;
+  }
   if (!c->requestSent) conn_ensure_sent(c);
 }
 
@@ -1683,16 +2531,31 @@ int64_t jc_conn_getHeaderFields(int64_t o) {
 }
 
 int32_t jc_conn_getContentLength(int64_t o) {
+  jc_conn *c = conn_of(o);
+  if (c->kind != 0) {
+    conn_local_load(c);
+    return (int32_t)c->localLength;
+  }
   int64_t v = jc_conn_getHeaderField(o, str_cstr("content-length"));
   return v == 0 ? -1 : (int32_t)atoll(to_utf8(v));
 }
 
 int64_t jc_conn_getContentLengthLong(int64_t o) {
+  jc_conn *c = conn_of(o);
+  if (c->kind != 0) {
+    conn_local_load(c);
+    return c->localLength;
+  }
   int64_t v = jc_conn_getHeaderField(o, str_cstr("content-length"));
   return v == 0 ? -1 : (int64_t)atoll(to_utf8(v));
 }
 
 int64_t jc_conn_getContentType(int64_t o) {
+  jc_conn *c = conn_of(o);
+  if (c->kind != 0) {
+    conn_local_load(c);
+    return c->localContentType;
+  }
   return jc_conn_getHeaderField(o, str_cstr("content-type"));
 }
 
@@ -1706,6 +2569,11 @@ int64_t jc_conn_getDate(int64_t o) {
 }
 
 int64_t jc_conn_getLastModified(int64_t o) {
+  jc_conn *c = conn_of(o);
+  if (c->kind != 0) {
+    conn_local_load(c);
+    return c->localLastModified;
+  }
   int64_t v = jc_conn_getHeaderField(o, str_cstr("last-modified"));
   return v == 0 ? 0 : jc_conn_getHeaderFieldDate(o, str_cstr("last-modified"), 0);
 }
@@ -1823,6 +2691,62 @@ void jc_conn_setIfModifiedSince(int64_t o, int64_t millis) {
   c->ifModifiedSinceSet = 1;
 }
 int64_t jc_conn_getIfModifiedSince(int64_t o) { return conn_of(o)->ifModifiedSince; }
+
+int64_t jc_conn_getJarFile(int64_t o) {
+  jc_conn *c = conn_of(o);
+  if (c->kind != 2) {
+    throw_named("java/io/IOException", "not a jar connection");
+    return 0;
+  }
+  conn_local_load(c);
+  return c->jarFileObj;
+}
+
+int64_t jc_conn_getJarFileURL(int64_t o) {
+  jc_conn *c = conn_of(o);
+  if (c->kind != 2) {
+    throw_named("java/io/IOException", "not a jar connection");
+    return 0;
+  }
+  conn_local_load(c);
+  return c->jarFileURL;
+}
+
+int64_t jc_conn_getEntryName(int64_t o) {
+  jc_conn *c = conn_of(o);
+  if (c->kind != 2) return 0;
+  return c->url.entryName;
+}
+
+int64_t jc_conn_getJarEntry(int64_t o) {
+  jc_conn *c = conn_of(o);
+  if (c->kind != 2) {
+    throw_named("java/io/IOException", "not a jar connection");
+    return 0;
+  }
+  conn_local_load(c);
+  return c->jarEntryObj;
+}
+
+int64_t jc_conn_getManifest(int64_t o) {
+  (void)o;
+  return 0;
+}
+
+int64_t jc_conn_getCertificates(int64_t o) {
+  (void)o;
+  return 0;
+}
+
+int64_t jc_conn_getContentClass(int64_t o, int64_t classes) {
+  (void)classes;
+  return jc_conn_getContent(o);
+}
+
+int64_t jc_url_getContentClass(int64_t o, int64_t classes) {
+  (void)classes;
+  return jc_url_getContent(o);
+}
 
 int64_t jc_url_openStream(int64_t o) {
   int64_t conn = jc_url_openConnection(o);
