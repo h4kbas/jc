@@ -140,6 +140,9 @@ func lowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module, opts
 		if l.w.Traces {
 			entry.CallVoid("@jc_frame_meta", llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", w.RawID(ci.Name))},
 				llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", w.RawID(m.Name))})
+			if ci.CF.SourceFile != "" {
+				entry.CallVoid("@jc_frame_source", llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", w.RawID(ci.CF.SourceFile))})
+			}
 		}
 		if l.hasHandlers {
 			entry.CallVoid("@jc_frame_arm")
@@ -1431,6 +1434,9 @@ func (l *lowerer) emitHandlerDispatch() error {
 		if l.w.Traces {
 			take.CallVoid("@jc_frame_meta", llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", l.w.RawID(l.ci.Name))},
 				llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", l.w.RawID(l.mi.Name))})
+			if l.ci.CF != nil && l.ci.CF.SourceFile != "" {
+				take.CallVoid("@jc_frame_source", llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", l.w.RawID(l.ci.CF.SourceFile))})
+			}
 		}
 		take.CallVoid("@jc_frame_arm")
 		r := l.callSetjmp(take, f)
