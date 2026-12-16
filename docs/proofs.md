@@ -2313,6 +2313,11 @@ constructors, and computes array modifiers from component visibility.
 `TestCorpus/Nestmates` and `TestReflectionProtectedAccess` compare every
 line with HotSpot.
 
+## XML stack
+
+`testdata/corpus/XmlStack.java` and `testdata/corpus/XmlCrypto.java`
+compare DOM/SAX/StAX parsing, XPath, XSLT, schema validation and HMAC XML
+Signature signing/validation byte-for-byte with HotSpot.
 
 ## JNI bridge (W7)
 

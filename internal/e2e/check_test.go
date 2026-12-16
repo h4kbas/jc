@@ -152,15 +152,39 @@ public class PlatformNamespaces {
 			t.Fatal(err)
 		}
 		got := run(t, "", jc, "check", "--release", "8", "-json", src)
-		if got.code != 1 {
-			t.Fatalf("check exit = %d, want 1; stdout=%s stderr=%s", got.code, got.out, got.err)
+		if got.code != 0 {
+			t.Fatalf("check exit = %d, want 0; stdout=%s stderr=%s", got.code, got.out, got.err)
 		}
 		if strings.Contains(got.err, "class not found") {
 			t.Fatalf("platform namespace failed class loading: %s", got.err)
 		}
-		if !strings.Contains(got.out, "org/w3c/dom/Document") ||
-			!strings.Contains(got.out, "org/xml/sax/SAXException") {
+		var report struct {
+			Supported               bool     `json:"supported"`
+			ApplicationDependencies []string `json:"applicationDependencies"`
+			JDKDependencies         []string `json:"jdkDependencies"`
+		}
+		if err := json.Unmarshal([]byte(got.out), &report); err != nil {
+			t.Fatalf("invalid JSON: %v\n%s", err, got.out)
+		}
+		if !report.Supported {
+			t.Fatalf("platform namespace unexpectedly unsupported:\n%s", got.out)
+		}
+		var foundDoc, foundSax bool
+		for _, dep := range report.JDKDependencies {
+			if dep == "org/w3c/dom/Document" {
+				foundDoc = true
+			}
+			if dep == "org/xml/sax/SAXException" {
+				foundSax = true
+			}
+		}
+		if !foundDoc || !foundSax {
 			t.Fatalf("missing platform namespace dependencies:\n%s", got.out)
+		}
+		for _, dep := range report.ApplicationDependencies {
+			if strings.HasPrefix(dep, "org/w3c/dom/") || strings.HasPrefix(dep, "org/xml/sax/") {
+				t.Fatalf("platform namespace misclassified as application class: %s", dep)
+			}
 		}
 	})
 

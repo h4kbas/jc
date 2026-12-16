@@ -1325,6 +1325,32 @@ int32_t jc_reflect_has_instance_method(jc_class *k, const char *name) {
   return 0;
 }
 
+/* jc_reflect_field_lookup resolves a declared (or inherited, when supers is
+ * set) field for the atomic field-updater and VarHandle runtime support. */
+int32_t jc_reflect_field_lookup(jc_class *cls, const char *name, int32_t supers,
+                                int32_t *out_static, int32_t *out_offset,
+                                int64_t *out_addr, const char **out_desc,
+                                int32_t *out_access) {
+  if (cls == NULL || name == NULL) return 0;
+  for (jc_class *c = cls; c != NULL; c = supers ? c->super : NULL) {
+    const jc_reflect_class *rc = find_class(c);
+    if (rc != NULL) {
+      for (int32_t i = 0; i < rc->fcount; i++) {
+        const jc_reflect_field *rf = &rc->fields[i];
+        if (strcmp(rf->name, name) != 0) continue;
+        if (out_static) *out_static = (rf->access & 0x0008) != 0;
+        if (out_offset) *out_offset = rf->offset;
+        if (out_addr) *out_addr = rf->addr;
+        if (out_desc) *out_desc = rf->desc;
+        if (out_access) *out_access = rf->access;
+        return 1;
+      }
+    }
+    if (!supers) break;
+  }
+  return 0;
+}
+
 int64_t jc_unsafe_objectFieldOffset(int64_t field) {
   jc_member *m = member_of(field);
   if (m->kind != 2 || (m->access & 0x0008) != 0)
