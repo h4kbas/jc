@@ -164,6 +164,50 @@ public class PlatformNamespaces {
 		}
 	})
 
+	t.Run("non-JDK javax classpath package", func(t *testing.T) {
+		dir := filepath.Join(tmp, "javax-app")
+		srcDir := filepath.Join(dir, "src")
+		classes := filepath.Join(dir, "classes")
+		pkgDir := filepath.Join(srcDir, "javax", "demo")
+		if err := os.MkdirAll(pkgDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(classes, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		helperSrc := filepath.Join(pkgDir, "Helper.java")
+		if err := os.WriteFile(helperSrc, []byte(`package javax.demo;
+public class Helper {
+    public static int answer() { return 42; }
+}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		mainSrc := filepath.Join(srcDir, "Main.java")
+		if err := os.WriteFile(mainSrc, []byte(`import javax.demo.Helper;
+public class Main {
+    public static void main(String[] args) {
+        System.out.println(Helper.answer());
+    }
+}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		javac(t, "--release", "8", "-d", classes, helperSrc, mainSrc)
+
+		got := run(t, "", jc, "check", "--release", "8", "-cp", classes, mainSrc)
+		if got.code != 0 || !strings.Contains(got.out, "status: fully supported") {
+			t.Fatalf("check failed: code=%d stdout=%s stderr=%s", got.code, got.out, got.err)
+		}
+		bin := filepath.Join(dir, "main")
+		build := run(t, "", jc, "build", "--release", "8", "-cp", classes, "-o", bin, mainSrc)
+		if build.code != 0 {
+			t.Fatalf("build failed: code=%d stdout=%s stderr=%s", build.code, build.out, build.err)
+		}
+		runOut := run(t, "", bin)
+		if runOut.code != 0 || runOut.out != "42\n" {
+			t.Fatalf("run failed: code=%d stdout=%q stderr=%s", runOut.code, runOut.out, runOut.err)
+		}
+	})
+
 	t.Run("missing third-party class", func(t *testing.T) {
 		dir := filepath.Join(tmp, "missing")
 		if err := os.MkdirAll(dir, 0o755); err != nil {

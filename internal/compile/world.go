@@ -612,9 +612,10 @@ func (w *World) load(name string) error {
 		}
 		return nil
 	}
-	if isJdkClass(name) {
-		// JDK platform classes are modeled by builtins and opaque stubs, never by
-		// class files supplied on the classpath (for example xml-apis jars).
+	if isJdkPlatformClass(name) {
+		// Standard JDK platform packages are modeled by builtins and opaque
+		// stubs, never by class files supplied on the classpath (for example
+		// xml-apis jars). Non-JDK javax/* classes still resolve normally below.
 		ci.IsBuiltin = true
 		ci.Size = 16
 		w.Order = append(w.Order, name)
@@ -623,6 +624,14 @@ func (w *World) load(name string) error {
 	}
 	cf, err := w.Loader.Resolve(name)
 	if err != nil {
+		if isJdkClass(name) {
+			// Unknown JDK classes become opaque stubs: only an error if used.
+			ci.IsBuiltin = true
+			ci.Size = 16
+			w.Order = append(w.Order, name)
+			ci.Loaded = true
+			return nil
+		}
 		if w.allowMissing {
 			ci.IsBuiltin = true
 			ci.Missing = true
@@ -1423,12 +1432,33 @@ func (w *World) RawID(s string) int {
 // ClassRef interns a class metadata reference.
 func (w *World) ClassRef(name string) *ClassInfo { return w.mustClass(name) }
 
+// jdkPlatformPrefixes lists standards-owned JDK package namespaces. Classes in
+// these packages belong to the platform even if a classpath jar (for example
+// xml-apis) carries its own implementation, so they must not be lowered as
+// application bytecode. Keep javax/* narrow: javax/servlet, javax/inject and
+// other third-party javax packages on the classpath remain application classes.
 var jdkPlatformPrefixes = []string{
 	"java/",
-	"javax/",
+	"javax/accessibility/",
+	"javax/annotation/processing/",
+	"javax/crypto/",
+	"javax/imageio/",
+	"javax/lang/model/",
+	"javax/management/",
+	"javax/naming/",
+	"javax/net/",
+	"javax/print/",
+	"javax/rmi/",
+	"javax/script/",
+	"javax/security/",
+	"javax/smartcardio/",
+	"javax/sound/",
+	"javax/sql/",
+	"javax/swing/",
+	"javax/tools/",
+	"javax/transaction/xa/",
+	"javax/xml/",
 	"jdk/",
-	"sun/",
-	"com/sun/",
 	"org/w3c/dom/",
 	"org/xml/sax/",
 	"org/ietf/jgss/",
@@ -1436,13 +1466,25 @@ var jdkPlatformPrefixes = []string{
 	"org/jcp/xml/",
 }
 
-func isJdkClass(name string) bool {
+// isJdkPlatformClass reports whether a class belongs to a standard JDK package
+// namespace that must take precedence over classpath class files.
+func isJdkPlatformClass(name string) bool {
 	for _, prefix := range jdkPlatformPrefixes {
 		if strings.HasPrefix(name, prefix) {
 			return true
 		}
 	}
 	return false
+}
+
+// isJdkClass also recognizes internal and non-exported javax namespaces so a
+// missing class there is modeled as an opaque JDK stub rather than an
+// application class.
+func isJdkClass(name string) bool {
+	return isJdkPlatformClass(name) ||
+		strings.HasPrefix(name, "javax/") ||
+		strings.HasPrefix(name, "sun/") ||
+		strings.HasPrefix(name, "com/sun/")
 }
 
 func primitiveArrayName(b byte) string {
