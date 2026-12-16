@@ -352,11 +352,15 @@ overflow caught
 non-terminating caught
 ```
 
-`BigInteger` arithmetic is schoolbook decimal (`mag_add`/`mag_sub`/`mag_mul`/
-`mag_divmod` over digit arrays); `BigDecimal` aligns scales, and
-`setScale`/`divide` implement every `RoundingMode` (rounding away from zero for
-negative values). `TestCorpus/BigNumbers` requires byte-identical output from
-HotSpot, including the overflow and non-terminating exceptions.
+`BigInteger` uses base-2^32 magnitude limbs with schoolbook multiplication and
+Knuth division; decimal/radix formatting uses repeated small division, and bit
+operations apply two's-complement semantics for mixed signs. `BigDecimal`
+tracks an unscaled `BigInteger` plus a 32-bit scale; arithmetic aligns scales,
+`setScale`/`divide`/`MathContext` rounding implement every `RoundingMode`, and
+`sqrt` computes integer square roots with guard digits for correct rounding.
+`TestCorpus/BigNumbers` and `TestCorpus/MathEdgeCases` require byte-identical
+output from HotSpot, including overflow, non-terminating, square-root, and
+rounding exceptions.
 
 ## Streams and PriorityQueue (W4)
 

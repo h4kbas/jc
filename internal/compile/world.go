@@ -438,6 +438,9 @@ func (w *World) load(name string) error {
 				ci.Ifaces = append(ci.Ifaces, ic)
 			}
 		}
+		for key, off := range b.Fields {
+			ci.Fields[key] = off
+		}
 		for _, sig := range b.Methods {
 			ci.Methods[sig[0]+sig[1]] = &MethodInfo{Owner: ci, Name: sig[0], Desc: sig[1]}
 		}

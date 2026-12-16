@@ -28,6 +28,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/ClassInit.java` | 25 classes | Java 8 | exact stdout | recursive/concurrent class init, `ExceptionInInitializerError` wrapping, erroneous state/`NoClassDefFoundError`, interface init rules, superinterface ordering |
 | `testdata/corpus/CollectionsText.java` | 5 classes | Java 8 | exact stdout | collection utilities and views, `TreeMap`/`TreeSet`/`LinkedList`/`ArrayDeque`, `Optional`, text/regex APIs, formatted output, parser/templating pass |
 | `testdata/corpus/BigNumbers.java` | 1 class | Java 8 | exact stdout | `BigInteger`/`BigDecimal` arithmetic, rounding modes, overflow detection |
+| `testdata/corpus/MathEdgeCases.java` | 1 class | Java 17 | exact stdout | `BigInteger` radix/byte/bit/modular operations, `BigDecimal` `MathContext`/`precision`/`ulp`/`pow`/`sqrt`/`divideAndRemainder` |
 | `testdata/corpus/StreamsBasics.java` | 9 classes | Java 8 | exact stdout | `Stream`/`IntStream`, `Collectors`, `PriorityQueue`, interface-typed collection dispatch |
 | `testdata/corpus/DateText.java` | 1 class | Java 8 | exact stdout | `Date`, `SimpleDateFormat` (format/parse, UTC/local), `DecimalFormat`, `NumberFormat`, Formatter `%t` |
 | `testdata/corpus/JavaTime.java` | 1 class | Java 8 | exact stdout | `LocalDate`/`LocalTime`/`LocalDateTime`/`Instant`/`Duration`, `Month`/`DayOfWeek`, `DateTimeFormatter` |
@@ -77,6 +78,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/ExceptionalFutures.java` | 9 classes | Java 8 | exact stdout | failed `CompletableFuture` stages: exceptionally/handle/whenComplete, completeExceptionally, join |
 | `testdata/corpus/ParseErrors.java` | 2 classes | Java 8 | exact stdout | `Integer`/`Long` parse failures, radix checks and overflow messages |
 | `testdata/corpus/DataStreams.java` | 1 class | Java 8 | exact stdout | byte-array + data streams (primitives, `writeUTF`), file data stream round-trip |
+| `testdata/corpus/IoStreams.java` | 5 classes | Java 8 | exact stdout | filter/pushback/sequence/piped streams, `LineNumberReader`, `StreamTokenizer`, `FileDescriptor`, complete `PrintStream`/`PrintWriter`/`Reader`/`Writer` APIs |
 | `testdata/corpus/RandomBasics.java` | 1 class | Java 8 | exact stdout | seeded `Random` sequences (bit-identical to HotSpot), bounded ints, buckets |
 | `testdata/corpus/ScannerBasics.java` | 1 class | Java 8 | exact stdout | `Scanner` over strings/files, custom delimiter, typed tokens |
 | `testdata/corpus/ProxyBasics.java` | 5 classes | Java 8 | exact stdout | `Proxy.newProxyInstance`, `InvocationHandler`, argument boxing, `isProxyClass`, `getInvocationHandler` |
@@ -184,11 +186,18 @@ Runtime classes:
   `skipBytes`), `BufferedInputStream`/`BufferedOutputStream`
 - `java.io`: `File` (metadata, `mkdir(s)`, `delete`, `createNewFile`,
   `list`/`listFiles`, absolute/canonical paths), `FileInputStream`/
-  `FileOutputStream`, `FileReader`/`FileWriter`, `BufferedWriter`,
-  `PrintWriter`, `Reader`/`StringReader`/`BufferedReader`/
-  `InputStreamReader`, `Writer`/`StringWriter`, `PrintStream` over files,
-  stdout, stderr or an `OutputStream`, `IOException`/
-  `FileNotFoundException`/`EOFException`, `String.getBytes`,
+  `FileOutputStream` (including `FileDescriptor` and `getFD`), `FileReader`/
+  `FileWriter`, `BufferedReader`/`BufferedWriter` (incl. `lines`/`newLine`),
+  `PrintWriter`, `Reader`/`StringReader`/`InputStreamReader`/
+  `OutputStreamWriter`, `Writer`/`StringWriter` (`getBuffer`), complete
+  `PrintStream`/`PrintWriter` overloads (`char[]`, `write`, `append`,
+  `printf`/`format` with `Locale`, `checkError`), filter streams
+  (`FilterInputStream`/`FilterOutputStream`/`FilterReader`/`FilterWriter`),
+  `PushbackInputStream`/`PushbackReader`, `SequenceInputStream`,
+  `LineNumberReader`, `StreamTokenizer`, `PipedInputStream`/
+  `PipedOutputStream`/`PipedReader`/`PipedWriter`, `FileDescriptor`,
+  `Console`/`System.console()`, `IOException`/`FileNotFoundException`/
+  `EOFException`/`SyncFailedException`, `String.getBytes`,
   `new String(byte[])`
 - `java.util`: `ArrayList` (full list surface), `HashMap`,
   `IdentityHashMap` (reference keys/values), `LinkedHashMap` (insertion or
@@ -230,12 +239,22 @@ Runtime classes:
 - `java.util.regex`: `Pattern`, `Matcher` (`matches`, `find`, `group`,
   `replaceAll/First`, char classes, quantifiers, alternation, groups, anchors,
   CASE_INSENSITIVE)
-- `java.math`: `BigInteger` (parse, add/subtract/multiply/divide/remainder/
-  mod, negate/abs/signum, `bitLength`, `intValue`, `longValue`, `compareTo`),
-  `BigDecimal` (parse, add/subtract/multiply/divide with scale and every
-  `RoundingMode`, `setScale`, `scale`, `signum`, `negate`/`abs`, `equals`,
-  `hashCode`, `valueOf(long/double)`, `toBigInteger`, `intValue`,
-  `longValue`, `doubleValue`)
+- `java.math`: `BigInteger` (parse in any radix, `toString(radix)`,
+  `toByteArray`/byte-array constructors, add/subtract/multiply/divide/
+  remainder/mod/`divideAndRemainder`, `pow`, `gcd`, `modPow`, `modInverse`,
+  abs/negate/signum, shifts, and/or/xor/not/andNot, `testBit`/set/clear/flip,
+  `bitLength`/`bitCount`/`getLowestSetBit`, `compareTo`/`equals`/`hashCode`,
+  primitive and exact conversions), `BigDecimal` (String/int/long/double/
+  `BigInteger` constructors, add/subtract/multiply/divide/`divideToIntegralValue`/
+  `remainder`/`divideAndRemainder` with scale, `RoundingMode`, or `MathContext`,
+  `setScale`, `scale`/`precision`/`ulp`/`unscaledValue`, `signum`,
+  `negate`/`abs`/`plus`/`round`, `pow`/`sqrt`, `stripTrailingZeros`,
+  `movePointLeft`/`movePointRight`/`scaleByPowerOfTen`, `toBigInteger`/
+  `toBigIntegerExact`, primitive and exact conversions, `valueOf`, `equals`,
+  `hashCode`, `toPlainString`/`toEngineeringString`), `MathContext`
+  (constructors, `DECIMAL32`/`64`/`128`/`UNLIMITED`, getters, equals/hashCode/
+  toString), and the eight `RoundingMode` constants with `valueOf`/`values`/
+  `name`/`ordinal`
 - `java.lang.reflect.Array` (`getLength`, `get`, `set`), `Modifier` bit tests,
   `Class.isInstance/isAssignableFrom/isArray/getSuperclass/getComponentType`
 - `java.time`: `LocalDate` (of/parse/epoch day, getters, plus/minus/with,

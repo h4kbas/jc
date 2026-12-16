@@ -53,6 +53,14 @@ void jc_baos_write(int64_t o, int64_t arr, int32_t off, int32_t len) {
   b->len += len;
 }
 
+void jc_baos_write_raw(int64_t o, const void *p, int32_t n) {
+  if (n <= 0) return;
+  jc_baos *b = baos_of(o);
+  baos_ensure(b, n);
+  memcpy(b->buf + b->len, p, (size_t)n);
+  b->len += n;
+}
+
 int64_t jc_baos_toByteArray(int64_t o) {
   jc_baos *b = baos_of(o);
   jc_array *a = (jc_array *)jc_newarray(jc_class_for_name("[B"), b->len, 1);
@@ -194,7 +202,7 @@ int32_t jc_dos_size(int64_t o) {
 
 void jc_dos_close(int64_t o) {
   int64_t out = dos_of(o);
-  if (!is_baos(out)) jc_os_close(out);
+  jc_is_close_virtual(out);
 }
 
 /* ---------------------------------------------------------- DataInputStream */
@@ -318,16 +326,14 @@ int64_t jc_dis_readUTF(int64_t o) {
 int32_t jc_dis_available(int64_t o) { return jc_is_available(dis_of(o)); }
 int64_t jc_dis_skipBytes(int64_t o, int64_t n) { return jc_is_skip(dis_of(o), n); }
 
-void jc_dis_close(int64_t o) { jc_is_close(dis_of(o)); }
+void jc_dis_close(int64_t o) { jc_is_close_virtual(dis_of(o)); }
 
 /* ------------------------------------------- Buffered input/output streams */
 
 void jc_buffered_in_init(int64_t o, int64_t in) {
-  if (in == 0) jc_throw_null();
-  *(int64_t *)((char *)(intptr_t)o + 8) = *(int64_t *)((char *)(intptr_t)in + 8);
+  jc_filter_in_init(o, in);
 }
 
 void jc_buffered_out_init(int64_t o, int64_t out) {
-  if (out == 0) jc_throw_null();
-  *(int64_t *)((char *)(intptr_t)o + 8) = *(int64_t *)((char *)(intptr_t)out + 8);
+  jc_filter_out_init(o, out);
 }

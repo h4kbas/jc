@@ -65,6 +65,29 @@ static const jc_reflect_class *find_class(jc_class *k) {
   return NULL;
 }
 
+/* jc_reflect_call_close invokes a compiled close()V override on obj, walking
+ * the class hierarchy like virtual dispatch. It returns 0 when the receiver
+ * has no compiled close method so callers can use the runtime fallback. */
+int32_t jc_reflect_call_close(int64_t obj) {
+  if (obj == 0) return 0;
+  jc_class *cls = jc_class_of(obj);
+  for (jc_class *c = cls; c != NULL; c = c->super) {
+    const jc_reflect_class *rc = find_class(c);
+    if (rc == NULL) continue;
+    for (int32_t i = 0; i < rc->mcount; i++) {
+      const jc_reflect_method *rm = &rc->methods[i];
+      if (rm->ctor) continue;
+      if (rm->access & 0x0002) continue; /* private */
+      if (rm->access & 0x0008) continue; /* static */
+      if (strcmp(rm->name, "close") != 0 || strcmp(rm->desc, "()V") != 0) continue;
+      if (rm->fn == NULL) continue;
+      ((void (*)(int64_t))rm->fn)(obj);
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static void throw_reflective(const char *cls, const char *msg) {
   jc_class *k = jc_class_for_name(cls);
   if (k == NULL) k = jc_class_for_name("java/lang/RuntimeException");

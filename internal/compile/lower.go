@@ -525,7 +525,7 @@ func (l *lowerer) emit(in classfile.Instr) error {
 		res := l.b.Load(pty, l.arrayPtr(arr, idx, kind, in.PC))
 		switch kind {
 		case 0:
-			res = l.b.Cast("zext", "i8", "i64", res)
+			res = l.b.Cast("sext", "i8", "i64", res)
 		case 1:
 			res = l.b.Cast("zext", "i16", "i64", res)
 		case 2:
@@ -1066,6 +1066,12 @@ func (l *lowerer) emitInvoke(in classfile.Instr, before, after []byte) error {
 
 // callInvoke performs the call and returns a stack-ready i64 result.
 func (l *lowerer) callInvoke(in classfile.Instr, owner, name, desc string, sig classfile.MethodSig, instance bool, recv string, vals []string) (string, bool, error) {
+	if instance && in.Op != classfile.OpInvokespecial && name == "write" &&
+		(desc == "([B)V" || desc == "([BII)V" || desc == "(I)V") {
+		if done, err := l.tryFilterOutWrite(in, owner, desc, recv, vals); err != nil || done {
+			return "", false, err
+		}
+	}
 	if intr := l.w.intrinsicFor(owner, name, desc); intr != nil {
 		// Runtime intrinsics can throw; record the call site so exception
 		// handler ranges match the instruction that raised.
@@ -1222,6 +1228,81 @@ func (l *lowerer) callInvoke(in classfile.Instr, owner, name, desc string, sig c
 // interfaceTarget resolves an interface method through a per-call-site inline
 // cache. The hot path checks the cached receiver class and loads the cached
 // function pointer; only a miss enters jc_itab_lookup via jc_ic_resolve.
+// tryFilterOutWrite lowers FilterOutputStream.write(byte[]) to the JDK's
+// per-byte write(int) loop when the closed-world subclass overrides write(int).
+func (l *lowerer) tryFilterOutWrite(in classfile.Instr, owner, desc, recv string, vals []string) (bool, error) {
+	ci := l.w.mustClass(owner)
+	fos := l.w.mustClass("java/io/FilterOutputStream")
+	os := l.w.mustClass("java/io/OutputStream")
+	if ci == nil || fos == nil || os == nil || !l.w.isSubclassOf(ci, os) {
+		return false, nil
+	}
+	var target *MethodInfo
+	expect := ""
+	builtinWriteInt := desc == "(I)V" && ci.CF == nil && (ci.Name == "java/io/FilterOutputStream" || ci.Name == "java/io/OutputStream")
+	builtinWriteArr := desc != "(I)V" && ci.CF == nil && (ci.Name == "java/io/FilterOutputStream" || ci.Name == "java/io/OutputStream")
+	if ci.CF != nil && desc != "(I)V" {
+		if mi, err := l.w.lookupMethod(ci.Name, "write", "(I)V"); err == nil && mi != nil &&
+			mi.M != nil && mi.M.Code != nil && l.w.IsReached(mi.Sym) {
+			target = mi
+			if mi.Owner == ci {
+				expect = ci.Name
+			}
+		}
+	} else if builtinWriteInt || builtinWriteArr {
+		for _, n := range l.w.Order {
+			c := l.w.Classes[n]
+			if c.CF == nil || c.IsIface || c.IsArray || !l.w.isSubclassOf(c, fos) {
+				continue
+			}
+			mi, ok := c.Methods["write(I)V"]
+			if !ok || mi.M == nil || mi.M.Code == nil || !l.w.IsReached(mi.Sym) {
+				continue
+			}
+			if target == nil {
+				target = mi
+				expect = n
+			} else if target.Sym != mi.Sym {
+				return false, nil
+			}
+		}
+	}
+	if target == nil {
+		return false, nil
+	}
+	expectVal := "null"
+	if expect != "" {
+		expectVal = "@" + classSym(expect)
+	}
+	l.setPC(in.PC)
+	if desc == "(I)V" {
+		l.b.CallVoid("@jc_filter_out_write1_cb",
+			llvm.Arg{Type: "i64", Val: recv},
+			llvm.Arg{Type: "i32", Val: l.trunc32(vals[0])},
+			llvm.Arg{Type: "ptr", Val: expectVal},
+			llvm.Arg{Type: "ptr", Val: "@" + target.Sym})
+		return true, nil
+	}
+	arr := vals[0]
+	var off, length string
+	if desc == "([B)V" {
+		off = "0"
+		arrp := l.nullChecked(arr)
+		length = l.b.Load("i32", l.b.GEP1("i8", arrp, "8"))
+	} else {
+		off = l.trunc32(vals[1])
+		length = l.trunc32(vals[2])
+	}
+	l.b.CallVoid("@jc_filter_out_write_arr_cb",
+		llvm.Arg{Type: "i64", Val: recv},
+		llvm.Arg{Type: "i64", Val: arr},
+		llvm.Arg{Type: "i32", Val: off},
+		llvm.Arg{Type: "i32", Val: length},
+		llvm.Arg{Type: "ptr", Val: expectVal},
+		llvm.Arg{Type: "ptr", Val: "@" + target.Sym})
+	return true, nil
+}
+
 func (l *lowerer) interfaceTarget(klass, iface string, nameID, descID int) string {
 	icName := fmt.Sprintf("ic.%d", l.w.icSeq)
 	l.w.icSeq++

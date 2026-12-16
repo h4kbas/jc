@@ -166,6 +166,11 @@ func (w *World) Reachable(entry *MethodInfo) error {
 			mi.M.AccessFlags&classfile.AccPrivate == 0 {
 			add(mi)
 		}
+		// Runtime stream/reader/writer close helpers dispatch close() virtually.
+		if mi, ok := ci.Methods["close()V"]; ok && !mi.Static && !mi.Abstract &&
+			mi.M != nil && mi.M.AccessFlags&classfile.AccPrivate == 0 {
+			add(mi)
+		}
 	}
 	for _, pm := range w.ProxyMethods {
 		w.Reached[pm.sym] = true
@@ -224,6 +229,14 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						if intr.Sym == "jc_exec_submit" {
 							addImpls("call", "()Ljava/lang/Object;")
 							w.mustClass("java/util/concurrent/Callable")
+						}
+						if intr.Sym == "jc_os_write_arr" {
+							addImpls("write", "(I)V")
+						}
+						if intr.Sym == "jc_sequence_in_init_enum" {
+							addImpls("hasMoreElements", "()Z")
+							addImpls("nextElement", "()Ljava/lang/Object;")
+							w.mustClass("java/util/Enumeration")
 						}
 						if intr.Sym == "jc_exec_execute" || intr.Sym == "jc_exec_submit_runnable" {
 							addImpls("run", "()V")
@@ -547,7 +560,17 @@ func (w *World) Reachable(entry *MethodInfo) error {
 					}
 				case classfile.OpGetstatic, classfile.OpPutstatic:
 					owner, name, desc := mi.Owner.CF.Pool.Member(in.Idx)
-					if _, ok := staticFieldIntrinsic(owner, name); ok {
+					if kind, ok := staticFieldIntrinsic(owner, name); ok {
+						switch {
+						case strings.HasPrefix(kind, "bigint_"):
+							w.mustClass("java/math/BigInteger")
+						case strings.HasPrefix(kind, "bigdec_"):
+							w.mustClass("java/math/BigDecimal")
+						case strings.HasPrefix(kind, "mc_"):
+							w.mustClass("java/math/MathContext")
+						case strings.HasPrefix(kind, "rmobj"):
+							w.mustClass("java/math/RoundingMode")
+						}
 						continue
 					}
 					if ci := w.mustClass(owner); ci != nil {

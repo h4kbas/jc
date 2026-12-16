@@ -876,6 +876,23 @@ void jc_zipout_write1(int64_t o, int32_t b) {
   z->ddata[z->dlen++] = (uint8_t)(b & 0xFF);
 }
 
+void jc_zipout_write_raw(int64_t o, const uint8_t *p, int32_t n) {
+  jc_zipout *z = zipout_of(o);
+  if (!z->inEntry || n <= 0) return;
+  if (z->dlen + n > z->dcap) {
+    int32_t cap = z->dcap ? z->dcap : 256;
+    while (z->dlen + n > cap) cap *= 2;
+    uint8_t *grown = (uint8_t *)GC_MALLOC((size_t)cap);
+    if (z->dlen > 0) memcpy(grown, z->ddata, (size_t)z->dlen);
+    z->ddata = grown;
+    z->dcap = cap;
+  }
+  memcpy(z->ddata + z->dlen, p, (size_t)n);
+  z->dlen += n;
+}
+
+void jc_zipout_flush(int64_t o) { (void)o; }
+
 void jc_zipout_write_arr(int64_t o, int64_t arr, int32_t off, int32_t len) {
   jc_zipout *z = zipout_of(o);
   if (arr == 0) jc_throw_null();
