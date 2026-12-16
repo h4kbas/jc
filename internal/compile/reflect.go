@@ -51,10 +51,11 @@ func (w *World) EmitReflectTables(m *llvm.Module) (string, int) {
 				continue
 			}
 			abstract := cfm.AccessFlags&classfile.AccAbstract != 0
-			if cfm.Code == nil && !abstract {
+			native := cfm.AccessFlags&classfile.AccNative != 0
+			if cfm.Code == nil && !abstract && !native {
 				continue
 			}
-			if cfm.Code != nil && !w.IsReached(mi.Sym) {
+			if (cfm.Code != nil || native) && !w.IsReached(mi.Sym) {
 				continue
 			}
 			pcount := len(mi.Sig.Params)
@@ -63,7 +64,7 @@ func (w *World) EmitReflectTables(m *llvm.Module) (string, int) {
 				pcount++
 			}
 			sym := ""
-			if cfm.Code != nil {
+			if cfm.Code != nil || native {
 				sym = mi.Sym
 			}
 			ms = append(ms, reflectMethod{

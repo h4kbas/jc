@@ -1281,7 +1281,7 @@ func link(o *options, t target, objs []string, out string, profileRuntime bool) 
 		args = append(args, objs...)
 		args = append(args, "-o", linkOut)
 		if runtime.GOOS == "linux" {
-			args = append(args, "-no-pie")
+			args = append(args, "-no-pie", "-rdynamic")
 		}
 		if runtime.GOOS == "darwin" {
 			args = append(args, "-Wl,-install_name,jc")

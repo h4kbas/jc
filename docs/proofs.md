@@ -2443,6 +2443,14 @@ monitor=true
 instance=3
 ```
 
+`TestJNIAdvanced` extends the differential compare with weak-global-reference
+clearing after GC, distinct local/global handle identity, local frame stress,
+primitive-array/string critical sections, `Throw` with an existing throwable,
+`RegisterNatives`/`UnregisterNatives` around a symbol-free native, the
+`FromReflected*`/`ToReflected*` bridges, direct `ByteBuffer` address/capacity
+and JavaVM `GetEnv`, plus `JNI_OnLoad` failure. `TestJNIInvocationAPI` checks
+the exported invocation entry points through `dlsym`.
+
 Native calls and upcalls use the portable C ABI classifier/trampoline from W9
 (the libffi role) so no external libffi library is required on the target
 matrix.

@@ -1812,6 +1812,10 @@ int32_t jc_cow_set_addAllAbsent(int64_t o, int64_t coll);
 
 /* reflection metadata helpers shared across runtime modules */
 int64_t jc_reflect_member_by_desc(int64_t cls, const char *name, const char *desc);
+int32_t jc_reflect_member_jni_info(int64_t member, jc_class **cls, const char **name,
+                                   const char **desc, int32_t *is_field, int32_t *access);
+int64_t jc_reflect_method_member(jc_class *cls, const char *name, const char *desc);
+int64_t jc_reflect_field_member(jc_class *cls, const char *name, const char *desc);
 int64_t jc_reflect_record_component_getGenericType(int64_t rc);
 int64_t jc_reflect_record_component_getAnnotatedType(int64_t rc);
 int64_t jc_reflect_member_getParameterAnnotations(int64_t member);
@@ -2604,6 +2608,9 @@ int64_t jc_files_newBufferedReader_cs(int64_t path, int64_t cs);
 int64_t jc_files_newBufferedWriter(int64_t path, int64_t opts);
 int64_t jc_files_newBufferedWriter_cs(int64_t path, int64_t cs, int64_t opts);
 int64_t jc_bb_allocate(int32_t n);
+int64_t jc_bb_new_direct(void *address, int64_t capacity);
+void *jc_bb_direct_address(int64_t b);
+int64_t jc_bb_direct_capacity(int64_t b);
 int64_t jc_bb_wrap(int64_t arr);
 int64_t jc_bb_wrap_range(int64_t arr, int32_t off, int32_t len);
 int64_t jc_bb_array(int64_t b);
