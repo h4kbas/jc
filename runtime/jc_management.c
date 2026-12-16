@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
+#include <limits.h>
 #include <time.h>
 #ifndef JC_NO_GC
 #include <gc.h>
@@ -68,6 +70,18 @@ static void mgmt_throw(const char *cls, const char *msg) {
   jc_class *k = jc_class_for_name(cls);
   if (!k) k = jc_class_for_name("java/lang/RuntimeException");
   jc_throw_class(k, msg);
+}
+static void mgmt_throw_attr_not_found(const char *a) {
+  char msg[512]; snprintf(msg, sizeof msg, "No such attribute: %s", a ? a : "null");
+  mgmt_throw("javax/management/AttributeNotFoundException", msg);
+}
+static void mgmt_throw_no_operation(const char *op) {
+  char msg[512]; snprintf(msg, sizeof msg, "No such operation: %s", op ? op : "null");
+  mgmt_throw("javax/management/ReflectionException", msg);
+}
+static void mgmt_throw_instance_not_found(int64_t name) {
+  char *ns = name ? mgmt_utf8(jc_jmx_objname_toString(name)) : NULL;
+  mgmt_throw("javax/management/InstanceNotFoundException", ns ? ns : "null");
 }
 static int64_t mgmt_box_int(int32_t v) { return jc_box(jc_class_for_name("java/lang/Integer"), v); }
 static int64_t mgmt_box_long(int64_t v) { return jc_box(jc_class_for_name("java/lang/Long"), v); }
@@ -243,7 +257,9 @@ static int on_parse(const char *text, jmx_objname **out, char **err) {
     }
     if (!raw) raw = mgmt_dup(vs);
     if (on->nkv == cap) { cap *= 2; jmx_kv *nv = (jmx_kv *)GC_MALLOC(sizeof(jmx_kv) * (size_t)cap); memcpy(nv, on->kv, sizeof(jmx_kv) * (size_t)on->nkv); on->kv = nv; }
-    for (int32_t i = 0; i < on->nkv; i++) if (!strcmp(on->kv[i].key, ks)) { *err = mgmt_dup("duplicate key"); return 0; }
+    for (int32_t i = 0; i < on->nkv; i++) if (!strcmp(on->kv[i].key, ks)) {
+      char msg[512]; snprintf(msg, sizeof msg, "key `%s' already defined", ks); *err = mgmt_dup(msg); return 0;
+    }
     on->kv[on->nkv].key = mgmt_dup(ks); on->kv[on->nkv].val = mgmt_dup(vs); on->kv[on->nkv].raw = mgmt_dup(raw); on->nkv++;
     if (on_wild(vs)) on->prop_val_pat = 1;
     if (on_wild(ks)) on->prop_list_pat = 1;
@@ -986,14 +1002,14 @@ static int64_t std_impl_method(int64_t impl, int64_t iface_m, const char *name, 
 }
 int64_t jc_jmx_stdmbean_getAttribute(int64_t s, int64_t attr) {
   jmx_std *st = std_of(s); const char *an = mgmt_utf8(attr);
-  int64_t gm = getter_for(st->iface, an, NULL); if (!gm) { mgmt_throw("javax/management/AttributeNotFoundException", an ? an : "attr"); return 0; }
+  int64_t gm = getter_for(st->iface, an, NULL); if (!gm) { mgmt_throw_attr_not_found(an); return 0; }
   int64_t im = std_impl_method(st->impl, gm, jc_member_name_c(gm), jc_member_desc_c(gm), 0);
   if (!im) { mgmt_throw("javax/management/ReflectionException", "no implementation"); return 0; }
   return invoke_noargs(im, st->impl);
 }
 void jc_jmx_stdmbean_setAttribute(int64_t s, int64_t attr) {
   jmx_std *st = std_of(s); const char *an = mgmt_utf8(jc_jmx_attribute_getName(attr));
-  int64_t sm = setter_for(st->iface, an); if (!sm) { mgmt_throw("javax/management/AttributeNotFoundException", an ? an : "attr"); return; }
+  int64_t sm = setter_for(st->iface, an); if (!sm) { mgmt_throw_attr_not_found(an); return; }
   int64_t im = std_impl_method(st->impl, sm, jc_member_name_c(sm), jc_member_desc_c(sm), 1);
   if (!im) { mgmt_throw("javax/management/ReflectionException", "no implementation"); return; }
   int64_t args = mgmt_array("[Ljava/lang/Object;", 1); mgmt_aset(args, 0, jc_jmx_attribute_getValue(attr));
@@ -1030,7 +1046,7 @@ int64_t jc_jmx_stdmbean_invoke(int64_t s, int64_t op, int64_t args, int64_t sig)
     for (int32_t i = 0; i < n; i++) { int64_t m = mgmt_aget(ms, i); if (m && !strcmp(jc_member_name_c(m), name) && jc_reflect_member_param_count(m) == argc) { iface_m = m; break; } }
   }
   int64_t im = iface_m ? std_impl_method(st->impl, iface_m, name, NULL, argc) : find_method_walk((int64_t)(intptr_t)jc_class_of(st->impl), name, NULL, argc, 1);
-  if (!im) { mgmt_throw("javax/management/ReflectionException", "operation not found"); return 0; }
+  if (!im) { mgmt_throw_no_operation(name); return 0; }
   return jc_reflect_method_invoke(im, st->impl, args);
 }
 int64_t jc_jmx_stdmbean_getMBeanInfo(int64_t s) {
@@ -1149,7 +1165,13 @@ int64_t jc_mgmt_runtime_props(int64_t s) { (void)s; return jc_system_getProperti
 typedef struct { int64_t init, used, comm, max; } mgmt_memusage;
 void jc_mgmt_memusage_init(int64_t s, int64_t init, int64_t used, int64_t comm, int64_t max) {
   if (!s) jc_throw_null();
-  if (used < 0 || comm < 0 || init < -1 || max < -1) { mgmt_throw("java/lang/IllegalArgumentException", "negative memory usage"); return; }
+  char msg[160];
+  if (init < -1) { snprintf(msg, sizeof msg, "init parameter = %lld is negative but not -1.", (long long)init); mgmt_throw("java/lang/IllegalArgumentException", msg); return; }
+  if (used < 0) { snprintf(msg, sizeof msg, "used parameter = %lld is negative.", (long long)used); mgmt_throw("java/lang/IllegalArgumentException", msg); return; }
+  if (comm < 0) { snprintf(msg, sizeof msg, "committed parameter = %lld is negative.", (long long)comm); mgmt_throw("java/lang/IllegalArgumentException", msg); return; }
+  if (max < -1) { snprintf(msg, sizeof msg, "max parameter = %lld is negative but not -1.", (long long)max); mgmt_throw("java/lang/IllegalArgumentException", msg); return; }
+  if (used > comm) { snprintf(msg, sizeof msg, "used = %lld should be <= committed = %lld", (long long)used, (long long)comm); mgmt_throw("java/lang/IllegalArgumentException", msg); return; }
+  if (max != -1 && comm > max) { snprintf(msg, sizeof msg, "committed = %lld should be < max = %lld", (long long)comm, (long long)max); mgmt_throw("java/lang/IllegalArgumentException", msg); return; }
   mgmt_memusage *m = (mgmt_memusage *)mgmt_salloc(s, sizeof(mgmt_memusage)); m->init = init; m->used = used; m->comm = comm; m->max = max;
 }
 static mgmt_memusage *mu_of(int64_t s) { if (!s) jc_throw_null(); return (mgmt_memusage *)mgmt_state(s); }
@@ -1420,7 +1442,7 @@ static int64_t pinvoke(int64_t o, const char *op, int64_t args) {
     if (!strcmp(op,"getAllThreadIds")) return jc_mgmt_bean_threadAllIds(o);
     if (!strcmp(op,"dumpAllThreads")) return jc_mgmt_thread_dumpAll(o, 0, 0, -1);
   }
-  mgmt_throw("javax/management/ReflectionException", "operation not found"); return 0;
+  mgmt_throw_no_operation(op); return 0;
 }
 static int64_t pinfo(int64_t o) {
   mgmt_bean_state *st = bstate(o); if (!st) return 0; const aspec *sp = a_mgr; int32_t n = 0;
@@ -1486,9 +1508,9 @@ void jc_jmx_listener_handle(int64_t self, int64_t notif, int64_t hb) {
 }
 static int64_t mbs_register(int64_t self, int64_t obj, int64_t name) {
   jmx_mbserver *m = mbs_of(self); if (!obj || !name) jc_throw_null();
-  if (mbs_find(m, name)) { mgmt_throw("javax/management/InstanceAlreadyExistsException", "already exists"); return 0; }
+  if (mbs_find(m, name)) { char *ns = mgmt_utf8(jc_jmx_objname_toString(name)); mgmt_throw("javax/management/InstanceAlreadyExistsException", ns ? ns : "null"); return 0; }
   int64_t fn = jc_jmx_mbeanreg_preRegister(obj, self, name); if (!fn) fn = name;
-  if (mbs_find(m, fn)) { mgmt_throw("javax/management/InstanceAlreadyExistsException", "already exists"); return 0; }
+  if (mbs_find(m, fn)) { char *ns = mgmt_utf8(jc_jmx_objname_toString(fn)); mgmt_throw("javax/management/InstanceAlreadyExistsException", ns ? ns : "null"); return 0; }
   mbs_add(m, fn, obj);
   jc_class *nb = jc_class_for_name("javax/management/NotificationBroadcaster");
   if (nb && jc_instanceof(obj, nb)) {
@@ -1523,10 +1545,10 @@ int64_t jc_jmx_mbs_create_loader_args(int64_t s, int64_t cls, int64_t name, int6
 void jc_jmx_mbs_unregister(int64_t s, int64_t name) {
   jmx_mbserver *m = mbs_of(s); jmx_entry **pp = &m->entries;
   while (*pp) { if (jc_jmx_objname_equals((*pp)->name, name)) { jmx_entry *e = *pp; jc_jmx_mbeanreg_preDeregister(e->object); *pp = e->next; jc_jmx_mbeanreg_postDeregister(e->object); return; } pp = &(*pp)->next; }
-  mgmt_throw("javax/management/InstanceNotFoundException", "not found");
+  mgmt_throw_instance_not_found(name);
 }
 int64_t jc_jmx_mbs_getObjectInstance(int64_t s, int64_t name) {
-  jmx_mbserver *m = mbs_of(s); jmx_entry *e = mbs_find(m, name); if (!e) { mgmt_throw("javax/management/InstanceNotFoundException", "not found"); return 0; } return oi_new(e->name, e->class_name);
+  jmx_mbserver *m = mbs_of(s); jmx_entry *e = mbs_find(m, name); if (!e) { mgmt_throw_instance_not_found(name); return 0; } return oi_new(e->name, e->class_name);
 }
 int32_t jc_jmx_mbs_isRegistered(int64_t s, int64_t name) { return mbs_find(mbs_of(s), name) != NULL; }
 int64_t jc_jmx_mbs_getMBeanCount(int64_t s) { int32_t n = 0; for (jmx_entry *e = mbs_of(s)->entries; e; e = e->next) n++; return mgmt_box_int(n); }
@@ -1564,26 +1586,26 @@ int64_t jc_jmx_mbs_getDomains(int64_t s) {
   int64_t a = mgmt_array("[Ljava/lang/String;", n); for (int32_t i = 0; i < n; i++) mgmt_aset(a, i, mgmt_str(d[i])); return a;
 }
 static int64_t mbs_get_attr(int64_t self, int64_t name, int64_t attr) {
-  jmx_mbserver *m = mbs_of(self); jmx_entry *e = mbs_find(m, name); if (!e) { mgmt_throw("javax/management/InstanceNotFoundException", "not found"); return 0; }
+  jmx_mbserver *m = mbs_of(self); jmx_entry *e = mbs_find(m, name); if (!e) { mgmt_throw_instance_not_found(name); return 0; }
   int64_t obj = e->object; char *a = mgmt_utf8(attr);
-  if (platform_kind(obj)) { int64_t out = 0; if (!pattr_get(obj, a, &out)) { mgmt_throw("javax/management/AttributeNotFoundException", a ? a : "attr"); return 0; } return out; }
+  if (platform_kind(obj)) { int64_t out = 0; if (!pattr_get(obj, a, &out)) { mgmt_bean_state *st = bstate(obj); if (st && st->kind == MGMT_DELEGATE) mgmt_throw("javax/management/AttributeNotFoundException", NULL); else mgmt_throw_attr_not_found(a); return 0; } return out; }
   if (!strcmp(mgmt_class_c(obj), "javax/management/StandardMBean")) return jc_jmx_stdmbean_getAttribute(obj, attr);
   if (is_dynamic(obj)) { int64_t out = 0; if (!dynamic_get(obj, attr, &out)) { mgmt_throw("javax/management/AttributeNotFoundException", a ? a : "attr"); return 0; } return out; }
-  int64_t gm = getter_for((int64_t)(intptr_t)jc_class_of(obj), a, NULL); if (!gm) { mgmt_throw("javax/management/AttributeNotFoundException", a ? a : "attr"); return 0; } return invoke_noargs(gm, obj);
+  int64_t gm = getter_for((int64_t)(intptr_t)jc_class_of(obj), a, NULL); if (!gm) { mgmt_throw_attr_not_found(a); return 0; } return invoke_noargs(gm, obj);
 }
 int64_t jc_jmx_mbs_getAttribute(int64_t s, int64_t n, int64_t a) { return mbs_get_attr(s, n, a); }
 static void mbs_set_attr(int64_t self, int64_t name, int64_t attr) {
-  jmx_mbserver *m = mbs_of(self); jmx_entry *e = mbs_find(m, name); if (!e) { mgmt_throw("javax/management/InstanceNotFoundException", "not found"); return; }
+  jmx_mbserver *m = mbs_of(self); jmx_entry *e = mbs_find(m, name); if (!e) { mgmt_throw_instance_not_found(name); return; }
   int64_t obj = e->object, an = jc_jmx_attribute_getName(attr); char *a = mgmt_utf8(an); if (!a) jc_throw_null();
-  if (platform_kind(obj)) { if (!pattr_set(obj, a, jc_jmx_attribute_getValue(attr))) mgmt_throw("javax/management/AttributeNotFoundException", a); return; }
+  if (platform_kind(obj)) { if (!pattr_set(obj, a, jc_jmx_attribute_getValue(attr))) { mgmt_bean_state *st = bstate(obj); if (st && st->kind == MGMT_DELEGATE) mgmt_throw("javax/management/AttributeNotFoundException", NULL); else mgmt_throw_attr_not_found(a); } return; }
   if (!strcmp(mgmt_class_c(obj), "javax/management/StandardMBean")) { jc_jmx_stdmbean_setAttribute(obj, attr); return; }
   if (is_dynamic(obj)) { if (!dynamic_set(obj, attr)) mgmt_throw("javax/management/AttributeNotFoundException", a); return; }
-  int64_t sm = setter_for((int64_t)(intptr_t)jc_class_of(obj), a); if (!sm) { mgmt_throw("javax/management/AttributeNotFoundException", a); return; }
+  int64_t sm = setter_for((int64_t)(intptr_t)jc_class_of(obj), a); if (!sm) { mgmt_throw_attr_not_found(a); return; }
   int64_t args = mgmt_array("[Ljava/lang/Object;", 1); mgmt_aset(args, 0, jc_jmx_attribute_getValue(attr)); (void)jc_reflect_method_invoke(sm, obj, args);
 }
 void jc_jmx_mbs_setAttribute(int64_t s, int64_t n, int64_t a) { mbs_set_attr(s, n, a); }
 int64_t jc_jmx_mbs_getAttributes(int64_t s, int64_t n, int64_t names) {
-  jmx_mbserver *m = mbs_of(s); jmx_entry *e = mbs_find(m, n); if (!e) { mgmt_throw("javax/management/InstanceNotFoundException", "not found"); return 0; }
+  jmx_mbserver *m = mbs_of(s); jmx_entry *e = mbs_find(m, n); if (!e) { mgmt_throw_instance_not_found(n); return 0; }
   int64_t obj = e->object;
   if (platform_kind(obj)) {
     int64_t out = mgmt_obj("javax/management/AttributeList"); if (out) jc_list_init(out); int32_t k = mgmt_alen(names);
@@ -1597,28 +1619,28 @@ int64_t jc_jmx_mbs_getAttributes(int64_t s, int64_t n, int64_t names) {
   return out;
 }
 int64_t jc_jmx_mbs_setAttributes(int64_t s, int64_t n, int64_t attrs) {
-  jmx_mbserver *m = mbs_of(s); if (!mbs_find(m, n)) { mgmt_throw("javax/management/InstanceNotFoundException", "not found"); return 0; }
+  jmx_mbserver *m = mbs_of(s); if (!mbs_find(m, n)) { mgmt_throw_instance_not_found(n); return 0; }
   int64_t out = mgmt_obj("javax/management/AttributeList"); if (out) jc_list_init(out); if (!attrs) return out; jc_list *l = (jc_list *)(intptr_t)attrs;
   for (int32_t i = 0; i < l->size; i++) { int64_t a = l->elems[i]; if (!a) continue; mbs_set_attr(s, n, a); if (out) jc_list_add(out, a); } return out;
 }
 int64_t jc_jmx_mbs_invoke(int64_t s, int64_t n, int64_t op, int64_t args, int64_t sig) {
-  jmx_mbserver *m = mbs_of(s); jmx_entry *e = mbs_find(m, n); if (!e) { mgmt_throw("javax/management/InstanceNotFoundException", "not found"); return 0; }
+  jmx_mbserver *m = mbs_of(s); jmx_entry *e = mbs_find(m, n); if (!e) { mgmt_throw_instance_not_found(n); return 0; }
   int64_t obj = e->object; char *o = mgmt_utf8(op); if (!o) jc_throw_null();
   if (platform_kind(obj)) return pinvoke(obj, o, args);
   if (!strcmp(mgmt_class_c(obj), "javax/management/StandardMBean")) return jc_jmx_stdmbean_invoke(obj, op, args, sig);
-  if (is_dynamic(obj)) { int64_t out = 0; if (!dynamic_invoke(obj, op, args, sig, &out)) mgmt_throw("javax/management/ReflectionException", "no operation"); return out; }
+  if (is_dynamic(obj)) { int64_t out = 0; if (!dynamic_invoke(obj, op, args, sig, &out)) mgmt_throw_no_operation(o); return out; }
   int64_t im = find_method_walk((int64_t)(intptr_t)jc_class_of(obj), o, NULL, mgmt_alen(args), 1);
-  if (!im) { mgmt_throw("javax/management/ReflectionException", "no operation"); return 0; } return jc_reflect_method_invoke(im, obj, args);
+  if (!im) { mgmt_throw_no_operation(o); return 0; } return jc_reflect_method_invoke(im, obj, args);
 }
 int64_t jc_jmx_mbs_getMBeanInfo(int64_t s, int64_t n) {
-  jmx_mbserver *m = mbs_of(s); jmx_entry *e = mbs_find(m, n); if (!e) { mgmt_throw("javax/management/InstanceNotFoundException", "not found"); return 0; }
+  jmx_mbserver *m = mbs_of(s); jmx_entry *e = mbs_find(m, n); if (!e) { mgmt_throw_instance_not_found(n); return 0; }
   int64_t obj = e->object; if (platform_kind(obj)) return pinfo(obj);
   if (!strcmp(mgmt_class_c(obj), "javax/management/StandardMBean")) return jc_jmx_stdmbean_getMBeanInfo(obj);
   if (is_dynamic(obj)) { int64_t out = 0; if (dynamic_info(obj, &out)) return out; }
   char *cn = mgmt_utf8(mbs_obj_class(obj)); return build_info_from_class((int64_t)(intptr_t)jc_class_of(obj), cn ? cn : "");
 }
 int32_t jc_jmx_mbs_isInstanceOf(int64_t s, int64_t n, int64_t cls) {
-  jmx_mbserver *m = mbs_of(s); jmx_entry *e = mbs_find(m, n); if (!e) { mgmt_throw("javax/management/InstanceNotFoundException", "not found"); return 0; }
+  jmx_mbserver *m = mbs_of(s); jmx_entry *e = mbs_find(m, n); if (!e) { mgmt_throw_instance_not_found(n); return 0; }
   char *cn = mgmt_utf8(cls); if (!cn) return 0; char *ec = mgmt_utf8(e->class_name); if (ec && !strcmp(ec, cn)) return 1;
   char in[512]; size_t l = strlen(cn); if (l >= sizeof in) l = sizeof in - 1; for (size_t i = 0; i < l; i++) in[i] = cn[i] == '.' ? '/' : cn[i]; in[l] = 0;
   jc_class *k = jc_class_for_name(in); return k ? jc_instanceof(e->object, k) : 0;
@@ -1630,21 +1652,21 @@ int64_t jc_jmx_mbs_instantiate_loader_args(int64_t s, int64_t cls, int64_t l, in
 int64_t jc_jmx_mbs_getClassLoader(int64_t s, int64_t n) { (void)s; (void)n; return jc_classloader_getSystem(); }
 int64_t jc_jmx_mbs_getClassLoaderRepository(int64_t s) { (void)s; return 0; }
 void jc_jmx_mbs_addListener(int64_t s, int64_t n, int64_t l, int64_t f, int64_t h) {
-  jmx_mbserver *m = mbs_of(s); jmx_entry *e = mbs_find(m, n); if (!e) { mgmt_throw("javax/management/InstanceNotFoundException", "not found"); return; }
+  jmx_mbserver *m = mbs_of(s); jmx_entry *e = mbs_find(m, n); if (!e) { mgmt_throw_instance_not_found(n); return; }
   if (!l) jc_throw_null(); for (jmx_listener_entry *x = e->listeners; x; x = x->next) if (x->listener == l && x->filter == f && x->handback == h) return;
   jmx_listener_entry *x = (jmx_listener_entry *)GC_MALLOC(sizeof(jmx_listener_entry)); x->listener = l; x->filter = f; x->handback = h; x->next = e->listeners; e->listeners = x;
 }
-void jc_jmx_mbs_addListener_name(int64_t s, int64_t n, int64_t ln, int64_t f, int64_t h) { (void)ln; (void)f; (void)h; if (!mbs_find(mbs_of(s), n)) mgmt_throw("javax/management/InstanceNotFoundException", "not found"); }
+void jc_jmx_mbs_addListener_name(int64_t s, int64_t n, int64_t ln, int64_t f, int64_t h) { (void)ln; (void)f; (void)h; if (!mbs_find(mbs_of(s), n)) mgmt_throw_instance_not_found(n); }
 static void remove_listener(int64_t s, int64_t n, int64_t l, int64_t f, int64_t h, int all) {
-  jmx_mbserver *m = mbs_of(s); jmx_entry *e = mbs_find(m, n); if (!e) { mgmt_throw("javax/management/InstanceNotFoundException", "not found"); return; }
+  jmx_mbserver *m = mbs_of(s); jmx_entry *e = mbs_find(m, n); if (!e) { mgmt_throw_instance_not_found(n); return; }
   jmx_listener_entry **pp = &e->listeners; int rem = 0;
   while (*pp) { jmx_listener_entry *x = *pp; int ok = all ? (x->listener == l && x->filter == f && x->handback == h) : (x->listener == l); if (ok) { *pp = x->next; rem = 1; } else pp = &x->next; }
   if (!rem) mgmt_throw("javax/management/ListenerNotFoundException", "listener not found");
 }
 void jc_jmx_mbs_removeListener(int64_t s, int64_t n, int64_t l) { remove_listener(s, n, l, 0, 0, 0); }
 void jc_jmx_mbs_removeListener_all(int64_t s, int64_t n, int64_t l, int64_t f, int64_t h) { remove_listener(s, n, l, f, h, 1); }
-void jc_jmx_mbs_removeListener_name(int64_t s, int64_t n, int64_t ln) { (void)ln; if (!mbs_find(mbs_of(s), n)) mgmt_throw("javax/management/InstanceNotFoundException", "not found"); }
-void jc_jmx_mbs_removeListener_name_all(int64_t s, int64_t n, int64_t ln, int64_t f, int64_t h) { (void)ln; (void)f; (void)h; if (!mbs_find(mbs_of(s), n)) mgmt_throw("javax/management/InstanceNotFoundException", "not found"); }
+void jc_jmx_mbs_removeListener_name(int64_t s, int64_t n, int64_t ln) { (void)ln; if (!mbs_find(mbs_of(s), n)) mgmt_throw_instance_not_found(n); }
+void jc_jmx_mbs_removeListener_name_all(int64_t s, int64_t n, int64_t ln, int64_t f, int64_t h) { (void)ln; (void)f; (void)h; if (!mbs_find(mbs_of(s), n)) mgmt_throw_instance_not_found(n); }
 int64_t jc_jmx_msf_create_domain(int64_t dom) { int64_t o = mbs_new(dom, 1); remember_server(o); return o; }
 int64_t jc_jmx_msf_create_default(void) { return jc_jmx_msf_create_domain(mgmt_str("DefaultDomain")); }
 int64_t jc_jmx_msf_new_domain(int64_t dom) { int64_t o = mbs_new(dom, 0); remember_server(o); return o; }
@@ -1741,32 +1763,79 @@ typedef struct { int64_t proto, host, path, text; int32_t port; } jmx_url;
 static jmx_url *url_of(int64_t s) { if (!s) jc_throw_null(); return (jmx_url *)mgmt_state(s); }
 static int url_proto_ok(const char *s) {
   if (!s || !*s) return 0;
-  for (; *s; s++) { unsigned char c = (unsigned char)*s; if (!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='+'||c=='-'||c=='.')) return 0; }
+  unsigned char c0 = (unsigned char)*s;
+  if (!((c0>='a'&&c0<='z')||(c0>='A'&&c0<='Z'))) return 0;
+  for (s++; *s; s++) { unsigned char c = (unsigned char)*s; if (!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='+'||c=='-')) return 0; }
   return 1;
 }
-static int64_t url_build(int64_t proto, int64_t host, int32_t port, int64_t path) {
-  char *p = mgmt_utf8(proto), *h = host ? mgmt_utf8(host) : mgmt_dup(""), *pa = path ? mgmt_utf8(path) : mgmt_dup("");
-  if (!p || !url_proto_ok(p)) { mgmt_throw("java/net/MalformedURLException", "invalid protocol"); return 0; }
-  if (port < 0 || port > 65535) { mgmt_throw("java/net/MalformedURLException", "invalid port"); return 0; }
-  if (pa && *pa && *pa != '/') { mgmt_throw("java/net/MalformedURLException", "invalid path"); return 0; }
+static int url_prefix_ci(const char *s, const char *pre) {
+  for (; *pre; s++, pre++) if (tolower((unsigned char)*s) != tolower((unsigned char)*pre)) return 0;
+  return 1;
+}
+static int url_parse_int(const char *s, size_t n, int32_t *out) {
+  if (!n) return 0;
+  long long v = 0;
+  for (size_t i = 0; i < n; i++) {
+    if (s[i] < '0' || s[i] > '9') return 0;
+    v = v * 10 + (s[i] - '0');
+    if (v > INT_MAX) return 0;
+  }
+  *out = (int32_t)v; return 1;
+}
+static int64_t url_make(const char *proto_in, const char *host_in, int32_t port, const char *path_in) {
+  if (!proto_in) proto_in = "jmxmp";
+  char *p = mgmt_dup(proto_in); for (char *x = p; *x; x++) *x = (char)tolower((unsigned char)*x);
+  if (!url_proto_ok(p)) { char msg[512]; snprintf(msg, sizeof msg, "Missing or invalid protocol name: \"%s\"", p); mgmt_throw("java/net/MalformedURLException", msg); return 0; }
+  const char *h = host_in ? host_in : "", *pa = path_in ? path_in : "";
+  if (!*h && port != 0) { mgmt_throw("java/net/MalformedURLException", "Cannot give port number without host name"); return 0; }
+  if (port < 0) { char msg[64]; snprintf(msg, sizeof msg, "Bad port: %d", port); mgmt_throw("java/net/MalformedURLException", msg); return 0; }
+  if (*pa && pa[0] != '/' && pa[0] != ';') { char msg[512]; snprintf(msg, sizeof msg, "Bad URL path: %s", pa); mgmt_throw("java/net/MalformedURLException", msg); return 0; }
   int64_t sb = jc_sb_new(); jc_sb_append_str(sb, mgmt_str("service:jmx:")); jc_sb_append_str(sb, mgmt_str(p)); jc_sb_append_str(sb, mgmt_str("://"));
-  if (h && *h) jc_sb_append_str(sb, mgmt_str(h)); if (port > 0) { jc_sb_append_char(sb, ':'); jc_sb_append_int(sb, port); }
-  if (pa && *pa) jc_sb_append_str(sb, mgmt_str(pa)); int64_t txt = jc_sb_to_string(sb);
+  if (strchr(h, ':')) { jc_sb_append_char(sb, '['); jc_sb_append_str(sb, mgmt_str(h)); jc_sb_append_char(sb, ']'); }
+  else if (*h) jc_sb_append_str(sb, mgmt_str(h));
+  if (port != 0) { jc_sb_append_char(sb, ':'); jc_sb_append_int(sb, port); }
+  if (*pa) jc_sb_append_str(sb, mgmt_str(pa)); int64_t txt = jc_sb_to_string(sb);
   int64_t o = mgmt_obj("javax/management/remote/JMXServiceURL"); if (!o) return 0;
-  jmx_url *u = (jmx_url *)mgmt_salloc(o, sizeof(jmx_url)); u->proto = proto; u->host = host ? host : mgmt_str(""); u->port = port; u->path = path ? path : mgmt_str(""); u->text = txt; return o;
+  jmx_url *u = (jmx_url *)mgmt_salloc(o, sizeof(jmx_url)); u->proto = mgmt_str(p); u->host = mgmt_str(h); u->port = port; u->path = mgmt_str(pa); u->text = txt; return o;
+}
+static int64_t url_build(int64_t proto, int64_t host, int32_t port, int64_t path) {
+  char *p = proto ? mgmt_utf8(proto) : mgmt_dup("jmxmp"), *h = host ? mgmt_utf8(host) : mgmt_dup(""), *pa = path ? mgmt_utf8(path) : mgmt_dup("");
+  if (!p || !h || !pa) jc_throw_null();
+  return url_make(p, h, port, pa);
 }
 void jc_jmx_jmxurl_init_str(int64_t s, int64_t text) {
-  if (!s || !text) jc_throw_null(); char *str = mgmt_utf8(text), *pre = "service:jmx:";
-  if (!str || strncmp(str, pre, strlen(pre))) { mgmt_throw("java/net/MalformedURLException", "invalid JMX URL"); return; }
-  const char *p = str + strlen(pre), *sep = strstr(p, "://");
-  if (!sep) { mgmt_throw("java/net/MalformedURLException", "missing protocol"); return; }
-  char proto[128]; size_t pn = (size_t)(sep - p); if (!pn || pn >= sizeof proto) { mgmt_throw("java/net/MalformedURLException", "bad protocol"); return; }
-  memcpy(proto, p, pn); proto[pn] = 0; if (!url_proto_ok(proto)) { mgmt_throw("java/net/MalformedURLException", "bad protocol"); return; }
-  const char *rest = sep + 3, *slash = strchr(rest, '/'), *hend = slash ? slash : rest + strlen(rest);
-  char host[256]; size_t hn = (size_t)(hend - rest); if (hn >= sizeof host) { mgmt_throw("java/net/MalformedURLException", "host long"); return; }
-  memcpy(host, rest, hn); host[hn] = 0; int port = 0; char *colon = strrchr(host, ':');
-  if (colon && !strchr(host, ']')) { *colon = 0; if (!colon[1]) { mgmt_throw("java/net/MalformedURLException", "bad port"); return; } char *end = NULL; long pv = strtol(colon + 1, &end, 10); if (end == colon + 1 || *end || pv < 0 || pv > 65535) { mgmt_throw("java/net/MalformedURLException", "bad port"); return; } port = (int)pv; }
-  int64_t u = url_build(mgmt_str(proto), mgmt_str(host), port, mgmt_str(slash ? slash : "")); if (u) mgmt_set_state(s, mgmt_state(u));
+  if (!s || !text) jc_throw_null(); char *str = mgmt_utf8(text); if (!str) jc_throw_null();
+  size_t len = strlen(str);
+  for (size_t i = 0; i < len; i++) { unsigned char c = (unsigned char)str[i]; if (c < 32 || c >= 127) { char msg[96]; snprintf(msg, sizeof msg, "Service URL contains non-ASCII character 0x%x", (unsigned)c); mgmt_throw("java/net/MalformedURLException", msg); return; } }
+  if (!url_prefix_ci(str, "service:jmx:")) { mgmt_throw("java/net/MalformedURLException", "Service URL must start with service:jmx:"); return; }
+  size_t proto_start = 12, proto_end = proto_start;
+  while (proto_end < len && str[proto_end] != ':') proto_end++;
+  if (proto_end + 3 > len || strncmp(str + proto_end, "://", 3) != 0) { mgmt_throw("java/net/MalformedURLException", "Missing \"://\" after protocol name"); return; }
+  size_t pn = proto_end - proto_start; char *proto = (char *)GC_MALLOC(pn + 1); memcpy(proto, str + proto_start, pn); proto[pn] = 0;
+  for (char *x = proto; *x; x++) *x = (char)tolower((unsigned char)*x);
+  if (!url_proto_ok(proto)) { char msg[512]; snprintf(msg, sizeof msg, "Missing or invalid protocol name: \"%s\"", proto); mgmt_throw("java/net/MalformedURLException", msg); return; }
+  size_t host_start = proto_end + 3, host_end = host_start; char *host = NULL;
+  if (host_start < len && str[host_start] == '[') {
+    const char *close = strchr(str + host_start, ']');
+    if (!close) { mgmt_throw("java/net/MalformedURLException", "Bad host name: [ without ]"); return; }
+    host_end = (size_t)(close - str) + 1; size_t hn = host_end - host_start - 2;
+    host = (char *)GC_MALLOC(hn + 1); memcpy(host, str + host_start + 1, hn); host[hn] = 0;
+    if (!strchr(host, ':')) { mgmt_throw("java/net/MalformedURLException", "Address inside [...] must be numeric IPv6 address"); return; }
+  } else {
+    while (host_end < len) { unsigned char c = (unsigned char)str[host_end]; if (!(isalnum(c) || c == '-' || c == '.')) break; host_end++; }
+    size_t hn = host_end - host_start; host = (char *)GC_MALLOC(hn + 1); memcpy(host, str + host_start, hn); host[hn] = 0;
+  }
+  int32_t port = 0; size_t port_end = host_end;
+  if (host_end < len && str[host_end] == ':') {
+    if (!*host) { mgmt_throw("java/net/MalformedURLException", "Cannot give port number without host name"); return; }
+    size_t ps = host_end + 1; port_end = ps; while (port_end < len && str[port_end] >= '0' && str[port_end] <= '9') port_end++;
+    size_t pl = port_end - ps;
+    if (!url_parse_int(str + ps, pl, &port)) {
+      char msg[1024]; snprintf(msg, sizeof msg, "Bad port number: \"%.*s\": java.lang.NumberFormatException: For input string: \"%.*s\"", (int)pl, str + ps, (int)pl, str + ps);
+      mgmt_throw("java/net/MalformedURLException", msg); return;
+    }
+  }
+  int64_t u = url_make(proto, host, port, mgmt_dup(str + port_end)); if (u) mgmt_set_state(s, mgmt_state(u));
 }
 void jc_jmx_jmxurl_init_parts_path(int64_t s, int64_t proto, int64_t host, int32_t port, int64_t path) { int64_t u = url_build(proto, host, port, path); if (u) mgmt_set_state(s, mgmt_state(u)); }
 void jc_jmx_jmxurl_init_parts(int64_t s, int64_t proto, int64_t host, int32_t port) { jc_jmx_jmxurl_init_parts_path(s, proto, host, port, mgmt_str("")); }

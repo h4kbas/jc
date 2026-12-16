@@ -164,6 +164,14 @@ public class ManagementBasics {
     System.out.println("std=" + mbs.getAttribute(stn, "Name"));
     mbs.setAttribute(stn, new Attribute("Name", "world"));
     System.out.println("std2=" + mbs.getAttribute(stn, "Name") + ":" + mbs.invoke(stn, "add", new Object[]{Integer.valueOf(4), Integer.valueOf(5)}, new String[]{"int", "int"}));
+    try { mbs.registerMBean(new StandardMBean(new Greeter(), GreeterMBean.class), stn); System.out.println("regdup=no"); }
+    catch (InstanceAlreadyExistsException e) { System.out.println("regdup=" + e.getClass().getName() + ":" + e.getMessage()); }
+    try { mbs.getAttribute(stn, "Nope"); System.out.println("attrmiss=no"); }
+    catch (AttributeNotFoundException e) { System.out.println("attrmiss=" + e.getClass().getName() + ":" + e.getMessage()); }
+    try { mbs.invoke(stn, "nope", new Object[0], new String[0]); System.out.println("opmiss=no"); }
+    catch (ReflectionException e) { System.out.println("opmiss=" + e.getClass().getName() + ":" + e.getMessage()); }
+    try { mbs.unregisterMBean(new ObjectName("mgmt:type=No")); System.out.println("nombean=no"); }
+    catch (InstanceNotFoundException e) { System.out.println("nombean=" + e.getClass().getName() + ":" + e.getMessage()); }
     MBeanInfo si = mbs.getMBeanInfo(stn); Set<String> sattrs = new TreeSet<String>(), sops = new TreeSet<String>();
     for (int i = 0; i < si.getAttributes().length; i++) sattrs.add(si.getAttributes()[i].getName());
     for (int i = 0; i < si.getOperations().length; i++) sops.add(si.getOperations()[i].getName());
@@ -177,11 +185,25 @@ public class ManagementBasics {
         + ":" + info.getAttributes()[0].isWritable() + ":" + info.getOperations()[0].getName() + ":" + info.getOperations()[0].getReturnType()
         + ":" + info.getOperations()[0].getSignature()[0].getType() + ":" + info.getDescriptor().getFieldValue("a") + ":" + info.getDescriptor().getFieldNames().length);
     System.out.println("usage=" + new MemoryUsage(1, 2, 3, 4));
+    try { new MemoryUsage(0, 5, 4, 5); System.out.println("muused=no"); }
+    catch (IllegalArgumentException e) { System.out.println("muused=" + e.getClass().getName() + ":" + e.getMessage()); }
+    try { new MemoryUsage(0, 1, 1, 0); System.out.println("mumax=no"); }
+    catch (IllegalArgumentException e) { System.out.println("mumax=" + e.getClass().getName() + ":" + e.getMessage()); }
+    try { new MemoryUsage(0, -1, 0, 0); System.out.println("muneg=no"); }
+    catch (IllegalArgumentException e) { System.out.println("muneg=" + e.getClass().getName() + ":" + e.getMessage()); }
+    try { new MemoryUsage(-2, 0, 0, 0); System.out.println("muinit=no"); }
+    catch (IllegalArgumentException e) { System.out.println("muinit=" + e.getClass().getName() + ":" + e.getMessage()); }
+    try { new ObjectName("d:k=v,k=v"); System.out.println("ondup=no"); }
+    catch (MalformedObjectNameException e) { System.out.println("ondup=" + e.getClass().getName() + ":" + e.getMessage()); }
     JMXServiceURL url = new JMXServiceURL("service:jmx:rmi:///jndi/rmi://localhost:1099/jmxrmi");
     JMXServiceURL url2 = new JMXServiceURL("rmi", "localhost", 1099, "/jmxrmi");
     System.out.println("url=" + url.getProtocol() + ":" + url.getHost() + ":" + url.getPort() + ":" + url.getURLPath() + ":" + url + ":" + url2
         + ":" + url2.equals(new JMXServiceURL("service:jmx:rmi://localhost:1099/jmxrmi")));
     try { new JMXServiceURL("bad"); System.out.println("urlbad=no"); } catch (java.net.MalformedURLException e) { System.out.println("urlbad=yes"); }
+    try { new JMXServiceURL("rmi", "host", -1, "/p"); System.out.println("urlneg=no"); }
+    catch (java.net.MalformedURLException e) { System.out.println("urlneg=" + e.getClass().getName() + ":" + e.getMessage()); }
+    try { new JMXServiceURL("service:jmx:rmi://host:-1/p"); System.out.println("urlstrneg=no"); }
+    catch (java.net.MalformedURLException e) { System.out.println("urlstrneg=" + e.getClass().getName() + ":" + e.getMessage()); }
     System.out.println("done");
   }
 }
