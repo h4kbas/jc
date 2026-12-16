@@ -13,6 +13,7 @@ type Intrinsic struct {
 	Instance    bool
 	Recv        bool     // pass the receiver as the first runtime argument
 	ClassArg    bool     // insert the owning class pointer as the first runtime argument
+	CallerArg   bool     // append the current compiled method owner class pointer
 	StaticClass string   // append this class pointer as the last runtime argument
 	Requires    []string // classes that must be loaded for this intrinsic
 	DropArgs    bool     // consume Java arguments without passing them
@@ -246,9 +247,11 @@ func init() {
 		"java/net/ConnectException":                                   {Name: "java/net/ConnectException", Super: "java/io/IOException", Size: 24},
 		"java/net/BindException":                                      {Name: "java/net/BindException", Super: "java/io/IOException", Size: 24},
 		"java/net/SocketException":                                    {Name: "java/net/SocketException", Super: "java/io/IOException", Size: 24},
-		"java/lang/reflect/Method":                                    {Name: "java/lang/reflect/Method", Super: "java/lang/Object", Size: 16},
-		"java/lang/reflect/Field":                                     {Name: "java/lang/reflect/Field", Super: "java/lang/Object", Size: 16},
-		"java/lang/reflect/Constructor":                               {Name: "java/lang/reflect/Constructor", Super: "java/lang/Object", Size: 16},
+		"java/lang/reflect/AccessibleObject":                          {Name: "java/lang/reflect/AccessibleObject", Super: "java/lang/Object", Size: 16},
+		"java/lang/reflect/Executable":                                {Name: "java/lang/reflect/Executable", Super: "java/lang/reflect/AccessibleObject", Size: 16},
+		"java/lang/reflect/Method":                                    {Name: "java/lang/reflect/Method", Super: "java/lang/reflect/Executable", Size: 16},
+		"java/lang/reflect/Field":                                     {Name: "java/lang/reflect/Field", Super: "java/lang/reflect/AccessibleObject", Size: 16},
+		"java/lang/reflect/Constructor":                               {Name: "java/lang/reflect/Constructor", Super: "java/lang/reflect/Executable", Size: 16},
 		"java/lang/ReflectiveOperationException":                      {Name: "java/lang/ReflectiveOperationException", Super: "java/lang/Exception", Size: 24},
 		"java/lang/ClassNotFoundException":                            {Name: "java/lang/ClassNotFoundException", Super: "java/lang/ReflectiveOperationException", Size: 24},
 		"java/lang/NoSuchMethodException":                             {Name: "java/lang/NoSuchMethodException", Super: "java/lang/ReflectiveOperationException", Size: 24},
@@ -1449,10 +1452,17 @@ func buildIntrinsics() map[string]*Intrinsic {
 		"java/lang/reflect/Constructor", "java/lang/ReflectiveOperationException",
 		"java/lang/ClassNotFoundException", "java/lang/NoSuchMethodException",
 		"java/lang/NoSuchFieldException", "java/lang/IllegalAccessException",
-		"java/lang/InstantiationException", "java/lang/InvocationTargetException"}
+		"java/lang/InstantiationException", "java/lang/InvocationTargetException",
+		"[Ljava/lang/Class;", "java/lang/Boolean", "java/lang/Byte",
+		"java/lang/Character", "java/lang/Short", "java/lang/Integer",
+		"java/lang/Long", "java/lang/Float", "java/lang/Double"}
 	rf := func(owner, name, desc, sym, ret string, params ...string) {
 		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
 			Params: append([]string{"i64"}, params...), Instance: true, Requires: reflReq})
+	}
+	rfCaller := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: reflReq, CallerArg: true})
 	}
 	add("java/lang/Class", "forName", "(Ljava/lang/String;)Ljava/lang/Class;", &Intrinsic{Sym: "jc_reflect_forName", Ret: "i64", Params: []string{"i64"}, Requires: reflReq})
 	add("java/lang/Class", "forName", "(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;", &Intrinsic{Sym: "jc_reflect_forName_init", Ret: "i64", Params: []string{"i64", "i32", "i64"}, Requires: reflReq})
@@ -1466,35 +1476,69 @@ func buildIntrinsics() map[string]*Intrinsic {
 	rf("java/lang/Class", "getFields", "()[Ljava/lang/reflect/Field;", "jc_reflect_getDeclaredFields", "i64")
 	rf("java/lang/Class", "getDeclaredField", "(Ljava/lang/String;)Ljava/lang/reflect/Field;", "jc_reflect_getDeclaredField", "i64", "i64")
 	rf("java/lang/Class", "getField", "(Ljava/lang/String;)Ljava/lang/reflect/Field;", "jc_reflect_getField", "i64", "i64")
-	rf("java/lang/Class", "newInstance", "()Ljava/lang/Object;", "jc_reflect_class_newInstance", "i64")
+	rfCaller("java/lang/Class", "newInstance", "()Ljava/lang/Object;", "jc_reflect_class_newInstance_caller", "i64")
 	rf("java/lang/Class", "getSimpleName", "()Ljava/lang/String;", "jc_class_getSimpleName", "i64")
+	// Inner/enclosing and nestmate metadata.
+	rf("java/lang/Class", "getEnclosingClass", "()Ljava/lang/Class;", "jc_class_getEnclosingClass", "i64")
+	rf("java/lang/Class", "getDeclaredClasses", "()[Ljava/lang/Class;", "jc_class_getDeclaredClasses", "i64")
+	rf("java/lang/Class", "getClasses", "()[Ljava/lang/Class;", "jc_class_getClasses", "i64")
+	rf("java/lang/Class", "getDeclaringClass", "()Ljava/lang/Class;", "jc_class_getDeclaringClass", "i64")
+	rf("java/lang/Class", "getNestHost", "()Ljava/lang/Class;", "jc_class_getNestHost", "i64")
+	rf("java/lang/Class", "getNestMembers", "()[Ljava/lang/Class;", "jc_class_getNestMembers", "i64")
+	rf("java/lang/Class", "isNestmateOf", "(Ljava/lang/Class;)Z", "jc_class_isNestmateOf", "i32", "i64")
+	rf("java/lang/Class", "isMemberClass", "()Z", "jc_class_isMemberClass", "i32")
+	rf("java/lang/Class", "isLocalClass", "()Z", "jc_class_isLocalClass", "i32")
+	rf("java/lang/Class", "isAnonymousClass", "()Z", "jc_class_isAnonymousClass", "i32")
+	rf("java/lang/Class", "getModifiers", "()I", "jc_class_getModifiers", "i32")
+	rf("java/lang/Class", "isSynthetic", "()Z", "jc_class_isSynthetic", "i32")
+	rf("java/lang/Class", "isInterface", "()Z", "jc_class_isInterface", "i32")
+	rf("java/lang/Class", "isEnum", "()Z", "jc_class_isEnum", "i32")
+	rf("java/lang/Class", "isAnnotation", "()Z", "jc_class_isAnnotation", "i32")
+	rf("java/lang/Class", "getEnclosingMethod", "()Ljava/lang/reflect/Method;", "jc_reflect_getEnclosingMethod", "i64")
+	rf("java/lang/Class", "getEnclosingConstructor", "()Ljava/lang/reflect/Constructor;", "jc_reflect_getEnclosingConstructor", "i64")
+	// Members share Executable/AccessibleObject behaviour through their superclasses.
+	rf("java/lang/reflect/Executable", "getName", "()Ljava/lang/String;", "jc_reflect_member_name", "i64")
+	rf("java/lang/reflect/Executable", "getModifiers", "()I", "jc_reflect_member_modifiers", "i32")
+	rf("java/lang/reflect/Executable", "getParameterTypes", "()[Ljava/lang/Class;", "jc_reflect_member_params", "i64")
+	rf("java/lang/reflect/Executable", "getParameterCount", "()I", "jc_reflect_member_param_count", "i32")
+	rf("java/lang/reflect/Executable", "isSynthetic", "()Z", "jc_reflect_member_isSynthetic", "i32")
+	rf("java/lang/reflect/Executable", "isVarArgs", "()Z", "jc_reflect_member_isVarArgs", "i32")
+	rf("java/lang/reflect/AccessibleObject", "setAccessible", "(Z)V", "jc_reflect_setAccessible", "void", "i32")
+	rf("java/lang/reflect/AccessibleObject", "isAccessible", "()Z", "jc_reflect_isAccessible", "i32")
+	rf("java/lang/reflect/AccessibleObject", "trySetAccessible", "()Z", "jc_reflect_trySetAccessible", "i32")
 	rf("java/lang/reflect/Method", "getName", "()Ljava/lang/String;", "jc_reflect_member_name", "i64")
 	rf("java/lang/reflect/Method", "getModifiers", "()I", "jc_reflect_member_modifiers", "i32")
-	rf("java/lang/reflect/Method", "invoke", "(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;", "jc_reflect_method_invoke", "i64", "i64", "i64")
+	rfCaller("java/lang/reflect/Method", "invoke", "(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;", "jc_reflect_method_invoke_caller", "i64", "i64", "i64")
 	rf("java/lang/reflect/Method", "getReturnType", "()Ljava/lang/Class;", "jc_reflect_member_type", "i64")
 	rf("java/lang/reflect/Method", "getParameterTypes", "()[Ljava/lang/Class;", "jc_reflect_member_params", "i64")
 	rf("java/lang/reflect/Method", "getParameterCount", "()I", "jc_reflect_member_param_count", "i32")
-	rf("java/lang/reflect/Method", "isBridge", "()Z", "jc_false", "i32")
-	rf("java/lang/reflect/Method", "isSynthetic", "()Z", "jc_false", "i32")
-	rf("java/lang/reflect/Method", "setAccessible", "(Z)V", "jc_noop", "void", "i32")
+	rf("java/lang/reflect/Method", "isBridge", "()Z", "jc_reflect_member_isBridge", "i32")
+	rf("java/lang/reflect/Method", "isSynthetic", "()Z", "jc_reflect_member_isSynthetic", "i32")
+	rf("java/lang/reflect/Method", "isDefault", "()Z", "jc_reflect_member_isDefault", "i32")
+	rf("java/lang/reflect/Method", "isVarArgs", "()Z", "jc_reflect_member_isVarArgs", "i32")
+	rf("java/lang/reflect/Method", "setAccessible", "(Z)V", "jc_reflect_setAccessible", "void", "i32")
 	rf("java/lang/reflect/Constructor", "getName", "()Ljava/lang/String;", "jc_reflect_member_name", "i64")
 	rf("java/lang/reflect/Constructor", "getModifiers", "()I", "jc_reflect_member_modifiers", "i32")
-	rf("java/lang/reflect/Constructor", "newInstance", "([Ljava/lang/Object;)Ljava/lang/Object;", "jc_reflect_constructor_newInstance", "i64", "i64")
+	rfCaller("java/lang/reflect/Constructor", "newInstance", "([Ljava/lang/Object;)Ljava/lang/Object;", "jc_reflect_constructor_newInstance_caller", "i64", "i64")
 	rf("java/lang/reflect/Constructor", "getParameterTypes", "()[Ljava/lang/Class;", "jc_reflect_member_params", "i64")
 	rf("java/lang/reflect/Constructor", "getParameterCount", "()I", "jc_reflect_member_param_count", "i32")
-	rf("java/lang/reflect/Constructor", "setAccessible", "(Z)V", "jc_noop", "void", "i32")
+	rf("java/lang/reflect/Constructor", "isSynthetic", "()Z", "jc_reflect_member_isSynthetic", "i32")
+	rf("java/lang/reflect/Constructor", "isVarArgs", "()Z", "jc_reflect_member_isVarArgs", "i32")
+	rf("java/lang/reflect/Constructor", "setAccessible", "(Z)V", "jc_reflect_setAccessible", "void", "i32")
 	rf("java/lang/reflect/Field", "getName", "()Ljava/lang/String;", "jc_reflect_member_name", "i64")
 	rf("java/lang/reflect/Field", "getModifiers", "()I", "jc_reflect_member_modifiers", "i32")
 	rf("java/lang/reflect/Field", "getType", "()Ljava/lang/Class;", "jc_reflect_member_type", "i64")
-	rf("java/lang/reflect/Field", "get", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_reflect_field_get", "i64", "i64")
-	rf("java/lang/reflect/Field", "getInt", "(Ljava/lang/Object;)I", "jc_reflect_field_int", "i32", "i64")
-	rf("java/lang/reflect/Field", "getLong", "(Ljava/lang/Object;)J", "jc_reflect_field_long", "i64", "i64")
-	rf("java/lang/reflect/Field", "getBoolean", "(Ljava/lang/Object;)Z", "jc_reflect_field_bool", "i32", "i64")
-	rf("java/lang/reflect/Field", "set", "(Ljava/lang/Object;Ljava/lang/Object;)V", "jc_reflect_field_set", "void", "i64", "i64")
-	rf("java/lang/reflect/Field", "setInt", "(Ljava/lang/Object;I)V", "jc_reflect_field_set_int", "void", "i64", "i32")
-	rf("java/lang/reflect/Field", "setLong", "(Ljava/lang/Object;J)V", "jc_reflect_field_set_long", "void", "i64", "i64")
-	rf("java/lang/reflect/Field", "setBoolean", "(Ljava/lang/Object;Z)V", "jc_reflect_field_set_bool", "void", "i64", "i32")
-	rf("java/lang/reflect/Field", "setAccessible", "(Z)V", "jc_noop", "void", "i32")
+	rf("java/lang/reflect/Field", "isSynthetic", "()Z", "jc_reflect_member_isSynthetic", "i32")
+	rf("java/lang/reflect/Field", "isEnumConstant", "()Z", "jc_reflect_member_isEnumConstant", "i32")
+	rfCaller("java/lang/reflect/Field", "get", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_reflect_field_get_caller", "i64", "i64")
+	rfCaller("java/lang/reflect/Field", "getInt", "(Ljava/lang/Object;)I", "jc_reflect_field_int_caller", "i32", "i64")
+	rfCaller("java/lang/reflect/Field", "getLong", "(Ljava/lang/Object;)J", "jc_reflect_field_long_caller", "i64", "i64")
+	rfCaller("java/lang/reflect/Field", "getBoolean", "(Ljava/lang/Object;)Z", "jc_reflect_field_bool_caller", "i32", "i64")
+	rfCaller("java/lang/reflect/Field", "set", "(Ljava/lang/Object;Ljava/lang/Object;)V", "jc_reflect_field_set_caller", "void", "i64", "i64")
+	rfCaller("java/lang/reflect/Field", "setInt", "(Ljava/lang/Object;I)V", "jc_reflect_field_set_int_caller", "void", "i64", "i32")
+	rfCaller("java/lang/reflect/Field", "setLong", "(Ljava/lang/Object;J)V", "jc_reflect_field_set_long_caller", "void", "i64", "i64")
+	rfCaller("java/lang/reflect/Field", "setBoolean", "(Ljava/lang/Object;Z)V", "jc_reflect_field_set_bool_caller", "void", "i64", "i32")
+	rf("java/lang/reflect/Field", "setAccessible", "(Z)V", "jc_reflect_setAccessible", "void", "i32")
 	add("java/lang/Package", "getName", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_null_obj", Ret: "i64", Instance: true})
 	add("java/lang/Class", "getPackage", "()Ljava/lang/Package;", &Intrinsic{Sym: "jc_null_obj", Ret: "i64", Instance: true})
 	add("java/lang/Class", "getComponentType", "()Ljava/lang/Class;", &Intrinsic{Sym: "jc_class_getComponentType", Ret: "i64", Params: []string{"i64"}, Instance: true})
@@ -1520,14 +1564,8 @@ func buildIntrinsics() map[string]*Intrinsic {
 	// java.lang.reflect.Array (enough for libraries that inspect array lengths)
 	add("java/lang/reflect/Array", "getLength", "(Ljava/lang/Object;)I", &Intrinsic{Sym: "jc_arraylength", Ret: "i32", Params: []string{"i64"}})
 	add("java/lang/reflect/Array", "get", "(Ljava/lang/Object;I)Ljava/lang/Object;", &Intrinsic{Sym: "jc_reflect_array_get", Ret: "i64", Params: []string{"i64", "i32"}})
-	// Reflection entry points that real libraries touch but that a native
-	// build cannot support: signatures compile, the runtime path throws.
-	for _, m := range []struct{ name, desc string }{
-		{"getConstructors", "()[Ljava/lang/reflect/Constructor;"},
-		{"getDeclaredConstructors", "()[Ljava/lang/reflect/Constructor;"},
-	} {
-		add("java/lang/Class", m.name, m.desc, &Intrinsic{Sym: "jc_unsupported_obj", Ret: "i64", Instance: true, DropArgs: true})
-	}
+	rf("java/lang/Class", "getConstructors", "()[Ljava/lang/reflect/Constructor;", "jc_reflect_getConstructors", "i64")
+	rf("java/lang/Class", "getDeclaredConstructors", "()[Ljava/lang/reflect/Constructor;", "jc_reflect_getDeclaredConstructors", "i64")
 	add("java/lang/Class", "getClassLoader", "()Ljava/lang/ClassLoader;", &Intrinsic{Sym: "jc_classloader_getSystem", Ret: "i64", Requires: []string{"java/lang/ClassLoader"}})
 	add("java/lang/reflect/Modifier", "isStatic", "(I)Z", &Intrinsic{Sym: "jc_modifier_isStatic", Ret: "i32", Params: []string{"i32"}})
 	add("java/lang/reflect/Modifier", "isPublic", "(I)Z", &Intrinsic{Sym: "jc_modifier_isPublic", Ret: "i32", Params: []string{"i32"}})
@@ -1540,7 +1578,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/lang/reflect/Modifier", "isNative", "(I)Z", &Intrinsic{Sym: "jc_modifier_isNative", Ret: "i32", Params: []string{"i32"}})
 	add("java/lang/reflect/Modifier", "isInterface", "(I)Z", &Intrinsic{Sym: "jc_modifier_isInterface", Ret: "i32", Params: []string{"i32"}})
 	add("java/lang/reflect/Modifier", "isAbstract", "(I)Z", &Intrinsic{Sym: "jc_modifier_isAbstract", Ret: "i32", Params: []string{"i32"}})
-	add("java/lang/reflect/AccessibleObject", "setAccessible", "(Z)V", &Intrinsic{Sym: "jc_noop", Ret: "void", Instance: true})
+	add("java/lang/reflect/AccessibleObject", "setAccessible", "(Z)V", &Intrinsic{Sym: "jc_reflect_setAccessible", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
 	// Runtime annotations (Class, Method, Constructor and Field).
 	annoReq := []string{"java/lang/annotation/Annotation", "[Ljava/lang/annotation/Annotation;",
 		"java/lang/reflect/Method", "java/lang/reflect/Field", "java/lang/reflect/Constructor"}

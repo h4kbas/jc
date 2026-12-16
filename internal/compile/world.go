@@ -1295,6 +1295,9 @@ func initBodySym(name string) string { return "JC_INIT_" + mangle(name) }
 
 func vtableSym(name string) string { return "VT_" + mangle(name) }
 
+func nestMembersSym(name string) string     { return "NESTM_" + mangle(name) }
+func declaredClassesSym(name string) string { return "DECLC_" + mangle(name) }
+
 func ifaceSym(name string) string { return "IM_" + mangle(name) }
 
 var mangleReplacer = strings.NewReplacer("/", "_", ";", "_", "(", "_", ")", "_", "[", "A", "$", "_", "<", "_", ">", "_", "-", "_")

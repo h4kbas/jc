@@ -113,6 +113,22 @@ typedef struct jc_class {
   int32_t _pad2;
   void (*init)(void);         /* class initialiser body, else NULL */
   void *fill_in_stack_trace; /* compiled override of Throwable.fillInStackTrace, else NULL */
+  int32_t access_flags;      /* class-file/InnerClasses access flags */
+  int32_t has_inner;         /* has an InnerClasses entry for this class */
+  int32_t has_enclosing_method; /* EnclosingMethod attribute present */
+  int32_t _pad3;
+  const char *inner_name;    /* simple inner name, "" for anonymous */
+  const char *outer_class;   /* member class declaring class, else NULL */
+  const char *enclosing_class; /* enclosing class internal name, else NULL */
+  const char *enclosing_method; /* enclosing method/constructor name, else NULL */
+  const char *enclosing_desc;   /* enclosing method/constructor descriptor */
+  const char *nest_host;     /* NestHost internal name, NULL when host */
+  const struct jc_class *const *nest_members;
+  int32_t nest_members_count;
+  int32_t _pad4;
+  const struct jc_class *const *declared_classes;
+  int32_t declared_classes_count;
+  int32_t _pad5;
 } jc_class;
 
 typedef struct jc_iface_method {
@@ -1722,6 +1738,8 @@ int64_t jc_reflect_getDeclaredMethod(int64_t cls, int64_t name, int64_t params);
 int64_t jc_reflect_getMethod(int64_t cls, int64_t name, int64_t params);
 int64_t jc_reflect_getDeclaredConstructor(int64_t cls, int64_t params);
 int64_t jc_reflect_getDeclaredMethods(int64_t cls);
+int64_t jc_reflect_getConstructors(int64_t cls);
+int64_t jc_reflect_getDeclaredConstructors(int64_t cls);
 int64_t jc_reflect_getDeclaredField(int64_t cls, int64_t name);
 int64_t jc_reflect_getField(int64_t cls, int64_t name);
 int32_t jc_reflect_field_int(int64_t field, int64_t receiver);
@@ -1755,6 +1773,42 @@ int64_t jc_array_newInstance(int64_t cls, int32_t len);
 int64_t jc_array_get(int64_t arr, int32_t idx);
 void jc_array_set(int64_t arr, int32_t idx, int64_t v);
 int64_t jc_class_getSimpleName(int64_t cls);
+int32_t jc_class_getModifiers(int64_t cls);
+int32_t jc_class_isSynthetic(int64_t cls);
+int32_t jc_class_isInterface(int64_t cls);
+int32_t jc_class_isEnum(int64_t cls);
+int32_t jc_class_isAnnotation(int64_t cls);
+int32_t jc_class_isMemberClass(int64_t cls);
+int32_t jc_class_isLocalClass(int64_t cls);
+int32_t jc_class_isAnonymousClass(int64_t cls);
+int64_t jc_class_getEnclosingClass(int64_t cls);
+int64_t jc_class_getDeclaredClasses(int64_t cls);
+int64_t jc_class_getClasses(int64_t cls);
+int64_t jc_class_getDeclaringClass(int64_t cls);
+int64_t jc_class_getNestHost(int64_t cls);
+int64_t jc_class_getNestMembers(int64_t cls);
+int32_t jc_class_isNestmateOf(int64_t cls, int64_t other);
+int64_t jc_reflect_getEnclosingMethod(int64_t cls);
+int64_t jc_reflect_getEnclosingConstructor(int64_t cls);
+int32_t jc_reflect_member_isBridge(int64_t member);
+int32_t jc_reflect_member_isSynthetic(int64_t member);
+int32_t jc_reflect_member_isVarArgs(int64_t member);
+int32_t jc_reflect_member_isDefault(int64_t member);
+int32_t jc_reflect_member_isEnumConstant(int64_t member);
+void jc_reflect_setAccessible(int64_t member, int32_t flag);
+int32_t jc_reflect_isAccessible(int64_t member);
+int32_t jc_reflect_trySetAccessible(int64_t member);
+int64_t jc_reflect_method_invoke_caller(int64_t method, int64_t receiver, int64_t args, jc_class *caller);
+int64_t jc_reflect_constructor_newInstance_caller(int64_t ctor, int64_t args, jc_class *caller);
+int64_t jc_reflect_class_newInstance_caller(int64_t cls, jc_class *caller);
+int64_t jc_reflect_field_get_caller(int64_t field, int64_t receiver, jc_class *caller);
+int32_t jc_reflect_field_int_caller(int64_t field, int64_t receiver, jc_class *caller);
+int64_t jc_reflect_field_long_caller(int64_t field, int64_t receiver, jc_class *caller);
+int32_t jc_reflect_field_bool_caller(int64_t field, int64_t receiver, jc_class *caller);
+void jc_reflect_field_set_caller(int64_t field, int64_t receiver, int64_t value, jc_class *caller);
+void jc_reflect_field_set_int_caller(int64_t field, int64_t receiver, int32_t v, jc_class *caller);
+void jc_reflect_field_set_long_caller(int64_t field, int64_t receiver, int64_t v, jc_class *caller);
+void jc_reflect_field_set_bool_caller(int64_t field, int64_t receiver, int32_t v, jc_class *caller);
 
 /* java.time subset */
 int64_t jc_localdate_now(void);

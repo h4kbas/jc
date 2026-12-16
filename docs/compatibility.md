@@ -56,6 +56,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/SuppressedExceptions.java` | 5 classes | Java 8 | exact stdout | construction/fillInStackTrace capture, overrides, cause, suppressed exceptions, try-with-resources close order |
 | `testdata/corpus/NioFiles.java` | 9 classes | Java 8 | exact stdout | `Files.lines/list/walk`, `newInputStream`/`newOutputStream`, `File.toPath`, `Path.relativize`, `Stream.reduce`, try-with-resources |
 | `testdata/corpus/ReflectionTypes.java` | 5 classes | Java 8 | exact stdout | method/constructor/field types, primitive classes, `Array.newInstance/get/set`, `getComponentType` |
+| `testdata/corpus/Nestmates.java` | 15 classes | Java 17 | exact stdout | nestmate private access and reflection access checks, `getNestHost`/`getNestMembers`/`isNestmateOf`, inner/enclosing metadata, synthetic/bridge/abstract/default flags, public constructor filtering, array modifiers |
 | `testdata/corpus/MapScale.java` | 2 classes | Java 8 | exact stdout | 5000-entry `HashMap` inserts/lookups/removals, `HashSet` de-duplication, `ConcurrentHashMap`, `Properties`, insertion order |
 | `testdata/corpus/TreeRanges.java` | 2 classes | Java 8 | exact stdout | `TreeMap.subMap`/`headMap`/`tailMap` with inclusive flags, `descendingMap`, natural and `String` keys |
 | `testdata/corpus/TreeViewMutation.java` | 2 classes | Java 8 | exact stdout | live `TreeMap` view writes, range checks, removals, clears, nested and descending views |
@@ -294,9 +295,16 @@ Runtime classes:
   string, primitive, `Class` and enum types; declared values fall back to
   `AnnotationDefault`),
   `Class.newInstance`, `getSimpleName`, `Modifier` bit tests; reflective
-  member access triggers class initialisation like the JVM does. Declaring a
-  program that uses reflection makes every compiled method a reachability
-  root (unsupported bodies become runtime-throwing stubs).
+  member access triggers class initialisation like the JVM does. Nestmate and
+  member metadata APIs (`getNestHost`, `getNestMembers`, `isNestmateOf`,
+  `getDeclaredClasses`/`getClasses`, `getEnclosingClass`,
+  `getEnclosingMethod`/`getEnclosingConstructor`, `isMemberClass`,
+  `isLocalClass`, `isAnonymousClass`, class `getModifiers`/`isSynthetic`),
+  synthetic/bridge/varargs/default/enum flags on members, nest-aware
+  `setAccessible`/`isAccessible`/access checks, and array/primitive simple
+  names are available. Declaring a program that uses reflection makes every
+  compiled method a reachability root (unsupported bodies become
+  runtime-throwing stubs).
 - `java.nio` basics: `Paths.get`, `Path` (`toString`, `getFileName`,
   `getParent`, `resolve`, `toAbsolutePath`, `toFile`, `isAbsolute`),
   `Files.readAllBytes`/`write`/`readAllLines`/`newBufferedReader`/
