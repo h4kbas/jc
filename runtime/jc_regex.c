@@ -153,8 +153,6 @@ static uint32_t uni_upper(uint32_t cp) {
   return c ? c->upper : cp;
 }
 static uint32_t uni_fold(uint32_t cp) {
-  if (cp >= 'A' && cp <= 'Z') return cp + 32;
-  if (cp < 128) return cp;
   const UniCase *c = uni_case_lookup(cp);
   return c ? c->fold : cp;
 }
@@ -451,6 +449,17 @@ static void addClassPred(ReNode *cls, int kind, int neg) {
 
 static int peek(Parser *ps) { return ps->i < ps->n ? ps->p[ps->i] : -1; }
 static int take(Parser *ps) { return ps->i < ps->n ? ps->p[ps->i++] : -1; }
+static uint32_t takeCodepoint(Parser *ps) {
+  uint32_t c = (uint32_t)take(ps);
+  if (c >= 0xD800 && c <= 0xDBFF && ps->i < ps->n) {
+    uint32_t d = ps->p[ps->i];
+    if (d >= 0xDC00 && d <= 0xDFFF) {
+      ps->i++;
+      return 0x10000 + ((c - 0xD800) << 10) + (d - 0xDC00);
+    }
+  }
+  return c;
+}
 
 static void skipIgnorable(Parser *ps) {
   if (!(ps->flags & FLAG_COMMENTS)) return;
@@ -476,6 +485,7 @@ static int hexval(int c) {
 }
 
 static ReNode *parseAlt(Parser *ps);
+static ReNode *buildLiteralSequence(const uint16_t *src, int len, int flags);
 
 static int parseEscapeChar(Parser *ps, uint32_t *out) {
   int c = take(ps);
@@ -835,7 +845,7 @@ static void parseClassItems(Parser *ps, ReNode *cls, int *pfirst) {
             ps->i += 2;
             break;
           }
-          uint32_t qc = (uint32_t)take(ps);
+          uint32_t qc = takeCodepoint(ps);
           addRangeNode(cls, qc, qc);
         }
         isClass = 1;
@@ -848,7 +858,7 @@ static void parseClassItems(Parser *ps, ReNode *cls, int *pfirst) {
       copyClassParts(cls, sub);
       isClass = 1;
     } else {
-      lo = (uint32_t)take(ps);
+      lo = takeCodepoint(ps);
     }
     if (isClass) continue;
     if (peek(ps) == '-' && ps->i + 1 < ps->n && ps->p[ps->i + 1] != ']' &&
@@ -866,7 +876,7 @@ static void parseClassItems(Parser *ps, ReNode *cls, int *pfirst) {
         }
         parseEscapeChar(ps, &hi);
       } else {
-        hi = (uint32_t)take(ps);
+        hi = takeCodepoint(ps);
       }
       addRangeNode(cls, lo, hi);
     } else {
@@ -1175,9 +1185,14 @@ static ReNode *parseAtom(Parser *ps) {
       return n;
     }
     default: {
+      uint32_t cp = (uint32_t)c;
+      if (cp >= 0xD800 && cp <= 0xDBFF && peek(ps) >= 0xDC00 && peek(ps) <= 0xDFFF) {
+        uint32_t d = (uint32_t)take(ps);
+        cp = 0x10000 + ((cp - 0xD800) << 10) + (d - 0xDC00);
+      }
       ReNode *n = node(N_CHAR);
       n->flags = ps->flags;
-      n->ch = (uint32_t)c;
+      n->ch = cp;
       return n;
     }
   }
@@ -1241,22 +1256,36 @@ static ReNode *parseRepeat(Parser *ps) {
   if (a->type == N_QUOTED) {
     if (!quantifierStarts(ps)) return a;
     if (a->qlen == 0) return applyQuantifiers(ps, a);
+    /* Split the quoted text into code points; the final code point takes the quantifier. */
+    uint32_t cp = a->qtext[0];
+    int i = 1;
     ReNode *left = NULL;
-    for (int i = 0; i < a->qlen - 1; i++) {
+    int start = 0;
+    while (i <= a->qlen) {
+      if (1) {
+        if (cp >= 0xD800 && cp <= 0xDBFF && i < a->qlen &&
+            a->qtext[i] >= 0xDC00 && a->qtext[i] <= 0xDFFF) {
+          cp = 0x10000 + ((cp - 0xD800) << 10) + (a->qtext[i++] - 0xDC00);
+        }
+      }
+      if (i >= a->qlen) {
+        ReNode *last = node(N_CHAR);
+        last->flags = a->flags;
+        last->ch = cp;
+        ReNode *lq = applyQuantifiers(ps, last);
+        if (!left) return lq;
+        ReNode *seq = node(N_SEQ);
+        seq->a = left; seq->b = lq;
+        return seq;
+      }
       ReNode *ch = node(N_CHAR);
       ch->flags = a->flags;
-      ch->ch = a->qtext[i];
+      ch->ch = cp;
       if (!left) left = ch;
       else { ReNode *seq = node(N_SEQ); seq->a = left; seq->b = ch; left = seq; }
+      cp = a->qtext[i++];
+      (void)start;
     }
-    ReNode *last = node(N_CHAR);
-    last->flags = a->flags;
-    last->ch = a->qtext[a->qlen - 1];
-    ReNode *lq = applyQuantifiers(ps, last);
-    if (!left) return lq;
-    ReNode *seq = node(N_SEQ);
-    seq->a = left; seq->b = lq;
-    return seq;
   }
   return applyQuantifiers(ps, a);
 }
@@ -1270,14 +1299,11 @@ static ReNode *parseSeq(Parser *ps) {
     ReNode *r = parseRepeat(ps);
     if (!r) break;
     if (r->type == N_QUOTED) {
-      for (int i = 0; i < r->qlen; i++) {
-        ReNode *ch = node(N_CHAR);
-        ch->flags = r->flags;
-        ch->ch = r->qtext[i];
-        if (!left) left = ch;
-        else { ReNode *seq = node(N_SEQ); seq->a = left; seq->b = ch; left = seq; }
-      }
-      if (!left) { left = node(N_EMPTY); left->flags = r->flags; }
+      ReNode *lit = buildLiteralSequence(r->qtext, r->qlen, r->flags);
+      if (lit->type == N_EMPTY) {
+        if (!left) left = lit;
+      } else if (!left) left = lit;
+      else { ReNode *seq = node(N_SEQ); seq->a = left; seq->b = lit; left = seq; }
       continue;
     }
     if (!left) left = r;
@@ -1361,10 +1387,14 @@ static ReNode *resolveNode(ReNode *n, JcPattern *p) {
 
 static ReNode *buildLiteralSequence(const uint16_t *src, int len, int flags) {
   ReNode *left = NULL;
-  for (int i = 0; i < len; i++) {
+  for (int i = 0; i < len;) {
+    uint32_t cp = src[i++];
+    if (cp >= 0xD800 && cp <= 0xDBFF && i < len && src[i] >= 0xDC00 && src[i] <= 0xDFFF) {
+      cp = 0x10000 + ((cp - 0xD800) << 10) + (src[i++] - 0xDC00);
+    }
     ReNode *ch = node(N_CHAR);
     ch->flags = flags;
-    ch->ch = src[i];
+    ch->ch = cp;
     if (!left) left = ch;
     else { ReNode *s = node(N_SEQ); s->a = left; s->b = ch; left = s; }
   }
@@ -1433,34 +1463,83 @@ static uint32_t cpAt(const uint16_t *s, int len, int pos, int *adv) {
   return c;
 }
 
-static int classHas(ReNode *cls, uint32_t cp) {
-  int hit = 0;
-  for (ReRange *r = cls->ranges; r; r = r->next) {
-    if (cp >= r->lo && cp <= r->hi) { hit = 1; break; }
+static int pred_ci_eligible(UniPred *p) {
+  /* ASCII predefined classes (\w, \d, \s, POSIX ASCII) are tested
+     literally by Java's case-insensitive matcher; Unicode properties and
+     explicit ranges participate in simple case folding. */
+  switch (p->kind) {
+    case UP_ASCII_LOWER: case UP_ASCII_UPPER: case UP_ASCII_ASCII:
+    case UP_ASCII_ALPHA: case UP_ASCII_DIGIT: case UP_ASCII_ALNUM:
+    case UP_ASCII_PUNCT: case UP_ASCII_GRAPH: case UP_ASCII_PRINT:
+    case UP_ASCII_BLANK: case UP_ASCII_CNTRL: case UP_ASCII_XDIGIT:
+    case UP_ASCII_SPACE: case UP_WORD_ASCII: case UP_DIGIT_ASCII:
+    case UP_SPACE_ASCII: case UP_JAVA_MIRRORED:
+      return 0;
   }
-  if (!hit) {
-    for (UniPred *p = cls->preds; p; p = p->next) {
-      if (uni_pred_match(p, cp)) { hit = 1; break; }
+  return 1;
+}
+
+static int classHasRaw(ReNode *cls, uint32_t cp) {
+  for (ReRange *r = cls->ranges; r; r = r->next) {
+    if (cp >= r->lo && cp <= r->hi) return 1;
+  }
+  for (UniPred *p = cls->preds; p; p = p->next) {
+    if (uni_pred_match(p, cp)) return 1;
+  }
+  return 0;
+}
+
+static int classHasRawCI(ReNode *cls, uint32_t cp, int unicodeCi) {
+  if (classHasRaw(cls, cp)) return 1;
+  for (ReRange *r = cls->ranges; r; r = r->next) {
+    if (!unicodeCi) {
+      uint32_t lo = (cp >= 'A' && cp <= 'Z') ? cp + 32 : cp;
+      uint32_t up = (cp >= 'a' && cp <= 'z') ? cp - 32 : cp;
+      if ((lo >= r->lo && lo <= r->hi) || (up >= r->lo && up <= r->hi)) return 1;
+    } else {
+      uint32_t lo = uni_lower(cp), up = uni_upper(cp), fo = uni_fold(cp);
+      if ((lo >= r->lo && lo <= r->hi) || (up >= r->lo && up <= r->hi) ||
+          (fo >= r->lo && fo <= r->hi)) return 1;
     }
   }
+  if (!unicodeCi) {
+    uint32_t lo = (cp >= 'A' && cp <= 'Z') ? cp + 32 : cp;
+    uint32_t up = (cp >= 'a' && cp <= 'z') ? cp - 32 : cp;
+    for (UniPred *p = cls->preds; p; p = p->next) {
+      if (!pred_ci_eligible(p)) continue;
+      if (uni_pred_match(p, lo) || uni_pred_match(p, up)) return 1;
+    }
+  } else {
+    uint32_t lo = uni_lower(cp), up = uni_upper(cp), fo = uni_fold(cp);
+    for (UniPred *p = cls->preds; p; p = p->next) {
+      if (!pred_ci_eligible(p)) continue;
+      if (uni_pred_match(p, lo) || uni_pred_match(p, up) || uni_pred_match(p, fo)) return 1;
+    }
+  }
+  return 0;
+}
+
+static int classHas(ReNode *cls, uint32_t cp) {
+  int hit = classHasRaw(cls, cp);
   return cls->neg ? !hit : hit;
 }
 
 static int classHasCI(ReNode *cls, uint32_t cp, int unicodeCi) {
-  if (classHas(cls, cp)) return 1;
-  if (!unicodeCi) {
-    uint32_t lo = (cp >= 'A' && cp <= 'Z') ? cp + 32 : cp;
-    uint32_t up = (cp >= 'a' && cp <= 'z') ? cp - 32 : cp;
-    return classHas(cls, lo) || classHas(cls, up);
-  }
-  uint32_t lo = uni_lower(cp), up = uni_upper(cp), fo = uni_fold(cp);
-  return classHas(cls, lo) || classHas(cls, up) || classHas(cls, fo);
+  int hit = classHasRawCI(cls, cp, unicodeCi);
+  return cls->neg ? !hit : hit;
 }
 
 static int charsEqual(uint32_t a, uint32_t b, int flags) {
   if (a == b) return 1;
   if (!(flags & FLAG_CASE_INSENSITIVE)) return 0;
-  if (flags & (FLAG_UNICODE_CASE | FLAG_UNICODE_CHARACTER_CLASS)) return uni_fold(a) == uni_fold(b);
+  if (flags & (FLAG_UNICODE_CASE | FLAG_UNICODE_CHARACTER_CLASS)) {
+    if (uni_fold(a) == uni_fold(b)) return 1;
+    uint32_t ua = uni_upper(a), ub = uni_upper(b);
+    if (ua == ub) return 1;
+    uint32_t la = uni_lower(a), lb = uni_lower(b);
+    if (la == lb) return 1;
+    return uni_lower(ua) == uni_lower(ub);
+  }
   if (a >= 'A' && a <= 'Z') a += 32;
   if (b >= 'A' && b <= 'Z') b += 32;
   return a == b;
@@ -1571,9 +1650,10 @@ static int matchNodeInner(ReNode *n, int pos, State *st, Cont *cont) {
     }
     case N_CHAR: {
       if (pos >= st->len) return 0;
-      uint32_t ch = st->s[pos];
+      int adv = 0;
+      uint32_t ch = cpAt(st->s, st->len, pos, &adv);
       if (!charsEqual(ch, n->ch, n->flags)) return 0;
-      return matchCont(pos + 1, st, cont);
+      return matchCont(pos + adv, st, cont);
     }
     case N_ANY: {
       if (pos >= st->len) return 0;
@@ -1928,12 +2008,15 @@ int32_t jc_matcher_lookingAt(int64_t mo) {
 
 static int find_from_internal(JcMatcher *m, int from) {
   if (from < 0) from = 0;
-  for (int i = from; i <= m->len; i++) {
+  for (int i = from; i <= m->len;) {
     int s = 0, e = 0;
     if (run_from(m, i, 0, &s, &e)) {
-      m->next = e > i ? e : i + 1;
+      m->next = e > i ? e : i + cpLenAt(m->text, m->len, i);
+      if (m->next <= i) m->next = i + 1;
       return 1;
     }
+    if (i == m->len) break;
+    i += cpLenAt(m->text, m->len, i);
   }
   m->found = 0;
   m->next = m->len + 1;

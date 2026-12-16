@@ -220,6 +220,9 @@ func (in *Instr) IsBranch() bool {
 }
 
 func (in *Instr) IsReturn() bool {
+	if in.Wide {
+		return in.WideOp == OpRet
+	}
 	switch in.Op {
 	case OpIreturn, OpLreturn, OpFreturn, OpDreturn, OpAreturn, OpReturn, OpAthrow, OpRet:
 		return true
@@ -313,6 +316,7 @@ func decodeAt(code []byte, pc int) (Instr, error) {
 		}
 		in.U16 = uint16(b)
 		in.I8 = int8(c)
+		in.I16 = int16(int8(c))
 		in.Len = 3
 	case in.Op >= OpIfeq && in.Op <= OpIfAcmpne, in.Op == OpGoto, in.Op == OpJsr,
 		in.Op == OpIfnull, in.Op == OpIfnonnull:
@@ -411,10 +415,43 @@ func decodeAt(code []byte, pc int) (Instr, error) {
 		}
 		in.Idx = v
 		in.Len = 3
-	case in.Op == OpInvokeinterface || in.Op == OpInvokedynamic:
+	case in.Op == OpInvokeinterface:
 		v, err := u16(1)
 		if err != nil {
 			return in, err
+		}
+		count, err := at(3)
+		if err != nil {
+			return in, err
+		}
+		zero, err := at(4)
+		if err != nil {
+			return in, err
+		}
+		if count == 0 {
+			return in, fmt.Errorf("invokeinterface count is zero at %d", pc)
+		}
+		if zero != 0 {
+			return in, fmt.Errorf("invokeinterface reserved byte is %d at %d", zero, pc)
+		}
+		in.Idx = v
+		in.Idx2 = uint16(count)
+		in.Len = 5
+	case in.Op == OpInvokedynamic:
+		v, err := u16(1)
+		if err != nil {
+			return in, err
+		}
+		b3, err := at(3)
+		if err != nil {
+			return in, err
+		}
+		b4, err := at(4)
+		if err != nil {
+			return in, err
+		}
+		if b3 != 0 || b4 != 0 {
+			return in, fmt.Errorf("invokedynamic reserved bytes are %d,%d at %d", b3, b4, pc)
 		}
 		in.Idx = v
 		in.Idx2 = 0
@@ -443,6 +480,12 @@ func decodeAt(code []byte, pc int) (Instr, error) {
 		if err != nil {
 			return in, err
 		}
+		switch wop {
+		case OpIload, OpFload, OpAload, OpLload, OpDload,
+			OpIstore, OpFstore, OpAstore, OpLstore, OpDstore, OpIinc, OpRet:
+		default:
+			return in, fmt.Errorf("wide has invalid opcode 0x%02x at %d", wop, pc)
+		}
 		in.Wide = true
 		in.WideOp = wop
 		v, err := u16(2)
@@ -450,18 +493,20 @@ func decodeAt(code []byte, pc int) (Instr, error) {
 			return in, err
 		}
 		in.U16 = v
-		switch wop {
-		case OpIinc:
-			c, err := at(4)
+		if wop == OpIinc {
+			c, err := s16(4)
 			if err != nil {
 				return in, err
 			}
-			in.I8 = int8(c)
+			in.I16 = c
 			in.Len = 6
-		default:
+		} else {
 			in.Len = 4
 		}
 	default:
+		if in.Op > OpJsrW {
+			return in, fmt.Errorf("reserved opcode 0x%02x at %d", in.Op, pc)
+		}
 		// All remaining opcodes take no operands.
 		in.Len = 1
 	}
@@ -511,5 +556,6 @@ var opcodeNames = map[byte]string{
 	OpInvokeinterface: "invokeinterface", OpInvokedynamic: "invokedynamic", OpNew: "new",
 	OpNewarray: "newarray", OpAnewarray: "anewarray", OpArraylength: "arraylength", OpAthrow: "athrow",
 	OpCheckcast: "checkcast", OpInstanceof: "instanceof", OpMultianewarray: "multianewarray",
-	OpIfnull: "ifnull", OpIfnonnull: "ifnonnull", OpGotoW: "goto_w", OpWide: "wide",
+	OpJsr: "jsr", OpRet: "ret", OpIfnull: "ifnull", OpIfnonnull: "ifnonnull",
+	OpGotoW: "goto_w", OpJsrW: "jsr_w", OpWide: "wide",
 }

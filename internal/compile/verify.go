@@ -22,6 +22,7 @@ const (
 	vRef
 	vUninitThis
 	vUninit
+	vReturn
 )
 
 type vType struct {
@@ -54,6 +55,8 @@ func (t vType) String() string {
 		return "uninitializedThis"
 	case vUninit:
 		return fmt.Sprintf("uninitialized(%d)", t.offset)
+	case vReturn:
+		return "returnAddress"
 	}
 	return "?"
 }
@@ -70,6 +73,8 @@ func kindOfVType(t vType) byte {
 		return kDouble
 	case vNull, vRef, vUninitThis, vUninit:
 		return kRef
+	case vReturn:
+		return kInt
 	}
 	return 0
 }
@@ -386,6 +391,9 @@ type verifier struct {
 	codeLen   int
 	maxLocals int
 	maxStack  int
+	// typeChecking is true when the class uses StackMapTable-based
+	// verification; legacy jsr/ret subroutines are only allowed otherwise.
+	typeChecking bool
 }
 
 func analyze(cf *classfile.Class, m *classfile.Method, res typeResolver) (*Analysis, error) {
@@ -427,7 +435,16 @@ func analyze(cf *classfile.Class, m *classfile.Method, res typeResolver) (*Analy
 			break
 		}
 	}
-	if cf.Major > 50 || (cf.Major == 50 && hasStackMap) {
+	hasSubroutine := false
+	for _, in := range ins {
+		if in.Op == classfile.OpJsr || in.Op == classfile.OpJsrW ||
+			(in.Wide && in.WideOp == classfile.OpRet) {
+			hasSubroutine = true
+			break
+		}
+	}
+	v.typeChecking = cf.Major > 50 || (cf.Major == 50 && hasStackMap && !hasSubroutine)
+	if v.typeChecking {
 		if err := v.verifyTypeChecking(); err != nil {
 			return nil, fmt.Errorf("%s.%s: %w", cf.Name, m.Name, err)
 		}
@@ -974,7 +991,11 @@ func (v *verifier) verifyTypeChecking() error {
 }
 
 func fallsThrough(in classfile.Instr) bool {
-	switch in.Op {
+	op := in.Op
+	if in.Wide {
+		op = in.WideOp
+	}
+	switch op {
 	case classfile.OpGoto, classfile.OpGotoW, classfile.OpJsr, classfile.OpJsrW,
 		classfile.OpRet, classfile.OpTableswitch, classfile.OpLookupswitch,
 		classfile.OpIreturn, classfile.OpLreturn, classfile.OpFreturn,
@@ -989,6 +1010,7 @@ func (v *verifier) verifyLegacy() error {
 	if err != nil {
 		return err
 	}
+	subReturns := subroutineReturnPCs(v.ins)
 	states := map[int]*vFrame{0: initial}
 	queued := map[int]bool{0: true}
 	queue := []int{0}
@@ -1044,18 +1066,27 @@ func (v *verifier) verifyLegacy() error {
 			return err
 		}
 		var succ []int
-		if in.IsBranch() {
+		op := in.Op
+		if in.Wide {
+			op = in.WideOp
+		}
+		switch {
+		case op == classfile.OpJsr || op == classfile.OpJsrW:
 			succ = append(succ, in.Off)
-			if in.Op != classfile.OpGoto && in.Op != classfile.OpGotoW {
+		case op == classfile.OpRet:
+			succ = append(succ, subReturns...)
+		case in.IsBranch():
+			succ = append(succ, in.Off)
+			if op != classfile.OpGoto && op != classfile.OpGotoW {
 				succ = append(succ, pc+in.Len)
 			}
-		} else {
-			switch in.Op {
+		default:
+			switch op {
 			case classfile.OpTableswitch, classfile.OpLookupswitch:
 				succ = append(succ, in.Def)
 				succ = append(succ, in.Jmp...)
 			case classfile.OpIreturn, classfile.OpLreturn, classfile.OpFreturn, classfile.OpDreturn,
-				classfile.OpAreturn, classfile.OpReturn, classfile.OpAthrow, classfile.OpRet,
+				classfile.OpAreturn, classfile.OpReturn, classfile.OpAthrow,
 				classfile.OpGoto, classfile.OpGotoW:
 			default:
 				if pc+in.Len >= v.codeLen {
