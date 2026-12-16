@@ -104,6 +104,8 @@ public class JniTest {
     static native String greeting(String name);
     static native int[] squares(int n);
     static native int arraySummary();
+    static native int[] releaseModes();
+    static native boolean describeClears();
     static native boolean refs();
     static native int callback(int x);
     static native int registered(int x);
@@ -146,6 +148,8 @@ public class JniTest {
         System.out.println("primUpcall=" + primitiveUpcall());
         System.out.println("squares=" + arr(squares(4)));
         System.out.println("arrays=" + arraySummary());
+        System.out.println("release=" + arr(releaseModes()));
+        System.out.println("describe=" + describeClears());
         System.out.println("refs=" + refs());
         System.out.println("callback=" + callback(7));
         System.out.println("registered=" + registered(7));
@@ -300,6 +304,38 @@ JNIEXPORT jint JNICALL Java_JniTest_arraySummary(JNIEnv *env, jclass cls) {
     (*env)->GetIntArrayRegion(env, iar, 0, 2, ia);
     sum += ia[0];
     return sum;
+}
+
+JNIEXPORT jintArray JNICALL Java_JniTest_releaseModes(JNIEnv *env, jclass cls) {
+    (void)cls;
+    jint init[3] = {1, 2, 3};
+    jintArray a = (*env)->NewIntArray(env, 3);
+    (*env)->SetIntArrayRegion(env, a, 0, 3, init);
+    jint *e = (*env)->GetIntArrayElements(env, a, 0);
+    e[0] = 10;
+    (*env)->ReleaseIntArrayElements(env, a, e, JNI_COMMIT);
+    jint afterCommit = 0;
+    (*env)->GetIntArrayRegion(env, a, 0, 1, &afterCommit);
+    e[0] = 20;
+    e[1] = 30;
+    (*env)->ReleaseIntArrayElements(env, a, e, 0);
+    jint *e2 = (*env)->GetIntArrayElements(env, a, 0);
+    e2[0] = 99;
+    (*env)->ReleaseIntArrayElements(env, a, e2, JNI_ABORT);
+    jint final[3] = {0, 0, 0};
+    (*env)->GetIntArrayRegion(env, a, 0, 3, final);
+    jint out[4] = {afterCommit, final[0], final[1], final[2]};
+    jintArray result = (*env)->NewIntArray(env, 4);
+    (*env)->SetIntArrayRegion(env, result, 0, 4, out);
+    return result;
+}
+
+JNIEXPORT jboolean JNICALL Java_JniTest_describeClears(JNIEnv *env, jclass cls) {
+    (void)cls;
+    jclass ex = (*env)->FindClass(env, "java/lang/RuntimeException");
+    (*env)->ThrowNew(env, ex, "boom");
+    (*env)->ExceptionDescribe(env);
+    return (*env)->ExceptionCheck(env) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL Java_JniTest_refs(JNIEnv *env, jclass cls) {

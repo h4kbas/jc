@@ -662,12 +662,14 @@ static void *jni_array_copy_out(jarray arr, int32_t esize, jboolean *isCopy) {
   return p;
 }
 
-static void jni_array_copy_back(jarray arr, void *elems, int32_t esize, jint mode) {
-  if (arr == NULL || elems == NULL) return;
-  if (mode == JNI_ABORT) return;
-  int32_t len = jni_array_len(arr);
-  size_t bytes = (size_t)len * (size_t)esize;
-  if (bytes > 0) memcpy(jni_array_data(arr), elems, bytes);
+static void jni_array_release(jarray arr, void *elems, int32_t esize, jint mode) {
+  if (elems == NULL) return;
+  if (mode != JNI_ABORT && arr != NULL) {
+    int32_t len = jni_array_len(arr);
+    size_t bytes = (size_t)len * (size_t)esize;
+    if (bytes > 0) memcpy(jni_array_data(arr), elems, bytes);
+  }
+  if (mode != JNI_COMMIT) free(elems);
 }
 
 /* -------------------------------------------- native library loading */
@@ -2150,8 +2152,7 @@ static jboolean *JNICALL jni_GetBooleanArrayElements(JNIEnv *env, jbooleanArray 
 }
 static void JNICALL jni_ReleaseBooleanArrayElements(JNIEnv *env, jbooleanArray arr, jboolean *elems, jint mode) {
   (void)env;
-  jni_array_copy_back((jarray)arr, elems, 1, mode);
-  free(elems);
+  jni_array_release((jarray)arr, elems, 1, mode);
 }
 static void JNICALL jni_GetBooleanArrayRegion(JNIEnv *env, jbooleanArray arr, jsize start, jsize len, jboolean *buf) {
   (void)env;
@@ -2173,8 +2174,7 @@ static jbyte *JNICALL jni_GetByteArrayElements(JNIEnv *env, jbyteArray arr, jboo
 }
 static void JNICALL jni_ReleaseByteArrayElements(JNIEnv *env, jbyteArray arr, jbyte *elems, jint mode) {
   (void)env;
-  jni_array_copy_back((jarray)arr, elems, 1, mode);
-  free(elems);
+  jni_array_release((jarray)arr, elems, 1, mode);
 }
 static void JNICALL jni_GetByteArrayRegion(JNIEnv *env, jbyteArray arr, jsize start, jsize len, jbyte *buf) {
   (void)env;
@@ -2196,8 +2196,7 @@ static jchar *JNICALL jni_GetCharArrayElements(JNIEnv *env, jcharArray arr, jboo
 }
 static void JNICALL jni_ReleaseCharArrayElements(JNIEnv *env, jcharArray arr, jchar *elems, jint mode) {
   (void)env;
-  jni_array_copy_back((jarray)arr, elems, 2, mode);
-  free(elems);
+  jni_array_release((jarray)arr, elems, 2, mode);
 }
 static void JNICALL jni_GetCharArrayRegion(JNIEnv *env, jcharArray arr, jsize start, jsize len, jchar *buf) {
   (void)env;
@@ -2219,8 +2218,7 @@ static jshort *JNICALL jni_GetShortArrayElements(JNIEnv *env, jshortArray arr, j
 }
 static void JNICALL jni_ReleaseShortArrayElements(JNIEnv *env, jshortArray arr, jshort *elems, jint mode) {
   (void)env;
-  jni_array_copy_back((jarray)arr, elems, 2, mode);
-  free(elems);
+  jni_array_release((jarray)arr, elems, 2, mode);
 }
 static void JNICALL jni_GetShortArrayRegion(JNIEnv *env, jshortArray arr, jsize start, jsize len, jshort *buf) {
   (void)env;
@@ -2242,8 +2240,7 @@ static jint *JNICALL jni_GetIntArrayElements(JNIEnv *env, jintArray arr, jboolea
 }
 static void JNICALL jni_ReleaseIntArrayElements(JNIEnv *env, jintArray arr, jint *elems, jint mode) {
   (void)env;
-  jni_array_copy_back((jarray)arr, elems, 4, mode);
-  free(elems);
+  jni_array_release((jarray)arr, elems, 4, mode);
 }
 static void JNICALL jni_GetIntArrayRegion(JNIEnv *env, jintArray arr, jsize start, jsize len, jint *buf) {
   (void)env;
@@ -2265,8 +2262,7 @@ static jlong *JNICALL jni_GetLongArrayElements(JNIEnv *env, jlongArray arr, jboo
 }
 static void JNICALL jni_ReleaseLongArrayElements(JNIEnv *env, jlongArray arr, jlong *elems, jint mode) {
   (void)env;
-  jni_array_copy_back((jarray)arr, elems, 8, mode);
-  free(elems);
+  jni_array_release((jarray)arr, elems, 8, mode);
 }
 static void JNICALL jni_GetLongArrayRegion(JNIEnv *env, jlongArray arr, jsize start, jsize len, jlong *buf) {
   (void)env;
@@ -2288,8 +2284,7 @@ static jfloat *JNICALL jni_GetFloatArrayElements(JNIEnv *env, jfloatArray arr, j
 }
 static void JNICALL jni_ReleaseFloatArrayElements(JNIEnv *env, jfloatArray arr, jfloat *elems, jint mode) {
   (void)env;
-  jni_array_copy_back((jarray)arr, elems, 4, mode);
-  free(elems);
+  jni_array_release((jarray)arr, elems, 4, mode);
 }
 static void JNICALL jni_GetFloatArrayRegion(JNIEnv *env, jfloatArray arr, jsize start, jsize len, jfloat *buf) {
   (void)env;
@@ -2311,8 +2306,7 @@ static jdouble *JNICALL jni_GetDoubleArrayElements(JNIEnv *env, jdoubleArray arr
 }
 static void JNICALL jni_ReleaseDoubleArrayElements(JNIEnv *env, jdoubleArray arr, jdouble *elems, jint mode) {
   (void)env;
-  jni_array_copy_back((jarray)arr, elems, 8, mode);
-  free(elems);
+  jni_array_release((jarray)arr, elems, 8, mode);
 }
 static void JNICALL jni_GetDoubleArrayRegion(JNIEnv *env, jdoubleArray arr, jsize start, jsize len, jdouble *buf) {
   (void)env;
@@ -2436,6 +2430,7 @@ static void JNICALL jni_ExceptionDescribe(JNIEnv *env) {
     }
   }
   fputc('\n', stderr);
+  st->pending = 0;
 }
 
 static void JNICALL jni_ExceptionClear(JNIEnv *env) {
