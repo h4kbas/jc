@@ -552,16 +552,17 @@ static jc_bytepipe *new_bytepipe(int32_t cap) {
 static int32_t bytepipe_read1(jc_bytepipe *p) {
   if (p == NULL) throw_io("java/io/IOException", "Pipe not connected");
   pthread_mutex_lock(&p->mu);
-  while (p->count == 0) {
-    if (p->writer_obj == 0 && !p->writer_closed) {
+  for (;;) {
+    if (p->writer_obj == 0) {
       pthread_mutex_unlock(&p->mu);
       throw_io("java/io/IOException", "Pipe not connected");
     }
-    if (p->writer_closed) {
-      pthread_mutex_unlock(&p->mu);
-      return -1;
-    }
     if (p->reader_closed) {
+      pthread_mutex_unlock(&p->mu);
+      throw_io("java/io/IOException", "Pipe closed");
+    }
+    if (p->count > 0) break;
+    if (p->writer_closed) {
       pthread_mutex_unlock(&p->mu);
       return -1;
     }
@@ -579,12 +580,17 @@ static int32_t bytepipe_read_arr(jc_bytepipe *p, uint8_t *dst, int32_t len) {
   if (len <= 0) return 0;
   if (p == NULL) throw_io("java/io/IOException", "Pipe not connected");
   pthread_mutex_lock(&p->mu);
-  while (p->count == 0) {
-    if (p->writer_obj == 0 && !p->writer_closed) {
+  for (;;) {
+    if (p->writer_obj == 0) {
       pthread_mutex_unlock(&p->mu);
       throw_io("java/io/IOException", "Pipe not connected");
     }
-    if (p->writer_closed || p->reader_closed) {
+    if (p->reader_closed) {
+      pthread_mutex_unlock(&p->mu);
+      throw_io("java/io/IOException", "Pipe closed");
+    }
+    if (p->count > 0) break;
+    if (p->writer_closed) {
       pthread_mutex_unlock(&p->mu);
       return -1;
     }
@@ -608,14 +614,11 @@ static void bytepipe_write(jc_bytepipe *p, const uint8_t *data, int32_t len) {
     pthread_mutex_unlock(&p->mu);
     throw_io("java/io/IOException", "Pipe not connected");
   }
-  if (p->writer_closed) {
-    pthread_mutex_unlock(&p->mu);
-    throw_io("java/io/IOException", "Pipe closed");
-  }
   int32_t done = 0;
   while (done < len) {
+    if (p->writer_closed || p->reader_closed) pipe_fail(p, "Pipe closed");
     while (p->count == p->cap) {
-      if (p->reader_closed) pipe_fail(p, "Pipe closed");
+      if (p->writer_closed || p->reader_closed) pipe_fail(p, "Pipe closed");
       pthread_cond_wait(&p->not_full, &p->mu);
     }
     int32_t tail = (p->head + p->count) % p->cap;
@@ -649,6 +652,8 @@ static void bytepipe_close_reader(jc_bytepipe *p) {
   if (p == NULL) return;
   pthread_mutex_lock(&p->mu);
   p->reader_closed = 1;
+  p->head = 0;
+  p->count = 0;
   pthread_cond_broadcast(&p->not_empty);
   pthread_cond_broadcast(&p->not_full);
   pthread_mutex_unlock(&p->mu);
@@ -992,7 +997,7 @@ void jc_is_close_any(int64_t o) {
   if (class_is(o, "java/io/ByteArrayOutputStream")) return;
   if (class_is(o, "java/io/DataOutputStream")) {
     int64_t inner = *(int64_t *)((char *)(intptr_t)o + 8);
-    if (inner) jc_is_close_any(inner);
+    if (inner) jc_is_close_virtual(inner);
     return;
   }
   if (class_is(o, "java/util/zip/ZipOutputStream")) { jc_zipout_close(o); return; }
@@ -1007,7 +1012,7 @@ void jc_is_close_any(int64_t o) {
   }
   if (class_is(o, "java/io/DataInputStream")) {
     int64_t inner = *(int64_t *)((char *)(intptr_t)o + 8);
-    if (inner) jc_is_close_any(inner);
+    if (inner) jc_is_close_virtual(inner);
     return;
   }
   jc_stream *s = *(jc_stream **)((char *)(intptr_t)o + 8);
@@ -1015,22 +1020,22 @@ void jc_is_close_any(int64_t o) {
   if (s->kind == JC_SK_WRAPPER || s->kind == JC_SK_PUSHBACK) {
     if (!s->closed) {
       s->closed = 1;
-      if (s->inner) jc_is_close_any(s->inner);
+      if (s->inner) jc_is_close_virtual(s->inner);
     }
     return;
   }
   if (s->kind == JC_SK_SEQUENCE) {
     if (!s->closed) {
       s->closed = 1;
-      if (s->seq_cur) jc_is_close_any(s->seq_cur);
-      if (s->seq_a && s->seq_a != s->seq_cur) jc_is_close_any(s->seq_a);
-      if (s->seq_b && s->seq_b != s->seq_cur && s->seq_b != s->seq_a) jc_is_close_any(s->seq_b);
+      if (s->seq_cur) jc_is_close_virtual(s->seq_cur);
+      if (s->seq_a && s->seq_a != s->seq_cur) jc_is_close_virtual(s->seq_a);
+      if (s->seq_b && s->seq_b != s->seq_cur && s->seq_b != s->seq_a) jc_is_close_virtual(s->seq_b);
       if (s->seq_enum) {
         for (;;) {
           int32_t ok = 0;
           int64_t nxt = enum_next_value(s->seq_enum, &ok);
           if (!ok) break;
-          if (nxt && nxt != s->seq_cur) jc_is_close_any(nxt);
+          if (nxt && nxt != s->seq_cur) jc_is_close_virtual(nxt);
         }
         s->seq_enum = 0;
       }
@@ -1070,6 +1075,12 @@ void jc_is_close_any(int64_t o) {
 }
 
 void jc_is_close(int64_t o) { jc_is_close_any(o); }
+
+void jc_is_close_virtual(int64_t o) {
+  if (o == 0) return;
+  if (jc_reflect_call_close(o)) return;
+  jc_is_close_any(o);
+}
 
 /* jc_stream_from_file wraps an open stdio stream in a java.io stream object. */
 int64_t jc_stream_from_file(void *fp, int32_t owned) {
@@ -1625,7 +1636,7 @@ void jc_os_close(int64_t o) {
   if (class_is(o, "java/io/ByteArrayOutputStream")) return;
   if (class_is(o, "java/io/DataOutputStream")) {
     int64_t inner = *(int64_t *)((char *)(intptr_t)o + 8);
-    if (inner) jc_os_close(inner);
+    if (inner) jc_is_close_virtual(inner);
     return;
   }
   if (class_is(o, "java/util/zip/ZipOutputStream")) { jc_zipout_close(o); return; }

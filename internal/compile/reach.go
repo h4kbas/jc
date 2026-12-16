@@ -146,6 +146,11 @@ func (w *World) Reachable(entry *MethodInfo) error {
 			mi.M.AccessFlags&classfile.AccPrivate == 0 {
 			add(mi)
 		}
+		// Runtime stream/reader/writer close helpers dispatch close() virtually.
+		if mi, ok := ci.Methods["close()V"]; ok && !mi.Static && !mi.Abstract &&
+			mi.M != nil && mi.M.AccessFlags&classfile.AccPrivate == 0 {
+			add(mi)
+		}
 	}
 	for _, pm := range w.ProxyMethods {
 		w.Reached[pm.sym] = true

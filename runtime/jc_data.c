@@ -202,7 +202,7 @@ int32_t jc_dos_size(int64_t o) {
 
 void jc_dos_close(int64_t o) {
   int64_t out = dos_of(o);
-  if (!is_baos(out)) jc_os_close(out);
+  jc_is_close_virtual(out);
 }
 
 /* ---------------------------------------------------------- DataInputStream */
@@ -326,7 +326,7 @@ int64_t jc_dis_readUTF(int64_t o) {
 int32_t jc_dis_available(int64_t o) { return jc_is_available(dis_of(o)); }
 int64_t jc_dis_skipBytes(int64_t o, int64_t n) { return jc_is_skip(dis_of(o), n); }
 
-void jc_dis_close(int64_t o) { jc_is_close(dis_of(o)); }
+void jc_dis_close(int64_t o) { jc_is_close_virtual(dis_of(o)); }
 
 /* ------------------------------------------- Buffered input/output streams */
 

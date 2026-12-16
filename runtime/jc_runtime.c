@@ -1731,12 +1731,17 @@ static jc_charpipe *new_charpipe(int32_t cap) {
 static int32_t charpipe_read1(jc_charpipe *p) {
   if (p == NULL) throw_io2("Pipe not connected");
   pthread_mutex_lock(&p->mu);
-  while (p->count == 0) {
-    if (p->writer_obj == 0 && !p->writer_closed) {
+  for (;;) {
+    if (p->writer_obj == 0) {
       pthread_mutex_unlock(&p->mu);
       throw_io2("Pipe not connected");
     }
-    if (p->writer_closed || p->reader_closed) {
+    if (p->reader_closed) {
+      pthread_mutex_unlock(&p->mu);
+      throw_io2("Pipe closed");
+    }
+    if (p->count > 0) break;
+    if (p->writer_closed) {
       pthread_mutex_unlock(&p->mu);
       return -1;
     }
@@ -1754,12 +1759,17 @@ static int32_t charpipe_read_arr(jc_charpipe *p, uint16_t *dst, int32_t len) {
   if (len <= 0) return 0;
   if (p == NULL) throw_io2("Pipe not connected");
   pthread_mutex_lock(&p->mu);
-  while (p->count == 0) {
-    if (p->writer_obj == 0 && !p->writer_closed) {
+  for (;;) {
+    if (p->writer_obj == 0) {
       pthread_mutex_unlock(&p->mu);
       throw_io2("Pipe not connected");
     }
-    if (p->writer_closed || p->reader_closed) {
+    if (p->reader_closed) {
+      pthread_mutex_unlock(&p->mu);
+      throw_io2("Pipe closed");
+    }
+    if (p->count > 0) break;
+    if (p->writer_closed) {
       pthread_mutex_unlock(&p->mu);
       return -1;
     }
@@ -1783,14 +1793,11 @@ static void charpipe_write(jc_charpipe *p, const uint16_t *data, int32_t len) {
     pthread_mutex_unlock(&p->mu);
     throw_io2("Pipe not connected");
   }
-  if (p->writer_closed) {
-    pthread_mutex_unlock(&p->mu);
-    throw_io2("Pipe closed");
-  }
   int32_t done = 0;
   while (done < len) {
+    if (p->writer_closed || p->reader_closed) charpipe_fail(p, "Pipe closed");
     while (p->count == p->cap) {
-      if (p->reader_closed) charpipe_fail(p, "Pipe closed");
+      if (p->writer_closed || p->reader_closed) charpipe_fail(p, "Pipe closed");
       pthread_cond_wait(&p->not_full, &p->mu);
     }
     int32_t tail = (p->head + p->count) % p->cap;
@@ -1824,6 +1831,8 @@ static void charpipe_close_reader(jc_charpipe *p) {
   if (p == NULL) return;
   pthread_mutex_lock(&p->mu);
   p->reader_closed = 1;
+  p->head = 0;
+  p->count = 0;
   pthread_cond_broadcast(&p->not_empty);
   pthread_cond_broadcast(&p->not_full);
   pthread_mutex_unlock(&p->mu);
@@ -2030,6 +2039,7 @@ void jc_piped_reader_connect(int64_t o, int64_t writer) {
   jc_charpipe *p = (jc_charpipe *)r->pipe;
   if (p == NULL) throw_io2("Pipe not connected");
   if (p->writer_obj != 0 || w->pipe != NULL) throw_io2("Already connected");
+  if (p->reader_closed || w->closed) throw_io2("Pipe closed");
   w->pipe = p;
   p->writer_obj = writer;
 }
@@ -2043,7 +2053,10 @@ void jc_piped_reader_init_writer(int64_t o, int64_t writer, int32_t pipeSize) {
 int32_t jc_piped_reader_ready(int64_t o) {
   jc_reader *r = reader_of(o);
   if (r->kind != JC_RK_PIPE) return 0;
-  return charpipe_available((jc_charpipe *)r->pipe) > 0;
+  jc_charpipe *p = (jc_charpipe *)r->pipe;
+  if (p == NULL || p->writer_obj == 0) throw_io2("Pipe not connected");
+  if (p->reader_closed) throw_io2("Pipe closed");
+  return p->count > 0;
 }
 
 void jc_piped_writer_init(int64_t o) {
@@ -2062,6 +2075,7 @@ void jc_piped_writer_connect(int64_t o, int64_t reader) {
   jc_charpipe *p = (jc_charpipe *)r->pipe;
   if (p == NULL) throw_io2("Pipe not connected");
   if (w->pipe != NULL || p->writer_obj != 0) throw_io2("Already connected");
+  if (p->reader_closed || w->closed) throw_io2("Pipe closed");
   w->pipe = p;
   p->writer_obj = o;
 }
@@ -2081,12 +2095,18 @@ void jc_reader_close(int64_t o) {
     if (r->fp != NULL) fclose((FILE *)r->fp);
     r->fp = NULL;
   } else if (r->kind == JC_RK_STREAM) {
-    if (r->inner) jc_is_close(r->inner);
+    if (r->inner) jc_is_close_virtual(r->inner);
   } else if (r->kind == JC_RK_BUFFER || r->kind == JC_RK_FILTER || r->kind == JC_RK_PUSHBACK) {
-    if (r->inner) jc_reader_close(r->inner);
+    if (r->inner) jc_reader_close_virtual(r->inner);
   } else if (r->kind == JC_RK_PIPE) {
     charpipe_close_reader((jc_charpipe *)r->pipe);
   }
+}
+
+void jc_reader_close_virtual(int64_t o) {
+  if (o == 0) return;
+  if (jc_reflect_call_close(o)) return;
+  jc_reader_close(o);
 }
 
 int32_t jc_reader_read1(int64_t o) {
@@ -2357,6 +2377,12 @@ static void writer_flush_obj(int64_t o) {
     jc_writer_flush(w->target);
   } else if (w->kind == JC_WK_STREAM) {
     jc_os_flush(w->target);
+  } else if (w->kind == JC_WK_PIPE && w->pipe != NULL) {
+    jc_charpipe *p = (jc_charpipe *)w->pipe;
+    if (p->reader_closed || w->closed) throw_io2("Pipe closed");
+    pthread_mutex_lock(&p->mu);
+    pthread_cond_broadcast(&p->not_empty);
+    pthread_mutex_unlock(&p->mu);
   }
 }
 
@@ -2473,12 +2499,18 @@ void jc_writer_close(int64_t o) {
     if (w->fp != NULL && w->owned) fclose((FILE *)w->fp);
     w->fp = NULL;
   } else if (w->kind == JC_WK_WRITER) {
-    if (w->target) jc_writer_close(w->target);
+    if (w->target) jc_writer_close_virtual(w->target);
   } else if (w->kind == JC_WK_STREAM) {
-    if (w->target) jc_os_close(w->target);
+    if (w->target) jc_is_close_virtual(w->target);
   } else if (w->kind == JC_WK_PIPE) {
     charpipe_close_writer((jc_charpipe *)w->pipe);
   }
+}
+
+void jc_writer_close_virtual(int64_t o) {
+  if (o == 0) return;
+  if (jc_reflect_call_close(o)) return;
+  jc_writer_close(o);
 }
 
 int64_t jc_writer_to_string(int64_t o) {
