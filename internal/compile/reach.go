@@ -80,6 +80,16 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 	}
 
+	hookUnsafeIntrinsic := func(sym string) {
+		switch sym {
+		case "jc_unsafe_allocateInstance", "jc_unsafe_ensureClassInitialized",
+			"jc_unsafe_shouldBeInitialized":
+			ensureAllClassInit()
+		case "jc_unsafe_defineClass":
+			w.reflection = true
+		}
+	}
+
 	markConstantPlan := func(plan *constantBootstrapPlan) {
 		switch plan.Kind {
 		case "primitiveClass":
@@ -102,6 +112,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 					w.mustClass(req)
 				}
 				hookCollectionIntrinsic(intr.Sym)
+				hookUnsafeIntrinsic(intr.Sym)
 				if strings.HasPrefix(intr.Sym, "jc_reflect_") {
 					w.reflection = true
 				}
@@ -216,6 +227,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 					}
 					if intr := w.intrinsicFor(owner, name, desc); intr != nil {
 						hookCollectionIntrinsic(intr.Sym)
+						hookUnsafeIntrinsic(intr.Sym)
 						if strings.HasPrefix(intr.Sym, "jc_reflect_") {
 							w.reflection = true
 						}

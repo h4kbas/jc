@@ -359,6 +359,8 @@ var builtinDefs = map[string]builtinDef{
 	"java/lang/StringBuilder":               {Name: "java/lang/StringBuilder", Super: "java/lang/Object", Size: 24},
 	"java/lang/StringBuffer":                {Name: "java/lang/StringBuffer", Super: "java/lang/Object", Size: 24},
 	"java/lang/Class":                       {Name: "java/lang/Class", Super: "java/lang/Object", Size: 8},
+	"sun/misc/Unsafe":                       {Name: "sun/misc/Unsafe", Super: "java/lang/Object", Size: 8},
+	"jdk/internal/misc/Unsafe":              {Name: "jdk/internal/misc/Unsafe", Super: "java/lang/Object", Size: 8},
 	"java/io/PrintStream":                   {Name: "java/io/PrintStream", Super: "java/io/FilterOutputStream", Size: 16},
 	"java/lang/System":                      {Name: "java/lang/System", Super: "java/lang/Object", Size: 8},
 	"java/lang/Runtime":                     {Name: "java/lang/Runtime", Super: "java/lang/Object", Size: 8},
@@ -563,6 +565,26 @@ func staticFieldIntrinsic(owner, name string) (kind string, ok bool) {
 		return "rmobj6", true
 	case "java/math/RoundingMode.UNNECESSARY":
 		return "rmobj7", true
+	}
+	if owner == "sun/misc/Unsafe" || owner == "jdk/internal/misc/Unsafe" {
+		switch name {
+		case "INVALID_FIELD_OFFSET":
+			return "lit_-1", true
+		case "ARRAY_BOOLEAN_BASE_OFFSET", "ARRAY_BYTE_BASE_OFFSET", "ARRAY_SHORT_BASE_OFFSET",
+			"ARRAY_CHAR_BASE_OFFSET", "ARRAY_INT_BASE_OFFSET", "ARRAY_LONG_BASE_OFFSET",
+			"ARRAY_FLOAT_BASE_OFFSET", "ARRAY_DOUBLE_BASE_OFFSET", "ARRAY_OBJECT_BASE_OFFSET":
+			return "lit_16", true
+		case "ARRAY_BOOLEAN_INDEX_SCALE", "ARRAY_BYTE_INDEX_SCALE":
+			return "lit_1", true
+		case "ARRAY_SHORT_INDEX_SCALE", "ARRAY_CHAR_INDEX_SCALE":
+			return "lit_2", true
+		case "ARRAY_INT_INDEX_SCALE", "ARRAY_FLOAT_INDEX_SCALE":
+			return "lit_4", true
+		case "ARRAY_LONG_INDEX_SCALE", "ARRAY_DOUBLE_INDEX_SCALE", "ARRAY_OBJECT_INDEX_SCALE":
+			return "lit_8", true
+		case "ADDRESS_SIZE":
+			return "lit_8", true
+		}
 	}
 	if owner == "java/time/Month" {
 		for i, n := range []string{"JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE",
@@ -1385,7 +1407,9 @@ func buildIntrinsics() map[string]*Intrinsic {
 		"java/lang/reflect/Constructor", "java/lang/ReflectiveOperationException",
 		"java/lang/ClassNotFoundException", "java/lang/NoSuchMethodException",
 		"java/lang/NoSuchFieldException", "java/lang/IllegalAccessException",
-		"java/lang/InstantiationException", "java/lang/InvocationTargetException"}
+		"java/lang/InstantiationException", "java/lang/InvocationTargetException",
+		"java/lang/Integer", "java/lang/Long", "java/lang/Short", "java/lang/Byte",
+		"java/lang/Character", "java/lang/Boolean", "java/lang/Float", "java/lang/Double"}
 	rf := func(owner, name, desc, sym, ret string, params ...string) {
 		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
 			Params: append([]string{"i64"}, params...), Instance: true, Requires: reflReq})
@@ -3854,6 +3878,174 @@ func buildIntrinsics() map[string]*Intrinsic {
 			&Intrinsic{Sym: "jc_list_descending_iterator", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: dequeReq})
 		add(owner, "toArray", "([Ljava/lang/Object;)[Ljava/lang/Object;",
 			&Intrinsic{Sym: "jc_list_to_array", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: dequeReq})
+	}
+
+	// sun.misc.Unsafe and jdk.internal.misc.Unsafe. The runtime functions take
+	// the raw ABI values directly; the Java receiver is ignored.
+	unsafeReq := []string{"java/lang/reflect/Field", "java/lang/Class",
+		"java/lang/InstantiationException", "java/lang/IllegalArgumentException",
+		"java/lang/SecurityException", "java/lang/UnsupportedOperationException",
+		"java/lang/ArrayIndexOutOfBoundsException"}
+	unsafeTypes := []struct {
+		name string
+		desc string
+		kind int
+	}{
+		{"Boolean", "Z", 0}, {"Byte", "B", 1}, {"Short", "S", 2}, {"Char", "C", 3},
+		{"Int", "I", 4}, {"Long", "J", 5}, {"Float", "F", 6}, {"Double", "D", 7},
+		{"Object", "Ljava/lang/Object;", 8}, {"Reference", "Ljava/lang/Object;", 8},
+	}
+	for _, owner := range []string{"sun/misc/Unsafe", "jdk/internal/misc/Unsafe"} {
+		uadd := func(name, desc string, in *Intrinsic) {
+			in.Requires = unsafeReq
+			for range in.Extra {
+				in.Params = append(in.Params, "i32")
+			}
+			add(owner, name, desc, in)
+		}
+		if owner == "sun/misc/Unsafe" {
+			uadd("getUnsafe", "()Lsun/misc/Unsafe;", &Intrinsic{Sym: "jc_unsafe_sun_getUnsafe", Ret: "i64"})
+		} else {
+			uadd("getUnsafe", "()Ljdk/internal/misc/Unsafe;", &Intrinsic{Sym: "jc_unsafe_internal_getUnsafe", Ret: "i64"})
+		}
+		for _, t := range unsafeTypes {
+			kind := fmt.Sprintf("i32 %d", t.kind)
+			getObjDesc := "(Ljava/lang/Object;J)" + t.desc
+			putObjDesc := "(Ljava/lang/Object;J" + t.desc + ")V"
+			for _, pfx := range []string{"", "Volatile", "Acquire", "Opaque"} {
+				uadd("get"+t.name+pfx, getObjDesc,
+					&Intrinsic{Sym: "jc_unsafe_getObj", Ret: "i64", Params: []string{"i64", "i64"}, Extra: []string{kind}})
+			}
+			for _, pfx := range []string{"", "Volatile", "Release", "Opaque"} {
+				uadd("put"+t.name+pfx, putObjDesc,
+					&Intrinsic{Sym: "jc_unsafe_putObj", Ret: "void", Params: []string{"i64", "i64", "i64"}, Extra: []string{kind}})
+			}
+			uadd("putOrdered"+t.name, putObjDesc,
+				&Intrinsic{Sym: "jc_unsafe_putObj", Ret: "void", Params: []string{"i64", "i64", "i64"}, Extra: []string{kind}})
+			uadd("get"+t.name, "(J)"+t.desc,
+				&Intrinsic{Sym: "jc_unsafe_getRaw", Ret: "i64", Params: []string{"i64"}, Extra: []string{kind}})
+			uadd("put"+t.name, "(J"+t.desc+")V",
+				&Intrinsic{Sym: "jc_unsafe_putRaw", Ret: "void", Params: []string{"i64", "i64"}, Extra: []string{kind}})
+			casDesc := "(Ljava/lang/Object;J" + t.desc + t.desc + ")Z"
+			exchDesc := "(Ljava/lang/Object;J" + t.desc + t.desc + ")" + t.desc
+			for _, nm := range []string{"compareAndSwap" + t.name, "compareAndSet" + t.name} {
+				uadd(nm, casDesc, &Intrinsic{Sym: "jc_unsafe_casObj", Ret: "i32",
+					Params: []string{"i64", "i64", "i64", "i64"}, Extra: []string{kind}})
+			}
+			for _, sfx := range []string{"", "Plain", "Acquire", "Release"} {
+				uadd("weakCompareAndSet"+t.name+sfx, casDesc, &Intrinsic{Sym: "jc_unsafe_casObj", Ret: "i32",
+					Params: []string{"i64", "i64", "i64", "i64"}, Extra: []string{kind}})
+			}
+			for _, sfx := range []string{"", "Acquire", "Release"} {
+				uadd("compareAndExchange"+t.name+sfx, exchDesc, &Intrinsic{Sym: "jc_unsafe_casExchangeObj", Ret: "i64",
+					Params: []string{"i64", "i64", "i64", "i64"}, Extra: []string{kind}})
+			}
+			gsDesc := "(Ljava/lang/Object;J" + t.desc + ")" + t.desc
+			for _, sfx := range []string{"", "Acquire", "Release"} {
+				uadd("getAndSet"+t.name+sfx, gsDesc, &Intrinsic{Sym: "jc_unsafe_getAndSetObj", Ret: "i64",
+					Params: []string{"i64", "i64", "i64"}, Extra: []string{kind}})
+				uadd("getAndAdd"+t.name+sfx, gsDesc, &Intrinsic{Sym: "jc_unsafe_getAndAddObj", Ret: "i64",
+					Params: []string{"i64", "i64", "i64"}, Extra: []string{kind}})
+			}
+		}
+		uadd("getAddress", "(Ljava/lang/Object;J)J", &Intrinsic{Sym: "jc_unsafe_getObj", Ret: "i64",
+			Params: []string{"i64", "i64"}, Extra: []string{"i32 5"}})
+		uadd("putAddress", "(Ljava/lang/Object;JJ)V", &Intrinsic{Sym: "jc_unsafe_putObj", Ret: "void",
+			Params: []string{"i64", "i64", "i64"}, Extra: []string{"i32 5"}})
+		uadd("getAddress", "(J)J", &Intrinsic{Sym: "jc_unsafe_getRaw", Ret: "i64",
+			Params: []string{"i64"}, Extra: []string{"i32 5"}})
+		uadd("putAddress", "(JJ)V", &Intrinsic{Sym: "jc_unsafe_putRaw", Ret: "void",
+			Params: []string{"i64", "i64"}, Extra: []string{"i32 5"}})
+		uadd("getUncompressedObject", "(J)Ljava/lang/Object;", &Intrinsic{Sym: "jc_unsafe_getUncompressedObject", Ret: "i64", Params: []string{"i64"}})
+		for _, t := range unsafeTypes {
+			if t.name == "Object" || t.name == "Reference" || t.name == "Boolean" || t.name == "Float" || t.name == "Double" {
+				continue
+			}
+			kind := fmt.Sprintf("i32 %d", t.kind)
+			for _, op := range []struct {
+				name string
+				op   int
+			}{{"Or", 0}, {"And", 1}, {"Xor", 2}} {
+				desc := "(Ljava/lang/Object;J" + t.desc + ")" + t.desc
+				for _, sfx := range []string{"", "Acquire", "Release"} {
+					uadd("getAndBitwise"+op.name+t.name+sfx, desc, &Intrinsic{Sym: "jc_unsafe_bitwiseObj", Ret: "i64",
+						Params: []string{"i64", "i64", "i64"}, Extra: []string{kind, fmt.Sprintf("i32 %d", op.op)}})
+				}
+			}
+		}
+		for _, op := range []struct {
+			name string
+			op   int
+		}{{"Or", 0}, {"And", 1}, {"Xor", 2}} {
+			uadd("getAndBitwise"+op.name+"Boolean", "(Ljava/lang/Object;JZ)Z", &Intrinsic{Sym: "jc_unsafe_bitwiseObj", Ret: "i64",
+				Params: []string{"i64", "i64", "i64"}, Extra: []string{"i32 0", fmt.Sprintf("i32 %d", op.op)}})
+			for _, sfx := range []string{"Acquire", "Release"} {
+				uadd("getAndBitwise"+op.name+"Boolean"+sfx, "(Ljava/lang/Object;JZ)Z", &Intrinsic{Sym: "jc_unsafe_bitwiseObj", Ret: "i64",
+					Params: []string{"i64", "i64", "i64"}, Extra: []string{"i32 0", fmt.Sprintf("i32 %d", op.op)}})
+			}
+		}
+		uadd("allocateMemory", "(J)J", &Intrinsic{Sym: "jc_unsafe_allocateMemory", Ret: "i64", Params: []string{"i64"}})
+		uadd("reallocateMemory", "(JJ)J", &Intrinsic{Sym: "jc_unsafe_reallocateMemory", Ret: "i64", Params: []string{"i64", "i64"}})
+		uadd("freeMemory", "(J)V", &Intrinsic{Sym: "jc_unsafe_freeMemory", Ret: "void", Params: []string{"i64"}})
+		uadd("setMemory", "(Ljava/lang/Object;JJB)V", &Intrinsic{Sym: "jc_unsafe_setMemoryObj", Ret: "void",
+			Params: []string{"i64", "i64", "i64", "i32"}})
+		uadd("setMemory", "(JJB)V", &Intrinsic{Sym: "jc_unsafe_setMemoryRaw", Ret: "void",
+			Params: []string{"i64", "i64", "i32"}})
+		uadd("copyMemory", "(Ljava/lang/Object;JLjava/lang/Object;JJ)V", &Intrinsic{Sym: "jc_unsafe_copyMemoryObj", Ret: "void",
+			Params: []string{"i64", "i64", "i64", "i64", "i64"}})
+		uadd("copyMemory", "(JJJ)V", &Intrinsic{Sym: "jc_unsafe_copyMemoryRaw", Ret: "void",
+			Params: []string{"i64", "i64", "i64"}})
+		uadd("copySwapMemory", "(Ljava/lang/Object;JLjava/lang/Object;JJJ)V", &Intrinsic{Sym: "jc_unsafe_copySwapMemoryObj", Ret: "void",
+			Params: []string{"i64", "i64", "i64", "i64", "i64", "i64"}})
+		uadd("copySwapMemory", "(JJJJ)V", &Intrinsic{Sym: "jc_unsafe_copySwapMemoryRaw", Ret: "void",
+			Params: []string{"i64", "i64", "i64", "i64"}})
+		uadd("writebackMemory", "(JJ)V", &Intrinsic{Sym: "jc_noop", Ret: "void", DropArgs: true})
+		uadd("objectFieldOffset", "(Ljava/lang/reflect/Field;)J", &Intrinsic{Sym: "jc_unsafe_objectFieldOffset", Ret: "i64", Params: []string{"i64"}})
+		uadd("objectFieldOffset", "(Ljava/lang/Class;Ljava/lang/String;)J", &Intrinsic{Sym: "jc_unsafe_objectFieldOffsetName", Ret: "i64", Params: []string{"i64", "i64"}})
+		uadd("staticFieldOffset", "(Ljava/lang/reflect/Field;)J", &Intrinsic{Sym: "jc_unsafe_staticFieldOffset", Ret: "i64", Params: []string{"i64"}})
+		uadd("staticFieldBase", "(Ljava/lang/reflect/Field;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_unsafe_staticFieldBase", Ret: "i64", Params: []string{"i64"}})
+		uadd("shouldBeInitialized", "(Ljava/lang/Class;)Z", &Intrinsic{Sym: "jc_unsafe_shouldBeInitialized", Ret: "i32", Params: []string{"i64"}})
+		uadd("ensureClassInitialized", "(Ljava/lang/Class;)V", &Intrinsic{Sym: "jc_unsafe_ensureClassInitialized", Ret: "void", Params: []string{"i64"}})
+		uadd("arrayBaseOffset", "(Ljava/lang/Class;)I", &Intrinsic{Sym: "jc_unsafe_arrayBaseOffset", Ret: "i32", Params: []string{"i64"}})
+		uadd("arrayIndexScale", "(Ljava/lang/Class;)I", &Intrinsic{Sym: "jc_unsafe_arrayIndexScale", Ret: "i32", Params: []string{"i64"}})
+		uadd("addressSize", "()I", &Intrinsic{Sym: "jc_unsafe_addressSize", Ret: "i32"})
+		uadd("pageSize", "()I", &Intrinsic{Sym: "jc_unsafe_pageSize", Ret: "i32"})
+		uadd("dataCacheLineFlushSize", "()I", &Intrinsic{Sym: "jc_unsafe_dataCacheLineFlushSize", Ret: "i32"})
+		uadd("dataCacheLineAlignDown", "(J)J", &Intrinsic{Sym: "jc_unsafe_dataCacheLineAlignDown", Ret: "i64", Params: []string{"i64"}})
+		uadd("isWritebackEnabled", "()Z", &Intrinsic{Sym: "jc_false", Ret: "i32"})
+		uadd("allocateInstance", "(Ljava/lang/Class;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_unsafe_allocateInstance", Ret: "i64", Params: []string{"i64"}})
+		uadd("allocateUninitializedArray", "(Ljava/lang/Class;I)Ljava/lang/Object;", &Intrinsic{Sym: "jc_unsafe_allocateUninitializedArray", Ret: "i64", Params: []string{"i64", "i32"}})
+		uadd("throwException", "(Ljava/lang/Throwable;)V", &Intrinsic{Sym: "jc_unsafe_throwException", Ret: "void", Params: []string{"i64"}})
+		uadd("defineClass", "(Ljava/lang/String;[BIILjava/lang/ClassLoader;Ljava/security/ProtectionDomain;)Ljava/lang/Class;",
+			&Intrinsic{Sym: "jc_unsafe_defineClass", Ret: "i64", Params: []string{"i64", "i64", "i32", "i32", "i64", "i64"}})
+		uadd("defineClass0", "(Ljava/lang/String;[BIILjava/lang/ClassLoader;Ljava/security/ProtectionDomain;)Ljava/lang/Class;",
+			&Intrinsic{Sym: "jc_unsafe_defineClass", Ret: "i64", Params: []string{"i64", "i64", "i32", "i32", "i64", "i64"}})
+		uadd("getLoadAverage", "([DI)I", &Intrinsic{Sym: "jc_unsafe_getLoadAverage", Ret: "i32", Params: []string{"i64", "i32"}})
+		uadd("park", "(ZJ)V", &Intrinsic{Sym: "jc_unsafe_park", Ret: "void", Params: []string{"i32", "i64"}})
+		uadd("unpark", "(Ljava/lang/Object;)V", &Intrinsic{Sym: "jc_unsafe_unpark", Ret: "void", Params: []string{"i64"}})
+		uadd("loadFence", "()V", &Intrinsic{Sym: "jc_unsafe_loadFence", Ret: "void"})
+		uadd("loadLoadFence", "()V", &Intrinsic{Sym: "jc_unsafe_loadFence", Ret: "void"})
+		uadd("storeFence", "()V", &Intrinsic{Sym: "jc_unsafe_storeFence", Ret: "void"})
+		uadd("storeStoreFence", "()V", &Intrinsic{Sym: "jc_unsafe_storeFence", Ret: "void"})
+		uadd("fullFence", "()V", &Intrinsic{Sym: "jc_unsafe_fullFence", Ret: "void"})
+		uadd("invokeCleaner", "(Ljava/nio/ByteBuffer;)V", &Intrinsic{Sym: "jc_noop", Ret: "void", DropArgs: true})
+		uadd("isBigEndian", "()Z", &Intrinsic{Sym: "jc_false", Ret: "i32"})
+		uadd("unalignedAccess", "()Z", &Intrinsic{Sym: "jc_true", Ret: "i32"})
+		for _, t := range []struct {
+			name string
+			desc string
+			kind int
+		}{{"Long", "J", 5}, {"Int", "I", 4}, {"Short", "S", 2}, {"Char", "C", 3}} {
+			kind := fmt.Sprintf("i32 %d", t.kind)
+			uadd("get"+t.name+"Unaligned", "(Ljava/lang/Object;J)"+t.desc, &Intrinsic{Sym: "jc_unsafe_getObj", Ret: "i64",
+				Params: []string{"i64", "i64"}, Extra: []string{kind}})
+			uadd("get"+t.name+"Unaligned", "(Ljava/lang/Object;JZ)"+t.desc, &Intrinsic{Sym: "jc_unsafe_getUnaligned", Ret: "i64",
+				Params: []string{"i64", "i64", "i32"}, Extra: []string{kind}})
+			uadd("put"+t.name+"Unaligned", "(Ljava/lang/Object;J"+t.desc+")V", &Intrinsic{Sym: "jc_unsafe_putObj", Ret: "void",
+				Params: []string{"i64", "i64", "i64"}, Extra: []string{kind}})
+			uadd("put"+t.name+"Unaligned", "(Ljava/lang/Object;J"+t.desc+"Z)V", &Intrinsic{Sym: "jc_unsafe_putUnaligned", Ret: "void",
+				Params: []string{"i64", "i64", "i64", "i32"}, Extra: []string{kind}})
+		}
 	}
 
 	// Every java.math operation can raise the standard runtime exceptions even

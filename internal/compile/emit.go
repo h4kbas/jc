@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/h4kbas/jc/internal/classfile"
 	"github.com/h4kbas/jc/internal/llvm"
 )
 
@@ -1481,6 +1482,52 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_array_get", "i64", []string{"i64", "i32"}},
 		{"jc_array_set", "void", []string{"i64", "i32", "i64"}},
 
+		{"jc_unsafe_sun_getUnsafe", "i64", nil},
+		{"jc_unsafe_internal_getUnsafe", "i64", nil},
+		{"jc_unsafe_getObj", "i64", []string{"i64", "i64", "i32"}},
+		{"jc_unsafe_putObj", "void", []string{"i64", "i64", "i64", "i32"}},
+		{"jc_unsafe_getRaw", "i64", []string{"i64", "i32"}},
+		{"jc_unsafe_putRaw", "void", []string{"i64", "i64", "i32"}},
+		{"jc_unsafe_casObj", "i32", []string{"i64", "i64", "i64", "i64", "i32"}},
+		{"jc_unsafe_casExchangeObj", "i64", []string{"i64", "i64", "i64", "i64", "i32"}},
+		{"jc_unsafe_getAndSetObj", "i64", []string{"i64", "i64", "i64", "i32"}},
+		{"jc_unsafe_getAndAddObj", "i64", []string{"i64", "i64", "i64", "i32"}},
+		{"jc_unsafe_bitwiseObj", "i64", []string{"i64", "i64", "i64", "i32", "i32"}},
+		{"jc_unsafe_objectFieldOffset", "i64", []string{"i64"}},
+		{"jc_unsafe_objectFieldOffsetName", "i64", []string{"i64", "i64"}},
+		{"jc_unsafe_staticFieldOffset", "i64", []string{"i64"}},
+		{"jc_unsafe_staticFieldBase", "i64", []string{"i64"}},
+		{"jc_unsafe_shouldBeInitialized", "i32", []string{"i64"}},
+		{"jc_unsafe_ensureClassInitialized", "void", []string{"i64"}},
+		{"jc_unsafe_arrayBaseOffset", "i32", []string{"i64"}},
+		{"jc_unsafe_arrayIndexScale", "i32", []string{"i64"}},
+		{"jc_unsafe_addressSize", "i32", nil},
+		{"jc_unsafe_pageSize", "i32", nil},
+		{"jc_unsafe_dataCacheLineFlushSize", "i32", nil},
+		{"jc_unsafe_dataCacheLineAlignDown", "i64", []string{"i64"}},
+		{"jc_unsafe_allocateInstance", "i64", []string{"i64"}},
+		{"jc_unsafe_allocateUninitializedArray", "i64", []string{"i64", "i32"}},
+		{"jc_unsafe_throwException", "void", []string{"i64"}},
+		{"jc_unsafe_allocateMemory", "i64", []string{"i64"}},
+		{"jc_unsafe_reallocateMemory", "i64", []string{"i64", "i64"}},
+		{"jc_unsafe_freeMemory", "void", []string{"i64"}},
+		{"jc_unsafe_setMemoryObj", "void", []string{"i64", "i64", "i64", "i32"}},
+		{"jc_unsafe_setMemoryRaw", "void", []string{"i64", "i64", "i32"}},
+		{"jc_unsafe_copyMemoryObj", "void", []string{"i64", "i64", "i64", "i64", "i64"}},
+		{"jc_unsafe_copyMemoryRaw", "void", []string{"i64", "i64", "i64"}},
+		{"jc_unsafe_copySwapMemoryObj", "void", []string{"i64", "i64", "i64", "i64", "i64", "i64"}},
+		{"jc_unsafe_copySwapMemoryRaw", "void", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_unsafe_defineClass", "i64", []string{"i64", "i64", "i32", "i32", "i64", "i64"}},
+		{"jc_unsafe_getUncompressedObject", "i64", []string{"i64"}},
+		{"jc_unsafe_getLoadAverage", "i32", []string{"i64", "i32"}},
+		{"jc_unsafe_park", "void", []string{"i32", "i64"}},
+		{"jc_unsafe_unpark", "void", []string{"i64"}},
+		{"jc_unsafe_loadFence", "void", nil},
+		{"jc_unsafe_storeFence", "void", nil},
+		{"jc_unsafe_fullFence", "void", nil},
+		{"jc_unsafe_getUnaligned", "i64", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_unsafe_putUnaligned", "void", []string{"i64", "i64", "i64", "i32", "i32"}},
+
 		{"jc_class_getSimpleName", "i64", []string{"i64"}},
 
 		{"jc_localdate_now", "i64", nil},
@@ -2358,10 +2405,13 @@ func (w *World) emitClassMeta(m *llvm.Module) {
 			fillSt = "ptr @" + fm.Sym
 		}
 		sealed := 0
+		if ci.IsIface || (ci.CF != nil && ci.CF.AccessFlags&classfile.AccAbstract != 0) {
+			sealed |= 2
+		}
 		permitted := "ptr null"
 		permittedCount := 0
 		if ci.CF != nil && ci.CF.Sealed {
-			sealed = 1
+			sealed |= 1
 			var entries []string
 			for _, p := range ci.CF.Permitted {
 				if _, ok := idx[p]; ok {

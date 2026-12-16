@@ -185,6 +185,8 @@ var coreClasses = []string{
 	"java/lang/Thread$UncaughtExceptionHandler",
 	"java/lang/ClassLoader",
 	"java/lang/IllegalThreadStateException",
+	"sun/misc/Unsafe",
+	"jdk/internal/misc/Unsafe",
 }
 
 // builtinIfaces records the interfaces implemented by runtime-defined classes,
@@ -250,6 +252,21 @@ func (w *World) Load(main string) error {
 		}
 	}
 
+	if w.usesUnsafeDefineClass() {
+		for _, name := range w.Loader.ClassNames() {
+			_ = w.load(name)
+		}
+		for i := 0; i < len(w.Order); i++ {
+			ci := w.Classes[w.Order[i]]
+			if ci.CF == nil {
+				continue
+			}
+			for _, name := range referenced(ci.CF) {
+				_ = w.load(name)
+			}
+		}
+	}
+
 	w.annoClasses = map[string]*annoInstance{}
 	w.markSubclasses()
 	w.collectAnnotations()
@@ -270,6 +287,28 @@ func (w *World) Load(main string) error {
 	w.collectIndyInterfaces()
 	w.markMonomorphicInterfaces()
 	return nil
+}
+
+// usesUnsafeDefineClass reports whether the program can define a class from
+// runtime-supplied bytes, in which case the classpath is compiled eagerly.
+func (w *World) usesUnsafeDefineClass() bool {
+	for _, name := range w.Order {
+		ci := w.Classes[name]
+		if ci.CF == nil {
+			continue
+		}
+		for i := 1; i < len(ci.CF.Pool); i++ {
+			if ci.CF.Pool.Tag(uint16(i)) != classfile.TagMethodref {
+				continue
+			}
+			owner, mname, _ := ci.CF.Pool.Member(uint16(i))
+			if (owner == "jdk/internal/misc/Unsafe" || owner == "sun/misc/Unsafe") &&
+				(mname == "defineClass" || mname == "defineClass0") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // usesProxy reports whether any loaded class calls Proxy.newProxyInstance.
