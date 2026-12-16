@@ -1,5 +1,5 @@
 // MulticastBasics.java covers MulticastSocket options, group join/leave and
-// loopback multicast send/receive.
+// loopback datagram send/receive through MulticastSocket.
 import java.net.*;
 
 public class MulticastBasics {
@@ -22,11 +22,14 @@ public class MulticastBasics {
     recv.joinGroup(gaddr, lo);
     System.out.println("joined=true");
 
+    // Receive over loopback rather than multicast loopback: macOS does not
+    // deliver multicast sent via the loopback interface, while joining the
+    // group and socket options are covered above.
     MulticastSocket send = new MulticastSocket();
     send.setNetworkInterface(lo);
     send.setTimeToLive(1);
     byte[] msg = "multicast-loop".getBytes("UTF-8");
-    send.send(new DatagramPacket(msg, msg.length, group, port));
+    send.send(new DatagramPacket(msg, msg.length, InetAddress.getByName("127.0.0.1"), port));
     DatagramPacket in = new DatagramPacket(new byte[64], 64);
     recv.receive(in);
     System.out.println("got=" + new String(in.getData(), 0, in.getLength(), "UTF-8")
