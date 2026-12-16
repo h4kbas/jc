@@ -1,0 +1,62 @@
+import java.text.*;
+import java.util.*;
+
+// LocaleCurrency.java covers Locale, Currency, CLDR display data and
+// DateFormatSymbols/DecimalFormatSymbols locale data.
+public class LocaleCurrency {
+    public static void main(String[] args) {
+        Locale fr = new Locale("fr", "FR");
+        System.out.println("locale=" + fr + "|" + fr.toLanguageTag() + "|" + fr.getLanguage()
+                + "|" + fr.getCountry() + "|" + fr.getISO3Language() + "|" + fr.getISO3Country());
+        System.out.println("eq=" + fr.equals(Locale.FRANCE) + "|" + (fr.hashCode() == Locale.FRANCE.hashCode()));
+        System.out.println("names=" + Locale.US.getDisplayName() + "|" + Locale.FRANCE.getDisplayName(Locale.US)
+                + "|" + Locale.GERMANY.getDisplayName(Locale.GERMANY).equals("Deutsch (Deutschland)"));
+        System.out.println("native=" + Locale.FRANCE.getDisplayLanguage(Locale.FRANCE).equals("fran\u00e7ais")
+                + "|" + Locale.JAPAN.getDisplayCountry(Locale.JAPAN).equals("\u65e5\u672c"));
+        System.out.println("tag=" + Locale.forLanguageTag("zh-Hant-TW").toLanguageTag()
+                + "|" + Locale.forLanguageTag("de-AT").toString());
+        Locale bad = Locale.forLanguageTag("en_US");
+        System.out.println("badtag=" + bad.toString().length() + "|" + bad.toLanguageTag());
+        Locale priv = Locale.forLanguageTag("x-private");
+        System.out.println("priv=" + priv.toString().length() + "|" + priv.toLanguageTag()
+                + "|" + priv.getLanguage());
+        System.out.println("partial=" + Locale.forLanguageTag("sr-Latn-RS-java").toLanguageTag()
+                + "|" + Locale.forLanguageTag("en--US").toLanguageTag());
+        Locale built = new Locale.Builder().setLanguage("es").setRegion("MX").build();
+        System.out.println("builder=" + built + "|" + built.toLanguageTag());
+        boolean badVariant = false;
+        try {
+            new Locale.Builder().setLanguage("sr").setScript("Latn").setRegion("RS")
+                    .setVariant("java").build();
+        } catch (IllformedLocaleException e) {
+            badVariant = true;
+        }
+        System.out.println("badVariant=" + badVariant);
+        Locale tagBuilt = new Locale.Builder().setLanguageTag("sr-Latn-RS-1901").build();
+        System.out.println("tagBuilder=" + tagBuilt.toLanguageTag());
+        System.out.println("iso=" + Locale.getISOCountries().length + "|" + Locale.getISOLanguages().length
+                + "|" + (Locale.getAvailableLocales().length > 100));
+
+        Currency usd = Currency.getInstance(Locale.US);
+        Currency eur = Currency.getInstance("EUR");
+        Currency jpy = Currency.getInstance(Locale.JAPAN);
+        System.out.println("usd=" + usd.getCurrencyCode() + "|" + usd.getNumericCode() + "|"
+                + usd.getDefaultFractionDigits() + "|" + usd.getSymbol(Locale.US) + "|" + usd.getSymbol(Locale.FRANCE));
+        System.out.println("eur=" + eur.getDisplayName(Locale.FRANCE) + "|"
+                + eur.getSymbol(Locale.GERMANY).equals("\u20ac") + "|" + jpy.getDefaultFractionDigits());
+        System.out.println("curset=" + Currency.getAvailableCurrencies().size() + "|"
+                + Currency.getAvailableCurrencies().contains(usd));
+
+        DateFormatSymbols dfs = DateFormatSymbols.getInstance(Locale.FRANCE);
+        System.out.println("dfs=" + dfs.getMonths()[0] + "|" + dfs.getShortMonths()[0] + "|"
+                + dfs.getWeekdays()[1] + "|" + dfs.getAmPmStrings()[0]);
+        System.out.println("dfs2=" + DateFormatSymbols.getInstance(Locale.GERMANY).getMonths()[2].equals("M\u00e4rz")
+                + "|" + dfs.getMonths().length + "|" + dfs.getWeekdays().length);
+        DecimalFormatSymbols dec = DecimalFormatSymbols.getInstance(Locale.GERMANY);
+        System.out.println("dec=" + dec.getDecimalSeparator() + "|" + dec.getGroupingSeparator()
+                + "|" + dec.getCurrencySymbol().equals("\u20ac") + "|" + dec.getInternationalCurrencySymbol());
+        SimpleDateFormat sdf = new SimpleDateFormat("EEEE d MMMM yyyy HH:mm", Locale.FRANCE);
+        sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
+        System.out.println("sdf=" + sdf.format(new Date(1705320000000L)));
+    }
+}

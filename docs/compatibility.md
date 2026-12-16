@@ -282,9 +282,24 @@ Runtime classes:
   `getValue`/`name`, `DateTimeFormatter` (`ofPattern` with `y M d H h m s S E
   a` and quoted literals, `ISO_LOCAL_DATE`/`TIME`/`DATE_TIME`/`ISO_INSTANT`
   constants)
-- `java.util.Date` (epoch millis, comparisons), `java.util.TimeZone`
-  (`getDefault`, `getTimeZone("UTC")`, ids, offsets), `java.text.SimpleDateFormat`
-  (numeric patterns `y M d H h m s S E a Z z` with quoted literals, `format`
+- `java.util.Date` (epoch millis, comparisons), `java.util.TimeZone` (tzdb
+  transitions for IANA zones, POSIX future rules, DST offsets/savings,
+  `getDefault`/`setDefault`, custom GMT offsets, available IDs, display names),
+  `java.util.Calendar`/`GregorianCalendar` (construction, time/fields,
+  add/roll, lenient checks, week fields, leap years, actual maxima, time zone,
+  display names), `java.util.Locale` (constructors, BCP 47 tags, Builder,
+  language/country/variant/script, ISO codes, display names, default and
+  display/format categories, available locales), `java.util.Currency`
+  (ISO metadata, symbols/display names, available currencies),
+  `java.util.ResourceBundle` (`getBundle` class/property lookup with parent
+  fallback and caching, `ListResourceBundle`, `PropertyResourceBundle`
+  InputStream/Reader, `ResourceBundle.Control` formats/candidates/fallback,
+  custom `handleGetObject`), `java.text.Collator`/`RuleBasedCollator`/
+  `CollationKey` (strengths, Latin decomposition, common locale rules, simple
+  rule strings), `BreakIterator` (word/line/sentence/character boundaries),
+  `DateFormatSymbols`/`DecimalFormatSymbols`, and CLDR locale data for 29
+  locales; `java.text.SimpleDateFormat` (localized month/day/AM-PM names,
+  numeric patterns `y M d H h m s S E a Z z` with quoted literals, `format`
   and `parse`), `java.text.DecimalFormat`/`NumberFormat` (patterns with `#`,
   `0`, grouping, percent, prefixes/suffixes; `format`/`parse`),
   `Formatter` `%t` conversions (`%tY %ty %tm %td %tH %tM %tS %tL %tF %tT %tR
@@ -516,9 +531,11 @@ Runtime classes:
   service files automatically).
 - Dynamic languages and runtime bytecode generation
 - JNI, AWT/Swing/SWT, applets, JavaBeans introspection
-- Named IANA zones and DST (`ZoneId.of("Europe/Berlin")` falls back to UTC;
-  `systemDefault()` is UTC), `Year`, locale and collation support beyond
-  `Locale.US`-style English names
+- `java.time.ZoneId`/`ZonedDateTime` still model fixed offsets only (named
+  IANA zones fall back to UTC and `systemDefault()` is UTC); `TimeZone` and
+  `GregorianCalendar`/`SimpleDateFormat` use the tzdb data. `Year` and full
+  locale-sensitive number/date formatting outside the listed classes are not
+  implemented
 
 ## Running arbitrary JVM applications
 

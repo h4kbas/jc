@@ -64,19 +64,23 @@ static int tz_is_utc(int64_t name) {
 }
 
 static void fill_tm(int64_t millis, int utc, struct tm *out) {
-  time_t t = (time_t)(millis / 1000);
-#ifdef _WIN32
-  if (utc) {
-    gmtime_s(out, &t);
-  } else {
-    localtime_s(out, &t);
-  }
-#else
-  if (utc) {
-    gmtime_r(&t, out);
-  } else {
-    localtime_r(&t, out);
-  }
+  const char *id = utc ? "UTC" : to_utf8(jc_timezone_getID(jc_timezone_getDefault()));
+  int y, mo, d, h, mi, sec, ms, wday, yday, isdst;
+  int32_t off = 0, dst = 0;
+  jc_tz_civil_from_millis(millis, id, &y, &mo, &d, &h, &mi, &sec, &ms,
+                          &wday, &yday, &isdst, &off, &dst);
+  memset(out, 0, sizeof *out);
+  out->tm_year = y - 1900;
+  out->tm_mon = mo - 1;
+  out->tm_mday = d;
+  out->tm_hour = h;
+  out->tm_min = mi;
+  out->tm_sec = sec;
+  out->tm_wday = wday;
+  out->tm_yday = yday - 1;
+  out->tm_isdst = isdst;
+#ifndef _WIN32
+  out->tm_gmtoff = off;
 #endif
 }
 
@@ -124,59 +128,33 @@ int32_t jc_date_hashCode(int64_t o) {
 }
 
 int64_t jc_date_toString(int64_t o) {
-  struct tm t;
-  fill_tm(date_millis(o), 0, &t);
-  char buf[128];
-  strftime(buf, sizeof buf, "%a %b %d %H:%M:%S %Z %Y", &t);
+  int64_t millis = date_millis(o);
+  int64_t zone = jc_timezone_getDefault();
+  char *zid = to_utf8(jc_timezone_getID(zone));
+  int y, mo, d, h, mi, sec, ms, wday, yday, isdst;
+  int32_t off = 0, dst = 0;
+  jc_tz_civil_from_millis(millis, zid, &y, &mo, &d, &h, &mi, &sec, &ms,
+                          &wday, &yday, &isdst, &off, &dst);
+  static const char *days[7] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+  static const char *months[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                   "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+  char zbuf[64];
+  jc_tz_abbr_for_id(zid, millis, zbuf, sizeof zbuf);
+  char buf[160];
+  snprintf(buf, sizeof buf, "%s %s %02d %02d:%02d:%02d %s %04d",
+           days[wday % 7], months[(mo - 1) % 12], d, h, mi, sec, zbuf, y);
   return str_cstr(buf);
 }
 
 /* ------------------------------------------------------------ TimeZone */
-
-void jc_timezone_init_name(int64_t o, int64_t name) {
-  if (o == 0) jc_throw_null();
-  *(int64_t *)((char *)(intptr_t)o + 8) = name;
-}
-
-int64_t jc_timezone_getDefault(void) {
-  int64_t o = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/util/TimeZone"));
-  *(int64_t *)((char *)(intptr_t)o + 8) = str_cstr("default");
-  return o;
-}
-
-int64_t jc_timezone_getTimeZone(int64_t name) {
-  if (name == 0) jc_throw_null();
-  int64_t o = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/util/TimeZone"));
-  *(int64_t *)((char *)(intptr_t)o + 8) = name;
-  return o;
-}
-
-int64_t jc_timezone_getID(int64_t o) {
-  int64_t name = *(int64_t *)((char *)(intptr_t)o + 8);
-  return name != 0 ? name : str_cstr("default");
-}
-
-static long tm_offset(struct tm *t) {
-#ifdef _WIN32
-  (void)t;
-  return 0;
-#else
-  return t->tm_gmtoff;
-#endif
-}
-
-int32_t jc_timezone_getOffset(int64_t o, int64_t millis) {
-  int64_t name = *(int64_t *)((char *)(intptr_t)o + 8);
-  struct tm t;
-  fill_tm(millis, tz_is_utc(name), &t);
-  return (int32_t)tm_offset(&t) * 1000;
-}
+/* TimeZone implementation lives in jc_calendar.c (with tzdb support). */
 
 /* --------------------------------------------------- SimpleDateFormat */
 
 typedef struct jc_sdf {
   int64_t pattern;
   int64_t zone; /* TimeZone object or 0 */
+  int64_t locale;
 } jc_sdf;
 
 static jc_sdf *sdf_of(int64_t o) {
@@ -192,12 +170,13 @@ void jc_sdf_init(int64_t o, int64_t pattern) {
   jc_sdf *s = (jc_sdf *)GC_MALLOC(sizeof(jc_sdf));
   s->pattern = pattern;
   s->zone = 0;
+  s->locale = jc_locale_getDefault();
   *(jc_sdf **)((char *)(intptr_t)obj + 8) = s;
 }
 
 void jc_sdf_init_locale(int64_t o, int64_t pattern, int64_t locale) {
-  (void)locale;
   jc_sdf_init(o, pattern);
+  if (locale != 0) sdf_of(o)->locale = locale;
 }
 
 void jc_sdf_setTimeZone(int64_t o, int64_t zone) { sdf_of(o)->zone = zone; }
@@ -236,15 +215,17 @@ static void append_int(char *out, size_t cap, size_t *n, int64_t v, int width) {
 int64_t jc_sdf_format_date(int64_t o, int64_t date) {
   jc_sdf *s = sdf_of(o);
   int64_t millis = date_millis(date);
-  int utc = tz_is_utc(s->zone != 0 ? jc_timezone_getID(s->zone) : 0);
-  struct tm t;
-  fill_tm(millis, utc, &t);
-  int32_t msPart = (int32_t)(((millis % 1000) + 1000) % 1000);
+  int64_t zone = s->zone != 0 ? s->zone : jc_timezone_getDefault();
+  char *zid = to_utf8(jc_timezone_getID(zone));
+  int year, month, day, hour, minute, second, msPart, wday, yday, isdst;
+  int32_t off = 0, dst = 0;
+  jc_tz_civil_from_millis(millis, zid, &year, &month, &day, &hour, &minute,
+                          &second, &msPart, &wday, &yday, &isdst, &off, &dst);
   char *pattern = to_utf8(s->pattern);
-  size_t cap = strlen(pattern) * 8 + 128;
+  size_t cap = strlen(pattern) * 16 + 512;
   char *out = (char *)GC_MALLOC(cap);
   size_t n = 0;
-  int hour12 = (t.tm_hour % 12) == 0 ? 12 : (t.tm_hour % 12);
+  int hour12 = (hour % 12) == 0 ? 12 : (hour % 12);
   for (size_t i = 0; pattern[i] != '\0'; i++) {
     char c = pattern[i];
     if (c == '\'') {
@@ -267,87 +248,70 @@ int64_t jc_sdf_format_date(int64_t o, int64_t date) {
     while (pattern[i + count] == c) count++;
     switch (c) {
       case 'y':
-        append_int(out, cap, &n, t.tm_year + 1900, count > 2 ? count : (count == 2 ? 2 : 1));
-        if (count == 2) {
-          /* two digit year: keep the last two digits */
-          n -= 2;
-          int64_t yr = (t.tm_year + 1900) % 100;
-          append_int(out, cap, &n, yr, 2);
-        }
+        if (count == 2) append_int(out, cap, &n, (year % 100 + 100) % 100, 2);
+        else append_int(out, cap, &n, year, count > 2 ? count : 1);
         break;
       case 'M': {
-        if (count >= 4) {
-          const char *name = long_months[t.tm_mon % 12];
+        const char *name = NULL;
+        if (count >= 4) name = to_utf8(jc_cldr_month_name(s->locale, month - 1, 2));
+        else if (count == 3) name = to_utf8(jc_cldr_month_name(s->locale, month - 1, 1));
+        if (name != NULL) {
           size_t len = strlen(name);
-          memcpy(out + n, name, len);
-          n += len;
-        } else if (count == 3) {
-          const char *name = short_months[t.tm_mon % 12];
-          size_t len = strlen(name);
-          memcpy(out + n, name, len);
-          n += len;
+          if (n + len < cap) { memcpy(out + n, name, len); n += len; }
         } else {
-          append_int(out, cap, &n, t.tm_mon + 1, count);
+          append_int(out, cap, &n, month, count);
         }
         break;
       }
       case 'd':
-        append_int(out, cap, &n, t.tm_mday, count);
+        append_int(out, cap, &n, day, count);
         break;
       case 'H':
-        append_int(out, cap, &n, t.tm_hour, count);
+        append_int(out, cap, &n, hour, count);
         break;
       case 'h':
         append_int(out, cap, &n, hour12, count);
         break;
       case 'm':
-        append_int(out, cap, &n, t.tm_min, count);
+        append_int(out, cap, &n, minute, count);
         break;
       case 's':
-        append_int(out, cap, &n, t.tm_sec, count);
+        append_int(out, cap, &n, second, count);
         break;
       case 'S':
         append_int(out, cap, &n, msPart, count);
         break;
       case 'E': {
-        const char *name = count >= 4 ? long_days[t.tm_wday % 7] : short_days[t.tm_wday % 7];
+        const char *name = to_utf8(jc_cldr_weekday_name(s->locale, wday % 7, count >= 4 ? 2 : 1));
         size_t len = strlen(name);
-        memcpy(out + n, name, len);
-        n += len;
+        if (n + len < cap) { memcpy(out + n, name, len); n += len; }
         break;
       }
       case 'a': {
-        const char *name = t.tm_hour < 12 ? "AM" : "PM";
+        const char *name = to_utf8(jc_cldr_ampm(s->locale, hour < 12 ? 0 : 1));
         size_t len = strlen(name);
-        memcpy(out + n, name, len);
-        n += len;
+        if (n + len < cap) { memcpy(out + n, name, len); n += len; }
         break;
       }
       case 'Z': {
-        long off = tm_offset(&t);
-        int sign = off < 0 ? -1 : 1;
-        if (off < 0) off = -off;
-        char z[16];
+        int32_t zoff = off;
+        int sign = zoff < 0 ? -1 : 1;
+        if (zoff < 0) zoff = -zoff;
+        char z[32];
         if (count == 1) {
-          snprintf(z, sizeof z, "%c%02ld%02ld", sign < 0 ? '-' : '+', off / 3600, (off % 3600) / 60);
+          snprintf(z, sizeof z, "%c%02d%02d", sign < 0 ? '-' : '+', zoff / 3600, (zoff % 3600) / 60);
         } else {
-          snprintf(z, sizeof z, "%c%02ld:%02ld", sign < 0 ? '-' : '+', off / 3600, (off % 3600) / 60);
+          snprintf(z, sizeof z, "%c%02d:%02d", sign < 0 ? '-' : '+', zoff / 3600, (zoff % 3600) / 60);
         }
         size_t len = strlen(z);
-        memcpy(out + n, z, len);
-        n += len;
+        if (n + len < cap) { memcpy(out + n, z, len); n += len; }
         break;
       }
       case 'z': {
         char z[64];
-        if (utc) {
-          snprintf(z, sizeof z, "UTC");
-        } else {
-          strftime(z, sizeof z, "%Z", &t);
-        }
+        jc_tz_abbr_for_id(zid, millis, z, sizeof z);
         size_t len = strlen(z);
-        memcpy(out + n, z, len);
-        n += len;
+        if (n + len < cap) { memcpy(out + n, z, len); n += len; }
         break;
       }
       default:
@@ -358,6 +322,7 @@ int64_t jc_sdf_format_date(int64_t o, int64_t date) {
     }
     i += count - 1;
   }
+  if (n >= cap) n = cap - 1;
   out[n] = '\0';
   return str_new(out, (int32_t)n);
 }
@@ -456,8 +421,9 @@ int64_t jc_sdf_parse(int64_t o, int64_t text) {
   t.tm_min = minute;
   t.tm_sec = sec;
   t.tm_isdst = -1;
-  int utc = tz_is_utc(s->zone != 0 ? jc_timezone_getID(s->zone) : 0);
-  int64_t millis = tm_millis(&t, utc, msPart);
+  int64_t zone = s->zone != 0 ? s->zone : jc_timezone_getDefault();
+  char *zid = to_utf8(jc_timezone_getID(zone));
+  int64_t millis = jc_tz_millis_from_civil(year, mon, day, hour, minute, sec, msPart, zid);
   int64_t date = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/util/Date"));
   date_set(date, millis);
   return date;

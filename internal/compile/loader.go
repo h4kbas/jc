@@ -91,43 +91,39 @@ func (l *Loader) RawBytes(name string) ([]byte, bool) {
 	return b, ok
 }
 
-// ClassNames lists every class file in the classpath entries. It is only used
-// when a program calls Unsafe.defineClass, so classes that are referenced only
-// through runtime-supplied bytes are still part of the compiled world.
+// ClassNames lists every compiled class file available on the classpath.
 func (l *Loader) ClassNames() []string {
 	seen := map[string]bool{}
+	var out []string
+	addFile := func(rel string) {
+		rel = strings.TrimSuffix(rel, ".class")
+		name := strings.TrimPrefix(filepath.ToSlash(rel), "/")
+		if name == "" || name == "module-info" || strings.HasPrefix(name, "META-INF/") {
+			return
+		}
+		if !seen[name] {
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
 	for _, d := range l.Dirs {
 		_ = filepath.Walk(d, func(p string, info os.FileInfo, err error) error {
 			if err != nil || info == nil || info.IsDir() || !strings.HasSuffix(p, ".class") {
 				return nil
 			}
 			rel, err := filepath.Rel(d, p)
-			if err != nil {
-				return nil
+			if err == nil {
+				addFile(rel)
 			}
-			name := strings.TrimSuffix(filepath.ToSlash(rel), ".class")
-			if name == "module-info" || strings.HasPrefix(name, "META-INF/") {
-				return nil
-			}
-			seen[name] = true
 			return nil
 		})
 	}
 	for _, zr := range l.Jars {
 		for _, f := range zr.File {
-			if f.FileInfo().IsDir() || !strings.HasSuffix(f.Name, ".class") {
-				continue
+			if !f.FileInfo().IsDir() && strings.HasSuffix(f.Name, ".class") {
+				addFile(f.Name)
 			}
-			name := strings.TrimSuffix(f.Name, ".class")
-			if name == "module-info" || strings.HasPrefix(name, "META-INF/") {
-				continue
-			}
-			seen[name] = true
 		}
-	}
-	out := make([]string, 0, len(seen))
-	for name := range seen {
-		out = append(out, name)
 	}
 	sort.Strings(out)
 	return out

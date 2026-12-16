@@ -124,6 +124,10 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				if strings.HasPrefix(intr.Sym, "jc_ser_") {
 					w.serialization = true
 				}
+				if strings.HasPrefix(intr.Sym, "jc_rb_") {
+					w.needsResources = true
+					w.reflection = true
+				}
 				switch intr.Sym {
 				case "jc_thread_start":
 					addImpls("run", "()V")
@@ -253,7 +257,8 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							strings.HasPrefix(intr.Sym, "jc_props") ||
 							strings.HasPrefix(intr.Sym, "jc_service") ||
 							strings.HasPrefix(intr.Sym, "jc_charset") ||
-							strings.Contains(intr.Sym, "charset") {
+							strings.Contains(intr.Sym, "charset") ||
+							strings.HasPrefix(intr.Sym, "jc_rb_") {
 							w.needsResources = true
 							if strings.HasPrefix(intr.Sym, "jc_charset") ||
 								strings.HasPrefix(intr.Sym, "jc_str_getbytes_charset") ||
@@ -277,6 +282,12 @@ func (w *World) Reachable(entry *MethodInfo) error {
 									}
 								}
 							}
+						}
+						if strings.HasPrefix(intr.Sym, "jc_rb_") {
+							// ResourceBundle instantiates bundles and invokes
+							// getContents/handleGetObject/Control hooks through
+							// the reflection table.
+							w.reflection = true
 						}
 						if intr.Sym == "jc_exec_submit" {
 							addImpls("call", "()Ljava/lang/Object;")
