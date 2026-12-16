@@ -1,6 +1,6 @@
 /* Signed JAR verification, Class signers, CodeSource, ProtectionDomain and
  * certificate metadata for class loading semantics. */
-#include "jc.h"
+#include "jc_crypto_internal.h"
 
 #include <ctype.h>
 #include <stdint.h>
@@ -641,14 +641,6 @@ typedef struct sign_class_info {
   struct sign_class_info *next;
 } sign_class_info;
 
-typedef struct cert_state {
-  uint8_t *der;
-  int32_t len;
-  char *subject;
-  char *issuer;
-} cert_state;
-
-typedef struct x500_state { char *name; } x500_state;
 typedef struct code_source_state { int64_t location; int64_t certs; } code_source_state;
 typedef struct pd_state { int64_t code_source; } pd_state;
 
@@ -668,112 +660,26 @@ static sign_class_info *sign_info_for(jc_class *cls, int32_t create) {
   return si;
 }
 
+/* Certificates and X500Principal share the JCA runtime state in jc_x509.c
+ * so certificate objects created here work with all JCA builtins. */
 int64_t jc_sign_new_cert(const uint8_t *der, int32_t len, const char *subject, const char *issuer) {
-  jc_class *k = jc_class_for_name("java/security/cert/X509Certificate");
-  if (k == NULL) k = jc_class_for_name("java/security/cert/Certificate");
-  if (k == NULL) return 0;
-  jc_object *o = (jc_object *)jc_alloc(k);
-  cert_state *st = (cert_state *)GC_MALLOC(sizeof(cert_state));
-  st->der = (uint8_t *)GC_MALLOC((size_t)len);
-  memcpy(st->der, der, (size_t)len);
-  st->len = len;
-  size_t sl = strlen(subject != NULL ? subject : "");
-  size_t il = strlen(issuer != NULL ? issuer : "");
-  st->subject = (char *)GC_MALLOC(sl + 1); memcpy(st->subject, subject != NULL ? subject : "", sl + 1);
-  st->issuer = (char *)GC_MALLOC(il + 1); memcpy(st->issuer, issuer != NULL ? issuer : "", il + 1);
-  *(cert_state **)((char *)o + 8) = st;
-  return (int64_t)(intptr_t)o;
-}
-
-static cert_state *cert_of(int64_t obj) {
-  if (obj == 0) jc_throw_null();
-  return *(cert_state **)((char *)(intptr_t)obj + 8);
-}
-
-int64_t jc_sign_cert_getType(int64_t obj) {
-  (void)obj;
-  return jc_string_from_utf8("X.509", 5);
-}
-int64_t jc_sign_cert_getEncoded(int64_t obj) {
-  cert_state *c = cert_of(obj);
-  jc_array *a = (jc_array *)jc_newarray(jc_class_for_name("[B"), c->len, 1);
-  memcpy(a->data, c->der, (size_t)c->len);
-  return (int64_t)(intptr_t)a;
+  (void)subject;
+  (void)issuer;
+  if (der == NULL || len <= 0) return 0;
+  return jc_x509_from_der(der, (size_t)len);
 }
 int64_t jc_sign_new_x500(const char *name) {
-  jc_class *k = jc_class_for_name("javax/security/auth/x500/X500Principal");
-  if (k == NULL) return 0;
-  jc_object *o = (jc_object *)jc_alloc(k);
-  x500_state *st = (x500_state *)GC_MALLOC(sizeof(x500_state));
-  size_t n = strlen(name != NULL ? name : "");
-  st->name = (char *)GC_MALLOC(n + 1);
-  memcpy(st->name, name != NULL ? name : "", n + 1);
-  *(x500_state **)((char *)o + 8) = st;
-  return (int64_t)(intptr_t)o;
+  return jc_x500_from_string(name != NULL ? name : "");
 }
-static x500_state *x500_of(int64_t obj) {
-  if (obj == 0) jc_throw_null();
-  return *(x500_state **)((char *)(intptr_t)obj + 8);
-}
-int64_t jc_x500_getName(int64_t obj) {
-  const char *n = x500_of(obj)->name;
-  return jc_string_from_utf8(n, (int32_t)strlen(n));
-}
-int64_t jc_x500_toString(int64_t obj) { return jc_x500_getName(obj); }
-int32_t jc_x500_equals(int64_t a, int64_t b) {
-  if (a == b) return 1;
-  if (a == 0 || b == 0) return 0;
-  return strcmp(x500_of(a)->name, x500_of(b)->name) == 0;
-}
-int32_t jc_x500_hashCode(int64_t obj) {
-  const char *n = x500_of(obj)->name;
-  int32_t h = 0;
-  for (; *n; n++) h = h * 31 + (unsigned char)*n;
-  return h;
-}
-static int64_t sign_x500_spaced(const char *name) {
-  size_t n = strlen(name != NULL ? name : "");
-  char *buf = (char *)GC_MALLOC(n * 2 + 1);
-  size_t j = 0;
-  for (size_t i = 0; i < n; i++) {
-    buf[j++] = name[i];
-    if (name[i] == ',' && i + 1 < n) buf[j++] = ' ';
-  }
-  buf[j] = 0;
-  int64_t o = jc_sign_new_x500(buf);
-  return o;
-}
-int64_t jc_sign_cert_getSubject(int64_t obj) {
-  return jc_sign_new_x500(cert_of(obj)->subject);
-}
-int64_t jc_sign_cert_getIssuer(int64_t obj) {
-  return jc_sign_new_x500(cert_of(obj)->issuer);
-}
-int64_t jc_sign_cert_getSubjectDN(int64_t obj) {
-  return sign_x500_spaced(cert_of(obj)->subject);
-}
-int64_t jc_sign_cert_getIssuerDN(int64_t obj) {
-  return sign_x500_spaced(cert_of(obj)->issuer);
-}
-int64_t jc_sign_cert_toString(int64_t obj) {
-  cert_state *c = cert_of(obj);
-  char buf[600];
-  snprintf(buf, sizeof buf, "X.509 certificate subject=%s", c->subject);
-  return jc_string_from_utf8(buf, (int32_t)strlen(buf));
-}
-int32_t jc_sign_cert_equals(int64_t a, int64_t b) {
-  if (a == b) return 1;
-  if (a == 0 || b == 0) return 0;
-  cert_state *ca = cert_of(a);
-  cert_state *cb = cert_of(b);
-  return ca->len == cb->len && memcmp(ca->der, cb->der, (size_t)ca->len) == 0;
-}
-int32_t jc_sign_cert_hashCode(int64_t obj) {
-  cert_state *c = cert_of(obj);
-  int32_t h = 0;
-  for (int32_t i = 0; i < c->len; i++) h = h * 31 + c->der[i];
-  return h;
-}
+int64_t jc_sign_cert_getType(int64_t obj) { return jc_x509_getType(obj); }
+int64_t jc_sign_cert_getEncoded(int64_t obj) { return jc_x509_getEncoded(obj); }
+int64_t jc_sign_cert_getSubject(int64_t obj) { return jc_x509_getSubjectX500(obj); }
+int64_t jc_sign_cert_getIssuer(int64_t obj) { return jc_x509_getIssuerX500(obj); }
+int64_t jc_sign_cert_getSubjectDN(int64_t obj) { return jc_x509_getSubjectDN(obj); }
+int64_t jc_sign_cert_getIssuerDN(int64_t obj) { return jc_x509_getIssuerDN(obj); }
+int64_t jc_sign_cert_toString(int64_t obj) { return jc_x509_toString(obj); }
+int32_t jc_sign_cert_equals(int64_t a, int64_t b) { return jc_x509_equals(a, b); }
+int32_t jc_sign_cert_hashCode(int64_t obj) { return jc_x509_hashCode(obj); }
 
 void jc_sign_set_class_signers(jc_class *cls, int64_t signers) {
   sign_class_info *si = sign_info_for(cls, 1);
