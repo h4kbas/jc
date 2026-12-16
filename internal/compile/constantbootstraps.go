@@ -655,6 +655,23 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 		l.w.mustClass("java/sql/PseudoColumnUsage")
 		return l.callRet("i64", "jc_pseudocolumn_const", llvm.Arg{Type: "i32", Val: kind[18:]}), nil
 	}
+	for _, e := range []struct {
+		prefix string
+		kind   string
+		cls    string
+	}{
+		{"mdmod_", "0", "java/lang/module/ModuleDescriptor$Modifier"},
+		{"mdreq_", "1", "java/lang/module/ModuleDescriptor$Requires$Modifier"},
+		{"mdexp_", "2", "java/lang/module/ModuleDescriptor$Exports$Modifier"},
+		{"mdopen_", "3", "java/lang/module/ModuleDescriptor$Opens$Modifier"},
+	} {
+		if strings.HasPrefix(kind, e.prefix) {
+			l.w.mustClass(e.cls)
+			return l.callRet("i64", "jc_module_mod_enum",
+				llvm.Arg{Type: "i32", Val: e.kind},
+				llvm.Arg{Type: "i32", Val: kind[len(e.prefix):]}), nil
+		}
+	}
 	if strings.HasPrefix(kind, "chronofield_") {
 		return l.callRet("i64", "jc_chronofield_of", llvm.Arg{Type: "i32", Val: kind[len("chronofield_"):]}), nil
 	}

@@ -678,6 +678,22 @@ Runtime classes:
   (`load` from a stream, `getProperty`, `setProperty`, `stringPropertyNames`,
   `size`, `isEmpty`, `containsKey`, `get`, `put`, `clear`, contructor with
   defaults); `java.util.ServiceLoader.load` with `META-INF/services` discovery
+- JPMS modules: `module-info.class` parsing (module name/flags/version,
+  `requires` with transitive/static flags, qualified and unqualified `exports`
+  and `opens`, `uses`, `provides`, `ModulePackages` and `ModuleMainClass`);
+  `--module-path`, `-m`/`--module`, `--add-modules` (including
+  `ALL-MODULE-PATH`), `--add-exports` and `--add-opens`; named and automatic
+  modules, module graph resolution and readability, root module discovery from
+  modular jars/directories or `module-info.java` sources, and `Class.getModule`.
+  `Module`, `ModuleLayer` (boot/empty and custom layers with one/many loaders
+  via `Configuration`), `ModuleDescriptor` (requires/exports/opens/uses/provides,
+  version, modifiers, packages, `toString`), `ModuleDescriptor.Requires`,
+  `Exports`, `Opens`, `Provides`, `Version`, nested modifier enums,
+  `Configuration`, `ResolvedModule`, `ModuleReference`, `ModuleFinder`
+  (`ofSystem`/`of`/`compose`) and `ModuleLayer.Controller`. `ServiceLoader`
+  discovers providers declared with `provides` in resolved modules, supports
+  `load(ModuleLayer, Class)`, `load(ModuleLayer, Class, ClassLoader)`,
+  `findFirst` and `reload`, and filters providers by layer.
 - Class loading: `ClassLoader` hierarchy (`getSystemClassLoader`,
   `getPlatformClassLoader`, `getParent`, custom subclasses, parent delegation,
   overridable `loadClass`/`loadClass(String,boolean)`/`findClass`/
@@ -829,6 +845,14 @@ Runtime classes:
   loaded classes are visible to `Class.forName`, and any method that is only
   reachable through reflection and needs unsupported JDK APIs becomes a stub
   that throws `UnsupportedOperationException` at call time.
+- Runtime `ModuleFinder.of(Path...)` uses the module metadata compiled into
+  the image rather than parsing module descriptors from arbitrary files at
+  runtime, so modules intended for custom layers must be present on the
+  `jc build` module path. `ModuleDescriptor.Builder`/`ModuleDescriptor.read`
+  are not implemented. Modules are shared with the compiled class image (as
+  with class loaders, one class identity per class name); runtime module
+  access checks are advisory and reflection access enforcement across modules
+  is not yet applied to compiled bytecode.
 - Resources are embedded at compile time from the classpath entries given to
   `jc build` for the system loader, and large resources grow the binary.
   `URLClassLoader` can additionally read resources and class bytes from runtime

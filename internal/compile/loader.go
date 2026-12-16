@@ -19,11 +19,18 @@ type Loader struct {
 	JarPaths []string
 	cache    map[string]*classfile.Class
 	raw      map[string][]byte
+	// Modules discovered from --module-path and modular inputs.
+	Modules      map[string]*moduleLocation
+	ClassModules map[string]string
+	InputModules []string
+	scannedMods  map[string]bool
 }
 
 // NewLoader opens every classpath entry.
 func NewLoader(paths []string) (*Loader, error) {
-	l := &Loader{cache: map[string]*classfile.Class{}, raw: map[string][]byte{}}
+	l := &Loader{cache: map[string]*classfile.Class{}, raw: map[string][]byte{},
+		Modules: map[string]*moduleLocation{}, ClassModules: map[string]string{},
+		scannedMods: map[string]bool{}}
 	for _, p := range paths {
 		st, err := os.Stat(p)
 		if err != nil {
