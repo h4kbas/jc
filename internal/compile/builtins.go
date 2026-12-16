@@ -1602,24 +1602,41 @@ func buildIntrinsics() map[string]*Intrinsic {
 	}
 	add("java/lang/reflect/Array", "set", "(Ljava/lang/Object;ILjava/lang/Object;)V", &Intrinsic{Sym: "jc_reflect_array_set", Ret: "void", Params: []string{"i64", "i32", "i64"}})
 
-	// java.util.regex (small backtracking-free engine in the runtime).
+	// java.util.regex engine in the runtime.
+	splitReq := []string{"java/util/regex/Pattern", "java/util/regex/Matcher", "[Ljava/lang/String;"}
 	add("java/util/regex/Pattern", "compile", "(Ljava/lang/String;)Ljava/util/regex/Pattern;", &Intrinsic{Sym: "jc_pattern_compile", Ret: "i64", Params: []string{"i64"}})
 	add("java/util/regex/Pattern", "compile", "(Ljava/lang/String;I)Ljava/util/regex/Pattern;", &Intrinsic{Sym: "jc_pattern_compile_flags", Ret: "i64", Params: []string{"i64", "i32"}})
+	add("java/util/regex/Pattern", "matches", "(Ljava/lang/String;Ljava/lang/CharSequence;)Z", &Intrinsic{Sym: "jc_pattern_matches", Ret: "i32", Params: []string{"i64", "i64"}})
+	add("java/util/regex/Pattern", "quote", "(Ljava/lang/String;)Ljava/lang/String;", &Intrinsic{Sym: "jc_pattern_quote", Ret: "i64", Params: []string{"i64"}})
 	add("java/util/regex/Pattern", "matcher", "(Ljava/lang/CharSequence;)Ljava/util/regex/Matcher;", &Intrinsic{Sym: "jc_pattern_matcher", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/util/regex/Pattern", "pattern", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_pattern_source", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/regex/Pattern", "split", "(Ljava/lang/CharSequence;)[Ljava/lang/String;", &Intrinsic{Sym: "jc_pattern_split", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: splitReq})
+	add("java/util/regex/Pattern", "split", "(Ljava/lang/CharSequence;I)[Ljava/lang/String;", &Intrinsic{Sym: "jc_pattern_split_limit", Ret: "i64", Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: splitReq})
+	add("java/util/regex/Pattern", "flags", "()I", &Intrinsic{Sym: "jc_pattern_flags", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/regex/Pattern", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_pattern_source", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/regex/Matcher", "quoteReplacement", "(Ljava/lang/String;)Ljava/lang/String;", &Intrinsic{Sym: "jc_quote_replacement", Ret: "i64", Params: []string{"i64"}})
 	add("java/util/regex/Matcher", "matches", "()Z", &Intrinsic{Sym: "jc_matcher_matches", Ret: "i32", Params: []string{"i64"}, Instance: true})
 	add("java/util/regex/Matcher", "lookingAt", "()Z", &Intrinsic{Sym: "jc_matcher_lookingAt", Ret: "i32", Params: []string{"i64"}, Instance: true})
 	add("java/util/regex/Matcher", "find", "()Z", &Intrinsic{Sym: "jc_matcher_find", Ret: "i32", Params: []string{"i64"}, Instance: true})
 	add("java/util/regex/Matcher", "find", "(I)Z", &Intrinsic{Sym: "jc_matcher_find_from", Ret: "i32", Params: []string{"i64", "i32"}, Instance: true})
-	add("java/util/regex/Matcher", "group", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_matcher_group", Ret: "i64", Params: []string{"i64"}, Instance: true})
-	add("java/util/regex/Matcher", "start", "()I", &Intrinsic{Sym: "jc_matcher_start", Ret: "i32", Params: []string{"i64"}, Instance: true})
-	add("java/util/regex/Matcher", "end", "()I", &Intrinsic{Sym: "jc_matcher_end", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	noMatchReq := []string{"java/lang/IllegalStateException"}
+	add("java/util/regex/Matcher", "group", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_matcher_group", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: noMatchReq})
+	add("java/util/regex/Matcher", "group", "(I)Ljava/lang/String;", &Intrinsic{Sym: "jc_matcher_group_i", Ret: "i64", Params: []string{"i64", "i32"}, Instance: true, Requires: noMatchReq})
+	add("java/util/regex/Matcher", "group", "(Ljava/lang/String;)Ljava/lang/String;", &Intrinsic{Sym: "jc_matcher_group_name", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: noMatchReq})
+	add("java/util/regex/Matcher", "groupCount", "()I", &Intrinsic{Sym: "jc_matcher_groupCount", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/regex/Matcher", "start", "()I", &Intrinsic{Sym: "jc_matcher_start", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: noMatchReq})
+	add("java/util/regex/Matcher", "start", "(I)I", &Intrinsic{Sym: "jc_matcher_start_i", Ret: "i32", Params: []string{"i64", "i32"}, Instance: true, Requires: noMatchReq})
+	add("java/util/regex/Matcher", "start", "(Ljava/lang/String;)I", &Intrinsic{Sym: "jc_matcher_start_name", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: noMatchReq})
+	add("java/util/regex/Matcher", "end", "()I", &Intrinsic{Sym: "jc_matcher_end", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: noMatchReq})
+	add("java/util/regex/Matcher", "end", "(I)I", &Intrinsic{Sym: "jc_matcher_end_i", Ret: "i32", Params: []string{"i64", "i32"}, Instance: true, Requires: noMatchReq})
+	add("java/util/regex/Matcher", "end", "(Ljava/lang/String;)I", &Intrinsic{Sym: "jc_matcher_end_name", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: noMatchReq})
+	add("java/util/regex/Matcher", "pattern", "()Ljava/util/regex/Pattern;", &Intrinsic{Sym: "jc_matcher_pattern", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("java/util/regex/Matcher", "replaceAll", "(Ljava/lang/String;)Ljava/lang/String;", &Intrinsic{Sym: "jc_matcher_replaceAll", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/util/regex/Matcher", "replaceFirst", "(Ljava/lang/String;)Ljava/lang/String;", &Intrinsic{Sym: "jc_matcher_replaceFirst", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
-	add("java/util/regex/Matcher", "reset", "()Ljava/util/regex/Matcher;", &Intrinsic{Sym: "jc_noop", Ret: "void", Instance: true, Self: true})
+	add("java/util/regex/Matcher", "reset", "()Ljava/util/regex/Matcher;", &Intrinsic{Sym: "jc_matcher_reset", Ret: "void", Params: []string{"i64"}, Instance: true, Self: true})
+	add("java/util/regex/Matcher", "reset", "(Ljava/lang/CharSequence;)Ljava/util/regex/Matcher;", &Intrinsic{Sym: "jc_matcher_reset_seq", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Self: true})
 	add("java/lang/CharSequence", "length", "()I", &Intrinsic{Sym: "jc_str_length", Ret: "i32", Params: []string{"i64"}, Instance: true})
 	add("java/lang/CharSequence", "charAt", "(I)C", &Intrinsic{Sym: "jc_str_charAt", Ret: "i32", Params: []string{"i64", "i32"}, Instance: true})
-	add("java/util/regex/Pattern", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_pattern_source", Ret: "i64", Params: []string{"i64"}, Instance: true})
 
 	// Records extend java.lang.Record; its constructor only marks identity.
 	add("java/lang/Record", "<init>", "()V", &Intrinsic{Sym: "", Ret: "void", Params: []string{"i64"}, Instance: true})
