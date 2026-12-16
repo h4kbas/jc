@@ -253,8 +253,7 @@ func (sp *sigParser) parseTypeArgs() []*typeNode {
 		switch sp.peek() {
 		case '*':
 			sp.p++
-			args = append(args, &typeNode{Kind: typeNodeWildcard,
-				Bounds: []*typeNode{{Kind: typeNodeClass, Name: "java/lang/Object", Desc: "Ljava/lang/Object;"}}})
+			args = append(args, &typeNode{Kind: typeNodeWildcard})
 		case '+':
 			sp.p++
 			args = append(args, &typeNode{Kind: typeNodeWildcard, Bounds: []*typeNode{sp.parseRefType()}})

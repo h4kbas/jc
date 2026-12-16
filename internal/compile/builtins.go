@@ -2046,7 +2046,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/lang/Package", "getName", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_null_obj", Ret: "i64", Instance: true})
 	add("java/lang/Class", "getPackage", "()Ljava/lang/Package;", &Intrinsic{Sym: "jc_null_obj", Ret: "i64", Instance: true})
 	add("java/lang/Class", "getComponentType", "()Ljava/lang/Class;", &Intrinsic{Sym: "jc_class_getComponentType", Ret: "i64", Params: []string{"i64"}, Instance: true})
-	add("java/lang/Class", "getInterfaces", "()[Ljava/lang/Class;", &Intrinsic{Sym: "jc_null_obj", Ret: "i64", Instance: true})
+	add("java/lang/Class", "getInterfaces", "()[Ljava/lang/Class;", &Intrinsic{Sym: "jc_class_getInterfaces", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"[Ljava/lang/Class;", "java/lang/Cloneable", "java/io/Serializable"}})
 	add("java/lang/Class", "getSuperclass", "()Ljava/lang/Class;", &Intrinsic{Sym: "jc_class_getSuperclass", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("java/lang/Class", "isSealed", "()Z", &Intrinsic{Sym: "jc_class_isSealed", Ret: "i32", Params: []string{"i64"}, Instance: true})
 	add("java/lang/Class", "getPermittedSubclasses", "()[Ljava/lang/Class;", &Intrinsic{Sym: "jc_class_getPermittedSubclasses", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"[Ljava/lang/Class;"}})

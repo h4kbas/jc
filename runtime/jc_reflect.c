@@ -881,6 +881,19 @@ int64_t jc_class_getDeclaredClasses(int64_t cls) {
   return class_array(k->declared_classes, k->declared_classes_count);
 }
 
+int64_t jc_class_getInterfaces(int64_t cls) {
+  if (cls == 0) jc_throw_null();
+  jc_class *k = (jc_class *)(intptr_t)cls;
+  if (k->kind == JC_KIND_PRIMITIVE) return class_array(NULL, 0);
+  if (k->kind == JC_KIND_ARRAY) {
+    const jc_class *items[2];
+    items[0] = jc_class_for_name("java/lang/Cloneable");
+    items[1] = jc_class_for_name("java/io/Serializable");
+    return class_array(items, 2);
+  }
+  return class_array(k->interfaces, k->interfaces_count);
+}
+
 int64_t jc_class_getClasses(int64_t cls) {
   if (cls == 0) jc_throw_null();
   jc_class *k = (jc_class *)(intptr_t)cls;

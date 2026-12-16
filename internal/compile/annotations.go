@@ -1075,6 +1075,69 @@ func (w *World) classForDesc(desc string) *ClassInfo {
 	return nil
 }
 
+// nestedClassOwner resolves the lexical owner of a member class and whether
+// the link is a non-static inner-class link (which contributes an INNER_TYPE
+// step to JVMS type annotation paths). Top-level classes and classes without
+// InnerClasses metadata return ok=false.
+func (w *World) nestedClassOwner(name string) (outer string, inner bool, ok bool) {
+	ci := w.Classes[name]
+	if ci == nil {
+		ci = w.mustClass(name)
+	}
+	if ci != nil && ci.CF != nil {
+		if ic := ci.CF.InnerClass(name); ic != nil && ic.Outer != "" {
+			return ic.Outer, ic.AccessFlags&classfile.AccStatic == 0, true
+		}
+		if ci.CF.EnclosingClass != "" && ci.CF.EnclosingClass != name {
+			return ci.CF.EnclosingClass, true, true
+		}
+		return "", false, false
+	}
+	// Built-in/opaque JDK classes have no decoded class file; nested names
+	// conventionally join their enclosing class with '$'.
+	if i := strings.LastIndexByte(name, '$'); i > 0 {
+		return name[:i], false, true
+	}
+	return "", false, false
+}
+
+// attachNestedOwners expands class nodes into explicit owner chains using
+// class-file metadata. Descriptor-derived type trees (fields/arrays/records
+// without a Signature attribute) otherwise lose nested-class ownership.
+func (w *World) attachNestedOwners(n *typeNode) {
+	if n == nil {
+		return
+	}
+	switch n.Kind {
+	case typeNodeClass:
+		if n.Owner == nil && n.LexicalOwner == nil && n.Name != "" {
+			if outer, inner, ok := w.nestedClassOwner(n.Name); ok {
+				owner := &typeNode{Kind: typeNodeClass, Name: outer, Desc: "L" + outer + ";"}
+				w.attachNestedOwners(owner)
+				if inner {
+					n.Owner = owner
+				} else {
+					n.LexicalOwner = owner
+				}
+			}
+		}
+		w.attachNestedOwners(n.Owner)
+		w.attachNestedOwners(n.LexicalOwner)
+	case typeNodeArray:
+		w.attachNestedOwners(n.Elem)
+	case typeNodeParam:
+		w.attachNestedOwners(n.Owner)
+		w.attachNestedOwners(n.LexicalOwner)
+		for _, a := range n.Args {
+			w.attachNestedOwners(a)
+		}
+	case typeNodeVar, typeNodeWildcard:
+		for _, b := range n.Bounds {
+			w.attachNestedOwners(b)
+		}
+	}
+}
+
 // emitTypeTree emits one root type tree as LLVM globals and returns the node
 // table symbol. Edges are stored as a flat i32 index array referenced by each
 // node.
@@ -1082,6 +1145,7 @@ func (w *World) emitTypeTree(m *llvm.Module, root *typeNode, seq int) string {
 	if root == nil {
 		root = &typeNode{Kind: typeNodeClass, Name: "java/lang/Object", Desc: "Ljava/lang/Object;"}
 	}
+	w.attachNestedOwners(root)
 	var nodes []*typeNode
 	seen := map[*typeNode]int{}
 	var add func(*typeNode) int
@@ -1096,6 +1160,9 @@ func (w *World) emitTypeTree(m *llvm.Module, root *typeNode, seq int) string {
 		seen[n] = idx
 		nodes = append(nodes, n)
 		switch n.Kind {
+		case typeNodeClass:
+			add(n.Owner)
+			add(n.LexicalOwner)
 		case typeNodeArray:
 			add(n.Elem)
 		case typeNodeParam:
@@ -1182,7 +1249,7 @@ func (w *World) emitTypeTree(m *llvm.Module, root *typeNode, seq int) string {
 			}
 			if n.Elem != nil {
 				comp = seen[n.Elem]
-			} else if n.Kind == typeNodeParam && n.LexicalOwner != nil {
+			} else if n.LexicalOwner != nil {
 				comp = seen[n.LexicalOwner]
 			}
 		}
@@ -1202,11 +1269,14 @@ func (w *World) ensureAnnotatedTypeClasses() {
 		if n == nil {
 			return
 		}
+		w.attachNestedOwners(n)
 		switch n.Kind {
 		case typeNodeClass:
 			if n.Name != "" && n.Name != "void" {
 				w.mustClass(n.Name)
 			}
+			visit(n.Owner)
+			visit(n.LexicalOwner)
 		case typeNodeArray:
 			if n.Desc != "" && n.Desc[0] == '[' {
 				w.mustClass(n.Desc)

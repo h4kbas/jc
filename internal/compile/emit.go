@@ -18,7 +18,7 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 		return nil, err
 	}
 	w.allocSpecs = map[string]*allocSpec{}
-	mod.AddType("%jc_class = type { ptr, ptr, i32, i32, i32, i32, ptr, ptr, ptr, i32, i32, ptr, ptr, i32, i32, ptr, ptr, i64, i32, i32, i32, i32, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, ptr, i32, i32, ptr, i32, i32 }")
+	mod.AddType("%jc_class = type { ptr, ptr, i32, i32, i32, i32, ptr, ptr, ptr, i32, i32, ptr, ptr, i32, i32, ptr, ptr, i64, i32, i32, i32, i32, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, ptr, i32, i32, ptr, i32, i32, ptr, i32, i32 }")
 	mod.AddType("%jc_iface_method = type { ptr, ptr, ptr }")
 	mod.AddType("%jc_iface_map = type { ptr, i32, i32, ptr }")
 	mod.AddType("%jc_run_entry = type { ptr, ptr }")
@@ -2281,6 +2281,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_class_isAnonymousClass", "i32", []string{"i64"}},
 		{"jc_class_getEnclosingClass", "i64", []string{"i64"}},
 		{"jc_class_getDeclaredClasses", "i64", []string{"i64"}},
+		{"jc_class_getInterfaces", "i64", []string{"i64"}},
 		{"jc_class_getClasses", "i64", []string{"i64"}},
 		{"jc_class_getDeclaringClass", "i64", []string{"i64"}},
 		{"jc_class_getNestHost", "i64", []string{"i64"}},
@@ -3893,6 +3894,7 @@ func (w *World) classIndex() map[string]int {
 }
 
 func recordComponentsSym(name string) string { return "RC_" + mangle(name) }
+func directInterfacesSym(name string) string { return "DIF_" + mangle(name) }
 
 func (w *World) emitClassMeta(m *llvm.Module) {
 	idx := w.classIndex()
@@ -3996,6 +3998,25 @@ func (w *World) emitClassMeta(m *llvm.Module) {
 				permittedCount = len(entries)
 				m.AddGlobal(fmt.Sprintf("@%s = internal global [%d x ptr] [%s]",
 					permittedSym(name), len(entries), strings.Join(entries, ", ")))
+			}
+		}
+		directInterfaces := "ptr null"
+		directInterfaceCount := 0
+		if len(ci.Ifaces) > 0 {
+			var entries []string
+			for _, in := range ci.Ifaces {
+				if in == nil {
+					continue
+				}
+				if _, ok := idx[in.Name]; ok {
+					entries = append(entries, "ptr @"+classSym(in.Name))
+				}
+			}
+			if len(entries) > 0 {
+				directInterfaces = "ptr @" + directInterfacesSym(name)
+				directInterfaceCount = len(entries)
+				m.AddGlobal(fmt.Sprintf("@%s = internal global [%d x ptr] [%s]",
+					directInterfacesSym(name), len(entries), strings.Join(entries, ", ")))
 			}
 		}
 		initRef := "ptr null"
@@ -4127,11 +4148,11 @@ func (w *World) emitClassMeta(m *llvm.Module) {
 					recordComponentsSym(name), len(parts), strings.Join(parts, ", ")))
 			}
 		}
-		m.AddGlobal(fmt.Sprintf("@%s = internal global %%jc_class { ptr %s, %s, i32 %d, i32 %d, i32 %d, i32 %d, %s, %s, %s, i32 %d, i32 0, %s, %s, i32 %d, i32 0, %s, %s, i64 %d, i32 %d, i32 %d, i32 %d, i32 0, %s, %s, %s, %s, %s, %s, %s, i32 %d, i32 0, %s, i32 %d, i32 0, %s, i32 %d, i32 %d }",
+		m.AddGlobal(fmt.Sprintf("@%s = internal global %%jc_class { ptr %s, %s, i32 %d, i32 %d, i32 %d, i32 %d, %s, %s, %s, i32 %d, i32 0, %s, %s, i32 %d, i32 0, %s, %s, i64 %d, i32 %d, i32 %d, i32 %d, i32 0, %s, %s, %s, %s, %s, %s, %s, i32 %d, i32 0, %s, i32 %d, i32 0, %s, i32 %d, i32 %d, %s, i32 %d, i32 0 }",
 			classSym(name), nameRef, super, kind, size, vtLen, classFlags, vt, comp, ifaces, ifCount, fin, permitted, permittedCount, initRef, fillSt,
 			ci.Hash, accessFlags, hasInner, hasEnclosingMethod, innerName, outerClass, enclosingClass, enclosingMethod, enclosingDesc, nestHost,
 			nestMembers, nestMemberCount, declaredClasses, declaredClassCount,
-			recordComponents, recordComponentCount, hasRecord))
+			recordComponents, recordComponentCount, hasRecord, directInterfaces, directInterfaceCount))
 	}
 }
 

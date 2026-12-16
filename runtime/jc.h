@@ -142,6 +142,9 @@ typedef struct jc_class {
   const struct jc_record_component *record_components;
   int32_t record_components_count;
   int32_t has_record;
+  const struct jc_class *const *interfaces; /* directly declared interfaces */
+  int32_t interfaces_count;
+  int32_t _pad6;
 } jc_class;
 
 /* Runtime wrappers backing java.lang.reflect.Parameter and RecordComponent. */
@@ -2647,6 +2650,7 @@ int32_t jc_class_isLocalClass(int64_t cls);
 int32_t jc_class_isAnonymousClass(int64_t cls);
 int64_t jc_class_getEnclosingClass(int64_t cls);
 int64_t jc_class_getDeclaredClasses(int64_t cls);
+int64_t jc_class_getInterfaces(int64_t cls);
 int64_t jc_class_getClasses(int64_t cls);
 int64_t jc_class_getDeclaringClass(int64_t cls);
 int64_t jc_class_getNestHost(int64_t cls);

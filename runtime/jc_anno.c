@@ -574,7 +574,7 @@ static int type_node_inner_depth(const jc_type_node *nodes, int32_t idx) {
   int depth = 0;
   while (nodes != NULL && idx >= 0) {
     const jc_type_node *n = &nodes[idx];
-    if (n->kind != 2 || n->owner < 0) break;
+    if ((n->kind != 0 && n->kind != 2) || n->owner < 0) break;
     depth++;
     idx = n->owner;
   }
@@ -761,30 +761,66 @@ int64_t jc_annotated_param_getArgs(int64_t at) {
   return make_array("[Ljava/lang/reflect/AnnotatedType;", &b);
 }
 
+static int64_t annotated_owner_of(jc_annotated_impl *o) {
+  if (o == NULL || o->nodes == NULL) return 0;
+  const jc_type_node *n = &o->nodes[o->node_index];
+  if (n->kind != 0 && n->kind != 2) return 0;
+  int32_t idx = -1;
+  int trim_inner = 0;
+  if (n->owner >= 0) {
+    idx = n->owner;
+    trim_inner = 1;
+  } else if (n->comp >= 0) {
+    idx = n->comp;
+  } else {
+    return 0;
+  }
+  const uint8_t *path = o->path;
+  int32_t len = o->path_len;
+  if (trim_inner) {
+    if (len >= 2 && path != NULL && path[len - 2] == 1 && path[len - 1] == 0)
+      len -= 2;
+  } else {
+    // Lexical/static enclosing links do not participate in JVMS type_path
+    // steps. Use an unmatched marker so annotations on the nested type do not
+    // leak onto its enclosing owner types.
+    uint8_t *buf = (uint8_t *)GC_MALLOC((size_t)len + 2);
+    if (len > 0 && path != NULL) memcpy(buf, path, (size_t)len);
+    buf[len] = 0xFF;
+    buf[len + 1] = 0xFF;
+    path = buf;
+    len += 2;
+  }
+  return make_annotated_from_key(o->nodes, idx, o->owner, o->member, o->desc,
+                                 o->context, o->index, path, len);
+}
+
 int64_t jc_annotated_param_getOwner(int64_t at) {
   jc_annotated_impl *o = (jc_annotated_impl *)(intptr_t)annotated_impl_or_throw(at);
   const jc_type_node *n = &o->nodes[o->node_index];
   if (n->kind != 2) return 0;
-  if (n->owner >= 0) {
-    int32_t len = o->path_len;
-    if (len >= 2 && o->path != NULL && o->path[len - 2] == 1 && o->path[len - 1] == 0)
-      len -= 2;
-    return make_annotated_from_key(o->nodes, n->owner, o->owner, o->member, o->desc,
-                                   o->context, o->index, o->path, len);
-  }
-  if (n->comp >= 0) {
-    return make_annotated_prefixed(o->nodes, n->comp, o->owner, o->member, o->desc,
-                                   o->context, o->index, NULL, 0);
-  }
-  return 0;
+  return annotated_owner_of(o);
 }
 
 int64_t jc_annotated_type_getOwner(int64_t at) {
   if (at == 0) return 0;
-  jc_class *k = jc_class_of(at);
-  if (k != NULL && strcmp(k->name, "jc/AnnotatedParameterizedTypeImpl") == 0)
-    return jc_annotated_param_getOwner(at);
-  return 0;
+  jc_annotated_impl *o = (jc_annotated_impl *)(intptr_t)at;
+  return annotated_owner_of(o);
+}
+
+static int64_t annotated_object_bound(jc_annotated_impl *o, int wildcard_step) {
+  const uint8_t *p = NULL;
+  int32_t len = 0;
+  if (wildcard_step) {
+    uint8_t *buf = (uint8_t *)GC_MALLOC((size_t)o->path_len + 2);
+    if (o->path_len > 0 && o->path != NULL) memcpy(buf, o->path, (size_t)o->path_len);
+    buf[o->path_len] = 2; /* WILDCARD_BOUND */
+    buf[o->path_len + 1] = 0;
+    p = buf;
+    len = o->path_len + 2;
+  }
+  return make_annotated_from_key(&g_object_node, 0, o->owner, o->member, o->desc,
+                                 o->context, o->index, p, len);
 }
 
 static int64_t annotated_bounds_array(jc_annotated_impl *o, const jc_type_node *n, int use_bound) {
@@ -815,9 +851,15 @@ static int64_t annotated_bounds_array(jc_annotated_impl *o, const jc_type_node *
       }
     }
   } else if (use_bound != 2) {
-    // Unbounded wildcard/type variable bounds are Object.
-    buf_push(&b, make_annotated_from_key(&g_object_node, 0, o->owner, o->member, o->desc,
-                                         o->context, o->index, NULL, 0));
+    // Unbounded wildcard/type variable bounds are Object. Wildcard implicit
+    // bounds carry the WILDCARD_BOUND step so they do not inherit annotations
+    // attached to the wildcard itself.
+    if (n->kind == 4) {
+      buf_push(&b, annotated_object_bound(o, 1));
+    } else {
+      buf_push(&b, make_annotated_from_key(&g_object_node, 0, o->owner, o->member, o->desc,
+                                           o->context, o->index, NULL, 0));
+    }
   }
   return make_array("[Ljava/lang/reflect/AnnotatedType;", &b);
 }
@@ -851,8 +893,7 @@ int64_t jc_annotated_wildcard_getUpper(int64_t at) {
   }
   if (n->flags & 1) {
     anno_buf b = {0};
-    buf_push(&b, make_annotated_from_key(&g_object_node, 0, o->owner, o->member, o->desc,
-                                         o->context, o->index, NULL, 0));
+    buf_push(&b, annotated_object_bound(o, 1));
     return make_array("[Ljava/lang/reflect/AnnotatedType;", &b);
   }
   return annotated_bounds_array(o, n, 0);
