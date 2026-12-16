@@ -29,6 +29,14 @@
 #include <sys/time.h>
 #include <pwd.h>
 #include <grp.h>
+#if defined(__linux__)
+#include <sys/xattr.h>
+#elif defined(__APPLE__)
+/* Zig's macOS target ships without sys/xattr.h; declare the libc entry points. */
+#define JC_XATTR_NOFOLLOW 0x0001
+extern ssize_t getxattr(const char *, const char *, void *, size_t, unsigned int, int);
+extern int setxattr(const char *, const char *, const void *, size_t, unsigned int, int);
+#endif
 #endif
 
 #ifndef S_ISDIR
@@ -299,6 +307,89 @@ static int fs_is_hidden(const char *path) {
   const char *base = strrchr(path, '/');
   base = base ? base + 1 : path;
   return base[0] == '.' && base[1] != 0 && strcmp(base, ".") != 0 && strcmp(base, "..") != 0;
+#endif
+}
+
+/* DOS attributes use native Windows flags and the JDK's user.DOSATTRIB xattr
+   convention on Unix providers. Internal bits: 1=readonly, 2=hidden,
+   4=archive, 8=system; the xattr stores Windows' bits (archive is 0x20). */
+static int dos_internal_to_xattr(int flags) {
+  int v = 0;
+  if (flags & 1) v |= 0x01;
+  if (flags & 2) v |= 0x02;
+  if (flags & 8) v |= 0x04;
+  if (flags & 4) v |= 0x20;
+  return v;
+}
+
+static int dos_xattr_to_internal(int v) {
+  int flags = 0;
+  if (v & 0x01) flags |= 1;
+  if (v & 0x02) flags |= 2;
+  if (v & 0x04) flags |= 8;
+  if (v & 0x20) flags |= 4;
+  return flags;
+}
+
+static int fs_read_dos_flags(const char *path, int follow) {
+#ifdef _WIN32
+  DWORD attr = GetFileAttributesA(path);
+  int f = 0;
+  if (attr != INVALID_FILE_ATTRIBUTES) {
+    if (attr & FILE_ATTRIBUTE_READONLY) f |= 1;
+    if (attr & FILE_ATTRIBUTE_HIDDEN) f |= 2;
+    if (attr & FILE_ATTRIBUTE_ARCHIVE) f |= 4;
+    if (attr & FILE_ATTRIBUTE_SYSTEM) f |= 8;
+  }
+  return f;
+#elif defined(__linux__) || defined(__APPLE__)
+  char buf[64];
+#if defined(__APPLE__)
+  ssize_t n = getxattr(path, "user.DOSATTRIB", buf, sizeof buf - 1, 0,
+                       follow ? 0 : JC_XATTR_NOFOLLOW);
+#else
+  ssize_t n = follow ? getxattr(path, "user.DOSATTRIB", buf, sizeof buf - 1)
+                     : lgetxattr(path, "user.DOSATTRIB", buf, sizeof buf - 1);
+#endif
+  if (n <= 0) return 0;
+  buf[n] = 0;
+  const char *p = buf;
+  unsigned long v = 0;
+  if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) v = strtoul(p + 2, NULL, 16);
+  else v = strtoul(p, NULL, 16);
+  return dos_xattr_to_internal((int)v);
+#else
+  (void)path; (void)follow;
+  return 0;
+#endif
+}
+
+static int fs_write_dos_flags(const char *path, int flags, int follow) {
+#ifdef _WIN32
+  DWORD attr = GetFileAttributesA(path);
+  if (attr == INVALID_FILE_ATTRIBUTES) return -1;
+  attr &= ~(FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN |
+            FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_SYSTEM);
+  if (flags & 1) attr |= FILE_ATTRIBUTE_READONLY;
+  if (flags & 2) attr |= FILE_ATTRIBUTE_HIDDEN;
+  if (flags & 4) attr |= FILE_ATTRIBUTE_ARCHIVE;
+  if (flags & 8) attr |= FILE_ATTRIBUTE_SYSTEM;
+  return SetFileAttributesA(path, attr) ? 0 : -1;
+#elif defined(__linux__) || defined(__APPLE__)
+  char buf[32];
+  int len = snprintf(buf, sizeof buf, "0x%x", dos_internal_to_xattr(flags));
+  if (len < 0) return -1;
+  size_t sz = (size_t)len + 1;
+#if defined(__APPLE__)
+  return setxattr(path, "user.DOSATTRIB", buf, sz, 0,
+                  follow ? 0 : JC_XATTR_NOFOLLOW);
+#else
+  return follow ? setxattr(path, "user.DOSATTRIB", buf, sz, 0)
+                : lsetxattr(path, "user.DOSATTRIB", buf, sz, 0);
+#endif
+#else
+  (void)path; (void)flags; (void)follow;
+  return 0;
 #endif
 }
 
@@ -1166,24 +1257,9 @@ static const char *platform_attrs_class(void) {
 #endif
 }
 
-static int32_t dos_flags_for(const char *path, const struct stat *st) {
-#ifdef _WIN32
-  DWORD attr = GetFileAttributesA(path);
-  int32_t f = 0;
-  if (attr != INVALID_FILE_ATTRIBUTES) {
-    if (attr & FILE_ATTRIBUTE_READONLY) f |= 1;
-    if (attr & FILE_ATTRIBUTE_HIDDEN) f |= 2;
-    if (attr & FILE_ATTRIBUTE_ARCHIVE) f |= 4;
-    if (attr & FILE_ATTRIBUTE_SYSTEM) f |= 8;
-  }
+static int32_t dos_flags_for(const char *path, const struct stat *st, int follow) {
   (void)st;
-  return f;
-#else
-  int32_t f = 0;
-  if (!(st->st_mode & 0222)) f |= 1;
-  if (fs_is_hidden(path)) f |= 2;
-  return f;
-#endif
+  return (int32_t)fs_read_dos_flags(path, follow);
 }
 
 static int64_t attrs_alloc(const char *cls_name) {
@@ -1207,7 +1283,7 @@ static int fill_attrs(int64_t obj, const char *path, int follow) {
   *(int64_t *)((char *)(intptr_t)obj + ATTR_MTIME_OFF) = stat_mtime_ms(&st);
   *(int64_t *)((char *)(intptr_t)obj + ATTR_ATIME_OFF) = stat_atime_ms(&st);
   *(int64_t *)((char *)(intptr_t)obj + ATTR_CTIME_OFF) = stat_ctime_ms(&st);
-  *(int32_t *)((char *)(intptr_t)obj + ATTR_DOS_OFF) = dos_flags_for(path, &st);
+  *(int32_t *)((char *)(intptr_t)obj + ATTR_DOS_OFF) = dos_flags_for(path, &st, follow);
   *(int64_t *)((char *)(intptr_t)obj + ATTR_DEV_OFF) = (int64_t)st.st_dev;
   *(int64_t *)((char *)(intptr_t)obj + ATTR_INO_OFF) = (int64_t)st.st_ino;
   *(int64_t *)((char *)(intptr_t)obj + ATTR_MODE_OFF) = (int64_t)st.st_mode;
@@ -1567,8 +1643,17 @@ int64_t jc_files_createDirectories(int64_t p, int64_t attrs) {
         struct stat st;
         if (fs_path_stat(path, 1, &st) == 0) {
           if (!S_ISDIR(st.st_mode)) {
+            if (saved == '\0') {
+              path[i] = saved;
+              fs_throw_exists(path);
+              return p;
+            }
             path[i] = saved;
-            fs_throw_exists(path);
+            size_t j = i + 1;
+            while (path[j] && !JC_IS_SEP(path[j])) j++;
+            char msg[8192];
+            snprintf(msg, sizeof msg, "%.*s: Not a directory", (int)j, path);
+            fs_throw("java/nio/file/FileSystemException", msg);
             return p;
           }
         } else if (fs_mkdir(path) != 0 && errno != EEXIST) {
@@ -1987,49 +2072,28 @@ int64_t jc_files_setAttribute(int64_t p, int64_t nameObj, int64_t value, int64_t
 #endif
   }
   if (strcmp(view, "dos") == 0) {
-#ifdef _WIN32
-    DWORD attr = GetFileAttributesA(path);
-    if (attr == INVALID_FILE_ATTRIBUTES) {
-      fs_throw_nofile(path);
-      return p;
-    }
-    int on = value != 0 && value != jc_box_false();
-    if (strcmp(name, "hidden") == 0) {
-      if (on) attr |= FILE_ATTRIBUTE_HIDDEN; else attr &= ~FILE_ATTRIBUTE_HIDDEN;
-    } else if (strcmp(name, "readonly") == 0) {
-      if (on) attr |= FILE_ATTRIBUTE_READONLY; else attr &= ~FILE_ATTRIBUTE_READONLY;
-    } else if (strcmp(name, "system") == 0) {
-      if (on) attr |= FILE_ATTRIBUTE_SYSTEM; else attr &= ~FILE_ATTRIBUTE_SYSTEM;
-    } else if (strcmp(name, "archive") == 0) {
-      if (on) attr |= FILE_ATTRIBUTE_ARCHIVE; else attr &= ~FILE_ATTRIBUTE_ARCHIVE;
-    }
-    SetFileAttributesA(path, attr);
-    return p;
-#else
+    int follow = !nofollow_opts(opts);
     struct stat st;
-    if (fs_path_stat(path, 1, &st) != 0) {
+    if (fs_path_stat(path, follow, &st) != 0) {
       fs_throw_nofile(path);
       return p;
     }
-    int on = value != 0 && value != jc_box_false();
-    if (strcmp(name, "readonly") == 0) {
-      int32_t mode = st.st_mode & 0777;
-      if (on) mode &= ~0222; else mode |= 0200;
-      fs_chmod(path, mode);
+    if (value == 0) jc_throw_null();
+    int on = jc_unbox(value) != 0;
+    int bit = 0;
+    if (strcmp(name, "readonly") == 0) bit = 1;
+    else if (strcmp(name, "hidden") == 0) bit = 2;
+    else if (strcmp(name, "archive") == 0) bit = 4;
+    else if (strcmp(name, "system") == 0) bit = 8;
+    else {
+      fs_throw_unsupported("unsupported dos attribute");
       return p;
     }
-    if (strcmp(name, "hidden") == 0 && on) {
-      const char *base = strrchr(path, '/');
-      base = base ? base + 1 : path;
-      if (base[0] != '.') {
-        char *renamed = (char *)GC_MALLOC(strlen(path) + 2);
-        snprintf(renamed, strlen(path) + 2, "%s/.%s", path, base);
-        if (rename(path, renamed) != 0) fs_throw_io("cannot set hidden");
-      }
-      return p;
-    }
+    int flags = fs_read_dos_flags(path, follow);
+    if (on) flags |= bit; else flags &= ~bit;
+    if (fs_write_dos_flags(path, flags, follow) != 0)
+      fs_throw_io("cannot set dos attribute");
     return p;
-#endif
   }
   fs_throw_unsupported("unsupported attribute");
   return p;
@@ -2206,24 +2270,22 @@ int64_t jc_fs_view_getOwner(int64_t view) {
 }
 
 void jc_fs_view_setDos(int64_t view, int32_t value, int32_t which) {
-#ifdef _WIN32
   int64_t p = view_path(view);
   char *path = path_cstr(p);
-  DWORD attr = GetFileAttributesA(path);
-  if (attr == INVALID_FILE_ATTRIBUTES) {
+  int follow = view_follow(view);
+  struct stat st;
+  if (fs_path_stat(path, follow, &st) != 0) {
     fs_throw_nofile(path);
     return;
   }
-  DWORD bit = FILE_ATTRIBUTE_ARCHIVE;
-  if (which == 0) bit = FILE_ATTRIBUTE_READONLY;
-  else if (which == 1) bit = FILE_ATTRIBUTE_HIDDEN;
-  else if (which == 2) bit = FILE_ATTRIBUTE_SYSTEM;
-  if (value) attr |= bit; else attr &= ~bit;
-  SetFileAttributesA(path, attr);
-#else
-  (void)view; (void)which; (void)value;
-  fs_throw_unsupported("dos attributes not supported");
-#endif
+  int bit = 1;
+  if (which == 1) bit = 2;
+  else if (which == 2) bit = 8;
+  else if (which == 3) bit = 4;
+  int flags = fs_read_dos_flags(path, follow);
+  if (value) flags |= bit; else flags &= ~bit;
+  if (fs_write_dos_flags(path, flags, follow) != 0)
+    fs_throw_io("cannot set dos attributes");
 }
 
 int64_t jc_fs_enum_values(int32_t group) {
@@ -2307,14 +2369,67 @@ static int glob_match_rec(const char *pat, const char *text, int ci) {
     if (c == '*') {
       int doublestar = pat[1] == '*';
       const char *rest = pat + (doublestar ? 2 : 1);
-      if (doublestar && *rest == '/') {
-        if (glob_match_rec(rest + 1, text, ci)) return 1;
-      }
       for (const char *t = text;; t++) {
         if (glob_match_rec(rest, t, ci)) return 1;
         if (*t == 0) return 0;
         if (!doublestar && *t == '/') return 0;
       }
+    }
+    if (c == '{') {
+      const char *p = pat + 1;
+      const char *close = NULL;
+      while (*p) {
+        if (*p == '\\' && p[1]) { p += 2; continue; }
+        if (*p == '[') {
+          p++;
+          if (*p == '!' || *p == '^') p++;
+          if (*p == ']') p++;
+          while (*p && *p != ']') {
+            if (*p == '\\' && p[1]) p += 2;
+            else p++;
+          }
+          if (*p == ']') p++;
+          continue;
+        }
+        if (*p == '{') return 0;
+        if (*p == '}') { close = p; break; }
+        p++;
+      }
+      if (!close) return 0;
+      const char *seg = pat + 1;
+      const char *q = seg;
+      while (1) {
+        if (q >= close) {
+          sbuf b;
+          sb_init(&b);
+          sb_putn(&b, seg, (size_t)(q - seg));
+          sb_puts(&b, close + 1);
+          if (glob_match_rec(b.p, text, ci)) return 1;
+          break;
+        }
+        if (*q == '\\' && q + 1 < close) { q += 2; continue; }
+        if (*q == '[') {
+          q++;
+          if (q < close && (*q == '!' || *q == '^')) q++;
+          if (q < close && *q == ']') q++;
+          while (q < close && *q != ']') {
+            if (*q == '\\' && q + 1 < close) q += 2;
+            else q++;
+          }
+          if (q < close && *q == ']') q++;
+          continue;
+        }
+        if (*q == ',') {
+          sbuf b;
+          sb_init(&b);
+          sb_putn(&b, seg, (size_t)(q - seg));
+          sb_puts(&b, close + 1);
+          if (glob_match_rec(b.p, text, ci)) return 1;
+          seg = q + 1;
+        }
+        q++;
+      }
+      return 0;
     }
     if (c == '?') {
       if (*text == 0 || *text == '/') return 0;

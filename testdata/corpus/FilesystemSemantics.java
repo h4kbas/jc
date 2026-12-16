@@ -18,6 +18,7 @@ import java.nio.file.WatchService;
 import java.nio.file.attribute.BasicFileAttributeView;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.DosFileAttributes;
+import java.nio.file.attribute.DosFileAttributeView;
 import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFileAttributes;
 import java.nio.file.attribute.PosixFilePermission;
@@ -54,6 +55,14 @@ public class FilesystemSemantics {
     PathMatcher glob = FileSystems.getDefault().getPathMatcher("glob:**.txt");
     System.out.println("glob=" + glob.matches(Paths.get("a/b/c.txt"))
         + "," + glob.matches(Paths.get("a/b/c.bin")));
+    PathMatcher globDir = FileSystems.getDefault().getPathMatcher("glob:**/*.txt");
+    System.out.println("globDir=" + globDir.matches(Paths.get("b.txt"))
+        + "," + globDir.matches(Paths.get("a/b.txt"))
+        + "," + globDir.matches(Paths.get("a/b/c.txt")));
+    PathMatcher brace = FileSystems.getDefault().getPathMatcher("glob:{*.txt,*.java}");
+    System.out.println("brace=" + brace.matches(Paths.get("x.java"))
+        + "," + brace.matches(Paths.get("x.txt"))
+        + "," + brace.matches(Paths.get("x.bin")));
     System.out.println("separators=" + File.separator + "," + File.pathSeparator
         + "," + FileSystems.getDefault().getSeparator());
 
@@ -91,6 +100,26 @@ public class FilesystemSemantics {
     DosFileAttributes dos = Files.readAttributes(file, DosFileAttributes.class);
     System.out.println("dos=" + dos.isHidden() + "," + dos.isReadOnly()
         + "," + dos.isArchive() + "," + dos.isSystem());
+    DosFileAttributeView dosView = Files.getFileAttributeView(file, DosFileAttributeView.class);
+    dosView.setHidden(true);
+    dosView.setArchive(true);
+    DosFileAttributes dosSet = Files.readAttributes(file, DosFileAttributes.class);
+    System.out.println("dosSet=" + dosSet.isHidden() + "," + dosSet.isArchive()
+        + "," + Files.getAttribute(file, "dos:hidden")
+        + "," + Files.getAttribute(file, "dos:archive"));
+    dosView.setHidden(false);
+    dosView.setArchive(false);
+    DosFileAttributes dosReset = Files.readAttributes(file, DosFileAttributes.class);
+    System.out.println("dosReset=" + dosReset.isHidden() + "," + dosReset.isArchive());
+    Files.setAttribute(file, "dos:system", true);
+    System.out.println("dosAttr=" + Files.getAttribute(file, "dos:system"));
+    Files.setAttribute(file, "dos:system", false);
+    try {
+      Files.createDirectories(file.resolve("sub"));
+      System.out.println("createDirs=none");
+    } catch (Exception e) {
+      System.out.println("createDirs=" + e.getClass().getName());
+    }
     @SuppressWarnings("unchecked")
     Set<PosixFilePermission> attrPerms = (Set<PosixFilePermission>)
         Files.getAttribute(file, "posix:permissions");

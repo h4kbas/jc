@@ -1324,11 +1324,17 @@ parts=/,c,/a/b,3,b,b/c
 match=true,true,a/b/c,a/b/d,true
 caseEq=false globCase=false
 glob=true,false
+globDir=false,true,true
+brace=true,true,false
 separators=/,:,/
 copyMove=hello,false,true
 basic=5,true,false,false,false,true,basic,5,1000000000000,2000,1000000000
 posix=rw-------,rw-------,rw-------,true,true
 dos=false,false,false,false
+dosSet=true,true,true,true
+dosReset=false,false
+dosAttr=true
+createDirs=java.nio.file.FileSystemException
 attr=5,rw-------
 link=true,sub/data.txt,true,true,true,false,hello,data.txt
 linkAttrs=true,false
@@ -1341,7 +1347,9 @@ deleted=true done
 
 `testdata/corpus/FilesystemSemantics.java` covers OS path normalization,
 relativization and case sensitivity (`Path` equality and glob matching),
-POSIX permissions and `FileTime`, POSIX/DOS attributes, symbolic links with
+glob `**`, brace alternation and directory-aware `PathMatcher` behavior,
+POSIX permissions and `FileTime`, POSIX/DOS attributes including DOS setters
+and `setAttribute`, `Files.createDirectories` error types, symbolic links with
 `LinkOption.NOFOLLOW_LINKS`, `Files.copy`/`move` options, attribute views,
 and polling `WatchService` create/delete events. `TestCorpus/FilesystemSemantics`
 requires byte-identical output with HotSpot on the host platform.
