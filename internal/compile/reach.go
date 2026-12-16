@@ -146,6 +146,11 @@ func (w *World) Reachable(entry *MethodInfo) error {
 			mi.M.AccessFlags&classfile.AccPrivate == 0 {
 			add(mi)
 		}
+		// Runtime stream/reader/writer close helpers dispatch close() virtually.
+		if mi, ok := ci.Methods["close()V"]; ok && !mi.Static && !mi.Abstract &&
+			mi.M != nil && mi.M.AccessFlags&classfile.AccPrivate == 0 {
+			add(mi)
+		}
 	}
 	for _, pm := range w.ProxyMethods {
 		w.Reached[pm.sym] = true
@@ -203,6 +208,14 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						if intr.Sym == "jc_exec_submit" {
 							addImpls("call", "()Ljava/lang/Object;")
 							w.mustClass("java/util/concurrent/Callable")
+						}
+						if intr.Sym == "jc_os_write_arr" {
+							addImpls("write", "(I)V")
+						}
+						if intr.Sym == "jc_sequence_in_init_enum" {
+							addImpls("hasMoreElements", "()Z")
+							addImpls("nextElement", "()Ljava/lang/Object;")
+							w.mustClass("java/util/Enumeration")
 						}
 						if intr.Sym == "jc_exec_execute" || intr.Sym == "jc_exec_submit_runnable" {
 							addImpls("run", "()V")

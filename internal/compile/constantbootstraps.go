@@ -286,6 +286,20 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 		return l.callRet("i64", "jc_system_in"), nil
 	case "err":
 		return l.callRet("i64", "jc_system_err"), nil
+	case "fd_in":
+		return l.callRet("i64", "jc_fd_in"), nil
+	case "fd_out":
+		return l.callRet("i64", "jc_fd_out"), nil
+	case "fd_err":
+		return l.callRet("i64", "jc_fd_err"), nil
+	case "st_eof":
+		return "-1", nil
+	case "st_eol":
+		return "10", nil
+	case "st_number":
+		return "-2", nil
+	case "st_word":
+		return "-3", nil
 	case "int_max":
 		return "2147483647", nil
 	case "int_min":
