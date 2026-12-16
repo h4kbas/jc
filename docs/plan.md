@@ -133,7 +133,7 @@ Effort is rough engineer-months for one experienced compiler/runtime engineer.
 - Default/static interface methods; `invokespecial` rules for super calls.
 - Records, sealed types, pattern matching, text blocks, switch expressions.
 - Annotations (retention, repeatable) stored in metadata.
-- Generic bridges/signatures; `MethodHandle` call sites and general `MethodHandles` lookup beyond the VarHandle factories.
+- Generic bridges/signatures; remaining `MethodHandles` lookup features (`defineClass`, hidden classes, `unreflect*`).
 - Complete verifier: `StackMapTable`, type merging, unreachable code.
 - Class-file versions 45–69, preview flags.
 
@@ -172,7 +172,7 @@ Exit: run the standard-library-heavy samples of the corpus (parsers, templating,
 
 - `Class.forName`, `ClassLoader` hierarchy, URL/jar loaders, resources, `ServiceLoader`.
 - `Method`/`Field`/`Constructor` access, annotations, `Proxy`, `InvocationHandler`.
-- `MethodHandles`/`VarHandles` full semantics.
+- `VarHandles` full semantics; `MethodHandles` `defineClass`/hidden classes and `unreflect*`.
 - A class-file writer; make ASM/ByteBuddy-generated code run (they need `MethodHandles.Lookup`, `defineClass`).
 - `java.lang.instrument`.
 
@@ -340,7 +340,7 @@ board; todo/backlog columns):
   module-info, module path/layers, module ServiceLoader.
 - **Dynamic code**: Custom ClassLoader hierarchies, URL/jar loaders,
   defineClass/defineHiddenClass, class-file writer and runtime class tables;
-  full MethodHandles/VarHandle; reflection type mirrors and complete metadata
+  full VarHandle semantics; reflection type mirrors and complete metadata
   (getRecordComponents, getPermittedSubclasses, AnnotatedType, Parameter names,
   setAccessible); Proxy completeness; sun.misc.Unsafe and
   jdk.internal.misc.Unsafe; java.lang.instrument/Attach; JVMTI/JDWP/JDI;

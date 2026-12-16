@@ -4722,6 +4722,8 @@ int64_t jc_obj_toString(int64_t o) {
   if (strcmp(obj->klass->name, "java/util/Calendar") == 0 ||
       strcmp(obj->klass->name, "java/util/GregorianCalendar") == 0) return jc_calendar_toString(o);
   if (strcmp(obj->klass->name, "java/util/TimeZone") == 0) return jc_timezone_getID(o);
+  int64_t invoke_str = jc_invoke_object_toString(o);
+  if (invoke_str != 0) return invoke_str;
   // vtable slot 0 is reserved for toString.
   if (obj->klass->vtable_len > 0 && obj->klass->vtable && obj->klass->vtable[0]) {
     int64_t (*fn)(int64_t) = (int64_t (*)(int64_t))obj->klass->vtable[0];

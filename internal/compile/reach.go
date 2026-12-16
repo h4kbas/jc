@@ -330,6 +330,9 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				if strings.HasPrefix(intr.Sym, "jc_ser_") {
 					w.serialization = true
 				}
+				if isMethodHandleIntrinsic(intr.Sym) {
+					w.reflection = true
+				}
 				if strings.HasPrefix(intr.Sym, "jc_rb_") {
 					w.needsResources = true
 					w.reflection = true
@@ -500,6 +503,9 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						}
 						if strings.HasPrefix(intr.Sym, "jc_ser_") {
 							w.serialization = true
+						}
+						if isMethodHandleIntrinsic(intr.Sym) {
+							w.reflection = true
 						}
 						if strings.HasPrefix(intr.Sym, "jc_resource") ||
 							strings.HasPrefix(intr.Sym, "jc_class_resource") ||
@@ -901,6 +907,20 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						if plan, err := w.planConstantBootstrap(mi.Owner.CF, in.Idx); err == nil {
 							markConstantPlan(plan)
 						}
+					case classfile.TagMethodType:
+						w.StrID(mi.Owner.CF.Pool.MethodType(in.Idx))
+						for _, c := range mhRuntimeClasses {
+							w.mustClass(c)
+						}
+					case classfile.TagMethodHandle:
+						_, owner, name, desc := mi.Owner.CF.Pool.MethodHandle(in.Idx)
+						w.mustClass(owner)
+						w.StrID(name)
+						w.StrID(desc)
+						for _, c := range mhRuntimeClasses {
+							w.mustClass(c)
+						}
+						w.reflection = true
 					}
 				case classfile.OpInvokedynamic:
 					bsmIdx, _, _ := mi.Owner.CF.Pool.InvokeDynamic(in.Idx)
