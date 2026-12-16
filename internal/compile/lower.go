@@ -525,7 +525,7 @@ func (l *lowerer) emit(in classfile.Instr) error {
 		res := l.b.Load(pty, l.arrayPtr(arr, idx, kind, in.PC))
 		switch kind {
 		case 0:
-			res = l.b.Cast("zext", "i8", "i64", res)
+			res = l.b.Cast("sext", "i8", "i64", res)
 		case 1:
 			res = l.b.Cast("zext", "i16", "i64", res)
 		case 2:

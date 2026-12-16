@@ -59,6 +59,8 @@ func init() {
 		"java/util/regex/Matcher":                                     {Name: "java/util/regex/Matcher", Super: "java/lang/Object", Size: 16},
 		"java/math/BigDecimal":                                        {Name: "java/math/BigDecimal", Super: "java/lang/Number", Size: 16},
 		"java/math/BigInteger":                                        {Name: "java/math/BigInteger", Super: "java/lang/Number", Size: 16},
+		"java/math/MathContext":                                       {Name: "java/math/MathContext", Super: "java/lang/Object", Size: 16},
+		"java/math/RoundingMode":                                      {Name: "java/math/RoundingMode", Super: "java/lang/Object", Size: 16},
 		"java/io/File":                                                {Name: "java/io/File", Super: "java/lang/Object", Size: 16},
 		"java/io/InputStream":                                         {Name: "java/io/InputStream", Super: "java/lang/Object", Size: 16},
 		"java/io/FileInputStream":                                     {Name: "java/io/FileInputStream", Super: "java/io/InputStream", Size: 16},
@@ -442,8 +444,18 @@ func staticFieldIntrinsic(owner, name string) (kind string, ok bool) {
 		return "bigint_zero", true
 	case "java/math/BigInteger.ONE":
 		return "bigint_one", true
+	case "java/math/BigInteger.TWO":
+		return "bigint_two", true
 	case "java/math/BigInteger.TEN":
 		return "bigint_ten", true
+	case "java/math/MathContext.DECIMAL32":
+		return "mc_0", true
+	case "java/math/MathContext.DECIMAL64":
+		return "mc_1", true
+	case "java/math/MathContext.DECIMAL128":
+		return "mc_2", true
+	case "java/math/MathContext.UNLIMITED":
+		return "mc_3", true
 	case "java/time/format/DateTimeFormatter.ISO_LOCAL_DATE", "java/time/format/DateTimeFormatter.ISO_DATE":
 		return "dtf_date", true
 	case "java/time/format/DateTimeFormatter.ISO_LOCAL_TIME", "java/time/format/DateTimeFormatter.ISO_TIME":
@@ -486,22 +498,38 @@ func staticFieldIntrinsic(owner, name string) (kind string, ok bool) {
 		return "duration_zero", true
 	case "java/time/Instant.EPOCH":
 		return "instant_epoch", true
-	case "java/math/RoundingMode.UP", "java/math/BigDecimal.ROUND_UP":
+	case "java/math/BigDecimal.ROUND_UP":
 		return "rm0", true
-	case "java/math/RoundingMode.DOWN", "java/math/BigDecimal.ROUND_DOWN":
+	case "java/math/BigDecimal.ROUND_DOWN":
 		return "rm1", true
-	case "java/math/RoundingMode.CEILING", "java/math/BigDecimal.ROUND_CEILING":
+	case "java/math/BigDecimal.ROUND_CEILING":
 		return "rm2", true
-	case "java/math/RoundingMode.FLOOR", "java/math/BigDecimal.ROUND_FLOOR":
+	case "java/math/BigDecimal.ROUND_FLOOR":
 		return "rm3", true
-	case "java/math/RoundingMode.HALF_UP", "java/math/BigDecimal.ROUND_HALF_UP":
+	case "java/math/BigDecimal.ROUND_HALF_UP":
 		return "rm4", true
-	case "java/math/RoundingMode.HALF_DOWN", "java/math/BigDecimal.ROUND_HALF_DOWN":
+	case "java/math/BigDecimal.ROUND_HALF_DOWN":
 		return "rm5", true
-	case "java/math/RoundingMode.HALF_EVEN", "java/math/BigDecimal.ROUND_HALF_EVEN":
+	case "java/math/BigDecimal.ROUND_HALF_EVEN":
 		return "rm6", true
-	case "java/math/RoundingMode.UNNECESSARY", "java/math/BigDecimal.ROUND_UNNECESSARY":
+	case "java/math/BigDecimal.ROUND_UNNECESSARY":
 		return "rm7", true
+	case "java/math/RoundingMode.UP":
+		return "rmobj0", true
+	case "java/math/RoundingMode.DOWN":
+		return "rmobj1", true
+	case "java/math/RoundingMode.CEILING":
+		return "rmobj2", true
+	case "java/math/RoundingMode.FLOOR":
+		return "rmobj3", true
+	case "java/math/RoundingMode.HALF_UP":
+		return "rmobj4", true
+	case "java/math/RoundingMode.HALF_DOWN":
+		return "rmobj5", true
+	case "java/math/RoundingMode.HALF_EVEN":
+		return "rmobj6", true
+	case "java/math/RoundingMode.UNNECESSARY":
+		return "rmobj7", true
 	}
 	if owner == "java/time/Month" {
 		for i, n := range []string{"JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE",
@@ -1149,49 +1177,144 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/lang/Number", "shortValue", "()S", &Intrinsic{Sym: "jc_number_int", Ret: "i32", Params: []string{"i64"}, Instance: true})
 	add("java/lang/Number", "byteValue", "()B", &Intrinsic{Sym: "jc_number_int", Ret: "i32", Params: []string{"i64"}, Instance: true})
 
-	// BigInteger / BigDecimal (decimal digit strings; enough for JSON scale)
+	// BigInteger / BigDecimal / MathContext / RoundingMode
 	add("java/math/BigInteger", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_bigint_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/math/BigInteger", "<init>", "(Ljava/lang/String;I)V", &Intrinsic{Sym: "jc_bigint_init_radix", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true})
+	add("java/math/BigInteger", "<init>", "([B)V", &Intrinsic{Sym: "jc_bigint_init_bytes", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"[B"}})
+	add("java/math/BigInteger", "<init>", "(I[B)V", &Intrinsic{Sym: "jc_bigint_init_sign_bytes", Ret: "void", Params: []string{"i64", "i32", "i64"}, Instance: true, Requires: []string{"[B"}})
 	add("java/math/BigInteger", "valueOf", "(J)Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_valueOf", Ret: "i64", Params: []string{"i64"}})
 	add("java/math/BigInteger", "bitLength", "()I", &Intrinsic{Sym: "jc_bigint_bitLength", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigInteger", "bitCount", "()I", &Intrinsic{Sym: "jc_bigint_bitCount", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigInteger", "getLowestSetBit", "()I", &Intrinsic{Sym: "jc_bigint_getLowestSetBit", Ret: "i32", Params: []string{"i64"}, Instance: true})
 	add("java/math/BigInteger", "intValue", "()I", &Intrinsic{Sym: "jc_bigint_intValue", Ret: "i32", Params: []string{"i64"}, Instance: true})
 	add("java/math/BigInteger", "longValue", "()J", &Intrinsic{Sym: "jc_bigint_longValue", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigInteger", "shortValue", "()S", &Intrinsic{Sym: "jc_bigint_shortValue", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigInteger", "byteValue", "()B", &Intrinsic{Sym: "jc_bigint_byteValue", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigInteger", "doubleValue", "()D", &Intrinsic{Sym: "jc_bigint_doubleValue", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigInteger", "floatValue", "()F", &Intrinsic{Sym: "jc_bigint_floatValue", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("java/math/BigInteger", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_bigint_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigInteger", "toString", "(I)Ljava/lang/String;", &Intrinsic{Sym: "jc_bigint_toString_radix", Ret: "i64", Params: []string{"i64", "i32"}, Instance: true})
 	add("java/math/BigInteger", "add", "(Ljava/math/BigInteger;)Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_add", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/math/BigInteger", "subtract", "(Ljava/math/BigInteger;)Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_subtract", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/math/BigInteger", "multiply", "(Ljava/math/BigInteger;)Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_multiply", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/math/BigInteger", "divide", "(Ljava/math/BigInteger;)Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_divide", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
 	add("java/math/BigInteger", "remainder", "(Ljava/math/BigInteger;)Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_remainder", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
 	add("java/math/BigInteger", "mod", "(Ljava/math/BigInteger;)Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_mod", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigInteger", "divideAndRemainder", "(Ljava/math/BigInteger;)[Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_divideAndRemainder", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/ArithmeticException", "[Ljava/math/BigInteger;"}})
+	add("java/math/BigInteger", "pow", "(I)Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_pow", Ret: "i64", Params: []string{"i64", "i32"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigInteger", "gcd", "(Ljava/math/BigInteger;)Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_gcd", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/math/BigInteger", "negate", "()Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_negate", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("java/math/BigInteger", "abs", "()Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_abs", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("java/math/BigInteger", "signum", "()I", &Intrinsic{Sym: "jc_bigint_signum", Ret: "i32", Params: []string{"i64"}, Instance: true})
 	add("java/math/BigInteger", "compareTo", "(Ljava/math/BigInteger;)I", &Intrinsic{Sym: "jc_bigint_compareTo", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/math/BigInteger", "equals", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_bigint_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/math/BigInteger", "hashCode", "()I", &Intrinsic{Sym: "jc_bigint_hashCode", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigInteger", "modPow", "(Ljava/math/BigInteger;Ljava/math/BigInteger;)Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_modPow", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigInteger", "modInverse", "(Ljava/math/BigInteger;)Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_modInverse", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigInteger", "shiftLeft", "(I)Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_shiftLeft", Ret: "i64", Params: []string{"i64", "i32"}, Instance: true})
+	add("java/math/BigInteger", "shiftRight", "(I)Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_shiftRight", Ret: "i64", Params: []string{"i64", "i32"}, Instance: true})
+	add("java/math/BigInteger", "and", "(Ljava/math/BigInteger;)Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_and", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/math/BigInteger", "or", "(Ljava/math/BigInteger;)Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_or", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/math/BigInteger", "xor", "(Ljava/math/BigInteger;)Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_xor", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/math/BigInteger", "not", "()Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_not", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigInteger", "andNot", "(Ljava/math/BigInteger;)Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_andNot", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/math/BigInteger", "testBit", "(I)Z", &Intrinsic{Sym: "jc_bigint_testBit", Ret: "i32", Params: []string{"i64", "i32"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigInteger", "setBit", "(I)Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_setBit", Ret: "i64", Params: []string{"i64", "i32"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigInteger", "clearBit", "(I)Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_clearBit", Ret: "i64", Params: []string{"i64", "i32"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigInteger", "flipBit", "(I)Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_flipBit", Ret: "i64", Params: []string{"i64", "i32"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigInteger", "toByteArray", "()[B", &Intrinsic{Sym: "jc_bigint_toByteArray", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"[B"}})
+	add("java/math/BigInteger", "intValueExact", "()I", &Intrinsic{Sym: "jc_bigint_intValueExact", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigInteger", "longValueExact", "()J", &Intrinsic{Sym: "jc_bigint_longValueExact", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigInteger", "shortValueExact", "()S", &Intrinsic{Sym: "jc_bigint_shortValueExact", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigInteger", "byteValueExact", "()B", &Intrinsic{Sym: "jc_bigint_byteValueExact", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigInteger", "min", "(Ljava/math/BigInteger;Ljava/math/BigInteger;)Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_min", Ret: "i64", Params: []string{"i64", "i64"}})
+	add("java/math/BigInteger", "max", "(Ljava/math/BigInteger;Ljava/math/BigInteger;)Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigint_max", Ret: "i64", Params: []string{"i64", "i64"}})
+
 	add("java/math/BigDecimal", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_bigdec_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/math/BigDecimal", "<init>", "(Ljava/lang/String;Ljava/math/MathContext;)V", &Intrinsic{Sym: "jc_bigdec_init_mc", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true})
+	add("java/math/BigDecimal", "<init>", "(I)V", &Intrinsic{Sym: "jc_bigdec_set_long", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/math/BigDecimal", "<init>", "(J)V", &Intrinsic{Sym: "jc_bigdec_set_long", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/math/BigDecimal", "<init>", "(D)V", &Intrinsic{Sym: "jc_bigdec_init_double", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/math/BigDecimal", "<init>", "(Ljava/math/BigInteger;)V", &Intrinsic{Sym: "jc_bigdec_init_bigint", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/math/BigDecimal", "<init>", "(Ljava/math/BigInteger;I)V", &Intrinsic{Sym: "jc_bigdec_init_bigint_scale", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true})
+	add("java/math/BigDecimal", "<init>", "(Ljava/math/BigInteger;ILjava/math/MathContext;)V", &Intrinsic{Sym: "jc_bigdec_init_bigint_scale_mc", Ret: "void", Params: []string{"i64", "i64", "i32", "i64"}, Instance: true})
 	add("java/math/BigDecimal", "compareTo", "(Ljava/math/BigDecimal;)I", &Intrinsic{Sym: "jc_bigdec_compareTo", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/math/BigDecimal", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_bigdec_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigDecimal", "toPlainString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_bigdec_toPlainString", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigDecimal", "toEngineeringString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_bigdec_toEngineeringString", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("java/math/BigDecimal", "toBigInteger", "()Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigdec_toBigInteger", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigDecimal", "toBigIntegerExact", "()Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigdec_toBigIntegerExact", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
 	add("java/math/BigDecimal", "add", "(Ljava/math/BigDecimal;)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_add", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/math/BigDecimal", "add", "(Ljava/math/BigDecimal;Ljava/math/MathContext;)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_add_mc", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true})
 	add("java/math/BigDecimal", "subtract", "(Ljava/math/BigDecimal;)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_subtract", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/math/BigDecimal", "subtract", "(Ljava/math/BigDecimal;Ljava/math/MathContext;)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_subtract_mc", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true})
 	add("java/math/BigDecimal", "multiply", "(Ljava/math/BigDecimal;)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_multiply", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/math/BigDecimal", "multiply", "(Ljava/math/BigDecimal;Ljava/math/MathContext;)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_multiply_mc", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true})
 	add("java/math/BigDecimal", "negate", "()Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_negate", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigDecimal", "negate", "(Ljava/math/MathContext;)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_negate_mc", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/math/BigDecimal", "abs", "()Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_abs", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigDecimal", "abs", "(Ljava/math/MathContext;)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_abs_mc", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/math/BigDecimal", "plus", "()Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_plus", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigDecimal", "plus", "(Ljava/math/MathContext;)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_plus_mc", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/math/BigDecimal", "round", "(Ljava/math/MathContext;)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_round", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
 	add("java/math/BigDecimal", "signum", "()I", &Intrinsic{Sym: "jc_bigdec_signum", Ret: "i32", Params: []string{"i64"}, Instance: true})
 	add("java/math/BigDecimal", "scale", "()I", &Intrinsic{Sym: "jc_bigdec_scale", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigDecimal", "precision", "()I", &Intrinsic{Sym: "jc_bigdec_precision", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigDecimal", "unscaledValue", "()Ljava/math/BigInteger;", &Intrinsic{Sym: "jc_bigdec_unscaledValue", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigDecimal", "ulp", "()Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_ulp", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("java/math/BigDecimal", "setScale", "(I)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_setScale", Ret: "i64", Params: []string{"i64", "i32"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
 	add("java/math/BigDecimal", "setScale", "(II)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_setScale_mode", Ret: "i64", Params: []string{"i64", "i32", "i32"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
-	add("java/math/BigDecimal", "setScale", "(ILjava/math/RoundingMode;)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_setScale_mode", Ret: "i64", Params: []string{"i64", "i32", "i32"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigDecimal", "setScale", "(ILjava/math/RoundingMode;)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_setScale_rm", Ret: "i64", Params: []string{"i64", "i32", "i64"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
 	add("java/math/BigDecimal", "divide", "(Ljava/math/BigDecimal;II)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_divide", Ret: "i64", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
-	add("java/math/BigDecimal", "divide", "(Ljava/math/BigDecimal;ILjava/math/RoundingMode;)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_divide", Ret: "i64", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
-	add("java/math/BigDecimal", "divide", "(Ljava/math/BigDecimal;Ljava/math/RoundingMode;)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_divide_mode", Ret: "i64", Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigDecimal", "divide", "(Ljava/math/BigDecimal;ILjava/math/RoundingMode;)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_divide_rm_scale", Ret: "i64", Params: []string{"i64", "i64", "i32", "i64"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigDecimal", "divide", "(Ljava/math/BigDecimal;Ljava/math/RoundingMode;)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_divide_rm", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
 	add("java/math/BigDecimal", "divide", "(Ljava/math/BigDecimal;)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_divide_exact", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigDecimal", "divide", "(Ljava/math/BigDecimal;Ljava/math/MathContext;)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_divide_mc", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigDecimal", "divideToIntegralValue", "(Ljava/math/BigDecimal;)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_divideToIntegralValue", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigDecimal", "divideToIntegralValue", "(Ljava/math/BigDecimal;Ljava/math/MathContext;)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_divideToIntegralValue_mc", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigDecimal", "remainder", "(Ljava/math/BigDecimal;)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_remainder", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigDecimal", "remainder", "(Ljava/math/BigDecimal;Ljava/math/MathContext;)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_remainder_mc", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigDecimal", "divideAndRemainder", "(Ljava/math/BigDecimal;)[Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_divideAndRemainder", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/ArithmeticException", "[Ljava/math/BigDecimal;"}})
+	add("java/math/BigDecimal", "divideAndRemainder", "(Ljava/math/BigDecimal;Ljava/math/MathContext;)[Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_divideAndRemainder_mc", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: []string{"java/lang/ArithmeticException", "[Ljava/math/BigDecimal;"}})
+	add("java/math/BigDecimal", "pow", "(I)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_pow", Ret: "i64", Params: []string{"i64", "i32"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigDecimal", "pow", "(ILjava/math/MathContext;)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_pow_mc", Ret: "i64", Params: []string{"i64", "i32", "i64"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigDecimal", "sqrt", "(Ljava/math/MathContext;)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_sqrt", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigDecimal", "movePointLeft", "(I)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_movePointLeft", Ret: "i64", Params: []string{"i64", "i32"}, Instance: true})
+	add("java/math/BigDecimal", "movePointRight", "(I)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_movePointRight", Ret: "i64", Params: []string{"i64", "i32"}, Instance: true})
+	add("java/math/BigDecimal", "scaleByPowerOfTen", "(I)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_scaleByPowerOfTen", Ret: "i64", Params: []string{"i64", "i32"}, Instance: true})
+	add("java/math/BigDecimal", "stripTrailingZeros", "()Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_stripTrailingZeros", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("java/math/BigDecimal", "equals", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_bigdec_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/math/BigDecimal", "hashCode", "()I", &Intrinsic{Sym: "jc_bigdec_hashCode", Ret: "i32", Params: []string{"i64"}, Instance: true})
 	add("java/math/BigDecimal", "valueOf", "(J)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_valueOf", Ret: "i64", Params: []string{"i64"}})
+	add("java/math/BigDecimal", "valueOf", "(JI)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_valueOf_scale", Ret: "i64", Params: []string{"i64", "i32"}})
 	add("java/math/BigDecimal", "valueOf", "(D)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_valueOf_double", Ret: "i64", Params: []string{"i64"}})
-	add("java/math/BigDecimal", "<init>", "(J)V", &Intrinsic{Sym: "jc_bigdec_set_long", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
-	add("java/math/BigDecimal", "doubleValue", "()D", &Intrinsic{Sym: "jc_bigdec_double", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigDecimal", "doubleValue", "()D", &Intrinsic{Sym: "jc_bigdec_doubleValue", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigDecimal", "floatValue", "()F", &Intrinsic{Sym: "jc_bigdec_floatValue", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("java/math/BigDecimal", "intValue", "()I", &Intrinsic{Sym: "jc_bigdec_intValue", Ret: "i32", Params: []string{"i64"}, Instance: true})
 	add("java/math/BigDecimal", "longValue", "()J", &Intrinsic{Sym: "jc_bigdec_longValue", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigDecimal", "shortValue", "()S", &Intrinsic{Sym: "jc_bigdec_shortValue", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigDecimal", "byteValue", "()B", &Intrinsic{Sym: "jc_bigdec_byteValue", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/math/BigDecimal", "intValueExact", "()I", &Intrinsic{Sym: "jc_bigdec_intValueExact", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigDecimal", "longValueExact", "()J", &Intrinsic{Sym: "jc_bigdec_longValueExact", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigDecimal", "shortValueExact", "()S", &Intrinsic{Sym: "jc_bigdec_shortValueExact", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigDecimal", "byteValueExact", "()B", &Intrinsic{Sym: "jc_bigdec_byteValueExact", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: []string{"java/lang/ArithmeticException"}})
+	add("java/math/BigDecimal", "min", "(Ljava/math/BigDecimal;Ljava/math/BigDecimal;)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_min", Ret: "i64", Params: []string{"i64", "i64"}})
+	add("java/math/BigDecimal", "max", "(Ljava/math/BigDecimal;Ljava/math/BigDecimal;)Ljava/math/BigDecimal;", &Intrinsic{Sym: "jc_bigdec_max", Ret: "i64", Params: []string{"i64", "i64"}})
+
+	add("java/math/MathContext", "<init>", "(I)V", &Intrinsic{Sym: "jc_mathcontext_init_int", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Requires: []string{"java/lang/IllegalArgumentException"}})
+	add("java/math/MathContext", "<init>", "(ILjava/math/RoundingMode;)V", &Intrinsic{Sym: "jc_mathcontext_init_rm", Ret: "void", Params: []string{"i64", "i32", "i64"}, Instance: true, Requires: []string{"java/lang/IllegalArgumentException", "java/math/RoundingMode"}})
+	add("java/math/MathContext", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_mathcontext_init_str", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/IllegalArgumentException"}})
+	add("java/math/MathContext", "getPrecision", "()I", &Intrinsic{Sym: "jc_mathcontext_getPrecision", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/math/MathContext", "getRoundingMode", "()Ljava/math/RoundingMode;", &Intrinsic{Sym: "jc_mathcontext_getRoundingMode", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/math/RoundingMode"}})
+	add("java/math/MathContext", "equals", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_mathcontext_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/math/MathContext", "hashCode", "()I", &Intrinsic{Sym: "jc_mathcontext_hashCode", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/math/MathContext", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_mathcontext_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
+
+	add("java/math/RoundingMode", "valueOf", "(Ljava/lang/String;)Ljava/math/RoundingMode;", &Intrinsic{Sym: "jc_roundingmode_valueOf", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/lang/IllegalArgumentException"}})
+	add("java/math/RoundingMode", "values", "()[Ljava/math/RoundingMode;", &Intrinsic{Sym: "jc_roundingmode_values", Ret: "i64", Requires: []string{"[Ljava/math/RoundingMode;"}})
+	add("java/math/RoundingMode", "name", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_roundingmode_name", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/math/RoundingMode", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_roundingmode_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/math/RoundingMode", "ordinal", "()I", &Intrinsic{Sym: "jc_roundingmode_ordinal", Ret: "i32", Params: []string{"i64"}, Instance: true})
 
 	// Throwable
 	add(thr, "<init>", "()V", &Intrinsic{Sym: "jc_throwable_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Extra: []string{"i64 0"}})
@@ -3186,6 +3309,25 @@ func buildIntrinsics() map[string]*Intrinsic {
 		m[key].Self = true
 	}
 
+	// Every java.math operation can raise the standard runtime exceptions even
+	// when the program only catches a superclass.
+	for key, in := range m {
+		if strings.HasPrefix(key, "java/math/") {
+			for _, req := range []string{"java/lang/ArithmeticException", "java/lang/NumberFormatException",
+				"java/lang/IllegalArgumentException", "java/lang/NullPointerException"} {
+				found := false
+				for _, have := range in.Requires {
+					if have == req {
+						found = true
+						break
+					}
+				}
+				if !found {
+					in.Requires = append(in.Requires, req)
+				}
+			}
+		}
+	}
 	return m
 }
 
