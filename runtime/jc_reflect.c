@@ -888,6 +888,8 @@ int32_t jc_member_kind(int64_t member) {
 
 const char *jc_member_name_c(int64_t member) { return member_of(member)->name; }
 
+const char *jc_member_desc_c(int64_t member) { return member_of(member)->desc; }
+
 int64_t jc_reflect_member_name(int64_t member) {
   jc_member *m = member_of(member);
   if (m->kind == 1) {

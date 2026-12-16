@@ -102,7 +102,12 @@ func (w *World) Reachable(entry *MethodInfo) error {
 					w.mustClass(req)
 				}
 				hookCollectionIntrinsic(intr.Sym)
-				if strings.HasPrefix(intr.Sym, "jc_reflect_") {
+				if strings.HasPrefix(intr.Sym, "jc_reflect_") ||
+					strings.HasPrefix(intr.Sym, "jc_class_getAnnotation") ||
+					strings.HasPrefix(intr.Sym, "jc_class_getAnnotated") ||
+					strings.HasPrefix(intr.Sym, "jc_member_getAnnotation") ||
+					strings.HasPrefix(intr.Sym, "jc_member_getAnnotated") ||
+					strings.HasPrefix(intr.Sym, "jc_annotated_") {
 					w.reflection = true
 				}
 				if strings.HasPrefix(intr.Sym, "jc_ser_") {
@@ -148,6 +153,11 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 	}
 
+	if len(w.annoEnumClasses) > 0 {
+		for _, en := range w.annoEnumClasses {
+			addInit(en)
+		}
+	}
 	add(entry)
 	if entry != nil {
 		addInit(entry.Owner)
@@ -302,7 +312,15 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							strings.HasPrefix(intr.Sym, "jc_class_getAnnotations") ||
 							strings.HasPrefix(intr.Sym, "jc_member_getAnnotation") ||
 							strings.HasPrefix(intr.Sym, "jc_member_isAnnotationPresent") ||
-							strings.HasPrefix(intr.Sym, "jc_member_getAnnotations") {
+							strings.HasPrefix(intr.Sym, "jc_member_getAnnotations") ||
+							strings.HasPrefix(intr.Sym, "jc_class_getAnnotated") ||
+							strings.HasPrefix(intr.Sym, "jc_member_getAnnotated") ||
+							strings.HasPrefix(intr.Sym, "jc_annotated_") ||
+							strings.HasPrefix(intr.Sym, "jc_type_") ||
+							strings.HasPrefix(intr.Sym, "jc_parameterized_") ||
+							strings.HasPrefix(intr.Sym, "jc_wildcard_") ||
+							strings.HasPrefix(intr.Sym, "jc_generic_array_") ||
+							strings.HasPrefix(intr.Sym, "jc_typevar_") {
 							w.reflection = true
 						}
 						if intr.Sym == "jc_proxy_new_instance" || intr.Sym == "jc_proxy_new" {
