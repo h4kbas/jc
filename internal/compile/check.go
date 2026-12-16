@@ -85,6 +85,26 @@ func (w *World) Check() *CheckResult {
 		}
 		addDep(dependencyForIssue(issue))
 	}
+	var missingClasses []string
+	for _, name := range w.Order {
+		if ci := w.Classes[name]; ci != nil && ci.Missing {
+			missingClasses = append(missingClasses, name)
+			res.Buildable = false
+		}
+	}
+	if len(missingClasses) > 0 {
+		hasClassDep := map[string]bool{}
+		for _, d := range res.UnsupportedDependencies {
+			if d.Kind == "class" {
+				hasClassDep[d.Name] = true
+			}
+		}
+		for _, name := range missingClasses {
+			if !hasClassDep[name] {
+				addDep(Dependency{Kind: "class", Name: name, Reason: "class not found on classpath"})
+			}
+		}
+	}
 	if err != nil {
 		res.Error = err.Error()
 		res.Buildable = false
@@ -164,13 +184,17 @@ func (w *World) scanUnsupportedDependencies() []Dependency {
 				return
 			}
 		}
+		if ci := w.Classes[name]; ci != nil && ci.CF != nil {
+			return
+		}
+		if ci := w.Classes[name]; ci != nil && ci.Missing {
+			add("class", name, usedBy, "class not found on classpath")
+			return
+		}
 		if !isJdkClass(name) {
 			return
 		}
 		if _, ok := builtinClass(name); ok {
-			return
-		}
-		if ci := w.Classes[name]; ci != nil && ci.CF != nil {
 			return
 		}
 		add("class", name, usedBy, reason)

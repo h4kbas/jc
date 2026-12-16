@@ -22,8 +22,12 @@ func (w *World) EmitResources(m *llvm.Module) (string, int) {
 		if i > 0 {
 			sb.WriteString(", ")
 		}
-		fmt.Fprintf(&sb, "%%jc_resource { ptr @raw.%d, ptr @jc_resdata.%d, i32 %d }",
-			w.RawID(r.Name), i, len(r.Data))
+		urlRef := "ptr null"
+		if r.URL != "" {
+			urlRef = fmt.Sprintf("ptr @raw.%d", w.RawID(r.URL))
+		}
+		fmt.Fprintf(&sb, "%%jc_resource { ptr @raw.%d, ptr @jc_resdata.%d, i32 %d, %s }",
+			w.RawID(r.Name), i, len(r.Data), urlRef)
 	}
 	sb.WriteString("]")
 	m.AddGlobal(sb.String())
