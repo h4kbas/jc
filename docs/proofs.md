@@ -612,15 +612,22 @@ unmarked=true present=false
 field=field level=9 present=true
 ```
 
-The compiler parses `RuntimeVisibleAnnotations` on classes, methods and fields,
-loads the annotation interfaces, and generates one synthetic implementation per
-annotation type with a field per element and field-returning accessors plus
-`annotationType()`. A factory per occurrence fills the instance with declared
-values or the `AnnotationDefault` fallback (strings, primitives, `Class`
-constants and enum names; arrays and nested annotations are skipped). The
-runtime table maps `(kind, owner, member, annotation class)` to the factory and
-backs `getAnnotation`/`isAnnotationPresent`/`getAnnotations`.
-`TestCorpus/AnnotationBasics` compares with HotSpot.
+The compiler parses `RuntimeVisibleAnnotations`, `RuntimeInvisibleAnnotations`
+and both type-annotation attributes on classes, fields and methods, tracks the
+annotation type's `@Retention` (defaulting to CLASS) and `@Repeatable`
+container in metadata, and generates one synthetic implementation per annotation
+type with a field per element, field-returning accessors and `annotationType()`.
+A factory per occurrence fills the instance with declared values or the
+`AnnotationDefault` fallback, including primitives, strings, classes, enum
+constants, arrays and nested annotations. The runtime table records declaration
+and type-use entries with retention, target/type-path keys, and filters
+reflection to RUNTIME entries; `getAnnotationsByType` expands repeatable
+containers. Generic signatures are lowered into a type-node graph backing
+`AnnotatedType`, `AnnotatedArrayType`, `AnnotatedParameterizedType`,
+`AnnotatedTypeVariable` and `AnnotatedWildcardType` reflection on classes,
+fields, method/constructor parameters, return types, receivers, throws clauses
+and supertypes. `TestCorpus/AnnotationBasics` and
+`TestCorpus/AnnotationAdvanced` compare with HotSpot.
 
 ## HTTP client and InetAddress (W6)
 
@@ -1339,6 +1346,48 @@ strips a shared prefix (empty path when equal), `Stream.reduce(identity,
 BinaryOperator)` dispatches through a new `BinaryOperator` interface, and
 `Throwable.addSuppressed`/`getSuppressed` track suppressed exceptions in order, so try-with-resources close order matches HotSpot (`TestCorpus/SuppressedExceptions`).
 `TestCorpus/NioFiles` compares with HotSpot.
+
+## Filesystem semantics, attributes and watch service (W3)
+
+```
+$ ./build/jc build -o fsem testdata/corpus/FilesystemSemantics.java && ./fsem
+norm=a/c normUp=../b rel=../c/d
+parts=/,c,/a/b,3,b,b/c
+match=true,true,a/b/c,a/b/d,true
+caseEq=false globCase=false
+glob=true,false
+globDir=false,true,true
+brace=true,true,false
+separators=/,:,/
+copyMove=hello,false,true
+basic=5,true,false,false,false,true,basic,5,1000000000000,2000,1000000000
+posix=rw-------,rw-------,rw-------,true,true
+dosSupported=true
+dos=false,false,false,false
+dosSet=true,true,true,true
+dosReset=false,false
+dosAttr=true
+createDirs=java.nio.file.FileSystemException
+attr=5,rw-------
+link=true,sub/data.txt,true,true,true,false,hello,data.txt
+linkAttrs=true,false
+hidden=true,false
+uri=file,data.txt
+watchCreate=true,true,true
+watchDelete=true
+deleted=true done
+```
+
+`testdata/corpus/FilesystemSemantics.java` covers OS path normalization,
+relativization and case sensitivity (`Path` equality and glob matching),
+glob `**`, brace alternation and directory-aware `PathMatcher` behavior,
+POSIX permissions and `FileTime`, POSIX/DOS attributes including DOS setters
+and `setAttribute` where the host provider supports DOS views (Linux and
+Windows; macOS rejects them like HotSpot), `Files.createDirectories` error
+types, symbolic links with `LinkOption.NOFOLLOW_LINKS`, `Files.copy`/`move`
+options, attribute views, and polling `WatchService` create/delete events.
+`TestCorpus/FilesystemSemantics` requires byte-identical output with HotSpot
+on the host platform.
 
 ## Reflection types and arrays (W5)
 

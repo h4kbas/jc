@@ -138,9 +138,11 @@ type World struct {
 	// icSeq numbers per-call-site inline cache globals.
 	icSeq int
 	// Runtime annotation metadata collected from class files.
-	annoClasses    map[string]*annoInstance
-	annoEntities   []*annoEntity
-	hasAnnotations bool
+	annoClasses      map[string]*annoInstance
+	annoEntities     []*annoEntity
+	typeAnnoEntities []typeAnnoEntity
+	annoEnumClasses  []*ClassInfo
+	hasAnnotations   bool
 	// Escape-analysis summaries for reachable bytecode methods, keyed by
 	// method symbol (see escape.go).
 	escSummaries map[string]*escSummary
@@ -314,6 +316,7 @@ func (w *World) Load(main string) error {
 	w.annoClasses = map[string]*annoInstance{}
 	w.markSubclasses()
 	w.collectAnnotations()
+	w.ensureAnnotatedTypeClasses()
 	w.proxyUsed = w.usesProxy()
 	if w.proxyUsed {
 		w.buildProxyClass()
