@@ -244,6 +244,8 @@ var builtinIfaces = map[string][]string{
 	"java/lang/reflect/Field":                       {"java/lang/reflect/Member"},
 	"java/io/Closeable":                             {"java/lang/AutoCloseable"},
 	"java/sql/NClob":                                {"java/sql/Clob"},
+	"java/lang/reflect/Parameter":                   {"java/lang/reflect/AnnotatedElement"},
+	"java/lang/reflect/RecordComponent":             {"java/lang/reflect/AnnotatedElement"},
 }
 
 func (w *World) referencesResourceBundle() bool {

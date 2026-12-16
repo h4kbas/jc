@@ -18,11 +18,11 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 		return nil, err
 	}
 	w.allocSpecs = map[string]*allocSpec{}
-	mod.AddType("%jc_class = type { ptr, ptr, i32, i32, i32, i32, ptr, ptr, ptr, i32, i32, ptr, ptr, i32, i32, ptr, ptr, i64, i32, i32, i32, i32, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, ptr, i32, i32 }")
+	mod.AddType("%jc_class = type { ptr, ptr, i32, i32, i32, i32, ptr, ptr, ptr, i32, i32, ptr, ptr, i32, i32, ptr, ptr, i64, i32, i32, i32, i32, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, ptr, i32, i32, ptr, i32, i32 }")
 	mod.AddType("%jc_iface_method = type { ptr, ptr, ptr }")
 	mod.AddType("%jc_iface_map = type { ptr, i32, i32, ptr }")
 	mod.AddType("%jc_run_entry = type { ptr, ptr }")
-	mod.AddType("%jc_reflect_method = type { ptr, ptr, ptr, i32, i32, i32 }")
+	mod.AddType("%jc_reflect_method = type { ptr, ptr, ptr, i32, i32, i32, i32, ptr, ptr, i32, i32 }")
 	mod.AddType("%jc_reflect_field = type { ptr, ptr, i64, i32, i32 }")
 	mod.AddType("%jc_reflect_class = type { ptr, ptr, i32, ptr, i32, ptr }")
 	mod.AddType("%jc_serial_field = type { ptr, ptr, i32, i32 }")
@@ -34,6 +34,7 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 	mod.AddType("%jc_anno_type = type { ptr, ptr, ptr, i32, i32, i32, i32, ptr }")
 	mod.AddType("%jc_type_node = type { i32, i32, ptr, ptr, ptr, i32, i32, i32, i32, i32, i32 }")
 	mod.AddType("%jc_annotated_root = type { ptr, ptr, ptr, i32, i32, ptr }")
+	mod.AddType("%jc_record_component = type { ptr, ptr, ptr }")
 	mod.AddType("%jc_switch_label = type { i32, i32, ptr }")
 
 	// Method bodies first: lowering discovers string and raw-string constants.
@@ -1758,6 +1759,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_annotated_array_getComponent", "i64", []string{"i64"}},
 		{"jc_annotated_param_getArgs", "i64", []string{"i64"}},
 		{"jc_annotated_param_getOwner", "i64", []string{"i64"}},
+		{"jc_annotated_type_getOwner", "i64", []string{"i64"}},
 		{"jc_annotated_typevar_getBounds", "i64", []string{"i64"}},
 		{"jc_annotated_wildcard_getLower", "i64", []string{"i64"}},
 		{"jc_annotated_wildcard_getUpper", "i64", []string{"i64"}},
@@ -1772,6 +1774,9 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_typevar_getName", "i64", []string{"i64"}},
 		{"jc_typevar_getBounds", "i64", []string{"i64"}},
 		{"jc_typevar_getGenericDeclaration", "i64", []string{"i64"}},
+		{"jc_typevar_getAnnotatedBounds", "i64", []string{"i64"}},
+		{"jc_type_equals", "i32", []string{"i64", "i64"}},
+		{"jc_type_hashCode", "i32", []string{"i64"}},
 
 		{"jc_register_proxy_methods", "void", []string{"ptr", "i32"}},
 		{"jc_proxy_new", "i64", []string{"i64"}},
@@ -2219,6 +2224,31 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_reflect_member_type", "i64", []string{"i64"}},
 		{"jc_reflect_member_params", "i64", []string{"i64"}},
 		{"jc_reflect_member_param_count", "i32", []string{"i64"}},
+		{"jc_reflect_member_getParameters", "i64", []string{"i64"}},
+		{"jc_reflect_member_getParameterAnnotations", "i64", []string{"i64"}},
+		{"jc_reflect_parameter_getName", "i64", []string{"i64"}},
+		{"jc_reflect_parameter_isNamePresent", "i32", []string{"i64"}},
+		{"jc_reflect_parameter_getModifiers", "i32", []string{"i64"}},
+		{"jc_reflect_parameter_isImplicit", "i32", []string{"i64"}},
+		{"jc_reflect_parameter_isSynthetic", "i32", []string{"i64"}},
+		{"jc_reflect_parameter_isVarArgs", "i32", []string{"i64"}},
+		{"jc_reflect_parameter_getDeclaringExecutable", "i64", []string{"i64"}},
+		{"jc_reflect_parameter_getType", "i64", []string{"i64"}},
+		{"jc_reflect_parameter_getParameterizedType", "i64", []string{"i64"}},
+		{"jc_reflect_parameter_getAnnotatedType", "i64", []string{"i64"}},
+		{"jc_reflect_parameter_toString", "i64", []string{"i64"}},
+		{"jc_reflect_parameter_equals", "i32", []string{"i64", "i64"}},
+		{"jc_reflect_parameter_hashCode", "i32", []string{"i64"}},
+		{"jc_reflect_class_isRecord", "i32", []string{"i64"}},
+		{"jc_reflect_class_getRecordComponents", "i64", []string{"i64"}},
+		{"jc_reflect_record_component_getName", "i64", []string{"i64"}},
+		{"jc_reflect_record_component_getType", "i64", []string{"i64"}},
+		{"jc_reflect_record_component_getGenericSignature", "i64", []string{"i64"}},
+		{"jc_reflect_record_component_getGenericType", "i64", []string{"i64"}},
+		{"jc_reflect_record_component_getAnnotatedType", "i64", []string{"i64"}},
+		{"jc_reflect_record_component_getAccessor", "i64", []string{"i64"}},
+		{"jc_reflect_record_component_getDeclaringRecord", "i64", []string{"i64"}},
+		{"jc_reflect_record_component_toString", "i64", []string{"i64"}},
 		{"jc_reflect_getEnclosingMethod", "i64", []string{"i64"}},
 		{"jc_reflect_getEnclosingConstructor", "i64", []string{"i64"}},
 		{"jc_reflect_member_isBridge", "i32", []string{"i64"}},
@@ -2227,6 +2257,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_reflect_member_isDefault", "i32", []string{"i64"}},
 		{"jc_reflect_member_isEnumConstant", "i32", []string{"i64"}},
 		{"jc_reflect_setAccessible", "void", []string{"i64", "i32"}},
+		{"jc_reflect_setAccessible_array", "void", []string{"i64", "i32"}},
 		{"jc_reflect_isAccessible", "i32", []string{"i64"}},
 		{"jc_reflect_trySetAccessible", "i32", []string{"i64"}},
 		{"jc_reflect_method_invoke_caller", "i64", []string{"i64", "i64", "i64", "ptr"}},
@@ -3861,6 +3892,8 @@ func (w *World) classIndex() map[string]int {
 	return idx
 }
 
+func recordComponentsSym(name string) string { return "RC_" + mangle(name) }
+
 func (w *World) emitClassMeta(m *llvm.Module) {
 	idx := w.classIndex()
 	for _, name := range w.Order {
@@ -4073,10 +4106,32 @@ func (w *World) emitClassMeta(m *llvm.Module) {
 					declaredClassesSym(name), len(entries), strings.Join(entries, ", ")))
 			}
 		}
-		m.AddGlobal(fmt.Sprintf("@%s = internal global %%jc_class { ptr %s, %s, i32 %d, i32 %d, i32 %d, i32 %d, %s, %s, %s, i32 %d, i32 0, %s, %s, i32 %d, i32 0, %s, %s, i64 %d, i32 %d, i32 %d, i32 %d, i32 0, %s, %s, %s, %s, %s, %s, %s, i32 %d, i32 0, %s, i32 %d, i32 0 }",
+		recordComponents := "ptr null"
+		recordComponentCount := 0
+		hasRecord := 0
+		if ci.CF != nil && ci.CF.HasRecord {
+			hasRecord = 1
+			if len(ci.CF.RecordComponents) > 0 {
+				recordComponents = "ptr @" + recordComponentsSym(name)
+				recordComponentCount = len(ci.CF.RecordComponents)
+				var parts []string
+				for _, rc := range ci.CF.RecordComponents {
+					sig := "ptr null"
+					if rc.Signature != "" {
+						sig = rawName(rc.Signature)
+					}
+					parts = append(parts, fmt.Sprintf("%%jc_record_component { %s, %s, %s }",
+						rawName(rc.Name), rawName(rc.Descriptor), sig))
+				}
+				m.AddGlobal(fmt.Sprintf("@%s = internal global [%d x %%jc_record_component] [%s]",
+					recordComponentsSym(name), len(parts), strings.Join(parts, ", ")))
+			}
+		}
+		m.AddGlobal(fmt.Sprintf("@%s = internal global %%jc_class { ptr %s, %s, i32 %d, i32 %d, i32 %d, i32 %d, %s, %s, %s, i32 %d, i32 0, %s, %s, i32 %d, i32 0, %s, %s, i64 %d, i32 %d, i32 %d, i32 %d, i32 0, %s, %s, %s, %s, %s, %s, %s, i32 %d, i32 0, %s, i32 %d, i32 0, %s, i32 %d, i32 %d }",
 			classSym(name), nameRef, super, kind, size, vtLen, classFlags, vt, comp, ifaces, ifCount, fin, permitted, permittedCount, initRef, fillSt,
 			ci.Hash, accessFlags, hasInner, hasEnclosingMethod, innerName, outerClass, enclosingClass, enclosingMethod, enclosingDesc, nestHost,
-			nestMembers, nestMemberCount, declaredClasses, declaredClassCount))
+			nestMembers, nestMemberCount, declaredClasses, declaredClassCount,
+			recordComponents, recordComponentCount, hasRecord))
 	}
 }
 

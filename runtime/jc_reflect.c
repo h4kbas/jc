@@ -12,6 +12,11 @@ typedef struct jc_reflect_method {
   int32_t access;
   int32_t pcount; /* arguments passed through the ABI, receiver included */
   int32_t ctor;
+  int32_t _pad;
+  const char *const *param_names; /* MethodParameters names, or NULL */
+  const int32_t *param_access;    /* MethodParameters flags, or NULL */
+  int32_t param_count;
+  int32_t _pad2;
 } jc_reflect_method;
 
 typedef struct jc_reflect_field {
@@ -42,6 +47,11 @@ typedef struct jc_member {
   void *fn;
   int64_t addr;
   int32_t accessible;
+  int32_t _pad;
+  const char *const *param_names;
+  const int32_t *param_access;
+  int32_t param_count;
+  int32_t _pad2;
 } jc_member;
 
 static const jc_reflect_class *g_classes;
@@ -140,6 +150,7 @@ static jc_member *member_of(int64_t o) {
 
 static int64_t make_method(const jc_reflect_class *rc, const jc_reflect_method *rm) {
   jc_member *m = (jc_member *)GC_MALLOC(sizeof(jc_member));
+  memset(m, 0, sizeof *m);
   m->accessible = 0;
   m->kind = rm->ctor ? 1 : 0;
   m->access = rm->access;
@@ -150,11 +161,15 @@ static int64_t make_method(const jc_reflect_class *rc, const jc_reflect_method *
   m->desc = rm->desc;
   m->fn = rm->fn;
   m->addr = 0;
+  m->param_names = rm->param_names;
+  m->param_access = rm->param_access;
+  m->param_count = rm->param_count;
   return member_new(rm->ctor ? "java/lang/reflect/Constructor" : "java/lang/reflect/Method", m);
 }
 
 static int64_t make_field(const jc_reflect_class *rc, const jc_reflect_field *rf) {
   jc_member *m = (jc_member *)GC_MALLOC(sizeof(jc_member));
+  memset(m, 0, sizeof *m);
   m->accessible = 0;
   m->kind = 2;
   m->access = rf->access;
@@ -272,6 +287,20 @@ static int64_t find_method(jc_class *cls, const char *name, int32_t nargs, int32
       }
     }
     if (!supers) break;
+  }
+  return 0;
+}
+
+int64_t jc_reflect_member_by_desc(int64_t cls, const char *name, const char *desc) {
+  if (cls == 0 || name == NULL || desc == NULL) return 0;
+  jc_class *c = (jc_class *)(intptr_t)cls;
+  const jc_reflect_class *rc = find_class(c);
+  if (rc == NULL) return 0;
+  for (int32_t i = 0; i < rc->mcount; i++) {
+    const jc_reflect_method *rm = &rc->methods[i];
+    if (strcmp(rm->name, name) != 0) continue;
+    if (strcmp(rm->desc, desc) != 0) continue;
+    return make_method(rc, rm);
   }
   return 0;
 }
@@ -1055,6 +1084,261 @@ int32_t jc_reflect_member_param_count(int64_t member) {
   return count;
 }
 
+static jc_parameter_impl *parameter_of(int64_t o) {
+  if (o == 0) jc_throw_null();
+  return (jc_parameter_impl *)(intptr_t)o;
+}
+
+static const char *parameter_real_name(jc_member *m, int32_t i) {
+  if (m == NULL || m->param_names == NULL) return NULL;
+  if (i < 0 || i >= m->param_count) return NULL;
+  const char *n = m->param_names[i];
+  if (n == NULL || n[0] == '\0') return NULL;
+  return n;
+}
+
+static int32_t parameter_access_flags(jc_member *m, int32_t i) {
+  if (m == NULL || m->param_access == NULL || i < 0 || i >= m->param_count) return 0;
+  return m->param_access[i];
+}
+
+int64_t jc_reflect_member_getParameters(int64_t member) {
+  if (member == 0) jc_throw_null();
+  jc_member *m = member_of(member);
+  int32_t count = jc_reflect_member_param_count(member);
+  jc_class *arrk = jc_class_for_name("[Ljava/lang/reflect/Parameter;");
+  if (arrk == NULL) arrk = jc_class_for_name("[Ljava/lang/Object;");
+  jc_array *a = (jc_array *)jc_newarray(arrk, count, 8);
+  jc_class *pk = jc_class_for_name("java/lang/reflect/Parameter");
+  for (int32_t i = 0; i < count; i++) {
+    jc_parameter_impl *p = (jc_parameter_impl *)jc_alloc(pk);
+    p->member = member;
+    p->index = i;
+    p->_pad = 0;
+    *(int64_t *)(a->data + (size_t)i * 8) = (int64_t)(intptr_t)p;
+  }
+  (void)m;
+  return (int64_t)(intptr_t)a;
+}
+
+int64_t jc_reflect_parameter_getName(int64_t param) {
+  jc_parameter_impl *p = parameter_of(param);
+  jc_member *m = member_of(p->member);
+  const char *n = parameter_real_name(m, p->index);
+  if (n != NULL) return str_new(n);
+  char buf[32];
+  snprintf(buf, sizeof buf, "arg%d", p->index);
+  return str_new(buf);
+}
+
+int32_t jc_reflect_parameter_isNamePresent(int64_t param) {
+  jc_parameter_impl *p = parameter_of(param);
+  return parameter_real_name(member_of(p->member), p->index) != NULL;
+}
+
+int32_t jc_reflect_parameter_getModifiers(int64_t param) {
+  jc_parameter_impl *p = parameter_of(param);
+  return parameter_access_flags(member_of(p->member), p->index);
+}
+
+int32_t jc_reflect_parameter_isImplicit(int64_t param) {
+  return (jc_reflect_parameter_getModifiers(param) & 0x8000) != 0;
+}
+
+int32_t jc_reflect_parameter_isSynthetic(int64_t param) {
+  return (jc_reflect_parameter_getModifiers(param) & 0x1000) != 0;
+}
+
+int32_t jc_reflect_parameter_isVarArgs(int64_t param) {
+  jc_parameter_impl *p = parameter_of(param);
+  jc_member *m = member_of(p->member);
+  int32_t n = jc_reflect_member_param_count(p->member);
+  return (m->access & 0x0080) != 0 && p->index == n - 1;
+}
+
+int64_t jc_reflect_parameter_getDeclaringExecutable(int64_t param) {
+  return parameter_of(param)->member;
+}
+
+int64_t jc_reflect_parameter_getType(int64_t param) {
+  jc_parameter_impl *p = parameter_of(param);
+  int64_t arr = jc_reflect_member_params(p->member);
+  jc_array *a = (jc_array *)(intptr_t)arr;
+  if (p->index < 0 || p->index >= a->length) return 0;
+  return *(int64_t *)(a->data + (size_t)p->index * 8);
+}
+
+int64_t jc_reflect_parameter_getParameterizedType(int64_t param) {
+  jc_parameter_impl *p = parameter_of(param);
+  int64_t arr = jc_member_getGenericParameterTypes(p->member);
+  jc_array *a = (jc_array *)(intptr_t)arr;
+  if (p->index < 0 || p->index >= a->length) return 0;
+  return *(int64_t *)(a->data + (size_t)p->index * 8);
+}
+
+int64_t jc_reflect_parameter_getAnnotatedType(int64_t param) {
+  jc_parameter_impl *p = parameter_of(param);
+  int64_t arr = jc_member_getAnnotatedParameterTypes(p->member);
+  jc_array *a = (jc_array *)(intptr_t)arr;
+  if (p->index < 0 || p->index >= a->length) return 0;
+  return *(int64_t *)(a->data + (size_t)p->index * 8);
+}
+
+static const char *java_modifier_string(int32_t mod, char *buf, size_t cap) {
+  static const struct { int32_t bit; const char *name; } flags[] = {
+    {0x0001, "public"}, {0x0004, "protected"}, {0x0002, "private"},
+    {0x0400, "abstract"}, {0x0008, "static"}, {0x0010, "final"},
+    {0x0080, "transient"}, {0x0040, "volatile"}, {0x0020, "synchronized"},
+    {0x0100, "native"}, {0x0800, "strictfp"},
+  };
+  size_t n = 0;
+  buf[0] = 0;
+  for (size_t i = 0; i < sizeof flags / sizeof flags[0]; i++) {
+    if ((mod & flags[i].bit) == 0) continue;
+    if (n > 0 && n + 1 < cap) buf[n++] = ' ';
+    const char *s = flags[i].name;
+    for (size_t j = 0; s[j] && n + 1 < cap; j++) buf[n++] = s[j];
+  }
+  buf[n] = 0;
+  return buf;
+}
+
+int64_t jc_reflect_parameter_toString(int64_t param) {
+  jc_parameter_impl *p = parameter_of(param);
+  int64_t name = jc_reflect_parameter_getName(param);
+  int64_t type = jc_reflect_parameter_getParameterizedType(param);
+  int64_t tname = jc_type_getTypeName(type);
+  char *tn = to_utf8(tname);
+  char *nm = to_utf8(name);
+  char modbuf[128];
+  const char *modstr = java_modifier_string(jc_reflect_parameter_getModifiers(param), modbuf, sizeof modbuf);
+  char typebuf[1024];
+  snprintf(typebuf, sizeof typebuf, "%s", tn ? tn : "");
+  if (jc_reflect_parameter_isVarArgs(param)) {
+    size_t tl = strlen(typebuf);
+    if (tl >= 2 && strcmp(typebuf + tl - 2, "[]") == 0) {
+      typebuf[tl - 2] = '.'; typebuf[tl - 1] = '.';
+      typebuf[tl] = '.'; typebuf[tl + 1] = '\0';
+    }
+  }
+  char buf[1024];
+  if (jc_reflect_parameter_getModifiers(param) != 0) {
+    snprintf(buf, sizeof buf, "%s %s %s", modstr, typebuf, nm ? nm : "");
+  } else {
+    snprintf(buf, sizeof buf, "%s %s", typebuf, nm ? nm : "");
+  }
+  return str_new(buf);
+}
+
+static int same_member(jc_member *a, jc_member *b) {
+  if (a == b) return 1;
+  if (a == NULL || b == NULL) return 0;
+  if (a->kind != b->kind) return 0;
+  if (a->name == NULL || b->name == NULL || strcmp(a->name, b->name) != 0) return 0;
+  if (a->desc == NULL || b->desc == NULL || strcmp(a->desc, b->desc) != 0) return 0;
+  if (a->cls == b->cls) return 1;
+  if (a->cls == NULL || b->cls == NULL) return 0;
+  return strcmp(a->cls->name, b->cls->name) == 0;
+}
+
+int32_t jc_reflect_parameter_equals(int64_t a, int64_t b) {
+  if (a == b) return 1;
+  if (a == 0 || b == 0) return 0;
+  jc_class *ka = jc_class_of(a);
+  jc_class *kb = jc_class_of(b);
+  if (ka == NULL || kb == NULL) return 0;
+  if (strcmp(ka->name, "java/lang/reflect/Parameter") != 0 ||
+      strcmp(kb->name, "java/lang/reflect/Parameter") != 0) return 0;
+  jc_parameter_impl *pa = (jc_parameter_impl *)(intptr_t)a;
+  jc_parameter_impl *pb = (jc_parameter_impl *)(intptr_t)b;
+  if (pa->index != pb->index) return 0;
+  return same_member(member_of(pa->member), member_of(pb->member));
+}
+
+int32_t jc_reflect_parameter_hashCode(int64_t param) {
+  jc_parameter_impl *p = parameter_of(param);
+  jc_member *m = member_of(p->member);
+  uint32_t h = (uint32_t)p->index * 31u;
+  if (m->desc != NULL) {
+    for (const char *s = m->desc; *s; s++) h = h * 31u + (uint8_t)*s;
+  }
+  if (m->cls != NULL && m->cls->name != NULL) {
+    for (const char *s = m->cls->name; *s; s++) h = h * 31u + (uint8_t)*s;
+  }
+  return (int32_t)h;
+}
+
+static jc_record_component_impl *record_component_of(int64_t o) {
+  if (o == 0) jc_throw_null();
+  return (jc_record_component_impl *)(intptr_t)o;
+}
+
+int32_t jc_reflect_class_isRecord(int64_t cls) {
+  if (cls == 0) return 0;
+  return ((jc_class *)(intptr_t)cls)->has_record != 0;
+}
+
+int64_t jc_reflect_class_getRecordComponents(int64_t cls) {
+  if (cls == 0) jc_throw_null();
+  jc_class *k = (jc_class *)(intptr_t)cls;
+  if (!k->has_record) return 0;
+  jc_class *arrk = jc_class_for_name("[Ljava/lang/reflect/RecordComponent;");
+  if (arrk == NULL) arrk = jc_class_for_name("[Ljava/lang/Object;");
+  int32_t count = k->record_components_count;
+  jc_array *a = (jc_array *)jc_newarray(arrk, count, 8);
+  jc_class *rck = jc_class_for_name("java/lang/reflect/RecordComponent");
+  for (int32_t i = 0; i < count; i++) {
+    const jc_record_component *src = &k->record_components[i];
+    jc_record_component_impl *rc = (jc_record_component_impl *)jc_alloc(rck);
+    rc->owner = k;
+    rc->name = src->name;
+    rc->desc = src->desc;
+    rc->sig = src->sig;
+    *(int64_t *)(a->data + (size_t)i * 8) = (int64_t)(intptr_t)rc;
+  }
+  return (int64_t)(intptr_t)a;
+}
+
+int64_t jc_reflect_record_component_getName(int64_t o) {
+  jc_record_component_impl *rc = record_component_of(o);
+  return str_new(rc->name != NULL ? rc->name : "");
+}
+
+int64_t jc_reflect_record_component_getType(int64_t o) {
+  jc_record_component_impl *rc = record_component_of(o);
+  jc_class *k = class_for_desc(rc->desc);
+  return k == NULL ? 0 : (int64_t)(intptr_t)k;
+}
+
+int64_t jc_reflect_record_component_getGenericSignature(int64_t o) {
+  jc_record_component_impl *rc = record_component_of(o);
+  if (rc->sig == NULL || rc->sig[0] == '\0') return 0;
+  return str_new(rc->sig);
+}
+
+int64_t jc_reflect_record_component_getDeclaringRecord(int64_t o) {
+  jc_record_component_impl *rc = record_component_of(o);
+  return (int64_t)(intptr_t)rc->owner;
+}
+
+int64_t jc_reflect_record_component_getAccessor(int64_t o) {
+  jc_record_component_impl *rc = record_component_of(o);
+  if (rc->owner == NULL || rc->name == NULL || rc->desc == NULL) return 0;
+  char desc[512];
+  snprintf(desc, sizeof desc, "()%s", rc->desc);
+  return jc_reflect_member_by_desc((int64_t)(intptr_t)rc->owner, rc->name, desc);
+}
+
+int64_t jc_reflect_record_component_toString(int64_t o) {
+  jc_record_component_impl *rc = record_component_of(o);
+  int64_t type = jc_reflect_record_component_getType(o);
+  int64_t tname = jc_type_getTypeName(type);
+  char *tn = to_utf8(tname);
+  char buf[1024];
+  snprintf(buf, sizeof buf, "%s %s", tn ? tn : "", rc->name ? rc->name : "");
+  return str_new(buf);
+}
+
 int32_t jc_class_isPrimitive(int64_t cls) {
   if (cls == 0) return 0;
   const char *n = ((jc_class *)(intptr_t)cls)->name;
@@ -1250,6 +1534,15 @@ int32_t jc_reflect_isAccessible(int64_t member) {
 int32_t jc_reflect_trySetAccessible(int64_t member) {
   member_of(member)->accessible = 1;
   return 1;
+}
+
+void jc_reflect_setAccessible_array(int64_t arr, int32_t flag) {
+  if (arr == 0) jc_throw_null();
+  jc_array *a = (jc_array *)(intptr_t)arr;
+  for (int32_t i = 0; i < a->length; i++) {
+    int64_t m = *(int64_t *)(a->data + (size_t)i * 8);
+    if (m != 0) jc_reflect_setAccessible(m, flag);
+  }
 }
 
 int32_t jc_modifier_isPrivate(int32_t m) { return (m & 0x0002) != 0; }

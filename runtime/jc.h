@@ -98,6 +98,12 @@ void jc_zipout_flush(int64_t o);
 #define JC_KIND_ARRAY 1
 #define JC_KIND_PRIMITIVE 2
 
+typedef struct jc_record_component {
+  const char *name;
+  const char *desc;
+  const char *sig; /* generic signature, or NULL */
+} jc_record_component;
+
 typedef struct jc_class {
   const char *name;            /* internal name, e.g. "java/lang/Object" */
   struct jc_class *super;      /* NULL for Object */
@@ -133,7 +139,26 @@ typedef struct jc_class {
   const struct jc_class *const *declared_classes;
   int32_t declared_classes_count;
   int32_t _pad5;
+  const struct jc_record_component *record_components;
+  int32_t record_components_count;
+  int32_t has_record;
 } jc_class;
+
+/* Runtime wrappers backing java.lang.reflect.Parameter and RecordComponent. */
+typedef struct jc_parameter_impl {
+  jc_class *klass;
+  int64_t member; /* Method/Constructor object */
+  int32_t index;
+  int32_t _pad;
+} jc_parameter_impl;
+
+typedef struct jc_record_component_impl {
+  jc_class *klass;
+  jc_class *owner;
+  const char *name;
+  const char *desc;
+  const char *sig;
+} jc_record_component_impl;
 
 typedef struct jc_iface_method {
   const char *name;
@@ -1507,6 +1532,17 @@ int32_t jc_cow_set_containsAll(int64_t o, int64_t coll);
 int32_t jc_cow_set_addAll(int64_t o, int64_t coll);
 int32_t jc_cow_set_addAllAbsent(int64_t o, int64_t coll);
 
+/* reflection metadata helpers shared across runtime modules */
+int64_t jc_reflect_member_by_desc(int64_t cls, const char *name, const char *desc);
+int64_t jc_reflect_record_component_getGenericType(int64_t rc);
+int64_t jc_reflect_record_component_getAnnotatedType(int64_t rc);
+int64_t jc_reflect_member_getParameterAnnotations(int64_t member);
+int64_t jc_type_equals(int64_t a, int64_t b);
+int32_t jc_type_hashCode(int64_t t);
+int64_t jc_annotated_type_getOwner(int64_t at);
+int64_t jc_reflect_record_component_toString(int64_t rc);
+int64_t jc_reflect_parameter_toString(int64_t param);
+
 /* runtime annotations and reflected types */
 typedef struct jc_annotation_entry jc_annotation_entry;
 typedef struct jc_anno_type jc_anno_type;
@@ -1560,6 +1596,8 @@ int64_t jc_annotated_wildcard_getLower(int64_t at);
 int64_t jc_annotated_wildcard_getUpper(int64_t at);
 int64_t jc_type_toString(int64_t t);
 int64_t jc_type_getTypeName(int64_t t);
+int32_t jc_reflect_class_isRecord(int64_t cls);
+int64_t jc_reflect_class_getRecordComponents(int64_t cls);
 int64_t jc_parameterized_getActualTypeArguments(int64_t t);
 int64_t jc_parameterized_getRawType(int64_t t);
 int64_t jc_parameterized_getOwnerType(int64_t t);

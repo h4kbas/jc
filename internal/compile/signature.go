@@ -447,6 +447,17 @@ func classReceiverTree(className string, vars map[string]typeVarInfo) *typeNode 
 func methodTypeTrees(m *classfile.Method, declaringClass string) methodSigTypes {
 	if m.Signature != "" {
 		mt := parseMethodSignature(m.Signature)
+		// Compiler-generated leading parameters (inner-class receiver, enum
+		// name/ordinal, captured locals) are absent from the Signature
+		// attribute but present in the descriptor and MethodParameters.
+		descParams := descriptorParamTrees(m.Descriptor)
+		if len(mt.Params) < len(descParams) {
+			offset := len(descParams) - len(mt.Params)
+			aligned := make([]*typeNode, 0, len(descParams))
+			aligned = append(aligned, descParams[:offset]...)
+			aligned = append(aligned, mt.Params...)
+			mt.Params = aligned
+		}
 		for i := range mt.Params {
 			mt.Params[i] = attachVarBounds(mt.Params[i], mt.Vars, 2)
 		}
@@ -534,4 +545,13 @@ func fieldTypeTree(f *classfile.Field) *typeNode {
 		return attachVarBounds(n, nil, 0)
 	}
 	return typeNodeFromDescriptor(f.Descriptor)
+}
+
+func recordComponentTypeTree(rc classfile.RecordComponent) *typeNode {
+	if rc.Signature != "" {
+		sp := &sigParser{s: rc.Signature}
+		n := sp.parseRefType()
+		return attachVarBounds(n, nil, 0)
+	}
+	return typeNodeFromDescriptor(rc.Descriptor)
 }
