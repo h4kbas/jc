@@ -1113,6 +1113,77 @@ buffer (the same `jc_stream` used for resources, now writable); the body and any
 in a thread, so the test needs no external server. Chunked request bodies and
 redirects remain unsupported. `TestCorpus/HttpPost` compares with HotSpot.
 
+## HTTP redirects, proxies and streaming uploads (W6)
+
+```
+$ ./build/jc build -o hr testdata/corpus/HttpRedirects.java && ./hr
+get code=200 url=/final?x=1 method=GET
+get headers=two key1=X-Multi f1=one key2=X-Multi f2=two f0=HTTP/1.1 200 OK
+fields=2:one,two
+get body=final
+cfg=1234,2345,true,false,true,false,text/plain,5,5
+post302=200 url=/dest body=dest
+post307=200 url=/put body=put
+nofollow=302 url=/nofollow follow=false body=redir
+reqProps=1:req
+404=404 msg=Not Found req=req cache=false interact=true cl=7 cll=7 date=-5
+error=missing
+404 input=FileNotFoundException
+...
+```
+
+`HttpURLConnection` follows 300–307 `Location` redirects (resolving relative
+locations, preserving headers and method/body on 307, converting POST to GET
+and resetting request headers on 301/302/303, honoring the instance and static
+follow-redirect switches and the `http.maxRedirects` limit). Response headers
+are kept in order for `getHeaderField`/`getHeaderFieldKey`/`getHeaderFields`,
+error responses expose `getErrorStream`, and `getInputStream` throws
+`IOException`/`FileNotFoundException` for 4xx/5xx like the JDK. `URL` supports
+component/context constructors, resolution, `sameFile`/`equals` and all
+getters.
+
+```
+$ ./build/jc build -o hc testdata/corpus/HttpChunked.java && ./hc
+chunked code=200 body=ok
+fixed code=200 body=ok
+chunkresp code=200 len=-1 body=hello world
+head code=200 read=-1
+/chunk|chunked=true|cl=-1|body=hello world
+/fixed|chunked=false|cl=11|body=hello world
+/chunkresp|chunked=false|cl=-1|body=
+/head|chunked=false|cl=-1|body=
+```
+
+`setChunkedStreamingMode` opens the connection at `getOutputStream` and writes
+real chunked framing as bytes are flushed/closed (with a tee for possible
+redirect replay); `setFixedLengthStreamingMode(int/long)` streams a validated
+fixed `Content-Length`; default output remains buffered with an automatic
+`Content-Length`. Chunked responses handle extensions, trailers and multiline
+chunk bodies.
+
+```
+$ ./build/jc build -o hp testdata/corpus/HttpProxy.java && ./hp
+system proxy=200 body=via-proxy using=true
+explicit proxy=200 body=explicit using=true type=HTTP addrOk=true
+nonproxy=200 body=direct1 using=false
+no_proxy=200 body=direct2 using=false
+proxy log:
+GET http://proxy-target.test:8081/hello?x=1 HTTP/1.1|host=proxy-target.test:8081
+GET http://explicit.test/path HTTP/1.1|host=explicit.test
+target log:
+GET /direct HTTP/1.1
+GET /noproxy HTTP/1.1
+prop old=null next=one cleared=two after=none
+proxy cleared=none
+```
+
+Proxy selection honors `http.proxyHost`/`http.proxyPort`/`http.nonProxyHosts`
+(with wildcard matching), `https.*` properties, `Proxy`/`Proxy.NO_PROXY`
+instances and `URL.openConnection(Proxy)`; proxy requests use the absolute
+target URI and report `usingProxy()`. `System.setProperty`/`clearProperty`/
+`getProperties` back the settings. `TestCorpus/HttpRedirects`,
+`TestCorpus/HttpChunked` and `TestCorpus/HttpProxy` compare with HotSpot.
+
 ## Comparator chains (W4 breadth)
 
 ```
@@ -1298,12 +1369,41 @@ names={fig=2, kiwi=4} head={apple=1} tail={fig=2, kiwi=4, pear=3}
 empty=0 done
 ```
 
-`subMap`/`headMap`/`tailMap` build a new `TreeMap` holding a snapshot of the
-range (using the source comparator for bounds), so reads and iteration match the
-JVM. `descendingMap` copies into a tree whose comparison is negated (`desc`
-flag), giving descending order for iteration, `firstKey` and further views.
-Writes through a view do not reach the backing map (documented limitation).
-`TestCorpus/TreeRanges` compares with HotSpot.
+`subMap`/`headMap`/`tailMap` and `descendingMap` create live `TreeMap` views
+that reference the backing root and materialize their filtered range in the
+view's iteration order, refreshed on every backing mutation. Writes through a
+view update the backing map and all other views; out-of-range puts throw
+`IllegalArgumentException`, removals outside the range return null/false, and
+`clear` removes only the view's range. Nested range views are validated against
+their parent bounds like the JDK. `TestCorpus/TreeRanges` and
+`TestCorpus/TreeViewMutation` compare with HotSpot.
+
+## TreeMap live view mutation (W4)
+
+```
+$ ./build/jc build -o tview testdata/corpus/TreeViewMutation.java && ./tview
+put-in sub={2=v2, 3=v3, 4=v4, 5=changed, 6=v6, 7=v7} m5=changed
+put-out=IAE m8=v8
+root-to-view sub={2=v2, 3=v3, 4=root, 5=changed, 6=v6, 7=v7} has4=root
+remove-in=v6 m6=null
+remove-out=null sub={2=v2, 3=v3, 4=root, 5=changed, 7=v7}
+head={0=v0, 1=v1, 2=v2, 3=v3, 4=root, 5=head-edge} m5=head-edge
+head-out=IAE
+tail={8=tail, 9=v9} m8=tail
+tail-out=IAE
+plain-sub={1=v1, 2=v2, 3=plain} m3=plain
+plain-out=IAE
+nested={2=v2, 3=nested, 4=root, 5=head-edge} sub={2=v2, 3=nested, 4=root, 5=head-edge, 7=v7} m3=nested
+nested-out=IAE
+desc-first=11 m11=desc
+dsub={9=v9, 8=tail, 7=dsub, 5=head-edge, 4=root, 3=nested} m7=dsub
+dsub-out=IAE
+keyset-remove={3=nested, 4=root} m2=null
+cleared m={0=v0, 1=v1, 8=tail, 9=v9, 11=desc} view={} sub={}
+done
+```
+
+`TestCorpus/TreeViewMutation` compares with HotSpot.
 
 ## RandomAccessFile and FileChannel (W6)
 

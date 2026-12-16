@@ -41,7 +41,7 @@ fallback that makes 100% coverage achievable.
 | Reflection (first slice) | done (W5: `Class.forName`, declared method/field/constructor lookup, `Method.invoke`, `Constructor.newInstance`, `Field` get/set, `Modifier`, `Proxy`/`InvocationHandler`, runtime annotations, class-init on active reflection use) |
 | Resources and `ServiceLoader` | done (W5/W3: classpath resources embedded at compile time, `getResourceAsStream`, `java.util.Properties`, `ServiceLoader` from `META-INF/services`) |
 | Concurrency primitives | done (W2 follow-up: `Executors` pools, `ExecutorService`/`Future`/`CountDownLatch`, `CompletableFuture` chains, atomics, `ReentrantLock`/`ReadWriteLock`, `ThreadLocal`, `TimeUnit`, `ConcurrentHashMap`, `ConcurrentLinkedQueue`) |
-| Networking (first slice) | done (W6: `Socket`/`ServerSocket` TCP, socket streams, timeouts, `InetAddress`, `URL`/`HttpURLConnection` HTTP/1.1 GET; no TLS) |
+| Networking (first slice) | done (W6: `Socket`/`ServerSocket` TCP, socket streams, timeouts, `InetAddress`, `URL`/`HttpURLConnection` HTTP/1.1 client with redirects, proxies, error streams and chunked/fixed streaming uploads; no TLS) |
 | `java.nio` basics | done (W3/W4: `Path`/`Paths`/`Files` read-write, `Charset`/`StandardCharsets`, `ByteBuffer` primitives + byte order, `Base64`) |
 | Binary streams | done (W3: `ByteArrayInputStream`/`OutputStream`, `DataInputStream`/`OutputStream` primitives + `writeUTF`, buffered streams) |
 | `Random`, `Scanner` | done (W4: JVM-compatible `java.util.Random` LCG and `Math.random`; `java.util.Scanner` over strings/files with delimiters) |
@@ -58,6 +58,7 @@ fallback that makes 100% coverage achievable.
 | Priority/Synchronous queues | done: `PriorityBlockingQueue` (natural order and Comparator) and `SynchronousQueue` handshakes |
 | UDP | done: `DatagramSocket`/`DatagramPacket` send, receive, sliced payloads, SO_TIMEOUT, packet accessors |
 | HTTP request bodies | done: `setRequestMethod`/`setRequestProperty`/`setDoOutput`/`getOutputStream` for POST/PUT with Content-Length |
+| HTTP redirects, proxies, chunked uploads | done: follow 3xx `Location` (POST->GET for 301/302/303, preserve for 307), `setInstanceFollowRedirects`, `http.proxyHost`/`http.proxyPort`/`http.nonProxyHosts` + `Proxy`/`Proxy.NO_PROXY`, `setChunkedStreamingMode` and `setFixedLengthStreamingMode`; complete `URLConnection`/`HttpURLConnection` header, error-stream, timeout and streaming surface |
 | Comparator chains | done: `Comparator.comparing`/`comparingInt`/`thenComparing`/`thenComparingInt`/`reversed`, `thenComparing(Comparator)`, downstream key-comparator overloads and `nullsFirst`/`nullsLast` via a generated comparator class, plus `Arrays.sort(T[], Comparator)` |
 | CHM compute family | done: `computeIfAbsent`/`computeIfPresent`/`compute`/`merge`/`replace`/conditional `remove` on `ConcurrentHashMap` |
 | Exceptional futures | done: `exceptionally`/`handle`/`whenComplete`/`completeExceptionally`; failures propagate through chains and `join` throws `CompletionException` |
@@ -69,7 +70,7 @@ fallback that makes 100% coverage achievable.
 | Suppressed exceptions | done: real `Throwable.addSuppressed`/`getSuppressed`, `getCause`/`initCause`, and try-with-resources close order |
 | Reflection types | done: `getParameterTypes`/`getParameterCount`/`getReturnType`/`getType`, primitive `Class` objects (`int.class`, `Integer.TYPE`), `isPrimitive`, `getComponentType`, `java.lang.reflect.Array` |
 | Hashed maps | done: map lookups use an open-addressing hash index while iteration stays insertion-ordered; `HashSet`/`LinkedHashSet` added |
-| TreeMap views | done: `subMap`/`headMap`/`tailMap` (inclusive flags) and `descendingMap` (snapshot copies with live-ordering comparator) |
+| TreeMap views | done: `subMap`/`headMap`/`tailMap` (inclusive flags) and `descendingMap` are live views: writes, removals, clears and nested views update the backing map with JDK range checks |
 | RandomAccessFile / FileChannel | done: RAF read/write/seek/length/setLength/readFully plus `FileChannel` ByteBuffer read/write (positional too), size/position/truncate/force |
 | walkFileTree | done: `Files.walkFileTree` with `SimpleFileVisitor`/`FileVisitor`, `BasicFileAttributes`, `SKIP_SUBTREE`/`SKIP_SIBLINGS`/`TERMINATE`; builtin classes can declare interfaces for subclass itab dispatch |
 | Parallel streams | done: `parallelStream`/`parallel`/`sequential`/`isParallel` (evaluation stays eager), `OptionalInt` terminals, extra `IntStream` ops |

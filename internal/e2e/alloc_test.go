@@ -47,7 +47,16 @@ public class Allocator {
         return r;
     }
 
-    public static void main(String[] args) {
+    static class AllocWorker extends Thread {
+        WeakReference<Object> ref;
+        public void run() {
+            ref = weaklyKeptAlive();
+            Fin f = new Fin(42);
+            f = null;
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
         long sum = 0;
         for (int i = 0; i < 200000; i++) {
             Payload p = new Payload(i);
@@ -76,9 +85,10 @@ public class Allocator {
         }
         System.out.println("arrays=" + checksum + " big=" + bigChecksum);
 
-        WeakReference<Object> w = weaklyKeptAlive();
-        Fin f = new Fin(42);
-        f = null;
+        AllocWorker worker = new AllocWorker();
+        worker.start();
+        worker.join();
+        WeakReference<Object> w = worker.ref;
         for (int i = 0; i < 8; i++) {
             System.gc();
             System.runFinalization();

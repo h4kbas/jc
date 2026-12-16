@@ -300,6 +300,8 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 		return l.callRet("i64", "jc_box_false"), nil
 	case "null_obj":
 		return "0", nil
+	case "proxy_no":
+		return l.callRet("i64", "jc_proxy_no_proxy"), nil
 	case "bigint_zero":
 		return l.callRet("i64", "jc_bigint_zero"), nil
 	case "bigint_one":
@@ -340,6 +342,12 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 			return "", fmt.Errorf("class java/nio/file/FileVisitResult")
 		}
 		return l.callRet("i64", "jc_fvr", llvm.Arg{Type: "i32", Val: kind[4:]}), nil
+	}
+	if strings.HasPrefix(kind, "proxy_type_") {
+		if l.w.ClassRef("java/net/Proxy$Type") == nil {
+			l.w.mustClass("java/net/Proxy$Type")
+		}
+		return l.callRet("i64", "jc_proxy_type", llvm.Arg{Type: "i32", Val: kind[11:]}), nil
 	}
 	return "", fmt.Errorf("unknown static field intrinsic %q", kind)
 }

@@ -46,6 +46,9 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/PriorityQueues.java` | 8 classes | Java 8 | exact stdout | `PriorityBlockingQueue` natural/Comparator order, remove/clear, `SynchronousQueue` put/take/offer/poll |
 | `testdata/corpus/UdpBasics.java` | 2 classes | Java 8 | exact stdout | `DatagramSocket`/`DatagramPacket` loopback send/receive, sliced payload, accessors |
 | `testdata/corpus/HttpPost.java` | 3 classes | Java 8 | exact stdout | `HttpURLConnection` POST/PUT with request bodies, custom headers, response body against a loopback server |
+| `testdata/corpus/HttpRedirects.java` | 4 classes | Java 8 | exact stdout | 301/302/307 redirects, instance follow flag, 404 error stream, URL resolution/equality, complete URLConnection/HttpURLConnection surface |
+| `testdata/corpus/HttpChunked.java` | 2 classes | Java 8 | exact stdout | chunked/fixed-length streaming uploads, chunked response decoding, HEAD responses |
+| `testdata/corpus/HttpProxy.java` | 4 classes | Java 8 | exact stdout | `http.proxyHost`/`http.proxyPort`/`http.nonProxyHosts`, `Proxy`/`Proxy.Type`/`Proxy.NO_PROXY`, `InetSocketAddress`, `System.setProperty`/`clearProperty` |
 | `testdata/corpus/ComparatorChain.java` | 10 classes | Java 8 | exact stdout | `Comparator.comparing`/`comparingInt`/`thenComparing`/`reversed` with sort, `PriorityQueue`, `TreeMap`, `Arrays.sort` |
 | `testdata/corpus/ComparatorTail.java` | 2 classes | Java 8 | exact stdout | `thenComparing(Comparator)`, downstream key-comparator forms, `nullsFirst`/`nullsLast`, chained reversed/nulled comparators |
 | `testdata/corpus/StackTraces.java` | 2 classes | Java 8 | exact stdout | `getStackTrace` frames (class/method/file/line), repeated calls, recursion depth |
@@ -54,6 +57,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/ReflectionTypes.java` | 5 classes | Java 8 | exact stdout | method/constructor/field types, primitive classes, `Array.newInstance/get/set`, `getComponentType` |
 | `testdata/corpus/MapScale.java` | 2 classes | Java 8 | exact stdout | 5000-entry `HashMap` inserts/lookups/removals, `HashSet` de-duplication, `ConcurrentHashMap`, `Properties`, insertion order |
 | `testdata/corpus/TreeRanges.java` | 2 classes | Java 8 | exact stdout | `TreeMap.subMap`/`headMap`/`tailMap` with inclusive flags, `descendingMap`, natural and `String` keys |
+| `testdata/corpus/TreeViewMutation.java` | 2 classes | Java 8 | exact stdout | live `TreeMap` view writes, range checks, removals, clears, nested and descending views |
 | `testdata/corpus/RandomAccessFileChannel.java` | 2 classes | Java 8 | exact stdout | `RandomAccessFile` read/write/seek/length/readFully, `FileChannel` ByteBuffer read/write, positional IO, truncate |
 | `testdata/corpus/WalkFileTree.java` | 4 classes | Java 8 | exact stdout | `Files.walkFileTree` with SimpleFileVisitor callbacks, attributes, SKIP_SIBLINGS/TERMINATE, delete tree |
 | `testdata/corpus/ParallelStreams.java` | 9 classes | Java 8 | exact stdout | `parallelStream`/`parallel`/`sequential`/`isParallel`, eager map/filter/sorted/collect, `IntStream` sum/max |
@@ -192,7 +196,8 @@ Runtime classes:
   cleared by GC), `EnumMap`, `EnumSet` (`allOf`/`noneOf`/`of`/`copyOf`/
   `complementOf`/`range`), `BitSet` (ranges, bit operations, next/previous
   bits, array round trips, stream), `TreeMap` (natural or comparator
-  order, `firstKey`/`lastKey`), `TreeSet` (`first`/`last`), `LinkedList`
+  order, `firstKey`/`lastKey`, live `subMap`/`headMap`/`tailMap`/
+  `descendingMap` views), `TreeSet` (`first`/`last`), `LinkedList`
   and `ArrayDeque` (list/queue/deque operations, null rejection, descending
   iterator, occurrence removal), `PriorityQueue`
   (`add`/`offer`/`peek`/`poll`/`remove`, comparator constructor), `Iterator`, `Set`,
@@ -282,13 +287,29 @@ Runtime classes:
 - `RandomAccessFile` (read/write/seek/length/setLength/readFully/getChannel)
   and `FileChannel` (ByteBuffer read/write including positional, size,
   position, truncate, force, close)
-- HTTP: `URL` (parse, getters, `openConnection`, `openStream`),
-  `HttpURLConnection` (GET, `getResponseCode`/`getResponseMessage`,
-  `getHeaderField`/`getHeaderFieldInt`/`getContentLength`, `getInputStream`,
-  `setConnectTimeout`/`setReadTimeout`, `disconnect`; chunked responses are
-  de-chunked), request bodies for POST/PUT (`setRequestMethod`,
-  `setRequestProperty`/`addRequestProperty`, `setDoOutput`, `getOutputStream`
-  over a memory buffer, `Content-Length` sent automatically),
+- HTTP: `URL` (all string/component/context constructors, parse getters
+  `getProtocol`/`getHost`/`getPort`/`getDefaultPort`/`getFile`/`getPath`/
+  `getQuery`/`getRef`/`getAuthority`, `sameFile`/`equals`/`hashCode`,
+  `openConnection()`/`openConnection(Proxy)`, `openStream`, `getContent`),
+  `HttpURLConnection` (GET/POST/PUT/HEAD/etc, follow 3xx `Location`
+  redirects for 300–307 with POST→GET conversion except 307,
+  `setInstanceFollowRedirects`, static `setFollowRedirects`, response code/
+  message, ordered headers `getHeaderField`/`getHeaderFieldKey`/
+  `getHeaderFieldInt`/`getHeaderFieldLong`/`getHeaderFieldDate`/
+  `getHeaderFields`, `getContentType`/`getContentEncoding`/
+  `getContentLength`/`getContentLengthLong`, `getErrorStream`, 4xx
+  `getInputStream` throws `IOException`/`FileNotFoundException`,
+  `getRequestMethod`/`getRequestProperty`/`getRequestProperties`,
+  `getDoInput`/`getDoOutput`/`getUseCaches`/`getAllowUserInteraction`/
+  `getIfModifiedSince`/`setIfModifiedSince`, timeout getters/setters,
+  `disconnect`, `getURL`), request bodies for POST/PUT with
+  `setRequestProperty`/`addRequestProperty`, `setDoOutput`, memory-buffered
+  `Content-Length` bodies plus `setChunkedStreamingMode` (real chunked wire
+  framing) and `setFixedLengthStreamingMode(int/long)`, chunked responses
+  (including chunk extensions/trailers) are de-chunked,
+  `Proxy`/`Proxy.Type`/`Proxy.NO_PROXY`/`InetSocketAddress`, proxy selection
+  from `http.proxyHost`/`http.proxyPort`/`http.nonProxyHosts` (and
+  `https.*` properties), `usingProxy`,
   `InetAddress.getByName`/`getLocalHost`/`getHostAddress`/
   `isLoopbackAddress`, `Socket(InetAddress,int)`
 - Networking: `Socket(String,int)`, `ServerSocket(int[,backlog])`, `accept`,
@@ -296,8 +317,8 @@ Runtime classes:
   `getPort`/`getLocalPort`, `setSoTimeout`, `close`, `isClosed`
 - `Map` default methods (`putIfAbsent`, `compute*`, `merge`, `replace`,
   conditional `remove`, `forEach`, `replaceAll`) work on the hashed maps
-  (`HashMap`/`LinkedHashMap`/`IdentityHashMap`); `TreeMap` supports
-  `getOrDefault`/`clear` but not the compute family (different layout)
+  (`HashMap`/`LinkedHashMap`/`IdentityHashMap`) and `TreeMap`/its views
+  (`getOrDefault`/`clear` included)
 - `ConcurrentHashMap` compute family: `computeIfAbsent`, `computeIfPresent`,
   `compute`, `merge`, `replace`, conditional `remove`, `getOrDefault`
   (mutations under one global mutex; user callbacks run outside it)
@@ -365,10 +386,7 @@ Runtime classes:
   infinite sources, and parallel streams run on one thread (results match)
 - `java.nio` selectors, memory mapping, socket channels and watch services
   (only `FileChannel` over a `RandomAccessFile` is supported); HTTP servers,
-  HTTPS, redirects, proxies, chunked request bodies, TLS/JSSE
-- `TreeMap` range views (`subMap`/`headMap`/`tailMap`, `descendingMap`) are
-  snapshot copies: reads and iteration match, writes through a view do not
-  update the backing map
+  HTTPS, TLS/JSSE, SOCKS proxies and proxy authentication
 - Stack traces contain only frames compiled into the program (no JVM runtime
   frames)
 - `String` text blocks and `indent`/`transform` are absent (strip/isBlank/repeat/
@@ -380,8 +398,8 @@ Runtime classes:
   `Inflater` decodes any deflate stream
 - `java.lang.ref.Cleaner` is absent; soft references are treated like weak
   references and cleared promptly
-- `java.util` beyond the classes above: live `TreeMap` view mutation,
-  stream short-circuit laziness with infinite sources
+- `java.util` beyond the classes above: stream short-circuit laziness with
+  infinite sources
 - `invokedynamic` bootstraps other than `LambdaMetafactory`,
   `StringConcatFactory`, `ObjectMethods`, `ConstantBootstraps` and
   `SwitchBootstraps`; the `ConstantBootstraps` VarHandle factories
