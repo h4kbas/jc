@@ -39,7 +39,8 @@ fallback that makes 100% coverage achievable.
 | Regex engine | done (W4: capture groups, backrefs, lookaround, quantifier modes, named groups, embedded flags, split limits, quoting/replacements, Unicode classes) |
 | Big-number arithmetic | done (W4: `BigInteger` parse/format/radix/bytes, arithmetic, `modPow`/`modInverse`/`gcd`, bit operations; `BigDecimal` `MathContext`/`precision`/`ulp`/`pow`/`sqrt`/`divideAndRemainder` and rounding edge cases) |
 | Streams and priority queue | done (W4: eager `Stream`/`IntStream` subset, `Collectors`, `PriorityQueue`) |
-| Date and number text | done (W4: `java.util.Date`, `TimeZone`, `SimpleDateFormat` format/parse, `DecimalFormat`/`NumberFormat`, Formatter `%t`) |
+| Date and number text | done (W4: `java.util.Date`, `TimeZone` with tzdb, `SimpleDateFormat` format/parse, `DecimalFormat`/`NumberFormat`, Formatter `%t`) |
+| Locale, bundles, calendar and collation | done (W4: `Locale`, `Currency`, `ResourceBundle`/`PropertyResourceBundle`/`ListResourceBundle`/`Control`, `GregorianCalendar`, `Collator`/`CollationKey`, `BreakIterator`, `DateFormatSymbols`/`DecimalFormatSymbols`, CLDR/localedata bundle) |
 | `java.time` core | done (W4: `LocalDate`, `LocalTime`, `LocalDateTime`, `Instant`, `Duration`, `Month`/`DayOfWeek`, `DateTimeFormatter` patterns + ISO constants) |
 | Reflection (first slice) | done (W5: `Class.forName`, declared method/field/constructor lookup, `Method.invoke`, `Constructor.newInstance`, `Field` get/set, `Modifier`, `Proxy`/`InvocationHandler`, runtime annotations, class-init on active reflection use) |
 | Resources and `ServiceLoader` | done (W5/W3: classpath resources embedded at compile time, `getResourceAsStream`, `java.util.Properties`, `ServiceLoader` from `META-INF/services`) |
@@ -84,8 +85,8 @@ fallback that makes 100% coverage achievable.
 | String helpers (Java 11) | done: `strip`/`stripLeading`/`stripTrailing`, `isBlank`, `repeat`, `lines`, `chars`/`codePoints` streams; corpus harness honours a `// release: N` header |
 | StringBuilder tail | done: `insert(int,int/long)`, `append(CharSequence)`/`append(char[],off,len)`, `indexOf`/`lastIndexOf`, `capacity`/`ensureCapacity`, `codePointAt`, `trimToSize` |
 | Zip checksums | done: `java.util.zip.CRC32` and `Adler32` (reset, byte/array/range updates, getValue) |
-| Deflate stream support | done: `Deflater` (stored-block zlib output), `Inflater` (full inflate: stored/fixed/dynamic Huffman), `InflaterInputStream`, `GZIPInputStream` |
-| Zip archives | done: `ZipEntry`, `ZipOutputStream` (writes stored entries + central directory), `ZipInputStream` (reads stored and deflated entries from real archives), `ZipFile`/`JarFile` random access (`entries`, `getEntry`, `getInputStream`, `size`) |
+| Deflate stream support | done: `Deflater` (stored/fixed/dynamic Huffman with levels, strategies and preset dictionaries), `Inflater` (full inflate including dictionaries/raw mode), `InflaterInputStream`, `GZIPInputStream`, `GZIPOutputStream`, `CheckedInputStream`/`CheckedOutputStream` |
+| Zip archives | done: `ZipEntry`, `ZipOutputStream` (deflated/stored entries, zip64 counts/offsets), `ZipInputStream` (stored/deflated/zip64 real archives, encrypted entries rejected), `ZipFile`/`JarFile` random access (`entries`, `getEntry`, `getInputStream`, `size`), `JarInputStream`/`JarOutputStream`/`Manifest`/`Attributes` |
 | Map default methods | done: `putIfAbsent`/`compute*`/`merge`/`replace`/conditional `remove`/`forEach`/`replaceAll` on `Map`/`HashMap`/`LinkedHashMap`/`IdentityHashMap`, `ConcurrentHashMap.search`; fixed `TreeMap.getOrDefault`/`clear` |
 | Files.find / walk depth | done: `Files.find(start,maxDepth,BiPredicate)` (includes the start path, attributes predicates) and `Files.walk(start,maxDepth)`; `BasicFileAttributes.isRegularFile` |
 | Records' generated members | done (W4: `ObjectMethods` lowered to `toString`/`equals`/`hashCode`) |
