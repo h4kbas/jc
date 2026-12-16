@@ -18,6 +18,7 @@ type Intrinsic struct {
 	Requires    []string // classes that must be loaded for this intrinsic
 	DropArgs    bool     // consume Java arguments without passing them
 	Self        bool     // the Java method returns the receiver (StringBuilder.append)
+	VirtualSym  string   // override target for virtual (non-super) calls
 	Extra       []string // extra constant args appended to the call
 }
 
@@ -113,109 +114,114 @@ func init() {
 		"java/io/NotActiveException":                      {Name: "java/io/NotActiveException", Super: "java/io/ObjectStreamException", Size: 24},
 		"java/io/Externalizable": {Name: "java/io/Externalizable", Super: "java/lang/Object", IsIface: true,
 			Methods: [][2]string{{"writeExternal", "(Ljava/io/ObjectOutput;)V"}, {"readExternal", "(Ljava/io/ObjectInput;)V"}}},
-		"java/io/ObjectInput":                                         {Name: "java/io/ObjectInput", Super: "java/lang/Object", IsIface: true},
-		"java/io/ObjectOutput":                                        {Name: "java/io/ObjectOutput", Super: "java/lang/Object", IsIface: true},
-		"java/io/ObjectStreamConstants":                               {Name: "java/io/ObjectStreamConstants", Super: "java/lang/Object", IsIface: true},
-		"java/io/OutputStreamWriter":                                  {Name: "java/io/OutputStreamWriter", Super: "java/io/Writer", Size: 16},
-		"java/io/SyncFailedException":                                 {Name: "java/io/SyncFailedException", Super: "java/io/IOException", Size: 24},
-		"java/io/Writer":                                              {Name: "java/io/Writer", Super: "java/lang/Object", Size: 16},
-		"java/io/StringWriter":                                        {Name: "java/io/StringWriter", Super: "java/io/Writer", Size: 16},
-		"java/util/regex/Pattern":                                     {Name: "java/util/regex/Pattern", Super: "java/lang/Object", Size: 16},
-		"java/util/regex/Matcher":                                     {Name: "java/util/regex/Matcher", Super: "java/lang/Object", Size: 16},
-		"java/math/BigDecimal":                                        {Name: "java/math/BigDecimal", Super: "java/lang/Number", Size: 16},
-		"java/math/BigInteger":                                        {Name: "java/math/BigInteger", Super: "java/lang/Number", Size: 16},
-		"java/math/MathContext":                                       {Name: "java/math/MathContext", Super: "java/lang/Object", Size: 16},
-		"java/math/RoundingMode":                                      {Name: "java/math/RoundingMode", Super: "java/lang/Object", Size: 16},
-		"java/io/File":                                                {Name: "java/io/File", Super: "java/lang/Object", Size: 16},
-		"java/io/InputStream":                                         {Name: "java/io/InputStream", Super: "java/lang/Object", Size: 16},
-		"java/io/FileInputStream":                                     {Name: "java/io/FileInputStream", Super: "java/io/InputStream", Size: 16},
-		"java/io/OutputStream":                                        {Name: "java/io/OutputStream", Super: "java/lang/Object", Size: 16},
-		"java/io/FileOutputStream":                                    {Name: "java/io/FileOutputStream", Super: "java/io/OutputStream", Size: 16},
-		"java/io/FileReader":                                          {Name: "java/io/FileReader", Super: "java/io/InputStreamReader", Size: 16},
-		"java/io/FileWriter":                                          {Name: "java/io/FileWriter", Super: "java/io/OutputStreamWriter", Size: 16},
-		"java/io/BufferedWriter":                                      {Name: "java/io/BufferedWriter", Super: "java/io/Writer", Size: 16},
-		"java/io/PrintWriter":                                         {Name: "java/io/PrintWriter", Super: "java/io/Writer", Size: 16},
-		"java/io/ByteArrayOutputStream":                               {Name: "java/io/ByteArrayOutputStream", Super: "java/io/OutputStream", Size: 16},
-		"java/io/ByteArrayInputStream":                                {Name: "java/io/ByteArrayInputStream", Super: "java/io/InputStream", Size: 16},
-		"java/io/DataOutputStream":                                    {Name: "java/io/DataOutputStream", Super: "java/io/OutputStream", Size: 16},
-		"java/io/DataInputStream":                                     {Name: "java/io/DataInputStream", Super: "java/io/InputStream", Size: 16},
-		"java/io/IOException":                                         {Name: "java/io/IOException", Super: "java/lang/Exception", Size: 24},
-		"java/io/FileNotFoundException":                               {Name: "java/io/FileNotFoundException", Super: "java/io/IOException", Size: 24},
-		"java/io/EOFException":                                        {Name: "java/io/EOFException", Super: "java/io/IOException", Size: 24},
-		"java/io/UTFDataFormatException":                              {Name: "java/io/UTFDataFormatException", Super: "java/io/IOException", Size: 24},
-		"java/io/UnsupportedEncodingException":                        {Name: "java/io/UnsupportedEncodingException", Super: "java/io/IOException", Size: 24},
-		"java/lang/SecurityException":                                 {Name: "java/lang/SecurityException", Super: "java/lang/RuntimeException", Size: 24},
-		"java/lang/Thread":                                            {Name: "java/lang/Thread", Super: "java/lang/Object", Size: 16},
-		"java/lang/ThreadGroup":                                       {Name: "java/lang/ThreadGroup", Super: "java/lang/Object", Size: 16},
-		"java/lang/IllegalThreadStateException":                       {Name: "java/lang/IllegalThreadStateException", Super: "java/lang/IllegalArgumentException", Size: 24},
-		"java/lang/Record":                                            {Name: "java/lang/Record", Super: "java/lang/Object", Size: 8},
-		"java/util/Optional":                                          {Name: "java/util/Optional", Super: "java/lang/Object", Size: 16},
-		"java/util/OptionalInt":                                       {Name: "java/util/OptionalInt", Super: "java/lang/Object", Size: 24},
-		"java/util/zip/CRC32":                                         {Name: "java/util/zip/CRC32", Super: "java/lang/Object", Size: 16},
-		"java/util/zip/ZipException":                                  {Name: "java/util/zip/ZipException", Super: "java/io/IOException", Size: 24},
-		"java/util/zip/DataFormatException":                           {Name: "java/util/zip/DataFormatException", Super: "java/lang/Exception", Size: 24},
-		"java/util/zip/ZipEntry":                                      {Name: "java/util/zip/ZipEntry", Super: "java/lang/Object", Size: 16},
-		"java/util/jar/JarEntry":                                      {Name: "java/util/jar/JarEntry", Super: "java/util/zip/ZipEntry", Size: 16},
-		"java/util/zip/ZipOutputStream":                               {Name: "java/util/zip/ZipOutputStream", Super: "java/io/OutputStream", Size: 16},
-		"java/util/zip/ZipInputStream":                                {Name: "java/util/zip/ZipInputStream", Super: "java/io/InputStream", Size: 16},
-		"java/util/jar/JarInputStream":                                {Name: "java/util/jar/JarInputStream", Super: "java/util/zip/ZipInputStream", Size: 16},
-		"java/util/jar/JarOutputStream":                               {Name: "java/util/jar/JarOutputStream", Super: "java/util/zip/ZipOutputStream", Size: 16},
-		"java/util/zip/ZipFile":                                       {Name: "java/util/zip/ZipFile", Super: "java/lang/Object", Size: 16},
-		"java/util/jar/JarFile":                                       {Name: "java/util/jar/JarFile", Super: "java/util/zip/ZipFile", Size: 16},
-		"java/util/jar/Manifest":                                      {Name: "java/util/jar/Manifest", Super: "java/lang/Object", Size: 16},
-		"java/util/jar/Attributes":                                    {Name: "java/util/jar/Attributes", Super: "java/lang/Object", Size: 16},
-		"java/util/jar/Attributes$Name":                               {Name: "java/util/jar/Attributes$Name", Super: "java/lang/Object", Size: 16},
-		"jc/EntryEnum":                                                {Name: "jc/EntryEnum", Super: "java/lang/Object", Size: 24},
-		"java/util/zip/Deflater":                                      {Name: "java/util/zip/Deflater", Super: "java/lang/Object", Size: 16},
-		"java/util/zip/Inflater":                                      {Name: "java/util/zip/Inflater", Super: "java/lang/Object", Size: 16},
-		"java/util/zip/InflaterInputStream":                           {Name: "java/util/zip/InflaterInputStream", Super: "java/io/InputStream", Size: 16},
-		"java/util/zip/GZIPInputStream":                               {Name: "java/util/zip/GZIPInputStream", Super: "java/util/zip/InflaterInputStream", Size: 16},
-		"java/util/zip/DeflaterOutputStream":                          {Name: "java/util/zip/DeflaterOutputStream", Super: "java/io/FilterOutputStream", Size: 16},
-		"java/util/zip/GZIPOutputStream":                              {Name: "java/util/zip/GZIPOutputStream", Super: "java/util/zip/DeflaterOutputStream", Size: 16},
-		"java/util/zip/CheckedInputStream":                            {Name: "java/util/zip/CheckedInputStream", Super: "java/io/FilterInputStream", Size: 16},
-		"java/util/zip/CheckedOutputStream":                           {Name: "java/util/zip/CheckedOutputStream", Super: "java/io/FilterOutputStream", Size: 16},
-		"java/util/zip/Adler32":                                       {Name: "java/util/zip/Adler32", Super: "java/lang/Object", Size: 16},
-		"java/util/TreeMap":                                           {Name: "java/util/TreeMap", Super: "java/lang/Object", Size: 88},
-		"java/util/TreeSet":                                           {Name: "java/util/TreeSet", Super: "java/lang/Object", Size: 16},
-		"java/util/LinkedList":                                        {Name: "java/util/LinkedList", Super: "java/lang/Object", Size: 24},
-		"java/util/ArrayDeque":                                        {Name: "java/util/ArrayDeque", Super: "java/lang/Object", Size: 24},
-		"java/util/PriorityQueue":                                     {Name: "java/util/PriorityQueue", Super: "java/lang/Object", Size: 32},
-		"java/util/stream/Stream":                                     {Name: "java/util/stream/Stream", Super: "java/lang/Object", Size: 16},
-		"java/util/stream/IntStream":                                  {Name: "java/util/stream/IntStream", Super: "java/lang/Object", Size: 16},
-		"java/util/stream/Collector":                                  {Name: "java/util/stream/Collector", Super: "java/lang/Object", Size: 16},
-		"java/util/stream/Collectors":                                 {Name: "java/util/stream/Collectors", Super: "java/lang/Object", Size: 8},
-		"java/util/Date":                                              {Name: "java/util/Date", Super: "java/lang/Object", Size: 16},
-		"java/util/TimeZone":                                          {Name: "java/util/TimeZone", Super: "java/lang/Object", Size: 16},
-		"java/text/Format":                                            {Name: "java/text/Format", Super: "java/lang/Object", Size: 16},
-		"java/text/DateFormat":                                        {Name: "java/text/DateFormat", Super: "java/text/Format", Size: 16},
-		"java/text/SimpleDateFormat":                                  {Name: "java/text/SimpleDateFormat", Super: "java/text/DateFormat", Size: 16},
-		"java/text/NumberFormat":                                      {Name: "java/text/NumberFormat", Super: "java/text/Format", Size: 16},
-		"java/text/DecimalFormat":                                     {Name: "java/text/DecimalFormat", Super: "java/text/NumberFormat", Size: 16},
-		"java/text/ChoiceFormat":                                      {Name: "java/text/ChoiceFormat", Super: "java/text/NumberFormat", Size: 16},
-		"java/text/MessageFormat":                                     {Name: "java/text/MessageFormat", Super: "java/text/Format", Size: 16},
-		"java/text/ParseException":                                    {Name: "java/text/ParseException", Super: "java/lang/Exception", Size: 48},
-		"java/time/LocalDate":                                         {Name: "java/time/LocalDate", Super: "java/lang/Object", Size: 16},
-		"java/time/Period":                                            {Name: "java/time/Period", Super: "java/lang/Object", Size: 24},
-		"java/time/YearMonth":                                         {Name: "java/time/YearMonth", Super: "java/lang/Object", Size: 16},
-		"java/time/MonthDay":                                          {Name: "java/time/MonthDay", Super: "java/lang/Object", Size: 16},
-		"java/time/ZoneId":                                            {Name: "java/time/ZoneId", Super: "java/lang/Object", Size: 24},
-		"java/time/ZoneOffset":                                        {Name: "java/time/ZoneOffset", Super: "java/time/ZoneId", Size: 24},
-		"java/time/ZonedDateTime":                                     {Name: "java/time/ZonedDateTime", Super: "java/lang/Object", Size: 32},
-		"java/time/LocalTime":                                         {Name: "java/time/LocalTime", Super: "java/lang/Object", Size: 16},
-		"java/time/LocalDateTime":                                     {Name: "java/time/LocalDateTime", Super: "java/lang/Object", Size: 24},
-		"java/time/Instant":                                           {Name: "java/time/Instant", Super: "java/lang/Object", Size: 24},
-		"java/time/Duration":                                          {Name: "java/time/Duration", Super: "java/lang/Object", Size: 24},
-		"java/time/Month":                                             {Name: "java/time/Month", Super: "java/lang/Object", Size: 16},
-		"java/time/DayOfWeek":                                         {Name: "java/time/DayOfWeek", Super: "java/lang/Object", Size: 16},
-		"java/time/format/DateTimeFormatter":                          {Name: "java/time/format/DateTimeFormatter", Super: "java/lang/Object", Size: 24},
-		"java/time/DateTimeException":                                 {Name: "java/time/DateTimeException", Super: "java/lang/RuntimeException", Size: 24},
-		"java/time/format/DateTimeParseException":                     {Name: "java/time/format/DateTimeParseException", Super: "java/time/DateTimeException", Size: 24},
-		"java/util/Random":                                            {Name: "java/util/Random", Super: "java/lang/Object", Size: 16},
-		"java/util/Scanner":                                           {Name: "java/util/Scanner", Super: "java/lang/Object", Size: 16},
-		"java/util/InputMismatchException":                            {Name: "java/util/InputMismatchException", Super: "java/util/NoSuchElementException", Size: 24},
-		"java/util/Properties":                                        {Name: "java/util/Properties", Super: "java/util/Hashtable", Size: 56},
-		"java/util/ServiceLoader":                                     {Name: "java/util/ServiceLoader", Super: "java/lang/Object", Size: 16},
-		"java/lang/ClassLoader":                                       {Name: "java/lang/ClassLoader", Super: "java/lang/Object", Size: 8},
+		"java/io/ObjectInput":                     {Name: "java/io/ObjectInput", Super: "java/lang/Object", IsIface: true},
+		"java/io/ObjectOutput":                    {Name: "java/io/ObjectOutput", Super: "java/lang/Object", IsIface: true},
+		"java/io/ObjectStreamConstants":           {Name: "java/io/ObjectStreamConstants", Super: "java/lang/Object", IsIface: true},
+		"java/io/OutputStreamWriter":              {Name: "java/io/OutputStreamWriter", Super: "java/io/Writer", Size: 16},
+		"java/io/SyncFailedException":             {Name: "java/io/SyncFailedException", Super: "java/io/IOException", Size: 24},
+		"java/io/Writer":                          {Name: "java/io/Writer", Super: "java/lang/Object", Size: 16},
+		"java/io/StringWriter":                    {Name: "java/io/StringWriter", Super: "java/io/Writer", Size: 16},
+		"java/util/regex/Pattern":                 {Name: "java/util/regex/Pattern", Super: "java/lang/Object", Size: 16},
+		"java/util/regex/Matcher":                 {Name: "java/util/regex/Matcher", Super: "java/lang/Object", Size: 16},
+		"java/math/BigDecimal":                    {Name: "java/math/BigDecimal", Super: "java/lang/Number", Size: 16},
+		"java/math/BigInteger":                    {Name: "java/math/BigInteger", Super: "java/lang/Number", Size: 16},
+		"java/math/MathContext":                   {Name: "java/math/MathContext", Super: "java/lang/Object", Size: 16},
+		"java/math/RoundingMode":                  {Name: "java/math/RoundingMode", Super: "java/lang/Object", Size: 16},
+		"java/io/File":                            {Name: "java/io/File", Super: "java/lang/Object", Size: 16},
+		"java/io/InputStream":                     {Name: "java/io/InputStream", Super: "java/lang/Object", Size: 16},
+		"java/io/FileInputStream":                 {Name: "java/io/FileInputStream", Super: "java/io/InputStream", Size: 16},
+		"java/io/OutputStream":                    {Name: "java/io/OutputStream", Super: "java/lang/Object", Size: 16},
+		"java/io/FileOutputStream":                {Name: "java/io/FileOutputStream", Super: "java/io/OutputStream", Size: 16},
+		"java/io/FileReader":                      {Name: "java/io/FileReader", Super: "java/io/InputStreamReader", Size: 16},
+		"java/io/FileWriter":                      {Name: "java/io/FileWriter", Super: "java/io/OutputStreamWriter", Size: 16},
+		"java/io/BufferedWriter":                  {Name: "java/io/BufferedWriter", Super: "java/io/Writer", Size: 16},
+		"java/io/PrintWriter":                     {Name: "java/io/PrintWriter", Super: "java/io/Writer", Size: 16},
+		"java/io/ByteArrayOutputStream":           {Name: "java/io/ByteArrayOutputStream", Super: "java/io/OutputStream", Size: 16},
+		"java/io/ByteArrayInputStream":            {Name: "java/io/ByteArrayInputStream", Super: "java/io/InputStream", Size: 16},
+		"java/io/DataOutputStream":                {Name: "java/io/DataOutputStream", Super: "java/io/OutputStream", Size: 16},
+		"java/io/DataInputStream":                 {Name: "java/io/DataInputStream", Super: "java/io/InputStream", Size: 16},
+		"java/io/IOException":                     {Name: "java/io/IOException", Super: "java/lang/Exception", Size: 24},
+		"java/io/FileNotFoundException":           {Name: "java/io/FileNotFoundException", Super: "java/io/IOException", Size: 24},
+		"java/io/EOFException":                    {Name: "java/io/EOFException", Super: "java/io/IOException", Size: 24},
+		"java/io/UTFDataFormatException":          {Name: "java/io/UTFDataFormatException", Super: "java/io/IOException", Size: 24},
+		"java/io/UnsupportedEncodingException":    {Name: "java/io/UnsupportedEncodingException", Super: "java/io/IOException", Size: 24},
+		"java/lang/SecurityException":             {Name: "java/lang/SecurityException", Super: "java/lang/RuntimeException", Size: 24},
+		"java/lang/Thread":                        {Name: "java/lang/Thread", Super: "java/lang/Object", Size: 16},
+		"java/lang/ThreadGroup":                   {Name: "java/lang/ThreadGroup", Super: "java/lang/Object", Size: 16},
+		"java/lang/IllegalThreadStateException":   {Name: "java/lang/IllegalThreadStateException", Super: "java/lang/IllegalArgumentException", Size: 24},
+		"java/lang/Record":                        {Name: "java/lang/Record", Super: "java/lang/Object", Size: 8},
+		"java/util/Optional":                      {Name: "java/util/Optional", Super: "java/lang/Object", Size: 16},
+		"java/util/OptionalInt":                   {Name: "java/util/OptionalInt", Super: "java/lang/Object", Size: 24},
+		"java/util/zip/CRC32":                     {Name: "java/util/zip/CRC32", Super: "java/lang/Object", Size: 16},
+		"java/util/zip/ZipException":              {Name: "java/util/zip/ZipException", Super: "java/io/IOException", Size: 24},
+		"java/util/zip/DataFormatException":       {Name: "java/util/zip/DataFormatException", Super: "java/lang/Exception", Size: 24},
+		"java/util/zip/ZipEntry":                  {Name: "java/util/zip/ZipEntry", Super: "java/lang/Object", Size: 16},
+		"java/util/jar/JarEntry":                  {Name: "java/util/jar/JarEntry", Super: "java/util/zip/ZipEntry", Size: 16},
+		"java/util/zip/ZipOutputStream":           {Name: "java/util/zip/ZipOutputStream", Super: "java/io/OutputStream", Size: 16},
+		"java/util/zip/ZipInputStream":            {Name: "java/util/zip/ZipInputStream", Super: "java/io/InputStream", Size: 16},
+		"java/util/jar/JarInputStream":            {Name: "java/util/jar/JarInputStream", Super: "java/util/zip/ZipInputStream", Size: 16},
+		"java/util/jar/JarOutputStream":           {Name: "java/util/jar/JarOutputStream", Super: "java/util/zip/ZipOutputStream", Size: 16},
+		"java/util/zip/ZipFile":                   {Name: "java/util/zip/ZipFile", Super: "java/lang/Object", Size: 16},
+		"java/util/jar/JarFile":                   {Name: "java/util/jar/JarFile", Super: "java/util/zip/ZipFile", Size: 16},
+		"java/util/jar/Manifest":                  {Name: "java/util/jar/Manifest", Super: "java/lang/Object", Size: 16},
+		"java/util/jar/Attributes":                {Name: "java/util/jar/Attributes", Super: "java/lang/Object", Size: 16},
+		"java/util/jar/Attributes$Name":           {Name: "java/util/jar/Attributes$Name", Super: "java/lang/Object", Size: 16},
+		"jc/EntryEnum":                            {Name: "jc/EntryEnum", Super: "java/lang/Object", Size: 24},
+		"java/util/zip/Deflater":                  {Name: "java/util/zip/Deflater", Super: "java/lang/Object", Size: 16},
+		"java/util/zip/Inflater":                  {Name: "java/util/zip/Inflater", Super: "java/lang/Object", Size: 16},
+		"java/util/zip/InflaterInputStream":       {Name: "java/util/zip/InflaterInputStream", Super: "java/io/InputStream", Size: 16},
+		"java/util/zip/GZIPInputStream":           {Name: "java/util/zip/GZIPInputStream", Super: "java/util/zip/InflaterInputStream", Size: 16},
+		"java/util/zip/DeflaterOutputStream":      {Name: "java/util/zip/DeflaterOutputStream", Super: "java/io/FilterOutputStream", Size: 16},
+		"java/util/zip/GZIPOutputStream":          {Name: "java/util/zip/GZIPOutputStream", Super: "java/util/zip/DeflaterOutputStream", Size: 16},
+		"java/util/zip/CheckedInputStream":        {Name: "java/util/zip/CheckedInputStream", Super: "java/io/FilterInputStream", Size: 16},
+		"java/util/zip/CheckedOutputStream":       {Name: "java/util/zip/CheckedOutputStream", Super: "java/io/FilterOutputStream", Size: 16},
+		"java/util/zip/Adler32":                   {Name: "java/util/zip/Adler32", Super: "java/lang/Object", Size: 16},
+		"java/util/TreeMap":                       {Name: "java/util/TreeMap", Super: "java/lang/Object", Size: 88},
+		"java/util/TreeSet":                       {Name: "java/util/TreeSet", Super: "java/lang/Object", Size: 16},
+		"java/util/LinkedList":                    {Name: "java/util/LinkedList", Super: "java/lang/Object", Size: 24},
+		"java/util/ArrayDeque":                    {Name: "java/util/ArrayDeque", Super: "java/lang/Object", Size: 24},
+		"java/util/PriorityQueue":                 {Name: "java/util/PriorityQueue", Super: "java/lang/Object", Size: 32},
+		"java/util/stream/Stream":                 {Name: "java/util/stream/Stream", Super: "java/lang/Object", Size: 16},
+		"java/util/stream/IntStream":              {Name: "java/util/stream/IntStream", Super: "java/lang/Object", Size: 16},
+		"java/util/stream/Collector":              {Name: "java/util/stream/Collector", Super: "java/lang/Object", Size: 16},
+		"java/util/stream/Collectors":             {Name: "java/util/stream/Collectors", Super: "java/lang/Object", Size: 8},
+		"java/util/Date":                          {Name: "java/util/Date", Super: "java/lang/Object", Size: 16},
+		"java/util/TimeZone":                      {Name: "java/util/TimeZone", Super: "java/lang/Object", Size: 16},
+		"java/text/Format":                        {Name: "java/text/Format", Super: "java/lang/Object", Size: 16},
+		"java/text/DateFormat":                    {Name: "java/text/DateFormat", Super: "java/text/Format", Size: 16},
+		"java/text/SimpleDateFormat":              {Name: "java/text/SimpleDateFormat", Super: "java/text/DateFormat", Size: 16},
+		"java/text/NumberFormat":                  {Name: "java/text/NumberFormat", Super: "java/text/Format", Size: 16},
+		"java/text/DecimalFormat":                 {Name: "java/text/DecimalFormat", Super: "java/text/NumberFormat", Size: 16},
+		"java/text/ChoiceFormat":                  {Name: "java/text/ChoiceFormat", Super: "java/text/NumberFormat", Size: 16},
+		"java/text/MessageFormat":                 {Name: "java/text/MessageFormat", Super: "java/text/Format", Size: 16},
+		"java/text/ParseException":                {Name: "java/text/ParseException", Super: "java/lang/Exception", Size: 48},
+		"java/time/LocalDate":                     {Name: "java/time/LocalDate", Super: "java/lang/Object", Size: 16},
+		"java/time/Period":                        {Name: "java/time/Period", Super: "java/lang/Object", Size: 24},
+		"java/time/YearMonth":                     {Name: "java/time/YearMonth", Super: "java/lang/Object", Size: 16},
+		"java/time/MonthDay":                      {Name: "java/time/MonthDay", Super: "java/lang/Object", Size: 16},
+		"java/time/ZoneId":                        {Name: "java/time/ZoneId", Super: "java/lang/Object", Size: 24},
+		"java/time/ZoneOffset":                    {Name: "java/time/ZoneOffset", Super: "java/time/ZoneId", Size: 24},
+		"java/time/ZonedDateTime":                 {Name: "java/time/ZonedDateTime", Super: "java/lang/Object", Size: 32},
+		"java/time/LocalTime":                     {Name: "java/time/LocalTime", Super: "java/lang/Object", Size: 16},
+		"java/time/LocalDateTime":                 {Name: "java/time/LocalDateTime", Super: "java/lang/Object", Size: 24},
+		"java/time/Instant":                       {Name: "java/time/Instant", Super: "java/lang/Object", Size: 24},
+		"java/time/Duration":                      {Name: "java/time/Duration", Super: "java/lang/Object", Size: 24},
+		"java/time/Month":                         {Name: "java/time/Month", Super: "java/lang/Object", Size: 16},
+		"java/time/DayOfWeek":                     {Name: "java/time/DayOfWeek", Super: "java/lang/Object", Size: 16},
+		"java/time/format/DateTimeFormatter":      {Name: "java/time/format/DateTimeFormatter", Super: "java/lang/Object", Size: 24},
+		"java/time/DateTimeException":             {Name: "java/time/DateTimeException", Super: "java/lang/RuntimeException", Size: 24},
+		"java/time/format/DateTimeParseException": {Name: "java/time/format/DateTimeParseException", Super: "java/time/DateTimeException", Size: 24},
+		"java/util/Random":                        {Name: "java/util/Random", Super: "java/lang/Object", Size: 16},
+		"java/util/Scanner":                       {Name: "java/util/Scanner", Super: "java/lang/Object", Size: 16},
+		"java/util/InputMismatchException":        {Name: "java/util/InputMismatchException", Super: "java/util/NoSuchElementException", Size: 24},
+		"java/util/Properties":                    {Name: "java/util/Properties", Super: "java/util/Hashtable", Size: 56},
+		"java/util/ServiceLoader":                 {Name: "java/util/ServiceLoader", Super: "java/lang/Object", Size: 16},
+		"java/lang/ClassLoader":                   {Name: "java/lang/ClassLoader", Super: "java/lang/Object", Size: 8},
+		"java/security/SecureClassLoader":         {Name: "java/security/SecureClassLoader", Super: "java/lang/ClassLoader", Size: 8},
+		"java/net/URLClassLoader":                 {Name: "java/net/URLClassLoader", Super: "java/security/SecureClassLoader", Size: 8},
+		"java/security/ProtectionDomain":          {Name: "java/security/ProtectionDomain", Super: "java/lang/Object", Size: 16},
+		"java/net/URLStreamHandlerFactory": {Name: "java/net/URLStreamHandlerFactory", Super: "java/lang/Object", Size: 8, IsIface: true,
+			Methods: [][2]string{{"createURLStreamHandler", "(Ljava/lang/String;)Ljava/net/URLStreamHandler;"}}},
 		"java/util/Hashtable":                                         {Name: "java/util/Hashtable", Super: "java/lang/Object", Size: 56},
 		"java/util/concurrent/Executor":                               {Name: "java/util/concurrent/Executor", Super: "java/lang/Object", Size: 16},
 		"java/util/concurrent/ExecutorService":                        {Name: "java/util/concurrent/ExecutorService", Super: "java/lang/Object", Size: 16},
@@ -571,6 +577,161 @@ func init() {
 				{"getAttributes", "()Ljava/util/Map;"},
 				{"getAttribute", "(Ljava/text/AttributedCharacterIterator$Attribute;)Ljava/lang/Object;"},
 				{"getAllAttributeKeys", "()Ljava/util/Set;"}}},
+		"java/util/SortedMap": {Name: "java/util/SortedMap", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{
+				{"comparator", "()Ljava/util/Comparator;"},
+				{"subMap", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/util/SortedMap;"},
+				{"headMap", "(Ljava/lang/Object;)Ljava/util/SortedMap;"},
+				{"tailMap", "(Ljava/lang/Object;)Ljava/util/SortedMap;"},
+				{"firstKey", "()Ljava/lang/Object;"},
+				{"lastKey", "()Ljava/lang/Object;"},
+			}},
+		"java/util/NavigableMap": {Name: "java/util/NavigableMap", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{
+				{"ceilingKey", "(Ljava/lang/Object;)Ljava/lang/Object;"},
+				{"floorKey", "(Ljava/lang/Object;)Ljava/lang/Object;"},
+				{"higherKey", "(Ljava/lang/Object;)Ljava/lang/Object;"},
+				{"lowerKey", "(Ljava/lang/Object;)Ljava/lang/Object;"},
+				{"ceilingEntry", "(Ljava/lang/Object;)Ljava/util/Map$Entry;"},
+				{"floorEntry", "(Ljava/lang/Object;)Ljava/util/Map$Entry;"},
+				{"higherEntry", "(Ljava/lang/Object;)Ljava/util/Map$Entry;"},
+				{"lowerEntry", "(Ljava/lang/Object;)Ljava/util/Map$Entry;"},
+				{"firstEntry", "()Ljava/util/Map$Entry;"},
+				{"lastEntry", "()Ljava/util/Map$Entry;"},
+				{"pollFirstEntry", "()Ljava/util/Map$Entry;"},
+				{"pollLastEntry", "()Ljava/util/Map$Entry;"},
+				{"descendingMap", "()Ljava/util/NavigableMap;"},
+				{"navigableKeySet", "()Ljava/util/NavigableSet;"},
+				{"descendingKeySet", "()Ljava/util/NavigableSet;"},
+				{"subMap", "(Ljava/lang/Object;ZLjava/lang/Object;Z)Ljava/util/NavigableMap;"},
+				{"headMap", "(Ljava/lang/Object;Z)Ljava/util/NavigableMap;"},
+				{"tailMap", "(Ljava/lang/Object;Z)Ljava/util/NavigableMap;"},
+			}},
+		"java/util/SortedSet": {Name: "java/util/SortedSet", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{
+				{"comparator", "()Ljava/util/Comparator;"},
+				{"subSet", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/util/SortedSet;"},
+				{"headSet", "(Ljava/lang/Object;)Ljava/util/SortedSet;"},
+				{"tailSet", "(Ljava/lang/Object;)Ljava/util/SortedSet;"},
+				{"first", "()Ljava/lang/Object;"},
+				{"last", "()Ljava/lang/Object;"},
+			}},
+		"java/util/NavigableSet": {Name: "java/util/NavigableSet", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{
+				{"lower", "(Ljava/lang/Object;)Ljava/lang/Object;"},
+				{"floor", "(Ljava/lang/Object;)Ljava/lang/Object;"},
+				{"ceiling", "(Ljava/lang/Object;)Ljava/lang/Object;"},
+				{"higher", "(Ljava/lang/Object;)Ljava/lang/Object;"},
+				{"pollFirst", "()Ljava/lang/Object;"},
+				{"pollLast", "()Ljava/lang/Object;"},
+				{"descendingSet", "()Ljava/util/NavigableSet;"},
+				{"descendingIterator", "()Ljava/util/Iterator;"},
+				{"subSet", "(Ljava/lang/Object;ZLjava/lang/Object;Z)Ljava/util/NavigableSet;"},
+				{"headSet", "(Ljava/lang/Object;Z)Ljava/util/NavigableSet;"},
+				{"tailSet", "(Ljava/lang/Object;Z)Ljava/util/NavigableSet;"},
+			}},
+		"java/util/ListIterator": {Name: "java/util/ListIterator", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{
+				{"hasNext", "()Z"}, {"next", "()Ljava/lang/Object;"},
+				{"hasPrevious", "()Z"}, {"previous", "()Ljava/lang/Object;"},
+				{"nextIndex", "()I"}, {"previousIndex", "()I"},
+				{"remove", "()V"}, {"set", "(Ljava/lang/Object;)V"},
+				{"add", "(Ljava/lang/Object;)V"},
+			}},
+		"java/util/RandomAccess": {Name: "java/util/RandomAccess", Super: "java/lang/Object", IsIface: true},
+		"java/lang/reflect/Type": {Name: "java/lang/reflect/Type", Super: "java/lang/Object", IsIface: true},
+		"java/lang/reflect/ParameterizedType": {Name: "java/lang/reflect/ParameterizedType", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{
+				{"getActualTypeArguments", "()[Ljava/lang/reflect/Type;"},
+				{"getRawType", "()Ljava/lang/reflect/Type;"},
+				{"getOwnerType", "()Ljava/lang/reflect/Type;"},
+			}},
+		"java/lang/reflect/GenericArrayType": {Name: "java/lang/reflect/GenericArrayType", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"getGenericComponentType", "()Ljava/lang/reflect/Type;"}}},
+		"java/lang/reflect/TypeVariable": {Name: "java/lang/reflect/TypeVariable", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{
+				{"getName", "()Ljava/lang/String;"},
+				{"getBounds", "()[Ljava/lang/reflect/Type;"},
+				{"getGenericDeclaration", "()Ljava/lang/reflect/GenericDeclaration;"},
+			}},
+		"java/lang/reflect/WildcardType": {Name: "java/lang/reflect/WildcardType", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{
+				{"getUpperBounds", "()[Ljava/lang/reflect/Type;"},
+				{"getLowerBounds", "()[Ljava/lang/reflect/Type;"},
+			}},
+		"java/lang/reflect/Member": {Name: "java/lang/reflect/Member", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{
+				{"getDeclaringClass", "()Ljava/lang/Class;"},
+				{"getModifiers", "()I"},
+				{"isSynthetic", "()Z"},
+				{"getName", "()Ljava/lang/String;"},
+			}},
+		"java/io/DataInput": {Name: "java/io/DataInput", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{
+				{"readBoolean", "()Z"}, {"readByte", "()B"}, {"readUnsignedByte", "()I"},
+				{"readShort", "()S"}, {"readUnsignedShort", "()I"}, {"readChar", "()C"},
+				{"readInt", "()I"}, {"readLong", "()J"}, {"readFloat", "()F"},
+				{"readDouble", "()D"}, {"readFully", "([B)V"}, {"readFully", "([BII)V"},
+				{"skipBytes", "(I)I"}, {"readLine", "()Ljava/lang/String;"},
+				{"readUTF", "()Ljava/lang/String;"},
+			}},
+		"java/io/DataOutput": {Name: "java/io/DataOutput", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{
+				{"write", "(I)V"}, {"write", "([B)V"}, {"write", "([BII)V"},
+				{"writeBoolean", "(Z)V"}, {"writeByte", "(I)V"}, {"writeShort", "(I)V"},
+				{"writeChar", "(I)V"}, {"writeInt", "(I)V"}, {"writeLong", "(J)V"},
+				{"writeFloat", "(F)V"}, {"writeDouble", "(D)V"},
+				{"writeBytes", "(Ljava/lang/String;)V"}, {"writeChars", "(Ljava/lang/String;)V"},
+				{"writeUTF", "(Ljava/lang/String;)V"},
+			}},
+		"java/io/Flushable": {Name: "java/io/Flushable", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"flush", "()V"}}},
+		"java/util/concurrent/ConcurrentMap": {Name: "java/util/concurrent/ConcurrentMap", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{
+				{"putIfAbsent", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"},
+				{"remove", "(Ljava/lang/Object;Ljava/lang/Object;)Z"},
+				{"replace", "(Ljava/lang/Object;Ljava/lang/Object;)Z"},
+				{"replace", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Z"},
+				{"replace", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"},
+			}},
+		"java/util/concurrent/RunnableFuture": {Name: "java/util/concurrent/RunnableFuture", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"run", "()V"}}},
+		"java/lang/Appendable": {Name: "java/lang/Appendable", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{
+				{"append", "(Ljava/lang/CharSequence;)Ljava/lang/Appendable;"},
+				{"append", "(Ljava/lang/CharSequence;II)Ljava/lang/Appendable;"},
+				{"append", "(C)Ljava/lang/Appendable;"},
+			}},
+		"java/lang/Readable": {Name: "java/lang/Readable", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"read", "(Ljava/nio/CharBuffer;)I"}}},
+		"java/sql/Clob": {Name: "java/sql/Clob", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{
+				{"length", "()J"}, {"getSubString", "(JI)Ljava/lang/String;"},
+				{"getCharacterStream", "()Ljava/io/Reader;"},
+				{"getCharacterStream", "(JJ)Ljava/io/Reader;"},
+				{"getAsciiStream", "()Ljava/io/InputStream;"},
+				{"getUnicodeStream", "()Ljava/io/InputStream;"},
+				{"getBinaryStream", "()Ljava/io/InputStream;"},
+				{"getBinaryStream", "(JJ)Ljava/io/InputStream;"},
+				{"position", "(Ljava/lang/String;J)J"}, {"position", "(Ljava/io/Reader;J)J"},
+				{"setString", "(JLjava/lang/String;)I"},
+				{"setString", "(JLjava/lang/String;II)I"},
+				{"setAsciiStream", "(J)Ljava/io/OutputStream;"},
+				{"setBinaryStream", "(J)Ljava/io/OutputStream;"},
+				{"setCharacterStream", "(J)Ljava/io/Writer;"},
+				{"truncate", "(J)V"}, {"free", "()V"},
+			}},
+		"java/sql/NClob": {Name: "java/sql/NClob", Super: "java/lang/Object", IsIface: true},
+		"java/sql/Blob": {Name: "java/sql/Blob", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{
+				{"length", "()J"}, {"getBytes", "(JI)[B"},
+				{"getBinaryStream", "()Ljava/io/InputStream;"},
+				{"getBinaryStream", "(JJ)Ljava/io/InputStream;"},
+				{"position", "([BJ)J"}, {"position", "(Ljava/io/InputStream;J)J"},
+				{"setBytes", "(J[B)I"}, {"setBytes", "(J[BII)I"},
+				{"setBinaryStream", "(J)Ljava/io/OutputStream;"},
+				{"truncate", "(J)V"}, {"free", "()V"},
+			}},
 	} {
 		builtinDefs[name] = def
 	}
@@ -1308,7 +1469,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 		"java/nio/ByteBuffer", "java/util/TreeMap", "java/util/HashSet", "java/util/HashMap",
 		"java/util/Iterator", "java/util/Set", "java/lang/Boolean", "[B"}
 	add(str, "<init>", "([BLjava/lang/String;)V", &Intrinsic{Sym: "jc_str_init_bytes_charset", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: strCharsetReq})
-	add(str, "<init>", "([BII)V", &Intrinsic{Sym: "jc_str_init_bytes_range", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true})
+	add(str, "<init>", "([BII)V", &Intrinsic{Sym: "jc_str_init_bytes_range", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true, Requires: strCharsetReq})
 	add(str, "<init>", "([BIILjava/lang/String;)V", &Intrinsic{Sym: "jc_str_init_bytes_range_name", Ret: "void", Params: []string{"i64", "i64", "i32", "i32", "i64"}, Instance: true, Requires: strCharsetReq})
 	add("java/lang/String", "getBytes", "()[B", &Intrinsic{Sym: "jc_str_getbytes_utf8", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"[B"}})
 	add("java/lang/String", "getBytes", "(Ljava/lang/String;)[B", &Intrinsic{Sym: "jc_str_getbytes_charset", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: strCharsetReq})
@@ -1330,7 +1491,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 			valType = "i32"
 		}
 		add("java/util/Arrays", "fill", f.desc, &Intrinsic{Sym: "jc_arrays_fill", Ret: "void",
-			Params: []string{"i64", valType}, Extra: []string{"i32 " + fmt.Sprint(f.kind)}})
+			Params: []string{"i64", valType, "i32"}, Extra: []string{"i32 " + fmt.Sprint(f.kind)}})
 	}
 
 	// java.lang.Enum backing storage: klass, name, ordinal.
@@ -1983,7 +2144,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/lang/reflect/Array", "get", "(Ljava/lang/Object;I)Ljava/lang/Object;", &Intrinsic{Sym: "jc_reflect_array_get", Ret: "i64", Params: []string{"i64", "i32"}})
 	rf("java/lang/Class", "getConstructors", "()[Ljava/lang/reflect/Constructor;", "jc_reflect_getConstructors", "i64")
 	rf("java/lang/Class", "getDeclaredConstructors", "()[Ljava/lang/reflect/Constructor;", "jc_reflect_getDeclaredConstructors", "i64")
-	add("java/lang/Class", "getClassLoader", "()Ljava/lang/ClassLoader;", &Intrinsic{Sym: "jc_classloader_getSystem", Ret: "i64", Requires: []string{"java/lang/ClassLoader"}})
+	add("java/lang/Class", "getClassLoader", "()Ljava/lang/ClassLoader;", &Intrinsic{Sym: "jc_class_get_classloader", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/lang/ClassLoader"}})
 	add("java/lang/reflect/Modifier", "isStatic", "(I)Z", &Intrinsic{Sym: "jc_modifier_isStatic", Ret: "i32", Params: []string{"i32"}})
 	add("java/lang/reflect/Modifier", "isPublic", "(I)Z", &Intrinsic{Sym: "jc_modifier_isPublic", Ret: "i32", Params: []string{"i32"}})
 	add("java/lang/reflect/Modifier", "isTransient", "(I)Z", &Intrinsic{Sym: "jc_modifier_isTransient", Ret: "i32", Params: []string{"i32"}})
@@ -2218,8 +2379,6 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/lang/Thread", "getDefaultUncaughtExceptionHandler", "()Ljava/lang/Thread$UncaughtExceptionHandler;", &Intrinsic{Sym: "jc_thread_getDefaultUncaughtExceptionHandler", Ret: "i64", Requires: []string{"java/lang/Thread$UncaughtExceptionHandler"}})
 	add("java/lang/Thread", "holdsLock", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_thread_holds_lock", Ret: "i32", Params: []string{"i64"}, Requires: []string{"java/lang/Thread"}})
 	add("java/lang/Thread", "checkAccess", "()V", &Intrinsic{Sym: "", Ret: "void", Params: []string{"i64"}, Instance: true})
-	add("java/lang/ClassLoader", "<init>", "()V", &Intrinsic{Sym: "", Ret: "void", Params: []string{"i64"}, Instance: true})
-
 	// java.lang.ThreadGroup
 	tg := func(name, desc, sym, ret string, params ...string) {
 		add("java/lang/ThreadGroup", name, desc, &Intrinsic{Sym: sym, Ret: ret,
@@ -5028,11 +5187,61 @@ func buildIntrinsics() map[string]*Intrinsic {
 		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
 			Params: append([]string{"i64"}, params...), Instance: true, Requires: propReq})
 	}
-	add("java/lang/Class", "getResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;", &Intrinsic{Sym: "jc_class_resource_stream", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: resReq})
-	add("java/lang/ClassLoader", "getSystemClassLoader", "()Ljava/lang/ClassLoader;", &Intrinsic{Sym: "jc_classloader_getSystem", Ret: "i64", Requires: resReq})
-	rfp("java/lang/ClassLoader", "getResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;", "jc_classloader_resource_stream", "i64", "i64")
-	add("java/lang/Class", "getResource", "(Ljava/lang/String;)Ljava/net/URL;", &Intrinsic{Sym: "jc_null_obj", Ret: "i64", Instance: true, DropArgs: true})
-	add("java/lang/ClassLoader", "getResource", "(Ljava/lang/String;)Ljava/net/URL;", &Intrinsic{Sym: "jc_null_obj", Ret: "i64", Instance: true, DropArgs: true})
+	add("java/lang/Class", "getResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;", &Intrinsic{Sym: "jc_class_resource_stream", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: append(append([]string{}, resReq...), "java/net/URL", "java/net/URLClassLoader")})
+	add("java/lang/Class", "getResource", "(Ljava/lang/String;)Ljava/net/URL;", &Intrinsic{Sym: "jc_class_getResource", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: append(append([]string{}, resReq...), "java/net/URL", "java/net/URLClassLoader")})
+
+	// ClassLoader hierarchy, custom loaders and URLClassLoader.
+	clReq := []string{"java/lang/ClassLoader", "java/security/SecureClassLoader",
+		"java/net/URLClassLoader", "java/net/URL", "java/lang/ClassNotFoundException",
+		"java/lang/ClassFormatError", "java/lang/NoClassDefFoundError", "java/lang/LinkageError",
+		"java/lang/SecurityException", "java/io/InputStream", "java/util/Enumeration",
+		"jc/EntryEnum", "java/util/ArrayList", "java/net/URLStreamHandler"}
+	cl := func(name, desc, sym, ret string, params ...string) {
+		add("java/lang/ClassLoader", name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: clReq})
+	}
+	clv := func(name, desc, sym, virt, ret string, params ...string) {
+		add("java/lang/ClassLoader", name, desc, &Intrinsic{Sym: sym, VirtualSym: virt, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: clReq})
+	}
+	cls := func(name, desc, sym, ret string, params ...string) {
+		add("java/lang/ClassLoader", name, desc, &Intrinsic{Sym: sym, Ret: ret, Params: params, Requires: clReq})
+	}
+	add("java/lang/ClassLoader", "<init>", "()V", &Intrinsic{Sym: "jc_classloader_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: clReq})
+	add("java/lang/ClassLoader", "<init>", "(Ljava/lang/ClassLoader;)V", &Intrinsic{Sym: "jc_classloader_init_parent", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: clReq})
+	add("java/lang/ClassLoader", "<init>", "(Ljava/lang/String;Ljava/lang/ClassLoader;)V", &Intrinsic{Sym: "jc_classloader_init_name", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: clReq})
+	cl("getParent", "()Ljava/lang/ClassLoader;", "jc_classloader_getParent", "i64")
+	clv("loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", "jc_classloader_loadClass", "jc_classloader_v_loadClass", "i64", "i64")
+	clv("loadClass", "(Ljava/lang/String;Z)Ljava/lang/Class;", "jc_classloader_loadClass2", "jc_classloader_v_loadClass2", "i64", "i64", "i32")
+	cl("findLoadedClass", "(Ljava/lang/String;)Ljava/lang/Class;", "jc_classloader_findLoadedClass", "i64", "i64")
+	clv("findClass", "(Ljava/lang/String;)Ljava/lang/Class;", "jc_classloader_findClass", "jc_classloader_v_findClass", "i64", "i64")
+	cl("defineClass", "(Ljava/lang/String;[BII)Ljava/lang/Class;", "jc_classloader_defineClass", "i64", "i64", "i64", "i32", "i32")
+	cl("defineClass", "(Ljava/lang/String;[BIILjava/security/ProtectionDomain;)Ljava/lang/Class;", "jc_classloader_defineClass_pd", "i64", "i64", "i64", "i32", "i32", "i64")
+	cl("resolveClass", "(Ljava/lang/Class;)V", "", "void", "i64")
+	clv("getResource", "(Ljava/lang/String;)Ljava/net/URL;", "jc_classloader_getResource", "jc_classloader_v_getResource", "i64", "i64")
+	clv("getResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;", "jc_classloader_getResourceAsStream", "jc_classloader_v_getResourceAsStream", "i64", "i64")
+	clv("getResources", "(Ljava/lang/String;)Ljava/util/Enumeration;", "jc_classloader_getResources", "jc_classloader_v_getResources", "i64", "i64")
+	clv("findResource", "(Ljava/lang/String;)Ljava/net/URL;", "jc_classloader_findResource", "jc_classloader_v_findResource", "i64", "i64")
+	clv("findResources", "(Ljava/lang/String;)Ljava/util/Enumeration;", "jc_classloader_findResources", "jc_classloader_v_findResources", "i64", "i64")
+	cls("getSystemClassLoader", "()Ljava/lang/ClassLoader;", "jc_classloader_getSystem", "i64")
+	cls("getPlatformClassLoader", "()Ljava/lang/ClassLoader;", "jc_classloader_getPlatform", "i64")
+	cls("getSystemResource", "(Ljava/lang/String;)Ljava/net/URL;", "jc_classloader_getSystemResource", "i64", "i64")
+	cls("getSystemResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;", "jc_classloader_getSystemResourceAsStream", "i64", "i64")
+	cls("getSystemResources", "(Ljava/lang/String;)Ljava/util/Enumeration;", "jc_classloader_getSystemResources", "i64", "i64")
+	// URLClassLoader constructors and accessors.
+	urlCl := func(name, desc, sym, ret string, params ...string) {
+		add("java/net/URLClassLoader", name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: params, Instance: true, Requires: clReq})
+	}
+	urlCl("<init>", "([Ljava/net/URL;)V", "jc_urlclassloader_init", "void", "i64", "i64")
+	urlCl("<init>", "([Ljava/net/URL;Ljava/lang/ClassLoader;)V", "jc_urlclassloader_init_parent", "void", "i64", "i64", "i64")
+	urlCl("<init>", "([Ljava/net/URL;Ljava/lang/ClassLoader;Ljava/net/URLStreamHandlerFactory;)V", "jc_urlclassloader_init_factory", "void", "i64", "i64", "i64", "i64")
+	urlCl("<init>", "(Ljava/lang/String;[Ljava/net/URL;Ljava/lang/ClassLoader;)V", "jc_urlclassloader_init_name", "void", "i64", "i64", "i64", "i64")
+	urlCl("<init>", "(Ljava/lang/String;[Ljava/net/URL;Ljava/lang/ClassLoader;Ljava/net/URLStreamHandlerFactory;)V", "jc_urlclassloader_init_name_factory", "void", "i64", "i64", "i64", "i64", "i64")
+	urlCl("getURLs", "()[Ljava/net/URL;", "jc_urlclassloader_getURLs", "i64", "i64")
+	urlCl("close", "()V", "jc_urlclassloader_close", "void", "i64")
+	add("java/net/URLClassLoader", "newInstance", "([Ljava/net/URL;)Ljava/net/URLClassLoader;", &Intrinsic{Sym: "jc_urlclassloader_newInstance", Ret: "i64", Params: []string{"i64"}, Requires: append(append([]string{}, clReq...), "[Ljava/net/URL;")})
+	add("java/net/URLClassLoader", "newInstance", "([Ljava/net/URL;Ljava/lang/ClassLoader;)Ljava/net/URLClassLoader;", &Intrinsic{Sym: "jc_urlclassloader_newInstance_parent", Ret: "i64", Params: []string{"i64", "i64"}, Requires: append(append([]string{}, clReq...), "[Ljava/net/URL;")})
 	rfp("java/util/Properties", "<init>", "()V", "jc_props_init", "void")
 	rfp("java/util/Properties", "<init>", "(Ljava/util/Properties;)V", "jc_props_init_defaults", "void", "i64")
 	rfp("java/util/Properties", "load", "(Ljava/io/InputStream;)V", "jc_props_load_stream", "void", "i64")

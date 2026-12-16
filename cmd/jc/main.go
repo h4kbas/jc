@@ -403,7 +403,7 @@ type program struct {
 
 // loadProgram resolves the input/classpath, loads the class closure and
 // computes reachability. It is shared by build and check.
-func loadProgram(o *options, inputs []string) (p *program, err error) {
+func loadProgram(o *options, inputs []string, check bool) (p *program, err error) {
 	var cleanup func()
 	defer func() {
 		if err != nil && cleanup != nil {
@@ -472,8 +472,14 @@ func loadProgram(o *options, inputs []string) (p *program, err error) {
 
 	w := compile.NewWorld(loader)
 	w.Target = t.Triple
-	if err := w.Load(mainClass); err != nil {
-		return nil, err
+	var loadErr error
+	if check {
+		loadErr = w.LoadForCheck(mainClass)
+	} else {
+		loadErr = w.Load(mainClass)
+	}
+	if loadErr != nil {
+		return nil, loadErr
 	}
 	entry := w.MainClassInfo.Methods["main([Ljava/lang/String;)V"]
 	if entry == nil {
@@ -495,7 +501,7 @@ func checkInput(args []string) (bool, error) {
 	if len(rest) == 0 {
 		return false, fmt.Errorf("no input file")
 	}
-	p, err := loadProgram(o, rest)
+	p, err := loadProgram(o, rest, true)
 	if err != nil {
 		return false, err
 	}
@@ -555,7 +561,7 @@ func printCheck(res *compile.CheckResult, inputs []string) {
 }
 
 func buildInput(o *options, inputs []string) error {
-	p, err := loadProgram(o, inputs)
+	p, err := loadProgram(o, inputs, false)
 	if err != nil {
 		return err
 	}
