@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/h4kbas/jc/internal/classfile"
@@ -79,6 +80,41 @@ func (l *Loader) Resolve(name string) (*classfile.Class, error) {
 		}
 	}
 	return nil, fmt.Errorf("not on classpath")
+}
+
+// ClassNames lists every compiled class file available on the classpath.
+func (l *Loader) ClassNames() []string {
+	seen := map[string]bool{}
+	var out []string
+	addFile := func(rel string) {
+		rel = strings.TrimSuffix(rel, ".class")
+		name := strings.TrimPrefix(filepath.ToSlash(rel), "/")
+		if name != "" && !seen[name] {
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+	for _, d := range l.Dirs {
+		filepath.Walk(d, func(p string, info os.FileInfo, err error) error {
+			if err != nil || info == nil || info.IsDir() || !strings.HasSuffix(p, ".class") {
+				return nil
+			}
+			rel, err := filepath.Rel(d, p)
+			if err == nil {
+				addFile(rel)
+			}
+			return nil
+		})
+	}
+	for _, zr := range l.Jars {
+		for _, f := range zr.File {
+			if strings.HasSuffix(f.Name, ".class") {
+				addFile(f.Name)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // Resource is one non-class file found on the classpath.
