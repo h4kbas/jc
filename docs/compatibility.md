@@ -42,6 +42,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/HttpBasics.java` | 6 classes | Java 8 | exact stdout | `URL`, `HttpURLConnection` (status, headers, body, chunkless GET), `URL.openStream`, `InetAddress` |
 | `testdata/corpus/NioBasics.java` | 1 class | Java 8 | exact stdout | `Paths`/`Files` read-write-lines, UTF-8/Latin-1 charsets, `ByteBuffer` primitives/byte order, `Base64` |
 | `testdata/corpus/ConcurrentFutures.java` | 7 classes | Java 8 | exact stdout | `CompletableFuture` chains, `ReentrantReadWriteLock`, `ConcurrentLinkedQueue` |
+| `testdata/corpus/CompletableFutureStages.java` | 1 class | Java 9 | exact stdout | `CompletableFuture` `allOf`/`anyOf`/either/both combinators, timeouts, delayed/custom executors, cancellation, `CompletionStage`, `completeAsync`/`getNow`/`copy` |
 | `testdata/corpus/SyncBasics.java` | 10 classes | Java 8 | exact stdout | `Semaphore`, `CyclicBarrier` with barrier action, `Condition` await/signal |
 | `testdata/corpus/BlockingQueues.java` | 5 classes | Java 8 | exact stdout | `ArrayBlockingQueue`/`LinkedBlockingQueue` producers and consumers, offer/poll/peek/contains/remove/clear |
 | `testdata/corpus/DequeBasics.java` | 4 classes | Java 8 | exact stdout | `LinkedBlockingDeque` both ends, bounded capacity, producer/consumer |
@@ -472,9 +473,15 @@ Runtime classes:
   action, `getParties`/`getNumberWaiting`/`reset`), `Condition` from
   `ReentrantLock.newCondition` (`await`, `signal`, `signalAll`; implemented on
   the monitor's condition variable)
-- Concurrency breadth: `CompletableFuture` (`supplyAsync`, `runAsync`,
-  `completedFuture`, `thenApply`/`thenApplyAsync`, `thenAccept`, `thenRun`,
-  `thenCompose`, `complete`, `join`, `get`, `isDone`), `ReentrantReadWriteLock`
+- Concurrency breadth: `CompletableFuture` and `CompletionStage`
+  (`supplyAsync`/`runAsync`, `completedFuture`/`completedStage`,
+  `failedFuture`/`failedStage`, `allOf`/`anyOf`, `thenApply`/`thenAccept`/
+  `thenRun`/`thenCompose`/`thenCombine`/`thenAcceptBoth`/`runAfterBoth`/
+  `applyToEither`/`acceptEither`/`runAfterEither` and their async/executor
+  overloads, `exceptionally`/`handle`/`whenComplete`, `complete`/
+  `completeExceptionally`/`completeAsync`, `cancel`/`isCancelled`,
+  `completeOnTimeout`/`orTimeout`, `delayedExecutor`, `join`/`get`/`getNow`,
+  `copy`, `obtrudeValue`/`obtrudeException`), `ReentrantReadWriteLock`
   (`readLock`/`writeLock` plus `Lock.lock/unlock/tryLock`),
   `ConcurrentLinkedQueue` (`add`/`offer`/`poll`/`peek`/`size`/`isEmpty`/
   `contains`/`remove`/`clear`/`iterator`), `AtomicInteger`/`AtomicLong`/`AtomicBoolean`/

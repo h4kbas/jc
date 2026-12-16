@@ -212,7 +212,8 @@ func init() {
 		"java/net/URLStreamHandlerFactory": {Name: "java/net/URLStreamHandlerFactory", Super: "java/lang/Object", Size: 8, IsIface: true,
 			Methods: [][2]string{{"createURLStreamHandler", "(Ljava/lang/String;)Ljava/net/URLStreamHandler;"}}},
 		"java/util/Hashtable":                                         {Name: "java/util/Hashtable", Super: "java/lang/Object", Size: 56},
-		"java/util/concurrent/Executor":                               {Name: "java/util/concurrent/Executor", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/Executor":                               {Name: "java/util/concurrent/Executor", Super: "java/lang/Object", Size: 16, Methods: [][2]string{{"execute", "(Ljava/lang/Runnable;)V"}}},
+		"java/util/concurrent/CompletionStage":                        {Name: "java/util/concurrent/CompletionStage", Super: "java/lang/Object", Size: 16, IsIface: true},
 		"java/util/concurrent/ExecutorService":                        {Name: "java/util/concurrent/ExecutorService", Super: "java/lang/Object", Size: 16},
 		"java/util/concurrent/ThreadPoolExecutor":                     {Name: "java/util/concurrent/ThreadPoolExecutor", Super: "java/util/concurrent/ExecutorService", Size: 24},
 		"java/util/concurrent/Executors":                              {Name: "java/util/concurrent/Executors", Super: "java/lang/Object", Size: 8},
@@ -220,6 +221,8 @@ func init() {
 		"java/util/concurrent/FutureTask":                             {Name: "java/util/concurrent/FutureTask", Super: "java/util/concurrent/Future", Size: 16},
 		"java/util/concurrent/CountDownLatch":                         {Name: "java/util/concurrent/CountDownLatch", Super: "java/lang/Object", Size: 16},
 		"java/util/concurrent/CompletableFuture":                      {Name: "java/util/concurrent/CompletableFuture", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/CompletableFuture$DelayedExecutor":      {Name: "java/util/concurrent/CompletableFuture$DelayedExecutor", Super: "java/lang/Object", Size: 16},
+		"jc/CfTask":                                                   {Name: "jc/CfTask", Super: "java/lang/Object", Size: 16},
 		"java/util/concurrent/ConcurrentLinkedQueue":                  {Name: "java/util/concurrent/ConcurrentLinkedQueue", Super: "java/lang/Object", Size: 24},
 		"java/util/concurrent/locks/Lock":                             {Name: "java/util/concurrent/locks/Lock", Super: "java/lang/Object", Size: 16},
 		"java/util/concurrent/locks/ReadWriteLock":                    {Name: "java/util/concurrent/locks/ReadWriteLock", Super: "java/lang/Object", Size: 16},
@@ -780,24 +783,25 @@ var builtinDefs = map[string]builtinDef{
 	"float":                                 {Name: "float", Super: "java/lang/Object", Size: 8},
 	"double":                                {Name: "double", Super: "java/lang/Object", Size: 8},
 	"void":                                  {Name: "void", Super: "java/lang/Object", Size: 8},
-	"java/util/concurrent/CompletionException": {Name: "java/util/concurrent/CompletionException", Super: "java/lang/RuntimeException", Size: 24},
-	"java/util/concurrent/ExecutionException":  {Name: "java/util/concurrent/ExecutionException", Super: "java/lang/Exception", Size: 24},
-	"java/lang/MatchException":                 {Name: "java/lang/MatchException", Super: "java/lang/RuntimeException", Size: 24},
-	"java/lang/NullPointerException":           {Name: "java/lang/NullPointerException", Super: "java/lang/RuntimeException", Size: 24},
-	"java/lang/ArithmeticException":            {Name: "java/lang/ArithmeticException", Super: "java/lang/RuntimeException", Size: 24},
-	"java/lang/ClassCastException":             {Name: "java/lang/ClassCastException", Super: "java/lang/RuntimeException", Size: 24},
-	"java/lang/NegativeArraySizeException":     {Name: "java/lang/NegativeArraySizeException", Super: "java/lang/RuntimeException", Size: 24},
-	"java/lang/IndexOutOfBoundsException":      {Name: "java/lang/IndexOutOfBoundsException", Super: "java/lang/RuntimeException", Size: 24},
-	"java/lang/ArrayIndexOutOfBoundsException": {Name: "java/lang/ArrayIndexOutOfBoundsException", Super: "java/lang/IndexOutOfBoundsException", Size: 24},
-	"java/lang/IllegalArgumentException":       {Name: "java/lang/IllegalArgumentException", Super: "java/lang/RuntimeException", Size: 24},
-	"java/lang/NumberFormatException":          {Name: "java/lang/NumberFormatException", Super: "java/lang/IllegalArgumentException", Size: 24},
-	"java/lang/IllegalStateException":          {Name: "java/lang/IllegalStateException", Super: "java/lang/RuntimeException", Size: 24},
-	"java/lang/UnsupportedOperationException":  {Name: "java/lang/UnsupportedOperationException", Super: "java/lang/RuntimeException", Size: 24},
-	"java/lang/StackOverflowError":             {Name: "java/lang/StackOverflowError", Super: "java/lang/Error", Size: 24},
-	"java/lang/OutOfMemoryError":               {Name: "java/lang/OutOfMemoryError", Super: "java/lang/Error", Size: 24},
-	"java/lang/AssertionError":                 {Name: "java/lang/AssertionError", Super: "java/lang/Error", Size: 24},
-	"java/lang/CloneNotSupportedException":     {Name: "java/lang/CloneNotSupportedException", Super: "java/lang/Exception", Size: 24},
-	"java/lang/InterruptedException":           {Name: "java/lang/InterruptedException", Super: "java/lang/Exception", Size: 24},
+	"java/util/concurrent/CompletionException":   {Name: "java/util/concurrent/CompletionException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/util/concurrent/ExecutionException":    {Name: "java/util/concurrent/ExecutionException", Super: "java/lang/Exception", Size: 24},
+	"java/util/concurrent/CancellationException": {Name: "java/util/concurrent/CancellationException", Super: "java/lang/IllegalStateException", Size: 24},
+	"java/lang/MatchException":                   {Name: "java/lang/MatchException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/NullPointerException":             {Name: "java/lang/NullPointerException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/ArithmeticException":              {Name: "java/lang/ArithmeticException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/ClassCastException":               {Name: "java/lang/ClassCastException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/NegativeArraySizeException":       {Name: "java/lang/NegativeArraySizeException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/IndexOutOfBoundsException":        {Name: "java/lang/IndexOutOfBoundsException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/ArrayIndexOutOfBoundsException":   {Name: "java/lang/ArrayIndexOutOfBoundsException", Super: "java/lang/IndexOutOfBoundsException", Size: 24},
+	"java/lang/IllegalArgumentException":         {Name: "java/lang/IllegalArgumentException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/NumberFormatException":            {Name: "java/lang/NumberFormatException", Super: "java/lang/IllegalArgumentException", Size: 24},
+	"java/lang/IllegalStateException":            {Name: "java/lang/IllegalStateException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/UnsupportedOperationException":    {Name: "java/lang/UnsupportedOperationException", Super: "java/lang/RuntimeException", Size: 24},
+	"java/lang/StackOverflowError":               {Name: "java/lang/StackOverflowError", Super: "java/lang/Error", Size: 24},
+	"java/lang/OutOfMemoryError":                 {Name: "java/lang/OutOfMemoryError", Super: "java/lang/Error", Size: 24},
+	"java/lang/AssertionError":                   {Name: "java/lang/AssertionError", Super: "java/lang/Error", Size: 24},
+	"java/lang/CloneNotSupportedException":       {Name: "java/lang/CloneNotSupportedException", Super: "java/lang/Exception", Size: 24},
+	"java/lang/InterruptedException":             {Name: "java/lang/InterruptedException", Super: "java/lang/Exception", Size: 24},
 }
 
 func builtinClass(name string) (builtinDef, bool) {
@@ -3939,39 +3943,152 @@ func buildIntrinsics() map[string]*Intrinsic {
 	ninst("java/util/Base64$Encoder", "withoutPadding", "()Ljava/util/Base64$Encoder;", "jc_noop", "void")
 	ninst("java/util/Base64$Decoder", "decode", "(Ljava/lang/String;)[B", "jc_base64_decode", "i64", "i64")
 
-	// CompletableFuture, read/write locks and ConcurrentLinkedQueue.
-	cfReq := []string{"java/util/concurrent/CompletableFuture", "java/util/concurrent/Future",
+	// CompletableFuture / CompletionStage, read/write locks and ConcurrentLinkedQueue.
+	cfReq := []string{"java/util/concurrent/CompletableFuture", "java/util/concurrent/CompletionStage",
+		"java/util/concurrent/Future", "java/util/concurrent/Executor",
 		"java/util/function/Supplier", "java/util/function/Function",
-		"java/util/function/Consumer", "java/lang/Runnable",
+		"java/util/function/Consumer", "java/util/function/BiFunction",
+		"java/util/function/BiConsumer", "java/lang/Runnable",
+		"java/util/concurrent/TimeUnit", "java/util/concurrent/TimeoutException",
+		"java/util/concurrent/CancellationException",
+		"java/util/concurrent/CompletableFuture$DelayedExecutor",
+		"java/util/concurrent/ExecutionException", "java/util/concurrent/CompletionException",
+		"jc/CfTask",
 		"java/util/concurrent/locks/Lock", "java/util/concurrent/locks/ReadWriteLock",
 		"java/util/concurrent/locks/ReentrantReadWriteLock",
 		"java/util/concurrent/locks/ReentrantReadWriteLock$ReadLock",
 		"java/util/concurrent/locks/ReentrantReadWriteLock$WriteLock",
 		"java/util/concurrent/ConcurrentLinkedQueue", "java/util/Iterator"}
-	cf := func(name, desc, sym, ret string, params ...string) {
-		add("java/util/concurrent/CompletableFuture", name, desc, &Intrinsic{Sym: sym, Ret: ret,
-			Params: append([]string{"i64"}, params...), Instance: true, Requires: cfReq})
+	cfOwner := "java/util/concurrent/CompletableFuture"
+	csOwner := "java/util/concurrent/CompletionStage"
+	cfOwners := []string{cfOwner, csOwner}
+	cfinst := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret, Params: params, Instance: true, Requires: cfReq})
 	}
-	add("java/util/concurrent/CompletableFuture", "supplyAsync", "(Ljava/util/function/Supplier;)Ljava/util/concurrent/CompletableFuture;", &Intrinsic{Sym: "jc_cf_supply_async", Ret: "i64", Params: []string{"i64", "i64"}, Extra: []string{"i64 0"}, Requires: cfReq})
-	add("java/util/concurrent/CompletableFuture", "supplyAsync", "(Ljava/util/function/Supplier;Ljava/util/concurrent/Executor;)Ljava/util/concurrent/CompletableFuture;", &Intrinsic{Sym: "jc_cf_supply_async", Ret: "i64", Params: []string{"i64", "i64"}, Requires: cfReq})
-	add("java/util/concurrent/CompletableFuture", "runAsync", "(Ljava/lang/Runnable;)Ljava/util/concurrent/CompletableFuture;", &Intrinsic{Sym: "jc_cf_run_async", Ret: "i64", Params: []string{"i64", "i64"}, Extra: []string{"i64 0"}, Requires: cfReq})
-	add("java/util/concurrent/CompletableFuture", "runAsync", "(Ljava/lang/Runnable;Ljava/util/concurrent/Executor;)Ljava/util/concurrent/CompletableFuture;", &Intrinsic{Sym: "jc_cf_run_async", Ret: "i64", Params: []string{"i64", "i64"}, Requires: cfReq})
-	add("java/util/concurrent/CompletableFuture", "completedFuture", "(Ljava/lang/Object;)Ljava/util/concurrent/CompletableFuture;", &Intrinsic{Sym: "jc_cf_completed", Ret: "i64", Params: []string{"i64"}, Requires: cfReq})
-	cf("complete", "(Ljava/lang/Object;)Z", "jc_cf_complete", "i32", "i64")
-	cf("join", "()Ljava/lang/Object;", "jc_cf_join", "i64")
-	cf("get", "()Ljava/lang/Object;", "jc_cf_join", "i64")
-	cf("isDone", "()Z", "jc_cf_isDone", "i32")
-	cf("<init>", "()V", "jc_cf_init", "void")
-	cf("thenApply", "(Ljava/util/function/Function;)Ljava/util/concurrent/CompletableFuture;", "jc_cf_thenApply", "i64", "i64")
-	cf("thenApplyAsync", "(Ljava/util/function/Function;)Ljava/util/concurrent/CompletableFuture;", "jc_cf_thenApply", "i64", "i64")
-	cf("thenAccept", "(Ljava/util/function/Consumer;)Ljava/util/concurrent/CompletableFuture;", "jc_cf_thenAccept", "i64", "i64")
-	cf("thenRun", "(Ljava/lang/Runnable;)Ljava/util/concurrent/CompletableFuture;", "jc_cf_thenRun", "i64", "i64")
-	cf("thenCompose", "(Ljava/util/function/Function;)Ljava/util/concurrent/CompletableFuture;", "jc_cf_thenCompose", "i64", "i64")
-	cf("exceptionally", "(Ljava/util/function/Function;)Ljava/util/concurrent/CompletableFuture;", "jc_cf_exceptionally", "i64", "i64")
-	cf("handle", "(Ljava/util/function/BiFunction;)Ljava/util/concurrent/CompletableFuture;", "jc_cf_handle", "i64", "i64")
-	cf("whenComplete", "(Ljava/util/function/BiConsumer;)Ljava/util/concurrent/CompletableFuture;", "jc_cf_whenComplete", "i64", "i64")
-	cf("completeExceptionally", "(Ljava/lang/Throwable;)Z", "jc_cf_completeExceptionally", "i32", "i64")
-	cf("isCompletedExceptionally", "()Z", "jc_cf_completedExceptionally", "i32")
+	// CompletableFuture static factories, combinators and timeout helpers.
+	add(cfOwner, "supplyAsync", "(Ljava/util/function/Supplier;)Ljava/util/concurrent/CompletableFuture;",
+		&Intrinsic{Sym: "jc_cf_supply_async", Ret: "i64", Params: []string{"i64", "i64", "i32"},
+			Extra: []string{"i64 0", "i32 0"}, Requires: cfReq})
+	add(cfOwner, "supplyAsync", "(Ljava/util/function/Supplier;Ljava/util/concurrent/Executor;)Ljava/util/concurrent/CompletableFuture;",
+		&Intrinsic{Sym: "jc_cf_supply_async", Ret: "i64", Params: []string{"i64", "i64", "i32"},
+			Extra: []string{"i32 1"}, Requires: cfReq})
+	add(cfOwner, "runAsync", "(Ljava/lang/Runnable;)Ljava/util/concurrent/CompletableFuture;",
+		&Intrinsic{Sym: "jc_cf_run_async", Ret: "i64", Params: []string{"i64", "i64", "i32"},
+			Extra: []string{"i64 0", "i32 0"}, Requires: cfReq})
+	add(cfOwner, "runAsync", "(Ljava/lang/Runnable;Ljava/util/concurrent/Executor;)Ljava/util/concurrent/CompletableFuture;",
+		&Intrinsic{Sym: "jc_cf_run_async", Ret: "i64", Params: []string{"i64", "i64", "i32"},
+			Extra: []string{"i32 1"}, Requires: cfReq})
+	add(cfOwner, "completedFuture", "(Ljava/lang/Object;)Ljava/util/concurrent/CompletableFuture;",
+		&Intrinsic{Sym: "jc_cf_completed", Ret: "i64", Params: []string{"i64"}, Requires: cfReq})
+	add(cfOwner, "completedStage", "(Ljava/lang/Object;)Ljava/util/concurrent/CompletionStage;",
+		&Intrinsic{Sym: "jc_cf_completed", Ret: "i64", Params: []string{"i64"}, Requires: cfReq})
+	add(cfOwner, "failedFuture", "(Ljava/lang/Throwable;)Ljava/util/concurrent/CompletableFuture;",
+		&Intrinsic{Sym: "jc_cf_failed", Ret: "i64", Params: []string{"i64"}, Requires: cfReq})
+	add(cfOwner, "failedStage", "(Ljava/lang/Throwable;)Ljava/util/concurrent/CompletionStage;",
+		&Intrinsic{Sym: "jc_cf_failed", Ret: "i64", Params: []string{"i64"}, Requires: cfReq})
+	add(cfOwner, "allOf", "([Ljava/util/concurrent/CompletableFuture;)Ljava/util/concurrent/CompletableFuture;",
+		&Intrinsic{Sym: "jc_cf_allOf", Ret: "i64", Params: []string{"i64"}, Requires: cfReq})
+	add(cfOwner, "anyOf", "([Ljava/util/concurrent/CompletableFuture;)Ljava/util/concurrent/CompletableFuture;",
+		&Intrinsic{Sym: "jc_cf_anyOf", Ret: "i64", Params: []string{"i64"}, Requires: cfReq})
+	add(cfOwner, "delayedExecutor", "(JLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/Executor;",
+		&Intrinsic{Sym: "jc_cf_delayed_executor", Ret: "i64", Params: []string{"i64", "i64", "i64"},
+			Extra: []string{"i64 0"}, Requires: cfReq})
+	add(cfOwner, "delayedExecutor", "(JLjava/util/concurrent/TimeUnit;Ljava/util/concurrent/Executor;)Ljava/util/concurrent/Executor;",
+		&Intrinsic{Sym: "jc_cf_delayed_executor", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Requires: cfReq})
+	// CompletableFuture instance completion, cancellation and inspection.
+	cfinst(cfOwner, "<init>", "()V", "jc_cf_init", "void", "i64")
+	cfinst(cfOwner, "complete", "(Ljava/lang/Object;)Z", "jc_cf_complete", "i32", "i64", "i64")
+	cfinst(cfOwner, "completeExceptionally", "(Ljava/lang/Throwable;)Z", "jc_cf_completeExceptionally", "i32", "i64", "i64")
+	add(cfOwner, "completeAsync", "(Ljava/util/function/Supplier;)Ljava/util/concurrent/CompletableFuture;",
+		&Intrinsic{Sym: "jc_cf_complete_async", Ret: "i64", Params: []string{"i64", "i64", "i64", "i32"},
+			Extra: []string{"i64 0", "i32 0"}, Instance: true, Requires: cfReq})
+	add(cfOwner, "completeAsync", "(Ljava/util/function/Supplier;Ljava/util/concurrent/Executor;)Ljava/util/concurrent/CompletableFuture;",
+		&Intrinsic{Sym: "jc_cf_complete_async", Ret: "i64", Params: []string{"i64", "i64", "i64", "i32"},
+			Extra: []string{"i32 1"}, Instance: true, Requires: cfReq})
+	cfinst(cfOwner, "cancel", "(Z)Z", "jc_cf_cancel", "i32", "i64", "i32")
+	cfinst(cfOwner, "isCancelled", "()Z", "jc_cf_isCancelled", "i32", "i64")
+	cfinst(cfOwner, "isDone", "()Z", "jc_cf_isDone", "i32", "i64")
+	cfinst(cfOwner, "isCompletedExceptionally", "()Z", "jc_cf_completedExceptionally", "i32", "i64")
+	cfinst(cfOwner, "join", "()Ljava/lang/Object;", "jc_cf_join", "i64", "i64")
+	cfinst(cfOwner, "get", "()Ljava/lang/Object;", "jc_cf_get", "i64", "i64")
+	cfinst(cfOwner, "get", "(JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;", "jc_future_get_unit", "i64", "i64", "i64", "i64")
+	cfinst(cfOwner, "getNow", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_cf_getNow", "i64", "i64", "i64")
+	cfinst(cfOwner, "completeOnTimeout", "(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/CompletableFuture;", "jc_cf_completeOnTimeout", "i64", "i64", "i64", "i64", "i64")
+	cfinst(cfOwner, "orTimeout", "(JLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/CompletableFuture;", "jc_cf_orTimeout", "i64", "i64", "i64", "i64")
+	cfinst(cfOwner, "obtrudeValue", "(Ljava/lang/Object;)V", "jc_cf_obtrudeValue", "void", "i64", "i64")
+	cfinst(cfOwner, "obtrudeException", "(Ljava/lang/Throwable;)V", "jc_cf_obtrudeException", "void", "i64", "i64")
+	cfinst(cfOwner, "copy", "()Ljava/util/concurrent/CompletableFuture;", "jc_cf_copy", "i64", "i64")
+	cfinst(cfOwner, "minimalCompletionStage", "()Ljava/util/concurrent/CompletionStage;", "jc_cf_copy", "i64", "i64")
+	for _, owner := range cfOwners {
+		add(owner, "toCompletableFuture", "()Ljava/util/concurrent/CompletableFuture;",
+			&Intrinsic{Sym: "", Ret: "i64", Params: []string{"i64"}, Instance: true, Self: true, Requires: cfReq})
+	}
+	// Unary synchronous stages.
+	stagePair := func(name, param, sym string, rparams ...string) {
+		params := append([]string{"i64"}, rparams...)
+		for _, owner := range cfOwners {
+			desc := "(" + param + ")L" + owner + ";"
+			cfinst(owner, name, desc, sym, "i64", params...)
+		}
+	}
+	stagePair("thenApply", "Ljava/util/function/Function;", "jc_cf_thenApply", "i64")
+	stagePair("thenAccept", "Ljava/util/function/Consumer;", "jc_cf_thenAccept", "i64")
+	stagePair("thenRun", "Ljava/lang/Runnable;", "jc_cf_thenRun", "i64")
+	stagePair("thenCompose", "Ljava/util/function/Function;", "jc_cf_thenCompose", "i64")
+	stagePair("exceptionally", "Ljava/util/function/Function;", "jc_cf_exceptionally", "i64")
+	stagePair("handle", "Ljava/util/function/BiFunction;", "jc_cf_handle", "i64")
+	stagePair("whenComplete", "Ljava/util/function/BiConsumer;", "jc_cf_whenComplete", "i64")
+	// Unary async stages (default async and explicit executor overloads).
+	stageAsyncPair := func(name, param, sym string) {
+		for _, owner := range cfOwners {
+			ret := "L" + owner + ";"
+			m[intKey(owner, name, "("+param+")"+ret)] = &Intrinsic{Sym: sym, Ret: "i64",
+				Params: []string{"i64", "i64", "i64", "i32"}, Extra: []string{"i64 0", "i32 0"},
+				Instance: true, Recv: true, Requires: cfReq}
+			m[intKey(owner, name, "("+param+"Ljava/util/concurrent/Executor;)"+ret)] = &Intrinsic{Sym: sym, Ret: "i64",
+				Params: []string{"i64", "i64", "i64", "i32"}, Extra: []string{"i32 1"},
+				Instance: true, Recv: true, Requires: cfReq}
+		}
+	}
+	stageAsyncPair("thenApplyAsync", "Ljava/util/function/Function;", "jc_cf_thenApply_async")
+	stageAsyncPair("thenAcceptAsync", "Ljava/util/function/Consumer;", "jc_cf_thenAccept_async")
+	stageAsyncPair("thenRunAsync", "Ljava/lang/Runnable;", "jc_cf_thenRun_async")
+	stageAsyncPair("thenComposeAsync", "Ljava/util/function/Function;", "jc_cf_thenCompose_async")
+	stageAsyncPair("exceptionallyAsync", "Ljava/util/function/Function;", "jc_cf_exceptionally_async")
+	stageAsyncPair("handleAsync", "Ljava/util/function/BiFunction;", "jc_cf_handle_async")
+	stageAsyncPair("whenCompleteAsync", "Ljava/util/function/BiConsumer;", "jc_cf_whenComplete_async")
+	// Binary synchronous stages.
+	binaryPair := func(name, args, sym string) {
+		for _, owner := range cfOwners {
+			desc := "(" + args + ")L" + owner + ";"
+			cfinst(owner, name, desc, sym, "i64", "i64", "i64", "i64")
+			m[intKey(owner, name, desc)].Params = []string{"i64", "i64", "i64"}
+		}
+	}
+	binaryPair("thenCombine", "Ljava/util/concurrent/CompletionStage;Ljava/util/function/BiFunction;", "jc_cf_thenCombine")
+	binaryPair("thenAcceptBoth", "Ljava/util/concurrent/CompletionStage;Ljava/util/function/BiConsumer;", "jc_cf_thenAcceptBoth")
+	binaryPair("runAfterBoth", "Ljava/util/concurrent/CompletionStage;Ljava/lang/Runnable;", "jc_cf_runAfterBoth")
+	binaryPair("applyToEither", "Ljava/util/concurrent/CompletionStage;Ljava/util/function/Function;", "jc_cf_applyToEither")
+	binaryPair("acceptEither", "Ljava/util/concurrent/CompletionStage;Ljava/util/function/Consumer;", "jc_cf_acceptEither")
+	binaryPair("runAfterEither", "Ljava/util/concurrent/CompletionStage;Ljava/lang/Runnable;", "jc_cf_runAfterEither")
+	// Binary async stages.
+	binaryAsyncPair := func(name, args, sym string) {
+		for _, owner := range cfOwners {
+			ret := "L" + owner + ";"
+			m[intKey(owner, name, "("+args+")"+ret)] = &Intrinsic{Sym: sym, Ret: "i64",
+				Params: []string{"i64", "i64", "i64", "i64", "i32"}, Extra: []string{"i64 0", "i32 0"},
+				Instance: true, Recv: true, Requires: cfReq}
+			m[intKey(owner, name, "("+args+"Ljava/util/concurrent/Executor;)"+ret)] = &Intrinsic{Sym: sym, Ret: "i64",
+				Params: []string{"i64", "i64", "i64", "i64", "i32"}, Extra: []string{"i32 1"},
+				Instance: true, Recv: true, Requires: cfReq}
+		}
+	}
+	binaryAsyncPair("thenCombineAsync", "Ljava/util/concurrent/CompletionStage;Ljava/util/function/BiFunction;", "jc_cf_thenCombine_async")
+	binaryAsyncPair("thenAcceptBothAsync", "Ljava/util/concurrent/CompletionStage;Ljava/util/function/BiConsumer;", "jc_cf_thenAcceptBoth_async")
+	binaryAsyncPair("runAfterBothAsync", "Ljava/util/concurrent/CompletionStage;Ljava/lang/Runnable;", "jc_cf_runAfterBoth_async")
+	binaryAsyncPair("applyToEitherAsync", "Ljava/util/concurrent/CompletionStage;Ljava/util/function/Function;", "jc_cf_applyToEither_async")
+	binaryAsyncPair("acceptEitherAsync", "Ljava/util/concurrent/CompletionStage;Ljava/util/function/Consumer;", "jc_cf_acceptEither_async")
+	binaryAsyncPair("runAfterEitherAsync", "Ljava/util/concurrent/CompletionStage;Ljava/lang/Runnable;", "jc_cf_runAfterEither_async")
 
 	add("java/util/concurrent/locks/ReentrantReadWriteLock", "<init>", "()V", &Intrinsic{Sym: "jc_rwlock_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: cfReq})
 	add("java/util/concurrent/locks/ReentrantReadWriteLock", "<init>", "(Z)V", &Intrinsic{Sym: "jc_rwlock_init", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Requires: cfReq})

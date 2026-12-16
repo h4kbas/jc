@@ -1171,6 +1171,10 @@ static int64_t w_principal_hashCode(int64_t a) { return jc_principal_hashCode(a)
 static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name, const char *desc) {
   if (!k || !iface) return NULL;
   const char *in = iface->name;
+  if (strcmp(k->name, "jc/CfTask") == 0 && strcmp(in, "java/lang/Runnable") == 0 &&
+      strcmp(name, "run") == 0 && strcmp(desc, "()V") == 0) {
+    return (void *)jc_cf_task_run;
+  }
   if (strcmp(in, "java/lang/Thread$UncaughtExceptionHandler") == 0 &&
       strcmp(name, "uncaughtException") == 0 &&
       strcmp(desc, "(Ljava/lang/Thread;Ljava/lang/Throwable;)V") == 0) {

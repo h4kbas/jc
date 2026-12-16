@@ -430,6 +430,10 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							addImpls("run", "()V")
 							w.mustClass("java/lang/Runnable")
 						}
+						if intr.Sym == "jc_exec_execute" {
+							addImpls("execute", "(Ljava/lang/Runnable;)V")
+							w.mustClass("java/util/concurrent/Executor")
+						}
 						if intr.Sym == "jc_sched_schedule_callable" {
 							addImpls("call", "()Ljava/lang/Object;")
 							w.mustClass("java/util/concurrent/Callable")
@@ -658,15 +662,112 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							"jc_comparator_nulls_first", "jc_comparator_nulls_last":
 							addImpls("compare", "(Ljava/lang/Object;Ljava/lang/Object;)I")
 							w.mustClass("java/util/Comparator")
-						case "jc_cf_exceptionally":
+						case "jc_cf_supply_async":
+							addImpls("get", "()Ljava/lang/Object;")
+							addImpls("execute", "(Ljava/lang/Runnable;)V")
+							w.mustClass("java/util/function/Supplier")
+							w.mustClass("java/util/concurrent/Executor")
+						case "jc_cf_complete_async":
+							addImpls("get", "()Ljava/lang/Object;")
+							addImpls("execute", "(Ljava/lang/Runnable;)V")
+							w.mustClass("java/util/function/Supplier")
+							w.mustClass("java/util/concurrent/Executor")
+						case "jc_cf_run_async":
+							addImpls("run", "()V")
+							addImpls("execute", "(Ljava/lang/Runnable;)V")
+							w.mustClass("java/lang/Runnable")
+							w.mustClass("java/util/concurrent/Executor")
+						case "jc_cf_thenApply", "jc_cf_thenCompose", "jc_cf_exceptionally":
 							addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
 							w.mustClass("java/util/function/Function")
+						case "jc_cf_thenApply_async", "jc_cf_thenCompose_async", "jc_cf_exceptionally_async":
+							addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
+							addImpls("execute", "(Ljava/lang/Runnable;)V")
+							w.mustClass("java/util/function/Function")
+							w.mustClass("java/util/concurrent/Executor")
+						case "jc_cf_thenAccept":
+							addImpls("accept", "(Ljava/lang/Object;)V")
+							w.mustClass("java/util/function/Consumer")
+						case "jc_cf_thenAccept_async":
+							addImpls("accept", "(Ljava/lang/Object;)V")
+							addImpls("execute", "(Ljava/lang/Runnable;)V")
+							w.mustClass("java/util/function/Consumer")
+							w.mustClass("java/util/concurrent/Executor")
+						case "jc_cf_thenRun":
+							addImpls("run", "()V")
+							w.mustClass("java/lang/Runnable")
+						case "jc_cf_thenRun_async":
+							addImpls("run", "()V")
+							addImpls("execute", "(Ljava/lang/Runnable;)V")
+							w.mustClass("java/lang/Runnable")
+							w.mustClass("java/util/concurrent/Executor")
 						case "jc_cf_handle":
 							addImpls("apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")
 							w.mustClass("java/util/function/BiFunction")
+						case "jc_cf_handle_async":
+							addImpls("apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")
+							addImpls("execute", "(Ljava/lang/Runnable;)V")
+							w.mustClass("java/util/function/BiFunction")
+							w.mustClass("java/util/concurrent/Executor")
 						case "jc_cf_whenComplete":
 							addImpls("accept", "(Ljava/lang/Object;Ljava/lang/Object;)V")
 							w.mustClass("java/util/function/BiConsumer")
+						case "jc_cf_whenComplete_async":
+							addImpls("accept", "(Ljava/lang/Object;Ljava/lang/Object;)V")
+							addImpls("execute", "(Ljava/lang/Runnable;)V")
+							w.mustClass("java/util/function/BiConsumer")
+							w.mustClass("java/util/concurrent/Executor")
+						case "jc_cf_thenCombine":
+							addImpls("apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")
+							w.mustClass("java/util/function/BiFunction")
+						case "jc_cf_thenCombine_async":
+							addImpls("apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")
+							addImpls("execute", "(Ljava/lang/Runnable;)V")
+							w.mustClass("java/util/function/BiFunction")
+							w.mustClass("java/util/concurrent/Executor")
+						case "jc_cf_thenAcceptBoth":
+							addImpls("accept", "(Ljava/lang/Object;Ljava/lang/Object;)V")
+							w.mustClass("java/util/function/BiConsumer")
+						case "jc_cf_thenAcceptBoth_async":
+							addImpls("accept", "(Ljava/lang/Object;Ljava/lang/Object;)V")
+							addImpls("execute", "(Ljava/lang/Runnable;)V")
+							w.mustClass("java/util/function/BiConsumer")
+							w.mustClass("java/util/concurrent/Executor")
+						case "jc_cf_runAfterBoth":
+							addImpls("run", "()V")
+							w.mustClass("java/lang/Runnable")
+						case "jc_cf_runAfterBoth_async":
+							addImpls("run", "()V")
+							addImpls("execute", "(Ljava/lang/Runnable;)V")
+							w.mustClass("java/lang/Runnable")
+							w.mustClass("java/util/concurrent/Executor")
+						case "jc_cf_applyToEither":
+							addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
+							w.mustClass("java/util/function/Function")
+						case "jc_cf_applyToEither_async":
+							addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
+							addImpls("execute", "(Ljava/lang/Runnable;)V")
+							w.mustClass("java/util/function/Function")
+							w.mustClass("java/util/concurrent/Executor")
+						case "jc_cf_acceptEither":
+							addImpls("accept", "(Ljava/lang/Object;)V")
+							w.mustClass("java/util/function/Consumer")
+						case "jc_cf_acceptEither_async":
+							addImpls("accept", "(Ljava/lang/Object;)V")
+							addImpls("execute", "(Ljava/lang/Runnable;)V")
+							w.mustClass("java/util/function/Consumer")
+							w.mustClass("java/util/concurrent/Executor")
+						case "jc_cf_runAfterEither":
+							addImpls("run", "()V")
+							w.mustClass("java/lang/Runnable")
+						case "jc_cf_runAfterEither_async":
+							addImpls("run", "()V")
+							addImpls("execute", "(Ljava/lang/Runnable;)V")
+							w.mustClass("java/lang/Runnable")
+							w.mustClass("java/util/concurrent/Executor")
+						case "jc_cf_delayed_executor":
+							addImpls("execute", "(Ljava/lang/Runnable;)V")
+							w.mustClass("java/util/concurrent/Executor")
 						case "jc_map_computeIfAbsent":
 							addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
 							w.mustClass("java/util/function/Function")

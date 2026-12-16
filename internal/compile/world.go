@@ -196,8 +196,11 @@ var coreClasses = []string{
 	"java/lang/ClassCastException",
 	"java/lang/NegativeArraySizeException",
 	"java/lang/IllegalArgumentException",
+	"java/lang/IllegalStateException",
 	"java/lang/UnsupportedOperationException",
 	"java/util/NoSuchElementException",
+	"java/util/concurrent/CancellationException",
+	"java/util/concurrent/TimeoutException",
 	"java/io/IOException",
 	"java/util/zip/ZipException",
 	"java/util/zip/DataFormatException",
@@ -244,6 +247,9 @@ var builtinIfaces = map[string][]string{
 	"java/lang/reflect/Field":                       {"java/lang/reflect/Member"},
 	"java/io/Closeable":                             {"java/lang/AutoCloseable"},
 	"java/sql/NClob":                                {"java/sql/Clob"},
+	"java/util/concurrent/CompletableFuture":                 {"java/util/concurrent/CompletionStage"},
+	"java/util/concurrent/CompletableFuture$DelayedExecutor": {"java/util/concurrent/Executor"},
+	"jc/CfTask": {"java/lang/Runnable"},
 }
 
 func (w *World) referencesResourceBundle() bool {
