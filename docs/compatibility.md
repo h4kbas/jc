@@ -34,6 +34,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/DateText.java` | 1 class | Java 8 | exact stdout | `Date`, `SimpleDateFormat` (format/parse, UTC/local), `DecimalFormat`, `NumberFormat`, Formatter `%t` |
 | `testdata/corpus/JavaTime.java` | 1 class | Java 8 | exact stdout | `LocalDate`/`LocalTime`/`LocalDateTime`/`Instant`/`Duration`, `Month`/`DayOfWeek`, `DateTimeFormatter` |
 | `testdata/corpus/LoggingFull.java` | 9 classes | Java 17 | exact stdout | `java.util.logging`: `LogManager` properties, logger hierarchy, levels, custom handlers/formatters/filters, console/file/socket/memory handlers, `SimpleFormatter`/`XMLFormatter`, `LoggingMXBean` |
+| `testdata/corpus/BeansAccessibility.java` | 14 classes | Java 8 | exact stdout | `java.beans` Introspector/FeatureDescriptor/PropertyDescriptor/IndexedPropertyDescriptor/BeanDescriptor/EventSetDescriptor/BeanInfo, `PropertyChangeSupport`/`VetoableChangeSupport` and listener proxies, `EventHandler`, `PropertyEditorSupport`/`PropertyEditorManager`, `Statement`/`Expression`, `XMLEncoder`/`XMLDecoder`, `javax.accessibility` roles/states/relations/context/hyperlink |
 | `testdata/corpus/JavaCompilerTools.java` | 12 classes | Java 17 | exact stdout | `javax.tools` compiler/file manager/file objects/diagnostics, `SourceVersion`, `Processor`/`AbstractProcessor` metadata, host-javac compilation and annotation processing, `javac Main.compile` |
 | `testdata/corpus/ReflectionBasics.java` | 2 classes | Java 8 | exact stdout | `Class.forName`, method/field/constructor lookup and invocation, field get/set, `Modifier`, static init |
 | `testdata/corpus/Resources.java` | 1 class + `app.properties` | Java 8 | exact stdout | `getResourceAsStream`, `Properties.load`, escapes/continuations, `stringPropertyNames` |
@@ -259,6 +260,28 @@ Runtime classes:
   configuration properties for handlers/formatters/loggers. Custom compiled
   `Handler`/`Formatter`/`Filter` subclasses are dispatched through the
   reflection table.
+- `java.beans`: `Introspector` (standard and compiled `*BeanInfo` discovery,
+  `decapitalize`, search path, cache flushing) together with `BeanInfo`,
+  `SimpleBeanInfo`, `FeatureDescriptor`, `BeanDescriptor`,
+  `PropertyDescriptor`, `IndexedPropertyDescriptor`, `MethodDescriptor`,
+  `ParameterDescriptor` and `EventSetDescriptor` (constructors from methods or
+  names, attributes, bound/constrained/expert/preferred flags, indexed
+  properties and event listener methods); the event model with
+  `PropertyChangeEvent`/`IndexedPropertyChangeEvent`,
+  `PropertyChangeSupport`/`VetoableChangeSupport`, listener proxies,
+  `PropertyVetoException`, `EventHandler` dynamic listener proxies,
+  `EventListenerProxy`, `PropertyEditorSupport`/`PropertyEditorManager` and
+  `Beans.instantiate`/`isInstanceOf`/`getInstanceOf`; persistence with
+  `Statement`/`Expression`, `Encoder`, `XMLEncoder`/`XMLDecoder`,
+  `PersistenceDelegate`/`DefaultPersistenceDelegate` and XML `id`/`idref`
+  handling for beans, collections, maps, arrays, primitives and classes.
+- `javax.accessibility`: `Accessible`, `AccessibleContext` (names,
+  descriptions, parent, property-change events and overridable abstract
+  methods), `AccessibleBundle`/`AccessibleRole`/`AccessibleState`,
+  `AccessibleStateSet`, `AccessibleRelation`/`AccessibleRelationSet`,
+  `AccessibleHyperlink`, the accessibility action/component/text/editable
+  text/extended text/table/selection/value/icon/key-binding/streamable
+  interfaces and `AccessibleTextSequence`/`AccessibleAttributeSequence`.
 - `java.util.stream`: `Collection.stream`, `Stream.of`, `map`, `filter`,
   `forEach`, `count`, `sorted` (natural or comparator), `distinct`, `limit`,
   `skip`, `collect` with `Collectors.toList/toSet/joining/counting`,
@@ -766,8 +789,13 @@ Runtime classes:
   `ServiceLoader` providers must be part of the compiled closure (they are
   loaded from the service files automatically).
 - Dynamic languages and runtime bytecode generation
-- AWT/Swing/SWT, applets, JavaBeans introspection, arbitrary runtime class
-  definition from new bytecode and native library unloading hooks
+- AWT/Swing/SWT, applets, beancontext integration and GUI BeanInfo icons;
+  arbitrary runtime class definition from new bytecode, JNI `DefineClass`,
+  `ToReflectedMethod`/`ToReflectedField` and direct-buffer entry points; native
+  library unloading hooks. `XMLEncoder` writes all settable bean properties
+  rather than omitting values equal to constructor defaults, and bean
+  introspection sees only compiled application classes (not JDK classes
+  without runtime method tables).
 - `java.time.ZoneId`/`ZonedDateTime` still model fixed offsets only (named
   IANA zones fall back to UTC and `systemDefault()` is UTC); `TimeZone` and
   `GregorianCalendar`/`SimpleDateFormat` use the tzdb data. `Year` and full
