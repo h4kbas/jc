@@ -380,6 +380,26 @@ public class JdbcPure {
     System.out.println("timestamp=" + ts + ":" + ts.getTime() + ":" + ts.getNanos() + ":"
         + ts.toInstant() + ":" + ts.toLocalDateTime() + ":"
         + Timestamp.from(java.time.Instant.ofEpochSecond(10, 500000000)));
+    String[] lenientTimes = {"24:00:00", "25:00:00", "12:60:00", "00:00:60",
+        "-01:00:00", "100:00:00"};
+    for (String s : lenientTimes) {
+      Time lt = Time.valueOf(s);
+      System.out.println("lenientTime=" + s + ":" + lt + ":" + lt.getTime());
+    }
+    String[] badTimes = {"", "abc", "01:02:03.5", "2147483648:00:00"};
+    for (String s : badTimes) {
+      try { Time.valueOf(s); System.out.println("badTime=" + s + ":ok"); }
+      catch (RuntimeException e) { System.out.println("badTime=" + s + ":" + e.getClass().getSimpleName()); }
+    }
+    Timestamp h0 = new Timestamp(0);
+    h0.setNanos(123456789);
+    Timestamp h1 = new Timestamp(123);
+    Timestamp h2 = new Timestamp(1000);
+    h2.setNanos(123456789);
+    Timestamp h3 = new Timestamp(1500);
+    Timestamp h4 = new Timestamp(-1500);
+    System.out.println("tsHash=" + h0.hashCode() + "," + h1.hashCode() + ","
+        + h2.hashCode() + "," + h3.hashCode() + "," + h4.hashCode());
     try { d.getHours(); }
     catch (IllegalArgumentException e) { System.out.println("dateHours=" + e.getMessage()); }
     try { d.toInstant(); }

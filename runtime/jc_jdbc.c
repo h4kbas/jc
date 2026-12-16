@@ -648,17 +648,43 @@ static int jdbc_parse_date_cstr(const char *s, int *y, int *mo, int *d) {
   return *mo >= 1 && *mo <= 12 && *d >= 1 && *d <= 31;
 }
 
+/* Parse a signed decimal int field the way Integer.parseInt(CharSequence,int,int,int)
+ * does (Time.valueOf splits on ':' and parses each slice). Returns 1 on success. */
+static int jdbc_parse_int_slice(const char *s, size_t start, size_t end, int *out) {
+  if (start >= end) return 0;
+  size_t i = start;
+  int neg = 0;
+  if (s[i] == '-' || s[i] == '+') {
+    neg = s[i] == '-';
+    if (++i >= end) return 0;
+  }
+  int64_t limit = neg ? 2147483648LL : 2147483647LL;
+  int64_t acc = 0;
+  for (; i < end; i++) {
+    char c = s[i];
+    if (c < '0' || c > '9') return 0;
+    int digit = c - '0';
+    if (acc > (limit - digit) / 10) return 0;
+    acc = acc * 10 + digit;
+  }
+  *out = (int)(neg ? -acc : acc);
+  return 1;
+}
+
+/* Returns 1 on success, 0 for an IllegalArgumentException malformed shape,
+ * and -1 for a NumberFormatException in one of the numeric fields. */
 static int jdbc_parse_time_cstr(const char *s, int *h, int *mi, int *sec) {
   if (s == NULL) return 0;
   const char *p1 = strchr(s, ':');
-  if (p1 == NULL) return 0;
-  const char *p2 = strchr(p1 + 1, ':');
-  if (p2 == NULL) return 0;
-  const char *end = s + strlen(s);
-  if (!jdbc_int_slice(s, 0, (int)(p1 - s), h)) return 0;
-  if (!jdbc_int_slice(s, (int)(p1 - s) + 1, (int)(p2 - s), mi)) return 0;
-  if (!jdbc_int_slice(s, (int)(p2 - s) + 1, (int)(end - s), sec)) return 0;
-  return *h >= 0 && *h <= 23 && *mi >= 0 && *mi <= 59 && *sec >= 0 && *sec <= 59;
+  const char *p2 = p1 != NULL ? strchr(p1 + 1, ':') : NULL;
+  size_t len = strlen(s);
+  if (p1 == NULL || p2 == NULL || p1 <= s || (size_t)(p2 - s) >= len - 1) return 0;
+  size_t c1 = (size_t)(p1 - s);
+  size_t c2 = (size_t)(p2 - s);
+  if (!jdbc_parse_int_slice(s, 0, c1, h)) return -1;
+  if (!jdbc_parse_int_slice(s, c1 + 1, c2, mi)) return -1;
+  if (!jdbc_parse_int_slice(s, c2 + 1, len, sec)) return -1;
+  return 1;
 }
 
 static void jdbc_civil_from_millis(int64_t millis, int *y, int *mo, int *d,
@@ -733,12 +759,15 @@ int64_t jc_sqltime_valueOf(int64_t text) {
   }
   char *s = jc_s_utf8(text);
   int h, m, sec;
-  if (!jdbc_parse_time_cstr(s, &h, &m, &sec)) {
-    jdbc_throw_iae(NULL);
+  int parsed = jdbc_parse_time_cstr(s, &h, &m, &sec);
+  if (parsed <= 0) {
+    if (parsed < 0) jdbc_throw_named("java/lang/NumberFormatException", NULL);
+    else jdbc_throw_iae(NULL);
     return 0;
   }
   char *zid = jdbc_default_tz_cstr();
-  int64_t millis = jc_tz_millis_from_civil(1970, 1, 1, h, m, sec, 0, zid);
+  int64_t local_secs = (int64_t)h * 3600 + (int64_t)m * 60 + sec;
+  int64_t millis = jc_tz_from_local_seconds(local_secs, 0, zid);
   return new_sql_object("java/sql/Time", millis);
 }
 
@@ -931,8 +960,10 @@ int32_t jc_sqlts_compareTo_obj(int64_t o, int64_t other) {
 }
 int32_t jc_sqlts_hashCode(int64_t o) {
   if (o == 0) jc_throw_null();
-  int64_t base = ts_base_millis(o);
-  return (int32_t)(base ^ (base >> 32)) + ts_nanos(o);
+  uint64_t bits = (uint64_t)ts_full_millis(o);
+  int32_t lo = (int32_t)(uint32_t)bits;
+  int32_t hi = (int32_t)(uint32_t)(bits >> 32);
+  return (int32_t)((uint32_t)lo ^ (uint32_t)hi);
 }
 
 int64_t jc_sqlts_toLocalDateTime(int64_t o) {
