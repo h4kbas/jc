@@ -112,5 +112,102 @@ public class XmlStack {
             System.out.println("schema=reject");
         }
         System.out.println("schemaSupport=" + sf.isSchemaLanguageSupported("http://www.w3.org/2001/XMLSchema"));
+
+        String nsdoc = "<root xmlns='urn:d'><item>1</item><item>2</item></root>";
+        Document nsD = dbf.newDocumentBuilder().parse(new InputSource(new StringReader(nsdoc)));
+        System.out.println("nsxp=" + xp.evaluate("count(//item)", nsD) + "," + xp.evaluate("count(//*)", nsD));
+        String nsxsl = "<xsl:stylesheet version='1.0' xmlns:xsl='http://www.w3.org/1999/XSL/Transform'>"
+                + "<xsl:output method='xml' omit-xml-declaration='yes'/>"
+                + "<xsl:template match='/'><out><xsl:for-each select='//item'><x/></xsl:for-each></out></xsl:template></xsl:stylesheet>";
+        Transformer nstr = TransformerFactory.newInstance().newTransformer(new StreamSource(new StringReader(nsxsl)));
+        StringWriter nsout = new StringWriter();
+        nstr.transform(new StreamSource(new StringReader(nsdoc)), new StreamResult(nsout));
+        System.out.println("nsxslt=" + nsout.toString());
+
+        String xsdEnum = "<xs:schema xmlns:xs='http://www.w3.org/2001/XMLSchema'>"
+                + "<xs:element name='r'><xs:simpleType><xs:restriction base='xs:string'>"
+                + "<xs:enumeration value='a'/><xs:enumeration value='b'/>"
+                + "</xs:restriction></xs:simpleType></xs:element></xs:schema>";
+        Schema enumSchema = sf.newSchema(new StreamSource(new StringReader(xsdEnum)));
+        StringBuilder enumOut = new StringBuilder();
+        for (String v : new String[]{"a", "b", "c"}) {
+            try {
+                enumSchema.newValidator().validate(new StreamSource(new StringReader("<r>" + v + "</r>")));
+                enumOut.append(v).append("=ok;");
+            } catch (SAXException e) {
+                enumOut.append(v).append("=reject;");
+            }
+        }
+        System.out.println("schemaEnum=" + enumOut);
+
+        final StringBuilder saxNs = new StringBuilder();
+        spf.newSAXParser().parse(new InputSource(new StringReader("<root xmlns='urn:d' xmlns:p='urn:p' p:a='1' b='2'><p:child/></root>")), new DefaultHandler() {
+            public void startPrefixMapping(String p, String u) {
+                saxNs.append("P:").append(p).append('=').append(u).append(';');
+            }
+            public void endPrefixMapping(String p) {
+                saxNs.append("E:").append(p).append(';');
+            }
+            public void startElement(String u, String l, String q, Attributes a) {
+                saxNs.append("S:").append(u).append(':').append(l).append(':').append(q).append(':').append(a.getLength())
+                        .append(':').append(a.getValue("p:a")).append(':').append(a.getValue("b")).append(';');
+            }
+            public void endElement(String u, String l, String q) {
+                saxNs.append("X:").append(q).append(';');
+            }
+        });
+        System.out.println("saxns=" + saxNs);
+        try {
+            spf.newSAXParser().parse(new InputSource(new StringReader("<root><a></root>")), new DefaultHandler());
+            System.out.println("saxmalformed=none");
+        } catch (SAXParseException e) {
+            System.out.println("saxmalformed=" + e.getLineNumber() + ":" + e.getColumnNumber());
+        }
+
+        Document entDoc = dbf.newDocumentBuilder().parse(new InputSource(new StringReader("<root xmlns:p='urn:p' a='1'>A &amp; B<p:x/></root>")));
+        Element entRoot = entDoc.getDocumentElement();
+        Node entText = entRoot.getFirstChild();
+        System.out.println("domentity=" + entRoot.getChildNodes().getLength() + ":" + entText.getNodeType() + ":" + entText.getNodeValue()
+                + ":" + entText.getNamespaceURI() + ":" + entRoot.getNamespaceURI() + ":"
+                + entRoot.getAttributeNode("a").getNamespaceURI() + ":" + entDoc.getNamespaceURI());
+
+        XMLStreamReader nr = XMLInputFactory.newInstance().createXMLStreamReader(new StringReader("<a>t<b/>u</a>"));
+        nr.next();
+        try {
+            nr.getElementText();
+            System.out.println("staxnested=no");
+        } catch (XMLStreamException e) {
+            System.out.println("staxnested=" + e.getClass().getSimpleName());
+        }
+        XMLStreamReader cr = XMLInputFactory.newInstance().createXMLStreamReader(new StringReader("<a><![CDATA[hi]]></a>"));
+        StringBuilder cds = new StringBuilder();
+        while (cr.hasNext()) {
+            int ev = cr.next();
+            if (ev == XMLStreamConstants.CHARACTERS || ev == XMLStreamConstants.CDATA) {
+                cds.append(ev).append(':').append(cr.getText());
+            }
+        }
+        System.out.println("staxcdata=" + cds);
+
+        StringWriter wsw2 = new StringWriter();
+        XMLStreamWriter w2 = XMLOutputFactory.newInstance().createXMLStreamWriter(wsw2);
+        w2.writeStartDocument("UTF-8", "1.0");
+        w2.writeStartElement("p", "a", "urn:p");
+        w2.writeNamespace("p", "urn:p");
+        w2.writeAttribute("p", "urn:p", "k", "v");
+        w2.writeEndElement();
+        w2.writeEndDocument();
+        w2.close();
+        System.out.println("staxw2=" + wsw2.toString());
+        StringWriter wsw3 = new StringWriter();
+        XMLStreamWriter w3 = XMLOutputFactory.newInstance().createXMLStreamWriter(wsw3);
+        w3.writeStartDocument();
+        w3.writeStartElement("a");
+        w3.writeNamespace("p", "urn:p");
+        w3.writeAttribute("p", "urn:p", "k", "v");
+        w3.writeEndElement();
+        w3.writeEndDocument();
+        w3.close();
+        System.out.println("staxw3=" + wsw3.toString());
     }
 }

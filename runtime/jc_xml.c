@@ -133,6 +133,7 @@ struct XNode {
   XNode *parent, *doc;
   XNode **children; int nchild, ccap;
   XNode **attrs; int nattr, acap;
+  char **segs; int nseg, capseg;
   int64_t jobj;
   int line, col;
   int specified, is_id;
@@ -258,6 +259,12 @@ static XNode *xnode_clone(XNode *n, int deep, XNode *doc) {
   c->uri = xdup(n->uri); c->value = xdup(n->value);
   c->specified = n->specified; c->is_id = n->is_id;
   c->line = n->line; c->col = n->col;
+  if (n->nseg) {
+    c->segs = (char **)GC_MALLOC(sizeof(char *) * (size_t)n->nseg);
+    c->capseg = n->nseg;
+    for (int i = 0; i < n->nseg; i++) c->segs[i] = xdup(n->segs[i]);
+    c->nseg = n->nseg;
+  }
   c->doc = doc; c->parent = NULL;
   if (n->type == XN_ATTR) {
     c->parent = NULL;
@@ -391,19 +398,31 @@ static void xp_skip_doctype(XParser *p) {
   }
   xp_fail(p, "unterminated DOCTYPE");
 }
-static void xp_add_text(XNode *parent, XNode *doc, const char *s, int len) {
-  if (len <= 0) return;
-  if (parent->nchild > 0 && parent->children[parent->nchild - 1]->type == XN_TEXT) {
-    XNode *last = parent->children[parent->nchild - 1];
-    XBuf b; buf_init(&b); buf_put(&b, last->value); buf_putn(&b, s, len);
-    last->value = xdup(buf_str(&b));
-    return;
+static void xnode_push_seg(XNode *n, const char *s, int len) {
+  if (n->nseg == n->capseg) {
+    int nc = n->capseg ? n->capseg * 2 : 4;
+    char **ns = (char **)GC_MALLOC(sizeof(char *) * (size_t)nc);
+    if (n->nseg) memcpy(ns, n->segs, sizeof(char *) * (size_t)n->nseg);
+    n->segs = ns; n->capseg = nc;
   }
-  XNode *t = xnode_new(XN_TEXT);
-  t->name = xdup("#text");
-  t->value = xstrdup(s, len);
-  t->doc = doc;
-  xnode_add_child(parent, t);
+  n->segs[n->nseg++] = xstrdup(s, len);
+}
+static void xp_add_text_seg(XNode *parent, XNode *doc, const char *s, int len) {
+  if (len <= 0) return;
+  XNode *t = NULL;
+  if (parent->nchild > 0 && parent->children[parent->nchild - 1]->type == XN_TEXT) {
+    t = parent->children[parent->nchild - 1];
+    if (t->nseg == 0 && t->value && *t->value) xnode_push_seg(t, t->value, (int)strlen(t->value));
+    XBuf b; buf_init(&b); buf_put(&b, t->value); buf_putn(&b, s, len);
+    t->value = xdup(buf_str(&b));
+  } else {
+    t = xnode_new(XN_TEXT);
+    t->name = xdup("#text");
+    t->value = xstrdup(s, len);
+    t->doc = doc;
+    xnode_add_child(parent, t);
+  }
+  xnode_push_seg(t, s, len);
 }
 static void xp_add_decoded_text(XNode *parent, XNode *doc, const char *raw, int len) {
   if (len <= 0) return;
@@ -413,20 +432,13 @@ static void xp_add_decoded_text(XNode *parent, XNode *doc, const char *raw, int 
     int j = i + 1;
     while (j < len && raw[j] != ';' && j - i < 32) j++;
     if (j >= len || raw[j] != ';') { i++; continue; }
-    if (i > seg) {
-      XNode *t = xnode_new(XN_TEXT); t->name = xdup("#text"); t->value = xstrdup(raw + seg, i - seg); t->doc = doc;
-      xnode_add_child(parent, t);
-    }
+    if (i > seg) xp_add_text_seg(parent, doc, raw + seg, i - seg);
     char *entRaw = xstrdup(raw + i, j - i + 1);
     char *dec = xp_decode_entities(NULL, entRaw, (int)strlen(entRaw), 0);
-    XNode *t = xnode_new(XN_TEXT); t->name = xdup("#text"); t->value = dec; t->doc = doc;
-    xnode_add_child(parent, t);
+    if (dec) xp_add_text_seg(parent, doc, dec, (int)strlen(dec));
     i = j + 1; seg = i;
   }
-  if (seg < len) {
-    XNode *t = xnode_new(XN_TEXT); t->name = xdup("#text"); t->value = xstrdup(raw + seg, len - seg); t->doc = doc;
-    xnode_add_child(parent, t);
-  }
+  if (seg < len) xp_add_text_seg(parent, doc, raw + seg, len - seg);
 }
 static XNode *xp_parse_element(XParser *p, XNode *parent, XNode *doc, int depth);
 static void xp_parse_children(XParser *p, XNode *parent, XNode *doc, int depth) {
@@ -511,7 +523,10 @@ static XNode *xp_parse_element(XParser *p, XNode *parent, XNode *doc, int depth)
     if (p->pos >= p->n || (p->s[p->pos] != '"' && p->s[p->pos] != '\'')) { xp_fail(p, "expected quoted attribute value"); return el; }
     char q = p->s[p->pos]; xp_advance(p, 1);
     int st = p->pos;
-    while (p->pos < p->n && p->s[p->pos] != q) xp_advance(p, 1);
+    while (p->pos < p->n && p->s[p->pos] != q) {
+      if (p->s[p->pos] == '<') { xp_fail(p, "attribute value must not contain '<'"); return el; }
+      xp_advance(p, 1);
+    }
     if (p->pos >= p->n) { xp_fail(p, "unterminated attribute value"); return el; }
     char *raw = xstrdup(p->s + st, p->pos - st);
     xp_advance(p, 1);
@@ -553,16 +568,17 @@ static XNode *xp_parse_element(XParser *p, XNode *parent, XNode *doc, int depth)
     if (p->err) return el;
     if (!xp_starts(p, "</")) { xp_fail(p, "expected end tag"); return el; }
     xp_advance(p, 2);
+    int end_line = p->line, end_col = p->col;
     char *end = NULL;
     if (!xp_name(p, &end)) { xp_fail(p, "invalid end tag"); return el; }
+    if (!streq(end, el->name)) {
+      XBuf b; buf_init(&b); buf_put(&b, "mismatched end tag: expected "); buf_put(&b, el->name); buf_put(&b, " got "); buf_put(&b, end);
+      if (!p->err) { p->err = xdup(buf_str(&b)); p->err_line = end_line; p->err_col = end_col; }
+      return el;
+    }
     xp_skip_ws(p);
     if (p->pos >= p->n || p->s[p->pos] != '>') { xp_fail(p, "unterminated end tag"); return el; }
     xp_advance(p, 1);
-    if (!streq(end, el->name)) {
-      XBuf b; buf_init(&b); buf_put(&b, "mismatched end tag: expected "); buf_put(&b, el->name); buf_put(&b, " got "); buf_put(&b, end);
-      xp_fail(p, buf_str(&b));
-      return el;
-    }
   }
   return el;
 }
@@ -1000,6 +1016,16 @@ static void sax_call_endElement(int64_t h, const char *uri, const char *local, c
                         "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
   if (fn) ((void (*)(int64_t, int64_t, int64_t, int64_t))fn)(h, S(uri), S(local), S(qname));
 }
+static void sax_call_startPrefixMapping(int64_t h, const char *prefix, const char *uri) {
+  void *fn = sax_lookup(h, "org/xml/sax/ContentHandler", "startPrefixMapping",
+                        "(Ljava/lang/String;Ljava/lang/String;)V");
+  if (fn) ((void (*)(int64_t, int64_t, int64_t))fn)(h, S(prefix), S(uri));
+}
+static void sax_call_endPrefixMapping(int64_t h, const char *prefix) {
+  void *fn = sax_lookup(h, "org/xml/sax/ContentHandler", "endPrefixMapping",
+                        "(Ljava/lang/String;)V");
+  if (fn) ((void (*)(int64_t, int64_t))fn)(h, S(prefix));
+}
 static void sax_call_characters(int64_t h, const char *s, int len, int ignorable) {
   jc_array *a = (jc_array *)jc_newarray(jc_class_for_name("[C"), len, 2);
   uint16_t *u = (uint16_t *)a->data;
@@ -1031,10 +1057,30 @@ static void sax_call_comment(int64_t h, const char *data, int len) {
   void *fn = sax_lookup(h, "org/xml/sax/LexicalHandler", "comment", "([CII)V");
   if (fn) ((void (*)(int64_t, int64_t, int, int))fn)(h, (int64_t)(intptr_t)a, 0, n);
 }
-static int64_t make_sax_attributes(XNode *el) {
+static int sax_is_ns_decl(XNode *a) {
+  return a && a->name && (streq(a->name, "xmlns") || strncmp(a->name, "xmlns:", 6) == 0);
+}
+static const char *sax_ns_decl_prefix(XNode *a) {
+  if (!a || !a->name) return "";
+  return streq(a->name, "xmlns") ? "" : a->name + 6;
+}
+static int64_t make_sax_attributes(XNode *el, int ns_aware) {
+  XNode *owner = el;
+  if (el && ns_aware) {
+    int cnt = 0;
+    for (int i = 0; i < el->nattr; i++) if (!sax_is_ns_decl(el->attrs[i])) cnt++;
+    if (cnt != el->nattr) {
+      owner = xnode_new(XN_ELEMENT);
+      owner->name = el->name; owner->prefix = el->prefix; owner->local = el->local;
+      owner->uri = el->uri; owner->parent = el->parent; owner->doc = el->doc;
+      owner->attrs = (XNode **)GC_MALLOC(sizeof(XNode *) * (size_t)(cnt > 0 ? cnt : 1));
+      owner->acap = cnt; owner->nattr = 0;
+      for (int i = 0; i < el->nattr; i++) if (!sax_is_ns_decl(el->attrs[i])) owner->attrs[owner->nattr++] = el->attrs[i];
+    }
+  }
   XList *l = (XList *)GC_MALLOC(sizeof(XList));
-  l->n = el ? el->nattr : 0; l->owner = el; l->attrs = 1;
-  l->nodes = el ? el->attrs : NULL;
+  l->n = owner ? owner->nattr : 0; l->owner = owner; l->attrs = 1;
+  l->nodes = owner ? owner->attrs : NULL;
   jc_class *k = jc_class_for_name("org/xml/sax/Attributes");
   int64_t o = (int64_t)(intptr_t)jc_alloc(k);
   xsetstate(o, l);
@@ -1043,9 +1089,14 @@ static int64_t make_sax_attributes(XNode *el) {
 static void sax_emit_node(XNode *n, XReaderState *st, int64_t handler, int depth) {
   if (!n || !handler) return;
   if (n->type == XN_ELEMENT) {
-    int64_t atts = make_sax_attributes(n);
-    const char *uri = (st && st->ns_aware) ? (n->uri ? n->uri : "") : "";
-    const char *local = (st && st->ns_aware) ? (n->local ? n->local : (n->name ? n->name : "")) : "";
+    int ns_aware = st && st->ns_aware;
+    if (ns_aware) {
+      for (int i = 0; i < n->nattr; i++) if (sax_is_ns_decl(n->attrs[i]))
+        sax_call_startPrefixMapping(handler, sax_ns_decl_prefix(n->attrs[i]), n->attrs[i]->value ? n->attrs[i]->value : "");
+    }
+    int64_t atts = make_sax_attributes(n, ns_aware);
+    const char *uri = ns_aware ? (n->uri ? n->uri : "") : "";
+    const char *local = ns_aware ? (n->local ? n->local : (n->name ? n->name : "")) : "";
     const char *qname = n->name ? n->name : "";
     sax_call_startElement(handler, uri, local, qname, atts);
     if (st->lexical_handler) {
@@ -1054,8 +1105,15 @@ static void sax_emit_node(XNode *n, XReaderState *st, int64_t handler, int depth
     }
     for (int i = 0; i < n->nchild; i++) sax_emit_node(n->children[i], st, handler, depth + 1);
     sax_call_endElement(handler, uri, local, qname);
+    if (ns_aware) {
+      for (int i = 0; i < n->nattr; i++) if (sax_is_ns_decl(n->attrs[i]))
+        sax_call_endPrefixMapping(handler, sax_ns_decl_prefix(n->attrs[i]));
+    }
   } else if (n->type == XN_TEXT) {
-    if (n->value && *n->value) sax_call_characters(handler, n->value, (int)strlen(n->value), 0);
+    if (n->nseg > 0) {
+      for (int i = 0; i < n->nseg; i++) if (n->segs[i] && *n->segs[i])
+        sax_call_characters(handler, n->segs[i], (int)strlen(n->segs[i]), 0);
+    } else if (n->value && *n->value) sax_call_characters(handler, n->value, (int)strlen(n->value), 0);
   } else if (n->type == XN_CDATA) {
     if (n->value) {
       if (st->lexical_handler) {
@@ -1187,7 +1245,7 @@ static int64_t dom_impl_call(int32_t op, int64_t self, int64_t a, int64_t b, int
   case XO_node_hasChildNodes: return (n && n->nchild > 0) ? 1 : 0;
   case XO_node_cloneNode: return n ? wrap_node(xnode_clone(n, (int)a, doc_of_node(n))) : 0;
   case XO_node_normalize: normalize_node(n); return 0;
-  case XO_node_getNamespaceURI: return (n && n->uri && *n->uri) ? S(n->uri) : (n ? S(n->uri ? n->uri : "") : 0);
+  case XO_node_getNamespaceURI: return (n && n->uri && *n->uri) ? S(n->uri) : 0;
   case XO_node_getPrefix: return (n && n->prefix) ? S(n->prefix) : 0;
   case XO_node_setPrefix: { if (n) n->prefix = xdup(jstr_c(a)); return 0; }
   case XO_node_getLocalName: return (n && n->local) ? S(n->local) : 0;
@@ -1838,9 +1896,17 @@ static void stax_flatten(XStaxReader *r, XNode *n, int *cap) {
     for (int i = 0; i < n->nchild; i++) stax_flatten(r, n->children[i], cap);
     stax_push_event(r, 2, n, cap);
   } else if (n->type == XN_TEXT) {
-    if (n->value && *n->value) stax_push_event(r, 4, n, cap);
+    if (n->nseg > 1) {
+      for (int i = 0; i < n->nseg; i++) {
+        if (!n->segs[i] || !*n->segs[i]) continue;
+        XNode *sn = xnode_new(XN_TEXT);
+        sn->name = xdup("#text"); sn->value = xdup(n->segs[i]);
+        sn->doc = n->doc; sn->parent = n->parent; sn->line = n->line; sn->col = n->col;
+        stax_push_event(r, 4, sn, cap);
+      }
+    } else if (n->value && *n->value) stax_push_event(r, 4, n, cap);
   } else if (n->type == XN_CDATA) {
-    stax_push_event(r, 12, n, cap);
+    stax_push_event(r, 4, n, cap);
   } else if (n->type == XN_COMMENT) {
     stax_push_event(r, 5, n, cap);
   } else if (n->type == XN_PI) {
@@ -1987,11 +2053,7 @@ static void stax_writer_start(XStaxWriter *w, const char *prefix, const char *lo
   buf_put(&b, local ? local : "");
   char *qn = xdup(buf_str(&b));
   buf_putc(&w->out, '<'); buf_put(&w->out, qn);
-  if (ns && *ns) {
-    if (prefix && *prefix) { buf_put(&w->out, " xmlns:"); buf_put(&w->out, prefix); }
-    else buf_put(&w->out, " xmlns");
-    buf_put(&w->out, "=\""); wr_append_attr(&w->out, ns); buf_putc(&w->out, '"');
-  }
+  (void)ns;
   w->start_open = 1;
   stax_writer_push(w, qn);
 }
@@ -2171,13 +2233,16 @@ static int64_t stax_call(int32_t op, int64_t self, int64_t a, int64_t b, int64_t
       jc_class *k = jc_class_for_name("javax/xml/stream/XMLStreamException");
       jc_throw_class(k, "not at START_ELEMENT");
     }
-    int depth = 1; XBuf b; buf_init(&b);
+    XBuf b; buf_init(&b);
     while (r->idx < r->nevent - 1) {
       r->idx++;
       int t = stax_cur_type(r);
-      if (t == 1) { depth++; }
-      else if (t == 2) { depth--; if (depth == 0) break; }
-      else if (t == 4 || t == 12) { XNode *n = stax_cur_node(r); buf_put(&b, n && n->value ? n->value : ""); }
+      if (t == 1) {
+        jc_class *k = jc_class_for_name("javax/xml/stream/XMLStreamException");
+        jc_throw_class(k, "elementGetText() function expects text only element but START_ELEMENT was encountered");
+      }
+      if (t == 2) break;
+      if (t == 4 || t == 12) { XNode *n = stax_cur_node(r); buf_put(&b, n && n->value ? n->value : ""); }
     }
     return S(buf_str(&b));
   }
@@ -2251,13 +2316,18 @@ static int64_t stax_call(int32_t op, int64_t self, int64_t a, int64_t b, int64_t
   case XO_stax_writer_writeStartDocument_ver:
   case XO_stax_writer_writeStartDocument_ver_enc: {
     XStaxWriter *w = (XStaxWriter *)xstate(self);
-    const char *ver = op == XO_stax_writer_writeStartDocument ? "1.0" : (a ? jstr_c(a) : "1.0");
-    buf_put(&w->out, "<?xml version=\""); buf_put(&w->out, ver); buf_put(&w->out, "\"");
-    if (op == XO_stax_writer_writeStartDocument_ver_enc) {
-      const char *enc = b ? jstr_c(b) : "UTF-8";
-      buf_put(&w->out, " encoding=\""); buf_put(&w->out, enc); buf_put(&w->out, "\"");
+    if (op == XO_stax_writer_writeStartDocument) {
+      buf_put(&w->out, "<?xml version=\"1.0\" ?>");
+    } else if (op == XO_stax_writer_writeStartDocument_ver) {
+      const char *ver = a ? jstr_c(a) : "1.0";
+      buf_put(&w->out, "<?xml version=\""); buf_put(&w->out, ver); buf_put(&w->out, "\"?>");
+    } else {
+      /* StAX signature: writeStartDocument(String encoding, String version). */
+      const char *enc = a ? jstr_c(a) : "UTF-8";
+      const char *ver = b ? jstr_c(b) : "1.0";
+      buf_put(&w->out, "<?xml version=\""); buf_put(&w->out, ver);
+      buf_put(&w->out, "\" encoding=\""); buf_put(&w->out, enc); buf_put(&w->out, "\"?>");
     }
-    buf_put(&w->out, " ?>");
     return 0;
   }
   case XO_stax_writer_writeStartElement: case XO_stax_writer_writeStartElement_ns:
@@ -2305,8 +2375,6 @@ static int64_t stax_call(int32_t op, int64_t self, int64_t a, int64_t b, int64_t
     else {
       XBuf q; buf_init(&q); if (a && *jstr_c(a)) { buf_put(&q, jstr_c(a)); buf_putc(&q, ':'); }
       buf_put(&q, jstr_c(c)); name = xdup(buf_str(&q)); val = jstr_c(d);
-      if (!w->start_open) throw_ise("writeAttribute before start element");
-      buf_put(&w->out, " xmlns:"); buf_put(&w->out, jstr_c(a)); buf_put(&w->out, "=\""); wr_append_attr(&w->out, jstr_c(b)); buf_putc(&w->out, '"');
     }
     if (!w->start_open) throw_ise("writeAttribute before start element");
     buf_putc(&w->out, ' '); buf_put(&w->out, name ? name : "");
@@ -2644,7 +2712,15 @@ static XStep parse_step(XPs *p, int *is_step) {
         if (p->tok.kind == TK_RP) xps_next(p);
       }
     } else {
-      st.test = NT_NAME; st.name = xdup(p->tok.text); xps_next(p);
+      char *nm = xdup(p->tok.text);
+      xps_next(p);
+      int nl = (int)strlen(nm);
+      if (nl > 0 && nm[nl - 1] == ':' && p->tok.kind == TK_STAR) {
+        XBuf qb; buf_init(&qb); buf_put(&qb, nm); buf_putc(&qb, '*');
+        st.name = xdup(buf_str(&qb));
+        xps_next(p);
+      } else st.name = nm;
+      st.test = NT_NAME;
     }
   } else {
     *is_step = 0; return st;
@@ -2925,16 +3001,19 @@ static char *nsctx_lookup(int64_t nsctx, const char *prefix) {
 }
 static int xname_test(const char *test, XNode *n, XCtx *ctx) {
   if (!test || !n) return 0;
-  if (test[0] == '*') return n->type == XN_ELEMENT || n->type == XN_ATTR;
+  if (n->type != XN_ELEMENT && n->type != XN_ATTR) return 0;
+  if (test[0] == '*') return 1;
+  const char *nuri = n->uri ? n->uri : "";
   const char *colon = strchr(test, ':');
   if (colon) {
     char *pfx = xstrdup(test, (int)(colon - test));
     const char *loc = colon + 1;
     char *uri = nsctx_lookup(ctx->nsctx, pfx);
-    int m = (streq(uri, n->uri ? n->uri : "") || (!*uri && streq(n->uri ? n->uri : "", ""))) &&
+    int m = streq(uri, nuri) &&
             (streq(loc, "*") || streq(loc, n->local ? n->local : n->name));
     return m;
   }
+  if (*nuri) return 0;
   const char *nm = n->local ? n->local : n->name;
   return streq(test, nm) || streq(test, n->name);
 }
@@ -3681,9 +3760,10 @@ static int template_match_simple(XNode *tpl, XNode *node, char *pattern, XNode *
   if (strncmp(b, "comment()", 9) == 0) return node->type == XN_COMMENT;
   if (node->type == XN_ELEMENT) {
     const char *nm = node->local ? node->local : node->name;
-    if (streq(b, nm) || streq(b, node->name)) return 1;
     const char *col = strchr(b, ':');
-    if (col && streq(col + 1, nm)) return 1;
+    if (col) {
+      if (streq(col + 1, nm)) return 1;
+    } else if (!(node->uri && *node->uri) && (streq(b, nm) || streq(b, node->name))) return 1;
   }
   return 0;
 }
@@ -4254,6 +4334,7 @@ static int xsd_validate_simple_value(const char *val, XNode *typeDecl, char **er
     }
   }
   if (restr) {
+    int has_enum = 0, enum_ok = 0;
     for (int i = 0; i < restr->nchild; i++) {
       XNode *f = restr->children[i];
       if (!f || f->type != XN_ELEMENT) continue;
@@ -4262,10 +4343,9 @@ static int xsd_validate_simple_value(const char *val, XNode *typeDecl, char **er
         char *p = node_attr(f, "value");
         if (p && *p && !simple_regex_match(p, val)) { *errmsg = xdup("value does not match pattern"); return 0; }
       } else if (streq(ln, "enumeration")) {
-        int ok = 0;
+        has_enum = 1;
         char *want = node_attr(f, "value");
-        if (streq(want, val)) ok = 1;
-        if (!ok) { *errmsg = xdup("value is not in enumeration"); return 0; }
+        if (streq(want, val)) enum_ok = 1;
       } else if (streq(ln, "minInclusive") || streq(ln, "maxInclusive") || streq(ln, "minLength") || streq(ln, "maxLength")) {
         char *v = node_attr(f, "value");
         double num = atof(val), bound = atof(v);
@@ -4276,6 +4356,7 @@ static int xsd_validate_simple_value(const char *val, XNode *typeDecl, char **er
         if (streq(ln, "maxLength") && len > (int)bound) { *errmsg = xdup("value above maxLength"); return 0; }
       }
     }
+    if (has_enum && !enum_ok) { *errmsg = xdup("value is not in enumeration"); return 0; }
   }
   return 1;
 }
