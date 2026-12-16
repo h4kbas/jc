@@ -98,6 +98,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/SwitchPatterns.java` | 9 classes | Java 21 | exact stdout | switch patterns with guards, `null`, records/deconstruction, enum and boxed switch, `SwitchBootstraps` |
 | `internal/e2e/TestModernRelease` | 3 classes | Java 17 | exact stdout | text blocks, switch expressions, records (generated `toString`/`equals`/`hashCode`) |
 | `internal/e2e/TestConstantBootstraps` | 3 classes | Java 21 | exact stdout | `ConstantBootstraps` dynamic constants (`getStaticFinal`, `enumConstant`, `primitiveClass`, `nullConstant`, `explicitCast`, `invoke`) |
+| `internal/e2e/TestBytecodeConformance` | generated classes | Java 1.1–11 | exact stdout / rejection | legacy `jsr`/`ret`, wide locals, reserved opcodes, unusual constant-pool entries, old class versions, malformed bytecode and constant pools; valid cases diffed against HotSpot and invalid cases rejected by both |
 
 Run all of it:
 
@@ -131,7 +132,8 @@ object graph escapes into the World/Contact structures and stays on the GC heap.
 
 Language: bytecode verification (StackMapTable frames, type merging, locals and
 operand-stack limits, exception-handler frames, unreachable-code checks, with
-legacy type inference for pre-Java-6 class files), classes, interfaces,
+legacy type inference and `jsr`/`ret` subroutines for class files up to version
+50, wide instructions and reserved-opcode rejection), classes, interfaces,
 inheritance, fields, statics, constructors,
 arrays (all primitive types and reference arrays, multi-dimensional), varargs,
 boxing/unboxing, `switch` (tables/lookups), string switches, enums, enhanced
