@@ -659,12 +659,37 @@ deleted=true
 ```
 
 `Files` maps onto POSIX stdio/stat; `Path` is a thin wrapper over the path
-string. Charset conversions support UTF-8, ISO-8859-1, US-ASCII, UTF-16 (with
-BOM) and explicit BE/LE variants. `ByteBuffer` keeps `{byte[], position, limit,
-capacity, byte order}` and reads/writes primitives big- or little-endian with
-bounds checks. The Java 8 descriptors that return `Buffer` from
-`flip`/`clear`/`rewind`/`position`/`limit` are registered too.
-`TestCorpus/NioBasics` compares with HotSpot.
+string. `ByteBuffer` keeps `{byte[], position, limit, capacity, byte order}` and
+reads/writes primitives big- or little-endian with bounds checks. The Java 8
+descriptors that return `Buffer` from `flip`/`clear`/`rewind`/`position`/
+`limit` are registered too. `TestCorpus/NioBasics` compares with HotSpot.
+
+## Standard charsets, encoders/decoders and providers (W3)
+
+```
+$ ./build/jc build -o charset testdata/corpus/CharsetBasics.java && ./charset
+UTF-8=41c3a9e282ace4b8ad:Aé€中:false:true
+UTF-16=feff004100e920ac4e2d:Aé€中:false:true
+GBK=41a8a6a2e3d6d0:Aé€中:true:true
+...
+actions=REPORT,REPORT,max=1.0,repl=3f
+default=UnmappableCharacterException
+lines=1:A?€?
+available=true:true:true:true:true:true
+```
+
+`Charset.forName` resolves the supported catalogue from JDK-generated mapping
+tables: UTF-8, UTF-16/BE/LE, US-ASCII, ISO-8859-1..9/13/15/16,
+windows-1250..1258, GBK, Big5 and Shift_JIS, with their JDK aliases. String,
+`Files.*(Charset)` and reader/writer charset constructors share the conversion
+engine; `CharsetEncoder`/`CharsetDecoder` implement REPORT/REPLACE/IGNORE,
+replacement values and convenience encode/decode through `CharBuffer`/
+`ByteBuffer`/`CoderResult`. `CharsetProvider` implementations registered in
+`META-INF/services/java.nio.charset.spi.CharsetProvider` are discovered for
+`forName`, `isSupported`, `availableCharsets` and `ServiceLoader`; custom
+`Charset` subclasses can supply `encodeLoop`/`decodeLoop`.
+`TestCorpus/CharsetBasics` and `TestCorpus/CharsetProviderTest` compare with
+HotSpot.
 
 ## CompletableFuture, read/write locks, ConcurrentLinkedQueue (W2 follow-up)
 
@@ -2000,3 +2025,49 @@ the host runtime), `IdentityHashMap` reference equality, `LinkedHashMap`
 access order and `removeEldestEntry` LRU eviction, `ArrayDeque` capacity
 growth/null/exceptions/`descendingIterator`, and unmodifiable/synchronized
 wrappers (including their views and mutation failures).
+
+## Nestmates and inner/enclosing metadata (W1)
+
+```
+$ ./build/jc build -release 17 -o /tmp/nestmates testdata/corpus/Nestmates.java && /tmp/nestmates
+direct=81,43,41
+nestInvoke=43
+innerReflect=44
+outsiderMethod=denied
+nestField=41
+outsiderField=denied
+outsiderCtor=denied
+outsiderAccessible=v=45,resetDenied=true
+set=true try=true
+reset=false
+nestHost=Nestmates
+nestMembers=14:Nestmates,ArrayModel,CtorVisibility,PrivateCtor,CtorHolder,,LocalMaker,,Local,Vars,StringBox,Box,Inner,Member
+isNestmate=true,false,false
+innerNestHost=Nestmates innerMembers=14
+declared=10:Member,Inner,LocalMaker,CtorHolder,PrivateCtor,Box,StringBox,Vars,ArrayModel,CtorVisibility
+member=Nestmates,Nestmates,true,false,false,Member
+inner=Nestmates,true,Inner
+localEnclosing=LocalMaker,make,true,false,false,Local
+anonEnclosing=LocalMaker,make,false,true,''
+ctorEnclosing=CtorHolder,Nestmates$CtorHolder,null,true
+mods=true,true,true,false,false
+types=false,true,false,false
+methodFlags=bridge:1,synthetic:1,default:1,varargs:1
+ctorFlags=false,1
+fieldFlags=2,1
+arrays=String[],String[],true
+arrayMods=1041,1042,1040,1042
+ctorLists=1,3
+interfaceMethods=3,abstract:true,privDefault:false
+```
+
+Class metadata now carries access flags, inner/enclosing class details,
+nest host/member references and declared member classes. Reflective
+member access enforces Java access checks with Java 11 nestmate rules for
+private access, including the cross-package protected receiver rule, and
+`setAccessible` updates per-member state. Member reflection reports bridge,
+synthetic, varargs, default and enum flags from class-file access flags,
+includes abstract interface methods, filters `getConstructors` to public
+constructors, and computes array modifiers from component visibility.
+`TestCorpus/Nestmates` and `TestReflectionProtectedAccess` compare every
+line with HotSpot.

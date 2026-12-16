@@ -32,9 +32,11 @@ fallback that makes 100% coverage achievable.
 | References and finalization | done (W2: `WeakReference`/`SoftReference`/`PhantomReference`, `ReferenceQueue` on Boehm links, `finalize()` override dispatch, `System.gc`/`runFinalization`) |
 | File/stdio I/O, `System.in`, `PrintWriter` | done (W3: `java.io.File`, streams, text/byte I/O, `FileDescriptor`, `Console`) |
 | Stream/reader breadth | done (W3: piped streams/readers/writers, pushback, `SequenceInputStream`, `LineNumberReader`, `StreamTokenizer`, filter streams, buffered/string/data complete APIs, `PrintStream`/`PrintWriter`/`Reader`/`Writer` complete surfaces) |
+| Object serialization | done (W3: `ObjectOutputStream`/`ObjectInputStream`, class descriptors and `ObjectStreamClass`/`ObjectStreamField`, explicit and computed default `serialVersionUID`, cycles/shared handles, arrays, enums, collections including serializable subclasses of built-ins, custom `writeObject`/`readObject`, `Externalizable`, `writeReplace`/`readResolve`, `replaceObject`/`resolveObject`, non-serializable superclass constructors, `readUnshared`; native jc stream format) |
 | `String.format`/`printf` | done (W4 starter: `Formatter` subset) |
 | Collections breadth, `Optional`, text APIs | done (W4: list/map/set/deque views, `Collections` utilities, `TreeMap`/`TreeSet`/`LinkedList`/`ArrayDeque`, `String.split/matches/replaceAll/join`, `StringBuilder` editing, `Arrays.asList/toString/copyOf`, boxed compares) |
 | Remaining collections | done (W4: `BitSet`, `EnumMap`/`EnumSet`, `WeakHashMap` with GC-cleared weak keys, `IdentityHashMap` identity keys, `LinkedHashMap` access order + `removeEldestEntry`, `ArrayDeque` edge cases, unmodifiable/synchronized wrappers incl. sorted/navigable views) |
+| Regex engine | done (W4: capture groups, backrefs, lookaround, quantifier modes, named groups, embedded flags, split limits, quoting/replacements, Unicode classes) |
 | Big-number arithmetic | done (W4: `BigInteger` parse/format/radix/bytes, arithmetic, `modPow`/`modInverse`/`gcd`, bit operations; `BigDecimal` `MathContext`/`precision`/`ulp`/`pow`/`sqrt`/`divideAndRemainder` and rounding edge cases) |
 | Streams and priority queue | done (W4: eager `Stream`/`IntStream` subset, `Collectors`, `PriorityQueue`) |
 | Date and number text | done (W4: `java.util.Date`, `TimeZone`, `SimpleDateFormat` format/parse, `DecimalFormat`/`NumberFormat`, Formatter `%t`) |
@@ -44,7 +46,7 @@ fallback that makes 100% coverage achievable.
 | Concurrency primitives | done (W2 follow-up: `Executors` pools, `ExecutorService`/`Future`/`CountDownLatch`, `CompletableFuture` chains, atomics, `ReentrantLock`/`ReadWriteLock`, `ThreadLocal`, `TimeUnit`, `ConcurrentHashMap`, `ConcurrentLinkedQueue`) |
 | Concurrency utilities | done (W2: `Phaser`, `Exchanger`, `LinkedTransferQueue`, `DelayQueue`, `ConcurrentSkipListMap`/`Set`, `CopyOnWriteArrayList`/`Set`, `ScheduledExecutorService`, `ExecutorCompletionService`) |
 | Networking (first slice) | done (W6: `Socket`/`ServerSocket` TCP, socket streams, timeouts, `InetAddress`, `URL`/`HttpURLConnection` HTTP/1.1 client with redirects, proxies, error streams and chunked/fixed streaming uploads; no TLS) |
-| `java.nio` basics | done (W3/W4: `Path`/`Paths`/`Files` read-write, `Charset`/`StandardCharsets`, `ByteBuffer` primitives + byte order, `Base64`) |
+| `java.nio` basics | done (W3/W4: `Path`/`Paths`/`Files` read-write, full standard charset catalogue (`UTF-16*`, `ISO-8859-1..16`, `windows-1250..1258`, `US-ASCII`, `GBK`, `Big5`, `Shift_JIS`), `CharsetEncoder`/`CharsetDecoder`/`CharBuffer`, `CharsetProvider` discovery, `ByteBuffer` primitives + byte order, `Base64`) |
 | Binary streams | done (W3: `ByteArrayInputStream`/`OutputStream`, `DataInputStream`/`OutputStream` primitives + `writeUTF`, buffered streams) |
 | `Random`, `Scanner` | done (W4: JVM-compatible `java.util.Random` LCG and `Math.random`; `java.util.Scanner` over strings/files with delimiters) |
 | Devirtualization (W10 start) | done: final methods/classes and classes without subclasses bind directly, monomorphic interfaces bind directly (lambda/proxy interfaces stay dynamic) |
@@ -142,7 +144,7 @@ Exit: producer/consumer benchmark with N threads; JMM litmus tests; thread-aware
 
 - `java.io`: File, streams, readers/writers, buffered/data/object streams, `PrintWriter`, serialization.
 - `java.nio`: buffers, channels, selectors, memory mapping, file system provider, paths.
-- Charsets (UTF-8/16/ISO-8859-1, `CharsetProvider`), `java.util.zip`, jars/resources, `ClassLoader.getResource*`.
+- Charsets (all standard JDK charsets, `CharsetEncoder`/`CharsetDecoder`, `CharsetProvider`), `java.util.zip`, jars/resources, `ClassLoader.getResource*`.
 - `System.in/out/err` as real streams; console.
 
 Exit: `cat`, `grep`, zip/unzip, a copy of a real CLI tool; file-handle and encoding tests.
@@ -322,8 +324,7 @@ board; todo/backlog columns):
 
 - **Frontend and language**: class-file versions 45-69 + preview flags;
   legacy jsr/ret verifier support (StackMapTable, type merging, unreachable
-  code and wide instructions are done); nestmates, inner/enclosing metadata,
-  generic signatures and bridges;
+  code and wide instructions are done); generic signatures and bridges;
   repeatable/type-use annotations; records, sealed types, pattern matching,
   switch expressions, text blocks, hidden classes, ConstantDynamic; JPMS
   module-info, module path/layers, module ServiceLoader.
@@ -343,7 +344,7 @@ board; todo/backlog columns):
 - **Core library**: full collections (BitSet, EnumMap/EnumSet, WeakHashMap,
   atomics/adders, StampedLock, remaining concurrent collections),
   full streams incl. primitive streams and true parallelism, full
-  CompletableFuture; regex capture groups/lookaround/backrefs; full
+  CompletableFuture; full
   java.math/Formatter; Locale/ResourceBundle/CLDR/tzdb/collation; complete
   java.text; all charsets + CharsetProvider; remaining java.io classes and
   full serialization protocol; deflate compression + GZIP/Jar streams +

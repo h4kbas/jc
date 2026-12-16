@@ -41,6 +41,7 @@ typedef struct jc_member {
   const char *desc;
   void *fn;
   int64_t addr;
+  int32_t accessible;
 } jc_member;
 
 static const jc_reflect_class *g_classes;
@@ -139,6 +140,7 @@ static jc_member *member_of(int64_t o) {
 
 static int64_t make_method(const jc_reflect_class *rc, const jc_reflect_method *rm) {
   jc_member *m = (jc_member *)GC_MALLOC(sizeof(jc_member));
+  m->accessible = 0;
   m->kind = rm->ctor ? 1 : 0;
   m->access = rm->access;
   m->pcount = rm->pcount;
@@ -153,6 +155,7 @@ static int64_t make_method(const jc_reflect_class *rc, const jc_reflect_method *
 
 static int64_t make_field(const jc_reflect_class *rc, const jc_reflect_field *rf) {
   jc_member *m = (jc_member *)GC_MALLOC(sizeof(jc_member));
+  m->accessible = 0;
   m->kind = 2;
   m->access = rf->access;
   m->pcount = 0;
@@ -163,6 +166,92 @@ static int64_t make_field(const jc_reflect_class *rc, const jc_reflect_field *rf
   m->fn = NULL;
   m->addr = rf->addr;
   return member_new("java/lang/reflect/Field", m);
+}
+
+static const char *nest_host_name(const jc_class *k) {
+  if (k == NULL) return "";
+  return k->nest_host != NULL && k->nest_host[0] != '\0' ? k->nest_host : k->name;
+}
+
+static int32_t same_package_name(const char *a, const char *b) {
+  const char *sa = strrchr(a, '/');
+  const char *sb = strrchr(b, '/');
+  size_t la = sa == NULL ? 0 : (size_t)(sa - a);
+  size_t lb = sb == NULL ? 0 : (size_t)(sb - b);
+  if (la != lb) return 0;
+  if (la == 0) return 1;
+  return memcmp(a, b, la) == 0;
+}
+
+static int32_t class_in_host_nest(jc_class *host, jc_class *k) {
+  if (host == k) return 1;
+  for (int32_t i = 0; i < host->nest_members_count; i++) {
+    jc_class *m = (jc_class *)host->nest_members[i];
+    if (m == k) return 1;
+    if (m != NULL && k != NULL && strcmp(m->name, k->name) == 0) return 1;
+  }
+  return 0;
+}
+
+static int32_t class_same_nest(const jc_class *a, const jc_class *b) {
+  if (a == NULL || b == NULL) return 0;
+  if (a == b) return 1;
+  const char *ha = nest_host_name(a);
+  const char *hb = nest_host_name(b);
+  if (strcmp(ha, hb) != 0) return 0;
+  jc_class *host = jc_class_for_name(ha);
+  if (host == NULL) return 0;
+  return class_in_host_nest(host, (jc_class *)a) && class_in_host_nest(host, (jc_class *)b);
+}
+
+static int32_t class_is_subclass_of(const jc_class *sub, const jc_class *sup) {
+  for (const jc_class *c = sub; c != NULL; c = c->super) {
+    if (c == sup || strcmp(c->name, sup->name) == 0) return 1;
+  }
+  return 0;
+}
+
+/* class_accessible mirrors the JVM access check for classes, including
+ * nestmates having private access to one another since Java 11. */
+static int32_t class_accessible(jc_class *k, jc_class *caller) {
+  if (k == NULL || caller == NULL || k == caller) return 1;
+  if (k->kind == JC_KIND_ARRAY || k->kind == JC_KIND_PRIMITIVE) return 1;
+  uint16_t flags = (uint16_t)k->access_flags;
+  if (flags & 0x0002) return class_same_nest(k, caller);
+  if (flags & 0x0001) return 1;
+  if (same_package_name(k->name, caller->name)) return 1;
+  if (class_same_nest(k, caller)) return 1;
+  if ((flags & 0x0004) && class_is_subclass_of(caller, k)) return 1;
+  return 0;
+}
+
+static int32_t member_accessible(jc_member *m, jc_class *caller, jc_class *receiver_cls) {
+  if (m->accessible || caller == NULL) return 1;
+  if (!class_accessible(m->cls, caller)) return 0;
+  uint16_t flags = (uint16_t)m->access;
+  if (flags & 0x0001) return 1; /* public */
+  if (flags & 0x0002) {
+    return m->cls == caller || class_same_nest(m->cls, caller);
+  }
+  int32_t same_pkg = same_package_name(m->cls->name, caller->name);
+  if (flags & 0x0004) { /* protected */
+    if (same_pkg) return 1;
+    if (!class_is_subclass_of(caller, m->cls)) return 0;
+    /* A protected instance member accessed from another package is only
+     * accessible through a receiver that is the caller or a subtype of it. */
+    if (receiver_cls != NULL && !class_is_subclass_of(receiver_cls, caller)) return 0;
+    return 1;
+  }
+  return same_pkg;
+}
+
+static void check_member_access(jc_member *m, jc_class *caller, jc_class *receiver_cls) {
+  if (member_accessible(m, caller, receiver_cls)) return;
+  char msg[256];
+  snprintf(msg, sizeof msg, "%s cannot access member %s of %s",
+           caller != NULL ? caller->name : "<unknown>", m->name,
+           m->cls != NULL ? m->cls->name : "<unknown>");
+  throw_reflective("java/lang/IllegalAccessException", msg);
 }
 
 /* find_method searches the given class (and optionally supers) by name. */
@@ -272,6 +361,29 @@ int64_t jc_reflect_getDeclaredMethods(int64_t cls) {
     items[n++] = make_method(rc, &rc->methods[i]);
   }
   return member_array("[Ljava/lang/reflect/Method;", items, n);
+}
+
+static int64_t constructors_array(int64_t cls, int32_t public_only) {
+  if (cls == 0) jc_throw_null();
+  const jc_reflect_class *rc = find_class((jc_class *)(intptr_t)cls);
+  if (rc == NULL) return member_array("[Ljava/lang/reflect/Constructor;", NULL, 0);
+  int64_t *items = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)(rc->mcount > 0 ? rc->mcount : 1));
+  int32_t n = 0;
+  for (int32_t i = 0; i < rc->mcount; i++) {
+    const jc_reflect_method *rm = &rc->methods[i];
+    if (!rm->ctor) continue;
+    if (public_only && !(rm->access & 0x0001)) continue;
+    items[n++] = make_method(rc, rm);
+  }
+  return member_array("[Ljava/lang/reflect/Constructor;", items, n);
+}
+
+int64_t jc_reflect_getDeclaredConstructors(int64_t cls) {
+  return constructors_array(cls, 0);
+}
+
+int64_t jc_reflect_getConstructors(int64_t cls) {
+  return constructors_array(cls, 1);
 }
 
 int64_t jc_reflect_getDeclaredFields(int64_t cls) {
@@ -421,9 +533,13 @@ static char return_kind(jc_member *m) {
   return *p;
 }
 
-int64_t jc_reflect_method_invoke(int64_t method, int64_t receiver, int64_t args) {
+int64_t jc_reflect_method_invoke_caller(int64_t method, int64_t receiver, int64_t args,
+                                             jc_class *caller) {
   jc_member *m = member_of(method);
   if (m->kind != 0) throw_reflective("java/lang/IllegalArgumentException", "not a method");
+  jc_class *receiver_cls = NULL;
+  if (!(m->access & 0x0008) && receiver != 0) receiver_cls = jc_class_of(receiver);
+  check_member_access(m, caller, receiver_cls);
   if (m->access & 0x0008) ensure_class(m->cls);
   int64_t argv[8];
   int32_t n = build_args(m, args, receiver, argv);
@@ -431,9 +547,14 @@ int64_t jc_reflect_method_invoke(int64_t method, int64_t receiver, int64_t args)
   return raw_to_boxed(return_kind(m), raw);
 }
 
-int64_t jc_reflect_constructor_newInstance(int64_t ctor, int64_t args) {
+int64_t jc_reflect_method_invoke(int64_t method, int64_t receiver, int64_t args) {
+  return jc_reflect_method_invoke_caller(method, receiver, args, NULL);
+}
+
+int64_t jc_reflect_constructor_newInstance_caller(int64_t ctor, int64_t args, jc_class *caller) {
   jc_member *m = member_of(ctor);
   if (m->kind != 1) throw_reflective("java/lang/IllegalArgumentException", "not a constructor");
+  check_member_access(m, caller, m->cls);
   ensure_class(m->cls);
   jc_object *obj = (jc_object *)jc_alloc(m->cls);
   int64_t argv[8];
@@ -454,16 +575,41 @@ int64_t jc_reflect_constructor_newInstance(int64_t ctor, int64_t args) {
   return (int64_t)(intptr_t)obj;
 }
 
-int64_t jc_reflect_class_newInstance(int64_t cls) {
+void *jc_reflect_method_fn(jc_class *cls, const char *name, const char *desc) {
+  if (cls == NULL || name == NULL || desc == NULL) return NULL;
+  for (jc_class *c = cls; c != NULL; c = c->super) {
+    const jc_reflect_class *rc = find_class(c);
+    if (rc == NULL) continue;
+    for (int32_t i = 0; i < rc->mcount; i++) {
+      const jc_reflect_method *rm = &rc->methods[i];
+      if (rm->ctor) continue;
+      if (strcmp(rm->name, name) == 0 && strcmp(rm->desc, desc) == 0) return rm->fn;
+    }
+  }
+  return NULL;
+}
+
+int64_t jc_reflect_constructor_newInstance(int64_t ctor, int64_t args) {
+  return jc_reflect_constructor_newInstance_caller(ctor, args, NULL);
+}
+
+int64_t jc_reflect_class_newInstance_caller(int64_t cls, jc_class *caller) {
   if (cls == 0) jc_throw_null();
   int64_t ctor = find_method((jc_class *)(intptr_t)cls, "<init>", 0, 1, 0);
   if (ctor == 0) throw_reflective("java/lang/InstantiationException", "no no-arg constructor");
-  return jc_reflect_constructor_newInstance(ctor, 0);
+  return jc_reflect_constructor_newInstance_caller(ctor, 0, caller);
 }
 
-int64_t jc_reflect_field_get(int64_t field, int64_t receiver) {
+int64_t jc_reflect_class_newInstance(int64_t cls) {
+  return jc_reflect_class_newInstance_caller(cls, NULL);
+}
+
+int64_t jc_reflect_field_get_caller(int64_t field, int64_t receiver, jc_class *caller) {
   jc_member *m = member_of(field);
   if (m->kind != 2) throw_reflective("java/lang/IllegalArgumentException", "not a field");
+  jc_class *receiver_cls = NULL;
+  if (!(m->access & 0x0008) && receiver != 0) receiver_cls = jc_class_of(receiver);
+  check_member_access(m, caller, receiver_cls);
   int64_t raw;
   if (m->access & 0x0008) {
     ensure_class(m->cls);
@@ -477,9 +623,17 @@ int64_t jc_reflect_field_get(int64_t field, int64_t receiver) {
   return raw_to_boxed(d[0], raw);
 }
 
-void jc_reflect_field_set(int64_t field, int64_t receiver, int64_t value) {
+int64_t jc_reflect_field_get(int64_t field, int64_t receiver) {
+  return jc_reflect_field_get_caller(field, receiver, NULL);
+}
+
+void jc_reflect_field_set_caller(int64_t field, int64_t receiver, int64_t value,
+                                 jc_class *caller) {
   jc_member *m = member_of(field);
   if (m->kind != 2) throw_reflective("java/lang/IllegalArgumentException", "not a field");
+  jc_class *receiver_cls = NULL;
+  if (!(m->access & 0x0008) && receiver != 0) receiver_cls = jc_class_of(receiver);
+  check_member_access(m, caller, receiver_cls);
   const char *d = m->desc;
   char kind = (d[0] == '[' || d[0] == 'L') ? 'L' : d[0];
   int64_t raw = arg_to_raw(kind, value);
@@ -492,15 +646,236 @@ void jc_reflect_field_set(int64_t field, int64_t receiver, int64_t value) {
   }
 }
 
+void jc_reflect_field_set(int64_t field, int64_t receiver, int64_t value) {
+  jc_reflect_field_set_caller(field, receiver, value, NULL);
+}
+
+static int64_t str_new_c(const char *b) { return jc_string_from_utf8(b, (int32_t)strlen(b)); }
+
 static int64_t class_simple_name(jc_class *k) {
+  if (k == NULL) return str_new_c("");
+  if (k->kind == JC_KIND_ARRAY) {
+    if (k->component == NULL) return str_new_c("[]");
+    int64_t base = class_simple_name(k->component);
+    jc_string *b = (jc_string *)(intptr_t)base;
+    char *buf = (char *)GC_MALLOC((size_t)b->length * 3 + 3);
+    size_t n = 0;
+    for (int32_t i = 0; i < b->length; i++) {
+      uint32_t c = b->chars[i];
+      if (c < 0x80) buf[n++] = (char)c;
+      else if (c < 0x800) { buf[n++] = (char)(0xC0 | (c >> 6)); buf[n++] = (char)(0x80 | (c & 0x3F)); }
+      else { buf[n++] = (char)(0xE0 | (c >> 12)); buf[n++] = (char)(0x80 | ((c >> 6) & 0x3F)); buf[n++] = (char)(0x80 | (c & 0x3F)); }
+    }
+    buf[n++] = '['; buf[n++] = ']'; buf[n] = '\0';
+    return jc_string_from_utf8(buf, (int32_t)n);
+  }
+  if (k->kind == JC_KIND_PRIMITIVE) return str_new_c(k->name);
+  if (k->has_inner) {
+    return str_new_c(k->inner_name != NULL ? k->inner_name : "");
+  }
   const char *name = k->name;
   const char *base = strrchr(name, '/');
   base = base == NULL ? name : base + 1;
   const char *dollar = strrchr(base, '$');
   if (dollar != NULL) base = dollar + 1;
-  return str_new(base);
+  return str_new_c(base);
 }
 
+int64_t jc_class_getSimpleName(int64_t cls) {
+  if (cls == 0) jc_throw_null();
+  return class_simple_name((jc_class *)(intptr_t)cls);
+}
+
+static int32_t class_modifier_flags(jc_class *k) {
+  if (k == NULL) return 0;
+  if (k->kind == JC_KIND_ARRAY) {
+    int32_t visibility = k->component != NULL ? (class_modifier_flags(k->component) & 0x0007) : 0x0001;
+    return visibility | 0x0410; /* final | abstract */
+  }
+  if (k->kind == JC_KIND_PRIMITIVE || jc_class_isPrimitive((int64_t)(intptr_t)k)) return 0x411;
+  return (int32_t)(k->access_flags & 0x7E1F);
+}
+
+int32_t jc_class_getModifiers(int64_t cls) {
+  if (cls == 0) jc_throw_null();
+  return class_modifier_flags((jc_class *)(intptr_t)cls);
+}
+
+int32_t jc_class_isSynthetic(int64_t cls) {
+  if (cls == 0) return 0;
+  jc_class *k = (jc_class *)(intptr_t)cls;
+  return (k->access_flags & 0x1000) != 0;
+}
+
+int32_t jc_class_isInterface(int64_t cls) {
+  if (cls == 0) return 0;
+  jc_class *k = (jc_class *)(intptr_t)cls;
+  return (k->access_flags & 0x0200) != 0;
+}
+
+int32_t jc_class_isEnum(int64_t cls) {
+  if (cls == 0) return 0;
+  jc_class *k = (jc_class *)(intptr_t)cls;
+  return (k->access_flags & 0x4000) != 0;
+}
+
+int32_t jc_class_isAnnotation(int64_t cls) {
+  if (cls == 0) return 0;
+  jc_class *k = (jc_class *)(intptr_t)cls;
+  return (k->access_flags & 0x2000) != 0;
+}
+
+int32_t jc_class_isAnonymousClass(int64_t cls) {
+  if (cls == 0) return 0;
+  jc_class *k = (jc_class *)(intptr_t)cls;
+  return k->has_inner && k->inner_name != NULL && k->inner_name[0] == '\0';
+}
+
+int32_t jc_class_isMemberClass(int64_t cls) {
+  if (cls == 0) return 0;
+  jc_class *k = (jc_class *)(intptr_t)cls;
+  return k->has_inner && k->outer_class != NULL && k->outer_class[0] != '\0';
+}
+
+int32_t jc_class_isLocalClass(int64_t cls) {
+  if (cls == 0) return 0;
+  jc_class *k = (jc_class *)(intptr_t)cls;
+  return k->has_enclosing_method && !jc_class_isAnonymousClass(cls);
+}
+
+int64_t jc_class_getEnclosingClass(int64_t cls) {
+  if (cls == 0) jc_throw_null();
+  jc_class *k = (jc_class *)(intptr_t)cls;
+  if (k->enclosing_class == NULL || k->enclosing_class[0] == '\0') return 0;
+  jc_class *ec = jc_class_for_name(k->enclosing_class);
+  return ec == NULL ? 0 : (int64_t)(intptr_t)ec;
+}
+
+static int64_t class_array(const jc_class *const *items, int32_t count) {
+  jc_class *arrk = jc_class_for_name("[Ljava/lang/Class;");
+  if (arrk == NULL) arrk = jc_class_for_name("[Ljava/lang/Object;");
+  jc_array *a = (jc_array *)jc_newarray(arrk, count, 8);
+  for (int32_t i = 0; i < count; i++) {
+    *(int64_t *)(a->data + (size_t)i * 8) =
+        items[i] == NULL ? 0 : (int64_t)(intptr_t)items[i];
+  }
+  return (int64_t)(intptr_t)a;
+}
+
+int64_t jc_class_getDeclaredClasses(int64_t cls) {
+  if (cls == 0) jc_throw_null();
+  jc_class *k = (jc_class *)(intptr_t)cls;
+  return class_array(k->declared_classes, k->declared_classes_count);
+}
+
+int64_t jc_class_getClasses(int64_t cls) {
+  if (cls == 0) jc_throw_null();
+  jc_class *k = (jc_class *)(intptr_t)cls;
+  int32_t total = 0;
+  for (jc_class *c = k; c != NULL; c = c->super) {
+    for (int32_t i = 0; i < c->declared_classes_count; i++) {
+      jc_class *m = (jc_class *)c->declared_classes[i];
+      if (m != NULL && (m->access_flags & 0x0001)) total++;
+    }
+  }
+  jc_class *arrk = jc_class_for_name("[Ljava/lang/Class;");
+  if (arrk == NULL) arrk = jc_class_for_name("[Ljava/lang/Object;");
+  jc_array *a = (jc_array *)jc_newarray(arrk, total, 8);
+  int32_t n = 0;
+  for (jc_class *c = k; c != NULL; c = c->super) {
+    for (int32_t i = 0; i < c->declared_classes_count; i++) {
+      jc_class *m = (jc_class *)c->declared_classes[i];
+      if (m == NULL || !(m->access_flags & 0x0001)) continue;
+      int32_t dup = 0;
+      for (int32_t j = 0; j < n; j++) {
+        if (*(int64_t *)(a->data + (size_t)j * 8) == (int64_t)(intptr_t)m) { dup = 1; break; }
+      }
+      if (!dup) *(int64_t *)(a->data + (size_t)n++ * 8) = (int64_t)(intptr_t)m;
+    }
+  }
+  if (n != total) {
+    jc_array *b = (jc_array *)jc_newarray(arrk, n, 8);
+    memcpy(b->data, a->data, (size_t)n * 8);
+    a = b;
+  }
+  return (int64_t)(intptr_t)a;
+}
+
+int64_t jc_class_getDeclaringClass(int64_t cls) {
+  if (cls == 0) jc_throw_null();
+  jc_class *k = (jc_class *)(intptr_t)cls;
+  if (k->outer_class == NULL || k->outer_class[0] == '\0') return 0;
+  jc_class *outer = jc_class_for_name(k->outer_class);
+  return outer == NULL ? 0 : (int64_t)(intptr_t)outer;
+}
+
+int64_t jc_class_getNestHost(int64_t cls) {
+  if (cls == 0) jc_throw_null();
+  jc_class *k = (jc_class *)(intptr_t)cls;
+  if (k->nest_host == NULL || k->nest_host[0] == '\0') return cls;
+  jc_class *host = jc_class_for_name(k->nest_host);
+  return host == NULL ? cls : (int64_t)(intptr_t)host;
+}
+
+int64_t jc_class_getNestMembers(int64_t cls) {
+  if (cls == 0) jc_throw_null();
+  jc_class *k = (jc_class *)(intptr_t)cls;
+  jc_class *host = k;
+  if (k->nest_host != NULL && k->nest_host[0] != '\0') {
+    jc_class *h = jc_class_for_name(k->nest_host);
+    if (h != NULL) host = h;
+  }
+  int32_t count = 1 + (host->nest_members_count > 0 ? host->nest_members_count : 0);
+  jc_class *arrk = jc_class_for_name("[Ljava/lang/Class;");
+  if (arrk == NULL) arrk = jc_class_for_name("[Ljava/lang/Object;");
+  jc_array *a = (jc_array *)jc_newarray(arrk, count, 8);
+  int32_t n = 0;
+  *(int64_t *)(a->data + (size_t)n++ * 8) = (int64_t)(intptr_t)host;
+  for (int32_t i = 0; i < host->nest_members_count; i++) {
+    jc_class *m = (jc_class *)host->nest_members[i];
+    if (m == NULL || m == host) continue;
+    *(int64_t *)(a->data + (size_t)n++ * 8) = (int64_t)(intptr_t)m;
+  }
+  if (n != count) {
+    /* Keep array length exact if duplicate/skipped entries occurred. */
+    jc_array *b = (jc_array *)jc_newarray(arrk, n, 8);
+    memcpy(b->data, a->data, (size_t)n * 8);
+    a = b;
+  }
+  return (int64_t)(intptr_t)a;
+}
+
+int32_t jc_class_isNestmateOf(int64_t cls, int64_t other) {
+  if (cls == 0 || other == 0) jc_throw_null();
+  return class_same_nest((jc_class *)(intptr_t)cls, (jc_class *)(intptr_t)other);
+}
+
+static int64_t enclosing_member(int64_t cls, int32_t ctor) {
+  if (cls == 0) jc_throw_null();
+  jc_class *k = (jc_class *)(intptr_t)cls;
+  if (!k->has_enclosing_method || k->enclosing_class == NULL || k->enclosing_method == NULL) return 0;
+  int32_t is_ctor = strcmp(k->enclosing_method, "<init>") == 0;
+  if (ctor != is_ctor) return 0;
+  jc_class *ec = jc_class_for_name(k->enclosing_class);
+  if (ec == NULL) return 0;
+  const jc_reflect_class *rc = find_class(ec);
+  if (rc == NULL) return 0;
+  for (int32_t i = 0; i < rc->mcount; i++) {
+    const jc_reflect_method *rm = &rc->methods[i];
+    if (strcmp(rm->name, k->enclosing_method) != 0) continue;
+    if (k->enclosing_desc != NULL && strcmp(rm->desc, k->enclosing_desc) != 0) continue;
+    return make_method(rc, rm);
+  }
+  return 0;
+}
+
+int64_t jc_reflect_getEnclosingMethod(int64_t cls) {
+  return enclosing_member(cls, 0);
+}
+
+int64_t jc_reflect_getEnclosingConstructor(int64_t cls) {
+  return enclosing_member(cls, 1);
+}
 int64_t jc_member_class(int64_t member) {
   return (int64_t)(intptr_t)member_of(member)->cls;
 }
@@ -515,7 +890,10 @@ const char *jc_member_name_c(int64_t member) { return member_of(member)->name; }
 
 int64_t jc_reflect_member_name(int64_t member) {
   jc_member *m = member_of(member);
-  if (m->kind == 1) return class_simple_name(m->cls);
+  if (m->kind == 1) {
+    if (m->cls == NULL) return str_new_c("");
+    return jc_class_getName(m->cls);
+  }
   return str_new(m->name);
 }
 int32_t jc_reflect_member_modifiers(int64_t member) { return member_of(member)->access; }
@@ -681,15 +1059,7 @@ void jc_array_set(int64_t arr, int32_t idx, int64_t v) {
   jc_arr_store(a, idx, jc_unbox(v), kind);
 }
 
-int64_t jc_class_getSimpleName(int64_t cls) {
-  if (cls == 0) jc_throw_null();
-  const char *name = ((jc_class *)(intptr_t)cls)->name;
-  const char *base = strrchr(name, '/');
-  base = base == NULL ? name : base + 1;
-  const char *dollar = strrchr(base, '$');
-  if (dollar != NULL) base = dollar + 1;
-  return str_new(base);
-}
+
 
 int64_t jc_reflect_getDeclaredField(int64_t cls, int64_t name) {
   if (cls == 0 || name == 0) jc_throw_null();
@@ -705,28 +1075,95 @@ int64_t jc_reflect_getField(int64_t cls, int64_t name) {
   return f;
 }
 
+int32_t jc_reflect_field_int_caller(int64_t field, int64_t receiver, jc_class *caller) {
+  return (int32_t)jc_unbox(jc_reflect_field_get_caller(field, receiver, caller));
+}
+
+int64_t jc_reflect_field_long_caller(int64_t field, int64_t receiver, jc_class *caller) {
+  return jc_unbox(jc_reflect_field_get_caller(field, receiver, caller));
+}
+
+int32_t jc_reflect_field_bool_caller(int64_t field, int64_t receiver, jc_class *caller) {
+  return (int32_t)jc_unbox(jc_reflect_field_get_caller(field, receiver, caller));
+}
+
 int32_t jc_reflect_field_int(int64_t field, int64_t receiver) {
-  return (int32_t)jc_unbox(jc_reflect_field_get(field, receiver));
+  return jc_reflect_field_int_caller(field, receiver, NULL);
 }
 
 int64_t jc_reflect_field_long(int64_t field, int64_t receiver) {
-  return jc_unbox(jc_reflect_field_get(field, receiver));
+  return jc_reflect_field_long_caller(field, receiver, NULL);
 }
 
 int32_t jc_reflect_field_bool(int64_t field, int64_t receiver) {
-  return (int32_t)jc_unbox(jc_reflect_field_get(field, receiver));
+  return jc_reflect_field_bool_caller(field, receiver, NULL);
+}
+
+void jc_reflect_field_set_int_caller(int64_t field, int64_t receiver, int32_t v,
+                                     jc_class *caller) {
+  jc_reflect_field_set_caller(field, receiver, jc_box(jc_class_for_name("java/lang/Integer"), v), caller);
+}
+
+void jc_reflect_field_set_long_caller(int64_t field, int64_t receiver, int64_t v,
+                                      jc_class *caller) {
+  jc_reflect_field_set_caller(field, receiver, jc_box(jc_class_for_name("java/lang/Long"), v), caller);
+}
+
+void jc_reflect_field_set_bool_caller(int64_t field, int64_t receiver, int32_t v,
+                                      jc_class *caller) {
+  jc_reflect_field_set_caller(field, receiver, jc_box(jc_class_for_name("java/lang/Boolean"), v), caller);
 }
 
 void jc_reflect_field_set_int(int64_t field, int64_t receiver, int32_t v) {
-  jc_reflect_field_set(field, receiver, jc_box(jc_class_for_name("java/lang/Integer"), v));
+  jc_reflect_field_set_int_caller(field, receiver, v, NULL);
 }
 
 void jc_reflect_field_set_long(int64_t field, int64_t receiver, int64_t v) {
-  jc_reflect_field_set(field, receiver, jc_box(jc_class_for_name("java/lang/Long"), v));
+  jc_reflect_field_set_long_caller(field, receiver, v, NULL);
 }
 
 void jc_reflect_field_set_bool(int64_t field, int64_t receiver, int32_t v) {
-  jc_reflect_field_set(field, receiver, jc_box(jc_class_for_name("java/lang/Boolean"), v));
+  jc_reflect_field_set_bool_caller(field, receiver, v, NULL);
+}
+
+int32_t jc_reflect_member_isBridge(int64_t member) {
+  return (member_of(member)->access & 0x0040) != 0;
+}
+
+int32_t jc_reflect_member_isSynthetic(int64_t member) {
+  return (member_of(member)->access & 0x1000) != 0;
+}
+
+int32_t jc_reflect_member_isVarArgs(int64_t member) {
+  return (member_of(member)->access & 0x0080) != 0;
+}
+
+int32_t jc_reflect_member_isDefault(int64_t member) {
+  jc_member *m = member_of(member);
+  if (m->kind != 0) return 0;
+  if (m->access & (0x0008 | 0x0400)) return 0; /* static or abstract */
+  if (!(m->access & 0x0001)) return 0;         /* default methods are public */
+  return m->cls != NULL && (m->cls->access_flags & 0x0200) != 0;
+}
+
+int32_t jc_reflect_member_isEnumConstant(int64_t member) {
+  jc_member *m = member_of(member);
+  if (m->kind != 2) return 0;
+  return m->cls != NULL && (m->cls->access_flags & 0x4000) != 0 &&
+         (m->access & 0x4000) != 0;
+}
+
+void jc_reflect_setAccessible(int64_t member, int32_t flag) {
+  member_of(member)->accessible = flag ? 1 : 0;
+}
+
+int32_t jc_reflect_isAccessible(int64_t member) {
+  return member_of(member)->accessible;
+}
+
+int32_t jc_reflect_trySetAccessible(int64_t member) {
+  member_of(member)->accessible = 1;
+  return 1;
 }
 
 int32_t jc_modifier_isPrivate(int32_t m) { return (m & 0x0002) != 0; }
@@ -798,6 +1235,110 @@ int32_t jc_reflect_has_instance_method(jc_class *k, const char *name) {
   for (int32_t i = 0; i < rc->mcount; i++) {
     const jc_reflect_method *rm = &rc->methods[i];
     if (!rm->ctor && strcmp(rm->name, name) == 0) return 1;
+  }
+  return 0;
+}
+
+/* Reflection helpers used by the object serialization runtime. */
+static void *lookup_method_fn(jc_class *start, const char *name, const char *desc,
+                              int32_t supers, int32_t allow_ctor) {
+  for (jc_class *c = start; c != NULL; c = c->super) {
+    const jc_reflect_class *rc = find_class(c);
+    if (rc != NULL) {
+      for (int32_t i = 0; i < rc->mcount; i++) {
+        const jc_reflect_method *rm = &rc->methods[i];
+        if (!allow_ctor && rm->ctor) continue;
+        if (rm->access & 0x0008) continue; /* static */
+        if (c != start && (rm->access & 0x0002)) continue; /* private not inherited */
+        if (strcmp(rm->name, name) != 0 || strcmp(rm->desc, desc) != 0) continue;
+        if (rm->fn == NULL) continue;
+        return rm->fn;
+      }
+    }
+    if (!supers) break;
+  }
+  return NULL;
+}
+
+int32_t jc_reflect_call_void1_on(jc_class *cls, int64_t obj, const char *name,
+                                 const char *desc, int64_t arg) {
+  if (cls == NULL || obj == 0) return 0;
+  void *fn = lookup_method_fn(cls, name, desc, 0, 0);
+  if (fn == NULL) return 0;
+  ((void (*)(int64_t, int64_t))fn)(obj, arg);
+  return 1;
+}
+
+int32_t jc_reflect_call_obj0(jc_class *cls, int64_t obj, const char *name,
+                             const char *desc, int64_t *out) {
+  if (cls == NULL || obj == 0) return 0;
+  void *fn = lookup_method_fn(cls, name, desc, 1, 0);
+  if (fn == NULL) return 0;
+  int64_t v = ((int64_t (*)(int64_t))fn)(obj);
+  if (out != NULL) *out = v;
+  return 1;
+}
+
+int32_t jc_reflect_call_obj1_on(jc_class *cls, int64_t obj, const char *name,
+                                const char *desc, int64_t arg, int64_t *out) {
+  if (cls == NULL || obj == 0) return 0;
+  void *fn = lookup_method_fn(cls, name, desc, 1, 0);
+  if (fn == NULL) return 0;
+  int64_t v = ((int64_t (*)(int64_t, int64_t))fn)(obj, arg);
+  if (out != NULL) *out = v;
+  return 1;
+}
+
+int32_t jc_reflect_has_method(jc_class *cls, const char *name, const char *desc,
+                              int32_t supers) {
+  if (cls == NULL) return 0;
+  return lookup_method_fn(cls, name, desc, supers, 0) != NULL;
+}
+
+int32_t jc_reflect_static_field_value(jc_class *cls, const char *name,
+                                      const char *desc, int64_t *out) {
+  if (cls == NULL || name == NULL) return 0;
+  ensure_class(cls);
+  const jc_reflect_class *rc = find_class(cls);
+  if (rc == NULL) return 0;
+  for (int32_t i = 0; i < rc->fcount; i++) {
+    const jc_reflect_field *rf = &rc->fields[i];
+    if ((rf->access & 0x0008) == 0) continue;
+    if (rf->addr == 0) continue;
+    if (strcmp(rf->name, name) != 0) continue;
+    if (desc != NULL && strcmp(rf->desc, desc) != 0) continue;
+    if (out != NULL) *out = *(int64_t *)(intptr_t)rf->addr;
+    return 1;
+  }
+  return 0;
+}
+
+int32_t jc_reflect_new_instance_noarg(jc_class *cls, int64_t *out) {
+  if (cls == NULL) return 0;
+  jc_ensure_class(cls);
+  void *fn = lookup_method_fn(cls, "<init>", "()V", 0, 1);
+  if (fn == NULL) return 0;
+  void *obj = jc_alloc(cls);
+  ((void (*)(int64_t))fn)((int64_t)(intptr_t)obj);
+  if (out != NULL) *out = (int64_t)(intptr_t)obj;
+  return 1;
+}
+
+/* Invoke an accessible no-arg constructor declared directly on cls using an
+ * already-allocated receiver. Used by deserialization to initialize the first
+ * non-serializable superclass of a deserialized object. */
+int32_t jc_reflect_call_ctor_noarg_on(jc_class *cls, int64_t obj) {
+  if (cls == NULL || obj == 0) return 0;
+  jc_ensure_class(cls);
+  const jc_reflect_class *rc = find_class(cls);
+  if (rc == NULL) return 0;
+  for (int32_t i = 0; i < rc->mcount; i++) {
+    const jc_reflect_method *rm = &rc->methods[i];
+    if (!rm->ctor || rm->fn == NULL) continue;
+    if (rm->access & (0x0002 | 0x0008)) continue; /* private or static */
+    if (strcmp(rm->name, "<init>") != 0 || strcmp(rm->desc, "()V") != 0) continue;
+    ((void (*)(int64_t))rm->fn)(obj);
+    return 1;
   }
   return 0;
 }
