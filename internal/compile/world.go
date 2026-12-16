@@ -152,6 +152,10 @@ type World struct {
 	allocSpecs   map[string]*allocSpec
 	// SwitchTables holds static case-label tables for SwitchBootstraps sites.
 	SwitchTables []switchTable
+	// collectErrors makes Compile record per-method lowering errors instead of
+	// stopping at the first unsupported dependency (used by Check).
+	collectErrors bool
+	issues        []CompileIssue
 }
 
 func NewWorld(l *Loader) *World {

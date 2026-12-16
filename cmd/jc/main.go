@@ -44,6 +44,15 @@ func main() {
 			fmt.Fprintln(os.Stderr, "jc:", err)
 			os.Exit(1)
 		}
+	case "check":
+		supported, err := checkInput(os.Args[2:])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "jc:", err)
+			os.Exit(2)
+		}
+		if !supported {
+			os.Exit(1)
+		}
 	case "bundle":
 		if err := bundle(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "jc:", err)
@@ -72,6 +81,7 @@ func usage() {
 usage:
   jc build [flags] <input>
   jc run   [flags] <input> [-- program args]
+  jc check [flags] <input>
   jc bundle [flags] <app.jar>
   jc runtime [flags] [triple]
   jc targets
@@ -95,6 +105,9 @@ flags:
                    (default: <output>.profraw)
   -pgo-generate    alias for -pgo generate
   -pgo-use <path>  alias for -pgo <path> (use an existing profile)
+
+check flags:
+  -json            print the compatibility report as JSON
 
 bundle flags:
   -o <dir>         output directory (required)
@@ -309,6 +322,7 @@ type options struct {
 	pgoOut      string
 	pgoGenerate bool
 	pgoUse      string
+	json        bool
 	emitIR      bool
 	asm         bool
 	verbose     bool
@@ -331,6 +345,7 @@ func parseFlags(args []string) (*options, []string, error) {
 	fs.StringVar(&o.pgoOut, "pgo-out", "", "default profile path for -pgo generate")
 	fs.BoolVar(&o.pgoGenerate, "pgo-generate", false, "alias for -pgo generate")
 	fs.StringVar(&o.pgoUse, "pgo-use", "", "alias for -pgo <profile>")
+	fs.BoolVar(&o.json, "json", false, "JSON output (check)")
 	fs.BoolVar(&o.emitIR, "emit-ir", false, "keep IR")
 	fs.BoolVar(&o.asm, "S", false, "keep assembly")
 	fs.BoolVar(&o.verbose, "v", false, "verbose")
@@ -379,39 +394,55 @@ func build(args []string) error {
 	return buildInput(o, rest)
 }
 
-func buildInput(o *options, inputs []string) error {
+type program struct {
+	world     *compile.World
+	mainClass string
+	target    target
+	cleanup   func()
+}
+
+// loadProgram resolves the input/classpath, loads the class closure and
+// computes reachability. It is shared by build and check.
+func loadProgram(o *options, inputs []string) (p *program, err error) {
 	var cleanup func()
+	defer func() {
+		if err != nil && cleanup != nil {
+			cleanup()
+		}
+	}()
 	classPath := splitPath(o.cp)
+	compiledJava := false
 	for _, in := range inputs {
 		st, err := os.Stat(in)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		switch {
 		case st.IsDir():
 			classPath = append(classPath, in)
 		case strings.HasSuffix(in, ".java"):
+			if compiledJava {
+				continue
+			}
 			dir, err := compileJava(o, inputs)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			cleanup = func() { os.RemoveAll(dir) }
 			classPath = append(classPath, dir)
+			compiledJava = true
 		case strings.HasSuffix(in, ".jar"):
 			classPath = append(classPath, in)
 		case strings.HasSuffix(in, ".class"):
 			classPath = append(classPath, filepath.Dir(in))
 		default:
-			return fmt.Errorf("unsupported input %s", in)
+			return nil, fmt.Errorf("unsupported input %s", in)
 		}
-	}
-	if cleanup != nil {
-		defer cleanup()
 	}
 
 	loader, err := compile.NewLoader(classPath)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	mainClass := ""
 	switch {
@@ -420,37 +451,118 @@ func buildInput(o *options, inputs []string) error {
 	default:
 		mainClass, err = findMain(loader, classPath, inputs)
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if mainClass == "" {
-		return fmt.Errorf("no main class found; pass -main <class>")
+		return nil, fmt.Errorf("no main class found; pass -main <class>")
 	}
 
 	tgt := o.target
 	if tgt == "" {
 		tgt = hostTriple()
 		if tgt == "" {
-			return fmt.Errorf("unsupported host platform %s/%s", runtime.GOOS, runtime.GOARCH)
+			return nil, fmt.Errorf("unsupported host platform %s/%s", runtime.GOOS, runtime.GOARCH)
 		}
 	}
 	t, ok := lookupTarget(tgt)
 	if !ok {
-		return fmt.Errorf("unknown target %q (see `jc targets`)", tgt)
+		return nil, fmt.Errorf("unknown target %q (see `jc targets`)", tgt)
 	}
 
 	w := compile.NewWorld(loader)
 	w.Target = t.Triple
 	if err := w.Load(mainClass); err != nil {
-		return err
+		return nil, err
 	}
 	entry := w.MainClassInfo.Methods["main([Ljava/lang/String;)V"]
 	if entry == nil {
-		return fmt.Errorf("%s has no main(String[]) method", mainClass)
+		return nil, fmt.Errorf("%s has no main(String[]) method", mainClass)
 	}
 	if err := w.Reachable(entry); err != nil {
+		return nil, err
+	}
+	return &program{world: w, mainClass: mainClass, target: t, cleanup: cleanup}, nil
+}
+
+// checkInput reports whether the input's reachable dependencies are fully
+// supported by native compilation. Exit status is 0 when fully supported.
+func checkInput(args []string) (bool, error) {
+	o, rest, err := parseFlags(args)
+	if err != nil {
+		return false, err
+	}
+	if len(rest) == 0 {
+		return false, fmt.Errorf("no input file")
+	}
+	p, err := loadProgram(o, rest)
+	if err != nil {
+		return false, err
+	}
+	if p.cleanup != nil {
+		defer p.cleanup()
+	}
+	res := p.world.Check()
+	if o.json {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(res); err != nil {
+			return false, err
+		}
+	} else {
+		printCheck(res, rest)
+	}
+	return res.Supported, nil
+}
+
+func printCheck(res *compile.CheckResult, inputs []string) {
+	fmt.Printf("input: %s\n", strings.Join(inputs, ", "))
+	fmt.Printf("main: %s\n", res.MainClass)
+	switch {
+	case res.Supported:
+		fmt.Println("status: fully supported")
+	case res.Buildable:
+		fmt.Println("status: not fully supported (jc build succeeds with runtime stubs)")
+	default:
+		fmt.Println("status: not supported")
+	}
+	if res.Error != "" {
+		fmt.Printf("error: %s\n", res.Error)
+	}
+	fmt.Printf("dependencies: %d application, %d JDK\n",
+		len(res.ApplicationDependencies), len(res.JDKDependencies))
+	if len(res.UnsupportedDependencies) > 0 {
+		fmt.Println("unsupported dependencies:")
+		for _, d := range res.UnsupportedDependencies {
+			fmt.Printf("  - %s %s", d.Kind, d.Name)
+			if d.UsedBy != "" {
+				fmt.Printf(" (used by %s)", d.UsedBy)
+			}
+			if d.Reason != "" && !strings.Contains(d.Reason, d.Name) {
+				fmt.Printf(": %s", d.Reason)
+			}
+			fmt.Println()
+		}
+	}
+	if !res.Supported {
+		if res.Buildable {
+			fmt.Println("recommendation: jc build may succeed, but unsupported dependencies can fail at runtime; use `jc bundle` when full JVM compatibility is required")
+		} else {
+			fmt.Println("recommendation: use `jc bundle` for a JVM-backed package or remove the unsupported dependencies")
+		}
+	}
+}
+
+func buildInput(o *options, inputs []string) error {
+	p, err := loadProgram(o, inputs)
+	if err != nil {
 		return err
 	}
+	if p.cleanup != nil {
+		defer p.cleanup()
+	}
+	w, mainClass, t := p.world, p.mainClass, p.target
 	mod, err := w.Compile(mainClass)
 	if err != nil {
 		return err

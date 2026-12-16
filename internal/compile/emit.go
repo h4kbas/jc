@@ -51,6 +51,15 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 				continue
 			}
 			if err := LowerMethod(w, ci, mi, mod); err != nil {
+				if w.collectErrors {
+					mod.RemoveFunc(mi.Sym)
+					w.issues = append(w.issues, CompileIssue{
+						Method:  mi.Owner.Name + "." + mi.Name + mi.Desc,
+						Error:   err.Error(),
+						Stubbed: w.reflectionOnly[mi.Sym],
+					})
+					continue
+				}
 				if w.reflectionOnly[mi.Sym] {
 					mod.RemoveFunc(mi.Sym)
 					EmitReflectionStub(w, mod, mi)
@@ -77,6 +86,14 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 		for _, sp := range pending {
 			sp.emitted = true
 			if err := lowerMethod(w, sp.ci, sp.mi, mod, &lowerOpts{sym: sp.sym, allocPC: sp.allocPC}); err != nil {
+				if w.collectErrors {
+					mod.RemoveFunc(sp.sym)
+					w.issues = append(w.issues, CompileIssue{
+						Method: sp.ci.Name + "." + sp.mi.Name + sp.mi.Desc,
+						Error:  err.Error(),
+					})
+					continue
+				}
 				return nil, err
 			}
 		}
@@ -89,18 +106,34 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 	}
 	for _, site := range w.LambdaSites {
 		if err := w.EmitLambdaBody(mod, site); err != nil {
+			if w.collectErrors {
+				w.issues = append(w.issues, CompileIssue{Method: "lambda " + site.Sam.Sym, Error: err.Error()})
+				continue
+			}
 			return nil, err
 		}
 	}
 	if err := w.EmitProxyBodies(mod); err != nil {
-		return nil, err
+		if w.collectErrors {
+			w.issues = append(w.issues, CompileIssue{Method: "proxy", Error: err.Error()})
+		} else {
+			return nil, err
+		}
 	}
 	if err := w.EmitComparatorBodies(mod); err != nil {
-		return nil, err
+		if w.collectErrors {
+			w.issues = append(w.issues, CompileIssue{Method: "comparator", Error: err.Error()})
+		} else {
+			return nil, err
+		}
 	}
 	proxySym, proxyCount := w.EmitProxyTable(mod)
 	if err := w.EmitAnnoBodies(mod); err != nil {
-		return nil, err
+		if w.collectErrors {
+			w.issues = append(w.issues, CompileIssue{Method: "annotations", Error: err.Error()})
+		} else {
+			return nil, err
+		}
 	}
 	annoSym, annoCount, annoTypeSym, annoTypeCount := w.EmitAnnoTable(mod)
 	annoRootSym, annoRootCount := w.EmitAnnotatedTypeTable(mod)

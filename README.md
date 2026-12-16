@@ -45,6 +45,23 @@ Input can be a `.java` file (compiled with `javac --release 8` by default, or
 `-release <n>`), a `.class` file, a `.jar` (Main-Class from the manifest) or a
 directory of classes.
 
+### Check native compatibility
+
+`jc check` dry-runs native lowering without invoking LLVM and reports whether
+the reachable dependency closure is fully supported, or which JDK classes,
+methods, fields and bootstraps are missing:
+
+```sh
+./build/jc check examples/hello/Hello.java
+./build/jc check -release 21 -json myapp.jar
+```
+
+Exit status is 0 when fully supported, 1 when unsupported dependencies are
+found (including reflection-only methods that would become runtime-throwing
+stubs), and 2 for input or javac errors. The report includes application/JDK
+dependency counts, unsupported dependency names and the calling method, and
+recommends `jc bundle` when full JVM compatibility is required.
+
 ## How it works
 
 | Stage | Code | Notes |

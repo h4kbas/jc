@@ -569,6 +569,17 @@ Runtime classes:
   locale-sensitive number/date formatting outside the listed classes are not
   implemented
 
+## Detecting native compatibility
+
+`jc check [flags] <input>` performs the same input preparation, class loading
+and reachability closure as `jc build`, then dry-runs lowering and scans the
+reachable bytecode for unsupported dependencies. It reports application/JDK
+dependency counts and every unsupported class, method, field or bootstrap with
+the method that uses it; `-json` emits the same report as machine-readable JSON.
+It exits 0 when fully supported, 1 when unsupported dependencies remain (including
+reflection-only methods `jc build` would stub), and 2 for input or javac errors.
+`jc check` does not need `llc` or the C runtime.
+
 ## Running arbitrary JVM applications
 
 `jc bundle` packages a jar with a trimmed JVM runtime (`jlink`) and a launcher.
