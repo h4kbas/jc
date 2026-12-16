@@ -227,6 +227,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_system_gc", "void", nil},
 		{"jc_system_runFinalization", "void", nil},
 		{"jc_safepoint_poll", "void", nil},
+		{"jc_stack_check", "void", nil},
 		{"jc_ref_init_weak", "void", []string{"i64", "i64", "i64"}},
 		{"jc_ref_init_soft", "void", []string{"i64", "i64", "i64"}},
 		{"jc_ref_init_phantom", "void", []string{"i64", "i64", "i64"}},
@@ -246,6 +247,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_arraylength", "i32", []string{"i64"}},
 		{"jc_arr_load", "i64", []string{"ptr", "i32", "i32"}},
 		{"jc_arr_store", "void", []string{"ptr", "i32", "i64", "i32"}},
+		{"jc_check_array_store", "void", []string{"i64", "i64"}},
 		{"jc_idiv", "i64", []string{"i64", "i64"}},
 		{"jc_irem", "i64", []string{"i64", "i64"}},
 		{"jc_ldiv", "i64", []string{"i64", "i64"}},
@@ -593,6 +595,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_print_stack_trace", "void", []string{"i64"}},
 		{"jc_throw", "void", []string{"i64"}},
 		{"jc_throw_null", "void", nil},
+		{"jc_throw_null_msg", "void", []string{"ptr"}},
 		{"jc_throw_index", "void", []string{"i32", "i32"}},
 		{"jc_pending", "i64", nil},
 		{"jc_take_pending", "i64", nil},
@@ -4030,6 +4033,18 @@ func (w *World) emitClassMeta(m *llvm.Module) {
 			}
 			maps = append(maps, fmt.Sprintf("%%jc_iface_map { ptr @%s, i32 %d, i32 0, ptr %s }",
 				classSym(im.Iface.Name), len(entries), methodsPtr))
+		}
+		if len(maps) == 0 && len(ci.Ifaces) > 0 {
+			// Runtime-defined builtin classes have no compiled methods, so
+			// buildVtables skips them. Emit identity-only interface maps so
+			// instanceof/array-store checks still see their interfaces.
+			for _, in := range ci.Ifaces {
+				if _, ok := idx[in.Name]; !ok {
+					continue
+				}
+				maps = append(maps, fmt.Sprintf("%%jc_iface_map { ptr @%s, i32 0, i32 0, ptr null }",
+					classSym(in.Name)))
+			}
 		}
 		if len(maps) > 0 {
 			ifaces = "ptr @" + ifaceSym(name)

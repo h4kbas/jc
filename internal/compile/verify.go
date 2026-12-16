@@ -29,6 +29,11 @@ type vType struct {
 	kind   vKind
 	name   string // internal class name or array descriptor for vRef
 	offset int    // bytecode offset for vUninit
+	src    string // source label for helpful NullPointerException messages
+}
+
+func sameVType(a, b vType) bool {
+	return a.kind == b.kind && a.name == b.name && a.offset == b.offset
 }
 
 func refType(name string) vType { return vType{kind: vRef, name: name} }
@@ -408,8 +413,9 @@ func analyze(cf *classfile.Class, m *classfile.Method, res typeResolver) (*Analy
 		return nil, fmt.Errorf("%s.%s: %w", cf.Name, m.Name, err)
 	}
 	a := &Analysis{
-		Before: map[int][]byte{}, After: map[int][]byte{}, Shuf: map[int][]int{},
-		Pops: map[int]int{}, Pushes: map[int]int{}, Instrs: ins, Index: map[int]classfile.Instr{},
+		Before: map[int][]byte{}, After: map[int][]byte{}, BeforeSrc: map[int][]string{},
+		Shuf: map[int][]int{}, Pops: map[int]int{}, Pushes: map[int]int{},
+		Instrs: ins, Index: map[int]classfile.Instr{},
 	}
 	v := &verifier{
 		cf: cf, m: m, res: res, a: a, ins: ins, index: map[int]classfile.Instr{},
@@ -530,6 +536,9 @@ func (v *verifier) validateExceptionTable() error {
 		if e.CatchTypeIndex != 0 {
 			if v.cf.Pool.Tag(e.CatchTypeIndex) != classfile.TagClass || e.CatchType == "" {
 				return fmt.Errorf("exception table entry %d: catch_type #%d is not a class", i, e.CatchTypeIndex)
+			}
+			if !v.throwableType(refType(e.CatchType)) {
+				return fmt.Errorf("exception table entry %d: catch_type %s is not a Throwable", i, e.CatchType)
 			}
 		}
 	}
@@ -817,8 +826,11 @@ func (v *verifier) assignable(from, to vType) bool {
 }
 
 func (v *verifier) mergeType(a, b vType) vType {
-	if a == b {
-		return a
+	if sameVType(a, b) {
+		if a.src != "" {
+			return a
+		}
+		return b
 	}
 	if a.kind == vTop || b.kind == vTop {
 		return vType{kind: vTop}
@@ -892,6 +904,11 @@ func (v *verifier) record(pc int, before, after *vFrame, shuf []int) error {
 	}
 	v.a.Before[pc] = kindsOfStack(before.stack)
 	v.a.After[pc] = kindsOfStack(after.stack)
+	srcs := make([]string, len(before.stack))
+	for i, t := range before.stack {
+		srcs[i] = t.src
+	}
+	v.a.BeforeSrc[pc] = srcs
 	v.a.Pops[pc] = len(before.stack)
 	v.a.Pushes[pc] = len(after.stack)
 	if len(shuf) > 0 {
@@ -1029,9 +1046,11 @@ func (v *verifier) verifyLegacy() error {
 		changed := false
 		for i := range cur.locals {
 			m := v.mergeType(cur.locals[i], incoming.locals[i])
-			if m != cur.locals[i] {
+			if !sameVType(m, cur.locals[i]) {
 				cur.locals[i] = m
 				changed = true
+			} else if cur.locals[i].src == "" && m.src != "" {
+				cur.locals[i].src = m.src
 			}
 		}
 		if len(cur.stack) != len(incoming.stack) {
@@ -1039,9 +1058,11 @@ func (v *verifier) verifyLegacy() error {
 		}
 		for i := range cur.stack {
 			m := v.mergeType(cur.stack[i], incoming.stack[i])
-			if m != cur.stack[i] {
+			if !sameVType(m, cur.stack[i]) {
 				cur.stack[i] = m
 				changed = true
+			} else if cur.stack[i].src == "" && m.src != "" {
+				cur.stack[i].src = m.src
 			}
 		}
 		return changed, nil

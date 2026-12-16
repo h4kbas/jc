@@ -189,12 +189,12 @@ func (v *verifier) simulate(in classfile.Instr, before *vFrame) (*vFrame, []int,
 
 	replaceUninit := func(from vType, to vType) {
 		for i := range locals {
-			if locals[i] == from {
+			if sameVType(locals[i], from) {
 				locals[i] = to
 			}
 		}
 		for i := range st {
-			if st[i] == from {
+			if sameVType(st[i], from) {
 				st[i] = to
 			}
 		}
@@ -778,9 +778,13 @@ func (v *verifier) simulate(in classfile.Instr, before *vFrame) (*vFrame, []int,
 
 	// ---------------------------------------------------------- fields
 	case op == classfile.OpGetstatic:
-		_, t, err := fieldType(in.Idx, "getstatic")
+		owner, t, err := fieldType(in.Idx, "getstatic")
 		if err != nil {
 			return nil, nil, err
+		}
+		if t.kind == vRef || t.kind == vNull {
+			_, fname, _ := v.cf.Pool.Member(in.Idx)
+			t.src = strings.ReplaceAll(owner, "/", ".") + "." + fname
 		}
 		push(t)
 	case op == classfile.OpPutstatic:
@@ -802,6 +806,12 @@ func (v *verifier) simulate(in classfile.Instr, before *vFrame) (*vFrame, []int,
 		}
 		if ref.kind == vRef && !v.assignable(ref, refType(owner)) {
 			return nil, nil, fmt.Errorf("getfield receiver %s is not assignable to %s", ref, owner)
+		}
+		if t.kind == vRef || t.kind == vNull {
+			_, fname, _ := v.cf.Pool.Member(in.Idx)
+			if ref.src != "" {
+				t.src = ref.src + "." + fname
+			}
 		}
 		push(t)
 	case op == classfile.OpPutfield:
@@ -972,10 +982,13 @@ func (v *verifier) simulate(in classfile.Instr, before *vFrame) (*vFrame, []int,
 		if name == "" {
 			return nil, nil, fmt.Errorf("checkcast empty class reference")
 		}
-		if _, err := popRefInit("checkcast"); err != nil {
+		castRef, err := popRefInit("checkcast")
+		if err != nil {
 			return nil, nil, err
 		}
-		push(refType(name))
+		out := refType(name)
+		out.src = castRef.src
+		push(out)
 	case op == classfile.OpInstanceof:
 		if v.cf.Pool.Tag(in.Idx) != classfile.TagClass {
 			return nil, nil, fmt.Errorf("instanceof requires class reference")
@@ -1062,10 +1075,37 @@ func loadRefLocal(locals []vType, idx int, v *verifier, push func(vType)) error 
 	t := locals[idx]
 	switch t.kind {
 	case vNull, vRef, vUninitThis, vUninit:
+		t.src = v.localPlace(idx)
 		push(t)
 		return nil
 	}
 	return fmt.Errorf("aload expects reference local %d, got %s", idx, t)
+}
+
+func (v *verifier) localPlace(idx int) string {
+	static := v.m.AccessFlags&classfile.AccStatic != 0
+	slot := 0
+	if !static {
+		if idx == 0 {
+			return "this"
+		}
+		slot = 1
+	}
+	sig, err := v.methodSig()
+	if err == nil {
+		for i, p := range sig.Params {
+			t, terr := typeFromDesc(p)
+			width := 1
+			if terr == nil && t.isCat2() {
+				width = 2
+			}
+			if idx >= slot && idx < slot+width {
+				return fmt.Sprintf("<parameter%d>", i+1)
+			}
+			slot += width
+		}
+	}
+	return fmt.Sprintf("<local%d>", idx)
 }
 
 func finish(before *vFrame, locals []vType, st []vType, shuf []int, err error) (*vFrame, []int, error) {

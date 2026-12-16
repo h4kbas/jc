@@ -507,6 +507,24 @@ func TestVerifyExceptionHandlers(t *testing.T) {
 	})
 }
 
+func TestVerifyHugeExceptionTable(t *testing.T) {
+	b := newTestClass(52)
+	th := b.class("java/lang/Throwable")
+	excs := make([]testExc, 2048)
+	for i := range excs {
+		excs[i] = testExc{0, 2, 2, ""}
+	}
+	cf, m := b.build(t, "T", []testMethod{{
+		access: 0x0009, name: "f", desc: "()I", maxStack: 1, maxLocals: 0,
+		code:       []byte{0x04, 0xac, 0x57, 0x04, 0xac},
+		exceptions: excs,
+		stackmap:   smData(smFull(2, nil, [][]byte{vtiObject(th)})),
+	}})
+	if _, err := analyzeMethod(t, cf, m); err != nil {
+		t.Fatalf("Analyze huge exception table: %v", err)
+	}
+}
+
 func TestVerifyLegacyInference(t *testing.T) {
 	code := []byte{0x1a, 0x99, 0x00, 0x05, 0x04, 0xac, 0x05, 0xac}
 	for _, major := range []uint16{49, 50} {

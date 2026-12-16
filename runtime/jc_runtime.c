@@ -41,6 +41,7 @@ int32_t jc_is_class_ptr(int64_t p) {
 }
 
 static jc_class *g_npe, *g_aioobe, *g_arith, *g_cce, *g_negarr, *g_throwable;
+static jc_class *g_sioobe, *g_ase, *g_soe, *g_oom;
 static jc_class *g_string, *g_sb, *g_printstream;
 static jc_class *g_integer, *g_long, *g_short, *g_byte, *g_floatbox, *g_doublebox, *g_boolean, *g_character;
 static jc_class *g_enum;
@@ -71,6 +72,7 @@ static int64_t treeset_map(int64_t o);
 static int32_t is_skipset_obj(int64_t o);
 static int32_t is_skipmap_obj(int64_t o);
 static int32_t skipmap_is_desc_class(int64_t o);
+static void class_display_name(const char *name, char *out, size_t cap);
 
 static void bind_builtins(void) {
   g_npe = jc_class_for_name("java/lang/NullPointerException");
@@ -78,6 +80,10 @@ static void bind_builtins(void) {
   g_arith = jc_class_for_name("java/lang/ArithmeticException");
   g_cce = jc_class_for_name("java/lang/ClassCastException");
   g_negarr = jc_class_for_name("java/lang/NegativeArraySizeException");
+  g_sioobe = jc_class_for_name("java/lang/StringIndexOutOfBoundsException");
+  g_ase = jc_class_for_name("java/lang/ArrayStoreException");
+  g_soe = jc_class_for_name("java/lang/StackOverflowError");
+  g_oom = jc_class_for_name("java/lang/OutOfMemoryError");
   g_throwable = jc_class_for_name("java/lang/Throwable");
   g_string = jc_class_for_name("java/lang/String");
   g_sb = jc_class_for_name("java/lang/StringBuilder");
@@ -387,11 +393,21 @@ static void *jc_gc_alloc(size_t bytes) {
 #endif
 
 void jc_init(void) {
+  jc_stack_init_current();
 #ifndef JC_NO_GC
   /* Favor throughput over minimum footprint for the short-lived native
      programs: keep more free space between collections, avoid frequent full
      collections, and allow a modest amount of allocation before the first GC.
      These run before GC_INIT so they override the library defaults. */
+  {
+    size_t maxHeap = 512u * 1024u * 1024u;
+    const char *env = getenv("JC_MAX_HEAP");
+    if (env != NULL && env[0] != 0) {
+      unsigned long long v = strtoull(env, NULL, 10);
+      if (v > 0) maxHeap = (size_t)v;
+    }
+    GC_set_max_heap_size((GC_word)maxHeap);
+  }
   GC_set_free_space_divisor(2);
   GC_set_full_freq(20);
   GC_set_min_bytes_allocd(1024 * 1024);
@@ -542,18 +558,32 @@ int32_t jc_runtime_removeShutdownHook(int64_t runtime, int64_t hook) {
 
 /* ---------------------------------------------------------------- alloc */
 
+static void throw_oom(const char *msg) {
+  jc_class *k = g_oom != NULL ? g_oom : jc_class_for_name("java/lang/OutOfMemoryError");
+  jc_throw_class(k, msg);
+}
+
 void *jc_alloc(jc_class *k) {
   jc_object *o = (jc_object *)jc_gc_alloc((size_t)k->size);
+  if (o == NULL) {
+    throw_oom("Java heap space");
+    return NULL;
+  }
   o->klass = k;
   if (k->finalizer != NULL) jc_finalizer_register(o, k->finalizer);
   return o;
 }
 
 void *jc_newarray(jc_class *k, int32_t len, int32_t elem_size) {
-  if (len < 0) jc_throw_negarr();
+  if (len < 0) jc_throw_negarr(len);
+  if (len > 2147483639) throw_oom("Requested array size exceeds VM limit");
   size_t bytes = sizeof(jc_array) + (size_t)len * (size_t)elem_size;
   bytes = (bytes + 7u) & ~(size_t)7u;
   jc_array *a = (jc_array *)jc_gc_alloc(bytes);
+  if (a == NULL) {
+    throw_oom("Java heap space");
+    return NULL;
+  }
   a->klass = k;
   a->length = len;
   a->elem_size = elem_size;
@@ -604,16 +634,26 @@ static void bounds(void *a, int32_t idx) {
   if (a == NULL) jc_throw_null();
   jc_array *arr = (jc_array *)a;
   if (idx < 0 || idx >= arr->length) {
-    char buf[96];
-    snprintf(buf, sizeof buf, "index %d out of bounds for length %d", idx, arr->length);
-    jc_throw_class(g_aioobe, buf);
+    jc_throw_index(idx, arr->length);
   }
 }
 
 void jc_throw_index(int32_t idx, int32_t len) {
   char buf[96];
-  snprintf(buf, sizeof buf, "index %d out of bounds for length %d", idx, len);
+  snprintf(buf, sizeof buf, "Index %d out of bounds for length %d", idx, len);
   jc_throw_class(g_aioobe, buf);
+}
+
+void jc_throw_sioobe_index(int32_t idx, int32_t len) {
+  char buf[96];
+  snprintf(buf, sizeof buf, "Index %d out of bounds for length %d", idx, len);
+  jc_throw_class(g_sioobe, buf);
+}
+
+void jc_throw_sioobe_range(int32_t begin, int32_t end, int32_t len) {
+  char buf[128];
+  snprintf(buf, sizeof buf, "Range [%d, %d) out of bounds for length %d", begin, end, len);
+  jc_throw_class(g_sioobe, buf);
 }
 
 int64_t jc_arr_load(void *a, int32_t idx, int32_t kind) {
@@ -637,6 +677,7 @@ int64_t jc_arr_load(void *a, int32_t idx, int32_t kind) {
 void jc_arr_store(void *a, int32_t idx, int64_t v, int32_t kind) {
   bounds(a, idx);
   jc_array *arr = (jc_array *)a;
+  if (kind == JC_EL_REF) jc_check_array_store((int64_t)(intptr_t)a, v);
   char *p = arr->data + (size_t)idx * (size_t)arr->elem_size;
   switch (kind) {
     case JC_EL_BOOLEAN: *(uint8_t *)p = (uint8_t)(v != 0); break;
@@ -649,6 +690,17 @@ void jc_arr_store(void *a, int32_t idx, int64_t v, int32_t kind) {
     case JC_EL_FLOAT: *(uint32_t *)p = (uint32_t)v; break;
     case JC_EL_DOUBLE: *(int64_t *)p = v; break;
   }
+}
+
+void jc_check_array_store(int64_t arr, int64_t val) {
+  if (arr == 0 || val == 0) return;
+  jc_array *a = (jc_array *)(intptr_t)arr;
+  jc_class *comp = a->klass != NULL ? a->klass->component : NULL;
+  if (comp == NULL || jc_instanceof(val, comp)) return;
+  jc_class *vk = jc_class_of(val);
+  char name[512];
+  class_display_name(vk != NULL ? vk->name : "?", name, sizeof name);
+  jc_throw_class(g_ase != NULL ? g_ase : jc_class_for_name("java/lang/ArrayStoreException"), name);
 }
 
 /* ---------------------------------------------------------------- classes */
@@ -862,8 +914,59 @@ static int builtin_implements(jc_class *k, jc_class *iface) {
   return 0;
 }
 
+static int class_is_bootstrap(const char *name) {
+  if (name == NULL) return 0;
+  if (name[0] == '[') {
+    while (*name == '[') name++;
+    if (*name == 'L') {
+      char buf[512];
+      size_t n = strlen(name);
+      if (n < 2 || n >= sizeof buf) return 0;
+      memcpy(buf, name + 1, n - 2);
+      buf[n - 2] = 0;
+      return class_is_bootstrap(buf);
+    }
+    return 1;
+  }
+  return strncmp(name, "java/", 5) == 0 || strncmp(name, "javax/", 6) == 0 ||
+         strncmp(name, "jdk/", 4) == 0 || strncmp(name, "sun/", 4) == 0;
+}
+
+static void class_display_name(const char *name, char *out, size_t cap) {
+  size_t i = 0;
+  if (name == NULL) name = "?";
+  for (; name[i] != 0 && i + 1 < cap; i++) out[i] = name[i] == '/' ? '.' : name[i];
+  out[i] = 0;
+}
+
+static const char *class_module_desc(const char *name) {
+  return class_is_bootstrap(name) ? "module java.base of loader 'bootstrap'"
+                                  : "unnamed module of loader 'app'";
+}
+
+static void throw_classcast_from(int64_t obj, jc_class *k) {
+  jc_class *fromk = jc_class_of(obj);
+  const char *from = fromk != NULL ? fromk->name : "?";
+  const char *to = k != NULL ? k->name : "?";
+  char fbuf[512], tbuf[512], msg[1536];
+  class_display_name(from, fbuf, sizeof fbuf);
+  class_display_name(to, tbuf, sizeof tbuf);
+  const char *fm = class_module_desc(from);
+  const char *tm = class_module_desc(to);
+  if (strcmp(fm, tm) == 0) {
+    snprintf(msg, sizeof msg,
+             "class %s cannot be cast to class %s (%s and %s are in %s)",
+             fbuf, tbuf, fbuf, tbuf, fm);
+  } else {
+    snprintf(msg, sizeof msg,
+             "class %s cannot be cast to class %s (%s is in %s; %s is in %s)",
+             fbuf, tbuf, fbuf, fm, tbuf, tm);
+  }
+  jc_throw_class(g_cce != NULL ? g_cce : jc_class_for_name("java/lang/ClassCastException"), msg);
+}
+
 int64_t jc_checkcast(int64_t obj, jc_class *k) {
-  if (obj != 0 && !jc_instanceof(obj, k)) jc_throw_classcast();
+  if (obj != 0 && !jc_instanceof(obj, k)) throw_classcast_from(obj, k);
   return obj;
 }
 
@@ -1618,7 +1721,7 @@ int32_t jc_str_length(int64_t s) {
 int32_t jc_str_charAt(int64_t s, int32_t i) {
   if (s == 0) jc_throw_null();
   jc_string *str = (jc_string *)(intptr_t)s;
-  if (i < 0 || i >= str->length) jc_throw_aioobe();
+  if (i < 0 || i >= str->length) jc_throw_sioobe_index(i, str->length);
   return str->chars[i];
 }
 
@@ -1657,7 +1760,7 @@ int64_t jc_str_substring_from(int64_t s, int32_t begin) {
 int64_t jc_str_substring(int64_t s, int32_t begin, int32_t end) {
   if (s == 0) jc_throw_null();
   jc_string *str = (jc_string *)(intptr_t)s;
-  if (begin < 0 || end > str->length || begin > end) jc_throw_aioobe();
+  if (begin < 0 || end > str->length || begin > end) jc_throw_sioobe_range(begin, end, str->length);
   jc_string *r = (jc_string *)GC_MALLOC(sizeof(jc_string));
   r->klass = g_string;
   r->length = end - begin;
@@ -3825,8 +3928,12 @@ static int64_t parse_checked(const char *buf, int32_t radix, int64_t min, int64_
   int bad = buf[0] == 0 || buf[0] == ' ' || buf[0] == '\t' || buf[0] == '\n' || end == buf ||
             *end != 0 || errno == ERANGE || v < min || v > max;
   if (bad) {
-    char msg[220];
-    snprintf(msg, sizeof msg, "For input string: \"%s\"", buf);
+    char msg[300];
+    if (radix == 10) {
+      snprintf(msg, sizeof msg, "For input string: \"%s\"", buf);
+    } else {
+      snprintf(msg, sizeof msg, "For input string: \"%s\" under radix %d", buf, radix);
+    }
     jc_throw_class(jc_class_for_name("java/lang/NumberFormatException"), msg);
   }
   return (int64_t)v;
@@ -3834,7 +3941,7 @@ static int64_t parse_checked(const char *buf, int32_t radix, int64_t min, int64_
 
 int32_t jc_string_to_int(int64_t s) {
   if (s == 0) {
-    jc_throw_class(jc_class_for_name("java/lang/NumberFormatException"), "null");
+    jc_throw_class(jc_class_for_name("java/lang/NumberFormatException"), "Cannot parse null string");
     return 0;
   }
   jc_string *str = (jc_string *)(intptr_t)s;
@@ -3875,27 +3982,8 @@ int64_t jc_int_valueOf_str(int64_t s) { return jc_box(g_integer, jc_string_to_in
 int64_t jc_long_valueOf_str(int64_t s) { return jc_box(g_long, jc_string_to_long(s)); }
 
 int32_t jc_string_to_int_radix(int64_t s, int32_t radix) {
-  if (s == 0) jc_throw_null();
-  jc_string *str = (jc_string *)(intptr_t)s;
-  char buf[64];
-  int32_t n = str->length < 63 ? str->length : 63;
-  for (int32_t i = 0; i < n; i++) buf[i] = (char)(str->chars[i] < 128 ? str->chars[i] : '?');
-  buf[n] = 0;
-  if (radix < 2 || radix > 36) {
-    char rmsg[96];
-    if (radix > 36) {
-      snprintf(rmsg, sizeof rmsg, "radix %d greater than Character.MAX_RADIX", radix);
-    } else {
-      snprintf(rmsg, sizeof rmsg, "radix %d less than Character.MIN_RADIX", radix);
-    }
-    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), rmsg);
-  }
-  return (int32_t)parse_checked(buf, radix, INT32_MIN, INT32_MAX);
-}
-
-int64_t jc_string_to_long_radix(int64_t s, int32_t radix) {
   if (s == 0) {
-    jc_throw_class(jc_class_for_name("java/lang/NumberFormatException"), "null");
+    jc_throw_class(jc_class_for_name("java/lang/NumberFormatException"), "Cannot parse null string");
     return 0;
   }
   jc_string *str = (jc_string *)(intptr_t)s;
@@ -3910,14 +3998,36 @@ int64_t jc_string_to_long_radix(int64_t s, int32_t radix) {
     } else {
       snprintf(rmsg, sizeof rmsg, "radix %d less than Character.MIN_RADIX", radix);
     }
-    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), rmsg);
+    jc_throw_class(jc_class_for_name("java/lang/NumberFormatException"), rmsg);
+  }
+  return (int32_t)parse_checked(buf, radix, INT32_MIN, INT32_MAX);
+}
+
+int64_t jc_string_to_long_radix(int64_t s, int32_t radix) {
+  if (s == 0) {
+    jc_throw_class(jc_class_for_name("java/lang/NumberFormatException"), "Cannot parse null string");
+    return 0;
+  }
+  jc_string *str = (jc_string *)(intptr_t)s;
+  char buf[64];
+  int32_t n = str->length < 63 ? str->length : 63;
+  for (int32_t i = 0; i < n; i++) buf[i] = (char)(str->chars[i] < 128 ? str->chars[i] : '?');
+  buf[n] = 0;
+  if (radix < 2 || radix > 36) {
+    char rmsg[96];
+    if (radix > 36) {
+      snprintf(rmsg, sizeof rmsg, "radix %d greater than Character.MAX_RADIX", radix);
+    } else {
+      snprintf(rmsg, sizeof rmsg, "radix %d less than Character.MIN_RADIX", radix);
+    }
+    jc_throw_class(jc_class_for_name("java/lang/NumberFormatException"), rmsg);
   }
   return parse_checked(buf, radix, INT64_MIN, INT64_MAX);
 }
 
 int64_t jc_string_to_long(int64_t s) {
   if (s == 0) {
-    jc_throw_class(jc_class_for_name("java/lang/NumberFormatException"), "null");
+    jc_throw_class(jc_class_for_name("java/lang/NumberFormatException"), "Cannot parse null string");
     return 0;
   }
   jc_string *str = (jc_string *)(intptr_t)s;
@@ -5472,9 +5582,15 @@ int64_t jc_str_strip(int64_t s) {
 int64_t jc_str_repeat(int64_t s, int32_t n) {
   if (s == 0) jc_throw_null();
   if (n < 0) {
-    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "count is negative");
+    char msg[64];
+    snprintf(msg, sizeof msg, "count is negative: %d", n);
+    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), msg);
   }
   jc_string *str = (jc_string *)(intptr_t)s;
+  if (str->length > 0 && (int64_t)str->length * (int64_t)n > 2147483639LL) {
+    jc_throw_class(g_oom != NULL ? g_oom : jc_class_for_name("java/lang/OutOfMemoryError"),
+                   "Required length exceeds implementation limit");
+  }
   int64_t sb = jc_sb_new();
   for (int32_t k = 0; k < n; k++) {
     for (int32_t i = 0; i < str->length; i++) jc_sb_append_char(sb, str->chars[i]);
@@ -5502,7 +5618,7 @@ int64_t jc_str_lines(int64_t s) {
 int32_t jc_str_codePointAt(int64_t s, int32_t i) {
   if (s == 0) jc_throw_null();
   jc_string *str = (jc_string *)(intptr_t)s;
-  if (i < 0 || i >= str->length) jc_throw_aioobe();
+  if (i < 0 || i >= str->length) jc_throw_sioobe_index(i, str->length);
   uint32_t c = str->chars[i];
   if (c >= 0xD800 && c <= 0xDBFF && i + 1 < str->length) {
     uint32_t d = str->chars[i + 1];
@@ -5628,10 +5744,21 @@ void jc_throw_class(jc_class *k, const char *msg) {
 }
 
 void jc_throw_null(void) { jc_throw_class(g_npe, "null"); }
-void jc_throw_aioobe(void) { jc_throw_class(g_aioobe, "array index out of bounds"); }
+void jc_throw_null_msg(const char *msg) {
+  if (msg == NULL || msg[0] == 0) {
+    jc_throw_null();
+    return;
+  }
+  jc_throw_class(g_npe, msg);
+}
+void jc_throw_aioobe(void) { jc_throw_class(g_aioobe, "Index out of bounds"); }
 void jc_throw_arith(void) { jc_throw_class(g_arith, "/ by zero"); }
 void jc_throw_classcast(void) { jc_throw_class(g_cce, "class cast"); }
-void jc_throw_negarr(void) { jc_throw_class(g_negarr, "negative array size"); }
+void jc_throw_negarr(int32_t len) {
+  char buf[32];
+  snprintf(buf, sizeof buf, "%d", len);
+  jc_throw_class(g_negarr, buf);
+}
 
 static void print_class_name(FILE *f, jc_class *k) {
   const char *n = k ? k->name : "?";
@@ -5724,6 +5851,7 @@ int64_t jc_catch_call1(void *fn, int64_t a) {
     jc_frame_pop();
     return 0;
   }
+  free(f);
   return jc_take_pending();
 }
 
@@ -5735,6 +5863,7 @@ int64_t jc_catch_call3(void *fn, int64_t a, int64_t b, int64_t c) {
     jc_frame_pop();
     return 0;
   }
+  free(f);
   return jc_take_pending();
 }
 
@@ -7128,7 +7257,13 @@ int32_t jc_string_lastIndexOf_str(int64_t s, int64_t sub) {
 int64_t jc_string_repeat(int64_t s, int32_t n) {
   jc_string *str = as_str(s);
   if (n < 0) {
-    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "count is negative");
+    char msg[64];
+    snprintf(msg, sizeof msg, "count is negative: %d", n);
+    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), msg);
+  }
+  if (str->length > 0 && (int64_t)str->length * (int64_t)n > 2147483639LL) {
+    jc_throw_class(g_oom != NULL ? g_oom : jc_class_for_name("java/lang/OutOfMemoryError"),
+                   "Required length exceeds implementation limit");
   }
   int64_t sb = jc_sb_new();
   for (int32_t i = 0; i < n; i++) jc_sb_append_str(sb, (int64_t)(intptr_t)str);
@@ -7919,17 +8054,23 @@ static jc_sb *sb_of(int64_t v) {
   return (jc_sb *)(intptr_t)v;
 }
 
-static void sb_check(jc_sb *b, int32_t at, int32_t max) {
-  if (at < 0 || at > max) {
-    char buf[96];
-    snprintf(buf, sizeof buf, "index %d, length %d", at, b->len);
-    jc_throw_class(jc_class_for_name("java/lang/StringIndexOutOfBoundsException"), buf);
+static void sb_check_index(jc_sb *b, int32_t at) {
+  if (at < 0 || at >= b->len) jc_throw_sioobe_index(at, b->len);
+}
+
+static void sb_check_offset(jc_sb *b, int32_t at) {
+  if (at < 0 || at > b->len) jc_throw_sioobe_index(at, b->len);
+}
+
+static void sb_check_range(jc_sb *b, int32_t start, int32_t end) {
+  if (start < 0 || start > end || end > b->len) {
+    jc_throw_sioobe_range(start, end, b->len);
   }
 }
 
 void jc_sb_insert_str(int64_t v, int32_t at, int64_t s) {
   jc_sb *b = sb_of(v);
-  sb_check(b, at, b->len);
+  sb_check_offset(b, at);
   jc_string *str = s == 0 ? NULL : (jc_string *)(intptr_t)s;
   int32_t n = str == NULL ? 4 : str->length;
   sb_reserve(b, n);
@@ -7945,7 +8086,7 @@ void jc_sb_insert_str(int64_t v, int32_t at, int64_t s) {
 
 void jc_sb_insert_char(int64_t v, int32_t at, int32_t c) {
   jc_sb *b = sb_of(v);
-  sb_check(b, at, b->len);
+  sb_check_offset(b, at);
   sb_reserve(b, 1);
   memmove(b->data + at + 1, b->data + at, sizeof(uint16_t) * (size_t)(b->len - at));
   b->data[at] = (uint16_t)c;
@@ -7956,7 +8097,7 @@ void jc_sb_insert_char(int64_t v, int32_t at, int32_t c) {
 void jc_sb_delete_range(int64_t v, int32_t start, int32_t end) {
   jc_sb *b = sb_of(v);
   if (end > b->len) end = b->len;
-  sb_check(b, start, end);
+  sb_check_range(b, start, end);
   if (start == end) return;
   memmove(b->data + start, b->data + end, sizeof(uint16_t) * (size_t)(b->len - end));
   b->len -= end - start;
@@ -7965,19 +8106,19 @@ void jc_sb_delete_range(int64_t v, int32_t start, int32_t end) {
 
 void jc_sb_delete_char_at(int64_t v, int32_t at) {
   jc_sb *b = sb_of(v);
-  sb_check(b, at, b->len - 1);
+  sb_check_index(b, at);
   jc_sb_delete_range(v, at, at + 1);
 }
 
 void jc_sb_set_char_at(int64_t v, int32_t at, int32_t c) {
   jc_sb *b = sb_of(v);
-  sb_check(b, at, b->len - 1);
+  sb_check_index(b, at);
   b->data[at] = (uint16_t)c;
 }
 
 int32_t jc_sb_char_at(int64_t v, int32_t at) {
   jc_sb *b = sb_of(v);
-  sb_check(b, at, b->len - 1);
+  sb_check_index(b, at);
   return b->data[at];
 }
 
@@ -8031,7 +8172,7 @@ void jc_sb_insert_long(int64_t v, int32_t at, int64_t n) {
 
 int32_t jc_sb_code_point_at(int64_t v, int32_t at) {
   jc_sb *b = sb_of(v);
-  sb_check(b, at, b->len - 1);
+  sb_check_index(b, at);
   uint32_t c = b->data[at];
   if (c >= 0xD800 && c <= 0xDBFF && at + 1 < b->len) {
     uint32_t d = b->data[at + 1];
@@ -8072,8 +8213,7 @@ void jc_sb_append_chars_range(int64_t v, int64_t arr, int32_t off, int32_t len) 
 
 int64_t jc_sb_substring(int64_t v, int32_t start, int32_t end) {
   jc_sb *b = sb_of(v);
-  if (end > b->len) end = b->len;
-  sb_check(b, start, end);
+  sb_check_range(b, start, end);
   int64_t sb = jc_sb_new();
   jc_sb *out = (jc_sb *)(intptr_t)sb;
   sb_reserve(out, end - start);
@@ -8100,7 +8240,9 @@ void jc_sb_replace_range(int64_t v, int32_t start, int32_t end, int64_t s) {
 void jc_sb_set_length(int64_t v, int32_t n) {
   jc_sb *b = sb_of(v);
   if (n < 0) {
-    jc_throw_class(jc_class_for_name("java/lang/StringIndexOutOfBoundsException"), "negative length");
+    char msg[64];
+    snprintf(msg, sizeof msg, "String index out of range: %d", n);
+    jc_throw_class(jc_class_for_name("java/lang/StringIndexOutOfBoundsException"), msg);
   }
   sb_reserve(b, n);
   if (n > b->len) memset(b->data + b->len, 0, sizeof(uint16_t) * (size_t)(n - b->len));
@@ -9190,7 +9332,7 @@ static void bitset_ensure(jc_bitset *b, int32_t words) {
 
 int64_t jc_bitset_init(int64_t o, int32_t nbits) {
   if (o == 0) jc_throw_null();
-  if (nbits < 0) jc_throw_negarr();
+  if (nbits < 0) jc_throw_negarr(-1);
   jc_bitset *b = bitset_of(o);
   b->nwords = nbits == 0 ? 0 : (nbits + 63) / 64;
   b->cap = b->nwords;
