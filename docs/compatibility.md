@@ -89,6 +89,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/FilesystemSemantics.java` | 1 class | Java 8 | exact stdout | path normalize/relativize/absolute, case sensitivity, `PathMatcher`, POSIX permissions/attributes, `FileTime`, symlinks with `NOFOLLOW_LINKS`, copy/move options, attribute views, `WatchService` create/delete events |
 | `testdata/corpus/FileSystemProviderZipFs.java` | 2 classes | Java 17 | exact stdout | `FileSystemProvider` installed/default/file providers, default provider operations, `jdk.zipfs` `jar:` filesystems (create/open/close/update), ZipFS paths, `Files` operations and attributes, `Files.find`/`walkFileTree`, `SeekableByteChannel`, glob syntax and errors |
 | `testdata/corpus/ChmCompute.java` | 9 classes | Java 8 | exact stdout | `ConcurrentHashMap` compute/computeIfAbsent/computeIfPresent/merge/replace/remove(k,v) |
+| `testdata/corpus/ForkJoinBulk.java` | 5 classes | Java 8 | exact stdout | `ForkJoinPool.commonPool`/custom pool, `RecursiveTask`/`RecursiveAction`, `ForkJoinTask.fork`/join/submit/invoke/invokeAll, CHM forEach/search/reduce/reduceTo* bulk operations |
 | `testdata/corpus/ExceptionalFutures.java` | 9 classes | Java 8 | exact stdout | failed `CompletableFuture` stages: exceptionally/handle/whenComplete, completeExceptionally, join |
 | `testdata/corpus/ParseErrors.java` | 2 classes | Java 8 | exact stdout | `Integer`/`Long` parse failures, radix checks and overflow messages |
 | `testdata/corpus/DataStreams.java` | 1 class | Java 8 | exact stdout | byte-array + data streams (primitives, `writeUTF`), file data stream round-trip |
@@ -499,6 +500,18 @@ Runtime classes:
 - `ConcurrentHashMap` compute family: `computeIfAbsent`, `computeIfPresent`,
   `compute`, `merge`, `replace`, conditional `remove`, `getOrDefault`
   (mutations under one global mutex; user callbacks run outside it)
+- `ConcurrentHashMap` bulk operations: `forEach`/`forEachKey`/`forEachValue`/
+  `forEachEntry` (plain and transformer forms), `search`/`searchKeys`/
+  `searchValues`/`searchEntries`, `reduce`/`reduceKeys`/`reduceValues`/
+  `reduceEntries` (transformer and direct forms) and `reduceToInt`/
+  `reduceKeysToInt`/`reduceValuesToInt`/`reduceEntriesToInt` (plus `Long` and
+  `Double` variants); traversal snapshots entries under the CHM mutex and runs
+  callbacks outside it
+- `ForkJoinPool` (`commonPool`, custom parallelism, invoke/submit/execute,
+  shutdown/quiescence queries), `ForkJoinTask` (`fork`/join/invoke/get,
+  `invokeAll`, completion/cancellation queries) and `RecursiveTask`/
+  `RecursiveAction`; worker threads execute forked tasks in parallel and
+  `join` helps drain queued work
 - `PriorityBlockingQueue`: binary heap with natural order (via the runtime's
   boxed/natural comparison) or a supplied `Comparator`, `add`/`offer`/`put`,
   blocking `take`, `poll`/`peek`, `remove`/`clear`/`contains`
@@ -615,8 +628,7 @@ Runtime classes:
 
 ## Not supported
 
-- Parts of `java.util.concurrent`: `ForkJoinPool`, `ConcurrentHashMap`
-  forEach/search/reduce/bulk methods, `get` on failed futures (throws
+- Parts of `java.util.concurrent`: `get` on failed futures (throws
   `ExecutionException` with the cause's message)
 - Streams (sequential and `parallelStream`) are eager: no short-circuiting with
   infinite sources, and parallel streams run on one thread (results match)

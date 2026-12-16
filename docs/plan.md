@@ -71,6 +71,7 @@ fallback that makes 100% coverage achievable.
 | HTTP redirects, proxies, chunked uploads | done: follow 3xx `Location` (POST->GET for 301/302/303, preserve for 307), `setInstanceFollowRedirects`, `http.proxyHost`/`http.proxyPort`/`http.nonProxyHosts` + `Proxy`/`Proxy.NO_PROXY`, `setChunkedStreamingMode` and `setFixedLengthStreamingMode`; complete `URLConnection`/`HttpURLConnection` header, error-stream, timeout and streaming surface |
 | Comparator chains | done: `Comparator.comparing`/`comparingInt`/`thenComparing`/`thenComparingInt`/`reversed`, `thenComparing(Comparator)`, downstream key-comparator overloads and `nullsFirst`/`nullsLast` via a generated comparator class, plus `Arrays.sort(T[], Comparator)` |
 | CHM compute family | done: `computeIfAbsent`/`computeIfPresent`/`compute`/`merge`/`replace`/conditional `remove` on `ConcurrentHashMap` |
+| ForkJoinPool and CHM bulk | done: `ForkJoinPool`/`commonPool`/`ForkJoinTask`/`RecursiveTask`/`RecursiveAction` with parallel worker threads and queued-work helping; CHM `forEach*`/`search*`/`reduce*`/`reduceTo*` bulk operations |
 | Exceptional futures | done: `exceptionally`/`handle`/`whenComplete`/`completeExceptionally`; failures propagate through chains and `join` throws `CompletionException` |
 | Handler pc fix | done: intrinsics now record the call-site pc, so exceptions raised inside runtime helpers are caught by the right handler range |
 | Target matrix (W9) | 11 triples: macOS arm64/x86_64, Linux gnu/musl x86_64/aarch64, Windows gnu x86_64/aarch64, FreeBSD x86_64, riscv64 and powerpc64le Linux (RISC-V needs `-target-abi=lp64d`); CI matrix builds `TestCorpus` on every triple, runs host/musl targets, and publishes cross artifacts |
@@ -320,7 +321,7 @@ Next, in dependency order:
    evaluation.
 2. W5 remainder: `ClassLoader` hierarchy and jar/URL loading, and a class-file
    writer for generated code.
-3. W2 follow-up: `ForkJoinPool`, `Future` cancellation semantics, parallel
+3. W2 follow-up: `Future` cancellation semantics, parallel
    streams.
 4. W6 networking/TLS after that; the corpus grows one program per milestone.
 

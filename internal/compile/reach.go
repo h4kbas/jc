@@ -82,6 +82,66 @@ func (w *World) Reachable(entry *MethodInfo) error {
 			addImpls("removeEldestEntry", "(Ljava/util/Map$Entry;)Z")
 			w.mustClass("java/util/Map$Entry")
 		}
+		if strings.HasPrefix(sym, "jc_chm_") {
+			for _, sig := range [][2]string{
+				{"apply", "(Ljava/lang/Object;)Ljava/lang/Object;"},
+				{"apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"},
+				{"accept", "(Ljava/lang/Object;)V"},
+				{"accept", "(Ljava/lang/Object;Ljava/lang/Object;)V"},
+				{"applyAsInt", "(Ljava/lang/Object;)I"},
+				{"applyAsInt", "(Ljava/lang/Object;Ljava/lang/Object;)I"},
+				{"applyAsInt", "(II)I"},
+				{"applyAsLong", "(Ljava/lang/Object;)J"},
+				{"applyAsLong", "(Ljava/lang/Object;Ljava/lang/Object;)J"},
+				{"applyAsLong", "(JJ)J"},
+				{"applyAsDouble", "(Ljava/lang/Object;)D"},
+				{"applyAsDouble", "(Ljava/lang/Object;Ljava/lang/Object;)D"},
+				{"applyAsDouble", "(DD)D"},
+			} {
+				addImpls(sig[0], sig[1])
+			}
+			for _, c := range []string{
+				"java/util/function/Function", "java/util/function/BiFunction",
+				"java/util/function/Consumer", "java/util/function/BiConsumer",
+				"java/util/function/ToIntFunction", "java/util/function/ToIntBiFunction",
+				"java/util/function/ToLongFunction", "java/util/function/ToLongBiFunction",
+				"java/util/function/ToDoubleFunction", "java/util/function/ToDoubleBiFunction",
+				"java/util/function/IntBinaryOperator", "java/util/function/LongBinaryOperator",
+				"java/util/function/DoubleBinaryOperator", "java/util/Map$Entry",
+			} {
+				w.mustClass(c)
+			}
+		}
+		if strings.HasPrefix(sym, "jc_fj_") {
+			for _, n := range w.Order {
+				c := w.Classes[n]
+				if c.CF == nil || c.Methods == nil {
+					continue
+				}
+				for sig, m := range c.Methods {
+					if strings.HasPrefix(sig, "compute(") && !m.Static && !m.Abstract {
+						add(m)
+					}
+				}
+			}
+			addImpls("compute", "()Ljava/lang/Object;")
+			addImpls("compute", "()V")
+			addImpls("call", "()Ljava/lang/Object;")
+			addImpls("run", "()V")
+			for _, c := range []string{
+				"java/util/concurrent/ForkJoinPool",
+				"java/util/concurrent/ForkJoinTask",
+				"java/util/concurrent/RecursiveTask",
+				"java/util/concurrent/RecursiveAction",
+				"java/util/concurrent/CancellationException",
+				"java/util/concurrent/ForkJoinPool$ForkJoinWorkerThreadFactory",
+				"java/util/concurrent/ForkJoinWorkerThread",
+				"java/util/concurrent/Callable", "java/lang/Runnable",
+				"java/util/concurrent/Future", "java/lang/Thread",
+			} {
+				w.mustClass(c)
+			}
+		}
 	}
 
 	hookUnsafeIntrinsic := func(sym string) {

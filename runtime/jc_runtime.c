@@ -3121,6 +3121,16 @@ static int64_t make_entry(int64_t map, int32_t idx) {
   return make_entry_guard(map, idx, 0);
 }
 
+int64_t jc_map_entry_new(int64_t map, int64_t k, int64_t v) {
+  JcEntry *e = (JcEntry *)GC_MALLOC(sizeof(JcEntry));
+  e->map = map;
+  e->key = k;
+  e->value = v;
+  jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/util/Map$Entry"));
+  *(JcEntry **)((char *)o + 8) = e;
+  return (int64_t)(intptr_t)o;
+}
+
 static int64_t map_view_set(int64_t m, int32_t kind);
 
 int64_t jc_map_entrySet(int64_t m) {
@@ -3154,7 +3164,13 @@ static int64_t w_entry_getValue(int64_t o) { return entry_of(o)->value; }
 static int64_t w_entry_setValue(int64_t o, int64_t v) {
   JcEntry *e = entry_of(o);
   int64_t old = e->value;
-  if (e->map != 0) jc_map_put(e->map, e->key, v);
+  if (e->map != 0) {
+    jc_class *mk = jc_class_of(e->map);
+    if (mk != NULL && strcmp(mk->name, "java/util/concurrent/ConcurrentHashMap") == 0)
+      jc_chm_put(e->map, e->key, v);
+    else
+      jc_map_put(e->map, e->key, v);
+  }
   e->value = v;
   return old;
 }
