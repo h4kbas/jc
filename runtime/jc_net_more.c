@@ -2,6 +2,7 @@
 #include "jc.h"
 
 #include <ctype.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -240,58 +241,277 @@ static char *encode_uri_component(const char *s, const char *allowed) {
   return out;
 }
 
+/* URI component quoting used by the multi-argument constructors.  '%' is
+   always escaped by these constructors, while visible non-ASCII bytes pass
+   through unchanged like the JDK's quote() helper. */
+static char *quote_uri_component(const char *s, const char *extra) {
+  if (s == NULL) return NULL;
+  size_t n = strlen(s);
+  char *out = (char *)GC_MALLOC(n * 3 + 1);
+  size_t k = 0;
+  static const char *hex = "0123456789ABCDEF";
+  for (size_t i = 0; i < n; i++) {
+    unsigned char c = (unsigned char)s[i];
+    int allowed = 0;
+    if (c < 0x80) {
+      allowed = isalnum(c) || strchr("-_.!~*'()", c) != NULL ||
+                strchr(extra, c) != NULL;
+    } else {
+      allowed = 1;
+    }
+    if (allowed) {
+      out[k++] = (char)c;
+    } else {
+      out[k++] = '%';
+      out[k++] = hex[(c >> 4) & 0xF];
+      out[k++] = hex[c & 0xF];
+    }
+  }
+  out[k] = '\0';
+  return out;
+}
+
+static char *quote_uri_authority(const char *s) {
+  if (s == NULL) return NULL;
+  size_t n = strlen(s);
+  if (n > 0 && s[0] == '[') {
+    const char *close = strchr(s, ']');
+    if (close != NULL) {
+      size_t prefix = (size_t)(close - s + 1);
+      char *tail = quote_uri_component(close + 1, "$;:@&=+,");
+      char *out = (char *)GC_MALLOC(prefix + strlen(tail) + 1);
+      memcpy(out, s, prefix);
+      strcpy(out + prefix, tail);
+      return out;
+    }
+  }
+  return quote_uri_component(s, "$;:@&=+,[],");
+}
+
+static int uri_ascii_alnum(int c) {
+  return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+static int uri_ascii_alpha(int c) {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+static int valid_userinfo_chars(const char *s, size_t n) {
+  for (size_t i = 0; i < n; i++) {
+    unsigned char c = (unsigned char)s[i];
+    if (c == '%') {
+      if (i + 2 >= n || !is_hex((unsigned char)s[i + 1]) ||
+          !is_hex((unsigned char)s[i + 2]))
+        return 0;
+      i += 2;
+      continue;
+    }
+    if (c >= 0x80) continue;
+    if (uri_ascii_alnum(c) || strchr("-_.!~*'()", c) != NULL ||
+        strchr(";:&=+$,", c) != NULL)
+      continue;
+    return 0;
+  }
+  return 1;
+}
+
+static int valid_reg_authority_chars(const char *s, size_t n) {
+  for (size_t i = 0; i < n; i++) {
+    unsigned char c = (unsigned char)s[i];
+    if (c == '%') {
+      if (i + 2 >= n || !is_hex((unsigned char)s[i + 1]) ||
+          !is_hex((unsigned char)s[i + 2]))
+        return 0;
+      i += 2;
+      continue;
+    }
+    if (c >= 0x80) continue;
+    if (uri_ascii_alnum(c) || strchr("-_.!~*'()", c) != NULL ||
+        strchr("$;:@&=+,", c) != NULL)
+      continue;
+    return 0;
+  }
+  return 1;
+}
+
+static int parse_uri_port(const char *s, const char *end, int32_t *out) {
+  if (s >= end) {
+    *out = -1;
+    return 1;
+  }
+  long long v = 0;
+  for (const char *p = s; p < end; p++) {
+    if (*p < '0' || *p > '9') return 0;
+    v = v * 10 + (*p - '0');
+    if (v > 2147483647LL) return 0;
+  }
+  *out = (int32_t)v;
+  return 1;
+}
+
+static int valid_ipv4_host(const char *s, size_t n) {
+  int parts = 0;
+  size_t i = 0;
+  while (i < n) {
+    int digits = 0;
+    long v = 0;
+    while (i < n && s[i] >= '0' && s[i] <= '9') {
+      v = v * 10 + (s[i] - '0');
+      if (v > 255) return 0;
+      digits++;
+      i++;
+    }
+    if (digits == 0) return 0;
+    parts++;
+    if (i < n) {
+      if (s[i] != '.') return 0;
+      i++;
+      if (i == n) return 0;
+    }
+  }
+  return parts == 4;
+}
+
+static int valid_hostname(const char *s, size_t n) {
+  if (n == 0) return 0;
+  size_t pos = 0;
+  size_t last = 0;
+  while (pos < n) {
+    size_t ls = pos;
+    if (!uri_ascii_alnum((unsigned char)s[pos])) return 0;
+    pos++;
+    while (pos < n &&
+           (uri_ascii_alnum((unsigned char)s[pos]) || s[pos] == '-'))
+      pos++;
+    if (pos > ls + 1 && s[pos - 1] == '-') return 0;
+    last = ls;
+    if (pos < n) {
+      if (s[pos] != '.') return 0;
+      pos++;
+      if (pos == n) break;
+    }
+  }
+  if (last > 0 && !uri_ascii_alpha((unsigned char)s[last])) return 0;
+  return 1;
+}
+
+static int valid_ipv6_literal(const char *s, size_t n) {
+  const char *pct = memchr(s, '%', n);
+  if (pct != NULL) {
+    if (pct == s) return 0;
+    const char *scope = pct + 1;
+    size_t slen = (size_t)(s + n - scope);
+    if (slen == 0) return 0;
+    for (size_t i = 0; i < slen; i++) {
+      unsigned char c = (unsigned char)scope[i];
+      if (!(uri_ascii_alnum(c) || c == '_' || c == '.')) return 0;
+    }
+    n = (size_t)(pct - s);
+  }
+  if (n == 0) return 0;
+  size_t i = 0;
+  int compressed = 0;
+  int groups = 0;
+  if (n >= 2 && s[0] == ':' && s[1] == ':') {
+    compressed = 1;
+    i = 2;
+    if (i == n) return 1;
+  } else if (s[0] == ':') {
+    return 0;
+  }
+  while (i < n) {
+    size_t start = i;
+    int dots = 0;
+    while (i < n && s[i] != ':') {
+      if (s[i] == '.') {
+        dots = 1;
+      } else if (!isxdigit((unsigned char)s[i])) {
+        return 0;
+      }
+      i++;
+    }
+    if (i == start) return 0;
+    if (dots) {
+      if (!valid_ipv4_host(s + start, i - start)) return 0;
+      groups += 2;
+      if (i < n) return 0;
+    } else {
+      if (i - start > 4) return 0;
+      groups++;
+    }
+    if (i < n) {
+      if (i + 1 < n && s[i + 1] == ':') {
+        if (compressed) return 0;
+        compressed = 1;
+        i += 2;
+        if (i == n) break;
+      } else {
+        i++;
+        if (i == n) return 0;
+      }
+    }
+  }
+  if (compressed) return groups < 8;
+  return groups == 8;
+}
+
+/* Try to read the authority as [userinfo@]host[:port].  On failure leave the
+   URI components untouched so the caller can fall back to a registry-based
+   authority. */
+static int parse_server_authority(jc_uri *u, const char *auth, size_t len) {
+  const char *at = memchr(auth, '@', len);
+  const char *hp = auth;
+  size_t uilen = 0;
+  int hasUI = 0;
+  if (at != NULL) {
+    uilen = (size_t)(at - auth);
+    if (!valid_userinfo_chars(auth, uilen)) return 0;
+    hasUI = 1;
+    hp = at + 1;
+  }
+  const char *end = auth + len;
+  if (hp >= end) return 0;
+  int64_t host = 0;
+  int32_t port = -1;
+  if (*hp == '[') {
+    const char *close = memchr(hp, ']', (size_t)(end - hp));
+    if (close == NULL) return 0;
+    if (!valid_ipv6_literal(hp + 1, (size_t)(close - hp - 1))) return 0;
+    const char *rest = close + 1;
+    if (rest < end) {
+      if (*rest != ':') return 0;
+      if (!parse_uri_port(rest + 1, end, &port)) return 0;
+    }
+    host = str_n(hp, (size_t)(close - hp + 1));
+  } else {
+    const char *colon = memchr(hp, ':', (size_t)(end - hp));
+    const char *hend = colon != NULL ? colon : end;
+    if (hend == hp) return 0;
+    size_t hlen = (size_t)(hend - hp);
+    if (!valid_ipv4_host(hp, hlen) && !valid_hostname(hp, hlen)) return 0;
+    if (colon != NULL) {
+      if (!parse_uri_port(colon + 1, end, &port)) return 0;
+    }
+    host = str_n(hp, hlen);
+  }
+  if (hasUI) u->userinfo = str_n(auth, uilen);
+  u->host = host;
+  u->port = port;
+  return 1;
+}
+
 static int parse_authority_into(jc_uri *u, const char *auth, size_t len) {
-  char *a = dup_n(auth, len);
   if (len == 0) {
     u->hasAuthority = 0;
     return 1;
   }
   u->hasAuthority = 1;
   u->authority = str_n(auth, len);
-  const char *hp = a;
-  char *at = NULL;
-  for (char *p = a; *p; p++)
-    if (*p == '@') at = p;
-  if (at != NULL) {
-    u->userinfo = str_n(a, (size_t)(at - a));
-    hp = at + 1;
-  }
-  if (hp[0] == '[') {
-    char *close = strchr(hp + 1, ']');
-    if (close == NULL) return 0;
-    u->host = str_n(hp, (size_t)(close - hp + 1));
-    if (close[1] == ':') {
-      if (close[2] == '\0') return 0;
-      for (char *p = close + 2; *p; p++)
-        if (!isdigit((unsigned char)*p)) return 0;
-      long port = atol(close + 2);
-      if (port < 0 || port > 65535) return 0;
-      u->port = (int32_t)port;
-    } else if (close[1] != '\0') {
-      return 0;
-    }
-    return 1;
-  }
-  char *colon = strrchr(hp, ':');
-  if (colon != NULL) {
-    int digits = colon[1] != '\0';
-    for (char *p = colon + 1; *p && digits; p++)
-      if (!isdigit((unsigned char)*p)) digits = 0;
-    if (digits) {
-      long port = atol(colon + 1);
-      if (port < 0 || port > 65535) return 0;
-      u->port = (int32_t)port;
-      if (colon == hp) {
-        u->host = 0;
-      } else {
-        u->host = str_n(hp, (size_t)(colon - hp));
-      }
-      return 1;
-    }
-    /* Registry-based authority: host/port remain unset. */
-    return 1;
-  }
-  if (hp[0] != '\0') u->host = str_cstr(hp);
+  if (parse_server_authority(u, auth, len)) return 1;
+  u->userinfo = 0;
+  u->host = 0;
+  u->port = -1;
+  if (!valid_reg_authority_chars(auth, len)) return 0;
   return 1;
 }
 
@@ -313,12 +533,9 @@ static void uri_parse(const char *spec, jc_uri *u, int32_t *errIndex, const char
   const char *hash = strchr(spec, '#');
   const char *mainEnd = hash != NULL ? hash : spec + strlen(spec);
   if (hash != NULL) u->fragment = str_cstr(hash + 1);
-  const char *qmark = memchr(spec, '?', (size_t)(mainEnd - spec));
-  const char *pathEnd = qmark != NULL ? qmark : mainEnd;
-  if (qmark != NULL) u->query = str_n(qmark + 1, (size_t)(mainEnd - qmark - 1));
 
   const char *colon = NULL;
-  for (const char *p = spec; p < pathEnd; p++) {
+  for (const char *p = spec; p < mainEnd; p++) {
     if (*p == ':') {
       colon = p;
       break;
@@ -326,7 +543,7 @@ static void uri_parse(const char *spec, jc_uri *u, int32_t *errIndex, const char
     if (*p == '/' || *p == '?') break;
   }
   const char *rest = spec;
-  const char *restPathEnd = pathEnd;
+  const char *restEnd = mainEnd;
   if (colon != NULL) {
     size_t sn = (size_t)(colon - spec);
     if (!valid_scheme(spec, sn)) {
@@ -337,82 +554,74 @@ static void uri_parse(const char *spec, jc_uri *u, int32_t *errIndex, const char
     u->scheme = str_n(spec, sn);
     u->isAbsolute = 1;
     rest = colon + 1;
-    if (rest >= pathEnd) {
+    if (rest >= restEnd) {
       *errReason = "Expected scheme-specific part";
       *errIndex = (int32_t)(rest - spec);
       return;
     }
   }
 
+  int hierarchical = !(u->scheme != 0 && rest[0] != '/');
+  if (!hierarchical) {
+    /* Opaque URI: the query-looking suffix belongs to the SSP. */
+    u->isOpaque = 1;
+    u->opaque = str_n(rest, (size_t)(restEnd - rest));
+    u->ssp = u->opaque;
+    u->path = 0;
+    u->query = 0;
+    *errReason = NULL;
+    return;
+  }
+
+  const char *qmark = memchr(rest, '?', (size_t)(restEnd - rest));
+  const char *pathEnd = qmark != NULL ? qmark : restEnd;
+  if (qmark != NULL) u->query = str_n(qmark + 1, (size_t)(restEnd - qmark - 1));
+
   if (rest + 1 < pathEnd && rest[0] == '/' && rest[1] == '/') {
     const char *authStart = rest + 2;
     const char *authEnd = authStart;
-    while (authEnd < restPathEnd && *authEnd != '/') authEnd++;
+    while (authEnd < pathEnd && *authEnd != '/') authEnd++;
     if (!parse_authority_into(u, authStart, (size_t)(authEnd - authStart))) {
       *errReason = "Invalid authority";
       *errIndex = (int32_t)(authStart - spec);
       return;
     }
-    const char *pathStart = authEnd;
-    if (pathStart < restPathEnd || u->hasAuthority) {
-      if (pathStart < restPathEnd) u->path = str_n(pathStart, (size_t)(restPathEnd - pathStart));
-      else u->path = str_cstr("");
-    }
-  } else if (u->scheme != 0 && !(rest < restPathEnd && rest[0] == '/')) {
-    /* Opaque URI: scheme-specific part is not a path. */
-    u->isOpaque = 1;
-    u->opaque = str_n(rest, (size_t)(restPathEnd - rest));
-    u->path = 0;
+    if (authEnd < pathEnd) u->path = str_n(authEnd, (size_t)(pathEnd - authEnd));
+    else u->path = str_cstr("");
   } else {
-    if (rest <= restPathEnd) u->path = str_n(rest, (size_t)(restPathEnd - rest));
+    u->path = str_n(rest, (size_t)(pathEnd - rest));
   }
 
-  /* Raw scheme-specific part. */
-  if (u->isOpaque) {
-    const char *q = qmark != NULL ? qmark : mainEnd;
-    char *ssp = (char *)GC_MALLOC((size_t)(q - rest) + 1);
-    if (q > rest) memcpy(ssp, rest, (size_t)(q - rest));
-    ssp[q - rest] = '\0';
-    if (u->query != 0) {
-      size_t l1 = strlen(ssp), l2 = strlen(to_utf8(u->query));
-      char *full = (char *)GC_MALLOC(l1 + l2 + 2);
-      snprintf(full, l1 + l2 + 2, "%s?%s", ssp, to_utf8(u->query));
-      u->ssp = str_cstr(full);
-    } else {
-      u->ssp = str_cstr(ssp);
-    }
-  } else {
-    size_t cap = 16;
-    if (u->hasAuthority) cap += strlen(to_utf8(u->authority)) + 2;
-    if (u->path != 0) cap += strlen(to_utf8(u->path));
-    if (u->query != 0) cap += strlen(to_utf8(u->query)) + 1;
-    char *ssp = (char *)GC_MALLOC(cap);
-    ssp[0] = '\0';
-    size_t at = 0;
-    if (u->hasAuthority) {
-      ssp[at++] = '/';
-      ssp[at++] = '/';
-      const char *a = to_utf8(u->authority);
-      size_t an = strlen(a);
-      memcpy(ssp + at, a, an);
-      at += an;
-    }
-    if (u->path != 0) {
-      const char *p = to_utf8(u->path);
-      size_t pn = strlen(p);
-      memcpy(ssp + at, p, pn);
-      at += pn;
-    }
-    if (u->query != 0) {
-      ssp[at++] = '?';
-      const char *q = to_utf8(u->query);
-      size_t qn = strlen(q);
-      memcpy(ssp + at, q, qn);
-      at += qn;
-    }
-    ssp[at] = '\0';
-    u->ssp = str_cstr(ssp);
+  size_t cap = 16;
+  if (u->hasAuthority) cap += strlen(to_utf8(u->authority)) + 2;
+  if (u->path != 0) cap += strlen(to_utf8(u->path));
+  if (u->query != 0) cap += strlen(to_utf8(u->query)) + 1;
+  char *ssp = (char *)GC_MALLOC(cap);
+  ssp[0] = '\0';
+  size_t at = 0;
+  if (u->hasAuthority) {
+    ssp[at++] = '/';
+    ssp[at++] = '/';
+    const char *a = to_utf8(u->authority);
+    size_t an = strlen(a);
+    memcpy(ssp + at, a, an);
+    at += an;
   }
+  if (u->path != 0) {
+    const char *p = to_utf8(u->path);
+    size_t pn = strlen(p);
+    memcpy(ssp + at, p, pn);
+    at += pn;
+  }
+  if (u->query != 0) {
+    ssp[at++] = '?';
+    const char *q = to_utf8(u->query);
+    size_t qn = strlen(q);
+    memcpy(ssp + at, q, qn);
+    at += qn;
+  }
+  ssp[at] = '\0';
+  u->ssp = str_cstr(ssp);
   *errReason = NULL;
 }
 
@@ -522,36 +731,71 @@ void jc_uri_init3(int64_t o, int64_t scheme, int64_t ssp, int64_t fragment) {
   const char *sc = scheme != 0 ? to_utf8(scheme) : NULL;
   const char *sp = ssp != 0 ? to_utf8(ssp) : "";
   const char *fr = fragment != 0 ? to_utf8(fragment) : NULL;
-  size_t cap = strlen(sp) + (sc ? strlen(sc) + 1 : 0) + (fr ? strlen(fr) + 1 : 0) + 8;
+  char *qsp = quote_uri_component(sp, ";/?:@&=+$,[]");
+  char *qfr = fr != NULL ? quote_uri_component(fr, ";/?:@&=+$,[]") : NULL;
+  size_t cap = strlen(qsp) + (sc ? strlen(sc) + 1 : 0) +
+               (qfr ? strlen(qfr) + 1 : 0) + 8;
   char *out = (char *)GC_MALLOC(cap);
-  if (sc && sc[0] != '\0')
-    snprintf(out, cap, "%s:%s%s%s", sc, sp, fr ? "#" : "", fr ? fr : "");
-  else
-    snprintf(out, cap, "%s%s%s", sp, fr ? "#" : "", fr ? fr : "");
+  size_t at = 0;
+  if (sc != NULL) {
+    size_t n = strlen(sc);
+    memcpy(out + at, sc, n);
+    at += n;
+    out[at++] = ':';
+  }
+  size_t sn = strlen(qsp);
+  memcpy(out + at, qsp, sn);
+  at += sn;
+  if (qfr != NULL) {
+    out[at++] = '#';
+    size_t fn = strlen(qfr);
+    memcpy(out + at, qfr, fn);
+    at += fn;
+  }
+  out[at] = '\0';
   jc_uri_init(o, str_cstr(out));
 }
 
 void jc_uri_init7(int64_t o, int64_t scheme, int64_t userInfo, int64_t host, int32_t port,
                   int64_t path, int64_t query, int64_t fragment) {
   if (o == 0) jc_throw_null();
+  const char *sc = scheme != 0 ? to_utf8(scheme) : NULL;
+  const char *pa = path != 0 ? to_utf8(path) : NULL;
   char *auth = NULL;
   if (host != 0) {
     const char *h = to_utf8(host);
     const char *ui = userInfo != 0 ? to_utf8(userInfo) : NULL;
-    size_t cap = strlen(h) + (ui ? strlen(ui) + 1 : 0) + 32;
-    auth = (char *)GC_MALLOC(cap);
-    if (ui != NULL && ui[0] != '\0')
-      snprintf(auth, cap, "%s@%s", ui, h);
+    int needBrackets = strchr(h, ':') != NULL &&
+                       !(h[0] == '[' && h[strlen(h) - 1] == ']');
+    size_t hcap = strlen(h) + (needBrackets ? 2 : 0) + 1;
+    char *hb = (char *)GC_MALLOC(hcap);
+    if (needBrackets)
+      snprintf(hb, hcap, "[%s]", h);
     else
-      snprintf(auth, cap, "%s", h);
+      snprintf(hb, hcap, "%s", h);
+    char *qui = ui != NULL ? quote_uri_component(ui, ";:&=+$,") : NULL;
+    size_t cap = strlen(hb) + (qui ? strlen(qui) + 1 : 0) + 32;
+    auth = (char *)GC_MALLOC(cap);
+    if (qui != NULL && qui[0] != '\0')
+      snprintf(auth, cap, "%s@%s", qui, hb);
+    else
+      snprintf(auth, cap, "%s", hb);
     if (port >= 0) {
       size_t n = strlen(auth);
       snprintf(auth + n, cap - n, ":%d", port);
     }
   }
+  char *qpath = pa != NULL ? quote_uri_component(pa, ":@&=+$,;/") : NULL;
+  char *qquery = query != 0 ? quote_uri_component(to_utf8(query), ";/?:@&=+$,[]") : NULL;
+  char *qfr = fragment != 0 ? quote_uri_component(to_utf8(fragment), ";/?:@&=+$,[]") : NULL;
   char *out = uri_build_string(scheme, auth != NULL ? str_cstr(auth) : 0,
-                               path != 0 ? path : str_cstr(""), query, fragment, 0,
-                               host != 0 || userInfo != 0 || port >= 0);
+                               qpath != NULL ? str_cstr(qpath) : str_cstr(""),
+                               qquery != NULL ? str_cstr(qquery) : 0,
+                               qfr != NULL ? str_cstr(qfr) : 0, 0, host != 0);
+  if (sc != NULL && pa != NULL && pa[0] != '\0' && pa[0] != '/') {
+    throw_urise(out, "Relative path in absolute URI", -1);
+    return;
+  }
   jc_uri_init(o, str_cstr(out));
 }
 
@@ -562,7 +806,21 @@ void jc_uri_init4(int64_t o, int64_t scheme, int64_t host, int64_t path, int64_t
 void jc_uri_init5(int64_t o, int64_t scheme, int64_t authority, int64_t path, int64_t query,
                   int64_t fragment) {
   if (o == 0) jc_throw_null();
-  char *out = uri_build_string(scheme, authority, path, query, fragment, 0, authority != 0);
+  const char *sc = scheme != 0 ? to_utf8(scheme) : NULL;
+  const char *pa = path != 0 ? to_utf8(path) : NULL;
+  const char *au = authority != 0 ? to_utf8(authority) : NULL;
+  char *qau = au != NULL ? quote_uri_authority(au) : NULL;
+  char *qpath = pa != NULL ? quote_uri_component(pa, ":@&=+$,;/") : NULL;
+  char *qquery = query != 0 ? quote_uri_component(to_utf8(query), ";/?:@&=+$,[]") : NULL;
+  char *qfr = fragment != 0 ? quote_uri_component(to_utf8(fragment), ";/?:@&=+$,[]") : NULL;
+  char *out = uri_build_string(scheme, qau != NULL ? str_cstr(qau) : 0,
+                               qpath != NULL ? str_cstr(qpath) : str_cstr(""),
+                               qquery != NULL ? str_cstr(qquery) : 0,
+                               qfr != NULL ? str_cstr(qfr) : 0, 0, authority != 0);
+  if (sc != NULL && pa != NULL && pa[0] != '\0' && pa[0] != '/') {
+    throw_urise(out, "Relative path in absolute URI", -1);
+    return;
+  }
   jc_uri_init(o, str_cstr(out));
 }
 
@@ -621,58 +879,87 @@ int64_t jc_uri_getFragment(int64_t o) {
 int32_t jc_uri_isAbsolute(int64_t o) { return uri_of(o)->isAbsolute; }
 int32_t jc_uri_isOpaque(int64_t o) { return uri_of(o)->isOpaque; }
 
-/* remove_dot_segments implements RFC 3986 section 5.2.4. */
-static char *remove_dot_segments(const char *path) {
+/* normalize_path mirrors java.net.URI's normalize(String): duplicate slashes
+   are collapsed, "." segments are removed, ".." removes a preceding non-".."
+   segment, leading ".." segments are retained, and a relative result whose
+   first surviving segment contains ':' gets a leading ".". */
+typedef struct uri_seg {
+  const char *s;
+  size_t len;
+  int active;
+  int slashAfter;
+} uri_seg;
+
+static char *normalize_path(const char *path) {
   size_t n = strlen(path);
-  char *in = dup_c(path);
-  char *out = (char *)GC_MALLOC(n + 2);
-  size_t outLen = 0;
-  char *p = in;
-  while (*p) {
-    if (strncmp(p, "../", 3) == 0) {
-      p += 3;
-    } else if (strncmp(p, "./", 2) == 0) {
-      p += 2;
-    } else if (strncmp(p, "/./", 3) == 0) {
-      p += 2;
-    } else if (strcmp(p, "/.") == 0) {
-      strcpy(p, "/");
-    } else if (strncmp(p, "/../", 4) == 0) {
-      p += 3;
-      while (outLen > 0 && out[outLen - 1] != '/') outLen--;
-      if (outLen > 0) outLen--;
-    } else if (strcmp(p, "/..") == 0) {
-      strcpy(p, "/");
-      while (outLen > 0 && out[outLen - 1] != '/') outLen--;
-      if (outLen > 0) outLen--;
-    } else if (strcmp(p, ".") == 0 || strcmp(p, "..") == 0) {
-      break;
-    } else {
-      size_t seg = 0;
-      if (*p == '/') seg = 1;
-      while (p[seg] && p[seg] != '/') seg++;
-      memcpy(out + outLen, p, seg);
-      outLen += seg;
-      p += seg;
+  if (n == 0) return dup_c("");
+  int absolute = path[0] == '/';
+  uri_seg *segs = (uri_seg *)GC_MALLOC(sizeof(uri_seg) * (n / 2 + 3));
+  size_t count = 0;
+  size_t i = 0;
+  while (i < n) {
+    while (i < n && path[i] == '/') i++;
+    if (i >= n) break;
+    size_t start = i;
+    while (i < n && path[i] != '/') i++;
+    segs[count].s = path + start;
+    segs[count].len = i - start;
+    segs[count].active = 1;
+    segs[count].slashAfter = (i < n);
+    count++;
+  }
+  for (size_t k = 0; k < count; k++) {
+    if (!segs[k].active) continue;
+    if (segs[k].len == 1 && segs[k].s[0] == '.') {
+      segs[k].active = 0;
+    } else if (segs[k].len == 2 && segs[k].s[0] == '.' && segs[k].s[1] == '.') {
+      long j = (long)k - 1;
+      while (j >= 0 && !segs[j].active) j--;
+      if (j >= 0 &&
+          !(segs[j].len == 2 && segs[j].s[0] == '.' && segs[j].s[1] == '.')) {
+        segs[k].active = 0;
+        segs[j].active = 0;
+      }
     }
   }
-  out[outLen] = '\0';
+  size_t first = 0;
+  while (first < count && !segs[first].active) first++;
+  int addDot = 0;
+  if (!absolute && first < count && first > 0) {
+    for (size_t z = 0; z < segs[first].len; z++) {
+      if (segs[first].s[z] == ':') {
+        addDot = 1;
+        break;
+      }
+    }
+  }
+  char *out = (char *)GC_MALLOC(n + 4);
+  size_t at = 0;
+  if (absolute) out[at++] = '/';
+  if (addDot) {
+    out[at++] = '.';
+    out[at++] = '/';
+  }
+  for (size_t k = 0; k < count; k++) {
+    if (!segs[k].active) continue;
+    memcpy(out + at, segs[k].s, segs[k].len);
+    at += segs[k].len;
+    if (segs[k].slashAfter) out[at++] = '/';
+  }
+  out[at] = '\0';
   return out;
 }
 
 int64_t jc_uri_normalize(int64_t o) {
   jc_uri *u = uri_of(o);
-  if (u->isOpaque || u->path == 0) {
-    int64_t no = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/net/URI"));
-    jc_uri_init(no, u->spec);
-    return no;
-  }
+  if (u->isOpaque || u->path == 0) return o;
   const char *rawPath = to_utf8(u->path);
-  char *norm = remove_dot_segments(rawPath);
-  /* Lower-case scheme and host for normalized output? JDK keeps scheme/host
-     case in URI.normalize (only path is normalized). */
-  char *out = uri_build_string(u->scheme, u->authority, str_cstr(norm), u->query, u->fragment,
-                               0, u->hasAuthority);
+  if (rawPath[0] == '\0') return o;
+  char *norm = normalize_path(rawPath);
+  if (strcmp(norm, rawPath) == 0) return o;
+  char *out = uri_build_string(u->scheme, u->hasAuthority ? u->authority : 0,
+                               str_cstr(norm), u->query, u->fragment, 0,
+                               u->hasAuthority);
   return uri_new(out);
 }
 
@@ -684,14 +971,29 @@ static int same_authority(const jc_uri *a, const jc_uri *b) {
   return ci_eq(ah, bh);
 }
 
+static int64_t uri_copy(const jc_uri *u) {
+  int64_t no = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/net/URI"));
+  jc_uri_init(no, u->spec);
+  return no;
+}
+
 int64_t jc_uri_resolve_uri(int64_t baseObj, int64_t refObj) {
   jc_uri *base = uri_of(baseObj);
   jc_uri *ref = uri_of(refObj);
-  if (ref->isAbsolute || base->isOpaque) {
-    int64_t no = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/net/URI"));
-    jc_uri_init(no, ref->spec);
-    return no;
+  if (ref->isOpaque || base->isOpaque) return uri_copy(ref);
+  const char *cp = ref->path != 0 ? to_utf8(ref->path) : "";
+  if (ref->scheme == 0 && !ref->hasAuthority && cp[0] == '\0' &&
+      ref->fragment != 0 && ref->query == 0) {
+    if (base->fragment != 0 &&
+        strcmp(to_utf8(ref->fragment), to_utf8(base->fragment)) == 0)
+      return baseObj;
+    char *out = uri_build_string(base->scheme,
+                                 base->hasAuthority ? base->authority : 0,
+                                 base->path, base->query, ref->fragment, 0,
+                                 base->hasAuthority);
+    return uri_new(out);
   }
+  if (ref->scheme != 0) return uri_copy(ref);
   int64_t scheme = base->scheme;
   int hasAuth = 0;
   int64_t auth = 0;
@@ -701,57 +1003,35 @@ int64_t jc_uri_resolve_uri(int64_t baseObj, int64_t refObj) {
     hasAuth = 1;
     auth = ref->authority;
     path = ref->path;
-    query = ref->query;
   } else {
     hasAuth = base->hasAuthority;
     auth = base->authority;
     const char *bp = base->path != 0 ? to_utf8(base->path) : "";
-    int refPathEmpty = ref->path == 0 || to_utf8(ref->path)[0] == '\0';
-    if (refPathEmpty) {
-      if (ref->query == 0 && ref->fragment != 0) {
-        /* Fragment-only reference keeps the base path and query. */
-        path = base->path;
-        query = base->query;
-      } else {
-        /* Like the JDK URI.resolve, an empty path resolves against the base
-           directory rather than keeping the last segment. */
-        const char *slash = strrchr(bp, '/');
-        size_t dirLen = slash != NULL ? (size_t)(slash - bp + 1) : 0;
-        if (dirLen == 0) {
-          path = base->hasAuthority ? str_cstr("/") : str_cstr("");
-        } else {
-          path = str_n(bp, dirLen);
-        }
-        if (ref->query == 0 && ref->hasAuthority == 0 &&
-            (ref->fragment != 0 && ref->path != 0)) {
-          query = base->query;
-        }
-      }
+    if (cp[0] == '/') {
+      path = str_cstr(cp);
     } else {
-      const char *rp = to_utf8(ref->path);
-      if (rp[0] == '/') {
-        path = str_cstr(rp);
+      const char *slash = strrchr(bp, '/');
+      size_t dirLen = slash != NULL ? (size_t)(slash - bp + 1) : 0;
+      char *merged;
+      if (cp[0] == '\0') {
+        merged = slash != NULL ? dup_n(bp, dirLen) : dup_c("");
+      } else if (slash != NULL || base->scheme == 0) {
+        size_t cn = strlen(cp);
+        merged = (char *)GC_MALLOC(dirLen + cn + 1);
+        if (dirLen > 0) memcpy(merged, bp, dirLen);
+        memcpy(merged + dirLen, cp, cn + 1);
       } else {
-        char *merged;
-        if (base->hasAuthority && (bp[0] == '\0')) {
-          size_t cap = strlen(rp) + 2;
-          merged = (char *)GC_MALLOC(cap);
-          snprintf(merged, cap, "/%s", rp);
-        } else {
-          const char *slash = strrchr(bp, '/');
-          size_t dirLen = slash != NULL ? (size_t)(slash - bp + 1) : 0;
-          size_t cap = dirLen + strlen(rp) + 2;
-          merged = (char *)GC_MALLOC(cap);
-          if (dirLen > 0) memcpy(merged, bp, dirLen);
-          merged[dirLen] = '\0';
-          strncat(merged, rp, cap - strlen(merged) - 1);
-        }
-        path = str_cstr(remove_dot_segments(merged));
+        size_t cn = strlen(cp);
+        merged = (char *)GC_MALLOC(cn + 2);
+        merged[0] = '/';
+        memcpy(merged + 1, cp, cn + 1);
       }
+      char *norm = normalize_path(merged);
+      path = str_cstr(norm);
     }
   }
-  char *out = uri_build_string(scheme, hasAuth ? auth : 0, path, query, ref->fragment, 0,
-                               hasAuth);
+  char *out = uri_build_string(scheme, hasAuth ? auth : 0, path, query,
+                               ref->fragment, 0, hasAuth);
   return uri_new(out);
 }
 
@@ -764,42 +1044,51 @@ int64_t jc_uri_resolve_str(int64_t baseObj, int64_t spec) {
 int64_t jc_uri_relativize(int64_t baseObj, int64_t targetObj) {
   jc_uri *base = uri_of(baseObj);
   jc_uri *target = uri_of(targetObj);
-  if ((base->scheme != 0) != (target->scheme != 0) ||
-      (base->scheme != 0 && strcmp(to_utf8(base->scheme), to_utf8(target->scheme)) != 0) ||
-      !same_authority(base, target) || target->isOpaque) {
-    int64_t no = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/net/URI"));
-    jc_uri_init(no, target->spec);
-    return no;
+  if (base->isOpaque || target->isOpaque) return uri_copy(target);
+  if ((base->scheme != 0) != (target->scheme != 0)) return uri_copy(target);
+  if (base->scheme != 0 && !ci_eq(to_utf8(base->scheme), to_utf8(target->scheme)))
+    return uri_copy(target);
+  if (!same_authority(base, target)) return uri_copy(target);
+  const char *bpRaw = base->path != 0 ? to_utf8(base->path) : "";
+  const char *tpRaw = target->path != 0 ? to_utf8(target->path) : "";
+  char *bp = normalize_path(bpRaw);
+  char *cp = normalize_path(tpRaw);
+  if (strcmp(bp, cp) != 0) {
+    size_t bl = strlen(bp);
+    if (bl == 0 || bp[bl - 1] != '/') {
+      char *withSlash = (char *)GC_MALLOC(bl + 2);
+      memcpy(withSlash, bp, bl);
+      withSlash[bl] = '/';
+      withSlash[bl + 1] = '\0';
+      bp = withSlash;
+    }
+    size_t bpn = strlen(bp);
+    if (strncmp(cp, bp, bpn) != 0) return uri_copy(target);
   }
-  const char *bp = base->path != 0 ? to_utf8(base->path) : "";
-  const char *tp = target->path != 0 ? to_utf8(target->path) : "";
-  size_t bl = strlen(bp), tl = strlen(tp);
-  int prefix = 0;
-  if (strcmp(bp, tp) == 0) {
-    prefix = 1;
-  } else if (bl > 0 && bp[bl - 1] == '/' && tl >= bl && strncmp(bp, tp, bl) == 0) {
-    prefix = 1;
+  const char *fullRel = cp + strlen(bp);
+  char *q = target->query != 0 ? to_utf8(target->query) : NULL;
+  char *fr = target->fragment != 0 ? to_utf8(target->fragment) : NULL;
+  size_t cap = strlen(fullRel) + (q ? strlen(q) + 1 : 0) +
+               (fr ? strlen(fr) + 1 : 0) + 8;
+  char *out = (char *)GC_MALLOC(cap);
+  size_t at = 0;
+  size_t rn = strlen(fullRel);
+  memcpy(out + at, fullRel, rn);
+  at += rn;
+  if (q != NULL) {
+    out[at++] = '?';
+    size_t qn = strlen(q);
+    memcpy(out + at, q, qn);
+    at += qn;
   }
-  if (!prefix) {
-    int64_t no = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/net/URI"));
-    jc_uri_init(no, target->spec);
-    return no;
+  if (fr != NULL) {
+    out[at++] = '#';
+    size_t fn = strlen(fr);
+    memcpy(out + at, fr, fn);
+    at += fn;
   }
-  const char *rel = tp + (strcmp(bp, tp) == 0 ? bl : bl);
-  char *q = target->query != 0 ? dup_c(to_utf8(target->query)) : NULL;
-  char *fr = target->fragment != 0 ? dup_c(to_utf8(target->fragment)) : NULL;
-  size_t cap = strlen(rel) + (q ? strlen(q) + 1 : 0) + (fr ? strlen(fr) + 1 : 0) + 8;
-  char *full = (char *)GC_MALLOC(cap);
-  if (rel[0] == '\0' && q == NULL && fr == NULL && base->query == target->query) {
-    full[0] = '\0';
-  } else if (rel[0] == '\0' && q != NULL && base->query != 0 &&
-             strcmp(to_utf8(base->query), q) == 0) {
-    snprintf(full, cap, "?%s%s%s", q, fr ? "#" : "", fr ? fr : "");
-  } else {
-    snprintf(full, cap, "%s%s%s%s%s", rel, q ? "?" : "", q ? q : "", fr ? "#" : "",
-             fr ? fr : "");
-  }
-  return uri_new(full);
+  out[at] = '\0';
+  return uri_new(out);
 }
 int64_t jc_uri_parseServerAuthority(int64_t o) {
   jc_uri *u = uri_of(o);
@@ -1139,29 +1428,47 @@ static int64_t idn_toASCII(int64_t input, int32_t flag) {
   int32_t n = 0;
   uint32_t *cps = str_to_cps(s, &n);
   if (n == 0) return str_cstr("");
+  if (n == 1 && is_idn_sep(cps[0])) return str_cstr(".");
   char *out = (char *)GC_MALLOC((size_t)n * 8 + 16);
   size_t at = 0;
   int32_t start = 0;
   for (int32_t i = 0; i <= n; i++) {
     if (i == n || is_idn_sep(cps[i])) {
       int32_t len = i - start;
-      if (len > 0) {
+      if (len == 0) {
+        if (!(i == n && start == n)) {
+          throw_named("java/lang/IllegalArgumentException", "Empty label is not a legal name");
+          return 0;
+        }
+      } else {
         int allBasic = 1;
         for (int32_t j = 0; j < len; j++)
           if (!is_basic_cp(cps[start + j])) allBasic = 0;
         if (allBasic) {
-          for (int32_t j = 0; j < len; j++) {
-            uint32_t c = cps[start + j];
-            if ((flag & 2) && !(isalnum((int)c) || c == '-')) {
-              throw_named("java/lang/IllegalArgumentException", "Invalid ASCII label");
+          if (len > 63) {
+            throw_named("java/lang/IllegalArgumentException", "The label in the input is too long");
+            return 0;
+          }
+          if ((flag & 2) != 0) {
+            for (int32_t j = 0; j < len; j++) {
+              uint32_t c = cps[start + j];
+              if (!(isalnum((int)c) || c == '-')) {
+                throw_named("java/lang/IllegalArgumentException",
+                            "Contains non-LDH ASCII characters");
+                return 0;
+              }
+            }
+            if (cps[start] == '-' || cps[start + len - 1] == '-') {
+              throw_named("java/lang/IllegalArgumentException",
+                          "Has leading or trailing hyphen");
               return 0;
             }
-            out[at++] = (char)tolower((int)c);
           }
+          for (int32_t j = 0; j < len; j++) out[at++] = (char)cps[start + j];
         } else {
           char *enc = punycode_encode(cps + start, len);
           if (strlen(enc) + 4 > 63) {
-            throw_named("java/lang/IllegalArgumentException", "Label too long");
+            throw_named("java/lang/IllegalArgumentException", "The label in the input is too long");
             return 0;
           }
           memcpy(out + at, "xn--", 4);
@@ -1579,15 +1886,24 @@ static char *trim_cstr(char *s) {
 
 static int64_t cookie_parse_one(const char *header) {
   char *h = trim_cstr(dup_c(header));
-  if (*h == '\0') return 0;
+  if (*h == '\0') {
+    throw_named("java/lang/IllegalArgumentException", "Invalid cookie name-value pair");
+    return 0;
+  }
   char *semi = strchr(h, ';');
   if (semi != NULL) *semi = '\0';
   char *eq = strchr(h, '=');
-  if (eq == NULL) return 0;
+  if (eq == NULL) {
+    throw_named("java/lang/IllegalArgumentException", "Invalid cookie name-value pair");
+    return 0;
+  }
   *eq = '\0';
   char *name = trim_cstr(h);
   char *value = trim_cstr(eq + 1);
-  if (!valid_cookie_name(name)) return 0;
+  if (!valid_cookie_name(name)) {
+    throw_named("java/lang/IllegalArgumentException", "Illegal cookie name");
+    return 0;
+  }
   size_t vlen = strlen(value);
   if (vlen >= 2 && value[0] == '"' && value[vlen - 1] == '"') {
     value[vlen - 1] = '\0';
@@ -1620,7 +1936,15 @@ static int64_t cookie_parse_one(const char *header) {
         } else if (ci_eq(key, "Path")) {
           c->path = str_cstr(val);
         } else if (ci_eq(key, "Max-Age")) {
-          c->maxAge = atoll(val);
+          char *endp = NULL;
+          errno = 0;
+          long long mv = strtoll(val, &endp, 10);
+          if (endp == val || *endp != '\0' || errno == ERANGE) {
+            throw_named("java/lang/IllegalArgumentException",
+                        "Illegal cookie max-age attribute");
+            return 0;
+          }
+          c->maxAge = mv;
           c->hasMaxAge = 1;
         } else if (ci_eq(key, "Secure")) {
           c->secure = 1;
@@ -1645,27 +1969,66 @@ static int64_t cookie_parse_one(const char *header) {
   return cookie_wrap(c);
 }
 
+static int cookie_header_version1(const char *h) {
+  for (const char *p = h; *p; p++) {
+    if (tolower((unsigned char)*p) != 'v') continue;
+    static const char *ver = "version";
+    int ok = 1;
+    for (int k = 0; k < 7; k++) {
+      if (p[k] == '\0' || tolower((unsigned char)p[k]) != ver[k]) {
+        ok = 0;
+        break;
+      }
+    }
+    if (!ok) continue;
+    const char *q = p + 7;
+    while (*q == ' ' || *q == '\t') q++;
+    if (*q != '=') continue;
+    q++;
+    while (*q == ' ' || *q == '\t') q++;
+    int digits = 0;
+    long v = 0;
+    while (*q >= '0' && *q <= '9') {
+      v = v * 10 + (*q - '0');
+      digits++;
+      q++;
+    }
+    if (digits > 0 && v > 0) return 1;
+  }
+  return 0;
+}
+
 int64_t jc_httpcookie_parse(int64_t header) {
   if (header == 0) jc_throw_null();
   char *h = to_utf8(header);
+  if (ci_starts(h, "set-cookie2:")) h += 13;
+  else if (ci_starts(h, "set-cookie:")) h += 11;
+  if (*h == '\0') {
+    throw_named("java/lang/IllegalArgumentException", "Empty cookie header string");
+    return 0;
+  }
+  int version = cookie_header_version1(h) ? 1 : 0;
   int64_t list = new_array_list();
-  /* Multiple cookies can appear in one header separated by commas only when
-     each new cookie has name=value, which is rare; split on comma followed
-     by a cookie token. For ordinary Set-Cookie values one cookie results. */
-  char *start = h;
-  int depth = 0;
-  for (char *p = h;; p++) {
-    if (*p == '"') depth = !depth;
-    if (*p == '\0' || (*p == ',' && !depth)) {
-      char saved = *p;
-      *p = '\0';
-      int64_t c = cookie_parse_one(start);
-      if (c != 0) jc_list_add(list, c);
-      if (saved == '\0') break;
-      start = p + 1;
+  if (version == 0) {
+    int64_t c = cookie_parse_one(h);
+    cookie_of(c)->version = 0;
+    jc_list_add(list, c);
+  } else {
+    char *start = h;
+    int depth = 0;
+    for (char *p = h;; p++) {
+      if (*p == '"') depth = !depth;
+      if (*p == '\0' || (*p == ',' && !depth)) {
+        char saved = *p;
+        *p = '\0';
+        int64_t c = cookie_parse_one(start);
+        cookie_of(c)->version = 1;
+        jc_list_add(list, c);
+        if (saved == '\0') break;
+        start = p + 1;
+      }
     }
   }
-  if (jc_list_size(list) == 0) return 0;
   return list;
 }
 

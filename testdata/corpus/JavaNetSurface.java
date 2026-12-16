@@ -45,9 +45,30 @@ public class JavaNetSurface {
       System.out.println("urierr=" + ex.getInput() + "|" + ex.getReason() + "|" + ex.getIndex());
     }
     System.out.println("uriascii=" + new URI("http://x/a%20b").toASCIIString());
+    URI oq = new URI("mailto:user@example.com?subject=hi#frag");
+    System.out.println("uriopaque=" + oq.isOpaque() + "|" + oq.getQuery() + "|" + oq.getRawQuery()
+        + "|" + oq.getSchemeSpecificPart() + "|" + oq.getFragment());
+    URI ureg = new URI("http://exa_mple.com/a");
+    System.out.println("urireg=" + ureg.getRawAuthority() + "|" + ureg.getHost() + "|"
+        + ureg.getPort() + "|" + ureg.getPath());
+    URI uport = new URI("http://host:99999/x");
+    System.out.println("uriport=" + uport.getHost() + "|" + uport.getPort());
+    URI uquote = new URI("mailto", "a b@c", "frag");
+    System.out.println("uriquote=" + uquote + "|" + uquote.getRawSchemeSpecificPart());
+    System.out.println("urinorm=" + new URI("a/b/../../..").normalize() + "|"
+        + new URI("http://a/../b").normalize() + "|"
+        + new URI("http://a/b/c/d;p?q").resolve("../../../g") + "|"
+        + new URI("http://a/b/c").relativize(new URI("http://a/b/c/d")));
 
     System.out.println("idn=" + IDN.toASCII("b\u00fccher.example") + "|"
-        + IDN.toUnicode("xn--bcher-kva.example").equals("b\u00fccher.example"));
+        + IDN.toUnicode("xn--bcher-kva.example").equals("b\u00fccher.example")
+        + "|" + IDN.toASCII("AbC.Example"));
+    try {
+      IDN.toASCII("a..b");
+      System.out.println("idnempty=none");
+    } catch (IllegalArgumentException ex) {
+      System.out.println("idnempty=" + ex.getClass().getSimpleName());
+    }
 
     File f = new File("java_net_surface.txt");
     FileOutputStream fo = new FileOutputStream(f);
@@ -149,6 +170,12 @@ public class JavaNetSurface {
     HttpCookie hc = HttpCookie.parse("x=42; Path=/a; HttpOnly; Secure").get(0);
     System.out.println("cookie=" + hc.getName() + "=" + hc.getValue() + "|" + hc.getPath()
         + "|" + hc.isHttpOnly() + "|" + hc.getSecure());
+    try {
+      HttpCookie.parse("bad");
+      System.out.println("cookiebad=none");
+    } catch (IllegalArgumentException ex) {
+      System.out.println("cookiebad=" + ex.getClass().getSimpleName());
+    }
 
     ProxySelector ps = ProxySelector.of(new InetSocketAddress("127.0.0.1", 9999));
     List<Proxy> pl = ps.select(new URI("http://example.com/"));
