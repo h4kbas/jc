@@ -80,11 +80,15 @@ func (m *Module) HasExtern(name string) bool { return m.externs[name] }
 
 // Function starts a function definition.
 func (m *Module) Function(name, ret string, params []Arg) *Func {
-	f := &Func{Name: name, Ret: ret, Params: params}
+	f := &Func{Name: name, Ret: ret, Params: params, attrs: "uwtable alignstack(16)"}
 	m.funcs = append(m.funcs, f)
 	m.funcIndex[name] = f
 	return f
 }
+
+// SetAttrs sets function attributes emitted on the define line, such as
+// "uwtable alignstack(16)".
+func (f *Func) SetAttrs(attrs string) { f.attrs = attrs }
 
 // Func returns a defined function by name.
 func (m *Module) Func(name string) *Func { return m.funcIndex[name] }
@@ -326,7 +330,11 @@ func (f *Func) render() string {
 		ps[i] = p.Type + " %a" + fmt.Sprint(i)
 	}
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "define %s @%s(%s) {\n", f.Ret, f.Name, strings.Join(ps, ", "))
+	attrs := ""
+	if f.attrs != "" {
+		attrs = " " + f.attrs
+	}
+	fmt.Fprintf(&sb, "define %s @%s(%s)%s {\n", f.Ret, f.Name, strings.Join(ps, ", "), attrs)
 	// Parameter allocas belong to the entry block, so materialise them as
 	// instructions of the first block instead of the prologue.
 	if len(f.Blocks) == 0 {

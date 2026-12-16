@@ -70,7 +70,7 @@ typedef struct jc_group {
   struct jc_group *next;
 } jc_group;
 
-static _Thread_local int64_t g_current;
+static JC_THREAD_LOCAL int64_t g_current;
 static pthread_mutex_t g_threads_lock = PTHREAD_MUTEX_INITIALIZER;
 static jc_thread *g_threads;
 static int64_t g_next_id = 1;
@@ -511,7 +511,9 @@ static void dispatch_run(int64_t t) {
 static void *thread_main(void *arg) {
   jc_thread *t = (jc_thread *)arg;
   g_current = t->target;
+  jc_safepoint_register_current();
   jc_run_caught(dispatch_run, t->target);
+  jc_safepoint_unregister_current();
   pthread_mutex_lock(&t->mu);
   t->alive = 0;
   pthread_cond_broadcast(&t->cv);

@@ -92,11 +92,11 @@ typedef struct jc_frame {
   const char *file;
 } jc_frame;
 
-static _Thread_local jc_frame *g_frames;
-static _Thread_local int64_t g_pending;
-static _Thread_local int32_t g_throw_pc = -1;
+static JC_THREAD_LOCAL jc_frame *g_frames;
+static JC_THREAD_LOCAL int64_t g_pending;
+static JC_THREAD_LOCAL int32_t g_throw_pc = -1;
 
-static _Thread_local int32_t g_traces;
+static JC_THREAD_LOCAL int32_t g_traces;
 
 void jc_enable_traces(void) { g_traces = 1; }
 
@@ -301,7 +301,7 @@ static jc_tlab *g_tlabs;
 static pthread_mutex_t g_tlab_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_key_t g_tlab_key;
 static int32_t g_tlab_key_ready;
-static _Thread_local jc_tlab *tls_tlab;
+static JC_THREAD_LOCAL jc_tlab *tls_tlab;
 
 static void jc_tlab_thread_exit(void *p) {
   jc_tlab *t = (jc_tlab *)p;
@@ -384,6 +384,7 @@ void jc_init(void) {
 #endif
   GC_INIT();
   jc_net_init();
+  jc_safepoint_init();
 #ifndef JC_NO_GC
   /* Generated code may create threads that allocate through the collector. */
   GC_allow_register_threads();
@@ -409,7 +410,7 @@ static pthread_cond_t g_shutdown_cv = PTHREAD_COND_INITIALIZER;
 static int32_t g_shutdown_state;
 static jc_shutdown_hook *g_hook_head;
 static jc_shutdown_hook *g_hook_tail;
-static _Thread_local int32_t tls_in_shutdown_hook;
+static JC_THREAD_LOCAL int32_t tls_in_shutdown_hook;
 
 void jc_shutdown(void) {
   pthread_mutex_lock(&g_shutdown_lock);

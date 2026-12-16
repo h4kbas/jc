@@ -798,6 +798,45 @@ cross-target bugs fixed here: generated IR now uses the Windows
 interface classes keep their allocation size (`java/util/Iterator`), and the
 synthetic `jc/Proxy` layout now includes its handler field.
 
+## Platform ABI, unwind, TLS and safepoints (W9)
+
+The runtime now has a portable C ABI layer (`runtime/jc_abi.c`) separate from
+the uniform i64 Java calling convention. `jc_abi_classify` implements register
+assignment, aggregate classification, return-value placement, varargs default
+promotions and 16-byte stack layout for System V x86_64, Windows x64, AAPCS64,
+Apple ARM64, Windows ARM64, RISC-V LP64D and PowerPC64 ELFv2. The assembly
+call bridge handles scalar float/double returns, register and memory-returned
+structs (including mixed integer/SSE and HFA aggregates), struct arguments,
+varargs and stack arguments on x86_64 (System V and Windows SEH), ARM64
+(AAPCS64/Apple) and RISC-V LP64D. All 11 targets compile the classification path; the host
+call bridge is exercised directly by `TestPlatformABI`.
+
+Generated functions carry `uwtable alignstack(16)`, runtime sources are built
+with `-funwind-tables` (and asynchronous unwind tables on ELF/Mach-O), Windows
+x64 uses SEH `.pdata` records, and the runtime uses `<platform>_thread`/
+`__declspec(thread)` TLS (initial-exec on ELF) for frames, pending exceptions,
+thread identity and TLABs. Generated methods poll `jc_safepoint_poll` at entry
+and loop backedges; `jc_safepoint_begin/end` stops registered threads with a
+collision-free POSIX signal (falling back to cooperative polling on Windows),
+and `System.gc()` brackets collection with a safepoint. `SIGPIPE` is ignored
+after runtime init so closed-socket writes surface as Java IO errors.
+
+```
+$ go test ./internal/e2e -run '^(TestPlatformABI|TestSafepointGC)$' -count=1 -v
+=== RUN   TestPlatformABI
+--- PASS: TestPlatformABI
+=== RUN   TestSafepointGC
+--- PASS: TestSafepointGC
+PASS
+```
+
+`TestPlatformABI` compiles a C harness against `jc_abi.c` and
+`jc_safepoint.c`, calls real C functions with float/struct returns, varargs,
+stack arguments and HFA aggregates, checks all per-platform classification
+rules, and verifies that a native worker loop that never polls is suspended by
+the safepoint signal. `TestSafepointGC` keeps four Java workers running while
+main calls `System.gc()` sixteen times and compares stdout with HotSpot.
+
 ## Class-file parser fuzzing (W11)
 
 ```

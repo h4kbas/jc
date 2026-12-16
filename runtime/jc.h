@@ -5,6 +5,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "jc_platform.h"
+#include "jc_abi.h"
+
 #ifdef JC_NO_GC
 #include <stdlib.h>
 static inline void *jc_gc_malloc(size_t n) { return calloc(1, n); }
@@ -1088,6 +1091,16 @@ int64_t jc_thread_getContextClassLoader(int64_t o);
 void jc_thread_dispatch_uncaught(int64_t thread_obj, int64_t exc);
 void jc_thread_shutdown(void);
 int32_t jc_thread_wait_readable(int32_t fd);
+
+/* platform ABI helpers and GC/collector safepoints */
+void jc_safepoint_init(void);
+void jc_safepoint_register_current(void);
+void jc_safepoint_unregister_current(void);
+void jc_safepoint_poll(void);
+void jc_safepoint_begin(void);
+void jc_safepoint_end(void);
+int32_t jc_safepoint_in_progress(void);
+void jc_safepoint_test_stop(int32_t millis);
 int32_t jc_thread_holds_lock(int64_t o);
 
 /* ThreadGroup */

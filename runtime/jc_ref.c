@@ -387,6 +387,9 @@ int64_t jc_refqueue_remove_timeout(int64_t self, int64_t millis) {
 
 void jc_system_gc(void) {
 #ifndef JC_NO_GC
+  /* Bring all running Java threads to a safepoint before asking the
+     collector to scan the heap and thread stacks. */
+  jc_safepoint_begin();
   /* First pass finds unreachable objects and clears weak/soft links.
      Finalizers run afterwards; a second pass lets phantom long links clear
      once finalization is complete. */
@@ -394,6 +397,7 @@ void jc_system_gc(void) {
   GC_invoke_finalizers();
   GC_gcollect();
   GC_invoke_finalizers();
+  jc_safepoint_end();
 #endif
   jc_ref_process();
 }
