@@ -583,7 +583,14 @@ func (l *lowerer) emitStaticRead(owner, name, desc, staticKind string) (string, 
 		return "", err
 	}
 	l.ensureInit(owner)
-	return l.b.Load("i64", "@"+sf.Sym), nil
+	self := "0"
+	if !l.mi.Static {
+		self = l.loadVal(l.localPtr(0))
+	}
+	return l.callRet("i64", "jc_static_get",
+		llvm.Arg{Type: "ptr", Val: "@" + classSym(owner)},
+		llvm.Arg{Type: "i64", Val: self},
+		llvm.Arg{Type: "ptr", Val: "@" + sf.Sym}), nil
 }
 
 // emitBootstrapArg loads one constant-pool static bootstrap argument as a

@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -2344,6 +2345,44 @@ int64_t jc_jar_entry_for(int64_t jarObj, int64_t nameStr) {
     }
   }
   return 0;
+}
+
+int32_t jc_zip_find_entry_prefix(int64_t pathStr, const char *prefix, int32_t skip, int64_t *outName) {
+  if (pathStr == 0 || prefix == NULL || outName == NULL) return 0;
+  char *path = zip_to_utf8(pathStr);
+  if (path == NULL) return 0;
+  FILE *f = fopen(path, "rb");
+  if (f == NULL) return 0;
+  fseek(f, 0, SEEK_END);
+  long sz = ftell(f);
+  fseek(f, 0, SEEK_SET);
+  if (sz <= 0) { fclose(f); return 0; }
+  uint8_t *arc = (uint8_t *)malloc((size_t)sz);
+  if (arc == NULL) { fclose(f); return 0; }
+  size_t got = fread(arc, 1, (size_t)sz, f);
+  fclose(f);
+  if ((long)got != sz) { free(arc); return 0; }
+  zip_entry **entries = NULL;
+  int32_t count = 0;
+  zip_parse(&entries, &count, arc, (int32_t)sz);
+  int32_t found = 0;
+  size_t plen = strlen(prefix);
+  for (int32_t i = 0; i < count; i++) {
+    if (entries[i]->dir || entries[i]->name == 0) continue;
+    jc_string *s = (jc_string *)(intptr_t)entries[i]->name;
+    if ((size_t)s->length < plen) continue;
+    int32_t ok = 1;
+    for (size_t j = 0; j < plen; j++) {
+      if ((uint32_t)s->chars[j] != (uint32_t)(unsigned char)prefix[j]) { ok = 0; break; }
+    }
+    if (!ok) continue;
+    if (skip > 0) { skip--; continue; }
+    *outName = entries[i]->name;
+    found = 1;
+    break;
+  }
+  free(arc);
+  return found;
 }
 
 int64_t jc_zip_read_entry_bytes(int64_t pathStr, int64_t entryStr) {
