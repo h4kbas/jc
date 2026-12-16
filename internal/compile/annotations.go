@@ -1105,15 +1105,20 @@ func (w *World) nestedClassOwner(name string) (outer string, inner bool, ok bool
 // class-file metadata. Descriptor-derived type trees (fields/arrays/records
 // without a Signature attribute) otherwise lose nested-class ownership.
 func (w *World) attachNestedOwners(n *typeNode) {
-	if n == nil {
+	w.attachNestedOwnersSeen(n, map[*typeNode]bool{})
+}
+
+func (w *World) attachNestedOwnersSeen(n *typeNode, seen map[*typeNode]bool) {
+	if n == nil || seen[n] {
 		return
 	}
+	seen[n] = true
 	switch n.Kind {
 	case typeNodeClass:
 		if n.Owner == nil && n.LexicalOwner == nil && n.Name != "" {
 			if outer, inner, ok := w.nestedClassOwner(n.Name); ok {
 				owner := &typeNode{Kind: typeNodeClass, Name: outer, Desc: "L" + outer + ";"}
-				w.attachNestedOwners(owner)
+				w.attachNestedOwnersSeen(owner, seen)
 				if inner {
 					n.Owner = owner
 				} else {
@@ -1121,19 +1126,19 @@ func (w *World) attachNestedOwners(n *typeNode) {
 				}
 			}
 		}
-		w.attachNestedOwners(n.Owner)
-		w.attachNestedOwners(n.LexicalOwner)
+		w.attachNestedOwnersSeen(n.Owner, seen)
+		w.attachNestedOwnersSeen(n.LexicalOwner, seen)
 	case typeNodeArray:
-		w.attachNestedOwners(n.Elem)
+		w.attachNestedOwnersSeen(n.Elem, seen)
 	case typeNodeParam:
-		w.attachNestedOwners(n.Owner)
-		w.attachNestedOwners(n.LexicalOwner)
+		w.attachNestedOwnersSeen(n.Owner, seen)
+		w.attachNestedOwnersSeen(n.LexicalOwner, seen)
 		for _, a := range n.Args {
-			w.attachNestedOwners(a)
+			w.attachNestedOwnersSeen(a, seen)
 		}
 	case typeNodeVar, typeNodeWildcard:
 		for _, b := range n.Bounds {
-			w.attachNestedOwners(b)
+			w.attachNestedOwnersSeen(b, seen)
 		}
 	}
 }
@@ -1264,11 +1269,13 @@ func (w *World) emitTypeTree(m *llvm.Module, root *typeNode, seq int) string {
 // ensureAnnotatedTypeClasses loads every class referenced by the generic type
 // trees so reflection can materialize Type mirrors for their metadata.
 func (w *World) ensureAnnotatedTypeClasses() {
+	visited := map[*typeNode]bool{}
 	var visit func(*typeNode)
 	visit = func(n *typeNode) {
-		if n == nil {
+		if n == nil || visited[n] {
 			return
 		}
+		visited[n] = true
 		w.attachNestedOwners(n)
 		switch n.Kind {
 		case typeNodeClass:

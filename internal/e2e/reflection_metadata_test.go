@@ -70,6 +70,8 @@ public class ParameterProbe {
   }
 
   interface Box<Q extends @Use("qb") Number> { Q get(); }
+  interface SelfBound<T extends Comparable<T>> { T identity(T v); }
+  SelfBound<String> selfBound;
 
   static class Params {
     Params(int a, String... rest) {}
@@ -145,6 +147,11 @@ public class ParameterProbe {
     System.out.println("mtv=" + mtv.getName() + ":"
         + ((Method) mtv.getGenericDeclaration()).getName() + ":"
         + mtv.getAnnotatedBounds()[0].getAnnotation(Use.class).value());
+    ParameterizedType selfType = (ParameterizedType) ParameterProbe.class
+        .getDeclaredField("selfBound").getGenericType();
+    TypeVariable<?> selfVar = ((Class<?>) selfType.getRawType()).getTypeParameters()[0];
+    System.out.println("selfBound=" + selfType.getRawType().getTypeName() + ":"
+        + selfVar.getName() + ":" + selfVar.getBounds()[0].getTypeName());
     Type t = Point.class.getDeclaredField("xs").getGenericType();
     Type rt = rcs[2].getGenericType();
     System.out.println("teq=" + t.equals(rt) + "," + (t.hashCode() == rt.hashCode()));
