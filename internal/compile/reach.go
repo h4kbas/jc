@@ -231,6 +231,11 @@ func (w *World) Reachable(entry *MethodInfo) error {
 	if w.CmpMethod != nil {
 		w.Reached[w.CmpMethod.Sym] = true
 	}
+	if ci := w.Classes["jc/FunctionIdentity"]; ci != nil {
+		if mi := ci.Methods["apply(Ljava/lang/Object;)Ljava/lang/Object;"]; mi != nil {
+			w.Reached[mi.Sym] = true
+		}
+	}
 	for _, ai := range w.annoClasses {
 		for _, mi := range ai.Method {
 			w.Reached[mi.Sym] = true
@@ -730,6 +735,18 @@ func (w *World) Reachable(entry *MethodInfo) error {
 			}
 		}
 		return nil
+	}
+	// Enum.valueOf may be called with an enum class literal that is not
+	// otherwise initialized; make loaded enum initializers available so the
+	// runtime can initialize them on demand.
+	for _, name := range w.Order {
+		ci := w.Classes[name]
+		if ci.CF == nil {
+			continue
+		}
+		if ci.CF.AccessFlags&classfile.AccEnum != 0 || w.classExtendsName(ci, "java/lang/Enum") {
+			addInit(ci)
+		}
 	}
 	if err := drain(); err != nil {
 		return err

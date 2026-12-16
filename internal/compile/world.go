@@ -365,6 +365,9 @@ func (w *World) Load(main string) error {
 	if w.usesComparator() {
 		w.buildComparatorClass()
 	}
+	if w.usesFunctionIdentity() {
+		w.buildFunctionIdentity()
+	}
 
 	w.MainClass = main
 	w.MainClassInfo = w.Classes[main]

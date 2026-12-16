@@ -1251,7 +1251,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 			valType = "i32"
 		}
 		add("java/util/Arrays", "fill", f.desc, &Intrinsic{Sym: "jc_arrays_fill", Ret: "void",
-			Params: []string{"i64", valType}, Extra: []string{"i32 " + fmt.Sprint(f.kind)}})
+			Params: []string{"i64", valType, "i32"}, Extra: []string{"i32 " + fmt.Sprint(f.kind)}})
 	}
 
 	// java.lang.Enum backing storage: klass, name, ordinal.
