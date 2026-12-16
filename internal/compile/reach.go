@@ -278,6 +278,31 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 	}
 
+	hookJdbcIntrinsic := func(sym string) {
+		if !strings.HasPrefix(sym, "jc_drivermanager_") {
+			return
+		}
+		w.needsResources = true
+		w.reflection = true
+		for _, c := range []string{
+			"java/sql/Driver", "java/sql/DriverAction", "java/sql/Connection",
+			"java/sql/SQLException", "java/sql/DriverPropertyInfo",
+			"java/util/Properties", "java/util/ArrayList", "java/util/Enumeration",
+			"java/util/Iterator", "java/util/ServiceLoader", "jc/EntryEnum", "java/io/PrintWriter",
+			"java/io/PrintStream", "java/lang/Throwable",
+		} {
+			w.mustClass(c)
+		}
+		for _, sig := range [][2]string{
+			{"connect", "(Ljava/lang/String;Ljava/util/Properties;)Ljava/sql/Connection;"},
+			{"acceptsURL", "(Ljava/lang/String;)Z"},
+			{"getPropertyInfo", "(Ljava/lang/String;Ljava/util/Properties;)[Ljava/sql/DriverPropertyInfo;"},
+			{"deregister", "()V"},
+		} {
+			addImpls(sig[0], sig[1])
+		}
+	}
+
 	markConstantPlan := func(plan *constantBootstrapPlan) {
 		switch plan.Kind {
 		case "primitiveClass":
@@ -319,6 +344,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				hookXmlIntrinsic(intr.Sym)
 				hookClassLoaderIntrinsic(intr.Sym)
 				hookLoggingIntrinsic(intr.Sym)
+				hookJdbcIntrinsic(intr.Sym)
 				if strings.HasPrefix(intr.Sym, "jc_reflect_") ||
 					strings.HasPrefix(intr.Sym, "jc_class_getAnnotation") ||
 					strings.HasPrefix(intr.Sym, "jc_class_getAnnotated") ||
@@ -490,6 +516,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							needEnumInit = true
 						}
 						hookLoggingIntrinsic(intr.Sym)
+						hookJdbcIntrinsic(intr.Sym)
 						if strings.HasPrefix(intr.Sym, "jc_reflect_") {
 							w.reflection = true
 						}
@@ -1009,6 +1036,15 @@ func (w *World) Reachable(entry *MethodInfo) error {
 								w.mustClass(c)
 							}
 							hookLoggingIntrinsic("jc_log_static")
+						case strings.HasPrefix(kind, "jdbc_jdbctype_"):
+							w.mustClass("java/sql/JDBCType")
+							w.mustClass("java/sql/SQLType")
+						case strings.HasPrefix(kind, "jdbc_rowid_"):
+							w.mustClass("java/sql/RowIdLifetime")
+						case strings.HasPrefix(kind, "jdbc_clientinfo_"):
+							w.mustClass("java/sql/ClientInfoStatus")
+						case strings.HasPrefix(kind, "jdbc_pseudocolumn_"):
+							w.mustClass("java/sql/PseudoColumnUsage")
 						}
 						continue
 					}

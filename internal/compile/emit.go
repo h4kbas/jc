@@ -4746,6 +4746,51 @@ func declareRuntime(m *llvm.Module, target string) {
 		m.Extern(f.name, f.ret, f.params, false)
 	}
 	declareCompatRuntime(m)
+	// JDBC runtime functions are declared from the intrinsic table so their
+	// LLVM signatures stay in sync with the Java descriptors.
+	jdbcPrefixes := []string{
+		"jc_sql_", "jc_sqlexc_", "jc_sqlwarning_", "jc_sqlclientinfo_",
+		"jc_batchupd_", "jc_datatrunc_", "jc_sqldate_", "jc_sqltime_",
+		"jc_sqlts_", "jc_dpi_", "jc_drivermanager_", "jc_jdbctype_",
+		"jc_rowid_", "jc_clientinfo_", "jc_pseudocolumn_", "jc_eventobject_",
+		"jc_connectionevent_", "jc_statementevent_", "jc_rowsetevent_",
+	}
+	type jdbcDecl struct {
+		sym  string
+		ret  string
+		args []string
+	}
+	seenDecl := map[string]bool{}
+	var decls []jdbcDecl
+	for _, in := range intrinsics {
+		if in == nil || in.Sym == "" || seenDecl[in.Sym] {
+			continue
+		}
+		match := false
+		for _, pre := range jdbcPrefixes {
+			if strings.HasPrefix(in.Sym, pre) {
+				match = true
+				break
+			}
+		}
+		if !match {
+			continue
+		}
+		seenDecl[in.Sym] = true
+		decls = append(decls, jdbcDecl{in.Sym, in.Ret, in.Params})
+	}
+	sort.Slice(decls, func(i, j int) bool { return decls[i].sym < decls[j].sym })
+	for _, d := range decls {
+		m.Extern(d.sym, d.ret, d.args, false)
+	}
+	for _, d := range []jdbcDecl{
+		{"jc_jdbctype_const", "i64", []string{"i32"}},
+		{"jc_rowid_const", "i64", []string{"i32"}},
+		{"jc_clientinfo_const", "i64", []string{"i32"}},
+		{"jc_pseudocolumn_const", "i64", []string{"i32"}},
+	} {
+		m.Extern(d.sym, d.ret, d.args, false)
+	}
 }
 
 func (w *World) classIndex() map[string]int {

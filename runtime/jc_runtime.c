@@ -768,6 +768,11 @@ static int builtin_implements(jc_class *k, jc_class *iface) {
   int set = strcmp(i, "java/util/Set") == 0;
   int cmpable = strcmp(i, "java/lang/Comparable") == 0;
   int seq = strcmp(i, "java/lang/CharSequence") == 0;
+  for (jc_class *cur = k; cur != NULL; cur = cur->super) {
+    if (cur->name != NULL && strcmp(cur->name, "java/sql/SQLException") == 0 &&
+        strcmp(i, "java/lang/Iterable") == 0) return 1;
+  }
+  if (strcmp(c, "java/sql/JDBCType") == 0 && strcmp(i, "java/sql/SQLType") == 0) return 1;
   if (strncmp(c, "java/util/Collections$", 22) == 0) {
     const char *w = c + 22;
     if (strncmp(w, "Unmodifiable", 12) != 0 && strncmp(w, "Synchronized", 12) != 0) return 0;
@@ -1362,6 +1367,20 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
     if (strcmp(name, "getLoggerLevel") == 0) return (void *)jc_log_mx_getLoggerLevel;
     if (strcmp(name, "setLoggerLevel") == 0) return (void *)jc_log_mx_setLoggerLevel;
     if (strcmp(name, "getParentLoggerName") == 0) return (void *)jc_log_mx_getParentLoggerName;
+  }
+  if (strcmp(in, "java/lang/Iterable") == 0 && strcmp(name, "iterator") == 0 &&
+      strcmp(desc, "()Ljava/util/Iterator;") == 0) {
+    for (jc_class *c = k; c != NULL; c = c->super) {
+      if (c->name != NULL && strcmp(c->name, "java/sql/SQLException") == 0) {
+        return (void *)jc_sqlexc_iterator;
+      }
+    }
+  }
+  if (strcmp(in, "java/sql/SQLType") == 0 && k->name != NULL &&
+      strcmp(k->name, "java/sql/JDBCType") == 0) {
+    if (strcmp(name, "getName") == 0) return (void *)jc_jdbctype_getName;
+    if (strcmp(name, "getVendor") == 0) return (void *)jc_jdbctype_getVendor;
+    if (strcmp(name, "getVendorTypeNumber") == 0) return (void *)jc_jdbctype_getVendorTypeNumber;
   }
   if (strcmp(in, "java/lang/Thread$UncaughtExceptionHandler") == 0 &&
       strcmp(name, "uncaughtException") == 0 &&
@@ -4670,6 +4689,9 @@ int64_t jc_obj_toString(int64_t o) {
     if (class_hierarchy_has(obj->klass, "java/util/EnumSet")) return jc_set_to_string(o);
   }
   if (strcmp(obj->klass->name, "java/util/Optional") == 0) return jc_optional_toString(o);
+  if (strcmp(obj->klass->name, "java/sql/Date") == 0) return jc_sqldate_toString(o);
+  if (strcmp(obj->klass->name, "java/sql/Time") == 0) return jc_sqltime_toString(o);
+  if (strcmp(obj->klass->name, "java/sql/Timestamp") == 0) return jc_sqlts_toString(o);
   if (strcmp(obj->klass->name, "java/time/LocalDate") == 0) return jc_localdate_toString(o);
   if (strcmp(obj->klass->name, "java/time/LocalTime") == 0) return jc_localtime_toString(o);
   if (strcmp(obj->klass->name, "java/time/LocalDateTime") == 0) return jc_localdatetime_toString(o);
@@ -4722,6 +4744,12 @@ int64_t jc_obj_toString(int64_t o) {
   if (strcmp(obj->klass->name, "java/util/Calendar") == 0 ||
       strcmp(obj->klass->name, "java/util/GregorianCalendar") == 0) return jc_calendar_toString(o);
   if (strcmp(obj->klass->name, "java/util/TimeZone") == 0) return jc_timezone_getID(o);
+  if (class_hierarchy_has(obj->klass, "java/lang/Throwable")) {
+    if (obj->klass->vtable_len == 0 || obj->klass->vtable == NULL ||
+        obj->klass->vtable[0] == NULL) {
+      return jc_throwable_to_string(o);
+    }
+  }
   // vtable slot 0 is reserved for toString.
   if (obj->klass->vtable_len > 0 && obj->klass->vtable && obj->klass->vtable[0]) {
     int64_t (*fn)(int64_t) = (int64_t (*)(int64_t))obj->klass->vtable[0];

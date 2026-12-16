@@ -5058,4 +5058,16 @@ int64_t jc_zipfs_list_paths(int64_t p);
 int64_t jc_files_newDirectoryStream(int64_t p);
 int64_t jc_files_newDirectoryStream_glob(int64_t p, int64_t glob);
 int64_t jc_files_newDirectoryStream_filter(int64_t p, int64_t filter);
+
+
+/* JDBC runtime helpers shared with reflection/runtime dispatch. */
+int32_t jc_jdbc_enum_constants(jc_class *k, int64_t *out, int32_t max);
+int64_t jc_sqlexc_iterator(int64_t o);
+int64_t jc_sqldate_toString(int64_t o);
+int64_t jc_sqltime_toString(int64_t o);
+int64_t jc_sqlts_toString(int64_t o);
+int64_t jc_jdbctype_getName(int64_t o);
+int64_t jc_jdbctype_getVendor(int64_t o);
+int64_t jc_jdbctype_getVendorTypeNumber(int64_t o);
+
 #endif

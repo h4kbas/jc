@@ -85,6 +85,27 @@ func (w *World) buildProxyClass() {
 		return
 	}
 	obj := w.mustClass("java/lang/Object")
+	// Proxy dispatch also covers the Object methods, matching the JDK proxy
+	// contract (toString/hashCode/equals are forwarded to the handler).
+	for _, om := range [][2]string{
+		{"toString", "()Ljava/lang/String;"},
+		{"hashCode", "()I"},
+		{"equals", "(Ljava/lang/Object;)Z"},
+	} {
+		key := om[0] + om[1]
+		if seen[key] {
+			continue
+		}
+		sig, err := classfile.ParseMethodSig(om[1])
+		if err != nil {
+			continue
+		}
+		seen[key] = true
+		methods = append(methods, &proxyMethod{
+			iface: obj, name: om[0], desc: om[1], sig: sig,
+			access: classfile.AccPublic, pcount: len(sig.Params), index: len(methods),
+		})
+	}
 	pc := &ClassInfo{
 		Name: "jc/Proxy", Synthetic: true, Sup: obj, Ifaces: ifaces,
 		SynFields: []SynField{{Name: "handler", Desc: "J"}},
