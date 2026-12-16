@@ -24,7 +24,15 @@ public class RegexFull {
       else if (op == 7) value = m.start("g");
       else value = m.end("g");
       return String.valueOf(value);
-    } catch (IllegalStateException e) {
+    } catch (Exception e) {
+      return e.getClass().getSimpleName() + ":" + e.getMessage();
+    }
+  }
+
+  static String probeNoMatchThrowable(Matcher m) {
+    try {
+      return String.valueOf(m.group(1));
+    } catch (Throwable e) {
       return e.getClass().getSimpleName() + ":" + e.getMessage();
     }
   }
@@ -123,7 +131,8 @@ public class RegexFull {
         + " end1=" + probeNoMatch(no, 5)
         + " groupN=" + probeNoMatch(no, 6)
         + " startN=" + probeNoMatch(no, 7)
-        + " endN=" + probeNoMatch(no, 8));
+        + " endN=" + probeNoMatch(no, 8)
+        + " throwable=" + probeNoMatchThrowable(no));
     Matcher noFind = Pattern.compile("a").matcher("b");
     System.out.println("noFind=" + noFind.find()
         + " group0=" + probeNoMatch(noFind, 0)
