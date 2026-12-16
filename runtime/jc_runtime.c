@@ -739,6 +739,50 @@ static int builtin_implements(jc_class *k, jc_class *iface) {
       strcmp(c, "java/time/DayOfWeek") == 0) {
     return cmpable;
   }
+  int isAT = strcmp(i, "java/lang/reflect/AnnotatedType") == 0;
+  int isAE = strcmp(i, "java/lang/reflect/AnnotatedElement") == 0;
+  if (strcmp(c, "jc/AnnotatedArrayTypeImpl") == 0) {
+    return strcmp(i, "java/lang/reflect/AnnotatedArrayType") == 0 || isAT || isAE;
+  }
+  if (strcmp(c, "jc/AnnotatedParameterizedTypeImpl") == 0) {
+    return strcmp(i, "java/lang/reflect/AnnotatedParameterizedType") == 0 || isAT || isAE;
+  }
+  if (strcmp(c, "jc/AnnotatedTypeVariableImpl") == 0) {
+    return strcmp(i, "java/lang/reflect/AnnotatedTypeVariable") == 0 || isAT || isAE;
+  }
+  if (strcmp(c, "jc/AnnotatedWildcardTypeImpl") == 0) {
+    return strcmp(i, "java/lang/reflect/AnnotatedWildcardType") == 0 || isAT || isAE;
+  }
+  if (strcmp(c, "jc/AnnotatedTypeImpl") == 0) return isAT || isAE;
+  int isType = strcmp(i, "java/lang/reflect/Type") == 0;
+  if (strcmp(c, "jc/ParameterizedTypeImpl") == 0) {
+    return strcmp(i, "java/lang/reflect/ParameterizedType") == 0 || isType;
+  }
+  if (strcmp(c, "jc/GenericArrayTypeImpl") == 0) {
+    return strcmp(i, "java/lang/reflect/GenericArrayType") == 0 || isType;
+  }
+  if (strcmp(c, "jc/WildcardTypeImpl") == 0) {
+    return strcmp(i, "java/lang/reflect/WildcardType") == 0 || isType;
+  }
+  if (strcmp(c, "jc/TypeVariableImpl") == 0) {
+    return strcmp(i, "java/lang/reflect/TypeVariable") == 0 || isType;
+  }
+  if (strcmp(c, "java/lang/Class") == 0) {
+    return isType || isAE || strcmp(i, "java/lang/reflect/GenericDeclaration") == 0 ||
+           strcmp(i, "java/lang/reflect/Type") == 0 ||
+           strcmp(i, "java/io/Serializable") == 0;
+  }
+  if (strcmp(c, "java/lang/reflect/Method") == 0 ||
+      strcmp(c, "java/lang/reflect/Constructor") == 0) {
+    return isAE || strcmp(i, "java/lang/reflect/GenericDeclaration") == 0 ||
+           strcmp(i, "java/lang/reflect/Executable") == 0 ||
+           strcmp(i, "java/lang/reflect/Member") == 0 ||
+           strcmp(i, "java/lang/reflect/AnnotatedElement") == 0;
+  }
+  if (strcmp(c, "java/lang/reflect/Field") == 0) {
+    return isAE || strcmp(i, "java/lang/reflect/Member") == 0 ||
+           strcmp(i, "java/lang/reflect/AnnotatedElement") == 0;
+  }
   return 0;
 }
 
@@ -750,6 +794,15 @@ int64_t jc_checkcast(int64_t obj, jc_class *k) {
 int32_t jc_instanceof(int64_t obj, jc_class *k) {
   if (obj == 0) return 0;
   if (k == NULL) return 0;
+  if (jc_is_class_object(obj)) {
+    if (strcmp(k->name, "java/lang/Object") == 0) return 1;
+    jc_class *ck = jc_class_for_name("java/lang/Class");
+    if (ck == NULL) return 0;
+    for (jc_class *cc = ck; cc; cc = cc->super) {
+      if (cc == k || iface_is(cc, k)) return 1;
+    }
+    return builtin_implements(ck, k);
+  }
   jc_class *c = ((jc_object *)(intptr_t)obj)->klass;
   if (strcmp(k->name, "java/lang/Object") == 0) return 1;
   if (k->kind == JC_KIND_ARRAY) {
@@ -3914,6 +3967,7 @@ int32_t jc_obj_equals(int64_t a, int64_t b) {
     if (strcmp(x->klass->name, "java/math/BigInteger") == 0) return jc_bigint_equals(a, b);
     if (strcmp(x->klass->name, "java/math/BigDecimal") == 0) return jc_bigdec_equals(a, b);
     if (strcmp(x->klass->name, "java/math/MathContext") == 0) return jc_mathcontext_equals(a, b);
+    if (strncmp(x->klass->name, "jc/Anno$", 8) == 0) return (int32_t)jc_anno_equals(a, b);
   }
   return 0;
 }
@@ -4044,8 +4098,42 @@ static int64_t box_to_string(jc_object *obj) {
   return jc_string_from_utf8(buf, (int32_t)strlen(buf));
 }
 
+static jc_class *registered_class_object(int64_t o) {
+  for (int32_t i = 0; i < g_class_count; i++) {
+    if ((int64_t)(intptr_t)g_classes[i] == o) return g_classes[i];
+  }
+  return NULL;
+}
+
+int32_t jc_is_class_object(int64_t o) {
+  return o != 0 && registered_class_object(o) != NULL;
+}
+
 int64_t jc_obj_toString(int64_t o) {
   if (o == 0) return jc_string_from_utf8("null", 4);
+  jc_class *co = registered_class_object(o);
+  if (co != NULL) {
+    const char *name = co->name;
+    // Build a dotted name. Array descriptors stay in descriptor form.
+    char buf[512];
+    size_t n = 0;
+    if (strcmp(name, "void") == 0 || strcmp(name, "int") == 0 || strcmp(name, "long") == 0 ||
+        strcmp(name, "short") == 0 || strcmp(name, "byte") == 0 || strcmp(name, "char") == 0 ||
+        strcmp(name, "boolean") == 0 || strcmp(name, "float") == 0 || strcmp(name, "double") == 0) {
+      n = (size_t)snprintf(buf, sizeof buf, "%s", name);
+    } else if (name[0] == '[') {
+      const char *prefix = "class ";
+      for (size_t i = 0; prefix[i] && n + 1 < sizeof buf; i++) buf[n++] = prefix[i];
+      for (size_t i = 0; name[i] && n + 1 < sizeof buf; i++)
+        buf[n++] = name[i] == '/' ? '.' : name[i];
+      buf[n] = '\0';
+    } else {
+      const char *prefix = (co->flags & 2) ? "interface " : "class ";
+      for (size_t i = 0; prefix[i] && n + 1 < sizeof buf; i++) buf[n++] = prefix[i];
+      for (size_t i = 0; name[i] && n + 1 < sizeof buf; i++) buf[n++] = name[i] == '/' ? '.' : name[i];
+    }
+    return jc_string_from_utf8(buf, (int32_t)n);
+  }
   jc_object *obj = (jc_object *)(intptr_t)o;
   if (g_string && obj->klass == g_string) return o;
   if (is_boxed(obj->klass)) return box_to_string(obj);
@@ -4057,6 +4145,11 @@ int64_t jc_obj_toString(int64_t o) {
   if (strcmp(obj->klass->name, "java/lang/StringBuilder") == 0 ||
       strcmp(obj->klass->name, "java/lang/StringBuffer") == 0) return jc_sb_to_string_of(o);
   if (strcmp(obj->klass->name, "java/io/StringWriter") == 0) return jc_writer_to_string_of(o);
+  if (strncmp(obj->klass->name, "jc/Anno$", 8) == 0) return jc_anno_toString(o);
+  if (strcmp(obj->klass->name, "jc/ParameterizedTypeImpl") == 0 ||
+      strcmp(obj->klass->name, "jc/GenericArrayTypeImpl") == 0 ||
+      strcmp(obj->klass->name, "jc/WildcardTypeImpl") == 0 ||
+      strcmp(obj->klass->name, "jc/TypeVariableImpl") == 0) return jc_type_toString(o);
   int32_t wk = wrapper_kind(o);
   if (wk != JC_WRAP_NONE) {
     if (wk == JC_WRAP_UNMOD_MAP || wk == JC_WRAP_SYNC_MAP) return jc_map_to_string(o);
@@ -4135,6 +4228,10 @@ int64_t jc_obj_toString(int64_t o) {
 
 int64_t jc_obj_class(int64_t o) {
   if (o == 0) jc_throw_null();
+  if (jc_is_class_object(o)) {
+    jc_class *ck = jc_class_for_name("java/lang/Class");
+    return ck == NULL ? 0 : (int64_t)(intptr_t)ck;
+  }
   return (int64_t)(intptr_t)((jc_object *)(intptr_t)o)->klass;
 }
 
@@ -4471,6 +4568,7 @@ static int32_t key_equals(int64_t a, int64_t b) {
     if (strcmp(x->klass->name, "java/math/BigInteger") == 0) return jc_bigint_equals(a, b);
     if (strcmp(x->klass->name, "java/math/BigDecimal") == 0) return jc_bigdec_equals(a, b);
     if (strcmp(x->klass->name, "java/math/MathContext") == 0) return jc_mathcontext_equals(a, b);
+    if (strncmp(x->klass->name, "jc/Anno$", 8) == 0) return (int32_t)jc_anno_equals(a, b);
   }
   return 0;
 }

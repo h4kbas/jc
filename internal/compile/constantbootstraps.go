@@ -269,6 +269,18 @@ func (w *World) planConstantBootstrap(cf *classfile.Class, idx uint16) (*constan
 // emitStaticIntrinsic emits an intrinsic-backed static field read and returns
 // its stack value.
 func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
+	if strings.HasPrefix(kind, "anno_enum_") {
+		parts := strings.Split(kind, "_")
+		if len(parts) == 4 {
+			if parts[2] == "0" {
+				l.w.mustClass("java/lang/annotation/RetentionPolicy")
+			} else {
+				l.w.mustClass("java/lang/annotation/ElementType")
+			}
+			return l.callRet("i64", "jc_anno_enum_of", llvm.Arg{Type: "i32", Val: parts[2]},
+				llvm.Arg{Type: "i32", Val: parts[3]}), nil
+		}
+	}
 	if strings.HasPrefix(kind, "ser_const_") {
 		return kind[len("ser_const_"):], nil
 	}

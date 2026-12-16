@@ -655,6 +655,22 @@ func staticFieldIntrinsic(owner, name string) (kind string, ok bool) {
 	case "java/math/RoundingMode.UNNECESSARY":
 		return "rmobj7", true
 	}
+	if owner == "java/lang/annotation/RetentionPolicy" {
+		for i, n := range []string{"SOURCE", "CLASS", "RUNTIME"} {
+			if name == n {
+				return fmt.Sprintf("anno_enum_0_%d", i), true
+			}
+		}
+	}
+	if owner == "java/lang/annotation/ElementType" {
+		for i, n := range []string{"TYPE", "FIELD", "METHOD", "PARAMETER", "CONSTRUCTOR",
+			"LOCAL_VARIABLE", "ANNOTATION_TYPE", "PACKAGE", "TYPE_PARAMETER", "TYPE_USE",
+			"MODULE", "RECORD_COMPONENT"} {
+			if name == n {
+				return fmt.Sprintf("anno_enum_1_%d", i), true
+			}
+		}
+	}
 	if owner == "java/time/Month" {
 		for i, n := range []string{"JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE",
 			"JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER"} {
@@ -1621,18 +1637,102 @@ func buildIntrinsics() map[string]*Intrinsic {
 	ann("java/lang/Class", "getAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", "jc_class_getAnnotation", "i64", "i64", "i64")
 	ann("java/lang/Class", "isAnnotationPresent", "(Ljava/lang/Class;)Z", "jc_class_isAnnotationPresent", "i32", "i64", "i64")
 	ann("java/lang/Class", "getAnnotations", "()[Ljava/lang/annotation/Annotation;", "jc_class_getAnnotations", "i64", "i64")
-	ann("java/lang/Class", "getDeclaredAnnotations", "()[Ljava/lang/annotation/Annotation;", "jc_class_getAnnotations", "i64", "i64")
-	ann("java/lang/Class", "getAnnotationsByType", "(Ljava/lang/Class;)[Ljava/lang/annotation/Annotation;", "jc_class_getAnnotations", "i64", "i64", "i64")
-	ann("java/lang/Class", "getDeclaredAnnotationsByType", "(Ljava/lang/Class;)[Ljava/lang/annotation/Annotation;", "jc_class_getAnnotations", "i64", "i64", "i64")
+	ann("java/lang/Class", "getDeclaredAnnotations", "()[Ljava/lang/annotation/Annotation;", "jc_class_getDeclaredAnnotations", "i64", "i64")
+	ann("java/lang/Class", "getAnnotationsByType", "(Ljava/lang/Class;)[Ljava/lang/annotation/Annotation;", "jc_class_getAnnotationsByType", "i64", "i64", "i64")
+	ann("java/lang/Class", "getDeclaredAnnotationsByType", "(Ljava/lang/Class;)[Ljava/lang/annotation/Annotation;", "jc_class_getDeclaredAnnotationsByType", "i64", "i64", "i64")
 	for _, owner := range []string{"java/lang/reflect/Method", "java/lang/reflect/Constructor", "java/lang/reflect/Field"} {
 		ann(owner, "getDeclaringClass", "()Ljava/lang/Class;", "jc_member_class", "i64", "i64")
 		ann(owner, "getAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", "jc_member_getAnnotation", "i64", "i64", "i64")
 		ann(owner, "isAnnotationPresent", "(Ljava/lang/Class;)Z", "jc_member_isAnnotationPresent", "i32", "i64", "i64")
 		ann(owner, "getAnnotations", "()[Ljava/lang/annotation/Annotation;", "jc_member_getAnnotations", "i64", "i64")
 		ann(owner, "getDeclaredAnnotations", "()[Ljava/lang/annotation/Annotation;", "jc_member_getAnnotations", "i64", "i64")
-		ann(owner, "getAnnotationsByType", "(Ljava/lang/Class;)[Ljava/lang/annotation/Annotation;", "jc_member_getAnnotations", "i64", "i64", "i64")
-		ann(owner, "getDeclaredAnnotationsByType", "(Ljava/lang/Class;)[Ljava/lang/annotation/Annotation;", "jc_member_getAnnotations", "i64", "i64", "i64")
+		ann(owner, "getAnnotationsByType", "(Ljava/lang/Class;)[Ljava/lang/annotation/Annotation;", "jc_member_getAnnotationsByType", "i64", "i64", "i64")
+		ann(owner, "getDeclaredAnnotationsByType", "(Ljava/lang/Class;)[Ljava/lang/annotation/Annotation;", "jc_member_getDeclaredAnnotationsByType", "i64", "i64", "i64")
 	}
+	// TYPE_USE annotations and AnnotatedType reflection.
+	typeReq := append(append([]string{}, annoReq...),
+		"java/lang/reflect/AnnotatedElement", "java/lang/reflect/AnnotatedType",
+		"java/lang/reflect/AnnotatedArrayType", "java/lang/reflect/AnnotatedParameterizedType",
+		"java/lang/reflect/AnnotatedTypeVariable", "java/lang/reflect/AnnotatedWildcardType",
+		"java/lang/reflect/Type", "java/lang/reflect/ParameterizedType",
+		"java/lang/reflect/GenericArrayType", "java/lang/reflect/WildcardType",
+		"java/lang/reflect/TypeVariable", "java/lang/reflect/Executable",
+		"java/lang/reflect/GenericDeclaration",
+		"[Ljava/lang/reflect/AnnotatedType;", "[Ljava/lang/reflect/Type;",
+		"[Ljava/lang/reflect/TypeVariable;",
+		"jc/AnnotatedTypeImpl", "jc/AnnotatedArrayTypeImpl", "jc/AnnotatedParameterizedTypeImpl",
+		"jc/AnnotatedTypeVariableImpl", "jc/AnnotatedWildcardTypeImpl",
+		"jc/ParameterizedTypeImpl", "jc/GenericArrayTypeImpl",
+		"jc/WildcardTypeImpl", "jc/TypeVariableImpl",
+		"int", "long", "short", "byte", "char", "boolean", "float", "double", "void")
+	annType := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret, Params: params, Instance: true, Requires: typeReq})
+	}
+	annType("java/lang/Class", "getTypeName", "()Ljava/lang/String;", "jc_type_getTypeName", "i64", "i64")
+	annType("java/lang/Class", "getAnnotatedSuperclass", "()Ljava/lang/reflect/AnnotatedType;", "jc_class_getAnnotatedSuperclass", "i64", "i64")
+	annType("java/lang/Class", "getAnnotatedInterfaces", "()[Ljava/lang/reflect/AnnotatedType;", "jc_class_getAnnotatedInterfaces", "i64", "i64")
+	for _, owner := range []string{"java/lang/reflect/Field"} {
+		annType(owner, "getAnnotatedType", "()Ljava/lang/reflect/AnnotatedType;", "jc_member_getAnnotatedType", "i64", "i64")
+	}
+	for _, owner := range []string{"java/lang/reflect/Method", "java/lang/reflect/Constructor", "java/lang/reflect/Executable"} {
+		annType(owner, "getAnnotatedReturnType", "()Ljava/lang/reflect/AnnotatedType;", "jc_member_getAnnotatedReturnType", "i64", "i64")
+		annType(owner, "getAnnotatedParameterTypes", "()[Ljava/lang/reflect/AnnotatedType;", "jc_member_getAnnotatedParameterTypes", "i64", "i64")
+		annType(owner, "getAnnotatedReceiverType", "()Ljava/lang/reflect/AnnotatedType;", "jc_member_getAnnotatedReceiverType", "i64", "i64")
+		annType(owner, "getAnnotatedExceptionTypes", "()[Ljava/lang/reflect/AnnotatedType;", "jc_member_getAnnotatedExceptionTypes", "i64", "i64")
+	}
+	atOwners := []string{"java/lang/reflect/AnnotatedType",
+		"java/lang/reflect/AnnotatedArrayType", "java/lang/reflect/AnnotatedParameterizedType",
+		"java/lang/reflect/AnnotatedTypeVariable", "java/lang/reflect/AnnotatedWildcardType"}
+	for _, owner := range atOwners {
+		annType(owner, "getAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", "jc_annotated_type_getAnnotation", "i64", "i64", "i64")
+		annType(owner, "isAnnotationPresent", "(Ljava/lang/Class;)Z", "jc_annotated_type_isAnnotationPresent", "i32", "i64", "i64")
+		annType(owner, "getAnnotations", "()[Ljava/lang/annotation/Annotation;", "jc_annotated_type_getAnnotations", "i64", "i64")
+		annType(owner, "getDeclaredAnnotations", "()[Ljava/lang/annotation/Annotation;", "jc_annotated_type_getAnnotations", "i64", "i64")
+		annType(owner, "getAnnotationsByType", "(Ljava/lang/Class;)[Ljava/lang/annotation/Annotation;", "jc_annotated_type_getAnnotationsByType", "i64", "i64", "i64")
+		annType(owner, "getDeclaredAnnotationsByType", "(Ljava/lang/Class;)[Ljava/lang/annotation/Annotation;", "jc_annotated_type_getDeclaredAnnotationsByType", "i64", "i64", "i64")
+	}
+	annType("java/lang/reflect/AnnotatedElement", "getAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", "jc_element_getAnnotation", "i64", "i64", "i64")
+	annType("java/lang/reflect/AnnotatedElement", "isAnnotationPresent", "(Ljava/lang/Class;)Z", "jc_element_isAnnotationPresent", "i32", "i64", "i64")
+	annType("java/lang/reflect/AnnotatedElement", "getAnnotations", "()[Ljava/lang/annotation/Annotation;", "jc_element_getAnnotations", "i64", "i64")
+	annType("java/lang/reflect/AnnotatedElement", "getDeclaredAnnotations", "()[Ljava/lang/annotation/Annotation;", "jc_element_getDeclaredAnnotations", "i64", "i64")
+	annType("java/lang/reflect/AnnotatedElement", "getAnnotationsByType", "(Ljava/lang/Class;)[Ljava/lang/annotation/Annotation;", "jc_element_getAnnotationsByType", "i64", "i64", "i64")
+	annType("java/lang/reflect/AnnotatedElement", "getDeclaredAnnotationsByType", "(Ljava/lang/Class;)[Ljava/lang/annotation/Annotation;", "jc_element_getDeclaredAnnotationsByType", "i64", "i64", "i64")
+	for _, owner := range []string{"java/lang/reflect/AnnotatedType", "java/lang/reflect/AnnotatedArrayType",
+		"java/lang/reflect/AnnotatedParameterizedType", "java/lang/reflect/AnnotatedTypeVariable",
+		"java/lang/reflect/AnnotatedWildcardType"} {
+		annType(owner, "getType", "()Ljava/lang/reflect/Type;", "jc_annotated_type_getType", "i64", "i64")
+	}
+	annType("java/lang/reflect/AnnotatedArrayType", "getAnnotatedGenericComponentType", "()Ljava/lang/reflect/AnnotatedType;", "jc_annotated_array_getComponent", "i64", "i64")
+	annType("java/lang/reflect/AnnotatedParameterizedType", "getAnnotatedActualTypeArguments", "()[Ljava/lang/reflect/AnnotatedType;", "jc_annotated_param_getArgs", "i64", "i64")
+	annType("java/lang/reflect/AnnotatedParameterizedType", "getAnnotatedOwnerType", "()Ljava/lang/reflect/AnnotatedType;", "jc_annotated_param_getOwner", "i64", "i64")
+	annType("java/lang/reflect/AnnotatedTypeVariable", "getAnnotatedBounds", "()[Ljava/lang/reflect/AnnotatedType;", "jc_annotated_typevar_getBounds", "i64", "i64")
+	annType("java/lang/reflect/AnnotatedWildcardType", "getAnnotatedLowerBounds", "()[Ljava/lang/reflect/AnnotatedType;", "jc_annotated_wildcard_getLower", "i64", "i64")
+	annType("java/lang/reflect/AnnotatedWildcardType", "getAnnotatedUpperBounds", "()[Ljava/lang/reflect/AnnotatedType;", "jc_annotated_wildcard_getUpper", "i64", "i64")
+	for _, owner := range []string{"java/lang/reflect/Type", "java/lang/reflect/ParameterizedType", "java/lang/reflect/GenericArrayType", "java/lang/reflect/WildcardType", "java/lang/reflect/TypeVariable"} {
+		annType(owner, "getTypeName", "()Ljava/lang/String;", "jc_type_getTypeName", "i64", "i64")
+		annType(owner, "toString", "()Ljava/lang/String;", "jc_type_toString", "i64", "i64")
+	}
+	annType("java/lang/reflect/ParameterizedType", "getActualTypeArguments", "()[Ljava/lang/reflect/Type;", "jc_parameterized_getActualTypeArguments", "i64", "i64")
+	annType("java/lang/reflect/ParameterizedType", "getRawType", "()Ljava/lang/reflect/Type;", "jc_parameterized_getRawType", "i64", "i64")
+	annType("java/lang/reflect/ParameterizedType", "getOwnerType", "()Ljava/lang/reflect/Type;", "jc_parameterized_getOwnerType", "i64", "i64")
+	annType("java/lang/reflect/GenericArrayType", "getGenericComponentType", "()Ljava/lang/reflect/Type;", "jc_generic_array_getComponentType", "i64", "i64")
+	annType("java/lang/reflect/WildcardType", "getUpperBounds", "()[Ljava/lang/reflect/Type;", "jc_wildcard_getUpperBounds", "i64", "i64")
+	annType("java/lang/reflect/WildcardType", "getLowerBounds", "()[Ljava/lang/reflect/Type;", "jc_wildcard_getLowerBounds", "i64", "i64")
+	annType("java/lang/reflect/TypeVariable", "getName", "()Ljava/lang/String;", "jc_typevar_getName", "i64", "i64")
+	annType("java/lang/reflect/TypeVariable", "getBounds", "()[Ljava/lang/reflect/Type;", "jc_typevar_getBounds", "i64", "i64")
+	annType("java/lang/reflect/TypeVariable", "getGenericDeclaration", "()Ljava/lang/reflect/GenericDeclaration;", "jc_typevar_getGenericDeclaration", "i64", "i64")
+	// Standard generic reflection entry points backed by AnnotatedType type trees.
+	annType("java/lang/Class", "getGenericSuperclass", "()Ljava/lang/reflect/Type;", "jc_class_getGenericSuperclass", "i64", "i64")
+	annType("java/lang/Class", "getGenericInterfaces", "()[Ljava/lang/reflect/Type;", "jc_class_getGenericInterfaces", "i64", "i64")
+	annType("java/lang/reflect/Field", "getGenericType", "()Ljava/lang/reflect/Type;", "jc_member_getGenericType", "i64", "i64")
+	annType("java/lang/reflect/Method", "getGenericReturnType", "()Ljava/lang/reflect/Type;", "jc_member_getGenericReturnType", "i64", "i64")
+	for _, owner := range []string{"java/lang/reflect/Method", "java/lang/reflect/Constructor", "java/lang/reflect/Executable"} {
+		annType(owner, "getGenericParameterTypes", "()[Ljava/lang/reflect/Type;", "jc_member_getGenericParameterTypes", "i64", "i64")
+		annType(owner, "getGenericExceptionTypes", "()[Ljava/lang/reflect/Type;", "jc_member_getGenericExceptionTypes", "i64", "i64")
+		annType(owner, "getTypeParameters", "()[Ljava/lang/reflect/TypeVariable;", "jc_generic_getTypeParameters", "i64", "i64")
+	}
+	annType("java/lang/Class", "getTypeParameters", "()[Ljava/lang/reflect/TypeVariable;", "jc_generic_getTypeParameters", "i64", "i64")
+	annType("java/lang/reflect/GenericDeclaration", "getTypeParameters", "()[Ljava/lang/reflect/TypeVariable;", "jc_generic_getTypeParameters", "i64", "i64")
 	add("java/lang/reflect/Array", "set", "(Ljava/lang/Object;ILjava/lang/Object;)V", &Intrinsic{Sym: "jc_reflect_array_set", Ret: "void", Params: []string{"i64", "i32", "i64"}})
 
 	// java.util.regex engine in the runtime.
