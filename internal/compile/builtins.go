@@ -25,6 +25,8 @@ type builtinDef struct {
 	Super   string
 	Size    int
 	IsIface bool
+	// Fields maps "name+descriptor" to a fixed instance field offset.
+	Fields map[string]int
 	// Methods lists interface signatures so itables work for JDK types that
 	// only exist as stubs.
 	Methods [][2]string
@@ -53,6 +55,25 @@ func init() {
 		"java/io/StringReader":                                        {Name: "java/io/StringReader", Super: "java/io/Reader", Size: 16},
 		"java/io/BufferedReader":                                      {Name: "java/io/BufferedReader", Super: "java/io/Reader", Size: 16},
 		"java/io/InputStreamReader":                                   {Name: "java/io/InputStreamReader", Super: "java/io/Reader", Size: 16},
+		"java/io/FilterInputStream":                                   {Name: "java/io/FilterInputStream", Super: "java/io/InputStream", Size: 16},
+		"java/io/FilterOutputStream":                                  {Name: "java/io/FilterOutputStream", Super: "java/io/OutputStream", Size: 16},
+		"java/io/FilterReader":                                        {Name: "java/io/FilterReader", Super: "java/io/Reader", Size: 16},
+		"java/io/FilterWriter":                                        {Name: "java/io/FilterWriter", Super: "java/io/Writer", Size: 16},
+		"java/io/BufferedInputStream":                                 {Name: "java/io/BufferedInputStream", Super: "java/io/FilterInputStream", Size: 16},
+		"java/io/BufferedOutputStream":                                {Name: "java/io/BufferedOutputStream", Super: "java/io/FilterOutputStream", Size: 16},
+		"java/io/PipedInputStream":                                    {Name: "java/io/PipedInputStream", Super: "java/io/InputStream", Size: 16},
+		"java/io/PipedOutputStream":                                   {Name: "java/io/PipedOutputStream", Super: "java/io/OutputStream", Size: 16},
+		"java/io/PipedReader":                                         {Name: "java/io/PipedReader", Super: "java/io/Reader", Size: 16},
+		"java/io/PipedWriter":                                         {Name: "java/io/PipedWriter", Super: "java/io/Writer", Size: 16},
+		"java/io/PushbackInputStream":                                 {Name: "java/io/PushbackInputStream", Super: "java/io/FilterInputStream", Size: 16},
+		"java/io/PushbackReader":                                      {Name: "java/io/PushbackReader", Super: "java/io/FilterReader", Size: 16},
+		"java/io/SequenceInputStream":                                 {Name: "java/io/SequenceInputStream", Super: "java/io/InputStream", Size: 16},
+		"java/io/LineNumberReader":                                    {Name: "java/io/LineNumberReader", Super: "java/io/BufferedReader", Size: 16},
+		"java/io/StreamTokenizer":                                     {Name: "java/io/StreamTokenizer", Super: "java/lang/Object", Size: 48, Fields: map[string]int{"ttypeI": 16, "svalLjava/lang/String;": 24, "nvalD": 32, "linenoI": 40}},
+		"java/io/FileDescriptor":                                      {Name: "java/io/FileDescriptor", Super: "java/lang/Object", Size: 16},
+		"java/io/Console":                                             {Name: "java/io/Console", Super: "java/lang/Object", Size: 16},
+		"java/io/OutputStreamWriter":                                  {Name: "java/io/OutputStreamWriter", Super: "java/io/Writer", Size: 16},
+		"java/io/SyncFailedException":                                 {Name: "java/io/SyncFailedException", Super: "java/io/IOException", Size: 24},
 		"java/io/Writer":                                              {Name: "java/io/Writer", Super: "java/lang/Object", Size: 16},
 		"java/io/StringWriter":                                        {Name: "java/io/StringWriter", Super: "java/io/Writer", Size: 16},
 		"java/util/regex/Pattern":                                     {Name: "java/util/regex/Pattern", Super: "java/lang/Object", Size: 16},
@@ -64,16 +85,14 @@ func init() {
 		"java/io/FileInputStream":                                     {Name: "java/io/FileInputStream", Super: "java/io/InputStream", Size: 16},
 		"java/io/OutputStream":                                        {Name: "java/io/OutputStream", Super: "java/lang/Object", Size: 16},
 		"java/io/FileOutputStream":                                    {Name: "java/io/FileOutputStream", Super: "java/io/OutputStream", Size: 16},
-		"java/io/FileReader":                                          {Name: "java/io/FileReader", Super: "java/io/Reader", Size: 16},
-		"java/io/FileWriter":                                          {Name: "java/io/FileWriter", Super: "java/io/Writer", Size: 16},
+		"java/io/FileReader":                                          {Name: "java/io/FileReader", Super: "java/io/InputStreamReader", Size: 16},
+		"java/io/FileWriter":                                          {Name: "java/io/FileWriter", Super: "java/io/OutputStreamWriter", Size: 16},
 		"java/io/BufferedWriter":                                      {Name: "java/io/BufferedWriter", Super: "java/io/Writer", Size: 16},
 		"java/io/PrintWriter":                                         {Name: "java/io/PrintWriter", Super: "java/io/Writer", Size: 16},
 		"java/io/ByteArrayOutputStream":                               {Name: "java/io/ByteArrayOutputStream", Super: "java/io/OutputStream", Size: 16},
 		"java/io/ByteArrayInputStream":                                {Name: "java/io/ByteArrayInputStream", Super: "java/io/InputStream", Size: 16},
 		"java/io/DataOutputStream":                                    {Name: "java/io/DataOutputStream", Super: "java/io/OutputStream", Size: 16},
 		"java/io/DataInputStream":                                     {Name: "java/io/DataInputStream", Super: "java/io/InputStream", Size: 16},
-		"java/io/BufferedInputStream":                                 {Name: "java/io/BufferedInputStream", Super: "java/io/InputStream", Size: 16},
-		"java/io/BufferedOutputStream":                                {Name: "java/io/BufferedOutputStream", Super: "java/io/OutputStream", Size: 16},
 		"java/io/IOException":                                         {Name: "java/io/IOException", Super: "java/lang/Exception", Size: 24},
 		"java/io/FileNotFoundException":                               {Name: "java/io/FileNotFoundException", Super: "java/io/IOException", Size: 24},
 		"java/io/EOFException":                                        {Name: "java/io/EOFException", Super: "java/io/IOException", Size: 24},
@@ -338,7 +357,7 @@ var builtinDefs = map[string]builtinDef{
 	"java/lang/StringBuilder":               {Name: "java/lang/StringBuilder", Super: "java/lang/Object", Size: 24},
 	"java/lang/StringBuffer":                {Name: "java/lang/StringBuffer", Super: "java/lang/Object", Size: 24},
 	"java/lang/Class":                       {Name: "java/lang/Class", Super: "java/lang/Object", Size: 8},
-	"java/io/PrintStream":                   {Name: "java/io/PrintStream", Super: "java/lang/Object", Size: 16},
+	"java/io/PrintStream":                   {Name: "java/io/PrintStream", Super: "java/io/FilterOutputStream", Size: 16},
 	"java/lang/System":                      {Name: "java/lang/System", Super: "java/lang/Object", Size: 8},
 	"java/lang/Runtime":                     {Name: "java/lang/Runtime", Super: "java/lang/Object", Size: 8},
 	"java/lang/Math":                        {Name: "java/lang/Math", Super: "java/lang/Object", Size: 8},
@@ -409,6 +428,20 @@ func staticFieldIntrinsic(owner, name string) (kind string, ok bool) {
 		return "in", true
 	case "java/lang/System.err":
 		return "err", true
+	case "java/io/FileDescriptor.in":
+		return "fd_in", true
+	case "java/io/FileDescriptor.out":
+		return "fd_out", true
+	case "java/io/FileDescriptor.err":
+		return "fd_err", true
+	case "java/io/StreamTokenizer.TT_EOF":
+		return "st_eof", true
+	case "java/io/StreamTokenizer.TT_EOL":
+		return "st_eol", true
+	case "java/io/StreamTokenizer.TT_NUMBER":
+		return "st_number", true
+	case "java/io/StreamTokenizer.TT_WORD":
+		return "st_word", true
 	case "java/net/Proxy.NO_PROXY":
 		return "proxy_no", true
 	case "java/net/Proxy$Type.DIRECT":
@@ -3134,6 +3167,223 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/io/PrintWriter", "<init>", "(Ljava/io/Writer;)V", &Intrinsic{Sym: "jc_writer_wrap", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/io/PrintWriter", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_writer_file_init", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true, Extra: []string{"i32 0"}, Requires: []string{"java/io/FileNotFoundException"}})
 	add("java/io/PrintWriter", "<init>", "(Ljava/io/File;)V", &Intrinsic{Sym: "jc_writer_file_init_obj", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true, Extra: []string{"i32 0"}, Requires: []string{"java/io/FileNotFoundException"}})
+
+	// ------------------------------------------------ W3 java.io breadth
+	io := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true})
+	}
+	ioSelf := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Self: true})
+	}
+
+	// PrintStream additions and complete surface.
+	ioSelf("java/io/PrintStream", "printf", "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/io/PrintStream;", "jc_ps_printf_locale", "void", "i64", "i64", "i64")
+	ioSelf("java/io/PrintStream", "format", "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/io/PrintStream;", "jc_ps_printf_locale", "void", "i64", "i64", "i64")
+	ioSelf("java/io/PrintStream", "append", "(Ljava/lang/CharSequence;II)Ljava/io/PrintStream;", "jc_ps_append_range", "void", "i64", "i32", "i32")
+	ioSelf("java/io/PrintStream", "append", "(C)Ljava/io/PrintStream;", "jc_ps_print_char", "void", "i32")
+	io("java/io/PrintStream", "print", "([C)V", "jc_ps_print_chars", "void", "i64")
+	io("java/io/PrintStream", "println", "([C)V", "jc_ps_println_chars", "void", "i64")
+	io("java/io/PrintStream", "write", "(I)V", "jc_os_write1", "void", "i32")
+	add("java/io/PrintStream", "write", "([B)V", &Intrinsic{Sym: "jc_os_write_arr", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true, Extra: []string{"i32 0", "i32 -1"}})
+	io("java/io/PrintStream", "write", "([BII)V", "jc_os_write_arr", "void", "i64", "i32", "i32")
+	io("java/io/PrintStream", "writeBytes", "([B)V", "jc_ps_writeBytes", "void", "i64")
+	io("java/io/PrintStream", "checkError", "()Z", "jc_ps_checkError_r", "i32")
+	io("java/io/PrintStream", "charset", "()Ljava/nio/charset/Charset;", "jc_ps_charset", "i64")
+	io("java/io/PrintStream", "<init>", "(Ljava/io/OutputStream;Z)V", "jc_ps_init_stream_flush", "void", "i64", "i32")
+	io("java/io/PrintStream", "<init>", "(Ljava/io/OutputStream;ZLjava/lang/String;)V", "jc_ps_init_stream_flush_cs", "void", "i64", "i32", "i64")
+	io("java/io/PrintStream", "<init>", "(Ljava/io/OutputStream;ZLjava/nio/charset/Charset;)V", "jc_ps_init_stream_flush_cs", "void", "i64", "i32", "i64")
+	io("java/io/PrintStream", "<init>", "(Ljava/lang/String;Ljava/lang/String;)V", "jc_ps_init_file_cs", "void", "i64", "i64")
+	io("java/io/PrintStream", "<init>", "(Ljava/lang/String;Ljava/nio/charset/Charset;)V", "jc_ps_init_file_cs", "void", "i64", "i64")
+	io("java/io/PrintStream", "<init>", "(Ljava/io/File;Ljava/lang/String;)V", "jc_ps_init_file_obj_cs", "void", "i64", "i64")
+	io("java/io/PrintStream", "<init>", "(Ljava/io/File;Ljava/nio/charset/Charset;)V", "jc_ps_init_file_obj_cs", "void", "i64", "i64")
+
+	// PrintWriter additions.
+	ioSelf("java/io/PrintWriter", "printf", "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/io/PrintWriter;", "jc_pw_printf_locale", "void", "i64", "i64", "i64")
+	ioSelf("java/io/PrintWriter", "format", "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/io/PrintWriter;", "jc_pw_printf_locale", "void", "i64", "i64", "i64")
+	ioSelf("java/io/PrintWriter", "append", "(Ljava/lang/CharSequence;)Ljava/io/PrintWriter;", "jc_pw_append_seq", "void", "i64")
+	ioSelf("java/io/PrintWriter", "append", "(Ljava/lang/CharSequence;II)Ljava/io/PrintWriter;", "jc_pw_append_range", "void", "i64", "i32", "i32")
+	ioSelf("java/io/PrintWriter", "append", "(C)Ljava/io/PrintWriter;", "jc_pw_print_char", "void", "i32")
+	io("java/io/PrintWriter", "print", "([C)V", "jc_pw_print_chars", "void", "i64")
+	io("java/io/PrintWriter", "println", "([C)V", "jc_pw_println_chars", "void", "i64")
+	io("java/io/PrintWriter", "write", "(I)V", "jc_writer_write_char", "void", "i32")
+	io("java/io/PrintWriter", "write", "(Ljava/lang/String;)V", "jc_writer_write_str", "void", "i64")
+	io("java/io/PrintWriter", "write", "(Ljava/lang/String;II)V", "jc_writer_write_str_range", "void", "i64", "i32", "i32")
+	io("java/io/PrintWriter", "write", "([C)V", "jc_writer_write_chars", "void", "i64", "i32", "i32")
+	io("java/io/PrintWriter", "write", "([CII)V", "jc_writer_write_chars", "void", "i64", "i32", "i32")
+	io("java/io/PrintWriter", "checkError", "()Z", "jc_pw_checkError_r", "i32")
+	io("java/io/PrintWriter", "<init>", "(Ljava/io/Writer;Z)V", "jc_writer_wrap_flush", "void", "i64", "i32")
+	io("java/io/PrintWriter", "<init>", "(Ljava/io/OutputStream;Z)V", "jc_writer_stream_init_flush", "void", "i64", "i32")
+	io("java/io/PrintWriter", "<init>", "(Ljava/io/OutputStream;ZLjava/nio/charset/Charset;)V", "jc_writer_stream_init_flush_cs", "void", "i64", "i32", "i64")
+	io("java/io/PrintWriter", "<init>", "(Ljava/lang/String;Ljava/lang/String;)V", "jc_writer_file_init_cs0", "void", "i64", "i64")
+	io("java/io/PrintWriter", "<init>", "(Ljava/lang/String;Ljava/nio/charset/Charset;)V", "jc_writer_file_init_cs0", "void", "i64", "i64")
+	io("java/io/PrintWriter", "<init>", "(Ljava/io/File;Ljava/lang/String;)V", "jc_writer_file_init_obj_cs0", "void", "i64", "i64")
+	io("java/io/PrintWriter", "<init>", "(Ljava/io/File;Ljava/nio/charset/Charset;)V", "jc_writer_file_init_obj_cs0", "void", "i64", "i64")
+	// PrintWriter.write(char[]) helper needs the -1 length handled by runtime.
+	m[intKey("java/io/PrintWriter", "write", "([C)V")].Extra = []string{"i32 0", "i32 -1"}
+
+	// Reader and Writer base APIs.
+	io("java/io/Reader", "ready", "()Z", "jc_reader_ready", "i32")
+	io("java/io/Reader", "markSupported", "()Z", "jc_reader_markSupported", "i32")
+	io("java/io/Reader", "mark", "(I)V", "jc_reader_mark", "void", "i32")
+	io("java/io/Reader", "reset", "()V", "jc_reader_reset", "void")
+	io("java/io/Reader", "close", "()V", "jc_reader_close", "void")
+	io("java/io/Reader", "transferTo", "(Ljava/io/Writer;)J", "jc_reader_transferTo", "i64", "i64")
+	add("java/io/Reader", "nullReader", "()Ljava/io/Reader;", &Intrinsic{Sym: "jc_reader_null", Ret: "i64"})
+	io("java/io/Writer", "write", "([C)V", "jc_writer_write_chars", "void", "i64", "i32", "i32")
+	m[intKey("java/io/Writer", "write", "([C)V")].Extra = []string{"i32 0", "i32 -1"}
+	ioSelf("java/io/Writer", "append", "(Ljava/lang/CharSequence;)Ljava/io/Writer;", "jc_writer_append_seq", "void", "i64")
+	ioSelf("java/io/Writer", "append", "(Ljava/lang/CharSequence;II)Ljava/io/Writer;", "jc_writer_append_seq_range", "void", "i64", "i32", "i32")
+	ioSelf("java/io/Writer", "append", "(C)Ljava/io/Writer;", "jc_writer_append_char", "void", "i32")
+
+	// InputStream / OutputStream helpers.
+	io("java/io/InputStream", "markSupported", "()Z", "jc_is_markSupported", "i32")
+	io("java/io/InputStream", "mark", "(I)V", "jc_is_mark", "void", "i32")
+	io("java/io/InputStream", "reset", "()V", "jc_is_reset", "void")
+	io("java/io/InputStream", "readAllBytes", "()[B", "jc_is_read_all_bytes", "i64")
+	io("java/io/InputStream", "readNBytes", "(I)[B", "jc_is_read_nbytes", "i64", "i32")
+	io("java/io/InputStream", "readNBytes", "([BII)I", "jc_is_read_nbytes_arr", "i32", "i64", "i32", "i32")
+	io("java/io/InputStream", "skipNBytes", "(J)V", "jc_is_skipNBytes", "void", "i64")
+	io("java/io/InputStream", "transferTo", "(Ljava/io/OutputStream;)J", "jc_is_transferTo", "i64", "i64")
+
+	// Filter streams.
+	io("java/io/FilterInputStream", "<init>", "(Ljava/io/InputStream;)V", "jc_filter_in_init", "void", "i64")
+	io("java/io/FilterOutputStream", "<init>", "(Ljava/io/OutputStream;)V", "jc_filter_out_init", "void", "i64")
+	io("java/io/FilterReader", "<init>", "(Ljava/io/Reader;)V", "jc_filter_reader_init", "void", "i64")
+	io("java/io/FilterWriter", "<init>", "(Ljava/io/Writer;)V", "jc_writer_wrap", "void", "i64")
+	io("java/io/BufferedInputStream", "<init>", "(Ljava/io/InputStream;)V", "jc_buffered_in_init", "void", "i64")
+	io("java/io/BufferedInputStream", "<init>", "(Ljava/io/InputStream;I)V", "jc_buffered_in_init", "void", "i64", "i32")
+	io("java/io/BufferedOutputStream", "<init>", "(Ljava/io/OutputStream;)V", "jc_buffered_out_init", "void", "i64")
+	io("java/io/BufferedOutputStream", "<init>", "(Ljava/io/OutputStream;I)V", "jc_buffered_out_init", "void", "i64", "i32")
+	io("java/io/BufferedInputStream", "markSupported", "()Z", "jc_is_markSupported", "i32")
+	io("java/io/BufferedInputStream", "mark", "(I)V", "jc_is_mark", "void", "i32")
+	io("java/io/BufferedInputStream", "reset", "()V", "jc_is_reset", "void")
+
+	// Pushback streams/readers.
+	io("java/io/PushbackInputStream", "<init>", "(Ljava/io/InputStream;)V", "jc_pushback_in_init", "void", "i64", "i32")
+	m[intKey("java/io/PushbackInputStream", "<init>", "(Ljava/io/InputStream;)V")].Extra = []string{"i32 1"}
+	io("java/io/PushbackInputStream", "<init>", "(Ljava/io/InputStream;I)V", "jc_pushback_in_init", "void", "i64", "i32")
+	io("java/io/PushbackInputStream", "unread", "(I)V", "jc_pushback_in_unread1", "void", "i32")
+	io("java/io/PushbackInputStream", "unread", "([B)V", "jc_pushback_in_unread_arr", "void", "i64", "i32", "i32")
+	m[intKey("java/io/PushbackInputStream", "unread", "([B)V")].Extra = []string{"i32 0", "i32 -1"}
+	io("java/io/PushbackInputStream", "unread", "([BII)V", "jc_pushback_in_unread_arr", "void", "i64", "i32", "i32")
+	io("java/io/PushbackReader", "<init>", "(Ljava/io/Reader;)V", "jc_pushback_reader_init", "void", "i64", "i32")
+	m[intKey("java/io/PushbackReader", "<init>", "(Ljava/io/Reader;)V")].Extra = []string{"i32 1"}
+	io("java/io/PushbackReader", "<init>", "(Ljava/io/Reader;I)V", "jc_pushback_reader_init", "void", "i64", "i32")
+	io("java/io/PushbackReader", "unread", "(I)V", "jc_pushback_reader_unread1", "void", "i32")
+	io("java/io/PushbackReader", "unread", "([C)V", "jc_pushback_reader_unread_chars", "void", "i64", "i32", "i32")
+	m[intKey("java/io/PushbackReader", "unread", "([C)V")].Extra = []string{"i32 0", "i32 -1"}
+	io("java/io/PushbackReader", "unread", "([CII)V", "jc_pushback_reader_unread_chars", "void", "i64", "i32", "i32")
+
+	// SequenceInputStream.
+	io("java/io/SequenceInputStream", "<init>", "(Ljava/io/InputStream;Ljava/io/InputStream;)V", "jc_sequence_in_init2", "void", "i64", "i64")
+	io("java/io/SequenceInputStream", "<init>", "(Ljava/util/Enumeration;)V", "jc_sequence_in_init_enum", "void", "i64")
+
+	// Piped byte streams.
+	io("java/io/PipedInputStream", "<init>", "()V", "jc_piped_in_init", "void", "i32")
+	m[intKey("java/io/PipedInputStream", "<init>", "()V")].Extra = []string{"i32 1024"}
+	io("java/io/PipedInputStream", "<init>", "(I)V", "jc_piped_in_init", "void", "i32")
+	io("java/io/PipedInputStream", "<init>", "(Ljava/io/PipedOutputStream;)V", "jc_piped_in_init_out", "void", "i64", "i32")
+	m[intKey("java/io/PipedInputStream", "<init>", "(Ljava/io/PipedOutputStream;)V")].Extra = []string{"i32 1024"}
+	io("java/io/PipedInputStream", "<init>", "(Ljava/io/PipedOutputStream;I)V", "jc_piped_in_init_out", "void", "i64", "i32")
+	io("java/io/PipedInputStream", "connect", "(Ljava/io/PipedOutputStream;)V", "jc_piped_in_connect", "void", "i64")
+	io("java/io/PipedOutputStream", "<init>", "()V", "jc_piped_out_init", "void")
+	io("java/io/PipedOutputStream", "<init>", "(Ljava/io/PipedInputStream;)V", "jc_piped_out_init_in", "void", "i64")
+	io("java/io/PipedOutputStream", "connect", "(Ljava/io/PipedInputStream;)V", "jc_piped_out_connect", "void", "i64")
+
+	// Piped character streams.
+	io("java/io/PipedReader", "<init>", "()V", "jc_piped_reader_init", "void", "i32")
+	m[intKey("java/io/PipedReader", "<init>", "()V")].Extra = []string{"i32 1024"}
+	io("java/io/PipedReader", "<init>", "(I)V", "jc_piped_reader_init", "void", "i32")
+	io("java/io/PipedReader", "<init>", "(Ljava/io/PipedWriter;)V", "jc_piped_reader_init_writer", "void", "i64", "i32")
+	m[intKey("java/io/PipedReader", "<init>", "(Ljava/io/PipedWriter;)V")].Extra = []string{"i32 1024"}
+	io("java/io/PipedReader", "<init>", "(Ljava/io/PipedWriter;I)V", "jc_piped_reader_init_writer", "void", "i64", "i32")
+	io("java/io/PipedReader", "connect", "(Ljava/io/PipedWriter;)V", "jc_piped_reader_connect", "void", "i64")
+	io("java/io/PipedReader", "ready", "()Z", "jc_piped_reader_ready", "i32")
+	io("java/io/PipedWriter", "<init>", "()V", "jc_piped_writer_init", "void")
+	io("java/io/PipedWriter", "<init>", "(Ljava/io/PipedReader;)V", "jc_piped_writer_init_reader", "void", "i64")
+	io("java/io/PipedWriter", "connect", "(Ljava/io/PipedReader;)V", "jc_piped_writer_connect", "void", "i64")
+
+	// LineNumberReader.
+	io("java/io/LineNumberReader", "<init>", "(Ljava/io/Reader;)V", "jc_reader_wrap", "void", "i64")
+	io("java/io/LineNumberReader", "<init>", "(Ljava/io/Reader;I)V", "jc_reader_wrap_size", "void", "i64", "i32")
+	io("java/io/LineNumberReader", "getLineNumber", "()I", "jc_line_reader_getLineNumber", "i32")
+	io("java/io/LineNumberReader", "setLineNumber", "(I)V", "jc_line_reader_setLineNumber", "void", "i32")
+	io("java/io/BufferedReader", "<init>", "(Ljava/io/Reader;)V", "jc_reader_wrap", "void", "i64")
+	io("java/io/BufferedReader", "<init>", "(Ljava/io/Reader;I)V", "jc_reader_wrap_size", "void", "i64", "i32")
+	io("java/io/BufferedReader", "lines", "()Ljava/util/stream/Stream;", "jc_reader_lines", "i64")
+	m[intKey("java/io/BufferedReader", "lines", "()Ljava/util/stream/Stream;")].Requires = []string{"java/util/stream/Stream"}
+
+	// BufferedWriter / StringWriter / OutputStreamWriter.
+	io("java/io/BufferedWriter", "<init>", "(Ljava/io/Writer;)V", "jc_writer_wrap", "void", "i64")
+	io("java/io/BufferedWriter", "<init>", "(Ljava/io/Writer;I)V", "jc_writer_wrap_size", "void", "i64", "i32")
+	io("java/io/BufferedWriter", "newLine", "()V", "jc_writer_newLine", "void")
+	ioSelf("java/io/StringWriter", "append", "(Ljava/lang/CharSequence;)Ljava/io/StringWriter;", "jc_writer_append_seq", "void", "i64")
+	ioSelf("java/io/StringWriter", "append", "(Ljava/lang/CharSequence;II)Ljava/io/StringWriter;", "jc_writer_append_seq_range", "void", "i64", "i32", "i32")
+	ioSelf("java/io/StringWriter", "append", "(C)Ljava/io/StringWriter;", "jc_writer_append_char", "void", "i32")
+	io("java/io/StringWriter", "getBuffer", "()Ljava/lang/StringBuffer;", "jc_stringwriter_getBuffer", "i64")
+	io("java/io/OutputStreamWriter", "<init>", "(Ljava/io/OutputStream;)V", "jc_writer_stream_init", "void", "i64")
+	io("java/io/OutputStreamWriter", "<init>", "(Ljava/io/OutputStream;Ljava/lang/String;)V", "jc_writer_stream_init_charset", "void", "i64", "i64")
+	io("java/io/OutputStreamWriter", "<init>", "(Ljava/io/OutputStream;Ljava/nio/charset/Charset;)V", "jc_writer_stream_init_charset", "void", "i64", "i64")
+	io("java/io/OutputStreamWriter", "getEncoding", "()Ljava/lang/String;", "jc_reader_encoding", "i64")
+
+	// InputStreamReader / FileReader / FileWriter.
+	io("java/io/InputStreamReader", "<init>", "(Ljava/io/InputStream;Ljava/nio/charset/Charset;)V", "jc_reader_wrap_stream_charset", "void", "i64", "i64")
+	io("java/io/InputStreamReader", "getEncoding", "()Ljava/lang/String;", "jc_reader_encoding", "i64")
+	io("java/io/InputStreamReader", "<init>", "(Ljava/io/InputStream;Ljava/lang/String;)V", "jc_reader_wrap_stream_charset", "void", "i64", "i64")
+	io("java/io/FileReader", "<init>", "(Ljava/io/FileDescriptor;)V", "jc_reader_open_fd", "void", "i64")
+	io("java/io/FileReader", "<init>", "(Ljava/lang/String;Ljava/nio/charset/Charset;)V", "jc_reader_open_file_cs", "void", "i64", "i64")
+	io("java/io/FileReader", "<init>", "(Ljava/io/File;Ljava/nio/charset/Charset;)V", "jc_reader_open_file_obj_cs", "void", "i64", "i64")
+	io("java/io/FileWriter", "<init>", "(Ljava/io/FileDescriptor;)V", "jc_writer_fd_init", "void", "i64", "i32")
+	m[intKey("java/io/FileWriter", "<init>", "(Ljava/io/FileDescriptor;)V")].Extra = []string{"i32 0"}
+	io("java/io/FileWriter", "<init>", "(Ljava/lang/String;Ljava/nio/charset/Charset;)V", "jc_writer_file_init_cs0", "void", "i64", "i64")
+	io("java/io/FileWriter", "<init>", "(Ljava/lang/String;Ljava/nio/charset/Charset;Z)V", "jc_writer_file_init_cs", "void", "i64", "i64", "i32")
+	io("java/io/FileWriter", "<init>", "(Ljava/io/File;Ljava/nio/charset/Charset;)V", "jc_writer_file_init_obj_cs0", "void", "i64", "i64")
+	io("java/io/FileWriter", "<init>", "(Ljava/io/File;Ljava/nio/charset/Charset;Z)V", "jc_writer_file_init_obj_cs", "void", "i64", "i64", "i32")
+
+	// FileDescriptor and descriptor-based file streams.
+	add("java/io/FileDescriptor", "<init>", "()V", &Intrinsic{Sym: "jc_fd_init", Ret: "void", Params: []string{"i64"}, Instance: true})
+	io("java/io/FileDescriptor", "valid", "()Z", "jc_fd_valid", "i32")
+	io("java/io/FileDescriptor", "sync", "()V", "jc_fd_sync", "void")
+	io("java/io/FileInputStream", "<init>", "(Ljava/io/FileDescriptor;)V", "jc_is_init_fd", "void", "i64")
+	io("java/io/FileInputStream", "getFD", "()Ljava/io/FileDescriptor;", "jc_is_getFD", "i64")
+	io("java/io/FileOutputStream", "<init>", "(Ljava/io/FileDescriptor;)V", "jc_os_init_fd", "void", "i64")
+	io("java/io/FileOutputStream", "getFD", "()Ljava/io/FileDescriptor;", "jc_os_getFD", "i64")
+
+	// StreamTokenizer.
+	io("java/io/StreamTokenizer", "<init>", "(Ljava/io/InputStream;)V", "jc_st_init_stream", "void", "i64")
+	io("java/io/StreamTokenizer", "<init>", "(Ljava/io/Reader;)V", "jc_st_init_reader", "void", "i64")
+	io("java/io/StreamTokenizer", "resetSyntax", "()V", "jc_st_resetSyntax", "void")
+	io("java/io/StreamTokenizer", "wordChars", "(II)V", "jc_st_wordChars", "void", "i32", "i32")
+	io("java/io/StreamTokenizer", "whitespaceChars", "(II)V", "jc_st_whitespaceChars", "void", "i32", "i32")
+	io("java/io/StreamTokenizer", "ordinaryChars", "(II)V", "jc_st_ordinaryChars", "void", "i32", "i32")
+	io("java/io/StreamTokenizer", "ordinaryChar", "(I)V", "jc_st_ordinaryChar", "void", "i32")
+	io("java/io/StreamTokenizer", "commentChar", "(I)V", "jc_st_commentChar", "void", "i32")
+	io("java/io/StreamTokenizer", "quoteChar", "(I)V", "jc_st_quoteChar", "void", "i32")
+	io("java/io/StreamTokenizer", "parseNumbers", "()V", "jc_st_parseNumbers", "void")
+	io("java/io/StreamTokenizer", "eolIsSignificant", "(Z)V", "jc_st_eolIsSignificant", "void", "i32")
+	io("java/io/StreamTokenizer", "slashStarComments", "(Z)V", "jc_st_slashStarComments", "void", "i32")
+	io("java/io/StreamTokenizer", "slashSlashComments", "(Z)V", "jc_st_slashSlashComments", "void", "i32")
+	io("java/io/StreamTokenizer", "lowerCaseMode", "(Z)V", "jc_st_lowerCaseMode", "void", "i32")
+	io("java/io/StreamTokenizer", "nextToken", "()I", "jc_st_nextToken", "i32")
+	io("java/io/StreamTokenizer", "pushBack", "()V", "jc_st_pushBack", "void")
+	io("java/io/StreamTokenizer", "lineno", "()I", "jc_st_lineno", "i32")
+	io("java/io/StreamTokenizer", "toString", "()Ljava/lang/String;", "jc_st_toString", "i64")
+
+	// System.console and Console APIs.
+	add("java/lang/System", "console", "()Ljava/io/Console;", &Intrinsic{Sym: "jc_system_console", Ret: "i64",
+		Requires: []string{"java/io/Console", "java/io/InputStream", "java/io/InputStreamReader", "java/io/PrintWriter", "java/io/PrintStream"}})
+	io("java/io/Console", "writer", "()Ljava/io/PrintWriter;", "jc_console_writer", "i64")
+	io("java/io/Console", "reader", "()Ljava/io/Reader;", "jc_console_reader", "i64")
+	ioSelf("java/io/Console", "format", "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/io/Console;", "jc_console_format", "i64", "i64", "i64")
+	ioSelf("java/io/Console", "printf", "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/io/Console;", "jc_console_printf", "i64", "i64", "i64")
+	io("java/io/Console", "readLine", "()Ljava/lang/String;", "jc_console_readLine", "i64")
+	io("java/io/Console", "readLine", "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;", "jc_console_readLine_prompt", "i64", "i64", "i64")
+	io("java/io/Console", "readPassword", "()[C", "jc_console_readPassword", "i64")
+	io("java/io/Console", "readPassword", "(Ljava/lang/String;[Ljava/lang/Object;)[C", "jc_console_readPassword_prompt", "i64", "i64", "i64")
+	io("java/io/Console", "flush", "()V", "jc_console_flush", "void")
+	io("java/io/Console", "charset", "()Ljava/nio/charset/Charset;", "jc_console_charset", "i64")
 
 	// Text formatting and system properties
 	add(str, "format", "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;", &Intrinsic{Sym: "jc_format", Ret: "i64", Params: []string{"i64", "i64"}})

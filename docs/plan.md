@@ -30,7 +30,8 @@ fallback that makes 100% coverage achievable.
 | Threads, monitors, `wait`/`notify` | done (W2: pthreads + monitor table, thread-aware GC) |
 | Shutdown hooks and uncaught handlers | done (W2: `Runtime.add/removeShutdownHook`, hooks on `System.exit` and normal exit, default/per-thread uncaught exception handlers) |
 | References and finalization | done (W2: `WeakReference`/`SoftReference`/`PhantomReference`, `ReferenceQueue` on Boehm links, `finalize()` override dispatch, `System.gc`/`runFinalization`) |
-| File/stdio I/O, `System.in`, `PrintWriter` | done (W3: `java.io.File`, streams, text/byte I/O) |
+| File/stdio I/O, `System.in`, `PrintWriter` | done (W3: `java.io.File`, streams, text/byte I/O, `FileDescriptor`, `Console`) |
+| Stream/reader breadth | done (W3: piped streams/readers/writers, pushback, `SequenceInputStream`, `LineNumberReader`, `StreamTokenizer`, filter streams, buffered/string/data complete APIs, `PrintStream`/`PrintWriter`/`Reader`/`Writer` complete surfaces) |
 | `String.format`/`printf` | done (W4 starter: `Formatter` subset) |
 | Collections breadth, `Optional`, text APIs | done (W4: list/map/set/deque views, `Collections` utilities, `TreeMap`/`TreeSet`/`LinkedList`/`ArrayDeque`, `String.split/matches/replaceAll/join`, `StringBuilder` editing, `Arrays.asList/toString/copyOf`, boxed compares) |
 | Big-number arithmetic | done (W4: `BigInteger` add/subtract/multiply/divide/remainder/mod, `BigDecimal` add/subtract/multiply/divide, `setScale`, rounding modes) |

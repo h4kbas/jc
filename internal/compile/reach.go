@@ -204,6 +204,14 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							addImpls("call", "()Ljava/lang/Object;")
 							w.mustClass("java/util/concurrent/Callable")
 						}
+						if intr.Sym == "jc_os_write_arr" {
+							addImpls("write", "(I)V")
+						}
+						if intr.Sym == "jc_sequence_in_init_enum" {
+							addImpls("hasMoreElements", "()Z")
+							addImpls("nextElement", "()Ljava/lang/Object;")
+							w.mustClass("java/util/Enumeration")
+						}
 						if intr.Sym == "jc_exec_execute" || intr.Sym == "jc_exec_submit_runnable" {
 							addImpls("run", "()V")
 							w.mustClass("java/lang/Runnable")
