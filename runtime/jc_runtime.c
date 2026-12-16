@@ -89,6 +89,7 @@ typedef struct jc_frame {
   int32_t armed; /* a setjmp target exists for this frame */
   const char *cls;
   const char *method;
+  const char *file;
 } jc_frame;
 
 static _Thread_local jc_frame *g_frames;
@@ -107,6 +108,7 @@ void *jc_frame_push(void) {
   f->armed = 0;
   f->cls = NULL;
   f->method = NULL;
+  f->file = NULL;
   g_frames = f;
   return f;
 }
@@ -121,6 +123,11 @@ void jc_frame_meta(const char *cls, const char *method) {
   g_frames->method = method;
 }
 
+void jc_frame_source(const char *file) {
+  if (g_frames == NULL) return;
+  g_frames->file = file;
+}
+
 void jc_set_pc_line(int32_t pc, int32_t line) {
   if (g_frames) {
     g_frames->pc = pc;
@@ -129,7 +136,7 @@ void jc_set_pc_line(int32_t pc, int32_t line) {
 }
 
 /* StackTraceElement layout: +8 class, +16 method, +24 file, +32 line. */
-static int64_t ste_new(const char *cls, const char *method, int32_t line) {
+static int64_t ste_new(const char *cls, const char *method, const char *source, int32_t line) {
   jc_class *k = jc_class_for_name("java/lang/StackTraceElement");
   jc_object *o = (jc_object *)jc_alloc(k);
   char buf[256];
@@ -144,12 +151,16 @@ static int64_t ste_new(const char *cls, const char *method, int32_t line) {
   int64_t name = (int64_t)(intptr_t)jc_string_from_utf8(buf, n);
   char file[256];
   int32_t fn = 0;
-  const char *end = base + strlen(base);
-  const char *dollar = strchr(base, '$');
-  if (dollar != NULL && dollar > base) end = dollar;
-  for (const char *p = base; p < end && fn < 200; p++) file[fn++] = *p;
-  const char *suffix = ".java";
-  for (int32_t i = 0; suffix[i] && fn < 250; i++) file[fn++] = suffix[i];
+  if (source != NULL && source[0] != 0) {
+    for (const char *p = source; *p != 0 && fn < 250; p++) file[fn++] = *p;
+  } else {
+    const char *end = base + strlen(base);
+    const char *dollar = strchr(base, '$');
+    if (dollar != NULL && dollar > base) end = dollar;
+    for (const char *p = base; p < end && fn < 200; p++) file[fn++] = *p;
+    const char *suffix = ".java";
+    for (int32_t i = 0; suffix[i] && fn < 250; i++) file[fn++] = suffix[i];
+  }
   int64_t fname = (int64_t)(intptr_t)jc_string_from_utf8(file, fn);
   int64_t mname = (int64_t)(intptr_t)jc_string_from_utf8(method ? method : "?", (int32_t)strlen(method ? method : "?"));
   *(int64_t *)((char *)o + 8) = name;
@@ -193,7 +204,7 @@ static int64_t build_trace_array(int64_t obj) {
     if (f->cls == NULL) continue;
     if (skipping && frame_is_throwable_internal(f, exc)) continue;
     skipping = 0;
-    int64_t e = ste_new(f->cls, f->method, f->line);
+    int64_t e = ste_new(f->cls, f->method, f->file, f->line);
     *(int64_t *)(a->data + (size_t)i * 8) = e;
     i++;
   }

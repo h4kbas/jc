@@ -1009,6 +1009,7 @@ void jc_print_stack_trace(int64_t obj);
 void *jc_frame_push(void);
 void jc_frame_arm(void);
 void jc_frame_meta(const char *cls, const char *method);
+void jc_frame_source(const char *file);
 void jc_set_pc_line(int32_t pc, int32_t line);
 void jc_enable_traces(void);
 int64_t jc_throwable_getStackTrace(int64_t o);

@@ -530,6 +530,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_pending", "i64", nil},
 		{"jc_take_pending", "i64", nil},
 		{"jc_frame_meta", "void", []string{"ptr", "ptr"}},
+		{"jc_frame_source", "void", []string{"ptr"}},
 		{"jc_frame_arm", "void", nil},
 		{"jc_set_pc_line", "void", []string{"i32", "i32"}},
 		{"jc_enable_traces", "void", nil},
