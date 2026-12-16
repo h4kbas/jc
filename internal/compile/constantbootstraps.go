@@ -33,6 +33,10 @@ type constantBootstrapPlan struct {
 	Name       string
 	Desc       string
 	StaticKind string
+	// VarHandle constants: ClassA is the declaring/array class and ClassB
+	// is the field type class for fieldVarHandle.
+	ClassA string
+	ClassB string
 	// explicitCast / invoke static arguments
 	Args       []uint16
 	HandleKind uint8
@@ -149,6 +153,33 @@ func (w *World) findStaticFinalField(owner, name, desc string) (string, error) {
 	return "", fmt.Errorf("no static final field %s.%s:%s", owner, name, desc)
 }
 
+// bootstrapClassConstName maps a CONSTANT_Class name from a bootstrap argument
+// to the compiler's class-table key (primitive Class constants use one-letter
+// descriptors such as "I").
+func bootstrapClassConstName(name string) string {
+	switch name {
+	case "Z":
+		return "boolean"
+	case "B":
+		return "byte"
+	case "C":
+		return "char"
+	case "S":
+		return "short"
+	case "I":
+		return "int"
+	case "J":
+		return "long"
+	case "F":
+		return "float"
+	case "D":
+		return "double"
+	case "V":
+		return "void"
+	}
+	return name
+}
+
 // planConstantBootstrap validates a ConstantBootstraps site and resolves the
 // class/field references it needs.
 func (w *World) planConstantBootstrap(cf *classfile.Class, idx uint16) (*constantBootstrapPlan, error) {
@@ -258,8 +289,43 @@ func (w *World) planConstantBootstrap(cf *classfile.Class, idx uint16) (*constan
 		}
 		plan.Args = site.BsmArgs[1:]
 		plan.HandleKind, plan.HandleOwn, plan.HandleName, plan.HandleDesc = kind, owner, name, desc
-	case "fieldVarHandle", "staticFieldVarHandle", "arrayVarHandle":
-		return nil, fmt.Errorf("ConstantBootstraps.%s %s: VarHandle constants are not supported", site.BsmName, label)
+	case "fieldVarHandle", "staticFieldVarHandle":
+		if len(site.BsmArgs) != 2 {
+			return nil, fmt.Errorf("ConstantBootstraps.%s %s: expected 2 bootstrap arguments, got %d", site.BsmName, label, len(site.BsmArgs))
+		}
+		if cf.Pool.Tag(site.BsmArgs[0]) != classfile.TagClass || cf.Pool.Tag(site.BsmArgs[1]) != classfile.TagClass {
+			return nil, fmt.Errorf("ConstantBootstraps.%s %s: declaring class and field type must be class constants", site.BsmName, label)
+		}
+		if site.Type.Kind != classfile.Object || site.Type.Name != "java/lang/invoke/VarHandle" {
+			return nil, fmt.Errorf("ConstantBootstraps.%s %s: type must be java.lang.invoke.VarHandle", site.BsmName, label)
+		}
+		if site.Name == "" {
+			return nil, fmt.Errorf("ConstantBootstraps.%s %s: empty field name", site.BsmName, label)
+		}
+		plan.ClassA = bootstrapClassConstName(cf.Pool.ClassName(site.BsmArgs[0]))
+		plan.ClassB = bootstrapClassConstName(cf.Pool.ClassName(site.BsmArgs[1]))
+		if plan.ClassA == "" || plan.ClassB == "" {
+			return nil, fmt.Errorf("ConstantBootstraps.%s %s: missing class bootstrap argument", site.BsmName, label)
+		}
+		w.mustClass(plan.ClassA)
+		w.mustClass(plan.ClassB)
+		w.mustClass("java/lang/invoke/VarHandle")
+	case "arrayVarHandle":
+		if len(site.BsmArgs) != 1 {
+			return nil, fmt.Errorf("ConstantBootstraps.%s %s: expected 1 bootstrap argument, got %d", site.BsmName, label, len(site.BsmArgs))
+		}
+		if cf.Pool.Tag(site.BsmArgs[0]) != classfile.TagClass {
+			return nil, fmt.Errorf("ConstantBootstraps.arrayVarHandle %s: array class argument is not a class", label)
+		}
+		if site.Type.Kind != classfile.Object || site.Type.Name != "java/lang/invoke/VarHandle" {
+			return nil, fmt.Errorf("ConstantBootstraps.arrayVarHandle %s: type must be java.lang.invoke.VarHandle", label)
+		}
+		plan.ClassA = bootstrapClassConstName(cf.Pool.ClassName(site.BsmArgs[0]))
+		if plan.ClassA == "" {
+			return nil, fmt.Errorf("ConstantBootstraps.arrayVarHandle %s: missing array class", label)
+		}
+		w.mustClass(plan.ClassA)
+		w.mustClass("java/lang/invoke/VarHandle")
 	default:
 		return nil, fmt.Errorf("unsupported ConstantBootstraps method %s", site.BsmName)
 	}
@@ -271,6 +337,15 @@ func (w *World) planConstantBootstrap(cf *classfile.Class, idx uint16) (*constan
 func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 	if strings.HasPrefix(kind, "lit_") {
 		return kind[4:], nil
+	}
+	if strings.HasPrefix(kind, "xml_str_") {
+		return l.callRet("i64", "jc_xml_const_string", llvm.Arg{Type: "i32", Val: kind[8:]}), nil
+	}
+	if strings.HasPrefix(kind, "xml_qname_") {
+		return l.callRet("i64", "jc_xml_qname_const", llvm.Arg{Type: "i32", Val: kind[10:]}), nil
+	}
+	if strings.HasPrefix(kind, "xml_qname_") {
+		return l.callRet("i64", "jc_xml_qname_const", llvm.Arg{Type: "i32", Val: kind[10:]}), nil
 	}
 	if strings.HasPrefix(kind, "an_") {
 		return l.callRet("i64", "jc_jattr_name_const", llvm.Arg{Type: "i32", Val: kind[3:]}), nil
@@ -296,8 +371,8 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 	if strings.HasPrefix(kind, "category_") {
 		return l.callRet("i64", "jc_locale_category", llvm.Arg{Type: "i32", Val: kind[9:]}), nil
 	}
-	if strings.HasPrefix(kind, "lit_") {
-		return kind[4:], nil
+	if strings.HasPrefix(kind, "xml_str_") {
+		return l.callRet("i64", "jc_xml_const_string", llvm.Arg{Type: "i32", Val: kind[8:]}), nil
 	}
 	if kind == "rb_fmt_class" {
 		return l.callRet("i64", "jc_rb_format_class"), nil
@@ -429,6 +504,18 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 			llvm.Arg{Type: "i64", Val: "31556889864403199"}, llvm.Arg{Type: "i64", Val: "999999999"}), nil
 	case "zone_short_ids":
 		return l.callRet("i64", "jc_zone_short_ids"), nil
+	}
+	if kind == "str_ci_cmp" {
+		if l.w.ClassRef("java/lang/String$CaseInsensitiveComparator") == nil {
+			l.w.mustClass("java/lang/String$CaseInsensitiveComparator")
+		}
+		return l.callRet("i64", "jc_string_ci_comparator"), nil
+	}
+	if strings.HasPrefix(kind, "normform_") {
+		if l.w.ClassRef("java/text/Normalizer$Form") == nil {
+			l.w.mustClass("java/text/Normalizer$Form")
+		}
+		return l.callRet("i64", "jc_normalizer_form", llvm.Arg{Type: "i32", Val: kind[9:]}), nil
 	}
 	if strings.HasPrefix(kind, "fsenum_") {
 		return l.callRet("i64", "jc_fs_enum", llvm.Arg{Type: "i32", Val: kind[7:]}), nil
@@ -845,6 +932,31 @@ func (l *lowerer) emitConstantBootstrap(plan *constantBootstrapPlan) (string, er
 		return l.convertValueExact(typ, site.Type, val)
 	case "invoke":
 		return l.emitBootstrapInvoke(plan)
+	case "fieldVarHandle", "staticFieldVarHandle":
+		if l.w.ClassRef(plan.ClassA) == nil {
+			return "", fmt.Errorf("class %s", plan.ClassA)
+		}
+		if l.w.ClassRef(plan.ClassB) == nil {
+			return "", fmt.Errorf("class %s", plan.ClassB)
+		}
+		id := l.w.StrID(site.Name)
+		name := l.b.Load("i64", fmt.Sprintf("@str.%d", id))
+		isStatic := "0"
+		if site.BsmName == "staticFieldVarHandle" {
+			isStatic = "1"
+		}
+		return l.callRet("i64", "jc_varhandle_new_field",
+			llvm.Arg{Type: "i64", Val: "0"},
+			llvm.Arg{Type: "i64", Val: l.fromPtr(l.b.GlobalAddr("%jc_class", classSym(plan.ClassA)))},
+			llvm.Arg{Type: "i64", Val: name},
+			llvm.Arg{Type: "i64", Val: l.fromPtr(l.b.GlobalAddr("%jc_class", classSym(plan.ClassB)))},
+			llvm.Arg{Type: "i32", Val: isStatic}), nil
+	case "arrayVarHandle":
+		if l.w.ClassRef(plan.ClassA) == nil {
+			return "", fmt.Errorf("class %s", plan.ClassA)
+		}
+		return l.callRet("i64", "jc_varhandle_new_array",
+			llvm.Arg{Type: "i64", Val: l.fromPtr(l.b.GlobalAddr("%jc_class", classSym(plan.ClassA)))}), nil
 	}
 	return "", fmt.Errorf("unsupported ConstantBootstraps method %s", site.BsmName)
 }
