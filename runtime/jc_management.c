@@ -126,7 +126,10 @@ int64_t jc_mgmt_lock_from(int64_t cd);
 int64_t jc_mgmt_monitor_from(int64_t cd);
 int64_t jc_mgmt_lock_toString(int64_t s);
 int64_t jc_mgmt_pool_collectionUsage(int64_t s);
+int64_t jc_mgmt_cd_compositeType(int64_t s);
 static int64_t om_simple_type(int32_t i);
+static int64_t om_usage_type(void);
+static int64_t om_mni_type(void);
 static void jc_mgmt_check_usage_notifications(void);
 
 /* Open MBean composite data types */
@@ -164,45 +167,132 @@ static int32_t om_key_index(mgmt_opentype *t, int64_t key) {
   for (int32_t i = 0; i < t->n; i++) if (jc_str_equals(t->keys[i], key)) return i;
   return -1;
 }
+static int32_t om_str_empty(int64_t s) {
+  if (!s) return 1;
+  return jc_str_length(jc_str_trim(s)) == 0;
+}
+static int32_t om_type_matches(mgmt_opentype *want, mgmt_opentype *have) {
+  if (!want || !have || want->kind != have->kind) return 0;
+  if (want->kind == 0) return want->simple == have->simple;
+  for (int32_t i = 0; i < want->n; i++) {
+    int32_t j = om_key_index(have, want->keys[i]);
+    if (j < 0) return 0;
+    if (!om_type_matches(om_type(want->types[i]), om_type(have->types[j]))) return 0;
+  }
+  return 1;
+}
+static int32_t om_type_assignable(mgmt_opentype *base, mgmt_opentype *other) {
+  if (!base || !other || base->kind != other->kind) return 0;
+  if (base->kind == 0) return base->simple == other->simple;
+  if (!jc_str_equals(base->type_name, other->type_name)) return 0;
+  for (int32_t i = 0; i < base->n; i++) {
+    int32_t j = om_key_index(other, base->keys[i]);
+    if (j < 0) return 0;
+    if (!om_type_assignable(om_type(base->types[i]), om_type(other->types[j]))) return 0;
+  }
+  return 1;
+}
+static int32_t om_cd_matches_ct(int64_t cd, int64_t expected_ct) {
+  if (!cd) return 0;
+  int64_t actual_ct = jc_mgmt_cd_compositeType(cd);
+  mgmt_opentype *want = om_type(expected_ct), *have = om_type(actual_ct);
+  if (!want || !have || want->kind != 1 || have->kind != 1) return 0;
+  return om_type_matches(want, have);
+}
 void jc_mgmt_compositetype_init(int64_t s, int64_t type_name, int64_t desc, int64_t names, int64_t descs, int64_t types) {
   if (!s) jc_throw_null();
-  if (!type_name || !desc || !names || !descs || !types) jc_throw_null();
-  int32_t n = mgmt_alen(names);
-  if (mgmt_alen(descs) != n || mgmt_alen(types) != n) {
-    mgmt_throw("javax/management/openmbean/OpenDataException", "item arrays have different lengths");
+  if (om_str_empty(type_name)) {
+    mgmt_throw("java/lang/IllegalArgumentException", "Argument typeName cannot be null or empty");
     return;
   }
+  if (om_str_empty(desc)) {
+    mgmt_throw("java/lang/IllegalArgumentException", "Argument description cannot be null or empty");
+    return;
+  }
+  if (!names || mgmt_alen(names) == 0) {
+    mgmt_throw("java/lang/IllegalArgumentException", "Argument itemNames[] cannot be null or empty.");
+    return;
+  }
+  if (!descs || mgmt_alen(descs) == 0) {
+    mgmt_throw("java/lang/IllegalArgumentException", "Argument itemDescriptions[] cannot be null or empty.");
+    return;
+  }
+  if (!types || mgmt_alen(types) == 0) {
+    mgmt_throw("java/lang/IllegalArgumentException", "Argument itemTypes[] cannot be null or empty.");
+    return;
+  }
+  int32_t nn = mgmt_alen(names), nd = mgmt_alen(descs), nt = mgmt_alen(types);
+  for (int32_t i = 0; i < nn; i++) if (!mgmt_aget(names, i)) {
+    char msg[128]; snprintf(msg, sizeof msg, "Argument's element itemNames[%d] cannot be null.", i);
+    mgmt_throw("java/lang/IllegalArgumentException", msg); return;
+  }
+  for (int32_t i = 0; i < nd; i++) if (!mgmt_aget(descs, i)) {
+    char msg[128]; snprintf(msg, sizeof msg, "Argument's element itemDescriptions[%d] cannot be null.", i);
+    mgmt_throw("java/lang/IllegalArgumentException", msg); return;
+  }
+  for (int32_t i = 0; i < nt; i++) if (!mgmt_aget(types, i)) {
+    char msg[128]; snprintf(msg, sizeof msg, "Argument's element itemTypes[%d] cannot be null.", i);
+    mgmt_throw("java/lang/IllegalArgumentException", msg); return;
+  }
+  for (int32_t i = 0; i < nn; i++) if (om_str_empty(mgmt_aget(names, i))) {
+    char msg[128]; snprintf(msg, sizeof msg, "Argument's element itemNames[%d] cannot be an empty string.", i);
+    mgmt_throw("java/lang/IllegalArgumentException", msg); return;
+  }
+  for (int32_t i = 0; i < nd; i++) if (om_str_empty(mgmt_aget(descs, i))) {
+    char msg[128]; snprintf(msg, sizeof msg, "Argument's element itemDescriptions[%d] cannot be an empty string.", i);
+    mgmt_throw("java/lang/IllegalArgumentException", msg); return;
+  }
+  if (nn != nd || nn != nt) {
+    char msg[256];
+    snprintf(msg, sizeof msg, "Array arguments itemNames[], itemDescriptions[] and itemTypes[] should be of same length (got %d, %d and %d).", nn, nd, nt);
+    mgmt_throw("java/lang/IllegalArgumentException", msg); return;
+  }
+  int32_t n = nn;
   mgmt_opentype *t = (mgmt_opentype *)mgmt_salloc(s, sizeof(mgmt_opentype));
-  t->kind = 1; t->simple = -1; t->type_name = type_name; t->desc = desc;
+  t->kind = 1; t->simple = -1; t->type_name = jc_str_trim(type_name); t->desc = jc_str_trim(desc);
   t->class_name = mgmt_str("javax.management.openmbean.CompositeData"); t->n = n;
   t->keys = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)(n > 0 ? n : 1));
   t->key_descs = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)(n > 0 ? n : 1));
   t->types = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)(n > 0 ? n : 1));
   for (int32_t i = 0; i < n; i++) {
-    t->keys[i] = mgmt_aget(names, i);
-    t->key_descs[i] = mgmt_aget(descs, i);
+    t->keys[i] = jc_str_trim(mgmt_aget(names, i));
+    t->key_descs[i] = jc_str_trim(mgmt_aget(descs, i));
     t->types[i] = mgmt_aget(types, i);
-    if (!t->keys[i]) { mgmt_throw("javax/management/openmbean/OpenDataException", "item name is null"); return; }
     for (int32_t j = 0; j < i; j++) if (jc_str_equals(t->keys[j], t->keys[i])) {
-      mgmt_throw("javax/management/openmbean/OpenDataException", "duplicate item name"); return;
+      char msg[160];
+      snprintf(msg, sizeof msg, "Argument's element itemNames[%d]=\"%s\" duplicates a previous item names.", i, mgmt_utf8(mgmt_aget(names, i)));
+      mgmt_throw("javax/management/openmbean/OpenDataException", msg); return;
     }
   }
+  for (int32_t i = 1; i < n; i++) {
+    int64_t k = t->keys[i], d = t->key_descs[i], ty = t->types[i];
+    int32_t j = i - 1;
+    while (j >= 0 && jc_str_compareTo(t->keys[j], k) > 0) {
+      t->keys[j + 1] = t->keys[j]; t->key_descs[j + 1] = t->key_descs[j]; t->types[j + 1] = t->types[j]; j--;
+    }
+    t->keys[j + 1] = k; t->key_descs[j + 1] = d; t->types[j + 1] = ty;
+  }
 }
-int32_t jc_mgmt_compositetype_containsKey(int64_t s, int64_t key) { return om_key_index(om_type(s), key) >= 0; }
+int32_t jc_mgmt_compositetype_containsKey(int64_t s, int64_t key) {
+  if (!key) return 0;
+  return om_key_index(om_type(s), key) >= 0;
+}
 int64_t jc_mgmt_compositetype_itemDesc(int64_t s, int64_t key) {
   mgmt_opentype *t = om_type(s); int32_t i = om_key_index(t, key);
-  if (i < 0) { mgmt_throw("java/lang/IllegalArgumentException", "itemName is not a valid item name"); return 0; }
+  if (i < 0) return 0;
   return t->key_descs[i];
 }
 int64_t jc_mgmt_compositetype_itemType(int64_t s, int64_t key) {
   mgmt_opentype *t = om_type(s); int32_t i = om_key_index(t, key);
-  if (i < 0) { mgmt_throw("java/lang/IllegalArgumentException", "itemName is not a valid item name"); return 0; }
+  if (i < 0) return 0;
   return t->types[i];
 }
 int64_t jc_mgmt_compositetype_keySet(int64_t s) {
-  mgmt_opentype *t = om_type(s); int64_t set = mgmt_set_new();
-  if (t && t->kind == 1) for (int32_t i = 0; i < t->n; i++) jc_set_add(set, t->keys[i]);
-  return set;
+  mgmt_opentype *t = om_type(s);
+  int64_t set = mgmt_obj("java/util/TreeSet");
+  if (set) jc_treeset_init(set);
+  if (t && t->kind == 1) for (int32_t i = 0; i < t->n; i++) jc_treeset_add(set, t->keys[i]);
+  return jc_collections_unmodifiable_set(set);
 }
 int64_t jc_mgmt_opentype_className(int64_t s) { mgmt_opentype *t = om_type(s); return t ? t->class_name : mgmt_str(""); }
 int64_t jc_mgmt_opentype_typeName(int64_t s) { mgmt_opentype *t = om_type(s); return t ? t->type_name : mgmt_str(""); }
@@ -210,11 +300,11 @@ int64_t jc_mgmt_opentype_desc(int64_t s) { mgmt_opentype *t = om_type(s); return
 int32_t jc_mgmt_opentype_isArray(int64_t s) { (void)s; return 0; }
 int32_t jc_mgmt_opentype_isValue(int64_t s, int64_t v) {
   mgmt_opentype *t = om_type(s); if (!t) return 0;
+  if (!v) return 0;
   if (t->kind == 0) {
-    if (t->simple == 0) return v == 0;
-    if (!v) return 0;
     const char *vn = mgmt_class_c(v);
     switch (t->simple) {
+      case 0: return !strcmp(vn, "java/lang/Void");
       case 1: return !strcmp(vn, "java/lang/Boolean");
       case 2: return !strcmp(vn, "java/lang/Character");
       case 3: return !strcmp(vn, "java/lang/Byte");
@@ -231,11 +321,8 @@ int32_t jc_mgmt_opentype_isValue(int64_t s, int64_t v) {
     }
     return 0;
   }
-  if (!v) return 0;
-  const char *vn = mgmt_class_c(v);
-  if (!strcmp(vn, "javax/management/openmbean/CompositeDataSupport") || !strcmp(vn, "com/sun/management/GcInfo")) return 1;
-  jc_class *iface = jc_class_for_name("javax/management/openmbean/CompositeData");
-  return iface ? jc_instanceof(v, iface) : 0;
+  int64_t actual_ct = jc_mgmt_cd_compositeType(v);
+  return om_type_assignable(t, om_type(actual_ct));
 }
 int32_t jc_mgmt_opentype_equals(int64_t a, int64_t b) {
   if (a == b) return 1;
@@ -251,9 +338,16 @@ int32_t jc_mgmt_opentype_equals(int64_t a, int64_t b) {
 }
 int32_t jc_mgmt_opentype_hashCode(int64_t s) {
   mgmt_opentype *t = om_type(s); if (!t) return 0;
-  int32_t h = jc_str_hashCode(t->type_name) * 31 + t->kind;
-  for (int32_t i = 0; i < t->n; i++) h = h * 31 + jc_str_hashCode(t->keys[i]);
-  return h;
+  uint32_t h;
+  if (t->kind == 0) h = (uint32_t)jc_str_hashCode(t->class_name);
+  else {
+    h = (uint32_t)jc_str_hashCode(t->type_name);
+    for (int32_t i = 0; i < t->n; i++) {
+      h += (uint32_t)jc_str_hashCode(t->keys[i]);
+      h += (uint32_t)jc_mgmt_opentype_hashCode(t->types[i]);
+    }
+  }
+  return (int32_t)h;
 }
 static int64_t om_opentype_string(int64_t s);
 int64_t jc_mgmt_opentype_toString(int64_t s) {
@@ -283,52 +377,171 @@ static int32_t om_cd_find(mgmt_cd *d, int64_t key) {
   return -1;
 }
 void jc_mgmt_cdsupport_init_arrays(int64_t s, int64_t ct, int64_t names, int64_t vals) {
-  if (!s || !ct || !names || !vals) jc_throw_null();
-  int32_t n = mgmt_alen(names);
-  if (mgmt_alen(vals) != n) { mgmt_throw("javax/management/openmbean/OpenDataException", "array lengths differ"); return; }
-  mgmt_cd *d = (mgmt_cd *)mgmt_salloc(s, sizeof(mgmt_cd)); d->type = ct; d->n = n;
-  d->keys = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)(n > 0 ? n : 1));
-  d->vals = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)(n > 0 ? n : 1));
-  mgmt_opentype *t = om_type(ct);
+  if (!s) jc_throw_null();
+  if (!names || !vals) {
+    mgmt_throw("java/lang/IllegalArgumentException", "Null itemNames or itemValues");
+    return;
+  }
+  int32_t nn = mgmt_alen(names), nv = mgmt_alen(vals);
+  if (nn == 0 || nv == 0) {
+    mgmt_throw("java/lang/IllegalArgumentException", "Empty itemNames or itemValues");
+    return;
+  }
+  if (nn != nv) {
+    char msg[128];
+    snprintf(msg, sizeof msg, "Different lengths: itemNames[%d], itemValues[%d]", nn, nv);
+    mgmt_throw("java/lang/IllegalArgumentException", msg);
+    return;
+  }
+  int32_t n = nn;
+  int64_t *ks = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)n);
+  int64_t *vs = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)n);
   for (int32_t i = 0; i < n; i++) {
-    d->keys[i] = mgmt_aget(names, i); d->vals[i] = mgmt_aget(vals, i);
-    if (!d->keys[i]) { mgmt_throw("javax/management/openmbean/OpenDataException", "null item name"); return; }
-    if (t && t->kind == 1 && om_key_index(t, d->keys[i]) < 0) {
-      mgmt_throw("javax/management/openmbean/OpenDataException", "item name not in CompositeType"); return;
+    int64_t k = mgmt_aget(names, i);
+    if (!k || jc_str_length(k) == 0) {
+      mgmt_throw("java/lang/IllegalArgumentException", "Null or empty item name");
+      return;
     }
-    for (int32_t j = 0; j < i; j++) if (jc_str_equals(d->keys[j], d->keys[i])) {
-      mgmt_throw("javax/management/openmbean/OpenDataException", "duplicate item name"); return;
+    for (int32_t j = 0; j < i; j++) if (jc_str_equals(ks[j], k)) {
+      char msg[256];
+      snprintf(msg, sizeof msg, "Duplicate item name %s", mgmt_utf8(k));
+      mgmt_throw("javax/management/openmbean/OpenDataException", msg);
+      return;
+    }
+    ks[i] = k;
+    vs[i] = mgmt_aget(vals, i);
+  }
+  for (int32_t i = 1; i < n; i++) {
+    int64_t k = ks[i], v = vs[i]; int32_t j = i - 1;
+    while (j >= 0 && jc_str_compareTo(ks[j], k) > 0) { ks[j + 1] = ks[j]; vs[j + 1] = vs[j]; j--; }
+    ks[j + 1] = k; vs[j + 1] = v;
+  }
+  if (!ct) {
+    mgmt_throw("java/lang/IllegalArgumentException", "Argument compositeType cannot be null.");
+    return;
+  }
+  mgmt_opentype *t = om_type(ct);
+  if (t && t->kind == 1) {
+    int32_t match = (n == t->n);
+    for (int32_t i = 0; match && i < t->n; i++) {
+      int32_t found = 0;
+      for (int32_t j = 0; j < n; j++) if (jc_str_equals(t->keys[i], ks[j])) { found = 1; break; }
+      if (!found) match = 0;
+    }
+    if (!match) {
+      int64_t sb = jc_sb_new();
+      jc_sb_append_str(sb, mgmt_str("Item names do not match CompositeType: names in items but not in CompositeType: ["));
+      int32_t first = 1;
+      for (int32_t i = 0; i < n; i++) if (om_key_index(t, ks[i]) < 0) {
+        if (!first) jc_sb_append_str(sb, mgmt_str(", "));
+        jc_sb_append_str(sb, ks[i]); first = 0;
+      }
+      jc_sb_append_str(sb, mgmt_str("]; names in CompositeType but not in items: ["));
+      first = 1;
+      for (int32_t i = 0; i < t->n; i++) {
+        int32_t found = 0;
+        for (int32_t j = 0; j < n; j++) if (jc_str_equals(t->keys[i], ks[j])) { found = 1; break; }
+        if (!found) {
+          if (!first) jc_sb_append_str(sb, mgmt_str(", "));
+          jc_sb_append_str(sb, t->keys[i]); first = 0;
+        }
+      }
+      jc_sb_append_char(sb, ']');
+      mgmt_throw("javax/management/openmbean/OpenDataException", mgmt_utf8(jc_sb_to_string(sb)));
+      return;
+    }
+    for (int32_t i = 0; i < n; i++) {
+      int32_t ti = om_key_index(t, ks[i]);
+      if (ti >= 0 && vs[i] && !jc_mgmt_opentype_isValue(t->types[ti], vs[i])) {
+        char msg[512];
+        snprintf(msg, sizeof msg, "Argument value of wrong type for item %s: value %s, type %s",
+                 mgmt_utf8(ks[i]), mgmt_utf8(jc_obj_toString(vs[i])),
+                 mgmt_utf8(jc_mgmt_opentype_toString(t->types[ti])));
+        mgmt_throw("javax/management/openmbean/OpenDataException", msg);
+        return;
+      }
     }
   }
+  mgmt_cd *d = (mgmt_cd *)mgmt_salloc(s, sizeof(mgmt_cd));
+  d->type = ct; d->n = n; d->keys = ks; d->vals = vs;
 }
 void jc_mgmt_cdsupport_init_map(int64_t s, int64_t ct, int64_t map) {
-  if (!s || !ct) jc_throw_null();
-  if (!map) { jc_mgmt_cdsupport_init_arrays(s, ct, mgmt_array("[Ljava/lang/String;", 0), mgmt_array("[Ljava/lang/Object;", 0)); return; }
-  jc_map *src = (jc_map *)(intptr_t)map; int32_t n = src->size;
+  if (!s) jc_throw_null();
+  if (!map) {
+    mgmt_throw("java/lang/IllegalArgumentException", "Null or empty items map");
+    return;
+  }
+  jc_map *src = (jc_map *)(intptr_t)map;
+  int32_t n = src->size;
+  if (n == 0) {
+    mgmt_throw("java/lang/IllegalArgumentException", "Null or empty items map");
+    return;
+  }
   int64_t names = mgmt_array("[Ljava/lang/String;", n), vals = mgmt_array("[Ljava/lang/Object;", n);
-  for (int32_t i = 0; i < n; i++) { mgmt_aset(names, i, src->keys[i]); mgmt_aset(vals, i, src->vals[i]); }
+  for (int32_t i = 0; i < n; i++) {
+    int64_t k = src->keys[i];
+    if (!k) {
+      mgmt_throw("java/lang/IllegalArgumentException", "Null or empty item name");
+      return;
+    }
+    if (strcmp(mgmt_class_c(k), "java/lang/String")) {
+      char msg[128]; snprintf(msg, sizeof msg, "Item name is not string: %lld", (long long)k);
+      mgmt_throw("java/lang/ArrayStoreException", msg);
+      return;
+    }
+    if (jc_str_length(k) == 0) {
+      mgmt_throw("java/lang/IllegalArgumentException", "Null or empty item name");
+      return;
+    }
+    mgmt_aset(names, i, k);
+    mgmt_aset(vals, i, src->vals[i]);
+  }
   jc_mgmt_cdsupport_init_arrays(s, ct, names, vals);
 }
 int64_t jc_mgmt_cd_compositeType(int64_t s) {
-  if (s && !strcmp(mgmt_class_c(s), "com/sun/management/GcInfo")) return jc_mgmt_gcinfo_compositeType(s);
+  if (!s) return 0;
+  if (!strcmp(mgmt_class_c(s), "com/sun/management/GcInfo")) return jc_mgmt_gcinfo_compositeType(s);
+  if (!strcmp(mgmt_class_c(s), "javax/management/openmbean/CompositeDataSupport")) {
+    mgmt_cd *d = om_cd(s); return d ? d->type : 0;
+  }
+  jc_class *iface = jc_class_for_name("javax/management/openmbean/CompositeData");
+  if (iface) {
+    void *fn = jc_itab_lookup_opt(jc_class_of(s), iface, "getCompositeType", "()Ljavax/management/openmbean/CompositeType;");
+    if (fn) return ((int64_t (*)(int64_t))fn)(s);
+  }
   mgmt_cd *d = om_cd(s); return d ? d->type : 0;
 }
-int64_t jc_mgmt_cd_get(int64_t s, int64_t key) {
-  if (!s || !key) jc_throw_null();
+static int64_t om_cd_get_key(int64_t s, int64_t key) {
+  if (!s) jc_throw_null();
+  if (!key) {
+    mgmt_throw("java/lang/IllegalArgumentException", "Argument key cannot be a null or empty String.");
+    return 0;
+  }
+  int64_t k = jc_str_trim(key);
+  if (jc_str_length(k) == 0) {
+    mgmt_throw("java/lang/IllegalArgumentException", "Argument key cannot be a null or empty String.");
+    return 0;
+  }
   const char *cn = mgmt_class_c(s);
   if (!strcmp(cn, "javax/management/openmbean/CompositeDataSupport")) {
-    mgmt_cd *d = om_cd(s); int32_t i = om_cd_find(d, key);
-    if (i < 0) { mgmt_throw("java/lang/IllegalArgumentException", "itemName is not a valid item name"); return 0; }
+    mgmt_cd *d = om_cd(s); int32_t i = om_cd_find(d, k);
+    if (i < 0) {
+      char msg[256];
+      snprintf(msg, sizeof msg, "Argument key=\"%s\" is not an existing item name for this CompositeData instance.", mgmt_utf8(k));
+      mgmt_throw("javax/management/openmbean/InvalidKeyException", msg);
+      return 0;
+    }
     return d->vals[i];
   }
-  if (!strcmp(cn, "com/sun/management/GcInfo")) return jc_mgmt_gcinfo_get(s, key);
+  if (!strcmp(cn, "com/sun/management/GcInfo")) return jc_mgmt_gcinfo_get(s, k);
   jc_class *iface = jc_class_for_name("javax/management/openmbean/CompositeData");
   if (iface) {
     void *fn = jc_itab_lookup_opt(jc_class_of(s), iface, "get", "(Ljava/lang/String;)Ljava/lang/Object;");
-    if (fn) return ((int64_t (*)(int64_t, int64_t))fn)(s, key);
+    if (fn) return ((int64_t (*)(int64_t, int64_t))fn)(s, k);
   }
   return 0;
 }
+int64_t jc_mgmt_cd_get(int64_t s, int64_t key) { return om_cd_get_key(s, key); }
 static int32_t om_cd_contains(int64_t s, int64_t key) {
   if (!s || !key) return 0;
   const char *cn = mgmt_class_c(s);
@@ -361,7 +574,8 @@ static int64_t om_cd_get_required(int64_t s, const char *key) {
   return jc_mgmt_cd_get(s, k);
 }
 int64_t jc_mgmt_cd_getAll(int64_t s, int64_t keys) {
-  if (!s || !keys) jc_throw_null();
+  if (!s) jc_throw_null();
+  if (!keys || mgmt_alen(keys) == 0) return mgmt_array("[Ljava/lang/Object;", 0);
   if (!strcmp(mgmt_class_c(s), "com/sun/management/GcInfo")) return jc_mgmt_gcinfo_getAll(s, keys);
   int32_t n = mgmt_alen(keys); int64_t out = mgmt_array("[Ljava/lang/Object;", n);
   for (int32_t i = 0; i < n; i++) mgmt_aset(out, i, jc_mgmt_cd_get(s, mgmt_aget(keys, i)));
@@ -378,7 +592,7 @@ int64_t jc_mgmt_cd_values(int64_t s) {
   if (s && !strcmp(mgmt_class_c(s), "com/sun/management/GcInfo")) return jc_mgmt_gcinfo_values(s);
   mgmt_cd *d = om_cd(s); int64_t l = mgmt_list_new();
   if (d) for (int32_t i = 0; i < d->n; i++) jc_list_add(l, d->vals[i]);
-  return l;
+  return jc_collections_unmodifiable_collection(l, 0);
 }
 int32_t jc_mgmt_cd_equals(int64_t a, int64_t b) {
   if (a == b) return 1;
@@ -1522,12 +1736,20 @@ void jc_mgmt_memusage_init(int64_t s, int64_t init, int64_t used, int64_t comm, 
   if (!s) jc_throw_null();
   char msg[160];
   if (init < -1) { snprintf(msg, sizeof msg, "init parameter = %lld is negative but not -1.", (long long)init); mgmt_throw("java/lang/IllegalArgumentException", msg); return; }
+  if (max < -1) { snprintf(msg, sizeof msg, "max parameter = %lld is negative but not -1.", (long long)max); mgmt_throw("java/lang/IllegalArgumentException", msg); return; }
   if (used < 0) { snprintf(msg, sizeof msg, "used parameter = %lld is negative.", (long long)used); mgmt_throw("java/lang/IllegalArgumentException", msg); return; }
   if (comm < 0) { snprintf(msg, sizeof msg, "committed parameter = %lld is negative.", (long long)comm); mgmt_throw("java/lang/IllegalArgumentException", msg); return; }
-  if (max < -1) { snprintf(msg, sizeof msg, "max parameter = %lld is negative but not -1.", (long long)max); mgmt_throw("java/lang/IllegalArgumentException", msg); return; }
   if (used > comm) { snprintf(msg, sizeof msg, "used = %lld should be <= committed = %lld", (long long)used, (long long)comm); mgmt_throw("java/lang/IllegalArgumentException", msg); return; }
-  if (max != -1 && comm > max) { snprintf(msg, sizeof msg, "committed = %lld should be < max = %lld", (long long)comm, (long long)max); mgmt_throw("java/lang/IllegalArgumentException", msg); return; }
+  if (max >= 0 && comm > max) { snprintf(msg, sizeof msg, "committed = %lld should be < max = %lld", (long long)comm, (long long)max); mgmt_throw("java/lang/IllegalArgumentException", msg); return; }
   mgmt_memusage *m = (mgmt_memusage *)mgmt_salloc(s, sizeof(mgmt_memusage)); m->init = init; m->used = used; m->comm = comm; m->max = max;
+}
+static int64_t mu_kb(int64_t v) {
+  if (v >= 0) return v / 1024;
+  return -((-v + 1023) / 1024);
+}
+static void mu_assign(int64_t s, int64_t init, int64_t used, int64_t comm, int64_t max) {
+  mgmt_memusage *m = (mgmt_memusage *)mgmt_salloc(s, sizeof(mgmt_memusage));
+  m->init = init; m->used = used; m->comm = comm; m->max = max;
 }
 static mgmt_memusage *mu_of(int64_t s) { if (!s) jc_throw_null(); return (mgmt_memusage *)mgmt_state(s); }
 int64_t jc_mgmt_memusage_getInit(int64_t s) { return mu_of(s)->init; }
@@ -1537,21 +1759,25 @@ int64_t jc_mgmt_memusage_getMax(int64_t s) { return mu_of(s)->max; }
 int64_t jc_mgmt_memusage_toString(int64_t s) {
   mgmt_memusage *m = mu_of(s); char b[256];
   snprintf(b, sizeof b, "init = %lld(%lldK) used = %lld(%lldK) committed = %lld(%lldK) max = %lld(%lldK)",
-           (long long)m->init, (long long)(m->init / 1024), (long long)m->used, (long long)(m->used / 1024),
-           (long long)m->comm, (long long)(m->comm / 1024), (long long)m->max, (long long)(m->max / 1024));
+           (long long)m->init, (long long)mu_kb(m->init), (long long)m->used, (long long)mu_kb(m->used),
+           (long long)m->comm, (long long)mu_kb(m->comm), (long long)m->max, (long long)mu_kb(m->max));
   return mgmt_str(b);
 }
 static int64_t make_usage(int64_t init, int64_t used, int64_t comm, int64_t max) {
   int64_t o = mgmt_obj("java/lang/management/MemoryUsage"); if (o) jc_mgmt_memusage_init(o, init, used, comm, max); return o;
 }
 int64_t jc_mgmt_memusage_from(int64_t cd) {
-  if (!cd) { mgmt_throw("java/lang/NullPointerException", "CompositeData"); return 0; }
+  if (!cd) return 0;
   const char *cn = mgmt_class_c(cd);
   if (!strcmp(cn, "java/lang/management/MemoryUsage")) return cd;
+  if (!om_cd_matches_ct(cd, om_usage_type())) {
+    mgmt_throw("java/lang/IllegalArgumentException", "Unexpected composite type for MemoryUsage");
+    return 0;
+  }
   int64_t o = mgmt_obj("java/lang/management/MemoryUsage"); if (!o) return 0;
   int64_t a = om_cd_get_required(cd, "init"), b = om_cd_get_required(cd, "used");
   int64_t c = om_cd_get_required(cd, "committed"), d = om_cd_get_required(cd, "max");
-  jc_mgmt_memusage_init(o, a ? jc_unbox(a) : 0, b ? jc_unbox(b) : 0, c ? jc_unbox(c) : 0, d ? jc_unbox(d) : 0);
+  mu_assign(o, a ? jc_unbox(a) : 0, b ? jc_unbox(b) : 0, c ? jc_unbox(c) : 0, d ? jc_unbox(d) : 0);
   return o;
 }
 static int64_t g_usage_ct, g_mni_ct;
@@ -1566,6 +1792,13 @@ static int64_t om_make_ct(const char *type_name, const char *desc, int32_t n, co
   for (int32_t i = 0; i < n; i++) {
     t->keys[i] = mgmt_str(keys[i]); t->key_descs[i] = mgmt_str(descs ? descs[i] : keys[i]);
     t->types[i] = types ? types[i] : om_simple_type(9);
+  }
+  for (int32_t i = 1; i < n; i++) {
+    int64_t k = t->keys[i], d = t->key_descs[i], ty = t->types[i]; int32_t j = i - 1;
+    while (j >= 0 && jc_str_compareTo(t->keys[j], k) > 0) {
+      t->keys[j + 1] = t->keys[j]; t->key_descs[j + 1] = t->key_descs[j]; t->types[j + 1] = t->types[j]; j--;
+    }
+    t->keys[j + 1] = k; t->key_descs[j + 1] = d; t->types[j + 1] = ty;
   }
   return o;
 }
@@ -1589,9 +1822,9 @@ static int64_t om_cd_for_usage(int64_t usage) {
   int64_t cd = mgmt_obj("javax/management/openmbean/CompositeDataSupport"); if (!cd) return 0;
   mgmt_cd *d = (mgmt_cd *)mgmt_salloc(cd, sizeof(mgmt_cd)); d->type = om_usage_type(); d->n = 4;
   d->keys = (int64_t *)GC_MALLOC(sizeof(int64_t) * 4); d->vals = (int64_t *)GC_MALLOC(sizeof(int64_t) * 4);
-  static const char *keys[4] = {"init", "used", "committed", "max"};
-  int64_t vals[4] = {jc_mgmt_memusage_getInit(usage), jc_mgmt_memusage_getUsed(usage),
-                     jc_mgmt_memusage_getCommitted(usage), jc_mgmt_memusage_getMax(usage)};
+  static const char *keys[4] = {"committed", "init", "max", "used"};
+  int64_t vals[4] = {jc_mgmt_memusage_getCommitted(usage), jc_mgmt_memusage_getInit(usage),
+                     jc_mgmt_memusage_getMax(usage), jc_mgmt_memusage_getUsed(usage)};
   for (int i = 0; i < 4; i++) { d->keys[i] = mgmt_str(keys[i]); d->vals[i] = mgmt_box_long(vals[i]); }
   return cd;
 }
@@ -1599,9 +1832,9 @@ static int64_t om_cd_for_mni(int64_t pool, int64_t usage, int64_t count) {
   int64_t cd = mgmt_obj("javax/management/openmbean/CompositeDataSupport"); if (!cd) return 0;
   mgmt_cd *d = (mgmt_cd *)mgmt_salloc(cd, sizeof(mgmt_cd)); d->type = om_mni_type(); d->n = 3;
   d->keys = (int64_t *)GC_MALLOC(sizeof(int64_t) * 3); d->vals = (int64_t *)GC_MALLOC(sizeof(int64_t) * 3);
-  d->keys[0] = mgmt_str("poolName"); d->vals[0] = pool;
-  d->keys[1] = mgmt_str("usage"); d->vals[1] = om_cd_for_usage(usage);
-  d->keys[2] = mgmt_str("count"); d->vals[2] = mgmt_box_long(count);
+  d->keys[0] = mgmt_str("count"); d->vals[0] = mgmt_box_long(count);
+  d->keys[1] = mgmt_str("poolName"); d->vals[1] = pool;
+  d->keys[2] = mgmt_str("usage"); d->vals[2] = om_cd_for_usage(usage);
   return cd;
 }
 typedef struct { int64_t pool, usage, count; } mgmt_mni;
@@ -1613,7 +1846,11 @@ void jc_mgmt_mni_init(int64_t s, int64_t pool, int64_t usage, int64_t count) {
   m->pool = pool; m->usage = usage; m->count = count;
 }
 void jc_mgmt_mni_init_cd(int64_t s, int64_t cd) {
-  if (!cd) { jc_throw_null(); return; }
+  if (!cd) { jc_throw_null_msg("Null CompositeData"); return; }
+  if (!om_cd_matches_ct(cd, om_mni_type())) {
+    mgmt_throw("java/lang/IllegalArgumentException", "Unexpected composite type for MemoryNotificationInfo");
+    return;
+  }
   int64_t pool = om_cd_get_required(cd, "poolName");
   int64_t usage = om_cd_get_required(cd, "usage");
   int64_t count = om_cd_get_required(cd, "count");
@@ -1621,7 +1858,7 @@ void jc_mgmt_mni_init_cd(int64_t s, int64_t cd) {
   jc_mgmt_mni_init(s, pool, usage, count ? jc_unbox(count) : 0);
 }
 int64_t jc_mgmt_mni_from(int64_t cd) {
-  if (!cd) { jc_throw_null(); return 0; }
+  if (!cd) return 0;
   int64_t o = mgmt_obj("java/lang/management/MemoryNotificationInfo"); if (o) jc_mgmt_mni_init_cd(o, cd); return o;
 }
 int64_t jc_mgmt_mni_pool(int64_t s) { return mni_of(s)->pool; }
@@ -1661,15 +1898,27 @@ int32_t jc_mgmt_gcinfo_containsKey(int64_t s, int64_t key) {
               !strcmp(k, "duration") || !strcmp(k, "memoryUsageBeforeGc") || !strcmp(k, "memoryUsageAfterGc"));
 }
 int64_t jc_mgmt_gcinfo_get(int64_t s, int64_t key) {
-  mgmt_gcinfo *g = gcinfo_of(s); if (!key) jc_throw_null();
-  char *k = mgmt_utf8(key);
+  mgmt_gcinfo *g = gcinfo_of(s);
+  if (!key) {
+    mgmt_throw("java/lang/IllegalArgumentException", "Argument key cannot be a null or empty String.");
+    return 0;
+  }
+  int64_t kt = jc_str_trim(key);
+  if (jc_str_length(kt) == 0) {
+    mgmt_throw("java/lang/IllegalArgumentException", "Argument key cannot be a null or empty String.");
+    return 0;
+  }
+  char *k = mgmt_utf8(kt);
   if (k && !strcmp(k, "id")) return mgmt_box_long(g->id);
   if (k && !strcmp(k, "startTime")) return mgmt_box_long(g->start);
   if (k && !strcmp(k, "endTime")) return mgmt_box_long(g->end);
   if (k && !strcmp(k, "duration")) return mgmt_box_long(g->duration);
   if (k && !strcmp(k, "memoryUsageBeforeGc")) return g->before;
   if (k && !strcmp(k, "memoryUsageAfterGc")) return g->after;
-  mgmt_throw("java/lang/IllegalArgumentException", "itemName is not a valid item name"); return 0;
+  char msg[256];
+  snprintf(msg, sizeof msg, "Argument key=\"%s\" is not an existing item name for this CompositeData instance.", k ? k : "");
+  mgmt_throw("javax/management/openmbean/InvalidKeyException", msg);
+  return 0;
 }
 int64_t jc_mgmt_gcinfo_getAll(int64_t s, int64_t keys) {
   int32_t n = mgmt_alen(keys); int64_t out = mgmt_array("[Ljava/lang/Object;", n);
@@ -2004,7 +2253,8 @@ typedef struct { int64_t cls; int32_t hash, depth; int64_t frame; } mgmt_lock;
 static mgmt_lock *lock_of(int64_t s) { if (!s) jc_throw_null(); return (mgmt_lock *)mgmt_state(s); }
 void jc_mgmt_lock_init(int64_t s, int64_t cls, int32_t hash) {
   if (!s) jc_throw_null();
-  mgmt_lock *l = (mgmt_lock *)mgmt_salloc(s, sizeof(mgmt_lock)); l->cls = cls ? cls : mgmt_str(""); l->hash = hash; l->depth = -1;
+  if (!cls) { mgmt_throw("java/lang/NullPointerException", "Parameter className cannot be null"); return; }
+  mgmt_lock *l = (mgmt_lock *)mgmt_salloc(s, sizeof(mgmt_lock)); l->cls = cls; l->hash = hash; l->depth = -1;
 }
 void jc_mgmt_monitor_init(int64_t s, int64_t cls, int32_t hash, int32_t depth, int64_t frame) {
   if (!s) jc_throw_null();
@@ -2021,15 +2271,27 @@ int64_t jc_mgmt_lock_toString(int64_t s) {
   char h[32]; snprintf(h, sizeof h, "%x", (unsigned)l->hash); jc_sb_append_str(sb, mgmt_str(h));
   return jc_sb_to_string(sb);
 }
+static int64_t om_lock_type(void) {
+  static int64_t ct;
+  if (ct) return ct;
+  static const char *keys[2] = {"className", "identityHashCode"};
+  int64_t types[2] = {om_simple_type(9), om_simple_type(5)};
+  ct = om_make_ct("java.lang.management.LockInfo", "LockInfo", 2, keys, keys, types);
+  return ct;
+}
 int64_t jc_mgmt_lock_from(int64_t cd) {
-  if (!cd) { jc_throw_null(); return 0; }
+  if (!cd) return 0;
+  if (!om_cd_matches_ct(cd, om_lock_type())) {
+    mgmt_throw("java/lang/IllegalArgumentException", "Unexpected composite type for LockInfo");
+    return 0;
+  }
   int64_t o = mgmt_obj("java/lang/management/LockInfo"); if (!o) return 0;
-  int64_t cls = cd_opt(cd, "className"), hash = cd_opt(cd, "identityHashCode");
+  int64_t cls = om_cd_get_required(cd, "className"), hash = om_cd_get_required(cd, "identityHashCode");
   jc_mgmt_lock_init(o, cls, hash ? (int32_t)jc_unbox(hash) : 0);
   return o;
 }
 int64_t jc_mgmt_monitor_from(int64_t cd) {
-  if (!cd) { jc_throw_null(); return 0; }
+  if (!cd) return 0;
   int64_t o = mgmt_obj("java/lang/management/MonitorInfo"); if (!o) return 0;
   int64_t cls = cd_opt(cd, "className"), hash = cd_opt(cd, "identityHashCode");
   int64_t depth = cd_opt(cd, "lockedStackDepth"), frame = cd_opt(cd, "lockedStackFrame");

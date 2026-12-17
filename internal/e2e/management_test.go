@@ -251,3 +251,139 @@ public class HooksProbe {
 		t.Fatalf("stdout mismatch\n--- want ---\n%s--- got ---\n%s", want, got.out)
 	}
 }
+
+// TestManagementOpenDataDifferential compares Open MBean and management
+// composite-data edge cases against the Java 21 reference implementation.
+func TestManagementOpenDataDifferential(t *testing.T) {
+	need(t, "javac", "java")
+	jc := buildJC(t)
+	tmp := t.TempDir()
+	classes := filepath.Join(tmp, "classes")
+	if err := os.MkdirAll(classes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(tmp, "OpenDataProbe.java")
+	if err := os.WriteFile(src, []byte(`import javax.management.*;
+import javax.management.openmbean.*;
+import java.lang.management.*;
+import java.util.*;
+
+public class OpenDataProbe {
+  interface R { void run() throws Exception; }
+  static void ex(String label, R r) {
+    try { r.run(); System.out.println(label + "=ok"); }
+    catch (Throwable t) { System.out.println(label + "=" + t.getClass().getName()); }
+  }
+  public static void main(String[] args) throws Exception {
+    CompositeType ct = new CompositeType("T", "D",
+        new String[]{"a", "b"}, new String[]{"da", "db"},
+        new OpenType[]{SimpleType.STRING, SimpleType.STRING});
+    ex("cdsWrongType", () -> new CompositeDataSupport(ct,
+        new String[]{"a", "b"}, new Object[]{Integer.valueOf(123), "x"}));
+    ex("cdsMissing", () -> new CompositeDataSupport(ct,
+        new String[]{"a"}, new Object[]{"x"}));
+    ex("cdsNullMap", () -> new CompositeDataSupport(ct, (Map<String, Object>) null));
+    Map<String, Object> bad = new HashMap<String, Object>();
+    bad.put("a", Integer.valueOf(1)); bad.put("b", "y");
+    ex("cdsMapWrongType", () -> new CompositeDataSupport(ct, bad));
+    Map<String, Object> shortMap = new HashMap<String, Object>();
+    shortMap.put("a", "x");
+    ex("cdsMapMissing", () -> new CompositeDataSupport(ct, shortMap));
+    CompositeDataSupport cd = new CompositeDataSupport(ct,
+        new String[]{"b", "a"}, new Object[]{"y", "x"});
+    ex("cdsGetMissing", () -> cd.get("c"));
+    ex("cdsGetNull", () -> cd.get(null));
+    ex("cdsGetEmpty", () -> cd.get(" "));
+    ex("cdsGetAllMissing", () -> cd.getAll(new String[]{"a", "c"}));
+    System.out.println("cdsGetTrim=" + cd.get(" a ") + ":" + cd.containsKey(null)
+        + ":" + cd.values());
+
+    CompositeType ordered = new CompositeType("T", "D",
+        new String[]{"b", "a"}, new String[]{"db", "da"},
+        new OpenType[]{SimpleType.STRING, SimpleType.STRING});
+    CompositeType sorted = new CompositeType("T", "D",
+        new String[]{"a", "b"}, new String[]{"da", "db"},
+        new OpenType[]{SimpleType.STRING, SimpleType.STRING});
+    System.out.println("ctOrder=" + ordered.keySet() + ":" + ordered.equals(sorted)
+        + ":" + sorted.equals(ordered) + ":" + (ordered.hashCode() == sorted.hashCode()));
+    System.out.println("ctMissing=" + ordered.containsKey(null) + ":"
+        + ordered.getDescription(null) + ":" + ordered.getType("missing"));
+    ex("ctNullName", () -> new CompositeType("T", "D",
+        new String[]{"a", null}, new String[]{"da", "db"},
+        new OpenType[]{SimpleType.STRING, SimpleType.STRING}));
+    ex("ctEmptyName", () -> new CompositeType("T", "D",
+        new String[]{"a", " "}, new String[]{"da", "db"},
+        new OpenType[]{SimpleType.STRING, SimpleType.STRING}));
+    ex("ctNullDesc", () -> new CompositeType("T", "D",
+        new String[]{"a", "b"}, new String[]{"da", null},
+        new OpenType[]{SimpleType.STRING, SimpleType.STRING}));
+    ex("ctEmptyDesc", () -> new CompositeType("T", "D",
+        new String[]{"a", "b"}, new String[]{"da", ""},
+        new OpenType[]{SimpleType.STRING, SimpleType.STRING}));
+    ex("ctNullType", () -> new CompositeType("T", "D",
+        new String[]{"a", "b"}, new String[]{"da", "db"},
+        new OpenType[]{SimpleType.STRING, null}));
+    ex("ctUnequal", () -> new CompositeType("T", "D",
+        new String[]{"a", "b"}, new String[]{"da"},
+        new OpenType[]{SimpleType.STRING, SimpleType.STRING}));
+    ex("ctNullArrays", () -> new CompositeType("T", "D", null, null, null));
+    ex("ctNullTypeName", () -> new CompositeType(null, "D",
+        new String[]{"a"}, new String[]{"da"}, new OpenType[]{SimpleType.STRING}));
+    ex("ctNullTopDesc", () -> new CompositeType("T", null,
+        new String[]{"a"}, new String[]{"da"}, new OpenType[]{SimpleType.STRING}));
+    ex("ctDuplicate", () -> new CompositeType("T", "D",
+        new String[]{"a", "a"}, new String[]{"da", "db"},
+        new OpenType[]{SimpleType.STRING, SimpleType.STRING}));
+
+    System.out.println("voidNull=" + SimpleType.VOID.isValue(null)
+        + ":" + SimpleType.STRING.isValue(null));
+
+    CompositeType stringUsage = new CompositeType("X", "X",
+        new String[]{"init", "used", "committed", "max"},
+        new String[]{"init", "used", "committed", "max"},
+        new OpenType[]{SimpleType.STRING, SimpleType.LONG, SimpleType.LONG, SimpleType.LONG});
+    CompositeData stringCd = new CompositeDataSupport(stringUsage,
+        new String[]{"init", "used", "committed", "max"},
+        new Object[]{"x", 2L, 3L, 4L});
+    ex("muWrongType", () -> MemoryUsage.from(stringCd));
+    CompositeType shortUsage = new CompositeType("Y", "Y",
+        new String[]{"init", "used", "committed"},
+        new String[]{"init", "used", "committed"},
+        new OpenType[]{SimpleType.LONG, SimpleType.LONG, SimpleType.LONG});
+    CompositeData shortCd = new CompositeDataSupport(shortUsage,
+        new String[]{"init", "used", "committed"},
+        new Object[]{1L, 2L, 3L});
+    ex("muMissing", () -> MemoryUsage.from(shortCd));
+    System.out.println("muNull=" + (MemoryUsage.from(null) == null));
+    System.out.println("muNeg=" + new MemoryUsage(-1, 0, 0, -1));
+    System.out.println("muNegMax=" + new MemoryUsage(0, 0, 0, -1));
+
+    ex("lockNullCtor", () -> new LockInfo(null, 1));
+    System.out.println("lockFromNull=" + (LockInfo.from(null) == null));
+    CompositeType wrongLock = new CompositeType("Z", "Z",
+        new String[]{"className", "identityHashCode"},
+        new String[]{"className", "identityHashCode"},
+        new OpenType[]{SimpleType.INTEGER, SimpleType.INTEGER});
+    CompositeData wrongLockCd = new CompositeDataSupport(wrongLock,
+        new String[]{"className", "identityHashCode"},
+        new Object[]{Integer.valueOf(1), Integer.valueOf(2)});
+    ex("lockFromWrongType", () -> LockInfo.from(wrongLockCd));
+  }
+}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	javac(t, "-d", classes, src)
+	want := run(t, "", "java", "-cp", classes, "OpenDataProbe")
+	if want.code != 0 {
+		t.Fatalf("java reference failed: %s", want.err)
+	}
+	bin := filepath.Join(tmp, "probe")
+	run(t, "", jc, "build", "-o", bin, src)
+	got := run(t, "", bin)
+	if got.code != 0 {
+		t.Fatalf("run failed: %s", got.err)
+	}
+	if got.out != want.out {
+		t.Fatalf("stdout mismatch\n--- java ---\n%s--- jc ---\n%s", want.out, got.out)
+	}
+}

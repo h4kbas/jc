@@ -75,6 +75,7 @@ func init() {
 		"javax/management/remote/rmi/RMIServerImpl":         {Name: "javax/management/remote/rmi/RMIServerImpl", Super: "java/lang/Object", Size: 16},
 		"javax/management/remote/rmi/RMIConnection":         {Name: "javax/management/remote/rmi/RMIConnection", Super: "java/lang/Object", IsIface: true},
 		"javax/management/openmbean/OpenDataException":      {Name: "javax/management/openmbean/OpenDataException", Super: "javax/management/OperationsException", Size: 24},
+		"javax/management/openmbean/InvalidKeyException":    {Name: "javax/management/openmbean/InvalidKeyException", Super: "java/lang/IllegalArgumentException", Size: 24},
 		"javax/management/openmbean/OpenType":               {Name: "javax/management/openmbean/OpenType", Super: "java/lang/Object", Size: 16},
 		"javax/management/openmbean/SimpleType":             {Name: "javax/management/openmbean/SimpleType", Super: "javax/management/openmbean/OpenType", Size: 16},
 		"javax/management/openmbean/CompositeType":          {Name: "javax/management/openmbean/CompositeType", Super: "javax/management/openmbean/OpenType", Size: 16},
