@@ -48,8 +48,11 @@ static int64_t g_sig_dfl;
 static int64_t g_sig_ign;
 static int64_t g_sig_null_marker;
 static int32_t g_sig_dispatcher_started;
+static int32_t g_sig_start_ready;
 static pthread_mutex_t g_sig_dispatch_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_sig_dispatch_cv = PTHREAD_COND_INITIALIZER;
+static pthread_mutex_t g_sig_start_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_sig_start_cv = PTHREAD_COND_INITIALIZER;
 
 static int signal_num_of(int64_t o) {
   if (o == 0) jc_throw_null();
@@ -115,6 +118,10 @@ static void *sun_signal_dispatcher(void *arg) {
   jc_stack_init_current();
   jc_safepoint_register_current();
   jc_thread_current_mark_daemon();
+  pthread_mutex_lock(&g_sig_start_mu);
+  g_sig_start_ready = 1;
+  pthread_cond_broadcast(&g_sig_start_cv);
+  pthread_mutex_unlock(&g_sig_start_mu);
   for (;;) {
     int any = 0;
     for (int i = 1; i < JC_MAX_SIGNALS; i++) {
@@ -150,6 +157,10 @@ static void sun_signal_ensure_dispatcher(void) {
     int rc = pthread_create(&tid, NULL, sun_signal_dispatcher, NULL);
 #endif
     if (rc == 0) {
+      pthread_mutex_lock(&g_sig_start_mu);
+      while (!g_sig_start_ready)
+        pthread_cond_wait(&g_sig_start_cv, &g_sig_start_mu);
+      pthread_mutex_unlock(&g_sig_start_mu);
       pthread_detach(tid);
       __atomic_store_n(&g_sig_dispatcher_started, 1, __ATOMIC_RELEASE);
     }
@@ -283,7 +294,10 @@ void jc_sun_signal_raise(int64_t sigObj) {
 typedef struct jc_timer_state {
   pthread_mutex_t mu;
   pthread_cond_t cv;
+  pthread_mutex_t start_mu;
+  pthread_cond_t start_cv;
   pthread_t tid;
+  int32_t start_ready;
   int32_t started;
   int32_t cancelled;
   int32_t daemon;
@@ -345,6 +359,10 @@ static void *jtimer_thread(void *arg) {
   jc_stack_init_current();
   jc_safepoint_register_current();
   jc_thread_current_mark_daemon();
+  pthread_mutex_lock(&st->start_mu);
+  st->start_ready = 1;
+  pthread_cond_broadcast(&st->start_cv);
+  pthread_mutex_unlock(&st->start_mu);
   pthread_mutex_lock(&g_timer_mu);
   for (;;) {
     if (st->cancelled) break;
@@ -412,6 +430,8 @@ void jc_jtimer_init(int64_t o, int32_t daemon) {
   memset(st, 0, sizeof *st);
   pthread_mutex_init(&st->mu, NULL);
   pthread_cond_init(&st->cv, NULL);
+  pthread_mutex_init(&st->start_mu, NULL);
+  pthread_cond_init(&st->start_cv, NULL);
   st->daemon = daemon;
   *(jc_timer_state **)((char *)(intptr_t)o + 8) = st;
   pthread_mutex_lock(&g_timer_mu);
@@ -422,6 +442,10 @@ void jc_jtimer_init(int64_t o, int32_t daemon) {
   rc = pthread_create(&st->tid, NULL, jtimer_thread, st);
 #endif
   if (rc == 0) {
+    pthread_mutex_lock(&st->start_mu);
+    while (!st->start_ready)
+      pthread_cond_wait(&st->start_cv, &st->start_mu);
+    pthread_mutex_unlock(&st->start_mu);
     st->started = 1;
     pthread_detach(st->tid);
   }
