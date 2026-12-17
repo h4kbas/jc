@@ -30,25 +30,33 @@ static JcTm *tm_of(int64_t o) {
   return s;
 }
 
-static char *provider_name_of(int64_t provider) {
+static char *provider_name_of(int64_t provider, int32_t *isProvider) {
+  if (isProvider != NULL) *isProvider = 0;
   if (!provider) return NULL;
   jc_class *k = jc_class_of(provider);
-  if (k != NULL && strcmp(k->name, "java/security/Provider") == 0)
+  if (k != NULL && strcmp(k->name, "java/security/Provider") == 0) {
+    if (isProvider != NULL) *isProvider = 1;
     return jc_utf8(jc_provider_getName(provider));
+  }
   return jc_utf8(provider);
 }
 
+static int algorithm_supported(const char *alg) {
+  return alg != NULL && (strcasecmp(alg, "PKIX") == 0 ||
+                         strcasecmp(alg, "SunX509") == 0 ||
+                         strcasecmp(alg, "X509") == 0);
+}
+
 static void check_algorithm(const char *alg) {
-  if (alg == NULL || (strcasecmp(alg, "PKIX") != 0 &&
-                      strcasecmp(alg, "SunX509") != 0 &&
-                      strcasecmp(alg, "X509") != 0))
+  if (!algorithm_supported(alg))
     jc_throw_sec("java/security/NoSuchAlgorithmException", "Unsupported TrustManagerFactory algorithm");
 }
 
-static void check_provider(const char *provider) {
-  if (provider != NULL && provider[0] != '\0' &&
-      strcasecmp(provider, "SunJSSE") != 0 && strcasecmp(provider, "SUN") != 0)
-    jc_throw_sec("java/security/NoSuchProviderException", "Unsupported TrustManagerFactory provider");
+static void throw_algorithm_not_found(const char *alg, const char *provider) {
+  char msg[256];
+  snprintf(msg, sizeof msg, "no such algorithm: %s for provider %s",
+           alg != NULL ? alg : "", provider != NULL ? provider : "");
+  jc_throw_sec("java/security/NoSuchAlgorithmException", msg);
 }
 
 int64_t jc_tmf_getDefaultAlgorithm(void) {
@@ -57,9 +65,7 @@ int64_t jc_tmf_getDefaultAlgorithm(void) {
   return jc_cstr("PKIX");
 }
 
-int64_t jc_tmf_getInstance(int64_t algStr) {
-  char *alg = jc_utf8(algStr);
-  check_algorithm(alg);
+static int64_t new_tmf(const char *alg) {
   jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("javax/net/ssl/TrustManagerFactory"));
   JcTmf *s = (JcTmf *)GC_MALLOC(sizeof(JcTmf));
   memset(s, 0, sizeof *s);
@@ -68,11 +74,32 @@ int64_t jc_tmf_getInstance(int64_t algStr) {
   return (int64_t)(intptr_t)o;
 }
 
-int64_t jc_tmf_getInstance_provider(int64_t algStr, int64_t provider) {
+int64_t jc_tmf_getInstance(int64_t algStr) {
+  if (algStr == 0) jc_throw_null_msg("null algorithm name");
   char *alg = jc_utf8(algStr);
+  if (alg == NULL) jc_throw_null_msg("null algorithm name");
   check_algorithm(alg);
-  check_provider(provider_name_of(provider));
-  return jc_tmf_getInstance(algStr);
+  return new_tmf(alg);
+}
+
+int64_t jc_tmf_getInstance_provider(int64_t algStr, int64_t provider) {
+  if (algStr == 0) jc_throw_null_msg("null algorithm name");
+  int32_t isProvider = 0;
+  char *prov = provider_name_of(provider, &isProvider);
+  if (prov == NULL || prov[0] == '\0')
+    jc_throw_sec("java/lang/IllegalArgumentException", "missing provider");
+  char *alg = jc_utf8(algStr);
+  if (alg == NULL) jc_throw_null_msg("null algorithm name");
+  if (strcasecmp(prov, "SunJSSE") != 0) {
+    if (!isProvider && strcasecmp(prov, "SUN") != 0) {
+      char msg[256];
+      snprintf(msg, sizeof msg, "no such provider: %s", prov);
+      jc_throw_sec("java/security/NoSuchProviderException", msg);
+    }
+    throw_algorithm_not_found(alg, prov);
+  }
+  if (!algorithm_supported(alg)) throw_algorithm_not_found(alg, prov);
+  return new_tmf(alg);
 }
 
 int64_t jc_tmf_getAlgorithm(int64_t o) { return jc_cstr(tmf_of(o)->alg); }
@@ -112,10 +139,11 @@ int64_t jc_tm_getAcceptedIssuers(int64_t o) {
 
 static void tm_check_chain(int64_t o, int64_t chainArr, int32_t server) {
   (void)server;
-  if (!chainArr) jc_throw_null();
+  if (!chainArr)
+    jc_throw_sec("java/lang/IllegalArgumentException", "null or zero-length certificate chain");
   jc_array *a = (jc_array *)(intptr_t)chainArr;
   if (a->length <= 0)
-    jc_throw_sec("java/security/cert/CertificateException", "Empty certificate chain");
+    jc_throw_sec("java/lang/IllegalArgumentException", "null or zero-length certificate chain");
   for (int32_t i = 0; i < a->length; i++) {
     int64_t cert = *(int64_t *)(a->data + (size_t)i * 8);
     if (cert == 0)

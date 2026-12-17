@@ -178,8 +178,7 @@ int64_t jc_security_getProperty(int64_t key) {
 void jc_security_setProperty(int64_t key, int64_t value) {
   if (!key || !value) jc_throw_null();
   char *k = jc_utf8(key);
-  if (k == NULL || k[0] == '\0')
-    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "key can't be empty");
+  if (k == NULL) jc_throw_null();
   JcSecOverride *ov = sec_override_find(k);
   if (ov != NULL) {
     ov->value = value;

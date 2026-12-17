@@ -77,6 +77,60 @@ public class SecurityBundle {
         } catch (Exception ex) {
             System.out.println("badalg=" + err(ex));
         }
+
+        Security.setProperty("", "v");
+        System.out.println("emptykey=" + Security.getProperty(""));
+        String nullAlg = "unexpected";
+        try {
+            TrustManagerFactory.getInstance((String) null);
+        } catch (Throwable t) {
+            nullAlg = t.getClass().getSimpleName() + ":" + t.getMessage();
+        }
+        String nullProvStr = "unexpected";
+        try {
+            TrustManagerFactory.getInstance("PKIX", (String) null);
+        } catch (Throwable t) {
+            nullProvStr = t.getClass().getSimpleName() + ":" + t.getMessage();
+        }
+        String nullProvObj = "unexpected";
+        try {
+            TrustManagerFactory.getInstance("PKIX", (Provider) null);
+        } catch (Throwable t) {
+            nullProvObj = t.getClass().getSimpleName() + ":" + t.getMessage();
+        }
+        String emptyProv = "unexpected";
+        try {
+            TrustManagerFactory.getInstance("PKIX", "");
+        } catch (Throwable t) {
+            emptyProv = t.getClass().getSimpleName() + ":" + t.getMessage();
+        }
+        System.out.println("tmfArgs=" + nullAlg + "|" + nullProvStr + "|" + nullProvObj + "|" + emptyProv);
+        String nullChain = "unexpected";
+        try {
+            defTm.checkServerTrusted(null, "RSA");
+        } catch (Throwable t) {
+            nullChain = t.getClass().getSimpleName() + ":" + t.getMessage();
+        }
+        String emptyChain = "unexpected";
+        try {
+            defTm.checkServerTrusted(new X509Certificate[0], "RSA");
+        } catch (Throwable t) {
+            emptyChain = t.getClass().getSimpleName() + ":" + t.getMessage();
+        }
+        String nullClientChain = "unexpected";
+        try {
+            defTm.checkClientTrusted(null, "RSA");
+        } catch (Throwable t) {
+            nullClientChain = t.getClass().getSimpleName() + ":" + t.getMessage();
+        }
+        String emptyClientChain = "unexpected";
+        try {
+            defTm.checkClientTrusted(new X509Certificate[0], "RSA");
+        } catch (Throwable t) {
+            emptyClientChain = t.getClass().getSimpleName() + ":" + t.getMessage();
+        }
+        System.out.println("chains=" + nullChain + "|" + emptyChain + "|"
+                + nullClientChain + "|" + emptyClientChain);
     }
 }
 `
@@ -105,6 +159,9 @@ public class SecurityBundle {
 		"custom=1|ok",
 		"default=CertificateException",
 		"badalg=NoSuchAlgorithmException",
+		"emptykey=v",
+		"tmfArgs=NullPointerException:null algorithm name|IllegalArgumentException:missing provider|IllegalArgumentException:missing provider|IllegalArgumentException:missing provider",
+		"chains=IllegalArgumentException:null or zero-length certificate chain|IllegalArgumentException:null or zero-length certificate chain|IllegalArgumentException:null or zero-length certificate chain|IllegalArgumentException:null or zero-length certificate chain",
 	}, "\n") + "\n"
 	if got.out != want {
 		t.Fatalf("output mismatch\n--- got ---\n%s--- want ---\n%s", got.out, want)
