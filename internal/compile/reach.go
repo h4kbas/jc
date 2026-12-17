@@ -76,6 +76,11 @@ func (w *World) Reachable(entry *MethodInfo) error {
 	}
 
 	hookCollectionIntrinsic := func(sym string) {
+		if sym == "jc_enum_hasMore" || sym == "jc_enum_next" {
+			addImpls("hasMoreElements", "()Z")
+			addImpls("nextElement", "()Ljava/lang/Object;")
+			w.mustClass("java/util/Enumeration")
+		}
 		if strings.HasPrefix(sym, "jc_enumset_") || strings.HasPrefix(sym, "jc_enummap_") {
 			ensureAllClassInit()
 		}
@@ -279,6 +284,19 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		w.mustClass("java/net/URL")
 		w.mustClass("java/util/Enumeration")
 		w.mustClass("jc/EntryEnum")
+		for _, c := range []string{
+			"java/security/CodeSource", "java/security/ProtectionDomain",
+			"java/security/cert/Certificate", "java/security/cert/X509Certificate",
+			"java/security/cert/CertificateException", "javax/security/auth/x500/X500Principal",
+			"[Ljava/security/cert/Certificate;", "java/util/Date",
+			"jc/RsaPublicKey", "jc/RsaPrivateKey", "jc/EcPublicKey", "jc/EcPrivateKey",
+			"java/security/PublicKey", "java/security/PrivateKey", "java/security/Key",
+			"java/security/interfaces/RSAPublicKey", "java/security/interfaces/RSAPrivateCrtKey",
+			"java/security/interfaces/ECPublicKey", "java/security/interfaces/ECPrivateKey",
+			"java/io/Serializable",
+		} {
+			w.mustClass(c)
+		}
 	}
 
 	hookBeansIntrinsic := func(sym string) {
@@ -415,8 +433,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 			!strings.HasPrefix(sym, "jc_simpleformatter_") &&
 			!strings.HasPrefix(sym, "jc_xmlformatter_") &&
 			!strings.HasPrefix(sym, "jc_errormanager_") &&
-			!strings.HasPrefix(sym, "jc_loggingpermission_") &&
-			!strings.HasPrefix(sym, "jc_permission_") {
+			!strings.HasPrefix(sym, "jc_loggingpermission_") {
 			return
 		}
 		w.Traces = true
@@ -474,6 +491,138 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 	}
 
+	hookSecurityIntrinsic := func(sym string) {
+		if !strings.HasPrefix(sym, "jc_security_") && !strings.HasPrefix(sym, "jc_sasl_") &&
+			!strings.HasPrefix(sym, "jc_jaas_") && !strings.HasPrefix(sym, "jc_login_") &&
+			!strings.HasPrefix(sym, "jc_subject_") && !strings.HasPrefix(sym, "jc_callback_") &&
+			!strings.HasPrefix(sym, "jc_access_") && !strings.HasPrefix(sym, "jc_policy_") &&
+			!strings.HasPrefix(sym, "jc_permission") && !strings.HasPrefix(sym, "jc_permcoll_") &&
+			!strings.HasPrefix(sym, "jc_permissions_") && !strings.HasPrefix(sym, "jc_sm_") &&
+			!strings.HasPrefix(sym, "jc_gss_") && !strings.HasPrefix(sym, "jc_krb_") {
+			return
+		}
+		for _, sig := range [][2]string{
+			{"run", "()Ljava/lang/Object;"}, {"call", "()Ljava/lang/Object;"}, {"run", "()V"},
+			{"handle", "([Ljavax/security/auth/callback/Callback;)V"},
+			{"call", "([B)[B"},
+			{"initialize", "(Ljavax/security/auth/Subject;Ljavax/security/auth/callback/CallbackHandler;Ljava/util/Map;Ljava/util/Map;)V"},
+			{"login", "()Z"}, {"commit", "()Z"}, {"abort", "()Z"}, {"logout", "()Z"},
+			{"getAppConfigurationEntry", "(Ljava/lang/String;)[Ljavax/security/auth/login/AppConfigurationEntry;"},
+			{"implies", "(Ljava/security/Permission;)Z"},
+			{"implies", "(Ljava/security/ProtectionDomain;Ljava/security/Permission;)Z"},
+			{"getPermissions", "(Ljava/security/CodeSource;)Ljava/security/PermissionCollection;"},
+			{"getPermissions", "(Ljava/security/ProtectionDomain;)Ljava/security/PermissionCollection;"},
+			{"getActions", "()Ljava/lang/String;"}, {"newPermissionCollection", "()Ljava/security/PermissionCollection;"},
+			{"add", "(Ljava/security/Permission;)V"}, {"elements", "()Ljava/util/Enumeration;"},
+			{"setReadOnly", "()V"}, {"isReadOnly", "()Z"},
+			{"checkPermission", "(Ljava/security/Permission;)V"},
+			{"checkPermission", "(Ljava/security/Permission;Ljava/lang/Object;)V"},
+			{"checkExit", "(I)V"}, {"checkAccess", "(Ljava/lang/Thread;)V"},
+			{"checkAccess", "(Ljava/lang/ThreadGroup;)V"}, {"checkRead", "(Ljava/lang/String;)V"},
+			{"checkRead", "(Ljava/io/FileDescriptor;)V"}, {"checkRead", "(Ljava/lang/String;Ljava/lang/Object;)V"},
+			{"checkWrite", "(Ljava/lang/String;)V"}, {"checkWrite", "(Ljava/io/FileDescriptor;)V"},
+			{"checkDelete", "(Ljava/lang/String;)V"}, {"checkExec", "(Ljava/lang/String;)V"},
+			{"checkLink", "(Ljava/lang/String;)V"}, {"checkConnect", "(Ljava/lang/String;I)V"},
+			{"checkConnect", "(Ljava/lang/String;ILjava/lang/Object;)V"}, {"checkListen", "(I)V"},
+			{"checkAccept", "(Ljava/lang/String;I)V"}, {"checkMulticast", "(Ljava/net/InetAddress;)V"},
+			{"checkMulticast", "(Ljava/net/InetAddress;B)V"}, {"checkSetFactory", "()V"},
+			{"checkPrintJobAccess", "()V"}, {"checkCreateClassLoader", "()V"},
+			{"checkPackageAccess", "(Ljava/lang/String;)V"}, {"checkPackageDefinition", "(Ljava/lang/String;)V"},
+			{"checkPropertyAccess", "(Ljava/lang/String;)V"}, {"checkSecurityAccess", "(Ljava/lang/String;)V"},
+			{"evaluateChallenge", "([B)[B"}, {"evaluateResponse", "([B)[B"},
+			{"hasInitialResponse", "()Z"}, {"isComplete", "()Z"}, {"getMechanismName", "()Ljava/lang/String;"},
+			{"getAuthorizationID", "()Ljava/lang/String;"}, {"getNegotiatedProperty", "(Ljava/lang/String;)Ljava/lang/Object;"},
+			{"unwrap", "([BII)[B"}, {"wrap", "([BII)[B"}, {"dispose", "()V"},
+			{"getMechanismNames", "(Ljava/util/Map;)[Ljava/lang/String;"},
+			{"createSaslClient", "([Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Ljavax/security/auth/callback/CallbackHandler;)Ljavax/security/sasl/SaslClient;"},
+			{"createSaslServer", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Ljavax/security/auth/callback/CallbackHandler;)Ljavax/security/sasl/SaslServer;"},
+			{"refresh", "()V"}, {"getParameters", "()Ljava/security/Policy$Parameters;"},
+		} {
+			addImpls(sig[0], sig[1])
+		}
+		if strings.HasPrefix(sym, "jc_login_") || strings.HasPrefix(sym, "jc_jaas_") {
+			for _, n := range w.Order {
+				ci := w.Classes[n]
+				if ci.CF == nil {
+					continue
+				}
+				if w.isSecuritySubtype(n) || w.classImplements(ci, "javax/security/auth/spi/LoginModule") ||
+					w.classExtendsName(ci, "javax/security/auth/login/Configuration") {
+					if mi, ok := ci.Methods["<init>()V"]; ok && !mi.Static && !mi.Abstract {
+						add(mi)
+					}
+				}
+			}
+			for _, c := range []string{
+				"javax/security/auth/Subject", "javax/security/auth/callback/Callback",
+				"javax/security/auth/callback/NameCallback", "javax/security/auth/callback/PasswordCallback",
+				"javax/security/auth/callback/TextInputCallback", "javax/security/auth/callback/TextOutputCallback",
+				"javax/security/auth/callback/ChoiceCallback", "javax/security/auth/callback/ConfirmationCallback",
+				"javax/security/auth/login/AppConfigurationEntry",
+				"javax/security/auth/login/AppConfigurationEntry$LoginModuleControlFlag",
+				"javax/security/auth/login/Configuration", "javax/security/auth/spi/LoginModule",
+				"javax/security/auth/login/LoginContext", "javax/security/auth/login/LoginException",
+				"javax/security/auth/login/FailedLoginException",
+				"[Ljavax/security/auth/callback/Callback;",
+				"[Ljavax/security/auth/login/AppConfigurationEntry;",
+			} {
+				w.mustClass(c)
+			}
+		}
+		if strings.HasPrefix(sym, "jc_sasl_") {
+			for _, c := range []string{
+				"javax/security/sasl/Sasl", "javax/security/sasl/SaslClient", "javax/security/sasl/SaslServer",
+				"javax/security/sasl/AuthorizeCallback", "javax/security/sasl/SaslException",
+				"javax/security/auth/callback/NameCallback", "javax/security/auth/callback/PasswordCallback",
+				"javax/security/auth/callback/Callback", "jc/SaslClientImpl", "jc/SaslServerImpl", "jc/SaslFactoryImpl",
+				"[Ljavax/security/auth/callback/Callback;", "[B", "[Ljava/lang/String;",
+				"java/util/ArrayList", "java/util/HashMap",
+			} {
+				w.mustClass(c)
+			}
+		}
+		if strings.HasPrefix(sym, "jc_gss_") || strings.HasPrefix(sym, "jc_krb_") {
+			for _, c := range []string{
+				"org/ietf/jgss/Oid", "org/ietf/jgss/GSSException", "org/ietf/jgss/GSSName",
+				"org/ietf/jgss/GSSContext", "org/ietf/jgss/GSSCredential", "org/ietf/jgss/GSSManager",
+				"org/ietf/jgss/MessageProp", "org/ietf/jgss/ChannelBinding",
+				"jc/GssNameImpl", "jc/GssContextImpl", "jc/GssCredentialImpl",
+				"javax/security/auth/kerberos/KerberosPrincipal", "java/security/Principal",
+				"javax/security/auth/kerberos/KerberosKey", "javax/security/auth/kerberos/KerberosTicket",
+				"javax/security/auth/kerberos/KeyTab", "javax/crypto/SecretKey", "java/util/Date",
+				"java/net/InetAddress", "java/util/HashSet", "jc/EntryEnum",
+			} {
+				w.mustClass(c)
+			}
+		}
+		if strings.HasPrefix(sym, "jc_security_") || strings.HasPrefix(sym, "jc_access_") ||
+			strings.HasPrefix(sym, "jc_policy_") || strings.HasPrefix(sym, "jc_permission") ||
+			strings.HasPrefix(sym, "jc_permcoll_") || strings.HasPrefix(sym, "jc_permissions_") ||
+			strings.HasPrefix(sym, "jc_domain_") || strings.HasPrefix(sym, "jc_sm_") ||
+			strings.HasPrefix(sym, "jc_system_setSecurityManager") ||
+			strings.HasPrefix(sym, "jc_system_getSecurityManager") {
+			for _, c := range []string{
+				"java/lang/SecurityManager", "java/security/AccessController", "java/security/AccessControlContext",
+				"java/security/AccessControlException", "java/security/AccessControlException",
+				"java/security/Policy", "java/security/ProtectionDomain", "java/security/CodeSource",
+				"java/security/Permission", "java/security/PermissionCollection", "java/security/Permissions",
+				"java/security/AllPermission", "java/security/BasicPermission", "java/lang/RuntimePermission",
+				"java/security/SecurityPermission", "java/security/PrivilegedActionException",
+				"java/security/PrivilegedAction", "java/security/PrivilegedExceptionAction",
+				"javax/security/auth/Subject", "javax/security/auth/login/LoginContext",
+				"javax/security/auth/login/Configuration", "javax/security/auth/login/AppConfigurationEntry",
+				"javax/security/auth/login/AppConfigurationEntry$LoginModuleControlFlag",
+				"javax/security/auth/spi/LoginModule", "javax/security/auth/callback/CallbackHandler",
+				"javax/security/auth/callback/Callback", "javax/security/auth/callback/NameCallback",
+				"javax/security/auth/callback/PasswordCallback", "java/io/FilePermission",
+				"java/util/PropertyPermission", "java/net/SocketPermission", "java/util/ArrayList",
+				"java/util/HashSet", "java/util/HashMap", "jc/EntryEnum", "javax/crypto/SecretKey",
+			} {
+				w.mustClass(c)
+			}
+		}
+	}
+
 	markConstantPlan := func(plan *constantBootstrapPlan) {
 		switch plan.Kind {
 		case "primitiveClass":
@@ -517,6 +666,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				hookClassLoaderIntrinsic(intr.Sym)
 				hookLoggingIntrinsic(intr.Sym)
 				hookJdbcIntrinsic(intr.Sym)
+				hookSecurityIntrinsic(intr.Sym)
 				hookBeansIntrinsic(intr.Sym)
 				hookToolIntrinsic(intr.Sym)
 				if strings.HasPrefix(intr.Sym, "jc_reflect_") ||
@@ -695,6 +845,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						}
 						hookLoggingIntrinsic(intr.Sym)
 						hookJdbcIntrinsic(intr.Sym)
+						hookSecurityIntrinsic(intr.Sym)
 						hookBeansIntrinsic(intr.Sym)
 						hookToolIntrinsic(intr.Sym)
 						if strings.HasPrefix(intr.Sym, "jc_reflect_") {

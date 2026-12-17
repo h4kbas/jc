@@ -5181,6 +5181,7 @@ func declareRuntime(m *llvm.Module, target string) {
 	}
 	declareCompatRuntime(m)
 	declareCryptoRuntime(m)
+	declareSecurityRuntime(m)
 	// JDBC runtime functions are declared from the intrinsic table so their
 	// LLVM signatures stay in sync with the Java descriptors.
 	jdbcPrefixes := []string{

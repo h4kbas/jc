@@ -4969,6 +4969,24 @@ int64_t jc_obj_toString(int64_t o) {
       strcmp(obj->klass->name, "java/lang/module/ModuleDescriptor") == 0)
     return jc_module_descriptor_toString(o);
   if (obj->klass != NULL && obj->klass->name != NULL &&
+      strcmp(obj->klass->name, "jc/GssNameImpl") == 0)
+    return jc_gss_name_toString(o);
+  if (obj->klass != NULL && obj->klass->name != NULL &&
+      strcmp(obj->klass->name, "org/ietf/jgss/Oid") == 0)
+    return jc_gss_oid_toString(o);
+  if (obj->klass != NULL && obj->klass->name != NULL &&
+      strcmp(obj->klass->name, "javax/security/auth/kerberos/KerberosPrincipal") == 0)
+    return jc_krb_principal_toString(o);
+  if (obj->klass != NULL && obj->klass->name != NULL &&
+      strcmp(obj->klass->name, "javax/security/auth/Subject") == 0)
+    return jc_subject_toString(o);
+  if (obj->klass != NULL && obj->klass->name != NULL &&
+      strcmp(obj->klass->name, "java/security/ProtectionDomain") == 0)
+    return jc_domain_toString(o);
+  if (obj->klass != NULL && obj->klass->name != NULL &&
+      strcmp(obj->klass->name, "java/security/CodeSource") == 0)
+    return jc_codesource_toString(o);
+  if (obj->klass != NULL && obj->klass->name != NULL &&
       strcmp(obj->klass->name, "javax/security/auth/x500/X500Principal") == 0)
     return jc_x500_toString(o);
   if (obj->klass != NULL && obj->klass->name != NULL &&
@@ -5013,6 +5031,9 @@ int64_t jc_obj_toString(int64_t o) {
   if (strcmp(obj->klass->name, "java/util/EventObject") == 0) return jc_evt_toString(o);
   if (strcmp(obj->klass->name, "java/time/temporal/ChronoField") == 0) return jc_chronofield_toString(o);
   if (strcmp(obj->klass->name, "java/util/concurrent/TimeUnit") == 0) return jc_timeunit_toString(o);
+  if (obj->klass != NULL && obj->klass->name != NULL &&
+      strcmp(obj->klass->name, "javax/security/auth/login/AppConfigurationEntry$LoginModuleControlFlag") == 0)
+    return jc_security_loginflag_str(o);
   if (g_enum && class_hierarchy_has(obj->klass, "java/lang/Enum")) {
     int32_t overridden = 0;
     for (jc_class *c = obj->klass; c != NULL; c = c->super) {

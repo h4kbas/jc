@@ -2477,8 +2477,29 @@ int64_t jc_zipfile_entries(int64_t o) {
   return (int64_t)(intptr_t)enumObj;
 }
 
+static void *enum_custom_method(int64_t o, const char *name) {
+  if (o == 0) return NULL;
+  jc_class *k = jc_class_of(o);
+  if (k == NULL || k->name == NULL || strcmp(k->name, "jc/EntryEnum") == 0) return NULL;
+  jc_class *iface = jc_class_for_name("java/util/Enumeration");
+  void *fn = iface != NULL ? jc_itab_lookup_opt(k, iface, name,
+      strcmp(name, "hasMoreElements") == 0 ? "()Z" : "()Ljava/lang/Object;") : NULL;
+  if (fn == NULL) fn = jc_reflect_method_fn(k, name,
+      strcmp(name, "hasMoreElements") == 0 ? "()Z" : "()Ljava/lang/Object;");
+  return fn;
+}
+
 int32_t jc_enum_hasMore(int64_t o) {
   if (o == 0) jc_throw_null();
+  void *fn = enum_custom_method(o, "hasMoreElements");
+  if (fn != NULL) {
+    int64_t args[1] = {o}, res = 0, exc = 0;
+    if (jc_java_call_caught(fn, 1, args, 1, &res, &exc) != 0) {
+      if (exc != 0) jc_throw(exc);
+      return 0;
+    }
+    return res != 0;
+  }
   int64_t list = *(int64_t *)((char *)(intptr_t)o + 8);
   int32_t idx = *(int32_t *)((char *)(intptr_t)o + 16);
   return idx < jc_list_size(list);
@@ -2486,6 +2507,15 @@ int32_t jc_enum_hasMore(int64_t o) {
 
 int64_t jc_enum_next(int64_t o) {
   if (o == 0) jc_throw_null();
+  void *fn = enum_custom_method(o, "nextElement");
+  if (fn != NULL) {
+    int64_t args[1] = {o}, res = 0, exc = 0;
+    if (jc_java_call_caught(fn, 1, args, 1, &res, &exc) != 0) {
+      if (exc != 0) jc_throw(exc);
+      return 0;
+    }
+    return res;
+  }
   int64_t list = *(int64_t *)((char *)(intptr_t)o + 8);
   int32_t idx = *(int32_t *)((char *)(intptr_t)o + 16);
   if (idx >= jc_list_size(list)) {

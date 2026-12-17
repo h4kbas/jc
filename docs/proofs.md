@@ -578,8 +578,9 @@ saved/restored around compiled methods, class initialisers and reflective
 calls. Parallel-capable loaders use per-(loader, class-name) gates, while
 non-parallel loaders serialize by loader. Package metadata and sealing are
 checked when a class is defined (including jar manifest `Sealed` entries).
-Signed jars verify manifest entry digests with SHA-1/256/384/512, parse X.509
-signer certificates and attach `CodeSource`/`ProtectionDomain` metadata.
+Signed jars verify manifest/SF digests with SHA-1/256/384/512, parse PKCS#7
+signer info, verify RSA/ECDSA signatures over the `.SF` signed attributes and
+attach X.509 signer certificates plus `CodeSource`/`ProtectionDomain` metadata.
 Symbolic call/field sites check loader constraints before use, raising
 `LinkageError` when signature types resolve to different class copies.
 Module finders parse `module-info.class` from directories and jars and create
@@ -2490,6 +2491,43 @@ pss=true 32 SHA-256 SHA-256
 cert true X.509 3 ...
 ks PKCS12 size=2 aliases=[alias1, trusted] key=true cert=true keyalg=RSA
 provs=12 SUN,SunRsaSign,SunEC,SunJSSE,SunJCE,SunJGSS,SunSASL,XMLDSig,SunPCSC,JdkLDAP,JdkSASL,SunPKCS11 SunJCE 21
+```
+
+## Legacy security, JAAS and SASL/Kerberos (#153)
+
+`testdata/corpus/SecurityRuntime.java` is compiled with `javac --release 8`
+and diffed line-for-line with HotSpot. It exercises custom `Permission` and
+`PermissionCollection` implementations, `Permissions`, `ProtectionDomain`,
+`CodeSource`, `AccessController.doPrivileged`/`checkPermission`, a custom
+`Policy`, `Subject` principals/credentials and `doAs`, JAAS callback classes,
+`LoginContext` success/failure with a custom `LoginModule`/`Configuration`,
+SASL PLAIN and CRAM-MD5 client/server flows, Kerberos principals/keys, GSS
+`Oid`/`GSSName`/`Kerberos` exported names and `MessageProp`.
+
+`TestLegacySecurityManager` installs a custom `SecurityManager` (with the
+JDK 21 `-Djava.security.manager=allow` flag on the HotSpot side) and compares
+`System.get/setSecurityManager`, `doPrivileged`, `AccessController.checkPermission`,
+custom `checkPermission`/`checkRead` dispatch and clearing the manager.
+`TestSignedJarTamperedSignature` signs a jar with `jarsigner`, then verifies
+that a tampered `.SF` digest and a corrupted PKCS#7 signature block are both
+rejected with `SecurityException` while the original signed jar loads.
+
+```
+$ ./build/jc build -release 8 -cp testdata/corpus -main SecurityRuntime -o /tmp/sec testdata/corpus/SecurityRuntime.java
+...
+perm=true:false:true
+pd=true:false:null:0
+priv=hello
+pae=IOException:io
+policy ok
+policy no=AccessControlException:no
+subject=true:alice@EXAMPLE.COM:1:1:true:true
+login=1:login@EXAMPLE.COM
+plain=PLAIN:true:626f6200616c69636500736563726574:true
+cram=false:tim b913a602c7eda7a495b4e6e7334d3890:true
+cramserver=true:tim:true
+gssname=alice@EXAMPLE.COM:1.2.840.113554.1.2.1.1:false:36:alice@EXAMPLE.COM
+oid=1.2.840.113554.1.2.2:11:true
 ```
 
 ## Java compiler and annotation processing

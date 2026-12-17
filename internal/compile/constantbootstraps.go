@@ -574,6 +574,17 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 	if strings.HasPrefix(kind, "fsenum_") {
 		return l.callRet("i64", "jc_fs_enum", llvm.Arg{Type: "i32", Val: kind[7:]}), nil
 	}
+	if strings.HasPrefix(kind, "secenum_") {
+		l.w.mustClass("javax/security/auth/login/AppConfigurationEntry$LoginModuleControlFlag")
+		return l.callRet("i64", "jc_security_enum_const", llvm.Arg{Type: "i32", Val: kind[8:]}), nil
+	}
+	if strings.HasPrefix(kind, "gss_oid_") {
+		l.w.mustClass("org/ietf/jgss/Oid")
+		return l.callRet("i64", "jc_gss_oid_const", llvm.Arg{Type: "i32", Val: kind[8:]}), nil
+	}
+	if strings.HasPrefix(kind, "secstr_") {
+		return l.callRet("i64", "jc_security_str_const", llvm.Arg{Type: "i32", Val: kind[7:]}), nil
+	}
 	if strings.HasPrefix(kind, "varhandle_am_") {
 		return l.callRet("i64", "jc_varhandle_access_mode", llvm.Arg{Type: "i32", Val: strings.TrimPrefix(kind, "varhandle_am_")}), nil
 	}
