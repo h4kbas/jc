@@ -604,6 +604,57 @@ void jc_net_close_fd(int32_t fd) {
   if (fd >= 0) JC_SOCK_CLOSE((jc_sock)fd);
 }
 
+int32_t jc_net_read_fd(int32_t fd, void *buf, int32_t len) {
+  if (fd < 0 || len <= 0) return -1;
+  for (;;) {
+    int n = (int)recv((jc_sock)fd, (char *)buf, len, 0);
+    if (n > 0) return n;
+    if (n == 0) return 0;
+#ifdef _WIN32
+    int e = WSAGetLastError();
+    if (e == WSAEWOULDBLOCK || e == WSAETIMEDOUT) return -2;
+    return -1;
+#else
+    if (errno == EINTR) continue;
+    if (errno == EAGAIN || errno == EWOULDBLOCK) return -2;
+    return -1;
+#endif
+  }
+}
+
+int32_t jc_net_write_fd(int32_t fd, const void *buf, int32_t len) {
+  if (fd < 0 || len <= 0) return 0;
+  const char *p = (const char *)buf;
+  int32_t done = 0;
+  while (done < len) {
+#ifdef MSG_NOSIGNAL
+    int n = (int)send((jc_sock)fd, p + done, len - done, MSG_NOSIGNAL);
+#else
+    int n = (int)send((jc_sock)fd, p + done, len - done, 0);
+#endif
+    if (n > 0) { done += n; continue; }
+    if (n == 0) return -1;
+#ifdef _WIN32
+    int e = WSAGetLastError();
+    if (e == WSAEWOULDBLOCK || e == WSAETIMEDOUT) return -2;
+    return -1;
+#else
+    if (errno == EINTR) continue;
+    if (errno == EAGAIN || errno == EWOULDBLOCK) return -2;
+    return -1;
+#endif
+  }
+  return done;
+}
+
+static int class_extends_name(jc_class *k, const char *name) {
+  for (; k != NULL; k = k->super) if (strcmp(k->name, name) == 0) return 1;
+  return 0;
+}
+
+int32_t jc_socket_fd_of(int64_t o) { return (int32_t)sock_of(o)->fd; }
+void *jc_socket_state_of(int64_t o) { return (void *)sock_of(o); }
+
 void jc_net_init(void) {
 #ifdef _WIN32
   static int done;
@@ -1001,6 +1052,8 @@ int32_t jc_socket_isInputShutdown(int64_t o) { return sock_of(o)->inputShutdown;
 int32_t jc_socket_isOutputShutdown(int64_t o) { return sock_of(o)->outputShutdown; }
 
 int64_t jc_socket_getInputStream(int64_t o) {
+  if (jc_class_of(o) != NULL && class_extends_name(jc_class_of(o), "javax/net/ssl/SSLSocket"))
+    return jc_ssl_socket_getInputStream(o);
   jc_socket *s = sock_of(o);
   if (s->fd == INVALID_SOCKET) throw_net("socket closed");
   if (s->in == 0) {
@@ -1019,6 +1072,8 @@ int64_t jc_socket_getInputStream(int64_t o) {
 }
 
 int64_t jc_socket_getOutputStream(int64_t o) {
+  if (jc_class_of(o) != NULL && class_extends_name(jc_class_of(o), "javax/net/ssl/SSLSocket"))
+    return jc_ssl_socket_getOutputStream(o);
   jc_socket *s = sock_of(o);
   if (s->fd == INVALID_SOCKET) throw_net("socket closed");
   if (s->out == 0) {
@@ -1043,13 +1098,22 @@ void jc_socket_setSoTimeout(int64_t o, int32_t millis) {
 }
 int32_t jc_socket_getSoTimeout(int64_t o) { return sock_of(o)->soTimeout; }
 
-void jc_socket_close(int64_t o) {
+void jc_socket_close_raw(int64_t o) {
   if (o == 0) return;
   jc_socket *s = *(jc_socket **)((char *)(intptr_t)o + 8);
   if (s == NULL || s->fd == INVALID_SOCKET) return;
   JC_SOCK_CLOSE(s->fd);
   s->fd = INVALID_SOCKET;
   s->closed = 1;
+}
+
+void jc_socket_close(int64_t o) {
+  if (o == 0) return;
+  if (jc_class_of(o) != NULL && class_extends_name(jc_class_of(o), "javax/net/ssl/SSLSocket")) {
+    jc_ssl_socket_close(o);
+    return;
+  }
+  jc_socket_close_raw(o);
 }
 int32_t jc_socket_isClosed(int64_t o) { return sock_of(o)->closed; }
 
@@ -1445,7 +1509,7 @@ int64_t jc_serversocket_getLocalSocketAddress(int64_t o) {
 }
 int32_t jc_serversocket_isBound(int64_t o) { return srv_of(o)->bound; }
 
-int64_t jc_serversocket_accept(int64_t o) {
+int64_t jc_serversocket_accept_raw(int64_t o) {
   jc_serversocket *s = srv_of(o);
   if (s->fd == INVALID_SOCKET) {
     throw_net("server socket closed");
@@ -1475,6 +1539,11 @@ int64_t jc_serversocket_accept(int64_t o) {
   apply_socket_options(client);
   fill_socket_addresses(client);
   return so;
+}
+int64_t jc_serversocket_accept(int64_t o) {
+  if (jc_class_of(o) != NULL && class_extends_name(jc_class_of(o), "javax/net/ssl/SSLServerSocket"))
+    return jc_ssl_serversocket_accept(o);
+  return jc_serversocket_accept_raw(o);
 }
 void jc_serversocket_close(int64_t o) {
   if (o == 0) return;

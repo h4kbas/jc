@@ -1880,6 +1880,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_bb_flip", "i64", []string{"i64"}},
 		{"jc_bb_clear", "i64", []string{"i64"}},
 		{"jc_bb_rewind", "i64", []string{"i64"}},
+		{"jc_bb_compact", "i64", []string{"i64"}},
 		{"jc_bb_order", "i64", []string{"i64", "i64"}},
 		{"jc_bb_get", "i32", []string{"i64"}},
 		{"jc_bb_get_index", "i32", []string{"i64", "i32"}},
@@ -5707,6 +5708,7 @@ func declareRuntime(m *llvm.Module, target string) {
 	declareCompatRuntime(m)
 	declareCryptoRuntime(m)
 	declareSecurityRuntime(m)
+	declareSSLRuntime(m)
 	// JDBC runtime functions are declared from the intrinsic table so their
 	// LLVM signatures stay in sync with the Java descriptors.
 	jdbcPrefixes := []string{
