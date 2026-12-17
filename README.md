@@ -257,8 +257,10 @@ Implemented as runtime intrinsics today:
   PKCS#1/OAEP), `Mac` (HMAC), `SecureRandom`, `KeyPairGenerator`
   (RSA/EC), `KeyFactory` and key encoders/decoders (X.509/PKCS#8),
   `KeyGenerator`, `KeyStore` (JKS and PKCS#12), `CertificateFactory` and
-  `X509Certificate`/`X500Principal`, and the `java.security.Security`/
-  `Provider` API
+  `X509Certificate`/`X500Principal`, the `java.security.Security`/`Provider`
+  API with embedded `java.security` properties and provider ordering,
+  embedded policy files, and the default `cacerts` truststore exposed through
+  `javax.net.ssl.TrustManagerFactory`/`X509TrustManager`
 - Legacy security and JAAS: `SecurityManager` and `AccessController`
   (`doPrivileged`, privileged exception wrapping, access contexts and stack
   permission checks), `Policy` (custom providers and `implies`), permissions
@@ -287,10 +289,11 @@ Implemented as runtime intrinsics today:
   `CopyOnWriteArrayList`/`Set`, `ScheduledExecutorService`,
   `ExecutorCompletionService`, and `ForkJoinPool`/`ForkJoinTask`/
   `RecursiveTask`/`RecursiveAction` (including `commonPool()`)
-- Classpath resources (embedded at compile time from the classpath entries),
-  `Class.getResourceAsStream`, `ClassLoader.getResourceAsStream`,
-  `java.util.Properties`, and `java.util.ServiceLoader` from
-  `META-INF/services`
+- Classpath resources (embedded at compile time from the classpath entries)
+  plus built-in JDK data resources (`lib/security/cacerts`,
+  `conf/security/java.security`, policy files), `Class.getResourceAsStream`,
+  `ClassLoader.getResourceAsStream`, `java.util.Properties`, and
+  `java.util.ServiceLoader` from `META-INF/services`
 - `java.compiler` / `javax.tools`: `ToolProvider.getSystemJavaCompiler`/
   `getSystemDocumentationTool`, `JavaCompiler.run`/`getTask` and
   `com.sun.tools.javac.Main.compile`, `StandardJavaFileManager` locations and

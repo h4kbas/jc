@@ -88,6 +88,14 @@ func init() {
 		"java/security/KeyStore$PasswordProtection":          {Name: "java/security/KeyStore$PasswordProtection", Super: "java/lang/Object", Size: 16},
 		"java/security/cert/CertificateFactory$X509Factory":  {Name: "java/security/cert/CertificateFactory$X509Factory", Super: "java/lang/Object", Size: 8},
 		"java/security/cert/X509Extension":                   {Name: "java/security/cert/X509Extension", Super: "java/lang/Object", Size: 8, IsIface: true},
+		"javax/net/ssl/TrustManager":                         {Name: "javax/net/ssl/TrustManager", Super: "java/lang/Object", Size: 8, IsIface: true},
+		"javax/net/ssl/X509TrustManager": {Name: "javax/net/ssl/X509TrustManager", Super: "java/lang/Object", Size: 8, IsIface: true,
+			Methods: [][2]string{{"checkClientTrusted", "([Ljava/security/cert/X509Certificate;Ljava/lang/String;)V"},
+				{"checkServerTrusted", "([Ljava/security/cert/X509Certificate;Ljava/lang/String;)V"},
+				{"getAcceptedIssuers", "()[Ljava/security/cert/X509Certificate;"}}},
+		"javax/net/ssl/ManagerFactoryParameters": {Name: "javax/net/ssl/ManagerFactoryParameters", Super: "java/lang/Object", Size: 8, IsIface: true},
+		"javax/net/ssl/TrustManagerFactory":      {Name: "javax/net/ssl/TrustManagerFactory", Super: "java/lang/Object", Size: 16},
+		"jc/PkixTrustManager":                    {Name: "jc/PkixTrustManager", Super: "java/lang/Object", Size: 16},
 	}
 	for name, def := range classes {
 		builtinDefs[name] = def
@@ -112,6 +120,8 @@ func init() {
 		"java/security/spec/PSSParameterSpec":       {"java/security/spec/AlgorithmParameterSpec"},
 		"java/security/KeyStore$PasswordProtection": {"java/security/KeyStore$ProtectionParameter", "java/io/Serializable"},
 		"java/security/SecureRandom":                {"java/io/Serializable"},
+		"jc/PkixTrustManager":                       {"javax/net/ssl/X509TrustManager", "javax/net/ssl/TrustManager"},
+		"javax/net/ssl/X509TrustManager":            {"javax/net/ssl/TrustManager"},
 	}
 	for k, v := range ifaces {
 		builtinIfaces[k] = v
@@ -160,7 +170,13 @@ func init() {
 		"java/util/Date", "java/math/BigInteger", "java/util/ArrayList", "java/util/List",
 		"java/util/Collection", "java/util/HashSet", "java/util/Set", "java/util/Enumeration",
 		"jc/EntryEnum", "java/lang/Integer", "java/lang/Class",
+		"java/security/cert/X509Certificate",
+		"javax/net/ssl/TrustManager", "javax/net/ssl/X509TrustManager",
+		"javax/net/ssl/ManagerFactoryParameters", "javax/net/ssl/TrustManagerFactory",
+		"jc/PkixTrustManager",
 		"[B", "[C", "[Z", "[Ljava/security/cert/Certificate;", "[Ljava/security/Provider;",
+		"[Ljava/security/cert/X509Certificate;", "[Ljavax/net/ssl/TrustManager;",
+		"[Ljavax/net/ssl/X509TrustManager;",
 	}
 	add := func(owner, name, desc string, in *Intrinsic) {
 		if in.Instance && len(in.Params) > 0 {
@@ -497,6 +513,7 @@ func init() {
 	static("java/security/Security", "getProvider", "(Ljava/lang/String;)Ljava/security/Provider;", "jc_security_getProvider", "i64", "i64")
 	static("java/security/Security", "getAlgorithms", "(Ljava/lang/String;)Ljava/util/Set;", "jc_security_getAlgorithms", "i64", "i64")
 	static("java/security/Security", "getProperty", "(Ljava/lang/String;)Ljava/lang/String;", "jc_security_getProperty", "i64", "i64")
+	static("java/security/Security", "setProperty", "(Ljava/lang/String;Ljava/lang/String;)V", "jc_security_setProperty", "void", "i64", "i64")
 	static("java/security/Security", "addProvider", "(Ljava/security/Provider;)I", "jc_security_addProvider", "i32", "i64")
 	inst("java/security/Provider", "getName", "()Ljava/lang/String;", "jc_provider_getName", "i64")
 	inst("java/security/Provider", "getInfo", "()Ljava/lang/String;", "jc_provider_getInfo", "i64")
@@ -516,6 +533,20 @@ func init() {
 	inst("java/security/Provider$Service", "newInstance", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_provider_service_newInstance", "i64", "i64")
 	inst("java/security/Provider$Service", "supportsParameter", "(Ljava/lang/Object;)Z", "jc_provider_service_supportsParameter", "i32", "i64")
 	inst("java/security/Provider$Service", "toString", "()Ljava/lang/String;", "jc_provider_service_toString", "i64")
+
+	// JSSE TrustManagerFactory / default cacerts truststore
+	static("javax/net/ssl/TrustManagerFactory", "getDefaultAlgorithm", "()Ljava/lang/String;", "jc_tmf_getDefaultAlgorithm", "i64")
+	static("javax/net/ssl/TrustManagerFactory", "getInstance", "(Ljava/lang/String;)Ljavax/net/ssl/TrustManagerFactory;", "jc_tmf_getInstance", "i64", "i64")
+	static("javax/net/ssl/TrustManagerFactory", "getInstance", "(Ljava/lang/String;Ljava/lang/String;)Ljavax/net/ssl/TrustManagerFactory;", "jc_tmf_getInstance_provider", "i64", "i64", "i64")
+	static("javax/net/ssl/TrustManagerFactory", "getInstance", "(Ljava/lang/String;Ljava/security/Provider;)Ljavax/net/ssl/TrustManagerFactory;", "jc_tmf_getInstance_provider", "i64", "i64", "i64")
+	inst("javax/net/ssl/TrustManagerFactory", "getAlgorithm", "()Ljava/lang/String;", "jc_tmf_getAlgorithm", "i64")
+	inst("javax/net/ssl/TrustManagerFactory", "getProvider", "()Ljava/security/Provider;", "jc_tmf_getProvider", "i64")
+	inst("javax/net/ssl/TrustManagerFactory", "init", "(Ljava/security/KeyStore;)V", "jc_tmf_init_ks", "void", "i64")
+	inst("javax/net/ssl/TrustManagerFactory", "init", "(Ljavax/net/ssl/ManagerFactoryParameters;)V", "jc_tmf_init_params", "void", "i64")
+	inst("javax/net/ssl/TrustManagerFactory", "getTrustManagers", "()[Ljavax/net/ssl/TrustManager;", "jc_tmf_getTrustManagers", "i64")
+	inst("javax/net/ssl/X509TrustManager", "getAcceptedIssuers", "()[Ljava/security/cert/X509Certificate;", "jc_tm_getAcceptedIssuers", "i64")
+	inst("javax/net/ssl/X509TrustManager", "checkServerTrusted", "([Ljava/security/cert/X509Certificate;Ljava/lang/String;)V", "jc_tm_checkServerTrusted", "void", "i64", "i64")
+	inst("javax/net/ssl/X509TrustManager", "checkClientTrusted", "([Ljava/security/cert/X509Certificate;Ljava/lang/String;)V", "jc_tm_checkClientTrusted", "void", "i64", "i64")
 }
 
 func declareCryptoRuntime(m *llvm.Module) {
@@ -652,7 +683,20 @@ func declareCryptoRuntime(m *llvm.Module) {
 		{"jc_keystore_getProvider", "i64", []string{"i64"}},
 		{"jc_security_getProviders", "i64", nil}, {"jc_security_getProviders_filter", "i64", []string{"i64"}},
 		{"jc_security_getProvider", "i64", []string{"i64"}}, {"jc_security_getAlgorithms", "i64", []string{"i64"}},
-		{"jc_security_getProperty", "i64", []string{"i64"}}, {"jc_security_addProvider", "i32", []string{"i64"}},
+		{"jc_security_getProperty", "i64", []string{"i64"}},
+		{"jc_security_setProperty", "void", []string{"i64", "i64"}},
+		{"jc_security_addProvider", "i32", []string{"i64"}},
+		{"jc_tmf_getDefaultAlgorithm", "i64", nil},
+		{"jc_tmf_getInstance", "i64", []string{"i64"}},
+		{"jc_tmf_getInstance_provider", "i64", []string{"i64", "i64"}},
+		{"jc_tmf_getAlgorithm", "i64", []string{"i64"}},
+		{"jc_tmf_getProvider", "i64", []string{"i64"}},
+		{"jc_tmf_init_ks", "void", []string{"i64", "i64"}},
+		{"jc_tmf_init_params", "void", []string{"i64", "i64"}},
+		{"jc_tmf_getTrustManagers", "i64", []string{"i64"}},
+		{"jc_tm_getAcceptedIssuers", "i64", []string{"i64"}},
+		{"jc_tm_checkServerTrusted", "void", []string{"i64", "i64", "i64"}},
+		{"jc_tm_checkClientTrusted", "void", []string{"i64", "i64", "i64"}},
 		{"jc_provider_getName", "i64", []string{"i64"}}, {"jc_provider_getInfo", "i64", []string{"i64"}},
 		{"jc_provider_getVersionD", "i64", []string{"i64"}}, {"jc_provider_getVersionStr", "i64", []string{"i64"}},
 		{"jc_provider_toString", "i64", []string{"i64"}}, {"jc_provider_equals", "i32", []string{"i64", "i64"}},

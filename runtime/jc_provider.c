@@ -1,22 +1,75 @@
 /* java.security.Security / Provider implementations. */
 #include "jc_crypto_internal.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
 typedef struct { char name[32]; } JcProv;
-static const char *PROVIDER_NAMES[] = {
-  "SUN", "SunRsaSign", "SunEC", "SunJSSE", "SunJCE", "SunJGSS",
-  "SunSASL", "XMLDSig", "SunPCSC", "JdkLDAP", "JdkSASL",
+static char *g_provider_names[128];
+static int32_t g_provider_count = -1;
+
+typedef struct { char *key; int64_t value; } JcSecOverride;
+static JcSecOverride *g_sec_overrides;
+static int32_t g_sec_override_count, g_sec_override_cap;
+
+static JcSecOverride *sec_override_find(const char *key) {
+  for (int32_t i = 0; i < g_sec_override_count; i++) {
+    if (strcmp(g_sec_overrides[i].key, key) == 0) return &g_sec_overrides[i];
+  }
+  return NULL;
+}
+
+static char *provider_copy(const char *name) {
+  size_t n = strlen(name) + 1;
+  char *copy = (char *)GC_MALLOC(n);
+  memcpy(copy, name, n);
+  return copy;
+}
+
+static void provider_add(const char *name) {
+  if (name == NULL || *name == '\0' || g_provider_count >= 128) return;
+  g_provider_names[g_provider_count++] = provider_copy(name);
+}
+
+static int32_t provider_index(const char *name) {
+  for (int32_t i = 0; i < g_provider_count; i++)
+    if (strcmp(g_provider_names[i], name) == 0) return i;
+  return -1;
+}
+
+static void provider_insert_before(const char *name, const char *before) {
+  if (name == NULL || *name == '\0' || provider_index(name) >= 0 || g_provider_count >= 128) return;
+  int32_t at = provider_index(before);
+  if (at < 0) at = g_provider_count;
+  for (int32_t i = g_provider_count; i > at; i--) g_provider_names[i] = g_provider_names[i - 1];
+  g_provider_names[at] = provider_copy(name);
+  g_provider_count++;
+}
+
+static void ensure_providers(void) {
+  if (g_provider_count >= 0) return;
+  g_provider_count = 0;
+  for (int n = 1; n <= 64; n++) {
+    char key[48];
+    snprintf(key, sizeof key, "security.provider.%d", n);
+    JcSecOverride *ov = sec_override_find(key);
+    const char *v = ov != NULL ? jc_utf8(ov->value) : jc_security_builtin_prop_get(key);
+    if (v != NULL && *v != '\0') provider_add(v);
+  }
 #if defined(__APPLE__)
-  "Apple",
+  provider_insert_before("Apple", "SunPKCS11");
 #elif defined(_WIN32)
-  "SunMSCAPI",
+  provider_insert_before("SunMSCAPI", "SunPKCS11");
 #endif
-  "SunPKCS11"
-};
+  if (g_provider_count == 0) {
+    static const char *fallback[] = {"SUN", "SunRsaSign", "SunEC", "SunJSSE", "SunJCE"};
+    for (size_t i = 0; i < sizeof fallback / sizeof fallback[0]; i++) provider_add(fallback[i]);
+  }
+}
+
 static JcProv *prov_of(int64_t o) { if (!o) jc_throw_null(); JcProv *p = *(JcProv **)((char *)(intptr_t)o + 8); if (!p) jc_throw_null(); return p; }
 int64_t jc_provider_named(const char *name) {
   jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/security/Provider"));
@@ -76,15 +129,17 @@ static const char *provider_for_service(const char *type, const char *alg) {
   return "SUN";
 }
 int64_t jc_security_getProviders(void) {
-  int n = (int)(sizeof PROVIDER_NAMES / sizeof PROVIDER_NAMES[0]);
-  jc_array *a = (jc_array *)jc_newarray(jc_class_for_name("[Ljava/security/Provider;"), n, 8);
-  for (int i = 0; i < n; i++) *(int64_t *)(a->data + (size_t)i * 8) = jc_provider_named(PROVIDER_NAMES[i]);
+  ensure_providers();
+  jc_array *a = (jc_array *)jc_newarray(jc_class_for_name("[Ljava/security/Provider;"), g_provider_count, 8);
+  for (int i = 0; i < g_provider_count; i++)
+    *(int64_t *)(a->data + (size_t)i * 8) = jc_provider_named(g_provider_names[i]);
   return (int64_t)(intptr_t)a;
 }
 int64_t jc_security_getProvider(int64_t nameStr) {
   char *name = jc_utf8(nameStr); if (!name) return 0;
-  for (size_t i = 0; i < sizeof PROVIDER_NAMES / sizeof PROVIDER_NAMES[0]; i++)
-    if (strcasecmp(name, PROVIDER_NAMES[i]) == 0) return jc_provider_named(PROVIDER_NAMES[i]);
+  ensure_providers();
+  for (int i = 0; i < g_provider_count; i++)
+    if (strcasecmp(name, g_provider_names[i]) == 0) return jc_provider_named(g_provider_names[i]);
   return 0;
 }
 int64_t jc_security_getProviders_filter(int64_t filterStr) {
@@ -111,9 +166,43 @@ int64_t jc_security_getAlgorithms(int64_t serviceStr) {
   for (int i = 0; i < n; i++) jc_set_add(sid, jc_cstr(algs[i]));
   return sid;
 }
-int64_t jc_security_getProperty(int64_t key) { (void)key; return 0; }
+int64_t jc_security_getProperty(int64_t key) {
+  if (!key) jc_throw_null();
+  char *k = jc_utf8(key);
+  if (!k) return 0;
+  JcSecOverride *ov = sec_override_find(k);
+  if (ov != NULL) return ov->value;
+  const char *v = jc_security_builtin_prop_get(k);
+  return v != NULL ? jc_cstr(v) : 0;
+}
+void jc_security_setProperty(int64_t key, int64_t value) {
+  if (!key || !value) jc_throw_null();
+  char *k = jc_utf8(key);
+  if (k == NULL || k[0] == '\0')
+    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "key can't be empty");
+  JcSecOverride *ov = sec_override_find(k);
+  if (ov != NULL) {
+    ov->value = value;
+  } else {
+    if (g_sec_override_count == g_sec_override_cap) {
+      int32_t cap = g_sec_override_cap > 0 ? g_sec_override_cap * 2 : 8;
+      JcSecOverride *grown = (JcSecOverride *)GC_MALLOC(sizeof(JcSecOverride) * (size_t)cap);
+      if (g_sec_override_count > 0)
+        memcpy(grown, g_sec_overrides, sizeof(JcSecOverride) * (size_t)g_sec_override_count);
+      g_sec_overrides = grown;
+      g_sec_override_cap = cap;
+    }
+    size_t n = strlen(k) + 1;
+    char *kcopy = (char *)GC_MALLOC(n);
+    memcpy(kcopy, k, n);
+    g_sec_overrides[g_sec_override_count].key = kcopy;
+    g_sec_overrides[g_sec_override_count].value = value;
+    g_sec_override_count++;
+  }
+  if (strncmp(k, "security.provider.", 18) == 0) g_provider_count = -1;
+}
 int64_t jc_provider_getProperty(int64_t o, int64_t key) { (void)o; (void)key; return 0; }
-int64_t jc_security_addProvider(int64_t prov) { return (int32_t)prov; }
+int64_t jc_security_addProvider(int64_t prov) { (void)prov; return 0; }
 int32_t jc_provider_isRegistered(int64_t o) { (void)o; return 1; }
 
 int64_t jc_provider_getServices(int64_t o) {
