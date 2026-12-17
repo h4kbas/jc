@@ -193,8 +193,13 @@ Implemented as runtime intrinsics today:
 - `java.io` streams: `FileInputStream`/`FileOutputStream`, `FileReader`/
   `FileWriter`, `BufferedReader`/`BufferedWriter`, `InputStreamReader`,
   `StringReader`/`StringWriter`; `System.in`
-- `String.format` and formatted output (`%s %d %x %o %c %b %f %e %g %n`, width,
-  flags, precision, HALF_UP rounding), `String.getBytes`, `new String(byte[])`
+- `String.format`/`printf` and complete `java.util.Formatter` surface: all
+  conversion categories (`b h s c d i o x X f e g a t/T % n`), explicit and
+  relative argument indexes, width/precision/flags, `Formattable` callbacks,
+  `%t` date/time suffixes over `Date`/`Calendar`/long and `java.time` values,
+  `BigInteger`/`BigDecimal` formatting, localized digits/separators/names,
+  file/appendable destinations and the format exception hierarchy;
+  `String.getBytes`, `new String(byte[])`
 - `java.lang.Thread`: `start`, `run`, `join`, `sleep`, `yield`,
   `currentThread`, names, `isAlive`, `interrupt`, ids, priorities, daemon
   flags (daemon threads do not keep the process alive), thread groups,

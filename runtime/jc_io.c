@@ -1854,7 +1854,7 @@ static void buf_repeat(jc_buf *b, char c, int32_t n) {
   for (int32_t i = 0; i < n; i++) buf_putc(b, c);
 }
 
-int64_t jc_format(int64_t fmt, int64_t args) {
+static int64_t jc_format_legacy(int64_t fmt, int64_t args) {
   if (fmt == 0) jc_throw_null();
   jc_string *f = S(fmt);
   jc_array *argv = args == 0 ? NULL : A(args);
@@ -2276,9 +2276,12 @@ int64_t jc_system_getProperties(void) {
   return p;
 }
 
+int64_t jc_format(int64_t fmt, int64_t args) {
+  return jc_fmt_to_string(jc_locale_getDefault(), fmt, args);
+}
+
 int64_t jc_format_locale(int64_t loc, int64_t fmt, int64_t args) {
-  (void)loc;
-  return jc_format(fmt, args);
+  return jc_fmt_to_string(loc, fmt, args);
 }
 
 int64_t jc_system_getenv(int64_t key) {

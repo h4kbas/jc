@@ -623,6 +623,20 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 	}
 
+	hookFormatterIntrinsic := func(sym string) {
+		if !strings.HasPrefix(sym, "jc_fmt") && !strings.HasPrefix(sym, "jc_jfmt") {
+			return
+		}
+		w.mustClass("java/util/Formatter")
+		w.mustClass("java/util/Formattable")
+		w.mustClass("java/lang/Appendable")
+		addImpls("formatTo", "(Ljava/util/Formatter;III)V")
+		addImpls("append", "(Ljava/lang/CharSequence;)Ljava/lang/Appendable;")
+		addImpls("append", "(Ljava/lang/CharSequence;II)Ljava/lang/Appendable;")
+		addImpls("append", "(C)Ljava/lang/Appendable;")
+		addImpls("toString", "()Ljava/lang/String;")
+	}
+
 	markConstantPlan := func(plan *constantBootstrapPlan) {
 		switch plan.Kind {
 		case "primitiveClass":
@@ -669,6 +683,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				hookSecurityIntrinsic(intr.Sym)
 				hookBeansIntrinsic(intr.Sym)
 				hookToolIntrinsic(intr.Sym)
+				hookFormatterIntrinsic(intr.Sym)
 				if strings.HasPrefix(intr.Sym, "jc_reflect_") ||
 					strings.HasPrefix(intr.Sym, "jc_class_getAnnotation") ||
 					strings.HasPrefix(intr.Sym, "jc_class_getAnnotated") ||
@@ -860,6 +875,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						hookSecurityIntrinsic(intr.Sym)
 						hookBeansIntrinsic(intr.Sym)
 						hookToolIntrinsic(intr.Sym)
+						hookFormatterIntrinsic(intr.Sym)
 						if strings.HasPrefix(intr.Sym, "jc_reflect_") {
 							w.reflection = true
 						}

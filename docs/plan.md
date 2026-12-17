@@ -34,7 +34,7 @@ fallback that makes 100% coverage achievable.
 | File/stdio I/O, `System.in`, `PrintWriter` | done (W3: `java.io.File`, streams, text/byte I/O, `FileDescriptor`, `Console`) |
 | Stream/reader breadth | done (W3: piped streams/readers/writers, pushback, `SequenceInputStream`, `LineNumberReader`, `StreamTokenizer`, filter streams, buffered/string/data complete APIs, `PrintStream`/`PrintWriter`/`Reader`/`Writer` complete surfaces) |
 | Object serialization | done (W3: `ObjectOutputStream`/`ObjectInputStream`, class descriptors and `ObjectStreamClass`/`ObjectStreamField`, explicit and computed default `serialVersionUID`, cycles/shared handles, arrays, enums, collections including serializable subclasses of built-ins, custom `writeObject`/`readObject`, `Externalizable`, `writeReplace`/`readResolve`, `replaceObject`/`resolveObject`, non-serializable superclass constructors, `readUnshared`; native jc stream format) |
-| `String.format`/`printf` | done (W4 starter: `Formatter` subset) |
+| `Formatter` / `String.format` / `printf` | done (W4: complete conversions, indexes, flags/width/precision, `%t` date/time, BigInteger/BigDecimal, `Formattable`, locale-aware formatting, `Formatter` destinations) |
 | Collections breadth, `Optional`, text APIs | done (W4: list/map/set/deque views, `Collections` utilities, `TreeMap`/`TreeSet`/`LinkedList`/`ArrayDeque`, `String.split/matches/replaceAll/join`, `StringBuilder` editing, `Arrays.asList/toString/copyOf`, boxed compares) |
 | Remaining collections | done (W4: `BitSet`, `EnumMap`/`EnumSet`, `WeakHashMap` with GC-cleared weak keys, `IdentityHashMap` identity keys, `LinkedHashMap` access order + `removeEldestEntry`, `ArrayDeque` edge cases, unmodifiable/synchronized wrappers incl. sorted/navigable views) |
 | Regex engine | done (W4: capture groups, backrefs, lookaround, quantifier modes, named groups, embedded flags, split limits, quoting/replacements, Unicode classes) |
@@ -322,8 +322,7 @@ Done (M1–M3 of the ladder):
 Next, in dependency order:
 
 1. W4 remainder: `java.time` zones/periods (`ZonedDateTime`,
-   `ZoneId`, `Period`), `Formatter` locale/collation support, lazy stream
-   evaluation.
+   `ZoneId`, `Period`), lazy stream evaluation.
 2. W5 remainder: `ClassLoader` hierarchy and jar/URL loading, and a class-file
    writer for generated code.
 3. W2 follow-up: `Future` cancellation semantics, parallel
