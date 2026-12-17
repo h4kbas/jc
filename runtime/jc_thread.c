@@ -1086,6 +1086,13 @@ int64_t jc_thread_id(int64_t o) { return thread_of(o)->id; }
 
 void jc_thread_yield(void) { sched_yield(); }
 
+void jc_thread_current_mark_daemon(void) {
+  jc_thread *t = current_thread_state();
+  pthread_mutex_lock(&t->mu);
+  t->daemon = 1;
+  pthread_mutex_unlock(&t->mu);
+}
+
 void jc_thread_setDaemon(int64_t o, int32_t v) {
   jc_thread *t = thread_of(o);
   if (t->is_virtual) {

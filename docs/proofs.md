@@ -165,6 +165,30 @@ checks the default worker report does not kill the process, and
 and socket input with `InterruptedException` (jc extends classic blocking I/O
 with interruptible waits).
 
+## JMM litmus tests: volatile and final fields (W2)
+
+```
+$ ./build/jc build -o jmm testdata/corpus/JmmLitmus.java && ./jmm
+message=ok
+staticMessage=ok
+storeBuffering=ok
+volatileLong=ok
+finalFields=ok
+```
+
+`volatile` fields lower to LLVM `seq_cst` atomic 64-bit loads/stores (static
+fields through `jc_static_get_ordered`/`jc_static_put_ordered`, including
+per-loader copies); reflection and JNI field access use the same `__atomic`
+builtins. Instance `final` fields use release stores and acquire loads, and a
+constructor with final fields emits a seq_cst `fence` before returning (which
+lowers to `dmb ish` on AArch64) so freeze covers initialization of objects
+reachable through final fields.
+Monitors and `java.util.concurrent` primitives provide the remaining
+happens-before edges; non-volatile fields stay relaxed. `TestCorpus/JmmLitmus`
+and `TestJMMLitmus` compare message passing, store buffering (SC forbids both
+threads reading 0), volatile long tearing, and unsynchronized publication of
+final fields/arrays with HotSpot over repeated runs.
+
 ## Lambdas and method references (W1)
 
 ```
