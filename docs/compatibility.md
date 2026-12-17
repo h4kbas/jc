@@ -666,6 +666,25 @@ Runtime classes:
   `ExceptionCheck`, `ExceptionOccurred`, `ExceptionClear`) across native call
   boundaries, and exported invocation API entry points
   (`JNI_CreateJavaVM`/`JNI_GetCreatedJavaVMs`/`JNI_GetDefaultJavaVMInitArgs`).
+- JMX and management: `javax.management` `ObjectName` (canonical/quoted keys,
+  wildcard patterns, `compareTo`), `ObjectInstance`, `Attribute`/`AttributeList`,
+  `MBeanInfo` and metadata/descriptor classes, `StandardMBean`, `DynamicMBean`,
+  `MBeanServer`/`MBeanServerConnection` (register/create/instantiate, attribute
+  get/set, invoke, query names/MBeans with `QueryExp`, notification listeners and
+  filters, `MBeanRegistration` callbacks), `MBeanServerFactory`, and the
+  `Notification`/`NotificationBroadcasterSupport`/`NotificationFilterSupport`
+  types. Platform MXBeans via `ManagementFactory`: `RuntimeMXBean`,
+  `MemoryMXBean` (`MemoryUsage`, `MemoryType`), `MemoryPoolMXBean`,
+  `MemoryManagerMXBean`, `ThreadMXBean`/`ThreadInfo` (thread ids, states, current
+  stack trace, CPU-time/contention flags), `ClassLoadingMXBean`,
+  `GarbageCollectorMXBean`, `OperatingSystemMXBean` and `CompilationMXBean`,
+  registered in the platform MBeanServer. Remote API:
+  `javax.management.remote` `JMXServiceURL`, `JMXConnectorServerFactory`,
+  `JMXConnectorFactory`, `JMXConnectorServer` (`start`/`stop`/`isActive`/
+  `toJMXConnector`) and an in-process URL-registered connector. The
+  `jdk.management.agent` surface (`Agent`, `AgentConfigurationError`,
+  `ConnectorAddressLink` and `sun.management.jmxremote.ConnectorBootstrap`) is
+  available for local/remote agent startup and address export.
 - `java.lang.Throwable` hierarchy, `AssertionError`
 
 ## Not supported

@@ -409,6 +409,7 @@ void jc_runtime_addShutdownHook(int64_t runtime, int64_t hook);
 int32_t jc_runtime_removeShutdownHook(int64_t runtime, int64_t hook);
 void jc_ref_init(void);
 void jc_system_gc(void);
+int32_t jc_loaded_class_count(void);
 void jc_system_runFinalization(void);
 void jc_finalizer_register(void *obj, void *fn);
 
@@ -1409,6 +1410,18 @@ int64_t jc_thread_getContextClassLoader(int64_t o);
 void jc_thread_dispatch_uncaught(int64_t thread_obj, int64_t exc);
 void jc_thread_shutdown(void);
 int32_t jc_thread_wait_readable(int32_t fd);
+int64_t jc_mgmt_current_thread_id(void);
+int32_t jc_mgmt_thread_count(void);
+int32_t jc_mgmt_daemon_thread_count(void);
+int64_t jc_mgmt_total_started_threads(void);
+int32_t jc_mgmt_peak_threads(void);
+void jc_mgmt_reset_peak_threads(void);
+int32_t jc_mgmt_thread_ids(int64_t *out, int32_t max);
+int32_t jc_mgmt_thread_snapshot(int64_t id, int64_t *name, int32_t *state, int32_t *daemon, int32_t *priority);
+int64_t jc_mgmt_thread_obj_state(int64_t o);
+int64_t jc_mgmt_thread_state(int32_t ordinal);
+int64_t jc_mgmt_current_thread_cpu_ns(void);
+int64_t jc_current_stack_trace(void);
 
 /* platform ABI helpers and GC/collector safepoints */
 void jc_safepoint_init(void);
@@ -3149,6 +3162,21 @@ int64_t jc_props_names(int64_t o);
 int32_t jc_props_size(int64_t o);
 void jc_props_store_stream(int64_t o, int64_t stream, int64_t comments);
 
+int64_t jc_jmx_objname_toString(int64_t o);
+int32_t jc_jmx_objname_equals(int64_t a, int64_t b);
+int32_t jc_jmx_objname_hashCode(int64_t o);
+int64_t jc_jmx_objectinstance_toString(int64_t o);
+int64_t jc_jmx_attribute_toString(int64_t o);
+int64_t jc_jmx_notif_toString(int64_t o);
+int64_t jc_jmx_desc_toString(int64_t o);
+int64_t jc_jmx_mbeaninfo_toString(int64_t o);
+int64_t jc_mgmt_memory_type_toString(int64_t o);
+int64_t jc_mgmt_memusage_toString(int64_t o);
+int64_t jc_mgmt_ti_toString(int64_t o);
+int64_t jc_jmx_jmxurl_toString(int64_t o);
+int64_t jc_jmx_connector_toString(int64_t o);
+int64_t jc_jmx_event_toString(int64_t o);
+void jc_jmx_listener_handle(int64_t self, int64_t notif, int64_t hb);
 /* reflection subset */
 typedef struct jc_reflect_class jc_reflect_class;
 void jc_register_reflection(const jc_reflect_class *classes, int32_t count);

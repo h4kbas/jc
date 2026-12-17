@@ -532,6 +532,15 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 	if strings.HasPrefix(kind, "fsenum_") {
 		return l.callRet("i64", "jc_fs_enum", llvm.Arg{Type: "i32", Val: kind[7:]}), nil
 	}
+	if strings.HasPrefix(kind, "mgmt_memtype_") {
+		return l.callRet("i64", "jc_mgmt_memory_type", llvm.Arg{Type: "i32", Val: strings.TrimPrefix(kind, "mgmt_memtype_")}), nil
+	}
+	if strings.HasPrefix(kind, "mgmt_threadstate_") {
+		return l.callRet("i64", "jc_mgmt_thread_state", llvm.Arg{Type: "i32", Val: strings.TrimPrefix(kind, "mgmt_threadstate_")}), nil
+	}
+	if strings.HasPrefix(kind, "mgmt_const_") {
+		return l.callRet("i64", "jc_mgmt_const", llvm.Arg{Type: "i32", Val: strings.TrimPrefix(kind, "mgmt_const_")}), nil
+	}
 	if strings.HasPrefix(kind, "fvr_") {
 		if l.w.ClassRef("java/nio/file/FileVisitResult") == nil {
 			return "", fmt.Errorf("class java/nio/file/FileVisitResult")

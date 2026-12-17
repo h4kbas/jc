@@ -75,6 +75,8 @@ static JC_THREAD_LOCAL int64_t g_current;
 static pthread_mutex_t g_threads_lock = PTHREAD_MUTEX_INITIALIZER;
 static jc_thread *g_threads;
 static int64_t g_next_id = 1;
+static int64_t g_total_started;
+static int32_t g_peak_threads;
 static int32_t g_next_name;
 static int64_t g_default_uncaught;
 static pthread_mutex_t g_group_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -205,6 +207,12 @@ static jc_thread *thread_state_alloc(int64_t target, int64_t id) {
   return t;
 }
 
+static void mgmt_update_peak_locked(void) {
+  int32_t alive = 0;
+  for (jc_thread *t = g_threads; t; t = t->next) if (t->alive) alive++;
+  if (alive > g_peak_threads) g_peak_threads = alive;
+}
+
 static jc_thread *thread_of(int64_t o) {
   if (o == 0) jc_throw_null();
   jc_thread **slot = (jc_thread **)((char *)(intptr_t)o + 8);
@@ -230,6 +238,7 @@ int64_t jc_thread_current(void) {
   t->group = main_group_state();
   *(jc_thread **)((char *)(intptr_t)o + 8) = t;
   g_current = o;
+  pthread_mutex_lock(&g_threads_lock); g_total_started++; mgmt_update_peak_locked(); pthread_mutex_unlock(&g_threads_lock);
   return o;
 }
 
@@ -555,6 +564,7 @@ void jc_thread_start(int64_t o) {
   t->alive = 1;
   t->joined = 0;
   pthread_mutex_unlock(&t->mu);
+  pthread_mutex_lock(&g_threads_lock); g_total_started++; mgmt_update_peak_locked(); pthread_mutex_unlock(&g_threads_lock);
   if (thread_create(&t->tid, t) != 0) {
     pthread_mutex_lock(&t->mu);
     t->alive = 0;
@@ -1145,3 +1155,54 @@ int32_t jc_monitor_owned_by_current(int64_t o) {
   jc_mon *m = mon_get((void *)(intptr_t)o);
   return m->owner == pthread_self();
 }
+
+
+int64_t jc_mgmt_current_thread_id(void) { return jc_thread_id(jc_thread_current()); }
+int32_t jc_mgmt_thread_count(void) {
+  jc_thread_current(); pthread_mutex_lock(&g_threads_lock); int32_t n = 0;
+  for (jc_thread *t = g_threads; t; t = t->next) if (t->alive) n++;
+  pthread_mutex_unlock(&g_threads_lock); return n;
+}
+int32_t jc_mgmt_daemon_thread_count(void) {
+  jc_thread_current(); pthread_mutex_lock(&g_threads_lock); int32_t n = 0;
+  for (jc_thread *t = g_threads; t; t = t->next) if (t->alive && t->daemon) n++;
+  pthread_mutex_unlock(&g_threads_lock); return n;
+}
+int64_t jc_mgmt_total_started_threads(void) {
+  jc_thread_current(); pthread_mutex_lock(&g_threads_lock); int64_t n = g_total_started; pthread_mutex_unlock(&g_threads_lock); return n;
+}
+int32_t jc_mgmt_peak_threads(void) {
+  jc_thread_current(); pthread_mutex_lock(&g_threads_lock); int32_t n = g_peak_threads; pthread_mutex_unlock(&g_threads_lock); return n;
+}
+void jc_mgmt_reset_peak_threads(void) {
+  jc_thread_current(); pthread_mutex_lock(&g_threads_lock); int32_t n = 0;
+  for (jc_thread *t = g_threads; t; t = t->next) if (t->alive) n++;
+  g_peak_threads = n; pthread_mutex_unlock(&g_threads_lock);
+}
+int32_t jc_mgmt_thread_ids(int64_t *out, int32_t max) {
+  jc_thread_current(); pthread_mutex_lock(&g_threads_lock); int32_t n = 0;
+  for (jc_thread *t = g_threads; t && n < max; t = t->next) if (t->alive) out[n++] = t->id;
+  pthread_mutex_unlock(&g_threads_lock); return n;
+}
+int32_t jc_mgmt_thread_snapshot(int64_t id, int64_t *name, int32_t *state, int32_t *daemon, int32_t *priority) {
+  jc_thread_current(); int32_t found = 0; pthread_mutex_lock(&g_threads_lock);
+  for (jc_thread *t = g_threads; t; t = t->next) {
+    if (t->id != id || !t->alive) continue;
+    found = 1;
+    if (name) {
+      if (t->name) *name = t->name;
+      else { char b[64]; long long n = t->name_seq >= 0 ? (long long)t->name_seq : (long long)(t->id > 0 ? t->id - 1 : 0); snprintf(b, sizeof b, "Thread-%lld", n); *name = jc_string_from_utf8(b, (int32_t)strlen(b)); }
+    }
+    if (state) *state = (!t->ever_started && !t->alive) ? 0 : (!t->alive ? 5 : (t->waiting_mon ? 3 : 1));
+    if (daemon) *daemon = t->daemon;
+    if (priority) *priority = t->priority;
+    break;
+  }
+  pthread_mutex_unlock(&g_threads_lock); return found;
+}
+int64_t jc_mgmt_thread_obj_state(int64_t o) {
+  if (!o) jc_throw_null(); jc_thread *t = thread_of(o); int32_t ord = 1;
+  if (!t->ever_started && !t->alive) ord = 0; else if (!t->alive) ord = 5; else if (o == jc_thread_current()) ord = 1;
+  return jc_mgmt_thread_state(ord);
+}
+int64_t jc_mgmt_current_thread_cpu_ns(void) { return jc_system_nanoTime(); }
