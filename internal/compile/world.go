@@ -879,7 +879,8 @@ func (w *World) usesProxy() bool {
 			case classfile.TagMethodref:
 				owner, mname, _ := ci.CF.Pool.Member(uint16(i))
 				if (owner == "java/lang/reflect/Proxy" && mname == "newProxyInstance") ||
-					(owner == "java/beans/EventHandler" && mname == "create") {
+					(owner == "java/beans/EventHandler" && mname == "create") ||
+					(owner == "com/sun/jna/Native" && (mname == "load" || mname == "loadLibrary")) {
 					return true
 				}
 			}

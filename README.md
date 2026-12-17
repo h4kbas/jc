@@ -329,6 +329,17 @@ Implemented as runtime intrinsics today:
 - Lambdas, method references and constructor references through
   `LambdaMetafactory`; `String` concatenation through `StringConcatFactory`
   on `--release 9` and newer
+- JNA (`com.sun.jna` subset): `NativeLibrary.getInstance`/`getProcess`/
+  `getFunction`/`getGlobalVariableAddress`, `Function` typed invoke methods,
+  `Native.load`/`loadLibrary` interface mapping through dynamic proxies,
+  `Pointer`/`Memory` native memory access, primitive-array read/write, and the
+  `ByReference`/`NativeLong` wrappers; symbols are resolved with `dlsym` and
+  called through the portable C ABI bridge
+- JDBC SQLite via JNI: `java.sql`/`javax.sql` driver discovery and the
+  `DriverManager`/`Connection`/`Statement`/`PreparedStatement`/`ResultSet`
+  contracts work with JNI-backed drivers (verified against SQLite in
+  `TestJDBCSQLite`; the `sqlite-jdbc` jar itself is still outside the compiled
+  surface)
 - `java.lang.System`: `out`, `err`, `currentTimeMillis`, `nanoTime`, `exit`, `gc`
 - Boxed primitives (`Integer`, `Long`, `Short`, `Byte`, `Float`, `Double`,
   `Boolean`, `Character`): `valueOf`, `xxxValue`, `toString`, `hashCode`,

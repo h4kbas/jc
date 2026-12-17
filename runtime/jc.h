@@ -2150,6 +2150,8 @@ int64_t jc_proxy_new_instance(int64_t loader, int64_t ifaces, int64_t handler);
 int64_t jc_proxy_get_handler(int64_t proxy);
 int32_t jc_proxy_is_proxy(int64_t cls);
 int64_t jc_proxy_method_at(int64_t proxy, int32_t index);
+int32_t jc_proxy_method_describe(int64_t methodObj, const char **name, const char **desc);
+int64_t jc_jna_proxy_invoke(int64_t self, int64_t proxy, int64_t method, int64_t args);
 
 /* java.net */
 void jc_net_init(void);

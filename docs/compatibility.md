@@ -793,6 +793,20 @@ Runtime classes:
   `ExceptionCheck`, `ExceptionOccurred`, `ExceptionClear`) across native call
   boundaries, and exported invocation API entry points
   (`JNI_CreateJavaVM`/`JNI_GetCreatedJavaVMs`/`JNI_GetDefaultJavaVMInitArgs`).
+- JNA (`com.sun.jna` subset): `NativeLibrary.getInstance`/`getProcess`/
+  `getFunction`/`getGlobalVariableAddress`, `Function` typed invoke methods,
+  `Native.load`/`loadLibrary` interface proxies, `Pointer`/`Memory` native
+  memory access, primitive-array read/write, `ByReference`/`NativeLong`
+  wrappers, and `Native.POINTER_SIZE`/`LONG_SIZE`/`SIZE_T_SIZE` constants.
+  Library loading searches the process, given paths, `java.library.path` and
+  loader paths; calls use the portable C ABI bridge. JNA callbacks and
+  `Structure` field mapping are not implemented.
+- JDBC (`java.sql`/`javax.sql`): driver discovery via `ServiceLoader` and
+  `jdbc.drivers`, `DriverManager`, SQL exceptions/warnings/chains, JDBC value
+  types and enums, `DataSource` and transaction/savepoint contracts. A JNI
+  driver can run real queries against SQLite (`TestJDBCSQLite` binds
+  `libsqlite3` from a JNI shared library); the external `sqlite-jdbc` jar and
+  its native extraction path remain unsupported.
 - JMX and management: `javax.management` `ObjectName` (canonical/quoted keys,
   wildcard patterns, `compareTo`), `ObjectInstance`, `Attribute`/`AttributeList`,
   `MBeanInfo` and metadata/descriptor classes, `StandardMBean`, `DynamicMBean`,
