@@ -286,18 +286,19 @@ func init() {
 		"sun/misc/Signal":                                             {Name: "sun/misc/Signal", Super: "java/lang/Object", Size: 24},
 		"sun/misc/SignalHandler": {Name: "sun/misc/SignalHandler", Super: "java/lang/Object", IsIface: true,
 			Methods: [][2]string{{"handle", "(Lsun/misc/Signal;)V"}}},
-		"jc/SignalDefaultHandler":                  {Name: "jc/SignalDefaultHandler", Super: "java/lang/Object", Size: 8},
-		"jc/MemChannel":                            {Name: "jc/MemChannel", Super: "java/lang/Object", Size: 16},
-		"java/nio/channels/ClosedChannelException": {Name: "java/nio/channels/ClosedChannelException", Super: "java/io/IOException", Size: 24},
-		"java/nio/file/FileVisitResult":            {Name: "java/nio/file/FileVisitResult", Super: "java/lang/Object", Size: 16},
-		"java/nio/file/FileSystem":                 {Name: "java/nio/file/FileSystem", Super: "java/lang/Object", Size: 24},
-		"java/nio/file/FileSystems":                {Name: "java/nio/file/FileSystems", Super: "java/lang/Object", Size: 8},
-		"java/nio/file/FileStore":                  {Name: "java/nio/file/FileStore", Super: "java/lang/Object", Size: 32},
-		"java/nio/file/spi/FileSystemProvider":     {Name: "java/nio/file/spi/FileSystemProvider", Super: "java/lang/Object", Size: 24},
-		"jdk/nio/zipfs/ZipFileSystemProvider":      {Name: "jdk/nio/zipfs/ZipFileSystemProvider", Super: "java/nio/file/spi/FileSystemProvider", Size: 24},
-		"jdk/nio/zipfs/ZipFileSystem":              {Name: "jdk/nio/zipfs/ZipFileSystem", Super: "java/nio/file/FileSystem", Size: 24},
-		"jdk/nio/zipfs/ZipPath":                    {Name: "jdk/nio/zipfs/ZipPath", Super: "java/nio/file/Path", Size: 24},
-		"java/nio/file/DirectoryStream":            {Name: "java/nio/file/DirectoryStream", Super: "java/lang/Object", Size: 16},
+		"jc/SignalDefaultHandler":                       {Name: "jc/SignalDefaultHandler", Super: "java/lang/Object", Size: 8},
+		"jc/MemChannel":                                 {Name: "jc/MemChannel", Super: "java/lang/Object", Size: 16},
+		"java/nio/channels/ClosedChannelException":      {Name: "java/nio/channels/ClosedChannelException", Super: "java/io/IOException", Size: 24},
+		"java/nio/channels/NonWritableChannelException": {Name: "java/nio/channels/NonWritableChannelException", Super: "java/lang/IllegalStateException", Size: 24},
+		"java/nio/file/FileVisitResult":                 {Name: "java/nio/file/FileVisitResult", Super: "java/lang/Object", Size: 16},
+		"java/nio/file/FileSystem":                      {Name: "java/nio/file/FileSystem", Super: "java/lang/Object", Size: 24},
+		"java/nio/file/FileSystems":                     {Name: "java/nio/file/FileSystems", Super: "java/lang/Object", Size: 8},
+		"java/nio/file/FileStore":                       {Name: "java/nio/file/FileStore", Super: "java/lang/Object", Size: 32},
+		"java/nio/file/spi/FileSystemProvider":          {Name: "java/nio/file/spi/FileSystemProvider", Super: "java/lang/Object", Size: 24},
+		"jdk/nio/zipfs/ZipFileSystemProvider":           {Name: "jdk/nio/zipfs/ZipFileSystemProvider", Super: "java/nio/file/spi/FileSystemProvider", Size: 24},
+		"jdk/nio/zipfs/ZipFileSystem":                   {Name: "jdk/nio/zipfs/ZipFileSystem", Super: "java/nio/file/FileSystem", Size: 24},
+		"jdk/nio/zipfs/ZipPath":                         {Name: "jdk/nio/zipfs/ZipPath", Super: "java/nio/file/Path", Size: 24},
+		"java/nio/file/DirectoryStream":                 {Name: "java/nio/file/DirectoryStream", Super: "java/lang/Object", Size: 16},
 		"java/nio/file/DirectoryStream$Filter": {Name: "java/nio/file/DirectoryStream$Filter", Super: "java/lang/Object", IsIface: true,
 			Methods: [][2]string{{"accept", "(Ljava/lang/Object;)Z"}}},
 		"java/nio/file/AccessMode":                         {Name: "java/nio/file/AccessMode", Super: "java/lang/Enum", Size: 24},
@@ -4555,6 +4556,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 		"java/io/FileNotFoundException", "java/io/EOFException", "java/io/IOException",
 		"java/nio/ByteBuffer", "java/nio/MappedByteBuffer", "java/nio/channels/FileLock",
 		"java/nio/channels/FileChannel$MapMode", "java/nio/channels/OverlappingFileLockException",
+		"java/nio/channels/NonWritableChannelException",
 		"java/lang/IllegalArgumentException", "java/lang/IllegalStateException",
 		"java/nio/ReadOnlyBufferException"}
 	add("java/io/RandomAccessFile", "<init>", "(Ljava/lang/String;Ljava/lang/String;)V",
@@ -4590,11 +4592,11 @@ func buildIntrinsics() map[string]*Intrinsic {
 		&Intrinsic{Sym: "jc_fc_map", Ret: "i64", Params: []string{"i64", "i64", "i64", "i64"}, Instance: true, Requires: rafReq})
 	add("java/nio/channels/FileChannel", "lock", "()Ljava/nio/channels/FileLock;",
 		&Intrinsic{Sym: "jc_fc_lock", Ret: "i64", Params: []string{"i64", "i64", "i64", "i32", "i32"}, Extra: []string{"i64 0", "i64 9223372036854775807", "i32 0", "i32 0"}, Instance: true, Requires: rafReq})
-	add("java/nio/channels/FileChannel", "lock", "(JZ)Ljava/nio/channels/FileLock;",
+	add("java/nio/channels/FileChannel", "lock", "(JJZ)Ljava/nio/channels/FileLock;",
 		&Intrinsic{Sym: "jc_fc_lock", Ret: "i64", Params: []string{"i64", "i64", "i64", "i32", "i32"}, Extra: []string{"i32 0"}, Instance: true, Requires: rafReq})
 	add("java/nio/channels/FileChannel", "tryLock", "()Ljava/nio/channels/FileLock;",
 		&Intrinsic{Sym: "jc_fc_lock", Ret: "i64", Params: []string{"i64", "i64", "i64", "i32", "i32"}, Extra: []string{"i64 0", "i64 9223372036854775807", "i32 0", "i32 1"}, Instance: true, Requires: rafReq})
-	add("java/nio/channels/FileChannel", "tryLock", "(JZ)Ljava/nio/channels/FileLock;",
+	add("java/nio/channels/FileChannel", "tryLock", "(JJZ)Ljava/nio/channels/FileLock;",
 		&Intrinsic{Sym: "jc_fc_lock", Ret: "i64", Params: []string{"i64", "i64", "i64", "i32", "i32"}, Extra: []string{"i32 1"}, Instance: true, Requires: rafReq})
 	add("java/nio/channels/FileLock", "release", "()V", &Intrinsic{Sym: "jc_filelock_release", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: rafReq})
 	add("java/nio/channels/FileLock", "isValid", "()Z", &Intrinsic{Sym: "jc_filelock_isValid", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: rafReq})
@@ -4893,7 +4895,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	}
 	mb("load", "()Ljava/nio/MappedByteBuffer;", "jc_bb_mapped_load", "i64")
 	add("java/nio/MappedByteBuffer", "force", "()Ljava/nio/MappedByteBuffer;",
-		&Intrinsic{Sym: "jc_bb_mapped_force", Ret: "i64", Params: []string{"i64", "i32", "i32"}, Extra: []string{"i32 -1", "i32 -1"}, Instance: true, Requires: nioReq})
+		&Intrinsic{Sym: "jc_bb_mapped_force_all", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: nioReq})
 	add("java/nio/MappedByteBuffer", "force", "(II)Ljava/nio/MappedByteBuffer;",
 		&Intrinsic{Sym: "jc_bb_mapped_force", Ret: "i64", Params: []string{"i64", "i32", "i32"}, Instance: true, Requires: nioReq})
 	mb("isLoaded", "()Z", "jc_bb_mapped_isLoaded", "i32")

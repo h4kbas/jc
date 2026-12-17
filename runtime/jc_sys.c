@@ -328,7 +328,6 @@ const char *jc_signal_name(int sig) {
 
 int jc_signal_number(const char *name) {
   if (name == NULL) return -1;
-  if (strncmp(name, "SIG", 3) == 0) name += 3;
   for (int i = 0; g_sig_table[i].name != NULL; i++) {
     if (strcmp(g_sig_table[i].name, name) == 0) return g_sig_table[i].number;
   }

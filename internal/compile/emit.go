@@ -1747,6 +1747,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_bb_putFloat_at", "i64", []string{"i64", "i32", "i64"}},
 		{"jc_bb_putDouble_at", "i64", []string{"i64", "i32", "i64"}},
 		{"jc_bb_mapped_load", "i64", []string{"i64"}},
+		{"jc_bb_mapped_force_all", "i64", []string{"i64"}},
 		{"jc_bb_mapped_force", "i64", []string{"i64", "i32", "i32"}},
 		{"jc_bb_mapped_isLoaded", "i32", []string{"i64"}},
 		{"jc_bb_mapped_isReadOnly", "i32", []string{"i64"}},

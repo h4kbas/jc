@@ -513,6 +513,7 @@ int64_t jc_base64_decode(int64_t dec, int64_t text) {
 typedef struct jc_raf {
   FILE *fp;
   int32_t closed;
+  int32_t writable;
 } jc_raf;
 
 static void release_locks_for_fd(int fd);
@@ -538,7 +539,8 @@ void jc_raf_init(int64_t o, int64_t path, int64_t mode) {
   char *p = to_utf8(path);
   char *m = to_utf8(mode);
   const char *fm = "rb";
-  int32_t rw = m != NULL && m[0] == 'r' && m[1] == 'w';
+  int32_t rw = m != NULL && (strcmp(m, "rw") == 0 || strcmp(m, "rws") == 0 ||
+                             strcmp(m, "rwd") == 0);
   if (rw) fm = "r+b";
   FILE *fp = fopen(p, fm);
   if (fp == NULL && rw) fp = fopen(p, "w+b");
@@ -549,6 +551,7 @@ void jc_raf_init(int64_t o, int64_t path, int64_t mode) {
   jc_raf *r = (jc_raf *)GC_MALLOC(sizeof(jc_raf));
   r->fp = fp;
   r->closed = 0;
+  r->writable = rw;
   *(jc_raf **)((char *)(intptr_t)o + 8) = r;
 }
 
@@ -671,6 +674,7 @@ int64_t jc_raf_getChannel(int64_t o) {
 #endif
   }
   c->closed = c->fp == NULL;
+  c->writable = r->writable;
   *(jc_raf **)((char *)ch + 8) = c;
   return (int64_t)(intptr_t)ch;
 }
@@ -773,25 +777,47 @@ int64_t jc_mapmode_name(int64_t o) {
 int64_t jc_fc_map(int64_t o, int64_t modeObj, int64_t pos, int64_t size) {
   jc_raf *r = raf_of(o);
   if (modeObj == 0) jc_throw_null();
-  if (pos < 0 || size < 0) {
+  if (pos < 0) {
     jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"),
-                   "negative position or size");
+                   "Negative position");
+    return 0;
+  }
+  if (size < 0) {
+    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"),
+                   "Negative size");
+    return 0;
+  }
+  if (pos > 0x7fffffffffffffffLL - size) {
+    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"),
+                   "Position + size overflow");
+    return 0;
   }
   if (size > 0x7fffffffLL) {
-    jc_throw_class(jc_class_for_name("java/io/IOException"), "mapped size too large");
+    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"),
+                   "Size exceeds Integer.MAX_VALUE");
+    return 0;
   }
   int mode = *(int32_t *)((char *)(intptr_t)modeObj + 8);
   if (mode < 0 || mode > 2) mode = 0;
+  if (mode != JC_MMAP_READ && !r->writable) {
+    jc_throw_class(jc_class_for_name("java/nio/channels/NonWritableChannelException"),
+                   "channel is not open for writing");
+    return 0;
+  }
   int fd = jc_raf_fd(r);
   if (fd < 0) {
     jc_throw_class(jc_class_for_name("java/io/IOException"), "channel is closed");
+    return 0;
   }
   int64_t end = pos + size;
   int64_t cur = jc_fc_size(o);
-  if (mode != JC_MMAP_READ && end > cur) {
+  if (end > cur) {
+    if (!r->writable) {
+      jc_throw_class(jc_class_for_name("java/io/IOException"),
+                     "Channel not open for writing - cannot extend file to required size");
+      return 0;
+    }
     jc_raf_set_length(o, end);
-  } else if (end > cur) {
-    jc_throw_class(jc_class_for_name("java/io/IOException"), "cannot map beyond EOF");
   }
   jc_object *bo = (jc_object *)jc_alloc(jc_class_for_name("java/nio/MappedByteBuffer"));
   jc_bb *b = (jc_bb *)GC_MALLOC(sizeof(jc_bb));
@@ -839,15 +865,28 @@ int64_t jc_bb_mapped_load(int64_t o) {
   return o;
 }
 
-int64_t jc_bb_mapped_force(int64_t o, int32_t begin, int32_t end) {
-  (void)begin;
-  (void)end;
+int64_t jc_bb_mapped_force_all(int64_t o) {
   jc_bb *b = bb_of(o);
-  if (b->mmap_info == NULL) return 0;
-  if (jc_mmap_flush((jc_mmap *)b->mmap_info, 1) != 0) {
+  if (b->mmap_info != NULL && jc_mmap_flush((jc_mmap *)b->mmap_info, 1) != 0) {
     throw_io_msg("mmap force failed", jc_sys_error());
   }
-  return 0;
+  return o;
+}
+
+int64_t jc_bb_mapped_force(int64_t o, int32_t index, int32_t length) {
+  jc_bb *b = bb_of(o);
+  if (index < 0 || length < 0 ||
+      (int64_t)index + (int64_t)length > (int64_t)b->cap) {
+    char msg[96];
+    snprintf(msg, sizeof msg, "Range [%d, %d + %d) out of bounds for length %d",
+             index, index, length, b->cap);
+    jc_throw_class(jc_class_for_name("java/lang/IndexOutOfBoundsException"), msg);
+    return 0;
+  }
+  if (b->mmap_info != NULL && jc_mmap_flush((jc_mmap *)b->mmap_info, 1) != 0) {
+    throw_io_msg("mmap force failed", jc_sys_error());
+  }
+  return o;
 }
 
 int32_t jc_bb_mapped_isReadOnly(int64_t o) {
@@ -866,8 +905,8 @@ int32_t jc_bb_mapped_isLoaded(int64_t o) {
 static pthread_mutex_t g_flock_mu = PTHREAD_MUTEX_INITIALIZER;
 static jc_filelock *g_flocks;
 
-static int64_t lock_len_platform(int64_t size) {
-  return size == 0x7fffffffffffffffLL ? 0 : size;
+static int64_t lock_len_platform(int64_t pos, int64_t size) {
+  return size >= 0x7fffffffffffffffLL - pos ? 0 : size;
 }
 
 static void release_locks_for_fd(int fd) {
@@ -875,7 +914,7 @@ static void release_locks_for_fd(int fd) {
   pthread_mutex_lock(&g_flock_mu);
   for (jc_filelock *l = g_flocks; l != NULL; l = l->next) {
     if (l->valid && l->fd == fd) {
-      jc_file_unlock_range(l->fd, l->position, lock_len_platform(l->size));
+      jc_file_unlock_range(l->fd, l->position, lock_len_platform(l->position, l->size));
       l->valid = 0;
     }
   }
@@ -892,13 +931,32 @@ static void throw_io_msg(const char *prefix, int err) {
 
 int64_t jc_fc_lock(int64_t o, int64_t pos, int64_t size, int32_t shared, int32_t nonblock) {
   jc_raf *r = raf_of(o);
-  if (pos < 0 || size < 0 || (size == 0 && pos != 0)) {
+  if (!shared && !r->writable) {
+    jc_throw_class(jc_class_for_name("java/nio/channels/NonWritableChannelException"),
+                   "channel is not open for writing");
+    return 0;
+  }
+  if (pos < 0) {
     jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"),
-                   "invalid lock position or size");
+                   "Negative position");
+    return 0;
+  }
+  if (size < 0) {
+    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"),
+                   "Negative size");
+    return 0;
+  }
+  if (size == 0) {
+    size = 0x7fffffffffffffffLL - pos;
+  } else if (pos > 0x7fffffffffffffffLL - size) {
+    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"),
+                   "Negative position + size");
+    return 0;
   }
   int fd = jc_raf_fd(r);
   if (fd < 0) {
     jc_throw_class(jc_class_for_name("java/io/IOException"), "channel is closed");
+    return 0;
   }
   uint64_t id0 = 0, id1 = 0;
   jc_file_identity(fd, &id0, &id1);
@@ -915,7 +973,7 @@ int64_t jc_fc_lock(int64_t o, int64_t pos, int64_t size, int32_t shared, int32_t
     }
   }
   pthread_mutex_unlock(&g_flock_mu);
-  int rc = jc_file_lock_range(fd, pos, lock_len_platform(size), shared, nonblock);
+  int rc = jc_file_lock_range(fd, pos, lock_len_platform(pos, size), shared, nonblock);
   if (rc == 1) return 0;
   if (rc < 0) {
     throw_io_msg("lock failed", jc_sys_error());
@@ -951,7 +1009,7 @@ void jc_filelock_release(int64_t o) {
   jc_filelock *l = filelock_of(o);
   pthread_mutex_lock(&g_flock_mu);
   if (l->valid) {
-    jc_file_unlock_range(l->fd, l->position, lock_len_platform(l->size));
+    jc_file_unlock_range(l->fd, l->position, lock_len_platform(l->position, l->size));
     l->valid = 0;
   }
   pthread_mutex_unlock(&g_flock_mu);

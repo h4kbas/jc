@@ -46,6 +46,7 @@ static int64_t g_sig_current[JC_MAX_SIGNALS];
 static volatile int32_t g_sig_pending[JC_MAX_SIGNALS];
 static int64_t g_sig_dfl;
 static int64_t g_sig_ign;
+static int64_t g_sig_null_marker;
 static int32_t g_sig_dispatcher_started;
 static pthread_mutex_t g_sig_dispatch_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_sig_dispatch_cv = PTHREAD_COND_INITIALIZER;
@@ -86,6 +87,14 @@ static void sun_signal_dispatch_one(int sig) {
   if (sig <= 0 || sig >= JC_MAX_SIGNALS) return;
   int64_t handler = __atomic_load_n(&g_sig_current[sig], __ATOMIC_ACQUIRE);
   if (handler == 0 || handler == g_sig_dfl || handler == g_sig_ign) return;
+  if (handler == (int64_t)(intptr_t)&g_sig_null_marker) {
+    const char *nm = jc_signal_name(sig);
+    fprintf(stderr,
+            "Exception in thread \"SIG%s handler\" java.lang.NullPointerException\n",
+            nm ? nm : "?");
+    fflush(stderr);
+    return;
+  }
   jc_class *iface = jc_class_for_name("sun/misc/SignalHandler");
   if (iface == NULL) return;
   void *fn = jc_itab_lookup_opt(jc_class_of(handler), iface, "handle",
@@ -209,16 +218,30 @@ int64_t jc_sun_signal_toString(int64_t o) {
 }
 
 int64_t jc_sun_signal_handle(int64_t sigObj, int64_t handler) {
-  if (sigObj == 0 || handler == 0) jc_throw_null();
+  if (sigObj == 0) jc_throw_null();
   int num = signal_num_of(sigObj);
   if (num <= 0 || num >= JC_MAX_SIGNALS || jc_signal_name(num) == NULL) {
     jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"),
                    "invalid signal");
     return 0;
   }
-  int64_t prev = __atomic_load_n(&g_sig_current[num], __ATOMIC_ACQUIRE);
-  if (prev == 0) prev = jc_sun_signal_dfl();
-  if (handler == jc_sun_signal_dfl()) {
+  int64_t null_marker = (int64_t)(intptr_t)&g_sig_null_marker;
+  int64_t raw_prev = __atomic_load_n(&g_sig_current[num], __ATOMIC_ACQUIRE);
+  int64_t prev = raw_prev == 0 ? jc_sun_signal_dfl()
+                 : raw_prev == null_marker ? 0
+                 : raw_prev;
+  if (handler == 0) {
+    __atomic_store_n(&g_sig_current[num], null_marker, __ATOMIC_RELEASE);
+    if (jc_signal_install(num, sun_signal_trampoline) != 0) {
+      char msg[128];
+      char errbuf[96];
+      jc_sys_error_string(jc_sys_error(), errbuf, sizeof errbuf);
+      snprintf(msg, sizeof msg, "signal install failed: %s", errbuf);
+      jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), msg);
+      return 0;
+    }
+    sun_signal_ensure_dispatcher();
+  } else if (handler == jc_sun_signal_dfl()) {
     jc_signal_install_default(num);
     __atomic_store_n(&g_sig_current[num], jc_sun_signal_dfl(), __ATOMIC_RELEASE);
   } else if (handler == jc_sun_signal_ign()) {
