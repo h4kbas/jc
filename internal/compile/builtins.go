@@ -4084,6 +4084,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 		add(zo, "close", "()V", &Intrinsic{Sym: "jc_zipout_close", Ret: "void", Params: []string{"i64"}, Instance: true})
 		add(zo, "setLevel", "(I)V", &Intrinsic{Sym: "jc_zipout_set_level", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
 		add(zo, "setMethod", "(I)V", &Intrinsic{Sym: "jc_zipout_set_method", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
+		add(zo, "setComment", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_zipout_setComment", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
 	}
 	add("java/util/zip/ZipInputStream", "<init>", "(Ljava/io/InputStream;)V", &Intrinsic{Sym: "jc_zipin_init", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: zipArcReq})
 	add("java/util/jar/JarInputStream", "<init>", "(Ljava/io/InputStream;)V", &Intrinsic{Sym: "jc_jarin_init", Ret: "i64", Params: []string{"i64", "i64", "i32"}, Extra: []string{"i32 0"}, Instance: true, Requires: zipArcReq})

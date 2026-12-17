@@ -2390,6 +2390,7 @@ void jc_zipout_init(int64_t o, int64_t out);
 void jc_jarout_init(int64_t o, int64_t out, int64_t manifest);
 void jc_zipout_set_method(int64_t o, int32_t m);
 void jc_zipout_set_level(int64_t o, int32_t level);
+void jc_zipout_setComment(int64_t o, int64_t s);
 void jc_zipout_putNextEntry(int64_t o, int64_t entryObj);
 void jc_jarout_putNextEntry(int64_t o, int64_t entryObj);
 void jc_zipout_write1(int64_t o, int32_t b);

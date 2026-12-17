@@ -1212,6 +1212,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_jarout_init", "void", []string{"i64", "i64", "i64"}},
 		{"jc_zipout_set_method", "void", []string{"i64", "i32"}},
 		{"jc_zipout_set_level", "void", []string{"i64", "i32"}},
+		{"jc_zipout_setComment", "void", []string{"i64", "i64"}},
 		{"jc_zipout_putNextEntry", "void", []string{"i64", "i64"}},
 		{"jc_jarout_putNextEntry", "void", []string{"i64", "i64"}},
 		{"jc_zipout_write1", "void", []string{"i64", "i32"}},

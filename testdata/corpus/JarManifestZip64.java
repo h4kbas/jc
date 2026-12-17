@@ -38,6 +38,23 @@ public class JarManifestZip64 {
         + m.getAttributes("a/b.txt").getValue("X-Test") + ","
         + m.getAttributes("c.txt").getValue("X-Test"));
 
+    String[] badManifests = {
+        " foo\r\nManifest-Version: 1.0\r\n\r\n",
+        "NoColon\r\nManifest-Version: 1.0\r\n\r\n",
+        "Manifest-Version: 1.0\r\n\r\nName: a\r\nNoColon\r\n\r\n"
+    };
+    StringBuilder badOut = new StringBuilder();
+    for (int i = 0; i < badManifests.length; i++) {
+      if (i > 0) badOut.append(",");
+      try {
+        new Manifest(new ByteArrayInputStream(badManifests[i].getBytes(StandardCharsets.UTF_8)));
+        badOut.append("ok");
+      } catch (IOException e) {
+        badOut.append(e.getClass().getName());
+      }
+    }
+    System.out.println("badManifest=" + badOut);
+
     String longValue = "01234567890123456789012345678901234567890123456789012345678901234567890123456789";
     m.getMainAttributes().putValue("Longer", longValue);
     ByteArrayOutputStream mb = new ByteArrayOutputStream();
@@ -72,6 +89,25 @@ public class JarManifestZip64 {
     Attributes cloned = (Attributes) a.clone();
     System.out.println("attrsCopy=" + a.equals(b) + "," + a.equals(cloned) + ","
         + (a.hashCode() == cloned.hashCode()) + "," + a.remove("Foo") + "," + a.size());
+
+    Attributes nullVal = new Attributes();
+    nullVal.putValue("Foo", null);
+    System.out.println("attrsNullVal=" + nullVal.getValue("Foo") + ","
+        + nullVal.containsKey(new Attributes.Name("Foo")) + ","
+        + nullVal.containsValue(null) + "," + nullVal.size());
+    Attributes nullKey = new Attributes();
+    Object oldNullKey = nullKey.put(null, "v");
+    System.out.println("attrsNullKey=" + oldNullKey + "," + nullKey.size() + ","
+        + nullKey.get(null) + "," + nullKey.containsKey(null) + ","
+        + nullKey.remove(null) + "," + nullKey.size());
+
+    Manifest nullMan = new Manifest();
+    nullMan.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
+    nullMan.getMainAttributes().putValue("X-Null", null);
+    ByteArrayOutputStream nullBytes = new ByteArrayOutputStream();
+    nullMan.write(nullBytes);
+    System.out.println("nullWrite=" + new String(nullBytes.toByteArray(), StandardCharsets.UTF_8)
+        .contains("X-Null: null"));
 
     Manifest man = new Manifest();
     man.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
@@ -108,6 +144,63 @@ public class JarManifestZip64 {
         + (jf.getManifest().hashCode() == man.hashCode()));
     jf.close();
     jfFile.delete();
+
+    ByteArrayOutputStream commentBuf = new ByteArrayOutputStream();
+    ZipOutputStream commentOut = new ZipOutputStream(commentBuf);
+    commentOut.putNextEntry(new ZipEntry("c.txt"));
+    commentOut.write("c".getBytes(StandardCharsets.UTF_8));
+    commentOut.closeEntry();
+    commentOut.setComment("hello comment");
+    commentOut.close();
+    File commentFile = new File("jm_comment.zip");
+    FileOutputStream cfo = new FileOutputStream(commentFile);
+    cfo.write(commentBuf.toByteArray());
+    cfo.close();
+    ZipFile commentIn = new ZipFile(commentFile);
+    System.out.println("comment=" + commentIn.getComment() + "," + commentIn.size());
+    commentIn.close();
+    commentFile.delete();
+    try {
+      ZipOutputStream longCommentOut = new ZipOutputStream(new ByteArrayOutputStream());
+      char[] many = new char[70000];
+      Arrays.fill(many, 'a');
+      longCommentOut.setComment(new String(many));
+      System.out.println("longComment=ok");
+    } catch (IllegalArgumentException e) {
+      System.out.println("longComment=IAE");
+    }
+
+    File modeFile = new File("jm_mode.zip");
+    FileOutputStream mfo = new FileOutputStream(modeFile);
+    mfo.write(jar);
+    mfo.close();
+    int[] badModes = {0, 2, 3, 4, 7, 999};
+    StringBuilder modeOut = new StringBuilder();
+    for (int i = 0; i < badModes.length; i++) {
+      if (i > 0) modeOut.append(",");
+      int md = badModes[i];
+      try {
+        new ZipFile(modeFile, md).close();
+        modeOut.append("zip:ok");
+      } catch (IllegalArgumentException e) {
+        modeOut.append("zip:IAE");
+      } catch (Throwable e) {
+        modeOut.append("zip:" + e.getClass().getName());
+      }
+      modeOut.append("/");
+      try {
+        new JarFile(modeFile, false, md).close();
+        modeOut.append("jar:ok");
+      } catch (IllegalArgumentException e) {
+        modeOut.append("jar:IAE");
+      } catch (Throwable e) {
+        modeOut.append("jar:" + e.getClass().getName());
+      }
+    }
+    System.out.println("modes=" + modeOut);
+    ZipFile deleteZip = new ZipFile(modeFile, ZipFile.OPEN_READ | ZipFile.OPEN_DELETE);
+    deleteZip.close();
+    System.out.println("deleteOnClose=" + !modeFile.exists());
 
     // Hand-built ZIP64 archive using small values but 0xFFFFFFFF placeholders
     // and ZIP64 extra fields / ZIP64 EOCD record. Also exercises archive comment.
