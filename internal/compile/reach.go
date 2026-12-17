@@ -75,11 +75,89 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 	}
 
+	streamCallbacksDone := false
 	hookCollectionIntrinsic := func(sym string) {
 		if sym == "jc_enum_hasMore" || sym == "jc_enum_next" {
 			addImpls("hasMoreElements", "()Z")
 			addImpls("nextElement", "()Ljava/lang/Object;")
 			w.mustClass("java/util/Enumeration")
+		}
+		isStreamSym := strings.HasPrefix(sym, "jc_stream") || strings.HasPrefix(sym, "jc_intstream") ||
+			strings.HasPrefix(sym, "jc_longstream") || strings.HasPrefix(sym, "jc_doublestream") ||
+			strings.HasPrefix(sym, "jc_collector") || strings.HasPrefix(sym, "jc_spliterator") ||
+			strings.HasPrefix(sym, "jc_coll_spliterator") || strings.HasPrefix(sym, "jc_primiter") ||
+			strings.HasPrefix(sym, "jc_opt")
+		if isStreamSym && !streamCallbacksDone {
+			streamCallbacksDone = true
+			for _, sig := range [][2]string{
+				{"apply", "(Ljava/lang/Object;)Ljava/lang/Object;"},
+				{"apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"},
+				{"test", "(Ljava/lang/Object;)Z"},
+				{"test", "(Ljava/lang/Object;Ljava/lang/Object;)Z"},
+				{"applyAsInt", "(Ljava/lang/Object;)I"},
+				{"applyAsInt", "(Ljava/lang/Object;Ljava/lang/Object;)I"},
+				{"applyAsInt", "(I)I"},
+				{"applyAsInt", "(II)I"},
+				{"applyAsLong", "(Ljava/lang/Object;)J"},
+				{"applyAsLong", "(Ljava/lang/Object;Ljava/lang/Object;)J"},
+				{"applyAsLong", "(J)J"},
+				{"applyAsLong", "(JJ)J"},
+				{"applyAsDouble", "(Ljava/lang/Object;)D"},
+				{"applyAsDouble", "(Ljava/lang/Object;Ljava/lang/Object;)D"},
+				{"applyAsDouble", "(D)D"},
+				{"applyAsDouble", "(DD)D"},
+				{"test", "(I)Z"}, {"test", "(J)Z"}, {"test", "(D)Z"},
+				{"accept", "(Ljava/lang/Object;)V"},
+				{"accept", "(Ljava/lang/Object;Ljava/lang/Object;)V"},
+				{"accept", "(I)V"}, {"accept", "(J)V"}, {"accept", "(D)V"},
+				{"accept", "(Ljava/lang/Object;I)V"},
+				{"accept", "(Ljava/lang/Object;J)V"},
+				{"accept", "(Ljava/lang/Object;D)V"},
+				{"accept", "(ILjava/util/function/IntConsumer;)V"},
+				{"accept", "(JLjava/util/function/LongConsumer;)V"},
+				{"accept", "(DLjava/util/function/DoubleConsumer;)V"},
+				{"get", "()Ljava/lang/Object;"},
+				{"getAsInt", "()I"}, {"getAsLong", "()J"}, {"getAsDouble", "()D"},
+				{"apply", "(I)Ljava/lang/Object;"},
+				{"apply", "(J)Ljava/lang/Object;"},
+				{"apply", "(D)Ljava/lang/Object;"},
+				{"applyAsLong", "(I)J"}, {"applyAsDouble", "(I)D"},
+				{"applyAsInt", "(J)I"}, {"applyAsDouble", "(J)D"},
+				{"applyAsInt", "(D)I"}, {"applyAsLong", "(D)J"},
+				{"compare", "(Ljava/lang/Object;Ljava/lang/Object;)I"},
+				{"run", "()V"},
+				{"hasNext", "()Z"}, {"next", "()Ljava/lang/Object;"}, {"remove", "()V"},
+				{"nextInt", "()I"}, {"nextLong", "()J"}, {"nextDouble", "()D"},
+				{"forEachRemaining", "(Ljava/util/function/Consumer;)V"},
+				{"forEachRemaining", "(Ljava/util/function/IntConsumer;)V"},
+				{"forEachRemaining", "(Ljava/util/function/LongConsumer;)V"},
+				{"forEachRemaining", "(Ljava/util/function/DoubleConsumer;)V"},
+				{"tryAdvance", "(Ljava/util/function/Consumer;)Z"},
+				{"tryAdvance", "(Ljava/util/function/IntConsumer;)Z"},
+				{"tryAdvance", "(Ljava/util/function/LongConsumer;)Z"},
+				{"tryAdvance", "(Ljava/util/function/DoubleConsumer;)Z"},
+				{"trySplit", "()Ljava/util/Spliterator;"},
+				{"trySplit", "()Ljava/util/Spliterator$OfInt;"},
+				{"trySplit", "()Ljava/util/Spliterator$OfLong;"},
+				{"trySplit", "()Ljava/util/Spliterator$OfDouble;"},
+				{"estimateSize", "()J"}, {"characteristics", "()I"},
+				{"hasCharacteristics", "(I)Z"},
+				{"getExactSizeIfKnown", "()J"},
+				{"getComparator", "()Ljava/util/Comparator;"},
+			} {
+				addImpls(sig[0], sig[1])
+			}
+			for _, c := range []string{
+				"java/util/Spliterator", "java/util/Spliterator$OfInt",
+				"java/util/Spliterator$OfLong", "java/util/Spliterator$OfDouble",
+				"java/util/PrimitiveIterator$OfInt", "java/util/PrimitiveIterator$OfLong",
+				"java/util/PrimitiveIterator$OfDouble",
+				"java/util/stream/IntStream$IntMapMultiConsumer",
+				"java/util/stream/LongStream$LongMapMultiConsumer",
+				"java/util/stream/DoubleStream$DoubleMapMultiConsumer",
+			} {
+				w.mustClass(c)
+			}
 		}
 		if strings.HasPrefix(sym, "jc_enumset_") || strings.HasPrefix(sym, "jc_enummap_") {
 			ensureAllClassInit()

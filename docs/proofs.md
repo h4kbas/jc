@@ -429,10 +429,12 @@ head=2 rest=1
 toArray=[7, 8, 9] iter=true
 ```
 
-The stream implementation materialises each stage into a native `ArrayList`
-(eager, not lazy), boxes `IntStream` elements, and dispatches SAM calls through
-the interface tables. `PriorityQueue` is a binary heap over list-compatible
-storage; `Collection`/`Set`/`Queue` call sites dispatch on the runtime class, so
+Stream pipelines are lazy and pull elements through a chain of stage nodes,
+so infinite `iterate`/`generate` sources work with `limit`, `takeWhile` and
+`dropWhile`. Primitive streams use narrow element carriers and box only at
+`boxed`/collection boundaries; SAM calls dispatch through the interface
+tables. `PriorityQueue` is a binary heap over list-compatible storage;
+`Collection`/`Set`/`Queue` call sites dispatch on the runtime class, so
 `Queue<Integer> q = new PriorityQueue<>()` gets heap order while
 `Queue<Integer> q = new LinkedList<>()` stays FIFO. `TestCorpus/StreamsBasics`
 requires byte-identical output from HotSpot.
@@ -1860,11 +1862,62 @@ int=17 max=8
 done
 ```
 
-`Collection.parallelStream()` builds the same eager `Stream` with a parallel
-flag; `parallel`/`sequential` flip it, `isParallel` reads it, and the rest of the
-pipeline (map/filter/sorted/collect, `IntStream` sum/max/min/sorted) runs on one
-thread. `IntStream.max`/`min` return a real `OptionalInt` (`isPresent`,
-`getAsInt`, `orElse`). `TestCorpus/ParallelStreams` compares with HotSpot.
+`Collection.parallelStream()`, `parallel()` and `StreamSupport` mark a
+pipeline parallel. Stateless pipelines are split by source range or by
+repeated `Spliterator.trySplit` and evaluated by worker threads registered as
+common-pool workers; partial reductions/collector states are combined in
+encounter order so ordered terminals match sequential results. Stateful stages
+(`sorted`, `distinct`, `limit`, `skip`, `takeWhile`, `dropWhile`) fall back
+to sequential evaluation. `IntStream.max`/`min` return real `OptionalInt`
+values. `TestCorpus/ParallelStreams` and `TestCorpus/StreamSurface` compare
+with HotSpot.
+
+## Extended stream surface (W4)
+
+```
+$ ./build/jc build -o sf testdata/corpus/StreamSurface.java && ./sf
+long=60
+longArr=[1, 2, 3]
+longBoxed=[3, 1, 2]
+longAvg=2.5
+double=14.0
+doubleArr=[1.5, 2.5]
+doubleMap=3,[1.2, 2.3]
+iterate=1,2,3,4,5
+iteratePred=1,3,5
+generate=x,x,x
+intIterate=[1, 2, 4, 8, 16]
+intGenerate=28
+longGenerate=9
+doubleGenerate=6.0
+takeInf=[0, 1, 2, 3, 4]
+dropInf=[100, 101, 102]
+take=[0, 1, 2, 3]
+drop=[6, 7, 8, 9]
+limit0=0
+skip=[2, 3]
+skipAll=0
+skipErr=IllegalArgumentException
+limitErr=IllegalArgumentException
+...
+summarizing=IntSummaryStatistics{count=5, sum=31, min=5, average=6.200000, max=7}
+...
+custom=apple/banana
+unmod=5 true
+...
+par=true threads=true
+parSum=62500
+parSp=[3, 6, 9, 12, 15, 18, 21, 24]
+```
+
+`LongStream`/`DoubleStream` share the lazy carrier pipeline; `iterate`/
+`generate`/`takeWhile`/`dropWhile` are lazy and short-circuit. Summary
+statistics, the full `Collectors` set (including `mapping`, `filtering`,
+`flatMapping`, `collectingAndThen`, `groupingBy`, `partitioningBy`, `toMap`,
+`teeing` and unmodifiable/concurrent variants), `Collector.of`, `Spliterator`
+(including primitive and custom spliterators), `Spliterators` and
+`StreamSupport` are supported. `TestCorpus/StreamSurface` compares byte-for-byte
+with HotSpot.
 
 ## java.time.Period (W4)
 

@@ -963,6 +963,15 @@ func staticFieldIntrinsic(owner, name string) (kind string, ok bool) {
 	if k, ok := staticKinds[owner+"."+name]; ok {
 		return k, true
 	}
+	if strings.HasPrefix(owner, "java/util/Spliterator") {
+		vals := map[string]int{
+			"ORDERED": 16, "DISTINCT": 1, "SORTED": 4, "SIZED": 64,
+			"NONNULL": 256, "IMMUTABLE": 1024, "CONCURRENT": 4096, "SUBSIZED": 16384,
+		}
+		if v, ok := vals[name]; ok {
+			return fmt.Sprintf("lit_%d", v), true
+		}
+	}
 	if owner == "java/lang/String" && name == "CASE_INSENSITIVE_ORDER" {
 		return "str_ci_cmp", true
 	}
@@ -9090,6 +9099,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	}
 	addCompatIntrinsics(m, compatAdd)
 	addLoomIntrinsics(add)
+	addStreamIntrinsics(m, add)
 	return m
 }
 
