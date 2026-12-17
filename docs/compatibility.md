@@ -216,8 +216,15 @@ Runtime classes:
   during collection (`System.gc`/`System.runFinalization`); `super.finalize()`
   is a no-op. Soft references are cleared like weak references.
 - `java.lang.String.format` and the `PrintStream`/`PrintWriter` `print`/
-  `println`/`printf`/`format` family (`%s %d %i %x %X %o %c %b %f %e %g %n`
-  with width, flags, precision and HALF_UP rounding)
+  `println`/`printf`/`format` family, backed by the complete
+  `java.util.Formatter` engine: general (`b/B h/H s/S c/C n %`), integral
+  (`d/i o x/X` with per-type negative two's complement and BigInteger),
+  floating (`f/e/E/g/G/a/A` with HALF_UP rounding, BigDecimal, NaN/Infinity and
+  hex floats), `%t`/`%T` date/time suffixes over `Date`/`Calendar`/long and
+  `java.time` values, explicit/relative argument indexes, flags, width and
+  precision, `Formatter` constructors/destinations/`out`/`locale`/`flush`/
+  `close`/`ioException`, `Formattable`/`FormattableFlags`, locale-aware
+  digits/decimal/grouping/date names, and the `IllegalFormatException` family
 - Binary streams: `ByteArrayOutputStream` (write/toByteArray/size/reset/
   toString/writeTo), `ByteArrayInputStream`, `DataOutputStream`/
   `DataInputStream` (all primitives, `writeUTF`/`readUTF`, `readFully`,
@@ -392,8 +399,8 @@ Runtime classes:
   AttributedCharacterIterator), `ParsePosition`, `FieldPosition`,
   `ParseException`, `AttributedString`/`AttributedCharacterIterator`/
   `CharacterIterator`, `Format.Field` and the field constant classes, plus
-  `Formatter` `%t` conversions (`%tY %ty %tm %td %tH %tM %tS %tL %tF %tT %tR
-  %tD %ta %tA %ts`)
+  complete `Formatter` `%t`/`%T` date/time conversions (`H I k l M S L N p z Z
+  s Q B b h A a C Y y j m d e R T r D F c`) with localized digits and names
 - Reflection types: `Method`/`Constructor.getParameterTypes`/`getParameterCount`,
   `getReturnType`, `Field.getType`, primitive `Class` objects (`int.class`,
   `Integer.TYPE`, `isPrimitive`), `Class.getComponentType` and

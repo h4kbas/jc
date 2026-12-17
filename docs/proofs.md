@@ -2724,3 +2724,18 @@ v0=true:true:5:[]:VirtualThreads:system
 seq=v-3,v-4
 ...
 ```
+
+## Complete Formatter surface (W4)
+
+`testdata/corpus/FormatterFull.java` is the differential gate for the full
+`java.util.Formatter`/`String.format` surface against HotSpot. It exercises
+all general, integral, floating and date/time conversion categories, explicit
+and relative argument indexes, width/precision/flags, negative two's-complement
+byte/short/int/long hex/octal, BigInteger decimal/hex/octal plus grouping,
+BigDecimal rounding and scale, NaN/Infinity/negative zero, hex floats with
+precision padding and rounding, `Formattable`/`FormattableFlags` callbacks,
+the format exception hierarchy, `Date`/`Calendar`/`long` and `java.time`
+temporal `%t` arguments, locale-aware CLDR digits/separators/month/weekday
+names (`de_DE`, `fr_FR`, `ar_SA`, `tr_TR`, ROOT and null locale), and
+`Formatter` appendable/file destinations with `out`/`locale`/`flush`/`close`
+and closed-state errors.
