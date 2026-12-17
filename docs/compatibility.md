@@ -105,6 +105,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/ProxyBasics.java` | 5 classes | Java 8 | exact stdout | `Proxy.newProxyInstance`, `InvocationHandler`, argument boxing, `isProxyClass`, `getInvocationHandler` |
 | `testdata/corpus/SecurityCrypto.java` | 1 class + fixture cert/keystores | Java 8 | exact stdout | JCA digests, MAC, AES/RSA/EC ciphers and signatures, JKS/PKCS#12 keystores, X.509 certificates and providers |
 | `testdata/corpus/SecurityRuntime.java` | 10 classes | Java 8 | exact stdout | permissions/collections, ProtectionDomain/CodeSource, Policy/AccessController/doPrivileged, Subject/callbacks, LoginContext, SASL, Kerberos and GSS surface |
+| `testdata/corpus/SecurityData.java` | 1 class | Java 8 | exact stdout | bundled `java.security` properties, `Security.getProperty`/`setProperty`, default `cacerts` `TrustManagerFactory` trust anchors |
 | `testdata/corpus/AnnotationBasics.java` | 6 classes | Java 8 | exact stdout | `@Retention(RUNTIME)` annotations on class/method/field, defaults, `annotationType()` |
 | `testdata/corpus/AnnotationAdvanced.java` | 14 classes | Java 8 | exact stdout | repeatable containers, retention metadata, arrays/nested values, `TYPE_USE`, `AnnotatedType`/generic type reflection |
 | `testdata/corpus/SealedPatterns.java` | 7 classes | Java 17 | exact stdout | sealed interfaces/classes, `PermittedSubclasses`, `Class.isSealed`/`getPermittedSubclasses`, `instanceof` patterns |
@@ -916,10 +917,24 @@ library (`runtime/bearssl`, MIT) and `runtime/jc_crypto.c`, `jc_keys.c`,
 - `CertificateFactory` X.509 PEM/DER and certificate chains;
   `X509Certificate` field/extension getters, validity and RSA/ECDSA signature
   verification; `X500Principal` DN parsing/formatting and canonical equality.
-- `Security`/`Provider`: provider list, lookup/filtering, services and
-  algorithm sets.
+- `Security`/`Provider`: provider list and ordering loaded from the embedded
+  JDK 21 `conf/security/java.security` configuration, lookup/filtering,
+  services, algorithm sets, and `getProperty`/`setProperty` security
+  properties. The default `lib/security/cacerts` PKCS#12 truststore (JDK 21,
+  117 trusted roots) is embedded and used by `javax.net.ssl.TrustManagerFactory`
+  (`init((KeyStore) null)`, `getTrustManagers`, `X509TrustManager`
+  `getAcceptedIssuers`/`checkServerTrusted`/`checkClientTrusted`), including
+  chain signature and validity checks against the configured trust anchors.
+- The embedded data bundle also includes `conf/security/java.policy`,
+  `lib/security/default.policy`, the limited/unlimited crypto policy files,
+  `conf/security/java.security`, and the locale/currency/tzdb headers
+  (`scripts/gen-data-bundle.sh`). Built-in data files are available through
+  `ClassLoader.getSystemResourceAsStream`/`getResourceAsStream` (and `jrt:`
+  URLs) at their JDK-style paths, e.g. `lib/security/cacerts` and
+  `conf/security/java.security`.
 
-See `testdata/corpus/SecurityCrypto.java`.
+See `testdata/corpus/SecurityCrypto.java` and
+`testdata/corpus/SecurityData.java`.
 
 ## Legacy security, JAAS and SASL/Kerberos
 

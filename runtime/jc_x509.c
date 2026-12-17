@@ -37,9 +37,11 @@ static int64_t days_from_civil(int y, unsigned m, unsigned d) {
 static int parse_time(const uint8_t *v, size_t n, int64_t *ms) {
   char buf[32]; if (n >= sizeof buf) return 0; memcpy(buf, v, n); buf[n] = 0;
   int y = 0, mo = 0, d = 0, h = 0, mi = 0, s = 0;
-  if (n >= 13 && buf[n - 1] == 'Z' && n <= 15) {
+  if (n == 13 && buf[n - 1] == 'Z') {
     if (sscanf(buf, "%2d%2d%2d%2d%2d%2dZ", &y, &mo, &d, &h, &mi, &s) != 6) return 0;
     y += y >= 50 ? 1900 : 2000;
+  } else if (n == 15 && buf[n - 1] == 'Z') {
+    if (sscanf(buf, "%4d%2d%2d%2d%2d%2dZ", &y, &mo, &d, &h, &mi, &s) != 6) return 0;
   } else if (sscanf(buf, "%4d%2d%2d%2d%2d%2dZ", &y, &mo, &d, &h, &mi, &s) != 6) return 0;
   if (mo < 1 || mo > 12 || d < 1 || d > 31) return 0;
   int64_t days = days_from_civil(y, (unsigned)mo, (unsigned)d);

@@ -2569,6 +2569,35 @@ gssname=alice@EXAMPLE.COM:1.2.840.113554.1.2.1.1:false:36:alice@EXAMPLE.COM
 oid=1.2.840.113554.1.2.2:11:true
 ```
 
+## Truststore and security data bundle (#173)
+
+`scripts/gen-data-bundle.sh` regenerates the locale/currency/tzdb headers and
+`runtime/jc_securitydata.h` from JDK 21: `conf/security/java.security`,
+`conf/security/java.policy`, `lib/security/default.policy`, the limited and
+unlimited crypto policy files, and the default `lib/security/cacerts` PKCS#12
+truststore (117 trusted roots). `Security.getProperty`/`setProperty` and the
+provider list are backed by the embedded `java.security`; the data files are
+also available through `ClassLoader.getSystemResourceAsStream` at their
+JDK-style paths. `javax.net.ssl.TrustManagerFactory` initializes from an
+explicit `KeyStore` or, on `init((KeyStore) null)`, from the embedded cacerts
+store; `X509TrustManager.getAcceptedIssuers` returns all parsed roots and
+`checkServerTrusted` validates chain signatures, validity and trust anchors.
+
+```sh
+$ ./build/jc build -cp classes -o sd testdata/corpus/SecurityData.java && ./sd
+prov=SUN|SunJCE|XMLDSig
+config=pkcs12|pkcs12|PKIX|PKIX
+tls=true
+set=42
+tmf=1|true|PKIX|true|true
+```
+
+`TestCorpus/SecurityData` diffs this against HotSpot, and
+`TestSecurityDataBundle` checks the embedded file sizes, built-in resource and
+`jrt:` URL access, embedded cacerts loading (117 certificate entries), custom
+truststore acceptance, default truststore rejection of an untrusted certificate,
+and unknown-algorithm errors.
+
 ## Java compiler and annotation processing
 
 `testdata/corpus/JavaCompilerTools.java` compares the `java.compiler`

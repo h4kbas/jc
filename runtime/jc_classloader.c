@@ -1601,6 +1601,18 @@ static int64_t open_url_stream_direct(int64_t url) {
     jc_array *a = (jc_array *)(intptr_t)bytes;
     return jc_input_stream_bytes(a->data, a->length);
   }
+  if (strcmp(proto, "jrt") == 0) {
+    char *spec = cl_to_utf8(jc_url_toString(url));
+    if (spec == NULL) return 0;
+    const char *p = spec;
+    if (strncmp(p, "jrt:", 4) == 0) p += 4;
+    while (*p == '/') p++;
+    if (strncmp(p, "jc-data/", 8) == 0) {
+      const char *data = NULL;
+      int32_t len = jc_security_builtin_resource(p + 8, &data);
+      if (len >= 0) return jc_input_stream_bytes(data, len);
+    }
+  }
   return 0;
 }
 

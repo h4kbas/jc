@@ -1020,6 +1020,10 @@ static int builtin_implements(jc_class *k, jc_class *iface) {
   }
   if (strcmp(c, "jc/CookieStoreImpl") == 0 && strcmp(i, "java/net/CookieStore") == 0) return 1;
   if (strcmp(c, "jc/CookiePolicyImpl") == 0 && strcmp(i, "java/net/CookiePolicy") == 0) return 1;
+  if (strcmp(c, "jc/PkixTrustManager") == 0) {
+    return strcmp(i, "javax/net/ssl/X509TrustManager") == 0 ||
+           strcmp(i, "javax/net/ssl/TrustManager") == 0;
+  }
   if (strcmp(c, "java/lang/String") == 0) return seq || cmpable;
   if (strcmp(c, "java/nio/CharBuffer") == 0) {
     return seq || cmpable || strcmp(i, "java/lang/Appendable") == 0;
@@ -1706,6 +1710,18 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
   if (strcmp(in, "java/lang/Object") == 0) {
     if (strcmp(name, "equals") == 0 && strstr(k->name, "Principal")) return (void *)w_principal_equals;
     if (strcmp(name, "hashCode") == 0 && strstr(k->name, "Principal")) return (void *)w_principal_hashCode;
+  }
+  if (strcmp(k->name, "jc/PkixTrustManager") == 0 &&
+      strcmp(in, "javax/net/ssl/X509TrustManager") == 0) {
+    if (strcmp(name, "getAcceptedIssuers") == 0 &&
+        strcmp(desc, "()[Ljava/security/cert/X509Certificate;") == 0)
+      return (void *)jc_tm_getAcceptedIssuers;
+    if (strcmp(name, "checkServerTrusted") == 0 &&
+        strcmp(desc, "([Ljava/security/cert/X509Certificate;Ljava/lang/String;)V") == 0)
+      return (void *)jc_tm_checkServerTrusted;
+    if (strcmp(name, "checkClientTrusted") == 0 &&
+        strcmp(desc, "([Ljava/security/cert/X509Certificate;Ljava/lang/String;)V") == 0)
+      return (void *)jc_tm_checkClientTrusted;
   }
   if (strcmp(in, "java/lang/Iterable") == 0 && strcmp(name, "iterator") == 0)
     return (void *)w_iterable_iterator;

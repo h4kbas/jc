@@ -329,6 +329,9 @@ void jc_keystore_setCertificateEntry(int64_t o, int64_t alias, int64_t cert);
 void jc_keystore_deleteEntry(int64_t o, int64_t alias);
 void jc_keystore_clear(int64_t o);
 int64_t jc_keystore_getProvider(int64_t o);
+int64_t jc_security_default_truststore(void);
+int64_t jc_keystore_trusted_certs(int64_t o);
+int32_t jc_keystore_trusts_cert(int64_t o, int64_t cert);
 
 /* Provider / Security */
 int64_t jc_provider_named(const char *name);
@@ -354,9 +357,23 @@ int64_t jc_security_getProvider(int64_t name);
 int64_t jc_security_getProviders_filter(int64_t filter);
 int64_t jc_security_getAlgorithms(int64_t service);
 int64_t jc_security_getProperty(int64_t key);
+void jc_security_setProperty(int64_t key, int64_t value);
 int64_t jc_provider_getProperty(int64_t o, int64_t key);
 int64_t jc_security_addProvider(int64_t prov);
 int32_t jc_provider_isRegistered(int64_t o);
 int64_t jc_cstr_native_random(int64_t o);
+
+/* JSSE TrustManagerFactory / default cacerts truststore */
+int64_t jc_tmf_getDefaultAlgorithm(void);
+int64_t jc_tmf_getInstance(int64_t alg);
+int64_t jc_tmf_getInstance_provider(int64_t alg, int64_t provider);
+int64_t jc_tmf_getAlgorithm(int64_t o);
+int64_t jc_tmf_getProvider(int64_t o);
+void jc_tmf_init_ks(int64_t o, int64_t ks);
+void jc_tmf_init_params(int64_t o, int64_t params);
+int64_t jc_tmf_getTrustManagers(int64_t o);
+int64_t jc_tm_getAcceptedIssuers(int64_t o);
+void jc_tm_checkServerTrusted(int64_t o, int64_t chain, int64_t authType);
+void jc_tm_checkClientTrusted(int64_t o, int64_t chain, int64_t authType);
 
 #endif
