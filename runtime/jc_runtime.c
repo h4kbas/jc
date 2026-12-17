@@ -182,6 +182,18 @@ static int32_t is_skipset_obj(int64_t o);
 static int32_t is_skipmap_obj(int64_t o);
 static int32_t skipmap_is_desc_class(int64_t o);
 static void class_display_name(const char *name, char *out, size_t cap);
+void jc_spliterator_sink_accept_obj(int64_t o, int64_t v);
+void jc_spliterator_sink_accept_int(int64_t o, int32_t v);
+void jc_spliterator_sink_accept_long(int64_t o, int64_t v);
+void jc_spliterator_sink_accept_double(int64_t o, int64_t v);
+void jc_mmsink_accept_obj(int64_t o, int64_t v);
+void jc_mmsink_accept_int(int64_t o, int32_t v);
+void jc_mmsink_accept_long(int64_t o, int64_t v);
+void jc_mmsink_accept_double(int64_t o, int64_t v);
+int32_t jc_primiter_nextInt(int64_t o);
+int64_t jc_primiter_nextLong(int64_t o);
+int64_t jc_primiter_nextDouble(int64_t o);
+int64_t jc_iter_next(int64_t o);
 
 static void bind_builtins(void) {
   g_npe = jc_class_for_name("java/lang/NullPointerException");
@@ -1838,6 +1850,37 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
     if (strcmp(name, "next") == 0) return (void *)w_iter_next;
     if (strcmp(name, "remove") == 0) return (void *)w_iter_remove;
   }
+  if (strcmp(k->name, "jc/MapMultiSink") == 0) {
+    if (strcmp(in, "java/util/function/Consumer") == 0 && strcmp(name, "accept") == 0)
+      return (void *)jc_mmsink_accept_obj;
+    if (strcmp(in, "java/util/function/IntConsumer") == 0 && strcmp(name, "accept") == 0)
+      return (void *)jc_mmsink_accept_int;
+    if (strcmp(in, "java/util/function/LongConsumer") == 0 && strcmp(name, "accept") == 0)
+      return (void *)jc_mmsink_accept_long;
+    if (strcmp(in, "java/util/function/DoubleConsumer") == 0 && strcmp(name, "accept") == 0)
+      return (void *)jc_mmsink_accept_double;
+  }
+  if (strcmp(k->name, "jc/SpliteratorSink") == 0) {
+    if (strcmp(in, "java/util/function/Consumer") == 0 && strcmp(name, "accept") == 0)
+      return (void *)jc_spliterator_sink_accept_obj;
+    if (strcmp(in, "java/util/function/IntConsumer") == 0 && strcmp(name, "accept") == 0)
+      return (void *)jc_spliterator_sink_accept_int;
+    if (strcmp(in, "java/util/function/LongConsumer") == 0 && strcmp(name, "accept") == 0)
+      return (void *)jc_spliterator_sink_accept_long;
+    if (strcmp(in, "java/util/function/DoubleConsumer") == 0 && strcmp(name, "accept") == 0)
+      return (void *)jc_spliterator_sink_accept_double;
+  }
+  if (strcmp(k->name, "jc/SpliteratorIterator") == 0) {
+    if (strcmp(name, "hasNext") == 0) return (void *)w_iter_hasNext;
+    if (strcmp(name, "remove") == 0) return (void *)w_iter_remove;
+    if (strcmp(name, "next") == 0) return (void *)w_iter_next;
+    if (strcmp(in, "java/util/PrimitiveIterator$OfInt") == 0 && strcmp(name, "nextInt") == 0)
+      return (void *)jc_primiter_nextInt;
+    if (strcmp(in, "java/util/PrimitiveIterator$OfLong") == 0 && strcmp(name, "nextLong") == 0)
+      return (void *)jc_primiter_nextLong;
+    if (strcmp(in, "java/util/PrimitiveIterator$OfDouble") == 0 && strcmp(name, "nextDouble") == 0)
+      return (void *)jc_primiter_nextDouble;
+  }
   return NULL;
 }
 
@@ -3427,15 +3470,18 @@ static void wrapper_exit(int64_t o) {
 }
 
 typedef struct jc_iter {
-  int32_t kind; /* 0 = list, 1 = map keys, 2 = map entries, 3 = list reverse */
+  int32_t kind; /* 0 = list, 1 = map keys, 2 = map entries, 3 = list reverse, 4 = spliterator */
   int32_t idx;
   int64_t owner;
   int32_t unmod;
   int32_t canRemove;
   int32_t last;
+  int32_t iter_kind;
+  int32_t hasCache;
   int32_t _pad;
   int64_t lastKey;
   int64_t guard;
+  int64_t cache;
 } jc_iter;
 
 static jc_iter *iter_of(int64_t o) {
@@ -3784,8 +3830,12 @@ int32_t jc_set_contains(int64_t s, int64_t v) {
 
 static int64_t make_entry(int64_t map, int32_t idx);
 
+static int32_t jc_spliter_iter_has_next(jc_iter *it);
+static int64_t jc_spliter_iter_next_boxed(jc_iter *it);
+
 int32_t jc_iter_hasNext(int64_t o) {
   jc_iter *it = iter_of(o);
+  if (it->kind == 4) return jc_spliter_iter_has_next(it);
   if (it->kind == 0) return it->idx < jc_coll_size(it->owner);
   if (it->kind == 3) return it->idx >= 0 && it->idx < jc_coll_size(it->owner);
   return it->idx < jc_map_size(it->owner);
@@ -3793,6 +3843,7 @@ int32_t jc_iter_hasNext(int64_t o) {
 
 int64_t jc_iter_next(int64_t o) {
   jc_iter *it = iter_of(o);
+  if (it->kind == 4) return jc_spliter_iter_next_boxed(it);
   if (it->kind == 0) {
     if (!jc_iter_hasNext(o)) {
       jc_throw_class(jc_class_for_name("java/util/NoSuchElementException"), "no more elements");
@@ -3834,6 +3885,9 @@ int64_t jc_iter_next(int64_t o) {
 
 void jc_iter_remove(int64_t o) {
   jc_iter *it = iter_of(o);
+  if (it->kind == 4) {
+    jc_throw_class(jc_class_for_name("java/lang/UnsupportedOperationException"), "remove");
+  }
   if (it->unmod) unmod_throw();
   if (!it->canRemove) {
     jc_throw_class(jc_class_for_name("java/lang/IllegalStateException"), "remove");
@@ -5226,6 +5280,12 @@ int64_t jc_obj_toString(int64_t o) {
   if (strcmp(obj->klass->name, "java/sql/Date") == 0) return jc_sqldate_toString(o);
   if (strcmp(obj->klass->name, "java/sql/Time") == 0) return jc_sqltime_toString(o);
   if (strcmp(obj->klass->name, "java/sql/Timestamp") == 0) return jc_sqlts_toString(o);
+  if (strcmp(obj->klass->name, "java/util/OptionalInt") == 0) return jc_optint_toString(o);
+  if (strcmp(obj->klass->name, "java/util/OptionalLong") == 0) return jc_optlong_toString(o);
+  if (strcmp(obj->klass->name, "java/util/OptionalDouble") == 0) return jc_optdouble_toString(o);
+  if (strcmp(obj->klass->name, "java/util/IntSummaryStatistics") == 0) return jc_intstats_toString(o);
+  if (strcmp(obj->klass->name, "java/util/LongSummaryStatistics") == 0) return jc_longstats_toString(o);
+  if (strcmp(obj->klass->name, "java/util/DoubleSummaryStatistics") == 0) return jc_doublestats_toString(o);
   if (strcmp(obj->klass->name, "java/time/LocalDate") == 0) return jc_localdate_toString(o);
   if (strcmp(obj->klass->name, "java/time/LocalTime") == 0) return jc_localtime_toString(o);
   if (strcmp(obj->klass->name, "java/time/LocalDateTime") == 0) return jc_localdatetime_toString(o);
@@ -9686,18 +9746,65 @@ int64_t jc_pq_to_string(int64_t o) {
 
 /* ------------------------------------------------------ W4 java.util.stream */
 
-typedef struct jc_stream {
-  int32_t is_int;  /* 1 for IntStream */
-  int32_t parallel; /* set by parallelStream()/parallel() */
-  int64_t list;    /* backing ArrayList, elements boxed */
-} jc_stream;
+#define JC_SK_OBJ 0
+#define JC_SK_INT 1
+#define JC_SK_LONG 2
+#define JC_SK_DOUBLE 3
 
-typedef struct jc_collector {
-  int32_t kind; /* 0 toList, 1 toSet, 2 joining, 3 counting */
-  int64_t sep;
-  int64_t prefix;
-  int64_t suffix;
-} jc_collector;
+#define JC_SRC_LIST 0
+#define JC_SRC_ARRAY 1
+#define JC_SRC_RANGE_I 2
+#define JC_SRC_RANGE_L 3
+#define JC_SRC_ITERATE 4
+#define JC_SRC_GENERATE 5
+#define JC_SRC_EMPTY 6
+#define JC_SRC_SPLITERATOR 7
+#define JC_SRC_CONCAT 8
+
+#define JC_OP_MAP 1
+#define JC_OP_FILTER 2
+#define JC_OP_PEEK 3
+#define JC_OP_FLATMAP 4
+#define JC_OP_LIMIT 5
+#define JC_OP_SKIP 6
+#define JC_OP_TAKEWHILE 7
+#define JC_OP_DROPWHILE 8
+#define JC_OP_DISTINCT 9
+#define JC_OP_SORTED 10
+#define JC_OP_BOXED 11
+#define JC_OP_CONVERT 12
+#define JC_OP_MAPMULTI 13
+
+typedef struct jc_op {
+  int32_t kind;
+  int32_t from;
+  int32_t to;
+  int32_t _pad;
+  int64_t a;
+  int64_t b;
+  int64_t c;
+  int64_t d;
+} jc_op;
+
+typedef struct jc_stream {
+  int32_t elem_kind;
+  int32_t kind;
+  int32_t source;
+  int32_t parallel;
+  int32_t ordered;
+  int32_t linked;
+  int32_t consumed;
+  int32_t source_closed;
+  int64_t src_a;
+  int64_t src_b;
+  int64_t src_c;
+  int64_t src_d;
+  jc_op *ops;
+  int32_t nops;
+  int32_t cap;
+  int64_t close_handlers;
+  struct jc_stream *root;
+} jc_stream;
 
 static jc_stream *stream_of(int64_t o) {
   if (o == 0) jc_throw_null();
@@ -9706,27 +9813,57 @@ static jc_stream *stream_of(int64_t o) {
   return s;
 }
 
-static jc_list *stream_list(int64_t o) { return (jc_list *)(intptr_t)stream_of(o)->list; }
-
 static int64_t new_list_obj(void) {
   jc_object *o = (jc_object *)jc_alloc(g_list_class);
   jc_list_init((int64_t)(intptr_t)o);
   return (int64_t)(intptr_t)o;
 }
 
+static int64_t stream_new_map_obj(void) {
+  int64_t m = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/util/HashMap"));
+  jc_map_init(m);
+  return m;
+}
+
+static const char *stream_class_name(int32_t kind) {
+  switch (kind) {
+    case JC_SK_INT: return "java/util/stream/IntStream";
+    case JC_SK_LONG: return "java/util/stream/LongStream";
+    case JC_SK_DOUBLE: return "java/util/stream/DoubleStream";
+    default: return "java/util/stream/Stream";
+  }
+}
+
 static void *stream_iface(int64_t obj, const char *iface, const char *name, const char *desc) {
+  if (obj == 0) jc_throw_null();
   return jc_itab_lookup(jc_class_of(obj), jc_class_for_name(iface), name, desc);
 }
 
-int64_t jc_stream_new(int64_t list, int32_t is_int) {
-  jc_object *o = (jc_object *)jc_alloc(jc_class_for_name(is_int ? "java/util/stream/IntStream"
-                                                                : "java/util/stream/Stream"));
-  jc_stream *s = (jc_stream *)GC_MALLOC(sizeof(jc_stream));
-  memset(s, 0, sizeof *s);
-  s->is_int = is_int;
-  s->list = list;
-  *(jc_stream **)((char *)o + 8) = s;
-  return (int64_t)(intptr_t)o;
+static void stream_fail(const char *msg) {
+  jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), msg);
+}
+
+static void stream_throw_nse(void) {
+  jc_throw_class(jc_class_for_name("java/util/NoSuchElementException"), "No more elements");
+}
+
+static void stream_throw_ise(void) {
+  jc_throw_class(jc_class_for_name("java/lang/IllegalStateException"),
+                 "stream has already been operated upon or closed");
+}
+
+static jc_stream *stream_root(jc_stream *s) {
+  return s->root != NULL ? s->root : s;
+}
+
+static void stream_check_link(jc_stream *s) {
+  if (s->linked || s->consumed) stream_throw_ise();
+}
+
+static void stream_check_terminal(jc_stream *s) {
+  if (s->linked || s->consumed) stream_throw_ise();
+  if (stream_root(s)->source_closed) stream_throw_ise();
+  s->consumed = 1;
 }
 
 /* coll_to_list materialises the elements of the supported sources. */
@@ -9773,13 +9910,6 @@ static int64_t coll_to_list(int64_t coll) {
     }
     return out;
   }
-  if (strcmp(n, "java/util/HashSet") == 0 || strcmp(n, "java/util/LinkedHashSet") == 0) {
-    jc_iter *it = *(jc_iter **)((char *)(intptr_t)coll + 8);
-    if (it == NULL) jc_throw_null();
-    jc_map *m = (jc_map *)(intptr_t)it->owner;
-    for (int32_t i = 0; i < m->size; i++) jc_list_add(out, m->keys[i]);
-    return out;
-  }
   if (strcmp(n, "java/util/concurrent/CopyOnWriteArrayList") == 0) {
     return jc_cow_list_snapshot(coll);
   }
@@ -9799,140 +9929,1431 @@ static int64_t coll_to_list(int64_t coll) {
   return out;
 }
 
-int64_t jc_stream_source(int64_t coll) { return jc_stream_new(coll_to_list(coll), 0); }
+static int64_t stream_alloc(int32_t kind) {
+  jc_object *o = (jc_object *)jc_alloc(jc_class_for_name(stream_class_name(kind)));
+  jc_stream *s = (jc_stream *)GC_MALLOC(sizeof(jc_stream));
+  memset(s, 0, sizeof *s);
+  s->elem_kind = kind;
+  s->kind = kind;
+  s->ordered = 1;
+  s->root = s;
+  *(jc_stream **)((char *)o + 8) = s;
+  return (int64_t)(intptr_t)o;
+}
+
+static int64_t stream_from_raw_list(int64_t list, int32_t kind) {
+  int64_t o = stream_alloc(kind);
+  jc_stream *s = stream_of(o);
+  s->source = JC_SRC_LIST;
+  s->src_a = list;
+  return o;
+}
+
+int64_t jc_stream_new(int64_t list, int32_t is_int) {
+  if (is_int) {
+    int64_t raw = new_list_obj();
+    jc_list *src = (jc_list *)(intptr_t)list;
+    for (int32_t i = 0; i < src->size; i++) {
+      int64_t v = jc_unbox(src->elems[i]);
+      jc_list_add(raw, (int64_t)(int32_t)v);
+    }
+    return stream_from_raw_list(raw, JC_SK_INT);
+  }
+  return stream_from_raw_list(list, JC_SK_OBJ);
+}
+
+int64_t jc_stream_source(int64_t coll) {
+  return stream_from_raw_list(coll_to_list(coll), JC_SK_OBJ);
+}
 
 int64_t jc_stream_source_parallel(int64_t coll) {
-  int64_t o = jc_stream_new(coll_to_list(coll), 0);
+  int64_t o = jc_stream_source(coll);
   stream_of(o)->parallel = 1;
   return o;
 }
 
-int64_t jc_stream_parallel(int64_t o) {
-  stream_of(o)->parallel = 1;
-  return o;
-}
-
-int64_t jc_stream_sequential(int64_t o) {
-  stream_of(o)->parallel = 0;
-  return o;
-}
-
+int64_t jc_stream_parallel(int64_t o) { stream_of(o)->parallel = 1; return o; }
+int64_t jc_stream_sequential(int64_t o) { stream_of(o)->parallel = 0; return o; }
 int32_t jc_stream_isParallel(int64_t o) { return stream_of(o)->parallel; }
+int64_t jc_stream_unordered(int64_t o) { stream_of(o)->ordered = 0; return o; }
 
-int64_t jc_stream_of_array(int64_t arr) {
+int64_t jc_stream_of_obj(int64_t v) {
   int64_t list = new_list_obj();
+  jc_list_add(list, v);
+  return stream_from_raw_list(list, JC_SK_OBJ);
+}
+
+int64_t jc_stream_of_nullable(int64_t v) {
+  if (v == 0) {
+    int64_t o = stream_alloc(JC_SK_OBJ);
+    stream_of(o)->source = JC_SRC_EMPTY;
+    return o;
+  }
+  return jc_stream_of_obj(v);
+}
+
+int64_t jc_stream_of_array_range(int64_t arr, int32_t from, int32_t to, int32_t kind) {
   if (arr == 0) jc_throw_null();
   jc_array *a = (jc_array *)(intptr_t)arr;
+  if (from < 0 || to > a->length || from > to) {
+    jc_throw_class(jc_class_for_name("java/lang/ArrayIndexOutOfBoundsException"), "stream range");
+  }
+  int64_t list = new_list_obj();
+  for (int32_t i = from; i < to; i++) {
+    char *p = a->data + (size_t)i * (size_t)a->elem_size;
+    int64_t v;
+    switch (kind) {
+      case JC_SK_INT: v = (int64_t)*(int32_t *)p; break;
+      case JC_SK_LONG: v = *(int64_t *)p; break;
+      case JC_SK_DOUBLE: v = *(int64_t *)p; break;
+      default: v = *(int64_t *)p; break;
+    }
+    jc_list_add(list, v);
+  }
+  return stream_from_raw_list(list, kind);
+}
+
+int64_t jc_stream_of_array(int64_t arr) {
+  if (arr == 0) jc_throw_null();
+  jc_array *a = (jc_array *)(intptr_t)arr;
+  int64_t list = new_list_obj();
   int64_t *elems = (int64_t *)a->data;
   for (int32_t i = 0; i < a->length; i++) jc_list_add(list, elems[i]);
-  return jc_stream_new(list, 0);
+  return stream_from_raw_list(list, JC_SK_OBJ);
 }
 
-int64_t jc_stream_reduce(int64_t o, int64_t identity, int64_t fn) {
-  jc_list *l = stream_list(o);
-  if (fn == 0) jc_throw_null();
-  void *f = jc_itab_lookup(jc_class_of(fn), jc_class_for_name("java/util/function/BinaryOperator"),
-                           "apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;");
-  int64_t acc = identity;
-  for (int32_t i = 0; i < l->size; i++) {
-    acc = ((int64_t (*)(int64_t, int64_t, int64_t))f)(fn, acc, l->elems[i]);
+int64_t jc_intstream_of_array(int64_t arr) {
+  if (arr == 0) jc_throw_null();
+  jc_array *a = (jc_array *)(intptr_t)arr;
+  int32_t *data = (int32_t *)a->data;
+  int64_t list = new_list_obj();
+  for (int32_t i = 0; i < a->length; i++) jc_list_add(list, (int64_t)data[i]);
+  return stream_from_raw_list(list, JC_SK_INT);
+}
+
+int64_t jc_longstream_of_array(int64_t arr) {
+  if (arr == 0) jc_throw_null();
+  jc_array *a = (jc_array *)(intptr_t)arr;
+  int64_t *data = (int64_t *)a->data;
+  int64_t list = new_list_obj();
+  for (int32_t i = 0; i < a->length; i++) jc_list_add(list, data[i]);
+  return stream_from_raw_list(list, JC_SK_LONG);
+}
+
+int64_t jc_doublestream_of_array(int64_t arr) {
+  if (arr == 0) jc_throw_null();
+  jc_array *a = (jc_array *)(intptr_t)arr;
+  int64_t *data = (int64_t *)a->data;
+  int64_t list = new_list_obj();
+  for (int32_t i = 0; i < a->length; i++) jc_list_add(list, data[i]);
+  return stream_from_raw_list(list, JC_SK_DOUBLE);
+}
+
+int64_t jc_stream_of_int(int32_t v) {
+  int64_t list = new_list_obj();
+  jc_list_add(list, (int64_t)v);
+  return stream_from_raw_list(list, JC_SK_INT);
+}
+int64_t jc_stream_of_long(int64_t v) {
+  int64_t list = new_list_obj();
+  jc_list_add(list, v);
+  return stream_from_raw_list(list, JC_SK_LONG);
+}
+int64_t jc_stream_of_double(int64_t bits) {
+  int64_t list = new_list_obj();
+  jc_list_add(list, bits);
+  return stream_from_raw_list(list, JC_SK_DOUBLE);
+}
+
+int64_t jc_stream_empty(int32_t kind) {
+  int64_t o = stream_alloc(kind);
+  stream_of(o)->source = JC_SRC_EMPTY;
+  return o;
+}
+
+int64_t jc_intstream_range(int32_t from, int32_t to, int32_t closed) {
+  int64_t o = stream_alloc(JC_SK_INT);
+  jc_stream *s = stream_of(o);
+  s->source = JC_SRC_RANGE_I;
+  int64_t count = 0;
+  if (closed) {
+    if (to >= from) count = (int64_t)to - (int64_t)from + 1;
+  } else {
+    if (to > from) count = (int64_t)to - (int64_t)from;
   }
-  return acc;
+  s->src_a = (int64_t)from;
+  s->src_b = count;
+  return o;
 }
 
-int64_t jc_stream_reduce_opt(int64_t o, int64_t fn) {
-  jc_list *l = stream_list(o);
-  if (l->size == 0) return jc_optional_of_nullable(0);
-  return jc_optional_of(jc_stream_reduce(o, l->elems[0], fn));
+int64_t jc_longstream_range(int64_t from, int64_t to, int32_t closed) {
+  int64_t o = stream_alloc(JC_SK_LONG);
+  jc_stream *s = stream_of(o);
+  s->source = JC_SRC_RANGE_L;
+  uint64_t count = 0;
+  if (closed) {
+    if (to >= from) count = (uint64_t)to - (uint64_t)from + 1ULL;
+  } else {
+    if (to > from) count = (uint64_t)to - (uint64_t)from;
+  }
+  s->src_a = from;
+  s->src_b = (int64_t)count;
+  return o;
+}
+
+int64_t jc_stream_iterate(int32_t kind, int64_t seed, int64_t pred, int64_t fn) {
+  if (fn == 0) jc_throw_null();
+  int64_t o = stream_alloc(kind);
+  jc_stream *s = stream_of(o);
+  s->source = JC_SRC_ITERATE;
+  s->src_a = seed;
+  s->src_b = fn;
+  s->src_c = pred;
+  return o;
+}
+
+int64_t jc_stream_iterate_obj(int64_t seed, int64_t fn) { return jc_stream_iterate(JC_SK_OBJ, seed, 0, fn); }
+int64_t jc_stream_iterate_obj_pred(int64_t seed, int64_t pred, int64_t fn) { return jc_stream_iterate(JC_SK_OBJ, seed, pred, fn); }
+int64_t jc_intstream_iterate(int32_t seed, int64_t fn) { return jc_stream_iterate(JC_SK_INT, (int64_t)seed, 0, fn); }
+int64_t jc_intstream_iterate_pred(int32_t seed, int64_t pred, int64_t fn) { return jc_stream_iterate(JC_SK_INT, (int64_t)seed, pred, fn); }
+int64_t jc_longstream_iterate(int64_t seed, int64_t fn) { return jc_stream_iterate(JC_SK_LONG, seed, 0, fn); }
+int64_t jc_longstream_iterate_pred(int64_t seed, int64_t pred, int64_t fn) { return jc_stream_iterate(JC_SK_LONG, seed, pred, fn); }
+int64_t jc_doublestream_iterate(int64_t seed, int64_t fn) { return jc_stream_iterate(JC_SK_DOUBLE, seed, 0, fn); }
+int64_t jc_doublestream_iterate_pred(int64_t seed, int64_t pred, int64_t fn) { return jc_stream_iterate(JC_SK_DOUBLE, seed, pred, fn); }
+
+int64_t jc_stream_generate(int32_t kind, int64_t supplier) {
+  if (supplier == 0) jc_throw_null();
+  int64_t o = stream_alloc(kind);
+  jc_stream *s = stream_of(o);
+  s->source = JC_SRC_GENERATE;
+  s->src_a = supplier;
+  return o;
+}
+int64_t jc_stream_generate_obj(int64_t supplier) { return jc_stream_generate(JC_SK_OBJ, supplier); }
+int64_t jc_intstream_generate(int64_t supplier) { return jc_stream_generate(JC_SK_INT, supplier); }
+int64_t jc_longstream_generate(int64_t supplier) { return jc_stream_generate(JC_SK_LONG, supplier); }
+int64_t jc_doublestream_generate(int64_t supplier) { return jc_stream_generate(JC_SK_DOUBLE, supplier); }
+
+int64_t jc_stream_concat(int64_t a, int64_t b) {
+  if (a == 0 || b == 0) jc_throw_null();
+  jc_stream *sa = stream_of(a);
+  jc_stream *sb = stream_of(b);
+  if (sa->kind != sb->kind) stream_fail("concat stream types differ");
+  int64_t o = stream_alloc(sa->kind);
+  jc_stream *s = stream_of(o);
+  s->source = JC_SRC_CONCAT;
+  s->src_a = a;
+  s->src_b = b;
+  s->parallel = sa->parallel || sb->parallel;
+  return o;
+}
+
+static int64_t stream_add_op(int64_t o, int32_t opkind, int32_t to_kind, int64_t a, int64_t b, int64_t c) {
+  jc_stream *old = stream_of(o);
+  stream_check_link(old);
+  old->linked = 1;
+  int32_t target = to_kind < 0 ? old->kind : to_kind;
+  int64_t out = stream_alloc(target);
+  jc_stream *s = stream_of(out);
+  s->elem_kind = old->elem_kind;
+  s->source = old->source;
+  s->src_a = old->src_a; s->src_b = old->src_b; s->src_c = old->src_c; s->src_d = old->src_d;
+  s->parallel = old->parallel;
+  s->ordered = old->ordered;
+  s->root = stream_root(old);
+  s->nops = old->nops + 1;
+  s->cap = s->nops;
+  s->ops = (jc_op *)GC_MALLOC(sizeof(jc_op) * (size_t)s->cap);
+  if (old->nops > 0) memcpy(s->ops, old->ops, sizeof(jc_op) * (size_t)old->nops);
+  jc_op *op = &s->ops[old->nops];
+  memset(op, 0, sizeof *op);
+  op->kind = opkind;
+  op->from = old->kind;
+  op->to = target;
+  op->a = a; op->b = b; op->c = c;
+  return out;
 }
 
 int64_t jc_stream_map(int64_t o, int64_t fn) {
-  jc_stream *s = stream_of(o);
-  int64_t out = new_list_obj();
-  void *call = stream_iface(fn, "java/util/function/Function", "apply", "(Ljava/lang/Object;)Ljava/lang/Object;");
-  jc_list *l = (jc_list *)(intptr_t)s->list;
-  for (int32_t i = 0; i < l->size; i++) {
-    jc_list_add(out, ((int64_t (*)(int64_t, int64_t))call)(fn, l->elems[i]));
-  }
-  return jc_stream_new(out, s->is_int);
+  if (fn == 0) jc_throw_null();
+  return stream_add_op(o, JC_OP_MAP, -1, fn, 0, 0);
 }
-
+int64_t jc_stream_mapToObj(int64_t o, int64_t fn) {
+  if (fn == 0) jc_throw_null();
+  return stream_add_op(o, JC_OP_MAP, JC_SK_OBJ, fn, 0, 0);
+}
+int64_t jc_stream_mapToInt(int64_t o, int64_t fn) {
+  if (fn == 0) jc_throw_null();
+  return stream_add_op(o, JC_OP_MAP, JC_SK_INT, fn, 0, 0);
+}
+int64_t jc_stream_mapToLong(int64_t o, int64_t fn) {
+  if (fn == 0) jc_throw_null();
+  return stream_add_op(o, JC_OP_MAP, JC_SK_LONG, fn, 0, 0);
+}
+int64_t jc_stream_mapToDouble(int64_t o, int64_t fn) {
+  if (fn == 0) jc_throw_null();
+  return stream_add_op(o, JC_OP_MAP, JC_SK_DOUBLE, fn, 0, 0);
+}
 int64_t jc_stream_filter(int64_t o, int64_t pred) {
-  jc_stream *s = stream_of(o);
-  int64_t out = new_list_obj();
-  const char *iface = s->is_int ? "java/util/function/IntPredicate" : "java/util/function/Predicate";
-  const char *desc = s->is_int ? "(I)Z" : "(Ljava/lang/Object;)Z";
-  void *call = stream_iface(pred, iface, "test", desc);
-  jc_list *l = (jc_list *)(intptr_t)s->list;
-  for (int32_t i = 0; i < l->size; i++) {
-    if (s->is_int) {
-      if (((int32_t (*)(int64_t, int32_t))call)(pred, (int32_t)jc_unbox(l->elems[i]))) {
-        jc_list_add(out, l->elems[i]);
-      }
-    } else if (((int32_t (*)(int64_t, int64_t))call)(pred, l->elems[i])) {
-      jc_list_add(out, l->elems[i]);
-    }
-  }
-  return jc_stream_new(out, s->is_int);
+  if (pred == 0) jc_throw_null();
+  return stream_add_op(o, JC_OP_FILTER, -1, pred, 0, 0);
 }
-
-void jc_stream_forEach(int64_t o, int64_t cons) {
-  jc_stream *s = stream_of(o);
-  const char *iface = s->is_int ? "java/util/function/IntConsumer" : "java/util/function/Consumer";
-  const char *desc = s->is_int ? "(I)V" : "(Ljava/lang/Object;)V";
-  void *call = stream_iface(cons, iface, "accept", desc);
-  jc_list *l = (jc_list *)(intptr_t)s->list;
-  for (int32_t i = 0; i < l->size; i++) {
-    if (s->is_int) {
-      ((void (*)(int64_t, int32_t))call)(cons, (int32_t)jc_unbox(l->elems[i]));
-    } else {
-      ((void (*)(int64_t, int64_t))call)(cons, l->elems[i]);
-    }
-  }
+int64_t jc_stream_peek(int64_t o, int64_t cons) {
+  if (cons == 0) jc_throw_null();
+  return stream_add_op(o, JC_OP_PEEK, -1, cons, 0, 0);
 }
-
-int32_t jc_stream_count(int64_t o) { return stream_list(o)->size; }
-
-int64_t jc_stream_sorted(int64_t o) {
-  int64_t out = new_list_obj();
-  jc_list *src = stream_list(o);
-  for (int32_t i = 0; i < src->size; i++) jc_list_add(out, src->elems[i]);
-  list_sort_with(out, 1, 0);
-  return jc_stream_new(out, stream_of(o)->is_int);
+int64_t jc_stream_flatMap(int64_t o, int64_t fn) {
+  if (fn == 0) jc_throw_null();
+  return stream_add_op(o, JC_OP_FLATMAP, -1, fn, 0, 0);
 }
-
-int64_t jc_stream_sorted_cmp(int64_t o, int64_t cmp) {
-  int64_t out = new_list_obj();
-  jc_list *src = stream_list(o);
-  for (int32_t i = 0; i < src->size; i++) jc_list_add(out, src->elems[i]);
-  list_sort_with(out, 0, cmp);
-  return jc_stream_new(out, stream_of(o)->is_int);
+int64_t jc_stream_flatMapToInt(int64_t o, int64_t fn) {
+  if (fn == 0) jc_throw_null();
+  return stream_add_op(o, JC_OP_FLATMAP, JC_SK_INT, fn, 0, 0);
 }
-
+int64_t jc_stream_flatMapToLong(int64_t o, int64_t fn) {
+  if (fn == 0) jc_throw_null();
+  return stream_add_op(o, JC_OP_FLATMAP, JC_SK_LONG, fn, 0, 0);
+}
+int64_t jc_stream_flatMapToDouble(int64_t o, int64_t fn) {
+  if (fn == 0) jc_throw_null();
+  return stream_add_op(o, JC_OP_FLATMAP, JC_SK_DOUBLE, fn, 0, 0);
+}
+int64_t jc_stream_limit(int64_t o, int64_t n) {
+  if (n < 0) stream_fail("maxSize must be non-negative");
+  return stream_add_op(o, JC_OP_LIMIT, -1, n, 0, 0);
+}
+int64_t jc_stream_skip(int64_t o, int64_t n) {
+  if (n < 0) stream_fail("n must be non-negative");
+  return stream_add_op(o, JC_OP_SKIP, -1, n, 0, 0);
+}
+int64_t jc_stream_takeWhile(int64_t o, int64_t pred) {
+  if (pred == 0) jc_throw_null();
+  return stream_add_op(o, JC_OP_TAKEWHILE, -1, pred, 0, 0);
+}
+int64_t jc_stream_dropWhile(int64_t o, int64_t pred) {
+  if (pred == 0) jc_throw_null();
+  return stream_add_op(o, JC_OP_DROPWHILE, -1, pred, 0, 0);
+}
 int64_t jc_stream_distinct(int64_t o) {
-  jc_list *src = stream_list(o);
-  int64_t out = new_list_obj();
-  for (int32_t i = 0; i < src->size; i++) {
-    if (jc_list_index_of(out, src->elems[i]) < 0) jc_list_add(out, src->elems[i]);
+  return stream_add_op(o, JC_OP_DISTINCT, -1, 0, 0, 0);
+}
+int64_t jc_stream_sorted(int64_t o) {
+  return stream_add_op(o, JC_OP_SORTED, -1, 0, 0, 0);
+}
+int64_t jc_stream_sorted_cmp(int64_t o, int64_t cmp) {
+  if (cmp == 0) jc_throw_null();
+  return stream_add_op(o, JC_OP_SORTED, -1, cmp, 0, 0);
+}
+int64_t jc_stream_mapMulti(int64_t o, int64_t fn) {
+  if (fn == 0) jc_throw_null();
+  return stream_add_op(o, JC_OP_MAPMULTI, -1, fn, 0, 0);
+}
+int64_t jc_stream_mapMultiToInt(int64_t o, int64_t fn) {
+  if (fn == 0) jc_throw_null();
+  return stream_add_op(o, JC_OP_MAPMULTI, JC_SK_INT, fn, 0, 0);
+}
+int64_t jc_stream_mapMultiToLong(int64_t o, int64_t fn) {
+  if (fn == 0) jc_throw_null();
+  return stream_add_op(o, JC_OP_MAPMULTI, JC_SK_LONG, fn, 0, 0);
+}
+int64_t jc_stream_mapMultiToDouble(int64_t o, int64_t fn) {
+  if (fn == 0) jc_throw_null();
+  return stream_add_op(o, JC_OP_MAPMULTI, JC_SK_DOUBLE, fn, 0, 0);
+}
+int64_t jc_stream_boxed(int64_t o) {
+  jc_stream *s = stream_of(o);
+  if (s->kind == JC_SK_OBJ) return o;
+  return stream_add_op(o, JC_OP_BOXED, JC_SK_OBJ, 0, 0, 0);
+}
+int64_t jc_stream_as_long(int64_t o) {
+  return stream_add_op(o, JC_OP_CONVERT, JC_SK_LONG, 0, 0, 0);
+}
+int64_t jc_stream_as_double(int64_t o) {
+  return stream_add_op(o, JC_OP_CONVERT, JC_SK_DOUBLE, 0, 0, 0);
+}
+
+/* ------------------------------------------------------------ value helpers */
+
+static int32_t stream_d_nan(int64_t bits) {
+  return isnan(d_of_bits(bits));
+}
+static int64_t stream_canon_double(int64_t bits) {
+  return stream_d_nan(bits) ? 0x7ff8000000000000LL : bits;
+}
+
+static int32_t stream_val_eq(int32_t kind, int64_t a, int64_t b) {
+  switch (kind) {
+    case JC_SK_INT: return (int32_t)a == (int32_t)b;
+    case JC_SK_LONG: return a == b;
+    case JC_SK_DOUBLE: return stream_canon_double(a) == stream_canon_double(b);
+    default:
+      if (a == b) return 1;
+      if (a == 0 || b == 0) return 0;
+      return jc_obj_equals(a, b) != 0;
   }
-  return jc_stream_new(out, stream_of(o)->is_int);
 }
 
-int64_t jc_stream_limit(int64_t o, int32_t n) {
-  jc_list *src = stream_list(o);
-  int64_t out = new_list_obj();
-  int32_t lim = n < src->size ? n : src->size;
-  for (int32_t i = 0; i < lim; i++) jc_list_add(out, src->elems[i]);
-  return jc_stream_new(out, stream_of(o)->is_int);
+static int32_t stream_cmp_raw(int32_t kind, int64_t a, int64_t b) {
+  switch (kind) {
+    case JC_SK_INT: {
+      int32_t x = (int32_t)a, y = (int32_t)b;
+      return x < y ? -1 : (x > y ? 1 : 0);
+    }
+    case JC_SK_LONG:
+      return a < b ? -1 : (a > b ? 1 : 0);
+    case JC_SK_DOUBLE: {
+      double x = d_of_bits(a), y = d_of_bits(b);
+      if (isnan(x) || isnan(y)) {
+        if (isnan(x) && isnan(y)) return 0;
+        return isnan(x) ? 1 : -1;
+      }
+      if (x == y) {
+        if (x == 0.0) {
+          int32_t sx = (a < 0) ? 1 : 0, sy = (b < 0) ? 1 : 0;
+          return sx == sy ? 0 : (sx ? -1 : 1);
+        }
+        return 0;
+      }
+      return x < y ? -1 : 1;
+    }
+    default:
+      return natural_compare(a, b);
+  }
 }
 
-int64_t jc_stream_skip(int64_t o, int32_t n) {
-  jc_list *src = stream_list(o);
-  int64_t out = new_list_obj();
-  int32_t from = n < 0 ? 0 : n;
-  for (int32_t i = from; i < src->size; i++) jc_list_add(out, src->elems[i]);
-  return jc_stream_new(out, stream_of(o)->is_int);
+typedef struct stream_sort_ctx {
+  int32_t kind;
+  int64_t cmp;
+  void *call;
+} stream_sort_ctx;
+
+static int32_t stream_sort_cmp(stream_sort_ctx *c, int64_t a, int64_t b) {
+  if (c->cmp != 0 && c->kind == JC_SK_OBJ) {
+    return ((int32_t (*)(int64_t, int64_t, int64_t))c->call)(c->cmp, a, b);
+  }
+  return stream_cmp_raw(c->kind, a, b);
 }
+
+static void stream_sort_list(jc_list *l, stream_sort_ctx *c) {
+  int32_t n = l->size;
+  if (n < 2) return;
+  int64_t *src = l->elems;
+  int64_t *tmp = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)n);
+  for (int32_t width = 1; width < n; width *= 2) {
+    for (int32_t i = 0; i < n; i += 2 * width) {
+      int32_t lo = i;
+      int32_t mid = i + width < n ? i + width : n;
+      int32_t hi = i + 2 * width < n ? i + 2 * width : n;
+      int32_t left = lo, right = mid, k = lo;
+      while (left < mid && right < hi) {
+        if (stream_sort_cmp(c, src[right], src[left]) < 0) tmp[k++] = src[right++];
+        else tmp[k++] = src[left++];
+      }
+      while (left < mid) tmp[k++] = src[left++];
+      while (right < hi) tmp[k++] = src[right++];
+    }
+    memcpy(src, tmp, sizeof(int64_t) * (size_t)n);
+  }
+}
+
+static int64_t stream_call_obj(int64_t fn, int64_t arg) {
+  void *p = stream_iface(fn, "java/util/function/Function", "apply", "(Ljava/lang/Object;)Ljava/lang/Object;");
+  return ((int64_t (*)(int64_t, int64_t))p)(fn, arg);
+}
+static int32_t stream_call_test_obj(int64_t fn, int64_t arg) {
+  void *p = stream_iface(fn, "java/util/function/Predicate", "test", "(Ljava/lang/Object;)Z");
+  return ((int32_t (*)(int64_t, int64_t))p)(fn, arg);
+}
+static void stream_call_accept_obj(int64_t fn, int64_t arg) {
+  void *p = stream_iface(fn, "java/util/function/Consumer", "accept", "(Ljava/lang/Object;)V");
+  ((void (*)(int64_t, int64_t))p)(fn, arg);
+}
+
+static int64_t stream_call_map_fn(int32_t from, int32_t to, int64_t fn, int64_t v) {
+  if (fn == 0) jc_throw_null();
+  if (from == JC_SK_OBJ) {
+    if (to == JC_SK_OBJ) return stream_call_obj(fn, v);
+    if (to == JC_SK_INT) {
+      void *p = stream_iface(fn, "java/util/function/ToIntFunction", "applyAsInt", "(Ljava/lang/Object;)I");
+      return (int64_t)(int32_t)((int32_t (*)(int64_t, int64_t))p)(fn, v);
+    }
+    if (to == JC_SK_LONG) {
+      void *p = stream_iface(fn, "java/util/function/ToLongFunction", "applyAsLong", "(Ljava/lang/Object;)J");
+      return ((int64_t (*)(int64_t, int64_t))p)(fn, v);
+    }
+    void *p = stream_iface(fn, "java/util/function/ToDoubleFunction", "applyAsDouble", "(Ljava/lang/Object;)D");
+    return ((int64_t (*)(int64_t, int64_t))p)(fn, v);
+  }
+  if (from == JC_SK_INT) {
+    if (to == JC_SK_OBJ) {
+      void *p = stream_iface(fn, "java/util/function/IntFunction", "apply", "(I)Ljava/lang/Object;");
+      return ((int64_t (*)(int64_t, int32_t))p)(fn, (int32_t)v);
+    }
+    if (to == JC_SK_INT) {
+      void *p = stream_iface(fn, "java/util/function/IntUnaryOperator", "applyAsInt", "(I)I");
+      return (int64_t)(int32_t)((int32_t (*)(int64_t, int32_t))p)(fn, (int32_t)v);
+    }
+    if (to == JC_SK_LONG) {
+      void *p = stream_iface(fn, "java/util/function/IntToLongFunction", "applyAsLong", "(I)J");
+      return ((int64_t (*)(int64_t, int32_t))p)(fn, (int32_t)v);
+    }
+    void *p = stream_iface(fn, "java/util/function/IntToDoubleFunction", "applyAsDouble", "(I)D");
+    return ((int64_t (*)(int64_t, int32_t))p)(fn, (int32_t)v);
+  }
+  if (from == JC_SK_LONG) {
+    if (to == JC_SK_OBJ) {
+      void *p = stream_iface(fn, "java/util/function/LongFunction", "apply", "(J)Ljava/lang/Object;");
+      return ((int64_t (*)(int64_t, int64_t))p)(fn, v);
+    }
+    if (to == JC_SK_INT) {
+      void *p = stream_iface(fn, "java/util/function/LongToIntFunction", "applyAsInt", "(J)I");
+      return (int64_t)(int32_t)((int32_t (*)(int64_t, int64_t))p)(fn, v);
+    }
+    if (to == JC_SK_LONG) {
+      void *p = stream_iface(fn, "java/util/function/LongUnaryOperator", "applyAsLong", "(J)J");
+      return ((int64_t (*)(int64_t, int64_t))p)(fn, v);
+    }
+    void *p = stream_iface(fn, "java/util/function/LongToDoubleFunction", "applyAsDouble", "(J)D");
+    return ((int64_t (*)(int64_t, int64_t))p)(fn, v);
+  }
+  /* DOUBLE source */
+  if (to == JC_SK_OBJ) {
+    void *p = stream_iface(fn, "java/util/function/DoubleFunction", "apply", "(D)Ljava/lang/Object;");
+    return ((int64_t (*)(int64_t, int64_t))p)(fn, v);
+  }
+  if (to == JC_SK_INT) {
+    void *p = stream_iface(fn, "java/util/function/DoubleToIntFunction", "applyAsInt", "(D)I");
+    return (int64_t)(int32_t)((int32_t (*)(int64_t, int64_t))p)(fn, v);
+  }
+  if (to == JC_SK_LONG) {
+    void *p = stream_iface(fn, "java/util/function/DoubleToLongFunction", "applyAsLong", "(D)J");
+    return ((int64_t (*)(int64_t, int64_t))p)(fn, v);
+  }
+  void *p = stream_iface(fn, "java/util/function/DoubleUnaryOperator", "applyAsDouble", "(D)D");
+  return ((int64_t (*)(int64_t, int64_t))p)(fn, v);
+}
+
+static int32_t stream_call_pred(int32_t kind, int64_t fn, int64_t v) {
+  if (fn == 0) jc_throw_null();
+  switch (kind) {
+    case JC_SK_INT: {
+      void *p = stream_iface(fn, "java/util/function/IntPredicate", "test", "(I)Z");
+      return ((int32_t (*)(int64_t, int32_t))p)(fn, (int32_t)v);
+    }
+    case JC_SK_LONG: {
+      void *p = stream_iface(fn, "java/util/function/LongPredicate", "test", "(J)Z");
+      return ((int32_t (*)(int64_t, int64_t))p)(fn, v);
+    }
+    case JC_SK_DOUBLE: {
+      void *p = stream_iface(fn, "java/util/function/DoublePredicate", "test", "(D)Z");
+      return ((int32_t (*)(int64_t, int64_t))p)(fn, v);
+    }
+    default: return stream_call_test_obj(fn, v);
+  }
+}
+
+static void stream_call_consumer(int32_t kind, int64_t fn, int64_t v) {
+  if (fn == 0) jc_throw_null();
+  switch (kind) {
+    case JC_SK_INT: {
+      void *p = stream_iface(fn, "java/util/function/IntConsumer", "accept", "(I)V");
+      ((void (*)(int64_t, int32_t))p)(fn, (int32_t)v);
+      break;
+    }
+    case JC_SK_LONG: {
+      void *p = stream_iface(fn, "java/util/function/LongConsumer", "accept", "(J)V");
+      ((void (*)(int64_t, int64_t))p)(fn, v);
+      break;
+    }
+    case JC_SK_DOUBLE: {
+      void *p = stream_iface(fn, "java/util/function/DoubleConsumer", "accept", "(D)V");
+      ((void (*)(int64_t, int64_t))p)(fn, v);
+      break;
+    }
+    default: stream_call_accept_obj(fn, v); break;
+  }
+}
+
+static int64_t stream_call_flat(int32_t from, int64_t fn, int64_t v) {
+  if (fn == 0) jc_throw_null();
+  switch (from) {
+    case JC_SK_INT: {
+      void *p = stream_iface(fn, "java/util/function/IntFunction", "apply", "(I)Ljava/lang/Object;");
+      return ((int64_t (*)(int64_t, int32_t))p)(fn, (int32_t)v);
+    }
+    case JC_SK_LONG: {
+      void *p = stream_iface(fn, "java/util/function/LongFunction", "apply", "(J)Ljava/lang/Object;");
+      return ((int64_t (*)(int64_t, int64_t))p)(fn, v);
+    }
+    case JC_SK_DOUBLE: {
+      void *p = stream_iface(fn, "java/util/function/DoubleFunction", "apply", "(D)Ljava/lang/Object;");
+      return ((int64_t (*)(int64_t, int64_t))p)(fn, v);
+    }
+    default: return stream_call_obj(fn, v);
+  }
+}
+
+static int64_t stream_call_supplier(int32_t kind, int64_t fn) {
+  if (fn == 0) jc_throw_null();
+  switch (kind) {
+    case JC_SK_INT: {
+      void *p = stream_iface(fn, "java/util/function/IntSupplier", "getAsInt", "()I");
+      return (int64_t)(int32_t)((int32_t (*)(int64_t))p)(fn);
+    }
+    case JC_SK_LONG: {
+      void *p = stream_iface(fn, "java/util/function/LongSupplier", "getAsLong", "()J");
+      return ((int64_t (*)(int64_t))p)(fn);
+    }
+    case JC_SK_DOUBLE: {
+      void *p = stream_iface(fn, "java/util/function/DoubleSupplier", "getAsDouble", "()D");
+      return ((int64_t (*)(int64_t))p)(fn);
+    }
+    default: {
+      void *p = stream_iface(fn, "java/util/function/Supplier", "get", "()Ljava/lang/Object;");
+      return ((int64_t (*)(int64_t))p)(fn);
+    }
+  }
+}
+
+static int64_t stream_box_raw(int32_t kind, int64_t v) {
+  switch (kind) {
+    case JC_SK_INT: return jc_box(g_integer, (int64_t)(int32_t)v);
+    case JC_SK_LONG: return jc_box(g_long, v);
+    case JC_SK_DOUBLE: return jc_box(g_doublebox, v);
+    default: return v;
+  }
+}
+
+static int64_t stream_convert_raw(int32_t from, int32_t to, int64_t v) {
+  if (from == to) return v;
+  if (to == JC_SK_OBJ) return stream_box_raw(from, v);
+  if (to == JC_SK_DOUBLE) {
+    if (from == JC_SK_INT) return bits_of_d((double)(int32_t)v);
+    if (from == JC_SK_LONG) return bits_of_d((double)v);
+    return v;
+  }
+  if (to == JC_SK_LONG) {
+    if (from == JC_SK_INT) return (int64_t)(int32_t)v;
+    if (from == JC_SK_DOUBLE) return (int64_t)d_of_bits(v);
+    return v;
+  }
+  if (to == JC_SK_INT) {
+    if (from == JC_SK_LONG) return (int64_t)(int32_t)v;
+    if (from == JC_SK_DOUBLE) return (int64_t)(int32_t)d_of_bits(v);
+    return v;
+  }
+  return v;
+}
+
+/* ------------------------------------------------------------ stream eval */
+
+typedef struct jc_eval {
+  jc_stream *stream;
+  jc_op *op;
+  struct jc_eval *up;
+  struct jc_eval *child;
+  struct jc_eval *child2;
+  int32_t kind;      /* output kind of this node */
+  int32_t in_kind;   /* input kind for op nodes */
+  int32_t done;
+  int32_t flags;
+  int32_t src_kind;
+  int32_t _pad;
+  int64_t idx;
+  int64_t end;
+  int64_t cur;
+  int64_t aux;
+  int64_t obj;
+  int64_t buf;
+  int32_t pos;
+  int32_t _pad2;
+  int64_t state;
+  int64_t sink;
+} jc_eval;
+
+static int32_t eval_next(jc_eval *n, int64_t *out);
+static void stream_biaccept(int64_t fn, int64_t a, int64_t b);
+void jc_stream_close(int64_t o);
+
+static int32_t spliterator_pull_raw(int64_t spl, int32_t kind, int64_t *out);
+static int64_t spliterator_new_obj(int32_t kind, int64_t source, int64_t pos, int64_t end,
+                                    int32_t chars, int32_t mode, int64_t cmp);
+static int64_t stream_drain_raw(int64_t o, int64_t start, int64_t end, int64_t spl_override, int32_t has_override);
+
+typedef struct jc_msink {
+  int32_t kind;
+  int32_t _pad;
+  int64_t list;
+} jc_msink;
+
+static jc_msink *msink_of(int64_t o) {
+  if (o == 0) jc_throw_null();
+  return *(jc_msink **)((char *)(intptr_t)o + 8);
+}
+int64_t jc_msink_new(int32_t kind) {
+  jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("jc/MapMultiSink"));
+  jc_msink *s = (jc_msink *)GC_MALLOC(sizeof(jc_msink));
+  memset(s, 0, sizeof *s);
+  s->kind = kind;
+  s->list = new_list_obj();
+  *(jc_msink **)((char *)o + 8) = s;
+  return (int64_t)(intptr_t)o;
+}
+int64_t jc_msink_list(int64_t o) { return msink_of(o)->list; }
+void jc_mmsink_accept_obj(int64_t o, int64_t v) { jc_list_add(msink_of(o)->list, v); }
+void jc_mmsink_accept_int(int64_t o, int32_t v) { jc_list_add(msink_of(o)->list, (int64_t)v); }
+void jc_mmsink_accept_long(int64_t o, int64_t v) { jc_list_add(msink_of(o)->list, v); }
+void jc_mmsink_accept_double(int64_t o, int64_t v) { jc_list_add(msink_of(o)->list, v); }
+
+static jc_eval *eval_build_stream(jc_stream *s, int64_t start, int64_t end,
+                                  int64_t spl_override, int32_t has_override) {
+  jc_eval *src = (jc_eval *)GC_MALLOC(sizeof(jc_eval));
+  memset(src, 0, sizeof *src);
+  src->stream = s;
+  src->src_kind = s->source;
+  src->kind = s->elem_kind;
+  src->idx = start;
+  src->end = end;
+
+  switch (s->source) {
+    case JC_SRC_LIST: {
+      jc_list *l = (jc_list *)(intptr_t)s->src_a;
+      if (end < 0 || end > l->size) src->end = l->size;
+      if (src->idx < 0) src->idx = 0;
+      break;
+    }
+    case JC_SRC_ARRAY: {
+      jc_array *a = (jc_array *)(intptr_t)s->src_a;
+      if (end < 0 || end > a->length) src->end = a->length;
+      if (src->idx < 0) src->idx = 0;
+      break;
+    }
+    case JC_SRC_RANGE_I:
+    case JC_SRC_RANGE_L: {
+      int64_t count = s->src_b;
+      if (end < 0 || end > count) src->end = count;
+      if (src->idx < 0) src->idx = 0;
+      src->cur = s->src_a;
+      break;
+    }
+    case JC_SRC_ITERATE:
+      src->cur = s->src_a;
+      src->end = -1;
+      break;
+    case JC_SRC_GENERATE:
+      src->end = -1;
+      break;
+    case JC_SRC_EMPTY:
+      src->done = 1;
+      break;
+    case JC_SRC_SPLITERATOR:
+      src->obj = has_override ? spl_override : s->src_a;
+      break;
+    case JC_SRC_CONCAT:
+      src->child = NULL;
+      src->child2 = NULL;
+      break;
+    default:
+      src->done = 1;
+      break;
+  }
+
+  jc_eval *node = src;
+  int32_t cur_kind = s->elem_kind;
+  for (int32_t i = 0; i < s->nops; i++) {
+    jc_op *op = &s->ops[i];
+    jc_eval *n = (jc_eval *)GC_MALLOC(sizeof(jc_eval));
+    memset(n, 0, sizeof *n);
+    n->stream = s;
+    n->op = op;
+    n->up = node;
+    n->in_kind = cur_kind;
+    n->kind = op->to;
+    if (op->kind == JC_OP_LIMIT || op->kind == JC_OP_SKIP) n->state = op->a;
+    if (op->kind == JC_OP_DROPWHILE) n->flags = 1;
+    cur_kind = op->to;
+    node = n;
+  }
+  return node;
+}
+
+static jc_eval *eval_build(jc_stream *s) {
+  return eval_build_stream(s, 0, -1, 0, 0);
+}
+
+static int32_t eval_next_src(jc_eval *n, int64_t *out) {
+  jc_stream *s = n->stream;
+  switch (n->src_kind) {
+    case JC_SRC_LIST: {
+      if (n->done || n->idx >= n->end) return 0;
+      jc_list *l = (jc_list *)(intptr_t)s->src_a;
+      *out = l->elems[n->idx++];
+      return 1;
+    }
+    case JC_SRC_ARRAY: {
+      if (n->done || n->idx >= n->end) return 0;
+      jc_array *a = (jc_array *)(intptr_t)s->src_a;
+      char *p = a->data + (size_t)n->idx * (size_t)a->elem_size;
+      switch (n->kind) {
+        case JC_SK_INT: *out = (int64_t)*(int32_t *)p; break;
+        case JC_SK_LONG: *out = *(int64_t *)p; break;
+        case JC_SK_DOUBLE: *out = *(int64_t *)p; break;
+        default: *out = *(int64_t *)p; break;
+      }
+      n->idx++;
+      return 1;
+    }
+    case JC_SRC_RANGE_I: {
+      if (n->idx >= n->end) return 0;
+      *out = (int64_t)(int32_t)((int64_t)(int32_t)s->src_a + n->idx);
+      n->idx++;
+      return 1;
+    }
+    case JC_SRC_RANGE_L: {
+      if (n->idx >= n->end) return 0;
+      *out = (int64_t)((uint64_t)s->src_a + (uint64_t)n->idx);
+      n->idx++;
+      return 1;
+    }
+    case JC_SRC_ITERATE: {
+      if (s->src_c != 0 && !stream_call_pred(n->kind, s->src_c, n->cur)) {
+        n->done = 1;
+        return 0;
+      }
+      *out = n->cur;
+      n->cur = stream_call_map_fn(n->kind, n->kind, s->src_b, n->cur);
+      return 1;
+    }
+    case JC_SRC_GENERATE: {
+      *out = stream_call_supplier(n->kind, s->src_a);
+      return 1;
+    }
+    case JC_SRC_EMPTY:
+      return 0;
+    case JC_SRC_SPLITERATOR: {
+      return spliterator_pull_raw(n->obj, n->kind, out);
+    }
+    case JC_SRC_CONCAT: {
+      if (n->child == NULL) {
+        n->child = eval_build(stream_of(s->src_a));
+      }
+      if (eval_next(n->child, out)) return 1;
+      if (n->child2 == NULL) {
+        n->child2 = eval_build(stream_of(s->src_b));
+      }
+      return eval_next(n->child2, out);
+    }
+    default:
+      return 0;
+  }
+}
+
+static int32_t eval_next(jc_eval *n, int64_t *out) {
+  if (n->op == NULL) return eval_next_src(n, out);
+  jc_op *op = n->op;
+  switch (op->kind) {
+    case JC_OP_MAP: {
+      int64_t v;
+      if (!eval_next(n->up, &v)) return 0;
+      *out = stream_call_map_fn(op->from, op->to, op->a, v);
+      return 1;
+    }
+    case JC_OP_FILTER: {
+      for (;;) {
+        int64_t v;
+        if (!eval_next(n->up, &v)) return 0;
+        if (stream_call_pred(op->from, op->a, v)) { *out = v; return 1; }
+      }
+    }
+    case JC_OP_PEEK: {
+      int64_t v;
+      if (!eval_next(n->up, &v)) return 0;
+      stream_call_consumer(op->from, op->a, v);
+      *out = v;
+      return 1;
+    }
+    case JC_OP_LIMIT: {
+      if (n->state <= 0) return 0;
+      int64_t v;
+      if (!eval_next(n->up, &v)) return 0;
+      n->state--;
+      *out = v;
+      return 1;
+    }
+    case JC_OP_SKIP: {
+      while (n->state > 0) {
+        int64_t v;
+        if (!eval_next(n->up, &v)) return 0;
+        n->state--;
+      }
+      return eval_next(n->up, out);
+    }
+    case JC_OP_TAKEWHILE: {
+      if (n->flags) return 0;
+      int64_t v;
+      if (!eval_next(n->up, &v)) return 0;
+      if (!stream_call_pred(op->from, op->a, v)) { n->flags = 1; return 0; }
+      *out = v;
+      return 1;
+    }
+    case JC_OP_DROPWHILE: {
+      for (;;) {
+        int64_t v;
+        if (!eval_next(n->up, &v)) return 0;
+        if (n->flags) {
+          if (stream_call_pred(op->from, op->a, v)) continue;
+          n->flags = 0;
+        }
+        *out = v;
+        return 1;
+      }
+    }
+    case JC_OP_DISTINCT: {
+      if (n->buf == 0) n->buf = new_list_obj();
+      jc_list *seen = (jc_list *)(intptr_t)n->buf;
+      for (;;) {
+        int64_t v;
+        if (!eval_next(n->up, &v)) return 0;
+        int32_t dup = 0;
+        for (int32_t i = 0; i < seen->size; i++) {
+          if (stream_val_eq(op->from, seen->elems[i], v)) { dup = 1; break; }
+        }
+        if (dup) continue;
+        jc_list_add(n->buf, v);
+        *out = v;
+        return 1;
+      }
+    }
+    case JC_OP_SORTED: {
+      if (n->state == 0) {
+        int64_t list = new_list_obj();
+        for (;;) {
+          int64_t v;
+          if (!eval_next(n->up, &v)) break;
+          jc_list_add(list, v);
+        }
+        stream_sort_ctx c;
+        c.kind = op->from;
+        c.cmp = op->a;
+        c.call = NULL;
+        if (op->a != 0 && op->from == JC_SK_OBJ) {
+          c.call = stream_iface(op->a, "java/util/Comparator", "compare", "(Ljava/lang/Object;Ljava/lang/Object;)I");
+        }
+        stream_sort_list((jc_list *)(intptr_t)list, &c);
+        n->buf = list;
+        n->pos = 0;
+        n->state = 1;
+      }
+      jc_list *l = (jc_list *)(intptr_t)n->buf;
+      if (n->pos >= l->size) return 0;
+      *out = l->elems[n->pos++];
+      return 1;
+    }
+    case JC_OP_BOXED: {
+      int64_t v;
+      if (!eval_next(n->up, &v)) return 0;
+      *out = stream_box_raw(op->from, v);
+      return 1;
+    }
+    case JC_OP_CONVERT: {
+      int64_t v;
+      if (!eval_next(n->up, &v)) return 0;
+      *out = stream_convert_raw(op->from, op->to, v);
+      return 1;
+    }
+    case JC_OP_MAPMULTI: {
+      if (n->buf != 0) {
+        jc_list *bl = (jc_list *)(intptr_t)n->buf;
+        if (n->pos < bl->size) { *out = bl->elems[n->pos++]; return 1; }
+        n->buf = 0; n->pos = 0;
+      }
+      for (;;) {
+        int64_t in;
+        if (!eval_next(n->up, &in)) return 0;
+        int64_t sink = jc_msink_new(op->to);
+        jc_list *sl = (jc_list *)(intptr_t)jc_msink_list(sink);
+        if (op->from == JC_SK_OBJ) {
+          stream_biaccept(op->a, in, sink);
+        } else if (op->from == JC_SK_INT) {
+          void *p = stream_iface(op->a, "java/util/stream/IntStream$IntMapMultiConsumer",
+                                 "accept", "(ILjava/util/function/IntConsumer;)V");
+          ((void (*)(int64_t, int32_t, int64_t))p)(op->a, (int32_t)in, sink);
+        } else if (op->from == JC_SK_LONG) {
+          void *p = stream_iface(op->a, "java/util/stream/LongStream$LongMapMultiConsumer",
+                                 "accept", "(JLjava/util/function/LongConsumer;)V");
+          ((void (*)(int64_t, int64_t, int64_t))p)(op->a, in, sink);
+        } else {
+          void *p = stream_iface(op->a, "java/util/stream/DoubleStream$DoubleMapMultiConsumer",
+                                 "accept", "(DLjava/util/function/DoubleConsumer;)V");
+          ((void (*)(int64_t, int64_t, int64_t))p)(op->a, in, sink);
+        }
+        if (sl->size > 0) {
+          n->buf = (int64_t)(intptr_t)sl;
+          n->pos = 1;
+          *out = sl->elems[0];
+          return 1;
+        }
+      }
+    }
+    case JC_OP_FLATMAP: {
+      for (;;) {
+        if (n->child != NULL) {
+          int64_t v;
+          if (eval_next(n->child, &v)) {
+            *out = stream_convert_raw(n->child->kind, op->to, v);
+            return 1;
+          }
+          n->child = NULL;
+          int64_t sub_obj = n->obj;
+          n->obj = 0;
+          if (sub_obj != 0) jc_stream_close(sub_obj);
+        }
+        int64_t in;
+        if (!eval_next(n->up, &in)) return 0;
+        int64_t sub = stream_call_flat(op->from, op->a, in);
+        if (sub == 0) continue;
+        jc_stream *ss = stream_of(sub);
+        /* The mapper result is consumed and closed by flatMap just like a
+           try-with-resources stream; reject reused, linked or closed streams. */
+        if (ss->linked || ss->consumed || stream_root(ss)->source_closed) {
+          jc_stream_close(sub);
+          stream_throw_ise();
+        }
+        ss->consumed = 1;
+        n->child = eval_build(ss);
+        n->obj = sub;
+      }
+    }
+    default:
+      return 0;
+  }
+}
+
+static int64_t stream_drain_raw(int64_t o, int64_t start, int64_t end,
+                                int64_t spl_override, int32_t has_override) {
+  jc_stream *s = stream_of(o);
+  jc_eval *ev = eval_build_stream(s, start, end, spl_override, has_override);
+  int64_t list = new_list_obj();
+  for (;;) {
+    int64_t v;
+    if (!eval_next(ev, &v)) break;
+    jc_list_add(list, v);
+  }
+  return list;
+}
+
+/* attach iterator/spliterator/summary/collector/parallel implementations below */
+
+/* ---------------------------------------------------- summary statistics */
+
+typedef struct jc_int_stats { int64_t count; int64_t sum; int64_t min; int64_t max; } jc_int_stats;
+typedef struct jc_long_stats { int64_t count; int64_t sum; int64_t min; int64_t max; } jc_long_stats;
+typedef struct jc_double_stats { int64_t count; double sum; double min; double max; } jc_double_stats;
+
+static jc_int_stats *intstats_of(int64_t o) {
+  if (o == 0) jc_throw_null();
+  jc_int_stats *p = *(jc_int_stats **)((char *)(intptr_t)o + 8);
+  if (p == NULL) jc_throw_null();
+  return p;
+}
+static jc_long_stats *longstats_of(int64_t o) {
+  if (o == 0) jc_throw_null();
+  jc_long_stats *p = *(jc_long_stats **)((char *)(intptr_t)o + 8);
+  if (p == NULL) jc_throw_null();
+  return p;
+}
+static jc_double_stats *doublestats_of(int64_t o) {
+  if (o == 0) jc_throw_null();
+  jc_double_stats *p = *(jc_double_stats **)((char *)(intptr_t)o + 8);
+  if (p == NULL) jc_throw_null();
+  return p;
+}
+
+void jc_intstats_init(int64_t o) {
+  if (o == 0) jc_throw_null();
+  jc_int_stats *s = (jc_int_stats *)GC_MALLOC(sizeof *s);
+  s->count = 0; s->sum = 0; s->min = INT32_MAX; s->max = INT32_MIN;
+  *(jc_int_stats **)((char *)(intptr_t)o + 8) = s;
+}
+void jc_longstats_init(int64_t o) {
+  if (o == 0) jc_throw_null();
+  jc_long_stats *s = (jc_long_stats *)GC_MALLOC(sizeof *s);
+  s->count = 0; s->sum = 0; s->min = INT64_MAX; s->max = INT64_MIN;
+  *(jc_long_stats **)((char *)(intptr_t)o + 8) = s;
+}
+void jc_doublestats_init(int64_t o) {
+  if (o == 0) jc_throw_null();
+  jc_double_stats *s = (jc_double_stats *)GC_MALLOC(sizeof *s);
+  s->count = 0; s->sum = 0.0; s->min = HUGE_VAL; s->max = -HUGE_VAL;
+  *(jc_double_stats **)((char *)(intptr_t)o + 8) = s;
+}
+int64_t jc_intstats_new(void) {
+  int64_t o = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/util/IntSummaryStatistics"));
+  jc_intstats_init(o);
+  return o;
+}
+int64_t jc_longstats_new(void) {
+  int64_t o = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/util/LongSummaryStatistics"));
+  jc_longstats_init(o);
+  return o;
+}
+int64_t jc_doublestats_new(void) {
+  int64_t o = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/util/DoubleSummaryStatistics"));
+  jc_doublestats_init(o);
+  return o;
+}
+
+void jc_intstats_accept(int64_t o, int32_t v) {
+  jc_int_stats *s = intstats_of(o);
+  s->count++; s->sum += v;
+  if (v < s->min) s->min = v;
+  if (v > s->max) s->max = v;
+}
+void jc_intstats_combine(int64_t o, int64_t other) {
+  jc_int_stats *a = intstats_of(o), *b = intstats_of(other);
+  if (b->count == 0) return;
+  a->count += b->count; a->sum += b->sum;
+  if (b->min < a->min) a->min = b->min;
+  if (b->max > a->max) a->max = b->max;
+}
+void jc_longstats_accept(int64_t o, int64_t v) {
+  jc_long_stats *s = longstats_of(o);
+  s->count++; s->sum += v;
+  if (v < s->min) s->min = v;
+  if (v > s->max) s->max = v;
+}
+void jc_longstats_accept_int(int64_t o, int32_t v) { jc_longstats_accept(o, (int64_t)v); }
+void jc_intstats_init4(int64_t o, int64_t count, int32_t min, int32_t max, int64_t sum) {
+  jc_intstats_init(o);
+  jc_int_stats *s = intstats_of(o);
+  s->count = count; s->sum = sum; s->min = min; s->max = max;
+}
+void jc_longstats_init4(int64_t o, int64_t count, int64_t min, int64_t max, int64_t sum) {
+  jc_longstats_init(o);
+  jc_long_stats *s = longstats_of(o);
+  s->count = count; s->sum = sum; s->min = min; s->max = max;
+}
+void jc_doublestats_init4(int64_t o, int64_t count, int64_t minbits, int64_t maxbits, int64_t sumbits) {
+  jc_doublestats_init(o);
+  jc_double_stats *s = doublestats_of(o);
+  s->count = count; s->sum = d_of_bits(sumbits);
+  s->min = d_of_bits(minbits); s->max = d_of_bits(maxbits);
+}
+void jc_longstats_combine(int64_t o, int64_t other) {
+  jc_long_stats *a = longstats_of(o), *b = longstats_of(other);
+  if (b->count == 0) return;
+  a->count += b->count; a->sum += b->sum;
+  if (b->min < a->min) a->min = b->min;
+  if (b->max > a->max) a->max = b->max;
+}
+void jc_doublestats_accept(int64_t o, int64_t bits) {
+  jc_double_stats *s = doublestats_of(o);
+  double v = d_of_bits(bits);
+  s->count++; s->sum += v;
+  if (v < s->min) s->min = v;
+  if (v > s->max) s->max = v;
+}
+void jc_doublestats_combine(int64_t o, int64_t other) {
+  jc_double_stats *a = doublestats_of(o), *b = doublestats_of(other);
+  if (b->count == 0) return;
+  a->count += b->count; a->sum += b->sum;
+  if (b->min < a->min) a->min = b->min;
+  if (b->max > a->max) a->max = b->max;
+}
+
+int64_t jc_intstats_count(int64_t o) { return intstats_of(o)->count; }
+int64_t jc_intstats_sum(int64_t o) { return intstats_of(o)->sum; }
+int32_t jc_intstats_min(int64_t o) { return (int32_t)intstats_of(o)->min; }
+int32_t jc_intstats_max(int64_t o) { return (int32_t)intstats_of(o)->max; }
+int64_t jc_intstats_avg(int64_t o) {
+  jc_int_stats *s = intstats_of(o);
+  return bits_of_d(s->count == 0 ? 0.0 : (double)s->sum / (double)s->count);
+}
+int64_t jc_longstats_count(int64_t o) { return longstats_of(o)->count; }
+int64_t jc_longstats_sum(int64_t o) { return longstats_of(o)->sum; }
+int64_t jc_longstats_min(int64_t o) { return longstats_of(o)->min; }
+int64_t jc_longstats_max(int64_t o) { return longstats_of(o)->max; }
+int64_t jc_longstats_avg(int64_t o) {
+  jc_long_stats *s = longstats_of(o);
+  return bits_of_d(s->count == 0 ? 0.0 : (double)s->sum / (double)s->count);
+}
+int64_t jc_doublestats_count(int64_t o) { return doublestats_of(o)->count; }
+int64_t jc_doublestats_sum(int64_t o) { return bits_of_d(doublestats_of(o)->sum); }
+int64_t jc_doublestats_min(int64_t o) { return bits_of_d(doublestats_of(o)->min); }
+int64_t jc_doublestats_max(int64_t o) { return bits_of_d(doublestats_of(o)->max); }
+int64_t jc_doublestats_avg(int64_t o) {
+  jc_double_stats *s = doublestats_of(o);
+  return bits_of_d(s->count == 0 ? 0.0 : s->sum / (double)s->count);
+}
+static void stream_sb_append_f6(int64_t sb, double v) {
+  if (isnan(v)) { jc_sb_append_str(sb, jc_string_from_utf8("NaN", 3)); return; }
+  if (isinf(v)) {
+    if (v < 0) jc_sb_append_str(sb, jc_string_from_utf8("-Infinity", 9));
+    else jc_sb_append_str(sb, jc_string_from_utf8("Infinity", 8));
+    return;
+  }
+  char buf[128];
+  int n = snprintf(buf, sizeof buf, "%.6f", v);
+  if (n < 0) n = 0;
+  if (n >= (int)sizeof buf) n = (int)sizeof buf - 1;
+  jc_sb_append_str(sb, jc_string_from_utf8(buf, n));
+}
+int64_t jc_intstats_toString(int64_t o) {
+  jc_int_stats *s = intstats_of(o);
+  int64_t sb = jc_sb_new();
+  jc_sb_append_str(sb, jc_string_from_utf8("IntSummaryStatistics{count=", 27));
+  jc_sb_append_long(sb, s->count);
+  jc_sb_append_str(sb, jc_string_from_utf8(", sum=", 6));
+  jc_sb_append_long(sb, s->sum);
+  jc_sb_append_str(sb, jc_string_from_utf8(", min=", 6));
+  jc_sb_append_int(sb, (int32_t)s->min);
+  jc_sb_append_str(sb, jc_string_from_utf8(", average=", 10));
+  double avg = s->count == 0 ? 0.0 : (double)s->sum / (double)s->count;
+  stream_sb_append_f6(sb, avg);
+  jc_sb_append_str(sb, jc_string_from_utf8(", max=", 6));
+  jc_sb_append_int(sb, (int32_t)s->max);
+  jc_sb_append_char(sb, '}');
+  return jc_sb_to_string(sb);
+}
+int64_t jc_longstats_toString(int64_t o) {
+  jc_long_stats *s = longstats_of(o);
+  int64_t sb = jc_sb_new();
+  jc_sb_append_str(sb, jc_string_from_utf8("LongSummaryStatistics{count=", 28));
+  jc_sb_append_long(sb, s->count);
+  jc_sb_append_str(sb, jc_string_from_utf8(", sum=", 6));
+  jc_sb_append_long(sb, s->sum);
+  jc_sb_append_str(sb, jc_string_from_utf8(", min=", 6));
+  jc_sb_append_long(sb, s->min);
+  jc_sb_append_str(sb, jc_string_from_utf8(", average=", 10));
+  double avg = s->count == 0 ? 0.0 : (double)s->sum / (double)s->count;
+  stream_sb_append_f6(sb, avg);
+  jc_sb_append_str(sb, jc_string_from_utf8(", max=", 6));
+  jc_sb_append_long(sb, s->max);
+  jc_sb_append_char(sb, '}');
+  return jc_sb_to_string(sb);
+}
+int64_t jc_doublestats_toString(int64_t o) {
+  jc_double_stats *s = doublestats_of(o);
+  int64_t sb = jc_sb_new();
+  jc_sb_append_str(sb, jc_string_from_utf8("DoubleSummaryStatistics{count=", 30));
+  jc_sb_append_long(sb, s->count);
+  jc_sb_append_str(sb, jc_string_from_utf8(", sum=", 6));
+  stream_sb_append_f6(sb, s->sum);
+  jc_sb_append_str(sb, jc_string_from_utf8(", min=", 6));
+  stream_sb_append_f6(sb, s->min);
+  jc_sb_append_str(sb, jc_string_from_utf8(", average=", 10));
+  double avg = s->count == 0 ? 0.0 : s->sum / (double)s->count;
+  stream_sb_append_f6(sb, avg);
+  jc_sb_append_str(sb, jc_string_from_utf8(", max=", 6));
+  stream_sb_append_f6(sb, s->max);
+  jc_sb_append_char(sb, '}');
+  return jc_sb_to_string(sb);
+}
+
+/* ------------------------------------------------------------- optionals */
+
+static int64_t optional_int_new(int32_t v, int32_t present) {
+  jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/util/OptionalInt"));
+  *(int32_t *)((char *)o + 8) = v;
+  *(int32_t *)((char *)o + 16) = present;
+  return (int64_t)(intptr_t)o;
+}
+int64_t jc_optint_empty(void) { return optional_int_new(0, 0); }
+int64_t jc_optint_of(int32_t v) { return optional_int_new(v, 1); }
+int32_t jc_optint_isPresent(int64_t o) {
+  if (o == 0) return 0;
+  return *(int32_t *)((char *)(intptr_t)o + 16) != 0;
+}
+int32_t jc_optint_isEmpty(int64_t o) { return !jc_optint_isPresent(o); }
+int32_t jc_optint_get(int64_t o) {
+  if (!jc_optint_isPresent(o)) jc_throw_class(jc_class_for_name("java/util/NoSuchElementException"), "No value present");
+  return *(int32_t *)((char *)(intptr_t)o + 8);
+}
+int32_t jc_optint_orElse(int64_t o, int32_t def) { return jc_optint_isPresent(o) ? *(int32_t *)((char *)(intptr_t)o + 8) : def; }
+int32_t jc_optint_orElseGet(int64_t o, int64_t supplier) {
+  if (jc_optint_isPresent(o)) return *(int32_t *)((char *)(intptr_t)o + 8);
+  if (supplier == 0) jc_throw_null();
+  void *p = stream_iface(supplier, "java/util/function/IntSupplier", "getAsInt", "()I");
+  return ((int32_t (*)(int64_t))p)(supplier);
+}
+void jc_optint_ifPresent(int64_t o, int64_t cons) {
+  if (!jc_optint_isPresent(o)) return;
+  if (cons == 0) jc_throw_null();
+  void *p = stream_iface(cons, "java/util/function/IntConsumer", "accept", "(I)V");
+  ((void (*)(int64_t, int32_t))p)(cons, *(int32_t *)((char *)(intptr_t)o + 8));
+}
+int32_t jc_optint_orElseThrow(int64_t o) { return jc_optint_get(o); }
+int64_t jc_optint_stream(int64_t o) {
+  if (!jc_optint_isPresent(o)) return jc_stream_empty(JC_SK_INT);
+  return jc_stream_of_int(*(int32_t *)((char *)(intptr_t)o + 8));
+}
+int64_t jc_optint_toString(int64_t o) {
+  if (!jc_optint_isPresent(o)) return jc_string_from_utf8("OptionalInt.empty", 17);
+  int64_t sb = jc_sb_new();
+  jc_sb_append_str(sb, jc_string_from_utf8("OptionalInt[", 12));
+  jc_sb_append_int(sb, *(int32_t *)((char *)(intptr_t)o + 8));
+  jc_sb_append_char(sb, ']');
+  return jc_sb_to_string(sb);
+}
+int32_t jc_optint_equals(int64_t a, int64_t b) {
+  if (a == b) return 1;
+  if (a == 0 || b == 0) return 0;
+  int32_t pa = jc_optint_isPresent(a), pb = jc_optint_isPresent(b);
+  if (pa != pb) return 0;
+  return !pa || *(int32_t *)((char *)(intptr_t)a + 8) == *(int32_t *)((char *)(intptr_t)b + 8);
+}
+int32_t jc_optint_hashCode(int64_t o) { return jc_optint_isPresent(o) ? *(int32_t *)((char *)(intptr_t)o + 8) : 0; }
+
+static int64_t optional_long_new(int64_t v, int32_t present) {
+  jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/util/OptionalLong"));
+  *(int64_t *)((char *)o + 8) = v;
+  *(int32_t *)((char *)o + 16) = present;
+  return (int64_t)(intptr_t)o;
+}
+int64_t jc_optlong_empty(void) { return optional_long_new(0, 0); }
+int64_t jc_optlong_of(int64_t v) { return optional_long_new(v, 1); }
+int32_t jc_optlong_isPresent(int64_t o) { return o != 0 && *(int32_t *)((char *)(intptr_t)o + 16) != 0; }
+int32_t jc_optlong_isEmpty(int64_t o) { return !jc_optlong_isPresent(o); }
+int64_t jc_optlong_get(int64_t o) {
+  if (!jc_optlong_isPresent(o)) jc_throw_class(jc_class_for_name("java/util/NoSuchElementException"), "No value present");
+  return *(int64_t *)((char *)(intptr_t)o + 8);
+}
+int64_t jc_optlong_orElse(int64_t o, int64_t def) { return jc_optlong_isPresent(o) ? *(int64_t *)((char *)(intptr_t)o + 8) : def; }
+int64_t jc_optlong_orElseGet(int64_t o, int64_t supplier) {
+  if (jc_optlong_isPresent(o)) return *(int64_t *)((char *)(intptr_t)o + 8);
+  if (supplier == 0) jc_throw_null();
+  void *p = stream_iface(supplier, "java/util/function/LongSupplier", "getAsLong", "()J");
+  return ((int64_t (*)(int64_t))p)(supplier);
+}
+void jc_optlong_ifPresent(int64_t o, int64_t cons) {
+  if (!jc_optlong_isPresent(o)) return;
+  if (cons == 0) jc_throw_null();
+  void *p = stream_iface(cons, "java/util/function/LongConsumer", "accept", "(J)V");
+  ((void (*)(int64_t, int64_t))p)(cons, *(int64_t *)((char *)(intptr_t)o + 8));
+}
+int64_t jc_optlong_orElseThrow(int64_t o) { return jc_optlong_get(o); }
+int64_t jc_optlong_stream(int64_t o) {
+  if (!jc_optlong_isPresent(o)) return jc_stream_empty(JC_SK_LONG);
+  return jc_stream_of_long(*(int64_t *)((char *)(intptr_t)o + 8));
+}
+int64_t jc_optlong_toString(int64_t o) {
+  if (!jc_optlong_isPresent(o)) return jc_string_from_utf8("OptionalLong.empty", 18);
+  int64_t sb = jc_sb_new();
+  jc_sb_append_str(sb, jc_string_from_utf8("OptionalLong[", 13));
+  jc_sb_append_long(sb, *(int64_t *)((char *)(intptr_t)o + 8));
+  jc_sb_append_char(sb, ']');
+  return jc_sb_to_string(sb);
+}
+int32_t jc_optlong_equals(int64_t a, int64_t b) {
+  if (a == b) return 1;
+  if (a == 0 || b == 0) return 0;
+  int32_t pa = jc_optlong_isPresent(a), pb = jc_optlong_isPresent(b);
+  if (pa != pb) return 0;
+  return !pa || *(int64_t *)((char *)(intptr_t)a + 8) == *(int64_t *)((char *)(intptr_t)b + 8);
+}
+int32_t jc_optlong_hashCode(int64_t o) {
+  if (!jc_optlong_isPresent(o)) return 0;
+  int64_t v = *(int64_t *)((char *)(intptr_t)o + 8);
+  return (int32_t)(v ^ ((uint64_t)v >> 32));
+}
+
+static int64_t optional_double_new(int64_t bits, int32_t present) {
+  jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/util/OptionalDouble"));
+  *(int64_t *)((char *)o + 8) = bits;
+  *(int32_t *)((char *)o + 16) = present;
+  return (int64_t)(intptr_t)o;
+}
+int64_t jc_optdouble_empty(void) { return optional_double_new(0, 0); }
+int64_t jc_optdouble_of(int64_t bits) { return optional_double_new(bits, 1); }
+int32_t jc_optdouble_isPresent(int64_t o) { return o != 0 && *(int32_t *)((char *)(intptr_t)o + 16) != 0; }
+int32_t jc_optdouble_isEmpty(int64_t o) { return !jc_optdouble_isPresent(o); }
+int64_t jc_optdouble_get(int64_t o) {
+  if (!jc_optdouble_isPresent(o)) jc_throw_class(jc_class_for_name("java/util/NoSuchElementException"), "No value present");
+  return *(int64_t *)((char *)(intptr_t)o + 8);
+}
+int64_t jc_optdouble_orElse(int64_t o, int64_t bits) { return jc_optdouble_isPresent(o) ? *(int64_t *)((char *)(intptr_t)o + 8) : bits; }
+int64_t jc_optdouble_orElseGet(int64_t o, int64_t supplier) {
+  if (jc_optdouble_isPresent(o)) return *(int64_t *)((char *)(intptr_t)o + 8);
+  if (supplier == 0) jc_throw_null();
+  void *p = stream_iface(supplier, "java/util/function/DoubleSupplier", "getAsDouble", "()D");
+  return ((int64_t (*)(int64_t))p)(supplier);
+}
+void jc_optdouble_ifPresent(int64_t o, int64_t cons) {
+  if (!jc_optdouble_isPresent(o)) return;
+  if (cons == 0) jc_throw_null();
+  void *p = stream_iface(cons, "java/util/function/DoubleConsumer", "accept", "(D)V");
+  ((void (*)(int64_t, int64_t))p)(cons, *(int64_t *)((char *)(intptr_t)o + 8));
+}
+int64_t jc_optdouble_orElseThrow(int64_t o) { return jc_optdouble_get(o); }
+int64_t jc_optdouble_stream(int64_t o) {
+  if (!jc_optdouble_isPresent(o)) return jc_stream_empty(JC_SK_DOUBLE);
+  return jc_stream_of_double(*(int64_t *)((char *)(intptr_t)o + 8));
+}
+int64_t jc_optdouble_toString(int64_t o) {
+  if (!jc_optdouble_isPresent(o)) return jc_string_from_utf8("OptionalDouble.empty", 20);
+  int64_t sb = jc_sb_new();
+  jc_sb_append_str(sb, jc_string_from_utf8("OptionalDouble[", 15));
+  jc_sb_append_double(sb, *(int64_t *)((char *)(intptr_t)o + 8));
+  jc_sb_append_char(sb, ']');
+  return jc_sb_to_string(sb);
+}
+int32_t jc_optdouble_equals(int64_t a, int64_t b) {
+  if (a == b) return 1;
+  if (a == 0 || b == 0) return 0;
+  int32_t pa = jc_optdouble_isPresent(a), pb = jc_optdouble_isPresent(b);
+  if (pa != pb) return 0;
+  if (!pa) return 1;
+  return stream_canon_double(*(int64_t *)((char *)(intptr_t)a + 8)) ==
+         stream_canon_double(*(int64_t *)((char *)(intptr_t)b + 8));
+}
+int32_t jc_optdouble_hashCode(int64_t o) {
+  if (!jc_optdouble_isPresent(o)) return 0;
+  int64_t bits = stream_canon_double(*(int64_t *)((char *)(intptr_t)o + 8));
+  return (int32_t)(bits ^ ((uint64_t)bits >> 32));
+}
+
+/* ------------------------------------------------------------- collectors */
+
+#define JC_COLL_TO_LIST 0
+#define JC_COLL_TO_SET 1
+#define JC_COLL_JOINING 2
+#define JC_COLL_COUNTING 3
+#define JC_COLL_TO_COLLECTION 4
+#define JC_COLL_MAPPING 5
+#define JC_COLL_FILTERING 6
+#define JC_COLL_FLAT_MAPPING 7
+#define JC_COLL_AND_THEN 8
+#define JC_COLL_REDUCING 9
+#define JC_COLL_REDUCING_OPT 10
+#define JC_COLL_SUMMING_I 11
+#define JC_COLL_SUMMING_L 12
+#define JC_COLL_SUMMING_D 13
+#define JC_COLL_AVERAGING_I 14
+#define JC_COLL_AVERAGING_L 15
+#define JC_COLL_AVERAGING_D 16
+#define JC_COLL_SUMMARIZING_I 17
+#define JC_COLL_SUMMARIZING_L 18
+#define JC_COLL_SUMMARIZING_D 19
+#define JC_COLL_MIN_BY 20
+#define JC_COLL_MAX_BY 21
+#define JC_COLL_TO_MAP 22
+#define JC_COLL_GROUPING 23
+#define JC_COLL_PARTITIONING 24
+#define JC_COLL_TEEING 25
+#define JC_COLL_CUSTOM 26
+#define JC_COLL_TO_UNMOD_LIST 27
+#define JC_COLL_TO_UNMOD_SET 28
+#define JC_COLL_TO_UNMOD_MAP 29
+
+typedef struct jc_collector {
+  int32_t kind;
+  int32_t flags;
+  int64_t a;
+  int64_t b;
+  int64_t c;
+  int64_t d;
+  int64_t e;
+} jc_collector;
 
 static int64_t collector_of(int64_t o) {
   if (o == 0) jc_throw_null();
@@ -9941,235 +11362,2093 @@ static int64_t collector_of(int64_t o) {
   return c;
 }
 
-int64_t jc_collector_new(int32_t kind, int64_t sep, int64_t prefix, int64_t suffix) {
+static int64_t collector_wrap(int32_t kind, int64_t a, int64_t b, int64_t c, int64_t d, int64_t e) {
   jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/util/stream/Collector"));
-  jc_collector *c = (jc_collector *)GC_MALLOC(sizeof(jc_collector));
-  c->kind = kind;
-  c->sep = sep;
-  c->prefix = prefix;
-  c->suffix = suffix;
-  *(jc_collector **)((char *)o + 8) = c;
+  jc_collector *col = (jc_collector *)GC_MALLOC(sizeof(jc_collector));
+  col->kind = kind; col->flags = 0; col->a = a; col->b = b; col->c = c; col->d = d; col->e = e;
+  *(jc_collector **)((char *)o + 8) = col;
   return (int64_t)(intptr_t)o;
 }
 
-int64_t jc_collector_toList(void) { return jc_collector_new(0, 0, 0, 0); }
-int64_t jc_collector_toSet(void) { return jc_collector_new(1, 0, 0, 0); }
+int64_t jc_collector_new(int32_t kind, int64_t sep, int64_t prefix, int64_t suffix) {
+  if (kind == JC_COLL_JOINING) return collector_wrap(JC_COLL_JOINING, sep, prefix, suffix, 0, 0);
+  return collector_wrap(kind, 0, 0, 0, 0, 0);
+}
+int64_t jc_collector_toList(void) { return collector_wrap(JC_COLL_TO_LIST, 0, 0, 0, 0, 0); }
+int64_t jc_collector_toSet(void) { return collector_wrap(JC_COLL_TO_SET, 0, 0, 0, 0, 0); }
+int64_t jc_collector_toUnmodList(void) { return collector_wrap(JC_COLL_TO_UNMOD_LIST, 0, 0, 0, 0, 0); }
+int64_t jc_collector_toUnmodSet(void) { return collector_wrap(JC_COLL_TO_UNMOD_SET, 0, 0, 0, 0, 0); }
 int64_t jc_collector_joining(void) {
-  return jc_collector_new(2, jc_string_from_utf8("", 0), jc_string_from_utf8("", 0), jc_string_from_utf8("", 0));
+  return collector_wrap(JC_COLL_JOINING, jc_string_from_utf8("", 0), jc_string_from_utf8("", 0), jc_string_from_utf8("", 0), 0, 0);
 }
 int64_t jc_collector_joining_sep(int64_t sep) {
-  return jc_collector_new(2, sep, jc_string_from_utf8("", 0), jc_string_from_utf8("", 0));
+  return collector_wrap(JC_COLL_JOINING, sep, jc_string_from_utf8("", 0), jc_string_from_utf8("", 0), 0, 0);
 }
 int64_t jc_collector_joining3(int64_t sep, int64_t prefix, int64_t suffix) {
-  return jc_collector_new(2, sep, prefix, suffix);
+  return collector_wrap(JC_COLL_JOINING, sep, prefix, suffix, 0, 0);
 }
-int64_t jc_collector_counting(void) { return jc_collector_new(3, 0, 0, 0); }
+int64_t jc_collector_counting(void) { return collector_wrap(JC_COLL_COUNTING, 0, 0, 0, 0, 0); }
+int64_t jc_collector_toCollection(int64_t supplier) {
+  if (supplier == 0) jc_throw_null();
+  return collector_wrap(JC_COLL_TO_COLLECTION, supplier, 0, 0, 0, 0);
+}
+int64_t jc_collector_mapping(int64_t fn, int64_t downstream) {
+  if (fn == 0) jc_throw_null();
+  return collector_wrap(JC_COLL_MAPPING, (int64_t)(intptr_t)(jc_collector *)(intptr_t)collector_of(downstream), fn, 0, 0, 0);
+}
+int64_t jc_collector_filtering(int64_t pred, int64_t downstream) {
+  if (pred == 0) jc_throw_null();
+  return collector_wrap(JC_COLL_FILTERING, (int64_t)(intptr_t)(jc_collector *)(intptr_t)collector_of(downstream), pred, 0, 0, 0);
+}
+int64_t jc_collector_flatMapping(int64_t fn, int64_t downstream) {
+  if (fn == 0) jc_throw_null();
+  return collector_wrap(JC_COLL_FLAT_MAPPING, (int64_t)(intptr_t)(jc_collector *)(intptr_t)collector_of(downstream), fn, 0, 0, 0);
+}
+int64_t jc_collector_andThen(int64_t downstream, int64_t fn) {
+  if (fn == 0) jc_throw_null();
+  return collector_wrap(JC_COLL_AND_THEN, (int64_t)(intptr_t)(jc_collector *)(intptr_t)collector_of(downstream), fn, 0, 0, 0);
+}
+int64_t jc_collector_reducing_id(int64_t identity, int64_t op) {
+  if (op == 0) jc_throw_null();
+  return collector_wrap(JC_COLL_REDUCING, identity, 0, op, 0, 0);
+}
+int64_t jc_collector_reducing_map(int64_t identity, int64_t mapper, int64_t op) {
+  if (mapper == 0 || op == 0) jc_throw_null();
+  return collector_wrap(JC_COLL_REDUCING, identity, mapper, op, 0, 0);
+}
+int64_t jc_collector_reducing_opt(int64_t op) {
+  if (op == 0) jc_throw_null();
+  return collector_wrap(JC_COLL_REDUCING_OPT, op, 0, 0, 0, 0);
+}
+int64_t jc_collector_summing(int64_t mapper, int32_t kind) {
+  if (mapper == 0) jc_throw_null();
+  int32_t k = kind == JC_SK_INT ? JC_COLL_SUMMING_I : (kind == JC_SK_LONG ? JC_COLL_SUMMING_L : JC_COLL_SUMMING_D);
+  return collector_wrap(k, mapper, 0, 0, 0, 0);
+}
+int64_t jc_collector_averaging(int64_t mapper, int32_t kind) {
+  if (mapper == 0) jc_throw_null();
+  int32_t k = kind == JC_SK_INT ? JC_COLL_AVERAGING_I : (kind == JC_SK_LONG ? JC_COLL_AVERAGING_L : JC_COLL_AVERAGING_D);
+  return collector_wrap(k, mapper, 0, 0, 0, 0);
+}
+int64_t jc_collector_summarizing(int64_t mapper, int32_t kind) {
+  if (mapper == 0) jc_throw_null();
+  int32_t k = kind == JC_SK_INT ? JC_COLL_SUMMARIZING_I : (kind == JC_SK_LONG ? JC_COLL_SUMMARIZING_L : JC_COLL_SUMMARIZING_D);
+  return collector_wrap(k, mapper, 0, 0, 0, 0);
+}
+int64_t jc_collector_minmax(int64_t cmp, int32_t is_max) {
+  if (cmp == 0) jc_throw_null();
+  return collector_wrap(is_max ? JC_COLL_MAX_BY : JC_COLL_MIN_BY, cmp, 0, 0, 0, 0);
+}
+int64_t jc_collector_toMap(int64_t key_fn, int64_t val_fn, int64_t merge_fn, int64_t map_supplier, int32_t unmod) {
+  if (key_fn == 0 || val_fn == 0) jc_throw_null();
+  int64_t obj = collector_wrap(unmod == 1 ? JC_COLL_TO_UNMOD_MAP : JC_COLL_TO_MAP, key_fn, val_fn, merge_fn, map_supplier, 0);
+  ((jc_collector *)(intptr_t)collector_of(obj))->flags = unmod;
+  return obj;
+}
+static int64_t jc_collector_grouping_impl(int64_t classifier, int64_t downstream, int64_t map_supplier);
+int64_t jc_collector_grouping3(int64_t classifier, int64_t map_supplier, int64_t downstream) {
+  return jc_collector_grouping_impl(classifier, downstream, map_supplier);
+}
+int64_t jc_collector_grouping(int64_t classifier, int64_t downstream, int64_t map_supplier) {
+  return jc_collector_grouping_impl(classifier, downstream, map_supplier);
+}
+static int64_t jc_collector_grouping_impl(int64_t classifier, int64_t downstream, int64_t map_supplier) {
+  if (classifier == 0) jc_throw_null();
+  int64_t down = downstream == 0 ? 0 : (int64_t)(intptr_t)(jc_collector *)(intptr_t)collector_of(downstream);
+  return collector_wrap(JC_COLL_GROUPING, classifier, down, map_supplier, 0, 0);
+}
+int64_t jc_collector_partitioning(int64_t pred, int64_t downstream) {
+  if (pred == 0) jc_throw_null();
+  int64_t down = downstream == 0 ? 0 : (int64_t)(intptr_t)(jc_collector *)(intptr_t)collector_of(downstream);
+  return collector_wrap(JC_COLL_PARTITIONING, pred, down, 0, 0, 0);
+}
+static int64_t g_collector_chars[3];
+int64_t jc_collector_supplier(int64_t o) {
+  jc_collector *c = (jc_collector *)(intptr_t)collector_of(o);
+  return c->kind == JC_COLL_CUSTOM ? c->a : 0;
+}
+int64_t jc_collector_accumulator(int64_t o) {
+  jc_collector *c = (jc_collector *)(intptr_t)collector_of(o);
+  return c->kind == JC_COLL_CUSTOM ? c->b : 0;
+}
+int64_t jc_collector_combiner(int64_t o) {
+  jc_collector *c = (jc_collector *)(intptr_t)collector_of(o);
+  return c->kind == JC_COLL_CUSTOM ? c->c : 0;
+}
+int64_t jc_collector_finisher(int64_t o) {
+  jc_collector *c = (jc_collector *)(intptr_t)collector_of(o);
+  if (c->kind == JC_COLL_CUSTOM && c->d != 0) return c->d;
+  return jc_function_identity();
+}
+int64_t jc_collector_characteristics(int64_t o) {
+  (void)o;
+  int64_t m = stream_new_map_obj();
+  return jc_map_keySet(m);
+}
+int64_t jc_collector_characteristic(int32_t id) {
+  if (id < 0 || id > 2) id = 0;
+  if (g_collector_chars[id] == 0) {
+    int64_t o = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/util/stream/Collector$Characteristics"));
+    const char *names[3] = {"CONCURRENT", "UNORDERED", "IDENTITY_FINISH"};
+    jc_enum_init(o, jc_string_from_utf8(names[id], (int32_t)strlen(names[id])), id);
+    g_collector_chars[id] = o;
+  }
+  return g_collector_chars[id];
+}
+int64_t jc_collector_teeing(int64_t d1, int64_t d2, int64_t merger) {
+  if (merger == 0) jc_throw_null();
+  return collector_wrap(JC_COLL_TEEING,
+    (int64_t)(intptr_t)(jc_collector *)(intptr_t)collector_of(d1),
+    (int64_t)(intptr_t)(jc_collector *)(intptr_t)collector_of(d2), merger, 0, 0);
+}
+int64_t jc_collector_of4(int64_t supplier, int64_t acc, int64_t comb, int64_t chars) {
+  (void)chars;
+  if (supplier == 0 || acc == 0 || comb == 0) jc_throw_null();
+  return collector_wrap(JC_COLL_CUSTOM, supplier, acc, comb, 0, 0);
+}
+int64_t jc_collector_of5(int64_t supplier, int64_t acc, int64_t comb, int64_t fin, int64_t chars) {
+  (void)chars;
+  if (supplier == 0 || acc == 0 || comb == 0 || fin == 0) jc_throw_null();
+  return collector_wrap(JC_COLL_CUSTOM, supplier, acc, comb, fin, 0);
+}
 
-int64_t jc_stream_collect(int64_t o, int64_t coll) {
-  jc_stream *s = stream_of(o);
-  jc_collector *c = (jc_collector *)(intptr_t)collector_of(coll);
-  jc_list *l = (jc_list *)(intptr_t)s->list;
+typedef struct jc_collect_state {
+  jc_collector *c;
+  int64_t val;
+  int64_t val2;
+  int64_t val3;
+  int64_t count;
+  int64_t isum;
+  int64_t lsum;
+  double dsum;
+  double dsum_comp;
+  int32_t has;
+  int32_t _pad;
+  int64_t best;
+  int64_t stats;
+  struct jc_collect_state *left;
+  struct jc_collect_state *right;
+} jc_collect_state;
+
+static jc_collector *collector_default_list(void) {
+  static jc_collector *def;
+  if (def == NULL) { def = (jc_collector *)GC_MALLOC(sizeof(jc_collector)); memset(def, 0, sizeof *def); def->kind = JC_COLL_TO_LIST; }
+  return def;
+}
+
+static jc_collect_state *collect_state_new(jc_collector *c);
+
+static int64_t stream_map_to_int(int64_t fn, int64_t elem) {
+  if (fn == 0) jc_throw_null();
+  void *p = stream_iface(fn, "java/util/function/ToIntFunction", "applyAsInt", "(Ljava/lang/Object;)I");
+  return ((int32_t (*)(int64_t, int64_t))p)(fn, elem);
+}
+static int64_t stream_map_to_long(int64_t fn, int64_t elem) {
+  if (fn == 0) jc_throw_null();
+  void *p = stream_iface(fn, "java/util/function/ToLongFunction", "applyAsLong", "(Ljava/lang/Object;)J");
+  return ((int64_t (*)(int64_t, int64_t))p)(fn, elem);
+}
+static int64_t stream_map_to_double_bits(int64_t fn, int64_t elem) {
+  if (fn == 0) jc_throw_null();
+  void *p = stream_iface(fn, "java/util/function/ToDoubleFunction", "applyAsDouble", "(Ljava/lang/Object;)D");
+  return ((int64_t (*)(int64_t, int64_t))p)(fn, elem);
+}
+static int32_t stream_cmp_call(int64_t cmp, int64_t a, int64_t b) {
+  if (cmp == 0) jc_throw_null();
+  void *p = stream_iface(cmp, "java/util/Comparator", "compare", "(Ljava/lang/Object;Ljava/lang/Object;)I");
+  return ((int32_t (*)(int64_t, int64_t, int64_t))p)(cmp, a, b);
+}
+static int64_t stream_binary_apply(int64_t fn, int64_t a, int64_t b) {
+  if (fn == 0) jc_throw_null();
+  void *p = stream_iface(fn, "java/util/function/BinaryOperator", "apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;");
+  return ((int64_t (*)(int64_t, int64_t, int64_t))p)(fn, a, b);
+}
+static int64_t stream_merge_apply(int64_t fn, int64_t a, int64_t b) {
+  if (fn == 0) jc_throw_null();
+  void *p = stream_iface(fn, "java/util/function/BiFunction", "apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;");
+  return ((int64_t (*)(int64_t, int64_t, int64_t))p)(fn, a, b);
+}
+static void stream_biaccept(int64_t fn, int64_t a, int64_t b) {
+  if (fn == 0) jc_throw_null();
+  void *p = stream_iface(fn, "java/util/function/BiConsumer", "accept", "(Ljava/lang/Object;Ljava/lang/Object;)V");
+  ((void (*)(int64_t, int64_t, int64_t))p)(fn, a, b);
+}
+
+static jc_collect_state *collect_state_new(jc_collector *c) {
+  if (c == NULL) jc_throw_null();
+  jc_collect_state *s = (jc_collect_state *)GC_MALLOC(sizeof(jc_collect_state));
+  memset(s, 0, sizeof *s);
+  s->c = c;
   switch (c->kind) {
-    case 0: {
-      int64_t out = new_list_obj();
-      for (int32_t i = 0; i < l->size; i++) jc_list_add(out, l->elems[i]);
-      return out;
-    }
-    case 1: {
-      int64_t m = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/util/HashMap"));
-      jc_map_init(m);
-      for (int32_t i = 0; i < l->size; i++) jc_map_put(m, l->elems[i], 1);
-      return jc_map_keySet(m);
-    }
-    case 2: {
-      int64_t sb = jc_sb_new();
-      jc_sb_append_str(sb, c->prefix);
-      for (int32_t i = 0; i < l->size; i++) {
-        if (i > 0) jc_sb_append_str(sb, c->sep);
-        jc_sb_append_obj(sb, l->elems[i]);
+    case JC_COLL_TO_LIST:
+    case JC_COLL_TO_UNMOD_LIST:
+    case JC_COLL_JOINING:
+      s->val = new_list_obj();
+      if (c->kind == JC_COLL_JOINING) s->val = jc_sb_new();
+      break;
+    case JC_COLL_TO_SET:
+    case JC_COLL_TO_UNMOD_SET:
+      s->val = stream_new_map_obj();
+      break;
+    case JC_COLL_TO_COLLECTION:
+      s->val = stream_call_supplier(JC_SK_OBJ, c->a);
+      if (s->val == 0) jc_throw_null();
+      break;
+    case JC_COLL_MAPPING:
+    case JC_COLL_FILTERING:
+    case JC_COLL_FLAT_MAPPING:
+    case JC_COLL_AND_THEN:
+      s->left = collect_state_new((jc_collector *)(intptr_t)c->a);
+      break;
+    case JC_COLL_TEEING:
+      s->left = collect_state_new((jc_collector *)(intptr_t)c->a);
+      s->right = collect_state_new((jc_collector *)(intptr_t)c->b);
+      break;
+    case JC_COLL_SUMMARIZING_I:
+      s->stats = jc_intstats_new();
+      break;
+    case JC_COLL_SUMMARIZING_L:
+      s->stats = jc_longstats_new();
+      break;
+    case JC_COLL_SUMMARIZING_D:
+      s->stats = jc_doublestats_new();
+      break;
+    case JC_COLL_TO_MAP:
+    case JC_COLL_TO_UNMOD_MAP:
+      if (c->d != 0) {
+        s->val = stream_call_supplier(JC_SK_OBJ, c->d);
+        if (s->val == 0) jc_throw_null();
+      } else if (c->flags == 2) {
+        s->val = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/util/concurrent/ConcurrentHashMap"));
+        jc_map_init(s->val);
+      } else {
+        s->val = stream_new_map_obj();
       }
-      jc_sb_append_str(sb, c->suffix);
+      break;
+    case JC_COLL_GROUPING: {
+      if (c->c != 0) {
+        s->val = stream_call_supplier(JC_SK_OBJ, c->c);
+        if (s->val == 0) jc_throw_null();
+      } else {
+        s->val = stream_new_map_obj();
+      }
+      break;
+    }
+    case JC_COLL_PARTITIONING: {
+      s->val = stream_new_map_obj();
+      jc_collector *down = c->b == 0 ? collector_default_list() : (jc_collector *)(intptr_t)c->b;
+      jc_map_put(s->val, jc_box_false(), (int64_t)(intptr_t)collect_state_new(down));
+      jc_map_put(s->val, jc_box_true(), (int64_t)(intptr_t)collect_state_new(down));
+      break;
+    }
+    case JC_COLL_CUSTOM:
+      s->val = stream_call_supplier(JC_SK_OBJ, c->a);
+      if (s->val == 0) jc_throw_null();
+      break;
+    default:
+      break;
+  }
+  return s;
+}
+
+static void stream_drain_and_feed_stream(int64_t stream_obj, jc_collect_state *down);
+
+static void collector_feed(jc_collect_state *s, int64_t elem) {
+  jc_collector *c = s->c;
+  switch (c->kind) {
+    case JC_COLL_TO_LIST:
+    case JC_COLL_TO_UNMOD_LIST:
+      jc_list_add(s->val, elem);
+      s->count++;
+      break;
+    case JC_COLL_TO_SET:
+    case JC_COLL_TO_UNMOD_SET:
+      jc_map_put(s->val, elem, jc_box_true());
+      s->count++;
+      break;
+    case JC_COLL_TO_COLLECTION:
+      jc_coll_add(s->val, elem);
+      s->count++;
+      break;
+    case JC_COLL_JOINING:
+      if (s->count > 0) jc_sb_append_str(s->val, c->a);
+      jc_sb_append_obj(s->val, elem);
+      s->count++;
+      break;
+    case JC_COLL_COUNTING:
+      s->count++;
+      break;
+    case JC_COLL_MAPPING: {
+      int64_t mapped = stream_call_obj(c->b, elem);
+      collector_feed(s->left, mapped);
+      break;
+    }
+    case JC_COLL_FILTERING:
+      if (stream_call_pred(JC_SK_OBJ, c->b, elem)) collector_feed(s->left, elem);
+      break;
+    case JC_COLL_FLAT_MAPPING: {
+      int64_t sub = stream_call_obj(c->b, elem);
+      if (sub == 0) break;
+      stream_drain_and_feed_stream(sub, s->left);
+      break;
+    }
+    case JC_COLL_AND_THEN:
+      collector_feed(s->left, elem);
+      break;
+    case JC_COLL_REDUCING: {
+      int64_t v = c->b != 0 ? stream_call_obj(c->b, elem) : elem;
+      if (!s->has) { s->val = c->a; s->has = 1; }
+      s->val = stream_binary_apply(c->c, s->val, v);
+      break;
+    }
+    case JC_COLL_REDUCING_OPT: {
+      if (!s->has) { s->val = elem; s->has = 1; }
+      else s->val = stream_binary_apply(c->a, s->val, elem);
+      break;
+    }
+    case JC_COLL_SUMMING_I:
+      s->isum = (int64_t)(int32_t)((int32_t)s->isum + (int32_t)stream_map_to_int(c->a, elem));
+      break;
+    case JC_COLL_SUMMING_L:
+      s->lsum += stream_map_to_long(c->a, elem);
+      break;
+    case JC_COLL_SUMMING_D:
+      s->dsum += d_of_bits(stream_map_to_double_bits(c->a, elem));
+      break;
+    case JC_COLL_AVERAGING_I:
+      s->lsum += stream_map_to_int(c->a, elem);
+      s->count++;
+      break;
+    case JC_COLL_AVERAGING_L:
+      s->lsum += stream_map_to_long(c->a, elem);
+      s->count++;
+      break;
+    case JC_COLL_AVERAGING_D:
+      s->dsum += d_of_bits(stream_map_to_double_bits(c->a, elem));
+      s->count++;
+      break;
+    case JC_COLL_SUMMARIZING_I:
+      jc_intstats_accept(s->stats, (int32_t)stream_map_to_int(c->a, elem));
+      break;
+    case JC_COLL_SUMMARIZING_L:
+      jc_longstats_accept(s->stats, stream_map_to_long(c->a, elem));
+      break;
+    case JC_COLL_SUMMARIZING_D:
+      jc_doublestats_accept(s->stats, stream_map_to_double_bits(c->a, elem));
+      break;
+    case JC_COLL_MIN_BY:
+    case JC_COLL_MAX_BY: {
+      if (!s->has) { s->best = elem; s->has = 1; break; }
+      int32_t r = stream_cmp_call(c->a, elem, s->best);
+      if ((c->kind == JC_COLL_MIN_BY && r < 0) || (c->kind == JC_COLL_MAX_BY && r > 0)) s->best = elem;
+      break;
+    }
+    case JC_COLL_TO_MAP:
+    case JC_COLL_TO_UNMOD_MAP: {
+      int64_t key = stream_call_obj(c->a, elem);
+      int64_t val = stream_call_obj(c->b, elem);
+      if (val == 0) jc_throw_null();
+      if (key == 0 && (c->kind == JC_COLL_TO_UNMOD_MAP || c->flags == 2)) jc_throw_null();
+      if (jc_map_contains(s->val, key)) {
+        if (c->c == 0) jc_throw_class(jc_class_for_name("java/lang/IllegalStateException"), "Duplicate key");
+        int64_t old = jc_map_get(s->val, key);
+        val = stream_binary_apply(c->c, old, val);
+        if (val == 0) {
+          jc_map_remove(s->val, key);
+          s->count++;
+          break;
+        }
+      }
+      jc_map_put(s->val, key, val);
+      s->count++;
+      break;
+    }
+    case JC_COLL_GROUPING: {
+      int64_t key = stream_call_obj(c->a, elem);
+      if (key == 0) jc_throw_null();
+      jc_collector *down = c->b == 0 ? collector_default_list() : (jc_collector *)(intptr_t)c->b;
+      jc_collect_state *child;
+      if (jc_map_contains(s->val, key)) {
+        child = (jc_collect_state *)(intptr_t)jc_map_get(s->val, key);
+      } else {
+        child = collect_state_new(down);
+        jc_map_put(s->val, key, (int64_t)(intptr_t)child);
+      }
+      collector_feed(child, elem);
+      break;
+    }
+    case JC_COLL_PARTITIONING: {
+      int32_t test = stream_call_pred(JC_SK_OBJ, c->a, elem);
+      int64_t key = test ? jc_box_true() : jc_box_false();
+      jc_collect_state *child = (jc_collect_state *)(intptr_t)jc_map_get(s->val, key);
+      collector_feed(child, elem);
+      break;
+    }
+    case JC_COLL_TEEING:
+      collector_feed(s->left, elem);
+      collector_feed(s->right, elem);
+      break;
+    case JC_COLL_CUSTOM:
+      stream_biaccept(c->b, s->val, elem);
+      break;
+    default:
+      break;
+  }
+}
+
+static void collect_state_combine_into(jc_collect_state *a, jc_collect_state *b) {
+  jc_collector *c = a->c;
+  switch (c->kind) {
+    case JC_COLL_TO_LIST:
+    case JC_COLL_TO_UNMOD_LIST: {
+      jc_list *bl = (jc_list *)(intptr_t)b->val;
+      for (int32_t i = 0; i < bl->size; i++) jc_list_add(a->val, bl->elems[i]);
+      a->count += b->count;
+      break;
+    }
+    case JC_COLL_TO_SET:
+    case JC_COLL_TO_UNMOD_SET: {
+      jc_map *bm = (jc_map *)(intptr_t)b->val;
+      for (int32_t i = 0; i < bm->size; i++) jc_map_put(a->val, bm->keys[i], jc_box_true());
+      a->count += b->count;
+      break;
+    }
+    case JC_COLL_TO_COLLECTION: {
+      jc_list *bl = (jc_list *)(intptr_t)coll_to_list(b->val);
+      for (int32_t i = 0; i < bl->size; i++) jc_coll_add(a->val, bl->elems[i]);
+      a->count += b->count;
+      break;
+    }
+    case JC_COLL_JOINING: {
+      if (b->count > 0) {
+        if (a->count > 0) jc_sb_append_str(a->val, c->a);
+        jc_sb_append_str(a->val, jc_sb_to_string(b->val));
+        a->count += b->count;
+      }
+      break;
+    }
+    case JC_COLL_COUNTING:
+      a->count += b->count;
+      break;
+    case JC_COLL_MAPPING:
+    case JC_COLL_FILTERING:
+    case JC_COLL_FLAT_MAPPING:
+    case JC_COLL_AND_THEN:
+      collect_state_combine_into(a->left, b->left);
+      break;
+    case JC_COLL_REDUCING:
+      if (!b->has) break;
+      if (!a->has) { a->val = b->val; a->has = 1; }
+      else a->val = stream_binary_apply(c->c, a->val, b->val);
+      break;
+    case JC_COLL_REDUCING_OPT:
+      if (!b->has) break;
+      if (!a->has) { a->val = b->val; a->has = 1; }
+      else a->val = stream_binary_apply(c->a, a->val, b->val);
+      break;
+    case JC_COLL_SUMMING_I:
+      a->isum = (int64_t)(int32_t)((int32_t)a->isum + (int32_t)b->isum);
+      break;
+    case JC_COLL_SUMMING_L:
+      a->lsum += b->lsum;
+      break;
+    case JC_COLL_SUMMING_D:
+      a->dsum += b->dsum;
+      break;
+    case JC_COLL_AVERAGING_I:
+    case JC_COLL_AVERAGING_L:
+      a->lsum += b->lsum; a->count += b->count;
+      break;
+    case JC_COLL_AVERAGING_D:
+      a->dsum += b->dsum; a->count += b->count;
+      break;
+    case JC_COLL_SUMMARIZING_I: jc_intstats_combine(a->stats, b->stats); break;
+    case JC_COLL_SUMMARIZING_L: jc_longstats_combine(a->stats, b->stats); break;
+    case JC_COLL_SUMMARIZING_D: jc_doublestats_combine(a->stats, b->stats); break;
+    case JC_COLL_MIN_BY:
+    case JC_COLL_MAX_BY:
+      if (!b->has) break;
+      if (!a->has) { a->best = b->best; a->has = 1; break; }
+      if ((c->kind == JC_COLL_MIN_BY && stream_cmp_call(c->a, b->best, a->best) < 0) ||
+          (c->kind == JC_COLL_MAX_BY && stream_cmp_call(c->a, b->best, a->best) > 0)) a->best = b->best;
+      break;
+    case JC_COLL_TO_MAP:
+    case JC_COLL_TO_UNMOD_MAP: {
+      jc_map *bm = (jc_map *)(intptr_t)b->val;
+      for (int32_t i = 0; i < bm->size; i++) {
+        int64_t k = bm->keys[i], v = bm->vals[i];
+        if (v == 0) jc_throw_null();
+        if (k == 0 && (c->kind == JC_COLL_TO_UNMOD_MAP || c->flags == 2)) jc_throw_null();
+        if (jc_map_contains(a->val, k)) {
+          if (c->c == 0) jc_throw_class(jc_class_for_name("java/lang/IllegalStateException"), "Duplicate key");
+          v = stream_binary_apply(c->c, jc_map_get(a->val, k), v);
+          if (v == 0) {
+            jc_map_remove(a->val, k);
+            continue;
+          }
+        }
+        jc_map_put(a->val, k, v);
+      }
+      a->count += b->count;
+      break;
+    }
+    case JC_COLL_GROUPING: {
+      jc_map *bm = (jc_map *)(intptr_t)b->val;
+      for (int32_t i = 0; i < bm->size; i++) {
+        int64_t k = bm->keys[i];
+        jc_collect_state *bs = (jc_collect_state *)(intptr_t)bm->vals[i];
+        if (jc_map_contains(a->val, k)) {
+          collect_state_combine_into((jc_collect_state *)(intptr_t)jc_map_get(a->val, k), bs);
+        } else {
+          jc_map_put(a->val, k, (int64_t)(intptr_t)bs);
+        }
+      }
+      break;
+    }
+    case JC_COLL_PARTITIONING: {
+      jc_collect_state *al = (jc_collect_state *)(intptr_t)jc_map_get(a->val, jc_box_true());
+      jc_collect_state *bl = (jc_collect_state *)(intptr_t)jc_map_get(b->val, jc_box_true());
+      jc_collect_state *af = (jc_collect_state *)(intptr_t)jc_map_get(a->val, jc_box_false());
+      jc_collect_state *bf = (jc_collect_state *)(intptr_t)jc_map_get(b->val, jc_box_false());
+      collect_state_combine_into(al, bl);
+      collect_state_combine_into(af, bf);
+      break;
+    }
+    case JC_COLL_TEEING:
+      collect_state_combine_into(a->left, b->left);
+      collect_state_combine_into(a->right, b->right);
+      break;
+    case JC_COLL_CUSTOM:
+      a->val = stream_binary_apply(c->c, a->val, b->val);
+      break;
+    default:
+      break;
+  }
+}
+
+static int64_t collector_finish(jc_collect_state *s) {
+  jc_collector *c = s->c;
+  switch (c->kind) {
+    case JC_COLL_TO_LIST: return s->val;
+    case JC_COLL_TO_UNMOD_LIST: return jc_collections_unmodifiable_list(s->val);
+    case JC_COLL_TO_SET: {
+      int64_t set = jc_map_keySet(s->val);
+      return set;
+    }
+    case JC_COLL_TO_UNMOD_SET: return jc_collections_unmodifiable_set(jc_map_keySet(s->val));
+    case JC_COLL_TO_COLLECTION: return s->val;
+    case JC_COLL_JOINING: {
+      int64_t sb = jc_sb_new();
+      jc_sb_append_str(sb, c->b);
+      jc_sb_append_str(sb, jc_sb_to_string(s->val));
+      jc_sb_append_str(sb, c->c);
       return jc_sb_to_string(sb);
     }
+    case JC_COLL_COUNTING: return jc_box(g_long, s->count);
+    case JC_COLL_MAPPING:
+    case JC_COLL_FILTERING:
+    case JC_COLL_FLAT_MAPPING:
+      return collector_finish(s->left);
+    case JC_COLL_AND_THEN:
+      return stream_call_obj(c->b, collector_finish(s->left));
+    case JC_COLL_REDUCING:
+      return s->has ? s->val : c->a;
+    case JC_COLL_REDUCING_OPT:
+      return s->has ? jc_optional_of(s->val) : jc_optional_empty();
+    case JC_COLL_SUMMING_I: return jc_box(g_integer, (int64_t)(int32_t)s->isum);
+    case JC_COLL_SUMMING_L: return jc_box(g_long, s->lsum);
+    case JC_COLL_SUMMING_D: return jc_box(g_doublebox, bits_of_d(s->dsum));
+    case JC_COLL_AVERAGING_I:
+    case JC_COLL_AVERAGING_L:
+      return jc_box(g_doublebox, bits_of_d(s->count == 0 ? 0.0 : (double)s->lsum / (double)s->count));
+    case JC_COLL_AVERAGING_D:
+      return jc_box(g_doublebox, bits_of_d(s->count == 0 ? 0.0 : s->dsum / (double)s->count));
+    case JC_COLL_SUMMARIZING_I:
+    case JC_COLL_SUMMARIZING_L:
+    case JC_COLL_SUMMARIZING_D:
+      return s->stats;
+    case JC_COLL_MIN_BY:
+    case JC_COLL_MAX_BY:
+      return s->has ? jc_optional_of(s->best) : jc_optional_empty();
+    case JC_COLL_TO_MAP:
+      return s->val;
+    case JC_COLL_TO_UNMOD_MAP:
+      return jc_collections_unmodifiable_map(s->val);
+    case JC_COLL_GROUPING: {
+      int64_t out;
+      if (c->c != 0) out = stream_call_supplier(JC_SK_OBJ, c->c);
+      else out = stream_new_map_obj();
+      if (out == 0) jc_throw_null();
+      jc_map *m = (jc_map *)(intptr_t)s->val;
+      for (int32_t i = 0; i < m->size; i++) {
+        jc_collect_state *child = (jc_collect_state *)(intptr_t)m->vals[i];
+        jc_map_put(out, m->keys[i], collector_finish(child));
+      }
+      return out;
+    }
+    case JC_COLL_PARTITIONING: {
+      int64_t out = stream_new_map_obj();
+      jc_collect_state *tr = (jc_collect_state *)(intptr_t)jc_map_get(s->val, jc_box_true());
+      jc_collect_state *fa = (jc_collect_state *)(intptr_t)jc_map_get(s->val, jc_box_false());
+      jc_map_put(out, jc_box_false(), collector_finish(fa));
+      jc_map_put(out, jc_box_true(), collector_finish(tr));
+      return out;
+    }
+    case JC_COLL_TEEING: {
+      int64_t l = collector_finish(s->left);
+      int64_t r = collector_finish(s->right);
+      return stream_merge_apply(c->c, l, r);
+    }
+    case JC_COLL_CUSTOM:
+      return c->d == 0 ? s->val : stream_call_obj(c->d, s->val);
     default:
-      return jc_box(g_long, (int64_t)l->size);
+      return s->val;
   }
 }
 
-int32_t jc_stream_anyMatch(int64_t o, int64_t pred) {
-  jc_stream *s = stream_of(o);
-  const char *iface = s->is_int ? "java/util/function/IntPredicate" : "java/util/function/Predicate";
-  const char *desc = s->is_int ? "(I)Z" : "(Ljava/lang/Object;)Z";
-  void *call = stream_iface(pred, iface, "test", desc);
-  jc_list *l = (jc_list *)(intptr_t)s->list;
-  for (int32_t i = 0; i < l->size; i++) {
-    int32_t ok = s->is_int ? ((int32_t (*)(int64_t, int32_t))call)(pred, (int32_t)jc_unbox(l->elems[i]))
-                           : ((int32_t (*)(int64_t, int64_t))call)(pred, l->elems[i]);
-    if (ok) return 1;
+static void stream_drain_and_feed_stream(int64_t stream_obj, jc_collect_state *down) {
+  jc_stream *ss = stream_of(stream_obj);
+  stream_check_terminal(ss);
+  jc_eval *ev = eval_build(ss);
+  for (;;) {
+    int64_t v;
+    if (!eval_next(ev, &v)) break;
+    collector_feed(down, stream_convert_raw(ss->kind, JC_SK_OBJ, v));
   }
-  return 0;
 }
 
-int32_t jc_stream_allMatch(int64_t o, int64_t pred) {
-  jc_stream *s = stream_of(o);
-  const char *iface = s->is_int ? "java/util/function/IntPredicate" : "java/util/function/Predicate";
-  const char *desc = s->is_int ? "(I)Z" : "(Ljava/lang/Object;)Z";
-  void *call = stream_iface(pred, iface, "test", desc);
-  jc_list *l = (jc_list *)(intptr_t)s->list;
-  for (int32_t i = 0; i < l->size; i++) {
-    int32_t ok = s->is_int ? ((int32_t (*)(int64_t, int32_t))call)(pred, (int32_t)jc_unbox(l->elems[i]))
-                           : ((int32_t (*)(int64_t, int64_t))call)(pred, l->elems[i]);
-    if (!ok) return 0;
+/* ---------------------------------------------------------- parallel jobs */
+
+#define SM_FOREACH 1
+#define SM_COUNT 2
+#define SM_REDUCE_ID 3
+#define SM_REDUCE_OPT 4
+#define SM_COLLECT 5
+#define SM_LIST 6
+#define SM_COLLECT3 7
+
+typedef struct stream_job {
+  jc_stream *s;
+  int64_t start;
+  int64_t end;
+  int64_t spl;
+  int32_t has_spl;
+  int32_t mode;
+  int64_t fn;
+  int64_t identity;
+  int64_t arg2;
+  int64_t arg3;
+  int64_t out;
+  int64_t out_list;
+  int64_t state;
+  int64_t error;
+  int32_t has;
+  int32_t spawned;
+} stream_job;
+
+static int32_t stream_call_reduce_binary(int32_t kind, int64_t fn, int64_t a, int64_t b) {
+  (void)kind;
+  return (int32_t)(stream_binary_apply(fn, a, b));
+}
+
+static int64_t stream_reduce_step(int32_t kind, int64_t fn, int64_t a, int64_t b) {
+  if (fn == 0) jc_throw_null();
+  switch (kind) {
+    case JC_SK_INT: {
+      void *p = stream_iface(fn, "java/util/function/IntBinaryOperator", "applyAsInt", "(II)I");
+      return (int64_t)(int32_t)((int32_t (*)(int64_t, int32_t, int32_t))p)(fn, (int32_t)a, (int32_t)b);
+    }
+    case JC_SK_LONG: {
+      void *p = stream_iface(fn, "java/util/function/LongBinaryOperator", "applyAsLong", "(JJ)J");
+      return ((int64_t (*)(int64_t, int64_t, int64_t))p)(fn, a, b);
+    }
+    case JC_SK_DOUBLE: {
+      void *p = stream_iface(fn, "java/util/function/DoubleBinaryOperator", "applyAsDouble", "(DD)D");
+      return ((int64_t (*)(int64_t, int64_t, int64_t))p)(fn, a, b);
+    }
+    default: return stream_binary_apply(fn, a, b);
+  }
+}
+
+static void stream_collect3_acc(int32_t kind, int64_t fn, int64_t container, int64_t v) {
+  if (fn == 0) jc_throw_null();
+  switch (kind) {
+    case JC_SK_INT: {
+      void *p = stream_iface(fn, "java/util/function/ObjIntConsumer", "accept", "(Ljava/lang/Object;I)V");
+      ((void (*)(int64_t, int64_t, int32_t))p)(fn, container, (int32_t)v);
+      break;
+    }
+    case JC_SK_LONG: {
+      void *p = stream_iface(fn, "java/util/function/ObjLongConsumer", "accept", "(Ljava/lang/Object;J)V");
+      ((void (*)(int64_t, int64_t, int64_t))p)(fn, container, v);
+      break;
+    }
+    case JC_SK_DOUBLE: {
+      void *p = stream_iface(fn, "java/util/function/ObjDoubleConsumer", "accept", "(Ljava/lang/Object;D)V");
+      ((void (*)(int64_t, int64_t, int64_t))p)(fn, container, v);
+      break;
+    }
+    default: stream_biaccept(fn, container, v); break;
+  }
+}
+
+static void stream_worker_thunk(int64_t raw) {
+  stream_job *j = (stream_job *)(intptr_t)raw;
+  jc_stream *s = j->s;
+  int32_t kind = s->kind;
+  jc_eval *ev = eval_build_stream(s, j->start, j->end, j->spl, j->has_spl ? 1 : 0);
+  if (j->mode == SM_COLLECT) {
+    jc_collect_state *st = collect_state_new((jc_collector *)(intptr_t)j->fn);
+    j->state = (int64_t)(intptr_t)st;
+    for (;;) {
+      int64_t v;
+      if (!eval_next(ev, &v)) break;
+      collector_feed(st, stream_convert_raw(kind, JC_SK_OBJ, v));
+    }
+    return;
+  }
+  if (j->mode == SM_COLLECT3) {
+    int64_t container = stream_call_supplier(JC_SK_OBJ, j->identity);
+    if (container == 0) jc_throw_null();
+    j->out = container;
+    for (;;) {
+      int64_t v;
+      if (!eval_next(ev, &v)) break;
+      stream_collect3_acc(kind, j->fn, container, v);
+    }
+    return;
+  }
+  if (j->mode == SM_FOREACH) {
+    for (;;) {
+      int64_t v;
+      if (!eval_next(ev, &v)) break;
+      stream_call_consumer(kind, j->fn, v);
+    }
+    return;
+  }
+  if (j->mode == SM_LIST) {
+    j->out_list = new_list_obj();
+    for (;;) {
+      int64_t v;
+      if (!eval_next(ev, &v)) break;
+      jc_list_add(j->out_list, v);
+    }
+    return;
+  }
+  if (j->mode == SM_COUNT) {
+    int64_t n = 0;
+    for (;;) {
+      int64_t v;
+      if (!eval_next(ev, &v)) break;
+      n++;
+    }
+    j->out = n;
+    return;
+  }
+  if (j->mode == SM_REDUCE_ID) {
+    int64_t acc = j->identity;
+    for (;;) {
+      int64_t v;
+      if (!eval_next(ev, &v)) break;
+      acc = stream_reduce_step(kind, j->fn, acc, v);
+    }
+    j->out = acc;
+    j->has = 1;
+    return;
+  }
+  if (j->mode == SM_REDUCE_OPT) {
+    int32_t has = 0;
+    int64_t acc = 0;
+    for (;;) {
+      int64_t v;
+      if (!eval_next(ev, &v)) break;
+      if (!has) { acc = v; has = 1; }
+      else acc = stream_reduce_step(kind, j->fn, acc, v);
+    }
+    j->out = acc;
+    j->has = has;
+    return;
+  }
+}
+
+static void *stream_worker_main(void *arg) {
+  stream_job *j = (stream_job *)arg;
+  jc_stack_init_current();
+  jc_safepoint_register_current();
+  jc_thread_register_worker("ForkJoinPool.commonPool-worker");
+  j->error = jc_catch_call1(stream_worker_thunk, (int64_t)(intptr_t)j);
+  jc_thread_worker_exit();
+  jc_safepoint_unregister_current();
+  return NULL;
+}
+
+static int32_t stream_spawn_worker(pthread_t *tid, void *(*fn)(void *), void *arg) {
+#ifndef JC_NO_GC
+  return GC_pthread_create(tid, NULL, fn, arg);
+#else
+  return pthread_create(tid, NULL, fn, arg);
+#endif
+}
+static void stream_join_worker(pthread_t tid) {
+#ifndef JC_NO_GC
+  GC_pthread_join(tid, NULL);
+#else
+  pthread_join(tid, NULL);
+#endif
+}
+
+static int32_t stream_ops_parallel_safe(jc_stream *s) {
+  for (int32_t i = 0; i < s->nops; i++) {
+    int32_t k = s->ops[i].kind;
+    if (k != JC_OP_MAP && k != JC_OP_FILTER && k != JC_OP_PEEK &&
+        k != JC_OP_FLATMAP && k != JC_OP_BOXED && k != JC_OP_CONVERT) return 0;
   }
   return 1;
 }
 
-int32_t jc_stream_noneMatch(int64_t o, int64_t pred) { return jc_stream_anyMatch(o, pred) == 0; }
+static int64_t stream_source_len(jc_stream *s, int32_t *known) {
+  *known = 1;
+  switch (s->source) {
+    case JC_SRC_LIST: return ((jc_list *)(intptr_t)s->src_a)->size;
+    case JC_SRC_ARRAY: return ((jc_array *)(intptr_t)s->src_a)->length;
+    case JC_SRC_RANGE_I:
+    case JC_SRC_RANGE_L: return s->src_b;
+    default: *known = 0; return 0;
+  }
+}
+
+static int64_t spliterator_trySplit_kind(int64_t spl, int32_t kind);
+static int64_t spliterator_estimate_kind(int64_t spl, int32_t kind);
+
+static int32_t stream_parallel_setup(jc_stream *s, stream_job **out_jobs) {
+  *out_jobs = NULL;
+  if (!s->parallel || !stream_ops_parallel_safe(s)) return 0;
+  int32_t maxc = 4;
+  if (s->source == JC_SRC_LIST || s->source == JC_SRC_ARRAY ||
+      s->source == JC_SRC_RANGE_I || s->source == JC_SRC_RANGE_L) {
+    int32_t known = 0;
+    int64_t len = stream_source_len(s, &known);
+    if (!known || len < 2) return 0;
+    int32_t n = len < maxc ? (int32_t)len : maxc;
+    stream_job *jobs = (stream_job *)GC_MALLOC(sizeof(stream_job) * (size_t)n);
+    memset(jobs, 0, sizeof(stream_job) * (size_t)n);
+    for (int32_t i = 0; i < n; i++) {
+      jobs[i].s = s;
+      jobs[i].start = (len * i) / n;
+      jobs[i].end = (len * (i + 1)) / n;
+    }
+    *out_jobs = jobs;
+    return n;
+  }
+  if (s->source == JC_SRC_SPLITERATOR) {
+    int64_t spls[8];
+    int32_t count = 1;
+    spls[0] = s->src_a;
+    for (int32_t pass = 0; pass < 2 && count < maxc; pass++) {
+      int64_t next[8];
+      int32_t nc = 0;
+      int32_t progress = 0;
+      for (int32_t i = 0; i < count; i++) {
+        if (nc + 1 < maxc) {
+          int64_t sub = spliterator_trySplit_kind(spls[i], s->elem_kind);
+          if (sub != 0) {
+            next[nc++] = sub;
+            next[nc++] = spls[i];
+            progress = 1;
+            continue;
+          }
+        }
+        next[nc++] = spls[i];
+      }
+      count = nc;
+      for (int32_t i = 0; i < count; i++) spls[i] = next[i];
+      if (!progress) break;
+    }
+    if (count < 2) return 0;
+    stream_job *jobs = (stream_job *)GC_MALLOC(sizeof(stream_job) * (size_t)count);
+    memset(jobs, 0, sizeof(stream_job) * (size_t)count);
+    for (int32_t i = 0; i < count; i++) {
+      jobs[i].s = s;
+      jobs[i].has_spl = 1;
+      jobs[i].spl = spls[i];
+    }
+    *out_jobs = jobs;
+    return count;
+  }
+  return 0;
+}
+
+static void stream_exec_jobs(stream_job *jobs, int32_t n) {
+  pthread_t tids[8];
+  int32_t spawned[8];
+  for (int32_t i = 0; i < n; i++) {
+    jobs[i].error = 0;
+    jobs[i].spawned = 0;
+    spawned[i] = 0;
+    if (i < 8 && stream_spawn_worker(&tids[i], stream_worker_main, &jobs[i]) == 0) {
+      spawned[i] = 1;
+      jobs[i].spawned = 1;
+    } else {
+      jobs[i].error = jc_catch_call1(stream_worker_thunk, (int64_t)(intptr_t)&jobs[i]);
+    }
+  }
+  for (int32_t i = 0; i < n; i++) {
+    if (spawned[i]) stream_join_worker(tids[i]);
+  }
+  for (int32_t i = 0; i < n; i++) {
+    if (jobs[i].error != 0) jc_throw(jobs[i].error);
+  }
+}
+
+static int32_t stream_try_parallel_list(jc_stream *s, int64_t *out_list) {
+  stream_job *jobs = NULL;
+  int32_t n = stream_parallel_setup(s, &jobs);
+  if (n < 2) return 0;
+  for (int32_t i = 0; i < n; i++) jobs[i].mode = SM_LIST;
+  stream_exec_jobs(jobs, n);
+  int64_t all = new_list_obj();
+  for (int32_t i = 0; i < n; i++) {
+    jc_list *part = (jc_list *)(intptr_t)jobs[i].out_list;
+    for (int32_t j = 0; part != NULL && j < part->size; j++) jc_list_add(all, part->elems[j]);
+  }
+  *out_list = all;
+  return 1;
+}
+
+/* ------------------------------------------------------------- terminals */
+
+static int64_t stream_raw_list(jc_stream *s, int64_t o) {
+  stream_check_terminal(s);
+  int64_t parallel_list = 0;
+  if (s != NULL && s->parallel && stream_try_parallel_list(s, &parallel_list)) return parallel_list;
+  return stream_drain_raw(o, 0, -1, 0, 0);
+}
+
+void jc_stream_forEach(int64_t o, int64_t cons) {
+  jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
+  if (cons == 0) jc_throw_null();
+  stream_job *jobs = NULL;
+  int32_t n = stream_parallel_setup(s, &jobs);
+  if (n >= 2) {
+    for (int32_t i = 0; i < n; i++) { jobs[i].mode = SM_FOREACH; jobs[i].fn = cons; }
+    stream_exec_jobs(jobs, n);
+    return;
+  }
+  jc_eval *ev = eval_build(s);
+  for (;;) {
+    int64_t v;
+    if (!eval_next(ev, &v)) break;
+    stream_call_consumer(s->kind, cons, v);
+  }
+}
+
+void jc_stream_forEachOrdered(int64_t o, int64_t cons) {
+  jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
+  if (cons == 0) jc_throw_null();
+  jc_eval *ev = eval_build(s);
+  for (;;) {
+    int64_t v;
+    if (!eval_next(ev, &v)) break;
+    stream_call_consumer(s->kind, cons, v);
+  }
+}
+
+int64_t jc_stream_count(int64_t o) {
+  jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
+  stream_job *jobs = NULL;
+  int32_t n = stream_parallel_setup(s, &jobs);
+  if (n >= 2) {
+    for (int32_t i = 0; i < n; i++) jobs[i].mode = SM_COUNT;
+    stream_exec_jobs(jobs, n);
+    int64_t total = 0;
+    for (int32_t i = 0; i < n; i++) total += jobs[i].out;
+    return total;
+  }
+  jc_eval *ev = eval_build(s);
+  int64_t count = 0;
+  for (;;) {
+    int64_t v;
+    if (!eval_next(ev, &v)) break;
+    count++;
+  }
+  return count;
+}
+
+int64_t jc_stream_reduce(int64_t o, int64_t identity, int64_t fn) {
+  jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
+  if (fn == 0) jc_throw_null();
+  stream_job *jobs = NULL;
+  int32_t n = stream_parallel_setup(s, &jobs);
+  if (n >= 2) {
+    for (int32_t i = 0; i < n; i++) { jobs[i].mode = SM_REDUCE_ID; jobs[i].identity = identity; jobs[i].fn = fn; }
+    stream_exec_jobs(jobs, n);
+    int64_t acc = identity;
+    for (int32_t i = 0; i < n; i++) acc = stream_reduce_step(s->kind, fn, acc, jobs[i].out);
+    return acc;
+  }
+  jc_eval *ev = eval_build(s);
+  int64_t acc = identity;
+  for (;;) {
+    int64_t v;
+    if (!eval_next(ev, &v)) break;
+    acc = stream_reduce_step(s->kind, fn, acc, v);
+  }
+  return acc;
+}
+int32_t jc_intstream_reduce(int64_t o, int32_t identity, int64_t fn) {
+  return (int32_t)jc_stream_reduce(o, (int64_t)identity, fn);
+}
+int64_t jc_longstream_reduce(int64_t o, int64_t identity, int64_t fn) {
+  return jc_stream_reduce(o, identity, fn);
+}
+int64_t jc_doublestream_reduce(int64_t o, int64_t identity, int64_t fn) {
+  return jc_stream_reduce(o, identity, fn);
+}
+
+int64_t jc_stream_reduce_opt(int64_t o, int64_t fn) {
+  jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
+  if (fn == 0) jc_throw_null();
+  stream_job *jobs = NULL;
+  int32_t n = stream_parallel_setup(s, &jobs);
+  if (n >= 2) {
+    for (int32_t i = 0; i < n; i++) { jobs[i].mode = SM_REDUCE_OPT; jobs[i].fn = fn; }
+    stream_exec_jobs(jobs, n);
+    int32_t has = 0; int64_t acc = 0;
+    for (int32_t i = 0; i < n; i++) {
+      if (!jobs[i].has) continue;
+      if (!has) { acc = jobs[i].out; has = 1; }
+      else acc = stream_reduce_step(s->kind, fn, acc, jobs[i].out);
+    }
+    return has ? jc_optional_of(acc) : jc_optional_empty();
+  }
+  jc_eval *ev = eval_build(s);
+  int32_t has = 0; int64_t acc = 0;
+  for (;;) {
+    int64_t v;
+    if (!eval_next(ev, &v)) break;
+    if (!has) { acc = v; has = 1; }
+    else acc = stream_reduce_step(s->kind, fn, acc, v);
+  }
+  return has ? jc_optional_of(acc) : jc_optional_empty();
+}
+int64_t jc_intstream_reduce_opt(int64_t o, int64_t fn) {
+  jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
+  if (fn == 0) jc_throw_null();
+  jc_eval *ev = eval_build(s);
+  int32_t has = 0; int32_t acc = 0;
+  for (;;) {
+    int64_t v;
+    if (!eval_next(ev, &v)) break;
+    if (!has) { acc = (int32_t)v; has = 1; }
+    else acc = (int32_t)stream_reduce_step(JC_SK_INT, fn, acc, v);
+  }
+  return optional_int_new(acc, has);
+}
+int64_t jc_longstream_reduce_opt(int64_t o, int64_t fn) {
+  jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
+  if (fn == 0) jc_throw_null();
+  jc_eval *ev = eval_build(s);
+  int32_t has = 0; int64_t acc = 0;
+  for (;;) {
+    int64_t v;
+    if (!eval_next(ev, &v)) break;
+    if (!has) { acc = v; has = 1; }
+    else acc = stream_reduce_step(JC_SK_LONG, fn, acc, v);
+  }
+  return optional_long_new(acc, has);
+}
+int64_t jc_doublestream_reduce_opt(int64_t o, int64_t fn) {
+  jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
+  if (fn == 0) jc_throw_null();
+  jc_eval *ev = eval_build(s);
+  int32_t has = 0; int64_t acc = 0;
+  for (;;) {
+    int64_t v;
+    if (!eval_next(ev, &v)) break;
+    if (!has) { acc = v; has = 1; }
+    else acc = stream_reduce_step(JC_SK_DOUBLE, fn, acc, v);
+  }
+  return optional_double_new(acc, has);
+}
+
+int64_t jc_stream_reduce3(int64_t o, int64_t identity, int64_t acc_fn, int64_t comb_fn) {
+  jc_stream *s = stream_of(o);
+  if (acc_fn == 0 || comb_fn == 0) jc_throw_null();
+  int64_t list = stream_raw_list(s, o);
+  jc_list *l = (jc_list *)(intptr_t)list;
+  int64_t acc = identity;
+  for (int32_t i = 0; i < l->size; i++) {
+    acc = stream_merge_apply(acc_fn, acc, l->elems[i]);
+  }
+  return acc;
+}
+
+int64_t jc_stream_collect(int64_t o, int64_t coll) {
+  jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
+  jc_collector *c = (jc_collector *)(intptr_t)collector_of(coll);
+  stream_job *jobs = NULL;
+  int32_t n = stream_parallel_setup(s, &jobs);
+  if (n >= 2) {
+    for (int32_t i = 0; i < n; i++) { jobs[i].mode = SM_COLLECT; jobs[i].fn = (int64_t)(intptr_t)c; }
+    stream_exec_jobs(jobs, n);
+    jc_collect_state *acc = (jc_collect_state *)(intptr_t)jobs[0].state;
+    for (int32_t i = 1; i < n; i++) {
+      collect_state_combine_into(acc, (jc_collect_state *)(intptr_t)jobs[i].state);
+    }
+    return collector_finish(acc);
+  }
+  jc_collect_state *st = collect_state_new(c);
+  jc_eval *ev = eval_build(s);
+  for (;;) {
+    int64_t v;
+    if (!eval_next(ev, &v)) break;
+    collector_feed(st, stream_convert_raw(s->kind, JC_SK_OBJ, v));
+  }
+  return collector_finish(st);
+}
+
+int64_t jc_stream_collect3(int64_t o, int64_t supplier, int64_t acc_fn, int64_t comb_fn) {
+  jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
+  if (supplier == 0 || acc_fn == 0 || comb_fn == 0) jc_throw_null();
+  stream_job *jobs = NULL;
+  int32_t n = stream_parallel_setup(s, &jobs);
+  if (n >= 2) {
+    for (int32_t i = 0; i < n; i++) {
+      jobs[i].mode = SM_COLLECT3;
+      jobs[i].identity = supplier;
+      jobs[i].fn = acc_fn;
+      jobs[i].arg2 = comb_fn;
+    }
+    stream_exec_jobs(jobs, n);
+    int64_t acc = jobs[0].out;
+    for (int32_t i = 1; i < n; i++) stream_biaccept(comb_fn, acc, jobs[i].out);
+    return acc;
+  }
+  int64_t container = stream_call_supplier(JC_SK_OBJ, supplier);
+  if (container == 0) jc_throw_null();
+  jc_eval *ev = eval_build(s);
+  for (;;) {
+    int64_t v;
+    if (!eval_next(ev, &v)) break;
+    stream_collect3_acc(s->kind, acc_fn, container, v);
+  }
+  return container;
+}
+
+int32_t jc_stream_anyMatch(int64_t o, int64_t pred) {
+  jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
+  if (pred == 0) jc_throw_null();
+  jc_eval *ev = eval_build(s);
+  for (;;) {
+    int64_t v;
+    if (!eval_next(ev, &v)) break;
+    if (stream_call_pred(s->kind, pred, v)) return 1;
+  }
+  return 0;
+}
+int32_t jc_stream_allMatch(int64_t o, int64_t pred) {
+  jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
+  if (pred == 0) jc_throw_null();
+  jc_eval *ev = eval_build(s);
+  for (;;) {
+    int64_t v;
+    if (!eval_next(ev, &v)) break;
+    if (!stream_call_pred(s->kind, pred, v)) return 0;
+  }
+  return 1;
+}
+int32_t jc_stream_noneMatch(int64_t o, int64_t pred) {
+  jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
+  if (pred == 0) jc_throw_null();
+  jc_eval *ev = eval_build(s);
+  for (;;) {
+    int64_t v;
+    if (!eval_next(ev, &v)) break;
+    if (stream_call_pred(s->kind, pred, v)) return 0;
+  }
+  return 1;
+}
 
 int64_t jc_stream_findFirst(int64_t o) {
-  jc_list *l = stream_list(o);
-  return l->size == 0 ? jc_optional_empty() : jc_optional_of(l->elems[0]);
+  jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
+  jc_eval *ev = eval_build(s);
+  int64_t v;
+  if (!eval_next(ev, &v)) return jc_optional_empty();
+  return jc_optional_of(v);
+}
+int64_t jc_intstream_findFirst(int64_t o) {
+  jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
+  jc_eval *ev = eval_build(s);
+  int64_t v;
+  if (!eval_next(ev, &v)) return optional_int_new(0, 0);
+  return optional_int_new((int32_t)v, 1);
+}
+int64_t jc_longstream_findFirst(int64_t o) {
+  jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
+  jc_eval *ev = eval_build(s);
+  int64_t v;
+  if (!eval_next(ev, &v)) return optional_long_new(0, 0);
+  return optional_long_new(v, 1);
+}
+int64_t jc_doublestream_findFirst(int64_t o) {
+  jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
+  jc_eval *ev = eval_build(s);
+  int64_t v;
+  if (!eval_next(ev, &v)) return optional_double_new(0, 0);
+  return optional_double_new(v, 1);
+}
+
+int64_t jc_stream_min_cmp(int64_t o, int64_t cmp) {
+  jc_stream *s = stream_of(o);
+  if (cmp == 0) jc_throw_null();
+  int64_t list = stream_raw_list(s, o);
+  jc_list *l = (jc_list *)(intptr_t)list;
+  if (l->size == 0) return jc_optional_empty();
+  int64_t best = l->elems[0];
+  for (int32_t i = 1; i < l->size; i++) {
+    if (stream_cmp_call(cmp, l->elems[i], best) < 0) best = l->elems[i];
+  }
+  return jc_optional_of(best);
+}
+int64_t jc_stream_max_cmp(int64_t o, int64_t cmp) {
+  jc_stream *s = stream_of(o);
+  if (cmp == 0) jc_throw_null();
+  int64_t list = stream_raw_list(s, o);
+  jc_list *l = (jc_list *)(intptr_t)list;
+  if (l->size == 0) return jc_optional_empty();
+  int64_t best = l->elems[0];
+  for (int32_t i = 1; i < l->size; i++) {
+    if (stream_cmp_call(cmp, l->elems[i], best) > 0) best = l->elems[i];
+  }
+  return jc_optional_of(best);
+}
+
+int64_t jc_intstream_minopt(int64_t o) {
+  jc_stream *s = stream_of(o);
+  int64_t list = stream_raw_list(s, o);
+  jc_list *l = (jc_list *)(intptr_t)list;
+  if (l->size == 0) return optional_int_new(0, 0);
+  int32_t best = (int32_t)l->elems[0];
+  for (int32_t i = 1; i < l->size; i++) { int32_t v = (int32_t)l->elems[i]; if (v < best) best = v; }
+  return optional_int_new(best, 1);
+}
+int64_t jc_intstream_maxopt(int64_t o) {
+  jc_stream *s = stream_of(o);
+  int64_t list = stream_raw_list(s, o);
+  jc_list *l = (jc_list *)(intptr_t)list;
+  if (l->size == 0) return optional_int_new(0, 0);
+  int32_t best = (int32_t)l->elems[0];
+  for (int32_t i = 1; i < l->size; i++) { int32_t v = (int32_t)l->elems[i]; if (v > best) best = v; }
+  return optional_int_new(best, 1);
+}
+int64_t jc_longstream_minopt(int64_t o) {
+  jc_stream *s = stream_of(o);
+  int64_t list = stream_raw_list(s, o);
+  jc_list *l = (jc_list *)(intptr_t)list;
+  if (l->size == 0) return optional_long_new(0, 0);
+  int64_t best = l->elems[0];
+  for (int32_t i = 1; i < l->size; i++) if (l->elems[i] < best) best = l->elems[i];
+  return optional_long_new(best, 1);
+}
+int64_t jc_longstream_maxopt(int64_t o) {
+  jc_stream *s = stream_of(o);
+  int64_t list = stream_raw_list(s, o);
+  jc_list *l = (jc_list *)(intptr_t)list;
+  if (l->size == 0) return optional_long_new(0, 0);
+  int64_t best = l->elems[0];
+  for (int32_t i = 1; i < l->size; i++) if (l->elems[i] > best) best = l->elems[i];
+  return optional_long_new(best, 1);
+}
+int64_t jc_doublestream_minopt(int64_t o) {
+  jc_stream *s = stream_of(o);
+  int64_t list = stream_raw_list(s, o);
+  jc_list *l = (jc_list *)(intptr_t)list;
+  if (l->size == 0) return optional_double_new(0, 0);
+  int64_t best = l->elems[0];
+  for (int32_t i = 1; i < l->size; i++) if (stream_cmp_raw(JC_SK_DOUBLE, l->elems[i], best) < 0) best = l->elems[i];
+  return optional_double_new(best, 1);
+}
+int64_t jc_doublestream_maxopt(int64_t o) {
+  jc_stream *s = stream_of(o);
+  int64_t list = stream_raw_list(s, o);
+  jc_list *l = (jc_list *)(intptr_t)list;
+  if (l->size == 0) return optional_double_new(0, 0);
+  int64_t best = l->elems[0];
+  for (int32_t i = 1; i < l->size; i++) if (stream_cmp_raw(JC_SK_DOUBLE, l->elems[i], best) > 0) best = l->elems[i];
+  return optional_double_new(best, 1);
+}
+
+int32_t jc_intstream_sum(int64_t o) {
+  jc_stream *s = stream_of(o);
+  int64_t list = stream_raw_list(s, o);
+  jc_list *l = (jc_list *)(intptr_t)list;
+  uint32_t acc = 0;
+  for (int32_t i = 0; i < l->size; i++) acc += (uint32_t)(int32_t)l->elems[i];
+  return (int32_t)acc;
+}
+int64_t jc_longstream_sum(int64_t o) {
+  jc_stream *s = stream_of(o);
+  int64_t list = stream_raw_list(s, o);
+  jc_list *l = (jc_list *)(intptr_t)list;
+  uint64_t acc = 0;
+  for (int32_t i = 0; i < l->size; i++) acc += (uint64_t)l->elems[i];
+  return (int64_t)acc;
+}
+int64_t jc_doublestream_sum(int64_t o) {
+  jc_stream *s = stream_of(o);
+  int64_t list = stream_raw_list(s, o);
+  jc_list *l = (jc_list *)(intptr_t)list;
+  double acc = 0.0;
+  for (int32_t i = 0; i < l->size; i++) acc += d_of_bits(l->elems[i]);
+  return bits_of_d(acc);
+}
+
+int64_t jc_stream_average(int64_t o) {
+  jc_stream *s = stream_of(o);
+  int64_t list = stream_raw_list(s, o);
+  jc_list *l = (jc_list *)(intptr_t)list;
+  if (l->size == 0) return optional_double_new(0, 0);
+  double sum = 0.0;
+  if (s->kind == JC_SK_INT) {
+    for (int32_t i = 0; i < l->size; i++) sum += (double)(int32_t)l->elems[i];
+  } else if (s->kind == JC_SK_LONG) {
+    for (int32_t i = 0; i < l->size; i++) sum += (double)l->elems[i];
+  } else {
+    for (int32_t i = 0; i < l->size; i++) sum += d_of_bits(l->elems[i]);
+  }
+  return optional_double_new(bits_of_d(sum / (double)l->size), 1);
+}
+
+int64_t jc_stream_summaryStatistics(int64_t o) {
+  jc_stream *s = stream_of(o);
+  int64_t list = stream_raw_list(s, o);
+  jc_list *l = (jc_list *)(intptr_t)list;
+  if (s->kind == JC_SK_INT) {
+    int64_t st = jc_intstats_new();
+    for (int32_t i = 0; i < l->size; i++) jc_intstats_accept(st, (int32_t)l->elems[i]);
+    return st;
+  }
+  if (s->kind == JC_SK_LONG) {
+    int64_t st = jc_longstats_new();
+    for (int32_t i = 0; i < l->size; i++) jc_longstats_accept(st, l->elems[i]);
+    return st;
+  }
+  int64_t st = jc_doublestats_new();
+  for (int32_t i = 0; i < l->size; i++) jc_doublestats_accept(st, l->elems[i]);
+  return st;
 }
 
 int64_t jc_stream_toArray(int64_t o) {
-  jc_list *l = stream_list(o);
+  jc_stream *s = stream_of(o);
+  int64_t list = stream_raw_list(s, o);
+  jc_list *l = (jc_list *)(intptr_t)list;
   jc_array *a = (jc_array *)jc_newarray(jc_class_for_name("[Ljava/lang/Object;"), l->size, 8);
   if (l->size) memcpy(a->data, l->elems, sizeof(int64_t) * (size_t)l->size);
   return (int64_t)(intptr_t)a;
 }
-
 int64_t jc_stream_toArray_fill(int64_t o, int64_t arr) {
   if (arr == 0) return jc_stream_toArray(o);
-  return jc_list_to_array(stream_of(o)->list, arr);
-}
-
-int64_t jc_stream_mapToInt(int64_t o, int64_t fn) {
   jc_stream *s = stream_of(o);
-  int64_t out = new_list_obj();
-  void *call = stream_iface(fn, "java/util/function/ToIntFunction", "applyAsInt", "(Ljava/lang/Object;)I");
-  jc_list *l = (jc_list *)(intptr_t)s->list;
-  for (int32_t i = 0; i < l->size; i++) {
-    int32_t v = ((int32_t (*)(int64_t, int64_t))call)(fn, l->elems[i]);
-    jc_list_add(out, jc_box(g_integer, v));
-  }
-  return jc_stream_new(out, 1);
+  int64_t list = stream_raw_list(s, o);
+  return jc_list_to_array(list, arr);
 }
-
-int64_t jc_intstream_range(int32_t from, int32_t to, int32_t closed) {
-  int64_t list = new_list_obj();
-  for (int64_t v = from; closed ? v <= (int64_t)to : v < (int64_t)to; v++) {
-    jc_list_add(list, jc_box(g_integer, (int32_t)v));
-  }
-  return jc_stream_new(list, 1);
-}
-
-int64_t jc_intstream_map(int64_t o, int64_t fn) {
+int64_t jc_stream_toArray_gen(int64_t o, int64_t intfn) {
+  if (intfn == 0) jc_throw_null();
   jc_stream *s = stream_of(o);
-  int64_t out = new_list_obj();
-  void *call = stream_iface(fn, "java/util/function/IntUnaryOperator", "applyAsInt", "(I)I");
-  jc_list *l = (jc_list *)(intptr_t)s->list;
-  for (int32_t i = 0; i < l->size; i++) {
-    int32_t v = ((int32_t (*)(int64_t, int32_t))call)(fn, (int32_t)jc_unbox(l->elems[i]));
-    jc_list_add(out, jc_box(g_integer, v));
+  int64_t list = stream_raw_list(s, o);
+  jc_list *l = (jc_list *)(intptr_t)list;
+  void *p = stream_iface(intfn, "java/util/function/IntFunction", "apply", "(I)Ljava/lang/Object;");
+  int64_t arr = ((int64_t (*)(int64_t, int32_t))p)(intfn, l->size);
+  if (arr == 0) jc_throw_null();
+  jc_array *a = (jc_array *)(intptr_t)arr;
+  int32_t n = l->size < a->length ? l->size : a->length;
+  int64_t *elems = (int64_t *)a->data;
+  for (int32_t i = 0; i < n; i++) elems[i] = l->elems[i];
+  return arr;
+}
+int64_t jc_stream_toList(int64_t o) {
+  jc_stream *s = stream_of(o);
+  int64_t list = stream_raw_list(s, o);
+  return jc_collections_unmodifiable_list(list);
+}
+int64_t jc_intstream_toArray(int64_t o) {
+  jc_stream *s = stream_of(o);
+  int64_t list = stream_raw_list(s, o);
+  jc_list *l = (jc_list *)(intptr_t)list;
+  jc_array *a = (jc_array *)jc_newarray(jc_class_for_name("[I"), l->size, 4);
+  int32_t *data = (int32_t *)a->data;
+  for (int32_t i = 0; i < l->size; i++) data[i] = (int32_t)l->elems[i];
+  return (int64_t)(intptr_t)a;
+}
+int64_t jc_longstream_toArray(int64_t o) {
+  jc_stream *s = stream_of(o);
+  int64_t list = stream_raw_list(s, o);
+  jc_list *l = (jc_list *)(intptr_t)list;
+  jc_array *a = (jc_array *)jc_newarray(jc_class_for_name("[J"), l->size, 8);
+  int64_t *data = (int64_t *)a->data;
+  for (int32_t i = 0; i < l->size; i++) data[i] = l->elems[i];
+  return (int64_t)(intptr_t)a;
+}
+int64_t jc_doublestream_toArray(int64_t o) {
+  jc_stream *s = stream_of(o);
+  int64_t list = stream_raw_list(s, o);
+  jc_list *l = (jc_list *)(intptr_t)list;
+  jc_array *a = (jc_array *)jc_newarray(jc_class_for_name("[D"), l->size, 8);
+  int64_t *data = (int64_t *)a->data;
+  for (int32_t i = 0; i < l->size; i++) data[i] = l->elems[i];
+  return (int64_t)(intptr_t)a;
+}
+int64_t jc_intstream_boxed(int64_t o) { return jc_stream_boxed(o); }
+
+int64_t jc_stream_onClose(int64_t o, int64_t runnable) {
+  jc_stream *s = stream_of(o);
+  stream_check_link(s);
+  if (runnable == 0) jc_throw_null();
+  jc_stream *root = stream_root(s);
+  if (root->close_handlers == 0) root->close_handlers = new_list_obj();
+  jc_list_add(root->close_handlers, runnable);
+  return o;
+}
+void jc_stream_close(int64_t o) {
+  jc_stream *s = stream_of(o);
+  jc_stream *root = stream_root(s);
+  s->consumed = 1;
+  if (root == s) s->source_closed = 1;
+  if (root->close_handlers == 0) return;
+  jc_list *l = (jc_list *)(intptr_t)root->close_handlers;
+  for (int32_t i = l->size - 1; i >= 0; i--) {
+    int64_t runnable = l->elems[i];
+    void *p = stream_iface(runnable, "java/lang/Runnable", "run", "()V");
+    ((void (*)(int64_t))p)(runnable);
   }
-  return jc_stream_new(out, 1);
+  l->size = 0;
 }
 
-static int64_t optional_int_new(int32_t v, int32_t present) {
-  jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/util/OptionalInt"));
-  *(int32_t *)((char *)o + 8) = v;
-  *(int32_t *)((char *)o + 16) = present;
+/* ----------------------------------------------------------- spliterators */
+
+#define JC_SPLIT_LIST 0
+#define JC_SPLIT_ARRAY 1
+#define JC_SPLIT_ITER 2
+
+typedef struct jc_spliterator {
+  int32_t kind;
+  int32_t chars;
+  int32_t mode;
+  int32_t _pad;
+  int64_t size;
+  int64_t source;
+  int64_t pos;
+  int64_t end;
+  int64_t cmp;
+  int64_t sink;
+} jc_spliterator;
+
+static int32_t is_our_spliterator(int64_t o) {
+  if (o == 0) return 0;
+  jc_class *k = jc_class_of(o);
+  return k != NULL && strcmp(k->name, "jc/SpliteratorImpl") == 0;
+}
+
+static jc_spliterator *spliterator_of(int64_t o) {
+  if (o == 0) jc_throw_null();
+  jc_spliterator *sp = *(jc_spliterator **)((char *)(intptr_t)o + 8);
+  if (sp == NULL) jc_throw_null();
+  return sp;
+}
+
+static int64_t spliterator_new_obj(int32_t kind, int64_t source, int64_t pos, int64_t end,
+                                    int32_t chars, int32_t mode, int64_t cmp) {
+  jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("jc/SpliteratorImpl"));
+  jc_spliterator *sp = (jc_spliterator *)GC_MALLOC(sizeof(jc_spliterator));
+  memset(sp, 0, sizeof *sp);
+  sp->kind = kind;
+  sp->chars = chars;
+  sp->mode = mode;
+  sp->source = source;
+  sp->pos = pos;
+  sp->end = end;
+  sp->size = end >= pos ? end - pos : 0;
+  sp->cmp = cmp;
+  *(jc_spliterator **)((char *)o + 8) = sp;
   return (int64_t)(intptr_t)o;
 }
 
-int32_t jc_optint_isPresent(int64_t o) {
+static int32_t spliterator_has_next_any(int64_t iter) {
+  if (iter == 0) jc_throw_null();
+  void *p = jc_itab_lookup(jc_class_of(iter), jc_class_for_name("java/util/Iterator"),
+                           "hasNext", "()Z");
+  return ((int32_t (*)(int64_t))p)(iter);
+}
+
+static int64_t spliterator_iter_next_obj(int64_t iter) {
+  void *p = jc_itab_lookup(jc_class_of(iter), jc_class_for_name("java/util/Iterator"),
+                           "next", "()Ljava/lang/Object;");
+  return ((int64_t (*)(int64_t))p)(iter);
+}
+
+static int32_t spliterator_iter_next_int(int64_t iter) {
+  void *p = jc_itab_lookup(jc_class_of(iter), jc_class_for_name("java/util/PrimitiveIterator$OfInt"),
+                           "nextInt", "()I");
+  return ((int32_t (*)(int64_t))p)(iter);
+}
+static int64_t spliterator_iter_next_long(int64_t iter) {
+  void *p = jc_itab_lookup(jc_class_of(iter), jc_class_for_name("java/util/PrimitiveIterator$OfLong"),
+                           "nextLong", "()J");
+  return ((int64_t (*)(int64_t))p)(iter);
+}
+static int64_t spliterator_iter_next_double(int64_t iter) {
+  void *p = jc_itab_lookup(jc_class_of(iter), jc_class_for_name("java/util/PrimitiveIterator$OfDouble"),
+                           "nextDouble", "()D");
+  return ((int64_t (*)(int64_t))p)(iter);
+}
+
+static int32_t spliterator_next_own(jc_spliterator *sp, int64_t *out) {
+  if (sp->mode == JC_SPLIT_LIST) {
+    if (sp->pos >= sp->end) return 0;
+    jc_list *l = (jc_list *)(intptr_t)sp->source;
+    *out = l->elems[sp->pos++];
+    if (sp->size > 0) sp->size--;
+    return 1;
+  }
+  if (sp->mode == JC_SPLIT_ARRAY) {
+    if (sp->pos >= sp->end) return 0;
+    jc_array *a = (jc_array *)(intptr_t)sp->source;
+    char *p = a->data + (size_t)sp->pos * (size_t)a->elem_size;
+    switch (sp->kind) {
+      case JC_SK_INT: *out = (int64_t)*(int32_t *)p; break;
+      case JC_SK_LONG: *out = *(int64_t *)p; break;
+      case JC_SK_DOUBLE: *out = *(int64_t *)p; break;
+      default: *out = *(int64_t *)p; break;
+    }
+    sp->pos++;
+    if (sp->size > 0) sp->size--;
+    return 1;
+  }
+  if (sp->size == 0) return 0;
+  if (!spliterator_has_next_any(sp->source)) return 0;
+  if (sp->kind == JC_SK_OBJ) *out = spliterator_iter_next_obj(sp->source);
+  else if (sp->kind == JC_SK_INT) *out = (int64_t)spliterator_iter_next_int(sp->source);
+  else if (sp->kind == JC_SK_LONG) *out = spliterator_iter_next_long(sp->source);
+  else *out = spliterator_iter_next_double(sp->source);
+  if (sp->size > 0) sp->size--;
+  return 1;
+}
+
+static int64_t spliterator_sink_new(int32_t kind) {
+  jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("jc/SpliteratorSink"));
+  jc_spliterator *s = (jc_spliterator *)GC_MALLOC(sizeof(jc_spliterator));
+  memset(s, 0, sizeof *s);
+  s->kind = kind;
+  *(jc_spliterator **)((char *)o + 8) = s;
+  return (int64_t)(intptr_t)o;
+}
+
+static int32_t spliterator_user_pull(int64_t spl, int32_t kind, int64_t *out) {
+  int64_t sink = spliterator_sink_new(kind);
+  int32_t got;
+  jc_spliterator *ss = spliterator_of(sink);
+  if (kind == JC_SK_OBJ) {
+    void *p = jc_itab_lookup(jc_class_of(spl), jc_class_for_name("java/util/Spliterator"),
+                             "tryAdvance", "(Ljava/util/function/Consumer;)Z");
+    got = ((int32_t (*)(int64_t, int64_t))p)(spl, sink);
+  } else if (kind == JC_SK_INT) {
+    void *p = jc_itab_lookup(jc_class_of(spl), jc_class_for_name("java/util/Spliterator$OfInt"),
+                             "tryAdvance", "(Ljava/util/function/IntConsumer;)Z");
+    got = ((int32_t (*)(int64_t, int64_t))p)(spl, sink);
+  } else if (kind == JC_SK_LONG) {
+    void *p = jc_itab_lookup(jc_class_of(spl), jc_class_for_name("java/util/Spliterator$OfLong"),
+                             "tryAdvance", "(Ljava/util/function/LongConsumer;)Z");
+    got = ((int32_t (*)(int64_t, int64_t))p)(spl, sink);
+  } else {
+    void *p = jc_itab_lookup(jc_class_of(spl), jc_class_for_name("java/util/Spliterator$OfDouble"),
+                             "tryAdvance", "(Ljava/util/function/DoubleConsumer;)Z");
+    got = ((int32_t (*)(int64_t, int64_t))p)(spl, sink);
+  }
+  if (!got) return 0;
+  *out = ss->source;
+  return 1;
+}
+
+static int32_t spliterator_pull_raw(int64_t spl, int32_t kind, int64_t *out) {
+  if (spl == 0) jc_throw_null();
+  if (is_our_spliterator(spl)) {
+    jc_spliterator *sp = spliterator_of(spl);
+    int64_t v;
+    if (!spliterator_next_own(sp, &v)) return 0;
+    *out = stream_convert_raw(sp->kind, kind, v);
+    return 1;
+  }
+  return spliterator_user_pull(spl, kind, out);
+}
+
+static int32_t jc_spliter_iter_has_next(jc_iter *it) {
+  if (!it->hasCache) {
+    int64_t v = 0;
+    if (!spliterator_pull_raw(it->owner, it->iter_kind, &v)) {
+      it->hasCache = 0;
+      return 0;
+    }
+    it->cache = v;
+    it->hasCache = 1;
+  }
+  return 1;
+}
+
+static int64_t jc_spliter_iter_next_boxed(jc_iter *it) {
+  if (!jc_spliter_iter_has_next(it)) stream_throw_nse();
+  int64_t v = it->cache;
+  it->hasCache = 0;
+  return stream_box_raw(it->iter_kind, v);
+}
+
+int64_t jc_spliterator_sink_get(int64_t o) {
   if (o == 0) return 0;
-  return *(int32_t *)((char *)(intptr_t)o + 16) != 0;
+  jc_class *k = jc_class_of(o);
+  if (k == NULL || strcmp(k->name, "jc/SpliteratorSink") != 0) return 0;
+  jc_spliterator *s = *(jc_spliterator **)((char *)(intptr_t)o + 8);
+  return s ? s->source : 0;
+}
+void jc_spliterator_sink_accept_obj(int64_t o, int64_t v) {
+  jc_spliterator *s = *(jc_spliterator **)((char *)(intptr_t)o + 8);
+  if (s) { s->source = v; s->pos = 1; }
+}
+void jc_spliterator_sink_accept_int(int64_t o, int32_t v) {
+  jc_spliterator *s = *(jc_spliterator **)((char *)(intptr_t)o + 8);
+  if (s) { s->source = (int64_t)v; s->pos = 1; }
+}
+void jc_spliterator_sink_accept_long(int64_t o, int64_t v) {
+  jc_spliterator *s = *(jc_spliterator **)((char *)(intptr_t)o + 8);
+  if (s) { s->source = v; s->pos = 1; }
+}
+void jc_spliterator_sink_accept_double(int64_t o, int64_t v) {
+  jc_spliterator *s = *(jc_spliterator **)((char *)(intptr_t)o + 8);
+  if (s) { s->source = v; s->pos = 1; }
 }
 
-int32_t jc_optint_get(int64_t o) {
-  if (!jc_optint_isPresent(o)) {
-    jc_throw_class(jc_class_for_name("java/util/NoSuchElementException"), "No value present");
+static int64_t spliterator_trySplit_kind(int64_t spl, int32_t kind) {
+  if (spl == 0) jc_throw_null();
+  if (is_our_spliterator(spl)) {
+    jc_spliterator *sp = spliterator_of(spl);
+    if (sp->mode == JC_SPLIT_LIST || sp->mode == JC_SPLIT_ARRAY) {
+      if (sp->end - sp->pos <= 1) return 0;
+      int64_t mid = sp->pos + (sp->end - sp->pos) / 2;
+      int64_t sub = spliterator_new_obj(sp->kind, sp->source, sp->pos, mid, sp->chars, sp->mode, sp->cmp);
+      sp->pos = mid;
+      sp->size = sp->end - mid;
+      return sub;
+    }
+    if (sp->size == 1) return 0;
+    int64_t n = sp->size > 0 ? sp->size / 2 : 1024;
+    if (n > 1024) n = 1024;
+    if (n <= 0) return 0;
+    int64_t buf = new_list_obj();
+    for (int64_t i = 0; i < n; i++) {
+      int64_t v;
+      if (!spliterator_next_own(sp, &v)) break;
+      jc_list_add(buf, v);
+    }
+    int64_t got = ((jc_list *)(intptr_t)buf)->size;
+    if (got == 0) return 0;
+    return spliterator_new_obj(sp->kind, buf, 0, got, sp->chars, JC_SPLIT_LIST, sp->cmp);
   }
-  return *(int32_t *)((char *)(intptr_t)o + 8);
-}
-
-int32_t jc_optint_orElse(int64_t o, int32_t def) {
-  return jc_optint_isPresent(o) ? *(int32_t *)((char *)(intptr_t)o + 8) : def;
-}
-
-int64_t jc_intstream_maxopt(int64_t o) {
-  jc_list *l = stream_list(o);
-  if (l->size == 0) return optional_int_new(0, 0);
-  int32_t best = (int32_t)jc_unbox(l->elems[0]);
-  for (int32_t i = 1; i < l->size; i++) {
-    int32_t v = (int32_t)jc_unbox(l->elems[i]);
-    if (v > best) best = v;
+  void *p;
+  if (kind == JC_SK_INT) {
+    p = jc_itab_lookup(jc_class_of(spl), jc_class_for_name("java/util/Spliterator$OfInt"),
+                       "trySplit", "()Ljava/util/Spliterator$OfInt;");
+  } else if (kind == JC_SK_LONG) {
+    p = jc_itab_lookup(jc_class_of(spl), jc_class_for_name("java/util/Spliterator$OfLong"),
+                       "trySplit", "()Ljava/util/Spliterator$OfLong;");
+  } else if (kind == JC_SK_DOUBLE) {
+    p = jc_itab_lookup(jc_class_of(spl), jc_class_for_name("java/util/Spliterator$OfDouble"),
+                       "trySplit", "()Ljava/util/Spliterator$OfDouble;");
+  } else {
+    p = jc_itab_lookup(jc_class_of(spl), jc_class_for_name("java/util/Spliterator"),
+                       "trySplit", "()Ljava/util/Spliterator;");
   }
-  return optional_int_new(best, 1);
+  return ((int64_t (*)(int64_t))p)(spl);
 }
 
-int64_t jc_intstream_minopt(int64_t o) {
-  jc_list *l = stream_list(o);
-  if (l->size == 0) return optional_int_new(0, 0);
-  int32_t best = (int32_t)jc_unbox(l->elems[0]);
-  for (int32_t i = 1; i < l->size; i++) {
-    int32_t v = (int32_t)jc_unbox(l->elems[i]);
-    if (v < best) best = v;
+int64_t jc_spliterator_trySplit(int64_t o) { return spliterator_trySplit_kind(o, JC_SK_OBJ); }
+int64_t jc_spliterator_trySplit_int(int64_t o) { return spliterator_trySplit_kind(o, JC_SK_INT); }
+int64_t jc_spliterator_trySplit_long(int64_t o) { return spliterator_trySplit_kind(o, JC_SK_LONG); }
+int64_t jc_spliterator_trySplit_double(int64_t o) { return spliterator_trySplit_kind(o, JC_SK_DOUBLE); }
+
+static int64_t spliterator_estimate_kind(int64_t spl, int32_t kind) {
+  if (spl == 0) jc_throw_null();
+  if (is_our_spliterator(spl)) {
+    jc_spliterator *sp = spliterator_of(spl);
+    if (sp->size >= 0) return sp->size;
+    return 9223372036854775807LL;
   }
-  return optional_int_new(best, 1);
+  (void)kind;
+  void *p = jc_itab_lookup(jc_class_of(spl), jc_class_for_name("java/util/Spliterator"),
+                           "estimateSize", "()J");
+  return ((int64_t (*)(int64_t))p)(spl);
 }
+int64_t jc_spliterator_estimateSize(int64_t o) { return spliterator_estimate_kind(o, JC_SK_OBJ); }
 
-int32_t jc_intstream_sum(int64_t o) {
-  jc_list *l = stream_list(o);
-  uint32_t acc = 0;
-  for (int32_t i = 0; i < l->size; i++) acc += (uint32_t)(int32_t)jc_unbox(l->elems[i]);
-  return (int32_t)acc;
+int32_t jc_spliterator_characteristics(int64_t o) {
+  if (o == 0) jc_throw_null();
+  if (is_our_spliterator(o)) return spliterator_of(o)->chars;
+  void *p = jc_itab_lookup(jc_class_of(o), jc_class_for_name("java/util/Spliterator"),
+                           "characteristics", "()I");
+  return ((int32_t (*)(int64_t))p)(o);
 }
-
-int32_t jc_intstream_max(int64_t o) {
-  jc_list *l = stream_list(o);
-  if (l->size == 0) {
-    jc_throw_class(jc_class_for_name("java/util/NoSuchElementException"), "empty stream");
+int64_t jc_spliterator_getExactSizeIfKnown(int64_t o) {
+  if (o == 0) jc_throw_null();
+  if (is_our_spliterator(o)) {
+    jc_spliterator *sp = spliterator_of(o);
+    return (sp->chars & 64) ? sp->size : -1;
   }
-  int32_t best = (int32_t)jc_unbox(l->elems[0]);
-  for (int32_t i = 1; i < l->size; i++) {
-    int32_t v = (int32_t)jc_unbox(l->elems[i]);
-    if (v > best) best = v;
+  void *p = jc_itab_lookup_opt(jc_class_of(o), jc_class_for_name("java/util/Spliterator"),
+                               "getExactSizeIfKnown", "()J");
+  if (p != NULL) return ((int64_t (*)(int64_t))p)(o);
+  if (jc_spliterator_characteristics(o) & 64) return jc_spliterator_estimateSize(o);
+  return -1;
+}
+int32_t jc_spliterator_hasCharacteristics(int64_t o, int32_t mask) {
+  if (o == 0) jc_throw_null();
+  if (is_our_spliterator(o)) return (spliterator_of(o)->chars & mask) == mask;
+  void *p = jc_itab_lookup_opt(jc_class_of(o), jc_class_for_name("java/util/Spliterator"),
+                               "hasCharacteristics", "(I)Z");
+  if (p != NULL) return ((int32_t (*)(int64_t, int32_t))p)(o, mask);
+  return (jc_spliterator_characteristics(o) & mask) == mask;
+}
+int64_t jc_spliterator_getComparator(int64_t o) {
+  if (o == 0) jc_throw_null();
+  if (is_our_spliterator(o)) {
+    jc_spliterator *sp = spliterator_of(o);
+    if (!(sp->chars & 4)) jc_throw_class(jc_class_for_name("java/lang/IllegalStateException"), "not SORTED");
+    return sp->cmp;
   }
-  return best;
+  void *p = jc_itab_lookup_opt(jc_class_of(o), jc_class_for_name("java/util/Spliterator"),
+                               "getComparator", "()Ljava/util/Comparator;");
+  if (p != NULL) return ((int64_t (*)(int64_t))p)(o);
+  if (!(jc_spliterator_characteristics(o) & 4)) jc_throw_class(jc_class_for_name("java/lang/IllegalStateException"), "not SORTED");
+  return 0;
 }
 
-int32_t jc_intstream_min(int64_t o) {
-  jc_list *l = stream_list(o);
-  if (l->size == 0) {
-    jc_throw_class(jc_class_for_name("java/util/NoSuchElementException"), "empty stream");
+int32_t jc_spliterator_tryAdvance(int64_t o, int64_t cons) {
+  if (o == 0) jc_throw_null();
+  if (cons == 0) jc_throw_null();
+  if (is_our_spliterator(o)) {
+    int64_t v;
+    if (!spliterator_pull_raw(o, spliterator_of(o)->kind, &v)) return 0;
+    stream_call_consumer(JC_SK_OBJ, cons, stream_box_raw(spliterator_of(o)->kind, v));
+    return 1;
   }
-  int32_t best = (int32_t)jc_unbox(l->elems[0]);
-  for (int32_t i = 1; i < l->size; i++) {
-    int32_t v = (int32_t)jc_unbox(l->elems[i]);
-    if (v < best) best = v;
+  void *p = jc_itab_lookup(jc_class_of(o), jc_class_for_name("java/util/Spliterator"),
+                           "tryAdvance", "(Ljava/util/function/Consumer;)Z");
+  return ((int32_t (*)(int64_t, int64_t))p)(o, cons);
+}
+int32_t jc_spliterator_tryAdvance_int(int64_t o, int64_t cons) {
+  if (o == 0 || cons == 0) jc_throw_null();
+  if (is_our_spliterator(o)) {
+    int64_t v;
+    if (!spliterator_pull_raw(o, JC_SK_INT, &v)) return 0;
+    stream_call_consumer(JC_SK_INT, cons, v);
+    return 1;
   }
-  return best;
+  void *p = jc_itab_lookup(jc_class_of(o), jc_class_for_name("java/util/Spliterator$OfInt"),
+                           "tryAdvance", "(Ljava/util/function/IntConsumer;)Z");
+  return ((int32_t (*)(int64_t, int64_t))p)(o, cons);
+}
+int32_t jc_spliterator_tryAdvance_long(int64_t o, int64_t cons) {
+  if (o == 0 || cons == 0) jc_throw_null();
+  if (is_our_spliterator(o)) {
+    int64_t v;
+    if (!spliterator_pull_raw(o, JC_SK_LONG, &v)) return 0;
+    stream_call_consumer(JC_SK_LONG, cons, v);
+    return 1;
+  }
+  void *p = jc_itab_lookup(jc_class_of(o), jc_class_for_name("java/util/Spliterator$OfLong"),
+                           "tryAdvance", "(Ljava/util/function/LongConsumer;)Z");
+  return ((int32_t (*)(int64_t, int64_t))p)(o, cons);
+}
+int32_t jc_spliterator_tryAdvance_double(int64_t o, int64_t cons) {
+  if (o == 0 || cons == 0) jc_throw_null();
+  if (is_our_spliterator(o)) {
+    int64_t v;
+    if (!spliterator_pull_raw(o, JC_SK_DOUBLE, &v)) return 0;
+    stream_call_consumer(JC_SK_DOUBLE, cons, v);
+    return 1;
+  }
+  void *p = jc_itab_lookup(jc_class_of(o), jc_class_for_name("java/util/Spliterator$OfDouble"),
+                           "tryAdvance", "(Ljava/util/function/DoubleConsumer;)Z");
+  return ((int32_t (*)(int64_t, int64_t))p)(o, cons);
 }
 
-int64_t jc_intstream_boxed(int64_t o) { return jc_stream_new(stream_of(o)->list, 0); }
-
-int64_t jc_intstream_toArray(int64_t o) {
-  jc_list *l = stream_list(o);
-  jc_array *a = (jc_array *)jc_newarray(jc_class_for_name("[I"), l->size, 4);
-  int32_t *data = (int32_t *)a->data;
-  for (int32_t i = 0; i < l->size; i++) data[i] = (int32_t)jc_unbox(l->elems[i]);
-  return (int64_t)(intptr_t)a;
+void jc_spliterator_forEachRemaining(int64_t o, int64_t cons) {
+  if (o == 0 || cons == 0) jc_throw_null();
+  if (!is_our_spliterator(o)) {
+    void *p = jc_itab_lookup_opt(jc_class_of(o), jc_class_for_name("java/util/Spliterator"),
+                                 "forEachRemaining", "(Ljava/util/function/Consumer;)V");
+    if (p != NULL) { ((void (*)(int64_t, int64_t))p)(o, cons); return; }
+  }
+  while (jc_spliterator_tryAdvance(o, cons)) {}
+}
+void jc_spliterator_forEachRemaining_int(int64_t o, int64_t cons) {
+  if (o == 0 || cons == 0) jc_throw_null();
+  if (!is_our_spliterator(o)) {
+    void *p = jc_itab_lookup_opt(jc_class_of(o), jc_class_for_name("java/util/Spliterator$OfInt"),
+                                 "forEachRemaining", "(Ljava/util/function/IntConsumer;)V");
+    if (p != NULL) { ((void (*)(int64_t, int64_t))p)(o, cons); return; }
+  }
+  while (jc_spliterator_tryAdvance_int(o, cons)) {}
+}
+void jc_spliterator_forEachRemaining_long(int64_t o, int64_t cons) {
+  if (o == 0 || cons == 0) jc_throw_null();
+  if (!is_our_spliterator(o)) {
+    void *p = jc_itab_lookup_opt(jc_class_of(o), jc_class_for_name("java/util/Spliterator$OfLong"),
+                                 "forEachRemaining", "(Ljava/util/function/LongConsumer;)V");
+    if (p != NULL) { ((void (*)(int64_t, int64_t))p)(o, cons); return; }
+  }
+  while (jc_spliterator_tryAdvance_long(o, cons)) {}
+}
+void jc_spliterator_forEachRemaining_double(int64_t o, int64_t cons) {
+  if (o == 0 || cons == 0) jc_throw_null();
+  if (!is_our_spliterator(o)) {
+    void *p = jc_itab_lookup_opt(jc_class_of(o), jc_class_for_name("java/util/Spliterator$OfDouble"),
+                                 "forEachRemaining", "(Ljava/util/function/DoubleConsumer;)V");
+    if (p != NULL) { ((void (*)(int64_t, int64_t))p)(o, cons); return; }
+  }
+  while (jc_spliterator_tryAdvance_double(o, cons)) {}
 }
 
-int64_t jc_intstream_of_array(int64_t arr) {
+/* ------------------------------------------------------- Spliterators API */
+
+int64_t jc_spliterators_empty(int32_t kind) {
+  int64_t list = new_list_obj();
+  return spliterator_new_obj(kind, list, 0, 0, 64 | 16384, JC_SPLIT_LIST, 0);
+}
+int64_t jc_spliterators_empty_obj(void) { return jc_spliterators_empty(JC_SK_OBJ); }
+int64_t jc_spliterators_empty_int(void) { return jc_spliterators_empty(JC_SK_INT); }
+int64_t jc_spliterators_empty_long(void) { return jc_spliterators_empty(JC_SK_LONG); }
+int64_t jc_spliterators_empty_double(void) { return jc_spliterators_empty(JC_SK_DOUBLE); }
+
+static int64_t spliterators_array_common(int64_t arr, int32_t from, int32_t to, int32_t chars, int32_t kind) {
   if (arr == 0) jc_throw_null();
   jc_array *a = (jc_array *)(intptr_t)arr;
-  int32_t *data = (int32_t *)a->data;
-  int64_t list = new_list_obj();
-  for (int32_t i = 0; i < a->length; i++) jc_list_add(list, jc_box(g_integer, data[i]));
-  return jc_stream_new(list, 1);
+  if (from < 0 || to > a->length || from > to) {
+    jc_throw_class(jc_class_for_name("java/lang/ArrayIndexOutOfBoundsException"), "spliterator range");
+  }
+  return spliterator_new_obj(kind, arr, from, to, chars | 64 | 16384, JC_SPLIT_ARRAY, 0);
+}
+int64_t jc_spliterators_array2(int64_t arr, int32_t chars, int32_t kind) {
+  if (arr == 0) jc_throw_null();
+  jc_array *a = (jc_array *)(intptr_t)arr;
+  return spliterators_array_common(arr, 0, a->length, chars, kind);
+}
+int64_t jc_spliterators_array4(int64_t arr, int32_t from, int32_t to, int32_t chars, int32_t kind) {
+  return spliterators_array_common(arr, from, to, chars, kind);
+}
+int64_t jc_spliterators_collection(int64_t coll, int32_t chars) {
+  int64_t list = coll_to_list(coll);
+  int32_t n = ((jc_list *)(intptr_t)list)->size;
+  return spliterator_new_obj(JC_SK_OBJ, list, 0, n, chars | 64 | 16384, JC_SPLIT_LIST, 0);
+}
+int64_t jc_coll_spliterator(int64_t coll) {
+  if (coll == 0) jc_throw_null();
+  jc_class *k = jc_class_of(coll);
+  int32_t is_set = k != NULL && strstr(k->name, "Set") != NULL;
+  int32_t chars = is_set ? (1 | 64) : (16 | 64 | 16384);
+  int64_t list = coll_to_list(coll);
+  int32_t n = ((jc_list *)(intptr_t)list)->size;
+  return spliterator_new_obj(JC_SK_OBJ, list, 0, n, chars, JC_SPLIT_LIST, 0);
+}
+int64_t jc_spliterators_iterator_src(int64_t iter, int64_t size, int32_t chars, int32_t kind) {
+  if (iter == 0) jc_throw_null();
+  int64_t obj = spliterator_new_obj(kind, iter, 0, 0, chars | (size >= 0 ? 64 : 0), JC_SPLIT_ITER, 0);
+  jc_spliterator *sp = spliterator_of(obj);
+  sp->size = size;
+  return obj;
+}
+int64_t jc_spliterators_iterator_unknown(int64_t iter, int32_t chars, int32_t kind) {
+  return jc_spliterators_iterator_src(iter, -1, chars, kind);
+}
+static int64_t spliterator_iterator_kind(int64_t spl, int32_t kind) {
+  if (spl == 0) jc_throw_null();
+  int64_t obj = iter_new("jc/SpliteratorIterator", 4, spl);
+  jc_iter *it = iter_of(obj);
+  it->iter_kind = kind;
+  return obj;
+}
+int64_t jc_spliterators_iterator(int64_t spl) { return spliterator_iterator_kind(spl, JC_SK_OBJ); }
+int64_t jc_spliterators_iterator_int(int64_t spl) { return spliterator_iterator_kind(spl, JC_SK_INT); }
+int64_t jc_spliterators_iterator_long(int64_t spl) { return spliterator_iterator_kind(spl, JC_SK_LONG); }
+int64_t jc_spliterators_iterator_double(int64_t spl) { return spliterator_iterator_kind(spl, JC_SK_DOUBLE); }
+int64_t jc_stream_iterator(int64_t o) {
+  jc_stream *s = stream_of(o);
+  int64_t list = stream_raw_list(s, o);
+  int32_t n = ((jc_list *)(intptr_t)list)->size;
+  int64_t spl = spliterator_new_obj(s->kind, list, 0, n, 16 | 64 | 16384, JC_SPLIT_LIST, 0);
+  return spliterator_iterator_kind(spl, s->kind);
+}
+int64_t jc_stream_spliterator(int64_t o) {
+  jc_stream *s = stream_of(o);
+  int64_t list = stream_raw_list(s, o);
+  int32_t n = ((jc_list *)(intptr_t)list)->size;
+  int32_t chars = 16 | 64 | 16384;
+  if (s->nops == 0 && (s->source == JC_SRC_RANGE_I || s->source == JC_SRC_RANGE_L)) {
+    chars |= 1 | 4 | 256 | 1024;
+  }
+  for (int32_t i = 0; i < s->nops; i++) {
+    int32_t k = s->ops[i].kind;
+    if (k == JC_OP_SORTED) chars |= 4;
+    if (k == JC_OP_DISTINCT) { chars |= 1; chars &= ~(64 | 16384); }
+    if (k == JC_OP_FILTER || k == JC_OP_FLATMAP || k == JC_OP_TAKEWHILE || k == JC_OP_DROPWHILE ||
+        k == JC_OP_LIMIT || k == JC_OP_SKIP) chars &= ~(64 | 16384);
+  }
+  return spliterator_new_obj(s->kind, list, 0, n, chars, JC_SPLIT_LIST, 0);
+}
+
+/* ----------------------------------------------------- primitive iterators */
+
+void jc_primiter_forEachRemaining_int(int64_t o, int64_t cons) {
+  if (cons == 0) jc_throw_null();
+  while (jc_iter_hasNext(o)) {
+    int32_t v = jc_primiter_nextInt(o);
+    void *p = stream_iface(cons, "java/util/function/IntConsumer", "accept", "(I)V");
+    ((void (*)(int64_t, int32_t))p)(cons, v);
+  }
+}
+void jc_primiter_forEachRemaining_long(int64_t o, int64_t cons) {
+  if (cons == 0) jc_throw_null();
+  while (jc_iter_hasNext(o)) {
+    int64_t v = jc_primiter_nextLong(o);
+    void *p = stream_iface(cons, "java/util/function/LongConsumer", "accept", "(J)V");
+    ((void (*)(int64_t, int64_t))p)(cons, v);
+  }
+}
+void jc_primiter_forEachRemaining_double(int64_t o, int64_t cons) {
+  if (cons == 0) jc_throw_null();
+  while (jc_iter_hasNext(o)) {
+    int64_t v = jc_primiter_nextDouble(o);
+    void *p = stream_iface(cons, "java/util/function/DoubleConsumer", "accept", "(D)V");
+    ((void (*)(int64_t, int64_t))p)(cons, v);
+  }
+}
+void jc_iter_forEachRemaining(int64_t o, int64_t cons) {
+  if (cons == 0) jc_throw_null();
+  while (jc_iter_hasNext(o)) {
+    int64_t v = jc_iter_next(o);
+    stream_call_accept_obj(cons, v);
+  }
+}
+int32_t jc_primiter_nextInt(int64_t o) {
+  if (o == 0) jc_throw_null();
+  jc_iter *it = iter_of(o);
+  if (it->kind == 4) {
+    if (!jc_iter_hasNext(o)) stream_throw_nse();
+    int32_t v = (int32_t)it->cache;
+    it->hasCache = 0;
+    return v;
+  }
+  return (int32_t)jc_iter_next(o);
+}
+int64_t jc_primiter_nextLong(int64_t o) {
+  if (o == 0) jc_throw_null();
+  jc_iter *it = iter_of(o);
+  if (it->kind == 4) {
+    if (!jc_iter_hasNext(o)) stream_throw_nse();
+    int64_t v = it->cache;
+    it->hasCache = 0;
+    return v;
+  }
+  return jc_unbox(jc_iter_next(o));
+}
+int64_t jc_primiter_nextDouble(int64_t o) {
+  if (o == 0) jc_throw_null();
+  jc_iter *it = iter_of(o);
+  if (it->kind == 4) {
+    if (!jc_iter_hasNext(o)) stream_throw_nse();
+    int64_t v = it->cache;
+    it->hasCache = 0;
+    return v;
+  }
+  return jc_unbox(jc_iter_next(o));
+}
+
+/* ------------------------------------------------------------- builders */
+
+typedef struct jc_builder {
+  int32_t kind;
+  int32_t _pad;
+  int64_t list;
+} jc_builder;
+
+static jc_builder *builder_of(int64_t o) {
+  if (o == 0) jc_throw_null();
+  jc_builder *b = *(jc_builder **)((char *)(intptr_t)o + 8);
+  if (b == NULL) jc_throw_null();
+  return b;
+}
+int64_t jc_stream_builder_new(int32_t kind) {
+  jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("jc/StreamBuilderImpl"));
+  jc_builder *b = (jc_builder *)GC_MALLOC(sizeof(jc_builder));
+  b->kind = kind;
+  b->list = new_list_obj();
+  *(jc_builder **)((char *)o + 8) = b;
+  return (int64_t)(intptr_t)o;
+}
+void jc_stream_builder_accept_obj(int64_t o, int64_t v) { jc_list_add(builder_of(o)->list, v); }
+void jc_stream_builder_accept_int(int64_t o, int32_t v) { jc_list_add(builder_of(o)->list, (int64_t)v); }
+void jc_stream_builder_accept_long(int64_t o, int64_t v) { jc_list_add(builder_of(o)->list, v); }
+void jc_stream_builder_accept_double(int64_t o, int64_t v) { jc_list_add(builder_of(o)->list, v); }
+int64_t jc_stream_builder_build(int64_t o) {
+  jc_builder *b = builder_of(o);
+  int64_t copy = new_list_obj();
+  jc_list *l = (jc_list *)(intptr_t)b->list;
+  for (int32_t i = 0; i < l->size; i++) jc_list_add(copy, l->elems[i]);
+  return stream_from_raw_list(copy, b->kind);
+}
+
+/* ---------------------------------------------------------- StreamSupport */
+
+int64_t jc_streamsupport_stream_kind(int64_t spl, int32_t parallel, int32_t kind) {
+  if (spl == 0) jc_throw_null();
+  int64_t o = stream_alloc(kind);
+  jc_stream *s = stream_of(o);
+  s->source = JC_SRC_SPLITERATOR;
+  s->src_a = spl;
+  s->parallel = parallel ? 1 : 0;
+  return o;
+}
+int64_t jc_streamsupport_stream(int64_t spl, int32_t parallel) {
+  return jc_streamsupport_stream_kind(spl, parallel, JC_SK_OBJ);
+}
+int64_t jc_streamsupport_intStream(int64_t spl, int32_t parallel) {
+  return jc_streamsupport_stream_kind(spl, parallel, JC_SK_INT);
+}
+int64_t jc_streamsupport_longStream(int64_t spl, int32_t parallel) {
+  return jc_streamsupport_stream_kind(spl, parallel, JC_SK_LONG);
+}
+int64_t jc_streamsupport_doubleStream(int64_t spl, int32_t parallel) {
+  return jc_streamsupport_stream_kind(spl, parallel, JC_SK_DOUBLE);
+}
+int64_t jc_streamsupport_stream_supplier(int64_t supplier, int32_t chars, int32_t parallel, int32_t kind) {
+  (void)chars;
+  if (supplier == 0) jc_throw_null();
+  int64_t spl = stream_call_supplier(JC_SK_OBJ, supplier);
+  if (spl == 0) jc_throw_null();
+  return jc_streamsupport_stream_kind(spl, parallel, kind);
 }
 
 /* --------------------------------------------- W4 BitSet / EnumMap / EnumSet */

@@ -191,6 +191,12 @@ func (w *World) EmitLambdaBody(mod *llvm.Module, site *LambdaSite) error {
 				return err
 			}
 			args[i] = boxed
+		} else if isPrimitiveType(p) && isPrimitiveType(from) && p.Kind != from.Kind {
+			converted, err := l.convertPrimitive(from.Kind, p.Kind, args[i])
+			if err != nil {
+				return err
+			}
+			args[i] = converted
 		}
 	}
 
@@ -225,6 +231,13 @@ func (w *World) EmitLambdaBody(mod *llvm.Module, site *LambdaSite) error {
 		res = boxed
 	} else if !isPrimitiveType(site.ImplSig.Return) && isPrimitiveType(site.SamSig.Return) {
 		res = b.Call("i64", "@jc_unbox", llvm.Arg{Type: "i64", Val: res})
+	} else if isPrimitiveType(site.ImplSig.Return) && isPrimitiveType(site.SamSig.Return) &&
+		site.ImplSig.Return.Kind != site.SamSig.Return.Kind {
+		converted, convErr := l.convertPrimitive(site.ImplSig.Return.Kind, site.SamSig.Return.Kind, res)
+		if convErr != nil {
+			return convErr
+		}
+		res = converted
 	}
 	b.Ret("i64", res)
 	return nil

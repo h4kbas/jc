@@ -609,6 +609,9 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 		}
 		return l.callRet("i64", "jc_subtask_state_of", llvm.Arg{Type: "i32", Val: kind[14:]}), nil
 	}
+	if strings.HasPrefix(kind, "collector_char_") {
+		return l.callRet("i64", "jc_collector_characteristic", llvm.Arg{Type: "i32", Val: kind[len("collector_char_"):]}), nil
+	}
 	if strings.HasPrefix(kind, "fvr_") {
 		if l.w.ClassRef("java/nio/file/FileVisitResult") == nil {
 			return "", fmt.Errorf("class java/nio/file/FileVisitResult")

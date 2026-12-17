@@ -76,7 +76,8 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/TreeViewMutation.java` | 2 classes | Java 8 | exact stdout | live `TreeMap` view writes, range checks, removals, clears, nested and descending views |
 | `testdata/corpus/RandomAccessFileChannel.java` | 2 classes | Java 8 | exact stdout | `RandomAccessFile` read/write/seek/length/readFully, `FileChannel` ByteBuffer read/write, positional IO, truncate |
 | `testdata/corpus/WalkFileTree.java` | 4 classes | Java 8 | exact stdout | `Files.walkFileTree` with SimpleFileVisitor callbacks, attributes, SKIP_SIBLINGS/TERMINATE, delete tree |
-| `testdata/corpus/ParallelStreams.java` | 9 classes | Java 8 | exact stdout | `parallelStream`/`parallel`/`sequential`/`isParallel`, eager map/filter/sorted/collect, `IntStream` sum/max |
+| `testdata/corpus/ParallelStreams.java` | 9 classes | Java 8 | exact stdout | `parallelStream`/`parallel`/`sequential`/`isParallel`, map/filter/sorted/collect, `IntStream` sum/max |
+| `testdata/corpus/StreamSurface.java` | 4 classes | Java 17 | exact stdout | lazy `Stream`/`IntStream`/`LongStream`/`DoubleStream`, iterate/generate/takeWhile/dropWhile, limit/skip edges, summary statistics, full `Collectors`, `Spliterator`/`Spliterators`/`StreamSupport`, true parallel splitting |
 | `testdata/corpus/PeriodMath.java` | 2 classes | Java 8 | exact stdout | `Period` arithmetic + `between` clamping, `LocalDate.plus/minus(Period)` |
 | `testdata/corpus/YearMonthMonthDay.java` | 2 classes | Java 8 | exact stdout | `YearMonth`/`MonthDay` construction, lengths, leap years, arithmetic, `atDay`/`atYear`, comparisons |
 | `testdata/corpus/ZonedDateTimeBasics.java` | 2 classes | Java 8 | exact stdout | `ZoneId`/`ZoneOffset` fixed offsets, `ZonedDateTime` construction/conversions, `withZoneSameInstant`, plus methods |
@@ -306,15 +307,22 @@ Runtime classes:
   `AccessibleHyperlink`, the accessibility action/component/text/editable
   text/extended text/table/selection/value/icon/key-binding/streamable
   interfaces and `AccessibleTextSequence`/`AccessibleAttributeSequence`.
-- `java.util.stream`: `Collection.stream`, `Stream.of`, `map`, `filter`,
-  `forEach`, `count`, `sorted` (natural or comparator), `distinct`, `limit`,
-  `skip`, `collect` with `Collectors.toList/toSet/joining/counting`,
-  `anyMatch`/`allMatch`/`noneMatch`, `findFirst`, `toArray`, `mapToInt`;
-  `IntStream.range`/`rangeClosed`/`of`/`map`/`filter`/`forEach`/`sum`/`count`/
-  `boxed`/`toArray`; `Comparator.naturalOrder`/`reverseOrder`, key-extractor
-  chains (`comparing`, `comparingInt`, `thenComparing`, `thenComparingInt`,
-  `reversed`, downstream key-comparator overloads, `nullsFirst`/`nullsLast`)
-  implemented by a generated comparator class (evaluation is eager, not lazy)
+- `java.util.stream`: lazy `Stream`/`IntStream`/`LongStream`/`DoubleStream`
+  with `map`/`filter`/`peek`/`flatMap`/`mapMulti`/`distinct`/`sorted`/
+  `limit`/`skip`/`takeWhile`/`dropWhile`, `iterate`/`generate`/`concat`/
+  `ofNullable`, builders, terminal `forEach`/`forEachOrdered`/`count`/
+  `reduce`/`collect`/`toArray`/`toList`/`min`/`max`/`anyMatch`/`allMatch`/
+  `noneMatch`/`findFirst`/`findAny`, primitive `sum`/`average`/`min`/`max`/
+  `boxed`/`asLongStream`/`asDoubleStream`/`summaryStatistics`; full
+  `Collectors` set (`toCollection`/`toMap`/`toConcurrentMap`/`groupingBy`/
+  `partitioningBy`/`mapping`/`filtering`/`flatMapping`/`collectingAndThen`/
+  `reducing`/`summing*`/`averaging*`/`summarizing*`/`minBy`/`maxBy`/
+  `teeing`/joining/unmodifiable variants) and `Collector.of`; `Spliterator`
+  (including primitive spliterators and `trySplit`), `Spliterators`,
+  `StreamSupport` and custom spliterators; parallel pipelines split across
+  worker threads (ordered results preserved). `Comparator.naturalOrder`/
+  `reverseOrder`, key-extractor chains implemented by a generated comparator
+  class.
 - Text: `String.split` (with limit), `matches`, `replaceAll`,
   `replaceFirst`, `contains`, `lastIndexOf`, `join`, `repeat` (`--release 11`),
   `String.valueOf(char[],int,int)`, `Integer/Long/Character.compare`,
@@ -842,8 +850,9 @@ Runtime classes:
 
 - Parts of `java.util.concurrent`: `get` on failed futures (throws
   `ExecutionException` with the cause's message)
-- Streams (sequential and `parallelStream`) are eager: no short-circuiting with
-  infinite sources, and parallel streams run on one thread (results match)
+- Parallel streams split stateless pipelines across worker threads;
+  stateful stages such as `sorted`, `distinct`, `limit` and `skip` currently
+  execute sequentially for deterministic ordering
 - `java.nio`: `DatagramChannel`, `Pipe` and custom/non-zip filesystem
   providers; native OS watch APIs (the default watch service is polling-based
   and `FileChannel` is over a `RandomAccessFile`); ZipFS channel `truncate` is
@@ -870,8 +879,6 @@ Runtime classes:
   continuation-based carrier multiplexing; `ScopedValue` is not modeled.
   Observable virtual-thread `Thread`/`ThreadLocal`/executor semantics and
   default thread-group behavior follow Java 21
-- `java.util` beyond the classes above: stream short-circuit laziness with
-  infinite sources
 - `java.util.logging`: named resource bundles on `Logger` are loaded lazily
   through `ResourceBundle`; custom handler/formatter/filter classes named only
   in configuration must be on the compiled classpath; `FileHandler` rotation
