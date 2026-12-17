@@ -968,29 +968,32 @@ jc_class *jc_validate_class_bytes(int64_t name, int64_t bytes, int32_t off, int3
     return NULL;
   }
   jc_class *k = jc_class_for_name(actual);
-  if (k == NULL) {
-    char msg[600];
-    snprintf(msg, sizeof msg,
-             "defineClass: class %s is not part of this native image", actual);
-    throw_unsafe("java/lang/UnsupportedOperationException", msg);
-    return NULL;
+  if (k != NULL && !jc_dynamic_is_class(k) && k->class_hash != 0 &&
+      fnv1a64(data, len) == k->class_hash) {
+    return k;
   }
-  if (k->class_hash == 0 || fnv1a64(data, len) != k->class_hash) {
-    char msg[600];
-    snprintf(msg, sizeof msg,
-             "defineClass: bytes do not match compiled class %s", actual);
-    throw_unsafe("java/lang/UnsupportedOperationException", msg);
-    return NULL;
-  }
-  return k;
+  /* Not a compiled-image class: the caller will define it from these bytes
+     with the runtime class-file parser and interpreter. */
+  return NULL;
 }
 
 int64_t jc_unsafe_defineClass(int64_t name, int64_t bytes, int32_t off, int32_t len,
                               int64_t loader, int64_t pd) {
-  (void)loader;
   (void)pd;
   jc_class *k = jc_validate_class_bytes(name, bytes, off, len);
-  if (k == NULL) return 0;
+  if (k == NULL) {
+    k = jc_dynamic_define_from_bytes(loader, name, bytes, off, len);
+    if (k == NULL) return 0;
+    if (class_already_defined(k)) {
+      char msg[600];
+      snprintf(msg, sizeof msg,
+               "attempted duplicate class definition for %s", k->name);
+      throw_unsafe("java/lang/LinkageError", msg);
+      return 0;
+    }
+    remember_defined_class(k);
+    return (int64_t)(intptr_t)k;
+  }
   if (class_already_defined(k)) {
     char msg[600];
     snprintf(msg, sizeof msg,

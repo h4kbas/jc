@@ -7,37 +7,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct jc_reflect_method {
-  const char *name;
-  const char *desc;
-  void *fn;
-  int32_t access;
-  int32_t pcount; /* arguments passed through the ABI, receiver included */
-  int32_t ctor;
-  int32_t _pad;
-  const char *const *param_names; /* MethodParameters names, or NULL */
-  const int32_t *param_access;    /* MethodParameters flags, or NULL */
-  int32_t param_count;
-  int32_t _pad2;
-} jc_reflect_method;
-
-typedef struct jc_reflect_field {
-  const char *name;
-  const char *desc;
-  int64_t addr; /* static storage address, or 0 for instance fields */
-  int32_t offset;
-  int32_t access;
-} jc_reflect_field;
-
-typedef struct jc_reflect_class {
-  jc_class *cls;
-  const jc_reflect_method *methods;
-  int32_t mcount;
-  const jc_reflect_field *fields;
-  int32_t fcount;
-  void (*init)(void);
-} jc_reflect_class;
-
 typedef struct jc_member {
   int32_t kind; /* 0 method, 1 constructor, 2 field */
   int32_t access;
@@ -148,7 +117,7 @@ static const jc_reflect_class *find_class(jc_class *k) {
   for (int32_t i = 0; i < g_count; i++) {
     if (g_classes[i].cls == canon) return &g_classes[i];
   }
-  return NULL;
+  return jc_dynamic_reflect_meta(k != NULL ? k : canon);
 }
 
 /* jc_reflect_call_close invokes a compiled close()V override on obj, walking

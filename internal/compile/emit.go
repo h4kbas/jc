@@ -27,6 +27,7 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 	mod.AddType("%jc_reflect_method = type { ptr, ptr, ptr, i32, i32, i32, i32, ptr, ptr, i32, i32 }")
 	mod.AddType("%jc_reflect_field = type { ptr, ptr, i64, i32, i32 }")
 	mod.AddType("%jc_reflect_class = type { ptr, ptr, i32, ptr, i32, ptr }")
+	mod.AddType("%jc_vtable_meta = type { ptr, i32, ptr, ptr }")
 	mod.AddType("%jc_jni_method = type { ptr, ptr, ptr, ptr, i32, i32 }")
 	mod.AddType("%jc_jni_field = type { ptr, ptr, ptr, i64, i32, i32, i32, i32 }")
 	mod.AddType("%jc_jni_class = type { ptr, ptr, i32, i32, ptr, i32, i32 }")
@@ -160,6 +161,7 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 	annoSym, annoCount, annoTypeSym, annoTypeCount := w.EmitAnnoTable(mod)
 	annoRootSym, annoRootCount := w.EmitAnnotatedTypeTable(mod)
 	reflectSym, reflectCount := w.EmitReflectTables(mod)
+	vtableSym, vtableCount := w.EmitVTableMeta(mod)
 	jniSym, jniCount := "", 0
 	if w.needsJNI {
 		jniSym, jniCount = w.EmitJNITables(mod)
@@ -177,7 +179,7 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 	runSym, runCount := w.emitRunEntries(mod)
 	// Program init interns constant strings, so emit the data afterwards.
 	w.emitDataStrings(mod)
-	w.emitMain(mod, runSym, runCount, reflectSym, reflectCount, jniSym, jniCount, serialSym, serialCount, resSym, resCount, proxySym, proxyCount, proxyCandSym, proxyCandCount,
+	w.emitMain(mod, runSym, runCount, reflectSym, reflectCount, vtableSym, vtableCount, jniSym, jniCount, serialSym, serialCount, resSym, resCount, proxySym, proxyCount, proxyCandSym, proxyCandCount,
 		annoSym, annoCount, annoTypeSym, annoTypeCount, annoRootSym, annoRootCount,
 		modMetaSym, modMetaCount, classModSym, classModCount)
 	return mod, nil
@@ -2222,6 +2224,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_mh_lookup_find_static_setter", "i64", []string{"i64", "i64", "i64", "i64"}},
 		{"jc_mh_lookup_bind", "i64", []string{"i64", "i64", "i64", "i64"}},
 		{"jc_mh_lookup_find_class", "i64", []string{"i64", "i64"}},
+		{"jc_mh_lookup_define_class", "i64", []string{"i64", "i64"}},
 		{"jc_mh_lookup_access_class", "i64", []string{"i64", "i64"}},
 		{"jc_mh_lookup_ensure_initialized", "i64", []string{"i64", "i64"}},
 		{"jc_mh_array_getter", "i64", []string{"i64"}},
@@ -3013,6 +3016,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_props_size", "i32", []string{"i64"}},
 
 		{"jc_register_reflection", "void", []string{"ptr", "i32"}},
+		{"jc_register_vtable_meta", "void", []string{"ptr", "i32"}},
 		{"jc_register_jni", "void", []string{"ptr", "i32"}},
 		{"jc_jni_invoke_native", "i64", []string{"ptr", "ptr", "ptr", "i32", "i32", "i64", "ptr", "i32"}},
 		{"jc_system_loadLibrary", "void", []string{"i64"}},
@@ -6281,7 +6285,7 @@ func (w *World) emitClassInits(m *llvm.Module) {
 	}
 }
 
-func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym string, reflectCount int, jniSym string, jniCount int, serialSym string, serialCount int, resSym string, resCount int, proxySym string, proxyCount int, proxyCandSym string, proxyCandCount int, annoSym string, annoCount int, annoTypeSym string, annoTypeCount int, annoRootSym string, annoRootCount int, modMetaSym string, modMetaCount int, classModSym string, classModCount int) {
+func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym string, reflectCount int, vtableSym string, vtableCount int, jniSym string, jniCount int, serialSym string, serialCount int, resSym string, resCount int, proxySym string, proxyCount int, proxyCandSym string, proxyCandCount int, annoSym string, annoCount int, annoTypeSym string, annoTypeCount int, annoRootSym string, annoRootCount int, modMetaSym string, modMetaCount int, classModSym string, classModCount int) {
 	main := w.MainClassInfo
 	if main == nil || main.CF == nil {
 		return
@@ -6297,6 +6301,10 @@ func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym
 	if reflectCount > 0 {
 		b.CallVoid("@jc_register_reflection", llvm.Arg{Type: "ptr", Val: reflectSym},
 			llvm.Arg{Type: "i32", Val: fmt.Sprint(reflectCount)})
+	}
+	if vtableCount > 0 {
+		b.CallVoid("@jc_register_vtable_meta", llvm.Arg{Type: "ptr", Val: vtableSym},
+			llvm.Arg{Type: "i32", Val: fmt.Sprint(vtableCount)})
 	}
 	if jniCount > 0 {
 		b.CallVoid("@jc_register_jni", llvm.Arg{Type: "ptr", Val: jniSym},

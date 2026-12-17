@@ -5878,6 +5878,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	mhLookup("findStaticSetter", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", "jc_mh_lookup_find_static_setter", "i64", "i64", "i64")
 	mhLookup("bind", "(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", "jc_mh_lookup_bind", "i64", "i64", "i64")
 	mhLookup("findClass", "(Ljava/lang/String;)Ljava/lang/Class;", "jc_mh_lookup_find_class", "i64")
+	mhLookup("defineClass", "([B)Ljava/lang/Class;", "jc_mh_lookup_define_class", "i64")
 	mhLookup("accessClass", "(Ljava/lang/Class;)Ljava/lang/Class;", "jc_mh_lookup_access_class", "i64")
 	mhLookup("ensureInitialized", "(Ljava/lang/Class;)Ljava/lang/Class;", "jc_mh_lookup_ensure_initialized", "i64")
 	mhLookup("unreflect", "(Ljava/lang/reflect/Method;)Ljava/lang/invoke/MethodHandle;", "jc_mh_lookup_unreflect", "i64")
