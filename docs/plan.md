@@ -32,6 +32,7 @@ fallback that makes 100% coverage achievable.
 | Shutdown hooks and uncaught handlers | done (W2: `Runtime.add/removeShutdownHook`, hooks on `System.exit` and normal exit, default/per-thread uncaught exception handlers) |
 | References and finalization | done (W2: `WeakReference`/`SoftReference`/`PhantomReference`, `ReferenceQueue` on Boehm links, `finalize()` override dispatch, `System.gc`/`runFinalization`) |
 | File/stdio I/O, `System.in`, `PrintWriter` | done (W3: `java.io.File`, streams, text/byte I/O, `FileDescriptor`, `Console`) |
+| Process API | done (W3: `ProcessBuilder` redirects/env/cwd, `Process` streams/wait/destroy signals, `ProcessHandle` info/parent/children/descendants/onExit, pipelines, `Runtime.exec`) |
 | Stream/reader breadth | done (W3: piped streams/readers/writers, pushback, `SequenceInputStream`, `LineNumberReader`, `StreamTokenizer`, filter streams, buffered/string/data complete APIs, `PrintStream`/`PrintWriter`/`Reader`/`Writer` complete surfaces) |
 | Object serialization | done (W3 + wire compatibility: `ObjectOutputStream`/`ObjectInputStream`, standard HotSpot wire protocol 0xACED/5, class descriptors and `ObjectStreamClass`/`ObjectStreamField`, explicit and computed default `serialVersionUID`, cycles/shared handles, arrays, enums, classes, collections including serializable subclasses of built-ins, block-data framed custom `writeObject`/`readObject`, `PutField`/`writeFields`, `GetField`/`readFields`, `Externalizable`, `writeReplace`/`readResolve`, `replaceObject`/`resolveObject`, non-serializable superclass constructors, `readUnshared`, `annotateClass`/`resolveClass` and `readObjectNoData`, built-in wire forms for `UUID`, `Properties`/`Hashtable`, `TreeMap`/`TreeSet`, `EnumSet` proxies and `Collections` wrappers, `ObjectInputFilter` per-stream/global/pattern filters; interoperates with HotSpot wire streams) |
 | `Formatter` / `String.format` / `printf` | done (W4: complete conversions, indexes, flags/width/precision, `%t` date/time, BigInteger/BigDecimal, `Formattable`, locale-aware formatting, `Formatter` destinations) |
@@ -52,7 +53,8 @@ fallback that makes 100% coverage achievable.
 | Class loading semantics | done (W5: per-loader class identity and loader-scoped statics, parallel-capable loaders, package sealing, signed JAR digest/signer metadata, loader constraints, module layer loading) |
 | Concurrency primitives | done (W2 follow-up: `Executors` pools, `ExecutorService`/`Future`/`CountDownLatch`, complete `CompletableFuture`/`CompletionStage` combinators, timeouts, cancellation, delayed/custom executors, atomics, `ReentrantLock`/`ReadWriteLock`, `ThreadLocal`, `TimeUnit`, `ConcurrentHashMap`, `ConcurrentLinkedQueue`) |
 | Concurrency utilities | done (W2: `Phaser`, `Exchanger`, `LinkedTransferQueue`, `DelayQueue`, `ConcurrentSkipListMap`/`Set`, `CopyOnWriteArrayList`/`Set`, `ScheduledExecutorService`, `ExecutorCompletionService`) |
-| Networking (first slice) | done (W6: `Socket`/`ServerSocket` TCP, socket streams, timeouts, `InetAddress`, `URL`/`HttpURLConnection` HTTP/1.1 client with redirects, proxies, error streams and chunked/fixed streaming uploads; no TLS) |
+| Networking (first slice) | done (W6: `Socket`/`ServerSocket` TCP, socket streams, timeouts, `InetAddress`, `URL`/`HttpURLConnection` HTTP/1.1 client with redirects, proxies, error streams and chunked/fixed streaming uploads) |
+| TLS/JSSE and HTTPS | done (W6: `SSLContext`, trust/key manager factories over `KeyStore`, `SSLSocket`/`SSLServerSocket`, `SSLEngine`, `HttpsURLConnection`, mutual TLS and SNI over BearSSL) |
 | Full `java.net` surface | done (W6: `URI` parsing/normalization/resolve/relativize, `IDN`, file/jar/jrt URL handlers and `URLConnection` subclasses, `Authenticator` Basic auth, `CookieHandler`/`CookieManager`/`HttpCookie`/`CookieStore`/`CookiePolicy`, `ProxySelector`, IPv4/IPv6 `InetAddress` and sockets, `NetworkInterface`/`InterfaceAddress`) |
 | `java.nio` basics | done (W3/W4: `Path`/`Paths`/`Files` read-write, path normalization/relativize/case rules, `PathMatcher`, symlinks, POSIX/DOS attributes and permissions, `FileTime`, polling `WatchService`, full standard charset catalogue (`UTF-16*`, `ISO-8859-1..16`, `windows-1250..1258`, `US-ASCII`, `GBK`, `Big5`, `Shift_JIS`), `CharsetEncoder`/`CharsetDecoder`/`CharBuffer`, `CharsetProvider` discovery, `ByteBuffer` primitives + byte order, `Base64`) |
 | Binary streams | done (W3: `ByteArrayInputStream`/`OutputStream`, `DataInputStream`/`OutputStream` primitives + `writeUTF`, buffered streams) |
@@ -365,7 +367,7 @@ board; todo/backlog columns):
   java.math/Formatter; Locale/ResourceBundle/CLDR/tzdb/collation; complete
   java.text; all charsets + CharsetProvider; remaining java.io classes and
   full serialization protocol; deflate compression + GZIP/Jar streams +
-  zip64/encryption; Process API; custom filesystem providers; native OS watch APIs.
+  zip64/encryption; custom filesystem providers; native OS watch APIs.
 - **Networking and security**: full URL/URI/URLConnection, java.net.http
   HttpClient + WebSocket, HTTP/2; NIO selectors/memory mapping and
   DatagramChannel; TLS/JSSE + HTTPS (keystores, certs, truststore); JCA crypto

@@ -2,6 +2,7 @@
 #include "jc.h"
 #include "jc_big.h"
 
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -57,6 +58,78 @@ typedef struct jc_member {
 
 static const jc_reflect_class *g_classes;
 static int32_t g_count;
+
+/* Per-loader reflection lookup cache.  Entries live in their class's method
+   area: they cache the resolved metadata table pointers and declaring class,
+   while every reflected Method/Field object still gets its own jc_member so
+   setAccessible overrides remain object-local.  Unloading the defining loader
+   releases the cache with the rest of jc_class_meta. */
+typedef struct jc_rlookup_cache {
+  struct jc_rlookup_cache *next;
+  int32_t kind;   /* 0 method, 1 constructor, 2 field */
+  int32_t supers;
+  int32_t nargs;
+  int32_t ctor;
+  int32_t found;
+  int32_t _pad;
+  const char *name;
+  const jc_reflect_class *rc;
+  const jc_reflect_method *rm;
+  const jc_reflect_field *rf;
+  jc_class *decl;
+} jc_rlookup_cache;
+
+static pthread_mutex_t g_refcache_mu = PTHREAD_MUTEX_INITIALIZER;
+
+static jc_rlookup_cache *reflect_cache_lookup(jc_class *cls, int32_t kind,
+                                              int32_t supers, int32_t nargs,
+                                              int32_t ctor, const char *name) {
+  if (cls == NULL || name == NULL) return NULL;
+  jc_class_meta *meta = cls->meta;
+  if (meta == NULL) return NULL;
+  pthread_mutex_lock(&g_refcache_mu);
+  jc_rlookup_cache *found = NULL;
+  for (jc_rlookup_cache *e = (jc_rlookup_cache *)meta->reflect_cache;
+       e != NULL; e = e->next) {
+    if (e->kind == kind && e->supers == supers && e->nargs == nargs &&
+        e->ctor == ctor && strcmp(e->name, name) == 0) {
+      found = e;
+      break;
+    }
+  }
+  pthread_mutex_unlock(&g_refcache_mu);
+  return found;
+}
+
+static jc_rlookup_cache *reflect_cache_add(jc_class *cls, int32_t kind,
+                                           int32_t supers, int32_t nargs,
+                                           int32_t ctor, const char *name,
+                                           const jc_reflect_class *rc,
+                                           const jc_reflect_method *rm,
+                                           const jc_reflect_field *rf,
+                                           jc_class *decl, int32_t found) {
+  if (cls == NULL || name == NULL) return NULL;
+  jc_class_meta *meta = jc_class_meta_for(cls, 1);
+  if (meta == NULL) return NULL;
+  jc_rlookup_cache *e = (jc_rlookup_cache *)jc_method_area_alloc(
+      meta, JC_MA_REFLECTION_CACHE, sizeof(jc_rlookup_cache));
+  if (e == NULL) return NULL;
+  e->kind = kind;
+  e->supers = supers;
+  e->nargs = nargs;
+  e->ctor = ctor;
+  e->found = found;
+  e->name = name;
+  e->rc = rc;
+  e->rm = rm;
+  e->rf = rf;
+  e->decl = decl;
+  pthread_mutex_lock(&g_refcache_mu);
+  e->next = (jc_rlookup_cache *)meta->reflect_cache;
+  meta->reflect_cache = e;
+  pthread_mutex_unlock(&g_refcache_mu);
+  return e;
+}
 
 void jc_register_reflection(const jc_reflect_class *classes, int32_t count) {
   g_classes = classes;
@@ -274,8 +347,11 @@ static void check_member_access(jc_member *m, jc_class *caller, jc_class *receiv
 }
 
 /* find_method searches the given class (and optionally supers) by name. */
-static int64_t find_method(jc_class *cls, const char *name, int32_t nargs, int32_t ctor,
-                           int32_t supers) {
+static int64_t find_method_uncached(jc_class *cls, const char *name, int32_t nargs,
+                                    int32_t ctor, int32_t supers,
+                                    const jc_reflect_class **out_rc,
+                                    const jc_reflect_method **out_rm,
+                                    jc_class **out_decl) {
   for (jc_class *c = cls; c != NULL; c = c->super) {
     const jc_reflect_class *rc = find_class(c);
     if (rc != NULL) {
@@ -287,12 +363,33 @@ static int64_t find_method(jc_class *cls, const char *name, int32_t nargs, int32
           int32_t want = (rm->access & 0x0008) ? rm->pcount : rm->pcount - 1;
           if (want != nargs) continue;
         }
-        return make_method(rc, rm, c);
+        if (out_rc != NULL) *out_rc = rc;
+        if (out_rm != NULL) *out_rm = rm;
+        if (out_decl != NULL) *out_decl = c;
+        return 1;
       }
     }
     if (!supers) break;
   }
   return 0;
+}
+
+static int64_t find_method(jc_class *cls, const char *name, int32_t nargs, int32_t ctor,
+                           int32_t supers) {
+  if (cls == NULL) return 0;
+  jc_rlookup_cache *hit = reflect_cache_lookup(cls, ctor ? 1 : 0, supers, nargs,
+                                               ctor, name);
+  if (hit != NULL) {
+    if (!hit->found) return 0;
+    return make_method(hit->rc, hit->rm, hit->decl);
+  }
+  const jc_reflect_class *rc = NULL;
+  const jc_reflect_method *rm = NULL;
+  jc_class *decl = NULL;
+  int32_t found = find_method_uncached(cls, name, nargs, ctor, supers, &rc, &rm, &decl);
+  reflect_cache_add(cls, ctor ? 1 : 0, supers, nargs, ctor, name, rc, rm, NULL, decl, found);
+  if (!found) return 0;
+  return make_method(rc, rm, decl);
 }
 
 int64_t jc_reflect_synthetic_method(int64_t cls, const char *name, const char *desc,
@@ -399,17 +496,32 @@ static int64_t unsafe_make_field(jc_class *cls, const char *name) {
 static int64_t find_field(jc_class *cls, const char *name, int32_t supers) {
   int64_t uf = unsafe_make_field(cls, name);
   if (uf != 0) return uf;
+  if (cls == NULL) return 0;
+  jc_rlookup_cache *hit = reflect_cache_lookup(cls, 2, supers, 0, 0, name);
+  if (hit != NULL) {
+    if (!hit->found) return 0;
+    return make_field(hit->rc, hit->rf, hit->decl);
+  }
+  const jc_reflect_class *rc = NULL;
+  const jc_reflect_field *rf = NULL;
+  jc_class *decl = NULL;
+  int32_t found = 0;
   for (jc_class *c = cls; c != NULL; c = c->super) {
-    const jc_reflect_class *rc = find_class(c);
-    if (rc != NULL) {
-      for (int32_t i = 0; i < rc->fcount; i++) {
-        const jc_reflect_field *rf = &rc->fields[i];
-        if (strcmp(rf->name, name) == 0) return make_field(rc, rf, c);
+    const jc_reflect_class *crc = find_class(c);
+    if (crc != NULL) {
+      for (int32_t i = 0; i < crc->fcount; i++) {
+        const jc_reflect_field *crf = &crc->fields[i];
+        if (strcmp(crf->name, name) == 0) {
+          rc = crc; rf = crf; decl = c; found = 1;
+          break;
+        }
       }
     }
-    if (!supers) break;
+    if (found || !supers) break;
   }
-  return 0;
+  reflect_cache_add(cls, 2, supers, 0, 0, name, rc, NULL, rf, decl, found);
+  if (!found) return 0;
+  return make_field(rc, rf, decl);
 }
 
 static int64_t reflect_forName_impl(int64_t name, int32_t initialize, int64_t loader,

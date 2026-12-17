@@ -210,6 +210,11 @@ Implemented as runtime intrinsics today:
 - `java.lang.ref`: `WeakReference`/`SoftReference`/`PhantomReference`,
   `ReferenceQueue` (`poll`/blocking `remove`/timed `remove`),
   `Object.finalize()` overrides and `System.gc`/`System.runFinalization`
+- `java.lang.ProcessBuilder`/`Process`/`ProcessHandle`: command/env/cwd,
+  pipe/inherit/file/append/discard redirects, merged stderr, stdin/stdout/stderr
+  streams and buffered readers/writers, `waitFor`/timed wait/exit values,
+  `destroy`/`destroyForcibly`, pipelines, `Runtime.exec`, and handle
+  info/parent/children/descendants/onExit
 - `java.lang.System.getProperty`/`getenv`, `java.util.Objects.requireNonNull`
 - `java.util.Date`, `TimeZone` (IANA tzdb transitions and POSIX future rules),
   `GregorianCalendar`, `java.util.Locale`, `Currency`, `ResourceBundle`

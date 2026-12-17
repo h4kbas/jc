@@ -449,6 +449,24 @@ static void link_p12_certs(JcKeyStore *ks, P12Cert *certs, int ncerts) {
       }
     }
     if (!target && pc->alias) { KsEntry *ke = ks_find(ks, pc->alias); if (ke && ke->type == 1) target = ke; }
+    if (!target) {
+      for (int e = 0; e < ks->count && !target; e++) {
+        KsEntry *ke = &ks->entries[e];
+        if (ke->type != 1 || ke->chain_len <= 0) continue;
+        int duplicate = 0;
+        for (int j = 0; j < ke->chain_len; j++) {
+          if (ke->chain[j].len == pc->cert.len &&
+              memcmp(ke->chain[j].der, pc->cert.der, pc->cert.len) == 0) {
+            duplicate = 1;
+            break;
+          }
+        }
+        if (duplicate) continue;
+        CertBlob *last = &ke->chain[ke->chain_len - 1];
+        if (jc_x509_der_issuer_matches_cert_subject(last->der, last->len, pc->cert.der, pc->cert.len))
+          target = ke;
+      }
+    }
     if (target) {
       CertBlob *nc = (CertBlob *)GC_MALLOC(sizeof(CertBlob) * (size_t)(target->chain_len + 1));
       if (target->chain_len > 0) memcpy(nc, target->chain, sizeof(CertBlob) * (size_t)target->chain_len);
@@ -820,6 +838,37 @@ int32_t jc_keystore_trusts_cert(int64_t o, int64_t certObj) {
     int64_t subject = jc_x509_getSubjectX500(anchor);
     if (jc_x500_equals(issuer, subject) &&
         jc_x509_verify_signature(certObj, jc_x509_pubkey_obj(anchor))) return 1;
+  }
+  return 0;
+}
+int64_t jc_keystore_all_certs(int64_t o) {
+  JcKeyStore *ks = ks_of(o);
+  jc_object *list = (jc_object *)jc_alloc(jc_class_for_name("java/util/ArrayList"));
+  int64_t lid = (int64_t)(intptr_t)list; jc_list_init(lid);
+  for (int i = 0; i < ks->count; i++) {
+    KsEntry *e = &ks->entries[i];
+    if (e->type == 2) {
+      if (e->cert.der && e->cert.len) jc_list_add(lid, jc_x509_from_der(e->cert.der, e->cert.len));
+    } else if (e->type == 1) {
+      for (int j = 0; j < e->chain_len; j++)
+        if (e->chain[j].der && e->chain[j].len) jc_list_add(lid, jc_x509_from_der(e->chain[j].der, e->chain[j].len));
+    }
+  }
+  return lid;
+}
+int64_t jc_keystore_first_key(int64_t o, int64_t pwArr, int64_t *chainOut, int64_t *aliasOut) {
+  JcKeyStore *ks = ks_of(o);
+  if (chainOut) *chainOut = 0;
+  if (aliasOut) *aliasOut = 0;
+  for (int i = 0; i < ks->count; i++) {
+    KsEntry *e = &ks->entries[i];
+    if (e->type != 1) continue;
+    int64_t alias = jc_cstr(e->alias);
+    int64_t key = jc_keystore_getKey(o, alias, pwArr);
+    if (!key) continue;
+    if (chainOut) *chainOut = jc_keystore_getCertificateChain(o, alias);
+    if (aliasOut) *aliasOut = alias;
+    return key;
   }
   return 0;
 }

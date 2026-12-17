@@ -498,3 +498,175 @@ int64_t jc_cf_generateCertificates(int64_t o, int64_t in) {
 }
 int64_t jc_cf_getType(int64_t o) { return jc_cstr(cf_of(o)->type); }
 int64_t jc_cf_getProvider(int64_t o) { (void)o; return jc_provider_named("SUN"); }
+
+
+/* Build a BearSSL trust anchor from a Java X509Certificate object. */
+int jc_x509_trust_anchor_from_cert(int64_t certObj, br_x509_trust_anchor *out) {
+  if (!out) return 0;
+  memset(out, 0, sizeof *out);
+  JcCert *c = cert_of(certObj);
+  if (!c || !c->subject_der || c->subject_len == 0 || !c->pubkey) return 0;
+  out->dn.data = (unsigned char *)GC_MALLOC(c->subject_len);
+  memcpy(out->dn.data, c->subject_der, c->subject_len);
+  out->dn.len = c->subject_len;
+  out->flags = BR_X509_TA_CA;
+  JcKey *k = c->pubkey;
+  if (k->kind == JC_KEY_RSA_PUB) {
+    out->pkey.key_type = BR_KEYTYPE_RSA;
+    out->pkey.key.rsa.n = (unsigned char *)GC_MALLOC(k->nlen ? k->nlen : 1);
+    out->pkey.key.rsa.e = (unsigned char *)GC_MALLOC(k->elen ? k->elen : 1);
+    if (k->nlen) memcpy(out->pkey.key.rsa.n, k->n, k->nlen);
+    if (k->elen) memcpy(out->pkey.key.rsa.e, k->e, k->elen);
+    out->pkey.key.rsa.nlen = k->nlen;
+    out->pkey.key.rsa.elen = k->elen;
+    return 1;
+  }
+  if (k->kind == JC_KEY_EC_PUB) {
+    out->pkey.key_type = BR_KEYTYPE_EC;
+    out->pkey.key.ec.curve = k->curve;
+    out->pkey.key.ec.q = (unsigned char *)GC_MALLOC(k->publen ? k->publen : 1);
+    if (k->publen) memcpy(out->pkey.key.ec.q, k->pub, k->publen);
+    out->pkey.key.ec.qlen = k->publen;
+    return 1;
+  }
+  return 0;
+}
+
+static int host_ci_eq(const char *a, const char *b, size_t n) {
+  for (size_t i = 0; i < n; i++) {
+    unsigned char x = (unsigned char)a[i], y = (unsigned char)b[i];
+    if (x >= 'A' && x <= 'Z') x = (unsigned char)(x - 'A' + 'a');
+    if (y >= 'A' && y <= 'Z') y = (unsigned char)(y - 'A' + 'a');
+    if (x != y) return 0;
+  }
+  return 1;
+}
+
+static int hostname_pattern_match(const char *pattern, size_t plen, const char *host) {
+  if (!pattern || plen == 0 || !host) return 0;
+  size_t hlen = strlen(host);
+  while (hlen > 0 && host[hlen - 1] == '.') hlen--;
+  while (plen > 0 && pattern[plen - 1] == '.') plen--;
+  if (plen == hlen && host_ci_eq(pattern, host, plen)) return 1;
+  if (plen > 2 && pattern[0] == '*' && pattern[1] == '.') {
+    const char *dot = host;
+    while (dot < host + hlen && *dot != '.') dot++;
+    if (dot == host || dot >= host + hlen) return 0;
+    size_t rest = (size_t)(host + hlen - (dot + 1));
+    size_t want = plen - 2;
+    if (rest != want) return 0;
+    return host_ci_eq(pattern + 2, dot + 1, want);
+  }
+  return 0;
+}
+
+static int parse_ipv4_literal(const char *host, unsigned char out[4]) {
+  int part = 0, val = 0, digits = 0;
+  for (const char *p = host; ; p++) {
+    if (*p >= '0' && *p <= '9') {
+      val = val * 10 + (*p - '0');
+      digits++;
+      if (val > 255) return 0;
+    } else if (*p == '.' || *p == '\0') {
+      if (!digits || part > 3) return 0;
+      out[part++] = (unsigned char)val;
+      if (*p == '\0') return part == 4;
+      val = 0; digits = 0;
+    } else return 0;
+  }
+}
+
+static char *cert_cn_value(JcCert *c) {
+  size_t p = 0; const uint8_t *seq; size_t seqlen;
+  if (!jc_der_expect(c->subject_der, c->subject_len, &p, 0x30, &seq, &seqlen)) return NULL;
+  size_t sp = 0;
+  while (sp < seqlen) {
+    const uint8_t *set; size_t setlen;
+    if (!jc_der_expect(seq, seqlen, &sp, 0x31, &set, &setlen)) break;
+    size_t q = 0;
+    while (q < setlen) {
+      const uint8_t *atv; size_t atvlen;
+      if (!jc_der_expect(set, setlen, &q, 0x30, &atv, &atvlen)) break;
+      size_t ap = 0; const uint8_t *oid; size_t oidlen; int tag; const uint8_t *val; size_t vlen;
+      if (!jc_der_expect(atv, atvlen, &ap, 0x06, &oid, &oidlen)) break;
+      if (!jc_der_read(atv, atvlen, &ap, &tag, &val, &vlen)) break;
+      if (oidlen == 3 && oid[0] == 0x55 && oid[1] == 0x04 && oid[2] == 0x03) {
+        if (tag == 0x1e) {
+          JcBuf b = {0};
+          for (size_t i = 0; i + 1 < vlen; i += 2) {
+            uint32_t ch = ((uint32_t)val[i] << 8) | val[i + 1];
+            utf8_append_byte(&b, ch);
+          }
+          char *r = (char *)GC_MALLOC(b.len + 1);
+          if (b.len) memcpy(r, b.data, b.len);
+          r[b.len] = 0; return r;
+        }
+        char *r = (char *)GC_MALLOC(vlen + 1);
+        if (vlen) memcpy(r, val, vlen);
+        r[vlen] = 0; return r;
+      }
+    }
+  }
+  return NULL;
+}
+
+int jc_x509_matches_hostname(int64_t certObj, const char *host) {
+  if (!host || !*host) return 0;
+  JcCert *c = cert_of(certObj);
+  int had_dns = 0;
+  unsigned char ip4[4]; int host_is_ip4 = parse_ipv4_literal(host, ip4);
+  if (c->san && c->san_len > 0) {
+    size_t off = 0; const uint8_t *seq; size_t seqlen;
+    if (jc_der_expect(c->san, c->san_len, &off, 0x30, &seq, &seqlen)) {
+      size_t p = 0;
+      while (p < seqlen) {
+        int tag; const uint8_t *v; size_t vl;
+        if (!jc_der_read(seq, seqlen, &p, &tag, &v, &vl)) break;
+        if (tag == 0x82) {
+          had_dns = 1;
+          if (hostname_pattern_match((const char *)v, vl, host)) return 1;
+        } else if (tag == 0x87 && host_is_ip4 && vl == 4) {
+          had_dns = 1;
+          if (memcmp(v, ip4, 4) == 0) return 1;
+        }
+      }
+    }
+  }
+  if (had_dns) return 0;
+  char *cn = cert_cn_value(c);
+  if (!cn) return 0;
+  return hostname_pattern_match(cn, strlen(cn), host);
+}
+
+
+static int cert_dn_bytes(const uint8_t *der, size_t len, int want_subject,
+                         const uint8_t **out, size_t *outlen) {
+  size_t off = 0; const uint8_t *seq; size_t seqlen;
+  if (!jc_der_expect(der, len, &off, 0x30, &seq, &seqlen)) return 0;
+  size_t p = 0; const uint8_t *tbs; size_t tbslen;
+  if (!jc_der_expect(seq, seqlen, &p, 0x30, &tbs, &tbslen)) return 0;
+  size_t tp = 0;
+  if (tp < tbslen && tbs[tp] == 0xa0) {
+    const uint8_t *v; size_t vl;
+    if (!jc_der_expect(tbs, tbslen, &tp, 0xa0, &v, &vl)) return 0;
+  }
+  const uint8_t *v; size_t vl;
+  if (!jc_der_expect(tbs, tbslen, &tp, 0x02, &v, &vl)) return 0; /* serial */
+  if (!jc_der_expect(tbs, tbslen, &tp, 0x30, &v, &vl)) return 0; /* sig alg */
+  size_t start = tp;
+  if (!jc_der_expect(tbs, tbslen, &tp, 0x30, &v, &vl)) return 0; /* issuer */
+  if (!want_subject) { *out = tbs + start; *outlen = tp - start; return 1; }
+  if (!jc_der_expect(tbs, tbslen, &tp, 0x30, &v, &vl)) return 0; /* validity */
+  start = tp;
+  if (!jc_der_expect(tbs, tbslen, &tp, 0x30, &v, &vl)) return 0; /* subject */
+  *out = tbs + start; *outlen = tp - start; return 1;
+}
+
+int jc_x509_der_issuer_matches_cert_subject(const uint8_t *certDer, size_t certLen,
+                                            const uint8_t *caDer, size_t caLen) {
+  const uint8_t *issuer = NULL, *subject = NULL;
+  size_t ilen = 0, slen = 0;
+  if (!cert_dn_bytes(certDer, certLen, 0, &issuer, &ilen)) return 0;
+  if (!cert_dn_bytes(caDer, caLen, 1, &subject, &slen)) return 0;
+  return ilen == slen && memcmp(issuer, subject, ilen) == 0;
+}

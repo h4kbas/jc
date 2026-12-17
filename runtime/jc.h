@@ -170,6 +170,8 @@ typedef struct jc_record_component {
 
 typedef struct jc_class_meta jc_class_meta;
 typedef struct jc_loader_state jc_loader_state;
+typedef struct jc_cp_info jc_cp_info;
+typedef struct jc_const_pool jc_const_pool;
 
 typedef struct jc_class {
   const char *name;            /* internal name, e.g. "java/lang/Object" */
@@ -213,7 +215,38 @@ typedef struct jc_class {
   int32_t interfaces_count;
   int32_t _pad6;
   struct jc_class_meta *meta;  /* per-loader/class runtime metadata, or NULL */
+  const jc_cp_info *cp;        /* compiled constant-pool descriptor, or NULL */
 } jc_class;
+
+/* Compiler-emitted constant-pool descriptors.  The compiler emits one entry
+   per non-placeholder class-file constant-pool slot; per-loader clones copy
+   these descriptors into their method area so unloading releases them with
+   the rest of the class metadata.  Strings are interned in the binary's raw
+   string table while tag/index information preserves the original layout. */
+typedef struct jc_cp_entry {
+  int32_t index;       /* class-file constant-pool index */
+  int32_t tag;         /* JVMS CONSTANT_* tag */
+  int32_t aux;         /* method-handle kind / bootstrap index when relevant */
+  int32_t _pad;
+  const char *a;       /* utf8, class name, string, owner, name or descriptor */
+  const char *b;       /* member/name-and-type name or descriptor */
+  const char *c;       /* member descriptor */
+} jc_cp_entry;
+
+struct jc_cp_info {
+  const jc_class *cls;
+  int32_t count;
+  int32_t _pad;
+  const jc_cp_entry *entries;
+};
+
+/* Per-loader copy of a class's constant pool held by the method area. */
+struct jc_const_pool {
+  const jc_cp_info *info;
+  jc_cp_entry *entries;
+  int32_t count;
+  int32_t _pad;
+};
 
 /* Runtime metadata attached to a class object.  Per-loader clone classes and
    runtime-defined array classes own their metadata through jc_loader_state;
@@ -227,11 +260,44 @@ struct jc_class_meta {
   void *statics;                 /* per-loader jc_static_slot list */
   void *sign;                    /* jc_sign.c sign_class_info */
   void *init_rec;                /* runtime.c jc_init_rec */
+  const jc_cp_info *cp_source;   /* canonical class constant-pool descriptor */
+  jc_const_pool *cpool;          /* per-loader constant-pool copy */
+  void *reflect_cache;           /* per-loader reflection lookup cache */
   int32_t runtime_class;         /* registered runtime class (clone/array) */
   int32_t _pad;
   struct jc_class_meta *next;    /* next metadata owned by the loader state */
 };
 jc_class_meta *jc_class_meta_for(jc_class *cls, int create);
+
+/* Method-area allocation kinds.  Every allocation made on behalf of a loader's
+   method area is tracked and released when the loader is collected. */
+enum {
+  JC_MA_CLASS = 0,
+  JC_MA_CLASS_META = 1,
+  JC_MA_VTABLE = 2,
+  JC_MA_ITABLE = 3,
+  JC_MA_CONSTANT_POOL = 4,
+  JC_MA_REFLECTION_CACHE = 5
+};
+
+typedef struct jc_ma_alloc jc_ma_alloc;
+typedef struct jc_method_area {
+  jc_ma_alloc *allocs;
+  int64_t used_bytes;
+  int32_t alloc_count;
+  int32_t _pad;
+} jc_method_area;
+
+void jc_method_area_init(jc_method_area *area);
+void *jc_method_area_alloc(jc_class_meta *meta, int32_t kind, size_t size);
+void jc_method_area_track(jc_class_meta *meta, int32_t kind, void *ptr, size_t size);
+void jc_method_area_release(jc_method_area *area);
+void jc_method_area_register_canonical(jc_class *cls);
+int64_t jc_method_area_used_bytes(void);
+int64_t jc_method_area_released_bytes(void);
+int64_t jc_method_area_alloc_count(void);
+jc_const_pool *jc_method_area_const_pool(jc_class *cls);
+const jc_cp_entry *jc_method_area_cp_entry(jc_class *cls, int32_t index);
 
 /* Per-loader auxiliary metadata slots shared by package/module runtime code. */
 enum {
@@ -241,6 +307,7 @@ enum {
   JC_LOADER_AUX_COUNT = 4
 };
 struct jc_loader_state *jc_classloader_state_for(int64_t loader, int create);
+jc_method_area *jc_loader_method_area(struct jc_loader_state *st);
 int64_t jc_classloader_state_loader(struct jc_loader_state *st);
 void *jc_loader_aux_get(struct jc_loader_state *st, int slot);
 void jc_loader_aux_set(struct jc_loader_state *st, int slot, void *value);
@@ -2171,6 +2238,44 @@ int jc_net_connect(const char *host, int port);
 int32_t jc_net_resolve(const char *host, char *buf, int32_t len);
 int32_t jc_net_set_timeout(int fd, int32_t millis);
 void jc_net_close_fd(int32_t fd);
+int32_t jc_net_read_fd(int32_t fd, void *buf, int32_t len);
+int32_t jc_net_write_fd(int32_t fd, const void *buf, int32_t len);
+int32_t jc_socket_fd_of(int64_t o);
+void *jc_socket_state_of(int64_t o);
+void jc_socket_close_raw(int64_t o);
+int64_t jc_serversocket_accept_raw(int64_t o);
+int64_t jc_ssl_socket_getInputStream(int64_t o);
+int64_t jc_ssl_socket_getOutputStream(int64_t o);
+void jc_ssl_socket_close(int64_t o);
+int64_t jc_ssl_serversocket_accept(int64_t o);
+void *jc_tls_client_new(int32_t fd, const char *host, int32_t port, int64_t factoryObj,
+                        int32_t verify_hostname, int64_t verifierObj);
+void *jc_tls_server_new(int32_t fd, int64_t factoryObj);
+int32_t jc_tls_read(void *tls, void *dst, int32_t n);
+void jc_tls_write(void *tls, const void *src, int32_t n);
+void jc_tls_flush(void *tls);
+void jc_tls_close(void *tls);
+int64_t jc_tls_cipher_suite(void *tls);
+int64_t jc_tls_protocol(void *tls);
+int64_t jc_tls_peer_certs(void *tls);
+int64_t jc_tls_local_certs(void *tls);
+int64_t jc_tls_local_principal(void *tls);
+int64_t jc_tls_session_obj(void *tls);
+int32_t jc_hostnameverifier_verify(int64_t obj, int64_t host, int64_t session);
+int64_t jc_sslsf_getDefault(void);
+int64_t jc_sslssf_getDefault(void);
+int64_t jc_https_getDefaultSSLSocketFactory(void);
+int64_t jc_https_getDefaultHostnameVerifier(void);
+int64_t jc_sslcontext_getDefault(void);
+int64_t jc_sslcontext_getSocketFactory(int64_t o);
+int64_t jc_sslcontext_getServerSocketFactory(int64_t o);
+int64_t jc_x509_getSubjectX500(int64_t cert);
+int64_t jc_keymgr_getCertificateChain(int64_t o, int64_t alias);
+int64_t jc_keymgr_getPrivateKey(int64_t o, int64_t alias);
+int64_t jc_keymgr_getServerAliases(int64_t o, int64_t keyType, int64_t issuers);
+int64_t jc_keymgr_getClientAliases(int64_t o, int64_t keyType, int64_t issuers);
+int64_t jc_keymgr_chooseServerAlias(int64_t o, int64_t keyType, int64_t issuers, int64_t socket);
+int64_t jc_keymgr_chooseClientAlias(int64_t o, int64_t keyTypes, int64_t issuers, int64_t socket);
 int64_t jc_socket_new(void);
 void jc_socket_init_host(int64_t socket, int64_t host, int32_t port);
 int32_t jc_socket_getPort(int64_t socket);
@@ -3962,6 +4067,11 @@ void jc_file_deleteOnExit(int64_t o);
 int64_t jc_file_list(int64_t o);
 int64_t jc_file_listFiles(int64_t o);
 
+/* java.lang.Process / ProcessBuilder / ProcessHandle */
+int64_t jc_process_redirect_toString(int64_t o);
+int64_t jc_process_toString(int64_t o);
+int64_t jc_process_handle_toString(int64_t o);
+
 /* byte/character streams */
 int64_t jc_system_in(void);
 void jc_is_init_file(int64_t o, int64_t path);
@@ -3996,9 +4106,11 @@ void jc_os_init_fd(int64_t o, int64_t fd);
 int64_t jc_os_getFD(int64_t o);
 int64_t jc_output_stream_mem(void);
 typedef void (*jc_stream_write_fn)(void *ctx, const void *src, int32_t n);
+typedef int32_t (*jc_stream_read_fn)(void *ctx, void *dst, int32_t n);
 typedef void (*jc_stream_notify_fn)(void *ctx);
 int64_t jc_output_stream_callback(void *ctx, jc_stream_write_fn write_fn,
                                   jc_stream_notify_fn flush_fn, jc_stream_notify_fn close_fn);
+int64_t jc_input_stream_callback(void *ctx, jc_stream_read_fn read_fn, jc_stream_notify_fn close_fn);
 int64_t jc_stream_mem_array(int64_t o);
 void jc_filter_out_write_arr_cb(int64_t o, int64_t arr, int32_t off, int32_t len,
                                 const jc_class *expect, void *fn);

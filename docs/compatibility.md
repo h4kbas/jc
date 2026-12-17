@@ -182,9 +182,19 @@ Runtime classes:
 - `java.lang.System` (`out`, `err`, `in`, `arraycopy`, `getProperty`,
   `getenv`, `currentTimeMillis`, `nanoTime`, `exit`, `gc`); `exit` runs
   registered shutdown hooks before terminating
-- `java.lang.Runtime`: `getRuntime`, `addShutdownHook`/`removeShutdownHook`
+- `java.lang.Runtime`: `getRuntime`, `exec` (String/String[] with optional
+  envp and working directory), `addShutdownHook`/`removeShutdownHook`
   (duplicate, null and shutdown-in-progress checks); hooks also run on normal
   main return, and a throwing hook does not stop the remaining hooks
+- `java.lang.ProcessBuilder`/`Process`/`ProcessHandle`: command/env/cwd,
+  `Redirect` PIPE/INHERIT/from/to/appendTo/DISCARD and `INHERIT`/`PIPE`
+  streams, `redirectErrorStream`, `start`/`startPipeline`, stdin/stdout/stderr
+  `InputStream`/`OutputStream` and readers/writers, `waitFor` (incl. timed),
+  `exitValue`, `destroy`/`destroyForcibly`, `isAlive`, `pid`, `onExit`,
+  `ProcessHandle` `current`/`of`/`allProcesses`/`info` (`command`,
+  `commandLine`, `arguments`, `startInstant`, `totalCpuDuration`, `user`),
+  `parent`/`children`/`descendants`, `destroy`/`destroyForcibly` and signals
+  (SIGTERM/SIGKILL, exit status 128+signal)
 - `java.lang.Thread`: `start`, `run`, `join` (incl. timed and nanos),
   `sleep` (incl. nanos), `yield`, `currentThread`, `getName`/`setName`/
   `toString`, `isAlive`, `interrupt`, `isInterrupted`/`interrupted`,
@@ -564,6 +574,16 @@ Runtime classes:
   link/site/multicast predicates), IPv6 URL/InetSocketAddress/Socket/
   ServerSocket/DatagramSocket; `NetworkInterface` and `InterfaceAddress`
   enumeration/accessors
+- TLS/JSSE and HTTPS over the vendored BearSSL library: `SSLContext`
+  (`getInstance`/`getDefault`/`init`), default and custom
+  `TrustManager`/`KeyManager`, `TrustManagerFactory`/`KeyManagerFactory` over
+  `KeyStore` (`JKS`/`PKCS#12`, including certificate chains), `SSLParameters`,
+  `SSLSocket`/`SSLServerSocket` and factories (TLS 1.0–1.2, peer
+  verification, hostname/SAN matching, mutual TLS, session metadata and peer
+  certificates), `SSLEngine` with `wrap`/`unwrap` over `ByteBuffer` and
+  `SSLEngineResult`, `HttpsURLConnection` (default/per-connection socket
+  factories, hostname verifiers, cipher suite and server certificates), plus
+  SNI host names
 - Networking: `Socket(String,int)`/`Socket(InetAddress,int)`/unconnected
   `connect`/`bind`, `ServerSocket(int[,backlog][,InetAddress])`/`bind`,
   `accept`, `getInputStream`/`getOutputStream` (share `java.io`
@@ -861,11 +881,12 @@ Runtime classes:
 - Parallel streams split stateless pipelines across worker threads;
   stateful stages such as `sorted`, `distinct`, `limit` and `skip` currently
   execute sequentially for deterministic ordering
-- `java.nio`: `DatagramChannel`, `Pipe` and custom/non-zip filesystem
-  providers; native OS watch APIs (the default watch service is polling-based
-  and `FileChannel` is over a `RandomAccessFile`); ZipFS channel `truncate` is
-  unsupported like HotSpot's `ByteArrayChannel`, and ZipFS archives are written
-  with stored entries; HTTP servers, HTTPS, TLS/JSSE, SOCKS proxies and proxy
+- `java.nio` selectors, memory mapping, socket channels, `DatagramChannel`,
+  `Pipe` and custom/non-zip filesystem providers; native OS watch APIs (the
+  default watch service is polling-based and `FileChannel` is over a
+  `RandomAccessFile`); ZipFS channel `truncate` is unsupported like HotSpot's
+  `ByteArrayChannel`, and ZipFS archives are written with stored entries;
+  HTTP servers, SOCKS proxies, HTTPS proxy tunnelling and proxy
   authentication
 - Stack traces contain only frames compiled into the program (no JVM runtime
   frames)
@@ -905,10 +926,13 @@ Runtime classes:
   `Unsafe.defineClass`/`defineClass0`, `ClassLoader.defineClass` and JNI
   `DefineClass` can only resolve a class already present in the compiled image;
   bytes for a class not compiled at build time or bytes differing from the
-  compiled class throw `UnsupportedOperationException`. Per-loader copies still share compiled
-  method bodies; per-loader class copies, static slots, reflection metadata,
-  package/module bindings and signer metadata are released when the defining
-  loader is collected, and `ClassLoadingMXBean` reports unloaded classes.
+  compiled class throw `UnsupportedOperationException`. Per-loader copies still
+  share compiled method bodies; each loader owns a method area containing its
+  class metadata, copied vtables/interface tables, constant-pool descriptors and
+  reflection lookup cache together with static slots, package/module bindings
+  and signer metadata. All of it is released when the defining loader is
+  collected, `ClassLoadingMXBean` reports unloaded classes, and the Metaspace
+  memory pool reports the method area's live bytes.
   Signed-JAR verification checks manifest/SF digests and PKCS#7
   RSA/ECDSA signer signatures and extracts signer certificates, but does not
   evaluate certificate trust chains, timestamps or revocation. Automatic

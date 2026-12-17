@@ -18,7 +18,9 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 		return nil, err
 	}
 	w.allocSpecs = map[string]*allocSpec{}
-	mod.AddType("%jc_class = type { ptr, ptr, i32, i32, i32, i32, ptr, ptr, ptr, i32, i32, ptr, ptr, i32, i32, ptr, ptr, i64, i32, i32, i32, i32, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, ptr, i32, i32, ptr, i32, i32, ptr, i32, i32, ptr }")
+	mod.AddType("%jc_class = type { ptr, ptr, i32, i32, i32, i32, ptr, ptr, ptr, i32, i32, ptr, ptr, i32, i32, ptr, ptr, i64, i32, i32, i32, i32, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, ptr, i32, i32, ptr, i32, i32, ptr, i32, i32, ptr, ptr }")
+	mod.AddType("%jc_cp_entry = type { i32, i32, i32, i32, ptr, ptr, ptr }")
+	mod.AddType("%jc_cp_info = type { ptr, i32, i32, ptr }")
 	mod.AddType("%jc_iface_method = type { ptr, ptr, ptr }")
 	mod.AddType("%jc_iface_map = type { ptr, i32, i32, ptr }")
 	mod.AddType("%jc_run_entry = type { ptr, ptr }")
@@ -1878,6 +1880,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_bb_flip", "i64", []string{"i64"}},
 		{"jc_bb_clear", "i64", []string{"i64"}},
 		{"jc_bb_rewind", "i64", []string{"i64"}},
+		{"jc_bb_compact", "i64", []string{"i64"}},
 		{"jc_bb_order", "i64", []string{"i64", "i64"}},
 		{"jc_bb_get", "i32", []string{"i64"}},
 		{"jc_bb_get_index", "i32", []string{"i64", "i32"}},
@@ -5745,6 +5748,7 @@ func declareRuntime(m *llvm.Module, target string) {
 	declareCompatRuntime(m)
 	declareCryptoRuntime(m)
 	declareSecurityRuntime(m)
+	declareSSLRuntime(m)
 	// JDBC runtime functions are declared from the intrinsic table so their
 	// LLVM signatures stay in sync with the Java descriptors.
 	jdbcPrefixes := []string{
@@ -6095,11 +6099,66 @@ func (w *World) emitClassMeta(m *llvm.Module) {
 					recordComponentsSym(name), len(parts), strings.Join(parts, ", ")))
 			}
 		}
-		m.AddGlobal(fmt.Sprintf("@%s = internal global %%jc_class { ptr %s, %s, i32 %d, i32 %d, i32 %d, i32 %d, %s, %s, %s, i32 %d, i32 0, %s, %s, i32 %d, i32 0, %s, %s, i64 %d, i32 %d, i32 %d, i32 %d, i32 0, %s, %s, %s, %s, %s, %s, %s, i32 %d, i32 0, %s, i32 %d, i32 0, %s, i32 %d, i32 %d, %s, i32 %d, i32 0, ptr null }",
+		cpRef := "ptr null"
+		if ci.CF != nil && len(ci.CF.Pool) > 1 {
+			var entries []string
+			for i := 1; i < len(ci.CF.Pool); i++ {
+				tag := ci.CF.Pool.Tag(uint16(i))
+				if tag == 0 {
+					continue
+				}
+				a, b, c := "", "", ""
+				aux := 0
+				switch tag {
+				case classfile.TagUtf8:
+					a = ci.CF.Pool.UTF8(uint16(i))
+				case classfile.TagClass:
+					a = ci.CF.Pool.ClassName(uint16(i))
+				case classfile.TagString:
+					a = ci.CF.Pool.StringConst(uint16(i))
+				case classfile.TagNameAndType:
+					a, b = ci.CF.Pool.NameAndType(uint16(i))
+				case classfile.TagFieldref, classfile.TagMethodref, classfile.TagInterfaceMethodref:
+					a, b, c = ci.CF.Pool.Member(uint16(i))
+				case classfile.TagMethodHandle:
+					kind, owner, mname, mdesc := ci.CF.Pool.MethodHandle(uint16(i))
+					aux = int(kind)
+					a, b, c = owner, mname, mdesc
+				case classfile.TagMethodType:
+					a = ci.CF.Pool.MethodType(uint16(i))
+				case classfile.TagDynamic:
+					bsm, mname, mdesc := ci.CF.Pool.Dynamic(uint16(i))
+					aux = int(bsm)
+					a, b = mname, mdesc
+				case classfile.TagInvokeDynamic:
+					bsm, mname, mdesc := ci.CF.Pool.InvokeDynamic(uint16(i))
+					aux = int(bsm)
+					a, b = mname, mdesc
+				}
+				ptr := func(v string) string {
+					if v == "" {
+						return "ptr null"
+					}
+					return "ptr @raw." + fmt.Sprint(w.RawID(v))
+				}
+				entries = append(entries, fmt.Sprintf("%%jc_cp_entry { i32 %d, i32 %d, i32 %d, i32 0, %s, %s, %s }",
+					i, int(tag), aux, ptr(a), ptr(b), ptr(c)))
+			}
+			if len(entries) > 0 {
+				entriesSym := "CPE_" + mangle(name)
+				infoSym := "CP_" + mangle(name)
+				m.AddGlobal(fmt.Sprintf("@%s = internal global [%d x %%jc_cp_entry] [%s]",
+					entriesSym, len(entries), strings.Join(entries, ", ")))
+				m.AddGlobal(fmt.Sprintf("@%s = internal global %%jc_cp_info { ptr @%s, i32 %d, i32 0, ptr @%s }",
+					infoSym, classSym(name), len(entries), entriesSym))
+				cpRef = "ptr @" + infoSym
+			}
+		}
+		m.AddGlobal(fmt.Sprintf("@%s = internal global %%jc_class { ptr %s, %s, i32 %d, i32 %d, i32 %d, i32 %d, %s, %s, %s, i32 %d, i32 0, %s, %s, i32 %d, i32 0, %s, %s, i64 %d, i32 %d, i32 %d, i32 %d, i32 0, %s, %s, %s, %s, %s, %s, %s, i32 %d, i32 0, %s, i32 %d, i32 0, %s, i32 %d, i32 %d, %s, i32 %d, i32 0, ptr null, %s }",
 			classSym(name), nameRef, super, kind, size, vtLen, classFlags, vt, comp, ifaces, ifCount, fin, permitted, permittedCount, initRef, fillSt,
 			ci.Hash, accessFlags, hasInner, hasEnclosingMethod, innerName, outerClass, enclosingClass, enclosingMethod, enclosingDesc, nestHost,
 			nestMembers, nestMemberCount, declaredClasses, declaredClassCount,
-			recordComponents, recordComponentCount, hasRecord, directInterfaces, directInterfaceCount))
+			recordComponents, recordComponentCount, hasRecord, directInterfaces, directInterfaceCount, cpRef))
 	}
 }
 

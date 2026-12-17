@@ -4917,6 +4917,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	bb("flip", "()Ljava/nio/ByteBuffer;", "jc_bb_flip", "i64")
 	bb("clear", "()Ljava/nio/ByteBuffer;", "jc_bb_clear", "i64")
 	bb("rewind", "()Ljava/nio/ByteBuffer;", "jc_bb_rewind", "i64")
+	bb("compact", "()Ljava/nio/ByteBuffer;", "jc_bb_compact", "i64")
 	bb("order", "(Ljava/nio/ByteOrder;)Ljava/nio/ByteBuffer;", "jc_bb_order", "i64", "i64")
 	add("java/nio/ByteOrder", "nativeOrder", "()Ljava/nio/ByteOrder;",
 		&Intrinsic{Sym: "jc_byteorder_native", Ret: "i64", Requires: nioReq})
@@ -4927,6 +4928,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 		{"flip", "()Ljava/nio/Buffer;", "jc_bb_flip"},
 		{"clear", "()Ljava/nio/Buffer;", "jc_bb_clear"},
 		{"rewind", "()Ljava/nio/Buffer;", "jc_bb_rewind"},
+		{"compact", "()Ljava/nio/Buffer;", "jc_bb_compact"},
 		{"position", "(I)Ljava/nio/Buffer;", "jc_bb_position_set"},
 		{"limit", "(I)Ljava/nio/Buffer;", "jc_bb_limit_set"},
 	} {

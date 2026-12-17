@@ -179,6 +179,17 @@ int64_t jc_bb_rewind(int64_t o) {
   bb_of(o)->pos = 0;
   return o;
 }
+int64_t jc_bb_compact(int64_t o) {
+  jc_bb *b = bb_of(o);
+  int32_t rem = b->limit - b->pos;
+  if (rem > 0 && b->pos > 0) {
+    uint8_t *base = bb_base(b);
+    memmove(base, base + b->pos, (size_t)rem);
+  }
+  b->pos = rem;
+  b->limit = b->cap;
+  return o;
+}
 int64_t jc_byteorder_const(int32_t little) {
   static int64_t cache[2];
   int32_t idx = little ? 1 : 0;

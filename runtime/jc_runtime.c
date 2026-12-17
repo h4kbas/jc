@@ -27,6 +27,9 @@ static int32_t g_dyn_cap;
 void jc_register_classes(jc_class **classes, int32_t count) {
   g_classes = classes;
   g_class_count = count;
+  for (int32_t i = 0; i < count; i++) {
+    jc_method_area_register_canonical(classes[i]);
+  }
 }
 
 static jc_class *dynamic_class_for_name(const char *name) {
@@ -1615,6 +1618,10 @@ static int runtime_is_subclass(jc_class *k, const char *name) {
   return 0;
 }
 
+static int64_t w_hostname_verify(int64_t self, int64_t host, int64_t session) {
+  return jc_hostnameverifier_verify(self, host, session) ? 1 : 0;
+}
+
 static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name, const char *desc) {
 
   if (!k || !iface) return NULL;
@@ -1632,6 +1639,18 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
       strcmp(name, "checkInput") == 0) {
     return (void *)jc_ser_filter_impl_checkInput;
   }
+  if (strcmp(k->name, "jc/KeyManagerImpl") == 0 &&
+      (strcmp(in, "javax/net/ssl/X509KeyManager") == 0 || strcmp(in, "javax/net/ssl/KeyManager") == 0)) {
+    if (strcmp(name, "getCertificateChain") == 0) return (void *)jc_keymgr_getCertificateChain;
+    if (strcmp(name, "getPrivateKey") == 0) return (void *)jc_keymgr_getPrivateKey;
+    if (strcmp(name, "getServerAliases") == 0) return (void *)jc_keymgr_getServerAliases;
+    if (strcmp(name, "getClientAliases") == 0) return (void *)jc_keymgr_getClientAliases;
+    if (strcmp(name, "chooseServerAlias") == 0) return (void *)jc_keymgr_chooseServerAlias;
+    if (strcmp(name, "chooseClientAlias") == 0) return (void *)jc_keymgr_chooseClientAlias;
+  }
+  if (strcmp(k->name, "javax/net/ssl/HttpsURLConnection$DefaultHostnameVerifier") == 0 &&
+      strcmp(in, "javax/net/ssl/HostnameVerifier") == 0 && strcmp(name, "verify") == 0)
+    return (void *)w_hostname_verify;
   if (strcmp(in, "java/lang/reflect/InvocationHandler") == 0 &&
       strcmp(k->name, "com/sun/jna/JnaHandler") == 0 &&
       strcmp(name, "invoke") == 0)
@@ -5194,6 +5213,9 @@ int64_t jc_obj_toString(int64_t o) {
   if (strcmp(obj->klass->name, "javax/management/remote/JMXServiceURL") == 0) return jc_jmx_jmxurl_toString(o);
   if (strcmp(obj->klass->name, "javax/management/remote/rmi/RMIConnector") == 0) return jc_jmx_connector_toString(o);
   if (strcmp(obj->klass->name, "java/util/EventObject") == 0) return jc_evt_toString(o);
+  if (strcmp(obj->klass->name, "java/lang/ProcessBuilder$Redirect") == 0) return jc_process_redirect_toString(o);
+  if (strcmp(obj->klass->name, "java/lang/Process") == 0) return jc_process_toString(o);
+  if (strcmp(obj->klass->name, "java/lang/ProcessHandleImpl") == 0) return jc_process_handle_toString(o);
   if (strcmp(obj->klass->name, "java/time/temporal/ChronoField") == 0) return jc_chronofield_toString(o);
   if (strcmp(obj->klass->name, "java/util/concurrent/TimeUnit") == 0) return jc_timeunit_toString(o);
   if (obj->klass != NULL && obj->klass->name != NULL &&
