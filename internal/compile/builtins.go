@@ -245,6 +245,7 @@ func init() {
 		"java/security/CodeSource":           {Name: "java/security/CodeSource", Super: "java/lang/Object", Size: 16},
 		"java/security/cert/Certificate":     {Name: "java/security/cert/Certificate", Super: "java/lang/Object", Size: 16},
 		"java/security/cert/X509Certificate": {Name: "java/security/cert/X509Certificate", Super: "java/security/cert/Certificate", Size: 16},
+		"java/security/CodeSigner":           {Name: "java/security/CodeSigner", Super: "java/lang/Object", Size: 16},
 		"java/security/Principal": {Name: "java/security/Principal", Super: "java/lang/Object", Size: 8, IsIface: true,
 			Methods: [][2]string{{"getName", "()Ljava/lang/String;"}}},
 		"javax/security/auth/x500/X500Principal": {Name: "javax/security/auth/x500/X500Principal", Super: "java/lang/Object", Size: 16},
@@ -4062,6 +4063,9 @@ func buildIntrinsics() map[string]*Intrinsic {
 		add(ze, "setExtra", "([B)V", &Intrinsic{Sym: "jc_zent_setExtra", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
 		add(ze, "getExtra", "()[B", &Intrinsic{Sym: "jc_zent_getExtra", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	}
+	add("java/util/jar/JarEntry", "getAttributes", "()Ljava/util/jar/Attributes;", &Intrinsic{Sym: "jc_zent_getAttributes", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/util/jar/Attributes"}})
+	add("java/util/jar/JarEntry", "getCertificates", "()[Ljava/security/cert/Certificate;", &Intrinsic{Sym: "jc_zent_getCertificates", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/security/cert/Certificate"}})
+	add("java/util/jar/JarEntry", "getCodeSigners", "()[Ljava/security/CodeSigner;", &Intrinsic{Sym: "jc_zent_getCodeSigners", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/security/CodeSigner"}})
 	add("java/util/zip/ZipOutputStream", "<init>", "(Ljava/io/OutputStream;)V", &Intrinsic{Sym: "jc_zipout_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: zipArcReq})
 	add("java/util/jar/JarOutputStream", "<init>", "(Ljava/io/OutputStream;)V", &Intrinsic{Sym: "jc_jarout_init", Ret: "void", Params: []string{"i64", "i64", "i64"}, Extra: []string{"i64 0"}, Instance: true, Requires: zipArcReq})
 	add("java/util/jar/JarOutputStream", "<init>", "(Ljava/io/OutputStream;Ljava/util/jar/Manifest;)V", &Intrinsic{Sym: "jc_jarout_init", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: zipArcReq})
@@ -4118,8 +4122,17 @@ func buildIntrinsics() map[string]*Intrinsic {
 		add(zf, "getEntry", "(Ljava/lang/String;)Ljava/util/zip/ZipEntry;", &Intrinsic{Sym: "jc_zipfile_getEntry", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
 		add(zf, "getInputStream", "(Ljava/util/zip/ZipEntry;)Ljava/io/InputStream;", &Intrinsic{Sym: "jc_zipfile_getInputStream", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
 		add(zf, "entries", "()Ljava/util/Enumeration;", &Intrinsic{Sym: "jc_zipfile_entries", Ret: "i64", Params: []string{"i64"}, Instance: true})
+		add(zf, "getComment", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_zipfile_getComment", Ret: "i64", Params: []string{"i64"}, Instance: true})
 		add(zf, "close", "()V", &Intrinsic{Sym: "jc_zipfile_close", Ret: "void", Params: []string{"i64"}, Instance: true})
 	}
+	add("java/util/zip/ZipFile", "<init>", "(Ljava/io/File;I)V", &Intrinsic{Sym: "jc_zipfile_init_file_mode", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: zipFileReq})
+	add("java/util/zip/ZipFile", "<init>", "(Ljava/io/File;ILjava/nio/charset/Charset;)V", &Intrinsic{Sym: "jc_zipfile_init_file_mode_cs", Ret: "void", Params: []string{"i64", "i64", "i32", "i64"}, Instance: true, Requires: append(append([]string{}, zipFileReq...), "java/nio/charset/Charset")})
+	add("java/util/zip/ZipFile", "<init>", "(Ljava/io/File;Ljava/nio/charset/Charset;)V", &Intrinsic{Sym: "jc_zipfile_init_file_cs", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: append(append([]string{}, zipFileReq...), "java/nio/charset/Charset")})
+	add("java/util/zip/ZipFile", "<init>", "(Ljava/lang/String;Ljava/nio/charset/Charset;)V", &Intrinsic{Sym: "jc_zipfile_init_name_cs", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: append(append([]string{}, zipFileReq...), "java/nio/charset/Charset")})
+	add("java/util/jar/JarFile", "<init>", "(Ljava/lang/String;Z)V", &Intrinsic{Sym: "jc_jarfile_init_name_flag", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: zipFileReq})
+	add("java/util/jar/JarFile", "<init>", "(Ljava/io/File;Z)V", &Intrinsic{Sym: "jc_jarfile_init_file_flag", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: zipFileReq})
+	add("java/util/jar/JarFile", "<init>", "(Ljava/io/File;ZI)V", &Intrinsic{Sym: "jc_jarfile_init_file_flag_mode", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true, Requires: zipFileReq})
+	add("java/util/jar/JarFile", "<init>", "(Ljava/lang/String;Ljava/nio/charset/Charset;)V", &Intrinsic{Sym: "jc_jarfile_init_name_cs", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: append(append([]string{}, zipFileReq...), "java/nio/charset/Charset")})
 	add("java/util/jar/JarFile", "getJarEntry", "(Ljava/lang/String;)Ljava/util/jar/JarEntry;", &Intrinsic{Sym: "jc_jarfile_getJarEntry", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: zipFileReq})
 	add("java/util/jar/JarFile", "getManifest", "()Ljava/util/jar/Manifest;", &Intrinsic{Sym: "jc_jarfile_getManifest", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: zipFileReq})
 	add("java/util/Enumeration", "hasMoreElements", "()Z", &Intrinsic{Sym: "jc_enum_hasMore", Ret: "i32", Params: []string{"i64"}, Instance: true})
@@ -4127,7 +4140,8 @@ func buildIntrinsics() map[string]*Intrinsic {
 
 	// java.util.jar Manifest/Attributes.
 	jarReq := []string{"java/util/jar/Manifest", "java/util/jar/Attributes", "java/util/jar/Attributes$Name",
-		"java/io/InputStream", "java/io/OutputStream", "java/io/IOException", "java/util/HashMap", "java/util/Map"}
+		"java/io/InputStream", "java/io/OutputStream", "java/io/IOException", "java/util/HashMap", "java/util/Map",
+		"java/util/Set", "java/util/Collection", "java/util/Map$Entry", "java/util/Iterator", "java/lang/Boolean"}
 	add("java/util/jar/Manifest", "<init>", "()V", &Intrinsic{Sym: "jc_manifest_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: jarReq})
 	add("java/util/jar/Manifest", "<init>", "(Ljava/io/InputStream;)V", &Intrinsic{Sym: "jc_manifest_init_stream", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: jarReq})
 	add("java/util/jar/Manifest", "<init>", "(Ljava/util/jar/Manifest;)V", &Intrinsic{Sym: "jc_manifest_init_manifest", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: jarReq})
@@ -4138,10 +4152,12 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/util/jar/Manifest", "clear", "()V", &Intrinsic{Sym: "jc_manifest_clear", Ret: "void", Params: []string{"i64"}, Instance: true})
 	add("java/util/jar/Manifest", "getAttributes", "(Ljava/lang/String;)Ljava/util/jar/Attributes;", &Intrinsic{Sym: "jc_manifest_getAttributes", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/util/jar/Manifest", "clone", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_manifest_clone", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/jar/Manifest", "equals", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_manifest_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/jar/Manifest", "hashCode", "()I", &Intrinsic{Sym: "jc_manifest_hashCode", Ret: "i32", Params: []string{"i64"}, Instance: true})
 	add("java/util/jar/Attributes", "<init>", "()V", &Intrinsic{Sym: "jc_jattrs_init", Ret: "void", Params: []string{"i64"}, Instance: true})
 	add("java/util/jar/Attributes", "<init>", "(I)V", &Intrinsic{Sym: "jc_jattrs_init_cap", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
 	add("java/util/jar/Attributes", "<init>", "(Ljava/util/jar/Attributes;)V", &Intrinsic{Sym: "jc_jattrs_init_copy", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
-	add("java/util/jar/Attributes", "getValue", "(Ljava/lang/String;)Ljava/lang/String;", &Intrinsic{Sym: "jc_jattrs_getValue", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/jar/Attributes", "getValue", "(Ljava/lang/String;)Ljava/lang/String;", &Intrinsic{Sym: "jc_jattrs_getValue_str", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/util/jar/Attributes", "getValue", "(Ljava/util/jar/Attributes$Name;)Ljava/lang/String;", &Intrinsic{Sym: "jc_jattrs_getValue", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/util/jar/Attributes", "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_jattrs_put", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true})
 	add("java/util/jar/Attributes", "putValue", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", &Intrinsic{Sym: "jc_jattrs_putValue", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true})
@@ -4152,6 +4168,14 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/util/jar/Attributes", "isEmpty", "()Z", &Intrinsic{Sym: "jc_jattrs_isEmpty", Ret: "i32", Params: []string{"i64"}, Instance: true})
 	add("java/util/jar/Attributes", "clear", "()V", &Intrinsic{Sym: "jc_jattrs_clear", Ret: "void", Params: []string{"i64"}, Instance: true})
 	add("java/util/jar/Attributes", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_jattrs_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/jar/Attributes", "containsValue", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_jattrs_containsValue", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/jar/Attributes", "putAll", "(Ljava/util/Map;)V", &Intrinsic{Sym: "jc_jattrs_putAll", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/jar/Attributes", "keySet", "()Ljava/util/Set;", &Intrinsic{Sym: "jc_jattrs_keySet", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/jar/Attributes", "values", "()Ljava/util/Collection;", &Intrinsic{Sym: "jc_jattrs_values", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/jar/Attributes", "entrySet", "()Ljava/util/Set;", &Intrinsic{Sym: "jc_jattrs_entrySet", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/jar/Attributes", "equals", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_jattrs_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/jar/Attributes", "hashCode", "()I", &Intrinsic{Sym: "jc_jattrs_hashCode", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/jar/Attributes", "clone", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_jattrs_clone", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("java/util/jar/Attributes$Name", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_jattr_name_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/util/jar/Attributes$Name", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_jattr_name_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("java/util/jar/Attributes$Name", "equals", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_jattr_name_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
@@ -4159,7 +4183,9 @@ func buildIntrinsics() map[string]*Intrinsic {
 	for i, nm := range []string{"MANIFEST_VERSION", "MAIN_CLASS", "SIGNATURE_VERSION", "CLASS_PATH",
 		"IMPLEMENTATION_TITLE", "IMPLEMENTATION_VERSION", "IMPLEMENTATION_VENDOR",
 		"SPECIFICATION_TITLE", "SPECIFICATION_VERSION", "SPECIFICATION_VENDOR", "SEALED",
-		"CONTENT_TYPE", "CREATED_BY", "BUILT_BY", "AUTOMATIC_MODULE_NAME", "MULTI_RELEASE"} {
+		"CONTENT_TYPE", "CREATED_BY", "BUILT_BY", "AUTOMATIC_MODULE_NAME", "MULTI_RELEASE",
+		"EXTENSION_LIST", "EXTENSION_NAME", "EXTENSION_INSTALLATION",
+		"IMPLEMENTATION_VENDOR_ID", "IMPLEMENTATION_URL"} {
 		staticKinds["java/util/jar/Attributes$Name."+nm] = fmt.Sprintf("an_%d", i)
 	}
 

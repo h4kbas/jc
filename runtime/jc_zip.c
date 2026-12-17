@@ -1397,6 +1397,7 @@ typedef struct zip_entry {
   uint8_t *extra;
   int32_t extraLen;
   int64_t comment;
+  int64_t attrs;
 } zip_entry;
 
 typedef struct jc_zipout {
@@ -1428,6 +1429,8 @@ typedef struct jc_zipin {
   zip_entry **entries;
   int32_t count;
   int32_t next;
+  int64_t manifest;
+  int32_t manifestLoaded;
 } jc_zipin;
 
 static int64_t str_utf8(const uint8_t *p, int32_t n) {
@@ -1582,6 +1585,18 @@ int64_t jc_zent_getExtra(int64_t o) {
   jc_array *a = (jc_array *)jc_newarray(jc_class_for_name("[B"), e->extraLen, 1);
   if (e->extraLen > 0) memcpy(a->data, e->extra, (size_t)e->extraLen);
   return (int64_t)(intptr_t)a;
+}
+int64_t jc_zent_getAttributes(int64_t o) {
+  zip_entry *e = zentry_of(o);
+  return e->attrs;
+}
+int64_t jc_zent_getCertificates(int64_t o) {
+  (void)o;
+  return 0;
+}
+int64_t jc_zent_getCodeSigners(int64_t o) {
+  (void)o;
+  return 0;
 }
 
 /* string bytes as UTF-8 for the archive */
@@ -2132,6 +2147,32 @@ static int32_t entry_is_manifest(zip_entry *e) {
   return 1;
 }
 
+static zip_entry *zip_find_manifest(zip_entry **entries, int32_t count) {
+  for (int32_t i = 0; i < count; i++) {
+    if (entry_is_manifest(entries[i])) return entries[i];
+  }
+  return NULL;
+}
+
+static int64_t zip_load_manifest(zip_entry **entries, int32_t count,
+                                 int64_t *cache, int32_t *loaded) {
+  if (*loaded) return *cache;
+  *loaded = 1;
+  zip_entry *me = zip_find_manifest(entries, count);
+  if (!me) {
+    *cache = 0;
+    return 0;
+  }
+  zip_entry_unpack(me);
+  *cache = jc_manifest_new_bytes(me->plain, me->plainLen);
+  return *cache;
+}
+
+static void zip_entry_attach_attrs(zip_entry *e, int64_t manifest) {
+  if (!e) return;
+  e->attrs = manifest ? jc_manifest_getAttributes(manifest, e->name) : 0;
+}
+
 int64_t jc_jarin_getNextEntry(int64_t o) {
   jc_zipin *z = zipin_of(o);
   while (z->next < z->count) {
@@ -2139,6 +2180,8 @@ int64_t jc_jarin_getNextEntry(int64_t o) {
     if (entry_is_manifest(e)) continue;
     zip_entry_unpack(e);
     e->plainPos = 0;
+    int64_t manifest = zip_load_manifest(z->entries, z->count, &z->manifest, &z->manifestLoaded);
+    zip_entry_attach_attrs(e, manifest);
     return zentry_wrap(e, "java/util/jar/JarEntry");
   }
   return 0;
@@ -2193,27 +2236,7 @@ void jc_zipin_close(int64_t o) {
 
 int64_t jc_jarin_getManifest(int64_t o) {
   jc_zipin *z = zipin_of(o);
-  for (int32_t i = 0; i < z->count; i++) {
-    zip_entry *e = z->entries[i];
-    if (!e->name) continue;
-    jc_string *s = (jc_string *)(intptr_t)e->name;
-    if (s->length != 20) continue;
-    int32_t ok = 1;
-    const char *want = "META-INF/MANIFEST.MF";
-    for (int32_t j = 0; j < s->length; j++) {
-      uint32_t c = s->chars[j];
-      char lc = (char)((c >= 'a' && c <= 'z') ? c - 32 : c);
-      char wl = (want[j] >= 'a' && want[j] <= 'z') ? (char)(want[j] - 32) : want[j];
-      if (lc != wl) {
-        ok = 0;
-        break;
-      }
-    }
-    if (!ok) continue;
-    zip_entry_unpack(e);
-    return jc_manifest_new_bytes(e->plain, e->plainLen);
-  }
-  return 0;
+  return zip_load_manifest(z->entries, z->count, &z->manifest, &z->manifestLoaded);
 }
 
 /* ------------------------------------------------------------ ZipFile */
@@ -2225,6 +2248,9 @@ typedef struct jc_zipfile {
   int32_t count;
   int64_t name;
   int32_t isJar;
+  int64_t manifest;
+  int32_t manifestLoaded;
+  int64_t comment;
 } jc_zipfile;
 
 static jc_zipfile *zipfile_of(int64_t o) {
@@ -2291,10 +2317,27 @@ static void zipfile_open(int64_t o, int64_t nameStr, int32_t isJar) {
   for (int32_t i = 0; i < z->count; i++) {
     if (z->entries[i]->encrypted) throw_zip("invalid CEN header (encrypted entry)");
   }
+  if (z->len >= 22) {
+    int32_t min = z->len - 22 - 65535;
+    if (min < 0) min = 0;
+    for (int32_t i = z->len - 22; i >= min; i--) {
+      if (z->arc[i] == 0x50 && z->arc[i + 1] == 0x4b &&
+          z->arc[i + 2] == 5 && z->arc[i + 3] == 6) {
+        int32_t clen = (int32_t)get16(z->arc + i + 20);
+        if (clen > 0 && i + 22 + clen <= z->len)
+          z->comment = str_utf8(z->arc + i + 22, clen);
+        break;
+      }
+    }
+  }
 }
 
 void jc_zipfile_init(int64_t o, int64_t name) { zipfile_open(o, name, 0); }
 void jc_jarfile_init(int64_t o, int64_t name) { zipfile_open(o, name, 1); }
+void jc_zipfile_init_name_cs(int64_t o, int64_t name, int64_t cs) { (void)cs; zipfile_open(o, name, 0); }
+void jc_jarfile_init_name_cs(int64_t o, int64_t name, int64_t cs) { (void)cs; zipfile_open(o, name, 1); }
+void jc_zipfile_init_name_mode(int64_t o, int64_t name, int32_t mode) { (void)mode; zipfile_open(o, name, 0); }
+void jc_jarfile_init_name_flag(int64_t o, int64_t name, int32_t verify) { (void)verify; zipfile_open(o, name, 1); }
 
 static void zipfile_init_file_impl(int64_t o, int64_t file, int32_t isJar) {
   if (file == 0) jc_throw_null();
@@ -2307,6 +2350,12 @@ static void zipfile_init_file_impl(int64_t o, int64_t file, int32_t isJar) {
 
 void jc_zipfile_init_file(int64_t o, int64_t file) { zipfile_init_file_impl(o, file, 0); }
 void jc_jarfile_init_file(int64_t o, int64_t file) { zipfile_init_file_impl(o, file, 1); }
+void jc_zipfile_init_file_mode(int64_t o, int64_t file, int32_t mode) { (void)mode; zipfile_init_file_impl(o, file, 0); }
+void jc_zipfile_init_file_mode_cs(int64_t o, int64_t file, int32_t mode, int64_t cs) { (void)mode; (void)cs; zipfile_init_file_impl(o, file, 0); }
+void jc_zipfile_init_file_cs(int64_t o, int64_t file, int64_t cs) { (void)cs; zipfile_init_file_impl(o, file, 0); }
+void jc_jarfile_init_file_flag(int64_t o, int64_t file, int32_t verify) { (void)verify; zipfile_init_file_impl(o, file, 1); }
+void jc_jarfile_init_file_flag_mode(int64_t o, int64_t file, int32_t verify, int32_t mode) { (void)verify; (void)mode; zipfile_init_file_impl(o, file, 1); }
+int64_t jc_zipfile_getComment(int64_t o) { return zipfile_of(o)->comment; }
 
 int32_t jc_zipfile_size(int64_t o) { return zipfile_of(o)->count; }
 
@@ -2337,8 +2386,10 @@ static char *zip_to_utf8(int64_t s) {
 int64_t jc_jar_entry_for(int64_t jarObj, int64_t nameStr) {
   jc_zipfile *z = zipfile_of(jarObj);
   if (nameStr == 0) return 0;
+  int64_t manifest = zip_load_manifest(z->entries, z->count, &z->manifest, &z->manifestLoaded);
   for (int32_t i = 0; i < z->count; i++) {
     if (jc_str_equals(z->entries[i]->name, nameStr)) {
+      zip_entry_attach_attrs(z->entries[i], manifest);
       jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/util/jar/JarEntry"));
       *(zip_entry **)((char *)o + 8) = z->entries[i];
       return (int64_t)(intptr_t)o;
@@ -2414,9 +2465,12 @@ int64_t jc_zip_read_entry_bytes(int64_t pathStr, int64_t entryStr) {
 int64_t jc_zipfile_getEntry(int64_t o, int64_t name) {
   jc_zipfile *z = zipfile_of(o);
   if (name == 0) return 0;
+  int64_t manifest = z->isJar ? zip_load_manifest(z->entries, z->count, &z->manifest, &z->manifestLoaded) : 0;
   for (int32_t i = 0; i < z->count; i++) {
-    if (jc_str_equals(z->entries[i]->name, name))
+    if (jc_str_equals(z->entries[i]->name, name)) {
+      if (z->isJar) zip_entry_attach_attrs(z->entries[i], manifest);
       return zentry_wrap(z->entries[i], z->isJar ? "java/util/jar/JarEntry" : "java/util/zip/ZipEntry");
+    }
   }
   return 0;
 }
@@ -2424,9 +2478,12 @@ int64_t jc_zipfile_getEntry(int64_t o, int64_t name) {
 int64_t jc_jarfile_getJarEntry(int64_t o, int64_t name) {
   jc_zipfile *z = zipfile_of(o);
   if (name == 0) return 0;
+  int64_t manifest = zip_load_manifest(z->entries, z->count, &z->manifest, &z->manifestLoaded);
   for (int32_t i = 0; i < z->count; i++) {
-    if (jc_str_equals(z->entries[i]->name, name))
+    if (jc_str_equals(z->entries[i]->name, name)) {
+      zip_entry_attach_attrs(z->entries[i], manifest);
       return zentry_wrap(z->entries[i], "java/util/jar/JarEntry");
+    }
   }
   return 0;
 }
@@ -2441,37 +2498,20 @@ int64_t jc_zipfile_getInputStream(int64_t o, int64_t entryObj) {
 
 int64_t jc_jarfile_getManifest(int64_t o) {
   jc_zipfile *z = zipfile_of(o);
-  for (int32_t i = 0; i < z->count; i++) {
-    zip_entry *e = z->entries[i];
-    if (!e->name) continue;
-    jc_string *s = (jc_string *)(intptr_t)e->name;
-    if (s->length != 20) continue;
-    const char *want = "META-INF/MANIFEST.MF";
-    int32_t ok = 1;
-    for (int32_t j = 0; j < s->length; j++) {
-      uint32_t c = s->chars[j];
-      char lc = (char)((c >= 'a' && c <= 'z') ? c - 32 : c);
-      char wl = (want[j] >= 'a' && want[j] <= 'z') ? (char)(want[j] - 32) : want[j];
-      if (lc != wl) {
-        ok = 0;
-        break;
-      }
-    }
-    if (!ok) continue;
-    zip_entry_unpack(e);
-    return jc_manifest_new_bytes(e->plain, e->plainLen);
-  }
-  return 0;
+  return zip_load_manifest(z->entries, z->count, &z->manifest, &z->manifestLoaded);
 }
 
 int64_t jc_zipfile_entries(int64_t o) {
   jc_zipfile *z = zipfile_of(o);
+  int64_t manifest = z->isJar ? zip_load_manifest(z->entries, z->count, &z->manifest, &z->manifestLoaded) : 0;
   jc_object *enumObj = (jc_object *)jc_alloc(jc_class_for_name("jc/EntryEnum"));
   jc_object *list = (jc_object *)jc_alloc(jc_class_for_name("java/util/ArrayList"));
   int64_t listId = (int64_t)(intptr_t)list;
   jc_list_init(listId);
-  for (int32_t i = 0; i < z->count; i++)
+  for (int32_t i = 0; i < z->count; i++) {
+    if (z->isJar) zip_entry_attach_attrs(z->entries[i], manifest);
     jc_list_add(listId, zentry_wrap(z->entries[i], z->isJar ? "java/util/jar/JarEntry" : "java/util/zip/ZipEntry"));
+  }
   *(int64_t *)((char *)enumObj + 8) = listId;
   *(int32_t *)((char *)enumObj + 16) = 0;
   return (int64_t)(intptr_t)enumObj;
