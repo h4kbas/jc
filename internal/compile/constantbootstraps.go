@@ -571,6 +571,9 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 	if strings.HasPrefix(kind, "fsenum_") {
 		return l.callRet("i64", "jc_fs_enum", llvm.Arg{Type: "i32", Val: kind[7:]}), nil
 	}
+	if strings.HasPrefix(kind, "varhandle_am_") {
+		return l.callRet("i64", "jc_varhandle_access_mode", llvm.Arg{Type: "i32", Val: strings.TrimPrefix(kind, "varhandle_am_")}), nil
+	}
 	if strings.HasPrefix(kind, "mgmt_memtype_") {
 		return l.callRet("i64", "jc_mgmt_memory_type", llvm.Arg{Type: "i32", Val: strings.TrimPrefix(kind, "mgmt_memtype_")}), nil
 	}

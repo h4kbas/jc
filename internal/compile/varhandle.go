@@ -63,6 +63,9 @@ func (w *World) dynamicVarHandleIntrinsic(owner, name, desc string) *Intrinsic {
 			"java/lang/Object", "java/lang/Boolean", "java/lang/Byte",
 			"java/lang/Character", "java/lang/Short", "java/lang/Integer",
 			"java/lang/Long", "java/lang/Float", "java/lang/Double",
+			"java/lang/invoke/WrongMethodTypeException", "java/lang/ClassCastException",
+			"java/lang/NullPointerException", "java/lang/ArrayIndexOutOfBoundsException",
+			"java/lang/UnsupportedOperationException",
 		},
 	}
 }

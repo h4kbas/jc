@@ -361,6 +361,68 @@ static int64_t mh_convert_type(const char *from_type, const char *to_type, int64
   return jc_checkcast(boxed, tk);
 }
 
+static int mh_prim_widens(char from, char to) {
+  if (from == to) return 1;
+  switch (from) {
+    case 'B': return to == 'S' || to == 'I' || to == 'J' || to == 'F' || to == 'D';
+    case 'S': return to == 'I' || to == 'J' || to == 'F' || to == 'D';
+    case 'C': return to == 'I' || to == 'J' || to == 'F' || to == 'D';
+    case 'I': return to == 'J' || to == 'F' || to == 'D';
+    case 'J': return to == 'F' || to == 'D';
+    case 'F': return to == 'D';
+    default: return 0;
+  }
+}
+
+int64_t jc_mh_varhandle_convert_value(const char *from_type, const char *to_type,
+                                      int64_t val) {
+  if (from_type == NULL || to_type == NULL)
+    mh_wrong_type("missing VarHandle conversion type");
+  if (strcmp(from_type, to_type) == 0) {
+    if (!mh_is_ref_desc(from_type)) return mh_norm_prim(to_type[0], val);
+    return val;
+  }
+  int from_ref = mh_is_ref_desc(from_type);
+  int to_ref = mh_is_ref_desc(to_type);
+  if (!from_ref && !to_ref) {
+    if (!mh_prim_widens(from_type[0], to_type[0]))
+      mh_wrong_type("incompatible VarHandle value type");
+    return mh_convert_prim(from_type[0], to_type[0], val);
+  }
+  if (from_ref && !to_ref) {
+    if (val == 0) jc_throw_null();
+    jc_class *ok = jc_class_of(val);
+    char fk = mh_wrapper_kind(ok);
+    if (fk == 0) {
+      const char *nm = ok != NULL && ok->name != NULL ? ok->name : "?";
+      mh_throw("java/lang/ClassCastException", nm);
+    }
+    if (!mh_prim_widens(fk, to_type[0]))
+      mh_wrong_type("incompatible VarHandle value type");
+    int64_t raw = jc_unbox(val);
+    return mh_convert_prim(fk, to_type[0], raw);
+  }
+  if (!from_ref && to_ref) {
+    int64_t boxed = mh_box_raw(from_type[0], val);
+    if (strcmp(to_type, "Ljava/lang/Object;") == 0) return boxed;
+    jc_class *tk = mh_class_of_desc(to_type);
+    if (tk == NULL) return boxed;
+    jc_class *bk = mh_box_class(from_type[0]);
+    if (tk == bk) return boxed;
+    return jc_checkcast(boxed, tk);
+  }
+  if (val == 0) return 0;
+  if (strcmp(to_type, "Ljava/lang/Object;") == 0) return val;
+  jc_class *tk = mh_class_of_desc(to_type);
+  if (tk != NULL) return jc_checkcast(val, tk);
+  return val;
+}
+
+int64_t jc_mh_varhandle_convert_return(const char *from_type, const char *to_type,
+                                       int64_t val) {
+  return jc_mh_varhandle_convert_value(from_type, to_type, val);
+}
+
 /* --------------------------------------------------------------- objects */
 
 typedef struct {
@@ -436,7 +498,8 @@ enum {
   MH_OP_ARRAY_LENGTH,
   MH_OP_ARRAY_NEW,
   MH_OP_BUILTIN_VIRTUAL,
-  MH_OP_BUILTIN_STATIC
+  MH_OP_BUILTIN_STATIC,
+  MH_OP_VARHANDLE
 };
 
 static int64_t mh_alloc_object(const char *cls) {
@@ -543,6 +606,14 @@ static int mh_lookup_member_allowed(MhLookup *lk, jc_class *decl, int32_t access
   }
   if (!(lk->modes & MH_MODE_PACKAGE)) return 0;
   return jc_reflect_member_accessible_flags(decl, access, lk->cls, receiver);
+}
+
+int32_t jc_mh_lookup_field_access(int64_t lookup, jc_class *decl, int32_t access,
+                                   jc_class *receiver) {
+  if (lookup == 0) return 1;
+  if (decl == NULL) return 0;
+  MhLookup *lk = mh_lookup_state(lookup);
+  return mh_lookup_member_allowed(lk, decl, access, receiver);
 }
 
 static int mh_find_method(jc_class *start, const char *name, const char *desc,
@@ -1367,6 +1438,12 @@ static int64_t mh_invoke_raw(int64_t mh_obj, int64_t *args, int nargs) {
       for (int i = 0; i < pos; i++) cargs[i] = args[i];
       for (int i = pos; i < tst->sig.nparams; i++) cargs[i] = args[i + n];
       return mh_invoke_raw(st->target, cargs, tst->sig.nparams);
+    }
+    case MH_OP_VARHANDLE: {
+      int64_t va[4] = {0, 0, 0, 0};
+      for (int i = 0; i < nargs && i < 4; i++) va[i] = args[i];
+      return jc_varhandle_op(st->target, va[0], va[1], va[2], va[3],
+                             st->aux, st->array_desc);
     }
   }
   mh_throw("java/lang/UnsupportedOperationException", "method handle operation");
@@ -2594,6 +2671,23 @@ int64_t jc_mt_of_mt(int64_t rtype, int64_t ptype) {
   n += rl;
   buf[n] = 0;
   return mh_make_type_obj(buf);
+}
+
+int64_t jc_mh_method_type_from_desc(const char *desc) {
+  if (desc == NULL) mh_wrong_type("bad method type descriptor");
+  return mh_make_type_obj(desc);
+}
+
+int64_t jc_mh_make_varhandle(int64_t vh, int32_t op, const char *desc) {
+  MhSig sig;
+  if (!mh_parse_sig_desc(desc, &sig)) mh_wrong_type("bad VarHandle descriptor");
+  int64_t h = mh_new_handle(&sig);
+  MhState *st = mh_handle_state(h);
+  st->op = MH_OP_VARHANDLE;
+  st->target = vh;
+  st->aux = op;
+  st->array_desc = mh_strdup(desc);
+  return h;
 }
 
 int64_t jc_mt_from_desc(int64_t desc, int64_t loader) {

@@ -1318,6 +1318,8 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							w.mustClass("java/math/MathContext")
 						case strings.HasPrefix(kind, "rmobj"):
 							w.mustClass("java/math/RoundingMode")
+						case strings.HasPrefix(kind, "varhandle_am_"):
+							w.mustClass(owner)
 						case strings.HasPrefix(kind, "acc_role_") || strings.HasPrefix(kind, "acc_state_") ||
 							strings.HasPrefix(kind, "acc_relstr_") || strings.HasPrefix(kind, "acc_ctxstr_") ||
 							strings.HasPrefix(kind, "acc_actstr_"):
