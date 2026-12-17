@@ -134,7 +134,7 @@ Effort is rough engineer-months for one experienced compiler/runtime engineer.
 - Default/static interface methods; `invokespecial` rules for super calls.
 - Records, sealed types, pattern matching, text blocks, switch expressions.
 - Annotations (retention, repeatable) stored in metadata.
-- Generic bridges/signatures; remaining `MethodHandles` lookup features (`defineClass`, hidden classes, `unreflect*`).
+- Generic bridges/signatures; remaining `MethodHandles` lookup features (`defineClass`, hidden classes).
 - Complete verifier: `StackMapTable`, type merging, unreachable code.
 - Class-file versions 45–69, preview flags.
 
