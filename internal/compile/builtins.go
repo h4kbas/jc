@@ -130,7 +130,7 @@ func init() {
 		"java/math/BigDecimal":                    {Name: "java/math/BigDecimal", Super: "java/lang/Number", Size: 16},
 		"java/math/BigInteger":                    {Name: "java/math/BigInteger", Super: "java/lang/Number", Size: 16},
 		"java/math/MathContext":                   {Name: "java/math/MathContext", Super: "java/lang/Object", Size: 16},
-		"java/math/RoundingMode":                  {Name: "java/math/RoundingMode", Super: "java/lang/Object", Size: 16},
+		"java/math/RoundingMode":                  {Name: "java/math/RoundingMode", Super: "java/lang/Enum", Size: 24},
 		"java/io/File":                            {Name: "java/io/File", Super: "java/lang/Object", Size: 16},
 		"java/io/InputStream":                     {Name: "java/io/InputStream", Super: "java/lang/Object", Size: 16},
 		"java/io/FileInputStream":                 {Name: "java/io/FileInputStream", Super: "java/io/InputStream", Size: 16},
@@ -341,7 +341,7 @@ func init() {
 		"java/util/concurrent/atomic/AtomicReference":      {Name: "java/util/concurrent/atomic/AtomicReference", Super: "java/lang/Object", Size: 16},
 		"java/util/concurrent/locks/ReentrantLock":         {Name: "java/util/concurrent/locks/ReentrantLock", Super: "java/lang/Object", Size: 16},
 		"java/lang/ThreadLocal":                            {Name: "java/lang/ThreadLocal", Super: "java/lang/Object", Size: 16},
-		"java/util/concurrent/TimeUnit":                    {Name: "java/util/concurrent/TimeUnit", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/TimeUnit":                    {Name: "java/util/concurrent/TimeUnit", Super: "java/lang/Enum", Size: 24},
 		"java/util/concurrent/Phaser":                      {Name: "java/util/concurrent/Phaser", Super: "java/lang/Object", Size: 16},
 		"java/util/concurrent/Exchanger":                   {Name: "java/util/concurrent/Exchanger", Super: "java/lang/Object", Size: 16},
 		"java/util/concurrent/LinkedTransferQueue":         {Name: "java/util/concurrent/LinkedTransferQueue", Super: "java/util/AbstractQueue", Size: 16},
@@ -1772,6 +1772,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/lang/Enum", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_enum_name", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("java/lang/Enum", "equals", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_obj_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/lang/Enum", "compareTo", "(Ljava/lang/Enum;)I", &Intrinsic{Sym: "jc_enum_compareTo", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/lang/Enum", "getDeclaringClass", "()Ljava/lang/Class;", &Intrinsic{Sym: "jc_enum_getDeclaringClass", Ret: "i64", Params: []string{"i64"}, Instance: true})
 
 	// java.util.Arrays.sort (single threaded insertion sort in the runtime).
 	for _, f := range []struct{ desc, sym string }{
@@ -2348,6 +2349,8 @@ func buildIntrinsics() map[string]*Intrinsic {
 	rf("java/lang/Class", "isSynthetic", "()Z", "jc_class_isSynthetic", "i32")
 	rf("java/lang/Class", "isInterface", "()Z", "jc_class_isInterface", "i32")
 	rf("java/lang/Class", "isEnum", "()Z", "jc_class_isEnum", "i32")
+	rf("java/lang/Class", "getEnumConstants", "()[Ljava/lang/Object;", "jc_class_getEnumConstants", "i64")
+	rf("java/lang/Class", "getSigners", "()[Ljava/lang/Object;", "jc_class_getSigners", "i64")
 	rf("java/lang/Class", "isAnnotation", "()Z", "jc_class_isAnnotation", "i32")
 	rf("java/lang/Class", "getEnclosingMethod", "()Ljava/lang/reflect/Method;", "jc_reflect_getEnclosingMethod", "i64")
 	rf("java/lang/Class", "getEnclosingConstructor", "()Ljava/lang/reflect/Constructor;", "jc_reflect_getEnclosingConstructor", "i64")
@@ -2498,6 +2501,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret, Params: params, Instance: true, Requires: annoReq})
 	}
 	ann("java/lang/Class", "getAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", "jc_class_getAnnotation", "i64", "i64", "i64")
+	ann("java/lang/Class", "getDeclaredAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", "jc_class_getDeclaredAnnotation", "i64", "i64", "i64")
 	ann("java/lang/Class", "isAnnotationPresent", "(Ljava/lang/Class;)Z", "jc_class_isAnnotationPresent", "i32", "i64", "i64")
 	ann("java/lang/Class", "getAnnotations", "()[Ljava/lang/annotation/Annotation;", "jc_class_getAnnotations", "i64", "i64")
 	ann("java/lang/Class", "getDeclaredAnnotations", "()[Ljava/lang/annotation/Annotation;", "jc_class_getDeclaredAnnotations", "i64", "i64")
@@ -2506,6 +2510,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	for _, owner := range []string{"java/lang/reflect/Method", "java/lang/reflect/Constructor", "java/lang/reflect/Field"} {
 		ann(owner, "getDeclaringClass", "()Ljava/lang/Class;", "jc_member_class", "i64", "i64")
 		ann(owner, "getAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", "jc_member_getAnnotation", "i64", "i64", "i64")
+		ann(owner, "getDeclaredAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", "jc_member_getDeclaredAnnotation", "i64", "i64", "i64")
 		ann(owner, "isAnnotationPresent", "(Ljava/lang/Class;)Z", "jc_member_isAnnotationPresent", "i32", "i64", "i64")
 		ann(owner, "getAnnotations", "()[Ljava/lang/annotation/Annotation;", "jc_member_getAnnotations", "i64", "i64")
 		ann(owner, "getDeclaredAnnotations", "()[Ljava/lang/annotation/Annotation;", "jc_member_getAnnotations", "i64", "i64")
@@ -2522,6 +2527,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 		"java/lang/reflect/TypeVariable", "java/lang/reflect/Executable",
 		"java/lang/reflect/GenericDeclaration",
 		"[Ljava/lang/reflect/AnnotatedType;", "[Ljava/lang/reflect/Type;",
+		"java/lang/Cloneable", "java/io/Serializable",
 		"[Ljava/lang/reflect/TypeVariable;",
 		"jc/AnnotatedTypeImpl", "jc/AnnotatedArrayTypeImpl", "jc/AnnotatedParameterizedTypeImpl",
 		"jc/AnnotatedTypeVariableImpl", "jc/AnnotatedWildcardTypeImpl",
@@ -2551,6 +2557,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 		"java/lang/reflect/AnnotatedTypeVariable", "java/lang/reflect/AnnotatedWildcardType"}
 	for _, owner := range atOwners {
 		annType(owner, "getAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", "jc_annotated_type_getAnnotation", "i64", "i64", "i64")
+		annType(owner, "getDeclaredAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", "jc_annotated_type_getDeclaredAnnotation", "i64", "i64", "i64")
 		annType(owner, "isAnnotationPresent", "(Ljava/lang/Class;)Z", "jc_annotated_type_isAnnotationPresent", "i32", "i64", "i64")
 		annType(owner, "getAnnotations", "()[Ljava/lang/annotation/Annotation;", "jc_annotated_type_getAnnotations", "i64", "i64")
 		annType(owner, "getDeclaredAnnotations", "()[Ljava/lang/annotation/Annotation;", "jc_annotated_type_getAnnotations", "i64", "i64")
@@ -2558,6 +2565,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 		annType(owner, "getDeclaredAnnotationsByType", "(Ljava/lang/Class;)[Ljava/lang/annotation/Annotation;", "jc_annotated_type_getDeclaredAnnotationsByType", "i64", "i64", "i64")
 	}
 	annType("java/lang/reflect/AnnotatedElement", "getAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", "jc_element_getAnnotation", "i64", "i64", "i64")
+	annType("java/lang/reflect/AnnotatedElement", "getDeclaredAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", "jc_element_getDeclaredAnnotation", "i64", "i64", "i64")
 	annType("java/lang/reflect/AnnotatedElement", "isAnnotationPresent", "(Ljava/lang/Class;)Z", "jc_element_isAnnotationPresent", "i32", "i64", "i64")
 	annType("java/lang/reflect/AnnotatedElement", "getAnnotations", "()[Ljava/lang/annotation/Annotation;", "jc_element_getAnnotations", "i64", "i64")
 	annType("java/lang/reflect/AnnotatedElement", "getDeclaredAnnotations", "()[Ljava/lang/annotation/Annotation;", "jc_element_getDeclaredAnnotations", "i64", "i64")
@@ -2618,6 +2626,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	annType("java/lang/reflect/Parameter", "hashCode", "()I", "jc_reflect_parameter_hashCode", "i32", "i64")
 	for _, owner := range []string{"java/lang/reflect/Parameter", "java/lang/reflect/RecordComponent"} {
 		annType(owner, "getAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", "jc_element_getAnnotation", "i64", "i64", "i64")
+		annType(owner, "getDeclaredAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", "jc_element_getDeclaredAnnotation", "i64", "i64", "i64")
 		annType(owner, "isAnnotationPresent", "(Ljava/lang/Class;)Z", "jc_element_isAnnotationPresent", "i32", "i64", "i64")
 		annType(owner, "getAnnotations", "()[Ljava/lang/annotation/Annotation;", "jc_element_getAnnotations", "i64", "i64")
 		annType(owner, "getDeclaredAnnotations", "()[Ljava/lang/annotation/Annotation;", "jc_element_getDeclaredAnnotations", "i64", "i64")
@@ -2642,6 +2651,27 @@ func buildIntrinsics() map[string]*Intrinsic {
 	annType("java/lang/Class", "getTypeParameters", "()[Ljava/lang/reflect/TypeVariable;", "jc_generic_getTypeParameters", "i64", "i64")
 	annType("java/lang/reflect/GenericDeclaration", "getTypeParameters", "()[Ljava/lang/reflect/TypeVariable;", "jc_generic_getTypeParameters", "i64", "i64")
 	add("java/lang/reflect/Array", "set", "(Ljava/lang/Object;ILjava/lang/Object;)V", &Intrinsic{Sym: "jc_reflect_array_set", Ret: "void", Params: []string{"i64", "i32", "i64"}})
+	add("java/lang/reflect/Array", "newInstance", "(Ljava/lang/Class;[I)Ljava/lang/Object;",
+		&Intrinsic{Sym: "jc_array_newInstance_dims", Ret: "i64", Params: []string{"i64", "i64"}, Requires: append(append([]string{}, arrayReq...), "[I")})
+	arrayPrim := []struct {
+		name, suffix, desc, getSym, setSym, getRet string
+		kind                                       int
+	}{
+		{"getBoolean", "Boolean", "Z", "jc_reflect_array_get_prim", "jc_reflect_array_set_prim", "i32", 0},
+		{"getByte", "Byte", "B", "jc_reflect_array_get_prim", "jc_reflect_array_set_prim", "i32", 1},
+		{"getChar", "Char", "C", "jc_reflect_array_get_prim", "jc_reflect_array_set_prim", "i32", 2},
+		{"getShort", "Short", "S", "jc_reflect_array_get_prim", "jc_reflect_array_set_prim", "i32", 3},
+		{"getInt", "Int", "I", "jc_reflect_array_get_prim", "jc_reflect_array_set_prim", "i32", 4},
+		{"getLong", "Long", "J", "jc_reflect_array_get_prim", "jc_reflect_array_set_prim", "i64", 5},
+		{"getFloat", "Float", "F", "jc_reflect_array_get_prim", "jc_reflect_array_set_prim", "i64", 6},
+		{"getDouble", "Double", "D", "jc_reflect_array_get_prim", "jc_reflect_array_set_prim", "i64", 7},
+	}
+	for _, p := range arrayPrim {
+		add("java/lang/reflect/Array", p.name, "(Ljava/lang/Object;I)"+p.desc,
+			&Intrinsic{Sym: p.getSym, Ret: p.getRet, Params: []string{"i64", "i32", "i32"}, Extra: []string{fmt.Sprintf("i32 %d", p.kind)}, Requires: arrayReq})
+		add("java/lang/reflect/Array", "set"+p.suffix, "(Ljava/lang/Object;I"+p.desc+")V",
+			&Intrinsic{Sym: p.setSym, Ret: "void", Params: []string{"i64", "i32", "i64", "i32"}, Extra: []string{fmt.Sprintf("i32 %d", p.kind)}, Requires: arrayReq})
+	}
 
 	// java.util.regex engine in the runtime.
 	splitReq := []string{"java/util/regex/Pattern", "java/util/regex/Matcher", "[Ljava/lang/String;"}
@@ -7046,6 +7076,9 @@ func buildIntrinsics() map[string]*Intrinsic {
 		tuM("toMinutes", "(J)J", "jc_timeunit_toMinutes", "i64")
 		tuM("toHours", "(J)J", "jc_timeunit_toHours", "i64")
 		tuM("toDays", "(J)J", "jc_timeunit_toDays", "i64")
+		tuM("name", "()Ljava/lang/String;", "jc_timeunit_name", "i64")
+		add("java/util/concurrent/TimeUnit", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_timeunit_toString", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: tuReq})
+		add("java/util/concurrent/TimeUnit", "ordinal", "()I", &Intrinsic{Sym: "jc_timeunit_ordinal", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: tuReq})
 		add("java/util/concurrent/TimeUnit", "sleep", "(J)V", &Intrinsic{Sym: "jc_timeunit_sleep",
 			Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: tuReq})
 

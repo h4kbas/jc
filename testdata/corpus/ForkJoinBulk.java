@@ -113,8 +113,8 @@ public class ForkJoinBulk {
         (a, b) -> a.getKey() > b.getKey() ? a : b);
     System.out.println("maxEntry=" + maxEntry.getKey() + ":" + maxEntry.getValue());
 
-    final AtomicInteger[] sums = new AtomicInteger[5];
-    for (int i = 0; i < sums.length; i++) sums[i] = new AtomicInteger();
+    final AtomicInteger[] sums = new AtomicInteger[] {new AtomicInteger(), new AtomicInteger(),
+        new AtomicInteger(), new AtomicInteger(), new AtomicInteger()};
     m.forEach(1L, (k, v) -> sums[0].addAndGet(k));
     m.forEach(1L, (k, v) -> k * v, x -> sums[1].addAndGet(x));
     m.forEachKey(1L, k -> sums[2].addAndGet(k));
@@ -126,7 +126,7 @@ public class ForkJoinBulk {
     final AtomicInteger entrySums = new AtomicInteger();
     m.forEachEntry(1L, e -> entrySums.addAndGet(e.getKey() + e.getValue()));
     System.out.println("forEachEntry=" + entrySums.get());
-    m.forEachEntry(1L, e -> e.getKey() * 100 + e.getValue(), x -> entrySums.addAndGet(x));
+    m.forEachEntry(1L, e -> e.getKey() * 100 + e.getValue(), entrySums::addAndGet);
     System.out.println("forEachEntryTransform=" + entrySums.get());
 
     System.out.println("search="

@@ -389,6 +389,21 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 	if strings.HasPrefix(kind, "ser_const_") {
 		return kind[len("ser_const_"):], nil
 	}
+	if strings.HasPrefix(kind, "acc_role_") {
+		return l.callRet("i64", "jc_acc_role_of", llvm.Arg{Type: "i32", Val: kind[9:]}), nil
+	}
+	if strings.HasPrefix(kind, "acc_state_") {
+		return l.callRet("i64", "jc_acc_state_of", llvm.Arg{Type: "i32", Val: kind[10:]}), nil
+	}
+	if strings.HasPrefix(kind, "acc_relstr_") {
+		return l.callRet("i64", "jc_acc_relstr", llvm.Arg{Type: "i32", Val: kind[11:]}), nil
+	}
+	if strings.HasPrefix(kind, "acc_ctxstr_") {
+		return l.callRet("i64", "jc_acc_ctxstr", llvm.Arg{Type: "i32", Val: kind[11:]}), nil
+	}
+	if strings.HasPrefix(kind, "acc_actstr_") {
+		return l.callRet("i64", "jc_acc_actstr", llvm.Arg{Type: "i32", Val: kind[11:]}), nil
+	}
 	if strings.HasPrefix(kind, "attr_") {
 		return l.callRet("i64", "jc_attr_const", llvm.Arg{Type: "i32", Val: kind[5:]}), nil
 	}
@@ -603,6 +618,22 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 			l.w.mustClass("java/net/ProtocolFamily")
 		}
 		return l.callRet("i64", "jc_protocol_family", llvm.Arg{Type: "i32", Val: kind[3:]}), nil
+	}
+	if strings.HasPrefix(kind, "jdbc_jdbctype_") {
+		l.w.mustClass("java/sql/JDBCType")
+		return l.callRet("i64", "jc_jdbctype_const", llvm.Arg{Type: "i32", Val: kind[14:]}), nil
+	}
+	if strings.HasPrefix(kind, "jdbc_rowid_") {
+		l.w.mustClass("java/sql/RowIdLifetime")
+		return l.callRet("i64", "jc_rowid_const", llvm.Arg{Type: "i32", Val: kind[11:]}), nil
+	}
+	if strings.HasPrefix(kind, "jdbc_clientinfo_") {
+		l.w.mustClass("java/sql/ClientInfoStatus")
+		return l.callRet("i64", "jc_clientinfo_const", llvm.Arg{Type: "i32", Val: kind[16:]}), nil
+	}
+	if strings.HasPrefix(kind, "jdbc_pseudocolumn_") {
+		l.w.mustClass("java/sql/PseudoColumnUsage")
+		return l.callRet("i64", "jc_pseudocolumn_const", llvm.Arg{Type: "i32", Val: kind[18:]}), nil
 	}
 	if strings.HasPrefix(kind, "chronofield_") {
 		return l.callRet("i64", "jc_chronofield_of", llvm.Arg{Type: "i32", Val: kind[len("chronofield_"):]}), nil
