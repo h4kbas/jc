@@ -2900,4 +2900,8 @@ both directions. `TestSerializationClassAnnotations` covers the
 `annotateClass`/`resolveClass` hooks used by RMI marshaling streams, and
 `TestSerializationFilters` checks per-stream `ObjectInputFilter`s, `FilterInfo`
 metadata, `Config.createFilter` limits/patterns, `Status`, and the one-time
-JVM-wide `Config.setSerialFilter`.
+JVM-wide `Config.setSerialFilter`. `TestSerializationPutGetFields` compares
+`ObjectOutputStream.PutField`/`GetField` primitive and object overloads across
+both directions, and `TestSerializationJDKTypes` checks HotSpot interop for
+`UUID`, `Properties`, `TreeMap`/`TreeSet`, `EnumSet` proxies, and
+`Collections` singleton/unmodifiable/copies wrappers.

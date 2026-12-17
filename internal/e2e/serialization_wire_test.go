@@ -382,3 +382,203 @@ public class Evo implements Serializable {
 		t.Fatalf("java read jc evolution stream: %q vs %q (%s)", javaReadJC.out, want.out, javaReadJC.err)
 	}
 }
+
+// TestSerializationPutGetFields checks the ObjectOutputStream.PutField and
+// ObjectInputStream.GetField APIs, including primitive/object put/get
+// overloads and cross-stream interop with HotSpot.
+func TestSerializationPutGetFields(t *testing.T) {
+	need(t, "javac", "java")
+	jc := buildJC(t)
+	tmp := t.TempDir()
+	src := filepath.Join(tmp, "PutGet.java")
+	if err := os.WriteFile(src, []byte(`import java.io.*;
+public class PutGet {
+  static class P implements Serializable {
+    private static final long serialVersionUID = 7L;
+    boolean z; byte by; char ch; short sh; int a; long l; float fl; double d; String s; int unset;
+    P() {}
+    P(boolean z, byte by, char ch, short sh, int a, long l, float fl, double d, String s) {
+      this.z = z; this.by = by; this.ch = ch; this.sh = sh; this.a = a; this.l = l;
+      this.fl = fl; this.d = d; this.s = s; this.unset = 123;
+    }
+    private void writeObject(ObjectOutputStream out) throws IOException {
+      ObjectOutputStream.PutField f = out.putFields();
+      f.put("z", z);
+      f.put("by", by);
+      f.put("ch", ch);
+      f.put("sh", sh);
+      f.put("a", a);
+      f.put("l", l);
+      f.put("fl", fl);
+      f.put("d", d);
+      f.put("s", s);
+      out.writeFields();
+    }
+    private void readObject(ObjectInputStream in) throws IOException, ClassNotFoundException {
+      ObjectInputStream.GetField f = in.readFields();
+      System.out.println("defaulted=" + f.defaulted("z") + ":" + f.defaulted("unset") + ":" + f.defaulted("s"));
+      z = f.get("z", false);
+      by = f.get("by", (byte)-1);
+      ch = f.get("ch", '?');
+      sh = f.get("sh", (short)-1);
+      a = f.get("a", -1);
+      l = f.get("l", -1L);
+      fl = f.get("fl", -1.0f);
+      d = f.get("d", -1.0d);
+      unset = f.get("unset", -1);
+      s = (String) f.get("s", "def");
+      System.out.println("osc=" + f.getObjectStreamClass().getName());
+    }
+    public String toString() {
+      return z + ":" + by + ":" + ch + ":" + sh + ":" + a + ":" + l + ":" + fl + ":" + d + ":" + s + ":" + unset;
+    }
+  }
+  public static void main(String[] args) throws Exception {
+    if (args[0].equals("w")) {
+      ByteArrayOutputStream b = new ByteArrayOutputStream();
+      ObjectOutputStream o = new ObjectOutputStream(b);
+      o.writeObject(new P(true, (byte)-5, 'Q', (short)321, 42, 9876543210L, 1.5f, 2.25d, "hello"));
+      o.close();
+      try (FileOutputStream f = new FileOutputStream(args[1])) { f.write(b.toByteArray()); }
+      System.out.println("wrote");
+    } else {
+      byte[] data = new byte[(int) new File(args[1]).length()];
+      try (DataInputStream f = new DataInputStream(new FileInputStream(args[1]))) { f.readFully(data); }
+      ObjectInputStream i = new ObjectInputStream(new ByteArrayInputStream(data));
+      System.out.println(i.readObject());
+    }
+  }
+}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	classes := filepath.Join(tmp, "classes")
+	if err := os.MkdirAll(classes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	javac(t, "--release", "8", "-d", classes, src)
+	bin := filepath.Join(tmp, "putget")
+	run(t, "", jc, "build", "-o", bin, src)
+	javaStream := filepath.Join(tmp, "java.ser")
+	jcStream := filepath.Join(tmp, "jc.ser")
+	jw := run(t, "", "java", "-cp", classes, "PutGet", "w", javaStream)
+	if jw.code != 0 || strings.TrimSpace(jw.out) != "wrote" {
+		t.Fatalf("java write failed: %q code %d %s", jw.out, jw.code, jw.err)
+	}
+	cw := run(t, "", bin, "w", jcStream)
+	if cw.code != 0 || cw.out != jw.out {
+		t.Fatalf("jc write failed: %q code %d %s", cw.out, cw.code, cw.err)
+	}
+	want := run(t, "", "java", "-cp", classes, "PutGet", "r", javaStream)
+	if want.code != 0 {
+		t.Fatalf("java read failed: %s", want.err)
+	}
+	javaReadsJC := run(t, "", "java", "-cp", classes, "PutGet", "r", jcStream)
+	if javaReadsJC.code != 0 || javaReadsJC.out != want.out {
+		t.Fatalf("java reading jc fields mismatch\n--- want ---\n%s--- got ---\n%s%s", want.out, javaReadsJC.out, javaReadsJC.err)
+	}
+	jcReadsJava := run(t, "", bin, "r", javaStream)
+	if jcReadsJava.code != 0 || jcReadsJava.out != want.out {
+		t.Fatalf("jc reading java fields mismatch\n--- want ---\n%s--- got ---\n%s%s", want.out, jcReadsJava.out, jcReadsJava.err)
+	}
+	jcReadsJC := run(t, "", bin, "r", jcStream)
+	if jcReadsJC.code != 0 || jcReadsJC.out != want.out {
+		t.Fatalf("jc reading jc fields mismatch\n--- want ---\n%s--- got ---\n%s%s", want.out, jcReadsJC.out, jcReadsJC.err)
+	}
+}
+
+// TestSerializationJDKTypes checks common JDK serializable types (UUID,
+// Properties, TreeMap/TreeSet, EnumSet, and Collections wrappers/proxies)
+// interoperate with HotSpot in both directions.
+func TestSerializationJDKTypes(t *testing.T) {
+	need(t, "javac", "java")
+	jc := buildJC(t)
+	tmp := t.TempDir()
+	src := filepath.Join(tmp, "JdkTypes.java")
+	if err := os.WriteFile(src, []byte(`import java.io.*;
+import java.util.*;
+public class JdkTypes {
+  enum Color { RED, GREEN, BLUE }
+  public static void main(String[] args) throws Exception {
+    if (args[0].equals("w")) {
+      ByteArrayOutputStream b = new ByteArrayOutputStream();
+      ObjectOutputStream o = new ObjectOutputStream(b);
+      o.writeObject(UUID.fromString("11223344-5566-7788-99aa-bbccddeeff00"));
+      Properties p = new Properties();
+      p.setProperty("a", "1"); p.setProperty("b", "two");
+      o.writeObject(p);
+      TreeMap<String, Integer> tm = new TreeMap<String, Integer>();
+      tm.put("b", 2); tm.put("a", 1); tm.put("c", 3); o.writeObject(tm);
+      TreeSet<String> ts = new TreeSet<String>();
+      ts.add("b"); ts.add("c"); ts.add("a"); o.writeObject(ts);
+      o.writeObject(EnumSet.of(Color.RED, Color.BLUE));
+      o.writeObject(Collections.singletonList("x"));
+      ArrayList<String> al = new ArrayList<String>();
+      al.add("a"); al.add("b");
+      o.writeObject(Collections.unmodifiableList(al));
+      HashSet<String> hs = new HashSet<String>();
+      hs.add("q"); hs.add("p");
+      o.writeObject(Collections.unmodifiableSet(hs));
+      HashMap<String, Integer> hm = new HashMap<String, Integer>();
+      hm.put("k", 9);
+      o.writeObject(Collections.unmodifiableMap(hm));
+      o.writeObject(Collections.nCopies(3, "z"));
+      o.close();
+      byte[] data = b.toByteArray();
+      try (FileOutputStream f = new FileOutputStream(args[1])) { f.write(data); }
+      System.out.println("header=" + String.format("%02x%02x%02x%02x", data[0] & 255, data[1] & 255, data[2] & 255, data[3] & 255));
+    } else {
+      byte[] data = new byte[(int) new File(args[1]).length()];
+      try (DataInputStream f = new DataInputStream(new FileInputStream(args[1]))) { f.readFully(data); }
+      ObjectInputStream i = new ObjectInputStream(new ByteArrayInputStream(data));
+      UUID u = (UUID) i.readObject();
+      System.out.println("uuid=" + u);
+      Properties p = (Properties) i.readObject();
+      System.out.println("props=" + p.getProperty("a") + ":" + p.getProperty("b"));
+      System.out.println("treemap=" + i.readObject());
+      System.out.println("treeset=" + i.readObject());
+      System.out.println("enumset=" + i.readObject());
+      System.out.println("singleton=" + i.readObject());
+      System.out.println("unmodlist=" + i.readObject());
+      Set<String> us = (Set<String>) i.readObject();
+      System.out.println("unmodset=" + new TreeSet<String>(us));
+      System.out.println("unmodmap=" + i.readObject());
+      System.out.println("nCopies=" + i.readObject());
+    }
+  }
+}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	classes := filepath.Join(tmp, "classes")
+	if err := os.MkdirAll(classes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	javac(t, "--release", "8", "-d", classes, src)
+	bin := filepath.Join(tmp, "jdktypes")
+	run(t, "", jc, "build", "-o", bin, src)
+	javaStream := filepath.Join(tmp, "java.ser")
+	jcStream := filepath.Join(tmp, "jc.ser")
+	jw := run(t, "", "java", "-cp", classes, "JdkTypes", "w", javaStream)
+	if jw.code != 0 || !strings.Contains(jw.out, "header=aced0005") {
+		t.Fatalf("java write failed: %q code %d %s", jw.out, jw.code, jw.err)
+	}
+	cw := run(t, "", bin, "w", jcStream)
+	if cw.code != 0 || cw.out != jw.out {
+		t.Fatalf("jc write failed: %q code %d %s", cw.out, cw.code, cw.err)
+	}
+	want := run(t, "", "java", "-cp", classes, "JdkTypes", "r", javaStream)
+	if want.code != 0 {
+		t.Fatalf("java read failed: %s", want.err)
+	}
+	javaReadsJC := run(t, "", "java", "-cp", classes, "JdkTypes", "r", jcStream)
+	if javaReadsJC.code != 0 || javaReadsJC.out != want.out {
+		t.Fatalf("java reading jc JDK types mismatch\n--- want ---\n%s--- got ---\n%s%s", want.out, javaReadsJC.out, javaReadsJC.err)
+	}
+	jcReadsJava := run(t, "", bin, "r", javaStream)
+	if jcReadsJava.code != 0 || jcReadsJava.out != want.out {
+		t.Fatalf("jc reading java JDK types mismatch\n--- want ---\n%s--- got ---\n%s%s", want.out, jcReadsJava.out, jcReadsJava.err)
+	}
+	jcReadsJC := run(t, "", bin, "r", jcStream)
+	if jcReadsJC.code != 0 || jcReadsJC.out != want.out {
+		t.Fatalf("jc reading jc JDK types mismatch\n--- want ---\n%s--- got ---\n%s%s", want.out, jcReadsJC.out, jcReadsJC.err)
+	}
+}

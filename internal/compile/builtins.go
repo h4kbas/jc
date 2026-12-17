@@ -7362,6 +7362,19 @@ func buildIntrinsics() map[string]*Intrinsic {
 		"java/util/HashSet", "java/util/LinkedHashSet",
 		"java/math/BigInteger", "java/math/BigDecimal", "java/lang/Number",
 		"java/util/Date", "[Ljava/io/ObjectStreamField;", "java/lang/Boolean",
+		"java/io/ObjectOutputStream$PutField", "java/io/ObjectInputStream$GetField",
+		"java/util/UUID", "java/util/Properties", "java/util/Hashtable",
+		"java/util/TreeMap", "java/util/TreeSet", "java/util/EnumSet",
+		"java/util/EnumSet$SerializationProxy",
+		"java/util/Collections$UnmodifiableCollection", "java/util/Collections$UnmodifiableSet",
+		"java/util/Collections$UnmodifiableList", "java/util/Collections$UnmodifiableRandomAccessList",
+		"java/util/Collections$UnmodifiableMap", "java/util/Collections$UnmodifiableSortedSet",
+		"java/util/Collections$UnmodifiableNavigableSet", "java/util/Collections$UnmodifiableSortedMap",
+		"java/util/Collections$UnmodifiableNavigableMap",
+		"java/util/Collections$SingletonList", "java/util/Collections$SingletonSet",
+		"java/util/Collections$SingletonMap", "java/util/Collections$CopiesList",
+		"java/util/Collections$EmptyList", "java/util/Collections$EmptySet",
+		"java/util/Collections$EmptyMap", "java/util/Collections$ReverseComparator",
 		"int", "long", "short", "byte", "char", "boolean", "float", "double", "void",
 	}
 	for i, n := range []string{"UNDECIDED", "ALLOWED", "REJECTED"} {
@@ -7377,6 +7390,19 @@ func buildIntrinsics() map[string]*Intrinsic {
 	ser(oser, "writeObject", "(Ljava/lang/Object;)V", "jc_ser_write_object", "void", "i64")
 	ser(oser, "writeUnshared", "(Ljava/lang/Object;)V", "jc_ser_write_unshared", "void", "i64")
 	ser(oser, "defaultWriteObject", "()V", "jc_ser_write_default", "void")
+	ser(oser, "putFields", "()Ljava/io/ObjectOutputStream$PutField;", "jc_ser_write_putFields", "i64")
+	ser(oser, "writeFields", "()V", "jc_ser_write_writeFields", "void")
+	pf := "java/io/ObjectOutputStream$PutField"
+	ser(pf, "put", "(Ljava/lang/String;Z)V", "jc_ser_putfield_put_bool", "void", "i64", "i32")
+	ser(pf, "put", "(Ljava/lang/String;B)V", "jc_ser_putfield_put_byte", "void", "i64", "i32")
+	ser(pf, "put", "(Ljava/lang/String;C)V", "jc_ser_putfield_put_char", "void", "i64", "i32")
+	ser(pf, "put", "(Ljava/lang/String;S)V", "jc_ser_putfield_put_short", "void", "i64", "i32")
+	ser(pf, "put", "(Ljava/lang/String;I)V", "jc_ser_putfield_put_int", "void", "i64", "i32")
+	ser(pf, "put", "(Ljava/lang/String;J)V", "jc_ser_putfield_put_long", "void", "i64", "i64")
+	ser(pf, "put", "(Ljava/lang/String;F)V", "jc_ser_putfield_put_float", "void", "i64", "i64")
+	ser(pf, "put", "(Ljava/lang/String;D)V", "jc_ser_putfield_put_double", "void", "i64", "i64")
+	ser(pf, "put", "(Ljava/lang/String;Ljava/lang/Object;)V", "jc_ser_putfield_put_obj", "void", "i64", "i64")
+	ser(pf, "write", "(Ljava/io/ObjectOutput;)V", "jc_ser_putfield_write", "void", "i64")
 	ser(oser, "writeBoolean", "(Z)V", "jc_ser_write_boolean", "void", "i32")
 	ser(oser, "writeByte", "(I)V", "jc_ser_write_byte", "void", "i32")
 	ser(oser, "writeShort", "(I)V", "jc_ser_write_short", "void", "i32")
@@ -7401,6 +7427,19 @@ func buildIntrinsics() map[string]*Intrinsic {
 	ser(iser, "readObject", "()Ljava/lang/Object;", "jc_ser_read_object", "i64")
 	ser(iser, "readUnshared", "()Ljava/lang/Object;", "jc_ser_read_unshared", "i64")
 	ser(iser, "defaultReadObject", "()V", "jc_ser_read_default", "void")
+	ser(iser, "readFields", "()Ljava/io/ObjectInputStream$GetField;", "jc_ser_read_readFields", "i64")
+	gf := "java/io/ObjectInputStream$GetField"
+	ser(gf, "getObjectStreamClass", "()Ljava/io/ObjectStreamClass;", "jc_ser_getfield_getObjectStreamClass", "i64")
+	ser(gf, "defaulted", "(Ljava/lang/String;)Z", "jc_ser_getfield_defaulted", "i32", "i64")
+	ser(gf, "get", "(Ljava/lang/String;Z)Z", "jc_ser_getfield_get_bool", "i32", "i64", "i32")
+	ser(gf, "get", "(Ljava/lang/String;B)B", "jc_ser_getfield_get_byte", "i32", "i64", "i32")
+	ser(gf, "get", "(Ljava/lang/String;C)C", "jc_ser_getfield_get_char", "i32", "i64", "i32")
+	ser(gf, "get", "(Ljava/lang/String;S)S", "jc_ser_getfield_get_short", "i32", "i64", "i32")
+	ser(gf, "get", "(Ljava/lang/String;I)I", "jc_ser_getfield_get_int", "i32", "i64", "i32")
+	ser(gf, "get", "(Ljava/lang/String;J)J", "jc_ser_getfield_get_long", "i64", "i64", "i64")
+	ser(gf, "get", "(Ljava/lang/String;F)F", "jc_ser_getfield_get_float", "i64", "i64", "i64")
+	ser(gf, "get", "(Ljava/lang/String;D)D", "jc_ser_getfield_get_double", "i64", "i64", "i64")
+	ser(gf, "get", "(Ljava/lang/String;Ljava/lang/Object;)Ljava/lang/Object;", "jc_ser_getfield_get_obj", "i64", "i64", "i64")
 	ser(iser, "readBoolean", "()Z", "jc_ser_read_boolean", "i32")
 	ser(iser, "readByte", "()B", "jc_ser_read_byte", "i32")
 	ser(iser, "readUnsignedByte", "()I", "jc_ser_read_unsigned_byte", "i32")
@@ -9254,4 +9293,24 @@ func atoiSimple(s string) int {
 		return 3
 	}
 	return 0
+}
+
+// Serialization support wrapper classes and JDK wire-type descriptors.
+func init() {
+	for name, def := range map[string]builtinDef{
+		"java/io/ObjectOutputStream$PutField":                {Name: "java/io/ObjectOutputStream$PutField", Super: "java/lang/Object", Size: 24},
+		"java/io/ObjectInputStream$GetField":                 {Name: "java/io/ObjectInputStream$GetField", Super: "java/lang/Object", Size: 24},
+		"java/util/EnumSet$SerializationProxy":               {Name: "java/util/EnumSet$SerializationProxy", Super: "java/lang/Object", Size: 24},
+		"java/util/Collections$UnmodifiableRandomAccessList": {Name: "java/util/Collections$UnmodifiableRandomAccessList", Super: "java/lang/Object", Size: 24},
+		"java/util/Collections$SingletonList":                {Name: "java/util/Collections$SingletonList", Super: "java/lang/Object", Size: 24},
+		"java/util/Collections$SingletonSet":                 {Name: "java/util/Collections$SingletonSet", Super: "java/lang/Object", Size: 24},
+		"java/util/Collections$SingletonMap":                 {Name: "java/util/Collections$SingletonMap", Super: "java/lang/Object", Size: 24},
+		"java/util/Collections$CopiesList":                   {Name: "java/util/Collections$CopiesList", Super: "java/lang/Object", Size: 24},
+		"java/util/Collections$EmptyList":                    {Name: "java/util/Collections$EmptyList", Super: "java/lang/Object", Size: 16},
+		"java/util/Collections$EmptySet":                     {Name: "java/util/Collections$EmptySet", Super: "java/lang/Object", Size: 16},
+		"java/util/Collections$EmptyMap":                     {Name: "java/util/Collections$EmptyMap", Super: "java/lang/Object", Size: 16},
+		"java/util/Collections$ReverseComparator":            {Name: "java/util/Collections$ReverseComparator", Super: "java/lang/Object", Size: 16},
+	} {
+		builtinDefs[name] = def
+	}
 }

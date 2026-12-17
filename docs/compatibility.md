@@ -249,8 +249,11 @@ Runtime classes:
   class descriptors with serialVersionUID, handles/cycles, strings/arrays/
   enums/classes, block-data framed custom `writeObject`/`readObject`,
   `Externalizable`, `writeReplace`/`readResolve`, replace/resolve hooks,
-  `readUnshared`, `annotateClass`/`resolveClass` descriptor hooks and
-  `readObjectNoData`; interoperates with HotSpot in both directions),
+  `PutField`/`writeFields` and `GetField`/`readFields`, `readUnshared`,
+  `annotateClass`/`resolveClass` descriptor hooks and `readObjectNoData`;
+  built-in wire forms for `UUID`, `Properties`, `TreeMap`/`TreeSet`,
+  `EnumSet` serialization proxy and `Collections` unmodifiable/singleton/
+  empty/copies wrappers; interoperates with HotSpot in both directions),
   `java.io.ObjectInputFilter` (`setObjectInputFilter`, `Config` global filter
   and pattern filter with depth/reference/array/byte limits),
   `ObjectStreamClass`/`ObjectStreamField`, `String.getBytes`,

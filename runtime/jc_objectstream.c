@@ -104,7 +104,31 @@ enum builtin_kind {
   BK_LINKEDHASHSET,
   BK_BIGINTEGER,
   BK_BIGDECIMAL,
-  BK_ENUM
+  BK_ENUM,
+  BK_UUID,
+  BK_PROPERTIES,
+  BK_HASHTABLE,
+  BK_TREEMAP,
+  BK_TREESET,
+  BK_ENUMSET,
+  BK_ENUMSET_PROXY,
+  BK_UNMOD_COLLECTION,
+  BK_UNMOD_SET,
+  BK_UNMOD_LIST,
+  BK_UNMOD_RANDOM_ACCESS_LIST,
+  BK_UNMOD_MAP,
+  BK_UNMOD_SORTED_SET,
+  BK_UNMOD_NAVIGABLE_SET,
+  BK_UNMOD_SORTED_MAP,
+  BK_UNMOD_NAVIGABLE_MAP,
+  BK_SINGLETON_LIST,
+  BK_SINGLETON_SET,
+  BK_SINGLETON_MAP,
+  BK_COPIES_LIST,
+  BK_EMPTY_LIST,
+  BK_EMPTY_SET,
+  BK_EMPTY_MAP,
+  BK_REVERSE_COMPARATOR
 };
 
 static int builtin_kind_of_name(const char *n) {
@@ -130,6 +154,30 @@ static int builtin_kind_of_name(const char *n) {
   if (strcmp(n, "java/math/BigInteger") == 0) return BK_BIGINTEGER;
   if (strcmp(n, "java/math/BigDecimal") == 0) return BK_BIGDECIMAL;
   if (strcmp(n, "java/lang/Enum") == 0) return BK_ENUM;
+  if (strcmp(n, "java/util/UUID") == 0) return BK_UUID;
+  if (strcmp(n, "java/util/Properties") == 0) return BK_PROPERTIES;
+  if (strcmp(n, "java/util/Hashtable") == 0) return BK_HASHTABLE;
+  if (strcmp(n, "java/util/TreeMap") == 0) return BK_TREEMAP;
+  if (strcmp(n, "java/util/TreeSet") == 0) return BK_TREESET;
+  if (strcmp(n, "java/util/EnumSet") == 0) return BK_ENUMSET;
+  if (strcmp(n, "java/util/EnumSet$SerializationProxy") == 0) return BK_ENUMSET_PROXY;
+  if (strcmp(n, "java/util/Collections$UnmodifiableCollection") == 0) return BK_UNMOD_COLLECTION;
+  if (strcmp(n, "java/util/Collections$UnmodifiableSet") == 0) return BK_UNMOD_SET;
+  if (strcmp(n, "java/util/Collections$UnmodifiableList") == 0) return BK_UNMOD_LIST;
+  if (strcmp(n, "java/util/Collections$UnmodifiableRandomAccessList") == 0) return BK_UNMOD_RANDOM_ACCESS_LIST;
+  if (strcmp(n, "java/util/Collections$UnmodifiableMap") == 0) return BK_UNMOD_MAP;
+  if (strcmp(n, "java/util/Collections$UnmodifiableSortedSet") == 0) return BK_UNMOD_SORTED_SET;
+  if (strcmp(n, "java/util/Collections$UnmodifiableNavigableSet") == 0) return BK_UNMOD_NAVIGABLE_SET;
+  if (strcmp(n, "java/util/Collections$UnmodifiableSortedMap") == 0) return BK_UNMOD_SORTED_MAP;
+  if (strcmp(n, "java/util/Collections$UnmodifiableNavigableMap") == 0) return BK_UNMOD_NAVIGABLE_MAP;
+  if (strcmp(n, "java/util/Collections$SingletonList") == 0) return BK_SINGLETON_LIST;
+  if (strcmp(n, "java/util/Collections$SingletonSet") == 0) return BK_SINGLETON_SET;
+  if (strcmp(n, "java/util/Collections$SingletonMap") == 0) return BK_SINGLETON_MAP;
+  if (strcmp(n, "java/util/Collections$CopiesList") == 0) return BK_COPIES_LIST;
+  if (strcmp(n, "java/util/Collections$EmptyList") == 0) return BK_EMPTY_LIST;
+  if (strcmp(n, "java/util/Collections$EmptySet") == 0) return BK_EMPTY_SET;
+  if (strcmp(n, "java/util/Collections$EmptyMap") == 0) return BK_EMPTY_MAP;
+  if (strcmp(n, "java/util/Collections$ReverseComparator") == 0) return BK_REVERSE_COMPARATOR;
   return BK_NONE;
 }
 
@@ -160,6 +208,40 @@ static const jc_serial_field f_bigdec_fields[2] = {
   {"scale", "I", 0, 0},
   {"intVal", "Ljava/math/BigInteger;", 0, 0}
 };
+static const jc_serial_field f_uuid_fields[2] = {
+  {"leastSigBits", "J", 16, 0},
+  {"mostSigBits", "J", 8, 0}
+};
+static const jc_serial_field f_props_fields[1] = {
+  {"defaults", "Ljava/util/Properties;", 0, 0}
+};
+static const jc_serial_field f_hashtable_fields[2] = {
+  {"loadFactor", "F", 0, 0},
+  {"threshold", "I", 0, 0}
+};
+static const jc_serial_field f_treemap_fields[1] = {
+  {"comparator", "Ljava/util/Comparator;", 32, 0}
+};
+static const jc_serial_field f_enumset_proxy_fields[2] = {
+  {"elementType", "Ljava/lang/Class;", 8, 0},
+  {"elements", "[Ljava/lang/Enum;", 16, 0}
+};
+static const jc_serial_field f_unmod_c = {"c", "Ljava/util/Collection;", 8, 0};
+static const jc_serial_field f_unmod_list = {"list", "Ljava/util/List;", 8, 0};
+static const jc_serial_field f_unmod_map = {"m", "Ljava/util/Map;", 8, 0};
+static const jc_serial_field f_unmod_ss = {"ss", "Ljava/util/SortedSet;", 8, 0};
+static const jc_serial_field f_unmod_ns = {"ns", "Ljava/util/NavigableSet;", 8, 0};
+static const jc_serial_field f_unmod_sm = {"sm", "Ljava/util/SortedMap;", 8, 0};
+static const jc_serial_field f_unmod_nm = {"nm", "Ljava/util/NavigableMap;", 8, 0};
+static const jc_serial_field f_singleton_element = {"element", "Ljava/lang/Object;", 8, 0};
+static const jc_serial_field f_singleton_map_fields[2] = {
+  {"k", "Ljava/lang/Object;", 8, 0},
+  {"v", "Ljava/lang/Object;", 16, 0}
+};
+static const jc_serial_field f_copies_fields[2] = {
+  {"n", "I", 8, 0},
+  {"element", "Ljava/lang/Object;", 16, 0}
+};
 
 static int builtin_kind_fields(int kind, const jc_serial_field **out) {
   *out = NULL;
@@ -178,6 +260,22 @@ static int builtin_kind_fields(int kind, const jc_serial_field **out) {
     case BK_IDENTITYHASHMAP: *out = &f_ihm_size; return 1;
     case BK_BIGINTEGER: *out = f_bigint_fields; return 6;
     case BK_BIGDECIMAL: *out = f_bigdec_fields; return 2;
+    case BK_UUID: *out = f_uuid_fields; return 2;
+    case BK_PROPERTIES: *out = f_props_fields; return 1;
+    case BK_HASHTABLE: *out = f_hashtable_fields; return 2;
+    case BK_TREEMAP: *out = f_treemap_fields; return 1;
+    case BK_ENUMSET_PROXY: *out = f_enumset_proxy_fields; return 2;
+    case BK_UNMOD_COLLECTION: *out = &f_unmod_c; return 1;
+    case BK_UNMOD_LIST: *out = &f_unmod_list; return 1;
+    case BK_UNMOD_MAP: *out = &f_unmod_map; return 1;
+    case BK_UNMOD_SORTED_SET: *out = &f_unmod_ss; return 1;
+    case BK_UNMOD_NAVIGABLE_SET: *out = &f_unmod_ns; return 1;
+    case BK_UNMOD_SORTED_MAP: *out = &f_unmod_sm; return 1;
+    case BK_UNMOD_NAVIGABLE_MAP: *out = &f_unmod_nm; return 1;
+    case BK_SINGLETON_LIST:
+    case BK_SINGLETON_SET: *out = &f_singleton_element; return 1;
+    case BK_SINGLETON_MAP: *out = f_singleton_map_fields; return 2;
+    case BK_COPIES_LIST: *out = f_copies_fields; return 2;
     default: return 0;
   }
 }
@@ -205,6 +303,30 @@ static int64_t builtin_kind_suid(int kind) {
     case BK_BIGINTEGER: return -8287574255936472291LL;
     case BK_BIGDECIMAL: return 6108874887143696463LL;
     case BK_ENUM: return 0;
+    case BK_UUID: return -4856846361193249489LL;
+    case BK_PROPERTIES: return 4112578634029874840LL;
+    case BK_HASHTABLE: return 1421746759512286392LL;
+    case BK_TREEMAP: return 919286545866124006LL;
+    case BK_TREESET: return -2479143000061671589LL;
+    case BK_ENUMSET: return 3411599620347842686LL;
+    case BK_ENUMSET_PROXY: return 362491234563181265LL;
+    case BK_UNMOD_COLLECTION: return 1820017752578914078LL;
+    case BK_UNMOD_SET: return -9215047833775013803LL;
+    case BK_UNMOD_LIST: return -283967356065247728LL;
+    case BK_UNMOD_RANDOM_ACCESS_LIST: return -2542308836966382001LL;
+    case BK_UNMOD_MAP: return -1034234728574286014LL;
+    case BK_UNMOD_SORTED_SET: return -4929149591599911165LL;
+    case BK_UNMOD_NAVIGABLE_SET: return -6027448201786391929LL;
+    case BK_UNMOD_SORTED_MAP: return -8806743815996713206LL;
+    case BK_UNMOD_NAVIGABLE_MAP: return -4858195264774772197LL;
+    case BK_SINGLETON_LIST: return 3093736618740652951LL;
+    case BK_SINGLETON_SET: return 3193687207550431679LL;
+    case BK_SINGLETON_MAP: return -6979724477215052911LL;
+    case BK_COPIES_LIST: return 2739099268398711800LL;
+    case BK_EMPTY_LIST: return 8842843931221139166LL;
+    case BK_EMPTY_SET: return 1582296315990362920LL;
+    case BK_EMPTY_MAP: return 6428348081105594320LL;
+    case BK_REVERSE_COMPARATOR: return 7207038068494060240LL;
     default: return 0;
   }
 }
@@ -219,6 +341,9 @@ static int builtin_kind_flags(int kind) {
     case BK_HASHSET:
     case BK_BIGINTEGER:
     case BK_BIGDECIMAL:
+    case BK_HASHTABLE:
+    case BK_TREEMAP:
+    case BK_TREESET:
       return SC_SERIALIZABLE | SC_WRITE_METHOD;
     case BK_ENUM:
       return SC_ENUM | SC_SERIALIZABLE;
@@ -448,6 +573,16 @@ typedef struct w_desc {
   struct w_desc *super_desc;
 } w_desc;
 
+typedef struct ser_putfield {
+  int64_t owner;
+  jc_class *cls;
+  w_desc *desc;
+  int32_t fcount;
+  const jc_serial_field *fields;
+  uint8_t *setmask;
+  int64_t *vals;
+} ser_putfield;
+
 typedef struct jc_oser {
   int64_t self;
   int64_t out;
@@ -472,6 +607,7 @@ typedef struct jc_oser {
   int32_t cur_active;
   int32_t in_replace;
   int32_t replace_enabled;
+  ser_putfield *cur_put;
 } jc_oser;
 
 static jc_oser *oser_of(int64_t o) {
@@ -709,6 +845,33 @@ static w_desc *w_get_desc(jc_oser *w, const char *name, jc_class *cls, int kind)
     d->super_desc = w_get_desc(w, "java/util/HashMap", NULL, BK_HASHMAP);
   } else if (kind == BK_LINKEDHASHSET) {
     d->super_desc = w_get_desc(w, "java/util/HashSet", NULL, BK_HASHSET);
+  } else if (kind == BK_PROPERTIES) {
+    d->super_desc = w_get_desc(w, "java/util/Hashtable",
+                               jc_class_for_name("java/util/Hashtable"), BK_HASHTABLE);
+  } else if (kind == BK_UNMOD_SET || kind == BK_UNMOD_LIST) {
+    d->super_desc = w_get_desc(w, "java/util/Collections$UnmodifiableCollection",
+                               jc_class_for_name("java/util/Collections$UnmodifiableCollection"),
+                               BK_UNMOD_COLLECTION);
+  } else if (kind == BK_UNMOD_RANDOM_ACCESS_LIST) {
+    d->super_desc = w_get_desc(w, "java/util/Collections$UnmodifiableList",
+                               jc_class_for_name("java/util/Collections$UnmodifiableList"),
+                               BK_UNMOD_LIST);
+  } else if (kind == BK_UNMOD_SORTED_SET) {
+    d->super_desc = w_get_desc(w, "java/util/Collections$UnmodifiableSet",
+                               jc_class_for_name("java/util/Collections$UnmodifiableSet"),
+                               BK_UNMOD_SET);
+  } else if (kind == BK_UNMOD_NAVIGABLE_SET) {
+    d->super_desc = w_get_desc(w, "java/util/Collections$UnmodifiableSortedSet",
+                               jc_class_for_name("java/util/Collections$UnmodifiableSortedSet"),
+                               BK_UNMOD_SORTED_SET);
+  } else if (kind == BK_UNMOD_SORTED_MAP) {
+    d->super_desc = w_get_desc(w, "java/util/Collections$UnmodifiableMap",
+                               jc_class_for_name("java/util/Collections$UnmodifiableMap"),
+                               BK_UNMOD_MAP);
+  } else if (kind == BK_UNMOD_NAVIGABLE_MAP) {
+    d->super_desc = w_get_desc(w, "java/util/Collections$UnmodifiableSortedMap",
+                               jc_class_for_name("java/util/Collections$UnmodifiableSortedMap"),
+                               BK_UNMOD_SORTED_MAP);
   } else if (cls != NULL && cls->super != NULL &&
              strcmp(cls->super->name, "java/lang/Object") != 0 &&
              class_is_serializable_stream(cls->super)) {
@@ -1052,6 +1215,98 @@ static void w_builtin_data(jc_oser *w, int64_t obj, const w_desc *d) {
       w_u8_raw(w, TC_ENDBLOCKDATA);
       return;
     }
+    case BK_UUID:
+      w_i64_raw(w, *(int64_t *)((char *)(intptr_t)obj + 16));
+      w_i64_raw(w, *(int64_t *)((char *)(intptr_t)obj + 8));
+      return;
+    case BK_PROPERTIES:
+      write_object0(w, 0, 0);
+      return;
+    case BK_HASHTABLE: {
+      jc_map *m = (jc_map *)(intptr_t)obj;
+      int32_t cap = w_map_capacity(m->size);
+      w_i32_raw(w, (int32_t)0x3F400000u);
+      w_i32_raw(w, (int32_t)((double)cap * 0.75));
+      w_set_block(w, 1);
+      w_prim_i32(w, cap);
+      w_prim_i32(w, m->size);
+      for (int32_t i = 0; i < m->size; i++) {
+        write_object0(w, m->keys[i], 0);
+        write_object0(w, m->vals[i], 0);
+      }
+      w_set_block(w, 0);
+      w_u8_raw(w, TC_ENDBLOCKDATA);
+      return;
+    }
+    case BK_TREEMAP: {
+      int64_t cmp = *(int64_t *)((char *)(intptr_t)obj + 32);
+      write_object0(w, cmp, 0);
+      int32_t n = jc_map_size(obj);
+      int64_t keys = jc_map_keySet(obj);
+      int64_t it = jc_set_iterator(keys);
+      w_set_block(w, 1);
+      w_prim_i32(w, n);
+      for (int32_t i = 0; i < n; i++) {
+        int64_t key = jc_iter_next(it);
+        write_object0(w, key, 0);
+        write_object0(w, jc_map_get(obj, key), 0);
+      }
+      w_set_block(w, 0);
+      w_u8_raw(w, TC_ENDBLOCKDATA);
+      return;
+    }
+    case BK_TREESET: {
+      write_object0(w, jc_treeset_comparator(obj), 0);
+      int32_t n = jc_treeset_size(obj);
+      int64_t it = jc_treeset_iterator(obj);
+      w_set_block(w, 1);
+      w_prim_i32(w, n);
+      for (int32_t i = 0; i < n; i++) {
+        write_object0(w, jc_iter_next(it), 0);
+      }
+      w_set_block(w, 0);
+      w_u8_raw(w, TC_ENDBLOCKDATA);
+      return;
+    }
+    case BK_ENUMSET_PROXY: {
+      int64_t kc = jc_enumset_type(obj);
+      write_object0(w, kc, 0);
+      int32_t n = jc_set_size(obj);
+      jc_class *ak = jc_class_for_name("[Ljava/lang/Enum;");
+      if (ak == NULL) ak = jc_intern_array_class("[Ljava/lang/Enum;");
+      if (ak == NULL) {
+        ser_throw("java/io/NotSerializableException", "enum array unavailable");
+        return;
+      }
+      jc_array *a = (jc_array *)jc_newarray(ak, n, 8);
+      int64_t *slots = (int64_t *)a->data;
+      int64_t it = jc_set_iterator(obj);
+      for (int32_t i = 0; i < n; i++) slots[i] = jc_iter_next(it);
+      write_object0(w, (int64_t)(intptr_t)a, 0);
+      return;
+    }
+    case BK_UNMOD_COLLECTION:
+    case BK_UNMOD_SET:
+    case BK_UNMOD_LIST:
+    case BK_UNMOD_RANDOM_ACCESS_LIST:
+    case BK_UNMOD_MAP:
+    case BK_UNMOD_SORTED_SET:
+    case BK_UNMOD_NAVIGABLE_SET:
+    case BK_UNMOD_SORTED_MAP:
+    case BK_UNMOD_NAVIGABLE_MAP:
+      w_default_fields(w, obj, d);
+      return;
+    case BK_SINGLETON_LIST:
+    case BK_SINGLETON_SET:
+    case BK_SINGLETON_MAP:
+    case BK_COPIES_LIST:
+    case BK_EMPTY_LIST:
+    case BK_EMPTY_SET:
+    case BK_EMPTY_MAP:
+    case BK_REVERSE_COMPARATOR:
+    case BK_ENUMSET:
+      w_default_fields(w, obj, d);
+      return;
     default:
       return;
   }
@@ -1059,7 +1314,15 @@ static void w_builtin_data(jc_oser *w, int64_t obj, const w_desc *d) {
 
 static void w_object_data(jc_oser *w, int64_t obj, jc_class *k) {
   int kind = builtin_kind_of_name(k->name);
-  w_desc *root = w_get_desc(w, k->name, k, kind);
+  w_desc *root;
+  if (kind == BK_ENUMSET) {
+    jc_class *pk = jc_class_for_name("java/util/EnumSet$SerializationProxy");
+    root = w_get_desc(w, "java/util/EnumSet$SerializationProxy", pk, BK_ENUMSET_PROXY);
+    kind = BK_ENUMSET_PROXY;
+    (void)kind;
+  } else {
+    root = w_get_desc(w, k->name, k, kind);
+  }
   w_desc *chain[64];
   int32_t n = 0;
   for (w_desc *d = root; d != NULL && n < 64; d = d->super_desc) chain[n++] = d;
@@ -1071,15 +1334,9 @@ static void w_object_data(jc_oser *w, int64_t obj, jc_class *k) {
   w_handle_add(w, WH_OBJ, obj, NULL);
   for (int32_t i = 0; i < n; i++) {
     w_desc *d = chain[i];
-    if (d->kind == BK_NONE || is_boxed_kind(d->kind) || d->kind == BK_DATE ||
-        d->kind == BK_ARRAYLIST || d->kind == BK_LINKEDLIST || d->kind == BK_HASHMAP ||
-        d->kind == BK_LINKEDHASHMAP || d->kind == BK_IDENTITYHASHMAP ||
-        d->kind == BK_HASHSET || d->kind == BK_LINKEDHASHSET ||
-        d->kind == BK_BIGINTEGER || d->kind == BK_BIGDECIMAL || d->kind == BK_NUMBER || d->kind == BK_ENUM) {
-      if (d->kind != BK_NONE) {
-        w_builtin_data(w, obj, d);
-        continue;
-      }
+    if (d->kind != BK_NONE) {
+      w_builtin_data(w, obj, d);
+      continue;
     }
     if (d->flags & SC_EXTERNALIZABLE) {
       if (w->protocol == 1) {
@@ -1094,15 +1351,18 @@ static void w_object_data(jc_oser *w, int64_t obj, jc_class *k) {
       jc_class *old_cls = w->cur_cls;
       int64_t old_obj = w->cur_obj;
       int32_t old_active = w->cur_active;
+      ser_putfield *old_put = w->cur_put;
       w->cur_cls = d->cls;
       w->cur_obj = obj;
       w->cur_active = 1;
+      w->cur_put = NULL;
       w_set_block(w, 1);
       jc_reflect_call_void1_on(d->cls, obj, "writeObject", "(Ljava/io/ObjectOutputStream;)V", w->self);
       w_set_block(w, 0);
       w->cur_cls = old_cls;
       w->cur_obj = old_obj;
       w->cur_active = old_active;
+      w->cur_put = old_put;
       w_u8_raw(w, TC_ENDBLOCKDATA);
     } else {
       w_default_fields(w, obj, d);
@@ -1194,7 +1454,13 @@ static void write_object0(jc_oser *w, int64_t obj, int32_t unshared) {
     if (unshared) {
       /* w_object_data normally assigns the handle; pass unshared through a flag */
       int kind = builtin_kind_of_name(k->name);
-      w_desc *root = w_get_desc(w, k->name, k, kind);
+      w_desc *root;
+      if (kind == BK_ENUMSET) {
+        jc_class *pk = jc_class_for_name("java/util/EnumSet$SerializationProxy");
+        root = w_get_desc(w, "java/util/EnumSet$SerializationProxy", pk, BK_ENUMSET_PROXY);
+      } else {
+        root = w_get_desc(w, k->name, k, kind);
+      }
       w_desc *chain[64];
       int32_t n = 0;
       for (w_desc *d = root; d != NULL && n < 64; d = d->super_desc) chain[n++] = d;
@@ -1220,15 +1486,18 @@ static void write_object0(jc_oser *w, int64_t obj, int32_t unshared) {
           jc_class *old_cls = w->cur_cls;
           int64_t old_obj = w->cur_obj;
           int32_t old_active = w->cur_active;
+          ser_putfield *old_put = w->cur_put;
           w->cur_cls = d->cls;
           w->cur_obj = cur;
           w->cur_active = 1;
+          w->cur_put = NULL;
           w_set_block(w, 1);
           jc_reflect_call_void1_on(d->cls, cur, "writeObject", "(Ljava/io/ObjectOutputStream;)V", w->self);
           w_set_block(w, 0);
           w->cur_cls = old_cls;
           w->cur_obj = old_obj;
           w->cur_active = old_active;
+          w->cur_put = old_put;
           w_u8_raw(w, TC_ENDBLOCKDATA);
         } else {
           w_default_fields(w, cur, d);
@@ -1290,6 +1559,107 @@ void jc_ser_write_default(int64_t o) {
   w_desc *d = w_get_desc(w, w->cur_cls->name, w->cur_cls, kind);
   w_default_fields(w, w->cur_obj, d);
   w_set_block(w, old);
+}
+
+static ser_putfield *putfield_of(int64_t o) {
+  if (o == 0) jc_throw_null();
+  ser_putfield *pf = *(ser_putfield **)((char *)(intptr_t)o + 8);
+  if (pf == NULL) jc_throw_null();
+  return pf;
+}
+
+static void putfield_set(int64_t o, int64_t name, char want, int64_t raw) {
+  ser_putfield *pf = putfield_of(o);
+  if (name == 0) jc_throw_null();
+  const char *n = utf8_dup_cstr(name);
+  char actual = 'L';
+  int32_t found = -1;
+  for (int32_t i = 0; i < pf->fcount; i++) {
+    if (strcmp(pf->fields[i].name, n) == 0) {
+      found = i;
+      actual = pf->fields[i].desc && pf->fields[i].desc[0] ? pf->fields[i].desc[0] : 'L';
+      break;
+    }
+  }
+  int32_t ok = 0;
+  if (found >= 0) {
+    if (want == 'L') ok = (actual == 'L' || actual == '[');
+    else ok = (actual == want);
+  }
+  if (!ok) {
+    char msg[256];
+    snprintf(msg, sizeof msg, "no such field %s with type %c", n, want == 'L' ? 'L' : want);
+    ser_throw("java/lang/IllegalArgumentException", msg);
+    return;
+  }
+  pf->setmask[found] = 1;
+  pf->vals[found] = raw;
+}
+
+int64_t jc_ser_write_putFields(int64_t o) {
+  jc_oser *w = oser_of(o);
+  if (!w->cur_active || w->cur_cls == NULL) {
+    ser_throw("java/io/NotActiveException", "not in call to writeObject");
+    return 0;
+  }
+  jc_class *pk = jc_class_for_name("java/io/ObjectOutputStream$PutField");
+  if (pk == NULL) {
+    ser_throw_io("PutField unavailable");
+    return 0;
+  }
+  jc_object *obj = (jc_object *)jc_alloc(pk);
+  ser_putfield *pf = (ser_putfield *)GC_MALLOC(sizeof(ser_putfield));
+  memset(pf, 0, sizeof *pf);
+  pf->owner = w->self;
+  pf->cls = w->cur_cls;
+  int kind = builtin_kind_of_name(w->cur_cls->name);
+  pf->desc = w_get_desc(w, w->cur_cls->name, w->cur_cls, kind);
+  pf->fcount = pf->desc->fcount;
+  pf->fields = pf->desc->fields;
+  pf->setmask = (uint8_t *)GC_MALLOC((size_t)(pf->fcount > 0 ? pf->fcount : 1));
+  pf->vals = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)(pf->fcount > 0 ? pf->fcount : 1));
+  memset(pf->setmask, 0, (size_t)(pf->fcount > 0 ? pf->fcount : 1));
+  memset(pf->vals, 0, sizeof(int64_t) * (size_t)(pf->fcount > 0 ? pf->fcount : 1));
+  *(ser_putfield **)((char *)obj + 8) = pf;
+  w->cur_put = pf;
+  return (int64_t)(intptr_t)obj;
+}
+
+void jc_ser_write_writeFields(int64_t o) {
+  jc_oser *w = oser_of(o);
+  if (!w->cur_active || w->cur_put == NULL || w->cur_put->cls != w->cur_cls) {
+    ser_throw("java/io/NotActiveException", "not in call to writeObject");
+    return;
+  }
+  ser_putfield *pf = w->cur_put;
+  int32_t old = w->block_mode;
+  w_set_block(w, 0);
+  for (int32_t i = 0; i < pf->fcount; i++) {
+    const jc_serial_field *f = &pf->fields[i];
+    int64_t raw = pf->setmask[i] ? pf->vals[i] : 0;
+    char t = f->desc && f->desc[0] ? f->desc[0] : 'L';
+    if (t == 'L' || t == '[') write_object0(w, raw, 0);
+    else w_prim_field_raw(w, f->desc, raw);
+  }
+  w_set_block(w, old);
+}
+
+void jc_ser_putfield_put_bool(int64_t o, int64_t n, int32_t v) { putfield_set(o, n, 'Z', v != 0); }
+void jc_ser_putfield_put_byte(int64_t o, int64_t n, int32_t v) { putfield_set(o, n, 'B', (int8_t)v); }
+void jc_ser_putfield_put_char(int64_t o, int64_t n, int32_t v) { putfield_set(o, n, 'C', (uint16_t)v); }
+void jc_ser_putfield_put_short(int64_t o, int64_t n, int32_t v) { putfield_set(o, n, 'S', (int16_t)v); }
+void jc_ser_putfield_put_int(int64_t o, int64_t n, int32_t v) { putfield_set(o, n, 'I', (int32_t)v); }
+void jc_ser_putfield_put_long(int64_t o, int64_t n, int64_t v) { putfield_set(o, n, 'J', v); }
+void jc_ser_putfield_put_float(int64_t o, int64_t n, int64_t bits) { putfield_set(o, n, 'F', bits); }
+void jc_ser_putfield_put_double(int64_t o, int64_t n, int64_t bits) { putfield_set(o, n, 'D', bits); }
+void jc_ser_putfield_put_obj(int64_t o, int64_t n, int64_t v) { putfield_set(o, n, 'L', v); }
+void jc_ser_putfield_write(int64_t o, int64_t out) {
+  ser_putfield *pf = putfield_of(o);
+  if (out != pf->owner) {
+    ser_throw("java/lang/UnsupportedOperationException", "PutField.write to a different stream");
+    return;
+  }
+  jc_ser_write_writeFields(out);
 }
 
 static void w_put_prim(jc_oser *w, const void *p, int32_t n) {
@@ -1456,6 +1826,15 @@ typedef struct ser_class_desc {
   struct ser_class_desc *super_desc;
   int32_t handle;
 } ser_class_desc;
+
+typedef struct ser_getfield {
+  ser_class_desc *desc;
+  jc_class *local;
+  int64_t osc;
+  int32_t count;
+  int64_t *vals;
+  uint8_t *present;
+} ser_getfield;
 
 typedef struct jc_read_ctx {
   int64_t obj;
@@ -1964,6 +2343,7 @@ static jc_class *r_resolve_class_desc(jc_iser *r, ser_class_desc *d) {
     }
   }
   if (!called) local = jc_class_for_name(iname);
+  if (local == NULL && iname[0] == '[') local = jc_intern_array_class(iname);
   if (local == NULL) {
     ser_throw("java/io/ClassNotFoundException", d->stream_name);
     return NULL;
@@ -2363,6 +2743,129 @@ static void r_builtin_data(jc_iser *r, int64_t obj, ser_class_desc *d) {
       jc_bigdec_init_bigint_scale(obj, intVal, (int32_t)scale);
       return;
     }
+    case BK_UUID: {
+      for (int32_t i = 0; i < d->fcount; i++) {
+        int64_t val = r_value_desc(r, d->fields[i].desc);
+        int32_t off = strcmp(d->fields[i].name, "mostSigBits") == 0 ? 8 : 16;
+        store_field(obj, off, d->fields[i].desc, val);
+      }
+      return;
+    }
+    case BK_PROPERTIES: {
+      for (int32_t i = 0; i < d->fcount; i++) {
+        (void)r_value_desc(r, d->fields[i].desc);
+      }
+      return;
+    }
+    case BK_HASHTABLE: {
+      for (int32_t i = 0; i < d->fcount; i++) {
+        (void)r_value_desc(r, d->fields[i].desc);
+      }
+      jc_map_init(obj);
+      r->block_mode = 1;
+      r->blk_rem = 0;
+      (void)r_prim_i32(r);
+      int32_t n = r_prim_i32(r);
+      if (n < 0) { ser_throw("java/io/StreamCorruptedException", "bad hashtable size"); return; }
+      for (int32_t i = 0; i < n; i++) {
+        int64_t key = read_object(r, 0);
+        int64_t val = read_object(r, 0);
+        jc_map_put(obj, key, val);
+      }
+      r_skip_custom_data(r);
+      return;
+    }
+    case BK_TREEMAP: {
+      int64_t cmp = 0;
+      for (int32_t i = 0; i < d->fcount; i++) {
+        int64_t val = r_value_desc(r, d->fields[i].desc);
+        if (strcmp(d->fields[i].name, "comparator") == 0) cmp = val;
+      }
+      if (cmp != 0) jc_tree_init_cmp(obj, cmp);
+      else jc_tree_init(obj);
+      r->block_mode = 1;
+      r->blk_rem = 0;
+      int32_t n = r_prim_i32(r);
+      if (n < 0) { ser_throw("java/io/StreamCorruptedException", "bad treemap size"); return; }
+      for (int32_t i = 0; i < n; i++) {
+        int64_t key = read_object(r, 0);
+        int64_t val = read_object(r, 0);
+        jc_tree_put(obj, key, val);
+      }
+      r_skip_custom_data(r);
+      return;
+    }
+    case BK_TREESET: {
+      int64_t cmp = read_object(r, 0);
+      r->block_mode = 1;
+      r->blk_rem = 0;
+      int32_t n = r_prim_i32(r);
+      if (n < 0) { ser_throw("java/io/StreamCorruptedException", "bad treeset size"); return; }
+      if (cmp != 0) jc_treeset_init_cmp(obj, cmp);
+      else jc_treeset_init(obj);
+      for (int32_t i = 0; i < n; i++) jc_treeset_add(obj, read_object(r, 0));
+      r_skip_custom_data(r);
+      return;
+    }
+    case BK_ENUMSET_PROXY: {
+      int64_t et = 0, elems = 0;
+      for (int32_t i = 0; i < d->fcount; i++) {
+        int64_t val = r_value_desc(r, d->fields[i].desc);
+        if (strcmp(d->fields[i].name, "elementType") == 0) et = val;
+        else if (strcmp(d->fields[i].name, "elements") == 0) elems = val;
+      }
+      store_field(obj, 8, "L", et);
+      store_field(obj, 16, "L", elems);
+      return;
+    }
+    case BK_UNMOD_COLLECTION:
+    case BK_UNMOD_SET:
+    case BK_UNMOD_LIST:
+    case BK_UNMOD_RANDOM_ACCESS_LIST:
+    case BK_UNMOD_MAP:
+    case BK_UNMOD_SORTED_SET:
+    case BK_UNMOD_NAVIGABLE_SET:
+    case BK_UNMOD_SORTED_MAP:
+    case BK_UNMOD_NAVIGABLE_MAP: {
+      int64_t target = 0;
+      for (int32_t i = 0; i < d->fcount; i++) {
+        int64_t val = r_value_desc(r, d->fields[i].desc);
+        if (val != 0) target = val;
+      }
+      if (target != 0) store_field(obj, 8, "L", target);
+      return;
+    }
+    case BK_SINGLETON_LIST:
+    case BK_SINGLETON_SET: {
+      for (int32_t i = 0; i < d->fcount; i++) {
+        int64_t val = r_value_desc(r, d->fields[i].desc);
+        if (strcmp(d->fields[i].name, "element") == 0) store_field(obj, 8, "L", val);
+      }
+      return;
+    }
+    case BK_SINGLETON_MAP: {
+      for (int32_t i = 0; i < d->fcount; i++) {
+        int64_t val = r_value_desc(r, d->fields[i].desc);
+        if (strcmp(d->fields[i].name, "k") == 0) store_field(obj, 8, "L", val);
+        else if (strcmp(d->fields[i].name, "v") == 0) store_field(obj, 16, "L", val);
+      }
+      return;
+    }
+    case BK_COPIES_LIST: {
+      for (int32_t i = 0; i < d->fcount; i++) {
+        int64_t val = r_value_desc(r, d->fields[i].desc);
+        if (strcmp(d->fields[i].name, "n") == 0) store_field(obj, 8, "I", val);
+        else if (strcmp(d->fields[i].name, "element") == 0) store_field(obj, 16, "L", val);
+      }
+      return;
+    }
+    case BK_EMPTY_LIST:
+    case BK_EMPTY_SET:
+    case BK_EMPTY_MAP:
+    case BK_REVERSE_COMPARATOR:
+    case BK_ENUMSET:
+      for (int32_t i = 0; i < d->fcount; i++) (void)r_value_desc(r, d->fields[i].desc);
+      return;
     default:
       return;
   }
@@ -2446,6 +2949,51 @@ static int64_t r_read_object_data(jc_iser *r, int32_t unshared) {
     }
   }
   r->ctx = ctx.prev;
+  if (strcmp(most->name, "java/util/EnumSet$SerializationProxy") == 0) {
+    int64_t kc = *(int64_t *)((char *)(intptr_t)obj + 8);
+    int64_t elems = *(int64_t *)((char *)(intptr_t)obj + 16);
+    if (kc == 0) {
+      ser_throw("java/io/InvalidObjectException", "enum type missing");
+      return 0;
+    }
+    int64_t es = jc_enumset_noneOf(kc);
+    if (elems != 0) {
+      jc_array *a = (jc_array *)(intptr_t)elems;
+      int64_t *slots = (int64_t *)a->data;
+      for (int32_t i = 0; i < a->length; i++) jc_set_add(es, slots[i]);
+    }
+    obj = es;
+    if (!unshared) r_handle_set_obj(r, h, obj);
+  } else if (strcmp(most->name, "java/util/Collections$SingletonList") == 0) {
+    int64_t elem = *(int64_t *)((char *)(intptr_t)obj + 8);
+    int64_t l = jc_collections_empty_list();
+    jc_list_add(l, elem);
+    obj = jc_collections_unmodifiable_list(l);
+    if (!unshared) r_handle_set_obj(r, h, obj);
+  } else if (strcmp(most->name, "java/util/Collections$SingletonSet") == 0) {
+    int64_t elem = *(int64_t *)((char *)(intptr_t)obj + 8);
+    obj = jc_collections_singleton_set(elem);
+    if (!unshared) r_handle_set_obj(r, h, obj);
+  } else if (strcmp(most->name, "java/util/Collections$SingletonMap") == 0) {
+    int64_t k = *(int64_t *)((char *)(intptr_t)obj + 8);
+    int64_t v = *(int64_t *)((char *)(intptr_t)obj + 16);
+    obj = jc_collections_singleton_map(k, v);
+    if (!unshared) r_handle_set_obj(r, h, obj);
+  } else if (strcmp(most->name, "java/util/Collections$CopiesList") == 0) {
+    int64_t cnt = *(int64_t *)((char *)(intptr_t)obj + 8);
+    int64_t elem = *(int64_t *)((char *)(intptr_t)obj + 16);
+    obj = jc_collections_nCopies((int32_t)cnt, elem);
+    if (!unshared) r_handle_set_obj(r, h, obj);
+  } else if (strcmp(most->name, "java/util/Collections$EmptyList") == 0) {
+    obj = jc_collections_empty_list();
+    if (!unshared) r_handle_set_obj(r, h, obj);
+  } else if (strcmp(most->name, "java/util/Collections$EmptySet") == 0) {
+    obj = jc_collections_empty_set();
+    if (!unshared) r_handle_set_obj(r, h, obj);
+  } else if (strcmp(most->name, "java/util/Collections$EmptyMap") == 0) {
+    obj = jc_collections_empty_map();
+    if (!unshared) r_handle_set_obj(r, h, obj);
+  }
   {
     jc_class *local_chain[64];
     int32_t ln = 0;
@@ -2645,6 +3193,129 @@ void jc_ser_read_default(int64_t o) {
   r_read_default_fields(r, r->ctx->obj, r->ctx->chain[r->ctx->cur_index]);
   r->block_mode = 1;
   (void)old;
+}
+
+static ser_getfield *getfield_of(int64_t o) {
+  if (o == 0) jc_throw_null();
+  ser_getfield *gf = *(ser_getfield **)((char *)(intptr_t)o + 8);
+  if (gf == NULL) jc_throw_null();
+  return gf;
+}
+
+static int32_t getfield_local_has(ser_getfield *gf, const char *name) {
+  if (gf->local == NULL) return 0;
+  const jc_serial_class *si = ser_info(gf->local);
+  if (si != NULL) {
+    for (int32_t i = 0; i < si->fcount; i++) {
+      if (strcmp(si->fields[i].name, name) == 0) return 1;
+    }
+  }
+  return 0;
+}
+
+int64_t jc_ser_read_readFields(int64_t o) {
+  jc_iser *r = iser_of(o);
+  if (r->ctx == NULL || r->ctx->cur_index < 0 || r->ctx->cur_index >= r->ctx->count) {
+    ser_throw("java/io/NotActiveException", "not in call to readObject");
+    return 0;
+  }
+  ser_class_desc *d = r->ctx->chain[r->ctx->cur_index];
+  jc_class *gk = jc_class_for_name("java/io/ObjectInputStream$GetField");
+  if (gk == NULL) {
+    ser_throw_io("GetField unavailable");
+    return 0;
+  }
+  jc_object *go = (jc_object *)jc_alloc(gk);
+  ser_getfield *gf = (ser_getfield *)GC_MALLOC(sizeof(ser_getfield));
+  memset(gf, 0, sizeof *gf);
+  gf->desc = d;
+  gf->local = d->local;
+  gf->osc = r_new_osc_from_desc(d);
+  gf->count = d->fcount;
+  gf->vals = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)(gf->count > 0 ? gf->count : 1));
+  gf->present = (uint8_t *)GC_MALLOC((size_t)(gf->count > 0 ? gf->count : 1));
+  memset(gf->vals, 0, sizeof(int64_t) * (size_t)(gf->count > 0 ? gf->count : 1));
+  memset(gf->present, 0, (size_t)(gf->count > 0 ? gf->count : 1));
+  r->block_mode = 0;
+  for (int32_t i = 0; i < gf->count; i++) {
+    gf->vals[i] = r_value_desc(r, d->fields[i].desc);
+    gf->present[i] = 1;
+  }
+  r->block_mode = 1;
+  *(ser_getfield **)((char *)go + 8) = gf;
+  return (int64_t)(intptr_t)go;
+}
+
+int32_t jc_ser_getfield_defaulted(int64_t o, int64_t name) {
+  ser_getfield *gf = getfield_of(o);
+  if (name == 0) jc_throw_null();
+  const char *n = utf8_dup_cstr(name);
+  for (int32_t i = 0; i < gf->count; i++) {
+    if (strcmp(gf->desc->fields[i].name, n) == 0) return 0;
+  }
+  if (getfield_local_has(gf, n)) return 1;
+  char msg[256];
+  snprintf(msg, sizeof msg, "no such field %s", n);
+  ser_throw("java/lang/IllegalArgumentException", msg);
+  return 0;
+}
+
+int64_t jc_ser_getfield_getObjectStreamClass(int64_t o) {
+  return getfield_of(o)->osc;
+}
+
+static int64_t getfield_get(int64_t o, int64_t name, char want, int64_t def) {
+  ser_getfield *gf = getfield_of(o);
+  if (name == 0) jc_throw_null();
+  const char *n = utf8_dup_cstr(name);
+  for (int32_t i = 0; i < gf->count; i++) {
+    if (strcmp(gf->desc->fields[i].name, n) != 0) continue;
+    char ft = gf->desc->fields[i].desc && gf->desc->fields[i].desc[0]
+                  ? gf->desc->fields[i].desc[0] : 'L';
+    int32_t ok;
+    if (want == 'L') ok = (ft == 'L' || ft == '[');
+    else ok = (ft == want);
+    if (!ok) {
+      char msg[256];
+      snprintf(msg, sizeof msg, "no such field %s with type %c", n, want == 'L' ? 'L' : want);
+      ser_throw("java/lang/IllegalArgumentException", msg);
+      return 0;
+    }
+    return gf->vals[i];
+  }
+  if (getfield_local_has(gf, n)) return def;
+  char msg[256];
+  snprintf(msg, sizeof msg, "no such field %s", n);
+  ser_throw("java/lang/IllegalArgumentException", msg);
+  return 0;
+}
+
+int32_t jc_ser_getfield_get_bool(int64_t o, int64_t n, int32_t d) {
+  return (int32_t)(getfield_get(o, n, 'Z', d) != 0);
+}
+int32_t jc_ser_getfield_get_byte(int64_t o, int64_t n, int32_t d) {
+  return (int32_t)(int8_t)getfield_get(o, n, 'B', (int8_t)d);
+}
+int32_t jc_ser_getfield_get_char(int64_t o, int64_t n, int32_t d) {
+  return (int32_t)(uint16_t)getfield_get(o, n, 'C', (uint16_t)d);
+}
+int32_t jc_ser_getfield_get_short(int64_t o, int64_t n, int32_t d) {
+  return (int32_t)(int16_t)getfield_get(o, n, 'S', (int16_t)d);
+}
+int32_t jc_ser_getfield_get_int(int64_t o, int64_t n, int32_t d) {
+  return (int32_t)getfield_get(o, n, 'I', d);
+}
+int64_t jc_ser_getfield_get_long(int64_t o, int64_t n, int64_t d) {
+  return getfield_get(o, n, 'J', d);
+}
+int64_t jc_ser_getfield_get_float(int64_t o, int64_t n, int64_t d) {
+  return getfield_get(o, n, 'F', d);
+}
+int64_t jc_ser_getfield_get_double(int64_t o, int64_t n, int64_t d) {
+  return getfield_get(o, n, 'D', d);
+}
+int64_t jc_ser_getfield_get_obj(int64_t o, int64_t n, int64_t d) {
+  return getfield_get(o, n, 'L', d);
 }
 
 /* Public primitive reads. */

@@ -13929,6 +13929,10 @@ static jc_class *enumset_key_class(int64_t s) {
   return (jc_class *)(intptr_t)m->aux;
 }
 
+int64_t jc_enumset_type(int64_t o) {
+  return (int64_t)(intptr_t)enumset_key_class(o);
+}
+
 static int64_t enumset_for_class(jc_class *kc) {
   if (kc == NULL) {
     jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "not an enum class");
