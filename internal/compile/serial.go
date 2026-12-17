@@ -44,7 +44,18 @@ func builtinSerializable(name string) bool {
 		"java/util/Date",
 		"java/util/ArrayList", "java/util/LinkedList",
 		"java/util/HashMap", "java/util/LinkedHashMap", "java/util/IdentityHashMap",
-		"java/util/HashSet", "java/util/LinkedHashSet":
+		"java/util/HashSet", "java/util/LinkedHashSet",
+		"java/util/Hashtable", "java/util/Properties", "java/util/TreeMap", "java/util/TreeSet",
+		"java/util/EnumSet", "java/util/EnumSet$SerializationProxy", "java/util/UUID",
+		"java/util/Collections$UnmodifiableCollection", "java/util/Collections$UnmodifiableSet",
+		"java/util/Collections$UnmodifiableList", "java/util/Collections$UnmodifiableRandomAccessList",
+		"java/util/Collections$UnmodifiableMap", "java/util/Collections$UnmodifiableSortedSet",
+		"java/util/Collections$UnmodifiableNavigableSet", "java/util/Collections$UnmodifiableSortedMap",
+		"java/util/Collections$UnmodifiableNavigableMap",
+		"java/util/Collections$SingletonList", "java/util/Collections$SingletonSet",
+		"java/util/Collections$SingletonMap", "java/util/Collections$CopiesList",
+		"java/util/Collections$EmptyList", "java/util/Collections$EmptySet",
+		"java/util/Collections$EmptyMap", "java/util/Collections$ReverseComparator":
 		return true
 	}
 	return false

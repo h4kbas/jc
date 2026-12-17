@@ -875,6 +875,8 @@ func init() {
 		"java/util/StringTokenizer":                    {"java/util/Enumeration"},
 		"java/util/concurrent/Delayed":                 {"java/lang/Comparable"},
 		"java/sql/SQLWarning":                          {"java/sql/SQLException"},
+		"jc/SerFilterInfo":                             {"java/io/ObjectInputFilter$FilterInfo"},
+		"jc/SerFilterImpl":                             {"java/io/ObjectInputFilter"},
 	}
 	for name, ifaces := range hier {
 		cur := builtinIfaces[name]
