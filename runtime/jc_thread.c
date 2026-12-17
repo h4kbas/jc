@@ -26,6 +26,13 @@
 typedef struct jc_mon jc_mon;
 typedef struct jc_group jc_group;
 typedef struct jc_thread jc_thread;
+typedef struct jc_tls_entry jc_tls_entry;
+
+typedef struct jc_tls_entry {
+  int64_t key;
+  int64_t value;
+  jc_tls_entry *next;
+} jc_tls_entry;
 
 typedef struct jc_thread {
   pthread_t tid;
@@ -36,6 +43,7 @@ typedef struct jc_thread {
   int64_t handler;
   int64_t context_loader;
   jc_group *group;
+  jc_tls_entry *tls;
   int32_t started;
   int32_t alive;
   int32_t joined;
@@ -45,6 +53,8 @@ typedef struct jc_thread {
   int32_t ever_started;
   int32_t name_seq;
   int32_t park_permit;
+  int32_t is_virtual;
+  int32_t inherit_tls;
   pthread_mutex_t mu;
   pthread_cond_t cv;
   jc_mon *waiting_mon;
@@ -82,7 +92,22 @@ static int64_t g_default_uncaught;
 static pthread_mutex_t g_group_lock = PTHREAD_MUTEX_INITIALIZER;
 static jc_group *g_system_group;
 static jc_group *g_main_group;
+static jc_group *g_virtual_group;
 static jc_group *g_groups;
+
+typedef struct jc_builder {
+  int32_t is_virtual;
+  int32_t pattern; /* 0 default, 1 fixed, 2 prefix+counter */
+  int32_t inherit_tls;
+  int32_t daemon; /* -1 inherit, 0 platform, 1 daemon */
+  int32_t priority; /* 0 inherit */
+  int64_t name;
+  int64_t prefix;
+  int64_t next_seq;
+  int64_t handler;
+  int64_t group;
+  int64_t stack_size;
+} jc_builder;
 
 static jc_run_entry *g_runs;
 static int32_t g_run_count;
@@ -171,6 +196,18 @@ static void ensure_root_groups_locked(void) {
     g_main_group = group_new_state(g_system_group, str_new("main"));
     group_obj_ensure(g_main_group);
   }
+  if (g_virtual_group == NULL) {
+    g_virtual_group = group_new_state(g_system_group, str_new("VirtualThreads"));
+    group_obj_ensure(g_virtual_group);
+  }
+}
+
+static jc_group *virtual_group_state(void) {
+  pthread_mutex_lock(&g_group_lock);
+  ensure_root_groups_locked();
+  jc_group *g = g_virtual_group;
+  pthread_mutex_unlock(&g_group_lock);
+  return g;
 }
 
 static jc_group *main_group_state(void) {
@@ -197,6 +234,7 @@ static jc_thread *thread_state_alloc(int64_t target, int64_t id) {
   t->id = id;
   t->priority = 5;
   t->name_seq = -1;
+  t->inherit_tls = 1;
   t->context_loader = jc_classloader_getSystem();
   pthread_mutex_init(&t->mu, NULL);
   pthread_cond_init(&t->cv, NULL);
@@ -233,6 +271,7 @@ int64_t jc_thread_current(void) {
   t->started = 1;
   t->daemon = 0;
   t->priority = 5;
+  t->inherit_tls = 1;
   t->name = str_new("main");
   t->tid = pthread_self();
   t->group = main_group_state();
@@ -244,6 +283,71 @@ int64_t jc_thread_current(void) {
 
 static jc_thread *current_thread_state(void) {
   return thread_of(jc_thread_current());
+}
+
+static int32_t thread_is_inheritable_local(int64_t key) {
+  if (key == 0) return 0;
+  for (jc_class *c = jc_class_of(key); c != NULL; c = c->super) {
+    if (c->name != NULL && strcmp(c->name, "java/lang/InheritableThreadLocal") == 0)
+      return 1;
+  }
+  return 0;
+}
+
+static void thread_copy_inheritable_tls(jc_thread *dst, jc_thread *src) {
+  if (dst == NULL || src == NULL || !dst->inherit_tls) return;
+  for (jc_tls_entry *e = src->tls; e != NULL; e = e->next) {
+    if (!thread_is_inheritable_local(e->key)) continue;
+    int64_t value = e->value;
+    jc_class *kk = jc_class_of(e->key);
+    if (kk != NULL && kk->vtable_len > 1 && kk->vtable != NULL &&
+        kk->vtable[1] != NULL) {
+      value = ((int64_t (*)(int64_t, int64_t))kk->vtable[1])(e->key, value);
+    }
+    jc_tls_entry *copy = (jc_tls_entry *)GC_MALLOC(sizeof(jc_tls_entry));
+    copy->key = e->key;
+    copy->value = value;
+    copy->next = dst->tls;
+    dst->tls = copy;
+  }
+}
+
+int32_t jc_thread_tls_lookup(int64_t key, int64_t *out) {
+  jc_thread *t = current_thread_state();
+  for (jc_tls_entry *e = t->tls; e != NULL; e = e->next) {
+    if (e->key == key) {
+      if (out != NULL) *out = e->value;
+      return 1;
+    }
+  }
+  return 0;
+}
+
+void jc_thread_tls_store(int64_t key, int64_t value) {
+  jc_thread *t = current_thread_state();
+  for (jc_tls_entry *e = t->tls; e != NULL; e = e->next) {
+    if (e->key == key) {
+      e->value = value;
+      return;
+    }
+  }
+  jc_tls_entry *e = (jc_tls_entry *)GC_MALLOC(sizeof(jc_tls_entry));
+  e->key = key;
+  e->value = value;
+  e->next = t->tls;
+  t->tls = e;
+}
+
+void jc_thread_tls_delete(int64_t key) {
+  jc_thread *t = current_thread_state();
+  jc_tls_entry **pp = &t->tls;
+  while (*pp != NULL) {
+    if ((*pp)->key == key) {
+      *pp = (*pp)->next;
+      return;
+    }
+    pp = &(*pp)->next;
+  }
 }
 
 /* Interruptible fd wait used by blocking I/O paths. Returns 1 when readable,
@@ -472,6 +576,8 @@ static void thread_init_common(int64_t o, int64_t group_obj, int64_t runnable, i
   if (t->priority < 1) t->priority = 1;
   t->context_loader = parent->context_loader;
   if (t->name_seq < 0) t->name_seq = __sync_fetch_and_add(&g_next_name, 1);
+  t->inherit_tls = 1;
+  thread_copy_inheritable_tls(t, parent);
 }
 
 void jc_thread_init(int64_t o) { thread_init_common(o, 0, 0, 0); }
@@ -496,6 +602,207 @@ void jc_thread_init_ex_stack(int64_t o, int64_t group, int64_t runnable, int64_t
 void jc_thread_init_group_name(int64_t o, int64_t group, int64_t name) {
   if (group == 0) jc_throw_null();
   thread_init_common(o, group, 0, name);
+}
+
+/* ------------------------------------------------------- Thread builders */
+
+static jc_builder *builder_of(int64_t o) {
+  if (o == 0) jc_throw_null();
+  jc_builder **slot = (jc_builder **)((char *)(intptr_t)o + 8);
+  if (*slot == NULL) {
+    *slot = (jc_builder *)GC_MALLOC(sizeof(jc_builder));
+    memset(*slot, 0, sizeof(jc_builder));
+    (*slot)->inherit_tls = 1;
+    (*slot)->daemon = -1;
+  }
+  return *slot;
+}
+
+static int64_t new_builder_obj(int32_t is_virtual) {
+  jc_class *k = jc_class_for_name(is_virtual ? "jc/VirtualThreadBuilder"
+                                             : "jc/PlatformThreadBuilder");
+  if (k == NULL) jc_throw_null();
+  jc_object *o = (jc_object *)jc_alloc(k);
+  jc_builder *b = (jc_builder *)GC_MALLOC(sizeof(jc_builder));
+  memset(b, 0, sizeof *b);
+  b->is_virtual = is_virtual;
+  b->inherit_tls = 1;
+  b->daemon = -1;
+  *(jc_builder **)((char *)o + 8) = b;
+  return (int64_t)(intptr_t)o;
+}
+
+int64_t jc_thread_ofVirtual(void) { return new_builder_obj(1); }
+int64_t jc_thread_ofPlatform(void) { return new_builder_obj(0); }
+
+int64_t jc_builder_name(int64_t o, int64_t name) {
+  if (name == 0) jc_throw_null();
+  jc_builder *b = builder_of(o);
+  b->pattern = 1;
+  b->name = name;
+  return o;
+}
+
+int64_t jc_builder_name_seq(int64_t o, int64_t prefix, int64_t start) {
+  if (prefix == 0) jc_throw_null();
+  jc_builder *b = builder_of(o);
+  b->pattern = 2;
+  b->prefix = prefix;
+  b->next_seq = start;
+  return o;
+}
+
+int64_t jc_builder_inherit(int64_t o, int32_t v) {
+  jc_builder *b = builder_of(o);
+  b->inherit_tls = v != 0;
+  return o;
+}
+
+int64_t jc_builder_uncaught(int64_t o, int64_t h) {
+  jc_builder *b = builder_of(o);
+  b->handler = h;
+  return o;
+}
+
+int64_t jc_builder_group(int64_t o, int64_t g) {
+  if (g == 0) jc_throw_null();
+  jc_builder *b = builder_of(o);
+  b->group = g;
+  return o;
+}
+
+int64_t jc_builder_daemon0(int64_t o) {
+  builder_of(o)->daemon = 1;
+  return o;
+}
+
+int64_t jc_builder_daemon(int64_t o, int32_t v) {
+  builder_of(o)->daemon = v != 0 ? 1 : 0;
+  return o;
+}
+
+int64_t jc_builder_priority(int64_t o, int32_t p) {
+  if (p < 1 || p > 10) {
+    throw_illegal_arg("priority out of range");
+    return o;
+  }
+  builder_of(o)->priority = p;
+  return o;
+}
+
+int64_t jc_builder_stackSize(int64_t o, int64_t n) {
+  if (n < 0) {
+    throw_illegal_arg("negative stack size");
+    return o;
+  }
+  builder_of(o)->stack_size = n;
+  return o;
+}
+
+int64_t jc_builder_factory(int64_t o) {
+  jc_builder *src = builder_of(o);
+  int64_t out = new_builder_obj(src->is_virtual);
+  jc_builder *dst = builder_of(out);
+  *dst = *src;
+  return out;
+}
+
+static int64_t builder_make_name(jc_builder *b, int32_t is_virtual) {
+  if (b != NULL && b->pattern == 1) return b->name;
+  if (b != NULL && b->pattern == 2) {
+    long long seq = (long long)__sync_fetch_and_add(&b->next_seq, 1);
+    int64_t sb = jc_sb_new();
+    jc_sb_append_str(sb, b->prefix);
+    jc_sb_append_str(sb, jc_long_to_string(seq));
+    return jc_sb_to_string(sb);
+  }
+  if (is_virtual) return jc_string_from_utf8("", 0);
+  return 0;
+}
+
+static void thread_init_from_builder(int64_t o, int64_t bo, int64_t runnable,
+                                     int32_t default_virtual) {
+  if (o == 0) jc_throw_null();
+  jc_builder *b = bo != 0 ? builder_of(bo) : NULL;
+  jc_thread *parent = current_thread_state();
+  jc_thread *t = thread_of(o);
+  t->is_virtual = b != NULL ? b->is_virtual : default_virtual;
+  t->target = o;
+  t->runnable = runnable;
+  t->handler = b != NULL ? b->handler : 0;
+  if (t->is_virtual) {
+    t->daemon = 1;
+    t->priority = 5;
+    t->group = virtual_group_state();
+  } else {
+    t->daemon = (b != NULL && b->daemon >= 0) ? b->daemon : parent->daemon;
+    t->priority = (b != NULL && b->priority > 0) ? b->priority : parent->priority;
+    if (b != NULL && b->group != 0) {
+      jc_group *g = group_of_obj(b->group);
+      if (g == NULL) jc_throw_null();
+      t->group = g;
+    } else {
+      t->group = parent->group != NULL ? parent->group : main_group_state();
+    }
+  }
+  if (t->group != NULL && t->priority > t->group->max_priority)
+    t->priority = t->group->max_priority;
+  if (t->priority < 1) t->priority = 1;
+  t->context_loader = parent->context_loader;
+  t->inherit_tls = b != NULL ? b->inherit_tls : 1;
+  t->name = builder_make_name(b, t->is_virtual);
+  if (!t->is_virtual && t->name_seq < 0)
+    t->name_seq = __sync_fetch_and_add(&g_next_name, 1);
+  thread_copy_inheritable_tls(t, parent);
+}
+
+int64_t jc_builder_unstarted(int64_t bo, int64_t runnable) {
+  if (bo == 0 || runnable == 0) jc_throw_null();
+  jc_class *k = jc_class_for_name("java/lang/Thread");
+  if (k == NULL) jc_throw_null();
+  int64_t o = (int64_t)(intptr_t)jc_alloc(k);
+  thread_init_from_builder(o, bo, runnable, builder_of(bo)->is_virtual);
+  return o;
+}
+
+int64_t jc_builder_start(int64_t bo, int64_t runnable) {
+  int64_t o = jc_builder_unstarted(bo, runnable);
+  jc_thread_start(o);
+  return o;
+}
+
+static int64_t new_virtual_thread(int64_t runnable) {
+  if (runnable == 0) jc_throw_null();
+  jc_class *k = jc_class_for_name("java/lang/Thread");
+  if (k == NULL) jc_throw_null();
+  int64_t o = (int64_t)(intptr_t)jc_alloc(k);
+  thread_init_from_builder(o, 0, runnable, 1);
+  return o;
+}
+
+int64_t jc_thread_startVirtualThread(int64_t runnable) {
+  int64_t o = new_virtual_thread(runnable);
+  jc_thread_start(o);
+  return o;
+}
+
+int64_t jc_thread_new_virtual(int64_t runnable) {
+  return new_virtual_thread(runnable);
+}
+
+int64_t jc_threadfactory_newThread(int64_t factory_obj, int64_t runnable) {
+  if (factory_obj == 0 || runnable == 0) jc_throw_null();
+  const char *fname = jc_class_of(factory_obj)->name;
+  if (fname != NULL && (strcmp(fname, "jc/VirtualThreadBuilder") == 0 ||
+                        strcmp(fname, "jc/PlatformThreadBuilder") == 0)) {
+    return jc_builder_unstarted(factory_obj, runnable);
+  }
+  jc_class *iface = jc_class_for_name("java/util/concurrent/ThreadFactory");
+  void *fn = jc_itab_lookup(jc_class_of(factory_obj), iface, "newThread",
+                            "(Ljava/lang/Runnable;)Ljava/lang/Thread;");
+  int64_t t = ((int64_t (*)(int64_t, int64_t))fn)(factory_obj, runnable);
+  if (t == 0) jc_throw_null();
+  return t;
 }
 
 static void call_run(void *fn, int64_t target) { ((void (*)(int64_t))fn)(target); }
@@ -712,6 +1019,18 @@ void jc_thread_setName(int64_t o, int64_t name) {
 int64_t jc_thread_toString(int64_t o) {
   jc_thread *t = thread_of(o);
   int64_t sb = jc_sb_new();
+  if (t->is_virtual) {
+    char buf[64];
+    snprintf(buf, sizeof buf, "VirtualThread[#%lld", (long long)t->id);
+    jc_sb_append_str(sb, str_new(buf));
+    int64_t nm = jc_thread_getName(o);
+    if (nm != 0 && jc_str_length(nm) > 0) {
+      jc_sb_append_str(sb, str_new(","));
+      jc_sb_append_str(sb, nm);
+    }
+    jc_sb_append_str(sb, str_new("]"));
+    return jc_sb_to_string(sb);
+  }
   jc_sb_append_str(sb, str_new("Thread["));
   jc_sb_append_str(sb, jc_thread_getName(o));
   char buf[64];
@@ -727,6 +1046,11 @@ int64_t jc_thread_toString(int64_t o) {
 int32_t jc_thread_isAlive(int64_t o) {
   jc_thread *t = thread_of(o);
   return __atomic_load_n(&t->alive, __ATOMIC_SEQ_CST);
+}
+
+int32_t jc_thread_isVirtual(int64_t o) {
+  if (o == 0) return 0;
+  return thread_of(o)->is_virtual != 0;
 }
 
 void jc_thread_interrupt(int64_t o) {
@@ -764,6 +1088,10 @@ void jc_thread_yield(void) { sched_yield(); }
 
 void jc_thread_setDaemon(int64_t o, int32_t v) {
   jc_thread *t = thread_of(o);
+  if (t->is_virtual) {
+    if (!v) throw_illegal_arg("'false' not legal for virtual threads");
+    return;
+  }
   pthread_mutex_lock(&t->mu);
   if (t->alive) {
     pthread_mutex_unlock(&t->mu);
@@ -786,6 +1114,7 @@ void jc_thread_setPriority(int64_t o, int32_t p) {
     return;
   }
   jc_thread *t = thread_of(o);
+  if (t->is_virtual) return;
   if (t->group != NULL && p > t->group->max_priority) p = t->group->max_priority;
   t->priority = p;
 }

@@ -19,6 +19,8 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/IoBasics.java` | 1 class | Java 8 | exact stdout | `File`, text/byte streams, `PrintWriter`, `System.in`, `String.format` |
 | `testdata/corpus/ThreadsBasics.java` | 3 classes | Java 8 | exact stdout | threads, monitors, `wait`/`notify`, synchronized methods |
 | `testdata/corpus/ThreadSemantics.java` | 15 classes | Java 8 | exact stdout | daemon/priority, ids, groups, context loader, interrupt waking sleep/wait/join, uncaught handlers |
+| `testdata/corpus/VirtualThreads.java` | 3 classes | Java 21 | exact stdout | `Thread.ofVirtual`/`ofPlatform` builders and factories, `startVirtualThread`, `isVirtual`, thread-local/inheritable/childValue semantics, virtual-thread-per-task executors |
+| `testdata/corpus/StructuredConcurrency.java` | 3 classes | Java 21 preview | exact stdout | `StructuredTaskScope` preview API, `ShutdownOnFailure`/`ShutdownOnSuccess`, subtask state/get/exception/task, `joinUntil`, custom scopes/factories, nesting |
 | `testdata/corpus/ShutdownHooks.java` | 1 class | Java 8 | exact stdout | `Runtime.add/removeShutdownHook`, duplicate/null rejection, default uncaught handler get/set, normal-exit hooks |
 | `testdata/corpus/ExitOrdering.java` | 1 class | Java 8 | exact stdout | `System.exit` status code, hooks before termination, no return |
 | `testdata/corpus/UncaughtHandler.java` | 1 class | Java 8 | exact stdout | default uncaught exception handler on worker and main threads, hooks after uncaught main |
@@ -188,7 +190,17 @@ Runtime classes:
   `InterruptedException`; daemon threads do not keep the process alive;
   worker uncaught exceptions invoke the handler or print and terminate only
   that thread; `synchronized` blocks, synchronized methods,
-  `Object.wait/notify/notifyAll` with real kernel-thread monitors
+  `Object.wait/notify/notifyAll` with real kernel-thread monitors.
+  Project Loom surface: `Thread.ofVirtual`/`ofPlatform` builders (`name`,
+  `name(prefix,start)`, `inheritInheritableThreadLocals`,
+  `uncaughtExceptionHandler`, `unstarted`, `start`, `factory`, platform
+  `daemon`/`group`/`priority`/`stackSize`), `Thread.startVirtualThread`,
+  `Thread.isVirtual`, virtual threads in the `VirtualThreads` thread group
+  (daemon, empty default name, `setDaemon(false)` rejection), and
+  `InheritableThreadLocal` inheritance including overridden `childValue`.
+  Virtual threads preserve per-thread locals and object identity while
+  backed one-to-one by native threads
+- `java.util.concurrent.ThreadFactory` and `InheritableThreadLocal`
 - `java.lang.ThreadGroup`: constructors, `getName`, `getParent`,
   `activeCount`, `enumerate`, `isDaemon`/`setDaemon`, `destroy`,
   `parentOf`, `get/setMaxPriority`, `interrupt`, `uncaughtException`
@@ -612,8 +624,19 @@ Runtime classes:
   size/clear/views`)
 - Concurrency: `Executors.newFixedThreadPool/newSingleThreadExecutor/
   newCachedThreadPool`, `ExecutorService.execute/submit/shutdown/shutdownNow/
-  isShutdown`, `Future.get/isDone/cancel`, `CountDownLatch`
-  (`countDown/await/getCount`), plus `Thread` and monitors from W2
+  isShutdown/close/awaitTermination`, `Future.get/isDone/cancel`,
+  `CountDownLatch` (`countDown/await/getCount`), plus `Thread` and monitors
+  from W2. Virtual threads: `Executors.newVirtualThreadPerTaskExecutor`,
+  `Executors.newThreadPerTaskExecutor(ThreadFactory)` with custom Java
+  `ThreadFactory` dispatch
+- Structured concurrency (Java 21 preview): `StructuredTaskScope` and
+  `ShutdownOnFailure`/`ShutdownOnSuccess` constructors (name + optional
+  `ThreadFactory`), `fork`, `join`, `joinUntil(Instant)` with
+  `TimeoutException`, `shutdown`/`isShutdown`/`close`, `ensureOwnerAndJoined`,
+  custom `handleComplete` overrides, `Subtask` (`task`, `state`, `get`,
+  `exception`, `Subtask.State` enum), `throwIfFailed` (plain and mapping),
+  `result` (plain and mapping), `exception()` `Optional`; built-in policies
+  cancel sibling tasks on first failure/success
 - Concurrency utilities: `Phaser` (registration, arrival, phase waiting and
   termination), `Exchanger` (timed and untimed swaps), `LinkedTransferQueue`
   (queue and transfer operations), `DelayQueue` (delayed elements, timed
@@ -758,6 +781,10 @@ Runtime classes:
   javac wrapper rather than running javadoc
 - `java.lang.ref.Cleaner` is absent; soft references are treated like weak
   references and cleared promptly
+- Virtual threads are backed one-to-one by native threads rather than
+  continuation-based carrier multiplexing; `ScopedValue` is not modeled.
+  Observable virtual-thread `Thread`/`ThreadLocal`/executor semantics and
+  default thread-group behavior follow Java 21
 - `java.util` beyond the classes above: stream short-circuit laziness with
   infinite sources
 - `java.util.logging`: named resource bundles on `Logger` are loaded lazily

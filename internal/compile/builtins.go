@@ -8683,6 +8683,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 		}
 	}
 	addCompatIntrinsics(m, compatAdd)
+	addLoomIntrinsics(add)
 	return m
 }
 

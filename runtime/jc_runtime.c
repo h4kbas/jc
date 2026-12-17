@@ -1554,6 +1554,33 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
       strcmp(name, "run") == 0 && strcmp(desc, "()V") == 0) {
     return (void *)jc_cf_task_run;
   }
+  if (strcmp(k->name, "jc/Task") == 0 && strcmp(in, "java/lang/Runnable") == 0 &&
+      strcmp(name, "run") == 0 && strcmp(desc, "()V") == 0) {
+    return (void *)jc_task_run;
+  }
+  if (strcmp(k->name, "jc/Task") == 0 && strcmp(in, "java/util/concurrent/Callable") == 0 &&
+      strcmp(name, "call") == 0 && strcmp(desc, "()Ljava/lang/Object;") == 0) {
+    return (void *)jc_task_call;
+  }
+  if ((strcmp(k->name, "jc/VirtualThreadBuilder") == 0 ||
+       strcmp(k->name, "jc/PlatformThreadBuilder") == 0) &&
+      strcmp(in, "java/util/concurrent/ThreadFactory") == 0 &&
+      strcmp(name, "newThread") == 0 &&
+      strcmp(desc, "(Ljava/lang/Runnable;)Ljava/lang/Thread;") == 0) {
+    return (void *)jc_threadfactory_newThread;
+  }
+  if (strcmp(k->name, "jc/Subtask") == 0 &&
+      strcmp(in, "java/util/concurrent/StructuredTaskScope$Subtask") == 0) {
+    if (strcmp(name, "task") == 0) return (void *)jc_subtask_task;
+    if (strcmp(name, "state") == 0) return (void *)jc_subtask_state;
+    if (strcmp(name, "get") == 0) return (void *)jc_subtask_get;
+    if (strcmp(name, "exception") == 0) return (void *)jc_subtask_exception;
+  }
+  if (strcmp(k->name, "jc/Subtask") == 0 &&
+      strcmp(in, "java/util/function/Supplier") == 0 &&
+      strcmp(name, "get") == 0 && strcmp(desc, "()Ljava/lang/Object;") == 0) {
+    return (void *)jc_subtask_get;
+  }
   if (strcmp(in, "java/util/logging/LoggingMXBean") == 0 &&
       strcmp(k->name, "java/util/logging/Logging") == 0) {
     if (strcmp(name, "getLoggerNames") == 0) return (void *)jc_log_mx_getLoggerNames;
@@ -4877,6 +4904,17 @@ int64_t jc_obj_toString(int64_t o) {
     return jc_string_from_utf8(buf, (int32_t)n);
   }
   jc_object *obj = (jc_object *)(intptr_t)o;
+  if (obj->klass != NULL && obj->klass->name != NULL &&
+      strcmp(obj->klass->name, "java/lang/Thread") == 0)
+    return jc_thread_toString(o);
+  if (obj->klass != NULL && obj->klass->name != NULL &&
+      strcmp(obj->klass->name, "java/lang/ThreadGroup") == 0)
+    return jc_threadgroup_toString(o);
+  if (obj->klass != NULL && obj->klass->name != NULL &&
+      (strcmp(obj->klass->name, "java/util/concurrent/StructuredTaskScope") == 0 ||
+       strcmp(obj->klass->name, "java/util/concurrent/StructuredTaskScope$ShutdownOnFailure") == 0 ||
+       strcmp(obj->klass->name, "java/util/concurrent/StructuredTaskScope$ShutdownOnSuccess") == 0))
+    return jc_scope_toString(o);
   if (obj->klass != NULL && obj->klass->name != NULL &&
       strcmp(obj->klass->name, "java/lang/Package") == 0)
     return jc_package_toString(o);

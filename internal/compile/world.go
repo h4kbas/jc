@@ -1207,6 +1207,24 @@ func (w *World) layout() error {
 	return nil
 }
 
+func (w *World) extendsInheritableThreadLocal(ci *ClassInfo) bool {
+	for c := ci; c != nil; c = c.Sup {
+		if c.Name == "java/lang/InheritableThreadLocal" {
+			return true
+		}
+	}
+	return false
+}
+
+func (w *World) extendsStructuredTaskScope(ci *ClassInfo) bool {
+	for c := ci; c != nil; c = c.Sup {
+		if c.Name == "java/util/concurrent/StructuredTaskScope" {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *World) buildVtables() {
 	for _, ci := range w.classInitOrder() {
 		if ci.IsArray || ci.IsIface {
@@ -1230,6 +1248,25 @@ func (w *World) buildVtables() {
 		if _, ok := ci.Slots[toStringKey]; !ok {
 			ci.Slots[toStringKey] = len(ci.VTable)
 			ci.VTable = append(ci.VTable, w.resolveVirtualMI(ci, "toString", "()Ljava/lang/String;"))
+		}
+		// Reserve a stable slot for InheritableThreadLocal.childValue so the
+		// runtime can invoke overrides without reflection metadata.
+		const childValueKey = "childValue(Ljava/lang/Object;)Ljava/lang/Object;"
+		if w.extendsInheritableThreadLocal(ci) {
+			if _, ok := ci.Slots[childValueKey]; !ok {
+				ci.Slots[childValueKey] = len(ci.VTable)
+				ci.VTable = append(ci.VTable, w.resolveVirtualMI(ci, "childValue", "(Ljava/lang/Object;)Ljava/lang/Object;"))
+			}
+		}
+		// StructuredTaskScope subclasses receive completion callbacks through
+		// their protected handleComplete override.
+		const handleCompleteKey = "handleComplete(Ljava/util/concurrent/StructuredTaskScope$Subtask;)V"
+		if w.extendsStructuredTaskScope(ci) && !w.extendsInheritableThreadLocal(ci) {
+			if _, ok := ci.Slots[handleCompleteKey]; !ok {
+				ci.Slots[handleCompleteKey] = len(ci.VTable)
+				ci.VTable = append(ci.VTable, w.resolveVirtualMI(ci, "handleComplete",
+					"(Ljava/util/concurrent/StructuredTaskScope$Subtask;)V"))
+			}
 		}
 		type declared struct {
 			flags uint16

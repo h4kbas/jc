@@ -28,6 +28,7 @@ fallback that makes 100% coverage achievable.
 | Lambdas / method refs / `String` concat | done (W1: `LambdaMetafactory`, `StringConcatFactory`) |
 | Differential corpus gate | done (`TestCorpus` over `testdata/corpus`) |
 | Threads, monitors, `wait`/`notify` | done (W2: pthreads + monitor table, thread-aware GC) |
+| Virtual threads and structured concurrency | done (W2: `Thread.ofVirtual`/`ofPlatform` builders, `startVirtualThread`, virtual-thread executors, inheritable thread-locals and Java 21 preview `StructuredTaskScope`; virtual threads are native-thread backed) |
 | Shutdown hooks and uncaught handlers | done (W2: `Runtime.add/removeShutdownHook`, hooks on `System.exit` and normal exit, default/per-thread uncaught exception handlers) |
 | References and finalization | done (W2: `WeakReference`/`SoftReference`/`PhantomReference`, `ReferenceQueue` on Boehm links, `finalize()` override dispatch, `System.gc`/`runFinalization`) |
 | File/stdio I/O, `System.in`, `PrintWriter` | done (W3: `java.io.File`, streams, text/byte I/O, `FileDescriptor`, `Console`) |
@@ -351,7 +352,8 @@ board; todo/backlog columns):
   construction-time stack traces and real
   suppressed exceptions; JMM/volatile/final semantics; Cleaner, class
   unloading, per-loader metadata lifetime; large heaps and GC observability;
-  virtual threads (Loom).
+  continuation-based carrier multiplexing and `ScopedValue` beyond the
+  native-thread-backed virtual-thread/`StructuredTaskScope` surface.
 - **Core library**: full collections (BitSet, EnumMap/EnumSet, WeakHashMap,
   atomics/adders, StampedLock, remaining concurrent collections),
   full streams incl. primitive streams and true parallelism, full

@@ -31,6 +31,26 @@ func corpusRelease(path string) string {
 	return "8"
 }
 
+// corpusPreview reports whether a corpus file requests preview features with
+// a leading "// preview: true" line.
+func corpusPreview(path string) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "//") {
+			break
+		}
+		rest := strings.TrimSpace(strings.TrimPrefix(line, "//"))
+		if strings.HasPrefix(rest, "preview:") {
+			return strings.TrimSpace(strings.TrimPrefix(rest, "preview:")) == "true"
+		}
+	}
+	return false
+}
+
 // copyTree copies every file below src into dst, keeping relative paths.
 func copyTree(src, dst string) error {
 	return filepath.Walk(src, func(p string, info os.FileInfo, err error) error {
@@ -234,7 +254,13 @@ func TestCorpus(t *testing.T) {
 				t.Fatal(err)
 			}
 			release := corpusRelease(src)
-			javac(t, "--release", release, "-d", classes, src)
+			preview := corpusPreview(src)
+			javacArgs := []string{"--release", release}
+			if preview {
+				javacArgs = append(javacArgs, "--enable-preview")
+			}
+			javacArgs = append(javacArgs, "-d", classes, src)
+			javac(t, javacArgs...)
 			// A sibling <name>.resources directory provides classpath files
 			// (properties, META-INF/services) for the program.
 			resDir := strings.TrimSuffix(src, ".java") + ".resources"
@@ -254,7 +280,12 @@ func TestCorpus(t *testing.T) {
 			shouldRun := len(runner) > 0 || corpusTargetRunnable(target)
 			var want result
 			if shouldRun {
-				want = run(t, jvmDir, "java", "-cp", classes, name)
+				javaArgs := []string{}
+				if preview {
+					javaArgs = append(javaArgs, "--enable-preview")
+				}
+				javaArgs = append(javaArgs, "-cp", classes, name)
+				want = run(t, jvmDir, "java", javaArgs...)
 			}
 
 			binName := name
@@ -269,7 +300,11 @@ func TestCorpus(t *testing.T) {
 			if target != "" {
 				buildArgs = append(buildArgs, "-target", target)
 			}
-			buildArgs = append(buildArgs, "-release", release, "-cp", classes, "-o", bin, src)
+			buildArgs = append(buildArgs, "-release", release)
+			if preview {
+				buildArgs = append(buildArgs, "-enable-preview")
+			}
+			buildArgs = append(buildArgs, "-cp", classes, "-o", bin, src)
 			run(t, "", jc, buildArgs...)
 			// The Windows PE linker leaves a debug sidecar next to the binary.
 			_ = os.Remove(strings.TrimSuffix(bin, filepath.Ext(bin)) + ".pdb")
