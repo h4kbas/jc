@@ -57,6 +57,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/SocketOptionsIpv6.java` | 1 class | Java 16 | exact stdout | socket options/getOption/supportedOptions, IPv4/IPv6 addresses, IPv6 TCP/UDP loopback, `NetworkInterface` |
 | `testdata/corpus/MulticastBasics.java` | 1 class | Java 8 | exact stdout | `MulticastSocket` TTL/interface/loopback/join/leave, loopback multicast send/receive |
 | `testdata/corpus/UnixDomainSockets.java` | 1 class | Java 16 | exact stdout | `StandardProtocolFamily.UNIX`, `UnixDomainSocketAddress`, Unix `ServerSocketChannel`/`SocketChannel` ByteBuffer I/O |
+| `testdata/corpus/NioSelectors.java` | 1 class | Java 8 | exact stdout | `Selector`/`SelectionKey`, nonblocking `ServerSocketChannel`/`SocketChannel` connect/accept/read/write, `FileChannel.open` and `MappedByteBuffer` |
 | `testdata/corpus/HttpPost.java` | 3 classes | Java 8 | exact stdout | `HttpURLConnection` POST/PUT with request bodies, custom headers, response body against a loopback server |
 | `testdata/corpus/HttpRedirects.java` | 4 classes | Java 8 | exact stdout | 301/302/307 redirects, instance follow flag, 404 error stream, URL resolution/equality, complete URLConnection/HttpURLConnection surface |
 | `testdata/corpus/HttpChunked.java` | 2 classes | Java 8 | exact stdout | chunked/fixed-length streaming uploads, chunked response decoding, HEAD responses |
@@ -494,8 +495,16 @@ Runtime classes:
   array copies), `ByteOrder` constants, `java.util.Base64` encoders/decoders
   (basic and URL)
 - `RandomAccessFile` (read/write/seek/length/setLength/readFully/getChannel)
-  and `FileChannel` (ByteBuffer read/write including positional, size,
-  position, truncate, force, close)
+  and `FileChannel` (`open` with READ/WRITE/APPEND/CREATE/CREATE_NEW/
+  TRUNCATE_EXISTING, ByteBuffer read/write including positional, size,
+  position, truncate, force, map, lock/tryLock, isOpen, close)
+- NIO selectors and nonblocking socket channels: `Selector.open`/`isOpen`/
+  `close`/`select`/`selectNow`/`select(long)`/`wakeup`/`keys`/`selectedKeys`,
+  `SelectionKey` interest/ready ops, `isValid`/`cancel`/`attach`/`attachment`
+  and `channel`/`selector`, `SelectableChannel.register`/`keyFor`/
+  `isRegistered`/`configureBlocking`/`validOps`, and nonblocking
+  `SocketChannel`/`ServerSocketChannel` connect/finishConnect, accept and
+  ByteBuffer read/write readiness
 - HTTP: `URL` (all string/component/context constructors, parse getters
   `getProtocol`/`getHost`/`getPort`/`getDefaultPort`/`getFile`/`getPath`/
   `getQuery`/`getRef`/`getAuthority`, `sameFile`/`equals`/`hashCode`,
@@ -811,12 +820,12 @@ Runtime classes:
   `ExecutionException` with the cause's message)
 - Streams (sequential and `parallelStream`) are eager: no short-circuiting with
   infinite sources, and parallel streams run on one thread (results match)
-- `java.nio` selectors, memory mapping, socket channels, custom/non-zip
-  filesystem providers and native OS watch APIs (the default watch service is
-  polling-based and `FileChannel` is over a `RandomAccessFile`); ZipFS channel
-  `truncate` is unsupported like HotSpot's `ByteArrayChannel`, and ZipFS
-  archives are written with stored entries; HTTP servers, HTTPS, TLS/JSSE,
-  SOCKS proxies and proxy authentication
+- `java.nio`: `DatagramChannel`, `Pipe` and custom/non-zip filesystem
+  providers; native OS watch APIs (the default watch service is polling-based
+  and `FileChannel` is over a `RandomAccessFile`); ZipFS channel `truncate` is
+  unsupported like HotSpot's `ByteArrayChannel`, and ZipFS archives are written
+  with stored entries; HTTP servers, HTTPS, TLS/JSSE, SOCKS proxies and proxy
+  authentication
 - Stack traces contain only frames compiled into the program (no JVM runtime
   frames)
 - `String` text blocks and `indent`/`transform` are absent (strip/isBlank/repeat/

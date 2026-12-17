@@ -298,19 +298,33 @@ func init() {
 		"sun/misc/Signal":                                             {Name: "sun/misc/Signal", Super: "java/lang/Object", Size: 24},
 		"sun/misc/SignalHandler": {Name: "sun/misc/SignalHandler", Super: "java/lang/Object", IsIface: true,
 			Methods: [][2]string{{"handle", "(Lsun/misc/Signal;)V"}}},
-		"jc/SignalDefaultHandler":                       {Name: "jc/SignalDefaultHandler", Super: "java/lang/Object", Size: 8},
-		"jc/MemChannel":                                 {Name: "jc/MemChannel", Super: "java/lang/Object", Size: 16},
-		"java/nio/channels/ClosedChannelException":      {Name: "java/nio/channels/ClosedChannelException", Super: "java/io/IOException", Size: 24},
-		"java/nio/channels/NonWritableChannelException": {Name: "java/nio/channels/NonWritableChannelException", Super: "java/lang/IllegalStateException", Size: 24},
-		"java/nio/file/FileVisitResult":                 {Name: "java/nio/file/FileVisitResult", Super: "java/lang/Object", Size: 16},
-		"java/nio/file/FileSystem":                      {Name: "java/nio/file/FileSystem", Super: "java/lang/Object", Size: 24},
-		"java/nio/file/FileSystems":                     {Name: "java/nio/file/FileSystems", Super: "java/lang/Object", Size: 8},
-		"java/nio/file/FileStore":                       {Name: "java/nio/file/FileStore", Super: "java/lang/Object", Size: 32},
-		"java/nio/file/spi/FileSystemProvider":          {Name: "java/nio/file/spi/FileSystemProvider", Super: "java/lang/Object", Size: 24},
-		"jdk/nio/zipfs/ZipFileSystemProvider":           {Name: "jdk/nio/zipfs/ZipFileSystemProvider", Super: "java/nio/file/spi/FileSystemProvider", Size: 24},
-		"jdk/nio/zipfs/ZipFileSystem":                   {Name: "jdk/nio/zipfs/ZipFileSystem", Super: "java/nio/file/FileSystem", Size: 24},
-		"jdk/nio/zipfs/ZipPath":                         {Name: "jdk/nio/zipfs/ZipPath", Super: "java/nio/file/Path", Size: 24},
-		"java/nio/file/DirectoryStream":                 {Name: "java/nio/file/DirectoryStream", Super: "java/lang/Object", Size: 16},
+		"jc/SignalDefaultHandler":                           {Name: "jc/SignalDefaultHandler", Super: "java/lang/Object", Size: 8},
+		"jc/MemChannel":                                     {Name: "jc/MemChannel", Super: "java/lang/Object", Size: 16},
+		"java/nio/channels/ClosedChannelException":          {Name: "java/nio/channels/ClosedChannelException", Super: "java/io/IOException", Size: 24},
+		"java/nio/channels/NonWritableChannelException":     {Name: "java/nio/channels/NonWritableChannelException", Super: "java/lang/IllegalStateException", Size: 24},
+		"java/nio/channels/NonReadableChannelException":     {Name: "java/nio/channels/NonReadableChannelException", Super: "java/lang/IllegalStateException", Size: 24},
+		"java/nio/channels/ClosedSelectorException":         {Name: "java/nio/channels/ClosedSelectorException", Super: "java/lang/IllegalStateException", Size: 24},
+		"java/nio/channels/CancelledKeyException":           {Name: "java/nio/channels/CancelledKeyException", Super: "java/lang/IllegalStateException", Size: 24},
+		"java/nio/channels/IllegalSelectorException":        {Name: "java/nio/channels/IllegalSelectorException", Super: "java/lang/IllegalArgumentException", Size: 24},
+		"java/nio/channels/UnresolvedAddressException":      {Name: "java/nio/channels/UnresolvedAddressException", Super: "java/lang/IllegalArgumentException", Size: 24},
+		"java/nio/channels/UnsupportedAddressTypeException": {Name: "java/nio/channels/UnsupportedAddressTypeException", Super: "java/lang/IllegalArgumentException", Size: 24},
+		"java/nio/channels/AlreadyConnectedException":       {Name: "java/nio/channels/AlreadyConnectedException", Super: "java/lang/IllegalStateException", Size: 24},
+		"java/nio/channels/ConnectionPendingException":      {Name: "java/nio/channels/ConnectionPendingException", Super: "java/lang/IllegalStateException", Size: 24},
+		"java/nio/channels/NotYetConnectedException":        {Name: "java/nio/channels/NotYetConnectedException", Super: "java/lang/IllegalStateException", Size: 24},
+		"java/nio/channels/NotYetBoundException":            {Name: "java/nio/channels/NotYetBoundException", Super: "java/lang/IllegalStateException", Size: 24},
+		"java/nio/channels/AlreadyBoundException":           {Name: "java/nio/channels/AlreadyBoundException", Super: "java/lang/IllegalStateException", Size: 24},
+		"java/nio/channels/IllegalBlockingModeException":    {Name: "java/nio/channels/IllegalBlockingModeException", Super: "java/lang/IllegalStateException", Size: 24},
+		"java/nio/channels/AsynchronousCloseException":      {Name: "java/nio/channels/AsynchronousCloseException", Super: "java/nio/channels/ClosedChannelException", Size: 24},
+		"java/nio/channels/ClosedByInterruptException":      {Name: "java/nio/channels/ClosedByInterruptException", Super: "java/nio/channels/AsynchronousCloseException", Size: 24},
+		"java/nio/file/FileVisitResult":                     {Name: "java/nio/file/FileVisitResult", Super: "java/lang/Object", Size: 16},
+		"java/nio/file/FileSystem":                          {Name: "java/nio/file/FileSystem", Super: "java/lang/Object", Size: 24},
+		"java/nio/file/FileSystems":                         {Name: "java/nio/file/FileSystems", Super: "java/lang/Object", Size: 8},
+		"java/nio/file/FileStore":                           {Name: "java/nio/file/FileStore", Super: "java/lang/Object", Size: 32},
+		"java/nio/file/spi/FileSystemProvider":              {Name: "java/nio/file/spi/FileSystemProvider", Super: "java/lang/Object", Size: 24},
+		"jdk/nio/zipfs/ZipFileSystemProvider":               {Name: "jdk/nio/zipfs/ZipFileSystemProvider", Super: "java/nio/file/spi/FileSystemProvider", Size: 24},
+		"jdk/nio/zipfs/ZipFileSystem":                       {Name: "jdk/nio/zipfs/ZipFileSystem", Super: "java/nio/file/FileSystem", Size: 24},
+		"jdk/nio/zipfs/ZipPath":                             {Name: "jdk/nio/zipfs/ZipPath", Super: "java/nio/file/Path", Size: 24},
+		"java/nio/file/DirectoryStream":                     {Name: "java/nio/file/DirectoryStream", Super: "java/lang/Object", Size: 16},
 		"java/nio/file/DirectoryStream$Filter": {Name: "java/nio/file/DirectoryStream$Filter", Super: "java/lang/Object", IsIface: true,
 			Methods: [][2]string{{"accept", "(Ljava/lang/Object;)Z"}}},
 		"java/nio/file/AccessMode":                         {Name: "java/nio/file/AccessMode", Super: "java/lang/Enum", Size: 24},
@@ -424,9 +438,11 @@ func init() {
 		"java/net/StandardSocketOptions":                          {Name: "java/net/StandardSocketOptions", Super: "java/lang/Object", Size: 8},
 		"java/net/StdSocketOption":                                {Name: "java/net/StdSocketOption", Super: "java/lang/Object", Size: 32},
 		"java/net/MulticastSocket":                                {Name: "java/net/MulticastSocket", Super: "java/net/DatagramSocket", Size: 16},
-		"java/nio/channels/SocketChannel":                         {Name: "java/nio/channels/SocketChannel", Super: "java/lang/Object", Size: 16},
-		"java/nio/channels/ServerSocketChannel":                   {Name: "java/nio/channels/ServerSocketChannel", Super: "java/lang/Object", Size: 16},
+		"java/nio/channels/SocketChannel":                         {Name: "java/nio/channels/SocketChannel", Super: "java/nio/channels/SelectableChannel", Size: 16},
+		"java/nio/channels/ServerSocketChannel":                   {Name: "java/nio/channels/ServerSocketChannel", Super: "java/nio/channels/SelectableChannel", Size: 16},
 		"java/nio/channels/SelectableChannel":                     {Name: "java/nio/channels/SelectableChannel", Super: "java/lang/Object", Size: 16},
+		"java/nio/channels/Selector":                              {Name: "java/nio/channels/Selector", Super: "java/lang/Object", Size: 16},
+		"java/nio/channels/SelectionKey":                          {Name: "java/nio/channels/SelectionKey", Super: "java/lang/Object", Size: 16},
 		"java/net/URISyntaxException":                             {Name: "java/net/URISyntaxException", Super: "java/lang/Exception", Size: 64},
 		"java/net/URL":                                            {Name: "java/net/URL", Super: "java/lang/Object", Size: 16},
 		"java/net/URLStreamHandler":                               {Name: "java/net/URLStreamHandler", Super: "java/lang/Object", Size: 16},
@@ -4626,6 +4642,15 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/nio/channels/FileChannel", "force", "()V", &Intrinsic{Sym: "jc_fc_force", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Extra: []string{"i32 0"}})
 	add("java/nio/channels/FileChannel", "force", "(Z)V", &Intrinsic{Sym: "jc_fc_force", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
 	add("java/nio/channels/FileChannel", "close", "()V", &Intrinsic{Sym: "jc_fc_close", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/nio/channels/FileChannel", "isOpen", "()Z", &Intrinsic{Sym: "jc_fc_isOpen", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	fcOpenReq := append(append([]string{}, rafReq...), "java/nio/file/Path", "java/nio/file/OpenOption",
+		"java/nio/file/StandardOpenOption", "java/nio/file/NoSuchFileException",
+		"java/nio/file/FileAlreadyExistsException", "java/lang/UnsupportedOperationException",
+		"java/lang/IllegalArgumentException")
+	add("java/nio/channels/FileChannel", "open", "(Ljava/nio/file/Path;[Ljava/nio/file/OpenOption;)Ljava/nio/channels/FileChannel;",
+		&Intrinsic{Sym: "jc_fc_open", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Extra: []string{"i64 0"}, Requires: fcOpenReq})
+	add("java/nio/channels/FileChannel", "open", "(Ljava/nio/file/Path;Ljava/util/Set;[Ljava/nio/file/attribute/FileAttribute;)Ljava/nio/channels/FileChannel;",
+		&Intrinsic{Sym: "jc_fc_open", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Requires: fcOpenReq})
 	add("java/nio/channels/FileChannel", "map", "(Ljava/nio/channels/FileChannel$MapMode;JJ)Ljava/nio/MappedByteBuffer;",
 		&Intrinsic{Sym: "jc_fc_map", Ret: "i64", Params: []string{"i64", "i64", "i64", "i64"}, Instance: true, Requires: rafReq})
 	add("java/nio/channels/FileChannel", "lock", "()Ljava/nio/channels/FileLock;",
@@ -6489,13 +6514,13 @@ func buildIntrinsics() map[string]*Intrinsic {
 	cinst("java/nio/channels/SocketChannel", "shutdownInput", "()Ljava/nio/channels/SocketChannel;", "jc_socketchannel_shutdownInput", "i64")
 	cinst("java/nio/channels/SocketChannel", "shutdownOutput", "()Ljava/nio/channels/SocketChannel;", "jc_socketchannel_shutdownOutput", "i64")
 	cinst("java/nio/channels/SocketChannel", "socket", "()Ljava/net/Socket;", "jc_socketchannel_socket", "i64")
-	cinst("java/nio/channels/SocketChannel", "validOps", "()I", "jc_noop", "i32")
+	cinst("java/nio/channels/SocketChannel", "validOps", "()I", "jc_chan_validOps", "i32")
 	cinst("java/nio/channels/SocketChannel", "setOption", "(Ljava/net/SocketOption;Ljava/lang/Object;)Ljava/nio/channels/SocketChannel;", "jc_chan_setOption", "i64", "i64", "i64")
 	add("java/nio/channels/ServerSocketChannel", "bind", "(Ljava/net/SocketAddress;)Ljava/nio/channels/ServerSocketChannel;", &Intrinsic{Sym: "jc_serversocketchannel_bind", Ret: "i64", Params: []string{"i64", "i64", "i32"}, Extra: []string{"i32 0"}, Instance: true, Requires: chanReq})
 	cinst("java/nio/channels/ServerSocketChannel", "bind", "(Ljava/net/SocketAddress;I)Ljava/nio/channels/ServerSocketChannel;", "jc_serversocketchannel_bind", "i64", "i64", "i32")
 	cinst("java/nio/channels/ServerSocketChannel", "accept", "()Ljava/nio/channels/SocketChannel;", "jc_serversocketchannel_accept", "i64")
 	cinst("java/nio/channels/ServerSocketChannel", "socket", "()Ljava/net/ServerSocket;", "jc_serversocketchannel_socket", "i64")
-	cinst("java/nio/channels/ServerSocketChannel", "validOps", "()I", "jc_noop", "i32")
+	cinst("java/nio/channels/ServerSocketChannel", "validOps", "()I", "jc_chan_validOps", "i32")
 	cinst("java/nio/channels/ServerSocketChannel", "setOption", "(Ljava/net/SocketOption;Ljava/lang/Object;)Ljava/nio/channels/ServerSocketChannel;", "jc_chan_setOption", "i64", "i64", "i64")
 	// Interface-typed channel calls.
 	cinst("java/nio/channels/Channel", "isOpen", "()Z", "jc_chan_isOpen", "i32")
@@ -6505,6 +6530,71 @@ func buildIntrinsics() map[string]*Intrinsic {
 	cinst("java/nio/channels/ByteChannel", "read", "(Ljava/nio/ByteBuffer;)I", "jc_chan_read", "i32", "i64")
 	cinst("java/nio/channels/ByteChannel", "write", "(Ljava/nio/ByteBuffer;)I", "jc_chan_write", "i32", "i64")
 	cinst("java/nio/channels/NetworkChannel", "bind", "(Ljava/net/SocketAddress;)Ljava/nio/channels/NetworkChannel;", "jc_socketchannel_bind", "i64", "i64")
+
+	// java.nio.channels.Selector / SelectionKey and selectable channel registration.
+	selReq := append(append([]string{}, chanReq...), "java/nio/channels/Selector",
+		"java/nio/channels/SelectionKey", "java/nio/channels/ClosedSelectorException",
+		"java/nio/channels/CancelledKeyException", "java/nio/channels/IllegalSelectorException",
+		"java/nio/channels/IllegalBlockingModeException", "java/nio/channels/ClosedChannelException",
+		"java/nio/channels/AlreadyConnectedException", "java/nio/channels/ConnectionPendingException",
+		"java/nio/channels/NotYetConnectedException", "java/nio/channels/NotYetBoundException",
+		"java/nio/channels/AlreadyBoundException", "java/nio/channels/NonReadableChannelException",
+		"java/nio/channels/UnresolvedAddressException", "java/nio/channels/UnsupportedAddressTypeException",
+		"java/nio/channels/AsynchronousCloseException", "java/nio/channels/ClosedByInterruptException",
+		"java/util/LinkedHashSet", "java/util/HashSet", "java/util/Set", "java/util/Collection",
+		"java/util/Iterator", "java/lang/Iterable")
+	ssel := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret, Params: params, Requires: selReq})
+	}
+	sin := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: selReq})
+	}
+	staticKinds["java/nio/channels/SelectionKey.OP_READ"] = "lit_1"
+	staticKinds["java/nio/channels/SelectionKey.OP_WRITE"] = "lit_4"
+	staticKinds["java/nio/channels/SelectionKey.OP_CONNECT"] = "lit_8"
+	staticKinds["java/nio/channels/SelectionKey.OP_ACCEPT"] = "lit_16"
+	ssel("java/nio/channels/Selector", "open", "()Ljava/nio/channels/Selector;", "jc_selector_open", "i64")
+	sin("java/nio/channels/Selector", "isOpen", "()Z", "jc_selector_isOpen", "i32")
+	sin("java/nio/channels/Selector", "keys", "()Ljava/util/Set;", "jc_selector_keys", "i64")
+	sin("java/nio/channels/Selector", "selectedKeys", "()Ljava/util/Set;", "jc_selector_selectedKeys", "i64")
+	sin("java/nio/channels/Selector", "selectNow", "()I", "jc_selector_selectNow", "i32")
+	sin("java/nio/channels/Selector", "select", "()I", "jc_selector_select", "i32")
+	sin("java/nio/channels/Selector", "select", "(J)I", "jc_selector_select_timeout", "i32", "i64")
+	sin("java/nio/channels/Selector", "wakeup", "()Ljava/nio/channels/Selector;", "jc_selector_wakeup", "i64")
+	sin("java/nio/channels/Selector", "close", "()V", "jc_selector_close", "void")
+	sin("java/nio/channels/SelectionKey", "channel", "()Ljava/nio/channels/SelectableChannel;", "jc_key_channel", "i64")
+	sin("java/nio/channels/SelectionKey", "selector", "()Ljava/nio/channels/Selector;", "jc_key_selector", "i64")
+	sin("java/nio/channels/SelectionKey", "isValid", "()Z", "jc_key_isValid", "i32")
+	sin("java/nio/channels/SelectionKey", "cancel", "()V", "jc_key_cancel", "void")
+	sin("java/nio/channels/SelectionKey", "interestOps", "()I", "jc_key_interestOps", "i32")
+	sin("java/nio/channels/SelectionKey", "interestOps", "(I)Ljava/nio/channels/SelectionKey;", "jc_key_interestOps_set", "i64", "i32")
+	sin("java/nio/channels/SelectionKey", "interestOpsOr", "(I)I", "jc_key_interestOpsOr", "i32", "i32")
+	sin("java/nio/channels/SelectionKey", "interestOpsAnd", "(I)I", "jc_key_interestOpsAnd", "i32", "i32")
+	sin("java/nio/channels/SelectionKey", "readyOps", "()I", "jc_key_readyOps", "i32")
+	sin("java/nio/channels/SelectionKey", "isReadable", "()Z", "jc_key_isReadable", "i32")
+	sin("java/nio/channels/SelectionKey", "isWritable", "()Z", "jc_key_isWritable", "i32")
+	sin("java/nio/channels/SelectionKey", "isConnectable", "()Z", "jc_key_isConnectable", "i32")
+	sin("java/nio/channels/SelectionKey", "isAcceptable", "()Z", "jc_key_isAcceptable", "i32")
+	sin("java/nio/channels/SelectionKey", "attach", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_key_attach", "i64", "i64")
+	sin("java/nio/channels/SelectionKey", "attachment", "()Ljava/lang/Object;", "jc_key_attachment", "i64")
+	for _, owner := range []string{"java/nio/channels/SelectableChannel", "java/nio/channels/SocketChannel", "java/nio/channels/ServerSocketChannel"} {
+		add(owner, "register", "(Ljava/nio/channels/Selector;I)Ljava/nio/channels/SelectionKey;",
+			&Intrinsic{Sym: "jc_chan_register", Ret: "i64",
+				Params: []string{"i64", "i64", "i32", "i64", "i32"},
+				Extra:  []string{"i64 0", "i32 0"}, Instance: true, Requires: selReq})
+		add(owner, "register", "(Ljava/nio/channels/Selector;ILjava/lang/Object;)Ljava/nio/channels/SelectionKey;",
+			&Intrinsic{Sym: "jc_chan_register", Ret: "i64",
+				Params: []string{"i64", "i64", "i32", "i64", "i32"},
+				Extra:  []string{"i32 1"}, Instance: true, Requires: selReq})
+		sin(owner, "isRegistered", "()Z", "jc_chan_isRegistered", "i32")
+		sin(owner, "keyFor", "(Ljava/nio/channels/Selector;)Ljava/nio/channels/SelectionKey;", "jc_chan_keyFor", "i64", "i64")
+		sin(owner, "validOps", "()I", "jc_chan_validOps", "i32")
+		sin(owner, "configureBlocking", "(Z)Ljava/nio/channels/SelectableChannel;", "jc_chan_configureBlocking", "i64", "i32")
+		sin(owner, "isBlocking", "()Z", "jc_chan_isBlocking", "i32")
+		sin(owner, "isOpen", "()Z", "jc_chan_isOpen", "i32")
+		sin(owner, "close", "()V", "jc_chan_close", "void")
+	}
 
 	// java.util.concurrent subset: executors, futures and a latch.
 	concReq := []string{"java/util/concurrent/Executor", "java/util/concurrent/ExecutorService",
