@@ -1015,7 +1015,7 @@ int64_t jc_future_getDelay(int64_t o, int64_t unit) {
   if (done) return -1;
   int64_t rem_ms = due - realtime_ms();
   if (unit == 0) return 0;
-  int32_t ord = *(int32_t *)((char *)(intptr_t)unit + 8);
+  int32_t ord = jc_enum_ordinal(unit);
   static const int64_t scale[] = {1LL, 1000LL, 1000000LL, 1000000000LL,
                                   60000000000LL, 3600000000000LL, 86400000000000LL};
   if (ord < 0 || ord > 6) ord = 2;
@@ -1205,58 +1205,78 @@ static int64_t tu_convert_ord(int64_t value, int32_t from, int32_t to) {
   return (int64_t)(nanos / scale[to]);
 }
 
+static const char *const jc_tu_names[] = {
+  "NANOSECONDS", "MICROSECONDS", "MILLISECONDS", "SECONDS", "MINUTES", "HOURS", "DAYS"
+};
+
 int64_t jc_timeunit_of(int32_t ordinal) {
   jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/util/concurrent/TimeUnit"));
-  *(int32_t *)((char *)o + 8) = ordinal;
+  int32_t ord = ordinal < 0 || ordinal > 6 ? 0 : ordinal;
+  const char *name = jc_tu_names[ord];
+  jc_enum_init((int64_t)(intptr_t)o, jc_string_from_utf8(name, (int32_t)strlen(name)), ord);
   return (int64_t)(intptr_t)o;
+}
+
+int64_t jc_timeunit_name(int64_t unit) {
+  if (unit == 0) jc_throw_null();
+  int32_t ord = jc_enum_ordinal(unit);
+  if (ord < 0 || ord > 6) ord = 0;
+  const char *n = jc_tu_names[ord];
+  return jc_string_from_utf8(n, (int32_t)strlen(n));
+}
+
+int64_t jc_timeunit_toString(int64_t unit) { return jc_timeunit_name(unit); }
+int32_t jc_timeunit_ordinal(int64_t unit) {
+  if (unit == 0) jc_throw_null();
+  return jc_enum_ordinal(unit);
 }
 
 int64_t jc_timeunit_convert(int64_t unit, int64_t value, int64_t source) {
   if (unit == 0 || source == 0) jc_throw_null();
-  int32_t to = *(int32_t *)((char *)(intptr_t)unit + 8);
-  int32_t from = *(int32_t *)((char *)(intptr_t)source + 8);
+  int32_t to = jc_enum_ordinal(unit);
+  int32_t from = jc_enum_ordinal(source);
   return tu_convert_ord(value, from, to);
 }
 
 int64_t jc_timeunit_toMillis(int64_t unit, int64_t value) {
   if (unit == 0) jc_throw_null();
-  int32_t ord = *(int32_t *)((char *)(intptr_t)unit + 8);
+  int32_t ord = jc_enum_ordinal(unit);
   return tu_convert_ord(value, ord, 2);
 }
 
 int64_t jc_timeunit_toNanos(int64_t unit, int64_t value) {
   if (unit == 0) jc_throw_null();
-  return tu_convert_ord(value, *(int32_t *)((char *)(intptr_t)unit + 8), 0);
+  return tu_convert_ord(value, jc_enum_ordinal(unit), 0);
 }
 
 int64_t jc_timeunit_toMicros(int64_t unit, int64_t value) {
   if (unit == 0) jc_throw_null();
-  return tu_convert_ord(value, *(int32_t *)((char *)(intptr_t)unit + 8), 1);
+  return tu_convert_ord(value, jc_enum_ordinal(unit), 1);
 }
 
 int64_t jc_timeunit_toSeconds(int64_t unit, int64_t value) {
   if (unit == 0) jc_throw_null();
-  return tu_convert_ord(value, *(int32_t *)((char *)(intptr_t)unit + 8), 3);
+  return tu_convert_ord(value, jc_enum_ordinal(unit), 3);
 }
 
 int64_t jc_timeunit_toMinutes(int64_t unit, int64_t value) {
   if (unit == 0) jc_throw_null();
-  return tu_convert_ord(value, *(int32_t *)((char *)(intptr_t)unit + 8), 4);
+  return tu_convert_ord(value, jc_enum_ordinal(unit), 4);
 }
 
 int64_t jc_timeunit_toHours(int64_t unit, int64_t value) {
   if (unit == 0) jc_throw_null();
-  return tu_convert_ord(value, *(int32_t *)((char *)(intptr_t)unit + 8), 5);
+  return tu_convert_ord(value, jc_enum_ordinal(unit), 5);
 }
 
 int64_t jc_timeunit_toDays(int64_t unit, int64_t value) {
   if (unit == 0) jc_throw_null();
-  return tu_convert_ord(value, *(int32_t *)((char *)(intptr_t)unit + 8), 6);
+  return tu_convert_ord(value, jc_enum_ordinal(unit), 6);
 }
 
 void jc_timeunit_sleep(int64_t unit, int64_t timeout) {
   if (unit == 0) jc_throw_null();
-  int64_t nanos = tu_convert_ord(timeout, *(int32_t *)((char *)(intptr_t)unit + 8), 0);
+  int64_t nanos = tu_convert_ord(timeout, jc_enum_ordinal(unit), 0);
   if (nanos <= 0) { sched_yield(); return; }
   struct timespec req;
   req.tv_sec = (time_t)(nanos / 1000000000LL);

@@ -666,7 +666,7 @@ static int32_t mode_of_obj(int64_t o) {
   if (o == 0) throw_npe("null RoundingMode");
   jc_object *obj = (jc_object *)(intptr_t)o;
   if (obj->klass && obj->klass->name && strcmp(obj->klass->name, "java/math/RoundingMode") == 0) {
-    return *(int32_t *)((char *)obj + 8);
+    return jc_enum_ordinal(o);
   }
   return (int32_t)o;
 }
@@ -2084,7 +2084,8 @@ int64_t jc_roundingmode_of(int32_t mode) {
   if (mode < 0 || mode > 7) mode = 4;
   if (!g_rm_const[mode]) {
     jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/math/RoundingMode"));
-    *(int32_t *)((char *)o + 8) = mode;
+    const char *name = rm_names[mode];
+    jc_enum_init((int64_t)(intptr_t)o, jc_string_from_utf8(name, (int32_t)strlen(name)), mode);
     g_rm_const[mode] = (int64_t)(intptr_t)o;
   }
   return g_rm_const[mode];

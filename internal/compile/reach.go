@@ -847,7 +847,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						// Thread.start dispatches to every reachable run() override.
 						if strings.HasPrefix(intr.Sym, "jc_reflect_member_param") ||
 							intr.Sym == "jc_class_isPrimitive" || intr.Sym == "jc_class_getComponentType" ||
-							intr.Sym == "jc_array_newInstance" {
+							intr.Sym == "jc_array_newInstance" || intr.Sym == "jc_array_newInstance_dims" {
 							for _, prim := range []string{"int", "long", "short", "byte", "char",
 								"boolean", "float", "double", "void"} {
 								w.mustClass(prim)

@@ -440,6 +440,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_enum_name", "i64", []string{"i64"}},
 		{"jc_enum_ordinal", "i32", []string{"i64"}},
 		{"jc_enum_compareTo", "i32", []string{"i64", "i64"}},
+		{"jc_enum_getDeclaringClass", "i64", []string{"i64"}},
 		{"jc_float_isinfinite", "i32", []string{"i64"}},
 		{"jc_int_bits_to_float", "i64", []string{"i32"}},
 		{"jc_float_bits", "i32", []string{"i64"}},
@@ -1883,6 +1884,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_anno_enum_of", "i64", []string{"i32", "i32"}},
 		{"jc_is_class_object", "i32", []string{"i64"}},
 		{"jc_element_getAnnotation", "i64", []string{"i64", "i64"}},
+		{"jc_element_getDeclaredAnnotation", "i64", []string{"i64", "i64"}},
 		{"jc_element_isAnnotationPresent", "i32", []string{"i64", "i64"}},
 		{"jc_element_getAnnotations", "i64", []string{"i64"}},
 		{"jc_element_getDeclaredAnnotations", "i64", []string{"i64"}},
@@ -1892,12 +1894,14 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_register_anno_types", "void", []string{"ptr", "i32"}},
 		{"jc_register_annotated_roots", "void", []string{"ptr", "i32"}},
 		{"jc_class_getAnnotation", "i64", []string{"i64", "i64"}},
+		{"jc_class_getDeclaredAnnotation", "i64", []string{"i64", "i64"}},
 		{"jc_class_isAnnotationPresent", "i32", []string{"i64", "i64"}},
 		{"jc_class_getAnnotations", "i64", []string{"i64"}},
 		{"jc_class_getDeclaredAnnotations", "i64", []string{"i64"}},
 		{"jc_class_getAnnotationsByType", "i64", []string{"i64", "i64"}},
 		{"jc_class_getDeclaredAnnotationsByType", "i64", []string{"i64", "i64"}},
 		{"jc_member_getAnnotation", "i64", []string{"i64", "i64"}},
+		{"jc_member_getDeclaredAnnotation", "i64", []string{"i64", "i64"}},
 		{"jc_member_isAnnotationPresent", "i32", []string{"i64", "i64"}},
 		{"jc_member_getAnnotations", "i64", []string{"i64"}},
 		{"jc_member_getAnnotationsByType", "i64", []string{"i64", "i64"}},
@@ -1923,6 +1927,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_member_getTypeParameters", "i64", []string{"i64"}},
 		{"jc_generic_getTypeParameters", "i64", []string{"i64"}},
 		{"jc_annotated_type_getAnnotation", "i64", []string{"i64", "i64"}},
+		{"jc_annotated_type_getDeclaredAnnotation", "i64", []string{"i64", "i64"}},
 		{"jc_annotated_type_isAnnotationPresent", "i32", []string{"i64", "i64"}},
 		{"jc_annotated_type_getAnnotations", "i64", []string{"i64"}},
 		{"jc_annotated_type_getAnnotationsByType", "i64", []string{"i64", "i64"}},
@@ -2175,6 +2180,9 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_tls_set", "void", []string{"i64", "i64"}},
 		{"jc_tls_remove", "void", []string{"i64"}},
 		{"jc_timeunit_of", "i64", []string{"i32"}},
+		{"jc_timeunit_name", "i64", []string{"i64"}},
+		{"jc_timeunit_toString", "i64", []string{"i64"}},
+		{"jc_timeunit_ordinal", "i32", []string{"i64"}},
 		{"jc_timeunit_toMillis", "i64", []string{"i64", "i64"}},
 		{"jc_future_get_unit", "i64", []string{"i64", "i64", "i64"}},
 		{"jc_latch_await_unit", "i32", []string{"i64", "i64", "i64"}},
@@ -2822,6 +2830,8 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_class_isSynthetic", "i32", []string{"i64"}},
 		{"jc_class_isInterface", "i32", []string{"i64"}},
 		{"jc_class_isEnum", "i32", []string{"i64"}},
+		{"jc_class_getEnumConstants", "i64", []string{"i64"}},
+		{"jc_class_getSigners", "i64", []string{"i64"}},
 		{"jc_class_isAnnotation", "i32", []string{"i64"}},
 		{"jc_class_isMemberClass", "i32", []string{"i64"}},
 		{"jc_class_isLocalClass", "i32", []string{"i64"}},
@@ -2837,6 +2847,9 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_class_isPrimitive", "i32", []string{"i64"}},
 		{"jc_class_getComponentType", "i64", []string{"i64"}},
 		{"jc_array_newInstance", "i64", []string{"i64", "i32"}},
+		{"jc_array_newInstance_dims", "i64", []string{"i64", "i64"}},
+		{"jc_reflect_array_get_prim", "i64", []string{"i64", "i32", "i32"}},
+		{"jc_reflect_array_set_prim", "void", []string{"i64", "i32", "i64", "i32"}},
 		{"jc_array_get", "i64", []string{"i64", "i32"}},
 		{"jc_array_set", "void", []string{"i64", "i32", "i64"}},
 
@@ -4575,6 +4588,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_chronofield_of", "i64", []string{"i32"}},
 		{"jc_chronounit_of", "i64", []string{"i32"}},
 		{"jc_chronofield_values", "i64", nil},
+		{"jc_chronofield_toString", "i64", []string{"i64"}},
 		{"jc_chronounit_values", "i64", nil},
 		{"jc_chronofield_valueOf", "i64", []string{"i64"}},
 		{"jc_chronounit_valueOf", "i64", []string{"i64"}},
@@ -5247,7 +5261,7 @@ func (w *World) emitClassMeta(m *llvm.Module) {
 		ifCount := 0
 		var maps []string
 		for i, im := range ci.IfaceMaps {
-			methods := fmt.Sprintf("@%s_%d", ifaceSym(name), i)
+			methods := fmt.Sprintf("@IMT_%s_%d", mangle(name), i)
 			var entries []string
 			for _, mm := range im.Methods {
 				if !w.IsReached(mm.Sym) {

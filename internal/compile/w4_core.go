@@ -487,6 +487,8 @@ func init() {
 		&Intrinsic{Sym: "jc_chronofield_checkValidValue", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/time/temporal/ChronoField", "checkValidIntValue", "(J)I",
 		&Intrinsic{Sym: "jc_chronofield_checkValidIntValue", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/time/temporal/ChronoField", "toString", "()Ljava/lang/String;",
+		&Intrinsic{Sym: "jc_chronofield_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("java/time/temporal/ChronoUnit", "toString", "()Ljava/lang/String;",
 		&Intrinsic{Sym: "jc_chronounit_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("java/time/temporal/ChronoUnit", "isDateBased", "()Z",

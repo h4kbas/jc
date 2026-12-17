@@ -107,21 +107,6 @@ int64_t jc_enum_valueOf(int64_t cls, int64_t name) {
   return 0;
 }
 
-int64_t jc_class_getEnumConstants(int64_t cls) {
-  if (cls == 0) jc_throw_null();
-  if (!jc_class_isEnum(cls)) return 0;
-  jc_class *k = (jc_class *)(intptr_t)cls;
-  int32_t n = jc_reflect_enum_constants(k, NULL, 0);
-  char an[512];
-  snprintf(an, sizeof an, "[L%s;", k->name);
-  jc_class *ak = jc_class_for_name(an);
-  if (ak == NULL) ak = jc_class_for_name("[Ljava/lang/Object;");
-  jc_array *a = (jc_array *)jc_newarray(ak, n, 8);
-  if (n > 0) jc_reflect_enum_constants(k, (int64_t *)a->data, n);
-  return (int64_t)(intptr_t)a;
-}
-
-
 static int64_t cs_concat_str(int64_t a, const char *b) {
   jc_string *as = (jc_string *)(intptr_t)a;
   size_t bl = strlen(b);

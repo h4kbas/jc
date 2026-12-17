@@ -402,6 +402,10 @@ Runtime classes:
   member metadata APIs (`getNestHost`, `getNestMembers`, `isNestmateOf`,
   `getDeclaredClasses`/`getClasses`, `getEnclosingClass`,
   `getEnclosingMethod`/`getEnclosingConstructor`, `isMemberClass`,
+  `getEnumConstants`/`isEnum` (including enum constant-specific bodies and
+  built-in enums), `getSigners`, `getDeclaredAnnotation`, array class generic
+  superclass/interface metadata and full `java.lang.reflect.Array`
+  primitive/multi-dimensional accessors,
   `isLocalClass`, `isAnonymousClass`, class `getModifiers`/`isSynthetic`),
   synthetic/bridge/varargs/default/enum flags on members, nest-aware
   `setAccessible`/`isAccessible`/access checks, and array/primitive simple
