@@ -571,6 +571,18 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 		}
 		return l.callRet("i64", "jc_string_ci_comparator"), nil
 	}
+	if strings.HasPrefix(kind, "proc_redir_") {
+		if l.w.ClassRef("java/lang/ProcessBuilder$Redirect") == nil {
+			l.w.mustClass("java/lang/ProcessBuilder$Redirect")
+		}
+		return l.callRet("i64", "jc_process_redirect_const", llvm.Arg{Type: "i32", Val: kind[len("proc_redir_"):]}), nil
+	}
+	if strings.HasPrefix(kind, "proc_rtype_") {
+		if l.w.ClassRef("java/lang/ProcessBuilder$Redirect$Type") == nil {
+			l.w.mustClass("java/lang/ProcessBuilder$Redirect$Type")
+		}
+		return l.callRet("i64", "jc_process_rtype", llvm.Arg{Type: "i32", Val: kind[len("proc_rtype_"):]}), nil
+	}
 	if strings.HasPrefix(kind, "normform_") {
 		if l.w.ClassRef("java/text/Normalizer$Form") == nil {
 			l.w.mustClass("java/text/Normalizer$Form")
