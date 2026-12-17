@@ -597,6 +597,12 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 	if strings.HasPrefix(kind, "mgmt_const_") {
 		return l.callRet("i64", "jc_mgmt_const", llvm.Arg{Type: "i32", Val: strings.TrimPrefix(kind, "mgmt_const_")}), nil
 	}
+	if strings.HasPrefix(kind, "subtask_state_") {
+		if l.w.ClassRef("java/util/concurrent/StructuredTaskScope$Subtask$State") == nil {
+			l.w.mustClass("java/util/concurrent/StructuredTaskScope$Subtask$State")
+		}
+		return l.callRet("i64", "jc_subtask_state_of", llvm.Arg{Type: "i32", Val: kind[14:]}), nil
+	}
 	if strings.HasPrefix(kind, "fvr_") {
 		if l.w.ClassRef("java/nio/file/FileVisitResult") == nil {
 			return "", fmt.Errorf("class java/nio/file/FileVisitResult")

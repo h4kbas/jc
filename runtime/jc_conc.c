@@ -55,6 +55,9 @@ typedef struct jc_executor {
   jc_task *tasks;
   pthread_mutex_t mu;
   pthread_cond_t cv;
+  int32_t per_task;
+  int32_t per_task_virtual;
+  int64_t per_task_factory;
 } jc_executor;
 
 typedef struct jc_latch {
@@ -79,6 +82,57 @@ typedef struct jc_fj_pool {
 } jc_fj_pool;
 
 static JC_THREAD_LOCAL int64_t g_fj_current_pool;
+
+typedef struct jc_cb_task {
+  void (*run)(int64_t);
+  int64_t (*call)(int64_t);
+  int64_t arg;
+} jc_cb_task;
+
+static int64_t task_new_raw(void) {
+  jc_class *k = jc_class_for_name("jc/Task");
+  if (k == NULL) jc_throw_null();
+  jc_object *o = (jc_object *)jc_alloc(k);
+  jc_cb_task *cb = (jc_cb_task *)GC_MALLOC(sizeof(jc_cb_task));
+  memset(cb, 0, sizeof *cb);
+  *(jc_cb_task **)((char *)o + 8) = cb;
+  return (int64_t)(intptr_t)o;
+}
+
+static int64_t task_new_run(void (*run)(int64_t), int64_t arg) {
+  int64_t o = task_new_raw();
+  jc_cb_task *cb = *(jc_cb_task **)((char *)(intptr_t)o + 8);
+  cb->run = run;
+  cb->arg = arg;
+  return o;
+}
+
+static int64_t task_new_call(int64_t (*call)(int64_t), int64_t arg) {
+  int64_t o = task_new_raw();
+  jc_cb_task *cb = *(jc_cb_task **)((char *)(intptr_t)o + 8);
+  cb->call = call;
+  cb->arg = arg;
+  return o;
+}
+
+void jc_task_run(int64_t o) {
+  if (o == 0) return;
+  jc_cb_task *cb = *(jc_cb_task **)((char *)(intptr_t)o + 8);
+  if (cb != NULL && cb->run != NULL) cb->run(cb->arg);
+}
+
+int64_t jc_task_call(int64_t o) {
+  if (o == 0) jc_throw_null();
+  jc_cb_task *cb = *(jc_cb_task **)((char *)(intptr_t)o + 8);
+  if (cb != NULL && cb->call != NULL) return cb->call(cb->arg);
+  if (cb != NULL && cb->run != NULL) { cb->run(cb->arg); return 0; }
+  return 0;
+}
+
+typedef struct jc_per_task_arg {
+  jc_executor *exec;
+  jc_task task;
+} jc_per_task_arg;
 
 static jc_future *future_of(int64_t o) {
   if (o == 0) jc_throw_null();
@@ -290,6 +344,68 @@ static void run_task(jc_task *task) {
   complete_future(task->future, result);
 }
 
+static void per_task_run_cb(int64_t argp) {
+  jc_per_task_arg *arg = (jc_per_task_arg *)(intptr_t)argp;
+  jc_executor *e = arg->exec;
+  int32_t caught = 0;
+  int64_t err = 0;
+  jmp_buf *env = (jmp_buf *)jc_frame_push();
+  jc_frame_arm();
+  if (setjmp(*env) == 0) {
+    run_task(&arg->task);
+    jc_frame_pop();
+  } else {
+    err = jc_take_pending();
+    free(env);
+    caught = 1;
+  }
+  if (caught) {
+    if (arg->task.future != NULL) {
+      complete_future_err(arg->task.future, err);
+    } else {
+      int64_t cur = jc_thread_current();
+      jc_thread_dispatch_uncaught(cur, err);
+    }
+  }
+  pthread_mutex_lock(&e->mu);
+  if (e->active > 0) e->active--;
+  pthread_cond_broadcast(&e->cv);
+  pthread_mutex_unlock(&e->mu);
+}
+
+static void *per_task_thread_main(void *arg) {
+  jc_per_task_arg *a = (jc_per_task_arg *)arg;
+  per_task_run_cb((int64_t)(intptr_t)a);
+  return NULL;
+}
+
+static void per_task_enqueue(jc_executor *e, jc_task task) {
+  pthread_mutex_lock(&e->mu);
+  if (e->shutdown) {
+    pthread_mutex_unlock(&e->mu);
+    jc_throw_class(jc_class_for_name("java/util/concurrent/RejectedExecutionException"),
+                   "executor has been shut down");
+    return;
+  }
+  e->active++;
+  pthread_mutex_unlock(&e->mu);
+  jc_per_task_arg *arg = (jc_per_task_arg *)GC_MALLOC(sizeof(jc_per_task_arg));
+  arg->exec = e;
+  arg->task = task;
+  int64_t run_obj = task_new_run(per_task_run_cb, (int64_t)(intptr_t)arg);
+  int64_t thread_obj = 0;
+  if (e->per_task_virtual) {
+    thread_obj = jc_thread_new_virtual(run_obj);
+  } else if (e->per_task_factory != 0) {
+    thread_obj = jc_threadfactory_newThread(e->per_task_factory, run_obj);
+  } else {
+    /* Fall back to a plain platform thread using the default platform builder. */
+    int64_t b = jc_thread_ofPlatform();
+    thread_obj = jc_builder_unstarted(b, run_obj);
+  }
+  jc_thread_start(thread_obj);
+}
+
 static void *worker_main(void *arg) {
   jc_executor *e = (jc_executor *)arg;
   jc_stack_init_current();
@@ -324,6 +440,26 @@ static int64_t new_executor(int32_t nthreads) {
   pthread_cond_init(&e->cv, NULL);
   *(jc_executor **)((char *)o + 8) = e;
   return (int64_t)(intptr_t)o;
+}
+
+static int64_t new_per_task_executor(int32_t virtual_threads, int64_t factory) {
+  jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/util/concurrent/ThreadPoolExecutor"));
+  jc_executor *e = (jc_executor *)GC_MALLOC(sizeof(jc_executor));
+  memset(e, 0, sizeof *e);
+  e->nthreads = 0;
+  e->per_task = 1;
+  e->per_task_virtual = virtual_threads;
+  e->per_task_factory = factory;
+  pthread_mutex_init(&e->mu, NULL);
+  pthread_cond_init(&e->cv, NULL);
+  *(jc_executor **)((char *)o + 8) = e;
+  return (int64_t)(intptr_t)o;
+}
+
+int64_t jc_exec_new_virtual(void) { return new_per_task_executor(1, 0); }
+int64_t jc_exec_new_thread_per_task(int64_t factory) {
+  if (factory == 0) jc_throw_null();
+  return new_per_task_executor(0, factory);
 }
 
 int64_t jc_exec_new_fixed(int32_t n) { return new_executor(n); }
@@ -366,8 +502,9 @@ void jc_exec_execute(int64_t o, int64_t runnable) {
     return;
   }
   jc_executor *e = exec_of(o);
-  ensure_workers(e);
   jc_task task = {0, 0, runnable, NULL, 0};
+  if (e->per_task) { per_task_enqueue(e, task); return; }
+  ensure_workers(e);
   enqueue(e, task);
 }
 
@@ -375,9 +512,10 @@ int64_t jc_exec_submit(int64_t o, int64_t callable) {
   if (o == 0 || callable == 0) jc_throw_null();
   if (is_sched_obj(o)) return sched_submit_callable_o(o, callable);
   jc_executor *e = exec_of(o);
-  ensure_workers(e);
   int64_t fut = new_future();
   jc_task task = {1, 0, callable, future_of(fut), 0};
+  if (e->per_task) { per_task_enqueue(e, task); return fut; }
+  ensure_workers(e);
   enqueue(e, task);
   return fut;
 }
@@ -387,9 +525,11 @@ int64_t jc_exec_submit_runnable(int64_t o, int64_t runnable) {
   if (is_sched_obj(o)) return sched_submit_runnable_o(o, runnable);
   /* Wrap the Runnable as a Callable returning null. */
   jc_executor *e = exec_of(o);
-  ensure_workers(e);
   int64_t fut = new_future();
-  enqueue(e, (jc_task){2, 0, runnable, future_of(fut), 0});
+  jc_task task = {2, 0, runnable, future_of(fut), 0};
+  if (e->per_task) { per_task_enqueue(e, task); return fut; }
+  ensure_workers(e);
+  enqueue(e, task);
   return fut;
 }
 
@@ -397,9 +537,10 @@ int64_t jc_exec_submit_runnable_result(int64_t o, int64_t runnable, int64_t resu
   if (o == 0 || runnable == 0) jc_throw_null();
   if (is_sched_obj(o)) return sched_submit_runnable_result_o(o, runnable, result);
   jc_executor *e = exec_of(o);
-  ensure_workers(e);
   int64_t fut = new_future();
   jc_task task = {3, 0, runnable, future_of(fut), result};
+  if (e->per_task) { per_task_enqueue(e, task); return fut; }
+  ensure_workers(e);
   enqueue(e, task);
   return fut;
 }
@@ -469,6 +610,21 @@ int64_t jc_exec_shutdown_now_list(int64_t o) {
 int32_t jc_exec_isShutdown(int64_t o) {
   if (is_sched_obj(o)) return sched_is_shutdown_o(o);
   return exec_of(o)->shutdown;
+}
+
+void jc_exec_close(int64_t o) {
+  if (o == 0) jc_throw_null();
+  if (is_sched_obj(o)) {
+    sched_shutdown_o(o);
+    sched_await_termination_o(o, -1);
+    return;
+  }
+  jc_executor *e = exec_of(o);
+  pthread_mutex_lock(&e->mu);
+  e->shutdown = 1;
+  pthread_cond_broadcast(&e->cv);
+  while (e->size > 0 || e->active > 0) pthread_cond_wait(&e->cv, &e->mu);
+  pthread_mutex_unlock(&e->mu);
 }
 
 /* ---------------------------------------------- ForkJoinPool / ForkJoinTask */
@@ -1131,8 +1287,6 @@ int32_t jc_lock_isHeldByCurrent(int64_t o) { return jc_monitor_owned_by_current(
 /* ------------------------------------------------------- ThreadLocal */
 
 typedef struct jc_tls {
-  pthread_key_t key;
-  int32_t keyReady;
   int64_t supplier;
 } jc_tls;
 
@@ -1145,12 +1299,6 @@ static jc_tls *tls_of(int64_t o) {
     *(jc_tls **)((char *)(intptr_t)o + 8) = t;
   }
   return t;
-}
-
-static void tls_ensure_key(jc_tls *t) {
-  if (t->keyReady) return;
-  pthread_key_create(&t->key, NULL);
-  t->keyReady = 1;
 }
 
 void jc_tls_init(int64_t o) { tls_of(o); }
@@ -1170,27 +1318,30 @@ void jc_tls_init_supplier(int64_t o, int64_t supplier) {
 
 int64_t jc_tls_get(int64_t o) {
   jc_tls *t = tls_of(o);
-  tls_ensure_key(t);
-  int64_t v = (int64_t)(intptr_t)pthread_getspecific(t->key);
-  if (v == 0 && t->supplier != 0) {
+  int64_t v = 0;
+  if (jc_thread_tls_lookup(o, &v)) return v;
+  if (t->supplier != 0) {
     void *fn = jc_itab_lookup(jc_class_of(t->supplier), jc_class_for_name("java/util/function/Supplier"),
                               "get", "()Ljava/lang/Object;");
     v = ((int64_t (*)(int64_t))fn)(t->supplier);
-    pthread_setspecific(t->key, (void *)(intptr_t)v);
+    jc_thread_tls_store(o, v);
   }
   return v;
 }
 
 void jc_tls_set(int64_t o, int64_t v) {
-  jc_tls *t = tls_of(o);
-  tls_ensure_key(t);
-  pthread_setspecific(t->key, (void *)(intptr_t)v);
+  tls_of(o);
+  jc_thread_tls_store(o, v);
 }
 
 void jc_tls_remove(int64_t o) {
-  jc_tls *t = tls_of(o);
-  tls_ensure_key(t);
-  pthread_setspecific(t->key, NULL);
+  tls_of(o);
+  jc_thread_tls_delete(o);
+}
+
+int64_t jc_tls_childValue(int64_t o, int64_t v) {
+  (void)o;
+  return v;
 }
 
 /* ------------------------------------------------------- TimeUnit */
@@ -5132,4 +5283,459 @@ int64_t jc_ecs_poll(int64_t o) {
 int64_t jc_ecs_poll_timeout(int64_t o, int64_t timeout, int64_t unit) {
   jc_ecs *e = ecs_of(o);
   return jc_bq_poll_timeout(e->queue, timeout, unit);
+}
+
+
+/* ------------------------------------- StructuredTaskScope (Java 21 Loom) */
+
+typedef struct jc_scope jc_scope;
+typedef struct jc_subtask_node jc_subtask_node;
+
+struct jc_subtask_node {
+  int64_t obj;
+  int64_t scope_obj;
+  int64_t callable;
+  int64_t thread_obj;
+  int32_t state; /* 0 UNAVAILABLE, 1 SUCCESS, 2 FAILED */
+  int32_t done;
+  int32_t finished;
+  int32_t _pad;
+  int64_t result;
+  int64_t error;
+  struct jc_subtask_node *next;
+};
+
+typedef struct jc_scope {
+  pthread_mutex_t mu;
+  pthread_cond_t cv;
+  pthread_t owner;
+  int32_t owner_valid;
+  int32_t kind; /* 0 base, 1 ShutdownOnFailure, 2 ShutdownOnSuccess */
+  int32_t state; /* 0 OPEN, 1 SHUTDOWN */
+  int32_t joined;
+  int32_t forked;
+  int32_t finished_count;
+  int32_t result_set;
+  int32_t completed_any;
+  int64_t scope_obj;
+  int64_t name;
+  int64_t factory;
+  int64_t first_result;
+  int64_t first_exception;
+  jc_subtask_node *subtasks;
+} jc_scope;
+
+static jc_scope *scope_of(int64_t o) {
+  if (o == 0) jc_throw_null();
+  jc_scope *s = *(jc_scope **)((char *)(intptr_t)o + 8);
+  if (s == NULL) jc_throw_null();
+  return s;
+}
+
+static jc_subtask_node *subtask_state_of(int64_t o) {
+  if (o == 0) jc_throw_null();
+  jc_subtask_node *st = *(jc_subtask_node **)((char *)(intptr_t)o + 8);
+  if (st == NULL) jc_throw_null();
+  return st;
+}
+
+static void scope_throw_state(const char *msg) {
+  jc_throw_class(jc_class_for_name("java/lang/IllegalStateException"), msg);
+}
+
+static void scope_throw_interrupted(void) {
+  jc_class *k = jc_class_for_name("java/lang/InterruptedException");
+  if (k == NULL) k = jc_class_for_name("java/lang/Exception");
+  jc_throw_class(k, NULL);
+}
+
+static int32_t scope_owner_ok(jc_scope *s) {
+  return !s->owner_valid || pthread_equal(s->owner, pthread_self());
+}
+
+static void scope_require_owner(jc_scope *s) {
+  if (!scope_owner_ok(s)) scope_throw_state("Wrong thread");
+}
+
+static void scope_require_joined(jc_scope *s) {
+  scope_require_owner(s);
+  if (!s->joined) scope_throw_state("Owner did not join after forking subtasks");
+}
+
+void jc_scope_init(int64_t o, int64_t name, int64_t factory) {
+  if (o == 0) jc_throw_null();
+  jc_scope *s = (jc_scope *)GC_MALLOC(sizeof(jc_scope));
+  memset(s, 0, sizeof *s);
+  jc_class *k = jc_class_of(o);
+  const char *kn = k != NULL && k->name != NULL ? k->name : "";
+  if (strstr(kn, "ShutdownOnFailure") != NULL) s->kind = 1;
+  else if (strstr(kn, "ShutdownOnSuccess") != NULL) s->kind = 2;
+  s->scope_obj = o;
+  s->name = name;
+  s->factory = factory;
+  s->owner = pthread_self();
+  s->owner_valid = 1;
+  pthread_mutex_init(&s->mu, NULL);
+  pthread_cond_init(&s->cv, NULL);
+  *(jc_scope **)((char *)(intptr_t)o + 8) = s;
+}
+
+static void scope_interrupt_unfinished_locked(jc_scope *s) {
+  for (jc_subtask_node *st = s->subtasks; st != NULL; st = st->next) {
+    if (!st->finished && st->thread_obj != 0) jc_thread_interrupt(st->thread_obj);
+  }
+}
+
+static void scope_subtask_run_cb(int64_t argp) {
+  jc_subtask_node *st = (jc_subtask_node *)(intptr_t)argp;
+  jc_scope *sc = scope_of(st->scope_obj);
+  int64_t result = 0;
+  int64_t err = 0;
+  int32_t failed = 0;
+  jmp_buf *env = (jmp_buf *)jc_frame_push();
+  jc_frame_arm();
+  if (setjmp(*env) == 0) {
+    jc_class *iface = jc_class_for_name("java/util/concurrent/Callable");
+    void *fn = jc_itab_lookup(jc_class_of(st->callable), iface, "call", "()Ljava/lang/Object;");
+    result = ((int64_t (*)(int64_t))fn)(st->callable);
+    jc_frame_pop();
+  } else {
+    err = jc_take_pending();
+    free(env);
+    failed = 1;
+  }
+  pthread_mutex_lock(&sc->mu);
+  int32_t ignore = sc->state != 0 && sc->completed_any;
+  int32_t trigger_shutdown = 0;
+  if (!ignore) {
+    if (!failed) {
+      st->state = 1;
+      st->result = result;
+      sc->completed_any = 1;
+      if (sc->kind == 2 && !sc->result_set) {
+        sc->result_set = 1;
+        sc->first_result = result;
+        trigger_shutdown = 1;
+      }
+    } else {
+      st->state = 2;
+      st->error = err;
+      sc->completed_any = 1;
+      if (sc->kind == 1 && sc->first_exception == 0) {
+        sc->first_exception = err;
+        trigger_shutdown = 1;
+      } else if (sc->kind == 2 && !sc->result_set && sc->first_exception == 0) {
+        sc->first_exception = err;
+      }
+    }
+    st->done = 1;
+  }
+  if (trigger_shutdown && sc->state == 0) {
+    sc->state = 1;
+    scope_interrupt_unfinished_locked(sc);
+  }
+  int32_t call_handler = !ignore;
+  pthread_mutex_unlock(&sc->mu);
+  if (call_handler) {
+    jc_class *sk = jc_class_of(st->scope_obj);
+    if (sk != NULL && sk->vtable_len > 1 && sk->vtable != NULL &&
+        sk->vtable[1] != NULL) {
+      jmp_buf *henv = (jmp_buf *)jc_frame_push();
+      jc_frame_arm();
+      if (setjmp(*henv) == 0) {
+        ((void (*)(int64_t, int64_t))sk->vtable[1])(st->scope_obj, st->obj);
+        jc_frame_pop();
+      } else {
+        (void)jc_take_pending();
+        free(henv);
+      }
+    }
+  }
+  pthread_mutex_lock(&sc->mu);
+  st->finished = 1;
+  sc->finished_count++;
+  pthread_cond_broadcast(&sc->cv);
+  pthread_mutex_unlock(&sc->mu);
+}
+
+int64_t jc_scope_fork(int64_t scope_obj, int64_t callable) {
+  if (scope_obj == 0 || callable == 0) jc_throw_null();
+  jc_scope *s = scope_of(scope_obj);
+  pthread_mutex_lock(&s->mu);
+  if (!scope_owner_ok(s)) {
+    pthread_mutex_unlock(&s->mu);
+    scope_throw_state("Wrong thread");
+    return 0;
+  }
+  if (s->state != 0) {
+    pthread_mutex_unlock(&s->mu);
+    scope_throw_state("Invalid fork after join");
+    return 0;
+  }
+  jc_subtask_node *st = (jc_subtask_node *)GC_MALLOC(sizeof(jc_subtask_node));
+  memset(st, 0, sizeof *st);
+  jc_object *so = (jc_object *)jc_alloc(jc_class_for_name("jc/Subtask"));
+  st->obj = (int64_t)(intptr_t)so;
+  st->scope_obj = scope_obj;
+  st->callable = callable;
+  *(jc_subtask_node **)((char *)so + 8) = st;
+  st->next = s->subtasks;
+  s->subtasks = st;
+  s->forked++;
+  int64_t run_obj = task_new_run(scope_subtask_run_cb, (int64_t)(intptr_t)st);
+  int64_t thread_obj = 0;
+  if (s->factory != 0) {
+    thread_obj = jc_threadfactory_newThread(s->factory, run_obj);
+  } else {
+    thread_obj = jc_thread_new_virtual(run_obj);
+  }
+  st->thread_obj = thread_obj;
+  jc_thread_start(thread_obj);
+  int64_t out = st->obj;
+  pthread_mutex_unlock(&s->mu);
+  return out;
+}
+
+static int64_t scope_join_impl(int64_t scope_obj, int32_t timed, int64_t deadline_sec, int64_t deadline_nsec) {
+  if (scope_obj == 0) jc_throw_null();
+  jc_scope *s = scope_of(scope_obj);
+  scope_require_owner(s);
+  struct timespec ts;
+  ts.tv_sec = (time_t)deadline_sec;
+  ts.tv_nsec = (long)deadline_nsec;
+  pthread_mutex_lock(&s->mu);
+  while (s->finished_count < s->forked) {
+    if (jc_thread_isInterrupted(jc_thread_current())) {
+      pthread_mutex_unlock(&s->mu);
+      jc_thread_interrupted_clear();
+      scope_throw_interrupted();
+      return scope_obj;
+    }
+    if (timed) {
+      int rc = pthread_cond_timedwait(&s->cv, &s->mu, &ts);
+      if (rc == ETIMEDOUT) {
+        pthread_mutex_unlock(&s->mu);
+        jc_class *k = jc_class_for_name("java/util/concurrent/TimeoutException");
+        if (k == NULL) k = jc_class_for_name("java/lang/RuntimeException");
+        jc_throw_class(k, "Timed out waiting for subtasks");
+        return scope_obj;
+      }
+    } else {
+      struct timespec poll;
+      clock_gettime(CLOCK_REALTIME, &poll);
+      poll.tv_nsec += 50000000L;
+      if (poll.tv_nsec >= 1000000000L) {
+        poll.tv_sec++;
+        poll.tv_nsec -= 1000000000L;
+      }
+      pthread_cond_timedwait(&s->cv, &s->mu, &poll);
+    }
+  }
+  s->joined = 1;
+  pthread_cond_broadcast(&s->cv);
+  pthread_mutex_unlock(&s->mu);
+  return scope_obj;
+}
+
+int64_t jc_scope_join(int64_t scope_obj) {
+  return scope_join_impl(scope_obj, 0, 0, 0);
+}
+
+int64_t jc_scope_joinUntil(int64_t scope_obj, int64_t instant) {
+  if (instant == 0) jc_throw_null();
+  int64_t sec = jc_instant_getEpochSecond(instant);
+  int32_t nano = jc_instant_getNano(instant);
+  return scope_join_impl(scope_obj, 1, sec, nano);
+}
+
+void jc_scope_shutdown(int64_t scope_obj) {
+  if (scope_obj == 0) jc_throw_null();
+  jc_scope *s = scope_of(scope_obj);
+  pthread_mutex_lock(&s->mu);
+  if (s->state == 0) s->state = 1;
+  scope_interrupt_unfinished_locked(s);
+  pthread_cond_broadcast(&s->cv);
+  pthread_mutex_unlock(&s->mu);
+}
+
+int32_t jc_scope_isShutdown(int64_t scope_obj) {
+  if (scope_obj == 0) jc_throw_null();
+  jc_scope *s = scope_of(scope_obj);
+  pthread_mutex_lock(&s->mu);
+  int32_t v = s->state != 0;
+  pthread_mutex_unlock(&s->mu);
+  return v;
+}
+
+void jc_scope_close(int64_t scope_obj) {
+  if (scope_obj == 0) jc_throw_null();
+  jc_scope *s = scope_of(scope_obj);
+  scope_require_owner(s);
+  pthread_mutex_lock(&s->mu);
+  if (s->state == 0) s->state = 1;
+  scope_interrupt_unfinished_locked(s);
+  pthread_cond_broadcast(&s->cv);
+  while (s->finished_count < s->forked) pthread_cond_wait(&s->cv, &s->mu);
+  pthread_mutex_unlock(&s->mu);
+}
+
+void jc_scope_ensureOwnerAndJoined(int64_t scope_obj) {
+  if (scope_obj == 0) jc_throw_null();
+  jc_scope *s = scope_of(scope_obj);
+  pthread_mutex_lock(&s->mu);
+  int32_t ok = scope_owner_ok(s) && (s->forked == 0 || s->joined);
+  pthread_mutex_unlock(&s->mu);
+  if (!scope_owner_ok(s)) scope_throw_state("Wrong thread");
+  if (!ok) scope_throw_state("Owner did not join after forking subtasks");
+}
+
+int64_t jc_scope_exception(int64_t scope_obj) {
+  if (scope_obj == 0) jc_throw_null();
+  jc_scope *s = scope_of(scope_obj);
+  pthread_mutex_lock(&s->mu);
+  int64_t err = s->first_exception;
+  pthread_mutex_unlock(&s->mu);
+  return jc_optional_of_nullable(err);
+}
+
+void jc_scope_throwIfFailed(int64_t scope_obj) {
+  jc_scope_ensureOwnerAndJoined(scope_obj);
+  jc_scope *s = scope_of(scope_obj);
+  pthread_mutex_lock(&s->mu);
+  int64_t err = s->first_exception;
+  pthread_mutex_unlock(&s->mu);
+  if (err != 0) jc_throw(cf_wrap(err, "java/util/concurrent/ExecutionException"));
+}
+
+void jc_scope_throwIfFailedFn(int64_t scope_obj, int64_t fn) {
+  jc_scope_ensureOwnerAndJoined(scope_obj);
+  if (fn == 0) jc_throw_null();
+  jc_scope *s = scope_of(scope_obj);
+  pthread_mutex_lock(&s->mu);
+  int64_t err = s->first_exception;
+  pthread_mutex_unlock(&s->mu);
+  if (err == 0) return;
+  jc_class *iface = jc_class_for_name("java/util/function/Function");
+  void *f = jc_itab_lookup(jc_class_of(fn), iface, "apply",
+                           "(Ljava/lang/Object;)Ljava/lang/Object;");
+  int64_t mapped = ((int64_t (*)(int64_t, int64_t))f)(fn, err);
+  if (mapped != 0) jc_throw(mapped);
+}
+
+int64_t jc_scope_result(int64_t scope_obj) {
+  jc_scope_ensureOwnerAndJoined(scope_obj);
+  jc_scope *s = scope_of(scope_obj);
+  pthread_mutex_lock(&s->mu);
+  int32_t have = s->result_set;
+  int64_t res = s->first_result;
+  int64_t err = s->first_exception;
+  pthread_mutex_unlock(&s->mu);
+  if (have) return res;
+  if (err != 0) jc_throw(cf_wrap(err, "java/util/concurrent/ExecutionException"));
+  jc_throw_class(jc_class_for_name("java/util/NoSuchElementException"), "No result");
+  return 0;
+}
+
+int64_t jc_scope_resultFn(int64_t scope_obj, int64_t fn) {
+  jc_scope_ensureOwnerAndJoined(scope_obj);
+  if (fn == 0) jc_throw_null();
+  jc_scope *s = scope_of(scope_obj);
+  pthread_mutex_lock(&s->mu);
+  int32_t have = s->result_set;
+  int64_t res = s->first_result;
+  int64_t err = s->first_exception;
+  pthread_mutex_unlock(&s->mu);
+  if (have) return res;
+  if (err != 0) {
+    jc_class *iface = jc_class_for_name("java/util/function/Function");
+    void *f = jc_itab_lookup(jc_class_of(fn), iface, "apply",
+                             "(Ljava/lang/Object;)Ljava/lang/Object;");
+    int64_t mapped = ((int64_t (*)(int64_t, int64_t))f)(fn, err);
+    if (mapped != 0) jc_throw(mapped);
+  }
+  jc_throw_class(jc_class_for_name("java/util/NoSuchElementException"), "No result");
+  return 0;
+}
+
+int64_t jc_scope_toString(int64_t scope_obj) {
+  if (scope_obj == 0) jc_throw_null();
+  jc_scope *s = scope_of(scope_obj);
+  if (s->name != 0) return s->name;
+  jc_class *k = jc_class_of(scope_obj);
+  const char *kn = k != NULL && k->name != NULL ? k->name : "java.util.concurrent.StructuredTaskScope";
+  char buf[256];
+  size_t n = 0;
+  for (size_t i = 0; kn[i] != '\0' && n + 1 < sizeof buf; i++)
+    buf[n++] = kn[i] == '/' ? '.' : kn[i];
+  char tail[32];
+  snprintf(tail, sizeof tail, "@%x", (unsigned)((uintptr_t)scope_obj >> 4));
+  for (size_t i = 0; tail[i] != '\0' && n + 1 < sizeof buf; i++) buf[n++] = tail[i];
+  return jc_string_from_utf8(buf, (int32_t)n);
+}
+
+/* Subtask */
+
+static const char *const jc_subtask_state_names[3] = {"UNAVAILABLE", "SUCCESS", "FAILED"};
+static int64_t jc_subtask_state_cache[3];
+
+int64_t jc_subtask_state_of(int32_t ordinal) {
+  if (ordinal < 0 || ordinal > 2) return 0;
+  if (jc_subtask_state_cache[ordinal] != 0) return jc_subtask_state_cache[ordinal];
+  jc_class *k = jc_class_for_name("java/util/concurrent/StructuredTaskScope$Subtask$State");
+  jc_object *o = (jc_object *)jc_alloc(k);
+  const char *n = jc_subtask_state_names[ordinal];
+  jc_enum_init((int64_t)(intptr_t)o, jc_string_from_utf8(n, (int32_t)strlen(n)), ordinal);
+  jc_subtask_state_cache[ordinal] = (int64_t)(intptr_t)o;
+  return jc_subtask_state_cache[ordinal];
+}
+
+int64_t jc_subtask_state_values(void) {
+  jc_class *k = jc_class_for_name("[Ljava/util/concurrent/StructuredTaskScope$Subtask$State;");
+  jc_array *a = (jc_array *)jc_newarray(k, 3, 8);
+  for (int i = 0; i < 3; i++)
+    *(int64_t *)(a->data + (size_t)i * 8) = jc_subtask_state_of(i);
+  return (int64_t)(intptr_t)a;
+}
+
+int64_t jc_subtask_state_valueOf(int64_t str) {
+  if (str == 0) jc_throw_null();
+  for (int i = 0; i < 3; i++) {
+    int64_t st = jc_subtask_state_of(i);
+    if (jc_str_equals(jc_enum_name(st), str)) return st;
+  }
+  jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "No enum constant");
+  return 0;
+}
+
+int64_t jc_subtask_task(int64_t o) { return subtask_state_of(o)->callable; }
+
+int64_t jc_subtask_state(int64_t o) {
+  jc_subtask_node *st = subtask_state_of(o);
+  jc_scope *s = scope_of(st->scope_obj);
+  pthread_mutex_lock(&s->mu);
+  int32_t state = st->done ? st->state : 0;
+  pthread_mutex_unlock(&s->mu);
+  return jc_subtask_state_of(state);
+}
+
+int64_t jc_subtask_get(int64_t o) {
+  jc_subtask_node *st = subtask_state_of(o);
+  jc_scope *s = scope_of(st->scope_obj);
+  pthread_mutex_lock(&s->mu);
+  int32_t state = st->done ? st->state : 0;
+  int64_t res = st->result;
+  pthread_mutex_unlock(&s->mu);
+  if (state != 1) scope_throw_state("Subtask did not complete with a result");
+  return res;
+}
+
+int64_t jc_subtask_exception(int64_t o) {
+  jc_subtask_node *st = subtask_state_of(o);
+  jc_scope *s = scope_of(st->scope_obj);
+  pthread_mutex_lock(&s->mu);
+  int32_t state = st->done ? st->state : 0;
+  int64_t err = st->error;
+  pthread_mutex_unlock(&s->mu);
+  if (state != 2) scope_throw_state("Subtask did not complete with an exception");
+  return err;
 }

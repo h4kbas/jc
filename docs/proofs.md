@@ -2630,3 +2630,29 @@ connection notifications and close), and `TestManagementAgent` checks the
 precompiled `jdk.management.agent` entry points (`Agent.startAgent`,
 `ConnectorAddressLink`, `AgentConfigurationError` and
 `ConnectorBootstrap.startLocalConnectorServer`).
+
+## Virtual threads and structured concurrency (W2)
+
+`testdata/corpus/VirtualThreads.java` (Java 21) is diffed against HotSpot by
+`TestCorpus/VirtualThreads`: virtual/platform `Thread` builders and factories,
+`startVirtualThread`, default `VirtualThreads` group, daemon/priority rules,
+`ThreadLocal` isolation, `InheritableThreadLocal` inheritance with
+`inheritInheritableThreadLocals(false)` and overridden `childValue`, and
+`Executors.newVirtualThreadPerTaskExecutor`/`newThreadPerTaskExecutor`.
+
+`testdata/corpus/StructuredConcurrency.java` (Java 21 preview, corpus
+`preview: true`) is diffed by `TestCorpus/StructuredConcurrency`:
+`ShutdownOnFailure`/`ShutdownOnSuccess`, sibling cancellation, subtask
+state/get/exception/task, `joinUntil` timeout, base scopes, custom
+`handleComplete` subclasses, explicit platform `ThreadFactory`, and nested
+scopes. The corpus harness passes `--enable-preview`/`-enable-preview` for
+programs marked preview.
+
+```
+$ ./build/jc build -release 21 -o /tmp/vt testdata/corpus/VirtualThreads.java
+$ /tmp/vt
+main=false:false
+v0=true:true:5:[]:VirtualThreads:system
+seq=v-3,v-4
+...
+```

@@ -758,6 +758,18 @@ func (w *World) Reachable(entry *MethodInfo) error {
 			mi.M != nil && mi.M.AccessFlags&classfile.AccPrivate == 0 {
 			add(mi)
 		}
+		// InheritableThreadLocal inheritance dispatches childValue virtually.
+		if mi, ok := ci.Methods["childValue(Ljava/lang/Object;)Ljava/lang/Object;"]; ok &&
+			!mi.Static && !mi.Abstract && mi.M != nil &&
+			mi.M.AccessFlags&classfile.AccPrivate == 0 {
+			add(mi)
+		}
+		// StructuredTaskScope subclasses receive handleComplete callbacks.
+		if mi, ok := ci.Methods["handleComplete(Ljava/util/concurrent/StructuredTaskScope$Subtask;)V"]; ok &&
+			!mi.Static && !mi.Abstract && mi.M != nil &&
+			mi.M.AccessFlags&classfile.AccPrivate == 0 {
+			add(mi)
+		}
 	}
 	// Runtime callback hooks (Authenticator, CookieHandler/CookieStore/
 	// CookiePolicy, ProxySelector) dispatch through internal interfaces.
@@ -903,6 +915,26 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						if intr.Sym == "jc_exec_submit" {
 							addImpls("call", "()Ljava/lang/Object;")
 							w.mustClass("java/util/concurrent/Callable")
+						}
+						if intr.Sym == "jc_scope_fork" {
+							addImpls("call", "()Ljava/lang/Object;")
+							w.mustClass("java/util/concurrent/Callable")
+						}
+						if intr.Sym == "jc_scope_throwIfFailedFn" || intr.Sym == "jc_scope_resultFn" {
+							addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
+							w.mustClass("java/util/function/Function")
+						}
+						if intr.Sym == "jc_threadfactory_newThread" || intr.Sym == "jc_builder_factory" ||
+							intr.Sym == "jc_scope_init" || intr.Sym == "jc_exec_new_thread_per_task" {
+							addImpls("newThread", "(Ljava/lang/Runnable;)Ljava/lang/Thread;")
+							w.mustClass("java/util/concurrent/ThreadFactory")
+						}
+						if intr.Sym == "jc_builder_start" || intr.Sym == "jc_builder_unstarted" ||
+							intr.Sym == "jc_thread_startVirtualThread" {
+							addImpls("run", "()V")
+							addImpls("uncaughtException", "(Ljava/lang/Thread;Ljava/lang/Throwable;)V")
+							w.mustClass("java/lang/Runnable")
+							w.mustClass("java/lang/Thread$UncaughtExceptionHandler")
 						}
 						if intr.Sym == "jc_os_write_arr" {
 							addImpls("write", "(I)V")
