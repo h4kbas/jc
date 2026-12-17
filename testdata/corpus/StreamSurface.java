@@ -13,6 +13,15 @@ public class StreamSurface {
     return s.map(String::valueOf).collect(Collectors.joining(","));
   }
 
+  static String expectIse(Runnable r) {
+    try {
+      r.run();
+      return "no";
+    } catch (IllegalStateException e) {
+      return e.getClass().getSimpleName();
+    }
+  }
+
   public static void main(String[] args) {
     System.out.println("long=" + LongStream.range(1, 5).map(x -> x * 10).filter(x -> x % 20 == 0).sum());
     System.out.println("longArr=" + Arrays.toString(LongStream.of(3L, 1L, 2L).sorted().toArray()));
@@ -202,6 +211,35 @@ public class StreamSurface {
       linkedError = e.getClass().getSimpleName();
     }
     System.out.println("linkedReuse=" + linkedError + "," + linkedDerived.count());
+    java.util.stream.Stream<Integer> usedObj = java.util.stream.Stream.of(1, 2);
+    usedObj.count();
+    IntStream usedInt = IntStream.of(1, 2);
+    usedInt.count();
+    LongStream usedLong = LongStream.of(1, 2);
+    usedLong.count();
+    DoubleStream usedDouble = DoubleStream.of(1.0, 2.0);
+    usedDouble.count();
+    System.out.println("flatReuse="
+        + expectIse(() -> java.util.stream.Stream.of(1).flatMap(x -> usedObj).count())
+        + "," + expectIse(() -> java.util.stream.Stream.of(1).flatMapToInt(x -> usedInt).count())
+        + "," + expectIse(() -> java.util.stream.Stream.of(1).flatMapToLong(x -> usedLong).count())
+        + "," + expectIse(() -> java.util.stream.Stream.of(1).flatMapToDouble(x -> usedDouble).count()));
+    java.util.stream.Stream<Integer> flatBase = java.util.stream.Stream.of(1, 2);
+    java.util.stream.Stream<Integer> flatDerived = flatBase.map(x -> x * 2);
+    System.out.println("flatLinked="
+        + java.util.stream.Stream.of(1).flatMap(x -> flatDerived).collect(Collectors.toList())
+        + "," + expectIse(() -> java.util.stream.Stream.of(1).flatMap(x -> flatBase).count()));
+    java.util.stream.Stream<Integer> sharedInner = java.util.stream.Stream.of(7).map(x -> x * 2);
+    System.out.println("flatShared="
+        + expectIse(() -> java.util.stream.Stream.of(1, 2).flatMap(x -> sharedInner).count()));
+    java.util.stream.Stream<Integer> closedInner = java.util.stream.Stream.of(1, 2);
+    closedInner.close();
+    System.out.println("flatClosed="
+        + expectIse(() -> java.util.stream.Stream.of(1).flatMap(x -> closedInner).count()));
+    List<String> flatCloseLog = new ArrayList<>();
+    System.out.println("flatClose=" + java.util.stream.Stream.of(1, 2)
+        .flatMap(x -> java.util.stream.Stream.of(x).onClose(() -> flatCloseLog.add("c" + x))).count()
+        + "," + flatCloseLog);
     System.out.println("opt=" + OptionalLong.of(9).getAsLong() + "," + OptionalLong.empty().orElse(4L)
         + "," + OptionalDouble.of(2.5).getAsDouble() + "," + OptionalInt.of(5).stream().sum()
         + "," + OptionalInt.empty().isEmpty());

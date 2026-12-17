@@ -10569,6 +10569,7 @@ typedef struct jc_eval {
 
 static int32_t eval_next(jc_eval *n, int64_t *out);
 static void stream_biaccept(int64_t fn, int64_t a, int64_t b);
+void jc_stream_close(int64_t o);
 
 static int32_t spliterator_pull_raw(int64_t spl, int32_t kind, int64_t *out);
 static int64_t spliterator_new_obj(int32_t kind, int64_t source, int64_t pos, int64_t end,
@@ -10899,14 +10900,24 @@ static int32_t eval_next(jc_eval *n, int64_t *out) {
             return 1;
           }
           n->child = NULL;
+          int64_t sub_obj = n->obj;
+          n->obj = 0;
+          if (sub_obj != 0) jc_stream_close(sub_obj);
         }
         int64_t in;
         if (!eval_next(n->up, &in)) return 0;
         int64_t sub = stream_call_flat(op->from, op->a, in);
         if (sub == 0) continue;
         jc_stream *ss = stream_of(sub);
-        if (ss->source == JC_SRC_EMPTY && ss->nops == 0) continue;
+        /* The mapper result is consumed and closed by flatMap just like a
+           try-with-resources stream; reject reused, linked or closed streams. */
+        if (ss->linked || ss->consumed || stream_root(ss)->source_closed) {
+          jc_stream_close(sub);
+          stream_throw_ise();
+        }
+        ss->consumed = 1;
         n->child = eval_build(ss);
+        n->obj = sub;
       }
     }
     default:
