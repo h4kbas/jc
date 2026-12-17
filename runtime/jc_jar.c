@@ -15,18 +15,18 @@ typedef struct jar_attrs {
   int32_t cap;
 } jar_attrs;
 
-typedef struct jar_manifest {
-  int64_t mainAttrs;
-  struct jar_manifest_entry *entries;
-  int32_t entryCount;
-  int32_t entryCap;
-  int64_t entriesMap;
-} jar_manifest;
-
 typedef struct jar_manifest_entry {
   int64_t name;
   int64_t attrs;
 } jar_manifest_entry;
+
+typedef struct jar_manifest {
+  int64_t mainAttrs;
+  jar_manifest_entry *entries;
+  int32_t entryCount;
+  int32_t entryCap;
+  int64_t entriesMap;
+} jar_manifest;
 
 static char *jstr_utf8(int64_t s, int32_t *outLen) {
   if (s == 0) {
@@ -62,6 +62,12 @@ static char *jstr_utf8(int64_t s, int32_t *outLen) {
 static uint32_t lower_ascii(uint32_t c) {
   if (c >= 'A' && c <= 'Z') return c + 32;
   return c;
+}
+
+static void throw_io(const char *msg) {
+  jc_class *k = jc_class_for_name("java/io/IOException");
+  if (k == NULL) k = jc_class_for_name("java/lang/RuntimeException");
+  jc_throw_class(k, msg);
 }
 
 static int32_t str_case_eq(int64_t a, int64_t b) {
@@ -108,12 +114,22 @@ void jc_jattrs_init_cap(int64_t o, int32_t cap) {
   jc_jattrs_init(o);
 }
 
-static void attrs_set(jar_attrs *a, int64_t name, int64_t value) {
+static int32_t attrs_find(jar_attrs *a, int64_t name) {
   for (int32_t i = 0; i < a->count; i++) {
-    if (str_case_eq(a->items[i].name, name)) {
-      a->items[i].value = value;
-      return;
+    if (name == 0) {
+      if (a->items[i].name == 0) return i;
+    } else if (a->items[i].name != 0 && str_case_eq(a->items[i].name, name)) {
+      return i;
     }
+  }
+  return -1;
+}
+
+static void attrs_set(jar_attrs *a, int64_t name, int64_t value) {
+  int32_t idx = attrs_find(a, name);
+  if (idx >= 0) {
+    a->items[idx].value = value;
+    return;
   }
   if (a->count == a->cap) {
     int32_t cap = a->cap ? a->cap * 2 : 8;
@@ -128,60 +144,112 @@ static void attrs_set(jar_attrs *a, int64_t name, int64_t value) {
 }
 
 static int64_t attrs_get(jar_attrs *a, int64_t name) {
-  for (int32_t i = 0; i < a->count; i++) {
-    if (str_case_eq(a->items[i].name, name)) return a->items[i].value;
-  }
-  return 0;
+  int32_t idx = attrs_find(a, name);
+  return idx >= 0 ? a->items[idx].value : 0;
 }
 
 static int64_t attrs_del(jar_attrs *a, int64_t name) {
-  for (int32_t i = 0; i < a->count; i++) {
-    if (str_case_eq(a->items[i].name, name)) {
-      int64_t old = a->items[i].value;
-      for (int32_t j = i + 1; j < a->count; j++) a->items[j - 1] = a->items[j];
-      a->count--;
-      return old;
-    }
-  }
-  return 0;
+  int32_t idx = attrs_find(a, name);
+  if (idx < 0) return 0;
+  int64_t old = a->items[idx].value;
+  for (int32_t j = idx + 1; j < a->count; j++) a->items[j - 1] = a->items[j];
+  a->count--;
+  return old;
 }
 
-static int64_t attr_key_string(int64_t key) {
-  if (key == 0) jc_throw_null();
+static int32_t is_name_obj(int64_t key) {
+  if (key == 0) return 0;
   jc_class *k = jc_class_of(key);
-  if (k != NULL && strcmp(k->name, "java/util/jar/Attributes$Name") == 0) {
-    return *(int64_t *)((char *)(intptr_t)key + 8);
+  return k != NULL && k->name != NULL &&
+         strcmp(k->name, "java/util/jar/Attributes$Name") == 0;
+}
+
+static int32_t is_string_obj(int64_t v) {
+  if (v == 0) return 0;
+  jc_class *k = jc_class_of(v);
+  return k != NULL && k->name != NULL && strcmp(k->name, "java/lang/String") == 0;
+}
+
+static int64_t attr_name_obj_string(int64_t key) {
+  if (key == 0) jc_throw_null();
+  return *(int64_t *)((char *)(intptr_t)key + 8);
+}
+
+static void validate_attr_name_str(int64_t name) {
+  if (name == 0) jc_throw_null();
+  jc_string *s = (jc_string *)(intptr_t)name;
+  if (s->length == 0 || s->length > 70) {
+    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "invalid name");
   }
-  return key;
+  for (int32_t i = 0; i < s->length; i++) {
+    uint32_t c = s->chars[i];
+    int ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+             (c >= '0' && c <= '9') || c == '_' || c == '-';
+    if (!ok) {
+      jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "invalid name");
+    }
+  }
+}
+
+static int64_t attrs_collect_keys(jar_attrs *a) {
+  jc_map *m = (jc_map *)jc_alloc(jc_class_for_name("java/util/HashMap"));
+  jc_map_init((int64_t)(intptr_t)m);
+  jc_class *nk = jc_class_for_name("java/util/jar/Attributes$Name");
+  for (int32_t i = 0; i < a->count; i++) {
+    int64_t nameObj = 0;
+    if (a->items[i].name != 0) {
+      nameObj = (int64_t)(intptr_t)jc_alloc(nk);
+      jc_jattr_name_init(nameObj, a->items[i].name);
+    }
+    jc_map_put((int64_t)(intptr_t)m, nameObj, a->items[i].value);
+  }
+  return (int64_t)(intptr_t)m;
 }
 
 int64_t jc_jattrs_getValue(int64_t o, int64_t key) {
-  return attrs_get(attrs_of(o), attr_key_string(key));
+  if (key != 0 && !is_name_obj(key)) return 0;
+  return attrs_get(attrs_of(o), key == 0 ? 0 : attr_name_obj_string(key));
+}
+
+int64_t jc_jattrs_getValue_str(int64_t o, int64_t key) {
+  if (key == 0) jc_throw_null();
+  validate_attr_name_str(key);
+  return attrs_get(attrs_of(o), key);
 }
 
 int64_t jc_jattrs_put(int64_t o, int64_t key, int64_t value) {
-  if (value == 0) jc_throw_null();
+  if ((key != 0 && !is_name_obj(key)) || (value != 0 && !is_string_obj(value))) {
+    jc_throw_class(jc_class_for_name("java/lang/ClassCastException"), "attributes require Name/String");
+  }
   jar_attrs *a = attrs_of(o);
-  int64_t k = attr_key_string(key);
+  int64_t k = key == 0 ? 0 : attr_name_obj_string(key);
   int64_t old = attrs_del(a, k);
   attrs_set(a, k, value);
   return old;
 }
 
 int64_t jc_jattrs_putValue(int64_t o, int64_t key, int64_t value) {
-  return jc_jattrs_put(o, key, value);
+  if (key == 0) jc_throw_null();
+  validate_attr_name_str(key);
+  jar_attrs *a = attrs_of(o);
+  int64_t old = attrs_del(a, key);
+  attrs_set(a, key, value);
+  return old;
 }
 
 int64_t jc_jattrs_get(int64_t o, int64_t key) {
-  return attrs_get(attrs_of(o), attr_key_string(key));
+  if (key != 0 && !is_name_obj(key)) return 0;
+  return attrs_get(attrs_of(o), key == 0 ? 0 : attr_name_obj_string(key));
 }
 
 int32_t jc_jattrs_containsKey(int64_t o, int64_t key) {
-  return attrs_get(attrs_of(o), attr_key_string(key)) != 0;
+  if (key != 0 && !is_name_obj(key)) return 0;
+  return attrs_find(attrs_of(o), key == 0 ? 0 : attr_name_obj_string(key)) >= 0;
 }
 
 int64_t jc_jattrs_remove(int64_t o, int64_t key) {
-  return attrs_del(attrs_of(o), attr_key_string(key));
+  if (key != 0 && !is_name_obj(key)) return 0;
+  return attrs_del(attrs_of(o), key == 0 ? 0 : attr_name_obj_string(key));
 }
 
 int32_t jc_jattrs_size(int64_t o) { return attrs_of(o)->count; }
@@ -199,46 +267,73 @@ int64_t jc_jattrs_toString(int64_t o) {
   jar_attrs *a = attrs_of(o);
   char *buf = (char *)GC_MALLOC(1024);
   size_t len = 0;
-  for (int32_t i = 0; i < a->count && len < 900; i++) {
-    int32_t nl = 0, vl = 0;
-    char *ns = jstr_utf8(a->items[i].name, &nl);
-    char *vs = jstr_utf8(a->items[i].value, &vl);
-    if (len + nl + vl + 4 < 1024) {
-      memcpy(buf + len, ns, (size_t)nl);
-      len += (size_t)nl;
-      buf[len++] = '=';
-      memcpy(buf + len, vs, (size_t)vl);
-      len += (size_t)vl;
-      if (i + 1 < a->count) buf[len++] = ',';
+  buf[0] = 0;
+  if (a->count > 0) {
+    for (int32_t i = 0; i < a->count && len < 900; i++) {
+      int32_t nl = 0, vl = 0;
+      char *ns = jstr_utf8(a->items[i].name, &nl);
+      char *vs = jstr_utf8(a->items[i].value, &vl);
+      if (len + nl + vl + 4 < 1024) {
+        memcpy(buf + len, ns, (size_t)nl);
+        len += (size_t)nl;
+        buf[len++] = '=';
+        memcpy(buf + len, vs, (size_t)vl);
+        len += (size_t)vl;
+        if (i + 1 < a->count) buf[len++] = ',';
+      }
     }
   }
   buf[len] = 0;
   return (int64_t)(intptr_t)jc_string_from_utf8(buf, (int32_t)len);
 }
 
-/* Attributes.Name */
-void jc_jattr_name_init(int64_t o, int64_t name) {
-  if (o == 0 || name == 0) jc_throw_null();
-  *(int64_t *)((char *)(intptr_t)o + 8) = name;
+int32_t jc_jattrs_containsValue(int64_t o, int64_t value) {
+  jar_attrs *a = attrs_of(o);
+  for (int32_t i = 0; i < a->count; i++) {
+    if (jc_obj_equals(a->items[i].value, value)) return 1;
+  }
+  return 0;
 }
 
-int64_t jc_jattr_name_toString(int64_t o) {
-  if (o == 0) jc_throw_null();
-  return *(int64_t *)((char *)(intptr_t)o + 8);
-}
-
-int32_t jc_jattr_name_equals(int64_t o, int64_t other) {
-  if (o == 0 || other == 0) return 0;
+void jc_jattrs_putAll(int64_t o, int64_t other) {
+  if (other == 0) jc_throw_null();
   jc_class *k = jc_class_of(other);
-  if (k == NULL || strcmp(k->name, "java/util/jar/Attributes$Name") != 0) return 0;
-  int64_t a = *(int64_t *)((char *)(intptr_t)o + 8);
-  int64_t b = *(int64_t *)((char *)(intptr_t)other + 8);
-  return str_case_eq(a, b);
+  if (k == NULL || k->name == NULL || strcmp(k->name, "java/util/jar/Attributes") != 0) {
+    jc_throw_class(jc_class_for_name("java/lang/ClassCastException"), "not Attributes");
+  }
+  jar_attrs *sa = attrs_of(other);
+  jar_attrs *da = attrs_of(o);
+  for (int32_t i = 0; i < sa->count; i++) attrs_set(da, sa->items[i].name, sa->items[i].value);
 }
 
-int32_t jc_jattr_name_hashCode(int64_t o) {
-  if (o == 0) return 0;
-  int64_t s = *(int64_t *)((char *)(intptr_t)o + 8);
+int64_t jc_jattrs_keySet(int64_t o) {
+  return jc_map_keySet(attrs_collect_keys(attrs_of(o)));
+}
+
+int64_t jc_jattrs_values(int64_t o) {
+  return jc_map_values(attrs_collect_keys(attrs_of(o)));
+}
+
+int64_t jc_jattrs_entrySet(int64_t o) {
+  return jc_map_entrySet(attrs_collect_keys(attrs_of(o)));
+}
+
+int32_t jc_jattrs_equals(int64_t o, int64_t other) {
+  if (o == other) return 1;
+  if (o == 0 || other == 0) return 0;
+  jc_class *ok = jc_class_of(other);
+  if (ok == NULL || ok->name == NULL || strcmp(ok->name, "java/util/jar/Attributes") != 0) return 0;
+  jar_attrs *a = attrs_of(o);
+  jar_attrs *b = attrs_of(other);
+  if (a->count != b->count) return 0;
+  for (int32_t i = 0; i < a->count; i++) {
+    int32_t bi = attrs_find(b, a->items[i].name);
+    if (bi < 0 || !jc_obj_equals(a->items[i].value, b->items[bi].value)) return 0;
+  }
+  return 1;
+}
+
+static int32_t attr_name_hash(int64_t s) {
   if (s == 0) return 0;
   jc_string *str = (jc_string *)(intptr_t)s;
   int32_t h = 0;
@@ -250,13 +345,60 @@ int32_t jc_jattr_name_hashCode(int64_t o) {
   return h;
 }
 
+int32_t jc_jattrs_hashCode(int64_t o) {
+  jar_attrs *a = attrs_of(o);
+  int32_t h = 0;
+  for (int32_t i = 0; i < a->count; i++) {
+    int32_t kh = attr_name_hash(a->items[i].name);
+    int32_t vh = a->items[i].value ? jc_str_hashCode(a->items[i].value) : 0;
+    h += kh ^ vh;
+  }
+  return h;
+}
+
+int64_t jc_jattrs_clone(int64_t o) {
+  if (o == 0) jc_throw_null();
+  jc_class *k = jc_class_for_name("java/util/jar/Attributes");
+  int64_t n = (int64_t)(intptr_t)jc_alloc(k);
+  jc_jattrs_init_copy(n, o);
+  return n;
+}
+
+/* Attributes.Name */
+void jc_jattr_name_init(int64_t o, int64_t name) {
+  if (o == 0) jc_throw_null();
+  validate_attr_name_str(name);
+  *(int64_t *)((char *)(intptr_t)o + 8) = name;
+}
+
+int64_t jc_jattr_name_toString(int64_t o) {
+  if (o == 0) jc_throw_null();
+  return *(int64_t *)((char *)(intptr_t)o + 8);
+}
+
+int32_t jc_jattr_name_equals(int64_t o, int64_t other) {
+  if (o == 0 || other == 0) return 0;
+  jc_class *k = jc_class_of(other);
+  if (k == NULL || k->name == NULL || strcmp(k->name, "java/util/jar/Attributes$Name") != 0) return 0;
+  int64_t a = *(int64_t *)((char *)(intptr_t)o + 8);
+  int64_t b = *(int64_t *)((char *)(intptr_t)other + 8);
+  return str_case_eq(a, b);
+}
+
+int32_t jc_jattr_name_hashCode(int64_t o) {
+  if (o == 0) return 0;
+  int64_t s = *(int64_t *)((char *)(intptr_t)o + 8);
+  return attr_name_hash(s);
+}
+
 static const char *g_attr_name_order[] = {
     "Manifest-Version", "Main-Class", "Signature-Version", "Class-Path",
     "Implementation-Title", "Implementation-Version", "Implementation-Vendor",
     "Specification-Title", "Specification-Version", "Specification-Vendor",
     "Sealed", "Content-Type", "Created-By", "Built-By", "Automatic-Module-Name",
-    "Multi-Release"};
-#define ATTR_NAME_COUNT 16
+    "Multi-Release", "Extension-List", "Extension-Name",
+    "Extension-Installation", "Implementation-Vendor-Id", "Implementation-URL"};
+#define ATTR_NAME_COUNT 21
 
 static int64_t attr_name_from_cstr(const char *s) {
   int32_t n = (int32_t)strlen(s);
@@ -298,7 +440,7 @@ void jc_manifest_init(int64_t o) {
 
 static int64_t manifest_new_entry_attrs(jar_manifest *m, int64_t name) {
   for (int32_t i = 0; i < m->entryCount; i++) {
-    if (str_case_eq(m->entries[i].name, name)) return m->entries[i].attrs;
+    if (jc_str_equals(m->entries[i].name, name)) return m->entries[i].attrs;
   }
   jc_class *ak = jc_class_for_name("java/util/jar/Attributes");
   int64_t attrs = (int64_t)(intptr_t)jc_alloc(ak);
@@ -321,6 +463,47 @@ static int64_t manifest_bytes_to_jstr(const uint8_t *p, int32_t n) {
   return (int64_t)(intptr_t)jc_string_from_utf8((const char *)p, n);
 }
 
+static int32_t manifest_name_valid(const uint8_t *p, int32_t len) {
+  if (len <= 0 || len > 70) return 0;
+  for (int32_t i = 0; i < len; i++) {
+    uint8_t c = p[i];
+    int32_t ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                 (c >= '0' && c <= '9') || c == '_' || c == '-';
+    if (!ok) return 0;
+  }
+  return 1;
+}
+
+static void manifest_process_line(jar_manifest *m, const uint8_t *line, int32_t llen,
+                                  int32_t *state, int64_t *currentAttrs) {
+  int32_t colon = -1;
+  for (int32_t k = 0; k < llen; k++) {
+    if (line[k] == ':') { colon = k; break; }
+  }
+  if (colon < 0) throw_io("invalid header field");
+  if (!manifest_name_valid(line, colon)) throw_io("invalid header field name");
+  int32_t kl = colon;
+  int32_t vo = kl + 1;
+  while (vo < llen && (line[vo] == ' ' || line[vo] == '\t')) vo++;
+  while (llen > vo && (line[llen - 1] == ' ' || line[llen - 1] == '\t')) llen--;
+  int32_t vlen = llen > vo ? llen - vo : 0;
+  int64_t key = manifest_bytes_to_jstr(line, kl);
+  int64_t val = manifest_bytes_to_jstr(line + vo, vlen);
+  if (*state == 1) {
+    if (!utf8_case_eq(line, kl, "Name")) throw_io("invalid manifest format");
+    if (vlen == 0) throw_io("invalid manifest format");
+    *currentAttrs = manifest_new_entry_attrs(m, val);
+    *state = 2;
+    return;
+  }
+  if (*state == 2 && utf8_case_eq(line, kl, "Name")) {
+    if (vlen == 0) throw_io("invalid manifest format");
+    *currentAttrs = manifest_new_entry_attrs(m, val);
+    return;
+  }
+  attrs_set(attrs_of(*currentAttrs), key, val);
+}
+
 static void manifest_parse_bytes(jar_manifest *m, const uint8_t *data, int32_t len) {
   int32_t pos = 0;
   int32_t state = 0; /* 0=main attrs, 1=expect entry Name, 2=entry attrs */
@@ -329,134 +512,46 @@ static void manifest_parse_bytes(jar_manifest *m, const uint8_t *data, int32_t l
   int32_t llen = 0;
   int32_t hasLine = 0;
 
-  while (pos <= len) {
+  while (pos < len) {
     int32_t start = pos;
     while (pos < len && data[pos] != '\n' && data[pos] != '\r') pos++;
     int32_t end = pos;
-    if (pos < len && data[pos] == '\r') {
-      pos++;
-      if (pos < len && data[pos] == '\n') pos++;
-    } else if (pos < len && data[pos] == '\n') {
-      pos++;
+    if (pos < len) {
+      if (data[pos] == '\r') {
+        pos++;
+        if (pos < len && data[pos] == '\n') pos++;
+      } else {
+        pos++;
+      }
     }
     int32_t plen = end - start;
-    if (plen == 0 && pos >= len && hasLine) {
-      /* process pending line then finish */
-    }
     if (plen == 0) {
-      /* blank line: finish pending logical line then section boundary */
       if (hasLine) {
-        /* handled below through common path */
-      }
-      if (hasLine) {
-        /* finalize pending line */
-        if (state == 1) {
-          const char *colon = NULL;
-          for (int32_t k = 0; k < llen; k++) if (line[k] == ':') { colon = line + k; break; }
-          if (colon) {
-            int32_t kl = (int32_t)(colon - line);
-            int32_t vo = kl + 1;
-            while (vo < llen && (line[vo] == ' ' || line[vo] == '\t')) vo++;
-            int64_t key = manifest_bytes_to_jstr((const uint8_t *)line, kl);
-            int64_t val = manifest_bytes_to_jstr((const uint8_t *)line + vo, llen - vo);
-            if (utf8_case_eq((const uint8_t *)line, kl, "Name")) {
-              currentAttrs = manifest_new_entry_attrs(m, val);
-              state = 2;
-            }
-            (void)key;
-          }
-        } else if (state != 1) {
-          const char *colon = NULL;
-          for (int32_t k = 0; k < llen; k++) if (line[k] == ':') { colon = line + k; break; }
-          if (colon) {
-            int32_t kl = (int32_t)(colon - line);
-            int32_t vo = kl + 1;
-            while (vo < llen && (line[vo] == ' ' || line[vo] == '\t')) vo++;
-            while (llen > vo && (line[llen - 1] == ' ' || line[llen - 1] == '\t')) llen--;
-            int64_t key = manifest_bytes_to_jstr((const uint8_t *)line, kl);
-            int64_t val = manifest_bytes_to_jstr((const uint8_t *)line + vo, llen - vo);
-            attrs_set(attrs_of(currentAttrs), key, val);
-          }
-        }
+        manifest_process_line(m, (const uint8_t *)line, llen, &state, &currentAttrs);
         hasLine = 0;
         llen = 0;
       }
-      if (pos >= len) break;
       state = 1;
+      currentAttrs = m->mainAttrs;
       continue;
     }
-    /* physical line content data[start..end) */
-    if (plen > 0 && data[start] == ' ' && hasLine) {
-      if (llen + plen - 1 < len + 1) {
+    if (data[start] == ' ') {
+      if (!hasLine) throw_io("misplaced continuation line");
+      if (llen + plen - 1 <= len) {
         memcpy(line + llen, data + start + 1, (size_t)(plen - 1));
         llen += plen - 1;
       }
-    } else {
-      if (hasLine) {
-        /* finalize previous logical line */
-        if (state == 1) {
-          const char *colon = NULL;
-          for (int32_t k = 0; k < llen; k++) if (line[k] == ':') { colon = line + k; break; }
-          if (colon) {
-            int32_t kl = (int32_t)(colon - line);
-            int32_t vo = kl + 1;
-            while (vo < llen && (line[vo] == ' ' || line[vo] == '\t')) vo++;
-            int64_t val = manifest_bytes_to_jstr((const uint8_t *)line + vo, llen - vo);
-            if (utf8_case_eq((const uint8_t *)line, kl, "Name")) {
-              currentAttrs = manifest_new_entry_attrs(m, val);
-              state = 2;
-            }
-          }
-        } else {
-          const char *colon = NULL;
-          for (int32_t k = 0; k < llen; k++) if (line[k] == ':') { colon = line + k; break; }
-          if (colon) {
-            int32_t kl = (int32_t)(colon - line);
-            int32_t vo = kl + 1;
-            while (vo < llen && (line[vo] == ' ' || line[vo] == '\t')) vo++;
-            while (llen > vo && (line[llen - 1] == ' ' || line[llen - 1] == '\t')) llen--;
-            int64_t key = manifest_bytes_to_jstr((const uint8_t *)line, kl);
-            int64_t val = manifest_bytes_to_jstr((const uint8_t *)line + vo, llen - vo);
-            attrs_set(attrs_of(currentAttrs), key, val);
-          }
-        }
-      }
-      memcpy(line, data + start, (size_t)plen);
-      llen = plen;
-      hasLine = 1;
+      continue;
     }
-    if (pos >= len) {
-      /* finalize trailing line */
-      if (hasLine) {
-        if (state == 1) {
-          const char *colon = NULL;
-          for (int32_t k = 0; k < llen; k++) if (line[k] == ':') { colon = line + k; break; }
-          if (colon) {
-            int32_t kl = (int32_t)(colon - line);
-            int32_t vo = kl + 1;
-            while (vo < llen && (line[vo] == ' ' || line[vo] == '\t')) vo++;
-            int64_t val = manifest_bytes_to_jstr((const uint8_t *)line + vo, llen - vo);
-            if (utf8_case_eq((const uint8_t *)line, kl, "Name")) {
-              currentAttrs = manifest_new_entry_attrs(m, val);
-              state = 2;
-            }
-          }
-        } else {
-          const char *colon = NULL;
-          for (int32_t k = 0; k < llen; k++) if (line[k] == ':') { colon = line + k; break; }
-          if (colon) {
-            int32_t kl = (int32_t)(colon - line);
-            int32_t vo = kl + 1;
-            while (vo < llen && (line[vo] == ' ' || line[vo] == '\t')) vo++;
-            while (llen > vo && (line[llen - 1] == ' ' || line[llen - 1] == '\t')) llen--;
-            int64_t key = manifest_bytes_to_jstr((const uint8_t *)line, kl);
-            int64_t val = manifest_bytes_to_jstr((const uint8_t *)line + vo, llen - vo);
-            attrs_set(attrs_of(currentAttrs), key, val);
-          }
-        }
-      }
-      break;
+    if (hasLine) {
+      manifest_process_line(m, (const uint8_t *)line, llen, &state, &currentAttrs);
     }
+    memcpy(line, data + start, (size_t)plen);
+    llen = plen;
+    hasLine = 1;
+  }
+  if (hasLine) {
+    manifest_process_line(m, (const uint8_t *)line, llen, &state, &currentAttrs);
   }
 }
 
@@ -472,9 +567,23 @@ int64_t jc_manifest_new_bytes(const uint8_t *data, int32_t len) {
 void jc_manifest_init_manifest(int64_t o, int64_t src) {
   if (o == 0 || src == 0) jc_throw_null();
   manifest_struct_init(o);
-  int32_t len = 0;
-  uint8_t *p = jc_manifest_to_bytes(src, &len);
-  if (p != NULL && len > 0) manifest_parse_bytes(manifest_of(o), p, len);
+  jar_manifest *sm = manifest_of(src);
+  jar_manifest *dm = manifest_of(o);
+  jc_jattrs_init_copy(dm->mainAttrs, sm->mainAttrs);
+  int64_t map = (sm->entriesMap != 0) ? sm->entriesMap : 0;
+  if (map != 0) {
+    jc_map *em = (jc_map *)(intptr_t)map;
+    for (int32_t i = 0; i < em->size; i++) {
+      int64_t k = em->keys[i];
+      int64_t attrs = manifest_new_entry_attrs(dm, k);
+      jc_jattrs_init_copy(attrs, em->vals[i]);
+    }
+  } else {
+    for (int32_t i = 0; i < sm->entryCount; i++) {
+      int64_t attrs = manifest_new_entry_attrs(dm, sm->entries[i].name);
+      jc_jattrs_init_copy(attrs, sm->entries[i].attrs);
+    }
+  }
 }
 
 void jc_manifest_init_stream(int64_t o, int64_t in) {
@@ -509,15 +618,10 @@ void jc_manifest_read(int64_t o, int64_t in) {
 
 int64_t jc_manifest_getAttributes(int64_t o, int64_t name) {
   jar_manifest *m = manifest_of(o);
-  if (m->entriesMap != 0 && name != 0) {
-    jc_map *map = (jc_map *)(intptr_t)m->entriesMap;
-    for (int32_t i = 0; i < map->size; i++) {
-      if (str_case_eq(map->keys[i], name)) return map->vals[i];
-    }
-    return 0;
-  }
+  if (name == 0) return 0;
+  if (m->entriesMap != 0) return jc_map_get(m->entriesMap, name);
   for (int32_t i = 0; i < m->entryCount; i++) {
-    if (str_case_eq(m->entries[i].name, name)) return m->entries[i].attrs;
+    if (jc_str_equals(m->entries[i].name, name)) return m->entries[i].attrs;
   }
   return 0;
 }
@@ -533,6 +637,48 @@ int64_t jc_manifest_getEntries(int64_t o) {
     m->entriesMap = map;
   }
   return m->entriesMap;
+}
+
+static int64_t manifest_entries_map(jar_manifest *m) {
+  if (m->entriesMap != 0) return m->entriesMap;
+  jc_class *mk = jc_class_for_name("java/util/HashMap");
+  int64_t map = (int64_t)(intptr_t)jc_alloc(mk);
+  jc_map_init(map);
+  for (int32_t i = 0; i < m->entryCount; i++)
+    jc_map_put(map, m->entries[i].name, m->entries[i].attrs);
+  return map;
+}
+
+int32_t jc_manifest_equals(int64_t o, int64_t other) {
+  if (o == other) return 1;
+  if (o == 0 || other == 0) return 0;
+  jc_class *ok = jc_class_of(other);
+  if (ok == NULL || ok->name == NULL || strcmp(ok->name, "java/util/jar/Manifest") != 0) return 0;
+  jar_manifest *a = manifest_of(o);
+  jar_manifest *b = manifest_of(other);
+  if (!jc_jattrs_equals(a->mainAttrs, b->mainAttrs)) return 0;
+  int64_t amap = manifest_entries_map(a);
+  int64_t bmap = manifest_entries_map(b);
+  jc_map *ma = (jc_map *)(intptr_t)amap;
+  jc_map *mb = (jc_map *)(intptr_t)bmap;
+  if (ma->size != mb->size) return 0;
+  for (int32_t i = 0; i < ma->size; i++) {
+    int64_t bv = jc_map_get(bmap, ma->keys[i]);
+    if (bv == 0 || !jc_jattrs_equals(ma->vals[i], bv)) return 0;
+  }
+  return 1;
+}
+
+int32_t jc_manifest_hashCode(int64_t o) {
+  jar_manifest *m = manifest_of(o);
+  int32_t h = jc_jattrs_hashCode(m->mainAttrs);
+  int64_t map = manifest_entries_map(m);
+  jc_map *em = (jc_map *)(intptr_t)map;
+  for (int32_t i = 0; i < em->size; i++) {
+    int32_t kh = em->keys[i] ? jc_str_hashCode(em->keys[i]) : 0;
+    h += kh ^ jc_jattrs_hashCode(em->vals[i]);
+  }
+  return h;
 }
 
 /* Byte buffer for Manifest.write. */
@@ -555,14 +701,42 @@ static void mb_put(mbuf *b, const char *s, int32_t n) {
   b->len += n;
 }
 
+static void mb_wrapped(mbuf *b, const uint8_t *p, int32_t n) {
+  if (n <= 0) {
+    mb_put(b, "\r\n", 2);
+    return;
+  }
+  int32_t pos = 0;
+  int32_t first = 1;
+  while (pos < n) {
+    int32_t max = first ? 72 : 71;
+    int32_t take = n - pos;
+    if (take > max) take = max;
+    while (take > 0 && pos + take < n && ((p[pos + take] & 0xC0) == 0x80)) take--;
+    if (take <= 0) take = max;
+    if (!first) mb_put(b, " ", 1);
+    mb_put(b, (const char *)(p + pos), take);
+    mb_put(b, "\r\n", 2);
+    pos += take;
+    first = 0;
+  }
+}
+
 static void mb_line(mbuf *b, int64_t name, int64_t value) {
+  if (name == 0) jc_throw_null();
   int32_t nl = 0, vl = 0;
   char *ns = jstr_utf8(name, &nl);
-  char *vs = jstr_utf8(value, &vl);
-  mb_put(b, ns, nl);
-  mb_put(b, ": ", 2);
-  mb_put(b, vs, vl);
-  mb_put(b, "\r\n", 2);
+  const char *vs = value == 0 ? "null" : jstr_utf8(value, &vl);
+  if (value == 0) vl = 4;
+  int32_t total = nl + 2 + vl;
+  uint8_t *line = (uint8_t *)GC_MALLOC((size_t)(total > 0 ? total : 1));
+  if (nl > 0) memcpy(line, ns, (size_t)nl);
+  if (total >= nl + 2) {
+    line[nl] = ':';
+    line[nl + 1] = ' ';
+  }
+  if (vl > 0) memcpy(line + nl + 2, vs, (size_t)vl);
+  mb_wrapped(b, line, total);
 }
 
 static void mb_attrs(mbuf *b, jar_attrs *a) {

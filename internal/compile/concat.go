@@ -32,7 +32,7 @@ func (l *lowerer) emitIndy(in classfile.Instr, before, after []byte) error {
 	case "java/lang/runtime/SwitchBootstraps":
 		return l.emitSwitchBootstrap(in, before, after, bsmName, bsm)
 	}
-	return fmt.Errorf("invokedynamic %s%s: unsupported bootstrap %s.%s", name, desc, owner, bsmName)
+	return l.emitGenericIndy(in, before, after)
 }
 
 // emitConcat lowers StringConcatFactory call sites into StringBuilder appends.

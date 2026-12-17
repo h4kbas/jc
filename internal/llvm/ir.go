@@ -165,6 +165,23 @@ func (b *Block) StoreVolatile(typ, val, ptr string) {
 	b.emit(fmt.Sprintf("store volatile %s %s, ptr %s", typ, val, ptr))
 }
 
+// LoadAtomic emits an atomic load with the given LLVM ordering and alignment.
+func (b *Block) LoadAtomic(typ, ptr, ordering, align string) string {
+	n := b.f.Tmp()
+	b.emit(fmt.Sprintf("%s = load atomic %s, ptr %s %s, align %s", n, typ, ptr, ordering, align))
+	return n
+}
+
+// StoreAtomic emits an atomic store with the given LLVM ordering and alignment.
+func (b *Block) StoreAtomic(typ, val, ptr, ordering, align string) {
+	b.emit(fmt.Sprintf("store atomic %s %s, ptr %s %s, align %s", typ, val, ptr, ordering, align))
+}
+
+// Fence emits an atomic fence with the given LLVM ordering.
+func (b *Block) Fence(ordering string) {
+	b.emit(fmt.Sprintf("fence %s", ordering))
+}
+
 // Binop emits a binary instruction.
 func (b *Block) Binop(op, typ, a, c string) string {
 	n := b.f.Tmp()

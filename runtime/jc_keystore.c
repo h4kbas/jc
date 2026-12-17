@@ -257,7 +257,10 @@ static uint8_t *decrypt_pkcs8_blob(const uint8_t *der, size_t len, const uint8_t
   *outlen = len; return dup_bytes(der, len);
 }
 
-int64_t jc_keystore_getDefaultType(void) { return jc_cstr("pkcs12"); }
+int64_t jc_keystore_getDefaultType(void) {
+  int64_t v = jc_security_getProperty(jc_cstr("keystore.type"));
+  return v != 0 ? v : jc_cstr("pkcs12");
+}
 int64_t jc_keystore_getInstance(int64_t typeStr) {
   char *t = jc_utf8(typeStr); if (!t) jc_throw_sec("java/security/KeyStoreException", "Null type");
   char up[16]; size_t j = 0;
@@ -743,3 +746,80 @@ void jc_keystore_deleteEntry(int64_t o, int64_t aliasStr) {
 }
 void jc_keystore_clear(int64_t o) { ks_free_entries(ks_of(o)); }
 int64_t jc_keystore_getProvider(int64_t o) { (void)o; return jc_provider_named("SUN"); }
+
+/* Default JDK cacerts truststore and trust-anchor helpers for JSSE. */
+int64_t jc_security_default_truststore(void) {
+  int64_t obj = jc_keystore_getInstance(jc_cstr("PKCS12"));
+  JcKeyStore *ks = ks_of(obj);
+  size_t clen = 0;
+  const unsigned char *data = jc_security_cacerts(&clen);
+  if (data == NULL || clen == 0)
+    jc_throw_sec("java/io/IOException", "Default cacerts truststore is unavailable");
+  const char *pw8 = "changeit";
+  uint8_t pw16[16];
+  for (int i = 0; i < 8; i++) { pw16[2 * i] = 0; pw16[2 * i + 1] = (uint8_t)pw8[i]; }
+  ks->has_store_pw = 1;
+  ks->store_pw_utf8 = dup_bytes((const uint8_t *)pw8, 8);
+  ks->store_pw_utf8_len = 8;
+  ks->store_pw_u16 = dup_bytes(pw16, sizeof pw16);
+  ks->store_pw_u16_len = sizeof pw16;
+  pkcs12_load(ks, data, clen, (const uint8_t *)pw8, 8, pw16, sizeof pw16, 1);
+  return obj;
+}
+
+static const CertBlob *ks_entry_cert(const KsEntry *e) {
+  if (e->type == 2) return &e->cert;
+  if (e->type == 1 && e->chain_len > 0) return &e->chain[0];
+  return NULL;
+}
+
+int64_t jc_keystore_trusted_certs(int64_t o) {
+  JcKeyStore *ks = ks_of(o);
+  int count = 0;
+  for (int i = 0; i < ks->count; i++) {
+    const CertBlob *c = ks_entry_cert(&ks->entries[i]);
+    if (c == NULL || c->len == 0) continue;
+    int dup = 0;
+    for (int j = 0; j < i && !dup; j++) {
+      const CertBlob *prev = ks_entry_cert(&ks->entries[j]);
+      if (prev != NULL && prev->len == c->len && memcmp(prev->der, c->der, c->len) == 0) dup = 1;
+    }
+    if (!dup) count++;
+  }
+  jc_class *arrk = jc_class_for_name("[Ljava/security/cert/X509Certificate;");
+  jc_array *a = (jc_array *)jc_newarray(arrk, count, 8);
+  int out = 0;
+  for (int i = 0; i < ks->count; i++) {
+    const CertBlob *c = ks_entry_cert(&ks->entries[i]);
+    if (c == NULL || c->len == 0) continue;
+    int dup = 0;
+    for (int j = 0; j < i && !dup; j++) {
+      const CertBlob *prev = ks_entry_cert(&ks->entries[j]);
+      if (prev != NULL && prev->len == c->len && memcmp(prev->der, c->der, c->len) == 0) dup = 1;
+    }
+    if (dup) continue;
+    *(int64_t *)(a->data + (size_t)out * 8) = jc_x509_from_der(c->der, c->len);
+    out++;
+  }
+  return (int64_t)(intptr_t)a;
+}
+
+int32_t jc_keystore_trusts_cert(int64_t o, int64_t certObj) {
+  JcKeyStore *ks = ks_of(o);
+  size_t clen = 0;
+  const uint8_t *cder = jc_x509_der(certObj, &clen);
+  for (int i = 0; i < ks->count; i++) {
+    const CertBlob *c = ks_entry_cert(&ks->entries[i]);
+    if (c != NULL && c->len == clen && memcmp(c->der, cder, clen) == 0) return 1;
+  }
+  int64_t issuer = jc_x509_getIssuerX500(certObj);
+  for (int i = 0; i < ks->count; i++) {
+    const CertBlob *c = ks_entry_cert(&ks->entries[i]);
+    if (c == NULL || c->len == 0) continue;
+    int64_t anchor = jc_x509_from_der(c->der, c->len);
+    int64_t subject = jc_x509_getSubjectX500(anchor);
+    if (jc_x500_equals(issuer, subject) &&
+        jc_x509_verify_signature(certObj, jc_x509_pubkey_obj(anchor))) return 1;
+  }
+  return 0;
+}

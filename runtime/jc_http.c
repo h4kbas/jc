@@ -1411,6 +1411,26 @@ static void conn_local_load(jc_conn *c) {
     *slash = '\0';
     char *module = path;
     char *entryPath = slash + 1;
+    if (strcmp(module, "jc-data") == 0) {
+      const char *bdata = NULL;
+      int32_t blen = jc_security_builtin_resource(entryPath, &bdata);
+      if (blen < 0) {
+        throw_named("java/io/FileNotFoundException", entryPath);
+        return;
+      }
+      jc_array *arr = (jc_array *)jc_newarray(jc_class_for_name("[B"), blen, 1);
+      if (blen > 0) memcpy(arr->data, bdata, (size_t)blen);
+      c->body = (int64_t)(intptr_t)arr;
+      c->localLength = blen;
+      c->localContentType = local_content_type(entryPath);
+      char num[32];
+      snprintf(num, sizeof num, "%d", blen);
+      local_add_header(c, "content-length", num);
+      local_add_header(c, "content-type", to_utf8(c->localContentType));
+      c->connected = 1;
+      c->responseRead = 1;
+      return;
+    }
     char jmod[1024];
     if (!jmod_path_for(module, jmod, sizeof jmod)) {
       throw_named("java/io/FileNotFoundException", module);

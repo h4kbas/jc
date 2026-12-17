@@ -23,12 +23,20 @@ type proxyMethod struct {
 	index  int
 }
 
+type proxyCandidate struct {
+	iface  *ClassInfo
+	name   string
+	desc   string
+	access uint16
+}
+
 // buildProxyClass creates jc/Proxy when the world contains any interface with
 // methods. Its methods dispatch to the InvocationHandler in field 0.
 func (w *World) buildProxyClass() {
 	seen := map[string]bool{}
 	var ifaces []*ClassInfo
 	var methods []*proxyMethod
+	var candidates []proxyCandidate
 	for _, name := range w.Order {
 		ci := w.Classes[name]
 		if !ci.IsIface {
@@ -47,6 +55,7 @@ func (w *World) buildProxyClass() {
 					name, desc string
 					access     uint16
 				}{m.Name, m.Descriptor, m.AccessFlags})
+				candidates = append(candidates, proxyCandidate{iface: ci, name: m.Name, desc: m.Descriptor, access: m.AccessFlags})
 			}
 		} else {
 			keys := make([]string, 0, len(ci.Methods))
@@ -59,6 +68,8 @@ func (w *World) buildProxyClass() {
 					name, desc string
 					access     uint16
 				}{ci.Methods[key].Name, ci.Methods[key].Desc, classfile.AccPublic | classfile.AccAbstract})
+				candidates = append(candidates, proxyCandidate{iface: ci, name: ci.Methods[key].Name,
+					desc: ci.Methods[key].Desc, access: classfile.AccPublic | classfile.AccAbstract})
 			}
 		}
 		if len(declared) == 0 {
@@ -84,6 +95,7 @@ func (w *World) buildProxyClass() {
 	if len(ifaces) == 0 {
 		return
 	}
+	w.ProxyCandidates = append([]proxyCandidate(nil), candidates...)
 	obj := w.mustClass("java/lang/Object")
 	// Proxy dispatch also covers the Object methods, matching the JDK proxy
 	// contract (toString/hashCode/equals are forwarded to the handler).
@@ -108,12 +120,12 @@ func (w *World) buildProxyClass() {
 	}
 	pc := &ClassInfo{
 		Name: "jc/Proxy", Synthetic: true, Sup: obj, Ifaces: ifaces,
-		SynFields: []SynField{{Name: "handler", Desc: "J"}},
-		Fields:    map[string]int{"handler J": objectHeaderSize},
+		SynFields: []SynField{{Name: "handler", Desc: "J"}, {Name: "ifaces", Desc: "J"}},
+		Fields:    map[string]int{"handler J": objectHeaderSize, "ifaces J": objectHeaderSize + 8},
 		Statics:   map[string]*StaticField{},
 		Methods:   map[string]*MethodInfo{},
 		Slots:     map[string]int{},
-		Size:      objectHeaderSize + 8,
+		Size:      objectHeaderSize + 16,
 	}
 	for i, pm := range methods {
 		pm.sym = fmt.Sprintf("PXM_%d", i)
@@ -169,8 +181,9 @@ func (w *World) emitProxyBody(m *llvm.Module, pm *proxyMethod) error {
 		p := b.GEP1("i8", argsArr, fmt.Sprint(arrayHeaderSize+i*8))
 		l.storeVal(p, v)
 	}
-	meth := l.callRet("i64", "jc_proxy_method_at", llvm.Arg{Type: "i32", Val: fmt.Sprint(pm.index)})
 	self := l.asObj("%a0")
+	meth := l.callRet("i64", "jc_proxy_method_at", llvm.Arg{Type: "i64", Val: "%a0"},
+		llvm.Arg{Type: "i32", Val: fmt.Sprint(pm.index)})
 	h := l.loadVal(b.GEP1("i8", self, "8"))
 	hclass := b.Load("ptr", l.asObj(h))
 	iface := w.mustClass("java/lang/reflect/InvocationHandler")
@@ -212,4 +225,26 @@ func (w *World) EmitProxyTable(m *llvm.Module) (string, int) {
 	sb.WriteString("]")
 	m.AddGlobal(sb.String())
 	return "@jc_proxy_methods", len(w.ProxyMethods)
+}
+
+// EmitProxyCandidates emits metadata for every interface method declaration in
+// the world. The runtime selects the reflective Method from the interfaces
+// actually requested by Proxy.newProxyInstance.
+func (w *World) EmitProxyCandidates(m *llvm.Module) (string, int) {
+	if len(w.ProxyCandidates) == 0 {
+		return "", 0
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "@jc_proxy_candidates = internal global [%d x %%jc_proxy_method] [", len(w.ProxyCandidates))
+	for i, c := range w.ProxyCandidates {
+		if i > 0 {
+			sb.WriteString(", ")
+		}
+		ps, _ := splitDescriptorMethod(c.desc)
+		fmt.Fprintf(&sb, "%%jc_proxy_method { ptr @%s, ptr @raw.%d, ptr @raw.%d, i32 %d, i32 %d }",
+			classSym(c.iface.Name), w.RawID(c.name), w.RawID(c.desc), c.access|classfile.AccPublic, len(ps)+1)
+	}
+	sb.WriteString("]")
+	m.AddGlobal(sb.String())
+	return "@jc_proxy_candidates", len(w.ProxyCandidates)
 }

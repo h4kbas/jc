@@ -245,6 +245,7 @@ func init() {
 		"java/security/CodeSource":           {Name: "java/security/CodeSource", Super: "java/lang/Object", Size: 16},
 		"java/security/cert/Certificate":     {Name: "java/security/cert/Certificate", Super: "java/lang/Object", Size: 16},
 		"java/security/cert/X509Certificate": {Name: "java/security/cert/X509Certificate", Super: "java/security/cert/Certificate", Size: 16},
+		"java/security/CodeSigner":           {Name: "java/security/CodeSigner", Super: "java/lang/Object", Size: 16},
 		"java/security/Principal": {Name: "java/security/Principal", Super: "java/lang/Object", Size: 8, IsIface: true,
 			Methods: [][2]string{{"getName", "()Ljava/lang/String;"}}},
 		"javax/security/auth/x500/X500Principal": {Name: "javax/security/auth/x500/X500Principal", Super: "java/lang/Object", Size: 16},
@@ -277,17 +278,28 @@ func init() {
 		"java/util/HashSet":                                           {Name: "java/util/HashSet", Super: "java/lang/Object", Size: 16},
 		"java/io/RandomAccessFile":                                    {Name: "java/io/RandomAccessFile", Super: "java/lang/Object", Size: 16},
 		"java/nio/channels/FileChannel":                               {Name: "java/nio/channels/FileChannel", Super: "java/lang/Object", Size: 16},
-		"jc/MemChannel":                                               {Name: "jc/MemChannel", Super: "java/lang/Object", Size: 16},
-		"java/nio/channels/ClosedChannelException":                    {Name: "java/nio/channels/ClosedChannelException", Super: "java/io/IOException", Size: 24},
-		"java/nio/file/FileVisitResult":                               {Name: "java/nio/file/FileVisitResult", Super: "java/lang/Object", Size: 16},
-		"java/nio/file/FileSystem":                                    {Name: "java/nio/file/FileSystem", Super: "java/lang/Object", Size: 24},
-		"java/nio/file/FileSystems":                                   {Name: "java/nio/file/FileSystems", Super: "java/lang/Object", Size: 8},
-		"java/nio/file/FileStore":                                     {Name: "java/nio/file/FileStore", Super: "java/lang/Object", Size: 32},
-		"java/nio/file/spi/FileSystemProvider":                        {Name: "java/nio/file/spi/FileSystemProvider", Super: "java/lang/Object", Size: 24},
-		"jdk/nio/zipfs/ZipFileSystemProvider":                         {Name: "jdk/nio/zipfs/ZipFileSystemProvider", Super: "java/nio/file/spi/FileSystemProvider", Size: 24},
-		"jdk/nio/zipfs/ZipFileSystem":                                 {Name: "jdk/nio/zipfs/ZipFileSystem", Super: "java/nio/file/FileSystem", Size: 24},
-		"jdk/nio/zipfs/ZipPath":                                       {Name: "jdk/nio/zipfs/ZipPath", Super: "java/nio/file/Path", Size: 24},
-		"java/nio/file/DirectoryStream":                               {Name: "java/nio/file/DirectoryStream", Super: "java/lang/Object", Size: 16},
+		"java/nio/MappedByteBuffer":                                   {Name: "java/nio/MappedByteBuffer", Super: "java/nio/ByteBuffer", Size: 16},
+		"java/nio/channels/FileLock":                                  {Name: "java/nio/channels/FileLock", Super: "java/lang/Object", Size: 16},
+		"java/nio/channels/FileChannel$MapMode":                       {Name: "java/nio/channels/FileChannel$MapMode", Super: "java/lang/Object", Size: 16},
+		"java/nio/channels/OverlappingFileLockException":              {Name: "java/nio/channels/OverlappingFileLockException", Super: "java/lang/IllegalStateException", Size: 24},
+		"java/util/Timer":                                             {Name: "java/util/Timer", Super: "java/lang/Object", Size: 16},
+		"java/util/TimerTask":                                         {Name: "java/util/TimerTask", Super: "java/lang/Object", Size: 16},
+		"sun/misc/Signal":                                             {Name: "sun/misc/Signal", Super: "java/lang/Object", Size: 24},
+		"sun/misc/SignalHandler": {Name: "sun/misc/SignalHandler", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"handle", "(Lsun/misc/Signal;)V"}}},
+		"jc/SignalDefaultHandler":                       {Name: "jc/SignalDefaultHandler", Super: "java/lang/Object", Size: 8},
+		"jc/MemChannel":                                 {Name: "jc/MemChannel", Super: "java/lang/Object", Size: 16},
+		"java/nio/channels/ClosedChannelException":      {Name: "java/nio/channels/ClosedChannelException", Super: "java/io/IOException", Size: 24},
+		"java/nio/channels/NonWritableChannelException": {Name: "java/nio/channels/NonWritableChannelException", Super: "java/lang/IllegalStateException", Size: 24},
+		"java/nio/file/FileVisitResult":                 {Name: "java/nio/file/FileVisitResult", Super: "java/lang/Object", Size: 16},
+		"java/nio/file/FileSystem":                      {Name: "java/nio/file/FileSystem", Super: "java/lang/Object", Size: 24},
+		"java/nio/file/FileSystems":                     {Name: "java/nio/file/FileSystems", Super: "java/lang/Object", Size: 8},
+		"java/nio/file/FileStore":                       {Name: "java/nio/file/FileStore", Super: "java/lang/Object", Size: 32},
+		"java/nio/file/spi/FileSystemProvider":          {Name: "java/nio/file/spi/FileSystemProvider", Super: "java/lang/Object", Size: 24},
+		"jdk/nio/zipfs/ZipFileSystemProvider":           {Name: "jdk/nio/zipfs/ZipFileSystemProvider", Super: "java/nio/file/spi/FileSystemProvider", Size: 24},
+		"jdk/nio/zipfs/ZipFileSystem":                   {Name: "jdk/nio/zipfs/ZipFileSystem", Super: "java/nio/file/FileSystem", Size: 24},
+		"jdk/nio/zipfs/ZipPath":                         {Name: "jdk/nio/zipfs/ZipPath", Super: "java/nio/file/Path", Size: 24},
+		"java/nio/file/DirectoryStream":                 {Name: "java/nio/file/DirectoryStream", Super: "java/lang/Object", Size: 16},
 		"java/nio/file/DirectoryStream$Filter": {Name: "java/nio/file/DirectoryStream$Filter", Super: "java/lang/Object", IsIface: true,
 			Methods: [][2]string{{"accept", "(Ljava/lang/Object;)Z"}}},
 		"java/nio/file/AccessMode":                         {Name: "java/nio/file/AccessMode", Super: "java/lang/Enum", Size: 24},
@@ -1180,6 +1192,16 @@ func staticFieldIntrinsic(owner, name string) (kind string, ok bool) {
 		return "bo_0", true
 	case "java/nio/ByteOrder.LITTLE_ENDIAN":
 		return "bo_1", true
+	case "java/nio/channels/FileChannel$MapMode.READ_ONLY":
+		return "mapmode_0", true
+	case "java/nio/channels/FileChannel$MapMode.READ_WRITE":
+		return "mapmode_1", true
+	case "java/nio/channels/FileChannel$MapMode.PRIVATE":
+		return "mapmode_2", true
+	case "sun/misc/SignalHandler.SIG_DFL":
+		return "sig_dfl", true
+	case "sun/misc/SignalHandler.SIG_IGN":
+		return "sig_ign", true
 	case "java/util/concurrent/TimeUnit.NANOSECONDS":
 		return "tu_0", true
 	case "java/util/concurrent/TimeUnit.MICROSECONDS":
@@ -4062,6 +4084,9 @@ func buildIntrinsics() map[string]*Intrinsic {
 		add(ze, "setExtra", "([B)V", &Intrinsic{Sym: "jc_zent_setExtra", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
 		add(ze, "getExtra", "()[B", &Intrinsic{Sym: "jc_zent_getExtra", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	}
+	add("java/util/jar/JarEntry", "getAttributes", "()Ljava/util/jar/Attributes;", &Intrinsic{Sym: "jc_zent_getAttributes", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/util/jar/Attributes"}})
+	add("java/util/jar/JarEntry", "getCertificates", "()[Ljava/security/cert/Certificate;", &Intrinsic{Sym: "jc_zent_getCertificates", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/security/cert/Certificate"}})
+	add("java/util/jar/JarEntry", "getCodeSigners", "()[Ljava/security/CodeSigner;", &Intrinsic{Sym: "jc_zent_getCodeSigners", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/security/CodeSigner"}})
 	add("java/util/zip/ZipOutputStream", "<init>", "(Ljava/io/OutputStream;)V", &Intrinsic{Sym: "jc_zipout_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: zipArcReq})
 	add("java/util/jar/JarOutputStream", "<init>", "(Ljava/io/OutputStream;)V", &Intrinsic{Sym: "jc_jarout_init", Ret: "void", Params: []string{"i64", "i64", "i64"}, Extra: []string{"i64 0"}, Instance: true, Requires: zipArcReq})
 	add("java/util/jar/JarOutputStream", "<init>", "(Ljava/io/OutputStream;Ljava/util/jar/Manifest;)V", &Intrinsic{Sym: "jc_jarout_init", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: zipArcReq})
@@ -4080,6 +4105,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 		add(zo, "close", "()V", &Intrinsic{Sym: "jc_zipout_close", Ret: "void", Params: []string{"i64"}, Instance: true})
 		add(zo, "setLevel", "(I)V", &Intrinsic{Sym: "jc_zipout_set_level", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
 		add(zo, "setMethod", "(I)V", &Intrinsic{Sym: "jc_zipout_set_method", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
+		add(zo, "setComment", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_zipout_setComment", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
 	}
 	add("java/util/zip/ZipInputStream", "<init>", "(Ljava/io/InputStream;)V", &Intrinsic{Sym: "jc_zipin_init", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: zipArcReq})
 	add("java/util/jar/JarInputStream", "<init>", "(Ljava/io/InputStream;)V", &Intrinsic{Sym: "jc_jarin_init", Ret: "i64", Params: []string{"i64", "i64", "i32"}, Extra: []string{"i32 0"}, Instance: true, Requires: zipArcReq})
@@ -4118,8 +4144,17 @@ func buildIntrinsics() map[string]*Intrinsic {
 		add(zf, "getEntry", "(Ljava/lang/String;)Ljava/util/zip/ZipEntry;", &Intrinsic{Sym: "jc_zipfile_getEntry", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
 		add(zf, "getInputStream", "(Ljava/util/zip/ZipEntry;)Ljava/io/InputStream;", &Intrinsic{Sym: "jc_zipfile_getInputStream", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
 		add(zf, "entries", "()Ljava/util/Enumeration;", &Intrinsic{Sym: "jc_zipfile_entries", Ret: "i64", Params: []string{"i64"}, Instance: true})
+		add(zf, "getComment", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_zipfile_getComment", Ret: "i64", Params: []string{"i64"}, Instance: true})
 		add(zf, "close", "()V", &Intrinsic{Sym: "jc_zipfile_close", Ret: "void", Params: []string{"i64"}, Instance: true})
 	}
+	add("java/util/zip/ZipFile", "<init>", "(Ljava/io/File;I)V", &Intrinsic{Sym: "jc_zipfile_init_file_mode", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: zipFileReq})
+	add("java/util/zip/ZipFile", "<init>", "(Ljava/io/File;ILjava/nio/charset/Charset;)V", &Intrinsic{Sym: "jc_zipfile_init_file_mode_cs", Ret: "void", Params: []string{"i64", "i64", "i32", "i64"}, Instance: true, Requires: append(append([]string{}, zipFileReq...), "java/nio/charset/Charset")})
+	add("java/util/zip/ZipFile", "<init>", "(Ljava/io/File;Ljava/nio/charset/Charset;)V", &Intrinsic{Sym: "jc_zipfile_init_file_cs", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: append(append([]string{}, zipFileReq...), "java/nio/charset/Charset")})
+	add("java/util/zip/ZipFile", "<init>", "(Ljava/lang/String;Ljava/nio/charset/Charset;)V", &Intrinsic{Sym: "jc_zipfile_init_name_cs", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: append(append([]string{}, zipFileReq...), "java/nio/charset/Charset")})
+	add("java/util/jar/JarFile", "<init>", "(Ljava/lang/String;Z)V", &Intrinsic{Sym: "jc_jarfile_init_name_flag", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: zipFileReq})
+	add("java/util/jar/JarFile", "<init>", "(Ljava/io/File;Z)V", &Intrinsic{Sym: "jc_jarfile_init_file_flag", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: zipFileReq})
+	add("java/util/jar/JarFile", "<init>", "(Ljava/io/File;ZI)V", &Intrinsic{Sym: "jc_jarfile_init_file_flag_mode", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true, Requires: zipFileReq})
+	add("java/util/jar/JarFile", "<init>", "(Ljava/lang/String;Ljava/nio/charset/Charset;)V", &Intrinsic{Sym: "jc_jarfile_init_name_cs", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: append(append([]string{}, zipFileReq...), "java/nio/charset/Charset")})
 	add("java/util/jar/JarFile", "getJarEntry", "(Ljava/lang/String;)Ljava/util/jar/JarEntry;", &Intrinsic{Sym: "jc_jarfile_getJarEntry", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: zipFileReq})
 	add("java/util/jar/JarFile", "getManifest", "()Ljava/util/jar/Manifest;", &Intrinsic{Sym: "jc_jarfile_getManifest", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: zipFileReq})
 	add("java/util/Enumeration", "hasMoreElements", "()Z", &Intrinsic{Sym: "jc_enum_hasMore", Ret: "i32", Params: []string{"i64"}, Instance: true})
@@ -4127,7 +4162,8 @@ func buildIntrinsics() map[string]*Intrinsic {
 
 	// java.util.jar Manifest/Attributes.
 	jarReq := []string{"java/util/jar/Manifest", "java/util/jar/Attributes", "java/util/jar/Attributes$Name",
-		"java/io/InputStream", "java/io/OutputStream", "java/io/IOException", "java/util/HashMap", "java/util/Map"}
+		"java/io/InputStream", "java/io/OutputStream", "java/io/IOException", "java/util/HashMap", "java/util/Map",
+		"java/util/Set", "java/util/Collection", "java/util/Map$Entry", "java/util/Iterator", "java/lang/Boolean"}
 	add("java/util/jar/Manifest", "<init>", "()V", &Intrinsic{Sym: "jc_manifest_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: jarReq})
 	add("java/util/jar/Manifest", "<init>", "(Ljava/io/InputStream;)V", &Intrinsic{Sym: "jc_manifest_init_stream", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: jarReq})
 	add("java/util/jar/Manifest", "<init>", "(Ljava/util/jar/Manifest;)V", &Intrinsic{Sym: "jc_manifest_init_manifest", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: jarReq})
@@ -4138,10 +4174,12 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/util/jar/Manifest", "clear", "()V", &Intrinsic{Sym: "jc_manifest_clear", Ret: "void", Params: []string{"i64"}, Instance: true})
 	add("java/util/jar/Manifest", "getAttributes", "(Ljava/lang/String;)Ljava/util/jar/Attributes;", &Intrinsic{Sym: "jc_manifest_getAttributes", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/util/jar/Manifest", "clone", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_manifest_clone", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/jar/Manifest", "equals", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_manifest_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/jar/Manifest", "hashCode", "()I", &Intrinsic{Sym: "jc_manifest_hashCode", Ret: "i32", Params: []string{"i64"}, Instance: true})
 	add("java/util/jar/Attributes", "<init>", "()V", &Intrinsic{Sym: "jc_jattrs_init", Ret: "void", Params: []string{"i64"}, Instance: true})
 	add("java/util/jar/Attributes", "<init>", "(I)V", &Intrinsic{Sym: "jc_jattrs_init_cap", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
 	add("java/util/jar/Attributes", "<init>", "(Ljava/util/jar/Attributes;)V", &Intrinsic{Sym: "jc_jattrs_init_copy", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
-	add("java/util/jar/Attributes", "getValue", "(Ljava/lang/String;)Ljava/lang/String;", &Intrinsic{Sym: "jc_jattrs_getValue", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/jar/Attributes", "getValue", "(Ljava/lang/String;)Ljava/lang/String;", &Intrinsic{Sym: "jc_jattrs_getValue_str", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/util/jar/Attributes", "getValue", "(Ljava/util/jar/Attributes$Name;)Ljava/lang/String;", &Intrinsic{Sym: "jc_jattrs_getValue", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/util/jar/Attributes", "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_jattrs_put", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true})
 	add("java/util/jar/Attributes", "putValue", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", &Intrinsic{Sym: "jc_jattrs_putValue", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true})
@@ -4152,6 +4190,14 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/util/jar/Attributes", "isEmpty", "()Z", &Intrinsic{Sym: "jc_jattrs_isEmpty", Ret: "i32", Params: []string{"i64"}, Instance: true})
 	add("java/util/jar/Attributes", "clear", "()V", &Intrinsic{Sym: "jc_jattrs_clear", Ret: "void", Params: []string{"i64"}, Instance: true})
 	add("java/util/jar/Attributes", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_jattrs_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/jar/Attributes", "containsValue", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_jattrs_containsValue", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/jar/Attributes", "putAll", "(Ljava/util/Map;)V", &Intrinsic{Sym: "jc_jattrs_putAll", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/jar/Attributes", "keySet", "()Ljava/util/Set;", &Intrinsic{Sym: "jc_jattrs_keySet", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/jar/Attributes", "values", "()Ljava/util/Collection;", &Intrinsic{Sym: "jc_jattrs_values", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/jar/Attributes", "entrySet", "()Ljava/util/Set;", &Intrinsic{Sym: "jc_jattrs_entrySet", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/jar/Attributes", "equals", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_jattrs_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/jar/Attributes", "hashCode", "()I", &Intrinsic{Sym: "jc_jattrs_hashCode", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/jar/Attributes", "clone", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_jattrs_clone", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("java/util/jar/Attributes$Name", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_jattr_name_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/util/jar/Attributes$Name", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_jattr_name_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("java/util/jar/Attributes$Name", "equals", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_jattr_name_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
@@ -4159,7 +4205,9 @@ func buildIntrinsics() map[string]*Intrinsic {
 	for i, nm := range []string{"MANIFEST_VERSION", "MAIN_CLASS", "SIGNATURE_VERSION", "CLASS_PATH",
 		"IMPLEMENTATION_TITLE", "IMPLEMENTATION_VERSION", "IMPLEMENTATION_VENDOR",
 		"SPECIFICATION_TITLE", "SPECIFICATION_VERSION", "SPECIFICATION_VENDOR", "SEALED",
-		"CONTENT_TYPE", "CREATED_BY", "BUILT_BY", "AUTOMATIC_MODULE_NAME", "MULTI_RELEASE"} {
+		"CONTENT_TYPE", "CREATED_BY", "BUILT_BY", "AUTOMATIC_MODULE_NAME", "MULTI_RELEASE",
+		"EXTENSION_LIST", "EXTENSION_NAME", "EXTENSION_INSTALLATION",
+		"IMPLEMENTATION_VENDOR_ID", "IMPLEMENTATION_URL"} {
 		staticKinds["java/util/jar/Attributes$Name."+nm] = fmt.Sprintf("an_%d", i)
 	}
 
@@ -4533,7 +4581,11 @@ func buildIntrinsics() map[string]*Intrinsic {
 
 	rafReq := []string{"java/io/RandomAccessFile", "java/nio/channels/FileChannel", "java/io/File",
 		"java/io/FileNotFoundException", "java/io/EOFException", "java/io/IOException",
-		"java/nio/ByteBuffer"}
+		"java/nio/ByteBuffer", "java/nio/MappedByteBuffer", "java/nio/channels/FileLock",
+		"java/nio/channels/FileChannel$MapMode", "java/nio/channels/OverlappingFileLockException",
+		"java/nio/channels/NonWritableChannelException",
+		"java/lang/IllegalArgumentException", "java/lang/IllegalStateException",
+		"java/nio/ReadOnlyBufferException"}
 	add("java/io/RandomAccessFile", "<init>", "(Ljava/lang/String;Ljava/lang/String;)V",
 		&Intrinsic{Sym: "jc_raf_init", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: rafReq})
 	add("java/io/RandomAccessFile", "<init>", "(Ljava/io/File;Ljava/lang/String;)V",
@@ -4560,9 +4612,73 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/nio/channels/FileChannel", "position", "()J", &Intrinsic{Sym: "jc_fc_position", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("java/nio/channels/FileChannel", "position", "(J)Ljava/nio/channels/FileChannel;", &Intrinsic{Sym: "jc_fc_position_set", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/nio/channels/FileChannel", "truncate", "(J)Ljava/nio/channels/FileChannel;", &Intrinsic{Sym: "jc_fc_truncate", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
-	add("java/nio/channels/FileChannel", "force", "()V", &Intrinsic{Sym: "jc_fc_force", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/nio/channels/FileChannel", "force", "()V", &Intrinsic{Sym: "jc_fc_force", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Extra: []string{"i32 0"}})
 	add("java/nio/channels/FileChannel", "force", "(Z)V", &Intrinsic{Sym: "jc_fc_force", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
 	add("java/nio/channels/FileChannel", "close", "()V", &Intrinsic{Sym: "jc_fc_close", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/nio/channels/FileChannel", "map", "(Ljava/nio/channels/FileChannel$MapMode;JJ)Ljava/nio/MappedByteBuffer;",
+		&Intrinsic{Sym: "jc_fc_map", Ret: "i64", Params: []string{"i64", "i64", "i64", "i64"}, Instance: true, Requires: rafReq})
+	add("java/nio/channels/FileChannel", "lock", "()Ljava/nio/channels/FileLock;",
+		&Intrinsic{Sym: "jc_fc_lock", Ret: "i64", Params: []string{"i64", "i64", "i64", "i32", "i32"}, Extra: []string{"i64 0", "i64 9223372036854775807", "i32 0", "i32 0"}, Instance: true, Requires: rafReq})
+	add("java/nio/channels/FileChannel", "lock", "(JJZ)Ljava/nio/channels/FileLock;",
+		&Intrinsic{Sym: "jc_fc_lock", Ret: "i64", Params: []string{"i64", "i64", "i64", "i32", "i32"}, Extra: []string{"i32 0"}, Instance: true, Requires: rafReq})
+	add("java/nio/channels/FileChannel", "tryLock", "()Ljava/nio/channels/FileLock;",
+		&Intrinsic{Sym: "jc_fc_lock", Ret: "i64", Params: []string{"i64", "i64", "i64", "i32", "i32"}, Extra: []string{"i64 0", "i64 9223372036854775807", "i32 0", "i32 1"}, Instance: true, Requires: rafReq})
+	add("java/nio/channels/FileChannel", "tryLock", "(JJZ)Ljava/nio/channels/FileLock;",
+		&Intrinsic{Sym: "jc_fc_lock", Ret: "i64", Params: []string{"i64", "i64", "i64", "i32", "i32"}, Extra: []string{"i32 1"}, Instance: true, Requires: rafReq})
+	add("java/nio/channels/FileLock", "release", "()V", &Intrinsic{Sym: "jc_filelock_release", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: rafReq})
+	add("java/nio/channels/FileLock", "isValid", "()Z", &Intrinsic{Sym: "jc_filelock_isValid", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: rafReq})
+	add("java/nio/channels/FileLock", "isShared", "()Z", &Intrinsic{Sym: "jc_filelock_isShared", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: rafReq})
+	add("java/nio/channels/FileLock", "isExclusive", "()Z", &Intrinsic{Sym: "jc_filelock_isExclusive", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: rafReq})
+	add("java/nio/channels/FileLock", "position", "()J", &Intrinsic{Sym: "jc_filelock_position", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: rafReq})
+	add("java/nio/channels/FileLock", "size", "()J", &Intrinsic{Sym: "jc_filelock_size", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: rafReq})
+	add("java/nio/channels/FileLock", "channel", "()Ljava/nio/channels/FileChannel;", &Intrinsic{Sym: "jc_filelock_channel", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: rafReq})
+	add("java/nio/channels/FileChannel$MapMode", "name", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_mapmode_name", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: rafReq})
+	add("java/nio/channels/FileChannel$MapMode", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_mapmode_name", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: rafReq})
+
+	// java.util.Timer / TimerTask and sun.misc.Signal.
+	timerReq := []string{"java/util/Timer", "java/util/TimerTask", "java/util/Date",
+		"java/lang/IllegalArgumentException", "java/lang/IllegalStateException"}
+	add("java/util/Timer", "<init>", "()V", &Intrinsic{Sym: "jc_jtimer_init", Ret: "void", Params: []string{"i64", "i32"}, Extra: []string{"i32 0"}, Instance: true, Requires: timerReq})
+	add("java/util/Timer", "<init>", "(Z)V", &Intrinsic{Sym: "jc_jtimer_init", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Requires: timerReq})
+	add("java/util/Timer", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_jtimer_init", Ret: "void", Params: []string{"i64", "i32"}, Extra: []string{"i32 0"}, Instance: true, Requires: timerReq})
+	add("java/util/Timer", "<init>", "(Ljava/lang/String;Z)V", &Intrinsic{Sym: "jc_jtimer_init", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Requires: timerReq})
+	// schedule(TimerTask, long delay)
+	add("java/util/Timer", "schedule", "(Ljava/util/TimerTask;J)V",
+		&Intrinsic{Sym: "jc_jtimer_schedule", Ret: "void", Params: []string{"i64", "i64", "i64", "i64", "i32"},
+			Extra: []string{"i64 0", "i32 0"}, Instance: true, Requires: timerReq})
+	add("java/util/Timer", "schedule", "(Ljava/util/TimerTask;JJ)V",
+		&Intrinsic{Sym: "jc_jtimer_schedule", Ret: "void", Params: []string{"i64", "i64", "i64", "i64", "i32"},
+			Extra: []string{"i32 0"}, Instance: true, Requires: timerReq})
+	add("java/util/Timer", "scheduleAtFixedRate", "(Ljava/util/TimerTask;JJ)V",
+		&Intrinsic{Sym: "jc_jtimer_schedule", Ret: "void", Params: []string{"i64", "i64", "i64", "i64", "i32"},
+			Extra: []string{"i32 1"}, Instance: true, Requires: timerReq})
+	add("java/util/Timer", "schedule", "(Ljava/util/TimerTask;Ljava/util/Date;)V",
+		&Intrinsic{Sym: "jc_jtimer_schedule_at", Ret: "void", Params: []string{"i64", "i64", "i64", "i64", "i32"},
+			Extra: []string{"i64 0", "i32 0"}, Instance: true, Requires: timerReq})
+	add("java/util/Timer", "schedule", "(Ljava/util/TimerTask;Ljava/util/Date;J)V",
+		&Intrinsic{Sym: "jc_jtimer_schedule_at", Ret: "void", Params: []string{"i64", "i64", "i64", "i64", "i32"},
+			Extra: []string{"i32 0"}, Instance: true, Requires: timerReq})
+	add("java/util/Timer", "scheduleAtFixedRate", "(Ljava/util/TimerTask;Ljava/util/Date;J)V",
+		&Intrinsic{Sym: "jc_jtimer_schedule_at", Ret: "void", Params: []string{"i64", "i64", "i64", "i64", "i32"},
+			Extra: []string{"i32 1"}, Instance: true, Requires: timerReq})
+	add("java/util/Timer", "cancel", "()V", &Intrinsic{Sym: "jc_jtimer_cancel", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: timerReq})
+	add("java/util/Timer", "purge", "()I", &Intrinsic{Sym: "jc_jtimer_purge", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: timerReq})
+	add("java/util/TimerTask", "<init>", "()V", &Intrinsic{Sym: "jc_timertask_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: timerReq})
+	add("java/util/TimerTask", "cancel", "()Z", &Intrinsic{Sym: "jc_timertask_cancel", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: timerReq})
+	add("java/util/TimerTask", "scheduledExecutionTime", "()J", &Intrinsic{Sym: "jc_timertask_scheduledExecutionTime", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: timerReq})
+
+	sigReq := []string{"sun/misc/Signal", "sun/misc/SignalHandler", "jc/SignalDefaultHandler",
+		"java/lang/IllegalArgumentException"}
+	add("sun/misc/Signal", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_sun_signal_new_name", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: sigReq})
+	add("sun/misc/Signal", "<init>", "(I)V", &Intrinsic{Sym: "jc_sun_signal_new_number", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Requires: sigReq})
+	add("sun/misc/Signal", "getName", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_sun_signal_getName", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: sigReq})
+	add("sun/misc/Signal", "getNumber", "()I", &Intrinsic{Sym: "jc_sun_signal_getNumber", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: sigReq})
+	add("sun/misc/Signal", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_sun_signal_toString", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: sigReq})
+	add("sun/misc/Signal", "handle", "(Lsun/misc/Signal;Lsun/misc/SignalHandler;)Lsun/misc/SignalHandler;", &Intrinsic{Sym: "jc_sun_signal_handle", Ret: "i64", Params: []string{"i64", "i64"}, Requires: sigReq})
+	add("sun/misc/Signal", "raise", "(Lsun/misc/Signal;)V", &Intrinsic{Sym: "jc_sun_signal_raise", Ret: "void", Params: []string{"i64"}, Requires: sigReq})
+	add("sun/misc/Signal", "equals", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_sun_signal_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: sigReq})
+	add("sun/misc/Signal", "hashCode", "()I", &Intrinsic{Sym: "jc_sun_signal_hashCode", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: sigReq})
+	add("jc/SignalDefaultHandler", "handle", "(Lsun/misc/Signal;)V", &Intrinsic{Sym: "jc_sun_signal_default_handle", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: sigReq})
 	for _, owner := range []string{"java/nio/channels/SeekableByteChannel", "java/nio/channels/ReadableByteChannel"} {
 		add(owner, "read", "(Ljava/nio/ByteBuffer;)I", &Intrinsic{Sym: "jc_sbc_read", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: nioReq})
 	}
@@ -4772,19 +4888,46 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/nio/ByteBuffer", "get", "([B)Ljava/nio/ByteBuffer;", &Intrinsic{Sym: "jc_bb_get_bytes", Ret: "i64", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true, Extra: []string{"i32 0", "i32 -1"}, Requires: nioReq})
 	bb("get", "([BII)Ljava/nio/ByteBuffer;", "jc_bb_get_bytes", "i64", "i64", "i32", "i32")
 	bb("put", "(B)Ljava/nio/ByteBuffer;", "jc_bb_put_byte", "i64", "i32")
+	bb("put", "(IB)Ljava/nio/ByteBuffer;", "jc_bb_put_index", "i64", "i32", "i32")
 	add("java/nio/ByteBuffer", "put", "([B)Ljava/nio/ByteBuffer;", &Intrinsic{Sym: "jc_bb_put_bytes", Ret: "i64", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true, Extra: []string{"i32 0", "i32 -1"}, Requires: nioReq})
 	bb("put", "([BII)Ljava/nio/ByteBuffer;", "jc_bb_put_bytes", "i64", "i64", "i32", "i32")
 	bb("put", "(Ljava/nio/ByteBuffer;)Ljava/nio/ByteBuffer;", "jc_bb_put_buffer", "i64", "i64")
+	bb("getChar", "()C", "jc_bb_getChar", "i32")
+	bb("getChar", "(I)C", "jc_bb_getChar_at", "i32", "i32")
 	bb("getShort", "()S", "jc_bb_getShort", "i32")
+	bb("getShort", "(I)S", "jc_bb_getShort_at", "i32", "i32")
 	bb("getInt", "()I", "jc_bb_getInt", "i32")
+	bb("getInt", "(I)I", "jc_bb_getInt_at", "i32", "i32")
 	bb("getLong", "()J", "jc_bb_getLong", "i64")
+	bb("getLong", "(I)J", "jc_bb_getLong_at", "i64", "i32")
 	bb("getFloat", "()F", "jc_bb_getFloat", "i64")
+	bb("getFloat", "(I)F", "jc_bb_getFloat_at", "i64", "i32")
 	bb("getDouble", "()D", "jc_bb_getDouble", "i64")
+	bb("getDouble", "(I)D", "jc_bb_getDouble_at", "i64", "i32")
+	bb("putChar", "(C)Ljava/nio/ByteBuffer;", "jc_bb_putChar", "i64", "i32")
+	bb("putChar", "(IC)Ljava/nio/ByteBuffer;", "jc_bb_putChar_at", "i64", "i32", "i32")
 	bb("putShort", "(S)Ljava/nio/ByteBuffer;", "jc_bb_putShort", "i64", "i32")
+	bb("putShort", "(IS)Ljava/nio/ByteBuffer;", "jc_bb_putShort_at", "i64", "i32", "i32")
 	bb("putInt", "(I)Ljava/nio/ByteBuffer;", "jc_bb_putInt", "i64", "i32")
+	bb("putInt", "(II)Ljava/nio/ByteBuffer;", "jc_bb_putInt_at", "i64", "i32", "i32")
 	bb("putLong", "(J)Ljava/nio/ByteBuffer;", "jc_bb_putLong", "i64", "i64")
+	bb("putLong", "(IJ)Ljava/nio/ByteBuffer;", "jc_bb_putLong_at", "i64", "i32", "i64")
 	bb("putFloat", "(F)Ljava/nio/ByteBuffer;", "jc_bb_putFloat", "i64", "i64")
+	bb("putFloat", "(IF)Ljava/nio/ByteBuffer;", "jc_bb_putFloat_at", "i64", "i32", "i64")
 	bb("putDouble", "(D)Ljava/nio/ByteBuffer;", "jc_bb_putDouble", "i64", "i64")
+	bb("putDouble", "(ID)Ljava/nio/ByteBuffer;", "jc_bb_putDouble_at", "i64", "i32", "i64")
+	// MappedByteBuffer methods.
+	mb := func(name, desc, sym, ret string, params ...string) {
+		ninst("java/nio/MappedByteBuffer", name, desc, sym, ret, params...)
+	}
+	mb("load", "()Ljava/nio/MappedByteBuffer;", "jc_bb_mapped_load", "i64")
+	add("java/nio/MappedByteBuffer", "force", "()Ljava/nio/MappedByteBuffer;",
+		&Intrinsic{Sym: "jc_bb_mapped_force_all", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: nioReq})
+	add("java/nio/MappedByteBuffer", "force", "(II)Ljava/nio/MappedByteBuffer;",
+		&Intrinsic{Sym: "jc_bb_mapped_force", Ret: "i64", Params: []string{"i64", "i32", "i32"}, Instance: true, Requires: nioReq})
+	mb("isLoaded", "()Z", "jc_bb_mapped_isLoaded", "i32")
+	mb("isReadOnly", "()Z", "jc_bb_mapped_isReadOnly", "i32")
+	add("java/nio/ByteBuffer", "isReadOnly", "()Z", &Intrinsic{Sym: "jc_bb_isReadOnly", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: nioReq})
 
 	add("java/util/Base64", "getEncoder", "()Ljava/util/Base64$Encoder;", &Intrinsic{Sym: "jc_base64_encoder", Ret: "i64", Params: []string{"i32"}, Extra: []string{"i32 0"}, Requires: nioReq})
 	add("java/util/Base64", "getUrlEncoder", "()Ljava/util/Base64$Encoder;", &Intrinsic{Sym: "jc_base64_encoder", Ret: "i64", Params: []string{"i32"}, Extra: []string{"i32 1"}, Requires: nioReq})

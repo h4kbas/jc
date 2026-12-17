@@ -165,6 +165,30 @@ checks the default worker report does not kill the process, and
 and socket input with `InterruptedException` (jc extends classic blocking I/O
 with interruptible waits).
 
+## JMM litmus tests: volatile and final fields (W2)
+
+```
+$ ./build/jc build -o jmm testdata/corpus/JmmLitmus.java && ./jmm
+message=ok
+staticMessage=ok
+storeBuffering=ok
+volatileLong=ok
+finalFields=ok
+```
+
+`volatile` fields lower to LLVM `seq_cst` atomic 64-bit loads/stores (static
+fields through `jc_static_get_ordered`/`jc_static_put_ordered`, including
+per-loader copies); reflection and JNI field access use the same `__atomic`
+builtins. Instance `final` fields use release stores and acquire loads, and a
+constructor with final fields emits a seq_cst `fence` before returning (which
+lowers to `dmb ish` on AArch64) so freeze covers initialization of objects
+reachable through final fields.
+Monitors and `java.util.concurrent` primitives provide the remaining
+happens-before edges; non-volatile fields stay relaxed. `TestCorpus/JmmLitmus`
+and `TestJMMLitmus` compare message passing, store buffering (SC forbids both
+threads reading 0), volatile long tearing, and unsynchronized publication of
+final fields/arrays with HotSpot over repeated runs.
+
 ## Lambdas and method references (W1)
 
 ```
@@ -235,6 +259,21 @@ constant and a user `static final` field), `enumConstant`, `nullConstant`,
 through a static method handle. `internal/classfile` tests parse major versions
 45 through 69, preview minor `0xFFFF`, and reject versions outside the range or
 invalid minor versions for major 56+.
+
+## Generic bridges, signatures and MethodHandle call sites (W1)
+
+`TestInvokeDynamicBootstrapLinkage` builds class files whose `invokedynamic`
+bootstrap methods are ordinary static Java methods returning
+`ConstantCallSite`, `MutableCallSite` and a varargs `Object...` collector, and
+compares bootstrap arguments, lookup class, call-site name/type, target
+replacement through `setTarget`, and invocation results with HotSpot.
+`TestGenericBridgeAndSignatureReflection` compares generic interface/covariant
+bridge dispatch, reflective bridge return types and `Method.getGenericReturnType`
+/`getGenericParameterTypes`, `MethodHandles.Lookup.findVirtual` on both the
+bridge and specialized descriptors, and generic `Proxy` bridge handler method
+metadata with HotSpot. Proxy method metadata now resolves covariant generic
+overrides the same way `Class.getMethod` does, while identical descriptors from
+diamond interface hierarchies remain deduplicated.
 
 ## Collections, text and time-adjacent APIs (W4)
 
@@ -2529,6 +2568,35 @@ cramserver=true:tim:true
 gssname=alice@EXAMPLE.COM:1.2.840.113554.1.2.1.1:false:36:alice@EXAMPLE.COM
 oid=1.2.840.113554.1.2.2:11:true
 ```
+
+## Truststore and security data bundle (#173)
+
+`scripts/gen-data-bundle.sh` regenerates the locale/currency/tzdb headers and
+`runtime/jc_securitydata.h` from JDK 21: `conf/security/java.security`,
+`conf/security/java.policy`, `lib/security/default.policy`, the limited and
+unlimited crypto policy files, and the default `lib/security/cacerts` PKCS#12
+truststore (117 trusted roots). `Security.getProperty`/`setProperty` and the
+provider list are backed by the embedded `java.security`; the data files are
+also available through `ClassLoader.getSystemResourceAsStream` at their
+JDK-style paths. `javax.net.ssl.TrustManagerFactory` initializes from an
+explicit `KeyStore` or, on `init((KeyStore) null)`, from the embedded cacerts
+store; `X509TrustManager.getAcceptedIssuers` returns all parsed roots and
+`checkServerTrusted` validates chain signatures, validity and trust anchors.
+
+```sh
+$ ./build/jc build -cp classes -o sd testdata/corpus/SecurityData.java && ./sd
+prov=SUN|SunJCE|XMLDSig
+config=pkcs12|pkcs12|PKIX|PKIX
+tls=true
+set=42
+tmf=1|true|PKIX|true|true
+```
+
+`TestCorpus/SecurityData` diffs this against HotSpot, and
+`TestSecurityDataBundle` checks the embedded file sizes, built-in resource and
+`jrt:` URL access, embedded cacerts loading (117 certificate entries), custom
+truststore acceptance, default truststore rejection of an untrusted certificate,
+and unknown-algorithm errors.
 
 ## Java compiler and annotation processing
 

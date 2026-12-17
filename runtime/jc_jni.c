@@ -7,10 +7,6 @@
 #include "jc.h"
 #include "jc_jni.h"
 
-#ifndef RTLD_DEFAULT
-#define RTLD_DEFAULT ((void *)0)
-#endif
-
 #include <ctype.h>
 #include <errno.h>
 #include <pthread.h>
@@ -22,7 +18,6 @@
 #ifdef _WIN32
 #include <windows.h>
 #else
-#include <dlfcn.h>
 #include <unistd.h>
 #endif
 
@@ -684,25 +679,35 @@ static int64_t jni_call_common(jobject obj_ref, jclass cls_ref, jmethodID mid,
 static int64_t jni_field_slot(jobject obj_ref, jclass cls, jfieldID fid, int want_static) {
   const jc_jni_field *f = (const jc_jni_field *)(const void *)fid;
   if (f == NULL) return 0;
+  int64_t *slot = NULL;
   if (want_static) {
     if (f->addr == 0) return 0;
-    return *(int64_t *)(intptr_t)f->addr;
+    slot = (int64_t *)(intptr_t)f->addr;
+  } else {
+    jobject obj = (jobject)jni_unwrap(obj_ref);
+    if (obj == NULL) return 0;
+    slot = (int64_t *)((char *)(intptr_t)obj + f->offset);
   }
-  jobject obj = (jobject)jni_unwrap(obj_ref);
-  if (obj == NULL) return 0;
-  return *(int64_t *)((char *)(intptr_t)obj + f->offset);
+  if (f->access & 0x0040) return __atomic_load_n(slot, __ATOMIC_SEQ_CST);
+  if (f->access & 0x0010) return __atomic_load_n(slot, __ATOMIC_ACQUIRE);
+  return *slot;
 }
 
 static void jni_field_store(jobject obj_ref, jclass cls, jfieldID fid, int want_static, int64_t raw) {
   const jc_jni_field *f = (const jc_jni_field *)(const void *)(intptr_t)fid;
   if (f == NULL) return;
+  int64_t *slot = NULL;
   if (want_static) {
-    if (f->addr != 0) *(int64_t *)(intptr_t)f->addr = raw;
-    return;
+    if (f->addr == 0) return;
+    slot = (int64_t *)(intptr_t)f->addr;
+  } else {
+    jobject obj = (jobject)jni_unwrap(obj_ref);
+    if (obj == NULL) return;
+    slot = (int64_t *)((char *)(intptr_t)obj + f->offset);
   }
-  jobject obj = (jobject)jni_unwrap(obj_ref);
-  if (obj == NULL) return;
-  *(int64_t *)((char *)(intptr_t)obj + f->offset) = raw;
+  if (f->access & 0x0040) __atomic_store_n(slot, raw, __ATOMIC_SEQ_CST);
+  else if (f->access & 0x0010) __atomic_store_n(slot, raw, __ATOMIC_RELEASE);
+  else *slot = raw;
 }
 
 /* ------------------------------------------------------- array helpers */
@@ -799,46 +804,22 @@ static char *jni_strdup(const char *s) {
   return out;
 }
 
-static void *jni_dlopen(const char *path) {
-#ifdef _WIN32
-  return (void *)LoadLibraryA(path);
-#else
-  return dlopen(path, RTLD_NOW | RTLD_LOCAL);
-#endif
-}
+static void *jni_dlopen(const char *path) { return jc_dl_open(path); }
 
 static void *jni_dlsym(void *handle, const char *name) {
-#ifdef _WIN32
-  return (void *)GetProcAddress((HMODULE)handle, name);
-#else
-  return dlsym(handle, name);
-#endif
+  return jc_dl_symbol(handle, name);
 }
 
 static void *jni_dlsym_default(const char *name) {
-#ifdef _WIN32
-  return (void *)GetProcAddress(GetModuleHandleA(NULL), name);
-#else
-  return dlsym(RTLD_DEFAULT, name);
-#endif
+  return jc_dl_default_symbol(name);
 }
 
 static void jni_dlclose(void *handle) {
-#ifdef _WIN32
-  if (handle != NULL) FreeLibrary((HMODULE)handle);
-#else
-  if (handle != NULL) dlclose(handle);
-#endif
+  if (handle != NULL) jc_dl_close(handle);
 }
 
 static const char *jni_platform_libname(const char *name, char *buf, size_t cap) {
-#ifdef _WIN32
-  snprintf(buf, cap, "%s.dll", name);
-#elif defined(__APPLE__)
-  snprintf(buf, cap, "lib%s.dylib", name);
-#else
-  snprintf(buf, cap, "lib%s.so", name);
-#endif
+  jc_dl_library_name(name, buf, cap);
   return buf;
 }
 
