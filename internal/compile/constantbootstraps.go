@@ -619,6 +619,22 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 		}
 		return l.callRet("i64", "jc_protocol_family", llvm.Arg{Type: "i32", Val: kind[3:]}), nil
 	}
+	if strings.HasPrefix(kind, "jdbc_jdbctype_") {
+		l.w.mustClass("java/sql/JDBCType")
+		return l.callRet("i64", "jc_jdbctype_const", llvm.Arg{Type: "i32", Val: kind[14:]}), nil
+	}
+	if strings.HasPrefix(kind, "jdbc_rowid_") {
+		l.w.mustClass("java/sql/RowIdLifetime")
+		return l.callRet("i64", "jc_rowid_const", llvm.Arg{Type: "i32", Val: kind[11:]}), nil
+	}
+	if strings.HasPrefix(kind, "jdbc_clientinfo_") {
+		l.w.mustClass("java/sql/ClientInfoStatus")
+		return l.callRet("i64", "jc_clientinfo_const", llvm.Arg{Type: "i32", Val: kind[16:]}), nil
+	}
+	if strings.HasPrefix(kind, "jdbc_pseudocolumn_") {
+		l.w.mustClass("java/sql/PseudoColumnUsage")
+		return l.callRet("i64", "jc_pseudocolumn_const", llvm.Arg{Type: "i32", Val: kind[18:]}), nil
+	}
 	if strings.HasPrefix(kind, "chronofield_") {
 		return l.callRet("i64", "jc_chronofield_of", llvm.Arg{Type: "i32", Val: kind[len("chronofield_"):]}), nil
 	}

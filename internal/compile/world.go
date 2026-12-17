@@ -185,6 +185,27 @@ func NewWorld(l *Loader) *World {
 	}
 }
 
+// builtinReflectEnums names runtime-defined enum classes whose constants are
+// materialised by hand-written runtime helpers rather than class files.
+var builtinReflectEnums = map[string]bool{
+	"java/lang/annotation/RetentionPolicy":        true,
+	"java/lang/annotation/ElementType":            true,
+	"java/time/Month":                             true,
+	"java/time/DayOfWeek":                         true,
+	"java/math/RoundingMode":                      true,
+	"java/text/Normalizer$Form":                   true,
+	"java/time/temporal/ChronoField":              true,
+	"java/time/temporal/ChronoUnit":               true,
+	"java/nio/file/LinkOption":                    true,
+	"java/nio/file/StandardCopyOption":            true,
+	"java/nio/file/StandardOpenOption":            true,
+	"java/nio/file/FileVisitOption":               true,
+	"java/nio/file/attribute/PosixFilePermission": true,
+	"java/nio/file/AccessMode":                    true,
+	"java/util/concurrent/TimeUnit":               true,
+	"java/util/Locale$Category":                   true,
+}
+
 // coreClasses are always present so the runtime can raise implicit exceptions.
 var coreClasses = []string{
 	"java/lang/Object",
@@ -551,7 +572,7 @@ func (w *World) Load(main string) error {
 		}
 	}
 
-	if w.usesUnsafeDefineClass() || w.usesClassLoading() || w.usesBeansInstantiate() {
+	if w.usesUnsafeDefineClass() || w.usesClassLoading() || w.usesDriverManager() || w.usesBeansInstantiate() {
 		for _, name := range w.Loader.ClassNames() {
 			_ = w.load(name)
 		}
@@ -566,6 +587,22 @@ func (w *World) Load(main string) error {
 		}
 	}
 
+	// Reflection can ask any loaded enum or annotation class for its
+	// component array type or annotation array. Materialise those array
+	// classes up front so returned arrays carry the exact Java runtime type.
+	for i := 0; i < len(w.Order); i++ {
+		ci := w.Classes[w.Order[i]]
+		if ci == nil {
+			continue
+		}
+		if ci.CF != nil {
+			if ci.CF.AccessFlags&classfile.AccEnum != 0 || ci.CF.AccessFlags&classfile.AccAnnotation != 0 {
+				w.mustClass("[L" + ci.Name + ";")
+			}
+		} else if builtinReflectEnums[ci.Name] || builtinAnnoTypes[ci.Name].elems != nil || builtinAnnoRetentionExists(ci.Name) {
+			w.mustClass("[L" + ci.Name + ";")
+		}
+	}
 	w.annoClasses = map[string]*annoInstance{}
 	w.markSubclasses()
 	w.collectAnnotations()
@@ -655,6 +692,28 @@ func (w *World) usesClassLoading() bool {
 }
 
 // usesProxy reports whether any loaded class calls Proxy.newProxyInstance.
+// usesDriverManager reports whether the program references the JDBC driver
+// manager, in which case classpath driver classes named only by configuration
+// or service files must be compiled into the image.
+func (w *World) usesDriverManager() bool {
+	for _, name := range w.Order {
+		ci := w.Classes[name]
+		if ci.CF == nil {
+			continue
+		}
+		for i := 1; i < len(ci.CF.Pool); i++ {
+			if ci.CF.Pool.Tag(uint16(i)) != classfile.TagMethodref {
+				continue
+			}
+			owner, _, _ := ci.CF.Pool.Member(uint16(i))
+			if owner == "java/sql/DriverManager" || owner == "java/sql/Driver" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (w *World) usesProxy() bool {
 	for _, name := range w.Order {
 		ci := w.Classes[name]
@@ -1875,6 +1934,21 @@ func referenced(cf *classfile.Class) []string {
 	}
 	for _, in := range cf.Interfaces {
 		add(in)
+	}
+	for _, ic := range cf.InnerClasses {
+		add(ic.Inner)
+		add(ic.Outer)
+	}
+	add(cf.NestHost)
+	for _, n := range cf.NestMembers {
+		add(n)
+	}
+	add(cf.EnclosingClass)
+	for _, p := range cf.Permitted {
+		add(p)
+	}
+	for _, rc := range cf.RecordComponents {
+		addDesc(rc.Descriptor)
 	}
 	add(cf.SuperName)
 	out := make([]string, 0, len(set))

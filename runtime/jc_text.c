@@ -115,11 +115,17 @@ int32_t jc_date_compareTo(int64_t o, int64_t other) {
   int64_t a = date_millis(o), b = date_millis(other);
   return a < b ? -1 : (a > b ? 1 : 0);
 }
+static int32_t is_java_date_class(jc_class *k) {
+  for (; k != NULL; k = k->super) {
+    if (k->name != NULL && strcmp(k->name, "java/util/Date") == 0) return 1;
+  }
+  return 0;
+}
 int32_t jc_date_equals(int64_t o, int64_t other) {
   if (o == other) return 1;
   if (o == 0 || other == 0) return 0;
-  if (strcmp(jc_class_of(o)->name, "java/util/Date") != 0) return 0;
-  if (strcmp(jc_class_of(other)->name, "java/util/Date") != 0) return 0;
+  if (!is_java_date_class(jc_class_of(o))) return 0;
+  if (!is_java_date_class(jc_class_of(other))) return 0;
   return date_millis(o) == date_millis(other);
 }
 int32_t jc_date_hashCode(int64_t o) {
