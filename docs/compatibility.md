@@ -355,8 +355,9 @@ Runtime classes:
   custom `handleGetObject`), `java.text.Collator`/`RuleBasedCollator`/
   `CollationKey` (strengths, Latin decomposition, common locale rules, simple
   rule strings), `BreakIterator` (word/line/sentence/character boundaries),
-  `DateFormatSymbols`/`DecimalFormatSymbols`, and CLDR locale data for 29
-  locales; complete `java.text` formatting: `SimpleDateFormat`/`DateFormat`
+  `DateFormatSymbols`/`DecimalFormatSymbols`, and bundled CLDR locale data
+  for all 1069 Java 21 locale tags (`scripts/gen-i18n-data.sh`); complete
+  `java.text` formatting: `SimpleDateFormat`/`DateFormat`
   (localized names, full pattern letters `G y Y M L d D E F w W a H k K h m s S
   u Z X z` with quoting, factories/styles, lenient parsing, FieldPosition and
   AttributedCharacterIterator), `DecimalFormat`/`NumberFormat` (positive and

@@ -164,169 +164,69 @@ static int parse_gmt_offset(const char *id, int32_t *out, char *canon, size_t ca
   return 1;
 }
 
-/* Minimal POSIX TZ rule support for TZif footers. */
-typedef struct {
-  int kind; /* 0 none, 1 Jn, 2 n, 3 Mm.w.d */
-  int n, month, week, day;
-  int32_t time; /* seconds after midnight */
-} PosixRule;
-
+/* Future timezone rules from Java TransitionRule data. */
 typedef struct {
   int valid;
-  int has_dst;
   int32_t std_off, dst_off;
-  char std_name[32], dst_name[32];
-  PosixRule start, end;
-} PosixTz;
+  const jc_tz_rule_data *start, *end;
+} TzRules;
 
-static int posix_name(const char **pp, char *out, size_t cap) {
-  const char *p = *pp;
-  size_t n = 0;
-  if (*p == '<') {
-    p++;
-    while (*p && *p != '>' && n + 1 < cap) out[n++] = *p++;
-    if (*p == '>') p++;
+static int64_t tz_rule_day(const jc_tz_rule_data *r, int y) {
+  int m = r->month;
+  if (m < 1) m = 1;
+  if (m > 12) m = 12;
+  int ml = month_length(y, m);
+  int day = r->day;
+  if (day > 0) {
+    if (day > ml) day = ml;
+    if (r->dow >= 0) {
+      int64_t base = days_from_civil(y, (unsigned)m, 1);
+      int wd = (int)floor_mod(base + (day - 1) + 4, 7); /* Sunday=0 */
+      int target = r->dow % 7;
+      day += (target - wd + 7) % 7;
+    }
   } else {
-    while (((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z')) && n + 1 < cap) out[n++] = *p++;
-  }
-  out[n] = '\0';
-  *pp = p;
-  return n > 0;
-}
-
-static int posix_offset(const char **pp, int32_t *out) {
-  const char *p = *pp;
-  int sign = 1;
-  if (*p == '+') p++;
-  else if (*p == '-') { sign = -1; p++; }
-  if (!isdigit((unsigned char)*p)) return 0;
-  int h = 0, m = 0, s = 0;
-  while (isdigit((unsigned char)*p)) { h = h * 10 + (*p++ - '0'); }
-  if (*p == ':') {
-    p++;
-    while (isdigit((unsigned char)*p)) { m = m * 10 + (*p++ - '0'); }
-    if (*p == ':') {
-      p++;
-      while (isdigit((unsigned char)*p)) { s = s * 10 + (*p++ - '0'); }
+    day = ml + day + 1;
+    if (day < 1) day = 1;
+    if (r->dow >= 0) {
+      int64_t base = days_from_civil(y, (unsigned)m, 1);
+      int wd = (int)floor_mod(base + (day - 1) + 4, 7);
+      int target = r->dow % 7;
+      day -= (wd - target + 7) % 7;
     }
   }
-  /* POSIX offsets are west-positive, i.e. negated relative to UTC. */
-  *out = -sign * (h * 3600 + m * 60 + s);
-  *pp = p;
-  return 1;
+  return days_from_civil(y, (unsigned)m, (unsigned)day);
 }
 
-static int posix_time(const char **pp, int32_t *out) {
-  const char *p = *pp;
-  if (*p != '/') { *out = 2 * 3600; return 1; }
-  p++;
-  int sign = 1;
-  if (*p == '+') p++;
-  else if (*p == '-') { sign = -1; p++; }
-  int h = 0, m = 0, s = 0;
-  if (!isdigit((unsigned char)*p)) return 0;
-  while (isdigit((unsigned char)*p)) h = h * 10 + (*p++ - '0');
-  if (*p == ':') {
-    p++;
-    while (isdigit((unsigned char)*p)) m = m * 10 + (*p++ - '0');
-    if (*p == ':') {
-      p++;
-      while (isdigit((unsigned char)*p)) s = s * 10 + (*p++ - '0');
-    }
-  }
-  *out = sign * (h * 3600 + m * 60 + s);
-  *pp = p;
-  return 1;
+static int64_t tz_rule_instant(const jc_tz_rule_data *r, int y,
+                               int32_t std_off, int32_t dst_off, int is_start) {
+  int64_t day = tz_rule_day(r, y);
+  int64_t local = day * 86400 + r->secs;
+  int32_t off = 0;
+  if (r->time_def == 2) off = std_off; /* STANDARD */
+  else if (r->time_def == 1) off = is_start ? std_off : dst_off; /* WALL */
+  return local - off;
 }
 
-static int posix_rule(const char **pp, PosixRule *r) {
-  const char *p = *pp;
-  memset(r, 0, sizeof *r);
-  if (*p == 'M') {
-    p++;
-    r->kind = 3;
-    r->month = (int)strtol(p, (char **)&p, 10);
-    if (*p++ != '.') return 0;
-    r->week = (int)strtol(p, (char **)&p, 10);
-    if (*p++ != '.') return 0;
-    r->day = (int)strtol(p, (char **)&p, 10);
-  } else if (*p == 'J') {
-    p++;
-    r->kind = 1;
-    r->n = (int)strtol(p, (char **)&p, 10);
-  } else if (isdigit((unsigned char)*p)) {
-    r->kind = 2;
-    r->n = (int)strtol(p, (char **)&p, 10);
-  } else {
-    return 0;
-  }
-  if (!posix_time(&p, &r->time)) return 0;
-  *pp = p;
-  return 1;
-}
-
-static int posix_parse(const char *s, PosixTz *tz) {
-  memset(tz, 0, sizeof *tz);
-  if (s == NULL || *s == '\0') return 0;
-  const char *p = s;
-  if (!posix_name(&p, tz->std_name, sizeof tz->std_name)) return 0;
-  if (!posix_offset(&p, &tz->std_off)) return 0;
-  tz->dst_off = tz->std_off + 3600;
-  if (*p != '\0' && *p != ',') {
-    if (posix_name(&p, tz->dst_name, sizeof tz->dst_name)) {
-      tz->has_dst = 1;
-      if (*p != ',' && *p != '\0') {
-        if (!posix_offset(&p, &tz->dst_off)) return 0;
-      }
-      if (*p == ',') {
-        p++;
-        if (!posix_rule(&p, &tz->start)) return 0;
-        if (*p++ != ',') return 0;
-        if (!posix_rule(&p, &tz->end)) return 0;
-      } else {
-        tz->has_dst = 0;
-      }
-    }
-  }
+static int tz_rules_parse(const jc_tz_zone_data *z, TzRules *tz) {
+  if (z == NULL || z->rule_start < 0 || z->rule_end < 0) return 0;
+  tz->start = &jc_tz_rules[z->rule_start];
+  tz->end = &jc_tz_rules[z->rule_end];
+  tz->std_off = z->raw_offset;
+  tz->dst_off = z->raw_offset + z->dst_savings;
   tz->valid = 1;
   return 1;
 }
 
-/* rule_day returns the epoch day of a POSIX transition rule in year y. */
-static int64_t posix_rule_day(const PosixRule *r, int y) {
-  int64_t jan1 = days_from_civil(y, 1, 1);
-  if (r->kind == 1) {
-    int n = r->n; /* 1..365, not counting Feb 29 */
-    if (is_leap_year(y) && n >= 60) n++;
-    return jan1 + (n - 1);
-  }
-  if (r->kind == 2) return jan1 + r->n;
-  /* Mm.w.d */
-  int m = r->month < 1 ? 1 : (r->month > 12 ? 12 : r->month);
-  int first_wday = (int)floor_mod(days_from_civil(y, (unsigned)m, 1) + 4, 7); /* Sunday=0 */
-  int target = r->day % 7;
-  int delta = (target - first_wday + 7) % 7;
-  int day = 1 + delta + (r->week > 1 ? (r->week - 1) * 7 : 0);
-  if (r->week == 5) {
-    int last = month_length(y, m);
-    while (day > last) day -= 7;
-  }
-  if (day > month_length(y, m)) day -= 7;
-  return days_from_civil(y, (unsigned)m, (unsigned)day);
-}
-
-static int32_t posix_offset_at(const PosixTz *tz, int64_t secs, int *isdst) {
-  if (!tz->valid) { *isdst = 0; return 0; }
-  if (!tz->has_dst) { *isdst = 0; return tz->std_off; }
+static int32_t tz_rules_offset_at(const TzRules *tz, int64_t secs, int *isdst) {
   int y;
   {
     int m, d;
-    civil_from_days((int)floor_div(secs, 86400), &y, &m, &d);
+    int64_t local_days = floor_div(secs + tz->std_off, 86400);
+    civil_from_days(local_days, &y, &m, &d);
   }
-  int64_t start_day = posix_rule_day(&tz->start, y);
-  int64_t end_day = posix_rule_day(&tz->end, y);
-  int64_t start = start_day * 86400 + tz->start.time - tz->std_off;
-  int64_t end = end_day * 86400 + tz->end.time - tz->dst_off;
+  int64_t start = tz_rule_instant(tz->start, y, tz->std_off, tz->dst_off, 1);
+  int64_t end = tz_rule_instant(tz->end, y, tz->std_off, tz->dst_off, 0);
   int active;
   if (start < end) active = secs >= start && secs < end;
   else active = secs >= start || secs < end;
@@ -334,16 +234,19 @@ static int32_t posix_offset_at(const PosixTz *tz, int64_t secs, int *isdst) {
   return active ? tz->dst_off : tz->std_off;
 }
 
-static void tz_offset_at(const jc_tz_zone_data *z, int64_t millis, int *off, int *isdst, const char **abbr) {
+static void tz_offset_at(const jc_tz_zone_data *z, int64_t millis, int *off, int *isdst, const char **abbr, int *save) {
   int64_t secs = (int64_t)floor_div(millis, 1000);
+  if (save) *save = 0;
   if (z == NULL) {
     *off = 0; *isdst = 0; *abbr = "GMT";
     return;
   }
+  TzRules rules;
+  int has_rules = tz_rules_parse(z, &rules);
   if (z->trans_count == 0) {
-    PosixTz tz;
-    if (z->footer != NULL && posix_parse(z->footer, &tz)) {
-      *off = posix_offset_at(&tz, secs, isdst);
+    if (has_rules) {
+      *off = tz_rules_offset_at(&rules, secs, isdst);
+      if (save && *isdst) *save = z->dst_savings;
       *abbr = *isdst ? z->dst_short : z->std_short;
       return;
     }
@@ -361,13 +264,11 @@ static void tz_offset_at(const jc_tz_zone_data *z, int64_t millis, int *off, int
     *abbr = jc_tz_abbrs[t->abbr];
     return;
   }
-  if (secs >= tr[z->trans_count - 1].at && z->footer != NULL && *z->footer != '\0') {
-    PosixTz tz;
-    if (posix_parse(z->footer, &tz) && tz.valid) {
-      *off = posix_offset_at(&tz, secs, isdst);
-      *abbr = *isdst ? z->dst_short : z->std_short;
-      return;
-    }
+  if (secs >= tr[z->trans_count - 1].at && has_rules) {
+    *off = tz_rules_offset_at(&rules, secs, isdst);
+    if (save && *isdst) *save = z->dst_savings;
+    *abbr = *isdst ? z->dst_short : z->std_short;
+    return;
   }
   int lo = 0, hi = z->trans_count - 1;
   while (lo < hi) {
@@ -377,6 +278,7 @@ static void tz_offset_at(const jc_tz_zone_data *z, int64_t millis, int *off, int
   }
   *off = tr[lo].off;
   *isdst = tr[lo].dst;
+  if (save) *save = tr[lo].save;
   *abbr = jc_tz_abbrs[tr[lo].abbr];
 }
 
@@ -475,7 +377,7 @@ static int32_t tz_offset_at_obj(int64_t o, int64_t millis, int *isdst, const cha
   }
   int off = 0, dst = 0;
   const char *ab = "GMT";
-  tz_offset_at(z, millis, &off, &dst, &ab);
+  tz_offset_at(z, millis, &off, &dst, &ab, NULL);
   if (isdst) *isdst = dst;
   if (abbr) *abbr = ab;
   return off;
@@ -654,14 +556,22 @@ int32_t jc_timezone_hasSameRules(int64_t a, int64_t b) {
   const jc_tz_zone_data *za = tz_zone_of(a), *zb = tz_zone_of(b);
   if (za == NULL || zb == NULL) return 1;
   if (za->raw_offset != zb->raw_offset || za->dst_savings != zb->dst_savings) return 0;
-  const char *fa = za->footer ? za->footer : "";
-  const char *fb = zb->footer ? zb->footer : "";
-  if (strcmp(fa, fb) != 0) return 0;
+  if (za->rule_start < 0 || zb->rule_start < 0) {
+    if (za->rule_start != zb->rule_start || za->rule_end != zb->rule_end) return 0;
+  } else {
+    for (int i = 0; i < 2; i++) {
+      const jc_tz_rule_data *ra = &jc_tz_rules[i == 0 ? za->rule_start : za->rule_end];
+      const jc_tz_rule_data *rb = &jc_tz_rules[i == 0 ? zb->rule_start : zb->rule_end];
+      if (ra->month != rb->month || ra->day != rb->day || ra->dow != rb->dow ||
+          ra->secs != rb->secs || ra->time_def != rb->time_def ||
+          ra->end_of_day != rb->end_of_day) return 0;
+    }
+  }
   if (za->trans_count != zb->trans_count) return 0;
   for (int i = 0; i < za->trans_count; i++) {
     const jc_tz_trans_data *ta = &jc_tz_trans[za->trans_start + i];
     const jc_tz_trans_data *tb = &jc_tz_trans[zb->trans_start + i];
-    if (ta->at != tb->at || ta->off != tb->off || ta->dst != tb->dst) return 0;
+    if (ta->at != tb->at || ta->off != tb->off || ta->dst != tb->dst || ta->save != tb->save) return 0;
   }
   return 1;
 }
@@ -677,10 +587,10 @@ int32_t jc_tz_offset_for_id(const char *id, int64_t millis, int32_t *dst_off) {
   const jc_tz_zone_data *z = tz_find_zone(id);
   if (z == NULL) z = tz_find_zone_nocase(id);
   if (z != NULL) {
-    int off = 0, dst = 0;
+    int off = 0, dst = 0, save = 0;
     const char *ab = "GMT";
-    tz_offset_at(z, millis, &off, &dst, &ab);
-    if (dst_off) *dst_off = dst ? z->dst_savings : 0;
+    tz_offset_at(z, millis, &off, &dst, &ab, &save);
+    if (dst_off) *dst_off = save;
     return off;
   }
   int32_t off = 0;
@@ -699,7 +609,7 @@ void jc_tz_abbr_for_id(const char *id, int64_t millis, char *out, size_t cap) {
   if (z != NULL) {
     int off = 0, dst = 0;
     const char *ab = "GMT";
-    tz_offset_at(z, millis, &off, &dst, &ab);
+    tz_offset_at(z, millis, &off, &dst, &ab, NULL);
     snprintf(out, cap, "%s", ab != NULL ? ab : (dst ? z->dst_short : z->std_short));
     return;
   }
