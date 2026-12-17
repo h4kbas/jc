@@ -1608,6 +1608,10 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
   if (!k || !iface) return NULL;
   const char *in = iface->name;
   if (strcmp(in, "java/lang/reflect/InvocationHandler") == 0 &&
+      strcmp(k->name, "com/sun/jna/JnaHandler") == 0 &&
+      strcmp(name, "invoke") == 0)
+    return (void *)jc_jna_proxy_invoke;
+  if (strcmp(in, "java/lang/reflect/InvocationHandler") == 0 &&
       strcmp(k->name, "java/beans/EventHandler") == 0 &&
       strcmp(name, "invoke") == 0)
     return (void *)jc_eventh_invoke;

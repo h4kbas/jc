@@ -2735,6 +2735,23 @@ Native calls and upcalls use the portable C ABI classifier/trampoline from W9
 (the libffi role) so no external libffi library is required on the target
 matrix.
 
+`TestJNA` compiles a shared C library and runs the same JNA program on HotSpot
+(with `jna.jar`) and natively, comparing output line-for-line. It covers
+`Native.load` interface mapping for `Library` proxies, `NativeLibrary`/
+`Function` direct invocation (`invokeInt`/`invokeDouble`/`invokePointer`/
+`invokeString`), `Pointer`/`Memory` reads and writes, primitive array
+arguments, `IntByReference`/`LongByReference`, `PointerByReference` output
+parameters and `NativeLibrary.getProcess().getFunction("malloc")`. It also
+compares missing-library/missing-symbol `UnsatisfiedLinkError`s (direct and
+through a `Native.load` proxy), proxy `Object` methods, negative/zero `Memory`
+sizes and out-of-bounds memory access.
+
+`TestJDBCSQLite` compiles a JNI shared library that binds `libsqlite3` via
+`dlopen` and a Java `Driver`/`Connection`/`Statement`/`PreparedStatement`/
+`ResultSet` implementation that calls it through native methods. Both HotSpot
+and the native binary run the same `DriverManager` query, prepared insert and
+rollback sequence, and compare output exactly.
+
 ## ForkJoinPool and ConcurrentHashMap bulk operations (W2)
 
 `testdata/corpus/ForkJoinBulk.java` compares with HotSpot. It covers

@@ -201,6 +201,18 @@ typedef struct jc_member {
   int64_t addr;
 } jc_member;
 
+/* jc_proxy_method_describe exposes a proxied method's name and descriptor to
+ * runtime interface handlers such as JNA's Native.load adapter. */
+int32_t jc_proxy_method_describe(int64_t methodObj, const char **name, const char **desc) {
+  if (methodObj == 0) return 0;
+  jc_object *o = (jc_object *)(intptr_t)methodObj;
+  jc_member *m = (jc_member *)(intptr_t)*(int64_t *)((char *)o + 8);
+  if (m == NULL || m->name == NULL || m->desc == NULL) return 0;
+  if (name != NULL) *name = m->name;
+  if (desc != NULL) *desc = m->desc;
+  return 1;
+}
+
 /* jc_proxy_method_at returns the java.lang.reflect.Method for one proxied
  * interface method, resolved against the interfaces requested for this proxy. */
 int64_t jc_proxy_method_at(int64_t proxy, int32_t index) {

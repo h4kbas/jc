@@ -5496,6 +5496,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		"jc_sqlts_", "jc_dpi_", "jc_drivermanager_", "jc_jdbctype_",
 		"jc_rowid_", "jc_clientinfo_", "jc_pseudocolumn_", "jc_eventobject_",
 		"jc_connectionevent_", "jc_statementevent_", "jc_rowsetevent_",
+		"jc_jna_",
 	}
 	type jdbcDecl struct {
 		sym  string
