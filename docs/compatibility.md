@@ -100,6 +100,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/RandomBasics.java` | 1 class | Java 8 | exact stdout | seeded `Random` sequences (bit-identical to HotSpot), bounded ints, buckets |
 | `testdata/corpus/ScannerBasics.java` | 1 class | Java 8 | exact stdout | `Scanner` over strings/files, custom delimiter, typed tokens |
 | `testdata/corpus/ProxyBasics.java` | 5 classes | Java 8 | exact stdout | `Proxy.newProxyInstance`, `InvocationHandler`, argument boxing, `isProxyClass`, `getInvocationHandler` |
+| `testdata/corpus/SecurityCrypto.java` | 1 class + fixture cert/keystores | Java 8 | exact stdout | JCA digests, MAC, AES/RSA/EC ciphers and signatures, JKS/PKCS#12 keystores, X.509 certificates and providers |
 | `testdata/corpus/AnnotationBasics.java` | 6 classes | Java 8 | exact stdout | `@Retention(RUNTIME)` annotations on class/method/field, defaults, `annotationType()` |
 | `testdata/corpus/AnnotationAdvanced.java` | 14 classes | Java 8 | exact stdout | repeatable containers, retention metadata, arrays/nested values, `TYPE_USE`, `AnnotatedType`/generic type reflection |
 | `testdata/corpus/SealedPatterns.java` | 7 classes | Java 17 | exact stdout | sealed interfaces/classes, `PermittedSubclasses`, `Class.isSealed`/`getPermittedSubclasses`, `instanceof` patterns |
@@ -828,6 +829,37 @@ a JVM distribution, not a native binary. `TestBundle` builds and runs one.
 A native full JVM-equivalent runtime is out of scope: it would require
 reimplementing the JVM, the JDK class library, JNI and the platform GUI/network
 stacks.
+
+## JCA/JCE crypto
+
+`java.security` and `javax.crypto` are backed by the vendored BearSSL C
+library (`runtime/bearssl`, MIT) and `runtime/jc_crypto.c`, `jc_keys.c`,
+`jc_x509.c`, `jc_keystore.c` and `jc_provider.c`:
+
+- `MessageDigest`: MD5, SHA-1, SHA-224/256/384/512, streaming updates,
+  `digest(input)`, output-range `digest`, `clone`, `isEqual`.
+- `Mac`: HmacSHA1/224/256/384/512 with update/doFinal/reset.
+- `Cipher`: AES ECB/CBC/CTR/GCM (PKCS5Padding/NoPadding, GCM AAD/tag),
+  RSA PKCS#1 v1.5 and OAEP, `init` with key/spec/parameters/certificate,
+  streaming update/doFinal and output buffers.
+- `Signature`: RSA PKCS#1 v1.5 (`MD5/SHA*withRSA`), RSA-PSS
+  (`RSASSA-PSS`, `*withRSA/PSS`, `PSSParameterSpec`/MGF1), ECDSA
+  (`SHA*withECDSA`) against `KeyFactory`/`KeyPairGenerator` keys.
+- `KeyPairGenerator`/`KeyFactory`: RSA and EC (secp256r1/384r1/521r1),
+  X.509 SPKI and PKCS#8/SEC1 encodings, RSA public key specs.
+- `SecureRandom`, `KeyGenerator` (AES/HMAC), `SecretKeySpec`, IV/GCM/PSS/EC
+  parameter specs.
+- `KeyStore`: `JKS` (JDK key protector SHA-1 stream cipher and integrity hash)
+  and `PKCS#12` (PBES2/PBKDF2/AES-CBC, PKCS#12 MAC, shrouded key bags, cert
+  bags with friendlyName/localKeyId/trustedKeyUsage), loading and storing
+  JDK-compatible files.
+- `CertificateFactory` X.509 PEM/DER and certificate chains;
+  `X509Certificate` field/extension getters, validity and RSA/ECDSA signature
+  verification; `X500Principal` DN parsing/formatting and canonical equality.
+- `Security`/`Provider`: provider list, lookup/filtering, services and
+  algorithm sets.
+
+See `testdata/corpus/SecurityCrypto.java`.
 
 ## XML stack
 

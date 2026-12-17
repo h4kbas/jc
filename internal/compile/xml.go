@@ -266,10 +266,7 @@ func init() {
 	for _, n := range []string{"DigestMethodParameterSpec", "TransformParameterSpec", "SignatureMethodParameterSpec", "C14NMethodParameterSpec"} {
 		xb("javax/xml/crypto/dsig/spec/"+n, "java/lang/Object", 16, true)
 	}
-	xb("javax/crypto/spec/SecretKeySpec", "javax/crypto/SecretKey", 16, false)
-	xb("javax/crypto/SecretKey", "java/security/Key", 16, true)
-	xb("java/security/Key", "java/lang/Object", 16, true)
-	builtinIfaces["javax/crypto/spec/SecretKeySpec"] = []string{"javax/crypto/SecretKey", "java/security/Key"}
+	// javax/crypto SecretKeySpec and java/security/Key are registered by crypto.go.
 
 	// Static constants.
 	for k, v := range xmlIntConstDefs {
@@ -1691,17 +1688,6 @@ func init() {
 	x("javax/xml/crypto/dsig/dom/DOMValidateContext", "getProperty", "(Ljava/lang/String;)Ljava/lang/Object;", "context_getProperty")
 	x("javax/xml/crypto/dsig/dom/DOMSignContext", "setProperty", "(Ljava/lang/String;Ljava/lang/Object;)V", "context_setProperty")
 	x("javax/xml/crypto/dsig/dom/DOMSignContext", "getProperty", "(Ljava/lang/String;)Ljava/lang/Object;", "context_getProperty")
-	x("javax/crypto/spec/SecretKeySpec", "<init>", "([BLjava/lang/String;)V", "secretkeyspec_init")
-	x("javax/crypto/spec/SecretKeySpec", "<init>", "([BIILjava/lang/String;)V", "secretkeyspec_init")
-	x("javax/crypto/spec/SecretKeySpec", "getEncoded", "()[B", "secretkeyspec_getEncoded")
-	x("javax/crypto/spec/SecretKeySpec", "getAlgorithm", "()Ljava/lang/String;", "secretkeyspec_getAlgorithm")
-	x("javax/crypto/spec/SecretKeySpec", "getFormat", "()Ljava/lang/String;", "secretkeyspec_getFormat")
-	x("java/security/Key", "getEncoded", "()[B", "secretkeyspec_getEncoded")
-	x("java/security/Key", "getAlgorithm", "()Ljava/lang/String;", "secretkeyspec_getAlgorithm")
-	x("java/security/Key", "getFormat", "()Ljava/lang/String;", "secretkeyspec_getFormat")
-	x("javax/crypto/SecretKey", "getEncoded", "()[B", "secretkeyspec_getEncoded")
-	x("javax/crypto/SecretKey", "getAlgorithm", "()Ljava/lang/String;", "secretkeyspec_getAlgorithm")
-	x("javax/crypto/SecretKey", "getFormat", "()Ljava/lang/String;", "secretkeyspec_getFormat")
 
 	// Extra common StAX/DOM/Transform methods
 	x("javax/xml/stream/XMLStreamReader", "getNamespaceURI", "(Ljava/lang/String;)Ljava/lang/String;", "stax_reader_getNamespaceURI_pfx")

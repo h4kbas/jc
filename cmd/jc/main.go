@@ -1086,17 +1086,26 @@ func findAr() (string, error) {
 // runtimeSources returns all C sources and headers of the runtime.
 func runtimeSources() (srcs, hdrs []string, err error) {
 	dir := runtimePaths()
-	srcs, err = filepath.Glob(filepath.Join(dir, "*.c"))
-	if err != nil {
-		return nil, nil, err
+	for _, sub := range []string{"", "bearssl"} {
+		s, gerr := filepath.Glob(filepath.Join(dir, sub, "*.c"))
+		if gerr != nil {
+			return nil, nil, gerr
+		}
+		srcs = append(srcs, s...)
+		h, _ := filepath.Glob(filepath.Join(dir, sub, "*.h"))
+		hdrs = append(hdrs, h...)
 	}
-	hdrs, _ = filepath.Glob(filepath.Join(dir, "*.h"))
 	sort.Strings(srcs)
 	sort.Strings(hdrs)
 	if len(srcs) == 0 {
 		return nil, nil, fmt.Errorf("runtime sources not found in %s", dir)
 	}
 	return srcs, hdrs, nil
+}
+
+func runtimeIncludeFlags() []string {
+	dir := runtimePaths()
+	return []string{"-I" + dir, "-I" + filepath.Join(dir, "bearssl")}
 }
 
 // runtimeLibPath is build/lib/<triple>/libjc.a.
@@ -1152,7 +1161,7 @@ func ensureRuntimeLib(o *options, t target) (string, error) {
 		obj := filepath.Join(objDir, strings.TrimSuffix(filepath.Base(src), ".c")+".o")
 		var args []string
 		if host {
-			args = []string{"-O2", "-funwind-tables", "-c", src, "-o", obj, "-I" + runtimePaths()}
+			args = append([]string{"-O2", "-funwind-tables", "-c", src, "-o", obj}, runtimeIncludeFlags()...)
 			if !strings.Contains(t.Triple, "windows") {
 				args = append(args, "-fasynchronous-unwind-tables")
 			}
@@ -1160,7 +1169,7 @@ func ensureRuntimeLib(o *options, t target) (string, error) {
 				args = append(args, inc)
 			}
 		} else {
-			args = []string{"cc", "-target", t.Zig, "-O2", "-funwind-tables", "-DJC_NO_GC", "-c", src, "-o", obj, "-I" + runtimePaths()}
+			args = append([]string{"cc", "-target", t.Zig, "-O2", "-funwind-tables", "-DJC_NO_GC", "-c", src, "-o", obj}, runtimeIncludeFlags()...)
 		}
 		runCmd(o, cc, args...)
 		objs = append(objs, obj)
@@ -1231,7 +1240,7 @@ func ensureRuntimeBitcode(o *options, t target) (string, error) {
 		obj := filepath.Join(objDir, strings.TrimSuffix(filepath.Base(src), ".c")+".bc")
 		var args []string
 		if host {
-			args = []string{"--target=" + t.Triple, "-O2", "-funwind-tables", "-emit-llvm", "-c", src, "-o", obj, "-I" + runtimePaths()}
+			args = append([]string{"--target=" + t.Triple, "-O2", "-funwind-tables", "-emit-llvm", "-c", src, "-o", obj}, runtimeIncludeFlags()...)
 			if !strings.Contains(t.Triple, "windows") {
 				args = append(args, "-fasynchronous-unwind-tables")
 			}
@@ -1239,7 +1248,7 @@ func ensureRuntimeBitcode(o *options, t target) (string, error) {
 				args = append(args, inc)
 			}
 		} else {
-			args = []string{"cc", "-target", t.Zig, "-O2", "-funwind-tables", "-DJC_NO_GC", "-emit-llvm", "-c", src, "-o", obj, "-I" + runtimePaths()}
+			args = append([]string{"cc", "-target", t.Zig, "-O2", "-funwind-tables", "-DJC_NO_GC", "-emit-llvm", "-c", src, "-o", obj}, runtimeIncludeFlags()...)
 		}
 		runCmd(o, cc, args...)
 		objs = append(objs, obj)
@@ -1331,7 +1340,7 @@ func targetLLCFlags(t target) []string {
 // windowsLinkFlags links the Winsock library for windows targets.
 func windowsLinkFlags(t target) []string {
 	if strings.Contains(t.Triple, "windows") {
-		return []string{"-lws2_32"}
+		return []string{"-lws2_32", "-ladvapi32"}
 	}
 	return nil
 }

@@ -1,6 +1,7 @@
 /* Native java.xml stack: DOM/SAX/StAX parsers, XPath, XSLT, schema
    validation and XML digital signatures (HMAC/SHA). */
 #include "jc.h"
+#include "jc_crypto_internal.h"
 #include "jc_xml_ops.h"
 #include "jc_xml_constants.h"
 
@@ -4886,8 +4887,12 @@ static int key_encoded_bytes(int64_t keyObj, unsigned char **out, int *len) {
   if (!keyObj) { *out = NULL; *len = 0; return 0; }
   jc_class *k = jc_class_of(keyObj);
   if (k && strcmp(k->name, "javax/crypto/spec/SecretKeySpec") == 0) {
-    XSecretKey *sk = (XSecretKey *)xstate(keyObj);
-    if (sk) { unsigned char *d = (unsigned char *)GC_MALLOC((size_t)sk->len + 1); if (sk->len) memcpy(d, sk->data, (size_t)sk->len); *out = d; *len = sk->len; return 1; }
+    JcKey *sk = jc_key_state(keyObj);
+    if (sk && sk->kind == JC_KEY_SECRET) {
+      unsigned char *d = (unsigned char *)GC_MALLOC(sk->secret_len + 1);
+      if (sk->secret_len) memcpy(d, sk->secret, sk->secret_len);
+      *out = d; *len = (int)sk->secret_len; return 1;
+    }
   }
   void *fn = jc_itab_lookup_opt(k, jc_class_for_name("java/security/Key"), "getEncoded", "()[B");
   if (!fn) return 0;
