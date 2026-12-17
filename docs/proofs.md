@@ -819,6 +819,60 @@ source future and completes the target. `ReentrantReadWriteLock` uses a
 `ConcurrentLinkedQueue` reuses the native list storage behind one global mutex.
 `TestCorpus/ConcurrentFutures` compares with HotSpot.
 
+
+## CompletableFuture stages, combinators and executors (W2 follow-up)
+
+```
+$ ./build/jc build -o cfs testdata/corpus/CompletableFutureStages.java && ./cfs
+allOf=null done=true
+allEmpty=true
+allFail=IllegalStateException:allboom
+anyOf=first
+anyFail=IllegalArgumentException:anyboom
+applyEither=42
+applyEither2=9
+acceptEither=left
+runEither=1
+combine=42
+acceptBoth=6+7
+runBoth=1
+compose=8
+stage=null
+stageValue=staged
+supplyExec=10 exec=1
+thenExec=6 exec=2
+nullExec=NPE
+pooled=14
+delayed=later waited=true
+delayedBase=7
+completeTimeout=fallback
+completeEarly=done
+orTimeout=TimeoutException
+cancel=true isCancelled=true isDone=true exc=true
+cancelAgain=true
+completeAfterCancel=false
+cancelJoin=CancellationException
+cancelEx=true,true
+getNow=absent
+getNow2=present
+completeAsync=77 exec=1
+copy=3
+done
+```
+
+`allOf` completes after every source (propagating the first failure) and
+`anyOf` completes with the first terminal source. `thenCombine`/
+`thenAcceptBoth`/`runAfterBoth` wait for both sources; `applyToEither`/
+`acceptEither`/`runAfterEither` race both and run the callback once.
+`completeOnTimeout`/`orTimeout` arm one-shot timers; `cancel` completes with a
+`CancellationException`; dependent stages propagate failures and cancelled
+sources as `CompletionException`. Async overloads and `supplyAsync`/`runAsync`
+dispatch through `jc/CfTask` onto supplied executors (including custom
+`Executor` implementations and `delayedExecutor`), while the default path runs
+on a detached pthread. Completion stages are exposed through both
+`CompletableFuture` and `CompletionStage` intrinsics. `TestCorpus/
+CompletableFutureStages` compares with HotSpot.
+
 ## Binary streams (W3)
 
 ```
@@ -2501,3 +2555,14 @@ path. The corpus checks `reduce`/`reduceKeys`/`reduceValues`/`reduceEntries`
 variants, `forEach`/`forEachKey`/`forEachValue`/`forEachEntry` (including
 transformer overloads), `search`/`searchKeys`/`searchValues`/`searchEntries`,
 and empty-map results.
+
+## JMX and management MXBeans
+
+`TestCorpus/ManagementBasics` compares HotSpot and native output for the
+platform MXBeans, `ObjectName`, `MBeanServer` with DynamicMBean/StandardMBean,
+notifications and metadata. `TestManagementRemote` exercises the in-process
+remote connector (`JMXConnectorFactory`/`JMXConnectorServerFactory`,
+connection notifications and close), and `TestManagementAgent` checks the
+precompiled `jdk.management.agent` entry points (`Agent.startAgent`,
+`ConnectorAddressLink`, `AgentConfigurationError` and
+`ConnectorBootstrap.startLocalConnectorServer`).

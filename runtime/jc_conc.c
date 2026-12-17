@@ -1,12 +1,14 @@
 /* java.util.concurrent subset: executors, futures and CountDownLatch. */
 #include "jc.h"
 
+#include <errno.h>
 #include <pthread.h>
 #include <sched.h>
 #include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #ifndef _WIN32
 #include <unistd.h>
 #endif
@@ -14,6 +16,12 @@
 #ifndef JC_NO_GC
 #include <gc.h>
 #endif
+
+typedef struct cf_link cf_link;
+typedef struct cf_wait {
+  cf_link *link;
+  struct cf_wait *next;
+} cf_wait;
 
 typedef struct jc_future {
   int32_t done;
@@ -23,6 +31,7 @@ typedef struct jc_future {
   int64_t result;
   int64_t error;
   int64_t due_ms;
+  cf_wait *waiters;
   pthread_mutex_t mu;
   pthread_cond_t cv;
 } jc_future;
@@ -103,6 +112,9 @@ static int64_t new_future(void) {
 }
 
 static int is_sched_obj(int64_t o);
+static int is_delayed_obj(int64_t o);
+static int is_internal_exec_obj(int64_t o);
+static void delayed_execute_o(int64_t o, int64_t runnable);
 static int64_t new_fj_pool(int32_t parallelism);
 static void fj_execute_obj(int64_t task_obj);
 static void sched_execute_o(int64_t o, int64_t runnable);
@@ -132,24 +144,59 @@ static void detach(pthread_t t) {
 #endif
 }
 
-static void complete_future(jc_future *f, int64_t result) {
-  if (f == NULL) return;
+static int32_t cf_class_is(int64_t err, const char *name) {
+  if (err == 0) return 0;
+  for (jc_class *k = jc_class_of(err); k != NULL; k = k->super) {
+    if (strcmp(k->name, name) == 0) return 1;
+  }
+  return 0;
+}
+
+static int32_t cf_is_cancel_error(int64_t err) {
+  return cf_class_is(err, "java/util/concurrent/CancellationException");
+}
+
+static int64_t cf_new_exception(const char *class_name, int64_t cause) {
+  jc_class *k = jc_class_for_name(class_name);
+  if (k == NULL) k = jc_class_for_name("java/lang/RuntimeException");
+  if (k == NULL) jc_throw_null();
+  jc_throwable *t = (jc_throwable *)jc_alloc(k);
+  int64_t msg = 0;
+  if (cause != 0) msg = jc_throwable_to_string(cause);
+  jc_throwable_init_cause((int64_t)(intptr_t)t, msg, cause);
+  return (int64_t)(intptr_t)t;
+}
+
+static void cf_trigger_waiters(cf_wait *ws);
+
+static int finish_future(jc_future *f, int32_t failed, int64_t result,
+                         int64_t error) {
+  if (f == NULL) return 0;
+  cf_wait *ws;
   pthread_mutex_lock(&f->mu);
+  if (f->done || f->cancelled) {
+    pthread_mutex_unlock(&f->mu);
+    return 0;
+  }
   f->result = result;
-  f->failed = 0;
+  f->error = error;
+  f->failed = failed ? 1 : 0;
+  f->cancelled = failed && cf_is_cancel_error(error) ? 1 : 0;
   f->done = 1;
+  ws = f->waiters;
+  f->waiters = NULL;
   pthread_cond_broadcast(&f->cv);
   pthread_mutex_unlock(&f->mu);
+  cf_trigger_waiters(ws);
+  return 1;
+}
+
+static void complete_future(jc_future *f, int64_t result) {
+  finish_future(f, 0, result, 0);
 }
 
 static void complete_future_err(jc_future *f, int64_t error) {
-  if (f == NULL) return;
-  pthread_mutex_lock(&f->mu);
-  f->error = error;
-  f->failed = 1;
-  f->done = 1;
-  pthread_cond_broadcast(&f->cv);
-  pthread_mutex_unlock(&f->mu);
+  finish_future(f, 1, 0, error);
 }
 
 /* Throw CompletionException/ExecutionException wrapping a failure. */
@@ -183,6 +230,12 @@ static void cf_throw_wrapped(const char *class_name, int64_t err) {
   jc_throw(t);
 }
 
+static int64_t cf_encode_throwable(int64_t err) {
+  if (err == 0) return err;
+  if (cf_class_is(err, "java/util/concurrent/CompletionException")) return err;
+  return cf_wrap(err, "java/util/concurrent/CompletionException");
+}
+
 static int64_t future_result(jc_future *f, const char *wrap_class) {
   int64_t err = 0;
   int32_t failed = 0;
@@ -194,13 +247,28 @@ static int64_t future_result(jc_future *f, const char *wrap_class) {
   cancelled = f->cancelled;
   err = f->error;
   pthread_mutex_unlock(&f->mu);
-  if (cancelled) {
-    jc_class *k = jc_class_for_name("java/util/concurrent/CancellationException");
-    if (k == NULL) k = jc_class_for_name("java/lang/IllegalStateException");
-    jc_throw_class(k, NULL);
+  if (failed || cancelled) {
+    if (cancelled && err == 0)
+      err = cf_new_exception("java/util/concurrent/CancellationException", 0);
+    if (cancelled || cf_is_cancel_error(err)) jc_throw(err);
+    if (strcmp(wrap_class, "java/util/concurrent/CompletionException") == 0 &&
+        cf_class_is(err, "java/util/concurrent/CompletionException")) {
+      jc_throw(err);
+    }
+    if (strcmp(wrap_class, "java/util/concurrent/ExecutionException") == 0 &&
+        cf_class_is(err, "java/util/concurrent/CompletionException")) {
+      jc_throwable *c = (jc_throwable *)(intptr_t)err;
+      if (c->cause != NULL) err = (int64_t)(intptr_t)c->cause;
+    }
+    cf_throw_wrapped(wrap_class, err);
   }
-  if (failed) cf_throw_wrapped(wrap_class, err);
   return result;
+}
+
+static void cf_complete_source_failure(jc_future *target, int64_t err) {
+  if (cf_is_cancel_error(err))
+    err = cf_wrap(err, "java/util/concurrent/CompletionException");
+  complete_future_err(target, err);
 }
 
 static void run_task(jc_task *task) {
@@ -288,7 +356,15 @@ static void enqueue(jc_executor *e, jc_task task) {
 
 void jc_exec_execute(int64_t o, int64_t runnable) {
   if (o == 0 || runnable == 0) jc_throw_null();
+  if (is_delayed_obj(o)) { delayed_execute_o(o, runnable); return; }
   if (is_sched_obj(o)) { sched_execute_o(o, runnable); return; }
+  if (!is_internal_exec_obj(o)) {
+    void *fn = jc_itab_lookup(jc_class_of(o),
+                              jc_class_for_name("java/util/concurrent/Executor"),
+                              "execute", "(Ljava/lang/Runnable;)V");
+    ((void (*)(int64_t, int64_t))fn)(o, runnable);
+    return;
+  }
   jc_executor *e = exec_of(o);
   ensure_workers(e);
   jc_task task = {0, 0, runnable, NULL, 0};
@@ -869,20 +945,25 @@ int64_t jc_future_get_timeout(int64_t o, int64_t millis) {
     ts.tv_nsec -= 1000000000L;
   }
   pthread_mutex_lock(&f->mu);
+  int32_t timed_out = 0;
   while (!f->done && !f->cancelled) {
-    if (pthread_cond_timedwait(&f->cv, &f->mu, &ts) != 0) break;
+    int rc = pthread_cond_timedwait(&f->cv, &f->mu, &ts);
+    if (rc == ETIMEDOUT) { timed_out = 1; break; }
   }
   int32_t failed = f->failed;
   int32_t cancelled = f->cancelled;
   int64_t err = f->error;
   int64_t result = f->result;
   pthread_mutex_unlock(&f->mu);
-  if (cancelled) {
-    jc_class *k = jc_class_for_name("java/util/concurrent/CancellationException");
-    if (k == NULL) k = jc_class_for_name("java/lang/IllegalStateException");
-    jc_throw_class(k, NULL);
+  if (timed_out && !failed && !cancelled) {
+    jc_throw(cf_new_exception("java/util/concurrent/TimeoutException", 0));
   }
-  if (failed) cf_throw_wrapped("java/util/concurrent/ExecutionException", err);
+  if (failed || cancelled) {
+    if (cancelled && err == 0)
+      err = cf_new_exception("java/util/concurrent/CancellationException", 0);
+    if (cancelled || cf_is_cancel_error(err)) jc_throw(err);
+    cf_throw_wrapped("java/util/concurrent/ExecutionException", err);
+  }
   return result;
 }
 
@@ -905,12 +986,8 @@ int32_t jc_future_completedExceptionally(int64_t o) {
 int32_t jc_future_cancel(int64_t o, int32_t interrupt) {
   (void)interrupt;
   jc_future *f = future_of(o);
-  pthread_mutex_lock(&f->mu);
-  int32_t was = f->done || f->cancelled;
-  if (!was) f->cancelled = 1;
-  pthread_cond_broadcast(&f->cv);
-  pthread_mutex_unlock(&f->mu);
-  return was ? 0 : 1;
+  int64_t ex = cf_new_exception("java/util/concurrent/CancellationException", 0);
+  return finish_future(f, 1, 0, ex);
 }
 
 int32_t jc_future_isCancelled(int64_t o) {
@@ -1747,12 +1824,62 @@ int64_t jc_chm_reduceToDoubleEntries(int64_t m, int64_t threshold, int64_t fn, i
 
 /* --------------------------------------------- CompletableFuture support */
 
-typedef struct cf_link {
-  int32_t kind; /* 0 supplier, 1 apply, 2 accept, 3 run, 4 exceptionally, 5 handle, 6 whenComplete */
+typedef struct cf_race {
+  pthread_mutex_t mu;
+  int32_t claimed;
+} cf_race;
+typedef struct cf_task {
+  cf_link *link;
+} cf_task;
+typedef struct jc_delayed_exec {
+  int64_t delay_ms;
+  int64_t base;
+} jc_delayed_exec;
+typedef struct delayed_arg {
+  int64_t delay_ms;
+  int64_t base;
+  int64_t runnable;
+} delayed_arg;
+
+/* Kinds of deferred CompletableFuture actions. */
+enum {
+  CF_SUPPLY = 0,
+  CF_APPLY = 1,
+  CF_ACCEPT = 2,
+  CF_RUN = 3,
+  CF_EXCEPTIONALLY = 4,
+  CF_HANDLE = 5,
+  CF_WHEN_COMPLETE = 6,
+  CF_RUN_ASYNC = 7,
+  CF_COMPOSE = 8,
+  CF_COMBINE = 9,
+  CF_ACCEPT_BOTH = 10,
+  CF_RUN_BOTH = 11,
+  CF_APPLY_EITHER = 12,
+  CF_ACCEPT_EITHER = 13,
+  CF_RUN_EITHER = 14,
+  CF_ALL_OF = 15,
+  CF_ANY_OF = 16,
+  CF_TIMEOUT_VALUE = 17,
+  CF_TIMEOUT_EXCEPTION = 18,
+  CF_COMPLETE_ASYNC = 19,
+  CF_RELAY = 21
+};
+
+struct cf_link {
+  int32_t kind;
+  int32_t async;
+  int32_t pending;
+  int32_t _pad;
   int64_t src;
+  int64_t src2;
   int64_t target;
   int64_t fn;
-} cf_link;
+  int64_t executor;
+  int64_t value;
+  int64_t timeout_ms;
+  cf_race *race;
+};
 
 /* Layout mirror of the runtime's jc_frame: env first, then prev/pc. */
 typedef struct cf_jframe {
@@ -1761,91 +1888,451 @@ typedef struct cf_jframe {
   int32_t pc;
 } cf_jframe;
 
+static int is_delayed_obj(int64_t o) {
+  if (o == 0) return 0;
+  jc_class *k = jc_class_of(o);
+  return k != NULL &&
+         strcmp(k->name, "java/util/concurrent/CompletableFuture$DelayedExecutor") == 0;
+}
+
+static jc_delayed_exec *delayed_of(int64_t o) {
+  if (o == 0) jc_throw_null();
+  jc_delayed_exec *d = *(jc_delayed_exec **)((char *)(intptr_t)o + 8);
+  if (d == NULL) jc_throw_null();
+  return d;
+}
+
+static int is_internal_exec_obj(int64_t o) {
+  if (o == 0) return 0;
+  for (jc_class *k = jc_class_of(o); k != NULL; k = k->super) {
+    if (strcmp(k->name, "java/util/concurrent/ThreadPoolExecutor") == 0 ||
+        strcmp(k->name, "java/util/concurrent/ScheduledThreadPoolExecutor") == 0) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static void cf_sleep_ms(int64_t ms) {
+  if (ms <= 0) { sched_yield(); return; }
+  struct timespec req;
+  req.tv_sec = (time_t)(ms / 1000);
+  req.tv_nsec = (long)((ms % 1000) * 1000000L);
+  while (nanosleep(&req, &req) != 0) {}
+}
+
+static void *delayed_runner(void *arg) {
+  delayed_arg *a = (delayed_arg *)arg;
+  cf_jframe *fr = (cf_jframe *)jc_frame_push();
+  jc_frame_arm();
+  if (setjmp(fr->env) != 0) {
+    (void)jc_take_pending();
+    free(fr);
+    return NULL;
+  }
+  cf_sleep_ms(a->delay_ms);
+  if (a->base != 0) {
+    jc_exec_execute(a->base, a->runnable);
+  } else {
+    void *fn = jc_itab_lookup(jc_class_of(a->runnable),
+                              jc_class_for_name("java/lang/Runnable"),
+                              "run", "()V");
+    ((void (*)(int64_t))fn)(a->runnable);
+  }
+  jc_frame_pop();
+  return NULL;
+}
+
+static void delayed_execute_o(int64_t o, int64_t runnable) {
+  if (runnable == 0) jc_throw_null();
+  jc_delayed_exec *d = delayed_of(o);
+  delayed_arg *a = (delayed_arg *)GC_MALLOC(sizeof(delayed_arg));
+  a->delay_ms = d->delay_ms;
+  a->base = d->base;
+  a->runnable = runnable;
+  pthread_t t;
+  if (spawn(&t, delayed_runner, a) == 0) detach(t);
+}
+
+static cf_link *cf_link_new(int32_t kind, int64_t target, int32_t pending) {
+  cf_link *l = (cf_link *)GC_MALLOC(sizeof(cf_link));
+  memset(l, 0, sizeof *l);
+  l->kind = kind;
+  l->target = target;
+  l->pending = pending;
+  return l;
+}
+
+static cf_race *cf_new_race(void) {
+  cf_race *r = (cf_race *)GC_MALLOC(sizeof(cf_race));
+  memset(r, 0, sizeof *r);
+  pthread_mutex_init(&r->mu, NULL);
+  return r;
+}
+
+static int32_t cf_race_claim(cf_race *r) {
+  if (r == NULL) return 1;
+  pthread_mutex_lock(&r->mu);
+  int32_t ok = !r->claimed;
+  r->claimed = 1;
+  pthread_mutex_unlock(&r->mu);
+  return ok;
+}
+
+static int32_t cf_future_terminal(jc_future *f) {
+  pthread_mutex_lock(&f->mu);
+  int32_t t = f->done || f->cancelled;
+  pthread_mutex_unlock(&f->mu);
+  return t;
+}
+
+static int32_t cf_target_terminal(int64_t o) {
+  return cf_future_terminal(future_of(o));
+}
+
+static void cf_wait_future(jc_future *f, int64_t *result, int32_t *failed,
+                           int64_t *error) {
+  pthread_mutex_lock(&f->mu);
+  while (!f->done && !f->cancelled) pthread_cond_wait(&f->cv, &f->mu);
+  int64_t res = f->result;
+  int32_t fail = f->failed;
+  int32_t cancel = f->cancelled;
+  int64_t err = f->error;
+  pthread_mutex_unlock(&f->mu);
+  if (cancel && err == 0)
+    err = cf_new_exception("java/util/concurrent/CancellationException", 0);
+  if (cancel) fail = 1;
+  *result = res;
+  *failed = fail;
+  *error = err;
+}
+
+static int64_t cf_supplier_get(int64_t fn) {
+  void *f = jc_itab_lookup(jc_class_of(fn),
+                           jc_class_for_name("java/util/function/Supplier"),
+                           "get", "()Ljava/lang/Object;");
+  return ((int64_t (*)(int64_t))f)(fn);
+}
+
+static void cf_consumer_accept(int64_t fn, int64_t v) {
+  void *f = jc_itab_lookup(jc_class_of(fn),
+                           jc_class_for_name("java/util/function/Consumer"),
+                           "accept", "(Ljava/lang/Object;)V");
+  ((void (*)(int64_t, int64_t))f)(fn, v);
+}
+
+static void cf_biconsumer_accept(int64_t fn, int64_t a, int64_t b) {
+  void *f = jc_itab_lookup(jc_class_of(fn),
+                           jc_class_for_name("java/util/function/BiConsumer"),
+                           "accept", "(Ljava/lang/Object;Ljava/lang/Object;)V");
+  ((void (*)(int64_t, int64_t, int64_t))f)(fn, a, b);
+}
+
+static void cf_runnable_run(int64_t fn) {
+  void *f = jc_itab_lookup(jc_class_of(fn),
+                           jc_class_for_name("java/lang/Runnable"),
+                           "run", "()V");
+  ((void (*)(int64_t))f)(fn);
+}
+
+static int64_t cf_new_task(cf_link *l) {
+  jc_class *k = jc_class_for_name("jc/CfTask");
+  if (k == NULL) k = jc_class_for_name("java/util/concurrent/CompletableFuture");
+  jc_object *o = (jc_object *)jc_alloc(k);
+  cf_task *t = (cf_task *)GC_MALLOC(sizeof(cf_task));
+  t->link = l;
+  *(cf_task **)((char *)o + 8) = t;
+  return (int64_t)(intptr_t)o;
+}
+
+static void cf_run_link(cf_link *l);
+static void cf_execute_link(cf_link *l);
+static void cf_trigger_link(cf_link *l);
+static void cf_add_source(cf_link *l, int64_t src);
+
+static int cf_direct_async_kind(int32_t kind) {
+  return kind == CF_SUPPLY || kind == CF_RUN_ASYNC || kind == CF_COMPLETE_ASYNC;
+}
+
+static void cf_dispatch_executor(int64_t executor, cf_link *l) {
+  if (executor == 0) jc_throw_null();
+  cf_jframe *fr = (cf_jframe *)jc_frame_push();
+  jc_frame_arm();
+  if (setjmp(fr->env) != 0) {
+    int64_t err = jc_take_pending();
+    free(fr);
+    if (cf_direct_async_kind(l->kind)) jc_throw(err);
+    complete_future_err(future_of(l->target), cf_encode_throwable(err));
+    return;
+  }
+  jc_exec_execute(executor, cf_new_task(l));
+  jc_frame_pop();
+}
+
+static void cf_execute_link(cf_link *l) {
+  if (cf_target_terminal(l->target)) return;
+  jc_future *target = future_of(l->target);
+  cf_jframe *fr = (cf_jframe *)jc_frame_push();
+  jc_frame_arm();
+  if (setjmp(fr->env) != 0) {
+    int64_t err = cf_encode_throwable(jc_take_pending());
+    free(fr);
+    complete_future_err(target, err);
+    return;
+  }
+  cf_run_link(l);
+  jc_frame_pop();
+}
+
+void jc_cf_task_run(int64_t obj) {
+  if (obj == 0) return;
+  cf_task *t = *(cf_task **)((char *)(intptr_t)obj + 8);
+  if (t == NULL || t->link == NULL) return;
+  cf_link *l = t->link;
+  t->link = NULL;
+  cf_execute_link(l);
+}
+
+static void *cf_async_thread(void *arg) {
+  cf_execute_link((cf_link *)arg);
+  return NULL;
+}
+
+static void cf_trigger_link(cf_link *l) {
+  if (l->race != NULL && !cf_race_claim(l->race)) return;
+  if (cf_target_terminal(l->target)) return;
+  if (l->async && l->executor != 0) {
+    cf_dispatch_executor(l->executor, l);
+    return;
+  }
+  if (l->async) {
+    pthread_t t;
+    if (spawn(&t, cf_async_thread, l) == 0) detach(t);
+    return;
+  }
+  cf_execute_link(l);
+}
+
+static void cf_source_ready(cf_link *l) {
+  if (l == NULL) return;
+  int32_t left = __atomic_sub_fetch(&l->pending, 1, __ATOMIC_ACQ_REL);
+  if (left == 0) cf_trigger_link(l);
+}
+
+static void cf_trigger_waiters(cf_wait *ws) {
+  while (ws != NULL) {
+    cf_wait *next = ws->next;
+    cf_link *l = ws->link;
+    cf_source_ready(l);
+    ws = next;
+  }
+}
+
+static void cf_add_source(cf_link *l, int64_t src) {
+  jc_future *f = future_of(src);
+  pthread_mutex_lock(&f->mu);
+  if (!f->done && !f->cancelled) {
+    cf_wait *w = (cf_wait *)GC_MALLOC(sizeof(cf_wait));
+    w->link = l;
+    w->next = f->waiters;
+    f->waiters = w;
+    pthread_mutex_unlock(&f->mu);
+    return;
+  }
+  pthread_mutex_unlock(&f->mu);
+  cf_source_ready(l);
+}
+
+static void cf_run_link(cf_link *l) {
+  if (cf_target_terminal(l->target)) return;
+  jc_future *target = future_of(l->target);
+  int64_t res = 0;
+  int32_t failed = 0;
+  int64_t err = 0;
+  switch (l->kind) {
+    case CF_SUPPLY:
+      complete_future(target, cf_supplier_get(l->fn));
+      return;
+    case CF_RUN_ASYNC:
+      cf_runnable_run(l->fn);
+      complete_future(target, 0);
+      return;
+    case CF_COMPLETE_ASYNC:
+      complete_future(target, cf_supplier_get(l->fn));
+      return;
+    case CF_APPLY: {
+      cf_wait_future(future_of(l->src), &res, &failed, &err);
+      if (failed) { cf_complete_source_failure(target, err); return; }
+      complete_future(target, call_function1(l->fn, res));
+      return;
+    }
+    case CF_ACCEPT: {
+      cf_wait_future(future_of(l->src), &res, &failed, &err);
+      if (failed) { cf_complete_source_failure(target, err); return; }
+      cf_consumer_accept(l->fn, res);
+      complete_future(target, 0);
+      return;
+    }
+    case CF_RUN: {
+      cf_wait_future(future_of(l->src), &res, &failed, &err);
+      if (failed) { cf_complete_source_failure(target, err); return; }
+      cf_runnable_run(l->fn);
+      complete_future(target, 0);
+      return;
+    }
+    case CF_EXCEPTIONALLY: {
+      cf_wait_future(future_of(l->src), &res, &failed, &err);
+      if (failed) {
+        complete_future(target, call_function1(l->fn, err));
+      } else {
+        complete_future(target, res);
+      }
+      return;
+    }
+    case CF_HANDLE: {
+      cf_wait_future(future_of(l->src), &res, &failed, &err);
+      int64_t r = failed
+        ? call_bifunction(l->fn, 0, err)
+        : call_bifunction(l->fn, res, 0);
+      complete_future(target, r);
+      return;
+    }
+    case CF_WHEN_COMPLETE: {
+      cf_wait_future(future_of(l->src), &res, &failed, &err);
+      cf_biconsumer_accept(l->fn, failed ? 0 : res,
+        failed ? err : 0);
+      if (failed) cf_complete_source_failure(target, err);
+      else complete_future(target, res);
+      return;
+    }
+    case CF_COMPOSE: {
+      cf_wait_future(future_of(l->src), &res, &failed, &err);
+      if (failed) { cf_complete_source_failure(target, err); return; }
+      int64_t inner = call_function1(l->fn, res);
+      if (inner == 0) jc_throw_null();
+      cf_link *relay = cf_link_new(CF_RELAY, l->target, 1);
+      relay->src = inner;
+      cf_add_source(relay, inner);
+      return;
+    }
+    case CF_COMBINE: {
+      int64_t res2 = 0; int32_t failed2 = 0; int64_t err2 = 0;
+      cf_wait_future(future_of(l->src), &res, &failed, &err);
+      cf_wait_future(future_of(l->src2), &res2, &failed2, &err2);
+      if (failed || failed2) {
+        cf_complete_source_failure(target, failed ? err : err2);
+        return;
+      }
+      complete_future(target, call_bifunction(l->fn, res, res2));
+      return;
+    }
+    case CF_ACCEPT_BOTH: {
+      int64_t res2 = 0; int32_t failed2 = 0; int64_t err2 = 0;
+      cf_wait_future(future_of(l->src), &res, &failed, &err);
+      cf_wait_future(future_of(l->src2), &res2, &failed2, &err2);
+      if (failed || failed2) {
+        cf_complete_source_failure(target, failed ? err : err2);
+        return;
+      }
+      cf_biconsumer_accept(l->fn, res, res2);
+      complete_future(target, 0);
+      return;
+    }
+    case CF_RUN_BOTH: {
+      int64_t res2 = 0; int32_t failed2 = 0; int64_t err2 = 0;
+      cf_wait_future(future_of(l->src), &res, &failed, &err);
+      cf_wait_future(future_of(l->src2), &res2, &failed2, &err2);
+      if (failed || failed2) {
+        cf_complete_source_failure(target, failed ? err : err2);
+        return;
+      }
+      cf_runnable_run(l->fn);
+      complete_future(target, 0);
+      return;
+    }
+    case CF_APPLY_EITHER: {
+      cf_wait_future(future_of(l->src), &res, &failed, &err);
+      if (failed) { cf_complete_source_failure(target, err); return; }
+      complete_future(target, call_function1(l->fn, res));
+      return;
+    }
+    case CF_ACCEPT_EITHER: {
+      cf_wait_future(future_of(l->src), &res, &failed, &err);
+      if (failed) { cf_complete_source_failure(target, err); return; }
+      cf_consumer_accept(l->fn, res);
+      complete_future(target, 0);
+      return;
+    }
+    case CF_RUN_EITHER: {
+      cf_wait_future(future_of(l->src), &res, &failed, &err);
+      if (failed) { cf_complete_source_failure(target, err); return; }
+      cf_runnable_run(l->fn);
+      complete_future(target, 0);
+      return;
+    }
+    case CF_ALL_OF: {
+      jc_array *a = (jc_array *)(intptr_t)l->src;
+      int32_t any_failed = 0;
+      int64_t first_err = 0;
+      for (int32_t i = 0; i < a->length; i++) {
+        int64_t obj = *(int64_t *)(a->data + (size_t)i * (size_t)a->elem_size);
+        int64_t r = 0; int32_t f = 0; int64_t e = 0;
+        cf_wait_future(future_of(obj), &r, &f, &e);
+        if (f && !any_failed) { any_failed = 1; first_err = e; }
+      }
+      if (any_failed) cf_complete_source_failure(target, first_err);
+      else complete_future(target, 0);
+      return;
+    }
+    case CF_ANY_OF: {
+      cf_wait_future(future_of(l->src), &res, &failed, &err);
+      if (failed) cf_complete_source_failure(target, err);
+      else complete_future(target, res);
+      return;
+    }
+    case CF_RELAY: {
+      cf_wait_future(future_of(l->src), &res, &failed, &err);
+      if (failed) cf_complete_source_failure(target, err);
+      else complete_future(target, res);
+      return;
+    }
+    default:
+      return;
+  }
+}
+
 static void *cf_thread(void *arg) {
   cf_link *l = (cf_link *)arg;
   jc_future *target = future_of(l->target);
   cf_jframe *fr = (cf_jframe *)jc_frame_push();
   jc_frame_arm();
   if (setjmp(fr->env) != 0) {
-    complete_future_err(target, jc_take_pending());
+    int64_t err = jc_take_pending();
+    free(fr);
+    complete_future_err(target, err);
     return NULL;
   }
-  if (l->kind == 0) {
-    void *fn = jc_itab_lookup(jc_class_of(l->fn), jc_class_for_name("java/util/function/Supplier"),
-                              "get", "()Ljava/lang/Object;");
-    complete_future(target, ((int64_t (*)(int64_t))fn)(l->fn));
+  if (cf_future_terminal(target)) {
+    jc_frame_pop();
     return NULL;
   }
-  jc_future *src = future_of(l->src);
-  pthread_mutex_lock(&src->mu);
-  while (!src->done && !src->cancelled) pthread_cond_wait(&src->cv, &src->mu);
-  int32_t failed = src->failed;
-  int64_t err = src->error;
-  int64_t input = src->result;
-  pthread_mutex_unlock(&src->mu);
-  switch (l->kind) {
-    case 1: {
-      if (failed) {
-        complete_future_err(target, err);
-        break;
-      }
-      void *fn = jc_itab_lookup(jc_class_of(l->fn), jc_class_for_name("java/util/function/Function"),
-                                "apply", "(Ljava/lang/Object;)Ljava/lang/Object;");
-      complete_future(target, ((int64_t (*)(int64_t, int64_t))fn)(l->fn, input));
-      break;
-    }
-    case 2: {
-      if (failed) {
-        complete_future_err(target, err);
-        break;
-      }
-      void *fn = jc_itab_lookup(jc_class_of(l->fn), jc_class_for_name("java/util/function/Consumer"),
-                                "accept", "(Ljava/lang/Object;)V");
-      ((void (*)(int64_t, int64_t))fn)(l->fn, input);
-      complete_future(target, 0);
-      break;
-    }
-    case 3: {
-      if (failed) {
-        complete_future_err(target, err);
-        break;
-      }
-      void *fn = jc_itab_lookup(jc_class_of(l->fn), jc_class_for_name("java/lang/Runnable"),
-                                "run", "()V");
-      ((void (*)(int64_t))fn)(l->fn);
-      complete_future(target, 0);
-      break;
-    }
-    case 4: {
-      if (failed) {
-        complete_future(target, call_function1(l->fn,
-          cf_wrap(err, "java/util/concurrent/CompletionException")));
-      } else {
-        complete_future(target, input);
-      }
-      break;
-    }
-    case 5: {
-      int64_t r = failed
-        ? call_bifunction(l->fn, 0, cf_wrap(err, "java/util/concurrent/CompletionException"))
-        : call_bifunction(l->fn, input, 0);
-      complete_future(target, r);
-      break;
-    }
-    case 6: {
-      void *fn = jc_itab_lookup(jc_class_of(l->fn), jc_class_for_name("java/util/function/BiConsumer"),
-                                "accept", "(Ljava/lang/Object;Ljava/lang/Object;)V");
-      ((void (*)(int64_t, int64_t, int64_t))fn)(l->fn, input,
-        failed ? cf_wrap(err, "java/util/concurrent/CompletionException") : 0);
-      if (failed) {
-        complete_future_err(target, err);
-      } else {
-        complete_future(target, input);
-      }
-      break;
-    }
+  cf_sleep_ms(l->timeout_ms);
+  if (cf_future_terminal(target)) {
+    jc_frame_pop();
+    return NULL;
   }
+  if (l->kind == CF_TIMEOUT_VALUE) {
+    complete_future(target, l->value);
+  } else {
+    complete_future_err(target, cf_new_exception("java/util/concurrent/TimeoutException", 0));
+  }
+  jc_frame_pop();
   return NULL;
+}
+
+static void cf_spawn_timeout(cf_link *l) {
+  pthread_t t;
+  if (spawn(&t, cf_thread, l) == 0) detach(t);
 }
 
 void jc_cf_init(int64_t o) {
@@ -1863,34 +2350,31 @@ static int64_t new_cf(void) {
   return o;
 }
 
-static void cf_spawn(cf_link *l) {
-  pthread_t t;
-  if (spawn(&t, cf_thread, l) == 0) detach(t);
+static void cf_require_executor(int64_t executor, int32_t explicit_exec) {
+  if (explicit_exec && executor == 0) jc_throw_null();
 }
 
-int64_t jc_cf_supply_async(int64_t supplier, int64_t executor) {
-  (void)executor;
+int64_t jc_cf_supply_async(int64_t supplier, int64_t executor, int32_t explicit_exec) {
   if (supplier == 0) jc_throw_null();
+  cf_require_executor(executor, explicit_exec);
   int64_t target = new_cf();
-  cf_link *l = (cf_link *)GC_MALLOC(sizeof(cf_link));
-  l->kind = 0;
-  l->src = 0;
-  l->target = target;
+  cf_link *l = cf_link_new(CF_SUPPLY, target, 0);
   l->fn = supplier;
-  cf_spawn(l);
+  l->async = 1;
+  l->executor = executor;
+  cf_trigger_link(l);
   return target;
 }
 
-int64_t jc_cf_run_async(int64_t runnable, int64_t executor) {
-  (void)executor;
+int64_t jc_cf_run_async(int64_t runnable, int64_t executor, int32_t explicit_exec) {
   if (runnable == 0) jc_throw_null();
+  cf_require_executor(executor, explicit_exec);
   int64_t target = new_cf();
-  cf_link *l = (cf_link *)GC_MALLOC(sizeof(cf_link));
-  l->kind = 3;
-  l->src = target;
-  l->target = target;
+  cf_link *l = cf_link_new(CF_RUN_ASYNC, target, 0);
   l->fn = runnable;
-  cf_spawn(l);
+  l->async = 1;
+  l->executor = executor;
+  cf_trigger_link(l);
   return target;
 }
 
@@ -1900,56 +2384,324 @@ int64_t jc_cf_completed(int64_t value) {
   return o;
 }
 
+int64_t jc_cf_failed(int64_t err) {
+  if (err == 0) jc_throw_null();
+  int64_t o = new_cf();
+  complete_future_err(future_of(o), err);
+  return o;
+}
+
 int32_t jc_cf_complete(int64_t o, int64_t value) {
-  jc_future *f = future_of(o);
-  pthread_mutex_lock(&f->mu);
-  int32_t was = f->done;
-  if (!f->done) {
-    f->result = value;
-    f->failed = 0;
-    f->done = 1;
-    pthread_cond_broadcast(&f->cv);
-  }
-  pthread_mutex_unlock(&f->mu);
-  return was ? 0 : 1;
+  return finish_future(future_of(o), 0, value, 0);
 }
 
 int32_t jc_cf_completeExceptionally(int64_t o, int64_t err) {
-  jc_future *f = future_of(o);
-  pthread_mutex_lock(&f->mu);
-  int32_t was = f->done;
-  int32_t failed = 1;
-  pthread_mutex_unlock(&f->mu);
-  if (!was) complete_future_err(f, err);
-  (void)failed;
-  return was ? 0 : 1;
+  if (err == 0) jc_throw_null();
+  return finish_future(future_of(o), 1, 0, err);
+}
+
+int64_t jc_cf_complete_async(int64_t o, int64_t supplier, int64_t executor,
+                             int32_t explicit_exec) {
+  if (supplier == 0) jc_throw_null();
+  cf_require_executor(executor, explicit_exec);
+  if (cf_target_terminal(o)) return o;
+  cf_link *l = cf_link_new(CF_COMPLETE_ASYNC, o, 0);
+  l->fn = supplier;
+  l->async = 1;
+  l->executor = executor;
+  cf_trigger_link(l);
+  return o;
 }
 
 int64_t jc_cf_join(int64_t o) {
   return future_result(future_of(o), "java/util/concurrent/CompletionException");
 }
+
+int64_t jc_cf_get(int64_t o) {
+  return future_result(future_of(o), "java/util/concurrent/ExecutionException");
+}
+
+int64_t jc_cf_getNow(int64_t o, int64_t absent) {
+  jc_future *f = future_of(o);
+  if (!cf_future_terminal(f)) return absent;
+  return future_result(f, "java/util/concurrent/CompletionException");
+}
+
 int32_t jc_cf_isDone(int64_t o) { return jc_future_isDone(o); }
 int32_t jc_cf_completedExceptionally(int64_t o) { return jc_future_completedExceptionally(o); }
+int32_t jc_cf_isCancelled(int64_t o) { return jc_future_isCancelled(o); }
+int32_t jc_cf_cancel(int64_t o, int32_t interrupt) {
+  (void)interrupt;
+  jc_future *f = future_of(o);
+  pthread_mutex_lock(&f->mu);
+  if (f->cancelled) { pthread_mutex_unlock(&f->mu); return 1; }
+  if (f->done) { pthread_mutex_unlock(&f->mu); return 0; }
+  pthread_mutex_unlock(&f->mu);
+  int64_t ex = cf_new_exception("java/util/concurrent/CancellationException", 0);
+  return finish_future(f, 1, 0, ex);
+}
 
-static int64_t cf_chain(int64_t src, int64_t fn, int32_t kind) {
-  if (fn == 0) jc_throw_null();
+static void cf_force_future(jc_future *f, int32_t failed, int32_t cancelled,
+                            int64_t result, int64_t error) {
+  cf_wait *ws;
+  pthread_mutex_lock(&f->mu);
+  f->result = result;
+  f->error = error;
+  f->failed = failed ? 1 : 0;
+  f->cancelled = cancelled ? 1 : 0;
+  f->done = 1;
+  ws = f->waiters;
+  f->waiters = NULL;
+  pthread_cond_broadcast(&f->cv);
+  pthread_mutex_unlock(&f->mu);
+  cf_trigger_waiters(ws);
+}
+
+void jc_cf_obtrudeValue(int64_t o, int64_t value) {
+  cf_force_future(future_of(o), 0, 0, value, 0);
+}
+
+void jc_cf_obtrudeException(int64_t o, int64_t err) {
+  if (err == 0) jc_throw_null();
+  cf_force_future(future_of(o), 1, cf_is_cancel_error(err), 0, err);
+}
+
+int64_t jc_cf_copy(int64_t o) {
+  if (o == 0) jc_throw_null();
   int64_t target = new_cf();
-  cf_link *l = (cf_link *)GC_MALLOC(sizeof(cf_link));
-  l->kind = kind;
-  l->src = src;
-  l->target = target;
-  l->fn = fn;
-  cf_spawn(l);
+  cf_link *l = cf_link_new(CF_RELAY, target, 1);
+  l->src = o;
+  cf_add_source(l, o);
   return target;
 }
 
-int64_t jc_cf_thenApply(int64_t src, int64_t fn) { return cf_chain(src, fn, 1); }
-int64_t jc_cf_thenAccept(int64_t src, int64_t cons) { return cf_chain(src, cons, 2); }
-int64_t jc_cf_thenRun(int64_t src, int64_t runnable) { return cf_chain(src, runnable, 3); }
-int64_t jc_cf_thenCompose(int64_t src, int64_t fn) { return cf_chain(src, fn, 1); }
-int64_t jc_cf_exceptionally(int64_t src, int64_t fn) { return cf_chain(src, fn, 4); }
-int64_t jc_cf_handle(int64_t src, int64_t fn) { return cf_chain(src, fn, 5); }
-int64_t jc_cf_whenComplete(int64_t src, int64_t fn) { return cf_chain(src, fn, 6); }
+int64_t jc_cf_completeOnTimeout(int64_t o, int64_t value, int64_t timeout,
+                                int64_t unit) {
+  if (o == 0 || unit == 0) jc_throw_null();
+  if (cf_target_terminal(o)) return o;
+  int64_t ms = jc_timeunit_toMillis(unit, timeout);
+  if (ms < 0) ms = 0;
+  cf_link *l = cf_link_new(CF_TIMEOUT_VALUE, o, 0);
+  l->value = value;
+  l->timeout_ms = ms;
+  cf_spawn_timeout(l);
+  return o;
+}
+
+int64_t jc_cf_orTimeout(int64_t o, int64_t timeout, int64_t unit) {
+  if (o == 0 || unit == 0) jc_throw_null();
+  if (cf_target_terminal(o)) return o;
+  int64_t ms = jc_timeunit_toMillis(unit, timeout);
+  if (ms < 0) ms = 0;
+  cf_link *l = cf_link_new(CF_TIMEOUT_EXCEPTION, o, 0);
+  l->timeout_ms = ms;
+  cf_spawn_timeout(l);
+  return o;
+}
+
+int64_t jc_cf_delayed_executor(int64_t delay, int64_t unit, int64_t base) {
+  if (unit == 0) jc_throw_null();
+  int64_t ms = jc_timeunit_toMillis(unit, delay);
+  if (ms < 0) ms = 0;
+  if (delay > 0 && ms == 0) ms = 1;
+  jc_class *k = jc_class_for_name("java/util/concurrent/CompletableFuture$DelayedExecutor");
+  if (k == NULL) k = jc_class_for_name("java/util/concurrent/CompletableFuture");
+  jc_object *o = (jc_object *)jc_alloc(k);
+  jc_delayed_exec *d = (jc_delayed_exec *)GC_MALLOC(sizeof(jc_delayed_exec));
+  d->delay_ms = ms;
+  d->base = base;
+  *(jc_delayed_exec **)((char *)o + 8) = d;
+  return (int64_t)(intptr_t)o;
+}
+
+static int64_t cf_unary(int64_t src, int64_t fn, int32_t kind, int32_t async,
+                        int64_t executor, int32_t explicit_exec) {
+  if (src == 0 || fn == 0) jc_throw_null();
+  cf_require_executor(executor, explicit_exec);
+  int64_t target = new_cf();
+  cf_link *l = cf_link_new(kind, target, 1);
+  l->src = src;
+  l->fn = fn;
+  l->async = async;
+  l->executor = executor;
+  cf_add_source(l, src);
+  return target;
+}
+
+static int64_t cf_binary(int64_t src, int64_t other, int64_t fn, int32_t kind,
+                         int32_t async, int64_t executor, int32_t explicit_exec) {
+  if (src == 0 || other == 0 || fn == 0) jc_throw_null();
+  cf_require_executor(executor, explicit_exec);
+  int64_t target = new_cf();
+  cf_link *l = cf_link_new(kind, target, 2);
+  l->src = src;
+  l->src2 = other;
+  l->fn = fn;
+  l->async = async;
+  l->executor = executor;
+  cf_add_source(l, src);
+  cf_add_source(l, other);
+  return target;
+}
+
+static int64_t cf_either(int64_t src, int64_t other, int64_t fn, int32_t kind,
+                         int32_t async, int64_t executor, int32_t explicit_exec) {
+  if (src == 0 || other == 0 || fn == 0) jc_throw_null();
+  cf_require_executor(executor, explicit_exec);
+  int64_t target = new_cf();
+  cf_race *race = cf_new_race();
+  cf_link *l1 = cf_link_new(kind, target, 1);
+  l1->src = src;
+  l1->fn = fn;
+  l1->async = async;
+  l1->executor = executor;
+  l1->race = race;
+  cf_link *l2 = cf_link_new(kind, target, 1);
+  l2->src = other;
+  l2->fn = fn;
+  l2->async = async;
+  l2->executor = executor;
+  l2->race = race;
+  cf_add_source(l1, src);
+  cf_add_source(l2, other);
+  return target;
+}
+
+int64_t jc_cf_thenApply(int64_t src, int64_t fn) {
+  return cf_unary(src, fn, CF_APPLY, 0, 0, 0);
+}
+int64_t jc_cf_thenApply_async(int64_t src, int64_t fn, int64_t executor,
+                              int32_t explicit_exec) {
+  return cf_unary(src, fn, CF_APPLY, 1, executor, explicit_exec);
+}
+int64_t jc_cf_thenAccept(int64_t src, int64_t cons) {
+  return cf_unary(src, cons, CF_ACCEPT, 0, 0, 0);
+}
+int64_t jc_cf_thenAccept_async(int64_t src, int64_t cons, int64_t executor,
+                               int32_t explicit_exec) {
+  return cf_unary(src, cons, CF_ACCEPT, 1, executor, explicit_exec);
+}
+int64_t jc_cf_thenRun(int64_t src, int64_t runnable) {
+  return cf_unary(src, runnable, CF_RUN, 0, 0, 0);
+}
+int64_t jc_cf_thenRun_async(int64_t src, int64_t runnable, int64_t executor,
+                            int32_t explicit_exec) {
+  return cf_unary(src, runnable, CF_RUN, 1, executor, explicit_exec);
+}
+int64_t jc_cf_thenCompose(int64_t src, int64_t fn) {
+  return cf_unary(src, fn, CF_COMPOSE, 0, 0, 0);
+}
+int64_t jc_cf_thenCompose_async(int64_t src, int64_t fn, int64_t executor,
+                                int32_t explicit_exec) {
+  return cf_unary(src, fn, CF_COMPOSE, 1, executor, explicit_exec);
+}
+int64_t jc_cf_exceptionally(int64_t src, int64_t fn) {
+  return cf_unary(src, fn, CF_EXCEPTIONALLY, 0, 0, 0);
+}
+int64_t jc_cf_exceptionally_async(int64_t src, int64_t fn, int64_t executor,
+                                  int32_t explicit_exec) {
+  return cf_unary(src, fn, CF_EXCEPTIONALLY, 1, executor, explicit_exec);
+}
+int64_t jc_cf_handle(int64_t src, int64_t fn) {
+  return cf_unary(src, fn, CF_HANDLE, 0, 0, 0);
+}
+int64_t jc_cf_handle_async(int64_t src, int64_t fn, int64_t executor,
+                           int32_t explicit_exec) {
+  return cf_unary(src, fn, CF_HANDLE, 1, executor, explicit_exec);
+}
+int64_t jc_cf_whenComplete(int64_t src, int64_t fn) {
+  return cf_unary(src, fn, CF_WHEN_COMPLETE, 0, 0, 0);
+}
+int64_t jc_cf_whenComplete_async(int64_t src, int64_t fn, int64_t executor,
+                                 int32_t explicit_exec) {
+  return cf_unary(src, fn, CF_WHEN_COMPLETE, 1, executor, explicit_exec);
+}
+
+int64_t jc_cf_thenCombine(int64_t src, int64_t other, int64_t fn) {
+  return cf_binary(src, other, fn, CF_COMBINE, 0, 0, 0);
+}
+int64_t jc_cf_thenCombine_async(int64_t src, int64_t other, int64_t fn,
+                                int64_t executor, int32_t explicit_exec) {
+  return cf_binary(src, other, fn, CF_COMBINE, 1, executor, explicit_exec);
+}
+int64_t jc_cf_thenAcceptBoth(int64_t src, int64_t other, int64_t fn) {
+  return cf_binary(src, other, fn, CF_ACCEPT_BOTH, 0, 0, 0);
+}
+int64_t jc_cf_thenAcceptBoth_async(int64_t src, int64_t other, int64_t fn,
+                                   int64_t executor, int32_t explicit_exec) {
+  return cf_binary(src, other, fn, CF_ACCEPT_BOTH, 1, executor, explicit_exec);
+}
+int64_t jc_cf_runAfterBoth(int64_t src, int64_t other, int64_t runnable) {
+  return cf_binary(src, other, runnable, CF_RUN_BOTH, 0, 0, 0);
+}
+int64_t jc_cf_runAfterBoth_async(int64_t src, int64_t other, int64_t runnable,
+                                 int64_t executor, int32_t explicit_exec) {
+  return cf_binary(src, other, runnable, CF_RUN_BOTH, 1, executor, explicit_exec);
+}
+int64_t jc_cf_applyToEither(int64_t src, int64_t other, int64_t fn) {
+  return cf_either(src, other, fn, CF_APPLY_EITHER, 0, 0, 0);
+}
+int64_t jc_cf_applyToEither_async(int64_t src, int64_t other, int64_t fn,
+                                  int64_t executor, int32_t explicit_exec) {
+  return cf_either(src, other, fn, CF_APPLY_EITHER, 1, executor, explicit_exec);
+}
+int64_t jc_cf_acceptEither(int64_t src, int64_t other, int64_t fn) {
+  return cf_either(src, other, fn, CF_ACCEPT_EITHER, 0, 0, 0);
+}
+int64_t jc_cf_acceptEither_async(int64_t src, int64_t other, int64_t fn,
+                                 int64_t executor, int32_t explicit_exec) {
+  return cf_either(src, other, fn, CF_ACCEPT_EITHER, 1, executor, explicit_exec);
+}
+int64_t jc_cf_runAfterEither(int64_t src, int64_t other, int64_t runnable) {
+  return cf_either(src, other, runnable, CF_RUN_EITHER, 0, 0, 0);
+}
+int64_t jc_cf_runAfterEither_async(int64_t src, int64_t other, int64_t runnable,
+                                   int64_t executor, int32_t explicit_exec) {
+  return cf_either(src, other, runnable, CF_RUN_EITHER, 1, executor, explicit_exec);
+}
+
+int64_t jc_cf_allOf(int64_t arr) {
+  if (arr == 0) jc_throw_null();
+  jc_array *a = (jc_array *)(intptr_t)arr;
+  for (int32_t i = 0; i < a->length; i++) {
+    int64_t obj = *(int64_t *)(a->data + (size_t)i * (size_t)a->elem_size);
+    if (obj == 0) jc_throw_null();
+    (void)future_of(obj);
+  }
+  int64_t target = new_cf();
+  if (a->length == 0) {
+    complete_future(future_of(target), 0);
+    return target;
+  }
+  cf_link *l = cf_link_new(CF_ALL_OF, target, a->length);
+  l->src = arr;
+  for (int32_t i = 0; i < a->length; i++) {
+    int64_t obj = *(int64_t *)(a->data + (size_t)i * (size_t)a->elem_size);
+    cf_add_source(l, obj);
+  }
+  return target;
+}
+
+int64_t jc_cf_anyOf(int64_t arr) {
+  if (arr == 0) jc_throw_null();
+  jc_array *a = (jc_array *)(intptr_t)arr;
+  for (int32_t i = 0; i < a->length; i++) {
+    int64_t obj = *(int64_t *)(a->data + (size_t)i * (size_t)a->elem_size);
+    if (obj == 0) jc_throw_null();
+    (void)future_of(obj);
+  }
+  int64_t target = new_cf();
+  if (a->length == 0) return target;
+  cf_race *race = cf_new_race();
+  for (int32_t i = 0; i < a->length; i++) {
+    int64_t obj = *(int64_t *)(a->data + (size_t)i * (size_t)a->elem_size);
+    cf_link *l = cf_link_new(CF_ANY_OF, target, 1);
+    l->src = obj;
+    l->race = race;
+    cf_add_source(l, obj);
+  }
+  return target;
+}
 
 /* ------------------------------------------- read/write locks */
 
