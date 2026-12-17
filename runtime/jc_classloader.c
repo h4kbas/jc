@@ -1502,7 +1502,16 @@ int64_t jc_classloader_defineClass_source(int64_t loader, int64_t name, int64_t 
                                                int32_t off, int32_t len, const char *source,
                                                int32_t manifest_sealed) {
   jc_class *canonical = jc_validate_class_bytes(name, bytes, off, len);
-  if (canonical == NULL) return 0;
+  if (canonical == NULL) {
+    jc_class *dyn = jc_dynamic_define_from_bytes(loader, name, bytes, off, len);
+    if (dyn == NULL) return 0;
+    if (loader == 0) {
+      return (int64_t)(intptr_t)dyn;
+    }
+    jc_package_check_define(loader, dyn->name, source, manifest_sealed);
+    loader_record_loaded(loader, dyn);
+    return (int64_t)(intptr_t)dyn;
+  }
   if (loader == 0) {
     /* NULL loader means the bootstrap loader.  The compiled world already
        contains the canonical class, so give bootstrap definitions their own
@@ -1829,4 +1838,21 @@ int64_t jc_class_resource_stream(int64_t cls, int64_t name) {
 
 int64_t jc_classloader_resource_stream(int64_t loader, int64_t name) {
   return jc_classloader_v_getResourceAsStream(loader, name);
+}
+
+
+/* Helpers used by the runtime bytecode interpreter for loader bookkeeping. */
+jc_class *jc_classloader_find_loaded_by_name(int64_t loader, const char *name) {
+  if (loader == 0 || name == NULL) return NULL;
+  return loader_find_loaded(loader, name);
+}
+
+void jc_classloader_record_dynamic(int64_t loader, jc_class *k) {
+  if (k == NULL) return;
+  if (loader != 0) loader_record_loaded(loader, k);
+}
+
+void jc_classloader_bind_dynamic(jc_class *k, int64_t loader) {
+  if (k == NULL || loader == 0) return;
+  jc_class_register_runtime(k, loader);
 }

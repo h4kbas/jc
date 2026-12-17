@@ -65,7 +65,8 @@ public class PlatformAPIs {
 
         Timer timer = new Timer(true);
         timer.schedule(new Task(), 20, 20);
-        Thread.sleep(250);
+        long deadline = System.currentTimeMillis() + 5000;
+        while (ticks < 2 && System.currentTimeMillis() < deadline) Thread.sleep(10);
         timer.cancel();
         System.out.println("ticks=" + (ticks >= 2));
 
