@@ -21,6 +21,20 @@ type proxyMethod struct {
 	access uint16
 	pcount int
 	index  int
+	// Reflection metadata passed to the InvocationHandler. For a covariant
+	// generic bridge, javac declares both descriptors on the interface but
+	// Class.getMethod(name, parameterTypes) resolves the most specific return
+	// type, so both proxy methods expose the same reflective Method.
+	metaIface  *ClassInfo
+	metaDesc   string
+	metaAccess uint16
+}
+
+type proxyCandidate struct {
+	iface  *ClassInfo
+	name   string
+	desc   string
+	access uint16
 }
 
 // buildProxyClass creates jc/Proxy when the world contains any interface with
@@ -29,6 +43,7 @@ func (w *World) buildProxyClass() {
 	seen := map[string]bool{}
 	var ifaces []*ClassInfo
 	var methods []*proxyMethod
+	var candidates []proxyCandidate
 	for _, name := range w.Order {
 		ci := w.Classes[name]
 		if !ci.IsIface {
@@ -47,6 +62,7 @@ func (w *World) buildProxyClass() {
 					name, desc string
 					access     uint16
 				}{m.Name, m.Descriptor, m.AccessFlags})
+				candidates = append(candidates, proxyCandidate{iface: ci, name: m.Name, desc: m.Descriptor, access: m.AccessFlags})
 			}
 		} else {
 			keys := make([]string, 0, len(ci.Methods))
@@ -59,6 +75,8 @@ func (w *World) buildProxyClass() {
 					name, desc string
 					access     uint16
 				}{ci.Methods[key].Name, ci.Methods[key].Desc, classfile.AccPublic | classfile.AccAbstract})
+				candidates = append(candidates, proxyCandidate{iface: ci, name: ci.Methods[key].Name,
+					desc: ci.Methods[key].Desc, access: classfile.AccPublic | classfile.AccAbstract})
 			}
 		}
 		if len(declared) == 0 {
@@ -78,11 +96,15 @@ func (w *World) buildProxyClass() {
 			methods = append(methods, &proxyMethod{
 				iface: ci, name: m.name, desc: m.desc, sig: sig,
 				access: m.access, pcount: len(sig.Params), index: len(methods),
+				metaIface: ci, metaDesc: m.desc, metaAccess: m.access,
 			})
 		}
 	}
 	if len(ifaces) == 0 {
 		return
+	}
+	for _, pm := range methods {
+		w.resolveProxyMethodMeta(pm, candidates)
 	}
 	obj := w.mustClass("java/lang/Object")
 	// Proxy dispatch also covers the Object methods, matching the JDK proxy
@@ -126,6 +148,101 @@ func (w *World) buildProxyClass() {
 	w.mustClass("[Ljava/lang/Object;")
 	w.ProxyClass = pc
 	w.ProxyMethods = methods
+}
+
+// resolveProxyMethodMeta mirrors Class.getMethod(name, parameterTypes) on the
+// proxied interfaces: parameter descriptors identify candidates and the most
+// specific return type/declaring interface supplies the reflective Method.
+func (w *World) resolveProxyMethodMeta(pm *proxyMethod, candidates []proxyCandidate) {
+	paramDesc := func(desc string) string {
+		ps, _ := splitDescriptorMethod(desc)
+		out := "("
+		for _, p := range ps {
+			out += p
+		}
+		return out + ")"
+	}
+	wantParams := paramDesc(pm.desc)
+	var best *proxyCandidate
+	bestRet := ""
+	for i := range candidates {
+		c := &candidates[i]
+		if c.name != pm.name || paramDesc(c.desc) != wantParams {
+			continue
+		}
+		_, ret := splitDescriptorMethod(c.desc)
+		if best == nil {
+			best, bestRet = c, ret
+			continue
+		}
+		if w.descSubtype(ret, bestRet) {
+			best, bestRet = c, ret
+			continue
+		}
+		if ret == bestRet {
+			moreSpecific := c.iface.Name == best.iface.Name || ifaceExtends(c.iface, best.iface)
+			lessSpecific := best.iface.Name == c.iface.Name || ifaceExtends(best.iface, c.iface)
+			if moreSpecific && !lessSpecific {
+				best, bestRet = c, ret
+			}
+		}
+	}
+	if best != nil {
+		pm.metaIface = best.iface
+		pm.metaDesc = best.desc
+		pm.metaAccess = best.access
+	}
+}
+
+// descSubtype reports whether descriptor a is a subtype of descriptor b for
+// reference return types. Primitive and unmatched shapes are never subtypes.
+func (w *World) descSubtype(a, b string) bool {
+	if a == b {
+		return false
+	}
+	if strings.HasPrefix(a, "L") && strings.HasPrefix(b, "L") {
+		ca := w.mustClass(strings.TrimSuffix(strings.TrimPrefix(a, "L"), ";"))
+		cb := w.mustClass(strings.TrimSuffix(strings.TrimPrefix(b, "L"), ";"))
+		return w.classAssignable(ca, cb)
+	}
+	if strings.HasPrefix(a, "[") && strings.HasPrefix(b, "[") {
+		return w.descSubtype(a[1:], b[1:])
+	}
+	return false
+}
+
+func (w *World) classAssignable(sub, sup *ClassInfo) bool {
+	if sub == nil || sup == nil {
+		return false
+	}
+	if sub.Name == sup.Name {
+		return true
+	}
+	seen := map[string]bool{}
+	var walk func(*ClassInfo) bool
+	walk = func(c *ClassInfo) bool {
+		if c == nil || seen[c.Name] {
+			return false
+		}
+		seen[c.Name] = true
+		if c.Name == sup.Name {
+			return true
+		}
+		for _, in := range c.Ifaces {
+			if walk(in) {
+				return true
+			}
+		}
+		return walk(c.Sup)
+	}
+	return walk(sub.Sup) || func() bool {
+		for _, in := range sub.Ifaces {
+			if walk(in) {
+				return true
+			}
+		}
+		return false
+	}()
 }
 
 // EmitProxyBodies emits one method per proxied interface method.
@@ -206,8 +323,20 @@ func (w *World) EmitProxyTable(m *llvm.Module) (string, int) {
 		if i > 0 {
 			sb.WriteString(", ")
 		}
+		iface := pm.metaIface
+		if iface == nil {
+			iface = pm.iface
+		}
+		desc := pm.metaDesc
+		if desc == "" {
+			desc = pm.desc
+		}
+		access := pm.metaAccess
+		if access == 0 {
+			access = pm.access
+		}
 		fmt.Fprintf(&sb, "%%jc_proxy_method { ptr @%s, ptr @raw.%d, ptr @raw.%d, i32 %d, i32 %d }",
-			classSym(pm.iface.Name), w.RawID(pm.name), w.RawID(pm.desc), pm.access|classfile.AccPublic, pm.pcount+1)
+			classSym(iface.Name), w.RawID(pm.name), w.RawID(desc), access|classfile.AccPublic, pm.pcount+1)
 	}
 	sb.WriteString("]")
 	m.AddGlobal(sb.String())

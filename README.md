@@ -480,9 +480,12 @@ as per-target workflow artifacts.
   runtime bytecode generation. `Class.forName` and `ServiceLoader` only see
   classes that are part of the compiled closure; resources are embedded at
   compile time.
-- Only `LambdaMetafactory`, `StringConcatFactory`, `ObjectMethods`,
-  `ConstantBootstraps` and `SwitchBootstraps` bootstraps are lowered; other
-  bootstraps are rejected at compile time.
+- `LambdaMetafactory`, `StringConcatFactory`, `ObjectMethods`,
+  `ConstantBootstraps` and `SwitchBootstraps` bootstraps are lowered directly;
+  other `invokedynamic` call sites link through a compiled-world static
+  bootstrap method returning `CallSite` (including mutable/volatile call sites
+  and varargs bootstrap arguments). Bootstraps outside the compiled world are
+  rejected at compile time.
 - Monitors live in a runtime side table keyed by object address; `synchronized`
   blocks and methods, `wait`/`notify` and cross-thread locking work. Executors,
   futures, `CompletableFuture` chains and `CountDownLatch` exist, as do

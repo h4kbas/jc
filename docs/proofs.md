@@ -236,6 +236,21 @@ through a static method handle. `internal/classfile` tests parse major versions
 45 through 69, preview minor `0xFFFF`, and reject versions outside the range or
 invalid minor versions for major 56+.
 
+## Generic bridges, signatures and MethodHandle call sites (W1)
+
+`TestInvokeDynamicBootstrapLinkage` builds class files whose `invokedynamic`
+bootstrap methods are ordinary static Java methods returning
+`ConstantCallSite`, `MutableCallSite` and a varargs `Object...` collector, and
+compares bootstrap arguments, lookup class, call-site name/type, target
+replacement through `setTarget`, and invocation results with HotSpot.
+`TestGenericBridgeAndSignatureReflection` compares generic interface/covariant
+bridge dispatch, reflective bridge return types and `Method.getGenericReturnType`
+/`getGenericParameterTypes`, `MethodHandles.Lookup.findVirtual` on both the
+bridge and specialized descriptors, and generic `Proxy` bridge handler method
+metadata with HotSpot. Proxy method metadata now resolves covariant generic
+overrides the same way `Class.getMethod` does, while identical descriptors from
+diamond interface hierarchies remain deduplicated.
+
 ## Collections, text and time-adjacent APIs (W4)
 
 ```
