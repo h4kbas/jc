@@ -903,11 +903,13 @@ func (l *lowerer) emit(in classfile.Instr) error {
 	// ---------------------------------------------------------- returns
 	case op == classfile.OpIreturn || op == classfile.OpLreturn || op == classfile.OpFreturn || op == classfile.OpDreturn || op == classfile.OpAreturn:
 		v := l.operand(before, 1)
+		l.constructorFreeze()
 		l.releaseLock()
 		l.framePop()
 		l.leaveLoader()
 		l.b.Ret("i64", v)
 	case op == classfile.OpReturn:
+		l.constructorFreeze()
 		l.releaseLock()
 		l.framePop()
 		l.leaveLoader()
@@ -922,19 +924,28 @@ func (l *lowerer) emit(in classfile.Instr) error {
 		l.setPC(in.PC)
 		owner, name, desc := l.cf.Pool.Member(in.Idx)
 		l.checkLoaderConstraint(owner, desc)
-		off, err := l.w.FieldOffset(owner, name, desc)
+		off, flags, err := l.w.FieldInfo(owner, name, desc)
 		if err != nil {
 			return err
 		}
 		msg := l.npeMsg(in.PC, before, 1, "Cannot read field \"%s\" because %s is null", name)
 		objp := l.nullChecked(l.operand(before, 1), msg)
 		p := l.b.GEP1("i8", objp, fmt.Sprint(off))
-		l.push(after, l.loadVal(p))
+		switch {
+		case flags&classfile.AccVolatile != 0:
+			l.push(after, l.b.LoadAtomic("i64", p, "seq_cst", "8"))
+		case flags&classfile.AccFinal != 0:
+			// Final field reads pair with the release store at initialization
+			// and the constructor-exit freeze barrier.
+			l.push(after, l.b.LoadAtomic("i64", p, "acquire", "8"))
+		default:
+			l.push(after, l.loadVal(p))
+		}
 	case op == classfile.OpPutfield:
 		l.setPC(in.PC)
 		owner, name, desc := l.cf.Pool.Member(in.Idx)
 		l.checkLoaderConstraint(owner, desc)
-		off, err := l.w.FieldOffset(owner, name, desc)
+		off, flags, err := l.w.FieldInfo(owner, name, desc)
 		if err != nil {
 			return err
 		}
@@ -942,7 +953,14 @@ func (l *lowerer) emit(in classfile.Instr) error {
 		msg := l.npeMsg(in.PC, before, 2, "Cannot assign field \"%s\" because %s is null", name)
 		objp := l.nullChecked(recv, msg)
 		p := l.b.GEP1("i8", objp, fmt.Sprint(off))
-		l.storeVal(p, val)
+		switch {
+		case flags&classfile.AccVolatile != 0:
+			l.b.StoreAtomic("i64", val, p, "seq_cst", "8")
+		case flags&classfile.AccFinal != 0:
+			l.b.StoreAtomic("i64", val, p, "release", "8")
+		default:
+			l.storeVal(p, val)
+		}
 
 	// ---------------------------------------------------------- invokes
 	case op == classfile.OpInvokevirtual || op == classfile.OpInvokespecial || op == classfile.OpInvokestatic || op == classfile.OpInvokeinterface:
@@ -1104,6 +1122,30 @@ func (l *lowerer) floatCmp(typ, a, c string, nanGreater bool) string {
 	return l.b.Select(uno, "i64", nan, res)
 }
 
+// hasFinalFields reports whether this class declares an instance final field.
+func (l *lowerer) hasFinalFields() bool {
+	if l.ci == nil || l.ci.CF == nil {
+		return false
+	}
+	for _, f := range l.ci.CF.Fields {
+		if f.AccessFlags&classfile.AccStatic == 0 && f.AccessFlags&classfile.AccFinal != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// constructorFreeze emits the JMM final-field freeze barrier at constructor
+// exit so writes performed during construction are published before the
+// object reference can escape.
+func (l *lowerer) constructorFreeze() {
+	if l.mi != nil && l.mi.Name == "<init>" && l.hasFinalFields() {
+		// seq_cst keeps the freeze barrier in backend output on weak targets
+		// (a standalone release fence can be dropped without an adjacent atomic).
+		l.b.Fence("seq_cst")
+	}
+}
+
 // releaseLock leaves the monitor of a synchronized method.
 func (l *lowerer) releaseLock() {
 	if l.syncMon == "" {
@@ -1253,7 +1295,11 @@ func (l *lowerer) emitGetstatic(in classfile.Instr, after []byte) error {
 	if !l.mi.Static {
 		self = l.loadVal(l.localPtr(0))
 	}
-	l.push(after, l.callRet("i64", "jc_static_get",
+	getSym := "jc_static_get"
+	if sf.Access&classfile.AccVolatile != 0 {
+		getSym = "jc_static_get_ordered"
+	}
+	l.push(after, l.callRet("i64", getSym,
 		llvm.Arg{Type: "ptr", Val: "@" + classSym(sf.Owner.Name)},
 		llvm.Arg{Type: "i64", Val: self},
 		llvm.Arg{Type: "ptr", Val: "@" + sf.Sym}))
@@ -1276,7 +1322,11 @@ func (l *lowerer) emitPutstatic(in classfile.Instr, before []byte) error {
 	if !l.mi.Static {
 		self = l.loadVal(l.localPtr(0))
 	}
-	l.callRet("void", "jc_static_put",
+	putSym := "jc_static_put"
+	if sf.Access&classfile.AccVolatile != 0 {
+		putSym = "jc_static_put_ordered"
+	}
+	l.callRet("void", putSym,
 		llvm.Arg{Type: "ptr", Val: "@" + classSym(sf.Owner.Name)},
 		llvm.Arg{Type: "i64", Val: self},
 		llvm.Arg{Type: "ptr", Val: "@" + sf.Sym},

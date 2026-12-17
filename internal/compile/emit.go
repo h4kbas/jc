@@ -2614,6 +2614,8 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_method_leave", "void", []string{"i64"}},
 		{"jc_static_get", "i64", []string{"ptr", "i64", "ptr"}},
 		{"jc_static_put", "void", []string{"ptr", "i64", "ptr", "i64"}},
+		{"jc_static_get_ordered", "i64", []string{"ptr", "i64", "ptr"}},
+		{"jc_static_put_ordered", "void", []string{"ptr", "i64", "ptr", "i64"}},
 		{"jc_register_static_init", "void", []string{"ptr", "ptr", "i64"}},
 		{"jc_classloader_registerAsParallelCapable", "i32", []string{"ptr"}},
 		{"jc_classloader_isParallelCapable", "i32", []string{"i64"}},

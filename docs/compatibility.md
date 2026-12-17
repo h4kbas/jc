@@ -21,6 +21,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/ThreadSemantics.java` | 15 classes | Java 8 | exact stdout | daemon/priority, ids, groups, context loader, interrupt waking sleep/wait/join, uncaught handlers |
 | `testdata/corpus/VirtualThreads.java` | 3 classes | Java 21 | exact stdout | `Thread.ofVirtual`/`ofPlatform` builders and factories, `startVirtualThread`, `isVirtual`, thread-local/inheritable/childValue semantics, virtual-thread-per-task executors |
 | `testdata/corpus/StructuredConcurrency.java` | 3 classes | Java 21 preview | exact stdout | `StructuredTaskScope` preview API, `ShutdownOnFailure`/`ShutdownOnSuccess`, subtask state/get/exception/task, `joinUntil`, custom scopes/factories, nesting |
+| `testdata/corpus/JmmLitmus.java` | 7 classes | Java 8 | exact stdout | volatile/final JMM litmus tests: message passing, store buffering, volatile long, final-field freeze |
 | `testdata/corpus/ShutdownHooks.java` | 1 class | Java 8 | exact stdout | `Runtime.add/removeShutdownHook`, duplicate/null rejection, default uncaught handler get/set, normal-exit hooks |
 | `testdata/corpus/ExitOrdering.java` | 1 class | Java 8 | exact stdout | `System.exit` status code, hooks before termination, no return |
 | `testdata/corpus/UncaughtHandler.java` | 1 class | Java 8 | exact stdout | default uncaught exception handler on worker and main threads, hooks after uncaught main |
@@ -647,6 +648,14 @@ Runtime classes:
   `exception`, `Subtask.State` enum), `throwIfFailed` (plain and mapping),
   `result` (plain and mapping), `exception()` `Optional`; built-in policies
   cancel sibling tasks on first failure/success
+- Java memory model: `volatile` instance and static fields (including
+  reflective and JNI field access) use sequentially consistent 64-bit atomic
+  loads/stores. Instance `final` fields use release stores and acquire reads,
+  and constructors that declare final fields end with a seq_cst freeze fence so
+  writes performed during construction, including writes to objects referenced
+  by a final field, are visible after publication. Monitors, `Thread.start/join`,
+  class initialization and library `java.util.concurrent` primitives provide
+  happens-before; ordinary non-volatile fields remain relaxed loads/stores.
 - Concurrency utilities: `Phaser` (registration, arrival, phase waiting and
   termination), `Exchanger` (timed and untimed swaps), `LinkedTransferQueue`
   (queue and transfer operations), `DelayQueue` (delayed elements, timed
