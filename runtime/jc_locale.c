@@ -93,6 +93,8 @@ static int64_t strcat3(const char *a, const char *b, const char *c) {
 
 /* ------------------------------------------------------------ CLDR tables */
 
+static const char *pool_str(uint32_t off) { return jc_i18n_pool + off; }
+
 static const jc_lstr_row *lstr_find(const jc_lstr_row *rows, int32_t count,
                                     const char *loc, const char *key) {
   int lo = 0, hi = count - 1;
@@ -107,136 +109,135 @@ static const jc_lstr_row *lstr_find(const jc_lstr_row *rows, int32_t count,
   return NULL;
 }
 
-static const jc_lidx_row *lidx_find(const jc_lidx_row *rows, int32_t count,
-                                    const char *loc, int32_t key) {
-  int lo = 0, hi = count - 1;
+static int32_t iso_lang_index(const char *lang) {
+  int lo = 0, hi = jc_dlang_keys_count - 1;
   while (lo <= hi) {
     int mid = (lo + hi) / 2;
-    int c = strcmp(loc, rows[mid].loc);
-    if (c == 0) c = key < rows[mid].key ? -1 : (key > rows[mid].key ? 1 : 0);
-    if (c == 0) return &rows[mid];
+    int c = strcmp(lang, jc_dlang_keys[mid]);
+    if (c == 0) return mid;
+    if (c < 0) hi = mid - 1;
+    else lo = mid + 1;
+  }
+  return -1;
+}
+
+static int32_t iso_country_index(const char *country) {
+  int lo = 0, hi = jc_dcountry_keys_count - 1;
+  while (lo <= hi) {
+    int mid = (lo + hi) / 2;
+    int c = strcmp(country, jc_dcountry_keys[mid]);
+    if (c == 0) return mid;
+    if (c < 0) hi = mid - 1;
+    else lo = mid + 1;
+  }
+  return -1;
+}
+
+static int32_t currency_index(const char *code) {
+  int lo = 0, hi = jc_currency_count - 1;
+  while (lo <= hi) {
+    int mid = (lo + hi) / 2;
+    int c = strcmp(code, jc_currencies[mid].code);
+    if (c == 0) return mid;
+    if (c < 0) hi = mid - 1;
+    else lo = mid + 1;
+  }
+  return -1;
+}
+
+static const jc_locale_data_entry *locale_data_find_tag(const char *tag) {
+  int lo = 0, hi = jc_locale_data_count - 1;
+  while (lo <= hi) {
+    int mid = (lo + hi) / 2;
+    int c = strcmp(tag, jc_locale_data[mid].tag);
+    if (c == 0) return &jc_locale_data[mid];
     if (c < 0) hi = mid - 1;
     else lo = mid + 1;
   }
   return NULL;
 }
 
-static const jc_decsym_row *decsym_find(const char *loc) {
-  int lo = 0, hi = jc_decsym_count - 1;
-  while (lo <= hi) {
-    int mid = (lo + hi) / 2;
-    int c = strcmp(loc, jc_decsym[mid].loc);
-    if (c == 0) return &jc_decsym[mid];
-    if (c < 0) hi = mid - 1;
-    else lo = mid + 1;
-  }
-  return NULL;
-}
+static const jc_locale_data_entry *locale_data_for(int64_t locale) {
+  if (locale == 0) locale = jc_locale_getDefault();
+  char *tag = to_utf8(jc_locale_toLanguageTag(locale));
+  const jc_locale_data_entry *e = locale_data_find_tag(tag);
+  if (e != NULL) return e;
 
-static const char *preferred_tag_for_lang(const char *lang) {
-  static const char *const known[][2] = {
-    {"en", "en-US"}, {"fr", "fr-FR"}, {"de", "de-DE"}, {"es", "es-ES"},
-    {"it", "it-IT"}, {"pt", "pt-BR"}, {"ja", "ja-JP"}, {"zh", "zh-CN"},
-    {"ko", "ko-KR"}, {"ru", "ru-RU"}, {"sv", "sv-SE"}, {"nl", "nl-NL"},
-    {"tr", "tr-TR"}, {"ar", "ar-SA"}, {"pl", "pl-PL"}, {"cs", "cs-CZ"},
-    {"da", "da-DK"}, {"nb", "nb-NO"}, {"fi", "fi-FI"}, {"el", "el-GR"},
-    {"he", "he-IL"}, {"hi", "hi-IN"}, {"th", "th-TH"}, {"vi", "vi-VN"},
-    {"id", "id-ID"}, {"uk", "uk-UA"}, {NULL, NULL}
-  };
-  for (int i = 0; known[i][0] != NULL; i++) {
-    if (strcmp(lang, known[i][0]) == 0) return known[i][1];
+  /* Drop Unicode/private extensions before falling back to language data. */
+  char base[1024];
+  snprintf(base, sizeof base, "%s", tag);
+  char *ext = strstr(base, "-u-");
+  if (ext == NULL) ext = strstr(base, "-x-");
+  if (ext != NULL) {
+    *ext = '\0';
+    e = locale_data_find_tag(base);
+    if (e != NULL) return e;
   }
-  return "en-US";
-}
 
-static int locale_tag_has_rows(const char *tag) {
-  if (jc_dlang_rows_count == 0) return 0;
-  int lo = 0, hi = jc_dlang_rows_count - 1;
-  while (lo <= hi) {
-    int mid = (lo + hi) / 2;
-    int c = strcmp(tag, jc_dlang_rows[mid].loc);
-    if (c == 0) return 1;
-    if (c < 0) hi = mid - 1;
-    else lo = mid + 1;
+  char *lang = to_utf8(jc_locale_getLanguage(locale));
+  char *script = to_utf8(jc_locale_getScript(locale));
+  char *country = to_utf8(jc_locale_getCountry(locale));
+  char cand[512];
+  if (script[0] != '\0' && country[0] != '\0') {
+    snprintf(cand, sizeof cand, "%s-%s-%s", lang, script, country);
+    e = locale_data_find_tag(cand);
+    if (e != NULL) return e;
   }
-  return 0;
-}
-
-/* cldr_tag maps a Locale object to one of the generated CLDR locales. */
-static const char *cldr_tag(int64_t locale, char *buf, size_t cap) {
-  int64_t lang_s = jc_locale_getLanguage(locale);
-  int64_t country_s = jc_locale_getCountry(locale);
-  char *lang = to_utf8(lang_s);
-  char *country = to_utf8(country_s);
-  if (lang == NULL || lang[0] == '\0') return "en-US";
-  if (country != NULL && country[0] != '\0') {
-    snprintf(buf, cap, "%s-%s", lang, country);
-    if (locale_tag_has_rows(buf)) return buf;
+  if (script[0] != '\0') {
+    snprintf(cand, sizeof cand, "%s-%s", lang, script);
+    e = locale_data_find_tag(cand);
+    if (e != NULL) return e;
   }
-  const char *fallback = preferred_tag_for_lang(lang);
-  if (locale_tag_has_rows(fallback)) return fallback;
-  return "en-US";
-}
-
-static int64_t cldr_string_lookup(const jc_lstr_row *rows, int32_t count,
-                                  int64_t locale, const char *key) {
-  char buf[32];
-  const char *tag = cldr_tag(locale, buf, sizeof buf);
-  const jc_lstr_row *r = lstr_find(rows, count, tag, key);
-  return r != NULL ? str_cstr(r->val) : 0;
+  if (country[0] != '\0') {
+    snprintf(cand, sizeof cand, "%s-%s", lang, country);
+    e = locale_data_find_tag(cand);
+    if (e != NULL) return e;
+  }
+  if (lang[0] != '\0') {
+    e = locale_data_find_tag(lang);
+    if (e != NULL) return e;
+  }
+  e = locale_data_find_tag("en");
+  if (e != NULL) return e;
+  e = locale_data_find_tag("en-US");
+  if (e != NULL) return e;
+  return &jc_locale_data[0];
 }
 
 int64_t jc_cldr_month_name(int64_t locale, int month, int style) {
   if (month < 0 || month > 11) return str_cstr("");
-  char buf[32];
-  const char *tag = cldr_tag(locale, buf, sizeof buf);
-  const jc_lidx_row *r = lidx_find(jc_month_rows, jc_month_rows_count, tag, month);
-  if (r == NULL) return str_cstr("");
-  return str_cstr(style == 1 ? r->abbr : r->full);
+  const jc_locale_data_entry *e = locale_data_for(locale);
+  uint32_t off = jc_month_vals[(int32_t)e->dfs * 24 + (style == 1 ? 12 : 0) + month];
+  return str_cstr(pool_str(off));
 }
 
 int64_t jc_cldr_weekday_name(int64_t locale, int weekday, int style) {
   if (weekday < 0 || weekday > 6) return str_cstr("");
-  char buf[32];
-  const char *tag = cldr_tag(locale, buf, sizeof buf);
-  const jc_lidx_row *r = lidx_find(jc_weekday_rows, jc_weekday_rows_count, tag, weekday);
-  if (r == NULL) return str_cstr("");
-  return str_cstr(style == 1 ? r->abbr : r->full);
+  const jc_locale_data_entry *e = locale_data_for(locale);
+  uint32_t off = jc_weekday_vals[(int32_t)e->dfs * 14 + (style == 1 ? 7 : 0) + weekday];
+  return str_cstr(pool_str(off));
 }
 
 int64_t jc_cldr_ampm(int64_t locale, int idx) {
-  int64_t v = cldr_string_lookup(jc_ampm_rows, jc_ampm_rows_count, locale, idx == 1 ? "1" : "0");
-  return v != 0 ? v : str_cstr(idx == 1 ? "PM" : "AM");
+  if (idx != 0 && idx != 1) idx = 0;
+  const jc_locale_data_entry *e = locale_data_for(locale);
+  uint32_t off = jc_ampm_vals[(int32_t)e->dfs * 2 + idx];
+  return str_cstr(pool_str(off));
 }
 
 int64_t jc_cldr_era(int64_t locale, int idx) {
-  int64_t v = cldr_string_lookup(jc_era_rows, jc_era_rows_count, locale, idx == 0 ? "0" : "1");
-  return v != 0 ? v : str_cstr(idx == 0 ? "BC" : "AD");
+  if (idx != 0 && idx != 1) idx = 0;
+  const jc_locale_data_entry *e = locale_data_for(locale);
+  uint32_t off = jc_era_vals[(int32_t)e->dfs * 2 + idx];
+  return str_cstr(pool_str(off));
 }
 
 int32_t jc_cldr_first_day(int64_t locale) {
-  int64_t lang_s = jc_locale_getLanguage(locale);
-  int64_t country_s = jc_locale_getCountry(locale);
-  char *lang = to_utf8(lang_s);
-  char *country = to_utf8(country_s);
-  if (strcmp(lang, "en") == 0 && (strcmp(country, "US") == 0 || strcmp(country, "CA") == 0)) return 1;
-  if (strcmp(lang, "en") == 0 && strcmp(country, "") == 0) return 1;
-  if (strcmp(lang, "ja") == 0 || strcmp(lang, "ko") == 0 || strcmp(lang, "zh") == 0) return 1;
-  if (strcmp(lang, "ar") == 0) return 7; /* Saturday */
-  return 2; /* Monday for most of Europe/default */
+  return locale_data_for(locale)->first_day;
 }
 
 int32_t jc_cldr_min_days(int64_t locale) {
-  int64_t lang_s = jc_locale_getLanguage(locale);
-  int64_t country_s = jc_locale_getCountry(locale);
-  char *lang = to_utf8(lang_s);
-  char *country = to_utf8(country_s);
-  if (strcmp(lang, "en") == 0) {
-    if (country[0] == '\0' || strcmp(country, "US") == 0 || strcmp(country, "CA") == 0) return 1;
-    return 4;
-  }
-  if (strcmp(lang, "ja") == 0 || strcmp(lang, "ko") == 0 || strcmp(lang, "zh") == 0) return 1;
-  return 4;
+  return locale_data_for(locale)->min_days;
 }
 
 /* ------------------------------------------------------------ BCP 47 helpers */
@@ -860,16 +861,24 @@ static int64_t locale_display_lang(int64_t o, int64_t display) {
   if (display == 0) display = jc_locale_getDisplayDefault();
   char *lang = to_utf8(locale_state(o)->lang);
   if (lang[0] == '\0') return str_cstr("");
-  int64_t v = cldr_string_lookup(jc_dlang_rows, jc_dlang_rows_count, display, lang);
-  return v != 0 ? v : str_cstr(lang);
+  const jc_locale_data_entry *meta = locale_data_for(display);
+  int32_t idx = iso_lang_index(lang);
+  if (meta != NULL && idx >= 0) {
+    return str_cstr(pool_str(jc_dlang_vals[(int32_t)meta->dlang * jc_dlang_keys_count + idx]));
+  }
+  return str_cstr(lang);
 }
 
 static int64_t locale_display_country(int64_t o, int64_t display) {
   if (display == 0) display = jc_locale_getDisplayDefault();
   char *country = to_utf8(locale_state(o)->country);
   if (country[0] == '\0') return str_cstr("");
-  int64_t v = cldr_string_lookup(jc_dcountry_rows, jc_dcountry_rows_count, display, country);
-  return v != 0 ? v : str_cstr(country);
+  const jc_locale_data_entry *meta = locale_data_for(display);
+  int32_t idx = iso_country_index(country);
+  if (meta != NULL && idx >= 0) {
+    return str_cstr(pool_str(jc_dcountry_vals[(int32_t)meta->dcountry * jc_dcountry_keys_count + idx]));
+  }
+  return str_cstr(country);
 }
 
 int64_t jc_locale_getDisplayLanguage(int64_t o) { return locale_display_lang(o, 0); }
@@ -1104,15 +1113,8 @@ static jc_currency_cache_entry g_cur_cache[512];
 static int g_cur_cache_count;
 
 static const jc_currency_entry *currency_meta(const char *code) {
-  int lo = 0, hi = jc_currency_count - 1;
-  while (lo <= hi) {
-    int mid = (lo + hi) / 2;
-    int c = strcmp(code, jc_currencies[mid].code);
-    if (c == 0) return &jc_currencies[mid];
-    if (c < 0) hi = mid - 1;
-    else lo = mid + 1;
-  }
-  return NULL;
+  int32_t idx = currency_index(code);
+  return idx >= 0 ? &jc_currencies[idx] : NULL;
 }
 
 static int64_t currency_code_of(int64_t o) {
@@ -1161,10 +1163,11 @@ int64_t jc_currency_getCurrencyCode(int64_t o) { return currency_code_of(o); }
 int64_t jc_currency_getSymbol_locale(int64_t o, int64_t locale) {
   if (locale == 0) locale = jc_locale_getDefault();
   char *code = to_utf8(currency_code_of(o));
-  char buf[32];
-  const char *tag = cldr_tag(locale, buf, sizeof buf);
-  const jc_lstr_row *r = lstr_find(jc_cursym_rows, jc_cursym_rows_count, tag, code);
-  if (r != NULL) return str_cstr(r->val);
+  const jc_locale_data_entry *meta = locale_data_for(locale);
+  int32_t idx = currency_index(code);
+  if (meta != NULL && idx >= 0) {
+    return str_cstr(pool_str(jc_cursym_vals[(int32_t)meta->cursym * jc_currency_count + idx]));
+  }
   return str_cstr(code);
 }
 
@@ -1173,8 +1176,12 @@ int64_t jc_currency_getSymbol(int64_t o) { return jc_currency_getSymbol_locale(o
 int64_t jc_currency_getDisplayName_locale(int64_t o, int64_t locale) {
   if (locale == 0) locale = jc_locale_getDefault();
   char *code = to_utf8(currency_code_of(o));
-  int64_t v = cldr_string_lookup(jc_curname_rows, jc_curname_rows_count, locale, code);
-  return v != 0 ? v : str_cstr(code);
+  const jc_locale_data_entry *meta = locale_data_for(locale);
+  int32_t idx = currency_index(code);
+  if (meta != NULL && idx >= 0) {
+    return str_cstr(pool_str(jc_curname_vals[(int32_t)meta->curname * jc_currency_count + idx]));
+  }
+  return str_cstr(code);
 }
 
 int64_t jc_currency_getDisplayName(int64_t o) { return jc_currency_getDisplayName_locale(o, 0); }
@@ -1472,20 +1479,6 @@ typedef struct jc_decfs {
   int64_t infinity, nan, currency_symbol, intl_currency_symbol, exponent_sep, currency;
   int32_t has_currency;
 } jc_decfs;
-static int32_t first_utf8_cp(const char *s) {
-  if (s == NULL || s[0] == '\0') return 0;
-  unsigned char c = (unsigned char)s[0];
-  if (c < 0x80) return c;
-  if ((c >> 5) == 6 && s[1] != '\0') return ((c & 0x1F) << 6) | ((unsigned char)s[1] & 0x3F);
-  if ((c >> 4) == 14 && s[1] != '\0' && s[2] != '\0') {
-    return ((c & 0x0F) << 12) | (((unsigned char)s[1] & 0x3F) << 6) | ((unsigned char)s[2] & 0x3F);
-  }
-  if ((c >> 3) == 30 && s[1] && s[2] && s[3]) {
-    return ((c & 0x07) << 18) | (((unsigned char)s[1] & 0x3F) << 12) |
-           (((unsigned char)s[2] & 0x3F) << 6) | ((unsigned char)s[3] & 0x3F);
-  }
-  return c;
-}
 static jc_decfs *decfs_of(int64_t o) {
   if (o == 0) jc_throw_null();
   jc_decfs *d = *(jc_decfs **)((char *)(intptr_t)o + 8);
@@ -1495,25 +1488,23 @@ static jc_decfs *decfs_of(int64_t o) {
 static void decfs_load(jc_decfs *d, int64_t locale) {
   memset(d, 0, sizeof *d);
   d->locale = locale;
-  char buf[32];
-  const char *tag = cldr_tag(locale, buf, sizeof buf);
-  const jc_decsym_row *r = decsym_find(tag);
-  if (r == NULL) r = decsym_find("en-US");
-  d->decimal_sep = first_utf8_cp(r ? r->dec : ".");
-  d->grouping_sep = first_utf8_cp(r ? r->group : ",");
-  d->zero_digit = first_utf8_cp(r ? r->zero : "0");
-  d->minus_sign = first_utf8_cp(r ? r->minus : "-");
-  d->per_mill = 0x2030;
-  d->percent = '%';
-  d->digit = '#';
-  d->pattern_sep = ';';
-  d->monetary_decimal_sep = d->decimal_sep;
-  d->monetary_grouping_sep = d->grouping_sep;
-  d->currency_symbol = str_cstr(r ? r->cur : "$");
-  d->intl_currency_symbol = str_cstr(r ? r->intl : "USD");
-  d->infinity = str_cstr("\xE2\x88\x9E");
-  d->nan = str_cstr("NaN");
-  d->exponent_sep = str_cstr("E");
+  const jc_locale_data_entry *meta = locale_data_for(locale);
+  const jc_decsym_row *r = meta != NULL ? &jc_decsym[meta->dec] : &jc_decsym[0];
+  d->decimal_sep = r->decimal_sep;
+  d->grouping_sep = r->grouping_sep;
+  d->zero_digit = r->zero_digit;
+  d->minus_sign = r->minus_sign;
+  d->per_mill = r->per_mill;
+  d->percent = r->percent;
+  d->digit = r->digit;
+  d->pattern_sep = r->pattern_sep;
+  d->monetary_decimal_sep = r->monetary_decimal_sep;
+  d->monetary_grouping_sep = r->monetary_grouping_sep;
+  d->currency_symbol = str_cstr(pool_str(r->currency_symbol));
+  d->intl_currency_symbol = str_cstr(pool_str(r->intl_currency_symbol));
+  d->infinity = str_cstr(pool_str(r->infinity));
+  d->nan = str_cstr(pool_str(r->nan));
+  d->exponent_sep = str_cstr(pool_str(r->exponent_sep));
   d->currency = 0;
   d->has_currency = 0;
 }

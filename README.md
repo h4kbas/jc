@@ -211,7 +211,8 @@ Implemented as runtime intrinsics today:
   (`PropertyResourceBundle`/`ListResourceBundle`/`Control`),
   `java.text.Collator`/`RuleBasedCollator`/`CollationKey`,
   `BreakIterator` (word/line/sentence/character), `DateFormatSymbols`,
-  `DecimalFormatSymbols`, CLDR locale data, `java.text.SimpleDateFormat`
+  `DecimalFormatSymbols`, bundled CLDR locale data for all Java 21 locales,
+  `java.text.SimpleDateFormat`
   (localized names, numeric pattern subset, format and parse),
   `java.text.DecimalFormat`/`NumberFormat`, `Formatter` `%t` date/time conversions
 - `java.time`: `LocalDate`/`LocalTime`/`LocalDateTime`/`Instant`/`Duration`
