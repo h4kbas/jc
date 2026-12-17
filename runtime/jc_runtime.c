@@ -4754,6 +4754,9 @@ int32_t jc_obj_hashCode(int64_t o) {
     if (class_hierarchy_has(obj->klass, "java/text/ParsePosition")) return jc_parsepos_hashCode(o);
     if (class_hierarchy_has(obj->klass, "java/text/FieldPosition")) return jc_fieldpos_hashCode(o);
     if (class_hierarchy_has(obj->klass, "java/text/AttributedCharacterIterator$Attribute")) return jc_attr_hashCode(o);
+    if (strcmp(obj->klass->name, "java/util/jar/Attributes$Name") == 0) return jc_jattr_name_hashCode(o);
+    if (strcmp(obj->klass->name, "java/util/jar/Attributes") == 0) return jc_jattrs_hashCode(o);
+    if (strcmp(obj->klass->name, "java/util/jar/Manifest") == 0) return jc_manifest_hashCode(o);
     if (strcmp(obj->klass->name, "javax/management/ObjectName") == 0) return jc_jmx_objname_hashCode(o);
   }
   return (int32_t)((uint64_t)o >> 4);
@@ -4793,6 +4796,12 @@ int32_t jc_obj_equals(int64_t a, int64_t b) {
       return class_hierarchy_has(y->klass, "java/text/FieldPosition") ? jc_fieldpos_equals(a, b) : 0;
     if (class_hierarchy_has(x->klass, "java/text/AttributedCharacterIterator$Attribute"))
       return class_hierarchy_has(y->klass, "java/text/AttributedCharacterIterator$Attribute") ? jc_attr_equals(a, b) : 0;
+    if (strcmp(x->klass->name, "java/util/jar/Attributes$Name") == 0)
+      return strcmp(y->klass->name, "java/util/jar/Attributes$Name") == 0 ? jc_jattr_name_equals(a, b) : 0;
+    if (strcmp(x->klass->name, "java/util/jar/Attributes") == 0)
+      return jc_jattrs_equals(a, b);
+    if (strcmp(x->klass->name, "java/util/jar/Manifest") == 0)
+      return jc_manifest_equals(a, b);
     if (strcmp(x->klass->name, "javax/management/ObjectName") == 0) return jc_jmx_objname_equals(a, b);
   }
   return 0;
@@ -5602,6 +5611,12 @@ static int32_t key_equals(int64_t a, int64_t b) {
       return class_hierarchy_has(y->klass, "java/text/FieldPosition") ? jc_fieldpos_equals(a, b) : 0;
     if (class_hierarchy_has(x->klass, "java/text/AttributedCharacterIterator$Attribute"))
       return class_hierarchy_has(y->klass, "java/text/AttributedCharacterIterator$Attribute") ? jc_attr_equals(a, b) : 0;
+    if (strcmp(x->klass->name, "java/util/jar/Attributes$Name") == 0)
+      return strcmp(y->klass->name, "java/util/jar/Attributes$Name") == 0 ? jc_jattr_name_equals(a, b) : 0;
+    if (strcmp(x->klass->name, "java/util/jar/Attributes") == 0)
+      return jc_jattrs_equals(a, b);
+    if (strcmp(x->klass->name, "java/util/jar/Manifest") == 0)
+      return jc_manifest_equals(a, b);
     if (strcmp(x->klass->name, "javax/management/ObjectName") == 0) return jc_jmx_objname_equals(a, b);
   }
   return 0;
@@ -5621,6 +5636,12 @@ static uint32_t map_hash(int64_t k) {
       h = (uint32_t)jc_box_hashCode(k);
     } else if (o->klass && o->klass->name && strcmp(o->klass->name, "javax/management/ObjectName") == 0) {
       h = (uint32_t)jc_jmx_objname_hashCode(k);
+    } else if (o->klass && o->klass->name && strcmp(o->klass->name, "java/util/jar/Attributes$Name") == 0) {
+      h = (uint32_t)jc_jattr_name_hashCode(k);
+    } else if (o->klass && o->klass->name && strcmp(o->klass->name, "java/util/jar/Attributes") == 0) {
+      h = (uint32_t)jc_jattrs_hashCode(k);
+    } else if (o->klass && o->klass->name && strcmp(o->klass->name, "java/util/jar/Manifest") == 0) {
+      h = (uint32_t)jc_manifest_hashCode(k);
     } else {
       h = (uint32_t)((uint64_t)k >> 4);
     }
