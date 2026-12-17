@@ -120,3 +120,134 @@ public class AgentProbe {
 		t.Fatalf("Agent.error should not print: %s", got.err)
 	}
 }
+
+// TestManagementHooks checks the platform MXBean monitoring hooks:
+// MemoryNotificationInfo/CompositeData conversion, memory and GC
+// notification emitters, platform MBeanServer listener delivery, and the
+// consolidated ThreadInfo/LockInfo metadata paths.
+func TestManagementHooks(t *testing.T) {
+	need(t, "javac")
+	jc := buildJC(t)
+	tmp := t.TempDir()
+	src := filepath.Join(tmp, "HooksProbe.java")
+	if err := os.WriteFile(src, []byte(`import java.lang.management.*;
+import javax.management.*;
+import javax.management.openmbean.*;
+import com.sun.management.GcInfo;
+import java.util.*;
+
+public class HooksProbe {
+  public static void main(String[] a) throws Exception {
+    System.out.println("consts=" + MemoryNotificationInfo.MEMORY_THRESHOLD_EXCEEDED + ":"
+        + MemoryNotificationInfo.MEMORY_COLLECTION_THRESHOLD_EXCEEDED);
+    MemoryNotificationInfo mni = new MemoryNotificationInfo("pool", new MemoryUsage(1, 2, 3, 4), 7);
+    System.out.println("mni=" + mni.getPoolName() + ":" + mni.getUsage() + ":" + mni.getCount());
+
+    CompositeType usageType = new CompositeType("MemoryUsage", "MemoryUsage",
+        new String[]{"init", "used", "committed", "max"}, new String[]{"init", "used", "committed", "max"},
+        new OpenType[]{SimpleType.LONG, SimpleType.LONG, SimpleType.LONG, SimpleType.LONG});
+    CompositeData usageCd = new CompositeDataSupport(usageType,
+        new String[]{"init", "used", "committed", "max"}, new Object[]{1L, 2L, 3L, 4L});
+    System.out.println("muFrom=" + MemoryUsage.from(usageCd) + ":" + usageType.getTypeName()
+        + ":" + usageType.containsKey("used") + ":" + usageType.keySet().size()
+        + ":" + SimpleType.LONG.isValue(Long.valueOf(1)) + ":" + SimpleType.STRING.isValue("x"));
+
+    CompositeType mniType = new CompositeType("MemoryNotificationInfo", "MemoryNotificationInfo",
+        new String[]{"poolName", "usage", "count"}, new String[]{"poolName", "usage", "count"},
+        new OpenType[]{SimpleType.STRING, usageType, SimpleType.LONG});
+    CompositeData mniCd = new CompositeDataSupport(mniType,
+        new String[]{"poolName", "usage", "count"}, new Object[]{"p", usageCd, 9L});
+    MemoryNotificationInfo fromCd = MemoryNotificationInfo.from(mniCd);
+    System.out.println("mniFrom=" + fromCd.getPoolName() + ":" + fromCd.getUsage().getUsed() + ":" + fromCd.getCount()
+        + ":" + mniCd.containsKey("count") + ":" + mniCd.containsValue("p") + ":" + mniCd.values().size()
+        + ":" + mniCd.getAll(new String[]{"count"}).length);
+
+    NotificationEmitter mem = (NotificationEmitter) ManagementFactory.getMemoryMXBean();
+    NotificationEmitter gc = (NotificationEmitter) ManagementFactory.getGarbageCollectorMXBeans().get(0);
+    System.out.println("emitters=" + (mem != null) + ":" + (gc != null)
+        + ":" + mem.getNotificationInfo().length + ":" + mem.getNotificationInfo()[0].getNotifTypes().length
+        + ":" + gc.getNotificationInfo().length + ":" + gc.getNotificationInfo()[0].getNotifTypes()[0]);
+    final List<String> memEv = new ArrayList<String>();
+    mem.addNotificationListener(new NotificationListener() {
+      public void handleNotification(Notification n, Object h) {
+        try {
+          MemoryNotificationInfo info = MemoryNotificationInfo.from((CompositeData) n.getUserData());
+          memEv.add(n.getType() + ":" + info.getPoolName() + ":" + (info.getCount() > 0)
+              + ":" + (info.getUsage().getUsed() >= 0) + ":" + (n.getSource() instanceof ObjectName));
+        } catch (Throwable t) { memEv.add("ERR:" + t); }
+      }
+    }, null, null);
+    MemoryPoolMXBean pool = ManagementFactory.getMemoryPoolMXBeans().get(0);
+    pool.setUsageThreshold(1);
+    pool.setCollectionUsageThreshold(1);
+    System.gc();
+    System.out.println("memEv=" + memEv.contains("java.management.memory.threshold.exceeded:"
+        + pool.getName() + ":true:true:true") + ":" + memEv.contains("java.management.memory.collection.threshold.exceeded:"
+        + pool.getName() + ":true:true:true") + ":" + (pool.getUsageThresholdCount() > 0)
+        + ":" + (pool.getCollectionUsageThresholdCount() > 0));
+
+    final List<String> gcEv = new ArrayList<String>();
+    gc.addNotificationListener(new NotificationListener() {
+      public void handleNotification(Notification n, Object h) {
+        try {
+          GcInfo gi = (GcInfo) n.getUserData();
+          GcInfo from = GcInfo.from((CompositeData) n.getUserData());
+          gcEv.add(n.getType() + ":" + (gi.getId() > 0) + ":" + (from.getDuration() >= 0)
+              + ":" + (gi.getMemoryUsageBeforeGc().size() > 0) + ":" + gi.getCompositeType().getTypeName());
+        } catch (Throwable t) { gcEv.add("ERR:" + t); }
+      }
+    }, null, null);
+    System.gc();
+    com.sun.management.GarbageCollectorMXBean gcx = (com.sun.management.GarbageCollectorMXBean) ManagementFactory.getGarbageCollectorMXBeans().get(0);
+    System.out.println("gcEv=" + (gcEv.size() > 0) + ":" + (gcx.getLastGcInfo() != null)
+        + ":" + (gcx.getLastGcInfo() != null && gcx.getLastGcInfo().getEndTime() >= gcx.getLastGcInfo().getStartTime()));
+
+    MBeanServer p = ManagementFactory.getPlatformMBeanServer();
+    ObjectName mon = new ObjectName(ManagementFactory.MEMORY_MXBEAN_NAME);
+    final List<String> serverEv = new ArrayList<String>();
+    p.addNotificationListener(mon, new NotificationListener() {
+      public void handleNotification(Notification n, Object h) { serverEv.add(n.getType()); }
+    }, null, null);
+    pool.setUsageThreshold(2);
+    System.gc();
+    System.out.println("platform=" + p.isRegistered(mon) + ":" + p.getMBeanInfo(mon).getNotifications().length
+        + ":" + ManagementFactory.getMemoryMXBean().getObjectName().equals(mon)
+        + ":" + serverEv.contains("java.management.memory.threshold.exceeded"));
+
+    ThreadMXBean tm = ManagementFactory.getThreadMXBean();
+    ThreadInfo ti0 = tm.getThreadInfo(Thread.currentThread().getId(), 0);
+    ThreadInfo ti2 = tm.getThreadInfo(Thread.currentThread().getId(), 2);
+    System.out.println("tiDepth=" + (ti0.getStackTrace().length == 0) + ":" + (ti2.getStackTrace().length <= 2)
+        + ":" + (ti0.getThreadId() == Thread.currentThread().getId()));
+    LockInfo li = new LockInfo("A", 5);
+    LockInfo lf = LockInfo.from(new CompositeDataSupport(
+        new CompositeType("LockInfo", "LockInfo", new String[]{"className", "identityHashCode"},
+            new String[]{"className", "identityHashCode"}, new OpenType[]{SimpleType.STRING, SimpleType.INTEGER}),
+        new String[]{"className", "identityHashCode"}, new Object[]{"java.lang.Object", 123}));
+    System.out.println("lock=" + li + ":" + lf.getClassName() + ":" + lf.getIdentityHashCode());
+    System.out.println("done");
+  }
+}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(tmp, "hooks")
+	run(t, "", jc, "build", "-o", bin, src)
+	got := run(t, "", bin)
+	if got.code != 0 {
+		t.Fatalf("run failed: %s", got.err)
+	}
+	want := "consts=java.management.memory.threshold.exceeded:java.management.memory.collection.threshold.exceeded\n" +
+		"mni=pool:init = 1(0K) used = 2(0K) committed = 3(0K) max = 4(0K):7\n" +
+		"muFrom=init = 1(0K) used = 2(0K) committed = 3(0K) max = 4(0K):MemoryUsage:true:4:true:true\n" +
+		"mniFrom=p:2:9:true:true:3:1\n" +
+		"emitters=true:true:1:2:1:com.sun.management.gc.notification\n" +
+		"memEv=true:true:true:true\n" +
+		"gcEv=true:true:true\n" +
+		"platform=true:1:true:true\n" +
+		"tiDepth=true:true:true\n" +
+		"lock=A@5:java.lang.Object:123\n" +
+		"done\n"
+	if got.out != want {
+		t.Fatalf("stdout mismatch\n--- want ---\n%s--- got ---\n%s", want, got.out)
+	}
+}

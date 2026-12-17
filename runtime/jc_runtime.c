@@ -1144,6 +1144,8 @@ static int builtin_implements(jc_class *k, jc_class *iface) {
   if (!strcmp(c, "jc/MBeanServerImpl")) return !strcmp(i, "javax/management/MBeanServer") || !strcmp(i, "javax/management/MBeanServerConnection");
   if (!strcmp(c, "jc/JmxListener")) return !strcmp(i, "javax/management/NotificationListener");
   if (!strcmp(c, "javax/management/ObjectName")) return cmpable || !strcmp(i, "javax/management/QueryExp") || !strcmp(i, "java/io/Serializable");
+  if (!strcmp(c, "javax/management/openmbean/CompositeDataSupport")) return !strcmp(i, "javax/management/openmbean/CompositeData") || !strcmp(i, "java/io/Serializable");
+  if (!strcmp(c, "com/sun/management/GcInfo")) return !strcmp(i, "javax/management/openmbean/CompositeData") || !strcmp(i, "javax/management/openmbean/CompositeDataView");
   if (!strcmp(c, "javax/management/AttributeList")) return list || coll || iter || !strcmp(i, "java/io/Serializable");
   if (!strcmp(c, "java/util/Hashtable") || !strcmp(c, "java/util/Properties")) return map || !strcmp(i, "java/io/Serializable") || !strcmp(i, "java/lang/Cloneable");
   if (!strcmp(c, "javax/management/StandardMBean")) return !strcmp(i, "javax/management/DynamicMBean") || !strcmp(i, "javax/management/MBeanRegistration");
@@ -1159,6 +1161,10 @@ static int builtin_implements(jc_class *k, jc_class *iface) {
     if (!strcmp(c, "com/sun/management/GarbageCollectorMXBean") && !strcmp(i, "java/lang/management/MemoryManagerMXBean")) return 1;
     if (!strcmp(c, "java/lang/management/OperatingSystemMXBean") && !strcmp(i, "com/sun/management/OperatingSystemMXBean")) return 1;
     if (!strcmp(c, "java/lang/management/ThreadMXBean") && !strcmp(i, "com/sun/management/ThreadMXBean")) return 1;
+    if (!strcmp(c, "java/lang/management/MemoryMXBean") || !strcmp(c, "java/lang/management/GarbageCollectorMXBean") ||
+        !strcmp(c, "com/sun/management/GarbageCollectorMXBean")) {
+      if (!strcmp(i, "javax/management/NotificationEmitter") || !strcmp(i, "javax/management/NotificationBroadcaster")) return 1;
+    }
   }
   return 0;
 }
@@ -4749,6 +4755,10 @@ int32_t jc_obj_hashCode(int64_t o) {
     if (class_hierarchy_has(obj->klass, "java/text/FieldPosition")) return jc_fieldpos_hashCode(o);
     if (class_hierarchy_has(obj->klass, "java/text/AttributedCharacterIterator$Attribute")) return jc_attr_hashCode(o);
     if (strcmp(obj->klass->name, "javax/management/ObjectName") == 0) return jc_jmx_objname_hashCode(o);
+    if (strcmp(obj->klass->name, "javax/management/openmbean/SimpleType") == 0 ||
+        strcmp(obj->klass->name, "javax/management/openmbean/CompositeType") == 0) return jc_mgmt_opentype_hashCode(o);
+    if (strcmp(obj->klass->name, "javax/management/openmbean/CompositeDataSupport") == 0) return jc_mgmt_cd_hashCode(o);
+    if (strcmp(obj->klass->name, "com/sun/management/GcInfo") == 0) return jc_mgmt_gcinfo_hashCode(o);
   }
   return (int32_t)((uint64_t)o >> 4);
 }
@@ -4788,6 +4798,14 @@ int32_t jc_obj_equals(int64_t a, int64_t b) {
     if (class_hierarchy_has(x->klass, "java/text/AttributedCharacterIterator$Attribute"))
       return class_hierarchy_has(y->klass, "java/text/AttributedCharacterIterator$Attribute") ? jc_attr_equals(a, b) : 0;
     if (strcmp(x->klass->name, "javax/management/ObjectName") == 0) return jc_jmx_objname_equals(a, b);
+    if ((strcmp(x->klass->name, "javax/management/openmbean/SimpleType") == 0 ||
+         strcmp(x->klass->name, "javax/management/openmbean/CompositeType") == 0) &&
+        (strcmp(y->klass->name, "javax/management/openmbean/SimpleType") == 0 ||
+         strcmp(y->klass->name, "javax/management/openmbean/CompositeType") == 0)) return jc_mgmt_opentype_equals(a, b);
+    if (strcmp(x->klass->name, "javax/management/openmbean/CompositeDataSupport") == 0 &&
+        strcmp(y->klass->name, "javax/management/openmbean/CompositeDataSupport") == 0) return jc_mgmt_cd_equals(a, b);
+    if (strcmp(x->klass->name, "com/sun/management/GcInfo") == 0 &&
+        strcmp(y->klass->name, "com/sun/management/GcInfo") == 0) return jc_mgmt_gcinfo_equals(a, b);
   }
   return 0;
 }
@@ -5056,6 +5074,12 @@ int64_t jc_obj_toString(int64_t o) {
     return jc_string_from_utf8(s, (int32_t)strlen(s));
   }
   if (strcmp(obj->klass->name, "java/lang/management/MemoryType") == 0) return jc_mgmt_memory_type_toString(o);
+  if (strcmp(obj->klass->name, "javax/management/openmbean/SimpleType") == 0 ||
+      strcmp(obj->klass->name, "javax/management/openmbean/CompositeType") == 0) return jc_mgmt_opentype_toString(o);
+  if (strcmp(obj->klass->name, "javax/management/openmbean/CompositeDataSupport") == 0) return jc_mgmt_cd_toString(o);
+  if (strcmp(obj->klass->name, "com/sun/management/GcInfo") == 0) return jc_mgmt_gcinfo_toString(o);
+  if (strcmp(obj->klass->name, "java/lang/management/LockInfo") == 0 ||
+      strcmp(obj->klass->name, "java/lang/management/MonitorInfo") == 0) return jc_mgmt_lock_toString(o);
   if (strcmp(obj->klass->name, "javax/management/ObjectName") == 0) return jc_jmx_objname_toString(o);
   if (strcmp(obj->klass->name, "javax/management/ObjectInstance") == 0) return jc_jmx_objectinstance_toString(o);
   if (strcmp(obj->klass->name, "javax/management/Attribute") == 0) return jc_jmx_attribute_toString(o);
@@ -5596,6 +5620,14 @@ static int32_t key_equals(int64_t a, int64_t b) {
     if (class_hierarchy_has(x->klass, "java/text/AttributedCharacterIterator$Attribute"))
       return class_hierarchy_has(y->klass, "java/text/AttributedCharacterIterator$Attribute") ? jc_attr_equals(a, b) : 0;
     if (strcmp(x->klass->name, "javax/management/ObjectName") == 0) return jc_jmx_objname_equals(a, b);
+    if ((strcmp(x->klass->name, "javax/management/openmbean/SimpleType") == 0 ||
+         strcmp(x->klass->name, "javax/management/openmbean/CompositeType") == 0) &&
+        (strcmp(y->klass->name, "javax/management/openmbean/SimpleType") == 0 ||
+         strcmp(y->klass->name, "javax/management/openmbean/CompositeType") == 0)) return jc_mgmt_opentype_equals(a, b);
+    if (strcmp(x->klass->name, "javax/management/openmbean/CompositeDataSupport") == 0 &&
+        strcmp(y->klass->name, "javax/management/openmbean/CompositeDataSupport") == 0) return jc_mgmt_cd_equals(a, b);
+    if (strcmp(x->klass->name, "com/sun/management/GcInfo") == 0 &&
+        strcmp(y->klass->name, "com/sun/management/GcInfo") == 0) return jc_mgmt_gcinfo_equals(a, b);
   }
   return 0;
 }
@@ -5614,6 +5646,11 @@ static uint32_t map_hash(int64_t k) {
       h = (uint32_t)jc_box_hashCode(k);
     } else if (o->klass && o->klass->name && strcmp(o->klass->name, "javax/management/ObjectName") == 0) {
       h = (uint32_t)jc_jmx_objname_hashCode(k);
+    } else if (o->klass && o->klass->name && (strcmp(o->klass->name, "javax/management/openmbean/SimpleType") == 0 ||
+               strcmp(o->klass->name, "javax/management/openmbean/CompositeType") == 0 ||
+               strcmp(o->klass->name, "javax/management/openmbean/CompositeDataSupport") == 0 ||
+               strcmp(o->klass->name, "com/sun/management/GcInfo") == 0)) {
+      h = (uint32_t)jc_obj_hashCode(k);
     } else {
       h = (uint32_t)((uint64_t)k >> 4);
     }

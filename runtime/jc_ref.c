@@ -420,6 +420,7 @@ void jc_system_gc(void) {
   GC_invoke_finalizers();
 #endif
   jc_ref_process();
+  jc_mgmt_on_gc();
 }
 
 void jc_system_runFinalization(void) {

@@ -753,9 +753,16 @@ Runtime classes:
   types. Platform MXBeans via `ManagementFactory`: `RuntimeMXBean`,
   `MemoryMXBean` (`MemoryUsage`, `MemoryType`), `MemoryPoolMXBean`,
   `MemoryManagerMXBean`, `ThreadMXBean`/`ThreadInfo` (thread ids, states, current
-  stack trace, CPU-time/contention flags), `ClassLoadingMXBean`,
+  stack trace, CPU-time/contention flags, bounded stack depth, `LockInfo`/
+  `MonitorInfo` metadata), `ClassLoadingMXBean`,
   `GarbageCollectorMXBean`, `OperatingSystemMXBean` and `CompilationMXBean`,
-  registered in the platform MBeanServer. Remote API:
+  registered in the platform MBeanServer. `MemoryMXBean` and
+  `GarbageCollectorMXBean` also act as notification emitters, using
+  `MemoryNotificationInfo` threshold/collection notifications and
+  `com.sun.management.GcInfo` collection notifications. Open MBean composite
+  data (`CompositeData`/`CompositeDataSupport`, `CompositeType`/`OpenType`/
+  `SimpleType`) backs `MemoryUsage.from` and `MemoryNotificationInfo.from`.
+  Remote API:
   `javax.management.remote` `JMXServiceURL`, `JMXConnectorServerFactory`,
   `JMXConnectorFactory`, `JMXConnectorServer` (`start`/`stop`/`isActive`/
   `toJMXConnector`) and an in-process URL-registered connector. The
