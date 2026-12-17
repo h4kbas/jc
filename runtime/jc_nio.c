@@ -5,14 +5,18 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #ifdef _WIN32
 #include <direct.h>
+#include <io.h>
+#include <windows.h>
 #define jc_mkdir(p) _mkdir(p)
 #else
 #define jc_mkdir(p) mkdir(p, 0777)
 #endif
+#include <pthread.h>
 
 static char *to_utf8(int64_t s) {
   if (s == 0) return NULL;
@@ -49,6 +53,10 @@ typedef struct jc_bb {
   int32_t le;
   int32_t is_direct;
   void *direct;
+  void *mmap_info;
+  int32_t mapped;
+  int32_t readonly;
+  int32_t map_mode;
 } jc_bb;
 
 static jc_bb *bb_of(int64_t o) {
@@ -250,13 +258,30 @@ int64_t jc_bb_get_bytes(int64_t o, int64_t dst, int32_t off, int32_t len) {
   b->pos += len;
   return o;
 }
+static void bb_check_writable(jc_bb *b) {
+  if (b->readonly) {
+    jc_throw_class(jc_class_for_name("java/nio/ReadOnlyBufferException"),
+                   "read-only buffer");
+  }
+}
+
+int64_t jc_bb_put_index(int64_t o, int32_t idx, int32_t v) {
+  jc_bb *b = bb_of(o);
+  bb_check_writable(b);
+  if (idx < 0 || idx >= b->limit) jc_throw_aioobe();
+  bb_base(b)[idx] = (uint8_t)v;
+  return o;
+}
+
 int64_t jc_bb_put_byte(int64_t o, int32_t v) {
   jc_bb *b = bb_of(o);
+  bb_check_writable(b);
   *bb_ptr(b, 1) = (uint8_t)v;
   return o;
 }
 int64_t jc_bb_put_bytes(int64_t o, int64_t src, int32_t off, int32_t len) {
   jc_bb *b = bb_of(o);
+  bb_check_writable(b);
   if (src == 0) jc_throw_null();
   jc_array *a = A(src);
   if (len < 0) len = a->length - off;
@@ -268,6 +293,7 @@ int64_t jc_bb_put_bytes(int64_t o, int64_t src, int32_t off, int32_t len) {
 }
 int64_t jc_bb_put_buffer(int64_t o, int64_t src) {
   jc_bb *b = bb_of(o);
+  bb_check_writable(b);
   jc_bb *s = bb_of(src);
   int32_t len = s->limit - s->pos;
   if (len > b->limit - b->pos) len = b->limit - b->pos;
@@ -289,6 +315,7 @@ static uint64_t read_bits(jc_bb *b, int32_t n) {
 }
 
 static void write_bits(jc_bb *b, uint64_t v, int32_t n) {
+  bb_check_writable(b);
   uint8_t *p = bb_ptr(b, n);
   if (b->le) {
     for (int32_t i = 0; i < n; i++) {
@@ -303,6 +330,40 @@ static void write_bits(jc_bb *b, uint64_t v, int32_t n) {
   }
 }
 
+static uint64_t read_bits_at(jc_bb *b, int32_t idx, int32_t n) {
+  if (idx < 0 || idx + n > b->limit) jc_throw_aioobe();
+  const uint8_t *p = bb_base(b) + idx;
+  uint64_t v = 0;
+  if (b->le) {
+    for (int32_t i = n - 1; i >= 0; i--) v = (v << 8) | p[i];
+  } else {
+    for (int32_t i = 0; i < n; i++) v = (v << 8) | p[i];
+  }
+  return v;
+}
+
+static void write_bits_at(jc_bb *b, int32_t idx, uint64_t v, int32_t n) {
+  bb_check_writable(b);
+  if (idx < 0 || idx + n > b->limit) jc_throw_aioobe();
+  uint8_t *p = bb_base(b) + idx;
+  if (b->le) {
+    for (int32_t i = 0; i < n; i++) {
+      p[i] = (uint8_t)(v & 0xFF);
+      v >>= 8;
+    }
+  } else {
+    for (int32_t i = n - 1; i >= 0; i--) {
+      p[i] = (uint8_t)(v & 0xFF);
+      v >>= 8;
+    }
+  }
+}
+
+int32_t jc_bb_getChar(int64_t o) { return (uint16_t)read_bits(bb_of(o), 2); }
+int64_t jc_bb_putChar(int64_t o, int32_t v) {
+  write_bits(bb_of(o), (uint16_t)v, 2);
+  return o;
+}
 int32_t jc_bb_getShort(int64_t o) { return (int16_t)read_bits(bb_of(o), 2); }
 int32_t jc_bb_getInt(int64_t o) { return (int32_t)read_bits(bb_of(o), 4); }
 int64_t jc_bb_getLong(int64_t o) { return (int64_t)read_bits(bb_of(o), 8); }
@@ -311,6 +372,17 @@ int64_t jc_bb_getFloat(int64_t o) {
   return (int64_t)bits;
 }
 int64_t jc_bb_getDouble(int64_t o) { return (int64_t)read_bits(bb_of(o), 8); }
+int32_t jc_bb_getChar_at(int64_t o, int32_t idx) { return (uint16_t)read_bits_at(bb_of(o), idx, 2); }
+int32_t jc_bb_getShort_at(int64_t o, int32_t idx) { return (int16_t)read_bits_at(bb_of(o), idx, 2); }
+int32_t jc_bb_getInt_at(int64_t o, int32_t idx) { return (int32_t)read_bits_at(bb_of(o), idx, 4); }
+int64_t jc_bb_getLong_at(int64_t o, int32_t idx) { return (int64_t)read_bits_at(bb_of(o), idx, 8); }
+int64_t jc_bb_getFloat_at(int64_t o, int32_t idx) {
+  uint32_t bits = (uint32_t)read_bits_at(bb_of(o), idx, 4);
+  return (int64_t)bits;
+}
+int64_t jc_bb_getDouble_at(int64_t o, int32_t idx) {
+  return (int64_t)read_bits_at(bb_of(o), idx, 8);
+}
 int64_t jc_bb_putShort(int64_t o, int32_t v) {
   write_bits(bb_of(o), (uint16_t)v, 2);
   return o;
@@ -329,6 +401,30 @@ int64_t jc_bb_putFloat(int64_t o, int64_t bits) {
 }
 int64_t jc_bb_putDouble(int64_t o, int64_t bits) {
   write_bits(bb_of(o), (uint64_t)bits, 8);
+  return o;
+}
+int64_t jc_bb_putChar_at(int64_t o, int32_t idx, int32_t v) {
+  write_bits_at(bb_of(o), idx, (uint16_t)v, 2);
+  return o;
+}
+int64_t jc_bb_putShort_at(int64_t o, int32_t idx, int32_t v) {
+  write_bits_at(bb_of(o), idx, (uint16_t)v, 2);
+  return o;
+}
+int64_t jc_bb_putInt_at(int64_t o, int32_t idx, int32_t v) {
+  write_bits_at(bb_of(o), idx, (uint32_t)v, 4);
+  return o;
+}
+int64_t jc_bb_putLong_at(int64_t o, int32_t idx, int64_t v) {
+  write_bits_at(bb_of(o), idx, (uint64_t)v, 8);
+  return o;
+}
+int64_t jc_bb_putFloat_at(int64_t o, int32_t idx, int64_t bits) {
+  write_bits_at(bb_of(o), idx, (uint32_t)bits, 4);
+  return o;
+}
+int64_t jc_bb_putDouble_at(int64_t o, int32_t idx, int64_t bits) {
+  write_bits_at(bb_of(o), idx, (uint64_t)bits, 8);
   return o;
 }
 
@@ -417,7 +513,10 @@ int64_t jc_base64_decode(int64_t dec, int64_t text) {
 typedef struct jc_raf {
   FILE *fp;
   int32_t closed;
+  int32_t writable;
 } jc_raf;
+
+static void release_locks_for_fd(int fd);
 
 static jc_raf *raf_of(int64_t o) {
   if (o == 0) jc_throw_null();
@@ -426,12 +525,22 @@ static jc_raf *raf_of(int64_t o) {
   return r;
 }
 
+static int jc_raf_fd(jc_raf *r) {
+  if (r == NULL || r->fp == NULL || r->closed) return -1;
+#ifdef _WIN32
+  return _fileno(r->fp);
+#else
+  return fileno(r->fp);
+#endif
+}
+
 void jc_raf_init(int64_t o, int64_t path, int64_t mode) {
   if (o == 0 || path == 0) jc_throw_null();
   char *p = to_utf8(path);
   char *m = to_utf8(mode);
   const char *fm = "rb";
-  int32_t rw = m != NULL && m[0] == 'r' && m[1] == 'w';
+  int32_t rw = m != NULL && (strcmp(m, "rw") == 0 || strcmp(m, "rws") == 0 ||
+                             strcmp(m, "rwd") == 0);
   if (rw) fm = "r+b";
   FILE *fp = fopen(p, fm);
   if (fp == NULL && rw) fp = fopen(p, "w+b");
@@ -442,6 +551,7 @@ void jc_raf_init(int64_t o, int64_t path, int64_t mode) {
   jc_raf *r = (jc_raf *)GC_MALLOC(sizeof(jc_raf));
   r->fp = fp;
   r->closed = 0;
+  r->writable = rw;
   *(jc_raf **)((char *)(intptr_t)o + 8) = r;
 }
 
@@ -538,6 +648,7 @@ void jc_raf_set_length(int64_t o, int64_t len) {
 void jc_raf_close(int64_t o) {
   jc_raf *r = raf_of(o);
   if (!r->closed) {
+    release_locks_for_fd(jc_raf_fd(r));
     fclose(r->fp);
     r->closed = 1;
     r->fp = NULL;
@@ -548,8 +659,22 @@ int64_t jc_raf_getChannel(int64_t o) {
   jc_raf *r = raf_of(o);
   jc_object *ch = (jc_object *)jc_alloc(jc_class_for_name("java/nio/channels/FileChannel"));
   jc_raf *c = (jc_raf *)GC_MALLOC(sizeof(jc_raf));
-  c->fp = r->fp;
-  c->closed = 0;
+  memset(c, 0, sizeof *c);
+  int fd = jc_raf_fd(r);
+  if (fd >= 0) {
+#ifdef _WIN32
+    int nfd = _dup(fd);
+    c->fp = nfd >= 0 ? _fdopen(nfd, "r+b") : NULL;
+#else
+    int nfd = dup(fd);
+    int flags = fcntl(fd, F_GETFL);
+    const char *mode = (flags & O_ACCMODE) == O_RDONLY ? "rb" :
+                       (flags & O_ACCMODE) == O_WRONLY ? "wb" : "r+b";
+    c->fp = nfd >= 0 ? fdopen(nfd, mode) : NULL;
+#endif
+  }
+  c->closed = c->fp == NULL;
+  c->writable = r->writable;
   *(jc_raf **)((char *)ch + 8) = c;
   return (int64_t)(intptr_t)ch;
 }
@@ -619,14 +744,289 @@ int64_t jc_fc_truncate(int64_t o, int64_t len) {
   return o;
 }
 
-void jc_fc_force(int64_t o) {
+void jc_fc_force(int64_t o, int32_t metaData) {
+  (void)metaData;
   jc_raf *r = raf_of(o);
   fflush(r->fp);
+  int fd = jc_raf_fd(r);
+  if (fd >= 0) {
+#ifdef _WIN32
+    HANDLE h = (HANDLE)(intptr_t)_get_osfhandle(fd);
+    if (h != INVALID_HANDLE_VALUE) FlushFileBuffers(h);
+#else
+    fsync(fd);
+#endif
+  }
 }
+
+/* ------------------------------------------------- FileChannel map / locks */
+
+int64_t jc_mapmode_of(int32_t ordinal) {
+  jc_class *k = jc_class_for_name("java/nio/channels/FileChannel$MapMode");
+  jc_object *o = (jc_object *)jc_alloc(k);
+  *(int32_t *)((char *)o + 8) = ordinal;
+  return (int64_t)(intptr_t)o;
+}
+
+int64_t jc_mapmode_name(int64_t o) {
+  int32_t ord = o != 0 ? *(int32_t *)((char *)(intptr_t)o + 8) : 0;
+  const char *n = ord == 0 ? "READ_ONLY" : ord == 1 ? "READ_WRITE" : "PRIVATE";
+  return str_cstr(n);
+}
+
+int64_t jc_fc_map(int64_t o, int64_t modeObj, int64_t pos, int64_t size) {
+  jc_raf *r = raf_of(o);
+  if (modeObj == 0) jc_throw_null();
+  if (pos < 0) {
+    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"),
+                   "Negative position");
+    return 0;
+  }
+  if (size < 0) {
+    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"),
+                   "Negative size");
+    return 0;
+  }
+  if (pos > 0x7fffffffffffffffLL - size) {
+    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"),
+                   "Position + size overflow");
+    return 0;
+  }
+  if (size > 0x7fffffffLL) {
+    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"),
+                   "Size exceeds Integer.MAX_VALUE");
+    return 0;
+  }
+  int mode = *(int32_t *)((char *)(intptr_t)modeObj + 8);
+  if (mode < 0 || mode > 2) mode = 0;
+  if (mode != JC_MMAP_READ && !r->writable) {
+    jc_throw_class(jc_class_for_name("java/nio/channels/NonWritableChannelException"),
+                   "channel is not open for writing");
+    return 0;
+  }
+  int fd = jc_raf_fd(r);
+  if (fd < 0) {
+    jc_throw_class(jc_class_for_name("java/io/IOException"), "channel is closed");
+    return 0;
+  }
+  int64_t end = pos + size;
+  int64_t cur = jc_fc_size(o);
+  if (end > cur) {
+    if (!r->writable) {
+      jc_throw_class(jc_class_for_name("java/io/IOException"),
+                     "Channel not open for writing - cannot extend file to required size");
+      return 0;
+    }
+    jc_raf_set_length(o, end);
+  }
+  jc_object *bo = (jc_object *)jc_alloc(jc_class_for_name("java/nio/MappedByteBuffer"));
+  jc_bb *b = (jc_bb *)GC_MALLOC(sizeof(jc_bb));
+  memset(b, 0, sizeof *b);
+  b->mapped = 1;
+  b->map_mode = mode;
+  b->is_direct = 1;
+  b->readonly = (mode == JC_MMAP_READ);
+  b->cap = (int32_t)size;
+  b->limit = b->cap;
+  if (size > 0) {
+    jc_mmap *mm = (jc_mmap *)GC_MALLOC(sizeof(jc_mmap));
+    if (jc_mmap_file(fd, (uint64_t)pos, (uint64_t)size, mode, mm) != 0) {
+      char msg[256];
+      char errbuf[192];
+      jc_sys_error_string(jc_sys_error(), errbuf, sizeof errbuf);
+      snprintf(msg, sizeof msg, "mmap failed: %s", errbuf);
+      jc_throw_class(jc_class_for_name("java/io/IOException"), msg);
+      return 0;
+    }
+    b->direct = mm->data;
+    b->mmap_info = mm;
+  }
+  *(jc_bb **)((char *)bo + 8) = b;
+  return (int64_t)(intptr_t)bo;
+}
+
+typedef struct jc_filelock {
+  int fd;
+  int64_t position;
+  int64_t size;
+  uint64_t id0;
+  uint64_t id1;
+  int64_t channel;
+  int32_t shared;
+  int32_t valid;
+  struct jc_filelock *next;
+} jc_filelock;
+
+
+static void throw_io_msg(const char *prefix, int err);
+
+int64_t jc_bb_mapped_load(int64_t o) {
+  (void)bb_of(o);
+  return o;
+}
+
+int64_t jc_bb_mapped_force_all(int64_t o) {
+  jc_bb *b = bb_of(o);
+  if (b->mmap_info != NULL && jc_mmap_flush((jc_mmap *)b->mmap_info, 1) != 0) {
+    throw_io_msg("mmap force failed", jc_sys_error());
+  }
+  return o;
+}
+
+int64_t jc_bb_mapped_force(int64_t o, int32_t index, int32_t length) {
+  jc_bb *b = bb_of(o);
+  if (index < 0 || length < 0 ||
+      (int64_t)index + (int64_t)length > (int64_t)b->cap) {
+    char msg[96];
+    snprintf(msg, sizeof msg, "Range [%d, %d + %d) out of bounds for length %d",
+             index, index, length, b->cap);
+    jc_throw_class(jc_class_for_name("java/lang/IndexOutOfBoundsException"), msg);
+    return 0;
+  }
+  if (b->mmap_info != NULL && jc_mmap_flush((jc_mmap *)b->mmap_info, 1) != 0) {
+    throw_io_msg("mmap force failed", jc_sys_error());
+  }
+  return o;
+}
+
+int32_t jc_bb_mapped_isReadOnly(int64_t o) {
+  return bb_of(o)->readonly;
+}
+
+int32_t jc_bb_isReadOnly(int64_t o) {
+  return bb_of(o)->readonly;
+}
+
+int32_t jc_bb_mapped_isLoaded(int64_t o) {
+  (void)o;
+  return 1;
+}
+
+static pthread_mutex_t g_flock_mu = PTHREAD_MUTEX_INITIALIZER;
+static jc_filelock *g_flocks;
+
+static int64_t lock_len_platform(int64_t pos, int64_t size) {
+  return size >= 0x7fffffffffffffffLL - pos ? 0 : size;
+}
+
+static void release_locks_for_fd(int fd) {
+  if (fd < 0) return;
+  pthread_mutex_lock(&g_flock_mu);
+  for (jc_filelock *l = g_flocks; l != NULL; l = l->next) {
+    if (l->valid && l->fd == fd) {
+      jc_file_unlock_range(l->fd, l->position, lock_len_platform(l->position, l->size));
+      l->valid = 0;
+    }
+  }
+  pthread_mutex_unlock(&g_flock_mu);
+}
+
+static void throw_io_msg(const char *prefix, int err) {
+  char errbuf[192];
+  char msg[384];
+  jc_sys_error_string(err, errbuf, sizeof errbuf);
+  snprintf(msg, sizeof msg, "%s: %s", prefix, errbuf);
+  jc_throw_class(jc_class_for_name("java/io/IOException"), msg);
+}
+
+int64_t jc_fc_lock(int64_t o, int64_t pos, int64_t size, int32_t shared, int32_t nonblock) {
+  jc_raf *r = raf_of(o);
+  if (!shared && !r->writable) {
+    jc_throw_class(jc_class_for_name("java/nio/channels/NonWritableChannelException"),
+                   "channel is not open for writing");
+    return 0;
+  }
+  if (pos < 0) {
+    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"),
+                   "Negative position");
+    return 0;
+  }
+  if (size < 0) {
+    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"),
+                   "Negative size");
+    return 0;
+  }
+  if (size == 0) {
+    size = 0x7fffffffffffffffLL - pos;
+  } else if (pos > 0x7fffffffffffffffLL - size) {
+    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"),
+                   "Negative position + size");
+    return 0;
+  }
+  int fd = jc_raf_fd(r);
+  if (fd < 0) {
+    jc_throw_class(jc_class_for_name("java/io/IOException"), "channel is closed");
+    return 0;
+  }
+  uint64_t id0 = 0, id1 = 0;
+  jc_file_identity(fd, &id0, &id1);
+  int64_t end = size >= 0x7fffffffffffffffLL - pos ? 0x7fffffffffffffffLL : pos + size;
+  pthread_mutex_lock(&g_flock_mu);
+  for (jc_filelock *l = g_flocks; l != NULL; l = l->next) {
+    if (!l->valid || l->id0 != id0 || l->id1 != id1) continue;
+    int64_t le = l->size >= 0x7fffffffffffffffLL - l->position ? 0x7fffffffffffffffLL : l->position + l->size;
+    if (pos < le && l->position < end) {
+      pthread_mutex_unlock(&g_flock_mu);
+      jc_throw_class(jc_class_for_name("java/nio/channels/OverlappingFileLockException"),
+                     "overlapping file lock");
+      return 0;
+    }
+  }
+  pthread_mutex_unlock(&g_flock_mu);
+  int rc = jc_file_lock_range(fd, pos, lock_len_platform(pos, size), shared, nonblock);
+  if (rc == 1) return 0;
+  if (rc < 0) {
+    throw_io_msg("lock failed", jc_sys_error());
+    return 0;
+  }
+  jc_filelock *l = (jc_filelock *)GC_MALLOC(sizeof *l);
+  memset(l, 0, sizeof *l);
+  l->fd = fd;
+  l->position = pos;
+  l->size = size;
+  l->id0 = id0;
+  l->id1 = id1;
+  l->channel = o;
+  l->shared = shared;
+  l->valid = 1;
+  pthread_mutex_lock(&g_flock_mu);
+  l->next = g_flocks;
+  g_flocks = l;
+  pthread_mutex_unlock(&g_flock_mu);
+  jc_object *lo = (jc_object *)jc_alloc(jc_class_for_name("java/nio/channels/FileLock"));
+  *(jc_filelock **)((char *)lo + 8) = l;
+  return (int64_t)(intptr_t)lo;
+}
+
+static jc_filelock *filelock_of(int64_t o) {
+  if (o == 0) jc_throw_null();
+  jc_filelock *l = *(jc_filelock **)((char *)(intptr_t)o + 8);
+  if (l == NULL) jc_throw_null();
+  return l;
+}
+
+void jc_filelock_release(int64_t o) {
+  jc_filelock *l = filelock_of(o);
+  pthread_mutex_lock(&g_flock_mu);
+  if (l->valid) {
+    jc_file_unlock_range(l->fd, l->position, lock_len_platform(l->position, l->size));
+    l->valid = 0;
+  }
+  pthread_mutex_unlock(&g_flock_mu);
+}
+
+int32_t jc_filelock_isValid(int64_t o) { return filelock_of(o)->valid; }
+int32_t jc_filelock_isShared(int64_t o) { return filelock_of(o)->shared; }
+int32_t jc_filelock_isExclusive(int64_t o) { return !filelock_of(o)->shared; }
+int64_t jc_filelock_position(int64_t o) { return filelock_of(o)->position; }
+int64_t jc_filelock_size(int64_t o) { return filelock_of(o)->size; }
+int64_t jc_filelock_channel(int64_t o) { return filelock_of(o)->channel; }
 
 void jc_fc_close(int64_t o) {
   jc_raf *r = raf_of(o);
   if (!r->closed) {
+    int fd = jc_raf_fd(r);
+    release_locks_for_fd(fd);
     fclose(r->fp);
     r->closed = 1;
     r->fp = NULL;

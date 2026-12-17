@@ -1684,6 +1684,12 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
     if (strcmp(name, "getVendor") == 0) return (void *)jc_jdbctype_getVendor;
     if (strcmp(name, "getVendorTypeNumber") == 0) return (void *)jc_jdbctype_getVendorTypeNumber;
   }
+  if (strcmp(k->name, "jc/SignalDefaultHandler") == 0 &&
+      strcmp(in, "sun/misc/SignalHandler") == 0 &&
+      strcmp(name, "handle") == 0 &&
+      strcmp(desc, "(Lsun/misc/Signal;)V") == 0) {
+    return (void *)jc_sun_signal_default_handle;
+  }
   if (!strcmp(k->name, "jc/JmxListener") && !strcmp(in, "javax/management/NotificationListener") &&
       !strcmp(name, "handleNotification") && !strcmp(desc, "(Ljavax/management/Notification;Ljava/lang/Object;)V")) {
     return (void *)jc_jmx_listener_handle;
@@ -4955,6 +4961,7 @@ int64_t jc_obj_toString(int64_t o) {
          strcmp(rn, "javax/accessibility/AccessibleState") == 0 ||
          strcmp(rn, "javax/accessibility/AccessibleRelation") == 0))
       return jc_acc_bundle_toString(o);
+    if (strcmp(rn, "sun/misc/Signal") == 0) return jc_sun_signal_toString(o);
     if (strcmp(rn, "java/awt/Point") == 0) return jc_pt_toString(o);
     if (strcmp(rn, "java/awt/Dimension") == 0) return jc_dim_toString(o);
     if (strcmp(rn, "java/awt/Rectangle") == 0) return jc_rect_toString(o);

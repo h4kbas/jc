@@ -906,10 +906,16 @@ int64_t jc_reflect_field_get_caller(int64_t field, int64_t receiver, jc_class *c
   int64_t raw;
   if (m->access & 0x0008) {
     ensure_class(m->cls);
-    raw = jc_static_get_in(m->cls, (void *)(intptr_t)m->addr);
+    if (m->access & 0x0040)
+      raw = jc_static_get_in_ordered(m->cls, (void *)(intptr_t)m->addr);
+    else
+      raw = jc_static_get_in(m->cls, (void *)(intptr_t)m->addr);
   } else {
     if (receiver == 0) jc_throw_null();
-    raw = *(int64_t *)((char *)(intptr_t)receiver + m->offset);
+    int64_t *slot = (int64_t *)((char *)(intptr_t)receiver + m->offset);
+    if (m->access & 0x0040) raw = __atomic_load_n(slot, __ATOMIC_SEQ_CST);
+    else if (m->access & 0x0010) raw = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
+    else raw = *slot;
   }
   const char *d = m->desc;
   if (d[0] == '[' || d[0] == 'L') return raw;
@@ -932,10 +938,16 @@ void jc_reflect_field_set_caller(int64_t field, int64_t receiver, int64_t value,
   int64_t raw = arg_to_raw(kind, value);
   if (m->access & 0x0008) {
     ensure_class(m->cls);
-    jc_static_put_in(m->cls, (void *)(intptr_t)m->addr, raw);
+    if (m->access & 0x0040)
+      jc_static_put_in_ordered(m->cls, (void *)(intptr_t)m->addr, raw);
+    else
+      jc_static_put_in(m->cls, (void *)(intptr_t)m->addr, raw);
   } else {
     if (receiver == 0) jc_throw_null();
-    *(int64_t *)((char *)(intptr_t)receiver + m->offset) = raw;
+    int64_t *slot = (int64_t *)((char *)(intptr_t)receiver + m->offset);
+    if (m->access & 0x0040) __atomic_store_n(slot, raw, __ATOMIC_SEQ_CST);
+    else if (m->access & 0x0010) __atomic_store_n(slot, raw, __ATOMIC_RELEASE);
+    else *slot = raw;
   }
 }
 
