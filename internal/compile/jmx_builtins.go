@@ -74,7 +74,17 @@ func init() {
 		"javax/management/remote/rmi/RMIServer":             {Name: "javax/management/remote/rmi/RMIServer", Super: "java/lang/Object", IsIface: true},
 		"javax/management/remote/rmi/RMIServerImpl":         {Name: "javax/management/remote/rmi/RMIServerImpl", Super: "java/lang/Object", Size: 16},
 		"javax/management/remote/rmi/RMIConnection":         {Name: "javax/management/remote/rmi/RMIConnection", Super: "java/lang/Object", IsIface: true},
-		"javax/security/auth/Subject":                       {Name: "javax/security/auth/Subject", Super: "java/lang/Object", Size: 16},
+		"javax/management/openmbean/OpenDataException":      {Name: "javax/management/openmbean/OpenDataException", Super: "javax/management/OperationsException", Size: 24},
+		"javax/management/openmbean/InvalidKeyException":    {Name: "javax/management/openmbean/InvalidKeyException", Super: "java/lang/IllegalArgumentException", Size: 24},
+		"javax/management/openmbean/OpenType":               {Name: "javax/management/openmbean/OpenType", Super: "java/lang/Object", Size: 16},
+		"javax/management/openmbean/SimpleType":             {Name: "javax/management/openmbean/SimpleType", Super: "javax/management/openmbean/OpenType", Size: 16},
+		"javax/management/openmbean/CompositeType":          {Name: "javax/management/openmbean/CompositeType", Super: "javax/management/openmbean/OpenType", Size: 16},
+		"javax/management/openmbean/CompositeDataSupport":   {Name: "javax/management/openmbean/CompositeDataSupport", Super: "java/lang/Object", Size: 16},
+		"javax/management/openmbean/CompositeData": {Name: "javax/management/openmbean/CompositeData", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"getCompositeType", "()Ljavax/management/openmbean/CompositeType;"}, {"get", "(Ljava/lang/String;)Ljava/lang/Object;"}, {"getAll", "([Ljava/lang/String;)[Ljava/lang/Object;"}, {"containsKey", "(Ljava/lang/String;)Z"}, {"containsValue", "(Ljava/lang/Object;)Z"}, {"values", "()Ljava/util/Collection;"}}},
+		"javax/management/openmbean/CompositeDataView": {Name: "javax/management/openmbean/CompositeDataView", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"toCompositeData", "(Ljavax/management/openmbean/CompositeType;)Ljavax/management/openmbean/CompositeData;"}}},
+		"javax/security/auth/Subject": {Name: "javax/security/auth/Subject", Super: "java/lang/Object", Size: 16},
 
 		"javax/management/MBeanServer":                 {Name: "javax/management/MBeanServer", Super: "java/lang/Object", IsIface: true},
 		"javax/management/MBeanServerConnection":       {Name: "javax/management/MBeanServerConnection", Super: "java/lang/Object", IsIface: true},
@@ -152,6 +162,8 @@ func init() {
 		"javax/management/remote/MBeanServerForwarder":    {"javax/management/MBeanServer", "javax/management/MBeanServerConnection"},
 		"jc/MBeanServerImpl":                              {"javax/management/MBeanServer", "javax/management/MBeanServerConnection"},
 		"java/util/Vector":                                {"java/util/List", "java/util/Collection", "java/lang/Iterable"},
+		"javax/management/openmbean/CompositeDataSupport": {"javax/management/openmbean/CompositeData", "java/io/Serializable"},
+		"com/sun/management/GcInfo":                       {"javax/management/openmbean/CompositeData", "javax/management/openmbean/CompositeDataView"},
 		"java/util/Hashtable":                             {"java/util/Map", "java/io/Serializable", "java/lang/Cloneable"},
 		"java/util/Properties":                            {"java/util/Map", "java/io/Serializable", "java/lang/Cloneable"},
 	} {
@@ -181,6 +193,20 @@ func init() {
 	staticKinds["javax/management/ImmutableDescriptor.EMPTY_DESCRIPTOR"] = "mgmt_const_1"
 	staticKinds["javax/management/MBeanServerDelegate.DELEGATE_NAME"] = "mgmt_const_2"
 	staticKinds["javax/management/MBeanServerDelegate.DELEGATE_CLASS_NAME"] = "mgmt_const_3"
+	staticKinds["java/lang/management/MemoryNotificationInfo.MEMORY_THRESHOLD_EXCEEDED"] = "mgmt_const_4"
+	staticKinds["java/lang/management/MemoryNotificationInfo.MEMORY_COLLECTION_THRESHOLD_EXCEEDED"] = "mgmt_const_5"
+	staticKinds["java/lang/management/ManagementFactory.CLASS_LOADING_MXBEAN_NAME"] = "mgmt_const_7"
+	staticKinds["java/lang/management/ManagementFactory.COMPILATION_MXBEAN_NAME"] = "mgmt_const_8"
+	staticKinds["java/lang/management/ManagementFactory.MEMORY_MXBEAN_NAME"] = "mgmt_const_9"
+	staticKinds["java/lang/management/ManagementFactory.OPERATING_SYSTEM_MXBEAN_NAME"] = "mgmt_const_10"
+	staticKinds["java/lang/management/ManagementFactory.RUNTIME_MXBEAN_NAME"] = "mgmt_const_11"
+	staticKinds["java/lang/management/ManagementFactory.THREAD_MXBEAN_NAME"] = "mgmt_const_12"
+	staticKinds["java/lang/management/ManagementFactory.GARBAGE_COLLECTOR_MXBEAN_DOMAIN_TYPE"] = "mgmt_const_13"
+	staticKinds["java/lang/management/ManagementFactory.MEMORY_MANAGER_MXBEAN_DOMAIN_TYPE"] = "mgmt_const_14"
+	staticKinds["java/lang/management/ManagementFactory.MEMORY_POOL_MXBEAN_DOMAIN_TYPE"] = "mgmt_const_15"
+	for i, n := range []string{"VOID", "BOOLEAN", "CHARACTER", "BYTE", "SHORT", "INTEGER", "LONG", "FLOAT", "DOUBLE", "STRING", "BIGDECIMAL", "BIGINTEGER", "DATE", "OBJECTNAME"} {
+		staticKinds["javax/management/openmbean/SimpleType."+n] = fmt.Sprintf("mgmt_const_%d", 20+i)
+	}
 
 	// ObjectName.
 	on := "javax/management/ObjectName"
@@ -580,6 +606,14 @@ func init() {
 		inst(mu, m.n, "()J", m.s, "i64", "i64")
 	}
 	inst(mu, "toString", "()Ljava/lang/String;", "jc_mgmt_memusage_toString", "i64", "i64")
+	stat(mu, "from", "(Ljavax/management/openmbean/CompositeData;)Ljava/lang/management/MemoryUsage;", "jc_mgmt_memusage_from", "i64", "i64")
+	mni := "java/lang/management/MemoryNotificationInfo"
+	inst(mni, "<init>", "(Ljava/lang/String;Ljava/lang/management/MemoryUsage;J)V", "jc_mgmt_mni_init", "void", "i64", "i64", "i64", "i64")
+	inst(mni, "<init>", "(Ljavax/management/openmbean/CompositeData;)V", "jc_mgmt_mni_init_cd", "void", "i64", "i64")
+	inst(mni, "getPoolName", "()Ljava/lang/String;", "jc_mgmt_mni_pool", "i64", "i64")
+	inst(mni, "getUsage", "()Ljava/lang/management/MemoryUsage;", "jc_mgmt_mni_usage", "i64", "i64")
+	inst(mni, "getCount", "()J", "jc_mgmt_mni_count", "i64", "i64")
+	stat(mni, "from", "(Ljavax/management/openmbean/CompositeData;)Ljava/lang/management/MemoryNotificationInfo;", "jc_mgmt_mni_from", "i64", "i64")
 	mt := "java/lang/management/MemoryType"
 	stat(mt, "values", "()[Ljava/lang/management/MemoryType;", "jc_mgmt_memory_type_values", "i64")
 	stat(mt, "valueOf", "(Ljava/lang/String;)Ljava/lang/management/MemoryType;", "jc_mgmt_memory_type_valueOf", "i64", "i64")
@@ -613,6 +647,40 @@ func init() {
 			inst(owner, "getCollectionCount", "()J", "jc_mgmt_gc_count", "i64", "i64")
 			inst(owner, "getCollectionTime", "()J", "jc_mgmt_gc_time", "i64", "i64")
 		}
+	}
+	inst("com/sun/management/GarbageCollectorMXBean", "getLastGcInfo", "()Lcom/sun/management/GcInfo;", "jc_mgmt_gc_lastInfo", "i64", "i64")
+	gci := "com/sun/management/GcInfo"
+	inst(gci, "getId", "()J", "jc_mgmt_gcinfo_id", "i64", "i64")
+	inst(gci, "getStartTime", "()J", "jc_mgmt_gcinfo_start", "i64", "i64")
+	inst(gci, "getEndTime", "()J", "jc_mgmt_gcinfo_end", "i64", "i64")
+	inst(gci, "getDuration", "()J", "jc_mgmt_gcinfo_duration", "i64", "i64")
+	inst(gci, "getMemoryUsageBeforeGc", "()Ljava/util/Map;", "jc_mgmt_gcinfo_before", "i64", "i64")
+	inst(gci, "getMemoryUsageAfterGc", "()Ljava/util/Map;", "jc_mgmt_gcinfo_after", "i64", "i64")
+	stat(gci, "from", "(Ljavax/management/openmbean/CompositeData;)Lcom/sun/management/GcInfo;", "jc_mgmt_gcinfo_from", "i64", "i64")
+	for _, m := range []struct{ n, d, s string }{
+		{"containsKey", "(Ljava/lang/String;)Z", "jc_mgmt_gcinfo_containsKey"},
+		{"containsValue", "(Ljava/lang/Object;)Z", "jc_mgmt_gcinfo_containsValue"},
+		{"get", "(Ljava/lang/String;)Ljava/lang/Object;", "jc_mgmt_gcinfo_get"},
+		{"getAll", "([Ljava/lang/String;)[Ljava/lang/Object;", "jc_mgmt_gcinfo_getAll"},
+		{"getCompositeType", "()Ljavax/management/openmbean/CompositeType;", "jc_mgmt_gcinfo_compositeType"},
+		{"equals", "(Ljava/lang/Object;)Z", "jc_mgmt_gcinfo_equals"},
+		{"hashCode", "()I", "jc_mgmt_gcinfo_hashCode"},
+		{"toString", "()Ljava/lang/String;", "jc_mgmt_gcinfo_toString"},
+		{"values", "()Ljava/util/Collection;", "jc_mgmt_gcinfo_values"},
+		{"toCompositeData", "(Ljavax/management/openmbean/CompositeType;)Ljavax/management/openmbean/CompositeData;", "jc_mgmt_gcinfo_toCompositeData"},
+	} {
+		ret := "i64"
+		if m.n == "containsKey" || m.n == "containsValue" || m.n == "equals" {
+			ret = "i32"
+		} else if m.n == "hashCode" {
+			ret = "i32"
+		}
+		params := []string{"i64"}
+		switch m.n {
+		case "containsKey", "containsValue", "get", "getAll", "toCompositeData":
+			params = append(params, "i64")
+		}
+		inst(gci, m.n, m.d, m.s, ret, params...)
 	}
 
 	tmx := "java/lang/management/ThreadMXBean"
@@ -687,6 +755,14 @@ func init() {
 		inst(o, "getIdentityHashCode", "()I", "jc_mgmt_lock_identityHashCode", "i32", "i64")
 		inst(o, "toString", "()Ljava/lang/String;", "jc_mgmt_lock_toString", "i64", "i64")
 	}
+	stat("java/lang/management/LockInfo", "from", "(Ljavax/management/openmbean/CompositeData;)Ljava/lang/management/LockInfo;", "jc_mgmt_lock_from", "i64", "i64")
+	stat("java/lang/management/MonitorInfo", "from", "(Ljavax/management/openmbean/CompositeData;)Ljava/lang/management/MonitorInfo;", "jc_mgmt_monitor_from", "i64", "i64")
+	li := "java/lang/management/LockInfo"
+	inst(li, "<init>", "(Ljava/lang/String;I)V", "jc_mgmt_lock_init", "void", "i64", "i64", "i32")
+	mi2 := "java/lang/management/MonitorInfo"
+	inst(mi2, "<init>", "(Ljava/lang/String;IILjava/lang/StackTraceElement;)V", "jc_mgmt_monitor_init", "void", "i64", "i64", "i32", "i32", "i64")
+	inst(mi2, "getLockedStackDepth", "()I", "jc_mgmt_monitor_depth", "i32", "i64")
+	inst(mi2, "getLockedStackFrame", "()Ljava/lang/StackTraceElement;", "jc_mgmt_monitor_frame", "i64", "i64")
 	ts := "java/lang/Thread$State"
 	stat(ts, "values", "()[Ljava/lang/Thread$State;", "jc_mgmt_thread_state_values", "i64")
 	stat(ts, "valueOf", "(Ljava/lang/String;)Ljava/lang/Thread$State;", "jc_mgmt_thread_state_valueOf", "i64", "i64")
@@ -750,6 +826,42 @@ func init() {
 	inst(vm, "getOrigin", "()Lcom/sun/management/VMOption$Origin;", "jc_mgmt_vmopt_origin", "i64", "i64")
 	inst(vm, "isWriteable", "()Z", "jc_mgmt_vmopt_writeable", "i32", "i64")
 	inst(vm, "toString", "()Ljava/lang/String;", "jc_mgmt_vmopt_toString", "i64", "i64")
+
+	// Open MBean composite data types.
+	for _, o := range []string{"javax/management/openmbean/OpenType", "javax/management/openmbean/SimpleType", "javax/management/openmbean/CompositeType"} {
+		inst(o, "getClassName", "()Ljava/lang/String;", "jc_mgmt_opentype_className", "i64", "i64")
+		inst(o, "getTypeName", "()Ljava/lang/String;", "jc_mgmt_opentype_typeName", "i64", "i64")
+		inst(o, "getDescription", "()Ljava/lang/String;", "jc_mgmt_opentype_desc", "i64", "i64")
+		inst(o, "isArray", "()Z", "jc_mgmt_opentype_isArray", "i32", "i64")
+		inst(o, "isValue", "(Ljava/lang/Object;)Z", "jc_mgmt_opentype_isValue", "i32", "i64", "i64")
+		inst(o, "equals", "(Ljava/lang/Object;)Z", "jc_mgmt_opentype_equals", "i32", "i64", "i64")
+		inst(o, "hashCode", "()I", "jc_mgmt_opentype_hashCode", "i32", "i64")
+		inst(o, "toString", "()Ljava/lang/String;", "jc_mgmt_opentype_toString", "i64", "i64")
+	}
+	ct := "javax/management/openmbean/CompositeType"
+	inst(ct, "<init>", "(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[Ljavax/management/openmbean/OpenType;)V", "jc_mgmt_compositetype_init", "void", "i64", "i64", "i64", "i64", "i64", "i64")
+	inst(ct, "containsKey", "(Ljava/lang/String;)Z", "jc_mgmt_compositetype_containsKey", "i32", "i64", "i64")
+	inst(ct, "getDescription", "(Ljava/lang/String;)Ljava/lang/String;", "jc_mgmt_compositetype_itemDesc", "i64", "i64", "i64")
+	inst(ct, "getType", "(Ljava/lang/String;)Ljavax/management/openmbean/OpenType;", "jc_mgmt_compositetype_itemType", "i64", "i64", "i64")
+	inst(ct, "keySet", "()Ljava/util/Set;", "jc_mgmt_compositetype_keySet", "i64", "i64")
+	cds := "javax/management/openmbean/CompositeDataSupport"
+	inst(cds, "<init>", "(Ljavax/management/openmbean/CompositeType;[Ljava/lang/String;[Ljava/lang/Object;)V", "jc_mgmt_cdsupport_init_arrays", "void", "i64", "i64", "i64", "i64")
+	inst(cds, "<init>", "(Ljavax/management/openmbean/CompositeType;Ljava/util/Map;)V", "jc_mgmt_cdsupport_init_map", "void", "i64", "i64", "i64")
+	for _, o := range []string{"javax/management/openmbean/CompositeData", "javax/management/openmbean/CompositeDataSupport"} {
+		inst(o, "getCompositeType", "()Ljavax/management/openmbean/CompositeType;", "jc_mgmt_cd_compositeType", "i64", "i64")
+		inst(o, "get", "(Ljava/lang/String;)Ljava/lang/Object;", "jc_mgmt_cd_get", "i64", "i64", "i64")
+		inst(o, "getAll", "([Ljava/lang/String;)[Ljava/lang/Object;", "jc_mgmt_cd_getAll", "i64", "i64", "i64")
+		inst(o, "containsKey", "(Ljava/lang/String;)Z", "jc_mgmt_cd_containsKey", "i32", "i64", "i64")
+		inst(o, "containsValue", "(Ljava/lang/Object;)Z", "jc_mgmt_cd_containsValue", "i32", "i64", "i64")
+		inst(o, "values", "()Ljava/util/Collection;", "jc_mgmt_cd_values", "i64", "i64")
+		inst(o, "toString", "()Ljava/lang/String;", "jc_mgmt_cd_toString", "i64", "i64")
+	}
+	for _, o := range []string{"javax/management/openmbean/CompositeDataSupport"} {
+		inst(o, "equals", "(Ljava/lang/Object;)Z", "jc_mgmt_cd_equals", "i32", "i64", "i64")
+		inst(o, "hashCode", "()I", "jc_mgmt_cd_hashCode", "i32", "i64")
+	}
+	inst(cds, "toString", "()Ljava/lang/String;", "jc_mgmt_cd_toString", "i64", "i64")
+	inst("javax/management/openmbean/CompositeDataView", "toCompositeData", "(Ljavax/management/openmbean/CompositeType;)Ljavax/management/openmbean/CompositeData;", "jc_mgmt_gcinfo_toCompositeData", "i64", "i64", "i64")
 
 	// Agent.
 	for _, ag := range []string{"jdk/internal/agent/Agent", "sun/management/Agent"} {

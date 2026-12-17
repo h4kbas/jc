@@ -2766,7 +2766,14 @@ remote connector (`JMXConnectorFactory`/`JMXConnectorServerFactory`,
 connection notifications and close), and `TestManagementAgent` checks the
 precompiled `jdk.management.agent` entry points (`Agent.startAgent`,
 `ConnectorAddressLink`, `AgentConfigurationError` and
-`ConnectorBootstrap.startLocalConnectorServer`).
+`ConnectorBootstrap.startLocalConnectorServer`). `TestManagementHooks` checks
+the monitoring hooks: `MemoryNotificationInfo` and `MemoryUsage` composite-data
+round trips, memory threshold and collection-threshold notifications delivered
+both to direct emitter listeners and through the platform `MBeanServer`,
+`GcInfo` collection notifications, bounded `ThreadInfo` stack depths, and
+`LockInfo` construction/round trips. `ThreadMXBean` and `ClassLoadingMXBean`
+counts are backed by the runtime thread/class tables, and `System.gc` triggers
+the memory and collector monitoring hooks.
 
 ## Virtual threads and structured concurrency (W2)
 

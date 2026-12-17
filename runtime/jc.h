@@ -1488,6 +1488,7 @@ int32_t jc_mgmt_thread_snapshot(int64_t id, int64_t *name, int32_t *state, int32
 int64_t jc_mgmt_thread_obj_state(int64_t o);
 int64_t jc_mgmt_thread_state(int32_t ordinal);
 int64_t jc_mgmt_current_thread_cpu_ns(void);
+void jc_mgmt_on_gc(void);
 int64_t jc_current_stack_trace(void);
 
 /* platform ABI helpers and GC/collector safepoints */
@@ -3550,6 +3551,16 @@ int64_t jc_jmx_mbeaninfo_toString(int64_t o);
 int64_t jc_mgmt_memory_type_toString(int64_t o);
 int64_t jc_mgmt_memusage_toString(int64_t o);
 int64_t jc_mgmt_ti_toString(int64_t o);
+int64_t jc_mgmt_opentype_toString(int64_t o);
+int32_t jc_mgmt_opentype_equals(int64_t a, int64_t b);
+int32_t jc_mgmt_opentype_hashCode(int64_t o);
+int64_t jc_mgmt_cd_toString(int64_t o);
+int32_t jc_mgmt_cd_equals(int64_t a, int64_t b);
+int32_t jc_mgmt_cd_hashCode(int64_t o);
+int64_t jc_mgmt_gcinfo_toString(int64_t o);
+int64_t jc_mgmt_lock_toString(int64_t o);
+int32_t jc_mgmt_gcinfo_equals(int64_t a, int64_t b);
+int32_t jc_mgmt_gcinfo_hashCode(int64_t o);
 int64_t jc_jmx_jmxurl_toString(int64_t o);
 int64_t jc_jmx_connector_toString(int64_t o);
 int64_t jc_jmx_event_toString(int64_t o);
