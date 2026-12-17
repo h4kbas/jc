@@ -348,11 +348,8 @@ func init() {
 	inst(sm, "preDeregister", "()V", "jc_jmx_mbeanreg_preDeregister", "void", "i64")
 	inst(sm, "postDeregister", "()V", "jc_jmx_mbeanreg_postDeregister", "void", "i64")
 
-	// Notifications.
-	eo := "java/util/EventObject"
-	inst(eo, "<init>", "(Ljava/lang/Object;)V", "jc_jmx_event_init", "void", "i64", "i64")
-	inst(eo, "getSource", "()Ljava/lang/Object;", "jc_jmx_event_getSource", "i64", "i64")
-	inst(eo, "toString", "()Ljava/lang/String;", "jc_jmx_event_toString", "i64", "i64")
+	// Notifications. java.util.EventObject is registered by beans.go so the
+	// beans and JMX runtime paths share one field layout and method mapping.
 	no := "javax/management/Notification"
 	inst(no, "<init>", "(Ljava/lang/String;Ljava/lang/Object;J)V", "jc_jmx_notif_init", "void", "i64", "i64", "i64", "i64")
 	inst(no, "<init>", "(Ljava/lang/String;Ljava/lang/Object;JLjava/lang/String;)V", "jc_jmx_notif_init_msg", "void", "i64", "i64", "i64", "i64", "i64")

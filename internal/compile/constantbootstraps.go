@@ -338,6 +338,30 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 	if strings.HasPrefix(kind, "lit_") {
 		return kind[4:], nil
 	}
+	if strings.HasPrefix(kind, "stdloc_") {
+		return l.callRet("i64", "jc_tool_stdloc_const", llvm.Arg{Type: "i32", Val: kind[7:]}), nil
+	}
+	if strings.HasPrefix(kind, "jfo_kind_") {
+		return l.callRet("i64", "jc_tool_jfo_kind_const", llvm.Arg{Type: "i32", Val: kind[9:]}), nil
+	}
+	if strings.HasPrefix(kind, "diag_kind_") {
+		return l.callRet("i64", "jc_tool_diag_kind_const", llvm.Arg{Type: "i32", Val: kind[10:]}), nil
+	}
+	if strings.HasPrefix(kind, "srcver_") {
+		return l.callRet("i64", "jc_sourceversion_const", llvm.Arg{Type: "i32", Val: kind[7:]}), nil
+	}
+	if strings.HasPrefix(kind, "modifier_") {
+		return l.callRet("i64", "jc_tool_modifier_const", llvm.Arg{Type: "i32", Val: kind[9:]}), nil
+	}
+	if strings.HasPrefix(kind, "nesting_") {
+		return l.callRet("i64", "jc_tool_nesting_const", llvm.Arg{Type: "i32", Val: kind[8:]}), nil
+	}
+	if strings.HasPrefix(kind, "elemkind_") {
+		return l.callRet("i64", "jc_model_elemkind_const", llvm.Arg{Type: "i32", Val: kind[9:]}), nil
+	}
+	if strings.HasPrefix(kind, "typekind_") {
+		return l.callRet("i64", "jc_model_typekind_const", llvm.Arg{Type: "i32", Val: kind[9:]}), nil
+	}
 	if strings.HasPrefix(kind, "xml_str_") {
 		return l.callRet("i64", "jc_xml_const_string", llvm.Arg{Type: "i32", Val: kind[8:]}), nil
 	}
@@ -364,6 +388,21 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 	}
 	if strings.HasPrefix(kind, "ser_const_") {
 		return kind[len("ser_const_"):], nil
+	}
+	if strings.HasPrefix(kind, "acc_role_") {
+		return l.callRet("i64", "jc_acc_role_of", llvm.Arg{Type: "i32", Val: kind[9:]}), nil
+	}
+	if strings.HasPrefix(kind, "acc_state_") {
+		return l.callRet("i64", "jc_acc_state_of", llvm.Arg{Type: "i32", Val: kind[10:]}), nil
+	}
+	if strings.HasPrefix(kind, "acc_relstr_") {
+		return l.callRet("i64", "jc_acc_relstr", llvm.Arg{Type: "i32", Val: kind[11:]}), nil
+	}
+	if strings.HasPrefix(kind, "acc_ctxstr_") {
+		return l.callRet("i64", "jc_acc_ctxstr", llvm.Arg{Type: "i32", Val: kind[11:]}), nil
+	}
+	if strings.HasPrefix(kind, "acc_actstr_") {
+		return l.callRet("i64", "jc_acc_actstr", llvm.Arg{Type: "i32", Val: kind[11:]}), nil
 	}
 	if strings.HasPrefix(kind, "attr_") {
 		return l.callRet("i64", "jc_attr_const", llvm.Arg{Type: "i32", Val: kind[5:]}), nil

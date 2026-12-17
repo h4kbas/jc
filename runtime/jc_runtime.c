@@ -60,6 +60,15 @@ int64_t jc_map_entrySet(int64_t m);
 static int64_t w_entry_getKey(int64_t o);
 static int64_t w_entry_getValue(int64_t o);
 static int64_t w_entry_setValue(int64_t o, int64_t v);
+int64_t jc_pce_toString(int64_t o);
+int64_t jc_fd_toString(int64_t o);
+int64_t jc_evt_toString(int64_t o);
+int64_t jc_pt_toString(int64_t o);
+int64_t jc_dim_toString(int64_t o);
+int64_t jc_rect_toString(int64_t o);
+int64_t jc_acc_bundle_toString(int64_t o);
+int64_t jc_acc_states_toString(int64_t o);
+int64_t jc_acc_rels_toString(int64_t o);
 int64_t jc_big_to_string_of(int64_t o);
 int64_t jc_bigdec_to_string_of(int64_t o);
 int64_t jc_parsepos_toString(int64_t o);
@@ -1446,9 +1455,63 @@ static int64_t w_principal_equals(int64_t a, int64_t b) { return jc_principal_eq
 static int64_t w_principal_hashCode(int64_t a) { return jc_principal_hashCode(a); }
 
 /* Native containers expose their JDK interfaces through this table. */
+/* java.beans / javax.accessibility builtin interface implementations. */
+int64_t jc_eventh_invoke(int64_t self, int64_t proxy, int64_t method, int64_t args);
+void jc_pclp_propertyChange(int64_t o, int64_t evt);
+void jc_vclp_vetoableChange(int64_t o, int64_t evt);
+int64_t jc_bi_getBeanDescriptor(int64_t o);
+int64_t jc_bi_getPropertyDescriptors(int64_t o);
+int32_t jc_bi_getDefaultPropertyIndex(int64_t o);
+int64_t jc_bi_getEventSetDescriptors(int64_t o);
+int32_t jc_bi_getDefaultEventIndex(int64_t o);
+int64_t jc_bi_getMethodDescriptors(int64_t o);
+int64_t jc_bi_getAdditionalBeanInfo(int64_t o);
+int64_t jc_bi_getIcon(int64_t o, int32_t idx);
+int64_t jc_bi_default_nil0(int64_t o);
+int64_t jc_bi_default_nil(int64_t o, int64_t arg);
+int32_t jc_bi_default_neg1(int64_t o);
+static int runtime_is_subclass(jc_class *k, const char *name) {
+  for (jc_class *c = k; c != NULL; c = c->super)
+    if (strcmp(c->name, name) == 0) return 1;
+  return 0;
+}
+
 static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name, const char *desc) {
+
   if (!k || !iface) return NULL;
   const char *in = iface->name;
+  if (strcmp(in, "java/lang/reflect/InvocationHandler") == 0 &&
+      strcmp(k->name, "java/beans/EventHandler") == 0 &&
+      strcmp(name, "invoke") == 0)
+    return (void *)jc_eventh_invoke;
+  if (strcmp(in, "java/beans/PropertyChangeListener") == 0 &&
+      strcmp(k->name, "java/beans/PropertyChangeListenerProxy") == 0 &&
+      strcmp(name, "propertyChange") == 0)
+    return (void *)jc_pclp_propertyChange;
+  if (strcmp(in, "java/beans/VetoableChangeListener") == 0 &&
+      strcmp(k->name, "java/beans/VetoableChangeListenerProxy") == 0 &&
+      strcmp(name, "vetoableChange") == 0)
+    return (void *)jc_vclp_vetoableChange;
+  if (strcmp(in, "java/beans/BeanInfo") == 0) {
+    int generic = runtime_is_subclass(k, "java/beans/GenericBeanInfo");
+    int simple = runtime_is_subclass(k, "java/beans/SimpleBeanInfo");
+    if (generic) {
+      if (strcmp(name, "getBeanDescriptor") == 0) return (void *)jc_bi_getBeanDescriptor;
+      if (strcmp(name, "getPropertyDescriptors") == 0) return (void *)jc_bi_getPropertyDescriptors;
+      if (strcmp(name, "getDefaultPropertyIndex") == 0) return (void *)jc_bi_getDefaultPropertyIndex;
+      if (strcmp(name, "getEventSetDescriptors") == 0) return (void *)jc_bi_getEventSetDescriptors;
+      if (strcmp(name, "getDefaultEventIndex") == 0) return (void *)jc_bi_getDefaultEventIndex;
+      if (strcmp(name, "getMethodDescriptors") == 0) return (void *)jc_bi_getMethodDescriptors;
+      if (strcmp(name, "getAdditionalBeanInfo") == 0) return (void *)jc_bi_getAdditionalBeanInfo;
+      if (strcmp(name, "getIcon") == 0) return (void *)jc_bi_getIcon;
+    } else if (simple) {
+      if (strcmp(name, "getDefaultPropertyIndex") == 0 ||
+          strcmp(name, "getDefaultEventIndex") == 0)
+        return (void *)jc_bi_default_neg1;
+      if (strcmp(name, "getIcon") == 0) return (void *)jc_bi_default_nil;
+      return (void *)jc_bi_default_nil0;
+    }
+  }
   if (strcmp(k->name, "jc/CfTask") == 0 && strcmp(in, "java/lang/Runnable") == 0 &&
       strcmp(name, "run") == 0 && strcmp(desc, "()V") == 0) {
     return (void *)jc_cf_task_run;
@@ -4657,6 +4720,30 @@ int32_t jc_is_class_object(int64_t o) {
 
 int64_t jc_obj_toString(int64_t o) {
   if (o == 0) return jc_string_from_utf8("null", 4);
+  jc_class *rk = (jc_is_class_object(o) || jc_is_class_ptr(o)) ? NULL : jc_class_of(o);
+  if (rk != NULL && rk->name != NULL) {
+    const char *rn = rk->name;
+    if (strcmp(rn, "java/beans/PropertyChangeEvent") == 0 ||
+        strcmp(rn, "java/beans/IndexedPropertyChangeEvent") == 0)
+      return jc_pce_toString(o);
+    if (strcmp(rn, "javax/accessibility/AccessibleStateSet") == 0)
+      return jc_acc_states_toString(o);
+    if (strcmp(rn, "javax/accessibility/AccessibleRelationSet") == 0)
+      return jc_acc_rels_toString(o);
+    if (strncmp(rn, "java/beans/", 12) == 0 && strstr(rn, "Descriptor") != NULL)
+      return jc_fd_toString(o);
+    if (strncmp(rn, "javax/accessibility/", 20) == 0 &&
+        (strcmp(rn, "javax/accessibility/AccessibleRole") == 0 ||
+         strcmp(rn, "javax/accessibility/AccessibleState") == 0 ||
+         strcmp(rn, "javax/accessibility/AccessibleRelation") == 0))
+      return jc_acc_bundle_toString(o);
+    if (strcmp(rn, "java/awt/Point") == 0) return jc_pt_toString(o);
+    if (strcmp(rn, "java/awt/Dimension") == 0) return jc_dim_toString(o);
+    if (strcmp(rn, "java/awt/Rectangle") == 0) return jc_rect_toString(o);
+    if (strcmp(rn, "java/beans/PropertyChangeEvent") == 0 ||
+        strcmp(rn, "java/beans/IndexedPropertyChangeEvent") == 0)
+      return jc_evt_toString(o);
+  }
   jc_class *co = registered_class_object(o);
   if (co != NULL) {
     const char *name = co->name;
@@ -4703,6 +4790,27 @@ int64_t jc_obj_toString(int64_t o) {
   if (g_string && obj->klass == g_string) return o;
   if (is_boxed(obj->klass)) return box_to_string(obj);
   if (strcmp(obj->klass->name, "java/time/temporal/ChronoUnit") == 0) return jc_chronounit_toString(o);
+  if (strcmp(obj->klass->name, "jc/NameImpl") == 0 ||
+      strcmp(obj->klass->name, "jc/TypeMirrorImpl") == 0 ||
+      strcmp(obj->klass->name, "jc/CompletionImpl") == 0) {
+    int64_t s = *(int64_t *)((char *)(intptr_t)o + 8);
+    if (s) return s;
+    return jc_string_from_utf8("", 0);
+  }
+  if (strcmp(obj->klass->name, "jc/ElementImpl") == 0) {
+    int64_t s = *(int64_t *)((char *)(intptr_t)o + 16);
+    if (!s) s = *(int64_t *)((char *)(intptr_t)o + 8);
+    if (s) return s;
+    return jc_string_from_utf8("", 0);
+  }
+  if (strcmp(obj->klass->name, "javax/lang/model/element/Modifier") == 0) {
+    static const char *mnames[] = {"public", "protected", "private", "abstract",
+      "static", "final", "transient", "volatile", "synchronized", "native",
+      "strictfp", "default", "sealed", "non-sealed"};
+    int32_t ord = jc_enum_ordinal(o);
+    const char *s = (ord >= 0 && ord < 14) ? mnames[ord] : "";
+    return jc_string_from_utf8(s, (int32_t)strlen(s));
+  }
   if (strcmp(obj->klass->name, "java/lang/management/MemoryType") == 0) return jc_mgmt_memory_type_toString(o);
   if (strcmp(obj->klass->name, "javax/management/ObjectName") == 0) return jc_jmx_objname_toString(o);
   if (strcmp(obj->klass->name, "javax/management/ObjectInstance") == 0) return jc_jmx_objectinstance_toString(o);
@@ -4714,7 +4822,7 @@ int64_t jc_obj_toString(int64_t o) {
   if (strcmp(obj->klass->name, "java/lang/management/ThreadInfo") == 0) return jc_mgmt_ti_toString(o);
   if (strcmp(obj->klass->name, "javax/management/remote/JMXServiceURL") == 0) return jc_jmx_jmxurl_toString(o);
   if (strcmp(obj->klass->name, "javax/management/remote/rmi/RMIConnector") == 0) return jc_jmx_connector_toString(o);
-  if (strcmp(obj->klass->name, "java/util/EventObject") == 0) return jc_jmx_event_toString(o);
+  if (strcmp(obj->klass->name, "java/util/EventObject") == 0) return jc_evt_toString(o);
   if (g_enum && obj->klass->super == g_enum) return jc_enum_name(o);
   if (strcmp(obj->klass->name, "java/math/BigInteger") == 0) return jc_big_to_string_of(o);
   if (strcmp(obj->klass->name, "java/math/BigDecimal") == 0) return jc_bigdec_to_string_of(o);
@@ -4750,8 +4858,10 @@ int64_t jc_obj_toString(int64_t o) {
       strcmp(obj->klass->name, "java/util/IdentityHashMap") == 0 ||
       strcmp(obj->klass->name, "java/util/WeakHashMap") == 0 ||
       strcmp(obj->klass->name, "java/util/EnumMap") == 0) return jc_map_to_string(o);
-  if (strcmp(obj->klass->name, "java/util/Set") == 0 || strcmp(obj->klass->name, "java/util/EnumSet") == 0 ||
-      strcmp(obj->klass->name, "java/util/HashSet") == 0 || strcmp(obj->klass->name, "java/util/LinkedHashSet") == 0) return jc_set_to_string(o);
+  if (strcmp(obj->klass->name, "java/util/Set") == 0 ||
+      strcmp(obj->klass->name, "java/util/HashSet") == 0 ||
+      strcmp(obj->klass->name, "java/util/LinkedHashSet") == 0 ||
+      strcmp(obj->klass->name, "java/util/EnumSet") == 0) return jc_set_to_string(o);
   if (strcmp(obj->klass->name, "java/util/TreeMap") == 0) return jc_map_to_string(o);
   if (strcmp(obj->klass->name, "java/util/TreeSet") == 0) return jc_treeset_to_string(o);
   if (strcmp(obj->klass->name, "java/util/BitSet") == 0) return jc_bitset_toString(o);
