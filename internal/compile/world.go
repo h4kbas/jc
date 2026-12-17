@@ -122,8 +122,9 @@ type World struct {
 	serialization bool
 	// ProxyClass is the generated class implementing every interface in the
 	// world, used by Proxy.newProxyInstance.
-	ProxyClass   *ClassInfo
-	ProxyMethods []*proxyMethod
+	ProxyClass      *ClassInfo
+	ProxyMethods    []*proxyMethod
+	ProxyCandidates []proxyCandidate
 	// CmpClass is the generated Comparator returned by Comparator.comparing.
 	CmpClass  *ClassInfo
 	CmpMethod *MethodInfo

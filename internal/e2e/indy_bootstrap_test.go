@@ -273,3 +273,61 @@ public class BridgeSig {
 		t.Fatalf("exit code %d, want %d (stderr: %s)", got.code, want.code, got.err)
 	}
 }
+
+// TestProxyMetadataScopedToRequestedInterfaces checks that Proxy handler
+// Method metadata comes from the interfaces requested for that proxy, even
+// when the compiled world contains other unrelated interfaces, and that
+// incompatible same-signature return types are rejected like HotSpot.
+func TestProxyMetadataScopedToRequestedInterfaces(t *testing.T) {
+	need(t, "javac", "java")
+	jc := buildJC(t)
+	tmp := t.TempDir()
+	src := filepath.Join(tmp, "ProxyScope.java")
+	if err := os.WriteFile(src, []byte(`import java.lang.reflect.*;
+
+public class ProxyScope {
+  interface Box<T> { T get(); }
+  interface StrBox extends Box<String> { String get(); }
+  interface IntBox extends Box<Integer> { Integer get(); }
+  static class H implements InvocationHandler {
+    public Object invoke(Object p, Method m, Object[] a) {
+      return m.getReturnType().getSimpleName() + ":" + m.getDeclaringClass().getSimpleName();
+    }
+  }
+  public static void main(String[] args) {
+    System.out.println("loaded=" + IntBox.class.getSimpleName());
+    Object p = Proxy.newProxyInstance(ProxyScope.class.getClassLoader(),
+        new Class<?>[]{StrBox.class}, new H());
+    System.out.println("str=" + ((StrBox) p).get());
+    System.out.println("box=" + ((Box<String>) p).get());
+    try {
+      Proxy.newProxyInstance(ProxyScope.class.getClassLoader(),
+          new Class<?>[]{StrBox.class, IntBox.class}, new H());
+      System.out.println("both=ok");
+    } catch (Throwable e) {
+      System.out.println("both=" + e.getClass().getSimpleName());
+    }
+  }
+}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	classes := filepath.Join(tmp, "classes")
+	if err := os.MkdirAll(classes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	javac(t, "--release", "17", "-d", classes, src)
+	want := run(t, "", "java", "-cp", classes, "ProxyScope")
+	if want.code != 0 {
+		t.Fatalf("java failed: %s", want.err)
+	}
+	bin := filepath.Join(tmp, "proxyscope")
+	build := run(t, "", jc, "build", "-release", "17", "-main", "ProxyScope", "-o", bin, src)
+	if build.code != 0 {
+		t.Fatalf("jc build failed: %s\n%s", build.err, build.out)
+	}
+	got := run(t, "", bin)
+	if got.out != want.out || got.code != want.code {
+		t.Fatalf("output mismatch\n--- java ---\n%s--- jc ---\n%s--- stderr ---\n%s",
+			want.out, got.out, got.err)
+	}
+}

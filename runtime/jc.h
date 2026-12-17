@@ -2141,11 +2141,12 @@ int64_t jc_element_getDeclaredAnnotationsByType(int64_t element, int64_t anno);
 /* dynamic proxies */
 typedef struct jc_proxy_method jc_proxy_method;
 void jc_register_proxy_methods(const jc_proxy_method *methods, int32_t count);
+void jc_register_proxy_candidates(const jc_proxy_method *methods, int32_t count);
 int64_t jc_proxy_new(int64_t handler);
 int64_t jc_proxy_new_instance(int64_t loader, int64_t ifaces, int64_t handler);
 int64_t jc_proxy_get_handler(int64_t proxy);
 int32_t jc_proxy_is_proxy(int64_t cls);
-int64_t jc_proxy_method_at(int32_t index);
+int64_t jc_proxy_method_at(int64_t proxy, int32_t index);
 
 /* java.net */
 void jc_net_init(void);
