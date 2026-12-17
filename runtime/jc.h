@@ -1949,6 +1949,8 @@ int32_t jc_reflect_member_jni_info(int64_t member, jc_class **cls, const char **
                                    const char **desc, int32_t *is_field, int32_t *access);
 int64_t jc_reflect_method_member(jc_class *cls, const char *name, const char *desc);
 int64_t jc_reflect_field_member(jc_class *cls, const char *name, const char *desc);
+int64_t jc_reflect_synthetic_method(int64_t cls, const char *name, const char *desc,
+                                    void *fn, int32_t access, int32_t pcount);
 int64_t jc_reflect_record_component_getGenericType(int64_t rc);
 int64_t jc_reflect_record_component_getAnnotatedType(int64_t rc);
 int64_t jc_reflect_member_getParameterAnnotations(int64_t member);

@@ -5,6 +5,7 @@ import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.RecursiveAction;
 import java.util.concurrent.RecursiveTask;
+import java.util.concurrent.atomic.AtomicInteger;
 
 // ForkJoinPool/commonPool/RecursiveTask/RecursiveAction and
 // ConcurrentHashMap bulk forEach/search/reduce operations.
@@ -112,20 +113,21 @@ public class ForkJoinBulk {
         (a, b) -> a.getKey() > b.getKey() ? a : b);
     System.out.println("maxEntry=" + maxEntry.getKey() + ":" + maxEntry.getValue());
 
-    final int[] sums = new int[5];
-    m.forEach(1L, (k, v) -> sums[0] += k);
-    m.forEach(1L, (k, v) -> k * v, x -> sums[1] += x);
-    m.forEachKey(1L, k -> sums[2] += k);
-    m.forEachValue(1L, v -> sums[3] += v);
-    m.forEachValue(1L, v -> v / 10, v -> sums[4] += v);
-    System.out.println("forEach=" + sums[0] + "," + sums[1] + "," + sums[2] + ","
-        + sums[3] + "," + sums[4]);
+    final AtomicInteger[] sums = new AtomicInteger[5];
+    for (int i = 0; i < sums.length; i++) sums[i] = new AtomicInteger();
+    m.forEach(1L, (k, v) -> sums[0].addAndGet(k));
+    m.forEach(1L, (k, v) -> k * v, x -> sums[1].addAndGet(x));
+    m.forEachKey(1L, k -> sums[2].addAndGet(k));
+    m.forEachValue(1L, v -> sums[3].addAndGet(v));
+    m.forEachValue(1L, v -> v / 10, v -> sums[4].addAndGet(v));
+    System.out.println("forEach=" + sums[0].get() + "," + sums[1].get() + "," + sums[2].get() + ","
+        + sums[3].get() + "," + sums[4].get());
 
-    final int[] entrySums = new int[1];
-    m.forEachEntry(1L, e -> entrySums[0] += e.getKey() + e.getValue());
-    System.out.println("forEachEntry=" + entrySums[0]);
-    m.forEachEntry(1L, e -> e.getKey() * 100 + e.getValue(), x -> entrySums[0] += x);
-    System.out.println("forEachEntryTransform=" + entrySums[0]);
+    final AtomicInteger entrySums = new AtomicInteger();
+    m.forEachEntry(1L, e -> entrySums.addAndGet(e.getKey() + e.getValue()));
+    System.out.println("forEachEntry=" + entrySums.get());
+    m.forEachEntry(1L, e -> e.getKey() * 100 + e.getValue(), x -> entrySums.addAndGet(x));
+    System.out.println("forEachEntryTransform=" + entrySums.get());
 
     System.out.println("search="
         + m.search(1L, (k, v) -> k == 3 ? "pair" : null) + ","

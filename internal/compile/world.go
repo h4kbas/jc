@@ -292,6 +292,58 @@ func (w *World) referencesResourceBundle() bool {
 	return false
 }
 
+func (w *World) referencesBeans() bool {
+	for _, name := range w.Order {
+		ci := w.Classes[name]
+		if ci.CF == nil {
+			continue
+		}
+		for _, r := range referenced(ci.CF) {
+			if strings.HasPrefix(r, "java/beans/") || strings.HasPrefix(r, "javax/accessibility/") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (w *World) isBeanInfoSubtype(name string) bool {
+	seen := map[string]bool{}
+	var walk func(string) bool
+	walk = func(n string) bool {
+		if n == "" || seen[n] {
+			return false
+		}
+		seen[n] = true
+		if n == "java/beans/BeanInfo" || n == "java/beans/SimpleBeanInfo" {
+			return true
+		}
+		if strings.HasPrefix(n, "java/") {
+			return false
+		}
+		cf, err := w.Loader.Resolve(n)
+		if err != nil {
+			return false
+		}
+		for _, in := range cf.Interfaces {
+			if walk(in) {
+				return true
+			}
+		}
+		return walk(cf.SuperName)
+	}
+	cf, err := w.Loader.Resolve(name)
+	if err != nil {
+		return false
+	}
+	for _, in := range cf.Interfaces {
+		if walk(in) {
+			return true
+		}
+	}
+	return walk(cf.SuperName)
+}
+
 func (w *World) referencesLogging() bool {
 	for _, name := range w.Order {
 		ci := w.Classes[name]
@@ -441,6 +493,30 @@ func (w *World) Load(main string) error {
 			}
 		}
 	}
+	// Introspector discovers <Bean>BeanInfo classes by naming convention, so
+	// include classpath BeanInfo implementations when java.beans is used.
+	if w.referencesBeans() {
+		for _, name := range w.Loader.ClassNames() {
+			if _, ok := w.Classes[name]; ok {
+				continue
+			}
+			if !w.isBeanInfoSubtype(name) {
+				continue
+			}
+			_ = w.load(name)
+		}
+		for i := 0; i < len(w.Order); i++ {
+			ci := w.Classes[w.Order[i]]
+			if ci.CF == nil {
+				continue
+			}
+			for _, name := range referenced(ci.CF) {
+				if err := w.load(name); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	// Service files name provider classes that may not be referenced by code.
 	if res, err := w.Loader.Resources(); err == nil {
 		w.Resources = res
@@ -475,7 +551,7 @@ func (w *World) Load(main string) error {
 		}
 	}
 
-	if w.usesUnsafeDefineClass() || w.usesClassLoading() || w.usesDriverManager() {
+	if w.usesUnsafeDefineClass() || w.usesClassLoading() || w.usesDriverManager() || w.usesBeansInstantiate() {
 		for _, name := range w.Loader.ClassNames() {
 			_ = w.load(name)
 		}
@@ -611,9 +687,32 @@ func (w *World) usesProxy() bool {
 			switch ci.CF.Pool.Tag(uint16(i)) {
 			case classfile.TagMethodref:
 				owner, mname, _ := ci.CF.Pool.Member(uint16(i))
-				if owner == "java/lang/reflect/Proxy" && mname == "newProxyInstance" {
+				if (owner == "java/lang/reflect/Proxy" && mname == "newProxyInstance") ||
+					(owner == "java/beans/EventHandler" && mname == "create") {
 					return true
 				}
+			}
+		}
+	}
+	return false
+}
+
+// usesBeansInstantiate reports whether any loaded class calls
+// Beans.instantiate with a class-name string, which requires classpath classes
+// to be compiled into the image so runtime lookup can find them.
+func (w *World) usesBeansInstantiate() bool {
+	for _, name := range w.Order {
+		ci := w.Classes[name]
+		if ci.CF == nil {
+			continue
+		}
+		for i := 1; i < len(ci.CF.Pool); i++ {
+			if ci.CF.Pool.Tag(uint16(i)) != classfile.TagMethodref {
+				continue
+			}
+			owner, mname, _ := ci.CF.Pool.Member(uint16(i))
+			if owner == "java/beans/Beans" && mname == "instantiate" {
+				return true
 			}
 		}
 	}
@@ -740,6 +839,14 @@ func (w *World) markMonomorphicInterfaces() {
 		}
 		iface := key[:strings.IndexByte(key, '|')]
 		if w.indyIfaces[iface] {
+			continue
+		}
+		// Interfaces with runtime builtin implementations (and the beans /
+		// accessibility callback contracts) must stay dynamic because the
+		// closed-world implementation set includes non-compiled builtins.
+		if strings.HasPrefix(iface, "java/beans/") || strings.HasPrefix(iface, "javax/accessibility/") ||
+			strings.HasPrefix(iface, "java/awt/") || iface == "java/util/EventListener" ||
+			iface == "java/lang/reflect/InvocationHandler" {
 			continue
 		}
 		for sym := range set {

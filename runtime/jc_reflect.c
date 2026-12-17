@@ -294,6 +294,20 @@ static int64_t find_method(jc_class *cls, const char *name, int32_t nargs, int32
   return 0;
 }
 
+int64_t jc_reflect_synthetic_method(int64_t cls, const char *name, const char *desc,
+                                    void *fn, int32_t access, int32_t pcount) {
+  jc_member *m = (jc_member *)GC_MALLOC(sizeof(jc_member));
+  memset(m, 0, sizeof *m);
+  m->kind = 0;
+  m->access = access;
+  m->pcount = pcount;
+  m->cls = (jc_class *)(intptr_t)cls;
+  m->name = name;
+  m->desc = desc;
+  m->fn = fn;
+  return member_new("java/lang/reflect/Method", m);
+}
+
 int64_t jc_reflect_member_by_desc(int64_t cls, const char *name, const char *desc) {
   if (cls == 0 || name == NULL || desc == NULL) return 0;
   jc_class *c = (jc_class *)(intptr_t)cls;

@@ -281,6 +281,126 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		w.mustClass("jc/EntryEnum")
 	}
 
+	hookBeansIntrinsic := func(sym string) {
+		if !strings.HasPrefix(sym, "jc_evt_") && !strings.HasPrefix(sym, "jc_elp_") &&
+			!strings.HasPrefix(sym, "jc_pce_") && !strings.HasPrefix(sym, "jc_ipce_") &&
+			!strings.HasPrefix(sym, "jc_pve_") && !strings.HasPrefix(sym, "jc_pcs_") &&
+			!strings.HasPrefix(sym, "jc_vcs_") && !strings.HasPrefix(sym, "jc_pclp_") &&
+			!strings.HasPrefix(sym, "jc_vclp_") && !strings.HasPrefix(sym, "jc_fd_") &&
+			!strings.HasPrefix(sym, "jc_bd_") && !strings.HasPrefix(sym, "jc_pd_") &&
+			!strings.HasPrefix(sym, "jc_ipd_") && !strings.HasPrefix(sym, "jc_md_") &&
+			!strings.HasPrefix(sym, "jc_esd_") && !strings.HasPrefix(sym, "jc_bi_") &&
+			!strings.HasPrefix(sym, "jc_intro_") && !strings.HasPrefix(sym, "jc_pes_") &&
+			!strings.HasPrefix(sym, "jc_pem_") && !strings.HasPrefix(sym, "jc_beans_") &&
+			!strings.HasPrefix(sym, "jc_eventh_") && !strings.HasPrefix(sym, "jc_stmt_") &&
+			!strings.HasPrefix(sym, "jc_expr_") && !strings.HasPrefix(sym, "jc_pdleg_") &&
+			!strings.HasPrefix(sym, "jc_dpd_") && !strings.HasPrefix(sym, "jc_enc_") &&
+			!strings.HasPrefix(sym, "jc_xenc_") && !strings.HasPrefix(sym, "jc_xdec_") &&
+			!strings.HasPrefix(sym, "jc_acc_") {
+			return
+		}
+		w.reflection = true
+		for _, sig := range [][2]string{
+			{"propertyChange", "(Ljava/beans/PropertyChangeEvent;)V"},
+			{"vetoableChange", "(Ljava/beans/PropertyChangeEvent;)V"},
+			{"exceptionThrown", "(Ljava/lang/Exception;)V"},
+			{"writeObject", "(Ljava/lang/Object;Ljava/beans/Encoder;)V"},
+			{"getAccessibleContext", "()Ljavax/accessibility/AccessibleContext;"},
+			{"getAccessibleRole", "()Ljavax/accessibility/AccessibleRole;"},
+			{"getAccessibleStateSet", "()Ljavax/accessibility/AccessibleStateSet;"},
+			{"getAccessibleIndexInParent", "()I"},
+			{"getAccessibleChildrenCount", "()I"},
+			{"getAccessibleChild", "(I)Ljavax/accessibility/Accessible;"},
+			{"getLocale", "()Ljava/util/Locale;"},
+			{"isValid", "()Z"},
+			{"getAccessibleActionCount", "()I"},
+			{"doAccessibleAction", "(I)Z"},
+			{"getAccessibleActionDescription", "(I)Ljava/lang/String;"},
+			{"getAccessibleActionObject", "(I)Ljava/lang/Object;"},
+			{"getAccessibleActionAnchor", "(I)Ljava/lang/Object;"},
+			{"getStartIndex", "()I"},
+			{"getEndIndex", "()I"},
+			{"getBeanDescriptor", "()Ljava/beans/BeanDescriptor;"},
+			{"getPropertyDescriptors", "()[Ljava/beans/PropertyDescriptor;"},
+			{"getEventSetDescriptors", "()[Ljava/beans/EventSetDescriptor;"},
+			{"getMethodDescriptors", "()[Ljava/beans/MethodDescriptor;"},
+			{"getAdditionalBeanInfo", "()[Ljava/beans/BeanInfo;"},
+			{"getDefaultPropertyIndex", "()I"},
+			{"getDefaultEventIndex", "()I"},
+			{"getIcon", "(I)Ljava/awt/Image;"},
+			{"getAsText", "()Ljava/lang/String;"},
+			{"setAsText", "(Ljava/lang/String;)V"},
+			{"getValue", "()Ljava/lang/Object;"},
+			{"setValue", "(Ljava/lang/Object;)V"},
+			{"getTags", "()[Ljava/lang/String;"},
+		} {
+			addImpls(sig[0], sig[1])
+		}
+		if strings.HasPrefix(sym, "jc_eventh_") {
+			addImpls("invoke", "(Ljava/lang/Object;Ljava/lang/reflect/Method;[Ljava/lang/Object;)Ljava/lang/Object;")
+			w.mustClass("java/lang/reflect/InvocationHandler")
+			w.mustClass("java/lang/reflect/Method")
+		}
+		w.mustClass("java/lang/reflect/Method")
+		w.mustClass("java/lang/reflect/Field")
+		w.mustClass("java/lang/reflect/Proxy")
+		w.mustClass("jc/EntryEnum")
+	}
+
+	hookToolIntrinsic := func(sym string) {
+		if !strings.HasPrefix(sym, "jc_tool_") && !strings.HasPrefix(sym, "jc_sourceversion_") {
+			return
+		}
+		for _, sig := range [][2]string{
+			{"report", "(Ljavax/tools/Diagnostic;)V"},
+			{"getCharContent", "(Z)Ljava/lang/CharSequence;"},
+			{"openInputStream", "()Ljava/io/InputStream;"},
+			{"openOutputStream", "()Ljava/io/OutputStream;"},
+			{"openReader", "(Z)Ljava/io/Reader;"},
+			{"openWriter", "()Ljava/io/Writer;"},
+			{"getName", "()Ljava/lang/String;"},
+			{"toUri", "()Ljava/net/URI;"},
+			{"getKind", "()Ljavax/tools/JavaFileObject$Kind;"},
+			{"isNameCompatible", "(Ljava/lang/String;Ljavax/tools/JavaFileObject$Kind;)Z"},
+			{"getLastModified", "()J"},
+			{"delete", "()Z"},
+			{"getNestingKind", "()Ljavax/lang/model/element/NestingKind;"},
+			{"getAccessLevel", "()Ljavax/lang/model/element/Modifier;"},
+			{"getJavaFileForOutput", "(Ljavax/tools/JavaFileManager$Location;Ljava/lang/String;Ljavax/tools/JavaFileObject$Kind;Ljavax/tools/FileObject;)Ljavax/tools/JavaFileObject;"},
+			{"getFileForOutput", "(Ljavax/tools/JavaFileManager$Location;Ljava/lang/String;Ljava/lang/String;Ljavax/tools/FileObject;)Ljavax/tools/FileObject;"},
+			{"getJavaFileForInput", "(Ljavax/tools/JavaFileManager$Location;Ljava/lang/String;Ljavax/tools/JavaFileObject$Kind;)Ljavax/tools/JavaFileObject;"},
+			{"getFileForInput", "(Ljavax/tools/JavaFileManager$Location;Ljava/lang/String;Ljava/lang/String;)Ljavax/tools/FileObject;"},
+			{"list", "(Ljavax/tools/JavaFileManager$Location;Ljava/lang/String;Ljava/util/Set;Z)Ljava/lang/Iterable;"},
+			{"inferBinaryName", "(Ljavax/tools/JavaFileManager$Location;Ljavax/tools/JavaFileObject;)Ljava/lang/String;"},
+			{"isSameFile", "(Ljavax/tools/FileObject;Ljavax/tools/FileObject;)Z"},
+			{"handleOption", "(Ljava/lang/String;Ljava/util/Iterator;)Z"},
+			{"hasLocation", "(Ljavax/tools/JavaFileManager$Location;)Z"},
+			{"flush", "()V"},
+			{"close", "()V"},
+			{"getLocation", "(Ljavax/tools/JavaFileManager$Location;)Ljava/lang/Iterable;"},
+			{"setLocation", "(Ljavax/tools/JavaFileManager$Location;Ljava/lang/Iterable;)V"},
+			{"getJavaFileObjectsFromFiles", "(Ljava/lang/Iterable;)Ljava/lang/Iterable;"},
+			{"getJavaFileObjects", "([Ljava/io/File;)Ljava/lang/Iterable;"},
+			{"getJavaFileObjectsFromStrings", "(Ljava/lang/Iterable;)Ljava/lang/Iterable;"},
+			{"getJavaFileObjects", "([Ljava/lang/String;)Ljava/lang/Iterable;"},
+			{"getJavaFileObjectsFromPaths", "(Ljava/util/Collection;)Ljava/lang/Iterable;"},
+			{"getLocationAsPaths", "(Ljavax/tools/JavaFileManager$Location;)Ljava/lang/Iterable;"},
+			{"write", "([B)V"},
+			{"write", "([BII)V"},
+			{"write", "(I)V"},
+			{"write", "(Ljava/lang/String;)V"},
+			{"write", "([CII)V"},
+			{"getSupportedAnnotationTypes", "()Ljava/util/Set;"},
+			{"getSupportedSourceVersion", "()Ljavax/lang/model/SourceVersion;"},
+			{"getSupportedOptions", "()Ljava/util/Set;"},
+			{"init", "(Ljavax/annotation/processing/ProcessingEnvironment;)V"},
+			{"process", "(Ljava/util/Set;Ljavax/annotation/processing/RoundEnvironment;)Z"},
+		} {
+			addImpls(sig[0], sig[1])
+		}
+		w.reflection = true
+	}
+
 	hookLoggingIntrinsic := func(sym string) {
 		if !strings.HasPrefix(sym, "jc_logger_") &&
 			!strings.HasPrefix(sym, "jc_logmanager_") &&
@@ -397,6 +517,8 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				hookClassLoaderIntrinsic(intr.Sym)
 				hookLoggingIntrinsic(intr.Sym)
 				hookJdbcIntrinsic(intr.Sym)
+				hookBeansIntrinsic(intr.Sym)
+				hookToolIntrinsic(intr.Sym)
 				if strings.HasPrefix(intr.Sym, "jc_reflect_") ||
 					strings.HasPrefix(intr.Sym, "jc_class_getAnnotation") ||
 					strings.HasPrefix(intr.Sym, "jc_class_getAnnotated") ||
@@ -573,6 +695,8 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						}
 						hookLoggingIntrinsic(intr.Sym)
 						hookJdbcIntrinsic(intr.Sym)
+						hookBeansIntrinsic(intr.Sym)
+						hookToolIntrinsic(intr.Sym)
 						if strings.HasPrefix(intr.Sym, "jc_reflect_") {
 							w.reflection = true
 						}
@@ -1179,6 +1303,12 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							w.mustClass("jc/CaseInsensitiveComparator")
 							w.mustClass("java/util/Comparator")
 						}
+						if strings.HasPrefix(kind, "stdloc_") || strings.HasPrefix(kind, "jfo_kind_") ||
+							strings.HasPrefix(kind, "diag_kind_") || strings.HasPrefix(kind, "srcver_") ||
+							strings.HasPrefix(kind, "modifier_") || strings.HasPrefix(kind, "nesting_") ||
+							strings.HasPrefix(kind, "elemkind_") || strings.HasPrefix(kind, "typekind_") {
+							w.mustClass(owner)
+						}
 						switch {
 						case strings.HasPrefix(kind, "bigint_"):
 							w.mustClass("java/math/BigInteger")
@@ -1188,6 +1318,12 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							w.mustClass("java/math/MathContext")
 						case strings.HasPrefix(kind, "rmobj"):
 							w.mustClass("java/math/RoundingMode")
+						case strings.HasPrefix(kind, "acc_role_") || strings.HasPrefix(kind, "acc_state_") ||
+							strings.HasPrefix(kind, "acc_relstr_") || strings.HasPrefix(kind, "acc_ctxstr_") ||
+							strings.HasPrefix(kind, "acc_actstr_"):
+							w.mustClass("javax/accessibility/AccessibleBundle")
+							w.mustClass("javax/accessibility/AccessibleRole")
+							w.mustClass("javax/accessibility/AccessibleState")
 						case strings.HasPrefix(kind, "level_") || kind == "logger_global" ||
 							kind == "logger_global_name" || kind == "log_mxbean_name":
 							w.mustClass(owner)
