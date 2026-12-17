@@ -248,6 +248,26 @@ struct jc_const_pool {
   int32_t count;
   int32_t _pad;
 };
+typedef struct jc_member {
+  int32_t kind; /* 0 method, 1 constructor, 2 field */
+  int32_t access;
+  int32_t pcount;
+  int32_t offset;
+  jc_class *cls;
+  const char *name;
+  const char *desc;
+  void *fn;
+  int64_t addr;
+  int32_t accessible;
+  int32_t _pad;
+  const char *const *param_names;
+  const int32_t *param_access;
+  int32_t param_count;
+  int32_t _pad2;
+  jc_class *const *exceptions;
+  int32_t exception_count;
+  int32_t _pad3;
+} jc_member;
 
 /* Runtime metadata attached to a class object.  Per-loader clone classes and
    runtime-defined array classes own their metadata through jc_loader_state;
@@ -734,6 +754,9 @@ typedef struct jc_reflect_method {
   const int32_t *param_access;    /* MethodParameters flags, or NULL */
   int32_t param_count;
   int32_t _pad2;
+  jc_class *const *exceptions;    /* Exceptions attribute types, or NULL */
+  int32_t exception_count;
+  int32_t _pad3;
 } jc_reflect_method;
 
 typedef struct jc_reflect_field {
@@ -1482,6 +1505,7 @@ void jc_throwable_init_obj(int64_t obj, int64_t detail);
 void jc_throwable_init_cause(int64_t obj, int64_t msg, int64_t cause);
 void jc_throwable_init_cause_only(int64_t obj, int64_t cause);
 void jc_eie_init_cause(int64_t obj, int64_t cause);
+void jc_undeclared_init_cause(int64_t obj, int64_t cause);
 int64_t jc_throwable_getMessage(int64_t obj);
 int64_t jc_throwable_getCause(int64_t obj);
 int64_t jc_throwable_initCause(int64_t obj, int64_t cause);
@@ -2238,6 +2262,7 @@ int64_t jc_member_getGenericType(int64_t member);
 int64_t jc_member_getGenericReturnType(int64_t member);
 int64_t jc_member_getGenericParameterTypes(int64_t member);
 int64_t jc_member_getGenericExceptionTypes(int64_t member);
+int64_t jc_member_getExceptionTypes(int64_t member);
 int64_t jc_member_getTypeParameters(int64_t member);
 int64_t jc_generic_getTypeParameters(int64_t element);
 int64_t jc_annotated_type_getAnnotation(int64_t at, int64_t anno);
@@ -2280,15 +2305,38 @@ int64_t jc_element_getDeclaredAnnotationsByType(int64_t element, int64_t anno);
 
 /* dynamic proxies */
 typedef struct jc_proxy_method jc_proxy_method;
+typedef struct jc_proxy_iface jc_proxy_iface;
+typedef struct jc_proxy_impl jc_proxy_impl;
 void jc_register_proxy_methods(const jc_proxy_method *methods, int32_t count);
-void jc_register_proxy_candidates(const jc_proxy_method *methods, int32_t count);
+void jc_register_proxy_interfaces(const jc_proxy_iface *ifaces, int32_t count);
+void jc_register_proxy_impls(const jc_proxy_impl *impls, int32_t count);
 int64_t jc_proxy_new(int64_t handler);
 int64_t jc_proxy_new_instance(int64_t loader, int64_t ifaces, int64_t handler);
+int64_t jc_proxy_get_proxy_class(int64_t loader, int64_t ifaces);
 int64_t jc_proxy_get_handler(int64_t proxy);
 int32_t jc_proxy_is_proxy(int64_t cls);
-int64_t jc_proxy_method_at(int64_t proxy, int32_t index);
+int64_t jc_proxy_method_at(int32_t index);
 int32_t jc_proxy_method_describe(int64_t methodObj, const char **name, const char **desc);
 int64_t jc_jna_proxy_invoke(int64_t self, int64_t proxy, int64_t method, int64_t args);
+int64_t jc_proxy_method_for(int64_t proxy, const char *name, const char *desc);
+int64_t jc_proxy_invoke_handler(int64_t handler, int64_t proxy, int64_t method, int64_t args, void *fn, const char *name, const char *desc);
+int64_t jc_proxy_return_unbox(int64_t value, int32_t kind);
+int64_t jc_proxy_invoke_default(int64_t proxy, int64_t method, int64_t args);
+int32_t jc_proxy_class_is_proxy_ptr(jc_class *k);
+int32_t jc_proxy_class_method_count(jc_class *k);
+int32_t jc_proxy_class_method_info(jc_class *k, int32_t index, const char **name,
+                                  const char **desc, int32_t *access, int32_t *pcount,
+                                  void **fn);
+int64_t jc_proxy_class_method_object(jc_class *k, int32_t index);
+int64_t jc_proxy_class_constructor_object(jc_class *k);
+int32_t jc_proxy_class_is_proxy_super(jc_class *k);
+int32_t jc_proxy_dispatch_equals(int64_t a, int64_t b);
+int32_t jc_proxy_dispatch_hashCode(int64_t o);
+int64_t jc_proxy_dispatch_toString(int64_t o);
+void *jc_proxy_impl_fn(const char *name, const char *desc);
+void *jc_proxy_default_fn(jc_class *owner, const char *name, const char *desc);
+int32_t jc_proxy_method_matches_default(jc_class *proxy_cls, jc_class *owner,
+                                        const char *name, const char *desc);
 
 /* java.net */
 void jc_net_init(void);
@@ -3402,6 +3450,9 @@ int64_t jc_classloader_getSystemResources(int64_t name);
 /* Per-loader class identity, loader-scoped statics and class-loading context. */
 jc_class *jc_class_canonical(jc_class *k);
 int64_t jc_class_effective_loader(jc_class *k);
+void jc_class_set_effective_loader(jc_class *k, int64_t loader);
+int32_t jc_classloader_visible(int64_t loader, jc_class *k);
+int64_t jc_classloader_system_loader(void);
 jc_class *jc_class_resolve_active(jc_class *k);
 int32_t jc_is_runtime_class_ptr(int64_t p);
 int64_t jc_class_set_active(jc_class *k);
@@ -3411,6 +3462,7 @@ void jc_method_leave(int64_t prev);
 int64_t jc_call_with_loader(jc_class *ctx, void *fn, const int64_t *argv, int32_t n);
 int32_t jc_call_with_loader_caught(jc_class *ctx, void *fn, const int64_t *argv, int32_t n, int64_t *exc);
 int32_t jc_try_invoke3(void *fn, int64_t a, int64_t b, int64_t c, int64_t *out);
+int32_t jc_call_caught4(void *fn, int64_t a, int64_t b, int64_t c, int64_t d, int64_t *out);
 int32_t jc_catch_java_call(void *fn, void *ctx, int64_t *out, int64_t *exc);
 int64_t jc_static_get(jc_class *canonical, int64_t self, void *addr);
 void jc_static_put(jc_class *canonical, int64_t self, void *addr, int64_t value);

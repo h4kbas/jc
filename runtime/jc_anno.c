@@ -109,16 +109,28 @@ void jc_register_annotated_roots(const jc_annotated_root *roots, int32_t count) 
   g_root_count = count;
 }
 
+static int class_ptr_eq(jc_class *a, jc_class *b) {
+  if (a == b) return 1;
+  if (a == NULL || b == NULL) return 0;
+  return jc_class_canonical(a) == jc_class_canonical(b);
+}
+
+static int anno_ptr_eq(jc_class *a, int64_t anno) {
+  if ((int64_t)(intptr_t)a == anno) return 1;
+  if (a == NULL || anno == 0) return 0;
+  return jc_class_canonical(a) == jc_class_canonical((jc_class *)(intptr_t)anno);
+}
+
 static const jc_anno_type *anno_type_for(jc_class *anno) {
   for (int32_t i = 0; i < g_type_count; i++) {
-    if (g_types[i].anno == anno) return &g_types[i];
+    if (class_ptr_eq(g_types[i].anno, anno)) return &g_types[i];
   }
   return NULL;
 }
 
 static const jc_anno_type *anno_type_for_impl(jc_class *impl) {
   for (int32_t i = 0; i < g_type_count; i++) {
-    if (g_types[i].impl == impl) return &g_types[i];
+    if (class_ptr_eq(g_types[i].impl, impl)) return &g_types[i];
   }
   return NULL;
 }
@@ -131,7 +143,7 @@ static int anno_is_inherited(jc_class *anno) {
 static int entry_is_inheritable(jc_class *anno) {
   if (anno_is_inherited(anno)) return 1;
   for (int32_t i = 0; i < g_type_count; i++) {
-    if (g_types[i].container == anno && (g_types[i].flags & 1) != 0) return 1;
+    if (class_ptr_eq(g_types[i].container, anno) && (g_types[i].flags & 1) != 0) return 1;
   }
   return 0;
 }
@@ -141,11 +153,17 @@ static int str_eq(const char *a, const char *b) {
   return strcmp(a, b) == 0;
 }
 
+static int owner_match(jc_class *decl, int64_t owner) {
+  if ((int64_t)(intptr_t)decl == owner) return 1;
+  if (decl == NULL || owner == 0) return 0;
+  return jc_class_canonical((jc_class *)(intptr_t)owner) == decl;
+}
+
 static int decl_match(const jc_annotation_entry *e, int32_t kind, int64_t owner,
                       const char *member, const char *desc) {
   if (e->retention != 2 || e->target != -1) return 0;
   if (e->kind != kind) return 0;
-  if ((int64_t)(intptr_t)e->owner != owner) return 0;
+  if (!owner_match(e->owner, owner)) return 0;
   if (!str_eq(e->member, member)) return 0;
   return str_eq(e->desc, desc);
 }
@@ -154,7 +172,7 @@ static int type_match(const jc_annotation_entry *e, int64_t owner, const char *m
                       const char *desc, int32_t target, int32_t index,
                       const uint8_t *path, int32_t path_len) {
   if (e->retention != 2 || e->target != target || e->index != index) return 0;
-  if ((int64_t)(intptr_t)e->owner != owner) return 0;
+  if (!owner_match(e->owner, owner)) return 0;
   if (!str_eq(e->member, member)) return 0;
   if (!str_eq(e->desc, desc)) return 0;
   if (e->path_len != path_len) return 0;
@@ -219,12 +237,12 @@ static void append_container(int64_t obj, const jc_anno_type *ct, jc_class *targ
 
 static void collect_by_type_entry(const jc_annotation_entry *e, jc_class *target,
                                   anno_buf *out) {
-  if (e->anno == target) {
+  if (class_ptr_eq(e->anno, target)) {
     buf_push(out, e->factory());
     return;
   }
   const jc_anno_type *target_meta = anno_type_for(target);
-  if (target_meta != NULL && target_meta->container == e->anno) {
+  if (target_meta != NULL && class_ptr_eq(target_meta->container, e->anno)) {
     const jc_anno_type *ct = anno_type_for(e->anno);
     if (ct != NULL) append_container(e->factory(), ct, target, out);
   }
@@ -248,7 +266,7 @@ int64_t jc_class_getAnnotation(int64_t cls, int64_t anno) {
     for (int32_t i = 0; i < g_count; i++) {
       const jc_annotation_entry *e = &g_annos[i];
       if (!decl_match(e, 0, (int64_t)(intptr_t)c, NULL, NULL)) continue;
-      if ((int64_t)(intptr_t)e->anno == anno) return e->factory();
+      if (anno_ptr_eq(e->anno, anno)) return e->factory();
     }
     if (!anno_is_inherited((jc_class *)(intptr_t)anno)) break;
   }
@@ -300,7 +318,7 @@ int64_t jc_class_getDeclaredAnnotation(int64_t cls, int64_t anno) {
   for (int32_t i = 0; i < g_count; i++) {
     const jc_annotation_entry *e = &g_annos[i];
     if (!decl_match(e, 0, cls, NULL, NULL)) continue;
-    if ((int64_t)(intptr_t)e->anno == anno) return e->factory();
+    if (anno_ptr_eq(e->anno, anno)) return e->factory();
   }
   return 0;
 }
@@ -311,7 +329,7 @@ int64_t jc_class_getDeclaredAnnotationsByType(int64_t cls, int64_t anno) {
   for (int32_t i = 0; i < g_count; i++) {
     const jc_annotation_entry *e = &g_annos[i];
     if (!decl_match(e, 0, cls, NULL, NULL)) continue;
-    collect_by_type_entry(e, (jc_class *)(intptr_t)anno, &b);
+    collect_by_type_entry(e, jc_class_canonical((jc_class *)(intptr_t)anno), &b);
   }
   char arr[512];
   annotation_array_name((jc_class *)(intptr_t)anno, arr, sizeof arr);
@@ -320,7 +338,7 @@ int64_t jc_class_getDeclaredAnnotationsByType(int64_t cls, int64_t anno) {
 
 int64_t jc_class_getAnnotationsByType(int64_t cls, int64_t anno) {
   if (cls == 0 || anno == 0) jc_throw_null();
-  jc_class *target = (jc_class *)(intptr_t)anno;
+  jc_class *target = jc_class_canonical((jc_class *)(intptr_t)anno);
   anno_buf b = {0};
   for (jc_class *c = (jc_class *)(intptr_t)cls; c != NULL; c = c->super) {
     for (int32_t i = 0; i < g_count; i++) {
@@ -347,7 +365,7 @@ static int64_t member_annotation(int64_t member, int64_t anno) {
   for (int32_t i = 0; i < g_count; i++) {
     const jc_annotation_entry *e = &g_annos[i];
     if (!decl_match(e, kind, owner, name, desc)) continue;
-    if ((int64_t)(intptr_t)e->anno == anno) return e->factory();
+    if (anno_ptr_eq(e->anno, anno)) return e->factory();
   }
   return 0;
 }
@@ -392,7 +410,7 @@ static int64_t member_by_type(int64_t member, int64_t anno) {
   for (int32_t i = 0; i < g_count; i++) {
     const jc_annotation_entry *e = &g_annos[i];
     if (!decl_match(e, kind, owner, name, desc)) continue;
-    collect_by_type_entry(e, (jc_class *)(intptr_t)anno, &b);
+    collect_by_type_entry(e, jc_class_canonical((jc_class *)(intptr_t)anno), &b);
   }
   char arr[512];
   annotation_array_name((jc_class *)(intptr_t)anno, arr, sizeof arr);
@@ -410,7 +428,7 @@ int64_t jc_member_getDeclaredAnnotationsByType(int64_t member, int64_t anno) {
 static int decl_match_ex(const jc_annotation_entry *e, int32_t kind, int64_t owner,
                          const char *member, const char *desc, int32_t index) {
   if (e->retention != 2 || e->target != -1 || e->kind != kind) return 0;
-  if ((int64_t)(intptr_t)e->owner != owner) return 0;
+  if (!owner_match(e->owner, owner)) return 0;
   if (!str_eq(e->member, member)) return 0;
   if (!str_eq(e->desc, desc)) return 0;
   if (kind == 4 && e->index != index) return 0;
@@ -423,7 +441,7 @@ static int64_t ex_get_annotation(int32_t kind, int64_t owner, const char *member
   for (int32_t i = 0; i < g_count; i++) {
     const jc_annotation_entry *e = &g_annos[i];
     if (!decl_match_ex(e, kind, owner, member, desc, index)) continue;
-    if ((int64_t)(intptr_t)e->anno == anno) return e->factory();
+    if (anno_ptr_eq(e->anno, anno)) return e->factory();
   }
   return 0;
 }
@@ -445,7 +463,7 @@ static int64_t ex_by_type(int32_t kind, int64_t owner, const char *member,
   for (int32_t i = 0; i < g_count; i++) {
     const jc_annotation_entry *e = &g_annos[i];
     if (!decl_match_ex(e, kind, owner, member, desc, index)) continue;
-    collect_by_type_entry(e, (jc_class *)(intptr_t)anno, &b);
+    collect_by_type_entry(e, jc_class_canonical((jc_class *)(intptr_t)anno), &b);
   }
   char arr[512];
   annotation_array_name((jc_class *)(intptr_t)anno, arr, sizeof arr);
@@ -515,7 +533,7 @@ static const jc_annotated_root *find_root(int64_t owner, const char *member, con
                                           int32_t context, int32_t index) {
   for (int32_t i = 0; i < g_root_count; i++) {
     const jc_annotated_root *r = &g_roots[i];
-    if ((int64_t)(intptr_t)r->owner != owner) continue;
+    if (!owner_match(r->owner, owner)) continue;
     if (!str_eq(r->member, member) || !str_eq(r->desc, desc)) continue;
     if (r->context != context || r->index != index) continue;
     return r;
@@ -698,7 +716,7 @@ static int64_t annotated_lookup(int64_t at, int64_t anno) {
     const jc_annotation_entry *e = &g_annos[i];
     if (!type_match(e, o->owner, o->member, o->desc, o->context, o->index, o->path, o->path_len))
       continue;
-    if ((int64_t)(intptr_t)e->anno == anno) return e->factory();
+    if (anno_ptr_eq(e->anno, anno)) return e->factory();
   }
   return 0;
 }
@@ -740,7 +758,7 @@ static int64_t annotated_by_type(int64_t at, int64_t anno) {
     const jc_annotation_entry *e = &g_annos[i];
     if (!type_match(e, o->owner, o->member, o->desc, o->context, o->index, o->path, o->path_len))
       continue;
-    collect_by_type_entry(e, (jc_class *)(intptr_t)anno, &b);
+    collect_by_type_entry(e, jc_class_canonical((jc_class *)(intptr_t)anno), &b);
   }
   char arr[512];
   annotation_array_name((jc_class *)(intptr_t)anno, arr, sizeof arr);
@@ -1297,7 +1315,7 @@ int64_t jc_member_getAnnotatedExceptionTypes(int64_t member) {
   int32_t count = 0;
   for (int32_t i = 0; i < g_root_count; i++) {
     const jc_annotated_root *r = &g_roots[i];
-    if ((int64_t)(intptr_t)r->owner != owner) continue;
+    if (!owner_match(r->owner, owner)) continue;
     if (!str_eq(r->member, name) || !str_eq(r->desc, desc)) continue;
     if (r->context == 0x17) count++;
   }
@@ -1365,7 +1383,7 @@ static int64_t type_parameters_array(int64_t owner, const char *member, const ch
   int32_t maxIdx = -1;
   for (int32_t i = 0; i < g_root_count; i++) {
     const jc_annotated_root *r = &g_roots[i];
-    if ((int64_t)(intptr_t)r->owner != owner) continue;
+    if (!owner_match(r->owner, owner)) continue;
     if (!str_eq(r->member, member) || !str_eq(r->desc, desc)) continue;
     if (r->context != context) continue;
     if (r->index > maxIdx) maxIdx = r->index;
@@ -1452,7 +1470,7 @@ int64_t jc_member_getGenericExceptionTypes(int64_t member) {
   int32_t maxIdx = -1;
   for (int32_t i = 0; i < g_root_count; i++) {
     const jc_annotated_root *r = &g_roots[i];
-    if ((int64_t)(intptr_t)r->owner != owner) continue;
+    if (!owner_match(r->owner, owner)) continue;
     if (!str_eq(r->member, name) || !str_eq(r->desc, desc)) continue;
     if (r->context != 0x17) continue;
     if (r->index > maxIdx) maxIdx = r->index;

@@ -933,6 +933,27 @@ func (w *World) Reachable(entry *MethodInfo) error {
 	for _, pm := range w.ProxyMethods {
 		w.Reached[pm.sym] = true
 	}
+	if w.proxyUsed {
+		// InvocationHandler.invokeDefault can execute any interface default
+		// method body even when there is no direct call site.
+		for _, name := range w.Order {
+			ci := w.Classes[name]
+			if ci == nil || !ci.IsIface || ci.CF == nil {
+				continue
+			}
+			for _, m := range ci.CF.Methods {
+				if m.Name == "<clinit>" || m.Name == "<init>" || m.Code == nil {
+					continue
+				}
+				if m.AccessFlags&(classfile.AccStatic|classfile.AccAbstract|classfile.AccPrivate) != 0 {
+					continue
+				}
+				if mi := ci.Methods[m.Name+m.Descriptor]; mi != nil {
+					add(mi)
+				}
+			}
+		}
+	}
 	if w.CmpMethod != nil {
 		w.Reached[w.CmpMethod.Sym] = true
 	}
@@ -1155,10 +1176,12 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							strings.HasPrefix(intr.Sym, "jc_typevar_") {
 							w.reflection = true
 						}
-						if intr.Sym == "jc_proxy_new_instance" || intr.Sym == "jc_proxy_new" {
+						if intr.Sym == "jc_proxy_new_instance" || intr.Sym == "jc_proxy_new" ||
+							intr.Sym == "jc_proxy_get_proxy_class" || intr.Sym == "jc_proxy_invoke_default" {
 							addImpls("invoke", "(Ljava/lang/Object;Ljava/lang/reflect/Method;[Ljava/lang/Object;)Ljava/lang/Object;")
 							w.mustClass("java/lang/reflect/InvocationHandler")
 							w.mustClass("java/lang/reflect/Method")
+							w.mustClass("java/lang/reflect/Proxy")
 						}
 						if strings.HasPrefix(intr.Sym, "jc_service_load") {
 							w.reflection = true

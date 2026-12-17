@@ -10,15 +10,16 @@ import (
 
 // reflectMethod and reflectField are one entry of a class's reflection table.
 type reflectMethod struct {
-	ci     *ClassInfo
-	name   string
-	desc   string
-	sym    string
-	access uint16
-	ctor   bool
-	static bool
-	pcount int
-	params []classfile.Parameter
+	ci         *ClassInfo
+	name       string
+	desc       string
+	sym        string
+	access     uint16
+	ctor       bool
+	static     bool
+	pcount     int
+	params     []classfile.Parameter
+	exceptions []string
 }
 
 type reflectField struct {
@@ -70,7 +71,7 @@ func (w *World) EmitReflectTables(m *llvm.Module) (string, int) {
 			ms = append(ms, reflectMethod{
 				ci: ci, name: cfm.Name, desc: cfm.Descriptor, sym: sym,
 				access: cfm.AccessFlags, ctor: cfm.Name == "<init>", static: static, pcount: pcount,
-				params: cfm.Parameters,
+				params: cfm.Parameters, exceptions: append([]string(nil), cfm.Exceptions...),
 			})
 		}
 		var fs []reflectField
@@ -163,9 +164,25 @@ func (w *World) EmitReflectTables(m *llvm.Module) (string, int) {
 					paramNames = "ptr @" + namesSym
 					paramAccess = "ptr @" + accessSym
 				}
-				fmt.Fprintf(&mb, "%%jc_reflect_method { ptr @raw.%d, ptr @raw.%d, %s, i32 %d, i32 %d, i32 %d, i32 0, %s, %s, i32 %d, i32 0 }",
+				excPtr, excCount := "ptr null", 0
+				if len(rm.exceptions) > 0 {
+					excSym := fmt.Sprintf("RMX_%s_%d", mangle(ci.Name), j)
+					var xb strings.Builder
+					fmt.Fprintf(&xb, "@%s = internal global [%d x ptr] [", excSym, len(rm.exceptions))
+					for k, ex := range rm.exceptions {
+						if k > 0 {
+							xb.WriteString(", ")
+						}
+						fmt.Fprintf(&xb, "ptr @%s", classSym(ex))
+					}
+					xb.WriteString("]")
+					m.AddGlobal(xb.String())
+					excPtr = "ptr @" + excSym
+					excCount = len(rm.exceptions)
+				}
+				fmt.Fprintf(&mb, "%%jc_reflect_method { ptr @raw.%d, ptr @raw.%d, %s, i32 %d, i32 %d, i32 %d, i32 0, %s, %s, i32 %d, i32 0, %s, i32 %d, i32 0 }",
 					w.RawID(rm.name), w.RawID(rm.desc), fn, rm.access, rm.pcount, ctor,
-					paramNames, paramAccess, paramCount)
+					paramNames, paramAccess, paramCount, excPtr, excCount)
 			}
 			mb.WriteString("]")
 			m.AddGlobal(mb.String())

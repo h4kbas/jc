@@ -315,10 +315,14 @@ Implemented as runtime intrinsics today:
 - Reflection over the compiled world: `Class.forName`, declared
   method/field/constructor lookup, `Method.invoke`, `Constructor.newInstance`,
   `Field` get/set, `Modifier`, `Proxy`/`InvocationHandler` and runtime
-  annotations on classes/methods/fields (parameter types
-  are not matched; classes not in the compiled closure are invisible;
-  reflection-only bodies that need unsupported JDK APIs become throwing stubs;
-  a generated proxy implements every interface in the world)
+  annotations on classes/methods/fields. Dynamic proxies are cached per class
+  loader and ordered interface list, implement exactly the requested
+  interfaces, forward `equals`/`hashCode`/`toString` and interface methods with
+  annotation-forwarded `Method` objects, support `getProxyClass`/`isProxyClass`/
+  `getInvocationHandler`, and dispatch default methods through
+  `InvocationHandler.invokeDefault` (parameter types are not matched for
+  ordinary classes; classes not in the compiled closure are invisible;
+  reflection-only bodies that need unsupported JDK APIs become throwing stubs)
 - JNI bridge: `System.load`/`loadLibrary`/`mapLibraryName`, native method
   trampolines with short/long symbol resolution, `JNI_OnLoad` and
   `RegisterNatives`/`UnregisterNatives`, the standard `JNIEnv`
@@ -500,10 +504,9 @@ as per-target workflow artifacts.
 
 ## Limitations
 
-- No custom class loaders, dynamic proxies (`Proxy`), runtime annotations or
-  runtime bytecode generation. `Class.forName` and `ServiceLoader` only see
-  classes that are part of the compiled closure; resources are embedded at
-  compile time.
+- No runtime bytecode generation for classes not present in the compiled
+  closure. `Class.forName` and `ServiceLoader` only see classes that are part
+  of the compiled closure; resources are embedded at compile time.
 - `LambdaMetafactory`, `StringConcatFactory`, `ObjectMethods`,
   `ConstantBootstraps` and `SwitchBootstraps` bootstraps are lowered directly;
   other `invokedynamic` call sites link through a compiled-world static

@@ -971,7 +971,8 @@ func init() {
 
 func init() {
 	for name, def := range map[string]builtinDef{
-		"java/lang/reflect/InvocationTargetException": {Name: "java/lang/reflect/InvocationTargetException", Super: "java/lang/ReflectiveOperationException", Size: 40},
+		"java/lang/reflect/InvocationTargetException":    {Name: "java/lang/reflect/InvocationTargetException", Super: "java/lang/ReflectiveOperationException", Size: 40},
+		"java/lang/reflect/UndeclaredThrowableException": {Name: "java/lang/reflect/UndeclaredThrowableException", Super: "java/lang/RuntimeException", Size: 40},
 		"java/util/Comparator": {Name: "java/util/Comparator", Super: "java/lang/Object", IsIface: true, Size: 8,
 			Methods: [][2]string{{"compare", "(Ljava/lang/Object;Ljava/lang/Object;)I"}, {"equals", "(Ljava/lang/Object;)Z"},
 				{"reversed", "()Ljava/util/Comparator;"}, {"thenComparing", "(Ljava/util/Comparator;)Ljava/util/Comparator;"},
@@ -995,6 +996,14 @@ func init() {
 	add("java/lang/reflect/InvocationTargetException", "getCause", "()Ljava/lang/Throwable;",
 		&Intrinsic{Sym: "jc_throwable_getCause", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("java/lang/reflect/InvocationTargetException", "getTarget", "()Ljava/lang/Throwable;",
+		&Intrinsic{Sym: "jc_throwable_getCause", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/lang/reflect/UndeclaredThrowableException", "<init>", "(Ljava/lang/Throwable;)V",
+		&Intrinsic{Sym: "jc_undeclared_init_cause", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/lang/reflect/UndeclaredThrowableException", "<init>", "(Ljava/lang/Throwable;Ljava/lang/String;)V",
+		&Intrinsic{Sym: "jc_throwable_init_cause", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true})
+	add("java/lang/reflect/UndeclaredThrowableException", "getUndeclaredThrowable", "()Ljava/lang/Throwable;",
+		&Intrinsic{Sym: "jc_throwable_getCause", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/lang/reflect/UndeclaredThrowableException", "getCause", "()Ljava/lang/Throwable;",
 		&Intrinsic{Sym: "jc_throwable_getCause", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("java/lang/Class", "getEnumConstants", "()[Ljava/lang/Object;",
 		&Intrinsic{Sym: "jc_class_getEnumConstants", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"[Ljava/lang/Object;"}})

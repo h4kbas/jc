@@ -7,23 +7,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct jc_member {
-  int32_t kind; /* 0 method, 1 constructor, 2 field */
-  int32_t access;
-  int32_t pcount;
-  int32_t offset;
-  jc_class *cls;
-  const char *name;
-  const char *desc;
-  void *fn;
-  int64_t addr;
-  int32_t accessible;
-  int32_t _pad;
-  const char *const *param_names;
-  const int32_t *param_access;
-  int32_t param_count;
-  int32_t _pad2;
-} jc_member;
 
 static const jc_reflect_class *g_classes;
 static int32_t g_count;
@@ -209,6 +192,8 @@ static int64_t make_method(const jc_reflect_class *rc, const jc_reflect_method *
   m->param_names = rm->param_names;
   m->param_access = rm->param_access;
   m->param_count = rm->param_count;
+  m->exceptions = rm->exceptions;
+  m->exception_count = rm->exception_count;
   return member_new(rm->ctor ? "java/lang/reflect/Constructor" : "java/lang/reflect/Method", m);
 }
 
@@ -535,23 +520,111 @@ static int32_t array_length(int64_t arr) {
   return ((jc_array *)(intptr_t)arr)->length;
 }
 
+static const char *prim_desc_name(char c) {
+  switch (c) {
+    case 'Z': return "boolean";
+    case 'B': return "byte";
+    case 'C': return "char";
+    case 'S': return "short";
+    case 'I': return "int";
+    case 'J': return "long";
+    case 'F': return "float";
+    case 'D': return "double";
+    case 'V': return "void";
+  }
+  return "";
+}
+
+static int32_t desc_matches_params(const char *desc, int64_t params) {
+  const char *p = strchr(desc, '(');
+  if (p == NULL) return 0;
+  p++;
+  int32_t argc = array_length(params);
+  int64_t *slots = params != 0 ? (int64_t *)((jc_array *)(intptr_t)params)->data : NULL;
+  int32_t i = 0;
+  while (*p != ')' && *p != '\0') {
+    if (i >= argc) return 0;
+    const char *start = p;
+    while (*p == '[') p++;
+    if (*p == 'L') {
+      while (*p != '\0' && *p != ';') p++;
+      if (*p == ';') p++;
+    } else if (*p != '\0') {
+      p++;
+    }
+    char want[512];
+    size_t n = (size_t)(p - start);
+    if (n >= sizeof want) return 0;
+    if (start[0] == 'L') {
+      n -= 2;
+      if (n >= sizeof want) return 0;
+      memcpy(want, start + 1, n);
+    } else {
+      memcpy(want, start, n);
+    }
+    want[n] = 0;
+    if (slots == NULL || slots[i] == 0) return 0;
+    jc_class *kc = (jc_class *)(intptr_t)slots[i];
+    const char *got = kc->name != NULL ? kc->name : "";
+    const char *expect = want;
+    char primbuf[16];
+    if (want[0] != '[' && want[0] != 'L' && strlen(want) == 1) {
+      snprintf(primbuf, sizeof primbuf, "%s", prim_desc_name(want[0]));
+      expect = primbuf;
+    }
+    if (strcmp(got, expect) != 0) return 0;
+    i++;
+  }
+  return i == argc;
+}
+
+static int64_t proxy_find_method(jc_class *k, const char *name, int64_t params) {
+  int32_t n = jc_proxy_class_method_count(k);
+  for (int32_t i = 0; i < n; i++) {
+    const char *mn = NULL, *md = NULL;
+    if (!jc_proxy_class_method_info(k, i, &mn, &md, NULL, NULL, NULL)) continue;
+    if (strcmp(mn, name) != 0) continue;
+    if (!desc_matches_params(md, params)) continue;
+    return jc_proxy_class_method_object(k, i);
+  }
+  return 0;
+}
+
 int64_t jc_reflect_getDeclaredMethod(int64_t cls, int64_t name, int64_t params) {
   if (cls == 0 || name == 0) jc_throw_null();
-  int64_t m = find_method((jc_class *)(intptr_t)cls, to_utf8(name), array_length(params), 0, 0);
+  jc_class *k = (jc_class *)(intptr_t)cls;
+  int64_t m;
+  if (jc_proxy_class_is_proxy_ptr(k)) {
+    m = proxy_find_method(k, to_utf8(name), params);
+  } else {
+    m = find_method(k, to_utf8(name), array_length(params), 0, 0);
+  }
   if (m == 0) throw_reflective("java/lang/NoSuchMethodException", to_utf8(name));
   return m;
 }
 
 int64_t jc_reflect_getMethod(int64_t cls, int64_t name, int64_t params) {
   if (cls == 0 || name == 0) jc_throw_null();
-  int64_t m = find_method((jc_class *)(intptr_t)cls, to_utf8(name), array_length(params), 0, 1);
+  jc_class *k = (jc_class *)(intptr_t)cls;
+  int64_t m;
+  if (jc_proxy_class_is_proxy_ptr(k)) {
+    m = proxy_find_method(k, to_utf8(name), params);
+  } else {
+    m = find_method(k, to_utf8(name), array_length(params), 0, 1);
+  }
   if (m == 0) throw_reflective("java/lang/NoSuchMethodException", to_utf8(name));
   return m;
 }
 
 int64_t jc_reflect_getDeclaredConstructor(int64_t cls, int64_t params) {
   if (cls == 0) jc_throw_null();
-  int64_t m = find_method((jc_class *)(intptr_t)cls, "<init>", array_length(params), 1, 0);
+  jc_class *k = (jc_class *)(intptr_t)cls;
+  if (jc_proxy_class_is_proxy_ptr(k)) {
+    if (array_length(params) != 1)
+      throw_reflective("java/lang/NoSuchMethodException", "<init>");
+    return jc_proxy_class_constructor_object(k);
+  }
+  int64_t m = find_method(k, "<init>", array_length(params), 1, 0);
   if (m == 0) throw_reflective("java/lang/NoSuchMethodException", "<init>");
   return m;
 }
@@ -565,7 +638,18 @@ static int64_t member_array(const char *arrCls, int64_t *items, int32_t n) {
 
 int64_t jc_reflect_getDeclaredMethods(int64_t cls) {
   if (cls == 0) jc_throw_null();
-  const jc_reflect_class *rc = find_class((jc_class *)(intptr_t)cls);
+  jc_class *pk = (jc_class *)(intptr_t)cls;
+  if (jc_proxy_class_is_proxy_ptr(pk)) {
+    int32_t count = jc_proxy_class_method_count(pk);
+    int64_t *items = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)(count > 0 ? count : 1));
+    int32_t n = 0;
+    for (int32_t i = 0; i < count; i++) {
+      int64_t m = jc_proxy_class_method_object(pk, i);
+      if (m != 0) items[n++] = m;
+    }
+    return member_array("[Ljava/lang/reflect/Method;", items, n);
+  }
+  const jc_reflect_class *rc = find_class(pk);
   if (rc == NULL) return member_array("[Ljava/lang/reflect/Method;", NULL, 0);
   int64_t *items = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)(rc->mcount > 0 ? rc->mcount : 1));
   int32_t n = 0;
@@ -578,7 +662,13 @@ int64_t jc_reflect_getDeclaredMethods(int64_t cls) {
 
 static int64_t constructors_array(int64_t cls, int32_t public_only) {
   if (cls == 0) jc_throw_null();
-  const jc_reflect_class *rc = find_class((jc_class *)(intptr_t)cls);
+  jc_class *pk = (jc_class *)(intptr_t)cls;
+  if (jc_proxy_class_is_proxy_ptr(pk)) {
+    int64_t item = jc_proxy_class_constructor_object(pk);
+    if (item == 0) return member_array("[Ljava/lang/reflect/Constructor;", NULL, 0);
+    return member_array("[Ljava/lang/reflect/Constructor;", &item, 1);
+  }
+  const jc_reflect_class *rc = find_class(pk);
   if (rc == NULL) return member_array("[Ljava/lang/reflect/Constructor;", NULL, 0);
   int64_t *items = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)(rc->mcount > 0 ? rc->mcount : 1));
   int32_t n = 0;
@@ -805,6 +895,16 @@ int64_t jc_reflect_method_invoke_caller(int64_t method, int64_t receiver, int64_
   if (m->access & 0x0008) ensure_class(m->cls);
   int64_t argv[8];
   int32_t n = build_args(m, args, receiver, argv);
+  void *fn = m->fn;
+  jc_member proxy_copy;
+  if (fn == NULL && receiver != 0 && jc_proxy_class_is_proxy_ptr(jc_class_of(receiver))) {
+    fn = jc_proxy_impl_fn(m->name, m->desc);
+    if (fn != NULL) {
+      proxy_copy = *m;
+      proxy_copy.fn = fn;
+      m = &proxy_copy;
+    }
+  }
   int64_t raw = call_member(m, argv, n);
   return raw_to_boxed(return_kind(m), raw);
 }
@@ -950,8 +1050,10 @@ static int64_t class_simple_name(jc_class *k) {
   const char *name = k->name;
   const char *base = strrchr(name, '/');
   base = base == NULL ? name : base + 1;
-  const char *dollar = strrchr(base, '$');
-  if (dollar != NULL) base = dollar + 1;
+  if (base[0] != '$') {
+    const char *dollar = strrchr(base, '$');
+    if (dollar != NULL) base = dollar + 1;
+  }
   return str_new_c(base);
 }
 
@@ -1376,6 +1478,20 @@ int64_t jc_reflect_member_type(int64_t member) {
   if (paren != NULL) d = paren + 1;
   jc_class *k = class_for_desc(d);
   return k == NULL ? 0 : (int64_t)(intptr_t)k;
+}
+
+int64_t jc_member_getExceptionTypes(int64_t member) {
+  if (member == 0) jc_throw_null();
+  jc_member *m = member_of(member);
+  int32_t count = m->exception_count;
+  jc_class *arrk = jc_class_for_name("[Ljava/lang/Class;");
+  int64_t arr = (int64_t)(intptr_t)jc_newarray(arrk, count, 8);
+  jc_array *a = (jc_array *)(intptr_t)arr;
+  for (int32_t i = 0; i < count; i++) {
+    jc_class *ex = m->exceptions != NULL ? m->exceptions[i] : NULL;
+    *(int64_t *)(a->data + (size_t)i * 8) = ex == NULL ? 0 : (int64_t)(intptr_t)ex;
+  }
+  return arr;
 }
 
 int64_t jc_reflect_member_params(int64_t member) {

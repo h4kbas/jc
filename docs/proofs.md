@@ -833,13 +833,40 @@ handler=true
 plain=y:x7
 ```
 
-The compiler emits one `jc/Proxy` class implementing every interface in the
-world; each method builds a boxed `Object[]` from its arguments, obtains a
-`java.lang.reflect.Method` from the emitted proxy-method table, calls
-`InvocationHandler.invoke` through the interface table, and unboxes the result
-when the interface method returns a primitive. `Proxy.isProxyClass` checks for
-the generated class name and `getInvocationHandler` reads field 0.
-`TestCorpus/ProxyBasics` compares with HotSpot.
+The compiler emits one `jc/Proxy` implementation template with bodies for all
+interface methods plus `Object.equals`/`hashCode`/`toString`. Runtime
+`Proxy.getProxyClass(loader, interfaces)` creates a cached final class per
+loader and exact ordered interface list (extending `java.lang.reflect.Proxy`,
+implementing exactly those interfaces and their superinterfaces), sharing the
+template bodies and per-interface method tables. Each method builds a boxed
+`Object[]` (or passes `null` for zero parameters), obtains a `Method` selected
+by proxy-interface order and `fromClass.getMethod(name, params)` resolution from
+the emitted declaration tables (so annotations from the winning interface method
+are forwarded and covariant methods report the most specific declaration), calls
+`InvocationHandler.invoke` through the interface table, casts/unboxes the result
+and checks primitive wrapper types. Checked throwables not allowed by the proxy
+method's throws clause are wrapped in `reflect.UndeclaredThrowableException`,
+while declared exceptions, `RuntimeException` and `Error` pass through. `InvocationHandler.invokeDefault` resolves
+and calls the default interface body on the proxy receiver; default interface
+bodies are retained as reachability roots when proxies are used.
+`Proxy.getInvocationHandler`/`isProxyClass` validate proxy-class identity, and
+reflection over a proxy class exposes its selected public final methods and
+`(InvocationHandler)` constructor.
+
+```
+$ ./build/jc build -release 17 -o proxc testdata/corpus/ProxyCompleteness.java && ./proxc
+cache=true,true order=[interface ProxyCompleteness$Extra, interface ProxyCompleteness$Derived, interface ProxyCompleteness$Marker]
+meta=true,false super=true final=true ifaces=[interface ProxyCompleteness$Derived, interface ProxyCompleteness$Extra, interface ProxyCompleteness$Marker]
+...
+dup=alpha:|alpha:|common:|common:
+defaults=Derived.d:Base.d|42
+...
+object=77,true,proxy-string,proxy-string
+```
+
+`TestCorpus/ProxyBasics` and `TestCorpus/ProxyCompleteness` compare with
+HotSpot; `TestProxyPerLoaderClasses` verifies per-loader class identity and
+caching for interfaces defined by custom class loaders.
 
 ## Runtime annotations (W5)
 

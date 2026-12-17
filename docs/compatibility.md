@@ -105,6 +105,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/RandomBasics.java` | 1 class | Java 8 | exact stdout | seeded `Random` sequences (bit-identical to HotSpot), bounded ints, buckets |
 | `testdata/corpus/ScannerBasics.java` | 1 class | Java 8 | exact stdout | `Scanner` over strings/files, custom delimiter, typed tokens |
 | `testdata/corpus/ProxyBasics.java` | 5 classes | Java 8 | exact stdout | `Proxy.newProxyInstance`, `InvocationHandler`, argument boxing, `isProxyClass`, `getInvocationHandler` |
+| `testdata/corpus/ProxyCompleteness.java` | 9 classes | Java 17 | exact stdout | duplicate interface method precedence and annotation forwarding, `InvocationHandler.invokeDefault`, `equals`/`hashCode`/`toString` forwarding, `getProxyClass` caching/order, proxy class metadata and reflection |
 | `testdata/corpus/SecurityCrypto.java` | 1 class + fixture cert/keystores | Java 8 | exact stdout | JCA digests, MAC, AES/RSA/EC ciphers and signatures, JKS/PKCS#12 keystores, X.509 certificates and providers |
 | `testdata/corpus/SecurityRuntime.java` | 10 classes | Java 8 | exact stdout | permissions/collections, ProtectionDomain/CodeSource, Policy/AccessController/doPrivileged, Subject/callbacks, LoginContext, SASL, Kerberos and GSS surface |
 | `testdata/corpus/SecurityData.java` | 1 class | Java 8 | exact stdout | bundled `java.security` properties, `Security.getProperty`/`setProperty`, default `cacerts` `TrustManagerFactory` trust anchors |
@@ -436,9 +437,13 @@ Runtime classes:
   `getMethod(s)`, `getField`/`getDeclaredField(s)`,
   `getConstructor`/`getDeclaredConstructor`, `Method.invoke`,
   `Constructor.newInstance`, `Field.get/set` (and primitive variants),
-  `Proxy.newProxyInstance`/`getInvocationHandler`/`isProxyClass` (the proxy
-  dispatches every interface method to the handler with a `Method` object and a
-  boxed argument array), runtime annotations (`getAnnotation`,
+  `Proxy.newProxyInstance`/`getProxyClass`/`getInvocationHandler`/`isProxyClass`
+  and `InvocationHandler.invokeDefault`: per-loader per-interface-list proxy
+  classes implementing exactly the requested interfaces, Object
+  `equals`/`hashCode`/`toString` dispatch to the handler with `java.lang.Object`
+  methods, interface default method dispatch, duplicate-method precedence in
+  proxy-interface order, annotation-forwarded `Method` objects and boxed
+  argument arrays, runtime annotations (`getAnnotation`,
   `isAnnotationPresent`, `getAnnotations`/`getDeclaredAnnotations` on `Class`,
   `Method`, `Constructor` and `Field`; `RetentionPolicy.RUNTIME` values of
   string, primitive, `Class`, enum, array and nested annotation types; declared
@@ -940,15 +945,15 @@ Runtime classes:
   implemented. Signed-JAR verification checks manifest/SF digests and PKCS#7
   RSA/ECDSA signer signatures and extracts signer certificates, but does not
   evaluate certificate trust chains, timestamps or revocation. Automatic
-  modules and full modular boot-layer package graphs
-  are not implemented. Generated proxies implement every
-  interface in the compiled world, so `instanceof` checks against interfaces a
-  proxy was not created for are true (the JVM restricts this); `equals`,
-  `hashCode` and `toString` calls are not forwarded to the handler. Lookups ignore
-  parameter types (the first same-name method with the right arity wins), only
-  loaded classes are visible to `Class.forName`, and any method that is only
-  reachable through reflection and needs unsupported JDK APIs becomes a stub
-  that throws `UnsupportedOperationException` at call time.
+  modules and full modular boot-layer package graphs are not implemented.
+  Runtime proxy classes are cached per class loader and ordered interface list
+  (no class unloading; the JDK's dynamic proxy module object is not modelled).
+  Lookups ignore parameter types for ordinary compiled classes (the first
+  same-name method with the right arity wins; proxy-class reflective lookup
+  matches parameter types), only loaded classes are visible to `Class.forName`,
+  and any method that is only reachable through reflection and needs
+  unsupported JDK APIs becomes a stub that throws
+  `UnsupportedOperationException` at call time.
 - Runtime `ModuleFinder.of(Path...)` uses the module metadata compiled into
   the image rather than parsing module descriptors from arbitrary files at
   runtime, so modules intended for custom layers must be present on the
