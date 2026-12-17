@@ -258,7 +258,8 @@ Implemented as runtime intrinsics today:
   `CompletableFuture` stages (`exceptionally`, `handle`, `whenComplete`),
   `ThreadLocal`, `TimeUnit`, `ConcurrentHashMap`, `ConcurrentLinkedQueue`,
   `Executors` pools, `ExecutorService`, `Future`, `Callable`,
-  `CountDownLatch`, `CompletableFuture` chains, `Phaser`, `Exchanger`,
+  `CountDownLatch`, `CompletableFuture`/`CompletionStage` combinators,
+  timeouts, cancellation, delayed/custom executors, `Phaser`, `Exchanger`,
   `LinkedTransferQueue`, `DelayQueue`, `ConcurrentSkipListMap`/`Set`,
   `CopyOnWriteArrayList`/`Set`, `ScheduledExecutorService`,
   `ExecutorCompletionService`, and `ForkJoinPool`/`ForkJoinTask`/

@@ -249,15 +249,18 @@ func init() {
 		"javax/security/auth/x500/X500Principal": {Name: "javax/security/auth/x500/X500Principal", Super: "java/lang/Object", Size: 16},
 		"java/net/URLStreamHandlerFactory": {Name: "java/net/URLStreamHandlerFactory", Super: "java/lang/Object", Size: 8, IsIface: true,
 			Methods: [][2]string{{"createURLStreamHandler", "(Ljava/lang/String;)Ljava/net/URLStreamHandler;"}}},
-		"java/util/Hashtable":                                         {Name: "java/util/Hashtable", Super: "java/lang/Object", Size: 56},
-		"java/util/concurrent/Executor":                               {Name: "java/util/concurrent/Executor", Super: "java/lang/Object", Size: 16},
-		"java/util/concurrent/ExecutorService":                        {Name: "java/util/concurrent/ExecutorService", Super: "java/lang/Object", Size: 16},
-		"java/util/concurrent/ThreadPoolExecutor":                     {Name: "java/util/concurrent/ThreadPoolExecutor", Super: "java/util/concurrent/ExecutorService", Size: 24},
-		"java/util/concurrent/Executors":                              {Name: "java/util/concurrent/Executors", Super: "java/lang/Object", Size: 8},
-		"java/util/concurrent/Future":                                 {Name: "java/util/concurrent/Future", Super: "java/lang/Object", Size: 16},
-		"java/util/concurrent/FutureTask":                             {Name: "java/util/concurrent/FutureTask", Super: "java/util/concurrent/Future", Size: 16},
-		"java/util/concurrent/CountDownLatch":                         {Name: "java/util/concurrent/CountDownLatch", Super: "java/lang/Object", Size: 16},
-		"java/util/concurrent/CompletableFuture":                      {Name: "java/util/concurrent/CompletableFuture", Super: "java/lang/Object", Size: 16},
+		"java/util/Hashtable":                                    {Name: "java/util/Hashtable", Super: "java/lang/Object", Size: 56},
+		"java/util/concurrent/Executor":                          {Name: "java/util/concurrent/Executor", Super: "java/lang/Object", Size: 16, Methods: [][2]string{{"execute", "(Ljava/lang/Runnable;)V"}}},
+		"java/util/concurrent/CompletionStage":                   {Name: "java/util/concurrent/CompletionStage", Super: "java/lang/Object", Size: 16, IsIface: true},
+		"java/util/concurrent/ExecutorService":                   {Name: "java/util/concurrent/ExecutorService", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/ThreadPoolExecutor":                {Name: "java/util/concurrent/ThreadPoolExecutor", Super: "java/util/concurrent/ExecutorService", Size: 24},
+		"java/util/concurrent/Executors":                         {Name: "java/util/concurrent/Executors", Super: "java/lang/Object", Size: 8},
+		"java/util/concurrent/Future":                            {Name: "java/util/concurrent/Future", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/FutureTask":                        {Name: "java/util/concurrent/FutureTask", Super: "java/util/concurrent/Future", Size: 16},
+		"java/util/concurrent/CountDownLatch":                    {Name: "java/util/concurrent/CountDownLatch", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/CompletableFuture":                 {Name: "java/util/concurrent/CompletableFuture", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/CompletableFuture$DelayedExecutor": {Name: "java/util/concurrent/CompletableFuture$DelayedExecutor", Super: "java/lang/Object", Size: 16},
+		"jc/CfTask": {Name: "jc/CfTask", Super: "java/lang/Object", Size: 16},
 		"java/util/concurrent/ConcurrentLinkedQueue":                  {Name: "java/util/concurrent/ConcurrentLinkedQueue", Super: "java/lang/Object", Size: 24},
 		"java/util/concurrent/locks/Lock":                             {Name: "java/util/concurrent/locks/Lock", Super: "java/lang/Object", Size: 16},
 		"java/util/concurrent/locks/ReadWriteLock":                    {Name: "java/util/concurrent/locks/ReadWriteLock", Super: "java/lang/Object", Size: 16},
@@ -462,6 +465,13 @@ func init() {
 		"java/util/concurrent/atomic/AtomicReferenceFieldUpdater": {Name: "java/util/concurrent/atomic/AtomicReferenceFieldUpdater", Super: "java/lang/Object", Size: 16},
 		"java/lang/invoke/MethodHandles":                          {Name: "java/lang/invoke/MethodHandles", Super: "java/lang/Object", Size: 8},
 		"java/lang/invoke/MethodHandles$Lookup":                   {Name: "java/lang/invoke/MethodHandles$Lookup", Super: "java/lang/Object", Size: 16},
+		"java/lang/invoke/MethodHandle":                           {Name: "java/lang/invoke/MethodHandle", Super: "java/lang/Object", Size: 16},
+		"java/lang/invoke/MethodType":                             {Name: "java/lang/invoke/MethodType", Super: "java/lang/Object", Size: 16},
+		"java/lang/invoke/CallSite":                               {Name: "java/lang/invoke/CallSite", Super: "java/lang/Object", Size: 16},
+		"java/lang/invoke/ConstantCallSite":                       {Name: "java/lang/invoke/ConstantCallSite", Super: "java/lang/invoke/CallSite", Size: 16},
+		"java/lang/invoke/MutableCallSite":                        {Name: "java/lang/invoke/MutableCallSite", Super: "java/lang/invoke/CallSite", Size: 16},
+		"java/lang/invoke/VolatileCallSite":                       {Name: "java/lang/invoke/VolatileCallSite", Super: "java/lang/invoke/CallSite", Size: 16},
+		"java/lang/invoke/WrongMethodTypeException":               {Name: "java/lang/invoke/WrongMethodTypeException", Super: "java/lang/RuntimeException", Size: 24},
 		"java/lang/invoke/VarHandle":                              {Name: "java/lang/invoke/VarHandle", Super: "java/lang/Object", Size: 16},
 	} {
 		builtinDefs[name] = def
@@ -4778,39 +4788,152 @@ func buildIntrinsics() map[string]*Intrinsic {
 	ninst("java/util/Base64$Encoder", "withoutPadding", "()Ljava/util/Base64$Encoder;", "jc_noop", "void")
 	ninst("java/util/Base64$Decoder", "decode", "(Ljava/lang/String;)[B", "jc_base64_decode", "i64", "i64")
 
-	// CompletableFuture, read/write locks and ConcurrentLinkedQueue.
-	cfReq := []string{"java/util/concurrent/CompletableFuture", "java/util/concurrent/Future",
+	// CompletableFuture / CompletionStage, read/write locks and ConcurrentLinkedQueue.
+	cfReq := []string{"java/util/concurrent/CompletableFuture", "java/util/concurrent/CompletionStage",
+		"java/util/concurrent/Future", "java/util/concurrent/Executor",
 		"java/util/function/Supplier", "java/util/function/Function",
-		"java/util/function/Consumer", "java/lang/Runnable",
+		"java/util/function/Consumer", "java/util/function/BiFunction",
+		"java/util/function/BiConsumer", "java/lang/Runnable",
+		"java/util/concurrent/TimeUnit", "java/util/concurrent/TimeoutException",
+		"java/util/concurrent/CancellationException",
+		"java/util/concurrent/CompletableFuture$DelayedExecutor",
+		"java/util/concurrent/ExecutionException", "java/util/concurrent/CompletionException",
+		"jc/CfTask",
 		"java/util/concurrent/locks/Lock", "java/util/concurrent/locks/ReadWriteLock",
 		"java/util/concurrent/locks/ReentrantReadWriteLock",
 		"java/util/concurrent/locks/ReentrantReadWriteLock$ReadLock",
 		"java/util/concurrent/locks/ReentrantReadWriteLock$WriteLock",
 		"java/util/concurrent/ConcurrentLinkedQueue", "java/util/Iterator"}
-	cf := func(name, desc, sym, ret string, params ...string) {
-		add("java/util/concurrent/CompletableFuture", name, desc, &Intrinsic{Sym: sym, Ret: ret,
-			Params: append([]string{"i64"}, params...), Instance: true, Requires: cfReq})
+	cfOwner := "java/util/concurrent/CompletableFuture"
+	csOwner := "java/util/concurrent/CompletionStage"
+	cfOwners := []string{cfOwner, csOwner}
+	cfinst := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret, Params: params, Instance: true, Requires: cfReq})
 	}
-	add("java/util/concurrent/CompletableFuture", "supplyAsync", "(Ljava/util/function/Supplier;)Ljava/util/concurrent/CompletableFuture;", &Intrinsic{Sym: "jc_cf_supply_async", Ret: "i64", Params: []string{"i64", "i64"}, Extra: []string{"i64 0"}, Requires: cfReq})
-	add("java/util/concurrent/CompletableFuture", "supplyAsync", "(Ljava/util/function/Supplier;Ljava/util/concurrent/Executor;)Ljava/util/concurrent/CompletableFuture;", &Intrinsic{Sym: "jc_cf_supply_async", Ret: "i64", Params: []string{"i64", "i64"}, Requires: cfReq})
-	add("java/util/concurrent/CompletableFuture", "runAsync", "(Ljava/lang/Runnable;)Ljava/util/concurrent/CompletableFuture;", &Intrinsic{Sym: "jc_cf_run_async", Ret: "i64", Params: []string{"i64", "i64"}, Extra: []string{"i64 0"}, Requires: cfReq})
-	add("java/util/concurrent/CompletableFuture", "runAsync", "(Ljava/lang/Runnable;Ljava/util/concurrent/Executor;)Ljava/util/concurrent/CompletableFuture;", &Intrinsic{Sym: "jc_cf_run_async", Ret: "i64", Params: []string{"i64", "i64"}, Requires: cfReq})
-	add("java/util/concurrent/CompletableFuture", "completedFuture", "(Ljava/lang/Object;)Ljava/util/concurrent/CompletableFuture;", &Intrinsic{Sym: "jc_cf_completed", Ret: "i64", Params: []string{"i64"}, Requires: cfReq})
-	cf("complete", "(Ljava/lang/Object;)Z", "jc_cf_complete", "i32", "i64")
-	cf("join", "()Ljava/lang/Object;", "jc_cf_join", "i64")
-	cf("get", "()Ljava/lang/Object;", "jc_cf_join", "i64")
-	cf("isDone", "()Z", "jc_cf_isDone", "i32")
-	cf("<init>", "()V", "jc_cf_init", "void")
-	cf("thenApply", "(Ljava/util/function/Function;)Ljava/util/concurrent/CompletableFuture;", "jc_cf_thenApply", "i64", "i64")
-	cf("thenApplyAsync", "(Ljava/util/function/Function;)Ljava/util/concurrent/CompletableFuture;", "jc_cf_thenApply", "i64", "i64")
-	cf("thenAccept", "(Ljava/util/function/Consumer;)Ljava/util/concurrent/CompletableFuture;", "jc_cf_thenAccept", "i64", "i64")
-	cf("thenRun", "(Ljava/lang/Runnable;)Ljava/util/concurrent/CompletableFuture;", "jc_cf_thenRun", "i64", "i64")
-	cf("thenCompose", "(Ljava/util/function/Function;)Ljava/util/concurrent/CompletableFuture;", "jc_cf_thenCompose", "i64", "i64")
-	cf("exceptionally", "(Ljava/util/function/Function;)Ljava/util/concurrent/CompletableFuture;", "jc_cf_exceptionally", "i64", "i64")
-	cf("handle", "(Ljava/util/function/BiFunction;)Ljava/util/concurrent/CompletableFuture;", "jc_cf_handle", "i64", "i64")
-	cf("whenComplete", "(Ljava/util/function/BiConsumer;)Ljava/util/concurrent/CompletableFuture;", "jc_cf_whenComplete", "i64", "i64")
-	cf("completeExceptionally", "(Ljava/lang/Throwable;)Z", "jc_cf_completeExceptionally", "i32", "i64")
-	cf("isCompletedExceptionally", "()Z", "jc_cf_completedExceptionally", "i32")
+	// CompletableFuture static factories, combinators and timeout helpers.
+	add(cfOwner, "supplyAsync", "(Ljava/util/function/Supplier;)Ljava/util/concurrent/CompletableFuture;",
+		&Intrinsic{Sym: "jc_cf_supply_async", Ret: "i64", Params: []string{"i64", "i64", "i32"},
+			Extra: []string{"i64 0", "i32 0"}, Requires: cfReq})
+	add(cfOwner, "supplyAsync", "(Ljava/util/function/Supplier;Ljava/util/concurrent/Executor;)Ljava/util/concurrent/CompletableFuture;",
+		&Intrinsic{Sym: "jc_cf_supply_async", Ret: "i64", Params: []string{"i64", "i64", "i32"},
+			Extra: []string{"i32 1"}, Requires: cfReq})
+	add(cfOwner, "runAsync", "(Ljava/lang/Runnable;)Ljava/util/concurrent/CompletableFuture;",
+		&Intrinsic{Sym: "jc_cf_run_async", Ret: "i64", Params: []string{"i64", "i64", "i32"},
+			Extra: []string{"i64 0", "i32 0"}, Requires: cfReq})
+	add(cfOwner, "runAsync", "(Ljava/lang/Runnable;Ljava/util/concurrent/Executor;)Ljava/util/concurrent/CompletableFuture;",
+		&Intrinsic{Sym: "jc_cf_run_async", Ret: "i64", Params: []string{"i64", "i64", "i32"},
+			Extra: []string{"i32 1"}, Requires: cfReq})
+	add(cfOwner, "completedFuture", "(Ljava/lang/Object;)Ljava/util/concurrent/CompletableFuture;",
+		&Intrinsic{Sym: "jc_cf_completed", Ret: "i64", Params: []string{"i64"}, Requires: cfReq})
+	add(cfOwner, "completedStage", "(Ljava/lang/Object;)Ljava/util/concurrent/CompletionStage;",
+		&Intrinsic{Sym: "jc_cf_completed", Ret: "i64", Params: []string{"i64"}, Requires: cfReq})
+	add(cfOwner, "failedFuture", "(Ljava/lang/Throwable;)Ljava/util/concurrent/CompletableFuture;",
+		&Intrinsic{Sym: "jc_cf_failed", Ret: "i64", Params: []string{"i64"}, Requires: cfReq})
+	add(cfOwner, "failedStage", "(Ljava/lang/Throwable;)Ljava/util/concurrent/CompletionStage;",
+		&Intrinsic{Sym: "jc_cf_failed", Ret: "i64", Params: []string{"i64"}, Requires: cfReq})
+	add(cfOwner, "allOf", "([Ljava/util/concurrent/CompletableFuture;)Ljava/util/concurrent/CompletableFuture;",
+		&Intrinsic{Sym: "jc_cf_allOf", Ret: "i64", Params: []string{"i64"}, Requires: cfReq})
+	add(cfOwner, "anyOf", "([Ljava/util/concurrent/CompletableFuture;)Ljava/util/concurrent/CompletableFuture;",
+		&Intrinsic{Sym: "jc_cf_anyOf", Ret: "i64", Params: []string{"i64"}, Requires: cfReq})
+	add(cfOwner, "delayedExecutor", "(JLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/Executor;",
+		&Intrinsic{Sym: "jc_cf_delayed_executor", Ret: "i64", Params: []string{"i64", "i64", "i64"},
+			Extra: []string{"i64 0"}, Requires: cfReq})
+	add(cfOwner, "delayedExecutor", "(JLjava/util/concurrent/TimeUnit;Ljava/util/concurrent/Executor;)Ljava/util/concurrent/Executor;",
+		&Intrinsic{Sym: "jc_cf_delayed_executor", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Requires: cfReq})
+	// CompletableFuture instance completion, cancellation and inspection.
+	cfinst(cfOwner, "<init>", "()V", "jc_cf_init", "void", "i64")
+	cfinst(cfOwner, "complete", "(Ljava/lang/Object;)Z", "jc_cf_complete", "i32", "i64", "i64")
+	cfinst(cfOwner, "completeExceptionally", "(Ljava/lang/Throwable;)Z", "jc_cf_completeExceptionally", "i32", "i64", "i64")
+	add(cfOwner, "completeAsync", "(Ljava/util/function/Supplier;)Ljava/util/concurrent/CompletableFuture;",
+		&Intrinsic{Sym: "jc_cf_complete_async", Ret: "i64", Params: []string{"i64", "i64", "i64", "i32"},
+			Extra: []string{"i64 0", "i32 0"}, Instance: true, Requires: cfReq})
+	add(cfOwner, "completeAsync", "(Ljava/util/function/Supplier;Ljava/util/concurrent/Executor;)Ljava/util/concurrent/CompletableFuture;",
+		&Intrinsic{Sym: "jc_cf_complete_async", Ret: "i64", Params: []string{"i64", "i64", "i64", "i32"},
+			Extra: []string{"i32 1"}, Instance: true, Requires: cfReq})
+	cfinst(cfOwner, "cancel", "(Z)Z", "jc_cf_cancel", "i32", "i64", "i32")
+	cfinst(cfOwner, "isCancelled", "()Z", "jc_cf_isCancelled", "i32", "i64")
+	cfinst(cfOwner, "isDone", "()Z", "jc_cf_isDone", "i32", "i64")
+	cfinst(cfOwner, "isCompletedExceptionally", "()Z", "jc_cf_completedExceptionally", "i32", "i64")
+	cfinst(cfOwner, "join", "()Ljava/lang/Object;", "jc_cf_join", "i64", "i64")
+	cfinst(cfOwner, "get", "()Ljava/lang/Object;", "jc_cf_get", "i64", "i64")
+	cfinst(cfOwner, "get", "(JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;", "jc_future_get_unit", "i64", "i64", "i64", "i64")
+	cfinst(cfOwner, "getNow", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_cf_getNow", "i64", "i64", "i64")
+	cfinst(cfOwner, "completeOnTimeout", "(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/CompletableFuture;", "jc_cf_completeOnTimeout", "i64", "i64", "i64", "i64", "i64")
+	cfinst(cfOwner, "orTimeout", "(JLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/CompletableFuture;", "jc_cf_orTimeout", "i64", "i64", "i64", "i64")
+	cfinst(cfOwner, "obtrudeValue", "(Ljava/lang/Object;)V", "jc_cf_obtrudeValue", "void", "i64", "i64")
+	cfinst(cfOwner, "obtrudeException", "(Ljava/lang/Throwable;)V", "jc_cf_obtrudeException", "void", "i64", "i64")
+	cfinst(cfOwner, "copy", "()Ljava/util/concurrent/CompletableFuture;", "jc_cf_copy", "i64", "i64")
+	cfinst(cfOwner, "minimalCompletionStage", "()Ljava/util/concurrent/CompletionStage;", "jc_cf_copy", "i64", "i64")
+	for _, owner := range cfOwners {
+		add(owner, "toCompletableFuture", "()Ljava/util/concurrent/CompletableFuture;",
+			&Intrinsic{Sym: "", Ret: "i64", Params: []string{"i64"}, Instance: true, Self: true, Requires: cfReq})
+	}
+	// Unary synchronous stages.
+	stagePair := func(name, param, sym string, rparams ...string) {
+		params := append([]string{"i64"}, rparams...)
+		for _, owner := range cfOwners {
+			desc := "(" + param + ")L" + owner + ";"
+			cfinst(owner, name, desc, sym, "i64", params...)
+		}
+	}
+	stagePair("thenApply", "Ljava/util/function/Function;", "jc_cf_thenApply", "i64")
+	stagePair("thenAccept", "Ljava/util/function/Consumer;", "jc_cf_thenAccept", "i64")
+	stagePair("thenRun", "Ljava/lang/Runnable;", "jc_cf_thenRun", "i64")
+	stagePair("thenCompose", "Ljava/util/function/Function;", "jc_cf_thenCompose", "i64")
+	stagePair("exceptionally", "Ljava/util/function/Function;", "jc_cf_exceptionally", "i64")
+	stagePair("handle", "Ljava/util/function/BiFunction;", "jc_cf_handle", "i64")
+	stagePair("whenComplete", "Ljava/util/function/BiConsumer;", "jc_cf_whenComplete", "i64")
+	// Unary async stages (default async and explicit executor overloads).
+	stageAsyncPair := func(name, param, sym string) {
+		for _, owner := range cfOwners {
+			ret := "L" + owner + ";"
+			m[intKey(owner, name, "("+param+")"+ret)] = &Intrinsic{Sym: sym, Ret: "i64",
+				Params: []string{"i64", "i64", "i64", "i32"}, Extra: []string{"i64 0", "i32 0"},
+				Instance: true, Recv: true, Requires: cfReq}
+			m[intKey(owner, name, "("+param+"Ljava/util/concurrent/Executor;)"+ret)] = &Intrinsic{Sym: sym, Ret: "i64",
+				Params: []string{"i64", "i64", "i64", "i32"}, Extra: []string{"i32 1"},
+				Instance: true, Recv: true, Requires: cfReq}
+		}
+	}
+	stageAsyncPair("thenApplyAsync", "Ljava/util/function/Function;", "jc_cf_thenApply_async")
+	stageAsyncPair("thenAcceptAsync", "Ljava/util/function/Consumer;", "jc_cf_thenAccept_async")
+	stageAsyncPair("thenRunAsync", "Ljava/lang/Runnable;", "jc_cf_thenRun_async")
+	stageAsyncPair("thenComposeAsync", "Ljava/util/function/Function;", "jc_cf_thenCompose_async")
+	stageAsyncPair("exceptionallyAsync", "Ljava/util/function/Function;", "jc_cf_exceptionally_async")
+	stageAsyncPair("handleAsync", "Ljava/util/function/BiFunction;", "jc_cf_handle_async")
+	stageAsyncPair("whenCompleteAsync", "Ljava/util/function/BiConsumer;", "jc_cf_whenComplete_async")
+	// Binary synchronous stages.
+	binaryPair := func(name, args, sym string) {
+		for _, owner := range cfOwners {
+			desc := "(" + args + ")L" + owner + ";"
+			cfinst(owner, name, desc, sym, "i64", "i64", "i64", "i64")
+			m[intKey(owner, name, desc)].Params = []string{"i64", "i64", "i64"}
+		}
+	}
+	binaryPair("thenCombine", "Ljava/util/concurrent/CompletionStage;Ljava/util/function/BiFunction;", "jc_cf_thenCombine")
+	binaryPair("thenAcceptBoth", "Ljava/util/concurrent/CompletionStage;Ljava/util/function/BiConsumer;", "jc_cf_thenAcceptBoth")
+	binaryPair("runAfterBoth", "Ljava/util/concurrent/CompletionStage;Ljava/lang/Runnable;", "jc_cf_runAfterBoth")
+	binaryPair("applyToEither", "Ljava/util/concurrent/CompletionStage;Ljava/util/function/Function;", "jc_cf_applyToEither")
+	binaryPair("acceptEither", "Ljava/util/concurrent/CompletionStage;Ljava/util/function/Consumer;", "jc_cf_acceptEither")
+	binaryPair("runAfterEither", "Ljava/util/concurrent/CompletionStage;Ljava/lang/Runnable;", "jc_cf_runAfterEither")
+	// Binary async stages.
+	binaryAsyncPair := func(name, args, sym string) {
+		for _, owner := range cfOwners {
+			ret := "L" + owner + ";"
+			m[intKey(owner, name, "("+args+")"+ret)] = &Intrinsic{Sym: sym, Ret: "i64",
+				Params: []string{"i64", "i64", "i64", "i64", "i32"}, Extra: []string{"i64 0", "i32 0"},
+				Instance: true, Recv: true, Requires: cfReq}
+			m[intKey(owner, name, "("+args+"Ljava/util/concurrent/Executor;)"+ret)] = &Intrinsic{Sym: sym, Ret: "i64",
+				Params: []string{"i64", "i64", "i64", "i64", "i32"}, Extra: []string{"i32 1"},
+				Instance: true, Recv: true, Requires: cfReq}
+		}
+	}
+	binaryAsyncPair("thenCombineAsync", "Ljava/util/concurrent/CompletionStage;Ljava/util/function/BiFunction;", "jc_cf_thenCombine_async")
+	binaryAsyncPair("thenAcceptBothAsync", "Ljava/util/concurrent/CompletionStage;Ljava/util/function/BiConsumer;", "jc_cf_thenAcceptBoth_async")
+	binaryAsyncPair("runAfterBothAsync", "Ljava/util/concurrent/CompletionStage;Ljava/lang/Runnable;", "jc_cf_runAfterBoth_async")
+	binaryAsyncPair("applyToEitherAsync", "Ljava/util/concurrent/CompletionStage;Ljava/util/function/Function;", "jc_cf_applyToEither_async")
+	binaryAsyncPair("acceptEitherAsync", "Ljava/util/concurrent/CompletionStage;Ljava/util/function/Consumer;", "jc_cf_acceptEither_async")
+	binaryAsyncPair("runAfterEitherAsync", "Ljava/util/concurrent/CompletionStage;Ljava/lang/Runnable;", "jc_cf_runAfterEither_async")
 
 	add("java/util/concurrent/locks/ReentrantReadWriteLock", "<init>", "()V", &Intrinsic{Sym: "jc_rwlock_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: cfReq})
 	add("java/util/concurrent/locks/ReentrantReadWriteLock", "<init>", "(Z)V", &Intrinsic{Sym: "jc_rwlock_init", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Requires: cfReq})
@@ -5455,9 +5578,11 @@ func buildIntrinsics() map[string]*Intrinsic {
 	}
 	// MethodHandles.Lookup and VarHandle factories.
 	add("java/lang/invoke/MethodHandles", "lookup", "()Ljava/lang/invoke/MethodHandles$Lookup;",
-		&Intrinsic{Sym: "jc_methodhandles_lookup", Ret: "i64", Requires: atomicReq})
+		&Intrinsic{Sym: "jc_mh_lookup", Ret: "i64", CallerArg: true, Requires: mhRuntimeClasses})
 	add("java/lang/invoke/MethodHandles", "publicLookup", "()Ljava/lang/invoke/MethodHandles$Lookup;",
-		&Intrinsic{Sym: "jc_methodhandles_lookup", Ret: "i64", Requires: atomicReq})
+		&Intrinsic{Sym: "jc_mh_public_lookup", Ret: "i64", Requires: mhRuntimeClasses})
+	add("java/lang/invoke/MethodHandles", "privateLookupIn", "(Ljava/lang/Class;Ljava/lang/invoke/MethodHandles$Lookup;)Ljava/lang/invoke/MethodHandles$Lookup;",
+		&Intrinsic{Sym: "jc_mh_private_lookup_in", Ret: "i64", Params: []string{"i64", "i64"}, Requires: mhRuntimeClasses})
 	add("java/lang/invoke/MethodHandles", "arrayElementVarHandle", "(Ljava/lang/Class;)Ljava/lang/invoke/VarHandle;",
 		&Intrinsic{Sym: "jc_varhandle_new_array", Ret: "i64", Params: []string{"i64"}, Requires: atomicReq})
 	add("java/lang/invoke/MethodHandles$Lookup", "findVarHandle", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/VarHandle;",
@@ -5465,7 +5590,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/lang/invoke/MethodHandles$Lookup", "findStaticVarHandle", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/VarHandle;",
 		&Intrinsic{Sym: "jc_varhandle_new_field", Ret: "i64", Params: []string{"i64", "i64", "i64", "i64", "i32"}, Instance: true, Extra: []string{"i32 1"}, Requires: atomicReq})
 	add("java/lang/invoke/MethodHandles$Lookup", "in", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandles$Lookup;",
-		&Intrinsic{Sym: "", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Self: true, Requires: atomicReq})
+		&Intrinsic{Sym: "jc_mh_lookup_in", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: mhRuntimeClasses})
 	add("java/lang/invoke/VarHandle", "hasInvokeExactBehavior", "()Z",
 		&Intrinsic{Sym: "jc_false", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: atomicReq})
 	add("java/lang/invoke/VarHandle", "withInvokeExactBehavior", "()Ljava/lang/invoke/VarHandle;",
@@ -5476,6 +5601,148 @@ func buildIntrinsics() map[string]*Intrinsic {
 		add("java/lang/invoke/VarHandle", nm, "()V",
 			&Intrinsic{Sym: "jc_varhandle_fence", Ret: "void", Requires: atomicReq})
 	}
+
+	// MethodHandles.Lookup modes and member lookup.
+	mhLookup := func(name, desc, sym string, params ...string) {
+		add("java/lang/invoke/MethodHandles$Lookup", name, desc, &Intrinsic{Sym: sym, Ret: "i64",
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: mhRuntimeClasses})
+	}
+	add("java/lang/invoke/MethodHandles$Lookup", "lookupModes", "()I",
+		&Intrinsic{Sym: "jc_mh_lookup_modes", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: mhRuntimeClasses})
+	add("java/lang/invoke/MethodHandles$Lookup", "lookupClass", "()Ljava/lang/Class;",
+		&Intrinsic{Sym: "jc_mh_lookup_class", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: mhRuntimeClasses})
+	add("java/lang/invoke/MethodHandles$Lookup", "previousLookupClass", "()Ljava/lang/Class;",
+		&Intrinsic{Sym: "jc_mh_lookup_prev_class", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: mhRuntimeClasses})
+	add("java/lang/invoke/MethodHandles$Lookup", "hasPrivateAccess", "()Z",
+		&Intrinsic{Sym: "jc_mh_lookup_has_private", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: mhRuntimeClasses})
+	add("java/lang/invoke/MethodHandles$Lookup", "hasFullPrivilegeAccess", "()Z",
+		&Intrinsic{Sym: "jc_mh_lookup_has_full", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: mhRuntimeClasses})
+	add("java/lang/invoke/MethodHandles$Lookup", "toString", "()Ljava/lang/String;",
+		&Intrinsic{Sym: "jc_mh_lookup_toString", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: mhRuntimeClasses})
+	mhLookup("dropLookupMode", "(I)Ljava/lang/invoke/MethodHandles$Lookup;", "jc_mh_lookup_drop", "i32")
+	mhLookup("findStatic", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", "jc_mh_lookup_find_static", "i64", "i64", "i64")
+	mhLookup("findVirtual", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", "jc_mh_lookup_find_virtual", "i64", "i64", "i64")
+	mhLookup("findSpecial", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", "jc_mh_lookup_find_special", "i64", "i64", "i64", "i64")
+	mhLookup("findConstructor", "(Ljava/lang/Class;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", "jc_mh_lookup_find_ctor", "i64", "i64")
+	mhLookup("findGetter", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", "jc_mh_lookup_find_getter", "i64", "i64", "i64")
+	mhLookup("findSetter", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", "jc_mh_lookup_find_setter", "i64", "i64", "i64")
+	mhLookup("findStaticGetter", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", "jc_mh_lookup_find_static_getter", "i64", "i64", "i64")
+	mhLookup("findStaticSetter", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", "jc_mh_lookup_find_static_setter", "i64", "i64", "i64")
+	mhLookup("bind", "(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", "jc_mh_lookup_bind", "i64", "i64", "i64")
+	mhLookup("findClass", "(Ljava/lang/String;)Ljava/lang/Class;", "jc_mh_lookup_find_class", "i64")
+	mhLookup("accessClass", "(Ljava/lang/Class;)Ljava/lang/Class;", "jc_mh_lookup_access_class", "i64")
+	mhLookup("ensureInitialized", "(Ljava/lang/Class;)Ljava/lang/Class;", "jc_mh_lookup_ensure_initialized", "i64")
+
+	// MethodHandles static factories and combinators.
+	mhStatic := func(name, desc, sym string, params ...string) {
+		add("java/lang/invoke/MethodHandles", name, desc, &Intrinsic{Sym: sym, Ret: "i64",
+			Params: params, Requires: mhRuntimeClasses})
+	}
+	mhStatic("arrayElementGetter", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", "jc_mh_array_getter", "i64")
+	mhStatic("arrayElementSetter", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", "jc_mh_array_setter", "i64")
+	mhStatic("arrayLength", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", "jc_mh_array_length", "i64")
+	mhStatic("arrayConstructor", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", "jc_mh_array_constructor", "i64")
+	mhStatic("constant", "(Ljava/lang/Class;Ljava/lang/Object;)Ljava/lang/invoke/MethodHandle;", "jc_mh_constant", "i64", "i64")
+	mhStatic("identity", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", "jc_mh_identity", "i64")
+	mhStatic("zero", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", "jc_mh_zero", "i64")
+	mhStatic("empty", "(Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", "jc_mh_empty", "i64")
+	mhStatic("insertArguments", "(Ljava/lang/invoke/MethodHandle;I[Ljava/lang/Object;)Ljava/lang/invoke/MethodHandle;", "jc_mh_insert_arguments", "i64", "i32", "i64")
+	mhStatic("filterArguments", "(Ljava/lang/invoke/MethodHandle;I[Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", "jc_mh_feather_arguments", "i64", "i32", "i64")
+	mhStatic("collectArguments", "(Ljava/lang/invoke/MethodHandle;ILjava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", "jc_mh_collect_arguments", "i64", "i32", "i64")
+	mhStatic("filterReturnValue", "(Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", "jc_mh_filter_return_value", "i64", "i64")
+	mhStatic("foldArguments", "(Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", "jc_mh_fold_arguments_default", "i64", "i64")
+	mhStatic("foldArguments", "(Ljava/lang/invoke/MethodHandle;ILjava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", "jc_mh_fold_arguments", "i64", "i32", "i64")
+	mhStatic("guardWithTest", "(Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", "jc_mh_guard_with_test", "i64", "i64", "i64")
+	mhStatic("dropArguments", "(Ljava/lang/invoke/MethodHandle;I[Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", "jc_mh_drop_arguments", "i64", "i32", "i64")
+	mhStatic("dropArguments", "(Ljava/lang/invoke/MethodHandle;ILjava/util/List;)Ljava/lang/invoke/MethodHandle;", "jc_mh_drop_arguments_list", "i64", "i32", "i64")
+	mhStatic("explicitCastArguments", "(Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", "jc_mh_explicit_cast", "i64", "i64")
+	mhStatic("spreadInvoker", "(Ljava/lang/invoke/MethodType;I)Ljava/lang/invoke/MethodHandle;", "jc_mh_spread_invoker", "i64", "i32")
+	mhStatic("exactInvoker", "(Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", "jc_mh_exact_invoker", "i64")
+	mhStatic("invoker", "(Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", "jc_mh_invoker", "i64")
+
+	// MethodHandle adapters and inspection.
+	mhHandle := func(name, desc, sym string, params ...string) {
+		add("java/lang/invoke/MethodHandle", name, desc, &Intrinsic{Sym: sym, Ret: "i64",
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: mhRuntimeClasses})
+	}
+	add("java/lang/invoke/MethodHandle", "type", "()Ljava/lang/invoke/MethodType;",
+		&Intrinsic{Sym: "jc_mh_type", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: mhRuntimeClasses})
+	add("java/lang/invoke/MethodHandle", "invokeWithArguments", "([Ljava/lang/Object;)Ljava/lang/Object;",
+		&Intrinsic{Sym: "jc_mh_invoke_array", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: mhRuntimeClasses})
+	add("java/lang/invoke/MethodHandle", "invokeWithArguments", "(Ljava/util/List;)Ljava/lang/Object;",
+		&Intrinsic{Sym: "jc_mh_invoke_list", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: mhRuntimeClasses})
+	mhHandle("asType", "(Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", "jc_mh_as_type", "i64")
+	mhHandle("asSpreader", "(Ljava/lang/Class;I)Ljava/lang/invoke/MethodHandle;", "jc_mh_as_spreader", "i64", "i32")
+	mhHandle("asSpreader", "(ILjava/lang/Class;I)Ljava/lang/invoke/MethodHandle;", "jc_mh_as_spreader_pos", "i32", "i64", "i32")
+	mhHandle("asCollector", "(Ljava/lang/Class;I)Ljava/lang/invoke/MethodHandle;", "jc_mh_as_collector", "i64", "i32")
+	mhHandle("asCollector", "(ILjava/lang/Class;I)Ljava/lang/invoke/MethodHandle;", "jc_mh_as_collector_pos", "i32", "i64", "i32")
+	mhHandle("asVarargsCollector", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", "jc_mh_as_varargs_collector", "i64")
+	add("java/lang/invoke/MethodHandle", "isVarargsCollector", "()Z",
+		&Intrinsic{Sym: "jc_mh_is_varargs_collector", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: mhRuntimeClasses})
+	add("java/lang/invoke/MethodHandle", "asFixedArity", "()Ljava/lang/invoke/MethodHandle;",
+		&Intrinsic{Sym: "jc_mh_as_fixed_arity", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: mhRuntimeClasses})
+	mhHandle("bindTo", "(Ljava/lang/Object;)Ljava/lang/invoke/MethodHandle;", "jc_mh_bind_to", "i64")
+	add("java/lang/invoke/MethodHandle", "toString", "()Ljava/lang/String;",
+		&Intrinsic{Sym: "jc_mh_toString", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: mhRuntimeClasses})
+
+	// MethodType.
+	mhMTStatic := func(name, desc, sym string, params ...string) {
+		add("java/lang/invoke/MethodType", name, desc, &Intrinsic{Sym: sym, Ret: "i64",
+			Params: params, Requires: mhRuntimeClasses})
+	}
+	mhMTStatic("methodType", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodType;", "jc_mt_of1", "i64")
+	mhMTStatic("methodType", "(Ljava/lang/Class;Ljava/lang/Class;)Ljava/lang/invoke/MethodType;", "jc_mt_of2", "i64", "i64")
+	mhMTStatic("methodType", "(Ljava/lang/Class;Ljava/lang/Class;[Ljava/lang/Class;)Ljava/lang/invoke/MethodType;", "jc_mt_of2_var", "i64", "i64", "i64")
+	mhMTStatic("methodType", "(Ljava/lang/Class;[Ljava/lang/Class;)Ljava/lang/invoke/MethodType;", "jc_mt_of_array", "i64", "i64")
+	mhMTStatic("methodType", "(Ljava/lang/Class;Ljava/util/List;)Ljava/lang/invoke/MethodType;", "jc_mt_of_list", "i64", "i64")
+	mhMTStatic("methodType", "(Ljava/lang/Class;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodType;", "jc_mt_of_mt", "i64", "i64")
+	mhMTStatic("fromMethodDescriptorString", "(Ljava/lang/String;Ljava/lang/ClassLoader;)Ljava/lang/invoke/MethodType;", "jc_mt_from_desc", "i64", "i64")
+	mhMT := func(name, desc, sym string, params ...string) {
+		add("java/lang/invoke/MethodType", name, desc, &Intrinsic{Sym: sym, Ret: "i64",
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: mhRuntimeClasses})
+	}
+	mhMT("toMethodDescriptorString", "()Ljava/lang/String;", "jc_mt_to_desc")
+	mhMT("descriptorString", "()Ljava/lang/String;", "jc_mt_descriptor")
+	mhMT("parameterCount", "()I", "jc_mt_param_count")
+	mhMT("parameterType", "(I)Ljava/lang/Class;", "jc_mt_param_type", "i32")
+	mhMT("parameterArray", "()[Ljava/lang/Class;", "jc_mt_param_array")
+	mhMT("parameterList", "()Ljava/util/List;", "jc_mt_param_list")
+	mhMT("returnType", "()Ljava/lang/Class;", "jc_mt_return_type")
+	mhMT("lastParameterType", "()Ljava/lang/Class;", "jc_mt_last_param_type")
+	mhMT("hasPrimitives", "()Z", "jc_mt_has_primitives")
+	mhMT("hasWrappers", "()Z", "jc_mt_has_wrappers")
+	mhMT("changeReturnType", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodType;", "jc_mt_change_return", "i64")
+	mhMT("changeParameterType", "(ILjava/lang/Class;)Ljava/lang/invoke/MethodType;", "jc_mt_change_param", "i32", "i64")
+	mhMT("insertParameterTypes", "(I[Ljava/lang/Class;)Ljava/lang/invoke/MethodType;", "jc_mt_insert_params", "i32", "i64")
+	mhMT("insertParameterTypes", "(ILjava/util/List;)Ljava/lang/invoke/MethodType;", "jc_mt_insert_params_list", "i32", "i64")
+	mhMT("appendParameterTypes", "([Ljava/lang/Class;)Ljava/lang/invoke/MethodType;", "jc_mt_append_params", "i64")
+	mhMT("appendParameterTypes", "(Ljava/util/List;)Ljava/lang/invoke/MethodType;", "jc_mt_append_params_list", "i64")
+	mhMT("dropParameterTypes", "(II)Ljava/lang/invoke/MethodType;", "jc_mt_drop_params", "i32", "i32")
+	mhMT("generic", "()Ljava/lang/invoke/MethodType;", "jc_mt_generic")
+	mhMT("wrap", "()Ljava/lang/invoke/MethodType;", "jc_mt_wrap")
+	mhMT("unwrap", "()Ljava/lang/invoke/MethodType;", "jc_mt_unwrap")
+	mhMT("erase", "()Ljava/lang/invoke/MethodType;", "jc_mt_erase")
+	mhMT("equals", "(Ljava/lang/Object;)Z", "jc_mt_equals", "i64")
+	mhMT("hashCode", "()I", "jc_mt_hashCode")
+	mhMT("toString", "()Ljava/lang/String;", "jc_mt_toString")
+
+	// CallSite and its concrete subclasses.
+	mhCS := func(owner, name, desc, sym string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: "i64",
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: mhRuntimeClasses})
+	}
+	mhCS("java/lang/invoke/CallSite", "type", "()Ljava/lang/invoke/MethodType;", "jc_callsite_type")
+	mhCS("java/lang/invoke/CallSite", "getTarget", "()Ljava/lang/invoke/MethodHandle;", "jc_callsite_get_target")
+	mhCS("java/lang/invoke/CallSite", "setTarget", "(Ljava/lang/invoke/MethodHandle;)V", "jc_callsite_set_target", "i64")
+	mhCS("java/lang/invoke/CallSite", "dynamicInvoker", "()Ljava/lang/invoke/MethodHandle;", "jc_callsite_dynamic_invoker")
+	mhCS("java/lang/invoke/ConstantCallSite", "<init>", "(Ljava/lang/invoke/MethodHandle;)V", "jc_callsite_init_const", "i64")
+	mhCS("java/lang/invoke/ConstantCallSite", "<init>", "(Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodHandle;)V", "jc_callsite_init_const_type", "i64", "i64")
+	mhCS("java/lang/invoke/MutableCallSite", "<init>", "(Ljava/lang/invoke/MethodType;)V", "jc_callsite_init_mutable_type", "i64")
+	mhCS("java/lang/invoke/MutableCallSite", "<init>", "(Ljava/lang/invoke/MethodHandle;)V", "jc_callsite_init_mutable_target", "i64")
+	mhCS("java/lang/invoke/VolatileCallSite", "<init>", "(Ljava/lang/invoke/MethodType;)V", "jc_callsite_init_volatile_type", "i64")
+	mhCS("java/lang/invoke/VolatileCallSite", "<init>", "(Ljava/lang/invoke/MethodHandle;)V", "jc_callsite_init_volatile_target", "i64")
+	add("java/lang/invoke/MutableCallSite", "syncAll", "([Ljava/lang/invoke/MethodHandle;)V",
+		&Intrinsic{Sym: "jc_callsite_sync_all", Ret: "void", Params: []string{"i64"}, Requires: mhRuntimeClasses})
 
 	add("java/util/concurrent/locks/ReentrantLock", "<init>", "()V", &Intrinsic{Sym: "jc_lock_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: conc2Req})
 	add("java/util/concurrent/locks/ReentrantLock", "<init>", "(Z)V", &Intrinsic{Sym: "jc_lock_init", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Requires: conc2Req})
@@ -8379,6 +8646,9 @@ func buildIntrinsics() map[string]*Intrinsic {
 // intrinsicFor looks up a JDK method intrinsic, following superclasses so that
 // e.g. println(Object) handles any receiver type.
 func (w *World) intrinsicFor(owner, name, desc string) *Intrinsic {
+	if in := w.dynamicMethodHandleIntrinsic(owner, name, desc); in != nil {
+		return in
+	}
 	if in := w.dynamicVarHandleIntrinsic(owner, name, desc); in != nil {
 		return in
 	}

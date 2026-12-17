@@ -532,6 +532,15 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 	if strings.HasPrefix(kind, "fsenum_") {
 		return l.callRet("i64", "jc_fs_enum", llvm.Arg{Type: "i32", Val: kind[7:]}), nil
 	}
+	if strings.HasPrefix(kind, "mgmt_memtype_") {
+		return l.callRet("i64", "jc_mgmt_memory_type", llvm.Arg{Type: "i32", Val: strings.TrimPrefix(kind, "mgmt_memtype_")}), nil
+	}
+	if strings.HasPrefix(kind, "mgmt_threadstate_") {
+		return l.callRet("i64", "jc_mgmt_thread_state", llvm.Arg{Type: "i32", Val: strings.TrimPrefix(kind, "mgmt_threadstate_")}), nil
+	}
+	if strings.HasPrefix(kind, "mgmt_const_") {
+		return l.callRet("i64", "jc_mgmt_const", llvm.Arg{Type: "i32", Val: strings.TrimPrefix(kind, "mgmt_const_")}), nil
+	}
 	if strings.HasPrefix(kind, "fvr_") {
 		if l.w.ClassRef("java/nio/file/FileVisitResult") == nil {
 			return "", fmt.Errorf("class java/nio/file/FileVisitResult")
@@ -640,9 +649,30 @@ func (l *lowerer) emitBootstrapArg(idx uint16) (string, classfile.Type, error) {
 		}
 		return l.fromPtr(l.b.GlobalAddr("%jc_class", classSym(name))), classfile.Type{Kind: classfile.Object, Name: "java/lang/Class"}, nil
 	case classfile.TagMethodType:
-		return "", classfile.Type{}, fmt.Errorf("method type bootstrap argument is not supported as a value")
+		mtDesc := pool.MethodType(idx)
+		sid := l.w.StrID(mtDesc)
+		str := l.b.Load("i64", fmt.Sprintf("@str.%d", sid))
+		v := l.callRet("i64", "jc_mt_from_desc", llvm.Arg{Type: "i64", Val: str},
+			llvm.Arg{Type: "i64", Val: "0"})
+		return v, classfile.Type{Kind: classfile.Object, Name: "java/lang/invoke/MethodType"}, nil
 	case classfile.TagMethodHandle:
-		return "", classfile.Type{}, fmt.Errorf("method handle bootstrap argument is not supported as a value")
+		kind, owner, name, desc := pool.MethodHandle(idx)
+		if l.w.ClassRef(owner) == nil {
+			return "", classfile.Type{}, fmt.Errorf("class %s", owner)
+		}
+		caller := "null"
+		if l.ci != nil && l.ci.Name != "" {
+			caller = "@" + classSym(l.ci.Name)
+		}
+		nid := l.w.StrID(name)
+		did := l.w.StrID(desc)
+		v := l.callRet("i64", "jc_mh_link_const",
+			llvm.Arg{Type: "i32", Val: fmt.Sprint(kind)},
+			llvm.Arg{Type: "i64", Val: l.fromPtr(l.b.GlobalAddr("%jc_class", classSym(owner)))},
+			llvm.Arg{Type: "i64", Val: l.b.Load("i64", fmt.Sprintf("@str.%d", nid))},
+			llvm.Arg{Type: "i64", Val: l.b.Load("i64", fmt.Sprintf("@str.%d", did))},
+			llvm.Arg{Type: "ptr", Val: caller})
+		return v, classfile.Type{Kind: classfile.Object, Name: "java/lang/invoke/MethodHandle"}, nil
 	default:
 		return "", classfile.Type{}, fmt.Errorf("unsupported bootstrap argument tag %d", pool.Tag(idx))
 	}

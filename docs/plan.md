@@ -48,7 +48,7 @@ fallback that makes 100% coverage achievable.
 | Resources and `ServiceLoader` | done (W5/W3: classpath resources embedded at compile time, `getResourceAsStream`, `java.util.Properties`, `ServiceLoader` from `META-INF/services`) |
 | ClassLoader hierarchy and URL/jar loaders | done (W5: custom `ClassLoader` subclasses with parent delegation and overridable `loadClass`/`findClass`/resource methods, `defineClass` validation and duplicate detection, `URLClassLoader` over directories and jars, `Class.getResource`, cross-loader `getResource*`/`getResources`) |
 | Class loading semantics | done (W5: per-loader class identity and loader-scoped statics, parallel-capable loaders, package sealing, signed JAR digest/signer metadata, loader constraints, module layer loading) |
-| Concurrency primitives | done (W2 follow-up: `Executors` pools, `ExecutorService`/`Future`/`CountDownLatch`, `CompletableFuture` chains, atomics, `ReentrantLock`/`ReadWriteLock`, `ThreadLocal`, `TimeUnit`, `ConcurrentHashMap`, `ConcurrentLinkedQueue`) |
+| Concurrency primitives | done (W2 follow-up: `Executors` pools, `ExecutorService`/`Future`/`CountDownLatch`, complete `CompletableFuture`/`CompletionStage` combinators, timeouts, cancellation, delayed/custom executors, atomics, `ReentrantLock`/`ReadWriteLock`, `ThreadLocal`, `TimeUnit`, `ConcurrentHashMap`, `ConcurrentLinkedQueue`) |
 | Concurrency utilities | done (W2: `Phaser`, `Exchanger`, `LinkedTransferQueue`, `DelayQueue`, `ConcurrentSkipListMap`/`Set`, `CopyOnWriteArrayList`/`Set`, `ScheduledExecutorService`, `ExecutorCompletionService`) |
 | Networking (first slice) | done (W6: `Socket`/`ServerSocket` TCP, socket streams, timeouts, `InetAddress`, `URL`/`HttpURLConnection` HTTP/1.1 client with redirects, proxies, error streams and chunked/fixed streaming uploads; no TLS) |
 | Full `java.net` surface | done (W6: `URI` parsing/normalization/resolve/relativize, `IDN`, file/jar/jrt URL handlers and `URLConnection` subclasses, `Authenticator` Basic auth, `CookieHandler`/`CookieManager`/`HttpCookie`/`CookieStore`/`CookiePolicy`, `ProxySelector`, IPv4/IPv6 `InetAddress` and sockets, `NetworkInterface`/`InterfaceAddress`) |
@@ -133,7 +133,7 @@ Effort is rough engineer-months for one experienced compiler/runtime engineer.
 - Default/static interface methods; `invokespecial` rules for super calls.
 - Records, sealed types, pattern matching, text blocks, switch expressions.
 - Annotations (retention, repeatable) stored in metadata.
-- Generic bridges/signatures; `MethodHandle` call sites and general `MethodHandles` lookup beyond the VarHandle factories.
+- Generic bridges/signatures; remaining `MethodHandles` lookup features (`defineClass`, hidden classes, `unreflect*`).
 - Complete verifier: `StackMapTable`, type merging, unreachable code.
 - Class-file versions 45–69, preview flags.
 
@@ -172,7 +172,7 @@ Exit: run the standard-library-heavy samples of the corpus (parsers, templating,
 
 - `Class.forName`, `ClassLoader` hierarchy, URL/jar loaders, resources, `ServiceLoader`.
 - `Method`/`Field`/`Constructor` access, annotations, `Proxy`, `InvocationHandler`.
-- `MethodHandles`/`VarHandles` full semantics.
+- `VarHandles` full semantics; `MethodHandles` `defineClass`/hidden classes and `unreflect*`.
 - A class-file writer; make ASM/ByteBuddy-generated code run (they need `MethodHandles.Lookup`, `defineClass`).
 - `java.lang.instrument`.
 
@@ -340,7 +340,7 @@ board; todo/backlog columns):
   module-info, module path/layers, module ServiceLoader.
 - **Dynamic code**: Custom ClassLoader hierarchies, URL/jar loaders,
   defineClass/defineHiddenClass, class-file writer and runtime class tables;
-  full MethodHandles/VarHandle; reflection type mirrors and complete metadata
+  full VarHandle semantics; reflection type mirrors and complete metadata
   (getRecordComponents, getPermittedSubclasses, AnnotatedType, Parameter names,
   setAccessible); Proxy completeness; sun.misc.Unsafe and
   jdk.internal.misc.Unsafe; java.lang.instrument/Attach; JVMTI/JDWP/JDI;

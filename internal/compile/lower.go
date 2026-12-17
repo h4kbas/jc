@@ -1175,6 +1175,31 @@ func (l *lowerer) emitLdc(in classfile.Instr, after []byte) error {
 			return fmt.Errorf("class %s", name)
 		}
 		l.push(after, l.fromPtr(l.b.GlobalAddr("%jc_class", classSym(name))))
+	case classfile.TagMethodType:
+		desc := pool.MethodType(in.Idx)
+		id := l.w.StrID(desc)
+		str := l.b.Load("i64", fmt.Sprintf("@str.%d", id))
+		v := l.callRet("i64", "jc_mt_from_desc", llvm.Arg{Type: "i64", Val: str},
+			llvm.Arg{Type: "i64", Val: "0"})
+		l.push(after, v)
+	case classfile.TagMethodHandle:
+		kind, owner, name, desc := pool.MethodHandle(in.Idx)
+		if l.w.ClassRef(owner) == nil {
+			return fmt.Errorf("class %s", owner)
+		}
+		caller := "null"
+		if l.ci != nil && l.ci.Name != "" {
+			caller = "@" + classSym(l.ci.Name)
+		}
+		nid := l.w.StrID(name)
+		did := l.w.StrID(desc)
+		v := l.callRet("i64", "jc_mh_link_const",
+			llvm.Arg{Type: "i32", Val: fmt.Sprint(kind)},
+			llvm.Arg{Type: "i64", Val: l.fromPtr(l.b.GlobalAddr("%jc_class", classSym(owner)))},
+			llvm.Arg{Type: "i64", Val: l.b.Load("i64", fmt.Sprintf("@str.%d", nid))},
+			llvm.Arg{Type: "i64", Val: l.b.Load("i64", fmt.Sprintf("@str.%d", did))},
+			llvm.Arg{Type: "ptr", Val: caller})
+		l.push(after, v)
 	case classfile.TagDynamic:
 		plan, err := l.w.planConstantBootstrap(l.cf, in.Idx)
 		if err != nil {
