@@ -1710,6 +1710,92 @@ int32_t jc_reflect_field_lookup(jc_class *cls, const char *name, int32_t supers,
   return 0;
 }
 
+/* Exported access-control and method/field resolution helpers for the
+ * MethodHandles runtime (jc_invoke.c). */
+int32_t jc_reflect_same_nest(jc_class *a, jc_class *b) {
+  return class_same_nest(a, b);
+}
+
+int32_t jc_reflect_same_package(jc_class *a, jc_class *b) {
+  if (a == NULL || b == NULL || a->name == NULL || b->name == NULL) return 0;
+  return same_package_name(a->name, b->name);
+}
+
+int32_t jc_reflect_class_accessible(jc_class *k, jc_class *caller) {
+  return class_accessible(k, caller);
+}
+
+int32_t jc_reflect_member_accessible_flags(jc_class *decl, int32_t access,
+                                           jc_class *caller, jc_class *receiver_cls) {
+  if (caller == NULL) return 1;
+  if (decl == NULL) return 1;
+  if (!class_accessible(decl, caller)) return 0;
+  uint16_t flags = (uint16_t)access;
+  if (flags & 0x0001) return 1;
+  if (flags & 0x0002) return decl == caller || class_same_nest(decl, caller);
+  int32_t same_pkg = same_package_name(decl->name, caller->name);
+  if (flags & 0x0004) {
+    if (same_pkg) return 1;
+    if (!class_is_subclass_of(caller, decl)) return 0;
+    if (receiver_cls != NULL && !class_is_subclass_of(receiver_cls, caller)) return 0;
+    return 1;
+  }
+  return same_pkg;
+}
+
+int32_t jc_reflect_lookup_method(jc_class *cls, const char *name, const char *desc,
+                                 int32_t supers, int32_t allow_ctor,
+                                 jc_reflect_method_info *out) {
+  if (cls == NULL || name == NULL || desc == NULL) return 0;
+  for (jc_class *c = cls; c != NULL; c = supers ? c->super : NULL) {
+    const jc_reflect_class *rc = find_class(c);
+    if (rc != NULL) {
+      for (int32_t i = 0; i < rc->mcount; i++) {
+        const jc_reflect_method *rm = &rc->methods[i];
+        if (!allow_ctor && rm->ctor) continue;
+        if (strcmp(rm->name, name) != 0) continue;
+        if (strcmp(rm->desc, desc) != 0) continue;
+        if (out != NULL) {
+          out->declaring = c;
+          out->fn = rm->fn;
+          out->access = rm->access;
+          out->pcount = rm->pcount;
+          out->ctor = rm->ctor;
+          out->is_static = (rm->access & 0x0008) != 0;
+        }
+        return 1;
+      }
+    }
+    if (!supers) break;
+  }
+  return 0;
+}
+
+int32_t jc_reflect_field_lookup_decl(jc_class *cls, const char *name, int32_t supers,
+                                     jc_class **out_decl, int32_t *out_static,
+                                     int32_t *out_offset, int64_t *out_addr,
+                                     const char **out_desc, int32_t *out_access) {
+  if (cls == NULL || name == NULL) return 0;
+  for (jc_class *c = cls; c != NULL; c = supers ? c->super : NULL) {
+    const jc_reflect_class *rc = find_class(c);
+    if (rc != NULL) {
+      for (int32_t i = 0; i < rc->fcount; i++) {
+        const jc_reflect_field *rf = &rc->fields[i];
+        if (strcmp(rf->name, name) != 0) continue;
+        if (out_decl) *out_decl = c;
+        if (out_static) *out_static = (rf->access & 0x0008) != 0;
+        if (out_offset) *out_offset = rf->offset;
+        if (out_addr) *out_addr = rf->addr;
+        if (out_desc) *out_desc = rf->desc;
+        if (out_access) *out_access = rf->access;
+        return 1;
+      }
+    }
+    if (!supers) break;
+  }
+  return 0;
+}
+
 int64_t jc_unsafe_objectFieldOffset(int64_t field) {
   jc_member *m = member_of(field);
   if (m->kind != 2 || (m->access & 0x0008) != 0)

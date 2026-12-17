@@ -609,6 +609,26 @@ int32_t jc_reflect_field_lookup(jc_class *cls, const char *name, int32_t supers,
                                 int32_t *out_static, int32_t *out_offset,
                                 int64_t *out_addr, const char **out_desc,
                                 int32_t *out_access);
+typedef struct jc_reflect_method_info {
+  jc_class *declaring;
+  void *fn;
+  int32_t access;
+  int32_t pcount;
+  int32_t ctor;
+  int32_t is_static;
+} jc_reflect_method_info;
+int32_t jc_reflect_lookup_method(jc_class *cls, const char *name, const char *desc,
+                                 int32_t supers, int32_t allow_ctor,
+                                 jc_reflect_method_info *out);
+int32_t jc_reflect_field_lookup_decl(jc_class *cls, const char *name, int32_t supers,
+                                     jc_class **out_decl, int32_t *out_static,
+                                     int32_t *out_offset, int64_t *out_addr,
+                                     const char **out_desc, int32_t *out_access);
+int32_t jc_reflect_class_accessible(jc_class *k, jc_class *caller);
+int32_t jc_reflect_member_accessible_flags(jc_class *decl, int32_t access,
+                                           jc_class *caller, jc_class *receiver_cls);
+int32_t jc_reflect_same_nest(jc_class *a, jc_class *b);
+int32_t jc_reflect_same_package(jc_class *a, jc_class *b);
 int64_t jc_unsafe_objectFieldOffset(int64_t field);
 int64_t jc_unsafe_objectFieldOffsetName(int64_t cls, int64_t name);
 int64_t jc_unsafe_staticFieldOffset(int64_t field);
@@ -1283,6 +1303,7 @@ void jc_throw_null_msg(const char *msg);
 void jc_throw_aioobe(void);
 void jc_throw_sioobe(const char *msg);
 void jc_throw_arith(void);
+int64_t jc_checkcast(int64_t obj, jc_class *k);
 void jc_throw_classcast(void);
 int64_t jc_pending(void);
 int64_t jc_take_pending(void);
@@ -5092,4 +5113,116 @@ int64_t jc_zipfs_list_paths(int64_t p);
 int64_t jc_files_newDirectoryStream(int64_t p);
 int64_t jc_files_newDirectoryStream_glob(int64_t p, int64_t glob);
 int64_t jc_files_newDirectoryStream_filter(int64_t p, int64_t filter);
+
+/* java.lang.invoke MethodHandles, MethodType, CallSite and adapters. */
+int64_t jc_mh_lookup(jc_class *caller);
+int64_t jc_mh_public_lookup(void);
+int64_t jc_mh_private_lookup_in(int64_t target, int64_t lookup);
+int64_t jc_mh_lookup_in(int64_t lookup, int64_t target);
+int64_t jc_mh_lookup_drop(int64_t lookup, int32_t mode);
+int64_t jc_mh_lookup_class(int64_t lookup);
+int64_t jc_mh_lookup_prev_class(int64_t lookup);
+int64_t jc_mh_lookup_modes(int64_t lookup);
+int64_t jc_mh_lookup_has_private(int64_t lookup);
+int64_t jc_mh_lookup_has_full(int64_t lookup);
+int64_t jc_mh_lookup_toString(int64_t lookup);
+int64_t jc_mh_lookup_find_static(int64_t lookup, int64_t cls, int64_t name, int64_t type);
+int64_t jc_mh_lookup_find_virtual(int64_t lookup, int64_t cls, int64_t name, int64_t type);
+int64_t jc_mh_lookup_find_special(int64_t lookup, int64_t cls, int64_t name, int64_t type, int64_t caller);
+int64_t jc_mh_lookup_find_ctor(int64_t lookup, int64_t cls, int64_t type);
+int64_t jc_mh_lookup_find_getter(int64_t lookup, int64_t cls, int64_t name, int64_t type);
+int64_t jc_mh_lookup_find_setter(int64_t lookup, int64_t cls, int64_t name, int64_t type);
+int64_t jc_mh_lookup_find_static_getter(int64_t lookup, int64_t cls, int64_t name, int64_t type);
+int64_t jc_mh_lookup_find_static_setter(int64_t lookup, int64_t cls, int64_t name, int64_t type);
+int64_t jc_mh_lookup_bind(int64_t lookup, int64_t obj, int64_t name, int64_t type);
+int64_t jc_mh_lookup_find_class(int64_t lookup, int64_t name);
+int64_t jc_mh_lookup_access_class(int64_t lookup, int64_t cls);
+int64_t jc_mh_lookup_ensure_initialized(int64_t lookup, int64_t cls);
+
+int64_t jc_mh_array_getter(int64_t array_cls);
+int64_t jc_mh_array_setter(int64_t array_cls);
+int64_t jc_mh_array_length(int64_t array_cls);
+int64_t jc_mh_array_constructor(int64_t array_cls);
+int64_t jc_mh_constant(int64_t cls, int64_t value);
+int64_t jc_mh_identity(int64_t cls);
+int64_t jc_mh_zero(int64_t cls);
+int64_t jc_mh_empty(int64_t type);
+int64_t jc_mh_insert_arguments(int64_t target, int32_t pos, int64_t args);
+int64_t jc_mh_feather_arguments(int64_t target, int32_t pos, int64_t filters);
+int64_t jc_mh_collect_arguments(int64_t target, int32_t pos, int64_t collector);
+int64_t jc_mh_fold_arguments(int64_t target, int32_t pos, int64_t combiner);
+int64_t jc_mh_fold_arguments_default(int64_t target, int64_t combiner);
+int64_t jc_mh_guard_with_test(int64_t test, int64_t target, int64_t fallback);
+int64_t jc_mh_filter_return_value(int64_t target, int64_t filter);
+int64_t jc_mh_drop_arguments(int64_t target, int32_t pos, int64_t types);
+int64_t jc_mh_drop_arguments_list(int64_t target, int32_t pos, int64_t list);
+int64_t jc_mh_explicit_cast(int64_t target, int64_t type);
+int64_t jc_mh_spread_invoker(int64_t type, int32_t leading);
+int64_t jc_mh_exact_invoker(int64_t type);
+int64_t jc_mh_invoker(int64_t type);
+
+int64_t jc_mh_type(int64_t mh);
+int64_t jc_mh_as_type(int64_t mh, int64_t type);
+int64_t jc_mh_as_spreader(int64_t mh, int64_t array_cls, int32_t len);
+int64_t jc_mh_as_spreader_pos(int64_t mh, int32_t pos, int64_t array_cls, int32_t len);
+int64_t jc_mh_as_collector(int64_t mh, int64_t array_cls, int32_t len);
+int64_t jc_mh_as_collector_pos(int64_t mh, int32_t pos, int64_t array_cls, int32_t len);
+int64_t jc_mh_as_varargs_collector(int64_t mh, int64_t array_cls);
+int64_t jc_mh_is_varargs_collector(int64_t mh);
+int64_t jc_mh_as_fixed_arity(int64_t mh);
+int64_t jc_mh_bind_to(int64_t mh, int64_t arg);
+int64_t jc_mh_toString(int64_t mh);
+int64_t jc_mh_invoke(int64_t mh, int64_t a0, int64_t a1, int64_t a2, int64_t a3,
+                     int64_t a4, int64_t a5, int64_t a6, int64_t a7,
+                     int64_t a8, int64_t a9, int64_t a10, int64_t a11,
+                     int64_t a12, int64_t a13, int64_t a14, int64_t a15,
+                     const char *desc, int32_t exact);
+int64_t jc_mh_invoke_array(int64_t mh, int64_t args);
+int64_t jc_mh_invoke_list(int64_t mh, int64_t list);
+int64_t jc_mh_link_const(int32_t kind, int64_t owner_cls, int64_t name, int64_t desc, jc_class *caller);
+
+int64_t jc_mt_of1(int64_t rtype);
+int64_t jc_mt_of2(int64_t rtype, int64_t ptype);
+int64_t jc_mt_of2_var(int64_t rtype, int64_t ptype0, int64_t ptypes);
+int64_t jc_mt_of_array(int64_t rtype, int64_t ptypes);
+int64_t jc_mt_of_list(int64_t rtype, int64_t ptypes);
+int64_t jc_mt_of_mt(int64_t rtype, int64_t ptype);
+int64_t jc_mt_from_desc(int64_t desc, int64_t loader);
+int64_t jc_mt_to_desc(int64_t mt);
+int64_t jc_mt_descriptor(int64_t mt);
+int64_t jc_mt_param_count(int64_t mt);
+int64_t jc_mt_param_type(int64_t mt, int32_t idx);
+int64_t jc_mt_param_array(int64_t mt);
+int64_t jc_mt_param_list(int64_t mt);
+int64_t jc_mt_return_type(int64_t mt);
+int64_t jc_mt_last_param_type(int64_t mt);
+int64_t jc_mt_has_primitives(int64_t mt);
+int64_t jc_mt_has_wrappers(int64_t mt);
+int64_t jc_mt_change_return(int64_t mt, int64_t cls);
+int64_t jc_mt_change_param(int64_t mt, int32_t idx, int64_t cls);
+int64_t jc_mt_insert_params(int64_t mt, int32_t idx, int64_t classes);
+int64_t jc_mt_insert_params_list(int64_t mt, int32_t idx, int64_t list);
+int64_t jc_mt_append_params(int64_t mt, int64_t classes);
+int64_t jc_mt_append_params_list(int64_t mt, int64_t list);
+int64_t jc_mt_drop_params(int64_t mt, int32_t start, int32_t end);
+int64_t jc_mt_generic(int64_t mt);
+int64_t jc_mt_wrap(int64_t mt);
+int64_t jc_mt_unwrap(int64_t mt);
+int64_t jc_mt_erase(int64_t mt);
+int64_t jc_mt_equals(int64_t a, int64_t b);
+int64_t jc_mt_hashCode(int64_t mt);
+int64_t jc_mt_toString(int64_t mt);
+
+int64_t jc_callsite_init_const(int64_t site, int64_t target);
+int64_t jc_callsite_init_const_type(int64_t site, int64_t type, int64_t target);
+int64_t jc_callsite_init_mutable_type(int64_t site, int64_t type);
+int64_t jc_callsite_init_mutable_target(int64_t site, int64_t target);
+int64_t jc_callsite_init_volatile_type(int64_t site, int64_t type);
+int64_t jc_callsite_init_volatile_target(int64_t site, int64_t target);
+int64_t jc_callsite_type(int64_t site);
+int64_t jc_callsite_get_target(int64_t site);
+int64_t jc_callsite_set_target(int64_t site, int64_t target);
+int64_t jc_callsite_dynamic_invoker(int64_t site);
+void jc_callsite_sync_all(int64_t sites);
+int64_t jc_invoke_object_toString(int64_t o);
 #endif

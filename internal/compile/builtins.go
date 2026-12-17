@@ -465,6 +465,13 @@ func init() {
 		"java/util/concurrent/atomic/AtomicReferenceFieldUpdater": {Name: "java/util/concurrent/atomic/AtomicReferenceFieldUpdater", Super: "java/lang/Object", Size: 16},
 		"java/lang/invoke/MethodHandles":                          {Name: "java/lang/invoke/MethodHandles", Super: "java/lang/Object", Size: 8},
 		"java/lang/invoke/MethodHandles$Lookup":                   {Name: "java/lang/invoke/MethodHandles$Lookup", Super: "java/lang/Object", Size: 16},
+		"java/lang/invoke/MethodHandle":                           {Name: "java/lang/invoke/MethodHandle", Super: "java/lang/Object", Size: 16},
+		"java/lang/invoke/MethodType":                             {Name: "java/lang/invoke/MethodType", Super: "java/lang/Object", Size: 16},
+		"java/lang/invoke/CallSite":                               {Name: "java/lang/invoke/CallSite", Super: "java/lang/Object", Size: 16},
+		"java/lang/invoke/ConstantCallSite":                       {Name: "java/lang/invoke/ConstantCallSite", Super: "java/lang/invoke/CallSite", Size: 16},
+		"java/lang/invoke/MutableCallSite":                        {Name: "java/lang/invoke/MutableCallSite", Super: "java/lang/invoke/CallSite", Size: 16},
+		"java/lang/invoke/VolatileCallSite":                       {Name: "java/lang/invoke/VolatileCallSite", Super: "java/lang/invoke/CallSite", Size: 16},
+		"java/lang/invoke/WrongMethodTypeException":               {Name: "java/lang/invoke/WrongMethodTypeException", Super: "java/lang/RuntimeException", Size: 24},
 		"java/lang/invoke/VarHandle":                              {Name: "java/lang/invoke/VarHandle", Super: "java/lang/Object", Size: 16},
 	} {
 		builtinDefs[name] = def
@@ -5541,9 +5548,11 @@ func buildIntrinsics() map[string]*Intrinsic {
 	}
 	// MethodHandles.Lookup and VarHandle factories.
 	add("java/lang/invoke/MethodHandles", "lookup", "()Ljava/lang/invoke/MethodHandles$Lookup;",
-		&Intrinsic{Sym: "jc_methodhandles_lookup", Ret: "i64", Requires: atomicReq})
+		&Intrinsic{Sym: "jc_mh_lookup", Ret: "i64", CallerArg: true, Requires: mhRuntimeClasses})
 	add("java/lang/invoke/MethodHandles", "publicLookup", "()Ljava/lang/invoke/MethodHandles$Lookup;",
-		&Intrinsic{Sym: "jc_methodhandles_lookup", Ret: "i64", Requires: atomicReq})
+		&Intrinsic{Sym: "jc_mh_public_lookup", Ret: "i64", Requires: mhRuntimeClasses})
+	add("java/lang/invoke/MethodHandles", "privateLookupIn", "(Ljava/lang/Class;Ljava/lang/invoke/MethodHandles$Lookup;)Ljava/lang/invoke/MethodHandles$Lookup;",
+		&Intrinsic{Sym: "jc_mh_private_lookup_in", Ret: "i64", Params: []string{"i64", "i64"}, Requires: mhRuntimeClasses})
 	add("java/lang/invoke/MethodHandles", "arrayElementVarHandle", "(Ljava/lang/Class;)Ljava/lang/invoke/VarHandle;",
 		&Intrinsic{Sym: "jc_varhandle_new_array", Ret: "i64", Params: []string{"i64"}, Requires: atomicReq})
 	add("java/lang/invoke/MethodHandles$Lookup", "findVarHandle", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/VarHandle;",
@@ -5551,7 +5560,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/lang/invoke/MethodHandles$Lookup", "findStaticVarHandle", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/VarHandle;",
 		&Intrinsic{Sym: "jc_varhandle_new_field", Ret: "i64", Params: []string{"i64", "i64", "i64", "i64", "i32"}, Instance: true, Extra: []string{"i32 1"}, Requires: atomicReq})
 	add("java/lang/invoke/MethodHandles$Lookup", "in", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandles$Lookup;",
-		&Intrinsic{Sym: "", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Self: true, Requires: atomicReq})
+		&Intrinsic{Sym: "jc_mh_lookup_in", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: mhRuntimeClasses})
 	add("java/lang/invoke/VarHandle", "hasInvokeExactBehavior", "()Z",
 		&Intrinsic{Sym: "jc_false", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: atomicReq})
 	add("java/lang/invoke/VarHandle", "withInvokeExactBehavior", "()Ljava/lang/invoke/VarHandle;",
@@ -5562,6 +5571,148 @@ func buildIntrinsics() map[string]*Intrinsic {
 		add("java/lang/invoke/VarHandle", nm, "()V",
 			&Intrinsic{Sym: "jc_varhandle_fence", Ret: "void", Requires: atomicReq})
 	}
+
+	// MethodHandles.Lookup modes and member lookup.
+	mhLookup := func(name, desc, sym string, params ...string) {
+		add("java/lang/invoke/MethodHandles$Lookup", name, desc, &Intrinsic{Sym: sym, Ret: "i64",
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: mhRuntimeClasses})
+	}
+	add("java/lang/invoke/MethodHandles$Lookup", "lookupModes", "()I",
+		&Intrinsic{Sym: "jc_mh_lookup_modes", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: mhRuntimeClasses})
+	add("java/lang/invoke/MethodHandles$Lookup", "lookupClass", "()Ljava/lang/Class;",
+		&Intrinsic{Sym: "jc_mh_lookup_class", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: mhRuntimeClasses})
+	add("java/lang/invoke/MethodHandles$Lookup", "previousLookupClass", "()Ljava/lang/Class;",
+		&Intrinsic{Sym: "jc_mh_lookup_prev_class", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: mhRuntimeClasses})
+	add("java/lang/invoke/MethodHandles$Lookup", "hasPrivateAccess", "()Z",
+		&Intrinsic{Sym: "jc_mh_lookup_has_private", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: mhRuntimeClasses})
+	add("java/lang/invoke/MethodHandles$Lookup", "hasFullPrivilegeAccess", "()Z",
+		&Intrinsic{Sym: "jc_mh_lookup_has_full", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: mhRuntimeClasses})
+	add("java/lang/invoke/MethodHandles$Lookup", "toString", "()Ljava/lang/String;",
+		&Intrinsic{Sym: "jc_mh_lookup_toString", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: mhRuntimeClasses})
+	mhLookup("dropLookupMode", "(I)Ljava/lang/invoke/MethodHandles$Lookup;", "jc_mh_lookup_drop", "i32")
+	mhLookup("findStatic", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", "jc_mh_lookup_find_static", "i64", "i64", "i64")
+	mhLookup("findVirtual", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", "jc_mh_lookup_find_virtual", "i64", "i64", "i64")
+	mhLookup("findSpecial", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", "jc_mh_lookup_find_special", "i64", "i64", "i64", "i64")
+	mhLookup("findConstructor", "(Ljava/lang/Class;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", "jc_mh_lookup_find_ctor", "i64", "i64")
+	mhLookup("findGetter", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", "jc_mh_lookup_find_getter", "i64", "i64", "i64")
+	mhLookup("findSetter", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", "jc_mh_lookup_find_setter", "i64", "i64", "i64")
+	mhLookup("findStaticGetter", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", "jc_mh_lookup_find_static_getter", "i64", "i64", "i64")
+	mhLookup("findStaticSetter", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", "jc_mh_lookup_find_static_setter", "i64", "i64", "i64")
+	mhLookup("bind", "(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", "jc_mh_lookup_bind", "i64", "i64", "i64")
+	mhLookup("findClass", "(Ljava/lang/String;)Ljava/lang/Class;", "jc_mh_lookup_find_class", "i64")
+	mhLookup("accessClass", "(Ljava/lang/Class;)Ljava/lang/Class;", "jc_mh_lookup_access_class", "i64")
+	mhLookup("ensureInitialized", "(Ljava/lang/Class;)Ljava/lang/Class;", "jc_mh_lookup_ensure_initialized", "i64")
+
+	// MethodHandles static factories and combinators.
+	mhStatic := func(name, desc, sym string, params ...string) {
+		add("java/lang/invoke/MethodHandles", name, desc, &Intrinsic{Sym: sym, Ret: "i64",
+			Params: params, Requires: mhRuntimeClasses})
+	}
+	mhStatic("arrayElementGetter", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", "jc_mh_array_getter", "i64")
+	mhStatic("arrayElementSetter", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", "jc_mh_array_setter", "i64")
+	mhStatic("arrayLength", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", "jc_mh_array_length", "i64")
+	mhStatic("arrayConstructor", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", "jc_mh_array_constructor", "i64")
+	mhStatic("constant", "(Ljava/lang/Class;Ljava/lang/Object;)Ljava/lang/invoke/MethodHandle;", "jc_mh_constant", "i64", "i64")
+	mhStatic("identity", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", "jc_mh_identity", "i64")
+	mhStatic("zero", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", "jc_mh_zero", "i64")
+	mhStatic("empty", "(Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", "jc_mh_empty", "i64")
+	mhStatic("insertArguments", "(Ljava/lang/invoke/MethodHandle;I[Ljava/lang/Object;)Ljava/lang/invoke/MethodHandle;", "jc_mh_insert_arguments", "i64", "i32", "i64")
+	mhStatic("filterArguments", "(Ljava/lang/invoke/MethodHandle;I[Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", "jc_mh_feather_arguments", "i64", "i32", "i64")
+	mhStatic("collectArguments", "(Ljava/lang/invoke/MethodHandle;ILjava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", "jc_mh_collect_arguments", "i64", "i32", "i64")
+	mhStatic("filterReturnValue", "(Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", "jc_mh_filter_return_value", "i64", "i64")
+	mhStatic("foldArguments", "(Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", "jc_mh_fold_arguments_default", "i64", "i64")
+	mhStatic("foldArguments", "(Ljava/lang/invoke/MethodHandle;ILjava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", "jc_mh_fold_arguments", "i64", "i32", "i64")
+	mhStatic("guardWithTest", "(Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", "jc_mh_guard_with_test", "i64", "i64", "i64")
+	mhStatic("dropArguments", "(Ljava/lang/invoke/MethodHandle;I[Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", "jc_mh_drop_arguments", "i64", "i32", "i64")
+	mhStatic("dropArguments", "(Ljava/lang/invoke/MethodHandle;ILjava/util/List;)Ljava/lang/invoke/MethodHandle;", "jc_mh_drop_arguments_list", "i64", "i32", "i64")
+	mhStatic("explicitCastArguments", "(Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", "jc_mh_explicit_cast", "i64", "i64")
+	mhStatic("spreadInvoker", "(Ljava/lang/invoke/MethodType;I)Ljava/lang/invoke/MethodHandle;", "jc_mh_spread_invoker", "i64", "i32")
+	mhStatic("exactInvoker", "(Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", "jc_mh_exact_invoker", "i64")
+	mhStatic("invoker", "(Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", "jc_mh_invoker", "i64")
+
+	// MethodHandle adapters and inspection.
+	mhHandle := func(name, desc, sym string, params ...string) {
+		add("java/lang/invoke/MethodHandle", name, desc, &Intrinsic{Sym: sym, Ret: "i64",
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: mhRuntimeClasses})
+	}
+	add("java/lang/invoke/MethodHandle", "type", "()Ljava/lang/invoke/MethodType;",
+		&Intrinsic{Sym: "jc_mh_type", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: mhRuntimeClasses})
+	add("java/lang/invoke/MethodHandle", "invokeWithArguments", "([Ljava/lang/Object;)Ljava/lang/Object;",
+		&Intrinsic{Sym: "jc_mh_invoke_array", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: mhRuntimeClasses})
+	add("java/lang/invoke/MethodHandle", "invokeWithArguments", "(Ljava/util/List;)Ljava/lang/Object;",
+		&Intrinsic{Sym: "jc_mh_invoke_list", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: mhRuntimeClasses})
+	mhHandle("asType", "(Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", "jc_mh_as_type", "i64")
+	mhHandle("asSpreader", "(Ljava/lang/Class;I)Ljava/lang/invoke/MethodHandle;", "jc_mh_as_spreader", "i64", "i32")
+	mhHandle("asSpreader", "(ILjava/lang/Class;I)Ljava/lang/invoke/MethodHandle;", "jc_mh_as_spreader_pos", "i32", "i64", "i32")
+	mhHandle("asCollector", "(Ljava/lang/Class;I)Ljava/lang/invoke/MethodHandle;", "jc_mh_as_collector", "i64", "i32")
+	mhHandle("asCollector", "(ILjava/lang/Class;I)Ljava/lang/invoke/MethodHandle;", "jc_mh_as_collector_pos", "i32", "i64", "i32")
+	mhHandle("asVarargsCollector", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", "jc_mh_as_varargs_collector", "i64")
+	add("java/lang/invoke/MethodHandle", "isVarargsCollector", "()Z",
+		&Intrinsic{Sym: "jc_mh_is_varargs_collector", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: mhRuntimeClasses})
+	add("java/lang/invoke/MethodHandle", "asFixedArity", "()Ljava/lang/invoke/MethodHandle;",
+		&Intrinsic{Sym: "jc_mh_as_fixed_arity", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: mhRuntimeClasses})
+	mhHandle("bindTo", "(Ljava/lang/Object;)Ljava/lang/invoke/MethodHandle;", "jc_mh_bind_to", "i64")
+	add("java/lang/invoke/MethodHandle", "toString", "()Ljava/lang/String;",
+		&Intrinsic{Sym: "jc_mh_toString", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: mhRuntimeClasses})
+
+	// MethodType.
+	mhMTStatic := func(name, desc, sym string, params ...string) {
+		add("java/lang/invoke/MethodType", name, desc, &Intrinsic{Sym: sym, Ret: "i64",
+			Params: params, Requires: mhRuntimeClasses})
+	}
+	mhMTStatic("methodType", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodType;", "jc_mt_of1", "i64")
+	mhMTStatic("methodType", "(Ljava/lang/Class;Ljava/lang/Class;)Ljava/lang/invoke/MethodType;", "jc_mt_of2", "i64", "i64")
+	mhMTStatic("methodType", "(Ljava/lang/Class;Ljava/lang/Class;[Ljava/lang/Class;)Ljava/lang/invoke/MethodType;", "jc_mt_of2_var", "i64", "i64", "i64")
+	mhMTStatic("methodType", "(Ljava/lang/Class;[Ljava/lang/Class;)Ljava/lang/invoke/MethodType;", "jc_mt_of_array", "i64", "i64")
+	mhMTStatic("methodType", "(Ljava/lang/Class;Ljava/util/List;)Ljava/lang/invoke/MethodType;", "jc_mt_of_list", "i64", "i64")
+	mhMTStatic("methodType", "(Ljava/lang/Class;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodType;", "jc_mt_of_mt", "i64", "i64")
+	mhMTStatic("fromMethodDescriptorString", "(Ljava/lang/String;Ljava/lang/ClassLoader;)Ljava/lang/invoke/MethodType;", "jc_mt_from_desc", "i64", "i64")
+	mhMT := func(name, desc, sym string, params ...string) {
+		add("java/lang/invoke/MethodType", name, desc, &Intrinsic{Sym: sym, Ret: "i64",
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: mhRuntimeClasses})
+	}
+	mhMT("toMethodDescriptorString", "()Ljava/lang/String;", "jc_mt_to_desc")
+	mhMT("descriptorString", "()Ljava/lang/String;", "jc_mt_descriptor")
+	mhMT("parameterCount", "()I", "jc_mt_param_count")
+	mhMT("parameterType", "(I)Ljava/lang/Class;", "jc_mt_param_type", "i32")
+	mhMT("parameterArray", "()[Ljava/lang/Class;", "jc_mt_param_array")
+	mhMT("parameterList", "()Ljava/util/List;", "jc_mt_param_list")
+	mhMT("returnType", "()Ljava/lang/Class;", "jc_mt_return_type")
+	mhMT("lastParameterType", "()Ljava/lang/Class;", "jc_mt_last_param_type")
+	mhMT("hasPrimitives", "()Z", "jc_mt_has_primitives")
+	mhMT("hasWrappers", "()Z", "jc_mt_has_wrappers")
+	mhMT("changeReturnType", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodType;", "jc_mt_change_return", "i64")
+	mhMT("changeParameterType", "(ILjava/lang/Class;)Ljava/lang/invoke/MethodType;", "jc_mt_change_param", "i32", "i64")
+	mhMT("insertParameterTypes", "(I[Ljava/lang/Class;)Ljava/lang/invoke/MethodType;", "jc_mt_insert_params", "i32", "i64")
+	mhMT("insertParameterTypes", "(ILjava/util/List;)Ljava/lang/invoke/MethodType;", "jc_mt_insert_params_list", "i32", "i64")
+	mhMT("appendParameterTypes", "([Ljava/lang/Class;)Ljava/lang/invoke/MethodType;", "jc_mt_append_params", "i64")
+	mhMT("appendParameterTypes", "(Ljava/util/List;)Ljava/lang/invoke/MethodType;", "jc_mt_append_params_list", "i64")
+	mhMT("dropParameterTypes", "(II)Ljava/lang/invoke/MethodType;", "jc_mt_drop_params", "i32", "i32")
+	mhMT("generic", "()Ljava/lang/invoke/MethodType;", "jc_mt_generic")
+	mhMT("wrap", "()Ljava/lang/invoke/MethodType;", "jc_mt_wrap")
+	mhMT("unwrap", "()Ljava/lang/invoke/MethodType;", "jc_mt_unwrap")
+	mhMT("erase", "()Ljava/lang/invoke/MethodType;", "jc_mt_erase")
+	mhMT("equals", "(Ljava/lang/Object;)Z", "jc_mt_equals", "i64")
+	mhMT("hashCode", "()I", "jc_mt_hashCode")
+	mhMT("toString", "()Ljava/lang/String;", "jc_mt_toString")
+
+	// CallSite and its concrete subclasses.
+	mhCS := func(owner, name, desc, sym string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: "i64",
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: mhRuntimeClasses})
+	}
+	mhCS("java/lang/invoke/CallSite", "type", "()Ljava/lang/invoke/MethodType;", "jc_callsite_type")
+	mhCS("java/lang/invoke/CallSite", "getTarget", "()Ljava/lang/invoke/MethodHandle;", "jc_callsite_get_target")
+	mhCS("java/lang/invoke/CallSite", "setTarget", "(Ljava/lang/invoke/MethodHandle;)V", "jc_callsite_set_target", "i64")
+	mhCS("java/lang/invoke/CallSite", "dynamicInvoker", "()Ljava/lang/invoke/MethodHandle;", "jc_callsite_dynamic_invoker")
+	mhCS("java/lang/invoke/ConstantCallSite", "<init>", "(Ljava/lang/invoke/MethodHandle;)V", "jc_callsite_init_const", "i64")
+	mhCS("java/lang/invoke/ConstantCallSite", "<init>", "(Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodHandle;)V", "jc_callsite_init_const_type", "i64", "i64")
+	mhCS("java/lang/invoke/MutableCallSite", "<init>", "(Ljava/lang/invoke/MethodType;)V", "jc_callsite_init_mutable_type", "i64")
+	mhCS("java/lang/invoke/MutableCallSite", "<init>", "(Ljava/lang/invoke/MethodHandle;)V", "jc_callsite_init_mutable_target", "i64")
+	mhCS("java/lang/invoke/VolatileCallSite", "<init>", "(Ljava/lang/invoke/MethodType;)V", "jc_callsite_init_volatile_type", "i64")
+	mhCS("java/lang/invoke/VolatileCallSite", "<init>", "(Ljava/lang/invoke/MethodHandle;)V", "jc_callsite_init_volatile_target", "i64")
+	add("java/lang/invoke/MutableCallSite", "syncAll", "([Ljava/lang/invoke/MethodHandle;)V",
+		&Intrinsic{Sym: "jc_callsite_sync_all", Ret: "void", Params: []string{"i64"}, Requires: mhRuntimeClasses})
 
 	add("java/util/concurrent/locks/ReentrantLock", "<init>", "()V", &Intrinsic{Sym: "jc_lock_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: conc2Req})
 	add("java/util/concurrent/locks/ReentrantLock", "<init>", "(Z)V", &Intrinsic{Sym: "jc_lock_init", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Requires: conc2Req})
@@ -8462,6 +8613,9 @@ func buildIntrinsics() map[string]*Intrinsic {
 // intrinsicFor looks up a JDK method intrinsic, following superclasses so that
 // e.g. println(Object) handles any receiver type.
 func (w *World) intrinsicFor(owner, name, desc string) *Intrinsic {
+	if in := w.dynamicMethodHandleIntrinsic(owner, name, desc); in != nil {
+		return in
+	}
 	if in := w.dynamicVarHandleIntrinsic(owner, name, desc); in != nil {
 		return in
 	}
