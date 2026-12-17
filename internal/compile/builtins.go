@@ -33,6 +33,8 @@ type builtinDef struct {
 	// Methods lists interface signatures so itables work for JDK types that
 	// only exist as stubs.
 	Methods [][2]string
+	// MethodExceptions maps "name+descriptor" to declared checked exceptions.
+	MethodExceptions map[string][]string
 }
 
 // builtinClasses registers the runtime-class layouts that the compiler emits
@@ -2430,6 +2432,9 @@ func buildIntrinsics() map[string]*Intrinsic {
 	rf("java/lang/reflect/Method", "getModifiers", "()I", "jc_reflect_member_modifiers", "i32")
 	rfCaller("java/lang/reflect/Method", "invoke", "(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;", "jc_reflect_method_invoke_caller", "i64", "i64", "i64")
 	rf("java/lang/reflect/Method", "getReturnType", "()Ljava/lang/Class;", "jc_reflect_member_type", "i64")
+	for _, owner := range []string{"java/lang/reflect/Method", "java/lang/reflect/Constructor", "java/lang/reflect/Executable"} {
+		rf(owner, "getExceptionTypes", "()[Ljava/lang/Class;", "jc_member_getExceptionTypes", "i64")
+	}
 	rf("java/lang/reflect/Method", "getParameterTypes", "()[Ljava/lang/Class;", "jc_reflect_member_params", "i64")
 	rf("java/lang/reflect/Method", "getParameterCount", "()I", "jc_reflect_member_param_count", "i32")
 	rf("java/lang/reflect/Method", "isBridge", "()Z", "jc_reflect_member_isBridge", "i32")
@@ -3706,10 +3711,13 @@ func buildIntrinsics() map[string]*Intrinsic {
 
 	// Dynamic proxies.
 	proxyReq := []string{"java/lang/reflect/Proxy", "java/lang/reflect/InvocationHandler",
-		"java/lang/reflect/Method", "java/util/ArrayList"}
+		"java/lang/reflect/Method", "java/util/ArrayList", "java/lang/reflect/Method",
+		"java/lang/IllegalArgumentException", "java/lang/NullPointerException"}
 	add("java/lang/reflect/Proxy", "newProxyInstance", "(Ljava/lang/ClassLoader;[Ljava/lang/Class;Ljava/lang/reflect/InvocationHandler;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_proxy_new_instance", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Requires: proxyReq})
+	add("java/lang/reflect/Proxy", "getProxyClass", "(Ljava/lang/ClassLoader;[Ljava/lang/Class;)Ljava/lang/Class;", &Intrinsic{Sym: "jc_proxy_get_proxy_class", Ret: "i64", Params: []string{"i64", "i64"}, Requires: proxyReq})
 	add("java/lang/reflect/Proxy", "getInvocationHandler", "(Ljava/lang/Object;)Ljava/lang/reflect/InvocationHandler;", &Intrinsic{Sym: "jc_proxy_get_handler", Ret: "i64", Params: []string{"i64"}, Requires: proxyReq})
 	add("java/lang/reflect/Proxy", "isProxyClass", "(Ljava/lang/Class;)Z", &Intrinsic{Sym: "jc_proxy_is_proxy", Ret: "i32", Params: []string{"i64"}, Requires: proxyReq})
+	add("java/lang/reflect/InvocationHandler", "invokeDefault", "(Ljava/lang/Object;Ljava/lang/reflect/Method;[Ljava/lang/Object;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_proxy_invoke_default", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Requires: proxyReq})
 
 	// Byte-array, data and buffered streams.
 	dataReq := []string{"java/io/ByteArrayOutputStream", "java/io/ByteArrayInputStream",

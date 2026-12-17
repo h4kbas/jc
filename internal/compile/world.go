@@ -10,16 +10,17 @@ import (
 
 // MethodInfo describes one Java method known to the compiler.
 type MethodInfo struct {
-	Owner    *ClassInfo
-	Name     string
-	Desc     string
-	Sig      classfile.MethodSig
-	Static   bool
-	Abstract bool
-	Native   bool
-	Sym      string
-	Intr     *Intrinsic
-	M        *classfile.Method
+	Owner      *ClassInfo
+	Name       string
+	Desc       string
+	Sig        classfile.MethodSig
+	Static     bool
+	Abstract   bool
+	Native     bool
+	Sym        string
+	Intr       *Intrinsic
+	M          *classfile.Method
+	Exceptions []string
 }
 
 func (m *MethodInfo) Key() string { return m.Name + m.Desc }
@@ -123,9 +124,10 @@ type World struct {
 	serialization bool
 	// ProxyClass is the generated class implementing every interface in the
 	// world, used by Proxy.newProxyInstance.
-	ProxyClass      *ClassInfo
-	ProxyMethods    []*proxyMethod
-	ProxyCandidates []proxyCandidate
+	ProxyClass   *ClassInfo
+	ProxyMethods []*proxyMethod
+	ProxyDecls   []proxyMethodDecl
+	ProxyIfaces  []proxyIfaceMethods
 	// CmpClass is the generated Comparator returned by Comparator.comparing.
 	CmpClass  *ClassInfo
 	CmpMethod *MethodInfo
@@ -845,7 +847,6 @@ func (w *World) usesClassLoading() bool {
 	return false
 }
 
-// usesProxy reports whether any loaded class calls Proxy.newProxyInstance.
 // usesDriverManager reports whether the program references the JDBC driver
 // manager, in which case classpath driver classes named only by configuration
 // or service files must be compiled into the image.
@@ -868,6 +869,7 @@ func (w *World) usesDriverManager() bool {
 	return false
 }
 
+// usesProxy reports whether any loaded class uses dynamic proxy APIs.
 func (w *World) usesProxy() bool {
 	for _, name := range w.Order {
 		ci := w.Classes[name]
@@ -875,14 +877,24 @@ func (w *World) usesProxy() bool {
 			continue
 		}
 		for i := 1; i < len(ci.CF.Pool); i++ {
-			switch ci.CF.Pool.Tag(uint16(i)) {
-			case classfile.TagMethodref:
-				owner, mname, _ := ci.CF.Pool.Member(uint16(i))
-				if (owner == "java/lang/reflect/Proxy" && mname == "newProxyInstance") ||
-					(owner == "java/beans/EventHandler" && mname == "create") ||
-					(owner == "com/sun/jna/Native" && (mname == "load" || mname == "loadLibrary")) {
-					return true
-				}
+			tag := ci.CF.Pool.Tag(uint16(i))
+			if tag != classfile.TagMethodref && tag != classfile.TagInterfaceMethodref {
+				continue
+			}
+			owner, mname, _ := ci.CF.Pool.Member(uint16(i))
+			if owner == "java/lang/reflect/Proxy" &&
+				(mname == "newProxyInstance" || mname == "getProxyClass" ||
+					mname == "isProxyClass" || mname == "getInvocationHandler") {
+				return true
+			}
+			if owner == "java/beans/EventHandler" && mname == "create" {
+				return true
+			}
+			if owner == "java/lang/reflect/InvocationHandler" && mname == "invokeDefault" {
+				return true
+			}
+			if owner == "com/sun/jna/Native" && (mname == "load" || mname == "loadLibrary") {
+				return true
 			}
 		}
 	}
@@ -1087,7 +1099,12 @@ func (w *World) load(name string) error {
 			ci.Fields[key] = off
 		}
 		for _, sig := range b.Methods {
-			ci.Methods[sig[0]+sig[1]] = &MethodInfo{Owner: ci, Name: sig[0], Desc: sig[1]}
+			key := sig[0] + sig[1]
+			var excs []string
+			if b.MethodExceptions != nil {
+				excs = append(excs, b.MethodExceptions[key]...)
+			}
+			ci.Methods[key] = &MethodInfo{Owner: ci, Name: sig[0], Desc: sig[1], Exceptions: excs}
 		}
 		return nil
 	}

@@ -1622,6 +1622,14 @@ static int64_t w_hostname_verify(int64_t self, int64_t host, int64_t session) {
   return jc_hostnameverifier_verify(self, host, session) ? 1 : 0;
 }
 
+static int64_t w_compare_string_obj(int64_t a, int64_t b) {
+  return jc_str_compareTo(a, b);
+}
+
+static int64_t w_compare_natural_obj(int64_t a, int64_t b) {
+  return natural_compare(a, b);
+}
+
 static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name, const char *desc) {
 
   if (!k || !iface) return NULL;
@@ -1742,11 +1750,17 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
     if (strcmp(k->name, "java/lang/ThreadGroup") == 0) return (void *)w_threadgroup_uncaught;
   }
   if (strcmp(in, "java/lang/Comparable") == 0 && strcmp(name, "compareTo") == 0) {
+    if (strcmp(k->name, "java/lang/String") == 0) return (void *)w_compare_string_obj;
     if (strcmp(k->name, "java/nio/file/Path") == 0 ||
         strcmp(k->name, "jdk/nio/zipfs/ZipPath") == 0) return (void *)w_path_compareTo;
     if (strcmp(k->name, "java/nio/file/attribute/FileTime") == 0) return (void *)w_filetime_compareTo;
     if (strcmp(k->name, "java/lang/StringBuilder") == 0 ||
         strcmp(k->name, "java/lang/StringBuffer") == 0) return (void *)w_sb_compareTo;
+    if (strcmp(k->name, "java/lang/Integer") == 0 || strcmp(k->name, "java/lang/Long") == 0 ||
+        strcmp(k->name, "java/lang/Short") == 0 || strcmp(k->name, "java/lang/Byte") == 0 ||
+        strcmp(k->name, "java/lang/Character") == 0 || strcmp(k->name, "java/lang/Boolean") == 0 ||
+        strcmp(k->name, "java/lang/Float") == 0 || strcmp(k->name, "java/lang/Double") == 0 ||
+        strcmp(k->name, "java/lang/Enum") == 0) return (void *)w_compare_natural_obj;
   }
   if (strcmp(in, "java/lang/Object") == 0) {
     if (strcmp(name, "equals") == 0 && strstr(k->name, "Principal")) return (void *)w_principal_equals;
@@ -4837,6 +4851,8 @@ int32_t jc_obj_hashCode(int64_t o) {
   if (o == 0) return 0;
   if (jc_is_class_ptr(o)) return (int32_t)((uint64_t)o >> 4);
   jc_object *obj = (jc_object *)(intptr_t)o;
+  if (!jc_is_class_object(o) && obj->klass && jc_proxy_class_is_proxy_ptr(obj->klass))
+    return jc_proxy_dispatch_hashCode(o);
   if (g_string && obj->klass == g_string) return jc_str_hashCode(o);
   if (is_boxed(obj->klass)) return jc_box_hashCode(o);
   if (obj->klass && obj->klass->name) {
@@ -4866,6 +4882,11 @@ int32_t jc_obj_hashCode(int64_t o) {
 }
 
 int32_t jc_obj_equals(int64_t a, int64_t b) {
+  if (a != 0 && !jc_is_class_ptr(a) && !jc_is_class_object(a)) {
+    jc_object *xo = (jc_object *)(intptr_t)a;
+    if (xo->klass && jc_proxy_class_is_proxy_ptr(xo->klass))
+      return jc_proxy_dispatch_equals(a, b);
+  }
   if (a == b) return 1;
   if (a == 0 || b == 0) return 0;
   if (jc_is_class_ptr(a) || jc_is_class_ptr(b)) return 0;
@@ -5062,6 +5083,8 @@ int32_t jc_is_class_object(int64_t o) {
 int64_t jc_obj_toString(int64_t o) {
   if (o == 0) return jc_string_from_utf8("null", 4);
   jc_class *rk = (jc_is_class_object(o) || jc_is_class_ptr(o)) ? NULL : jc_class_of(o);
+  if (rk != NULL && jc_proxy_class_is_proxy_ptr(rk))
+    return jc_proxy_dispatch_toString(o);
   if (rk != NULL && rk->name != NULL) {
     const char *rn = rk->name;
     if (strcmp(rn, "java/beans/PropertyChangeEvent") == 0 ||
@@ -6731,6 +6754,24 @@ int32_t jc_try_invoke3(void *fn, int64_t a, int64_t b, int64_t c, int64_t *out) 
   return 1;
 }
 
+int32_t jc_call_caught4(void *fn, int64_t a, int64_t b, int64_t c, int64_t d, int64_t *out) {
+  if (out != NULL) *out = 0;
+  jc_frame *frame = (jc_frame *)jc_frame_push();
+  jc_frame_arm();
+  if (setjmp(frame->env) == 0) {
+    int64_t (*f)(int64_t, int64_t, int64_t, int64_t) =
+        (int64_t (*)(int64_t, int64_t, int64_t, int64_t))fn;
+    int64_t r = f(a, b, c, d);
+    jc_frame_pop();
+    if (out != NULL) *out = r;
+    return 0;
+  }
+  free(frame);
+  int64_t exc = jc_take_pending();
+  if (out != NULL) *out = exc;
+  return 1;
+}
+
 /* Invoke an arbitrary C callback while catching any pending Java exception. */
 int32_t jc_catch_java_call(void *fn, void *ctx, int64_t *out, int64_t *exc) {
   if (out != NULL) *out = 0;
@@ -7031,6 +7072,14 @@ void jc_throwable_init_cause_only(int64_t obj, int64_t cause) {
 }
 
 void jc_eie_init_cause(int64_t obj, int64_t cause) {
+  if (obj == 0) { jc_throw_null(); return; }
+  jc_throwable *t = (jc_throwable *)(intptr_t)obj;
+  t->message = NULL;
+  t->cause = (jc_throwable *)(intptr_t)cause;
+  throwable_capture_ctor(obj);
+}
+
+void jc_undeclared_init_cause(int64_t obj, int64_t cause) {
   if (obj == 0) { jc_throw_null(); return; }
   jc_throwable *t = (jc_throwable *)(intptr_t)obj;
   t->message = NULL;

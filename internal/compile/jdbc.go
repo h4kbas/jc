@@ -1,6 +1,9 @@
 package compile
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // Java JDBC (java.sql / javax.sql) runtime surface. The API contracts are
 // builtin interfaces backed by driver implementations; DriverManager, the
@@ -52,6 +55,18 @@ func init() {
 	}
 
 	for name, def := range jdbcBuiltinDefs {
+		if def.IsIface && strings.HasPrefix(name, "java/sql/") && len(def.Methods) > 0 {
+			if def.MethodExceptions == nil {
+				def.MethodExceptions = map[string][]string{}
+			}
+			for _, sig := range def.Methods {
+				if name == "java/sql/Driver" && (sig[0] == "getMajorVersion" ||
+					sig[0] == "getMinorVersion" || sig[0] == "jdbcCompliant") {
+					continue
+				}
+				def.MethodExceptions[sig[0]+sig[1]] = []string{"java/sql/SQLException"}
+			}
+		}
 		builtinDefs[name] = def
 	}
 	// DriverPropertyInfo exposes public fields directly.

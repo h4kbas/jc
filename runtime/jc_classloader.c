@@ -509,6 +509,54 @@ jc_class_meta *jc_class_meta_for(jc_class *cls, int create) {
   return m;
 }
 
+
+void jc_class_set_effective_loader(jc_class *k, int64_t loader) {
+  if (k == NULL) return;
+  jc_class_meta *m = k->meta;
+  if (m == NULL || m->cls != k) {
+    /* Standalone runtime class (e.g. generated proxy); do not alias the
+       metadata of the compiled template class. */
+    m = (jc_class_meta *)GC_MALLOC(sizeof(jc_class_meta));
+    memset(m, 0, sizeof *m);
+    m->cls = k;
+    k->meta = m;
+  }
+  if (m->runtime_class) {
+    loader_lock();
+    m->loader = loader;
+    loader_unlock();
+    return;
+  }
+  jc_class_register_runtime(k, loader);
+}
+
+int64_t jc_classloader_system_loader(void) { return system_loader_obj(); }
+
+int32_t jc_classloader_visible(int64_t loader, jc_class *k) {
+  if (k == NULL) return 0;
+  int64_t kl = jc_class_get_classloader((int64_t)(intptr_t)k);
+  if (kl == loader) return 1;
+  if (kl == 0 && k->name != NULL &&
+      (strncmp(k->name, "java/", 5) == 0 || strncmp(k->name, "javax/", 6) == 0 ||
+       strncmp(k->name, "jdk/", 4) == 0 || strncmp(k->name, "sun/", 4) == 0 ||
+       strncmp(k->name, "com/sun/", 8) == 0)) {
+    return 1;
+  }
+  if (loader == 0) {
+    return kl == 0;
+  }
+  for (int64_t l = loader; l != 0; ) {
+    if (kl == l) return 1;
+    jc_loader_state *st = find_state(l);
+    if (st == NULL) break;
+    if (st->kind == JC_LOADER_SYSTEM && kl == system_loader_obj()) return 1;
+    if (st->kind == JC_LOADER_PLATFORM && kl == platform_loader_obj()) return 1;
+    if (st->parent == l) break;
+    l = st->parent;
+  }
+  return 0;
+}
+
 jc_class *jc_class_canonical(jc_class *k) {
   if (k == NULL) return NULL;
   jc_class_meta *m = k->meta;

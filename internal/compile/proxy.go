@@ -9,9 +9,9 @@ import (
 	"github.com/h4kbas/jc/internal/llvm"
 )
 
-// proxyMethod is one interface method implemented by the generated proxy
-// class. Proxy.newProxyInstance is resolved at compile time to a class that
-// implements every interface in the world.
+// proxyMethod is one concrete method implementation of the generated proxy
+// template class. Proxy.newProxyInstance resolves to a runtime class that
+// shares these bodies while implementing only the requested interfaces.
 type proxyMethod struct {
 	iface  *ClassInfo
 	name   string
@@ -23,124 +23,218 @@ type proxyMethod struct {
 	index  int
 }
 
-type proxyCandidate struct {
-	iface  *ClassInfo
-	name   string
-	desc   string
-	access uint16
+// proxyMethodDecl is one Method declaration visible through a proxy interface
+// (or java.lang.Object). The runtime uses these entries to choose the Method
+// passed to the invocation handler and to forward annotations.
+type proxyMethodDecl struct {
+	owner      *ClassInfo
+	name       string
+	desc       string
+	access     uint16
+	pcount     int
+	exceptions []string
 }
 
-// buildProxyClass creates jc/Proxy when the world contains any interface with
-// methods. Its methods dispatch to the InvocationHandler in field 0.
-func (w *World) buildProxyClass() {
-	seen := map[string]bool{}
-	var ifaces []*ClassInfo
-	var methods []*proxyMethod
-	var candidates []proxyCandidate
-	for _, name := range w.Order {
-		ci := w.Classes[name]
-		if !ci.IsIface {
-			continue
-		}
-		var declared []struct {
-			name, desc string
-			access     uint16
-		}
-		if ci.CF != nil {
-			for _, m := range ci.CF.Methods {
-				if m.AccessFlags&(classfile.AccStatic) != 0 || m.Name == "<clinit>" || m.Name == "<init>" {
-					continue
-				}
-				declared = append(declared, struct {
-					name, desc string
-					access     uint16
-				}{m.Name, m.Descriptor, m.AccessFlags})
-				candidates = append(candidates, proxyCandidate{iface: ci, name: m.Name, desc: m.Descriptor, access: m.AccessFlags})
-			}
-		} else {
-			keys := make([]string, 0, len(ci.Methods))
-			for key := range ci.Methods {
-				keys = append(keys, key)
-			}
-			sort.Strings(keys)
-			for _, key := range keys {
-				declared = append(declared, struct {
-					name, desc string
-					access     uint16
-				}{ci.Methods[key].Name, ci.Methods[key].Desc, classfile.AccPublic | classfile.AccAbstract})
-				candidates = append(candidates, proxyCandidate{iface: ci, name: ci.Methods[key].Name,
-					desc: ci.Methods[key].Desc, access: classfile.AccPublic | classfile.AccAbstract})
-			}
-		}
-		if len(declared) == 0 {
-			continue
-		}
-		ifaces = append(ifaces, ci)
-		for _, m := range declared {
-			key := m.name + m.desc
-			if seen[key] {
+// proxyIfaceMethods lists the effective public methods of one interface in
+// declaration/resolution order. indices refer to World.ProxyDecls.
+type proxyIfaceMethods struct {
+	iface    *ClassInfo
+	indices  []int
+	resolved []int
+}
+
+func interfaceDeclaredMethods(ci *ClassInfo) []proxyMethodDecl {
+	var out []proxyMethodDecl
+	if ci == nil {
+		return out
+	}
+	if ci.CF != nil {
+		for _, m := range ci.CF.Methods {
+			if m.AccessFlags&(classfile.AccStatic|classfile.AccPrivate) != 0 {
 				continue
 			}
-			sig, err := classfile.ParseMethodSig(m.desc)
+			if m.Name == "<clinit>" || m.Name == "<init>" {
+				continue
+			}
+			sig, err := classfile.ParseMethodSig(m.Descriptor)
 			if err != nil {
 				continue
 			}
-			seen[key] = true
-			methods = append(methods, &proxyMethod{
-				iface: ci, name: m.name, desc: m.desc, sig: sig,
-				access: m.access, pcount: len(sig.Params), index: len(methods),
-			})
+			out = append(out, proxyMethodDecl{owner: ci, name: m.Name, desc: m.Descriptor,
+				access: m.AccessFlags, pcount: 1 + len(sig.Params),
+				exceptions: append([]string(nil), m.Exceptions...)})
 		}
+		return out
 	}
-	if len(ifaces) == 0 {
-		return
+	keys := make([]string, 0, len(ci.Methods))
+	for key := range ci.Methods {
+		keys = append(keys, key)
 	}
-	w.ProxyCandidates = append([]proxyCandidate(nil), candidates...)
-	obj := w.mustClass("java/lang/Object")
-	// Proxy dispatch also covers the Object methods, matching the JDK proxy
-	// contract (toString/hashCode/equals are forwarded to the handler).
-	for _, om := range [][2]string{
-		{"toString", "()Ljava/lang/String;"},
-		{"hashCode", "()I"},
-		{"equals", "(Ljava/lang/Object;)Z"},
-	} {
-		key := om[0] + om[1]
-		if seen[key] {
+	sort.Strings(keys)
+	for _, key := range keys {
+		m := ci.Methods[key]
+		if m == nil || m.Static || m.Name == "<clinit>" || m.Name == "<init>" {
 			continue
 		}
-		sig, err := classfile.ParseMethodSig(om[1])
+		if m.Desc == "" || !ci.IsIface {
+			continue
+		}
+		sig, err := classfile.ParseMethodSig(m.Desc)
 		if err != nil {
 			continue
 		}
-		seen[key] = true
-		methods = append(methods, &proxyMethod{
-			iface: obj, name: om[0], desc: om[1], sig: sig,
-			access: classfile.AccPublic, pcount: len(sig.Params), index: len(methods),
-		})
+		out = append(out, proxyMethodDecl{owner: ci, name: m.Name, desc: m.Desc,
+			access: classfile.AccPublic | classfile.AccAbstract, pcount: 1 + len(sig.Params),
+			exceptions: append([]string(nil), m.Exceptions...)})
+	}
+	return out
+}
+
+// buildProxyClass creates the shared jc/Proxy template class used for runtime
+// proxy variants. Its methods dispatch to the InvocationHandler in field 0.
+func (w *World) buildProxyClass() {
+	obj := w.mustClass("java/lang/Object")
+	proxyBase := w.mustClass("java/lang/reflect/Proxy")
+	if proxyBase == nil {
+		proxyBase = obj
+	}
+	w.mustClass("java/lang/reflect/InvocationHandler")
+	w.mustClass("java/lang/reflect/Method")
+	w.mustClass("[Ljava/lang/Object;")
+	w.mustClass("java/lang/reflect/UndeclaredThrowableException")
+
+	var ifaces []*ClassInfo
+	for _, name := range w.Order {
+		ci := w.Classes[name]
+		if ci == nil || !ci.IsIface || ci.IsArray {
+			continue
+		}
+		ifaces = append(ifaces, ci)
+	}
+
+	// Object methods precede all interface methods, matching JDK Proxy.
+	decls := []proxyMethodDecl{
+		{owner: obj, name: "hashCode", desc: "()I", access: classfile.AccPublic | classfile.AccNative, pcount: 1},
+		{owner: obj, name: "equals", desc: "(Ljava/lang/Object;)Z", access: classfile.AccPublic, pcount: 2},
+		{owner: obj, name: "toString", desc: "()Ljava/lang/String;", access: classfile.AccPublic, pcount: 1},
+	}
+	declIndex := map[string]int{}
+	addDecl := func(owner *ClassInfo, m proxyMethodDecl) int {
+		key := owner.Name + "|" + m.name + m.desc
+		if idx, ok := declIndex[key]; ok {
+			return idx
+		}
+		idx := len(decls)
+		m.owner = owner
+		decls = append(decls, m)
+		declIndex[key] = idx
+		return idx
+	}
+	for i, m := range decls {
+		declIndex[m.owner.Name+"|"+m.name+m.desc] = i
+	}
+
+	var methods []*proxyMethod
+	implIndex := map[string]int{}
+	addImpl := func(owner *ClassInfo, name, desc string, access uint16) *proxyMethod {
+		key := name + "|" + desc
+		if idx, ok := implIndex[key]; ok {
+			return methods[idx]
+		}
+		sig, err := classfile.ParseMethodSig(desc)
+		if err != nil {
+			return nil
+		}
+		pm := &proxyMethod{iface: owner, name: name, desc: desc, sig: sig,
+			access: access, pcount: len(sig.Params), index: len(methods)}
+		methods = append(methods, pm)
+		implIndex[key] = pm.index
+		return pm
+	}
+	addImpl(obj, "hashCode", "()I", classfile.AccPublic|classfile.AccNative)
+	addImpl(obj, "equals", "(Ljava/lang/Object;)Z", classfile.AccPublic)
+	addImpl(obj, "toString", "()Ljava/lang/String;", classfile.AccPublic)
+
+	// Record every declared interface method (for duplicate-resolution and
+	// annotation forwarding) and create one shared body per signature.
+	for _, ci := range ifaces {
+		for _, m := range interfaceDeclaredMethods(ci) {
+			addDecl(ci, m)
+			addImpl(ci, m.name, m.desc, m.access)
+		}
+	}
+
+	// Build each interface's effective public method list. Subinterface
+	// declarations shadow inherited declarations with the same descriptor.
+	var pifaces []proxyIfaceMethods
+	for _, ci := range ifaces {
+		seenIface := map[string]bool{}
+		seenSig := map[string]bool{}
+		var idxs []int
+		var walk func(*ClassInfo)
+		walk = func(c *ClassInfo) {
+			if c == nil || seenIface[c.Name] {
+				return
+			}
+			seenIface[c.Name] = true
+			for _, m := range interfaceDeclaredMethods(c) {
+				key := m.name + m.desc
+				if seenSig[key] {
+					continue
+				}
+				seenSig[key] = true
+				idxs = append(idxs, addDecl(c, m))
+			}
+			for _, in := range c.Ifaces {
+				walk(in)
+			}
+		}
+		walk(ci)
+		pifaces = append(pifaces, proxyIfaceMethods{iface: ci, indices: idxs})
+	}
+	for i := range pifaces {
+		pi := &pifaces[i]
+		pi.resolved = make([]int, len(pi.indices))
+		for j, di := range pi.indices {
+			m := decls[di]
+			r := w.resolveIfaceGetMethod(pi.iface, decls, m.name, m.desc)
+			if r < 0 {
+				r = di
+			}
+			pi.resolved[j] = r
+		}
+	}
+	for _, d := range decls {
+		for _, ex := range d.exceptions {
+			w.mustClass(ex)
+		}
 	}
 	pc := &ClassInfo{
-		Name: "jc/Proxy", Synthetic: true, Sup: obj, Ifaces: ifaces,
-		SynFields: []SynField{{Name: "handler", Desc: "J"}, {Name: "ifaces", Desc: "J"}},
-		Fields:    map[string]int{"handler J": objectHeaderSize, "ifaces J": objectHeaderSize + 8},
+		Name: "jc/Proxy", Synthetic: true, Sup: proxyBase, Ifaces: ifaces,
+		SynFields: []SynField{{Name: "handler", Desc: "J"}},
+		Fields:    map[string]int{"handler J": objectHeaderSize},
 		Statics:   map[string]*StaticField{},
 		Methods:   map[string]*MethodInfo{},
 		Slots:     map[string]int{},
-		Size:      objectHeaderSize + 16,
+		Size:      objectHeaderSize + 8,
 	}
-	for i, pm := range methods {
-		pm.sym = fmt.Sprintf("PXM_%d", i)
+	for _, pm := range methods {
+		pm.sym = fmt.Sprintf("PXM_%d", pm.index)
 		pc.Methods[pm.name+pm.desc] = &MethodInfo{
 			Owner: pc, Name: pm.name, Desc: pm.desc, Sig: pm.sig, Sym: pm.sym,
 		}
 	}
+	if _, exists := w.Classes["jc/Proxy"]; !exists {
+		w.Order = append(w.Order, "jc/Proxy")
+	}
 	w.Classes["jc/Proxy"] = pc
-	w.Order = append(w.Order, "jc/Proxy")
-	w.mustClass("[Ljava/lang/Object;")
 	w.ProxyClass = pc
 	w.ProxyMethods = methods
+	w.ProxyDecls = decls
+	w.ProxyIfaces = pifaces
 }
 
-// EmitProxyBodies emits one method per proxied interface method.
+// EmitProxyBodies emits one method per proxied method signature.
 func (w *World) EmitProxyBodies(m *llvm.Module) error {
 	for _, pm := range w.ProxyMethods {
 		if err := w.emitProxyBody(m, pm); err != nil {
@@ -148,6 +242,31 @@ func (w *World) EmitProxyBodies(m *llvm.Module) error {
 		}
 	}
 	return nil
+}
+
+func proxyPrimitiveKind(desc string) int32 {
+	if desc == "" {
+		return 0
+	}
+	switch desc[0] {
+	case 'Z':
+		return 1
+	case 'B':
+		return 2
+	case 'C':
+		return 3
+	case 'S':
+		return 4
+	case 'I':
+		return 5
+	case 'J':
+		return 6
+	case 'F':
+		return 7
+	case 'D':
+		return 8
+	}
+	return 0
 }
 
 func (w *World) emitProxyBody(m *llvm.Module, pm *proxyMethod) error {
@@ -163,27 +282,33 @@ func (w *World) emitProxyBody(m *llvm.Module, pm *proxyMethod) error {
 	b := fn.Cur()
 	l := &lowerer{w: w, ci: w.ProxyClass, fn: fn, mod: m, b: b}
 
-	objClass := w.mustClass("[Ljava/lang/Object;")
-	if objClass == nil {
-		return fmt.Errorf("proxy: [Ljava/lang/Object; is not loaded")
-	}
-	argsArr := l.callRet("ptr", "jc_newarray", llvm.Arg{Type: "ptr", Val: "@" + classSym("[Ljava/lang/Object;")},
-		llvm.Arg{Type: "i32", Val: fmt.Sprint(len(pm.sig.Params))}, llvm.Arg{Type: "i32", Val: "8"})
-	for i, t := range pm.sig.Params {
-		v := fmt.Sprintf("%%a%d", i+1)
-		if isPrimitiveType(t) {
-			boxed, err := w.boxValue(l, t, v)
-			if err != nil {
-				return err
-			}
-			v = boxed
+	argsVal := llvm.Arg{Type: "i64", Val: "0"}
+	if len(pm.sig.Params) > 0 {
+		objClass := w.mustClass("[Ljava/lang/Object;")
+		if objClass == nil {
+			return fmt.Errorf("proxy: [Ljava/lang/Object; is not loaded")
 		}
-		p := b.GEP1("i8", argsArr, fmt.Sprint(arrayHeaderSize+i*8))
-		l.storeVal(p, v)
+		argsArr := l.callRet("ptr", "jc_newarray", llvm.Arg{Type: "ptr", Val: "@" + classSym("[Ljava/lang/Object;")},
+			llvm.Arg{Type: "i32", Val: fmt.Sprint(len(pm.sig.Params))}, llvm.Arg{Type: "i32", Val: "8"})
+		for i, t := range pm.sig.Params {
+			v := fmt.Sprintf("%%a%d", i+1)
+			if isPrimitiveType(t) {
+				boxed, err := w.boxValue(l, t, v)
+				if err != nil {
+					return err
+				}
+				v = boxed
+			}
+			p := b.GEP1("i8", argsArr, fmt.Sprint(arrayHeaderSize+i*8))
+			l.storeVal(p, v)
+		}
+		argsVal = llvm.Arg{Type: "i64", Val: l.fromPtr(argsArr)}
 	}
+	meth := l.callRet("i64", "jc_proxy_method_for",
+		llvm.Arg{Type: "i64", Val: "%a0"},
+		llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", w.RawID(pm.name))},
+		llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", w.RawID(pm.desc))})
 	self := l.asObj("%a0")
-	meth := l.callRet("i64", "jc_proxy_method_at", llvm.Arg{Type: "i64", Val: "%a0"},
-		llvm.Arg{Type: "i32", Val: fmt.Sprint(pm.index)})
 	h := l.loadVal(b.GEP1("i8", self, "8"))
 	hclass := b.Load("ptr", l.asObj(h))
 	iface := w.mustClass("java/lang/reflect/InvocationHandler")
@@ -194,57 +319,202 @@ func (w *World) emitProxyBody(m *llvm.Module, pm *proxyMethod) error {
 		llvm.Arg{Type: "ptr", Val: "@" + classSym(iface.Name)},
 		llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", w.RawID("invoke"))},
 		llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", w.RawID("(Ljava/lang/Object;Ljava/lang/reflect/Method;[Ljava/lang/Object;)Ljava/lang/Object;"))})
-	result := b.CallFrom("i64", invoke, "",
+	result := l.callRet("i64", "jc_proxy_invoke_handler",
 		llvm.Arg{Type: "i64", Val: h}, llvm.Arg{Type: "i64", Val: "%a0"},
-		llvm.Arg{Type: "i64", Val: meth}, llvm.Arg{Type: "i64", Val: l.fromPtr(argsArr)})
+		llvm.Arg{Type: "i64", Val: meth}, argsVal,
+		llvm.Arg{Type: "ptr", Val: invoke},
+		llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", w.RawID(pm.name))},
+		llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", w.RawID(pm.desc))})
 	if pm.sig.Return.Kind == classfile.Void {
 		b.RetVoid()
 		return nil
 	}
+	retDesc := ""
+	if i := strings.IndexByte(pm.desc, ')'); i >= 0 {
+		retDesc = pm.desc[i+1:]
+	}
 	if isPrimitiveType(pm.sig.Return) {
-		result = l.callRet("i64", "jc_unbox", llvm.Arg{Type: "i64", Val: result})
+		result = l.callRet("i64", "jc_proxy_return_unbox",
+			llvm.Arg{Type: "i64", Val: result},
+			llvm.Arg{Type: "i32", Val: fmt.Sprint(proxyPrimitiveKind(retDesc))})
+	} else if ci := w.classForDesc(retDesc); ci != nil {
+		result = l.callRet("i64", "jc_checkcast",
+			llvm.Arg{Type: "i64", Val: result},
+			llvm.Arg{Type: "ptr", Val: "@" + classSym(ci.Name)})
 	}
 	b.Ret("i64", result)
 	return nil
 }
 
-// EmitProxyTable emits the Method metadata for the proxy class.
-func (w *World) EmitProxyTable(m *llvm.Module) (string, int) {
-	if len(w.ProxyMethods) == 0 {
-		return "", 0
+// EmitProxyTable emits Method metadata, per-interface effective method lists
+// and the implementation lookup table used by runtime proxy classes.
+func (w *World) EmitProxyTable(m *llvm.Module) (methodsSym string, methodsCount int,
+	ifacesSym string, ifacesCount int, implsSym string, implsCount int) {
+	if len(w.ProxyDecls) == 0 {
+		return "", 0, "", 0, "", 0
 	}
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "@jc_proxy_methods = internal global [%d x %%jc_proxy_method] [", len(w.ProxyMethods))
-	for i, pm := range w.ProxyMethods {
+	fmt.Fprintf(&sb, "@jc_proxy_methods = internal global [%d x %%jc_proxy_method] [", len(w.ProxyDecls))
+	for i, pm := range w.ProxyDecls {
 		if i > 0 {
 			sb.WriteString(", ")
 		}
-		fmt.Fprintf(&sb, "%%jc_proxy_method { ptr @%s, ptr @raw.%d, ptr @raw.%d, i32 %d, i32 %d }",
-			classSym(pm.iface.Name), w.RawID(pm.name), w.RawID(pm.desc), pm.access|classfile.AccPublic, pm.pcount+1)
+		excPtr, excCount := "ptr null", 0
+		if len(pm.exceptions) > 0 {
+			var eb strings.Builder
+			fmt.Fprintf(&eb, "@PXE_%d = internal global [%d x ptr] [", i, len(pm.exceptions))
+			for j, ex := range pm.exceptions {
+				if j > 0 {
+					eb.WriteString(", ")
+				}
+				fmt.Fprintf(&eb, "ptr @%s", classSym(ex))
+			}
+			eb.WriteString("]")
+			m.AddGlobal(eb.String())
+			excPtr = fmt.Sprintf("ptr @PXE_%d", i)
+			excCount = len(pm.exceptions)
+		}
+		fmt.Fprintf(&sb, "%%jc_proxy_method { ptr @%s, ptr @raw.%d, ptr @raw.%d, i32 %d, i32 %d, %s, i32 %d, i32 0 }",
+			classSym(pm.owner.Name), w.RawID(pm.name), w.RawID(pm.desc),
+			pm.access|classfile.AccPublic, pm.pcount, excPtr, excCount)
 	}
 	sb.WriteString("]")
 	m.AddGlobal(sb.String())
-	return "@jc_proxy_methods", len(w.ProxyMethods)
+
+	if len(w.ProxyIfaces) > 0 {
+		var ib strings.Builder
+		fmt.Fprintf(&ib, "@jc_proxy_ifaces = internal global [%d x %%jc_proxy_iface] [", len(w.ProxyIfaces))
+		for i, pi := range w.ProxyIfaces {
+			if i > 0 {
+				ib.WriteString(", ")
+			}
+			idxSym := "ptr null"
+			resSym := "ptr null"
+			if len(pi.indices) > 0 {
+				idxSym = fmt.Sprintf("ptr @PXI_%d", i)
+				var ab strings.Builder
+				fmt.Fprintf(&ab, "@PXI_%d = internal global [%d x i32] [", i, len(pi.indices))
+				for j, idx := range pi.indices {
+					if j > 0 {
+						ab.WriteString(", ")
+					}
+					fmt.Fprintf(&ab, "i32 %d", idx)
+				}
+				ab.WriteString("]")
+				m.AddGlobal(ab.String())
+				if len(pi.resolved) == len(pi.indices) {
+					resSym = fmt.Sprintf("ptr @PXR_%d", i)
+					var rb strings.Builder
+					fmt.Fprintf(&rb, "@PXR_%d = internal global [%d x i32] [", i, len(pi.resolved))
+					for j, idx := range pi.resolved {
+						if j > 0 {
+							rb.WriteString(", ")
+						}
+						fmt.Fprintf(&rb, "i32 %d", idx)
+					}
+					rb.WriteString("]")
+					m.AddGlobal(rb.String())
+				}
+			}
+			fmt.Fprintf(&ib, "%%jc_proxy_iface { ptr @%s, %s, i32 %d, i32 0, %s }",
+				classSym(pi.iface.Name), idxSym, len(pi.indices), resSym)
+		}
+		ib.WriteString("]")
+		m.AddGlobal(ib.String())
+		ifacesSym = "@jc_proxy_ifaces"
+		ifacesCount = len(w.ProxyIfaces)
+	}
+
+	if len(w.ProxyMethods) > 0 {
+		var mb strings.Builder
+		fmt.Fprintf(&mb, "@jc_proxy_impls = internal global [%d x %%jc_proxy_impl] [", len(w.ProxyMethods))
+		for i, pm := range w.ProxyMethods {
+			if i > 0 {
+				mb.WriteString(", ")
+			}
+			fmt.Fprintf(&mb, "%%jc_proxy_impl { ptr @raw.%d, ptr @raw.%d, ptr @%s }",
+				w.RawID(pm.name), w.RawID(pm.desc), pm.sym)
+		}
+		mb.WriteString("]")
+		m.AddGlobal(mb.String())
+		implsSym = "@jc_proxy_impls"
+		implsCount = len(w.ProxyMethods)
+	}
+	return "@jc_proxy_methods", len(w.ProxyDecls), ifacesSym, ifacesCount, implsSym, implsCount
 }
 
-// EmitProxyCandidates emits metadata for every interface method declaration in
-// the world. The runtime selects the reflective Method from the interfaces
-// actually requested by Proxy.newProxyInstance.
-func (w *World) EmitProxyCandidates(m *llvm.Module) (string, int) {
-	if len(w.ProxyCandidates) == 0 {
-		return "", 0
+func proxyShortSignature(name, desc string) string {
+	if i := strings.IndexByte(desc, ')'); i >= 0 {
+		return name + desc[:i+1]
 	}
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "@jc_proxy_candidates = internal global [%d x %%jc_proxy_method] [", len(w.ProxyCandidates))
-	for i, c := range w.ProxyCandidates {
-		if i > 0 {
-			sb.WriteString(", ")
+	return name + desc
+}
+
+func proxyReturnDesc(desc string) string {
+	if i := strings.IndexByte(desc, ')'); i >= 0 {
+		return desc[i+1:]
+	}
+	return desc
+}
+
+func proxyReturnClassName(desc string) string {
+	if strings.HasPrefix(desc, "L") && strings.HasSuffix(desc, ";") {
+		return desc[1 : len(desc)-1]
+	}
+	return desc
+}
+
+// resolveIfaceGetMethod finds the declaration that Class.getMethod(name,
+// parameterTypes) returns for iface: the most specific method with the same
+// name and parameters in the interface hierarchy, breaking covariant bridges
+// toward the narrowest return type.
+func (w *World) resolveIfaceGetMethod(iface *ClassInfo, decls []proxyMethodDecl, name, desc string) int {
+	key := proxyShortSignature(name, desc)
+	depths := map[string]int{}
+	queue := []*ClassInfo{iface}
+	depths[iface.Name] = 0
+	for len(queue) > 0 {
+		c := queue[0]
+		queue = queue[1:]
+		d := depths[c.Name]
+		for _, in := range c.Ifaces {
+			if in == nil {
+				continue
+			}
+			if _, ok := depths[in.Name]; ok {
+				continue
+			}
+			depths[in.Name] = d + 1
+			queue = append(queue, in)
 		}
-		ps, _ := splitDescriptorMethod(c.desc)
-		fmt.Fprintf(&sb, "%%jc_proxy_method { ptr @%s, ptr @raw.%d, ptr @raw.%d, i32 %d, i32 %d }",
-			classSym(c.iface.Name), w.RawID(c.name), w.RawID(c.desc), c.access|classfile.AccPublic, len(ps)+1)
 	}
-	sb.WriteString("]")
-	m.AddGlobal(sb.String())
-	return "@jc_proxy_candidates", len(w.ProxyCandidates)
+	best := -1
+	bestDepth := 1 << 30
+	bestRet := ""
+	for i := range decls {
+		d := &decls[i]
+		if proxyShortSignature(d.name, d.desc) != key {
+			continue
+		}
+		dep, ok := depths[d.owner.Name]
+		if !ok {
+			continue
+		}
+		ret := proxyReturnDesc(d.desc)
+		choose := false
+		if best < 0 || dep < bestDepth {
+			choose = true
+		} else if dep == bestDepth {
+			cn, bn := proxyReturnClassName(ret), proxyReturnClassName(bestRet)
+			if w.assignableName(cn, bn) && !w.assignableName(bn, cn) {
+				choose = true
+			}
+		}
+		if choose {
+			best = i
+			bestDepth = dep
+			bestRet = ret
+		}
+	}
+	return best
 }
