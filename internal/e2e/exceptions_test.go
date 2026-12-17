@@ -17,9 +17,9 @@ func TestExceptionFinalizerSemantics(t *testing.T) {
 	tmp := t.TempDir()
 	src := filepath.Join(tmp, "FinalizerConformance.java")
 	if err := os.WriteFile(src, []byte(`public class FinalizerConformance {
-  static int count = 0;
-  static int used = 0;
-  static Object resurrected;
+  static volatile int count = 0;
+  static volatile int used = 0;
+  static volatile Object resurrected;
   static class Bad {
     final int id;
     Bad(int id) { this.id = id; }

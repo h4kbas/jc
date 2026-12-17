@@ -5114,6 +5114,9 @@ func declareRuntime(m *llvm.Module, target string) {
 		m.Extern(f.name, f.ret, f.params, false)
 	}
 	declareCompatRuntime(m)
+	for _, f := range extraRuntimeDecls {
+		m.Extern(f.Name, f.Ret, f.Params, false)
+	}
 	var mgmtSyms []string
 	for _, in := range intrinsics {
 		if in.Sym == "" {

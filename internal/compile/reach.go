@@ -281,6 +281,72 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		w.mustClass("jc/EntryEnum")
 	}
 
+	hookBeansIntrinsic := func(sym string) {
+		if !strings.HasPrefix(sym, "jc_evt_") && !strings.HasPrefix(sym, "jc_elp_") &&
+			!strings.HasPrefix(sym, "jc_pce_") && !strings.HasPrefix(sym, "jc_ipce_") &&
+			!strings.HasPrefix(sym, "jc_pve_") && !strings.HasPrefix(sym, "jc_pcs_") &&
+			!strings.HasPrefix(sym, "jc_vcs_") && !strings.HasPrefix(sym, "jc_pclp_") &&
+			!strings.HasPrefix(sym, "jc_vclp_") && !strings.HasPrefix(sym, "jc_fd_") &&
+			!strings.HasPrefix(sym, "jc_bd_") && !strings.HasPrefix(sym, "jc_pd_") &&
+			!strings.HasPrefix(sym, "jc_ipd_") && !strings.HasPrefix(sym, "jc_md_") &&
+			!strings.HasPrefix(sym, "jc_esd_") && !strings.HasPrefix(sym, "jc_bi_") &&
+			!strings.HasPrefix(sym, "jc_intro_") && !strings.HasPrefix(sym, "jc_pes_") &&
+			!strings.HasPrefix(sym, "jc_pem_") && !strings.HasPrefix(sym, "jc_beans_") &&
+			!strings.HasPrefix(sym, "jc_eventh_") && !strings.HasPrefix(sym, "jc_stmt_") &&
+			!strings.HasPrefix(sym, "jc_expr_") && !strings.HasPrefix(sym, "jc_pdleg_") &&
+			!strings.HasPrefix(sym, "jc_dpd_") && !strings.HasPrefix(sym, "jc_enc_") &&
+			!strings.HasPrefix(sym, "jc_xenc_") && !strings.HasPrefix(sym, "jc_xdec_") &&
+			!strings.HasPrefix(sym, "jc_acc_") {
+			return
+		}
+		w.reflection = true
+		for _, sig := range [][2]string{
+			{"propertyChange", "(Ljava/beans/PropertyChangeEvent;)V"},
+			{"vetoableChange", "(Ljava/beans/PropertyChangeEvent;)V"},
+			{"exceptionThrown", "(Ljava/lang/Exception;)V"},
+			{"writeObject", "(Ljava/lang/Object;Ljava/beans/Encoder;)V"},
+			{"getAccessibleContext", "()Ljavax/accessibility/AccessibleContext;"},
+			{"getAccessibleRole", "()Ljavax/accessibility/AccessibleRole;"},
+			{"getAccessibleStateSet", "()Ljavax/accessibility/AccessibleStateSet;"},
+			{"getAccessibleIndexInParent", "()I"},
+			{"getAccessibleChildrenCount", "()I"},
+			{"getAccessibleChild", "(I)Ljavax/accessibility/Accessible;"},
+			{"getLocale", "()Ljava/util/Locale;"},
+			{"isValid", "()Z"},
+			{"getAccessibleActionCount", "()I"},
+			{"doAccessibleAction", "(I)Z"},
+			{"getAccessibleActionDescription", "(I)Ljava/lang/String;"},
+			{"getAccessibleActionObject", "(I)Ljava/lang/Object;"},
+			{"getAccessibleActionAnchor", "(I)Ljava/lang/Object;"},
+			{"getStartIndex", "()I"},
+			{"getEndIndex", "()I"},
+			{"getBeanDescriptor", "()Ljava/beans/BeanDescriptor;"},
+			{"getPropertyDescriptors", "()[Ljava/beans/PropertyDescriptor;"},
+			{"getEventSetDescriptors", "()[Ljava/beans/EventSetDescriptor;"},
+			{"getMethodDescriptors", "()[Ljava/beans/MethodDescriptor;"},
+			{"getAdditionalBeanInfo", "()[Ljava/beans/BeanInfo;"},
+			{"getDefaultPropertyIndex", "()I"},
+			{"getDefaultEventIndex", "()I"},
+			{"getIcon", "(I)Ljava/awt/Image;"},
+			{"getAsText", "()Ljava/lang/String;"},
+			{"setAsText", "(Ljava/lang/String;)V"},
+			{"getValue", "()Ljava/lang/Object;"},
+			{"setValue", "(Ljava/lang/Object;)V"},
+			{"getTags", "()[Ljava/lang/String;"},
+		} {
+			addImpls(sig[0], sig[1])
+		}
+		if strings.HasPrefix(sym, "jc_eventh_") {
+			addImpls("invoke", "(Ljava/lang/Object;Ljava/lang/reflect/Method;[Ljava/lang/Object;)Ljava/lang/Object;")
+			w.mustClass("java/lang/reflect/InvocationHandler")
+			w.mustClass("java/lang/reflect/Method")
+		}
+		w.mustClass("java/lang/reflect/Method")
+		w.mustClass("java/lang/reflect/Field")
+		w.mustClass("java/lang/reflect/Proxy")
+		w.mustClass("jc/EntryEnum")
+	}
+
 	hookToolIntrinsic := func(sym string) {
 		if !strings.HasPrefix(sym, "jc_tool_") && !strings.HasPrefix(sym, "jc_sourceversion_") {
 			return
@@ -425,6 +491,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				hookXmlIntrinsic(intr.Sym)
 				hookClassLoaderIntrinsic(intr.Sym)
 				hookLoggingIntrinsic(intr.Sym)
+				hookBeansIntrinsic(intr.Sym)
 				hookToolIntrinsic(intr.Sym)
 				if strings.HasPrefix(intr.Sym, "jc_reflect_") ||
 					strings.HasPrefix(intr.Sym, "jc_class_getAnnotation") ||
@@ -601,6 +668,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							needEnumInit = true
 						}
 						hookLoggingIntrinsic(intr.Sym)
+						hookBeansIntrinsic(intr.Sym)
 						hookToolIntrinsic(intr.Sym)
 						if strings.HasPrefix(intr.Sym, "jc_reflect_") {
 							w.reflection = true
@@ -1223,6 +1291,12 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							w.mustClass("java/math/MathContext")
 						case strings.HasPrefix(kind, "rmobj"):
 							w.mustClass("java/math/RoundingMode")
+						case strings.HasPrefix(kind, "acc_role_") || strings.HasPrefix(kind, "acc_state_") ||
+							strings.HasPrefix(kind, "acc_relstr_") || strings.HasPrefix(kind, "acc_ctxstr_") ||
+							strings.HasPrefix(kind, "acc_actstr_"):
+							w.mustClass("javax/accessibility/AccessibleBundle")
+							w.mustClass("javax/accessibility/AccessibleRole")
+							w.mustClass("javax/accessibility/AccessibleState")
 						case strings.HasPrefix(kind, "level_") || kind == "logger_global" ||
 							kind == "logger_global_name" || kind == "log_mxbean_name":
 							w.mustClass(owner)
