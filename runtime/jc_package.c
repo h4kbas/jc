@@ -8,7 +8,7 @@
 
 typedef struct jc_package_state {
   char *name;
-  int64_t loader;
+  jc_loader_state *owner;
   int64_t pkg_obj;
   int64_t spec_title;
   int64_t spec_version;
@@ -19,8 +19,6 @@ typedef struct jc_package_state {
   char *seal_base;
   struct jc_package_state *next;
 } jc_package_state;
-
-static jc_package_state *g_packages;
 
 static char *pkg_to_utf8(int64_t s) {
   if (s == 0) return NULL;
@@ -75,11 +73,20 @@ static char *internal_to_package(const char *internal) {
   return out;
 }
 
-static jc_package_state *find_pkg(int64_t loader, const char *name) {
-  for (jc_package_state *p = g_packages; p != NULL; p = p->next) {
-    if (p->loader == loader && strcmp(p->name, name) == 0) return p;
+static jc_package_state *pkg_list(jc_loader_state *st) {
+  return st != NULL ? (jc_package_state *)jc_loader_aux_get(st, JC_LOADER_AUX_PACKAGES) : NULL;
+}
+
+static jc_package_state *find_pkg_state(jc_loader_state *st, const char *name) {
+  for (jc_package_state *p = pkg_list(st); p != NULL; p = p->next) {
+    if (strcmp(p->name, name) == 0) return p;
   }
   return NULL;
+}
+
+static jc_package_state *find_pkg(int64_t loader, const char *name) {
+  jc_loader_state *st = jc_classloader_state_for(loader, 0);
+  return find_pkg_state(st, name);
 }
 
 static int64_t new_package_obj(jc_package_state *p) {
@@ -91,14 +98,14 @@ static int64_t new_package_obj(jc_package_state *p) {
   return p->pkg_obj;
 }
 
-static jc_package_state *create_pkg(int64_t loader, const char *name,
+static jc_package_state *create_pkg(jc_loader_state *st, const char *name,
                                     int64_t spec_title, int64_t spec_version, int64_t spec_vendor,
                                     int64_t impl_title, int64_t impl_version, int64_t impl_vendor,
                                     const char *seal_base) {
   jc_package_state *p = (jc_package_state *)GC_MALLOC(sizeof(jc_package_state));
   memset(p, 0, sizeof *p);
   p->name = pkg_strdup(name);
-  p->loader = loader;
+  p->owner = st;
   p->spec_title = spec_title;
   p->spec_version = spec_version;
   p->spec_vendor = spec_vendor;
@@ -106,8 +113,8 @@ static jc_package_state *create_pkg(int64_t loader, const char *name,
   p->impl_version = impl_version;
   p->impl_vendor = impl_vendor;
   p->seal_base = seal_base != NULL ? pkg_strdup(seal_base) : NULL;
-  p->next = g_packages;
-  g_packages = p;
+  p->next = pkg_list(st);
+  jc_loader_aux_set(st, JC_LOADER_AUX_PACKAGES, p);
   new_package_obj(p);
   return p;
 }
@@ -123,14 +130,15 @@ int64_t jc_classloader_definePackage(int64_t loader, int64_t name, int64_t specT
                                      int64_t implVersion, int64_t implVendor, int64_t sealBase) {
   if (loader == 0 || name == 0) jc_throw_null();
   char *pname = pkg_to_utf8(name);
-  if (find_pkg(loader, pname) != NULL) {
+  jc_loader_state *st = jc_classloader_state_for(loader, 1);
+  if (find_pkg_state(st, pname) != NULL) {
     char msg[512];
     snprintf(msg, sizeof msg, "package %s is already defined", pname);
     pkg_throw("java/lang/IllegalArgumentException", msg);
     return 0;
   }
   char *seal = sealBase != 0 ? pkg_to_utf8(jc_url_toString(sealBase)) : NULL;
-  jc_package_state *p = create_pkg(loader, pname, specTitle, specVersion, specVendor,
+  jc_package_state *p = create_pkg(st, pname, specTitle, specVersion, specVendor,
                                    implTitle, implVersion, implVendor, seal);
   return p->pkg_obj;
 }
@@ -144,16 +152,15 @@ int64_t jc_classloader_getDefinedPackage(int64_t loader, int64_t name) {
 int64_t jc_classloader_getDefinedPackages(int64_t loader) {
   jc_class *pk = jc_class_for_name("java/lang/Package");
   if (pk == NULL) return 0;
+  jc_loader_state *st = jc_classloader_state_for(loader, 0);
   int32_t count = 0;
-  for (jc_package_state *p = g_packages; p != NULL; p = p->next) {
-    if (p->loader == loader) count++;
-  }
+  for (jc_package_state *p = pkg_list(st); p != NULL; p = p->next) count++;
   jc_class *arrk = jc_class_for_name("[Ljava/lang/Package;");
   if (arrk == NULL) arrk = jc_class_for_name("[Ljava/lang/Object;");
   jc_array *a = (jc_array *)jc_newarray(arrk, count, 8);
   int32_t i = 0;
-  for (jc_package_state *p = g_packages; p != NULL; p = p->next) {
-    if (p->loader == loader) ((int64_t *)a->data)[i++] = p->pkg_obj;
+  for (jc_package_state *p = pkg_list(st); p != NULL; p = p->next) {
+    ((int64_t *)a->data)[i++] = p->pkg_obj;
   }
   return (int64_t)(intptr_t)a;
 }
@@ -164,8 +171,9 @@ int64_t jc_class_getPackage(int64_t cls) {
   char *pname = internal_to_package(k->name);
   int64_t loader = jc_class_get_classloader(cls);
   if (loader == 0) loader = jc_classloader_getSystem();
-  jc_package_state *p = find_pkg(loader, pname);
-  if (p == NULL) p = create_pkg(loader, pname, 0, 0, 0, 0, 0, 0, NULL);
+  jc_loader_state *st = jc_classloader_state_for(loader, 1);
+  jc_package_state *p = find_pkg_state(st, pname);
+  if (p == NULL) p = create_pkg(st, pname, 0, 0, 0, 0, 0, 0, NULL);
   return p->pkg_obj;
 }
 
@@ -179,9 +187,10 @@ void jc_package_check_define(int64_t loader, const char *internal_name,
                              const char *source_url, int32_t manifest_sealed) {
   if (loader == 0) return;
   char *pname = internal_to_package(internal_name);
-  jc_package_state *p = find_pkg(loader, pname);
+  jc_loader_state *st = jc_classloader_state_for(loader, 1);
+  jc_package_state *p = find_pkg_state(st, pname);
   if (p == NULL) {
-    p = create_pkg(loader, pname, 0, 0, 0, 0, 0, 0, manifest_sealed ? source_url : NULL);
+    p = create_pkg(st, pname, 0, 0, 0, 0, 0, 0, manifest_sealed ? source_url : NULL);
     return;
   }
   if (manifest_sealed && p->seal_base == NULL && source_url != NULL) {
@@ -226,7 +235,7 @@ int32_t jc_package_equals(int64_t a, int64_t b) {
   if (a == 0 || b == 0) return 0;
   jc_package_state *pa = pkg_state_of(a);
   jc_package_state *pb = pkg_state_of(b);
-  return pa->loader == pb->loader && strcmp(pa->name, pb->name) == 0;
+  return pa->owner == pb->owner && strcmp(pa->name, pb->name) == 0;
 }
 
 int64_t jc_package_toString(int64_t obj) {

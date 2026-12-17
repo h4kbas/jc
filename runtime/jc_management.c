@@ -1230,9 +1230,9 @@ int64_t jc_mgmt_gc_time(int64_t s) { (void)s; return 0; }
 int64_t jc_mgmt_comp_name(int64_t s) { (void)s; return mgmt_str("jc"); }
 int32_t jc_mgmt_comp_supported(int64_t s) { (void)s; return 0; }
 int64_t jc_mgmt_comp_time(int64_t s) { (void)s; mgmt_throw("java/lang/UnsupportedOperationException", "not supported"); return 0; }
-int64_t jc_mgmt_cl_totalLoaded(int64_t s) { (void)s; return jc_loaded_class_count(); }
+int64_t jc_mgmt_cl_totalLoaded(int64_t s) { (void)s; return jc_total_loaded_class_count(); }
 int32_t jc_mgmt_cl_loaded(int64_t s) { (void)s; return jc_loaded_class_count(); }
-int64_t jc_mgmt_cl_unloaded(int64_t s) { (void)s; return 0; }
+int64_t jc_mgmt_cl_unloaded(int64_t s) { (void)s; return jc_unloaded_class_count(); }
 int32_t jc_mgmt_cl_isVerbose(int64_t s) { (void)s; return g_cl_verbose; }
 void jc_mgmt_cl_setVerbose(int64_t s, int32_t v) { (void)s; g_cl_verbose = v != 0; }
 int64_t jc_mgmt_os_name(int64_t s) { (void)s; int64_t v = jc_system_getProperty(mgmt_str("os.name")); return v ? v : mgmt_str("Linux"); }
@@ -1392,8 +1392,8 @@ static int32_t pattr_get(int64_t o, const char *a, int64_t *out) {
       else if (!strcmp(a,"CurrentThreadCpuTimeSupported")) *out=mgmt_box_bool(1); else if (!strcmp(a,"ThreadCpuTimeEnabled")) *out=mgmt_box_bool(g_cpu_enabled);
       else if (!strcmp(a,"ObjectMonitorUsageSupported")) *out=mgmt_box_bool(0); else if (!strcmp(a,"SynchronizerUsageSupported")) *out=mgmt_box_bool(0); else return 0; return 1;
     case MGMT_CLASSLOADING:
-      if (!strcmp(a,"TotalLoadedClassCount")) *out=mgmt_box_long(jc_loaded_class_count()); else if (!strcmp(a,"LoadedClassCount")) *out=mgmt_box_int(jc_loaded_class_count());
-      else if (!strcmp(a,"UnloadedClassCount")) *out=mgmt_box_long(0); else if (!strcmp(a,"Verbose")) *out=mgmt_box_bool(g_cl_verbose); else return 0; return 1;
+      if (!strcmp(a,"TotalLoadedClassCount")) *out=mgmt_box_long(jc_total_loaded_class_count()); else if (!strcmp(a,"LoadedClassCount")) *out=mgmt_box_int(jc_loaded_class_count());
+      else if (!strcmp(a,"UnloadedClassCount")) *out=mgmt_box_long(jc_unloaded_class_count()); else if (!strcmp(a,"Verbose")) *out=mgmt_box_bool(g_cl_verbose); else return 0; return 1;
     case MGMT_OS:
       if (!strcmp(a,"Name")) *out=jc_mgmt_os_name(o); else if (!strcmp(a,"Arch")) *out=jc_mgmt_os_arch(o); else if (!strcmp(a,"Version")) *out=jc_mgmt_os_version(o);
       else if (!strcmp(a,"AvailableProcessors")) *out=mgmt_box_int(jc_mgmt_os_cpus(o)); else if (!strcmp(a,"SystemLoadAverage")) *out=mgmt_box_double(jc_mgmt_os_loadAverage(o)); else return 0; return 1;

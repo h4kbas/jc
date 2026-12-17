@@ -36,7 +36,17 @@ static jc_class *dynamic_class_for_name(const char *name) {
   return NULL;
 }
 
-int32_t jc_loaded_class_count(void) { return g_class_count; }
+int32_t jc_loaded_class_count(void) {
+  return g_class_count + jc_classloader_runtime_loaded_count();
+}
+
+int64_t jc_total_loaded_class_count(void) {
+  return (int64_t)g_class_count + jc_classloader_total_loaded_count();
+}
+
+int64_t jc_unloaded_class_count(void) {
+  return jc_classloader_unloaded_count();
+}
 
 jc_class *jc_class_for_name(const char *name) {
   for (int32_t i = 0; i < g_class_count; i++) {
@@ -77,6 +87,12 @@ jc_class *jc_intern_array_class(const char *name) {
     if (pname != NULL) comp = jc_class_for_name(pname);
   }
   if (comp == NULL) return NULL;
+  int64_t comp_loader = jc_class_effective_loader(comp);
+  int32_t per_loader = comp_loader != 0 && comp_loader != jc_classloader_getSystem();
+  if (per_loader) {
+    jc_class *existing = jc_class_lookup_runtime(comp_loader, name);
+    if (existing != NULL) return existing;
+  }
   jc_class *k = (jc_class *)GC_MALLOC(sizeof(jc_class));
   memset(k, 0, sizeof *k);
   size_t n = strlen(name);
@@ -88,14 +104,18 @@ jc_class *jc_intern_array_class(const char *name) {
   k->component = comp;
   k->super = jc_class_for_name("java/lang/Object");
   k->access_flags = 0x0411;
-  if (g_dyn_count == g_dyn_cap) {
-    int32_t nc = g_dyn_cap ? g_dyn_cap * 2 : 8;
-    jc_class **nd = (jc_class **)GC_MALLOC(sizeof(jc_class *) * (size_t)nc);
-    if (g_dyn_count > 0) memcpy(nd, g_dyn_classes, sizeof(jc_class *) * (size_t)g_dyn_count);
-    g_dyn_classes = nd;
-    g_dyn_cap = nc;
+  if (per_loader) {
+    jc_class_register_runtime(k, comp_loader);
+  } else {
+    if (g_dyn_count == g_dyn_cap) {
+      int32_t nc = g_dyn_cap ? g_dyn_cap * 2 : 8;
+      jc_class **nd = (jc_class **)GC_MALLOC(sizeof(jc_class *) * (size_t)nc);
+      if (g_dyn_count > 0) memcpy(nd, g_dyn_classes, sizeof(jc_class *) * (size_t)g_dyn_count);
+      g_dyn_classes = nd;
+      g_dyn_cap = nc;
+    }
+    g_dyn_classes[g_dyn_count++] = k;
   }
-  g_dyn_classes[g_dyn_count++] = k;
   return k;
 }
 
@@ -6604,12 +6624,11 @@ typedef struct jc_init_rec {
 } jc_init_rec;
 
 static pthread_mutex_t g_init_table_mu = PTHREAD_MUTEX_INITIALIZER;
-static jc_init_rec *g_init_recs;
 
 static jc_init_rec *init_rec_for(jc_class *k) {
+  jc_class_meta *meta = jc_class_meta_for(k, 1);
   pthread_mutex_lock(&g_init_table_mu);
-  jc_init_rec *rec = g_init_recs;
-  while (rec != NULL && rec->cls != k) rec = rec->next;
+  jc_init_rec *rec = meta != NULL ? (jc_init_rec *)meta->init_rec : NULL;
   if (rec == NULL) {
     rec = (jc_init_rec *)GC_MALLOC(sizeof(jc_init_rec));
     memset(rec, 0, sizeof *rec);
@@ -6617,8 +6636,8 @@ static jc_init_rec *init_rec_for(jc_class *k) {
     pthread_mutex_init(&rec->mu, NULL);
     pthread_cond_init(&rec->cv, NULL);
     rec->state = JC_INIT_UNINITIALIZED;
-    rec->next = g_init_recs;
-    g_init_recs = rec;
+    rec->next = NULL;
+    if (meta != NULL) meta->init_rec = rec;
   }
   pthread_mutex_unlock(&g_init_table_mu);
   return rec;

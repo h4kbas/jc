@@ -644,19 +644,17 @@ typedef struct sign_class_info {
 typedef struct code_source_state { int64_t location; int64_t certs; } code_source_state;
 typedef struct pd_state { int64_t code_source; } pd_state;
 
-static sign_class_info *g_sign_classes;
-
 static sign_class_info *sign_info_for(jc_class *cls, int32_t create) {
   if (cls == NULL) return NULL;
-  for (sign_class_info *si = g_sign_classes; si != NULL; si = si->next) {
-    if (si->cls == cls) return si;
+  jc_class_meta *meta = jc_class_meta_for(cls, create);
+  if (meta == NULL) return NULL;
+  sign_class_info *si = (sign_class_info *)meta->sign;
+  if (si == NULL && create) {
+    si = (sign_class_info *)GC_MALLOC(sizeof(sign_class_info));
+    memset(si, 0, sizeof *si);
+    si->cls = cls;
+    meta->sign = si;
   }
-  if (!create) return NULL;
-  sign_class_info *si = (sign_class_info *)GC_MALLOC(sizeof(sign_class_info));
-  memset(si, 0, sizeof *si);
-  si->cls = cls;
-  si->next = g_sign_classes;
-  g_sign_classes = si;
   return si;
 }
 

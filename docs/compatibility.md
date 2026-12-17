@@ -776,8 +776,10 @@ Runtime classes:
   `DefineClass` can only resolve a class already present in the compiled image;
   bytes for a class not compiled at build time or bytes differing from the
   compiled class throw `UnsupportedOperationException`. Per-loader copies still share compiled
-  method bodies, and class unloading/per-loader metadata lifetime are not
-  implemented. Signed-JAR verification checks manifest digests and extracts
+  method bodies; per-loader class copies, static slots, reflection metadata,
+  package/module bindings and signer metadata are released when the defining
+  loader is collected, and `ClassLoadingMXBean` reports unloaded classes.
+  Signed-JAR verification checks manifest digests and extracts
   signer certificates, but does not cryptographically validate the PKCS#7
   signature chain. Automatic modules and full modular boot-layer package graphs
   are not implemented. Generated proxies implement every
