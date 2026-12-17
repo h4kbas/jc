@@ -810,6 +810,9 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				}
 				if strings.HasPrefix(intr.Sym, "jc_ser_") {
 					w.serialization = true
+					if intr.Sym == "jc_ser_read_set_filter" || intr.Sym == "jc_ser_filter_set_global" {
+						addImpls("checkInput", "(Ljava/io/ObjectInputFilter$FilterInfo;)Ljava/io/ObjectInputFilter$Status;")
+					}
 				}
 				if isMethodHandleIntrinsic(intr.Sym) {
 					w.reflection = true
@@ -1025,6 +1028,9 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						}
 						if strings.HasPrefix(intr.Sym, "jc_ser_") {
 							w.serialization = true
+							if intr.Sym == "jc_ser_read_set_filter" || intr.Sym == "jc_ser_filter_set_global" {
+								addImpls("checkInput", "(Ljava/io/ObjectInputFilter$FilterInfo;)Ljava/io/ObjectInputFilter$Status;")
+							}
 						}
 						if isMethodHandleIntrinsic(intr.Sym) {
 							w.reflection = true
@@ -1755,6 +1761,10 @@ func (w *World) Reachable(entry *MethodInfo) error {
 			{"readExternal", "(Ljava/io/ObjectInput;)V"},
 			{"replaceObject", "(Ljava/lang/Object;)Ljava/lang/Object;"},
 			{"resolveObject", "(Ljava/lang/Object;)Ljava/lang/Object;"},
+			{"annotateClass", "(Ljava/lang/Class;)V"},
+			{"annotateProxyClass", "(Ljava/lang/Class;)V"},
+			{"resolveClass", "(Ljava/io/ObjectStreamClass;)Ljava/lang/Class;"},
+			{"resolveProxyClass", "([Ljava/lang/String;)Ljava/lang/Class;"},
 		}
 		for _, name := range w.Order {
 			ci := w.Classes[name]

@@ -34,7 +34,7 @@ fallback that makes 100% coverage achievable.
 | File/stdio I/O, `System.in`, `PrintWriter` | done (W3: `java.io.File`, streams, text/byte I/O, `FileDescriptor`, `Console`) |
 | Process API | done (W3: `ProcessBuilder` redirects/env/cwd, `Process` streams/wait/destroy signals, `ProcessHandle` info/parent/children/descendants/onExit, pipelines, `Runtime.exec`) |
 | Stream/reader breadth | done (W3: piped streams/readers/writers, pushback, `SequenceInputStream`, `LineNumberReader`, `StreamTokenizer`, filter streams, buffered/string/data complete APIs, `PrintStream`/`PrintWriter`/`Reader`/`Writer` complete surfaces) |
-| Object serialization | done (W3: `ObjectOutputStream`/`ObjectInputStream`, class descriptors and `ObjectStreamClass`/`ObjectStreamField`, explicit and computed default `serialVersionUID`, cycles/shared handles, arrays, enums, collections including serializable subclasses of built-ins, custom `writeObject`/`readObject`, `Externalizable`, `writeReplace`/`readResolve`, `replaceObject`/`resolveObject`, non-serializable superclass constructors, `readUnshared`; native jc stream format) |
+| Object serialization | done (W3 + wire compatibility: `ObjectOutputStream`/`ObjectInputStream`, standard HotSpot wire protocol 0xACED/5, class descriptors and `ObjectStreamClass`/`ObjectStreamField`, explicit and computed default `serialVersionUID`, cycles/shared handles, arrays, enums, classes, collections including serializable subclasses of built-ins, block-data framed custom `writeObject`/`readObject`, `PutField`/`writeFields`, `GetField`/`readFields`, `Externalizable`, `writeReplace`/`readResolve`, `replaceObject`/`resolveObject`, non-serializable superclass constructors, `readUnshared`, `annotateClass`/`resolveClass` and `readObjectNoData`, built-in wire forms for `UUID`, `Properties`/`Hashtable`, `TreeMap`/`TreeSet`, `EnumSet` proxies and `Collections` wrappers, `ObjectInputFilter` per-stream/global/pattern filters; interoperates with HotSpot wire streams) |
 | `Formatter` / `String.format` / `printf` | done (W4: complete conversions, indexes, flags/width/precision, `%t` date/time, BigInteger/BigDecimal, `Formattable`, locale-aware formatting, `Formatter` destinations) |
 | Collections breadth, `Optional`, text APIs | done (W4: list/map/set/deque views, `Collections` utilities, `TreeMap`/`TreeSet`/`LinkedList`/`ArrayDeque`, `String.split/matches/replaceAll/join`, `StringBuilder` editing, `Arrays.asList/toString/copyOf`, boxed compares) |
 | Remaining collections | done (W4: `BitSet`, `EnumMap`/`EnumSet`, `WeakHashMap` with GC-cleared weak keys, `IdentityHashMap` identity keys, `LinkedHashMap` access order + `removeEldestEntry`, `ArrayDeque` edge cases, unmodifiable/synchronized wrappers incl. sorted/navigable views) |
@@ -52,6 +52,7 @@ fallback that makes 100% coverage achievable.
 | Resources and `ServiceLoader` | done (W5/W3: classpath resources embedded at compile time, `getResourceAsStream`, `java.util.Properties`, `ServiceLoader` from `META-INF/services`) |
 | ClassLoader hierarchy and URL/jar loaders | done (W5: custom `ClassLoader` subclasses with parent delegation and overridable `loadClass`/`findClass`/resource methods, `defineClass` validation and duplicate detection, `URLClassLoader` over directories and jars, `Class.getResource`, cross-loader `getResource*`/`getResources`) |
 | Class loading semantics | done (W5: per-loader class identity and loader-scoped statics, parallel-capable loaders, package sealing, signed JAR digest/signer metadata, loader constraints, module layer loading) |
+| Class-file writer and dynamic code | done (W5: `internal/classfile` constant-pool/Code/StackMapTable writer; `MethodHandles.Lookup.defineClass`; runtime class-file parser and bytecode interpreter for ASM/ByteBuddy-generated classes, fields, branches, exceptions, reflection/method handles and lambdas) |
 | Concurrency primitives | done (W2 follow-up: `Executors` pools, `ExecutorService`/`Future`/`CountDownLatch`, complete `CompletableFuture`/`CompletionStage` combinators, timeouts, cancellation, delayed/custom executors, atomics, `ReentrantLock`/`ReadWriteLock`, `ThreadLocal`, `TimeUnit`, `ConcurrentHashMap`, `ConcurrentLinkedQueue`) |
 | Concurrency utilities | done (W2: `Phaser`, `Exchanger`, `LinkedTransferQueue`, `DelayQueue`, `ConcurrentSkipListMap`/`Set`, `CopyOnWriteArrayList`/`Set`, `ScheduledExecutorService`, `ExecutorCompletionService`) |
 | Networking (first slice) | done (W6: `Socket`/`ServerSocket` TCP, socket streams, timeouts, `InetAddress`, `URL`/`HttpURLConnection` HTTP/1.1 client with redirects, proxies, error streams and chunked/fixed streaming uploads) |
@@ -182,8 +183,8 @@ Exit: run the standard-library-heavy samples of the corpus (parsers, templating,
 
 - `Class.forName`, `ClassLoader` hierarchy, URL/jar loaders, resources, `ServiceLoader`.
 - `Method`/`Field`/`Constructor` access, annotations, `Proxy`, `InvocationHandler`.
-- `VarHandles` full semantics; `MethodHandles` `defineClass`/hidden classes and `unreflect*`.
-- A class-file writer; make ASM/ByteBuddy-generated code run (they need `MethodHandles.Lookup`, `defineClass`).
+- `VarHandles` full semantics; `MethodHandles` hidden classes and `unreflect*`.
+- Class-file writer and runtime interpreter for ASM/ByteBuddy-generated code are done; extend the dynamic bytecode subset as needed for remaining libraries.
 - `java.lang.instrument`.
 
 Exit: Spring-style dependency injection sample, JUnit 5 runner, dynamic proxy demo.

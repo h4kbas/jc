@@ -2652,6 +2652,41 @@ constructors, and computes array modifiers from component visibility.
 `TestCorpus/Nestmates` and `TestReflectionProtectedAccess` compare every
 line with HotSpot.
 
+## Class-file writer and dynamic code (W5)
+
+`internal/classfile/writer.go` provides a class-file writer with interned
+constant-pool entries, fields/ConstantValue, Code attributes, exception tables,
+bootstrap methods and StackMapTable generation (`FullFrame`/`SameFrame` and
+`StackMapTable` encoding); `TestClassWriterBuildsConstantPoolCodeAndStackMap`
+parses the emitted class back and checks its code and stack map. At runtime,
+`runtime/jc_dynamic.c` parses class files and executes their methods with a
+bytecode interpreter, builds vtables/itables compatible with compiled classes
+(using vtable slot metadata emitted with `jc build`), and exposes dynamic
+reflection metadata. `MethodHandles.Lookup.defineClass`, `ClassLoader.defineClass`,
+`Unsafe.defineClass` and JNI `DefineClass` can therefore define and run new
+classes, including javac/ASM/ByteBuddy-generated subclasses, interfaces, fields,
+static initializers, branches, exception handlers, string concatenation and
+lambdas.
+
+```
+$ ./build/jc build -cp main -main Main -o bin main
+$ ./bin gen/Gen.class
+name=Gen simple=Gen super=Base
+virt=42 label=gen41
+run 41
+twice=10
+div=5,-1
+greet=hi bob 41
+...
+```
+
+`TestDynamicClassWriterAndLookupDefineClass` exercises the Go writer, Lookup
+defineClass, StackMapTable frames and method handles; `TestDynamicJavacClassLookupAndInterpreter`
+compares runtime-defined classes compiled from Java 21 bytecode (subclassing a
+compiled base class, implementing an interface, static initializers, exception
+handling, invokedynamic string concat, lambdas and a custom class loader)
+against HotSpot.
+
 ## Reflection records, parameter names and type mirrors (W5)
 
 ```
@@ -2927,3 +2962,23 @@ temporal `%t` arguments, locale-aware CLDR digits/separators/month/weekday
 names (`de_DE`, `fr_FR`, `ar_SA`, `tr_TR`, ROOT and null locale), and
 `Formatter` appendable/file destinations with `out`/`locale`/`flush`/`close`
 and closed-state errors.
+
+## Object serialization wire compatibility and filters
+
+`TestSerializationWireInterop` writes standard Java serialization streams
+(magic `0xACED`, version 5) with jc and HotSpot and reads each stream with the
+other implementation, matching output for class descriptors and
+`serialVersionUID`, custom `writeObject`/`readObject` block data,
+`Externalizable`, `writeReplace`/`readResolve`, enums, primitive/object
+arrays, collections, `Date`, `BigInteger`/`BigDecimal`, primitives and
+modified-UTF strings. `TestSerializationClassEvolution` verifies compatible
+field evolution and `InvalidClassException` on `serialVersionUID` mismatch in
+both directions. `TestSerializationClassAnnotations` covers the
+`annotateClass`/`resolveClass` hooks used by RMI marshaling streams, and
+`TestSerializationFilters` checks per-stream `ObjectInputFilter`s, `FilterInfo`
+metadata, `Config.createFilter` limits/patterns, `Status`, and the one-time
+JVM-wide `Config.setSerialFilter`. `TestSerializationPutGetFields` compares
+`ObjectOutputStream.PutField`/`GetField` primitive and object overloads across
+both directions, and `TestSerializationJDKTypes` checks HotSpot interop for
+`UUID`, `Properties`, `TreeMap`/`TreeSet`, `EnumSet` proxies, and
+`Collections` singleton/unmodifiable/copies wrappers.

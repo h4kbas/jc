@@ -122,6 +122,10 @@ type World struct {
 	needsResources bool
 	// serialization is set when the program uses Object streams or descriptors.
 	serialization bool
+	// dynamicCode is set when the program can define classes from runtime
+	// bytecode; closed-world devirtualization and interface monomorphism must
+	// then stay conservative because runtime classes can add overrides.
+	dynamicCode bool
 	// ProxyClass is the generated class implementing every interface in the
 	// world, used by Proxy.newProxyInstance.
 	ProxyClass   *ClassInfo
@@ -219,6 +223,7 @@ var builtinReflectEnums = map[string]bool{
 	"java/nio/file/AccessMode":                    true,
 	"java/util/concurrent/TimeUnit":               true,
 	"java/util/Locale$Category":                   true,
+	"java/io/ObjectInputFilter$Status":            true,
 }
 
 // coreClasses are always present so the runtime can raise implicit exceptions.
@@ -751,6 +756,7 @@ func (w *World) Load(main string) error {
 	w.markSubclasses()
 	w.collectAnnotations()
 	w.ensureAnnotatedTypeClasses()
+	w.dynamicCode = w.usesUnsafeDefineClass() || w.usesClassLoading()
 	w.proxyUsed = w.usesProxy()
 	if w.proxyUsed {
 		w.buildProxyClass()
@@ -974,6 +980,9 @@ func (w *World) collectIndyInterfaces() {
 // implementation in the closed world.
 func (w *World) markMonomorphicInterfaces() {
 	w.ifaceMono = map[string]string{}
+	if w.dynamicCode {
+		return
+	}
 	impls := map[string]map[string]bool{}
 	// JMX and management callbacks can receive runtime-created listener/proxy
 	// objects, so keep their interface calls dynamic.
@@ -1216,6 +1225,9 @@ func (w *World) devirtualizable(ci *ClassInfo, mi *MethodInfo) bool {
 	if ci.CF.AccessFlags&classfile.AccFinal != 0 {
 		return true
 	}
+	if w.dynamicCode {
+		return false
+	}
 	return !w.subclasses[ci.Name]
 }
 
@@ -1236,7 +1248,10 @@ func (w *World) virtualTarget(ci *ClassInfo, name, desc string) *MethodInfo {
 	if target.Static || target.Abstract || target.M == nil || target.M.Code == nil || !w.IsReached(target.Sym) {
 		return nil
 	}
-	// Every concrete compiled subtype of ci must resolve to the same method.
+	if w.dynamicCode {
+		return nil
+	}
+	// Every concrete compiled subtype of ci must resolve to the same method
 	for _, cn := range w.Order {
 		c := w.Classes[cn]
 		if c == nil || c.IsIface || c.IsArray || !w.isSubclassOf(c, ci) {

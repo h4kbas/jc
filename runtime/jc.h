@@ -4,6 +4,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <setjmp.h>
 
 #include "jc_platform.h"
 #include "jc_abi.h"
@@ -741,6 +742,55 @@ int32_t jc_reflect_field_lookup(jc_class *cls, const char *name, int32_t supers,
                                 int32_t *out_static, int32_t *out_offset,
                                 int64_t *out_addr, const char **out_desc,
                                 int32_t *out_access);
+typedef struct jc_reflect_method {
+  const char *name;
+  const char *desc;
+  void *fn;
+  int32_t access;
+  int32_t pcount; /* arguments passed through the ABI, receiver included */
+  int32_t ctor;
+  int32_t _pad;
+  const char *const *param_names; /* MethodParameters names, or NULL */
+  const int32_t *param_access;    /* MethodParameters flags, or NULL */
+  int32_t param_count;
+  int32_t _pad2;
+  jc_class *const *exceptions;    /* Exceptions attribute types, or NULL */
+  int32_t exception_count;
+  int32_t _pad3;
+} jc_reflect_method;
+
+typedef struct jc_reflect_field {
+  const char *name;
+  const char *desc;
+  int64_t addr; /* static storage address, or 0 for instance fields */
+  int32_t offset;
+  int32_t access;
+} jc_reflect_field;
+
+typedef struct jc_reflect_class {
+  jc_class *cls;
+  const jc_reflect_method *methods;
+  int32_t mcount;
+  const jc_reflect_field *fields;
+  int32_t fcount;
+  void (*init)(void);
+} jc_reflect_class;
+
+typedef struct jc_vtable_meta {
+  jc_class *cls;
+  int32_t len;
+  int32_t _pad;
+  const char *const *names;
+  const char *const *descs;
+} jc_vtable_meta;
+
+typedef struct JcDynBuiltinCall {
+  int64_t args[16];
+  int32_t argc;
+  void *caller_cls;
+  void *owner_cls;
+} JcDynBuiltinCall;
+
 typedef struct jc_reflect_method_info {
   jc_class *declaring;
   void *fn;
@@ -1068,6 +1118,7 @@ int64_t jc_enummap_init_copy(int64_t o, int64_t other);
 int64_t jc_enummap_init_map(int64_t o, int64_t other);
 int64_t jc_enumset_allOf(int64_t cls);
 int64_t jc_enumset_noneOf(int64_t cls);
+int64_t jc_enumset_type(int64_t o);
 int64_t jc_enumset_of_1(int64_t e1);
 int64_t jc_enumset_of_2(int64_t e1, int64_t e2);
 int64_t jc_enumset_of_3(int64_t e1, int64_t e2, int64_t e3);
@@ -1463,6 +1514,17 @@ int64_t jc_throwable_fillInStackTraceVirtual(int64_t obj);
 void jc_print_stack_trace(int64_t obj);
 
 /* setjmp based handler frames, driven by generated code */
+typedef struct jc_frame {
+  jmp_buf env;
+  struct jc_frame *prev;
+  int32_t pc;
+  int32_t line;
+  int32_t armed; /* a setjmp target exists for this frame */
+  const char *cls;
+  const char *method;
+  const char *file;
+} jc_frame;
+
 void *jc_frame_push(void);
 void jc_frame_arm(void);
 void jc_frame_meta(const char *cls, const char *method);
@@ -4239,6 +4301,46 @@ void jc_ser_write_close(int64_t o);
 void jc_ser_write_reset(int64_t o);
 void jc_ser_write_protocol(int64_t o, int32_t version);
 int32_t jc_ser_write_replace_enable(int64_t o, int32_t enable);
+int64_t jc_ser_write_putFields(int64_t o);
+void jc_ser_write_writeFields(int64_t o);
+void jc_ser_putfield_put_bool(int64_t o, int64_t name, int32_t v);
+void jc_ser_putfield_put_byte(int64_t o, int64_t name, int32_t v);
+void jc_ser_putfield_put_char(int64_t o, int64_t name, int32_t v);
+void jc_ser_putfield_put_short(int64_t o, int64_t name, int32_t v);
+void jc_ser_putfield_put_int(int64_t o, int64_t name, int32_t v);
+void jc_ser_putfield_put_long(int64_t o, int64_t name, int64_t v);
+void jc_ser_putfield_put_float(int64_t o, int64_t name, int64_t bits);
+void jc_ser_putfield_put_double(int64_t o, int64_t name, int64_t bits);
+void jc_ser_putfield_put_obj(int64_t o, int64_t name, int64_t v);
+void jc_ser_putfield_write(int64_t o, int64_t out);
+int64_t jc_ser_read_readFields(int64_t o);
+int32_t jc_ser_getfield_defaulted(int64_t o, int64_t name);
+int64_t jc_ser_getfield_getObjectStreamClass(int64_t o);
+int32_t jc_ser_getfield_get_bool(int64_t o, int64_t name, int32_t def);
+int32_t jc_ser_getfield_get_byte(int64_t o, int64_t name, int32_t def);
+int32_t jc_ser_getfield_get_char(int64_t o, int64_t name, int32_t def);
+int32_t jc_ser_getfield_get_short(int64_t o, int64_t name, int32_t def);
+int32_t jc_ser_getfield_get_int(int64_t o, int64_t name, int32_t def);
+int64_t jc_ser_getfield_get_long(int64_t o, int64_t name, int64_t def);
+int64_t jc_ser_getfield_get_float(int64_t o, int64_t name, int64_t def_bits);
+int64_t jc_ser_getfield_get_double(int64_t o, int64_t name, int64_t def_bits);
+int64_t jc_ser_getfield_get_obj(int64_t o, int64_t name, int64_t def);
+void jc_ser_read_set_filter(int64_t o, int64_t filter);
+int64_t jc_ser_read_get_filter(int64_t o);
+int64_t jc_ser_filter_get_global(void);
+void jc_ser_filter_set_global(int64_t filter);
+int64_t jc_ser_filter_create(int64_t s);
+int64_t jc_ser_filter_info_serialClass(int64_t o);
+int64_t jc_ser_filter_info_arrayLength(int64_t o);
+int64_t jc_ser_filter_info_depth(int64_t o);
+int64_t jc_ser_filter_info_references(int64_t o);
+int64_t jc_ser_filter_info_streamBytes(int64_t o);
+int64_t jc_ser_filter_status(int32_t idx);
+int64_t jc_ser_filter_status_values(void);
+int64_t jc_ser_filter_status_valueOf(int64_t s);
+int64_t jc_ser_filter_impl_checkInput(int64_t f, int64_t info);
+int64_t jc_ser_read_resolveClass_default(int64_t o, int64_t osc);
+void jc_ser_write_annotateClass_default(int64_t o, int64_t cls);
 
 void jc_ser_read_init(int64_t o, int64_t in);
 void jc_ser_read_init_null(int64_t o);
@@ -5945,4 +6047,22 @@ int64_t jc_callsite_set_target(int64_t site, int64_t target);
 int64_t jc_callsite_dynamic_invoker(int64_t site);
 void jc_callsite_sync_all(int64_t sites);
 int64_t jc_invoke_object_toString(int64_t o);
+
+/* Runtime class-file parsing, definition and bytecode interpretation. */
+void jc_register_vtable_meta(const jc_vtable_meta *classes, int32_t count);
+int32_t jc_dynamic_is_class_ptr(int64_t p);
+int32_t jc_dynamic_is_class(jc_class *k);
+jc_class *jc_dynamic_class_for_name(const char *name);
+const jc_reflect_class *jc_dynamic_reflect_meta(jc_class *k);
+void jc_dynamic_before_init(jc_class *k);
+jc_class *jc_dynamic_define_from_bytes(int64_t loader, int64_t name, int64_t bytes,
+                                       int32_t off, int32_t len);
+int64_t jc_mh_lookup_define_class(int64_t lookup, int64_t bytes);
+int32_t jc_dyn_builtin_invoke(const char *owner, const char *name, const char *desc,
+                              int32_t mode, JcDynBuiltinCall *c, int64_t *out);
+int64_t jc_dyn_trampoline_dispatch(int32_t slot, int64_t a0, int64_t a1, int64_t a2,
+                                   int64_t a3, int64_t a4, int64_t a5, int64_t a6, int64_t a7);
+jc_class *jc_classloader_find_loaded_by_name(int64_t loader, const char *name);
+void jc_classloader_record_dynamic(int64_t loader, jc_class *k);
+void jc_classloader_bind_dynamic(jc_class *k, int64_t loader);
 #endif

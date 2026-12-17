@@ -55,7 +55,8 @@ jc_class *jc_class_for_name(const char *name) {
   for (int32_t i = 0; i < g_class_count; i++) {
     if (strcmp(g_classes[i]->name, name) == 0) return g_classes[i];
   }
-  return dynamic_class_for_name(name);
+  if (dynamic_class_for_name(name) != NULL) return dynamic_class_for_name(name);
+  return jc_dynamic_class_for_name(name);
 }
 
 jc_class *jc_intern_array_class(const char *name) {
@@ -127,7 +128,7 @@ int32_t jc_is_class_ptr(int64_t p) {
   for (int32_t i = 0; i < g_class_count; i++) {
     if ((int64_t)(intptr_t)g_classes[i] == p) return 1;
   }
-  if (jc_is_runtime_class_ptr(p)) return 1;
+  if (jc_is_runtime_class_ptr(p) || jc_dynamic_is_class_ptr(p)) return 1;
   for (int32_t i = 0; i < g_dyn_count; i++) {
     if ((int64_t)(intptr_t)g_dyn_classes[i] == p) return 1;
   }
@@ -225,17 +226,6 @@ static void bind_builtins(void) {
 }
 
 /* ---------------------------------------------------------------- frames */
-
-typedef struct jc_frame {
-  jmp_buf env;
-  struct jc_frame *prev;
-  int32_t pc;
-  int32_t line;
-  int32_t armed; /* a setjmp target exists for this frame */
-  const char *cls;
-  const char *method;
-  const char *file;
-} jc_frame;
 
 static JC_THREAD_LOCAL jc_frame *g_frames;
 static JC_THREAD_LOCAL int64_t g_pending;
@@ -1634,6 +1624,19 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
 
   if (!k || !iface) return NULL;
   const char *in = iface->name;
+  if (strcmp(in, "java/io/ObjectInputFilter$FilterInfo") == 0 &&
+      strcmp(k->name, "jc/SerFilterInfo") == 0) {
+    if (strcmp(name, "serialClass") == 0) return (void *)jc_ser_filter_info_serialClass;
+    if (strcmp(name, "arrayLength") == 0) return (void *)jc_ser_filter_info_arrayLength;
+    if (strcmp(name, "depth") == 0) return (void *)jc_ser_filter_info_depth;
+    if (strcmp(name, "references") == 0) return (void *)jc_ser_filter_info_references;
+    if (strcmp(name, "streamBytes") == 0) return (void *)jc_ser_filter_info_streamBytes;
+  }
+  if (strcmp(in, "java/io/ObjectInputFilter") == 0 &&
+      strcmp(k->name, "jc/SerFilterImpl") == 0 &&
+      strcmp(name, "checkInput") == 0) {
+    return (void *)jc_ser_filter_impl_checkInput;
+  }
   if (strcmp(k->name, "jc/KeyManagerImpl") == 0 &&
       (strcmp(in, "javax/net/ssl/X509KeyManager") == 0 || strcmp(in, "javax/net/ssl/KeyManager") == 0)) {
     if (strcmp(name, "getCertificateChain") == 0) return (void *)jc_keymgr_getCertificateChain;
@@ -1918,7 +1921,9 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
 }
 
 void *jc_itab_lookup_opt(jc_class *k, jc_class *iface, const char *name, const char *desc) {
+  int32_t has_dynamic = 0;
   for (jc_class *c = k; c; c = c->super) {
+    if (jc_dynamic_is_class(c)) has_dynamic = 1;
     for (int32_t i = 0; i < c->iface_count; i++) {
       jc_iface_map *m = &c->ifaces[i];
       if (m->iface != iface && strcmp(m->iface->name, iface->name) != 0) continue;
@@ -1928,6 +1933,11 @@ void *jc_itab_lookup_opt(jc_class *k, jc_class *iface, const char *name, const c
         }
       }
     }
+  }
+  if (has_dynamic) {
+    jc_reflect_method_info info;
+    if (jc_reflect_lookup_method(k, name, desc, 1, 0, &info) && info.fn != NULL)
+      return info.fn;
   }
   return builtin_iface_lookup(k, iface, name, desc);
 }
@@ -5069,7 +5079,8 @@ static jc_class *registered_class_object(int64_t o) {
   for (int32_t i = 0; i < g_class_count; i++) {
     if ((int64_t)(intptr_t)g_classes[i] == o) return g_classes[i];
   }
-  if (o != 0 && jc_is_runtime_class_ptr(o)) return (jc_class *)(intptr_t)o;
+  if (o != 0 && (jc_is_runtime_class_ptr(o) || jc_dynamic_is_class_ptr(o)))
+    return (jc_class *)(intptr_t)o;
   for (int32_t i = 0; i < g_dyn_count; i++) {
     if ((int64_t)(intptr_t)g_dyn_classes[i] == o) return g_dyn_classes[i];
   }
@@ -6983,6 +6994,7 @@ static int64_t wrap_class_init_error(int64_t exc) {
 void jc_ensure_class(jc_class *k) {
   if (k == NULL) return;
   k = jc_class_resolve_active(k);
+  if (jc_dynamic_is_class(k)) jc_dynamic_before_init(k);
   if (k->init == NULL) return;
   jc_init_rec *rec = init_rec_for(k);
   pthread_mutex_lock(&rec->mu);
@@ -13985,6 +13997,10 @@ static jc_class *enumset_key_class(int64_t s) {
   if (it == NULL) return NULL;
   jc_map *m = (jc_map *)(intptr_t)it->owner;
   return (jc_class *)(intptr_t)m->aux;
+}
+
+int64_t jc_enumset_type(int64_t o) {
+  return (int64_t)(intptr_t)enumset_key_class(o);
 }
 
 static int64_t enumset_for_class(jc_class *kc) {

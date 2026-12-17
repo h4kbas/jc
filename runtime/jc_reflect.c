@@ -7,39 +7,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct jc_reflect_method {
-  const char *name;
-  const char *desc;
-  void *fn;
-  int32_t access;
-  int32_t pcount; /* arguments passed through the ABI, receiver included */
-  int32_t ctor;
-  int32_t _pad;
-  const char *const *param_names; /* MethodParameters names, or NULL */
-  const int32_t *param_access;    /* MethodParameters flags, or NULL */
-  int32_t param_count;
-  int32_t _pad2;
-  jc_class *const *exceptions;    /* Exceptions attribute types, or NULL */
-  int32_t exception_count;
-  int32_t _pad3;
-} jc_reflect_method;
-
-typedef struct jc_reflect_field {
-  const char *name;
-  const char *desc;
-  int64_t addr; /* static storage address, or 0 for instance fields */
-  int32_t offset;
-  int32_t access;
-} jc_reflect_field;
-
-typedef struct jc_reflect_class {
-  jc_class *cls;
-  const jc_reflect_method *methods;
-  int32_t mcount;
-  const jc_reflect_field *fields;
-  int32_t fcount;
-  void (*init)(void);
-} jc_reflect_class;
 
 static const jc_reflect_class *g_classes;
 static int32_t g_count;
@@ -133,7 +100,7 @@ static const jc_reflect_class *find_class(jc_class *k) {
   for (int32_t i = 0; i < g_count; i++) {
     if (g_classes[i].cls == canon) return &g_classes[i];
   }
-  return NULL;
+  return jc_dynamic_reflect_meta(k != NULL ? k : canon);
 }
 
 /* jc_reflect_call_close invokes a compiled close()V override on obj, walking
@@ -1145,6 +1112,7 @@ enum {
   JC_BE_FS,
   JC_BE_TIMEUNIT,
   JC_BE_LOCALE_CATEGORY,
+  JC_BE_SER_STATUS,
 };
 
 static const char *const jc_be_retention_names[] = {"SOURCE", "CLASS", "RUNTIME"};
@@ -1194,6 +1162,7 @@ static const char *const jc_be_timeunit_names[] = {
   "NANOSECONDS", "MICROSECONDS", "MILLISECONDS", "SECONDS", "MINUTES", "HOURS", "DAYS"
 };
 static const char *const jc_be_locale_category_names[] = {"DISPLAY", "FORMAT"};
+static const char *const jc_be_ser_status_names[] = {"UNDECIDED", "ALLOWED", "REJECTED"};
 
 static const jc_builtin_enum_def jc_builtin_enums[] = {
   {"java/lang/annotation/RetentionPolicy", 3, jc_be_retention_names, JC_BE_ANNO0, 0},
@@ -1212,6 +1181,7 @@ static const jc_builtin_enum_def jc_builtin_enums[] = {
   {"java/nio/file/AccessMode", 3, jc_be_accessmode_names, JC_BE_FS, 28},
   {"java/util/concurrent/TimeUnit", 7, jc_be_timeunit_names, JC_BE_TIMEUNIT, 0},
   {"java/util/Locale$Category", 2, jc_be_locale_category_names, JC_BE_LOCALE_CATEGORY, 0},
+  {"java/io/ObjectInputFilter$Status", 3, jc_be_ser_status_names, JC_BE_SER_STATUS, 0},
 };
 
 static const jc_builtin_enum_def *jc_builtin_enum_lookup(const char *name) {
@@ -1248,6 +1218,7 @@ int64_t jc_builtin_enum_constant(const char *name, int32_t index) {
     case JC_BE_FS: return jc_fs_enum(d->base + index);
     case JC_BE_TIMEUNIT: return jc_timeunit_of(index);
     case JC_BE_LOCALE_CATEGORY: return jc_locale_category(index);
+    case JC_BE_SER_STATUS: return jc_ser_filter_status(index);
   }
   return 0;
 }
