@@ -338,6 +338,30 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 	if strings.HasPrefix(kind, "lit_") {
 		return kind[4:], nil
 	}
+	if strings.HasPrefix(kind, "stdloc_") {
+		return l.callRet("i64", "jc_tool_stdloc_const", llvm.Arg{Type: "i32", Val: kind[7:]}), nil
+	}
+	if strings.HasPrefix(kind, "jfo_kind_") {
+		return l.callRet("i64", "jc_tool_jfo_kind_const", llvm.Arg{Type: "i32", Val: kind[9:]}), nil
+	}
+	if strings.HasPrefix(kind, "diag_kind_") {
+		return l.callRet("i64", "jc_tool_diag_kind_const", llvm.Arg{Type: "i32", Val: kind[10:]}), nil
+	}
+	if strings.HasPrefix(kind, "srcver_") {
+		return l.callRet("i64", "jc_sourceversion_const", llvm.Arg{Type: "i32", Val: kind[7:]}), nil
+	}
+	if strings.HasPrefix(kind, "modifier_") {
+		return l.callRet("i64", "jc_tool_modifier_const", llvm.Arg{Type: "i32", Val: kind[9:]}), nil
+	}
+	if strings.HasPrefix(kind, "nesting_") {
+		return l.callRet("i64", "jc_tool_nesting_const", llvm.Arg{Type: "i32", Val: kind[8:]}), nil
+	}
+	if strings.HasPrefix(kind, "elemkind_") {
+		return l.callRet("i64", "jc_model_elemkind_const", llvm.Arg{Type: "i32", Val: kind[9:]}), nil
+	}
+	if strings.HasPrefix(kind, "typekind_") {
+		return l.callRet("i64", "jc_model_typekind_const", llvm.Arg{Type: "i32", Val: kind[9:]}), nil
+	}
 	if strings.HasPrefix(kind, "xml_str_") {
 		return l.callRet("i64", "jc_xml_const_string", llvm.Arg{Type: "i32", Val: kind[8:]}), nil
 	}

@@ -281,6 +281,60 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		w.mustClass("jc/EntryEnum")
 	}
 
+	hookToolIntrinsic := func(sym string) {
+		if !strings.HasPrefix(sym, "jc_tool_") && !strings.HasPrefix(sym, "jc_sourceversion_") {
+			return
+		}
+		for _, sig := range [][2]string{
+			{"report", "(Ljavax/tools/Diagnostic;)V"},
+			{"getCharContent", "(Z)Ljava/lang/CharSequence;"},
+			{"openInputStream", "()Ljava/io/InputStream;"},
+			{"openOutputStream", "()Ljava/io/OutputStream;"},
+			{"openReader", "(Z)Ljava/io/Reader;"},
+			{"openWriter", "()Ljava/io/Writer;"},
+			{"getName", "()Ljava/lang/String;"},
+			{"toUri", "()Ljava/net/URI;"},
+			{"getKind", "()Ljavax/tools/JavaFileObject$Kind;"},
+			{"isNameCompatible", "(Ljava/lang/String;Ljavax/tools/JavaFileObject$Kind;)Z"},
+			{"getLastModified", "()J"},
+			{"delete", "()Z"},
+			{"getNestingKind", "()Ljavax/lang/model/element/NestingKind;"},
+			{"getAccessLevel", "()Ljavax/lang/model/element/Modifier;"},
+			{"getJavaFileForOutput", "(Ljavax/tools/JavaFileManager$Location;Ljava/lang/String;Ljavax/tools/JavaFileObject$Kind;Ljavax/tools/FileObject;)Ljavax/tools/JavaFileObject;"},
+			{"getFileForOutput", "(Ljavax/tools/JavaFileManager$Location;Ljava/lang/String;Ljava/lang/String;Ljavax/tools/FileObject;)Ljavax/tools/FileObject;"},
+			{"getJavaFileForInput", "(Ljavax/tools/JavaFileManager$Location;Ljava/lang/String;Ljavax/tools/JavaFileObject$Kind;)Ljavax/tools/JavaFileObject;"},
+			{"getFileForInput", "(Ljavax/tools/JavaFileManager$Location;Ljava/lang/String;Ljava/lang/String;)Ljavax/tools/FileObject;"},
+			{"list", "(Ljavax/tools/JavaFileManager$Location;Ljava/lang/String;Ljava/util/Set;Z)Ljava/lang/Iterable;"},
+			{"inferBinaryName", "(Ljavax/tools/JavaFileManager$Location;Ljavax/tools/JavaFileObject;)Ljava/lang/String;"},
+			{"isSameFile", "(Ljavax/tools/FileObject;Ljavax/tools/FileObject;)Z"},
+			{"handleOption", "(Ljava/lang/String;Ljava/util/Iterator;)Z"},
+			{"hasLocation", "(Ljavax/tools/JavaFileManager$Location;)Z"},
+			{"flush", "()V"},
+			{"close", "()V"},
+			{"getLocation", "(Ljavax/tools/JavaFileManager$Location;)Ljava/lang/Iterable;"},
+			{"setLocation", "(Ljavax/tools/JavaFileManager$Location;Ljava/lang/Iterable;)V"},
+			{"getJavaFileObjectsFromFiles", "(Ljava/lang/Iterable;)Ljava/lang/Iterable;"},
+			{"getJavaFileObjects", "([Ljava/io/File;)Ljava/lang/Iterable;"},
+			{"getJavaFileObjectsFromStrings", "(Ljava/lang/Iterable;)Ljava/lang/Iterable;"},
+			{"getJavaFileObjects", "([Ljava/lang/String;)Ljava/lang/Iterable;"},
+			{"getJavaFileObjectsFromPaths", "(Ljava/util/Collection;)Ljava/lang/Iterable;"},
+			{"getLocationAsPaths", "(Ljavax/tools/JavaFileManager$Location;)Ljava/lang/Iterable;"},
+			{"write", "([B)V"},
+			{"write", "([BII)V"},
+			{"write", "(I)V"},
+			{"write", "(Ljava/lang/String;)V"},
+			{"write", "([CII)V"},
+			{"getSupportedAnnotationTypes", "()Ljava/util/Set;"},
+			{"getSupportedSourceVersion", "()Ljavax/lang/model/SourceVersion;"},
+			{"getSupportedOptions", "()Ljava/util/Set;"},
+			{"init", "(Ljavax/annotation/processing/ProcessingEnvironment;)V"},
+			{"process", "(Ljava/util/Set;Ljavax/annotation/processing/RoundEnvironment;)Z"},
+		} {
+			addImpls(sig[0], sig[1])
+		}
+		w.reflection = true
+	}
+
 	hookLoggingIntrinsic := func(sym string) {
 		if !strings.HasPrefix(sym, "jc_logger_") &&
 			!strings.HasPrefix(sym, "jc_logmanager_") &&
@@ -371,6 +425,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				hookXmlIntrinsic(intr.Sym)
 				hookClassLoaderIntrinsic(intr.Sym)
 				hookLoggingIntrinsic(intr.Sym)
+				hookToolIntrinsic(intr.Sym)
 				if strings.HasPrefix(intr.Sym, "jc_reflect_") ||
 					strings.HasPrefix(intr.Sym, "jc_class_getAnnotation") ||
 					strings.HasPrefix(intr.Sym, "jc_class_getAnnotated") ||
@@ -546,6 +601,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							needEnumInit = true
 						}
 						hookLoggingIntrinsic(intr.Sym)
+						hookToolIntrinsic(intr.Sym)
 						if strings.HasPrefix(intr.Sym, "jc_reflect_") {
 							w.reflection = true
 						}
@@ -1151,6 +1207,12 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						if kind == "str_case_insensitive_order" {
 							w.mustClass("jc/CaseInsensitiveComparator")
 							w.mustClass("java/util/Comparator")
+						}
+						if strings.HasPrefix(kind, "stdloc_") || strings.HasPrefix(kind, "jfo_kind_") ||
+							strings.HasPrefix(kind, "diag_kind_") || strings.HasPrefix(kind, "srcver_") ||
+							strings.HasPrefix(kind, "modifier_") || strings.HasPrefix(kind, "nesting_") ||
+							strings.HasPrefix(kind, "elemkind_") || strings.HasPrefix(kind, "typekind_") {
+							w.mustClass(owner)
 						}
 						switch {
 						case strings.HasPrefix(kind, "bigint_"):

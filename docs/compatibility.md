@@ -34,6 +34,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/DateText.java` | 1 class | Java 8 | exact stdout | `Date`, `SimpleDateFormat` (format/parse, UTC/local), `DecimalFormat`, `NumberFormat`, Formatter `%t` |
 | `testdata/corpus/JavaTime.java` | 1 class | Java 8 | exact stdout | `LocalDate`/`LocalTime`/`LocalDateTime`/`Instant`/`Duration`, `Month`/`DayOfWeek`, `DateTimeFormatter` |
 | `testdata/corpus/LoggingFull.java` | 9 classes | Java 17 | exact stdout | `java.util.logging`: `LogManager` properties, logger hierarchy, levels, custom handlers/formatters/filters, console/file/socket/memory handlers, `SimpleFormatter`/`XMLFormatter`, `LoggingMXBean` |
+| `testdata/corpus/JavaCompilerTools.java` | 12 classes | Java 17 | exact stdout | `javax.tools` compiler/file manager/file objects/diagnostics, `SourceVersion`, `Processor`/`AbstractProcessor` metadata, host-javac compilation and annotation processing, `javac Main.compile` |
 | `testdata/corpus/ReflectionBasics.java` | 2 classes | Java 8 | exact stdout | `Class.forName`, method/field/constructor lookup and invocation, field get/set, `Modifier`, static init |
 | `testdata/corpus/Resources.java` | 1 class + `app.properties` | Java 8 | exact stdout | `getResourceAsStream`, `Properties.load`, escapes/continuations, `stringPropertyNames` |
 | `testdata/corpus/Services.java` | 3 classes + service file | Java 8 | exact stdout | `ServiceLoader` discovery and instantiation from `META-INF/services` |
@@ -595,6 +596,20 @@ Runtime classes:
   one-shot/fixed-rate/fixed-delay scheduling, cancellation, termination and
   completion-order draining; range views of concurrent sorted maps are
   snapshots
+- `java.compiler` / `javax.tools`: `ToolProvider` system
+  `JavaCompiler`/`DocumentationTool`, `JavaCompiler.run`/`getTask` and
+  `Main.compile`, `StandardJavaFileManager` locations,
+  `getJavaFileObjects*`/`setLocation`/`getLocation` and open/list operations,
+  custom `JavaFileObject`/`SimpleJavaFileObject`/`Forwarding*` wrappers and
+  `JavaFileManager` output capture, `Diagnostic`/`DiagnosticCollector`/
+  `DiagnosticListener` diagnostics, `JavaFileObject.Kind`/
+  `StandardLocation`/`Diagnostic.Kind`, and `SourceVersion`. Actual
+  compilation and annotation processing delegate to the host `javac`, which
+  runs processors supplied through `-processor`/`-processorpath` and
+  `-s` options; `javax.annotation.processing.Processor`/
+  `AbstractProcessor` annotations and `SupportedAnnotationTypes`/
+  `SupportedOptions`/`SupportedSourceVersion` metadata are supported in
+  native code too.
 - Classpath resources: `Class.getResourceAsStream`/`getResource` (absolute or
   package-relative), `ClassLoader.getSystemClassLoader()` +
   `getResourceAsStream`/`getResource`/`getResources`, custom loader resource
@@ -707,6 +722,12 @@ Runtime classes:
   with `ZipException` (there is no password API in the standard library);
   `Deflater` supports stored/fixed/dynamic-Huffman output with levels,
   strategies and preset dictionaries, and zip64 counts/offsets are handled
+- `java.compiler`: native `Processor` instances passed to
+  `CompilationTask.setProcessors` are not executed in-process (pass compiled
+  processors through `-processorpath`/`-processor` instead); the
+  `javax.lang.model` element/type mirrors are lightweight stubs outside the
+  host `javac` processing run, and `DocumentationTool` delegates through the
+  javac wrapper rather than running javadoc
 - `java.lang.ref.Cleaner` is absent; soft references are treated like weak
   references and cleared promptly
 - `java.util` beyond the classes above: stream short-circuit laziness with

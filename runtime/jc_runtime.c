@@ -4644,6 +4644,27 @@ int64_t jc_obj_toString(int64_t o) {
   if (g_string && obj->klass == g_string) return o;
   if (is_boxed(obj->klass)) return box_to_string(obj);
   if (strcmp(obj->klass->name, "java/time/temporal/ChronoUnit") == 0) return jc_chronounit_toString(o);
+  if (strcmp(obj->klass->name, "jc/NameImpl") == 0 ||
+      strcmp(obj->klass->name, "jc/TypeMirrorImpl") == 0 ||
+      strcmp(obj->klass->name, "jc/CompletionImpl") == 0) {
+    int64_t s = *(int64_t *)((char *)(intptr_t)o + 8);
+    if (s) return s;
+    return jc_string_from_utf8("", 0);
+  }
+  if (strcmp(obj->klass->name, "jc/ElementImpl") == 0) {
+    int64_t s = *(int64_t *)((char *)(intptr_t)o + 16);
+    if (!s) s = *(int64_t *)((char *)(intptr_t)o + 8);
+    if (s) return s;
+    return jc_string_from_utf8("", 0);
+  }
+  if (strcmp(obj->klass->name, "javax/lang/model/element/Modifier") == 0) {
+    static const char *mnames[] = {"public", "protected", "private", "abstract",
+      "static", "final", "transient", "volatile", "synchronized", "native",
+      "strictfp", "default", "sealed", "non-sealed"};
+    int32_t ord = jc_enum_ordinal(o);
+    const char *s = (ord >= 0 && ord < 14) ? mnames[ord] : "";
+    return jc_string_from_utf8(s, (int32_t)strlen(s));
+  }
   if (strcmp(obj->klass->name, "java/lang/management/MemoryType") == 0) return jc_mgmt_memory_type_toString(o);
   if (strcmp(obj->klass->name, "javax/management/ObjectName") == 0) return jc_jmx_objname_toString(o);
   if (strcmp(obj->klass->name, "javax/management/ObjectInstance") == 0) return jc_jmx_objectinstance_toString(o);
@@ -4691,8 +4712,10 @@ int64_t jc_obj_toString(int64_t o) {
       strcmp(obj->klass->name, "java/util/IdentityHashMap") == 0 ||
       strcmp(obj->klass->name, "java/util/WeakHashMap") == 0 ||
       strcmp(obj->klass->name, "java/util/EnumMap") == 0) return jc_map_to_string(o);
-  if (strcmp(obj->klass->name, "java/util/Set") == 0 || strcmp(obj->klass->name, "java/util/EnumSet") == 0 ||
-      strcmp(obj->klass->name, "java/util/HashSet") == 0 || strcmp(obj->klass->name, "java/util/LinkedHashSet") == 0) return jc_set_to_string(o);
+  if (strcmp(obj->klass->name, "java/util/Set") == 0 ||
+      strcmp(obj->klass->name, "java/util/HashSet") == 0 ||
+      strcmp(obj->klass->name, "java/util/LinkedHashSet") == 0 ||
+      strcmp(obj->klass->name, "java/util/EnumSet") == 0) return jc_set_to_string(o);
   if (strcmp(obj->klass->name, "java/util/TreeMap") == 0) return jc_map_to_string(o);
   if (strcmp(obj->klass->name, "java/util/TreeSet") == 0) return jc_treeset_to_string(o);
   if (strcmp(obj->klass->name, "java/util/BitSet") == 0) return jc_bitset_toString(o);
