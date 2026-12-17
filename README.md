@@ -259,6 +259,20 @@ Implemented as runtime intrinsics today:
   `KeyGenerator`, `KeyStore` (JKS and PKCS#12), `CertificateFactory` and
   `X509Certificate`/`X500Principal`, and the `java.security.Security`/
   `Provider` API
+- Legacy security and JAAS: `SecurityManager` and `AccessController`
+  (`doPrivileged`, privileged exception wrapping, access contexts and stack
+  permission checks), `Policy` (custom providers and `implies`), permissions
+  and custom `PermissionCollection`s (`BasicPermission`, `RuntimePermission`,
+  `SecurityPermission`, `AllPermission`, `Permissions`, property/file/socket
+  permissions), `ProtectionDomain`/`CodeSource`/`CodeSigner`, signed JAR
+  verification (SF/manifest digests and PKCS#7 RSA/ECDSA signer signatures),
+  `Subject` (`doAs`, `callAs`, `runAs`, credentials/principals), JAAS
+  `LoginContext`/`Configuration`/`LoginModule` and standard callbacks;
+  `javax.security.sasl` PLAIN/CRAM-MD5/ANONYMOUS/EXTERNAL clients and CRAM-MD5
+  server plus Kerberos `KerberosPrincipal`/`KerberosKey`/`KerberosTicket` and
+  GSS `Oid`/`GSSName`/`GSSManager`/context scaffolding. GSSAPI/Kerberos token
+  exchange and GSS message wrapping require a Kerberos deployment and are not
+  implemented natively.
 - `java.util.concurrent` subset: atomics, `ReentrantLock`/`ReadWriteLock`,
   `Semaphore`, `CyclicBarrier`, `Condition`, `ArrayBlockingQueue`/
   `LinkedBlockingQueue`, `LinkedBlockingDeque`, `PriorityBlockingQueue`,

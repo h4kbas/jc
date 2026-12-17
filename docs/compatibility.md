@@ -101,6 +101,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/ScannerBasics.java` | 1 class | Java 8 | exact stdout | `Scanner` over strings/files, custom delimiter, typed tokens |
 | `testdata/corpus/ProxyBasics.java` | 5 classes | Java 8 | exact stdout | `Proxy.newProxyInstance`, `InvocationHandler`, argument boxing, `isProxyClass`, `getInvocationHandler` |
 | `testdata/corpus/SecurityCrypto.java` | 1 class + fixture cert/keystores | Java 8 | exact stdout | JCA digests, MAC, AES/RSA/EC ciphers and signatures, JKS/PKCS#12 keystores, X.509 certificates and providers |
+| `testdata/corpus/SecurityRuntime.java` | 10 classes | Java 8 | exact stdout | permissions/collections, ProtectionDomain/CodeSource, Policy/AccessController/doPrivileged, Subject/callbacks, LoginContext, SASL, Kerberos and GSS surface |
 | `testdata/corpus/AnnotationBasics.java` | 6 classes | Java 8 | exact stdout | `@Retention(RUNTIME)` annotations on class/method/field, defaults, `annotationType()` |
 | `testdata/corpus/AnnotationAdvanced.java` | 14 classes | Java 8 | exact stdout | repeatable containers, retention metadata, arrays/nested values, `TYPE_USE`, `AnnotatedType`/generic type reflection |
 | `testdata/corpus/SealedPatterns.java` | 7 classes | Java 17 | exact stdout | sealed interfaces/classes, `PermittedSubclasses`, `Class.isSealed`/`getPermittedSubclasses`, `instanceof` patterns |
@@ -674,9 +675,10 @@ Runtime classes:
   use per-name loading gates. `java.lang.Package` supports
   `ClassLoader.definePackage`/`getDefinedPackage`/`getDefinedPackages`,
   `Class.getPackage`/`getPackageName`, sealing metadata and JAR manifest
-  `Sealed` enforcement. Signed JARs verify manifest entry digests, expose
-  signer X.509 certificate metadata through `Class.getSigners`,
-  `CodeSource` and `ProtectionDomain`, and reject tampered entries with
+  `Sealed` enforcement. Signed JARs verify manifest/SF digests and the
+  PKCS#7 RSA/ECDSA signer signatures, expose signer X.509 certificate metadata
+  through `Class.getSigners`, `CodeSource` and `ProtectionDomain`, and reject
+  tampered entries, signature files or signature blocks with
   `SecurityException`. Basic JPMS support covers `Module`,
   `ModuleLayer.boot`/`empty`, `ModuleFinder.of` over exploded directories
   and jars, `Configuration.resolve`, `defineModulesWithOneLoader`/
@@ -788,9 +790,10 @@ Runtime classes:
   method bodies; per-loader class copies, static slots, reflection metadata,
   package/module bindings and signer metadata are released when the defining
   loader is collected, and `ClassLoadingMXBean` reports unloaded classes.
-  Signed-JAR verification checks manifest digests and extracts
-  signer certificates, but does not cryptographically validate the PKCS#7
-  signature chain. Automatic modules and full modular boot-layer package graphs
+  Signed-JAR verification checks manifest/SF digests and PKCS#7
+  RSA/ECDSA signer signatures and extracts signer certificates, but does not
+  evaluate certificate trust chains, timestamps or revocation. Automatic
+  modules and full modular boot-layer package graphs
   are not implemented. Generated proxies implement every
   interface in the compiled world, so `instanceof` checks against interfaces a
   proxy was not created for are true (the JVM restricts this); `equals`,
@@ -871,6 +874,43 @@ library (`runtime/bearssl`, MIT) and `runtime/jc_crypto.c`, `jc_keys.c`,
   algorithm sets.
 
 See `testdata/corpus/SecurityCrypto.java`.
+
+## Legacy security, JAAS and SASL/Kerberos
+
+`runtime/jc_security.c`, `jc_sasl.c` and `jc_sign.c` provide:
+
+- `java.lang.SecurityManager`, `System.get/setSecurityManager`,
+  `AccessController` (`doPrivileged` for actions and exception actions,
+  privileged exception wrapping, `getContext`/`checkPermission`, access
+  contexts), `Policy` (`get/setPolicy`, custom provider dispatch,
+  `implies`/`getPermissions`), `Permission`/`BasicPermission`/
+  `AllPermission`/`RuntimePermission`/`SecurityPermission`/property/file/socket
+  permissions, `PermissionCollection`/`Permissions`, and
+  `ProtectionDomain`/`CodeSource`/`CodeSigner`.
+- Signed JAR verification: manifest and `.SF` digests (SHA-1/256/384/512),
+  PKCS#7 `SignedData` signer info parsing, signed-attribute `messageDigest`
+  checks and RSA/ECDSA signature verification against signer certificates,
+  with `CodeSource`/`ProtectionDomain` metadata attached to loaded classes.
+- JAAS: `Subject` (`doAs`/`doAsPrivileged`/`callAs`/`runAs`, current subject,
+  principals and public/private credentials, read-only sets), `LoginContext`,
+  `Configuration`, `AppConfigurationEntry`/control flags, `LoginModule`
+  dispatch, `LoginException` hierarchy, and the standard `Callback`/
+  `CallbackHandler` classes (name, password, text, choice, confirmation, realm,
+  authorize and locale/language callbacks).
+- SASL: `Sasl.createSaslClient`/`createSaslServer`, factories and mechanism
+  listing, PLAIN/CRAM-MD5/ANONYMOUS/EXTERNAL clients and CRAM-MD5 server
+  (`AuthorizeCallback`, Name/Password callbacks, CRAM-MD5 challenge/HMAC
+  verification), plus `SaslException` and negotiated-property/wrap/unwrap
+  handling for the no-security-layer mechanisms.
+- Kerberos/GSS: `KerberosPrincipal`, `KerberosKey`, `KerberosTicket`, `KeyTab`
+  metadata, `Oid` DER encoding/decoding, `GSSManager`, `GSSName` (Kerberos
+  exported names), `GSSContext`/`GSSCredential`/`MessageProp`/
+  `ChannelBinding` scaffolding. Kerberos KDC exchange and GSS context/message
+  cryptography are not implemented; GSS context establishment reports
+  `GSSException` and SASL GSSAPI reports `SaslException`.
+
+See `testdata/corpus/SecurityRuntime.java`, `TestLegacySecurityManager` and
+`TestSignedJarTamperedSignature`.
 
 ## XML stack
 

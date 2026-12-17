@@ -1,6 +1,7 @@
 /* Signed JAR verification, Class signers, CodeSource, ProtectionDomain and
  * certificate metadata for class loading semantics. */
 #include "jc_crypto_internal.h"
+#include "jc_security_internal.h"
 
 #include <ctype.h>
 #include <stdint.h>
@@ -382,7 +383,7 @@ static int collect_certs_from_signeddata(const uint8_t *data, size_t len,
   while (savail > 0) {
     der_tlv t = der_step(&sp, &savail);
     if (t.total == 0) break;
-    if (t.tag != 0xA0) continue; /* skip optional certs [0] */
+    if (t.tag != 0xA0) continue; /* optional certs [0] */
     const uint8_t *cp = t.content;
     size_t cavail = t.len;
     while (cavail > 0) {
@@ -402,9 +403,7 @@ static int collect_certs_from_signeddata(const uint8_t *data, size_t len,
       b->subject = x509_subject_from_der(cert.start, cert.total, 0);
       b->issuer = x509_subject_from_der(cert.start, cert.total, 1);
       (*outCount)++;
-      break; /* one certificate per block file is enough for signer identity */
     }
-    break;
   }
   *out = list;
   return *outCount > 0;
@@ -534,6 +533,461 @@ static int digest_matches(const char *alg, const char *b64, const uint8_t *data,
   return 0;
 }
 
+
+/* -------------------------------------------------- manifest/SF verify */
+
+typedef struct mf_attr {
+  char *key;
+  char *value;
+  struct mf_attr *next;
+} mf_attr;
+
+typedef struct mf_section {
+  const uint8_t *raw;
+  size_t raw_len;
+  mf_attr *attrs;
+  struct mf_section *next;
+} mf_section;
+
+static const char *mf_attr_get(mf_section *s, const char *key) {
+  if (s == NULL) return NULL;
+  for (mf_attr *a = s->attrs; a != NULL; a = a->next)
+    if (strcasecmp(a->key, key) == 0) return a->value;
+  return NULL;
+}
+
+static const char *mf_attr_endswith(mf_section *s, const char *suffix) {
+  if (s == NULL) return NULL;
+  size_t sl = strlen(suffix);
+  for (mf_attr *a = s->attrs; a != NULL; a = a->next) {
+    size_t kl = strlen(a->key);
+    if (kl >= sl && strcasecmp(a->key + kl - sl, suffix) == 0) return a->value;
+  }
+  return NULL;
+}
+
+static const char *mf_attr_key_endswith(mf_section *s, const char *suffix) {
+  if (s == NULL) return NULL;
+  size_t sl = strlen(suffix);
+  for (mf_attr *a = s->attrs; a != NULL; a = a->next) {
+    size_t kl = strlen(a->key);
+    if (kl >= sl && strcasecmp(a->key + kl - sl, suffix) == 0) return a->key;
+  }
+  return NULL;
+}
+
+static mf_section *parse_mf_sections(const uint8_t *data, int32_t len) {
+  mf_section *head = NULL, *tail = NULL;
+  int32_t pos = 0;
+  while (pos < len) {
+    int32_t start = pos;
+    int32_t end = len;
+    for (int32_t i = pos; i < len; i++) {
+      if (data[i] == '\n') {
+        int32_t j = i + 1;
+        if (j < len && data[j] == '\n') { end = j + 1; break; }
+        if (j + 1 < len && data[j] == '\r' && data[j + 1] == '\n') { end = j + 2; break; }
+      }
+    }
+    mf_section *sec = (mf_section *)GC_MALLOC(sizeof(mf_section));
+    memset(sec, 0, sizeof *sec);
+    sec->raw = data + start;
+    sec->raw_len = (size_t)(end - start);
+    /* Unfold and parse lines inside this section without the trailing blank line. */
+    int32_t body_len = (int32_t)sec->raw_len;
+    while (body_len > 0 && (data[start + body_len - 1] == '\n' || data[start + body_len - 1] == '\r')) body_len--;
+    /* walk line by line, unfolding continuation lines */
+    int32_t i = 0;
+    char *line = NULL; size_t linecap = 0, linelen = 0;
+    while (i <= body_len) {
+      int32_t j = i;
+      while (j < body_len && data[start + j] != '\n') j++;
+      int32_t k = j;
+      if (k > i && data[start + k - 1] == '\r') k--;
+      if (k > i && (data[start + i] == ' ' || data[start + i] == '\t')) {
+        size_t extra = (size_t)(k - i - 1);
+        line = (char *)GC_MALLOC(linelen + extra + 1);
+        /* not efficient but headers are short; realloc from previous storage */
+        /* This branch is handled below with a small accumulator */
+      }
+      i = j + 1;
+      if (j >= body_len) break;
+    }
+    /* simpler line accumulator */
+    char *acc = NULL; size_t acclen = 0;
+    i = 0;
+    while (i < body_len) {
+      int32_t j = i;
+      while (j < body_len && data[start + j] != '\n') j++;
+      int32_t k = j;
+      if (k > i && data[start + k - 1] == '\r') k--;
+      if (k > i && (data[start + i] == ' ' || data[start + i] == '\t') && acc != NULL) {
+        size_t extra = (size_t)(k - i - 1);
+        char *na = (char *)GC_MALLOC(acclen + extra + 1);
+        if (acclen) memcpy(na, acc, acclen);
+        if (extra) memcpy(na + acclen, data + start + i + 1, extra);
+        na[acclen + extra] = 0;
+        acc = na; acclen += extra;
+      } else {
+        if (acclen > 0) {
+          char *colon = memchr(acc, ':', acclen);
+          if (colon != NULL) {
+            size_t kl = (size_t)(colon - acc);
+            char *val = (char *)colon + 1;
+            size_t vl = acclen - kl - 1;
+            while (vl > 0 && (*val == ' ' || *val == '\t')) { val++; vl--; }
+            mf_attr *a = (mf_attr *)GC_MALLOC(sizeof(mf_attr));
+            a->key = (char *)GC_MALLOC(kl + 1);
+            memcpy(a->key, acc, kl); a->key[kl] = 0;
+            a->value = (char *)GC_MALLOC(vl + 1);
+            if (vl) memcpy(a->value, val, vl); a->value[vl] = 0;
+            a->next = sec->attrs; sec->attrs = a;
+          }
+        }
+        acc = (char *)GC_MALLOC((size_t)(k - i) + 1);
+        if (k > i) memcpy(acc, data + start + i, (size_t)(k - i));
+        acc[k - i] = 0;
+        acclen = (size_t)(k - i);
+      }
+      i = j + 1;
+      if (j >= body_len) break;
+    }
+    if (acclen > 0) {
+      char *colon = memchr(acc, ':', acclen);
+      if (colon != NULL) {
+        size_t kl = (size_t)(colon - acc);
+        char *val = (char *)colon + 1;
+        size_t vl = acclen - kl - 1;
+        while (vl > 0 && (*val == ' ' || *val == '\t')) { val++; vl--; }
+        mf_attr *a = (mf_attr *)GC_MALLOC(sizeof(mf_attr));
+        a->key = (char *)GC_MALLOC(kl + 1);
+        memcpy(a->key, acc, kl); a->key[kl] = 0;
+        a->value = (char *)GC_MALLOC(vl + 1);
+        if (vl) memcpy(a->value, val, vl); a->value[vl] = 0;
+        a->next = sec->attrs; sec->attrs = a;
+      }
+    }
+    if (head == NULL) head = sec; else tail->next = sec;
+    tail = sec;
+    pos = end;
+    if (pos <= start) break;
+  }
+  return head;
+}
+
+static void verify_sf_digests(const char *entry_name, const uint8_t *manifest, int32_t manifest_len,
+                              const uint8_t *sf, int32_t sf_len) {
+  mf_section *msf = parse_mf_sections(manifest, manifest_len);
+  mf_section *ssf = parse_mf_sections(sf, sf_len);
+  if (msf == NULL || ssf == NULL) {
+    jc_throw_class(jc_class_for_name("java/lang/SecurityException"), "invalid signed jar: empty signature file");
+    return;
+  }
+  int manifest_ok = 0;
+  for (mf_attr *a = ssf->attrs; a != NULL; a = a->next) {
+    if (strcasecmp(a->key, "Signature-Version") == 0) continue;
+    size_t kl = strlen(a->key);
+    const char *suf = "-Digest-Manifest";
+    size_t sl = strlen(suf);
+    if (kl > sl && strcasecmp(a->key + kl - sl, suf) == 0) {
+      char alg[64];
+      size_t al = kl - sl;
+      if (al >= sizeof alg) continue;
+      memcpy(alg, a->key, al); alg[al] = 0;
+      if (!digest_matches(alg, a->value, manifest, manifest_len)) {
+        jc_throw_class(jc_class_for_name("java/lang/SecurityException"), "invalid signature file digest for manifest");
+        return;
+      }
+      manifest_ok = 1;
+    }
+  }
+  if (!manifest_ok) {
+    const char *main_suf = "-Digest-Manifest-Main-Attributes";
+    size_t msl = strlen(main_suf);
+    const char *key = mf_attr_key_endswith(ssf, main_suf);
+    if (key == NULL) {
+      jc_throw_class(jc_class_for_name("java/lang/SecurityException"), "invalid signed jar: signature file has no manifest digest");
+      return;
+    }
+    char alg[64]; size_t al = strlen(key) - msl;
+    if (al >= sizeof alg) al = sizeof alg - 1;
+    memcpy(alg, key, al); alg[al] = 0;
+    if (!digest_matches(alg, mf_attr_get(ssf, key), msf->raw, (int32_t)msf->raw_len)) {
+      jc_throw_class(jc_class_for_name("java/lang/SecurityException"), "invalid manifest main attributes digest");
+      return;
+    }
+    /* verify each manifest entry section against matching SF section */
+    for (mf_section *ms = msf->next; ms != NULL; ms = ms->next) {
+      const char *nm = mf_attr_get(ms, "Name");
+      if (nm == NULL) continue;
+      mf_section *match = NULL;
+      for (mf_section *ss = ssf->next; ss != NULL; ss = ss->next) {
+        const char *sn = mf_attr_get(ss, "Name");
+        if (sn != NULL && strcmp(sn, nm) == 0) { match = ss; break; }
+      }
+      if (match == NULL) {
+        char msg[512]; snprintf(msg, sizeof msg, "invalid signed jar: no signature file section for %s", nm);
+        jc_throw_class(jc_class_for_name("java/lang/SecurityException"), msg);
+        return;
+      }
+      int found = 0;
+      for (mf_attr *a = match->attrs; a != NULL; a = a->next) {
+        size_t kl = strlen(a->key);
+        const char *suf = "-Digest";
+        size_t sl = strlen(suf);
+        if (kl > sl && strcasecmp(a->key + kl - sl, suf) == 0) {
+          char dalg[64]; size_t dl = kl - sl;
+          if (dl >= sizeof dalg) continue;
+          memcpy(dalg, a->key, dl); dalg[dl] = 0;
+          if (!digest_matches(dalg, a->value, ms->raw, (int32_t)ms->raw_len)) {
+            char msg[512]; snprintf(msg, sizeof msg, "invalid signature file digest for %s", nm);
+            jc_throw_class(jc_class_for_name("java/lang/SecurityException"), msg);
+            return;
+          }
+          found = 1;
+        }
+      }
+      if (!found) {
+        jc_throw_class(jc_class_for_name("java/lang/SecurityException"), "invalid signature file section");
+        return;
+      }
+    }
+  }
+  (void)entry_name;
+}
+
+/* ------------------------------------------------------ PKCS#7 verify */
+
+static int cert_serial_issuer(const uint8_t *der, size_t len,
+                              const uint8_t **serial, size_t *serial_len,
+                              const uint8_t **issuer, size_t *issuer_len) {
+  der_tlv cert, tbs;
+  if (!der_read(der, len, &cert) || cert.tag != 0x30) return 0;
+  if (!der_read(cert.content, cert.len, &tbs) || tbs.tag != 0x30) return 0;
+  const uint8_t *p = tbs.content; size_t avail = tbs.len;
+  der_tlv t = der_step(&p, &avail);
+  if (t.tag == 0xA0) t = der_step(&p, &avail);
+  if (t.tag != 0x02) return 0;
+  *serial = t.content; *serial_len = t.len;
+  der_step(&p, &avail); /* sig alg */
+  const uint8_t *is = p;
+  t = der_step(&p, &avail);
+  if (t.tag != 0x30) return 0;
+  *issuer = is; *issuer_len = t.total;
+  return 1;
+}
+
+static int oid_alg(const der_tlv *seq, int *is_ec, int *combined_hash) {
+  *is_ec = 0; *combined_hash = 0;
+  if (seq->tag != 0x30) return 0;
+  *is_ec = 0; *combined_hash = 0;
+  return 1;
+}
+
+static int der_oid_to_hash_alg(const uint8_t *oid, size_t len) {
+  static const uint8_t MD5[] = {0x2A,0x86,0x48,0x86,0xF7,0x0D,0x02,0x05};
+  static const uint8_t SHA1[] = {0x2A,0x86,0x48,0x86,0xF7,0x0D,0x02,0x05}; /* unused */
+  static const uint8_t SHA1R[] = {0x2B,0x0E,0x03,0x02,0x1A};
+  static const uint8_t SHA256[] = {0x60,0x86,0x48,0x01,0x65,0x03,0x04,0x02,0x01};
+  static const uint8_t SHA384[] = {0x60,0x86,0x48,0x01,0x65,0x03,0x04,0x02,0x02};
+  static const uint8_t SHA512[] = {0x60,0x86,0x48,0x01,0x65,0x03,0x04,0x02,0x03};
+  (void)SHA1;
+  if (len == sizeof MD5 && memcmp(oid, MD5, len) == 0) return JC_HASH_MD5;
+  if (len == sizeof SHA1R && memcmp(oid, SHA1R, len) == 0) return JC_HASH_SHA1;
+  if (len == sizeof SHA256 && memcmp(oid, SHA256, len) == 0) return JC_HASH_SHA256;
+  if (len == sizeof SHA384 && memcmp(oid, SHA384, len) == 0) return JC_HASH_SHA384;
+  if (len == sizeof SHA512 && memcmp(oid, SHA512, len) == 0) return JC_HASH_SHA512;
+  return 0;
+}
+
+static int verify_pkcs7_signature_bytes(int64_t certObj, int *digest_alg_hint,
+                                        const uint8_t *data, size_t data_len,
+                                        const uint8_t *sig, size_t siglen,
+                                        const uint8_t *sig_alg_oid, size_t sig_alg_len) {
+  static const uint8_t RSA_ENC[] = {0x2A,0x86,0x48,0x86,0xF7,0x0D,0x01,0x01,0x01};
+  static const uint8_t RSA_SHA1[] = {0x2A,0x86,0x48,0x86,0xF7,0x0D,0x01,0x01,0x05};
+  static const uint8_t RSA_SHA256[] = {0x2A,0x86,0x48,0x86,0xF7,0x0D,0x01,0x01,0x0B};
+  static const uint8_t RSA_SHA384[] = {0x2A,0x86,0x48,0x86,0xF7,0x0D,0x01,0x01,0x0C};
+  static const uint8_t RSA_SHA512[] = {0x2A,0x86,0x48,0x86,0xF7,0x0D,0x01,0x01,0x0D};
+  static const uint8_t EC_SHA1[] = {0x2A,0x86,0x48,0xCE,0x3D,0x04,0x01};
+  static const uint8_t EC_SHA256[] = {0x2A,0x86,0x48,0xCE,0x3D,0x04,0x03,0x02};
+  static const uint8_t EC_SHA384[] = {0x2A,0x86,0x48,0xCE,0x3D,0x04,0x03,0x03};
+  static const uint8_t EC_SHA512[] = {0x2A,0x86,0x48,0xCE,0x3D,0x04,0x03,0x04};
+  int alg = *digest_alg_hint;
+  int is_ec = 0;
+  if (sig_alg_len == sizeof EC_SHA1 && memcmp(sig_alg_oid, EC_SHA1, sig_alg_len) == 0) { alg = JC_HASH_SHA1; is_ec = 1; }
+  else if (sig_alg_len == sizeof EC_SHA256 && memcmp(sig_alg_oid, EC_SHA256, sig_alg_len) == 0) { alg = JC_HASH_SHA256; is_ec = 1; }
+  else if (sig_alg_len == sizeof EC_SHA384 && memcmp(sig_alg_oid, EC_SHA384, sig_alg_len) == 0) { alg = JC_HASH_SHA384; is_ec = 1; }
+  else if (sig_alg_len == sizeof EC_SHA512 && memcmp(sig_alg_oid, EC_SHA512, sig_alg_len) == 0) { alg = JC_HASH_SHA512; is_ec = 1; }
+  else if (sig_alg_len == sizeof RSA_SHA1 && memcmp(sig_alg_oid, RSA_SHA1, sig_alg_len) == 0) alg = JC_HASH_SHA1;
+  else if (sig_alg_len == sizeof RSA_SHA256 && memcmp(sig_alg_oid, RSA_SHA256, sig_alg_len) == 0) alg = JC_HASH_SHA256;
+  else if (sig_alg_len == sizeof RSA_SHA384 && memcmp(sig_alg_oid, RSA_SHA384, sig_alg_len) == 0) alg = JC_HASH_SHA384;
+  else if (sig_alg_len == sizeof RSA_SHA512 && memcmp(sig_alg_oid, RSA_SHA512, sig_alg_len) == 0) alg = JC_HASH_SHA512;
+  else if (sig_alg_len == sizeof RSA_ENC && memcmp(sig_alg_oid, RSA_ENC, sig_alg_len) == 0) {}
+  else return 0;
+  if (alg == 0) alg = JC_HASH_SHA256;
+  uint8_t hash[64];
+  jc_hash_data(alg, data, data_len, hash);
+  int64_t pkObj = jc_x509_pubkey_obj(certObj);
+  if (pkObj == 0) return 0;
+  JcKey *pk = jc_key_state(pkObj);
+  if (pk == NULL) return 0;
+  if (pk->kind == JC_KEY_EC_PUB) {
+    br_ec_public_key ek;
+    if (!jc_key_ec_public(pk, &ek)) return 0;
+    return (int)br_ecdsa_vrfy_asn1_get_default()(br_ec_get_default(), hash, (size_t)jc_hash_size(alg), &ek, sig, siglen);
+  }
+  if (pk->kind != JC_KEY_RSA_PUB) return 0;
+  br_rsa_public_key rk;
+  if (!jc_key_rsa_public(pk, &rk)) return 0;
+  unsigned char got[64];
+  static const unsigned char O_MD5[] = {0x08,0x2A,0x86,0x48,0x86,0xF7,0x0D,0x02,0x05};
+  const unsigned char *ho = alg == JC_HASH_MD5 ? O_MD5 : alg == JC_HASH_SHA1 ? BR_HASH_OID_SHA1 :
+                            alg == JC_HASH_SHA224 ? BR_HASH_OID_SHA224 : alg == JC_HASH_SHA256 ? BR_HASH_OID_SHA256 :
+                            alg == JC_HASH_SHA384 ? BR_HASH_OID_SHA384 : BR_HASH_OID_SHA512;
+  if (!br_rsa_pkcs1_vrfy_get_default()(sig, siglen, ho, (size_t)jc_hash_size(alg), &rk, got)) return 0;
+  return memcmp(got, hash, (size_t)jc_hash_size(alg)) == 0;
+}
+
+static int verify_pkcs7_block(const uint8_t *data, size_t len, const uint8_t *sf, int32_t sf_len,
+                              cert_blob **out, int32_t *outCount) {
+  *out = NULL; *outCount = 0;
+  der_tlv ci;
+  if (!der_read(data, len, &ci) || ci.tag != 0x30) return 0;
+  const uint8_t *p = ci.content; size_t avail = ci.len;
+  der_step(&p, &avail); /* contentType */
+  der_tlv wrap = der_step(&p, &avail);
+  if (wrap.tag != 0xA0) return 0;
+  der_tlv sd;
+  if (!der_read(wrap.content, wrap.len, &sd) || sd.tag != 0x30) return 0;
+  const uint8_t *sp = sd.content; size_t savail = sd.len;
+  der_step(&sp, &savail); /* version */
+  der_step(&sp, &savail); /* digestAlgorithms */
+  der_step(&sp, &savail); /* contentInfo */
+  cert_blob *certs = NULL; int32_t certCount = 0;
+  der_tlv signerSet; memset(&signerSet, 0, sizeof signerSet);
+  while (savail > 0) {
+    der_tlv t = der_step(&sp, &savail);
+    if (t.total == 0) break;
+    if (t.tag == 0xA0) {
+      const uint8_t *cp = t.content; size_t cavail = t.len;
+      while (cavail > 0) {
+        der_tlv cert = der_step(&cp, &cavail);
+        if (cert.total == 0) break;
+        if (cert.tag != 0x30) continue;
+        cert_blob *grown = (cert_blob *)GC_MALLOC(sizeof(cert_blob) * (size_t)(certCount + 1));
+        if (certCount > 0) memcpy(grown, certs, sizeof(cert_blob) * (size_t)certCount);
+        certs = grown;
+        cert_blob *b = &certs[certCount];
+        memset(b, 0, sizeof *b);
+        b->der = (uint8_t *)GC_MALLOC(cert.total);
+        memcpy(b->der, cert.start, cert.total);
+        b->len = (int32_t)cert.total;
+        b->subject = x509_subject_from_der(cert.start, cert.total, 0);
+        b->issuer = x509_subject_from_der(cert.start, cert.total, 1);
+        certCount++;
+      }
+    } else if (t.tag == 0x31) {
+      signerSet = t;
+      break;
+    }
+  }
+  if (certCount == 0 || signerSet.tag != 0x31) return 0;
+  int verified = 0;
+  const uint8_t *sip = signerSet.content; size_t siavail = signerSet.len;
+  while (siavail > 0) {
+    der_tlv si = der_step(&sip, &siavail);
+    if (si.total == 0 || si.tag != 0x30) continue;
+    const uint8_t *q = si.content; size_t qavail = si.len;
+    der_tlv ver = der_step(&q, &qavail); (void)ver;
+    der_tlv sid = der_step(&q, &qavail);
+    der_tlv dAlg = der_step(&q, &qavail);
+    if (dAlg.tag != 0x30) return 0;
+    const uint8_t *dp = dAlg.content; size_t davail = dAlg.len;
+    der_tlv dOid = der_step(&dp, &davail);
+    if (dOid.tag != 0x06) return 0;
+    int digest_alg = der_oid_to_hash_alg(dOid.content, dOid.len);
+    if (digest_alg == 0) return 0;
+    der_tlv next = der_step(&q, &qavail);
+    der_tlv signedAttrs; memset(&signedAttrs, 0, sizeof signedAttrs);
+    der_tlv sigAlg;
+    if (next.tag == 0xA0) {
+      signedAttrs = next;
+      sigAlg = der_step(&q, &qavail);
+    } else {
+      sigAlg = next;
+    }
+    if (sigAlg.tag != 0x30) return 0;
+    const uint8_t *ap = sigAlg.content; size_t aavail = sigAlg.len;
+    der_tlv sigOid = der_step(&ap, &aavail);
+    if (sigOid.tag != 0x06) return 0;
+    der_tlv sigTlv = der_step(&q, &qavail);
+    if (sigTlv.tag != 0x04) return 0;
+    /* locate signer cert by issuer+serial */
+    cert_blob *cert = NULL;
+    if (sid.tag == 0x30) {
+      const uint8_t *idp = sid.content; size_t idavail = sid.len;
+      const uint8_t *issuer_start = idp;
+      der_tlv issuerTlv = der_step(&idp, &idavail);
+      der_tlv serialTlv = der_step(&idp, &idavail);
+      if (issuerTlv.tag != 0x30 || serialTlv.tag != 0x02) return 0;
+      for (int32_t ci2 = 0; ci2 < certCount; ci2++) {
+        const uint8_t *ser = NULL, *iss = NULL; size_t serlen = 0, isslen = 0;
+        if (!cert_serial_issuer(certs[ci2].der, (size_t)certs[ci2].len, &ser, &serlen, &iss, &isslen)) continue;
+        if (isslen == issuerTlv.total && memcmp(iss, issuerTlv.start, isslen) == 0 &&
+            serlen == serialTlv.len && memcmp(ser, serialTlv.content, serlen) == 0) {
+          cert = &certs[ci2]; break;
+        }
+      }
+      (void)issuer_start;
+    }
+    if (cert == NULL && certCount == 1) cert = &certs[0];
+    if (cert == NULL) return 0;
+    int64_t certObj = jc_x509_from_der(cert->der, (size_t)cert->len);
+    int ok = 0;
+    if (signedAttrs.total != 0) {
+      /* verify signature over DER SET OF signedAttrs */
+      JcBuf attrDer = {0};
+      jc_der_tlv(&attrDer, 0x31, signedAttrs.content, signedAttrs.len);
+      int hash_alg = digest_alg;
+      ok = verify_pkcs7_signature_bytes(certObj, &hash_alg, attrDer.data, attrDer.len,
+                                        sigTlv.content, sigTlv.len, sigOid.content, sigOid.len);
+      if (!ok) return 0;
+      /* find messageDigest attribute and compare with digest(sf) */
+      uint8_t sfhash[64];
+      jc_hash_data(digest_alg, sf, (size_t)sf_len, sfhash);
+      int found_md = 0;
+      const uint8_t *ap2 = signedAttrs.content; size_t a2 = signedAttrs.len;
+      while (a2 > 0) {
+        der_tlv attr = der_step(&ap2, &a2);
+        if (attr.total == 0 || attr.tag != 0x30) continue;
+        const uint8_t *atp = attr.content; size_t atavail = attr.len;
+        der_tlv aOid = der_step(&atp, &atavail);
+        der_tlv aVals = der_step(&atp, &atavail);
+        static const uint8_t MSG_DIGEST[] = {0x2A,0x86,0x48,0x86,0xF7,0x0D,0x01,0x09,0x04};
+        if (aOid.tag == 0x06 && aOid.len == sizeof MSG_DIGEST && memcmp(aOid.content, MSG_DIGEST, sizeof MSG_DIGEST) == 0) {
+          if (aVals.tag != 0x31) return 0;
+          const uint8_t *vp = aVals.content; size_t va = aVals.len;
+          der_tlv oct = der_step(&vp, &va);
+          if (oct.tag != 0x04) return 0;
+          if (oct.len != (size_t)jc_hash_size(digest_alg) || memcmp(oct.content, sfhash, oct.len) != 0) return 0;
+          found_md = 1;
+        }
+      }
+      if (!found_md) return 0;
+    } else {
+      int hash_alg = digest_alg;
+      ok = verify_pkcs7_signature_bytes(certObj, &hash_alg, sf, (size_t)sf_len,
+                                        sigTlv.content, sigTlv.len, sigOid.content, sigOid.len);
+      if (!ok) return 0;
+    }
+    verified++;
+  }
+  if (verified == 0) return 0;
+  *out = certs; *outCount = certCount;
+  return 1;
+}
+
 int64_t jc_sign_new_cert(const uint8_t *der, int32_t len, const char *subject, const char *issuer);
 
 /* Public helper: verify a class entry in a signed jar and return an Object[]
@@ -543,6 +997,7 @@ int64_t jc_sign_verify_jar(int64_t pathStr, const char *entry_name, int64_t byte
   int64_t sfName = 0;
   if (!jc_zip_find_entry_prefix(pathStr, "META-INF/", 0, &sfName)) return 0;
   char *sfBase = NULL;
+  char *sf_name = NULL;
   int64_t cursor = 0;
   int32_t skip = 0;
   int32_t signedJar = 0;
@@ -565,6 +1020,8 @@ int64_t jc_sign_verify_jar(int64_t pathStr, const char *entry_name, int64_t byte
       sfBase = (char *)GC_MALLOC(len - 2);
       memcpy(sfBase, n, len - 3);
       sfBase[len - 3] = 0;
+      sf_name = (char *)GC_MALLOC(len + 1);
+      memcpy(sf_name, n, len + 1);
       signedJar = 1;
     } else if (len > 4 && (sign_streq_nocase(n + len - 4, ".RSA", 4) ||
                            sign_streq_nocase(n + len - 4, ".DSA", 4) ||
@@ -583,6 +1040,17 @@ int64_t jc_sign_verify_jar(int64_t pathStr, const char *entry_name, int64_t byte
     return 0;
   }
   jc_array *ma = (jc_array *)(intptr_t)manifestObj;
+  int64_t sfObj = 0;
+  if (sf_name != NULL) {
+    sfObj = jc_zip_read_entry_bytes(pathStr, jc_string_from_utf8(sf_name, (int32_t)strlen(sf_name)));
+  }
+  if (sfObj == 0) {
+    jc_throw_class(jc_class_for_name("java/lang/SecurityException"), "invalid signed jar: missing signature file");
+    return 0;
+  }
+  jc_array *sfa = (jc_array *)(intptr_t)sfObj;
+  verify_sf_digests(entry_name, (const uint8_t *)ma->data, ma->length,
+                    (const uint8_t *)sfa->data, sfa->length);
   manifest_digest *digests = parse_manifest_digests((const uint8_t *)ma->data, ma->length);
   manifest_digest *found = NULL;
   for (manifest_digest *d = digests; d != NULL; d = d->next) {
@@ -611,7 +1079,11 @@ int64_t jc_sign_verify_jar(int64_t pathStr, const char *entry_name, int64_t byte
     int64_t blockObj = jc_zip_read_entry_bytes(pathStr, jc_string_from_utf8(block_name, (int32_t)strlen(block_name)));
     if (blockObj != 0) {
       jc_array *ba = (jc_array *)(intptr_t)blockObj;
-      collect_certs_from_signeddata((const uint8_t *)ba->data, (size_t)ba->length, &certs, &certCount);
+      if (!verify_pkcs7_block((const uint8_t *)ba->data, (size_t)ba->length,
+                              (const uint8_t *)sfa->data, sfa->length, &certs, &certCount)) {
+        jc_throw_class(jc_class_for_name("java/lang/SecurityException"), "invalid signed jar: signature verification failed");
+        return 0;
+      }
     }
   }
   if (certCount == 0) {
@@ -641,8 +1113,6 @@ typedef struct sign_class_info {
   struct sign_class_info *next;
 } sign_class_info;
 
-typedef struct code_source_state { int64_t location; int64_t certs; } code_source_state;
-typedef struct pd_state { int64_t code_source; } pd_state;
 
 static sign_class_info *sign_info_for(jc_class *cls, int32_t create) {
   if (cls == NULL) return NULL;
@@ -718,77 +1188,9 @@ int64_t jc_sign_class_code_source(jc_class *cls) {
   sign_class_info *si = sign_info_for(cls, 1);
   if (si == NULL) return 0;
   if (si->code_source != 0) return si->code_source;
-  jc_class *k = jc_class_for_name("java/security/CodeSource");
-  if (k == NULL) return 0;
-  jc_object *o = (jc_object *)jc_alloc(k);
-  code_source_state *st = (code_source_state *)GC_MALLOC(sizeof(code_source_state));
-  st->location = si->location != NULL ? sign_new_url(si->location) : 0;
-  st->certs = si->certs;
-  *(code_source_state **)((char *)o + 8) = st;
-  si->code_source = (int64_t)(intptr_t)o;
+  int64_t url = si->location != NULL ? sign_new_url(si->location) : 0;
+  si->code_source = jc_sec_codesource_new(url, si->certs, 0);
   return si->code_source;
-}
-
-int64_t jc_sign_class_protection_domain(jc_class *cls) {
-  sign_class_info *si = sign_info_for(cls, 1);
-  if (si == NULL) return 0;
-  if (si->protection_domain != 0) return si->protection_domain;
-  jc_class *k = jc_class_for_name("java/security/ProtectionDomain");
-  if (k == NULL) return 0;
-  jc_object *o = (jc_object *)jc_alloc(k);
-  pd_state *st = (pd_state *)GC_MALLOC(sizeof(pd_state));
-  st->code_source = jc_sign_class_code_source(cls);
-  *(pd_state **)((char *)o + 8) = st;
-  si->protection_domain = (int64_t)(intptr_t)o;
-  return si->protection_domain;
-}
-
-static code_source_state *cs_of(int64_t obj) {
-  if (obj == 0) jc_throw_null();
-  return *(code_source_state **)((char *)(intptr_t)obj + 8);
-}
-int64_t jc_codesource_getLocation(int64_t obj) { return cs_of(obj)->location; }
-int64_t jc_codesource_getCertificates(int64_t obj) {
-  int64_t certs = cs_of(obj)->certs;
-  if (certs == 0) return 0;
-  jc_array *src = (jc_array *)(intptr_t)certs;
-  jc_class *arrk = jc_class_for_name("[Ljava/security/cert/Certificate;");
-  if (arrk == NULL) return certs;
-  jc_array *a = (jc_array *)jc_newarray(arrk, src->length, 8);
-  memcpy(a->data, src->data, (size_t)src->length * 8);
-  return (int64_t)(intptr_t)a;
-}
-int32_t jc_codesource_equals(int64_t a, int64_t b) {
-  if (a == b) return 1;
-  if (a == 0 || b == 0) return 0;
-  int64_t ua = cs_of(a)->location, ub = cs_of(b)->location;
-  if (ua == 0 || ub == 0) return ua == ub;
-  return jc_str_equals(jc_url_toString(ua), jc_url_toString(ub));
-}
-int64_t jc_codesource_toString(int64_t obj) {
-  int64_t loc = cs_of(obj)->location;
-  if (loc == 0) return jc_string_from_utf8("", 0);
-  jc_string *s = (jc_string *)(intptr_t)jc_url_toString(loc);
-  char *buf = (char *)GC_MALLOC((size_t)s->length + 16);
-  size_t n = 0;
-  buf[n++] = '(';
-  buf[n++] = ' ';
-  for (int32_t i = 0; i < s->length && n < (size_t)s->length + 8; i++) buf[n++] = (char)s->chars[i];
-  buf[n++] = ' ';
-  buf[n++] = ')';
-  buf[n] = 0;
-  return jc_string_from_utf8(buf, (int32_t)n);
-}
-static pd_state *pd_of(int64_t obj) {
-  if (obj == 0) jc_throw_null();
-  return *(pd_state **)((char *)(intptr_t)obj + 8);
-}
-int64_t jc_pd_getCodeSource(int64_t obj) { return pd_of(obj)->code_source; }
-int32_t jc_pd_implies(int64_t obj, int64_t perm) { (void)obj; (void)perm; return 1; }
-int64_t jc_pd_toString(int64_t obj) {
-  int64_t cs = pd_of(obj)->code_source;
-  if (cs == 0) return jc_string_from_utf8("ProtectionDomain (null)", 23);
-  return jc_codesource_toString(cs);
 }
 
 int64_t jc_class_signers(int64_t cls) {
@@ -800,15 +1202,14 @@ void jc_classloader_setSigners(int64_t loader, int64_t cls, int64_t signers) {
   if (cls == 0) jc_throw_null();
   jc_sign_set_class_signers((jc_class *)(intptr_t)cls, signers);
 }
-int64_t jc_class_getProtectionDomain(int64_t cls) {
-  if (cls == 0) jc_throw_null();
-  return jc_sign_class_protection_domain((jc_class *)(intptr_t)cls);
-}
 int64_t jc_sign_principal_getName(int64_t obj) {
   if (obj == 0) jc_throw_null();
   jc_class *k = jc_class_of(obj);
   if (k != NULL && k->name != NULL &&
       strcmp(k->name, "javax/security/auth/x500/X500Principal") == 0)
     return jc_x500_getName(obj);
+  if (k != NULL && k->name != NULL &&
+      strcmp(k->name, "javax/security/auth/kerberos/KerberosPrincipal") == 0)
+    return jc_krb_principal_getName(obj);
   return jc_obj_toString(obj);
 }

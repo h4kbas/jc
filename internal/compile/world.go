@@ -416,6 +416,68 @@ func (w *World) isLoggingSubtype(name string) bool {
 
 }
 
+func (w *World) referencesSecurity() bool {
+	for _, name := range w.Order {
+		ci := w.Classes[name]
+		if ci.CF == nil {
+			continue
+		}
+		for _, r := range referenced(ci.CF) {
+			if strings.HasPrefix(r, "java/security/") || strings.HasPrefix(r, "javax/security/auth/") ||
+				strings.HasPrefix(r, "javax/security/sasl/") || strings.HasPrefix(r, "org/ietf/jgss/") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (w *World) isSecuritySubtype(name string) bool {
+	seen := map[string]bool{}
+	bases := map[string]bool{
+		"java/security/Policy": true, "java/lang/SecurityManager": true,
+		"java/security/Permission": true, "java/security/PermissionCollection": true,
+		"javax/security/auth/login/Configuration":      true,
+		"javax/security/auth/spi/LoginModule":          true,
+		"javax/security/auth/callback/CallbackHandler": true,
+		"javax/security/sasl/SaslClientFactory":        true, "javax/security/sasl/SaslServerFactory": true,
+		"javax/security/sasl/SaslClient": true, "javax/security/sasl/SaslServer": true,
+	}
+	var walk func(string) bool
+	walk = func(n string) bool {
+		if n == "" || seen[n] {
+			return false
+		}
+		seen[n] = true
+		if bases[n] {
+			return true
+		}
+		if strings.HasPrefix(n, "java/") || strings.HasPrefix(n, "javax/security/auth/x500/") {
+			return false
+		}
+		cf, err := w.Loader.Resolve(n)
+		if err != nil {
+			return false
+		}
+		for _, in := range cf.Interfaces {
+			if walk(in) {
+				return true
+			}
+		}
+		return walk(cf.SuperName)
+	}
+	cf, err := w.Loader.Resolve(name)
+	if err != nil {
+		return false
+	}
+	for _, in := range cf.Interfaces {
+		if walk(in) {
+			return true
+		}
+	}
+	return walk(cf.SuperName)
+}
+
 // LoadForCheck builds the class graph for a compatibility check. Missing
 // third-party classes become opaque stubs and are reported as unsupported
 // dependencies instead of aborting the whole check.
@@ -498,6 +560,30 @@ func (w *World) Load(main string) error {
 				continue
 			}
 			if !w.isLoggingSubtype(name) {
+				continue
+			}
+			_ = w.load(name)
+		}
+		for i := 0; i < len(w.Order); i++ {
+			ci := w.Classes[w.Order[i]]
+			if ci.CF == nil {
+				continue
+			}
+			for _, name := range referenced(ci.CF) {
+				if err := w.load(name); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	// JAAS/SASL/Policy providers and login modules may be named only in
+	// configuration files or strings; load matching classpath implementations.
+	if w.referencesSecurity() {
+		for _, name := range w.Loader.ClassNames() {
+			if _, ok := w.Classes[name]; ok {
+				continue
+			}
+			if !w.isSecuritySubtype(name) {
 				continue
 			}
 			_ = w.load(name)

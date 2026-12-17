@@ -4952,6 +4952,23 @@ int64_t jc_reflect_classloader_loadClass2(int64_t loader, int64_t name, int32_t 
 void jc_system_setSecurityManager(int64_t o);
 int64_t jc_access_doPrivileged(int64_t action);
 int64_t jc_access_doPrivileged2(int64_t action, int64_t ctx);
+int64_t jc_access_doPrivileged3(int64_t action, int64_t ctx, int64_t perms);
+int64_t jc_system_getSecurityManager(void);
+void jc_security_permission_init(int64_t o, int64_t name, int64_t actions);
+void jc_security_basicpermission_init(int64_t o, int64_t name, int64_t actions);
+int64_t jc_security_enum_const(int32_t id);
+int64_t jc_security_enum_values(int32_t group);
+int64_t jc_security_enum_valueOf(int64_t str, int32_t group);
+int64_t jc_security_loginflag_str(int64_t o);
+int64_t jc_class_getProtectionDomain(int64_t cls);
+int64_t jc_gss_oid_toString(int64_t o);
+int64_t jc_gss_name_toString(int64_t o);
+int64_t jc_krb_principal_toString(int64_t o);
+int64_t jc_subject_toString(int64_t o);
+int64_t jc_domain_toString(int64_t o);
+int64_t jc_codesource_toString(int64_t o);
+int64_t jc_permission_toString(int64_t o);
+
 int32_t jc_str_regionMatches_noignore(int64_t s, int32_t toff, int64_t other, int32_t ooff, int32_t len);
 int32_t jc_string_lastIndexOf_char_from(int64_t s, int32_t ch, int32_t from);
 int32_t jc_string_lastIndexOf_str_from(int64_t s, int64_t sub, int32_t from);

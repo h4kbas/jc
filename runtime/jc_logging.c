@@ -1547,28 +1547,7 @@ void jc_loggingpermission_init(int64_t o, int64_t name, int64_t actions) {
     throw_exc("java/lang/IllegalArgumentException", msg);
     return;
   }
-  *(int64_t *)((char *)(intptr_t)o + 8) = name;
-}
-int64_t jc_permission_getName(int64_t o) {
-  if (o == 0) jc_throw_null();
-  return *(int64_t *)((char *)(intptr_t)o + 8);
-}
-int64_t jc_permission_getActions(int64_t o) {
-  if (o == 0) jc_throw_null();
-  return str_cstr("");
-}
-int32_t jc_permission_implies(int64_t o, int64_t other) {
-  if (o == 0 || other == 0) jc_throw_null();
-  int64_t a = jc_permission_getName(o), b = jc_permission_getName(other);
-  int32_t eq = jc_str_equals(a, b);
-  if (eq) return 1;
-  const char *an = to_utf8(a), *bn = to_utf8(b);
-  size_t al = strlen(an), bl = strlen(bn);
-  if (al > bl && an[al - bl - 1] == '.' && strcmp(an + (al - bl), bn) == 0) return 1;
-  return 0;
-}
-int32_t jc_permission_hashCode(int64_t o) {
-  return jc_str_hashCode(jc_permission_getName(o));
+  jc_security_basicpermission_init(o, name, 0);
 }
 
 /* --------------------------------------------------------- stream handler */

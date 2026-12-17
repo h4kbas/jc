@@ -74,6 +74,7 @@ int32_t jc_builtin_enum_constants(jc_class *k, int64_t *out, int32_t max) {
   else if (strcmp(name, "java/nio/file/attribute/PosixFilePermission") == 0) { make = jc_fs_enum; count = 9; }
   else if (strcmp(name, "java/lang/annotation/RetentionPolicy") == 0) { which_anno = 0; count = 3; }
   else if (strcmp(name, "java/lang/annotation/ElementType") == 0) { which_anno = 1; count = 12; }
+  else if (strcmp(name, "javax/security/auth/login/AppConfigurationEntry$LoginModuleControlFlag") == 0) { make = jc_security_enum_const; count = 4; }
   if (make == NULL && which_anno < 0) return 0;
   int32_t base = 0;
   if (strcmp(name, "java/nio/file/StandardCopyOption") == 0) base = 1;
@@ -172,28 +173,6 @@ int64_t jc_reflect_classloader_loadClass2(int64_t loader, int64_t name, int32_t 
   return jc_reflect_forName_init(name, init, loader);
 }
 
-void jc_system_setSecurityManager(int64_t o) { (void)o; }
-
-int64_t jc_access_doPrivileged(int64_t action) {
-  if (action == 0) jc_throw_null();
-  jc_class *k = jc_class_of(action);
-  jc_class *iface = jc_class_for_name("java/security/PrivilegedAction");
-  void *fn = NULL;
-  if (iface != NULL) fn = jc_itab_lookup_opt(k, iface, "run", "()Ljava/lang/Object;");
-  if (fn == NULL) {
-    iface = jc_class_for_name("java/security/PrivilegedExceptionAction");
-    if (iface != NULL) fn = jc_itab_lookup_opt(k, iface, "run", "()Ljava/lang/Object;");
-  }
-  if (fn == NULL) {
-    cs_throw("java/lang/IllegalArgumentException", "not a privileged action");
-    return 0;
-  }
-  return ((int64_t (*)(int64_t))fn)(action);
-}
-int64_t jc_access_doPrivileged2(int64_t action, int64_t ctx) {
-  (void)ctx;
-  return jc_access_doPrivileged(action);
-}
 
 /* ------------------------------------------------------- String / builders */
 
