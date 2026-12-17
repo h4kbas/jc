@@ -23,6 +23,10 @@
 #include <signal.h>
 #include <unistd.h>
 #include <sys/wait.h>
+#ifdef __APPLE__
+#include <sys/resource.h>
+#include <sys/sysctl.h>
+#endif
 extern char **environ;
 #endif
 
@@ -1545,8 +1549,22 @@ typedef struct jc_proc_entry {
   int32_t ppid;
 } jc_proc_entry;
 
+#ifdef __APPLE__
+static int jc_p_apple_kinfo(int32_t pid, struct kinfo_proc *kp) {
+  int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid};
+  size_t sz = sizeof *kp;
+  memset(kp, 0, sizeof *kp);
+  if (sysctl(mib, 4, kp, &sz, NULL, 0) != 0) return 0;
+  return kp->kp_proc.p_pid == (pid_t)pid;
+}
+#endif
+
 static int32_t jc_p_read_ppid(int32_t pid) {
-#ifndef _WIN32
+#ifdef __APPLE__
+  struct kinfo_proc kp;
+  if (!jc_p_apple_kinfo(pid, &kp)) return 0;
+  return (int32_t)kp.kp_eproc.e_ppid;
+#elif !defined(_WIN32)
   char path[64];
   snprintf(path, sizeof path, "/proc/%d/stat", pid);
   FILE *f = fopen(path, "rb");
@@ -1571,7 +1589,19 @@ static int32_t jc_p_read_ppid(int32_t pid) {
 
 static int32_t jc_p_read_stat(int32_t pid, int32_t *ppid_out, int64_t *start_ticks,
                               int64_t *cpu_ticks) {
-#ifndef _WIN32
+#ifdef __APPLE__
+  struct kinfo_proc kp;
+  if (!jc_p_apple_kinfo(pid, &kp)) {
+    if (ppid_out != NULL) *ppid_out = 0;
+    if (start_ticks != NULL) *start_ticks = 0;
+    if (cpu_ticks != NULL) *cpu_ticks = 0;
+    return 0;
+  }
+  if (ppid_out != NULL) *ppid_out = (int32_t)kp.kp_eproc.e_ppid;
+  if (start_ticks != NULL) *start_ticks = 0;
+  if (cpu_ticks != NULL) *cpu_ticks = 0;
+  return 1;
+#elif !defined(_WIN32)
   char path[64];
   snprintf(path, sizeof path, "/proc/%d/stat", pid);
   FILE *f = fopen(path, "rb");
@@ -1628,7 +1658,46 @@ static int64_t jc_p_boot_time_sec(void) {
 }
 
 static int32_t jc_p_read_cmdline(int32_t pid, char ***argv_out, int32_t *argc_out) {
-#ifndef _WIN32
+#if defined(__APPLE__)
+  int mib[3] = {CTL_KERN, KERN_PROCARGS2, pid};
+  size_t size = 0;
+  if (sysctl(mib, 3, NULL, &size, NULL, 0) != 0 || size < sizeof(int32_t)) return 0;
+  char *raw = (char *)malloc(size);
+  if (raw == NULL) return 0;
+  if (sysctl(mib, 3, raw, &size, NULL, 0) != 0 || size < sizeof(int32_t)) {
+    free(raw);
+    return 0;
+  }
+  int32_t ac = 0;
+  memcpy(&ac, raw, sizeof ac);
+  if (ac <= 0 || ac > 4096) {
+    free(raw);
+    return 0;
+  }
+  size_t pos = sizeof(int32_t);
+  while (pos < size && raw[pos] != '\0') pos++;
+  while (pos < size && raw[pos] == '\0') pos++;
+  char **argv = (char **)malloc(sizeof(char *) * (size_t)ac);
+  int32_t count = 0;
+  while (count < ac && pos < size) {
+    size_t start = pos;
+    while (pos < size && raw[pos] != '\0') pos++;
+    size_t len = pos - start;
+    char *arg = (char *)malloc(len + 1);
+    if (len > 0) memcpy(arg, raw + start, len);
+    arg[len] = '\0';
+    argv[count++] = arg;
+    if (pos < size) pos++;
+  }
+  free(raw);
+  if (count == 0) {
+    free(argv);
+    return 0;
+  }
+  *argv_out = argv;
+  *argc_out = count;
+  return 1;
+#elif !defined(_WIN32)
   char path[64];
   snprintf(path, sizeof path, "/proc/%d/cmdline", pid);
   FILE *f = fopen(path, "rb");
@@ -1670,7 +1739,21 @@ static int32_t jc_p_read_cmdline(int32_t pid, char ***argv_out, int32_t *argc_ou
 }
 
 static int64_t jc_p_read_user(int32_t pid) {
-#ifndef _WIN32
+#ifdef __APPLE__
+  struct kinfo_proc kp;
+  if (jc_p_apple_kinfo(pid, &kp)) {
+    uid_t uid = kp.kp_eproc.e_ucred.cr_uid;
+    struct passwd *pw = getpwuid(uid);
+    if (pw != NULL && pw->pw_name != NULL) return jc_p_str(pw->pw_name);
+    char buf[32];
+    snprintf(buf, sizeof buf, "%lu", (unsigned long)uid);
+    return jc_p_str(buf);
+  }
+  struct passwd *pw = getpwuid(geteuid());
+  if (pw != NULL && pw->pw_name != NULL) return jc_p_str(pw->pw_name);
+  const char *u = getenv("USER");
+  return u != NULL ? jc_p_str(u) : 0;
+#elif !defined(_WIN32)
   char path[64];
   snprintf(path, sizeof path, "/proc/%d/status", pid);
   FILE *f = fopen(path, "rb");
@@ -1749,7 +1832,24 @@ static jc_proc_info *jc_p_gather_info(int32_t pid, jc_process *tracked) {
 
   int32_t ppid = 0;
   int64_t start_ticks = 0, cpu_ticks = 0;
-#ifndef _WIN32
+#ifdef __APPLE__
+  struct kinfo_proc kp;
+  if (jc_p_apple_kinfo(pid, &kp)) {
+    in->has_start = 1;
+    in->start_sec = (int64_t)kp.kp_proc.p_starttime.tv_sec;
+    in->start_nano = (int32_t)kp.kp_proc.p_starttime.tv_usec * 1000;
+    in->has_cpu = 1;
+    if (pid == jc_p_current_pid()) {
+      struct rusage ru;
+      if (getrusage(RUSAGE_SELF, &ru) == 0) {
+        in->cpu_ms = (int64_t)ru.ru_utime.tv_sec * 1000 + ru.ru_utime.tv_usec / 1000
+                   + (int64_t)ru.ru_stime.tv_sec * 1000 + ru.ru_stime.tv_usec / 1000;
+      }
+    } else if (tracked != NULL) {
+      in->cpu_ms = 0;
+    }
+  } else
+#elif !defined(_WIN32)
   if (jc_p_read_stat(pid, &ppid, &start_ticks, &cpu_ticks)) {
     long hz = sysconf(_SC_CLK_TCK);
     if (hz <= 0) hz = 100;
@@ -1835,6 +1935,30 @@ int64_t jc_process_info_user(int64_t o) {
 static jc_proc_entry *jc_p_proc_table(int32_t *count_out) {
   int32_t cap = 64, count = 0;
   jc_proc_entry *list = (jc_proc_entry *)malloc(sizeof(jc_proc_entry) * (size_t)cap);
+#ifdef __APPLE__
+  int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
+  size_t size = 0;
+  if (sysctl(mib, 4, NULL, &size, NULL, 0) == 0 && size > 0) {
+    struct kinfo_proc *procs = (struct kinfo_proc *)malloc(size);
+    if (procs != NULL && sysctl(mib, 4, procs, &size, NULL, 0) == 0) {
+      size_t n = size / sizeof(struct kinfo_proc);
+      for (size_t i = 0; i < n; i++) {
+        int32_t pid = (int32_t)procs[i].kp_proc.p_pid;
+        if (pid <= 0) continue;
+        if (count == cap) {
+          cap *= 2;
+          list = (jc_proc_entry *)realloc(list, sizeof(jc_proc_entry) * (size_t)cap);
+        }
+        list[count].pid = pid;
+        list[count].ppid = (int32_t)procs[i].kp_eproc.e_ppid;
+        count++;
+      }
+    }
+    free(procs);
+  }
+  *count_out = count;
+  return list;
+#else
   DIR *d = opendir("/proc");
   if (d != NULL) {
     struct dirent *de;
@@ -1857,6 +1981,7 @@ static jc_proc_entry *jc_p_proc_table(int32_t *count_out) {
   }
   *count_out = count;
   return list;
+#endif
 }
 #endif
 
