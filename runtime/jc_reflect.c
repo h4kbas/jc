@@ -1640,6 +1640,8 @@ int32_t jc_modifier_isAbstract(int32_t m) { return (m & 0x0400) != 0; }
 int32_t jc_reflect_enum_constants(jc_class *k, int64_t *out, int32_t max) {
   if (k == NULL) return 0;
   ensure_class(k);
+  int32_t jdb = jc_jdbc_enum_constants(k, out, max);
+  if (jdb >= 0) return jdb;
   const jc_reflect_class *rc = find_class(k);
   if (rc == NULL) return jc_builtin_enum_constants(k, out, max);
   char desc[512];

@@ -551,7 +551,7 @@ func (w *World) Load(main string) error {
 		}
 	}
 
-	if w.usesUnsafeDefineClass() || w.usesClassLoading() || w.usesBeansInstantiate() {
+	if w.usesUnsafeDefineClass() || w.usesClassLoading() || w.usesDriverManager() || w.usesBeansInstantiate() {
 		for _, name := range w.Loader.ClassNames() {
 			_ = w.load(name)
 		}
@@ -655,6 +655,28 @@ func (w *World) usesClassLoading() bool {
 }
 
 // usesProxy reports whether any loaded class calls Proxy.newProxyInstance.
+// usesDriverManager reports whether the program references the JDBC driver
+// manager, in which case classpath driver classes named only by configuration
+// or service files must be compiled into the image.
+func (w *World) usesDriverManager() bool {
+	for _, name := range w.Order {
+		ci := w.Classes[name]
+		if ci.CF == nil {
+			continue
+		}
+		for i := 1; i < len(ci.CF.Pool); i++ {
+			if ci.CF.Pool.Tag(uint16(i)) != classfile.TagMethodref {
+				continue
+			}
+			owner, _, _ := ci.CF.Pool.Member(uint16(i))
+			if owner == "java/sql/DriverManager" || owner == "java/sql/Driver" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (w *World) usesProxy() bool {
 	for _, name := range w.Order {
 		ci := w.Classes[name]
