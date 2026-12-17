@@ -419,6 +419,21 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		w.reflection = true
 	}
 
+	hookPlatformIntrinsic := func(sym string) {
+		if strings.HasPrefix(sym, "jc_jtimer_") || strings.HasPrefix(sym, "jc_timertask_") {
+			w.reflection = true
+			addImpls("run", "()V")
+			w.mustClass("java/util/Timer")
+			w.mustClass("java/util/TimerTask")
+		}
+		if strings.HasPrefix(sym, "jc_sun_signal_") {
+			w.reflection = true
+			addImpls("handle", "(Lsun/misc/Signal;)V")
+			w.mustClass("sun/misc/Signal")
+			w.mustClass("sun/misc/SignalHandler")
+		}
+	}
+
 	hookLoggingIntrinsic := func(sym string) {
 		if !strings.HasPrefix(sym, "jc_logger_") &&
 			!strings.HasPrefix(sym, "jc_logmanager_") &&
@@ -669,6 +684,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				hookSecurityIntrinsic(intr.Sym)
 				hookBeansIntrinsic(intr.Sym)
 				hookToolIntrinsic(intr.Sym)
+				hookPlatformIntrinsic(intr.Sym)
 				if strings.HasPrefix(intr.Sym, "jc_reflect_") ||
 					strings.HasPrefix(intr.Sym, "jc_class_getAnnotation") ||
 					strings.HasPrefix(intr.Sym, "jc_class_getAnnotated") ||
@@ -860,6 +876,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						hookSecurityIntrinsic(intr.Sym)
 						hookBeansIntrinsic(intr.Sym)
 						hookToolIntrinsic(intr.Sym)
+						hookPlatformIntrinsic(intr.Sym)
 						if strings.HasPrefix(intr.Sym, "jc_reflect_") {
 							w.reflection = true
 						}

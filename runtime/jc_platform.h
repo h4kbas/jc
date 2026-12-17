@@ -6,8 +6,13 @@
 
 #if defined(_WIN32)
 /* Windows uses native TLS (the executable always links the runtime
-   statically) and structured exception handling tables. */
+   statically) and SEH unwind tables.  Clang/MinGW accepts C11 _Thread_local
+   and emits a real .tls section; MSVC keeps __declspec(thread). */
+#if defined(_MSC_VER) && !defined(__clang__)
 #define JC_THREAD_LOCAL __declspec(thread)
+#else
+#define JC_THREAD_LOCAL _Thread_local
+#endif
 #define JC_EXPORT __declspec(dllexport)
 #define JC_NOINLINE __declspec(noinline)
 #define JC_ALIGNED(n) __declspec(align(n))
