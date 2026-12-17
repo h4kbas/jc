@@ -2741,7 +2741,10 @@ matrix.
 `Function` direct invocation (`invokeInt`/`invokeDouble`/`invokePointer`/
 `invokeString`), `Pointer`/`Memory` reads and writes, primitive array
 arguments, `IntByReference`/`LongByReference`, `PointerByReference` output
-parameters and `NativeLibrary.getProcess().getFunction("malloc")`.
+parameters and `NativeLibrary.getProcess().getFunction("malloc")`. It also
+compares missing-library/missing-symbol `UnsatisfiedLinkError`s (direct and
+through a `Native.load` proxy), proxy `Object` methods, negative/zero `Memory`
+sizes and out-of-bounds memory access.
 
 `TestJDBCSQLite` compiles a JNI shared library that binds `libsqlite3` via
 `dlopen` and a Java `Driver`/`Connection`/`Statement`/`PreparedStatement`/

@@ -242,6 +242,42 @@ static void jna_ptr_set_peer(int64_t obj, uintptr_t peer) {
   *(int64_t *)((char *)(intptr_t)obj + 8) = (int64_t)peer;
 }
 
+/* jna_known_size returns the allocation size for com.sun.jna.Memory objects
+ * and -1 for plain Pointer values whose bounds are unknown. */
+static int64_t jna_known_size(int64_t obj) {
+  if (obj == 0) return -1;
+  jc_class *k = jc_class_of(obj);
+  if (k != NULL && jna_is_subclass(k, "com/sun/jna/Memory")) {
+    return *(int64_t *)((char *)(intptr_t)obj + 16);
+  }
+  return -1;
+}
+
+static int jna_check_bounds(int64_t self, int64_t off, int64_t width) {
+  int64_t size = jna_known_size(self);
+  if (size < 0) return 1;
+  if (off < 0) {
+    char msg[64];
+    snprintf(msg, sizeof msg, "Invalid offset: %lld", (long long)off);
+    jc_class *k = jc_class_for_name("java/lang/IndexOutOfBoundsException");
+    if (k == NULL) k = jc_class_for_name("java/lang/RuntimeException");
+    jc_throw_class(k, msg);
+    return 0;
+  }
+  if (width < 0) width = 0;
+  if (off > size || width > size - off) {
+    char msg[128];
+    snprintf(msg, sizeof msg,
+             "Bounds exceeds available space : size=%lld, offset=%lld",
+             (long long)size, (long long)(off + width));
+    jc_class *k = jc_class_for_name("java/lang/IndexOutOfBoundsException");
+    if (k == NULL) k = jc_class_for_name("java/lang/RuntimeException");
+    jc_throw_class(k, msg);
+    return 0;
+  }
+  return 1;
+}
+
 static uintptr_t jna_byref_addr(int64_t obj) {
   if (obj == 0) return 0;
   int64_t ptrObj = *(int64_t *)((char *)(intptr_t)obj + 8);
@@ -522,6 +558,36 @@ int64_t jc_jna_proxy_invoke(int64_t self, int64_t proxy, int64_t methodObj,
   int64_t libNameObj = *(int64_t *)((char *)(intptr_t)self + 16);
   char *libName = jna_utf8(libNameObj);
   char *mname = name != NULL ? (char *)name : (char *)"";
+  /* Object methods are answered by the proxy handler, matching JNA's
+   * Library.Handler, instead of being looked up as native symbols. */
+  if (desc != NULL && strcmp(mname, "toString") == 0 &&
+      strcmp(desc, "()Ljava/lang/String;") == 0) {
+    char buf[128];
+    snprintf(buf, sizeof buf,
+             "Proxy interface to Native Library <null@%llu>",
+             (unsigned long long)(uintptr_t)handle);
+    return jna_str(buf);
+  }
+  if (desc != NULL && strcmp(mname, "hashCode") == 0 &&
+      strcmp(desc, "()I") == 0) {
+    uint64_t p = (uint64_t)(uintptr_t)self;
+    return jna_box_primitive('I', (int64_t)(uint32_t)(p ^ (p >> 32)));
+  }
+  if (desc != NULL && strcmp(mname, "equals") == 0 &&
+      strcmp(desc, "(Ljava/lang/Object;)Z") == 0) {
+    jc_array *eargs = argsObj != 0 ? (jc_array *)(intptr_t)argsObj : NULL;
+    int64_t other = eargs != NULL && eargs->length > 0
+                        ? ((int64_t *)eargs->data)[0]
+                        : 0;
+    int32_t eq = other == proxy;
+    if (!eq && other != 0) {
+      jc_class *ok = jc_class_of(other);
+      if (jc_proxy_is_proxy((int64_t)(intptr_t)ok)) {
+        eq = jc_proxy_get_handler(other) == self;
+      }
+    }
+    return jna_box_primitive('Z', eq ? 1 : 0);
+  }
   void *fn = jna_dlsym(handle, mname);
   if (fn == NULL) {
     char msg[512];
@@ -817,11 +883,12 @@ int64_t jc_jna_pointer_create_i(int32_t peer) { return jna_ptr_new((uintptr_t)(u
 int64_t jc_jna_pointer_nativeValue(int64_t p) { return (int64_t)jna_ptr_peer(p); }
 
 int64_t jc_jna_pointer_share(int64_t self, int64_t off) {
+  if (!jna_check_bounds(self, off, 0)) return 0;
   return jna_ptr_new(jna_ptr_peer(self) + (uintptr_t)off);
 }
 int64_t jc_jna_pointer_share_len(int64_t self, int64_t off, int64_t len) {
-  (void)len;
-  return jc_jna_pointer_share(self, off);
+  if (!jna_check_bounds(self, off, len)) return 0;
+  return jna_ptr_new(jna_ptr_peer(self) + (uintptr_t)off);
 }
 int32_t jc_jna_pointer_equals(int64_t self, int64_t other) {
   if (self == other) return 1;
@@ -840,38 +907,51 @@ int64_t jc_jna_pointer_toString(int64_t self) {
   return jna_str(buf);
 }
 void jc_jna_pointer_clear(int64_t self, int64_t len) {
-  if (len > 0) memset((void *)jna_ptr_peer(self), 0, (size_t)len);
+  if (len <= 0) return;
+  if (!jna_check_bounds(self, 0, len)) return;
+  memset((void *)jna_ptr_peer(self), 0, (size_t)len);
 }
 void jc_jna_pointer_setMemory(int64_t self, int64_t off, int64_t len, int32_t val) {
-  if (len > 0) memset((void *)(jna_ptr_peer(self) + (uintptr_t)off), (int)(int8_t)val, (size_t)len);
+  if (len <= 0) return;
+  if (!jna_check_bounds(self, off, len)) return;
+  memset((void *)(jna_ptr_peer(self) + (uintptr_t)off), (int)(int8_t)val, (size_t)len);
 }
 int32_t jc_jna_pointer_getByte(int64_t self, int64_t off) {
+  if (!jna_check_bounds(self, off, 1)) return 0;
   int8_t v = 0; memcpy(&v, (void *)(jna_ptr_peer(self) + (uintptr_t)off), 1); return v;
 }
 int32_t jc_jna_pointer_getShort(int64_t self, int64_t off) {
+  if (!jna_check_bounds(self, off, 2)) return 0;
   int16_t v = 0; memcpy(&v, (void *)(jna_ptr_peer(self) + (uintptr_t)off), 2); return v;
 }
 int32_t jc_jna_pointer_getChar(int64_t self, int64_t off) {
+  if (!jna_check_bounds(self, off, 2)) return 0;
   uint16_t v = 0; memcpy(&v, (void *)(jna_ptr_peer(self) + (uintptr_t)off), 2); return v;
 }
 int32_t jc_jna_pointer_getInt(int64_t self, int64_t off) {
+  if (!jna_check_bounds(self, off, 4)) return 0;
   int32_t v = 0; memcpy(&v, (void *)(jna_ptr_peer(self) + (uintptr_t)off), 4); return v;
 }
 int64_t jc_jna_pointer_getLong(int64_t self, int64_t off) {
+  if (!jna_check_bounds(self, off, 8)) return 0;
   int64_t v = 0; memcpy(&v, (void *)(jna_ptr_peer(self) + (uintptr_t)off), 8); return v;
 }
 int64_t jc_jna_pointer_getFloat(int64_t self, int64_t off) {
+  if (!jna_check_bounds(self, off, 4)) return 0;
   float f = 0; memcpy(&f, (void *)(jna_ptr_peer(self) + (uintptr_t)off), 4);
   uint32_t bits = 0; memcpy(&bits, &f, 4); return (int64_t)(uint64_t)bits;
 }
 int64_t jc_jna_pointer_getDouble(int64_t self, int64_t off) {
+  if (!jna_check_bounds(self, off, 8)) return 0;
   int64_t bits = 0; memcpy(&bits, (void *)(jna_ptr_peer(self) + (uintptr_t)off), 8); return bits;
 }
 int64_t jc_jna_pointer_getPointer(int64_t self, int64_t off) {
+  if (!jna_check_bounds(self, off, 8)) return 0;
   int64_t raw = 0; memcpy(&raw, (void *)(jna_ptr_peer(self) + (uintptr_t)off), 8);
   return raw != 0 ? jna_ptr_new((uintptr_t)raw) : 0;
 }
 int64_t jc_jna_pointer_getString(int64_t self, int64_t off) {
+  if (!jna_check_bounds(self, off, 1)) return 0;
   const char *s = (const char *)(jna_ptr_peer(self) + (uintptr_t)off);
   return s != NULL ? jna_str(s) : 0;
 }
@@ -880,36 +960,46 @@ int64_t jc_jna_pointer_getString_enc(int64_t self, int64_t off, int64_t enc) {
   return jc_jna_pointer_getString(self, off);
 }
 void jc_jna_pointer_setByte(int64_t self, int64_t off, int32_t v) {
+  if (!jna_check_bounds(self, off, 1)) return;
   int8_t b = (int8_t)v; memcpy((void *)(jna_ptr_peer(self) + (uintptr_t)off), &b, 1);
 }
 void jc_jna_pointer_setShort(int64_t self, int64_t off, int32_t v) {
+  if (!jna_check_bounds(self, off, 2)) return;
   int16_t x = (int16_t)v; memcpy((void *)(jna_ptr_peer(self) + (uintptr_t)off), &x, 2);
 }
 void jc_jna_pointer_setChar(int64_t self, int64_t off, int32_t v) {
+  if (!jna_check_bounds(self, off, 2)) return;
   uint16_t x = (uint16_t)v; memcpy((void *)(jna_ptr_peer(self) + (uintptr_t)off), &x, 2);
 }
 void jc_jna_pointer_setInt(int64_t self, int64_t off, int32_t v) {
+  if (!jna_check_bounds(self, off, 4)) return;
   memcpy((void *)(jna_ptr_peer(self) + (uintptr_t)off), &v, 4);
 }
 void jc_jna_pointer_setLong(int64_t self, int64_t off, int64_t v) {
+  if (!jna_check_bounds(self, off, 8)) return;
   memcpy((void *)(jna_ptr_peer(self) + (uintptr_t)off), &v, 8);
 }
 void jc_jna_pointer_setFloat(int64_t self, int64_t off, int64_t bits) {
+  if (!jna_check_bounds(self, off, 4)) return;
   uint32_t u = (uint32_t)bits; float f = 0; memcpy(&f, &u, 4);
   memcpy((void *)(jna_ptr_peer(self) + (uintptr_t)off), &f, 4);
 }
 void jc_jna_pointer_setDouble(int64_t self, int64_t off, int64_t bits) {
+  if (!jna_check_bounds(self, off, 8)) return;
   double d = 0; memcpy(&d, &bits, 8);
   memcpy((void *)(jna_ptr_peer(self) + (uintptr_t)off), &d, 8);
 }
 void jc_jna_pointer_setPointer(int64_t self, int64_t off, int64_t ptrObj) {
+  if (!jna_check_bounds(self, off, 8)) return;
   int64_t raw = (int64_t)jna_ptr_peer(ptrObj);
   memcpy((void *)(jna_ptr_peer(self) + (uintptr_t)off), &raw, 8);
 }
 void jc_jna_pointer_setString(int64_t self, int64_t off, int64_t strObj) {
   char *u = jna_utf8(strObj);
   if (u == NULL) return;
-  memcpy((void *)(jna_ptr_peer(self) + (uintptr_t)off), u, strlen(u) + 1);
+  int64_t width = (int64_t)strlen(u) + 1;
+  if (!jna_check_bounds(self, off, width)) return;
+  memcpy((void *)(jna_ptr_peer(self) + (uintptr_t)off), u, (size_t)width);
 }
 void jc_jna_pointer_setString_enc(int64_t self, int64_t off, int64_t strObj, int64_t enc) {
   (void)enc;
@@ -921,23 +1011,29 @@ void jc_jna_pointer_read_arr(int64_t self, int64_t off, int64_t arrObj,
   if (arrObj == 0 || len <= 0) return;
   jc_array *a = (jc_array *)(intptr_t)arrObj;
   if (idx < 0 || idx + len > a->length) return;
+  int64_t width = (int64_t)len * (int64_t)a->elem_size;
+  if (!jna_check_bounds(self, off, width)) return;
   memcpy(a->data + (size_t)idx * (size_t)a->elem_size,
          (void *)(jna_ptr_peer(self) + (uintptr_t)off),
-         (size_t)len * (size_t)a->elem_size);
+         (size_t)width);
 }
 void jc_jna_pointer_write_arr(int64_t self, int64_t off, int64_t arrObj,
                               int32_t idx, int32_t len) {
   if (arrObj == 0 || len <= 0) return;
   jc_array *a = (jc_array *)(intptr_t)arrObj;
   if (idx < 0 || idx + len > a->length) return;
+  int64_t width = (int64_t)len * (int64_t)a->elem_size;
+  if (!jna_check_bounds(self, off, width)) return;
   memcpy((void *)(jna_ptr_peer(self) + (uintptr_t)off),
          a->data + (size_t)idx * (size_t)a->elem_size,
-         (size_t)len * (size_t)a->elem_size);
+         (size_t)width);
 }
 
 static int64_t jna_pointer_get_array_kind(int64_t self, int64_t off, int32_t len,
                                           const char *cls, int32_t elem) {
   if (len < 0) len = 0;
+  if (len > 0 && !jna_check_bounds(self, off, (int64_t)len * (int64_t)elem))
+    return 0;
   jc_array *a = (jc_array *)jc_newarray(jc_class_for_name(cls), len, elem);
   if (len > 0) {
     memcpy(a->data, (void *)(jna_ptr_peer(self) + (uintptr_t)off),
@@ -971,8 +1067,13 @@ int64_t jc_jna_pointer_get_array_d(int64_t self, int64_t off, int32_t len) {
 
 void jc_jna_memory_init(int64_t self, int64_t size) {
   if (self == 0) jc_throw_null();
-  if (size < 0) size = 0;
-  void *mem = calloc(1, (size_t)(size > 0 ? size : 1));
+  if (size <= 0) {
+    jc_class *k = jc_class_for_name("java/lang/IllegalArgumentException");
+    if (k == NULL) k = jc_class_for_name("java/lang/RuntimeException");
+    jc_throw_class(k, "Allocation size must be greater than zero");
+    return;
+  }
+  void *mem = calloc(1, (size_t)size);
   if (mem == NULL) {
     jc_throw_class(jc_class_for_name("java/lang/OutOfMemoryError"), "Native memory");
     return;

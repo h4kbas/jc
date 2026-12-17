@@ -127,6 +127,7 @@ public interface CLib extends Library {
     int jna_make_buffer(PointerByReference out);
     void jna_free_buffer(Pointer p);
     long jna_sum_bytes(byte[] b, int n);
+    int no_such_symbol_xyz();
 }
 `
 
@@ -181,6 +182,86 @@ public class JnaTest {
         Pointer buf = mallocFn.invokePointer(new Object[]{Integer.valueOf(16)});
         buf.setInt(0, 4321);
         System.out.println("process=" + buf.getInt(0));
+
+        boolean proxyToString = false;
+        try {
+            String text = lib.toString();
+            proxyToString = text != null
+                && text.startsWith("Proxy interface to Native Library <")
+                && text.endsWith(">");
+        } catch (Throwable t) {
+            proxyToString = false;
+        }
+        System.out.println("proxyToString=" + proxyToString);
+        System.out.println("proxyEquals=" + (lib.equals(lib) ? "self" : "bad")
+            + ":" + (lib.equals("other") ? "bad" : "other"));
+        System.out.println("proxyHashStable=" + (lib.hashCode() == lib.hashCode()));
+
+        String missingLib = "";
+        try {
+            Native.load("definitely_not_a_library_xyz", CLib.class);
+        } catch (Throwable t) {
+            missingLib = t.getClass().getName();
+        }
+        System.out.println("missingLib=" + missingLib);
+
+        String missingSym = "";
+        try {
+            NativeLibrary.getInstance("c").getFunction("no_such_symbol_xyz");
+        } catch (Throwable t) {
+            missingSym = t.getClass().getName();
+        }
+        System.out.println("missingSym=" + missingSym);
+
+        String missingProxySym = "";
+        try {
+            lib.no_such_symbol_xyz();
+        } catch (Throwable t) {
+            missingProxySym = t.getClass().getName();
+        }
+        System.out.println("missingProxySym=" + missingProxySym);
+
+        String negMem = "";
+        try {
+            new Memory(-1);
+        } catch (Throwable t) {
+            negMem = t.getClass().getName();
+        }
+        System.out.println("negMem=" + negMem);
+
+        String zeroMem = "";
+        try {
+            new Memory(0);
+        } catch (Throwable t) {
+            zeroMem = t.getClass().getName();
+        }
+        System.out.println("zeroMem=" + zeroMem);
+
+        Memory bounds = new Memory(4);
+        String oobGet = "";
+        try {
+            bounds.getInt(8);
+        } catch (Throwable t) {
+            oobGet = t.getClass().getName();
+        }
+        System.out.println("oobGet=" + oobGet);
+
+        String oobNegOff = "";
+        try {
+            bounds.getInt(-1);
+        } catch (Throwable t) {
+            oobNegOff = t.getClass().getName();
+        }
+        System.out.println("oobNegOff=" + oobNegOff);
+
+        String oobSet = "";
+        try {
+            bounds.setLong(0, 1L);
+        } catch (Throwable t) {
+            oobSet = t.getClass().getName();
+        }
+        System.out.println("oobSet=" + oobSet);
+        bounds.close();
     }
 }
 `

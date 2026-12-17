@@ -62,10 +62,30 @@ func init() {
 	staticKinds["com/sun/jna/Structure.ALIGN_MSVC"] = "lit_3"
 
 	m := intrinsics
+	jnaRuntimeReq := []string{
+		"java/lang/UnsatisfiedLinkError",
+		"java/lang/IllegalArgumentException",
+		"java/lang/IndexOutOfBoundsException",
+	}
 	add := func(owner, name, desc string, in *Intrinsic) {
 		if in.Instance && len(in.Params) > 0 {
 			in.Recv = true
 		}
+		req := make([]string, 0, len(in.Requires)+len(jnaRuntimeReq))
+		req = append(req, in.Requires...)
+		for _, r := range jnaRuntimeReq {
+			seen := false
+			for _, existing := range req {
+				if existing == r {
+					seen = true
+					break
+				}
+			}
+			if !seen {
+				req = append(req, r)
+			}
+		}
+		in.Requires = req
 		m[intKey(owner, name, desc)] = in
 	}
 	stat := func(owner, name, desc, sym, ret string, params ...string) {

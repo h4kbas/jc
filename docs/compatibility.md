@@ -799,8 +799,11 @@ Runtime classes:
   memory access, primitive-array read/write, `ByReference`/`NativeLong`
   wrappers, and `Native.POINTER_SIZE`/`LONG_SIZE`/`SIZE_T_SIZE` constants.
   Library loading searches the process, given paths, `java.library.path` and
-  loader paths; calls use the portable C ABI bridge. JNA callbacks and
-  `Structure` field mapping are not implemented.
+  loader paths; missing libraries/symbols raise `UnsatisfiedLinkError`,
+  `Native.load` proxies answer `Object` methods without symbol lookup, and
+  `Memory` validates positive sizes and access bounds. Calls use the portable
+  C ABI bridge. JNA callbacks and `Structure` field mapping are not
+  implemented.
 - JDBC (`java.sql`/`javax.sql`): driver discovery via `ServiceLoader` and
   `jdbc.drivers`, `DriverManager`, SQL exceptions/warnings/chains, JDBC value
   types and enums, `DataSource` and transaction/savepoint contracts. A JNI
