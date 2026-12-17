@@ -473,6 +473,7 @@ func init() {
 		"java/lang/invoke/VolatileCallSite":                       {Name: "java/lang/invoke/VolatileCallSite", Super: "java/lang/invoke/CallSite", Size: 16},
 		"java/lang/invoke/WrongMethodTypeException":               {Name: "java/lang/invoke/WrongMethodTypeException", Super: "java/lang/RuntimeException", Size: 24},
 		"java/lang/invoke/VarHandle":                              {Name: "java/lang/invoke/VarHandle", Super: "java/lang/Object", Size: 16},
+		"java/lang/invoke/VarHandle$AccessMode":                   {Name: "java/lang/invoke/VarHandle$AccessMode", Super: "java/lang/Enum", Size: 24},
 	} {
 		builtinDefs[name] = def
 	}
@@ -5335,7 +5336,12 @@ func buildIntrinsics() map[string]*Intrinsic {
 		"java/util/function/LongUnaryOperator", "java/util/function/LongBinaryOperator",
 		"java/util/function/DoubleUnaryOperator", "java/util/function/DoubleBinaryOperator",
 		"java/util/function/UnaryOperator", "java/util/function/BinaryOperator",
-		"java/lang/invoke/VarHandle", "java/lang/invoke/MethodHandles", "java/lang/invoke/MethodHandles$Lookup"}
+		"java/lang/invoke/VarHandle", "java/lang/invoke/MethodHandles", "java/lang/invoke/MethodHandles$Lookup",
+		"java/lang/invoke/VarHandle$AccessMode",
+		"java/lang/invoke/WrongMethodTypeException", "java/lang/ClassCastException",
+		"java/lang/NullPointerException", "java/lang/ArrayIndexOutOfBoundsException",
+		"java/lang/UnsupportedOperationException", "java/lang/NoSuchFieldException",
+		"java/lang/IllegalAccessException", "java/lang/IllegalArgumentException"}
 	adder := func(owner, name, desc, sym, ret string, params ...string) {
 		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
 			Params: append([]string{"i64"}, params...), Instance: true, Requires: atomicReq})
@@ -5561,16 +5567,53 @@ func buildIntrinsics() map[string]*Intrinsic {
 		&Intrinsic{Sym: "jc_varhandle_new_field", Ret: "i64", Params: []string{"i64", "i64", "i64", "i64", "i32"}, Instance: true, Extra: []string{"i32 1"}, Requires: atomicReq})
 	add("java/lang/invoke/MethodHandles$Lookup", "in", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandles$Lookup;",
 		&Intrinsic{Sym: "jc_mh_lookup_in", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: mhRuntimeClasses})
+	vhMetaReq := append([]string{}, atomicReq...)
+	vhMetaReq = append(vhMetaReq, "java/lang/Class", "java/util/List", "java/util/ArrayList",
+		"java/lang/invoke/MethodType", "java/lang/invoke/MethodHandle", "int")
 	add("java/lang/invoke/VarHandle", "hasInvokeExactBehavior", "()Z",
-		&Intrinsic{Sym: "jc_false", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: atomicReq})
+		&Intrinsic{Sym: "jc_varhandle_has_exact", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: atomicReq})
 	add("java/lang/invoke/VarHandle", "withInvokeExactBehavior", "()Ljava/lang/invoke/VarHandle;",
-		&Intrinsic{Sym: "", Ret: "i64", Params: []string{"i64"}, Instance: true, Self: true, Requires: atomicReq})
+		&Intrinsic{Sym: "jc_varhandle_with_exact", Ret: "i64", Params: []string{"i64", "i32"}, Instance: true, Extra: []string{"i32 1"}, Requires: atomicReq})
 	add("java/lang/invoke/VarHandle", "withInvokeBehavior", "()Ljava/lang/invoke/VarHandle;",
-		&Intrinsic{Sym: "", Ret: "i64", Params: []string{"i64"}, Instance: true, Self: true, Requires: atomicReq})
+		&Intrinsic{Sym: "jc_varhandle_with_exact", Ret: "i64", Params: []string{"i64", "i32"}, Instance: true, Extra: []string{"i32 0"}, Requires: atomicReq})
+	add("java/lang/invoke/VarHandle", "varType", "()Ljava/lang/Class;",
+		&Intrinsic{Sym: "jc_varhandle_var_type", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: vhMetaReq})
+	add("java/lang/invoke/VarHandle", "coordinateTypes", "()Ljava/util/List;",
+		&Intrinsic{Sym: "jc_varhandle_coordinate_types", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: vhMetaReq})
+	add("java/lang/invoke/VarHandle", "toString", "()Ljava/lang/String;",
+		&Intrinsic{Sym: "jc_varhandle_to_string", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: vhMetaReq})
+	add("java/lang/invoke/VarHandle", "isAccessModeSupported", "(Ljava/lang/invoke/VarHandle$AccessMode;)Z",
+		&Intrinsic{Sym: "jc_varhandle_is_supported", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: vhMetaReq})
+	add("java/lang/invoke/VarHandle", "accessModeType", "(Ljava/lang/invoke/VarHandle$AccessMode;)Ljava/lang/invoke/MethodType;",
+		&Intrinsic{Sym: "jc_varhandle_access_mode_type", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: vhMetaReq})
+	add("java/lang/invoke/VarHandle", "toMethodHandle", "(Ljava/lang/invoke/VarHandle$AccessMode;)Ljava/lang/invoke/MethodHandle;",
+		&Intrinsic{Sym: "jc_varhandle_to_method_handle", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: vhMetaReq})
 	for _, nm := range []string{"fullFence", "acquireFence", "releaseFence", "loadLoadFence", "storeStoreFence"} {
 		add("java/lang/invoke/VarHandle", nm, "()V",
 			&Intrinsic{Sym: "jc_varhandle_fence", Ret: "void", Requires: atomicReq})
 	}
+	amNames := []string{
+		"GET", "SET", "GET_VOLATILE", "SET_VOLATILE",
+		"GET_ACQUIRE", "SET_RELEASE", "GET_OPAQUE", "SET_OPAQUE",
+		"COMPARE_AND_SET", "COMPARE_AND_EXCHANGE",
+		"COMPARE_AND_EXCHANGE_ACQUIRE", "COMPARE_AND_EXCHANGE_RELEASE",
+		"WEAK_COMPARE_AND_SET_PLAIN", "WEAK_COMPARE_AND_SET",
+		"WEAK_COMPARE_AND_SET_ACQUIRE", "WEAK_COMPARE_AND_SET_RELEASE",
+		"GET_AND_SET", "GET_AND_SET_ACQUIRE", "GET_AND_SET_RELEASE",
+		"GET_AND_ADD", "GET_AND_ADD_ACQUIRE", "GET_AND_ADD_RELEASE",
+		"GET_AND_BITWISE_OR", "GET_AND_BITWISE_OR_RELEASE", "GET_AND_BITWISE_OR_ACQUIRE",
+		"GET_AND_BITWISE_AND", "GET_AND_BITWISE_AND_RELEASE", "GET_AND_BITWISE_AND_ACQUIRE",
+		"GET_AND_BITWISE_XOR", "GET_AND_BITWISE_XOR_RELEASE", "GET_AND_BITWISE_XOR_ACQUIRE",
+	}
+	for i, nm := range amNames {
+		staticKinds["java/lang/invoke/VarHandle$AccessMode."+nm] = fmt.Sprintf("varhandle_am_%d", i)
+	}
+	add("java/lang/invoke/VarHandle$AccessMode", "values", "()[Ljava/lang/invoke/VarHandle$AccessMode;",
+		&Intrinsic{Sym: "jc_varhandle_access_mode_values", Ret: "i64",
+			Requires: []string{"java/lang/invoke/VarHandle$AccessMode", "[Ljava/lang/invoke/VarHandle$AccessMode;"}})
+	add("java/lang/invoke/VarHandle$AccessMode", "valueOf", "(Ljava/lang/String;)Ljava/lang/invoke/VarHandle$AccessMode;",
+		&Intrinsic{Sym: "jc_varhandle_access_mode_valueOf", Ret: "i64", Params: []string{"i64"},
+			Requires: []string{"java/lang/invoke/VarHandle$AccessMode", "java/lang/IllegalArgumentException"}})
 
 	// MethodHandles.Lookup modes and member lookup.
 	mhLookup := func(name, desc, sym string, params ...string) {

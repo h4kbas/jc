@@ -1223,6 +1223,8 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							w.mustClass("java/math/MathContext")
 						case strings.HasPrefix(kind, "rmobj"):
 							w.mustClass("java/math/RoundingMode")
+						case strings.HasPrefix(kind, "varhandle_am_"):
+							w.mustClass(owner)
 						case strings.HasPrefix(kind, "level_") || kind == "logger_global" ||
 							kind == "logger_global_name" || kind == "log_mxbean_name":
 							w.mustClass(owner)
