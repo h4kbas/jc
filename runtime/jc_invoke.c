@@ -338,28 +338,61 @@ static int64_t mh_unbox_to(int64_t obj, const char *to_type) {
   return mh_convert_prim(from, target, raw);
 }
 
-static int64_t mh_convert_type(const char *from_type, const char *to_type, int64_t val) {
-  if (mh_desc_equal(from_type, to_type)) return val;
-  int from_ref = mh_is_ref_desc(from_type);
-  int to_ref = mh_is_ref_desc(to_type);
-  if (from_ref && to_ref) {
-    if (strcmp(to_type, "Ljava/lang/Object;") == 0 || val == 0) return val;
-    jc_class *k = mh_class_of_desc(to_type);
-    if (k != NULL) return jc_checkcast(val, k);
-    return val;
+static int mh_prim_widens(char from, char to);
+
+static int mh_class_assignable_from(jc_class *from, jc_class *to) {
+  if (to == NULL) return 0;
+  if (to->name != NULL && strcmp(to->name, "java/lang/Object") == 0) return 1;
+  if (from == NULL) return 0;
+  for (jc_class *c = from; c != NULL; c = c->super) {
+    if (c == to) return 1;
+    if (c->name != NULL && to->name != NULL && strcmp(c->name, to->name) == 0)
+      return 1;
   }
-  if (!from_ref && !to_ref)
-    return mh_convert_prim(from_type[0], to_type[0], val);
-  if (from_ref && !to_ref) return mh_unbox_to(val, to_type);
-  /* primitive -> reference: box then optionally cast */
-  int64_t boxed = mh_box_raw(from_type[0], val);
-  if (strcmp(to_type, "Ljava/lang/Object;") == 0) return boxed;
-  jc_class *tk = mh_class_of_desc(to_type);
-  if (tk == NULL) return boxed;
-  jc_class *bk = mh_box_class(from_type[0]);
-  if (tk == bk) return boxed;
-  return jc_checkcast(boxed, tk);
+  if (from->interfaces_count > 0) {
+    for (int32_t i = 0; i < from->interfaces_count; i++) {
+      jc_class *in = (jc_class *)from->interfaces[i];
+      if (in != NULL && mh_class_assignable_from(in, to)) return 1;
+    }
+  }
+  return 0;
 }
+
+static int mh_is_void_desc(const char *t) { return t != NULL && t[0] == 'V' && t[1] == 0; }
+
+static int mh_can_convert_desc(const char *src, const char *dst, int explicit) {
+  if (src == NULL || dst == NULL) return 0;
+  if (mh_desc_equal(src, dst)) return 1;
+  if (explicit) return 1;
+  if (mh_is_void_desc(src) || mh_is_void_desc(dst)) return 1;
+  int sr = mh_is_ref_desc(src), dr = mh_is_ref_desc(dst);
+  if (!sr && !dr) return mh_prim_widens(src[0], dst[0]);
+  if (strcmp(src, "Ljava/lang/Object;") == 0 || strcmp(dst, "Ljava/lang/Object;") == 0)
+    return 1;
+  if (!sr && dr) {
+    jc_class *bk = mh_box_class(src[0]);
+    jc_class *dk = mh_class_of_desc(dst);
+    return bk != NULL && mh_class_assignable_from(bk, dk);
+  }
+  if (sr && !dr) {
+    if (dst[0] == 'V') return 1;
+    jc_class *sk = mh_class_of_desc(src);
+    jc_class *dw = mh_box_class(dst[0]);
+    if (sk == NULL || dw == NULL) return 0;
+    char fk = mh_wrapper_kind(sk);
+    if (fk != 0) return mh_prim_widens(fk, dst[0]);
+    return mh_class_assignable_from(dw, sk);
+  }
+  return 1;
+}
+
+static int64_t mh_convert_type_mode(const char *from_type, const char *to_type,
+                                    int64_t val, int explicit);
+
+static int64_t mh_convert_type(const char *from_type, const char *to_type, int64_t val) {
+  return mh_convert_type_mode(from_type, to_type, val, 0);
+}
+
 
 static int mh_prim_widens(char from, char to) {
   if (from == to) return 1;
@@ -372,6 +405,51 @@ static int mh_prim_widens(char from, char to) {
     case 'F': return to == 'D';
     default: return 0;
   }
+}
+
+static int64_t mh_convert_type_mode(const char *from_type, const char *to_type,
+                                    int64_t val, int explicit) {
+  if (from_type == NULL || to_type == NULL)
+    mh_wrong_type("missing conversion type");
+  if (mh_desc_equal(from_type, to_type)) return val;
+  if (mh_is_void_desc(from_type) || mh_is_void_desc(to_type)) return 0;
+  int from_ref = mh_is_ref_desc(from_type);
+  int to_ref = mh_is_ref_desc(to_type);
+  if (from_ref && to_ref) {
+    if (strcmp(to_type, "Ljava/lang/Object;") == 0 || val == 0) return val;
+    jc_class *k = mh_class_of_desc(to_type);
+    if (k != NULL) return jc_checkcast(val, k);
+    return val;
+  }
+  if (!from_ref && !to_ref) {
+    if (!explicit && !mh_prim_widens(from_type[0], to_type[0]))
+      mh_wrong_type("cannot narrow primitive conversion");
+    return mh_convert_prim(from_type[0], to_type[0], val);
+  }
+  if (from_ref && !to_ref) {
+    if (val == 0) {
+      if (explicit) return 0;
+      jc_throw_null();
+    }
+    if (explicit) return mh_unbox_to(val, to_type);
+    jc_class *ok = jc_class_of(val);
+    char from = mh_wrapper_kind(ok);
+    if (from == 0) {
+      const char *nm = ok != NULL && ok->name != NULL ? ok->name : "?";
+      mh_throw("java/lang/ClassCastException", nm);
+    }
+    if (!mh_prim_widens(from, to_type[0]))
+      mh_wrong_type("cannot narrow unboxed value");
+    return mh_convert_prim(from, to_type[0], jc_unbox(val));
+  }
+  /* primitive -> reference: box then optionally cast */
+  int64_t boxed = mh_box_raw(from_type[0], val);
+  if (strcmp(to_type, "Ljava/lang/Object;") == 0) return boxed;
+  jc_class *tk = mh_class_of_desc(to_type);
+  if (tk == NULL) return boxed;
+  jc_class *bk = mh_box_class(from_type[0]);
+  if (tk == bk) return boxed;
+  return jc_checkcast(boxed, tk);
 }
 
 int64_t jc_mh_varhandle_convert_value(const char *from_type, const char *to_type,
@@ -438,6 +516,43 @@ typedef struct {
 } MhCallSite;
 
 typedef struct {
+  int32_t nclauses;
+  int32_t nvars;
+  int32_t nargs;
+  int64_t *init;
+  int64_t *step;
+  int64_t *pred;
+  int64_t *fini;
+  int32_t *var_index; /* -1 for void clause */
+} MhLoop;
+
+typedef struct {
+  int32_t kind;     /* 0 normal, 1 filter/collect, 2 insert, 3 permute, 4 drop, 5 filterValue */
+  int32_t pos;
+  int32_t count;
+  int64_t target;
+  int64_t target2;
+  int64_t *bound;
+  int64_t *modes;   /* generic slots */
+  int32_t *indices;
+  char **coord_descs;
+  int32_t ncoord;
+  jc_class **coord_classes;
+} MhVHAdapter;
+
+typedef struct {
+  int32_t ref_kind;
+  jc_class *declaring;
+  char *name;
+  char *mdesc;      /* nominal method/field descriptor */
+  int32_t access;
+  int32_t is_field;
+  int32_t field_static;
+  int32_t field_set;
+  int32_t ctor;
+} MhInfo;
+
+typedef struct {
   int32_t op;
   MhSig sig;
   int32_t pos;
@@ -449,6 +564,15 @@ typedef struct {
   int64_t *inserted;
   int64_t *filters;
   int32_t nfilters;
+  int64_t *handles;
+  int32_t nhandles;
+  int64_t *inserted_coords;
+  int32_t ninserted_coords;
+  int32_t *reorder;
+  int32_t nreorder;
+  MhLoop *loop;
+  MhVHAdapter *vh_adapter;
+  MhInfo *info;
   int64_t value;
   jc_class *owner;
   jc_class *decl;
@@ -463,6 +587,8 @@ typedef struct {
   int32_t field_static;
   int64_t callsite;
   char *invoker_desc;
+  int32_t ref_kind;
+  int32_t explicit_cast;
 } MhState;
 
 enum {
@@ -499,7 +625,18 @@ enum {
   MH_OP_ARRAY_NEW,
   MH_OP_BUILTIN_VIRTUAL,
   MH_OP_BUILTIN_STATIC,
-  MH_OP_VARHANDLE
+  MH_OP_VARHANDLE,
+  MH_OP_PERMUTE,
+  MH_OP_CATCH,
+  MH_OP_THROW,
+  MH_OP_DROP_RETURN,
+  MH_OP_TABLE_SWITCH,
+  MH_OP_LOOP,
+  MH_OP_COUNTED_LOOP,
+  MH_OP_ITERATED_LOOP,
+  MH_OP_TRY_FINALLY,
+  MH_OP_VARHANDLE_INVOKER,
+  MH_OP_INFO
 };
 
 static int64_t mh_alloc_object(const char *cls) {
@@ -527,6 +664,13 @@ static MhState *mh_handle_state(int64_t obj) {
 }
 
 static int64_t mh_make_type_obj(const char *desc) {
+  MhSig sig;
+  if (desc == NULL || !mh_parse_sig_desc(desc, &sig))
+    mh_wrong_type("bad MethodType descriptor");
+  for (int i = 0; i < sig.nparams; i++) {
+    if (mh_desc_equal(sig.params[i], "V"))
+      mh_illegal_arg("parameter type cannot be void");
+  }
   int64_t obj = mh_alloc_object("java/lang/invoke/MethodType");
   *(char **)((char *)(intptr_t)obj + 8) = mh_strdup(desc);
   return obj;
@@ -1082,6 +1226,13 @@ static int mh_builtin_supported(jc_class *owner, const char *name, const char *d
   return 0;
 }
 
+typedef struct {
+  int64_t target;
+  int64_t *args;
+  int nargs;
+} MhCallCtx;
+
+static int64_t mh_call_ctx(void *p);
 static int64_t mh_invoke_raw(int64_t mh_obj, int64_t *args, int nargs);
 
 static int64_t mh_invoke_with_desc(int64_t mh_obj, const char *call_desc,
@@ -1312,6 +1463,10 @@ static int64_t mh_invoke_raw(int64_t mh_obj, int64_t *args, int nargs) {
       int k = cst->sig.nparams;
       int64_t fargs[MH_MAX_PARAMS];
       for (int i = 0; i < k; i++) fargs[i] = args[pos + i];
+      if (st->aux2) {
+        mh_invoke_raw(st->target2, fargs, k);
+        return mh_invoke_raw(st->target, args, nargs);
+      }
       int64_t cv = mh_invoke_raw(st->target2, fargs, k);
       int64_t cargs[MH_MAX_PARAMS];
       for (int i = 0; i < pos; i++) cargs[i] = args[i];
@@ -1328,6 +1483,11 @@ static int64_t mh_invoke_raw(int64_t mh_obj, int64_t *args, int nargs) {
       for (int i = 0; i < k; i++) fargs[i] = args[pos + i];
       int64_t cv = mh_invoke_raw(st->target2, fargs, k);
       int64_t cargs[MH_MAX_PARAMS];
+      if (st->aux2) {
+        for (int i = 0; i < pos; i++) cargs[i] = args[i];
+        for (int i = pos; i < tst->sig.nparams; i++) cargs[i] = args[pos + k + (i - pos)];
+        return mh_invoke_raw(st->target, cargs, tst->sig.nparams);
+      }
       for (int i = 0; i < pos; i++) cargs[i] = args[i];
       cargs[pos] = cv;
       for (int i = pos + 1; i < tst->sig.nparams; i++) cargs[i] = args[pos + k + (i - pos - 1)];
@@ -1379,9 +1539,10 @@ static int64_t mh_invoke_raw(int64_t mh_obj, int64_t *args, int nargs) {
       MhState *tst = mh_handle_state(st->target);
       int64_t *cargs = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)(nargs > 0 ? nargs : 1));
       for (int i = 0; i < nargs; i++)
-        cargs[i] = mh_convert_type(st->sig.params[i], tst->sig.params[i], args[i]);
+        cargs[i] = mh_convert_type_mode(st->sig.params[i], tst->sig.params[i], args[i],
+                                        st->explicit_cast);
       int64_t res = mh_invoke_raw(st->target, cargs, nargs);
-      return mh_convert_type(tst->sig.ret, st->sig.ret, res);
+      return mh_convert_type_mode(tst->sig.ret, st->sig.ret, res, st->explicit_cast);
     }
     case MH_OP_CALLSITE: {
       int64_t site = st->callsite;
@@ -1424,11 +1585,11 @@ static int64_t mh_invoke_raw(int64_t mh_obj, int64_t *args, int nargs) {
       MhState *tst = mh_handle_state(st->target);
       MhState *fst = mh_handle_state(st->target2);
       int64_t tr = mh_invoke_raw(st->target, args, nargs);
-      int64_t fargs[MH_MAX_PARAMS];
-      fargs[0] = tr;
-      int extra = fst->sig.nparams - 1;
-      for (int i = 0; i < extra; i++) fargs[i + 1] = args[tst->sig.nparams + i];
-      return mh_invoke_raw(st->target2, fargs, extra + 1);
+      if (mh_desc_equal(tst->sig.ret, "V"))
+        return mh_invoke_raw(st->target2, NULL, 0);
+      int64_t fargs[1] = { tr };
+      (void)fst;
+      return mh_invoke_raw(st->target2, fargs, 1);
     }
     case MH_OP_DROP: {
       int64_t cargs[MH_MAX_PARAMS];
@@ -1439,6 +1600,147 @@ static int64_t mh_invoke_raw(int64_t mh_obj, int64_t *args, int nargs) {
       for (int i = pos; i < tst->sig.nparams; i++) cargs[i] = args[i + n];
       return mh_invoke_raw(st->target, cargs, tst->sig.nparams);
     }
+    case MH_OP_PERMUTE: {
+      int64_t cargs[MH_MAX_PARAMS];
+      for (int i = 0; i < st->nreorder; i++) cargs[i] = args[st->reorder[i]];
+      return mh_invoke_raw(st->target, cargs, st->nreorder);
+    }
+    case MH_OP_CATCH: {
+      MhCallCtx ctx = { st->target, args, nargs };
+      int64_t res = 0, exc = 0;
+      if (!jc_catch_java_call(mh_call_ctx, &ctx, &res, &exc)) return res;
+      if (exc != 0 && jc_instanceof(exc, st->owner)) {
+        MhState *hst = mh_handle_state(st->target2);
+        int64_t hargs[MH_MAX_PARAMS];
+        hargs[0] = exc;
+        for (int i = 1; i < hst->sig.nparams; i++) hargs[i] = args[i - 1];
+        return mh_invoke_raw(st->target2, hargs, hst->sig.nparams);
+      }
+      if (exc != 0) jc_throw(exc);
+      return res;
+    }
+    case MH_OP_THROW: {
+      if (args[0] == 0) jc_throw_null();
+      jc_throw(args[0]);
+      return 0;
+    }
+    case MH_OP_DROP_RETURN: {
+      mh_invoke_raw(st->target, args, nargs);
+      return 0;
+    }
+    case MH_OP_TABLE_SWITCH: {
+      int32_t sel = (int32_t)args[0];
+      int64_t h = (sel >= 0 && sel < st->nhandles) ? st->handles[sel] : st->target;
+      return mh_invoke_raw(h, args, nargs);
+    }
+    case MH_OP_LOOP: {
+      MhLoop *lp = st->loop;
+      int64_t vars[MH_MAX_PARAMS] = {0};
+      int64_t ea[MH_MAX_PARAMS] = {0};
+      for (int i = 0; i < lp->nargs; i++) ea[i] = args[i];
+      for (int i = 0; i < lp->nclauses; i++) {
+        int64_t rv = mh_invoke_raw(lp->init[i], ea, lp->nargs);
+        if (lp->var_index[i] >= 0) vars[lp->var_index[i]] = rv;
+      }
+      for (;;) {
+        for (int i = 0; i < lp->nclauses; i++) {
+          int64_t ca[2 * MH_MAX_PARAMS];
+          int cn = 0;
+          for (int j = 0; j < lp->nvars; j++) ca[cn++] = vars[j];
+          for (int j = 0; j < lp->nargs; j++) ca[cn++] = ea[j];
+          int64_t sv = mh_invoke_raw(lp->step[i], ca, cn);
+          if (lp->var_index[i] >= 0) vars[lp->var_index[i]] = sv;
+          cn = 0;
+          for (int j = 0; j < lp->nvars; j++) ca[cn++] = vars[j];
+          for (int j = 0; j < lp->nargs; j++) ca[cn++] = ea[j];
+          if (!mh_invoke_raw(lp->pred[i], ca, cn)) {
+            return mh_invoke_raw(lp->fini[i], ca, cn);
+          }
+        }
+      }
+    }
+    case MH_OP_COUNTED_LOOP: {
+      int64_t s = mh_invoke_raw(st->target2, args, st->aux2);
+      int64_t e = mh_invoke_raw(st->target3, args, st->aux2);
+      int64_t v = mh_invoke_raw(st->callsite, args, st->aux2);
+      for (int32_t i = (int32_t)s; i < (int32_t)e; i++) {
+        int64_t ba[MH_MAX_PARAMS];
+        int bn = 0;
+        if (st->aux) ba[bn++] = v;
+        ba[bn++] = (int64_t)i;
+        for (int j = 0; j < st->aux2; j++) ba[bn++] = args[j];
+        v = mh_invoke_raw(st->target, ba, bn);
+      }
+      return st->aux ? v : 0;
+    }
+    case MH_OP_ITERATED_LOOP: {
+      jc_class *iter_iface = jc_class_for_name("java/util/Iterator");
+      jc_class *iterable_iface = jc_class_for_name("java/lang/Iterable");
+      int64_t it = 0;
+      if (st->target3 != 0) {
+        it = mh_invoke_raw(st->target3, args, st->aux2);
+      } else {
+        if (st->aux2 < 1 || args[0] == 0) jc_throw_null();
+        jc_class *rk = jc_class_of(args[0]);
+        void *fn = jc_itab_lookup_opt(rk, iterable_iface, "iterator",
+                                      "()Ljava/util/Iterator;");
+        if (fn == NULL)
+          fn = mh_resolve_virtual_fn(iterable_iface, "iterator",
+                                     "()Ljava/util/Iterator;", args[0]);
+        it = mh_call_fn(fn, args, 1);
+      }
+      if (it == 0) jc_throw_null();
+      int64_t v = mh_invoke_raw(st->target2, args, st->aux2);
+      jc_class *ik = jc_class_of(it);
+      void *has_fn = jc_itab_lookup_opt(ik, iter_iface, "hasNext", "()Z");
+      void *next_fn = jc_itab_lookup_opt(ik, iter_iface, "next", "()Ljava/lang/Object;");
+      if (has_fn == NULL || next_fn == NULL)
+        mh_throw("java/lang/AbstractMethodError", "Iterator");
+      for (;;) {
+        int64_t one = it;
+        if (!mh_call_fn(has_fn, &one, 1)) break;
+        int64_t elem = mh_call_fn(next_fn, &one, 1);
+        elem = mh_convert_type("Ljava/lang/Object;", st->elem_desc, elem);
+        int64_t ba[MH_MAX_PARAMS];
+        int bn = 0;
+        if (st->aux) ba[bn++] = v;
+        ba[bn++] = elem;
+        for (int j = 0; j < st->aux2; j++) ba[bn++] = args[j];
+        v = mh_invoke_raw(st->target, ba, bn);
+      }
+      return st->aux ? v : 0;
+    }
+    case MH_OP_TRY_FINALLY: {
+      MhCallCtx ctx = { st->target, args, nargs };
+      int64_t res = 0, exc = 0;
+      int threw = jc_catch_java_call(mh_call_ctx, &ctx, &res, &exc);
+      (void)threw;
+      MhState *cst = mh_handle_state(st->target2);
+      int has_res = !mh_desc_equal(cst->sig.ret, "V");
+      int64_t ca[MH_MAX_PARAMS];
+      int cn = 0;
+      if (exc != 0 && cst->sig.nparams > 0) {
+        jc_class *pk = mh_class_of_desc(cst->sig.params[0]);
+        ca[cn++] = pk != NULL ? jc_checkcast(exc, pk) : exc;
+      } else {
+        ca[cn++] = exc;
+      }
+      if (has_res) ca[cn++] = res;
+      int extra = cst->sig.nparams - cn;
+      for (int i = 0; i < extra; i++) ca[cn++] = args[i];
+      int64_t cr = mh_invoke_raw(st->target2, ca, cn);
+      if (exc != 0) jc_throw(exc);
+      return has_res ? cr : 0;
+    }
+    case MH_OP_VARHANDLE_INVOKER: {
+      int64_t vh = args[0];
+      int64_t va[4] = {0, 0, 0, 0};
+      for (int i = 1; i < nargs && i - 1 < 4; i++) va[i - 1] = args[i];
+      return jc_varhandle_invoke_mode(vh, va[0], va[1], va[2], va[3],
+                                      st->aux, st->invoker_desc, st->aux2);
+    }
+    case MH_OP_INFO:
+      return st->callsite;
     case MH_OP_VARHANDLE: {
       int64_t va[4] = {0, 0, 0, 0};
       for (int i = 0; i < nargs && i < 4; i++) va[i] = args[i];
@@ -1758,6 +2060,18 @@ static int64_t mh_lookup_find_method_common(int64_t lookup, int64_t cls, int64_t
   const char *mtdesc = mh_type_obj_desc(type);
   MhSig mt;
   if (!mh_parse_sig_desc(mtdesc, &mt)) mh_wrong_type("bad MethodType");
+  if (kind == 7) {
+    if (special_caller == 0) jc_throw_null();
+    if (!(lk->modes & MH_MODE_PRIVATE))
+      mh_throw("java/lang/IllegalAccessException", "no private access for invokespecial");
+    jc_class *sc = (jc_class *)(intptr_t)special_caller;
+    if (sc != lk->cls) {
+      int iface_ok = owner != NULL && (owner->access_flags & 0x0200) != 0 &&
+                     mh_class_assignable_from(sc, owner);
+      if (!iface_ok)
+        mh_throw("java/lang/IllegalAccessException", "no private access for invokespecial");
+    }
+  }
   if (kind == 8) { /* constructor */
     if (strcmp(mt.ret, "V") != 0)
       mh_throw("java/lang/NoSuchMethodException", mname);
@@ -1904,6 +2218,8 @@ static int64_t mh_lookup_find_field_common(int64_t lookup, int64_t cls, int64_t 
     mh_throw("java/lang/NoSuchFieldException", fname);
   if (!mh_lookup_member_allowed(lk, decl, access, is_static ? NULL : owner))
     mh_throw("java/lang/IllegalAccessException", fname);
+  if (is_set && (access & 0x0010) != 0)
+    mh_throw("java/lang/IllegalAccessException", "unexpected set of a final field");
   MhSig hs;
   memset(&hs, 0, sizeof hs);
   if (is_static) {
@@ -2182,8 +2498,12 @@ int64_t jc_mh_feather_arguments(int64_t target, int32_t pos, int64_t filters) {
       hs.params[out++] = mh_strdup(tst->sig.params[pos + i]);
     } else {
       MhState *fst = mh_handle_state(fh);
-      for (int j = 0; j < fst->sig.nparams; j++)
-        hs.params[out++] = mh_strdup(fst->sig.params[j]);
+      if (fst->sig.nparams != 1)
+        mh_illegal_arg("filter must accept one argument");
+      if (!mh_desc_equal(fst->sig.ret, tst->sig.params[pos + i]))
+        mh_illegal_arg("filter return type does not match target parameter");
+      if (out >= MH_MAX_PARAMS) mh_illegal_arg("too many parameters");
+      hs.params[out++] = mh_strdup(fst->sig.params[0]);
     }
   }
   for (int i = pos + nf; i < tst->sig.nparams; i++)
@@ -2204,16 +2524,26 @@ int64_t jc_mh_feather_arguments(int64_t target, int32_t pos, int64_t filters) {
 int64_t jc_mh_collect_arguments(int64_t target, int32_t pos, int64_t collector) {
   MhState *tst = mh_handle_state(target);
   MhState *cst = mh_handle_state(collector);
-  if (pos < 0 || pos >= tst->sig.nparams)
-    mh_illegal_arg("collectArguments position out of range");
-  if (!mh_desc_equal(tst->sig.params[pos], cst->sig.ret))
-    mh_illegal_arg("collector return type does not match target parameter");
+  int void_collector = mh_desc_equal(cst->sig.ret, "V");
+  if (void_collector) {
+    if (pos < 0 || pos > tst->sig.nparams)
+      mh_illegal_arg("collectArguments position out of range");
+  } else {
+    if (pos < 0 || pos >= tst->sig.nparams)
+      mh_illegal_arg("collectArguments position out of range");
+    if (!mh_desc_equal(tst->sig.params[pos], cst->sig.ret))
+      mh_illegal_arg("collector return type does not match target parameter");
+  }
   MhSig hs;
   memset(&hs, 0, sizeof hs);
   int out = 0;
   for (int i = 0; i < pos; i++) hs.params[out++] = mh_strdup(tst->sig.params[i]);
   for (int i = 0; i < cst->sig.nparams; i++) hs.params[out++] = mh_strdup(cst->sig.params[i]);
-  for (int i = pos + 1; i < tst->sig.nparams; i++) hs.params[out++] = mh_strdup(tst->sig.params[i]);
+  if (void_collector) {
+    for (int i = pos; i < tst->sig.nparams; i++) hs.params[out++] = mh_strdup(tst->sig.params[i]);
+  } else {
+    for (int i = pos + 1; i < tst->sig.nparams; i++) hs.params[out++] = mh_strdup(tst->sig.params[i]);
+  }
   hs.nparams = out;
   hs.ret = mh_strdup(tst->sig.ret);
   int64_t h = mh_new_handle(&hs);
@@ -2222,28 +2552,30 @@ int64_t jc_mh_collect_arguments(int64_t target, int32_t pos, int64_t collector) 
   st->target = target;
   st->target2 = collector;
   st->pos = pos;
+  st->aux2 = void_collector;
   return h;
 }
 
 int64_t jc_mh_fold_arguments(int64_t target, int32_t pos, int64_t combiner) {
   MhState *tst = mh_handle_state(target);
   MhState *cst = mh_handle_state(combiner);
-  if (pos < 0 || pos >= tst->sig.nparams)
-    mh_illegal_arg("foldArguments position out of range");
-  if (!mh_desc_equal(tst->sig.params[pos], cst->sig.ret))
+  int void_combiner = mh_desc_equal(cst->sig.ret, "V");
+  int fold_vals = void_combiner ? 0 : 1;
+  int after = pos + fold_vals;
+  if (pos < 0 || pos > tst->sig.nparams) mh_illegal_arg("foldArguments position out of range");
+  if (after + cst->sig.nparams > tst->sig.nparams)
+    mh_illegal_arg("combiner consumes more arguments than available");
+  if (!void_combiner && !mh_desc_equal(tst->sig.params[pos], cst->sig.ret))
     mh_illegal_arg("combiner return type does not match target parameter");
+  for (int i = 0; i < cst->sig.nparams; i++)
+    if (!mh_desc_equal(tst->sig.params[after + i], cst->sig.params[i]))
+      mh_illegal_arg("combiner parameter types do not match folded arguments");
   MhSig hs;
   memset(&hs, 0, sizeof hs);
   int out = 0;
   for (int i = 0; i < tst->sig.nparams; i++) {
-    if (i == pos) continue;
+    if (!void_combiner && i == pos) continue;
     hs.params[out++] = mh_strdup(tst->sig.params[i]);
-  }
-  if (pos + cst->sig.nparams > out)
-    mh_illegal_arg("combiner consumes more arguments than available");
-  for (int i = 0; i < cst->sig.nparams; i++) {
-    if (!mh_desc_equal(hs.params[pos + i], cst->sig.params[i]))
-      mh_illegal_arg("combiner parameter types do not match folded arguments");
   }
   hs.nparams = out;
   hs.ret = mh_strdup(tst->sig.ret);
@@ -2253,6 +2585,7 @@ int64_t jc_mh_fold_arguments(int64_t target, int32_t pos, int64_t combiner) {
   st->target = target;
   st->target2 = combiner;
   st->pos = pos;
+  st->aux2 = void_combiner;
   return h;
 }
 
@@ -2267,9 +2600,13 @@ int64_t jc_mh_guard_with_test(int64_t test, int64_t target, int64_t fallback) {
   if (tst->sig.nparams != fst->sig.nparams ||
       !mh_desc_equal(tst->sig.ret, fst->sig.ret))
     mh_illegal_arg("guard target and fallback types differ");
-  if (testst->sig.nparams != tst->sig.nparams ||
-      !mh_desc_equal(testst->sig.ret, "Z"))
-    mh_illegal_arg("guard test type mismatch");
+  if (!mh_desc_equal(testst->sig.ret, "Z"))
+    mh_illegal_arg("guard test must return boolean");
+  if (testst->sig.nparams > tst->sig.nparams)
+    mh_illegal_arg("guard test has too many parameters");
+  for (int i = 0; i < testst->sig.nparams; i++)
+    if (!mh_desc_equal(testst->sig.params[i], tst->sig.params[i]))
+      mh_illegal_arg("guard test parameter types differ");
   MhSig hs;
   memset(&hs, 0, sizeof hs);
   hs.nparams = tst->sig.nparams;
@@ -2287,13 +2624,18 @@ int64_t jc_mh_guard_with_test(int64_t test, int64_t target, int64_t fallback) {
 int64_t jc_mh_filter_return_value(int64_t target, int64_t filter) {
   MhState *tst = mh_handle_state(target);
   MhState *fst = mh_handle_state(filter);
-  if (fst->sig.nparams < 1 || !mh_desc_equal(tst->sig.ret, fst->sig.params[0]))
-    mh_illegal_arg("filterReturnValue type mismatch");
+  int target_void = mh_desc_equal(tst->sig.ret, "V");
+  if (target_void) {
+    if (fst->sig.nparams != 0)
+      mh_illegal_arg("filterReturnValue filter for void target must take no arguments");
+  } else {
+    if (fst->sig.nparams != 1 || !mh_desc_equal(tst->sig.ret, fst->sig.params[0]))
+      mh_illegal_arg("filterReturnValue type mismatch");
+  }
   MhSig hs;
   memset(&hs, 0, sizeof hs);
   int out = 0;
   for (int i = 0; i < tst->sig.nparams; i++) hs.params[out++] = mh_strdup(tst->sig.params[i]);
-  for (int i = 1; i < fst->sig.nparams; i++) hs.params[out++] = mh_strdup(fst->sig.params[i]);
   hs.nparams = out;
   hs.ret = mh_strdup(fst->sig.ret);
   int64_t h = mh_new_handle(&hs);
@@ -2347,8 +2689,10 @@ int64_t jc_mh_drop_arguments_list(int64_t target, int32_t pos, int64_t list) {
   return jc_mh_drop_arguments(target, pos, (int64_t)(intptr_t)a);
 }
 
+static int64_t mh_make_as_type(int64_t mh, int64_t type, int explicit);
+
 int64_t jc_mh_explicit_cast(int64_t target, int64_t type) {
-  return jc_mh_as_type(target, type);
+  return mh_make_as_type(target, type, 1);
 }
 
 int64_t jc_mh_spread_invoker(int64_t type, int32_t leading) {
@@ -2399,7 +2743,7 @@ int64_t jc_mh_invoker(int64_t type) { return mh_make_invoker(type, 0); }
 
 int64_t jc_mh_type(int64_t mh) { return mh_handle_type_obj(mh); }
 
-int64_t jc_mh_as_type(int64_t mh, int64_t type) {
+static int64_t mh_make_as_type(int64_t mh, int64_t type, int explicit) {
   if (type == 0) jc_throw_null();
   MhState *tst = mh_handle_state(mh);
   MhSig ns;
@@ -2407,11 +2751,24 @@ int64_t jc_mh_as_type(int64_t mh, int64_t type) {
   char *old_desc = mh_sig_desc_of(&tst->sig);
   const char *new_desc = mh_type_obj_desc(type);
   if (mh_desc_equal(old_desc, new_desc)) return mh;
+  if (tst->sig.nparams != ns.nparams)
+    mh_wrong_type("wrong number of parameters for asType");
+  if (!mh_can_convert_desc(tst->sig.ret, ns.ret, explicit))
+    mh_wrong_type("return type cannot be converted by asType");
+  for (int32_t i = 0; i < ns.nparams; i++) {
+    if (!mh_can_convert_desc(ns.params[i], tst->sig.params[i], explicit))
+      mh_wrong_type("parameter type cannot be converted by asType");
+  }
   int64_t h = mh_new_handle(&ns);
   MhState *st = mh_handle_state(h);
   st->op = MH_OP_ASTYPE;
   st->target = mh;
+  st->explicit_cast = explicit;
   return h;
+}
+
+int64_t jc_mh_as_type(int64_t mh, int64_t type) {
+  return mh_make_as_type(mh, type, 0);
 }
 
 static char *mh_array_type_desc(int64_t array_cls) {
@@ -2534,6 +2891,924 @@ int64_t jc_mh_bind_to(int64_t mh, int64_t arg) {
   jc_array *a = (jc_array *)jc_newarray(arrk, 1, 8);
   *(int64_t *)(a->data) = arg;
   return jc_mh_insert_arguments(mh, 0, (int64_t)(intptr_t)a);
+}
+
+
+/* ------------------------------------------------- new adapters and info */
+
+static int64_t mh_make_handle_descs(const char *const *params, int nparams,
+                                    const char *ret, int op) {
+  if (nparams > MH_MAX_PARAMS) mh_illegal_arg("too many parameters");
+  MhSig sig;
+  memset(&sig, 0, sizeof sig);
+  sig.nparams = nparams;
+  for (int i = 0; i < nparams; i++) sig.params[i] = mh_strdup(params[i]);
+  sig.ret = mh_strdup(ret);
+  int64_t h = mh_new_handle(&sig);
+  mh_handle_state(h)->op = op;
+  return h;
+}
+
+static int64_t mh_make_class_desc_array(const char **descs, int n) {
+  jc_class *arrk = jc_class_for_name("[Ljava/lang/Class;");
+  jc_array *a = (jc_array *)jc_newarray(arrk, n, 8);
+  for (int i = 0; i < n; i++) {
+    jc_class *k = mh_class_of_desc(descs[i]);
+    *(int64_t *)(a->data + (size_t)i * 8) = (int64_t)(intptr_t)k;
+  }
+  return (int64_t)(intptr_t)a;
+}
+
+static int64_t mh_drop_to_match_descs(int64_t target, int32_t skip,
+                                      const char **newt, int nnew, int32_t pos) {
+  MhState *tst = mh_handle_state(target);
+  if (skip < 0 || skip > tst->sig.nparams) mh_illegal_arg("illegal skip");
+  if (pos < 0 || pos > nnew) mh_illegal_arg("illegal pos");
+  int match = tst->sig.nparams - skip;
+  const char **old = (const char **)&tst->sig.params[skip];
+  const char **addp = &newt[pos];
+  int add = nnew - pos;
+  if (match > add) mh_illegal_arg("argument lists do not match");
+  for (int i = 0; i < match; i++)
+    if (!mh_desc_equal(old[i], addp[i]))
+      mh_illegal_arg("argument lists do not match");
+  int tail = add - match;
+  int64_t adapter = target;
+  if (tail > 0) {
+    int64_t arr = mh_make_class_desc_array(&addp[match], tail);
+    adapter = jc_mh_drop_arguments(adapter, skip + match, arr);
+  }
+  if (pos > 0) {
+    int64_t arr = mh_make_class_desc_array(newt, pos);
+    adapter = jc_mh_drop_arguments(adapter, skip, arr);
+  }
+  return adapter;
+}
+
+static int64_t mh_pad_handle_to(int64_t target, const char **params, int nparams) {
+  MhState *tst = mh_handle_state(target);
+  if (tst->sig.nparams > nparams) mh_illegal_arg("handle has too many parameters");
+  for (int i = 0; i < tst->sig.nparams; i++)
+    if (!mh_desc_equal(tst->sig.params[i], params[i]))
+      mh_illegal_arg("handle parameter types do not match loop types");
+  if (tst->sig.nparams == nparams) return target;
+  int extra = nparams - tst->sig.nparams;
+  int64_t arr = mh_make_class_desc_array(&params[tst->sig.nparams], extra);
+  return jc_mh_drop_arguments(target, tst->sig.nparams, arr);
+}
+
+int64_t jc_mh_drop_arguments_to_match(int64_t target, int32_t skip, int64_t types, int32_t pos) {
+  if (target == 0 || types == 0) jc_throw_null();
+  jc_array *a = (jc_array *)(intptr_t)types;
+  int n = a->length;
+  const char **descs = (const char **)GC_MALLOC(sizeof(char *) * (size_t)(n > 0 ? n : 1));
+  for (int i = 0; i < n; i++) {
+    int64_t cls = *(int64_t *)(a->data + (size_t)i * 8);
+    if (cls == 0) jc_throw_null();
+    char *d = mh_desc_of_class((jc_class *)(intptr_t)cls);
+    if (d == NULL || mh_is_void_desc(d)) mh_illegal_arg("void type in dropArgumentsToMatch");
+    descs[i] = d;
+  }
+  return mh_drop_to_match_descs(target, skip, descs, n, pos);
+}
+
+int64_t jc_mh_drop_arguments_to_match_list(int64_t target, int32_t skip, int64_t list, int32_t pos) {
+  if (target == 0 || list == 0) jc_throw_null();
+  jc_class *list_cls = jc_class_of(list);
+  jc_class *iface = jc_class_for_name("java/util/List");
+  void *size_fn = iface ? jc_itab_lookup_opt(list_cls, iface, "size", "()I") : NULL;
+  void *get_fn = iface ? jc_itab_lookup_opt(list_cls, iface, "get", "(I)Ljava/lang/Object;") : NULL;
+  int32_t n = size_fn ? (int32_t)mh_call_fn(size_fn, &list, 1) : jc_list_size(list);
+  jc_class *arrk = jc_class_for_name("[Ljava/lang/Class;");
+  jc_array *a = (jc_array *)jc_newarray(arrk, n, 8);
+  for (int32_t i = 0; i < n; i++) {
+    int64_t cls = get_fn ? mh_call_fn(get_fn, (int64_t[]){list, i}, 2) : jc_list_get(list, i);
+    *(int64_t *)(a->data + (size_t)i * 8) = cls;
+  }
+  return jc_mh_drop_arguments_to_match(target, skip, (int64_t)(intptr_t)a, pos);
+}
+
+int64_t jc_mh_permute_arguments(int64_t target, int64_t type, int64_t reorder) {
+  if (target == 0 || type == 0 || reorder == 0) jc_throw_null();
+  MhState *tst = mh_handle_state(target);
+  MhSig ns;
+  const char *nd = mh_type_obj_desc(type);
+  if (!mh_parse_sig_desc(nd, &ns)) mh_wrong_type("bad MethodType");
+  if (!mh_desc_equal(tst->sig.ret, ns.ret))
+    mh_illegal_arg("permuteArguments return type mismatch");
+  jc_array *a = (jc_array *)(intptr_t)reorder;
+  int nr = a->length;
+  if (nr != tst->sig.nparams)
+    mh_illegal_arg("permuteArguments reorder length mismatch");
+  int32_t *ord = (int32_t *)GC_MALLOC(sizeof(int32_t) * (size_t)(nr > 0 ? nr : 1));
+  for (int i = 0; i < nr; i++) {
+    int32_t idx = (int32_t)*(int64_t *)(a->data + (size_t)i * 8);
+    if (idx < 0 || idx >= ns.nparams)
+      mh_illegal_arg("permuteArguments index out of range");
+    if (!mh_desc_equal(tst->sig.params[i], ns.params[idx]))
+      mh_illegal_arg("permuteArguments parameter type mismatch");
+    ord[i] = idx;
+  }
+  int64_t h = mh_new_handle(&ns);
+  MhState *st = mh_handle_state(h);
+  st->op = MH_OP_PERMUTE;
+  st->target = target;
+  st->reorder = ord;
+  st->nreorder = nr;
+  return h;
+}
+
+static int64_t mh_call_ctx(void *p) {
+  MhCallCtx *c = (MhCallCtx *)p;
+  return mh_invoke_raw(c->target, c->args, c->nargs);
+}
+
+int64_t jc_mh_catch_exception(int64_t target, int64_t ex_type, int64_t handler) {
+  if (target == 0 || ex_type == 0 || handler == 0) jc_throw_null();
+  MhState *tst = mh_handle_state(target);
+  MhState *hst = mh_handle_state(handler);
+  jc_class *ex = (jc_class *)(intptr_t)ex_type;
+  jc_class *thr = jc_class_for_name("java/lang/Throwable");
+  if (thr == NULL || !mh_class_assignable_from(ex, thr))
+    mh_throw("java/lang/ClassCastException", ex->name ? ex->name : "not Throwable");
+  if (hst->sig.nparams < 1)
+    mh_illegal_arg("handler must accept exception");
+  jc_class *hp0 = mh_class_of_desc(hst->sig.params[0]);
+  if (!mh_class_assignable_from(ex, hp0))
+    mh_illegal_arg("handler does not accept exception type");
+  if (!mh_desc_equal(hst->sig.ret, tst->sig.ret))
+    mh_illegal_arg("catch handler return type mismatch");
+  if (hst->sig.nparams - 1 > tst->sig.nparams)
+    mh_illegal_arg("handler has too many parameters");
+  for (int i = 0; i < hst->sig.nparams - 1; i++)
+    if (!mh_desc_equal(hst->sig.params[i + 1], tst->sig.params[i]))
+      mh_illegal_arg("handler parameter types do not match target");
+  int64_t h = mh_new_handle(&tst->sig);
+  MhState *st = mh_handle_state(h);
+  st->op = MH_OP_CATCH;
+  st->target = target;
+  st->target2 = handler;
+  st->owner = ex;
+  return h;
+}
+
+int64_t jc_mh_throw_exception(int64_t return_type, int64_t ex_type) {
+  if (return_type == 0 || ex_type == 0) jc_throw_null();
+  jc_class *ex = (jc_class *)(intptr_t)ex_type;
+  jc_class *thr = jc_class_for_name("java/lang/Throwable");
+  if (thr == NULL || !mh_class_assignable_from(ex, thr))
+    mh_throw("java/lang/ClassCastException", ex->name ? ex->name : "not Throwable");
+  const char *p[1] = { mh_desc_of_class(ex) };
+  const char *r = mh_desc_of_class((jc_class *)(intptr_t)return_type);
+  int64_t h = mh_make_handle_descs(p, 1, r, MH_OP_THROW);
+  return h;
+}
+
+int64_t jc_mh_drop_return(int64_t target) {
+  MhState *tst = mh_handle_state(target);
+  if (mh_desc_equal(tst->sig.ret, "V")) return target;
+  MhSig sig = tst->sig;
+  sig.ret = mh_strdup("V");
+  int64_t h = mh_new_handle(&sig);
+  MhState *st = mh_handle_state(h);
+  st->op = MH_OP_DROP_RETURN;
+  st->target = target;
+  return h;
+}
+
+int64_t jc_mh_table_switch(int64_t fallback, int64_t targets) {
+  if (fallback == 0 || targets == 0) jc_throw_null();
+  MhState *fst = mh_handle_state(fallback);
+  if (fst->sig.nparams < 1 || !mh_desc_equal(fst->sig.params[0], "I"))
+    mh_illegal_arg("tableSwitch fallback must accept leading int");
+  jc_array *a = (jc_array *)(intptr_t)targets;
+  int n = a->length;
+  if (n <= 0) mh_illegal_arg("tableSwitch requires at least one target");
+  int64_t *hs = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)n);
+  for (int i = 0; i < n; i++) {
+    int64_t th = *(int64_t *)(a->data + (size_t)i * 8);
+    if (th == 0) jc_throw_null();
+    MhState *tst = mh_handle_state(th);
+    char *td = mh_sig_desc_of(&tst->sig);
+    char *fd = mh_sig_desc_of(&fst->sig);
+    if (!mh_desc_equal(td, fd))
+      mh_illegal_arg("tableSwitch targets must have same type as fallback");
+    hs[i] = th;
+  }
+  int64_t h = mh_new_handle(&fst->sig);
+  MhState *st = mh_handle_state(h);
+  st->op = MH_OP_TABLE_SWITCH;
+  st->target = fallback;
+  st->handles = hs;
+  st->nhandles = n;
+  return h;
+}
+
+static char *mh_void_desc(void) { return mh_strdup("V"); }
+
+static int64_t mh_build_loop(int nclauses, int64_t *in, int64_t *step, int64_t *pred, int64_t *fini) {
+  if (nclauses <= 0) mh_illegal_arg("no loop clauses");
+  char *vt[16];
+  int32_t var_index[16];
+  char *vars[16];
+  int nvars = 0;
+  for (int i = 0; i < nclauses; i++) {
+    MhState *ist = in[i] != 0 ? mh_handle_state(in[i]) : NULL;
+    MhState *sst = step[i] != 0 ? mh_handle_state(step[i]) : NULL;
+    if (ist != NULL && sst != NULL) {
+      if (!mh_desc_equal(ist->sig.ret, sst->sig.ret))
+        mh_illegal_arg("loop clause init and step return types differ");
+      vt[i] = ist->sig.ret;
+    } else if (ist != NULL) vt[i] = ist->sig.ret;
+    else if (sst != NULL) vt[i] = sst->sig.ret;
+    else vt[i] = mh_void_desc();
+    if (!mh_desc_equal(vt[i], "V")) {
+      if (nvars >= MH_MAX_PARAMS) mh_illegal_arg("too many loop variables");
+      var_index[i] = nvars;
+      vars[nvars++] = vt[i];
+    } else {
+      var_index[i] = -1;
+    }
+  }
+  char *suffix[16];
+  int nsuffix = 0;
+  for (int i = 0; i < nclauses; i++) {
+    int64_t hs[3] = { step[i], pred[i], fini[i] };
+    for (int k = 0; k < 3; k++) {
+      if (hs[k] == 0) continue;
+      MhState *ms = mh_handle_state(hs[k]);
+      if (ms->sig.nparams <= nvars) continue;
+      int len = ms->sig.nparams - nvars;
+      if (len > nsuffix) {
+        nsuffix = len;
+        for (int j = 0; j < len; j++) suffix[j] = ms->sig.params[nvars + j];
+      }
+    }
+  }
+  char *initBest[16];
+  int ninitBest = 0;
+  for (int i = 0; i < nclauses; i++) {
+    if (in[i] == 0) continue;
+    MhState *ms = mh_handle_state(in[i]);
+    if (ms->sig.nparams > ninitBest) {
+      ninitBest = ms->sig.nparams;
+      for (int j = 0; j < ninitBest; j++) initBest[j] = ms->sig.params[j];
+    }
+  }
+  if (ninitBest > nsuffix) {
+    nsuffix = ninitBest;
+    for (int j = 0; j < nsuffix; j++) suffix[j] = initBest[j];
+  }
+  for (int i = 0; i < nclauses; i++) {
+    if (in[i] == 0) continue;
+    MhState *ms = mh_handle_state(in[i]);
+    if (ms->sig.nparams > nsuffix) mh_illegal_arg("loop init parameter types differ");
+    for (int j = 0; j < ms->sig.nparams; j++)
+      if (!mh_desc_equal(ms->sig.params[j], suffix[j]))
+        mh_illegal_arg("loop init parameter types differ");
+  }
+  char *loopret = NULL;
+  int nfini = 0;
+  int nnonpred = 0;
+  for (int i = 0; i < nclauses; i++) {
+    if (pred[i] != 0) {
+      MhState *ps = mh_handle_state(pred[i]);
+      if (!mh_desc_equal(ps->sig.ret, "Z"))
+        mh_illegal_arg("loop predicate must return boolean");
+      nnonpred++;
+    }
+    if (fini[i] != 0) {
+      MhState *fs = mh_handle_state(fini[i]);
+      if (loopret == NULL) loopret = fs->sig.ret;
+      else if (!mh_desc_equal(loopret, fs->sig.ret))
+        mh_illegal_arg("loop finalizer return types differ");
+      nfini++;
+    }
+  }
+  if (nnonpred == 0) mh_illegal_arg("loop has no predicate");
+  if (loopret == NULL) loopret = mh_void_desc();
+  char *common[32];
+  int ncommon = 0;
+  for (int i = 0; i < nvars; i++) common[ncommon++] = vars[i];
+  for (int i = 0; i < nsuffix; i++) {
+    if (ncommon >= MH_MAX_PARAMS) mh_illegal_arg("loop has too many parameters");
+    common[ncommon++] = suffix[i];
+  }
+  for (int i = 0; i < nclauses; i++) {
+    int64_t hs[3] = { step[i], pred[i], fini[i] };
+    for (int k = 0; k < 3; k++) {
+      if (hs[k] == 0) continue;
+      MhState *ms = mh_handle_state(hs[k]);
+      if (ms->sig.nparams > ncommon)
+        mh_illegal_arg("loop clause parameter types differ");
+      for (int j = 0; j < ms->sig.nparams; j++)
+        if (!mh_desc_equal(ms->sig.params[j], common[j]))
+          mh_illegal_arg("loop clause parameter types differ");
+    }
+  }
+  int64_t *ni = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)nclauses);
+  int64_t *ns = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)nclauses);
+  int64_t *np = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)nclauses);
+  int64_t *nf = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)nclauses);
+  for (int i = 0; i < nclauses; i++) {
+    if (in[i] == 0) {
+      int64_t h = mh_make_handle_descs((const char *const *)suffix, nsuffix,
+                                       vt[i], MH_OP_ZERO_ARGS);
+      ni[i] = h;
+    } else {
+      ni[i] = mh_pad_handle_to(in[i], (const char **)suffix, nsuffix);
+    }
+    if (step[i] == 0) {
+      if (var_index[i] < 0) {
+        ns[i] = mh_make_handle_descs((const char *const *)common, ncommon,
+                                     "V", MH_OP_ZERO_ARGS);
+      } else {
+        const char *one[1] = { vt[i] };
+        int64_t id = mh_make_handle_descs(one, 1, vt[i], MH_OP_IDENTITY);
+        ns[i] = mh_drop_to_match_descs(id, 0, (const char **)common, ncommon, var_index[i]);
+      }
+    } else {
+      ns[i] = mh_pad_handle_to(step[i], (const char **)common, ncommon);
+    }
+    if (pred[i] == 0) {
+      const char *r = "Z";
+      int64_t h = mh_make_handle_descs((const char *const *)common, ncommon, r, MH_OP_CONSTANT);
+      mh_handle_state(h)->value = 1;
+      np[i] = h;
+    } else {
+      np[i] = mh_pad_handle_to(pred[i], (const char **)common, ncommon);
+    }
+    if (fini[i] == 0) {
+      nf[i] = mh_make_handle_descs((const char *const *)common, ncommon,
+                                   loopret, MH_OP_ZERO_ARGS);
+    } else {
+      nf[i] = mh_pad_handle_to(fini[i], (const char **)common, ncommon);
+    }
+    ni[i] = jc_mh_as_fixed_arity(ni[i]);
+    ns[i] = jc_mh_as_fixed_arity(ns[i]);
+    np[i] = jc_mh_as_fixed_arity(np[i]);
+    nf[i] = jc_mh_as_fixed_arity(nf[i]);
+  }
+  int64_t h = mh_make_handle_descs((const char *const *)suffix, nsuffix, loopret, MH_OP_LOOP);
+  MhLoop *lp = (MhLoop *)GC_MALLOC(sizeof(MhLoop));
+  lp->nclauses = nclauses;
+  lp->nvars = nvars;
+  lp->nargs = nsuffix;
+  lp->init = ni; lp->step = ns; lp->pred = np; lp->fini = nf;
+  lp->var_index = (int32_t *)GC_MALLOC(sizeof(int32_t) * (size_t)nclauses);
+  for (int i = 0; i < nclauses; i++) lp->var_index[i] = var_index[i];
+  mh_handle_state(h)->loop = lp;
+  return h;
+}
+
+int64_t jc_mh_loop(int64_t clauses) {
+  if (clauses == 0) jc_throw_null();
+  jc_array *outer = (jc_array *)(intptr_t)clauses;
+  if (outer->length <= 0) mh_illegal_arg("null or no clauses passed");
+  int max = outer->length;
+  int64_t *in = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)(max + 1));
+  int64_t *st = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)(max + 1));
+  int64_t *pr = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)(max + 1));
+  int64_t *fi = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)(max + 1));
+  int n = 0;
+  for (int i = 0; i < max; i++) {
+    int64_t sub = *(int64_t *)(outer->data + (size_t)i * 8);
+    if (sub == 0) mh_illegal_arg("null clause in loop");
+    jc_array *c = (jc_array *)(intptr_t)sub;
+    if (c->length > 4)
+      mh_illegal_arg("loop clause has more than four handles");
+    int64_t vals[4] = {0, 0, 0, 0};
+    int allnull = 1;
+    for (int j = 0; j < c->length && j < 4; j++) {
+      vals[j] = *(int64_t *)(c->data + (size_t)j * 8);
+      if (vals[j] != 0) allnull = 0;
+    }
+    if (allnull) continue;
+    in[n] = vals[0]; st[n] = vals[1]; pr[n] = vals[2]; fi[n] = vals[3];
+    n++;
+  }
+  if (n == 0) mh_illegal_arg("loop has no non-empty clauses");
+  return mh_build_loop(n, in, st, pr, fi);
+}
+
+int64_t jc_mh_while_loop(int64_t init, int64_t pred, int64_t body) {
+  if (pred == 0 || body == 0) jc_throw_null();
+  MhState *bst = mh_handle_state(body);
+  int64_t fini = 0;
+  if (!mh_desc_equal(bst->sig.ret, "V")) {
+    jc_class *rk = mh_class_of_desc(bst->sig.ret);
+    fini = jc_mh_identity((int64_t)(intptr_t)rk);
+  }
+  int64_t in[2] = {0, init};
+  int64_t st[2] = {0, body};
+  int64_t pr[2] = {pred, 0};
+  int64_t fi[2] = {fini, 0};
+  return mh_build_loop(2, in, st, pr, fi);
+}
+
+int64_t jc_mh_do_while_loop(int64_t init, int64_t body, int64_t pred) {
+  if (body == 0 || pred == 0) jc_throw_null();
+  MhState *bst = mh_handle_state(body);
+  int64_t fini = 0;
+  if (!mh_desc_equal(bst->sig.ret, "V")) {
+    jc_class *rk = mh_class_of_desc(bst->sig.ret);
+    fini = jc_mh_identity((int64_t)(intptr_t)rk);
+  }
+  int64_t in[1] = {init};
+  int64_t st[1] = {body};
+  int64_t pr[1] = {pred};
+  int64_t fi[1] = {fini};
+  return mh_build_loop(1, in, st, pr, fi);
+}
+
+int64_t jc_mh_counted_loop3(int64_t iterations, int64_t init, int64_t body) {
+  if (iterations == 0 || body == 0) jc_throw_null();
+  MhState *itst = mh_handle_state(iterations);
+  if (!mh_desc_equal(itst->sig.ret, "I"))
+    mh_illegal_arg("countedLoop iterations must return int");
+  int64_t start = mh_make_handle_descs((const char *const *)itst->sig.params,
+                                       itst->sig.nparams, "I", MH_OP_ZERO_ARGS);
+  return jc_mh_counted_loop4(start, iterations, init, body);
+}
+
+int64_t jc_mh_counted_loop4(int64_t start, int64_t end, int64_t init, int64_t body) {
+  if (start == 0 || end == 0 || body == 0) jc_throw_null();
+  MhState *sst = mh_handle_state(start);
+  MhState *est = mh_handle_state(end);
+  MhState *bst = mh_handle_state(body);
+  if (!mh_desc_equal(sst->sig.ret, "I") || !mh_desc_equal(est->sig.ret, "I"))
+    mh_illegal_arg("countedLoop start and end must return int");
+  const char *vre = bst->sig.ret;
+  int has_v = !mh_desc_equal(vre, "V");
+  if (has_v) {
+    if (bst->sig.nparams < 1 || !mh_desc_equal(bst->sig.params[0], vre))
+      mh_illegal_arg("countedLoop body must accept its return type");
+  }
+  int ci = has_v ? 1 : 0;
+  if (bst->sig.nparams <= ci || !mh_desc_equal(bst->sig.params[ci], "I"))
+    mh_illegal_arg("countedLoop body must accept int counter");
+  int explicit_args = bst->sig.nparams - ci - 1;
+  char *outer[16];
+  int nouter = 0;
+  if (explicit_args == 0) {
+    nouter = est->sig.nparams;
+    for (int i = 0; i < nouter; i++) outer[i] = est->sig.params[i];
+  } else {
+    nouter = explicit_args;
+    for (int i = 0; i < nouter; i++) outer[i] = bst->sig.params[ci + 1 + i];
+  }
+  for (int i = 0; i < nouter; i++) {
+    if (i < sst->sig.nparams && !mh_desc_equal(sst->sig.params[i], outer[i]))
+      mh_illegal_arg("countedLoop start parameter types differ");
+    if (i < est->sig.nparams && !mh_desc_equal(est->sig.params[i], outer[i]))
+      mh_illegal_arg("countedLoop end parameter types differ");
+  }
+  if (sst->sig.nparams > nouter || est->sig.nparams > nouter)
+    mh_illegal_arg("countedLoop start/end have too many parameters");
+  if (init != 0) {
+    MhState *ist = mh_handle_state(init);
+    if (!mh_desc_equal(ist->sig.ret, vre))
+      mh_illegal_arg("countedLoop init return type differs from body");
+    if (ist->sig.nparams > nouter)
+      mh_illegal_arg("countedLoop init has too many parameters");
+    for (int i = 0; i < ist->sig.nparams; i++)
+      if (!mh_desc_equal(ist->sig.params[i], outer[i]))
+        mh_illegal_arg("countedLoop init parameter types differ");
+  }
+  int64_t new_init = init;
+  if (new_init == 0) {
+    new_init = mh_make_handle_descs((const char *const *)outer, nouter, vre, MH_OP_ZERO_ARGS);
+  } else {
+    new_init = mh_pad_handle_to(new_init, (const char **)outer, nouter);
+  }
+  int64_t new_start = mh_pad_handle_to(start, (const char **)outer, nouter);
+  int64_t new_end = mh_pad_handle_to(end, (const char **)outer, nouter);
+  char *bparams[18];
+  int bn = 0;
+  if (has_v) bparams[bn++] = (char *)vre;
+  bparams[bn++] = mh_strdup("I");
+  for (int i = 0; i < nouter; i++) bparams[bn++] = outer[i];
+  int64_t new_body = mh_pad_handle_to(body, (const char **)bparams, bn);
+  int64_t h = mh_make_handle_descs((const char *const *)outer, nouter, vre, MH_OP_COUNTED_LOOP);
+  MhState *st = mh_handle_state(h);
+  st->target = new_body;
+  st->target2 = new_start;
+  st->target3 = new_end;
+  st->callsite = new_init;
+  st->aux = has_v ? 1 : 0;
+  st->aux2 = nouter;
+  return h;
+}
+
+int64_t jc_mh_iterated_loop(int64_t iterator, int64_t init, int64_t body) {
+  if (body == 0) jc_throw_null();
+  MhState *bst = mh_handle_state(body);
+  const char *vre = bst->sig.ret;
+  int has_v = !mh_desc_equal(vre, "V");
+  int ti = has_v ? 1 : 0;
+  if (bst->sig.nparams <= ti)
+    mh_illegal_arg("iteratedLoop body missing element parameter");
+  const char *tdesc = bst->sig.params[ti];
+  int explicit_args = bst->sig.nparams - ti - 1;
+  MhState *itst = iterator != 0 ? mh_handle_state(iterator) : NULL;
+  char *outer[16];
+  int nouter = 0;
+  const char *iterable_desc = "Ljava/lang/Iterable;";
+  if (iterator != 0) {
+    if (explicit_args == 0) {
+      nouter = itst->sig.nparams;
+      for (int i = 0; i < nouter; i++) outer[i] = itst->sig.params[i];
+    } else {
+      nouter = explicit_args;
+      for (int i = 0; i < nouter; i++) outer[i] = bst->sig.params[ti + 1 + i];
+    }
+    if (itst->sig.nparams > nouter)
+      mh_illegal_arg("iteratedLoop iterator has too many parameters");
+    for (int i = 0; i < itst->sig.nparams; i++)
+      if (!mh_desc_equal(itst->sig.params[i], outer[i]))
+        mh_illegal_arg("iteratedLoop iterator parameter types differ");
+    jc_class *itr = jc_class_for_name("java/util/Iterator");
+    jc_class *retk = mh_class_of_desc(itst->sig.ret);
+    if (itr == NULL || retk == NULL || !mh_class_assignable_from(retk, itr))
+      mh_illegal_arg("iteratedLoop iterator must return Iterator");
+  } else {
+    if (explicit_args == 0) {
+      nouter = 1;
+      outer[0] = mh_strdup(iterable_desc);
+    } else {
+      nouter = explicit_args;
+      for (int i = 0; i < nouter; i++) outer[i] = bst->sig.params[ti + 1 + i];
+    }
+    jc_class *itk = jc_class_for_name("java/lang/Iterable");
+    jc_class *first = mh_class_of_desc(outer[0]);
+    if (itk == NULL || first == NULL || !mh_class_assignable_from(first, itk))
+      mh_illegal_arg("iteratedLoop first argument must be Iterable");
+  }
+  if (init != 0) {
+    MhState *ist = mh_handle_state(init);
+    if (!mh_desc_equal(ist->sig.ret, vre))
+      mh_illegal_arg("iteratedLoop init return type differs");
+    if (ist->sig.nparams > nouter)
+      mh_illegal_arg("iteratedLoop init has too many parameters");
+    for (int i = 0; i < ist->sig.nparams; i++)
+      if (!mh_desc_equal(ist->sig.params[i], outer[i]))
+        mh_illegal_arg("iteratedLoop init parameter types differ");
+  }
+  int64_t new_init = init;
+  if (new_init == 0)
+    new_init = mh_make_handle_descs((const char *const *)outer, nouter, vre, MH_OP_ZERO_ARGS);
+  else
+    new_init = mh_pad_handle_to(new_init, (const char **)outer, nouter);
+  int64_t new_iter = 0;
+  if (iterator != 0)
+    new_iter = mh_pad_handle_to(iterator, (const char **)outer, nouter);
+  char *bparams[18];
+  int bn = 0;
+  if (has_v) bparams[bn++] = (char *)vre;
+  bparams[bn++] = mh_strdup(tdesc);
+  for (int i = 0; i < nouter; i++) bparams[bn++] = outer[i];
+  int64_t new_body = mh_pad_handle_to(body, (const char **)bparams, bn);
+  int64_t h = mh_make_handle_descs((const char *const *)outer, nouter, vre, MH_OP_ITERATED_LOOP);
+  MhState *st = mh_handle_state(h);
+  st->target = new_body;
+  st->target2 = new_init;
+  st->target3 = new_iter;
+  st->aux = has_v ? 1 : 0;
+  st->aux2 = nouter;
+  st->elem_desc = mh_strdup(tdesc);
+  return h;
+}
+
+int64_t jc_mh_try_finally(int64_t target, int64_t cleanup) {
+  if (target == 0 || cleanup == 0) jc_throw_null();
+  MhState *tst = mh_handle_state(target);
+  MhState *cst = mh_handle_state(cleanup);
+  if (!mh_desc_equal(tst->sig.ret, cst->sig.ret))
+    mh_illegal_arg("tryFinally target and cleanup return types differ");
+  int has_res = !mh_desc_equal(tst->sig.ret, "V");
+  int ci = has_res ? 2 : 1;
+  if (cst->sig.nparams < ci)
+    mh_illegal_arg("tryFinally cleanup missing required parameters");
+  jc_class *thr = jc_class_for_name("java/lang/Throwable");
+  jc_class *p0 = mh_class_of_desc(cst->sig.params[0]);
+  if (thr == NULL || p0 == NULL || !mh_class_assignable_from(thr, p0))
+    mh_illegal_arg("tryFinally cleanup first parameter must be Throwable");
+  if (has_res && !mh_desc_equal(cst->sig.params[1], tst->sig.ret))
+    mh_illegal_arg("tryFinally cleanup result parameter type differs");
+  int extra = cst->sig.nparams - ci;
+  if (extra > tst->sig.nparams)
+    mh_illegal_arg("tryFinally cleanup has too many parameters");
+  for (int i = 0; i < extra; i++)
+    if (!mh_desc_equal(cst->sig.params[ci + i], tst->sig.params[i]))
+      mh_illegal_arg("tryFinally cleanup parameter types differ");
+  int64_t h = mh_new_handle(&tst->sig);
+  MhState *st = mh_handle_state(h);
+  st->op = MH_OP_TRY_FINALLY;
+  st->target = target;
+  st->target2 = cleanup;
+  return h;
+}
+
+int64_t jc_mh_varhandle_invoker(int64_t mode_obj, int64_t type, int32_t exact) {
+  if (mode_obj == 0 || type == 0) jc_throw_null();
+  int32_t op = jc_varhandle_access_mode_op(jc_enum_ordinal(mode_obj));
+  if (op == 0) mh_illegal_arg("bad VarHandle access mode");
+  MhSig ts;
+  const char *td = mh_type_obj_desc(type);
+  if (!mh_parse_sig_desc(td, &ts)) mh_wrong_type("bad invoker type");
+  if (ts.nparams > 4) mh_illegal_arg("too many VarHandle coordinates");
+  MhSig hs;
+  memset(&hs, 0, sizeof hs);
+  hs.nparams = ts.nparams + 1;
+  hs.params[0] = mh_strdup("Ljava/lang/invoke/VarHandle;");
+  for (int i = 0; i < ts.nparams; i++) hs.params[i + 1] = mh_strdup(ts.params[i]);
+  hs.ret = mh_strdup(ts.ret);
+  int64_t h = mh_new_handle(&hs);
+  MhState *st = mh_handle_state(h);
+  st->op = MH_OP_VARHANDLE_INVOKER;
+  st->aux = op;
+  st->aux2 = exact ? 1 : 0;
+  st->invoker_desc = mh_strdup(td);
+  return h;
+}
+
+
+/* ------------------------------------------------- MethodHandleInfo / unreflect */
+
+static int64_t mh_info_new(MhInfo *info) {
+  int64_t obj = mh_alloc_object("java/lang/invoke/MethodHandleInfo");
+  *(MhInfo **)((char *)(intptr_t)obj + 8) = info;
+  return obj;
+}
+
+static MhInfo *mh_info_of(int64_t obj) {
+  if (obj == 0) jc_throw_null();
+  MhInfo *info = *(MhInfo **)((char *)(intptr_t)obj + 8);
+  if (info == NULL) jc_throw_null();
+  return info;
+}
+
+static int mh_ref_kind_for_state(MhState *st) {
+  switch (st->op) {
+    case MH_OP_FIELD_GET: return 1;
+    case MH_OP_STATIC_FIELD_GET: return 2;
+    case MH_OP_FIELD_SET: return 3;
+    case MH_OP_STATIC_FIELD_SET: return 4;
+    case MH_OP_VIRTUAL: {
+      jc_class *d = st->decl != NULL ? st->decl : st->owner;
+      if (d != NULL && (d->access_flags & 0x0200) != 0) return 9;
+      return 5;
+    }
+    case MH_OP_BUILTIN_VIRTUAL: {
+      jc_class *d = st->decl != NULL ? st->decl : st->owner;
+      if (d != NULL && (d->access_flags & 0x0200) != 0) return 9;
+      return 5;
+    }
+    case MH_OP_STATIC:
+    case MH_OP_BUILTIN_STATIC: return 6;
+    case MH_OP_SPECIAL: return 7;
+    case MH_OP_CTOR: return 8;
+    case MH_OP_INTERFACE: return 9;
+  }
+  return 0;
+}
+
+static int64_t mh_reveal_info(int64_t mh, int64_t lookup) {
+  if (mh == 0) jc_throw_null();
+  MhState *st = mh_handle_state(mh);
+  int rk = mh_ref_kind_for_state(st);
+  if (rk == 0) mh_illegal_arg("not a direct method handle");
+  jc_class *decl = st->decl != NULL ? st->decl : st->owner;
+  if (lookup != 0 && decl != NULL) {
+    MhLookup *lk = mh_lookup_state(lookup);
+    if (!mh_lookup_class_allowed(lk, decl))
+      mh_throw("java/lang/IllegalAccessException", "not accessible");
+  }
+  MhInfo *info = (MhInfo *)GC_MALLOC(sizeof(MhInfo));
+  memset(info, 0, sizeof *info);
+  info->ref_kind = rk;
+  info->declaring = decl;
+  info->name = mh_strdup(st->name != NULL ? st->name : "");
+  info->mdesc = mh_strdup(st->mdesc != NULL ? st->mdesc : "");
+  info->access = st->access;
+  info->is_field = rk >= 1 && rk <= 4;
+  info->field_static = rk == 2 || rk == 4;
+  info->field_set = rk == 3 || rk == 4;
+  info->ctor = rk == 8;
+  return mh_info_new(info);
+}
+
+int64_t jc_mh_lookup_reveal_direct(int64_t lookup, int64_t mh) {
+  if (lookup == 0) jc_throw_null();
+  return mh_reveal_info(mh, lookup);
+}
+
+int64_t jc_mh_reflect_as(int64_t expected, int64_t mh) {
+  int64_t info = mh_reveal_info(mh, 0);
+  return jc_mh_info_reflect_as(info, expected, 0);
+}
+
+int32_t jc_mh_info_reference_kind(int64_t info_obj) {
+  return mh_info_of(info_obj)->ref_kind;
+}
+
+int64_t jc_mh_info_declaring_class(int64_t info_obj) {
+  MhInfo *info = mh_info_of(info_obj);
+  return (int64_t)(intptr_t)info->declaring;
+}
+
+int64_t jc_mh_info_name(int64_t info_obj) {
+  MhInfo *info = mh_info_of(info_obj);
+  return jc_string_from_utf8(info->name != NULL ? info->name : "",
+                             (int32_t)strlen(info->name != NULL ? info->name : ""));
+}
+
+int64_t jc_mh_info_method_type(int64_t info_obj) {
+  MhInfo *info = mh_info_of(info_obj);
+  if (info->is_field) {
+    char buf[1024];
+    if (info->field_set)
+      snprintf(buf, sizeof buf, "(%s)V", info->mdesc);
+    else
+      snprintf(buf, sizeof buf, "()%s", info->mdesc);
+    return mh_make_type_obj(buf);
+  }
+  return mh_make_type_obj(info->mdesc);
+}
+
+int32_t jc_mh_info_modifiers(int64_t info_obj) {
+  return mh_info_of(info_obj)->access;
+}
+
+int32_t jc_mh_info_is_var_args(int64_t info_obj) {
+  MhInfo *info = mh_info_of(info_obj);
+  if (info->ref_kind < 5) return 0;
+  return (info->access & 0x0080) != 0;
+}
+
+int64_t jc_mh_info_reflect_as(int64_t info_obj, int64_t expected, int64_t lookup) {
+  MhInfo *info = mh_info_of(info_obj);
+  if (expected == 0) jc_throw_null();
+  jc_class *exp = (jc_class *)(intptr_t)expected;
+  jc_class *decl = info->declaring;
+  if (decl == NULL) mh_illegal_arg("member has no declaring class");
+  int64_t member = 0;
+  if (info->is_field) {
+    member = jc_reflect_field_member(decl, info->name, info->mdesc);
+  } else {
+    member = jc_reflect_member_by_desc((int64_t)(intptr_t)decl, info->name, info->mdesc);
+  }
+  if (member == 0)
+    mh_throw("java/lang/NoSuchMethodException", info->name);
+  if (lookup != 0) {
+    MhLookup *lk = mh_lookup_state(lookup);
+    if (!mh_lookup_member_allowed(lk, decl, info->access, info->field_static ? NULL : decl))
+      mh_throw("java/lang/IllegalAccessException", info->name);
+  }
+  jc_class *actual = jc_class_of(member);
+  int ok = 0;
+  if (exp == actual) ok = 1;
+  else if (exp->name != NULL && actual != NULL && actual->name != NULL &&
+           strcmp(exp->name, actual->name) == 0) ok = 1;
+  else if (exp->name != NULL &&
+           (strcmp(exp->name, "java/lang/Object") == 0 ||
+            strcmp(exp->name, "java/lang/reflect/Member") == 0 ||
+            strcmp(exp->name, "java/lang/reflect/AccessibleObject") == 0)) ok = 1;
+  else if (actual != NULL && jc_instanceof(member, exp)) ok = 1;
+  if (!ok) jc_throw_classcast();
+  return member;
+}
+
+static const char *mh_ref_kind_name(int32_t kind) {
+  switch (kind) {
+    case 1: return "getField";
+    case 2: return "getStatic";
+    case 3: return "putField";
+    case 4: return "putStatic";
+    case 5: return "invokeVirtual";
+    case 6: return "invokeStatic";
+    case 7: return "invokeSpecial";
+    case 8: return "newInvokeSpecial";
+    case 9: return "invokeInterface";
+  }
+  return NULL;
+}
+
+int64_t jc_mh_reference_kind_to_string(int32_t kind) {
+  const char *n = mh_ref_kind_name(kind);
+  if (n == NULL) mh_illegal_arg("invalid reference kind");
+  return jc_string_from_utf8(n, (int32_t)strlen(n));
+}
+
+static int64_t mh_info_format(int32_t kind, jc_class *cls, const char *name,
+                              const char *mdesc) {
+  const char *rk = mh_ref_kind_name(kind);
+  if (rk == NULL) mh_illegal_arg("invalid reference kind");
+  const char *cname = cls != NULL && cls->name != NULL ? cls->name : "?";
+  char cbuf[512];
+  size_t ci = 0;
+  for (; cname[ci] != 0 && ci + 1 < sizeof cbuf; ci++)
+    cbuf[ci] = cname[ci] == '/' ? '.' : cname[ci];
+  cbuf[ci] = '\0';
+  int64_t mt = mh_make_type_obj(mdesc);
+  int64_t mts = jc_mt_toString(mt);
+  char *mts8 = mh_to_utf8(mts);
+  char buf[1536];
+  int n = snprintf(buf, sizeof buf, "%s %s.%s:%s", rk, cbuf,
+                   name != NULL ? name : "", mts8 != NULL ? mts8 : mdesc);
+  return jc_string_from_utf8(buf, n);
+}
+
+int64_t jc_mh_info_to_string(int64_t info_obj) {
+  MhInfo *info = mh_info_of(info_obj);
+  if (info->is_field) {
+    char desc[1024];
+    if (info->field_set)
+      snprintf(desc, sizeof desc, "(%s)V", info->mdesc);
+    else
+      snprintf(desc, sizeof desc, "()%s", info->mdesc);
+    return mh_info_format(info->ref_kind, info->declaring, info->name, desc);
+  }
+  return mh_info_format(info->ref_kind, info->declaring, info->name, info->mdesc);
+}
+
+int64_t jc_mh_info_to_string_parts(int32_t kind, int64_t cls, int64_t name, int64_t type) {
+  if (cls == 0 || name == 0 || type == 0) jc_throw_null();
+  char *ns = mh_to_utf8(name);
+  const char *md = mh_type_obj_desc(type);
+  return mh_info_format(kind, (jc_class *)(intptr_t)cls, ns != NULL ? ns : "", md);
+}
+
+static int64_t mh_unreflect_common(int64_t lookup, int64_t member, int mode, int64_t caller) {
+  if (lookup == 0 || member == 0) jc_throw_null();
+  int32_t kind = jc_member_kind(member); /* 2 field, 1 method/ctor */
+  jc_class *owner = (jc_class *)(intptr_t)jc_member_class(member);
+  const char *cname = jc_member_name_c(member);
+  const char *cdesc = jc_member_desc_c(member);
+  int32_t access = jc_reflect_member_modifiers(member);
+  int is_static = (access & 0x0008) != 0;
+  if (mode == 3 || mode == 4 || mode == 5) {
+    if (kind != 2) mh_illegal_arg("member is not a field");
+    jc_class *ft = mh_class_of_desc(cdesc);
+    int64_t nstr = jc_string_from_utf8(cname, (int32_t)strlen(cname));
+    if (mode == 3) {
+      if (is_static)
+        return jc_mh_lookup_find_static_getter(lookup, (int64_t)(intptr_t)owner, nstr,
+                                               (int64_t)(intptr_t)ft);
+      return jc_mh_lookup_find_getter(lookup, (int64_t)(intptr_t)owner, nstr,
+                                      (int64_t)(intptr_t)ft);
+    }
+    if (mode == 4) {
+      if (is_static)
+        return jc_mh_lookup_find_static_setter(lookup, (int64_t)(intptr_t)owner, nstr,
+                                               (int64_t)(intptr_t)ft);
+      return jc_mh_lookup_find_setter(lookup, (int64_t)(intptr_t)owner, nstr,
+                                      (int64_t)(intptr_t)ft);
+    }
+    return jc_varhandle_new_field(lookup, (int64_t)(intptr_t)owner, nstr,
+                                  (int64_t)(intptr_t)ft, is_static ? 1 : 0);
+  }
+  if (kind == 2) mh_illegal_arg("member is a field, not a method");
+  int is_ctor = cname != NULL && strcmp(cname, "<init>") == 0;
+  if (mode == 2) {
+    if (!is_ctor) mh_illegal_arg("member is not a constructor");
+    int64_t type = mh_make_type_obj(cdesc);
+    return jc_mh_lookup_find_ctor(lookup, (int64_t)(intptr_t)owner, type);
+  }
+  if (is_ctor) mh_illegal_arg("member is a constructor");
+  int64_t nstr = jc_string_from_utf8(cname, (int32_t)strlen(cname));
+  int64_t type = mh_make_type_obj(cdesc);
+  if (mode == 0) {
+    if (is_static)
+      return jc_mh_lookup_find_static(lookup, (int64_t)(intptr_t)owner, nstr, type);
+    return jc_mh_lookup_find_virtual(lookup, (int64_t)(intptr_t)owner, nstr, type);
+  }
+  if (mode == 1) {
+    if (is_static) mh_throw("java/lang/IllegalAccessException", "static method");
+    if (caller == 0) jc_throw_null();
+    return jc_mh_lookup_find_special(lookup, (int64_t)(intptr_t)owner, nstr, type, caller);
+  }
+  mh_illegal_arg("bad unreflect mode");
+  return 0;
+}
+
+int64_t jc_mh_lookup_unreflect(int64_t lookup, int64_t member) {
+  return mh_unreflect_common(lookup, member, 0, 0);
+}
+int64_t jc_mh_lookup_unreflect_special(int64_t lookup, int64_t member, int64_t caller) {
+  return mh_unreflect_common(lookup, member, 1, caller);
+}
+int64_t jc_mh_lookup_unreflect_ctor(int64_t lookup, int64_t member) {
+  return mh_unreflect_common(lookup, member, 2, 0);
+}
+int64_t jc_mh_lookup_unreflect_getter(int64_t lookup, int64_t member) {
+  return mh_unreflect_common(lookup, member, 3, 0);
+}
+int64_t jc_mh_lookup_unreflect_setter(int64_t lookup, int64_t member) {
+  return mh_unreflect_common(lookup, member, 4, 0);
+}
+int64_t jc_mh_lookup_unreflect_varhandle(int64_t lookup, int64_t member) {
+  return mh_unreflect_common(lookup, member, 5, 0);
 }
 
 int64_t jc_mh_toString(int64_t mh) {
@@ -2690,6 +3965,21 @@ int64_t jc_mh_make_varhandle(int64_t vh, int32_t op, const char *desc) {
   return h;
 }
 
+static int64_t mh_mt_generic_n(int32_t n, int32_t object_last) {
+  if (n < 0) mh_illegal_arg("negative parameter count");
+  if (n > 20) mh_illegal_arg("too many parameters");
+  MhSig sig;
+  memset(&sig, 0, sizeof sig);
+  int total = n + (object_last ? 1 : 0);
+  sig.nparams = total;
+  for (int i = 0; i < n; i++) sig.params[i] = mh_strdup("Ljava/lang/Object;");
+  if (object_last) sig.params[n] = mh_strdup("[Ljava/lang/Object;");
+  sig.ret = mh_strdup("Ljava/lang/Object;");
+  return mh_make_type_obj(mh_build_desc(&sig));
+}
+int64_t jc_mt_generic_n(int32_t n) { return mh_mt_generic_n(n, 0); }
+int64_t jc_mt_generic_n_last(int32_t n, int32_t last) { return mh_mt_generic_n(n, last); }
+
 int64_t jc_mt_from_desc(int64_t desc, int64_t loader) {
   (void)loader;
   if (desc == 0) jc_throw_null();
@@ -2806,7 +4096,7 @@ int64_t jc_mt_param_list(int64_t mt) {
 int64_t jc_mt_has_primitives(int64_t mt) {
   MhSig sig;
   if (!mh_parse_sig_desc(mh_type_obj_desc(mt), &sig)) return 0;
-  if (!mh_is_ref_desc(sig.ret) && sig.ret[0] != 'V') return 1;
+  if (!mh_is_ref_desc(sig.ret)) return 1;
   for (int i = 0; i < sig.nparams; i++) if (!mh_is_ref_desc(sig.params[i])) return 1;
   return 0;
 }
@@ -2915,9 +4205,11 @@ static char *mh_wrap_desc(const char *t, int wrap) {
       case 'J': return mh_strdup("Ljava/lang/Long;");
       case 'F': return mh_strdup("Ljava/lang/Float;");
       case 'D': return mh_strdup("Ljava/lang/Double;");
+      case 'V': return mh_strdup("Ljava/lang/Void;");
     }
   }
   if (!wrap && t[0] == 'L') {
+    if (strcmp(t, "Ljava/lang/Void;") == 0) return mh_strdup("V");
     if (strcmp(t, "Ljava/lang/Boolean;") == 0) return mh_strdup("Z");
     if (strcmp(t, "Ljava/lang/Byte;") == 0) return mh_strdup("B");
     if (strcmp(t, "Ljava/lang/Character;") == 0) return mh_strdup("C");
@@ -2954,7 +4246,17 @@ int64_t jc_mt_generic(int64_t mt) {
 
 int64_t jc_mt_wrap(int64_t mt) { return mh_mt_wrap_unwrap(mt, 1); }
 int64_t jc_mt_unwrap(int64_t mt) { return mh_mt_wrap_unwrap(mt, 0); }
-int64_t jc_mt_erase(int64_t mt) { return jc_mt_wrap(mt); }
+int64_t jc_mt_erase(int64_t mt) {
+  MhSig sig;
+  if (!mh_parse_sig_desc(mh_type_obj_desc(mt), &sig)) mh_illegal_arg("bad MethodType");
+  MhSig out;
+  memset(&out, 0, sizeof out);
+  out.ret = mh_is_ref_desc(sig.ret) ? mh_strdup("Ljava/lang/Object;") : mh_strdup(sig.ret);
+  out.nparams = sig.nparams;
+  for (int i = 0; i < sig.nparams; i++)
+    out.params[i] = mh_is_ref_desc(sig.params[i]) ? mh_strdup("Ljava/lang/Object;") : mh_strdup(sig.params[i]);
+  return mh_make_type_obj(mh_build_desc(&out));
+}
 
 int64_t jc_mt_equals(int64_t a, int64_t b) {
   if (a == b) return 1;
@@ -3083,6 +4385,9 @@ int64_t jc_invoke_object_toString(int64_t o) {
   if (strcmp(n, "java/lang/invoke/MethodType") == 0) return jc_mt_toString(o);
   if (strcmp(n, "java/lang/invoke/MethodHandle") == 0) return jc_mh_toString(o);
   if (strcmp(n, "java/lang/invoke/MethodHandles$Lookup") == 0) return jc_mh_lookup_toString(o);
+  if (strcmp(n, "java/lang/invoke/MethodHandleInfo") == 0) return jc_mh_info_to_string(o);
+  if (strcmp(n, "java/lang/invoke/VarHandle") == 0) return jc_varhandle_to_string(o);
+  if (strcmp(n, "java/nio/ByteOrder") == 0) return jc_byteorder_toString(o);
   if (strcmp(n, "java/lang/invoke/CallSite") == 0 ||
       strcmp(n, "java/lang/invoke/ConstantCallSite") == 0 ||
       strcmp(n, "java/lang/invoke/MutableCallSite") == 0 ||

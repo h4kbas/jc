@@ -133,6 +133,7 @@ int32_t jc_bb_arrayOffset(int64_t o) {
   return 0;
 }
 int32_t jc_bb_capacity(int64_t o) { return bb_of(o)->cap; }
+void *jc_bb_data(int64_t o) { return bb_base(bb_of(o)); }
 int32_t jc_bb_position(int64_t o) { return bb_of(o)->pos; }
 int32_t jc_bb_limit(int64_t o) { return bb_of(o)->limit; }
 int32_t jc_bb_remaining(int64_t o) { return bb_of(o)->limit - bb_of(o)->pos; }
@@ -167,9 +168,39 @@ int64_t jc_bb_rewind(int64_t o) {
   bb_of(o)->pos = 0;
   return o;
 }
-int64_t jc_bb_order(int64_t o, int32_t le) {
-  bb_of(o)->le = le;
+int64_t jc_byteorder_const(int32_t little) {
+  static int64_t cache[2];
+  int32_t idx = little ? 1 : 0;
+  if (cache[idx] == 0) {
+    jc_class *k = jc_class_for_name("java/nio/ByteOrder");
+    jc_object *o = (jc_object *)jc_alloc(k);
+    *(int64_t *)((char *)o + 8) = idx;
+    cache[idx] = (int64_t)(intptr_t)o;
+  }
+  return cache[idx];
+}
+
+int32_t jc_byteorder_le(int64_t order) {
+  if (order == 0) jc_throw_null();
+  jc_class *k = jc_class_of(order);
+  if (k == NULL || k->name == NULL || strcmp(k->name, "java/nio/ByteOrder") != 0)
+    jc_throw_classcast();
+  return (int32_t)*(int64_t *)((char *)(intptr_t)order + 8);
+}
+
+int64_t jc_bb_order(int64_t o, int64_t order) {
+  bb_of(o)->le = jc_byteorder_le(order);
   return o;
+}
+
+int64_t jc_byteorder_toString(int64_t order) {
+  if (order == 0) jc_throw_null();
+  jc_class *k = jc_class_of(order);
+  if (k == NULL || k->name == NULL || strcmp(k->name, "java/nio/ByteOrder") != 0)
+    jc_throw_classcast();
+  int64_t le = *(int64_t *)((char *)(intptr_t)order + 8);
+  const char *s = le ? "LITTLE_ENDIAN" : "BIG_ENDIAN";
+  return jc_string_from_utf8(s, (int32_t)strlen(s));
 }
 
 static uint8_t *bb_ptr(jc_bb *b, int32_t need) {

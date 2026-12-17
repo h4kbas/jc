@@ -6494,6 +6494,23 @@ int32_t jc_try_invoke3(void *fn, int64_t a, int64_t b, int64_t c, int64_t *out) 
   return 1;
 }
 
+/* Invoke an arbitrary C callback while catching any pending Java exception. */
+int32_t jc_catch_java_call(void *fn, void *ctx, int64_t *out, int64_t *exc) {
+  if (out != NULL) *out = 0;
+  if (exc != NULL) *exc = 0;
+  jc_frame *frame = (jc_frame *)jc_frame_push();
+  jc_frame_arm();
+  if (setjmp(frame->env) == 0) {
+    int64_t r = ((int64_t (*)(void *))fn)(ctx);
+    jc_frame_pop();
+    if (out != NULL) *out = r;
+    return 0;
+  }
+  free(frame);
+  if (exc != NULL) *exc = jc_take_pending();
+  return 1;
+}
+
 int32_t jc_call_with_loader_caught(jc_class *ctx, void *fn, const int64_t *argv, int32_t n, int64_t *exc) {
   if (exc != NULL) *exc = 0;
   int64_t a[8] = {0, 0, 0, 0, 0, 0, 0, 0};

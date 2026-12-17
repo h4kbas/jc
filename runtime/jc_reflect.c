@@ -1260,6 +1260,18 @@ int64_t jc_reflect_member_name(int64_t member) {
 }
 int32_t jc_reflect_member_modifiers(int64_t member) { return member_of(member)->access; }
 
+int32_t jc_reflect_field_offset(int64_t member) {
+  jc_member *m = member_of(member);
+  if (m->kind != 2) throw_reflective("java/lang/IllegalArgumentException", "not a field");
+  return m->offset;
+}
+
+int64_t jc_reflect_field_addr(int64_t member) {
+  jc_member *m = member_of(member);
+  if (m->kind != 2) throw_reflective("java/lang/IllegalArgumentException", "not a field");
+  return m->addr;
+}
+
 int64_t jc_reflect_member_type(int64_t member) {
   jc_member *m = member_of(member);
   const char *d = m->desc;
