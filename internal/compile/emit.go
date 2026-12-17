@@ -146,6 +146,7 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 		}
 	}
 	proxySym, proxyCount := w.EmitProxyTable(mod)
+	proxyCandSym, proxyCandCount := w.EmitProxyCandidates(mod)
 	if err := w.EmitAnnoBodies(mod); err != nil {
 		if w.collectErrors {
 			w.issues = append(w.issues, CompileIssue{Method: "annotations", Error: err.Error()})
@@ -172,7 +173,7 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 	runSym, runCount := w.emitRunEntries(mod)
 	// Program init interns constant strings, so emit the data afterwards.
 	w.emitDataStrings(mod)
-	w.emitMain(mod, runSym, runCount, reflectSym, reflectCount, jniSym, jniCount, serialSym, serialCount, resSym, resCount, proxySym, proxyCount,
+	w.emitMain(mod, runSym, runCount, reflectSym, reflectCount, jniSym, jniCount, serialSym, serialCount, resSym, resCount, proxySym, proxyCount, proxyCandSym, proxyCandCount,
 		annoSym, annoCount, annoTypeSym, annoTypeCount, annoRootSym, annoRootCount)
 	return mod, nil
 }
@@ -2077,11 +2078,12 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_type_hashCode", "i32", []string{"i64"}},
 
 		{"jc_register_proxy_methods", "void", []string{"ptr", "i32"}},
+		{"jc_register_proxy_candidates", "void", []string{"ptr", "i32"}},
 		{"jc_proxy_new", "i64", []string{"i64"}},
 		{"jc_proxy_new_instance", "i64", []string{"i64", "i64", "i64"}},
 		{"jc_proxy_get_handler", "i64", []string{"i64"}},
 		{"jc_proxy_is_proxy", "i32", []string{"i64"}},
-		{"jc_proxy_method_at", "i64", []string{"i32"}},
+		{"jc_proxy_method_at", "i64", []string{"i64", "i32"}},
 
 		{"jc_monitor_tryenter", "i32", []string{"i64"}},
 		{"jc_monitor_owned_by_current", "i32", []string{"i64"}},
@@ -5821,7 +5823,7 @@ func (w *World) emitClassInits(m *llvm.Module) {
 	}
 }
 
-func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym string, reflectCount int, jniSym string, jniCount int, serialSym string, serialCount int, resSym string, resCount int, proxySym string, proxyCount int, annoSym string, annoCount int, annoTypeSym string, annoTypeCount int, annoRootSym string, annoRootCount int) {
+func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym string, reflectCount int, jniSym string, jniCount int, serialSym string, serialCount int, resSym string, resCount int, proxySym string, proxyCount int, proxyCandSym string, proxyCandCount int, annoSym string, annoCount int, annoTypeSym string, annoTypeCount int, annoRootSym string, annoRootCount int) {
 	main := w.MainClassInfo
 	if main == nil || main.CF == nil {
 		return
@@ -5853,6 +5855,10 @@ func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym
 	if proxyCount > 0 {
 		b.CallVoid("@jc_register_proxy_methods", llvm.Arg{Type: "ptr", Val: proxySym},
 			llvm.Arg{Type: "i32", Val: fmt.Sprint(proxyCount)})
+	}
+	if proxyCandCount > 0 {
+		b.CallVoid("@jc_register_proxy_candidates", llvm.Arg{Type: "ptr", Val: proxyCandSym},
+			llvm.Arg{Type: "i32", Val: fmt.Sprint(proxyCandCount)})
 	}
 	if annoCount > 0 {
 		b.CallVoid("@jc_register_annotations", llvm.Arg{Type: "ptr", Val: annoSym},

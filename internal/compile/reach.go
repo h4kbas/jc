@@ -1469,6 +1469,12 @@ func (w *World) Reachable(entry *MethodInfo) error {
 					}
 					site, err := parseLambdaSite(mi.Owner.CF, in.Idx)
 					if err != nil {
+						if gsite, gerr := parseGenericIndySite(mi.Owner.CF, in.Idx); gerr == nil {
+							callee, lerr := w.lookupGenericIndyBootstrap(gsite)
+							if lerr == nil {
+								w.markGenericIndy(mi.Owner.CF, gsite, callee, add, addInit)
+							}
+						}
 						continue // reported when the method is lowered
 					}
 					if site.Factory.Return.Kind == classfile.Object {

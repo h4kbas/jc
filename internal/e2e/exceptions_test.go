@@ -24,12 +24,14 @@ func TestExceptionFinalizerSemantics(t *testing.T) {
     final int id;
     Bad(int id) { this.id = id; }
     protected void finalize() throws Throwable {
-      count++;
-      if (id == 1) { used++; throw new RuntimeException("fin-bad"); }
-      if (id == 2) { used++; resurrected = this; }
-      if (id == 3) {
-        used++;
-        try { throw new Error("err"); } finally { used += 10; }
+      synchronized (FinalizerConformance.class) {
+        count++;
+        if (id == 1) { used++; throw new RuntimeException("fin-bad"); }
+        if (id == 2) { used++; resurrected = this; }
+        if (id == 3) {
+          used++;
+          try { throw new Error("err"); } finally { used += 10; }
+        }
       }
       super.finalize();
     }
