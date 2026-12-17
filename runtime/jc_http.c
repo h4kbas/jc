@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdarg.h>
 #include <sys/stat.h>
 #include <time.h>
 #ifndef _WIN32
@@ -86,6 +87,10 @@ typedef struct jc_conn {
   int32_t customProxy;
   int32_t connectFailedCalled;
   int64_t proxyAddressObj;
+  void *tls;
+  void *tlsInfo;
+  int64_t sslFactory;
+  int64_t hostnameVerifier;
 } jc_conn;
 
 typedef struct jc_proxy {
@@ -222,6 +227,99 @@ static jc_conn *conn_of(int64_t o) {
   jc_conn *c = *(jc_conn **)((char *)(intptr_t)o + 8);
   if (c == NULL) jc_throw_null();
   return c;
+}
+
+static void conn_write(jc_conn *c, const void *p, size_t n) {
+  if (n == 0) return;
+  if (c->tls) { jc_tls_write(c->tls, p, (int32_t)n); return; }
+  if (c->fp == NULL) throw_io("connection closed");
+  fwrite(p, 1, n, (FILE *)c->fp);
+}
+
+static void conn_printf(jc_conn *c, const char *fmt, ...) {
+  char stack[2048];
+  va_list ap;
+  va_start(ap, fmt);
+  va_list ap2;
+  va_copy(ap2, ap);
+  int need = vsnprintf(stack, sizeof stack, fmt, ap);
+  va_end(ap);
+  if (need < 0) { va_end(ap2); return; }
+  if ((size_t)need < sizeof stack) {
+    va_end(ap2);
+    conn_write(c, stack, (size_t)need);
+  } else {
+    char *buf = (char *)GC_MALLOC((size_t)need + 1);
+    vsnprintf(buf, (size_t)need + 1, fmt, ap2);
+    va_end(ap2);
+    conn_write(c, buf, (size_t)need);
+  }
+}
+
+static void conn_flush(jc_conn *c) {
+  if (c->tls) { jc_tls_flush(c->tls); return; }
+  if (c->fp != NULL) fflush((FILE *)c->fp);
+}
+
+static int conn_getc(jc_conn *c) {
+  if (c->tls) {
+    uint8_t b;
+    int32_t n = jc_tls_read(c->tls, &b, 1);
+    return n > 0 ? (int)b : EOF;
+  }
+  if (c->fp == NULL) return EOF;
+  return fgetc((FILE *)c->fp);
+}
+
+static char *conn_gets(jc_conn *c, char *buf, size_t cap) {
+  if (cap == 0) return NULL;
+  if (!c->tls) {
+    if (c->fp == NULL) return NULL;
+    return fgets(buf, (int)cap, (FILE *)c->fp);
+  }
+  size_t n = 0;
+  while (n + 1 < cap) {
+    int ch = conn_getc(c);
+    if (ch == EOF) break;
+    buf[n++] = (char)ch;
+    if (ch == '\n') break;
+  }
+  buf[n] = 0;
+  return n > 0 ? buf : NULL;
+}
+
+static size_t conn_read_full(jc_conn *c, void *dst, size_t n) {
+  if (n == 0) return 0;
+  if (c->tls) {
+    uint8_t *out = (uint8_t *)dst;
+    size_t got = 0;
+    while (got < n) {
+      int32_t r = jc_tls_read(c->tls, out + got, (int32_t)(n - got));
+      if (r <= 0) break;
+      got += (size_t)r;
+    }
+    return got;
+  }
+  if (c->fp == NULL) return 0;
+  return fread(dst, 1, n, (FILE *)c->fp);
+}
+
+static char *conn_read_all_bytes(jc_conn *c, int32_t *outLen) {
+  int32_t cap = 4096, n = 0;
+  char *buf = (char *)GC_MALLOC((size_t)cap);
+  for (;;) {
+    if (n == cap) {
+      cap *= 2;
+      char *grown = (char *)GC_MALLOC((size_t)cap);
+      memcpy(grown, buf, (size_t)n);
+      buf = grown;
+    }
+    size_t got = conn_read_full(c, buf + n, (size_t)(cap - n));
+    if (got == 0) break;
+    n += (int32_t)got;
+  }
+  *outLen = n;
+  return buf;
 }
 
 static void throw_malformed(const char *msg) {
@@ -1002,24 +1100,7 @@ static int64_t new_array_list(void) {
   return l;
 }
 
-static char *read_all(FILE *f, int32_t *outLen) {
-  int32_t cap = 4096, n = 0;
-  char *buf = (char *)GC_MALLOC((size_t)cap);
-  for (;;) {
-    if (n + 4096 > cap) {
-      cap *= 2;
-      char *grown = (char *)GC_MALLOC((size_t)cap);
-      memcpy(grown, buf, (size_t)n);
-      buf = grown;
-    }
-    size_t got = fread(buf + n, 1, 4096, f);
-    n += (int32_t)got;
-    if (got == 0) break;
-  }
-  *outLen = n;
-  return buf;
-}
-
+/* response body reading goes through conn_read_all_bytes */
 static void hdr_array_add(jc_header **arr, int32_t *count, int32_t *cap, char *name, char *value) {
   if (*count == *cap) {
     int32_t ncap = *cap > 0 ? *cap * 2 : 8;
@@ -1205,6 +1286,11 @@ static int select_proxy(jc_conn *c, const jc_url *url, char **proxyHost, int32_t
 }
 
 static void conn_close_fp(jc_conn *c) {
+  if (c->tls != NULL) {
+    c->tlsInfo = c->tls;
+    jc_tls_close(c->tls);
+    c->tls = NULL;
+  }
   if (c->fp != NULL) {
     fclose((FILE *)c->fp);
     c->fp = NULL;
@@ -1493,15 +1579,15 @@ static void conn_target(jc_conn *c, const jc_url *url, char **requestTarget, cha
   }
 }
 
-static void write_chunked_data(FILE *f, const uint8_t *data, int32_t len, int32_t chunkSize) {
+static void write_chunked_data(jc_conn *c, const uint8_t *data, int32_t len, int32_t chunkSize) {
   if (chunkSize <= 0) chunkSize = 4096;
   int32_t pos = 0;
   while (pos < len) {
     int32_t n = len - pos;
     if (n > chunkSize) n = chunkSize;
-    fprintf(f, "%x\r\n", n);
-    fwrite(data + pos, 1, (size_t)n, f);
-    fwrite("\r\n", 1, 2, f);
+    conn_printf(c, "%x\r\n", n);
+    conn_write(c, data + pos, (size_t)n);
+    conn_write(c, "\r\n", 2);
     pos += n;
   }
 }
@@ -1588,15 +1674,12 @@ static void conn_apply_cookies(jc_conn *c) {
 static void conn_write_request(jc_conn *c, int32_t headerOnly, int32_t includeBody,
                                const uint8_t *body, int32_t bodyLen, int32_t chunkedMode,
                                int32_t fixedMode, int64_t fixedLen) {
-  if (c->url.secure) {
-    throw_unsupported("https is not supported");
-    return;
-  }
   char *requestTarget = NULL, *hostHeader = NULL, *connectHost = NULL;
   int32_t connectPort = 80;
   conn_apply_cookies(c);
   conn_target(c, &c->url, &requestTarget, &hostHeader, &connectHost, &connectPort);
   conn_close_fp(c);
+  c->tlsInfo = NULL;
   int fd = jc_net_connect(connectHost, connectPort);
   if (fd < 0) {
     if (c->customProxy && !c->connectFailedCalled) {
@@ -1607,23 +1690,38 @@ static void conn_write_request(jc_conn *c, int32_t headerOnly, int32_t includeBo
     return;
   }
   if (c->readTimeout > 0) jc_net_set_timeout(fd, c->readTimeout);
-  FILE *f = fdopen(fd, "r+b");
-  if (f == NULL) {
-    jc_net_close_fd(fd);
-    throw_io("cannot open connection");
-    return;
+  if (c->url.secure) {
+    if (c->useProxy) {
+      jc_net_close_fd(fd);
+      throw_unsupported("HTTPS through an HTTP proxy is not supported");
+      return;
+    }
+    char *targetHost = to_utf8(c->url.host);
+    targetHost = dup_c(strip_host_brackets(targetHost));
+    int64_t factory = c->sslFactory ? c->sslFactory : jc_https_getDefaultSSLSocketFactory();
+    int64_t verifier = c->hostnameVerifier ? c->hostnameVerifier : jc_https_getDefaultHostnameVerifier();
+    c->tls = jc_tls_client_new(fd, targetHost, c->url.port >= 0 ? c->url.port : 443,
+                               factory, 1, verifier);
+    c->fp = NULL;
+  } else {
+    FILE *f = fdopen(fd, "r+b");
+    if (f == NULL) {
+      jc_net_close_fd(fd);
+      throw_io("cannot open connection");
+      return;
+    }
+    c->fp = f;
   }
-  c->fp = f;
   const char *method = c->method != 0 ? to_utf8(c->method) : "GET";
-  fprintf(f, "%s %s HTTP/1.1\r\n", method, requestTarget);
-  if (req_get(c, "Host") == NULL) fprintf(f, "Host: %s\r\n", hostHeader);
-  if (req_get(c, "Connection") == NULL) fprintf(f, "Connection: close\r\n");
-  if (req_get(c, "Accept") == NULL) fprintf(f, "Accept: */*\r\n");
-  if (req_get(c, "User-Agent") == NULL) fprintf(f, "User-Agent: Java/1.8.0\r\n");
+  conn_printf(c, "%s %s HTTP/1.1\r\n", method, requestTarget);
+  if (req_get(c, "Host") == NULL) conn_printf(c, "Host: %s\r\n", hostHeader);
+  if (req_get(c, "Connection") == NULL) conn_printf(c, "Connection: close\r\n");
+  if (req_get(c, "Accept") == NULL) conn_printf(c, "Accept: */*\r\n");
+  if (req_get(c, "User-Agent") == NULL) conn_printf(c, "User-Agent: Java/1.8.0\r\n");
   if (c->ifModifiedSinceSet && req_get(c, "If-Modified-Since") == NULL) {
     char dateBuf[64];
     format_http_date(c->ifModifiedSince, dateBuf, sizeof dateBuf);
-    fprintf(f, "If-Modified-Since: %s\r\n", dateBuf);
+    conn_printf(c, "If-Modified-Since: %s\r\n", dateBuf);
   }
   if (req_get(c, "Authorization") == NULL) {
     int64_t ah = jc_auth_cached_header(c->urlObj, 0);
@@ -1642,33 +1740,32 @@ static void conn_write_request(jc_conn *c, int32_t headerOnly, int32_t includeBo
   int hasBody = !c->bodySuppressed &&
                 (includeBody || c->doOutput || c->out != 0);
   if (hasBody && req_get(c, "Content-Type") == NULL) {
-    fprintf(f, "Content-Type: application/x-www-form-urlencoded\r\n");
+    conn_printf(c, "Content-Type: application/x-www-form-urlencoded\r\n");
   }
   if (chunkedMode) {
-    if (req_get(c, "Transfer-Encoding") == NULL) fprintf(f, "Transfer-Encoding: chunked\r\n");
+    if (req_get(c, "Transfer-Encoding") == NULL) conn_printf(c, "Transfer-Encoding: chunked\r\n");
   } else if (fixedMode) {
-    if (req_get(c, "Content-Length") == NULL) fprintf(f, "Content-Length: %lld\r\n", (long long)fixedLen);
+    if (req_get(c, "Content-Length") == NULL) conn_printf(c, "Content-Length: %lld\r\n", (long long)fixedLen);
   } else if (hasBody) {
-    if (req_get(c, "Content-Length") == NULL) fprintf(f, "Content-Length: %d\r\n", bodyLen);
+    if (req_get(c, "Content-Length") == NULL) conn_printf(c, "Content-Length: %d\r\n", bodyLen);
   }
   /* User-supplied request headers, preserving order and duplicates. */
   for (int32_t i = 0; i < c->reqCount; i++) {
     const char *name = c->reqHdrs[i].name;
     if (chunkedMode && ci_eq(name, "Content-Length")) continue;
-    fprintf(f, "%s: %s\r\n", name, c->reqHdrs[i].value);
+    conn_printf(c, "%s: %s\r\n", name, c->reqHdrs[i].value);
   }
-  fprintf(f, "\r\n");
+  conn_printf(c, "\r\n");
   if (!headerOnly) {
     if (chunkedMode) {
-      if (body != NULL && bodyLen > 0) write_chunked_data(f, body, bodyLen, c->chunkSize);
-      fprintf(f, "0\r\n\r\n");
+      if (body != NULL && bodyLen > 0) write_chunked_data(c, body, bodyLen, c->chunkSize);
+      conn_printf(c, "0\r\n\r\n");
     } else if (body != NULL && bodyLen > 0) {
-      fwrite(body, 1, (size_t)bodyLen, f);
+      conn_write(c, body, (size_t)bodyLen);
     }
   }
-  fflush(f);
+  conn_flush(c);
 }
-
 static const uint8_t *conn_body_bytes(jc_conn *c, int32_t *outLen) {
   *outLen = 0;
   if (c->bodySuppressed) return NULL;
@@ -1726,8 +1823,7 @@ static char *method_string(jc_conn *c) {
 static void conn_stream_write_cb(void *ctx, const void *src, int32_t n) {
   jc_conn *c = (jc_conn *)ctx;
   if (n <= 0) return;
-  if (c->fp == NULL) throw_io("connection closed");
-  FILE *f = (FILE *)c->fp;
+  if (c->fp == NULL && c->tls == NULL) throw_io("connection closed");
   const uint8_t *data = (const uint8_t *)src;
   if (c->chunked) {
     int32_t chunkSize = c->chunkSize > 0 ? c->chunkSize : 4096;
@@ -1735,9 +1831,9 @@ static void conn_stream_write_cb(void *ctx, const void *src, int32_t n) {
     while (pos < n) {
       int32_t part = n - pos;
       if (part > chunkSize) part = chunkSize;
-      fprintf(f, "%x\r\n", part);
-      fwrite(data + pos, 1, (size_t)part, f);
-      fwrite("\r\n", 1, 2, f);
+      conn_printf(c, "%x\r\n", part);
+      conn_write(c, data + pos, (size_t)part);
+      conn_write(c, "\r\n", 2);
       pos += part;
     }
   } else {
@@ -1745,33 +1841,31 @@ static void conn_stream_write_cb(void *ctx, const void *src, int32_t n) {
       throw_io("number of bytes written does not match Content-Length");
       return;
     }
-    fwrite(data, 1, (size_t)n, f);
+    conn_write(c, data, (size_t)n);
   }
   c->streamWritten += n;
   conn_stream_tee(c, data, n);
-  fflush(f);
+  conn_flush(c);
 }
 
 static void conn_stream_flush_cb(void *ctx) {
   jc_conn *c = (jc_conn *)ctx;
-  if (c->fp != NULL) fflush((FILE *)c->fp);
+  conn_flush(c);
 }
 
 static void conn_stream_close_cb(void *ctx) {
   jc_conn *c = (jc_conn *)ctx;
   if (c->outputClosed) return;
   c->outputClosed = 1;
-  if (c->fp != NULL) {
-    FILE *f = (FILE *)c->fp;
-    if (c->chunked) fwrite("0\r\n\r\n", 1, 5, f);
-    fflush(f);
+  if (c->fp != NULL || c->tls != NULL) {
+    if (c->chunked) conn_write(c, "0\r\n\r\n", 5);
+    conn_flush(c);
   }
   if (c->fixedLength >= 0 && c->streamWritten != c->fixedLength) {
     throw_io("number of bytes written does not match Content-Length");
     return;
   }
 }
-
 static void conn_start_stream(jc_conn *c) {
   if (c->requestSent) return;
   conn_write_request(c, 1, 1, NULL, 0, c->chunked, c->fixedLength >= 0, c->fixedLength);
@@ -1781,10 +1875,9 @@ static void conn_start_stream(jc_conn *c) {
 /* ---------------------------------------------------------- response read */
 
 static void conn_read_response_once(jc_conn *c) {
-  if (c->fp == NULL) throw_io("not connected");
-  FILE *f = (FILE *)c->fp;
+  if (c->fp == NULL && c->tls == NULL) throw_io("not connected");
   char line[4096];
-  if (fgets(line, sizeof line, f) == NULL) {
+  if (conn_gets(c, line, sizeof line) == NULL) {
     conn_close_fp(c);
     throw_io("Unexpected end of file from server");
     return;
@@ -1807,7 +1900,7 @@ static void conn_read_response_once(jc_conn *c) {
   int64_t chunked = 0;
   int64_t contentLength = -1;
   for (;;) {
-    if (fgets(line, sizeof line, f) == NULL) break;
+    if (conn_gets(c, line, sizeof line) == NULL) break;
     int32_t len = (int32_t)strlen(line);
     while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) len--;
     if (len == 0) break;
@@ -1849,14 +1942,14 @@ static void conn_read_response_once(jc_conn *c) {
     int32_t cap = 4096, outLen = 0;
     body = (char *)GC_MALLOC((size_t)cap);
     for (;;) {
-      if (fgets(line, sizeof line, f) == NULL) break;
+      if (conn_gets(c, line, sizeof line) == NULL) break;
       char *semi = strchr(line, ';');
       if (semi != NULL) *semi = '\0';
       char *sizeStr = trim_inplace(line);
       long size = strtol(sizeStr, NULL, 16);
       if (size <= 0) {
         /* Consume optional trailing headers up to the terminating blank line. */
-        while (fgets(line, sizeof line, f) != NULL) {
+        while (conn_gets(c, line, sizeof line) != NULL) {
           int32_t len = (int32_t)strlen(line);
           while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) len--;
           if (len == 0) break;
@@ -1869,24 +1962,24 @@ static void conn_read_response_once(jc_conn *c) {
         if (outLen > 0) memcpy(grown, body, (size_t)outLen);
         body = grown;
       }
-      size_t got = fread(body + outLen, 1, (size_t)size, f);
+      size_t got = conn_read_full(c, body + outLen, (size_t)size);
       outLen += (int32_t)got;
       if (got < (size_t)size) break;
-      int ch = fgetc(f); /* CR */
-      if (ch == '\r') ch = fgetc(f); /* LF */
+      int ch = conn_getc(c); /* CR */
+      if (ch == '\r') ch = conn_getc(c); /* LF */
     }
     bodyLen = outLen;
   } else if (contentLength >= 0) {
     body = (char *)GC_MALLOC((size_t)contentLength + 1);
     int32_t got = 0;
     while (got < (int32_t)contentLength) {
-      size_t n = fread(body + got, 1, (size_t)(contentLength - got), f);
+      size_t n = conn_read_full(c, body + got, (size_t)(contentLength - got));
       if (n == 0) break;
       got += (int32_t)n;
     }
     bodyLen = got;
   } else {
-    body = read_all(f, &bodyLen);
+    body = conn_read_all_bytes(c, &bodyLen);
   }
   jc_array *arr = (jc_array *)jc_newarray(jc_class_for_name("[B"), bodyLen, 1);
   if (bodyLen > 0 && body != NULL) memcpy(arr->data, body, (size_t)bodyLen);
@@ -2000,7 +2093,9 @@ int64_t jc_url_openConnection(int64_t o) {
   jc_url *u = url_of(o);
   const char *cls = "java/net/HttpURLConnection";
   int32_t kind = 0;
-  if (u->kind == 2) {
+  if (u->kind == 1) {
+    cls = "javax/net/ssl/HttpsURLConnection";
+  } else if (u->kind == 2) {
     cls = "sun/net/www/protocol/file/FileURLConnection";
     kind = 1;
   } else if (u->kind == 3) {
@@ -2154,7 +2249,7 @@ int64_t jc_conn_getOutputStream(int64_t o) {
     return 0;
   }
   if (c->streaming) {
-    if (c->requestSent && !c->outputClosed && c->fp == NULL) throw_io("already connected");
+    if (c->requestSent && !c->outputClosed && c->fp == NULL && c->tls == NULL) throw_io("already connected");
     if (!c->requestSent) conn_start_stream(c);
     c->out = jc_output_stream_callback(c, conn_stream_write_cb, conn_stream_flush_cb,
                                        conn_stream_close_cb);
@@ -2516,3 +2611,118 @@ int64_t jc_url_openStream(int64_t o) {
 }
 
 int64_t jc_url_getContent(int64_t o) { return jc_url_openStream(o); }
+
+
+/* ---------------------------------------------------- HttpsURLConnection */
+
+static int64_t g_https_default_factory;
+static int64_t g_https_default_verifier;
+
+int64_t jc_https_getDefaultSSLSocketFactory(void) {
+  if (!g_https_default_factory) g_https_default_factory = jc_sslsf_getDefault();
+  return g_https_default_factory;
+}
+void jc_https_setDefaultSSLSocketFactory(int64_t f) {
+  if (!f) jc_throw_null();
+  g_https_default_factory = f;
+}
+int64_t jc_https_getSSLSocketFactory(int64_t o) {
+  jc_conn *c = conn_of(o);
+  if (c->sslFactory) return c->sslFactory;
+  return jc_https_getDefaultSSLSocketFactory();
+}
+void jc_https_setSSLSocketFactory(int64_t o, int64_t f) {
+  if (!f) jc_throw_null();
+  jc_conn *c = conn_of(o);
+  if (c->requestSent || c->responseRead) {
+    throw_named("java/lang/IllegalStateException", "Can't set factory after connect");
+    return;
+  }
+  c->sslFactory = f;
+}
+static int64_t default_hostname_verifier(void) {
+  if (!g_https_default_verifier) {
+    jc_object *o = (jc_object *)jc_alloc(
+        jc_class_for_name("javax/net/ssl/HttpsURLConnection$DefaultHostnameVerifier"));
+    g_https_default_verifier = (int64_t)(intptr_t)o;
+  }
+  return g_https_default_verifier;
+}
+int64_t jc_https_getDefaultHostnameVerifier(void) { return default_hostname_verifier(); }
+void jc_https_setDefaultHostnameVerifier(int64_t v) {
+  if (!v) jc_throw_null();
+  g_https_default_verifier = v;
+}
+int64_t jc_https_getHostnameVerifier(int64_t o) {
+  jc_conn *c = conn_of(o);
+  if (c->hostnameVerifier) return c->hostnameVerifier;
+  return default_hostname_verifier();
+}
+void jc_https_setHostnameVerifier(int64_t o, int64_t v) {
+  if (!v) jc_throw_null();
+  jc_conn *c = conn_of(o);
+  if (c->requestSent || c->responseRead) {
+    throw_named("java/lang/IllegalStateException", "Can't set verifier after connect");
+    return;
+  }
+  c->hostnameVerifier = v;
+}
+int64_t jc_https_getCipherSuite(int64_t o) {
+  jc_conn *c = conn_of(o);
+  void *t = c->tls ? c->tls : c->tlsInfo;
+  if (t) return jc_tls_cipher_suite(t);
+  return str_cstr("SSL_NULL_WITH_NULL_NULL");
+}
+static int64_t https_peer_cert_array(jc_conn *c) {
+  void *t = c->tls ? c->tls : c->tlsInfo;
+  if (!t) return 0;
+  int64_t xarr = jc_tls_peer_certs(t);
+  if (!xarr) return 0;
+  jc_array *xa = (jc_array *)(intptr_t)xarr;
+  jc_array *ca = (jc_array *)jc_newarray(
+      jc_class_for_name("[Ljava/security/cert/Certificate;"), xa->length, 8);
+  for (int32_t i = 0; i < xa->length; i++)
+    *(int64_t *)(ca->data + (size_t)i * 8) = *(int64_t *)(xa->data + (size_t)i * 8);
+  return (int64_t)(intptr_t)ca;
+}
+int64_t jc_https_getServerCertificates(int64_t o) {
+  jc_conn *c = conn_of(o);
+  conn_finish_response(c);
+  int64_t arr = https_peer_cert_array(c);
+  if (!arr || ((jc_array *)(intptr_t)arr)->length == 0)
+    throw_named("javax/net/ssl/SSLPeerUnverifiedException", "Peer not authenticated");
+  return arr;
+}
+int64_t jc_https_getLocalCertificates(int64_t o) {
+  jc_conn *c = conn_of(o);
+  conn_finish_response(c);
+  void *tls = c->tls ? c->tls : c->tlsInfo;
+  if (!tls) return 0;
+  return jc_tls_local_certs(tls);
+}
+int64_t jc_https_getServerPrincipals(int64_t o) {
+  jc_conn *c = conn_of(o);
+  conn_finish_response(c);
+  void *tls = c->tls ? c->tls : c->tlsInfo;
+  if (!tls) {
+    throw_named("javax/net/ssl/SSLPeerUnverifiedException", "Peer not authenticated");
+    return 0;
+  }
+  int64_t xarr = jc_tls_peer_certs(tls);
+  jc_array *xa = (jc_array *)(intptr_t)xarr;
+  if (!xa || xa->length == 0) {
+    throw_named("javax/net/ssl/SSLPeerUnverifiedException", "Peer not authenticated");
+    return 0;
+  }
+  jc_array *pa = (jc_array *)jc_newarray(jc_class_for_name("[Ljava/security/Principal;"), 1, 8);
+  int64_t cert = *(int64_t *)xa->data;
+  *(int64_t *)pa->data = jc_x509_getSubjectX500(cert);
+  return (int64_t)(intptr_t)pa;
+}
+int64_t jc_https_getLocalPrincipal(int64_t o) {
+  jc_conn *c = conn_of(o);
+  conn_finish_response(c);
+  void *tls = c->tls ? c->tls : c->tlsInfo;
+  if (!tls) return 0;
+  return jc_tls_local_principal(tls);
+}

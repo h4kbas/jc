@@ -548,6 +548,16 @@ Runtime classes:
   link/site/multicast predicates), IPv6 URL/InetSocketAddress/Socket/
   ServerSocket/DatagramSocket; `NetworkInterface` and `InterfaceAddress`
   enumeration/accessors
+- TLS/JSSE and HTTPS over the vendored BearSSL library: `SSLContext`
+  (`getInstance`/`getDefault`/`init`), default and custom
+  `TrustManager`/`KeyManager`, `TrustManagerFactory`/`KeyManagerFactory` over
+  `KeyStore` (`JKS`/`PKCS#12`, including certificate chains), `SSLParameters`,
+  `SSLSocket`/`SSLServerSocket` and factories (TLS 1.0–1.2, peer
+  verification, hostname/SAN matching, mutual TLS, session metadata and peer
+  certificates), `SSLEngine` with `wrap`/`unwrap` over `ByteBuffer` and
+  `SSLEngineResult`, `HttpsURLConnection` (default/per-connection socket
+  factories, hostname verifiers, cipher suite and server certificates), plus
+  SNI host names
 - Networking: `Socket(String,int)`/`Socket(InetAddress,int)`/unconnected
   `connect`/`bind`, `ServerSocket(int[,backlog][,InetAddress])`/`bind`,
   `accept`, `getInputStream`/`getOutputStream` (share `java.io`
@@ -827,11 +837,12 @@ Runtime classes:
   `ExecutionException` with the cause's message)
 - Streams (sequential and `parallelStream`) are eager: no short-circuiting with
   infinite sources, and parallel streams run on one thread (results match)
-- `java.nio`: `DatagramChannel`, `Pipe` and custom/non-zip filesystem
-  providers; native OS watch APIs (the default watch service is polling-based
-  and `FileChannel` is over a `RandomAccessFile`); ZipFS channel `truncate` is
-  unsupported like HotSpot's `ByteArrayChannel`, and ZipFS archives are written
-  with stored entries; HTTP servers, HTTPS, TLS/JSSE, SOCKS proxies and proxy
+- `java.nio` selectors, memory mapping, socket channels, `DatagramChannel`,
+  `Pipe` and custom/non-zip filesystem providers; native OS watch APIs (the
+  default watch service is polling-based and `FileChannel` is over a
+  `RandomAccessFile`); ZipFS channel `truncate` is unsupported like HotSpot's
+  `ByteArrayChannel`, and ZipFS archives are written with stored entries;
+  HTTP servers, SOCKS proxies, HTTPS proxy tunnelling and proxy
   authentication
 - Stack traces contain only frames compiled into the program (no JVM runtime
   frames)

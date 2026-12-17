@@ -577,6 +577,13 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 		}
 		return l.callRet("i64", "jc_normalizer_form", llvm.Arg{Type: "i32", Val: kind[9:]}), nil
 	}
+	if strings.HasPrefix(kind, "ssl_enum_") {
+		parts := strings.Split(kind[len("ssl_enum_"):], "_")
+		if len(parts) == 2 {
+			return l.callRet("i64", "jc_ssl_enum_const", llvm.Arg{Type: "i32", Val: parts[0]},
+				llvm.Arg{Type: "i32", Val: parts[1]}), nil
+		}
+	}
 	if strings.HasPrefix(kind, "fsenum_") {
 		return l.callRet("i64", "jc_fs_enum", llvm.Arg{Type: "i32", Val: kind[7:]}), nil
 	}

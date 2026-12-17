@@ -1603,10 +1603,26 @@ static int runtime_is_subclass(jc_class *k, const char *name) {
   return 0;
 }
 
+static int64_t w_hostname_verify(int64_t self, int64_t host, int64_t session) {
+  return jc_hostnameverifier_verify(self, host, session) ? 1 : 0;
+}
+
 static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name, const char *desc) {
 
   if (!k || !iface) return NULL;
   const char *in = iface->name;
+  if (strcmp(k->name, "jc/KeyManagerImpl") == 0 &&
+      (strcmp(in, "javax/net/ssl/X509KeyManager") == 0 || strcmp(in, "javax/net/ssl/KeyManager") == 0)) {
+    if (strcmp(name, "getCertificateChain") == 0) return (void *)jc_keymgr_getCertificateChain;
+    if (strcmp(name, "getPrivateKey") == 0) return (void *)jc_keymgr_getPrivateKey;
+    if (strcmp(name, "getServerAliases") == 0) return (void *)jc_keymgr_getServerAliases;
+    if (strcmp(name, "getClientAliases") == 0) return (void *)jc_keymgr_getClientAliases;
+    if (strcmp(name, "chooseServerAlias") == 0) return (void *)jc_keymgr_chooseServerAlias;
+    if (strcmp(name, "chooseClientAlias") == 0) return (void *)jc_keymgr_chooseClientAlias;
+  }
+  if (strcmp(k->name, "javax/net/ssl/HttpsURLConnection$DefaultHostnameVerifier") == 0 &&
+      strcmp(in, "javax/net/ssl/HostnameVerifier") == 0 && strcmp(name, "verify") == 0)
+    return (void *)w_hostname_verify;
   if (strcmp(in, "java/lang/reflect/InvocationHandler") == 0 &&
       strcmp(k->name, "java/beans/EventHandler") == 0 &&
       strcmp(name, "invoke") == 0)

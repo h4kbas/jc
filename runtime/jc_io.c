@@ -369,6 +369,7 @@ typedef struct jc_stream {
   /* callback-backed output streams (HTTP chunked/fixed streaming) */
   void *cb_ctx;
   jc_stream_write_fn on_write;
+  jc_stream_read_fn on_read;
   jc_stream_notify_fn on_flush;
   jc_stream_notify_fn on_close;
   /* wrappers, pushback, sequences, pipes and mark buffers */
@@ -421,7 +422,7 @@ static jc_stream *stream_of(int64_t o) {
   if (o == 0) jc_throw_null();
   jc_stream *s = *(jc_stream **)((char *)(intptr_t)o + 8);
   if (s == NULL || (s->fp == NULL && s->mem == NULL && s->wbuf == NULL &&
-                    s->on_write == NULL && s->kind == JC_SK_DIRECT)) {
+                    s->on_write == NULL && s->on_read == NULL && s->kind == JC_SK_DIRECT)) {
     throw_io("java/io/IOException", "stream closed");
   }
   return s;
@@ -767,6 +768,12 @@ static int32_t stream_read1_state(int64_t o, jc_stream *s) {
     }
   }
   if (s->kind == JC_SK_PIPE_IN) return bytepipe_read1((jc_bytepipe *)s->pipe);
+  if (s->on_read != NULL) {
+    uint8_t b;
+    int32_t n = s->on_read(s->cb_ctx, &b, 1);
+    if (n <= 0) return -1;
+    return b;
+  }
   if (s->mem != NULL) {
     if (s->mempos >= s->memlen) return -1;
     return s->mem[s->mempos++];
@@ -814,6 +821,10 @@ int32_t jc_is_read_arr(int64_t o, int64_t arr, int32_t off, int32_t len) {
       s->seq_cur = 0;
       if (!sequence_advance(s)) return -1;
     }
+  }
+  if (s->kind == JC_SK_DIRECT && s->on_read != NULL) {
+    int32_t n = s->on_read(s->cb_ctx, dst + off, len);
+    return n > 0 ? n : -1;
   }
   if (s->kind == JC_SK_DIRECT && s->mem == NULL && s->fp != NULL) {
     wait_readable_fp(s->fp);
@@ -882,6 +893,7 @@ int32_t jc_is_available(int64_t o) {
     return s->seq_cur ? jc_is_available(s->seq_cur) : 0;
   }
   if (s->kind == JC_SK_PIPE_IN) return bytepipe_available((jc_bytepipe *)s->pipe);
+  if (s->on_read != NULL) return 0;
   if (s->mem != NULL) return s->memlen - s->mempos;
   if (s->fp == NULL) return 0;
   long pos = ftell(s->fp);
@@ -1104,6 +1116,7 @@ void jc_is_close_any(int64_t o) {
     jc_stream_notify_fn cb = s->on_close;
     void *ctx = s->cb_ctx;
     s->on_write = NULL;
+    s->on_read = NULL;
     s->on_flush = NULL;
     s->on_close = NULL;
     cb(ctx);
@@ -1202,6 +1215,10 @@ int32_t jc_stream_read_bytes(int64_t o, void *dst, int32_t n) {
   }
   jc_stream *s = stream_state(o);
   if (s->kind == JC_SK_DIRECT) {
+    if (s->on_read != NULL) {
+      int32_t got = s->on_read(s->cb_ctx, dst, n);
+      return got > 0 ? got : -1;
+    }
     if (s->mem != NULL) {
       int32_t avail = s->memlen - s->mempos;
       int32_t k = avail < n ? avail : n;
@@ -1628,6 +1645,18 @@ int64_t jc_output_stream_mem(void) {
   s->wbuf = (uint8_t *)GC_MALLOC(128);
   s->wcap = 128;
   int64_t o = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/io/OutputStream"));
+  *(jc_stream **)((char *)(intptr_t)o + 8) = s;
+  return o;
+}
+
+int64_t jc_input_stream_callback(void *ctx, jc_stream_read_fn read_fn,
+                                  jc_stream_notify_fn close_fn) {
+  jc_stream *s = (jc_stream *)GC_MALLOC(sizeof(jc_stream));
+  memset(s, 0, sizeof *s);
+  s->cb_ctx = ctx;
+  s->on_read = read_fn;
+  s->on_close = close_fn;
+  int64_t o = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/io/InputStream"));
   *(jc_stream **)((char *)(intptr_t)o + 8) = s;
   return o;
 }

@@ -492,6 +492,16 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 	}
 
+	hookSslIntrinsic := func(sym string) {
+		if !strings.HasPrefix(sym, "jc_ssl") && !strings.HasPrefix(sym, "jc_tls") &&
+			!strings.HasPrefix(sym, "jc_https") && !strings.HasPrefix(sym, "jc_sslsf") &&
+			!strings.HasPrefix(sym, "jc_sslssf") {
+			return
+		}
+		addImpls("checkServerTrusted", "([Ljava/security/cert/X509Certificate;Ljava/lang/String;)V")
+		addImpls("checkClientTrusted", "([Ljava/security/cert/X509Certificate;Ljava/lang/String;)V")
+		addImpls("verify", "(Ljava/lang/String;Ljavax/net/ssl/SSLSession;)Z")
+	}
 	hookJdbcIntrinsic := func(sym string) {
 		if !strings.HasPrefix(sym, "jc_drivermanager_") {
 			return
@@ -707,6 +717,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				hookLoggingIntrinsic(intr.Sym)
 				hookJdbcIntrinsic(intr.Sym)
 				hookSecurityIntrinsic(intr.Sym)
+				hookSslIntrinsic(intr.Sym)
 				hookBeansIntrinsic(intr.Sym)
 				hookToolIntrinsic(intr.Sym)
 				hookFormatterIntrinsic(intr.Sym)
@@ -900,6 +911,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						hookLoggingIntrinsic(intr.Sym)
 						hookJdbcIntrinsic(intr.Sym)
 						hookSecurityIntrinsic(intr.Sym)
+						hookSslIntrinsic(intr.Sym)
 						hookBeansIntrinsic(intr.Sym)
 						hookToolIntrinsic(intr.Sym)
 						hookFormatterIntrinsic(intr.Sym)
