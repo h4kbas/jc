@@ -524,6 +524,12 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 		return l.callRet("i64", "jc_coding_action", llvm.Arg{Type: "i32", Val: kind[4:]}), nil
 	case "bo_0", "bo_1":
 		return l.callRet("i64", "jc_byteorder_const", llvm.Arg{Type: "i32", Val: kind[3:]}), nil
+	case "mapmode_0", "mapmode_1", "mapmode_2":
+		return l.callRet("i64", "jc_mapmode_const", llvm.Arg{Type: "i32", Val: kind[8:]}), nil
+	case "sig_dfl":
+		return l.callRet("i64", "jc_sun_signal_dfl"), nil
+	case "sig_ign":
+		return l.callRet("i64", "jc_sun_signal_ign"), nil
 	case "tu_0", "tu_1", "tu_2", "tu_3", "tu_4", "tu_5", "tu_6":
 		return l.callRet("i64", "jc_timeunit_of", llvm.Arg{Type: "i32", Val: kind[3:]}), nil
 	case "dtf_date":

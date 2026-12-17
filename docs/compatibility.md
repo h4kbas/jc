@@ -344,6 +344,13 @@ Runtime classes:
   `name`/`ordinal`
 - `java.lang.reflect.Array` (`getLength`, `get`, `set`), `Modifier` bit tests,
   `Class.isInstance/isAssignableFrom/isArray/getSuperclass/getComponentType`
+- Platform APIs: `java.util.Timer`/`TimerTask` (one-shot, fixed-delay and
+  fixed-rate schedules, cancel/purge), `sun.misc.Signal`/`SignalHandler`
+  (`handle`, `raise`, `SIG_DFL`/`SIG_IGN`), `FileChannel.map`
+  (`MappedByteBuffer` with READ_ONLY/READ_WRITE/PRIVATE, `load`, `force`,
+  `isLoaded`, `isReadOnly` and ByteBuffer absolute accessors) and
+  `FileChannel.lock`/`tryLock`/`FileLock.release` with cross-process OS byte
+  range locking
 - `java.time`: `LocalDate` (of/parse/epoch day, getters, plus/minus/with,
   compare/equals, `atTime`, `atStartOfDay`, `format`), `LocalTime` (of/parse/
   nano-of-day, getters, plus/minus, compare), `LocalDateTime` (of/parse,
