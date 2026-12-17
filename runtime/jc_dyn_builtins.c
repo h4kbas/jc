@@ -13,6 +13,57 @@ typedef struct JcDynBuiltinCall {
 
 void *jc_class_for_name(const char *name);
 
+extern int64_t jc_module_isExported2(int64_t, int64_t, int64_t);
+extern int64_t jc_module_isOpen2(int64_t, int64_t, int64_t);
+extern int64_t jc_layer_boot(void);
+extern int64_t jc_layer_configuration(int64_t);
+extern int64_t jc_layer_define_many(int64_t, int64_t, int64_t);
+extern int64_t jc_layer_define_many_static(int64_t, int64_t, int64_t);
+extern int64_t jc_layer_define_one(int64_t, int64_t, int64_t);
+extern int64_t jc_layer_define_one_static(int64_t, int64_t, int64_t);
+extern int64_t jc_layer_empty(void);
+extern int64_t jc_layer_findLoader(int64_t, int64_t);
+extern int64_t jc_layer_findModule(int64_t, int64_t);
+extern int64_t jc_layer_modules(int64_t);
+extern int64_t jc_layer_parents(int64_t);
+extern int64_t jc_layer_controller_layer(int64_t);
+extern int64_t jc_layer_toString(int64_t);
+extern int64_t jc_config_empty(void);
+extern int64_t jc_config_findModule(int64_t, int64_t);
+extern int64_t jc_config_modules(int64_t);
+extern int64_t jc_config_parents(int64_t);
+extern int64_t jc_config_resolve3(int64_t, int64_t, int64_t);
+extern int64_t jc_config_resolve4(int64_t, int64_t, int64_t, int64_t);
+extern int64_t jc_config_resolve_and_bind3(int64_t, int64_t, int64_t);
+extern int64_t jc_config_resolve_and_bind4(int64_t, int64_t, int64_t, int64_t);
+extern int32_t jc_md_equals(int64_t, int64_t);
+extern int64_t jc_md_exports(int64_t);
+extern int32_t jc_md_hashCode(int64_t);
+extern int32_t jc_md_isAutomatic(int64_t);
+extern int32_t jc_md_isOpen(int64_t);
+extern int64_t jc_md_mainClass(int64_t);
+extern int64_t jc_md_modifiers(int64_t);
+extern int64_t jc_md_name(int64_t);
+extern int64_t jc_md_opens(int64_t);
+extern int64_t jc_md_packages(int64_t);
+extern int64_t jc_md_provides(int64_t);
+extern int64_t jc_md_rawVersion(int64_t);
+extern int64_t jc_md_requires(int64_t);
+extern int64_t jc_md_toNameAndVersion(int64_t);
+extern int64_t jc_md_toString(int64_t);
+extern int64_t jc_md_uses(int64_t);
+extern int64_t jc_md_version(int64_t);
+extern int64_t jc_mf_find(int64_t, int64_t);
+extern int64_t jc_mf_findAll(int64_t);
+extern int64_t jc_mf_of(int64_t);
+extern int64_t jc_mf_ofSystem(void);
+extern int64_t jc_mref_descriptor(int64_t);
+extern int64_t jc_mref_location(int64_t);
+extern int32_t jc_rm_equals(int64_t, int64_t);
+extern int32_t jc_rm_hashCode(int64_t);
+extern int64_t jc_rm_name(int64_t);
+extern int64_t jc_rm_reference(int64_t);
+extern int64_t jc_rm_toString(int64_t);
 extern int64_t jc_annotated_array_getComponent(int64_t);
 extern int64_t jc_annotated_param_getArgs(int64_t);
 extern int64_t jc_annotated_param_getOwner(int64_t);
@@ -6045,7 +6096,7 @@ static int64_t w958(JcDynBuiltinCall *c) {
 }
 static int64_t w959(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(int32_t)(((int32_t (*)(int64_t, int64_t, int64_t))jc_module_isExported)((int64_t)(c->args[0]), (int64_t)(c->args[1]), (int64_t)(c->args[2])));
+  return (int64_t)(int32_t)(((int32_t (*)(int64_t, int64_t, int64_t))jc_module_isExported2)((int64_t)(c->args[0]), (int64_t)(c->args[1]), (int64_t)(c->args[2])));
 }
 static int64_t w960(JcDynBuiltinCall *c) {
   (void)c;
@@ -6057,7 +6108,7 @@ static int64_t w961(JcDynBuiltinCall *c) {
 }
 static int64_t w962(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(int32_t)(((int32_t (*)(int64_t, int64_t, int64_t))jc_module_isOpen)((int64_t)(c->args[0]), (int64_t)(c->args[1]), (int64_t)(c->args[2])));
+  return (int64_t)(int32_t)(((int32_t (*)(int64_t, int64_t, int64_t))jc_module_isOpen2)((int64_t)(c->args[0]), (int64_t)(c->args[1]), (int64_t)(c->args[2])));
 }
 static int64_t w963(JcDynBuiltinCall *c) {
   (void)c;
@@ -6065,55 +6116,55 @@ static int64_t w963(JcDynBuiltinCall *c) {
 }
 static int64_t w964(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(void))jc_module_layer_boot)());
+  return (int64_t)(((int64_t (*)(void))jc_layer_boot)());
 }
 static int64_t w965(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t))jc_module_layer_configuration)((int64_t)(c->args[0])));
+  return (int64_t)(((int64_t (*)(int64_t))jc_layer_configuration)((int64_t)(c->args[0])));
 }
 static int64_t w966(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t, int64_t, int64_t))jc_module_layer_define_many_inst)((int64_t)(c->args[0]), (int64_t)(c->args[1]), (int64_t)(c->args[2])));
+  return (int64_t)(((int64_t (*)(int64_t, int64_t, int64_t))jc_layer_define_many)((int64_t)(c->args[0]), (int64_t)(c->args[1]), (int64_t)(c->args[2])));
 }
 static int64_t w967(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t, int64_t, int64_t))jc_module_layer_define_many_static)((int64_t)(c->args[0]), (int64_t)(c->args[1]), (int64_t)(c->args[2])));
+  return (int64_t)(((int64_t (*)(int64_t, int64_t, int64_t))jc_layer_define_many_static)((int64_t)(c->args[0]), (int64_t)(c->args[1]), (int64_t)(c->args[2])));
 }
 static int64_t w968(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t, int64_t, int64_t))jc_module_layer_define_one_inst)((int64_t)(c->args[0]), (int64_t)(c->args[1]), (int64_t)(c->args[2])));
+  return (int64_t)(((int64_t (*)(int64_t, int64_t, int64_t))jc_layer_define_one)((int64_t)(c->args[0]), (int64_t)(c->args[1]), (int64_t)(c->args[2])));
 }
 static int64_t w969(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t, int64_t, int64_t))jc_module_layer_define_one_static)((int64_t)(c->args[0]), (int64_t)(c->args[1]), (int64_t)(c->args[2])));
+  return (int64_t)(((int64_t (*)(int64_t, int64_t, int64_t))jc_layer_define_one_static)((int64_t)(c->args[0]), (int64_t)(c->args[1]), (int64_t)(c->args[2])));
 }
 static int64_t w970(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(void))jc_module_layer_empty)());
+  return (int64_t)(((int64_t (*)(void))jc_layer_empty)());
 }
 static int64_t w971(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t, int64_t))jc_module_layer_findLoader)((int64_t)(c->args[0]), (int64_t)(c->args[1])));
+  return (int64_t)(((int64_t (*)(int64_t, int64_t))jc_layer_findLoader)((int64_t)(c->args[0]), (int64_t)(c->args[1])));
 }
 static int64_t w972(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t, int64_t))jc_module_layer_findModule)((int64_t)(c->args[0]), (int64_t)(c->args[1])));
+  return (int64_t)(((int64_t (*)(int64_t, int64_t))jc_layer_findModule)((int64_t)(c->args[0]), (int64_t)(c->args[1])));
 }
 static int64_t w973(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t))jc_module_layer_modules)((int64_t)(c->args[0])));
+  return (int64_t)(((int64_t (*)(int64_t))jc_layer_modules)((int64_t)(c->args[0])));
 }
 static int64_t w974(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t))jc_module_layer_parents)((int64_t)(c->args[0])));
+  return (int64_t)(((int64_t (*)(int64_t))jc_layer_parents)((int64_t)(c->args[0])));
 }
 static int64_t w975(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t))jc_module_layer_toString)((int64_t)(c->args[0])));
+  return (int64_t)(((int64_t (*)(int64_t))jc_layer_toString)((int64_t)(c->args[0])));
 }
 static int64_t w976(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t))jc_module_layer_controller_layer)((int64_t)(c->args[0])));
+  return (int64_t)(((int64_t (*)(int64_t))jc_layer_controller_layer)((int64_t)(c->args[0])));
 }
 static int64_t w977(JcDynBuiltinCall *c) {
   (void)c;
@@ -8983,111 +9034,111 @@ static int64_t w1649(JcDynBuiltinCall *c) {
 }
 static int64_t w1650(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(void))jc_configuration_empty)());
+  return (int64_t)(((int64_t (*)(void))jc_config_empty)());
 }
 static int64_t w1651(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t, int64_t))jc_configuration_findModule)((int64_t)(c->args[0]), (int64_t)(c->args[1])));
+  return (int64_t)(((int64_t (*)(int64_t, int64_t))jc_config_findModule)((int64_t)(c->args[0]), (int64_t)(c->args[1])));
 }
 static int64_t w1652(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t))jc_configuration_modules)((int64_t)(c->args[0])));
+  return (int64_t)(((int64_t (*)(int64_t))jc_config_modules)((int64_t)(c->args[0])));
 }
 static int64_t w1653(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t))jc_configuration_parents)((int64_t)(c->args[0])));
+  return (int64_t)(((int64_t (*)(int64_t))jc_config_parents)((int64_t)(c->args[0])));
 }
 static int64_t w1654(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t, int64_t, int64_t, int64_t))jc_configuration_resolve_inst)((int64_t)(c->args[0]), (int64_t)(c->args[1]), (int64_t)(c->args[2]), (int64_t)(c->args[3])));
+  return (int64_t)(((int64_t (*)(int64_t, int64_t, int64_t))jc_config_resolve3)((int64_t)(c->args[1]), (int64_t)(c->args[2]), (int64_t)(c->args[3])));
 }
 static int64_t w1655(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t, int64_t, int64_t, int64_t))jc_configuration_resolve)((int64_t)(c->args[0]), (int64_t)(c->args[1]), (int64_t)(c->args[2]), (int64_t)(c->args[3])));
+  return (int64_t)(((int64_t (*)(int64_t, int64_t, int64_t, int64_t))jc_config_resolve4)((int64_t)(c->args[0]), (int64_t)(c->args[1]), (int64_t)(c->args[2]), (int64_t)(c->args[3])));
 }
 static int64_t w1656(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t, int64_t, int64_t, int64_t))jc_configuration_resolveAndBind_inst)((int64_t)(c->args[0]), (int64_t)(c->args[1]), (int64_t)(c->args[2]), (int64_t)(c->args[3])));
+  return (int64_t)(((int64_t (*)(int64_t, int64_t, int64_t))jc_config_resolve_and_bind3)((int64_t)(c->args[1]), (int64_t)(c->args[2]), (int64_t)(c->args[3])));
 }
 static int64_t w1657(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t, int64_t, int64_t, int64_t))jc_configuration_resolveAndBind)((int64_t)(c->args[0]), (int64_t)(c->args[1]), (int64_t)(c->args[2]), (int64_t)(c->args[3])));
+  return (int64_t)(((int64_t (*)(int64_t, int64_t, int64_t, int64_t))jc_config_resolve_and_bind4)((int64_t)(c->args[0]), (int64_t)(c->args[1]), (int64_t)(c->args[2]), (int64_t)(c->args[3])));
 }
 static int64_t w1658(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(int32_t)(((int32_t (*)(int64_t, int64_t))jc_module_descriptor_equals)((int64_t)(c->args[0]), (int64_t)(c->args[1])));
+  return (int64_t)(int32_t)(((int32_t (*)(int64_t, int64_t))jc_md_equals)((int64_t)(c->args[0]), (int64_t)(c->args[1])));
 }
 static int64_t w1659(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t))jc_module_descriptor_empty_set)((int64_t)(c->args[0])));
+  return (int64_t)(((int64_t (*)(int64_t))jc_md_exports)((int64_t)(c->args[0])));
 }
 static int64_t w1660(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(int32_t)(((int32_t (*)(int64_t))jc_module_descriptor_hashCode)((int64_t)(c->args[0])));
+  return (int64_t)(int32_t)(((int32_t (*)(int64_t))jc_md_hashCode)((int64_t)(c->args[0])));
 }
 static int64_t w1661(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(int32_t)(((int32_t (*)(int64_t))jc_false)((int64_t)(c->args[0])));
+  return (int64_t)(int32_t)(((int32_t (*)(int64_t))jc_md_isAutomatic)((int64_t)(c->args[0])));
 }
 static int64_t w1662(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(int32_t)(((int32_t (*)(int64_t))jc_false)((int64_t)(c->args[0])));
+  return (int64_t)(int32_t)(((int32_t (*)(int64_t))jc_md_isOpen)((int64_t)(c->args[0])));
 }
 static int64_t w1663(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t))jc_module_descriptor_mainClass)((int64_t)(c->args[0])));
+  return (int64_t)(((int64_t (*)(int64_t))jc_md_mainClass)((int64_t)(c->args[0])));
 }
 static int64_t w1664(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t))jc_module_descriptor_empty_set)((int64_t)(c->args[0])));
+  return (int64_t)(((int64_t (*)(int64_t))jc_md_modifiers)((int64_t)(c->args[0])));
 }
 static int64_t w1665(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t))jc_module_descriptor_name)((int64_t)(c->args[0])));
+  return (int64_t)(((int64_t (*)(int64_t))jc_md_name)((int64_t)(c->args[0])));
 }
 static int64_t w1666(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t))jc_module_descriptor_empty_set)((int64_t)(c->args[0])));
+  return (int64_t)(((int64_t (*)(int64_t))jc_md_opens)((int64_t)(c->args[0])));
 }
 static int64_t w1667(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t))jc_module_descriptor_packages)((int64_t)(c->args[0])));
+  return (int64_t)(((int64_t (*)(int64_t))jc_md_packages)((int64_t)(c->args[0])));
 }
 static int64_t w1668(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t))jc_module_descriptor_empty_set)((int64_t)(c->args[0])));
+  return (int64_t)(((int64_t (*)(int64_t))jc_md_provides)((int64_t)(c->args[0])));
 }
 static int64_t w1669(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t))jc_module_descriptor_empty_optional)((int64_t)(c->args[0])));
+  return (int64_t)(((int64_t (*)(int64_t))jc_md_rawVersion)((int64_t)(c->args[0])));
 }
 static int64_t w1670(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t))jc_module_descriptor_empty_set)((int64_t)(c->args[0])));
+  return (int64_t)(((int64_t (*)(int64_t))jc_md_requires)((int64_t)(c->args[0])));
 }
 static int64_t w1671(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t))jc_module_descriptor_name)((int64_t)(c->args[0])));
+  return (int64_t)(((int64_t (*)(int64_t))jc_md_toNameAndVersion)((int64_t)(c->args[0])));
 }
 static int64_t w1672(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t))jc_module_descriptor_toString)((int64_t)(c->args[0])));
+  return (int64_t)(((int64_t (*)(int64_t))jc_md_toString)((int64_t)(c->args[0])));
 }
 static int64_t w1673(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t))jc_module_descriptor_empty_set)((int64_t)(c->args[0])));
+  return (int64_t)(((int64_t (*)(int64_t))jc_md_uses)((int64_t)(c->args[0])));
 }
 static int64_t w1674(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t))jc_module_descriptor_empty_optional)((int64_t)(c->args[0])));
+  return (int64_t)(((int64_t (*)(int64_t))jc_md_version)((int64_t)(c->args[0])));
 }
 static int64_t w1675(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t, int64_t))jc_module_finder_find)((int64_t)(c->args[0]), (int64_t)(c->args[1])));
+  return (int64_t)(((int64_t (*)(int64_t, int64_t))jc_mf_find)((int64_t)(c->args[0]), (int64_t)(c->args[1])));
 }
 static int64_t w1676(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t))jc_module_finder_findAll)((int64_t)(c->args[0])));
+  return (int64_t)(((int64_t (*)(int64_t))jc_mf_findAll)((int64_t)(c->args[0])));
 }
 static int64_t w1677(JcDynBuiltinCall *c) {
   (void)c;
@@ -9095,39 +9146,39 @@ static int64_t w1677(JcDynBuiltinCall *c) {
 }
 static int64_t w1678(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t))jc_module_finder_of)((int64_t)(c->args[0])));
+  return (int64_t)(((int64_t (*)(int64_t))jc_mf_of)((int64_t)(c->args[0])));
 }
 static int64_t w1679(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(void))jc_module_finder_ofSystem)());
+  return (int64_t)(((int64_t (*)(void))jc_mf_ofSystem)());
 }
 static int64_t w1680(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t))jc_module_reference_descriptor)((int64_t)(c->args[0])));
+  return (int64_t)(((int64_t (*)(int64_t))jc_mref_descriptor)((int64_t)(c->args[0])));
 }
 static int64_t w1681(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t))jc_module_reference_location)((int64_t)(c->args[0])));
+  return (int64_t)(((int64_t (*)(int64_t))jc_mref_location)((int64_t)(c->args[0])));
 }
 static int64_t w1682(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(int32_t)(((int32_t (*)(int64_t, int64_t))jc_resolved_module_equals)((int64_t)(c->args[0]), (int64_t)(c->args[1])));
+  return (int64_t)(int32_t)(((int32_t (*)(int64_t, int64_t))jc_rm_equals)((int64_t)(c->args[0]), (int64_t)(c->args[1])));
 }
 static int64_t w1683(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(int32_t)(((int32_t (*)(int64_t))jc_resolved_module_hashCode)((int64_t)(c->args[0])));
+  return (int64_t)(int32_t)(((int32_t (*)(int64_t))jc_rm_hashCode)((int64_t)(c->args[0])));
 }
 static int64_t w1684(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t))jc_resolved_module_name)((int64_t)(c->args[0])));
+  return (int64_t)(((int64_t (*)(int64_t))jc_rm_name)((int64_t)(c->args[0])));
 }
 static int64_t w1685(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t))jc_resolved_module_reference)((int64_t)(c->args[0])));
+  return (int64_t)(((int64_t (*)(int64_t))jc_rm_reference)((int64_t)(c->args[0])));
 }
 static int64_t w1686(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t))jc_resolved_module_toString)((int64_t)(c->args[0])));
+  return (int64_t)(((int64_t (*)(int64_t))jc_rm_toString)((int64_t)(c->args[0])));
 }
 static int64_t w1687(JcDynBuiltinCall *c) {
   (void)c;
@@ -13425,7 +13476,7 @@ static int64_t w2715(JcDynBuiltinCall *c) {
 }
 static int64_t w2716(JcDynBuiltinCall *c) {
   (void)c;
-  return (int64_t)(((int64_t (*)(int64_t, int64_t))jc_intstream_map)((int64_t)(c->args[0]), (int64_t)(c->args[1])));
+  return (int64_t)(((int64_t (*)(int64_t, int64_t))jc_stream_map)((int64_t)(c->args[0]), (int64_t)(c->args[1])));
 }
 static int64_t w2717(JcDynBuiltinCall *c) {
   (void)c;
