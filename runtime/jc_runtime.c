@@ -1020,6 +1020,10 @@ static int builtin_implements(jc_class *k, jc_class *iface) {
   }
   if (strcmp(c, "jc/CookieStoreImpl") == 0 && strcmp(i, "java/net/CookieStore") == 0) return 1;
   if (strcmp(c, "jc/CookiePolicyImpl") == 0 && strcmp(i, "java/net/CookiePolicy") == 0) return 1;
+  if (strcmp(c, "jc/PkixTrustManager") == 0) {
+    return strcmp(i, "javax/net/ssl/X509TrustManager") == 0 ||
+           strcmp(i, "javax/net/ssl/TrustManager") == 0;
+  }
   if (strcmp(c, "java/lang/String") == 0) return seq || cmpable;
   if (strcmp(c, "java/nio/CharBuffer") == 0) {
     return seq || cmpable || strcmp(i, "java/lang/Appendable") == 0;
@@ -1681,6 +1685,12 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
     if (strcmp(name, "getVendor") == 0) return (void *)jc_jdbctype_getVendor;
     if (strcmp(name, "getVendorTypeNumber") == 0) return (void *)jc_jdbctype_getVendorTypeNumber;
   }
+  if (strcmp(k->name, "jc/SignalDefaultHandler") == 0 &&
+      strcmp(in, "sun/misc/SignalHandler") == 0 &&
+      strcmp(name, "handle") == 0 &&
+      strcmp(desc, "(Lsun/misc/Signal;)V") == 0) {
+    return (void *)jc_sun_signal_default_handle;
+  }
   if (!strcmp(k->name, "jc/JmxListener") && !strcmp(in, "javax/management/NotificationListener") &&
       !strcmp(name, "handleNotification") && !strcmp(desc, "(Ljavax/management/Notification;Ljava/lang/Object;)V")) {
     return (void *)jc_jmx_listener_handle;
@@ -1700,6 +1710,18 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
   if (strcmp(in, "java/lang/Object") == 0) {
     if (strcmp(name, "equals") == 0 && strstr(k->name, "Principal")) return (void *)w_principal_equals;
     if (strcmp(name, "hashCode") == 0 && strstr(k->name, "Principal")) return (void *)w_principal_hashCode;
+  }
+  if (strcmp(k->name, "jc/PkixTrustManager") == 0 &&
+      strcmp(in, "javax/net/ssl/X509TrustManager") == 0) {
+    if (strcmp(name, "getAcceptedIssuers") == 0 &&
+        strcmp(desc, "()[Ljava/security/cert/X509Certificate;") == 0)
+      return (void *)jc_tm_getAcceptedIssuers;
+    if (strcmp(name, "checkServerTrusted") == 0 &&
+        strcmp(desc, "([Ljava/security/cert/X509Certificate;Ljava/lang/String;)V") == 0)
+      return (void *)jc_tm_checkServerTrusted;
+    if (strcmp(name, "checkClientTrusted") == 0 &&
+        strcmp(desc, "([Ljava/security/cert/X509Certificate;Ljava/lang/String;)V") == 0)
+      return (void *)jc_tm_checkClientTrusted;
   }
   if (strcmp(in, "java/lang/Iterable") == 0 && strcmp(name, "iterator") == 0)
     return (void *)w_iterable_iterator;
@@ -4748,6 +4770,9 @@ int32_t jc_obj_hashCode(int64_t o) {
     if (class_hierarchy_has(obj->klass, "java/text/ParsePosition")) return jc_parsepos_hashCode(o);
     if (class_hierarchy_has(obj->klass, "java/text/FieldPosition")) return jc_fieldpos_hashCode(o);
     if (class_hierarchy_has(obj->klass, "java/text/AttributedCharacterIterator$Attribute")) return jc_attr_hashCode(o);
+    if (strcmp(obj->klass->name, "java/util/jar/Attributes$Name") == 0) return jc_jattr_name_hashCode(o);
+    if (strcmp(obj->klass->name, "java/util/jar/Attributes") == 0) return jc_jattrs_hashCode(o);
+    if (strcmp(obj->klass->name, "java/util/jar/Manifest") == 0) return jc_manifest_hashCode(o);
     if (strcmp(obj->klass->name, "javax/management/ObjectName") == 0) return jc_jmx_objname_hashCode(o);
   }
   return (int32_t)((uint64_t)o >> 4);
@@ -4787,6 +4812,12 @@ int32_t jc_obj_equals(int64_t a, int64_t b) {
       return class_hierarchy_has(y->klass, "java/text/FieldPosition") ? jc_fieldpos_equals(a, b) : 0;
     if (class_hierarchy_has(x->klass, "java/text/AttributedCharacterIterator$Attribute"))
       return class_hierarchy_has(y->klass, "java/text/AttributedCharacterIterator$Attribute") ? jc_attr_equals(a, b) : 0;
+    if (strcmp(x->klass->name, "java/util/jar/Attributes$Name") == 0)
+      return strcmp(y->klass->name, "java/util/jar/Attributes$Name") == 0 ? jc_jattr_name_equals(a, b) : 0;
+    if (strcmp(x->klass->name, "java/util/jar/Attributes") == 0)
+      return jc_jattrs_equals(a, b);
+    if (strcmp(x->klass->name, "java/util/jar/Manifest") == 0)
+      return jc_manifest_equals(a, b);
     if (strcmp(x->klass->name, "javax/management/ObjectName") == 0) return jc_jmx_objname_equals(a, b);
   }
   return 0;
@@ -4952,6 +4983,7 @@ int64_t jc_obj_toString(int64_t o) {
          strcmp(rn, "javax/accessibility/AccessibleState") == 0 ||
          strcmp(rn, "javax/accessibility/AccessibleRelation") == 0))
       return jc_acc_bundle_toString(o);
+    if (strcmp(rn, "sun/misc/Signal") == 0) return jc_sun_signal_toString(o);
     if (strcmp(rn, "java/awt/Point") == 0) return jc_pt_toString(o);
     if (strcmp(rn, "java/awt/Dimension") == 0) return jc_dim_toString(o);
     if (strcmp(rn, "java/awt/Rectangle") == 0) return jc_rect_toString(o);
@@ -5606,6 +5638,12 @@ static int32_t key_equals(int64_t a, int64_t b) {
       return class_hierarchy_has(y->klass, "java/text/FieldPosition") ? jc_fieldpos_equals(a, b) : 0;
     if (class_hierarchy_has(x->klass, "java/text/AttributedCharacterIterator$Attribute"))
       return class_hierarchy_has(y->klass, "java/text/AttributedCharacterIterator$Attribute") ? jc_attr_equals(a, b) : 0;
+    if (strcmp(x->klass->name, "java/util/jar/Attributes$Name") == 0)
+      return strcmp(y->klass->name, "java/util/jar/Attributes$Name") == 0 ? jc_jattr_name_equals(a, b) : 0;
+    if (strcmp(x->klass->name, "java/util/jar/Attributes") == 0)
+      return jc_jattrs_equals(a, b);
+    if (strcmp(x->klass->name, "java/util/jar/Manifest") == 0)
+      return jc_manifest_equals(a, b);
     if (strcmp(x->klass->name, "javax/management/ObjectName") == 0) return jc_jmx_objname_equals(a, b);
   }
   return 0;
@@ -5625,6 +5663,12 @@ static uint32_t map_hash(int64_t k) {
       h = (uint32_t)jc_box_hashCode(k);
     } else if (o->klass && o->klass->name && strcmp(o->klass->name, "javax/management/ObjectName") == 0) {
       h = (uint32_t)jc_jmx_objname_hashCode(k);
+    } else if (o->klass && o->klass->name && strcmp(o->klass->name, "java/util/jar/Attributes$Name") == 0) {
+      h = (uint32_t)jc_jattr_name_hashCode(k);
+    } else if (o->klass && o->klass->name && strcmp(o->klass->name, "java/util/jar/Attributes") == 0) {
+      h = (uint32_t)jc_jattrs_hashCode(k);
+    } else if (o->klass && o->klass->name && strcmp(o->klass->name, "java/util/jar/Manifest") == 0) {
+      h = (uint32_t)jc_manifest_hashCode(k);
     } else {
       h = (uint32_t)((uint64_t)k >> 4);
     }

@@ -2,6 +2,7 @@
 // preview: true
 import java.time.Instant;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.StructuredTaskScope;
 import java.util.concurrent.ThreadFactory;
@@ -82,9 +83,17 @@ public class StructuredConcurrency {
     }
 
     try (var sc = new StructuredTaskScope<String>("named", Thread.ofVirtual().factory())) {
-      Callable<String> task = () -> "base";
+      CountDownLatch started = new CountDownLatch(1);
+      CountDownLatch release = new CountDownLatch(1);
+      Callable<String> task = () -> {
+        started.countDown();
+        release.await();
+        return "base";
+      };
       var f = sc.fork(task);
+      started.await();
       System.out.println("base-pre=" + sc.isShutdown() + ":" + f.state() + ":" + (f.task() == task));
+      release.countDown();
       sc.join();
       System.out.println("base-post=" + sc.isShutdown() + ":" + sc.toString() + ":" + f.state() + ":" + f.get());
     }

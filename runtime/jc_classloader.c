@@ -733,23 +733,54 @@ static jc_static_slot *static_slot_for(jc_class_meta *meta, void *addr, int32_t 
   return s;
 }
 
-int64_t jc_static_get_in(jc_class *cls, void *addr) {
+static int64_t static_get_in_mode(jc_class *cls, void *addr, int32_t ordered) {
   if (addr == NULL) return 0;
   jc_class_meta *meta = cls != NULL ? cls->meta : NULL;
-  if (meta == NULL || meta->canonical == NULL) return *(int64_t *)addr;
+  if (meta == NULL || meta->canonical == NULL) {
+    if (ordered) return __atomic_load_n((int64_t *)addr, __ATOMIC_SEQ_CST);
+    return *(int64_t *)addr;
+  }
+  loader_lock();
   jc_static_slot *s = static_slot_for(meta, addr, 1);
-  return s != NULL ? s->value : 0;
+  int64_t value = 0;
+  if (s != NULL) {
+    value = ordered ? __atomic_load_n(&s->value, __ATOMIC_SEQ_CST) : s->value;
+  }
+  loader_unlock();
+  return value;
 }
 
-void jc_static_put_in(jc_class *cls, void *addr, int64_t value) {
+static void static_put_in_mode(jc_class *cls, void *addr, int64_t value, int32_t ordered) {
   if (addr == NULL) return;
   jc_class_meta *meta = cls != NULL ? cls->meta : NULL;
   if (meta == NULL || meta->canonical == NULL) {
-    *(int64_t *)addr = value;
+    if (ordered) __atomic_store_n((int64_t *)addr, value, __ATOMIC_SEQ_CST);
+    else *(int64_t *)addr = value;
     return;
   }
+  loader_lock();
   jc_static_slot *s = static_slot_for(meta, addr, 1);
-  if (s != NULL) s->value = value;
+  if (s != NULL) {
+    if (ordered) __atomic_store_n(&s->value, value, __ATOMIC_SEQ_CST);
+    else s->value = value;
+  }
+  loader_unlock();
+}
+
+int64_t jc_static_get_in(jc_class *cls, void *addr) {
+  return static_get_in_mode(cls, addr, 0);
+}
+
+void jc_static_put_in(jc_class *cls, void *addr, int64_t value) {
+  static_put_in_mode(cls, addr, value, 0);
+}
+
+int64_t jc_static_get_in_ordered(jc_class *cls, void *addr) {
+  return static_get_in_mode(cls, addr, 1);
+}
+
+void jc_static_put_in_ordered(jc_class *cls, void *addr, int64_t value) {
+  static_put_in_mode(cls, addr, value, 1);
 }
 
 static int32_t name_is_bootstrap(const char *n);
@@ -874,18 +905,8 @@ void jc_method_reenter(jc_class *canonical, int64_t self, int64_t prev) {
 
 void jc_method_leave(int64_t prev) { g_active_loader = prev; }
 
-int64_t jc_static_get(jc_class *canonical, int64_t self, void *addr) {
-  int64_t loader = g_active_loader;
-  if (self != 0) {
-    jc_class *sk = jc_class_of(self);
-    if (sk != NULL) loader = jc_class_effective_loader(sk);
-  }
-  jc_class *resolved = resolve_loaded_under(canonical, loader);
-  if (resolved == canonical) return *(int64_t *)addr;
-  return jc_static_get_in(resolved, addr);
-}
-
-void jc_static_put(jc_class *canonical, int64_t self, void *addr, int64_t value) {
+static int64_t static_get_mode(jc_class *canonical, int64_t self, void *addr,
+                              int32_t ordered) {
   int64_t loader = g_active_loader;
   if (self != 0) {
     jc_class *sk = jc_class_of(self);
@@ -893,10 +914,43 @@ void jc_static_put(jc_class *canonical, int64_t self, void *addr, int64_t value)
   }
   jc_class *resolved = resolve_loaded_under(canonical, loader);
   if (resolved == canonical) {
-    *(int64_t *)addr = value;
+    if (ordered) return __atomic_load_n((int64_t *)addr, __ATOMIC_SEQ_CST);
+    return *(int64_t *)addr;
+  }
+  return static_get_in_mode(resolved, addr, ordered);
+}
+
+static void static_put_mode(jc_class *canonical, int64_t self, void *addr,
+                            int64_t value, int32_t ordered) {
+  int64_t loader = g_active_loader;
+  if (self != 0) {
+    jc_class *sk = jc_class_of(self);
+    if (sk != NULL) loader = jc_class_effective_loader(sk);
+  }
+  jc_class *resolved = resolve_loaded_under(canonical, loader);
+  if (resolved == canonical) {
+    if (ordered) __atomic_store_n((int64_t *)addr, value, __ATOMIC_SEQ_CST);
+    else *(int64_t *)addr = value;
     return;
   }
-  jc_static_put_in(resolved, addr, value);
+  static_put_in_mode(resolved, addr, value, ordered);
+}
+
+int64_t jc_static_get(jc_class *canonical, int64_t self, void *addr) {
+  return static_get_mode(canonical, self, addr, 0);
+}
+
+void jc_static_put(jc_class *canonical, int64_t self, void *addr, int64_t value) {
+  static_put_mode(canonical, self, addr, value, 0);
+}
+
+int64_t jc_static_get_ordered(jc_class *canonical, int64_t self, void *addr) {
+  return static_get_mode(canonical, self, addr, 1);
+}
+
+void jc_static_put_ordered(jc_class *canonical, int64_t self, void *addr,
+                           int64_t value) {
+  static_put_mode(canonical, self, addr, value, 1);
 }
 
 static char *normalize_class_name(const char *s) {
@@ -1546,6 +1600,18 @@ static int64_t open_url_stream_direct(int64_t url) {
     if (bytes == 0) return 0;
     jc_array *a = (jc_array *)(intptr_t)bytes;
     return jc_input_stream_bytes(a->data, a->length);
+  }
+  if (strcmp(proto, "jrt") == 0) {
+    char *spec = cl_to_utf8(jc_url_toString(url));
+    if (spec == NULL) return 0;
+    const char *p = spec;
+    if (strncmp(p, "jrt:", 4) == 0) p += 4;
+    while (*p == '/') p++;
+    if (strncmp(p, "jc-data/", 8) == 0) {
+      const char *data = NULL;
+      int32_t len = jc_security_builtin_resource(p + 8, &data);
+      if (len >= 0) return jc_input_stream_bytes(data, len);
+    }
   }
   return 0;
 }

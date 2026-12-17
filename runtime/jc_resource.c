@@ -29,6 +29,12 @@ const char *jc_find_resource(const char *name, int32_t *len) {
       return g_res[i].data;
     }
   }
+  const char *builtin = NULL;
+  int32_t blen = jc_security_builtin_resource(name, &builtin);
+  if (blen >= 0) {
+    if (len != NULL) *len = blen;
+    return builtin;
+  }
   return NULL;
 }
 
@@ -37,6 +43,13 @@ const char *jc_find_resource_url(const char *name) {
   if (name[0] == '/') name++;
   for (int32_t i = 0; i < g_count; i++) {
     if (strcmp(g_res[i].name, name) == 0) return g_res[i].url;
+  }
+  const char *builtin = NULL;
+  if (jc_security_builtin_resource(name, &builtin) >= 0) {
+    size_t cap = strlen(name) + 32;
+    char *url = (char *)GC_MALLOC(cap);
+    snprintf(url, cap, "jrt:/jc-data/%s", name);
+    return url;
   }
   return NULL;
 }

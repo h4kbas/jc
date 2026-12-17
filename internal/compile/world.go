@@ -26,11 +26,12 @@ func (m *MethodInfo) Key() string { return m.Name + m.Desc }
 
 // StaticField is a static field with a slot in the compiled unit.
 type StaticField struct {
-	Owner *ClassInfo
-	Name  string
-	Desc  string
-	Sym   string
-	Const any
+	Owner  *ClassInfo
+	Name   string
+	Desc   string
+	Sym    string
+	Access uint16
+	Const  any
 }
 
 // ClassInfo is the compiler's view of a class: layout, methods and metadata.
@@ -122,8 +123,9 @@ type World struct {
 	serialization bool
 	// ProxyClass is the generated class implementing every interface in the
 	// world, used by Proxy.newProxyInstance.
-	ProxyClass   *ClassInfo
-	ProxyMethods []*proxyMethod
+	ProxyClass      *ClassInfo
+	ProxyMethods    []*proxyMethod
+	ProxyCandidates []proxyCandidate
 	// CmpClass is the generated Comparator returned by Comparator.comparing.
 	CmpClass  *ClassInfo
 	CmpMethod *MethodInfo
@@ -159,6 +161,9 @@ type World struct {
 	allocSpecs   map[string]*allocSpec
 	// SwitchTables holds static case-label tables for SwitchBootstraps sites.
 	SwitchTables []switchTable
+	// indyGlobals tracks the per-call-site linkage slots emitted for generic
+	// invokedynamic bootstrap methods.
+	indyGlobals map[string]bool
 	// Tolerant makes Load turn unresolved classes into opaque stubs instead of
 	// failing, so Check can report missing optional dependencies.
 	Tolerant bool
@@ -273,6 +278,7 @@ var builtinIfaces = map[string][]string{
 	"jc/CookieStoreImpl":                                     {"java/net/CookieStore"},
 	"jc/MemChannel":                                          {"java/nio/channels/SeekableByteChannel", "java/io/Closeable"},
 	"jc/CookiePolicyImpl":                                    {"java/net/CookiePolicy"},
+	"jc/SignalDefaultHandler":                                {"sun/misc/SignalHandler"},
 	"java/util/zip/CRC32":                                    {"java/util/zip/Checksum"},
 	"java/util/zip/Adler32":                                  {"java/util/zip/Checksum"},
 	"java/nio/file/LinkOption":                               {"java/nio/file/CopyOption", "java/nio/file/OpenOption"},
@@ -1153,7 +1159,7 @@ func (w *World) finish(ci *ClassInfo) error {
 	for _, f := range ci.CF.Fields {
 		if f.AccessFlags&classfile.AccStatic != 0 {
 			sf := &StaticField{Owner: ci, Name: f.Name, Desc: f.Descriptor,
-				Sym: staticSym(ci.Name, f.Name, f.Descriptor), Const: f.Constant}
+				Sym: staticSym(ci.Name, f.Name, f.Descriptor), Access: f.AccessFlags, Const: f.Constant}
 			ci.Statics[f.Name+f.Descriptor] = sf
 		}
 	}
@@ -1875,15 +1881,37 @@ func findIfaceMethodSeen(ci *ClassInfo, name, desc string, seen map[string]bool)
 	return nil
 }
 
-// FieldRef resolves an instance field offset.
-func (w *World) FieldOffset(owner, name, desc string) (int, error) {
+// FieldInfo resolves an instance field offset and its declaring access flags.
+func (w *World) FieldInfo(owner, name, desc string) (int, uint16, error) {
 	ci := w.mustClass(owner)
 	for c := ci; c != nil; c = c.Sup {
-		if off, ok := c.Fields[name+desc]; ok {
-			return off, nil
+		if c.CF != nil {
+			for _, f := range c.CF.Fields {
+				if f.AccessFlags&classfile.AccStatic != 0 {
+					continue
+				}
+				if f.Name == name && f.Descriptor == desc {
+					if off, ok := c.Fields[name+desc]; ok {
+						return off, f.AccessFlags, nil
+					}
+				}
+			}
+		} else if off, ok := c.Fields[name+desc]; ok {
+			return off, 0, nil
 		}
 	}
-	return 0, fmt.Errorf("no field %s.%s:%s", owner, name, desc)
+	if ci != nil {
+		if off, ok := ci.Fields[name+desc]; ok {
+			return off, 0, nil
+		}
+	}
+	return 0, 0, fmt.Errorf("no field %s.%s:%s", owner, name, desc)
+}
+
+// FieldRef resolves an instance field offset.
+func (w *World) FieldOffset(owner, name, desc string) (int, error) {
+	off, _, err := w.FieldInfo(owner, name, desc)
+	return off, err
 }
 
 func (w *World) StaticField(owner, name, desc string) (*StaticField, error) {

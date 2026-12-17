@@ -21,6 +21,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/ThreadSemantics.java` | 15 classes | Java 8 | exact stdout | daemon/priority, ids, groups, context loader, interrupt waking sleep/wait/join, uncaught handlers |
 | `testdata/corpus/VirtualThreads.java` | 3 classes | Java 21 | exact stdout | `Thread.ofVirtual`/`ofPlatform` builders and factories, `startVirtualThread`, `isVirtual`, thread-local/inheritable/childValue semantics, virtual-thread-per-task executors |
 | `testdata/corpus/StructuredConcurrency.java` | 3 classes | Java 21 preview | exact stdout | `StructuredTaskScope` preview API, `ShutdownOnFailure`/`ShutdownOnSuccess`, subtask state/get/exception/task, `joinUntil`, custom scopes/factories, nesting |
+| `testdata/corpus/JmmLitmus.java` | 7 classes | Java 8 | exact stdout | volatile/final JMM litmus tests: message passing, store buffering, volatile long, final-field freeze |
 | `testdata/corpus/ShutdownHooks.java` | 1 class | Java 8 | exact stdout | `Runtime.add/removeShutdownHook`, duplicate/null rejection, default uncaught handler get/set, normal-exit hooks |
 | `testdata/corpus/ExitOrdering.java` | 1 class | Java 8 | exact stdout | `System.exit` status code, hooks before termination, no return |
 | `testdata/corpus/UncaughtHandler.java` | 1 class | Java 8 | exact stdout | default uncaught exception handler on worker and main threads, hooks after uncaught main |
@@ -104,6 +105,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/ProxyBasics.java` | 5 classes | Java 8 | exact stdout | `Proxy.newProxyInstance`, `InvocationHandler`, argument boxing, `isProxyClass`, `getInvocationHandler` |
 | `testdata/corpus/SecurityCrypto.java` | 1 class + fixture cert/keystores | Java 8 | exact stdout | JCA digests, MAC, AES/RSA/EC ciphers and signatures, JKS/PKCS#12 keystores, X.509 certificates and providers |
 | `testdata/corpus/SecurityRuntime.java` | 10 classes | Java 8 | exact stdout | permissions/collections, ProtectionDomain/CodeSource, Policy/AccessController/doPrivileged, Subject/callbacks, LoginContext, SASL, Kerberos and GSS surface |
+| `testdata/corpus/SecurityData.java` | 1 class | Java 8 | exact stdout | bundled `java.security` properties, `Security.getProperty`/`setProperty`, default `cacerts` `TrustManagerFactory` trust anchors |
 | `testdata/corpus/AnnotationBasics.java` | 6 classes | Java 8 | exact stdout | `@Retention(RUNTIME)` annotations on class/method/field, defaults, `annotationType()` |
 | `testdata/corpus/AnnotationAdvanced.java` | 14 classes | Java 8 | exact stdout | repeatable containers, retention metadata, arrays/nested values, `TYPE_USE`, `AnnotatedType`/generic type reflection |
 | `testdata/corpus/SealedPatterns.java` | 7 classes | Java 17 | exact stdout | sealed interfaces/classes, `PermittedSubclasses`, `Class.isSealed`/`getPermittedSubclasses`, `instanceof` patterns |
@@ -344,6 +346,13 @@ Runtime classes:
   `name`/`ordinal`
 - `java.lang.reflect.Array` (`getLength`, `get`, `set`), `Modifier` bit tests,
   `Class.isInstance/isAssignableFrom/isArray/getSuperclass/getComponentType`
+- Platform APIs: `java.util.Timer`/`TimerTask` (one-shot, fixed-delay and
+  fixed-rate schedules, cancel/purge), `sun.misc.Signal`/`SignalHandler`
+  (`handle`, `raise`, `SIG_DFL`/`SIG_IGN`), `FileChannel.map`
+  (`MappedByteBuffer` with READ_ONLY/READ_WRITE/PRIVATE, `load`, `force`,
+  `isLoaded`, `isReadOnly` and ByteBuffer absolute accessors) and
+  `FileChannel.lock`/`tryLock`/`FileLock.release` with cross-process OS byte
+  range locking
 - `java.time`: `LocalDate` (of/parse/epoch day, getters, plus/minus/with,
   compare/equals, `atTime`, `atStartOfDay`, `format`), `LocalTime` (of/parse/
   nano-of-day, getters, plus/minus, compare), `LocalDateTime` (of/parse,
@@ -647,6 +656,14 @@ Runtime classes:
   `exception`, `Subtask.State` enum), `throwIfFailed` (plain and mapping),
   `result` (plain and mapping), `exception()` `Optional`; built-in policies
   cancel sibling tasks on first failure/success
+- Java memory model: `volatile` instance and static fields (including
+  reflective and JNI field access) use sequentially consistent 64-bit atomic
+  loads/stores. Instance `final` fields use release stores and acquire reads,
+  and constructors that declare final fields end with a seq_cst freeze fence so
+  writes performed during construction, including writes to objects referenced
+  by a final field, are visible after publication. Monitors, `Thread.start/join`,
+  class initialization and library `java.util.concurrent` primitives provide
+  happens-before; ordinary non-volatile fields remain relaxed loads/stores.
 - Concurrency utilities: `Phaser` (registration, arrival, phase waiting and
   termination), `Exchanger` (timed and untimed swaps), `LinkedTransferQueue`
   (queue and transfer operations), `DelayQueue` (delayed elements, timed
@@ -821,11 +838,14 @@ Runtime classes:
   triggers at the configured limit after a record is written rather than
   mid-record
 - `invokedynamic` bootstraps other than `LambdaMetafactory`,
-  `StringConcatFactory`, `ObjectMethods`, `ConstantBootstraps` and
-  `SwitchBootstraps`; `MethodHandles.Lookup.defineClass`/hidden classes and
-  the preview `MethodHandles` VarHandle coordinate/filter adapters are not
-  implemented (method handles resolve compiled classes, runtime interfaces and
-  common JDK builtins)
+  `StringConcatFactory`, `ObjectMethods`, `ConstantBootstraps`,
+  `SwitchBootstraps` and static bootstrap methods in compiled classes;
+  static bootstrap methods returning `CallSite` are linked through the
+  MethodHandles runtime, including mutable/volatile call sites and varargs
+  bootstrap arguments. `MethodHandles.Lookup.defineClass`/hidden classes,
+  `unreflect*` and the preview `MethodHandles` VarHandle coordinate/filter
+  adapters are not implemented (method handles resolve compiled classes,
+  runtime interfaces and common JDK builtins)
 - Reflection beyond the compiled classes: dynamically generated bytecode.
   `Unsafe.defineClass`/`defineClass0`, `ClassLoader.defineClass` and JNI
   `DefineClass` can only resolve a class already present in the compiled image;
@@ -922,10 +942,24 @@ library (`runtime/bearssl`, MIT) and `runtime/jc_crypto.c`, `jc_keys.c`,
 - `CertificateFactory` X.509 PEM/DER and certificate chains;
   `X509Certificate` field/extension getters, validity and RSA/ECDSA signature
   verification; `X500Principal` DN parsing/formatting and canonical equality.
-- `Security`/`Provider`: provider list, lookup/filtering, services and
-  algorithm sets.
+- `Security`/`Provider`: provider list and ordering loaded from the embedded
+  JDK 21 `conf/security/java.security` configuration, lookup/filtering,
+  services, algorithm sets, and `getProperty`/`setProperty` security
+  properties. The default `lib/security/cacerts` PKCS#12 truststore (JDK 21,
+  117 trusted roots) is embedded and used by `javax.net.ssl.TrustManagerFactory`
+  (`init((KeyStore) null)`, `getTrustManagers`, `X509TrustManager`
+  `getAcceptedIssuers`/`checkServerTrusted`/`checkClientTrusted`), including
+  chain signature and validity checks against the configured trust anchors.
+- The embedded data bundle also includes `conf/security/java.policy`,
+  `lib/security/default.policy`, the limited/unlimited crypto policy files,
+  `conf/security/java.security`, and the locale/currency/tzdb headers
+  (`scripts/gen-data-bundle.sh`). Built-in data files are available through
+  `ClassLoader.getSystemResourceAsStream`/`getResourceAsStream` (and `jrt:`
+  URLs) at their JDK-style paths, e.g. `lib/security/cacerts` and
+  `conf/security/java.security`.
 
-See `testdata/corpus/SecurityCrypto.java`.
+See `testdata/corpus/SecurityCrypto.java` and
+`testdata/corpus/SecurityData.java`.
 
 ## Legacy security, JAAS and SASL/Kerberos
 
