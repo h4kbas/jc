@@ -1186,6 +1186,26 @@ int64_t jc_mdr_toString(int64_t o) {
   return jc_sb_to_string(sb);
 }
 
+static void jm_sb_append_to_targets(int64_t sb, const char **targets, int32_t count) {
+  if (count <= 0) return;
+  const char **sorted = (const char **)GC_MALLOC(sizeof(char *) * (size_t)count);
+  for (int32_t i = 0; i < count; i++) {
+    const char *t = targets[i] != NULL ? targets[i] : "";
+    int32_t j = i;
+    while (j > 0 && strcmp(sorted[j - 1], t) > 0) {
+      sorted[j] = sorted[j - 1];
+      j--;
+    }
+    sorted[j] = t;
+  }
+  jm_sb_append_cstr(sb, " to [");
+  for (int32_t i = 0; i < count; i++) {
+    if (i > 0) jm_sb_append_cstr(sb, ", ");
+    jm_sb_append_cstr(sb, sorted[i]);
+  }
+  jm_sb_append_cstr(sb, "]");
+}
+
 static int64_t jm_export_tostring(int64_t o, int32_t open) {
   jc_member_ref *r = jm_member_of(o);
   jc_module_meta *m = jm_meta(r->meta);
@@ -1196,13 +1216,7 @@ static int64_t jm_export_tostring(int64_t o, int32_t open) {
   jm_flags_tostring((uint16_t)e->flags, 2, flags, sizeof flags);
   if (flags[0]) { jm_sb_append_cstr(sb, flags); jm_sb_append_cstr(sb, " "); }
   jm_sb_append_cstr(sb, e->package);
-  if (e->target_count > 0) {
-    jm_sb_append_cstr(sb, " to ");
-    for (int32_t i = 0; i < e->target_count; i++) {
-      if (i > 0) jm_sb_append_cstr(sb, ", ");
-      jm_sb_append_cstr(sb, e->targets[i]);
-    }
-  }
+  if (e->target_count > 0) jm_sb_append_to_targets(sb, e->targets, e->target_count);
   return jc_sb_to_string(sb);
 }
 
@@ -1293,13 +1307,8 @@ int64_t jc_md_toString(int64_t d) {
     for (int32_t i = 0; i < m->export_count; i++) {
       if (i > 0) jm_sb_append_cstr(sb, ", ");
       jm_sb_append_cstr(sb, m->exports[i].package);
-      if (m->exports[i].target_count > 0) {
-        jm_sb_append_cstr(sb, " to ");
-        for (int32_t j = 0; j < m->exports[i].target_count; j++) {
-          if (j > 0) jm_sb_append_cstr(sb, ", ");
-          jm_sb_append_cstr(sb, m->exports[i].targets[j]);
-        }
-      }
+      if (m->exports[i].target_count > 0)
+        jm_sb_append_to_targets(sb, m->exports[i].targets, m->exports[i].target_count);
     }
     jm_sb_append_cstr(sb, "]");
   }
@@ -1308,13 +1317,8 @@ int64_t jc_md_toString(int64_t d) {
     for (int32_t i = 0; i < m->open_count; i++) {
       if (i > 0) jm_sb_append_cstr(sb, ", ");
       jm_sb_append_cstr(sb, m->opens[i].package);
-      if (m->opens[i].target_count > 0) {
-        jm_sb_append_cstr(sb, " to ");
-        for (int32_t j = 0; j < m->opens[i].target_count; j++) {
-          if (j > 0) jm_sb_append_cstr(sb, ", ");
-          jm_sb_append_cstr(sb, m->opens[i].targets[j]);
-        }
-      }
+      if (m->opens[i].target_count > 0)
+        jm_sb_append_to_targets(sb, m->opens[i].targets, m->opens[i].target_count);
     }
     jm_sb_append_cstr(sb, "]");
   }

@@ -693,7 +693,8 @@ Runtime classes:
   (`ofSystem`/`of`/`compose`) and `ModuleLayer.Controller`. `ServiceLoader`
   discovers providers declared with `provides` in resolved modules, supports
   `load(ModuleLayer, Class)`, `load(ModuleLayer, Class, ClassLoader)`,
-  `findFirst` and `reload`, and filters providers by layer.
+  `findFirst` and `reload`, filters providers by layer, and enforces the
+  calling module's `uses` declarations with `ServiceConfigurationError`.
 - Class loading: `ClassLoader` hierarchy (`getSystemClassLoader`,
   `getPlatformClassLoader`, `getParent`, custom subclasses, parent delegation,
   overridable `loadClass`/`loadClass(String,boolean)`/`findClass`/

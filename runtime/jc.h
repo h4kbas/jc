@@ -3286,6 +3286,13 @@ int64_t jc_service_load(int64_t iface);
 int64_t jc_service_load_loader(int64_t iface, int64_t loader);
 int64_t jc_service_load_layer(int64_t layer, int64_t iface);
 int64_t jc_service_load_layer_loader(int64_t layer, int64_t iface, int64_t loader);
+int64_t jc_service_load_caller(int64_t iface, jc_class *caller);
+int64_t jc_service_load_loader_caller(int64_t iface, int64_t loader,
+                                      jc_class *caller);
+int64_t jc_service_load_layer_caller(int64_t layer, int64_t iface,
+                                     jc_class *caller);
+int64_t jc_service_load_layer_loader_caller(int64_t layer, int64_t iface,
+                                            int64_t loader, jc_class *caller);
 int64_t jc_service_findFirst(int64_t service);
 void jc_service_reload(int64_t service);
 int64_t jc_service_iterator(int64_t service);

@@ -225,6 +225,7 @@ func init() {
 		"java/util/InputMismatchException":        {Name: "java/util/InputMismatchException", Super: "java/util/NoSuchElementException", Size: 24},
 		"java/util/Properties":                    {Name: "java/util/Properties", Super: "java/util/Hashtable", Size: 56},
 		"java/util/ServiceLoader":                 {Name: "java/util/ServiceLoader", Super: "java/lang/Object", Size: 16},
+		"java/util/ServiceConfigurationError":     {Name: "java/util/ServiceConfigurationError", Super: "java/lang/Error", Size: 24},
 		"java/lang/NamedPackage":                  {Name: "java/lang/NamedPackage", Super: "java/lang/Object", Size: 8},
 		"java/lang/Package":                       {Name: "java/lang/Package", Super: "java/lang/NamedPackage", Size: 16},
 		"java/lang/Module":                        {Name: "java/lang/Module", Super: "java/lang/Object", Size: 16},
@@ -6483,12 +6484,13 @@ func buildIntrinsics() map[string]*Intrinsic {
 	// classes must be present even if the program uses no reflection API.
 	serviceReq := append(append([]string{}, resReq...), "java/lang/reflect/Method",
 		"java/lang/reflect/Field", "java/lang/reflect/Constructor",
-		"java/lang/ReflectiveOperationException", "java/lang/InstantiationException")
-	add("java/util/ServiceLoader", "load", "(Ljava/lang/Class;)Ljava/util/ServiceLoader;", &Intrinsic{Sym: "jc_service_load", Ret: "i64", Params: []string{"i64"}, Requires: serviceReq})
-	add("java/util/ServiceLoader", "load", "(Ljava/lang/Class;Ljava/lang/ClassLoader;)Ljava/util/ServiceLoader;", &Intrinsic{Sym: "jc_service_load_loader", Ret: "i64", Params: []string{"i64", "i64"}, Requires: serviceReq})
-	add("java/util/ServiceLoader", "load", "(Ljava/lang/ModuleLayer;Ljava/lang/Class;)Ljava/util/ServiceLoader;", &Intrinsic{Sym: "jc_service_load_layer", Ret: "i64", Params: []string{"i64", "i64"}, Requires: append(append([]string{}, serviceReq...), "java/lang/ModuleLayer")})
-	add("java/util/ServiceLoader", "load", "(Ljava/lang/ModuleLayer;Ljava/lang/Class;Ljava/lang/ClassLoader;)Ljava/util/ServiceLoader;", &Intrinsic{Sym: "jc_service_load_layer_loader", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Requires: append(append([]string{}, serviceReq...), "java/lang/ModuleLayer")})
-	add("java/util/ServiceLoader", "loadInstalled", "(Ljava/lang/Class;)Ljava/util/ServiceLoader;", &Intrinsic{Sym: "jc_service_load", Ret: "i64", Params: []string{"i64"}, Requires: serviceReq})
+		"java/lang/ReflectiveOperationException", "java/lang/InstantiationException",
+		"java/util/ServiceConfigurationError")
+	add("java/util/ServiceLoader", "load", "(Ljava/lang/Class;)Ljava/util/ServiceLoader;", &Intrinsic{Sym: "jc_service_load_caller", Ret: "i64", Params: []string{"i64"}, Requires: serviceReq, CallerArg: true})
+	add("java/util/ServiceLoader", "load", "(Ljava/lang/Class;Ljava/lang/ClassLoader;)Ljava/util/ServiceLoader;", &Intrinsic{Sym: "jc_service_load_loader_caller", Ret: "i64", Params: []string{"i64", "i64"}, Requires: serviceReq, CallerArg: true})
+	add("java/util/ServiceLoader", "load", "(Ljava/lang/ModuleLayer;Ljava/lang/Class;)Ljava/util/ServiceLoader;", &Intrinsic{Sym: "jc_service_load_layer_caller", Ret: "i64", Params: []string{"i64", "i64"}, Requires: append(append([]string{}, serviceReq...), "java/lang/ModuleLayer"), CallerArg: true})
+	add("java/util/ServiceLoader", "load", "(Ljava/lang/ModuleLayer;Ljava/lang/Class;Ljava/lang/ClassLoader;)Ljava/util/ServiceLoader;", &Intrinsic{Sym: "jc_service_load_layer_loader_caller", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Requires: append(append([]string{}, serviceReq...), "java/lang/ModuleLayer"), CallerArg: true})
+	add("java/util/ServiceLoader", "loadInstalled", "(Ljava/lang/Class;)Ljava/util/ServiceLoader;", &Intrinsic{Sym: "jc_service_load_caller", Ret: "i64", Params: []string{"i64"}, Requires: serviceReq, CallerArg: true})
 	add("java/util/ServiceLoader", "findFirst", "()Ljava/util/Optional;", &Intrinsic{Sym: "jc_service_findFirst", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: append(append([]string{}, serviceReq...), "java/util/Optional")})
 	add("java/util/ServiceLoader", "reload", "()V", &Intrinsic{Sym: "jc_service_reload", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: serviceReq})
 	rfp("java/util/ServiceLoader", "iterator", "()Ljava/util/Iterator;", "jc_service_iterator", "i64")

@@ -623,10 +623,14 @@ and JDK modules used by the program), `ModuleLayer.empty()` is empty, and
 the compiled metadata. `Module`, `ModuleDescriptor` members, layers,
 configurations, resolved modules, references and finders are implemented in
 `runtime/jc_module.c`. `ServiceLoader` merges classpath `META-INF/services`
-providers with module `provides` declarations and provides layer-aware
-`load`, `findFirst` and `reload`. `TestModuleSystem`,
-`TestModuleSourceAndAutomaticModule` and `TestModuleCustomLayer` compare module
-resolution, descriptors, layer behavior and service discovery against HotSpot.
+providers with module `provides` declarations, enforces the calling module's
+`uses` declarations (throwing `ServiceConfigurationError` when missing), and
+provides layer-aware `load`, `findFirst` and `reload`. Qualified descriptor
+`Exports`/`Opens` render targets as bracketed sets. `TestModuleSystem`,
+`TestModuleSourceAndAutomaticModule`, `TestModuleCustomLayer`,
+`TestModuleServiceLoaderCallerUses` and `TestModuleDescriptorQualifiedTargets`
+compare module resolution, descriptors, layer behavior and service discovery
+against HotSpot.
 
 ## java.util.concurrent subset (W2 follow-up)
 

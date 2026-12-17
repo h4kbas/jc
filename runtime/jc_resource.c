@@ -107,6 +107,28 @@ static jc_service *service_of(int64_t o) {
   return s;
 }
 
+static void service_check_caller(int64_t iface, jc_class *caller) {
+  if (iface == 0 || caller == NULL) return;
+  int64_t mod = jc_class_getModule((int64_t)(intptr_t)caller);
+  if (mod == 0 || jc_module_canUse(mod, iface)) return;
+  const char *cn = ((jc_class *)(intptr_t)iface)->name;
+  char dotted[512];
+  size_t n = 0;
+  if (cn != NULL) {
+    for (const char *p = cn; *p != '\0' && n + 1 < sizeof dotted; p++) {
+      dotted[n++] = *p == '/' ? '.' : *p;
+    }
+  }
+  dotted[n] = '\0';
+  char *modstr = str_utf8(jc_module_toString(mod));
+  char msg[1400];
+  snprintf(msg, sizeof msg, "%s: %s does not declare `uses`", dotted,
+           modstr != NULL ? modstr : "module ?");
+  jc_class *err = jc_class_for_name("java/util/ServiceConfigurationError");
+  if (err == NULL) err = jc_class_for_name("java/lang/Error");
+  jc_throw_class(err, msg);
+}
+
 static void service_fill(int64_t iface, int64_t list, int64_t layer) {
   if (iface == 0) return;
   const char *clsName = ((jc_class *)(intptr_t)iface)->name;
@@ -146,7 +168,10 @@ static void service_fill(int64_t iface, int64_t list, int64_t layer) {
   jc_module_service_providers(iface, list, layer);
 }
 
-static int64_t service_new(int64_t iface, int64_t loader, int64_t layer) {
+static int64_t service_new(int64_t iface, int64_t loader, int64_t layer,
+                           jc_class *caller) {
+  if (iface == 0) jc_throw_null();
+  service_check_caller(iface, caller);
   int64_t list = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/util/ArrayList"));
   jc_list_init(list);
   service_fill(iface, list, layer);
@@ -161,23 +186,38 @@ static int64_t service_new(int64_t iface, int64_t loader, int64_t layer) {
 }
 
 int64_t jc_service_load(int64_t iface) {
-  if (iface == 0) jc_throw_null();
-  return service_new(iface, 0, 0);
+  return service_new(iface, 0, 0, NULL);
 }
 
 int64_t jc_service_load_loader(int64_t iface, int64_t loader) {
-  if (iface == 0) jc_throw_null();
-  return service_new(iface, loader, 0);
+  return service_new(iface, loader, 0, NULL);
 }
 
 int64_t jc_service_load_layer(int64_t layer, int64_t iface) {
-  if (iface == 0) jc_throw_null();
-  return service_new(iface, 0, layer);
+  return service_new(iface, 0, layer, NULL);
 }
 
 int64_t jc_service_load_layer_loader(int64_t layer, int64_t iface, int64_t loader) {
-  if (iface == 0) jc_throw_null();
-  return service_new(iface, loader, layer);
+  return service_new(iface, loader, layer, NULL);
+}
+
+int64_t jc_service_load_caller(int64_t iface, jc_class *caller) {
+  return service_new(iface, 0, 0, caller);
+}
+
+int64_t jc_service_load_loader_caller(int64_t iface, int64_t loader,
+                                      jc_class *caller) {
+  return service_new(iface, loader, 0, caller);
+}
+
+int64_t jc_service_load_layer_caller(int64_t layer, int64_t iface,
+                                     jc_class *caller) {
+  return service_new(iface, 0, layer, caller);
+}
+
+int64_t jc_service_load_layer_loader_caller(int64_t layer, int64_t iface,
+                                            int64_t loader, jc_class *caller) {
+  return service_new(iface, loader, layer, caller);
 }
 
 int64_t jc_service_findFirst(int64_t o) {

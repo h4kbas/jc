@@ -316,3 +316,130 @@ public class Main {
 		t.Fatalf("stdout mismatch\n--- java ---\n%s\n--- jc ---\n%s\n--- stderr ---\n%s", want.out, got.out, got.err)
 	}
 }
+
+func TestModuleServiceLoaderCallerUses(t *testing.T) {
+	need(t, "javac", "java")
+	jc := buildJC(t)
+	tmp := t.TempDir()
+	libOut := filepath.Join(tmp, "libout")
+	badOut := filepath.Join(tmp, "badout")
+	writeTestFile(t, filepath.Join(tmp, "lib", "module-info.java"),
+		`module lib.mod { exports p; provides p.Svc with p.Impl; }`)
+	writeTestFile(t, filepath.Join(tmp, "lib", "p", "Svc.java"), moduleLibService)
+	writeTestFile(t, filepath.Join(tmp, "lib", "p", "Impl.java"), moduleLibImpl)
+	writeTestFile(t, filepath.Join(tmp, "bad", "module-info.java"),
+		`module bad.mod { requires lib.mod; exports bad; }`)
+	writeTestFile(t, filepath.Join(tmp, "bad", "bad", "Main.java"), `package bad;
+import java.lang.ModuleLayer;
+import java.util.ServiceConfigurationError;
+import java.util.ServiceLoader;
+import p.Svc;
+public class Main {
+    static void attempt(String name, int kind) {
+        try {
+            switch (kind) {
+                case 0: ServiceLoader.load(Svc.class); break;
+                case 1: ServiceLoader.load(Svc.class, Main.class.getClassLoader()); break;
+                case 2: ServiceLoader.load(ModuleLayer.boot(), Svc.class); break;
+                default: ServiceLoader.loadInstalled(Svc.class); break;
+            }
+            System.out.println(name + "=ok");
+        } catch (ServiceConfigurationError e) {
+            System.out.println(name + "=" + e.getClass().getName() + "|" + e.getMessage());
+        }
+    }
+    public static void main(String[] args) {
+        attempt("load", 0);
+        attempt("loadLoader", 1);
+        attempt("loadLayer", 2);
+        attempt("loadInstalled", 3);
+    }
+}`)
+	if err := os.MkdirAll(libOut, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	javac(t, "--release", "17", "-d", libOut,
+		filepath.Join(tmp, "lib", "module-info.java"),
+		filepath.Join(tmp, "lib", "p", "Svc.java"),
+		filepath.Join(tmp, "lib", "p", "Impl.java"))
+	javac(t, "--release", "17", "--module-path", libOut, "-d", badOut,
+		filepath.Join(tmp, "bad", "module-info.java"),
+		filepath.Join(tmp, "bad", "bad", "Main.java"))
+	mp := libOut + string(os.PathListSeparator) + badOut
+	want := run(t, "", "java", "--module-path", mp, "-m", "bad.mod/bad.Main")
+	if want.code != 0 {
+		t.Fatalf("java failed: %s\n%s", want.err, want.out)
+	}
+	bin := filepath.Join(tmp, "badbin")
+	built := run(t, "", jc, "build", "-module-path", libOut, "-m", "bad.mod", "-o", bin, badOut)
+	if built.code != 0 {
+		t.Fatalf("jc build failed: %s\n%s", built.err, built.out)
+	}
+	got := run(t, "", bin)
+	if got.code != 0 || got.out != want.out {
+		t.Fatalf("caller uses error mismatch (exit %d)\n--- java ---\n%s--- jc ---\n%s--- stderr ---\n%s",
+			got.code, want.out, got.out, got.err)
+	}
+	if !strings.Contains(got.out, "ServiceConfigurationError") ||
+		!strings.Contains(got.out, "does not declare `uses`") {
+		t.Fatalf("expected caller uses errors, got:\n%s", got.out)
+	}
+}
+
+func TestModuleDescriptorQualifiedTargets(t *testing.T) {
+	need(t, "javac", "java")
+	jc := buildJC(t)
+	tmp := t.TempDir()
+	libOut := filepath.Join(tmp, "libout")
+	appOut := filepath.Join(tmp, "appout")
+	writeTestFile(t, filepath.Join(tmp, "lib", "module-info.java"),
+		`module lib.mod { exports p to app.mod; opens p to app.mod; }`)
+	writeTestFile(t, filepath.Join(tmp, "lib", "p", "Svc.java"), moduleLibService)
+	writeTestFile(t, filepath.Join(tmp, "app", "module-info.java"),
+		`module app.mod { requires lib.mod; exports app; }`)
+	writeTestFile(t, filepath.Join(tmp, "app", "app", "Main.java"), `package app;
+import java.lang.module.ModuleDescriptor;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+public class Main {
+    public static void main(String[] args) {
+        ModuleDescriptor d = ModuleLayer.boot().findModule("lib.mod").get().getDescriptor();
+        List<String> ex = new ArrayList<>();
+        for (ModuleDescriptor.Exports e : d.exports()) ex.add(e.toString());
+        Collections.sort(ex);
+        List<String> op = new ArrayList<>();
+        for (ModuleDescriptor.Opens o : d.opens()) op.add(o.toString());
+        Collections.sort(op);
+        System.out.println("exports=" + ex);
+        System.out.println("opens=" + op);
+    }
+}`)
+	if err := os.MkdirAll(libOut, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	javac(t, "--release", "17", "-d", libOut,
+		filepath.Join(tmp, "lib", "module-info.java"),
+		filepath.Join(tmp, "lib", "p", "Svc.java"))
+	javac(t, "--release", "17", "--module-path", libOut, "-d", appOut,
+		filepath.Join(tmp, "app", "module-info.java"),
+		filepath.Join(tmp, "app", "app", "Main.java"))
+	mp := libOut + string(os.PathListSeparator) + appOut
+	want := run(t, "", "java", "--module-path", mp, "-m", "app.mod/app.Main")
+	if want.code != 0 {
+		t.Fatalf("java failed: %s\n%s", want.err, want.out)
+	}
+	bin := filepath.Join(tmp, "appbin")
+	built := run(t, "", jc, "build", "-module-path", libOut, "-m", "app.mod", "-o", bin, appOut)
+	if built.code != 0 {
+		t.Fatalf("jc build failed: %s\n%s", built.err, built.out)
+	}
+	got := run(t, "", bin)
+	if got.code != 0 || got.out != want.out {
+		t.Fatalf("qualified descriptor mismatch (exit %d)\n--- java ---\n%s--- jc ---\n%s--- stderr ---\n%s",
+			got.code, want.out, got.out, got.err)
+	}
+	if !strings.Contains(got.out, "to [app.mod]") {
+		t.Fatalf("expected bracketed targets, got:\n%s", got.out)
+	}
+}
