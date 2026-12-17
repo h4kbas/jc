@@ -350,6 +350,42 @@ void jc_thread_tls_delete(int64_t key) {
   }
 }
 
+int64_t jc_thread_register_worker(const char *prefix) {
+  if (g_current != 0) return g_current;
+  jc_class *k = jc_class_for_name("java/lang/Thread");
+  if (k == NULL) return 0;
+  int64_t o = (int64_t)(intptr_t)jc_alloc(k);
+  int64_t id = __sync_add_and_fetch(&g_next_id, 1);
+  jc_thread *t = thread_state_alloc(o, id);
+  t->alive = 1;
+  t->started = 1;
+  t->daemon = 1;
+  t->priority = 5;
+  int32_t seq = __sync_add_and_fetch(&g_next_name, 1);
+  char buf[128];
+  snprintf(buf, sizeof buf, "%s-%d", prefix ? prefix : "worker", seq);
+  t->name = str_new(buf);
+  t->tid = pthread_self();
+  t->group = main_group_state();
+  *(jc_thread **)((char *)(intptr_t)o + 8) = t;
+  g_current = o;
+  pthread_mutex_lock(&g_threads_lock);
+  g_total_started++;
+  mgmt_update_peak_locked();
+  pthread_mutex_unlock(&g_threads_lock);
+  return o;
+}
+
+void jc_thread_worker_exit(void) {
+  if (g_current == 0) return;
+  jc_thread *t = thread_of(g_current);
+  pthread_mutex_lock(&t->mu);
+  t->alive = 0;
+  pthread_cond_broadcast(&t->cv);
+  pthread_mutex_unlock(&t->mu);
+  g_current = 0;
+}
+
 /* Interruptible fd wait used by blocking I/O paths. Returns 1 when readable,
  * 0 when the socket receive timeout elapsed, and throws InterruptedException
  * after clearing the interrupt flag when the current thread is interrupted. */

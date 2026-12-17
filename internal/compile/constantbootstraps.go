@@ -571,6 +571,18 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 		}
 		return l.callRet("i64", "jc_string_ci_comparator"), nil
 	}
+	if strings.HasPrefix(kind, "proc_redir_") {
+		if l.w.ClassRef("java/lang/ProcessBuilder$Redirect") == nil {
+			l.w.mustClass("java/lang/ProcessBuilder$Redirect")
+		}
+		return l.callRet("i64", "jc_process_redirect_const", llvm.Arg{Type: "i32", Val: kind[len("proc_redir_"):]}), nil
+	}
+	if strings.HasPrefix(kind, "proc_rtype_") {
+		if l.w.ClassRef("java/lang/ProcessBuilder$Redirect$Type") == nil {
+			l.w.mustClass("java/lang/ProcessBuilder$Redirect$Type")
+		}
+		return l.callRet("i64", "jc_process_rtype", llvm.Arg{Type: "i32", Val: kind[len("proc_rtype_"):]}), nil
+	}
 	if strings.HasPrefix(kind, "normform_") {
 		if l.w.ClassRef("java/text/Normalizer$Form") == nil {
 			l.w.mustClass("java/text/Normalizer$Form")
@@ -615,6 +627,9 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 			l.w.mustClass("java/util/concurrent/StructuredTaskScope$Subtask$State")
 		}
 		return l.callRet("i64", "jc_subtask_state_of", llvm.Arg{Type: "i32", Val: kind[14:]}), nil
+	}
+	if strings.HasPrefix(kind, "collector_char_") {
+		return l.callRet("i64", "jc_collector_characteristic", llvm.Arg{Type: "i32", Val: kind[len("collector_char_"):]}), nil
 	}
 	if strings.HasPrefix(kind, "fvr_") {
 		if l.w.ClassRef("java/nio/file/FileVisitResult") == nil {

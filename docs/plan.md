@@ -32,6 +32,7 @@ fallback that makes 100% coverage achievable.
 | Shutdown hooks and uncaught handlers | done (W2: `Runtime.add/removeShutdownHook`, hooks on `System.exit` and normal exit, default/per-thread uncaught exception handlers) |
 | References and finalization | done (W2: `WeakReference`/`SoftReference`/`PhantomReference`, `ReferenceQueue` on Boehm links, `finalize()` override dispatch, `System.gc`/`runFinalization`) |
 | File/stdio I/O, `System.in`, `PrintWriter` | done (W3: `java.io.File`, streams, text/byte I/O, `FileDescriptor`, `Console`) |
+| Process API | done (W3: `ProcessBuilder` redirects/env/cwd, `Process` streams/wait/destroy signals, `ProcessHandle` info/parent/children/descendants/onExit, pipelines, `Runtime.exec`) |
 | Stream/reader breadth | done (W3: piped streams/readers/writers, pushback, `SequenceInputStream`, `LineNumberReader`, `StreamTokenizer`, filter streams, buffered/string/data complete APIs, `PrintStream`/`PrintWriter`/`Reader`/`Writer` complete surfaces) |
 | Object serialization | done (W3: `ObjectOutputStream`/`ObjectInputStream`, class descriptors and `ObjectStreamClass`/`ObjectStreamField`, explicit and computed default `serialVersionUID`, cycles/shared handles, arrays, enums, collections including serializable subclasses of built-ins, custom `writeObject`/`readObject`, `Externalizable`, `writeReplace`/`readResolve`, `replaceObject`/`resolveObject`, non-serializable superclass constructors, `readUnshared`; native jc stream format) |
 | `Formatter` / `String.format` / `printf` | done (W4: complete conversions, indexes, flags/width/precision, `%t` date/time, BigInteger/BigDecimal, `Formattable`, locale-aware formatting, `Formatter` destinations) |
@@ -40,7 +41,7 @@ fallback that makes 100% coverage achievable.
 | Regex engine | done (W4: capture groups, backrefs, lookaround, quantifier modes, named groups, embedded flags, split limits, quoting/replacements, Unicode classes) |
 | Unicode text APIs | done (W4: full `Character` Unicode properties, numeric/type/directionality/code point/surrogate APIs; `String` Unicode case/locale conversion, caseless comparison/region matching and code point APIs; `java.text.Normalizer` NFC/NFD/NFKC/NFKD with canonical ordering/composition; regex Unicode categories across supplementary code points) |
 | Big-number arithmetic | done (W4: `BigInteger` parse/format/radix/bytes, arithmetic, `modPow`/`modInverse`/`gcd`, bit operations; `BigDecimal` `MathContext`/`precision`/`ulp`/`pow`/`sqrt`/`divideAndRemainder` and rounding edge cases) |
-| Streams and priority queue | done (W4: eager `Stream`/`IntStream` subset, `Collectors`, `PriorityQueue`) |
+| Streams and priority queue | done (W4: lazy `Stream`/`IntStream`/`LongStream`/`DoubleStream`, iterate/generate/takeWhile/dropWhile, summary statistics, full `Collectors`, `Spliterator`/`Spliterators`/`StreamSupport`, true parallel splitting, `PriorityQueue`) |
 | Date and number text | done (W4: `java.util.Date`, `TimeZone` with tzdb, complete `SimpleDateFormat`/`DateFormat`, `DecimalFormat`/`NumberFormat` full patterns, `ChoiceFormat`, `MessageFormat`, `ParsePosition`, `FieldPosition`, `AttributedString`/`AttributedCharacterIterator`, Formatter `%t`) |
 | Locale, bundles, calendar and collation | done (W4: `Locale`, `Currency`, `ResourceBundle`/`PropertyResourceBundle`/`ListResourceBundle`/`Control`, `GregorianCalendar`, `Collator`/`CollationKey`, `BreakIterator`, `DateFormatSymbols`/`DecimalFormatSymbols`, CLDR/localedata bundle) |
 | `java.time` core | done (W4: `LocalDate`, `LocalTime`, `LocalDateTime`, `Instant`, `Duration`, `Month`/`DayOfWeek`, `DateTimeFormatter` patterns + ISO constants) |
@@ -107,7 +108,8 @@ fallback that makes 100% coverage achievable.
 | Records' generated members | done (W4: `ObjectMethods` lowered to `toString`/`equals`/`hashCode`) |
 | Sealed types and pattern matching | done (W1: `PermittedSubclasses`, `Class.isSealed`/`getPermittedSubclasses`, `instanceof` patterns, switch patterns via `SwitchBootstraps.typeSwitch`/`enumSwitch` with guards, `null`, enum/boxed labels and record deconstruction) |
 | Default/static interface methods | done (W1: default and static interface methods, `invokespecial` class/interface super calls, maximally-specific default resolution, interface/class bridges, default-method interface initialization) |
-| JNI bridge (W7) | done: `System.load`/`loadLibrary`, host C ABI native trampolines with short/long symbol resolution, `JNI_OnLoad`/`RegisterNatives`/`UnregisterNatives`, `JNIEnv` table including `DefineClass`, reflection bridges and direct buffers, native-to-Java upcalls, pending exceptions, local/global/weak refs, critical sections, monitors and invocation API entry points (`TestJNI`, `TestJNIAdvanced`, `TestJNIDefineClass`, `TestJNIInvocationAPI`); JNA/JDBC/SWT/OpenGL remain W7 follow-ups |
+| JNI bridge (W7) | done: `System.load`/`loadLibrary`, host C ABI native trampolines with short/long symbol resolution, `JNI_OnLoad`/`RegisterNatives`/`UnregisterNatives`, `JNIEnv` table including `DefineClass`, reflection bridges and direct buffers, native-to-Java upcalls, pending exceptions, local/global/weak refs, critical sections, monitors and invocation API entry points (`TestJNI`, `TestJNIAdvanced`, `TestJNIDefineClass`, `TestJNIInvocationAPI`) |
+| JNA and JDBC SQLite (W7) | done: `com.sun.jna` `NativeLibrary`/`Function`, `Native.load` proxies, `Pointer`/`Memory`, `ByReference`/`NativeLong` and ABI-bridge calls (`TestJNA`); JNI-backed JDBC helper driver runs real SQLite queries through `DriverManager`/prepared statements (`TestJDBCSQLite`); SWT/OpenGL and the external `sqlite-jdbc` jar remain follow-ups |
 | Class loading, general reflection, NIO, sockets, GUI | **missing** |
 
 ## Definition of done
@@ -365,7 +367,7 @@ board; todo/backlog columns):
   java.math/Formatter; Locale/ResourceBundle/CLDR/tzdb/collation; complete
   java.text; all charsets + CharsetProvider; remaining java.io classes and
   full serialization protocol; deflate compression + GZIP/Jar streams +
-  zip64/encryption; Process API; custom filesystem providers; native OS watch APIs.
+  zip64/encryption; custom filesystem providers; native OS watch APIs.
 - **Networking and security**: full URL/URI/URLConnection, java.net.http
   HttpClient + WebSocket, HTTP/2; NIO selectors/memory mapping and
   DatagramChannel; TLS/JSSE + HTTPS (keystores, certs, truststore); JCA crypto

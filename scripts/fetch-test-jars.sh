@@ -32,4 +32,5 @@ fetch net/sf/geographiclib/GeographicLib-Java/2.0/GeographicLib-Java-2.0.jar
 fetch org/apache/commons/commons-lang3/3.12.0/commons-lang3-3.12.0.jar
 fetch org/jbox2d/jbox2d-library/2.2.1.1/jbox2d-library-2.2.1.1.jar
 fetch org/json/json/20231013/json-20231013.jar
+fetch net/java/dev/jna/jna/5.14.0/jna-5.14.0.jar
 echo "jars in $dir"

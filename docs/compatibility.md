@@ -76,7 +76,8 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/TreeViewMutation.java` | 2 classes | Java 8 | exact stdout | live `TreeMap` view writes, range checks, removals, clears, nested and descending views |
 | `testdata/corpus/RandomAccessFileChannel.java` | 2 classes | Java 8 | exact stdout | `RandomAccessFile` read/write/seek/length/readFully, `FileChannel` ByteBuffer read/write, positional IO, truncate |
 | `testdata/corpus/WalkFileTree.java` | 4 classes | Java 8 | exact stdout | `Files.walkFileTree` with SimpleFileVisitor callbacks, attributes, SKIP_SIBLINGS/TERMINATE, delete tree |
-| `testdata/corpus/ParallelStreams.java` | 9 classes | Java 8 | exact stdout | `parallelStream`/`parallel`/`sequential`/`isParallel`, eager map/filter/sorted/collect, `IntStream` sum/max |
+| `testdata/corpus/ParallelStreams.java` | 9 classes | Java 8 | exact stdout | `parallelStream`/`parallel`/`sequential`/`isParallel`, map/filter/sorted/collect, `IntStream` sum/max |
+| `testdata/corpus/StreamSurface.java` | 4 classes | Java 17 | exact stdout | lazy `Stream`/`IntStream`/`LongStream`/`DoubleStream`, iterate/generate/takeWhile/dropWhile, limit/skip edges, summary statistics, full `Collectors`, `Spliterator`/`Spliterators`/`StreamSupport`, true parallel splitting |
 | `testdata/corpus/PeriodMath.java` | 2 classes | Java 8 | exact stdout | `Period` arithmetic + `between` clamping, `LocalDate.plus/minus(Period)` |
 | `testdata/corpus/YearMonthMonthDay.java` | 2 classes | Java 8 | exact stdout | `YearMonth`/`MonthDay` construction, lengths, leap years, arithmetic, `atDay`/`atYear`, comparisons |
 | `testdata/corpus/ZonedDateTimeBasics.java` | 2 classes | Java 8 | exact stdout | `ZoneId`/`ZoneOffset` fixed offsets, `ZonedDateTime` construction/conversions, `withZoneSameInstant`, plus methods |
@@ -181,9 +182,19 @@ Runtime classes:
 - `java.lang.System` (`out`, `err`, `in`, `arraycopy`, `getProperty`,
   `getenv`, `currentTimeMillis`, `nanoTime`, `exit`, `gc`); `exit` runs
   registered shutdown hooks before terminating
-- `java.lang.Runtime`: `getRuntime`, `addShutdownHook`/`removeShutdownHook`
+- `java.lang.Runtime`: `getRuntime`, `exec` (String/String[] with optional
+  envp and working directory), `addShutdownHook`/`removeShutdownHook`
   (duplicate, null and shutdown-in-progress checks); hooks also run on normal
   main return, and a throwing hook does not stop the remaining hooks
+- `java.lang.ProcessBuilder`/`Process`/`ProcessHandle`: command/env/cwd,
+  `Redirect` PIPE/INHERIT/from/to/appendTo/DISCARD and `INHERIT`/`PIPE`
+  streams, `redirectErrorStream`, `start`/`startPipeline`, stdin/stdout/stderr
+  `InputStream`/`OutputStream` and readers/writers, `waitFor` (incl. timed),
+  `exitValue`, `destroy`/`destroyForcibly`, `isAlive`, `pid`, `onExit`,
+  `ProcessHandle` `current`/`of`/`allProcesses`/`info` (`command`,
+  `commandLine`, `arguments`, `startInstant`, `totalCpuDuration`, `user`),
+  `parent`/`children`/`descendants`, `destroy`/`destroyForcibly` and signals
+  (SIGTERM/SIGKILL, exit status 128+signal)
 - `java.lang.Thread`: `start`, `run`, `join` (incl. timed and nanos),
   `sleep` (incl. nanos), `yield`, `currentThread`, `getName`/`setName`/
   `toString`, `isAlive`, `interrupt`, `isInterrupted`/`interrupted`,
@@ -306,15 +317,22 @@ Runtime classes:
   `AccessibleHyperlink`, the accessibility action/component/text/editable
   text/extended text/table/selection/value/icon/key-binding/streamable
   interfaces and `AccessibleTextSequence`/`AccessibleAttributeSequence`.
-- `java.util.stream`: `Collection.stream`, `Stream.of`, `map`, `filter`,
-  `forEach`, `count`, `sorted` (natural or comparator), `distinct`, `limit`,
-  `skip`, `collect` with `Collectors.toList/toSet/joining/counting`,
-  `anyMatch`/`allMatch`/`noneMatch`, `findFirst`, `toArray`, `mapToInt`;
-  `IntStream.range`/`rangeClosed`/`of`/`map`/`filter`/`forEach`/`sum`/`count`/
-  `boxed`/`toArray`; `Comparator.naturalOrder`/`reverseOrder`, key-extractor
-  chains (`comparing`, `comparingInt`, `thenComparing`, `thenComparingInt`,
-  `reversed`, downstream key-comparator overloads, `nullsFirst`/`nullsLast`)
-  implemented by a generated comparator class (evaluation is eager, not lazy)
+- `java.util.stream`: lazy `Stream`/`IntStream`/`LongStream`/`DoubleStream`
+  with `map`/`filter`/`peek`/`flatMap`/`mapMulti`/`distinct`/`sorted`/
+  `limit`/`skip`/`takeWhile`/`dropWhile`, `iterate`/`generate`/`concat`/
+  `ofNullable`, builders, terminal `forEach`/`forEachOrdered`/`count`/
+  `reduce`/`collect`/`toArray`/`toList`/`min`/`max`/`anyMatch`/`allMatch`/
+  `noneMatch`/`findFirst`/`findAny`, primitive `sum`/`average`/`min`/`max`/
+  `boxed`/`asLongStream`/`asDoubleStream`/`summaryStatistics`; full
+  `Collectors` set (`toCollection`/`toMap`/`toConcurrentMap`/`groupingBy`/
+  `partitioningBy`/`mapping`/`filtering`/`flatMapping`/`collectingAndThen`/
+  `reducing`/`summing*`/`averaging*`/`summarizing*`/`minBy`/`maxBy`/
+  `teeing`/joining/unmodifiable variants) and `Collector.of`; `Spliterator`
+  (including primitive spliterators and `trySplit`), `Spliterators`,
+  `StreamSupport` and custom spliterators; parallel pipelines split across
+  worker threads (ordered results preserved). `Comparator.naturalOrder`/
+  `reverseOrder`, key-extractor chains implemented by a generated comparator
+  class.
 - Text: `String.split` (with limit), `matches`, `replaceAll`,
   `replaceFirst`, `contains`, `lastIndexOf`, `join`, `repeat` (`--release 11`),
   `String.valueOf(char[],int,int)`, `Integer/Long/Character.compare`,
@@ -803,6 +821,23 @@ Runtime classes:
   `ExceptionCheck`, `ExceptionOccurred`, `ExceptionClear`) across native call
   boundaries, and exported invocation API entry points
   (`JNI_CreateJavaVM`/`JNI_GetCreatedJavaVMs`/`JNI_GetDefaultJavaVMInitArgs`).
+- JNA (`com.sun.jna` subset): `NativeLibrary.getInstance`/`getProcess`/
+  `getFunction`/`getGlobalVariableAddress`, `Function` typed invoke methods,
+  `Native.load`/`loadLibrary` interface proxies, `Pointer`/`Memory` native
+  memory access, primitive-array read/write, `ByReference`/`NativeLong`
+  wrappers, and `Native.POINTER_SIZE`/`LONG_SIZE`/`SIZE_T_SIZE` constants.
+  Library loading searches the process, given paths, `java.library.path` and
+  loader paths; missing libraries/symbols raise `UnsatisfiedLinkError`,
+  `Native.load` proxies answer `Object` methods without symbol lookup, and
+  `Memory` validates positive sizes and access bounds. Calls use the portable
+  C ABI bridge. JNA callbacks and `Structure` field mapping are not
+  implemented.
+- JDBC (`java.sql`/`javax.sql`): driver discovery via `ServiceLoader` and
+  `jdbc.drivers`, `DriverManager`, SQL exceptions/warnings/chains, JDBC value
+  types and enums, `DataSource` and transaction/savepoint contracts. A JNI
+  driver can run real queries against SQLite (`TestJDBCSQLite` binds
+  `libsqlite3` from a JNI shared library); the external `sqlite-jdbc` jar and
+  its native extraction path remain unsupported.
 - JMX and management: `javax.management` `ObjectName` (canonical/quoted keys,
   wildcard patterns, `compareTo`), `ObjectInstance`, `Attribute`/`AttributeList`,
   `MBeanInfo` and metadata/descriptor classes, `StandardMBean`, `DynamicMBean`,
@@ -835,8 +870,9 @@ Runtime classes:
 
 - Parts of `java.util.concurrent`: `get` on failed futures (throws
   `ExecutionException` with the cause's message)
-- Streams (sequential and `parallelStream`) are eager: no short-circuiting with
-  infinite sources, and parallel streams run on one thread (results match)
+- Parallel streams split stateless pipelines across worker threads;
+  stateful stages such as `sorted`, `distinct`, `limit` and `skip` currently
+  execute sequentially for deterministic ordering
 - `java.nio` selectors, memory mapping, socket channels, `DatagramChannel`,
   `Pipe` and custom/non-zip filesystem providers; native OS watch APIs (the
   default watch service is polling-based and `FileChannel` is over a
@@ -864,8 +900,6 @@ Runtime classes:
   continuation-based carrier multiplexing; `ScopedValue` is not modeled.
   Observable virtual-thread `Thread`/`ThreadLocal`/executor semantics and
   default thread-group behavior follow Java 21
-- `java.util` beyond the classes above: stream short-circuit laziness with
-  infinite sources
 - `java.util.logging`: named resource bundles on `Logger` are loaded lazily
   through `ResourceBundle`; custom handler/formatter/filter classes named only
   in configuration must be on the compiled classpath; `FileHandler` rotation
