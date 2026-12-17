@@ -907,10 +907,13 @@ Runtime classes:
   `Unsafe.defineClass`/`defineClass0`, `ClassLoader.defineClass` and JNI
   `DefineClass` can only resolve a class already present in the compiled image;
   bytes for a class not compiled at build time or bytes differing from the
-  compiled class throw `UnsupportedOperationException`. Per-loader copies still share compiled
-  method bodies; per-loader class copies, static slots, reflection metadata,
-  package/module bindings and signer metadata are released when the defining
-  loader is collected, and `ClassLoadingMXBean` reports unloaded classes.
+  compiled class throw `UnsupportedOperationException`. Per-loader copies still
+  share compiled method bodies; each loader owns a method area containing its
+  class metadata, copied vtables/interface tables, constant-pool descriptors and
+  reflection lookup cache together with static slots, package/module bindings
+  and signer metadata. All of it is released when the defining loader is
+  collected, `ClassLoadingMXBean` reports unloaded classes, and the Metaspace
+  memory pool reports the method area's live bytes.
   Signed-JAR verification checks manifest/SF digests and PKCS#7
   RSA/ECDSA signer signatures and extracts signer certificates, but does not
   evaluate certificate trust chains, timestamps or revocation. Automatic
