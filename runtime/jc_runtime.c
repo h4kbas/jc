@@ -26,6 +26,8 @@ void jc_register_classes(jc_class **classes, int32_t count) {
   g_class_count = count;
 }
 
+int32_t jc_loaded_class_count(void) { return g_class_count; }
+
 jc_class *jc_class_for_name(const char *name) {
   for (int32_t i = 0; i < g_class_count; i++) {
     if (strcmp(g_classes[i]->name, name) == 0) return g_classes[i];
@@ -256,6 +258,19 @@ static int64_t build_trace_array(int64_t obj) {
     int64_t e = ste_new(f->cls, f->method, f->file, f->line);
     *(int64_t *)(a->data + (size_t)i * 8) = e;
     i++;
+  }
+  return arr;
+}
+
+int64_t jc_current_stack_trace(void) {
+  int32_t count = 0;
+  for (jc_frame *f = g_frames; f; f = f->prev) if (f->cls && f->method) count++;
+  jc_class *arrk = jc_class_for_name("[Ljava/lang/StackTraceElement;");
+  int64_t arr = (int64_t)(intptr_t)jc_newarray(arrk, count, 8);
+  jc_array *a = (jc_array *)(intptr_t)arr; int32_t i = 0;
+  for (jc_frame *f = g_frames; f && i < count; f = f->prev) {
+    if (!f->cls || !f->method) continue;
+    *(int64_t *)(a->data + (size_t)i * 8) = ste_new(f->cls, f->method, f->file, f->line); i++;
   }
   return arr;
 }
@@ -965,6 +980,25 @@ static int builtin_implements(jc_class *k, jc_class *iface) {
       strcmp(c, "java/util/logging/LoggingPermission") == 0) {
     return strcmp(i, "java/io/Serializable") == 0;
   }
+  if (!strcmp(c, "jc/MBeanServerImpl")) return !strcmp(i, "javax/management/MBeanServer") || !strcmp(i, "javax/management/MBeanServerConnection");
+  if (!strcmp(c, "jc/JmxListener")) return !strcmp(i, "javax/management/NotificationListener");
+  if (!strcmp(c, "javax/management/ObjectName")) return cmpable || !strcmp(i, "javax/management/QueryExp") || !strcmp(i, "java/io/Serializable");
+  if (!strcmp(c, "javax/management/AttributeList")) return list || coll || iter || !strcmp(i, "java/io/Serializable");
+  if (!strcmp(c, "java/util/Hashtable") || !strcmp(c, "java/util/Properties")) return map || !strcmp(i, "java/io/Serializable") || !strcmp(i, "java/lang/Cloneable");
+  if (!strcmp(c, "javax/management/StandardMBean")) return !strcmp(i, "javax/management/DynamicMBean") || !strcmp(i, "javax/management/MBeanRegistration");
+  if (!strcmp(c, "javax/management/NotificationBroadcasterSupport") || !strcmp(c, "javax/management/remote/JMXConnectorServer") || !strcmp(c, "javax/management/remote/rmi/RMIConnectorServer")) {
+    if (!strcmp(i, "javax/management/NotificationEmitter") || !strcmp(i, "javax/management/NotificationBroadcaster")) return 1;
+    if (!strcmp(i, "javax/management/remote/JMXConnectorServerMBean") || !strcmp(i, "javax/management/MBeanRegistration") || !strcmp(i, "javax/management/remote/JMXAddressable")) return 1;
+  }
+  if (!strcmp(c, "javax/management/remote/rmi/RMIConnector")) return !strcmp(i, "javax/management/remote/JMXConnector") || !strcmp(i, "javax/management/remote/JMXAddressable") || !strcmp(i, "java/io/Closeable") || !strcmp(i, "java/lang/AutoCloseable") || !strcmp(i, "java/io/Serializable");
+  if (!strcmp(c, "javax/management/NotificationFilterSupport")) return !strcmp(i, "javax/management/NotificationFilter") || !strcmp(i, "java/io/Serializable");
+  if (!strncmp(c, "java/lang/management/", 21) || !strncmp(c, "com/sun/management/", 19)) {
+    if (strstr(c, "MXBean") && !strcmp(i, "java/lang/management/PlatformManagedObject")) return 1;
+    if (!strcmp(c, "java/lang/management/GarbageCollectorMXBean") && (!strcmp(i, "java/lang/management/MemoryManagerMXBean") || !strcmp(i, "com/sun/management/GarbageCollectorMXBean"))) return 1;
+    if (!strcmp(c, "com/sun/management/GarbageCollectorMXBean") && !strcmp(i, "java/lang/management/MemoryManagerMXBean")) return 1;
+    if (!strcmp(c, "java/lang/management/OperatingSystemMXBean") && !strcmp(i, "com/sun/management/OperatingSystemMXBean")) return 1;
+    if (!strcmp(c, "java/lang/management/ThreadMXBean") && !strcmp(i, "com/sun/management/ThreadMXBean")) return 1;
+  }
   return 0;
 }
 
@@ -1356,12 +1390,20 @@ static int64_t w_principal_hashCode(int64_t a) { return jc_principal_hashCode(a)
 static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name, const char *desc) {
   if (!k || !iface) return NULL;
   const char *in = iface->name;
+  if (strcmp(k->name, "jc/CfTask") == 0 && strcmp(in, "java/lang/Runnable") == 0 &&
+      strcmp(name, "run") == 0 && strcmp(desc, "()V") == 0) {
+    return (void *)jc_cf_task_run;
+  }
   if (strcmp(in, "java/util/logging/LoggingMXBean") == 0 &&
       strcmp(k->name, "java/util/logging/Logging") == 0) {
     if (strcmp(name, "getLoggerNames") == 0) return (void *)jc_log_mx_getLoggerNames;
     if (strcmp(name, "getLoggerLevel") == 0) return (void *)jc_log_mx_getLoggerLevel;
     if (strcmp(name, "setLoggerLevel") == 0) return (void *)jc_log_mx_setLoggerLevel;
     if (strcmp(name, "getParentLoggerName") == 0) return (void *)jc_log_mx_getParentLoggerName;
+  }
+  if (!strcmp(k->name, "jc/JmxListener") && !strcmp(in, "javax/management/NotificationListener") &&
+      !strcmp(name, "handleNotification") && !strcmp(desc, "(Ljavax/management/Notification;Ljava/lang/Object;)V")) {
+    return (void *)jc_jmx_listener_handle;
   }
   if (strcmp(in, "java/lang/Thread$UncaughtExceptionHandler") == 0 &&
       strcmp(name, "uncaughtException") == 0 &&
@@ -4354,6 +4396,7 @@ int64_t jc_throwable_to_string(int64_t o) {
 
 int32_t jc_obj_hashCode(int64_t o) {
   if (o == 0) return 0;
+  if (jc_is_class_ptr(o)) return (int32_t)((uint64_t)o >> 4);
   jc_object *obj = (jc_object *)(intptr_t)o;
   if (g_string && obj->klass == g_string) return jc_str_hashCode(o);
   if (is_boxed(obj->klass)) return jc_box_hashCode(o);
@@ -4371,6 +4414,7 @@ int32_t jc_obj_hashCode(int64_t o) {
     if (class_hierarchy_has(obj->klass, "java/text/ParsePosition")) return jc_parsepos_hashCode(o);
     if (class_hierarchy_has(obj->klass, "java/text/FieldPosition")) return jc_fieldpos_hashCode(o);
     if (class_hierarchy_has(obj->klass, "java/text/AttributedCharacterIterator$Attribute")) return jc_attr_hashCode(o);
+    if (strcmp(obj->klass->name, "javax/management/ObjectName") == 0) return jc_jmx_objname_hashCode(o);
   }
   return (int32_t)((uint64_t)o >> 4);
 }
@@ -4378,6 +4422,7 @@ int32_t jc_obj_hashCode(int64_t o) {
 int32_t jc_obj_equals(int64_t a, int64_t b) {
   if (a == b) return 1;
   if (a == 0 || b == 0) return 0;
+  if (jc_is_class_ptr(a) || jc_is_class_ptr(b)) return 0;
   jc_object *x = (jc_object *)(intptr_t)a;
   jc_object *y = (jc_object *)(intptr_t)b;
   if (x->klass == g_string && y->klass == g_string) return jc_str_equals(a, b);
@@ -4408,6 +4453,7 @@ int32_t jc_obj_equals(int64_t a, int64_t b) {
       return class_hierarchy_has(y->klass, "java/text/FieldPosition") ? jc_fieldpos_equals(a, b) : 0;
     if (class_hierarchy_has(x->klass, "java/text/AttributedCharacterIterator$Attribute"))
       return class_hierarchy_has(y->klass, "java/text/AttributedCharacterIterator$Attribute") ? jc_attr_equals(a, b) : 0;
+    if (strcmp(x->klass->name, "javax/management/ObjectName") == 0) return jc_jmx_objname_equals(a, b);
   }
   return 0;
 }
@@ -4619,6 +4665,18 @@ int64_t jc_obj_toString(int64_t o) {
     const char *s = (ord >= 0 && ord < 14) ? mnames[ord] : "";
     return jc_string_from_utf8(s, (int32_t)strlen(s));
   }
+  if (strcmp(obj->klass->name, "java/lang/management/MemoryType") == 0) return jc_mgmt_memory_type_toString(o);
+  if (strcmp(obj->klass->name, "javax/management/ObjectName") == 0) return jc_jmx_objname_toString(o);
+  if (strcmp(obj->klass->name, "javax/management/ObjectInstance") == 0) return jc_jmx_objectinstance_toString(o);
+  if (strcmp(obj->klass->name, "javax/management/Attribute") == 0) return jc_jmx_attribute_toString(o);
+  if (strcmp(obj->klass->name, "javax/management/Notification") == 0 || strcmp(obj->klass->name, "javax/management/AttributeChangeNotification") == 0) return jc_jmx_notif_toString(o);
+  if (strcmp(obj->klass->name, "javax/management/ImmutableDescriptor") == 0 || strcmp(obj->klass->name, "javax/management/DescriptorSupport") == 0) return jc_jmx_desc_toString(o);
+  if (strcmp(obj->klass->name, "javax/management/MBeanInfo") == 0) return jc_jmx_mbeaninfo_toString(o);
+  if (strcmp(obj->klass->name, "java/lang/management/MemoryUsage") == 0) return jc_mgmt_memusage_toString(o);
+  if (strcmp(obj->klass->name, "java/lang/management/ThreadInfo") == 0) return jc_mgmt_ti_toString(o);
+  if (strcmp(obj->klass->name, "javax/management/remote/JMXServiceURL") == 0) return jc_jmx_jmxurl_toString(o);
+  if (strcmp(obj->klass->name, "javax/management/remote/rmi/RMIConnector") == 0) return jc_jmx_connector_toString(o);
+  if (strcmp(obj->klass->name, "java/util/EventObject") == 0) return jc_jmx_event_toString(o);
   if (g_enum && obj->klass->super == g_enum) return jc_enum_name(o);
   if (strcmp(obj->klass->name, "java/math/BigInteger") == 0) return jc_big_to_string_of(o);
   if (strcmp(obj->klass->name, "java/math/BigDecimal") == 0) return jc_bigdec_to_string_of(o);
@@ -4745,6 +4803,8 @@ int64_t jc_obj_toString(int64_t o) {
   if (strcmp(obj->klass->name, "java/util/Calendar") == 0 ||
       strcmp(obj->klass->name, "java/util/GregorianCalendar") == 0) return jc_calendar_toString(o);
   if (strcmp(obj->klass->name, "java/util/TimeZone") == 0) return jc_timezone_getID(o);
+  int64_t invoke_str = jc_invoke_object_toString(o);
+  if (invoke_str != 0) return invoke_str;
   // vtable slot 0 is reserved for toString.
   if (obj->klass->vtable_len > 0 && obj->klass->vtable && obj->klass->vtable[0]) {
     int64_t (*fn)(int64_t) = (int64_t (*)(int64_t))obj->klass->vtable[0];
@@ -5094,6 +5154,7 @@ static void map_index_rebuild(jc_map *m);
 static int32_t key_equals(int64_t a, int64_t b) {
   if (a == b) return 1;
   if (a == 0 || b == 0) return 0;
+  if (jc_is_class_ptr(a) || jc_is_class_ptr(b)) return 0;
   jc_object *x = (jc_object *)(intptr_t)a;
   jc_object *y = (jc_object *)(intptr_t)b;
   if (x->klass == g_string && y->klass == g_string) return jc_str_equals(a, b);
@@ -5124,6 +5185,7 @@ static int32_t key_equals(int64_t a, int64_t b) {
       return class_hierarchy_has(y->klass, "java/text/FieldPosition") ? jc_fieldpos_equals(a, b) : 0;
     if (class_hierarchy_has(x->klass, "java/text/AttributedCharacterIterator$Attribute"))
       return class_hierarchy_has(y->klass, "java/text/AttributedCharacterIterator$Attribute") ? jc_attr_equals(a, b) : 0;
+    if (strcmp(x->klass->name, "javax/management/ObjectName") == 0) return jc_jmx_objname_equals(a, b);
   }
   return 0;
 }
@@ -5132,12 +5194,16 @@ static uint32_t map_hash(int64_t k) {
   uint32_t h;
   if (k == 0) {
     h = 0;
+  } else if (jc_is_class_ptr(k)) {
+    h = (uint32_t)((uint64_t)k >> 4);
   } else {
     jc_object *o = (jc_object *)(intptr_t)k;
     if (o->klass == g_string) {
       h = (uint32_t)jc_str_hashCode(k);
     } else if (is_boxed(o->klass)) {
       h = (uint32_t)jc_box_hashCode(k);
+    } else if (o->klass && o->klass->name && strcmp(o->klass->name, "javax/management/ObjectName") == 0) {
+      h = (uint32_t)jc_jmx_objname_hashCode(k);
     } else {
       h = (uint32_t)((uint64_t)k >> 4);
     }
