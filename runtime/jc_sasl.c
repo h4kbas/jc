@@ -437,7 +437,9 @@ int64_t jc_sasl_server_evaluateResponse(int64_t o, int64_t respObj) {
     if (s->step == 0) {
       char challenge[64];
       int64_t now = (int64_t)time(NULL);
-      snprintf(challenge, sizeof challenge, "<%lld.%ld@localhost>", (long long)now, (long)random());
+      uint32_t nonce = 0;
+      jc_random_bytes((uint8_t *)&nonce, sizeof nonce);
+      snprintf(challenge, sizeof challenge, "<%lld.%lu@localhost>", (long long)now, (unsigned long)nonce);
       s->challenge = jc_new_bytes(challenge, strlen(challenge));
       s->step = 1;
       return s->challenge;
