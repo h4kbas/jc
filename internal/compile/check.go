@@ -223,8 +223,11 @@ func (w *World) scanUnsupportedDependencies() []Dependency {
 		case "java/lang/runtime/SwitchBootstraps":
 			_, err = parseSwitchSite(cf, idx, bsm)
 		default:
-			add("bootstrap", owner+"."+bsmName, usedBy, "unsupported bootstrap "+owner+"."+bsmName)
-			return
+			var gsite *genericIndySite
+			gsite, err = parseGenericIndySite(cf, idx)
+			if err == nil {
+				_, err = w.lookupGenericIndyBootstrap(gsite)
+			}
 		}
 		if err != nil {
 			add("bootstrap", owner+"."+bsmName, usedBy, err.Error())

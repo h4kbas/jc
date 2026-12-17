@@ -82,6 +82,16 @@ func (w *classWriter) dynamic(bsm uint16, name, desc string) uint16 {
 	return w.raw(17, byte(bsm>>8), byte(bsm), byte(nt>>8), byte(nt))
 }
 
+func (w *classWriter) methodType(desc string) uint16 {
+	u := w.utf8(desc)
+	return w.raw(16, byte(u>>8), byte(u))
+}
+
+func (w *classWriter) invokeDynamic(bsm uint16, name, desc string) uint16 {
+	nt := w.nat(name, desc)
+	return w.raw(18, byte(bsm>>8), byte(bsm), byte(nt>>8), byte(nt))
+}
+
 func (w *classWriter) addBSM(handle uint16, args ...uint16) uint16 {
 	idx := uint16(len(w.bsms))
 	w.bsms = append(w.bsms, bsmEntry{handle: handle, args: args})

@@ -193,8 +193,13 @@ Implemented as runtime intrinsics today:
 - `java.io` streams: `FileInputStream`/`FileOutputStream`, `FileReader`/
   `FileWriter`, `BufferedReader`/`BufferedWriter`, `InputStreamReader`,
   `StringReader`/`StringWriter`; `System.in`
-- `String.format` and formatted output (`%s %d %x %o %c %b %f %e %g %n`, width,
-  flags, precision, HALF_UP rounding), `String.getBytes`, `new String(byte[])`
+- `String.format`/`printf` and complete `java.util.Formatter` surface: all
+  conversion categories (`b h s c d i o x X f e g a t/T % n`), explicit and
+  relative argument indexes, width/precision/flags, `Formattable` callbacks,
+  `%t` date/time suffixes over `Date`/`Calendar`/long and `java.time` values,
+  `BigInteger`/`BigDecimal` formatting, localized digits/separators/names,
+  file/appendable destinations and the format exception hierarchy;
+  `String.getBytes`, `new String(byte[])`
 - `java.lang.Thread`: `start`, `run`, `join`, `sleep`, `yield`,
   `currentThread`, names, `isAlive`, `interrupt`, ids, priorities, daemon
   flags (daemon threads do not keep the process alive), thread groups,
@@ -257,8 +262,10 @@ Implemented as runtime intrinsics today:
   PKCS#1/OAEP), `Mac` (HMAC), `SecureRandom`, `KeyPairGenerator`
   (RSA/EC), `KeyFactory` and key encoders/decoders (X.509/PKCS#8),
   `KeyGenerator`, `KeyStore` (JKS and PKCS#12), `CertificateFactory` and
-  `X509Certificate`/`X500Principal`, and the `java.security.Security`/
-  `Provider` API
+  `X509Certificate`/`X500Principal`, the `java.security.Security`/`Provider`
+  API with embedded `java.security` properties and provider ordering,
+  embedded policy files, and the default `cacerts` truststore exposed through
+  `javax.net.ssl.TrustManagerFactory`/`X509TrustManager`
 - Legacy security and JAAS: `SecurityManager` and `AccessController`
   (`doPrivileged`, privileged exception wrapping, access contexts and stack
   permission checks), `Policy` (custom providers and `implies`), permissions
@@ -287,10 +294,11 @@ Implemented as runtime intrinsics today:
   `CopyOnWriteArrayList`/`Set`, `ScheduledExecutorService`,
   `ExecutorCompletionService`, and `ForkJoinPool`/`ForkJoinTask`/
   `RecursiveTask`/`RecursiveAction` (including `commonPool()`)
-- Classpath resources (embedded at compile time from the classpath entries),
-  `Class.getResourceAsStream`, `ClassLoader.getResourceAsStream`,
-  `java.util.Properties`, and `java.util.ServiceLoader` from
-  `META-INF/services`
+- Classpath resources (embedded at compile time from the classpath entries)
+  plus built-in JDK data resources (`lib/security/cacerts`,
+  `conf/security/java.security`, policy files), `Class.getResourceAsStream`,
+  `ClassLoader.getResourceAsStream`, `java.util.Properties`, and
+  `java.util.ServiceLoader` from `META-INF/services`
 - `java.compiler` / `javax.tools`: `ToolProvider.getSystemJavaCompiler`/
   `getSystemDocumentationTool`, `JavaCompiler.run`/`getTask` and
   `com.sun.tools.javac.Main.compile`, `StandardJavaFileManager` locations and
@@ -480,9 +488,12 @@ as per-target workflow artifacts.
   runtime bytecode generation. `Class.forName` and `ServiceLoader` only see
   classes that are part of the compiled closure; resources are embedded at
   compile time.
-- Only `LambdaMetafactory`, `StringConcatFactory`, `ObjectMethods`,
-  `ConstantBootstraps` and `SwitchBootstraps` bootstraps are lowered; other
-  bootstraps are rejected at compile time.
+- `LambdaMetafactory`, `StringConcatFactory`, `ObjectMethods`,
+  `ConstantBootstraps` and `SwitchBootstraps` bootstraps are lowered directly;
+  other `invokedynamic` call sites link through a compiled-world static
+  bootstrap method returning `CallSite` (including mutable/volatile call sites
+  and varargs bootstrap arguments). Bootstraps outside the compiled world are
+  rejected at compile time.
 - Monitors live in a runtime side table keyed by object address; `synchronized`
   blocks and methods, `wait`/`notify` and cross-thread locking work. Executors,
   futures, `CompletableFuture` chains and `CountDownLatch` exist, as do

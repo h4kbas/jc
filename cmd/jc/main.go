@@ -93,6 +93,9 @@ flags:
   -o <path>        output binary (default: input base name)
   -main <class>    entry class when the input is ambiguous
   -cp <path>       extra classpath entries (separated by : )
+  -module-path <p> module path entries (separated by : )
+  -m <module>      main module, optionally module/class
+  -add-modules <m> comma-separated root modules (or ALL-MODULE-PATH)
   -target <triple> target triple (default: host)
   -release <n>     javac --release level (default: 8)
   -enable-preview  pass --enable-preview to javac
@@ -312,6 +315,11 @@ type options struct {
 	out         string
 	main        string
 	cp          string
+	modulePath  string
+	module      string
+	addModules  string
+	addExports  string
+	addOpens    string
 	target      string
 	release     string
 	enablePrev  bool
@@ -335,6 +343,14 @@ func parseFlags(args []string) (*options, []string, error) {
 	fs.StringVar(&o.out, "o", "", "output")
 	fs.StringVar(&o.main, "main", "", "main class")
 	fs.StringVar(&o.cp, "cp", "", "classpath")
+	fs.StringVar(&o.modulePath, "module-path", "", "module path")
+	fs.StringVar(&o.modulePath, "modulePath", "", "module path")
+	fs.StringVar(&o.module, "m", "", "main module")
+	fs.StringVar(&o.module, "module", "", "main module")
+	fs.StringVar(&o.addModules, "add-modules", "", "root modules")
+	fs.StringVar(&o.addModules, "addModules", "", "root modules")
+	fs.StringVar(&o.addExports, "add-exports", "", "additional module exports")
+	fs.StringVar(&o.addOpens, "add-opens", "", "additional module opens")
 	fs.StringVar(&o.target, "target", "", "target triple")
 	fs.StringVar(&o.release, "release", "8", "javac release")
 	fs.BoolVar(&o.enablePrev, "enable-preview", false, "javac --enable-preview")
@@ -412,6 +428,7 @@ func loadProgram(o *options, inputs []string, check bool) (p *program, err error
 		}
 	}()
 	classPath := splitPath(o.cp)
+	var inputPaths []string
 	compiledJava := false
 	for _, in := range inputs {
 		st, err := os.Stat(in)
@@ -421,6 +438,7 @@ func loadProgram(o *options, inputs []string, check bool) (p *program, err error
 		switch {
 		case st.IsDir():
 			classPath = append(classPath, in)
+			inputPaths = append(inputPaths, in)
 		case strings.HasSuffix(in, ".java"):
 			if compiledJava {
 				continue
@@ -431,11 +449,14 @@ func loadProgram(o *options, inputs []string, check bool) (p *program, err error
 			}
 			cleanup = func() { os.RemoveAll(dir) }
 			classPath = append(classPath, dir)
+			inputPaths = append(inputPaths, dir)
 			compiledJava = true
 		case strings.HasSuffix(in, ".jar"):
 			classPath = append(classPath, in)
+			inputPaths = append(inputPaths, in)
 		case strings.HasSuffix(in, ".class"):
 			classPath = append(classPath, filepath.Dir(in))
+			inputPaths = append(inputPaths, filepath.Dir(in))
 		default:
 			return nil, fmt.Errorf("unsupported input %s", in)
 		}
@@ -445,18 +466,65 @@ func loadProgram(o *options, inputs []string, check bool) (p *program, err error
 	if err != nil {
 		return nil, err
 	}
+	if o.modulePath != "" {
+		if err := loader.AddModulePath(splitPath(o.modulePath)); err != nil {
+			return nil, err
+		}
+	}
+	seenInput := map[string]bool{}
+	for _, p := range inputPaths {
+		abs, _ := filepath.Abs(p)
+		if seenInput[abs] {
+			continue
+		}
+		seenInput[abs] = true
+		if err := loader.RegisterInput(p); err != nil {
+			return nil, err
+		}
+	}
+	moduleRoots := []string{}
 	mainClass := ""
-	switch {
-	case o.main != "":
+	moduleMain := ""
+	if o.module != "" {
+		mod, cls := o.module, ""
+		if i := strings.IndexByte(mod, '/'); i >= 0 {
+			cls = mod[i+1:]
+			mod = mod[:i]
+		}
+		if mod == "" {
+			return nil, fmt.Errorf("invalid -m value %q", o.module)
+		}
+		moduleRoots = append(moduleRoots, mod)
+		if cls != "" {
+			mainClass = strings.ReplaceAll(cls, ".", "/")
+		} else if loc, ok := loader.Modules[mod]; ok && loc.MainClass != "" {
+			mainClass = loc.MainClass
+		} else {
+			moduleMain = mod
+		}
+	}
+	if mainClass == "" && o.main != "" {
 		mainClass = strings.ReplaceAll(o.main, ".", "/")
-	default:
+	} else if mainClass == "" && moduleMain != "" {
+		mainClass, err = findMainInModule(loader, moduleMain)
+		if err != nil {
+			return nil, err
+		}
+	} else if mainClass == "" {
 		mainClass, err = findMain(loader, classPath, inputs)
 		if err != nil {
 			return nil, err
 		}
 	}
 	if mainClass == "" {
-		return nil, fmt.Errorf("no main class found; pass -main <class>")
+		return nil, fmt.Errorf("no main class found; pass -main <class> or -m <module>")
+	}
+	if len(moduleRoots) == 0 && len(loader.InputModules) > 0 {
+		if m, ok := loader.ClassModules[mainClass]; ok && contains(loader.InputModules, m) {
+			moduleRoots = append(moduleRoots, m)
+		} else if len(loader.InputModules) == 1 {
+			moduleRoots = append(moduleRoots, loader.InputModules[0])
+		}
 	}
 
 	tgt := o.target
@@ -474,6 +542,16 @@ func loadProgram(o *options, inputs []string, check bool) (p *program, err error
 	w := compile.NewWorld(loader)
 	w.Target = t.Triple
 	w.Tolerant = o.tolerant
+	w.ModuleRoots = moduleRoots
+	if o.addModules != "" {
+		w.AddModules = []string{o.addModules}
+	}
+	if o.addExports != "" {
+		w.AddExports = []string{o.addExports}
+	}
+	if o.addOpens != "" {
+		w.AddOpens = []string{o.addOpens}
+	}
 	var loadErr error
 	if check {
 		loadErr = w.LoadForCheck(mainClass)
@@ -852,6 +930,9 @@ func compileJava(o *options, files []string) (string, error) {
 	if o.enablePrev {
 		args = append(args, "--enable-preview")
 	}
+	if o.modulePath != "" {
+		args = append(args, "--module-path", o.modulePath)
+	}
 	if o.cp != "" {
 		args = append(args, "-cp", strings.Join(append(splitPath(o.cp), dir), string(os.PathListSeparator)))
 	}
@@ -876,6 +957,41 @@ func splitPath(p string) []string {
 		}
 	}
 	return out
+}
+
+func contains(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+// findMainInModule locates the unique main(String[]) class inside a module.
+func findMainInModule(l *compile.Loader, module string) (string, error) {
+	loc, ok := l.Modules[module]
+	if !ok {
+		return "", fmt.Errorf("module not found: %s", module)
+	}
+	var candidates []string
+	for _, name := range loc.Classes {
+		cf, err := l.Resolve(name)
+		if err != nil {
+			continue
+		}
+		if m := cf.Method("main", "([Ljava/lang/String;)V"); m != nil && m.AccessFlags&classfile.AccStatic != 0 {
+			candidates = append(candidates, name)
+		}
+	}
+	sort.Strings(candidates)
+	if len(candidates) == 1 {
+		return candidates[0], nil
+	}
+	if len(candidates) == 0 {
+		return "", fmt.Errorf("module %s has no main class; pass -m %s/<class>", module, module)
+	}
+	return "", fmt.Errorf("multiple main classes found in module %s (%s); pass -m %s/<class>", module, strings.Join(candidates, ", "), module)
 }
 
 // findMain scans the classpath for a class with a main(String[]) method.

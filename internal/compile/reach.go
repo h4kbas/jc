@@ -638,6 +638,20 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 	}
 
+	hookFormatterIntrinsic := func(sym string) {
+		if !strings.HasPrefix(sym, "jc_fmt") && !strings.HasPrefix(sym, "jc_jfmt") {
+			return
+		}
+		w.mustClass("java/util/Formatter")
+		w.mustClass("java/util/Formattable")
+		w.mustClass("java/lang/Appendable")
+		addImpls("formatTo", "(Ljava/util/Formatter;III)V")
+		addImpls("append", "(Ljava/lang/CharSequence;)Ljava/lang/Appendable;")
+		addImpls("append", "(Ljava/lang/CharSequence;II)Ljava/lang/Appendable;")
+		addImpls("append", "(C)Ljava/lang/Appendable;")
+		addImpls("toString", "()Ljava/lang/String;")
+	}
+
 	markConstantPlan := func(plan *constantBootstrapPlan) {
 		switch plan.Kind {
 		case "primitiveClass":
@@ -684,6 +698,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				hookSecurityIntrinsic(intr.Sym)
 				hookBeansIntrinsic(intr.Sym)
 				hookToolIntrinsic(intr.Sym)
+				hookFormatterIntrinsic(intr.Sym)
 				hookPlatformIntrinsic(intr.Sym)
 				if strings.HasPrefix(intr.Sym, "jc_reflect_") ||
 					strings.HasPrefix(intr.Sym, "jc_class_getAnnotation") ||
@@ -876,6 +891,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						hookSecurityIntrinsic(intr.Sym)
 						hookBeansIntrinsic(intr.Sym)
 						hookToolIntrinsic(intr.Sym)
+						hookFormatterIntrinsic(intr.Sym)
 						hookPlatformIntrinsic(intr.Sym)
 						if strings.HasPrefix(intr.Sym, "jc_reflect_") {
 							w.reflection = true
@@ -1469,6 +1485,12 @@ func (w *World) Reachable(entry *MethodInfo) error {
 					}
 					site, err := parseLambdaSite(mi.Owner.CF, in.Idx)
 					if err != nil {
+						if gsite, gerr := parseGenericIndySite(mi.Owner.CF, in.Idx); gerr == nil {
+							callee, lerr := w.lookupGenericIndyBootstrap(gsite)
+							if lerr == nil {
+								w.markGenericIndy(mi.Owner.CF, gsite, callee, add, addInit)
+							}
+						}
 						continue // reported when the method is lowered
 					}
 					if site.Factory.Return.Kind == classfile.Object {
@@ -1510,6 +1532,14 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							w.mustClass(owner)
 						}
 						switch {
+						case strings.HasPrefix(kind, "mdmod_"):
+							w.mustClass("java/lang/module/ModuleDescriptor$Modifier")
+						case strings.HasPrefix(kind, "mdreq_"):
+							w.mustClass("java/lang/module/ModuleDescriptor$Requires$Modifier")
+						case strings.HasPrefix(kind, "mdexp_"):
+							w.mustClass("java/lang/module/ModuleDescriptor$Exports$Modifier")
+						case strings.HasPrefix(kind, "mdopen_"):
+							w.mustClass("java/lang/module/ModuleDescriptor$Opens$Modifier")
 						case strings.HasPrefix(kind, "bigint_"):
 							w.mustClass("java/math/BigInteger")
 						case strings.HasPrefix(kind, "bigdec_"):

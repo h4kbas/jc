@@ -33,6 +33,7 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 	mod.AddType("%jc_serial_field = type { ptr, ptr, i32, i32 }")
 	mod.AddType("%jc_serial_class = type { ptr, i64, ptr, i32, i32 }")
 	mod.AddType("%jc_resource = type { ptr, ptr, i32, ptr }")
+	mod.AddType("%jc_class_module = type { ptr, i32, i32 }")
 	mod.AddType("%jc_proxy_method = type { ptr, ptr, ptr, i32, i32 }")
 	mod.AddType("%jc_annotation = type { ptr, ptr, ptr, i32, i32, i32, i32, ptr, i32, ptr, ptr }")
 	mod.AddType("%jc_anno_elem = type { ptr, ptr, i32, i32 }")
@@ -148,6 +149,7 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 		}
 	}
 	proxySym, proxyCount := w.EmitProxyTable(mod)
+	proxyCandSym, proxyCandCount := w.EmitProxyCandidates(mod)
 	if err := w.EmitAnnoBodies(mod); err != nil {
 		if w.collectErrors {
 			w.issues = append(w.issues, CompileIssue{Method: "annotations", Error: err.Error()})
@@ -164,6 +166,7 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 	}
 	serialSym, serialCount := w.EmitSerialTables(mod)
 	resSym, resCount := w.EmitResources(mod)
+	modMetaSym, modMetaCount, classModSym, classModCount := w.EmitModuleMeta(mod)
 
 	w.emitClassMeta(mod)
 	w.emitSwitchTables(mod)
@@ -174,8 +177,9 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 	runSym, runCount := w.emitRunEntries(mod)
 	// Program init interns constant strings, so emit the data afterwards.
 	w.emitDataStrings(mod)
-	w.emitMain(mod, runSym, runCount, reflectSym, reflectCount, jniSym, jniCount, serialSym, serialCount, resSym, resCount, proxySym, proxyCount,
-		annoSym, annoCount, annoTypeSym, annoTypeCount, annoRootSym, annoRootCount)
+	w.emitMain(mod, runSym, runCount, reflectSym, reflectCount, jniSym, jniCount, serialSym, serialCount, resSym, resCount, proxySym, proxyCount, proxyCandSym, proxyCandCount,
+		annoSym, annoCount, annoTypeSym, annoTypeCount, annoRootSym, annoRootCount,
+		modMetaSym, modMetaCount, classModSym, classModCount)
 	return mod, nil
 }
 
@@ -1207,10 +1211,14 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_zent_getComment", "i64", []string{"i64"}},
 		{"jc_zent_setExtra", "void", []string{"i64", "i64"}},
 		{"jc_zent_getExtra", "i64", []string{"i64"}},
+		{"jc_zent_getAttributes", "i64", []string{"i64"}},
+		{"jc_zent_getCertificates", "i64", []string{"i64"}},
+		{"jc_zent_getCodeSigners", "i64", []string{"i64"}},
 		{"jc_zipout_init", "void", []string{"i64", "i64"}},
 		{"jc_jarout_init", "void", []string{"i64", "i64", "i64"}},
 		{"jc_zipout_set_method", "void", []string{"i64", "i32"}},
 		{"jc_zipout_set_level", "void", []string{"i64", "i32"}},
+		{"jc_zipout_setComment", "void", []string{"i64", "i64"}},
 		{"jc_zipout_putNextEntry", "void", []string{"i64", "i64"}},
 		{"jc_jarout_putNextEntry", "void", []string{"i64", "i64"}},
 		{"jc_zipout_write1", "void", []string{"i64", "i32"}},
@@ -1233,8 +1241,17 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_jarin_getManifest", "i64", []string{"i64"}},
 		{"jc_zipfile_init", "void", []string{"i64", "i64"}},
 		{"jc_jarfile_init", "void", []string{"i64", "i64"}},
+		{"jc_zipfile_init_name_cs", "void", []string{"i64", "i64", "i64"}},
+		{"jc_jarfile_init_name_cs", "void", []string{"i64", "i64", "i64"}},
+		{"jc_jarfile_init_name_flag", "void", []string{"i64", "i64", "i32"}},
 		{"jc_zipfile_init_file", "void", []string{"i64", "i64"}},
 		{"jc_jarfile_init_file", "void", []string{"i64", "i64"}},
+		{"jc_zipfile_init_file_mode", "void", []string{"i64", "i64", "i32"}},
+		{"jc_zipfile_init_file_mode_cs", "void", []string{"i64", "i64", "i32", "i64"}},
+		{"jc_zipfile_init_file_cs", "void", []string{"i64", "i64", "i64"}},
+		{"jc_jarfile_init_file_flag", "void", []string{"i64", "i64", "i32"}},
+		{"jc_jarfile_init_file_flag_mode", "void", []string{"i64", "i64", "i32", "i32"}},
+		{"jc_zipfile_getComment", "i64", []string{"i64"}},
 		{"jc_zipfile_size", "i32", []string{"i64"}},
 		{"jc_zipfile_getName", "i64", []string{"i64"}},
 		{"jc_zipfile_getEntry", "i64", []string{"i64", "i64"}},
@@ -1249,6 +1266,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_jattrs_init_cap", "void", []string{"i64", "i32"}},
 		{"jc_jattrs_init_copy", "void", []string{"i64", "i64"}},
 		{"jc_jattrs_getValue", "i64", []string{"i64", "i64"}},
+		{"jc_jattrs_getValue_str", "i64", []string{"i64", "i64"}},
 		{"jc_jattrs_get", "i64", []string{"i64", "i64"}},
 		{"jc_jattrs_put", "i64", []string{"i64", "i64", "i64"}},
 		{"jc_jattrs_putValue", "i64", []string{"i64", "i64", "i64"}},
@@ -1258,6 +1276,14 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_jattrs_isEmpty", "i32", []string{"i64"}},
 		{"jc_jattrs_clear", "void", []string{"i64"}},
 		{"jc_jattrs_toString", "i64", []string{"i64"}},
+		{"jc_jattrs_containsValue", "i32", []string{"i64", "i64"}},
+		{"jc_jattrs_putAll", "void", []string{"i64", "i64"}},
+		{"jc_jattrs_keySet", "i64", []string{"i64"}},
+		{"jc_jattrs_values", "i64", []string{"i64"}},
+		{"jc_jattrs_entrySet", "i64", []string{"i64"}},
+		{"jc_jattrs_equals", "i32", []string{"i64", "i64"}},
+		{"jc_jattrs_hashCode", "i32", []string{"i64"}},
+		{"jc_jattrs_clone", "i64", []string{"i64"}},
 		{"jc_jattr_name_init", "void", []string{"i64", "i64"}},
 		{"jc_jattr_name_toString", "i64", []string{"i64"}},
 		{"jc_jattr_name_equals", "i32", []string{"i64", "i64"}},
@@ -1273,6 +1299,8 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_manifest_getAttributes", "i64", []string{"i64", "i64"}},
 		{"jc_manifest_write", "void", []string{"i64", "i64"}},
 		{"jc_manifest_clone", "i64", []string{"i64"}},
+		{"jc_manifest_equals", "i32", []string{"i64", "i64"}},
+		{"jc_manifest_hashCode", "i32", []string{"i64"}},
 		{"jc_crc32_init", "void", []string{"i64"}},
 		{"jc_crc32_update1", "void", []string{"i64", "i32"}},
 		{"jc_crc32_update_arr", "void", []string{"i64", "i64", "i32", "i32"}},
@@ -2055,11 +2083,12 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_type_hashCode", "i32", []string{"i64"}},
 
 		{"jc_register_proxy_methods", "void", []string{"ptr", "i32"}},
+		{"jc_register_proxy_candidates", "void", []string{"ptr", "i32"}},
 		{"jc_proxy_new", "i64", []string{"i64"}},
 		{"jc_proxy_new_instance", "i64", []string{"i64", "i64", "i64"}},
 		{"jc_proxy_get_handler", "i64", []string{"i64"}},
 		{"jc_proxy_is_proxy", "i32", []string{"i64"}},
-		{"jc_proxy_method_at", "i64", []string{"i32"}},
+		{"jc_proxy_method_at", "i64", []string{"i64", "i32"}},
 
 		{"jc_monitor_tryenter", "i32", []string{"i64"}},
 		{"jc_monitor_owned_by_current", "i32", []string{"i64"}},
@@ -2658,6 +2687,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_latch_getCount", "i64", []string{"i64"}},
 
 		{"jc_register_resources", "void", []string{"ptr", "i32"}},
+		{"jc_register_modules", "void", []string{"ptr", "i32", "ptr", "i32"}},
 		{"jc_resource_exists", "i32", []string{"i64"}},
 		{"jc_resource_bytes", "i64", []string{"i64"}},
 		{"jc_resource_stream", "i64", []string{"i64"}},
@@ -2816,6 +2846,129 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_urlclassloader_newInstance_parent", "i64", []string{"i64", "i64"}},
 		{"jc_service_load", "i64", []string{"i64"}},
 		{"jc_service_load_loader", "i64", []string{"i64", "i64"}},
+		{"jc_service_load_layer", "i64", []string{"i64", "i64"}},
+		{"jc_service_load_layer_loader", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_service_load_caller", "i64", []string{"i64", "ptr"}},
+		{"jc_service_load_loader_caller", "i64", []string{"i64", "i64", "ptr"}},
+		{"jc_service_load_layer_caller", "i64", []string{"i64", "i64", "ptr"}},
+		{"jc_service_load_layer_loader_caller", "i64", []string{"i64", "i64", "i64", "ptr"}},
+		{"jc_service_findFirst", "i64", []string{"i64"}},
+		{"jc_service_reload", "void", []string{"i64"}},
+		{"jc_class_getModule", "i64", []string{"i64"}},
+		{"jc_module_isNamed", "i32", []string{"i64"}},
+		{"jc_module_getName", "i64", []string{"i64"}},
+		{"jc_module_getClassLoader", "i64", []string{"i64"}},
+		{"jc_module_getDescriptor", "i64", []string{"i64"}},
+		{"jc_module_getLayer", "i64", []string{"i64"}},
+		{"jc_module_canRead", "i32", []string{"i64", "i64"}},
+		{"jc_module_canUse", "i32", []string{"i64", "i64"}},
+		{"jc_module_isExported1", "i32", []string{"i64", "i64"}},
+		{"jc_module_isExported2", "i32", []string{"i64", "i64", "i64"}},
+		{"jc_module_isOpen1", "i32", []string{"i64", "i64"}},
+		{"jc_module_isOpen2", "i32", []string{"i64", "i64", "i64"}},
+		{"jc_module_getPackages", "i64", []string{"i64"}},
+		{"jc_module_getResourceAsStream", "i64", []string{"i64", "i64"}},
+		{"jc_module_toString", "i64", []string{"i64"}},
+		{"jc_module_equals", "i32", []string{"i64", "i64"}},
+		{"jc_module_hashCode", "i32", []string{"i64"}},
+		{"jc_module_addReads", "i64", []string{"i64", "i64"}},
+		{"jc_module_addExports", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_module_addOpens", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_module_addUses", "i64", []string{"i64", "i64"}},
+		{"jc_md_name", "i64", []string{"i64"}},
+		{"jc_md_modifiers", "i64", []string{"i64"}},
+		{"jc_md_isOpen", "i32", []string{"i64"}},
+		{"jc_md_isAutomatic", "i32", []string{"i64"}},
+		{"jc_md_requires", "i64", []string{"i64"}},
+		{"jc_md_exports", "i64", []string{"i64"}},
+		{"jc_md_opens", "i64", []string{"i64"}},
+		{"jc_md_uses", "i64", []string{"i64"}},
+		{"jc_md_provides", "i64", []string{"i64"}},
+		{"jc_md_version", "i64", []string{"i64"}},
+		{"jc_md_rawVersion", "i64", []string{"i64"}},
+		{"jc_md_mainClass", "i64", []string{"i64"}},
+		{"jc_md_packages", "i64", []string{"i64"}},
+		{"jc_md_toNameAndVersion", "i64", []string{"i64"}},
+		{"jc_md_toString", "i64", []string{"i64"}},
+		{"jc_md_equals", "i32", []string{"i64", "i64"}},
+		{"jc_md_hashCode", "i32", []string{"i64"}},
+		{"jc_md_compareTo", "i32", []string{"i64", "i64"}},
+		{"jc_mdr_name", "i64", []string{"i64"}},
+		{"jc_mdr_modifiers", "i64", []string{"i64"}},
+		{"jc_mdr_compiledVersion", "i64", []string{"i64"}},
+		{"jc_mdr_rawCompiledVersion", "i64", []string{"i64"}},
+		{"jc_mdr_toString", "i64", []string{"i64"}},
+		{"jc_mdr_equals", "i32", []string{"i64", "i64"}},
+		{"jc_mdr_hashCode", "i32", []string{"i64"}},
+		{"jc_mdr_compareTo", "i32", []string{"i64", "i64"}},
+		{"jc_mde_source", "i64", []string{"i64"}},
+		{"jc_mde_targets", "i64", []string{"i64"}},
+		{"jc_mde_isQualified", "i32", []string{"i64"}},
+		{"jc_mde_modifiers", "i64", []string{"i64"}},
+		{"jc_mde_toString", "i64", []string{"i64"}},
+		{"jc_mde_equals", "i32", []string{"i64", "i64"}},
+		{"jc_mde_hashCode", "i32", []string{"i64"}},
+		{"jc_mde_compareTo", "i32", []string{"i64", "i64"}},
+		{"jc_mdo_source", "i64", []string{"i64"}},
+		{"jc_mdo_targets", "i64", []string{"i64"}},
+		{"jc_mdo_isQualified", "i32", []string{"i64"}},
+		{"jc_mdo_modifiers", "i64", []string{"i64"}},
+		{"jc_mdo_toString", "i64", []string{"i64"}},
+		{"jc_mdo_equals", "i32", []string{"i64", "i64"}},
+		{"jc_mdo_hashCode", "i32", []string{"i64"}},
+		{"jc_mdo_compareTo", "i32", []string{"i64", "i64"}},
+		{"jc_mdp_service", "i64", []string{"i64"}},
+		{"jc_mdp_providers", "i64", []string{"i64"}},
+		{"jc_mdp_toString", "i64", []string{"i64"}},
+		{"jc_mdp_equals", "i32", []string{"i64", "i64"}},
+		{"jc_mdp_hashCode", "i32", []string{"i64"}},
+		{"jc_mdp_compareTo", "i32", []string{"i64", "i64"}},
+		{"jc_mdver_parse", "i64", []string{"i64"}},
+		{"jc_mdver_toString", "i64", []string{"i64"}},
+		{"jc_mdver_equals", "i32", []string{"i64", "i64"}},
+		{"jc_mdver_hashCode", "i32", []string{"i64"}},
+		{"jc_mdver_compareTo", "i32", []string{"i64", "i64"}},
+		{"jc_module_mod_enum", "i64", []string{"i32", "i32"}},
+		{"jc_layer_boot", "i64", nil},
+		{"jc_layer_empty", "i64", nil},
+		{"jc_layer_configuration", "i64", []string{"i64"}},
+		{"jc_layer_parents", "i64", []string{"i64"}},
+		{"jc_layer_modules", "i64", []string{"i64"}},
+		{"jc_layer_findModule", "i64", []string{"i64", "i64"}},
+		{"jc_layer_findLoader", "i64", []string{"i64", "i64"}},
+		{"jc_layer_toString", "i64", []string{"i64"}},
+		{"jc_layer_define_one", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_layer_define_many", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_layer_define_one_static", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_layer_define_many_static", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_layer_controller_layer", "i64", []string{"i64"}},
+		{"jc_layer_controller_addReads", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_layer_controller_addExports", "i64", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_layer_controller_addOpens", "i64", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_config_empty", "i64", nil},
+		{"jc_config_resolve3", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_config_resolve4", "i64", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_config_resolve_and_bind3", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_config_resolve_and_bind4", "i64", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_config_parents", "i64", []string{"i64"}},
+		{"jc_config_modules", "i64", []string{"i64"}},
+		{"jc_config_findModule", "i64", []string{"i64", "i64"}},
+		{"jc_config_toString", "i64", []string{"i64"}},
+		{"jc_rm_configuration", "i64", []string{"i64"}},
+		{"jc_rm_reference", "i64", []string{"i64"}},
+		{"jc_rm_name", "i64", []string{"i64"}},
+		{"jc_rm_reads", "i64", []string{"i64"}},
+		{"jc_rm_toString", "i64", []string{"i64"}},
+		{"jc_rm_equals", "i32", []string{"i64", "i64"}},
+		{"jc_rm_hashCode", "i32", []string{"i64"}},
+		{"jc_mref_descriptor", "i64", []string{"i64"}},
+		{"jc_mref_location", "i64", []string{"i64"}},
+		{"jc_mref_toString", "i64", []string{"i64"}},
+		{"jc_mf_ofSystem", "i64", nil},
+		{"jc_mf_of", "i64", []string{"i64"}},
+		{"jc_mf_compose", "i64", []string{"i64"}},
+		{"jc_mf_find", "i64", []string{"i64", "i64"}},
+		{"jc_mf_findAll", "i64", []string{"i64"}},
 		{"jc_service_iterator", "i64", []string{"i64"}},
 		{"jc_service_stream", "i64", []string{"i64"}},
 		{"jc_props_init", "void", []string{"i64"}},
@@ -3466,6 +3619,30 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_str_getbytes_charset", "i64", []string{"i64", "i64"}},
 		{"jc_format", "i64", []string{"i64", "i64"}},
 		{"jc_format_locale", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_jfmt_init", "void", []string{"i64"}},
+		{"jc_jfmt_init_out", "void", []string{"i64", "i64"}},
+		{"jc_jfmt_init_locale", "void", []string{"i64", "i64"}},
+		{"jc_jfmt_init_out_locale", "void", []string{"i64", "i64", "i64"}},
+		{"jc_jfmt_init_file", "void", []string{"i64", "i64"}},
+		{"jc_jfmt_init_file_name", "void", []string{"i64", "i64", "i64"}},
+		{"jc_jfmt_init_file_name_locale", "void", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_jfmt_init_file_obj", "void", []string{"i64", "i64"}},
+		{"jc_jfmt_init_file_obj_name", "void", []string{"i64", "i64", "i64"}},
+		{"jc_jfmt_init_file_obj_name_locale", "void", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_jfmt_init_file_cs_locale", "void", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_jfmt_init_file_obj_cs_locale", "void", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_jfmt_init_stream", "void", []string{"i64", "i64"}},
+		{"jc_jfmt_init_stream_name", "void", []string{"i64", "i64", "i64"}},
+		{"jc_jfmt_init_stream_name_locale", "void", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_jfmt_init_stream_cs_locale", "void", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_jfmt_locale", "i64", []string{"i64"}},
+		{"jc_jfmt_out", "i64", []string{"i64"}},
+		{"jc_jfmt_toString", "i64", []string{"i64"}},
+		{"jc_jfmt_ioException", "i64", []string{"i64"}},
+		{"jc_jfmt_flush", "void", []string{"i64"}},
+		{"jc_jfmt_close", "void", []string{"i64"}},
+		{"jc_jfmt_format", "void", []string{"i64", "i64", "i64"}},
+		{"jc_jfmt_format_locale", "void", []string{"i64", "i64", "i64", "i64"}},
 		{"jc_system_getProperty", "i64", []string{"i64"}},
 		{"jc_system_getPropertyOr", "i64", []string{"i64", "i64"}},
 		{"jc_system_setProperty", "i64", []string{"i64", "i64"}},
@@ -5854,7 +6031,7 @@ func (w *World) emitClassInits(m *llvm.Module) {
 	}
 }
 
-func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym string, reflectCount int, jniSym string, jniCount int, serialSym string, serialCount int, resSym string, resCount int, proxySym string, proxyCount int, annoSym string, annoCount int, annoTypeSym string, annoTypeCount int, annoRootSym string, annoRootCount int) {
+func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym string, reflectCount int, jniSym string, jniCount int, serialSym string, serialCount int, resSym string, resCount int, proxySym string, proxyCount int, proxyCandSym string, proxyCandCount int, annoSym string, annoCount int, annoTypeSym string, annoTypeCount int, annoRootSym string, annoRootCount int, modMetaSym string, modMetaCount int, classModSym string, classModCount int) {
 	main := w.MainClassInfo
 	if main == nil || main.CF == nil {
 		return
@@ -5883,9 +6060,19 @@ func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym
 		b.CallVoid("@jc_register_resources", llvm.Arg{Type: "ptr", Val: resSym},
 			llvm.Arg{Type: "i32", Val: fmt.Sprint(resCount)})
 	}
+	if modMetaCount > 0 {
+		b.CallVoid("@jc_register_modules", llvm.Arg{Type: "ptr", Val: modMetaSym},
+			llvm.Arg{Type: "i32", Val: fmt.Sprint(modMetaCount)},
+			llvm.Arg{Type: "ptr", Val: classModSym},
+			llvm.Arg{Type: "i32", Val: fmt.Sprint(classModCount)})
+	}
 	if proxyCount > 0 {
 		b.CallVoid("@jc_register_proxy_methods", llvm.Arg{Type: "ptr", Val: proxySym},
 			llvm.Arg{Type: "i32", Val: fmt.Sprint(proxyCount)})
+	}
+	if proxyCandCount > 0 {
+		b.CallVoid("@jc_register_proxy_candidates", llvm.Arg{Type: "ptr", Val: proxyCandSym},
+			llvm.Arg{Type: "i32", Val: fmt.Sprint(proxyCandCount)})
 	}
 	if annoCount > 0 {
 		b.CallVoid("@jc_register_annotations", llvm.Arg{Type: "ptr", Val: annoSym},

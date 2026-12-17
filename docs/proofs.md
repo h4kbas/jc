@@ -260,6 +260,21 @@ through a static method handle. `internal/classfile` tests parse major versions
 45 through 69, preview minor `0xFFFF`, and reject versions outside the range or
 invalid minor versions for major 56+.
 
+## Generic bridges, signatures and MethodHandle call sites (W1)
+
+`TestInvokeDynamicBootstrapLinkage` builds class files whose `invokedynamic`
+bootstrap methods are ordinary static Java methods returning
+`ConstantCallSite`, `MutableCallSite` and a varargs `Object...` collector, and
+compares bootstrap arguments, lookup class, call-site name/type, target
+replacement through `setTarget`, and invocation results with HotSpot.
+`TestGenericBridgeAndSignatureReflection` compares generic interface/covariant
+bridge dispatch, reflective bridge return types and `Method.getGenericReturnType`
+/`getGenericParameterTypes`, `MethodHandles.Lookup.findVirtual` on both the
+bridge and specialized descriptors, and generic `Proxy` bridge handler method
+metadata with HotSpot. Proxy method metadata now resolves covariant generic
+overrides the same way `Class.getMethod` does, while identical descriptors from
+diamond interface hierarchies remain deduplicated.
+
 ## Collections, text and time-adjacent APIs (W4)
 
 ```
@@ -642,6 +657,34 @@ loads a class through a custom loader, exercises its vtables/itables and
 repeated reflection lookups, drops the loader, verifies WeakReferences clear,
 checks unloaded counts and Metaspace usage decrease, and reloads the class with
 fresh statics and metadata.
+
+## JPMS modules and layers (W1)
+
+`classfile.Parse` decodes the Module attribute (name, flags, version, requires,
+exports, opens, uses and provides), ModulePackages and ModuleMainClass.
+`--module-path` entries are scanned as modular jars, exploded modules,
+directories of modules or automatic modules (manifest Automatic-Module-Name or
+filename-derived); inputs with `module-info.class` and `module-info.java`
+sources are detected automatically, and `-m` selects the main module/class.
+Resolution follows `requires` (including `requires transitive` readability and
+optional `requires static`), uses `--add-modules` roots, and keeps unresolved
+module-path metadata available to `ModuleFinder` for custom layers.
+
+The resolved descriptors and class-to-module bindings are emitted as compact
+metadata. `ModuleLayer.boot()` contains the resolved modules (plus `java.base`
+and JDK modules used by the program), `ModuleLayer.empty()` is empty, and
+`Configuration.resolve`/`defineModulesWithOneLoader` build custom layers over
+the compiled metadata. `Module`, `ModuleDescriptor` members, layers,
+configurations, resolved modules, references and finders are implemented in
+`runtime/jc_module.c`. `ServiceLoader` merges classpath `META-INF/services`
+providers with module `provides` declarations, enforces the calling module's
+`uses` declarations (throwing `ServiceConfigurationError` when missing), and
+provides layer-aware `load`, `findFirst` and `reload`. Qualified descriptor
+`Exports`/`Opens` render targets as bracketed sets. `TestModuleSystem`,
+`TestModuleSourceAndAutomaticModule`, `TestModuleCustomLayer`,
+`TestModuleServiceLoaderCallerUses` and `TestModuleDescriptorQualifiedTargets`
+compare module resolution, descriptors, layer behavior and service discovery
+against HotSpot.
 
 ## java.util.concurrent subset (W2 follow-up)
 
@@ -2569,6 +2612,35 @@ gssname=alice@EXAMPLE.COM:1.2.840.113554.1.2.1.1:false:36:alice@EXAMPLE.COM
 oid=1.2.840.113554.1.2.2:11:true
 ```
 
+## Truststore and security data bundle (#173)
+
+`scripts/gen-data-bundle.sh` regenerates the locale/currency/tzdb headers and
+`runtime/jc_securitydata.h` from JDK 21: `conf/security/java.security`,
+`conf/security/java.policy`, `lib/security/default.policy`, the limited and
+unlimited crypto policy files, and the default `lib/security/cacerts` PKCS#12
+truststore (117 trusted roots). `Security.getProperty`/`setProperty` and the
+provider list are backed by the embedded `java.security`; the data files are
+also available through `ClassLoader.getSystemResourceAsStream` at their
+JDK-style paths. `javax.net.ssl.TrustManagerFactory` initializes from an
+explicit `KeyStore` or, on `init((KeyStore) null)`, from the embedded cacerts
+store; `X509TrustManager.getAcceptedIssuers` returns all parsed roots and
+`checkServerTrusted` validates chain signatures, validity and trust anchors.
+
+```sh
+$ ./build/jc build -cp classes -o sd testdata/corpus/SecurityData.java && ./sd
+prov=SUN|SunJCE|XMLDSig
+config=pkcs12|pkcs12|PKIX|PKIX
+tls=true
+set=42
+tmf=1|true|PKIX|true|true
+```
+
+`TestCorpus/SecurityData` diffs this against HotSpot, and
+`TestSecurityDataBundle` checks the embedded file sizes, built-in resource and
+`jrt:` URL access, embedded cacerts loading (117 certificate entries), custom
+truststore acceptance, default truststore rejection of an untrusted certificate,
+and unknown-algorithm errors.
+
 ## Java compiler and annotation processing
 
 `testdata/corpus/JavaCompilerTools.java` compares the `java.compiler`
@@ -2695,3 +2767,18 @@ v0=true:true:5:[]:VirtualThreads:system
 seq=v-3,v-4
 ...
 ```
+
+## Complete Formatter surface (W4)
+
+`testdata/corpus/FormatterFull.java` is the differential gate for the full
+`java.util.Formatter`/`String.format` surface against HotSpot. It exercises
+all general, integral, floating and date/time conversion categories, explicit
+and relative argument indexes, width/precision/flags, negative two's-complement
+byte/short/int/long hex/octal, BigInteger decimal/hex/octal plus grouping,
+BigDecimal rounding and scale, NaN/Infinity/negative zero, hex floats with
+precision padding and rounding, `Formattable`/`FormattableFlags` callbacks,
+the format exception hierarchy, `Date`/`Calendar`/`long` and `java.time`
+temporal `%t` arguments, locale-aware CLDR digits/separators/month/weekday
+names (`de_DE`, `fr_FR`, `ar_SA`, `tr_TR`, ROOT and null locale), and
+`Formatter` appendable/file destinations with `out`/`locale`/`flush`/`close`
+and closed-state errors.

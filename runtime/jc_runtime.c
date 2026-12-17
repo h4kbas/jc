@@ -1023,6 +1023,10 @@ static int builtin_implements(jc_class *k, jc_class *iface) {
   }
   if (strcmp(c, "jc/CookieStoreImpl") == 0 && strcmp(i, "java/net/CookieStore") == 0) return 1;
   if (strcmp(c, "jc/CookiePolicyImpl") == 0 && strcmp(i, "java/net/CookiePolicy") == 0) return 1;
+  if (strcmp(c, "jc/PkixTrustManager") == 0) {
+    return strcmp(i, "javax/net/ssl/X509TrustManager") == 0 ||
+           strcmp(i, "javax/net/ssl/TrustManager") == 0;
+  }
   if (strcmp(c, "java/lang/String") == 0) return seq || cmpable;
   if (strcmp(c, "java/nio/CharBuffer") == 0) {
     return seq || cmpable || strcmp(i, "java/lang/Appendable") == 0;
@@ -1709,6 +1713,18 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
   if (strcmp(in, "java/lang/Object") == 0) {
     if (strcmp(name, "equals") == 0 && strstr(k->name, "Principal")) return (void *)w_principal_equals;
     if (strcmp(name, "hashCode") == 0 && strstr(k->name, "Principal")) return (void *)w_principal_hashCode;
+  }
+  if (strcmp(k->name, "jc/PkixTrustManager") == 0 &&
+      strcmp(in, "javax/net/ssl/X509TrustManager") == 0) {
+    if (strcmp(name, "getAcceptedIssuers") == 0 &&
+        strcmp(desc, "()[Ljava/security/cert/X509Certificate;") == 0)
+      return (void *)jc_tm_getAcceptedIssuers;
+    if (strcmp(name, "checkServerTrusted") == 0 &&
+        strcmp(desc, "([Ljava/security/cert/X509Certificate;Ljava/lang/String;)V") == 0)
+      return (void *)jc_tm_checkServerTrusted;
+    if (strcmp(name, "checkClientTrusted") == 0 &&
+        strcmp(desc, "([Ljava/security/cert/X509Certificate;Ljava/lang/String;)V") == 0)
+      return (void *)jc_tm_checkClientTrusted;
   }
   if (strcmp(in, "java/lang/Iterable") == 0 && strcmp(name, "iterator") == 0)
     return (void *)w_iterable_iterator;
@@ -4757,6 +4773,9 @@ int32_t jc_obj_hashCode(int64_t o) {
     if (class_hierarchy_has(obj->klass, "java/text/ParsePosition")) return jc_parsepos_hashCode(o);
     if (class_hierarchy_has(obj->klass, "java/text/FieldPosition")) return jc_fieldpos_hashCode(o);
     if (class_hierarchy_has(obj->klass, "java/text/AttributedCharacterIterator$Attribute")) return jc_attr_hashCode(o);
+    if (strcmp(obj->klass->name, "java/util/jar/Attributes$Name") == 0) return jc_jattr_name_hashCode(o);
+    if (strcmp(obj->klass->name, "java/util/jar/Attributes") == 0) return jc_jattrs_hashCode(o);
+    if (strcmp(obj->klass->name, "java/util/jar/Manifest") == 0) return jc_manifest_hashCode(o);
     if (strcmp(obj->klass->name, "javax/management/ObjectName") == 0) return jc_jmx_objname_hashCode(o);
   }
   return (int32_t)((uint64_t)o >> 4);
@@ -4796,6 +4815,12 @@ int32_t jc_obj_equals(int64_t a, int64_t b) {
       return class_hierarchy_has(y->klass, "java/text/FieldPosition") ? jc_fieldpos_equals(a, b) : 0;
     if (class_hierarchy_has(x->klass, "java/text/AttributedCharacterIterator$Attribute"))
       return class_hierarchy_has(y->klass, "java/text/AttributedCharacterIterator$Attribute") ? jc_attr_equals(a, b) : 0;
+    if (strcmp(x->klass->name, "java/util/jar/Attributes$Name") == 0)
+      return strcmp(y->klass->name, "java/util/jar/Attributes$Name") == 0 ? jc_jattr_name_equals(a, b) : 0;
+    if (strcmp(x->klass->name, "java/util/jar/Attributes") == 0)
+      return jc_jattrs_equals(a, b);
+    if (strcmp(x->klass->name, "java/util/jar/Manifest") == 0)
+      return jc_manifest_equals(a, b);
     if (strcmp(x->klass->name, "javax/management/ObjectName") == 0) return jc_jmx_objname_equals(a, b);
   }
   return 0;
@@ -5102,6 +5127,17 @@ int64_t jc_obj_toString(int64_t o) {
   if (strcmp(obj->klass->name, "java/util/logging/Logger") == 0) return jc_logger_toString(o);
   if (strcmp(obj->klass->name, "java/io/StringWriter") == 0) return jc_writer_to_string_of(o);
   if (strncmp(obj->klass->name, "jc/Anno$", 8) == 0) return jc_anno_toString(o);
+  if (strcmp(obj->klass->name, "java/lang/Module") == 0) return jc_module_toString(o);
+  if (strcmp(obj->klass->name, "java/lang/ModuleLayer") == 0) return jc_layer_toString(o);
+  if (strcmp(obj->klass->name, "java/lang/module/ModuleDescriptor") == 0) return jc_md_toString(o);
+  if (strcmp(obj->klass->name, "java/lang/module/ModuleDescriptor$Requires") == 0) return jc_mdr_toString(o);
+  if (strcmp(obj->klass->name, "java/lang/module/ModuleDescriptor$Exports") == 0) return jc_mde_toString(o);
+  if (strcmp(obj->klass->name, "java/lang/module/ModuleDescriptor$Opens") == 0) return jc_mdo_toString(o);
+  if (strcmp(obj->klass->name, "java/lang/module/ModuleDescriptor$Provides") == 0) return jc_mdp_toString(o);
+  if (strcmp(obj->klass->name, "java/lang/module/ModuleDescriptor$Version") == 0) return jc_mdver_toString(o);
+  if (strcmp(obj->klass->name, "java/lang/module/Configuration") == 0) return jc_config_toString(o);
+  if (strcmp(obj->klass->name, "java/lang/module/ResolvedModule") == 0) return jc_rm_toString(o);
+  if (strcmp(obj->klass->name, "java/lang/module/ModuleReference") == 0) return jc_mref_toString(o);
   if (strcmp(obj->klass->name, "java/lang/reflect/RecordComponent") == 0)
     return jc_reflect_record_component_toString(o);
   if (strcmp(obj->klass->name, "java/lang/reflect/Parameter") == 0)
@@ -5605,6 +5641,12 @@ static int32_t key_equals(int64_t a, int64_t b) {
       return class_hierarchy_has(y->klass, "java/text/FieldPosition") ? jc_fieldpos_equals(a, b) : 0;
     if (class_hierarchy_has(x->klass, "java/text/AttributedCharacterIterator$Attribute"))
       return class_hierarchy_has(y->klass, "java/text/AttributedCharacterIterator$Attribute") ? jc_attr_equals(a, b) : 0;
+    if (strcmp(x->klass->name, "java/util/jar/Attributes$Name") == 0)
+      return strcmp(y->klass->name, "java/util/jar/Attributes$Name") == 0 ? jc_jattr_name_equals(a, b) : 0;
+    if (strcmp(x->klass->name, "java/util/jar/Attributes") == 0)
+      return jc_jattrs_equals(a, b);
+    if (strcmp(x->klass->name, "java/util/jar/Manifest") == 0)
+      return jc_manifest_equals(a, b);
     if (strcmp(x->klass->name, "javax/management/ObjectName") == 0) return jc_jmx_objname_equals(a, b);
   }
   return 0;
@@ -5624,6 +5666,12 @@ static uint32_t map_hash(int64_t k) {
       h = (uint32_t)jc_box_hashCode(k);
     } else if (o->klass && o->klass->name && strcmp(o->klass->name, "javax/management/ObjectName") == 0) {
       h = (uint32_t)jc_jmx_objname_hashCode(k);
+    } else if (o->klass && o->klass->name && strcmp(o->klass->name, "java/util/jar/Attributes$Name") == 0) {
+      h = (uint32_t)jc_jattr_name_hashCode(k);
+    } else if (o->klass && o->klass->name && strcmp(o->klass->name, "java/util/jar/Attributes") == 0) {
+      h = (uint32_t)jc_jattrs_hashCode(k);
+    } else if (o->klass && o->klass->name && strcmp(o->klass->name, "java/util/jar/Manifest") == 0) {
+      h = (uint32_t)jc_manifest_hashCode(k);
     } else {
       h = (uint32_t)((uint64_t)k >> 4);
     }

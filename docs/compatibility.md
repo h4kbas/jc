@@ -105,6 +105,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/ProxyBasics.java` | 5 classes | Java 8 | exact stdout | `Proxy.newProxyInstance`, `InvocationHandler`, argument boxing, `isProxyClass`, `getInvocationHandler` |
 | `testdata/corpus/SecurityCrypto.java` | 1 class + fixture cert/keystores | Java 8 | exact stdout | JCA digests, MAC, AES/RSA/EC ciphers and signatures, JKS/PKCS#12 keystores, X.509 certificates and providers |
 | `testdata/corpus/SecurityRuntime.java` | 10 classes | Java 8 | exact stdout | permissions/collections, ProtectionDomain/CodeSource, Policy/AccessController/doPrivileged, Subject/callbacks, LoginContext, SASL, Kerberos and GSS surface |
+| `testdata/corpus/SecurityData.java` | 1 class | Java 8 | exact stdout | bundled `java.security` properties, `Security.getProperty`/`setProperty`, default `cacerts` `TrustManagerFactory` trust anchors |
 | `testdata/corpus/AnnotationBasics.java` | 6 classes | Java 8 | exact stdout | `@Retention(RUNTIME)` annotations on class/method/field, defaults, `annotationType()` |
 | `testdata/corpus/AnnotationAdvanced.java` | 14 classes | Java 8 | exact stdout | repeatable containers, retention metadata, arrays/nested values, `TYPE_USE`, `AnnotatedType`/generic type reflection |
 | `testdata/corpus/SealedPatterns.java` | 7 classes | Java 17 | exact stdout | sealed interfaces/classes, `PermittedSubclasses`, `Class.isSealed`/`getPermittedSubclasses`, `instanceof` patterns |
@@ -215,8 +216,15 @@ Runtime classes:
   during collection (`System.gc`/`System.runFinalization`); `super.finalize()`
   is a no-op. Soft references are cleared like weak references.
 - `java.lang.String.format` and the `PrintStream`/`PrintWriter` `print`/
-  `println`/`printf`/`format` family (`%s %d %i %x %X %o %c %b %f %e %g %n`
-  with width, flags, precision and HALF_UP rounding)
+  `println`/`printf`/`format` family, backed by the complete
+  `java.util.Formatter` engine: general (`b/B h/H s/S c/C n %`), integral
+  (`d/i o x/X` with per-type negative two's complement and BigInteger),
+  floating (`f/e/E/g/G/a/A` with HALF_UP rounding, BigDecimal, NaN/Infinity and
+  hex floats), `%t`/`%T` date/time suffixes over `Date`/`Calendar`/long and
+  `java.time` values, explicit/relative argument indexes, flags, width and
+  precision, `Formatter` constructors/destinations/`out`/`locale`/`flush`/
+  `close`/`ioException`, `Formattable`/`FormattableFlags`, locale-aware
+  digits/decimal/grouping/date names, and the `IllegalFormatException` family
 - Binary streams: `ByteArrayOutputStream` (write/toByteArray/size/reset/
   toString/writeTo), `ByteArrayInputStream`, `DataOutputStream`/
   `DataInputStream` (all primitives, `writeUTF`/`readUTF`, `readFully`,
@@ -391,8 +399,8 @@ Runtime classes:
   AttributedCharacterIterator), `ParsePosition`, `FieldPosition`,
   `ParseException`, `AttributedString`/`AttributedCharacterIterator`/
   `CharacterIterator`, `Format.Field` and the field constant classes, plus
-  `Formatter` `%t` conversions (`%tY %ty %tm %td %tH %tM %tS %tL %tF %tT %tR
-  %tD %ta %tA %ts`)
+  complete `Formatter` `%t`/`%T` date/time conversions (`H I k l M S L N p z Z
+  s Q B b h A a C Y y j m d e R T r D F c`) with localized digits and names
 - Reflection types: `Method`/`Constructor.getParameterTypes`/`getParameterCount`,
   `getReturnType`, `Field.getType`, primitive `Class` objects (`int.class`,
   `Integer.TYPE`, `isPrimitive`), `Class.getComponentType` and
@@ -694,6 +702,23 @@ Runtime classes:
   (`load` from a stream, `getProperty`, `setProperty`, `stringPropertyNames`,
   `size`, `isEmpty`, `containsKey`, `get`, `put`, `clear`, contructor with
   defaults); `java.util.ServiceLoader.load` with `META-INF/services` discovery
+- JPMS modules: `module-info.class` parsing (module name/flags/version,
+  `requires` with transitive/static flags, qualified and unqualified `exports`
+  and `opens`, `uses`, `provides`, `ModulePackages` and `ModuleMainClass`);
+  `--module-path`, `-m`/`--module`, `--add-modules` (including
+  `ALL-MODULE-PATH`), `--add-exports` and `--add-opens`; named and automatic
+  modules, module graph resolution and readability, root module discovery from
+  modular jars/directories or `module-info.java` sources, and `Class.getModule`.
+  `Module`, `ModuleLayer` (boot/empty and custom layers with one/many loaders
+  via `Configuration`), `ModuleDescriptor` (requires/exports/opens/uses/provides,
+  version, modifiers, packages, `toString`), `ModuleDescriptor.Requires`,
+  `Exports`, `Opens`, `Provides`, `Version`, nested modifier enums,
+  `Configuration`, `ResolvedModule`, `ModuleReference`, `ModuleFinder`
+  (`ofSystem`/`of`/`compose`) and `ModuleLayer.Controller`. `ServiceLoader`
+  discovers providers declared with `provides` in resolved modules, supports
+  `load(ModuleLayer, Class)`, `load(ModuleLayer, Class, ClassLoader)`,
+  `findFirst` and `reload`, filters providers by layer, and enforces the
+  calling module's `uses` declarations with `ServiceConfigurationError`.
 - Class loading: `ClassLoader` hierarchy (`getSystemClassLoader`,
   `getPlatformClassLoader`, `getParent`, custom subclasses, parent delegation,
   overridable `loadClass`/`loadClass(String,boolean)`/`findClass`/
@@ -820,11 +845,14 @@ Runtime classes:
   triggers at the configured limit after a record is written rather than
   mid-record
 - `invokedynamic` bootstraps other than `LambdaMetafactory`,
-  `StringConcatFactory`, `ObjectMethods`, `ConstantBootstraps` and
-  `SwitchBootstraps`; `MethodHandles.Lookup.defineClass`/hidden classes and
-  the preview `MethodHandles` VarHandle coordinate/filter adapters are not
-  implemented (method handles resolve compiled classes, runtime interfaces and
-  common JDK builtins)
+  `StringConcatFactory`, `ObjectMethods`, `ConstantBootstraps`,
+  `SwitchBootstraps` and static bootstrap methods in compiled classes;
+  static bootstrap methods returning `CallSite` are linked through the
+  MethodHandles runtime, including mutable/volatile call sites and varargs
+  bootstrap arguments. `MethodHandles.Lookup.defineClass`/hidden classes,
+  `unreflect*` and the preview `MethodHandles` VarHandle coordinate/filter
+  adapters are not implemented (method handles resolve compiled classes,
+  runtime interfaces and common JDK builtins)
 - Reflection beyond the compiled classes: dynamically generated bytecode.
   `Unsafe.defineClass`/`defineClass0`, `ClassLoader.defineClass` and JNI
   `DefineClass` can only resolve a class already present in the compiled image;
@@ -848,6 +876,14 @@ Runtime classes:
   loaded classes are visible to `Class.forName`, and any method that is only
   reachable through reflection and needs unsupported JDK APIs becomes a stub
   that throws `UnsupportedOperationException` at call time.
+- Runtime `ModuleFinder.of(Path...)` uses the module metadata compiled into
+  the image rather than parsing module descriptors from arbitrary files at
+  runtime, so modules intended for custom layers must be present on the
+  `jc build` module path. `ModuleDescriptor.Builder`/`ModuleDescriptor.read`
+  are not implemented. Modules are shared with the compiled class image (as
+  with class loaders, one class identity per class name); runtime module
+  access checks are advisory and reflection access enforcement across modules
+  is not yet applied to compiled bytecode.
 - Resources are embedded at compile time from the classpath entries given to
   `jc build` for the system loader, and large resources grow the binary.
   `URLClassLoader` can additionally read resources and class bytes from runtime
@@ -916,10 +952,24 @@ library (`runtime/bearssl`, MIT) and `runtime/jc_crypto.c`, `jc_keys.c`,
 - `CertificateFactory` X.509 PEM/DER and certificate chains;
   `X509Certificate` field/extension getters, validity and RSA/ECDSA signature
   verification; `X500Principal` DN parsing/formatting and canonical equality.
-- `Security`/`Provider`: provider list, lookup/filtering, services and
-  algorithm sets.
+- `Security`/`Provider`: provider list and ordering loaded from the embedded
+  JDK 21 `conf/security/java.security` configuration, lookup/filtering,
+  services, algorithm sets, and `getProperty`/`setProperty` security
+  properties. The default `lib/security/cacerts` PKCS#12 truststore (JDK 21,
+  117 trusted roots) is embedded and used by `javax.net.ssl.TrustManagerFactory`
+  (`init((KeyStore) null)`, `getTrustManagers`, `X509TrustManager`
+  `getAcceptedIssuers`/`checkServerTrusted`/`checkClientTrusted`), including
+  chain signature and validity checks against the configured trust anchors.
+- The embedded data bundle also includes `conf/security/java.policy`,
+  `lib/security/default.policy`, the limited/unlimited crypto policy files,
+  `conf/security/java.security`, and the locale/currency/tzdb headers
+  (`scripts/gen-data-bundle.sh`). Built-in data files are available through
+  `ClassLoader.getSystemResourceAsStream`/`getResourceAsStream` (and `jrt:`
+  URLs) at their JDK-style paths, e.g. `lib/security/cacerts` and
+  `conf/security/java.security`.
 
-See `testdata/corpus/SecurityCrypto.java`.
+See `testdata/corpus/SecurityCrypto.java` and
+`testdata/corpus/SecurityData.java`.
 
 ## Legacy security, JAAS and SASL/Kerberos
 

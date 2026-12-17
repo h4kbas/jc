@@ -225,6 +225,7 @@ func init() {
 		"java/util/InputMismatchException":        {Name: "java/util/InputMismatchException", Super: "java/util/NoSuchElementException", Size: 24},
 		"java/util/Properties":                    {Name: "java/util/Properties", Super: "java/util/Hashtable", Size: 56},
 		"java/util/ServiceLoader":                 {Name: "java/util/ServiceLoader", Super: "java/lang/Object", Size: 16},
+		"java/util/ServiceConfigurationError":     {Name: "java/util/ServiceConfigurationError", Super: "java/lang/Error", Size: 24},
 		"java/lang/NamedPackage":                  {Name: "java/lang/NamedPackage", Super: "java/lang/Object", Size: 8},
 		"java/lang/Package":                       {Name: "java/lang/Package", Super: "java/lang/NamedPackage", Size: 16},
 		"java/lang/Module":                        {Name: "java/lang/Module", Super: "java/lang/Object", Size: 16},
@@ -245,9 +246,20 @@ func init() {
 		"java/security/CodeSource":           {Name: "java/security/CodeSource", Super: "java/lang/Object", Size: 16},
 		"java/security/cert/Certificate":     {Name: "java/security/cert/Certificate", Super: "java/lang/Object", Size: 16},
 		"java/security/cert/X509Certificate": {Name: "java/security/cert/X509Certificate", Super: "java/security/cert/Certificate", Size: 16},
+		"java/security/CodeSigner":           {Name: "java/security/CodeSigner", Super: "java/lang/Object", Size: 16},
 		"java/security/Principal": {Name: "java/security/Principal", Super: "java/lang/Object", Size: 8, IsIface: true,
 			Methods: [][2]string{{"getName", "()Ljava/lang/String;"}}},
-		"javax/security/auth/x500/X500Principal": {Name: "javax/security/auth/x500/X500Principal", Super: "java/lang/Object", Size: 16},
+		"javax/security/auth/x500/X500Principal":              {Name: "javax/security/auth/x500/X500Principal", Super: "java/lang/Object", Size: 16},
+		"java/lang/module/ModuleDescriptor$Requires":          {Name: "java/lang/module/ModuleDescriptor$Requires", Super: "java/lang/Object", Size: 16},
+		"java/lang/module/ModuleDescriptor$Exports":           {Name: "java/lang/module/ModuleDescriptor$Exports", Super: "java/lang/Object", Size: 16},
+		"java/lang/module/ModuleDescriptor$Opens":             {Name: "java/lang/module/ModuleDescriptor$Opens", Super: "java/lang/Object", Size: 16},
+		"java/lang/module/ModuleDescriptor$Provides":          {Name: "java/lang/module/ModuleDescriptor$Provides", Super: "java/lang/Object", Size: 16},
+		"java/lang/module/ModuleDescriptor$Version":           {Name: "java/lang/module/ModuleDescriptor$Version", Super: "java/lang/Object", Size: 16},
+		"java/lang/module/ModuleDescriptor$Modifier":          {Name: "java/lang/module/ModuleDescriptor$Modifier", Super: "java/lang/Enum", Size: 24},
+		"java/lang/module/ModuleDescriptor$Requires$Modifier": {Name: "java/lang/module/ModuleDescriptor$Requires$Modifier", Super: "java/lang/Enum", Size: 24},
+		"java/lang/module/ModuleDescriptor$Exports$Modifier":  {Name: "java/lang/module/ModuleDescriptor$Exports$Modifier", Super: "java/lang/Enum", Size: 24},
+		"java/lang/module/ModuleDescriptor$Opens$Modifier":    {Name: "java/lang/module/ModuleDescriptor$Opens$Modifier", Super: "java/lang/Enum", Size: 24},
+		"jc/ModuleFinderImpl":                                 {Name: "jc/ModuleFinderImpl", Super: "java/lang/Object", Size: 16},
 		"java/net/URLStreamHandlerFactory": {Name: "java/net/URLStreamHandlerFactory", Super: "java/lang/Object", Size: 8, IsIface: true,
 			Methods: [][2]string{{"createURLStreamHandler", "(Ljava/lang/String;)Ljava/net/URLStreamHandler;"}}},
 		"java/util/Hashtable":                                    {Name: "java/util/Hashtable", Super: "java/lang/Object", Size: 56},
@@ -4083,6 +4095,9 @@ func buildIntrinsics() map[string]*Intrinsic {
 		add(ze, "setExtra", "([B)V", &Intrinsic{Sym: "jc_zent_setExtra", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
 		add(ze, "getExtra", "()[B", &Intrinsic{Sym: "jc_zent_getExtra", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	}
+	add("java/util/jar/JarEntry", "getAttributes", "()Ljava/util/jar/Attributes;", &Intrinsic{Sym: "jc_zent_getAttributes", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/util/jar/Attributes"}})
+	add("java/util/jar/JarEntry", "getCertificates", "()[Ljava/security/cert/Certificate;", &Intrinsic{Sym: "jc_zent_getCertificates", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/security/cert/Certificate"}})
+	add("java/util/jar/JarEntry", "getCodeSigners", "()[Ljava/security/CodeSigner;", &Intrinsic{Sym: "jc_zent_getCodeSigners", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/security/CodeSigner"}})
 	add("java/util/zip/ZipOutputStream", "<init>", "(Ljava/io/OutputStream;)V", &Intrinsic{Sym: "jc_zipout_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: zipArcReq})
 	add("java/util/jar/JarOutputStream", "<init>", "(Ljava/io/OutputStream;)V", &Intrinsic{Sym: "jc_jarout_init", Ret: "void", Params: []string{"i64", "i64", "i64"}, Extra: []string{"i64 0"}, Instance: true, Requires: zipArcReq})
 	add("java/util/jar/JarOutputStream", "<init>", "(Ljava/io/OutputStream;Ljava/util/jar/Manifest;)V", &Intrinsic{Sym: "jc_jarout_init", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: zipArcReq})
@@ -4101,6 +4116,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 		add(zo, "close", "()V", &Intrinsic{Sym: "jc_zipout_close", Ret: "void", Params: []string{"i64"}, Instance: true})
 		add(zo, "setLevel", "(I)V", &Intrinsic{Sym: "jc_zipout_set_level", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
 		add(zo, "setMethod", "(I)V", &Intrinsic{Sym: "jc_zipout_set_method", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
+		add(zo, "setComment", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_zipout_setComment", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
 	}
 	add("java/util/zip/ZipInputStream", "<init>", "(Ljava/io/InputStream;)V", &Intrinsic{Sym: "jc_zipin_init", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: zipArcReq})
 	add("java/util/jar/JarInputStream", "<init>", "(Ljava/io/InputStream;)V", &Intrinsic{Sym: "jc_jarin_init", Ret: "i64", Params: []string{"i64", "i64", "i32"}, Extra: []string{"i32 0"}, Instance: true, Requires: zipArcReq})
@@ -4139,8 +4155,17 @@ func buildIntrinsics() map[string]*Intrinsic {
 		add(zf, "getEntry", "(Ljava/lang/String;)Ljava/util/zip/ZipEntry;", &Intrinsic{Sym: "jc_zipfile_getEntry", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
 		add(zf, "getInputStream", "(Ljava/util/zip/ZipEntry;)Ljava/io/InputStream;", &Intrinsic{Sym: "jc_zipfile_getInputStream", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
 		add(zf, "entries", "()Ljava/util/Enumeration;", &Intrinsic{Sym: "jc_zipfile_entries", Ret: "i64", Params: []string{"i64"}, Instance: true})
+		add(zf, "getComment", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_zipfile_getComment", Ret: "i64", Params: []string{"i64"}, Instance: true})
 		add(zf, "close", "()V", &Intrinsic{Sym: "jc_zipfile_close", Ret: "void", Params: []string{"i64"}, Instance: true})
 	}
+	add("java/util/zip/ZipFile", "<init>", "(Ljava/io/File;I)V", &Intrinsic{Sym: "jc_zipfile_init_file_mode", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: zipFileReq})
+	add("java/util/zip/ZipFile", "<init>", "(Ljava/io/File;ILjava/nio/charset/Charset;)V", &Intrinsic{Sym: "jc_zipfile_init_file_mode_cs", Ret: "void", Params: []string{"i64", "i64", "i32", "i64"}, Instance: true, Requires: append(append([]string{}, zipFileReq...), "java/nio/charset/Charset")})
+	add("java/util/zip/ZipFile", "<init>", "(Ljava/io/File;Ljava/nio/charset/Charset;)V", &Intrinsic{Sym: "jc_zipfile_init_file_cs", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: append(append([]string{}, zipFileReq...), "java/nio/charset/Charset")})
+	add("java/util/zip/ZipFile", "<init>", "(Ljava/lang/String;Ljava/nio/charset/Charset;)V", &Intrinsic{Sym: "jc_zipfile_init_name_cs", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: append(append([]string{}, zipFileReq...), "java/nio/charset/Charset")})
+	add("java/util/jar/JarFile", "<init>", "(Ljava/lang/String;Z)V", &Intrinsic{Sym: "jc_jarfile_init_name_flag", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: zipFileReq})
+	add("java/util/jar/JarFile", "<init>", "(Ljava/io/File;Z)V", &Intrinsic{Sym: "jc_jarfile_init_file_flag", Ret: "void", Params: []string{"i64", "i64", "i32"}, Instance: true, Requires: zipFileReq})
+	add("java/util/jar/JarFile", "<init>", "(Ljava/io/File;ZI)V", &Intrinsic{Sym: "jc_jarfile_init_file_flag_mode", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true, Requires: zipFileReq})
+	add("java/util/jar/JarFile", "<init>", "(Ljava/lang/String;Ljava/nio/charset/Charset;)V", &Intrinsic{Sym: "jc_jarfile_init_name_cs", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: append(append([]string{}, zipFileReq...), "java/nio/charset/Charset")})
 	add("java/util/jar/JarFile", "getJarEntry", "(Ljava/lang/String;)Ljava/util/jar/JarEntry;", &Intrinsic{Sym: "jc_jarfile_getJarEntry", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: zipFileReq})
 	add("java/util/jar/JarFile", "getManifest", "()Ljava/util/jar/Manifest;", &Intrinsic{Sym: "jc_jarfile_getManifest", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: zipFileReq})
 	add("java/util/Enumeration", "hasMoreElements", "()Z", &Intrinsic{Sym: "jc_enum_hasMore", Ret: "i32", Params: []string{"i64"}, Instance: true})
@@ -4148,7 +4173,8 @@ func buildIntrinsics() map[string]*Intrinsic {
 
 	// java.util.jar Manifest/Attributes.
 	jarReq := []string{"java/util/jar/Manifest", "java/util/jar/Attributes", "java/util/jar/Attributes$Name",
-		"java/io/InputStream", "java/io/OutputStream", "java/io/IOException", "java/util/HashMap", "java/util/Map"}
+		"java/io/InputStream", "java/io/OutputStream", "java/io/IOException", "java/util/HashMap", "java/util/Map",
+		"java/util/Set", "java/util/Collection", "java/util/Map$Entry", "java/util/Iterator", "java/lang/Boolean"}
 	add("java/util/jar/Manifest", "<init>", "()V", &Intrinsic{Sym: "jc_manifest_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: jarReq})
 	add("java/util/jar/Manifest", "<init>", "(Ljava/io/InputStream;)V", &Intrinsic{Sym: "jc_manifest_init_stream", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: jarReq})
 	add("java/util/jar/Manifest", "<init>", "(Ljava/util/jar/Manifest;)V", &Intrinsic{Sym: "jc_manifest_init_manifest", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: jarReq})
@@ -4159,10 +4185,12 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/util/jar/Manifest", "clear", "()V", &Intrinsic{Sym: "jc_manifest_clear", Ret: "void", Params: []string{"i64"}, Instance: true})
 	add("java/util/jar/Manifest", "getAttributes", "(Ljava/lang/String;)Ljava/util/jar/Attributes;", &Intrinsic{Sym: "jc_manifest_getAttributes", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/util/jar/Manifest", "clone", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_manifest_clone", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/jar/Manifest", "equals", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_manifest_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/jar/Manifest", "hashCode", "()I", &Intrinsic{Sym: "jc_manifest_hashCode", Ret: "i32", Params: []string{"i64"}, Instance: true})
 	add("java/util/jar/Attributes", "<init>", "()V", &Intrinsic{Sym: "jc_jattrs_init", Ret: "void", Params: []string{"i64"}, Instance: true})
 	add("java/util/jar/Attributes", "<init>", "(I)V", &Intrinsic{Sym: "jc_jattrs_init_cap", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
 	add("java/util/jar/Attributes", "<init>", "(Ljava/util/jar/Attributes;)V", &Intrinsic{Sym: "jc_jattrs_init_copy", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
-	add("java/util/jar/Attributes", "getValue", "(Ljava/lang/String;)Ljava/lang/String;", &Intrinsic{Sym: "jc_jattrs_getValue", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/jar/Attributes", "getValue", "(Ljava/lang/String;)Ljava/lang/String;", &Intrinsic{Sym: "jc_jattrs_getValue_str", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/util/jar/Attributes", "getValue", "(Ljava/util/jar/Attributes$Name;)Ljava/lang/String;", &Intrinsic{Sym: "jc_jattrs_getValue", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/util/jar/Attributes", "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_jattrs_put", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true})
 	add("java/util/jar/Attributes", "putValue", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", &Intrinsic{Sym: "jc_jattrs_putValue", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true})
@@ -4173,6 +4201,14 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/util/jar/Attributes", "isEmpty", "()Z", &Intrinsic{Sym: "jc_jattrs_isEmpty", Ret: "i32", Params: []string{"i64"}, Instance: true})
 	add("java/util/jar/Attributes", "clear", "()V", &Intrinsic{Sym: "jc_jattrs_clear", Ret: "void", Params: []string{"i64"}, Instance: true})
 	add("java/util/jar/Attributes", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_jattrs_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/jar/Attributes", "containsValue", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_jattrs_containsValue", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/jar/Attributes", "putAll", "(Ljava/util/Map;)V", &Intrinsic{Sym: "jc_jattrs_putAll", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/jar/Attributes", "keySet", "()Ljava/util/Set;", &Intrinsic{Sym: "jc_jattrs_keySet", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/jar/Attributes", "values", "()Ljava/util/Collection;", &Intrinsic{Sym: "jc_jattrs_values", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/jar/Attributes", "entrySet", "()Ljava/util/Set;", &Intrinsic{Sym: "jc_jattrs_entrySet", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/util/jar/Attributes", "equals", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_jattrs_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/util/jar/Attributes", "hashCode", "()I", &Intrinsic{Sym: "jc_jattrs_hashCode", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/jar/Attributes", "clone", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_jattrs_clone", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("java/util/jar/Attributes$Name", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_jattr_name_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/util/jar/Attributes$Name", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_jattr_name_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("java/util/jar/Attributes$Name", "equals", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_jattr_name_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
@@ -4180,7 +4216,9 @@ func buildIntrinsics() map[string]*Intrinsic {
 	for i, nm := range []string{"MANIFEST_VERSION", "MAIN_CLASS", "SIGNATURE_VERSION", "CLASS_PATH",
 		"IMPLEMENTATION_TITLE", "IMPLEMENTATION_VERSION", "IMPLEMENTATION_VENDOR",
 		"SPECIFICATION_TITLE", "SPECIFICATION_VERSION", "SPECIFICATION_VENDOR", "SEALED",
-		"CONTENT_TYPE", "CREATED_BY", "BUILT_BY", "AUTOMATIC_MODULE_NAME", "MULTI_RELEASE"} {
+		"CONTENT_TYPE", "CREATED_BY", "BUILT_BY", "AUTOMATIC_MODULE_NAME", "MULTI_RELEASE",
+		"EXTENSION_LIST", "EXTENSION_NAME", "EXTENSION_INSTALLATION",
+		"IMPLEMENTATION_VENDOR_ID", "IMPLEMENTATION_URL"} {
 		staticKinds["java/util/jar/Attributes$Name."+nm] = fmt.Sprintf("an_%d", i)
 	}
 
@@ -6569,88 +6607,6 @@ func buildIntrinsics() map[string]*Intrinsic {
 	urlCl("close", "()V", "jc_urlclassloader_close", "void", "i64")
 	add("java/net/URLClassLoader", "newInstance", "([Ljava/net/URL;)Ljava/net/URLClassLoader;", &Intrinsic{Sym: "jc_urlclassloader_newInstance", Ret: "i64", Params: []string{"i64"}, Requires: append(append([]string{}, clReq...), "[Ljava/net/URL;")})
 	add("java/net/URLClassLoader", "newInstance", "([Ljava/net/URL;Ljava/lang/ClassLoader;)Ljava/net/URLClassLoader;", &Intrinsic{Sym: "jc_urlclassloader_newInstance_parent", Ret: "i64", Params: []string{"i64", "i64"}, Requires: append(append([]string{}, clReq...), "[Ljava/net/URL;")})
-	// JPMS module descriptors, finders, configurations and layers.
-	modReq := []string{"java/lang/Module", "java/lang/ModuleLayer", "java/lang/ModuleLayer$Controller",
-		"java/lang/module/Configuration", "java/lang/module/ModuleFinder", "java/lang/module/ModuleReference",
-		"java/lang/module/ResolvedModule", "java/lang/module/ModuleDescriptor", "java/lang/module/FindException",
-		"java/util/Optional", "java/util/HashSet", "java/util/ArrayList", "java/util/List", "java/util/Set",
-		"java/util/Collection", "java/lang/Iterable", "java/lang/ClassLoader", "java/net/URL",
-		"java/net/URLClassLoader", "[Ljava/net/URL;"}
-	modFn := func(owner, name, desc, sym, ret string, params ...string) {
-		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
-			Params: append([]string{"i64"}, params...), Instance: true, Requires: modReq})
-	}
-	modStatic := func(owner, name, desc, sym, ret string, params ...string) {
-		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret, Params: params, Requires: modReq})
-	}
-	add("java/lang/Class", "getModule", "()Ljava/lang/Module;", &Intrinsic{Sym: "jc_class_getModule", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: modReq})
-	add("java/lang/ClassLoader", "getUnnamedModule", "()Ljava/lang/Module;", &Intrinsic{Sym: "jc_classloader_getUnnamedModule", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: modReq})
-	modFn("java/lang/Module", "isNamed", "()Z", "jc_module_isNamed", "i32")
-	modFn("java/lang/Module", "isUnnamed", "()Z", "jc_module_isUnnamed", "i32")
-	modFn("java/lang/Module", "getName", "()Ljava/lang/String;", "jc_module_getName", "i64")
-	modFn("java/lang/Module", "getClassLoader", "()Ljava/lang/ClassLoader;", "jc_module_getClassLoader", "i64")
-	modFn("java/lang/Module", "getDescriptor", "()Ljava/lang/module/ModuleDescriptor;", "jc_module_getDescriptor", "i64")
-	modFn("java/lang/Module", "getLayer", "()Ljava/lang/ModuleLayer;", "jc_module_getLayer", "i64")
-	modFn("java/lang/Module", "getPackages", "()Ljava/util/Set;", "jc_module_getPackages", "i64")
-	modFn("java/lang/Module", "getResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;", "jc_module_getResourceAsStream", "i64", "i64")
-	modFn("java/lang/Module", "canRead", "(Ljava/lang/Module;)Z", "jc_module_canRead", "i32", "i64")
-	modFn("java/lang/Module", "isExported", "(Ljava/lang/String;)Z", "jc_module_isExported1", "i32", "i64")
-	modFn("java/lang/Module", "isExported", "(Ljava/lang/String;Ljava/lang/Module;)Z", "jc_module_isExported", "i32", "i64", "i64")
-	modFn("java/lang/Module", "isOpen", "(Ljava/lang/String;)Z", "jc_module_isOpen1", "i32", "i64")
-	modFn("java/lang/Module", "isOpen", "(Ljava/lang/String;Ljava/lang/Module;)Z", "jc_module_isOpen", "i32", "i64", "i64")
-	modFn("java/lang/Module", "addReads", "(Ljava/lang/Module;)Ljava/lang/Module;", "jc_module_addReads", "i64", "i64")
-	modFn("java/lang/Module", "addExports", "(Ljava/lang/String;Ljava/lang/Module;)Ljava/lang/Module;", "jc_module_addExports", "i64", "i64", "i64")
-	modFn("java/lang/Module", "addOpens", "(Ljava/lang/String;Ljava/lang/Module;)Ljava/lang/Module;", "jc_module_addOpens", "i64", "i64", "i64")
-	modStatic("java/lang/ModuleLayer", "empty", "()Ljava/lang/ModuleLayer;", "jc_module_layer_empty", "i64")
-	modStatic("java/lang/ModuleLayer", "boot", "()Ljava/lang/ModuleLayer;", "jc_module_layer_boot", "i64")
-	modStatic("java/lang/ModuleLayer", "defineModulesWithOneLoader", "(Ljava/lang/module/Configuration;Ljava/util/List;Ljava/lang/ClassLoader;)Ljava/lang/ModuleLayer$Controller;", "jc_module_layer_define_one_static", "i64", "i64", "i64", "i64")
-	modStatic("java/lang/ModuleLayer", "defineModulesWithManyLoaders", "(Ljava/lang/module/Configuration;Ljava/util/List;Ljava/lang/ClassLoader;)Ljava/lang/ModuleLayer$Controller;", "jc_module_layer_define_many_static", "i64", "i64", "i64", "i64")
-	modFn("java/lang/ModuleLayer", "defineModulesWithOneLoader", "(Ljava/lang/module/Configuration;Ljava/lang/ClassLoader;)Ljava/lang/ModuleLayer;", "jc_module_layer_define_one_inst", "i64", "i64", "i64")
-	modFn("java/lang/ModuleLayer", "defineModulesWithManyLoaders", "(Ljava/lang/module/Configuration;Ljava/lang/ClassLoader;)Ljava/lang/ModuleLayer;", "jc_module_layer_define_many_inst", "i64", "i64", "i64")
-	modFn("java/lang/ModuleLayer", "configuration", "()Ljava/lang/module/Configuration;", "jc_module_layer_configuration", "i64")
-	modFn("java/lang/ModuleLayer", "parents", "()Ljava/util/List;", "jc_module_layer_parents", "i64")
-	modFn("java/lang/ModuleLayer", "modules", "()Ljava/util/Set;", "jc_module_layer_modules", "i64")
-	modFn("java/lang/ModuleLayer", "findModule", "(Ljava/lang/String;)Ljava/util/Optional;", "jc_module_layer_findModule", "i64", "i64")
-	modFn("java/lang/ModuleLayer", "findLoader", "(Ljava/lang/String;)Ljava/lang/ClassLoader;", "jc_module_layer_findLoader", "i64", "i64")
-	modFn("java/lang/ModuleLayer", "toString", "()Ljava/lang/String;", "jc_module_layer_toString", "i64")
-	modFn("java/lang/ModuleLayer$Controller", "layer", "()Ljava/lang/ModuleLayer;", "jc_module_layer_controller_layer", "i64")
-	modStatic("java/lang/module/Configuration", "empty", "()Ljava/lang/module/Configuration;", "jc_configuration_empty", "i64")
-	modStatic("java/lang/module/Configuration", "resolve", "(Ljava/lang/module/ModuleFinder;Ljava/util/List;Ljava/lang/module/ModuleFinder;Ljava/util/Collection;)Ljava/lang/module/Configuration;", "jc_configuration_resolve", "i64", "i64", "i64", "i64", "i64")
-	modStatic("java/lang/module/Configuration", "resolveAndBind", "(Ljava/lang/module/ModuleFinder;Ljava/util/List;Ljava/lang/module/ModuleFinder;Ljava/util/Collection;)Ljava/lang/module/Configuration;", "jc_configuration_resolveAndBind", "i64", "i64", "i64", "i64", "i64")
-	modFn("java/lang/module/Configuration", "resolve", "(Ljava/lang/module/ModuleFinder;Ljava/lang/module/ModuleFinder;Ljava/util/Collection;)Ljava/lang/module/Configuration;", "jc_configuration_resolve_inst", "i64", "i64", "i64", "i64")
-	modFn("java/lang/module/Configuration", "resolveAndBind", "(Ljava/lang/module/ModuleFinder;Ljava/lang/module/ModuleFinder;Ljava/util/Collection;)Ljava/lang/module/Configuration;", "jc_configuration_resolveAndBind_inst", "i64", "i64", "i64", "i64")
-	modFn("java/lang/module/Configuration", "parents", "()Ljava/util/List;", "jc_configuration_parents", "i64")
-	modFn("java/lang/module/Configuration", "modules", "()Ljava/util/Set;", "jc_configuration_modules", "i64")
-	modFn("java/lang/module/Configuration", "findModule", "(Ljava/lang/String;)Ljava/util/Optional;", "jc_configuration_findModule", "i64", "i64")
-	modStatic("java/lang/module/ModuleFinder", "of", "([Ljava/nio/file/Path;)Ljava/lang/module/ModuleFinder;", "jc_module_finder_of", "i64", "i64")
-	modStatic("java/lang/module/ModuleFinder", "of", "([Ljava/lang/String;)Ljava/lang/module/ModuleFinder;", "jc_module_finder_of_strings", "i64", "i64")
-	modStatic("java/lang/module/ModuleFinder", "ofSystem", "()Ljava/lang/module/ModuleFinder;", "jc_module_finder_ofSystem", "i64")
-	modFn("java/lang/module/ModuleFinder", "find", "(Ljava/lang/String;)Ljava/util/Optional;", "jc_module_finder_find", "i64", "i64")
-	modFn("java/lang/module/ModuleFinder", "findAll", "()Ljava/util/Set;", "jc_module_finder_findAll", "i64")
-	modFn("java/lang/module/ModuleDescriptor", "name", "()Ljava/lang/String;", "jc_module_descriptor_name", "i64")
-	modFn("java/lang/module/ModuleDescriptor", "packages", "()Ljava/util/Set;", "jc_module_descriptor_packages", "i64")
-	modFn("java/lang/module/ModuleDescriptor", "requires", "()Ljava/util/Set;", "jc_module_descriptor_empty_set", "i64")
-	modFn("java/lang/module/ModuleDescriptor", "exports", "()Ljava/util/Set;", "jc_module_descriptor_empty_set", "i64")
-	modFn("java/lang/module/ModuleDescriptor", "opens", "()Ljava/util/Set;", "jc_module_descriptor_empty_set", "i64")
-	modFn("java/lang/module/ModuleDescriptor", "uses", "()Ljava/util/Set;", "jc_module_descriptor_empty_set", "i64")
-	modFn("java/lang/module/ModuleDescriptor", "provides", "()Ljava/util/Set;", "jc_module_descriptor_empty_set", "i64")
-	modFn("java/lang/module/ModuleDescriptor", "modifiers", "()Ljava/util/Set;", "jc_module_descriptor_empty_set", "i64")
-	modFn("java/lang/module/ModuleDescriptor", "version", "()Ljava/util/Optional;", "jc_module_descriptor_empty_optional", "i64")
-	modFn("java/lang/module/ModuleDescriptor", "rawVersion", "()Ljava/util/Optional;", "jc_module_descriptor_empty_optional", "i64")
-	modFn("java/lang/module/ModuleDescriptor", "mainClass", "()Ljava/util/Optional;", "jc_module_descriptor_mainClass", "i64")
-	modFn("java/lang/module/ModuleDescriptor", "isOpen", "()Z", "jc_false", "i32")
-	modFn("java/lang/module/ModuleDescriptor", "isAutomatic", "()Z", "jc_false", "i32")
-	modFn("java/lang/module/ModuleDescriptor", "toNameAndVersion", "()Ljava/lang/String;", "jc_module_descriptor_name", "i64")
-	modFn("java/lang/module/ModuleDescriptor", "toString", "()Ljava/lang/String;", "jc_module_descriptor_toString", "i64")
-	modFn("java/lang/module/ModuleDescriptor", "equals", "(Ljava/lang/Object;)Z", "jc_module_descriptor_equals", "i32", "i64")
-	modFn("java/lang/module/ModuleDescriptor", "hashCode", "()I", "jc_module_descriptor_hashCode", "i32")
-	modFn("java/lang/module/ModuleReference", "descriptor", "()Ljava/lang/module/ModuleDescriptor;", "jc_module_reference_descriptor", "i64")
-	modFn("java/lang/module/ModuleReference", "location", "()Ljava/util/Optional;", "jc_module_reference_location", "i64")
-	modFn("java/lang/module/ResolvedModule", "name", "()Ljava/lang/String;", "jc_resolved_module_name", "i64")
-	modFn("java/lang/module/ResolvedModule", "reference", "()Ljava/lang/module/ModuleReference;", "jc_resolved_module_reference", "i64")
-	modFn("java/lang/module/ResolvedModule", "toString", "()Ljava/lang/String;", "jc_resolved_module_toString", "i64")
-	modFn("java/lang/module/ResolvedModule", "equals", "(Ljava/lang/Object;)Z", "jc_resolved_module_equals", "i32", "i64")
-	modFn("java/lang/module/ResolvedModule", "hashCode", "()I", "jc_resolved_module_hashCode", "i32")
 	rfp("java/util/Properties", "<init>", "()V", "jc_props_init", "void")
 	rfp("java/util/Properties", "<init>", "(Ljava/util/Properties;)V", "jc_props_init_defaults", "void", "i64")
 	rfp("java/util/Properties", "load", "(Ljava/io/InputStream;)V", "jc_props_load_stream", "void", "i64")
@@ -6671,10 +6627,194 @@ func buildIntrinsics() map[string]*Intrinsic {
 	// classes must be present even if the program uses no reflection API.
 	serviceReq := append(append([]string{}, resReq...), "java/lang/reflect/Method",
 		"java/lang/reflect/Field", "java/lang/reflect/Constructor",
-		"java/lang/ReflectiveOperationException", "java/lang/InstantiationException")
-	add("java/util/ServiceLoader", "load", "(Ljava/lang/Class;)Ljava/util/ServiceLoader;", &Intrinsic{Sym: "jc_service_load", Ret: "i64", Params: []string{"i64"}, Requires: serviceReq})
-	add("java/util/ServiceLoader", "load", "(Ljava/lang/Class;Ljava/lang/ClassLoader;)Ljava/util/ServiceLoader;", &Intrinsic{Sym: "jc_service_load_loader", Ret: "i64", Params: []string{"i64", "i64"}, Requires: serviceReq})
+		"java/lang/ReflectiveOperationException", "java/lang/InstantiationException",
+		"java/util/ServiceConfigurationError")
+	add("java/util/ServiceLoader", "load", "(Ljava/lang/Class;)Ljava/util/ServiceLoader;", &Intrinsic{Sym: "jc_service_load_caller", Ret: "i64", Params: []string{"i64"}, Requires: serviceReq, CallerArg: true})
+	add("java/util/ServiceLoader", "load", "(Ljava/lang/Class;Ljava/lang/ClassLoader;)Ljava/util/ServiceLoader;", &Intrinsic{Sym: "jc_service_load_loader_caller", Ret: "i64", Params: []string{"i64", "i64"}, Requires: serviceReq, CallerArg: true})
+	add("java/util/ServiceLoader", "load", "(Ljava/lang/ModuleLayer;Ljava/lang/Class;)Ljava/util/ServiceLoader;", &Intrinsic{Sym: "jc_service_load_layer_caller", Ret: "i64", Params: []string{"i64", "i64"}, Requires: append(append([]string{}, serviceReq...), "java/lang/ModuleLayer"), CallerArg: true})
+	add("java/util/ServiceLoader", "load", "(Ljava/lang/ModuleLayer;Ljava/lang/Class;Ljava/lang/ClassLoader;)Ljava/util/ServiceLoader;", &Intrinsic{Sym: "jc_service_load_layer_loader_caller", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Requires: append(append([]string{}, serviceReq...), "java/lang/ModuleLayer"), CallerArg: true})
+	add("java/util/ServiceLoader", "loadInstalled", "(Ljava/lang/Class;)Ljava/util/ServiceLoader;", &Intrinsic{Sym: "jc_service_load_caller", Ret: "i64", Params: []string{"i64"}, Requires: serviceReq, CallerArg: true})
+	add("java/util/ServiceLoader", "findFirst", "()Ljava/util/Optional;", &Intrinsic{Sym: "jc_service_findFirst", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: append(append([]string{}, serviceReq...), "java/util/Optional")})
+	add("java/util/ServiceLoader", "reload", "()V", &Intrinsic{Sym: "jc_service_reload", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: serviceReq})
 	rfp("java/util/ServiceLoader", "iterator", "()Ljava/util/Iterator;", "jc_service_iterator", "i64")
+
+	// JPMS modules, layers and descriptors.
+	modReq := []string{
+		"java/lang/Module", "java/lang/module/ModuleDescriptor",
+		"java/lang/module/ModuleDescriptor$Requires", "java/lang/module/ModuleDescriptor$Exports",
+		"java/lang/module/ModuleDescriptor$Opens", "java/lang/module/ModuleDescriptor$Provides",
+		"java/lang/module/ModuleDescriptor$Version",
+		"java/lang/module/ModuleDescriptor$Modifier",
+		"java/lang/module/ModuleDescriptor$Requires$Modifier",
+		"java/lang/module/ModuleDescriptor$Exports$Modifier",
+		"java/lang/module/ModuleDescriptor$Opens$Modifier",
+		"java/lang/ModuleLayer", "java/lang/ModuleLayer$Controller",
+		"java/lang/module/Configuration", "java/lang/module/ResolvedModule",
+		"java/lang/module/ModuleReference", "java/lang/module/ModuleFinder",
+		"jc/ModuleFinderImpl", "java/lang/ClassLoader", "java/lang/Class",
+		"java/lang/String", "java/util/ArrayList", "java/util/HashSet",
+		"java/util/HashMap", "java/util/Set", "java/util/List",
+		"java/util/Optional", "java/lang/IllegalArgumentException",
+		"java/lang/Boolean", "java/lang/Integer", "java/lang/Long",
+		"java/lang/StringBuilder", "java/lang/Iterable", "java/util/Collection",
+		"java/util/Iterator", "java/util/Map", "java/util/Map$Entry",
+		"java/util/NoSuchElementException",
+		"java/net/URL", "java/net/URLClassLoader", "[Ljava/net/URL;",
+		"[Ljava/lang/module/ModuleFinder;", "[Ljava/nio/file/Path;",
+		"[Ljava/lang/Object;", "[Ljava/lang/String;",
+	}
+	modInst := func(owner, name, desc, sym, ret string, params ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true, Requires: modReq})
+	}
+	add("java/lang/Class", "getModule", "()Ljava/lang/Module;", &Intrinsic{Sym: "jc_class_getModule", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: modReq})
+	add("java/lang/ClassLoader", "getUnnamedModule", "()Ljava/lang/Module;", &Intrinsic{Sym: "jc_classloader_getUnnamedModule", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: modReq})
+	modInst("java/lang/Module", "isUnnamed", "()Z", "jc_module_isUnnamed", "i32")
+	modInst("java/lang/Module", "isNamed", "()Z", "jc_module_isNamed", "i32")
+	modInst("java/lang/Module", "getName", "()Ljava/lang/String;", "jc_module_getName", "i64")
+	modInst("java/lang/Module", "getClassLoader", "()Ljava/lang/ClassLoader;", "jc_module_getClassLoader", "i64")
+	modInst("java/lang/Module", "getDescriptor", "()Ljava/lang/module/ModuleDescriptor;", "jc_module_getDescriptor", "i64")
+	modInst("java/lang/Module", "getLayer", "()Ljava/lang/ModuleLayer;", "jc_module_getLayer", "i64")
+	modInst("java/lang/Module", "canRead", "(Ljava/lang/Module;)Z", "jc_module_canRead", "i32", "i64")
+	modInst("java/lang/Module", "canUse", "(Ljava/lang/Class;)Z", "jc_module_canUse", "i32", "i64")
+	modInst("java/lang/Module", "isExported", "(Ljava/lang/String;)Z", "jc_module_isExported1", "i32", "i64")
+	modInst("java/lang/Module", "isExported", "(Ljava/lang/String;Ljava/lang/Module;)Z", "jc_module_isExported2", "i32", "i64", "i64")
+	modInst("java/lang/Module", "isOpen", "(Ljava/lang/String;)Z", "jc_module_isOpen1", "i32", "i64")
+	modInst("java/lang/Module", "isOpen", "(Ljava/lang/String;Ljava/lang/Module;)Z", "jc_module_isOpen2", "i32", "i64", "i64")
+	modInst("java/lang/Module", "getPackages", "()Ljava/util/Set;", "jc_module_getPackages", "i64")
+	modInst("java/lang/Module", "getResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;", "jc_module_getResourceAsStream", "i64", "i64")
+	modInst("java/lang/Module", "toString", "()Ljava/lang/String;", "jc_module_toString", "i64")
+	modInst("java/lang/Module", "equals", "(Ljava/lang/Object;)Z", "jc_module_equals", "i32", "i64")
+	modInst("java/lang/Module", "hashCode", "()I", "jc_module_hashCode", "i32")
+	modInst("java/lang/Module", "addReads", "(Ljava/lang/Module;)Ljava/lang/Module;", "jc_module_addReads", "i64", "i64")
+	modInst("java/lang/Module", "addExports", "(Ljava/lang/String;Ljava/lang/Module;)Ljava/lang/Module;", "jc_module_addExports", "i64", "i64", "i64")
+	modInst("java/lang/Module", "addOpens", "(Ljava/lang/String;Ljava/lang/Module;)Ljava/lang/Module;", "jc_module_addOpens", "i64", "i64", "i64")
+	modInst("java/lang/Module", "addUses", "(Ljava/lang/Class;)Ljava/lang/Module;", "jc_module_addUses", "i64", "i64")
+	add("java/lang/Module", "getAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", &Intrinsic{Sym: "jc_null_obj", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: modReq})
+	add("java/lang/Module", "isAnnotationPresent", "(Ljava/lang/Class;)Z", &Intrinsic{Sym: "jc_false", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: modReq})
+
+	modInst("java/lang/module/ModuleDescriptor", "name", "()Ljava/lang/String;", "jc_md_name", "i64")
+	modInst("java/lang/module/ModuleDescriptor", "modifiers", "()Ljava/util/Set;", "jc_md_modifiers", "i64")
+	modInst("java/lang/module/ModuleDescriptor", "isOpen", "()Z", "jc_md_isOpen", "i32")
+	modInst("java/lang/module/ModuleDescriptor", "isAutomatic", "()Z", "jc_md_isAutomatic", "i32")
+	modInst("java/lang/module/ModuleDescriptor", "requires", "()Ljava/util/Set;", "jc_md_requires", "i64")
+	modInst("java/lang/module/ModuleDescriptor", "exports", "()Ljava/util/Set;", "jc_md_exports", "i64")
+	modInst("java/lang/module/ModuleDescriptor", "opens", "()Ljava/util/Set;", "jc_md_opens", "i64")
+	modInst("java/lang/module/ModuleDescriptor", "uses", "()Ljava/util/Set;", "jc_md_uses", "i64")
+	modInst("java/lang/module/ModuleDescriptor", "provides", "()Ljava/util/Set;", "jc_md_provides", "i64")
+	modInst("java/lang/module/ModuleDescriptor", "version", "()Ljava/util/Optional;", "jc_md_version", "i64")
+	modInst("java/lang/module/ModuleDescriptor", "rawVersion", "()Ljava/util/Optional;", "jc_md_rawVersion", "i64")
+	modInst("java/lang/module/ModuleDescriptor", "mainClass", "()Ljava/util/Optional;", "jc_md_mainClass", "i64")
+	modInst("java/lang/module/ModuleDescriptor", "packages", "()Ljava/util/Set;", "jc_md_packages", "i64")
+	modInst("java/lang/module/ModuleDescriptor", "toNameAndVersion", "()Ljava/lang/String;", "jc_md_toNameAndVersion", "i64")
+	modInst("java/lang/module/ModuleDescriptor", "toString", "()Ljava/lang/String;", "jc_md_toString", "i64")
+	modInst("java/lang/module/ModuleDescriptor", "equals", "(Ljava/lang/Object;)Z", "jc_md_equals", "i32", "i64")
+	modInst("java/lang/module/ModuleDescriptor", "hashCode", "()I", "jc_md_hashCode", "i32")
+	modInst("java/lang/module/ModuleDescriptor", "compareTo", "(Ljava/lang/module/ModuleDescriptor;)I", "jc_md_compareTo", "i32", "i64")
+	modInst("java/lang/module/ModuleDescriptor", "compareTo", "(Ljava/lang/Object;)I", "jc_md_compareTo", "i32", "i64")
+	add("java/lang/module/ModuleDescriptor", "newModule", "(Ljava/lang/String;)Ljava/lang/module/ModuleDescriptor$Builder;", &Intrinsic{Sym: "jc_unsupported_obj", Ret: "i64", Params: []string{"i64"}, Requires: modReq})
+	add("java/lang/module/ModuleDescriptor", "newModule", "(Ljava/lang/String;Ljava/util/Set;)Ljava/lang/module/ModuleDescriptor$Builder;", &Intrinsic{Sym: "jc_unsupported_obj", Ret: "i64", Params: []string{"i64", "i64"}, Requires: modReq})
+	add("java/lang/module/ModuleDescriptor", "newOpenModule", "(Ljava/lang/String;)Ljava/lang/module/ModuleDescriptor$Builder;", &Intrinsic{Sym: "jc_unsupported_obj", Ret: "i64", Params: []string{"i64"}, Requires: modReq})
+	add("java/lang/module/ModuleDescriptor", "newAutomaticModule", "(Ljava/lang/String;)Ljava/lang/module/ModuleDescriptor$Builder;", &Intrinsic{Sym: "jc_unsupported_obj", Ret: "i64", Params: []string{"i64"}, Requires: modReq})
+	add("java/lang/module/ModuleDescriptor", "read", "(Ljava/io/InputStream;)Ljava/lang/module/ModuleDescriptor;", &Intrinsic{Sym: "jc_unsupported_obj", Ret: "i64", Params: []string{"i64"}, Requires: append(append([]string{}, modReq...), "java/io/InputStream")})
+
+	modInst("java/lang/module/ModuleDescriptor$Requires", "name", "()Ljava/lang/String;", "jc_mdr_name", "i64")
+	modInst("java/lang/module/ModuleDescriptor$Requires", "modifiers", "()Ljava/util/Set;", "jc_mdr_modifiers", "i64")
+	modInst("java/lang/module/ModuleDescriptor$Requires", "compiledVersion", "()Ljava/util/Optional;", "jc_mdr_compiledVersion", "i64")
+	modInst("java/lang/module/ModuleDescriptor$Requires", "rawCompiledVersion", "()Ljava/util/Optional;", "jc_mdr_rawCompiledVersion", "i64")
+	modInst("java/lang/module/ModuleDescriptor$Requires", "toString", "()Ljava/lang/String;", "jc_mdr_toString", "i64")
+	modInst("java/lang/module/ModuleDescriptor$Requires", "equals", "(Ljava/lang/Object;)Z", "jc_mdr_equals", "i32", "i64")
+	modInst("java/lang/module/ModuleDescriptor$Requires", "hashCode", "()I", "jc_mdr_hashCode", "i32")
+	modInst("java/lang/module/ModuleDescriptor$Requires", "compareTo", "(Ljava/lang/module/ModuleDescriptor$Requires;)I", "jc_mdr_compareTo", "i32", "i64")
+	modInst("java/lang/module/ModuleDescriptor$Requires", "compareTo", "(Ljava/lang/Object;)I", "jc_mdr_compareTo", "i32", "i64")
+
+	for _, group := range []struct{ cls, prefix string }{
+		{"java/lang/module/ModuleDescriptor$Exports", "mde"},
+		{"java/lang/module/ModuleDescriptor$Opens", "mdo"},
+	} {
+		modInst(group.cls, "source", "()Ljava/lang/String;", "jc_"+group.prefix+"_source", "i64")
+		modInst(group.cls, "targets", "()Ljava/util/Set;", "jc_"+group.prefix+"_targets", "i64")
+		modInst(group.cls, "isQualified", "()Z", "jc_"+group.prefix+"_isQualified", "i32")
+		modInst(group.cls, "modifiers", "()Ljava/util/Set;", "jc_"+group.prefix+"_modifiers", "i64")
+		modInst(group.cls, "toString", "()Ljava/lang/String;", "jc_"+group.prefix+"_toString", "i64")
+		modInst(group.cls, "equals", "(Ljava/lang/Object;)Z", "jc_"+group.prefix+"_equals", "i32", "i64")
+		modInst(group.cls, "hashCode", "()I", "jc_"+group.prefix+"_hashCode", "i32")
+		modInst(group.cls, "compareTo", "(Ljava/lang/Object;)I", "jc_"+group.prefix+"_compareTo", "i32", "i64")
+		modInst(group.cls, "compareTo", "(L"+group.cls+";)I", "jc_"+group.prefix+"_compareTo", "i32", "i64")
+	}
+	modInst("java/lang/module/ModuleDescriptor$Provides", "service", "()Ljava/lang/String;", "jc_mdp_service", "i64")
+	modInst("java/lang/module/ModuleDescriptor$Provides", "providers", "()Ljava/util/List;", "jc_mdp_providers", "i64")
+	modInst("java/lang/module/ModuleDescriptor$Provides", "toString", "()Ljava/lang/String;", "jc_mdp_toString", "i64")
+	modInst("java/lang/module/ModuleDescriptor$Provides", "equals", "(Ljava/lang/Object;)Z", "jc_mdp_equals", "i32", "i64")
+	modInst("java/lang/module/ModuleDescriptor$Provides", "hashCode", "()I", "jc_mdp_hashCode", "i32")
+	modInst("java/lang/module/ModuleDescriptor$Provides", "compareTo", "(Ljava/lang/module/ModuleDescriptor$Provides;)I", "jc_mdp_compareTo", "i32", "i64")
+	modInst("java/lang/module/ModuleDescriptor$Provides", "compareTo", "(Ljava/lang/Object;)I", "jc_mdp_compareTo", "i32", "i64")
+
+	add("java/lang/module/ModuleDescriptor$Version", "parse", "(Ljava/lang/String;)Ljava/lang/module/ModuleDescriptor$Version;", &Intrinsic{Sym: "jc_mdver_parse", Ret: "i64", Params: []string{"i64"}, Requires: modReq})
+	modInst("java/lang/module/ModuleDescriptor$Version", "toString", "()Ljava/lang/String;", "jc_mdver_toString", "i64")
+	modInst("java/lang/module/ModuleDescriptor$Version", "equals", "(Ljava/lang/Object;)Z", "jc_mdver_equals", "i32", "i64")
+	modInst("java/lang/module/ModuleDescriptor$Version", "hashCode", "()I", "jc_mdver_hashCode", "i32")
+	modInst("java/lang/module/ModuleDescriptor$Version", "compareTo", "(Ljava/lang/module/ModuleDescriptor$Version;)I", "jc_mdver_compareTo", "i32", "i64")
+	modInst("java/lang/module/ModuleDescriptor$Version", "compareTo", "(Ljava/lang/Object;)I", "jc_mdver_compareTo", "i32", "i64")
+
+	for _, e := range []struct{ cls, kind, names string }{
+		{"java/lang/module/ModuleDescriptor$Modifier", "0", "OPEN,AUTOMATIC,SYNTHETIC,MANDATED"},
+		{"java/lang/module/ModuleDescriptor$Requires$Modifier", "1", "TRANSITIVE,STATIC,SYNTHETIC,MANDATED"},
+		{"java/lang/module/ModuleDescriptor$Exports$Modifier", "2", "SYNTHETIC,MANDATED"},
+		{"java/lang/module/ModuleDescriptor$Opens$Modifier", "3", "SYNTHETIC,MANDATED"},
+	} {
+		prefixes := []string{"mdmod_", "mdreq_", "mdexp_", "mdopen_"}
+		for i, n := range strings.Split(e.names, ",") {
+			staticKinds[e.cls+"."+n] = prefixes[atoiSimple(e.kind)] + fmt.Sprint(i)
+		}
+	}
+
+	add("java/lang/ModuleLayer", "boot", "()Ljava/lang/ModuleLayer;", &Intrinsic{Sym: "jc_layer_boot", Ret: "i64", Requires: modReq})
+	add("java/lang/ModuleLayer", "empty", "()Ljava/lang/ModuleLayer;", &Intrinsic{Sym: "jc_layer_empty", Ret: "i64", Requires: modReq})
+	modInst("java/lang/ModuleLayer", "configuration", "()Ljava/lang/module/Configuration;", "jc_layer_configuration", "i64")
+	modInst("java/lang/ModuleLayer", "parents", "()Ljava/util/List;", "jc_layer_parents", "i64")
+	modInst("java/lang/ModuleLayer", "modules", "()Ljava/util/Set;", "jc_layer_modules", "i64")
+	modInst("java/lang/ModuleLayer", "findModule", "(Ljava/lang/String;)Ljava/util/Optional;", "jc_layer_findModule", "i64", "i64")
+	modInst("java/lang/ModuleLayer", "findLoader", "(Ljava/lang/String;)Ljava/lang/ClassLoader;", "jc_layer_findLoader", "i64", "i64")
+	modInst("java/lang/ModuleLayer", "toString", "()Ljava/lang/String;", "jc_layer_toString", "i64")
+	modInst("java/lang/ModuleLayer", "defineModulesWithOneLoader", "(Ljava/lang/module/Configuration;Ljava/lang/ClassLoader;)Ljava/lang/ModuleLayer;", "jc_layer_define_one", "i64", "i64", "i64")
+	modInst("java/lang/ModuleLayer", "defineModulesWithManyLoaders", "(Ljava/lang/module/Configuration;Ljava/lang/ClassLoader;)Ljava/lang/ModuleLayer;", "jc_layer_define_many", "i64", "i64", "i64")
+	add("java/lang/ModuleLayer", "defineModulesWithOneLoader", "(Ljava/lang/module/Configuration;Ljava/util/List;Ljava/lang/ClassLoader;)Ljava/lang/ModuleLayer$Controller;", &Intrinsic{Sym: "jc_layer_define_one_static", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Requires: modReq})
+	add("java/lang/ModuleLayer", "defineModulesWithManyLoaders", "(Ljava/lang/module/Configuration;Ljava/util/List;Ljava/lang/ClassLoader;)Ljava/lang/ModuleLayer$Controller;", &Intrinsic{Sym: "jc_layer_define_many_static", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Requires: modReq})
+	modInst("java/lang/ModuleLayer$Controller", "layer", "()Ljava/lang/ModuleLayer;", "jc_layer_controller_layer", "i64")
+	modInst("java/lang/ModuleLayer$Controller", "addReads", "(Ljava/lang/Module;Ljava/lang/Module;)Ljava/lang/ModuleLayer$Controller;", "jc_layer_controller_addReads", "i64", "i64", "i64")
+	modInst("java/lang/ModuleLayer$Controller", "addExports", "(Ljava/lang/Module;Ljava/lang/String;Ljava/lang/Module;)Ljava/lang/ModuleLayer$Controller;", "jc_layer_controller_addExports", "i64", "i64", "i64", "i64")
+	modInst("java/lang/ModuleLayer$Controller", "addOpens", "(Ljava/lang/Module;Ljava/lang/String;Ljava/lang/Module;)Ljava/lang/ModuleLayer$Controller;", "jc_layer_controller_addOpens", "i64", "i64", "i64", "i64")
+
+	add("java/lang/module/Configuration", "empty", "()Ljava/lang/module/Configuration;", &Intrinsic{Sym: "jc_config_empty", Ret: "i64", Requires: modReq})
+	add("java/lang/module/Configuration", "resolve", "(Ljava/lang/module/ModuleFinder;Ljava/util/List;Ljava/lang/module/ModuleFinder;Ljava/util/Collection;)Ljava/lang/module/Configuration;", &Intrinsic{Sym: "jc_config_resolve4", Ret: "i64", Params: []string{"i64", "i64", "i64", "i64"}, Requires: modReq})
+	add("java/lang/module/Configuration", "resolveAndBind", "(Ljava/lang/module/ModuleFinder;Ljava/util/List;Ljava/lang/module/ModuleFinder;Ljava/util/Collection;)Ljava/lang/module/Configuration;", &Intrinsic{Sym: "jc_config_resolve_and_bind4", Ret: "i64", Params: []string{"i64", "i64", "i64", "i64"}, Requires: modReq})
+	modInst("java/lang/module/Configuration", "resolve", "(Ljava/lang/module/ModuleFinder;Ljava/lang/module/ModuleFinder;Ljava/util/Collection;)Ljava/lang/module/Configuration;", "jc_config_resolve3", "i64", "i64", "i64")
+	modInst("java/lang/module/Configuration", "resolveAndBind", "(Ljava/lang/module/ModuleFinder;Ljava/lang/module/ModuleFinder;Ljava/util/Collection;)Ljava/lang/module/Configuration;", "jc_config_resolve_and_bind3", "i64", "i64", "i64")
+	modInst("java/lang/module/Configuration", "parents", "()Ljava/util/List;", "jc_config_parents", "i64")
+	modInst("java/lang/module/Configuration", "modules", "()Ljava/util/Set;", "jc_config_modules", "i64")
+	modInst("java/lang/module/Configuration", "findModule", "(Ljava/lang/String;)Ljava/util/Optional;", "jc_config_findModule", "i64", "i64")
+	modInst("java/lang/module/Configuration", "toString", "()Ljava/lang/String;", "jc_config_toString", "i64")
+
+	modInst("java/lang/module/ResolvedModule", "configuration", "()Ljava/lang/module/Configuration;", "jc_rm_configuration", "i64")
+	modInst("java/lang/module/ResolvedModule", "reference", "()Ljava/lang/module/ModuleReference;", "jc_rm_reference", "i64")
+	modInst("java/lang/module/ResolvedModule", "name", "()Ljava/lang/String;", "jc_rm_name", "i64")
+	modInst("java/lang/module/ResolvedModule", "reads", "()Ljava/util/Set;", "jc_rm_reads", "i64")
+	modInst("java/lang/module/ResolvedModule", "toString", "()Ljava/lang/String;", "jc_rm_toString", "i64")
+	modInst("java/lang/module/ResolvedModule", "equals", "(Ljava/lang/Object;)Z", "jc_rm_equals", "i32", "i64")
+	modInst("java/lang/module/ResolvedModule", "hashCode", "()I", "jc_rm_hashCode", "i32")
+	modInst("java/lang/module/ModuleReference", "descriptor", "()Ljava/lang/module/ModuleDescriptor;", "jc_mref_descriptor", "i64")
+	modInst("java/lang/module/ModuleReference", "location", "()Ljava/util/Optional;", "jc_mref_location", "i64")
+	modInst("java/lang/module/ModuleReference", "toString", "()Ljava/lang/String;", "jc_mref_toString", "i64")
+
+	add("java/lang/module/ModuleFinder", "ofSystem", "()Ljava/lang/module/ModuleFinder;", &Intrinsic{Sym: "jc_mf_ofSystem", Ret: "i64", Requires: modReq})
+	add("java/lang/module/ModuleFinder", "of", "([Ljava/nio/file/Path;)Ljava/lang/module/ModuleFinder;", &Intrinsic{Sym: "jc_mf_of", Ret: "i64", Params: []string{"i64"}, Requires: modReq})
+	add("java/lang/module/ModuleFinder", "of", "([Ljava/lang/String;)Ljava/lang/module/ModuleFinder;", &Intrinsic{Sym: "jc_module_finder_of_strings", Ret: "i64", Params: []string{"i64"}, Requires: modReq})
+	add("java/lang/module/ModuleFinder", "compose", "([Ljava/lang/module/ModuleFinder;)Ljava/lang/module/ModuleFinder;", &Intrinsic{Sym: "jc_mf_compose", Ret: "i64", Params: []string{"i64"}, Requires: modReq})
+	add("java/lang/module/ModuleFinder", "find", "(Ljava/lang/String;)Ljava/util/Optional;", &Intrinsic{Sym: "jc_mf_find", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: modReq})
+	add("java/lang/module/ModuleFinder", "findAll", "()Ljava/util/Set;", &Intrinsic{Sym: "jc_mf_findAll", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: modReq})
+	add("jc/ModuleFinderImpl", "find", "(Ljava/lang/String;)Ljava/util/Optional;", &Intrinsic{Sym: "jc_mf_find", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: modReq})
+	add("jc/ModuleFinderImpl", "findAll", "()Ljava/util/Set;", &Intrinsic{Sym: "jc_mf_findAll", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: modReq})
 
 	// java.util.Arrays helpers and Collections min/max.
 	for _, e := range []struct{ desc, sym string }{
@@ -8956,4 +9096,20 @@ func init() {
 	builtinIfaces["java/util/logging/Level"] = []string{"java/io/Serializable"}
 	builtinIfaces["java/util/logging/LogRecord"] = []string{"java/io/Serializable"}
 	builtinIfaces["java/util/logging/LoggingPermission"] = []string{"java/io/Serializable"}
+}
+
+func atoiSimple(s string) int {
+	if s == "0" {
+		return 0
+	}
+	if s == "1" {
+		return 1
+	}
+	if s == "2" {
+		return 2
+	}
+	if s == "3" {
+		return 3
+	}
+	return 0
 }
