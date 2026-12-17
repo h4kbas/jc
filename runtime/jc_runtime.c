@@ -5123,6 +5123,9 @@ int64_t jc_obj_toString(int64_t o) {
   if (strcmp(obj->klass->name, "javax/management/remote/JMXServiceURL") == 0) return jc_jmx_jmxurl_toString(o);
   if (strcmp(obj->klass->name, "javax/management/remote/rmi/RMIConnector") == 0) return jc_jmx_connector_toString(o);
   if (strcmp(obj->klass->name, "java/util/EventObject") == 0) return jc_evt_toString(o);
+  if (strcmp(obj->klass->name, "java/lang/ProcessBuilder$Redirect") == 0) return jc_process_redirect_toString(o);
+  if (strcmp(obj->klass->name, "java/lang/Process") == 0) return jc_process_toString(o);
+  if (strcmp(obj->klass->name, "java/lang/ProcessHandleImpl") == 0) return jc_process_handle_toString(o);
   if (strcmp(obj->klass->name, "java/time/temporal/ChronoField") == 0) return jc_chronofield_toString(o);
   if (strcmp(obj->klass->name, "java/util/concurrent/TimeUnit") == 0) return jc_timeunit_toString(o);
   if (obj->klass != NULL && obj->klass->name != NULL &&

@@ -181,9 +181,19 @@ Runtime classes:
 - `java.lang.System` (`out`, `err`, `in`, `arraycopy`, `getProperty`,
   `getenv`, `currentTimeMillis`, `nanoTime`, `exit`, `gc`); `exit` runs
   registered shutdown hooks before terminating
-- `java.lang.Runtime`: `getRuntime`, `addShutdownHook`/`removeShutdownHook`
+- `java.lang.Runtime`: `getRuntime`, `exec` (String/String[] with optional
+  envp and working directory), `addShutdownHook`/`removeShutdownHook`
   (duplicate, null and shutdown-in-progress checks); hooks also run on normal
   main return, and a throwing hook does not stop the remaining hooks
+- `java.lang.ProcessBuilder`/`Process`/`ProcessHandle`: command/env/cwd,
+  `Redirect` PIPE/INHERIT/from/to/appendTo/DISCARD and `INHERIT`/`PIPE`
+  streams, `redirectErrorStream`, `start`/`startPipeline`, stdin/stdout/stderr
+  `InputStream`/`OutputStream` and readers/writers, `waitFor` (incl. timed),
+  `exitValue`, `destroy`/`destroyForcibly`, `isAlive`, `pid`, `onExit`,
+  `ProcessHandle` `current`/`of`/`allProcesses`/`info` (`command`,
+  `commandLine`, `arguments`, `startInstant`, `totalCpuDuration`, `user`),
+  `parent`/`children`/`descendants`, `destroy`/`destroyForcibly` and signals
+  (SIGTERM/SIGKILL, exit status 128+signal)
 - `java.lang.Thread`: `start`, `run`, `join` (incl. timed and nanos),
   `sleep` (incl. nanos), `yield`, `currentThread`, `getName`/`setName`/
   `toString`, `isAlive`, `interrupt`, `isInterrupted`/`interrupted`,

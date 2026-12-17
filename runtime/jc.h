@@ -3948,6 +3948,11 @@ void jc_file_deleteOnExit(int64_t o);
 int64_t jc_file_list(int64_t o);
 int64_t jc_file_listFiles(int64_t o);
 
+/* java.lang.Process / ProcessBuilder / ProcessHandle */
+int64_t jc_process_redirect_toString(int64_t o);
+int64_t jc_process_toString(int64_t o);
+int64_t jc_process_handle_toString(int64_t o);
+
 /* byte/character streams */
 int64_t jc_system_in(void);
 void jc_is_init_file(int64_t o, int64_t path);
