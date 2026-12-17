@@ -145,6 +145,57 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 	}
 
+	hookManagementIntrinsic := func(sym string) {
+		if !strings.HasPrefix(sym, "jc_jmx_") && !strings.HasPrefix(sym, "jc_mgmt_") && !strings.HasPrefix(sym, "jc_agent_") {
+			return
+		}
+		w.reflection = true
+		w.Traces = true
+		for _, cls := range []string{
+			"javax/management/ObjectName", "javax/management/ObjectInstance", "javax/management/Attribute",
+			"javax/management/AttributeList", "javax/management/ImmutableDescriptor", "javax/management/MBeanInfo",
+			"javax/management/MBeanAttributeInfo", "javax/management/MBeanOperationInfo", "javax/management/MBeanConstructorInfo",
+			"javax/management/MBeanParameterInfo", "javax/management/MBeanNotificationInfo", "javax/management/Notification",
+			"javax/management/NotificationBroadcasterSupport", "javax/management/StandardMBean", "javax/management/MBeanServer",
+			"javax/management/MBeanServerConnection", "javax/management/remote/JMXServiceURL", "javax/management/remote/JMXConnectorServer",
+			"javax/management/remote/rmi/RMIConnectorServer", "javax/management/remote/rmi/RMIConnector",
+			"java/lang/management/ManagementFactory", "java/lang/management/RuntimeMXBean", "java/lang/management/MemoryMXBean",
+			"java/lang/management/MemoryPoolMXBean", "java/lang/management/MemoryManagerMXBean", "java/lang/management/ThreadMXBean",
+			"java/lang/management/ClassLoadingMXBean", "java/lang/management/GarbageCollectorMXBean", "java/lang/management/OperatingSystemMXBean",
+			"java/lang/management/CompilationMXBean", "java/lang/management/MemoryUsage", "java/lang/management/MemoryType",
+			"java/lang/management/ThreadInfo", "java/lang/Thread$State", "java/lang/management/PlatformManagedObject",
+			"java/lang/management/BufferPoolMXBean", "com/sun/management/OperatingSystemMXBean", "com/sun/management/ThreadMXBean",
+			"java/util/ArrayList", "java/util/HashSet", "java/util/HashMap", "java/util/Vector", "java/util/Properties", "java/util/Hashtable",
+			"java/lang/Boolean", "java/lang/Integer", "java/lang/Long", "java/lang/Short", "java/lang/Byte", "java/lang/Character",
+			"java/lang/Float", "java/lang/Double", "java/lang/IllegalStateException", "java/lang/IllegalArgumentException",
+			"java/lang/UnsupportedOperationException", "java/net/MalformedURLException", "java/io/IOException",
+			"jc/MBeanServerImpl", "jc/JmxListener", "jdk/internal/agent/Agent", "jdk/internal/agent/AgentConfigurationError", "jdk/internal/agent/ConnectorAddressLink",
+			"javax/management/remote/JMXConnector", "javax/management/remote/JMXConnectorServerMBean", "javax/management/remote/JMXAddressable",
+			"javax/management/DynamicMBean", "javax/management/MBeanRegistration", "javax/management/NotificationListener",
+			"javax/management/NotificationFilter", "javax/management/NotificationBroadcaster", "javax/management/NotificationEmitter",
+			"javax/management/QueryExp", "javax/management/Descriptor", "javax/management/DescriptorSupport",
+			"javax/management/MBeanServerFactory", "javax/management/MBeanServerDelegate", "javax/management/MBeanServerDelegateMBean",
+			"javax/management/JMException", "javax/management/OperationsException", "javax/management/RuntimeOperationsException",
+			"javax/management/MalformedObjectNameException", "javax/management/InstanceNotFoundException",
+			"javax/management/InstanceAlreadyExistsException", "javax/management/NotCompliantMBeanException",
+			"javax/management/AttributeNotFoundException", "javax/management/IntrospectionException",
+			"javax/management/InvalidAttributeValueException", "javax/management/ListenerNotFoundException",
+			"javax/management/ServiceNotFoundException", "javax/management/ReflectionException", "javax/management/MBeanException",
+			"javax/management/MBeanRegistrationException", "javax/management/BadAttributeValueExpException",
+			"javax/management/remote/JMXProviderException", "javax/management/remote/JMXServerErrorException",
+			"javax/management/remote/rmi/RMIServer", "javax/management/remote/rmi/RMIConnection", "javax/management/remote/rmi/RMIServerImpl",
+			"javax/security/auth/Subject", "javax/management/loading/ClassLoaderRepository",
+			"java/lang/reflect/Method", "java/lang/reflect/Constructor", "java/lang/reflect/Field",
+			"[Ljava/lang/reflect/Method;", "[Ljava/lang/reflect/Constructor;", "[Ljava/lang/reflect/Field;",
+			"[Ljava/lang/Object;", "[Ljava/lang/String;", "[Ljava/lang/Class;", "[J", "[Ljava/lang/management/ThreadInfo;",
+			"[Ljava/lang/StackTraceElement;", "java/lang/StackTraceElement", "[Ljava/lang/management/MemoryType;",
+			"[Ljava/lang/Thread$State;", "[Ljava/lang/management/MemoryPoolMXBean;",
+			"[Ljava/lang/management/MemoryManagerMXBean;", "[Ljava/lang/management/GarbageCollectorMXBean;",
+		} {
+			w.mustClass(cls)
+		}
+	}
+
 	hookUnsafeIntrinsic := func(sym string) {
 		switch sym {
 		case "jc_unsafe_allocateInstance", "jc_unsafe_ensureClassInitialized",
@@ -340,6 +391,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 					w.mustClass(req)
 				}
 				hookCollectionIntrinsic(intr.Sym)
+				hookManagementIntrinsic(intr.Sym)
 				hookUnsafeIntrinsic(intr.Sym)
 				hookXmlIntrinsic(intr.Sym)
 				hookClassLoaderIntrinsic(intr.Sym)
@@ -355,6 +407,9 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				}
 				if strings.HasPrefix(intr.Sym, "jc_ser_") {
 					w.serialization = true
+				}
+				if isMethodHandleIntrinsic(intr.Sym) {
+					w.reflection = true
 				}
 				if strings.HasPrefix(intr.Sym, "jc_rb_") {
 					w.needsResources = true
@@ -509,6 +564,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 					}
 					if intr := w.intrinsicFor(owner, name, desc); intr != nil {
 						hookCollectionIntrinsic(intr.Sym)
+						hookManagementIntrinsic(intr.Sym)
 						hookUnsafeIntrinsic(intr.Sym)
 						hookXmlIntrinsic(intr.Sym)
 						hookClassLoaderIntrinsic(intr.Sym)
@@ -527,6 +583,9 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						}
 						if strings.HasPrefix(intr.Sym, "jc_ser_") {
 							w.serialization = true
+						}
+						if isMethodHandleIntrinsic(intr.Sym) {
+							w.reflection = true
 						}
 						if strings.HasPrefix(intr.Sym, "jc_resource") ||
 							strings.HasPrefix(intr.Sym, "jc_class_resource") ||
@@ -582,6 +641,10 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							intr.Sym == "jc_exec_submit_runnable_result" {
 							addImpls("run", "()V")
 							w.mustClass("java/lang/Runnable")
+						}
+						if intr.Sym == "jc_exec_execute" {
+							addImpls("execute", "(Ljava/lang/Runnable;)V")
+							w.mustClass("java/util/concurrent/Executor")
 						}
 						if intr.Sym == "jc_sched_schedule_callable" {
 							addImpls("call", "()Ljava/lang/Object;")
@@ -811,15 +874,112 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							"jc_comparator_nulls_first", "jc_comparator_nulls_last":
 							addImpls("compare", "(Ljava/lang/Object;Ljava/lang/Object;)I")
 							w.mustClass("java/util/Comparator")
-						case "jc_cf_exceptionally":
+						case "jc_cf_supply_async":
+							addImpls("get", "()Ljava/lang/Object;")
+							addImpls("execute", "(Ljava/lang/Runnable;)V")
+							w.mustClass("java/util/function/Supplier")
+							w.mustClass("java/util/concurrent/Executor")
+						case "jc_cf_complete_async":
+							addImpls("get", "()Ljava/lang/Object;")
+							addImpls("execute", "(Ljava/lang/Runnable;)V")
+							w.mustClass("java/util/function/Supplier")
+							w.mustClass("java/util/concurrent/Executor")
+						case "jc_cf_run_async":
+							addImpls("run", "()V")
+							addImpls("execute", "(Ljava/lang/Runnable;)V")
+							w.mustClass("java/lang/Runnable")
+							w.mustClass("java/util/concurrent/Executor")
+						case "jc_cf_thenApply", "jc_cf_thenCompose", "jc_cf_exceptionally":
 							addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
 							w.mustClass("java/util/function/Function")
+						case "jc_cf_thenApply_async", "jc_cf_thenCompose_async", "jc_cf_exceptionally_async":
+							addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
+							addImpls("execute", "(Ljava/lang/Runnable;)V")
+							w.mustClass("java/util/function/Function")
+							w.mustClass("java/util/concurrent/Executor")
+						case "jc_cf_thenAccept":
+							addImpls("accept", "(Ljava/lang/Object;)V")
+							w.mustClass("java/util/function/Consumer")
+						case "jc_cf_thenAccept_async":
+							addImpls("accept", "(Ljava/lang/Object;)V")
+							addImpls("execute", "(Ljava/lang/Runnable;)V")
+							w.mustClass("java/util/function/Consumer")
+							w.mustClass("java/util/concurrent/Executor")
+						case "jc_cf_thenRun":
+							addImpls("run", "()V")
+							w.mustClass("java/lang/Runnable")
+						case "jc_cf_thenRun_async":
+							addImpls("run", "()V")
+							addImpls("execute", "(Ljava/lang/Runnable;)V")
+							w.mustClass("java/lang/Runnable")
+							w.mustClass("java/util/concurrent/Executor")
 						case "jc_cf_handle":
 							addImpls("apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")
 							w.mustClass("java/util/function/BiFunction")
+						case "jc_cf_handle_async":
+							addImpls("apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")
+							addImpls("execute", "(Ljava/lang/Runnable;)V")
+							w.mustClass("java/util/function/BiFunction")
+							w.mustClass("java/util/concurrent/Executor")
 						case "jc_cf_whenComplete":
 							addImpls("accept", "(Ljava/lang/Object;Ljava/lang/Object;)V")
 							w.mustClass("java/util/function/BiConsumer")
+						case "jc_cf_whenComplete_async":
+							addImpls("accept", "(Ljava/lang/Object;Ljava/lang/Object;)V")
+							addImpls("execute", "(Ljava/lang/Runnable;)V")
+							w.mustClass("java/util/function/BiConsumer")
+							w.mustClass("java/util/concurrent/Executor")
+						case "jc_cf_thenCombine":
+							addImpls("apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")
+							w.mustClass("java/util/function/BiFunction")
+						case "jc_cf_thenCombine_async":
+							addImpls("apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;")
+							addImpls("execute", "(Ljava/lang/Runnable;)V")
+							w.mustClass("java/util/function/BiFunction")
+							w.mustClass("java/util/concurrent/Executor")
+						case "jc_cf_thenAcceptBoth":
+							addImpls("accept", "(Ljava/lang/Object;Ljava/lang/Object;)V")
+							w.mustClass("java/util/function/BiConsumer")
+						case "jc_cf_thenAcceptBoth_async":
+							addImpls("accept", "(Ljava/lang/Object;Ljava/lang/Object;)V")
+							addImpls("execute", "(Ljava/lang/Runnable;)V")
+							w.mustClass("java/util/function/BiConsumer")
+							w.mustClass("java/util/concurrent/Executor")
+						case "jc_cf_runAfterBoth":
+							addImpls("run", "()V")
+							w.mustClass("java/lang/Runnable")
+						case "jc_cf_runAfterBoth_async":
+							addImpls("run", "()V")
+							addImpls("execute", "(Ljava/lang/Runnable;)V")
+							w.mustClass("java/lang/Runnable")
+							w.mustClass("java/util/concurrent/Executor")
+						case "jc_cf_applyToEither":
+							addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
+							w.mustClass("java/util/function/Function")
+						case "jc_cf_applyToEither_async":
+							addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
+							addImpls("execute", "(Ljava/lang/Runnable;)V")
+							w.mustClass("java/util/function/Function")
+							w.mustClass("java/util/concurrent/Executor")
+						case "jc_cf_acceptEither":
+							addImpls("accept", "(Ljava/lang/Object;)V")
+							w.mustClass("java/util/function/Consumer")
+						case "jc_cf_acceptEither_async":
+							addImpls("accept", "(Ljava/lang/Object;)V")
+							addImpls("execute", "(Ljava/lang/Runnable;)V")
+							w.mustClass("java/util/function/Consumer")
+							w.mustClass("java/util/concurrent/Executor")
+						case "jc_cf_runAfterEither":
+							addImpls("run", "()V")
+							w.mustClass("java/lang/Runnable")
+						case "jc_cf_runAfterEither_async":
+							addImpls("run", "()V")
+							addImpls("execute", "(Ljava/lang/Runnable;)V")
+							w.mustClass("java/lang/Runnable")
+							w.mustClass("java/util/concurrent/Executor")
+						case "jc_cf_delayed_executor":
+							addImpls("execute", "(Ljava/lang/Runnable;)V")
+							w.mustClass("java/util/concurrent/Executor")
 						case "jc_map_computeIfAbsent":
 							addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
 							w.mustClass("java/util/function/Function")
@@ -928,6 +1088,20 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						if plan, err := w.planConstantBootstrap(mi.Owner.CF, in.Idx); err == nil {
 							markConstantPlan(plan)
 						}
+					case classfile.TagMethodType:
+						w.StrID(mi.Owner.CF.Pool.MethodType(in.Idx))
+						for _, c := range mhRuntimeClasses {
+							w.mustClass(c)
+						}
+					case classfile.TagMethodHandle:
+						_, owner, name, desc := mi.Owner.CF.Pool.MethodHandle(in.Idx)
+						w.mustClass(owner)
+						w.StrID(name)
+						w.StrID(desc)
+						for _, c := range mhRuntimeClasses {
+							w.mustClass(c)
+						}
+						w.reflection = true
 					}
 				case classfile.OpInvokedynamic:
 					bsmIdx, _, _ := mi.Owner.CF.Pool.InvokeDynamic(in.Idx)
