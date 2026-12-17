@@ -176,6 +176,14 @@ type World struct {
 	// allowMissing lets check mode load missing third-party classes as opaque
 	// stubs so they can be reported as unsupported dependencies.
 	allowMissing bool
+	// Module resolution state (JPMS).
+	Modules     map[string]*RuntimeModule
+	ModuleOrder []string
+	ClassModule map[string]string
+	ModuleRoots []string
+	AddModules  []string
+	AddExports  []string
+	AddOpens    []string
 }
 
 func NewWorld(l *Loader) *World {
@@ -300,7 +308,9 @@ var builtinIfaces = map[string][]string{
 	"java/lang/reflect/RecordComponent":                      {"java/lang/reflect/AnnotatedElement"},
 	"java/util/concurrent/CompletableFuture":                 {"java/util/concurrent/CompletionStage"},
 	"java/util/concurrent/CompletableFuture$DelayedExecutor": {"java/util/concurrent/Executor"},
-	"jc/CfTask": {"java/lang/Runnable"},
+	"jc/CfTask":                     {"java/lang/Runnable"},
+	"java/lang/Module":              {"java/lang/reflect/AnnotatedElement"},
+	"java/lang/module/ModuleFinder": {},
 }
 
 func (w *World) referencesResourceBundle() bool {
@@ -494,6 +504,9 @@ func (w *World) LoadForCheck(main string) error {
 
 // Load builds the class graph rooted at main.
 func (w *World) Load(main string) error {
+	if err := w.resolveModules(); err != nil {
+		return err
+	}
 	for _, name := range coreClasses {
 		if err := w.load(name); err != nil {
 			return err
@@ -664,6 +677,40 @@ func (w *World) Load(main string) error {
 		}
 	}
 
+	// Service providers declared by resolved modules are reachable even when
+	// nothing references their classes directly.
+	for _, mname := range w.ModuleOrder {
+		m := w.Modules[mname]
+		if m == nil {
+			continue
+		}
+		for _, prov := range m.Provides {
+			if err := w.load(internalClass(prov.Service)); err != nil {
+				return err
+			}
+			for _, impl := range prov.Providers {
+				if err := w.load(internalClass(impl)); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if w.needsModuleServiceLoad() {
+		// Provider classes may reference additional classes; close over them.
+		for i := 0; i < len(w.Order); i++ {
+			ci := w.Classes[w.Order[i]]
+			if ci.CF == nil {
+				continue
+			}
+			for _, name := range referenced(ci.CF) {
+				if err := w.load(name); err != nil {
+					return err
+				}
+			}
+		}
+		w.hasServices = true
+	}
+
 	if w.usesUnsafeDefineClass() || w.usesClassLoading() || w.usesDriverManager() || w.usesBeansInstantiate() {
 		for _, name := range w.Loader.ClassNames() {
 			_ = w.load(name)
@@ -712,6 +759,7 @@ func (w *World) Load(main string) error {
 
 	w.MainClass = main
 	w.MainClassInfo = w.Classes[main]
+	w.finalizeModules()
 	if err := w.layout(); err != nil {
 		return err
 	}
@@ -719,6 +767,17 @@ func (w *World) Load(main string) error {
 	w.collectIndyInterfaces()
 	w.markMonomorphicInterfaces()
 	return nil
+}
+
+// needsModuleServiceLoad reports whether any resolved module declares a
+// service provider.
+func (w *World) needsModuleServiceLoad() bool {
+	for _, m := range w.Modules {
+		if len(m.Provides) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func classBytesHash(data []byte) uint64 {

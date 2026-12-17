@@ -3377,8 +3377,156 @@ int64_t jc_urlclassloader_newInstance(int64_t urls);
 int64_t jc_urlclassloader_newInstance_parent(int64_t urls, int64_t parent);
 int64_t jc_service_load(int64_t iface);
 int64_t jc_service_load_loader(int64_t iface, int64_t loader);
+int64_t jc_service_load_layer(int64_t layer, int64_t iface);
+int64_t jc_service_load_layer_loader(int64_t layer, int64_t iface, int64_t loader);
+int64_t jc_service_load_caller(int64_t iface, jc_class *caller);
+int64_t jc_service_load_loader_caller(int64_t iface, int64_t loader,
+                                      jc_class *caller);
+int64_t jc_service_load_layer_caller(int64_t layer, int64_t iface,
+                                     jc_class *caller);
+int64_t jc_service_load_layer_loader_caller(int64_t layer, int64_t iface,
+                                            int64_t loader, jc_class *caller);
+int64_t jc_service_findFirst(int64_t service);
+void jc_service_reload(int64_t service);
 int64_t jc_service_iterator(int64_t service);
 int64_t jc_service_stream(int64_t service);
+
+/* JPMS modules, layers and module descriptors */
+typedef struct jc_class_module {
+  const jc_class *klass;
+  int32_t module_index;
+  int32_t _pad;
+} jc_class_module;
+void jc_register_modules(const char *const *meta, int32_t count,
+                         const jc_class_module *bindings, int32_t binding_count);
+void jc_module_service_providers(int64_t iface, int64_t list, int64_t layer);
+int64_t jc_class_getModule(int64_t cls);
+int32_t jc_module_isNamed(int64_t o);
+int64_t jc_module_getName(int64_t o);
+int64_t jc_module_getClassLoader(int64_t o);
+int64_t jc_module_getDescriptor(int64_t o);
+int64_t jc_module_getLayer(int64_t o);
+int32_t jc_module_canRead(int64_t a, int64_t b);
+int32_t jc_module_canUse(int64_t m, int64_t cls);
+int32_t jc_module_isExported1(int64_t m, int64_t pkg);
+int32_t jc_module_isExported2(int64_t m, int64_t pkg, int64_t other);
+int32_t jc_module_isOpen1(int64_t m, int64_t pkg);
+int32_t jc_module_isOpen2(int64_t m, int64_t pkg, int64_t other);
+int64_t jc_module_getPackages(int64_t m);
+int64_t jc_module_getResourceAsStream(int64_t m, int64_t name);
+int64_t jc_module_toString(int64_t m);
+int32_t jc_module_equals(int64_t a, int64_t b);
+int32_t jc_module_hashCode(int64_t m);
+int64_t jc_module_addReads(int64_t m, int64_t other);
+int64_t jc_module_addExports(int64_t m, int64_t pkg, int64_t other);
+int64_t jc_module_addOpens(int64_t m, int64_t pkg, int64_t other);
+int64_t jc_module_addUses(int64_t m, int64_t cls);
+
+int64_t jc_md_name(int64_t d);
+int64_t jc_md_modifiers(int64_t d);
+int32_t jc_md_isOpen(int64_t d);
+int32_t jc_md_isAutomatic(int64_t d);
+int64_t jc_md_requires(int64_t d);
+int64_t jc_md_exports(int64_t d);
+int64_t jc_md_opens(int64_t d);
+int64_t jc_md_uses(int64_t d);
+int64_t jc_md_provides(int64_t d);
+int64_t jc_md_version(int64_t d);
+int64_t jc_md_rawVersion(int64_t d);
+int64_t jc_md_mainClass(int64_t d);
+int64_t jc_md_packages(int64_t d);
+int64_t jc_md_toNameAndVersion(int64_t d);
+int64_t jc_md_toString(int64_t d);
+int32_t jc_md_equals(int64_t a, int64_t b);
+int32_t jc_md_hashCode(int64_t d);
+int32_t jc_md_compareTo(int64_t a, int64_t b);
+
+int64_t jc_mdr_name(int64_t o);
+int64_t jc_mdr_modifiers(int64_t o);
+int64_t jc_mdr_compiledVersion(int64_t o);
+int64_t jc_mdr_rawCompiledVersion(int64_t o);
+int64_t jc_mdr_toString(int64_t o);
+int32_t jc_mdr_equals(int64_t a, int64_t b);
+int32_t jc_mdr_hashCode(int64_t o);
+int32_t jc_mdr_compareTo(int64_t a, int64_t b);
+
+int64_t jc_mde_source(int64_t o);
+int64_t jc_mde_targets(int64_t o);
+int32_t jc_mde_isQualified(int64_t o);
+int64_t jc_mde_modifiers(int64_t o);
+int64_t jc_mde_toString(int64_t o);
+int32_t jc_mde_equals(int64_t a, int64_t b);
+int32_t jc_mde_hashCode(int64_t o);
+int32_t jc_mde_compareTo(int64_t a, int64_t b);
+
+int64_t jc_mdo_source(int64_t o);
+int64_t jc_mdo_targets(int64_t o);
+int32_t jc_mdo_isQualified(int64_t o);
+int64_t jc_mdo_modifiers(int64_t o);
+int64_t jc_mdo_toString(int64_t o);
+int32_t jc_mdo_equals(int64_t a, int64_t b);
+int32_t jc_mdo_hashCode(int64_t o);
+int32_t jc_mdo_compareTo(int64_t a, int64_t b);
+
+int64_t jc_mdp_service(int64_t o);
+int64_t jc_mdp_providers(int64_t o);
+int64_t jc_mdp_toString(int64_t o);
+int32_t jc_mdp_equals(int64_t a, int64_t b);
+int32_t jc_mdp_hashCode(int64_t o);
+int32_t jc_mdp_compareTo(int64_t a, int64_t b);
+
+int64_t jc_mdver_parse(int64_t str);
+int64_t jc_mdver_toString(int64_t o);
+int32_t jc_mdver_equals(int64_t a, int64_t b);
+int32_t jc_mdver_hashCode(int64_t o);
+int32_t jc_mdver_compareTo(int64_t a, int64_t b);
+
+int64_t jc_module_mod_enum(int32_t kind, int32_t ord);
+
+int64_t jc_layer_boot(void);
+int64_t jc_layer_empty(void);
+int64_t jc_layer_configuration(int64_t o);
+int64_t jc_layer_parents(int64_t o);
+int64_t jc_layer_modules(int64_t o);
+int64_t jc_layer_findModule(int64_t o, int64_t name);
+int64_t jc_layer_findLoader(int64_t o, int64_t name);
+int64_t jc_layer_toString(int64_t o);
+int64_t jc_layer_define_one(int64_t o, int64_t cf, int64_t loader);
+int64_t jc_layer_define_many(int64_t o, int64_t cf, int64_t loader);
+int64_t jc_layer_define_one_static(int64_t cf, int64_t parents, int64_t loader);
+int64_t jc_layer_define_many_static(int64_t cf, int64_t parents, int64_t loader);
+int64_t jc_layer_controller_layer(int64_t o);
+int64_t jc_layer_controller_addReads(int64_t ctrl, int64_t src, int64_t tgt);
+int64_t jc_layer_controller_addExports(int64_t ctrl, int64_t src, int64_t pkg, int64_t tgt);
+int64_t jc_layer_controller_addOpens(int64_t ctrl, int64_t src, int64_t pkg, int64_t tgt);
+
+int64_t jc_config_empty(void);
+int64_t jc_config_resolve3(int64_t before, int64_t after, int64_t roots);
+int64_t jc_config_resolve4(int64_t before, int64_t parents, int64_t after, int64_t roots);
+int64_t jc_config_resolve_and_bind3(int64_t before, int64_t after, int64_t roots);
+int64_t jc_config_resolve_and_bind4(int64_t before, int64_t parents, int64_t after, int64_t roots);
+int64_t jc_config_parents(int64_t o);
+int64_t jc_config_modules(int64_t o);
+int64_t jc_config_findModule(int64_t o, int64_t name);
+int64_t jc_config_toString(int64_t o);
+
+int64_t jc_rm_configuration(int64_t o);
+int64_t jc_rm_reference(int64_t o);
+int64_t jc_rm_name(int64_t o);
+int64_t jc_rm_reads(int64_t o);
+int64_t jc_rm_toString(int64_t o);
+int32_t jc_rm_equals(int64_t a, int64_t b);
+int32_t jc_rm_hashCode(int64_t o);
+
+int64_t jc_mref_descriptor(int64_t o);
+int64_t jc_mref_location(int64_t o);
+int64_t jc_mref_toString(int64_t o);
+
+int64_t jc_mf_ofSystem(void);
+int64_t jc_mf_of(int64_t paths);
+int64_t jc_mf_compose(int64_t finders);
+int64_t jc_mf_find(int64_t mf, int64_t name);
+int64_t jc_mf_findAll(int64_t mf);
 void jc_props_init(int64_t o);
 void jc_props_init_defaults(int64_t o, int64_t defaults);
 void jc_props_load_stream(int64_t o, int64_t stream);

@@ -351,6 +351,10 @@ type Class struct {
 	EnclosingMethodName       string
 	EnclosingMethodDescriptor string
 	HasEnclosingMethod        bool
+	// Module metadata for module-info.class (nil for ordinary classes).
+	Module          *ModuleInfo
+	ModulePackages  []string
+	ModuleMainClass string
 }
 
 func (c *Class) IsInterface() bool { return c.AccessFlags&AccInterface != 0 }
@@ -495,6 +499,18 @@ func Parse(data []byte) (c *Class, err error) {
 	if d, ok := findAttr(c.Attributes, "Record"); ok {
 		c.HasRecord = true
 		c.RecordComponents = parseRecord(d, pool)
+	}
+	if d, ok := findAttr(c.Attributes, "Module"); ok {
+		c.Module = parseModule(d, pool)
+	}
+	if d, ok := findAttr(c.Attributes, "ModulePackages"); ok {
+		c.ModulePackages = parseModulePackages(d, pool)
+	}
+	if d, ok := findAttr(c.Attributes, "ModuleMainClass"); ok && len(d) >= 2 {
+		c.ModuleMainClass = pool.ClassName(binary.BigEndian.Uint16(d))
+		if c.Module != nil {
+			c.Module.MainClass = c.ModuleMainClass
+		}
 	}
 	return c, nil
 }

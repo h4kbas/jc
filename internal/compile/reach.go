@@ -1532,6 +1532,14 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							w.mustClass(owner)
 						}
 						switch {
+						case strings.HasPrefix(kind, "mdmod_"):
+							w.mustClass("java/lang/module/ModuleDescriptor$Modifier")
+						case strings.HasPrefix(kind, "mdreq_"):
+							w.mustClass("java/lang/module/ModuleDescriptor$Requires$Modifier")
+						case strings.HasPrefix(kind, "mdexp_"):
+							w.mustClass("java/lang/module/ModuleDescriptor$Exports$Modifier")
+						case strings.HasPrefix(kind, "mdopen_"):
+							w.mustClass("java/lang/module/ModuleDescriptor$Opens$Modifier")
 						case strings.HasPrefix(kind, "bigint_"):
 							w.mustClass("java/math/BigInteger")
 						case strings.HasPrefix(kind, "bigdec_"):

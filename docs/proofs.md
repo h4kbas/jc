@@ -643,6 +643,34 @@ loader in a worker thread, checks WeakReferences to the loader, Class,
 Package, Method and Field clear after `System.gc`, verifies unloaded count
 increases, and reloads the class with fresh statics and working reflection.
 
+## JPMS modules and layers (W1)
+
+`classfile.Parse` decodes the Module attribute (name, flags, version, requires,
+exports, opens, uses and provides), ModulePackages and ModuleMainClass.
+`--module-path` entries are scanned as modular jars, exploded modules,
+directories of modules or automatic modules (manifest Automatic-Module-Name or
+filename-derived); inputs with `module-info.class` and `module-info.java`
+sources are detected automatically, and `-m` selects the main module/class.
+Resolution follows `requires` (including `requires transitive` readability and
+optional `requires static`), uses `--add-modules` roots, and keeps unresolved
+module-path metadata available to `ModuleFinder` for custom layers.
+
+The resolved descriptors and class-to-module bindings are emitted as compact
+metadata. `ModuleLayer.boot()` contains the resolved modules (plus `java.base`
+and JDK modules used by the program), `ModuleLayer.empty()` is empty, and
+`Configuration.resolve`/`defineModulesWithOneLoader` build custom layers over
+the compiled metadata. `Module`, `ModuleDescriptor` members, layers,
+configurations, resolved modules, references and finders are implemented in
+`runtime/jc_module.c`. `ServiceLoader` merges classpath `META-INF/services`
+providers with module `provides` declarations, enforces the calling module's
+`uses` declarations (throwing `ServiceConfigurationError` when missing), and
+provides layer-aware `load`, `findFirst` and `reload`. Qualified descriptor
+`Exports`/`Opens` render targets as bracketed sets. `TestModuleSystem`,
+`TestModuleSourceAndAutomaticModule`, `TestModuleCustomLayer`,
+`TestModuleServiceLoaderCallerUses` and `TestModuleDescriptorQualifiedTargets`
+compare module resolution, descriptors, layer behavior and service discovery
+against HotSpot.
+
 ## java.util.concurrent subset (W2 follow-up)
 
 ```

@@ -5124,6 +5124,17 @@ int64_t jc_obj_toString(int64_t o) {
   if (strcmp(obj->klass->name, "java/util/logging/Logger") == 0) return jc_logger_toString(o);
   if (strcmp(obj->klass->name, "java/io/StringWriter") == 0) return jc_writer_to_string_of(o);
   if (strncmp(obj->klass->name, "jc/Anno$", 8) == 0) return jc_anno_toString(o);
+  if (strcmp(obj->klass->name, "java/lang/Module") == 0) return jc_module_toString(o);
+  if (strcmp(obj->klass->name, "java/lang/ModuleLayer") == 0) return jc_layer_toString(o);
+  if (strcmp(obj->klass->name, "java/lang/module/ModuleDescriptor") == 0) return jc_md_toString(o);
+  if (strcmp(obj->klass->name, "java/lang/module/ModuleDescriptor$Requires") == 0) return jc_mdr_toString(o);
+  if (strcmp(obj->klass->name, "java/lang/module/ModuleDescriptor$Exports") == 0) return jc_mde_toString(o);
+  if (strcmp(obj->klass->name, "java/lang/module/ModuleDescriptor$Opens") == 0) return jc_mdo_toString(o);
+  if (strcmp(obj->klass->name, "java/lang/module/ModuleDescriptor$Provides") == 0) return jc_mdp_toString(o);
+  if (strcmp(obj->klass->name, "java/lang/module/ModuleDescriptor$Version") == 0) return jc_mdver_toString(o);
+  if (strcmp(obj->klass->name, "java/lang/module/Configuration") == 0) return jc_config_toString(o);
+  if (strcmp(obj->klass->name, "java/lang/module/ResolvedModule") == 0) return jc_rm_toString(o);
+  if (strcmp(obj->klass->name, "java/lang/module/ModuleReference") == 0) return jc_mref_toString(o);
   if (strcmp(obj->klass->name, "java/lang/reflect/RecordComponent") == 0)
     return jc_reflect_record_component_toString(o);
   if (strcmp(obj->klass->name, "java/lang/reflect/Parameter") == 0)
