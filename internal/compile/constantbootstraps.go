@@ -704,7 +704,11 @@ func (l *lowerer) emitStaticRead(owner, name, desc, staticKind string) (string, 
 	if !l.mi.Static {
 		self = l.loadVal(l.localPtr(0))
 	}
-	return l.callRet("i64", "jc_static_get",
+	getSym := "jc_static_get"
+	if sf.Access&classfile.AccVolatile != 0 {
+		getSym = "jc_static_get_ordered"
+	}
+	return l.callRet("i64", getSym,
 		llvm.Arg{Type: "ptr", Val: "@" + classSym(owner)},
 		llvm.Arg{Type: "i64", Val: self},
 		llvm.Arg{Type: "ptr", Val: "@" + sf.Sym}), nil

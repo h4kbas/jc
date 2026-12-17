@@ -679,25 +679,35 @@ static int64_t jni_call_common(jobject obj_ref, jclass cls_ref, jmethodID mid,
 static int64_t jni_field_slot(jobject obj_ref, jclass cls, jfieldID fid, int want_static) {
   const jc_jni_field *f = (const jc_jni_field *)(const void *)fid;
   if (f == NULL) return 0;
+  int64_t *slot = NULL;
   if (want_static) {
     if (f->addr == 0) return 0;
-    return *(int64_t *)(intptr_t)f->addr;
+    slot = (int64_t *)(intptr_t)f->addr;
+  } else {
+    jobject obj = (jobject)jni_unwrap(obj_ref);
+    if (obj == NULL) return 0;
+    slot = (int64_t *)((char *)(intptr_t)obj + f->offset);
   }
-  jobject obj = (jobject)jni_unwrap(obj_ref);
-  if (obj == NULL) return 0;
-  return *(int64_t *)((char *)(intptr_t)obj + f->offset);
+  if (f->access & 0x0040) return __atomic_load_n(slot, __ATOMIC_SEQ_CST);
+  if (f->access & 0x0010) return __atomic_load_n(slot, __ATOMIC_ACQUIRE);
+  return *slot;
 }
 
 static void jni_field_store(jobject obj_ref, jclass cls, jfieldID fid, int want_static, int64_t raw) {
   const jc_jni_field *f = (const jc_jni_field *)(const void *)(intptr_t)fid;
   if (f == NULL) return;
+  int64_t *slot = NULL;
   if (want_static) {
-    if (f->addr != 0) *(int64_t *)(intptr_t)f->addr = raw;
-    return;
+    if (f->addr == 0) return;
+    slot = (int64_t *)(intptr_t)f->addr;
+  } else {
+    jobject obj = (jobject)jni_unwrap(obj_ref);
+    if (obj == NULL) return;
+    slot = (int64_t *)((char *)(intptr_t)obj + f->offset);
   }
-  jobject obj = (jobject)jni_unwrap(obj_ref);
-  if (obj == NULL) return;
-  *(int64_t *)((char *)(intptr_t)obj + f->offset) = raw;
+  if (f->access & 0x0040) __atomic_store_n(slot, raw, __ATOMIC_SEQ_CST);
+  else if (f->access & 0x0010) __atomic_store_n(slot, raw, __ATOMIC_RELEASE);
+  else *slot = raw;
 }
 
 /* ------------------------------------------------------- array helpers */
