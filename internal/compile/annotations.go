@@ -969,16 +969,19 @@ func (w *World) emitAnnoValue(b *llvm.Block, desc string, v annoVal, visiting ma
 			return "0"
 		}
 		if names, ok := builtinEnumNames[owner]; ok {
-			which := 0
-			if owner == "java/lang/annotation/ElementType" {
-				which = 1
-			}
 			ord := 0
 			for i, n := range names {
 				if n == v.enumName {
 					ord = i
 					break
 				}
+			}
+			if owner == "javax/lang/model/SourceVersion" {
+				return b.Call("i64", "@jc_sourceversion_const", llvm.Arg{Type: "i32", Val: fmt.Sprint(ord)})
+			}
+			which := 0
+			if owner == "java/lang/annotation/ElementType" {
+				which = 1
 			}
 			return b.Call("i64", "@jc_anno_enum_of", llvm.Arg{Type: "i32", Val: fmt.Sprint(which)},
 				llvm.Arg{Type: "i32", Val: fmt.Sprint(ord)})
