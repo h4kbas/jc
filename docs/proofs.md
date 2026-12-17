@@ -2885,3 +2885,19 @@ temporal `%t` arguments, locale-aware CLDR digits/separators/month/weekday
 names (`de_DE`, `fr_FR`, `ar_SA`, `tr_TR`, ROOT and null locale), and
 `Formatter` appendable/file destinations with `out`/`locale`/`flush`/`close`
 and closed-state errors.
+
+## Object serialization wire compatibility and filters
+
+`TestSerializationWireInterop` writes standard Java serialization streams
+(magic `0xACED`, version 5) with jc and HotSpot and reads each stream with the
+other implementation, matching output for class descriptors and
+`serialVersionUID`, custom `writeObject`/`readObject` block data,
+`Externalizable`, `writeReplace`/`readResolve`, enums, primitive/object
+arrays, collections, `Date`, `BigInteger`/`BigDecimal`, primitives and
+modified-UTF strings. `TestSerializationClassEvolution` verifies compatible
+field evolution and `InvalidClassException` on `serialVersionUID` mismatch in
+both directions. `TestSerializationClassAnnotations` covers the
+`annotateClass`/`resolveClass` hooks used by RMI marshaling streams, and
+`TestSerializationFilters` checks per-stream `ObjectInputFilter`s, `FilterInfo`
+metadata, `Config.createFilter` limits/patterns, `Status`, and the one-time
+JVM-wide `Config.setSerialFilter`.

@@ -117,9 +117,17 @@ func init() {
 		"java/io/NotActiveException":                      {Name: "java/io/NotActiveException", Super: "java/io/ObjectStreamException", Size: 24},
 		"java/io/Externalizable": {Name: "java/io/Externalizable", Super: "java/lang/Object", IsIface: true,
 			Methods: [][2]string{{"writeExternal", "(Ljava/io/ObjectOutput;)V"}, {"readExternal", "(Ljava/io/ObjectInput;)V"}}},
-		"java/io/ObjectInput":                     {Name: "java/io/ObjectInput", Super: "java/lang/Object", IsIface: true},
-		"java/io/ObjectOutput":                    {Name: "java/io/ObjectOutput", Super: "java/lang/Object", IsIface: true},
-		"java/io/ObjectStreamConstants":           {Name: "java/io/ObjectStreamConstants", Super: "java/lang/Object", IsIface: true},
+		"java/io/ObjectInput":           {Name: "java/io/ObjectInput", Super: "java/lang/Object", IsIface: true},
+		"java/io/ObjectOutput":          {Name: "java/io/ObjectOutput", Super: "java/lang/Object", IsIface: true},
+		"java/io/ObjectStreamConstants": {Name: "java/io/ObjectStreamConstants", Super: "java/lang/Object", IsIface: true},
+		"java/io/ObjectInputFilter": {Name: "java/io/ObjectInputFilter", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"checkInput", "(Ljava/io/ObjectInputFilter$FilterInfo;)Ljava/io/ObjectInputFilter$Status;"}}},
+		"java/io/ObjectInputFilter$FilterInfo": {Name: "java/io/ObjectInputFilter$FilterInfo", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"serialClass", "()Ljava/lang/Class;"}, {"arrayLength", "()J"}, {"depth", "()J"}, {"references", "()J"}, {"streamBytes", "()J"}}},
+		"java/io/ObjectInputFilter$Status":        {Name: "java/io/ObjectInputFilter$Status", Super: "java/lang/Enum", Size: 24},
+		"java/io/ObjectInputFilter$Config":        {Name: "java/io/ObjectInputFilter$Config", Super: "java/lang/Object", Size: 8},
+		"jc/SerFilterInfo":                        {Name: "jc/SerFilterInfo", Super: "java/lang/Object", Size: 48},
+		"jc/SerFilterImpl":                        {Name: "jc/SerFilterImpl", Super: "java/lang/Object", Size: 16},
 		"java/io/OutputStreamWriter":              {Name: "java/io/OutputStreamWriter", Super: "java/io/Writer", Size: 16},
 		"java/io/SyncFailedException":             {Name: "java/io/SyncFailedException", Super: "java/io/IOException", Size: 24},
 		"java/io/Writer":                          {Name: "java/io/Writer", Super: "java/lang/Object", Size: 16},
@@ -7346,8 +7354,18 @@ func buildIntrinsics() map[string]*Intrinsic {
 		"java/io/InvalidObjectException", "java/io/NotActiveException",
 		"java/io/IOException", "java/io/EOFException", "java/io/UTFDataFormatException",
 		"java/io/ObjectInput", "java/io/ObjectOutput",
-		"[Ljava/io/ObjectStreamField;", "java/lang/Boolean",
+		"java/io/ObjectInputFilter", "java/io/ObjectInputFilter$FilterInfo",
+		"java/io/ObjectInputFilter$Status", "java/io/ObjectInputFilter$Config",
+		"jc/SerFilterInfo", "jc/SerFilterImpl", "java/lang/Enum", "java/lang/Class",
+		"java/util/ArrayList", "java/util/LinkedList", "java/util/HashMap",
+		"java/util/LinkedHashMap", "java/util/IdentityHashMap",
+		"java/util/HashSet", "java/util/LinkedHashSet",
+		"java/math/BigInteger", "java/math/BigDecimal", "java/lang/Number",
+		"java/util/Date", "[Ljava/io/ObjectStreamField;", "java/lang/Boolean",
 		"int", "long", "short", "byte", "char", "boolean", "float", "double", "void",
+	}
+	for i, n := range []string{"UNDECIDED", "ALLOWED", "REJECTED"} {
+		staticKinds["java/io/ObjectInputFilter$Status."+n] = fmt.Sprintf("ser_status_%d", i)
 	}
 	ser := func(owner, name, desc, sym, ret string, params ...string) {
 		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
@@ -7375,6 +7393,8 @@ func buildIntrinsics() map[string]*Intrinsic {
 	ser(oser, "reset", "()V", "jc_ser_write_reset", "void")
 	ser(oser, "useProtocolVersion", "(I)V", "jc_ser_write_protocol", "void", "i32")
 	ser(oser, "enableReplaceObject", "(Z)Z", "jc_ser_write_replace_enable", "i32", "i32")
+	ser(oser, "annotateClass", "(Ljava/lang/Class;)V", "jc_ser_write_annotateClass_default", "void", "i64")
+	ser(oser, "annotateProxyClass", "(Ljava/lang/Class;)V", "jc_ser_write_annotateClass_default", "void", "i64")
 	iser := "java/io/ObjectInputStream"
 	ser(iser, "<init>", "(Ljava/io/InputStream;)V", "jc_ser_read_init", "void", "i64")
 	ser(iser, "<init>", "()V", "jc_ser_read_init_null", "void")
@@ -7398,6 +7418,9 @@ func buildIntrinsics() map[string]*Intrinsic {
 	ser(iser, "available", "()I", "jc_ser_read_available", "i32")
 	ser(iser, "close", "()V", "jc_ser_read_close", "void")
 	ser(iser, "enableResolveObject", "(Z)Z", "jc_ser_read_replace_enable", "i32", "i32")
+	ser(iser, "resolveClass", "(Ljava/io/ObjectStreamClass;)Ljava/lang/Class;", "jc_ser_read_resolveClass_default", "i64", "i64")
+	ser(iser, "setObjectInputFilter", "(Ljava/io/ObjectInputFilter;)V", "jc_ser_read_set_filter", "void", "i64")
+	ser(iser, "getObjectInputFilter", "()Ljava/io/ObjectInputFilter;", "jc_ser_read_get_filter", "i64")
 	osc := "java/io/ObjectStreamClass"
 	add(osc, "lookup", "(Ljava/lang/Class;)Ljava/io/ObjectStreamClass;", &Intrinsic{Sym: "jc_ser_class_lookup", Ret: "i64", Params: []string{"i64", "i32"}, Extra: []string{"i32 0"}, Requires: serReq})
 	add(osc, "lookupAny", "(Ljava/lang/Class;)Ljava/io/ObjectStreamClass;", &Intrinsic{Sym: "jc_ser_class_lookup", Ret: "i64", Params: []string{"i64", "i32"}, Extra: []string{"i32 1"}, Requires: serReq})
@@ -7418,6 +7441,25 @@ func buildIntrinsics() map[string]*Intrinsic {
 	ser(osf, "getOffset", "()I", "jc_ser_field_getOffset", "i32")
 	ser(osf, "isUnshared", "()Z", "jc_ser_field_isUnshared", "i32")
 	ser(osf, "toString", "()Ljava/lang/String;", "jc_ser_field_toString", "i64")
+	fi := "jc/SerFilterInfo"
+	ser(fi, "serialClass", "()Ljava/lang/Class;", "jc_ser_filter_info_serialClass", "i64")
+	ser(fi, "arrayLength", "()J", "jc_ser_filter_info_arrayLength", "i64")
+	ser(fi, "depth", "()J", "jc_ser_filter_info_depth", "i64")
+	ser(fi, "references", "()J", "jc_ser_filter_info_references", "i64")
+	ser(fi, "streamBytes", "()J", "jc_ser_filter_info_streamBytes", "i64")
+	fim := "jc/SerFilterImpl"
+	ser(fim, "checkInput", "(Ljava/io/ObjectInputFilter$FilterInfo;)Ljava/io/ObjectInputFilter$Status;", "jc_ser_filter_impl_checkInput", "i64", "i64")
+	st := "java/io/ObjectInputFilter$Status"
+	ser(st, "name", "()Ljava/lang/String;", "jc_enum_name", "i64")
+	ser(st, "toString", "()Ljava/lang/String;", "jc_enum_name", "i64")
+	ser(st, "ordinal", "()I", "jc_enum_ordinal", "i32")
+	ser(st, "compareTo", "(Ljava/lang/Enum;)I", "jc_enum_compareTo", "i32", "i64")
+	add(st, "values", "()[Ljava/io/ObjectInputFilter$Status;", &Intrinsic{Sym: "jc_ser_filter_status_values", Ret: "i64", Requires: serReq})
+	add(st, "valueOf", "(Ljava/lang/String;)Ljava/io/ObjectInputFilter$Status;", &Intrinsic{Sym: "jc_ser_filter_status_valueOf", Ret: "i64", Params: []string{"i64"}, Requires: serReq})
+	cfg := "java/io/ObjectInputFilter$Config"
+	add(cfg, "getSerialFilter", "()Ljava/io/ObjectInputFilter;", &Intrinsic{Sym: "jc_ser_filter_get_global", Ret: "i64", Requires: serReq})
+	add(cfg, "setSerialFilter", "(Ljava/io/ObjectInputFilter;)V", &Intrinsic{Sym: "jc_ser_filter_set_global", Ret: "void", Params: []string{"i64"}, Requires: serReq})
+	add(cfg, "createFilter", "(Ljava/lang/String;)Ljava/io/ObjectInputFilter;", &Intrinsic{Sym: "jc_ser_filter_create", Ret: "i64", Params: []string{"i64"}, Requires: serReq})
 	// Externalizable hook interfaces mirror the stream methods.
 	for _, iface := range []string{"java/io/ObjectOutput", "java/io/ObjectInput"} {
 		ser(iface, "writeObject", "(Ljava/lang/Object;)V", "jc_ser_write_object", "void", "i64")

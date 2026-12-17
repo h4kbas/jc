@@ -929,6 +929,7 @@ enum {
   JC_BE_FS,
   JC_BE_TIMEUNIT,
   JC_BE_LOCALE_CATEGORY,
+  JC_BE_SER_STATUS,
 };
 
 static const char *const jc_be_retention_names[] = {"SOURCE", "CLASS", "RUNTIME"};
@@ -978,6 +979,7 @@ static const char *const jc_be_timeunit_names[] = {
   "NANOSECONDS", "MICROSECONDS", "MILLISECONDS", "SECONDS", "MINUTES", "HOURS", "DAYS"
 };
 static const char *const jc_be_locale_category_names[] = {"DISPLAY", "FORMAT"};
+static const char *const jc_be_ser_status_names[] = {"UNDECIDED", "ALLOWED", "REJECTED"};
 
 static const jc_builtin_enum_def jc_builtin_enums[] = {
   {"java/lang/annotation/RetentionPolicy", 3, jc_be_retention_names, JC_BE_ANNO0, 0},
@@ -996,6 +998,7 @@ static const jc_builtin_enum_def jc_builtin_enums[] = {
   {"java/nio/file/AccessMode", 3, jc_be_accessmode_names, JC_BE_FS, 28},
   {"java/util/concurrent/TimeUnit", 7, jc_be_timeunit_names, JC_BE_TIMEUNIT, 0},
   {"java/util/Locale$Category", 2, jc_be_locale_category_names, JC_BE_LOCALE_CATEGORY, 0},
+  {"java/io/ObjectInputFilter$Status", 3, jc_be_ser_status_names, JC_BE_SER_STATUS, 0},
 };
 
 static const jc_builtin_enum_def *jc_builtin_enum_lookup(const char *name) {
@@ -1032,6 +1035,7 @@ int64_t jc_builtin_enum_constant(const char *name, int32_t index) {
     case JC_BE_FS: return jc_fs_enum(d->base + index);
     case JC_BE_TIMEUNIT: return jc_timeunit_of(index);
     case JC_BE_LOCALE_CATEGORY: return jc_locale_category(index);
+    case JC_BE_SER_STATUS: return jc_ser_filter_status(index);
   }
   return 0;
 }

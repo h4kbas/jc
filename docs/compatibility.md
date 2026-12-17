@@ -245,9 +245,14 @@ Runtime classes:
   `PipedOutputStream`/`PipedReader`/`PipedWriter`, `FileDescriptor`,
   `Console`/`System.console()`, `IOException`/`FileNotFoundException`/
   `EOFException`/`SyncFailedException`, `ObjectOutputStream`/
-  `ObjectInputStream` (native jc stream format with class descriptors,
-  `serialVersionUID`, handles/cycles, custom hooks, `Externalizable`,
-  replace/resolve hooks and `readUnshared` back-reference checks),
+  `ObjectInputStream` (standard Java serialization wire protocol 0xACED/5:
+  class descriptors with serialVersionUID, handles/cycles, strings/arrays/
+  enums/classes, block-data framed custom `writeObject`/`readObject`,
+  `Externalizable`, `writeReplace`/`readResolve`, replace/resolve hooks,
+  `readUnshared`, `annotateClass`/`resolveClass` descriptor hooks and
+  `readObjectNoData`; interoperates with HotSpot in both directions),
+  `java.io.ObjectInputFilter` (`setObjectInputFilter`, `Config` global filter
+  and pattern filter with depth/reference/array/byte limits),
   `ObjectStreamClass`/`ObjectStreamField`, `String.getBytes`,
   `new String(byte[])`
 - `java.util`: `ArrayList` (full list surface), `HashMap`,

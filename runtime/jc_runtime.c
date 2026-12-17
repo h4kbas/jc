@@ -1619,6 +1619,19 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
 
   if (!k || !iface) return NULL;
   const char *in = iface->name;
+  if (strcmp(in, "java/io/ObjectInputFilter$FilterInfo") == 0 &&
+      strcmp(k->name, "jc/SerFilterInfo") == 0) {
+    if (strcmp(name, "serialClass") == 0) return (void *)jc_ser_filter_info_serialClass;
+    if (strcmp(name, "arrayLength") == 0) return (void *)jc_ser_filter_info_arrayLength;
+    if (strcmp(name, "depth") == 0) return (void *)jc_ser_filter_info_depth;
+    if (strcmp(name, "references") == 0) return (void *)jc_ser_filter_info_references;
+    if (strcmp(name, "streamBytes") == 0) return (void *)jc_ser_filter_info_streamBytes;
+  }
+  if (strcmp(in, "java/io/ObjectInputFilter") == 0 &&
+      strcmp(k->name, "jc/SerFilterImpl") == 0 &&
+      strcmp(name, "checkInput") == 0) {
+    return (void *)jc_ser_filter_impl_checkInput;
+  }
   if (strcmp(in, "java/lang/reflect/InvocationHandler") == 0 &&
       strcmp(k->name, "com/sun/jna/JnaHandler") == 0 &&
       strcmp(name, "invoke") == 0)
