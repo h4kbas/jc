@@ -18,7 +18,7 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 		return nil, err
 	}
 	w.allocSpecs = map[string]*allocSpec{}
-	mod.AddType("%jc_class = type { ptr, ptr, i32, i32, i32, i32, ptr, ptr, ptr, i32, i32, ptr, ptr, i32, i32, ptr, ptr, i64, i32, i32, i32, i32, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, ptr, i32, i32, ptr, i32, i32, ptr, i32, i32 }")
+	mod.AddType("%jc_class = type { ptr, ptr, i32, i32, i32, i32, ptr, ptr, ptr, i32, i32, ptr, ptr, i32, i32, ptr, ptr, i64, i32, i32, i32, i32, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, ptr, i32, i32, ptr, i32, i32, ptr, i32, i32, ptr }")
 	mod.AddType("%jc_iface_method = type { ptr, ptr, ptr }")
 	mod.AddType("%jc_iface_map = type { ptr, i32, i32, ptr }")
 	mod.AddType("%jc_run_entry = type { ptr, ptr }")
@@ -5477,7 +5477,7 @@ func (w *World) emitClassMeta(m *llvm.Module) {
 					recordComponentsSym(name), len(parts), strings.Join(parts, ", ")))
 			}
 		}
-		m.AddGlobal(fmt.Sprintf("@%s = internal global %%jc_class { ptr %s, %s, i32 %d, i32 %d, i32 %d, i32 %d, %s, %s, %s, i32 %d, i32 0, %s, %s, i32 %d, i32 0, %s, %s, i64 %d, i32 %d, i32 %d, i32 %d, i32 0, %s, %s, %s, %s, %s, %s, %s, i32 %d, i32 0, %s, i32 %d, i32 0, %s, i32 %d, i32 %d, %s, i32 %d, i32 0 }",
+		m.AddGlobal(fmt.Sprintf("@%s = internal global %%jc_class { ptr %s, %s, i32 %d, i32 %d, i32 %d, i32 %d, %s, %s, %s, i32 %d, i32 0, %s, %s, i32 %d, i32 0, %s, %s, i64 %d, i32 %d, i32 %d, i32 %d, i32 0, %s, %s, %s, %s, %s, %s, %s, i32 %d, i32 0, %s, i32 %d, i32 0, %s, i32 %d, i32 %d, %s, i32 %d, i32 0, ptr null }",
 			classSym(name), nameRef, super, kind, size, vtLen, classFlags, vt, comp, ifaces, ifCount, fin, permitted, permittedCount, initRef, fillSt,
 			ci.Hash, accessFlags, hasInner, hasEnclosingMethod, innerName, outerClass, enclosingClass, enclosingMethod, enclosingDesc, nestHost,
 			nestMembers, nestMemberCount, declaredClasses, declaredClassCount,

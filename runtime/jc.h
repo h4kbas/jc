@@ -167,6 +167,9 @@ typedef struct jc_record_component {
   const char *sig; /* generic signature, or NULL */
 } jc_record_component;
 
+typedef struct jc_class_meta jc_class_meta;
+typedef struct jc_loader_state jc_loader_state;
+
 typedef struct jc_class {
   const char *name;            /* internal name, e.g. "java/lang/Object" */
   struct jc_class *super;      /* NULL for Object */
@@ -208,7 +211,47 @@ typedef struct jc_class {
   const struct jc_class *const *interfaces; /* directly declared interfaces */
   int32_t interfaces_count;
   int32_t _pad6;
+  struct jc_class_meta *meta;  /* per-loader/class runtime metadata, or NULL */
 } jc_class;
+
+/* Runtime metadata attached to a class object.  Per-loader clone classes and
+   runtime-defined array classes own their metadata through jc_loader_state;
+   canonical/bootstrap classes use a persistent metadata record for class
+   initialisation and signing details. */
+struct jc_class_meta {
+  jc_class *cls;
+  jc_class *canonical;           /* non-NULL for per-loader clones */
+  jc_loader_state *owner;        /* owning loader state for runtime classes */
+  int64_t loader;                /* defining loader for runtime classes */
+  void *statics;                 /* per-loader jc_static_slot list */
+  void *sign;                    /* jc_sign.c sign_class_info */
+  void *init_rec;                /* runtime.c jc_init_rec */
+  int32_t runtime_class;         /* registered runtime class (clone/array) */
+  int32_t _pad;
+  struct jc_class_meta *next;    /* next metadata owned by the loader state */
+};
+jc_class_meta *jc_class_meta_for(jc_class *cls, int create);
+
+/* Per-loader auxiliary metadata slots shared by package/module runtime code. */
+enum {
+  JC_LOADER_AUX_PACKAGES = 0,
+  JC_LOADER_AUX_PKG_MODULES = 1,
+  JC_LOADER_AUX_UNNAMED_MODULE = 2,
+  JC_LOADER_AUX_COUNT = 4
+};
+struct jc_loader_state *jc_classloader_state_for(int64_t loader, int create);
+int64_t jc_classloader_state_loader(struct jc_loader_state *st);
+void *jc_loader_aux_get(struct jc_loader_state *st, int slot);
+void jc_loader_aux_set(struct jc_loader_state *st, int slot, void *value);
+
+/* Runtime class metadata lifetime / unloading hooks. */
+void jc_class_register_runtime(jc_class *cls, int64_t loader);
+jc_class *jc_class_lookup_runtime(int64_t loader, const char *name);
+int32_t jc_classloader_runtime_loaded_count(void);
+int64_t jc_classloader_total_loaded_count(void);
+int64_t jc_classloader_unloaded_count(void);
+int64_t jc_total_loaded_class_count(void);
+int64_t jc_unloaded_class_count(void);
 
 /* Runtime wrappers backing java.lang.reflect.Parameter and RecordComponent. */
 typedef struct jc_parameter_impl {

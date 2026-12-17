@@ -403,3 +403,120 @@ func TestModuleLayerLoading(t *testing.T) {
 	run(t, mods, "jar", "--create", "--file", jarPath, ".")
 	buildAndCompare(t, jc, nil, mods, "Main", tmp, moduleMainSrc, []string{jarPath}, []string{jarPath}, "")
 }
+
+const unloadMainSrc = `import java.io.*;
+import java.nio.file.*;
+import java.lang.ref.*;
+import java.lang.reflect.*;
+import java.lang.management.*;
+
+public class Main {
+  static class PathLoader extends ClassLoader {
+    final String dir;
+    PathLoader(String d) { super(null); dir = d; }
+    protected Class<?> findClass(String name) throws ClassNotFoundException {
+      try {
+        byte[] b = Files.readAllBytes(Paths.get(dir, name.replace('.', '/') + ".class"));
+        return defineClass(name, b, 0, b.length);
+      } catch (IOException e) { throw new ClassNotFoundException(name); }
+    }
+  }
+  static WeakReference[] refs;
+  static String workerOut = "";
+  static class Worker extends Thread {
+    final String dir;
+    Worker(String d) { dir = d; }
+    public void run() {
+      try {
+        PathLoader l = new PathLoader(dir);
+        WeakReference<ClassLoader> wl = new WeakReference<ClassLoader>(l);
+        Class<?> c = l.loadClass("Helper");
+        WeakReference<Class<?>> wc = new WeakReference<Class<?>>(c);
+        Object o = c.getDeclaredConstructor().newInstance();
+        Method bump = c.getMethod("bump");
+        Field n = c.getDeclaredField("n");
+        n.setAccessible(true);
+        WeakReference<Method> wm = new WeakReference<Method>(bump);
+        WeakReference<Field> wf = new WeakReference<Field>(n);
+        String before = "first=" + bump.invoke(o) + "," + bump.invoke(o)
+            + " n=" + n.getInt(null)
+            + " refl=" + (c.getDeclaredMethods().length > 0)
+            + " loader=" + (c.getClassLoader() == l);
+        n.setInt(null, 99);
+        Package p = c.getPackage();
+        WeakReference<Package> wp = new WeakReference<Package>(p);
+        refs = new WeakReference[]{wl, wc, wp, wm, wf};
+        workerOut = before;
+      } catch (Throwable t) {
+        t.printStackTrace();
+      }
+    }
+  }
+  public static void main(String[] args) throws Exception {
+    ClassLoadingMXBean cl = ManagementFactory.getClassLoadingMXBean();
+    long unloadedBefore = cl.getUnloadedClassCount();
+    Worker w = new Worker(args[0]);
+    w.start();
+    w.join();
+    WeakReference wl = refs[0], wc = refs[1], wp = refs[2], wm = refs[3], wf = refs[4];
+    refs = null;
+    long loadedWithClass = cl.getLoadedClassCount();
+    for (int i = 0; i < 20 && (wl.get() != null || wc.get() != null || wp.get() != null
+        || wm.get() != null || wf.get() != null); i++) {
+      byte[] junk = new byte[4096];
+      junk[i & 255] = (byte) i;
+      System.gc();
+      System.runFinalization();
+    }
+    System.out.println("before=" + workerOut);
+    System.out.println("released=" + (wl.get() == null) + "," + (wc.get() == null)
+        + "," + (wp.get() == null) + "," + (wm.get() == null) + "," + (wf.get() == null));
+    System.out.println("counts=" + (cl.getLoadedClassCount() < loadedWithClass)
+        + "," + (cl.getUnloadedClassCount() > unloadedBefore)
+        + "," + (cl.getTotalLoadedClassCount() >= cl.getLoadedClassCount()));
+    PathLoader l2 = new PathLoader(args[0]);
+    Class<?> c2 = l2.loadClass("Helper");
+    Object o2 = c2.getDeclaredConstructor().newInstance();
+    Field n2 = c2.getDeclaredField("n");
+    n2.setAccessible(true);
+    Method bump2 = c2.getMethod("bump");
+    int initial = n2.getInt(null);
+    String reload = "initial=" + initial + " bumps=" + bump2.invoke(o2) + "," + bump2.invoke(o2)
+        + " refl=" + (c2.getDeclaredMethods().length > 0)
+        + " loader=" + (c2.getClassLoader() == l2);
+    System.out.println("reload=" + reload);
+  }
+}`
+
+func TestClassLoaderUnloadingMetadataLifetime(t *testing.T) {
+	need(t, "javac")
+	jc := buildJC(t)
+	tmp := t.TempDir()
+	helperDir := filepath.Join(tmp, "helper")
+	mainDir := filepath.Join(tmp, "main")
+	writeFileT(t, filepath.Join(tmp, "Helper.java"),
+		`public class Helper {
+  public static int n = 5;
+  public int bump() { n += 2; return n; }
+}`)
+	writeFileT(t, filepath.Join(tmp, "Main.java"), unloadMainSrc)
+	javac(t, "--release", "8", "-d", helperDir, filepath.Join(tmp, "Helper.java"))
+	javac(t, "--release", "8", "-cp", helperDir, "-d", mainDir, filepath.Join(tmp, "Main.java"))
+	bin := filepath.Join(tmp, "bin")
+	built := run(t, "", jc, "build", "-cp", helperDir, "-main", "Main", "-o", bin, mainDir)
+	if built.code != 0 {
+		t.Fatalf("jc build failed: %s\n%s", built.err, built.out)
+	}
+	got := run(t, "", bin, helperDir)
+	if got.code != 0 {
+		t.Fatalf("binary failed: exit %d: %s\nstdout:\n%s", got.code, got.err, got.out)
+	}
+	want := "before=first=7,9 n=9 refl=true loader=true\n" +
+		"released=true,true,true,true,true\n" +
+		"counts=true,true,true\n" +
+		"reload=initial=5 bumps=7,9 refl=true loader=true\n"
+	if got.out != want {
+		t.Fatalf("stdout mismatch\n--- want ---\n%s--- got ---\n%s--- stderr ---\n%s",
+			want, got.out, got.err)
+	}
+}

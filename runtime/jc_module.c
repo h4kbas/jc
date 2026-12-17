@@ -58,17 +58,11 @@ typedef struct layer_state {
 } layer_state;
 
 typedef struct package_binding {
-  int64_t loader;
   char *package;
   int64_t module_obj;
   struct package_binding *next;
 } package_binding;
 
-static finder_state *g_finders;
-static config_state *g_configs;
-static module_state *g_modules;
-static layer_state *g_layers;
-static package_binding *g_pkg_bindings;
 static int64_t g_boot_layer;
 static int64_t g_empty_layer;
 static int64_t g_boot_java_base;
@@ -385,10 +379,8 @@ static void finder_scan(finder_state *fs) {
 }
 
 static finder_state *finder_of(int64_t obj) {
-  for (finder_state *fs = g_finders; fs != NULL; fs = fs->next) {
-    if (fs->obj == obj) return fs;
-  }
-  return NULL;
+  if (obj == 0) return NULL;
+  return *(finder_state **)((char *)(intptr_t)obj + 8);
 }
 
 static finder_state *new_finder(void) {
@@ -399,8 +391,6 @@ static finder_state *new_finder(void) {
   memset(fs, 0, sizeof *fs);
   fs->obj = (int64_t)(intptr_t)o;
   *(finder_state **)((char *)o + 8) = fs;
-  fs->next = g_finders;
-  g_finders = fs;
   return fs;
 }
 
@@ -566,8 +556,6 @@ static int64_t new_config(module_ref_state **refs, int32_t count) {
   cs->count = count;
   cs->obj = (int64_t)(intptr_t)o;
   *(config_state **)((char *)o + 8) = cs;
-  cs->next = g_configs;
-  g_configs = cs;
   return cs->obj;
 }
 
@@ -779,8 +767,6 @@ static int64_t new_unnamed_module(int64_t loader) {
   ms->layer = 0;
   ms->obj = (int64_t)(intptr_t)o;
   *(module_state **)((char *)o + 8) = ms;
-  ms->next = g_modules;
-  g_modules = ms;
   return ms->obj;
 }
 
@@ -796,24 +782,25 @@ static int64_t new_named_module(module_ref_state *ref, int64_t loader, int64_t l
   ms->ref = ref;
   ms->obj = (int64_t)(intptr_t)o;
   *(module_state **)((char *)o + 8) = ms;
-  ms->next = g_modules;
-  g_modules = ms;
   return ms->obj;
 }
 
 static void bind_package_module(int64_t loader, const char *pkg, int64_t module_obj) {
   if (pkg == NULL || module_obj == 0) return;
+  jc_loader_state *st = jc_classloader_state_for(loader, 1);
+  if (st == NULL) return;
   package_binding *b = (package_binding *)GC_MALLOC(sizeof(package_binding));
-  b->loader = loader;
   b->package = mod_strdup(pkg);
   b->module_obj = module_obj;
-  b->next = g_pkg_bindings;
-  g_pkg_bindings = b;
+  b->next = (package_binding *)jc_loader_aux_get(st, JC_LOADER_AUX_PKG_MODULES);
+  jc_loader_aux_set(st, JC_LOADER_AUX_PKG_MODULES, b);
 }
 
 static int64_t package_module_for(int64_t loader, const char *pkg) {
-  for (package_binding *b = g_pkg_bindings; b != NULL; b = b->next) {
-    if (b->loader == loader && strcmp(b->package, pkg) == 0) return b->module_obj;
+  jc_loader_state *st = jc_classloader_state_for(loader, 0);
+  for (package_binding *b = (package_binding *)jc_loader_aux_get(st, JC_LOADER_AUX_PKG_MODULES);
+       b != NULL; b = b->next) {
+    if (strcmp(b->package, pkg) == 0) return b->module_obj;
   }
   return 0;
 }
@@ -858,8 +845,6 @@ static int64_t new_layer(config_state *cs, int64_t *parents, int32_t parent_coun
   ls->parents = parents;
   ls->parent_count = parent_count;
   *(layer_state **)((char *)o + 8) = ls;
-  ls->next = g_layers;
-  g_layers = ls;
   return ls->obj;
 }
 
@@ -1111,11 +1096,12 @@ int64_t jc_module_toString(int64_t obj) {
 }
 
 static int64_t unnamed_modules_for_loader(int64_t loader) {
-  /* Cache unnamed modules by scanning g_modules. */
-  for (module_state *ms = g_modules; ms != NULL; ms = ms->next) {
-    if (ms->name == NULL && ms->layer == 0 && ms->loader == loader) return ms->obj;
-  }
-  return new_unnamed_module(loader);
+  jc_loader_state *st = jc_classloader_state_for(loader, 1);
+  int64_t existing = (int64_t)(intptr_t)jc_loader_aux_get(st, JC_LOADER_AUX_UNNAMED_MODULE);
+  if (existing != 0) return existing;
+  int64_t mod = new_unnamed_module(loader);
+  jc_loader_aux_set(st, JC_LOADER_AUX_UNNAMED_MODULE, (void *)(intptr_t)mod);
+  return mod;
 }
 
 int64_t jc_classloader_getUnnamedModule(int64_t loader) {

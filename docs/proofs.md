@@ -588,6 +588,21 @@ named modules, configurations and layers backed by URL loaders.
 `TestSignedJarClassLoading`, `TestClassLoaderConstraints` and
 `TestModuleLayerLoading` compare output with HotSpot.
 
+## Per-loader metadata lifetime and class unloading (W2)
+
+Per-loader metadata (`jc_class_meta` plus `jc_loader_state`) is owned by the
+loader/class cycle rather than a global root: loader state is attached to the
+loader object and classes point back to their defining loader.  A GC finalizer
+on the loader state releases the loader's class clones, per-loader static
+slots, reflection member references, package/module auxiliaries and signer
+metadata when no external reference keeps the loader or any of its classes
+alive, and updates `ClassLoadingMXBean` loaded/unloaded counts.  Static fields
+and reflection metadata are recreated freshly when a class is loaded again by
+a new loader.  `TestClassLoaderUnloadingMetadataLifetime` drops a custom
+loader in a worker thread, checks WeakReferences to the loader, Class,
+Package, Method and Field clear after `System.gc`, verifies unloaded count
+increases, and reloads the class with fresh statics and working reflection.
+
 ## java.util.concurrent subset (W2 follow-up)
 
 ```
