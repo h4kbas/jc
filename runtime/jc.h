@@ -169,6 +169,8 @@ typedef struct jc_record_component {
 
 typedef struct jc_class_meta jc_class_meta;
 typedef struct jc_loader_state jc_loader_state;
+typedef struct jc_cp_info jc_cp_info;
+typedef struct jc_const_pool jc_const_pool;
 
 typedef struct jc_class {
   const char *name;            /* internal name, e.g. "java/lang/Object" */
@@ -212,7 +214,38 @@ typedef struct jc_class {
   int32_t interfaces_count;
   int32_t _pad6;
   struct jc_class_meta *meta;  /* per-loader/class runtime metadata, or NULL */
+  const jc_cp_info *cp;        /* compiled constant-pool descriptor, or NULL */
 } jc_class;
+
+/* Compiler-emitted constant-pool descriptors.  The compiler emits one entry
+   per non-placeholder class-file constant-pool slot; per-loader clones copy
+   these descriptors into their method area so unloading releases them with
+   the rest of the class metadata.  Strings are interned in the binary's raw
+   string table while tag/index information preserves the original layout. */
+typedef struct jc_cp_entry {
+  int32_t index;       /* class-file constant-pool index */
+  int32_t tag;         /* JVMS CONSTANT_* tag */
+  int32_t aux;         /* method-handle kind / bootstrap index when relevant */
+  int32_t _pad;
+  const char *a;       /* utf8, class name, string, owner, name or descriptor */
+  const char *b;       /* member/name-and-type name or descriptor */
+  const char *c;       /* member descriptor */
+} jc_cp_entry;
+
+struct jc_cp_info {
+  const jc_class *cls;
+  int32_t count;
+  int32_t _pad;
+  const jc_cp_entry *entries;
+};
+
+/* Per-loader copy of a class's constant pool held by the method area. */
+struct jc_const_pool {
+  const jc_cp_info *info;
+  jc_cp_entry *entries;
+  int32_t count;
+  int32_t _pad;
+};
 
 /* Runtime metadata attached to a class object.  Per-loader clone classes and
    runtime-defined array classes own their metadata through jc_loader_state;
@@ -226,11 +259,44 @@ struct jc_class_meta {
   void *statics;                 /* per-loader jc_static_slot list */
   void *sign;                    /* jc_sign.c sign_class_info */
   void *init_rec;                /* runtime.c jc_init_rec */
+  const jc_cp_info *cp_source;   /* canonical class constant-pool descriptor */
+  jc_const_pool *cpool;          /* per-loader constant-pool copy */
+  void *reflect_cache;           /* per-loader reflection lookup cache */
   int32_t runtime_class;         /* registered runtime class (clone/array) */
   int32_t _pad;
   struct jc_class_meta *next;    /* next metadata owned by the loader state */
 };
 jc_class_meta *jc_class_meta_for(jc_class *cls, int create);
+
+/* Method-area allocation kinds.  Every allocation made on behalf of a loader's
+   method area is tracked and released when the loader is collected. */
+enum {
+  JC_MA_CLASS = 0,
+  JC_MA_CLASS_META = 1,
+  JC_MA_VTABLE = 2,
+  JC_MA_ITABLE = 3,
+  JC_MA_CONSTANT_POOL = 4,
+  JC_MA_REFLECTION_CACHE = 5
+};
+
+typedef struct jc_ma_alloc jc_ma_alloc;
+typedef struct jc_method_area {
+  jc_ma_alloc *allocs;
+  int64_t used_bytes;
+  int32_t alloc_count;
+  int32_t _pad;
+} jc_method_area;
+
+void jc_method_area_init(jc_method_area *area);
+void *jc_method_area_alloc(jc_class_meta *meta, int32_t kind, size_t size);
+void jc_method_area_track(jc_class_meta *meta, int32_t kind, void *ptr, size_t size);
+void jc_method_area_release(jc_method_area *area);
+void jc_method_area_register_canonical(jc_class *cls);
+int64_t jc_method_area_used_bytes(void);
+int64_t jc_method_area_released_bytes(void);
+int64_t jc_method_area_alloc_count(void);
+jc_const_pool *jc_method_area_const_pool(jc_class *cls);
+const jc_cp_entry *jc_method_area_cp_entry(jc_class *cls, int32_t index);
 
 /* Per-loader auxiliary metadata slots shared by package/module runtime code. */
 enum {
@@ -240,6 +306,7 @@ enum {
   JC_LOADER_AUX_COUNT = 4
 };
 struct jc_loader_state *jc_classloader_state_for(int64_t loader, int create);
+jc_method_area *jc_loader_method_area(struct jc_loader_state *st);
 int64_t jc_classloader_state_loader(struct jc_loader_state *st);
 void *jc_loader_aux_get(struct jc_loader_state *st, int slot);
 void jc_loader_aux_set(struct jc_loader_state *st, int slot, void *value);

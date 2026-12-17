@@ -40,6 +40,7 @@ struct jc_loader_state {
   jc_loaded_entry *loaded;/* delegation/duplicate record for this loader */
   jc_class_meta *classes; /* clone and runtime-array metadata owned here */
   load_gate *gates;       /* per-loader/name load serialisation gates */
+  jc_method_area area;    /* method area allocations released with this loader */
   void *aux[JC_LOADER_AUX_COUNT];
 };
 
@@ -147,11 +148,27 @@ static void loader_state_finalize(void *obj, void *cd) {
   loader_lock();
   meta_registry_remove_owner_locked(st);
   int64_t unloaded = 0;
-  for (jc_class_meta *m = st->classes; m != NULL; m = m->next) {
+  for (jc_class_meta *m = st->classes; m != NULL; ) {
+    jc_class_meta *next = m->next;
     if (m->runtime_class) {
       unloaded++;
-      m->owner = NULL;
     }
+    if (m->cls != NULL) {
+      m->cls->meta = NULL;
+      if (m->canonical != NULL) {
+        m->cls->vtable = NULL;
+        m->cls->ifaces = NULL;
+      }
+    }
+    m->owner = NULL;
+    m->statics = NULL;
+    m->sign = NULL;
+    m->init_rec = NULL;
+    m->cp_source = NULL;
+    m->cpool = NULL;
+    m->reflect_cache = NULL;
+    m->next = NULL;
+    m = next;
   }
   if (unloaded > 0) {
     g_runtime_loaded -= unloaded;
@@ -165,6 +182,7 @@ static void loader_state_finalize(void *obj, void *cd) {
   st->classes = NULL;
   st->gates = NULL;
   for (int i = 0; i < JC_LOADER_AUX_COUNT; i++) st->aux[i] = NULL;
+  jc_method_area_release(&st->area);
   loader_unlock();
 }
 
@@ -183,6 +201,7 @@ static jc_loader_state *new_state_unlocked(int64_t obj, int32_t kind, int64_t pa
   st->obj = obj;
   st->kind = kind;
   st->parent = parent;
+  jc_method_area_init(&st->area);
   if (obj != 0) {
     jc_loader_state **slot = loader_state_slot(obj);
     if (slot != NULL) *slot = st;
@@ -348,6 +367,10 @@ jc_loader_state *jc_classloader_state_for(int64_t loader, int create) {
   return st;
 }
 
+jc_method_area *jc_loader_method_area(jc_loader_state *st) {
+  return st != NULL ? &st->area : NULL;
+}
+
 int64_t jc_classloader_state_loader(jc_loader_state *st) {
   return st != NULL ? st->obj : 0;
 }
@@ -474,7 +497,13 @@ jc_class_meta *jc_class_meta_for(jc_class *cls, int create) {
     m = (jc_class_meta *)GC_MALLOC(sizeof(jc_class_meta));
     memset(m, 0, sizeof *m);
     m->cls = cls;
+    m->cp_source = cls->cp;
+    jc_loader_state *owner = bootstrap_state_unlocked();
+    m->owner = owner;
+    m->next = owner->classes;
+    owner->classes = m;
     cls->meta = m;
+    jc_method_area_track(m, JC_MA_CLASS_META, m, sizeof(jc_class_meta));
   }
   loader_unlock();
   return m;
@@ -545,10 +574,13 @@ void jc_class_register_runtime(jc_class *cls, int64_t loader) {
   if (!meta->runtime_class) {
     meta->owner = owner;
     meta->loader = loader;
+    meta->cp_source = cls->cp;
     meta->runtime_class = 1;
     meta->next = owner->classes;
     owner->classes = meta;
     meta_registry_add_locked(cls, owner);
+    jc_method_area_track(meta, JC_MA_CLASS, cls, sizeof(jc_class));
+    jc_method_area_track(meta, JC_MA_CLASS_META, meta, sizeof(jc_class_meta));
     g_runtime_loaded++;
     g_runtime_total++;
   }
@@ -1341,6 +1373,8 @@ static jc_class *clone_class_for_loader(jc_class *canonical, int64_t loader) {
   jc_class *clone = (jc_class *)GC_MALLOC(sizeof(jc_class));
   *clone = *canonical;
   clone->meta = NULL;
+  clone->vtable = NULL;
+  clone->ifaces = NULL;
   loader_lock();
   jc_loader_state *owner = loader == 0 ? bootstrap_state_unlocked()
                                        : state_for_unlocked(loader, 1);
@@ -1350,28 +1384,62 @@ static jc_class *clone_class_for_loader(jc_class *canonical, int64_t loader) {
   meta->canonical = canonical;
   meta->owner = owner;
   meta->loader = loader;
+  meta->cp_source = canonical->cp;
   meta->runtime_class = 1;
   clone->meta = meta;
+  clone->cp = canonical->cp;
   meta->next = owner->classes;
   owner->classes = meta;
   meta_registry_add_locked(clone, owner);
+  jc_method_area_track(meta, JC_MA_CLASS, clone, sizeof(jc_class));
+  jc_method_area_track(meta, JC_MA_CLASS_META, meta, sizeof(jc_class_meta));
   g_runtime_loaded++;
   g_runtime_total++;
+  if (canonical->vtable != NULL && canonical->vtable_len > 0) {
+    size_t bytes = sizeof(void *) * (size_t)canonical->vtable_len;
+    void **vt = (void **)jc_method_area_alloc(meta, JC_MA_VTABLE, bytes);
+    if (vt != NULL) {
+      memcpy(vt, canonical->vtable, bytes);
+      clone->vtable = vt;
+    }
+  }
+  if (canonical->ifaces != NULL && canonical->iface_count > 0) {
+    size_t mapBytes = sizeof(jc_iface_map) * (size_t)canonical->iface_count;
+    jc_iface_map *maps = (jc_iface_map *)jc_method_area_alloc(meta, JC_MA_ITABLE, mapBytes);
+    if (maps != NULL) {
+      memcpy(maps, canonical->ifaces, mapBytes);
+      for (int32_t i = 0; i < canonical->iface_count; i++) {
+        if (maps[i].methods != NULL && maps[i].count > 0) {
+          size_t methodBytes = sizeof(jc_iface_method) * (size_t)maps[i].count;
+          jc_iface_method *mm = (jc_iface_method *)jc_method_area_alloc(
+              meta, JC_MA_ITABLE, methodBytes);
+          if (mm != NULL) {
+            memcpy(mm, maps[i].methods, methodBytes);
+            maps[i].methods = mm;
+          } else {
+            maps[i].methods = NULL;
+            maps[i].count = 0;
+          }
+        } else {
+          maps[i].methods = NULL;
+        }
+      }
+      clone->ifaces = maps;
+    }
+  }
+  if (canonical->cp != NULL) jc_method_area_const_pool(clone);
   loader_unlock();
 
   if (canonical->super != NULL && !name_is_bootstrap(canonical->super->name)) {
     clone->super = clone_resolve_related(canonical->super, loader);
   }
-  if (canonical->iface_count > 0 && canonical->ifaces != NULL) {
-    jc_iface_map *maps = (jc_iface_map *)GC_MALLOC(sizeof(jc_iface_map) * (size_t)canonical->iface_count);
-    memcpy(maps, canonical->ifaces, sizeof(jc_iface_map) * (size_t)canonical->iface_count);
+  if (clone->ifaces != NULL) {
     for (int32_t i = 0; i < canonical->iface_count; i++) {
-      jc_class *ifc = maps[i].iface;
+      jc_class *ifc = clone->ifaces[i].iface;
       if (ifc != NULL && !name_is_bootstrap(ifc->name)) {
-        maps[i].iface = clone_resolve_related(ifc, loader);
+        clone->ifaces[i].iface = clone_resolve_related(ifc, loader);
       }
     }
-    clone->ifaces = maps;
   }
   return clone;
 }

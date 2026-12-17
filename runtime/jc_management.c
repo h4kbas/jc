@@ -1105,7 +1105,11 @@ static void heap_nums(int64_t *init, int64_t *used, int64_t *comm, int64_t *max)
 }
 static int64_t make_usage(int64_t init, int64_t used, int64_t comm, int64_t max);
 static int64_t pool_usage_obj(int32_t idx) {
-  if (idx == 2) return make_usage(0, 1024 * 1024, 2 * 1024 * 1024, -1);
+  if (idx == 2) {
+    int64_t used = jc_method_area_used_bytes();
+    int64_t comm = used < 64 * 1024 ? 64 * 1024 : used;
+    return make_usage(0, used, comm, -1);
+  }
   int64_t a, b, c, d; heap_nums(&a, &b, &c, &d); int64_t half = c / 2, u = idx == 0 ? b / 2 : b - b / 2;
   return make_usage(0, u, half, -1);
 }

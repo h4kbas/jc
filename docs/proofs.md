@@ -604,6 +604,21 @@ loader in a worker thread, checks WeakReferences to the loader, Class,
 Package, Method and Field clear after `System.gc`, verifies unloaded count
 increases, and reloads the class with fresh statics and working reflection.
 
+## Method area and per-loader metadata (#162)
+
+Each loader's `jc_loader_state` owns a method area that accounts for class
+metadata, copied vtables and interface tables, per-loader constant-pool
+descriptors emitted alongside each compiled class, and its reflection lookup
+cache. Reflection caches store resolved metadata-table pointers in the class's
+per-loader metadata; reflected `Method`/`Field` objects are still created
+fresh with object-local accessibility state. Collecting the defining loader
+releases the entire method area, updates the class-loading counters and drops
+the Metaspace `MemoryPoolMXBean` usage. `TestClassLoaderMethodAreaMetadata`
+loads a class through a custom loader, exercises its vtables/itables and
+repeated reflection lookups, drops the loader, verifies WeakReferences clear,
+checks unloaded counts and Metaspace usage decrease, and reloads the class with
+fresh statics and metadata.
+
 ## java.util.concurrent subset (W2 follow-up)
 
 ```

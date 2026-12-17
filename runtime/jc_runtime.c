@@ -27,6 +27,9 @@ static int32_t g_dyn_cap;
 void jc_register_classes(jc_class **classes, int32_t count) {
   g_classes = classes;
   g_class_count = count;
+  for (int32_t i = 0; i < count; i++) {
+    jc_method_area_register_canonical(classes[i]);
+  }
 }
 
 static jc_class *dynamic_class_for_name(const char *name) {

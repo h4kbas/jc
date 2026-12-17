@@ -520,3 +520,151 @@ func TestClassLoaderUnloadingMetadataLifetime(t *testing.T) {
 			want, got.out, got.err)
 	}
 }
+
+const methodAreaMainSrc = `import java.io.*;
+import java.lang.management.*;
+import java.lang.ref.*;
+import java.lang.reflect.*;
+import java.nio.file.*;
+import java.util.*;
+
+public class Main {
+  static class PathLoader extends ClassLoader {
+    final String dir;
+    PathLoader(String d) { super(null); dir = d; }
+    protected Class<?> findClass(String name) throws ClassNotFoundException {
+      try {
+        byte[] b = Files.readAllBytes(Paths.get(dir, name.replace('.', '/') + ".class"));
+        return defineClass(name, b, 0, b.length);
+      } catch (IOException e) { throw new ClassNotFoundException(name); }
+    }
+  }
+  static WeakReference[] refs;
+  static String workerOut = "";
+  static class Worker extends Thread {
+    final String dir;
+    Worker(String d) { dir = d; }
+    public void run() {
+      try {
+        PathLoader l = new PathLoader(dir);
+        Class<?> c = l.loadClass("Helper");
+        Object o = c.getDeclaredConstructor().newInstance();
+        Method m = c.getDeclaredMethod("bump");
+        Method vm = c.getMethod("bump");
+        Field f = c.getDeclaredField("n");
+        Field vf = c.getField("n");
+        f.setAccessible(true);
+        vf.setAccessible(true);
+        int v1 = ((Integer) m.invoke(o)).intValue();
+        int v2 = ((Integer) vm.invoke(o)).intValue();
+        int f1 = f.getInt(null);
+        int f2 = vf.getInt(null);
+        for (int i = 0; i < 32; i++) {
+          c.getDeclaredMethod("bump");
+          c.getMethod("bump");
+          c.getDeclaredField("n");
+          c.getField("n");
+        }
+        boolean decl = m.getDeclaringClass() == c && vm.getDeclaringClass() == c
+            && f.getDeclaringClass() == c && vf.getDeclaringClass() == c;
+        boolean lists = c.getDeclaredMethods().length > 0
+            && c.getDeclaredConstructors().length > 0
+            && c.getDeclaredFields().length > 0;
+        Method bump2 = c.getDeclaredMethod("bump");
+        bump2.setAccessible(false);
+        boolean accessibleLocal = f.isAccessible() != bump2.isAccessible();
+        refs = new WeakReference[] { new WeakReference<ClassLoader>(l),
+            new WeakReference<Class<?>>(c), new WeakReference<Method>(m),
+            new WeakReference<Method>(vm), new WeakReference<Field>(f),
+            new WeakReference<Field>(vf), new WeakReference<Method>(bump2) };
+        workerOut = "first=" + v1 + "," + v2 + "," + f1 + "," + f2
+            + " decl=" + decl + " lists=" + lists + " local=" + accessibleLocal;
+      } catch (Throwable t) {
+        t.printStackTrace();
+      }
+    }
+  }
+  public static void main(String[] args) throws Exception {
+    MemoryPoolMXBean meta = null;
+    List<MemoryPoolMXBean> pools = ManagementFactory.getMemoryPoolMXBeans();
+    for (int i = 0; i < pools.size(); i++) {
+      if ("Metaspace".equals(pools.get(i).getName())) meta = pools.get(i);
+    }
+    ClassLoadingMXBean cl = ManagementFactory.getClassLoadingMXBean();
+    long beforeUsed = meta.getUsage().getUsed();
+    long unloadedBefore = cl.getUnloadedClassCount();
+    Worker w = new Worker(args[0]);
+    w.start();
+    w.join();
+    long loadedUsed = meta.getUsage().getUsed();
+    WeakReference wl = refs[0], wc = refs[1], wm = refs[2], wvm = refs[3];
+    WeakReference wf = refs[4], wvf = refs[5], wb = refs[6];
+    refs = null;
+    long loadedCount = cl.getLoadedClassCount();
+    for (int i = 0; i < 60 && (wl.get() != null || wc.get() != null || wm.get() != null
+        || wvm.get() != null || wf.get() != null || wvf.get() != null || wb.get() != null
+        || cl.getUnloadedClassCount() == unloadedBefore); i++) {
+      byte[] junk = new byte[4096];
+      junk[i & 255] = (byte) i;
+      System.gc();
+      System.runFinalization();
+    }
+    long afterUsed = meta.getUsage().getUsed();
+    System.out.println("worker=" + workerOut);
+    System.out.println("released=" + (wl.get() == null) + "," + (wc.get() == null)
+        + "," + (wm.get() == null) + "," + (wvm.get() == null)
+        + "," + (wf.get() == null) + "," + (wvf.get() == null) + "," + (wb.get() == null));
+    System.out.println("counts=" + (cl.getUnloadedClassCount() > unloadedBefore)
+        + "," + (cl.getLoadedClassCount() < loadedCount));
+    System.out.println("metaspace=" + (loadedUsed > beforeUsed)
+        + "," + (afterUsed < loadedUsed) + "," + (afterUsed <= beforeUsed + 8192));
+    PathLoader l2 = new PathLoader(args[0]);
+    Class<?> c2 = l2.loadClass("Helper");
+    Object o2 = c2.getDeclaredConstructor().newInstance();
+    Method m2 = c2.getDeclaredMethod("bump");
+    Field n2 = c2.getDeclaredField("n");
+    n2.setAccessible(true);
+    String reload = "initial=" + n2.getInt(null) + " bumps=" + m2.invoke(o2) + ","
+        + m2.invoke(o2) + " decl=" + (m2.getDeclaringClass() == c2);
+    System.out.println("reload=" + reload);
+  }
+}`
+
+func TestClassLoaderMethodAreaMetadata(t *testing.T) {
+	need(t, "javac")
+	jc := buildJC(t)
+	tmp := t.TempDir()
+	helperDir := filepath.Join(tmp, "helper")
+	mainDir := filepath.Join(tmp, "main")
+	writeFileT(t, filepath.Join(tmp, "Iface.java"), `public interface Iface { int value(); }`)
+	writeFileT(t, filepath.Join(tmp, "Base.java"), `public class Base {
+  public int base() { return 1; }
+}`)
+	writeFileT(t, filepath.Join(tmp, "Helper.java"), `public class Helper extends Base implements Iface {
+  public static int n = 5;
+  public int bump() { n += 2; return n; }
+  public int value() { return 40 + n; }
+}`)
+	writeFileT(t, filepath.Join(tmp, "Main.java"), methodAreaMainSrc)
+	javac(t, "--release", "8", "-d", helperDir, filepath.Join(tmp, "Iface.java"),
+		filepath.Join(tmp, "Base.java"), filepath.Join(tmp, "Helper.java"))
+	javac(t, "--release", "8", "-cp", helperDir, "-d", mainDir, filepath.Join(tmp, "Main.java"))
+	bin := filepath.Join(tmp, "bin")
+	built := run(t, "", jc, "build", "-cp", helperDir, "-main", "Main", "-o", bin, mainDir)
+	if built.code != 0 {
+		t.Fatalf("jc build failed: %s\n%s", built.err, built.out)
+	}
+	got := run(t, "", bin, helperDir)
+	if got.code != 0 {
+		t.Fatalf("binary failed: exit %d: %s\nstdout:\n%s", got.code, got.err, got.out)
+	}
+	want := "worker=first=7,9,9,9 decl=true lists=true local=true\n" +
+		"released=true,true,true,true,true,true,true\n" +
+		"counts=true,true\n" +
+		"metaspace=true,true,true\n" +
+		"reload=initial=5 bumps=7,9 decl=true\n"
+	if got.out != want {
+		t.Fatalf("stdout mismatch\n--- want ---\n%s--- got ---\n%s--- stderr ---\n%s",
+			want, got.out, got.err)
+	}
+}
