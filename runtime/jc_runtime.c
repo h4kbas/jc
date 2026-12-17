@@ -9788,7 +9788,9 @@ typedef struct jc_stream {
   int32_t source;
   int32_t parallel;
   int32_t ordered;
-  int32_t _pad1;
+  int32_t linked;
+  int32_t consumed;
+  int32_t source_closed;
   int64_t src_a;
   int64_t src_b;
   int64_t src_c;
@@ -9797,6 +9799,7 @@ typedef struct jc_stream {
   int32_t nops;
   int32_t cap;
   int64_t close_handlers;
+  struct jc_stream *root;
 } jc_stream;
 
 static jc_stream *stream_of(int64_t o) {
@@ -9838,6 +9841,25 @@ static void stream_fail(const char *msg) {
 
 static void stream_throw_nse(void) {
   jc_throw_class(jc_class_for_name("java/util/NoSuchElementException"), "No more elements");
+}
+
+static void stream_throw_ise(void) {
+  jc_throw_class(jc_class_for_name("java/lang/IllegalStateException"),
+                 "stream has already been operated upon or closed");
+}
+
+static jc_stream *stream_root(jc_stream *s) {
+  return s->root != NULL ? s->root : s;
+}
+
+static void stream_check_link(jc_stream *s) {
+  if (s->linked || s->consumed) stream_throw_ise();
+}
+
+static void stream_check_terminal(jc_stream *s) {
+  if (s->linked || s->consumed) stream_throw_ise();
+  if (stream_root(s)->source_closed) stream_throw_ise();
+  s->consumed = 1;
 }
 
 /* coll_to_list materialises the elements of the supported sources. */
@@ -9910,6 +9932,7 @@ static int64_t stream_alloc(int32_t kind) {
   s->elem_kind = kind;
   s->kind = kind;
   s->ordered = 1;
+  s->root = s;
   *(jc_stream **)((char *)o + 8) = s;
   return (int64_t)(intptr_t)o;
 }
@@ -10123,6 +10146,8 @@ int64_t jc_stream_concat(int64_t a, int64_t b) {
 
 static int64_t stream_add_op(int64_t o, int32_t opkind, int32_t to_kind, int64_t a, int64_t b, int64_t c) {
   jc_stream *old = stream_of(o);
+  stream_check_link(old);
+  old->linked = 1;
   int32_t target = to_kind < 0 ? old->kind : to_kind;
   int64_t out = stream_alloc(target);
   jc_stream *s = stream_of(out);
@@ -10131,7 +10156,7 @@ static int64_t stream_add_op(int64_t o, int32_t opkind, int32_t to_kind, int64_t
   s->src_a = old->src_a; s->src_b = old->src_b; s->src_c = old->src_c; s->src_d = old->src_d;
   s->parallel = old->parallel;
   s->ordered = old->ordered;
-  s->close_handlers = old->close_handlers;
+  s->root = stream_root(old);
   s->nops = old->nops + 1;
   s->cap = s->nops;
   s->ops = (jc_op *)GC_MALLOC(sizeof(jc_op) * (size_t)s->cap);
@@ -10878,7 +10903,7 @@ static int32_t eval_next(jc_eval *n, int64_t *out) {
         int64_t in;
         if (!eval_next(n->up, &in)) return 0;
         int64_t sub = stream_call_flat(op->from, op->a, in);
-        if (sub == 0) jc_throw_null();
+        if (sub == 0) continue;
         jc_stream *ss = stream_of(sub);
         if (ss->source == JC_SRC_EMPTY && ss->nops == 0) continue;
         n->child = eval_build(ss);
@@ -11648,7 +11673,7 @@ static void collector_feed(jc_collect_state *s, int64_t elem) {
       break;
     case JC_COLL_FLAT_MAPPING: {
       int64_t sub = stream_call_obj(c->b, elem);
-      if (sub == 0) jc_throw_null();
+      if (sub == 0) break;
       stream_drain_and_feed_stream(sub, s->left);
       break;
     }
@@ -11707,10 +11732,17 @@ static void collector_feed(jc_collect_state *s, int64_t elem) {
     case JC_COLL_TO_UNMOD_MAP: {
       int64_t key = stream_call_obj(c->a, elem);
       int64_t val = stream_call_obj(c->b, elem);
+      if (val == 0) jc_throw_null();
+      if (key == 0 && (c->kind == JC_COLL_TO_UNMOD_MAP || c->flags == 2)) jc_throw_null();
       if (jc_map_contains(s->val, key)) {
         if (c->c == 0) jc_throw_class(jc_class_for_name("java/lang/IllegalStateException"), "Duplicate key");
         int64_t old = jc_map_get(s->val, key);
         val = stream_binary_apply(c->c, old, val);
+        if (val == 0) {
+          jc_map_remove(s->val, key);
+          s->count++;
+          break;
+        }
       }
       jc_map_put(s->val, key, val);
       s->count++;
@@ -11830,9 +11862,15 @@ static void collect_state_combine_into(jc_collect_state *a, jc_collect_state *b)
       jc_map *bm = (jc_map *)(intptr_t)b->val;
       for (int32_t i = 0; i < bm->size; i++) {
         int64_t k = bm->keys[i], v = bm->vals[i];
+        if (v == 0) jc_throw_null();
+        if (k == 0 && (c->kind == JC_COLL_TO_UNMOD_MAP || c->flags == 2)) jc_throw_null();
         if (jc_map_contains(a->val, k)) {
           if (c->c == 0) jc_throw_class(jc_class_for_name("java/lang/IllegalStateException"), "Duplicate key");
           v = stream_binary_apply(c->c, jc_map_get(a->val, k), v);
+          if (v == 0) {
+            jc_map_remove(a->val, k);
+            continue;
+          }
         }
         jc_map_put(a->val, k, v);
       }
@@ -11955,6 +11993,7 @@ static int64_t collector_finish(jc_collect_state *s) {
 
 static void stream_drain_and_feed_stream(int64_t stream_obj, jc_collect_state *down) {
   jc_stream *ss = stream_of(stream_obj);
+  stream_check_terminal(ss);
   jc_eval *ev = eval_build(ss);
   for (;;) {
     int64_t v;
@@ -12264,6 +12303,7 @@ static int32_t stream_try_parallel_list(jc_stream *s, int64_t *out_list) {
 /* ------------------------------------------------------------- terminals */
 
 static int64_t stream_raw_list(jc_stream *s, int64_t o) {
+  stream_check_terminal(s);
   int64_t parallel_list = 0;
   if (s != NULL && s->parallel && stream_try_parallel_list(s, &parallel_list)) return parallel_list;
   return stream_drain_raw(o, 0, -1, 0, 0);
@@ -12271,6 +12311,7 @@ static int64_t stream_raw_list(jc_stream *s, int64_t o) {
 
 void jc_stream_forEach(int64_t o, int64_t cons) {
   jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
   if (cons == 0) jc_throw_null();
   stream_job *jobs = NULL;
   int32_t n = stream_parallel_setup(s, &jobs);
@@ -12289,6 +12330,7 @@ void jc_stream_forEach(int64_t o, int64_t cons) {
 
 void jc_stream_forEachOrdered(int64_t o, int64_t cons) {
   jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
   if (cons == 0) jc_throw_null();
   jc_eval *ev = eval_build(s);
   for (;;) {
@@ -12300,6 +12342,7 @@ void jc_stream_forEachOrdered(int64_t o, int64_t cons) {
 
 int64_t jc_stream_count(int64_t o) {
   jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
   stream_job *jobs = NULL;
   int32_t n = stream_parallel_setup(s, &jobs);
   if (n >= 2) {
@@ -12321,6 +12364,7 @@ int64_t jc_stream_count(int64_t o) {
 
 int64_t jc_stream_reduce(int64_t o, int64_t identity, int64_t fn) {
   jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
   if (fn == 0) jc_throw_null();
   stream_job *jobs = NULL;
   int32_t n = stream_parallel_setup(s, &jobs);
@@ -12352,6 +12396,7 @@ int64_t jc_doublestream_reduce(int64_t o, int64_t identity, int64_t fn) {
 
 int64_t jc_stream_reduce_opt(int64_t o, int64_t fn) {
   jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
   if (fn == 0) jc_throw_null();
   stream_job *jobs = NULL;
   int32_t n = stream_parallel_setup(s, &jobs);
@@ -12378,6 +12423,7 @@ int64_t jc_stream_reduce_opt(int64_t o, int64_t fn) {
 }
 int64_t jc_intstream_reduce_opt(int64_t o, int64_t fn) {
   jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
   if (fn == 0) jc_throw_null();
   jc_eval *ev = eval_build(s);
   int32_t has = 0; int32_t acc = 0;
@@ -12391,6 +12437,7 @@ int64_t jc_intstream_reduce_opt(int64_t o, int64_t fn) {
 }
 int64_t jc_longstream_reduce_opt(int64_t o, int64_t fn) {
   jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
   if (fn == 0) jc_throw_null();
   jc_eval *ev = eval_build(s);
   int32_t has = 0; int64_t acc = 0;
@@ -12404,6 +12451,7 @@ int64_t jc_longstream_reduce_opt(int64_t o, int64_t fn) {
 }
 int64_t jc_doublestream_reduce_opt(int64_t o, int64_t fn) {
   jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
   if (fn == 0) jc_throw_null();
   jc_eval *ev = eval_build(s);
   int32_t has = 0; int64_t acc = 0;
@@ -12430,6 +12478,7 @@ int64_t jc_stream_reduce3(int64_t o, int64_t identity, int64_t acc_fn, int64_t c
 
 int64_t jc_stream_collect(int64_t o, int64_t coll) {
   jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
   jc_collector *c = (jc_collector *)(intptr_t)collector_of(coll);
   stream_job *jobs = NULL;
   int32_t n = stream_parallel_setup(s, &jobs);
@@ -12454,6 +12503,7 @@ int64_t jc_stream_collect(int64_t o, int64_t coll) {
 
 int64_t jc_stream_collect3(int64_t o, int64_t supplier, int64_t acc_fn, int64_t comb_fn) {
   jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
   if (supplier == 0 || acc_fn == 0 || comb_fn == 0) jc_throw_null();
   stream_job *jobs = NULL;
   int32_t n = stream_parallel_setup(s, &jobs);
@@ -12482,6 +12532,7 @@ int64_t jc_stream_collect3(int64_t o, int64_t supplier, int64_t acc_fn, int64_t 
 
 int32_t jc_stream_anyMatch(int64_t o, int64_t pred) {
   jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
   if (pred == 0) jc_throw_null();
   jc_eval *ev = eval_build(s);
   for (;;) {
@@ -12493,6 +12544,7 @@ int32_t jc_stream_anyMatch(int64_t o, int64_t pred) {
 }
 int32_t jc_stream_allMatch(int64_t o, int64_t pred) {
   jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
   if (pred == 0) jc_throw_null();
   jc_eval *ev = eval_build(s);
   for (;;) {
@@ -12504,6 +12556,7 @@ int32_t jc_stream_allMatch(int64_t o, int64_t pred) {
 }
 int32_t jc_stream_noneMatch(int64_t o, int64_t pred) {
   jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
   if (pred == 0) jc_throw_null();
   jc_eval *ev = eval_build(s);
   for (;;) {
@@ -12516,6 +12569,7 @@ int32_t jc_stream_noneMatch(int64_t o, int64_t pred) {
 
 int64_t jc_stream_findFirst(int64_t o) {
   jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
   jc_eval *ev = eval_build(s);
   int64_t v;
   if (!eval_next(ev, &v)) return jc_optional_empty();
@@ -12523,6 +12577,7 @@ int64_t jc_stream_findFirst(int64_t o) {
 }
 int64_t jc_intstream_findFirst(int64_t o) {
   jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
   jc_eval *ev = eval_build(s);
   int64_t v;
   if (!eval_next(ev, &v)) return optional_int_new(0, 0);
@@ -12530,6 +12585,7 @@ int64_t jc_intstream_findFirst(int64_t o) {
 }
 int64_t jc_longstream_findFirst(int64_t o) {
   jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
   jc_eval *ev = eval_build(s);
   int64_t v;
   if (!eval_next(ev, &v)) return optional_long_new(0, 0);
@@ -12537,6 +12593,7 @@ int64_t jc_longstream_findFirst(int64_t o) {
 }
 int64_t jc_doublestream_findFirst(int64_t o) {
   jc_stream *s = stream_of(o);
+  stream_check_terminal(s);
   jc_eval *ev = eval_build(s);
   int64_t v;
   if (!eval_next(ev, &v)) return optional_double_new(0, 0);
@@ -12747,15 +12804,20 @@ int64_t jc_intstream_boxed(int64_t o) { return jc_stream_boxed(o); }
 
 int64_t jc_stream_onClose(int64_t o, int64_t runnable) {
   jc_stream *s = stream_of(o);
+  stream_check_link(s);
   if (runnable == 0) jc_throw_null();
-  if (s->close_handlers == 0) s->close_handlers = new_list_obj();
-  jc_list_add(s->close_handlers, runnable);
+  jc_stream *root = stream_root(s);
+  if (root->close_handlers == 0) root->close_handlers = new_list_obj();
+  jc_list_add(root->close_handlers, runnable);
   return o;
 }
 void jc_stream_close(int64_t o) {
   jc_stream *s = stream_of(o);
-  if (s->close_handlers == 0) return;
-  jc_list *l = (jc_list *)(intptr_t)s->close_handlers;
+  jc_stream *root = stream_root(s);
+  s->consumed = 1;
+  if (root == s) s->source_closed = 1;
+  if (root->close_handlers == 0) return;
+  jc_list *l = (jc_list *)(intptr_t)root->close_handlers;
   for (int32_t i = l->size - 1; i >= 0; i--) {
     int64_t runnable = l->elems[i];
     void *p = stream_iface(runnable, "java/lang/Runnable", "run", "()V");

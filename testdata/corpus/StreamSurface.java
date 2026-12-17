@@ -41,6 +41,8 @@ public class StreamSurface {
     try { java.util.stream.Stream.of(1).limit(-1); } catch (IllegalArgumentException e) { System.out.println("limitErr=" + e.getClass().getSimpleName()); }
 
     System.out.println("flat=" + join(java.util.stream.Stream.of(1, 2, 3).flatMap(x -> java.util.stream.Stream.of(x, -x))));
+    System.out.println("flatNull=" + java.util.stream.Stream.of(1, 2).flatMap(x -> null).count()
+        + "," + IntStream.of(1, 2).flatMap(x -> null).count());
     System.out.println("flatInt=" + Arrays.toString(java.util.stream.Stream.of("a", "bb").flatMapToInt(s -> IntStream.range(0, s.length())).toArray()));
     System.out.println("mapObj=" + IntStream.range(1, 4).mapToObj(x -> "v" + x).collect(Collectors.joining(",", "[", "]")));
     System.out.println("mapMulti=" + java.util.stream.Stream.of(1, 2).mapMulti((x, out) -> { out.accept(x); out.accept(-x); }).collect(Collectors.toList()));
@@ -49,6 +51,16 @@ public class StreamSurface {
     sb.add("a"); sb.accept("b"); sb.add("c");
     System.out.println("builder=" + sb.build().collect(Collectors.joining("-")));
     System.out.println("concat=" + join(java.util.stream.Stream.concat(java.util.stream.Stream.of("a", "b"), java.util.stream.Stream.of("c"))));
+    AtomicInteger closed = new AtomicInteger();
+    java.util.stream.Stream<Integer> closeStream = java.util.stream.Stream.of(1, 2)
+        .onClose(() -> { closed.incrementAndGet(); });
+    System.out.println("onClose=" + closeStream.count());
+    closeStream.close();
+    System.out.println("onCloseRuns=" + closed.get());
+    System.out.println("unordered=" + java.util.stream.Stream.of(1, 2).unordered().count()
+        + "," + IntStream.of(1, 2).unordered().count()
+        + "," + LongStream.of(1, 2).unordered().count()
+        + "," + DoubleStream.of(1, 2).unordered().count());
     System.out.println("ofNullable=" + java.util.stream.Stream.ofNullable(null).count() + "," + java.util.stream.Stream.ofNullable("z").collect(Collectors.joining()));
     System.out.println("asLong=" + Arrays.toString(IntStream.range(0, 3).asLongStream().toArray()));
     System.out.println("asDouble=" + Arrays.toString(IntStream.range(0, 3).asDoubleStream().toArray()));
@@ -94,6 +106,16 @@ public class StreamSurface {
     System.out.println("partitionCount=" + partCount.get(false) + "," + partCount.get(true));
     Map<Integer, String> merged = words.stream().collect(Collectors.toMap(String::length, s -> s, (a, b) -> a + "+" + b));
     System.out.println("toMap=" + merged);
+    try {
+      System.out.println("toMapNull=" + java.util.stream.Stream.of("a").collect(Collectors.toMap(x -> x, x -> null)));
+    } catch (NullPointerException e) {
+      System.out.println("toMapNull=" + e.getClass().getSimpleName());
+    }
+    try {
+      System.out.println("unmodMapNull=" + java.util.stream.Stream.of("a").collect(Collectors.toUnmodifiableMap(x -> x, x -> null)));
+    } catch (NullPointerException e) {
+      System.out.println("unmodMapNull=" + e.getClass().getSimpleName());
+    }
     Map<Integer, Integer> treeMap = words.stream().collect(Collectors.toMap(String::length, String::length, Integer::sum, TreeMap::new));
     System.out.println("treeMap=" + treeMap + " " + (treeMap instanceof TreeMap));
     Map<Integer, String> unmod = words.stream().collect(Collectors.toUnmodifiableMap(String::length, s -> s, (a, b) -> a + "+" + b));
@@ -162,6 +184,24 @@ public class StreamSurface {
     System.out.println("parSp=" + parSp);
     Map<Integer, Long> parGroup = input.parallelStream().limit(100).collect(Collectors.groupingBy(x -> x % 3, Collectors.counting()));
     System.out.println("parGroup=" + parGroup.get(0) + "," + parGroup.get(1) + "," + parGroup.get(2));
+    java.util.stream.Stream<Integer> reused = java.util.stream.Stream.of(1, 2);
+    long reusedCount = reused.count();
+    try {
+      reused.iterator().next();
+      System.out.println("reuse=no");
+    } catch (IllegalStateException e) {
+      System.out.println("reuse=" + reusedCount + "," + e.getClass().getSimpleName());
+    }
+    java.util.stream.Stream<Integer> linkedBase = java.util.stream.Stream.of(1, 2);
+    java.util.stream.Stream<Integer> linkedDerived = linkedBase.map(x -> x * 2);
+    String linkedError;
+    try {
+      linkedBase.count();
+      linkedError = "no";
+    } catch (IllegalStateException e) {
+      linkedError = e.getClass().getSimpleName();
+    }
+    System.out.println("linkedReuse=" + linkedError + "," + linkedDerived.count());
     System.out.println("opt=" + OptionalLong.of(9).getAsLong() + "," + OptionalLong.empty().orElse(4L)
         + "," + OptionalDouble.of(2.5).getAsDouble() + "," + OptionalInt.of(5).stream().sum()
         + "," + OptionalInt.empty().isEmpty());

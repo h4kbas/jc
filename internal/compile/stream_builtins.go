@@ -243,10 +243,14 @@ func addStreamIntrinsics(m map[string]*Intrinsic, add func(owner, name, desc str
 		o := so.owner
 		self := so.self
 		inst(o, "parallel", "()L"+self+";", "jc_stream_parallel", "i64", "i64")
+		inst(o, "parallel", "()Ljava/util/stream/BaseStream;", "jc_stream_parallel", "i64", "i64")
 		inst(o, "sequential", "()L"+self+";", "jc_stream_sequential", "i64", "i64")
+		inst(o, "sequential", "()Ljava/util/stream/BaseStream;", "jc_stream_sequential", "i64", "i64")
 		inst(o, "unordered", "()L"+self+";", "jc_stream_unordered", "i64", "i64")
+		inst(o, "unordered", "()Ljava/util/stream/BaseStream;", "jc_stream_unordered", "i64", "i64")
 		inst(o, "isParallel", "()Z", "jc_stream_isParallel", "i32", "i64")
 		inst(o, "onClose", "(Ljava/lang/Runnable;)L"+self+";", "jc_stream_onClose", "i64", "i64", "i64")
+		inst(o, "onClose", "(Ljava/lang/Runnable;)Ljava/util/stream/BaseStream;", "jc_stream_onClose", "i64", "i64", "i64")
 		inst(o, "close", "()V", "jc_stream_close", "void", "i64")
 	}
 	inst("java/util/stream/Stream", "iterator", "()Ljava/util/Iterator;", "jc_stream_iterator", "i64", "i64")
