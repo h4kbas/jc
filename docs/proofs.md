@@ -662,6 +662,47 @@ plain socket API. `setSoTimeout` maps to `SO_RCVTIMEO`. `TestCorpus/NetworkBasic
 compares against HotSpot and passes for windows-gnu, linux-musl and linux-gnu
 cross builds (compile-only for the non-host targets).
 
+## NIO selectors, nonblocking channels and memory mapping (W6)
+
+```
+$ ./build/jc build -o niosel testdata/corpus/NioSelectors.java && ./niosel
+server=false,16
+register=true,16,true,true,true,true
+idle=true,0
+connect=true,true,false,true
+accept=true,false,client
+nonblockingRead=0
+serverRead=5,hello,client
+clientRead=10,echo:hello
+selectedEmpty=true,connected=true
+attach=connect,swapped,4
+cancelled=true,true
+cancelledThrows=true
+keysAfterCancel=1
+closed=true,true
+closedSelect=true
+reject=true,true
+wakeup=0
+timeout=0,true
+map=aZcdYf,6,false,true,aZ,6,true
+fcClosed=true
+missing=true
+```
+
+`Selector.open()` drives a poll/select loop over registered nonblocking
+`SocketChannel`/`ServerSocketChannel` descriptors, mapping `OP_ACCEPT`/`OP_READ`/
+`OP_WRITE`/`OP_CONNECT` readiness into `SelectionKey` ready ops and maintaining
+live key/selected-key sets with cancellation, wakeup and attachments.
+`configureBlocking(false)` sets `O_NONBLOCK` (or `FIONBIO` on Windows); connect
+starts asynchronously and completes through `finishConnect`, nonblocking reads
+and writes return 0 on would-block, and nonblocking `accept` returns null when
+no connection is pending. `FileChannel.open` parses `OpenOption`s (including
+the `Set` overload) and feeds the shared `FileChannel` implementation used by
+`map`/`MappedByteBuffer`, positional I/O and locks. `TestCorpus/NioSelectors`
+compares byte-for-byte with HotSpot; `TestCorpus/FilesystemSemantics` covers the
+polling `WatchService`, and `TestCorpus/RandomAccessFileChannel` covers
+`FileChannel` mapping and locks.
+
 ## Socket options, IPv6, multicast and Unix domain sockets (W6)
 
 ```

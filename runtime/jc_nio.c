@@ -16,6 +16,9 @@
 #else
 #define jc_mkdir(p) mkdir(p, 0777)
 #endif
+#ifndef S_ISDIR
+#define S_ISDIR(m) (((m) & S_IFMT) == S_IFDIR)
+#endif
 #include <pthread.h>
 
 static char *to_utf8(int64_t s) {
@@ -653,6 +656,99 @@ void jc_raf_close(int64_t o) {
     r->closed = 1;
     r->fp = NULL;
   }
+}
+
+static void fc_add_opt(int32_t ord, int32_t *read, int32_t *write, int32_t *append,
+                       int32_t *trunc, int32_t *create, int32_t *createNew) {
+  if (ord == 0) *read = 1;
+  else if (ord == 1) *write = 1;
+  else if (ord == 2) { *append = 1; *write = 1; }
+  else if (ord == 3) *trunc = 1;
+  else if (ord == 4) *create = 1;
+  else if (ord == 5) { *createNew = 1; *create = 1; }
+}
+
+int64_t jc_fc_open(int64_t pathObj, int64_t opts, int64_t attrs) {
+  (void)attrs;
+  if (pathObj == 0) jc_throw_null();
+  if (jc_zipfs_path_is_zip(pathObj)) {
+    jc_throw_class(jc_class_for_name("java/lang/UnsupportedOperationException"),
+                   "FileChannel.open on zipfs path not supported");
+    return 0;
+  }
+  int64_t pathStr = jc_path_toString(pathObj);
+  char *path = to_utf8(pathStr);
+  int32_t rd = 0, wr = 0, app = 0, trunc = 0, create = 0, createNew = 0;
+  if (opts != 0) {
+    jc_class *ok = jc_class_of(opts);
+    if (ok != NULL && ok->name != NULL && ok->name[0] == '[') {
+      jc_array *a = (jc_array *)(intptr_t)opts;
+      for (int32_t i = 0; i < a->length; i++) {
+        int64_t v = *(int64_t *)(a->data + (size_t)i * 8);
+        if (v == 0) jc_throw_null();
+        fc_add_opt(jc_fs_opt_ordinal(v), &rd, &wr, &app, &trunc, &create, &createNew);
+      }
+    } else {
+      int64_t it = jc_coll_iterator(opts);
+      while (it != 0 && jc_iter_hasNext(it)) {
+        int64_t v = jc_iter_next(it);
+        if (v == 0) jc_throw_null();
+        fc_add_opt(jc_fs_opt_ordinal(v), &rd, &wr, &app, &trunc, &create, &createNew);
+      }
+    }
+  }
+  if (!rd && !wr && !app) rd = 1;
+  if (app && trunc) {
+    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"),
+                   "APPEND and TRUNCATE_EXISTING are incompatible");
+    return 0;
+  }
+  struct stat st;
+  int exists = stat(path, &st) == 0;
+  if (exists && S_ISDIR(st.st_mode)) {
+    jc_throw_class(jc_class_for_name("java/io/IOException"), "Is a directory");
+    return 0;
+  }
+  if (createNew && exists) {
+    jc_throw_class(jc_class_for_name("java/nio/file/FileAlreadyExistsException"), path);
+    return 0;
+  }
+  if (!exists && !create && !createNew) {
+    jc_throw_class(jc_class_for_name("java/nio/file/NoSuchFileException"), path);
+    return 0;
+  }
+  int writable = wr || app;
+  const char *mode;
+  if (createNew || (writable && (trunc || (create && !exists)))) mode = "w+b";
+  else if (writable && app) mode = "a+b";
+  else if (writable) mode = "r+b";
+  else mode = "rb";
+  FILE *fp = fopen(path, mode);
+  if (fp == NULL && !writable && create && !exists) {
+    FILE *nf = fopen(path, "w+b");
+    if (nf != NULL) {
+      fclose(nf);
+      fp = fopen(path, "rb");
+    }
+  }
+  if (fp == NULL) {
+    jc_throw_class(jc_class_for_name("java/io/IOException"), "cannot open file");
+    return 0;
+  }
+  jc_object *ch = (jc_object *)jc_alloc(jc_class_for_name("java/nio/channels/FileChannel"));
+  jc_raf *r = (jc_raf *)GC_MALLOC(sizeof(jc_raf));
+  memset(r, 0, sizeof *r);
+  r->fp = fp;
+  r->closed = 0;
+  r->writable = writable;
+  *(jc_raf **)((char *)ch + 8) = r;
+  return (int64_t)(intptr_t)ch;
+}
+
+int32_t jc_fc_isOpen(int64_t o) {
+  if (o == 0) return 0;
+  jc_raf *r = *(jc_raf **)((char *)(intptr_t)o + 8);
+  return r != NULL && !r->closed && r->fp != NULL;
 }
 
 int64_t jc_raf_getChannel(int64_t o) {
