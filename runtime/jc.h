@@ -5049,6 +5049,9 @@ void *jc_bb_read_ptr(int64_t o, int32_t *maxOut);
 void jc_bb_commit_write(int64_t o, int32_t n);
 
 
+/* java.util.prefs */
+int64_t jc_prefs_toString(int64_t o);
+
 /* java.util.logging */
 int64_t jc_level_const(int32_t);
 void jc_level_init(int64_t, int64_t, int32_t);

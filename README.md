@@ -228,6 +228,9 @@ Implemented as runtime intrinsics today:
 - `java.time`: `LocalDate`/`LocalTime`/`LocalDateTime`/`Instant`/`Duration`
   (of/parse/getters/plus/minus/compare/ISO toString), `Month`/`DayOfWeek`
   constants, `DateTimeFormatter.ofPattern` and the ISO formatter constants
+- `java.util.prefs`: `Preferences`/`AbstractPreferences` trees with system and
+  user roots, XML file backing, typed values, flush/sync, node and preference
+  listeners, and XML export/import
 - TCP/UDP sockets: `Socket`, `ServerSocket`, socket `InputStream`/`OutputStream`
   (usable with the `java.io` readers/writers), accept threads, timeouts,
   connect/bind, full socket options (`setTcpNoDelay`, `setReuseAddress`,

@@ -570,6 +570,15 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 	}
 
+	hookPrefsIntrinsic := func(sym string) {
+		if !strings.HasPrefix(sym, "jc_prefs_") {
+			return
+		}
+		addImpls("preferenceChange", "(Ljava/util/prefs/PreferenceChangeEvent;)V")
+		addImpls("childAdded", "(Ljava/util/prefs/NodeChangeEvent;)V")
+		addImpls("childRemoved", "(Ljava/util/prefs/NodeChangeEvent;)V")
+	}
+
 	hookSslIntrinsic := func(sym string) {
 		if !strings.HasPrefix(sym, "jc_ssl") && !strings.HasPrefix(sym, "jc_tls") &&
 			!strings.HasPrefix(sym, "jc_https") && !strings.HasPrefix(sym, "jc_sslsf") &&
@@ -793,6 +802,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				hookXmlIntrinsic(intr.Sym)
 				hookClassLoaderIntrinsic(intr.Sym)
 				hookLoggingIntrinsic(intr.Sym)
+				hookPrefsIntrinsic(intr.Sym)
 				hookJdbcIntrinsic(intr.Sym)
 				hookSecurityIntrinsic(intr.Sym)
 				hookSslIntrinsic(intr.Sym)
@@ -1011,6 +1021,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							needEnumInit = true
 						}
 						hookLoggingIntrinsic(intr.Sym)
+						hookPrefsIntrinsic(intr.Sym)
 						hookJdbcIntrinsic(intr.Sym)
 						hookSecurityIntrinsic(intr.Sym)
 						hookSslIntrinsic(intr.Sym)
