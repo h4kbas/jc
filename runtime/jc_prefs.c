@@ -16,7 +16,7 @@
 #else
 #include <direct.h>
 #include <io.h>
-#define mkdir(p) _mkdir(p)
+#define mkdir(p, m) _mkdir(p)
 #define rmdir(p) _rmdir(p)
 #endif
 
