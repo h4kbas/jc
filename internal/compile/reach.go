@@ -575,8 +575,8 @@ func (w *World) Reachable(entry *MethodInfo) error {
 			return
 		}
 		addImpls("preferenceChange", "(Ljava/util/prefs/PreferenceChangeEvent;)V")
-		addImpls("nodeAdded", "(Ljava/util/prefs/NodeChangeEvent;)V")
-		addImpls("nodeRemoved", "(Ljava/util/prefs/NodeChangeEvent;)V")
+		addImpls("childAdded", "(Ljava/util/prefs/NodeChangeEvent;)V")
+		addImpls("childRemoved", "(Ljava/util/prefs/NodeChangeEvent;)V")
 	}
 
 	hookSslIntrinsic := func(sym string) {

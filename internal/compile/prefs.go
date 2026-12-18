@@ -42,8 +42,8 @@ func init() {
 		"java/util/prefs/NodeChangeListener": {
 			Name: "java/util/prefs/NodeChangeListener", Super: "java/lang/Object", IsIface: true,
 			Methods: [][2]string{
-				{"nodeAdded", "(Ljava/util/prefs/NodeChangeEvent;)V"},
-				{"nodeRemoved", "(Ljava/util/prefs/NodeChangeEvent;)V"},
+				{"childAdded", "(Ljava/util/prefs/NodeChangeEvent;)V"},
+				{"childRemoved", "(Ljava/util/prefs/NodeChangeEvent;)V"},
 			},
 		},
 		"java/util/prefs/PreferencesFactory": {

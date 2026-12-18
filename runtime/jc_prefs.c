@@ -530,7 +530,7 @@ static void prefs_fire_ncl(prefs_node *parent, prefs_node *child, int added) {
   int64_t evt = prefs_make_nce(parent->obj, child->obj);
   for (int i = 0; i < count; i++) {
     prefs_call_listener(ls[i], "java/util/prefs/NodeChangeListener",
-                        added ? "nodeAdded" : "nodeRemoved",
+                        added ? "childAdded" : "childRemoved",
                         "(Ljava/util/prefs/NodeChangeEvent;)V", evt);
   }
 }
@@ -994,14 +994,19 @@ int64_t jc_prefs_nodeForPackage(int64_t clsObj, int32_t system) {
 
 /* ------------------------------------------------------ Preferences API */
 
-static prefs_node *prefs_valid(int64_t o) {
+static prefs_node *prefs_node_of(int64_t o) {
   if (o == 0) { jc_throw_null(); return NULL; }
   prefs_node *n = *(prefs_node **)((char *)(intptr_t)o + 8);
   if (!n) {
     prefs_throw("java/lang/IllegalStateException", "Uninitialized preferences node");
     return NULL;
   }
-  if (n->removed) {
+  return n;
+}
+
+static prefs_node *prefs_valid(int64_t o) {
+  prefs_node *n = prefs_node_of(o);
+  if (n && n->removed) {
     prefs_throw("java/lang/IllegalStateException", "Node has been removed.");
     return NULL;
   }
@@ -1036,10 +1041,8 @@ static void prefs_put_impl(prefs_node *n, int64_t keyObj, int64_t valObj) {
   char *key = prefs_key_cstr(keyObj);
   char *val = prefs_val_cstr(valObj);
   if (!key || !val) return;
-  char *old = prefs_get_raw(n, key);
-  int changed = !old || strcmp(old, val) != 0;
   prefs_set_raw(n, key, val);
-  if (changed) prefs_fire_pcl(n, keyObj, valObj);
+  prefs_fire_pcl(n, keyObj, valObj);
 }
 
 int64_t jc_prefs_node(int64_t o, int64_t pathObj) {
@@ -1077,13 +1080,13 @@ void jc_prefs_removeNode(int64_t o) {
 }
 
 int64_t jc_prefs_name(int64_t o) {
-  prefs_node *n = prefs_valid(o);
+  prefs_node *n = prefs_node_of(o);
   if (!n) return 0;
   return pstr_cstr(prefs_node_name(n->path));
 }
 
 int64_t jc_prefs_absolutePath(int64_t o) {
-  prefs_node *n = prefs_valid(o);
+  prefs_node *n = prefs_node_of(o);
   if (!n) return 0;
   return pstr_cstr(n->path);
 }
@@ -1099,7 +1102,7 @@ int64_t jc_prefs_parent(int64_t o) {
 }
 
 int32_t jc_prefs_isUserNode(int64_t o) {
-  prefs_node *n = prefs_valid(o);
+  prefs_node *n = prefs_node_of(o);
   return n && !n->is_system ? 1 : 0;
 }
 
@@ -1203,7 +1206,7 @@ void jc_prefs_removeNodeChangeListener(int64_t o, int64_t l) {
 }
 
 int64_t jc_prefs_toString(int64_t o) {
-  prefs_node *n = prefs_valid(o);
+  prefs_node *n = prefs_node_of(o);
   if (!n) return 0;
   pbuf b;
   memset(&b, 0, sizeof b);

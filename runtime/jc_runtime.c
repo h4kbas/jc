@@ -5233,6 +5233,9 @@ int64_t jc_obj_toString(int64_t o) {
   if (strcmp(obj->klass->name, "java/lang/management/ThreadInfo") == 0) return jc_mgmt_ti_toString(o);
   if (strcmp(obj->klass->name, "javax/management/remote/JMXServiceURL") == 0) return jc_jmx_jmxurl_toString(o);
   if (strcmp(obj->klass->name, "javax/management/remote/rmi/RMIConnector") == 0) return jc_jmx_connector_toString(o);
+  if (strcmp(obj->klass->name, "java/util/prefs/Preferences") == 0 ||
+      strcmp(obj->klass->name, "java/util/prefs/AbstractPreferences") == 0)
+    return jc_prefs_toString(o);
   if (strcmp(obj->klass->name, "java/util/EventObject") == 0) return jc_evt_toString(o);
   if (strcmp(obj->klass->name, "java/lang/ProcessBuilder$Redirect") == 0) return jc_process_redirect_toString(o);
   if (strcmp(obj->klass->name, "java/lang/Process") == 0) return jc_process_toString(o);
