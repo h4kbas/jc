@@ -222,6 +222,8 @@ func init() {
 	static("java/security/SecureRandom", "getInstance", "(Ljava/lang/String;)Ljava/security/SecureRandom;", "jc_securerandom_getInstance", "i64", "i64")
 	static("java/security/SecureRandom", "getInstance", "(Ljava/lang/String;Ljava/lang/String;)Ljava/security/SecureRandom;", "jc_securerandom_getInstance_provider", "i64", "i64", "i64")
 	static("java/security/SecureRandom", "getInstance", "(Ljava/lang/String;Ljava/security/Provider;)Ljava/security/SecureRandom;", "jc_securerandom_getInstance_provider", "i64", "i64", "i64")
+	static("java/security/SecureRandom", "getInstanceStrong", "()Ljava/security/SecureRandom;", "jc_securerandom_getInstanceStrong", "i64")
+	static("java/security/SecureRandom", "getSeed", "(I)[B", "jc_securerandom_getSeed_static", "i64", "i32")
 	inst("java/security/SecureRandom", "setSeed", "([B)V", "jc_securerandom_setSeed", "void", "i64")
 	inst("java/security/SecureRandom", "setSeed", "(J)V", "jc_securerandom_setSeed", "void", "i64")
 	inst("java/security/SecureRandom", "nextBytes", "([B)V", "jc_securerandom_nextBytes", "void", "i64")
@@ -565,6 +567,7 @@ func declareCryptoRuntime(m *llvm.Module) {
 		{"jc_md_clone", "i64", []string{"i64"}}, {"jc_md_getProvider", "i64", []string{"i64"}},
 		{"jc_md_update_bb", "void", []string{"i64", "i64"}},
 		{"jc_securerandom_getInstance", "i64", []string{"i64"}}, {"jc_securerandom_getInstance_provider", "i64", []string{"i64", "i64"}},
+		{"jc_securerandom_getInstanceStrong", "i64", nil}, {"jc_securerandom_getSeed_static", "i64", []string{"i32"}},
 		{"jc_securerandom_init", "void", []string{"i64"}}, {"jc_securerandom_init_seed", "void", []string{"i64", "i64"}},
 		{"jc_securerandom_init_seed_alg", "void", []string{"i64", "i64", "i64"}}, {"jc_securerandom_setSeed", "void", []string{"i64", "i64"}},
 		{"jc_securerandom_nextBytes", "void", []string{"i64", "i64"}}, {"jc_securerandom_generateSeed", "i64", []string{"i64", "i32"}},

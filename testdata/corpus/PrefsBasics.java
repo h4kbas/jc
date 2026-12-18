@@ -45,7 +45,9 @@ public class PrefsBasics {
     n.putDouble("d", 2.25);
     n.putByteArray("ba", new byte[]{1, 2, 3, -1, 0});
     System.out.println("typed=" + n.get("s", "def") + "|" + n.getBoolean("b", false) + "|" + n.getInt("i", 0) + "|" + n.getLong("l", 0) + "|" + n.getFloat("f", 0f) + "|" + n.getDouble("d", 0d) + "|" + Arrays.toString(n.getByteArray("ba", null)));
-    System.out.println("keys=" + Arrays.toString(n.keys()));
+    String[] keys = n.keys();
+    Arrays.sort(keys);
+    System.out.println("keys=" + Arrays.toString(keys));
     n.remove("s");
     Preferences c = n.node("child");
     c.put("x", "y");
@@ -53,9 +55,9 @@ public class PrefsBasics {
     System.out.println("child=" + c.absolutePath() + "|" + c.get("x", "none"));
     c.removeNode();
     System.out.println("childGone=" + !n.nodeExists("child"));
+    waitEvents(11);
     n.removePreferenceChangeListener(pcl);
     n.removeNodeChangeListener(ncl);
-    waitEvents(11);
     for (String ev : events) System.out.println(ev);
     n.clear();
     System.out.println("afterClear=" + n.get("s", "def") + "|" + n.getInt("i", 0) + "|" + Arrays.toString(n.keys()));
