@@ -287,6 +287,15 @@ Runtime classes:
   SortedMap/NavigableMap, newSetFromMap`, `Optional`
   (`empty/of/ofNullable/isPresent/isEmpty/get/orElse/orElseGet/ifPresent`),
   `Objects.requireNonNull/hash/equals`
+- `java.util.prefs`: `Preferences`/`AbstractPreferences` trees rooted at
+  system and user nodes (`java.util.prefs.userRoot`/`systemRoot` system
+  property overrides), package-derived nodes, per-node XML file backing
+  (`prefs.xml`), typed string/boolean/int/long/float/double/byte-array
+  getters and setters, key limits, `node`/`nodeExists`/`parent`/`name`/
+  `absolutePath`/`childrenNames`/`keys`/`remove`/`clear`/`removeNode`,
+  `flush`/`sync`, preference and node change listeners with
+  `PreferenceChangeEvent`/`NodeChangeEvent`, XML `exportNode`/`exportSubtree`
+  and `importPreferences`, `isUserNode`, and the exception types.
 - `java.util.logging`: `Level` (standard constants, custom levels, `parse`,
   names/values/hash), `LogRecord` (all accessors, parameters, thrown, millis /
   `Instant`, sequence and thread ids), `Logger` hierarchy with parent
