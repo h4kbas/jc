@@ -83,6 +83,7 @@ public class SecurityCrypto {
         sr.nextBytes(rnd);
         int r = sr.nextInt(100);
         System.out.println("sr " + rnd.length + " " + sr.generateSeed(8).length + " " + (r >= 0 && r < 100));
+        System.out.println("sr2 " + SecureRandom.getSeed(8).length + " " + (SecureRandom.getInstanceStrong() != null));
 
         // AES Cipher
         SecretKeySpec aes = new SecretKeySpec("0123456789abcdef".getBytes("UTF-8"), "AES");

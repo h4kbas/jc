@@ -120,6 +120,8 @@ void jc_mac_update_bb(int64_t o, int64_t bb);
 
 /* SecureRandom */
 int64_t jc_securerandom_getInstance(int64_t alg);
+int64_t jc_securerandom_getInstanceStrong(void);
+int64_t jc_securerandom_getSeed_static(int32_t n);
 int64_t jc_securerandom_getInstance_provider(int64_t alg, int64_t prov);
 void jc_securerandom_init(int64_t o);
 void jc_securerandom_init_seed(int64_t o, int64_t seed);

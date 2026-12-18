@@ -412,6 +412,8 @@ int64_t jc_securerandom_getInstance(int64_t algStr) {
   *(int64_t *)((char *)o + 8) = 1; return (int64_t)(intptr_t)o;
 }
 int64_t jc_securerandom_getInstance_provider(int64_t alg, int64_t p) { (void)p; return jc_securerandom_getInstance(alg); }
+int64_t jc_securerandom_getInstanceStrong(void) { return jc_securerandom_getInstance(jc_cstr("DRBG")); }
+int64_t jc_securerandom_getSeed_static(int32_t n) { return jc_securerandom_generateSeed(0, n); }
 void jc_securerandom_init(int64_t o) { (void)o; }
 void jc_securerandom_init_seed(int64_t o, int64_t seed) { (void)o; (void)seed; }
 void jc_securerandom_init_seed_alg(int64_t o, int64_t seed, int64_t alg) { (void)o; (void)seed; (void)alg; }
