@@ -407,6 +407,12 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 	if strings.HasPrefix(kind, "awtstr_") {
 		return l.callRet("i64", "jc_awt_static_str", llvm.Arg{Type: "i32", Val: kind[7:]}), nil
 	}
+	if strings.HasPrefix(kind, "psobj_") {
+		return l.callRet("i64", "jc_ps_static_obj", llvm.Arg{Type: "i32", Val: kind[6:]}), nil
+	}
+	if strings.HasPrefix(kind, "psstr_") {
+		return l.callRet("i64", "jc_ps_static_str", llvm.Arg{Type: "i32", Val: kind[6:]}), nil
+	}
 	if strings.HasPrefix(kind, "acc_role_") {
 		return l.callRet("i64", "jc_acc_role_of", llvm.Arg{Type: "i32", Val: kind[9:]}), nil
 	}
