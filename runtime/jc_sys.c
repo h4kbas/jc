@@ -13,6 +13,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef JC_NO_GC
+#ifndef GC_THREADS
+#define GC_THREADS 1
+#endif
+#include <gc.h>
+#endif
+
 #ifdef _WIN32
 #include <io.h>
 #include <signal.h>
@@ -742,6 +749,22 @@ struct jc_os_timer {
 #endif
 };
 
+static int timer_thread_create(pthread_t *tid, void *(*fn)(void *), void *arg) {
+#ifndef JC_NO_GC
+  return GC_pthread_create(tid, NULL, fn, arg);
+#else
+  return pthread_create(tid, NULL, fn, arg);
+#endif
+}
+
+static int timer_thread_join(pthread_t tid) {
+#ifndef JC_NO_GC
+  return GC_pthread_join(tid, NULL);
+#else
+  return pthread_join(tid, NULL);
+#endif
+}
+
 static void *timer_thread(void *arg) {
   jc_os_timer *t = (jc_os_timer *)arg;
 #ifdef _WIN32
@@ -802,7 +825,7 @@ jc_os_timer *jc_timer_create(jc_timer_cb cb, void *user) {
 #ifdef _WIN32
   t->timer = CreateWaitableTimerA(NULL, FALSE, NULL);
   t->stop_event = CreateEventA(NULL, TRUE, FALSE, NULL);
-  if (t->timer == NULL || t->stop_event == NULL || pthread_create(&t->thread, NULL, timer_thread, t) != 0) {
+  if (t->timer == NULL || t->stop_event == NULL || timer_thread_create(&t->thread, timer_thread, t) != 0) {
     if (t->timer != NULL) CloseHandle(t->timer);
     if (t->stop_event != NULL) CloseHandle(t->stop_event);
     free(t);
@@ -811,7 +834,7 @@ jc_os_timer *jc_timer_create(jc_timer_cb cb, void *user) {
 #else
   pthread_mutex_init(&t->mu, NULL);
   pthread_cond_init(&t->cv, NULL);
-  if (pthread_create(&t->thread, NULL, timer_thread, t) != 0) {
+  if (timer_thread_create(&t->thread, timer_thread, t) != 0) {
     pthread_mutex_destroy(&t->mu);
     pthread_cond_destroy(&t->cv);
     free(t);
@@ -868,7 +891,7 @@ void jc_timer_destroy(jc_os_timer *t) {
 #ifdef _WIN32
   t->armed = 0;
   SetEvent(t->stop_event);
-  pthread_join(t->thread, NULL);
+  timer_thread_join(t->thread);
   CloseHandle(t->timer);
   CloseHandle(t->stop_event);
 #else
@@ -877,7 +900,7 @@ void jc_timer_destroy(jc_os_timer *t) {
   t->armed = 0;
   pthread_cond_broadcast(&t->cv);
   pthread_mutex_unlock(&t->mu);
-  pthread_join(t->thread, NULL);
+  timer_thread_join(t->thread);
   pthread_mutex_destroy(&t->mu);
   pthread_cond_destroy(&t->cv);
 #endif

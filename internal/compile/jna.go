@@ -15,7 +15,7 @@ func init() {
 			Fields: map[string]int{"peerJ": 8}},
 		"com/sun/jna/Function": {Name: "com/sun/jna/Function", Super: "com/sun/jna/Pointer", Size: 24,
 			Fields: map[string]int{"nameLjava/lang/String;": 16}},
-		"com/sun/jna/Memory": {Name: "com/sun/jna/Memory", Super: "com/sun/jna/Pointer", Size: 24,
+		"com/sun/jna/Memory": {Name: "com/sun/jna/Memory", Super: "com/sun/jna/Pointer", Size: 32,
 			Fields: map[string]int{"sizeJ": 16}},
 
 		"com/sun/jna/NativeLibrary": {Name: "com/sun/jna/NativeLibrary", Super: "java/lang/Object", Size: 24,

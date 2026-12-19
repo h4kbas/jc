@@ -1902,7 +1902,8 @@ int64_t jc_varhandle_op(int64_t o, int64_t a0, int64_t a1, int64_t a2,
     ptr = (char *)(intptr_t)obj + h->offset;
   } else if (h->kind == VH_KIND_STATIC) {
     if (h->cls != NULL) jc_ensure_class(h->cls);
-    ptr = (char *)(intptr_t)h->offset;
+    int64_t *sp = jc_static_slot_ptr(h->cls, (void *)(intptr_t)h->offset);
+    ptr = (char *)(sp != NULL ? sp : (int64_t *)(intptr_t)h->offset);
   } else if (h->kind == VH_KIND_BYTE_ARRAY || h->kind == VH_KIND_BYTE_BUFFER) {
     if (!(ptypes[0] == 'L' || ptypes[0] == '['))
       atomic_throw("java/lang/invoke/WrongMethodTypeException", "bad view coordinate type");

@@ -177,7 +177,7 @@ func TestPlatformSyscallsC(t *testing.T) {
 		t.Fatal(err)
 	}
 	bin := filepath.Join(tmp, "sys_harness")
-	args := []string{"-I" + filepath.Join(root, "runtime"), harness,
+	args := []string{"-DJC_NO_GC", "-I" + filepath.Join(root, "runtime"), harness,
 		filepath.Join(root, "runtime", "jc_sys.c"), "-lpthread", "-ldl", "-o", bin}
 	r := run(t, "", cc, args...)
 	if r.code != 0 {
