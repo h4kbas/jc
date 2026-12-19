@@ -113,6 +113,12 @@ func (w *World) markGenericCondy(cf *classfile.Class, site *genericCondySite, ca
 		w.mustClass(c)
 	}
 	w.reflection = true
+	if n := len(site.BsmSig.Params); n > 0 {
+		last := site.BsmSig.Params[n-1]
+		if last.Kind == classfile.Array || (last.Kind == classfile.Object && strings.HasPrefix(last.Name, "[")) {
+			w.mustClass(last.Name)
+		}
+	}
 	for _, idx := range site.Args {
 		switch cf.Pool.Tag(idx) {
 		case classfile.TagString:
@@ -252,26 +258,19 @@ func (l *lowerer) emitGenericCondy(in classfile.Instr, after []byte) error {
 			}
 			bargs = append(bargs, v)
 		}
-		if lastParam.Kind != classfile.Array && !(lastParam.Kind == classfile.Object && lastParam.Name == "[Ljava/lang/Object;") {
+		if lastParam.Kind != classfile.Array || lastParam.Elem == nil {
 			return fmt.Errorf("dynamic constant %s: unsupported varargs bootstrap parameter %s", site.SiteName, lastParam.String())
 		}
-		if !strings.HasPrefix(lastParam.Name, "[Ljava/lang/Object;") {
-			return fmt.Errorf("dynamic constant %s: unsupported varargs bootstrap parameter %s", site.SiteName, lastParam.Name)
-		}
+		elem := *lastParam.Elem
 		count := len(site.Args) - prefix
-		arr := l.callRet("ptr", "jc_newarray",
-			llvm.Arg{Type: "ptr", Val: "@" + classSym("[Ljava/lang/Object;")},
-			llvm.Arg{Type: "i32", Val: fmt.Sprint(count)},
-			llvm.Arg{Type: "i32", Val: "8"})
-		for i := 0; i < count; i++ {
-			v, err := convertArg(prefix+i, classfile.Type{Kind: classfile.Object, Name: "java/lang/Object"})
-			if err != nil {
-				return err
-			}
-			p := l.b.GEP1("i8", arr, fmt.Sprint(arrayHeaderSize+i*8))
-			l.storeVal(p, v)
+		arr, err := l.emitBootstrapVarargsArray("dynamic constant", site.SiteName, lastParam,
+			count, func(i int) (string, error) {
+				return convertArg(prefix+i, elem)
+			})
+		if err != nil {
+			return err
 		}
-		bargs = append(bargs, l.fromPtr(arr))
+		bargs = append(bargs, arr)
 	}
 	linkInstr := classfile.Instr{Op: classfile.OpInvokestatic, PC: in.PC}
 	res, haveRes, err := l.callInvoke(linkInstr, site.Owner, site.BsmName, site.BsmDesc, site.BsmSig, false, "", bargs)

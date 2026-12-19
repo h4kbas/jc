@@ -6147,6 +6147,7 @@ int64_t jc_mh_lookup_for_class(jc_class *cls);
 int64_t jc_mh_class_data(int64_t lookup, int64_t name, int64_t type);
 int64_t jc_mh_class_data_at(int64_t lookup, int64_t name, int64_t type, int32_t index);
 int64_t jc_mh_unbox_to_desc(int64_t obj, int64_t desc);
+int64_t jc_mh_convert_value(const char *from_desc, const char *to_desc, int64_t val, int32_t explicit);
 int32_t jc_dynamic_is_hidden(const jc_class *k);
 const char *jc_dynamic_hidden_display_name(const jc_class *k);
 int64_t jc_dynamic_class_data(const jc_class *k);

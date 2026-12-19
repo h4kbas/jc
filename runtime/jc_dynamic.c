@@ -1619,31 +1619,292 @@ static jc_class *dyn_class_from_field_desc(JcDynClass *dc, const char *desc) {
   return NULL;
 }
 
-static int64_t dyn_bootstrap_arg(JcDynClass *dc, uint16_t idx);
+typedef struct DynDescType {
+  const char *p;
+  int32_t n;
+  char kind;
+} DynDescType;
 
-static void dyn_desc_last_param(const char *desc, const char **last, int32_t *count) {
-  *last = NULL;
-  *count = 0;
-  if (desc == NULL || desc[0] != '(') return;
-  const char *p = desc + 1;
-  while (*p != '\0' && *p != ')') {
-    *last = p;
-    if (*p == '[') {
-      while (*p == '[') p++;
-      if (*p == 'L') {
-        while (*p != '\0' && *p != ';') p++;
-        if (*p == ';') p++;
-      } else if (*p != '\0') {
-        p++;
-      }
-    } else if (*p == 'L') {
-      while (*p != '\0' && *p != ';') p++;
-      if (*p == ';') p++;
-    } else if (*p != '\0') {
+static DynDescType dyn_desc_lit(const char *s) {
+  DynDescType t;
+  t.p = s;
+  t.n = (int32_t)strlen(s);
+  t.kind = (s[0] == 'L' || s[0] == '[') ? s[0] : s[0];
+  return t;
+}
+
+static int32_t dyn_desc_is_ref(DynDescType t) {
+  return t.kind == 'L' || t.kind == '[';
+}
+
+static int32_t dyn_parse_desc_type(const char *p, DynDescType *out, const char **next) {
+  if (p == NULL || *p == '\0') return 0;
+  const char *start = p;
+  char kind = 0;
+  if (*p == '[') {
+    kind = '[';
+    while (*p == '[') p++;
+    if (*p == 'L') {
       p++;
+      while (*p != '\0' && *p != ';') p++;
+      if (*p != ';') return 0;
+      p++;
+    } else if (*p == 'Z' || *p == 'B' || *p == 'C' || *p == 'S' ||
+               *p == 'I' || *p == 'J' || *p == 'F' || *p == 'D') {
+      p++;
+    } else {
+      return 0;
     }
-    (*count)++;
+  } else if (*p == 'L') {
+    kind = 'L';
+    p++;
+    while (*p != '\0' && *p != ';') p++;
+    if (*p != ';') return 0;
+    p++;
+  } else if (strchr("ZBCSIJFDV", *p) != NULL) {
+    kind = *p;
+    p++;
+  } else {
+    return 0;
   }
+  if (out != NULL) {
+    out->p = start;
+    out->n = (int32_t)(p - start);
+    out->kind = kind;
+  }
+  if (next != NULL) *next = p;
+  return 1;
+}
+
+static int32_t dyn_parse_method_desc(const char *desc, DynDescType *params,
+                                     int32_t max, int32_t *count, DynDescType *ret) {
+  if (desc == NULL || desc[0] != '(') return 0;
+  const char *p = desc + 1;
+  int32_t n = 0;
+  while (*p != '\0' && *p != ')') {
+    DynDescType t;
+    const char *next = NULL;
+    if (!dyn_parse_desc_type(p, &t, &next)) return 0;
+    if (n >= max) return 0;
+    if (params != NULL) params[n] = t;
+    n++;
+    p = next;
+  }
+  if (*p != ')') return 0;
+  p++;
+  if (ret != NULL) {
+    const char *next = NULL;
+    if (!dyn_parse_desc_type(p, ret, &next) || *next != '\0') return 0;
+  }
+  if (count != NULL) *count = n;
+  return 1;
+}
+
+static char *dyn_desc_cstr(DynDescType t) {
+  char *out = (char *)GC_MALLOC((size_t)t.n + 1);
+  if (t.n > 0) memcpy(out, t.p, (size_t)t.n);
+  out[t.n] = '\0';
+  return out;
+}
+
+static jc_class *dyn_type_class(JcDynClass *dc, DynDescType t) {
+  char *s = dyn_desc_cstr(t);
+  return dyn_class_from_field_desc(dc, s);
+}
+
+static const char *dyn_box_desc_for_kind(char k) {
+  switch (k) {
+    case 'Z': return "Ljava/lang/Boolean;";
+    case 'B': return "Ljava/lang/Byte;";
+    case 'C': return "Ljava/lang/Character;";
+    case 'S': return "Ljava/lang/Short;";
+    case 'I': return "Ljava/lang/Integer;";
+    case 'J': return "Ljava/lang/Long;";
+    case 'F': return "Ljava/lang/Float;";
+    case 'D': return "Ljava/lang/Double;";
+  }
+  return NULL;
+}
+
+static int64_t dyn_convert_bootstrap_value(JcDynClass *dc, DynDescType from,
+                                           DynDescType to, int64_t val,
+                                           int32_t explicit) {
+  int32_t from_ref = dyn_desc_is_ref(from);
+  int32_t to_ref = dyn_desc_is_ref(to);
+  if (!from_ref && !to_ref) {
+    char fb[2] = {from.kind, 0};
+    char tb[2] = {to.kind, 0};
+    return jc_mh_convert_value(fb, tb, val, explicit);
+  }
+  if (from_ref && to_ref) {
+    if (val == 0) return 0;
+    if (to.kind == 'L' && to.n == 18 && memcmp(to.p, "Ljava/lang/Object;", 18) == 0)
+      return val;
+    if (from.n == to.n && memcmp(from.p, to.p, (size_t)from.n) == 0) return val;
+    jc_class *k = dyn_type_class(dc, to);
+    return jc_checkcast(val, k);
+  }
+  if (!from_ref && to_ref) {
+    const char *box = dyn_box_desc_for_kind(from.kind);
+    if (box == NULL) dyn_throw("java/lang/BootstrapMethodError", "cannot box bootstrap value");
+    char fb[2] = {from.kind, 0};
+    int64_t boxed = jc_mh_convert_value(fb, box, val, explicit);
+    DynDescType bt = dyn_desc_lit(box);
+    if (to.kind == 'L' && to.n == 18 && memcmp(to.p, "Ljava/lang/Object;", 18) == 0)
+      return boxed;
+    if (to.n == bt.n && memcmp(to.p, bt.p, (size_t)to.n) == 0) return boxed;
+    jc_class *k = dyn_type_class(dc, to);
+    return jc_checkcast(boxed, k);
+  }
+  /* reference -> primitive */
+  char *td = dyn_desc_cstr(to);
+  if (explicit) return jc_mh_unbox_to_desc(val, dyn_str(td));
+  return jc_mh_convert_value("Ljava/lang/Object;", td, val, 0);
+}
+
+static int32_t dyn_array_elem_kind(DynDescType elem) {
+  if (dyn_desc_is_ref(elem)) return JC_EL_REF;
+  switch (elem.kind) {
+    case 'Z': return JC_EL_BOOLEAN;
+    case 'B': return JC_EL_BYTE;
+    case 'C': return JC_EL_CHAR;
+    case 'S': return JC_EL_SHORT;
+    case 'I': return JC_EL_INT;
+    case 'J': return JC_EL_LONG;
+    case 'F': return JC_EL_FLOAT;
+    case 'D': return JC_EL_DOUBLE;
+  }
+  return JC_EL_REF;
+}
+
+static int32_t dyn_array_elem_size(DynDescType elem) {
+  if (dyn_desc_is_ref(elem)) return 8;
+  switch (elem.kind) {
+    case 'Z': case 'B': return 1;
+    case 'C': case 'S': return 2;
+    case 'I': case 'F': return 4;
+  }
+  return 8;
+}
+
+static int64_t dyn_bootstrap_arg_typed(JcDynClass *dc, uint16_t idx, DynDescType *src);
+
+static jc_class *dyn_resolve_const_class(JcDynClass *dc, const char *name) {
+  if (name != NULL && name[0] != '\0' && name[1] == '\0') {
+    switch (name[0]) {
+      case 'Z': return jc_class_for_name("boolean");
+      case 'B': return jc_class_for_name("byte");
+      case 'C': return jc_class_for_name("char");
+      case 'S': return jc_class_for_name("short");
+      case 'I': return jc_class_for_name("int");
+      case 'J': return jc_class_for_name("long");
+      case 'F': return jc_class_for_name("float");
+      case 'D': return jc_class_for_name("double");
+      case 'V': return jc_class_for_name("void");
+    }
+  }
+  return dyn_resolve_class_name(dc, name);
+}
+
+static int32_t dyn_build_bootstrap_args(JcDynClass *dc, DynBsm *bsm,
+                                        const char *site_kind, const char *site_name,
+                                        const char *bd, int64_t lookup, int64_t name,
+                                        int64_t third, int64_t *args, int32_t *argc_out) {
+  DynDescType params[64], ret;
+  int32_t np = 0;
+  if (!dyn_parse_method_desc(bd, params, 64, &np, &ret))
+    dyn_throw("java/lang/ClassFormatError", "bad bootstrap method descriptor");
+  if (np < 3)
+    dyn_throw("java/lang/ClassFormatError", "bootstrap method has fewer than three leading parameters");
+  if (np > DYN_MAX_ARGS)
+    dyn_throw("java/lang/UnsupportedOperationException", "too many bootstrap arguments");
+  int32_t fixed = np - 3;
+  int32_t varargs = fixed > 0 && params[np - 1].kind == '[';
+  if (varargs) {
+    int32_t prefix = fixed - 1;
+    if ((int32_t)bsm->argc < prefix) {
+      char msg[256];
+      snprintf(msg, sizeof msg, "%s bootstrap %s expects at least %d static arguments, got %u",
+               site_kind, site_name, prefix, (unsigned)bsm->argc);
+      dyn_throw("java/lang/BootstrapMethodError", msg);
+    }
+  } else if ((int32_t)bsm->argc != fixed) {
+    char msg[256];
+    snprintf(msg, sizeof msg, "%s bootstrap %s expects %d static arguments, got %u",
+             site_kind, site_name, fixed, (unsigned)bsm->argc);
+    dyn_throw("java/lang/BootstrapMethodError", msg);
+  }
+  int32_t argc = 0;
+  args[argc++] = lookup;
+  args[argc++] = name;
+  args[argc++] = third;
+  if (!varargs) {
+    for (int32_t i = 0; i < fixed; i++) {
+      DynDescType src;
+      int64_t v = dyn_bootstrap_arg_typed(dc, bsm->args[i], &src);
+      args[argc++] = dyn_convert_bootstrap_value(dc, src, params[3 + i], v, 1);
+    }
+  } else {
+    int32_t prefix = fixed - 1;
+    for (int32_t i = 0; i < prefix; i++) {
+      DynDescType src;
+      int64_t v = dyn_bootstrap_arg_typed(dc, bsm->args[i], &src);
+      args[argc++] = dyn_convert_bootstrap_value(dc, src, params[3 + i], v, 1);
+    }
+    DynDescType arrt = params[np - 1];
+    DynDescType elem;
+    const char *next = NULL;
+    if (!dyn_parse_desc_type(arrt.p + 1, &elem, &next) || next != arrt.p + arrt.n)
+      dyn_throw("java/lang/ClassFormatError", "bad bootstrap varargs array descriptor");
+    jc_class *arrk = dyn_type_class(dc, arrt);
+    int32_t count = (int32_t)bsm->argc - prefix;
+    int32_t elem_kind = dyn_array_elem_kind(elem);
+    int32_t elem_size = dyn_array_elem_size(elem);
+    jc_array *arr = (jc_array *)jc_newarray(arrk, count, elem_size);
+    for (int32_t i = 0; i < count; i++) {
+      DynDescType src;
+      int64_t v = dyn_bootstrap_arg_typed(dc, bsm->args[prefix + i], &src);
+      v = dyn_convert_bootstrap_value(dc, src, elem, v, 1);
+      jc_arr_store(arr, i, v, elem_kind);
+    }
+    args[argc++] = (int64_t)(intptr_t)arr;
+  }
+  *argc_out = argc;
+  return 1;
+}
+
+static int64_t dyn_call_bootstrap(JcDynClass *dc, const char *bo, const char *bn,
+                                  const char *bd, int64_t *args, int32_t argc,
+                                  const char *site_kind) {
+  int32_t found = 0;
+  int64_t res = dyn_invoke_no_cp(dc->cls, 0xb8, bo, bn, bd, args, argc, &found);
+  if (!found) {
+    char msg[512];
+    snprintf(msg, sizeof msg, "%s bootstrap %s.%s%s not found", site_kind, bo, bn, bd);
+    dyn_throw("java/lang/BootstrapMethodError", msg);
+  }
+  return res;
+}
+
+static void dyn_bootstrap_target(JcDynClass *dc, uint16_t bsm_idx, const char *site_kind,
+                                 const char **bo_out, const char **bn_out, const char **bd_out,
+                                 DynBsm **bsm_out) {
+  if (bsm_idx >= dc->bsm_count) dyn_format_error("Bad bootstrap index");
+  DynBsm *bsm = &dc->bsms[bsm_idx];
+  if (bsm->handle == 0 || bsm->handle >= dc->cp_count || dc->cp[bsm->handle].tag != 15)
+    dyn_format_error("Bad bootstrap handle");
+  DynCp *mh = &dc->cp[bsm->handle];
+  if (mh->mhkind != 6) {
+    char msg[128];
+    snprintf(msg, sizeof msg, "%s bootstrap is not a static method", site_kind);
+    dyn_throw("java/lang/ClassFormatError", msg);
+  }
+  const char *bo = NULL, *bn = NULL, *bd = NULL;
+  cp_member(dc, mh->b, &bo, &bn, &bd);
+  *bo_out = bo;
+  *bn_out = bn;
+  *bd_out = bd;
+  *bsm_out = bsm;
 }
 
 static int64_t dyn_resolve_condy(JcDynClass *dc, uint16_t idx) {
@@ -1651,131 +1912,108 @@ static int64_t dyn_resolve_condy(JcDynClass *dc, uint16_t idx) {
     dyn_format_error("Bad dynamic constant index");
   DynCp *e = &dc->cp[idx];
   if (e->resolved) return e->cache;
-  uint16_t bsm_idx = e->a;
   const char *sname = NULL, *sdesc = NULL;
   name_and_type(dc, e->b, &sname, &sdesc);
-  if (bsm_idx >= dc->bsm_count) dyn_format_error("Bad bootstrap index");
-  DynBsm *bsm = &dc->bsms[bsm_idx];
-  if (bsm->handle == 0 || bsm->handle >= dc->cp_count || dc->cp[bsm->handle].tag != 15)
-    dyn_format_error("Bad bootstrap handle");
-  DynCp *mh = &dc->cp[bsm->handle];
-  if (mh->mhkind != 6)
-    dyn_throw("java/lang/ClassFormatError", "dynamic constant bootstrap is not static");
+  DynDescType site_type;
+  if (!dyn_parse_desc_type(sdesc, &site_type, NULL) || site_type.p != sdesc ||
+      site_type.n != (int32_t)strlen(sdesc))
+    dyn_format_error("Bad dynamic constant type descriptor");
   const char *bo = NULL, *bn = NULL, *bd = NULL;
-  cp_member(dc, mh->b, &bo, &bn, &bd);
-  char bk[64];
-  int32_t bnp = 0;
-  dyn_desc_params(bd, bk, 64, &bnp);
-  if (bnp < 3)
-    dyn_throw("java/lang/ClassFormatError", "condy bootstrap has fewer than three parameters");
-  const char *last_param = NULL;
-  int32_t bnp2 = 0;
-  dyn_desc_last_param(bd, &last_param, &bnp2);
-  int32_t varargs = last_param != NULL &&
-      strncmp(last_param, "[Ljava/lang/Object;", 19) == 0;
-  int32_t expected = bnp - 3;
-  if (varargs) {
-    if (bsm->argc < expected - 1) {
-      char msg[256];
-      snprintf(msg, sizeof msg, "condy bootstrap expects at least %d static arguments, got %u",
-               expected - 1, (unsigned)bsm->argc);
-      dyn_throw("java/lang/BootstrapMethodError", msg);
-    }
-  } else if (bsm->argc != expected) {
-    char msg[256];
-    snprintf(msg, sizeof msg, "condy bootstrap expects %d static arguments, got %u", expected, (unsigned)bsm->argc);
-    dyn_throw("java/lang/BootstrapMethodError", msg);
-  }
-  if (bnp > DYN_MAX_ARGS)
-    dyn_throw("java/lang/UnsupportedOperationException", "too many condy bootstrap arguments");
+  DynBsm *bsm = NULL;
+  dyn_bootstrap_target(dc, e->a, "condy", &bo, &bn, &bd, &bsm);
+  jc_class *site_cls = dyn_type_class(dc, site_type);
   int64_t args[DYN_MAX_ARGS];
   int32_t argc = 0;
-  args[argc++] = jc_mh_lookup_for_class(dc->cls);
-  args[argc++] = dyn_str(sname);
-  jc_class *site_cls = dyn_class_from_field_desc(dc, sdesc);
-  args[argc++] = (int64_t)(intptr_t)site_cls;
-  if (!varargs) {
-    for (uint16_t i = 0; i < bsm->argc; i++) args[argc++] = dyn_bootstrap_arg(dc, bsm->args[i]);
-  } else {
-    int32_t prefix = expected - 1;
-    for (int32_t i = 0; i < prefix; i++) args[argc++] = dyn_bootstrap_arg(dc, bsm->args[i]);
-    int32_t n = (int32_t)bsm->argc - prefix;
-    jc_class *arrk = jc_class_for_name("[Ljava/lang/Object;");
-    jc_array *va = (jc_array *)jc_newarray(arrk, n, 8);
-    for (int32_t i = 0; i < n; i++) {
-      uint16_t aidx = bsm->args[prefix + i];
-      int64_t v = dyn_bootstrap_arg(dc, aidx);
-      switch (dc->cp[aidx].tag) {
-        case 3: v = jc_box(jc_class_for_name("java/lang/Integer"), (int64_t)dc->cp[aidx].i32); break;
-        case 4: v = jc_box(jc_class_for_name("java/lang/Float"), (int64_t)(uint32_t)dc->cp[aidx].i32); break;
-        case 5: v = jc_box(jc_class_for_name("java/lang/Long"), dc->cp[aidx].i64); break;
-        case 6: v = jc_box(jc_class_for_name("java/lang/Double"), dc->cp[aidx].i64); break;
-        default: break;
-      }
-      *(int64_t *)(va->data + (size_t)i * 8) = v;
-    }
-    args[argc++] = (int64_t)(intptr_t)va;
-  }
-  int32_t found = 0;
-  int64_t res = dyn_invoke_no_cp(dc->cls, 0xb8, bo, bn, bd, args, argc, &found);
-  if (!found) dyn_throw("java/lang/BootstrapMethodError", "condy bootstrap not found");
-  const char *retdesc = strchr(bd, ')');
-  retdesc = retdesc != NULL ? retdesc + 1 : "V";
-  int32_t site_prim = sdesc[0] != 'L' && sdesc[0] != '[';
-  int32_t ret_prim = retdesc[0] != 'L' && retdesc[0] != '[' && retdesc[0] != 'V';
-  if (site_prim && !ret_prim) {
-    res = jc_mh_unbox_to_desc(res, dyn_str(sdesc));
-  } else if (!site_prim && ret_prim) {
-    /* Primitive bootstrap result assigned to a reference condy type: box it. */
-    jc_class *box = NULL;
-    switch (retdesc[0]) {
-      case 'Z': box = jc_class_for_name("java/lang/Boolean"); break;
-      case 'B': box = jc_class_for_name("java/lang/Byte"); break;
-      case 'C': box = jc_class_for_name("java/lang/Character"); break;
-      case 'S': box = jc_class_for_name("java/lang/Short"); break;
-      case 'I': box = jc_class_for_name("java/lang/Integer"); break;
-      case 'J': box = jc_class_for_name("java/lang/Long"); break;
-      case 'F': box = jc_class_for_name("java/lang/Float"); break;
-      case 'D': box = jc_class_for_name("java/lang/Double"); break;
-    }
-    if (box != NULL) res = jc_box(box, res);
-  } else if (!site_prim && retdesc[0] != '[' && site_cls != NULL && site_cls->name != NULL &&
-             strcmp(site_cls->name, "java/lang/Object") != 0 && res != 0) {
-    res = jc_checkcast(res, site_cls);
-  }
+  dyn_build_bootstrap_args(dc, bsm, "condy", sname, bd,
+                           jc_mh_lookup_for_class(dc->cls), dyn_str(sname),
+                           (int64_t)(intptr_t)site_cls, args, &argc);
+  int64_t res = dyn_call_bootstrap(dc, bo, bn, bd, args, argc, "condy");
+  DynDescType bparams[64], ret_type;
+  int32_t bnp = 0;
+  if (!dyn_parse_method_desc(bd, bparams, 64, &bnp, &ret_type) || ret_type.kind == 'V')
+    dyn_throw("java/lang/BootstrapMethodError", "condy bootstrap must return a value");
+  res = dyn_convert_bootstrap_value(dc, ret_type, site_type, res, 1);
   e->cache = res;
   e->resolved = 1;
   return res;
 }
 
-static int64_t dyn_bootstrap_arg(JcDynClass *dc, uint16_t idx) {
+static int64_t dyn_invoke_custom_indy(JcDynClass *dc, uint16_t idx,
+                                      const char *iname, const char *idesc,
+                                      const int64_t *jargs, int32_t jargc) {
+  if (idx == 0 || idx >= dc->cp_count || dc->cp[idx].tag != 18)
+    dyn_format_error("Bad invokedynamic index");
+  DynCp *e = &dc->cp[idx];
+  const char *bo = NULL, *bn = NULL, *bd = NULL;
+  DynBsm *bsm = NULL;
+  dyn_bootstrap_target(dc, e->a, "invokedynamic", &bo, &bn, &bd, &bsm);
+  if (e->cache == 0) {
+    int64_t args[DYN_MAX_ARGS];
+    int32_t argc = 0;
+    int64_t site_mt = jc_mt_from_desc(dyn_str(idesc), dc->loader);
+    dyn_build_bootstrap_args(dc, bsm, "invokedynamic", iname, bd,
+                             jc_mh_lookup_for_class(dc->cls), dyn_str(iname),
+                             site_mt, args, &argc);
+    int64_t res = dyn_call_bootstrap(dc, bo, bn, bd, args, argc, "invokedynamic");
+    DynDescType bparams[64], ret_type;
+    int32_t bnp = 0;
+    if (!dyn_parse_method_desc(bd, bparams, 64, &bnp, &ret_type) ||
+        !dyn_desc_is_ref(ret_type))
+      dyn_throw("java/lang/BootstrapMethodError", "invokedynamic bootstrap must return a CallSite");
+    if (res == 0 ||
+        !jc_instanceof(res, jc_class_for_name("java/lang/invoke/CallSite")))
+      dyn_throw("java/lang/BootstrapMethodError", "bootstrap did not return a CallSite");
+    e->cache = res;
+  }
+  if (jargc > 16)
+    dyn_throw("java/lang/UnsupportedOperationException", "too many invokedynamic arguments");
+  int64_t target = jc_callsite_get_target(e->cache);
+  int64_t a[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+  for (int32_t i = 0; i < jargc; i++) a[i] = jargs[i];
+  return jc_mh_invoke(target, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7],
+                      a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15],
+                      idesc, 1);
+}
+
+static int64_t dyn_bootstrap_arg_typed(JcDynClass *dc, uint16_t idx, DynDescType *src) {
   if (idx == 0 || idx >= dc->cp_count) dyn_format_error("Bad bootstrap argument index");
   DynCp *e = &dc->cp[idx];
   switch (e->tag) {
-    case 3: return (int64_t)e->i32;
-    case 4: return (int64_t)(uint32_t)e->i32;
-    case 5: case 6: return e->i64;
-    case 8: return dyn_str(cp_utf8(dc, e->a));
+    case 3: *src = dyn_desc_lit("I"); return (int64_t)e->i32;
+    case 4: *src = dyn_desc_lit("F"); return (int64_t)(uint32_t)e->i32;
+    case 5: *src = dyn_desc_lit("J"); return e->i64;
+    case 6: *src = dyn_desc_lit("D"); return e->i64;
+    case 8:
+      *src = dyn_desc_lit("Ljava/lang/String;");
+      return dyn_str(cp_utf8(dc, e->a));
     case 7: {
+      *src = dyn_desc_lit("Ljava/lang/Class;");
       const char *cn = cp_utf8(dc, e->a);
-      return (int64_t)(intptr_t)dyn_resolve_class_name(dc, cn);
+      return (int64_t)(intptr_t)dyn_resolve_const_class(dc, cn);
     }
     case 15: {
+      *src = dyn_desc_lit("Ljava/lang/invoke/MethodHandle;");
       const char *ro = NULL, *rn = NULL, *rd = NULL;
       cp_member(dc, e->b, &ro, &rn, &rd);
-      jc_class *rk = dyn_resolve_class_name(dc, ro);
+      jc_class *rk = dyn_resolve_const_class(dc, ro);
       return jc_mh_link_const(e->mhkind, (int64_t)(intptr_t)rk, dyn_str(rn), dyn_str(rd), dc->cls);
     }
     case 16: {
+      *src = dyn_desc_lit("Ljava/lang/invoke/MethodType;");
       const char *md = cp_utf8(dc, e->a);
       return jc_mt_from_desc(dyn_str(md), dc->loader);
     }
-    case 17: return dyn_resolve_condy(dc, idx);
+    case 17: {
+      const char *dn = NULL, *dd = NULL;
+      name_and_type(dc, e->b, &dn, &dd);
+      if (!dyn_parse_desc_type(dd, src, NULL) || src->n != (int32_t)strlen(dd))
+        dyn_format_error("Bad nested dynamic constant descriptor");
+      return dyn_resolve_condy(dc, idx);
+    }
   }
   dyn_format_error("Unsupported dynamic constant bootstrap argument");
   return 0;
 }
-
 
 /* ------------------------------------------------- runtime tiering ---- */
 
@@ -2994,9 +3232,8 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
               int64_t res = jc_sb_to_string(sb);
               dyn_push_ret(stack, &spv, stack_cap, irk, res);
             } else {
-              char msg[512];
-              snprintf(msg, sizeof msg, "unsupported invokedynamic bootstrap %s.%s", bo, bn);
-              dyn_throw("java/lang/UnsupportedOperationException", msg);
+              int64_t res = dyn_invoke_custom_indy(curinfo, idx, iname, idesc, jargs, inp);
+              dyn_push_ret(stack, &spv, stack_cap, irk, res);
             }
             break;
           }
@@ -3711,9 +3948,8 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
                 int64_t res = jc_sb_to_string(sb);
                 dyn_push_ret(stack, &spv, stack_cap, irk, res);
               } else {
-                char msg[512];
-                snprintf(msg, sizeof msg, "unsupported invokedynamic bootstrap %s.%s", bo, bn);
-                dyn_throw("java/lang/UnsupportedOperationException", msg);
+                int64_t res = dyn_invoke_custom_indy(curinfo, idx, iname, idesc, jargs, inp);
+                dyn_push_ret(stack, &spv, stack_cap, irk, res);
               }
               break;
             }
