@@ -6506,6 +6506,9 @@ func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym
 			llvm.Arg{Type: "i32", Val: fmt.Sprint(annoRootCount)})
 	}
 	b.CallVoid("@jc_init")
+	m.AddGlobal("@attach.main = internal constant " + cStringLit(main.Name))
+	b.CallVoid("@jc_attach_init", llvm.Arg{Type: "i32", Val: "%a0"}, llvm.Arg{Type: "ptr", Val: "%a1"},
+		llvm.Arg{Type: "ptr", Val: "@attach.main"})
 	if runCount > 0 {
 		b.CallVoid("@jc_register_run_entries", llvm.Arg{Type: "ptr", Val: runSym},
 			llvm.Arg{Type: "i32", Val: fmt.Sprint(runCount)})

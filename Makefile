@@ -1,5 +1,12 @@
 GO ?= go
 JC := ./build/jc
+
+# Go 1.22's internal Darwin linker omits LC_UUID unless a host build ID is
+# requested; newer dyld aborts such binaries before main.
+BUILD_LDFLAGS :=
+ifeq ($(shell uname -s),Darwin)
+BUILD_LDFLAGS := -ldflags="-B gobuildid"
+endif
 LLVM_PREFIX ?= $(shell ls -d /opt/homebrew/opt/llvm* 2>/dev/null | tail -1)
 export PATH := $(LLVM_PREFIX)/bin:$(PATH)
 
@@ -9,7 +16,7 @@ PREFIX ?= /usr/local
 
 build:
 	@mkdir -p build
-	$(GO) build -o $(JC) ./cmd/jc
+	$(GO) build $(BUILD_LDFLAGS) -o $(JC) ./cmd/jc
 
 runtime: build
 	$(JC) runtime

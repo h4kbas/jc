@@ -136,8 +136,10 @@ type World struct {
 	// CmpClass is the generated Comparator returned by Comparator.comparing.
 	CmpClass  *ClassInfo
 	CmpMethod *MethodInfo
-	// Traces enables per-method frame metadata for stack traces.
+	// Traces enables per-method frame metadata and line tracking for stack traces.
 	Traces bool
+	// Frames keeps lightweight per-method frame records for thread dumps.
+	Frames bool
 	// Target is the LLVM target triple; empty means host.
 	Target string
 	// TargetRestrictions holds platform restriction tokens from the target
@@ -227,6 +229,7 @@ func NewWorld(l *Loader) *World {
 		arrCache:   map[string]*ClassInfo{},
 		classRefs:  map[string]*ClassInfo{},
 		lambdaKeys: map[string]bool{},
+		Frames:     true,
 	}
 }
 

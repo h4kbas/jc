@@ -293,6 +293,64 @@ static void bind_builtins(void) {
 /* ---------------------------------------------------------------- frames */
 
 static JC_THREAD_LOCAL jc_frame *g_frames;
+static JC_THREAD_LOCAL int32_t tls_frames_registered;
+
+/* Registry of each live thread's frame-head TLS address for thread dumps.
+   Threads update only their own TLS head; the registry is touched once at
+   thread start/exit. */
+typedef struct jc_frame_reg {
+  uintptr_t tid;
+  jc_frame *volatile *head;
+  struct jc_frame_reg *next;
+} jc_frame_reg;
+static pthread_mutex_t g_freg_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_key_t g_freg_key;
+static pthread_once_t g_freg_once = PTHREAD_ONCE_INIT;
+static jc_frame_reg *g_fregs;
+
+static void jc_freg_destroy(void *p) {
+  (void)p;
+  uintptr_t tid = (uintptr_t)pthread_self();
+  pthread_mutex_lock(&g_freg_mu);
+  jc_frame_reg **pp = &g_fregs;
+  while (*pp != NULL) {
+    if ((*pp)->tid == tid) {
+      jc_frame_reg *dead = *pp;
+      *pp = dead->next;
+      free(dead);
+      break;
+    }
+    pp = &(*pp)->next;
+  }
+  pthread_mutex_unlock(&g_freg_mu);
+  tls_frames_registered = 0;
+}
+static void jc_freg_key_init(void) { pthread_key_create(&g_freg_key, jc_freg_destroy); }
+void jc_frames_register_current(void) {
+  if (tls_frames_registered) return;
+  pthread_once(&g_freg_once, jc_freg_key_init);
+  uintptr_t tid = (uintptr_t)pthread_self();
+  jc_frame_reg *r = (jc_frame_reg *)malloc(sizeof *r);
+  if (r == NULL) return;
+  r->tid = tid;
+  r->head = &g_frames;
+  pthread_mutex_lock(&g_freg_mu);
+  r->next = g_fregs;
+  g_fregs = r;
+  pthread_mutex_unlock(&g_freg_mu);
+  tls_frames_registered = 1;
+  pthread_setspecific(g_freg_key, (void *)tid);
+}
+jc_frame *jc_frames_head_for(uintptr_t tid) {
+  jc_frame *head = NULL;
+  pthread_mutex_lock(&g_freg_mu);
+  for (jc_frame_reg *r = g_fregs; r != NULL; r = r->next) {
+    if (r->tid == tid) { head = *r->head; break; }
+  }
+  pthread_mutex_unlock(&g_freg_mu);
+  return head;
+}
+
 static JC_THREAD_LOCAL int64_t g_pending;
 static JC_THREAD_LOCAL int32_t g_throw_pc = -1;
 
@@ -300,8 +358,13 @@ static JC_THREAD_LOCAL int32_t g_traces;
 
 void jc_enable_traces(void) { g_traces = 1; }
 
+static JC_THREAD_LOCAL jc_frame *g_frame_pool;
 void *jc_frame_push(void) {
-  jc_frame *f = (jc_frame *)malloc(sizeof(jc_frame));
+  if (!tls_frames_registered) jc_frames_register_current();
+  jc_frame *f = g_frame_pool;
+  if (f != NULL) g_frame_pool = f->prev;
+  else f = (jc_frame *)malloc(sizeof(jc_frame));
+  if (f == NULL) return NULL;
   f->prev = g_frames;
   f->pc = -1;
   f->line = 0;
@@ -500,7 +563,8 @@ void jc_frame_pop(void) {
   jc_frame *f = g_frames;
   if (f == NULL) return;
   g_frames = f->prev;
-  free(f);
+  f->prev = g_frame_pool;
+  g_frame_pool = f;
 }
 
 void jc_set_pc(int32_t pc) {
@@ -638,6 +702,7 @@ void jc_init(void) {
   bind_builtins();
   jc_ref_init();
   jc_platform_signals_init();
+  jc_frames_register_current();
   atexit(jc_runtime_cleanup_on_exit);
 }
 
@@ -698,6 +763,7 @@ void jc_runtime_cleanup_on_exit(void) {
   cleanup_done = 1;
   pthread_mutex_unlock(&cleanup_mu);
   if (!run) return;
+  jc_attach_cleanup();
   jc_file_cleanup_on_exit();
   jc_jni_cleanup_temps();
 }

@@ -41,6 +41,9 @@ struct jc_loader_state {
   jc_class_meta *classes; /* clone and runtime-array metadata owned here */
   load_gate *gates;       /* per-loader/name load serialisation gates */
   jc_method_area area;    /* method area allocations released with this loader */
+  char **raw_paths;       /* append-only jar/dir search paths without URL class */
+  int32_t raw_path_count;
+  int32_t raw_path_cap;
   void *aux[JC_LOADER_AUX_COUNT];
 };
 
@@ -185,6 +188,11 @@ static void loader_state_finalize(void *obj, void *cd) {
     m->next = NULL;
     m = next;
   }
+  for (int32_t i = 0; i < st->raw_path_count; i++) free(st->raw_paths[i]);
+  free(st->raw_paths);
+  st->raw_paths = NULL;
+  st->raw_path_count = 0;
+  st->raw_path_cap = 0;
   if (unloaded > 0) {
     g_runtime_loaded -= unloaded;
     if (g_runtime_loaded < 0) g_runtime_loaded = 0;
@@ -332,13 +340,6 @@ static jc_loader_state *find_state(int64_t obj) {
   return st;
 }
 
-static jc_loader_state *new_state(int64_t obj, int32_t kind, int64_t parent) {
-  loader_lock();
-  jc_loader_state *st = new_state_unlocked(obj, kind, parent);
-  loader_unlock();
-  return st;
-}
-
 static jc_loader_state *state_for_unlocked(int64_t obj, int32_t create) {
   if (obj == 0) return NULL;
   jc_loader_state *st = find_state_unlocked(obj);
@@ -349,24 +350,48 @@ static jc_loader_state *state_for_unlocked(int64_t obj, int32_t create) {
   return st;
 }
 
+/* Loader singletons are published only after their state is installed;
+   worker threads (for example the attach listener) call getSystem() while
+   the main thread is first initializing class-loader state. */
 static int64_t platform_loader_obj(void) {
-  if (g_platform_loader != 0) return g_platform_loader;
+  loader_lock();
+  if (g_platform_loader != 0) {
+    int64_t loader = g_platform_loader;
+    loader_unlock();
+    return loader;
+  }
   jc_class *k = jc_class_for_name("java/lang/ClassLoader");
-  if (k == NULL) return 0;
+  if (k == NULL) {
+    loader_unlock();
+    return 0;
+  }
   jc_object *o = (jc_object *)jc_alloc(k);
+  new_state_unlocked((int64_t)(intptr_t)o, JC_LOADER_PLATFORM, 0);
   g_platform_loader = (int64_t)(intptr_t)o;
-  new_state(g_platform_loader, JC_LOADER_PLATFORM, 0);
-  return g_platform_loader;
+  int64_t loader = g_platform_loader;
+  loader_unlock();
+  return loader;
 }
 
 static int64_t system_loader_obj(void) {
-  if (g_system_loader != 0) return g_system_loader;
+  loader_lock();
+  if (g_system_loader != 0) {
+    int64_t loader = g_system_loader;
+    loader_unlock();
+    return loader;
+  }
   jc_class *k = jc_class_for_name("java/lang/ClassLoader");
-  if (k == NULL) return 0;
+  if (k == NULL) {
+    loader_unlock();
+    return 0;
+  }
   jc_object *o = (jc_object *)jc_alloc(k);
+  int64_t parent = platform_loader_obj();
+  new_state_unlocked((int64_t)(intptr_t)o, JC_LOADER_SYSTEM, parent);
   g_system_loader = (int64_t)(intptr_t)o;
-  new_state(g_system_loader, JC_LOADER_SYSTEM, platform_loader_obj());
-  return g_system_loader;
+  int64_t loader = g_system_loader;
+  loader_unlock();
+  return loader;
 }
 
 static jc_loader_state *state_for(int64_t obj, int32_t create) {
@@ -1456,7 +1481,43 @@ static int64_t url_find_all_resources(int64_t urls, const char *name, int64_t li
   return list;
 }
 
+static int64_t raw_path_find_class(int64_t loader, int64_t nameStr, const char *internal) {
+  jc_loader_state *st = state_for(loader, 0);
+  if (st == NULL || st->raw_path_count == 0) return 0;
+  size_t entryLen = strlen(internal) + 7;
+  char *entry = (char *)GC_MALLOC(entryLen);
+  snprintf(entry, entryLen, "%s.class", internal);
+  for (int32_t i = 0; i < st->raw_path_count; i++) {
+    const char *path = st->raw_paths[i];
+    if (path == NULL) continue;
+    int32_t len = 0;
+    int64_t bytes = 0;
+    size_t plen = strlen(path);
+    int is_jar = plen > 4 && strcmp(path + plen - 4, ".jar") == 0;
+    if (is_jar) {
+      if (!path_is_file(path)) continue;
+      bytes = jc_zip_read_entry_bytes(cl_str(path), cl_str(entry));
+      len = bytes != 0 ? ((jc_array *)(intptr_t)bytes)->length : 0;
+    } else {
+      size_t cap = plen + strlen(entry) + 2;
+      char *full = (char *)GC_MALLOC(cap);
+      snprintf(full, cap, "%s/%s", path, entry);
+      if (!path_is_file(full)) continue;
+      bytes = read_file_bytes_obj(full, &len);
+    }
+    if (bytes != 0 && len > 0) {
+      int32_t manifest_sealed = is_jar ? jc_jar_manifest_sealed(cl_str(path), internal) : 0;
+      int64_t defined = jc_classloader_defineClass_source(loader, nameStr, bytes, 0, len,
+                                                           path, manifest_sealed);
+      return defined;
+    }
+  }
+  return 0;
+}
+
 static int64_t url_find_class(int64_t loader, int64_t nameStr, const char *internal) {
+  int64_t raw = raw_path_find_class(loader, nameStr, internal);
+  if (raw != 0) return raw;
   jc_loader_state *st = state_for(loader, 0);
   if (st == NULL || st->urls == 0) return 0;
   jc_array *a = (jc_array *)(intptr_t)st->urls;
@@ -1527,6 +1588,24 @@ void jc_classloader_append_search_path(int64_t loader, const char *path) {
   if (old != NULL && oldn > 0) memcpy(a->data, old->data, (size_t)oldn * 8);
   *(int64_t *)(a->data + (size_t)oldn * 8) = url;
   st->urls = (int64_t)(intptr_t)a;
+}
+
+void jc_classloader_append_raw_path(int64_t loader, const char *path) {
+  if (path == NULL || path[0] == '\0') return;
+  if (loader == 0) loader = system_loader_obj();
+  jc_loader_state *st = state_for(loader, 1);
+  if (st == NULL) return;
+  if (st->raw_path_count == st->raw_path_cap) {
+    int32_t ncap = st->raw_path_cap > 0 ? st->raw_path_cap * 2 : 4;
+    char **grown = (char **)realloc(st->raw_paths, sizeof(char *) * (size_t)ncap);
+    if (grown == NULL) return;
+    st->raw_paths = grown;
+    st->raw_path_cap = ncap;
+  }
+  char *copy = (char *)malloc(strlen(path) + 1);
+  if (copy == NULL) return;
+  strcpy(copy, path);
+  st->raw_paths[st->raw_path_count++] = copy;
 }
 
 /* --------------------------------------------------------- loadClass */
@@ -1650,7 +1729,7 @@ int64_t jc_classloader_findClass(int64_t loader, int64_t name) {
   } else if (st->kind == JC_LOADER_SYSTEM || st->kind == JC_LOADER_PLATFORM) {
     jc_class *k = jc_class_for_name(internal);
     if (k != NULL) return (int64_t)(intptr_t)k;
-    if (st->urls != 0) {
+    if (st->urls != 0 || st->raw_path_count > 0) {
       int64_t r = url_find_class(loader, name, internal);
       if (r != 0) return r;
     }

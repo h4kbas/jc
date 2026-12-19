@@ -351,6 +351,7 @@ void jc_thread_tls_delete(int64_t key) {
 }
 
 int64_t jc_thread_register_worker(const char *prefix) {
+  jc_frames_register_current();
   if (g_current != 0) return g_current;
   jc_class *k = jc_class_for_name("java/lang/Thread");
   if (k == NULL) return 0;
@@ -864,6 +865,7 @@ static void dispatch_run(int64_t t) {
 static void *thread_main(void *arg) {
   jc_thread *t = (jc_thread *)arg;
   g_current = t->target;
+  jc_frames_register_current();
   jc_stack_init_current();
   jc_safepoint_register_current();
   jc_run_caught(dispatch_run, t->target);
@@ -1571,6 +1573,39 @@ int32_t jc_mgmt_thread_snapshot(int64_t id, int64_t *name, int32_t *state, int32
     break;
   }
   pthread_mutex_unlock(&g_threads_lock); return found;
+}
+int32_t jc_thread_snapshot_all(jc_thread_snapshot *out, int32_t max) {
+  jc_thread_current();
+  pthread_mutex_lock(&g_threads_lock);
+  int32_t n = 0;
+  for (jc_thread *t = g_threads; t != NULL && n < max; t = t->next) {
+    if (!t->alive) continue;
+    jc_thread_snapshot *s = &out[n++];
+    memset(s, 0, sizeof *s);
+    s->tid = t->started ? (uintptr_t)t->tid : 0;
+    s->id = t->id;
+    s->daemon = t->daemon;
+    s->priority = t->priority;
+    s->state = (!t->ever_started && !t->alive) ? 0 : (!t->alive ? 5 : (t->waiting_mon ? 3 : 1));
+    if (t->name != 0) {
+      jc_string *ns = (jc_string *)(intptr_t)t->name;
+      int32_t k = 0;
+      for (int32_t i = 0; i < ns->length && k < (int32_t)sizeof(s->name) - 1; i++) {
+        uint32_t c = ns->chars[i];
+        if (c < 0x80) s->name[k++] = (char)c;
+        else if (c < 0x800) { s->name[k++] = (char)(0xC0 | (c >> 6)); if (k < (int32_t)sizeof(s->name)-1) s->name[k++] = (char)(0x80 | (c & 0x3F)); }
+        else { s->name[k++] = (char)(0xE0 | (c >> 12)); if (k < (int32_t)sizeof(s->name)-1) s->name[k++] = (char)(0x80 | ((c >> 6) & 0x3F)); if (k < (int32_t)sizeof(s->name)-1) s->name[k++] = (char)(0x80 | (c & 0x3F)); }
+      }
+      s->name[k] = 0;
+    } else {
+      char b[64];
+      long long seq = t->name_seq >= 0 ? (long long)t->name_seq : (long long)(t->id > 0 ? t->id - 1 : 0);
+      snprintf(b, sizeof b, "Thread-%lld", seq);
+      snprintf(s->name, sizeof s->name, "%s", b);
+    }
+  }
+  pthread_mutex_unlock(&g_threads_lock);
+  return n;
 }
 int64_t jc_mgmt_thread_obj_state(int64_t o) {
   if (!o) jc_throw_null(); jc_thread *t = thread_of(o); int32_t ord = 1;
