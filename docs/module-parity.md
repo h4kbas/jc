@@ -26,7 +26,7 @@ Coverage: 69 modules — 12 native, 15 partial, 29 missing, 13 meta.
 | `java.compiler` | [x] native | `testdata/modules/java.compiler/Main.java` | TestModuleParity, TestCorpus | Host-backed javax.tools compiler, file manager, diagnostics and annotation processing. |
 | `java.datatransfer` | [ ] partial | `testdata/modules/java.datatransfer/Main.java` | TestModuleParity, TestClipboardDragAndDrop | DataFlavor/Transferable/StringSelection, clipboard flavor listeners, FlavorMap and portable AWT drag-and-drop. |
 | `java.desktop` | [ ] partial | `testdata/modules/java.desktop/Main.java` | TestModuleParity, TestCorpus | Beans, accessibility and desktop APIs; AWT/Swing/JavaFX are not native. |
-| `java.instrument` | [ ] missing | `testdata/modules/java.instrument/Main.java` | TestModuleParity | Agent instrumentation API is declared only; no native javaagent support. |
+| `java.instrument` | [ ] partial | `testdata/modules/java.instrument/Main.java` | TestModuleParity, TestInstrumentationAgentTransform | Instrumentation API, `-javaagent` startup agents and runtime dynamic-class transformers; compiled AOT classes are not retransformed. |
 | `java.logging` | [x] native | `testdata/modules/java.logging/Main.java` | TestModuleParity, TestCorpus | Logger hierarchy, handlers, formatters and LogManager. |
 | `java.management` | [ ] partial | `testdata/modules/java.management/Main.java` | TestModuleParity, TestManagementRemote, TestManagementHooks | Platform MXBeans, MBeanServer and notifications. |
 | `java.management.rmi` | [ ] missing | `testdata/modules/java.management.rmi/Main.java` | TestModuleParity, TestManagementRemote | In-process JMX remote connector subset; no RMI transport. |

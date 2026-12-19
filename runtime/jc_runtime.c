@@ -50,6 +50,11 @@ int32_t jc_loaded_class_count(void) {
   return g_class_count + jc_classloader_runtime_loaded_count();
 }
 
+jc_class **jc_runtime_class_list(int32_t *count) {
+  if (count != NULL) *count = g_class_count;
+  return g_classes;
+}
+
 int64_t jc_total_loaded_class_count(void) {
   return (int64_t)g_class_count + jc_classloader_total_loaded_count();
 }

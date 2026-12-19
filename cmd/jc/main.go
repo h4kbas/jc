@@ -93,6 +93,7 @@ flags:
   -o <path>        output binary (default: input base name)
   -main <class>    entry class when the input is ambiguous
   -cp <path>       extra classpath entries (separated by : )
+  -javaagent <jar>[=opts] attach a java agent before main (repeatable)
   -module-path <p> module path entries (separated by : )
   -m <module>      main module, optionally module/class
   -add-modules <m> comma-separated root modules (or ALL-MODULE-PATH)
@@ -363,14 +364,35 @@ type options struct {
 	asm         bool
 	verbose     bool
 	tolerant    bool
+	agents      multiFlag
+}
+
+type multiFlag []string
+
+func (m *multiFlag) String() string { return strings.Join(*m, ",") }
+func (m *multiFlag) Set(v string) error {
+	*m = append(*m, v)
+	return nil
 }
 
 func parseFlags(args []string) (*options, []string, error) {
+	var norm []string
+	for _, a := range args {
+		if strings.HasPrefix(a, "-javaagent:") {
+			norm = append(norm, "-javaagent", a[len("-javaagent:"):])
+		} else if strings.HasPrefix(a, "-javaagent=") {
+			norm = append(norm, "-javaagent", a[len("-javaagent="):])
+		} else {
+			norm = append(norm, a)
+		}
+	}
+	args = norm
 	o := &options{}
 	fs := flag.NewFlagSet("jc", flag.ContinueOnError)
 	fs.StringVar(&o.out, "o", "", "output")
 	fs.StringVar(&o.main, "main", "", "main class")
 	fs.StringVar(&o.cp, "cp", "", "classpath")
+	fs.Var(&o.agents, "javaagent", "java agent jar (repeatable)")
 	fs.StringVar(&o.modulePath, "module-path", "", "module path")
 	fs.StringVar(&o.modulePath, "modulePath", "", "module path")
 	fs.StringVar(&o.module, "m", "", "main module")
@@ -458,6 +480,38 @@ func loadProgram(o *options, inputs []string, check bool) (p *program, err error
 		}
 	}()
 	classPath := splitPath(o.cp)
+	type parsedAgent struct {
+		class      string
+		options    string
+		hasOptions bool
+	}
+	var agents []parsedAgent
+	for _, spec := range o.agents {
+		jar := spec
+		options := ""
+		hasOptions := false
+		if i := strings.IndexByte(spec, '='); i >= 0 {
+			jar = spec[:i]
+			options = spec[i+1:]
+			hasOptions = true
+		}
+		if !strings.HasSuffix(jar, ".jar") {
+			return nil, fmt.Errorf("javaagent requires a jar: %s", jar)
+		}
+		if st, err := os.Stat(jar); err != nil || st.IsDir() {
+			return nil, fmt.Errorf("javaagent jar not found: %s", jar)
+		}
+		cls, err := compile.JarManifestAttr(jar, "Premain-Class")
+		if err != nil {
+			return nil, fmt.Errorf("javaagent %s: %w", jar, err)
+		}
+		cls = strings.ReplaceAll(strings.TrimSpace(cls), ".", "/")
+		if cls == "" {
+			return nil, fmt.Errorf("javaagent %s has empty Premain-Class", jar)
+		}
+		classPath = append(classPath, jar)
+		agents = append(agents, parsedAgent{class: cls, options: options, hasOptions: hasOptions})
+	}
 	var inputPaths []string
 	compiledJava := false
 	for _, in := range inputs {
@@ -570,6 +624,11 @@ func loadProgram(o *options, inputs []string, check bool) (p *program, err error
 	}
 
 	w := compile.NewWorld(loader)
+	for _, a := range agents {
+		w.Agents = append(w.Agents, compile.AgentConfig{
+			Class: a.class, Options: a.options, HasOptions: a.hasOptions,
+		})
+	}
 	w.Target = t.Triple
 	w.TargetRestrictions = targetRestrictions(t)
 	w.Tolerant = o.tolerant
