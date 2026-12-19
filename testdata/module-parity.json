@@ -42,7 +42,7 @@
         "TestModuleParity",
         "TestCorpus"
       ],
-      "notes": "Beans, accessibility and desktop APIs; AWT/Swing/JavaFX are not native."
+      "notes": "Beans, accessibility, AWT, ImageIO, Java2D and a portable headless JavaFX runtime; full Swing/native GUI peers are not implemented."
     },
     {
       "name": "java.instrument",
