@@ -193,7 +193,7 @@ public class JavaCompilerTools {
                 + "|" + diagCodeOf(compiler, dir, "Eof.java",
                         "public class Eof { void f() {"));
 
-        File listRoot = tempDir("list");
+        File listRoot = tempDir("list").getCanonicalFile();
         File listPkg = new File(listRoot, "pkg");
         File listSub = new File(listPkg, "sub");
         listSub.mkdirs();
