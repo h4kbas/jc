@@ -589,13 +589,17 @@ func (w *World) Reachable(entry *MethodInfo) error {
 			{"handle", "(Lcom/sun/net/httpserver/HttpExchange;)V"},
 			{"doFilter", "(Lcom/sun/net/httpserver/HttpExchange;Lcom/sun/net/httpserver/Filter$Chain;)V"},
 			{"description", "()Ljava/lang/String;"},
-			{"init", "(Lcom/sun/net/httpserver/HttpContext;)V"},
-			{"destroy", "()V"},
+			{"configure", "(Lcom/sun/net/httpserver/HttpsParameters;)V"},
 			{"checkCredentials", "(Ljava/lang/String;Ljava/lang/String;)Z"},
 			{"authenticate", "(Lcom/sun/net/httpserver/HttpExchange;)Lcom/sun/net/httpserver/Authenticator$Result;"},
 		} {
 			addImpls(sig[0], sig[1])
 		}
+		addImpls("execute", "(Ljava/lang/Runnable;)V")
+		addImpls("run", "()V")
+		w.mustClass("java/util/concurrent/Executor")
+		w.mustClass("java/lang/Runnable")
+		w.mustClass("jc/Task")
 	}
 
 	hookPlatformIntrinsic := func(sym string) {

@@ -462,6 +462,7 @@ typedef struct hs_context {
   int32_t filterCount;
   int64_t attributes;
   int64_t authenticator;
+  int64_t obj;
   struct hs_context *next;
 } hs_context;
 
@@ -481,6 +482,7 @@ typedef struct {
   pthread_cond_t cv;
   int32_t active;
   int64_t httpsConfigurator;
+  int32_t isHttps;
 } hs_server;
 
 static hs_server *hs_server_of(int64_t o) {
@@ -510,6 +512,7 @@ static int64_t hs_server_new(const char *cls, const char *protocol) {
   int64_t o = (int64_t)(intptr_t)jc_alloc(jc_class_for_name(cls));
   hs_server *s = hs_server_of(o);
   s->path = hs_dup(protocol);
+  s->isHttps = hs_ci_eq(protocol, "https");
   return o;
 }
 
@@ -541,13 +544,19 @@ int64_t jc_hs_HttpServer_create(int64_t addr, int32_t backlog) {
   hs_bind_server(o, addr, backlog);
   return o;
 }
-int64_t jc_hs_HttpServer_create_proto(int64_t addr, int32_t backlog, int64_t protocol) {
-  char *p = protocol != 0 ? hs_utf8(protocol) : hs_dup("http");
-  if (!hs_ci_eq(p, "http") && !hs_ci_eq(p, "https"))
-    hs_throw("java/lang/IllegalArgumentException", "invalid protocol");
-  int64_t o = hs_server_new("com/sun/net/httpserver/HttpServer", p);
+static int64_t hs_create_ctx_server(const char *cls, const char *protocol,
+                                    int64_t addr, int32_t backlog, int64_t path,
+                                    int64_t handler, int64_t filtersArr) {
+  if (handler == 0) jc_throw_null();
+  int64_t o = hs_server_new(cls, protocol);
   hs_bind_server(o, addr, backlog);
+  hs_context_create(o, path, handler, filtersArr);
   return o;
+}
+int64_t jc_hs_HttpServer_create_ctx(int64_t addr, int32_t backlog, int64_t path,
+                                    int64_t handler, int64_t filtersArr) {
+  return hs_create_ctx_server("com/sun/net/httpserver/HttpServer", "http",
+                              addr, backlog, path, handler, filtersArr);
 }
 int64_t jc_hs_HttpsServer_create0(void) { return hs_server_new("com/sun/net/httpserver/HttpsServer", "https"); }
 int64_t jc_hs_HttpsServer_create(int64_t addr, int32_t backlog) {
@@ -555,9 +564,10 @@ int64_t jc_hs_HttpsServer_create(int64_t addr, int32_t backlog) {
   hs_bind_server(o, addr, backlog);
   return o;
 }
-int64_t jc_hs_HttpsServer_create_proto(int64_t addr, int32_t backlog, int64_t protocol) {
-  (void)protocol;
-  return jc_hs_HttpsServer_create(addr, backlog);
+int64_t jc_hs_HttpsServer_create_ctx(int64_t addr, int32_t backlog, int64_t path,
+                                     int64_t handler, int64_t filtersArr) {
+  return hs_create_ctx_server("com/sun/net/httpserver/HttpsServer", "https",
+                              addr, backlog, path, handler, filtersArr);
 }
 
 void jc_hs_HttpServer_bind(int64_t o, int64_t addr, int32_t backlog) {
@@ -569,11 +579,6 @@ int64_t jc_hs_HttpServer_getAddress(int64_t o) {
   if (s->serverSocket == 0) return 0;
   int64_t a = jc_serversocket_getLocalSocketAddress(s->serverSocket);
   return a != 0 ? a : s->address;
-}
-
-int64_t jc_hs_HttpServer_getProtocol(int64_t o) {
-  hs_server *s = hs_server_of(o);
-  return hs_str(s->path != NULL ? s->path : "http");
 }
 
 int64_t jc_hs_HttpServer_createContext(int64_t o, int64_t path, int64_t handler, int64_t filtersArr) {
@@ -606,6 +611,7 @@ int64_t jc_hs_HttpServer_createContext(int64_t o, int64_t path, int64_t handler,
   }
   c->next = s->contexts;
   s->contexts = c;
+  c->obj = ctxObj;
   *(hs_context **)((char *)(intptr_t)ctxObj + 8) = c;
   return ctxObj;
 }
@@ -690,8 +696,11 @@ typedef struct {
   int64_t remoteAddress;
   int64_t localAddress;
   int64_t socketObj;
+  int64_t inStream;
+  int64_t outStream;
   int32_t responseState; /* 0 none, 1 fixed, 2 no body, 3 chunked */
   int32_t responseSent;
+  int32_t responseCode;
   int64_t responseLength;
   int64_t written;
   int32_t closed;
@@ -717,18 +726,9 @@ static void hs_exchange_finish_body(hs_exchange *e) {
 }
 
 static int hs_send_all(hs_exchange *e, const char *data, int32_t len) {
-  if (e->socketObj == 0) return -1;
-  int fd = jc_socket_fd_of(e->socketObj);
-  if (fd < 0) return -1;
-  int32_t off = 0;
-  while (off < len) {
-    int n = HS_SEND(fd, data + off, len - off);
-    if (n <= 0) {
-      if (n < 0 && errno == EINTR) continue;
-      return -1;
-    }
-    off += n;
-  }
+  if (len <= 0) return 0;
+  if (e->outStream == 0) return -1;
+  jc_stream_write_bytes(e->outStream, data, len);
   return 0;
 }
 
@@ -834,12 +834,17 @@ static void hs_send_response_headers(int64_t exchangeObj, int32_t code, int64_t 
   hs_buf_str(&b, "Connection: close\r\n\r\n");
   e->responseState = state;
   e->responseLength = length;
+  e->responseCode = code;
   e->responseSent = 1;
   if (hs_send_all(e, b.data, b.len) != 0) hs_throw("java/io/IOException", "send failed");
 }
 
 void jc_hs_exchange_sendResponseHeaders(int64_t o, int32_t code, int64_t len) {
   hs_send_response_headers(o, code, len);
+}
+
+int32_t jc_hs_exchange_getResponseCode(int64_t o) {
+  return hs_exchange_of(o)->responseCode;
 }
 
 int64_t jc_hs_exchange_getRequestBody(int64_t o) {
@@ -871,6 +876,12 @@ void jc_hs_exchange_close(int64_t o) {
   if (e->customOut != 0) jc_os_close(e->customOut);
   else if (e->bodyOut != 0) jc_os_close(e->bodyOut);
   if (e->customIn != 0) jc_is_close(e->customIn);
+  int32_t tls = e->socketObj != 0 &&
+                hs_extends(jc_class_of(e->socketObj), "javax/net/ssl/SSLSocket");
+  if (!tls) {
+    if (e->inStream != 0) jc_is_close(e->inStream);
+    if (e->outStream != 0) jc_is_close(e->outStream);
+  }
   if (e->socketObj != 0) jc_socket_close(e->socketObj);
 }
 
@@ -1267,14 +1278,14 @@ static int64_t hs_invoke_authenticator(int64_t authObj, int64_t exchangeObj) {
 /* ----------------------------------------------------------- HTTP handling */
 
 typedef struct {
-  int fd;
+  int64_t inStream;
   unsigned char buf[8192];
   int32_t len;
   int32_t pos;
 } hs_conn;
 
 static int hs_conn_fill(hs_conn *c) {
-  c->len = (int)HS_RECV(c->fd, c->buf, sizeof c->buf);
+  c->len = jc_stream_read_bytes(c->inStream, c->buf, (int32_t)sizeof c->buf);
   c->pos = 0;
   return c->len;
 }
@@ -1433,6 +1444,7 @@ static int64_t hs_dispatch(int64_t serverObj, int64_t sockObj, int64_t method,
   int64_t exObj = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("com/sun/net/httpserver/HttpExchange"));
   hs_exchange *ex = (hs_exchange *)GC_MALLOC(sizeof(hs_exchange));
   memset(ex, 0, sizeof *ex);
+  ex->responseCode = -1;
   ex->requestHeaders = reqHeaders;
   ex->responseHeaders = hs_new_headers();
   ex->uri = uri;
@@ -1476,6 +1488,7 @@ static hs_context_obj *hs_ctx_objs;
 
 static int64_t hs_context_obj_for(hs_context *ctx) {
   if (ctx == NULL) return 0;
+  if (ctx->obj != 0) return ctx->obj;
   pthread_mutex_lock(&hs_ctx_obj_mu);
   for (hs_context_obj *n = hs_ctx_objs; n != NULL; n = n->next) {
     if (n->ctx == ctx) {
@@ -1486,6 +1499,7 @@ static int64_t hs_context_obj_for(hs_context *ctx) {
   }
   int64_t obj = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("com/sun/net/httpserver/HttpContext"));
   *(hs_context **)((char *)(intptr_t)obj + 8) = ctx;
+  ctx->obj = obj;
   hs_context_obj *n = (hs_context_obj *)GC_MALLOC(sizeof(hs_context_obj));
   n->ctx = ctx;
   n->obj = obj;
@@ -1527,6 +1541,7 @@ static int64_t hs_context_create(int64_t serverObj, int64_t path, int64_t handle
   }
   c->next = s->contexts;
   s->contexts = c;
+  c->obj = ctxObj;
   *(hs_context **)((char *)(intptr_t)ctxObj + 8) = c;
   pthread_mutex_lock(&hs_ctx_obj_mu);
   hs_context_obj *n = (hs_context_obj *)GC_MALLOC(sizeof(hs_context_obj));
@@ -1535,17 +1550,6 @@ static int64_t hs_context_create(int64_t serverObj, int64_t path, int64_t handle
   n->next = hs_ctx_objs;
   hs_ctx_objs = n;
   pthread_mutex_unlock(&hs_ctx_obj_mu);
-  for (int32_t i = 0; i < c->filterCount; i++) {
-    jc_reflect_method_info info;
-    if (!jc_reflect_lookup_method(jc_class_of(c->filters[i]), "init",
-                                  "(Lcom/sun/net/httpserver/HttpContext;)V", 1, 0, &info) ||
-        info.fn == NULL)
-      continue;
-    int64_t args[2] = {c->filters[i], ctxObj};
-    int64_t exc = 0;
-    if (jc_call_with_loader_caught(NULL, info.fn, args, 2, &exc) != 0 && exc != 0)
-      jc_throw(exc);
-  }
   return ctxObj;
 }
 
@@ -1570,14 +1574,11 @@ typedef struct {
 } hs_conn_arg;
 
 static void hs_process_connection(hs_server *s, int64_t sockObj) {
-  int fd = jc_socket_fd_of(sockObj);
-  if (fd < 0) {
-    jc_socket_close(sockObj);
-    return;
-  }
+  int64_t inStream = jc_socket_getInputStream(sockObj);
+  int64_t outStream = jc_socket_getOutputStream(sockObj);
   hs_conn conn;
   memset(&conn, 0, sizeof conn);
-  conn.fd = fd;
+  conn.inStream = inStream;
   hs_buf line = {0};
   if (hs_conn_line(&conn, &line) <= 0 || line.len == 0) {
     jc_socket_close(sockObj);
@@ -1649,6 +1650,7 @@ static void hs_process_connection(hs_server *s, int64_t sockObj) {
   int64_t exObj = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("com/sun/net/httpserver/HttpExchange"));
   hs_exchange *ex = (hs_exchange *)GC_MALLOC(sizeof(hs_exchange));
   memset(ex, 0, sizeof *ex);
+  ex->responseCode = -1;
   ex->requestHeaders = reqHeaders;
   ex->responseHeaders = hs_new_headers();
   ex->uri = uri;
@@ -1659,6 +1661,8 @@ static void hs_process_connection(hs_server *s, int64_t sockObj) {
   ex->remoteAddress = remote;
   ex->localAddress = local;
   ex->socketObj = sockObj;
+  ex->inStream = inStream;
+  ex->outStream = outStream;
   *(hs_exchange **)((char *)(intptr_t)exObj + 8) = ex;
 
   int64_t ctxObj = hs_context_obj_for(ctx);
@@ -1725,16 +1729,52 @@ static void hs_process_connection(hs_server *s, int64_t sockObj) {
   (void)exc;
 }
 
-static void *hs_conn_thread(void *arg) {
-  hs_conn_arg *a = (hs_conn_arg *)arg;
-  jc_stack_init_current();
-  jc_safepoint_register_current();
-  jc_thread_current();
-  jc_thread_current_mark_daemon();
+static int64_t hs_new_https_params(int64_t configurator, int64_t clientAddress, int64_t sslParams);
+static int64_t hs_https_params_ssl_for(int64_t o);
+int64_t jc_hs_httpsconfig_getSSLContext(int64_t o);
+
+static int64_t hs_wrap_https_connection(hs_server *s, int64_t rawSock) {
+  int64_t ctx = 0;
+  if (s->httpsConfigurator != 0) {
+    ctx = jc_hs_httpsconfig_getSSLContext(s->httpsConfigurator);
+  }
+  if (ctx == 0) ctx = jc_sslcontext_getDefault();
+  int64_t sslSock = jc_ssl_wrap_accepted_server(ctx, rawSock);
+  if (s->httpsConfigurator != 0) {
+    int64_t clientAddr = jc_socket_getRemoteSocketAddress(rawSock);
+    int64_t sslParams = jc_sslsocket_getSSLParameters(sslSock);
+    int64_t params = hs_new_https_params(s->httpsConfigurator, clientAddr, sslParams);
+    jc_reflect_method_info info;
+    if (jc_reflect_lookup_method(jc_class_of(s->httpsConfigurator), "configure",
+                                 "(Lcom/sun/net/httpserver/HttpsParameters;)V", 1, 0, &info) &&
+        info.fn != NULL) {
+      int64_t args[2] = {s->httpsConfigurator, params};
+      int64_t exc = 0;
+      if (jc_call_with_loader_caught(NULL, info.fn, args, 2, &exc) != 0 && exc != 0)
+        jc_throw(exc);
+    }
+    int64_t chosen = hs_https_params_ssl_for(params);
+    if (chosen != 0) jc_ssl_server_configure(sslSock, ctx, chosen);
+  }
+  return sslSock;
+}
+
+static void hs_conn_execute(hs_conn_arg *a, int32_t rawThread) {
+  hs_server *s = a->server;
+  if (rawThread) {
+    jc_stack_init_current();
+    jc_safepoint_register_current();
+    jc_thread_current();
+    jc_thread_current_mark_daemon();
+  }
   jc_frame *f = (jc_frame *)jc_frame_push();
   jc_frame_arm();
   if (setjmp(f->env) == 0) {
-    hs_process_connection(a->server, a->sockObj);
+    if (s->isHttps) {
+      int64_t raw = a->sockObj;
+      a->sockObj = hs_wrap_https_connection(s, raw);
+    }
+    hs_process_connection(s, a->sockObj);
     jc_frame_pop();
   } else {
     int64_t exc = jc_take_pending();
@@ -1742,12 +1782,20 @@ static void *hs_conn_thread(void *arg) {
     free(f);
     if (a->sockObj != 0) jc_socket_close(a->sockObj);
   }
-  hs_server *s = a->server;
   pthread_mutex_lock(&s->mu);
   if (s->active > 0) s->active--;
   pthread_cond_broadcast(&s->cv);
   pthread_mutex_unlock(&s->mu);
-  jc_safepoint_unregister_current();
+  if (rawThread) jc_safepoint_unregister_current();
+}
+
+static void hs_conn_task_cb(int64_t argp) {
+  hs_conn_arg *a = (hs_conn_arg *)(intptr_t)argp;
+  hs_conn_execute(a, 0);
+}
+
+static void *hs_conn_thread(void *arg) {
+  hs_conn_execute((hs_conn_arg *)arg, 1);
   return NULL;
 }
 
@@ -1781,6 +1829,26 @@ static void *hs_accept_thread(void *arg) {
     hs_conn_arg *a = (hs_conn_arg *)GC_MALLOC(sizeof(hs_conn_arg));
     a->server = s;
     a->sockObj = sock;
+    int64_t executor = s->executor;
+    if (executor != 0) {
+      int64_t task = jc_task_new_run(hs_conn_task_cb, (int64_t)(intptr_t)a);
+      jc_frame *tf = (jc_frame *)jc_frame_push();
+      jc_frame_arm();
+      if (setjmp(tf->env) == 0) {
+        jc_exec_execute(executor, task);
+        jc_frame_pop();
+      } else {
+        int64_t exc = jc_take_pending();
+        (void)exc;
+        free(tf);
+        pthread_mutex_lock(&s->mu);
+        if (s->active > 0) s->active--;
+        pthread_cond_broadcast(&s->cv);
+        pthread_mutex_unlock(&s->mu);
+        jc_socket_close(sock);
+      }
+      continue;
+    }
     pthread_t t;
     if (pthread_create(&t, NULL, hs_conn_thread, a) == 0) {
       pthread_detach(t);
@@ -1880,8 +1948,46 @@ void jc_hs_HttpServer_removeContext_path3(int64_t o, int64_t path) {
   jc_hs_HttpServer_removeContext_path2(o, path);
 }
 
-void jc_hs_httpsconfig_init(int64_t o, int64_t ctx) {
+typedef struct {
+  int64_t configurator;
+  int64_t clientAddress;
+  int64_t sslParams;
+} hs_https_params;
+
+static hs_https_params *hs_https_params_of(int64_t o) {
   if (o == 0) jc_throw_null();
+  hs_https_params *p = *(hs_https_params **)((char *)(intptr_t)o + 8);
+  if (p == NULL) {
+    p = (hs_https_params *)GC_MALLOC(sizeof(hs_https_params));
+    memset(p, 0, sizeof *p);
+    *(hs_https_params **)((char *)(intptr_t)o + 8) = p;
+  }
+  return p;
+}
+
+static int64_t hs_new_https_params(int64_t configurator, int64_t clientAddress, int64_t sslParams) {
+  int64_t o = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("com/sun/net/httpserver/HttpsParameters"));
+  hs_https_params *p = hs_https_params_of(o);
+  p->configurator = configurator;
+  p->clientAddress = clientAddress;
+  p->sslParams = sslParams;
+  return o;
+}
+
+static int64_t hs_https_params_ssl_for(int64_t o) {
+  return hs_https_params_of(o)->sslParams;
+}
+
+static int64_t hs_https_params_ssl(int64_t o) {
+  hs_https_params *p = hs_https_params_of(o);
+  if (p->sslParams == 0) {
+    p->sslParams = jc_sslcontext_getDefaultSSLParameters(jc_sslcontext_getDefault());
+  }
+  return p->sslParams;
+}
+
+void jc_hs_httpsconfig_init(int64_t o, int64_t ctx) {
+  if (o == 0 || ctx == 0) jc_throw_null();
   *(int64_t *)((char *)(intptr_t)o + 8) = ctx;
 }
 int64_t jc_hs_httpsconfig_getSSLContext(int64_t o) {
@@ -1889,9 +1995,33 @@ int64_t jc_hs_httpsconfig_getSSLContext(int64_t o) {
   return *(int64_t *)((char *)(intptr_t)o + 8);
 }
 void jc_hs_httpsconfig_configure(int64_t o, int64_t params) { (void)o; (void)params; }
-void jc_hs_httpsparams_noop(int64_t o) { (void)o; }
-void jc_hs_httpsparams_noop2(int64_t o, int64_t a) { (void)o; (void)a; }
-void jc_hs_httpsparams_noop3(int64_t o, int64_t a, int64_t b) { (void)o; (void)a; (void)b; }
-int32_t jc_hs_httpsparams_getBool(int64_t o) { (void)o; return 0; }
-int64_t jc_hs_httpsparams_getObj(int64_t o) { (void)o; return 0; }
-void jc_hs_httpsparams_setBool(int64_t o, int32_t v) { (void)o; (void)v; }
+int64_t jc_hs_httpsparams_getConfigurator(int64_t o) { return hs_https_params_of(o)->configurator; }
+int64_t jc_hs_httpsparams_getClientAddress(int64_t o) { return hs_https_params_of(o)->clientAddress; }
+void jc_hs_httpsparams_setSSLParameters(int64_t o, int64_t p) {
+  if (p == 0) jc_throw_null();
+  hs_https_params_of(o)->sslParams = p;
+}
+int32_t jc_hs_httpsparams_getNeedClientAuth(int64_t o) {
+  return jc_sslparams_getNeedClientAuth(hs_https_params_ssl(o));
+}
+void jc_hs_httpsparams_setNeedClientAuth(int64_t o, int32_t v) {
+  jc_sslparams_setNeedClientAuth(hs_https_params_ssl(o), v);
+}
+int32_t jc_hs_httpsparams_getWantClientAuth(int64_t o) {
+  return jc_sslparams_getWantClientAuth(hs_https_params_ssl(o));
+}
+void jc_hs_httpsparams_setWantClientAuth(int64_t o, int32_t v) {
+  jc_sslparams_setWantClientAuth(hs_https_params_ssl(o), v);
+}
+int64_t jc_hs_httpsparams_getCipherSuites(int64_t o) {
+  return jc_sslparams_getCipherSuites(hs_https_params_ssl(o));
+}
+void jc_hs_httpsparams_setCipherSuites(int64_t o, int64_t arr) {
+  jc_sslparams_setCipherSuites(hs_https_params_ssl(o), arr);
+}
+int64_t jc_hs_httpsparams_getProtocols(int64_t o) {
+  return jc_sslparams_getProtocols(hs_https_params_ssl(o));
+}
+void jc_hs_httpsparams_setProtocols(int64_t o, int64_t arr) {
+  jc_sslparams_setProtocols(hs_https_params_ssl(o), arr);
+}

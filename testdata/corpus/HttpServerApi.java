@@ -1,3 +1,4 @@
+// release: 21
 import com.sun.net.httpserver.BasicAuthenticator;
 import com.sun.net.httpserver.Filter;
 import com.sun.net.httpserver.HttpContext;
@@ -11,8 +12,10 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.InetSocketAddress;
 import java.net.URL;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 // HttpServerApi.java covers com.sun.net.httpserver: context routing, filters,
 // request/response headers and bodies, BasicAuthenticator and HttpURLConnection.
@@ -108,5 +111,39 @@ public class HttpServerApi {
     System.out.println("filters=" + echo.getFilters().size());
     server.stop(0);
     pool.shutdown();
+
+    final AtomicInteger dispatches = new AtomicInteger();
+    HttpServer quick = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0, "/quick",
+        new HttpHandler() {
+          public void handle(HttpExchange ex) throws IOException {
+            byte[] b = "quick".getBytes("UTF-8");
+            ex.sendResponseHeaders(200, b.length);
+            ex.getResponseBody().write(b);
+            ex.close();
+          }
+        },
+        new Filter() {
+          public String description() { return "quick-filter"; }
+          public void doFilter(HttpExchange ex, Chain chain) throws IOException {
+            ex.getResponseHeaders().set("X-Quick", "active");
+            chain.doFilter(ex);
+          }
+        });
+    quick.setExecutor(new Executor() {
+      public void execute(Runnable r) {
+        dispatches.incrementAndGet();
+        Thread t = new Thread(r);
+        t.start();
+      }
+    });
+    quick.start();
+    int quickPort = quick.getAddress().getPort();
+    HttpURLConnection q = (HttpURLConnection) new URL(
+        "http://127.0.0.1:" + quickPort + "/quick").openConnection();
+    System.out.println("quick=" + q.getResponseCode() + ","
+        + read(q.getInputStream()) + "," + q.getHeaderField("X-Quick")
+        + "," + (dispatches.get() > 0));
+    q.disconnect();
+    quick.stop(0);
   }
 }

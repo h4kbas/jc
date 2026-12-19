@@ -597,16 +597,20 @@ Runtime classes:
   `InetAddress.getByName`/`getLocalHost`/`getHostAddress`/
   `isLoopbackAddress`, `Socket(InetAddress,int)`
 - Server-side HTTP via `com.sun.net.httpserver`: `HttpServer`/`HttpsServer`
-  (`create`, `bind`, `start`, `stop`, `getAddress`, `getProtocol`,
-  `setExecutor`/`getExecutor`, contexts with handlers and filters), `HttpContext`
+  (`create` with optional context path/handler/filters, `bind`, `start`, `stop`,
+  `getAddress`, `setExecutor`/`getExecutor` with real executor dispatch,
+  contexts with handlers and filters), `HttpContext`
   (`getPath`, `getHandler`/`setHandler`, `getAttributes`, `getServer`,
   `getFilters`, `setAuthenticator`/`getAuthenticator`), `HttpExchange`
   (request/response `Headers`, method, URI, request/response body streams,
-  `sendResponseHeaders`, attributes, remote/local addresses, `close`),
-  `Headers` as a case-insensitive `Map`, `Filter`/`Filter.Chain`,
+  `sendResponseHeaders`, `getResponseCode`, attributes, remote/local addresses,
+  `close`), `Headers` as a case-insensitive `Map`, `Filter`/`Filter.Chain`,
   `Authenticator` results and `BasicAuthenticator` plus `HttpPrincipal`;
-  fixed-length and chunked responses, request bodies and Basic auth over
-  loopback HTTP
+  `HttpsServer` performs real TLS through `SSLContext` and honors
+  `HttpsConfigurator`/`HttpsParameters` (`setSSLParameters`, protocols, cipher
+  suites, client-auth flags); fixed-length and chunked responses, request bodies,
+  Basic auth over loopback, plus Netty-style NIO echo and servlet-style samples
+  (`NettyEcho`, `ServletStyle`).
 - Full `java.net` surface: `java.net.URI` (all constructors, component
   getters/raw and decoded forms, `normalize`, `resolve`, `relativize`,
   `parseServerAuthority`, `toURL`, `toASCIIString`, `equals`/`hashCode`/

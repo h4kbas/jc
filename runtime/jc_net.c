@@ -1173,6 +1173,14 @@ void jc_socket_setSoTimeout(int64_t o, int32_t millis) {
 }
 int32_t jc_socket_getSoTimeout(int64_t o) { return sock_of(o)->soTimeout; }
 
+void jc_socket_disarm_fd(int64_t o) {
+  if (o == 0) return;
+  jc_socket *s = *(jc_socket **)((char *)(intptr_t)o + 8);
+  if (s == NULL) return;
+  s->fd = INVALID_SOCKET;
+  s->closed = 1;
+}
+
 void jc_socket_close_raw(int64_t o) {
   if (o == 0) return;
   jc_socket *s = *(jc_socket **)((char *)(intptr_t)o + 8);

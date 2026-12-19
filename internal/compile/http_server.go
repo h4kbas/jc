@@ -55,8 +55,6 @@ func init() {
 			Methods: [][2]string{
 				{"doFilter", "(Lcom/sun/net/httpserver/HttpExchange;Lcom/sun/net/httpserver/Filter$Chain;)V"},
 				{"description", "()Ljava/lang/String;"},
-				{"init", "(Lcom/sun/net/httpserver/HttpContext;)V"},
-				{"destroy", "()V"},
 			},
 		},
 		"com/sun/net/httpserver/Filter$Chain": {
@@ -125,17 +123,14 @@ func init() {
 	stat(hs, "create", "()L"+"com/sun/net/httpserver/HttpServer;", "jc_hs_HttpServer_create0", "i64")
 	stat(hs, "create", "(Ljava/net/InetSocketAddress;I)Lcom/sun/net/httpserver/HttpServer;",
 		"jc_hs_HttpServer_create", "i64", "i64", "i32")
-	stat(hs, "create", "(Ljava/net/InetSocketAddress;ILjava/lang/String;)Lcom/sun/net/httpserver/HttpServer;",
-		"jc_hs_HttpServer_create_proto", "i64", "i64", "i32", "i64")
+	stat(hs, "create", "(Ljava/net/InetSocketAddress;ILjava/lang/String;Lcom/sun/net/httpserver/HttpHandler;[Lcom/sun/net/httpserver/Filter;)Lcom/sun/net/httpserver/HttpServer;",
+		"jc_hs_HttpServer_create_ctx", "i64", "i64", "i32", "i64", "i64", "i64")
 	inst(hs, "bind", "(Ljava/net/InetSocketAddress;I)V", "jc_hs_HttpServer_bind", "void", "i64", "i32")
 	inst(hs, "getAddress", "()Ljava/net/InetSocketAddress;", "jc_hs_HttpServer_getAddress", "i64")
-	inst(hs, "getProtocol", "()Ljava/lang/String;", "jc_hs_HttpServer_getProtocol", "i64")
 	inst(hs, "createContext", "(Ljava/lang/String;)Lcom/sun/net/httpserver/HttpContext;",
 		"jc_hs_HttpServer_createContext_path", "i64", "i64")
 	inst(hs, "createContext", "(Ljava/lang/String;Lcom/sun/net/httpserver/HttpHandler;)Lcom/sun/net/httpserver/HttpContext;",
 		"jc_hs_HttpServer_createContext_handler2", "i64", "i64", "i64")
-	inst(hs, "createContext", "(Ljava/lang/String;Lcom/sun/net/httpserver/HttpHandler;[Lcom/sun/net/httpserver/Filter;)Lcom/sun/net/httpserver/HttpContext;",
-		"jc_hs_HttpServer_createContext2", "i64", "i64", "i64", "i64")
 	inst(hs, "removeContext", "(Ljava/lang/String;)V", "jc_hs_HttpServer_removeContext_path3", "void", "i64")
 	inst(hs, "removeContext", "(Lcom/sun/net/httpserver/HttpContext;)V", "jc_hs_HttpServer_removeContext2", "void", "i64")
 	inst(hs, "setExecutor", "(Ljava/util/concurrent/Executor;)V", "jc_hs_HttpServer_setExecutor", "void", "i64")
@@ -147,8 +142,8 @@ func init() {
 	stat(hss, "create", "()Lcom/sun/net/httpserver/HttpsServer;", "jc_hs_HttpsServer_create0", "i64")
 	stat(hss, "create", "(Ljava/net/InetSocketAddress;I)Lcom/sun/net/httpserver/HttpsServer;",
 		"jc_hs_HttpsServer_create", "i64", "i64", "i32")
-	stat(hss, "create", "(Ljava/net/InetSocketAddress;ILjava/lang/String;)Lcom/sun/net/httpserver/HttpsServer;",
-		"jc_hs_HttpsServer_create_proto", "i64", "i64", "i32", "i64")
+	stat(hss, "create", "(Ljava/net/InetSocketAddress;ILjava/lang/String;Lcom/sun/net/httpserver/HttpHandler;[Lcom/sun/net/httpserver/Filter;)Lcom/sun/net/httpserver/HttpsServer;",
+		"jc_hs_HttpsServer_create_ctx", "i64", "i64", "i32", "i64", "i64", "i64")
 	inst(hss, "setHttpsConfigurator", "(Lcom/sun/net/httpserver/HttpsConfigurator;)V",
 		"jc_hs_HttpsServer_setHttpsConfigurator", "void", "i64")
 	inst(hss, "getHttpsConfigurator", "()Lcom/sun/net/httpserver/HttpsConfigurator;",
@@ -175,6 +170,7 @@ func init() {
 	inst(ex, "getRequestBody", "()Ljava/io/InputStream;", "jc_hs_exchange_getRequestBody", "i64")
 	inst(ex, "getResponseBody", "()Ljava/io/OutputStream;", "jc_hs_exchange_getResponseBody", "i64")
 	inst(ex, "sendResponseHeaders", "(IJ)V", "jc_hs_exchange_sendResponseHeaders", "void", "i32", "i64")
+	inst(ex, "getResponseCode", "()I", "jc_hs_exchange_getResponseCode", "i32")
 	inst(ex, "close", "()V", "jc_hs_exchange_close", "void")
 	inst(ex, "getRemoteAddress", "()Ljava/net/InetSocketAddress;", "jc_hs_exchange_getRemoteAddress", "i64")
 	inst(ex, "getLocalAddress", "()Ljava/net/InetSocketAddress;", "jc_hs_exchange_getLocalAddress", "i64")
@@ -210,7 +206,6 @@ func init() {
 
 	flt := "com/sun/net/httpserver/Filter"
 	inst(flt, "<init>", "()V", "jc_hs_auth_noop", "void")
-	inst("com/sun/net/httpserver/Filter$Chain", "<init>", "()V", "jc_hs_auth_noop", "void")
 	inst("com/sun/net/httpserver/Filter$Chain", "doFilter", "(Lcom/sun/net/httpserver/HttpExchange;)V",
 		"jc_hs_chain_doFilter", "void", "i64")
 
@@ -253,15 +248,15 @@ func init() {
 	inst(hc, "getSSLContext", "()Ljavax/net/ssl/SSLContext;", "jc_hs_httpsconfig_getSSLContext", "i64")
 	inst(hc, "configure", "(Lcom/sun/net/httpserver/HttpsParameters;)V", "jc_hs_httpsconfig_configure", "void", "i64")
 	hp := "com/sun/net/httpserver/HttpsParameters"
-	inst(hp, "<init>", "()V", "jc_hs_httpsparams_noop", "void")
-	inst(hp, "getSSLParameters", "()Ljavax/net/ssl/SSLParameters;", "jc_hs_httpsparams_getObj", "i64")
-	inst(hp, "setSSLParameters", "(Ljavax/net/ssl/SSLParameters;)V", "jc_hs_httpsparams_noop2", "void", "i64")
-	inst(hp, "getNeedClientAuth", "()Z", "jc_hs_httpsparams_getBool", "i32")
-	inst(hp, "setNeedClientAuth", "(Z)V", "jc_hs_httpsparams_setBool", "void", "i32")
-	inst(hp, "getWantClientAuth", "()Z", "jc_hs_httpsparams_getBool", "i32")
-	inst(hp, "setWantClientAuth", "(Z)V", "jc_hs_httpsparams_setBool", "void", "i32")
-	inst(hp, "getCipherSuites", "()[Ljava/lang/String;", "jc_hs_httpsparams_getObj", "i64")
-	inst(hp, "setCipherSuites", "([Ljava/lang/String;)V", "jc_hs_httpsparams_noop2", "void", "i64")
-	inst(hp, "getProtocols", "()[Ljava/lang/String;", "jc_hs_httpsparams_getObj", "i64")
-	inst(hp, "setProtocols", "([Ljava/lang/String;)V", "jc_hs_httpsparams_noop2", "void", "i64")
+	inst(hp, "getHttpsConfigurator", "()Lcom/sun/net/httpserver/HttpsConfigurator;", "jc_hs_httpsparams_getConfigurator", "i64")
+	inst(hp, "getClientAddress", "()Ljava/net/InetSocketAddress;", "jc_hs_httpsparams_getClientAddress", "i64")
+	inst(hp, "setSSLParameters", "(Ljavax/net/ssl/SSLParameters;)V", "jc_hs_httpsparams_setSSLParameters", "void", "i64")
+	inst(hp, "getNeedClientAuth", "()Z", "jc_hs_httpsparams_getNeedClientAuth", "i32")
+	inst(hp, "setNeedClientAuth", "(Z)V", "jc_hs_httpsparams_setNeedClientAuth", "void", "i32")
+	inst(hp, "getWantClientAuth", "()Z", "jc_hs_httpsparams_getWantClientAuth", "i32")
+	inst(hp, "setWantClientAuth", "(Z)V", "jc_hs_httpsparams_setWantClientAuth", "void", "i32")
+	inst(hp, "getCipherSuites", "()[Ljava/lang/String;", "jc_hs_httpsparams_getCipherSuites", "i64")
+	inst(hp, "setCipherSuites", "([Ljava/lang/String;)V", "jc_hs_httpsparams_setCipherSuites", "void", "i64")
+	inst(hp, "getProtocols", "()[Ljava/lang/String;", "jc_hs_httpsparams_getProtocols", "i64")
+	inst(hp, "setProtocols", "([Ljava/lang/String;)V", "jc_hs_httpsparams_setProtocols", "void", "i64")
 }
