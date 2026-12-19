@@ -100,6 +100,7 @@ fallback that makes 100% coverage achievable.
 | Hashed maps | done: map lookups use an open-addressing hash index while iteration stays insertion-ordered; `HashSet`/`LinkedHashSet` added |
 | TreeMap views | done: `subMap`/`headMap`/`tailMap` (inclusive flags) and `descendingMap` are live views: writes, removals, clears and nested views update the backing map with JDK range checks |
 | RandomAccessFile / FileChannel | done: RAF read/write/seek/length/setLength/readFully plus `FileChannel.open`, ByteBuffer read/write (positional too), size/position/truncate/force, map/locks |
+| HTTP server stack | done (W6): `com.sun.net.httpserver` `HttpServer`/`HttpsServer`, contexts, filters, `HttpExchange` streaming, case-insensitive `Headers`, `BasicAuthenticator` and `HttpPrincipal` |
 | NIO selectors and nonblocking channels | done (W6): `Selector`/`SelectionKey` select/selectNow/select(timeout)/wakeup/cancel/attachments and selected-key sets; nonblocking `ServerSocketChannel`/`SocketChannel` accept/connect/finishConnect/read/write readiness with `validOps`/`keyFor`/registration checks |
 | walkFileTree | done: `Files.walkFileTree` with `SimpleFileVisitor`/`FileVisitor`, `BasicFileAttributes`, `SKIP_SUBTREE`/`SKIP_SIBLINGS`/`TERMINATE`; builtin classes can declare interfaces for subclass itab dispatch |
 | Parallel streams | done: `parallelStream`/`parallel`/`sequential`/`isParallel` (evaluation stays eager), `OptionalInt` terminals, extra `IntStream` ops |

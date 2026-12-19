@@ -596,6 +596,17 @@ Runtime classes:
   `https.*` properties), `usingProxy`,
   `InetAddress.getByName`/`getLocalHost`/`getHostAddress`/
   `isLoopbackAddress`, `Socket(InetAddress,int)`
+- Server-side HTTP via `com.sun.net.httpserver`: `HttpServer`/`HttpsServer`
+  (`create`, `bind`, `start`, `stop`, `getAddress`, `getProtocol`,
+  `setExecutor`/`getExecutor`, contexts with handlers and filters), `HttpContext`
+  (`getPath`, `getHandler`/`setHandler`, `getAttributes`, `getServer`,
+  `getFilters`, `setAuthenticator`/`getAuthenticator`), `HttpExchange`
+  (request/response `Headers`, method, URI, request/response body streams,
+  `sendResponseHeaders`, attributes, remote/local addresses, `close`),
+  `Headers` as a case-insensitive `Map`, `Filter`/`Filter.Chain`,
+  `Authenticator` results and `BasicAuthenticator` plus `HttpPrincipal`;
+  fixed-length and chunked responses, request bodies and Basic auth over
+  loopback HTTP
 - Full `java.net` surface: `java.net.URI` (all constructors, component
   getters/raw and decoded forms, `normalize`, `resolve`, `relativize`,
   `parseServerAuthority`, `toURL`, `toASCIIString`, `equals`/`hashCode`/

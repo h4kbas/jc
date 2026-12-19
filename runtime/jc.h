@@ -3552,6 +3552,7 @@ int64_t jc_class_signers(int64_t cls);
 void jc_classloader_setSigners(int64_t loader, int64_t cls, int64_t signers);
 int64_t jc_class_getProtectionDomain(int64_t cls);
 int64_t jc_sign_principal_getName(int64_t obj);
+int64_t jc_hs_principal_getName(int64_t o);
 /* JPMS module descriptors, finders, configurations and layers */
 int64_t jc_module_finder_of(int64_t paths);
 int64_t jc_module_finder_of_strings(int64_t paths);

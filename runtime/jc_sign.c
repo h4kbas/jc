@@ -1269,5 +1269,8 @@ int64_t jc_sign_principal_getName(int64_t obj) {
   if (k != NULL && k->name != NULL &&
       strcmp(k->name, "javax/security/auth/kerberos/KerberosPrincipal") == 0)
     return jc_krb_principal_getName(obj);
+  if (k != NULL && k->name != NULL &&
+      strcmp(k->name, "com/sun/net/httpserver/HttpPrincipal") == 0)
+    return jc_hs_principal_getName(obj);
   return jc_obj_toString(obj);
 }
