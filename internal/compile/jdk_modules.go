@@ -842,6 +842,7 @@ var jdkPackageModules = map[string]string{
 	"sun/net/www/protocol/http":                                                 "java.base",
 	"sun/net/www/protocol/http/logging":                                         "java.logging",
 	"sun/net/www/protocol/http/ntlm":                                            "java.base",
+	"sun/net/www/protocol/http/spnego":                                          "java.security.jgss",
 	"sun/net/www/protocol/https":                                                "java.base",
 	"sun/net/www/protocol/jar":                                                  "java.base",
 	"sun/net/www/protocol/jmod":                                                 "java.base",

@@ -1,6 +1,12 @@
 package compile
 
-import "testing"
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
 
 func TestJDKModuleMap(t *testing.T) {
 	// Every package maps to a module in the tracked JDK 21 module set.
@@ -40,6 +46,8 @@ func TestJDKModuleMap(t *testing.T) {
 		"jdk/javadoc/doclet/Doclet":                                 "jdk.javadoc",
 		"com/sun/jdi/Bootstrap":                                     "jdk.jdi",
 		"com/sun/tools/attach/VirtualMachine":                       "jdk.attach",
+		"sun/net/www/protocol/http/spnego":                          "java.security.jgss",
+		"sun/net/www/protocol/http/spnego/NegotiatorImpl":           "java.security.jgss",
 		"com/sun/security/auth/NTUserPrincipal":                     "jdk.security.auth",
 		"com/sun/security/jgss/GSSUtil":                             "jdk.security.jgss",
 		"jdk/net/ExtendedSocketOptions":                             "jdk.net",
@@ -63,6 +71,63 @@ func TestJDKModuleMap(t *testing.T) {
 	for in, want := range cases {
 		if got := jdkModuleForPackage(in); got != want {
 			t.Errorf("jdkModuleForPackage(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// TestJDKModuleMapMatchesJmods verifies the generated package table against
+// the packages that actually have classes in the installed JDK 21 jmods.
+func TestJDKModuleMapMatchesJmods(t *testing.T) {
+	jmod, err := exec.LookPath("jmod")
+	if err != nil {
+		t.Skip("jmod not installed")
+	}
+	if out, err := exec.Command("javac", "-version").CombinedOutput(); err == nil {
+		if !strings.HasPrefix(strings.TrimSpace(string(out)), "javac 21.") {
+			t.Skipf("not JDK 21: %s", strings.TrimSpace(string(out)))
+		}
+	}
+	home := os.Getenv("JAVA_HOME")
+	if home == "" {
+		resolved, err := filepath.EvalSymlinks(jmod)
+		if err != nil {
+			resolved = jmod
+		}
+		home = filepath.Dir(filepath.Dir(resolved))
+	}
+	jmodsDir := filepath.Join(home, "jmods")
+	entries, err := os.ReadDir(jmodsDir)
+	if err != nil {
+		t.Skipf("jmods directory unavailable: %v", err)
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".jmod") {
+			continue
+		}
+		mod := strings.TrimSuffix(name, ".jmod")
+		out, err := exec.Command(jmod, "list", filepath.Join(jmodsDir, name)).Output()
+		if err != nil {
+			t.Fatalf("jmod list %s: %v", name, err)
+		}
+		for _, line := range strings.Split(string(out), "\n") {
+			line = strings.TrimSpace(line)
+			if !strings.HasPrefix(line, "classes/") || !strings.HasSuffix(line, ".class") {
+				continue
+			}
+			line = strings.TrimPrefix(line, "classes/")
+			if line == "module-info.class" || strings.HasPrefix(line, "META-INF/") ||
+				strings.HasSuffix(line, "/package-info.class") {
+				continue
+			}
+			slash := strings.LastIndexByte(line, '/')
+			if slash <= 0 {
+				continue
+			}
+			pkg := line[:slash]
+			if got, ok := jdkPackageModules[pkg]; !ok || got != mod {
+				t.Errorf("package %s: map has %q (ok=%v), jmods says %s", pkg, got, ok, mod)
+			}
 		}
 	}
 }

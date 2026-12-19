@@ -39,7 +39,7 @@ tier3: build
 
 module-parity: build
 	go test ./internal/e2e -run '^TestModuleParity' -count=1 -v
-	go test ./internal/compile -run '^TestJDKModuleMap$' -count=1 -v
+	go test ./internal/compile -run '^TestJDKModuleMap' -count=1 -v
 
 bench: build
 	./scripts/bench.sh

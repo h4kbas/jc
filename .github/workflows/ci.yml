@@ -93,7 +93,7 @@ jobs:
 
       - name: JDK module parity tests
         run: |
-          go test ./internal/compile -run '^TestJDKModuleMap$' -count=1 -v
+          go test ./internal/compile -run '^TestJDKModuleMap' -count=1 -v
           go test ./internal/e2e -run '^TestModuleParity' -count=1 -v
 
   targets:
