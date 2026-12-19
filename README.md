@@ -318,6 +318,20 @@ Implemented as runtime intrinsics today:
   GSS `Oid`/`GSSName`/`GSSManager`/context scaffolding. GSSAPI/Kerberos token
   exchange and GSS message wrapping require a Kerberos deployment and are not
   implemented natively.
+- JNDI (`javax.naming`, `javax.naming.directory`, `javax.naming.spi`,
+  `javax.naming.ldap`): `InitialContext`/`InitialDirContext`/
+  `InitialLdapContext`, `Context`/`DirContext` environments, in-memory custom
+  `InitialContextFactory` and `Context` providers, `NamingManager`/
+  `DirectoryManager` object/state factories and URL contexts, `CompositeName`/
+  `CompoundName`/`LdapName`/`Rdn`, `Reference`/`RefAddr`/`LinkRef`,
+  `Attributes`/`Attribute`/`SearchControls`, and built-in DNS, LDAP and RMI
+  URL providers
+- RMI (`java.rmi`, `java.rmi.registry`, `java.rmi.server`, `java.rmi.dgc`):
+  `Naming`, `Registry`/`LocateRegistry`, `UnicastRemoteObject`,
+  `RemoteObject`/`RemoteServer`/`RemoteStub`, remote dynamic proxies and
+  exported-object invocation over JRMP-style TCP transport, `ObjID`/`UID`,
+  `VMID`/`Lease`/`DGC`, `MarshalledObject`, `RMIClassLoader` and socket
+  factories
 - `java.util.concurrent` subset: atomics, `ReentrantLock`/`ReadWriteLock`,
   `Semaphore`, `CyclicBarrier`, `Condition`, `ArrayBlockingQueue`/
   `LinkedBlockingQueue`, `LinkedBlockingDeque`, `PriorityBlockingQueue`,

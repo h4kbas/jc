@@ -365,6 +365,12 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 	if strings.HasPrefix(kind, "xml_str_") {
 		return l.callRet("i64", "jc_xml_const_string", llvm.Arg{Type: "i32", Val: kind[8:]}), nil
 	}
+	if strings.HasPrefix(kind, "naming_str_") {
+		return l.callRet("i64", "jc_naming_const_string", llvm.Arg{Type: "i32", Val: kind[11:]}), nil
+	}
+	if strings.HasPrefix(kind, "rmi_str_") {
+		return l.callRet("i64", "jc_rmi_const_string", llvm.Arg{Type: "i32", Val: kind[8:]}), nil
+	}
 	if strings.HasPrefix(kind, "xml_qname_") {
 		return l.callRet("i64", "jc_xml_qname_const", llvm.Arg{Type: "i32", Val: kind[10:]}), nil
 	}

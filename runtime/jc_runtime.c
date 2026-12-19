@@ -4930,6 +4930,25 @@ int32_t jc_obj_hashCode(int64_t o) {
         strcmp(obj->klass->name, "javax/management/openmbean/CompositeType") == 0) return jc_mgmt_opentype_hashCode(o);
     if (strcmp(obj->klass->name, "javax/management/openmbean/CompositeDataSupport") == 0) return jc_mgmt_cd_hashCode(o);
     if (strcmp(obj->klass->name, "com/sun/management/GcInfo") == 0) return jc_mgmt_gcinfo_hashCode(o);
+    if (strcmp(obj->klass->name, "javax/naming/CompositeName") == 0 ||
+        strcmp(obj->klass->name, "javax/naming/CompoundName") == 0 ||
+        strcmp(obj->klass->name, "javax/naming/ldap/LdapName") == 0) return jc_jndi_name_hashCode(o);
+    if (strcmp(obj->klass->name, "javax/naming/ldap/Rdn") == 0) return jc_jndi_rdn_hashCode(o);
+    if (strcmp(obj->klass->name, "javax/naming/RefAddr") == 0 ||
+        strcmp(obj->klass->name, "javax/naming/StringRefAddr") == 0 ||
+        strcmp(obj->klass->name, "javax/naming/BinaryRefAddr") == 0) return jc_jndi_refaddr_hashCode(o);
+    if (strcmp(obj->klass->name, "javax/naming/Reference") == 0 ||
+        strcmp(obj->klass->name, "javax/naming/LinkRef") == 0) return jc_jndi_reference_hashCode(o);
+    if (strcmp(obj->klass->name, "javax/naming/directory/BasicAttribute") == 0) return jc_jndi_attr_hashCode(o);
+    if (strcmp(obj->klass->name, "java/rmi/server/RemoteObject") == 0 ||
+        strcmp(obj->klass->name, "java/rmi/server/RemoteServer") == 0 ||
+        strcmp(obj->klass->name, "java/rmi/server/UnicastRemoteObject") == 0 ||
+        strcmp(obj->klass->name, "java/rmi/server/RemoteStub") == 0) return jc_rmi_remoteobject_hashCode(o);
+    if (strcmp(obj->klass->name, "java/rmi/server/ObjID") == 0) return jc_rmi_objid_hashCode(o);
+    if (strcmp(obj->klass->name, "java/rmi/server/UID") == 0) return jc_rmi_uid_hashCode(o);
+    if (strcmp(obj->klass->name, "java/rmi/dgc/VMID") == 0 || strcmp(obj->klass->name, "java/rmi/dgc/Lease") == 0)
+      return jc_rmi_vmid_hashCode(o);
+    if (strcmp(obj->klass->name, "java/rmi/MarshalledObject") == 0) return jc_rmi_marshalled_hashCode(o);
   }
   return (int32_t)((uint64_t)o >> 4);
 }
@@ -4988,6 +5007,43 @@ int32_t jc_obj_equals(int64_t a, int64_t b) {
         strcmp(y->klass->name, "javax/management/openmbean/CompositeDataSupport") == 0) return jc_mgmt_cd_equals(a, b);
     if (strcmp(x->klass->name, "com/sun/management/GcInfo") == 0 &&
         strcmp(y->klass->name, "com/sun/management/GcInfo") == 0) return jc_mgmt_gcinfo_equals(a, b);
+    if ((strcmp(x->klass->name, "javax/naming/CompositeName") == 0 ||
+         strcmp(x->klass->name, "javax/naming/CompoundName") == 0 ||
+         strcmp(x->klass->name, "javax/naming/ldap/LdapName") == 0) &&
+        (strcmp(y->klass->name, "javax/naming/CompositeName") == 0 ||
+         strcmp(y->klass->name, "javax/naming/CompoundName") == 0 ||
+         strcmp(y->klass->name, "javax/naming/ldap/LdapName") == 0)) return jc_jndi_name_equals(a, b);
+    if (strcmp(x->klass->name, "javax/naming/ldap/Rdn") == 0 &&
+        strcmp(y->klass->name, "javax/naming/ldap/Rdn") == 0) return jc_jndi_rdn_equals(a, b);
+    if ((strcmp(x->klass->name, "javax/naming/RefAddr") == 0 ||
+         strcmp(x->klass->name, "javax/naming/StringRefAddr") == 0 ||
+         strcmp(x->klass->name, "javax/naming/BinaryRefAddr") == 0) &&
+        (strcmp(y->klass->name, "javax/naming/RefAddr") == 0 ||
+         strcmp(y->klass->name, "javax/naming/StringRefAddr") == 0 ||
+         strcmp(y->klass->name, "javax/naming/BinaryRefAddr") == 0)) return jc_jndi_refaddr_equals(a, b);
+    if ((strcmp(x->klass->name, "javax/naming/Reference") == 0 ||
+         strcmp(x->klass->name, "javax/naming/LinkRef") == 0) &&
+        (strcmp(y->klass->name, "javax/naming/Reference") == 0 ||
+         strcmp(y->klass->name, "javax/naming/LinkRef") == 0)) return jc_jndi_reference_equals(a, b);
+    if (strcmp(x->klass->name, "javax/naming/directory/BasicAttribute") == 0 &&
+        strcmp(y->klass->name, "javax/naming/directory/BasicAttribute") == 0) return jc_jndi_attr_equals(a, b);
+    if ((strcmp(x->klass->name, "java/rmi/server/RemoteObject") == 0 ||
+         strcmp(x->klass->name, "java/rmi/server/RemoteServer") == 0 ||
+         strcmp(x->klass->name, "java/rmi/server/UnicastRemoteObject") == 0 ||
+         strcmp(x->klass->name, "java/rmi/server/RemoteStub") == 0) &&
+        (strcmp(y->klass->name, "java/rmi/server/RemoteObject") == 0 ||
+         strcmp(y->klass->name, "java/rmi/server/RemoteServer") == 0 ||
+         strcmp(y->klass->name, "java/rmi/server/UnicastRemoteObject") == 0 ||
+         strcmp(y->klass->name, "java/rmi/server/RemoteStub") == 0)) return jc_rmi_remoteobject_equals(a, b);
+    if (strcmp(x->klass->name, "java/rmi/server/ObjID") == 0 &&
+        strcmp(y->klass->name, "java/rmi/server/ObjID") == 0) return jc_rmi_objid_equals(a, b);
+    if (strcmp(x->klass->name, "java/rmi/server/UID") == 0 &&
+        strcmp(y->klass->name, "java/rmi/server/UID") == 0) return jc_rmi_uid_equals(a, b);
+    if ((strcmp(x->klass->name, "java/rmi/dgc/VMID") == 0 || strcmp(x->klass->name, "java/rmi/dgc/Lease") == 0) &&
+        (strcmp(y->klass->name, "java/rmi/dgc/VMID") == 0 || strcmp(y->klass->name, "java/rmi/dgc/Lease") == 0))
+      return jc_rmi_vmid_equals(a, b);
+    if (strcmp(x->klass->name, "java/rmi/MarshalledObject") == 0 &&
+        strcmp(y->klass->name, "java/rmi/MarshalledObject") == 0) return jc_rmi_marshalled_equals(a, b);
   }
   return 0;
 }
@@ -5141,6 +5197,27 @@ int64_t jc_obj_toString(int64_t o) {
     return jc_proxy_dispatch_toString(o);
   if (rk != NULL && rk->name != NULL) {
     const char *rn = rk->name;
+    if (strcmp(rn, "javax/naming/CompositeName") == 0 || strcmp(rn, "javax/naming/CompoundName") == 0 ||
+        strcmp(rn, "javax/naming/ldap/LdapName") == 0)
+      return jc_jndi_name_toString(o);
+    if (strcmp(rn, "javax/naming/ldap/Rdn") == 0) return jc_jndi_rdn_toString(o);
+    if (strcmp(rn, "javax/naming/directory/SearchResult") == 0) return jc_jndi_sr_toString(o);
+    if (strcmp(rn, "javax/naming/Binding") == 0) return jc_jndi_binding_toString(o);
+    if (strcmp(rn, "javax/naming/NameClassPair") == 0) return jc_jndi_ncp_toString(o);
+    if (strcmp(rn, "javax/naming/Reference") == 0 || strcmp(rn, "javax/naming/LinkRef") == 0)
+      return jc_jndi_reference_toString(o);
+    if (strcmp(rn, "javax/naming/RefAddr") == 0 || strcmp(rn, "javax/naming/StringRefAddr") == 0 ||
+        strcmp(rn, "javax/naming/BinaryRefAddr") == 0 || strcmp(rn, "jc/JndiRefAddr") == 0)
+      return jc_jndi_refaddr_toString(o);
+    if (strcmp(rn, "javax/naming/directory/BasicAttribute") == 0) return jc_jndi_attr_toString(o);
+    if (strcmp(rn, "javax/naming/directory/BasicAttributes") == 0) return jc_jndi_attrs_toString(o);
+    if (strcmp(rn, "java/rmi/server/RemoteObject") == 0 || strcmp(rn, "java/rmi/server/RemoteServer") == 0 ||
+        strcmp(rn, "java/rmi/server/UnicastRemoteObject") == 0 || strcmp(rn, "java/rmi/server/RemoteStub") == 0)
+      return jc_rmi_remoteobject_toString(o);
+    if (strcmp(rn, "java/rmi/server/ObjID") == 0) return jc_rmi_objid_toString(o);
+    if (strcmp(rn, "java/rmi/server/UID") == 0) return jc_rmi_uid_toString(o);
+    if (strcmp(rn, "java/rmi/dgc/VMID") == 0 || strcmp(rn, "java/rmi/dgc/Lease") == 0)
+      return jc_rmi_vmid_toString(o);
     if (strcmp(rn, "java/beans/PropertyChangeEvent") == 0 ||
         strcmp(rn, "java/beans/IndexedPropertyChangeEvent") == 0)
       return jc_pce_toString(o);

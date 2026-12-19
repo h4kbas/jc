@@ -18,8 +18,13 @@ func (w *World) Reachable(entry *MethodInfo) error {
 	cur := "entry"
 	needEnumInit := false
 	add := func(mi *MethodInfo) {
-		if mi == nil || mi.M == nil || (mi.M.Code == nil && !mi.Native) || mi.Abstract {
+		if mi == nil || mi.Abstract {
 			return
+		}
+		if mi.M == nil || (mi.M.Code == nil && !mi.Native) {
+			if mi.Owner == nil || !mi.Owner.Synthetic {
+				return
+			}
 		}
 		if mi.Native {
 			w.needsJNI = true
@@ -670,6 +675,182 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 	}
 
+	hookJndiIntrinsic := func(sym string) {
+		if !strings.HasPrefix(sym, "jc_jndi_") {
+			return
+		}
+		w.reflection = true
+		for _, sig := range [][2]string{
+			{"getInitialContext", "(Ljava/util/Hashtable;)Ljavax/naming/Context;"},
+			{"createInitialContextFactory", "(Ljava/util/Hashtable;)Ljavax/naming/spi/InitialContextFactory;"},
+			{"createObjectFactory", "(Ljava/lang/Object;Ljava/util/Hashtable;)Ljavax/naming/spi/ObjectFactory;"},
+			{"getObjectInstance", "(Ljava/lang/Object;Ljavax/naming/Name;Ljavax/naming/Context;Ljava/util/Hashtable;)Ljava/lang/Object;"},
+			{"getObjectInstance", "(Ljava/lang/Object;Ljavax/naming/Name;Ljavax/naming/Context;Ljava/util/Hashtable;Ljavax/naming/directory/Attributes;)Ljava/lang/Object;"},
+			{"getStateToBind", "(Ljava/lang/Object;Ljavax/naming/Name;Ljavax/naming/Context;Ljava/util/Hashtable;)Ljavax/naming/spi/State;"},
+			{"getStateToBind", "(Ljava/lang/Object;Ljavax/naming/Name;Ljavax/naming/Context;Ljava/util/Hashtable;Ljavax/naming/directory/Attributes;)Ljavax/naming/spi/DirStateFactory$Result;"},
+			{"getReference", "()Ljavax/naming/Reference;"},
+			{"parse", "(Ljava/lang/String;)Ljavax/naming/Name;"},
+			{"getObject", "()Ljava/lang/Object;"},
+			{"resolve", "(Ljavax/naming/Name;)Ljavax/naming/spi/ResolveResult;"},
+			{"resolve", "(Ljava/lang/String;)Ljavax/naming/spi/ResolveResult;"},
+			{"lookup", "(Ljava/lang/String;)Ljava/lang/Object;"},
+			{"lookup", "(Ljavax/naming/Name;)Ljava/lang/Object;"},
+			{"bind", "(Ljava/lang/String;Ljava/lang/Object;)V"},
+			{"bind", "(Ljavax/naming/Name;Ljava/lang/Object;)V"},
+			{"rebind", "(Ljava/lang/String;Ljava/lang/Object;)V"},
+			{"rebind", "(Ljavax/naming/Name;Ljava/lang/Object;)V"},
+			{"unbind", "(Ljava/lang/String;)V"},
+			{"unbind", "(Ljavax/naming/Name;)V"},
+			{"rename", "(Ljava/lang/String;Ljava/lang/String;)V"},
+			{"rename", "(Ljavax/naming/Name;Ljavax/naming/Name;)V"},
+			{"list", "(Ljava/lang/String;)Ljavax/naming/NamingEnumeration;"},
+			{"list", "(Ljavax/naming/Name;)Ljavax/naming/NamingEnumeration;"},
+			{"listBindings", "(Ljava/lang/String;)Ljavax/naming/NamingEnumeration;"},
+			{"listBindings", "(Ljavax/naming/Name;)Ljavax/naming/NamingEnumeration;"},
+			{"destroySubcontext", "(Ljava/lang/String;)V"},
+			{"destroySubcontext", "(Ljavax/naming/Name;)V"},
+			{"createSubcontext", "(Ljava/lang/String;)Ljavax/naming/Context;"},
+			{"createSubcontext", "(Ljavax/naming/Name;)Ljavax/naming/Context;"},
+			{"lookupLink", "(Ljava/lang/String;)Ljava/lang/Object;"},
+			{"lookupLink", "(Ljavax/naming/Name;)Ljava/lang/Object;"},
+			{"getNameParser", "(Ljava/lang/String;)Ljavax/naming/NameParser;"},
+			{"getNameParser", "(Ljavax/naming/Name;)Ljavax/naming/NameParser;"},
+			{"composeName", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"},
+			{"composeName", "(Ljavax/naming/Name;Ljavax/naming/Name;)Ljavax/naming/Name;"},
+			{"addToEnvironment", "(Ljava/lang/String;Ljava/lang/Object;)Ljava/lang/Object;"},
+			{"removeFromEnvironment", "(Ljava/lang/String;)Ljava/lang/Object;"},
+			{"getEnvironment", "()Ljava/util/Hashtable;"},
+			{"close", "()V"}, {"getNameInNamespace", "()Ljava/lang/String;"},
+			{"getAttributes", "(Ljava/lang/String;)Ljavax/naming/directory/Attributes;"},
+			{"getAttributes", "(Ljava/lang/String;[Ljava/lang/String;)Ljavax/naming/directory/Attributes;"},
+			{"getAttributes", "(Ljavax/naming/Name;)Ljavax/naming/directory/Attributes;"},
+			{"getAttributes", "(Ljavax/naming/Name;[Ljava/lang/String;)Ljavax/naming/directory/Attributes;"},
+			{"search", "(Ljava/lang/String;Ljavax/naming/directory/Attributes;)Ljavax/naming/NamingEnumeration;"},
+			{"search", "(Ljava/lang/String;Ljavax/naming/directory/Attributes;[Ljava/lang/String;)Ljavax/naming/NamingEnumeration;"},
+			{"search", "(Ljava/lang/String;Ljavax/naming/directory/Attributes;[Ljava/lang/String;Ljavax/naming/directory/SearchControls;)Ljavax/naming/NamingEnumeration;"},
+			{"search", "(Ljavax/naming/Name;Ljavax/naming/directory/Attributes;)Ljavax/naming/NamingEnumeration;"},
+			{"search", "(Ljavax/naming/Name;Ljavax/naming/directory/Attributes;[Ljava/lang/String;)Ljavax/naming/NamingEnumeration;"},
+			{"search", "(Ljavax/naming/Name;Ljavax/naming/directory/Attributes;[Ljava/lang/String;Ljavax/naming/directory/SearchControls;)Ljavax/naming/NamingEnumeration;"},
+			{"bind", "(Ljava/lang/String;Ljava/lang/Object;Ljavax/naming/directory/Attributes;)V"},
+			{"bind", "(Ljavax/naming/Name;Ljava/lang/Object;Ljavax/naming/directory/Attributes;)V"},
+			{"rebind", "(Ljava/lang/String;Ljava/lang/Object;Ljavax/naming/directory/Attributes;)V"},
+			{"rebind", "(Ljavax/naming/Name;Ljava/lang/Object;Ljavax/naming/directory/Attributes;)V"},
+			{"createSubcontext", "(Ljava/lang/String;Ljavax/naming/directory/Attributes;)Ljavax/naming/directory/DirContext;"},
+			{"createSubcontext", "(Ljavax/naming/Name;Ljavax/naming/directory/Attributes;)Ljavax/naming/directory/DirContext;"},
+			{"modifyAttributes", "(Ljava/lang/String;[Ljavax/naming/directory/ModificationItem;)V"},
+			{"modifyAttributes", "(Ljavax/naming/Name;[Ljavax/naming/directory/ModificationItem;)V"},
+			{"modifyAttributes", "(Ljava/lang/String;I[Ljavax/naming/directory/Attributes;)V"},
+			{"modifyAttributes", "(Ljavax/naming/Name;I[Ljavax/naming/directory/Attributes;)V"},
+			{"getSchema", "(Ljava/lang/String;)Ljavax/naming/directory/DirContext;"},
+			{"getSchema", "(Ljavax/naming/Name;)Ljavax/naming/directory/DirContext;"},
+			{"getSchemaClassDefinition", "(Ljava/lang/String;)Ljavax/naming/directory/DirContext;"},
+			{"getSchemaClassDefinition", "(Ljavax/naming/Name;)Ljavax/naming/directory/DirContext;"},
+			{"next", "()Ljava/lang/Object;"}, {"hasMore", "()Z"}, {"hasMoreElements", "()Z"},
+			{"nextElement", "()Ljava/lang/Object;"},
+		} {
+			addImpls(sig[0], sig[1])
+		}
+		for _, n := range w.Order {
+			ci := w.Classes[n]
+			if ci.CF == nil || ci.IsIface {
+				continue
+			}
+			if w.classImplements(ci, "javax/naming/spi/InitialContextFactory") ||
+				w.classImplements(ci, "javax/naming/spi/ObjectFactory") ||
+				w.classImplements(ci, "javax/naming/spi/StateFactory") ||
+				w.classImplements(ci, "javax/naming/Referenceable") ||
+				w.classImplements(ci, "javax/naming/NameParser") ||
+				w.classImplements(ci, "javax/naming/Context") ||
+				w.classImplements(ci, "javax/naming/directory/DirContext") ||
+				w.classImplements(ci, "javax/naming/spi/InitialContextFactoryBuilder") ||
+				w.classImplements(ci, "javax/naming/spi/ObjectFactoryBuilder") {
+				addInit(ci)
+				if mi, ok := ci.Methods["<init>()V"]; ok && !mi.Static && !mi.Abstract {
+					add(mi)
+				}
+			}
+		}
+		for _, c := range []string{
+			"javax/naming/Context", "javax/naming/InitialContext",
+			"javax/naming/directory/DirContext", "javax/naming/directory/InitialDirContext",
+			"javax/naming/ldap/LdapContext", "javax/naming/ldap/InitialLdapContext",
+			"javax/naming/spi/NamingManager", "javax/naming/spi/DirectoryManager",
+			"javax/naming/spi/ObjectFactory", "javax/naming/spi/DirObjectFactory",
+			"javax/naming/spi/StateFactory", "javax/naming/spi/InitialContextFactory",
+			"javax/naming/Reference", "javax/naming/LinkRef", "javax/naming/Name",
+			"javax/naming/CompositeName", "javax/naming/CompoundName",
+			"javax/naming/NamingEnumeration", "jc/JndiContext", "jc/JndiEnum",
+			"javax/naming/directory/Attributes", "javax/naming/directory/BasicAttributes",
+			"javax/naming/directory/Attribute", "javax/naming/directory/BasicAttribute",
+			"javax/naming/directory/SearchControls", "javax/naming/directory/SearchResult",
+			"java/util/Hashtable", "java/util/Properties", "java/util/ArrayList",
+		} {
+			w.mustClass(c)
+		}
+	}
+
+	hookRmiIntrinsic := func(sym string) {
+		if !strings.HasPrefix(sym, "jc_rmi_") {
+			return
+		}
+		w.reflection = true
+		w.serialization = true
+		if hc := w.Classes["jc/RmiHandler"]; hc != nil {
+			if mi, ok := hc.Methods["invoke(Ljava/lang/Object;Ljava/lang/reflect/Method;[Ljava/lang/Object;)Ljava/lang/Object;"]; ok && mi != nil {
+				add(mi)
+			}
+		}
+		for _, sig := range [][2]string{
+			{"invoke", "(Ljava/lang/Object;Ljava/lang/reflect/Method;[Ljava/lang/Object;)Ljava/lang/Object;"},
+			{"createSocket", "(Ljava/lang/String;I)Ljava/net/Socket;"},
+			{"createServerSocket", "(I)Ljava/net/ServerSocket;"},
+			{"failure", "(Ljava/lang/Exception;)Z"},
+			{"unreferenced", "()V"},
+			{"getObjectInstance", "(Ljava/lang/Object;Ljavax/naming/Name;Ljavax/naming/Context;Ljava/util/Hashtable;)Ljava/lang/Object;"},
+			{"getStateToBind", "(Ljava/lang/Object;Ljavax/naming/Name;Ljavax/naming/Context;Ljava/util/Hashtable;)Ljavax/naming/spi/State;"},
+			{"getInitialContext", "(Ljava/util/Hashtable;)Ljavax/naming/Context;"},
+			{"parse", "(Ljava/lang/String;)Ljavax/naming/Name;"},
+			{"getReference", "()Ljavax/naming/Reference;"},
+			{"getStaticField", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;"},
+		} {
+			addImpls(sig[0], sig[1])
+		}
+		for _, n := range w.Order {
+			ci := w.Classes[n]
+			if ci.CF == nil || ci.IsIface {
+				continue
+			}
+			remote := w.classImplements(ci, "java/rmi/Remote") ||
+				w.classExtendsName(ci, "java/rmi/server/UnicastRemoteObject") ||
+				w.classExtendsName(ci, "java/rmi/server/RemoteObject")
+			if remote {
+				addInit(ci)
+				for key, mi := range ci.Methods {
+					if mi == nil || mi.Static || mi.M == nil || mi.M.Code == nil {
+						continue
+					}
+					if strings.HasPrefix(key, "<") {
+						continue
+					}
+					add(mi)
+				}
+			}
+		}
+		for _, c := range []string{
+			"java/rmi/Remote", "java/rmi/Naming", "java/rmi/registry/Registry",
+			"java/rmi/registry/LocateRegistry", "java/rmi/server/UnicastRemoteObject",
+			"java/rmi/server/RemoteObject", "java/rmi/server/RemoteServer",
+			"java/rmi/server/ObjID", "java/rmi/server/UID", "java/rmi/dgc/VMID",
+			"java/rmi/dgc/Lease", "java/rmi/MarshalledObject",
+			"java/rmi/server/RMIClassLoader", "java/rmi/server/RMISocketFactory",
+			"java/lang/reflect/Proxy", "java/lang/reflect/InvocationHandler",
+			"java/lang/reflect/Method", "jc/RmiHandler", "jc/RmiRegistry",
+			"java/net/URL", "java/net/URLClassLoader", "java/util/ArrayList",
+		} {
+			w.mustClass(c)
+		}
+	}
+
 	hookPrefsIntrinsic := func(sym string) {
 		if !strings.HasPrefix(sym, "jc_prefs_") {
 			return
@@ -911,6 +1092,8 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				hookFormatterIntrinsic(intr.Sym)
 				hookPlatformIntrinsic(intr.Sym)
 				hookSwtIntrinsic(intr.Sym)
+				hookJndiIntrinsic(intr.Sym)
+				hookRmiIntrinsic(intr.Sym)
 				if strings.HasPrefix(intr.Sym, "jc_reflect_") ||
 					strings.HasPrefix(intr.Sym, "jc_class_getAnnotation") ||
 					strings.HasPrefix(intr.Sym, "jc_class_getAnnotated") ||
@@ -1133,6 +1316,8 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						hookFormatterIntrinsic(intr.Sym)
 						hookPlatformIntrinsic(intr.Sym)
 						hookSwtIntrinsic(intr.Sym)
+						hookJndiIntrinsic(intr.Sym)
+						hookRmiIntrinsic(intr.Sym)
 						if strings.HasPrefix(intr.Sym, "jc_reflect_") {
 							w.reflection = true
 						}
