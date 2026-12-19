@@ -1887,13 +1887,14 @@ void jc_hs_HttpServer_stop(int64_t o, int32_t delay) {
   }
   s->stopped = 1;
   pthread_mutex_unlock(&s->mu);
+  /* Let the accept loop observe `stopped` and time out before closing the
+     listening socket. Closing the fd first races with poll() on macOS and can
+     leave the accept thread spinning on a closed descriptor, hanging stop(). */
   if (s->acceptStarted) {
-    jc_serversocket_close(s->serverSocket);
     pthread_join(s->acceptThread, NULL);
     s->acceptStarted = 0;
-  } else {
-    jc_serversocket_close(s->serverSocket);
   }
+  if (s->serverSocket != 0) jc_serversocket_close(s->serverSocket);
   s->serverSocket = 0;
   s->started = 0;
   if (delay > 0) {
