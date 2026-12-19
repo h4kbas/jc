@@ -237,3 +237,205 @@ func TestDynamicTieredSpecialization(t *testing.T) {
 		t.Fatalf("guard miss stats unexpected: %s", bonly.err)
 	}
 }
+
+const tierLoaderIfaceSrc = `public interface TierLdIface { int value(); }`
+
+const tierLoaderFallbackRecvSrc = `public class TierLdRecv implements TierLdIface {
+  public int value() { return 1; }
+}`
+
+const tierLoaderCustomRecvSrc = `public class TierLdRecv implements TierLdIface {
+  public int value() { return 111; }
+}`
+
+const tierLoaderCallerSrc = `public class TierLdCaller {
+  public int call(TierLdIface x) { return x.value(); }
+}`
+
+const tierLoaderMainSrc = `import java.io.*;
+import java.lang.management.*;
+import java.lang.ref.*;
+import java.lang.reflect.*;
+import java.nio.file.*;
+
+public class Main {
+  static class PathLoader extends ClassLoader {
+    final String dir;
+    PathLoader(String d) { super(null); dir = d; }
+    protected Class<?> findClass(String name) throws ClassNotFoundException {
+      try {
+        byte[] b = Files.readAllBytes(Paths.get(dir, name + ".class"));
+        return defineClass(name, b, 0, b.length);
+      } catch (IOException e) { throw new ClassNotFoundException(name); }
+    }
+  }
+  static Object kept;
+  static WeakReference[] refs;
+  static String workerOut = "";
+  static class Worker extends Thread {
+    final String dir;
+    Worker(String d) { dir = d; }
+    public void run() {
+      try {
+        PathLoader l = new PathLoader(dir);
+        workerOut = "sum=" + runHot(l, true);
+      } catch (Throwable t) {
+        t.printStackTrace();
+      }
+    }
+  }
+  static int runHot(PathLoader l, boolean saveRefs) throws Exception {
+    Class<?> iface = l.loadClass("TierLdIface");
+    Class<?> recv = l.loadClass("TierLdRecv");
+    Class<?> caller = l.loadClass("TierLdCaller");
+    Object r = recv.getDeclaredConstructor().newInstance();
+    Object c = caller.getDeclaredConstructor().newInstance();
+    Method call = caller.getMethod("call", iface);
+    int sum = 0;
+    for (int i = 0; i < 40; i++) sum += (Integer) call.invoke(c, r);
+    if (saveRefs) {
+      refs = new WeakReference[] {
+        new WeakReference<ClassLoader>(l),
+        new WeakReference<Class<?>>(caller),
+        new WeakReference<Class<?>>(recv),
+        new WeakReference<Object>(r),
+        new WeakReference<Object>(c),
+        new WeakReference<Method>(call)
+      };
+    }
+    return sum;
+  }
+  static boolean anyLive(WeakReference[] rr) {
+    for (int i = 0; i < rr.length; i++) if (rr[i].get() != null) return true;
+    return false;
+  }
+  public static void main(String[] args) throws Exception {
+    String mode = args[0], dir = args[1];
+    TierLdIface fb = new TierLdRecv();
+    System.out.println("fallback=" + fb.value());
+    if (mode.equals("track")) {
+      PathLoader l = new PathLoader(dir);
+      kept = l;
+      System.out.println("track=" + runHot(l, false));
+    } else if (mode.equals("reload")) {
+      PathLoader l = new PathLoader(dir);
+      kept = l;
+      System.out.println("reload=" + runHot(l, false));
+    } else {
+      ClassLoadingMXBean cl = ManagementFactory.getClassLoadingMXBean();
+      long before = cl.getUnloadedClassCount();
+      Worker w = new Worker(dir);
+      w.start();
+      w.join();
+      WeakReference[] rr = refs;
+      refs = null;
+      for (int i = 0; i < 60 && (anyLive(rr) || cl.getUnloadedClassCount() == before); i++) {
+        byte[] junk = new byte[4096];
+        junk[i & 255] = (byte) i;
+        System.gc();
+        System.runFinalization();
+      }
+      System.out.println("worker=" + workerOut);
+      System.out.println("released=" + !anyLive(rr));
+      System.out.println("counts=" + (cl.getUnloadedClassCount() > before));
+    }
+  }
+}`
+
+// TestDynamicTieredClassLoaderProfile verifies that per-loader dynamic classes
+// are persisted to the tier profile, that saved receivers resolve through the
+// hot method's defining loader before compiled-image fallback, and that
+// unloading the defining loader drops its profile entries.
+func TestDynamicTieredClassLoaderProfile(t *testing.T) {
+	need(t, "javac", "java")
+	jc := buildJC(t)
+	tmp := t.TempDir()
+	fallbackDir := filepath.Join(tmp, "fallback")
+	customDir := filepath.Join(tmp, "custom")
+	mainDir := filepath.Join(tmp, "main")
+	writeFileT(t, filepath.Join(tmp, "fallback-src", "TierLdIface.java"), tierLoaderIfaceSrc)
+	writeFileT(t, filepath.Join(tmp, "fallback-src", "TierLdRecv.java"), tierLoaderFallbackRecvSrc)
+	writeFileT(t, filepath.Join(tmp, "custom-src", "TierLdIface.java"), tierLoaderIfaceSrc)
+	writeFileT(t, filepath.Join(tmp, "custom-src", "TierLdRecv.java"), tierLoaderCustomRecvSrc)
+	writeFileT(t, filepath.Join(tmp, "custom-src", "TierLdCaller.java"), tierLoaderCallerSrc)
+	writeFileT(t, filepath.Join(tmp, "main-src", "Main.java"), tierLoaderMainSrc)
+	javac(t, "--release", "8", "-d", fallbackDir,
+		filepath.Join(tmp, "fallback-src", "TierLdIface.java"),
+		filepath.Join(tmp, "fallback-src", "TierLdRecv.java"))
+	javac(t, "--release", "8", "-d", customDir,
+		filepath.Join(tmp, "custom-src", "TierLdIface.java"),
+		filepath.Join(tmp, "custom-src", "TierLdRecv.java"),
+		filepath.Join(tmp, "custom-src", "TierLdCaller.java"))
+	javac(t, "--release", "8", "-cp", fallbackDir, "-d", mainDir,
+		filepath.Join(tmp, "main-src", "Main.java"))
+	bin := filepath.Join(tmp, "bin")
+	built := run(t, "", jc, "build", "-cp", fallbackDir, "-main", "Main", "-o", bin, mainDir)
+	if built.code != 0 {
+		t.Fatalf("jc build failed: %s\n%s", built.err, built.out)
+	}
+
+	prof := filepath.Join(tmp, "loader.profile")
+	track := runWithEnv(t, []string{
+		"JC_TIERED=1", "JC_TIER_THRESHOLD=4", "JC_TIER_STATS=1",
+		"JC_TIER_PROFILE_OUT=" + prof,
+	}, bin, "track", customDir)
+	if track.code != 0 || !strings.Contains(track.out, "fallback=1\n") ||
+		!strings.Contains(track.out, "track=4440\n") {
+		t.Fatalf("track run failed: %+v", track)
+	}
+	if strings.Contains(track.err, "recompiled=0") ||
+		strings.Contains(track.err, "specialized=0") ||
+		strings.Contains(track.err, "interpreted=0") {
+		t.Fatalf("track stats missing: %s", track.err)
+	}
+	profileData, err := os.ReadFile(prof)
+	if err != nil {
+		t.Fatalf("profile not written: %v", err)
+	}
+	profileText := string(profileData)
+	if !strings.Contains(profileText, "TierLdCaller call (LTierLdIface;)I") ||
+		!strings.Contains(profileText, "TierLdRecv") {
+		t.Fatalf("profile missing custom-loader class/receiver:\n%s", profileText)
+	}
+
+	reloadProf := filepath.Join(tmp, "reload.profile")
+	if err := os.WriteFile(reloadProf, profileData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reload := runWithEnv(t, []string{
+		"JC_TIERED=1", "JC_TIER_THRESHOLD=1", "JC_TIER_STATS=1",
+		"JC_TIER_PROFILE=" + reloadProf,
+		"JC_TIER_PROFILE_OUT=" + filepath.Join(tmp, "reload.out"),
+	}, bin, "reload", customDir)
+	if reload.code != 0 || !strings.Contains(reload.out, "fallback=1\n") ||
+		!strings.Contains(reload.out, "reload=4440\n") {
+		t.Fatalf("reload run failed: %+v", reload)
+	}
+	if strings.Contains(reload.err, "recompiled=0") ||
+		strings.Contains(reload.err, "specialized=0") {
+		t.Fatalf("saved receiver did not resolve through loader: %s", reload.err)
+	}
+
+	unloadProf := filepath.Join(tmp, "unload.profile")
+	unload := runWithEnv(t, []string{
+		"JC_TIERED=1", "JC_TIER_THRESHOLD=4", "JC_TIER_STATS=1",
+		"JC_TIER_PROFILE_OUT=" + unloadProf,
+	}, bin, "unload", customDir)
+	if unload.code != 0 || !strings.Contains(unload.out, "fallback=1\n") ||
+		!strings.Contains(unload.out, "worker=sum=4440\n") ||
+		!strings.Contains(unload.out, "released=true\n") ||
+		!strings.Contains(unload.out, "counts=true\n") {
+		t.Fatalf("unload run failed: %+v", unload)
+	}
+	unloadData, err := os.ReadFile(unloadProf)
+	if err != nil {
+		t.Fatalf("unload profile not written: %v", err)
+	}
+	if !strings.Contains(string(unloadData), "# jc-tier profile v1") {
+		t.Fatalf("unexpected unload profile:\n%s", unloadData)
+	}
+	if strings.Contains(string(unloadData), "TierLdCaller") ||
+		strings.Contains(string(unloadData), "TierLdRecv") {
+		t.Fatalf("unloaded loader entries remain in profile:\n%s", unloadData)
+	}
+}
