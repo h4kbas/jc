@@ -1216,12 +1216,12 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 		addInit(ci)
 		if mi, ok := ci.Methods["premain(Ljava/lang/String;Ljava/lang/instrument/Instrumentation;)V"]; ok &&
-			!mi.Static && mi.M != nil && mi.M.Code != nil {
+			mi.Static && mi.M != nil && mi.M.Code != nil {
 			agent.PremainSym = mi.Sym
 			agent.PremainUsesInstrumentation = true
 			add(mi)
 		} else if mi, ok := ci.Methods["premain(Ljava/lang/String;)V"]; ok &&
-			!mi.Static && mi.M != nil && mi.M.Code != nil {
+			mi.Static && mi.M != nil && mi.M.Code != nil {
 			agent.PremainSym = mi.Sym
 			agent.PremainUsesInstrumentation = false
 			add(mi)
