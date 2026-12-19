@@ -104,6 +104,15 @@ public class HttpClientHttp2 {
           writeFrame(out, 1, 0x04, 1, hb.toByteArray());
           byte[] body = (method + "|" + path + "|" + xtest).getBytes(StandardCharsets.UTF_8);
           writeFrame(out, 0, 0x01, 1, body);
+          // Half-close and drain briefly so the client receives the response
+          // instead of a TCP reset from closing with unread frames buffered.
+          out.flush();
+          s.shutdownOutput();
+          s.setSoTimeout(200);
+          try {
+            byte[] drain = new byte[256];
+            while (in.read(drain) >= 0) {}
+          } catch (Exception ignored) {}
           s.close();
         } catch (Exception e) {
           notes.add("server-error=" + e.getClass().getSimpleName());
