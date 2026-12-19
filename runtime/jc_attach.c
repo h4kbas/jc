@@ -1066,8 +1066,6 @@ int32_t jc_attach_dyn_invoke(const char *owner, const char *name, const char *de
       r = jc_attach_attach(args[0]);
     } else if (strcmp(name, "list") == 0 && mode == 0) {
       r = jc_attach_list();
-    } else if (strcmp(name, "providers") == 0 && mode == 0) {
-      r = jc_attach_providers();
     } else if (strcmp(name, "id") == 0) {
       r = jc_attach_vm_id(args[0]);
     } else if (strcmp(name, "displayName") == 0) {

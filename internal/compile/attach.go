@@ -30,7 +30,6 @@ func init() {
 				{"list", "()Ljava/util/List;"},
 				{"attach", "(Ljava/lang/String;)Lcom/sun/tools/attach/VirtualMachine;"},
 				{"attach", "(Lcom/sun/tools/attach/VirtualMachineDescriptor;)Lcom/sun/tools/attach/VirtualMachine;"},
-				{"providers", "()Ljava/util/List;"},
 				{"provider", "()Lcom/sun/tools/attach/spi/AttachProvider;"},
 				{"id", "()Ljava/lang/String;"},
 				{"displayName", "()Ljava/lang/String;"},
@@ -126,7 +125,6 @@ func init() {
 	stat(vm, "attach", "(Ljava/lang/String;)Lcom/sun/tools/attach/VirtualMachine;", "jc_attach_attach", "i64", "i64")
 	stat(vm, "attach", "(Lcom/sun/tools/attach/VirtualMachineDescriptor;)Lcom/sun/tools/attach/VirtualMachine;", "jc_attach_attach_desc", "i64", "i64")
 	stat(vm, "list", "()Ljava/util/List;", "jc_attach_list", "i64")
-	stat(vm, "providers", "()Ljava/util/List;", "jc_attach_providers", "i64")
 	inst(vm, "provider", "()Lcom/sun/tools/attach/spi/AttachProvider;", "jc_attach_vm_provider", "i64")
 	inst(vm, "id", "()Ljava/lang/String;", "jc_attach_vm_id", "i64")
 	inst(vm, "displayName", "()Ljava/lang/String;", "jc_attach_vm_displayName", "i64")

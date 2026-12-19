@@ -126,6 +126,7 @@ func TestAttachDiagnostics(t *testing.T) {
 	line := waitLine(t, cmd, "ready")
 
 	callerSrc := `import com.sun.tools.attach.*;
+import com.sun.tools.attach.spi.AttachProvider;
 import java.util.*;
 public class Caller {
   public static void main(String[] a) throws Exception {
@@ -133,7 +134,7 @@ public class Caller {
     List<VirtualMachineDescriptor> ds = VirtualMachine.list();
     boolean found = false;
     for (VirtualMachineDescriptor d : ds) if (d.id().equals(pid)) found = true;
-    System.out.println("listed=" + found + ":" + VirtualMachine.providers().size());
+    System.out.println("listed=" + found + ":" + AttachProvider.providers().size());
     VirtualMachine vm = VirtualMachine.attach(pid);
     System.out.println("id=" + vm.id() + ":true");
     System.out.println("props=" + (vm.getSystemProperties().getProperty("java.version") != null));
