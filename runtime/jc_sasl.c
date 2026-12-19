@@ -752,7 +752,7 @@ int32_t jc_krb_keytab_exists(int64_t o) {
   int64_t args[1] = {s->file}, res = 0, exc = 0;
   if (jc_java_call_caught(fn, 1, args, 1, &res, &exc) != 0 || res == 0) return 0;
   char *path = jc_utf8(res);
-  FILE *f = path ? fopen(path, "rb") : NULL;
+  FILE *f = path ? jc_sys_fopen(path, "rb") : NULL;
   if (!f) return 0;
   fclose(f);
   return 1;

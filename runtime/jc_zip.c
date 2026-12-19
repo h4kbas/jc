@@ -2282,7 +2282,7 @@ static jc_zipfile *zipfile_of(int64_t o) {
 }
 
 static uint8_t *read_file_bytes(const char *path, int32_t *outLen) {
-  FILE *f = fopen(path, "rb");
+  FILE *f = jc_sys_fopen(path, "rb");
   if (f == NULL) {
     jc_class *k = jc_class_for_name("java/io/FileNotFoundException");
     if (k == NULL) k = jc_class_for_name("java/io/IOException");
@@ -2439,7 +2439,7 @@ int32_t jc_zip_find_entry_prefix(int64_t pathStr, const char *prefix, int32_t sk
   if (pathStr == 0 || prefix == NULL || outName == NULL) return 0;
   char *path = zip_to_utf8(pathStr);
   if (path == NULL) return 0;
-  FILE *f = fopen(path, "rb");
+  FILE *f = jc_sys_fopen(path, "rb");
   if (f == NULL) return 0;
   fseek(f, 0, SEEK_END);
   long sz = ftell(f);
@@ -2649,7 +2649,7 @@ int32_t jc_zipfs_read_archive(const char *path, jc_zipfs_entry **outEntries,
                               int32_t *outCount) {
   *outEntries = NULL;
   *outCount = 0;
-  FILE *f = fopen(path, "rb");
+  FILE *f = jc_sys_fopen(path, "rb");
   if (f == NULL) return -1;
   if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return -1; }
   long n = ftell(f);
@@ -2791,7 +2791,7 @@ int32_t jc_zipfs_write_archive(const char *path, const jc_zipfs_entry *entries,
   put32(eocd + 12, cdSize);
   put32(eocd + 16, cdStart);
   zbuf_append(&b, eocd, sizeof eocd);
-  FILE *f = fopen(path, "wb");
+  FILE *f = jc_sys_fopen(path, "wb");
   if (f == NULL) return -1;
   size_t wrote = b.len > 0 ? fwrite(b.p, 1, b.len, f) : 0;
   int close_rc = fclose(f);

@@ -15,6 +15,10 @@
 #include <locale.h>
 #include <time.h>
 #include <wctype.h>
+#ifdef _WIN32
+#include <windows.h>
+#include <shellapi.h>
+#endif
 
 /* ---------------------------------------------------------------- classes */
 
@@ -562,6 +566,7 @@ void jc_init(void) {
   if (!setlocale(LC_CTYPE, "C.UTF-8") && !setlocale(LC_CTYPE, "C.utf8")) {
     setlocale(LC_CTYPE, "");
   }
+  jc_console_init();
   jc_net_init();
   jc_safepoint_init();
 #ifndef JC_NO_GC
@@ -3342,7 +3347,11 @@ void jc_writer_write_bytes(int64_t o, const uint8_t *p, int32_t n) {
 }
 
 void jc_writer_newLine(int64_t o) {
+#ifdef _WIN32
+  writer_write_utf16_obj(o, (const uint16_t *)u"\r\n", 2);
+#else
   writer_write_utf16_obj(o, (const uint16_t *)u"\n", 1);
+#endif
 }
 
 void jc_writer_append_seq(int64_t o, int64_t csq) {
@@ -4341,6 +4350,32 @@ int64_t jc_d2l(int64_t bits) {
 
 int64_t jc_make_args(int32_t argc, char **argv, jc_class *arr_cls) {
   int32_t n = argc > 0 ? argc - 1 : 0;
+#ifdef _WIN32
+  /* The CRT main() receives arguments in the ANSI code page; recover the
+     original UTF-16 command line so non-ASCII paths/args survive. */
+  int wargc = 0;
+  LPWSTR *wargv = CommandLineToArgvW(GetCommandLineW(), &wargc);
+  if (wargv != NULL && wargc > 0) {
+    n = wargc - 1;
+    jc_array *wa = (jc_array *)jc_newarray(arr_cls, n, 8);
+    int64_t *wslots = (int64_t *)wa->data;
+    for (int32_t i = 0; i < n; i++) {
+      const uint16_t *w = (const uint16_t *)wargv[i + 1];
+      size_t wl = 0;
+      while (w[wl] != 0) wl++;
+      char *u = jc_utf16_to_utf8_dup(w, wl);
+      if (u == NULL) {
+        wslots[i] = jc_string_from_utf8(argv != NULL && i + 1 < argc ? argv[i + 1] : "", 0);
+      } else {
+        wslots[i] = jc_string_from_utf8(u, (int32_t)strlen(u));
+        free(u);
+      }
+    }
+    LocalFree(wargv);
+    return (int64_t)(intptr_t)wa;
+  }
+  if (wargv != NULL) LocalFree(wargv);
+#endif
   jc_array *a = (jc_array *)jc_newarray(arr_cls, n, 8);
   int64_t *slots = (int64_t *)a->data;
   for (int32_t i = 0; i < n; i++) {
@@ -4462,15 +4497,15 @@ void jc_print_obj(int64_t o) {
   jc_print_str(s);
 }
 
-void jc_println_nl(void) { fputc('\n', stdout); }
-void jc_println_str(int64_t s) { jc_print_str(s); fputc('\n', stdout); }
-void jc_println_int(int32_t v) { printf("%d\n", v); }
-void jc_println_long(int64_t v) { printf("%lld\n", (long long)v); }
-void jc_println_char(int32_t c) { jc_print_char(c); fputc('\n', stdout); }
-void jc_println_bool(int32_t v) { fputs(v ? "true" : "false", stdout); fputc('\n', stdout); }
-void jc_println_float(int64_t b) { jc_print_float(b); fputc('\n', stdout); }
-void jc_println_double(int64_t b) { jc_print_double(b); fputc('\n', stdout); }
-void jc_println_obj(int64_t o) { jc_print_obj(o); fputc('\n', stdout); }
+void jc_println_nl(void) { fputs(JC_LINE_SEP, stdout); }
+void jc_println_str(int64_t s) { jc_print_str(s); fputs(JC_LINE_SEP, stdout); }
+void jc_println_int(int32_t v) { printf("%d", v); fputs(JC_LINE_SEP, stdout); }
+void jc_println_long(int64_t v) { printf("%lld", (long long)v); fputs(JC_LINE_SEP, stdout); }
+void jc_println_char(int32_t c) { jc_print_char(c); fputs(JC_LINE_SEP, stdout); }
+void jc_println_bool(int32_t v) { fputs(v ? "true" : "false", stdout); fputs(JC_LINE_SEP, stdout); }
+void jc_println_float(int64_t b) { jc_print_float(b); fputs(JC_LINE_SEP, stdout); }
+void jc_println_double(int64_t b) { jc_print_double(b); fputs(JC_LINE_SEP, stdout); }
+void jc_println_obj(int64_t o) { jc_print_obj(o); fputs(JC_LINE_SEP, stdout); }
 void jc_print_flush(void) {
   fflush(stdout);
   fflush(stderr);

@@ -662,7 +662,7 @@ static int prefs_path_exists(prefs_node *start, const char *path) {
 
 static int prefs_load_file(prefs_node *n, int replace) {
   char *file = prefs_node_file(n);
-  FILE *f = fopen(file, "rb");
+  FILE *f = jc_sys_fopen(file, "rb");
   if (!f) return 0;
   fseek(f, 0, SEEK_END);
   long sz = ftell(f);
@@ -711,7 +711,7 @@ static int prefs_write_file(prefs_node *n) {
   char *tmp = (char *)GC_MALLOC(fl + 5);
   memcpy(tmp, file, fl);
   memcpy(tmp + fl, ".tmp", 5);
-  FILE *f = fopen(tmp, "wb");
+  FILE *f = jc_sys_fopen(tmp, "wb");
   if (!f) return -1;
   size_t wr = b.len ? fwrite(b.p, 1, b.len, f) : 0;
   int ok = (wr == b.len) && (fflush(f) == 0);

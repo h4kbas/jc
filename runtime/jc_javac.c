@@ -659,7 +659,7 @@ static void temp_dir_create(char *out, size_t cap) {
 static char *read_file_all(const char *path, size_t *out_len) {
   if (out_len) *out_len = 0;
   if (!path) return NULL;
-  FILE *f = fopen(path, "rb");
+  FILE *f = jc_sys_fopen(path, "rb");
   if (!f) return NULL;
   if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return NULL; }
   long sz = ftell(f);
@@ -684,7 +684,7 @@ static int write_file_all(const char *path, const char *data, size_t len) {
       break;
     }
   }
-  FILE *f = fopen(path, "wb");
+  FILE *f = jc_sys_fopen(path, "wb");
   if (!f) return -1;
   if (len > 0) fwrite(data, 1, len, f);
   fclose(f);

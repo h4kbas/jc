@@ -895,7 +895,7 @@ static void read_file_all(const char *path, char **out, int *outlen) {
   if (!path) throw_iae("null path");
   while (strncmp(path, "file://", 7) == 0) path += 7;
   if (strncmp(path, "file:", 5) == 0) path += 5;
-  FILE *f = fopen(path, "rb");
+  FILE *f = jc_sys_fopen(path, "rb");
   if (!f) xml_throw("java/io/FileNotFoundException", path);
   fseek(f, 0, SEEK_END);
   long sz = ftell(f);
@@ -949,7 +949,7 @@ static void parse_from_isrc(int64_t isrc, const char *literal, int llen, char **
 static void write_path_all(const char *path, const char *data, int len) {
   while (strncmp(path, "file://", 7) == 0) path += 7;
   if (strncmp(path, "file:", 5) == 0) path += 5;
-  FILE *f = fopen(path, "wb");
+  FILE *f = jc_sys_fopen(path, "wb");
   if (!f) xml_throw("java/io/FileNotFoundException", path);
   if (len > 0) fwrite(data, 1, (size_t)len, f);
   fclose(f);

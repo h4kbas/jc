@@ -1573,7 +1573,7 @@ static int32_t jc_p_read_ppid(int32_t pid) {
 #elif !defined(_WIN32)
   char path[64];
   snprintf(path, sizeof path, "/proc/%d/stat", pid);
-  FILE *f = fopen(path, "rb");
+  FILE *f = jc_sys_fopen(path, "rb");
   if (f == NULL) return 0;
   char buf[4096];
   size_t n = fread(buf, 1, sizeof buf - 1, f);
@@ -1610,7 +1610,7 @@ static int32_t jc_p_read_stat(int32_t pid, int32_t *ppid_out, int64_t *start_tic
 #elif !defined(_WIN32)
   char path[64];
   snprintf(path, sizeof path, "/proc/%d/stat", pid);
-  FILE *f = fopen(path, "rb");
+  FILE *f = jc_sys_fopen(path, "rb");
   if (f == NULL) return 0;
   char buf[4096];
   size_t n = fread(buf, 1, sizeof buf - 1, f);
@@ -1647,7 +1647,7 @@ static int32_t jc_p_read_stat(int32_t pid, int32_t *ppid_out, int64_t *start_tic
 
 static int64_t jc_p_boot_time_sec(void) {
 #ifndef _WIN32
-  FILE *f = fopen("/proc/stat", "rb");
+  FILE *f = jc_sys_fopen("/proc/stat", "rb");
   if (f != NULL) {
     char line[256];
     while (fgets(line, sizeof line, f) != NULL) {
@@ -1706,7 +1706,7 @@ static int32_t jc_p_read_cmdline(int32_t pid, char ***argv_out, int32_t *argc_ou
 #elif !defined(_WIN32)
   char path[64];
   snprintf(path, sizeof path, "/proc/%d/cmdline", pid);
-  FILE *f = fopen(path, "rb");
+  FILE *f = jc_sys_fopen(path, "rb");
   if (f == NULL) return 0;
   char *buf = (char *)malloc(65536);
   size_t n = fread(buf, 1, 65535, f);
@@ -1762,7 +1762,7 @@ static int64_t jc_p_read_user(int32_t pid) {
 #elif !defined(_WIN32)
   char path[64];
   snprintf(path, sizeof path, "/proc/%d/status", pid);
-  FILE *f = fopen(path, "rb");
+  FILE *f = jc_sys_fopen(path, "rb");
   if (f != NULL) {
     char line[512];
     while (fgets(line, sizeof line, f) != NULL) {

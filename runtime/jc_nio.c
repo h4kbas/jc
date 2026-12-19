@@ -556,8 +556,8 @@ void jc_raf_init(int64_t o, int64_t path, int64_t mode) {
   int32_t rw = m != NULL && (strcmp(m, "rw") == 0 || strcmp(m, "rws") == 0 ||
                              strcmp(m, "rwd") == 0);
   if (rw) fm = "r+b";
-  FILE *fp = fopen(p, fm);
-  if (fp == NULL && rw) fp = fopen(p, "w+b");
+  FILE *fp = jc_sys_fopen(p, fm);
+  if (fp == NULL && rw) fp = jc_sys_fopen(p, "w+b");
   if (fp == NULL) {
     jc_class *k = jc_class_for_name("java/io/FileNotFoundException");
     jc_throw_class(k, p);
@@ -734,12 +734,12 @@ int64_t jc_fc_open(int64_t pathObj, int64_t opts, int64_t attrs) {
   else if (writable && app) mode = "a+b";
   else if (writable) mode = "r+b";
   else mode = "rb";
-  FILE *fp = fopen(path, mode);
+  FILE *fp = jc_sys_fopen(path, mode);
   if (fp == NULL && !writable && create && !exists) {
-    FILE *nf = fopen(path, "w+b");
+    FILE *nf = jc_sys_fopen(path, "w+b");
     if (nf != NULL) {
       fclose(nf);
-      fp = fopen(path, "rb");
+      fp = jc_sys_fopen(path, "rb");
     }
   }
   if (fp == NULL) {
