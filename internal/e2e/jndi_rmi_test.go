@@ -1,10 +1,6 @@
 package e2e
 
-import (
-	"net"
-	"strconv"
-	"testing"
-)
+import "testing"
 
 // TestJndiNamesReferencesAndProviders differentially checks JNDI names,
 // references, attributes and URL-provider contexts against HotSpot.
@@ -65,19 +61,6 @@ public class Main {
   }
 }`
 	buildAndCompare(t, jc, nil, "", "Main", t.TempDir(), src, nil, nil, "")
-}
-
-func freeTCPPort(t *testing.T) string {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Skipf("cannot reserve local port: %v", err)
-	}
-	port := l.Addr().(*net.TCPAddr).Port
-	if err := l.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return strconv.Itoa(port)
 }
 
 // TestJndiRmiProviderAndTransport differentially checks the RMI registry,
