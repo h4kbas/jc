@@ -58,6 +58,16 @@ func main() {
 			fmt.Fprintln(os.Stderr, "jc:", err)
 			os.Exit(1)
 		}
+	case "jcmd":
+		os.Exit(runJcmd(os.Args[2:]))
+	case "jmap":
+		os.Exit(runJmap(os.Args[2:]))
+	case "jstack":
+		os.Exit(runJstack(os.Args[2:]))
+	case "jstat":
+		os.Exit(runJstat(os.Args[2:]))
+	case "jps":
+		os.Exit(runJps(os.Args[2:]))
 	case "runtime":
 		if err := buildRuntime(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "jc:", err)
@@ -84,6 +94,11 @@ usage:
   jc check [flags] <input>
   jc bundle [flags] <app.jar>
   jc runtime [flags] [triple]
+  jc jcmd [-l] <pid> [command [arguments]]
+  jc jmap [-histo[:live]|-heap] <pid>
+  jc jstack [-l] <pid>
+  jc jstat [-class|-gc|-gcutil|-compiler] <pid>
+  jc jps [-l]
   jc targets
   jc version
 

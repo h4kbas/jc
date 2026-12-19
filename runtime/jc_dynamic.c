@@ -1674,6 +1674,10 @@ static int64_t dyn_builtin_call(const char *owner, const char *name, const char 
   bc.caller_cls = caller;
   bc.owner_cls = jc_class_for_name(owner);
   int64_t out = 0;
+  if (jc_attach_dyn_invoke(owner, name, desc, mode, args, argc, &out)) {
+    *found = 1;
+    return out;
+  }
   if (!jc_dyn_builtin_invoke(owner, name, desc, mode, &bc, &out)) return 0;
   *found = 1;
   return out;

@@ -2630,6 +2630,33 @@ int64_t jc_system_getProperties(void) {
   return p;
 }
 
+int32_t jc_system_property_snapshot(int32_t index, int64_t *key, int64_t *value) {
+  static const char *keys[] = {
+      "line.separator", "file.separator", "path.separator", "java.version",
+      "java.vendor", "java.class.version", "java.vm.name", "java.vm.version",
+      "java.vm.vendor", "java.vm.info", "java.specification.version",
+      "sun.arch.data.model", "jc.reference.strategy", "jc.reference.compressed",
+      "jc.reference.handles", "jc.heap.max", "jc.heap.initial", "os.name", "os.arch", "user.dir",
+      "user.home", "user.name", "java.io.tmpdir", "file.encoding",
+      "java.awt.headless", "java.library.path"};
+  int32_t nk = (int32_t)(sizeof(keys) / sizeof(keys[0]));
+  if (index < nk) {
+    int64_t k = str_cstr(keys[index]);
+    int64_t v = jc_system_getProperty(k);
+    if (v == 0) return 0;
+    if (key != NULL) *key = k;
+    if (value != NULL) *value = v;
+    return 1;
+  }
+  index -= nk;
+  if (index >= 0 && index < g_sys_prop_count) {
+    if (key != NULL) *key = g_sys_props[index].key;
+    if (value != NULL) *value = g_sys_props[index].value;
+    return 1;
+  }
+  return 0;
+}
+
 int64_t jc_format(int64_t fmt, int64_t args) {
   return jc_fmt_to_string(jc_locale_getDefault(), fmt, args);
 }

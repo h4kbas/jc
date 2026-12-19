@@ -1687,6 +1687,16 @@ void jc_thread_dispatch_uncaught(int64_t thread_obj, int64_t exc);
 void jc_thread_shutdown(void);
 int32_t jc_thread_wait_readable(int64_t fd);
 int64_t jc_mgmt_current_thread_id(void);
+typedef struct jc_thread_snapshot {
+  uintptr_t tid;
+  int64_t id;
+  char name[128];
+  int32_t state;
+  int32_t daemon;
+  int32_t priority;
+  int32_t _pad;
+} jc_thread_snapshot;
+int32_t jc_thread_snapshot_all(jc_thread_snapshot *out, int32_t max);
 int32_t jc_mgmt_thread_count(void);
 int32_t jc_mgmt_daemon_thread_count(void);
 int64_t jc_mgmt_total_started_threads(void);
@@ -3519,6 +3529,7 @@ int64_t jc_classloader_defineClass_pd(int64_t loader, int64_t name, int64_t byte
 int64_t jc_classloader_defineClass_jni(int64_t loader, const char *name,
                                        const uint8_t *buf, int32_t len, int64_t *exc);
 void jc_classloader_append_search_path(int64_t loader, const char *path);
+void jc_classloader_append_raw_path(int64_t loader, const char *path);
 int64_t jc_classloader_try_load(int64_t loader, int64_t name);
 int32_t jc_classloader_collect_runtime_classes(jc_class **out, int32_t max);
 int64_t jc_classloader_getResource(int64_t loader, int64_t name);
@@ -4605,6 +4616,7 @@ int64_t jc_system_getProperty(int64_t key);
 int64_t jc_system_setProperty(int64_t key, int64_t value);
 int64_t jc_system_clearProperty(int64_t key);
 int64_t jc_system_getProperties(void);
+int32_t jc_system_property_snapshot(int32_t index, int64_t *key, int64_t *value);
 int64_t jc_system_getenv(int64_t key);
 
 /* java.lang.ref reference types and ReferenceQueue */
@@ -6224,6 +6236,68 @@ typedef struct jc_debug_class_entry {
 void jc_register_debug_info(const jc_debug_class_entry *classes, int32_t class_count,
                             const jc_debug_method_entry *methods, int32_t method_count);
 const char *jc_debug_source_file(jc_class *k);
+/* Instrumentation runtime helpers (runtime/jc_instrument.c). */
+int64_t jc_instrument_create(void);
+void jc_instrument_add_transformer(int64_t self, int64_t transformer, int32_t can_retransform);
+void jc_instrument_add_transformer1(int64_t self, int64_t transformer);
+int32_t jc_instrument_remove_transformer(int64_t self, int64_t transformer);
+int32_t jc_instrument_is_retransform_supported(int64_t self);
+void jc_instrument_retransform_classes(int64_t self, int64_t classes);
+int32_t jc_instrument_is_redefine_supported(int64_t self);
+void jc_instrument_redefine_classes(int64_t self, int64_t defs);
+int32_t jc_instrument_is_modifiable_class(int64_t self, int64_t cls);
+int64_t jc_instrument_get_all_loaded_classes(int64_t self);
+int64_t jc_instrument_get_initiated_classes(int64_t self, int64_t loader);
+int64_t jc_instrument_get_object_size(int64_t self, int64_t obj);
+
+/* Attach API, diagnostics, thread dumps and heap histogram. */
+void jc_frames_register_current(void);
+jc_frame *jc_frames_head_for(uintptr_t tid);
+char *jc_diag_thread_dump(void);
+char *jc_diag_heap_histogram(void);
+char *jc_diag_heap_info(void);
+char *jc_diag_vm_stats(void);
+char *jc_diag_command(const char *cmd, const char *args, int32_t *status);
+void jc_attach_init(int32_t argc, char **argv, const char *main_name);
+void jc_attach_cleanup(void);
+int64_t jc_attach_provider(void);
+int64_t jc_attach_providers(void);
+int64_t jc_attach_list(void);
+int64_t jc_attach_attach(int64_t id);
+int64_t jc_attach_attach_desc(int64_t desc);
+int64_t jc_attach_vm_id(int64_t self);
+int64_t jc_attach_vm_displayName(int64_t self);
+int64_t jc_attach_vm_provider(int64_t self);
+int64_t jc_attach_vm_toString(int64_t self);
+int32_t jc_attach_vm_equals(int64_t self, int64_t other);
+int32_t jc_attach_vm_hashCode(int64_t self);
+void jc_attach_vm_detach(int64_t self);
+void jc_attach_vm_loadAgent(int64_t self, int64_t path, int64_t opts);
+void jc_attach_vm_loadAgentLibrary(int64_t self, int64_t lib, int64_t opts);
+void jc_attach_vm_loadAgentPath(int64_t self, int64_t lib, int64_t opts);
+int64_t jc_attach_vm_getSystemProperties(int64_t self);
+int64_t jc_attach_vm_getAgentProperties(int64_t self);
+int64_t jc_attach_vm_startLocalManagementAgent(int64_t self);
+void jc_attach_vm_startManagementAgent(int64_t self, int64_t props);
+int64_t jc_attach_desc_provider(int64_t self);
+int64_t jc_attach_desc_id(int64_t self);
+int64_t jc_attach_desc_displayName(int64_t self);
+int64_t jc_attach_desc_toString(int64_t self);
+int32_t jc_attach_desc_equals(int64_t self, int64_t other);
+int32_t jc_attach_desc_hashCode(int64_t self);
+void jc_attach_desc_init(int64_t self, int64_t provider, int64_t id, int64_t display);
+void jc_attach_desc_init2(int64_t self, int64_t provider, int64_t id);
+int64_t jc_attach_provider_name(int64_t self);
+int64_t jc_attach_provider_type(int64_t self);
+int64_t jc_attach_provider_attach(int64_t self, int64_t id);
+int64_t jc_attach_provider_list(int64_t self);
+void jc_attach_ex_init(int64_t self, int64_t msg);
+void jc_attach_agentinit_init(int64_t self, int64_t msg, int32_t ret);
+int32_t jc_attach_agentinit_returnValue(int64_t self);
+int32_t jc_attach_dyn_invoke(const char *owner, const char *name, const char *desc,
+                             int32_t mode, const int64_t *args, int32_t argc,
+                             int64_t *out);
+
 /* JVMTI, JDWP and JDI debug support. */
 int32_t jc_jvmti_active(void);
 int32_t jc_jvmti_has_class_hook(void);

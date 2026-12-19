@@ -230,12 +230,13 @@
     },
     {
       "name": "jdk.attach",
-      "status": "missing",
+      "status": "partial",
       "app": "testdata/modules/jdk.attach/Main.java",
       "tests": [
-        "TestModuleParity"
+        "TestModuleParity",
+        "TestAttachDiagnostics"
       ],
-      "notes": "Attach API is declared only; no native attach provider."
+      "notes": "Native Attach API client/provider, local attach listener, Java/native agent loading and diagnostics (jcmd/jmap/jstack/jstat)."
     },
     {
       "name": "jdk.charsets",

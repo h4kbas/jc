@@ -86,7 +86,7 @@ func lowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module, opts
 	l.b = entry
 	l.localsP = entry.Alloca(l.localsType, "locals")
 	l.stackP = entry.Alloca(l.stackType, "stack")
-	if l.hasHandlers || l.w.Traces {
+	if l.hasHandlers || l.w.Traces || l.w.Frames {
 		l.frameP = entry.Alloca("ptr", "frame")
 	}
 	if len(stackSites) > 0 || len(plan.callSites) > 0 {
@@ -156,14 +156,26 @@ func lowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module, opts
 		l.syncMon = mon
 	}
 
-	if l.hasHandlers || l.w.Traces {
+	if l.hasHandlers || l.w.Traces || l.w.Frames {
 		f := l.b.Call("ptr", "@jc_frame_push")
 		l.b.Store("ptr", f, l.frameP)
-		if l.w.Traces {
+		if l.w.Traces || l.w.Frames {
 			l.b.CallVoid("@jc_frame_meta", llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", w.RawID(ci.Name))},
 				llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", w.RawID(m.Name))})
 			if ci.CF.SourceFile != "" {
 				l.b.CallVoid("@jc_frame_source", llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", w.RawID(ci.CF.SourceFile))})
+			}
+			if l.w.Frames && !l.w.Traces {
+				firstLine := 0
+				for _, ln := range m.Code.LineNumberTable(cf.Pool) {
+					if firstLine == 0 || int(ln) < firstLine {
+						firstLine = int(ln)
+					}
+				}
+				if firstLine > 0 {
+					l.b.CallVoid("@jc_set_pc_line", llvm.Arg{Type: "i32", Val: "0"},
+						llvm.Arg{Type: "i32", Val: fmt.Sprint(firstLine)})
+				}
 			}
 		}
 		if l.hasHandlers {
@@ -1220,7 +1232,7 @@ func (l *lowerer) releaseLock() {
 }
 
 func (l *lowerer) framePop() {
-	if l.hasHandlers || l.w.Traces {
+	if l.hasHandlers || l.w.Traces || l.w.Frames {
 		l.b.CallVoid("@jc_frame_pop")
 	}
 }
@@ -1870,7 +1882,7 @@ func (l *lowerer) emitHandlerDispatch() error {
 		l.storeVal(l.stackPtr(0), exc)
 		f := take.Call("ptr", "@jc_frame_push")
 		take.Store("ptr", f, l.frameP)
-		if l.w.Traces {
+		if l.w.Traces || l.w.Frames {
 			take.CallVoid("@jc_frame_meta", llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", l.w.RawID(l.ci.Name))},
 				llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", l.w.RawID(l.mi.Name))})
 			if l.ci.CF != nil && l.ci.CF.SourceFile != "" {
