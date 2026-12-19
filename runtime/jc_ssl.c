@@ -1904,8 +1904,12 @@ int64_t jc_ssl_socket_getOutputStream(int64_t o) {
 void jc_ssl_socket_close(int64_t o) {
   if (!o) return;
   JcTls *t = *(JcTls **)((char *)(intptr_t)o + 16);
-  if (t) jc_tls_close(t);
-  jc_socket_close_raw(o);
+  if (t) {
+    jc_tls_close(t);
+    jc_socket_disarm_fd(o);
+  } else {
+    jc_socket_close_raw(o);
+  }
   *(JcTls **)((char *)(intptr_t)o + 16) = NULL;
 }
 
@@ -1999,6 +2003,19 @@ void jc_sslsocket_setSSLParameters(int64_t o, int64_t p) {
   JcTls *t = ssl_socket_tls(o);
   if (t) ssl_socket_apply_params(t, params_of(p));
 }
+void jc_ssl_server_configure(int64_t o, int64_t ctxObj, int64_t p) {
+  JcTls *t = ssl_socket_tls(o);
+  if (!t) return;
+  t->ctx = ctx_of(ctxObj);
+  t->server = 1;
+  t->params = params_clone(params_of(p));
+  if (!t->activated) {
+    t->eng = NULL;
+    tls_init_server(t, t->ctx);
+  }
+}
+
+
 void jc_sslsocket_addHandshakeCompletedListener(int64_t o, int64_t l) { (void)o; (void)l; }
 void jc_sslsocket_removeHandshakeCompletedListener(int64_t o, int64_t l) { (void)o; (void)l; }
 
@@ -2120,6 +2137,20 @@ int64_t jc_sslssf_createServerSocket_port_backlog(int64_t o, int32_t port, int32
 }
 int64_t jc_sslssf_createServerSocket_port_backlog_addr(int64_t o, int32_t port, int32_t backlog, int64_t inet) {
   return new_ssl_server_socket(o, 0, port, backlog, inet);
+}
+
+int64_t jc_ssl_wrap_accepted_server(int64_t ctxObj, int64_t rawSockObj) {
+  ctx_require_init(ctx_of(ctxObj));
+  if (!rawSockObj) jc_throw_null();
+  jc_object *s = (jc_object *)jc_alloc(jc_class_for_name("javax/net/ssl/SSLSocket"));
+  void *state = jc_socket_state_of(rawSockObj);
+  *(void **)((char *)s + 8) = state;
+  JcTls *t = tls_alloc();
+  t->fd = jc_socket_fd_of(rawSockObj);
+  t->params = params_defaults();
+  tls_init_server(t, ctx_of(ctxObj));
+  ssl_socket_attach((int64_t)(intptr_t)s, t);
+  return (int64_t)(intptr_t)s;
 }
 
 int64_t jc_ssl_serversocket_accept(int64_t o) {

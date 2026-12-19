@@ -601,6 +601,21 @@ Runtime classes:
   `https.*` properties), `usingProxy`,
   `InetAddress.getByName`/`getLocalHost`/`getHostAddress`/
   `isLoopbackAddress`, `Socket(InetAddress,int)`
+- Server-side HTTP via `com.sun.net.httpserver`: `HttpServer`/`HttpsServer`
+  (`create` with optional context path/handler/filters, `bind`, `start`, `stop`,
+  `getAddress`, `setExecutor`/`getExecutor` with real executor dispatch,
+  contexts with handlers and filters), `HttpContext`
+  (`getPath`, `getHandler`/`setHandler`, `getAttributes`, `getServer`,
+  `getFilters`, `setAuthenticator`/`getAuthenticator`), `HttpExchange`
+  (request/response `Headers`, method, URI, request/response body streams,
+  `sendResponseHeaders`, `getResponseCode`, attributes, remote/local addresses,
+  `close`), `Headers` as a case-insensitive `Map`, `Filter`/`Filter.Chain`,
+  `Authenticator` results and `BasicAuthenticator` plus `HttpPrincipal`;
+  `HttpsServer` performs real TLS through `SSLContext` and honors
+  `HttpsConfigurator`/`HttpsParameters` (`setSSLParameters`, protocols, cipher
+  suites, client-auth flags); fixed-length and chunked responses, request bodies,
+  Basic auth over loopback, plus Netty-style NIO echo and servlet-style samples
+  (`NettyEcho`, `ServletStyle`).
 - Full `java.net` surface: `java.net.URI` (all constructors, component
   getters/raw and decoded forms, `normalize`, `resolve`, `relativize`,
   `parseServerAuthority`, `toURL`, `toASCIIString`, `equals`/`hashCode`/

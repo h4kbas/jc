@@ -581,6 +581,27 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 	}
 
+	hookHttpServerIntrinsic := func(sym string) {
+		if !strings.HasPrefix(sym, "jc_hs_") {
+			return
+		}
+		for _, sig := range [][2]string{
+			{"handle", "(Lcom/sun/net/httpserver/HttpExchange;)V"},
+			{"doFilter", "(Lcom/sun/net/httpserver/HttpExchange;Lcom/sun/net/httpserver/Filter$Chain;)V"},
+			{"description", "()Ljava/lang/String;"},
+			{"configure", "(Lcom/sun/net/httpserver/HttpsParameters;)V"},
+			{"checkCredentials", "(Ljava/lang/String;Ljava/lang/String;)Z"},
+			{"authenticate", "(Lcom/sun/net/httpserver/HttpExchange;)Lcom/sun/net/httpserver/Authenticator$Result;"},
+		} {
+			addImpls(sig[0], sig[1])
+		}
+		addImpls("execute", "(Ljava/lang/Runnable;)V")
+		addImpls("run", "()V")
+		w.mustClass("java/util/concurrent/Executor")
+		w.mustClass("java/lang/Runnable")
+		w.mustClass("jc/Task")
+	}
+
 	hookPlatformIntrinsic := func(sym string) {
 		if strings.HasPrefix(sym, "jc_jtimer_") || strings.HasPrefix(sym, "jc_timertask_") {
 			w.reflection = true
@@ -1095,6 +1116,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				hookSwtIntrinsic(intr.Sym)
 				hookJndiIntrinsic(intr.Sym)
 				hookRmiIntrinsic(intr.Sym)
+				hookHttpServerIntrinsic(intr.Sym)
 				if strings.HasPrefix(intr.Sym, "jc_reflect_") ||
 					strings.HasPrefix(intr.Sym, "jc_class_getAnnotation") ||
 					strings.HasPrefix(intr.Sym, "jc_class_getAnnotated") ||
@@ -1319,6 +1341,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						hookSwtIntrinsic(intr.Sym)
 						hookJndiIntrinsic(intr.Sym)
 						hookRmiIntrinsic(intr.Sym)
+						hookHttpServerIntrinsic(intr.Sym)
 						if strings.HasPrefix(intr.Sym, "jc_reflect_") {
 							w.reflection = true
 						}
