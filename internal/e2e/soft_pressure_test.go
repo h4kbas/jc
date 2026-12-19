@@ -19,6 +19,7 @@ func TestSoftReferencePressureStrongReachable(t *testing.T) {
 	if err := os.WriteFile(src, []byte(`import java.lang.ref.*;
 
 public class SoftPressure {
+    static volatile Object sink;
     static SoftReference<byte[]> makeSoftOnly() {
         byte[] o = new byte[512 * 1024];
         return new SoftReference<>(o);
@@ -41,19 +42,25 @@ public class SoftPressure {
         // Retain allocations so live data drives the heap past the soft
         // pressure threshold even if the collector reclaims short-lived
         // temporaries eagerly (as it can on macOS). 20 * 2 MiB stays well
-        // below the 64 MiB heap cap while exceeding half of it.
+        // below the 64 MiB heap cap while exceeding half of it. Keep the
+        // array reachable through a static root, and do not call only.get()
+        // until after the pressure sweep so a conservative stack scan cannot
+        // retain the softly reachable referent from an earlier get() return.
         byte[][] retained = new byte[20][];
-        for (int i = 0; i < retained.length && only.get() != null; i++) {
+        for (int i = 0; i < retained.length; i++) {
             byte[] tmp = new byte[2 * 1024 * 1024];
             tmp[0] = (byte) i;
             retained[i] = tmp;
         }
+        sink = retained;
         for (int j = 0; j < 20; j++) {
             byte[] tmp = new byte[2 * 1024 * 1024];
             tmp[0] = (byte) j;
         }
         System.out.println("onlyCleared=" + (only.get() == null) +
-                           " strongAlive=" + (sr.get() == strong));
+                           " strongAlive=" + (sr.get() == strong) +
+                           " kept=" + ((byte[][]) sink).length);
+        sink = null;
     }
 }`), 0o644); err != nil {
 		t.Fatal(err)
@@ -76,7 +83,7 @@ public class SoftPressure {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("jc run failed: %v\nstderr: %s\nstdout: %s", err, errb.String(), out.String())
 	}
-	const want = "onlyCleared=true strongAlive=true\n"
+	const want = "onlyCleared=true strongAlive=true kept=20\n"
 	if out.String() != want {
 		t.Fatalf("stdout mismatch\n--- got ---\n%s--- want ---\n%s--- stderr ---\n%s",
 			out.String(), want, errb.String())
