@@ -1418,12 +1418,10 @@ int32_t jc_instanceof(int64_t obj, jc_class *k) {
   if (c == k) return 1;
   if (k->kind == JC_KIND_ARRAY || c->kind == JC_KIND_ARRAY)
     return class_is_assignable(k, c);
-  int32_t iface_target = ((k->flags & 2) != 0) || ((k->access_flags & 0x0200) != 0);
   for (jc_class *cur = c; cur; cur = cur->super) {
     if (cur == k) return 1;
-    if (iface_target && cur->iface_count > 0 && iface_is(cur, k)) return 1;
+    if (iface_is(cur, k)) return 1;
   }
-  if (!iface_target) return 0;
   return builtin_implements(c, k);
 }
 
