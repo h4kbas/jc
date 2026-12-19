@@ -12,14 +12,15 @@ import (
 // ordinary static method in the compiled world (rather than one of the
 // specialised factory bootstraps lowered directly by the compiler).
 type genericIndySite struct {
-	Owner    string
-	BsmName  string
-	BsmDesc  string
-	SiteName string
-	SiteDesc string
-	SiteSig  classfile.MethodSig
-	BsmSig   classfile.MethodSig
-	Args     []uint16
+	Owner      string
+	BsmName    string
+	BsmDesc    string
+	SiteName   string
+	SiteDesc   string
+	SiteSig    classfile.MethodSig
+	BsmSig     classfile.MethodSig
+	BsmVarargs bool
+	Args       []uint16
 }
 
 // parseGenericIndySite decodes an invokedynamic entry and validates its basic
@@ -53,18 +54,6 @@ func parseGenericIndySite(cf *classfile.Class, idx uint16) (*genericIndySite, er
 		return nil, fmt.Errorf("invokedynamic %s%s: bootstrap %s.%s%s has fewer than three leading parameters",
 			siteName, siteDesc, owner, bsmName, bsmDesc)
 	}
-	fixed := len(bsmSig.Params) - 3
-	last := bsmSig.Params[len(bsmSig.Params)-1]
-	lastArray := last.Kind == classfile.Array || (last.Kind == classfile.Object && strings.HasPrefix(last.Name, "["))
-	if lastArray {
-		if len(bsm.Args) < fixed-1 {
-			return nil, fmt.Errorf("invokedynamic %s%s: bootstrap %s.%s%s takes at least %d static arguments, site supplies %d",
-				siteName, siteDesc, owner, bsmName, bsmDesc, fixed-1, len(bsm.Args))
-		}
-	} else if len(bsm.Args) != fixed {
-		return nil, fmt.Errorf("invokedynamic %s%s: bootstrap %s.%s%s takes %d static arguments, site supplies %d",
-			siteName, siteDesc, owner, bsmName, bsmDesc, fixed, len(bsm.Args))
-	}
 	if bsmSig.Return.Kind != classfile.Object {
 		return nil, fmt.Errorf("invokedynamic %s%s: bootstrap %s.%s%s must return CallSite", siteName, siteDesc, owner, bsmName, bsmDesc)
 	}
@@ -88,6 +77,11 @@ func (w *World) lookupGenericIndyBootstrap(site *genericIndySite) (*MethodInfo, 
 	}
 	if mi.M == nil || (mi.M.Code == nil && !mi.Native) {
 		return nil, fmt.Errorf("bootstrap %s.%s%s has no implementation", site.Owner, site.BsmName, site.BsmDesc)
+	}
+	site.BsmVarargs = methodIsVarargs(mi, site.BsmSig)
+	if err := checkBootstrapArgCount("invokedynamic", site.SiteName+site.SiteDesc,
+		site.Owner, site.BsmName, site.BsmDesc, site.BsmSig, site.BsmVarargs, len(site.Args)); err != nil {
+		return nil, err
 	}
 	return mi, nil
 }
@@ -182,7 +176,7 @@ func (l *lowerer) emitGenericIndy(in classfile.Instr, before, after []byte) erro
 	bargs := []string{lookup, nameStr, mt}
 	fixed := len(site.BsmSig.Params) - 3
 	lastParam := site.BsmSig.Params[len(site.BsmSig.Params)-1]
-	vararg := lastParam.Kind == classfile.Array || (lastParam.Kind == classfile.Object && strings.HasPrefix(lastParam.Name, "["))
+	vararg := site.BsmVarargs
 	convertArg := func(i int, expected classfile.Type) (string, error) {
 		v, t, err := l.emitBootstrapArg(site.Args[i])
 		if err != nil {

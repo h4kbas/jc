@@ -123,7 +123,7 @@ func writeRuntimeBootstrapDyn(t *testing.T) []byte {
 		code.Op(0x2a).Op(0x2b).Op(0x2c).Op(0x2d)
 		code.U2(classfile.OpInvokestatic, w.Methodref(owner, target, targetDesc))
 		code.Op(classfile.OpAreturn)
-		w.AddMethod(classfile.AccPublic|classfile.AccStatic, name, delegateDesc, code)
+		w.AddMethod(classfile.AccPublic|classfile.AccStatic|classfile.AccVarargs, name, delegateDesc, code)
 	}
 	addDelegate("bsm", bsmDesc, "Boot", "link", bsmDesc)
 	addDelegate("bsmMutable", bsmDesc, "Boot", "linkMutable", bsmDesc)
@@ -173,18 +173,18 @@ func writeRuntimeBootstrapDyn(t *testing.T) []byte {
 
 	op := classfile.NewCode(1, 1)
 	op.Op(0x2a)
-	op.U2(0xba, indyOp).U2(0x00)
+	op.U2(0xba, indyOp).Op(0x00).Op(0x00)
 	op.Op(classfile.OpIreturn)
 	w.AddMethod(classfile.AccPublic|classfile.AccStatic, "op", "(Ljava/lang/String;)I", op)
 
 	mut := classfile.NewCode(1, 1)
 	mut.Op(0x2a)
-	mut.U2(0xba, indyMut).U2(0x00)
+	mut.U2(0xba, indyMut).Op(0x00).Op(0x00)
 	mut.Op(classfile.OpIreturn)
 	w.AddMethod(classfile.AccPublic|classfile.AccStatic, "mutableOp", "(Ljava/lang/String;)I", mut)
 
 	joined := classfile.NewCode(1, 0)
-	joined.U2(0xba, indyVar).U2(0x00)
+	joined.U2(0xba, indyVar).Op(0x00).Op(0x00)
 	joined.Op(classfile.OpAreturn)
 	w.AddMethod(classfile.AccPublic|classfile.AccStatic, "joined", "()Ljava/lang/String;", joined)
 

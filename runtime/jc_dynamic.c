@@ -1806,9 +1806,26 @@ static jc_class *dyn_resolve_const_class(JcDynClass *dc, const char *name) {
   return dyn_resolve_class_name(dc, name);
 }
 
+static int32_t dyn_method_is_varargs(JcDynClass *dc, const char *owner,
+                                     const char *name, const char *desc) {
+  if (owner == NULL || name == NULL || desc == NULL) return 0;
+  jc_class *k = dyn_resolve_class_name(dc, owner);
+  if (k == NULL) return 0;
+  jc_ensure_class(k);
+  JcDynMethod *dm = NULL;
+  if (dyn_find_dynamic_method(k, name, desc, 1, &dm) ||
+      dyn_find_declared_dynamic_method(k, name, desc, &dm))
+    return (dm->access & 0x0080) != 0;
+  jc_reflect_method_info info;
+  if (jc_reflect_lookup_method(k, name, desc, 1, 0, &info))
+    return (info.access & 0x0080) != 0;
+  return 0;
+}
+
 static int32_t dyn_build_bootstrap_args(JcDynClass *dc, DynBsm *bsm,
                                         const char *site_kind, const char *site_name,
-                                        const char *bd, int64_t lookup, int64_t name,
+                                        const char *bo, const char *bn, const char *bd,
+                                        int64_t lookup, int64_t name,
                                         int64_t third, int64_t *args, int32_t *argc_out) {
   DynDescType params[64], ret;
   int32_t np = 0;
@@ -1819,7 +1836,8 @@ static int32_t dyn_build_bootstrap_args(JcDynClass *dc, DynBsm *bsm,
   if (np > DYN_MAX_ARGS)
     dyn_throw("java/lang/UnsupportedOperationException", "too many bootstrap arguments");
   int32_t fixed = np - 3;
-  int32_t varargs = fixed > 0 && params[np - 1].kind == '[';
+  int32_t varargs = fixed > 0 && params[np - 1].kind == '[' &&
+                    dyn_method_is_varargs(dc, bo, bn, bd);
   if (varargs) {
     int32_t prefix = fixed - 1;
     if ((int32_t)bsm->argc < prefix) {
@@ -1924,7 +1942,7 @@ static int64_t dyn_resolve_condy(JcDynClass *dc, uint16_t idx) {
   jc_class *site_cls = dyn_type_class(dc, site_type);
   int64_t args[DYN_MAX_ARGS];
   int32_t argc = 0;
-  dyn_build_bootstrap_args(dc, bsm, "condy", sname, bd,
+  dyn_build_bootstrap_args(dc, bsm, "condy", sname, bo, bn, bd,
                            jc_mh_lookup_for_class(dc->cls), dyn_str(sname),
                            (int64_t)(intptr_t)site_cls, args, &argc);
   int64_t res = dyn_call_bootstrap(dc, bo, bn, bd, args, argc, "condy");
@@ -1951,7 +1969,7 @@ static int64_t dyn_invoke_custom_indy(JcDynClass *dc, uint16_t idx,
     int64_t args[DYN_MAX_ARGS];
     int32_t argc = 0;
     int64_t site_mt = jc_mt_from_desc(dyn_str(idesc), dc->loader);
-    dyn_build_bootstrap_args(dc, bsm, "invokedynamic", iname, bd,
+    dyn_build_bootstrap_args(dc, bsm, "invokedynamic", iname, bo, bn, bd,
                              jc_mh_lookup_for_class(dc->cls), dyn_str(iname),
                              site_mt, args, &argc);
     int64_t res = dyn_call_bootstrap(dc, bo, bn, bd, args, argc, "invokedynamic");

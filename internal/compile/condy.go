@@ -12,15 +12,16 @@ import (
 // ordinary static method (other than java.lang.invoke.ConstantBootstraps,
 // which is lowered directly at compile time).
 type genericCondySite struct {
-	Owner     string
-	BsmName   string
-	BsmDesc   string
-	SiteName  string
-	SiteDesc  string
-	SiteType  classfile.Type
-	BsmSig    classfile.MethodSig
-	BsmReturn classfile.Type
-	Args      []uint16
+	Owner      string
+	BsmName    string
+	BsmDesc    string
+	SiteName   string
+	SiteDesc   string
+	SiteType   classfile.Type
+	BsmSig     classfile.MethodSig
+	BsmReturn  classfile.Type
+	BsmVarargs bool
+	Args       []uint16
 }
 
 func parseGenericCondySite(cf *classfile.Class, idx uint16) (*genericCondySite, error) {
@@ -57,18 +58,6 @@ func parseGenericCondySite(cf *classfile.Class, idx uint16) (*genericCondySite, 
 	if bsmSig.Return.Kind == classfile.Void {
 		return nil, fmt.Errorf("dynamic constant %s%s: bootstrap %s.%s%s returns void", siteName, siteDesc, owner, bsmName, bsmDesc)
 	}
-	fixed := len(bsmSig.Params) - 3
-	last := bsmSig.Params[len(bsmSig.Params)-1]
-	lastArray := last.Kind == classfile.Array || (last.Kind == classfile.Object && strings.HasPrefix(last.Name, "["))
-	if lastArray {
-		if len(bsm.Args) < fixed-1 {
-			return nil, fmt.Errorf("dynamic constant %s%s: bootstrap %s.%s%s takes at least %d static arguments, site supplies %d",
-				siteName, siteDesc, owner, bsmName, bsmDesc, fixed-1, len(bsm.Args))
-		}
-	} else if len(bsm.Args) != fixed {
-		return nil, fmt.Errorf("dynamic constant %s%s: bootstrap %s.%s%s takes %d static arguments, site supplies %d",
-			siteName, siteDesc, owner, bsmName, bsmDesc, fixed, len(bsm.Args))
-	}
 	return &genericCondySite{
 		Owner: owner, BsmName: bsmName, BsmDesc: bsmDesc,
 		SiteName: siteName, SiteDesc: siteDesc, SiteType: ft,
@@ -88,7 +77,37 @@ func (w *World) lookupGenericCondyBootstrap(site *genericCondySite) (*MethodInfo
 	if mi.M == nil || (mi.M.Code == nil && !mi.Native) {
 		return nil, fmt.Errorf("bootstrap %s.%s%s has no implementation", site.Owner, site.BsmName, site.BsmDesc)
 	}
+	site.BsmVarargs = methodIsVarargs(mi, site.BsmSig)
+	if err := checkBootstrapArgCount("dynamic constant", site.SiteName+site.SiteDesc,
+		site.Owner, site.BsmName, site.BsmDesc, site.BsmSig, site.BsmVarargs, len(site.Args)); err != nil {
+		return nil, err
+	}
 	return mi, nil
+}
+
+// methodIsVarargs reports whether a resolved bootstrap method uses JVM
+// variable-arity invocation: ACC_VARARGS plus a trailing array parameter.
+func methodIsVarargs(mi *MethodInfo, sig classfile.MethodSig) bool {
+	if mi.M == nil || mi.M.AccessFlags&classfile.AccVarargs == 0 || len(sig.Params) < 3 {
+		return false
+	}
+	last := sig.Params[len(sig.Params)-1]
+	return last.Kind == classfile.Array || (last.Kind == classfile.Object && strings.HasPrefix(last.Name, "["))
+}
+
+func checkBootstrapArgCount(siteKind, siteName, owner, bsmName, bsmDesc string,
+	sig classfile.MethodSig, varargs bool, nargs int) error {
+	fixed := len(sig.Params) - 3
+	if varargs {
+		if nargs < fixed-1 {
+			return fmt.Errorf("%s %s: bootstrap %s.%s%s takes at least %d static arguments, site supplies %d",
+				siteKind, siteName, owner, bsmName, bsmDesc, fixed-1, nargs)
+		}
+	} else if nargs != fixed {
+		return fmt.Errorf("%s %s: bootstrap %s.%s%s takes %d static arguments, site supplies %d",
+			siteKind, siteName, owner, bsmName, bsmDesc, fixed, nargs)
+	}
+	return nil
 }
 
 func (w *World) markGenericCondy(cf *classfile.Class, site *genericCondySite, callee *MethodInfo, add func(*MethodInfo), addInit func(*ClassInfo)) {
@@ -227,7 +246,7 @@ func (l *lowerer) emitGenericCondy(in classfile.Instr, after []byte) error {
 	bargs := []string{lookup, nameStr, typeClass}
 	fixed := len(site.BsmSig.Params) - 3
 	lastParam := site.BsmSig.Params[len(site.BsmSig.Params)-1]
-	vararg := lastParam.Kind == classfile.Array || (lastParam.Kind == classfile.Object && strings.HasPrefix(lastParam.Name, "["))
+	vararg := site.BsmVarargs
 	convertArg := func(i int, expected classfile.Type) (string, error) {
 		v, t, err := l.emitBootstrapArg(site.Args[i])
 		if err != nil {
