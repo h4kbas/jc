@@ -3,6 +3,8 @@
 `jc` is an experimental Java-to-native compiler. It implements the JVM
 semantics needed by the applications below, not the entire JVM. "Anything
 compiled for the JVM" is not supported; see [Not supported](#not-supported).
+Per-module JDK coverage and the CI checklist live in
+[module-parity.md](module-parity.md).
 
 ## Verified artifacts
 

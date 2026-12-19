@@ -1,0 +1,104 @@
+# JDK module parity tracker
+
+Checklist and CI coverage for every JDK 21 module (`java.base` through
+`jdk.zipfs`). The machine-readable source is
+`testdata/module-parity.json`; each entry has a representative app in
+`testdata/modules/<module>/Main.java` and is exercised by CI through
+`TestModuleParity` (`internal/e2e/module_parity_test.go`).
+
+Status legend:
+
+- **native** — representative app builds and runs natively in CI and is
+  diffed against HotSpot; the module still has the gaps documented in
+  [compatibility.md](compatibility.md).
+- **partial** — meaningful native surface exists, but the module is not
+  complete; CI compiles the app and runs `jc check` (no crash/drift gate).
+- **missing** — no native implementation yet; CI compiles the app and runs
+  `jc check` to track the expected unsupported dependencies.
+- **meta** — aggregator, tooling, agent or internal module with no public
+  executable API; CI runs the module-presence app through `jc check`.
+
+Coverage: 69 modules — 12 native, 15 partial, 29 missing, 13 meta.
+
+| Module | Status | App | Tests | Notes |
+| --- | --- | --- | --- | --- |
+| `java.base` | [x] native | `testdata/modules/java.base/Main.java` | TestModuleParity, TestCorpus, TestModuleSystem, TestCompatSurface | Core language, I/O, collections, concurrency, networking, crypto, XML dispatch; broad native subset. |
+| `java.compiler` | [x] native | `testdata/modules/java.compiler/Main.java` | TestModuleParity, TestCorpus | Host-backed javax.tools compiler, file manager, diagnostics and annotation processing. |
+| `java.datatransfer` | [ ] partial | `testdata/modules/java.datatransfer/Main.java` | TestModuleParity | Clipboard data flavors/transferables; no native AWT clipboard. |
+| `java.desktop` | [ ] partial | `testdata/modules/java.desktop/Main.java` | TestModuleParity, TestCorpus | Beans, accessibility and desktop APIs; AWT/Swing/JavaFX are not native. |
+| `java.instrument` | [ ] missing | `testdata/modules/java.instrument/Main.java` | TestModuleParity | Agent instrumentation API is declared only; no native javaagent support. |
+| `java.logging` | [x] native | `testdata/modules/java.logging/Main.java` | TestModuleParity, TestCorpus | Logger hierarchy, handlers, formatters and LogManager. |
+| `java.management` | [ ] partial | `testdata/modules/java.management/Main.java` | TestModuleParity, TestManagementRemote, TestManagementHooks | Platform MXBeans, MBeanServer and notifications. |
+| `java.management.rmi` | [ ] missing | `testdata/modules/java.management.rmi/Main.java` | TestModuleParity, TestManagementRemote | In-process JMX remote connector subset; no RMI transport. |
+| `java.naming` | [ ] missing | `testdata/modules/java.naming/Main.java` | TestModuleParity | JNDI lookup and providers are not implemented natively. |
+| `java.net.http` | [ ] missing | `testdata/modules/java.net.http/Main.java` | TestModuleParity | HTTP/1.1 client lives in java.net.URLConnection; java.net.http is absent. |
+| `java.prefs` | [x] native | `testdata/modules/java.prefs/Main.java` | TestModuleParity, TestCorpus | Preferences tree with XML backing, listeners and export/import. |
+| `java.rmi` | [ ] missing | `testdata/modules/java.rmi/Main.java` | TestModuleParity | RMI registry/transport is not implemented natively. |
+| `java.scripting` | [ ] missing | `testdata/modules/java.scripting/Main.java` | TestModuleParity | ScriptEngineManager and script engines are not implemented natively. |
+| `java.se` | [ ] meta | `testdata/modules/java.se/Main.java` | TestModuleParity | Aggregator module with no packages of its own. |
+| `java.security.jgss` | [ ] partial | `testdata/modules/java.security.jgss/Main.java` | TestModuleParity, TestCorpus | GSS/Kerberos scaffolding; no token exchange or message wrapping. |
+| `java.security.sasl` | [ ] partial | `testdata/modules/java.security.sasl/Main.java` | TestModuleParity, TestCorpus | PLAIN/CRAM-MD5/ANONYMOUS/EXTERNAL SASL mechanisms. |
+| `java.smartcardio` | [ ] missing | `testdata/modules/java.smartcardio/Main.java` | TestModuleParity | Smart-card API is not implemented natively. |
+| `java.sql` | [x] native | `testdata/modules/java.sql/Main.java` | TestModuleParity, TestJDBC, TestJDBCSQLite | DriverManager/JDBC core plus JNI-backed SQLite verification. |
+| `java.sql.rowset` | [ ] missing | `testdata/modules/java.sql.rowset/Main.java` | TestModuleParity | CachedRowSet and rowset providers are not implemented natively. |
+| `java.transaction.xa` | [ ] partial | `testdata/modules/java.transaction.xa/Main.java` | TestModuleParity | XA exception types; no transaction manager. |
+| `java.xml` | [x] native | `testdata/modules/java.xml/Main.java` | TestModuleParity, TestCorpus | DOM/SAX/StAX/XPath/XSLT/schema subset over runtime/jc_xml.c. |
+| `java.xml.crypto` | [x] native | `testdata/modules/java.xml.crypto/Main.java` | TestModuleParity, TestCorpus | DOM XMLSignature HMAC/SHA subset. |
+| `jdk.accessibility` | [ ] partial | `testdata/modules/jdk.accessibility/Main.java` | TestModuleParity, TestCorpus | Accessibility utility classes are optional; javafx/AWT bridges absent. |
+| `jdk.attach` | [ ] missing | `testdata/modules/jdk.attach/Main.java` | TestModuleParity | Attach API is declared only; no native attach provider. |
+| `jdk.charsets` | [x] native | `testdata/modules/jdk.charsets/Main.java` | TestModuleParity, TestCorpus | Extended JDK charsets (GBK, Big5, Shift_JIS, windows-*, ISO-8859-*). |
+| `jdk.compiler` | [x] native | `testdata/modules/jdk.compiler/Main.java` | TestModuleParity, TestCorpus | Host javac/JavacTask surface; no in-process javac compiler. |
+| `jdk.crypto.cryptoki` | [ ] missing | `testdata/modules/jdk.crypto.cryptoki/Main.java` | TestModuleParity | PKCS#11 provider is not implemented; BearSSL and embedded provider API cover crypto. |
+| `jdk.crypto.ec` | [ ] partial | `testdata/modules/jdk.crypto.ec/Main.java` | TestModuleParity, TestCorpus | SunEC-provider EC keys/signatures through the native crypto runtime. |
+| `jdk.dynalink` | [ ] missing | `testdata/modules/jdk.dynalink/Main.java` | TestModuleParity | Dynalink invokedynamic runtime is not implemented natively. |
+| `jdk.editpad` | [ ] meta | `testdata/modules/jdk.editpad/Main.java` | TestModuleParity | JDK tooling module with no public API packages. |
+| `jdk.hotspot.agent` | [ ] missing | `testdata/modules/jdk.hotspot.agent/Main.java` | TestModuleParity | Serviceability agent is not implemented natively. |
+| `jdk.httpserver` | [ ] missing | `testdata/modules/jdk.httpserver/Main.java` | TestModuleParity | com.sun.net.httpserver is not implemented natively. |
+| `jdk.incubator.vector` | [ ] missing | `testdata/modules/jdk.incubator.vector/Main.java` | TestModuleParity | Vector API incubator module is not implemented natively. |
+| `jdk.internal.ed` | [ ] meta | `testdata/modules/jdk.internal.ed/Main.java` | TestModuleParity | Internal editor module with no public API packages. |
+| `jdk.internal.jvmstat` | [ ] missing | `testdata/modules/jdk.internal.jvmstat/Main.java` | TestModuleParity | jvmstat performance counters are not implemented natively. |
+| `jdk.internal.le` | [ ] missing | `testdata/modules/jdk.internal.le/Main.java` | TestModuleParity | Internal jline terminal library is not implemented natively. |
+| `jdk.internal.opt` | [ ] meta | `testdata/modules/jdk.internal.opt/Main.java` | TestModuleParity | Internal option parser module with no public API packages. |
+| `jdk.internal.vm.ci` | [ ] missing | `testdata/modules/jdk.internal.vm.ci/Main.java` | TestModuleParity | JVM compiler interface is not implemented natively. |
+| `jdk.internal.vm.compiler` | [ ] meta | `testdata/modules/jdk.internal.vm.compiler/Main.java` | TestModuleParity | Internal compiler module with no public API packages. |
+| `jdk.internal.vm.compiler.management` | [ ] meta | `testdata/modules/jdk.internal.vm.compiler.management/Main.java` | TestModuleParity | Internal compiler management module with no public API packages. |
+| `jdk.jartool` | [ ] missing | `testdata/modules/jdk.jartool/Main.java` | TestModuleParity | jar/jarsigner tool and jdk.security.jarsigner are not implemented natively. |
+| `jdk.javadoc` | [ ] partial | `testdata/modules/jdk.javadoc/Main.java` | TestModuleParity, TestCorpus | Doclet API and javadoc execution are not implemented natively. |
+| `jdk.jcmd` | [ ] meta | `testdata/modules/jdk.jcmd/Main.java` | TestModuleParity | JDK diagnostic tools are not part of the native runtime. |
+| `jdk.jconsole` | [ ] missing | `testdata/modules/jdk.jconsole/Main.java` | TestModuleParity | JConsole API is not implemented natively. |
+| `jdk.jdeps` | [ ] meta | `testdata/modules/jdk.jdeps/Main.java` | TestModuleParity | javap/jdeps/jdeprscan tools are not part of the native runtime. |
+| `jdk.jdi` | [ ] missing | `testdata/modules/jdk.jdi/Main.java` | TestModuleParity | Java Debug Interface is not implemented natively. |
+| `jdk.jdwp.agent` | [ ] meta | `testdata/modules/jdk.jdwp.agent/Main.java` | TestModuleParity | JDWP agent module with no public API packages. |
+| `jdk.jfr` | [ ] missing | `testdata/modules/jdk.jfr/Main.java` | TestModuleParity | Java Flight Recorder is not implemented natively. |
+| `jdk.jlink` | [ ] meta | `testdata/modules/jdk.jlink/Main.java` | TestModuleParity | jlink/jmod tools are not part of the native runtime. |
+| `jdk.jpackage` | [ ] meta | `testdata/modules/jdk.jpackage/Main.java` | TestModuleParity | jpackage tool is not part of the native runtime. |
+| `jdk.jshell` | [ ] missing | `testdata/modules/jdk.jshell/Main.java` | TestModuleParity | JShell API is not implemented natively. |
+| `jdk.jsobject` | [ ] missing | `testdata/modules/jdk.jsobject/Main.java` | TestModuleParity | JavaScript JSObject bridge is not implemented natively. |
+| `jdk.jstatd` | [ ] meta | `testdata/modules/jdk.jstatd/Main.java` | TestModuleParity | jstatd tool module has no public API packages. |
+| `jdk.localedata` | [x] native | `testdata/modules/jdk.localedata/Main.java` | TestModuleParity, TestCorpus | Bundled CLDR locale data used by collation, text and time. |
+| `jdk.management` | [ ] partial | `testdata/modules/jdk.management/Main.java` | TestModuleParity, TestManagementHooks | com.sun.management MXBean extensions. |
+| `jdk.management.agent` | [ ] partial | `testdata/modules/jdk.management.agent/Main.java` | TestModuleParity, TestManagementAgent | Management agent entry points verified by TestManagementAgent. |
+| `jdk.management.jfr` | [ ] missing | `testdata/modules/jdk.management.jfr/Main.java` | TestModuleParity | JFR MXBean is not implemented natively. |
+| `jdk.naming.dns` | [ ] missing | `testdata/modules/jdk.naming.dns/Main.java` | TestModuleParity | DNS JNDI provider is only packaged for jc bundle. |
+| `jdk.naming.rmi` | [ ] missing | `testdata/modules/jdk.naming.rmi/Main.java` | TestModuleParity | RMI JNDI provider is not implemented natively. |
+| `jdk.net` | [ ] partial | `testdata/modules/jdk.net/Main.java` | TestModuleParity | Extended socket options are only partly mapped. |
+| `jdk.nio.mapmode` | [ ] partial | `testdata/modules/jdk.nio.mapmode/Main.java` | TestModuleParity, TestCorpus | ExtendedMapMode enum surface; native mmap uses standard MapMode. |
+| `jdk.random` | [ ] missing | `testdata/modules/jdk.random/Main.java` | TestModuleParity | JDK random generator provider algorithms are not implemented natively. |
+| `jdk.sctp` | [ ] missing | `testdata/modules/jdk.sctp/Main.java` | TestModuleParity | SCTP channels are not implemented natively. |
+| `jdk.security.auth` | [ ] partial | `testdata/modules/jdk.security.auth/Main.java` | TestModuleParity, TestCorpus | JAAS login modules and principals subset. |
+| `jdk.security.jgss` | [ ] partial | `testdata/modules/jdk.security.jgss/Main.java` | TestModuleParity, TestCorpus | GSSUtil/JAAS-GSS bridge is not fully implemented natively. |
+| `jdk.unsupported` | [x] native | `testdata/modules/jdk.unsupported/Main.java` | TestModuleParity, TestInternalUnsafe, TestCorpus | sun.misc.Unsafe, sun.reflect and com.sun.nio.file hooks. |
+| `jdk.unsupported.desktop` | [ ] meta | `testdata/modules/jdk.unsupported.desktop/Main.java` | TestModuleParity | Swing interop provider is not implemented natively. |
+| `jdk.xml.dom` | [ ] missing | `testdata/modules/jdk.xml.dom/Main.java` | TestModuleParity | HTML/CSS DOM extension interfaces are not implemented natively. |
+| `jdk.zipfs` | [x] native | `testdata/modules/jdk.zipfs/Main.java` | TestModuleParity, TestCorpus | jdk.zipfs jar: filesystem provider. |
+
+## CI coverage
+
+`TestModuleParity` compares the manifest against `java --list-modules`,
+verifies every module has an app and test, compiles each app with
+`javac`, and either diffs the native binary against HotSpot (`native`) or
+runs `jc check` and rejects compiler crashes (`partial`, `missing`,
+`meta`). The `module-parity` CI job runs it on every pull request.
+
+Update the manifest, app, and this table together when a module moves
+between statuses or gains a proof test.

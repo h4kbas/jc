@@ -3094,3 +3094,29 @@ JVM-wide `Config.setSerialFilter`. `TestSerializationPutGetFields` compares
 both directions, and `TestSerializationJDKTypes` checks HotSpot interop for
 `UUID`, `Properties`, `TreeMap`/`TreeSet`, `EnumSet` proxies, and
 `Collections` singleton/unmodifiable/copies wrappers.
+
+
+## JDK module parity tracker (#169)
+
+`testdata/module-parity.json` tracks all 69 JDK 21 modules (`java.base`
+through `jdk.zipfs`). Each entry records the parity status (`native`, `partial`,
+`missing` or `meta`), a representative app at
+`testdata/modules/<module>/Main.java`, linked existing tests, and notes.
+`docs/module-parity.md` is the human checklist. `jdkModuleForPackage` uses the
+generated JDK 21 package-to-module table in
+`internal/compile/jdk_modules.go`, so classes loaded from every JDK package
+(including `jdk.zipfs`, `java.net.http`, `java.sql.rowset` and the
+`java.security.*` modules) are attributed to the right module.
+
+`TestModuleParityManifest` checks the manifest against the full JDK 21 module
+list, verifies every app and recorded Go test exists and that the docs table
+lists every module. `TestModuleParity` compiles each app with `javac`. For
+`native` modules it builds with `jc` and diffs stdout/exit status against
+HotSpot; for the other statuses it runs `jc check` and requires the compiler
+not to crash or fail loading the app. The `module-parity` CI job runs the
+suite on every pull request.
+
+```sh
+go test ./internal/e2e -run '^TestModuleParity' -count=1 -v
+go test ./internal/compile -run '^TestJDKModuleMap$' -count=1 -v
+```
