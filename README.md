@@ -575,6 +575,7 @@ as per-target workflow artifacts.
 ```sh
 scripts/fetch-test-jars.sh
 make verify        # gofmt check, go vet, full test suite
+make tier3         # T3 native ecosystem gate (JNI, JNA, JDBC, SWT/OpenGL)
 make fuzz          # 30s class-file parser fuzzing
 make diff-fuzz     # seeded random Java programs diffed against HotSpot (N=40 SEED=1)
 make bench         # JBox2D benchmark (JVM vs native)

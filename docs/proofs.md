@@ -2814,6 +2814,25 @@ processing with generated source and class output, and
 compare DOM/SAX/StAX parsing, XPath, XSLT, schema validation and HMAC XML
 Signature signing/validation byte-for-byte with HotSpot.
 
+## T3 native ecosystem tier
+
+The T3 release gate is `make tier3`, which runs the native-ecosystem e2e
+suite against HotSpot where applicable:
+
+- `TestJNI`, `TestJNIAdvanced`, `TestJNIDefineClass` and
+  `TestJNIInvocationAPI` cover native library loading, the `JNIEnv` table,
+  upcalls, references, `DefineClass` and the invocation API.
+- `TestJNA` covers `com.sun.jna` direct calls and `Native.load` proxies.
+- `TestJDBC`, `TestJDBCJNI` and `TestJDBCSQLite` cover pure-Java and
+  JNI-backed `DriverManager` drivers, including real SQLite queries through a
+  JNI shared library.
+- `TestSWTAndOpenGL` covers the headless-safe SWT widget/event model and the
+  LWJGL-style OpenGL state, shader and buffer surface.
+
+The gate proves the documented T3 native subset. It does not claim native
+SWT/LWJGL shared-library loading or external `sqlite-jdbc` JAR support; those
+remain documented gaps handled by `jc bundle` when a full JVM is required.
+
 ## JNI bridge (W7)
 
 `TestJNI` compiles a Java program and a shared C library against the JDK

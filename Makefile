@@ -3,7 +3,7 @@ JC := ./build/jc
 LLVM_PREFIX ?= $(shell ls -d /opt/homebrew/opt/llvm* 2>/dev/null | tail -1)
 export PATH := $(LLVM_PREFIX)/bin:$(PATH)
 
-.PHONY: build runtime install test fmt fmt-check vet clean examples verify bench fuzz diff-fuzz
+.PHONY: build runtime install test fmt fmt-check vet clean examples verify tier3 bench fuzz diff-fuzz
 
 PREFIX ?= /usr/local
 
@@ -33,6 +33,9 @@ vet:
 	$(GO) vet ./...
 
 verify: fmt-check vet test
+
+tier3: build
+	$(GO) test ./internal/e2e -run '^(TestJNI.*|TestJNA|TestJDBC.*|TestSWTAndOpenGL)$$' -count=1 -timeout 20m
 
 bench: build
 	./scripts/bench.sh

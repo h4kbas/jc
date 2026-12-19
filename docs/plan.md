@@ -129,7 +129,11 @@ Proposed tiers, each a release gate:
   tools, JSON/parsers, games).
 - **T2 — dynamic programs**: `Class.forName`, `ServiceLoader`, annotations at
   runtime, proxies, bytecode generation, plugins.
-- **T3 — native ecosystem**: JNI libraries, JDBC drivers, SWT, OpenGL.
+- **T3 — native ecosystem** (gate met for the documented native subset): JNI
+  libraries, JDBC drivers, SWT, OpenGL. `make tier3` runs the release gate:
+  `TestJNI*`, `TestJNA`, `TestJDBC*` (pure-Java, JNI and SQLite-backed
+  drivers) and `TestSWTAndOpenGL`. Real native SWT/LWJGL shared libraries and
+  the external `sqlite-jdbc` native-extraction path remain outside the subset.
 - **T4 — GUI and servers**: Swing/AWT/JavaFX apps, servlet/Netty/Tomcat stacks.
 - **T5 — conformance**: passes the official JCK plus a differential test suite
   against HotSpot on the same inputs.
@@ -277,7 +281,7 @@ a row to `docs/compatibility.md`.
 
 | Risk | Impact | Mitigation |
 | --- | --- | --- |
-| JNI + native ecosystem | T3 unreachable | libffi bridge; embed platform libs; document gaps |
+| JNI + native ecosystem | real SWT/LWJGL toolkits and external JDBC jars remain outside the subset | portable C ABI trampoline; headless-safe SWT/OpenGL models; JNI-backed SQLite driver; `jc bundle` fallback |
 | AWT/Swing peers | T4 enormous | start with headless; reuse native toolkits; consider JavaFX-only |
 | Dynamic code generation | T2 hard | class-file writer + `Lookup.defineClass`; interpreter fallback |
 | JCK license | conformance gate | negotiate access; build differential suite meanwhile |
@@ -312,6 +316,9 @@ That is the honest scale: a small team for 3–5 years, without counting the JDK
 class library itself (OpenJDK is millions of lines) or JCK certification.
 `jc bundle` ships a JVM for applications that need to run now; the milestones
 above are for replacing that JVM with native code, one tier at a time.
+
+T3 is gated by `make tier3`; its tests and output are recorded in
+[docs/proofs.md](proofs.md#t3-native-ecosystem-tier).
 
 ## Immediate next steps
 
