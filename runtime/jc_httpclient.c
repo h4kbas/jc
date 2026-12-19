@@ -2226,6 +2226,7 @@ typedef struct hc_http_result {
   hc_headers headers;
   hc_buf body;
   int32_t eof;
+  int32_t version;
 } hc_http_result;
 
 static void read_headers_block(hc_io *io, hc_headers *h) {
@@ -2246,7 +2247,7 @@ static void read_headers_block(hc_io *io, hc_headers *h) {
   }
 }
 
-static void read_http_response(hc_io *io, hc_http_result *res, const char *method) {
+static void read_http_response_head(hc_io *io, hc_http_result *res) {
   char line[16384];
   memset(res, 0, sizeof *res);
   for (;;) {
@@ -2266,6 +2267,10 @@ static void read_http_response(hc_io *io, hc_http_result *res, const char *metho
     if (code >= 100 && code < 200 && code != 101) continue;
     break;
   }
+}
+
+static void read_http_response_body(hc_io *io, hc_http_result *res, const char *method) {
+  char line[16384];
   int32_t chunked = 0;
   int64_t contentLength = -1;
   for (int32_t i = 0; i < res->headers.count; i++) {
@@ -2323,6 +2328,620 @@ static void read_http_response(hc_io *io, hc_http_result *res, const char *metho
   }
 }
 
+static void read_http_response(hc_io *io, hc_http_result *res, const char *method) {
+  read_http_response_head(io, res);
+  read_http_response_body(io, res, method);
+}
+
+/* -------------------------------------------------------------- HTTP/2 */
+
+typedef struct h2_dyn_entry {
+  char *name;
+  char *value;
+  int32_t size;
+} h2_dyn_entry;
+
+typedef struct h2_ctx {
+  hc_io *io;
+  h2_dyn_entry dyn[256];
+  int32_t ndyn;
+  int32_t dyn_size;
+  int32_t dyn_max;
+  int32_t peer_max_frame;
+} h2_ctx;
+
+static const char *H2_SETTINGS_B64 = "AAEAABAAAAIAAAAAAAQAEAAA";
+
+static void h2_put_int(hc_buf *b, int32_t prefix, uint8_t mask, uint64_t v) {
+  uint32_t max = (1u << prefix) - 1u;
+  if (v < max) {
+    uint8_t c = (uint8_t)(mask | (uint8_t)v);
+    buf_append(b, &c, 1);
+    return;
+  }
+  uint8_t c = (uint8_t)(mask | max);
+  buf_append(b, &c, 1);
+  v -= max;
+  while (v >= 128) {
+    uint8_t x = (uint8_t)((v & 0x7f) | 0x80);
+    buf_append(b, &x, 1);
+    v >>= 7;
+  }
+  c = (uint8_t)v;
+  buf_append(b, &c, 1);
+}
+
+static int32_t h2_get_int(const uint8_t *b, int32_t len, int32_t *pos, int32_t prefix, int *ok) {
+  if (*pos >= len) { *ok = 0; return 0; }
+  uint32_t max = (1u << prefix) - 1u;
+  uint64_t v = b[*pos] & max;
+  (*pos)++;
+  if (v < max) return (int32_t)v;
+  uint32_t shift = 0;
+  for (;;) {
+    if (*pos >= len) { *ok = 0; return 0; }
+    uint8_t x = b[(*pos)++];
+    v += (uint64_t)(x & 0x7f) << shift;
+    if (!(x & 0x80)) break;
+    shift += 7;
+    if (shift > 28) { *ok = 0; return 0; }
+  }
+  if (v > 0x7fffffffLL) { *ok = 0; return 0; }
+  return (int32_t)v;
+}
+
+static void h2_put_raw_str(hc_buf *b, const char *s) {
+  int32_t n = (int32_t)strlen(s);
+  h2_put_int(b, 7, 0x00, (uint64_t)n);
+  buf_append(b, s, n);
+}
+
+static void h2_put_header(hc_buf *b, const char *name, const char *value) {
+  int32_t nlen = (int32_t)strlen(name);
+  char *ln = dup_n(name, (size_t)nlen);
+  for (int32_t i = 0; i < nlen; i++) ln[i] = (char)tolower((unsigned char)ln[i]);
+  h2_put_int(b, 4, 0x00, 0);
+  h2_put_raw_str(b, ln);
+  h2_put_raw_str(b, value != NULL ? value : "");
+}
+
+static const uint32_t H2_HUFF_CODE[256] = {
+  0x1ff8, 0x7fffd8, 0xfffffe2, 0xfffffe3, 0xfffffe4, 0xfffffe5, 0xfffffe6, 0xfffffe7,
+  0xfffffe8, 0xffffea, 0x3ffffffc, 0xfffffe9, 0xfffffea, 0x3ffffffd, 0xfffffeb, 0xfffffec,
+  0xfffffed, 0xfffffee, 0xfffffef, 0xffffff0, 0xffffff1, 0xffffff2, 0x3ffffffe, 0xffffff3,
+  0xffffff4, 0xffffff5, 0xffffff6, 0xffffff7, 0xffffff8, 0xffffff9, 0xffffffa, 0xffffffb,
+  0x14, 0x3f8, 0x3f9, 0xffa, 0x1ff9, 0x15, 0xf8, 0x7fa,
+  0x3fa, 0x3fb, 0xf9, 0x7fb, 0xfa, 0x16, 0x17, 0x18,
+  0x0, 0x1, 0x2, 0x19, 0x1a, 0x1b, 0x1c, 0x1d,
+  0x1e, 0x1f, 0x5c, 0xfb, 0x7ffc, 0x20, 0xffb, 0x3fc,
+  0x1ffa, 0x21, 0x5d, 0x5e, 0x5f, 0x60, 0x61, 0x62,
+  0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6a,
+  0x6b, 0x6c, 0x6d, 0x6e, 0x6f, 0x70, 0x71, 0x72,
+  0xfc, 0x73, 0xfd, 0x1ffb, 0x7fff0, 0x1ffc, 0x3ffc, 0x22,
+  0x7ffd, 0x3, 0x23, 0x4, 0x24, 0x5, 0x25, 0x26,
+  0x27, 0x6, 0x74, 0x75, 0x28, 0x29, 0x2a, 0x7,
+  0x2b, 0x76, 0x2c, 0x8, 0x9, 0x2d, 0x77, 0x78,
+  0x79, 0x7a, 0x7b, 0x7ffe, 0x7fc, 0x3ffd, 0x1ffd, 0xffffffc,
+  0xfffe6, 0x3fffd2, 0xfffe7, 0xfffe8, 0x3fffd3, 0x3fffd4, 0x3fffd5, 0x7fffd9,
+  0x3fffd6, 0x7fffda, 0x7fffdb, 0x7fffdc, 0x7fffdd, 0x7fffde, 0xffffeb, 0x7fffdf,
+  0xffffec, 0xffffed, 0x3fffd7, 0x7fffe0, 0xffffee, 0x7fffe1, 0x7fffe2, 0x7fffe3,
+  0x7fffe4, 0x1fffdc, 0x3fffd8, 0x7fffe5, 0x3fffd9, 0x7fffe6, 0x7fffe7, 0xffffef,
+  0x3fffda, 0x1fffdd, 0xfffe9, 0x3fffdb, 0x3fffdc, 0x7fffe8, 0x7fffe9, 0x1fffde,
+  0x7fffea, 0x3fffdd, 0x3fffde, 0xfffff0, 0x1fffdf, 0x3fffdf, 0x7fffeb, 0x7fffec,
+  0x1fffe0, 0x1fffe1, 0x3fffe0, 0x1fffe2, 0x7fffed, 0x3fffe1, 0x7fffee, 0x7fffef,
+  0xfffea, 0x3fffe2, 0x3fffe3, 0x3fffe4, 0x7ffff0, 0x3fffe5, 0x3fffe6, 0x7ffff1,
+  0x3ffffe0, 0x3ffffe1, 0xfffeb, 0x7fff1, 0x3fffe7, 0x7ffff2, 0x3fffe8, 0x1ffffec,
+  0x3ffffe2, 0x3ffffe3, 0x3ffffe4, 0x7ffffde, 0x7ffffdf, 0x3ffffe5, 0xfffff1, 0x1ffffed,
+  0x7fff2, 0x1fffe3, 0x3ffffe6, 0x7ffffe0, 0x7ffffe1, 0x3ffffe7, 0x7ffffe2, 0xfffff2,
+  0x1fffe4, 0x1fffe5, 0x3ffffe8, 0x3ffffe9, 0xffffffd, 0x7ffffe3, 0x7ffffe4, 0x7ffffe5,
+  0xfffec, 0xfffff3, 0xfffed, 0x1fffe6, 0x3fffe9, 0x1fffe7, 0x1fffe8, 0x7ffff3,
+  0x3fffea, 0x3fffeb, 0x1ffffee, 0x1ffffef, 0xfffff4, 0xfffff5, 0x3ffffea, 0x7ffff4,
+  0x3ffffeb, 0x7ffffe6, 0x3ffffec, 0x3ffffed, 0x7ffffe7, 0x7ffffe8, 0x7ffffe9, 0x7ffffea,
+  0x7ffffeb, 0xffffffe, 0x7ffffec, 0x7ffffed, 0x7ffffee, 0x7ffffef, 0x7fffff0, 0x3ffffee,
+};
+static const uint8_t H2_HUFF_LEN[256] = {
+  13, 23, 28, 28, 28, 28, 28, 28, 28, 24, 30, 28, 28, 30, 28, 28,
+  28, 28, 28, 28, 28, 28, 30, 28, 28, 28, 28, 28, 28, 28, 28, 28,
+  6, 10, 10, 12, 13, 6, 8, 11, 10, 10, 8, 11, 8, 6, 6, 6,
+  5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 7, 8, 15, 6, 12, 10,
+  13, 6, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
+  7, 7, 7, 7, 7, 7, 7, 7, 8, 7, 8, 13, 19, 13, 14, 6,
+  15, 5, 6, 5, 6, 5, 6, 6, 6, 5, 7, 7, 6, 6, 6, 5,
+  6, 7, 6, 5, 5, 6, 7, 7, 7, 7, 7, 15, 11, 14, 13, 28,
+  20, 22, 20, 20, 22, 22, 22, 23, 22, 23, 23, 23, 23, 23, 24, 23,
+  24, 24, 22, 23, 24, 23, 23, 23, 23, 21, 22, 23, 22, 23, 23, 24,
+  22, 21, 20, 22, 22, 23, 23, 21, 23, 22, 22, 24, 21, 22, 23, 23,
+  21, 21, 22, 21, 23, 22, 23, 23, 20, 22, 22, 22, 23, 22, 22, 23,
+  26, 26, 20, 19, 22, 23, 22, 25, 26, 26, 26, 27, 27, 26, 24, 25,
+  19, 21, 26, 27, 27, 26, 27, 24, 21, 21, 26, 26, 28, 27, 27, 27,
+  20, 24, 20, 21, 22, 21, 21, 23, 22, 22, 25, 25, 24, 24, 26, 23,
+  26, 27, 26, 26, 27, 27, 27, 27, 27, 28, 27, 27, 27, 27, 27, 26,
+};
+static const char *H2_STATIC[61][2] = {
+  {":authority", ""},
+  {":method", "GET"},
+  {":method", "POST"},
+  {":path", "/"},
+  {":path", "/index.html"},
+  {":scheme", "http"},
+  {":scheme", "https"},
+  {":status", "200"},
+  {":status", "204"},
+  {":status", "206"},
+  {":status", "304"},
+  {":status", "400"},
+  {":status", "404"},
+  {":status", "500"},
+  {"accept-charset", ""},
+  {"accept-encoding", "gzip, deflate"},
+  {"accept-language", ""},
+  {"accept-ranges", ""},
+  {"accept", ""},
+  {"access-control-allow-origin", ""},
+  {"age", ""},
+  {"allow", ""},
+  {"authorization", ""},
+  {"cache-control", ""},
+  {"content-disposition", ""},
+  {"content-encoding", ""},
+  {"content-language", ""},
+  {"content-length", ""},
+  {"content-location", ""},
+  {"content-range", ""},
+  {"content-type", ""},
+  {"cookie", ""},
+  {"date", ""},
+  {"etag", ""},
+  {"expect", ""},
+  {"expires", ""},
+  {"from", ""},
+  {"host", ""},
+  {"if-match", ""},
+  {"if-modified-since", ""},
+  {"if-none-match", ""},
+  {"if-range", ""},
+  {"if-unmodified-since", ""},
+  {"last-modified", ""},
+  {"link", ""},
+  {"location", ""},
+  {"max-forwards", ""},
+  {"proxy-authenticate", ""},
+  {"proxy-authorization", ""},
+  {"range", ""},
+  {"referer", ""},
+  {"refresh", ""},
+  {"retry-after", ""},
+  {"server", ""},
+  {"set-cookie", ""},
+  {"strict-transport-security", ""},
+  {"transfer-encoding", ""},
+  {"user-agent", ""},
+  {"vary", ""},
+  {"via", ""},
+  {"www-authenticate", ""},
+};
+
+static char *h2_huff_decode(const uint8_t *src, int32_t n, int32_t *outLen) {
+  hc_buf out;
+  buf_init(&out, n * 2 + 8);
+  uint32_t code = 0;
+  int32_t clen = 0;
+  for (int32_t i = 0; i < n; i++) {
+    uint8_t byte = src[i];
+    for (int32_t bit = 7; bit >= 0; bit--) {
+      code = (code << 1) | (uint32_t)((byte >> bit) & 1);
+      clen++;
+      int found = -1;
+      for (int s = 0; s < 256; s++) {
+        if (H2_HUFF_LEN[s] == clen && H2_HUFF_CODE[s] == code) { found = s; break; }
+      }
+      if (found >= 0) {
+        uint8_t ch = (uint8_t)found;
+        buf_append(&out, &ch, 1);
+        code = 0;
+        clen = 0;
+      } else if (clen > 30) {
+        throw_io("invalid HTTP/2 HPACK Huffman data");
+      }
+    }
+  }
+  if (clen > 7) throw_io("invalid HTTP/2 HPACK Huffman padding");
+  if (clen > 0 && code != ((1u << clen) - 1u))
+    throw_io("invalid HTTP/2 HPACK Huffman padding");
+  if (outLen != NULL) *outLen = out.len;
+  char *s = dup_n((const char *)out.data, (size_t)out.len);
+  return s;
+}
+
+static char *h2_hpack_string(const uint8_t *block, int32_t len, int32_t *pos, int *ok) {
+  if (*pos >= len) { *ok = 0; return NULL; }
+  int huff = (block[*pos] & 0x80) != 0;
+  int32_t slen = h2_get_int(block, len, pos, 7, ok);
+  if (!*ok || slen < 0 || *pos + slen > len) { *ok = 0; return NULL; }
+  char *s;
+  if (huff) {
+    s = h2_huff_decode(block + *pos, slen, NULL);
+  } else {
+    s = dup_n((const char *)block + *pos, (size_t)slen);
+  }
+  *pos += slen;
+  return s;
+}
+
+static void h2_dyn_evict(h2_ctx *ctx) {
+  while (ctx->ndyn > 0 && ctx->dyn_size > ctx->dyn_max) {
+    ctx->ndyn--;
+    ctx->dyn_size -= ctx->dyn[ctx->ndyn].size;
+    memset(&ctx->dyn[ctx->ndyn], 0, sizeof(h2_dyn_entry));
+  }
+}
+
+static void h2_dyn_add(h2_ctx *ctx, char *name, char *value) {
+  int32_t nlen = (int32_t)strlen(name);
+  int32_t vlen = (int32_t)strlen(value);
+  int32_t esize = nlen + vlen + 32;
+  if (esize > ctx->dyn_max) {
+    ctx->ndyn = 0;
+    ctx->dyn_size = 0;
+    return;
+  }
+  while (ctx->ndyn > 0 && ctx->dyn_size + esize > ctx->dyn_max) {
+    ctx->ndyn--;
+    ctx->dyn_size -= ctx->dyn[ctx->ndyn].size;
+  }
+  if (ctx->ndyn >= 256) {
+    int32_t last = ctx->ndyn - 1;
+    ctx->dyn_size -= ctx->dyn[last].size;
+    ctx->ndyn = last;
+  }
+  for (int32_t i = ctx->ndyn; i > 0; i--) ctx->dyn[i] = ctx->dyn[i - 1];
+  ctx->dyn[0].name = dup_n(name, (size_t)nlen);
+  ctx->dyn[0].value = dup_n(value, (size_t)vlen);
+  ctx->dyn[0].size = esize;
+  ctx->ndyn++;
+  ctx->dyn_size += esize;
+}
+
+static void h2_table_get(h2_ctx *ctx, int32_t idx, const char **name, const char **value) {
+  if (idx >= 1 && idx <= 61) {
+    *name = H2_STATIC[idx - 1][0];
+    *value = H2_STATIC[idx - 1][1];
+    return;
+  }
+  idx -= 62;
+  if (idx < 0 || idx >= ctx->ndyn) throw_io("invalid HTTP/2 HPACK index");
+  *name = ctx->dyn[idx].name;
+  *value = ctx->dyn[idx].value;
+}
+
+static void h2_hpack_decode(h2_ctx *ctx, const uint8_t *block, int32_t len,
+                            hc_headers *out, int32_t *statusOut, int *ok) {
+  int32_t pos = 0;
+  *statusOut = 0;
+  while (pos < len && *ok) {
+    uint8_t first = block[pos];
+    if (first & 0x80) {
+      int32_t idx = h2_get_int(block, len, &pos, 7, ok);
+      if (!*ok || idx == 0) { *ok = 0; break; }
+      const char *name = NULL, *value = NULL;
+      h2_table_get(ctx, idx, &name, &value);
+      if (name[0] == ':') {
+        if (strcmp(name, ":status") == 0) *statusOut = atoi(value);
+      } else {
+        hc_headers_add(out, name, value);
+      }
+    } else if ((first & 0xE0) == 0x20) {
+      int32_t max = h2_get_int(block, len, &pos, 5, ok);
+      if (!*ok) break;
+      ctx->dyn_max = max;
+      if (ctx->dyn_max < 0) { *ok = 0; break; }
+      h2_dyn_evict(ctx);
+    } else {
+      int prefix = ((first & 0xC0) == 0x40) ? 6 : 4;
+      int incremental = (first & 0xC0) == 0x40;
+      int32_t idx = h2_get_int(block, len, &pos, prefix, ok);
+      if (!*ok) break;
+      char *name = NULL;
+      if (idx == 0) {
+        name = h2_hpack_string(block, len, &pos, ok);
+      } else {
+        const char *tn = NULL, *tv = NULL;
+        h2_table_get(ctx, idx, &tn, &tv);
+        name = dup_c(tn);
+      }
+      if (!*ok || name == NULL) { *ok = 0; break; }
+      char *value = h2_hpack_string(block, len, &pos, ok);
+      if (!*ok || value == NULL) { *ok = 0; break; }
+      if (name[0] == ':') {
+        if (strcmp(name, ":status") == 0) *statusOut = atoi(value);
+      } else {
+        hc_headers_add(out, name, value);
+      }
+      if (incremental) h2_dyn_add(ctx, name, value);
+    }
+  }
+  if (pos != len) *ok = 0;
+}
+
+static void h2_settings_payload(uint8_t *p) {
+  /* HEADER_TABLE_SIZE=4096, ENABLE_PUSH=0, INITIAL_WINDOW_SIZE=1048576 */
+  static const uint8_t s[18] = {
+      0x00, 0x01, 0x00, 0x00, 0x10, 0x00,
+      0x00, 0x02, 0x00, 0x00, 0x00, 0x00,
+      0x00, 0x04, 0x00, 0x10, 0x00, 0x00};
+  memcpy(p, s, 18);
+}
+
+static void h2_write_frame(h2_ctx *ctx, uint8_t type, uint8_t flags, uint32_t sid,
+                           const uint8_t *payload, int32_t len) {
+  uint8_t hdr[9];
+  hdr[0] = (uint8_t)((len >> 16) & 0xFF);
+  hdr[1] = (uint8_t)((len >> 8) & 0xFF);
+  hdr[2] = (uint8_t)(len & 0xFF);
+  hdr[3] = type;
+  hdr[4] = flags;
+  hdr[5] = (uint8_t)((sid >> 24) & 0x7F);
+  hdr[6] = (uint8_t)((sid >> 16) & 0xFF);
+  hdr[7] = (uint8_t)((sid >> 8) & 0xFF);
+  hdr[8] = (uint8_t)(sid & 0xFF);
+  io_write(ctx->io, hdr, 9);
+  if (len > 0 && payload != NULL) io_write(ctx->io, payload, (size_t)len);
+  io_flush(ctx->io);
+}
+
+static int h2_read_frame(h2_ctx *ctx, uint8_t *typeOut, uint8_t *flagsOut,
+                         uint32_t *sidOut, uint8_t **payloadOut, int32_t *lenOut) {
+  uint8_t hdr[9];
+  int32_t got = io_read_exact(ctx->io, hdr, 9);
+  if (got != 9) {
+    if (ctx->io->timedout) throw_timeout("request timed out");
+    return 0;
+  }
+  int32_t len = ((int32_t)hdr[0] << 16) | ((int32_t)hdr[1] << 8) | (int32_t)hdr[2];
+  if (len < 0 || len > 16 * 1024 * 1024) throw_io("HTTP/2 frame too large");
+  *typeOut = hdr[3];
+  *flagsOut = hdr[4];
+  *sidOut = (((uint32_t)hdr[5] & 0x7F) << 24) | ((uint32_t)hdr[6] << 16) |
+            ((uint32_t)hdr[7] << 8) | (uint32_t)hdr[8];
+  uint8_t *payload = (uint8_t *)GC_MALLOC((size_t)len + 1);
+  if (len > 0) {
+    got = io_read_exact(ctx->io, payload, len);
+    if (got != len) {
+      if (ctx->io->timedout) throw_timeout("request timed out");
+      return 0;
+    }
+  }
+  *payloadOut = payload;
+  *lenOut = len;
+  return 1;
+}
+
+static void h2_window_update(h2_ctx *ctx, uint32_t sid, uint32_t inc) {
+  if (inc == 0) return;
+  uint8_t p[4] = {(uint8_t)((inc >> 24) & 0x7F), (uint8_t)((inc >> 16) & 0xFF),
+                  (uint8_t)((inc >> 8) & 0xFF), (uint8_t)(inc & 0xFF)};
+  h2_write_frame(ctx, 8, 0, sid, p, 4);
+}
+
+static void h2_send_preface(h2_ctx *ctx) {
+  static const char preface[] = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+  io_write(ctx->io, preface, sizeof preface - 1);
+  uint8_t settings[18];
+  h2_settings_payload(settings);
+  h2_write_frame(ctx, 4, 0, 0, settings, 18);
+  /* Raise the connection-level receive window from 65535 to 1048576. */
+  h2_window_update(ctx, 0, 1048576 - 65535);
+}
+
+static void h2_send_request(h2_ctx *ctx, const char *method, const char *scheme,
+                            const char *authority, const char *target, const hc_headers *reqH,
+                            const uint8_t *body, int32_t bodyLen, int32_t includeLength) {
+  hc_buf hb;
+  buf_init(&hb, 256);
+  h2_put_header(&hb, ":method", method);
+  h2_put_header(&hb, ":scheme", scheme);
+  h2_put_header(&hb, ":authority", authority);
+  h2_put_header(&hb, ":path", target);
+  int hasUA = 0, hasAccept = 0, hasCL = 0;
+  for (int32_t i = 0; i < reqH->count; i++) {
+    const char *name = reqH->items[i].name;
+    if (ci_eq(name, "User-Agent")) hasUA = 1;
+    if (ci_eq(name, "Accept")) hasAccept = 1;
+    if (ci_eq(name, "Content-Length")) hasCL = 1;
+  }
+  for (int32_t i = 0; i < reqH->count; i++) {
+    const char *name = reqH->items[i].name;
+    const char *value = reqH->items[i].value;
+    if (ci_eq(name, "Connection") || ci_eq(name, "Upgrade") ||
+        ci_eq(name, "HTTP2-Settings") || ci_eq(name, "Transfer-Encoding") ||
+        ci_eq(name, "Keep-Alive") || ci_eq(name, "Proxy-Connection") ||
+        ci_eq(name, "Host") || ci_eq(name, "Content-Length")) continue;
+    if (ci_eq(name, "TE") && !ci_eq(value, "trailers")) continue;
+    h2_put_header(&hb, name, value);
+  }
+  if (!hasUA) h2_put_header(&hb, "user-agent", "Java-http-client/21");
+  if (!hasAccept) h2_put_header(&hb, "accept", "*/*");
+  if (includeLength && !hasCL) {
+    char lenbuf[32];
+    snprintf(lenbuf, sizeof lenbuf, "%d", bodyLen);
+    h2_put_header(&hb, "content-length", lenbuf);
+  }
+  int32_t endStream = bodyLen <= 0 ? 1 : 0;
+  int32_t off = 0;
+  int32_t maxFrame = ctx->peer_max_frame > 0 ? ctx->peer_max_frame : 16384;
+  if (maxFrame > 16384) maxFrame = 16384;
+  while (off < hb.len || off == 0) {
+    int32_t chunk = hb.len - off;
+    if (chunk > maxFrame) chunk = maxFrame;
+    int last = (off + chunk >= hb.len);
+    uint8_t flags = last ? 0x04 : 0x00;
+    if (off == 0 && endStream) flags |= 0x01;
+    h2_write_frame(ctx, off == 0 ? 1 : 9, flags, 1, hb.data + off, chunk);
+    off += chunk;
+    if (last) break;
+  }
+  int32_t pos = 0;
+  while (bodyLen > 0 && pos < bodyLen) {
+    int32_t chunk = bodyLen - pos;
+    if (chunk > maxFrame) chunk = maxFrame;
+    int last = pos + chunk >= bodyLen;
+    h2_write_frame(ctx, 0, last ? 0x01 : 0x00, 1, body + pos, chunk);
+    pos += chunk;
+  }
+}
+
+static void h2_read_response(h2_ctx *ctx, uint32_t streamId, hc_http_result *res) {
+  if (res->body.cap == 0) buf_init(&res->body, 1024);
+  uint8_t *hblock = NULL;
+  int32_t hblockLen = 0, hblockCap = 0;
+  int32_t pendingEnd = 0, gotHeaders = 0, done = 0;
+  while (!done) {
+    uint8_t type = 0, flags = 0;
+    uint32_t sid = 0;
+    uint8_t *payload = NULL;
+    int32_t plen = 0;
+    if (!h2_read_frame(ctx, &type, &flags, &sid, &payload, &plen)) {
+      if (ctx->io->timedout) throw_timeout("request timed out");
+      throw_io("unexpected end of HTTP/2 response");
+    }
+    if (type == 4) {
+      if (!(flags & 0x01)) {
+        for (int32_t i = 0; i + 6 <= plen; i += 6) {
+          int id = ((int)payload[i] << 8) | payload[i + 1];
+          uint32_t v = ((uint32_t)payload[i + 2] << 24) | ((uint32_t)payload[i + 3] << 16) |
+                       ((uint32_t)payload[i + 4] << 8) | payload[i + 5];
+          if (id == 5 && v >= 16384 && v <= 16777215) ctx->peer_max_frame = (int32_t)v;
+        }
+        h2_write_frame(ctx, 4, 0x01, 0, NULL, 0);
+      }
+      continue;
+    }
+    if (type == 6) {
+      if (!(flags & 0x01) && plen == 8) h2_write_frame(ctx, 6, 0x01, 0, payload, 8);
+      continue;
+    }
+    if (type == 8) continue;
+    if (type == 7) {
+      if (!done) throw_io("HTTP/2 connection closed by peer");
+      continue;
+    }
+    if (type == 3) {
+      if (sid == streamId) throw_io("HTTP/2 stream reset by peer");
+      continue;
+    }
+    if (type == 1 || type == 9) {
+      if (sid != streamId) {
+        if (type == 1) h2_write_frame(ctx, 3, 0, sid, (uint8_t[]){0, 0, 0, 0}, 4);
+        continue;
+      }
+      const uint8_t *frag = payload;
+      int32_t fragLen = plen;
+      if (type == 1) {
+        int32_t skip = 0;
+        if (flags & 0x08) {
+          if (plen < 1) throw_io("invalid HTTP/2 HEADERS frame");
+          int pad = payload[0];
+          skip += 1;
+          if (pad > plen - skip) throw_io("invalid HTTP/2 HEADERS padding");
+          fragLen = plen - skip - pad;
+        }
+        if (flags & 0x20) {
+          skip += 5;
+          if (skip > plen) throw_io("invalid HTTP/2 HEADERS frame");
+          fragLen = plen - skip - ((flags & 0x08) ? payload[0] : 0);
+        }
+        frag = payload + skip;
+      }
+      if (fragLen > 0) {
+        if (hblockLen + fragLen > hblockCap) {
+          int32_t ncap = hblockCap > 0 ? hblockCap : 512;
+          while (ncap < hblockLen + fragLen) ncap *= 2;
+          uint8_t *grown = (uint8_t *)GC_MALLOC((size_t)ncap);
+          if (hblockLen > 0) memcpy(grown, hblock, (size_t)hblockLen);
+          hblock = grown;
+          hblockCap = ncap;
+        }
+        memcpy(hblock + hblockLen, frag, (size_t)fragLen);
+        hblockLen += fragLen;
+      }
+      if (type == 1 && (flags & 0x01)) pendingEnd = 1;
+      if (flags & 0x04) {
+        hc_headers decoded;
+        memset(&decoded, 0, sizeof decoded);
+        int32_t st = 0;
+        int ok = 1;
+        h2_hpack_decode(ctx, hblock, hblockLen, &decoded, &st, &ok);
+        if (!ok) throw_io("invalid HTTP/2 HPACK header block");
+        hblockLen = 0;
+        if (!gotHeaders && st >= 100 && st < 200) {
+          /* Informational headers; wait for the final block. */
+        } else if (!gotHeaders) {
+          res->status = st;
+          for (int32_t i = 0; i < decoded.count; i++)
+            hc_headers_add(&res->headers, decoded.items[i].name, decoded.items[i].value);
+          gotHeaders = 1;
+        } else {
+          for (int32_t i = 0; i < decoded.count; i++)
+            hc_headers_add(&res->headers, decoded.items[i].name, decoded.items[i].value);
+        }
+        if (pendingEnd) { done = 1; pendingEnd = 0; }
+      }
+      continue;
+    }
+    if (type == 0) {
+      if (sid != streamId) continue;
+      int32_t skip = 0;
+      int32_t dlen = plen;
+      if (flags & 0x08) {
+        if (plen < 1) throw_io("invalid HTTP/2 DATA frame");
+        int pad = payload[0];
+        skip = 1;
+        if (pad > plen - skip) throw_io("invalid HTTP/2 DATA padding");
+        dlen = plen - skip - pad;
+      }
+      if (dlen > 0) buf_append(&res->body, payload + skip, dlen);
+      if (plen > 0) {
+        h2_window_update(ctx, 0, (uint32_t)plen);
+        if (!(flags & 0x01)) h2_window_update(ctx, streamId, (uint32_t)plen);
+      }
+      if (flags & 0x01) done = 1;
+      continue;
+    }
+  }
+  if (!gotHeaders) throw_io("missing HTTP/2 response headers");
+}
+
+static void h2_ctx_init(h2_ctx *ctx, hc_io *io) {
+  memset(ctx, 0, sizeof *ctx);
+  ctx->io = io;
+  ctx->dyn_max = 4096;
+  ctx->peer_max_frame = 16384;
+}
+
+static void h2_execute_direct(hc_io *io, const char *method, const char *scheme,
+                              const char *authority, const char *target, const hc_headers *reqH,
+                              const uint8_t *body, int32_t bodyLen, int32_t includeLength,
+                              hc_http_result *res) {
+  h2_ctx ctx;
+  h2_ctx_init(&ctx, io);
+  buf_init(&res->body, 1024);
+  h2_send_preface(&ctx);
+  h2_send_request(&ctx, method, scheme, authority, target, reqH, body, bodyLen, includeLength);
+  h2_read_response(&ctx, 1, res);
+  res->version = 1;
+}
+
+static void h2_execute_after_upgrade(hc_io *io, hc_http_result *res) {
+  h2_ctx ctx;
+  h2_ctx_init(&ctx, io);
+  memset(&res->headers, 0, sizeof res->headers);
+  buf_init(&res->body, 1024);
+  res->status = 0;
+  h2_send_preface(&ctx);
+  h2_read_response(&ctx, 1, res);
+  res->version = 1;
+}
+
 static int32_t is_redirect_status(int32_t code) {
   return code == 301 || code == 302 || code == 303 || code == 307 || code == 308;
 }
@@ -2349,7 +2968,8 @@ typedef struct hc_conn_ctx {
 } hc_conn_ctx;
 
 static void conn_open(hc_client_cfg *cfg, const char *scheme, const char *host,
-                      int32_t port, int64_t uriObj, hc_conn_ctx *out, int32_t timeoutMs) {
+                      int32_t port, int64_t uriObj, hc_conn_ctx *out, int32_t timeoutMs,
+                      int32_t offerH2) {
   memset(out, 0, sizeof *out);
   out->io.fd = -1;
   out->io.pos = 0;
@@ -2401,7 +3021,9 @@ static void conn_open(hc_client_cfg *cfg, const char *scheme, const char *host,
     int64_t factory = cfg->sslContext != 0 ? jc_sslcontext_getSocketFactory(cfg->sslContext)
                                            : jc_https_getDefaultSSLSocketFactory();
     int64_t verifier = jc_https_getDefaultHostnameVerifier();
-    out->io.tls = jc_tls_client_new(fd, connectHostBuf, port, factory, 1, verifier);
+    out->io.tls = offerH2
+                     ? jc_tls_client_new_alpn(fd, connectHostBuf, port, factory, 1, verifier, 1)
+                     : jc_tls_client_new(fd, connectHostBuf, port, factory, 1, verifier);
     out->ssl_session = jc_tls_session_obj(out->io.tls);
   }
 }
@@ -2477,6 +3099,7 @@ static int64_t hc_execute(int64_t clientObj, int64_t reqObj, int64_t handlerObj)
     }
   }
 
+  int32_t wantH2 = (req->version == 1 || (req->version < 0 && cfg->version == 1));
   for (;;) {
     int32_t authRetry = 0;
     hc_http_result res;
@@ -2517,8 +3140,13 @@ static int64_t hc_execute(int64_t clientObj, int64_t reqObj, int64_t handlerObj)
     if (proxyAuthValue != 0 && !hc_headers_has(&reqH, "Proxy-Authorization"))
       hc_headers_add(&reqH, "Proxy-Authorization", to_utf8(proxyAuthValue));
 
-    conn_open(cfg, scheme, hostBuf, port, curUri, &ctx, timeoutMs);
+    conn_open(cfg, scheme, hostBuf, port, curUri, &ctx, timeoutMs, wantH2);
     hc_io *io = &ctx.io;
+    int32_t useH2 = 0;
+    if (wantH2 && ctx.use_tls) {
+      const char *alpn = jc_tls_selected_protocol(ctx.io.tls);
+      if (alpn != NULL && strcmp(alpn, "h2") == 0) useH2 = 1;
+    }
 
     int32_t bodyLen = 0, bodyKnown = 0;
     int64_t bodyArr = 0;
@@ -2536,41 +3164,67 @@ static int64_t hc_execute(int64_t clientObj, int64_t reqObj, int64_t handlerObj)
                        (bodyExplicit && (ci_eq(method, "POST") || ci_eq(method, "PUT") ||
                                          ci_eq(method, "PATCH"))));
     int32_t methodAllowsBody = !(ci_eq(method, "GET") || ci_eq(method, "HEAD"));
+    (void)methodAllowsBody;
+    int32_t includeLength = !dropBody && hasBody;
 
-    if (ctx.use_proxy && !secure) {
-      io_printf(io, "%s %s://%s%s HTTP/1.1\r\n", method, scheme, hostHeader, target);
+    if (useH2) {
+      h2_execute_direct(io, method, scheme, hostHeader, target, &reqH, bodyData, bodyLen,
+                        includeLength, &res);
     } else {
-      io_printf(io, "%s %s HTTP/1.1\r\n", method, target);
-    }
-    if (!hc_headers_has(&reqH, "Host")) io_printf(io, "Host: %s\r\n", hostHeader);
-    if (!hc_headers_has(&reqH, "Connection")) io_printf(io, "Connection: close\r\n");
-    if (!hc_headers_has(&reqH, "User-Agent")) io_printf(io, "User-Agent: Java-http-client/21\r\n");
-    if (!hc_headers_has(&reqH, "Accept")) io_printf(io, "Accept: */*\r\n");
-    if (req->expectContinue && !hc_headers_has(&reqH, "Expect"))
-      io_printf(io, "Expect: 100-continue\r\n");
-    if (!dropBody && hasBody && !sendChunked) {
-      if (!hc_headers_has(&reqH, "Content-Length"))
-        io_printf(io, "Content-Length: %d\r\n", bodyLen);
-    } else if (sendChunked) {
-      if (!hc_headers_has(&reqH, "Transfer-Encoding"))
-        io_printf(io, "Transfer-Encoding: chunked\r\n");
-    }
-    for (int32_t i = 0; i < reqH.count; i++) {
-      const char *name = reqH.items[i].name;
-      if (sendChunked && ci_eq(name, "Content-Length")) continue;
-      io_printf(io, "%s: %s\r\n", name, reqH.items[i].value);
-    }
-    io_printf(io, "\r\n");
-    if (!dropBody) {
-      if (sendChunked) {
-        write_chunked_body(io, bodyData, bodyLen);
-      } else if (bodyLen > 0 && bodyData != NULL) {
-        io_write(io, bodyData, (size_t)bodyLen);
+      int32_t tryH2c = wantH2 && !secure && !ctx.use_proxy;
+      if (ctx.use_proxy && !secure) {
+        io_printf(io, "%s %s://%s%s HTTP/1.1\r\n", method, scheme, hostHeader, target);
+      } else {
+        io_printf(io, "%s %s HTTP/1.1\r\n", method, target);
+      }
+      if (!hc_headers_has(&reqH, "Host")) io_printf(io, "Host: %s\r\n", hostHeader);
+      if (!hc_headers_has(&reqH, "Connection")) {
+        if (tryH2c) io_printf(io, "Connection: Upgrade, HTTP2-Settings\r\n");
+        else io_printf(io, "Connection: close\r\n");
+      }
+      if (tryH2c) {
+        io_printf(io, "Upgrade: h2c\r\n");
+        io_printf(io, "HTTP2-Settings: %s\r\n", H2_SETTINGS_B64);
+      }
+      if (!hc_headers_has(&reqH, "User-Agent")) io_printf(io, "User-Agent: Java-http-client/21\r\n");
+      if (!hc_headers_has(&reqH, "Accept")) io_printf(io, "Accept: */*\r\n");
+      if (req->expectContinue && !hc_headers_has(&reqH, "Expect"))
+        io_printf(io, "Expect: 100-continue\r\n");
+      if (!dropBody && hasBody && !sendChunked) {
+        if (!hc_headers_has(&reqH, "Content-Length"))
+          io_printf(io, "Content-Length: %d\r\n", bodyLen);
+      } else if (sendChunked) {
+        if (!hc_headers_has(&reqH, "Transfer-Encoding"))
+          io_printf(io, "Transfer-Encoding: chunked\r\n");
+      }
+      for (int32_t i = 0; i < reqH.count; i++) {
+        const char *name = reqH.items[i].name;
+        if (sendChunked && ci_eq(name, "Content-Length")) continue;
+        io_printf(io, "%s: %s\r\n", name, reqH.items[i].value);
+      }
+      io_printf(io, "\r\n");
+      if (!dropBody) {
+        if (sendChunked) {
+          write_chunked_body(io, bodyData, bodyLen);
+        } else if (bodyLen > 0 && bodyData != NULL) {
+          io_write(io, bodyData, (size_t)bodyLen);
+        }
+      }
+      io_flush(io);
+
+      if (tryH2c) {
+        read_http_response_head(io, &res);
+        const char *up = hc_headers_get(&res.headers, "Upgrade");
+        int upgradeH2c = res.status == 101 && up != NULL && ci_eq(up, "h2c");
+        if (upgradeH2c) {
+          h2_execute_after_upgrade(io, &res);
+        } else {
+          read_http_response_body(io, &res, method);
+        }
+      } else {
+        read_http_response(io, &res, method);
       }
     }
-    io_flush(io);
-
-    read_http_response(io, &res, method);
     respH = res.headers;
     store_cookies(cookieHandler, curUri, &respH);
 
@@ -2609,7 +3263,7 @@ static int64_t hc_execute(int64_t clientObj, int64_t reqObj, int64_t handlerObj)
             }
             int64_t respHObj = new_http_headers_obj(&respH);
             previousResp = make_response_obj(res.status, respHObj, 0, reqObj, curUri,
-                                             secure ? 0 : 0, previousResp, ctx.ssl_session);
+                                             res.version, previousResp, ctx.ssl_session);
             int64_t oldUri = curUri;
             char *oldHost = to_utf8(jc_uri_getHost(oldUri));
             char *newHost = to_utf8(jc_uri_getHost(nextUri));
@@ -2643,7 +3297,7 @@ static int64_t hc_execute(int64_t clientObj, int64_t reqObj, int64_t handlerObj)
       bodyObj = decode_body(bh, &respH, res.body.data, res.body.len);
     } else {
       int64_t headersObj = new_http_headers_obj(&respH);
-      int32_t respVersion = 0;
+      int32_t respVersion = res.version;
       int64_t info = jc_hc_make_info(res.status, headersObj, respVersion);
       int64_t sub = 0;
       int st = hc_call_iface(handlerObj, "java/net/http/HttpResponse$BodyHandler", "apply",
@@ -2682,7 +3336,7 @@ static int64_t hc_execute(int64_t clientObj, int64_t reqObj, int64_t handlerObj)
       }
     }
     int64_t headersObj = new_http_headers_obj(&respH);
-    int32_t respVersion = 0; /* HTTP/1.1 transport */
+    int32_t respVersion = res.version;
     int64_t respObj = make_response_obj(res.status, headersObj, bodyObj, reqObj, curUri,
                                         respVersion, previousResp, ctx.ssl_session);
     return respObj;
@@ -2767,6 +3421,7 @@ typedef struct hc_ws_frame_ctx {
   int64_t listener;
   int32_t inputClosed;
   int32_t outputClosed;
+  int32_t sendOpcode;
   int32_t aborted;
   int32_t closed;
   int64_t subprotocol;
@@ -2822,15 +3477,12 @@ static int ws_write_all(hc_ws_frame_ctx *w, const void *data, size_t n) {
   return r < 0 ? -1 : 0;
 }
 
-static int ws_send_frame(hc_ws_frame_ctx *w, int32_t opcode, const uint8_t *data, int32_t len) {
-  pthread_mutex_lock(&w->mu);
-  if (w->aborted || w->closed || (w->outputClosed && opcode != 8)) {
-    pthread_mutex_unlock(&w->mu);
-    return -1;
-  }
+static int ws_send_frame_locked(hc_ws_frame_ctx *w, int32_t fin, int32_t opcode,
+                                const uint8_t *data, int32_t len) {
+  if (w->aborted || w->closed || (w->outputClosed && opcode != 8)) return -1;
   uint8_t hdr[14];
   int32_t hpos = 0;
-  hdr[hpos++] = (uint8_t)(0x80 | (opcode & 0x0F));
+  hdr[hpos++] = (uint8_t)((fin ? 0x80 : 0) | (opcode & 0x0F));
   int32_t maskBit = 0x80;
   if (len < 126) {
     hdr[hpos++] = (uint8_t)(maskBit | len);
@@ -2845,22 +3497,41 @@ static int ws_send_frame(hc_ws_frame_ctx *w, int32_t opcode, const uint8_t *data
   uint8_t mask[4];
   ws_random_bytes(mask, 4);
   for (int i = 0; i < 4; i++) hdr[hpos++] = mask[i];
-  if (ws_write_all(w, hdr, (size_t)hpos) < 0) {
-    pthread_mutex_unlock(&w->mu);
-    return -1;
-  }
+  if (ws_write_all(w, hdr, (size_t)hpos) < 0) return -1;
   if (len > 0) {
     uint8_t *masked = (uint8_t *)GC_MALLOC((size_t)len);
     for (int32_t i = 0; i < len; i++) masked[i] = data[i] ^ mask[i & 3];
     int rc = ws_write_all(w, masked, (size_t)len);
-    if (rc < 0) {
-      pthread_mutex_unlock(&w->mu);
-      return -1;
-    }
+    if (rc < 0) return -1;
   }
   if (opcode == 8) w->outputClosed = 1;
-  pthread_mutex_unlock(&w->mu);
   return 0;
+}
+
+static int ws_send_frame(hc_ws_frame_ctx *w, int32_t opcode, const uint8_t *data, int32_t len) {
+  pthread_mutex_lock(&w->mu);
+  int rc = ws_send_frame_locked(w, 1, opcode, data, len);
+  pthread_mutex_unlock(&w->mu);
+  return rc;
+}
+
+static int ws_send_data(hc_ws_frame_ctx *w, int32_t opcode, const uint8_t *data, int32_t len,
+                        int32_t last) {
+  pthread_mutex_lock(&w->mu);
+  if (w->aborted || w->closed || w->outputClosed) {
+    pthread_mutex_unlock(&w->mu);
+    return -1;
+  }
+  int32_t wireOpcode = opcode;
+  if (w->sendOpcode != 0) {
+    wireOpcode = 0;
+  } else if (!last) {
+    w->sendOpcode = opcode;
+  }
+  int rc = ws_send_frame_locked(w, last != 0, wireOpcode, data, len);
+  if (rc == 0 && last) w->sendOpcode = 0;
+  pthread_mutex_unlock(&w->mu);
+  return rc;
 }
 
 static int32_t bb_to_bytes(int64_t bbObj, uint8_t **out, int32_t *len) {
@@ -3322,7 +3993,6 @@ int64_t jc_hc_wsb_buildAsync(int64_t o, int64_t uri, int64_t listener) {
 }
 
 int64_t jc_hc_ws_sendText(int64_t o, int64_t seq, int32_t last) {
-  (void)last;
   if (o == 0 || seq == 0) jc_throw_null();
   hc_ws_frame_ctx *w = ws_of(o);
   int64_t s = seq;
@@ -3331,17 +4001,18 @@ int64_t jc_hc_ws_sendText(int64_t o, int64_t seq, int32_t last) {
   int64_t arr = jc_str_getbytes_utf8(s);
   int32_t len = 0;
   const uint8_t *data = array_bytes(arr, &len);
-  if (ws_send_frame(w, 1, data, len) < 0) return ws_failed_future("java/io/IOException", "WebSocket send failed");
+  if (ws_send_data(w, 1, data, len, last) < 0)
+    return ws_failed_future("java/io/IOException", "WebSocket send failed");
   return ws_completed_future_ws(o);
 }
 int64_t jc_hc_ws_sendBinary(int64_t o, int64_t bb, int32_t last) {
-  (void)last;
   if (o == 0 || bb == 0) jc_throw_null();
   hc_ws_frame_ctx *w = ws_of(o);
   uint8_t *data = NULL;
   int32_t len = 0;
   if (!bb_to_bytes(bb, &data, &len)) return ws_failed_future("java/lang/IllegalArgumentException", "not a ByteBuffer");
-  if (ws_send_frame(w, 2, data, len) < 0) return ws_failed_future("java/io/IOException", "WebSocket send failed");
+  if (ws_send_data(w, 2, data, len, last) < 0)
+    return ws_failed_future("java/io/IOException", "WebSocket send failed");
   return ws_completed_future_ws(o);
 }
 int64_t jc_hc_ws_sendPing(int64_t o, int64_t bb) {

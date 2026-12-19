@@ -3103,7 +3103,10 @@ surface against loopback servers: synchronous and asynchronous requests,
 request/response builders, headers (`firstValue`/`allValues`/`map`), string,
 byte-array, stream and line body handlers, byte-array/string publishers,
 redirect policies, cookies through `CookieManager`, proxy selection including
-`HttpClient.Builder.NO_PROXY`, timeout configuration and HTTP version
-selection. `testdata/corpus/WebSocketBasics.java` verifies the WebSocket
-handshake, subprotocol selection, masked text frame upload, listener callbacks,
-echoed frames and close handshake.
+`HttpClient.Builder.NO_PROXY`, timeout configuration and HTTP/1.1 fallback.
+`testdata/corpus/HttpClientHttp2.java` verifies cleartext h2c upgrade,
+HTTP/2 connection preface/framing, HPACK response decoding (including Huffman
+values), response version reporting and HTTP/2 body transfer against a
+loopback server. `testdata/corpus/WebSocketBasics.java` verifies the WebSocket
+handshake, subprotocol selection, masked text frame upload, fragmented sends
+with the `last` flag, listener callbacks, echoed frames and close handshake.

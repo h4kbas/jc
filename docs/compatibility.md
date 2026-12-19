@@ -64,7 +64,8 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/HttpChunked.java` | 2 classes | Java 8 | exact stdout | chunked/fixed-length streaming uploads, chunked response decoding, HEAD responses |
 | `testdata/corpus/HttpProxy.java` | 4 classes | Java 8 | exact stdout | `http.proxyHost`/`http.proxyPort`/`http.nonProxyHosts`, `Proxy`/`Proxy.Type`/`Proxy.NO_PROXY`, `InetSocketAddress`, `System.setProperty`/`clearProperty` |
 | `testdata/corpus/HttpClientBasics.java` | 4 classes | Java 11 | exact stdout | `java.net.http.HttpClient` sync/async, request/response, headers, body handlers/publishers, redirects, cookies, proxy selector and versions |
-| `testdata/corpus/WebSocketBasics.java` | 4 classes | Java 11 | exact stdout | `java.net.http.WebSocket` handshake, subprotocols, listener callbacks, text echo and close |
+| `testdata/corpus/WebSocketBasics.java` | 4 classes | Java 11 | exact stdout | `java.net.http.WebSocket` handshake, subprotocols, listener callbacks, text echo, fragmented sends and close |
+| `testdata/corpus/HttpClientHttp2.java` | 4 classes | Java 11 | exact stdout | `java.net.http.HttpClient` cleartext h2c upgrade, HTTP/2 framing, HPACK response decoding and version reporting |
 | `testdata/corpus/ComparatorChain.java` | 10 classes | Java 8 | exact stdout | `Comparator.comparing`/`comparingInt`/`thenComparing`/`reversed` with sort, `PriorityQueue`, `TreeMap`, `Arrays.sort` |
 | `testdata/corpus/ComparatorTail.java` | 2 classes | Java 8 | exact stdout | `thenComparing(Comparator)`, downstream key-comparator forms, `nullsFirst`/`nullsLast`, chained reversed/nulled comparators |
 | `testdata/corpus/StackTraces.java` | 2 classes | Java 8 | exact stdout | `getStackTrace` frames (class/method/file/line), repeated calls, recursion depth |
@@ -597,8 +598,8 @@ Runtime classes:
   connect/request timeouts with `HttpTimeoutException`/
   `HttpConnectTimeoutException`, `SSLContext`/`SSLParameters`, cookie handler
   and `Authenticator` integration, `ProxySelector` including
-  `HttpClient.Builder.NO_PROXY`, HTTP/2 version selection with HTTP/1.1
-  fallback), `HttpRequest` and builder (URI, GET/POST/PUT/DELETE/HEAD/OPTIONS
+  `HttpClient.Builder.NO_PROXY`, HTTP/2 over TLS ALPN or cleartext h2c
+  upgrade with framing, HPACK and HTTP/1.1 fallback), `HttpRequest` and builder (URI, GET/POST/PUT/DELETE/HEAD/OPTIONS
   and custom methods, headers, timeout, expectContinue, version,
   bodyPublisher), `HttpResponse` (`statusCode`, `body`, `headers`, `uri`,
   `request`, `version`, `sslSession`, `previousResponse`), `HttpHeaders`

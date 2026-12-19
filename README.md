@@ -246,7 +246,7 @@ Implemented as runtime intrinsics today:
   bodies with streaming fixed-length and chunked uploads),
   `java.net.http` `HttpClient` sync/async with `HttpRequest`/`HttpResponse`,
   `HttpHeaders`, body handlers/publishers, redirects, cookies, proxies,
-  timeouts, HTTP/2 version selection and `WebSocket`
+  timeouts, HTTP/2 (h2c upgrade, TLS ALPN, HPACK framing) and `WebSocket` with fragmented sends
 - `java.nio` basics: `Paths`/`Files` (read/write/copy/move/delete,
   `list`/`walk`/`find`/`lines`/`walkFileTree`, stream access, path
   normalization/resolve/relativize, `PathMatcher` glob/regex, symbolic links,

@@ -24,6 +24,7 @@ public class WebSocketBasics {
     int b1 = readByte(in);
     if (b0 < 0 || b1 < 0) return null;
     opcodeOut[0] = b0 & 0x0f;
+    if (opcodeOut.length > 1) opcodeOut[1] = (b0 & 0x80) != 0 ? 1 : 0;
     int len = b1 & 0x7f;
     if (len == 126) len = (readByte(in) << 8) | readByte(in);
     byte[] mask = new byte[4];
@@ -67,11 +68,21 @@ public class WebSocketBasics {
               + (proto.isEmpty() ? "" : "Sec-WebSocket-Protocol: " + proto + "\r\n") + "\r\n";
           out.write(resp.getBytes(StandardCharsets.UTF_8));
           out.flush();
-          int[] op1 = new int[1];
+          int[] op1 = new int[2];
           byte[] echo = readFrame(in, op1);
-          seen.add("op=" + op1[0] + "|" + new String(echo, StandardCharsets.UTF_8));
+          seen.add("op=" + op1[0] + "|fin=" + op1[1] + "|"
+              + new String(echo, StandardCharsets.UTF_8));
           writeFrame(out, 1, echo);
-          int[] op2 = new int[1];
+          StringBuilder frag = new StringBuilder();
+          for (int k = 0; k < 3; k++) {
+            int[] op = new int[2];
+            byte[] part = readFrame(in, op);
+            String text = new String(part, StandardCharsets.UTF_8);
+            seen.add("frag=" + op[0] + ":" + op[1] + ":" + text);
+            frag.append(text);
+          }
+          writeFrame(out, 1, frag.toString().getBytes(StandardCharsets.UTF_8));
+          int[] op2 = new int[2];
           readFrame(in, op2);
           writeFrame(out, 8, new byte[] {3, (byte) 232, 'o', 'k'});
           s.close();
@@ -83,12 +94,23 @@ public class WebSocketBasics {
     worker.start();
 
     final CompletableFuture<String> received = new CompletableFuture<String>();
+    final CompletableFuture<String> fragmented = new CompletableFuture<String>();
     WebSocket.Listener listener = new WebSocket.Listener() {
       final StringBuilder sb = new StringBuilder();
+      final StringBuilder fragSb = new StringBuilder();
+      boolean firstDone = false;
       public void onOpen(WebSocket ws) { ws.request(1); }
       public java.util.concurrent.CompletionStage<?> onText(WebSocket ws, CharSequence data, boolean last) {
-        sb.append(data);
-        if (last) received.complete(sb.toString());
+        if (!firstDone) {
+          sb.append(data);
+          if (last) {
+            firstDone = true;
+            received.complete(sb.toString());
+          }
+        } else {
+          fragSb.append(data);
+          if (last) fragmented.complete(fragSb.toString());
+        }
         ws.request(1);
         return null;
       }
@@ -108,6 +130,10 @@ public class WebSocketBasics {
     System.out.println("open=" + ws.getSubprotocol() + "|" + ws.isInputClosed() + "|" + ws.isOutputClosed());
     ws.sendText("hello ws", true).get(5, TimeUnit.SECONDS);
     System.out.println("echo=" + received.get(5, TimeUnit.SECONDS));
+    ws.sendText("frag-", false).get(5, TimeUnit.SECONDS);
+    ws.sendText("ment-", false).get(5, TimeUnit.SECONDS);
+    ws.sendText("ok", true).get(5, TimeUnit.SECONDS);
+    System.out.println("frag=" + fragmented.get(5, TimeUnit.SECONDS));
     ws.sendClose(WebSocket.NORMAL_CLOSURE, "bye").get(5, TimeUnit.SECONDS);
     worker.join(5000);
     server.close();
