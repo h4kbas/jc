@@ -15,7 +15,7 @@ var jdiReq = []string{
 	"java/lang/Object", "java/lang/String", "java/lang/Class", "java/lang/Thread",
 	"java/lang/ThreadGroup", "java/lang/Throwable", "java/lang/Exception",
 	"java/lang/RuntimeException", "java/lang/UnsupportedOperationException",
-	"java/lang/IllegalArgumentException", "java/util/List", "java/util/ArrayList",
+	"java/lang/IllegalArgumentException", "java/lang/Process", "java/util/List", "java/util/ArrayList",
 	"java/util/Map", "java/util/HashMap", "java/util/Set", "java/util/Collection",
 	"java/util/Iterator", "java/lang/Comparable", "java/lang/Iterable",
 	"com/sun/jdi/Bootstrap", "com/sun/jdi/VirtualMachineManager", "com/sun/jdi/VirtualMachine",
@@ -446,7 +446,7 @@ func init() {
 		{"setDefaultStratum", "(Ljava/lang/String;)V", "jc_jdi_stub_void", "void", []string{"i64"}},
 		{"getDefaultStratum", "()Ljava/lang/String;", "jc_jdi_stub_obj", "i64", nil},
 		{"setDebugTraceMode", "(I)V", "jc_jdi_stub_void", "void", []string{"i32"}},
-		{"process", "()Ljava/lang/Process;", "jc_jdi_stub_obj", "i64", nil},
+		{"process", "()Ljava/lang/Process;", "jc_jdi_vm_process", "i64", nil},
 	} {
 		inst(vm, m.n, m.d, m.s, m.r, m.ps...)
 	}

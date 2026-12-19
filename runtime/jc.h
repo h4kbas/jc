@@ -4285,6 +4285,8 @@ int64_t jc_file_listFiles(int64_t o);
 /* java.lang.Process / ProcessBuilder / ProcessHandle */
 int64_t jc_process_redirect_toString(int64_t o);
 int64_t jc_process_toString(int64_t o);
+int64_t jc_process_from_fds(int32_t pid, int32_t stdin_fd, int32_t stdout_fd,
+                            int32_t stderr_fd, char **argv, int32_t argc);
 int64_t jc_process_handle_toString(int64_t o);
 
 /* byte/character streams */

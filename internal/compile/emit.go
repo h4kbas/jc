@@ -5678,6 +5678,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_tool_diag_getKind", "i64", []string{"i64"}},
 		{"jc_tool_diag_getSource", "i64", []string{"i64"}},
 		{"jc_tool_diag_getPosition", "i64", []string{"i64"}},
+		{"jc_tool_diag_getEndPosition", "i64", []string{"i64"}},
 		{"jc_tool_diag_getLine", "i64", []string{"i64"}},
 		{"jc_tool_diag_getColumn", "i64", []string{"i64"}},
 		{"jc_tool_diag_getCode", "i64", []string{"i64"}},

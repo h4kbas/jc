@@ -586,7 +586,7 @@ func init() {
 		add(own, "getSource", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_tool_diag_getSource", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: diagReq})
 		add(own, "getPosition", "()J", &Intrinsic{Sym: "jc_tool_diag_getPosition", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: diagReq})
 		add(own, "getStartPosition", "()J", &Intrinsic{Sym: "jc_tool_diag_getPosition", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: diagReq})
-		add(own, "getEndPosition", "()J", &Intrinsic{Sym: "jc_tool_diag_getPosition", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: diagReq})
+		add(own, "getEndPosition", "()J", &Intrinsic{Sym: "jc_tool_diag_getEndPosition", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: diagReq})
 		add(own, "getLineNumber", "()J", &Intrinsic{Sym: "jc_tool_diag_getLine", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: diagReq})
 		add(own, "getColumnNumber", "()J", &Intrinsic{Sym: "jc_tool_diag_getColumn", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: diagReq})
 		add(own, "getCode", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_tool_diag_getCode", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: diagReq})

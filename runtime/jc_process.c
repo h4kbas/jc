@@ -1279,6 +1279,35 @@ int64_t jc_process_pb_start(int64_t o) {
   return jc_p_start_state(pb, -1, -1);
 }
 
+/* Wrap an already-running child with inherited pipe descriptors so JDI's
+   launched VirtualMachine.process() exposes the same Process surface. */
+int64_t jc_process_from_fds(int32_t pid, int32_t stdin_fd, int32_t stdout_fd,
+                            int32_t stderr_fd, char **argv, int32_t argc) {
+  jc_process *p = (jc_process *)GC_MALLOC(sizeof(jc_process));
+  if (p == NULL) jc_p_throw_io("out of memory");
+  memset(p, 0, sizeof *p);
+  p->pid = pid;
+#ifdef _WIN32
+  p->ppid = (int32_t)GetCurrentProcessId();
+  p->start_ms = (int64_t)GetTickCount64();
+#else
+  p->ppid = (int32_t)getpid();
+  struct timespec ts;
+  clock_gettime(CLOCK_REALTIME, &ts);
+  p->start_ms = (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+#endif
+  jc_p_copy_state_strings(p, argv, argc, NULL);
+  pthread_mutex_init(&p->mu, NULL);
+  p->stdin_stream = stdin_fd >= 0 ? jc_p_pipe_output_stream(stdin_fd) : jc_p_null_output();
+  p->stdout_stream = stdout_fd >= 0 ? jc_p_pipe_input_stream(stdout_fd) : jc_p_null_input();
+  p->stderr_stream = stderr_fd >= 0 ? jc_p_pipe_input_stream(stderr_fd) : jc_p_null_input();
+  jc_p_register(p);
+  int64_t proc_obj = (int64_t)(intptr_t)jc_alloc(jc_p_class("java/lang/Process"));
+  *(jc_process **)((char *)(intptr_t)proc_obj + 8) = p;
+  p->proc_obj = proc_obj;
+  return proc_obj;
+}
+
 int64_t jc_process_pb_startPipeline(int64_t listObj) {
 #ifndef _WIN32
 
