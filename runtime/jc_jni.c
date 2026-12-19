@@ -715,7 +715,10 @@ static int64_t jni_field_slot(jobject obj_ref, jclass cls, jfieldID fid, int wan
   int64_t *slot = NULL;
   if (want_static) {
     if (f->addr == 0) return 0;
-    slot = (int64_t *)(intptr_t)f->addr;
+    jc_class *fc = (jc_class *)jni_unwrap(cls);
+    if (fc == NULL) fc = f->cls;
+    slot = jc_static_slot_ptr(fc, (void *)(intptr_t)f->addr);
+    if (slot == NULL) return 0;
   } else {
     jobject obj = (jobject)jni_unwrap(obj_ref);
     if (obj == NULL) return 0;
@@ -732,7 +735,10 @@ static void jni_field_store(jobject obj_ref, jclass cls, jfieldID fid, int want_
   int64_t *slot = NULL;
   if (want_static) {
     if (f->addr == 0) return;
-    slot = (int64_t *)(intptr_t)f->addr;
+    jc_class *fc = (jc_class *)jni_unwrap(cls);
+    if (fc == NULL) fc = f->cls;
+    slot = jc_static_slot_ptr(fc, (void *)(intptr_t)f->addr);
+    if (slot == NULL) return;
   } else {
     jobject obj = (jobject)jni_unwrap(obj_ref);
     if (obj == NULL) return;
@@ -3159,8 +3165,9 @@ static jint JNICALL jni_RegisterNatives(JNIEnv *env, jclass clazz, const JNINati
     if (found != NULL) {
       found->fn = m->fnPtr;
     } else {
-      found = (jni_registered_native *)calloc(1, sizeof *found);
+      found = (jni_registered_native *)GC_MALLOC(sizeof *found);
       if (found == NULL) continue;
+      memset(found, 0, sizeof *found);
       found->cls = k;
       found->name = jni_strdup(m->name);
       found->desc = jni_strdup(m->signature);
@@ -3184,7 +3191,7 @@ static jint JNICALL jni_UnregisterNatives(JNIEnv *env, jclass clazz) {
       *pp = dead->next;
       free(dead->name);
       free(dead->desc);
-      free(dead);
+      GC_FREE(dead);
     } else {
       pp = &(*pp)->next;
     }

@@ -112,11 +112,21 @@ static char *resolve_obj(int64_t base, int64_t off, int32_t *slot) {
   if (base == 0) jc_throw_null();
   if (jc_is_class_ptr(base)) {
     *slot = 1;
-    return (char *)(intptr_t)off;
+    int64_t *sp = jc_static_slot_ptr((jc_class *)(intptr_t)base,
+                                      (void *)(intptr_t)off);
+    return (char *)(sp != NULL ? sp : (int64_t *)(intptr_t)off);
   }
   *slot = obj_slot(base, off);
   return (char *)(intptr_t)base + off;
 }
+
+enum {
+  JC_U_ORDER_PLAIN = 0,
+  JC_U_ORDER_ACQUIRE = 1,
+  JC_U_ORDER_RELEASE = 2,
+  JC_U_ORDER_SEQ_CST = 3,
+  JC_U_ORDER_OPAQUE = 4
+};
 
 static char *resolve_raw(int64_t addr) {
   if (addr == 0) jc_throw_null();
@@ -214,25 +224,77 @@ static void store_packed(char *p, int32_t kind, int64_t v) {
   }
 }
 
-int64_t jc_unsafe_getObj(int64_t obj, int64_t off, int32_t kind) {
+static int64_t load_atomic(char *p, int32_t kind, int32_t slot, int32_t order) {
+  int32_t mo = order == JC_U_ORDER_SEQ_CST ? __ATOMIC_SEQ_CST
+             : order == JC_U_ORDER_ACQUIRE ? __ATOMIC_ACQUIRE
+             : __ATOMIC_RELAXED;
+  if (slot) {
+    int64_t v = __atomic_load_n((int64_t *)p, mo);
+    return normalize_kind(kind, v);
+  }
+  switch (kind) {
+    case JC_U_BOOL: return __atomic_load_n((uint8_t *)p, mo) != 0;
+    case JC_U_BYTE: return (int64_t)__atomic_load_n((int8_t *)p, mo);
+    case JC_U_SHORT: return (int64_t)__atomic_load_n((int16_t *)p, mo);
+    case JC_U_CHAR: return (int64_t)__atomic_load_n((uint16_t *)p, mo);
+    case JC_U_INT: return (int64_t)__atomic_load_n((int32_t *)p, mo);
+    case JC_U_FLOAT: return (int64_t)__atomic_load_n((uint32_t *)p, mo);
+    default: return __atomic_load_n((int64_t *)p, mo);
+  }
+}
+
+static void store_atomic(char *p, int32_t kind, int32_t slot, int64_t v, int32_t order) {
+  int32_t mo = order == JC_U_ORDER_SEQ_CST ? __ATOMIC_SEQ_CST
+             : order == JC_U_ORDER_RELEASE ? __ATOMIC_RELEASE
+             : __ATOMIC_RELAXED;
+  if (slot) {
+    int64_t c = normalize_kind(kind, v);
+    __atomic_store_n((int64_t *)p, c, mo);
+    return;
+  }
+  switch (kind) {
+    case JC_U_BOOL: __atomic_store_n((uint8_t *)p, v != 0, mo); break;
+    case JC_U_BYTE: __atomic_store_n((int8_t *)p, (int8_t)v, mo); break;
+    case JC_U_SHORT: __atomic_store_n((int16_t *)p, (int16_t)v, mo); break;
+    case JC_U_CHAR: __atomic_store_n((uint16_t *)p, (uint16_t)v, mo); break;
+    case JC_U_INT: __atomic_store_n((int32_t *)p, (int32_t)v, mo); break;
+    case JC_U_FLOAT: __atomic_store_n((uint32_t *)p, (uint32_t)v, mo); break;
+    default: __atomic_store_n((int64_t *)p, v, mo); break;
+  }
+}
+
+int64_t jc_unsafe_getObj(int64_t obj, int64_t off, int32_t kind, int32_t order) {
   int32_t slot = 0;
   char *p = resolve_obj(obj, off, &slot);
-  return slot ? load_slot(p, kind) : load_packed(p, kind);
+  if (order == JC_U_ORDER_PLAIN)
+    return slot ? load_slot(p, kind) : load_packed(p, kind);
+  return load_atomic(p, kind, slot, order);
 }
 
-void jc_unsafe_putObj(int64_t obj, int64_t off, int64_t v, int32_t kind) {
+void jc_unsafe_putObj(int64_t obj, int64_t off, int64_t v, int32_t kind, int32_t order) {
   int32_t slot = 0;
   char *p = resolve_obj(obj, off, &slot);
-  if (slot) store_slot(p, kind, v);
-  else store_packed(p, kind, v);
+  if (order == JC_U_ORDER_PLAIN) {
+    if (slot) store_slot(p, kind, v);
+    else store_packed(p, kind, v);
+    return;
+  }
+  store_atomic(p, kind, slot, v, order);
 }
 
-int64_t jc_unsafe_getRaw(int64_t addr, int32_t kind) {
-  return load_packed(resolve_raw(addr), kind);
+int64_t jc_unsafe_getRaw(int64_t addr, int32_t kind, int32_t order) {
+  char *p = resolve_raw(addr);
+  if (order == JC_U_ORDER_PLAIN) return load_packed(p, kind);
+  return load_atomic(p, kind, 0, order);
 }
 
-void jc_unsafe_putRaw(int64_t addr, int64_t v, int32_t kind) {
-  store_packed(resolve_raw(addr), kind, v);
+void jc_unsafe_putRaw(int64_t addr, int64_t v, int32_t kind, int32_t order) {
+  char *p = resolve_raw(addr);
+  if (order == JC_U_ORDER_PLAIN) {
+    store_packed(p, kind, v);
+    return;
+  }
+  store_atomic(p, kind, 0, v, order);
 }
 
 typedef enum { ATOMIC_OK = 0 } unsafe_atomic_dummy;
@@ -366,10 +428,9 @@ int64_t jc_unsafe_getAndSetObj(int64_t obj, int64_t off, int64_t v, int32_t kind
   char *p = resolve_obj(obj, off, &slot);
   int64_t old = 0;
   if (slot) {
-    old = load_slot(p, kind);
     int64_t c = normalize_kind(kind, v);
-    __atomic_exchange_n((int64_t *)p, c, __ATOMIC_SEQ_CST);
-    return old;
+    int64_t prev = __atomic_exchange_n((int64_t *)p, c, __ATOMIC_SEQ_CST);
+    return normalize_kind(kind, prev);
   }
   return exchange_packed(p, kind, v, &old);
 }
@@ -422,7 +483,7 @@ int64_t jc_unsafe_getAndAddObj(int64_t obj, int64_t off, int64_t delta, int32_t 
   int32_t slot = 0;
   char *p = resolve_obj(obj, off, &slot);
   for (;;) {
-    int64_t old = slot ? load_slot(p, kind) : load_packed(p, kind);
+    int64_t old = load_atomic(p, kind, slot, JC_U_ORDER_OPAQUE);
     int64_t next = add_value(kind, old, delta);
     int64_t observed = 0;
     if (cas_common(p, slot, kind, old, next, &observed)) return old;
@@ -443,7 +504,7 @@ int64_t jc_unsafe_bitwiseObj(int64_t obj, int64_t off, int64_t v, int32_t kind, 
   int32_t slot = 0;
   char *p = resolve_obj(obj, off, &slot);
   for (;;) {
-    int64_t old = slot ? load_slot(p, kind) : load_packed(p, kind);
+    int64_t old = load_atomic(p, kind, slot, JC_U_ORDER_OPAQUE);
     int64_t next = bitwise_value(kind, old, v, op);
     int64_t observed = 0;
     if (cas_common(p, slot, kind, old, next, &observed)) return old;

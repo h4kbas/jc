@@ -254,12 +254,17 @@ typedef struct FfmFree {
   struct FfmFree *next;
 } FfmFree;
 
+typedef struct FfmUpcall FfmUpcall;
+static void ffm_arena_finalizer(void *obj, void *cd);
+static void ffm_upcalls_release(FfmUpcall *u);
+
 typedef struct FfmArena {
   int32_t kind; /* 0 auto, 1 global, 2 confined, 3 shared */
   int32_t alive;
   pthread_t owner;
   pthread_mutex_t lock;
   FfmFree *frees;
+  FfmUpcall *upcalls; /* executable upcall closures rooted by the arena */
   int64_t scope_obj;
 } FfmArena;
 
@@ -287,6 +292,9 @@ static FfmArena *ffm_arena_new(int32_t kind) {
   a->alive = 1;
   pthread_mutex_init(&a->lock, NULL);
   a->owner = pthread_self();
+#ifndef JC_NO_GC
+  GC_register_finalizer_no_order(a, ffm_arena_finalizer, NULL, NULL, NULL);
+#endif
   return a;
 }
 
@@ -1647,6 +1655,21 @@ int64_t jc_ffm_arena_shared(void) {
 
 int64_t jc_ffm_arena_scope(int64_t obj) { return ffm_arena_scope(obj); }
 
+static void ffm_frees_release(FfmFree *list) {
+  while (list != NULL) {
+    FfmFree *next = list->next;
+    if (list->kind == 0) free(list->ptr);
+    else if (list->kind == 2) jc_dl_close(list->ptr);
+#ifdef _WIN32
+    else if (list->kind == 1) VirtualFree(list->ptr, 0, MEM_RELEASE);
+#else
+    else if (list->kind == 1) munmap(list->ptr, list->map_size);
+#endif
+    free(list);
+    list = next;
+  }
+}
+
 void jc_ffm_arena_close(int64_t obj) {
   FfmArena *a = ffm_arena_of(obj);
   if (a->kind == 0 || a->kind == 1)
@@ -1661,19 +1684,11 @@ void jc_ffm_arena_close(int64_t obj) {
   a->alive = 0;
   FfmFree *list = a->frees;
   a->frees = NULL;
+  FfmUpcall *ups = a->upcalls;
+  a->upcalls = NULL;
   pthread_mutex_unlock(&a->lock);
-  while (list != NULL) {
-    FfmFree *next = list->next;
-    if (list->kind == 0) free(list->ptr);
-    else if (list->kind == 2) jc_dl_close(list->ptr);
-#ifdef _WIN32
-    else if (list->kind == 1) VirtualFree(list->ptr, 0, MEM_RELEASE);
-#else
-    else if (list->kind == 1) munmap(list->ptr, list->map_size);
-#endif
-    free(list);
-    list = next;
-  }
+  ffm_frees_release(list);
+  ffm_upcalls_release(ups);
 }
 
 static FfmAllocator *ffm_allocator_of(int64_t obj) {
@@ -2302,7 +2317,7 @@ int64_t jc_ffm_scope_to_string(int64_t obj) {
 
 /* --------------------------------------------------------------- upcalls */
 
-typedef struct FfmUpcall {
+struct FfmUpcall {
   int64_t target_mh;
   int64_t fd_obj;
   FfmFuncDesc *fd;
@@ -2315,7 +2330,37 @@ typedef struct FfmUpcall {
   char *desc;
   void *code;
   size_t code_size;
-} FfmUpcall;
+  FfmUpcall *next;
+};
+
+static void ffm_upcalls_release(FfmUpcall *u) {
+  while (u != NULL) {
+    FfmUpcall *next = u->next;
+    u->next = NULL;
+    u->target_mh = 0;
+    u->fd_obj = 0;
+    u->arena_obj = 0;
+    u->arena = NULL;
+    GC_FREE(u);
+    u = next;
+  }
+}
+
+static void ffm_arena_finalizer(void *obj, void *cd) {
+  (void)cd;
+  FfmArena *a = (FfmArena *)obj;
+  if (a == NULL) return;
+  pthread_mutex_lock(&a->lock);
+  a->alive = 0;
+  FfmFree *list = a->frees;
+  a->frees = NULL;
+  FfmUpcall *ups = a->upcalls;
+  a->upcalls = NULL;
+  a->scope_obj = 0;
+  pthread_mutex_unlock(&a->lock);
+  ffm_frees_release(list);
+  ffm_upcalls_release(ups);
+}
 
 typedef struct FfmUpFrame {
   uint64_t gpr[6];
@@ -2548,8 +2593,30 @@ int64_t jc_ffm_linker_upcall(int64_t linker, int64_t target_mh, int64_t fd_obj,
   p[20] = 0x41; p[21] = 0xFF; p[22] = 0xE3;
   u->code = mem;
   u->code_size = map_size;
-  ffm_arena_track(arena, mem, map_size, 1);
   u->nfixed = ffm_options_nfixed(opts_arr);
+  pthread_mutex_lock(&arena->lock);
+  if (!arena->alive) {
+    pthread_mutex_unlock(&arena->lock);
+#ifdef _WIN32
+    VirtualFree(mem, 0, MEM_RELEASE);
+#else
+    munmap(mem, map_size);
+#endif
+    GC_FREE(u);
+    ffm_throw("java/lang/IllegalStateException", "Already closed");
+    return 0;
+  }
+  FfmFree *fr = (FfmFree *)calloc(1, sizeof(FfmFree));
+  if (fr != NULL) {
+    fr->ptr = mem;
+    fr->map_size = map_size;
+    fr->kind = 1;
+    fr->next = arena->frees;
+    arena->frees = fr;
+  }
+  u->next = arena->upcalls;
+  arena->upcalls = u;
+  pthread_mutex_unlock(&arena->lock);
   FfmSegment *s = ffm_seg_new((uint8_t *)mem, 0, 0, arena, 1, 0, 0);
   return ffm_seg_wrap(s);
 #endif

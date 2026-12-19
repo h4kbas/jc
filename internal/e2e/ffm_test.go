@@ -121,6 +121,7 @@ public class FfmTest {
                 FunctionDescriptor cbDesc = FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.JAVA_INT, ValueLayout.JAVA_INT);
                 MemorySegment stub = linker.upcallStub(cbH, cbDesc, arena);
+                System.gc();
                 FunctionDescriptor applyDesc = FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT);
                 MethodHandle apply = linker.downcallHandle(

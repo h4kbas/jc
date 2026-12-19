@@ -8421,20 +8421,29 @@ func buildIntrinsics() map[string]*Intrinsic {
 			kind := fmt.Sprintf("i32 %d", t.kind)
 			getObjDesc := "(Ljava/lang/Object;J)" + t.desc
 			putObjDesc := "(Ljava/lang/Object;J" + t.desc + ")V"
-			for _, pfx := range []string{"", "Volatile", "Acquire", "Opaque"} {
-				uadd("get"+t.name+pfx, getObjDesc,
-					&Intrinsic{Sym: "jc_unsafe_getObj", Ret: "i64", Params: []string{"i64", "i64"}, Extra: []string{kind}})
+			for _, g := range []struct {
+				pfx   string
+				order int
+			}{{"", 0}, {"Volatile", 3}, {"Acquire", 1}, {"Opaque", 4}} {
+				uadd("get"+t.name+g.pfx, getObjDesc,
+					&Intrinsic{Sym: "jc_unsafe_getObj", Ret: "i64", Params: []string{"i64", "i64"},
+						Extra: []string{kind, fmt.Sprintf("i32 %d", g.order)}})
 			}
-			for _, pfx := range []string{"", "Volatile", "Release", "Opaque"} {
-				uadd("put"+t.name+pfx, putObjDesc,
-					&Intrinsic{Sym: "jc_unsafe_putObj", Ret: "void", Params: []string{"i64", "i64", "i64"}, Extra: []string{kind}})
+			for _, p := range []struct {
+				pfx   string
+				order int
+			}{{"", 0}, {"Volatile", 3}, {"Release", 2}, {"Opaque", 4}} {
+				uadd("put"+t.name+p.pfx, putObjDesc,
+					&Intrinsic{Sym: "jc_unsafe_putObj", Ret: "void", Params: []string{"i64", "i64", "i64"},
+						Extra: []string{kind, fmt.Sprintf("i32 %d", p.order)}})
 			}
 			uadd("putOrdered"+t.name, putObjDesc,
-				&Intrinsic{Sym: "jc_unsafe_putObj", Ret: "void", Params: []string{"i64", "i64", "i64"}, Extra: []string{kind}})
+				&Intrinsic{Sym: "jc_unsafe_putObj", Ret: "void", Params: []string{"i64", "i64", "i64"},
+					Extra: []string{kind, "i32 2"}})
 			uadd("get"+t.name, "(J)"+t.desc,
-				&Intrinsic{Sym: "jc_unsafe_getRaw", Ret: "i64", Params: []string{"i64"}, Extra: []string{kind}})
+				&Intrinsic{Sym: "jc_unsafe_getRaw", Ret: "i64", Params: []string{"i64"}, Extra: []string{kind, "i32 0"}})
 			uadd("put"+t.name, "(J"+t.desc+")V",
-				&Intrinsic{Sym: "jc_unsafe_putRaw", Ret: "void", Params: []string{"i64", "i64"}, Extra: []string{kind}})
+				&Intrinsic{Sym: "jc_unsafe_putRaw", Ret: "void", Params: []string{"i64", "i64"}, Extra: []string{kind, "i32 0"}})
 			casDesc := "(Ljava/lang/Object;J" + t.desc + t.desc + ")Z"
 			exchDesc := "(Ljava/lang/Object;J" + t.desc + t.desc + ")" + t.desc
 			for _, nm := range []string{"compareAndSwap" + t.name, "compareAndSet" + t.name} {
@@ -8458,13 +8467,13 @@ func buildIntrinsics() map[string]*Intrinsic {
 			}
 		}
 		uadd("getAddress", "(Ljava/lang/Object;J)J", &Intrinsic{Sym: "jc_unsafe_getObj", Ret: "i64",
-			Params: []string{"i64", "i64"}, Extra: []string{"i32 5"}})
+			Params: []string{"i64", "i64"}, Extra: []string{"i32 5", "i32 0"}})
 		uadd("putAddress", "(Ljava/lang/Object;JJ)V", &Intrinsic{Sym: "jc_unsafe_putObj", Ret: "void",
-			Params: []string{"i64", "i64", "i64"}, Extra: []string{"i32 5"}})
+			Params: []string{"i64", "i64", "i64"}, Extra: []string{"i32 5", "i32 0"}})
 		uadd("getAddress", "(J)J", &Intrinsic{Sym: "jc_unsafe_getRaw", Ret: "i64",
-			Params: []string{"i64"}, Extra: []string{"i32 5"}})
+			Params: []string{"i64"}, Extra: []string{"i32 5", "i32 0"}})
 		uadd("putAddress", "(JJ)V", &Intrinsic{Sym: "jc_unsafe_putRaw", Ret: "void",
-			Params: []string{"i64", "i64"}, Extra: []string{"i32 5"}})
+			Params: []string{"i64", "i64"}, Extra: []string{"i32 5", "i32 0"}})
 		uadd("getUncompressedObject", "(J)Ljava/lang/Object;", &Intrinsic{Sym: "jc_unsafe_getUncompressedObject", Ret: "i64", Params: []string{"i64"}})
 		for _, t := range unsafeTypes {
 			if t.name == "Object" || t.name == "Reference" || t.name == "Boolean" || t.name == "Float" || t.name == "Double" {
@@ -8547,11 +8556,11 @@ func buildIntrinsics() map[string]*Intrinsic {
 		}{{"Long", "J", 5}, {"Int", "I", 4}, {"Short", "S", 2}, {"Char", "C", 3}} {
 			kind := fmt.Sprintf("i32 %d", t.kind)
 			uadd("get"+t.name+"Unaligned", "(Ljava/lang/Object;J)"+t.desc, &Intrinsic{Sym: "jc_unsafe_getObj", Ret: "i64",
-				Params: []string{"i64", "i64"}, Extra: []string{kind}})
+				Params: []string{"i64", "i64"}, Extra: []string{kind, "i32 0"}})
 			uadd("get"+t.name+"Unaligned", "(Ljava/lang/Object;JZ)"+t.desc, &Intrinsic{Sym: "jc_unsafe_getUnaligned", Ret: "i64",
 				Params: []string{"i64", "i64", "i32"}, Extra: []string{kind}})
 			uadd("put"+t.name+"Unaligned", "(Ljava/lang/Object;J"+t.desc+")V", &Intrinsic{Sym: "jc_unsafe_putObj", Ret: "void",
-				Params: []string{"i64", "i64", "i64"}, Extra: []string{kind}})
+				Params: []string{"i64", "i64", "i64"}, Extra: []string{kind, "i32 0"}})
 			uadd("put"+t.name+"Unaligned", "(Ljava/lang/Object;J"+t.desc+"Z)V", &Intrinsic{Sym: "jc_unsafe_putUnaligned", Ret: "void",
 				Params: []string{"i64", "i64", "i64", "i32"}, Extra: []string{kind}})
 		}
