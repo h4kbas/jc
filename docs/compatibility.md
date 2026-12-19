@@ -340,6 +340,22 @@ Runtime classes:
   `AccessibleHyperlink`, the accessibility action/component/text/editable
   text/extended text/table/selection/value/icon/key-binding/streamable
   interfaces and `AccessibleTextSequence`/`AccessibleAttributeSequence`.
+- `java.awt` (W8 start): headless portable peers for `Component`/
+  `Container`/`Panel`/`Canvas`/`Window`/`Frame`/`Dialog`, controls
+  (`Button`, `Label`, `TextField`, `TextArea`, `Checkbox`, `Choice`, `List`,
+  `Scrollbar`, `ScrollPane`), menus and `LayoutManager` implementations;
+  `EventQueue` with a daemon event-dispatch thread, `invokeLater`,
+  `invokeAndWait`, `isDispatchThread`, the `AWTEvent` hierarchy and listener
+  dispatch/posting; `Toolkit`, `GraphicsEnvironment`/`GraphicsDevice`,
+  `Color`, `Point`/`Dimension`/`Rectangle`/`Insets`/`Polygon`, `Shape` and
+  `AffineTransform`; `Graphics`/`Graphics2D` raster primitives over
+  `BufferedImage`; `Font`, `FontMetrics`, `FontRenderContext` and
+  `RenderingHints`; `java.awt.datatransfer` `DataFlavor`/`Transferable`/
+  `Clipboard`/`StringSelection`; and `java.awt.print` `PrinterJob`,
+  `PageFormat`, `Paper`, `Book`, `Printable` and `Pageable` (virtual printing).
+  Heavyweight constructors and `Toolkit.getSystemClipboard()` honour the
+  `java.awt.headless` system property like HotSpot; setting it to `false`
+  enables the portable peers.
 - `java.util.stream`: lazy `Stream`/`IntStream`/`LongStream`/`DoubleStream`
   with `map`/`filter`/`peek`/`flatMap`/`mapMulti`/`distinct`/`sorted`/
   `limit`/`skip`/`takeWhile`/`dropWhile`, `iterate`/`generate`/`concat`/

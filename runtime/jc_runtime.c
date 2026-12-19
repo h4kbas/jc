@@ -5152,6 +5152,11 @@ int64_t jc_obj_toString(int64_t o) {
     if (strcmp(rn, "java/awt/Point") == 0) return jc_pt_toString(o);
     if (strcmp(rn, "java/awt/Dimension") == 0) return jc_dim_toString(o);
     if (strcmp(rn, "java/awt/Rectangle") == 0) return jc_rect_toString(o);
+    if (strncmp(rn, "java/awt/", 9) == 0) {
+      extern int64_t jc_awt_obj_to_string(int64_t);
+      int64_t av = jc_awt_obj_to_string(o);
+      if (av != 0) return av;
+    }
     if (strcmp(rn, "java/beans/PropertyChangeEvent") == 0 ||
         strcmp(rn, "java/beans/IndexedPropertyChangeEvent") == 0)
       return jc_evt_toString(o);
