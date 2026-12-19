@@ -38,10 +38,15 @@ public class SoftPressure {
 
         byte[] strong = new byte[1024 * 1024];
         SoftReference<byte[]> sr = new SoftReference<>(strong);
-        int i = 0;
-        for (; i < 300 && only.get() != null; i++) {
+        // Retain allocations so live data drives the heap past the soft
+        // pressure threshold even if the collector reclaims short-lived
+        // temporaries eagerly (as it can on macOS). 20 * 2 MiB stays well
+        // below the 64 MiB heap cap while exceeding half of it.
+        byte[][] retained = new byte[20][];
+        for (int i = 0; i < retained.length && only.get() != null; i++) {
             byte[] tmp = new byte[2 * 1024 * 1024];
             tmp[0] = (byte) i;
+            retained[i] = tmp;
         }
         for (int j = 0; j < 20; j++) {
             byte[] tmp = new byte[2 * 1024 * 1024];

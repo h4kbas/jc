@@ -451,7 +451,11 @@ void jc_ref_soft_pressure_check(void) {
   size_t heap = GC_get_heap_size();
   if (heap <= 16u * 1024u * 1024u) return;
   size_t freeb = GC_get_free_bytes();
-  if (freeb >= heap / 4u) return;
+  /* Pressure sweep once more than half of the current heap is occupied.
+     Boehm may grow the heap ahead of live data (especially on macOS), so
+     waiting for a quarter-free heap can miss the sweep entirely when short
+     lived allocations are reclaimed. */
+  if (freeb >= heap / 2u) return;
   if (__atomic_exchange_n(&g_soft_pressure_active, 1, __ATOMIC_ACQ_REL)) return;
   if (__atomic_load_n(&g_soft_count, __ATOMIC_RELAXED) <= 0) {
     __atomic_store_n(&g_soft_pressure_active, 0, __ATOMIC_RELEASE);
