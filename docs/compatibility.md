@@ -3,6 +3,8 @@
 `jc` is an experimental Java-to-native compiler. It implements the JVM
 semantics needed by the applications below, not the entire JVM. "Anything
 compiled for the JVM" is not supported; see [Not supported](#not-supported).
+Per-module JDK coverage and the CI checklist live in
+[module-parity.md](module-parity.md).
 
 ## Verified artifacts
 
@@ -190,8 +192,11 @@ Runtime classes:
   registered shutdown hooks before terminating
 - `java.lang.Runtime`: `getRuntime`, `exec` (String/String[] with optional
   envp and working directory), `addShutdownHook`/`removeShutdownHook`
-  (duplicate, null and shutdown-in-progress checks); hooks also run on normal
-  main return, and a throwing hook does not stop the remaining hooks
+  (duplicate, null and shutdown-in-progress checks), `halt`; hooks also run on
+  normal main return, `System.exit`, and SIGINT/SIGTERM/SIGHUP termination
+  (exit status 128+signal), and a throwing hook does not stop the remaining
+  hooks. `File.createTempFile`/`deleteOnExit` and `Files.createTempFile` work
+  with exit-time cleanup.
 - `java.lang.ProcessBuilder`/`Process`/`ProcessHandle`: command/env/cwd,
   `Redirect` PIPE/INHERIT/from/to/appendTo/DISCARD and `INHERIT`/`PIPE`
   streams, `redirectErrorStream`, `start`/`startPipeline`, stdin/stdout/stderr
@@ -876,7 +881,9 @@ Runtime classes:
   while other valid class files are defined as runtime classes and interpreted.
   Malformed bytes throw `ClassFormatError` and a mismatched name throws
   `NoClassDefFoundError`.
-- JNI: `System.load`/`loadLibrary`/`mapLibraryName`, native method dispatch
+- JNI: `System.load`/`loadLibrary`/`mapLibraryName` (searching the library
+  path and falling back to embedded classpath/jar native library resources
+  extracted to temporary files cleaned up at exit), native method dispatch
   through the portable C ABI trampoline (with `JNI_OnLoad`,
   `RegisterNatives`/`UnregisterNatives`, short and long symbol names), the
   standard `JNIEnv` vtable (classes including `DefineClass` with a supplied or
@@ -921,8 +928,9 @@ Runtime classes:
   `jdbc.drivers`, `DriverManager`, SQL exceptions/warnings/chains, JDBC value
   types and enums, `DataSource` and transaction/savepoint contracts. A JNI
   driver can run real queries against SQLite (`TestJDBCSQLite` binds
-  `libsqlite3` from a JNI shared library); the external `sqlite-jdbc` jar and
-  its native extraction path remain unsupported.
+  `libsqlite3` from a JNI shared library); the external `sqlite-jdbc` jar
+  itself remains outside the compiled surface, though embedded native library
+  resources can be extracted to temp files and loaded.
 - SWT and OpenGL: `org.eclipse.swt.widgets` `Display`/`Shell`/`Label`/`Button`/
   `Text`/`List`/`Canvas`, the common `events` listener/adapter contracts,
   `graphics` `Point`/`Rectangle`/`RGB`/`Color`/`Font`/`Image`/`GC`, layouts,

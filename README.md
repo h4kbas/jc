@@ -206,7 +206,8 @@ Implemented as runtime intrinsics today:
   `printf`/`format`, `flush`, `close`; targets stdout, stderr, a file or an
   `OutputStream`
 - `java.io.File`: metadata, `mkdir(s)`, `delete`, `createNewFile`,
-  `list`/`listFiles`, absolute and canonical paths
+  `createTempFile`, `deleteOnExit` (cleaned up at exit), `list`/`listFiles`,
+  absolute and canonical paths
 - `java.io` binary streams: `ByteArrayInputStream`/`OutputStream`,
   `DataInputStream`/`DataOutputStream` (primitives, UTF), buffered streams
 - `java.io` streams: `FileInputStream`/`FileOutputStream`, `FileReader`/
@@ -231,9 +232,10 @@ Implemented as runtime intrinsics today:
   `Object.finalize()` overrides and `System.gc`/`System.runFinalization`
 - `java.lang.ProcessBuilder`/`Process`/`ProcessHandle`: command/env/cwd,
   pipe/inherit/file/append/discard redirects, merged stderr, stdin/stdout/stderr
-  streams and buffered readers/writers, `waitFor`/timed wait/exit values,
-  `destroy`/`destroyForcibly`, pipelines, `Runtime.exec`, and handle
-  info/parent/children/descendants/onExit
+  streams and charset-aware readers/writers, `waitFor`/timed wait/exit values,
+  background child reaping, `destroy`/`destroyForcibly`, pipelines,
+  `Runtime.exec`/`halt`, shutdown hooks on normal exit and termination
+  signals, and handle info/parent/children/descendants/onExit
 - `java.lang.System.getProperty`/`getenv`, `java.util.Objects.requireNonNull`
 - `java.util.Date`, `TimeZone` (IANA tzdb transitions and POSIX future rules),
   `GregorianCalendar`, `java.util.Locale`, `Currency`, `ResourceBundle`
@@ -370,7 +372,9 @@ Implemented as runtime intrinsics today:
   `InvocationHandler.invokeDefault` (parameter types are not matched for
   ordinary classes; classes not in the compiled closure are invisible;
   reflection-only bodies that need unsupported JDK APIs become throwing stubs)
-- JNI bridge: `System.load`/`loadLibrary`/`mapLibraryName`, native method
+- JNI bridge: `System.load`/`loadLibrary`/`mapLibraryName` (including
+  extracting embedded native library resources to temporary files removed at
+  exit), native method
   trampolines with short/long symbol resolution, `JNI_OnLoad` and
   `RegisterNatives`/`UnregisterNatives`, the standard `JNIEnv`
   table (classes, methods/constructors, fields, objects, strings, primitive
@@ -668,5 +672,9 @@ runs the bundled runtime. Tests skip when `javac`, `java`, `jlink` or `llc` are
 missing. `.github/workflows/ci.yml` runs the same on Linux and macOS and a
 separate matrix runs `TestCorpus` for all 11 target triples, publishing the
 cross-built runtime archive and corpus binaries as artifacts.
+JDK module coverage is tracked in [docs/module-parity.md](docs/module-parity.md)
+and `testdata/module-parity.json`; `TestModuleParity` runs the per-module apps
+and the `module-parity` CI job enforces the checklist.
+
 The repository is MIT licensed. `make install` installs `jc`, `libjc.a` and the
 runtime headers under `PREFIX` (default `/usr/local`).

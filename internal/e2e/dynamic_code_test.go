@@ -311,3 +311,395 @@ public class Bar { public int x() { return 7; } }`)
 		t.Fatalf("expected same-package success, got:\n%s", gotSame.out)
 	}
 }
+
+const dynamicPerLoaderIfaceSrc = `public interface Iface {
+  default String who() { return "iface:" + value(); }
+  int value();
+}`
+
+const dynamicPerLoaderBaseSrc = `public class Base {
+  public static int baseCount = 7;
+}`
+
+const dynamicPerLoaderGenSrc = `public class Gen extends Base implements Iface {
+  public static int n = 1;
+  public int value() { return 10; }
+  public int bump() { n += 2; return n; }
+  public int bumpBase() { baseCount += 5; return baseCount; }
+  public Class<?> arrayClass() { return Gen[].class; }
+}`
+
+const dynamicPerLoaderMainSrc = `import java.io.*;
+import java.lang.reflect.*;
+import java.nio.file.*;
+
+public class Main {
+  static class PathLoader extends ClassLoader {
+    final String dir;
+    PathLoader(String d) { super(null); dir = d; }
+    protected Class<?> findClass(String name) throws ClassNotFoundException {
+      try {
+        byte[] b = Files.readAllBytes(Paths.get(dir, name.replace('.', '/') + ".class"));
+        return defineClass(name, b, 0, b.length);
+      } catch (IOException e) { throw new ClassNotFoundException(name); }
+    }
+  }
+  public static void main(String[] args) throws Exception {
+    String dir = args[0];
+    PathLoader l1 = new PathLoader(dir);
+    PathLoader l2 = new PathLoader(dir);
+    Class<?> c1 = l1.loadClass("Gen");
+    Class<?> c2 = l2.loadClass("Gen");
+    System.out.println("distinct=" + (c1 != c2)
+        + " loaders=" + (c1.getClassLoader() == l1) + "," + (c2.getClassLoader() == l2));
+    Class<?> s1 = c1.getSuperclass(), s2 = c2.getSuperclass();
+    Class<?> i1 = c1.getInterfaces()[0], i2 = c2.getInterfaces()[0];
+    System.out.println("graphs=" + (s1 != s2) + "," + (i1 != i2)
+        + " supers=" + (s1.getClassLoader() == l1) + "," + (i2.getClassLoader() == l2)
+        + " names=" + s1.getName() + "/" + i1.getName());
+    Object o1 = c1.getDeclaredConstructor().newInstance();
+    Object o2 = c2.getDeclaredConstructor().newInstance();
+    System.out.println("default=" + i1.getMethod("who").invoke(o1));
+    Method bump1 = c1.getMethod("bump"), bump2 = c2.getMethod("bump");
+    System.out.println("bumps=" + bump1.invoke(o1) + "," + bump1.invoke(o1) + ","
+        + bump2.invoke(o2));
+    Method base1 = c1.getMethod("bumpBase"), base2 = c2.getMethod("bumpBase");
+    System.out.println("baseBumps=" + base1.invoke(o1) + "," + base2.invoke(o2) + ","
+        + base1.invoke(o1));
+    Field n1 = c1.getDeclaredField("n"), n2 = c2.getDeclaredField("n");
+    Field b1 = s1.getDeclaredField("baseCount"), b2 = s2.getDeclaredField("baseCount");
+    System.out.println("statics=" + n1.getInt(null) + "," + n2.getInt(null) + "/"
+        + b1.getInt(null) + "," + b2.getInt(null));
+    Class<?> a1 = (Class<?>) c1.getMethod("arrayClass").invoke(o1);
+    Class<?> a1b = (Class<?>) c1.getMethod("arrayClass").invoke(o1);
+    Class<?> a2 = (Class<?>) c2.getMethod("arrayClass").invoke(o2);
+    System.out.println("arrays=" + (a1 == a1b) + "," + (a1 != a2) + ","
+        + (a1.getComponentType() == c1) + "," + (a2.getComponentType() == c2));
+  }
+}`
+
+func TestDynamicPerLoaderClassIsolation(t *testing.T) {
+	need(t, "javac", "java")
+	jc := buildJC(t)
+	tmp := t.TempDir()
+	helperDir := filepath.Join(tmp, "helper")
+	mainDir := filepath.Join(tmp, "main")
+	writeFileT(t, filepath.Join(tmp, "Iface.java"), dynamicPerLoaderIfaceSrc)
+	writeFileT(t, filepath.Join(tmp, "Base.java"), dynamicPerLoaderBaseSrc)
+	writeFileT(t, filepath.Join(tmp, "Gen.java"), dynamicPerLoaderGenSrc)
+	writeFileT(t, filepath.Join(tmp, "Main.java"), dynamicPerLoaderMainSrc)
+	javac(t, "--release", "8", "-d", helperDir,
+		filepath.Join(tmp, "Iface.java"),
+		filepath.Join(tmp, "Base.java"),
+		filepath.Join(tmp, "Gen.java"))
+	javac(t, "--release", "8", "-d", mainDir, filepath.Join(tmp, "Main.java"))
+	want := run(t, "", "java", "-cp", mainDir, "Main", helperDir)
+	if want.code != 0 {
+		t.Fatalf("java failed: %s\n%s", want.err, want.out)
+	}
+	bin := filepath.Join(tmp, "bin")
+	built := run(t, "", jc, "build", "-main", "Main", "-o", bin, mainDir)
+	if built.code != 0 {
+		t.Fatalf("jc build failed: %s\n%s", built.err, built.out)
+	}
+	got := run(t, "", bin, helperDir)
+	if got.code != want.code || got.out != want.out {
+		t.Fatalf("per-loader dynamic isolation mismatch\n--- java ---\n%s--- jc (%d) ---\n%s--- stderr ---\n%s",
+			want.out, got.code, got.out, got.err)
+	}
+}
+
+const dynamicDefaultIfaceRootSrc = `public interface Root {
+  default String root() { return "root"; }
+}`
+
+const dynamicDefaultIfaceSrc = `public interface Greeter extends Root {
+  default String greet() { return "hi:" + name(); }
+  String name();
+}`
+
+const dynamicDefaultGenSrc = `public class Gen implements Greeter {
+  public String name() { return "dyn"; }
+}`
+
+const dynamicDefaultMainSrc = `import java.lang.invoke.*;
+import java.lang.reflect.*;
+import java.nio.file.*;
+
+public class Main {
+  public static void main(String[] a) throws Throwable {
+    byte[] b = Files.readAllBytes(Paths.get(a[0]));
+    Class<?> c = MethodHandles.lookup().defineClass(b);
+    Object o = c.getDeclaredConstructor().newInstance();
+    Greeter g = (Greeter) o;
+    System.out.println("direct=" + g.greet() + " root=" + g.root());
+    Method rm = Root.class.getMethod("root");
+    System.out.println("reflect=" + rm.invoke(o));
+  }
+}`
+
+func TestDynamicDefaultInterfaceDispatch(t *testing.T) {
+	need(t, "javac", "java")
+	jc := buildJC(t)
+	tmp := t.TempDir()
+	classes := filepath.Join(tmp, "classes")
+	genDir := filepath.Join(tmp, "gen")
+	writeFileT(t, filepath.Join(tmp, "Root.java"), dynamicDefaultIfaceRootSrc)
+	writeFileT(t, filepath.Join(tmp, "Greeter.java"), dynamicDefaultIfaceSrc)
+	writeFileT(t, filepath.Join(tmp, "Gen.java"), dynamicDefaultGenSrc)
+	writeFileT(t, filepath.Join(tmp, "Main.java"), dynamicDefaultMainSrc)
+	javac(t, "--release", "21", "-d", classes,
+		filepath.Join(tmp, "Root.java"),
+		filepath.Join(tmp, "Greeter.java"),
+		filepath.Join(tmp, "Main.java"))
+	javac(t, "--release", "21", "-cp", classes, "-d", genDir, filepath.Join(tmp, "Gen.java"))
+	genPath := filepath.Join(genDir, "Gen.class")
+	want := run(t, "", "java", "-cp", classes, "Main", genPath)
+	if want.code != 0 {
+		t.Fatalf("java failed: %s\n%s", want.err, want.out)
+	}
+	bin := filepath.Join(tmp, "bin")
+	built := run(t, "", jc, "build", "-main", "Main", "-o", bin, classes)
+	if built.code != 0 {
+		t.Fatalf("jc build failed: %s\n%s", built.err, built.out)
+	}
+	got := run(t, "", bin, genPath)
+	if got.code != want.code || got.out != want.out {
+		t.Fatalf("dynamic default interface dispatch mismatch\n--- java ---\n%s--- jc (%d) ---\n%s--- stderr ---\n%s",
+			want.out, got.code, got.out, got.err)
+	}
+	if !strings.Contains(got.out, "direct=hi:dyn root=root") ||
+		!strings.Contains(got.out, "reflect=root") {
+		t.Fatalf("unexpected dynamic default output:\n%s", got.out)
+	}
+}
+
+const dynamicMetadataSrc = `import java.io.IOException;
+public class Meta {
+  public static class Nested {}
+  public void m() {
+    class Local {}
+    Runnable r = new Runnable() { public void run() {} };
+  }
+  public void checked() throws IOException, IllegalStateException {}
+}`
+
+const dynamicMetadataMainSrc = `import java.io.IOException;
+import java.lang.invoke.*;
+import java.lang.reflect.*;
+import java.nio.file.*;
+
+public class Main {
+  static byte[] read(String dir, String name) throws Exception {
+    return Files.readAllBytes(Paths.get(dir, name));
+  }
+  public static void main(String[] a) throws Throwable {
+    MethodHandles.Lookup lk = MethodHandles.lookup();
+    Class<?> nested = lk.defineClass(read(a[0], "Meta$Nested.class"));
+    Class<?> local = lk.defineClass(read(a[0], "Meta$1Local.class"));
+    Class<?> anon = lk.defineClass(read(a[0], "Meta$1.class"));
+    Class<?> meta = lk.defineClass(read(a[0], "Meta.class"));
+    System.out.println("names=" + meta.getSimpleName() + "," + nested.getSimpleName()
+        + "," + local.getSimpleName() + "," + anon.getSimpleName());
+    System.out.println("members=" + meta.isMemberClass() + "," + nested.isMemberClass()
+        + "," + nested.getDeclaringClass().getName() + "," + local.isLocalClass()
+        + "," + anon.isAnonymousClass());
+    Method em = local.getEnclosingMethod();
+    System.out.println("enclosing=" + local.getEnclosingClass().getName() + "," + em.getName());
+    Class<?>[] members = meta.getNestMembers();
+    System.out.println("nest=" + meta.isNestmateOf(nested) + ","
+        + nested.isNestmateOf(anon) + "," + members.length + ","
+        + (nested.getNestHost() == meta));
+    Class<?>[] exs = meta.getMethod("checked").getExceptionTypes();
+    System.out.println("exceptions=" + exs.length + "," + exs[0].getName() + ","
+        + exs[1].getName());
+    System.out.println("io=" + IOException.class.getName());
+  }
+}`
+
+func TestDynamicClassMetadata(t *testing.T) {
+	need(t, "javac", "java")
+	jc := buildJC(t)
+	tmp := t.TempDir()
+	metaDir := filepath.Join(tmp, "meta")
+	mainDir := filepath.Join(tmp, "main")
+	writeFileT(t, filepath.Join(tmp, "Meta.java"), dynamicMetadataSrc)
+	writeFileT(t, filepath.Join(tmp, "Main.java"), dynamicMetadataMainSrc)
+	javac(t, "--release", "21", "-d", metaDir, filepath.Join(tmp, "Meta.java"))
+	javac(t, "--release", "21", "-d", mainDir, filepath.Join(tmp, "Main.java"))
+	want := run(t, "", "java", "-cp", mainDir, "Main", metaDir)
+	if want.code != 0 {
+		t.Fatalf("java failed: %s\n%s", want.err, want.out)
+	}
+	bin := filepath.Join(tmp, "bin")
+	built := run(t, "", jc, "build", "-main", "Main", "-o", bin, mainDir)
+	if built.code != 0 {
+		t.Fatalf("jc build failed: %s\n%s", built.err, built.out)
+	}
+	got := run(t, "", bin, metaDir)
+	if got.code != want.code || got.out != want.out {
+		t.Fatalf("dynamic class metadata mismatch\n--- java ---\n%s--- jc (%d) ---\n%s--- stderr ---\n%s",
+			want.out, got.code, got.out, got.err)
+	}
+}
+
+const dynamicUnloadGenSrc = `public class Gen {
+  public static int n = 1;
+  public int bump() { n += 2; return n; }
+  public Class<?> arrayClass() { return Gen[].class; }
+}`
+
+const dynamicUnloadMainSrc = `import java.io.*;
+import java.lang.management.*;
+import java.lang.ref.*;
+import java.lang.reflect.*;
+import java.nio.file.*;
+
+public class Main {
+  static class PathLoader extends ClassLoader {
+    final String dir;
+    PathLoader(String d) { super(null); dir = d; }
+    protected Class<?> findClass(String name) throws ClassNotFoundException {
+      try {
+        byte[] b = Files.readAllBytes(Paths.get(dir, name.replace('.', '/') + ".class"));
+        return defineClass(name, b, 0, b.length);
+      } catch (IOException e) { throw new ClassNotFoundException(name); }
+    }
+  }
+  static WeakReference[] refs;
+  static String workerOut = "";
+  static class Worker extends Thread {
+    final String dir;
+    Worker(String d) { dir = d; }
+    public void run() {
+      try {
+        PathLoader l = new PathLoader(dir);
+        Class<?> c = l.loadClass("Gen");
+        Object o = c.getDeclaredConstructor().newInstance();
+        Method bump = c.getMethod("bump");
+        Method arr = c.getMethod("arrayClass");
+        Field n = c.getDeclaredField("n");
+        n.setAccessible(true);
+        int v = ((Integer) bump.invoke(o)).intValue();
+        Class<?> ac = (Class<?>) arr.invoke(o);
+        int nv = n.getInt(null);
+        boolean comp = ac.getComponentType() == c;
+        refs = new WeakReference[] { new WeakReference<ClassLoader>(l),
+            new WeakReference<Class<?>>(c), new WeakReference<Class<?>>(ac),
+            new WeakReference<Method>(bump), new WeakReference<Field>(n) };
+        workerOut = "first=" + v + "," + nv + " comp=" + comp;
+      } catch (Throwable t) {
+        t.printStackTrace();
+      }
+    }
+  }
+  public static void main(String[] args) throws Exception {
+    ClassLoadingMXBean cl = ManagementFactory.getClassLoadingMXBean();
+    long before = cl.getUnloadedClassCount();
+    Worker w = new Worker(args[0]);
+    w.start();
+    w.join();
+    WeakReference wl = refs[0], wc = refs[1], wa = refs[2], wm = refs[3], wf = refs[4];
+    refs = null;
+    long loadedCount = cl.getLoadedClassCount();
+    for (int i = 0; i < 60 && (wl.get() != null || wc.get() != null
+        || wa.get() != null || wm.get() != null || wf.get() != null
+        || cl.getUnloadedClassCount() == before); i++) {
+      byte[] junk = new byte[4096];
+      junk[i & 255] = (byte) i;
+      System.gc();
+      System.runFinalization();
+    }
+    System.out.println("worker=" + workerOut);
+    System.out.println("released=" + (wl.get() == null) + "," + (wc.get() == null)
+        + "," + (wa.get() == null) + "," + (wm.get() == null) + "," + (wf.get() == null));
+    System.out.println("counts=" + (cl.getUnloadedClassCount() > before));
+    PathLoader l2 = new PathLoader(args[0]);
+    Class<?> c2 = l2.loadClass("Gen");
+    Object o2 = c2.getDeclaredConstructor().newInstance();
+    Method bump2 = c2.getMethod("bump");
+    Field n2 = c2.getDeclaredField("n");
+    n2.setAccessible(true);
+    Class<?> ac2 = (Class<?>) c2.getMethod("arrayClass").invoke(o2);
+    System.out.println("fresh=" + bump2.invoke(o2) + "," + n2.getInt(null)
+        + " comp=" + (ac2.getComponentType() == c2));
+  }
+}`
+
+func TestDynamicClassLoaderUnload(t *testing.T) {
+	need(t, "javac", "java")
+	jc := buildJC(t)
+	tmp := t.TempDir()
+	helperDir := filepath.Join(tmp, "helper")
+	mainDir := filepath.Join(tmp, "main")
+	writeFileT(t, filepath.Join(tmp, "Gen.java"), dynamicUnloadGenSrc)
+	writeFileT(t, filepath.Join(tmp, "Main.java"), dynamicUnloadMainSrc)
+	javac(t, "--release", "8", "-d", helperDir, filepath.Join(tmp, "Gen.java"))
+	javac(t, "--release", "8", "-d", mainDir, filepath.Join(tmp, "Main.java"))
+	want := run(t, "", "java", "-cp", mainDir, "Main", helperDir)
+	if want.code != 0 {
+		t.Fatalf("java failed: %s\n%s", want.err, want.out)
+	}
+	bin := filepath.Join(tmp, "bin")
+	built := run(t, "", jc, "build", "-main", "Main", "-o", bin, mainDir)
+	if built.code != 0 {
+		t.Fatalf("jc build failed: %s\n%s", built.err, built.out)
+	}
+	got := run(t, "", bin, helperDir)
+	if got.code != want.code || got.out != want.out {
+		t.Fatalf("dynamic loader unload mismatch\n--- java ---\n%s--- jc (%d) ---\n%s--- stderr ---\n%s",
+			want.out, got.code, got.out, got.err)
+	}
+}
+
+const lookupPrivilegeMainSrc = `import java.lang.invoke.*;
+import java.nio.file.*;
+
+public class Main {
+  public static void main(String[] a) throws Throwable {
+    byte[] b = Files.readAllBytes(Paths.get(a[0]));
+    try {
+      Class<?> c = MethodHandles.publicLookup().defineClass(b);
+      System.out.println("public=ok:" + c.getName());
+    } catch (Throwable t) {
+      System.out.println("public=" + t.getClass().getName());
+    }
+    try {
+      Class<?> c = MethodHandles.lookup().defineClass(b);
+      System.out.println("private=ok:" + c.getName());
+    } catch (Throwable t) {
+      System.out.println("private=" + t.getClass().getName());
+    }
+  }
+}`
+
+func TestLookupDefineClassPrivilegeCheck(t *testing.T) {
+	need(t, "javac", "java")
+	jc := buildJC(t)
+	tmp := t.TempDir()
+	classes := filepath.Join(tmp, "classes")
+	writeFileT(t, filepath.Join(tmp, "Bar.java"), `public class Bar { public int x() { return 7; } }`)
+	writeFileT(t, filepath.Join(tmp, "Main.java"), lookupPrivilegeMainSrc)
+	javac(t, "--release", "21", "-d", classes,
+		filepath.Join(tmp, "Bar.java"),
+		filepath.Join(tmp, "Main.java"))
+	barPath := filepath.Join(classes, "Bar.class")
+	want := run(t, "", "java", "-cp", classes, "Main", barPath)
+	if want.code != 0 {
+		t.Fatalf("java failed: %s\n%s", want.err, want.out)
+	}
+	bin := filepath.Join(tmp, "bin")
+	built := run(t, "", jc, "build", "-main", "Main", "-o", bin, classes)
+	if built.code != 0 {
+		t.Fatalf("jc build failed: %s\n%s", built.err, built.out)
+	}
+	got := run(t, "", bin, barPath)
+	if got.code != want.code || got.out != want.out {
+		t.Fatalf("defineClass privilege check mismatch\n--- java ---\n%s--- jc (%d) ---\n%s--- stderr ---\n%s",
+			want.out, got.code, got.out, got.err)
+	}
+	if !strings.Contains(got.out, "public=java.lang.IllegalAccessException") ||
+		!strings.Contains(got.out, "private=ok:Bar") {
+		t.Fatalf("unexpected defineClass privilege output:\n%s", got.out)
+	}
+}

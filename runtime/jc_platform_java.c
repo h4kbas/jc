@@ -7,7 +7,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
 #include <time.h>
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 
 #ifndef JC_NO_GC
 #include <gc.h>
@@ -47,6 +53,10 @@ static volatile int32_t g_sig_pending[JC_MAX_SIGNALS];
 static int64_t g_sig_dfl;
 static int64_t g_sig_ign;
 static int64_t g_sig_null_marker;
+static int32_t g_sig_term_marker;
+static int64_t g_sig_term_obj;
+static JC_THREAD_LOCAL int32_t tls_sig_dispatcher;
+static int32_t g_sig_initial_ignored[JC_MAX_SIGNALS];
 static int32_t g_sig_dispatcher_started;
 static int32_t g_sig_start_ready;
 static pthread_mutex_t g_sig_dispatch_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -80,6 +90,37 @@ void jc_sun_signal_default_handle(int64_t o, int64_t sig) {
   (void)sig;
 }
 
+int64_t jc_sun_signal_term(void) {
+  if (g_sig_term_obj == 0) {
+    jc_class *k = jc_class_for_name("jc/SignalTermHandler");
+    if (k == NULL) k = jc_class_for_name("jc/SignalDefaultHandler");
+    if (k != NULL) g_sig_term_obj = (int64_t)(intptr_t)jc_alloc(k);
+  }
+  return g_sig_term_obj;
+}
+
+static void jc_platform_terminate(int sig) {
+  jc_shutdown();
+  jc_runtime_cleanup_on_exit();
+  fflush(stdout);
+  fflush(stderr);
+#ifndef _WIN32
+  struct sigaction sa;
+  memset(&sa, 0, sizeof sa);
+  sa.sa_handler = SIG_DFL;
+  sigemptyset(&sa.sa_mask);
+  sigaction(sig, &sa, NULL);
+  raise(sig);
+#endif
+  _exit(128 + sig);
+}
+
+void jc_sun_signal_term_handle(int64_t o, int64_t sigObj) {
+  (void)o;
+  int num = sigObj != 0 ? signal_num_of(sigObj) : SIGTERM;
+  jc_platform_terminate(num > 0 ? num : SIGTERM);
+}
+
 static void sun_signal_trampoline(int sig) {
   if (sig > 0 && sig < JC_MAX_SIGNALS) {
     __atomic_store_n(&g_sig_pending[sig], 1, __ATOMIC_RELEASE);
@@ -89,7 +130,22 @@ static void sun_signal_trampoline(int sig) {
 static void sun_signal_dispatch_one(int sig) {
   if (sig <= 0 || sig >= JC_MAX_SIGNALS) return;
   int64_t handler = __atomic_load_n(&g_sig_current[sig], __ATOMIC_ACQUIRE);
+  if (handler == (int64_t)(intptr_t)&g_sig_term_marker) {
+    jc_platform_terminate(sig);
+    return;
+  }
+  if (handler != 0) {
+    jc_class *hk = jc_class_of(handler);
+    if (hk != NULL && hk->name != NULL &&
+        strcmp(hk->name, "jc/SignalTermHandler") == 0) {
+      jc_platform_terminate(sig);
+      return;
+    }
+  }
   if (handler == 0 || handler == g_sig_dfl || handler == g_sig_ign) return;
+  if (tls_sig_dispatcher && handler != (int64_t)(intptr_t)&g_sig_null_marker) {
+    jc_thread_register_worker("Signal Dispatcher");
+  }
   if (handler == (int64_t)(intptr_t)&g_sig_null_marker) {
     const char *nm = jc_signal_name(sig);
     fprintf(stderr,
@@ -115,9 +171,9 @@ static void sun_signal_dispatch_one(int sig) {
 
 static void *sun_signal_dispatcher(void *arg) {
   (void)arg;
+  tls_sig_dispatcher = 1;
   jc_stack_init_current();
   jc_safepoint_register_current();
-  jc_thread_current_mark_daemon();
   pthread_mutex_lock(&g_sig_start_mu);
   g_sig_start_ready = 1;
   pthread_cond_broadcast(&g_sig_start_cv);
@@ -166,6 +222,41 @@ static void sun_signal_ensure_dispatcher(void) {
     }
   }
   pthread_mutex_unlock(&g_sig_dispatch_mu);
+}
+
+void jc_platform_signals_init(void) {
+#ifndef _WIN32
+  static int32_t initialized;
+  if (__atomic_exchange_n(&initialized, 1, __ATOMIC_ACQ_REL) != 0) return;
+  int sigs[3];
+  int ns = 0;
+#ifdef SIGHUP
+  sigs[ns++] = SIGHUP;
+#endif
+#ifdef SIGINT
+  sigs[ns++] = SIGINT;
+#endif
+#ifdef SIGTERM
+  sigs[ns++] = SIGTERM;
+#endif
+  int installed = 0;
+  for (int i = 0; i < ns; i++) {
+    int sig = sigs[i];
+    if (sig <= 0 || sig >= JC_MAX_SIGNALS) continue;
+    struct sigaction old;
+    memset(&old, 0, sizeof old);
+    if (sigaction(sig, NULL, &old) == 0 && old.sa_handler == SIG_IGN) {
+      g_sig_initial_ignored[sig] = 1;
+      continue;
+    }
+    if (jc_signal_install(sig, sun_signal_trampoline) == 0) {
+      __atomic_store_n(&g_sig_current[sig], (int64_t)(intptr_t)&g_sig_term_marker,
+                       __ATOMIC_RELEASE);
+      installed = 1;
+    }
+  }
+  if (installed) sun_signal_ensure_dispatcher();
+#endif
 }
 
 void jc_sun_signal_new_name(int64_t o, int64_t nameStr) {
@@ -237,9 +328,11 @@ int64_t jc_sun_signal_handle(int64_t sigObj, int64_t handler) {
     return 0;
   }
   int64_t null_marker = (int64_t)(intptr_t)&g_sig_null_marker;
+  int64_t term_marker = (int64_t)(intptr_t)&g_sig_term_marker;
   int64_t raw_prev = __atomic_load_n(&g_sig_current[num], __ATOMIC_ACQUIRE);
-  int64_t prev = raw_prev == 0 ? jc_sun_signal_dfl()
+  int64_t prev = raw_prev == 0 ? (g_sig_initial_ignored[num] ? jc_sun_signal_ign() : jc_sun_signal_dfl())
                  : raw_prev == null_marker ? 0
+                 : raw_prev == term_marker ? jc_sun_signal_term()
                  : raw_prev;
   if (handler == 0) {
     __atomic_store_n(&g_sig_current[num], null_marker, __ATOMIC_RELEASE);
@@ -276,6 +369,16 @@ int64_t jc_sun_signal_handle(int64_t sigObj, int64_t handler) {
 void jc_sun_signal_raise(int64_t sigObj) {
   if (sigObj == 0) jc_throw_null();
   int num = signal_num_of(sigObj);
+  if (num <= 0 || num >= JC_MAX_SIGNALS) return;
+  int64_t current = __atomic_load_n(&g_sig_current[num], __ATOMIC_ACQUIRE);
+  int64_t dfl = g_sig_dfl != 0 ? g_sig_dfl : jc_sun_signal_dfl();
+  if (!g_sig_initial_ignored[num] && (current == 0 || current == dfl)) {
+    const char *nm = jc_signal_name(num);
+    char msg[128];
+    snprintf(msg, sizeof msg, "Unhandled signal: SIG%s", nm ? nm : "?");
+    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), msg);
+    return;
+  }
   if (jc_signal_raise(num) != 0) {
     char msg[128];
     char errbuf[96];

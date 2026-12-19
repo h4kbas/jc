@@ -61,6 +61,8 @@ typedef struct JcDynMethod {
   int32_t slot;
   void *trampoline;
   void *lambda_site;
+  uint16_t *exc_type_idxs;
+  int32_t exc_type_count;
   struct JcDynClass *owner_info;
   JcDynProgram *tier_prog;
   uint32_t tier_ticks;
@@ -88,6 +90,10 @@ typedef struct DynBsm {
   uint16_t *args;
 } DynBsm;
 
+typedef struct DynInnerEntry {
+  uint16_t inner, outer, inner_name, access;
+} DynInnerEntry;
+
 typedef struct JcDynClass {
   jc_class *cls;
   int64_t loader;
@@ -113,6 +119,16 @@ typedef struct JcDynClass {
   int32_t hidden_strong;
   int64_t class_data;
   const char *hidden_display;
+  DynInnerEntry *inners;
+  int32_t inner_count;
+  uint16_t *nest_member_idxs;
+  int32_t nest_member_count;
+  const char *nest_host;
+  const char *enclosing_class;
+  const char *enclosing_method;
+  const char *enclosing_desc;
+  int32_t has_enclosing_method;
+  int32_t published;
   struct JcDynClass *next;
 } JcDynClass;
 
@@ -148,8 +164,25 @@ static JcDynClass *g_dyn;
 static pthread_mutex_t g_dyn_mu = PTHREAD_MUTEX_INITIALIZER;
 static DynVTableMeta *g_vmeta;
 static int32_t g_vmeta_count;
-static JcDynMethod *g_slot_methods[JC_MAX_TRAMPOLINES];
+/* Slot table lives in non-scanned memory so dead loader classes do not become
+   GC roots through their trampoline entries. Methods stay alive via their
+   defining class metadata while the class is reachable. */
+static JcDynMethod **g_slot_methods;
 static int32_t g_next_slot;
+
+static JcDynMethod **dyn_slot_table(void) {
+  JcDynMethod **table = __atomic_load_n(&g_slot_methods, __ATOMIC_ACQUIRE);
+  if (table != NULL) return table;
+  static pthread_mutex_t init_mu = PTHREAD_MUTEX_INITIALIZER;
+  pthread_mutex_lock(&init_mu);
+  table = g_slot_methods;
+  if (table == NULL) {
+    table = (JcDynMethod **)GC_MALLOC_ATOMIC(sizeof(JcDynMethod *) * JC_MAX_TRAMPOLINES);
+    __atomic_store_n(&g_slot_methods, table, __ATOMIC_RELEASE);
+  }
+  pthread_mutex_unlock(&init_mu);
+  return table;
+}
 
 typedef struct DynProfEntry {
   char *cls;
@@ -225,6 +258,8 @@ static int64_t dyn_str(const char *s) {
 
 static JcDynClass *dyn_info_for(jc_class *k) {
   if (k == NULL) return NULL;
+  if (k->meta != NULL && k->meta->dyn_info != NULL)
+    return (JcDynClass *)k->meta->dyn_info;
   if (__atomic_load_n((void **)&g_dyn, __ATOMIC_ACQUIRE) == NULL) return NULL;
   pthread_mutex_lock(&g_dyn_mu);
   JcDynClass *found = NULL;
@@ -237,6 +272,9 @@ static JcDynClass *dyn_info_for(jc_class *k) {
 
 int32_t jc_dynamic_is_class(jc_class *k) {
   if (k == NULL) return 0;
+  if (k->meta != NULL && k->meta->dyn_info != NULL &&
+      ((JcDynClass *)k->meta->dyn_info)->published)
+    return 1;
   if (__atomic_load_n((void **)&g_dyn, __ATOMIC_ACQUIRE) == NULL) return 0;
   pthread_mutex_lock(&g_dyn_mu);
   int32_t found = 0;
@@ -249,7 +287,21 @@ int32_t jc_dynamic_is_class(jc_class *k) {
 
 int32_t jc_dynamic_is_class_ptr(int64_t p) {
   if (p == 0) return 0;
-  return jc_dynamic_is_class((jc_class *)(intptr_t)p);
+  /* Called on arbitrary reference values by jc_is_class_ptr, so never
+     dereference p as a jc_class here; scan the global dynamic registry. */
+  if (__atomic_load_n((void **)&g_dyn, __ATOMIC_ACQUIRE) == NULL) return 0;
+  pthread_mutex_lock(&g_dyn_mu);
+  int32_t found = 0;
+  for (JcDynClass *d = g_dyn; d != NULL; d = d->next) {
+    if ((int64_t)(intptr_t)d->cls == p) { found = 1; break; }
+  }
+  pthread_mutex_unlock(&g_dyn_mu);
+  return found;
+}
+
+static int32_t dyn_loader_is_global(int64_t loader) {
+  if (loader == 0) return 1;
+  return loader == jc_classloader_system_loader();
 }
 
 jc_class *jc_dynamic_class_for_name(const char *name) {
@@ -258,7 +310,8 @@ jc_class *jc_dynamic_class_for_name(const char *name) {
   pthread_mutex_lock(&g_dyn_mu);
   jc_class *found = NULL;
   for (JcDynClass *d = g_dyn; d != NULL; d = d->next) {
-    if (!d->is_hidden && d->cls != NULL && d->cls->name != NULL && strcmp(d->cls->name, name) == 0) {
+    if (!d->is_hidden && d->cls != NULL && d->cls->name != NULL &&
+        strcmp(d->cls->name, name) == 0 && dyn_loader_is_global(d->loader)) {
       found = d->cls;
       break;
     }
@@ -323,6 +376,10 @@ static int32_t dyn_vtable_slot_info(jc_class *k, int32_t slot, const char **name
     return 0;
   }
   DynVTableMeta *vm = dyn_vmeta_for(k);
+  if (vm == NULL) {
+    jc_class *canon = jc_class_canonical(k);
+    if (canon != k) vm = dyn_vmeta_for(canon);
+  }
   if (vm != NULL && slot < vm->len && vm->names != NULL) {
     *name = vm->names[slot];
     if (vm->descs != NULL) *desc = vm->descs[slot];
@@ -607,6 +664,14 @@ static JcDynClass *parse_class_bytes(const uint8_t *raw, int32_t len) {
       if (alen > (uint32_t)(r.len - r.pos)) dyn_format_error("Truncated method attribute");
       int32_t start = r.pos;
       if (strcmp(aname, "Code") == 0) parse_code_attr(dc, m, &r, alen);
+      else if (strcmp(aname, "Exceptions") == 0 && alen >= 2) {
+        uint16_t n = rd2(&r);
+        if (n > 0) {
+          m->exc_type_idxs = (uint16_t *)GC_MALLOC(sizeof(uint16_t) * n);
+          m->exc_type_count = n;
+          for (uint16_t k = 0; k < n; k++) m->exc_type_idxs[k] = rd2(&r);
+        }
+      }
       else rd_skip(&r, (int32_t)alen);
       if (r.pos != start + (int32_t)alen) r.pos = start + (int32_t)alen;
     }
@@ -617,7 +682,37 @@ static JcDynClass *parse_class_bytes(const uint8_t *raw, int32_t len) {
     uint32_t alen = rd4(&r);
     if (alen > (uint32_t)(r.len - r.pos)) dyn_format_error("Truncated class attribute");
     int32_t start = r.pos;
-    if (strcmp(aname, "BootstrapMethods") == 0) {
+    if (strcmp(aname, "InnerClasses") == 0) {
+      uint16_t ic = rd2(&r);
+      dc->inner_count = ic;
+      if (ic > 0) {
+        dc->inners = (DynInnerEntry *)GC_MALLOC(sizeof(DynInnerEntry) * ic);
+        for (uint16_t j = 0; j < ic; j++) {
+          dc->inners[j].inner = rd2(&r);
+          dc->inners[j].outer = rd2(&r);
+          dc->inners[j].inner_name = rd2(&r);
+          dc->inners[j].access = rd2(&r);
+        }
+      }
+    } else if (strcmp(aname, "EnclosingMethod") == 0 && alen == 4) {
+      uint16_t ci = rd2(&r);
+      uint16_t mi = rd2(&r);
+      dc->has_enclosing_method = 1;
+      dc->enclosing_class = cp_class_name(dc, ci);
+      if (mi != 0 && mi < cp_count && dc->cp[mi].tag == 12) {
+        dc->enclosing_method = cp_utf8(dc, dc->cp[mi].a);
+        dc->enclosing_desc = cp_utf8(dc, dc->cp[mi].b);
+      }
+    } else if (strcmp(aname, "NestHost") == 0 && alen == 2) {
+      dc->nest_host = cp_class_name(dc, rd2(&r));
+    } else if (strcmp(aname, "NestMembers") == 0) {
+      uint16_t n = rd2(&r);
+      dc->nest_member_count = n;
+      if (n > 0) {
+        dc->nest_member_idxs = (uint16_t *)GC_MALLOC(sizeof(uint16_t) * n);
+        for (uint16_t j = 0; j < n; j++) dc->nest_member_idxs[j] = rd2(&r);
+      }
+    } else if (strcmp(aname, "BootstrapMethods") == 0) {
       uint16_t bc = rd2(&r);
       dc->bsm_count = bc;
       dc->bsms = (DynBsm *)GC_MALLOC(sizeof(DynBsm) * (bc ? bc : 1));
@@ -652,33 +747,43 @@ static JcDynClass *parse_class_bytes(const uint8_t *raw, int32_t len) {
 
 /* ------------------------------------------------------- class helpers */
 
-static jc_class *dyn_get_array_class(const char *desc);
+static jc_class *dyn_get_array_class(int64_t loader, const char *desc);
 
-static jc_class *dyn_resolve_class_name(JcDynClass *dc, const char *name) {
+static jc_class *dyn_resolve_class_loader(int64_t loader, const char *name) {
   if (name == NULL || name[0] == '\0') dyn_format_error("Empty class name");
-  if (dc != NULL && dc->is_hidden && dc->cls != NULL && dc->cls->name != NULL &&
-      strcmp(name, dc->cls->name) == 0)
-    return dc->cls;
-  if (name[0] == '[') return dyn_get_array_class(name);
-  if (dc != NULL && dc->loader != 0) {
-    jc_class *k = jc_classloader_find_loaded_by_name(dc->loader, name);
+  if (name[0] == '[') return dyn_get_array_class(loader, name);
+  if (loader != 0) {
+    jc_class *k = jc_classloader_find_loaded_by_name(loader, name);
     if (k != NULL) return k;
-  }
-  jc_class *k = jc_class_for_name(name);
-  if (k != NULL) return k;
-  if (dc != NULL && dc->loader != 0) {
+    if (strncmp(name, "java/", 5) == 0 || strncmp(name, "javax/", 6) == 0 ||
+        strncmp(name, "jdk/", 4) == 0 || strncmp(name, "sun/", 4) == 0 ||
+        strncmp(name, "com/sun/", 8) == 0) {
+      k = jc_class_for_name(name);
+      if (k != NULL) return k;
+    }
+    if (dyn_loader_is_global(loader)) {
+      k = jc_class_for_name(name);
+      if (k != NULL) return k;
+    }
     char dotted[512];
     size_t n = strlen(name);
     if (n >= sizeof dotted) n = sizeof dotted - 1;
     for (size_t i = 0; i < n; i++) dotted[i] = name[i] == '/' ? '.' : name[i];
     dotted[n] = '\0';
-    int64_t loaded = jc_try_call2((void *)jc_classloader_v_loadClass, dc->loader,
+    int64_t loaded = jc_try_call2((void *)jc_classloader_v_loadClass, loader,
                                   dyn_str(dotted));
     if (loaded != 0) {
       jc_class *lk = (jc_class *)(intptr_t)loaded;
       if (lk != NULL && lk->name != NULL && strcmp(lk->name, name) == 0) return lk;
     }
+  } else {
+    jc_class *k = jc_class_for_name(name);
+    if (k != NULL) return k;
   }
+  /* Compiled classes in the native image remain a fallback when the defining
+     loader does not provide its own definition. */
+  jc_class *k = jc_class_for_name(name);
+  if (k != NULL) return k;
   if (strncmp(name, "java/", 5) == 0 || strncmp(name, "javax/", 6) == 0 ||
       strncmp(name, "jdk/", 4) == 0 || strncmp(name, "sun/", 4) == 0) {
     /* JDK types that were not referenced by the compiled closure can still be
@@ -716,14 +821,56 @@ static jc_class *dyn_resolve_class_name(JcDynClass *dc, const char *name) {
   return NULL;
 }
 
-static jc_class *dyn_get_array_class(const char *desc) {
+static jc_class *dyn_resolve_class_name(JcDynClass *dc, const char *name) {
+  if (dc != NULL && dc->is_hidden && dc->cls != NULL && dc->cls->name != NULL &&
+      strcmp(name, dc->cls->name) == 0)
+    return dc->cls;
+  return dyn_resolve_class_loader(dc != NULL ? dc->loader : 0, name);
+}
+
+static pthread_mutex_t g_dyn_array_mu = PTHREAD_MUTEX_INITIALIZER;
+
+static jc_class *dyn_make_array_class(int64_t loader, const char *desc, jc_class *comp) {
+  jc_class *k = (jc_class *)GC_MALLOC(sizeof(jc_class));
+  memset(k, 0, sizeof *k);
+  k->name = dyn_strdup(desc);
+  k->super = jc_class_for_name("java/lang/Object");
+  k->kind = JC_KIND_ARRAY;
+  k->size = (int32_t)sizeof(jc_array);
+  k->component = comp;
+  k->access_flags = 0x0011 | 0x0400; /* public final abstract */
+  if (loader == 0 || dyn_loader_is_global(loader)) {
+    JcDynClass *info = (JcDynClass *)GC_MALLOC(sizeof(JcDynClass));
+    memset(info, 0, sizeof *info);
+    info->cls = k;
+    info->loader = loader;
+    info->r_class.cls = k;
+    pthread_mutex_lock(&g_dyn_mu);
+    info->next = g_dyn;
+    g_dyn = info;
+    pthread_mutex_unlock(&g_dyn_mu);
+  } else {
+    jc_class_register_runtime(k, loader);
+  }
+  return k;
+}
+
+static jc_class *dyn_get_array_class(int64_t loader, const char *desc) {
   if (desc == NULL || desc[0] != '[') return NULL;
-  jc_class *existing = jc_class_for_name(desc);
-  if (existing != NULL) return existing;
+  jc_class *existing = NULL;
+  if (loader == 0 || dyn_loader_is_global(loader)) {
+    existing = jc_class_for_name(desc);
+    if (existing != NULL) return existing;
+  } else {
+    existing = jc_class_lookup_runtime(loader, desc);
+    if (existing != NULL) return existing;
+    existing = jc_classloader_find_loaded_by_name(loader, desc);
+    if (existing != NULL) return existing;
+  }
   jc_class *comp = NULL;
   const char *cd = desc + 1;
   if (cd[0] == '[') {
-    comp = dyn_get_array_class(cd);
+    comp = dyn_get_array_class(loader, cd);
   } else if (cd[0] == 'L') {
     const char *end = strchr(cd, ';');
     if (end == NULL) dyn_format_error("Bad array descriptor");
@@ -732,8 +879,7 @@ static jc_class *dyn_get_array_class(const char *desc) {
     if (n >= sizeof name) n = sizeof name - 1;
     memcpy(name, cd + 1, n);
     name[n] = '\0';
-    comp = jc_class_for_name(name);
-    if (comp == NULL) comp = dyn_resolve_class_name(NULL, name);
+    comp = dyn_resolve_class_loader(loader, name);
   } else {
     switch (cd[0]) {
       case 'Z': comp = jc_class_for_name("boolean"); break;
@@ -747,33 +893,16 @@ static jc_class *dyn_get_array_class(const char *desc) {
       default: dyn_format_error("Bad array descriptor");
     }
   }
-  JcDynClass *info = (JcDynClass *)GC_MALLOC(sizeof(JcDynClass));
-  memset(info, 0, sizeof *info);
-  jc_class *k = (jc_class *)GC_MALLOC(sizeof(jc_class));
-  memset(k, 0, sizeof *k);
-  k->name = dyn_strdup(desc);
-  k->super = jc_class_for_name("java/lang/Object");
-  k->kind = JC_KIND_ARRAY;
-  k->size = 16;
-  k->component = comp;
-  k->access_flags = 0x0011 | 0x0400; /* public final abstract */
-  info->cls = k;
-  info->r_class.cls = k;
-  pthread_mutex_lock(&g_dyn_mu);
-  /* Re-check after taking the lock to avoid duplicate array classes. */
-  jc_class *found = NULL;
-  for (JcDynClass *d = g_dyn; d != NULL; d = d->next) {
-    if (d->cls != NULL && d->cls->name != NULL && strcmp(d->cls->name, desc) == 0) {
-      found = d->cls;
-      break;
-    }
+  pthread_mutex_lock(&g_dyn_array_mu);
+  if (loader == 0 || dyn_loader_is_global(loader)) {
+    existing = jc_class_for_name(desc);
+  } else {
+    existing = jc_class_lookup_runtime(loader, desc);
+    if (existing == NULL) existing = jc_classloader_find_loaded_by_name(loader, desc);
   }
-  if (found == NULL) {
-    info->next = g_dyn;
-    g_dyn = info;
-  }
-  pthread_mutex_unlock(&g_dyn_mu);
-  return found != NULL ? found : k;
+  jc_class *k = existing != NULL ? existing : dyn_make_array_class(loader, desc, comp);
+  pthread_mutex_unlock(&g_dyn_array_mu);
+  return k;
 }
 
 /* -------------------------------------------------------- class construction */
@@ -929,19 +1058,40 @@ static jc_class *dyn_define_from_bytes_opts(int64_t loader, int64_t name, int64_
     char hd[768];
     snprintf(hd, sizeof hd, "%s/0x%016llx", dotted, (unsigned long long)seq);
     dc->hidden_display = dyn_strdup(hd);
-    if (nestmate && lookup_cls != NULL) {
-      const char *host = (lookup_cls->nest_host != NULL && lookup_cls->nest_host[0] != '\0')
-                             ? lookup_cls->nest_host
-                             : lookup_cls->name;
-      if (host != NULL && host[0] != '\0') k->nest_host = dyn_strdup(host);
+  }
+  if (dc->inner_count > 0) {
+    for (int32_t i = 0; i < dc->inner_count; i++) {
+      DynInnerEntry *ie = &dc->inners[i];
+      if (ie->inner < dc->cp_count && dc->cp[ie->inner].tag == 7 &&
+          strcmp(cp_class_name(dc, ie->inner), actual) == 0) {
+        k->has_inner = 1;
+        k->inner_name = ie->inner_name != 0 ? cp_utf8(dc, ie->inner_name) : "";
+        if (ie->outer != 0 && ie->outer < dc->cp_count && dc->cp[ie->outer].tag == 7)
+          k->outer_class = cp_class_name(dc, ie->outer);
+        break;
+      }
     }
   }
+  k->has_enclosing_method = dc->has_enclosing_method;
+  k->enclosing_class = dc->enclosing_class;
+  k->enclosing_method = dc->enclosing_method;
+  k->enclosing_desc = dc->enclosing_desc;
+  k->nest_host = dc->nest_host;
+  if (hidden && nestmate && lookup_cls != NULL) {
+    const char *host = (lookup_cls->nest_host != NULL && lookup_cls->nest_host[0] != '\0')
+                           ? lookup_cls->nest_host
+                           : lookup_cls->name;
+    if (host != NULL && host[0] != '\0') k->nest_host = dyn_strdup(host);
+  }
+  jc_class_register_runtime(k, loader);
+  jc_class_meta *kmeta = k->meta;
+  if (kmeta != NULL) kmeta->dyn_info = dc;
 
   /* Lay out fields and static slots. */
   for (int32_t i = 0; i < dc->field_count; i++) {
     JcDynField *f = &dc->fields[i];
     if (f->is_static) {
-      f->static_slot = (int64_t *)GC_MALLOC(sizeof(int64_t));
+      f->static_slot = (int64_t *)jc_method_area_alloc(kmeta, JC_MA_DYNAMIC, sizeof(int64_t));
       *f->static_slot = 0;
       if (f->has_const) {
         int32_t ok = 0;
@@ -959,10 +1109,9 @@ static jc_class *dyn_define_from_bytes_opts(int64_t loader, int64_t name, int64_
   k->size = size;
 
   /* Install methods, trampolines and reflection metadata. */
-  dc->r_methods = (jc_reflect_method *)GC_MALLOC(sizeof(jc_reflect_method) *
-                                                 (dc->method_count ? dc->method_count : 1));
-  memset(dc->r_methods, 0, sizeof(jc_reflect_method) *
-         (dc->method_count ? dc->method_count : 1));
+  dc->r_methods = (jc_reflect_method *)jc_method_area_alloc(
+      kmeta, JC_MA_DYNAMIC, sizeof(jc_reflect_method) *
+      (size_t)(dc->method_count ? dc->method_count : 1));
   int32_t rm_count = 0;
   for (int32_t i = 0; i < dc->method_count; i++) {
     JcDynMethod *m = &dc->methods[i];
@@ -977,7 +1126,7 @@ static jc_class *dyn_define_from_bytes_opts(int64_t loader, int64_t name, int64_
       }
       m->slot = g_next_slot++;
       m->trampoline = jc_dyn_trampoline_at(m->slot);
-      g_slot_methods[m->slot] = m;
+      dyn_slot_table()[m->slot] = m;
     }
     if (strcmp(m->name, "<clinit>") == 0) {
       if (m->trampoline != NULL) k->init = (void (*)(void))m->trampoline;
@@ -990,13 +1139,26 @@ static jc_class *dyn_define_from_bytes_opts(int64_t loader, int64_t name, int64_
     rm->access = m->access;
     rm->pcount = m->arg_count;
     rm->ctor = strcmp(m->name, "<init>") == 0;
+    if (m->exc_type_count > 0) {
+      jc_class **exs = (jc_class **)jc_method_area_alloc(
+          kmeta, JC_MA_DYNAMIC, sizeof(jc_class *) * (size_t)m->exc_type_count);
+      int32_t en = 0;
+      for (int32_t j = 0; j < m->exc_type_count; j++) {
+        uint16_t ei = m->exc_type_idxs[j];
+        if (ei < dc->cp_count && dc->cp[ei].tag == 7) {
+          jc_class *ek = dyn_resolve_class_name(dc, cp_class_name(dc, ei));
+          if (ek != NULL) exs[en++] = ek;
+        }
+      }
+      rm->exceptions = (jc_class *const *)exs;
+      rm->exception_count = en;
+    }
   }
   dc->r_method_count = rm_count;
 
-  dc->r_fields = (jc_reflect_field *)GC_MALLOC(sizeof(jc_reflect_field) *
-                                               (dc->field_count ? dc->field_count : 1));
-  memset(dc->r_fields, 0, sizeof(jc_reflect_field) *
-         (dc->field_count ? dc->field_count : 1));
+  dc->r_fields = (jc_reflect_field *)jc_method_area_alloc(
+      kmeta, JC_MA_DYNAMIC, sizeof(jc_reflect_field) *
+      (size_t)(dc->field_count ? dc->field_count : 1));
   for (int32_t i = 0; i < dc->field_count; i++) {
     JcDynField *f = &dc->fields[i];
     dc->r_fields[i].name = f->name;
@@ -1016,9 +1178,12 @@ static jc_class *dyn_define_from_bytes_opts(int64_t loader, int64_t name, int64_
   /* Build a compatible vtable for compiled superclass call sites. */
   int32_t vt_len = super != NULL ? super->vtable_len : 0;
   if (vt_len < 1) vt_len = 1;
-  void **vt = (void **)GC_MALLOC(sizeof(void *) * (size_t)vt_len);
-  const char **vnames = (const char **)GC_MALLOC(sizeof(const char *) * (size_t)vt_len);
-  const char **vdescs = (const char **)GC_MALLOC(sizeof(const char *) * (size_t)vt_len);
+  void **vt = (void **)jc_method_area_alloc(kmeta, JC_MA_VTABLE,
+                                            sizeof(void *) * (size_t)vt_len);
+  const char **vnames = (const char **)jc_method_area_alloc(
+      kmeta, JC_MA_VTABLE, sizeof(const char *) * (size_t)vt_len);
+  const char **vdescs = (const char **)jc_method_area_alloc(
+      kmeta, JC_MA_VTABLE, sizeof(const char *) * (size_t)vt_len);
   for (int32_t i = 0; i < vt_len; i++) {
     vt[i] = NULL;
     vnames[i] = NULL;
@@ -1052,7 +1217,8 @@ static jc_class *dyn_define_from_bytes_opts(int64_t loader, int64_t name, int64_
   /* Direct and transitive interfaces for casts/instanceof and itables. */
   int32_t direct_count = iface_count;
   if (direct_count > 0) {
-    jc_class **direct = (jc_class **)GC_MALLOC(sizeof(jc_class *) * (size_t)direct_count);
+    jc_class **direct = (jc_class **)jc_method_area_alloc(
+        kmeta, JC_MA_DYNAMIC, sizeof(jc_class *) * (size_t)direct_count);
     for (int32_t i = 0; i < direct_count; i++) direct[i] = ifaces[i];
     k->interfaces = (const jc_class *const *)direct;
     k->interfaces_count = direct_count;
@@ -1096,7 +1262,8 @@ static jc_class *dyn_define_from_bytes_opts(int64_t loader, int64_t name, int64_
       if (m->trampoline != NULL) shared_count++;
     }
     if (shared_count > 0) {
-      shared = (jc_iface_method *)GC_MALLOC(sizeof(jc_iface_method) * (size_t)shared_count);
+      shared = (jc_iface_method *)jc_method_area_alloc(
+          kmeta, JC_MA_ITABLE, sizeof(jc_iface_method) * (size_t)shared_count);
       int32_t si = 0;
       for (int32_t j = 0; j < dc->method_count; j++) {
         JcDynMethod *m = &dc->methods[j];
@@ -1109,8 +1276,8 @@ static jc_class *dyn_define_from_bytes_opts(int64_t loader, int64_t name, int64_
         si++;
       }
     }
-    jc_iface_map *maps = (jc_iface_map *)GC_MALLOC(sizeof(jc_iface_map) * (size_t)all_count);
-    memset(maps, 0, sizeof(jc_iface_map) * (size_t)all_count);
+    jc_iface_map *maps = (jc_iface_map *)jc_method_area_alloc(
+        kmeta, JC_MA_ITABLE, sizeof(jc_iface_map) * (size_t)all_count);
     for (int32_t i = 0; i < all_count; i++) {
       maps[i].iface = all_ifaces[i];
       maps[i].count = shared_count;
@@ -1120,11 +1287,57 @@ static jc_class *dyn_define_from_bytes_opts(int64_t loader, int64_t name, int64_
     k->iface_count = all_count;
   }
 
-  /* Publish the class metadata before binding/recording it. */
-  pthread_mutex_lock(&g_dyn_mu);
-  dc->next = g_dyn;
-  g_dyn = dc;
-  pthread_mutex_unlock(&g_dyn_mu);
+  if (dc->nest_member_count > 0) {
+    jc_class **nm = (jc_class **)jc_method_area_alloc(
+        kmeta, JC_MA_DYNAMIC, sizeof(jc_class *) * (size_t)dc->nest_member_count);
+    int32_t nn = 0;
+    for (int32_t i = 0; i < dc->nest_member_count; i++) {
+      uint16_t ni = dc->nest_member_idxs[i];
+      if (ni >= dc->cp_count || dc->cp[ni].tag != 7) continue;
+      const char *nname = cp_class_name(dc, ni);
+      jc_class *nk = loader != 0 ? jc_classloader_find_loaded_by_name(loader, nname) : NULL;
+      if (nk == NULL) nk = jc_class_for_name(nname);
+      if (nk != NULL) nm[nn++] = nk;
+    }
+    k->nest_members = (const jc_class *const *)nm;
+    k->nest_members_count = nn;
+  }
+  if (dc->inner_count > 0) {
+    int32_t dc_count = 0;
+    for (int32_t i = 0; i < dc->inner_count; i++) {
+      DynInnerEntry *ie = &dc->inners[i];
+      if (ie->outer != 0 && ie->outer < dc->cp_count && dc->cp[ie->outer].tag == 7 &&
+          strcmp(cp_class_name(dc, ie->outer), actual) == 0) dc_count++;
+    }
+    if (dc_count > 0) {
+      jc_class **decl = (jc_class **)jc_method_area_alloc(
+          kmeta, JC_MA_DYNAMIC, sizeof(jc_class *) * (size_t)dc_count);
+      int32_t dn = 0;
+      for (int32_t i = 0; i < dc->inner_count; i++) {
+        DynInnerEntry *ie = &dc->inners[i];
+        if (ie->outer == 0 || ie->outer >= dc->cp_count || dc->cp[ie->outer].tag != 7 ||
+            strcmp(cp_class_name(dc, ie->outer), actual) != 0) continue;
+        if (ie->inner >= dc->cp_count || dc->cp[ie->inner].tag != 7) continue;
+        const char *iname = cp_class_name(dc, ie->inner);
+        jc_class *ik = loader != 0 ? jc_classloader_find_loaded_by_name(loader, iname) : NULL;
+        if (ik == NULL) ik = jc_class_for_name(iname);
+        if (ik != NULL) decl[dn++] = ik;
+      }
+      k->declared_classes = (const jc_class *const *)decl;
+      k->declared_classes_count = dn;
+    }
+  }
+
+  /* Publish global metadata for name lookup; per-loader dynamic classes stay
+     reachable only through their loader-owned class metadata so the loader can
+     be collected. */
+  dc->published = 1;
+  if (loader == 0 || dyn_loader_is_global(loader)) {
+    pthread_mutex_lock(&g_dyn_mu);
+    dc->next = g_dyn;
+    g_dyn = dc;
+    pthread_mutex_unlock(&g_dyn_mu);
+  }
   if (loader != 0) {
     jc_classloader_bind_dynamic(k, loader);
     if (!hidden) jc_classloader_record_dynamic(loader, k);
@@ -1380,7 +1593,7 @@ static int64_t dyn_invoke_no_cp(jc_class *cur_cls, int32_t opcode,
 
 static jc_class *dyn_class_from_field_desc(JcDynClass *dc, const char *desc) {
   if (desc == NULL || desc[0] == '\0') dyn_format_error("Empty type descriptor");
-  if (desc[0] == '[') return dyn_get_array_class(desc);
+  if (desc[0] == '[') return dyn_get_array_class(dc != NULL ? dc->loader : 0, desc);
   if (desc[0] == 'L') {
     const char *end = strchr(desc, ';');
     if (end == NULL) dyn_format_error("Bad object descriptor");
@@ -2601,7 +2814,6 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
                 if (strcmp(fn, "in") == 0) { dyn_push0(stack, &spv, stack_cap, jc_system_in()); break; }
               }
             }
-            if (op == 0xb2 || op == 0xb3) jc_ensure_class(fcls);
             jc_class *decl = NULL;
             int32_t is_static = 0, off = 0, access = 0;
             int64_t addr = 0;
@@ -2613,6 +2825,7 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
               snprintf(msg, sizeof msg, "%s.%s:%s", fo, fn, fd);
               dyn_throw("java/lang/NoSuchFieldError", msg);
             }
+            if (op == 0xb2 || op == 0xb3) jc_ensure_class(decl != NULL ? decl : fcls);
             int32_t put = (op == 0xb3 || op == 0xb5);
             int64_t val = 0;
             int64_t base = 0;
@@ -2625,9 +2838,9 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
               dyn_throw("java/lang/NullPointerException", "null field access");
             if (is_static) {
               if (put) {
-                *(int64_t *)(intptr_t)addr = val;
+                jc_static_put_in(decl != NULL ? decl : fcls, (void *)(intptr_t)addr, val);
               } else {
-                val = *(int64_t *)(intptr_t)addr;
+                val = jc_static_get_in(decl != NULL ? decl : fcls, (void *)(intptr_t)addr);
                 val = norm_desc(fd[0], val);
                 dyn_push0(stack, &spv, stack_cap, val);
                 if (fd[0] == 'J' || fd[0] == 'D') dyn_push0(stack, &spv, stack_cap, 0);
@@ -2815,7 +3028,8 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
               case 11: adesc = "[J"; esz = 8; break;
             }
             int32_t len = dyn_pop_i32(stack, &spv);
-            jc_class *ak = dyn_get_array_class(adesc);
+            JcDynClass *curinfo = dyn_info_for(m->cls);
+            jc_class *ak = dyn_get_array_class(curinfo != NULL ? curinfo->loader : 0, adesc);
             jc_array *a = (jc_array *)jc_newarray(ak, len, esz);
             dyn_push0(stack, &spv, stack_cap, (int64_t)(intptr_t)a);
             break;
@@ -2828,7 +3042,7 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
             char adesc[512];
             if (cn[0] == '[') snprintf(adesc, sizeof adesc, "[%s", cn);
             else snprintf(adesc, sizeof adesc, "[L%s;", cn);
-            jc_class *ak = dyn_get_array_class(adesc);
+            jc_class *ak = dyn_get_array_class(curinfo != NULL ? curinfo->loader : 0, adesc);
             int32_t len = dyn_pop_i32(stack, &spv);
             jc_array *a = (jc_array *)jc_newarray(ak, len, 8);
             dyn_push0(stack, &spv, stack_cap, (int64_t)(intptr_t)a);
@@ -3527,7 +3741,7 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
                 case 11: adesc = "[J"; esz = 8; break;
               }
               int32_t len = dyn_pop_i32(stack, &spv);
-              jc_class *ak = dyn_get_array_class(adesc);
+              jc_class *ak = dyn_get_array_class(curinfo != NULL ? curinfo->loader : 0, adesc);
               jc_array *a = (jc_array *)jc_newarray(ak, len, esz);
               dyn_push0(stack, &spv, stack_cap, (int64_t)(intptr_t)a);
               break;
@@ -3537,7 +3751,7 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
               char adesc[512];
               if (cn[0] == '[') snprintf(adesc, sizeof adesc, "[%s", cn);
               else snprintf(adesc, sizeof adesc, "[L%s;", cn);
-              jc_class *ak = dyn_get_array_class(adesc);
+              jc_class *ak = dyn_get_array_class(curinfo != NULL ? curinfo->loader : 0, adesc);
               int32_t len = dyn_pop_i32(stack, &spv);
               jc_array *a = (jc_array *)jc_newarray(ak, len, 8);
               dyn_push0(stack, &spv, stack_cap, (int64_t)(intptr_t)a);
@@ -3803,6 +4017,7 @@ static DynLambdaSite *dyn_make_lambda_site(JcDynClass *cur, const char *iname,
   k->access_flags = 0x0001 | 0x1000; /* public synthetic */
   k->class_hash = (uint64_t)fnv_hash((const uint8_t *)cname, (int32_t)strlen(cname));
   info->cls = k;
+  info->loader = cur != NULL ? cur->loader : 0;
   info->r_class.cls = k;
   info->methods = (JcDynMethod *)GC_MALLOC(sizeof(JcDynMethod));
   memset(info->methods, 0, sizeof(JcDynMethod));
@@ -3817,8 +4032,8 @@ static DynLambdaSite *dyn_make_lambda_site(JcDynClass *cur, const char *iname,
     dyn_throw("java/lang/UnsupportedOperationException", "dynamic method table exhausted");
   m->slot = g_next_slot++;
   m->trampoline = jc_dyn_trampoline_at(m->slot);
+  dyn_slot_table()[m->slot] = m;
   m->owner_info = info;
-  g_slot_methods[m->slot] = m;
   info->method_count = 1;
   site->cls = k;
   site->method = m;
@@ -3855,10 +4070,19 @@ static DynLambdaSite *dyn_make_lambda_site(JcDynClass *cur, const char *iname,
   info->r_method_count = 1;
   info->r_class.methods = info->r_methods;
   info->r_class.mcount = 1;
-  pthread_mutex_lock(&g_dyn_mu);
-  info->next = g_dyn;
-  g_dyn = info;
-  pthread_mutex_unlock(&g_dyn_mu);
+  info->published = 1;
+  int64_t lambda_loader = cur != NULL ? cur->loader : 0;
+  if (lambda_loader == 0 || dyn_loader_is_global(lambda_loader)) {
+    jc_class_meta *lm = jc_class_meta_for(k, 1);
+    if (lm != NULL) lm->dyn_info = info;
+    pthread_mutex_lock(&g_dyn_mu);
+    info->next = g_dyn;
+    g_dyn = info;
+    pthread_mutex_unlock(&g_dyn_mu);
+  } else {
+    jc_class_register_runtime(k, lambda_loader);
+    if (k->meta != NULL) k->meta->dyn_info = info;
+  }
   (void)ifaces;
   return site;
 }
@@ -3867,12 +4091,13 @@ static DynLambdaSite *dyn_make_lambda_site(JcDynClass *cur, const char *iname,
 int64_t jc_dyn_trampoline_dispatch(int32_t slot, int64_t a0, int64_t a1, int64_t a2,
                                    int64_t a3, int64_t a4, int64_t a5, int64_t a6,
                                    int64_t a7) {
-  if (slot < 0 || slot >= JC_MAX_TRAMPOLINES || g_slot_methods[slot] == NULL) {
+  JcDynMethod **table = dyn_slot_table();
+  if (slot < 0 || slot >= JC_MAX_TRAMPOLINES || table[slot] == NULL) {
     dyn_throw("java/lang/InternalError", "invalid dynamic method trampoline");
     return 0;
   }
   int64_t args[8] = {a0, a1, a2, a3, a4, a5, a6, a7};
-  JcDynMethod *m = g_slot_methods[slot];
+  JcDynMethod *m = table[slot];
   if (m->lambda_site != NULL) {
     return dyn_lambda_invoke((DynLambdaSite *)m->lambda_site, a0, args + 1, m->arg_count - 1);
   }
@@ -3890,6 +4115,9 @@ int64_t jc_mh_lookup_define_class(int64_t lookup, int64_t bytes) {
   int32_t modes = *(int32_t *)((char *)lk + 16);
   if ((modes & 0x02) == 0) {
     dyn_throw("java/lang/IllegalAccessException", "lookup does not have private access");
+  }
+  if ((modes & 0x10) == 0) {
+    dyn_throw("java/lang/IllegalAccessException", "lookup does not have module access");
   }
   if (lookup_cls == NULL) jc_throw_null();
   int64_t loader = jc_class_get_classloader((int64_t)(intptr_t)lookup_cls);
@@ -4021,4 +4249,83 @@ int64_t jc_lookup_class_option_valueOf(int64_t name) {
   snprintf(msg, sizeof msg, "No enum constant %s", want);
   dyn_throw("java/lang/IllegalArgumentException", msg);
   return 0;
+}
+
+static void *dyn_iface_default_in(jc_class *iface, const char *name,
+                                  const char *desc, int32_t depth) {
+  if (iface == NULL || depth > 64) return NULL;
+  JcDynClass *info = dyn_info_for(iface);
+  if (info != NULL) {
+    for (int32_t i = 0; i < info->method_count; i++) {
+      JcDynMethod *m = &info->methods[i];
+      if ((m->access & (0x0008 | 0x0002 | 0x0400)) != 0) continue;
+      if (m->trampoline != NULL && strcmp(m->name, name) == 0 &&
+          strcmp(m->desc, desc) == 0) return m->trampoline;
+    }
+  }
+  jc_reflect_method_info rinfo;
+  if (jc_reflect_lookup_method(iface, name, desc, 0, 0, &rinfo) &&
+      rinfo.fn != NULL && (rinfo.access & (0x0400 | 0x0008 | 0x0002)) == 0) {
+    return rinfo.fn;
+  }
+  if (iface->interfaces != NULL) {
+    for (int32_t i = 0; i < iface->interfaces_count; i++) {
+      void *fn = dyn_iface_default_in((jc_class *)iface->interfaces[i], name, desc, depth + 1);
+      if (fn != NULL) return fn;
+    }
+  }
+  return NULL;
+}
+
+void *jc_dynamic_default_method(jc_class *k, jc_class *iface,
+                                const char *name, const char *desc) {
+  if (name == NULL || desc == NULL) return NULL;
+  if (iface != NULL) {
+    void *fn = dyn_iface_default_in(iface, name, desc, 0);
+    if (fn != NULL) return fn;
+  }
+  for (jc_class *c = k; c != NULL; c = c->super) {
+    if (c->interfaces == NULL) continue;
+    for (int32_t i = 0; i < c->interfaces_count; i++) {
+      void *fn = dyn_iface_default_in((jc_class *)c->interfaces[i], name, desc, 0);
+      if (fn != NULL) return fn;
+    }
+  }
+  return NULL;
+}
+
+static void dyn_clear_info_slots(JcDynClass *d) {
+  if (d == NULL || d->methods == NULL) return;
+  JcDynMethod **table = dyn_slot_table();
+  for (int32_t i = 0; i < d->method_count; i++) {
+    int32_t slot = d->methods[i].slot;
+    if (slot >= 0 && slot < JC_MAX_TRAMPOLINES && table[slot] == &d->methods[i])
+      table[slot] = NULL;
+  }
+}
+
+void jc_dynamic_release_meta(jc_class_meta *meta) {
+  if (meta == NULL) return;
+  JcDynClass *d = (JcDynClass *)meta->dyn_info;
+  if (d == NULL) return;
+  pthread_mutex_lock(&g_dyn_mu);
+  dyn_clear_info_slots(d);
+  meta->dyn_info = NULL;
+  pthread_mutex_unlock(&g_dyn_mu);
+}
+
+void jc_dynamic_unregister_loader(int64_t loader) {
+  pthread_mutex_lock(&g_dyn_mu);
+  JcDynClass **pp = &g_dyn;
+  while (*pp != NULL) {
+    JcDynClass *d = *pp;
+    if (d->loader == loader) {
+      *pp = d->next;
+      dyn_clear_info_slots(d);
+      d->next = NULL;
+      continue;
+    }
+    pp = &d->next;
+  }
+  pthread_mutex_unlock(&g_dyn_mu);
 }

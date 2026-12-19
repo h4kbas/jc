@@ -18,6 +18,9 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <shellapi.h>
+#include <process.h>
+#else
+#include <unistd.h>
 #endif
 
 /* ---------------------------------------------------------------- classes */
@@ -586,6 +589,8 @@ void jc_init(void) {
 #endif
   bind_builtins();
   jc_ref_init();
+  jc_platform_signals_init();
+  atexit(jc_runtime_cleanup_on_exit);
 }
 
 typedef struct jc_shutdown_hook {
@@ -617,6 +622,7 @@ void jc_shutdown(void) {
       tls_in_shutdown_hook = prev;
       h = next;
     }
+    jc_runtime_cleanup_on_exit();
     pthread_mutex_lock(&g_shutdown_lock);
     g_shutdown_state = 2;
     pthread_cond_broadcast(&g_shutdown_cv);
@@ -634,6 +640,29 @@ void jc_shutdown(void) {
   }
   fflush(stdout);
   fflush(stderr);
+}
+
+void jc_runtime_cleanup_on_exit(void) {
+  static pthread_mutex_t cleanup_mu = PTHREAD_MUTEX_INITIALIZER;
+  static int32_t cleanup_done;
+  pthread_mutex_lock(&cleanup_mu);
+  int32_t run = cleanup_done == 0;
+  cleanup_done = 1;
+  pthread_mutex_unlock(&cleanup_mu);
+  if (!run) return;
+  jc_file_cleanup_on_exit();
+  jc_jni_cleanup_temps();
+}
+
+void jc_runtime_halt(int64_t runtime, int32_t code) {
+  (void)runtime;
+  fflush(stdout);
+  fflush(stderr);
+#ifdef _WIN32
+  _exit(code);
+#else
+  _exit(code);
+#endif
 }
 
 void jc_exit(int32_t code) {
@@ -1754,6 +1783,12 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
       strcmp(desc, "(Lsun/misc/Signal;)V") == 0) {
     return (void *)jc_sun_signal_default_handle;
   }
+  if (strcmp(k->name, "jc/SignalTermHandler") == 0 &&
+      strcmp(in, "sun/misc/SignalHandler") == 0 &&
+      strcmp(name, "handle") == 0 &&
+      strcmp(desc, "(Lsun/misc/Signal;)V") == 0) {
+    return (void *)jc_sun_signal_term_handle;
+  }
   if (!strcmp(k->name, "jc/JmxListener") && !strcmp(in, "javax/management/NotificationListener") &&
       !strcmp(name, "handleNotification") && !strcmp(desc, "(Ljavax/management/Notification;Ljava/lang/Object;)V")) {
     return (void *)jc_jmx_listener_handle;
@@ -1956,6 +1991,8 @@ void *jc_itab_lookup_opt(jc_class *k, jc_class *iface, const char *name, const c
     jc_reflect_method_info info;
     if (jc_reflect_lookup_method(k, name, desc, 1, 0, &info) && info.fn != NULL)
       return info.fn;
+    void *dfn = jc_dynamic_default_method(k, iface, name, desc);
+    if (dfn != NULL) return dfn;
   }
   return builtin_iface_lookup(k, iface, name, desc);
 }

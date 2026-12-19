@@ -679,7 +679,7 @@ static jc_process *jc_p_find_tracked(int32_t pid) {
   jc_process *out = NULL;
   pthread_mutex_lock(&g_proc_list_mu);
   for (jc_process *p = g_proc_list; p != NULL; p = p->next) {
-    if (p->pid == pid) {
+    if (p->pid == pid && !p->exited) {
       out = p;
       break;
     }
@@ -688,11 +688,14 @@ static jc_process *jc_p_find_tracked(int32_t pid) {
   return out;
 }
 
+static void jc_p_ensure_reaper(void);
+
 static void jc_p_register(jc_process *p) {
   pthread_mutex_lock(&g_proc_list_mu);
   p->next = g_proc_list;
   g_proc_list = p;
   pthread_mutex_unlock(&g_proc_list_mu);
+  jc_p_ensure_reaper();
 }
 
 static jc_process *jc_proc_of(int64_t o) {
@@ -773,6 +776,43 @@ static int32_t jc_p_wait_ms(jc_process *p, int64_t timeout_ms) {
 
 static int32_t jc_p_pid_alive(int32_t pid);
 static jc_process *jc_p_find_tracked(int32_t pid);
+
+static void *jc_p_reaper_thread(void *arg) {
+  (void)arg;
+  jc_stack_init_current();
+  jc_safepoint_register_current();
+  for (;;) {
+    pthread_mutex_lock(&g_proc_list_mu);
+    for (jc_process *p = g_proc_list; p != NULL; p = p->next) {
+      pthread_mutex_lock(&p->mu);
+      (void)jc_p_poll_locked(p);
+      pthread_mutex_unlock(&p->mu);
+    }
+    pthread_mutex_unlock(&g_proc_list_mu);
+    jc_sleep_ns(5000000ull);
+  }
+  return NULL;
+}
+
+static void jc_p_ensure_reaper(void) {
+  static pthread_mutex_t start_mu = PTHREAD_MUTEX_INITIALIZER;
+  static int32_t started;
+  if (__atomic_load_n(&started, __ATOMIC_ACQUIRE)) return;
+  pthread_mutex_lock(&start_mu);
+  if (!started) {
+    pthread_t tid;
+#ifndef JC_NO_GC
+    int rc = GC_pthread_create(&tid, NULL, jc_p_reaper_thread, NULL);
+#else
+    int rc = pthread_create(&tid, NULL, jc_p_reaper_thread, NULL);
+#endif
+    if (rc == 0) {
+      pthread_detach(tid);
+      __atomic_store_n(&started, 1, __ATOMIC_RELEASE);
+    }
+  }
+  pthread_mutex_unlock(&start_mu);
+}
 
 /* --------------------------------------------------------- Start a process */
 
@@ -1336,18 +1376,21 @@ int64_t jc_process_inputReader(int64_t o) {
   return jc_p_make_buffered_reader(jc_process_getInputStream(o), 0);
 }
 int64_t jc_process_inputReader_cs(int64_t o, int64_t cs) {
+  if (cs == 0) jc_p_throw_npe("charset is null");
   return jc_p_make_buffered_reader(jc_process_getInputStream(o), cs);
 }
 int64_t jc_process_errorReader(int64_t o) {
   return jc_p_make_buffered_reader(jc_process_getErrorStream(o), 0);
 }
 int64_t jc_process_errorReader_cs(int64_t o, int64_t cs) {
+  if (cs == 0) jc_p_throw_npe("charset is null");
   return jc_p_make_buffered_reader(jc_process_getErrorStream(o), cs);
 }
 int64_t jc_process_outputWriter(int64_t o) {
   return jc_p_make_buffered_writer(jc_process_getOutputStream(o), 0);
 }
 int64_t jc_process_outputWriter_cs(int64_t o, int64_t cs) {
+  if (cs == 0) jc_p_throw_npe("charset is null");
   return jc_p_make_buffered_writer(jc_process_getOutputStream(o), cs);
 }
 
@@ -1400,6 +1443,7 @@ int32_t jc_process_exitValue(int64_t o) {
 
 void jc_process_destroy(int64_t o) {
   jc_process *p = jc_proc_of(o);
+  if (jc_p_poll(p)) return;
 #ifndef _WIN32
   jc_p_send_signal(p->pid, SIGTERM);
 #else
@@ -1409,6 +1453,7 @@ void jc_process_destroy(int64_t o) {
 
 void jc_process_destroyForcibly(int64_t o) {
   jc_process *p = jc_proc_of(o);
+  if (jc_p_poll(p)) return;
 #ifndef _WIN32
   jc_p_send_signal(p->pid, SIGKILL);
 #else
@@ -1491,6 +1536,7 @@ int64_t jc_process_handle_pid(int64_t o) {
 
 int32_t jc_process_handle_isAlive(int64_t o) {
   jc_proc_handle *h = jc_handle_of(o);
+  if (h->proc != NULL) return !jc_p_poll(h->proc);
   return jc_p_pid_alive(h->pid);
 }
 
@@ -1505,6 +1551,8 @@ int32_t jc_process_handle_supportsNormalTermination(int64_t o) {
 
 int32_t jc_process_handle_destroy(int64_t o) {
   jc_proc_handle *h = jc_handle_of(o);
+  if (h->proc != NULL && jc_p_poll(h->proc)) return 0;
+  if (!jc_process_handle_isAlive(o)) return 0;
 #ifndef _WIN32
   return jc_p_send_signal(h->pid, SIGTERM);
 #else
@@ -1514,6 +1562,8 @@ int32_t jc_process_handle_destroy(int64_t o) {
 
 int32_t jc_process_handle_destroyForcibly(int64_t o) {
   jc_proc_handle *h = jc_handle_of(o);
+  if (h->proc != NULL && jc_p_poll(h->proc)) return 0;
+  if (!jc_process_handle_isAlive(o)) return 0;
 #ifndef _WIN32
   return jc_p_send_signal(h->pid, SIGKILL);
 #else

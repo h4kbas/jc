@@ -291,6 +291,7 @@ struct jc_class_meta {
   const jc_cp_info *cp_source;   /* canonical class constant-pool descriptor */
   jc_const_pool *cpool;          /* per-loader constant-pool copy */
   void *reflect_cache;           /* per-loader reflection lookup cache */
+  void *dyn_info;                /* JcDynClass for runtime-defined classes */
   int32_t runtime_class;         /* registered runtime class (clone/array) */
   int32_t _pad;
   struct jc_class_meta *next;    /* next metadata owned by the loader state */
@@ -305,7 +306,8 @@ enum {
   JC_MA_VTABLE = 2,
   JC_MA_ITABLE = 3,
   JC_MA_CONSTANT_POOL = 4,
-  JC_MA_REFLECTION_CACHE = 5
+  JC_MA_REFLECTION_CACHE = 5,
+  JC_MA_DYNAMIC = 6
 };
 
 typedef struct jc_ma_alloc jc_ma_alloc;
@@ -542,6 +544,8 @@ void jc_stack_init_current(void);
 void jc_stack_check(void);
 void jc_exit(int32_t code);
 void jc_shutdown(void);
+void jc_runtime_halt(int64_t runtime, int32_t code);
+void jc_runtime_cleanup_on_exit(void);
 void jc_run_caught(void (*fn)(int64_t), int64_t arg);
 int64_t jc_runtime_getRuntime(void);
 void jc_runtime_addShutdownHook(int64_t runtime, int64_t hook);
@@ -1560,6 +1564,7 @@ void jc_print_uncaught(int64_t thread, int64_t exc);
 int32_t jc_java_call_caught(void *fn, int32_t nargs, const int64_t *args,
                             int32_t has_ret, int64_t *result, int64_t *exc);
 int32_t jc_jni_ensure_class_caught(jc_class *cls, int64_t *exc);
+void jc_jni_cleanup_temps(void);
 
 /* implementation helpers (not part of the ABI used by generated code) */
 void jc_throw_class(jc_class *k, const char *msg);
@@ -3049,6 +3054,10 @@ int64_t jc_files_setLastModifiedTime(int64_t path, int64_t ft);
 int64_t jc_files_createDirectories(int64_t path, int64_t attrs);
 int64_t jc_files_createDirectory(int64_t path, int64_t attrs);
 int64_t jc_files_createFile(int64_t path, int64_t attrs);
+int64_t jc_files_createTempFile(int64_t dir, int64_t prefix, int64_t suffix, int64_t attrs);
+int64_t jc_files_createTempFile_default(int64_t prefix, int64_t suffix, int64_t attrs);
+int64_t jc_files_copy_in_stream(int64_t in, int64_t target, int64_t opts);
+int64_t jc_files_copy_out_stream(int64_t src, int64_t out);
 int64_t jc_files_createSymbolicLink(int64_t link, int64_t target, int64_t attrs);
 int64_t jc_files_createLink(int64_t link, int64_t existing);
 int64_t jc_files_readSymbolicLink(int64_t path);
@@ -3166,6 +3175,9 @@ void jc_sun_signal_raise(int64_t sigObj);
 int64_t jc_sun_signal_dfl(void);
 int64_t jc_sun_signal_ign(void);
 void jc_sun_signal_default_handle(int64_t o, int64_t sig);
+void jc_platform_signals_init(void);
+int64_t jc_sun_signal_term(void);
+void jc_sun_signal_term_handle(int64_t o, int64_t sig);
 int64_t jc_files_readAllLines(int64_t path);
 int64_t jc_files_readAllLines_cs(int64_t path, int64_t cs);
 int64_t jc_files_newBufferedReader(int64_t path);
@@ -3416,6 +3428,7 @@ int64_t jc_latch_getCount(int64_t latch);
 typedef struct jc_resource jc_resource;
 void jc_register_resources(const jc_resource *res, int32_t count);
 const char *jc_find_resource(const char *name, int32_t *len);
+const char *jc_find_resource_by_basename(const char *base, int32_t *len, const char **name_out);
 int32_t jc_security_builtin_resource(const char *name, const char **data);
 const unsigned char *jc_security_cacerts(size_t *len);
 int32_t jc_security_builtin_prop_count(void);
@@ -4192,6 +4205,10 @@ int32_t jc_file_mkdirs(int64_t o);
 int32_t jc_file_delete(int64_t o);
 int32_t jc_file_createNewFile(int64_t o);
 void jc_file_deleteOnExit(int64_t o);
+int64_t jc_file_createTempFile(int64_t prefix, int64_t suffix);
+int64_t jc_file_createTempFile_dir(int64_t prefix, int64_t suffix, int64_t dir);
+char *jc_temp_create_file(const char *dir, const char *prefix, const char *suffix);
+void jc_file_cleanup_on_exit(void);
 int64_t jc_file_list(int64_t o);
 int64_t jc_file_listFiles(int64_t o);
 
@@ -6126,6 +6143,10 @@ int64_t jc_dyn_trampoline_dispatch(int32_t slot, int64_t a0, int64_t a1, int64_t
 jc_class *jc_classloader_find_loaded_by_name(int64_t loader, const char *name);
 void jc_classloader_record_dynamic(int64_t loader, jc_class *k);
 void jc_classloader_bind_dynamic(jc_class *k, int64_t loader);
+void jc_dynamic_unregister_loader(int64_t loader);
+void jc_dynamic_release_meta(jc_class_meta *meta);
+void *jc_dynamic_default_method(jc_class *k, jc_class *iface,
+                                const char *name, const char *desc);
 
 /* JNDI/RMI dynamic Object methods (builtin classes have no compiled vtable). */
 int64_t jc_jndi_name_toString(int64_t o);

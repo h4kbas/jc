@@ -484,56 +484,47 @@ type RuntimeModuleProvide struct {
 	Providers []string
 }
 
-// jdkModuleForPackage maps a package (internal slash form) to a standard JDK
-// module. Only loaded packages are advertised, but this gives useful module
-// identity for the common platform APIs.
-func jdkModuleForPackage(pkg string) string {
-	switch {
-	case pkg == "java/lang/module" || strings.HasPrefix(pkg, "java/lang/module/"):
-		return "java.base"
-	case strings.HasPrefix(pkg, "java/sql/"):
-		return "java.sql"
-	case strings.HasPrefix(pkg, "java/awt/"), strings.HasPrefix(pkg, "javax/swing/"),
-		strings.HasPrefix(pkg, "javax/accessibility/"), strings.HasPrefix(pkg, "javax/imageio/"),
-		strings.HasPrefix(pkg, "javax/print/"), strings.HasPrefix(pkg, "javax/sound/"):
-		return "java.desktop"
-	case strings.HasPrefix(pkg, "java/xml/"), strings.HasPrefix(pkg, "javax/xml/"),
-		strings.HasPrefix(pkg, "org/w3c/dom/"), strings.HasPrefix(pkg, "org/xml/sax/"):
-		return "java.xml"
-	case strings.HasPrefix(pkg, "javax/management/"), strings.HasPrefix(pkg, "java/lang/management/"):
-		return "java.management"
-	case strings.HasPrefix(pkg, "javax/naming/"):
-		return "java.naming"
-	case strings.HasPrefix(pkg, "javax/script/"):
-		return "java.scripting"
-	case strings.HasPrefix(pkg, "java/util/logging/"):
-		return "java.logging"
-	case strings.HasPrefix(pkg, "javax/crypto/"), strings.HasPrefix(pkg, "javax/net/ssl/"),
-		strings.HasPrefix(pkg, "java/security/cert/"):
-		return "java.base"
-	case strings.HasPrefix(pkg, "java/net/http/"):
-		return "java.net.http"
-	case strings.HasPrefix(pkg, "javax/sql/"):
-		return "java.sql"
-	case strings.HasPrefix(pkg, "javax/transaction/"):
-		return "java.transaction.xa"
-	case strings.HasPrefix(pkg, "java/rmi/"), strings.HasPrefix(pkg, "javax/rmi/"):
-		return "java.rmi"
-	case strings.HasPrefix(pkg, "java/util/jar/") || strings.HasPrefix(pkg, "java/util/zip/") ||
-		strings.HasPrefix(pkg, "javax/instrument/") || strings.HasPrefix(pkg, "java/lang/instrument/"):
-		if strings.HasPrefix(pkg, "java/lang/instrument/") {
-			return "java.instrument"
+// jdkModuleForPackage maps a package or class name (internal slash form) to
+// its standard JDK module using the full JDK 21 package table. The longest
+// matching package prefix is used so callers can pass either a package or a
+// class internal name.
+func jdkModuleForPackage(name string) string {
+	name = strings.Trim(name, "/")
+	if m, ok := jdkPackageModules[name]; ok {
+		return m
+	}
+	for i := strings.LastIndexByte(name, '/'); i > 0; i = strings.LastIndexByte(name, '/') {
+		name = name[:i]
+		if m, ok := jdkPackageModules[name]; ok {
+			return m
 		}
-		return "java.base"
-	case strings.HasPrefix(pkg, "java/time/"), strings.HasPrefix(pkg, "java/text/"),
-		strings.HasPrefix(pkg, "java/math/"), strings.HasPrefix(pkg, "java/security/"),
-		strings.HasPrefix(pkg, "java/io/"), strings.HasPrefix(pkg, "java/nio/"),
-		strings.HasPrefix(pkg, "java/net/"), strings.HasPrefix(pkg, "java/util/"),
-		strings.HasPrefix(pkg, "java/lang/"), strings.HasPrefix(pkg, "java/util/concurrent/"),
-		strings.HasPrefix(pkg, "java/util/function/"), strings.HasPrefix(pkg, "java/util/stream/"),
-		strings.HasPrefix(pkg, "java/util/regex/"), strings.HasPrefix(pkg, "sun/"),
-		strings.HasPrefix(pkg, "com/sun/") || pkg == "java":
-		return "java.base"
+	}
+	// Fallback for future or non-standard package names not in the JDK 21
+	// table (kept conservative: platform classes default to java.base).
+	switch {
+	case strings.HasPrefix(name, "java/sql/") || name == "java/sql":
+		return "java.sql"
+	case strings.HasPrefix(name, "java/lang/instrument/") || name == "java/lang/instrument":
+		return "java.instrument"
+	case strings.HasPrefix(name, "java/xml/"), strings.HasPrefix(name, "javax/xml/"),
+		strings.HasPrefix(name, "org/w3c/dom/"), strings.HasPrefix(name, "org/xml/sax/"):
+		return "java.xml"
+	case strings.HasPrefix(name, "javax/management/"), strings.HasPrefix(name, "java/lang/management/"):
+		return "java.management"
+	case strings.HasPrefix(name, "javax/naming/"):
+		return "java.naming"
+	case strings.HasPrefix(name, "javax/script/"):
+		return "java.scripting"
+	case strings.HasPrefix(name, "java/util/logging/"):
+		return "java.logging"
+	case strings.HasPrefix(name, "java/net/http/"):
+		return "java.net.http"
+	case strings.HasPrefix(name, "javax/sql/"):
+		return "java.sql"
+	case strings.HasPrefix(name, "javax/transaction/"):
+		return "java.transaction.xa"
+	case strings.HasPrefix(name, "java/rmi/"):
+		return "java.rmi"
 	}
 	return "java.base"
 }

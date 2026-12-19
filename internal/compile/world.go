@@ -294,6 +294,7 @@ var builtinIfaces = map[string][]string{
 	"jc/MemChannel":                                          {"java/nio/channels/SeekableByteChannel", "java/io/Closeable"},
 	"jc/CookiePolicyImpl":                                    {"java/net/CookiePolicy"},
 	"jc/SignalDefaultHandler":                                {"sun/misc/SignalHandler"},
+	"jc/SignalTermHandler":                                   {"sun/misc/SignalHandler"},
 	"java/util/zip/CRC32":                                    {"java/util/zip/Checksum"},
 	"java/util/zip/Adler32":                                  {"java/util/zip/Checksum"},
 	"java/nio/file/LinkOption":                               {"java/nio/file/CopyOption", "java/nio/file/OpenOption"},
@@ -1101,7 +1102,7 @@ func (w *World) markMonomorphicInterfaces() {
 		// closed-world implementation set includes non-compiled builtins.
 		if strings.HasPrefix(iface, "java/beans/") || strings.HasPrefix(iface, "javax/accessibility/") ||
 			strings.HasPrefix(iface, "java/awt/") || iface == "java/util/EventListener" ||
-			iface == "java/lang/reflect/InvocationHandler" {
+			iface == "sun/misc/SignalHandler" || iface == "java/lang/reflect/InvocationHandler" {
 			continue
 		}
 		for sym := range set {
