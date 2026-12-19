@@ -40,8 +40,9 @@ public class ProvConfig {
         System.out.println("again=" + p2);
         Security.removeProvider("MyProv");
         Security.removeProvider("Nope");
+        Provider[] none = Security.getProviders("MessageDigest.MYHASH");
         System.out.println("gone=" + (Security.getProvider("MyProv") == null)
-            + " filterLen=" + Security.getProviders("MessageDigest.MYHASH").length
+            + " filterNull=" + (none == null)
             + " removeMissing=ok");
         int p3 = Security.addProvider(custom);
         int p4 = Security.insertProviderAt(custom, 99);
@@ -90,6 +91,7 @@ func TestSecurityManagerSandboxChecks(t *testing.T) {
 	code := `import java.io.*;
 import java.net.*;
 import java.security.*;
+import java.util.*;
 public class Sandbox {
     static class DenySM extends SecurityManager {
         public void checkPermission(Permission p) {
@@ -104,20 +106,43 @@ public class Sandbox {
         }
         public void checkPermission(Permission p, Object ctx) { checkPermission(p); }
     }
-    interface X { void run() throws Exception; }
-    static String err(X x) {
-        try { x.run(); return "ok"; }
+    static String prop() {
+        try { System.getProperty("sandbox.prop"); return "ok"; }
+        catch (Throwable t) { return t.getClass().getSimpleName(); }
+    }
+    static String setprop() {
+        try { System.setProperty("sandbox.prop", "x"); return "ok"; }
+        catch (Throwable t) { return t.getClass().getSimpleName(); }
+    }
+    static String read(String path) {
+        try { new FileInputStream(path).close(); return "ok"; }
+        catch (Throwable t) { return t.getClass().getSimpleName(); }
+    }
+    static String write(String path) {
+        try { new FileOutputStream(path).close(); return "ok"; }
+        catch (Throwable t) { return t.getClass().getSimpleName(); }
+    }
+    static String exec() {
+        try { Runtime.getRuntime().exec(new String[]{"true"}); return "ok"; }
+        catch (Throwable t) { return t.getClass().getSimpleName(); }
+    }
+    static String exit() {
+        try { System.exit(0); return "ok"; }
+        catch (Throwable t) { return t.getClass().getSimpleName(); }
+    }
+    static String loader() {
+        try { new URLClassLoader(new URL[0], null).close(); return "ok"; }
         catch (Throwable t) { return t.getClass().getSimpleName(); }
     }
     public static void main(String[] a) throws Exception {
         System.setSecurityManager(new DenySM());
-        System.out.println("prop=" + err(() -> System.getProperty("sandbox.prop")));
-        System.out.println("setprop=" + err(() -> System.setProperty("sandbox.prop", "x")));
-        System.out.println("read=" + err(() -> new FileInputStream(a[0]).close()));
-        System.out.println("write=" + err(() -> new FileOutputStream(a[1]).close()));
-        System.out.println("exec=" + err(() -> Runtime.getRuntime().exec(new String[]{"true"})));
-        System.out.println("exit=" + err(() -> System.exit(0)));
-        System.out.println("loader=" + err(() -> new URLClassLoader(new URL[0], null).close()));
+        System.out.println("prop=" + prop());
+        System.out.println("setprop=" + setprop());
+        System.out.println("read=" + read(a[0]));
+        System.out.println("write=" + write(a[1]));
+        System.out.println("exec=" + exec());
+        System.out.println("exit=" + exit());
+        System.out.println("loader=" + loader());
         System.setSecurityManager(null);
         System.out.println("cleared=" + (System.getSecurityManager() == null));
     }

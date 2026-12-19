@@ -520,6 +520,7 @@ int64_t jc_security_getProviders_filter(int64_t filterStr) {
       if (found) match[n++] = g_providers[i];
     }
   }
+  if (n == 0) return 0;
   jc_array *a = (jc_array *)jc_newarray(jc_class_for_name("[Ljava/security/Provider;"), n, 8);
   for (int32_t i = 0; i < n; i++) *(int64_t *)(a->data + (size_t)i * 8) = match[i];
   return (int64_t)(intptr_t)a;
