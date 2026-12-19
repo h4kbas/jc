@@ -360,6 +360,12 @@ Implemented as runtime intrinsics today:
   contracts work with JNI-backed drivers (verified against SQLite in
   `TestJDBCSQLite`; the `sqlite-jdbc` jar itself is still outside the compiled
   surface)
+- SWT and OpenGL: `org.eclipse.swt` widgets (`Display`, `Shell`, `Label`,
+  `Button`, `Text`, `List`, `Canvas`, layouts, graphics values), event
+  listeners, `asyncExec`/`syncExec`/`timerExec` dispatch and `GLCanvas` work
+  in a headless-safe native model; the LWJGL-style `GL11`/`GL15`/`GL20`/`GL30`
+  surface covers fixed-function state, matrices, shaders, buffers, textures and
+  vertex arrays (verified in `TestSWTAndOpenGL`)
 - `java.lang.System`: `out`, `err`, `currentTimeMillis`, `nanoTime`, `exit`, `gc`
 - Boxed primitives (`Integer`, `Long`, `Short`, `Byte`, `Float`, `Double`,
   `Boolean`, `Character`): `valueOf`, `xxxValue`, `toString`, `hashCode`,

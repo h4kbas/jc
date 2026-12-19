@@ -2882,6 +2882,27 @@ sizes and out-of-bounds memory access.
 and the native binary run the same `DriverManager` query, prepared insert and
 rollback sequence, and compare output exactly.
 
+`TestSWTAndOpenGL` compiles an SWT hello-window program and basic OpenGL
+shader/clear calls with small API stubs and runs it natively without a display
+server. It checks shell/label geometry and visibility, `SelectionListener`
+callback dispatch, `syncExec`/`asyncExec` work ordering, `GLCanvas.setCurrent`,
+`glClearColor`/`glGetError`/`glGetString`/`glGetInteger`/`glGenTextures`, and
+`GL20` shader compile/link/uniform lookup:
+
+```
+title=Hello SWT size=320x120
+label=Hello, World! bounds=10,10,160,24
+visible=true active=true
+selection=true seen=clicked:...
+dispatch=true dispatch2=false ticks=11
+canvas=true
+gl=0:jc:4.5 (Core Profile) jc
+glint=16384:true
+shader=true:1:true:true
+closed=true
+disposed=true
+```
+
 ## ForkJoinPool and ConcurrentHashMap bulk operations (W2)
 
 `testdata/corpus/ForkJoinBulk.java` compares with HotSpot. It covers

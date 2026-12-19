@@ -861,6 +861,16 @@ Runtime classes:
   driver can run real queries against SQLite (`TestJDBCSQLite` binds
   `libsqlite3` from a JNI shared library); the external `sqlite-jdbc` jar and
   its native extraction path remain unsupported.
+- SWT and OpenGL: `org.eclipse.swt.widgets` `Display`/`Shell`/`Label`/`Button`/
+  `Text`/`List`/`Canvas`, the common `events` listener/adapter contracts,
+  `graphics` `Point`/`Rectangle`/`RGB`/`Color`/`Font`/`Image`/`GC`, layouts,
+  event dispatch (`asyncExec`/`syncExec`/`timerExec`, selection/paint/dispose/
+  shell callbacks) and `org.eclipse.swt.opengl.GLCanvas`/`GLData` are modeled
+  headlessly in `runtime/jc_swt.c`. The LWJGL-style `org.lwjgl.opengl`
+  `GL11`/`GL15`/`GL20`/`GL30` surface (fixed-function transforms, textures,
+  shader/program objects, buffers and vertex arrays) is modeled in
+  `runtime/jc_gl.c`; real display-server windows, GL contexts and native
+  SWT/LWJGL shared libraries are not loaded (`TestSWTAndOpenGL`).
 - JMX and management: `javax.management` `ObjectName` (canonical/quoted keys,
   wildcard patterns, `compareTo`), `ObjectInstance`, `Attribute`/`AttributeList`,
   `MBeanInfo` and metadata/descriptor classes, `StandardMBean`, `DynamicMBean`,
@@ -981,7 +991,9 @@ Runtime classes:
 - Dynamic languages and runtime bytecode generation outside the supported
   class-file/JVM bytecode subset (for example full condy, hidden-class metadata
   and JIT compilation of generated code)
-- AWT/Swing/SWT, applets, beancontext integration and GUI BeanInfo icons;
+- AWT/Swing and the full native SWT/LWJGL toolkits (only the headless-safe
+  SWT/OpenGL subsets above are modeled), applets, beancontext integration and
+  GUI BeanInfo icons;
   JNI `ToReflectedMethod`/`ToReflectedField` and direct-buffer entry points;
   native library unloading hooks. `XMLEncoder` writes all settable bean properties
   rather than omitting values equal to constructor defaults, and bean

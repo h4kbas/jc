@@ -522,6 +522,38 @@ func (w *World) Reachable(entry *MethodInfo) error {
 			w.mustClass("sun/misc/SignalHandler")
 		}
 	}
+	hookSwtIntrinsic := func(sym string) {
+		if !strings.HasPrefix(sym, "jc_swt_") && !strings.HasPrefix(sym, "jc_gl_") {
+			return
+		}
+		w.mustClass("java/lang/Runnable")
+		for _, sig := range [][2]string{
+			{"run", "()V"},
+			{"handleEvent", "(Lorg/eclipse/swt/widgets/Event;)V"},
+			{"widgetSelected", "(Lorg/eclipse/swt/events/SelectionEvent;)V"},
+			{"widgetDefaultSelected", "(Lorg/eclipse/swt/events/SelectionEvent;)V"},
+			{"paintControl", "(Lorg/eclipse/swt/events/PaintEvent;)V"},
+			{"dispose", "(Lorg/eclipse/swt/events/DisposeEvent;)V"},
+			{"keyPressed", "(Lorg/eclipse/swt/events/KeyEvent;)V"},
+			{"keyReleased", "(Lorg/eclipse/swt/events/KeyEvent;)V"},
+			{"mouseDown", "(Lorg/eclipse/swt/events/MouseEvent;)V"},
+			{"mouseUp", "(Lorg/eclipse/swt/events/MouseEvent;)V"},
+			{"mouseDoubleClick", "(Lorg/eclipse/swt/events/MouseEvent;)V"},
+			{"focusGained", "(Lorg/eclipse/swt/events/FocusEvent;)V"},
+			{"focusLost", "(Lorg/eclipse/swt/events/FocusEvent;)V"},
+			{"controlMoved", "(Lorg/eclipse/swt/events/ControlEvent;)V"},
+			{"controlResized", "(Lorg/eclipse/swt/events/ControlEvent;)V"},
+			{"modifyText", "(Lorg/eclipse/swt/events/ModifyEvent;)V"},
+			{"verifyText", "(Lorg/eclipse/swt/events/VerifyEvent;)V"},
+			{"shellClosed", "(Lorg/eclipse/swt/events/ShellEvent;)V"},
+			{"shellActivated", "(Lorg/eclipse/swt/events/ShellEvent;)V"},
+			{"shellDeactivated", "(Lorg/eclipse/swt/events/ShellEvent;)V"},
+			{"shellDeiconified", "(Lorg/eclipse/swt/events/ShellEvent;)V"},
+			{"shellIconified", "(Lorg/eclipse/swt/events/ShellEvent;)V"},
+		} {
+			addImpls(sig[0], sig[1])
+		}
+	}
 
 	hookLoggingIntrinsic := func(sym string) {
 		if !strings.HasPrefix(sym, "jc_logger_") &&
@@ -810,6 +842,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				hookToolIntrinsic(intr.Sym)
 				hookFormatterIntrinsic(intr.Sym)
 				hookPlatformIntrinsic(intr.Sym)
+				hookSwtIntrinsic(intr.Sym)
 				if strings.HasPrefix(intr.Sym, "jc_reflect_") ||
 					strings.HasPrefix(intr.Sym, "jc_class_getAnnotation") ||
 					strings.HasPrefix(intr.Sym, "jc_class_getAnnotated") ||
@@ -1029,6 +1062,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						hookToolIntrinsic(intr.Sym)
 						hookFormatterIntrinsic(intr.Sym)
 						hookPlatformIntrinsic(intr.Sym)
+						hookSwtIntrinsic(intr.Sym)
 						if strings.HasPrefix(intr.Sym, "jc_reflect_") {
 							w.reflection = true
 						}
