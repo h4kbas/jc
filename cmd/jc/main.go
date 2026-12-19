@@ -1638,6 +1638,11 @@ func link(o *options, t target, objs []string, out string, profileRuntime bool) 
 	host := t.Triple == hostTriple()
 	apple := t.Platform == "ios" || t.Platform == "darwin" || strings.Contains(t.Triple, "apple-macosx") || strings.Contains(t.Triple, "apple-ios")
 	extra := windowsLinkFlags(t)
+	// macOS loads CoreText/CoreGraphics dynamically so cross builds need no
+	// Apple sysroot or framework flags; iOS uses the system frameworks.
+	if t.Platform == "ios" || strings.Contains(t.Triple, "apple-ios") {
+		extra = append(extra, "-framework", "CoreText", "-framework", "CoreGraphics", "-framework", "CoreFoundation")
+	}
 	// Apple ld64/lld embeds the output leaf name in the ad-hoc code signature
 	// identifier (and hashes that identifier into the signature). Link to a
 	// stable leaf name in a temporary sibling directory, then rename into place
@@ -1731,7 +1736,7 @@ func targetLLCFlags(t target) []string {
 // windowsLinkFlags links the Winsock library for windows targets.
 func windowsLinkFlags(t target) []string {
 	if strings.Contains(t.Triple, "windows") {
-		return []string{"-lws2_32", "-ladvapi32", "-lshell32"}
+		return []string{"-lws2_32", "-ladvapi32", "-lshell32", "-ldwrite", "-lole32"}
 	}
 	return nil
 }
