@@ -610,6 +610,37 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 	}
 
+	psCallbacksDone := false
+	hookPsIntrinsic := func(sym string) {
+		if psCallbacksDone || (!strings.HasPrefix(sym, "jc_ps") && !strings.HasPrefix(sym, "jc_pss")) {
+			return
+		}
+		psCallbacksDone = true
+		for _, sig := range [][2]string{
+			{"printDataTransferCompleted", "(Ljavax/print/event/PrintJobEvent;)V"},
+			{"printJobCompleted", "(Ljavax/print/event/PrintJobEvent;)V"},
+			{"printJobFailed", "(Ljavax/print/event/PrintJobEvent;)V"},
+			{"printJobCanceled", "(Ljavax/print/event/PrintJobEvent;)V"},
+			{"printJobNoMoreEvents", "(Ljavax/print/event/PrintJobEvent;)V"},
+			{"printJobRequiresAttention", "(Ljavax/print/event/PrintJobEvent;)V"},
+			{"attributeUpdate", "(Ljavax/print/event/PrintJobAttributeEvent;)V"},
+			{"attributeUpdate", "(Ljavax/print/event/PrintServiceAttributeEvent;)V"},
+			{"update", "(Ljavax/sound/sampled/LineEvent;)V"},
+			{"meta", "(Ljavax/sound/midi/MetaMessage;)V"},
+			{"controlChange", "(Ljavax/sound/midi/ShortMessage;)V"},
+			{"getDocFlavor", "()Ljavax/print/DocFlavor;"},
+			{"getPrintData", "()Ljava/lang/Object;"},
+			{"getAttributes", "()Ljavax/print/attribute/DocAttributeSet;"},
+			{"getReaderForText", "()Ljava/io/Reader;"},
+			{"getStreamForBytes", "()Ljava/io/InputStream;"},
+			{"getName", "()Ljava/lang/String;"},
+			{"createPrintJob", "()Ljavax/print/DocPrintJob;"},
+			{"isDocFlavorSupported", "(Ljavax/print/DocFlavor;)Z"},
+		} {
+			addImpls(sig[0], sig[1])
+		}
+	}
+
 	hookHttpServerIntrinsic := func(sym string) {
 		if !strings.HasPrefix(sym, "jc_hs_") {
 			return
@@ -1378,6 +1409,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						hookCollectionIntrinsic(intr.Sym)
 						hookManagementIntrinsic(intr.Sym)
 						hookAwtIntrinsic(intr.Sym)
+						hookPsIntrinsic(intr.Sym)
 						hookPlatformIntrinsic(intr.Sym)
 						hookUnsafeIntrinsic(intr.Sym)
 						hookXmlIntrinsic(intr.Sym)

@@ -5389,6 +5389,11 @@ int64_t jc_obj_toString(int64_t o) {
       int64_t av = jc_awt_obj_to_string(o);
       if (av != 0) return av;
     }
+    if (strncmp(rn, "javax/print/", 12) == 0 || strncmp(rn, "javax/sound/", 12) == 0) {
+      extern int64_t jc_ps_obj_toString(int64_t);
+      int64_t pv = jc_ps_obj_toString(o);
+      if (pv != 0) return pv;
+    }
     if (strcmp(rn, "java/beans/PropertyChangeEvent") == 0 ||
         strcmp(rn, "java/beans/IndexedPropertyChangeEvent") == 0)
       return jc_evt_toString(o);
