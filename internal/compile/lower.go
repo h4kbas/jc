@@ -62,7 +62,7 @@ func lowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module, opts
 		bounds:    bounds,
 		maxLocals: int(m.Code.MaxLocals), maxStack: int(m.Code.MaxStack),
 		labels: map[int]string{}, hasHandlers: len(m.Code.Exceptions) > 0 || synchronized,
-		traceOn: w.Traces, debugHooks: len(w.JvmtiAgents) > 0,
+		traceOn: w.Traces, debugHooks: w.DebugBuild(),
 		stackAllocs: map[int]*stackAlloc{},
 		stackCalls:  map[int]callStackSite{}, allocPtrs: map[int]string{},
 	}

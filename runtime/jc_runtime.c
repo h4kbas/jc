@@ -1,9 +1,14 @@
 /* Minimal Java runtime for jc compiled programs. */
 #include "jc.h"
-
+#ifdef JC_DEBUG
 extern int64_t jc_jdi_object_toString(int64_t o);
 extern int32_t jc_jdi_mirror_hashCode(int64_t o);
 extern int32_t jc_jdi_mirror_equals(int64_t a, int64_t b);
+extern int32_t jc_jdi_eventset_size(int64_t self);
+extern int64_t jc_jdi_eventset_eventIterator(int64_t self);
+extern int32_t jc_jdi_eventiter_hasNext(int64_t self);
+extern int64_t jc_jdi_eventiter_next(int64_t self);
+#endif
 #include "jc_big.h"
 
 #include <ctype.h>
@@ -3870,6 +3875,13 @@ int32_t jc_set_remove(int64_t s, int64_t v) {
 }
 
 int64_t jc_set_iterator(int64_t s) {
+#ifdef JC_DEBUG
+  if (s != 0) {
+    jc_class *jk = jc_class_of(s);
+    if (jk != NULL && jk->name != NULL && strcmp(jk->name, "jc/JdiEventSet") == 0)
+      return jc_jdi_eventset_eventIterator(s);
+  }
+#endif
   if (is_cow_set_obj(s)) return jc_cow_set_iterator(s);
   if (is_skipset_obj(s)) return jc_skipset_iterator(s);
   if (is_treeset_obj(s)) return jc_treeset_iterator(s);
@@ -3894,6 +3906,13 @@ int64_t jc_set_iterator(int64_t s) {
 }
 
 int32_t jc_set_size(int64_t s) {
+#ifdef JC_DEBUG
+  if (s != 0) {
+    jc_class *jk = jc_class_of(s);
+    if (jk != NULL && jk->name != NULL && strcmp(jk->name, "jc/JdiEventSet") == 0)
+      return jc_jdi_eventset_size(s);
+  }
+#endif
   if (is_cow_set_obj(s)) return jc_cow_set_size(s);
   if (is_skipset_obj(s)) return jc_skipset_size(s);
   if (is_treeset_obj(s)) return jc_treeset_size(s);
@@ -4039,6 +4058,13 @@ static int32_t jc_spliter_iter_has_next(jc_iter *it);
 static int64_t jc_spliter_iter_next_boxed(jc_iter *it);
 
 int32_t jc_iter_hasNext(int64_t o) {
+#ifdef JC_DEBUG
+  if (o != 0) {
+    jc_class *jk = jc_class_of(o);
+    if (jk != NULL && jk->name != NULL && strcmp(jk->name, "jc/JdiEventIterator") == 0)
+      return jc_jdi_eventiter_hasNext(o);
+  }
+#endif
   jc_iter *it = iter_of(o);
   if (it->kind == 4) return jc_spliter_iter_has_next(it);
   if (it->kind == 0) return it->idx < jc_coll_size(it->owner);
@@ -4047,6 +4073,13 @@ int32_t jc_iter_hasNext(int64_t o) {
 }
 
 int64_t jc_iter_next(int64_t o) {
+#ifdef JC_DEBUG
+  if (o != 0) {
+    jc_class *jk = jc_class_of(o);
+    if (jk != NULL && jk->name != NULL && strcmp(jk->name, "jc/JdiEventIterator") == 0)
+      return jc_jdi_eventiter_next(o);
+  }
+#endif
   jc_iter *it = iter_of(o);
   if (it->kind == 4) return jc_spliter_iter_next_boxed(it);
   if (it->kind == 0) {
@@ -5060,8 +5093,10 @@ int32_t jc_obj_hashCode(int64_t o) {
     return jc_proxy_dispatch_hashCode(o);
   if (g_string && obj->klass == g_string) return jc_str_hashCode(o);
   if (is_boxed(obj->klass)) return jc_box_hashCode(o);
+#ifdef JC_DEBUG
   if (obj->klass && obj->klass->name && strncmp(obj->klass->name, "jc/Jdi", 6) == 0)
     return jc_jdi_mirror_hashCode(o);
+#endif
   if (obj->klass && obj->klass->name) {
     if (strncmp(obj->klass->name, "jc/", 3) == 0 && strstr(obj->klass->name, "TypeImpl") != NULL)
       return jc_type_hashCode(o);
@@ -5120,9 +5155,11 @@ int32_t jc_obj_equals(int64_t a, int64_t b) {
   jc_object *y = (jc_object *)(intptr_t)b;
   if (x->klass == g_string && y->klass == g_string) return jc_str_equals(a, b);
   if (is_boxed(x->klass) && x->klass == y->klass) return jc_box_equals(a, b);
+#ifdef JC_DEBUG
   if (x->klass && y->klass && x->klass->name && y->klass->name &&
       strncmp(x->klass->name, "jc/Jdi", 6) == 0 && strncmp(y->klass->name, "jc/Jdi", 6) == 0)
     return jc_jdi_mirror_equals(a, b);
+#endif
   if (x->klass && y->klass && x->klass->name && y->klass->name) {
     if ((strncmp(x->klass->name, "jc/", 3) == 0 && strstr(x->klass->name, "TypeImpl") != NULL) ||
         (strncmp(y->klass->name, "jc/", 3) == 0 && strstr(y->klass->name, "TypeImpl") != NULL)) {
@@ -5352,8 +5389,10 @@ int64_t jc_obj_toString(int64_t o) {
   jc_class *rk = (jc_is_class_object(o) || jc_is_class_ptr(o)) ? NULL : jc_class_of(o);
   if (rk != NULL && jc_proxy_class_is_proxy_ptr(rk))
     return jc_proxy_dispatch_toString(o);
+#ifdef JC_DEBUG
   if (rk != NULL && rk->name != NULL && strncmp(rk->name, "jc/Jdi", 6) == 0)
     return jc_jdi_object_toString(o);
+#endif
   if (rk != NULL && rk->name != NULL) {
     const char *rn = rk->name;
     if (strcmp(rn, "javax/naming/CompositeName") == 0 || strcmp(rn, "javax/naming/CompoundName") == 0 ||
@@ -7287,7 +7326,9 @@ static int64_t wrap_class_init_error(int64_t exc) {
 void jc_ensure_class(jc_class *k) {
   if (k == NULL) return;
   k = jc_class_resolve_active(k);
+#ifdef JC_DEBUG
   jc_jvmti_on_class_prepare(k);
+#endif
   if (jc_dynamic_is_class(k)) jc_dynamic_before_init(k);
   if (k->init == NULL) return;
   jc_init_rec *rec = init_rec_for(k);

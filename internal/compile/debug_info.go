@@ -12,6 +12,9 @@ import (
 // EmitDebugTables emits AOT method bytecode, line and local-variable metadata
 // used by JVMTI/JDWP breakpoints, line tables and stack frame inspection.
 func (w *World) EmitDebugTables(m *llvm.Module) (string, int, string, int) {
+	if !w.DebugBuild() {
+		return "null", 0, "null", 0
+	}
 	type classEntry struct {
 		name string
 		src  int

@@ -3428,14 +3428,18 @@ static jint JNICALL jni_DetachCurrentThread(JavaVM *vm) {
   return JC_JNI_OK;
 }
 
+#ifdef JC_DEBUG
 extern void *jc_jvmti_get_env_initialized(void);
+#endif
 static jint JNICALL jni_GetEnv(JavaVM *vm, void **penv, jint version) {
   (void)vm;
   if (penv == NULL) return JC_JNI_EINVAL;
+#ifdef JC_DEBUG
   if ((version & 0x70000000) == 0x30000000) {
     *penv = jc_jvmti_get_env_initialized();
     return *penv != NULL ? JC_JNI_OK : JC_JNI_ERR;
   }
+#endif
   if (version < JC_JNI_VERSION_1_1 || version > 0x00150000) return JC_JNI_EVERSION;
   if (!tls_jni_attached) {
     *penv = NULL;
@@ -3696,12 +3700,14 @@ static const struct JNINativeInterface_ g_jni_native_table = {
 static JNIEnv g_jni_env_handle = &g_jni_native_table;
 static JavaVM g_java_vm_handle = &g_jni_vm_table;
 
+#ifdef JC_DEBUG
 JNIEnv *jc_jni_current_env(void) {
   tls_jni_attached = 1;
   jni_state_get();
   return &g_jni_env_handle;
 }
 JavaVM *jc_jni_vm(void) { return &g_java_vm_handle; }
+#endif
 
 /* ----------------------------------------------------- invocation API */
 

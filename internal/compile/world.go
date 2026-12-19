@@ -202,6 +202,22 @@ type World struct {
 	JvmtiAgents []JvmtiAgentConfig
 }
 
+// DebugBuild reports whether this program needs the debug runtime: native
+// JVMTI/JDWP agents were requested, or the program uses the JDI client API.
+// Normal builds omit debug metadata, hooks and runtime objects so their code
+// layout and performance match release builds without debug support.
+func (w *World) DebugBuild() bool {
+	if len(w.JvmtiAgents) > 0 {
+		return true
+	}
+	for _, name := range w.Order {
+		if strings.HasPrefix(name, "com/sun/jdi/") || strings.HasPrefix(name, "jc/Jdi") {
+			return true
+		}
+	}
+	return false
+}
+
 func NewWorld(l *Loader) *World {
 	return &World{
 		Loader:     l,

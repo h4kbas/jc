@@ -56,6 +56,7 @@ typedef struct JcDynMethod {
   int32_t code_len;
   DynExc *excs;
   int32_t exc_count;
+#ifdef JC_DEBUG
   int32_t *line_bci;
   int32_t *line_num;
   int32_t line_count;
@@ -67,6 +68,7 @@ typedef struct JcDynMethod {
   const char **local_desc;
   int32_t local_count;
   int32_t _local_pad;
+#endif
   int32_t arg_count;  /* ABI arguments, receiver included */
   int32_t param_slots;
   int32_t slot;
@@ -601,6 +603,7 @@ static void parse_code_attr(JcDynClass *dc, JcDynMethod *m, DynReader *r, uint32
     }
   }
   uint16_t acount = rd2(r);
+#ifdef JC_DEBUG
   for (uint16_t i = 0; i < acount; i++) {
     const char *aname = cp_utf8(dc, rd2(r));
     uint32_t alen = rd4(r);
@@ -638,7 +641,18 @@ static void parse_code_attr(JcDynClass *dc, JcDynMethod *m, DynReader *r, uint32
     }
     if (r->pos != astart + (int32_t)alen) r->pos = astart + (int32_t)alen;
   }
+#else
+  for (uint16_t i = 0; i < acount; i++) {
+    rd2(r);
+    uint32_t alen = rd4(r);
+    if (alen > (uint32_t)(end - r->pos)) dyn_format_error("Truncated Code attribute");
+    rd_skip(r, (int32_t)alen);
+  }
+#endif
   if (r->pos != end) dyn_format_error("Malformed Code attribute");
+#ifndef JC_DEBUG
+  (void)dc;
+#endif
 }
 
 static JcDynClass *parse_class_bytes(const uint8_t *raw, int32_t len) {
@@ -1491,7 +1505,9 @@ static jc_class *dyn_define_common(int64_t loader, int64_t name, int64_t bytes,
   }
   (void)g_building_info;
   (void)dyn_find_info_global;
+#ifdef JC_DEBUG
   if (reuse == NULL) jc_jvmti_on_class_prepare(k);
+#endif
   return k;
 }
 
@@ -1543,6 +1559,7 @@ void jc_dynamic_redefine_class_bytes(jc_class *k, const uint8_t *raw, int32_t le
   dyn_define_common(loader, 0, (int64_t)(intptr_t)a, 0, len, 0, 0, 0, 0, NULL, k, 0);
 }
 
+#ifdef JC_DEBUG
 const char *jc_dynamic_source_file(jc_class *k) {
   JcDynClass *info = dyn_info_for(k);
   return info != NULL ? info->source_file : NULL;
@@ -1582,6 +1599,7 @@ int32_t jc_dynamic_method_debug(jc_class *k, const char *name, const char *desc,
   }
   return 0;
 }
+#endif
 
 void jc_dynamic_before_init(jc_class *k) {
   if (k == NULL) return;
@@ -2845,8 +2863,10 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
   int64_t prev_loader = jc_method_enter(m->cls, receiver);
   (void)is_ctor;
   jc_stack_check();
+#ifdef JC_DEBUG
   if (jc_jvmti_active())
     jc_jvmti_method_entry(m->cls, m->name, m->desc, locals, max_locals, m->access);
+#endif
   for (;;) {
     jc_frame *f = (jc_frame *)jc_frame_push();
     jc_frame_arm();
@@ -2862,8 +2882,10 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
         }
         last_pc = pc;
         int32_t op_pc = pc;
+#ifdef JC_DEBUG
         if (jc_jvmti_active())
           jc_jvmti_before_pc(m->cls, m->name, m->desc, op_pc, locals, max_locals);
+#endif
         uint8_t op = m->code[pc++];
         int32_t spv = sp;
         switch (op) {
@@ -3643,8 +3665,10 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
       }
       jc_frame_pop();
       jc_method_leave(prev_loader);
+#ifdef JC_DEBUG
       if (jc_jvmti_active())
         jc_jvmti_method_exit(m->cls, m->name, m->desc, retval);
+#endif
       return retval;
       }
     tier1_loop:
@@ -3659,8 +3683,10 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
           }
           JcDynInstr *in = &p->instrs[ip];
           last_pc = in->pc;
+#ifdef JC_DEBUG
           if (jc_jvmti_active())
             jc_jvmti_before_pc(m->cls, m->name, m->desc, in->pc, locals, max_locals);
+#endif
           uint8_t op = in->op;
           int32_t spv = sp;
           switch (op) {
@@ -4317,8 +4343,10 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
         }
         jc_frame_pop();
         jc_method_leave(prev_loader);
+#ifdef JC_DEBUG
         if (jc_jvmti_active())
           jc_jvmti_method_exit(m->cls, m->name, m->desc, retval);
+#endif
         return retval;
       }
     }

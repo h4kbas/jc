@@ -1112,8 +1112,10 @@ Runtime classes:
   variables, line tables, loaded-class queries, raw monitors and dynamic-class
   redefinition/retransformation. AOT methods carry bytecode/line/local metadata
   and call breakpoint and method entry/exit hooks when the binary is built with
-  `-agentpath` or `-agentlib` (`-agentlib jdwp=...` for a JDWP server); runtime
-  agent arguments still load agents and hook runtime-defined classes. The
+  `-agentpath` or `-agentlib` (`-agentlib jdwp=...` for a JDWP server); debug
+  builds also scan runtime `-agentpath`/`-agentlib` arguments. Normal binaries
+  without native agents or JDI leave the debug runtime and metadata unlinked
+  so release layout and performance are unchanged. The
   runtime includes a `dt_socket` JDWP server (server/attach, suspend, class
   prepare, breakpoint, method entry/exit, frame locals, object fields and array
   values) and a native `com.sun.jdi` client (`Bootstrap.virtualMachineManager`,

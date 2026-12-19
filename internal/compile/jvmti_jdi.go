@@ -908,12 +908,8 @@ func init() {
 	addExtraRuntimeDecl("jc_jdi_arg_unused_setBool", "void", "i64", "i32")
 	addExtraRuntimeDecl("jc_jdi_arg_unused_zero", "i32", "i64")
 	addExtraRuntimeDecl("jc_jdi_arg_unused_bool", "i32", "i64")
-	addExtraRuntimeDecl("jc_jdi_wrap_set_iterator", "i64", "i64")
-	addExtraRuntimeDecl("jc_jdi_wrap_set_size", "i32", "i64")
-	addExtraRuntimeDecl("jc_jdi_wrap_iter_hasNext", "i32", "i64")
 	addExtraRuntimeDecl("jc_jdi_eventset_isEmpty", "i32", "i64")
 	addExtraRuntimeDecl("jc_jdi_eventset_contains", "i32", "i64", "i64")
-	addExtraRuntimeDecl("jc_jdi_wrap_iter_next", "i64", "i64")
 	addExtraRuntimeDecl("jc_jdi_conn_transport_obj", "i64", "i64")
 	addExtraRuntimeDecl("jc_jdi_transport_name", "i64", "i64")
 	addExtraRuntimeDecl("jc_jdi_classobject_reflectedType", "i64", "i64")
@@ -925,19 +921,4 @@ func init() {
 	addExtraRuntimeDecl("jc_jdi_ref_allLineLocations", "i64", "i64")
 	addExtraRuntimeDecl("jc_jdi_ref_locationsOfLine", "i64", "i64", "i32")
 	addExtraRuntimeDecl("jc_jdi_method_locationOfCodeIndex", "i64", "i64", "i64")
-	// Route Set/Iterator calls for JDI event sets while preserving all other
-	// collection behavior through the normal runtime helpers.
-	intrinsics[intKey("java/util/Set", "iterator", "()Ljava/util/Iterator;")] = &Intrinsic{
-		Sym: "jc_jdi_wrap_set_iterator", Ret: "i64", Params: []string{"i64"}, Instance: true, Recv: true,
-		Requires: []string{"java/util/Iterator", "java/util/NoSuchElementException"},
-	}
-	intrinsics[intKey("java/util/Set", "size", "()I")] = &Intrinsic{
-		Sym: "jc_jdi_wrap_set_size", Ret: "i32", Params: []string{"i64"}, Instance: true, Recv: true,
-	}
-	intrinsics[intKey("java/util/Iterator", "hasNext", "()Z")] = &Intrinsic{
-		Sym: "jc_jdi_wrap_iter_hasNext", Ret: "i32", Params: []string{"i64"}, Instance: true, Recv: true,
-	}
-	intrinsics[intKey("java/util/Iterator", "next", "()Ljava/lang/Object;")] = &Intrinsic{
-		Sym: "jc_jdi_wrap_iter_next", Ret: "i64", Params: []string{"i64"}, Instance: true, Recv: true,
-	}
 }

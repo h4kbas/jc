@@ -271,7 +271,7 @@ func buildRuntime(args []string) error {
 	if err := prepareTargetOptions(o, t); err != nil {
 		return err
 	}
-	lib, err := ensureRuntimeLib(o, t)
+	lib, err := ensureRuntimeLib(o, t, false)
 	if err != nil {
 		return err
 	}
@@ -818,7 +818,7 @@ func buildInput(o *options, inputs []string) error {
 	var objs []string
 	profileRuntime := false
 	if o.lto || plan.mode != "" {
-		objs, profileRuntime, err = buildMergedObject(o, t, irPath, objPath, plan, profilePath)
+		objs, profileRuntime, err = buildMergedObject(o, t, irPath, objPath, plan, profilePath, w.DebugBuild())
 		if err != nil {
 			return err
 		}
@@ -840,7 +840,7 @@ func buildInput(o *options, inputs []string) error {
 		runCmd(o, llc, llcArgs...)
 		rtLib := o.runtimeLib
 		if rtLib == "" {
-			rtLib, err = ensureRuntimeLib(o, t)
+			rtLib, err = ensureRuntimeLib(o, t, w.DebugBuild())
 			if err != nil {
 				return err
 			}
@@ -984,13 +984,13 @@ func optLevel(v string) string {
 	return "O" + v
 }
 
-func buildMergedObject(o *options, t target, irPath, objPath string, plan pgoPlan, profilePath string) ([]string, bool, error) {
+func buildMergedObject(o *options, t target, irPath, objPath string, plan pgoPlan, profilePath string, debug bool) ([]string, bool, error) {
 	tmp, err := os.MkdirTemp("", "jc-lto-")
 	if err != nil {
 		return nil, false, err
 	}
 	defer os.RemoveAll(tmp)
-	rtBC, err := ensureRuntimeBitcode(o, t)
+	rtBC, err := ensureRuntimeBitcode(o, t, debug)
 	if err != nil {
 		return nil, false, err
 	}
@@ -1499,15 +1499,27 @@ func findAr() (string, error) {
 	return "", fmt.Errorf("ar not found: install LLVM")
 }
 
-// runtimeSources returns all C sources and headers of the runtime.
-func runtimeSources() (srcs, hdrs []string, err error) {
+// runtimeSources returns all C sources and headers of the runtime. Debug
+// sources (JVMTI/JDWP/JDI) are only included in debug runtime archives so
+// normal binaries keep their release code layout and performance.
+func runtimeSources(debug bool) (srcs, hdrs []string, err error) {
 	dir := runtimePaths()
+	debugOnly := map[string]bool{
+		"jc_jvmti.c": true,
+		"jc_jdwp.c":  true,
+		"jc_jdi.c":   true,
+	}
 	for _, sub := range []string{"", "bearssl"} {
 		s, gerr := filepath.Glob(filepath.Join(dir, sub, "*.c"))
 		if gerr != nil {
 			return nil, nil, gerr
 		}
-		srcs = append(srcs, s...)
+		for _, f := range s {
+			if !debug && debugOnly[filepath.Base(f)] {
+				continue
+			}
+			srcs = append(srcs, f)
+		}
 		h, _ := filepath.Glob(filepath.Join(dir, sub, "*.h"))
 		hdrs = append(hdrs, h...)
 	}
@@ -1525,43 +1537,46 @@ func runtimeIncludeFlags() []string {
 }
 
 // runtimeLibPath is build/lib/<triple>/libjc.a (or libjc-static.a for the
-// no-GC host static variant).
-func runtimeLibPath(o *options, t target) string {
+// no-GC host static variant), with a separate debug archive when needed.
+func runtimeLibPath(o *options, t target, debug bool) string {
 	name := "libjc.a"
 	if staticRuntimeVariant(o, t) {
 		name = "libjc-static.a"
+	}
+	if debug {
+		name = strings.Replace(name, ".a", "-debug.a", 1)
 	}
 	return filepath.Join(repoDir(), "build", "lib", t.Triple, name)
 }
 
 func runtimeStampPath(lib string) string { return lib + ".stamp" }
 
-func runtimeStampKey(o *options, t target, bitcode bool) string {
-	return fmt.Sprintf("triple=%s\nzig=%s\nsysroot=%s\ngc=%v\nbitcode=%v\n",
-		t.Triple, t.Zig, o.sysroot, compileGC(o, t), bitcode)
+func runtimeStampKey(o *options, t target, bitcode, debug bool) string {
+	return fmt.Sprintf("triple=%s\nzig=%s\nsysroot=%s\ngc=%v\nbitcode=%v\ndebug=%v\n",
+		t.Triple, t.Zig, o.sysroot, compileGC(o, t), bitcode, debug)
 }
 
-func runtimeArchiveFresh(o *options, t target, lib string, srcs, hdrs []string, bitcode bool) bool {
+func runtimeArchiveFresh(o *options, t target, lib string, srcs, hdrs []string, bitcode, debug bool) bool {
 	if !pathFresh(lib, srcs, hdrs) {
 		return false
 	}
 	b, err := os.ReadFile(runtimeStampPath(lib))
-	return err == nil && string(b) == runtimeStampKey(o, t, bitcode)
+	return err == nil && string(b) == runtimeStampKey(o, t, bitcode, debug)
 }
 
-func writeRuntimeStamp(o *options, t target, lib string, bitcode bool) {
-	_ = os.WriteFile(runtimeStampPath(lib), []byte(runtimeStampKey(o, t, bitcode)), 0o644)
+func writeRuntimeStamp(o *options, t target, lib string, bitcode, debug bool) {
+	_ = os.WriteFile(runtimeStampPath(lib), []byte(runtimeStampKey(o, t, bitcode, debug)), 0o644)
 }
 
 // ensureRuntimeLib compiles the runtime into a static archive for the target,
 // rebuilding it when any source or header is newer than the archive.
-func ensureRuntimeLib(o *options, t target) (string, error) {
-	srcs, hdrs, err := runtimeSources()
+func ensureRuntimeLib(o *options, t target, debug bool) (string, error) {
+	srcs, hdrs, err := runtimeSources(debug)
 	if err != nil {
 		return "", err
 	}
-	lib := runtimeLibPath(o, t)
-	if runtimeArchiveFresh(o, t, lib, srcs, hdrs, false) {
+	lib := runtimeLibPath(o, t, debug)
+	if runtimeArchiveFresh(o, t, lib, srcs, hdrs, false, debug) {
 		return lib, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(lib), 0o755); err != nil {
@@ -1581,6 +1596,9 @@ func ensureRuntimeLib(o *options, t target) (string, error) {
 		}
 	}
 	objDir := filepath.Join(filepath.Dir(lib), "obj")
+	if debug {
+		objDir += "-debug"
+	}
 	if err := os.MkdirAll(objDir, 0o755); err != nil {
 		return "", err
 	}
@@ -1596,6 +1614,9 @@ func ensureRuntimeLib(o *options, t target) (string, error) {
 		var args []string
 		if host {
 			args = append([]string{"-O2", "-funwind-tables"}, sysrootFlag(o)...)
+			if debug {
+				args = append(args, "-DJC_DEBUG")
+			}
 			if !useGC {
 				args = append(args, "-DJC_NO_GC")
 			} else if inc, _ := gcPrefix(); inc != "" {
@@ -1611,6 +1632,9 @@ func ensureRuntimeLib(o *options, t target) (string, error) {
 			}
 		} else {
 			args = append([]string{"cc", "-target", t.Zig, "-O2", "-funwind-tables"}, sysrootFlag(o)...)
+			if debug {
+				args = append(args, "-DJC_DEBUG")
+			}
 			if !useGC {
 				args = append(args, "-DJC_NO_GC")
 			}
@@ -1630,7 +1654,7 @@ func ensureRuntimeLib(o *options, t target) (string, error) {
 	os.Remove(lib)
 	// D keeps the archive deterministic across builds and timestamps.
 	runCmd(o, ar, append([]string{"rcsD", lib}, objs...)...)
-	writeRuntimeStamp(o, t, lib, false)
+	writeRuntimeStamp(o, t, lib, false, debug)
 	if o.verbose {
 		fmt.Fprintln(os.Stderr, "runtime library:", lib)
 	}
@@ -1638,10 +1662,13 @@ func ensureRuntimeLib(o *options, t target) (string, error) {
 }
 
 // runtimeBitcodePath is the merged LLVM bitcode runtime for LTO/PGO.
-func runtimeBitcodePath(o *options, t target) string {
+func runtimeBitcodePath(o *options, t target, debug bool) string {
 	name := "libjc.bc"
 	if staticRuntimeVariant(o, t) {
 		name = "libjc-static.bc"
+	}
+	if debug {
+		name = strings.Replace(name, ".bc", "-debug.bc", 1)
 	}
 	return filepath.Join(repoDir(), "build", "lib", t.Triple, name)
 }
@@ -1662,13 +1689,13 @@ func pathFresh(lib string, srcs, hdrs []string) bool {
 
 // ensureRuntimeBitcode compiles the C runtime sources to LLVM bitcode so LTO
 // and PGO can optimize across the generated Java IR and runtime calls.
-func ensureRuntimeBitcode(o *options, t target) (string, error) {
-	srcs, hdrs, err := runtimeSources()
+func ensureRuntimeBitcode(o *options, t target, debug bool) (string, error) {
+	srcs, hdrs, err := runtimeSources(debug)
 	if err != nil {
 		return "", err
 	}
-	lib := runtimeBitcodePath(o, t)
-	if runtimeArchiveFresh(o, t, lib, srcs, hdrs, true) {
+	lib := runtimeBitcodePath(o, t, debug)
+	if runtimeArchiveFresh(o, t, lib, srcs, hdrs, true, debug) {
 		return lib, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(lib), 0o755); err != nil {
@@ -1688,6 +1715,9 @@ func ensureRuntimeBitcode(o *options, t target) (string, error) {
 		}
 	}
 	objDir := filepath.Join(filepath.Dir(lib), "obj-bc")
+	if debug {
+		objDir += "-debug"
+	}
 	_ = os.RemoveAll(objDir)
 	if err := os.MkdirAll(objDir, 0o755); err != nil {
 		return "", err
@@ -1699,6 +1729,9 @@ func ensureRuntimeBitcode(o *options, t target) (string, error) {
 		var args []string
 		if host {
 			args = append([]string{"--target=" + t.Triple, "-O2", "-funwind-tables", "-emit-llvm"}, sysrootFlag(o)...)
+			if debug {
+				args = append(args, "-DJC_DEBUG")
+			}
 			if !useGC {
 				args = append(args, "-DJC_NO_GC")
 			} else if inc, _ := gcPrefix(); inc != "" {
@@ -1714,6 +1747,9 @@ func ensureRuntimeBitcode(o *options, t target) (string, error) {
 			}
 		} else {
 			args = append([]string{"cc", "-target", t.Zig, "-O2", "-funwind-tables"}, sysrootFlag(o)...)
+			if debug {
+				args = append(args, "-DJC_DEBUG")
+			}
 			if !useGC {
 				args = append(args, "-DJC_NO_GC")
 			}
@@ -1732,7 +1768,7 @@ func ensureRuntimeBitcode(o *options, t target) (string, error) {
 	}
 	os.Remove(lib)
 	runCmd(o, llvmLink, append([]string{"-o", lib}, objs...)...)
-	writeRuntimeStamp(o, t, lib, true)
+	writeRuntimeStamp(o, t, lib, true, debug)
 	if o.verbose {
 		fmt.Fprintln(os.Stderr, "runtime bitcode:", lib)
 	}

@@ -2421,24 +2421,6 @@ int64_t jc_jdi_event_request(int64_t self) {
   return 0;
 }
 
-int64_t jc_jdi_wrap_set_iterator(int64_t self) {
-  if (strcmp(jdi_cls_of(self), "jc/JdiEventSet") == 0)
-    return jc_jdi_eventset_eventIterator(self);
-  return jc_set_iterator(self);
-}
-int32_t jc_jdi_wrap_set_size(int64_t self) {
-  if (strcmp(jdi_cls_of(self), "jc/JdiEventSet") == 0) return jc_jdi_eventset_size(self);
-  return jc_set_size(self);
-}
-int32_t jc_jdi_wrap_iter_hasNext(int64_t self) {
-  if (strcmp(jdi_cls_of(self), "jc/JdiEventIterator") == 0) return jc_jdi_eventiter_hasNext(self);
-  return jc_iter_hasNext(self);
-}
-int64_t jc_jdi_wrap_iter_next(int64_t self) {
-  if (strcmp(jdi_cls_of(self), "jc/JdiEventIterator") == 0) return jc_jdi_eventiter_next(self);
-  return jc_iter_next(self);
-}
-
 int64_t jc_jdi_classobject_reflectedType(int64_t self) {
   JDiState *s = jdi_state(self);
   if (!s || !s->vm) return 0;
