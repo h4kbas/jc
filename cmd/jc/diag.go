@@ -335,8 +335,8 @@ func runJstat(args []string) int {
 		fmt.Println("       0      0       0   0.00          0 -")
 	case "-gc":
 		fmt.Println("S0C S1C S0U S1U EC EU OC OU MC MU CCSC CCSU YGC YGCT FGC FGCT CGC CGCT GCT")
-		fmt.Printf("0 0 0 0 %.0f %.0f %.0f %.0f %.0f %.0f 0 0 0 0.000 0 0.000 0 0.000 %.3f\n",
-			commit/2, used, commit/2, commit/2, commit/2, used, commit/2, commit/2, uptime)
+		fmt.Printf("0 0 0 0 %.0f %.0f %.0f %.0f 0 0 0 0 0 0.000 0 0.000 0 0.000 %.3f\n",
+			commit/2, used, commit, used, uptime)
 	case "-gcutil":
 		fmt.Println("S0 S1 E O M CCS YGC YGCT FGC FGCT CGC CGCT GCT")
 		fmt.Printf("0.00 0.00 0.00 %.2f %.2f 0.00 0 0.000 0 0.000 0 0.000 %.3f\n",
