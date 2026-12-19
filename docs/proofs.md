@@ -3010,6 +3010,38 @@ The gate proves the documented T3 native subset. It does not claim native
 SWT/LWJGL shared-library loading or external `sqlite-jdbc` JAR support; those
 remain documented gaps handled by `jc bundle` when a full JVM is required.
 
+## T4 GUI and servers tier
+
+The T4 release gate is `make tier4`, which runs the GUI and server e2e suite
+against HotSpot where applicable:
+
+- `TestAWTPeersAndEventLoop` covers headless gating, AWT peers, controls and
+  menus, layout managers, EDT dispatch (`invokeLater`/`invokeAndWait`), listener
+  events, graphics/images/fonts, clipboard and virtual printing.
+- `TestSwingComponentsAndScreenshots` covers Swing component models and
+  listeners, layouts, menus, scrolling, and deterministic offscreen rendering
+  with reference screenshot diffs.
+- `TestJavaFXSceneGraphControlsAndProperties` compiles an app against the real
+  OpenJFX 21 `javafx-base`/`javafx-graphics`/`javafx-controls` jars and runs
+  it on the portable headless JavaFX runtime: `Application.launch`, scene
+  graph and controls, layouts, properties/bindings, events, `Canvas`,
+  `WritableImage` pixels and scene snapshots. It skips when the jars are not
+  fetched (`scripts/fetch-test-jars.sh`).
+- `TestJava2DRenderingAndFonts`, `TestImageIOAndImageCodecs`,
+  `TestClipboardDragAndDrop`, `TestPrintAndSoundDifferential` and
+  `TestPrintRuntime` cover the AWT/Java2D rendering pipeline, ImageIO codecs,
+  clipboard/drag-and-drop, and print/sound surfaces.
+- `TestHttpServerTimerGCThreads` and the `HttpServerApi`, `HttpsServerApi`,
+  `NettyEcho` and `ServletStyle` corpus suites cover
+  `com.sun.net.httpserver` contexts, filters, authenticators and executors,
+  HTTPS/TLS, Netty-style nonblocking NIO echo, and Tomcat-style servlet
+  request/response dispatch.
+
+The gate proves the documented T4 portable subset. It does not claim native
+window-system peers, OpenJFX Glass native libraries, or full external
+Netty/Tomcat JAR stacks; those remain documented gaps handled by `jc bundle`
+when a full JVM is required.
+
 ## JNI bridge (W7)
 
 `TestJNI` compiles a Java program and a shared C library against the JDK
