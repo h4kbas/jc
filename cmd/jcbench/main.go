@@ -75,8 +75,12 @@ func main() {
 	maxGeo := flag.Float64("max-geomean", 1.5, "maximum allowed geometric mean ratio (0 disables)")
 	regression := flag.Float64("regression", 1.35, "baseline ratio multiplier for regression gate")
 	regMargin := flag.Float64("regression-margin", 0.35, "absolute ratio margin added to baseline gate")
+	trials := flag.Int("trials", 3, "independent process measurements per workload; fastest time per runtime is used")
 	update := flag.Bool("update-baseline", false, "rewrite the baseline file from this run")
 	flag.Parse()
+	if *trials < 1 {
+		fail(fmt.Errorf("trials must be at least 1, got %d", *trials))
+	}
 
 	if *maxRatio <= 0 && *maxGeo <= 0 && *update {
 		// Baseline updates still verify checksums; no target gate normally.
@@ -114,27 +118,47 @@ func main() {
 	var failed []string
 	sumLog := 0.0
 	for _, w := range workloads {
-		javaOut := run("java", "-cp", classes, "Corpus", w.Name)
-		jcOut := run(native, w.Name)
-		jcChecksum, jcUS, err := parseOutput(jcOut)
-		if err != nil {
-			fail(fmt.Errorf("%s jc output: %w", w.Name, err))
+		// Shared CI runners suffer transient CPU contention. Run each workload in
+		// several independent process pairs and keep the fastest time per runtime
+		// (background load can only slow a run down), while checking every
+		// checksum. This measures clean single-threaded speed instead of a single
+		// unlucky scheduling window.
+		var bestJavaUS, bestJCUS, checksum int64
+		for trial := 0; trial < *trials; trial++ {
+			javaOut := run("java", "-cp", classes, "Corpus", w.Name)
+			jcOut := run(native, w.Name)
+			jcChecksum, jcUS, err := parseOutput(jcOut)
+			if err != nil {
+				fail(fmt.Errorf("%s jc output: %w", w.Name, err))
+			}
+			javaChecksum, javaUS, err := parseOutput(javaOut)
+			if err != nil {
+				fail(fmt.Errorf("%s java output: %w", w.Name, err))
+			}
+			if jcChecksum != javaChecksum {
+				fail(fmt.Errorf("%s checksum mismatch: jc=%d java=%d", w.Name, jcChecksum, javaChecksum))
+			}
+			if trial == 0 {
+				checksum = jcChecksum
+			} else if jcChecksum != checksum {
+				fail(fmt.Errorf("%s checksum changed between trials: %d vs %d", w.Name, checksum, jcChecksum))
+			}
+			if javaUS <= 0 || jcUS <= 0 {
+				fail(fmt.Errorf("%s invalid timing: java=%dus jc=%dus", w.Name, javaUS, jcUS))
+			}
+			if bestJavaUS == 0 || javaUS < bestJavaUS {
+				bestJavaUS = javaUS
+			}
+			if bestJCUS == 0 || jcUS < bestJCUS {
+				bestJCUS = jcUS
+			}
 		}
-		javaChecksum, javaUS, err := parseOutput(javaOut)
-		if err != nil {
-			fail(fmt.Errorf("%s java output: %w", w.Name, err))
-		}
-		if jcChecksum != javaChecksum {
-			fail(fmt.Errorf("%s checksum mismatch: jc=%d java=%d", w.Name, jcChecksum, javaChecksum))
-		}
-		if javaUS <= 0 || jcUS <= 0 {
-			fail(fmt.Errorf("%s invalid timing: java=%dus jc=%dus", w.Name, javaUS, jcUS))
-		}
+		javaUS, jcUS := bestJavaUS, bestJCUS
 		ratio := float64(jcUS) / float64(javaUS)
 		sumLog += math.Log(ratio)
 		m := measurement{
 			Name: w.Name, Category: w.Category, JavaUS: javaUS, JCUS: jcUS,
-			Ratio: ratio, Checksum: jcChecksum,
+			Ratio: ratio, Checksum: checksum,
 		}
 		results = append(results, m)
 		if *maxRatio > 0 && ratio > *maxRatio {

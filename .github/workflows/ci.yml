@@ -57,7 +57,14 @@ jobs:
         run: go vet ./...
 
       - name: test
+        if: runner.os != 'macOS'
         run: go test ./... -count=1 -timeout 20m
+
+      - name: test (macos)
+        if: runner.os == 'macOS'
+        # Go 1.22's internal Darwin linker omits LC_UUID unless a host build
+        # ID is requested; newer dyld aborts such test binaries before main.
+        run: go test ./... -count=1 -timeout 20m -ldflags="-B gobuildid"
 
   module-parity:
     name: JDK module parity

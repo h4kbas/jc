@@ -1764,7 +1764,11 @@ int64_t jc_classloader_defineClass_source(int64_t loader, int64_t name, int64_t 
                                                int32_t off, int32_t len, const char *source,
                                                int32_t manifest_sealed) {
   int64_t transformed = 0;
+#ifdef JC_DEBUG
+  if (jc_instrument_has_transformers() || jc_jvmti_has_class_hook()) {
+#else
   if (jc_instrument_has_transformers()) {
+#endif
     int32_t tlen = 0;
     transformed = jc_instrument_transform_array(loader, name, bytes, off, len, &tlen);
     if (transformed != 0) {

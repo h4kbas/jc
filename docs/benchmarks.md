@@ -7,7 +7,9 @@ perf CI. It contains ten deterministic, self-contained workloads covering
 integer and floating-point math, arrays, branching, sorting, search and byte
 memory. Each workload warms up HotSpot once, then reports the median of three
 timed runs; the harness verifies that the printed checksum matches HotSpot
-bit-for-bit.
+bit-for-bit. `jcbench` runs each workload in multiple independent process pairs
+(three by default, five in CI) and keeps the fastest time per runtime so
+transient shared-runner contention does not trip the ratio gates.
 
 Published run (`linux/amd64`, OpenJDK 21.0.13.1, `jc build -O 3`, single
 process per runtime):

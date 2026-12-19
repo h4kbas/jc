@@ -845,6 +845,7 @@ typedef struct jc_reflect_method_info {
   int32_t ctor;
   int32_t is_static;
 } jc_reflect_method_info;
+const jc_reflect_class *jc_reflect_meta_for(jc_class *k);
 int32_t jc_reflect_lookup_method(jc_class *cls, const char *name, const char *desc,
                                  int32_t supers, int32_t allow_ctor,
                                  jc_reflect_method_info *out);
@@ -6184,6 +6185,74 @@ int64_t jc_invoke_object_toString(int64_t o);
 
 /* Runtime class-file parsing, definition and bytecode interpretation. */
 void jc_register_vtable_meta(const jc_vtable_meta *classes, int32_t count);
+/* AOT debug metadata used by JVMTI/JDWP line tables and breakpoints. */
+typedef struct jc_debug_line_entry {
+  int32_t bci;
+  int32_t line;
+} jc_debug_line_entry;
+typedef struct jc_debug_local_entry {
+  const char *name;
+  const char *desc;
+  int32_t start;
+  int32_t len;
+  int32_t slot;
+  int32_t _pad;
+} jc_debug_local_entry;
+typedef struct jc_debug_method_entry {
+  jc_class *cls;
+  const char *name;
+  const char *desc;
+  const uint8_t *code;
+  int32_t code_len;
+  int32_t max_locals;
+  int32_t max_stack;
+  int32_t access;
+  const jc_debug_line_entry *lines;
+  int32_t line_count;
+  int32_t _pad;
+  const jc_debug_local_entry *locals;
+  int32_t local_count;
+  int32_t _pad2;
+} jc_debug_method_entry;
+typedef struct jc_debug_class_entry {
+  jc_class *cls;
+  const char *source_file;
+} jc_debug_class_entry;
+void jc_register_debug_info(const jc_debug_class_entry *classes, int32_t class_count,
+                            const jc_debug_method_entry *methods, int32_t method_count);
+const char *jc_debug_source_file(jc_class *k);
+/* JVMTI, JDWP and JDI debug support. */
+int32_t jc_jvmti_active(void);
+int32_t jc_jvmti_has_class_hook(void);
+uint8_t *jc_jvmti_transform_raw(int64_t loader, const char *internal_name,
+                                jc_class *class_being_redefined,
+                                const uint8_t *src, int32_t src_len, int32_t *out_len);
+void jc_jvmti_load_agent(const char *name, const char *options, int32_t is_path);
+void jc_jvmti_vm_init(void);
+void jc_jvmti_vm_death(void);
+void jc_jvmti_on_class_prepare(jc_class *k);
+void jc_jvmti_method_entry(jc_class *k, const char *name, const char *desc,
+                           int64_t *locals, int32_t max_locals, int32_t access);
+void jc_jvmti_method_exit(jc_class *k, const char *name, const char *desc, int64_t retval);
+void jc_jvmti_before_pc(jc_class *k, const char *name, const char *desc,
+                        int32_t pc, int64_t *locals, int32_t max_locals);
+int32_t jc_dynamic_method_debug(jc_class *k, const char *name, const char *desc,
+                                const uint8_t **code, int32_t *code_len,
+                                int32_t *max_locals, int32_t *max_stack,
+                                int32_t *access, const uint8_t **orig_bytes,
+                                int32_t *orig_len, const int32_t **line_bci,
+                                const int32_t **line_num, int32_t *line_count,
+                                const int32_t **local_start, const int32_t **local_len,
+                                const int32_t **local_slot, const char ***local_name,
+                                const char ***local_desc, int32_t *local_count);
+void jc_jdwp_on_class_prepare(jc_class *k);
+void jc_jdwp_on_breakpoint(jc_class *k, const char *name, const char *desc,
+                           int32_t pc, int64_t *locals, int32_t max_locals);
+int64_t jc_jdwp_get_env_local(void);
+void jc_jvmti_scan_args(int32_t argc, char **argv);
+void jc_jdwp_vm_init(void);
+void jc_jdwp_vm_death(void);
+const char *jc_dynamic_source_file(jc_class *k);
 int32_t jc_dynamic_is_class_ptr(int64_t p);
 int32_t jc_dynamic_is_class(jc_class *k);
 jc_class *jc_dynamic_class_for_name(const char *name);

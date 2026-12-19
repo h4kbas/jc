@@ -44,7 +44,7 @@ jobs:
           go run ./cmd/jcbench -jc ./build/jc \
             -baseline benchmarks/baseline.json \
             -out build/bench \
-            -max-ratio 2.0 -max-geomean 1.5
+            -trials 5 -max-ratio 2.0 -max-geomean 1.5
 
       - name: upload results
         if: always()

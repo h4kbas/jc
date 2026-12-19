@@ -436,12 +436,12 @@
     },
     {
       "name": "jdk.jdi",
-      "status": "missing",
+      "status": "native",
       "app": "testdata/modules/jdk.jdi/Main.java",
       "tests": [
         "TestModuleParity"
       ],
-      "notes": "Java Debug Interface is not implemented natively."
+      "notes": "JDI client over JDWP (Bootstrap, connectors, events, breakpoints, stack frames/values)."
     },
     {
       "name": "jdk.jdwp.agent",
@@ -450,7 +450,7 @@
       "tests": [
         "TestModuleParity"
       ],
-      "notes": "JDWP agent module with no public API packages."
+      "notes": "JDWP agent module with no public API packages; native dt_socket JDWP server via -agentlib:jdwp."
     },
     {
       "name": "jdk.jfr",

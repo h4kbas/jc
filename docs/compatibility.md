@@ -1104,6 +1104,26 @@ Runtime classes:
   Already-compiled AOT classes are immutable and report `isModifiableClass`
   false; hidden classes cannot be redefined; native method prefixes and module
   graph redefinition are no-ops or unsupported.
+  Native JVMTI agents load via `-agentpath:path[=opts]` (or build flag
+  `-agentpath`) and `-agentlib:name[=opts]` (including `-agentlib:jdwp=...`).
+  The JVMTI 1.2 table is ABI-compatible with the JDK header and supports
+  capabilities/callbacks, class-file load hooks on runtime-defined classes,
+  class load/prepare events, breakpoints, method entry/exit events, local
+  variables, line tables, loaded-class queries, raw monitors and dynamic-class
+  redefinition/retransformation. AOT methods carry bytecode/line/local metadata
+  and call breakpoint and method entry/exit hooks when the binary is built with
+  `-agentpath` or `-agentlib` (`-agentlib jdwp=...` for a JDWP server); debug
+  builds also scan runtime `-agentpath`/`-agentlib` arguments. Normal binaries
+  without native agents or JDI leave the debug runtime and metadata unlinked
+  so release layout and performance are unchanged. The
+  runtime includes a `dt_socket` JDWP server (server/attach, suspend, class
+  prepare, breakpoint, method entry/exit, frame locals, object fields and array
+  values) and a native `com.sun.jdi` client (`Bootstrap.virtualMachineManager`,
+  socket attach/launch/listen connectors, event requests/events, breakpoints,
+  stack frames and values). JDI operations whose capability is false
+  (`stop`, `popFrames`, `forceEarlyReturn`, `ownedMonitors`,
+  `ownedMonitorsAndFrames`, `currentContendedMonitor`, `instances`,
+  `constantPool`) throw `UnsupportedOperationException`.
   Signed-JAR verification checks manifest/SF digests and PKCS#7
   RSA/ECDSA signer signatures and extracts signer certificates, but does not
   evaluate certificate trust chains, timestamps or revocation. Automatic

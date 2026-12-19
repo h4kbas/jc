@@ -94,6 +94,8 @@ flags:
   -main <class>    entry class when the input is ambiguous
   -cp <path>       extra classpath entries (separated by : )
   -javaagent <jar>[=opts] attach a java agent before main (repeatable)
+  -agentpath <path>[=opts] load a native JVMTI agent library (repeatable)
+  -agentlib <name>[=opts] load a native agent library or jdwp (repeatable)
   -module-path <p> module path entries (separated by : )
   -m <module>      main module, optionally module/class
   -add-modules <m> comma-separated root modules (or ALL-MODULE-PATH)
@@ -269,7 +271,7 @@ func buildRuntime(args []string) error {
 	if err := prepareTargetOptions(o, t); err != nil {
 		return err
 	}
-	lib, err := ensureRuntimeLib(o, t)
+	lib, err := ensureRuntimeLib(o, t, false)
 	if err != nil {
 		return err
 	}
@@ -365,6 +367,8 @@ type options struct {
 	verbose     bool
 	tolerant    bool
 	agents      multiFlag
+	agentPaths  multiFlag
+	agentLibs   multiFlag
 }
 
 type multiFlag []string
@@ -382,6 +386,14 @@ func parseFlags(args []string) (*options, []string, error) {
 			norm = append(norm, "-javaagent", a[len("-javaagent:"):])
 		} else if strings.HasPrefix(a, "-javaagent=") {
 			norm = append(norm, "-javaagent", a[len("-javaagent="):])
+		} else if strings.HasPrefix(a, "-agentpath:") {
+			norm = append(norm, "-agentpath", a[len("-agentpath:"):])
+		} else if strings.HasPrefix(a, "-agentpath=") {
+			norm = append(norm, "-agentpath", a[len("-agentpath="):])
+		} else if strings.HasPrefix(a, "-agentlib:") {
+			norm = append(norm, "-agentlib", a[len("-agentlib:"):])
+		} else if strings.HasPrefix(a, "-agentlib=") {
+			norm = append(norm, "-agentlib", a[len("-agentlib="):])
 		} else {
 			norm = append(norm, a)
 		}
@@ -393,6 +405,8 @@ func parseFlags(args []string) (*options, []string, error) {
 	fs.StringVar(&o.main, "main", "", "main class")
 	fs.StringVar(&o.cp, "cp", "", "classpath")
 	fs.Var(&o.agents, "javaagent", "java agent jar (repeatable)")
+	fs.Var(&o.agentPaths, "agentpath", "native JVMTI agent path (repeatable)")
+	fs.Var(&o.agentLibs, "agentlib", "native agent library name (repeatable)")
 	fs.StringVar(&o.modulePath, "module-path", "", "module path")
 	fs.StringVar(&o.modulePath, "modulePath", "", "module path")
 	fs.StringVar(&o.module, "m", "", "main module")
@@ -623,10 +637,35 @@ func loadProgram(o *options, inputs []string, check bool) (p *program, err error
 		return nil, fmt.Errorf("unknown target %q (see `jc targets`)", tgt)
 	}
 
+	type parsedNativeAgent struct {
+		name, options string
+		hasOptions    bool
+		isPath        bool
+	}
+	var nativeAgents []parsedNativeAgent
+	parseNative := func(specs []string, isPath bool) {
+		for _, spec := range specs {
+			name, options := spec, ""
+			hasOptions := false
+			if i := strings.IndexByte(spec, '='); i >= 0 {
+				name, options, hasOptions = spec[:i], spec[i+1:], true
+			}
+			if name != "" {
+				nativeAgents = append(nativeAgents, parsedNativeAgent{name: name, options: options, hasOptions: hasOptions, isPath: isPath})
+			}
+		}
+	}
+	parseNative(o.agentPaths, true)
+	parseNative(o.agentLibs, false)
 	w := compile.NewWorld(loader)
 	for _, a := range agents {
 		w.Agents = append(w.Agents, compile.AgentConfig{
 			Class: a.class, Options: a.options, HasOptions: a.hasOptions,
+		})
+	}
+	for _, a := range nativeAgents {
+		w.JvmtiAgents = append(w.JvmtiAgents, compile.JvmtiAgentConfig{
+			Name: a.name, Options: a.options, HasOptions: a.hasOptions, IsPath: a.isPath,
 		})
 	}
 	w.Target = t.Triple
@@ -779,7 +818,7 @@ func buildInput(o *options, inputs []string) error {
 	var objs []string
 	profileRuntime := false
 	if o.lto || plan.mode != "" {
-		objs, profileRuntime, err = buildMergedObject(o, t, irPath, objPath, plan, profilePath)
+		objs, profileRuntime, err = buildMergedObject(o, t, irPath, objPath, plan, profilePath, w.DebugBuild())
 		if err != nil {
 			return err
 		}
@@ -801,7 +840,7 @@ func buildInput(o *options, inputs []string) error {
 		runCmd(o, llc, llcArgs...)
 		rtLib := o.runtimeLib
 		if rtLib == "" {
-			rtLib, err = ensureRuntimeLib(o, t)
+			rtLib, err = ensureRuntimeLib(o, t, w.DebugBuild())
 			if err != nil {
 				return err
 			}
@@ -945,13 +984,13 @@ func optLevel(v string) string {
 	return "O" + v
 }
 
-func buildMergedObject(o *options, t target, irPath, objPath string, plan pgoPlan, profilePath string) ([]string, bool, error) {
+func buildMergedObject(o *options, t target, irPath, objPath string, plan pgoPlan, profilePath string, debug bool) ([]string, bool, error) {
 	tmp, err := os.MkdirTemp("", "jc-lto-")
 	if err != nil {
 		return nil, false, err
 	}
 	defer os.RemoveAll(tmp)
-	rtBC, err := ensureRuntimeBitcode(o, t)
+	rtBC, err := ensureRuntimeBitcode(o, t, debug)
 	if err != nil {
 		return nil, false, err
 	}
@@ -1460,15 +1499,27 @@ func findAr() (string, error) {
 	return "", fmt.Errorf("ar not found: install LLVM")
 }
 
-// runtimeSources returns all C sources and headers of the runtime.
-func runtimeSources() (srcs, hdrs []string, err error) {
+// runtimeSources returns all C sources and headers of the runtime. Debug
+// sources (JVMTI/JDWP/JDI) are only included in debug runtime archives so
+// normal binaries keep their release code layout and performance.
+func runtimeSources(debug bool) (srcs, hdrs []string, err error) {
 	dir := runtimePaths()
+	debugOnly := map[string]bool{
+		"jc_jvmti.c": true,
+		"jc_jdwp.c":  true,
+		"jc_jdi.c":   true,
+	}
 	for _, sub := range []string{"", "bearssl"} {
 		s, gerr := filepath.Glob(filepath.Join(dir, sub, "*.c"))
 		if gerr != nil {
 			return nil, nil, gerr
 		}
-		srcs = append(srcs, s...)
+		for _, f := range s {
+			if !debug && debugOnly[filepath.Base(f)] {
+				continue
+			}
+			srcs = append(srcs, f)
+		}
 		h, _ := filepath.Glob(filepath.Join(dir, sub, "*.h"))
 		hdrs = append(hdrs, h...)
 	}
@@ -1486,43 +1537,46 @@ func runtimeIncludeFlags() []string {
 }
 
 // runtimeLibPath is build/lib/<triple>/libjc.a (or libjc-static.a for the
-// no-GC host static variant).
-func runtimeLibPath(o *options, t target) string {
+// no-GC host static variant), with a separate debug archive when needed.
+func runtimeLibPath(o *options, t target, debug bool) string {
 	name := "libjc.a"
 	if staticRuntimeVariant(o, t) {
 		name = "libjc-static.a"
+	}
+	if debug {
+		name = strings.Replace(name, ".a", "-debug.a", 1)
 	}
 	return filepath.Join(repoDir(), "build", "lib", t.Triple, name)
 }
 
 func runtimeStampPath(lib string) string { return lib + ".stamp" }
 
-func runtimeStampKey(o *options, t target, bitcode bool) string {
-	return fmt.Sprintf("triple=%s\nzig=%s\nsysroot=%s\ngc=%v\nbitcode=%v\n",
-		t.Triple, t.Zig, o.sysroot, compileGC(o, t), bitcode)
+func runtimeStampKey(o *options, t target, bitcode, debug bool) string {
+	return fmt.Sprintf("triple=%s\nzig=%s\nsysroot=%s\ngc=%v\nbitcode=%v\ndebug=%v\n",
+		t.Triple, t.Zig, o.sysroot, compileGC(o, t), bitcode, debug)
 }
 
-func runtimeArchiveFresh(o *options, t target, lib string, srcs, hdrs []string, bitcode bool) bool {
+func runtimeArchiveFresh(o *options, t target, lib string, srcs, hdrs []string, bitcode, debug bool) bool {
 	if !pathFresh(lib, srcs, hdrs) {
 		return false
 	}
 	b, err := os.ReadFile(runtimeStampPath(lib))
-	return err == nil && string(b) == runtimeStampKey(o, t, bitcode)
+	return err == nil && string(b) == runtimeStampKey(o, t, bitcode, debug)
 }
 
-func writeRuntimeStamp(o *options, t target, lib string, bitcode bool) {
-	_ = os.WriteFile(runtimeStampPath(lib), []byte(runtimeStampKey(o, t, bitcode)), 0o644)
+func writeRuntimeStamp(o *options, t target, lib string, bitcode, debug bool) {
+	_ = os.WriteFile(runtimeStampPath(lib), []byte(runtimeStampKey(o, t, bitcode, debug)), 0o644)
 }
 
 // ensureRuntimeLib compiles the runtime into a static archive for the target,
 // rebuilding it when any source or header is newer than the archive.
-func ensureRuntimeLib(o *options, t target) (string, error) {
-	srcs, hdrs, err := runtimeSources()
+func ensureRuntimeLib(o *options, t target, debug bool) (string, error) {
+	srcs, hdrs, err := runtimeSources(debug)
 	if err != nil {
 		return "", err
 	}
-	lib := runtimeLibPath(o, t)
-	if runtimeArchiveFresh(o, t, lib, srcs, hdrs, false) {
+	lib := runtimeLibPath(o, t, debug)
+	if runtimeArchiveFresh(o, t, lib, srcs, hdrs, false, debug) {
 		return lib, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(lib), 0o755); err != nil {
@@ -1542,6 +1596,9 @@ func ensureRuntimeLib(o *options, t target) (string, error) {
 		}
 	}
 	objDir := filepath.Join(filepath.Dir(lib), "obj")
+	if debug {
+		objDir += "-debug"
+	}
 	if err := os.MkdirAll(objDir, 0o755); err != nil {
 		return "", err
 	}
@@ -1557,6 +1614,9 @@ func ensureRuntimeLib(o *options, t target) (string, error) {
 		var args []string
 		if host {
 			args = append([]string{"-O2", "-funwind-tables"}, sysrootFlag(o)...)
+			if debug {
+				args = append(args, "-DJC_DEBUG")
+			}
 			if !useGC {
 				args = append(args, "-DJC_NO_GC")
 			} else if inc, _ := gcPrefix(); inc != "" {
@@ -1572,6 +1632,9 @@ func ensureRuntimeLib(o *options, t target) (string, error) {
 			}
 		} else {
 			args = append([]string{"cc", "-target", t.Zig, "-O2", "-funwind-tables"}, sysrootFlag(o)...)
+			if debug {
+				args = append(args, "-DJC_DEBUG")
+			}
 			if !useGC {
 				args = append(args, "-DJC_NO_GC")
 			}
@@ -1591,7 +1654,7 @@ func ensureRuntimeLib(o *options, t target) (string, error) {
 	os.Remove(lib)
 	// D keeps the archive deterministic across builds and timestamps.
 	runCmd(o, ar, append([]string{"rcsD", lib}, objs...)...)
-	writeRuntimeStamp(o, t, lib, false)
+	writeRuntimeStamp(o, t, lib, false, debug)
 	if o.verbose {
 		fmt.Fprintln(os.Stderr, "runtime library:", lib)
 	}
@@ -1599,10 +1662,13 @@ func ensureRuntimeLib(o *options, t target) (string, error) {
 }
 
 // runtimeBitcodePath is the merged LLVM bitcode runtime for LTO/PGO.
-func runtimeBitcodePath(o *options, t target) string {
+func runtimeBitcodePath(o *options, t target, debug bool) string {
 	name := "libjc.bc"
 	if staticRuntimeVariant(o, t) {
 		name = "libjc-static.bc"
+	}
+	if debug {
+		name = strings.Replace(name, ".bc", "-debug.bc", 1)
 	}
 	return filepath.Join(repoDir(), "build", "lib", t.Triple, name)
 }
@@ -1623,13 +1689,13 @@ func pathFresh(lib string, srcs, hdrs []string) bool {
 
 // ensureRuntimeBitcode compiles the C runtime sources to LLVM bitcode so LTO
 // and PGO can optimize across the generated Java IR and runtime calls.
-func ensureRuntimeBitcode(o *options, t target) (string, error) {
-	srcs, hdrs, err := runtimeSources()
+func ensureRuntimeBitcode(o *options, t target, debug bool) (string, error) {
+	srcs, hdrs, err := runtimeSources(debug)
 	if err != nil {
 		return "", err
 	}
-	lib := runtimeBitcodePath(o, t)
-	if runtimeArchiveFresh(o, t, lib, srcs, hdrs, true) {
+	lib := runtimeBitcodePath(o, t, debug)
+	if runtimeArchiveFresh(o, t, lib, srcs, hdrs, true, debug) {
 		return lib, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(lib), 0o755); err != nil {
@@ -1649,6 +1715,9 @@ func ensureRuntimeBitcode(o *options, t target) (string, error) {
 		}
 	}
 	objDir := filepath.Join(filepath.Dir(lib), "obj-bc")
+	if debug {
+		objDir += "-debug"
+	}
 	_ = os.RemoveAll(objDir)
 	if err := os.MkdirAll(objDir, 0o755); err != nil {
 		return "", err
@@ -1660,6 +1729,9 @@ func ensureRuntimeBitcode(o *options, t target) (string, error) {
 		var args []string
 		if host {
 			args = append([]string{"--target=" + t.Triple, "-O2", "-funwind-tables", "-emit-llvm"}, sysrootFlag(o)...)
+			if debug {
+				args = append(args, "-DJC_DEBUG")
+			}
 			if !useGC {
 				args = append(args, "-DJC_NO_GC")
 			} else if inc, _ := gcPrefix(); inc != "" {
@@ -1675,6 +1747,9 @@ func ensureRuntimeBitcode(o *options, t target) (string, error) {
 			}
 		} else {
 			args = append([]string{"cc", "-target", t.Zig, "-O2", "-funwind-tables"}, sysrootFlag(o)...)
+			if debug {
+				args = append(args, "-DJC_DEBUG")
+			}
 			if !useGC {
 				args = append(args, "-DJC_NO_GC")
 			}
@@ -1693,7 +1768,7 @@ func ensureRuntimeBitcode(o *options, t target) (string, error) {
 	}
 	os.Remove(lib)
 	runCmd(o, llvmLink, append([]string{"-o", lib}, objs...)...)
-	writeRuntimeStamp(o, t, lib, true)
+	writeRuntimeStamp(o, t, lib, true, debug)
 	if o.verbose {
 		fmt.Fprintln(os.Stderr, "runtime bitcode:", lib)
 	}

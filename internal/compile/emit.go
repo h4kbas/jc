@@ -45,6 +45,13 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 	mod.AddType("%jc_annotated_root = type { ptr, ptr, ptr, i32, i32, ptr }")
 	mod.AddType("%jc_record_component = type { ptr, ptr, ptr }")
 	mod.AddType("%jc_switch_label = type { i32, i32, ptr }")
+	debug := w.DebugBuild()
+	if debug {
+		mod.AddType("%jc_debug_line = type { i32, i32 }")
+		mod.AddType("%jc_debug_local = type { ptr, ptr, i32, i32, i32, i32 }")
+		mod.AddType("%jc_debug_class = type { ptr, ptr }")
+		mod.AddType("%jc_debug_method = type { ptr, ptr, ptr, ptr, i32, i32, i32, i32, ptr, i32, i32, ptr, i32, i32 }")
+	}
 
 	// Method bodies first: lowering discovers string and raw-string constants.
 	for _, name := range w.Order {
@@ -169,6 +176,10 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 	annoSym, annoCount, annoTypeSym, annoTypeCount := w.EmitAnnoTable(mod)
 	annoRootSym, annoRootCount := w.EmitAnnotatedTypeTable(mod)
 	reflectSym, reflectCount := w.EmitReflectTables(mod)
+	debugClassSym, debugClassCount, debugMethodSym, debugMethodCount := "null", 0, "null", 0
+	if debug {
+		debugClassSym, debugClassCount, debugMethodSym, debugMethodCount = w.EmitDebugTables(mod)
+	}
 	vtableSym, vtableCount := w.EmitVTableMeta(mod)
 	jniSym, jniCount := "", 0
 	if w.needsJNI {
@@ -190,7 +201,8 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 	w.emitMain(mod, runSym, runCount, reflectSym, reflectCount, vtableSym, vtableCount, jniSym, jniCount, serialSym, serialCount, resSym, resCount,
 		proxySym, proxyCount, proxyIfaceSym, proxyIfaceCount, proxyImplSym, proxyImplCount,
 		annoSym, annoCount, annoTypeSym, annoTypeCount, annoRootSym, annoRootCount,
-		modMetaSym, modMetaCount, classModSym, classModCount)
+		modMetaSym, modMetaCount, classModSym, classModCount,
+		debugClassSym, debugClassCount, debugMethodSym, debugMethodCount)
 	return mod, nil
 }
 
@@ -6417,7 +6429,7 @@ func (w *World) emitClassInits(m *llvm.Module) {
 	}
 }
 
-func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym string, reflectCount int, vtableSym string, vtableCount int, jniSym string, jniCount int, serialSym string, serialCount int, resSym string, resCount int, proxySym string, proxyCount int, proxyIfaceSym string, proxyIfaceCount int, proxyImplSym string, proxyImplCount int, annoSym string, annoCount int, annoTypeSym string, annoTypeCount int, annoRootSym string, annoRootCount int, modMetaSym string, modMetaCount int, classModSym string, classModCount int) {
+func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym string, reflectCount int, vtableSym string, vtableCount int, jniSym string, jniCount int, serialSym string, serialCount int, resSym string, resCount int, proxySym string, proxyCount int, proxyIfaceSym string, proxyIfaceCount int, proxyImplSym string, proxyImplCount int, annoSym string, annoCount int, annoTypeSym string, annoTypeCount int, annoRootSym string, annoRootCount int, modMetaSym string, modMetaCount int, classModSym string, classModCount int, debugClassSym string, debugClassCount int, debugMethodSym string, debugMethodCount int) {
 	main := w.MainClassInfo
 	if main == nil || main.CF == nil {
 		return
@@ -6433,6 +6445,13 @@ func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym
 	if reflectCount > 0 {
 		b.CallVoid("@jc_register_reflection", llvm.Arg{Type: "ptr", Val: reflectSym},
 			llvm.Arg{Type: "i32", Val: fmt.Sprint(reflectCount)})
+	}
+	if debugClassCount > 0 || debugMethodCount > 0 {
+		b.CallVoid("@jc_register_debug_info",
+			llvm.Arg{Type: "ptr", Val: debugClassSym},
+			llvm.Arg{Type: "i32", Val: fmt.Sprint(debugClassCount)},
+			llvm.Arg{Type: "ptr", Val: debugMethodSym},
+			llvm.Arg{Type: "i32", Val: fmt.Sprint(debugMethodCount)})
 	}
 	if vtableCount > 0 {
 		b.CallVoid("@jc_register_vtable_meta", llvm.Arg{Type: "ptr", Val: vtableSym},
@@ -6485,7 +6504,30 @@ func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym
 		b.CallVoid("@jc_register_run_entries", llvm.Arg{Type: "ptr", Val: runSym},
 			llvm.Arg{Type: "i32", Val: fmt.Sprint(runCount)})
 	}
+	if w.DebugBuild() {
+		b.CallVoid("@jc_jvmti_scan_args", llvm.Arg{Type: "i32", Val: "%a0"}, llvm.Arg{Type: "ptr", Val: "%a1"})
+		for i, ag := range w.JvmtiAgents {
+			nameSym := fmt.Sprintf("@agent.name.%d", i)
+			optsSym := fmt.Sprintf("@agent.opts.%d", i)
+			m.AddGlobal(nameSym + " = internal constant " + cStringLit(ag.Name))
+			pathVal := "0"
+			if ag.IsPath {
+				pathVal = "1"
+			}
+			if ag.HasOptions {
+				m.AddGlobal(optsSym + " = internal constant " + cStringLit(ag.Options))
+				b.CallVoid("@jc_jvmti_load_agent", llvm.Arg{Type: "ptr", Val: nameSym},
+					llvm.Arg{Type: "ptr", Val: optsSym}, llvm.Arg{Type: "i32", Val: pathVal})
+			} else {
+				b.CallVoid("@jc_jvmti_load_agent", llvm.Arg{Type: "ptr", Val: nameSym},
+					llvm.Arg{Type: "ptr", Val: "null"}, llvm.Arg{Type: "i32", Val: pathVal})
+			}
+		}
+	}
 	b.CallVoid("@jc_program_init")
+	if w.DebugBuild() {
+		b.CallVoid("@jc_jvmti_vm_init")
+	}
 	for _, agent := range w.Agents {
 		if agent.PremainSym == "" {
 			continue
@@ -6519,6 +6561,9 @@ func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym
 		argv = llvm.Arg{Type: "i64", Val: "0"}
 	}
 	b.CallVoid("@"+mi.Sym, argv)
+	if w.DebugBuild() {
+		b.CallVoid("@jc_jvmti_vm_death")
+	}
 	b.CallVoid("@jc_thread_shutdown")
 	b.CallVoid("@jc_shutdown")
 	b.Ret("i32", "0")
