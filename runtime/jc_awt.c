@@ -594,6 +594,9 @@ typedef struct awt_graphics {
   int64_t color, font, clipShape, paint, stroke, composite, transform;
   int64_t hints;
   int64_t printerJob;
+  double xf[6];
+  int32_t xfInit;
+  int64_t background;
 } awt_graphics;
 
 static int32_t point_x(int64_t p) { return p ? (int32_t)*(int64_t *)((char *)(intptr_t)p + 8) : 0; }
@@ -753,6 +756,7 @@ static int64_t make_image(int32_t w, int32_t h, int32_t type, const char *cls) {
 static awt_graphics *gfx_of(int64_t o) {
   return (awt_graphics *)state8(o, sizeof(awt_graphics));
 }
+static void j2d_put_dev(awt_graphics *g, int32_t x, int32_t y, uint32_t argb, double coverage);
 static int64_t make_graphics_for_image(int64_t imgObj, const char *cls) {
   int64_t go = new_obj(cls ? cls : "java/awt/Graphics");
   awt_graphics *g = gfx_of(go);
@@ -763,28 +767,18 @@ static int64_t make_graphics_for_image(int64_t imgObj, const char *cls) {
   g->clipX = 0; g->clipY = 0; g->clipW = im->w; g->clipH = im->h;
   g->color = make_color(0xff000000);
   g->font = default_font();
+  g->background = make_color(0xffffffff);
+  g->xf[0] = 1; g->xf[1] = 0; g->xf[2] = 0; g->xf[3] = 1; g->xf[4] = 0; g->xf[5] = 0;
+  g->xfInit = 1;
   return go;
 }
 static void g_put(awt_graphics *g, int32_t x, int32_t y, uint32_t argb) {
   if (!g || !g->pix) return;
-  x += g->tx; y += g->ty;
-  if (x < 0 || y < 0 || x >= g->w || y >= g->h) return;
-  if (g->hasClip && (x < g->clipX || y < g->clipY || x >= g->clipX + g->clipW || y >= g->clipY + g->clipH)) return;
-  uint32_t old = g->pix[y * g->w + x];
-  if (g->xorMode) {
-    old ^= (uint32_t)color_argb(g->xorColor);
-    g->pix[y * g->w + x] = old;
-    return;
-  }
-  uint32_t a = (argb >> 24) & 0xff;
-  if (a == 0xff) { g->pix[y * g->w + x] = argb; return; }
-  if (a == 0) return;
-  uint32_t dr = (old >> 16) & 0xff, dg = (old >> 8) & 0xff, db = old & 0xff;
-  uint32_t sr = (argb >> 16) & 0xff, sg = (argb >> 8) & 0xff, sb = argb & 0xff;
-  uint32_t r = (sr * a + dr * (255 - a)) / 255;
-  uint32_t gg = (sg * a + dg * (255 - a)) / 255;
-  uint32_t b = (sb * a + db * (255 - a)) / 255;
-  g->pix[y * g->w + x] = 0xff000000u | (r << 16) | (gg << 8) | b;
+  if (!g->xfInit) { g->xf[0]=1; g->xf[3]=1; g->xfInit=1; }
+  double ux=x+0.5, uy=y+0.5;
+  double dxd=g->xf[0]*ux+g->xf[2]*uy+g->xf[4];
+  double dyd=g->xf[1]*ux+g->xf[3]*uy+g->xf[5];
+  j2d_put_dev(g,(int32_t)floor(dxd),(int32_t)floor(dyd),argb,1.0);
 }
 static void g_fill(awt_graphics *g, int32_t x0, int32_t y0, int32_t w, int32_t h, int32_t argb) {
   if (!g || !g->pix) return;
@@ -1729,6 +1723,7 @@ static void dnd_handle_mouse_event(int64_t src, int64_t ev) {
     }
   }
 }
+#include "jc_java2d_impl.h"
 
 /* ----------------------------------------------------------- dispatcher */
 static int64_t awt_dispatch(int32_t op, int64_t o,
@@ -2728,21 +2723,26 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
       int32_t n=arr_len(a0); for(int32_t i=0;i<n;i++) arr_i_set(a0,i,font_char_width(st[0],i)); return 0;
     }
     case AWT_FontMetrics_getFontRenderContext:
-      return new_obj("java/awt/font/FontRenderContext");
+      return j2d_new_frc(1,0);
     case AWT_FontMetrics_getStringBounds: {
       int64_t *st=(int64_t*)state8(o,16);
       double w=font_str_width(st[0],a0), h=font_size_of(st[0])+5;
-      int64_t r=new_obj("java/awt/geom/Rectangle2D$Double");
-      awt_rect2d *rr=(awt_rect2d*)state8(r,sizeof(*rr));
-      rr->x=0; rr->y=font_size_of(st[0])+3; rr->w=w; rr->h=h; return r;
+      return j2d_new_rect2d(0,font_size_of(st[0])+3,w,h);
     }
     case AWT_FontRenderContext_init_init:
-    case AWT_FontRenderContext_init_init_2: return 0;
-    case AWT_FontRenderContext_isAntiAliased:
-    case AWT_FontRenderContext_usesFractionalMetrics: return op == AWT_FontRenderContext_isAntiAliased ? 1 : 0;
+      j2d_set_frc(o,0,1,0); return 0;
+    case AWT_FontRenderContext_init_init_2:
+      j2d_set_frc(o,a0,(int32_t)a1,(int32_t)a2); return 0;
+    case AWT_FontRenderContext_isAntiAliased: {
+      j2d_frc *f=(j2d_frc*)state8(o,sizeof(j2d_frc)); return f->aa;
+    }
+    case AWT_FontRenderContext_usesFractionalMetrics: {
+      j2d_frc *f=(j2d_frc*)state8(o,sizeof(j2d_frc)); return f->frac;
+    }
     case AWT_FontRenderContext_getTransform: {
+      j2d_frc *f=(j2d_frc*)state8(o,sizeof(j2d_frc));
       int64_t t=new_obj("java/awt/geom/AffineTransform");
-      awt_affine *af=(awt_affine*)state8(t,sizeof(awt_affine)); af->a=1; af->d=1; return t;
+      awt_affine *af=(awt_affine*)state8(t,sizeof(awt_affine)); *af=f->xf; return t;
     }
     /* ---------------- RenderingHints */
     case AWT_RenderingHints_init_init: {
@@ -2848,7 +2848,11 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
     case AWT_ColorModel_getPixelSize: return 32;
     /* ---------------- Graphics */
     case AWT_Graphics_getColor: return gfx_of(o)->color;
-    case AWT_Graphics_setColor: gfx_of(o)->color = a0; return 0;
+    case AWT_Graphics_setColor: {
+      awt_graphics *g=gfx_of(o); g->color=a0;
+      if (a0 && strcmp(jc_class_of(a0)->name,"java/awt/Color")==0) g->paint=a0;
+      return 0;
+    }
     case AWT_Graphics_getFont: return gfx_of(o)->font;
     case AWT_Graphics_setFont: gfx_of(o)->font = a0 ? a0 : default_font(); return 0;
     case AWT_Graphics_getFontMetrics:
@@ -2913,65 +2917,86 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
       int64_t no=new_obj("java/awt/Graphics");
       awt_graphics *src=gfx_of(o), *dst=gfx_of(no);
       *dst=*src;
-      dst->tx += (int32_t)a0; dst->ty += (int32_t)a1;
-      dst->clipX=(int32_t)a0; dst->clipY=(int32_t)a1; dst->clipW=(int32_t)a2; dst->clipH=(int32_t)a3;
+      j2d_xf_init(src);
+      memcpy(dst->xf,src->xf,sizeof(dst->xf));
+      j2d_xf_concat(dst,1,0,0,1,(double)a0,(double)a1);
+      double sx0=(double)a0, sy0=(double)a1, sx1=(double)a0+(double)a2, sy1=(double)a1+(double)a3;
+      double x0,y0,x1,y1,tx,ty;
+      j2d_xf_apply(dst->xf,sx0,sy0,&x0,&y0); j2d_xf_apply(dst->xf,sx1,sy1,&x1,&y1);
+      if(x1<x0){tx=x0;x0=x1;x1=tx;} if(y1<y0){ty=y0;y0=y1;y1=ty;}
+      int32_t cx0=(int32_t)floor(x0), cy0=(int32_t)floor(y0);
+      int32_t cx1=(int32_t)ceil(x1), cy1=(int32_t)ceil(y1);
+      if (src->hasClip) {
+        if(cx0<src->clipX)cx0=src->clipX; if(cy0<src->clipY)cy0=src->clipY;
+        if(cx1>src->clipX+src->clipW)cx1=src->clipX+src->clipW;
+        if(cy1>src->clipY+src->clipH)cy1=src->clipY+src->clipH;
+      }
+      dst->clipX=cx0; dst->clipY=cy0; dst->clipW=cx1>cx0?cx1-cx0:0; dst->clipH=cy1>cy0?cy1-cy0:0;
       dst->hasClip=1;
       return no;
     }
     case AWT_Graphics_dispose: return 0;
-    case AWT_Graphics_translate: { awt_graphics *g=gfx_of(o); g->tx+=(int32_t)a0; g->ty+=(int32_t)a1; return 0; }
+    case AWT_Graphics_translate: {
+      awt_graphics *g=gfx_of(o);
+      j2d_xf_concat(g,1,0,0,1,(double)a0,(double)a1); return 0;
+    }
     case AWT_Graphics_setPaintMode: gfx_of(o)->xorMode=0; return 0;
     case AWT_Graphics_setXORMode: { awt_graphics *g=gfx_of(o); g->xorMode=1; g->xorColor=a0?make_color(color_argb(a0)):make_color(0xffffffff); return 0; }
     case AWT_Graphics_drawLine: {
       awt_graphics *g=gfx_of(o);
-      g_line(g,(int32_t)a0,(int32_t)a1,(int32_t)a2,(int32_t)a3,color_argb(g->color)); return 0;
+      j2d_stroke_line_xy(g,(double)(int32_t)a0,(double)(int32_t)a1,(double)(int32_t)a2,(double)(int32_t)a3); return 0;
     }
     case AWT_Graphics_fillRect:
     case AWT_Graphics_fill3DRect: {
       awt_graphics *g=gfx_of(o);
-      g_fill(g,(int32_t)a0,(int32_t)a1,(int32_t)a2,(int32_t)a3,color_argb(g->color)); return 0;
+      j2d_fill_rect_xy(g,(double)(int32_t)a0,(double)(int32_t)a1,(double)(int32_t)a2,(double)(int32_t)a3); return 0;
     }
     case AWT_Graphics_drawRect:
     case AWT_Graphics_draw3DRect: {
-      awt_graphics *g=gfx_of(o); int32_t c=color_argb(g->color);
-      int32_t x=(int32_t)a0,y=(int32_t)a1,w=(int32_t)a2,h=(int32_t)a3;
-      g_line(g,x,y,x+w,y,c); g_line(g,x+w,y,x+w,y+h,c); g_line(g,x+w,y+h,x,y+h,c); g_line(g,x,y+h,x,y,c);
-      return 0;
+      awt_graphics *g=gfx_of(o);
+      j2d_stroke_rect_xy(g,(double)(int32_t)a0,(double)(int32_t)a1,(double)(int32_t)a2,(double)(int32_t)a3); return 0;
     }
     case AWT_Graphics_clearRect: {
       awt_graphics *g=gfx_of(o);
-      g_fill(g,(int32_t)a0,(int32_t)a1,(int32_t)a2,(int32_t)a3,0); return 0;
+      int32_t bg=g->background?color_argb(g->background):0xffffffff;
+      j2d_clear_rect(g,(int32_t)a0,(int32_t)a1,(int32_t)a2,(int32_t)a3,bg); return 0;
     }
     case AWT_Graphics_drawRoundRect:
     case AWT_Graphics_fillRoundRect: {
       awt_graphics *g=gfx_of(o);
-      int32_t x=(int32_t)a0,y=(int32_t)a1,w=(int32_t)a2,h=(int32_t)a3,aw=(int32_t)a4,ah=(int32_t)a5;
-      int32_t c=color_argb(g->color);
-      if (op==AWT_Graphics_fillRoundRect) {
-        g_fill(g,x+aw/2,y,w-aw,h,c); g_fill(g,x,y+ah/2,w,h-ah,c);
-      } else {
-        g_line(g,x+aw/2,y,x+w-aw/2,y,c); g_line(g,x+w-aw/2,y,x+w,y+ah/2,c);
-        g_line(g,x+w,y+ah/2,x+w,y+h-ah/2,c); g_line(g,x+w,y+h-ah/2,x+w-aw/2,y+h,c);
-        g_line(g,x+w-aw/2,y+h,x+aw/2,y+h,c); g_line(g,x+aw/2,y+h,x,y+h-ah/2,c);
-        g_line(g,x,y+h-ah/2,x,y+ah/2,c); g_line(g,x,y+ah/2,x+aw/2,y,c);
-      }
-      return 0;
+      j2d_path rp; memset(&rp,0,sizeof(rp)); rp.winding=1;
+      j2d_path_add_roundrect(&rp,(double)(int32_t)a0,(double)(int32_t)a1,(double)(int32_t)a2,(double)(int32_t)a3,(double)(int32_t)a4,(double)(int32_t)a5);
+      j2d_render_path(g,&rp,op==AWT_Graphics_fillRoundRect); return 0;
     }
     case AWT_Graphics_drawOval:
-      g_oval(gfx_of(o),(int32_t)a0,(int32_t)a1,(int32_t)a2,(int32_t)a3,color_argb(gfx_of(o)->color),0); return 0;
+      j2d_fill_ellipse_xy(gfx_of(o),(double)(int32_t)a0,(double)(int32_t)a1,(double)(int32_t)a2,(double)(int32_t)a3,0); return 0;
     case AWT_Graphics_fillOval:
-      g_oval(gfx_of(o),(int32_t)a0,(int32_t)a1,(int32_t)a2,(int32_t)a3,color_argb(gfx_of(o)->color),1); return 0;
+      j2d_fill_ellipse_xy(gfx_of(o),(double)(int32_t)a0,(double)(int32_t)a1,(double)(int32_t)a2,(double)(int32_t)a3,1); return 0;
     case AWT_Graphics_drawArc:
-    case AWT_Graphics_fillArc:
-      g_oval(gfx_of(o),(int32_t)a0,(int32_t)a1,(int32_t)a2,(int32_t)a3,color_argb(gfx_of(o)->color),op==AWT_Graphics_fillArc); return 0;
+    case AWT_Graphics_fillArc: {
+      awt_graphics *g=gfx_of(o);
+      j2d_path ap; memset(&ap,0,sizeof(ap)); ap.winding=1;
+      j2d_path_add_arc(&ap,(double)(int32_t)a0,(double)(int32_t)a1,(double)(int32_t)a2,(double)(int32_t)a3,(double)(int32_t)a4,(double)(int32_t)a5,1);
+      j2d_render_path(g,&ap,op==AWT_Graphics_fillArc); return 0;
+    }
     case AWT_Graphics_drawPolygon:
     case AWT_Graphics_fillPolygon:
-    case AWT_Graphics_drawPolyline:
-      g_poly(gfx_of(o),a0,a1,(int32_t)a2,color_argb(gfx_of(o)->color),op==AWT_Graphics_fillPolygon); return 0;
+    case AWT_Graphics_drawPolyline: {
+      awt_graphics *g=gfx_of(o); int32_t n=(int32_t)a2;
+      j2d_path pp; memset(&pp,0,sizeof(pp)); pp.winding=1;
+      if (n>0) {
+        j2d_path_move(&pp,arr_i(a0,0),arr_i(a1,0));
+        for(int32_t i=1;i<n;i++) j2d_path_line(&pp,arr_i(a0,i),arr_i(a1,i));
+        if(op!=AWT_Graphics_drawPolyline) j2d_path_close(&pp);
+      }
+      j2d_render_path(g,&pp,op==AWT_Graphics_fillPolygon); return 0;
+    }
     case AWT_Graphics_drawString:
+      j2d_draw_string(gfx_of(o),a0,(double)(int32_t)a1,(double)(int32_t)a2); return 0;
     case AWT_Graphics_drawChars:
+      j2d_draw_chars(gfx_of(o),a0,(int32_t)a1,(int32_t)a2,(double)(int32_t)a3,(double)(int32_t)a4); return 0;
     case AWT_Graphics_drawBytes:
-      return 0;
+      j2d_draw_bytes(gfx_of(o),a0,(int32_t)a1,(int32_t)a2,(double)(int32_t)a3,(double)(int32_t)a4); return 0;
     case AWT_Graphics_drawImage:
     case AWT_Graphics_drawImage_2:
     case AWT_Graphics_drawImage_3:
@@ -2987,12 +3012,7 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
       } else {
         dx=(int32_t)a1; dy=(int32_t)a2; dw=(int32_t)a3; dh=(int32_t)a4;
       }
-      if (dw<0||dh<0||!g->pix) return 1;
-      for (int32_t y=0;y<dh;y++) for(int32_t x=0;x<dw;x++) {
-        int32_t sx=im->w>0?(int32_t)((int64_t)x*im->w/dw):0;
-        int32_t sy=im->h>0?(int32_t)((int64_t)y*im->h/dh):0;
-        if (sx>=0&&sy>=0&&sx<im->w&&sy<im->h) g_put(g,dx+x,dy+y,im->pix[sy*im->w+sx]);
-      }
+      j2d_draw_image_impl(g,img,dx,dy,dw,dh,0,0);
       return 1;
     }
     case AWT_Graphics_drawImage_5: return 1;
@@ -3002,15 +3022,20 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
       if (!g->pix||w<=0||h<=0) return 0;
       uint32_t *tmp=(uint32_t*)GC_MALLOC_ATOMIC(sizeof(uint32_t)*(size_t)w*(size_t)h);
       for (int32_t y=0;y<h;y++) for(int32_t x=0;x<w;x++) {
-        int32_t px=sx+x+g->tx, py=sy+y+g->ty;
-        tmp[y*w+x]=(px>=0&&py>=0&&px<g->w&&py<g->h)?g->pix[py*g->w+px]:0;
+        double px,py; j2d_xf_init(g); j2d_xf_apply(g->xf,sx+x+0.5,sy+y+0.5,&px,&py);
+        int32_t ix=(int32_t)floor(px), iy=(int32_t)floor(py);
+        tmp[y*w+x]=(ix>=0&&iy>=0&&ix<g->w&&iy<g->h)?g->pix[iy*g->w+ix]:0;
       }
       for (int32_t y=0;y<h;y++) for(int32_t x=0;x<w;x++) g_put(g,dx+x,dy+y,tmp[y*w+x]);
       return 0;
     }
     case AWT_Graphics_hitClip: {
       awt_graphics *g=gfx_of(o);
-      int32_t x=(int32_t)a0+g->tx,y=(int32_t)a1+g->ty,w=(int32_t)a2,h=(int32_t)a3;
+      j2d_xf_init(g);
+      double x0,y0,x1,y1;
+      j2d_xf_apply(g->xf,(double)a0,(double)a1,&x0,&y0);
+      j2d_xf_apply(g->xf,(double)((int32_t)a0+(int32_t)a2),(double)((int32_t)a1+(int32_t)a3),&x1,&y1);
+      int32_t x=(int32_t)floor(x0), y=(int32_t)floor(y0), w=(int32_t)ceil(x1-x0), h=(int32_t)ceil(y1-y0);
       if (x+w<=g->clipX||y+h<=g->clipY||x>=g->clipX+g->clipW||y>=g->clipY+g->clipH) return 0;
       return 1;
     }
@@ -3018,26 +3043,22 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
     case AWT_Graphics2D_fill: {
       awt_graphics *g=gfx_of(o);
       if (!a0) return 0;
-      const char *n=jc_class_of(a0)->name;
-      int32_t col=color_argb(g->color);
-      if (strcmp(n,"java/awt/Rectangle")==0) {
-        int32_t x,y,w,h; rect_get_i(a0,&x,&y,&w,&h);
-        if (op==AWT_Graphics2D_fill) g_fill(g,x,y,w,h,col);
-        else { g_line(g,x,y,x+w,y,col);g_line(g,x+w,y,x+w,y+h,col);g_line(g,x+w,y+h,x,y+h,col);g_line(g,x,y+h,x,y,col); }
-      } else if (strcmp(n,"java/awt/geom/Rectangle2D$Double")==0) {
-        awt_rect2d *r=(awt_rect2d*)state8(a0,sizeof(*r));
-        int32_t x=(int32_t)r->x,y=(int32_t)r->y,w=(int32_t)r->w,h=(int32_t)r->h;
-        if (op==AWT_Graphics2D_fill) g_fill(g,x,y,w,h,col);
-        else { g_line(g,x,y,x+w,y,col);g_line(g,x+w,y,x+w,y+h,col);g_line(g,x+w,y+h,x,y+h,col);g_line(g,x,y+h,x,y,col); }
-      } else if (strcmp(n,"java/awt/geom/Line2D$Double")==0) {
-        awt_line2d *l=(awt_line2d*)state8(a0,sizeof(*l));
-        g_line(g,(int32_t)l->x1,(int32_t)l->y1,(int32_t)l->x2,(int32_t)l->y2,col);
-      }
+      j2d_draw_shape(g,a0,op==AWT_Graphics2D_fill);
       return 0;
     }
     case AWT_Graphics2D_getRenderingHints: {
       int64_t h=new_obj("java/awt/RenderingHints");
-      int64_t *st=(int64_t*)state8(h,16); st[0]=gfx_of(o)->hints?gfx_of(o)->hints:new_map();
+      int64_t *st=(int64_t*)state8(h,16);
+      int64_t m=new_map();
+      awt_graphics *g=gfx_of(o);
+      if (g->hints) {
+        for (int i=22;i<=25;i++) {
+          int64_t k=jc_awt_static_obj(i);
+          int64_t v=jc_map_get(g->hints,k);
+          if (v) jc_map_put(m,k,v);
+        }
+      }
+      st[0]=m;
       return h;
     }
     case AWT_Graphics2D_setRenderingHint: {
@@ -3052,43 +3073,99 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
     case AWT_Graphics2D_addRenderingHints: {
       awt_graphics *g=gfx_of(o);
       if (!g->hints || op==AWT_Graphics2D_setRenderingHints) { g->hints=new_map(); }
-      if (a0) { /* copy map entries */ }
+      if (a0) {
+        for (int i=22;i<=25;i++) {
+          int64_t k=jc_awt_static_obj(i);
+          int64_t v=jc_map_get(a0,k);
+          if (v) jc_map_put(g->hints,k,v);
+        }
+      }
       return 0;
     }
     case AWT_Graphics2D_setPaint: gfx_of(o)->paint=a0; return 0;
-    case AWT_Graphics2D_getPaint: return gfx_of(o)->paint;
+    case AWT_Graphics2D_getPaint: {
+      awt_graphics *g=gfx_of(o);
+      return g->paint ? g->paint : g->color;
+    }
     case AWT_Graphics2D_setStroke: gfx_of(o)->stroke=a0; return 0;
     case AWT_Graphics2D_getStroke: return gfx_of(o)->stroke;
     case AWT_Graphics2D_setComposite: gfx_of(o)->composite=a0; return 0;
     case AWT_Graphics2D_getComposite: return gfx_of(o)->composite;
-    case AWT_Graphics2D_setTransform: gfx_of(o)->transform=a0; return 0;
-    case AWT_Graphics2D_getTransform: {
+    case AWT_Graphics2D_setTransform: {
       awt_graphics *g=gfx_of(o);
-      if (g->transform) return g->transform;
-      int64_t t=new_obj("java/awt/geom/AffineTransform");
-      awt_affine *af=(awt_affine*)state8(t,sizeof(awt_affine)); af->a=1; af->d=1; return t;
-    }
-    case AWT_Graphics2D_transform: case AWT_Graphics2D_clip: return 0;
-    case AWT_Graphics2D_rotate:
-    case AWT_Graphics2D_rotate_2: return 0;
-    case AWT_Graphics2D_scale:
-    case AWT_Graphics2D_shear: return 0;
-    case AWT_Graphics2D_translate: {
-      awt_graphics *g=gfx_of(o);
-      g->tx += (int32_t)bits_d(a0); g->ty += (int32_t)bits_d(a1); return 0;
-    }
-    case AWT_Graphics2D_getFontRenderContext: return new_obj("java/awt/font/FontRenderContext");
-    case AWT_BasicStroke_init_init:
-    case AWT_BasicStroke_init_init_2: {
-      int64_t *st=(int64_t*)state8(o,32);
-      st[0]=f_bits(bits_f(a0));
-      ((int32_t*)((char*)st+8))[0]=op==AWT_BasicStroke_init_init_2?(int32_t)a1:0;
-      ((int32_t*)((char*)st+12))[0]=op==AWT_BasicStroke_init_init_2?(int32_t)a2:0;
+      j2d_xf_from_obj(g,a0);
+      g->transform=a0;
       return 0;
     }
-    case AWT_BasicStroke_getLineWidth: { int64_t *st=(int64_t*)state8(o,32); return st[0]; }
-    case AWT_BasicStroke_getEndCap: { int64_t *st=(int64_t*)state8(o,32); return ((int32_t*)((char*)st+8))[0]; }
-    case AWT_BasicStroke_getLineJoin: { int64_t *st=(int64_t*)state8(o,32); return ((int32_t*)((char*)st+12))[0]; }
+    case AWT_Graphics2D_getTransform: {
+      awt_graphics *g=gfx_of(o);
+      j2d_xf_init(g);
+      int64_t t=new_obj("java/awt/geom/AffineTransform");
+      awt_affine *af=(awt_affine*)state8(t,sizeof(awt_affine));
+      af->a=g->xf[0]; af->b=g->xf[1]; af->c=g->xf[2];
+      af->d=g->xf[3]; af->e=g->xf[4]; af->f=g->xf[5];
+      return t;
+    }
+    case AWT_Graphics2D_transform: {
+      if (!a0) return 0;
+      awt_affine *t=(awt_affine*)state8(a0,sizeof(*t));
+      j2d_xf_concat(gfx_of(o),t->a,t->b,t->c,t->d,t->e,t->f);
+      return 0;
+    }
+    case AWT_Graphics2D_clip: {
+      if (!a0) return 0;
+      awt_graphics *g=gfx_of(o); j2d_xf_init(g);
+      double x=0,y=0,w=0,h=0; j2d_simple_bounds(a0,&x,&y,&w,&h);
+      double px[4]={x,x+w,x+w,x}, py[4]={y,y,y+h,y+h};
+      double x0=0,y0=0,x1=0,y1=0;
+      for(int i=0;i<4;i++){ double ax,ay; j2d_xf_apply(g->xf,px[i],py[i],&ax,&ay);
+        if(i==0||ax<x0)x0=ax; if(i==0||ay<y0)y0=ay; if(i==0||ax>x1)x1=ax; if(i==0||ay>y1)y1=ay; }
+      int32_t cx0=(int32_t)floor(x0), cy0=(int32_t)floor(y0);
+      int32_t cx1=(int32_t)ceil(x1), cy1=(int32_t)ceil(y1);
+      if (g->hasClip) {
+        if(cx0<g->clipX)cx0=g->clipX; if(cy0<g->clipY)cy0=g->clipY;
+        if(cx1>g->clipX+g->clipW)cx1=g->clipX+g->clipW;
+        if(cy1>g->clipY+g->clipH)cy1=g->clipY+g->clipH;
+      }
+      g->clipX=cx0; g->clipY=cy0; g->clipW=cx1>cx0?cx1-cx0:0; g->clipH=cy1>cy0?cy1-cy0:0;
+      g->hasClip=1;
+      return 0;
+    }
+    case AWT_Graphics2D_rotate: {
+      double th=bits_d(a0), c=cos(th), s=sin(th);
+      j2d_xf_concat(gfx_of(o),c,s,-s,c,0,0); return 0;
+    }
+    case AWT_Graphics2D_rotate_2: {
+      double th=bits_d(a0), cx=bits_d(a1), cy=bits_d(a2);
+      double c=cos(th), s=sin(th);
+      j2d_xf_concat(gfx_of(o),1,0,0,1,cx,cy);
+      j2d_xf_concat(gfx_of(o),c,s,-s,c,0,0);
+      j2d_xf_concat(gfx_of(o),1,0,0,1,-cx,-cy);
+      return 0;
+    }
+    case AWT_Graphics2D_scale:
+      j2d_xf_concat(gfx_of(o),bits_d(a0),0,0,bits_d(a1),0,0); return 0;
+    case AWT_Graphics2D_shear:
+      j2d_xf_concat(gfx_of(o),1,bits_d(a1),bits_d(a0),1,0,0); return 0;
+    case AWT_Graphics2D_translate:
+      j2d_xf_concat(gfx_of(o),1,0,0,1,bits_d(a0),bits_d(a1)); return 0;
+    case AWT_Graphics2D_getFontRenderContext: {
+      awt_graphics *g=gfx_of(o);
+      return j2d_new_frc(j2d_aa(g),0);
+    }
+    case AWT_BasicStroke_init_init:
+    case AWT_BasicStroke_init_init_2: {
+      int64_t *st=(int64_t*)state8(o,48); memset(st,0,48);
+      st[0]=f_bits(bits_f(a0));
+      ((int32_t*)((char*)st+8))[0]=op==AWT_BasicStroke_init_init_2?(int32_t)a1:2;
+      ((int32_t*)((char*)st+12))[0]=op==AWT_BasicStroke_init_init_2?(int32_t)a2:0;
+      float miter=op==AWT_BasicStroke_init_init_2?bits_f(a3):10.0f;
+      memcpy((char*)st+16,&miter,4);
+      return 0;
+    }
+    case AWT_BasicStroke_getLineWidth: { int64_t *st=(int64_t*)state8(o,48); return st[0]; }
+    case AWT_BasicStroke_getEndCap: { int64_t *st=(int64_t*)state8(o,48); return ((int32_t*)((char*)st+8))[0]; }
+    case AWT_BasicStroke_getLineJoin: { int64_t *st=(int64_t*)state8(o,48); return ((int32_t*)((char*)st+12))[0]; }
     /* ---------------- Components */
     case AWT_Component_init_init: comp_init(o, 0, 0); return 0;
     case AWT_Component_getName: return comp_of(o)->name;
@@ -5096,7 +5173,12 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
     case AWT_PrinterJob_setCopies: { int64_t *st=(int64_t*)state8(o,48); ((int32_t*)((char*)st+36))[0]=(int32_t)a0; return 0; }
     case AWT_Component_getAccessibleContext: return new_obj("javax/accessibility/AccessibleContext");
     /* ... geometry 2D / color / fonts / graphics appended below ... */
-    default: break;
+    default: {
+      int handled=0;
+      int64_t v=j2d_dispatch(op,o,a0,a1,a2,a3,a4,a5,a6,a7,a8,a9,a10,a11,a12,a13,&handled);
+      if (handled) return v;
+      break;
+    }
   }
   return 0;
 }
@@ -5160,6 +5242,9 @@ int64_t jc_awt_static_obj(int32_t idx) {
   } else if (idx >= 41 && idx <= 46) {
     o = new_obj("java/awt/Cursor");
     if (o) *(int32_t *)((char *)(intptr_t)o + 8) = 0;
+  } else if (idx >= 47 && idx <= 49) {
+    o = new_obj("java/awt/MultipleGradientPaint$CycleMethod");
+    *(int32_t *)((char *)(intptr_t)o + 8) = idx - 47;
   }
   awt_static_cache[idx] = o;
   return o;

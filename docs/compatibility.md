@@ -360,7 +360,14 @@ Runtime classes:
   `Color`, `Point`/`Dimension`/`Rectangle`/`Insets`/`Polygon`, `Shape` and
   `AffineTransform`; `Graphics`/`Graphics2D` raster primitives over
   `BufferedImage`; `Font`, `FontMetrics`, `FontRenderContext` and
-  `RenderingHints`; `java.awt.datatransfer` `DataFlavor`/`Transferable`/
+  `RenderingHints`; Java2D pipeline with `Path2D`/`Ellipse2D`/
+  `RoundRectangle2D`/`Arc2D`/`Area` shapes, full affine `Graphics2D`
+  transforms, antialiasing, `BasicStroke` widths, `GradientPaint`/
+  `LinearGradientPaint`/`RadialGradientPaint`/`TexturePaint`,
+  `AlphaComposite` Porter-Duff rules, transformed/interpolated image
+  drawing, and embedded 8x13 bitmap font rasterization (bold/italic,
+  antialiased, transformed) with `Font.getStringBounds` and glyph counts;
+  `java.awt.datatransfer` `DataFlavor`/`Transferable`/
   `Clipboard` (portable local and system clipboard, flavor listeners,
   `ClipboardOwner`) / `StringSelection` / `FlavorEvent` / `FlavorMap` /
   `SystemFlavorMap`; `java.awt.dnd` portable in-process drag-and-drop
