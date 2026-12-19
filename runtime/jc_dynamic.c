@@ -1898,6 +1898,7 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
     if (setjmp(f->env) == 0) {
       if (prog != NULL) ip = prog->pc_to_ip[pc];
       if (prog == NULL) {
+      __atomic_add_fetch(&g_tier_interpreted, 1, __ATOMIC_RELAXED);
       while (!done) {
         if (pc < 0 || pc >= m->code_len) {
           jc_frame_pop();

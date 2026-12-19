@@ -1425,7 +1425,10 @@ simple receiver profile guiding later runs.
 `Lookup.defineClass`, calls it through reflection enough times to promote it,
 checks identical output against HotSpot, verifies recompilation stats and
 profile creation, and checks `JC_TIERED=off` keeps the interpreter path with
-no recompilations.
+no recompilations. `TestDynamicTieredSpecialization` additionally exercises an
+interface call site inside a hot runtime-defined method, checking monomorphic
+profile-guided specialization, polymorphic guard fallback, and loading a saved
+receiver profile.
 
 ## CHA calls, interface inline caches and bounds-check elimination (W10)
 
