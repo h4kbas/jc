@@ -643,3 +643,98 @@ public class Main {
   }
 }
 `
+
+// TestJDBCSQLiteJar runs the real external sqlite-jdbc jar: it extracts the
+// bundled native library, loads it through JNI, runs DriverManager prepared
+// statements, compares output with HotSpot and verifies temp cleanup.
+func TestJDBCSQLiteJar(t *testing.T) {
+	need(t, "javac", "java")
+	jc := buildJC(t)
+	root := repoRoot(t)
+	sqliteJar := filepath.Join(root, "testdata/jars/sqlite-jdbc-3.45.3.0.jar")
+	slf4jJar := filepath.Join(root, "testdata/jars/slf4j-api-2.0.13.jar")
+	for _, jar := range []string{sqliteJar, slf4jJar} {
+		if _, err := os.Stat(jar); err != nil {
+			t.Skipf("missing %s; run scripts/fetch-test-jars.sh", jar)
+		}
+	}
+	cp := strings.Join([]string{sqliteJar, slf4jJar}, string(os.PathListSeparator))
+	tmp := t.TempDir()
+	src := filepath.Join(tmp, "Main.java")
+	if err := os.WriteFile(src, []byte(jdbcSQLiteJarMainJava), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	classes := filepath.Join(tmp, "classes")
+	if err := os.MkdirAll(classes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	javac(t, "--release", "8", "-cp", cp, "-d", classes, src)
+
+	want := run(t, tmp, "java", "-cp", classes+string(os.PathListSeparator)+cp, "Main")
+	if want.code != 0 {
+		t.Fatalf("java failed: %s\n%s", want.err, want.out)
+	}
+	bin := filepath.Join(tmp, "sqlite-jdbc-bin")
+	if r := run(t, root, jc, "build", "-release", "8", "-cp", classes+string(os.PathListSeparator)+cp, "-o", bin, src); r.code != 0 {
+		t.Fatalf("jc build: %s\n%s", r.err, r.out)
+	}
+	work := t.TempDir()
+	extractDir := t.TempDir()
+	cmd := exec.Command(bin)
+	cmd.Dir = work
+	cmd.Env = append(os.Environ(), "TMPDIR="+extractDir)
+	var out, errb strings.Builder
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
+	err := cmd.Run()
+	code := 0
+	if ee, ok := err.(*exec.ExitError); ok {
+		code = ee.ExitCode()
+	} else if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if out.String() != want.out {
+		t.Fatalf("stdout mismatch\n--- java ---\n%s\n--- jc ---\n%s\n--- jc stderr ---\n%s",
+			want.out, out.String(), errb.String())
+	}
+	if code != want.code {
+		t.Fatalf("exit code %d, want %d (stderr: %s)", code, want.code, errb.String())
+	}
+	if !strings.Contains(out.String(), "alpha=2") || !strings.Contains(out.String(), "sqlite-jdbc-ok") {
+		t.Fatalf("sqlite-jdbc prepared query did not run:\n%s", out.String())
+	}
+	entries, err := os.ReadDir(extractDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ent := range entries {
+		name := ent.Name()
+		if strings.HasPrefix(name, "sqlite-") || strings.HasPrefix(name, "jc-nativelib-") {
+			t.Fatalf("extracted sqlite native temp file left behind: %s", name)
+		}
+	}
+}
+
+const jdbcSQLiteJarMainJava = `import java.sql.*;
+public class Main {
+  public static void main(String[] args) throws Exception {
+    Class.forName("org.sqlite.JDBC");
+    try (Connection conn = DriverManager.getConnection("jdbc:sqlite::memory:")) {
+      try (Statement st = conn.createStatement()) {
+        st.executeUpdate("create table items (id integer primary key, name text, qty integer)");
+      }
+      try (PreparedStatement ins = conn.prepareStatement("insert into items (id, name, qty) values (?, ?, ?)")) {
+        ins.setInt(1, 1); ins.setString(2, "alpha"); ins.setInt(3, 2); ins.executeUpdate();
+        ins.setInt(1, 2); ins.setString(2, "beta"); ins.setInt(3, 5); ins.executeUpdate();
+      }
+      try (PreparedStatement q = conn.prepareStatement("select name, qty from items where qty >= ? order by id")) {
+        q.setInt(1, 2);
+        try (ResultSet rs = q.executeQuery()) {
+          while (rs.next()) System.out.println(rs.getString(1) + "=" + rs.getInt(2));
+        }
+      }
+    }
+    System.out.println("sqlite-jdbc-ok");
+  }
+}
+`

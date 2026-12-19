@@ -3040,15 +3040,16 @@ suite against HotSpot where applicable:
   `TestJNIInvocationAPI` cover native library loading, the `JNIEnv` table,
   upcalls, references, `DefineClass` and the invocation API.
 - `TestJNA` covers `com.sun.jna` direct calls and `Native.load` proxies.
-- `TestJDBC`, `TestJDBCJNI` and `TestJDBCSQLite` cover pure-Java and
-  JNI-backed `DriverManager` drivers, including real SQLite queries through a
-  JNI shared library.
+- `TestJDBC`, `TestJDBCJNI`, `TestJDBCSQLite` and `TestJDBCSQLiteJar` cover
+  pure-Java and JNI-backed `DriverManager` drivers, including real SQLite
+  queries through a JNI shared library and through the external `sqlite-jdbc`
+  jar with bundled native-library extraction and temp cleanup.
 - `TestSWTAndOpenGL` covers the headless-safe SWT widget/event model and the
   LWJGL-style OpenGL state, shader and buffer surface.
 
 The gate proves the documented T3 native subset. It does not claim native
-SWT/LWJGL shared-library loading or external `sqlite-jdbc` JAR support; those
-remain documented gaps handled by `jc bundle` when a full JVM is required.
+SWT/LWJGL shared-library loading; those remain documented gaps handled by
+`jc bundle` when a full JVM is required.
 
 ## T4 GUI and servers tier
 
@@ -3149,6 +3150,12 @@ sizes and out-of-bounds memory access.
 `ResultSet` implementation that calls it through native methods. Both HotSpot
 and the native binary run the same `DriverManager` query, prepared insert and
 rollback sequence, and compare output exactly.
+
+`TestJDBCSQLiteJar` compiles a program against the external `sqlite-jdbc` jar
+and `slf4j-api` (fetched by `scripts/fetch-test-jars.sh`), extracts the jar's
+bundled native library, loads it via `System.load`, runs `DriverManager`
+prepared inserts/queries and compares output with HotSpot. It also checks that
+no extracted `sqlite-*` or `jc-nativelib-*` temp files remain after exit.
 
 `TestSWTAndOpenGL` compiles an SWT hello-window program and basic OpenGL
 shader/clear calls with small API stubs and runs it natively without a display

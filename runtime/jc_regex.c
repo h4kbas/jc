@@ -102,6 +102,8 @@ typedef struct {
   int *caps;       /* last successful match, 2 slots per group */
   int found;
   int next;        /* next search position for find() */
+  int regionStart;
+  int regionEnd;
 } JcMatcher;
 
 typedef struct {
@@ -1909,6 +1911,8 @@ int64_t jc_pattern_matcher(int64_t pat, int64_t seq) {
   for (int i = 0; i < 2 * (p->ngroups + 1); i++) m->caps[i] = -1;
   m->found = 0;
   m->next = 0;
+  m->regionStart = 0;
+  m->regionEnd = len;
   *(JcMatcher **)((char *)o + 8) = m;
   return (int64_t)(intptr_t)o;
 }
@@ -1926,7 +1930,7 @@ static void matcher_reset_state(JcMatcher *m) {
   int n = 2 * (m->pat->ngroups + 1);
   for (int i = 0; i < n; i++) m->caps[i] = -1;
   m->found = 0;
-  m->next = 0;
+  m->next = m->regionStart;
 }
 
 void jc_matcher_reset(int64_t mo) {
@@ -1941,13 +1945,30 @@ void jc_matcher_reset_seq(int64_t mo, int64_t seq) {
   seq_text(seq, &text, &len);
   m->text = text;
   m->len = len;
+  m->regionStart = 0;
+  m->regionEnd = len;
   matcher_reset_state(m);
 }
+
+int64_t jc_matcher_region(int64_t mo, int32_t start, int32_t end) {
+  JcMatcher *m = matcher_of(mo);
+  if (start < 0 || end < start || end > m->len) {
+    jc_throw_class(jc_class_for_name("java/lang/IndexOutOfBoundsException"), "region out of bounds");
+    return mo;
+  }
+  m->regionStart = start;
+  m->regionEnd = end;
+  matcher_reset_state(m);
+  return mo;
+}
+
+int32_t jc_matcher_regionStart(int64_t mo) { return matcher_of(mo)->regionStart; }
+int32_t jc_matcher_regionEnd(int64_t mo) { return matcher_of(mo)->regionEnd; }
 
 static int run_from(JcMatcher *m, int start, int full, int *outStart, int *outEnd) {
   State st;
   st.s = m->text;
-  st.len = m->len;
+  st.len = m->regionEnd;
   st.ngroups = m->pat->ngroups;
   st.steps = 0;
   size_t ncap = (size_t)(2 * (st.ngroups + 1));
@@ -1964,7 +1985,7 @@ static int run_from(JcMatcher *m, int start, int full, int *outStart, int *outEn
     Cont fullc;
     memset(&fullc, 0, sizeof(fullc));
     fullc.kind = C_END_AT;
-    fullc.target = m->len;
+    fullc.target = m->regionEnd;
     fullc.next = &acc;
     ok = matchNode(m->pat->root, start, &st, &fullc);
   } else {
@@ -1986,7 +2007,7 @@ int32_t jc_matcher_matches(int64_t mo) {
   JcMatcher *m = matcher_of(mo);
   matcher_reset_state(m);
   int s = 0, e = 0;
-  if (run_from(m, 0, 1, &s, &e)) {
+  if (run_from(m, m->regionStart, 1, &s, &e)) {
     m->next = e;
     return 1;
   }
@@ -1998,7 +2019,7 @@ int32_t jc_matcher_lookingAt(int64_t mo) {
   JcMatcher *m = matcher_of(mo);
   matcher_reset_state(m);
   int s = 0, e = 0;
-  if (run_from(m, 0, 0, &s, &e)) {
+  if (run_from(m, m->regionStart, 0, &s, &e)) {
     m->next = e > s ? e : s + 1;
     return 1;
   }
@@ -2007,19 +2028,19 @@ int32_t jc_matcher_lookingAt(int64_t mo) {
 }
 
 static int find_from_internal(JcMatcher *m, int from) {
-  if (from < 0) from = 0;
-  for (int i = from; i <= m->len;) {
+  if (from < m->regionStart) from = m->regionStart;
+  for (int i = from; i <= m->regionEnd;) {
     int s = 0, e = 0;
     if (run_from(m, i, 0, &s, &e)) {
-      m->next = e > i ? e : i + cpLenAt(m->text, m->len, i);
+      m->next = e > i ? e : i + cpLenAt(m->text, m->regionEnd, i);
       if (m->next <= i) m->next = i + 1;
       return 1;
     }
-    if (i == m->len) break;
-    i += cpLenAt(m->text, m->len, i);
+    if (i == m->regionEnd) break;
+    i += cpLenAt(m->text, m->regionEnd, i);
   }
   m->found = 0;
-  m->next = m->len + 1;
+  m->next = m->regionEnd + 1;
   return 0;
 }
 

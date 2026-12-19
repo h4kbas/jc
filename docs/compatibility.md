@@ -1020,9 +1020,10 @@ Runtime classes:
   `jdbc.drivers`, `DriverManager`, SQL exceptions/warnings/chains, JDBC value
   types and enums, `DataSource` and transaction/savepoint contracts. A JNI
   driver can run real queries against SQLite (`TestJDBCSQLite` binds
-  `libsqlite3` from a JNI shared library); the external `sqlite-jdbc` jar
-  itself remains outside the compiled surface, though embedded native library
-  resources can be extracted to temp files and loaded.
+  `libsqlite3` from a JNI shared library), and the external `sqlite-jdbc` jar
+  loads its bundled native library, extracts it to a temporary file, runs
+  `DriverManager` prepared queries and removes the temporary files on exit
+  (`TestJDBCSQLiteJar`).
 - SWT and OpenGL: `org.eclipse.swt.widgets` `Display`/`Shell`/`Label`/`Button`/
   `Text`/`List`/`Canvas`, the common `events` listener/adapter contracts,
   `graphics` `Point`/`Rectangle`/`RGB`/`Color`/`Font`/`Image`/`GC`, layouts,

@@ -334,6 +334,69 @@ int64_t jc_md_clone(int64_t o) {
 }
 int64_t jc_md_getProvider(int64_t o) { (void)o; return jc_provider_named("SUN"); }
 
+/* DigestInputStream */
+typedef struct { int64_t stream; int64_t md; int32_t on; } JcDigestIn;
+static JcDigestIn *digest_in_of(int64_t o) {
+  if (o == 0) jc_throw_null();
+  JcDigestIn *d = *(JcDigestIn **)((char *)(intptr_t)o + 8);
+  if (!d) jc_throw_null();
+  return d;
+}
+void jc_digest_in_init(int64_t o, int64_t in, int64_t md) {
+  if (o == 0 || in == 0 || md == 0) jc_throw_null();
+  JcDigestIn *d = (JcDigestIn *)GC_MALLOC(sizeof *d);
+  d->stream = in;
+  d->md = md;
+  d->on = 1;
+  *(JcDigestIn **)((char *)(intptr_t)o + 8) = d;
+}
+static void digest_in_update(JcDigestIn *d, const uint8_t *p, int32_t n) {
+  if (!d->on || p == NULL || n <= 0) return;
+  for (int32_t i = 0; i < n; i++) jc_md_update_byte(d->md, p[i]);
+}
+int32_t jc_digest_in_read_into(int64_t o, void *dst, int32_t n) {
+  JcDigestIn *d = digest_in_of(o);
+  if (n <= 0) return 0;
+  int32_t got = jc_stream_read_bytes(d->stream, dst, n);
+  if (got > 0) digest_in_update(d, (const uint8_t *)dst, got);
+  return got;
+}
+int32_t jc_digest_in_read1(int64_t o) {
+  JcDigestIn *d = digest_in_of(o);
+  uint8_t b = 0;
+  int32_t got = jc_stream_read_bytes(d->stream, &b, 1);
+  if (got <= 0) return -1;
+  digest_in_update(d, &b, 1);
+  return b;
+}
+int32_t jc_digest_in_read_arr(int64_t o, int64_t arr, int32_t off, int32_t len) {
+  if (arr == 0) jc_throw_null();
+  jc_array *a = (jc_array *)(intptr_t)arr;
+  if (len < 0) len = a->length - off;
+  if (off < 0 || len < 0 || off + len > a->length) jc_throw_aioobe();
+  return jc_digest_in_read_into(o, a->data + off, len);
+}
+int64_t jc_digest_in_skip(int64_t o, int64_t n) {
+  if (n <= 0) return 0;
+  uint8_t buf[512];
+  int64_t done = 0;
+  while (done < n) {
+    int32_t want = (int32_t)((n - done) > (int64_t)sizeof buf ? (int64_t)sizeof buf : (n - done));
+    int32_t got = jc_digest_in_read_into(o, buf, want);
+    if (got <= 0) break;
+    done += got;
+  }
+  return done;
+}
+int32_t jc_digest_in_available(int64_t o) { return jc_is_available(digest_in_of(o)->stream); }
+void jc_digest_in_close(int64_t o) { jc_is_close(digest_in_of(o)->stream); }
+int64_t jc_digest_in_getMessageDigest(int64_t o) { return digest_in_of(o)->md; }
+void jc_digest_in_setMessageDigest(int64_t o, int64_t md) {
+  if (md == 0) jc_throw_null();
+  digest_in_of(o)->md = md;
+}
+void jc_digest_in_on(int64_t o, int32_t on) { digest_in_of(o)->on = on != 0; }
+
 /* Mac */
 typedef struct { int alg; int keySet; br_hmac_key_context kc; br_hmac_context hc; } JcMac;
 static JcMac *mac_of(int64_t o) {
