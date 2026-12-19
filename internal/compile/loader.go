@@ -221,8 +221,9 @@ func (l *Loader) Resources() ([]Resource, error) {
 	return out, nil
 }
 
-// JarMainClass reads the Main-Class attribute of a jar manifest.
-func JarMainClass(path string) (string, error) {
+// JarManifestAttr reads one main-section attribute from a jar manifest,
+// unfolding continuation lines. Attribute names are matched case-insensitively.
+func JarManifestAttr(path, attr string) (string, error) {
 	zr, err := zip.OpenReader(path)
 	if err != nil {
 		return "", err
@@ -241,12 +242,37 @@ func JarMainClass(path string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		for _, line := range strings.Split(string(data), "\n") {
-			line = strings.TrimRight(line, "\r")
-			if strings.HasPrefix(line, "Main-Class:") {
-				return strings.ReplaceAll(strings.TrimSpace(strings.TrimPrefix(line, "Main-Class:")), ".", "/"), nil
+		text := strings.ReplaceAll(string(data), "\r\n", "\n")
+		text = strings.ReplaceAll(text, "\r", "\n")
+		var lines []string
+		for _, raw := range strings.Split(text, "\n") {
+			if strings.HasPrefix(raw, " ") && len(lines) > 0 {
+				lines[len(lines)-1] += raw[1:]
+				continue
+			}
+			lines = append(lines, raw)
+		}
+		for _, line := range lines {
+			if line == "" {
+				break // end of main section
+			}
+			idx := strings.IndexByte(line, ':')
+			if idx <= 0 {
+				continue
+			}
+			if strings.EqualFold(strings.TrimSpace(line[:idx]), attr) {
+				return strings.TrimSpace(line[idx+1:]), nil
 			}
 		}
 	}
-	return "", fmt.Errorf("jar has no Main-Class")
+	return "", fmt.Errorf("jar has no %s", attr)
+}
+
+// JarMainClass reads the Main-Class attribute of a jar manifest.
+func JarMainClass(path string) (string, error) {
+	v, err := JarManifestAttr(path, "Main-Class")
+	if err != nil {
+		return "", err
+	}
+	return strings.ReplaceAll(v, ".", "/"), nil
 }

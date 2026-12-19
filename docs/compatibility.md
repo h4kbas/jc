@@ -1047,6 +1047,15 @@ Runtime classes:
   present in the compiled image. Runtime-defined classes are interpreted (not
   JIT-compiled) and use a fixed dynamic method table. Hidden classes support
   `NESTMATE`/`STRONG` options, class data, hidden names and `Class.isHidden`.
+  `java.lang.instrument` supports `-javaagent:jar[=options]` startup agents
+  with `premain(String)` or `premain(String, Instrumentation)`,
+  `ClassFileTransformer` hooks on runtime-defined classes (including hidden
+  classes and `ClassLoader.defineClass`/`Unsafe.defineClass`), transformer
+  add/remove, `redefineClasses` and `retransformClasses` for dynamic classes,
+  loaded-class queries, object-size estimates, and appending jar search paths.
+  Already-compiled AOT classes are immutable and report `isModifiableClass`
+  false; hidden classes cannot be redefined; native method prefixes and module
+  graph redefinition are no-ops or unsupported.
   Signed-JAR verification checks manifest/SF digests and PKCS#7
   RSA/ECDSA signer signatures and extracts signer certificates, but does not
   evaluate certificate trust chains, timestamps or revocation. Automatic

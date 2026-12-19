@@ -980,9 +980,21 @@ jc_class *jc_validate_class_bytes(int64_t name, int64_t bytes, int32_t off, int3
 int64_t jc_unsafe_defineClass(int64_t name, int64_t bytes, int32_t off, int32_t len,
                               int64_t loader, int64_t pd) {
   (void)pd;
+  int64_t transformed = 0;
+  if (jc_instrument_has_transformers()) {
+    int32_t tlen = 0;
+    transformed = jc_instrument_transform_array(loader, name, bytes, off, len, &tlen);
+    if (transformed != 0) {
+      bytes = transformed;
+      off = 0;
+      len = tlen;
+    }
+  }
   jc_class *k = jc_validate_class_bytes(name, bytes, off, len);
   if (k == NULL) {
-    k = jc_dynamic_define_from_bytes(loader, name, bytes, off, len);
+    k = transformed != 0
+            ? jc_dynamic_define_from_transformed_bytes(loader, name, bytes, off, len)
+            : jc_dynamic_define_from_bytes(loader, name, bytes, off, len);
     if (k == NULL) return 0;
     if (class_already_defined(k)) {
       char msg[600];

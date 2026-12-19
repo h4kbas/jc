@@ -500,6 +500,10 @@ static int64_t reflect_forName_impl(int64_t name, int32_t initialize, int64_t lo
     buf[n] = '\0';
     k = jc_class_for_name(buf);
     if (k == NULL) {
+      int64_t loaded = jc_classloader_try_load(jc_classloader_system_loader(), name);
+      if (loaded != 0) k = (jc_class *)(intptr_t)loaded;
+    }
+    if (k == NULL) {
       char msg[256];
       snprintf(msg, sizeof msg, "%s", src);
       throw_reflective("java/lang/ClassNotFoundException", msg);

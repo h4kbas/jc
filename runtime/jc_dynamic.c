@@ -129,6 +129,9 @@ typedef struct JcDynClass {
   const char *enclosing_desc;
   int32_t has_enclosing_method;
   int32_t published;
+  const uint8_t *orig_bytes;
+  int32_t orig_len;
+  int32_t _orig_pad;
   struct JcDynClass *next;
 } JcDynClass;
 
@@ -956,18 +959,32 @@ static int64_t fnv_hash(const uint8_t *data, int32_t len) {
   return (int64_t)h;
 }
 
-static jc_class *dyn_define_from_bytes_opts(int64_t loader, int64_t name, int64_t bytes,
-                                            int32_t off, int32_t len, int32_t hidden,
-                                            int32_t nestmate, int32_t strong,
-                                            int64_t class_data, jc_class *lookup_cls) {
+static jc_class *dyn_define_common(int64_t loader, int64_t name, int64_t bytes,
+                                   int32_t off, int32_t len, int32_t hidden,
+                                   int32_t nestmate, int32_t strong,
+                                   int64_t class_data, jc_class *lookup_cls,
+                                   jc_class *reuse, int32_t do_transform) {
   if (bytes == 0) jc_throw_null();
   jc_array *arr = (jc_array *)(intptr_t)bytes;
   if (off < 0 || len < 0 || (int64_t)off + (int64_t)len > (int64_t)arr->length)
     jc_throw_aioobe();
   if (len <= 0) dyn_format_error("Empty class file");
-  uint8_t *raw = (uint8_t *)GC_MALLOC((size_t)len);
-  memcpy(raw, arr->data + off, (size_t)len);
+  uint8_t *input = (uint8_t *)GC_MALLOC((size_t)len);
+  memcpy(input, arr->data + off, (size_t)len);
+  int32_t input_len = len;
+  uint8_t *raw = input;
+  int32_t raw_len = input_len;
+  if (do_transform) {
+    JcDynClass *preview = parse_class_bytes(input, input_len);
+    const char *pre_actual = cp_class_name(preview, (uint16_t)preview->cp[0].i32);
+    raw = jc_instrument_transform_raw(loader, pre_actual, NULL, 0, input, input_len, &raw_len);
+    if (raw == NULL) { raw = input; raw_len = input_len; }
+  }
+  len = raw_len;
+  JcDynClass *old_info = reuse != NULL ? dyn_info_for(reuse) : NULL;
   JcDynClass *dc = parse_class_bytes(raw, len);
+  dc->orig_bytes = input;
+  dc->orig_len = input_len;
   dc->loader = loader;
   uint16_t this_class = (uint16_t)dc->cp[0].i32;
   uint16_t super_class = (uint16_t)(dc->cp[0].i64 >> 16);
@@ -997,9 +1014,15 @@ static jc_class *dyn_define_from_bytes_opts(int64_t loader, int64_t name, int64_
       dyn_throw("java/lang/NoClassDefFoundError", msg);
     }
   }
-  /* Duplicate definition detection (hidden classes are never registered by
-     their binary name and may be defined repeatedly). */
-  if (!hidden) {
+  if (reuse != NULL) {
+    if (reuse->name == NULL || strcmp(reuse->name, actual) != 0) {
+      char msg[1200];
+      snprintf(msg, sizeof msg, "wrong name: %s", actual);
+      dyn_throw("java/lang/NoClassDefFoundError", msg);
+    }
+  } else if (!hidden) {
+    /* Duplicate definition detection (hidden classes are never registered by
+       their binary name and may be defined repeatedly). */
     if (loader != 0) {
       jc_class *existing = jc_classloader_find_loaded_by_name(loader, actual);
       if (existing != NULL) {
@@ -1037,13 +1060,37 @@ static jc_class *dyn_define_from_bytes_opts(int64_t loader, int64_t name, int64_
       ifaces[i] = dyn_resolve_class_name(dc, in);
     }
   }
-  jc_class *k = (jc_class *)GC_MALLOC(sizeof(jc_class));
-  memset(k, 0, sizeof *k);
-  k->name = dyn_strdup(actual);
-  k->super = super;
-  k->kind = 0;
-  k->access_flags = access;
-  k->class_hash = (uint64_t)fnv_hash(raw, len);
+  jc_class *k;
+  if (reuse != NULL) {
+    k = reuse;
+    k->name = dyn_strdup(actual);
+    k->super = super;
+    k->kind = 0;
+    k->access_flags = access;
+    k->class_hash = (uint64_t)fnv_hash(raw, len);
+    k->vtable = NULL;
+    k->vtable_len = 0;
+    k->ifaces = NULL;
+    k->iface_count = 0;
+    k->interfaces = NULL;
+    k->interfaces_count = 0;
+    k->nest_members = NULL;
+    k->nest_members_count = 0;
+    k->declared_classes = NULL;
+    k->declared_classes_count = 0;
+    k->has_inner = 0;
+    k->inner_name = NULL;
+    k->outer_class = NULL;
+    k->init = NULL;
+  } else {
+    k = (jc_class *)GC_MALLOC(sizeof(jc_class));
+    memset(k, 0, sizeof *k);
+    k->name = dyn_strdup(actual);
+    k->super = super;
+    k->kind = 0;
+    k->access_flags = access;
+    k->class_hash = (uint64_t)fnv_hash(raw, len);
+  }
   int32_t size = super != NULL ? super->size : 8;
   if (size < 8) size = 8;
   k->size = size;
@@ -1093,7 +1140,19 @@ static jc_class *dyn_define_from_bytes_opts(int64_t loader, int64_t name, int64_
     if (f->is_static) {
       f->static_slot = (int64_t *)jc_method_area_alloc(kmeta, JC_MA_DYNAMIC, sizeof(int64_t));
       *f->static_slot = 0;
-      if (f->has_const) {
+      int32_t kept = 0;
+      if (old_info != NULL) {
+        for (int32_t oi = 0; oi < old_info->field_count; oi++) {
+          JcDynField *of = &old_info->fields[oi];
+          if (of->is_static && strcmp(of->name, f->name) == 0 &&
+              strcmp(of->desc, f->desc) == 0 && of->static_slot != NULL) {
+            *f->static_slot = *of->static_slot;
+            kept = 1;
+            break;
+          }
+        }
+      }
+      if (!kept && f->has_const) {
         int32_t ok = 0;
         int64_t v = dyn_cp_const(dc, (uint16_t)f->const_cp, &ok);
         if (ok) {
@@ -1285,6 +1344,9 @@ static jc_class *dyn_define_from_bytes_opts(int64_t loader, int64_t name, int64_
     }
     k->ifaces = maps;
     k->iface_count = all_count;
+  } else if (reuse != NULL) {
+    k->ifaces = NULL;
+    k->iface_count = 0;
   }
 
   if (dc->nest_member_count > 0) {
@@ -1332,24 +1394,69 @@ static jc_class *dyn_define_from_bytes_opts(int64_t loader, int64_t name, int64_
      reachable only through their loader-owned class metadata so the loader can
      be collected. */
   dc->published = 1;
-  if (loader == 0 || dyn_loader_is_global(loader)) {
-    pthread_mutex_lock(&g_dyn_mu);
-    dc->next = g_dyn;
-    g_dyn = dc;
-    pthread_mutex_unlock(&g_dyn_mu);
-  }
-  if (loader != 0) {
-    jc_classloader_bind_dynamic(k, loader);
-    if (!hidden) jc_classloader_record_dynamic(loader, k);
+  if (reuse == NULL) {
+    if (loader == 0 || dyn_loader_is_global(loader)) {
+      pthread_mutex_lock(&g_dyn_mu);
+      dc->next = g_dyn;
+      g_dyn = dc;
+      pthread_mutex_unlock(&g_dyn_mu);
+    }
+    if (loader != 0) {
+      jc_classloader_bind_dynamic(k, loader);
+      if (!hidden) jc_classloader_record_dynamic(loader, k);
+    }
   }
   (void)g_building_info;
   (void)dyn_find_info_global;
   return k;
 }
 
+static jc_class *dyn_define_from_bytes_opts(int64_t loader, int64_t name, int64_t bytes,
+                                            int32_t off, int32_t len, int32_t hidden,
+                                            int32_t nestmate, int32_t strong,
+                                            int64_t class_data, jc_class *lookup_cls) {
+  return dyn_define_common(loader, name, bytes, off, len, hidden, nestmate, strong,
+                           class_data, lookup_cls, NULL, 1);
+}
+
 jc_class *jc_dynamic_define_from_bytes(int64_t loader, int64_t name, int64_t bytes,
                                        int32_t off, int32_t len) {
-  return dyn_define_from_bytes_opts(loader, name, bytes, off, len, 0, 0, 0, 0, NULL);
+  return dyn_define_common(loader, name, bytes, off, len, 0, 0, 0, 0, NULL, NULL, 1);
+}
+
+jc_class *jc_dynamic_define_from_transformed_bytes(int64_t loader, int64_t name,
+                                                    int64_t bytes, int32_t off, int32_t len) {
+  return dyn_define_common(loader, name, bytes, off, len, 0, 0, 0, 0, NULL, NULL, 0);
+}
+
+int32_t jc_dynamic_original_bytes(jc_class *k, const uint8_t **out, int32_t *len) {
+  JcDynClass *info = dyn_info_for(k);
+  if (info == NULL || info->orig_bytes == NULL || info->orig_len <= 0) return 0;
+  if (out != NULL) *out = info->orig_bytes;
+  if (len != NULL) *len = info->orig_len;
+  return 1;
+}
+
+void jc_dynamic_redefine_class_bytes(jc_class *k, const uint8_t *raw, int32_t len) {
+  if (k == NULL || raw == NULL || len <= 0) return;
+  JcDynClass *info = dyn_info_for(k);
+  if (info == NULL) {
+    dyn_throw("java/lang/instrument/UnmodifiableClassException", "not a dynamic class");
+    return;
+  }
+  if (info->is_hidden) {
+    dyn_throw("java/lang/instrument/UnmodifiableClassException", "hidden class cannot be redefined");
+    return;
+  }
+  int64_t loader = info->loader;
+  jc_class *arrk = jc_class_for_name("[B");
+  if (arrk == NULL) {
+    dyn_throw("java/lang/InternalError", "byte array class not loaded");
+    return;
+  }
+  jc_array *a = (jc_array *)jc_newarray(arrk, len, 1);
+  memcpy(a->data, raw, (size_t)len);
+  dyn_define_common(loader, 0, (int64_t)(intptr_t)a, 0, len, 0, 0, 0, 0, NULL, k, 0);
 }
 
 void jc_dynamic_before_init(jc_class *k) {

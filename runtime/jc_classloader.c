@@ -375,6 +375,29 @@ jc_loader_state *jc_classloader_state_for(int64_t loader, int create) {
   return st;
 }
 
+int64_t jc_classloader_try_load(int64_t loader, int64_t name) {
+  if (loader == 0 || name == 0) return 0;
+  return jc_try_call2((void *)jc_classloader_v_loadClass, loader, name);
+}
+
+int32_t jc_classloader_collect_runtime_classes(jc_class **out, int32_t max) {
+  loader_lock();
+  int32_t total = 0;
+  int32_t n = 0;
+  for (jc_meta_entry *e = g_meta_entries; e != NULL; e = e->next) {
+    jc_class *k = (jc_class *)e->ptr;
+    if (k == NULL || k->kind == JC_KIND_ARRAY) continue;
+    total++;
+    if (out == NULL || n >= max) continue;
+    int32_t dup = 0;
+    for (int32_t i = 0; i < n; i++) if (out[i] == k) { dup = 1; break; }
+    if (!dup) out[n++] = k;
+  }
+  loader_unlock();
+  if (out == NULL || max <= 0) return total;
+  return n;
+}
+
 jc_method_area *jc_loader_method_area(jc_loader_state *st) {
   return st != NULL ? &st->area : NULL;
 }
@@ -1321,6 +1344,32 @@ static int64_t url_find_class(int64_t loader, int64_t nameStr, const char *inter
   return 0;
 }
 
+void jc_classloader_append_search_path(int64_t loader, const char *path) {
+  if (path == NULL || path[0] == '\0') return;
+  if (loader == 0) {
+    /* Appended bootstrap classes are visible through the system fallback
+     * lookup as well as the bootstrap state. */
+    jc_classloader_append_search_path(system_loader_obj(), path);
+  }
+  jc_loader_state *st = loader == 0 ? bootstrap_state_unlocked() : state_for(loader, 1);
+  if (st == NULL) return;
+  int64_t url = 0;
+  char spec[2048];
+  if (path[0] == '/') snprintf(spec, sizeof spec, "file:%s", path);
+  else snprintf(spec, sizeof spec, "file:///%s", path);
+  url = new_url_from_spec(spec);
+  if (url == 0) return;
+  jc_class *arrk = jc_class_for_name("[Ljava/net/URL;");
+  if (arrk == NULL) return;
+  int32_t oldn = 0;
+  jc_array *old = st->urls != 0 ? (jc_array *)(intptr_t)st->urls : NULL;
+  if (old != NULL) oldn = old->length;
+  jc_array *a = (jc_array *)jc_newarray(arrk, oldn + 1, 8);
+  if (old != NULL && oldn > 0) memcpy(a->data, old->data, (size_t)oldn * 8);
+  *(int64_t *)(a->data + (size_t)oldn * 8) = url;
+  st->urls = (int64_t)(intptr_t)a;
+}
+
 /* --------------------------------------------------------- loadClass */
 
 static int64_t throw_cnfe(const char *name) {
@@ -1442,6 +1491,10 @@ int64_t jc_classloader_findClass(int64_t loader, int64_t name) {
   } else if (st->kind == JC_LOADER_SYSTEM || st->kind == JC_LOADER_PLATFORM) {
     jc_class *k = jc_class_for_name(internal);
     if (k != NULL) return (int64_t)(intptr_t)k;
+    if (st->urls != 0) {
+      int64_t r = url_find_class(loader, name, internal);
+      if (r != 0) return r;
+    }
   }
   return throw_cnfe(utf8);
 }
@@ -1560,9 +1613,21 @@ static jc_class *clone_class_for_loader(jc_class *canonical, int64_t loader) {
 int64_t jc_classloader_defineClass_source(int64_t loader, int64_t name, int64_t bytes,
                                                int32_t off, int32_t len, const char *source,
                                                int32_t manifest_sealed) {
+  int64_t transformed = 0;
+  if (jc_instrument_has_transformers()) {
+    int32_t tlen = 0;
+    transformed = jc_instrument_transform_array(loader, name, bytes, off, len, &tlen);
+    if (transformed != 0) {
+      bytes = transformed;
+      off = 0;
+      len = tlen;
+    }
+  }
   jc_class *canonical = jc_validate_class_bytes(name, bytes, off, len);
   if (canonical == NULL) {
-    jc_class *dyn = jc_dynamic_define_from_bytes(loader, name, bytes, off, len);
+    jc_class *dyn = transformed != 0
+                        ? jc_dynamic_define_from_transformed_bytes(loader, name, bytes, off, len)
+                        : jc_dynamic_define_from_bytes(loader, name, bytes, off, len);
     if (dyn == NULL) return 0;
     if (loader == 0) {
       return (int64_t)(intptr_t)dyn;

@@ -305,6 +305,22 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 	}
 
+	hookInstrumentIntrinsic := func(sym string) {
+		if !strings.HasPrefix(sym, "jc_instrument_") {
+			return
+		}
+		w.reflection = true
+		for _, c := range instrumentReq {
+			w.mustClass(c)
+		}
+		for _, sig := range [][2]string{
+			{"transform", "(Ljava/lang/ClassLoader;Ljava/lang/String;Ljava/lang/Class;Ljava/security/ProtectionDomain;[B)[B"},
+			{"transform", "(Ljava/lang/Module;Ljava/lang/ClassLoader;Ljava/lang/String;Ljava/lang/Class;Ljava/security/ProtectionDomain;[B)[B"},
+		} {
+			addImpls(sig[0], sig[1])
+		}
+	}
+
 	hookXmlIntrinsic := func(sym string) {
 		if !strings.HasPrefix(sym, "jc_xml_") {
 			return
@@ -1110,6 +1126,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				hookSecurityIntrinsic(intr.Sym)
 				hookSslIntrinsic(intr.Sym)
 				hookBeansIntrinsic(intr.Sym)
+				hookInstrumentIntrinsic(intr.Sym)
 				hookToolIntrinsic(intr.Sym)
 				hookFormatterIntrinsic(intr.Sym)
 				hookPlatformIntrinsic(intr.Sym)
@@ -1186,6 +1203,32 @@ func (w *World) Reachable(entry *MethodInfo) error {
 	add(entry)
 	if entry != nil {
 		addInit(entry.Owner)
+	}
+	for i := range w.Agents {
+		agent := &w.Agents[i]
+		ci := w.mustClass(agent.Class)
+		if ci == nil || ci.CF == nil {
+			return fmt.Errorf("javaagent class %s not found", agent.Class)
+		}
+		w.reflection = true
+		for _, c := range instrumentReq {
+			w.mustClass(c)
+		}
+		addInit(ci)
+		if mi, ok := ci.Methods["premain(Ljava/lang/String;Ljava/lang/instrument/Instrumentation;)V"]; ok &&
+			!mi.Static && mi.M != nil && mi.M.Code != nil {
+			agent.PremainSym = mi.Sym
+			agent.PremainUsesInstrumentation = true
+			add(mi)
+		} else if mi, ok := ci.Methods["premain(Ljava/lang/String;)V"]; ok &&
+			!mi.Static && mi.M != nil && mi.M.Code != nil {
+			agent.PremainSym = mi.Sym
+			agent.PremainUsesInstrumentation = false
+			add(mi)
+		} else {
+			return fmt.Errorf("javaagent %s has no premain method", agent.Class)
+		}
+		w.StrID(agent.Options)
 	}
 	// Runtime finalization invokes finalize() directly on unreachable
 	// instances, so overrides must be present even without a call site.
@@ -1335,6 +1378,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						hookSecurityIntrinsic(intr.Sym)
 						hookSslIntrinsic(intr.Sym)
 						hookBeansIntrinsic(intr.Sym)
+						hookInstrumentIntrinsic(intr.Sym)
 						hookToolIntrinsic(intr.Sym)
 						hookFormatterIntrinsic(intr.Sym)
 						hookPlatformIntrinsic(intr.Sym)

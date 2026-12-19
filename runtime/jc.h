@@ -553,6 +553,7 @@ int32_t jc_runtime_removeShutdownHook(int64_t runtime, int64_t hook);
 void jc_ref_init(void);
 void jc_system_gc(void);
 int32_t jc_loaded_class_count(void);
+jc_class **jc_runtime_class_list(int32_t *count);
 void jc_system_runFinalization(void);
 void jc_finalizer_register(void *obj, void *fn);
 
@@ -3481,6 +3482,9 @@ int64_t jc_classloader_defineClass_source(int64_t loader, int64_t name, int64_t 
 int64_t jc_classloader_defineClass_pd(int64_t loader, int64_t name, int64_t bytes, int32_t off, int32_t len, int64_t pd);
 int64_t jc_classloader_defineClass_jni(int64_t loader, const char *name,
                                        const uint8_t *buf, int32_t len, int64_t *exc);
+void jc_classloader_append_search_path(int64_t loader, const char *path);
+int64_t jc_classloader_try_load(int64_t loader, int64_t name);
+int32_t jc_classloader_collect_runtime_classes(jc_class **out, int32_t max);
 int64_t jc_classloader_getResource(int64_t loader, int64_t name);
 int64_t jc_classloader_v_getResource(int64_t loader, int64_t name);
 int64_t jc_classloader_getResourceAsStream(int64_t loader, int64_t name);
@@ -6140,6 +6144,18 @@ const jc_reflect_class *jc_dynamic_reflect_meta(jc_class *k);
 void jc_dynamic_before_init(jc_class *k);
 jc_class *jc_dynamic_define_from_bytes(int64_t loader, int64_t name, int64_t bytes,
                                        int32_t off, int32_t len);
+jc_class *jc_dynamic_define_from_transformed_bytes(int64_t loader, int64_t name,
+                                                    int64_t bytes, int32_t off, int32_t len);
+int32_t jc_dynamic_original_bytes(jc_class *k, const uint8_t **out, int32_t *len);
+void jc_dynamic_redefine_class_bytes(jc_class *k, const uint8_t *raw, int32_t len);
+uint8_t *jc_instrument_transform_raw(int64_t loader, const char *internal_name,
+                                     jc_class *class_being_redefined,
+                                     int32_t retransform, const uint8_t *src,
+                                     int32_t src_len, int32_t *out_len);
+int64_t jc_instrument_transform_array(int64_t loader, int64_t requested_name,
+                                      int64_t bytes, int32_t off, int32_t len,
+                                      int32_t *out_len);
+int32_t jc_instrument_has_transformers(void);
 int64_t jc_mh_lookup_define_class(int64_t lookup, int64_t bytes);
 int64_t jc_mh_lookup_define_hidden_class(int64_t lookup, int64_t bytes, int32_t initialize, int64_t options);
 int64_t jc_mh_lookup_define_hidden_class_with_data(int64_t lookup, int64_t bytes, int64_t class_data, int32_t initialize, int64_t options);

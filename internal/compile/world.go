@@ -196,6 +196,8 @@ type World struct {
 	AddModules  []string
 	AddExports  []string
 	AddOpens    []string
+	// Agents holds -javaagent startup agents to run before main.
+	Agents []AgentConfig
 }
 
 func NewWorld(l *Loader) *World {
@@ -533,6 +535,11 @@ func (w *World) Load(main string) error {
 	}
 	if err := w.load(main); err != nil {
 		return err
+	}
+	for _, agent := range w.Agents {
+		if err := w.load(agent.Class); err != nil {
+			return fmt.Errorf("javaagent %s: %w", agent.Class, err)
+		}
 	}
 	// Follow references until the closure is complete.
 	for i := 0; i < len(w.Order); i++ {
