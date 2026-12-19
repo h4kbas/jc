@@ -102,6 +102,7 @@ typedef struct JcDynClass {
   const char *enclosing_method;
   const char *enclosing_desc;
   int32_t has_enclosing_method;
+  int32_t published;
   struct JcDynClass *next;
 } JcDynClass;
 
@@ -136,8 +137,25 @@ static JcDynClass *g_dyn;
 static pthread_mutex_t g_dyn_mu = PTHREAD_MUTEX_INITIALIZER;
 static DynVTableMeta *g_vmeta;
 static int32_t g_vmeta_count;
-static JcDynMethod *g_slot_methods[JC_MAX_TRAMPOLINES];
+/* Slot table lives in non-scanned memory so dead loader classes do not become
+   GC roots through their trampoline entries. Methods stay alive via their
+   defining class metadata while the class is reachable. */
+static JcDynMethod **g_slot_methods;
 static int32_t g_next_slot;
+
+static JcDynMethod **dyn_slot_table(void) {
+  JcDynMethod **table = __atomic_load_n(&g_slot_methods, __ATOMIC_ACQUIRE);
+  if (table != NULL) return table;
+  static pthread_mutex_t init_mu = PTHREAD_MUTEX_INITIALIZER;
+  pthread_mutex_lock(&init_mu);
+  table = g_slot_methods;
+  if (table == NULL) {
+    table = (JcDynMethod **)GC_MALLOC_ATOMIC(sizeof(JcDynMethod *) * JC_MAX_TRAMPOLINES);
+    __atomic_store_n(&g_slot_methods, table, __ATOMIC_RELEASE);
+  }
+  pthread_mutex_unlock(&init_mu);
+  return table;
+}
 
 static void dyn_throw(const char *cls, const char *msg) {
   jc_class *k = jc_class_for_name(cls);
@@ -178,6 +196,8 @@ static int64_t dyn_str(const char *s) {
 
 static JcDynClass *dyn_info_for(jc_class *k) {
   if (k == NULL) return NULL;
+  if (k->meta != NULL && k->meta->dyn_info != NULL)
+    return (JcDynClass *)k->meta->dyn_info;
   if (__atomic_load_n((void **)&g_dyn, __ATOMIC_ACQUIRE) == NULL) return NULL;
   pthread_mutex_lock(&g_dyn_mu);
   JcDynClass *found = NULL;
@@ -190,6 +210,9 @@ static JcDynClass *dyn_info_for(jc_class *k) {
 
 int32_t jc_dynamic_is_class(jc_class *k) {
   if (k == NULL) return 0;
+  if (k->meta != NULL && k->meta->dyn_info != NULL &&
+      ((JcDynClass *)k->meta->dyn_info)->published)
+    return 1;
   if (__atomic_load_n((void **)&g_dyn, __ATOMIC_ACQUIRE) == NULL) return 0;
   pthread_mutex_lock(&g_dyn_mu);
   int32_t found = 0;
@@ -202,7 +225,16 @@ int32_t jc_dynamic_is_class(jc_class *k) {
 
 int32_t jc_dynamic_is_class_ptr(int64_t p) {
   if (p == 0) return 0;
-  return jc_dynamic_is_class((jc_class *)(intptr_t)p);
+  /* Called on arbitrary reference values by jc_is_class_ptr, so never
+     dereference p as a jc_class here; scan the global dynamic registry. */
+  if (__atomic_load_n((void **)&g_dyn, __ATOMIC_ACQUIRE) == NULL) return 0;
+  pthread_mutex_lock(&g_dyn_mu);
+  int32_t found = 0;
+  for (JcDynClass *d = g_dyn; d != NULL; d = d->next) {
+    if ((int64_t)(intptr_t)d->cls == p) { found = 1; break; }
+  }
+  pthread_mutex_unlock(&g_dyn_mu);
+  return found;
 }
 
 static int32_t dyn_loader_is_global(int64_t loader) {
@@ -948,6 +980,7 @@ jc_class *jc_dynamic_define_from_bytes(int64_t loader, int64_t name, int64_t byt
   k->nest_host = dc->nest_host;
   jc_class_register_runtime(k, loader);
   jc_class_meta *kmeta = k->meta;
+  if (kmeta != NULL) kmeta->dyn_info = dc;
 
   /* Lay out fields and static slots. */
   for (int32_t i = 0; i < dc->field_count; i++) {
@@ -987,7 +1020,7 @@ jc_class *jc_dynamic_define_from_bytes(int64_t loader, int64_t name, int64_t byt
       }
       m->slot = g_next_slot++;
       m->trampoline = jc_dyn_trampoline_at(m->slot);
-      g_slot_methods[m->slot] = m;
+      dyn_slot_table()[m->slot] = m;
     }
     if (strcmp(m->name, "<clinit>") == 0) {
       if (m->trampoline != NULL) k->init = (void (*)(void))m->trampoline;
@@ -1189,11 +1222,16 @@ jc_class *jc_dynamic_define_from_bytes(int64_t loader, int64_t name, int64_t byt
     }
   }
 
-  /* Publish the class metadata before binding/recording it. */
-  pthread_mutex_lock(&g_dyn_mu);
-  dc->next = g_dyn;
-  g_dyn = dc;
-  pthread_mutex_unlock(&g_dyn_mu);
+  /* Publish global metadata for name lookup; per-loader dynamic classes stay
+     reachable only through their loader-owned class metadata so the loader can
+     be collected. */
+  dc->published = 1;
+  if (loader == 0 || dyn_loader_is_global(loader)) {
+    pthread_mutex_lock(&g_dyn_mu);
+    dc->next = g_dyn;
+    g_dyn = dc;
+    pthread_mutex_unlock(&g_dyn_mu);
+  }
   if (loader != 0) {
     jc_classloader_bind_dynamic(k, loader);
     jc_classloader_record_dynamic(loader, k);
@@ -2444,7 +2482,7 @@ static DynLambdaSite *dyn_make_lambda_site(JcDynClass *cur, const char *iname,
     dyn_throw("java/lang/UnsupportedOperationException", "dynamic method table exhausted");
   m->slot = g_next_slot++;
   m->trampoline = jc_dyn_trampoline_at(m->slot);
-  g_slot_methods[m->slot] = m;
+  dyn_slot_table()[m->slot] = m;
   info->method_count = 1;
   site->cls = k;
   site->method = m;
@@ -2481,10 +2519,19 @@ static DynLambdaSite *dyn_make_lambda_site(JcDynClass *cur, const char *iname,
   info->r_method_count = 1;
   info->r_class.methods = info->r_methods;
   info->r_class.mcount = 1;
-  pthread_mutex_lock(&g_dyn_mu);
-  info->next = g_dyn;
-  g_dyn = info;
-  pthread_mutex_unlock(&g_dyn_mu);
+  info->published = 1;
+  int64_t lambda_loader = cur != NULL ? cur->loader : 0;
+  if (lambda_loader == 0 || dyn_loader_is_global(lambda_loader)) {
+    jc_class_meta *lm = jc_class_meta_for(k, 1);
+    if (lm != NULL) lm->dyn_info = info;
+    pthread_mutex_lock(&g_dyn_mu);
+    info->next = g_dyn;
+    g_dyn = info;
+    pthread_mutex_unlock(&g_dyn_mu);
+  } else {
+    jc_class_register_runtime(k, lambda_loader);
+    if (k->meta != NULL) k->meta->dyn_info = info;
+  }
   (void)ifaces;
   return site;
 }
@@ -2493,12 +2540,13 @@ static DynLambdaSite *dyn_make_lambda_site(JcDynClass *cur, const char *iname,
 int64_t jc_dyn_trampoline_dispatch(int32_t slot, int64_t a0, int64_t a1, int64_t a2,
                                    int64_t a3, int64_t a4, int64_t a5, int64_t a6,
                                    int64_t a7) {
-  if (slot < 0 || slot >= JC_MAX_TRAMPOLINES || g_slot_methods[slot] == NULL) {
+  JcDynMethod **table = dyn_slot_table();
+  if (slot < 0 || slot >= JC_MAX_TRAMPOLINES || table[slot] == NULL) {
     dyn_throw("java/lang/InternalError", "invalid dynamic method trampoline");
     return 0;
   }
   int64_t args[8] = {a0, a1, a2, a3, a4, a5, a6, a7};
-  JcDynMethod *m = g_slot_methods[slot];
+  JcDynMethod *m = table[slot];
   if (m->lambda_site != NULL) {
     return dyn_lambda_invoke((DynLambdaSite *)m->lambda_site, a0, args + 1, m->arg_count - 1);
   }
@@ -2584,6 +2632,26 @@ void *jc_dynamic_default_method(jc_class *k, jc_class *iface,
   return NULL;
 }
 
+static void dyn_clear_info_slots(JcDynClass *d) {
+  if (d == NULL || d->methods == NULL) return;
+  JcDynMethod **table = dyn_slot_table();
+  for (int32_t i = 0; i < d->method_count; i++) {
+    int32_t slot = d->methods[i].slot;
+    if (slot >= 0 && slot < JC_MAX_TRAMPOLINES && table[slot] == &d->methods[i])
+      table[slot] = NULL;
+  }
+}
+
+void jc_dynamic_release_meta(jc_class_meta *meta) {
+  if (meta == NULL) return;
+  JcDynClass *d = (JcDynClass *)meta->dyn_info;
+  if (d == NULL) return;
+  pthread_mutex_lock(&g_dyn_mu);
+  dyn_clear_info_slots(d);
+  meta->dyn_info = NULL;
+  pthread_mutex_unlock(&g_dyn_mu);
+}
+
 void jc_dynamic_unregister_loader(int64_t loader) {
   pthread_mutex_lock(&g_dyn_mu);
   JcDynClass **pp = &g_dyn;
@@ -2591,13 +2659,7 @@ void jc_dynamic_unregister_loader(int64_t loader) {
     JcDynClass *d = *pp;
     if (d->loader == loader) {
       *pp = d->next;
-      if (d->methods != NULL) {
-        for (int32_t i = 0; i < d->method_count; i++) {
-          int32_t slot = d->methods[i].slot;
-          if (slot >= 0 && slot < JC_MAX_TRAMPOLINES && g_slot_methods[slot] == &d->methods[i])
-            g_slot_methods[slot] = NULL;
-        }
-      }
+      dyn_clear_info_slots(d);
       d->next = NULL;
       continue;
     }

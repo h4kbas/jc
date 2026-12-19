@@ -166,6 +166,7 @@ static void loader_state_finalize(void *obj, void *cd) {
         m->cls->init = NULL;
       }
     }
+    jc_dynamic_release_meta(m);
     m->owner = NULL;
     m->statics = NULL;
     m->sign = NULL;

@@ -291,6 +291,7 @@ struct jc_class_meta {
   const jc_cp_info *cp_source;   /* canonical class constant-pool descriptor */
   jc_const_pool *cpool;          /* per-loader constant-pool copy */
   void *reflect_cache;           /* per-loader reflection lookup cache */
+  void *dyn_info;                /* JcDynClass for runtime-defined classes */
   int32_t runtime_class;         /* registered runtime class (clone/array) */
   int32_t _pad;
   struct jc_class_meta *next;    /* next metadata owned by the loader state */
@@ -6091,6 +6092,7 @@ jc_class *jc_classloader_find_loaded_by_name(int64_t loader, const char *name);
 void jc_classloader_record_dynamic(int64_t loader, jc_class *k);
 void jc_classloader_bind_dynamic(jc_class *k, int64_t loader);
 void jc_dynamic_unregister_loader(int64_t loader);
+void jc_dynamic_release_meta(jc_class_meta *meta);
 void *jc_dynamic_default_method(jc_class *k, jc_class *iface,
                                 const char *name, const char *desc);
 #endif
