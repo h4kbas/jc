@@ -286,7 +286,10 @@ int64_t jc_md_getInstance(int64_t algStr) {
   if (!alg) jc_throw_sec("java/security/NoSuchAlgorithmException", "Unsupported digest algorithm");
   return md_new(alg);
 }
-int64_t jc_md_getInstance_provider(int64_t algStr, int64_t p) { (void)p; return jc_md_getInstance(algStr); }
+int64_t jc_md_getInstance_provider(int64_t algStr, int64_t p) {
+  jc_security_validate_provider(p, "MessageDigest", jc_utf8(algStr), NULL);
+  return jc_md_getInstance(algStr);
+}
 void jc_md_update_byte(int64_t o, int32_t b) { JcMd *m = md_of(o); uint8_t x = (uint8_t)b; jc_hash_vtable(m->alg)->update(&m->hc.vtable, &x, 1); }
 void jc_md_update_range(int64_t o, int64_t arr, int32_t off, int32_t len) {
   JcMd *m = md_of(o); jc_array *a = jc_bytes_obj(arr);
@@ -349,7 +352,10 @@ int64_t jc_mac_getInstance(int64_t algStr) {
   JcMac *m = (JcMac *)GC_MALLOC(sizeof(JcMac)); memset(m, 0, sizeof *m); m->alg = alg;
   *(JcMac **)((char *)o + 8) = m; return (int64_t)(intptr_t)o;
 }
-int64_t jc_mac_getInstance_provider(int64_t alg, int64_t p) { (void)p; return jc_mac_getInstance(alg); }
+int64_t jc_mac_getInstance_provider(int64_t alg, int64_t p) {
+  jc_security_validate_provider(p, "Mac", jc_utf8(alg), NULL);
+  return jc_mac_getInstance(alg);
+}
 void jc_mac_init(int64_t o, int64_t keyObj) {
   JcMac *m = mac_of(o); JcKey *k = jc_key_state(keyObj);
   if (!k || k->kind != JC_KEY_SECRET) jc_throw_sec("java/security/InvalidKeyException", "Invalid Mac key");
@@ -411,7 +417,10 @@ int64_t jc_securerandom_getInstance(int64_t algStr) {
   jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/security/SecureRandom"));
   *(int64_t *)((char *)o + 8) = 1; return (int64_t)(intptr_t)o;
 }
-int64_t jc_securerandom_getInstance_provider(int64_t alg, int64_t p) { (void)p; return jc_securerandom_getInstance(alg); }
+int64_t jc_securerandom_getInstance_provider(int64_t alg, int64_t p) {
+  jc_security_validate_provider(p, "SecureRandom", jc_utf8(alg), NULL);
+  return jc_securerandom_getInstance(alg);
+}
 int64_t jc_securerandom_getInstanceStrong(void) { return jc_securerandom_getInstance(jc_cstr("DRBG")); }
 int64_t jc_securerandom_getSeed_static(int32_t n) { return jc_securerandom_generateSeed(0, n); }
 void jc_securerandom_init(int64_t o) { (void)o; }
@@ -533,7 +542,10 @@ int64_t jc_cipher_getInstance(int64_t transStr) {
   } else jc_throw_sec("java/security/NoSuchAlgorithmException", "Unsupported Cipher algorithm");
   *(JcCipher **)((char *)o + 8) = c; return (int64_t)(intptr_t)o;
 }
-int64_t jc_cipher_getInstance_provider(int64_t trans, int64_t p) { (void)p; return jc_cipher_getInstance(trans); }
+int64_t jc_cipher_getInstance_provider(int64_t trans, int64_t p) {
+  jc_security_validate_provider(p, "Cipher", jc_utf8(trans), NULL);
+  return jc_cipher_getInstance(trans);
+}
 
 void jc_cipher_init_key(int64_t o, int32_t opmode, int64_t keyObj) {
   JcCipher *c = cipher_of(o);
@@ -873,7 +885,10 @@ int64_t jc_keygenerator_getInstance(int64_t algStr) {
   snprintf(g->alg, sizeof g->alg, "%s", up); g->bits = bits;
   *(JcKeyGen **)((char *)o + 8) = g; return (int64_t)(intptr_t)o;
 }
-int64_t jc_keygenerator_getInstance_provider(int64_t alg, int64_t p) { (void)p; return jc_keygenerator_getInstance(alg); }
+int64_t jc_keygenerator_getInstance_provider(int64_t alg, int64_t p) {
+  jc_security_validate_provider(p, "KeyGenerator", jc_utf8(alg), NULL);
+  return jc_keygenerator_getInstance(alg);
+}
 void jc_keygenerator_init(int64_t o, int32_t bits) { JcKeyGen *g = kg_of(o); if (bits > 0) g->bits = bits; }
 void jc_keygenerator_init_rand(int64_t o, int32_t bits, int64_t r) { (void)r; jc_keygenerator_init(o, bits); }
 int64_t jc_keygenerator_generateKey(int64_t o) {

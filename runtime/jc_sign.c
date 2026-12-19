@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 /* ------------------------------------------------------------- SHA-1/256 */
 
@@ -506,31 +507,39 @@ static manifest_digest *parse_manifest_digests(const uint8_t *data, int32_t len)
   return head;
 }
 
+static int sign_digest_alg(const char *alg) {
+  if (alg == NULL) return 0;
+  if (strcasecmp(alg, "SHA-256") == 0 || strcasecmp(alg, "SHA256") == 0) return 1;
+  if (strcasecmp(alg, "SHA-1") == 0 || strcasecmp(alg, "SHA1") == 0) return 2;
+  if (strcasecmp(alg, "SHA-384") == 0 || strcasecmp(alg, "SHA384") == 0) return 3;
+  if (strcasecmp(alg, "SHA-512") == 0 || strcasecmp(alg, "SHA512") == 0) return 4;
+  return 0;
+}
+
 static int digest_matches(const char *alg, const char *b64, const uint8_t *data, int32_t len) {
+  int kind = sign_digest_alg(alg);
+  if (kind == 0) return 0;
   int32_t blen = 0;
   uint8_t *want = sign_b64_decode(b64, strlen(b64), &blen);
   if (want == NULL || blen <= 0) return 0;
-  if (strstr(alg, "SHA-256") || strstr(alg, "SHA256")) {
+  if (kind == 1) {
     uint8_t out[32];
     sha256_ctx c; sha256_init(&c); sha256_update(&c, data, (size_t)len); sha256_final(&c, out);
     return blen == 32 && memcmp(want, out, 32) == 0;
   }
-  if (strstr(alg, "SHA-1") || strstr(alg, "SHA1")) {
+  if (kind == 2) {
     uint8_t out[20];
     sha1_ctx c; sha1_init(&c); sha1_update(&c, data, (size_t)len); sha1_final(&c, out);
     return blen == 20 && memcmp(want, out, 20) == 0;
   }
-  if (strstr(alg, "SHA-384") || strstr(alg, "SHA384")) {
+  if (kind == 3) {
     uint8_t out[48];
     sha512_ctx c; sha512_init(&c, 1); sha512_update(&c, data, (size_t)len); sha512_final(&c, out, 48);
     return blen == 48 && memcmp(want, out, 48) == 0;
   }
-  if (strstr(alg, "SHA-512") || strstr(alg, "SHA512")) {
-    uint8_t out[64];
-    sha512_ctx c; sha512_init(&c, 0); sha512_update(&c, data, (size_t)len); sha512_final(&c, out, 64);
-    return blen == 64 && memcmp(want, out, 64) == 0;
-  }
-  return 0;
+  uint8_t out[64];
+  sha512_ctx c; sha512_init(&c, 0); sha512_update(&c, data, (size_t)len); sha512_final(&c, out, 64);
+  return blen == 64 && memcmp(want, out, 64) == 0;
 }
 
 
@@ -993,20 +1002,28 @@ int64_t jc_sign_new_cert(const uint8_t *der, int32_t len, const char *subject, c
 /* Public helper: verify a class entry in a signed jar and return an Object[]
  * of signer certificates, or 0 when the jar is not signed. Throws
  * SecurityException on a digest mismatch. */
+typedef struct jar_sig_ref {
+  char *name;
+  char *base;
+} jar_sig_ref;
+
+static int jar_sig_has(const jar_sig_ref *refs, int32_t n, const char *name) {
+  for (int32_t i = 0; i < n; i++)
+    if (strcasecmp(refs[i].name, name) == 0) return 1;
+  return 0;
+}
+
 int64_t jc_sign_verify_jar(int64_t pathStr, const char *entry_name, int64_t bytes_obj) {
-  int64_t sfName = 0;
-  if (!jc_zip_find_entry_prefix(pathStr, "META-INF/", 0, &sfName)) return 0;
-  char *sfBase = NULL;
-  char *sf_name = NULL;
+  jar_sig_ref sfRefs[64];
+  jar_sig_ref blockRefs[64];
+  int32_t sfCount = 0, blockCount = 0;
   int64_t cursor = 0;
   int32_t skip = 0;
-  int32_t signedJar = 0;
-  char *block_name = NULL;
   while (jc_zip_find_entry_prefix(pathStr, "META-INF/", skip++, &cursor)) {
-    char *n = (char *)GC_MALLOC(512);
     jc_string *js = (jc_string *)(intptr_t)cursor;
+    char *n = (char *)GC_MALLOC((size_t)js->length * 3 + 1);
     size_t ni = 0;
-    for (int32_t i = 0; i < js->length && ni + 1 < 512; i++) {
+    for (int32_t i = 0; i < js->length; i++) {
       uint32_t c = js->chars[i];
       if (c < 0x80) n[ni++] = (char)c;
       else if (c < 0x800) { n[ni++] = (char)(0xC0|(c>>6)); n[ni++] = (char)(0x80|(c&0x3F)); }
@@ -1014,24 +1031,31 @@ int64_t jc_sign_verify_jar(int64_t pathStr, const char *entry_name, int64_t byte
     }
     n[ni] = 0;
     size_t len = ni;
-    if (len > 3 && (sign_streq_nocase(n + len - 3, ".SF", 3))) {
-      unsigned char c = (unsigned char)n[len - 3];
-      (void)c;
-      sfBase = (char *)GC_MALLOC(len - 2);
-      memcpy(sfBase, n, len - 3);
-      sfBase[len - 3] = 0;
-      sf_name = (char *)GC_MALLOC(len + 1);
-      memcpy(sf_name, n, len + 1);
-      signedJar = 1;
-    } else if (len > 4 && (sign_streq_nocase(n + len - 4, ".RSA", 4) ||
-                           sign_streq_nocase(n + len - 4, ".DSA", 4) ||
-                           sign_streq_nocase(n + len - 3, ".EC", 3))) {
-      if (block_name == NULL || (sfBase != NULL && strncmp(n, sfBase, strlen(sfBase)) == 0)) {
-        block_name = n;
+    int is_sf = len > 3 && strcasecmp(n + len - 3, ".SF") == 0;
+    int is_block = (len > 4 && (strcasecmp(n + len - 4, ".RSA") == 0 ||
+                                strcasecmp(n + len - 4, ".DSA") == 0 ||
+                                strcasecmp(n + len - 4, ".SIG") == 0)) ||
+                   (len > 3 && strcasecmp(n + len - 3, ".EC") == 0);
+    if (is_sf) {
+      if (!jar_sig_has(sfRefs, sfCount, n) && sfCount < 64) {
+        sfRefs[sfCount].name = n;
+        sfRefs[sfCount].base = (char *)GC_MALLOC(len + 1);
+        memcpy(sfRefs[sfCount].base, n, len - 3);
+        sfRefs[sfCount].base[len - 3] = 0;
+        sfCount++;
+      }
+    } else if (is_block) {
+      if (!jar_sig_has(blockRefs, blockCount, n) && blockCount < 64) {
+        blockRefs[blockCount].name = n;
+        blockRefs[blockCount].base = (char *)GC_MALLOC(len + 1);
+        size_t ext = len > 4 && strcasecmp(n + len - 3, ".EC") != 0 ? 4 : 3;
+        memcpy(blockRefs[blockCount].base, n, len - ext);
+        blockRefs[blockCount].base[len - ext] = 0;
+        blockCount++;
       }
     }
   }
-  if (!signedJar) return 0;
+  if (sfCount == 0) return 0;
 
   int64_t manifestName = jc_string_from_utf8("META-INF/MANIFEST.MF", 20);
   int64_t manifestObj = jc_zip_read_entry_bytes(pathStr, manifestName);
@@ -1040,62 +1064,96 @@ int64_t jc_sign_verify_jar(int64_t pathStr, const char *entry_name, int64_t byte
     return 0;
   }
   jc_array *ma = (jc_array *)(intptr_t)manifestObj;
-  int64_t sfObj = 0;
-  if (sf_name != NULL) {
-    sfObj = jc_zip_read_entry_bytes(pathStr, jc_string_from_utf8(sf_name, (int32_t)strlen(sf_name)));
-  }
-  if (sfObj == 0) {
-    jc_throw_class(jc_class_for_name("java/lang/SecurityException"), "invalid signed jar: missing signature file");
-    return 0;
-  }
-  jc_array *sfa = (jc_array *)(intptr_t)sfObj;
-  verify_sf_digests(entry_name, (const uint8_t *)ma->data, ma->length,
-                    (const uint8_t *)sfa->data, sfa->length);
   manifest_digest *digests = parse_manifest_digests((const uint8_t *)ma->data, ma->length);
-  manifest_digest *found = NULL;
-  for (manifest_digest *d = digests; d != NULL; d = d->next) {
-    if (strcmp(d->name, entry_name) == 0) {
-      if (digest_matches(d->alg, d->value, (const uint8_t *)((jc_array *)(intptr_t)bytes_obj)->data,
-                         ((jc_array *)(intptr_t)bytes_obj)->length)) {
-        found = d;
-        break;
+
+  cert_blob *allCerts = NULL;
+  int32_t allCount = 0;
+  for (int32_t si = 0; si < sfCount; si++) {
+    int64_t sfObj = jc_zip_read_entry_bytes(pathStr, jc_string_from_utf8(sfRefs[si].name,
+                                                  (int32_t)strlen(sfRefs[si].name)));
+    if (sfObj == 0) {
+      jc_throw_class(jc_class_for_name("java/lang/SecurityException"),
+                     "invalid signed jar: missing signature file");
+      return 0;
+    }
+    jc_array *sfa = (jc_array *)(intptr_t)sfObj;
+    verify_sf_digests(entry_name, (const uint8_t *)ma->data, ma->length,
+                      (const uint8_t *)sfa->data, sfa->length);
+    char *block_name = NULL;
+    for (int32_t bi = 0; bi < blockCount; bi++)
+      if (strcasecmp(blockRefs[bi].base, sfRefs[si].base) == 0) { block_name = blockRefs[bi].name; break; }
+    if (block_name == NULL) {
+      jc_throw_class(jc_class_for_name("java/lang/SecurityException"),
+                     "invalid signed jar: missing signature block");
+      return 0;
+    }
+    int64_t blockObj = jc_zip_read_entry_bytes(pathStr,
+        jc_string_from_utf8(block_name, (int32_t)strlen(block_name)));
+    if (blockObj == 0) {
+      jc_throw_class(jc_class_for_name("java/lang/SecurityException"),
+                     "invalid signed jar: missing signature block");
+      return 0;
+    }
+    jc_array *ba = (jc_array *)(intptr_t)blockObj;
+    cert_blob *certs = NULL;
+    int32_t certCount = 0;
+    if (!verify_pkcs7_block((const uint8_t *)ba->data, (size_t)ba->length,
+                            (const uint8_t *)sfa->data, sfa->length, &certs, &certCount)) {
+      jc_throw_class(jc_class_for_name("java/lang/SecurityException"),
+                     "invalid signed jar: signature verification failed");
+      return 0;
+    }
+    if (certCount == 0) {
+      jc_throw_class(jc_class_for_name("java/lang/SecurityException"),
+                     "invalid signed jar: no signer certificate");
+      return 0;
+    }
+    for (int32_t ci = 0; ci < certCount; ci++) {
+      int dup = 0;
+      for (int32_t ai = 0; ai < allCount; ai++) {
+        if (allCerts[ai].len == certs[ci].len &&
+            memcmp(allCerts[ai].der, certs[ci].der, (size_t)certs[ci].len) == 0) { dup = 1; break; }
       }
+      if (dup) continue;
+      cert_blob *grown = (cert_blob *)GC_MALLOC(sizeof(cert_blob) * (size_t)(allCount + 1));
+      if (allCount > 0) memcpy(grown, allCerts, sizeof(cert_blob) * (size_t)allCount);
+      allCerts = grown;
+      allCerts[allCount] = certs[ci];
+      allCount++;
+    }
+  }
+
+  int found = 0;
+  jc_array *entryBytes = (jc_array *)(intptr_t)bytes_obj;
+  for (manifest_digest *d = digests; d != NULL; d = d->next) {
+    if (strcmp(d->name, entry_name) != 0) continue;
+    found = 1;
+    if (!digest_matches(d->alg, d->value, (const uint8_t *)entryBytes->data,
+                        entryBytes->length)) {
       char msg[512];
       snprintf(msg, sizeof msg, "invalid %s signature file digest for %s", d->alg, entry_name);
       jc_throw_class(jc_class_for_name("java/lang/SecurityException"), msg);
       return 0;
     }
   }
-  if (found == NULL) {
+  if (!found) {
     char msg[512];
     snprintf(msg, sizeof msg, "no manifest section for signed entry %s", entry_name);
     jc_throw_class(jc_class_for_name("java/lang/SecurityException"), msg);
     return 0;
   }
-
-  cert_blob *certs = NULL;
-  int32_t certCount = 0;
-  if (block_name != NULL) {
-    int64_t blockObj = jc_zip_read_entry_bytes(pathStr, jc_string_from_utf8(block_name, (int32_t)strlen(block_name)));
-    if (blockObj != 0) {
-      jc_array *ba = (jc_array *)(intptr_t)blockObj;
-      if (!verify_pkcs7_block((const uint8_t *)ba->data, (size_t)ba->length,
-                              (const uint8_t *)sfa->data, sfa->length, &certs, &certCount)) {
-        jc_throw_class(jc_class_for_name("java/lang/SecurityException"), "invalid signed jar: signature verification failed");
-        return 0;
-      }
-    }
-  }
-  if (certCount == 0) {
-    jc_throw_class(jc_class_for_name("java/lang/SecurityException"), "invalid signed jar: no signer certificate");
+  if (allCount == 0) {
+    jc_throw_class(jc_class_for_name("java/lang/SecurityException"),
+                   "invalid signed jar: no signer certificate");
     return 0;
   }
   jc_class *arrk = jc_class_for_name("[Ljava/lang/Object;");
   if (arrk == NULL) arrk = jc_class_for_name("[Ljava/security/cert/Certificate;");
   if (arrk == NULL) return 0;
-  jc_array *arr = (jc_array *)jc_newarray(arrk, certCount, 8);
-  for (int32_t i = 0; i < certCount; i++) {
-    int64_t certObj = jc_sign_new_cert(certs[i].der, certs[i].len, certs[i].subject, certs[i].issuer);
+  jc_array *arr = (jc_array *)jc_newarray(arrk, allCount, 8);
+  for (int32_t i = 0; i < allCount; i++) {
+    int64_t certObj = jc_sign_new_cert(allCerts[i].der, allCerts[i].len,
+                                       allCerts[i].subject, allCerts[i].issuer);
     ((int64_t *)arr->data)[i] = certObj;
   }
   return (int64_t)(intptr_t)arr;

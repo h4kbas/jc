@@ -1216,8 +1216,9 @@ int64_t jc_jni_invoke_native(jc_class *cls, const char *name, const char *desc,
 
 void jc_system_loadLibrary(int64_t name) {
   if (name == 0) jc_throw_null();
-  tls_jni_attached = 1;
   char *s = jni_utf8_from_jstring((jobject)(intptr_t)name);
+  jc_security_check_link(s);
+  tls_jni_attached = 1;
   char *err = NULL;
   int rc = s != NULL ? jni_load_library_named(s, &err) : -1;
   if (rc != 0) {
@@ -1239,8 +1240,9 @@ void jc_system_loadLibrary(int64_t name) {
 
 void jc_system_load(int64_t path) {
   if (path == 0) jc_throw_null();
-  tls_jni_attached = 1;
   char *s = jni_utf8_from_jstring((jobject)(intptr_t)path);
+  jc_security_check_link(s);
+  tls_jni_attached = 1;
   char *err = NULL;
   int rc = s != NULL ? jni_open_library(s, &err) : -1;
   if (rc != 0) {

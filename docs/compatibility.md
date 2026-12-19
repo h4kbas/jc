@@ -1097,6 +1097,51 @@ See `testdata/corpus/SecurityCrypto.java` and
 See `testdata/corpus/SecurityRuntime.java`, `TestLegacySecurityManager` and
 `TestSignedJarTamperedSignature`.
 
+## Security model and sandbox assumptions
+
+JC native binaries are ordinary host processes: there is no OS-level sandbox,
+seccomp filter, capability dropping or container boundary. A program compiled
+with `jc` can open files, spawn processes, open sockets and load libraries with
+the privileges of the invoking user unless an in-process security policy is
+installed.
+
+The JDK's legacy `SecurityManager`/`AccessController`/`Policy` APIs are
+supported as a cooperative compatibility layer, not as an isolation boundary:
+
+- JC permits `System.setSecurityManager` without the JDK's
+  `-Djava.security.manager=allow` flag. The default `Policy` grants
+  `AllPermission`; install a custom `Policy` before relying on permission
+  denials. The bundled policy files are available as data resources, but are
+  not parsed into a restricting default policy.
+- Runtime checks are wired for system property reads/writes/list-all, core
+  `java.io` file stream open/write, `File` delete/mkdir/createNewFile, process
+  execution (`Runtime.exec`/`ProcessBuilder`), socket connect/listen/accept,
+  `System.exit`/`Runtime.exit`, `System.load`/`loadLibrary`, and class-loader
+  creation. Custom `SecurityManager` overrides and `checkPermission` dispatch
+  are honored. APIs not listed here (for example some `java.nio.file` paths or
+  internal runtime helpers) may bypass these checks; do not use JC's
+  `SecurityManager` as the only control for untrusted code.
+- Signed JAR verification applies when classes are loaded through
+  `URLClassLoader`. Every `.SF`/signature-block pair in the JAR is verified,
+  manifest/META-INF digests are checked with exact SHA-1/SHA-256/SHA-384/
+  SHA-512 algorithm names, signed attributes/PKCS#7 RSA/ECDSA signatures are
+  checked against embedded signer certificates, and all manifest digests for
+  the loaded entry must match. Signer certificates are attached to
+  `Class.getSigners()` and `CodeSource`. Verification checks integrity only;
+  it does not validate a CA chain/truststore, certificate expiry, timestamps or
+  revocation, and compile-time classpath JARs are compiled into the binary
+  without runtime JAR verification. `JarEntry.getCertificates()`/
+  `getCodeSigners()` are not populated.
+- Provider configuration is loaded from the embedded JDK 21
+  `conf/security/java.security` provider list. `Security.getProviders`,
+  `getProvider`, filtered `getProviders`, `getAlgorithms`, `get/setProperty`,
+  `addProvider`, `insertProviderAt` and `removeProvider` manage an ordered
+  provider registry; `Provider` constructors/properties/services can be used
+  for custom provider metadata. Cryptographic operations execute JC's built-in
+  implementations rather than loading third-party provider classes, and
+  `getInstance(alg, provider)` validates provider names and registered
+  services with JDK-style exceptions.
+
 ## XML stack
 
 `java.xml` has a native implementation (`runtime/jc_xml.c`) covering:

@@ -391,6 +391,7 @@ int64_t jc_classloader_getPlatform(void) { return platform_loader_obj(); }
 
 void jc_classloader_init(int64_t o) {
   if (o == 0) jc_throw_null();
+  jc_security_check_create_classloader();
   jc_loader_state *st = state_for(o, 1);
   st->kind = JC_LOADER_DEFAULT;
   st->parent = system_loader_obj();
@@ -398,6 +399,7 @@ void jc_classloader_init(int64_t o) {
 
 void jc_classloader_init_parent(int64_t o, int64_t parent) {
   if (o == 0) jc_throw_null();
+  jc_security_check_create_classloader();
   jc_loader_state *st = state_for(o, 1);
   st->kind = JC_LOADER_DEFAULT;
   st->parent = parent;
@@ -415,6 +417,7 @@ int64_t jc_classloader_getParent(int64_t o) {
 
 static void urlclass_init_impl(int64_t o, int64_t urls, int64_t parent, int32_t has_parent) {
   if (o == 0) jc_throw_null();
+  jc_security_check_create_classloader();
   jc_loader_state *st = state_for(o, 1);
   st->kind = JC_LOADER_URL;
   st->urls = urls;

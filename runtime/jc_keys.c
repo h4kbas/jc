@@ -419,7 +419,10 @@ int64_t jc_kpg_getInstance(int64_t algStr) {
   jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/security/KeyPairGenerator"));
   *(JcKPG **)((char *)o + 8) = g; return (int64_t)(intptr_t)o;
 }
-int64_t jc_kpg_getInstance_provider(int64_t alg, int64_t p) { (void)p; return jc_kpg_getInstance(alg); }
+int64_t jc_kpg_getInstance_provider(int64_t alg, int64_t p) {
+  jc_security_validate_provider(p, "KeyPairGenerator", jc_utf8(alg), NULL);
+  return jc_kpg_getInstance(alg);
+}
 void jc_kpg_initialize(int64_t o, int32_t bits) {
   JcKPG *g = kpg_of(o);
   if (strcmp(g->alg, "RSA") == 0) {
@@ -509,7 +512,10 @@ int64_t jc_kf_getInstance(int64_t algStr) {
   jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/security/KeyFactory"));
   *(JcKF **)((char *)o + 8) = f; return (int64_t)(intptr_t)o;
 }
-int64_t jc_kf_getInstance_provider(int64_t alg, int64_t p) { (void)p; return jc_kf_getInstance(alg); }
+int64_t jc_kf_getInstance_provider(int64_t alg, int64_t p) {
+  jc_security_validate_provider(p, "KeyFactory", jc_utf8(alg), NULL);
+  return jc_kf_getInstance(alg);
+}
 static uint8_t *bigint_to_be(int64_t obj, size_t *len) {
   if (!obj) jc_throw_sec("java/security/spec/InvalidKeySpecException", "Missing key component");
   int64_t arr = jc_bigint_toByteArray(obj); jc_array *a = jc_bytes_obj(arr);
@@ -606,7 +612,10 @@ int64_t jc_sig_getInstance(int64_t algStr) {
   jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/security/Signature"));
   *(JcSig **)((char *)o + 8) = s; return (int64_t)(intptr_t)o;
 }
-int64_t jc_sig_getInstance_provider(int64_t alg, int64_t p) { (void)p; return jc_sig_getInstance(alg); }
+int64_t jc_sig_getInstance_provider(int64_t alg, int64_t p) {
+  jc_security_validate_provider(p, "Signature", jc_utf8(alg), NULL);
+  return jc_sig_getInstance(alg);
+}
 void jc_sig_initSign(int64_t o, int64_t keyObj) {
   JcSig *s = sig_of(o); JcKey *k = jc_key_state(keyObj); if (!k) jc_throw_sec("java/security/InvalidKeyException", "Null key");
   if (s->keyType == 3) { if (k->kind != JC_KEY_EC_PRIV) jc_throw_sec("java/security/InvalidKeyException", "EC private key required"); }
@@ -814,7 +823,10 @@ int64_t jc_algparams_getInstance(int64_t alg) {
   (void)alg; jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/security/AlgorithmParameters"));
   *(int64_t *)((char *)o + 8) = 0; return (int64_t)(intptr_t)o;
 }
-int64_t jc_algparams_getInstance_provider(int64_t alg, int64_t p) { (void)p; return jc_algparams_getInstance(alg); }
+int64_t jc_algparams_getInstance_provider(int64_t alg, int64_t p) {
+  jc_security_validate_provider(p, "AlgorithmParameters", jc_utf8(alg), NULL);
+  return jc_algparams_getInstance(alg);
+}
 void jc_algparams_init_spec(int64_t o, int64_t spec) { *(int64_t *)((char *)(intptr_t)o + 8) = spec; }
 int64_t jc_algparams_getParameterSpec(int64_t o, int64_t cls) { (void)cls; return *(int64_t *)((char *)(intptr_t)o + 8); }
 int64_t jc_algparams_getEncoded(int64_t o) { (void)o; return jc_new_bytes(NULL, 0); }

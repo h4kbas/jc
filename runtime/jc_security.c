@@ -1258,6 +1258,76 @@ int64_t jc_sm_getThreadGroup(int64_t sm) {
   return jc_sec_new_obj("java/lang/ThreadGroup");
 }
 
+/* --------------------------------------- runtime sandbox check helpers */
+
+void jc_security_check_read(int64_t path) {
+  int64_t sm = jc_system_getSecurityManager();
+  if (sm != 0 && path != 0) jc_sm_checkRead_string(sm, path);
+}
+
+void jc_security_check_write(int64_t path) {
+  int64_t sm = jc_system_getSecurityManager();
+  if (sm != 0 && path != 0) jc_sm_checkWrite_string(sm, path);
+}
+
+void jc_security_check_delete(int64_t path) {
+  int64_t sm = jc_system_getSecurityManager();
+  if (sm != 0 && path != 0) jc_sm_checkDelete(sm, path);
+}
+
+void jc_security_check_exec(const char *cmd) {
+  int64_t sm = jc_system_getSecurityManager();
+  if (sm != 0) jc_sm_checkExec(sm, jc_cstr(cmd != NULL ? cmd : ""));
+}
+
+void jc_security_check_connect(const char *host, int32_t port) {
+  int64_t sm = jc_system_getSecurityManager();
+  if (sm != 0) jc_sm_checkConnect(sm, jc_cstr(host != NULL ? host : ""), port);
+}
+
+void jc_security_check_listen(int32_t port) {
+  int64_t sm = jc_system_getSecurityManager();
+  if (sm != 0) jc_sm_checkListen(sm, port);
+}
+
+void jc_security_check_accept(const char *host, int32_t port) {
+  int64_t sm = jc_system_getSecurityManager();
+  if (sm != 0) jc_sm_checkAccept(sm, jc_cstr(host != NULL ? host : ""), port);
+}
+
+void jc_security_check_property_read(int64_t key) {
+  int64_t sm = jc_system_getSecurityManager();
+  if (sm != 0 && key != 0) jc_sm_checkPropertyAccess(sm, key);
+}
+
+void jc_security_check_property_write(int64_t key) {
+  int64_t sm = jc_system_getSecurityManager();
+  if (sm == 0 || key == 0) return;
+  const char *k = jc_utf8(key);
+  int64_t p = new_perm_obj("java/util/PropertyPermission", k != NULL ? k : "", "write", 0);
+  sec_sm_dispatch_check(sm, p);
+}
+
+void jc_security_check_properties(void) {
+  int64_t sm = jc_system_getSecurityManager();
+  if (sm != 0) jc_sm_checkPropertiesAccess(sm);
+}
+
+void jc_security_check_exit_status(int32_t status) {
+  int64_t sm = jc_system_getSecurityManager();
+  if (sm != 0) jc_sm_checkExit(sm, status);
+}
+
+void jc_security_check_link(const char *lib) {
+  int64_t sm = jc_system_getSecurityManager();
+  if (sm != 0) jc_sm_checkLink(sm, jc_cstr(lib != NULL ? lib : ""));
+}
+
+void jc_security_check_create_classloader(void) {
+  int64_t sm = jc_system_getSecurityManager();
+  if (sm != 0) jc_sm_checkCreateClassLoader(sm);
+}
+
 /* ------------------------------------------------------------- JAAS */
 
 int jc_sec_invoke_callback(int64_t handler, int64_t *cbs, int n, int64_t *excOut) {

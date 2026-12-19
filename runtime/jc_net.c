@@ -580,6 +580,7 @@ int32_t jc_net_resolve(const char *host, char *buf, int32_t len) {
 }
 
 int jc_net_connect(const char *host, int port) {
+  jc_security_check_connect(host, port);
   struct addrinfo hints;
   memset(&hints, 0, sizeof hints);
   hints.ai_family = AF_UNSPEC;
@@ -750,6 +751,9 @@ void jc_socket_init_empty(int64_t o) {
 
 static void socket_connect_bytes(jc_socket *s, int32_t family, const unsigned char *bytes,
                                  int32_t port, int32_t scope, int existing_fd) {
+  char hostbuf[128];
+  jc_net_format_bytes(bytes, family == 6 ? 16 : 4, hostbuf, (int32_t)sizeof hostbuf);
+  jc_security_check_connect(hostbuf, port);
   jc_sock fd = existing_fd >= 0 ? (jc_sock)existing_fd : INVALID_SOCKET;
   if (fd == INVALID_SOCKET) {
     int af = family == 4 ? AF_INET : AF_INET6;
@@ -783,6 +787,7 @@ void jc_socket_init_host(int64_t o, int64_t host, int32_t port) {
   if (o == 0 || host == 0) jc_throw_null();
   jc_socket *s = sock_of(o);
   char *h = to_utf8(host);
+  jc_security_check_connect(h, port);
   struct addrinfo hints;
   memset(&hints, 0, sizeof hints);
   hints.ai_family = AF_UNSPEC;
@@ -873,6 +878,7 @@ void jc_socket_init_host_local(int64_t o, int64_t host, int32_t port, int64_t lo
 void jc_socket_init_host_with_existing(int64_t o, int64_t host, int32_t port, int existing) {
   jc_socket *s = sock_of(o);
   char *h = to_utf8(host);
+  jc_security_check_connect(h, port);
   struct addrinfo hints;
   memset(&hints, 0, sizeof hints);
   hints.ai_family = AF_UNSPEC;
@@ -1340,6 +1346,7 @@ static void apply_server_options(jc_serversocket *s) {
 
 static void server_bind_bytes(jc_serversocket *s, int32_t family, const unsigned char *bytes,
                               int32_t port, int32_t backlog) {
+  jc_security_check_listen(port);
   int dual = 0;
   int wildcard = family == 4;
   if (wildcard) {
@@ -1525,6 +1532,18 @@ int64_t jc_serversocket_accept_raw(int64_t o) {
   struct sockaddr_storage addr;
   socklen_t alen = sizeof addr;
   jc_sock fd = accept(s->fd, (struct sockaddr *)&addr, &alen);
+  if (fd != INVALID_SOCKET) {
+    char peer[128];
+    int peer_port = sockaddr_port((struct sockaddr *)&addr);
+    if (addr.ss_family == AF_INET6) {
+      struct sockaddr_in6 *a6 = (struct sockaddr_in6 *)&addr;
+      jc_net_format_bytes((const unsigned char *)&a6->sin6_addr, 16, peer, (int32_t)sizeof peer);
+    } else {
+      struct sockaddr_in *a4 = (struct sockaddr_in *)&addr;
+      jc_net_format_bytes((const unsigned char *)&a4->sin_addr, 4, peer, (int32_t)sizeof peer);
+    }
+    jc_security_check_accept(peer, peer_port);
+  }
   if (fd == INVALID_SOCKET) {
     throw_net("accept failed");
     return 0;
