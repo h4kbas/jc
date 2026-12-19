@@ -305,7 +305,8 @@ enum {
   JC_MA_VTABLE = 2,
   JC_MA_ITABLE = 3,
   JC_MA_CONSTANT_POOL = 4,
-  JC_MA_REFLECTION_CACHE = 5
+  JC_MA_REFLECTION_CACHE = 5,
+  JC_MA_DYNAMIC = 6
 };
 
 typedef struct jc_ma_alloc jc_ma_alloc;
@@ -6089,4 +6090,7 @@ int64_t jc_dyn_trampoline_dispatch(int32_t slot, int64_t a0, int64_t a1, int64_t
 jc_class *jc_classloader_find_loaded_by_name(int64_t loader, const char *name);
 void jc_classloader_record_dynamic(int64_t loader, jc_class *k);
 void jc_classloader_bind_dynamic(jc_class *k, int64_t loader);
+void jc_dynamic_unregister_loader(int64_t loader);
+void *jc_dynamic_default_method(jc_class *k, jc_class *iface,
+                                const char *name, const char *desc);
 #endif
