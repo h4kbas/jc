@@ -1715,8 +1715,28 @@ static void affop_init_common(int64_t o, int64_t xf, int32_t interp, int64_t hin
   op->interp = interp;
   op->hints = hints;
 }
-void jc_img_affineop_init_hints(int64_t o, int64_t xf, int64_t hints) { affop_init_common(o, xf, 1, hints); }
-void jc_img_affineop_init_type(int64_t o, int64_t xf, int32_t type) { affop_init_common(o, xf, type, 0); }
+extern int64_t jc_awt_static_obj(int32_t idx);
+static int32_t affine_interp_from_hints(int64_t hints) {
+  if (!hints) return 1; /* TYPE_NEAREST_NEIGHBOR */
+  void *st = peek8(hints);
+  if (!st) return 1;
+  int64_t map = *(int64_t *)st;
+  if (!map) return 1;
+  int64_t key = jc_awt_static_obj(25); /* RenderingHints.KEY_INTERPOLATION */
+  int64_t val = jc_map_get(map, key);
+  if (!val) return 1;
+  if (val == jc_awt_static_obj(36)) return 1; /* VALUE_INTERPOLATION_NEAREST_NEIGHBOR */
+  if (val == jc_awt_static_obj(35)) return 2; /* VALUE_INTERPOLATION_BILINEAR */
+  if (val == jc_awt_static_obj(37)) return 3; /* VALUE_INTERPOLATION_BICUBIC */
+  return 1;
+}
+void jc_img_affineop_init_hints(int64_t o, int64_t xf, int64_t hints) {
+  affop_init_common(o, xf, affine_interp_from_hints(hints), hints);
+}
+void jc_img_affineop_init_type(int64_t o, int64_t xf, int32_t type) {
+  if (type < 1 || type > 3) throw_cls("java/lang/IllegalArgumentException", "Unknown interpolation type");
+  affop_init_common(o, xf, type, 0);
+}
 int32_t jc_img_affineop_getInterpolationType(int64_t o) { return affop_of(o)->interp; }
 int64_t jc_img_affineop_getTransform(int64_t o) {
   img_affineop *op = affop_of(o);
@@ -1748,7 +1768,7 @@ int64_t jc_img_affineop_getBounds2D_img(int64_t o, int64_t img) {
 }
 static uint32_t sample_img_bilinear(const uint32_t *pix, int32_t w, int32_t h, double sx, double sy, int interp) {
   if (sx < 0 || sy < 0 || sx >= w || sy >= h) return 0;
-  if (interp == 0) {
+  if (interp == 1) {
     int32_t x = (int32_t)floor(sx), y = (int32_t)floor(sy);
     if (x < 0 || y < 0 || x >= w || y >= h) return 0;
     return pix[y * w + x];
@@ -1863,6 +1883,7 @@ int64_t jc_img_rescaleop_getOffsets(int64_t o, int64_t arr) {
 int32_t jc_img_rescaleop_getNumFactors(int64_t o) { return rescale_of(o)->n; }
 int64_t jc_img_rescaleop_getRenderingHints(int64_t o) { return rescale_of(o)->hints; }
 static int32_t clampi(double v) { if (v < 0) return 0; if (v > 255) return 255; return (int32_t)(v + 0.5); }
+static int32_t clamp_trunc(double v) { if (v <= 0) return 0; if (v >= 255) return 255; return (int32_t)v; }
 int64_t jc_img_rescaleop_createCompatibleDestImage(int64_t o, int64_t src, int64_t cm) {
   (void)o; (void)cm;
   int32_t t = jc_awt_image_type(src); if (!t) t = 2;
@@ -1878,10 +1899,10 @@ int64_t jc_img_rescaleop_filter(int64_t o, int64_t src, int64_t dst) {
   for (int32_t i = 0; i < w * h; i++) {
     uint32_t v = sp[i];
     double a = (v >> 24) & 255, r = (v >> 16) & 255, g = (v >> 8) & 255, b = v & 255;
-    if (op->n == 1) { a = a * op->scale[0] + op->off[0]; r = r * op->scale[0] + op->off[0]; g = g * op->scale[0] + op->off[0]; b = b * op->scale[0] + op->off[0]; }
+    if (op->n == 1) { r = r * op->scale[0] + op->off[0]; g = g * op->scale[0] + op->off[0]; b = b * op->scale[0] + op->off[0]; }
     else if (op->n == 3) { r = r * op->scale[0] + op->off[0]; g = g * op->scale[1] + op->off[1]; b = b * op->scale[2] + op->off[2]; }
     else { r = r * op->scale[0] + op->off[0]; g = g * op->scale[1] + op->off[1]; b = b * op->scale[2] + op->off[2]; a = a * op->scale[3] + op->off[3]; }
-    dp[i] = ((uint32_t)clampi(a) << 24) | ((uint32_t)clampi(r) << 16) | ((uint32_t)clampi(g) << 8) | (uint32_t)clampi(b);
+    dp[i] = ((uint32_t)clamp_trunc(a) << 24) | ((uint32_t)clamp_trunc(r) << 16) | ((uint32_t)clamp_trunc(g) << 8) | (uint32_t)clamp_trunc(b);
   }
   return dst;
 }

@@ -1060,7 +1060,7 @@ static int32_t jpeg_decode(const uint8_t *data, int32_t len, jc_img_frame **fram
                   if (s == 0 || k + r >= 64) break;
                   k += r;
                   int32_t v = jpeg_extend(jpeg_br_bits(&br, s), s);
-                  blk[zig[k]] = v * qt[cp->tq][zig[k]];
+                  blk[zig[k]] = v * qt[cp->tq][k];
                   k++;
                 }
                 uint8_t outblk[64];
