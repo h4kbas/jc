@@ -40,10 +40,48 @@ static jc_class **g_dyn_classes;
 static int32_t g_dyn_count;
 static int32_t g_dyn_cap;
 
+/* Bloom filter over every jc_class address.  Instance checks run on every
+   non-null reference; rejecting ordinary objects here avoids the old linear
+   scan over the entire class table (and runtime registry locks). */
+#define JC_CLASS_BLOOM_WORDS 4096
+static uint64_t g_class_bloom[JC_CLASS_BLOOM_WORDS];
+
+static inline uint64_t jc_ptr_mix(uint64_t x) {
+  x ^= x >> 33;
+  x *= 0xff51afd7ed558ccdULL;
+  x ^= x >> 33;
+  x *= 0xc4ceb9fe1a85ec53ULL;
+  x ^= x >> 33;
+  return x;
+}
+
+void jc_class_ptr_register(void *ptr) {
+  if (ptr == NULL) return;
+  uint64_t p = (uint64_t)(uintptr_t)ptr;
+  uint64_t h1 = jc_ptr_mix(p);
+  uint64_t h2 = jc_ptr_mix(p ^ 0x9e3779b97f4a7c15ULL);
+  size_t i1 = (size_t)(h1 & (JC_CLASS_BLOOM_WORDS - 1));
+  size_t i2 = (size_t)(h2 & (JC_CLASS_BLOOM_WORDS - 1));
+  __atomic_fetch_or(&g_class_bloom[i1], 1ULL << ((h1 >> 32) & 63), __ATOMIC_RELEASE);
+  __atomic_fetch_or(&g_class_bloom[i2], 1ULL << ((h2 >> 32) & 63), __ATOMIC_RELEASE);
+}
+
+static inline int32_t jc_class_bloom_maybe(uint64_t p) {
+  uint64_t h1 = jc_ptr_mix(p);
+  uint64_t h2 = jc_ptr_mix(p ^ 0x9e3779b97f4a7c15ULL);
+  size_t i1 = (size_t)(h1 & (JC_CLASS_BLOOM_WORDS - 1));
+  size_t i2 = (size_t)(h2 & (JC_CLASS_BLOOM_WORDS - 1));
+  uint64_t w1 = __atomic_load_n(&g_class_bloom[i1], __ATOMIC_ACQUIRE);
+  uint64_t w2 = __atomic_load_n(&g_class_bloom[i2], __ATOMIC_ACQUIRE);
+  return ((w1 >> ((h1 >> 32) & 63)) & 1) != 0 &&
+         ((w2 >> ((h2 >> 32) & 63)) & 1) != 0;
+}
+
 void jc_register_classes(jc_class **classes, int32_t count) {
   g_classes = classes;
   g_class_count = count;
   for (int32_t i = 0; i < count; i++) {
+    jc_class_ptr_register(classes[i]);
     jc_method_area_register_canonical(classes[i]);
   }
 }
@@ -141,11 +179,13 @@ jc_class *jc_intern_array_class(const char *name) {
     }
     g_dyn_classes[g_dyn_count++] = k;
   }
+  jc_class_ptr_register(k);
   return k;
 }
 
 int32_t jc_is_class_ptr(int64_t p) {
   if (p == 0) return 0;
+  if (!jc_class_bloom_maybe((uint64_t)p)) return 0;
   for (int32_t i = 0; i < g_class_count; i++) {
     if ((int64_t)(intptr_t)g_classes[i] == p) return 1;
   }
@@ -162,6 +202,8 @@ static jc_class *g_string, *g_sb, *g_printstream;
 static jc_class *g_integer, *g_long, *g_short, *g_byte, *g_floatbox, *g_doublebox, *g_boolean, *g_character;
 static jc_class *g_enum;
 static jc_class *g_list_class;
+static jc_class *g_object;
+static jc_class *g_class_class;
 
 static void format_double(char *out, size_t n, double d);
 static void format_float(char *out, size_t n, float f);
@@ -244,6 +286,8 @@ static void bind_builtins(void) {
   g_character = jc_class_for_name("java/lang/Character");
   g_enum = jc_class_for_name("java/lang/Enum");
   g_list_class = jc_class_for_name("java/util/ArrayList");
+  g_object = jc_class_for_name("java/lang/Object");
+  g_class_class = jc_class_for_name("java/lang/Class");
 }
 
 /* ---------------------------------------------------------------- frames */
@@ -1329,7 +1373,7 @@ static void throw_classcast_from(int64_t obj, jc_class *k) {
 static int32_t class_is_assignable(jc_class *sup, jc_class *sub) {
   if (!sup || !sub) return 0;
   if (sup == sub) return 1;
-  if (strcmp(sup->name, "java/lang/Object") == 0) return 1;
+  if (sup == g_object || (g_object == NULL && strcmp(sup->name, "java/lang/Object") == 0)) return 1;
   if (sup->kind == JC_KIND_ARRAY) {
     if (sub->kind != JC_KIND_ARRAY) return 0;
     jc_class *sc = sup->component;
@@ -1360,11 +1404,10 @@ int64_t jc_checkcast(int64_t obj, jc_class *k) {
 }
 
 int32_t jc_instanceof(int64_t obj, jc_class *k) {
-  if (obj == 0) return 0;
-  if (k == NULL) return 0;
+  if (obj == 0 || k == NULL) return 0;
+  if (k == g_object || (g_object == NULL && strcmp(k->name, "java/lang/Object") == 0)) return 1;
   if (jc_is_class_object(obj)) {
-    if (strcmp(k->name, "java/lang/Object") == 0) return 1;
-    jc_class *ck = jc_class_for_name("java/lang/Class");
+    jc_class *ck = g_class_class != NULL ? g_class_class : jc_class_for_name("java/lang/Class");
     if (ck == NULL) return 0;
     for (jc_class *cc = ck; cc; cc = cc->super) {
       if (cc == k || iface_is(cc, k)) return 1;
@@ -1372,14 +1415,14 @@ int32_t jc_instanceof(int64_t obj, jc_class *k) {
     return builtin_implements(ck, k);
   }
   jc_class *c = ((jc_object *)(intptr_t)obj)->klass;
-  if (strcmp(k->name, "java/lang/Object") == 0) return 1;
+  if (c == k) return 1;
   if (k->kind == JC_KIND_ARRAY || c->kind == JC_KIND_ARRAY)
     return class_is_assignable(k, c);
-  for (; c; c = c->super) {
-    if (c == k) return 1;
-    if (iface_is(c, k)) return 1;
+  for (jc_class *cur = c; cur; cur = cur->super) {
+    if (cur == k) return 1;
+    if (iface_is(cur, k)) return 1;
   }
-  return builtin_implements(((jc_object *)(intptr_t)obj)->klass, k);
+  return builtin_implements(c, k);
 }
 
 static int32_t natural_compare(int64_t a, int64_t b);
@@ -5381,7 +5424,8 @@ static jc_class *registered_class_object(int64_t o) {
 }
 
 int32_t jc_is_class_object(int64_t o) {
-  return o != 0 && registered_class_object(o) != NULL;
+  if (o == 0 || !jc_class_bloom_maybe((uint64_t)o)) return 0;
+  return registered_class_object(o) != NULL;
 }
 
 int64_t jc_obj_toString(int64_t o) {

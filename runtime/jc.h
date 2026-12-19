@@ -899,6 +899,8 @@ int32_t jc_class_isInstance(jc_class *k, int64_t o);
 int32_t jc_class_isAssignableFrom(jc_class *k, jc_class *sub);
 int64_t jc_throwable_to_string(int64_t o);
 void jc_register_classes(jc_class **classes, int32_t count);
+void jc_class_ptr_register(void *ptr);
+extern int32_t jc_has_custom_loaders;
 
 /* array utilities */
 int64_t jc_obj_clone(int64_t o);

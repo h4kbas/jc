@@ -5819,6 +5819,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		m.Extern(f.name, f.ret, f.params, false)
 	}
 	m.RawDecl("@jc_safepoint_stop = external global i32")
+	m.RawDecl("@jc_has_custom_loaders = external global i32")
 	declareCompatRuntime(m)
 	declareCryptoRuntime(m)
 	declareSecurityRuntime(m)

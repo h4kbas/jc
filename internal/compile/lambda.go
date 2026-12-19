@@ -219,8 +219,11 @@ func (w *World) EmitLambdaBody(mod *llvm.Module, site *LambdaSite) error {
 			res = "0"
 		}
 	}
+	// callInvoke may terminate the current block and switch l.b (for example
+	// when it emits a loader-constraint slow path), so emit the return on the
+	// live block rather than the stale entry block cached above.
 	if site.SamSig.Return.Kind == classfile.Void {
-		b.RetVoid()
+		l.b.RetVoid()
 		return nil
 	}
 	if isPrimitiveType(site.ImplSig.Return) && !isPrimitiveType(site.SamSig.Return) {
@@ -230,7 +233,7 @@ func (w *World) EmitLambdaBody(mod *llvm.Module, site *LambdaSite) error {
 		}
 		res = boxed
 	} else if !isPrimitiveType(site.ImplSig.Return) && isPrimitiveType(site.SamSig.Return) {
-		res = b.Call("i64", "@jc_unbox", llvm.Arg{Type: "i64", Val: res})
+		res = l.b.Call("i64", "@jc_unbox", llvm.Arg{Type: "i64", Val: res})
 	} else if isPrimitiveType(site.ImplSig.Return) && isPrimitiveType(site.SamSig.Return) &&
 		site.ImplSig.Return.Kind != site.SamSig.Return.Kind {
 		converted, convErr := l.convertPrimitive(site.ImplSig.Return.Kind, site.SamSig.Return.Kind, res)
@@ -239,7 +242,7 @@ func (w *World) EmitLambdaBody(mod *llvm.Module, site *LambdaSite) error {
 		}
 		res = converted
 	}
-	b.Ret("i64", res)
+	l.b.Ret("i64", res)
 	return nil
 }
 
