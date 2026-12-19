@@ -141,37 +141,37 @@ func lowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module, opts
 	entry.Store("i64", prevLoader, loaderSlot)
 	l.loaderP = loaderSlot
 	// Entry safepoint poll so long-running calls observe collector requests.
-	l.b.CallVoid("@jc_safepoint_poll")
+	l.safepointPoll()
 
 	if mi.M.AccessFlags&classfile.AccSynchronized != 0 {
 		mon := l.loadVal(l.localPtr(0))
 		if mi.Static {
-			mon = l.fromPtr(entry.GlobalAddr("%jc_class", classSym(ci.Name)))
+			mon = l.fromPtr(l.b.GlobalAddr("%jc_class", classSym(ci.Name)))
 		}
-		entry.CallVoid("@jc_monitor_enter", llvm.Arg{Type: "i64", Val: mon})
+		l.b.CallVoid("@jc_monitor_enter", llvm.Arg{Type: "i64", Val: mon})
 		l.syncMon = mon
 	}
 
 	if l.hasHandlers || l.w.Traces {
-		f := entry.Call("ptr", "@jc_frame_push")
-		entry.Store("ptr", f, l.frameP)
+		f := l.b.Call("ptr", "@jc_frame_push")
+		l.b.Store("ptr", f, l.frameP)
 		if l.w.Traces {
-			entry.CallVoid("@jc_frame_meta", llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", w.RawID(ci.Name))},
+			l.b.CallVoid("@jc_frame_meta", llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", w.RawID(ci.Name))},
 				llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", w.RawID(m.Name))})
 			if ci.CF.SourceFile != "" {
-				entry.CallVoid("@jc_frame_source", llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", w.RawID(ci.CF.SourceFile))})
+				l.b.CallVoid("@jc_frame_source", llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", w.RawID(ci.CF.SourceFile))})
 			}
 		}
 		if l.hasHandlers {
-			entry.CallVoid("@jc_frame_arm")
-			r := l.callSetjmp(entry, f)
-			failed := entry.Icmp("ne", "i32", r, "0")
-			entry.CondBr(failed, "catch", l.label(0))
+			l.b.CallVoid("@jc_frame_arm")
+			r := l.callSetjmp(l.b, f)
+			failed := l.b.Icmp("ne", "i32", r, "0")
+			l.b.CondBr(failed, "catch", l.label(0))
 		} else {
-			entry.Br(l.label(0))
+			l.b.Br(l.label(0))
 		}
 	} else {
-		entry.Br(l.label(0))
+		l.b.Br(l.label(0))
 	}
 
 	leaders := map[int]bool{0: true}
@@ -304,6 +304,21 @@ func (l *lowerer) label(pc int) string {
 	s := fmt.Sprintf("L%d", pc)
 	l.labels[pc] = s
 	return s
+}
+
+// safepointPoll emits a cheap inline check of the stop flag and only calls the
+// runtime to park when a stop is actually in progress. Loop backedges poll on
+// every iteration, so an unconditional call here dominates tight loops.
+func (l *lowerer) safepointPoll() {
+	stop := l.b.LoadAtomic("i32", "@jc_safepoint_stop", "acquire", "4")
+	need := l.b.Icmp("ne", "i32", stop, "0")
+	base := strings.TrimPrefix(l.fn.Tmp(), "%")
+	slowLbl, contLbl := "sp_slow_"+base, "sp_cont_"+base
+	l.b.CondBr(need, slowLbl, contLbl)
+	slow := l.fn.Block(slowLbl)
+	slow.CallVoid("@jc_safepoint_poll")
+	slow.Br(contLbl)
+	l.b = l.fn.Block(contLbl)
 }
 
 // checkLoaderConstraint validates that a symbolic reference from this class
@@ -789,7 +804,7 @@ func (l *lowerer) emit(in classfile.Instr) error {
 			classfile.OpIfge: "sge", classfile.OpIfgt: "sgt", classfile.OpIfle: "sle"}[op]
 		cond := l.b.Icmp(pred, "i32", a, "0")
 		if in.Off <= in.PC {
-			l.b.CallVoid("@jc_safepoint_poll")
+			l.safepointPoll()
 		}
 		l.b.CondBr(cond, l.label(in.Off), l.label(in.PC+in.Len))
 	case op >= classfile.OpIfIcmpeq && op <= classfile.OpIfIcmple:
@@ -798,7 +813,7 @@ func (l *lowerer) emit(in classfile.Instr) error {
 			classfile.OpIfIcmpge: "sge", classfile.OpIfIcmpgt: "sgt", classfile.OpIfIcmple: "sle"}[op]
 		cond := l.b.Icmp(pred, "i32", a, c)
 		if in.Off <= in.PC {
-			l.b.CallVoid("@jc_safepoint_poll")
+			l.safepointPoll()
 		}
 		l.b.CondBr(cond, l.label(in.Off), l.label(in.PC+in.Len))
 	case op == classfile.OpIfAcmpeq || op == classfile.OpIfAcmpne:
@@ -809,7 +824,7 @@ func (l *lowerer) emit(in classfile.Instr) error {
 		}
 		cond := l.b.Icmp(pred, "i64", a, c)
 		if in.Off <= in.PC {
-			l.b.CallVoid("@jc_safepoint_poll")
+			l.safepointPoll()
 		}
 		l.b.CondBr(cond, l.label(in.Off), l.label(in.PC+in.Len))
 	case op == classfile.OpIfnull || op == classfile.OpIfnonnull:
@@ -820,18 +835,18 @@ func (l *lowerer) emit(in classfile.Instr) error {
 		}
 		cond := l.b.Icmp(pred, "i64", a, "0")
 		if in.Off <= in.PC {
-			l.b.CallVoid("@jc_safepoint_poll")
+			l.safepointPoll()
 		}
 		l.b.CondBr(cond, l.label(in.Off), l.label(in.PC+in.Len))
 	case op == classfile.OpGoto || op == classfile.OpGotoW:
 		if in.Off <= in.PC {
-			l.b.CallVoid("@jc_safepoint_poll")
+			l.safepointPoll()
 		}
 		l.b.Br(l.label(in.Off))
 	case op == classfile.OpJsr || op == classfile.OpJsrW:
 		l.push(after, fmt.Sprint(int64(in.PC+in.Len)))
 		if in.Off <= in.PC {
-			l.b.CallVoid("@jc_safepoint_poll")
+			l.safepointPoll()
 		}
 		l.b.Br(l.label(in.Off))
 	case op == classfile.OpRet:
@@ -842,7 +857,7 @@ func (l *lowerer) emit(in classfile.Instr) error {
 		}
 		if len(returns) == 1 {
 			if returns[0] <= in.PC {
-				l.b.CallVoid("@jc_safepoint_poll")
+				l.safepointPoll()
 			}
 			l.b.Br(l.label(returns[0]))
 			break
@@ -855,7 +870,7 @@ func (l *lowerer) emit(in classfile.Instr) error {
 		}
 		sb.WriteString("\n  ]")
 		if returns[0] <= in.PC {
-			l.b.CallVoid("@jc_safepoint_poll")
+			l.safepointPoll()
 		}
 		l.b.RawTerm(sb.String())
 		bb := l.fn.Block(badLbl)
@@ -878,7 +893,7 @@ func (l *lowerer) emit(in classfile.Instr) error {
 			lp = true
 		}
 		if lp {
-			l.b.CallVoid("@jc_safepoint_poll")
+			l.safepointPoll()
 		}
 		l.b.RawTerm(sb.String())
 	case op == classfile.OpLookupswitch:
@@ -896,7 +911,7 @@ func (l *lowerer) emit(in classfile.Instr) error {
 			}
 		}
 		if lp {
-			l.b.CallVoid("@jc_safepoint_poll")
+			l.safepointPoll()
 		}
 		l.b.RawTerm(sb.String())
 

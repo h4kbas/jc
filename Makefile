@@ -3,7 +3,7 @@ JC := ./build/jc
 LLVM_PREFIX ?= $(shell ls -d /opt/homebrew/opt/llvm* 2>/dev/null | tail -1)
 export PATH := $(LLVM_PREFIX)/bin:$(PATH)
 
-.PHONY: build runtime install test fmt fmt-check vet clean examples verify tier2 tier3 bench fuzz diff-fuzz conformance conformance-jck module-parity
+.PHONY: build runtime install test fmt fmt-check vet clean examples verify tier2 tier3 bench bench-jbox2d fuzz diff-fuzz conformance conformance-jck module-parity
 
 PREFIX ?= /usr/local
 
@@ -46,6 +46,9 @@ module-parity: build
 	go test ./internal/compile -run '^TestJDKModuleMap' -count=1 -v
 
 bench: build
+	$(GO) run ./cmd/jcbench -jc $(JC) -baseline benchmarks/baseline.json -out build/bench
+
+bench-jbox2d: build
 	./scripts/bench.sh
 
 fuzz:
