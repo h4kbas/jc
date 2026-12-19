@@ -1,0 +1,661 @@
+{
+  "jdk": "21",
+  "description": "Checklist and CI coverage for every JDK 21 module (java.base through jdk.zipfs).",
+  "modules": [
+    {
+      "name": "java.base",
+      "status": "native",
+      "app": "testdata/modules/java.base/Main.java",
+      "tests": [
+        "TestModuleParity",
+        "TestCorpus",
+        "TestModuleSystem",
+        "TestCompatSurface"
+      ],
+      "notes": "Core language, I/O, collections, concurrency, networking, crypto, XML dispatch; broad native subset."
+    },
+    {
+      "name": "java.compiler",
+      "status": "native",
+      "app": "testdata/modules/java.compiler/Main.java",
+      "tests": [
+        "TestModuleParity",
+        "TestCorpus"
+      ],
+      "notes": "Host-backed javax.tools compiler, file manager, diagnostics and annotation processing."
+    },
+    {
+      "name": "java.datatransfer",
+      "status": "partial",
+      "app": "testdata/modules/java.datatransfer/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "Clipboard data flavors/transferables; no native AWT clipboard."
+    },
+    {
+      "name": "java.desktop",
+      "status": "partial",
+      "app": "testdata/modules/java.desktop/Main.java",
+      "tests": [
+        "TestModuleParity",
+        "TestCorpus"
+      ],
+      "notes": "Beans, accessibility and desktop APIs; AWT/Swing/JavaFX are not native."
+    },
+    {
+      "name": "java.instrument",
+      "status": "missing",
+      "app": "testdata/modules/java.instrument/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "Agent instrumentation API is declared only; no native javaagent support."
+    },
+    {
+      "name": "java.logging",
+      "status": "native",
+      "app": "testdata/modules/java.logging/Main.java",
+      "tests": [
+        "TestModuleParity",
+        "TestCorpus"
+      ],
+      "notes": "Logger hierarchy, handlers, formatters and LogManager."
+    },
+    {
+      "name": "java.management",
+      "status": "partial",
+      "app": "testdata/modules/java.management/Main.java",
+      "tests": [
+        "TestModuleParity",
+        "TestManagementRemote",
+        "TestManagementHooks"
+      ],
+      "notes": "Platform MXBeans, MBeanServer and notifications."
+    },
+    {
+      "name": "java.management.rmi",
+      "status": "missing",
+      "app": "testdata/modules/java.management.rmi/Main.java",
+      "tests": [
+        "TestModuleParity",
+        "TestManagementRemote"
+      ],
+      "notes": "In-process JMX remote connector subset; no RMI transport."
+    },
+    {
+      "name": "java.naming",
+      "status": "missing",
+      "app": "testdata/modules/java.naming/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "JNDI lookup and providers are not implemented natively."
+    },
+    {
+      "name": "java.net.http",
+      "status": "missing",
+      "app": "testdata/modules/java.net.http/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "HTTP/1.1 client lives in java.net.URLConnection; java.net.http is absent."
+    },
+    {
+      "name": "java.prefs",
+      "status": "native",
+      "app": "testdata/modules/java.prefs/Main.java",
+      "tests": [
+        "TestModuleParity",
+        "TestCorpus"
+      ],
+      "notes": "Preferences tree with XML backing, listeners and export/import."
+    },
+    {
+      "name": "java.rmi",
+      "status": "missing",
+      "app": "testdata/modules/java.rmi/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "RMI registry/transport is not implemented natively."
+    },
+    {
+      "name": "java.scripting",
+      "status": "missing",
+      "app": "testdata/modules/java.scripting/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "ScriptEngineManager and script engines are not implemented natively."
+    },
+    {
+      "name": "java.se",
+      "status": "meta",
+      "app": "testdata/modules/java.se/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "Aggregator module with no packages of its own."
+    },
+    {
+      "name": "java.security.jgss",
+      "status": "partial",
+      "app": "testdata/modules/java.security.jgss/Main.java",
+      "tests": [
+        "TestModuleParity",
+        "TestCorpus"
+      ],
+      "notes": "GSS/Kerberos scaffolding; no token exchange or message wrapping."
+    },
+    {
+      "name": "java.security.sasl",
+      "status": "partial",
+      "app": "testdata/modules/java.security.sasl/Main.java",
+      "tests": [
+        "TestModuleParity",
+        "TestCorpus"
+      ],
+      "notes": "PLAIN/CRAM-MD5/ANONYMOUS/EXTERNAL SASL mechanisms."
+    },
+    {
+      "name": "java.smartcardio",
+      "status": "missing",
+      "app": "testdata/modules/java.smartcardio/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "Smart-card API is not implemented natively."
+    },
+    {
+      "name": "java.sql",
+      "status": "native",
+      "app": "testdata/modules/java.sql/Main.java",
+      "tests": [
+        "TestModuleParity",
+        "TestJDBC",
+        "TestJDBCSQLite"
+      ],
+      "notes": "DriverManager/JDBC core plus JNI-backed SQLite verification."
+    },
+    {
+      "name": "java.sql.rowset",
+      "status": "missing",
+      "app": "testdata/modules/java.sql.rowset/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "CachedRowSet and rowset providers are not implemented natively."
+    },
+    {
+      "name": "java.transaction.xa",
+      "status": "partial",
+      "app": "testdata/modules/java.transaction.xa/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "XA exception types; no transaction manager."
+    },
+    {
+      "name": "java.xml",
+      "status": "native",
+      "app": "testdata/modules/java.xml/Main.java",
+      "tests": [
+        "TestModuleParity",
+        "TestCorpus"
+      ],
+      "notes": "DOM/SAX/StAX/XPath/XSLT/schema subset over runtime/jc_xml.c."
+    },
+    {
+      "name": "java.xml.crypto",
+      "status": "native",
+      "app": "testdata/modules/java.xml.crypto/Main.java",
+      "tests": [
+        "TestModuleParity",
+        "TestCorpus"
+      ],
+      "notes": "DOM XMLSignature HMAC/SHA subset."
+    },
+    {
+      "name": "jdk.accessibility",
+      "status": "partial",
+      "app": "testdata/modules/jdk.accessibility/Main.java",
+      "tests": [
+        "TestModuleParity",
+        "TestCorpus"
+      ],
+      "notes": "Accessibility utility classes are optional; javafx/AWT bridges absent."
+    },
+    {
+      "name": "jdk.attach",
+      "status": "missing",
+      "app": "testdata/modules/jdk.attach/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "Attach API is declared only; no native attach provider."
+    },
+    {
+      "name": "jdk.charsets",
+      "status": "native",
+      "app": "testdata/modules/jdk.charsets/Main.java",
+      "tests": [
+        "TestModuleParity",
+        "TestCorpus"
+      ],
+      "notes": "Extended JDK charsets (GBK, Big5, Shift_JIS, windows-*, ISO-8859-*)."
+    },
+    {
+      "name": "jdk.compiler",
+      "status": "native",
+      "app": "testdata/modules/jdk.compiler/Main.java",
+      "tests": [
+        "TestModuleParity",
+        "TestCorpus"
+      ],
+      "notes": "Host javac/JavacTask surface; no in-process javac compiler."
+    },
+    {
+      "name": "jdk.crypto.cryptoki",
+      "status": "missing",
+      "app": "testdata/modules/jdk.crypto.cryptoki/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "PKCS#11 provider is not implemented; BearSSL and embedded provider API cover crypto."
+    },
+    {
+      "name": "jdk.crypto.ec",
+      "status": "partial",
+      "app": "testdata/modules/jdk.crypto.ec/Main.java",
+      "tests": [
+        "TestModuleParity",
+        "TestCorpus"
+      ],
+      "notes": "SunEC-provider EC keys/signatures through the native crypto runtime."
+    },
+    {
+      "name": "jdk.dynalink",
+      "status": "missing",
+      "app": "testdata/modules/jdk.dynalink/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "Dynalink invokedynamic runtime is not implemented natively."
+    },
+    {
+      "name": "jdk.editpad",
+      "status": "meta",
+      "app": "testdata/modules/jdk.editpad/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "JDK tooling module with no public API packages."
+    },
+    {
+      "name": "jdk.hotspot.agent",
+      "status": "missing",
+      "app": "testdata/modules/jdk.hotspot.agent/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "Serviceability agent is not implemented natively."
+    },
+    {
+      "name": "jdk.httpserver",
+      "status": "missing",
+      "app": "testdata/modules/jdk.httpserver/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "com.sun.net.httpserver is not implemented natively."
+    },
+    {
+      "name": "jdk.incubator.vector",
+      "status": "missing",
+      "app": "testdata/modules/jdk.incubator.vector/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "Vector API incubator module is not implemented natively.",
+      "javacArgs": [
+        "--add-modules",
+        "jdk.incubator.vector"
+      ]
+    },
+    {
+      "name": "jdk.internal.ed",
+      "status": "meta",
+      "app": "testdata/modules/jdk.internal.ed/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "Internal editor module with no public API packages."
+    },
+    {
+      "name": "jdk.internal.jvmstat",
+      "status": "missing",
+      "app": "testdata/modules/jdk.internal.jvmstat/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "jvmstat performance counters are not implemented natively."
+    },
+    {
+      "name": "jdk.internal.le",
+      "status": "missing",
+      "app": "testdata/modules/jdk.internal.le/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "Internal jline terminal library is not implemented natively."
+    },
+    {
+      "name": "jdk.internal.opt",
+      "status": "meta",
+      "app": "testdata/modules/jdk.internal.opt/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "Internal option parser module with no public API packages."
+    },
+    {
+      "name": "jdk.internal.vm.ci",
+      "status": "missing",
+      "app": "testdata/modules/jdk.internal.vm.ci/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "JVM compiler interface is not implemented natively."
+    },
+    {
+      "name": "jdk.internal.vm.compiler",
+      "status": "meta",
+      "app": "testdata/modules/jdk.internal.vm.compiler/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "Internal compiler module with no public API packages."
+    },
+    {
+      "name": "jdk.internal.vm.compiler.management",
+      "status": "meta",
+      "app": "testdata/modules/jdk.internal.vm.compiler.management/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "Internal compiler management module with no public API packages."
+    },
+    {
+      "name": "jdk.jartool",
+      "status": "missing",
+      "app": "testdata/modules/jdk.jartool/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "jar/jarsigner tool and jdk.security.jarsigner are not implemented natively."
+    },
+    {
+      "name": "jdk.javadoc",
+      "status": "partial",
+      "app": "testdata/modules/jdk.javadoc/Main.java",
+      "tests": [
+        "TestModuleParity",
+        "TestCorpus"
+      ],
+      "notes": "Doclet API and javadoc execution are not implemented natively."
+    },
+    {
+      "name": "jdk.jcmd",
+      "status": "meta",
+      "app": "testdata/modules/jdk.jcmd/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "JDK diagnostic tools are not part of the native runtime."
+    },
+    {
+      "name": "jdk.jconsole",
+      "status": "missing",
+      "app": "testdata/modules/jdk.jconsole/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "JConsole API is not implemented natively."
+    },
+    {
+      "name": "jdk.jdeps",
+      "status": "meta",
+      "app": "testdata/modules/jdk.jdeps/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "javap/jdeps/jdeprscan tools are not part of the native runtime."
+    },
+    {
+      "name": "jdk.jdi",
+      "status": "missing",
+      "app": "testdata/modules/jdk.jdi/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "Java Debug Interface is not implemented natively."
+    },
+    {
+      "name": "jdk.jdwp.agent",
+      "status": "meta",
+      "app": "testdata/modules/jdk.jdwp.agent/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "JDWP agent module with no public API packages."
+    },
+    {
+      "name": "jdk.jfr",
+      "status": "missing",
+      "app": "testdata/modules/jdk.jfr/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "Java Flight Recorder is not implemented natively."
+    },
+    {
+      "name": "jdk.jlink",
+      "status": "meta",
+      "app": "testdata/modules/jdk.jlink/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "jlink/jmod tools are not part of the native runtime."
+    },
+    {
+      "name": "jdk.jpackage",
+      "status": "meta",
+      "app": "testdata/modules/jdk.jpackage/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "jpackage tool is not part of the native runtime."
+    },
+    {
+      "name": "jdk.jshell",
+      "status": "missing",
+      "app": "testdata/modules/jdk.jshell/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "JShell API is not implemented natively."
+    },
+    {
+      "name": "jdk.jsobject",
+      "status": "missing",
+      "app": "testdata/modules/jdk.jsobject/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "JavaScript JSObject bridge is not implemented natively."
+    },
+    {
+      "name": "jdk.jstatd",
+      "status": "meta",
+      "app": "testdata/modules/jdk.jstatd/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "jstatd tool module has no public API packages."
+    },
+    {
+      "name": "jdk.localedata",
+      "status": "native",
+      "app": "testdata/modules/jdk.localedata/Main.java",
+      "tests": [
+        "TestModuleParity",
+        "TestCorpus"
+      ],
+      "notes": "Bundled CLDR locale data used by collation, text and time."
+    },
+    {
+      "name": "jdk.management",
+      "status": "partial",
+      "app": "testdata/modules/jdk.management/Main.java",
+      "tests": [
+        "TestModuleParity",
+        "TestManagementHooks"
+      ],
+      "notes": "com.sun.management MXBean extensions."
+    },
+    {
+      "name": "jdk.management.agent",
+      "status": "partial",
+      "app": "testdata/modules/jdk.management.agent/Main.java",
+      "tests": [
+        "TestModuleParity",
+        "TestManagementAgent"
+      ],
+      "notes": "Management agent entry points verified by TestManagementAgent."
+    },
+    {
+      "name": "jdk.management.jfr",
+      "status": "missing",
+      "app": "testdata/modules/jdk.management.jfr/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "JFR MXBean is not implemented natively."
+    },
+    {
+      "name": "jdk.naming.dns",
+      "status": "missing",
+      "app": "testdata/modules/jdk.naming.dns/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "DNS JNDI provider is only packaged for jc bundle."
+    },
+    {
+      "name": "jdk.naming.rmi",
+      "status": "missing",
+      "app": "testdata/modules/jdk.naming.rmi/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "RMI JNDI provider is not implemented natively."
+    },
+    {
+      "name": "jdk.net",
+      "status": "partial",
+      "app": "testdata/modules/jdk.net/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "Extended socket options are only partly mapped."
+    },
+    {
+      "name": "jdk.nio.mapmode",
+      "status": "partial",
+      "app": "testdata/modules/jdk.nio.mapmode/Main.java",
+      "tests": [
+        "TestModuleParity",
+        "TestCorpus"
+      ],
+      "notes": "ExtendedMapMode enum surface; native mmap uses standard MapMode."
+    },
+    {
+      "name": "jdk.random",
+      "status": "missing",
+      "app": "testdata/modules/jdk.random/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "JDK random generator provider algorithms are not implemented natively."
+    },
+    {
+      "name": "jdk.sctp",
+      "status": "missing",
+      "app": "testdata/modules/jdk.sctp/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "SCTP channels are not implemented natively."
+    },
+    {
+      "name": "jdk.security.auth",
+      "status": "partial",
+      "app": "testdata/modules/jdk.security.auth/Main.java",
+      "tests": [
+        "TestModuleParity",
+        "TestCorpus"
+      ],
+      "notes": "JAAS login modules and principals subset."
+    },
+    {
+      "name": "jdk.security.jgss",
+      "status": "partial",
+      "app": "testdata/modules/jdk.security.jgss/Main.java",
+      "tests": [
+        "TestModuleParity",
+        "TestCorpus"
+      ],
+      "notes": "GSSUtil/JAAS-GSS bridge is not fully implemented natively."
+    },
+    {
+      "name": "jdk.unsupported",
+      "status": "native",
+      "app": "testdata/modules/jdk.unsupported/Main.java",
+      "tests": [
+        "TestModuleParity",
+        "TestInternalUnsafe",
+        "TestCorpus"
+      ],
+      "notes": "sun.misc.Unsafe, sun.reflect and com.sun.nio.file hooks."
+    },
+    {
+      "name": "jdk.unsupported.desktop",
+      "status": "meta",
+      "app": "testdata/modules/jdk.unsupported.desktop/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "Swing interop provider is not implemented natively."
+    },
+    {
+      "name": "jdk.xml.dom",
+      "status": "missing",
+      "app": "testdata/modules/jdk.xml.dom/Main.java",
+      "tests": [
+        "TestModuleParity"
+      ],
+      "notes": "HTML/CSS DOM extension interfaces are not implemented natively."
+    },
+    {
+      "name": "jdk.zipfs",
+      "status": "native",
+      "app": "testdata/modules/jdk.zipfs/Main.java",
+      "tests": [
+        "TestModuleParity",
+        "TestCorpus"
+      ],
+      "notes": "jdk.zipfs jar: filesystem provider."
+    }
+  ]
+}

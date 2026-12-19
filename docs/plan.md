@@ -404,4 +404,4 @@ board; todo/backlog columns):
   optimization, escape analysis, TLAB, LTO/PGO, inline caches/bounds-check
   elimination, perf CI against HotSpot; deterministic builds, symbolization,
   crash dumps, thread/heap dumps, differential fuzzing, JCK + public
-  compatibility suite, full module parity tracker.
+  compatibility suite, full module parity tracker ([module-parity.md](module-parity.md)).

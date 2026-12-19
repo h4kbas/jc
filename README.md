@@ -668,5 +668,9 @@ runs the bundled runtime. Tests skip when `javac`, `java`, `jlink` or `llc` are
 missing. `.github/workflows/ci.yml` runs the same on Linux and macOS and a
 separate matrix runs `TestCorpus` for all 11 target triples, publishing the
 cross-built runtime archive and corpus binaries as artifacts.
+JDK module coverage is tracked in [docs/module-parity.md](docs/module-parity.md)
+and `testdata/module-parity.json`; `TestModuleParity` runs the per-module apps
+and the `module-parity` CI job enforces the checklist.
+
 The repository is MIT licensed. `make install` installs `jc`, `libjc.a` and the
 runtime headers under `PREFIX` (default `/usr/local`).
