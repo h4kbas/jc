@@ -56,6 +56,18 @@ jobs:
         # ID is requested; newer dyld aborts such test binaries before main.
         run: go test ./... -count=1 -timeout 30m -ldflags="-B gobuildid"
 
+      - name: native GUI peers (linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y xvfb
+          JC_NATIVE_GUI_TEST=1 xvfb-run -a -s "-screen 0 1280x1024x24" go test ./internal/e2e -run '^TestNativeGUI' -count=1 -timeout 10m
+
+      - name: native GUI peers (macos)
+        if: runner.os == 'macOS'
+        env:
+          JC_NATIVE_GUI_TEST: "1"
+        run: go test ./internal/e2e -run '^TestNativeGUI' -count=1 -timeout 10m -ldflags="-B gobuildid"
+
   module-parity:
     name: JDK module parity
     runs-on: ubuntu-latest

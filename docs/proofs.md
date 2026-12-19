@@ -3078,10 +3078,14 @@ against HotSpot where applicable:
   HTTPS/TLS, Netty-style nonblocking NIO echo, and Tomcat-style servlet
   request/response dispatch.
 
-The gate proves the documented T4 portable subset. It does not claim native
-window-system peers, OpenJFX Glass native libraries, or full external
-Netty/Tomcat JAR stacks; those remain documented gaps handled by `jc bundle`
-when a full JVM is required.
+The fast gate proves the portable subset. Native display verification is provided
+by `TestNativeGUISwingPeers` and `TestNativeGUIJavaFXPeers` (opt-in with
+`JC_NATIVE_GUI_TEST=1` on a host with X11/XWayland or AppKit): they open real
+Swing/JavaFX windows, check native screen/font metrics, capture the window with
+`java.awt.Robot`, and deliver a native mouse click to Swing. CI runs them under
+Xvfb on Linux and on the macOS runner. jc still does not load OpenJFX's own
+native Glass libraries or full external Netty/Tomcat JAR stacks; those remain
+handled by `jc bundle` when a full JVM is required.
 
 ## JNI bridge (W7)
 

@@ -4,6 +4,7 @@
  * approach: deterministic in-process behavior backed by the AWT pixel
  * buffers and platform font rasterizer. */
 #include "jc.h"
+#include "jc_gui.h"
 #include "jc_font.h"
 
 #include <math.h>
@@ -1167,8 +1168,8 @@ typedef struct fx_event {
   int64_t source, target, event_type;
   int32_t consumed;
   double x, y;
-  int32_t click_count, primary, shift, ctrl, alt, button;
-  int64_t code, text;
+  int32_t click_count, primary, shift, ctrl, alt;
+  int64_t button, code, text;
 } fx_event;
 static fx_event *fx_event_of(int64_t o) { return (fx_event *)state8(o, sizeof(fx_event)); }
 void jc_fx_event_type_init(int64_t o, int64_t name) {
@@ -1197,6 +1198,9 @@ int64_t jc_fx_event_get_o(int64_t o, int32_t op) {
   if (op == 101 || op == 150) return e->source;
   if (op == 102 || op == 151) return e->target;
   if (op == 103 || op == 149) return e->event_type;
+  if (op == 3) return e->button;
+  if (op == 4) return e->code;
+  if (op == 5) return e->text;
   return 0;
 }
 int32_t jc_fx_event_get_b(int64_t o, int32_t which) {
@@ -2412,7 +2416,14 @@ typedef struct fx_win {
   int64_t scene, title, owner, modality, style, on_shown, on_hidden, on_close;
   double x, y, w, h, minw, minh, maxw, maxh;
   int32_t showing, resizable, fullscreen, maximized, iconified, always_top;
+  int32_t native_win, native_dirty;
+  int64_t native_last_render;
 } fx_win;
+static void fx_native_window_sync(int64_t o);
+static void fx_native_window_hide(int64_t o);
+static void fx_native_window_destroy(int64_t o);
+static void fx_native_present(int64_t o);
+static void fx_native_mark_dirty(int64_t o);
 static fx_win *fx_win_of(int64_t o) { return (fx_win *)state8(o, sizeof(fx_win)); }
 void jc_fx_stage_init(int64_t o) {
   fx_win *w = fx_win_of(o);
@@ -2435,8 +2446,15 @@ int64_t jc_fx_stage_get_o(int64_t o, int32_t op) {
 void jc_fx_stage_set_o(int64_t o, int64_t v, int32_t op) {
   fx_win *w = fx_win_of(o);
   switch (op) {
-    case 1: w->scene = v; if (v) fx_scene_of(v)->window = o; break;
-    case 2: w->title = v; break; case 10: w->on_shown = v; break;
+    case 1: w->scene = v; if (v) fx_scene_of(v)->window = o; w->native_dirty = 1; break;
+    case 2:
+      w->title = v;
+      if (w->native_win) {
+        char *t = v ? U(v) : NULL;
+        jc_gui_window_set_title(w->native_win, t ? t : "");
+      }
+      break;
+    case 10: w->on_shown = v; break;
     case 11: w->on_hidden = v; break; case 12: w->on_close = v; break;
     case 13: w->owner = v; break; case 14: w->modality = v; break; case 15: w->style = v; break;
   }
@@ -2450,6 +2468,15 @@ void jc_fx_stage_set_d(int64_t o, int64_t raw, int32_t op) {
   fx_win *w = fx_win_of(o); double v = bits_d(raw);
   if (op == 1) w->x = v; else if (op == 2) w->y = v; else if (op == 3) w->w = v; else if (op == 4) w->h = v;
   else if (op == 25) w->minw = v; else if (op == 26) w->minh = v; else if (op == 27) w->maxw = v; else if (op == 28) w->maxh = v;
+  if (w->native_win) {
+    if (op == 1 || op == 2) jc_gui_window_move(w->native_win, (int)w->x, (int)w->y);
+    if (op == 3 || op == 4) jc_gui_window_resize(w->native_win, (int)w->w, (int)w->h);
+    w->native_dirty = 1;
+  }
+  if ((op == 3 || op == 4) && w->scene) {
+    fx_scene *sc = fx_scene_of(w->scene);
+    if (op == 3) sc->w = v; else sc->h = v;
+  }
 }
 int32_t jc_fx_stage_get_b(int64_t o, int32_t op) {
   fx_win *w = fx_win_of(o);
@@ -2466,6 +2493,7 @@ void jc_fx_stage_set_b(int64_t o, int32_t v, int32_t op) {
   if (op == 20) w->resizable = v; else if (op == 21) w->fullscreen = v;
   else if (op == 22) w->maximized = v; else if (op == 23) w->iconified = v;
   else if (op == 24) w->always_top = v;
+  if (w->native_win) w->native_dirty = 1;
 }
 static int64_t fx_make_window_event(int64_t stage, int32_t type_idx) {
   int64_t ev = new_obj("javafx/event/Event");
@@ -2483,6 +2511,8 @@ void jc_fx_stage_show(int64_t o) {
     if (s->h <= 0 && w->h > 0) s->h = w->h;
     if (s->root) fx_layout_node(s->root, s->w, s->h);
   }
+  fx_native_window_sync(o);
+  fx_native_present(o);
   if (w->on_shown) {
     int64_t ev = fx_make_window_event(o, 167);
     fx_invoke_handler(w->on_shown, ev);
@@ -2492,6 +2522,7 @@ void jc_fx_stage_show_and_wait(int64_t o) { jc_fx_stage_show(o); }
 void jc_fx_stage_hide(int64_t o) {
   fx_win *w = fx_win_of(o);
   w->showing = 0;
+  fx_native_window_hide(o);
   if (w->on_hidden) {
     int64_t ev = fx_make_window_event(o, 169);
     fx_invoke_handler(w->on_hidden, ev);
@@ -2512,7 +2543,10 @@ void jc_fx_stage_size_to_scene(int64_t o) {
 }
 void jc_fx_stage_center(int64_t o) {
   fx_win *w = fx_win_of(o);
-  w->x = (1920 - w->w) / 2; w->y = (1080 - w->h) / 2;
+  int sw = 1920, sh = 1080;
+  if (jc_gui_available()) jc_gui_screen_size(&sw, &sh);
+  w->x = (sw - w->w) / 2; w->y = (sh - w->h) / 2;
+  if (w->native_win) jc_gui_window_move(w->native_win, (int)w->x, (int)w->y);
 }
 
 typedef struct fx_screen { int64_t bounds, visual; } fx_screen;
@@ -2521,8 +2555,10 @@ int64_t jc_fx_screen_primary(void) {
   if (!g_fx_primary_screen) {
     g_fx_primary_screen = new_obj("javafx/stage/Screen");
     fx_screen *s = (fx_screen *)state8(g_fx_primary_screen, sizeof(fx_screen));
+    int sw = 1920, sh = 1080;
+    if (jc_gui_available()) jc_gui_screen_size(&sw, &sh);
     int64_t b = new_obj("javafx/geometry/Rectangle2D");
-    jc_fx_rect_init(b, 0, 0, d_bits(1920), d_bits(1080));
+    jc_fx_rect_init(b, 0, 0, d_bits((double)sw), d_bits((double)sh));
     s->bounds = b; s->visual = b;
   }
   return g_fx_primary_screen;
@@ -2535,14 +2571,290 @@ int64_t jc_fx_screen_all(void) {
   return g_fx_screen_list;
 }
 int64_t jc_fx_screen_bounds(int64_t o, int32_t which) {
-  (void)o;
+  (void)o; (void)which;
+  int sw = 1920, sh = 1080;
+  if (jc_gui_available()) jc_gui_screen_size(&sw, &sh);
   int64_t b = new_obj("javafx/geometry/Rectangle2D");
-  jc_fx_rect_init(b, 0, 0, d_bits(1920), d_bits(1080));
-  (void)which;
+  jc_fx_rect_init(b, 0, 0, d_bits((double)sw), d_bits((double)sh));
   return b;
 }
 int64_t jc_fx_screen_scale(int64_t o) { (void)o; return d_bits(1.0); }
-int64_t jc_fx_screen_dpi(int64_t o) { (void)o; return d_bits(96.0); }
+int64_t jc_fx_screen_dpi(int64_t o) {
+  (void)o;
+  int dpi = jc_gui_available() ? jc_gui_screen_dpi() : 0;
+  return d_bits(dpi > 0 ? (double)dpi : 96.0);
+}
+
+/* ------------------------------------------ native Glass peer backend */
+static int64_t g_fx_native_windows[JC_GUI_MAX_WINDOWS + 1];
+static int g_fx_gui_inited, g_fx_gui_ok;
+
+static int fx_gui_active(void) {
+  if (g_fx_gui_inited) return g_fx_gui_ok;
+  g_fx_gui_inited = 1;
+  if (jc_gui_available() && jc_gui_init()) {
+    g_fx_gui_ok = 1;
+    atexit(jc_gui_shutdown);
+  }
+  return g_fx_gui_ok;
+}
+
+static void fx_native_mark_dirty(int64_t o) {
+  if (!o) return;
+  fx_win *w = fx_win_of(o);
+  w->native_dirty = 1;
+}
+
+static void fx_native_window_hide(int64_t o) {
+  if (!o) return;
+  fx_win *w = fx_win_of(o);
+  if (w->native_win) jc_gui_window_show(w->native_win, 0);
+  w->native_dirty = 0;
+}
+
+static void fx_native_window_destroy(int64_t o) {
+  if (!o) return;
+  fx_win *w = fx_win_of(o);
+  if (w->native_win > 0) {
+    if (w->native_win <= JC_GUI_MAX_WINDOWS) g_fx_native_windows[w->native_win] = 0;
+    jc_gui_window_destroy(w->native_win);
+    w->native_win = 0;
+  }
+  w->native_dirty = 0;
+}
+
+static void fx_native_window_sync(int64_t o) {
+  if (!fx_gui_active()) return;
+  fx_win *w = fx_win_of(o);
+  if (!w->native_win) {
+    char *title = w->title ? U(w->title) : NULL;
+    int width = (int)(w->w > 0 ? w->w : 300);
+    int height = (int)(w->h > 0 ? w->h : 200);
+    if (w->scene) {
+      fx_scene *sc = fx_scene_of(w->scene);
+      if (sc->w > 0) width = (int)sc->w;
+      if (sc->h > 0) height = (int)sc->h;
+      w->w = width; w->h = height;
+    }
+    int x = w->x != 0 ? (int)w->x : -1;
+    int y = w->y != 0 ? (int)w->y : -1;
+    if (x < 0 || y < 0) {
+      int sw = 0, sh = 0;
+      if (jc_gui_screen_size(&sw, &sh) && sw > 0) { x = (sw - width) / 2; y = (sh - height) / 2; }
+      else { x = 0; y = 0; }
+    }
+    w->native_win = jc_gui_window_create(title ? title : "JavaFX", x, y, width, height,
+                                         w->resizable ? 1 : 0, 0);
+    if (w->native_win > 0 && w->native_win <= JC_GUI_MAX_WINDOWS)
+      g_fx_native_windows[w->native_win] = o;
+  }
+  if (w->native_win) {
+    int width = (int)(w->w > 0 ? w->w : 300);
+    int height = (int)(w->h > 0 ? w->h : 200);
+    jc_gui_window_move(w->native_win, (int)w->x, (int)w->y);
+    jc_gui_window_resize(w->native_win, width, height);
+    jc_gui_window_show(w->native_win, 1);
+    w->native_dirty = 1;
+  }
+}
+
+static void fx_native_present(int64_t o) {
+  if (!o || !fx_gui_active()) return;
+  fx_win *w = fx_win_of(o);
+  if (!w->native_win || !w->scene) return;
+  fx_scene *s = fx_scene_of(w->scene);
+  int32_t width = (int32_t)(s->w > 0 ? s->w : (w->w > 0 ? w->w : 300));
+  int32_t height = (int32_t)(s->h > 0 ? s->h : (w->h > 0 ? w->h : 200));
+  if (width <= 0) width = 1;
+  if (height <= 0) height = 1;
+  if (w->w <= 0) w->w = width;
+  if (w->h <= 0) w->h = height;
+  if (s->w <= 0) s->w = width;
+  if (s->h <= 0) s->h = height;
+  uint32_t *pix = (uint32_t *)GC_MALLOC_ATOMIC(sizeof(uint32_t) * (size_t)width * (size_t)height);
+  if (!pix) return;
+  uint32_t bg = fx_paint_argb(s->fill);
+  for (int32_t i = 0; i < width * height; i++) pix[i] = bg;
+  if (s->root) {
+    fx_layout_node(s->root, width, height);
+    fx_render_node(s->root, pix, width, height, 0, 0, 1.0);
+  }
+  jc_gui_window_present(w->native_win, pix, width, height);
+  w->native_dirty = 0;
+  w->native_last_render = jc_gui_now_ms();
+}
+
+static int64_t fx_find_native_stage(int id) {
+  if (id <= 0 || id > JC_GUI_MAX_WINDOWS) return 0;
+  return g_fx_native_windows[id];
+}
+
+static int64_t fx_hit_node(int64_t o, double x, double y, double ox, double oy) {
+  if (!o) return 0;
+  fx_node *n = fx_node_of(o);
+  if (!n->visible) return 0;
+  double nx = ox + n->x + n->layout_x + n->tx;
+  double ny = oy + n->y + n->layout_y + n->ty;
+  if (n->children) {
+    for (int32_t i = jc_list_size(n->children) - 1; i >= 0; i--) {
+      int64_t hit = fx_hit_node(jc_list_get(n->children, i), x, y, nx, ny);
+      if (hit) return hit;
+    }
+  }
+  if (n->w > 0 && n->h > 0 && x >= nx && y >= ny && x < nx + n->w && y < ny + n->h)
+    return o;
+  return 0;
+}
+
+static int64_t fx_key_static_obj(int32_t keycode) {
+  if (keycode >= 'A' && keycode <= 'Z') return jc_fx_static_obj(119 + keycode - 'A');
+  if (keycode >= '0' && keycode <= '9') return jc_fx_static_obj(145 + keycode - '0');
+  switch (keycode) {
+    case 10: case 13: return jc_fx_static_obj(102);
+    case 27: return jc_fx_static_obj(103);
+    case 32: return jc_fx_static_obj(104);
+    case 9: return jc_fx_static_obj(105);
+    case 8: return jc_fx_static_obj(106);
+    case 127: return jc_fx_static_obj(107);
+    case 37: return jc_fx_static_obj(108);
+    case 39: return jc_fx_static_obj(109);
+    case 38: return jc_fx_static_obj(110);
+    case 40: return jc_fx_static_obj(111);
+    case 36: return jc_fx_static_obj(112);
+    case 35: return jc_fx_static_obj(113);
+    case 33: return jc_fx_static_obj(114);
+    case 34: return jc_fx_static_obj(115);
+    case 16: return jc_fx_static_obj(116);
+    case 17: return jc_fx_static_obj(117);
+    case 18: return jc_fx_static_obj(118);
+    default: return 0;
+  }
+}
+
+static void fx_fire_native_mouse(int64_t stage, const jc_gui_event *gev, int32_t type_idx, int32_t op) {
+  fx_win *w = fx_win_of(stage);
+  if (!w->scene) return;
+  fx_scene *s = fx_scene_of(w->scene);
+  int64_t target = s->root ? fx_hit_node(s->root, (double)gev->x, (double)gev->y, 0, 0) : 0;
+  if (!target) target = s->root;
+  if (!target) return;
+  int64_t ev = new_obj("javafx/scene/input/MouseEvent");
+  fx_event *e = fx_event_of(ev);
+  e->source = target; e->target = target;
+  e->event_type = jc_fx_static_obj(type_idx);
+  e->x = (double)gev->x; e->y = (double)gev->y;
+  e->click_count = gev->click_count > 0 ? gev->click_count : (op == 126 ? 1 : 0);
+  e->button = gev->button == 1 ? jc_fx_static_obj(69) :
+              gev->button == 2 ? jc_fx_static_obj(70) :
+              gev->button == 3 ? jc_fx_static_obj(71) : jc_fx_static_obj(68);
+  e->primary = gev->button == 1;
+  e->shift = (gev->state & 1) != 0; e->ctrl = (gev->state & 2) != 0;
+  e->alt = (gev->state & 8) != 0;
+  fx_node_event_by_op(target, op, ev);
+  if (op == 126) {
+    const char *cn = cls_name(target);
+    if (strstr(cn, "Button") || strstr(cn, "CheckBox") || strstr(cn, "ToggleButton") ||
+        strstr(cn, "RadioButton") || strstr(cn, "Hyperlink")) {
+      fx_node *tn = fx_node_of(target);
+      if (strstr(cn, "CheckBox") || strstr(cn, "ToggleButton") || strstr(cn, "RadioButton")) {
+        tn->selected = !tn->selected;
+        fx_sync_bool_prop(tn, tn->selected_prop, tn->selected);
+      }
+      if (tn->on_action) {
+        int64_t aev = fx_make_action_event(target);
+        fx_node_event_by_op(target, 125, aev);
+      }
+    }
+  }
+  if (s->on_mouse && op == 126) fx_invoke_handler(s->on_mouse, ev);
+  w->native_dirty = 1;
+}
+
+static void fx_fire_native_key(int64_t stage, const jc_gui_event *gev, int32_t type_idx, int32_t op) {
+  fx_win *w = fx_win_of(stage);
+  if (!w->scene) return;
+  fx_scene *s = fx_scene_of(w->scene);
+  int64_t target = s->focus_owner ? s->focus_owner : s->root;
+  int64_t ev = new_obj("javafx/scene/input/KeyEvent");
+  fx_event *e = fx_event_of(ev);
+  e->source = target ? target : stage;
+  e->target = target ? target : stage;
+  e->event_type = jc_fx_static_obj(type_idx);
+  e->code = fx_key_static_obj(gev->keycode);
+  if (gev->codepoint > 0) {
+    char buf[8]; int n = 0; uint32_t cp = gev->codepoint;
+    if (cp < 0x80) buf[n++] = (char)cp;
+    else if (cp < 0x800) { buf[n++] = (char)(0xC0 | (cp >> 6)); buf[n++] = (char)(0x80 | (cp & 0x3f)); }
+    else { buf[n++] = (char)(0xE0 | (cp >> 12)); buf[n++] = (char)(0x80 | ((cp >> 6) & 0x3f)); buf[n++] = (char)(0x80 | (cp & 0x3f)); }
+    buf[n] = 0; e->text = S(buf);
+  }
+  e->shift = (gev->state & 1) != 0; e->ctrl = (gev->state & 2) != 0;
+  e->alt = (gev->state & 8) != 0;
+  if (target) fx_node_event_by_op(target, op, ev);
+  if (s->on_key) fx_invoke_handler(s->on_key, ev);
+  w->native_dirty = 1;
+}
+
+static void fx_native_pump(void) {
+  if (!fx_gui_active()) return;
+  jc_gui_event ev;
+  for (int i = 0; i < 64; i++) {
+    if (!jc_gui_poll_event(&ev)) break;
+    int64_t stage = fx_find_native_stage(ev.window);
+    if (!stage) continue;
+    fx_win *w = fx_win_of(stage);
+    switch (ev.type) {
+      case JC_GUI_EVENT_WINDOW_CLOSE: {
+        int64_t cev = new_obj("javafx/stage/WindowEvent");
+        fx_event *ce = fx_event_of(cev);
+        ce->source = stage; ce->target = stage;
+        ce->event_type = jc_fx_static_obj(170);
+        if (w->on_close) fx_invoke_handler(w->on_close, cev);
+        if (!ce->consumed) jc_fx_stage_hide(stage);
+        break;
+      }
+      case JC_GUI_EVENT_WINDOW_RESIZE:
+        if (ev.width > 0 && ev.height > 0) {
+          w->w = ev.width; w->h = ev.height;
+          if (w->scene) { fx_scene *s = fx_scene_of(w->scene); s->w = ev.width; s->h = ev.height; }
+          w->native_dirty = 1;
+        }
+        break;
+      case JC_GUI_EVENT_MOUSE_DOWN:
+        fx_fire_native_mouse(stage, &ev, 160, 127);
+        break;
+      case JC_GUI_EVENT_MOUSE_UP:
+        fx_fire_native_mouse(stage, &ev, 161, 128);
+        fx_fire_native_mouse(stage, &ev, 159, 126);
+        break;
+      case JC_GUI_EVENT_MOUSE_MOVE:
+        fx_fire_native_mouse(stage, &ev, 164, 136);
+        break;
+      case JC_GUI_EVENT_KEY_DOWN:
+        fx_fire_native_key(stage, &ev, 156, 129);
+        break;
+      case JC_GUI_EVENT_KEY_UP:
+        fx_fire_native_key(stage, &ev, 157, 130);
+        break;
+      case JC_GUI_EVENT_CHAR:
+        fx_fire_native_key(stage, &ev, 158, 138);
+        break;
+      case JC_GUI_EVENT_WINDOW_EXPOSE:
+        w->native_dirty = 1;
+        break;
+      default:
+        break;
+    }
+  }
+  int64_t now = jc_gui_now_ms();
+  for (int i = 1; i <= JC_GUI_MAX_WINDOWS; i++) {
+    int64_t stage = g_fx_native_windows[i];
+    if (!stage) continue;
+    fx_win *w = fx_win_of(stage);
+    if (w->native_win && w->showing && (w->native_dirty || now - w->native_last_render > 100))
+      fx_native_present(stage);
+  }
+}
 
 /* ------------------------------------------------ application / platform */
 void jc_fx_app_init(int64_t o) { (void)o; }
@@ -2564,10 +2876,24 @@ static void fx_run_app(jc_class *caller, int64_t args) {
     int64_t av[2] = {app, stage};
     if (jc_call_with_loader_caught(caller, start, av, 2, &out) != 0 && out) jc_throw(out);
   }
+  while (!g_fx_exit && fx_gui_active()) {
+    int any = 0;
+    for (int i = 1; i <= JC_GUI_MAX_WINDOWS; i++) {
+      int64_t stage = g_fx_native_windows[i];
+      if (stage && fx_win_of(stage)->showing && fx_win_of(stage)->native_win) { any = 1; break; }
+    }
+    if (!any) break;
+    fx_native_pump();
+    jc_sleep_ns(10 * 1000000ULL);
+  }
   void *stop = jc_reflect_method_fn(caller, "stop", "()V");
   if (stop) {
     int64_t av[1] = {app};
     if (jc_call_with_loader_caught(caller, stop, av, 1, &out) != 0 && out) jc_throw(out);
+  }
+  for (int i = 1; i <= JC_GUI_MAX_WINDOWS; i++) {
+    int64_t stage = g_fx_native_windows[i];
+    if (stage) fx_native_window_destroy(stage);
   }
   g_fx_exit = 1;
 }

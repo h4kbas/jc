@@ -48,9 +48,9 @@ fallback that makes 100% coverage achievable.
 | `java.util.logging` | done (W4: `LogManager` configuration properties, logger hierarchy/levels, `LogRecord`, console/stream/file/socket/memory handlers, `SimpleFormatter`/`XMLFormatter`, filters, custom handler/formatter/filter subclasses, `ErrorManager`, `LoggingMXBean`) |
 | `java.util.prefs` | done (#135: `Preferences`/`AbstractPreferences` tree, system/user roots, `userNodeForPackage`/`systemNodeForPackage`, XML file backing per node, typed get/put/remove/clear, flush/sync, node and preference change listeners/events, export/import, `PreferencesFactory`, `BackingStoreException`/`InvalidPreferencesFormatException`) |
 | `java.beans` and accessibility | done (Introspector/custom `BeanInfo`/property/indexed/event/method descriptors, property/vetoable change support and proxies, `EventHandler`, property editors, `Statement`/`Expression`, `XMLEncoder`/`XMLDecoder`, `javax.accessibility` roles/states/relations/context/hyperlinks and interfaces) |
-| AWT peers and event loop (W8 start) | done (portable headless AWT peers for components/containers/windows/controls/menus/layouts, EDT `EventQueue` with `invokeLater`/`invokeAndWait`, event hierarchy and listener dispatch, geometry/`Color`/`Shape`/`Graphics`/`Graphics2D` raster drawing, `BufferedImage`, fonts/`FontMetrics`/`GraphicsEnvironment`, in-process `Clipboard`/`DataFlavor`/`StringSelection`, and virtual `PrinterJob`/`PageFormat`/`Paper`/`Book` printing) |
+| AWT peers and event loop (W8 start) | done (portable headless AWT peers plus native OS display peers on X11/XWayland, macOS AppKit and Win32: real windows, native screen/DPI, fontconfig/FreeType/CoreText/DirectWrite fonts, native mouse/key/window event loop into the EDT, software-presented Java2D/Swing frames, `java.awt.Robot` capture/input; EDT `EventQueue` with `invokeLater`/`invokeAndWait`, controls/menus/layouts, raster `Graphics2D`, `BufferedImage`, clipboard, and virtual printing) |
 | ImageIO and image codecs (W8) | done (#155: javax.imageio `ImageIO` read/write over native PNG, JPEG, GIF, BMP and WBMP codecs; `ImageReader`/`ImageWriter` streams and parameters, `IIORegistry` reader/writer SPI plugins, image metadata/type specifiers, `BufferedImage` raster/color-model helpers, and `AffineTransformOp`/`RescaleOp`/`LookupOp`/`ColorConvertOp`/`ConvolveOp` image transforms) |
-| JavaFX (W8) | done (#86: portable headless JavaFX scene graph/controls/layouts, properties/bindings/listeners, events, geometry/paint/fonts/shapes, `Canvas` 2D, `WritableImage` pixel I/O and scene snapshots, `Application.launch` lifecycle and `Platform` dispatch; runtime-defined builtins without OpenJFX native Glass libraries, verified against real OpenJFX 21 jars) |
+| JavaFX (W8) | done (#86: portable headless JavaFX scene graph/controls/layouts, properties/bindings/listeners, events, geometry/paint/fonts/shapes, `Canvas` 2D, `WritableImage` pixel I/O and scene snapshots, `Application.launch` lifecycle and `Platform` dispatch; runtime-defined builtins with native Glass-compatible display peers on X11/XWayland/AppKit/Win32 and without loading OpenJFX native Glass libraries, verified against real OpenJFX 21 jars) |
 | Reflection (first slice) | done (W5: `Class.forName`, declared method/field/constructor lookup, `Method.invoke`, `Constructor.newInstance`, `Field` get/set, `Modifier`, runtime annotations, class-init on active reflection use) |
 | Dynamic proxies | done (W5: per-loader/per-interface-list proxy classes, `getProxyClass`/`isProxyClass`/`getInvocationHandler`, default method dispatch through `InvocationHandler.invokeDefault`, Object `equals`/`hashCode`/`toString` handling, duplicate-method ordering and annotation forwarding, proxy class reflection) |
 | Resources and `ServiceLoader` | done (W5/W3: classpath resources embedded at compile time, `getResourceAsStream`, `java.util.Properties`, `ServiceLoader` from `META-INF/services`) |
@@ -127,7 +127,7 @@ fallback that makes 100% coverage achievable.
 | JNA and JDBC SQLite (W7) | done: `com.sun.jna` `NativeLibrary`/`Function`, `Native.load` proxies, `Pointer`/`Memory`, `ByReference`/`NativeLong` and ABI-bridge calls (`TestJNA`); JNI-backed JDBC helper driver runs real SQLite queries through `DriverManager`/prepared statements (`TestJDBCSQLite`), and the external `sqlite-jdbc` jar extracts/loads its bundled native library and runs prepared queries with temp cleanup (`TestJDBCSQLiteJar`) |
 | SWT and OpenGL (W7) | done: headless-safe `org.eclipse.swt` widget/event/layout surface and `GLCanvas`, plus LWJGL-style `GL11`/`GL15`/`GL20`/`GL30` fixed-function, shader, buffer and VAO state (`TestSWTAndOpenGL`) |
 | Dynamic programs tier (T2) | done: `Class.forName`, `ServiceLoader`, runtime annotations, proxies, class-file writer/`defineClass` bytecode generation, custom/URL/jar class loaders and plugin loading; gate `make tier2` (`TestT2DynamicPrograms` plus dynamic-code, proxy, reflection, class-loader and T2 corpus suites) |
-| GUI and servers tier (T4) | done: portable headless AWT/Swing peers and rendering, JavaFX scene graph/controls/properties verified against OpenJFX 21 jars, Java2D/ImageIO/clipboard/print, and `com.sun.net.httpserver` HTTP/HTTPS with Netty-style NIO and Tomcat-style servlet samples; gate `make tier4` (`TestAWTPeersAndEventLoop`, `TestSwingComponentsAndScreenshots`, `TestJavaFXSceneGraphControlsAndProperties`, `TestJava2DRenderingAndFonts`, `TestImageIOAndImageCodecs`, `TestClipboardDragAndDrop`, `TestPrintAndSoundDifferential`, `TestPrintRuntime`, `TestHttpServerTimerGCThreads` and `HttpServerApi`/`HttpsServerApi`/`NettyEcho`/`ServletStyle` corpus suites) |
+| GUI and servers tier (T4) | done: portable headless AWT/Swing peers plus native X11/AppKit/Win32 display peers and font backends, JavaFX scene graph/controls/properties with native Glass-compatible peers verified against OpenJFX 21 jars, Java2D/ImageIO/clipboard/print, and `com.sun.net.httpserver` HTTP/HTTPS with Netty-style NIO and Tomcat-style servlet samples; gate `make tier4` (`TestAWTPeersAndEventLoop`, `TestSwingComponentsAndScreenshots`, `TestJavaFXSceneGraphControlsAndProperties`, `TestJava2DRenderingAndFonts`, `TestImageIOAndImageCodecs`, `TestClipboardDragAndDrop`, `TestPrintAndSoundDifferential`, `TestPrintRuntime`, `TestHttpServerTimerGCThreads` and `HttpServerApi`/`HttpsServerApi`/`NettyEcho`/`ServletStyle` corpus suites), with opt-in `TestNativeGUI*` on a real display |
 
 ## Definition of done
 
@@ -161,10 +161,11 @@ Proposed tiers, each a release gate:
   `TestClipboardDragAndDrop`, `TestPrintAndSoundDifferential`,
   `TestPrintRuntime`, `TestHttpServerTimerGCThreads` and the `HttpServerApi`,
   `HttpsServerApi`, `NettyEcho` and `ServletStyle` corpus suites. The GUI
-  runtime is portable and headless-safe rather than backed by native display
-  peers or OpenJFX Glass; the server tests cover `com.sun.net.httpserver`
-  HTTP/HTTPS, Netty-style NIO echo and Tomcat-style servlet dispatch rather
-  than full external Netty/Tomcat JAR stacks.
+  runtime keeps portable headless fallback models and adds native display
+  peers (X11/XWayland, AppKit, Win32) with a Glass-compatible JavaFX peer and
+  platform fonts; the server tests cover `com.sun.net.httpserver` HTTP/HTTPS,
+  Netty-style NIO echo and Tomcat-style servlet dispatch rather than full
+  external Netty/Tomcat JAR stacks.
 - **T5 — conformance**: passes the official JCK plus a differential test suite
   against HotSpot on the same inputs.
 
@@ -312,7 +313,7 @@ a row to `docs/compatibility.md`.
 | Risk | Impact | Mitigation |
 | --- | --- | --- |
 | JNI + native ecosystem | real SWT/LWJGL toolkits and external JDBC jars remain outside the subset | portable C ABI trampoline; headless-safe SWT/OpenGL models; JNI-backed SQLite driver; `jc bundle` fallback |
-| AWT/Swing peers | T4 enormous | start with headless; reuse native toolkits; consider JavaFX-only |
+| AWT/Swing peers | T4 enormous | portable headless fallback plus native X11/AppKit/Win32 display peers, platform font backends, Robot capture/input and a Glass-compatible JavaFX peer |
 | Dynamic code generation | T2 hard | class-file writer + `Lookup.defineClass`; interpreter fallback |
 | JCK license | conformance gate | negotiate access; build differential suite meanwhile |
 | GC + threads | correctness | precise/thread-aware GC early; stress tests |

@@ -12,6 +12,11 @@ var java2dReq = append(append([]string{}, awtReq...), []string{
 	"java/awt/GradientPaint",
 	"java/awt/Graphics2D",
 	"java/awt/GraphicsEnvironment",
+	"java/awt/Robot",
+	"java/awt/DisplayMode",
+	"java/awt/MouseInfo",
+	"java/awt/PointerInfo",
+	"[Ljava/awt/DisplayMode;",
 	"java/awt/LinearGradientPaint",
 	"java/awt/RadialGradientPaint",
 	"java/awt/TexturePaint",
@@ -118,6 +123,10 @@ func init() {
 		"java/awt/TexturePaint":                      {Name: "java/awt/TexturePaint", Super: "java/lang/Object", Size: 16},
 		"java/awt/AlphaComposite":                    {Name: "java/awt/AlphaComposite", Super: "java/lang/Object", Size: 16},
 		"java/awt/Transparency":                      {Name: "java/awt/Transparency", Super: "java/lang/Object", Size: 8},
+		"java/awt/Robot":                             {Name: "java/awt/Robot", Super: "java/lang/Object", Size: 16},
+		"java/awt/DisplayMode":                       {Name: "java/awt/DisplayMode", Super: "java/lang/Object", Size: 16},
+		"java/awt/MouseInfo":                         {Name: "java/awt/MouseInfo", Super: "java/lang/Object", Size: 8},
+		"java/awt/PointerInfo":                       {Name: "java/awt/PointerInfo", Super: "java/lang/Object", Size: 24},
 	} {
 		builtinDefs[name] = def
 	}
@@ -302,6 +311,34 @@ func init() {
 	reg("java/awt/font/FontRenderContext", "equals", "(Ljava/lang/Object;)Z", "i", 1308)
 	reg("java/awt/font/FontRenderContext", "hashCode", "()I", "i", 1309)
 	reg("java/awt/GraphicsEnvironment", "getAvailableFontFamilyNames", "(Ljava/util/Locale;)[Ljava/lang/String;", "sl", 1310)
+	reg("java/awt/Robot", "<init>", "()V", "v", 1314)
+	reg("java/awt/Robot", "<init>", "(Ljava/awt/GraphicsDevice;)V", "v", 1315)
+	reg("java/awt/Robot", "mouseMove", "(II)V", "v", 1316)
+	reg("java/awt/Robot", "mousePress", "(I)V", "v", 1317)
+	reg("java/awt/Robot", "mouseRelease", "(I)V", "v", 1318)
+	reg("java/awt/Robot", "keyPress", "(I)V", "v", 1319)
+	reg("java/awt/Robot", "keyRelease", "(I)V", "v", 1320)
+	reg("java/awt/Robot", "mouseWheel", "(I)V", "v", 1321)
+	reg("java/awt/Robot", "createScreenCapture", "(Ljava/awt/Rectangle;)Ljava/awt/image/BufferedImage;", "l", 1322)
+	reg("java/awt/Robot", "getPixelColor", "(II)Ljava/awt/Color;", "l", 1323)
+	reg("java/awt/Robot", "delay", "(I)V", "v", 1324)
+	reg("java/awt/Robot", "setAutoDelay", "(I)V", "v", 1325)
+	reg("java/awt/Robot", "setAutoWaitForIdle", "(Z)V", "v", 1326)
+	reg("java/awt/Robot", "waitForIdle", "()V", "v", 1327)
+	reg("java/awt/Robot", "getAutoDelay", "()I", "i", 1328)
+	reg("java/awt/Robot", "isAutoWaitForIdle", "()Z", "i", 1329)
+	reg("java/awt/DisplayMode", "<init>", "(IIII)V", "v", 1330)
+	reg("java/awt/DisplayMode", "getWidth", "()I", "i", 1331)
+	reg("java/awt/DisplayMode", "getHeight", "()I", "i", 1332)
+	reg("java/awt/DisplayMode", "getRefreshRate", "()I", "i", 1333)
+	reg("java/awt/DisplayMode", "getBitDepth", "()I", "i", 1334)
+	reg("java/awt/GraphicsDevice", "getDisplayMode", "()Ljava/awt/DisplayMode;", "l", 1335)
+	reg("java/awt/GraphicsDevice", "getAvailableDisplayModes", "()[Ljava/awt/DisplayMode;", "l", 1336)
+	reg("java/awt/MouseInfo", "getPointerInfo", "()Ljava/awt/PointerInfo;", "sl", 1337)
+	reg("java/awt/MouseInfo", "getNumberOfButtons", "()I", "si", 1338)
+	reg("java/awt/PointerInfo", "<init>", "(Ljava/awt/GraphicsDevice;Ljava/awt/Point;I)V", "v", 1339)
+	reg("java/awt/PointerInfo", "getLocation", "()Ljava/awt/Point;", "l", 1340)
+	reg("java/awt/PointerInfo", "getDevice", "()Ljava/awt/GraphicsDevice;", "l", 1341)
 	reg("java/awt/geom/Ellipse2D", "getX", "()D", "l", 224)
 	reg("java/awt/geom/Ellipse2D$Double", "getX", "()D", "l", 224)
 	reg("java/awt/geom/Ellipse2D$Float", "getX", "()D", "l", 224)
