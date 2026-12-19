@@ -753,6 +753,15 @@ static int64_t make_image(int32_t w, int32_t h, int32_t type, const char *cls) {
   return o;
 }
 
+/* Image codec/ImageIO helpers shared with runtime/jc_imageio.c. */
+int64_t jc_awt_image_new(int32_t w, int32_t h, int32_t type) {
+  return make_image(w, h, type, "java/awt/image/BufferedImage");
+}
+int32_t jc_awt_image_width(int64_t o) { return image_of(o)->w; }
+int32_t jc_awt_image_height(int64_t o) { return image_of(o)->h; }
+int32_t jc_awt_image_type(int64_t o) { return image_of(o)->type; }
+uint32_t *jc_awt_image_pixels(int64_t o) { return image_of(o)->pix; }
+
 static awt_graphics *gfx_of(int64_t o) {
   return (awt_graphics *)state8(o, sizeof(awt_graphics));
 }
@@ -2838,7 +2847,11 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
       return sub;
     }
     case AWT_BufferedImage_getColorModel: {
-      static int64_t cm=0; if(!cm) cm=new_obj("java/awt/image/ColorModel"); return cm;
+      awt_image *im=image_of(o);
+      int64_t cm=new_obj("java/awt/image/ColorModel");
+      int32_t *st=(int32_t*)state8(cm,8);
+      st[0]=im?im->type:2;
+      return cm;
     }
     case AWT_ColorModel_getRGB: return (int32_t)a0;
     case AWT_ColorModel_getRed: return ((int32_t)a0>>16)&255;

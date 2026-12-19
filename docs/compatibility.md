@@ -384,6 +384,16 @@ Runtime classes:
   Heavyweight constructors and `Toolkit.getSystemClipboard()` honour the
   `java.awt.headless` system property like HotSpot; setting it to `false`
   enables the portable peers.
+- `javax.imageio`: `ImageIO` read/write over `File`/`InputStream`/`URL`/
+  `ImageInputStream` and `File`/`OutputStream`/`ImageOutputStream` for PNG,
+  JPEG, GIF, BMP and WBMP using self-contained native codecs; reader/writer
+  streams (`MemoryCache*`, `File*`, `ImageInputStream`/`ImageOutputStream`),
+  `ImageReader`/`ImageWriter` APIs, `ImageReadParam`/`ImageWriteParam`,
+  `IIOImage`, `ImageTypeSpecifier`, basic `IIOMetadata`, and `IIORegistry` /
+  `ServiceRegistry` reader/writer SPI registration and lookup. Image transforms
+  include `AffineTransformOp`, `RescaleOp`, `LookupOp` (`ByteLookupTable`/
+  `ShortLookupTable`), `ColorConvertOp` and `ConvolveOp` (`Kernel`), with
+  `Raster`/`DataBuffer`/`ColorModel`/`ColorSpace` support.
 - `java.util.stream`: lazy `Stream`/`IntStream`/`LongStream`/`DoubleStream`
   with `map`/`filter`/`peek`/`flatMap`/`mapMulti`/`distinct`/`sorted`/
   `limit`/`skip`/`takeWhile`/`dropWhile`, `iterate`/`generate`/`concat`/
