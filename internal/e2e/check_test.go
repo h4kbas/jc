@@ -35,7 +35,7 @@ func TestCheckUnsupported(t *testing.T) {
 	src := filepath.Join(tmp, "Unsupported.java")
 	code := `public class Unsupported {
     public static void main(String[] args) {
-        javax.swing.JFrame frame = new javax.swing.JFrame("x");
+        javax.swing.JFileChooser chooser = new javax.swing.JFileChooser();
         System.out.println(java.util.List.of("a", "b"));
     }
 }`
@@ -49,7 +49,7 @@ func TestCheckUnsupported(t *testing.T) {
 	if !strings.Contains(got.out, "status: not supported") {
 		t.Fatalf("stdout missing unsupported status:\n%s", got.out)
 	}
-	if !strings.Contains(got.out, "javax/swing/JFrame") ||
+	if !strings.Contains(got.out, "javax/swing/JFileChooser") ||
 		!strings.Contains(got.out, "java/util/List.of") {
 		t.Fatalf("stdout missing unsupported dependencies:\n%s", got.out)
 	}
@@ -78,7 +78,7 @@ func TestCheckUnsupported(t *testing.T) {
 		if strings.Contains(d.Name, "java/util/List.of") {
 			foundList = true
 		}
-		if strings.Contains(d.Name, "javax/swing/JFrame") {
+		if strings.Contains(d.Name, "javax/swing/JFileChooser") {
 			foundFrame = true
 		}
 	}
