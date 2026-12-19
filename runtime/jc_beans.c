@@ -3734,13 +3734,24 @@ typedef struct bean_action_event {
   int32_t modifiers;
 } bean_action_event;
 
+static bean_action_event *ae_state16(int64_t o) {
+  if (o == 0) jc_throw_null();
+  void **slot = (void **)((char *)(intptr_t)o + 16);
+  if (*slot == NULL) {
+    void *p = GC_MALLOC(128);
+    memset(p, 0, 128);
+    *slot = p;
+  }
+  return (bean_action_event *)*slot;
+}
 void jc_ae_init(int64_t o, int64_t source, int32_t id, int64_t cmd) {
-  bean_action_event *e = (bean_action_event *)ensure_state16(o, sizeof(*e));
+  bean_action_event *e = ae_state16(o);
   jc_evt_init(o, source);
   e->source = source; e->id = id; e->command = cmd;
+  e->when = 0; e->modifiers = 0;
 }
 void jc_ae_init_full(int64_t o, int64_t source, int32_t id, int64_t cmd, int64_t when, int32_t mods) {
-  bean_action_event *e = (bean_action_event *)ensure_state16(o, sizeof(*e));
+  bean_action_event *e = ae_state16(o);
   jc_evt_init(o, source);
   e->source = source; e->id = id; e->command = cmd; e->when = when; e->modifiers = mods;
 }

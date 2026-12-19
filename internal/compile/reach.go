@@ -508,6 +508,74 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		w.reflection = true
 	}
 
+	awtCallbacksDone := false
+	hookAwtIntrinsic := func(sym string) {
+		if !strings.HasPrefix(sym, "jc_awt") || awtCallbacksDone {
+			return
+		}
+		awtCallbacksDone = true
+		for _, sig := range [][2]string{
+			{"run", "()V"},
+			{"dispatch", "()V"},
+			{"actionPerformed", "(Ljava/awt/event/ActionEvent;)V"},
+			{"mouseClicked", "(Ljava/awt/event/MouseEvent;)V"},
+			{"mousePressed", "(Ljava/awt/event/MouseEvent;)V"},
+			{"mouseReleased", "(Ljava/awt/event/MouseEvent;)V"},
+			{"mouseEntered", "(Ljava/awt/event/MouseEvent;)V"},
+			{"mouseExited", "(Ljava/awt/event/MouseEvent;)V"},
+			{"mouseDragged", "(Ljava/awt/event/MouseEvent;)V"},
+			{"mouseMoved", "(Ljava/awt/event/MouseEvent;)V"},
+			{"mouseWheelMoved", "(Ljava/awt/event/MouseWheelEvent;)V"},
+			{"keyTyped", "(Ljava/awt/event/KeyEvent;)V"},
+			{"keyPressed", "(Ljava/awt/event/KeyEvent;)V"},
+			{"keyReleased", "(Ljava/awt/event/KeyEvent;)V"},
+			{"windowOpened", "(Ljava/awt/event/WindowEvent;)V"},
+			{"windowClosing", "(Ljava/awt/event/WindowEvent;)V"},
+			{"windowClosed", "(Ljava/awt/event/WindowEvent;)V"},
+			{"windowIconified", "(Ljava/awt/event/WindowEvent;)V"},
+			{"windowDeiconified", "(Ljava/awt/event/WindowEvent;)V"},
+			{"windowActivated", "(Ljava/awt/event/WindowEvent;)V"},
+			{"windowDeactivated", "(Ljava/awt/event/WindowEvent;)V"},
+			{"windowStateChanged", "(Ljava/awt/event/WindowEvent;)V"},
+			{"windowGainedFocus", "(Ljava/awt/event/WindowEvent;)V"},
+			{"windowLostFocus", "(Ljava/awt/event/WindowEvent;)V"},
+			{"focusGained", "(Ljava/awt/event/FocusEvent;)V"},
+			{"focusLost", "(Ljava/awt/event/FocusEvent;)V"},
+			{"componentResized", "(Ljava/awt/event/ComponentEvent;)V"},
+			{"componentMoved", "(Ljava/awt/event/ComponentEvent;)V"},
+			{"componentShown", "(Ljava/awt/event/ComponentEvent;)V"},
+			{"componentHidden", "(Ljava/awt/event/ComponentEvent;)V"},
+			{"componentAdded", "(Ljava/awt/event/ContainerEvent;)V"},
+			{"componentRemoved", "(Ljava/awt/event/ContainerEvent;)V"},
+			{"hierarchyChanged", "(Ljava/awt/event/HierarchyEvent;)V"},
+			{"itemStateChanged", "(Ljava/awt/event/ItemEvent;)V"},
+			{"textValueChanged", "(Ljava/awt/event/TextEvent;)V"},
+			{"adjustmentValueChanged", "(Ljava/awt/event/AdjustmentEvent;)V"},
+			{"eventDispatched", "(Ljava/awt/AWTEvent;)V"},
+			{"lostOwnership", "(Ljava/awt/datatransfer/Clipboard;Ljava/awt/datatransfer/Transferable;)V"},
+			{"getTransferDataFlavors", "()[Ljava/awt/datatransfer/DataFlavor;"},
+			{"isDataFlavorSupported", "(Ljava/awt/datatransfer/DataFlavor;)Z"},
+			{"getTransferData", "(Ljava/awt/datatransfer/DataFlavor;)Ljava/lang/Object;"},
+			{"print", "(Ljava/awt/Graphics;Ljava/awt/print/PageFormat;I)I"},
+			{"getNumberOfPages", "()I"},
+			{"getPrintable", "(I)Ljava/awt/print/Printable;"},
+			{"getPageFormat", "(I)Ljava/awt/print/PageFormat;"},
+			{"layoutContainer", "(Ljava/awt/Container;)V"},
+			{"preferredLayoutSize", "(Ljava/awt/Container;)Ljava/awt/Dimension;"},
+			{"minimumLayoutSize", "(Ljava/awt/Container;)Ljava/awt/Dimension;"},
+			{"maximumLayoutSize", "(Ljava/awt/Container;)Ljava/awt/Dimension;"},
+			{"addLayoutComponent", "(Ljava/lang/String;Ljava/awt/Component;)V"},
+			{"addLayoutComponent", "(Ljava/awt/Component;Ljava/lang/Object;)V"},
+			{"removeLayoutComponent", "(Ljava/awt/Component;)V"},
+			{"getLayoutAlignmentX", "(Ljava/awt/Container;)F"},
+			{"getLayoutAlignmentY", "(Ljava/awt/Container;)F"},
+			{"invalidateLayout", "(Ljava/awt/Container;)V"},
+			{"imageUpdate", "(Ljava/awt/Image;IIII)I"},
+		} {
+			addImpls(sig[0], sig[1])
+		}
+	}
+
 	hookPlatformIntrinsic := func(sym string) {
 		if strings.HasPrefix(sym, "jc_jtimer_") || strings.HasPrefix(sym, "jc_timertask_") {
 			w.reflection = true
@@ -1047,6 +1115,8 @@ func (w *World) Reachable(entry *MethodInfo) error {
 					if intr := w.intrinsicFor(owner, name, desc); intr != nil {
 						hookCollectionIntrinsic(intr.Sym)
 						hookManagementIntrinsic(intr.Sym)
+						hookAwtIntrinsic(intr.Sym)
+						hookPlatformIntrinsic(intr.Sym)
 						hookUnsafeIntrinsic(intr.Sym)
 						hookXmlIntrinsic(intr.Sym)
 						hookClassLoaderIntrinsic(intr.Sym)
