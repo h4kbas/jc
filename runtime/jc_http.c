@@ -1339,7 +1339,7 @@ static int64_t local_content_type(const char *path) {
 }
 
 static uint8_t *read_local_file(const char *path, int32_t *outLen, int64_t *outMtime) {
-  FILE *f = fopen(path, "rb");
+  FILE *f = jc_sys_fopen(path, "rb");
   if (f == NULL) {
     throw_named("java/io/FileNotFoundException", path);
     return NULL;
@@ -1363,7 +1363,7 @@ static int jmod_path_for(const char *module, char *out, size_t cap) {
   const char *home = getenv("JAVA_HOME");
   if (home != NULL && *home != '\0') {
     snprintf(out, cap, "%s/jmods/%s.jmod", home, module);
-    FILE *f = fopen(out, "rb");
+    FILE *f = jc_sys_fopen(out, "rb");
     if (f != NULL) {
       fclose(f);
       return 1;
@@ -1384,7 +1384,7 @@ static int jmod_path_for(const char *module, char *out, size_t cap) {
       }
       char candidate[1024];
       snprintf(candidate, sizeof candidate, "%s/java", dir);
-      FILE *f = fopen(candidate, "rb");
+      FILE *f = jc_sys_fopen(candidate, "rb");
       if (f == NULL) continue;
       fclose(f);
       /* dir normally ends with /bin */
@@ -1393,7 +1393,7 @@ static int jmod_path_for(const char *module, char *out, size_t cap) {
       size_t l = strlen(prefix);
       if (l >= 4 && strcmp(prefix + l - 4, "/bin") == 0) prefix[l - 4] = '\0';
       snprintf(out, cap, "%s/jmods/%s.jmod", prefix, module);
-      FILE *jf = fopen(out, "rb");
+      FILE *jf = jc_sys_fopen(out, "rb");
       if (jf != NULL) {
         fclose(jf);
         return 1;
@@ -1680,7 +1680,7 @@ static void conn_write_request(jc_conn *c, int32_t headerOnly, int32_t includeBo
   conn_target(c, &c->url, &requestTarget, &hostHeader, &connectHost, &connectPort);
   conn_close_fp(c);
   c->tlsInfo = NULL;
-  int fd = jc_net_connect(connectHost, connectPort);
+  int64_t fd = jc_net_connect(connectHost, connectPort);
   if (fd < 0) {
     if (c->customProxy && !c->connectFailedCalled) {
       c->connectFailedCalled = 1;
@@ -1704,7 +1704,7 @@ static void conn_write_request(jc_conn *c, int32_t headerOnly, int32_t includeBo
                                factory, 1, verifier);
     c->fp = NULL;
   } else {
-    FILE *f = fdopen(fd, "r+b");
+    FILE *f = jc_net_fdopen(fd, "r+b");
     if (f == NULL) {
       jc_net_close_fd(fd);
       throw_io("cannot open connection");

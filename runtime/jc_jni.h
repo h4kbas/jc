@@ -34,10 +34,20 @@ extern "C" {
 #define JC_JNI_VERSION_1_6 0x00010006
 #define JC_JNI_VERSION_1_8 0x00010008
 
+/* MSVC/JNI calling convention: __stdcall only on 32-bit Windows; Windows
+   x64/arm64 use the single Microsoft x64/ARM64 ABI and unadorned symbols.
+   JNIEXPORT maps to dllexport so JNI_CreateJavaVM et al are exported from
+   the runtime DLL/executable on Windows. */
 #ifdef _WIN32
+#if defined(_M_IX86) || defined(__i386__)
 #define JC_JNI_CALL __stdcall
 #else
 #define JC_JNI_CALL
+#endif
+#define JC_JNI_EXPORT __declspec(dllexport)
+#else
+#define JC_JNI_CALL
+#define JC_JNI_EXPORT __attribute__((visibility("default")))
 #endif
 #ifndef JNICALL
 #define JNICALL JC_JNI_CALL
@@ -366,9 +376,9 @@ struct JNIEnv_ { const struct JNINativeInterface_ *functions; };
 struct JavaVM_ { const struct JNIInvokeInterface_ *functions; };
 
 /* Invocation API entry points exported by the runtime. */
-jint JNICALL JNI_GetDefaultJavaVMInitArgs(void *args);
-jint JNICALL JNI_CreateJavaVM(JavaVM **pvm, void **penv, void *args);
-jint JNICALL JNI_GetCreatedJavaVMs(JavaVM **vmBuf, jsize bufLen, jsize *nVMs);
+JC_JNI_EXPORT jint JNICALL JNI_GetDefaultJavaVMInitArgs(void *args);
+JC_JNI_EXPORT jint JNICALL JNI_CreateJavaVM(JavaVM **pvm, void **penv, void *args);
+JC_JNI_EXPORT jint JNICALL JNI_GetCreatedJavaVMs(JavaVM **vmBuf, jsize bufLen, jsize *nVMs);
 
 #ifdef __cplusplus
 }

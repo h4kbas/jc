@@ -6,10 +6,24 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* UTF-8 <-> UTF-16 code-unit conversion used for Windows wide APIs.
+ * Returns the number of output units/bytes needed excluding the NUL
+ * terminator, or (size_t)-1 on malformed input.  When dst is non-NULL and
+ * cap is large enough, writes a NUL-terminated string. */
+size_t jc_utf8_to_utf16(const char *src, uint16_t *dst, size_t cap);
+size_t jc_utf16_to_utf8(const uint16_t *src, size_t len, char *dst, size_t cap);
+/* malloc-backed convenience wrappers (caller frees). */
+uint16_t *jc_utf8_to_utf16_dup(const char *src);
+char *jc_utf16_to_utf8_dup(const uint16_t *src, size_t len);
+
+/* Opens a UTF-8 path with the platform's native wide/ANSI API. */
+FILE *jc_sys_fopen(const char *utf8_path, const char *mode);
 
 /* Last OS error (errno on POSIX, GetLastError on Windows). */
 int jc_sys_error(void);
@@ -25,6 +39,19 @@ void *jc_dl_default_symbol(const char *name);
 int jc_dl_close(void *handle);
 const char *jc_dl_error(void);
 void jc_dl_library_name(const char *base, char *buf, size_t cap);
+/* Windows DLL search path controls (no-ops on POSIX where the loader owns
+ * the search order).  jc_dl_add_search_dir adds an application directory
+ * consulted by subsequent loads; jc_dl_open_search also tries the platform
+ * mapped library filename when no extension is supplied. */
+int jc_dl_add_search_dir(const char *dir);
+void *jc_dl_open_search(const char *name);
+
+/* Console setup and UTF-8 output.  On Windows configures UTF-8 console code
+ * pages and VT processing; jc_console_write emits UTF-16 through
+ * WriteConsoleW on a console and falls back to raw UTF-8 on redirected pipes. */
+int jc_console_init(void);
+int jc_console_is_tty(void);
+long jc_console_write(const char *utf8, size_t len);
 
 /* Clocks and sleeping. */
 uint64_t jc_clock_monotonic_ns(void);

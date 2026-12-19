@@ -443,8 +443,28 @@ static int64_t fs_read_symlink_cstr(const char *path) {
 static int fs_set_times_cstr(const char *path, int32_t has_a, int64_t a_ms,
                              int32_t has_m, int64_t m_ms, int follow) {
 #ifdef _WIN32
-  (void)path; (void)has_a; (void)a_ms; (void)has_m; (void)m_ms; (void)follow;
-  return 0;
+  (void)follow;
+  uint16_t *w = jc_utf8_to_utf16_dup(path);
+  if (w == NULL) return -1;
+  HANDLE h = CreateFileW((const wchar_t *)w, FILE_WRITE_ATTRIBUTES,
+                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                         NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+  free(w);
+  if (h == INVALID_HANDLE_VALUE) return -1;
+  FILETIME at, mt;
+  if (has_a) {
+    uint64_t ft = ((uint64_t)a_ms * 10000ull) + 116444736000000000ull;
+    at.dwLowDateTime = (DWORD)(ft & 0xffffffffull);
+    at.dwHighDateTime = (DWORD)(ft >> 32);
+  }
+  if (has_m) {
+    uint64_t ft = ((uint64_t)m_ms * 10000ull) + 116444736000000000ull;
+    mt.dwLowDateTime = (DWORD)(ft & 0xffffffffull);
+    mt.dwHighDateTime = (DWORD)(ft >> 32);
+  }
+  BOOL ok = SetFileTime(h, NULL, has_a ? &at : NULL, has_m ? &mt : NULL);
+  CloseHandle(h);
+  return ok ? 0 : -1;
 #else
   struct timespec ts[2];
   if (has_a) {
@@ -1498,7 +1518,7 @@ static int64_t nofollow_opts(int64_t opts) { return opts_has(opts, 0); }
 int64_t jc_files_readAllBytes(int64_t p) {
   if (jc_zipfs_path_is_zip(p)) return jc_zipfs_readAllBytes(p);
   char *path = path_cstr(p);
-  FILE *f = fopen(path, "rb");
+  FILE *f = jc_sys_fopen(path, "rb");
   if (f == NULL) {
     fs_throw_nofile(path);
     return 0;
@@ -1519,7 +1539,7 @@ int64_t jc_files_write(int64_t p, int64_t arr, int64_t opts) {
   if (jc_zipfs_path_is_zip(p)) return jc_zipfs_write(p, arr, opts);
   jc_array *a = FA(arr);
   char *path = path_cstr(p);
-  FILE *f = fopen(path, "wb");
+  FILE *f = jc_sys_fopen(path, "wb");
   if (f == NULL) {
     fs_throw_io("cannot write file");
     return p;
@@ -1675,7 +1695,7 @@ int64_t jc_files_createFile(int64_t p, int64_t attrs) {
     fs_throw_exists(path);
     return p;
   }
-  FILE *f = fopen(path, "wb");
+  FILE *f = jc_sys_fopen(path, "wb");
   if (f == NULL) {
     fs_throw_io("cannot create file");
     return p;
@@ -1715,9 +1735,9 @@ int32_t jc_files_deleteIfExists(int64_t p) {
 }
 
 static int fs_copy_file(const char *from, const char *to) {
-  FILE *in = fopen(from, "rb");
+  FILE *in = jc_sys_fopen(from, "rb");
   if (in == NULL) return -1;
-  FILE *out = fopen(to, "wb");
+  FILE *out = jc_sys_fopen(to, "wb");
   if (out == NULL) {
     fclose(in);
     return -1;
