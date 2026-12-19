@@ -1459,6 +1459,12 @@ extern int64_t jc_roundingmode_valueOf(int64_t);
 extern int64_t jc_roundingmode_values(void);
 extern void jc_runtime_addShutdownHook(int64_t, int64_t);
 extern int64_t jc_runtime_getRuntime(void);
+extern int64_t jc_runtime_freeMemory(int64_t);
+extern int64_t jc_runtime_totalMemory(int64_t);
+extern int64_t jc_runtime_maxMemory(int64_t);
+extern void jc_runtime_gc(int64_t);
+extern void jc_runtime_runFinalization(int64_t);
+extern int32_t jc_runtime_availableProcessors(int64_t);
 extern void jc_runtime_load(int64_t, int64_t);
 extern void jc_runtime_loadLibrary(int64_t, int64_t);
 extern int32_t jc_runtime_removeShutdownHook(int64_t, int64_t);
@@ -6349,6 +6355,32 @@ static int64_t w1015(JcDynBuiltinCall *c) {
 static int64_t w1016(JcDynBuiltinCall *c) {
   (void)c;
   return (int64_t)(int32_t)(((int32_t (*)(int64_t, int64_t))jc_runtime_removeShutdownHook)((int64_t)(c->args[0]), (int64_t)(c->args[1])));
+}
+static int64_t w2773(JcDynBuiltinCall *c) {
+  (void)c;
+  return (int64_t)(((int64_t (*)(int64_t))jc_runtime_freeMemory)((int64_t)(c->args[0])));
+}
+static int64_t w2774(JcDynBuiltinCall *c) {
+  (void)c;
+  return (int64_t)(((int64_t (*)(int64_t))jc_runtime_totalMemory)((int64_t)(c->args[0])));
+}
+static int64_t w2775(JcDynBuiltinCall *c) {
+  (void)c;
+  return (int64_t)(((int64_t (*)(int64_t))jc_runtime_maxMemory)((int64_t)(c->args[0])));
+}
+static int64_t w2776(JcDynBuiltinCall *c) {
+  (void)c;
+  ((void (*)(int64_t))jc_runtime_gc)((int64_t)(c->args[0]));
+  return 0;
+}
+static int64_t w2777(JcDynBuiltinCall *c) {
+  (void)c;
+  ((void (*)(int64_t))jc_runtime_runFinalization)((int64_t)(c->args[0]));
+  return 0;
+}
+static int64_t w2778(JcDynBuiltinCall *c) {
+  (void)c;
+  return (int64_t)(int32_t)(((int32_t (*)(int64_t))jc_runtime_availableProcessors)((int64_t)(c->args[0])));
 }
 static int64_t w1017(JcDynBuiltinCall *c) {
   (void)c;
@@ -14722,10 +14754,16 @@ static const JcDynBuiltinEntry jc_dyn_builtins[] = {
   {"java/lang/Package", "toString", "()Ljava/lang/String;", w1010, w1010},
   {"java/lang/Record", "<init>", "()V", w1011, w1011},
   {"java/lang/Runtime", "addShutdownHook", "(Ljava/lang/Thread;)V", w1012, w1012},
+  {"java/lang/Runtime", "availableProcessors", "()I", w2778, w2778},
+  {"java/lang/Runtime", "freeMemory", "()J", w2773, w2773},
+  {"java/lang/Runtime", "gc", "()V", w2776, w2776},
   {"java/lang/Runtime", "getRuntime", "()Ljava/lang/Runtime;", w1013, w1013},
   {"java/lang/Runtime", "load", "(Ljava/lang/String;)V", w1014, w1014},
   {"java/lang/Runtime", "loadLibrary", "(Ljava/lang/String;)V", w1015, w1015},
+  {"java/lang/Runtime", "maxMemory", "()J", w2775, w2775},
   {"java/lang/Runtime", "removeShutdownHook", "(Ljava/lang/Thread;)Z", w1016, w1016},
+  {"java/lang/Runtime", "runFinalization", "()V", w2777, w2777},
+  {"java/lang/Runtime", "totalMemory", "()J", w2774, w2774},
   {"java/lang/Short", "<init>", "(S)V", w1017, w1017},
   {"java/lang/Short", "equals", "(Ljava/lang/Object;)Z", w1018, w1018},
   {"java/lang/Short", "hashCode", "()I", w1019, w1019},

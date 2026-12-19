@@ -2426,7 +2426,8 @@ verifies finalizer exceptions are discarded, resurrection still works and an
 object is not finalized twice. Native entry stack checks raise
 `StackOverflowError` before the OS guard page, allocation failures and the VM
 array-size limit raise `OutOfMemoryError`, and the runtime bounds the GC heap
-by default (override with `JC_MAX_HEAP`).
+by default (override with `JC_MAX_HEAP` or `JC_INITIAL_HEAP`, accepting
+K/M/G/T suffixes and values above 4 GiB).
 
 ## Bytecode verifier (W1)
 
@@ -3239,3 +3240,45 @@ values), response version reporting and HTTP/2 body transfer against a
 loopback server. `testdata/corpus/WebSocketBasics.java` verifies the WebSocket
 handshake, subprotocol selection, masked text frame upload, fragmented sends
 with the `last` flag, listener callbacks, echoed frames and close handshake.
+
+
+## Large heaps, reference representation and OOM behavior (W10)
+
+Heap sizing is centralized in `runtime/jc_heap.c`. Before `GC_INIT` the
+runtime parses `JC_MAX_HEAP` (default 8 GiB on 64-bit targets) and
+`JC_INITIAL_HEAP`/`JC_MIN_HEAP` (default 4 MiB) with binary K/M/G/T suffixes,
+applies the limit to Boehm and expands to the initial heap. `Runtime.maxMemory`,
+`totalMemory`, `freeMemory`, `gc`, `runFinalization` and
+`availableProcessors`, `MemoryMXBean`/`MemoryPoolMXBean` usage limits, and
+`HotSpotDiagnosticMXBean` `VMOption`s (`MaxHeapSize`, `InitialHeapSize`,
+`UseCompressedOops`, `UseCompressedClassPointers`) all read the same heap and
+reference configuration. System properties expose `jc.heap.max`,
+`jc.heap.initial`, `jc.reference.strategy`, `jc.reference.compressed`,
+`jc.reference.handles`, `sun.arch.data.model` and standard `java.vm.*` fields.
+
+`JC_REF_STRATEGY=compressed` (and `auto`/the default on 64-bit targets) selects
+a compressed-reference representation: references stored in managed reference
+slots are 32-bit dense handle indices into a GC-scanned handle table, with a
+base handle table and zero representing null. This is an equivalent of a
+compressed-oops base/shift pair whose handle space is independent of the
+collector address space, so it also supports heaps above 4 GiB. Static
+reference fields use the compressed slot encode/decode/release path
+(`jc_static_get_ref`/`jc_static_put_ref` and the reflection, dynamic-bytecode
+and JNI field paths); handle overwrite releases the previous slot, and
+`JC_REF_STRATEGY=uncompressed`/`pointer`/`full` keeps full-width 64-bit native
+pointers. Arrays beyond the VM length limit still raise
+`OutOfMemoryError("Requested array size exceeds VM limit")`; allocations larger
+than the configured heap or collector allocation failures raise a catchable
+`OutOfMemoryError("Java heap space")`. `jc_newarray` rejects requests over the
+heap cap before asking the collector, and OOM construction has a re-entrancy
+guard so an exhausted heap cannot recurse while throwing.
+
+`TestHeapSizingLimitsAndOOM` builds a probe, runs it with
+`JC_MAX_HEAP=64m JC_INITIAL_HEAP=8m` in default auto/compressed mode to verify
+exact `Runtime`/MXBean values, compressed strategy and VM option reporting,
+static-reference handle allocation/release and bounded handle reuse under
+churn, catch a 40 MiB + 40 MiB allocation failure, collect and recover with a
+new allocation; it also runs with explicit `JC_REF_STRATEGY=uncompressed` and
+with `JC_MAX_HEAP=5g` under both `compressed` and `auto` to verify
+>4 GiB configuration parsing, limits and compressed selection without touching
+the host heap.

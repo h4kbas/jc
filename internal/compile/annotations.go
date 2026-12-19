@@ -994,7 +994,10 @@ func (w *World) emitAnnoValue(b *llvm.Block, desc string, v annoVal, visiting ma
 		if ci.CF != nil {
 			b.CallVoid("@jc_ensure_class", llvm.Arg{Type: "ptr", Val: "@" + classSym(ci.Name)})
 		}
-		return b.Load("i64", "@"+sf.Sym)
+		return b.Call("i64", "@jc_static_get_ref",
+			llvm.Arg{Type: "ptr", Val: "@" + classSym(ci.Name)},
+			llvm.Arg{Type: "i64", Val: "0"},
+			llvm.Arg{Type: "ptr", Val: "@" + sf.Sym})
 	case '@':
 		if v.nested == nil {
 			return "0"
