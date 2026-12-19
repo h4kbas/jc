@@ -888,12 +888,15 @@ static int short_status_from(int cmd, int ch) {
   if (cmd < 0x80) cmd |= 0x80;
   return (cmd & 0xF0) | (ch & 0x0F);
 }
-static void short_set(int64_t o, int cmd, int ch, int d1, int d2) {
-  uint8_t b[3]; int status = short_status_from(cmd, ch); b[0] = (uint8_t)status;
-  int dl = short_data_len(status);
+static void short_set_status(int64_t o, int status, int d1, int d2) {
+  uint8_t b[3]; b[0] = (uint8_t)status;
+  int dl = short_data_len(status & 0xFF);
   if (dl >= 1) b[1] = (uint8_t)(d1 & 0x7f);
   if (dl >= 2) b[2] = (uint8_t)(d2 & 0x7f);
   msg_set(msg_of(o), b, 1 + dl);
+}
+static void short_set(int64_t o, int cmd, int ch, int d1, int d2) {
+  short_set_status(o, short_status_from(cmd, ch), d1, d2);
 }
 static int64_t new_short(int cmd, int ch, int d1, int d2) {
   int64_t o = new_obj("javax/sound/midi/ShortMessage"); short_set(o, cmd, ch, d1, d2); return o;
@@ -908,11 +911,10 @@ static int64_t new_meta(int type, const uint8_t *data, int len) {
 }
 static int64_t new_sysex(int status, const uint8_t *data, int len) {
   if (len < 0) len = 0;
-  int vl = len < 128 ? 1 : len < 16384 ? 2 : len < 2097152 ? 3 : 4;
-  uint8_t *b = (uint8_t *)GC_MALLOC((size_t)1 + vl + (size_t)len);
-  b[0] = (uint8_t)status; midi_vlq_write(b + 1, len);
-  if (len) memcpy(b + 1 + vl, data, (size_t)len);
-  int64_t o = new_obj("javax/sound/midi/SysexMessage"); msg_set(msg_of(o), b, 1 + vl + len); return o;
+  uint8_t *b = (uint8_t *)GC_MALLOC((size_t)1 + (size_t)len);
+  b[0] = (uint8_t)status;
+  if (len) memcpy(b + 1, data, (size_t)len);
+  int64_t o = new_obj("javax/sound/midi/SysexMessage"); msg_set(msg_of(o), b, 1 + len); return o;
 }
 
 typedef struct mid_track {
@@ -1210,14 +1212,27 @@ static int64_t write_sequence_bytes(int64_t seqObj, int fileType, const uint8_t 
   for (int ti = 0; ti < nTracks; ti++) {
     int64_t trackObj = s->tracks[ti];
     mid_track *t = track_of(trackObj);
+    int64_t trackTicks = track_ticks(trackObj);
     mbuf tb = {0}; int64_t lastTick = 0;
     for (int32_t i = 0; i < t->n; i++) {
       int64_t ev = t->events[i];
+      int64_t m = event_msg(ev); mid_msg *mm = msg_of(m);
+      if (mm && mm->len >= 2 && mm->data[0] == 0xFF && mm->data[1] == 0x2F) continue;
       int64_t tick = event_tick(ev); if (tick < lastTick) tick = lastTick;
       mb_vlq(&tb, (int)(tick - lastTick)); lastTick = tick;
-      int64_t m = event_msg(ev); mid_msg *mm = msg_of(m);
-      if (mm && mm->len > 0) mb_put(&tb, mm->data, (size_t)mm->len);
+      if (mm && mm->len > 0) {
+        if (mm->data[0] == 0xF0 || mm->data[0] == 0xF7) {
+          mb_put(&tb, mm->data, 1);
+          mb_vlq(&tb, mm->len - 1);
+          if (mm->len > 1) mb_put(&tb, mm->data + 1, (size_t)mm->len - 1);
+        } else {
+          mb_put(&tb, mm->data, (size_t)mm->len);
+        }
+      }
     }
+    int64_t eotTick = trackTicks > lastTick ? trackTicks : lastTick;
+    mb_vlq(&tb, (int)(eotTick - lastTick));
+    mb_u8(&tb, 0xFF); mb_u8(&tb, 0x2F); mb_u8(&tb, 0x00);
     mb_put(&out, "MTrk", 4); mb_be32(&out, (uint32_t)tb.len);
     if (tb.len) mb_put(&out, tb.p, tb.len);
   }
@@ -2047,17 +2062,17 @@ int64_t jc_snd_dispatch(int32_t op, int64_t o,
     }
     case PS_midi_ShortMessage_init: { mid_msg *m = msg_of(o); if (m) msg_set(m, NULL, 0); return 0; }
     case PS_midi_ShortMessage_init_2:
-      short_set(o, (int)a0, 0, 0, 0); return 0;
+      short_set_status(o, (int)a0, 0, 0); return 0;
     case PS_ShortMessage_init2:
       short_set(o, (int)a0, 0, (int)a1, 0); return 0;
-    case PS_ShortMessage_init3: short_set(o, (int)a0, (int)a1, (int)a2, 0); return 0;
+    case PS_ShortMessage_init3: short_set_status(o, (int)a0, (int)a1, (int)a2); return 0;
     case PS_ShortMessage_init4: short_set(o, (int)a0, (int)a1, (int)a2, (int)a3); return 0;
     case PS_ShortMessage_initBytes: {
       int n = 0; unsigned char *d = byte_array_copy(a0, &n); msg_set(msg_of(o), d, n); return 0;
     }
-    case PS_ShortMessage_set1: short_set(o, (int)a0, 0, 0, 0); return 0;
+    case PS_ShortMessage_set1: short_set_status(o, (int)a0, 0, 0); return 0;
     case PS_ShortMessage_set2: short_set(o, (int)a0, 0, (int)a1, 0); return 0;
-    case PS_ShortMessage_set3: short_set(o, (int)a0, (int)a1, (int)a2, 0); return 0;
+    case PS_ShortMessage_set3: short_set_status(o, (int)a0, (int)a1, (int)a2); return 0;
     case PS_ShortMessage_set4: short_set(o, (int)a0, (int)a1, (int)a2, (int)a3); return 0;
     case PS_midi_ShortMessage_getChannel: {
       mid_msg *m = msg_of(o); if (!m || !m->len) return 0;
@@ -2099,11 +2114,10 @@ int64_t jc_snd_dispatch(int32_t op, int64_t o,
     case PS_Sysex_init3:
     case PS_Sysex_set3: {
       int len = (int)a2; unsigned char *d = byte_array_copy(a1, &len); if (len < 0) len = 0;
-      int vl = len < 128 ? 1 : len < 16384 ? 2 : len < 2097152 ? 3 : 4;
-      uint8_t *b = (uint8_t *)GC_MALLOC((size_t)1 + vl + (size_t)len);
-      b[0] = (uint8_t)a0; midi_vlq_write(b + 1, len);
-      if (len) memcpy(b + 1 + vl, d, (size_t)len);
-      msg_set(msg_of(o), b, 1 + vl + len); return 0;
+      uint8_t *b = (uint8_t *)GC_MALLOC((size_t)1 + (size_t)len);
+      b[0] = (uint8_t)a0;
+      if (len) memcpy(b + 1, d, (size_t)len);
+      msg_set(msg_of(o), b, 1 + len); return 0;
     }
     case PS_Sysex_initBytes: {
       int n = 0; unsigned char *d = byte_array_copy(a0, &n); msg_set(msg_of(o), d, n); return 0;
@@ -2114,12 +2128,8 @@ int64_t jc_snd_dispatch(int32_t op, int64_t o,
     }
     case PS_Sysex_getData: {
       mid_msg *m = msg_of(o); if (!m || !m->len) return new_byte_array(NULL, 0);
-      if (m->data[0] == 0xF0 || m->data[0] == 0xF7) {
-        int used = 0; int len = midi_vlq_len(m->data + 1, m->len - 1, &used);
-        int off = 1 + used; if (off > m->len) off = m->len;
-        if (len > m->len - off) len = m->len - off;
-        return new_byte_array(m->data + off, len);
-      }
+      if (m->data[0] == 0xF0 || m->data[0] == 0xF7)
+        return new_byte_array(m->len > 1 ? m->data + 1 : NULL, m->len - 1);
       return new_byte_array(m->data, m->len);
     }
 
