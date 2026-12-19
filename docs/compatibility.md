@@ -1190,7 +1190,9 @@ The public differential conformance suite lives in
 `scripts/run-jck.sh` is the license-gated adapter for exported official JCK
 tests. See [docs/conformance.md](conformance.md).
 
-The repository ships tests, CI and reproducible proofs. Use `jc build` for
+The repository ships tests, CI and reproducible proofs. The T3 native ecosystem
+release gate (JNI, JNA, JDBC drivers, headless SWT/OpenGL) is `make tier3`; see
+[docs/proofs.md](proofs.md#t3-native-ecosystem-tier). Use `jc build` for
 closed-world programs inside the surface above; use `jc bundle` for everything
 else. [docs/plan.md](plan.md) describes the work needed to shrink the gap
 (tiers T0–T5, workstreams W1–W11). `jc build` programs with plugins, general
