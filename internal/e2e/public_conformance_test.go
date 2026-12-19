@@ -61,7 +61,10 @@ func TestPublicConformance(t *testing.T) {
 			t.Fatalf("%s:%d: source %s: %v", manifest, i+1, src, err)
 		}
 		name := strings.TrimSuffix(filepath.Base(src), ".java")
-		key := category + "/" + name
+		// Include the resolved source path and main class in the key so an
+		// exported JCK tree may contain same-named files in different packages
+		// (the t.Run name is disambiguated by Go when needed).
+		key := category + "/" + main + "@" + src
 		if seen[key] {
 			t.Fatalf("%s:%d: duplicate case %s", manifest, i+1, key)
 		}

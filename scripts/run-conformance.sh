@@ -5,6 +5,8 @@
 # Public suite:
 #   TestPublicConformance (testdata/conformance/public-suite.tsv)
 #   TestBytecodeConformance (generated class files, valid diffed vs HotSpot)
+#   TestBytecodeConformanceRejects (malformed class files rejected by both)
+#   TestConformanceTierScripts (runner/JCK adapter contract self-test)
 #   TestDifferentialFuzz (seeded random Java programs diffed vs HotSpot)
 #
 # Set JC_CONFORMANCE_FULL=1 to also run the full testdata/corpus gate
@@ -48,9 +50,9 @@ jck_reason="JCK license/kit not configured"
 jck_log="$out/jck.txt"
 
 if [ "$jck_only" != "1" ]; then
-  run_pattern='^(TestPublicConformance|TestBytecodeConformance|TestDifferentialFuzz)$'
+  run_pattern='^(TestPublicConformance|TestBytecodeConformance|TestBytecodeConformanceRejects|TestConformanceTierScripts|TestDifferentialFuzz)$'
   if [ "${JC_CONFORMANCE_FULL:-0}" = "1" ]; then
-    run_pattern='^(TestPublicConformance|TestBytecodeConformance|TestDifferentialFuzz|TestCorpus)$'
+    run_pattern='^(TestPublicConformance|TestBytecodeConformance|TestBytecodeConformanceRejects|TestConformanceTierScripts|TestDifferentialFuzz|TestCorpus)$'
   fi
   echo "== public differential suite"
   if (cd "$root" && \
