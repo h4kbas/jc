@@ -3393,6 +3393,8 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_zoned_plus_days", "i64", []string{"i64", "i64"}},
 		{"jc_zoned_plus_hours", "i64", []string{"i64", "i64"}},
 		{"jc_zoned_plus_months", "i64", []string{"i64", "i64"}},
+		{"jc_zoned_with_earlier_offset", "i64", []string{"i64"}},
+		{"jc_zoned_with_later_offset", "i64", []string{"i64"}},
 		{"jc_zoned_toString", "i64", []string{"i64"}},
 		{"jc_yearmonth_of", "i64", []string{"i32", "i32"}},
 		{"jc_yearmonth_getYear", "i32", []string{"i64"}},

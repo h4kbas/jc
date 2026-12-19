@@ -2124,13 +2124,16 @@ monthEnd=2024-02-29T12:00Z
 done
 ```
 
-`ZoneId`/`ZoneOffset` are value objects holding a fixed offset in seconds and
-their id (`Z`, `+02:00`, `-03:30`); `ZoneId.of`/`ZoneOffset.of` parse only `Z`,
-`UTC`, `GMT` and `±HH:MM[:SS]`, and the system default is UTC. `ZonedDateTime`
-stores a `LocalDateTime`, the offset and the zone, converting through epoch
-seconds for `toInstant`, `ofInstant` and `withZoneSameInstant`. Named IANA zones
-and DST are not modelled (documented). `TestCorpus/ZonedDateTimeBasics`
-compares with HotSpot.
+`ZoneId`/`ZoneOffset` hold an id and offset: fixed offsets (`Z`, `+02:00`,
+`-03:30`), UTC/GMT, and named IANA ids backed by the bundled tzdb.
+`ZoneId.of` rejects unknown ids, and `ZoneId.systemDefault()` follows the
+system/`TimeZone` default. `ZonedDateTime` stores a `LocalDateTime`, the
+resolved offset and the zone; local times are resolved through tzdb transitions
+with DST gaps shifted forward and overlaps selecting the earlier offset (plus
+`withEarlierOffsetAtOverlap`/`withLaterOffsetAtOverlap`). `ofInstant`, `atZone`,
+`withZoneSameInstant`, and date/time arithmetic recompute offsets across DST
+boundaries. `TestCorpus/ZonedDateTimeBasics` and
+`TestCorpus/ZonedDateTimeZones` compare with HotSpot.
 
 ## Sealed types and pattern matching (W1)
 

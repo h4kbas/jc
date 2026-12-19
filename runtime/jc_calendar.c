@@ -164,6 +164,21 @@ static int parse_gmt_offset(const char *id, int32_t *out, char *canon, size_t ca
   return 1;
 }
 
+static int parse_numeric_offset(const char *id, int32_t *out) {
+  if (id == NULL) return 0;
+  if (strcmp(id, "Z") == 0) {
+    *out = 0;
+    return 1;
+  }
+  if ((id[0] != '+' && id[0] != '-') || !isdigit((unsigned char)id[1])) return 0;
+  int sign = id[0] == '-' ? -1 : 1;
+  int h = 0, m = 0, s = 0, consumed = 0;
+  int parts = sscanf(id + 1, "%d:%d:%d%n", &h, &m, &s, &consumed);
+  if (parts < 1 || id[1 + consumed] != '\0') return 0;
+  *out = sign * (h * 3600 + m * 60 + s);
+  return 1;
+}
+
 /* Future timezone rules from Java TransitionRule data. */
 typedef struct {
   int valid;
@@ -234,8 +249,7 @@ static int32_t tz_rules_offset_at(const TzRules *tz, int64_t secs, int *isdst) {
   return active ? tz->dst_off : tz->std_off;
 }
 
-static void tz_offset_at(const jc_tz_zone_data *z, int64_t millis, int *off, int *isdst, const char **abbr, int *save) {
-  int64_t secs = (int64_t)floor_div(millis, 1000);
+static void tz_offset_at_secs(const jc_tz_zone_data *z, int64_t secs, int *off, int *isdst, const char **abbr, int *save) {
   if (save) *save = 0;
   if (z == NULL) {
     *off = 0; *isdst = 0; *abbr = "GMT";
@@ -280,6 +294,10 @@ static void tz_offset_at(const jc_tz_zone_data *z, int64_t millis, int *off, int
   *isdst = tr[lo].dst;
   if (save) *save = tr[lo].save;
   *abbr = jc_tz_abbrs[tr[lo].abbr];
+}
+
+static void tz_offset_at(const jc_tz_zone_data *z, int64_t millis, int *off, int *isdst, const char **abbr, int *save) {
+  tz_offset_at_secs(z, (int64_t)floor_div(millis, 1000), off, isdst, abbr, save);
 }
 
 /* --------------------------------------------------- timezone object */
@@ -583,13 +601,13 @@ int64_t jc_timezone_clone(int64_t o) {
 
 /* ------------------------------------------------ timezone helpers for text/calendar */
 
-int32_t jc_tz_offset_for_id(const char *id, int64_t millis, int32_t *dst_off) {
+int32_t jc_tz_offset_secs_for_id(const char *id, int64_t secs, int32_t *dst_off) {
   const jc_tz_zone_data *z = tz_find_zone(id);
   if (z == NULL) z = tz_find_zone_nocase(id);
   if (z != NULL) {
     int off = 0, dst = 0, save = 0;
     const char *ab = "GMT";
-    tz_offset_at(z, millis, &off, &dst, &ab, &save);
+    tz_offset_at_secs(z, secs, &off, &dst, &ab, &save);
     if (dst_off) *dst_off = save;
     return off;
   }
@@ -599,8 +617,118 @@ int32_t jc_tz_offset_for_id(const char *id, int64_t millis, int32_t *dst_off) {
     if (dst_off) *dst_off = 0;
     return off;
   }
+  if (parse_numeric_offset(id, &off)) {
+    if (dst_off) *dst_off = 0;
+    return off;
+  }
   if (dst_off) *dst_off = 0;
   return 0;
+}
+
+int32_t jc_tz_offset_for_id(const char *id, int64_t millis, int32_t *dst_off) {
+  return jc_tz_offset_secs_for_id(id, (int64_t)floor_div(millis, 1000), dst_off);
+}
+
+int jc_tz_has_zone_id(const char *id) {
+  return id != NULL && tz_find_zone(id) != NULL;
+}
+
+static int tz_add_offset(int32_t *arr, int n, int cap, int32_t v) {
+  for (int i = 0; i < n; i++) if (arr[i] == v) return n;
+  if (n < cap) arr[n++] = v;
+  return n;
+}
+
+static int tz_candidate_offsets(const char *id, int64_t local_secs, int32_t *out, int cap) {
+  static const int64_t probes[] = {
+      -172800, -86400, -43200, -21600, 0, 21600, 43200, 86400, 172800};
+  int n = 0;
+  for (size_t i = 0; i < sizeof(probes) / sizeof(probes[0]); i++) {
+    int32_t o = jc_tz_offset_secs_for_id(id, local_secs + probes[i], NULL);
+    n = tz_add_offset(out, n, cap, o);
+  }
+  for (int pass = 0; pass < 2; pass++) {
+    int initial = n;
+    for (int i = 0; i < initial; i++) {
+      int64_t t = local_secs - out[i];
+      int32_t o = jc_tz_offset_secs_for_id(id, t, NULL);
+      n = tz_add_offset(out, n, cap, o);
+    }
+  }
+  return n;
+}
+
+static int tz_valid_offsets(const char *id, int64_t local_secs, int32_t *out, int cap) {
+  int32_t cand[16];
+  int nc = tz_candidate_offsets(id, local_secs, cand, 16);
+  int n = 0;
+  for (int i = 0; i < nc; i++) {
+    int32_t o = cand[i];
+    if (jc_tz_offset_secs_for_id(id, local_secs - o, NULL) == o) {
+      n = tz_add_offset(out, n, cap, o);
+    }
+  }
+  return n;
+}
+
+int64_t jc_tz_resolve_local_secs(const char *id, int64_t local_secs, int32_t *out_offset,
+                                 int64_t *out_local_secs) {
+  int32_t valid[4];
+  int n = tz_valid_offsets(id, local_secs, valid, 4);
+  if (n > 0) {
+    int32_t chosen = valid[0];
+    for (int i = 1; i < n; i++) if (valid[i] > chosen) chosen = valid[i];
+    if (out_offset) *out_offset = chosen;
+    if (out_local_secs) *out_local_secs = local_secs;
+    return local_secs - chosen;
+  }
+  int32_t cand[16];
+  int nc = tz_candidate_offsets(id, local_secs, cand, 16);
+  int found = 0;
+  int64_t best_epoch = 0, best_local = local_secs, best_shift = INT64_MAX;
+  int32_t best_off = 0;
+  for (int i = 0; i < nc; i++) {
+    int64_t t = local_secs - cand[i];
+    int32_t actual = jc_tz_offset_secs_for_id(id, t, NULL);
+    if (actual > cand[i]) {
+      int64_t shift = (int64_t)actual - cand[i];
+      if (!found || shift < best_shift) {
+        found = 1;
+        best_shift = shift;
+        best_off = actual;
+        best_epoch = t;
+        best_local = local_secs + shift;
+      }
+    }
+  }
+  if (found) {
+    if (out_offset) *out_offset = best_off;
+    if (out_local_secs) *out_local_secs = best_local;
+    return best_epoch;
+  }
+  int32_t off = jc_tz_offset_secs_for_id(id, local_secs, NULL);
+  if (out_offset) *out_offset = off;
+  if (out_local_secs) *out_local_secs = local_secs;
+  return local_secs - off;
+}
+
+int jc_tz_local_offset_range(const char *id, int64_t local_secs, int32_t *earlier, int32_t *later) {
+  int32_t offs[4];
+  int n = tz_valid_offsets(id, local_secs, offs, 4);
+  if (n <= 0) {
+    int32_t off = jc_tz_offset_secs_for_id(id, local_secs, NULL);
+    if (earlier) *earlier = off;
+    if (later) *later = off;
+    return 1;
+  }
+  int32_t hi = offs[0], lo = offs[0];
+  for (int i = 1; i < n; i++) {
+    if (offs[i] > hi) hi = offs[i];
+    if (offs[i] < lo) lo = offs[i];
+  }
+  if (earlier) *earlier = hi;
+  if (later) *later = lo;
+  return n;
 }
 
 void jc_tz_abbr_for_id(const char *id, int64_t millis, char *out, size_t cap) {

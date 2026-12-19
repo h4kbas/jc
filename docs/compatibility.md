@@ -87,6 +87,7 @@ Per-module JDK coverage and the CI checklist live in
 | `testdata/corpus/PeriodMath.java` | 2 classes | Java 8 | exact stdout | `Period` arithmetic + `between` clamping, `LocalDate.plus/minus(Period)` |
 | `testdata/corpus/YearMonthMonthDay.java` | 2 classes | Java 8 | exact stdout | `YearMonth`/`MonthDay` construction, lengths, leap years, arithmetic, `atDay`/`atYear`, comparisons |
 | `testdata/corpus/ZonedDateTimeBasics.java` | 2 classes | Java 8 | exact stdout | `ZoneId`/`ZoneOffset` fixed offsets, `ZonedDateTime` construction/conversions, `withZoneSameInstant`, plus methods |
+| `testdata/corpus/ZonedDateTimeZones.java` | 2 classes | Java 8 | exact stdout | named IANA zones, tzdb/DST offsets, local-time gaps/overlaps, zone conversions and DST-aware arithmetic |
 | `testdata/corpus/StringApis.java` | 4 classes | Java 11 | exact stdout | `strip*`, `isBlank`, `repeat`, `lines`, `chars`/`codePoints` streams |
 | `testdata/corpus/UnicodeApis.java` | 1 class | Java 21 | exact stdout | `Character` Unicode properties/code point APIs, `String` Unicode/locale case and code point APIs, `java.text.Normalizer` NFC/NFD/NFKC/NFKD, regex Unicode categories and supplementary code points |
 | `testdata/corpus/StringBuilderEdits.java` | 2 classes | Java 8 | exact stdout | `StringBuilder` insert(int/long/char/String), append variants, indexOf, delete/replace/substring, capacity |
@@ -1184,9 +1185,10 @@ Runtime classes:
   rather than omitting values equal to constructor defaults, and bean
   introspection sees only compiled application classes (not JDK classes
   without runtime method tables).
-- `java.time.ZoneId`/`ZonedDateTime` still model fixed offsets only (named
-  IANA zones fall back to UTC and `systemDefault()` is UTC); `TimeZone` and
-  `GregorianCalendar`/`SimpleDateFormat` use the tzdb data. `Year` and full
+- `java.time.ZoneId`/`ZonedDateTime` support fixed offsets and named IANA
+  zones with tzdb/DST transitions and gap/overlap resolution, backed by the
+  same tzdb data as `TimeZone`/`GregorianCalendar`/`SimpleDateFormat`;
+  `ZoneRules`/transition-list APIs are not implemented. `Year` and full
   locale-sensitive number/date formatting outside the listed classes are not
   implemented
 
