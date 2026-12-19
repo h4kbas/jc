@@ -137,6 +137,13 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 			return nil, err
 		}
 	}
+	if err := w.EmitRmiHandlerBodies(mod); err != nil {
+		if w.collectErrors {
+			w.issues = append(w.issues, CompileIssue{Method: "rmi handler", Error: err.Error()})
+		} else {
+			return nil, err
+		}
+	}
 	if err := w.EmitComparatorBodies(mod); err != nil {
 		if w.collectErrors {
 			w.issues = append(w.issues, CompileIssue{Method: "comparator", Error: err.Error()})
@@ -5129,6 +5136,8 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_xml_sref", "i64", []string{"i64", "i64", "i64", "i64", "i64", "i64", "i32"}},
 		{"jc_xml_sint", "i32", []string{"i64", "i64", "i64", "i64", "i64", "i64", "i32"}},
 		{"jc_xml_const_string", "i64", []string{"i32"}},
+		{"jc_naming_const_string", "i64", []string{"i32"}},
+		{"jc_rmi_const_string", "i64", []string{"i32"}},
 		{"jc_xml_qname_const", "i64", []string{"i32"}},
 		// W4 core helper breadth runtime surface
 		{"jc_arrays_equals", "i32", []string{"i64", "i64", "i32"}},

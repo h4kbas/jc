@@ -6092,4 +6092,42 @@ int64_t jc_dyn_trampoline_dispatch(int32_t slot, int64_t a0, int64_t a1, int64_t
 jc_class *jc_classloader_find_loaded_by_name(int64_t loader, const char *name);
 void jc_classloader_record_dynamic(int64_t loader, jc_class *k);
 void jc_classloader_bind_dynamic(jc_class *k, int64_t loader);
+
+/* JNDI/RMI dynamic Object methods (builtin classes have no compiled vtable). */
+int64_t jc_jndi_name_toString(int64_t o);
+int64_t jc_jndi_ncp_toString(int64_t o);
+int64_t jc_jndi_binding_toString(int64_t o);
+int64_t jc_jndi_sr_toString(int64_t o);
+int64_t jc_jndi_refaddr_toString(int64_t o);
+int64_t jc_jndi_reference_toString(int64_t o);
+int64_t jc_jndi_attr_toString(int64_t o);
+int64_t jc_jndi_attrs_toString(int64_t o);
+int32_t jc_jndi_name_equals(int64_t a, int64_t b);
+int32_t jc_jndi_name_hashCode(int64_t o);
+int32_t jc_jndi_refaddr_equals(int64_t a, int64_t b);
+int32_t jc_jndi_refaddr_hashCode(int64_t o);
+int32_t jc_jndi_reference_equals(int64_t a, int64_t b);
+int32_t jc_jndi_reference_hashCode(int64_t o);
+int32_t jc_jndi_attr_equals(int64_t a, int64_t b);
+int32_t jc_jndi_attr_hashCode(int64_t o);
+int64_t jc_rmi_remoteobject_toString(int64_t o);
+int32_t jc_rmi_remoteobject_hashCode(int64_t o);
+int32_t jc_rmi_remoteobject_equals(int64_t a, int64_t b);
+int64_t jc_rmi_objid_toString(int64_t o);
+int32_t jc_rmi_objid_hashCode(int64_t o);
+int32_t jc_rmi_objid_equals(int64_t a, int64_t b);
+int64_t jc_rmi_uid_toString(int64_t o);
+int32_t jc_rmi_uid_hashCode(int64_t o);
+int32_t jc_rmi_uid_equals(int64_t a, int64_t b);
+int64_t jc_rmi_vmid_toString(int64_t o);
+int32_t jc_rmi_vmid_hashCode(int64_t o);
+int32_t jc_rmi_vmid_equals(int64_t a, int64_t b);
+int32_t jc_rmi_marshalled_hashCode(int64_t o);
+int32_t jc_rmi_marshalled_equals(int64_t a, int64_t b);
+int64_t jc_jndi_ldapname_toString(int64_t o);
+int32_t jc_jndi_ldapname_equals(int64_t a, int64_t b);
+int32_t jc_jndi_ldapname_hashCode(int64_t o);
+int64_t jc_jndi_rdn_toString(int64_t o);
+int32_t jc_jndi_rdn_equals(int64_t a, int64_t b);
+int32_t jc_jndi_rdn_hashCode(int64_t o);
 #endif

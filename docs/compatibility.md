@@ -1050,6 +1050,22 @@ A native full JVM-equivalent runtime is out of scope: it would require
 reimplementing the JVM, the JDK class library, JNI and the platform GUI/network
 stacks.
 
+## JNDI and RMI
+
+`javax.naming`/`javax.naming.directory`/`javax.naming.spi` and
+`javax.naming.ldap` are backed by `runtime/jc_naming.c`: contexts,
+environments, name trees (`CompositeName`/`CompoundName`/`LdapName`/`Rdn`),
+references and object factories, attributes, search controls and the built-in
+DNS, LDAP (BER wire client, bind/search/add/delete/modify) and RMI providers.
+
+`java.rmi`/`java.rmi.registry`/`java.rmi.server`/`java.rmi.dgc` are backed by
+`runtime/jc_rmi.c`: `Naming`, `LocateRegistry`/`Registry`, exported
+`UnicastRemoteObject` objects, TCP registry and remote invocation with
+`MarshalledObject`/Java serialization arguments, remote dynamic proxies,
+`ObjID`/`UID`/`VMID`/`Lease`/DGC leases, `RMIClassLoader` and RMI socket
+factories. The native transport is a jc-native framing protocol rather than
+HotSpot JRMP wire interoperability.
+
 ## JCA/JCE crypto
 
 `java.security` and `javax.crypto` are backed by the vendored BearSSL C
