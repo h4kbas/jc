@@ -1091,6 +1091,7 @@ extern int32_t jc_modifier_isStatic(int32_t);
 extern int32_t jc_modifier_isSynchronized(int32_t);
 extern int32_t jc_modifier_isTransient(int32_t);
 extern int32_t jc_modifier_isVolatile(int32_t);
+extern int64_t jc_modifier_toString(int32_t);
 extern int64_t jc_module_addExports(int64_t, int64_t, int64_t);
 extern int64_t jc_module_addOpens(int64_t, int64_t, int64_t);
 extern int64_t jc_module_addReads(int64_t, int64_t);
@@ -9963,6 +9964,10 @@ static int64_t w1866(JcDynBuiltinCall *c) {
   (void)c;
   return (int64_t)(int32_t)(((int32_t (*)(int32_t))jc_modifier_isVolatile)((int32_t)(c->args[0])));
 }
+static int64_t w2800(JcDynBuiltinCall *c) {
+  (void)c;
+  return (int64_t)(((int64_t (*)(int32_t))jc_modifier_toString)((int32_t)(c->args[0])));
+}
 static int64_t w1867(JcDynBuiltinCall *c) {
   (void)c;
   return (int64_t)(int32_t)(((int32_t (*)(int64_t, int64_t))jc_reflect_parameter_equals)((int64_t)(c->args[0]), (int64_t)(c->args[1])));
@@ -15629,6 +15634,7 @@ static const JcDynBuiltinEntry jc_dyn_builtins[] = {
   {"java/lang/reflect/Modifier", "isSynchronized", "(I)Z", w1864, w1864},
   {"java/lang/reflect/Modifier", "isTransient", "(I)Z", w1865, w1865},
   {"java/lang/reflect/Modifier", "isVolatile", "(I)Z", w1866, w1866},
+  {"java/lang/reflect/Modifier", "toString", "(I)Ljava/lang/String;", w2800, w2800},
   {"java/lang/reflect/Parameter", "equals", "(Ljava/lang/Object;)Z", w1867, w1867},
   {"java/lang/reflect/Parameter", "getAnnotatedType", "()Ljava/lang/reflect/AnnotatedType;", w1868, w1868},
   {"java/lang/reflect/Parameter", "getAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", w1869, w1869},

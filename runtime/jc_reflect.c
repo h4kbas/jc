@@ -2261,6 +2261,25 @@ int32_t jc_modifier_isNative(int32_t m) { return (m & 0x0100) != 0; }
 int32_t jc_modifier_isInterface(int32_t m) { return (m & 0x0200) != 0; }
 int32_t jc_modifier_isAbstract(int32_t m) { return (m & 0x0400) != 0; }
 
+int64_t jc_modifier_toString(int32_t m) {
+  static const struct { int32_t bit; const char *name; } mods[] = {
+    {0x0001, "public"}, {0x0004, "protected"}, {0x0002, "private"},
+    {0x0400, "abstract"}, {0x0008, "static"}, {0x0010, "final"},
+    {0x0080, "transient"}, {0x0040, "volatile"}, {0x0020, "synchronized"},
+    {0x0100, "native"}, {0x0800, "strictfp"}, {0x0200, "interface"},
+  };
+  char buf[128];
+  size_t n = 0;
+  for (size_t i = 0; i < sizeof(mods) / sizeof(mods[0]); i++) {
+    if ((m & mods[i].bit) == 0) continue;
+    if (n > 0) buf[n++] = ' ';
+    size_t len = strlen(mods[i].name);
+    memcpy(buf + n, mods[i].name, len);
+    n += len;
+  }
+  return jc_string_from_utf8(buf, (int32_t)n);
+}
+
 /* Enumerate the static enum-constant fields of a compiled enum class in
  * ordinal order. Returns the total number of constants; when out is non-NULL
  * writes up to max of them. Used by EnumMap/EnumSet. */

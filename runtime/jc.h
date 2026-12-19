@@ -3930,6 +3930,7 @@ int32_t jc_modifier_isVolatile(int32_t m);
 int32_t jc_modifier_isNative(int32_t m);
 int32_t jc_modifier_isInterface(int32_t m);
 int32_t jc_modifier_isAbstract(int32_t m);
+int64_t jc_modifier_toString(int32_t m);
 int64_t jc_reflect_member_name(int64_t member);
 int32_t jc_reflect_member_modifiers(int64_t member);
 int64_t jc_reflect_member_type(int64_t member);
