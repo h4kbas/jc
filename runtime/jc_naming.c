@@ -282,10 +282,12 @@ typedef struct jn_name {
   int32_t cap;
   char **parts;
   int32_t composite;
-  int32_t pad;
+  int32_t ldap;
   char sep;
   char esc;
 } jn_name;
+
+static int64_t jn_ldap_parse_name(const char *s);
 
 static jn_name *jn_name_of(int64_t o) {
   if (o == 0) jc_throw_null();
@@ -316,6 +318,7 @@ static void jn_name_init_parts(jn_name *n, int composite) {
   n->cap = 0;
   n->parts = NULL;
   n->composite = composite;
+  n->ldap = 0;
   n->sep = '.';
   n->esc = '\\';
 }
@@ -363,6 +366,14 @@ static void jn_parse_compound(jn_name *n, const char *s, char sep, char esc) {
 
 static int64_t jn_name_to_string_obj(jn_name *n) {
   int64_t sb = jc_sb_new();
+  if (n->ldap) {
+    for (int32_t i = n->n - 1; i >= 0; i--) {
+      if (i != n->n - 1) jc_sb_append_char(sb, ',');
+      const char *p = n->parts[i];
+      for (; *p; p++) jc_sb_append_char(sb, (unsigned char)*p);
+    }
+    return jc_sb_to_string(sb);
+  }
   for (int32_t i = 0; i < n->n; i++) {
     if (i > 0) jc_sb_append_char(sb, n->composite ? '/' : n->sep);
     const char *p = n->parts[i];
@@ -401,7 +412,8 @@ static int64_t jn_to_name_str(int64_t val) {
   if (jn_class_is(val, "javax/naming/Name")) {
     const char *n = k->name;
     /* Builtin names are handled directly to avoid recursion. */
-    if (n && (strcmp(n, "javax/naming/CompositeName") == 0 || strcmp(n, "javax/naming/CompoundName") == 0)) {
+    if (n && (strcmp(n, "javax/naming/CompositeName") == 0 || strcmp(n, "javax/naming/CompoundName") == 0 ||
+              strcmp(n, "javax/naming/ldap/LdapName") == 0)) {
       return jn_name_to_string_obj(jn_name_of(val));
     }
     return jc_obj_toString(val);
@@ -419,12 +431,12 @@ static char *jn_name_cstr(int64_t val) {
 void jc_jndi_name_init(int64_t o) {
   jn_name *n = jn_name_of(o);
   jn_name_init_parts(n, jn_class_is(o, "javax/naming/CompositeName"));
-  if (jn_class_is(o, "javax/naming/ldap/LdapName")) n->sep = ',';
+  if (jn_class_is(o, "javax/naming/ldap/LdapName")) { n->sep = ','; n->ldap = 1; }
 }
 void jc_jndi_name_init_str(int64_t o, int64_t s) {
   jn_name *n = jn_name_of(o);
   jn_name_init_parts(n, jn_class_is(o, "javax/naming/CompositeName"));
-  if (jn_class_is(o, "javax/naming/ldap/LdapName")) n->sep = ',';
+  if (jn_class_is(o, "javax/naming/ldap/LdapName")) { n->sep = ','; n->ldap = 1; }
   char *p = jn_utf8(s);
   if (n->composite) jn_parse_composite(n, p);
   else jn_parse_compound(n, p, n->sep, n->esc);
@@ -478,12 +490,18 @@ int32_t jc_jndi_name_equals(int64_t a, int64_t b) {
     if (!jn_class_is(b, "javax/naming/Name")) return 0;
   }
   jn_name *na = jn_name_of(a);
-  if (!jn_class_is(b, "javax/naming/CompositeName") && !jn_class_is(b, "javax/naming/CompoundName")) {
+  if (!jn_class_is(b, "javax/naming/CompositeName") && !jn_class_is(b, "javax/naming/CompoundName") &&
+      !jn_class_is(b, "javax/naming/ldap/LdapName")) {
     int64_t s = jn_to_name_str(b);
     return jc_str_equals(jn_name_to_string_obj(na), s);
   }
   jn_name *nb = jn_name_of(b);
   if (na->n != nb->n) return 0;
+  if (na->ldap && nb->ldap) {
+    for (int32_t i = 0; i < na->n; i++)
+      if (strcasecmp(na->parts[i], nb->parts[i]) != 0) return 0;
+    return 1;
+  }
   for (int32_t i = 0; i < na->n; i++) if (strcmp(na->parts[i], nb->parts[i]) != 0) return 0;
   return 1;
 }
@@ -496,8 +514,10 @@ int32_t jc_jndi_name_hashCode(int64_t o) {
 int32_t jc_jndi_name_compareTo(int64_t a, int64_t b) {
   int64_t sa = jn_name_to_string_obj(jn_name_of(a));
   int64_t sb = jn_to_name_str(b);
-  if (jn_class_is(b, "javax/naming/CompositeName") || jn_class_is(b, "javax/naming/CompoundName"))
+  if (jn_class_is(b, "javax/naming/CompositeName") || jn_class_is(b, "javax/naming/CompoundName") ||
+      jn_class_is(b, "javax/naming/ldap/LdapName"))
     sb = jn_name_to_string_obj(jn_name_of(b));
+  if (jn_name_of(a)->ldap) return jc_str_compareToIgnoreCase(sa, sb);
   return jc_str_compareTo(sa, sb);
 }
 int64_t jc_jndi_name_getAll(int64_t o) {
@@ -512,9 +532,11 @@ int64_t jc_jndi_name_getAll(int64_t o) {
   return en;
 }
 static int64_t jn_name_from_parts(jn_name *src, int32_t from, int32_t to) {
-  int64_t o = jn_new(src->composite ? "javax/naming/CompositeName" : "javax/naming/CompoundName");
+  int64_t o = jn_new(src->ldap ? "javax/naming/ldap/LdapName" :
+                     src->composite ? "javax/naming/CompositeName" : "javax/naming/CompoundName");
   jn_name *n = jn_name_of(o);
   jn_name_init_parts(n, src->composite);
+  n->ldap = src->ldap;
   n->sep = src->sep; n->esc = src->esc;
   for (int32_t i = from; i < to; i++) jn_name_add_part(n, src->parts[i], strlen(src->parts[i]));
   return o;
@@ -537,7 +559,7 @@ int32_t jc_jndi_name_startsWith(int64_t o, int64_t p) {
   jn_name *a = jn_name_of(o);
   int64_t ps = jn_to_name_str(p);
   char *cs = jn_utf8(ps);
-  int64_t pn = jn_name_parse(cs, a->composite);
+  int64_t pn = a->ldap ? jn_ldap_parse_name(cs) : jn_name_parse(cs, a->composite);
   jn_name *b = jn_name_of(pn);
   if (b->n > a->n) return 0;
   for (int32_t i = 0; i < b->n; i++) if (strcmp(a->parts[i], b->parts[i]) != 0) return 0;
@@ -546,7 +568,8 @@ int32_t jc_jndi_name_startsWith(int64_t o, int64_t p) {
 int32_t jc_jndi_name_endsWith(int64_t o, int64_t p) {
   jn_name *a = jn_name_of(o);
   int64_t ps = jn_to_name_str(p);
-  int64_t pn = jn_name_parse(jn_utf8(ps), a->composite);
+  char *cs = jn_utf8(ps);
+  int64_t pn = a->ldap ? jn_ldap_parse_name(cs) : jn_name_parse(cs, a->composite);
   jn_name *b = jn_name_of(pn);
   if (b->n > a->n) return 0;
   int32_t off = a->n - b->n;
@@ -573,8 +596,10 @@ int64_t jc_jndi_name_addAll(int64_t o, int64_t other) {
 }
 int64_t jc_jndi_name_addAll_at(int64_t o, int32_t idx, int64_t other) {
   int64_t on = other;
-  if (!jn_class_is(other, "javax/naming/CompositeName") && !jn_class_is(other, "javax/naming/CompoundName")) {
-    on = jn_name_parse(jn_utf8(jn_to_name_str(other)), jn_name_of(o)->composite);
+  if (!jn_class_is(other, "javax/naming/CompositeName") && !jn_class_is(other, "javax/naming/CompoundName") &&
+      !jn_class_is(other, "javax/naming/ldap/LdapName")) {
+    char *cs = jn_utf8(jn_to_name_str(other));
+    on = jn_name_of(o)->ldap ? jn_ldap_parse_name(cs) : jn_name_parse(cs, jn_name_of(o)->composite);
   }
   jn_name *b = jn_name_of(on);
   for (int32_t i = 0; i < b->n; i++) jc_jndi_name_add_at(o, idx + i, jn_str(b->parts[i]));
@@ -656,13 +681,10 @@ void jc_jndi_ncp_setRelative(int64_t o, int32_t r) { jn_ncp_of(o)->relative = r 
 int64_t jc_jndi_ncp_toString(int64_t o) {
   jn_ncp *s = jn_ncp_of(o);
   int64_t sb = jc_sb_new();
-  jc_sb_append_str(sb, jn_str("NameClassPair [name="));
+  if (!s->relative) jc_sb_append_str(sb, jn_str("(not relative)"));
   if (s->name) jc_sb_append_str(sb, jn_to_name_str(s->name));
-  jc_sb_append_str(sb, jn_str(", className="));
+  jc_sb_append_str(sb, jn_str(": "));
   if (s->cls) jc_sb_append_str(sb, s->cls);
-  jc_sb_append_str(sb, jn_str(", relative="));
-  jc_sb_append_bool(sb, s->relative);
-  jc_sb_append_char(sb, ']');
   return jc_sb_to_string(sb);
 }
 void jc_jndi_binding_init(int64_t o, int64_t name, int64_t obj) {
@@ -691,11 +713,13 @@ int64_t jc_jndi_binding_getClassName(int64_t o) {
 int64_t jc_jndi_binding_toString(int64_t o) {
   jn_binding *s = jn_binding_of(o);
   int64_t sb = jc_sb_new();
-  jc_sb_append_str(sb, jn_str("Binding [name="));
+  if (!s->base.relative) jc_sb_append_str(sb, jn_str("(not relative)"));
   if (s->base.name) jc_sb_append_str(sb, jn_to_name_str(s->base.name));
-  jc_sb_append_str(sb, jn_str(", className="));
+  jc_sb_append_str(sb, jn_str(": "));
+  if (s->base.cls == 0 && s->obj != 0) s->base.cls = jn_class_name_of_obj(s->obj);
   if (s->base.cls) jc_sb_append_str(sb, s->base.cls);
-  jc_sb_append_char(sb, ']');
+  jc_sb_append_char(sb, ':');
+  if (s->obj) jc_sb_append_obj(sb, s->obj);
   return jc_sb_to_string(sb);
 }
 void jc_jndi_sr_init(int64_t o, int64_t name, int64_t obj, int64_t attrs) {
@@ -712,8 +736,9 @@ int64_t jc_jndi_sr_toString(int64_t o) {
   jn_sr *s = jn_sr_of(o);
   int64_t sb = jc_sb_new();
   jc_sb_append_str(sb, jc_jndi_binding_toString(o));
-  jc_sb_append_str(sb, jn_str(" attrs="));
+  jc_sb_append_char(sb, ':');
   if (s->attrs) jc_sb_append_str(sb, jc_jndi_attrs_toString(s->attrs));
+  else jc_sb_append_str(sb, jn_str("null"));
   return jc_sb_to_string(sb);
 }
 
@@ -777,6 +802,7 @@ int64_t jc_jndi_refaddr_toString(int64_t o) {
   if (a->type) jc_sb_append_str(sb, a->type);
   jc_sb_append_str(sb, jn_str("\nContent: "));
   if (a->content) jc_sb_append_obj(sb, a->content);
+  jc_sb_append_char(sb, '\n');
   return jc_sb_to_string(sb);
 }
 
@@ -817,6 +843,9 @@ void jc_jndi_reference_init(int64_t o, int64_t cls) {
 void jc_jndi_reference_init_addr(int64_t o, int64_t cls, int64_t addr) {
   jn_ref *r = jn_ref_of(o); r->class_name = cls;
   if (addr) jn_ref_push(r, addr, 0);
+}
+void jc_jndi_reference_init_fac(int64_t o, int64_t cls, int64_t fac, int64_t loc) {
+  jn_ref *r = jn_ref_of(o); r->class_name = cls; r->factory = fac; r->factory_loc = loc;
 }
 void jc_jndi_reference_init_full(int64_t o, int64_t cls, int64_t addr, int64_t fac, int64_t loc) {
   jn_ref *r = jn_ref_of(o); r->class_name = cls; r->factory = fac; r->factory_loc = loc;
@@ -893,8 +922,8 @@ int64_t jc_jndi_reference_toString(int64_t o) {
   int64_t sb = jc_sb_new();
   jc_sb_append_str(sb, jn_str("Reference Class Name: "));
   if (r->class_name) jc_sb_append_str(sb, r->class_name);
+  jc_sb_append_char(sb, '\n');
   for (int32_t i = 0; i < r->n; i++) {
-    jc_sb_append_char(sb, '\n');
     jc_sb_append_str(sb, jc_jndi_refaddr_toString(r->addrs[i]));
     jc_sb_append_char(sb, '\n');
   }
@@ -1040,10 +1069,11 @@ int64_t jc_jndi_attr_toString(int64_t o) {
   jn_attr *a = jn_attr_of(o);
   int64_t sb = jc_sb_new();
   if (a->id) jc_sb_append_str(sb, a->id);
-  jc_sb_append_str(sb, jn_str(": "));
+  jc_sb_append_char(sb, ':');
   for (int32_t i = 0; i < a->n; i++) {
-    if (i) jc_sb_append_char(sb, ',');
+    jc_sb_append_char(sb, ' ');
     if (a->vals[i]) jc_sb_append_obj(sb, a->vals[i]);
+    if (i + 1 < a->n) jc_sb_append_char(sb, ',');
   }
   return jc_sb_to_string(sb);
 }
@@ -1131,10 +1161,15 @@ int64_t jc_jndi_attrs_clone(int64_t o) {
 int64_t jc_jndi_attrs_toString(int64_t o) {
   jn_attrs *a = jn_attrs_of(o);
   int64_t sb = jc_sb_new();
+  jc_sb_append_char(sb, '{');
   for (int32_t i = 0; i < a->n; i++) {
-    if (i) jc_sb_append_char(sb, '\n');
+    if (i) jc_sb_append_str(sb, jn_str(", "));
+    int64_t id = jn_attr_of(a->attrs[i])->id;
+    if (id) jc_sb_append_str(sb, id);
+    jc_sb_append_char(sb, '=');
     jc_sb_append_str(sb, jc_jndi_attr_toString(a->attrs[i]));
   }
+  jc_sb_append_char(sb, '}');
   return jc_sb_to_string(sb);
 }
 
@@ -3415,92 +3450,299 @@ int64_t jc_jndi_dir_unsupported(int64_t self) {
 }
 
 /* LdapName / Rdn */
-void jc_jndi_ldapname_init(int64_t o) { jc_jndi_name_init(o); }
-void jc_jndi_ldapname_init_str(int64_t o, int64_t s) { jc_jndi_name_init_str(o, s); }
-static void jn_rdn_add_part(int64_t o, const char *part) {
-  const char *eq = strchr(part, '=');
-  int64_t r = jn_new("javax/naming/ldap/Rdn");
-  int64_t *p = (int64_t *)GC_MALLOC(sizeof(int64_t) * 2);
-  if (eq) {
-    p[0] = jn_strn(part, (size_t)(eq - part));
-    p[1] = jn_str(eq + 1);
-  } else {
-    p[0] = jn_strn(part, 0); p[1] = jn_str(part);
+typedef struct jn_rdn {
+  int32_t n;
+  int32_t cap;
+  int32_t pad;
+  int64_t *types;
+  int64_t *vals;
+} jn_rdn;
+
+static jn_rdn *jn_rdn_of(int64_t o) {
+  if (!o) jc_throw_null();
+  jn_rdn **slot = (jn_rdn **)((char *)(intptr_t)o + 8);
+  if (*slot == NULL) {
+    jn_rdn *r = (jn_rdn *)GC_MALLOC(sizeof(jn_rdn));
+    memset(r, 0, sizeof *r);
+    *slot = r;
   }
-  *(int64_t **)((char *)(intptr_t)r + 8) = p;
-  jn_name_add_part(jn_name_of(o), jn_utf8(jc_jndi_rdn_toString(r)), strlen(jn_utf8(jc_jndi_rdn_toString(r))));
+  return *slot;
+}
+static void jn_rdn_push(jn_rdn *r, int64_t type, int64_t val) {
+  if (r->n == r->cap) {
+    int32_t nc = r->cap ? r->cap * 2 : 4;
+    int64_t *nt = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)nc);
+    int64_t *nv = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)nc);
+    if (r->n) {
+      memcpy(nt, r->types, sizeof(int64_t) * (size_t)r->n);
+      memcpy(nv, r->vals, sizeof(int64_t) * (size_t)r->n);
+    }
+    r->types = nt; r->vals = nv; r->cap = nc;
+  }
+  r->types[r->n] = type;
+  r->vals[r->n] = val;
+  r->n++;
+}
+static int jn_hexval(int c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
+static char *jn_rdn_unescape(const char *p, size_t len) {
+  char *out = (char *)GC_MALLOC(len * 2 + 1);
+  size_t n = 0;
+  for (size_t i = 0; i < len; i++) {
+    if (p[i] == '\\' && i + 1 < len) {
+      if (i + 2 < len) {
+        int h1 = jn_hexval((unsigned char)p[i + 1]);
+        int h2 = jn_hexval((unsigned char)p[i + 2]);
+        if (h1 >= 0 && h2 >= 0) {
+          out[n++] = (char)((h1 << 4) | h2);
+          i += 2;
+          continue;
+        }
+      }
+      i++;
+      out[n++] = p[i];
+    } else {
+      out[n++] = p[i];
+    }
+  }
+  out[n] = 0;
+  return out;
+}
+static void jn_sb_append_escaped_value(int64_t sb, int64_t val) {
+  if (!val) return;
+  int64_t sv = jn_class_is(val, "java/lang/String") ? val : jc_obj_toString(val);
+  if (!sv) return;
+  const char *p = jn_utf8(sv);
+  if (!p) return;
+  size_t len = strlen(p);
+  for (size_t i = 0; i < len; i++) {
+    unsigned char c = (unsigned char)p[i];
+    if (c == ',' || c == '=' || c == '+' || c == '<' || c == '>' || c == '#' || c == ';' ||
+        c == '"' || c == '\\') {
+      jc_sb_append_char(sb, '\\');
+    } else if (c == ' ' && (i == 0 || i == len - 1)) {
+      jc_sb_append_char(sb, '\\');
+    } else if (c == 0) {
+      jc_sb_append_str(sb, jn_str("\\00"));
+      continue;
+    }
+    jc_sb_append_char(sb, c);
+  }
+}
+static void jn_rdn_sort(jn_rdn *r) {
+  for (int32_t i = 1; i < r->n; i++) {
+    int64_t t = r->types[i], v = r->vals[i];
+    int32_t j = i - 1;
+    while (j >= 0) {
+      char *aj = jn_utf8(r->types[j]);
+      char *at = jn_utf8(t);
+      int cmp = strcasecmp(aj ? aj : "", at ? at : "");
+      if (cmp <= 0) break;
+      r->types[j + 1] = r->types[j];
+      r->vals[j + 1] = r->vals[j];
+      j--;
+    }
+    r->types[j + 1] = t;
+    r->vals[j + 1] = v;
+  }
+}
+static void jn_rdn_parse_into(jn_rdn *r, const char *s) {
+  r->n = 0;
+  if (!s || !*s) jn_throw("javax/naming/InvalidNameException", "Invalid RDN: empty");
+  const char *p = s;
+  while (*p) {
+    const char *start = p;
+    while (*p) {
+      if (*p == '\\' && p[1]) { p += 2; continue; }
+      if (*p == '+') break;
+      p++;
+    }
+    const char *end = p;
+    const char *eq = NULL;
+    for (const char *q = start; q < end; q++) {
+      if (*q == '\\' && q + 1 < end) { q++; continue; }
+      if (*q == '=') { eq = q; break; }
+    }
+    if (!eq || eq == start) jn_throw("javax/naming/InvalidNameException", "Invalid RDN");
+    int64_t type = jn_strn(start, (size_t)(eq - start));
+    char *uv = jn_rdn_unescape(eq + 1, (size_t)(end - eq - 1));
+    int64_t val = jn_str(uv);
+    jn_rdn_push(r, type, val);
+    if (*p == '+') {
+      p++;
+      if (!*p) jn_throw("javax/naming/InvalidNameException", "Invalid RDN");
+    }
+  }
+  jn_rdn_sort(r);
+}
+void jc_jndi_rdn_init_str(int64_t o, int64_t s) {
+  jn_rdn *r = jn_rdn_of(o);
+  jn_rdn_parse_into(r, jn_utf8(s));
+}
+void jc_jndi_rdn_init(int64_t o, int64_t type, int64_t val) {
+  jn_rdn *r = jn_rdn_of(o);
+  r->n = 0;
+  jn_rdn_push(r, type, val ? val : jn_str(""));
+  jn_rdn_sort(r);
+}
+int64_t jc_jndi_rdn_getType(int64_t o) {
+  jn_rdn *r = jn_rdn_of(o);
+  return r->n > 0 ? r->types[0] : jn_str("");
+}
+int64_t jc_jndi_rdn_getValue(int64_t o) {
+  jn_rdn *r = jn_rdn_of(o);
+  return r->n > 0 ? r->vals[0] : jn_str("");
+}
+int32_t jc_jndi_rdn_size(int64_t o) { return jn_rdn_of(o)->n; }
+int64_t jc_jndi_rdn_toString(int64_t o) {
+  jn_rdn *r = jn_rdn_of(o);
+  int64_t sb = jc_sb_new();
+  for (int32_t i = 0; i < r->n; i++) {
+    if (i) jc_sb_append_char(sb, '+');
+    if (r->types[i]) jc_sb_append_str(sb, r->types[i]);
+    jc_sb_append_char(sb, '=');
+    jn_sb_append_escaped_value(sb, r->vals[i]);
+  }
+  return jc_sb_to_string(sb);
+}
+static int jn_rdn_type_eq(int64_t a, int64_t b) {
+  if (a == b) return 1;
+  if (!a || !b) return 0;
+  char *sa = jn_utf8(a), *sb = jn_utf8(b);
+  return strcasecmp(sa ? sa : "", sb ? sb : "") == 0;
+}
+static int jn_rdn_val_eq(int64_t a, int64_t b) {
+  if (a == b) return 1;
+  if (!a || !b) return 0;
+  if (jn_class_is(a, "java/lang/String") && jn_class_is(b, "java/lang/String"))
+    return jc_str_equalsIgnoreCase(a, b) != 0;
+  return jn_obj_eq(a, b);
+}
+int32_t jc_jndi_rdn_equals(int64_t a, int64_t b) {
+  if (a == b) return 1;
+  if (!a || !b || !jn_class_is(b, "javax/naming/ldap/Rdn")) return 0;
+  jn_rdn *x = jn_rdn_of(a), *y = jn_rdn_of(b);
+  if (x->n != y->n) return 0;
+  int32_t *used = (int32_t *)GC_MALLOC(sizeof(int32_t) * (size_t)(y->n > 0 ? y->n : 1));
+  for (int32_t i = 0; i < x->n; i++) {
+    int found = 0;
+    for (int32_t j = 0; j < y->n; j++) {
+      if (used[j]) continue;
+      if (jn_rdn_type_eq(x->types[i], y->types[j]) && jn_rdn_val_eq(x->vals[i], y->vals[j])) {
+        used[j] = 1; found = 1; break;
+      }
+    }
+    if (!found) return 0;
+  }
+  return 1;
+}
+static int32_t jn_lower_hash(int64_t s) {
+  if (!s) return 0;
+  char *p = jn_class_is(s, "java/lang/String") ? jn_utf8(s) : NULL;
+  if (!p) {
+    int64_t t = jc_obj_toString(s);
+    p = t ? jn_utf8(t) : NULL;
+  }
+  int32_t h = 0;
+  if (p) for (; *p; p++) h = h * 31 + tolower((unsigned char)*p);
+  return h;
+}
+int32_t jc_jndi_rdn_hashCode(int64_t o) {
+  jn_rdn *r = jn_rdn_of(o);
+  int32_t h = 1;
+  for (int32_t i = 0; i < r->n; i++) {
+    h = h * 31 + jn_lower_hash(r->types[i]);
+    h = h * 31 + jn_lower_hash(r->vals[i]);
+  }
+  return h;
+}
+int32_t jc_jndi_rdn_compareTo(int64_t a, int64_t b) {
+  return jc_str_compareToIgnoreCase(jc_jndi_rdn_toString(a), jc_jndi_rdn_toString(b));
+}
+
+static int64_t jn_rdn_from_segment(const char *p, size_t len) {
+  int64_t r = jn_new("javax/naming/ldap/Rdn");
+  int64_t s = jn_strn(p, len);
+  jc_jndi_rdn_init_str(r, s);
+  return r;
+}
+static int64_t jn_ldap_canonical_rdn(int64_t rdn) {
+  return jc_jndi_rdn_toString(rdn);
+}
+void jc_jndi_ldapname_init(int64_t o) { jc_jndi_name_init(o); }
+void jc_jndi_ldapname_init_str(int64_t o, int64_t s) {
+  jn_name *n = jn_name_of(o);
+  jn_name_init_parts(n, 0);
+  n->sep = ','; n->ldap = 1;
+  char *p = jn_utf8(s);
+  if (!p || !*p) return;
+  size_t maxparts = strlen(p) + 1;
+  char **tmp = (char **)GC_MALLOC(sizeof(char *) * maxparts);
+  size_t cnt = 0;
+  const char *q = p;
+  while (*q) {
+    const char *start = q;
+    while (*q) {
+      if (*q == '\\' && q[1]) { q += 2; continue; }
+      if (*q == ',') break;
+      q++;
+    }
+    const char *end = q;
+    while (start < end && (*start == ' ' || *start == '\t')) start++;
+    while (end > start && (end[-1] == ' ' || end[-1] == '\t')) end--;
+    if (end > start) {
+      int64_t rdn = jn_rdn_from_segment(start, (size_t)(end - start));
+      int64_t cs = jn_ldap_canonical_rdn(rdn);
+      char *cstr = jn_utf8(cs);
+      tmp[cnt++] = jn_dup(cstr ? cstr : "");
+    }
+    if (*q == ',') { q++; continue; }
+    break;
+  }
+  for (size_t i = cnt; i > 0; i--) jn_name_add_part(n, tmp[i - 1], strlen(tmp[i - 1]));
 }
 void jc_jndi_ldapname_init_list(int64_t o, int64_t list) {
   jn_name *n = jn_name_of(o);
   jn_name_init_parts(n, 0);
-  n->sep = ',';
+  n->sep = ','; n->ldap = 1;
   jc_list *l = (jc_list *)(intptr_t)list;
-  if (l) for (int32_t i = 0; i < l->size; i++) {
+  if (!l || l->size == 0) return;
+  size_t maxparts = (size_t)l->size;
+  char **tmp = (char **)GC_MALLOC(sizeof(char *) * maxparts);
+  size_t cnt = 0;
+  for (int32_t i = 0; i < l->size; i++) {
     int64_t v = l->elems[i];
-    const char *s = jn_class_is(v, "javax/naming/ldap/Rdn") ? jn_utf8(jc_jndi_rdn_toString(v)) : jn_utf8(v);
-    jn_name_add_part(n, s, strlen(s));
+    int64_t rdn = jn_class_is(v, "javax/naming/ldap/Rdn") ? v : 0;
+    if (!rdn) {
+      char *vs = jn_utf8(v);
+      rdn = jn_rdn_from_segment(vs ? vs : "", vs ? strlen(vs) : 0);
+    }
+    int64_t cs = jn_ldap_canonical_rdn(rdn);
+    char *cstr = jn_utf8(cs);
+    tmp[cnt++] = jn_dup(cstr ? cstr : "");
   }
+  for (size_t i = cnt; i > 0; i--) jn_name_add_part(n, tmp[i - 1], strlen(tmp[i - 1]));
+}
+static int64_t jn_ldap_parse_name(const char *s) {
+  int64_t o = jn_new("javax/naming/ldap/LdapName");
+  jc_jndi_ldapname_init_str(o, jn_str(s));
+  return o;
 }
 int64_t jc_jndi_ldapname_getRdn(int64_t o, int32_t i) {
   jn_name *n = jn_name_of(o);
   if (i < 0 || i >= n->n) jn_throw("java/lang/IndexOutOfBoundsException", "RDN index");
   const char *part = n->parts[i];
-  const char *eq = strchr(part, '=');
-  int64_t r = jn_new("javax/naming/ldap/Rdn");
-  int64_t *p = (int64_t *)GC_MALLOC(sizeof(int64_t) * 2);
-  p[0] = eq ? jn_strn(part, (size_t)(eq - part)) : jn_strn(part, 0);
-  p[1] = jn_str(eq ? eq + 1 : part);
-  *(int64_t **)((char *)(intptr_t)r + 8) = p;
-  return r;
+  return jn_rdn_from_segment(part, strlen(part));
 }
 int64_t jc_jndi_ldapname_getRdns(int64_t o) {
   jn_name *n = jn_name_of(o);
   int64_t list = jn_new("java/util/ArrayList"); jc_list_init(list);
   for (int32_t i = 0; i < n->n; i++) jc_list_add(list, jc_jndi_ldapname_getRdn(o, i));
   return list;
-}
-static int64_t *jn_rdn_state(int64_t o) {
-  if (!o) jc_throw_null();
-  return *(int64_t **)((char *)(intptr_t)o + 8);
-}
-void jc_jndi_rdn_init_str(int64_t o, int64_t s) {
-  const char *p = jn_utf8(s);
-  const char *eq = strchr(p, '=');
-  int64_t *st = (int64_t *)GC_MALLOC(sizeof(int64_t) * 2);
-  st[0] = eq ? jn_strn(p, (size_t)(eq - p)) : jn_strn(p, 0);
-  st[1] = jn_str(eq ? eq + 1 : p);
-  *(int64_t **)((char *)(intptr_t)o + 8) = st;
-}
-void jc_jndi_rdn_init(int64_t o, int64_t type, int64_t val) {
-  int64_t *st = (int64_t *)GC_MALLOC(sizeof(int64_t) * 2);
-  st[0] = type; st[1] = val ? val : jn_str("");
-  *(int64_t **)((char *)(intptr_t)o + 8) = st;
-}
-int64_t jc_jndi_rdn_getType(int64_t o) { return jn_rdn_state(o)[0]; }
-int64_t jc_jndi_rdn_getValue(int64_t o) { return jn_rdn_state(o)[1]; }
-int32_t jc_jndi_rdn_size(int64_t o) { (void)o; return 1; }
-int64_t jc_jndi_rdn_toString(int64_t o) {
-  int64_t *st = jn_rdn_state(o);
-  int64_t sb = jc_sb_new();
-  if (st[0]) jc_sb_append_str(sb, st[0]);
-  jc_sb_append_char(sb, '=');
-  if (st[1]) jc_sb_append_obj(sb, st[1]);
-  return jc_sb_to_string(sb);
-}
-int32_t jc_jndi_rdn_equals(int64_t a, int64_t b) {
-  if (a == b) return 1;
-  if (!a || !b || !jn_class_is(b, "javax/naming/ldap/Rdn")) return 0;
-  int64_t *x = jn_rdn_state(a), *y = jn_rdn_state(b);
-  return jc_str_equalsIgnoreCase(x[0], y[0]) && jn_obj_eq(x[1], y[1]);
-}
-int32_t jc_jndi_rdn_hashCode(int64_t o) {
-  int64_t *st = jn_rdn_state(o);
-  int32_t h = 0;
-  if (st[0]) { char *s = jn_utf8(st[0]); for (; *s; s++) h = h * 31 + tolower((unsigned char)*s); }
-  return h * 31 + (st[1] ? jc_obj_hashCode(st[1]) : 0);
-}
-int32_t jc_jndi_rdn_compareTo(int64_t a, int64_t b) {
-  return jc_str_compareToIgnoreCase(jc_jndi_rdn_toString(a), jc_jndi_rdn_toString(b));
 }
 
 int64_t jc_naming_const_string(int32_t id) {

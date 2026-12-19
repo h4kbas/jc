@@ -664,6 +664,7 @@ func init() {
 	inst("javax/naming/BinaryRefAddr", "<init>", "(Ljava/lang/String;[BII)V", "jc_jndi_bref_init_range", "void", "i64", "i64", "i32", "i32")
 	inst("javax/naming/Reference", "<init>", "(Ljava/lang/String;)V", "jc_jndi_reference_init", "void", "i64")
 	inst("javax/naming/Reference", "<init>", "(Ljava/lang/String;Ljavax/naming/RefAddr;)V", "jc_jndi_reference_init_addr", "void", "i64", "i64")
+	inst("javax/naming/Reference", "<init>", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", "jc_jndi_reference_init_fac", "void", "i64", "i64", "i64")
 	inst("javax/naming/Reference", "<init>", "(Ljava/lang/String;Ljavax/naming/RefAddr;Ljava/lang/String;Ljava/lang/String;)V", "jc_jndi_reference_init_full", "void", "i64", "i64", "i64", "i64")
 	inst("javax/naming/Reference", "getClassName", "()Ljava/lang/String;", "jc_jndi_reference_getClassName", "i64")
 	inst("javax/naming/Reference", "getFactoryClassName", "()Ljava/lang/String;", "jc_jndi_reference_getFactoryClassName", "i64")
