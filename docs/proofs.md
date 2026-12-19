@@ -3094,3 +3094,16 @@ JVM-wide `Config.setSerialFilter`. `TestSerializationPutGetFields` compares
 both directions, and `TestSerializationJDKTypes` checks HotSpot interop for
 `UUID`, `Properties`, `TreeMap`/`TreeSet`, `EnumSet` proxies, and
 `Collections` singleton/unmodifiable/copies wrappers.
+
+
+## java.net.http client and WebSocket (W6)
+
+`testdata/corpus/HttpClientBasics.java` exercises the `java.net.http`
+surface against loopback servers: synchronous and asynchronous requests,
+request/response builders, headers (`firstValue`/`allValues`/`map`), string,
+byte-array, stream and line body handlers, byte-array/string publishers,
+redirect policies, cookies through `CookieManager`, proxy selection including
+`HttpClient.Builder.NO_PROXY`, timeout configuration and HTTP version
+selection. `testdata/corpus/WebSocketBasics.java` verifies the WebSocket
+handshake, subprotocol selection, masked text frame upload, listener callbacks,
+echoed frames and close handshake.

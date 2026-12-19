@@ -592,6 +592,19 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 	if strings.HasPrefix(kind, "ser_status_") {
 		return l.callRet("i64", "jc_ser_filter_status", llvm.Arg{Type: "i32", Val: kind[11:]}), nil
 	}
+	if strings.HasPrefix(kind, "hc_enum_") {
+		parts := strings.Split(kind[len("hc_enum_"):], "_")
+		if len(parts) == 2 {
+			l.w.mustClass("java/net/http/HttpClient$Redirect")
+			l.w.mustClass("java/net/http/HttpClient$Version")
+			return l.callRet("i64", "jc_hc_enum_const", llvm.Arg{Type: "i32", Val: parts[0]},
+				llvm.Arg{Type: "i32", Val: parts[1]}), nil
+		}
+	}
+	if kind == "hc_no_proxy" {
+		l.w.mustClass("jc/NoProxySelector")
+		return l.callRet("i64", "jc_hc_no_proxy_selector"), nil
+	}
 	if strings.HasPrefix(kind, "ssl_enum_") {
 		parts := strings.Split(kind[len("ssl_enum_"):], "_")
 		if len(parts) == 2 {
