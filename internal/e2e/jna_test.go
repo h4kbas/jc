@@ -154,6 +154,24 @@ public class JnaTest {
         m.close();
         System.out.println("closed=" + m.valid());
 
+        Memory held = new Memory(16);
+        held.setInt(0, 0x5a5a);
+        for (int i = 0; i < 10; i++) {
+            System.gc();
+            System.runFinalization();
+        }
+        System.out.println("held=" + held.getInt(0) + ":" + held.valid());
+        held = null;
+        for (int i = 0; i < 32; i++) {
+            Memory junk = new Memory(4096);
+            junk.setInt(0, i);
+            if ((i & 1) == 0) junk.close();
+            junk = null;
+            System.gc();
+            System.runFinalization();
+        }
+        System.out.println("finalizerLoop=ok");
+
         byte[] data = {1, 2, 3, 4, 5};
         System.out.println("bytes=" + lib.jna_sum_bytes(data, data.length));
         LongByReference lr = new LongByReference(9L);

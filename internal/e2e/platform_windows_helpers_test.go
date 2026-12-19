@@ -79,7 +79,7 @@ func TestWindowsPlatformHelpersC(t *testing.T) {
 		t.Fatal(err)
 	}
 	bin := filepath.Join(tmp, "win_helpers")
-	args := []string{"-I" + filepath.Join(root, "runtime"), harness,
+	args := []string{"-DJC_NO_GC", "-I" + filepath.Join(root, "runtime"), harness,
 		filepath.Join(root, "runtime", "jc_sys.c"), "-lpthread"}
 	if runtime.GOOS != "darwin" {
 		args = append(args, "-ldl")

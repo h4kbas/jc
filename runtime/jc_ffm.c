@@ -454,6 +454,7 @@ static uint8_t *ffm_seg_ptr(FfmSegment *s, int64_t off, int64_t len, int32_t wri
 
 static int64_t ffm_seg_raw_address(int64_t obj) {
   FfmSegment *s = ffm_seg_of(obj);
+  if (s->arena != NULL) ffm_arena_check(s->arena);
   if (s->is_heap && s->size > 0)
     ffm_throw("java/lang/IllegalArgumentException", "Heap segment not allowed");
   return (int64_t)(intptr_t)s->base;
