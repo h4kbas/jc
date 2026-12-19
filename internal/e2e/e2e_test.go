@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -201,7 +202,14 @@ func javac(t *testing.T, args ...string) {
 func buildJC(t *testing.T) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "jc")
-	r := run(t, repoRoot(t), "go", "build", "-o", bin, "./cmd/jc")
+	args := []string{"build"}
+	if runtime.GOOS == "darwin" {
+		// Go 1.22's internal Darwin linker omits LC_UUID unless a host build
+		// ID is requested; newer dyld aborts such binaries before main.
+		args = append(args, "-ldflags=-B gobuildid")
+	}
+	args = append(args, "-o", bin, "./cmd/jc")
+	r := run(t, repoRoot(t), "go", args...)
 	if r.code != 0 {
 		t.Fatalf("go build: %s", r.err)
 	}
