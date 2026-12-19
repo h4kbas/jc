@@ -897,6 +897,17 @@ void jc_static_put_in_ordered(jc_class *cls, void *addr, int64_t value) {
   static_put_in_mode(cls, addr, value, 1);
 }
 
+int64_t *jc_static_slot_ptr(jc_class *cls, void *addr) {
+  if (addr == NULL) return NULL;
+  jc_class_meta *meta = cls != NULL ? cls->meta : NULL;
+  if (meta == NULL || meta->canonical == NULL) return (int64_t *)addr;
+  loader_lock();
+  jc_static_slot *s = static_slot_for(meta, addr, 1);
+  int64_t *out = s != NULL ? &s->value : (int64_t *)addr;
+  loader_unlock();
+  return out;
+}
+
 static int32_t name_is_bootstrap(const char *n);
 
 static jc_class *resolve_loaded_under(jc_class *canonical, int64_t loader) {

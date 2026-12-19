@@ -903,14 +903,39 @@ int64_t jc_reflect_method_invoke_caller(int64_t method, int64_t receiver, int64_
   int64_t argv[8];
   int32_t n = build_args(m, args, receiver, argv);
   void *fn = m->fn;
-  jc_member proxy_copy;
-  if (fn == NULL && receiver != 0 && jc_proxy_class_is_proxy_ptr(jc_class_of(receiver))) {
-    fn = jc_proxy_impl_fn(m->name, m->desc);
-    if (fn != NULL) {
-      proxy_copy = *m;
-      proxy_copy.fn = fn;
-      m = &proxy_copy;
+  jc_member resolved_copy;
+  int32_t resolved = 0;
+  if (receiver != 0 && (m->access & 0x0008) == 0) {
+    jc_class *rc = jc_class_of(receiver);
+    if (jc_proxy_class_is_proxy_ptr(rc)) {
+      if (fn == NULL) {
+        void *pfn = jc_proxy_impl_fn(m->name, m->desc);
+        if (pfn != NULL) {
+          fn = pfn;
+          resolved = 1;
+        }
+      }
+    } else if ((m->access & 0x0002) == 0) {
+      /* Method.invoke performs virtual dispatch for non-private instance
+         methods, including interface methods declared without a body. */
+      void *vfn = NULL;
+      if (m->cls != NULL && (m->cls->access_flags & 0x0200) != 0)
+        vfn = jc_itab_lookup_opt(rc, m->cls, m->name, m->desc);
+      if (vfn == NULL) {
+        jc_reflect_method_info ri;
+        if (jc_reflect_lookup_method(rc, m->name, m->desc, 1, 0, &ri))
+          vfn = ri.fn;
+      }
+      if (vfn != NULL) {
+        fn = vfn;
+        resolved = 1;
+      }
     }
+  }
+  if (resolved) {
+    resolved_copy = *m;
+    resolved_copy.fn = fn;
+    m = &resolved_copy;
   }
   int64_t raw = call_member(m, argv, n);
   return raw_to_boxed(return_kind(m), raw);

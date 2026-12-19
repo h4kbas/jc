@@ -29,9 +29,10 @@
       "status": "partial",
       "app": "testdata/modules/java.datatransfer/Main.java",
       "tests": [
-        "TestModuleParity"
+        "TestModuleParity",
+        "TestClipboardDragAndDrop"
       ],
-      "notes": "Clipboard data flavors/transferables; no native AWT clipboard."
+      "notes": "DataFlavor/Transferable/StringSelection, system and local clipboard with flavor listeners, FlavorMap/SystemFlavorMap and portable java.awt.dnd drag-and-drop."
     },
     {
       "name": "java.desktop",

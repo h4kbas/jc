@@ -1944,6 +1944,57 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
     extern int64_t jc_awt_pg_get_printer_job(int64_t);
     return (void *)jc_awt_pg_get_printer_job;
   }
+  if (strcmp(k->name, "java/awt/datatransfer/StringSelection") == 0 &&
+      strcmp(in, "java/awt/datatransfer/Transferable") == 0) {
+    extern int64_t jc_awt_iface_StringSelection_getTransferDataFlavors(int64_t);
+    extern int64_t jc_awt_iface_StringSelection_isDataFlavorSupported(int64_t, int64_t);
+    extern int64_t jc_awt_iface_StringSelection_getTransferData(int64_t, int64_t);
+    if (strcmp(name, "getTransferDataFlavors") == 0) return (void *)jc_awt_iface_StringSelection_getTransferDataFlavors;
+    if (strcmp(name, "isDataFlavorSupported") == 0) return (void *)jc_awt_iface_StringSelection_isDataFlavorSupported;
+    if (strcmp(name, "getTransferData") == 0) return (void *)jc_awt_iface_StringSelection_getTransferData;
+  }
+  if (strcmp(k->name, "java/awt/datatransfer/SystemFlavorMap") == 0) {
+    extern int64_t jc_awt_iface_SystemFlavorMap_getNativesForFlavors(int64_t, int64_t);
+    extern int64_t jc_awt_iface_SystemFlavorMap_getFlavorsForNatives(int64_t, int64_t);
+    extern int64_t jc_awt_iface_SystemFlavorMap_getNativesForFlavor(int64_t, int64_t);
+    extern int64_t jc_awt_iface_SystemFlavorMap_getFlavorsForNative(int64_t, int64_t);
+    if ((strcmp(in, "java/awt/datatransfer/FlavorMap") == 0 || strcmp(in, "java/awt/datatransfer/FlavorTable") == 0)) {
+      if (strcmp(name, "getNativesForFlavors") == 0) return (void *)jc_awt_iface_SystemFlavorMap_getNativesForFlavors;
+      if (strcmp(name, "getFlavorsForNatives") == 0) return (void *)jc_awt_iface_SystemFlavorMap_getFlavorsForNatives;
+      if (strcmp(name, "getNativesForFlavor") == 0) return (void *)jc_awt_iface_SystemFlavorMap_getNativesForFlavor;
+      if (strcmp(name, "getFlavorsForNative") == 0) return (void *)jc_awt_iface_SystemFlavorMap_getFlavorsForNative;
+    }
+  }
+  if (strcmp(k->name, "java/awt/dnd/DragSourceContext") == 0) {
+    extern void jc_awt_iface_DragSourceContext_dragEnter(int64_t, int64_t);
+    extern void jc_awt_iface_DragSourceContext_dragOver(int64_t, int64_t);
+    extern void jc_awt_iface_DragSourceContext_dropActionChanged(int64_t, int64_t);
+    extern void jc_awt_iface_DragSourceContext_dragExit(int64_t, int64_t);
+    extern void jc_awt_iface_DragSourceContext_dragDropEnd(int64_t, int64_t);
+    extern void jc_awt_iface_DragSourceContext_dragMouseMoved(int64_t, int64_t);
+    if (strcmp(in, "java/awt/dnd/DragSourceListener") == 0) {
+      if (strcmp(name, "dragEnter") == 0) return (void *)jc_awt_iface_DragSourceContext_dragEnter;
+      if (strcmp(name, "dragOver") == 0) return (void *)jc_awt_iface_DragSourceContext_dragOver;
+      if (strcmp(name, "dropActionChanged") == 0) return (void *)jc_awt_iface_DragSourceContext_dropActionChanged;
+      if (strcmp(name, "dragExit") == 0) return (void *)jc_awt_iface_DragSourceContext_dragExit;
+      if (strcmp(name, "dragDropEnd") == 0) return (void *)jc_awt_iface_DragSourceContext_dragDropEnd;
+    }
+    if (strcmp(in, "java/awt/dnd/DragSourceMotionListener") == 0 && strcmp(name, "dragMouseMoved") == 0)
+      return (void *)jc_awt_iface_DragSourceContext_dragMouseMoved;
+  }
+  if (strcmp(k->name, "java/awt/dnd/DropTarget") == 0 &&
+      strcmp(in, "java/awt/dnd/DropTargetListener") == 0) {
+    extern void jc_awt_iface_DropTarget_dragEnter(int64_t, int64_t);
+    extern void jc_awt_iface_DropTarget_dragOver(int64_t, int64_t);
+    extern void jc_awt_iface_DropTarget_dropActionChanged(int64_t, int64_t);
+    extern void jc_awt_iface_DropTarget_dragExit(int64_t, int64_t);
+    extern void jc_awt_iface_DropTarget_drop(int64_t, int64_t);
+    if (strcmp(name, "dragEnter") == 0) return (void *)jc_awt_iface_DropTarget_dragEnter;
+    if (strcmp(name, "dragOver") == 0) return (void *)jc_awt_iface_DropTarget_dragOver;
+    if (strcmp(name, "dropActionChanged") == 0) return (void *)jc_awt_iface_DropTarget_dropActionChanged;
+    if (strcmp(name, "dragExit") == 0) return (void *)jc_awt_iface_DropTarget_dragExit;
+    if (strcmp(name, "drop") == 0) return (void *)jc_awt_iface_DropTarget_drop;
+  }
   if (strcmp(k->name, "jc/MapMultiSink") == 0) {
     if (strcmp(in, "java/util/function/Consumer") == 0 && strcmp(name, "accept") == 0)
       return (void *)jc_mmsink_accept_obj;

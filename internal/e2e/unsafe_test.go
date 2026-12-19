@@ -36,7 +36,7 @@ import java.nio.file.Files;
 import java.nio.file.Paths;
 
 public class Main {
-  static class Box { int v; static int s = 11; }
+  static class Box { int v; long lv; Object ov; byte bv; short sv; char cv; static int s = 11; }
   static Unsafe u;
   static volatile boolean go;
   static class Worker extends Thread {
@@ -93,6 +93,67 @@ public class Main {
     System.out.println("vol=" + u.getIntAcquire(b, off) + "," + u.getIntOpaque(b, off));
     u.putIntRelease(b, off, 12);
     System.out.println("rel=" + u.getIntVolatile(b, off));
+
+    long loff = u.objectFieldOffset(Box.class, "lv");
+    long ooff = u.objectFieldOffset(Box.class, "ov");
+    long boff = u.objectFieldOffset(Box.class, "bv");
+    long soff = u.objectFieldOffset(Box.class, "sv");
+    long coff = u.objectFieldOffset(Box.class, "cv");
+    u.putIntVolatile(b, off, 101);
+    System.out.println("i.vol=" + u.getIntVolatile(b, off));
+    u.putIntRelease(b, off, 102);
+    System.out.println("i.rel=" + u.getIntAcquire(b, off) + "," + u.getIntOpaque(b, off));
+    u.putIntOpaque(b, off, -103);
+    System.out.println("i.opa=" + u.getIntOpaque(b, off) + "," + u.getIntAcquire(b, off) + "," + b.v);
+    System.out.println("i.gas=" + u.getAndSetInt(b, off, 104) + "," + u.getIntVolatile(b, off));
+    System.out.println("i.gasAR=" + u.getAndSetIntAcquire(b, off, 105) + ","
+        + u.getAndSetIntRelease(b, off, 106) + "," + b.v);
+    u.putLongVolatile(b, loff, 0x1122334455667788L);
+    System.out.println("l.vol=" + Long.toHexString(u.getLongVolatile(b, loff)));
+    u.putLongRelease(b, loff, 1234567890123L);
+    System.out.println("l.rel=" + u.getLongAcquire(b, loff) + "," + u.getLongOpaque(b, loff));
+    u.putLongOpaque(b, loff, -77L);
+    System.out.println("l.opa=" + u.getLongOpaque(b, loff) + "," + u.getLongVolatile(b, loff));
+    System.out.println("l.gas=" + u.getAndSetLong(b, loff, 88L) + ","
+        + u.getAndSetLongAcquire(b, loff, 99L) + ","
+        + u.getAndSetLongRelease(b, loff, 111L) + "," + b.lv);
+    u.putReferenceVolatile(b, ooff, "v1");
+    System.out.println("o.vol=" + u.getReferenceVolatile(b, ooff));
+    u.putReferenceRelease(b, ooff, "r1");
+    System.out.println("o.rel=" + u.getReferenceAcquire(b, ooff) + "," + u.getReferenceOpaque(b, ooff));
+    u.putReferenceOpaque(b, ooff, "p1");
+    System.out.println("o.opa=" + u.getReferenceOpaque(b, ooff) + "," + u.getReferenceVolatile(b, ooff));
+    System.out.println("o.gas=" + u.getAndSetReference(b, ooff, "v2") + ","
+        + u.getAndSetReferenceAcquire(b, ooff, "v3") + ","
+        + u.getAndSetReferenceRelease(b, ooff, "v4") + "," + b.ov);
+    u.putByteVolatile(b, boff, (byte) 0x80);
+    System.out.println("b.vol=" + u.getByteVolatile(b, boff) + "," + u.getByteAcquire(b, boff)
+        + "," + u.getByteOpaque(b, boff));
+    u.putByteRelease(b, boff, (byte) 0x7f);
+    System.out.println("b.gas=" + u.getAndSetByte(b, boff, (byte) 5) + "," + b.bv);
+    u.putShortVolatile(b, soff, (short) -1234);
+    System.out.println("s.vol=" + u.getShortVolatile(b, soff) + "," + u.getShortAcquire(b, soff)
+        + "," + u.getShortOpaque(b, soff));
+    u.putShortOpaque(b, soff, (short) 3210);
+    System.out.println("s.gas=" + u.getAndSetShortRelease(b, soff, (short) 12) + "," + b.sv);
+    u.putCharVolatile(b, coff, '\u1234');
+    System.out.println("c.vol=" + (int) u.getCharVolatile(b, coff) + ","
+        + (int) u.getCharAcquire(b, coff) + "," + (int) u.getCharOpaque(b, coff));
+    u.putCharRelease(b, coff, 'Z');
+    System.out.println("c.gas=" + (int) u.getAndSetCharAcquire(b, coff, 'Q') + "," + b.cv);
+
+    Field suf = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
+    suf.setAccessible(true);
+    sun.misc.Unsafe su = (sun.misc.Unsafe) suf.get(null);
+    su.putOrderedInt(b, off, 201);
+    System.out.println("su.orderedInt=" + su.getIntVolatile(b, off));
+    su.putOrderedLong(b, loff, 202L);
+    System.out.println("su.orderedLong=" + su.getLongVolatile(b, loff));
+    su.putOrderedObject(b, ooff, "ordered");
+    System.out.println("su.orderedObj=" + su.getObjectVolatile(b, ooff));
+    System.out.println("su.gas=" + su.getAndSetInt(b, off, 203) + ","
+        + su.getAndSetLong(b, loff, 204L) + "," + su.getAndSetObject(b, ooff, "next")
+        + "," + b.v + "," + b.lv + "," + b.ov);
 
     boolean[] bs = new boolean[3];
     long bb = u.arrayBaseOffset(boolean[].class);

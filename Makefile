@@ -3,7 +3,7 @@ JC := ./build/jc
 LLVM_PREFIX ?= $(shell ls -d /opt/homebrew/opt/llvm* 2>/dev/null | tail -1)
 export PATH := $(LLVM_PREFIX)/bin:$(PATH)
 
-.PHONY: build runtime install test fmt fmt-check vet clean examples verify tier3 bench fuzz diff-fuzz conformance conformance-jck module-parity
+.PHONY: build runtime install test fmt fmt-check vet clean examples verify tier2 tier3 bench fuzz diff-fuzz conformance conformance-jck module-parity
 
 PREFIX ?= /usr/local
 
@@ -33,6 +33,10 @@ vet:
 	$(GO) vet ./...
 
 verify: fmt-check vet test
+
+tier2: build
+	$(GO) test ./internal/e2e -run '^(TestT2DynamicPrograms|TestProxy.*|TestDynamic.*|TestClassLoader.*|TestLookupDefineClass.*|TestHiddenClasses.*|TestReflection.*|TestModuleServiceLoader.*|TestConstantBootstraps.*)$' -count=1 -timeout 20m
+	$(GO) test ./internal/e2e -run '^TestCorpus$$/^(AnnotationBasics|AnnotationAdvanced|ProxyBasics|ProxyCompleteness|ReflectionBasics|ReflectionTypes|ReflectionRecords|Services|Resources)$$' -count=1 -timeout 20m
 
 tier3: build
 	$(GO) test ./internal/e2e -run '^(TestJNI.*|TestJNA|TestJDBC.*|TestSWTAndOpenGL)$$' -count=1 -timeout 20m

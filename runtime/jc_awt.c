@@ -200,6 +200,7 @@ typedef struct awt_clip {
   int64_t name;
   int64_t contents;
   int64_t owner;
+  int64_t listeners;
 } awt_clip;
 
 typedef struct awt_comp awt_comp;
@@ -372,6 +373,7 @@ struct awt_comp {
   int64_t backbuffer;
   int64_t shortcut;
   int64_t actionListeners;
+  int64_t dropTarget;
 };
 static awt_comp *comp_of(int64_t o) {
   awt_comp *c = (awt_comp *)state8(o, sizeof(awt_comp));
@@ -460,6 +462,7 @@ static int64_t default_font_obj(void) {
 }
 static int64_t default_font(void) { return default_font_obj(); }
 
+static void dnd_handle_mouse_event(int64_t src, int64_t ev);
 static void dispatch_event_obj(int64_t ev) {
   if (!ev) return;
   awt_event *e = (awt_event *)peek16(ev);
@@ -492,12 +495,14 @@ static void dispatch_event_obj(int64_t ev) {
                       id == 502 ? "mouseReleased" : id == 504 ? "mouseEntered" : "mouseExited";
       dispatch_listeners(src, "java/awt/event/MouseListener", m,
                          "(Ljava/awt/event/MouseEvent;)V", ev);
+      dnd_handle_mouse_event(src, ev);
       break;
     }
     case 503: case 506: {
       const char *m = id == 503 ? "mouseMoved" : "mouseDragged";
       dispatch_listeners(src, "java/awt/event/MouseMotionListener", m,
                          "(Ljava/awt/event/MouseEvent;)V", ev);
+      dnd_handle_mouse_event(src, ev);
       break;
     }
     case 507:
@@ -1032,6 +1037,699 @@ static int64_t make_string_reader(int64_t str) {
   if (r) jc_reader_init(r, str);
   return r;
 }
+/* -------------------------------------------- java.datatransfer helpers */
+static int mime_param(const char *m, const char *key, char *out, int cap) {
+  if (!m || !key) return 0;
+  const char *p = strchr(m, ';');
+  while (p) {
+    p++;
+    while (*p == ' ' || *p == '\t') p++;
+    const char *eq = strchr(p, '=');
+    if (!eq) break;
+    const char *semi = strchr(p, ';');
+    if (semi && eq > semi) { p = semi; continue; }
+    int klen = (int)(eq - p);
+    while (klen > 0 && (p[klen-1] == ' ' || p[klen-1] == '\t')) klen--;
+    int ok = (int)strlen(key) == klen;
+    for (int i = 0; ok && i < klen; i++)
+      if (tolower((unsigned char)p[i]) != tolower((unsigned char)key[i])) ok = 0;
+    if (ok) {
+      const char *v = eq + 1;
+      while (*v == ' ' || *v == '\t') v++;
+      int n = semi ? (int)(semi - v) : (int)strlen(v);
+      while (n > 0 && (v[n-1] == ' ' || v[n-1] == '\t')) n--;
+      if (n >= cap) n = cap - 1;
+      memcpy(out, v, (size_t)n);
+      out[n] = 0;
+      return 1;
+    }
+    p = semi;
+  }
+  return 0;
+}
+static void mime_base_lower(const char *m, char *out, int cap) {
+  if (!m) { if (cap > 0) out[0] = 0; return; }
+  const char *semi = strchr(m, ';');
+  int n = semi ? (int)(semi - m) : (int)strlen(m);
+  while (n > 0 && (m[n-1] == ' ' || m[n-1] == '\t')) n--;
+  int start = 0;
+  while (start < n && (m[start] == ' ' || m[start] == '\t')) start++;
+  int k = 0;
+  for (int i = start; i < n && k + 1 < cap; i++) out[k++] = (char)tolower((unsigned char)m[i]);
+  out[k] = 0;
+}
+static int64_t flavor_class_for_name(const char *name) {
+  if (!name || !*name) return 0;
+  char buf[512]; int k = 0;
+  for (const char *p = name; *p && k < 511; p++) buf[k++] = (*p == '.') ? '/' : *p;
+  buf[k] = 0;
+  jc_class *c = jc_class_for_name(buf);
+  return c ? (int64_t)(intptr_t)c : 0;
+}
+static const char *class_name_slash(int64_t cls) {
+  return cls ? ((jc_class *)(intptr_t)cls)->name : "";
+}
+static void class_name_dotted(int64_t cls, char *out, int cap) {
+  const char *n = class_name_slash(cls);
+  int k = 0;
+  for (; *n && k + 1 < cap; n++) out[k++] = (*n == '/') ? '.' : *n;
+  out[k] = 0;
+}
+static int64_t mk_flavor(const char *mime, const char *human, const char *rep) {
+  int64_t o = new_obj("java/awt/datatransfer/DataFlavor");
+  awt_flavor *f = (awt_flavor *)state8(o, sizeof(*f));
+  f->mime = mime ? S(mime) : 0;
+  f->human = human ? S(human) : 0;
+  f->repCls = rep ? flavor_class_for_name(rep) : 0;
+  return o;
+}
+static int32_t is_flavor_obj(int64_t o) {
+  if (!o) return 0;
+  jc_class *k = jc_class_of(o);
+  for (; k; k = k->super)
+    if (strcmp(k->name, "java/awt/datatransfer/DataFlavor") == 0) return 1;
+  return 0;
+}
+static int32_t mime_equal_ci(const char *a, const char *b) {
+  if (!a) a = "";
+  if (!b) b = "";
+  return strcasecmp(a, b) == 0;
+}
+static int32_t mime_base_equal_ci(const char *a, const char *b) {
+  char ba[512], bb[512];
+  mime_base_lower(a, ba, sizeof ba);
+  mime_base_lower(b, bb, sizeof bb);
+  return strcmp(ba, bb) == 0;
+}
+static int32_t flavor_supports_mime(int64_t flavor) {
+  if (!flavor) return 0;
+  awt_flavor *f = (awt_flavor *)state8(flavor, sizeof(*f));
+  char *m = U(f->mime ? f->mime : S(""));
+  if (strncasecmp(m, "text/plain", 10) == 0) return 1;
+  if (strncasecmp(m, "application/x-java-serialized-object", 37) == 0) {
+    const char *cn = class_name_slash(f->repCls);
+    if (strcmp(cn, "java/lang/String") == 0) return 1;
+  }
+  return 0;
+}
+static int64_t transferable_flavors(int64_t t) {
+  if (!t) return new_array_ref("[Ljava/awt/datatransfer/DataFlavor;", 0);
+  if (contents_is_string_selection(t)) {
+    int64_t arr = new_array_ref("[Ljava/awt/datatransfer/DataFlavor;", 2);
+    arr_set(arr, 0, jc_awt_static_obj(13));
+    arr_set(arr, 1, jc_awt_static_obj(14));
+    return arr;
+  }
+  int64_t r = call_cb(t, "java/awt/datatransfer/Transferable", "getTransferDataFlavors",
+                      "()[Ljava/awt/datatransfer/DataFlavor;", NULL, 0, NULL);
+  return r ? r : new_array_ref("[Ljava/awt/datatransfer/DataFlavor;", 0);
+}
+static int32_t transferable_supports(int64_t t, int64_t f) {
+  if (!t || !f) return 0;
+  if (contents_is_string_selection(t)) return stringsel_supports(f);
+  int64_t args[1] = {f};
+  return call_cb(t, "java/awt/datatransfer/Transferable", "isDataFlavorSupported",
+                 "(Ljava/awt/datatransfer/DataFlavor;)Z", args, 1, NULL) != 0;
+}
+static int64_t stringsel_data(int64_t t, int64_t f) {
+  if (!f || !stringsel_supports(f)) {
+    throw_cls("java/awt/datatransfer/UnsupportedFlavorException", "Unsupported flavor");
+    return 0;
+  }
+  int64_t *st = (int64_t *)state8(t, 16);
+  awt_flavor *fl = (awt_flavor *)state8(f, sizeof(*fl));
+  char *m = U(fl->mime ? fl->mime : S(""));
+  if (strncasecmp(m, "text/plain", 10) == 0) {
+    const char *cn = class_name_slash(fl->repCls);
+    if (strcmp(cn, "java/lang/String") == 0) return st[0];
+    return make_string_reader(st[0]);
+  }
+  return st[0];
+}
+static int64_t transferable_data(int64_t t, int64_t f) {
+  if (!t || !f) return 0;
+  if (contents_is_string_selection(t)) return stringsel_data(t, f);
+  if (!transferable_supports(t, f)) {
+    throw_cls("java/awt/datatransfer/UnsupportedFlavorException", "Unsupported flavor");
+    return 0;
+  }
+  int64_t args[1] = {f};
+  return call_cb(t, "java/awt/datatransfer/Transferable", "getTransferData",
+                 "(Ljava/awt/datatransfer/DataFlavor;)Ljava/lang/Object;", args, 1, NULL);
+}
+static int32_t object_is_reader(int64_t v) {
+  if (!v) return 0;
+  jc_class *k = jc_class_of(v);
+  for (; k; k = k->super) if (strcmp(k->name, "java/io/Reader") == 0) return 1;
+  return 0;
+}
+static int32_t object_is_string(int64_t v) {
+  return v && strcmp(jc_class_of(v)->name, "java/lang/String") == 0;
+}
+static int32_t flavor_text_rank(int64_t f) {
+  if (!f) return -1;
+  awt_flavor *fl = (awt_flavor *)state8(f, sizeof(*fl));
+  const char *cn = class_name_slash(fl->repCls);
+  char *m = U(fl->mime ? fl->mime : S(""));
+  if (strcmp(cn, "java/io/Reader") == 0) return 9;
+  if (strcmp(cn, "java/lang/String") == 0) return 8;
+  if (strncmp(m, "text/", 5) == 0) {
+    if (strcmp(cn, "java/io/InputStream") == 0) return 6;
+    return 5;
+  }
+  if (strncasecmp(m, "application/x-java-serialized-object", 37) == 0) return 4;
+  return -1;
+}
+static uint32_t ci_hash(const char *s) {
+  uint32_t h = 0;
+  if (!s) return 0;
+  for (; *s; s++) h = h * 31u + (uint32_t)tolower((unsigned char)*s);
+  return h;
+}
+static char *flavor_to_string(int64_t o) {
+  awt_flavor *f = (awt_flavor *)state8(o, sizeof(*f));
+  char *m = U(f->mime ? f->mime : S(""));
+  char base[512]; mime_base_lower(m, base, sizeof base);
+  char rep[512]; class_name_dotted(f->repCls, rep, sizeof rep);
+  char out[2048]; int k = 0;
+  const char *prefix = "java.awt.datatransfer.DataFlavor[mimetype=";
+  for (const char *p = prefix; *p && k < (int)sizeof out - 1; p++) out[k++] = *p;
+  for (char *p = base; *p && k < (int)sizeof out - 1; p++) out[k++] = *p;
+  const char *mid = ";representationclass=";
+  for (const char *p = mid; *p && k < (int)sizeof out - 1; p++) out[k++] = *p;
+  for (char *p = rep; *p && k < (int)sizeof out - 1; p++) out[k++] = *p;
+  const char *p = strchr(m, ';');
+  while (p) {
+    p++;
+    while (*p == ' ' || *p == '\t') p++;
+    const char *semi = strchr(p, ';');
+    int n = semi ? (int)(semi - p) : (int)strlen(p);
+    char seg[512]; if (n > 511) n = 511;
+    memcpy(seg, p, (size_t)n); seg[n] = 0;
+    while (n > 0 && (seg[n-1] == ' ' || seg[n-1] == '\t')) seg[--n] = 0;
+    if (strncasecmp(seg, "class=", 6) != 0 && seg[0]) {
+      if (k < (int)sizeof out - 1) out[k++] = ';';
+      for (int i = 0; seg[i] && k < (int)sizeof out - 1; i++) out[k++] = seg[i];
+    }
+    p = semi;
+  }
+  if (k < (int)sizeof out - 1) out[k++] = ']';
+  out[k] = 0;
+  return out;
+}
+
+/* ---------------------------------------------------- clipboard/FM helpers */
+static void flavor_listeners_add(int64_t o, int64_t l) {
+  if (!l) return;
+  awt_clip *c = (awt_clip *)state8(o, sizeof(*c));
+  if (!c->listeners) c->listeners = new_list();
+  for (int32_t i = 0; i < jc_list_size(c->listeners); i++)
+    if (jc_list_get(c->listeners, i) == l) return;
+  jc_list_add(c->listeners, l);
+}
+static void flavor_listeners_remove(int64_t o, int64_t l) {
+  awt_clip *c = (awt_clip *)state8(o, sizeof(*c));
+  if (!c->listeners) return;
+  for (int32_t i = 0; i < jc_list_size(c->listeners); i++)
+    if (jc_list_get(c->listeners, i) == l) { jc_list_remove_at(c->listeners, i); return; }
+}
+static void clipboard_notify_flavors(int64_t o) {
+  awt_clip *c = (awt_clip *)state8(o, sizeof(*c));
+  if (!c->listeners || jc_list_size(c->listeners) == 0) return;
+  int64_t ev = new_obj("java/awt/datatransfer/FlavorEvent");
+  jc_evt_init(ev, o);
+  int32_t n = jc_list_size(c->listeners);
+  for (int32_t i = 0; i < n; i++) {
+    int64_t l = jc_list_get(c->listeners, i);
+    int64_t av[1] = {ev};
+    call_cb(l, "java/awt/datatransfer/FlavorListener", "flavorsChanged",
+            "(Ljava/awt/datatransfer/FlavorEvent;)V", av, 1, NULL);
+  }
+}
+
+typedef struct awt_fmap { int64_t nf, fn; int32_t seeded; } awt_fmap;
+static const char *flavor_mime_u(int64_t flavor, char *buf, int cap) {
+  buf[0] = 0;
+  if (!flavor) return buf;
+  awt_flavor *f = (awt_flavor *)state8(flavor, sizeof(*f));
+  char *u = U(f->mime ? f->mime : S(""));
+  snprintf(buf, (size_t)cap, "%s", u ? u : "");
+  return buf;
+}
+static int64_t fmap_list_get(int64_t map, const char *key) {
+  if (!map) return 0;
+  return jc_map_get(map, S(key));
+}
+static void fmap_list_put(int64_t map, const char *key, int64_t list) {
+  jc_map_put(map, S(key), list);
+}
+static void fmap_list_add_unique(int64_t map, const char *key, int64_t val) {
+  char k[512]; snprintf(k, sizeof k, "%s", key ? key : "");
+  int64_t lst = fmap_list_get(map, k);
+  if (!lst) { lst = new_list(); fmap_list_put(map, k, lst); }
+  for (int32_t i = 0; i < jc_list_size(lst); i++)
+    if (jc_list_get(lst, i) == val) return;
+  jc_list_add(lst, val);
+}
+static void fmap_seed(int64_t o) {
+  awt_fmap *fm = (awt_fmap *)state8(o, sizeof(*fm));
+  if (!fm->nf) fm->nf = new_map();
+  if (!fm->fn) fm->fn = new_map();
+  if (fm->seeded) return;
+  fm->seeded = 1;
+  int64_t sf = jc_awt_static_obj(13);
+  if (sf) {
+    char key[512]; flavor_mime_u(sf, key, sizeof key);
+    int64_t lst = new_list(); jc_list_add(lst, S("UTF8_STRING")); fmap_list_put(fm->nf, key, lst);
+    int64_t fl = new_list(); jc_list_add(fl, sf); fmap_list_put(fm->fn, "UTF8_STRING", fl);
+  }
+}
+static int64_t fmap_default(void) {
+  int64_t o = new_obj("java/awt/datatransfer/SystemFlavorMap");
+  if (o) fmap_seed(o);
+  return o;
+}
+static int64_t fmap_copy_list(int64_t src) {
+  int64_t out = new_list();
+  if (src) for (int32_t i = 0; i < jc_list_size(src); i++) jc_list_add(out, jc_list_get(src, i));
+  return out;
+}
+
+/* ------------------------------------------------------------- DnD state */
+typedef struct awt_dragsource { int64_t listeners, motions, flavorMap; } awt_dragsource;
+typedef struct awt_recog {
+  int64_t source, component, listener, events, trigger;
+  int32_t actions, triggered;
+} awt_recog;
+typedef struct awt_gesture_event {
+  int64_t recognizer, origin, events;
+  int32_t action;
+} awt_gesture_event;
+typedef struct awt_drag_ctx {
+  int64_t source, trigger, cursor, image, offset, transferable, listener;
+  int32_t sourceActions, targetActions, dropAction, success;
+} awt_drag_ctx;
+typedef struct awt_drag_event {
+  int64_t context, location;
+  int32_t dropAction, targetActions, gestureModifiers, userAction, success;
+} awt_drag_event;
+typedef struct awt_drop_target {
+  int64_t component, listener, flavorMap, context;
+  int32_t defaultActions, active;
+} awt_drop_target;
+typedef struct awt_drop_ctx {
+  int64_t target, transferable, flavors, location;
+  int32_t targetActions, dropAction, sourceActions, accepted, dropAccepted, dropComplete, inDrop, isLocal;
+} awt_drop_ctx;
+typedef struct awt_drop_event {
+  int64_t context, location;
+  int32_t sourceActions, dropAction, accepted, dropAccepted, dropComplete, isLocal;
+} awt_drop_event;
+
+static int64_t dnd_flavors_list(int64_t t) {
+  int64_t arr = transferable_flavors(t);
+  int64_t l = new_list();
+  int32_t n = arr_len(arr);
+  for (int32_t i = 0; i < n; i++) jc_list_add(l, arr_get(arr, i));
+  return l;
+}
+static int64_t g_dnd_recogs = 0;
+static int64_t g_dnd_targets = 0;
+
+static int64_t dnd_list(int64_t *slot) {
+  if (!*slot) *slot = new_list();
+  return *slot;
+}
+static void dnd_list_add_unique(int64_t l, int64_t v) {
+  if (!l || !v) return;
+  for (int32_t i = 0; i < jc_list_size(l); i++) if (jc_list_get(l, i) == v) return;
+  jc_list_add(l, v);
+}
+static void dnd_list_remove(int64_t l, int64_t v) {
+  if (!l) return;
+  for (int32_t i = 0; i < jc_list_size(l); i++)
+    if (jc_list_get(l, i) == v) { jc_list_remove_at(l, i); return; }
+}
+static int64_t dnd_array_from_list(int64_t l, const char *arrcls) {
+  int32_t n = l ? jc_list_size(l) : 0;
+  int64_t a = new_array_ref(arrcls, n);
+  for (int32_t i = 0; i < n; i++) arr_set(a, i, jc_list_get(l, i));
+  return a;
+}
+static awt_recog *recog_of(int64_t o) { return (awt_recog *)state8(o, sizeof(awt_recog)); }
+static awt_dragsource *dragsource_of(int64_t o) {
+  awt_dragsource *d = (awt_dragsource *)state8(o, sizeof(awt_dragsource));
+  if (!d->listeners) d->listeners = new_list();
+  if (!d->motions) d->motions = new_list();
+  return d;
+}
+static awt_gesture_event *gesture_of(int64_t o) { return (awt_gesture_event *)state16(o, sizeof(awt_gesture_event)); }
+static awt_drag_ctx *dragctx_of(int64_t o) { return (awt_drag_ctx *)state8(o, sizeof(awt_drag_ctx)); }
+static awt_drag_event *dragevt_of(int64_t o) { return (awt_drag_event *)state16(o, sizeof(awt_drag_event)); }
+static awt_drop_target *droptarget_of(int64_t o) { return (awt_drop_target *)state8(o, sizeof(awt_drop_target)); }
+static awt_drop_ctx *dropctx_of(int64_t o) { return (awt_drop_ctx *)state8(o, sizeof(awt_drop_ctx)); }
+static awt_drop_event *dropevt_of(int64_t o) { return (awt_drop_event *)state16(o, sizeof(awt_drop_event)); }
+
+static int64_t dnd_gesture_component(int64_t ge) {
+  if (!ge) return 0;
+  awt_gesture_event *g = gesture_of(ge);
+  if (!g->recognizer) return 0;
+  awt_recog *r = recog_of(g->recognizer);
+  return r->component;
+}
+static int64_t dnd_gesture_source(int64_t ge) {
+  if (!ge) return 0;
+  awt_gesture_event *g = gesture_of(ge);
+  if (!g->recognizer) return 0;
+  awt_recog *r = recog_of(g->recognizer);
+  return r->source;
+}
+static int64_t dnd_ctx_make(int64_t source, int64_t trigger, int64_t cursor,
+                            int64_t image, int64_t offset, int64_t transferable,
+                            int64_t listener) {
+  int64_t o = new_obj("java/awt/dnd/DragSourceContext");
+  awt_drag_ctx *c = dragctx_of(o);
+  memset(c, 0, sizeof(*c));
+  c->source = source;
+  c->trigger = trigger;
+  c->cursor = cursor;
+  c->image = image;
+  c->offset = offset;
+  c->transferable = transferable;
+  c->listener = listener;
+  awt_gesture_event *g = trigger ? gesture_of(trigger) : NULL;
+  c->sourceActions = g && g->action ? g->action : 1;
+  return o;
+}
+static int64_t dnd_mk_gesture(int64_t recognizer, int32_t action, int64_t origin, int64_t events) {
+  int64_t o = new_obj("java/awt/dnd/DragGestureEvent");
+  awt_gesture_event *g = gesture_of(o);
+  memset(g, 0, sizeof(*g));
+  g->recognizer = recognizer;
+  g->action = action;
+  g->origin = origin ? origin : new_point(0, 0);
+  g->events = events ? events : new_list();
+  jc_evt_init(o, recognizer);
+  return o;
+}
+static void dragctx_dispatch(int64_t ctx, const char *method, const char *desc, int64_t ev) {
+  awt_drag_ctx *c = dragctx_of(ctx);
+  int64_t av[1] = {ev};
+  if (c->listener) {
+    call_cb(c->listener, "java/awt/dnd/DragSourceListener", method, desc, av, 1, NULL);
+  }
+  if (c->source) {
+    awt_dragsource *d = dragsource_of(c->source);
+    int32_t n = jc_list_size(d->listeners);
+    for (int32_t i = 0; i < n; i++) {
+      int64_t l = jc_list_get(d->listeners, i);
+      if (l && l != c->listener)
+        call_cb(l, "java/awt/dnd/DragSourceListener", method, desc, av, 1, NULL);
+    }
+  }
+}
+static void dragctx_dispatch_motion(int64_t ctx, int64_t ev) {
+  awt_drag_ctx *c = dragctx_of(ctx);
+  int64_t av[1] = {ev};
+  if (c->listener)
+    call_cb(c->listener, "java/awt/dnd/DragSourceMotionListener", "dragMouseMoved",
+            "(Ljava/awt/dnd/DragSourceDragEvent;)V", av, 1, NULL);
+  if (c->source) {
+    awt_dragsource *d = dragsource_of(c->source);
+    int32_t n = jc_list_size(d->motions);
+    for (int32_t i = 0; i < n; i++) {
+      int64_t l = jc_list_get(d->motions, i);
+      if (l && l != c->listener)
+        call_cb(l, "java/awt/dnd/DragSourceMotionListener", "dragMouseMoved",
+                "(Ljava/awt/dnd/DragSourceDragEvent;)V", av, 1, NULL);
+    }
+  }
+}
+static int64_t dnd_mk_drag_event(const char *cls, int64_t ctx, int32_t dropAction,
+                                 int32_t targetActions, int32_t mods,
+                                 int32_t x, int32_t y, int32_t hasLoc) {
+  int64_t o = new_obj(cls);
+  awt_drag_event *e = dragevt_of(o);
+  memset(e, 0, sizeof(*e));
+  e->context = ctx;
+  e->dropAction = dropAction;
+  e->targetActions = targetActions;
+  e->gestureModifiers = mods;
+  e->userAction = dropAction;
+  if (hasLoc) e->location = new_point(x, y);
+  jc_evt_init(o, ctx);
+  return o;
+}
+static int64_t dnd_mk_src_drop_event(int64_t ctx, int32_t dropAction, int32_t success,
+                                     int32_t x, int32_t y, int32_t hasLoc) {
+  int64_t o = new_obj("java/awt/dnd/DragSourceDropEvent");
+  awt_drag_event *e = dragevt_of(o);
+  memset(e, 0, sizeof(*e));
+  e->context = ctx;
+  e->dropAction = dropAction;
+  e->success = success;
+  if (hasLoc) e->location = new_point(x, y);
+  jc_evt_init(o, ctx);
+  return o;
+}
+
+static void dnd_bind_target(int64_t target, int64_t comp) {
+  if (!target) return;
+  awt_drop_target *dt = droptarget_of(target);
+  int64_t old = dt->component;
+  if (old && old != comp) {
+    awt_comp *oc = comp_of(old);
+    if (oc->dropTarget == target) oc->dropTarget = 0;
+  }
+  dt->component = comp;
+  if (comp) {
+    awt_comp *nc = comp_of(comp);
+    int64_t oldt = nc->dropTarget;
+    if (oldt && oldt != target) {
+      awt_drop_target *ot = droptarget_of(oldt);
+      if (ot->component == comp) ot->component = 0;
+    }
+    nc->dropTarget = target;
+  }
+}
+static void dnd_set_component_target(int64_t comp, int64_t target) {
+  if (!comp) return;
+  if (target) { dnd_bind_target(target, comp); return; }
+  int64_t old = comp_of(comp)->dropTarget;
+  if (old) {
+    awt_drop_target *dt = droptarget_of(old);
+    if (dt->component == comp) dt->component = 0;
+  }
+  comp_of(comp)->dropTarget = 0;
+}
+static void dnd_target_set_active(int64_t target, int32_t active) {
+  awt_drop_target *dt = droptarget_of(target);
+  if (dt->active == active) return;
+  dt->active = active;
+  int64_t l = dnd_list(&g_dnd_targets);
+  if (active) dnd_list_add_unique(l, target);
+  else dnd_list_remove(l, target);
+}
+static void dnd_dt_init(int64_t o, int64_t comp, int32_t actions, int64_t listener,
+                        int32_t active, int64_t fmap) {
+  awt_drop_target *dt = droptarget_of(o);
+  memset(dt, 0, sizeof(*dt));
+  dt->defaultActions = actions;
+  dt->listener = listener;
+  dt->flavorMap = fmap ? fmap : fmap_default();
+  if (comp) dnd_bind_target(o, comp);
+  if (active) dnd_target_set_active(o, 1);
+}
+static int64_t dnd_drop_context(int64_t target) {
+  awt_drop_target *dt = droptarget_of(target);
+  if (!dt->context) {
+    dt->context = new_obj("java/awt/dnd/DropTargetContext");
+    awt_drop_ctx *c = dropctx_of(dt->context);
+    memset(c, 0, sizeof(*c));
+    c->target = target;
+  }
+  return dt->context;
+}
+static void droptarget_dispatch(int64_t target, const char *method, const char *desc, int64_t ev) {
+  awt_drop_target *dt = droptarget_of(target);
+  if (!dt->listener) return;
+  int64_t av[1] = {ev};
+  call_cb(dt->listener, "java/awt/dnd/DropTargetListener", method, desc, av, 1, NULL);
+}
+static int64_t dnd_mk_drop_drag_event(int64_t ctx, int64_t point, int32_t sourceActions, int32_t dropAction) {
+  int64_t o = new_obj("java/awt/dnd/DropTargetDragEvent");
+  awt_drop_event *e = dropevt_of(o);
+  memset(e, 0, sizeof(*e));
+  e->context = ctx;
+  e->location = point;
+  e->sourceActions = sourceActions;
+  e->dropAction = dropAction;
+  e->accepted = 1;
+  jc_evt_init(o, ctx);
+  if (ctx) {
+    awt_drop_ctx *c = dropctx_of(ctx);
+    c->location = point;
+    c->sourceActions = sourceActions;
+    c->dropAction = dropAction;
+  }
+  return o;
+}
+static int64_t dnd_mk_drop_event(const char *cls, int64_t ctx, int32_t sourceActions, int32_t dropAction) {
+  int64_t o = new_obj(cls);
+  awt_drop_event *e = dropevt_of(o);
+  memset(e, 0, sizeof(*e));
+  e->context = ctx;
+  e->sourceActions = sourceActions;
+  e->dropAction = dropAction;
+  jc_evt_init(o, ctx);
+  return o;
+}
+static int64_t dnd_mk_drop_drop_event(int64_t ctx, int64_t point, int32_t sourceActions, int32_t dropAction, int32_t local) {
+  int64_t o = new_obj("java/awt/dnd/DropTargetDropEvent");
+  awt_drop_event *e = dropevt_of(o);
+  memset(e, 0, sizeof(*e));
+  e->context = ctx;
+  e->location = point;
+  e->sourceActions = sourceActions;
+  e->dropAction = dropAction;
+  e->accepted = 1;
+  e->isLocal = local;
+  jc_evt_init(o, ctx);
+  if (ctx) {
+    awt_drop_ctx *c = dropctx_of(ctx);
+    c->location = point;
+    c->sourceActions = sourceActions;
+    c->dropAction = dropAction;
+    c->isLocal = local;
+  }
+  return o;
+}
+static int64_t dnd_find_target(int32_t x, int32_t y) {
+  if (!g_dnd_targets) return 0;
+  int32_t n = jc_list_size(g_dnd_targets);
+  for (int32_t i = 0; i < n; i++) {
+    int64_t t = jc_list_get(g_dnd_targets, i);
+    awt_drop_target *dt = droptarget_of(t);
+    if (!dt->active || !dt->component) continue;
+    awt_comp *c = comp_of(dt->component);
+    if (x >= c->x && x < c->x + c->w && y >= c->y && y < c->y + c->h) return t;
+  }
+  for (int32_t i = 0; i < n; i++) {
+    int64_t t = jc_list_get(g_dnd_targets, i);
+    awt_drop_target *dt = droptarget_of(t);
+    if (dt->active && dt->component) return t;
+  }
+  return 0;
+}
+static void dnd_start(int64_t ds, int64_t gesture, int64_t cursor, int64_t image,
+                      int64_t offset, int64_t transferable, int64_t listener, int64_t fmap) {
+  if (!gesture || !transferable) {
+    throw_cls("java/awt/dnd/InvalidDnDOperationException", "invalid drag operation");
+    return;
+  }
+  if (ds && fmap) dragsource_of(ds)->flavorMap = fmap;
+  int64_t ctx = dnd_ctx_make(ds ? ds : dnd_gesture_source(gesture), gesture, cursor,
+                             image, offset, transferable, listener);
+  awt_drag_ctx *dc = dragctx_of(ctx);
+  int32_t x = 0, y = 0;
+  awt_gesture_event *g = gesture_of(gesture);
+  if (g->origin) { x = point_x(g->origin); y = point_y(g->origin); }
+  int32_t action = dc->sourceActions ? dc->sourceActions : 1;
+  int64_t enter = dnd_mk_drag_event("java/awt/dnd/DragSourceDragEvent", ctx,
+                                    action, action, 0, x, y, 1);
+  dragctx_dispatch(ctx, "dragEnter", "(Ljava/awt/dnd/DragSourceDragEvent;)V", enter);
+  int64_t target = dnd_find_target(x, y);
+  int32_t success = 0, dropped = 0;
+  if (target) {
+    awt_drop_target *dt = droptarget_of(target);
+    int64_t tctx_id = dnd_drop_context(target);
+    awt_drop_ctx *tctx = dropctx_of(tctx_id);
+    tctx->transferable = transferable;
+    tctx->targetActions = action;
+    tctx->dropAction = action;
+    tctx->sourceActions = action;
+    tctx->accepted = 1;
+    tctx->dropAccepted = 0;
+    tctx->dropComplete = 0;
+    tctx->inDrop = 1;
+    tctx->isLocal = 1;
+    int32_t lx = x, ly = y;
+    if (dt->component) { awt_comp *c = comp_of(dt->component); lx -= c->x; ly -= c->y; }
+    int64_t point = new_point(lx, ly);
+    tctx->location = point;
+    int64_t de = dnd_mk_drop_drag_event(tctx_id, point, action, action);
+    tctx->accepted = 1;
+    droptarget_dispatch(target, "dragEnter", "(Ljava/awt/dnd/DropTargetDragEvent;)V", de);
+    int64_t over = dnd_mk_drop_drag_event(tctx_id, point, action, tctx->dropAction);
+    droptarget_dispatch(target, "dragOver", "(Ljava/awt/dnd/DropTargetDragEvent;)V", over);
+    if (tctx->accepted) {
+      int64_t drop = dnd_mk_drop_drop_event(tctx_id, point, action, tctx->dropAction, 1);
+      droptarget_dispatch(target, "drop", "(Ljava/awt/dnd/DropTargetDropEvent;)V", drop);
+      success = tctx->dropAccepted && tctx->dropComplete;
+      dropped = tctx->dropAction;
+    } else {
+      int64_t exit = dnd_mk_drop_event("java/awt/dnd/DropTargetEvent", tctx_id, 0, 0);
+      droptarget_dispatch(target, "dragExit", "(Ljava/awt/dnd/DropTargetEvent;)V", exit);
+    }
+    tctx->inDrop = 0;
+  }
+  if (!success) {
+    int64_t exit = dnd_mk_drag_event("java/awt/dnd/DragSourceEvent", ctx, 0, 0, 0, x, y, 1);
+    dragctx_dispatch(ctx, "dragExit", "(Ljava/awt/dnd/DragSourceEvent;)V", exit);
+  }
+  dc->dropAction = dropped;
+  dc->success = success;
+  int64_t end = dnd_mk_src_drop_event(ctx, dropped, success, x, y, 1);
+  dragctx_dispatch(ctx, "dragDropEnd", "(Ljava/awt/dnd/DragSourceDropEvent;)V", end);
+}
+static void dnd_fire_gesture(int64_t rec_id, int32_t action, int64_t point, int64_t events) {
+  awt_recog *r = recog_of(rec_id);
+  if (!r->listener) return;
+  int64_t ge = dnd_mk_gesture(rec_id, action, point, events);
+  int64_t av[1] = {ge};
+  call_cb(r->listener, "java/awt/dnd/DragGestureListener", "dragGestureRecognized",
+          "(Ljava/awt/dnd/DragGestureEvent;)V", av, 1, NULL);
+}
+static void dnd_handle_mouse_event(int64_t src, int64_t ev) {
+  if (!src || !ev || !g_dnd_recogs) return;
+  awt_event *me = ev_of(ev);
+  if (!me) return;
+  int32_t id = me->id;
+  if (id != 501 && id != 506 && id != 502) return;
+  int32_t n = jc_list_size(g_dnd_recogs);
+  for (int32_t i = 0; i < n; i++) {
+    int64_t rid = jc_list_get(g_dnd_recogs, i);
+    awt_recog *r = recog_of(rid);
+    if (r->component != src) continue;
+    if (id == 501) {
+      r->events = new_list();
+      jc_list_add(r->events, ev);
+      r->trigger = ev;
+      r->triggered = 0;
+    } else if (id == 506) {
+      if (!r->events) r->events = new_list();
+      jc_list_add(r->events, ev);
+      r->trigger = ev;
+      if (!r->triggered && r->listener && jc_list_size(r->events) >= 2) {
+        int64_t first = jc_list_get(r->events, 0);
+        awt_event *fe = ev_of(first);
+        int32_t dx = me->x - (fe ? fe->x : me->x);
+        int32_t dy = me->y - (fe ? fe->y : me->y);
+        if (dx < 0) dx = -dx;
+        if (dy < 0) dy = -dy;
+        if (dx >= 5 || dy >= 5) {
+          r->triggered = 1;
+          dnd_fire_gesture(rid, r->actions, new_point(me->x, me->y), r->events);
+        }
+      }
+    } else if (id == 502) {
+      r->triggered = 0;
+      r->events = new_list();
+      r->trigger = 0;
+    }
+  }
+}
+
 /* ----------------------------------------------------------- dispatcher */
 static int64_t awt_dispatch(int32_t op, int64_t o,
                             int64_t a0, int64_t a1, int64_t a2, int64_t a3,
@@ -2534,6 +3232,8 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
     case AWT_Component_getCursor: return comp_of(o)->cursor;
     case AWT_Component_setCursor: comp_of(o)->cursor=a0; return 0;
     case AWT_Component_isCursorSet: return comp_of(o)->cursor!=0;
+    case AWT_Component_getDropTarget: return comp_of(o)->dropTarget;
+    case AWT_Component_setDropTarget: dnd_set_component_target(o,a0); return 0;
     case AWT_Component_paint:
     case AWT_Component_update:
     case AWT_Component_paintAll:
@@ -3492,32 +4192,38 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
     /* ---------------- DataTransfer */
     case AWT_DataFlavor_init_init: {
       awt_flavor *f=(awt_flavor*)state8(o,sizeof(*f));
-      f->mime=S("application/x-java-serialized-object"); f->human=S("Java Class");
-      f->repCls=(int64_t)(intptr_t)jc_class_for_name("java/lang/Object"); return 0;
+      memset(f,0,sizeof(*f)); return 0;
     }
     case AWT_DataFlavor_init_init_2:
     case AWT_DataFlavor_init_init_3:
     case AWT_DataFlavor_init_init_4: {
       awt_flavor *f=(awt_flavor*)state8(o,sizeof(*f));
-      f->mime=a0;
-      if(op==AWT_DataFlavor_init_init_3||op==AWT_DataFlavor_init_init_4) f->human=a1;
-      else f->human=a0;
-      /* parse class= param, default representation from mime */
-      int64_t rep=(int64_t)(intptr_t)jc_class_for_name("java/lang/String");
-      char *m=U(a0);
-      if (m) {
-        char *p=strstr(m,"class=");
-        if(p){
-          p+=6; char cls[256]; int k=0; while(*p&&*p!=';'&&*p!=' '&&k<255) cls[k++]=*p++;
-          cls[k]=0; for(int i=0;i<k;i++) if(cls[i]=='.') cls[i]='/';
-          jc_class *ck=jc_class_for_name(cls); if(ck) rep=(int64_t)(intptr_t)ck;
-        } else if (strncasecmp(m,"image/",6)==0) rep=(int64_t)(intptr_t)jc_class_for_name("java/awt/Image");
-        else if (strncasecmp(m,"text/",5)==0) rep=(int64_t)(intptr_t)jc_class_for_name("java/io/InputStream");
+      memset(f,0,sizeof(*f));
+      char *m=a0?U(a0):(char*)"";
+      char base[512], cls[256], norm[1024];
+      mime_base_lower(m, base, sizeof base);
+      int hascls = mime_param(m, "class", cls, sizeof cls);
+      if (hascls && *cls) {
+        const char *semi = strchr(m, ';');
+        if (semi) snprintf(norm, sizeof norm, "%s%s", base, semi);
+        else snprintf(norm, sizeof norm, "%s", base);
+      } else if (strchr(base, '/')) {
+        const char *semi = strchr(m, ';');
+        snprintf(norm, sizeof norm, "%s; class=java.io.InputStream%s", base, semi ? semi : "");
+      } else {
+        snprintf(norm, sizeof norm, "%s", base);
       }
-      f->repCls=rep; return 0;
+      f->mime = S(norm);
+      if (op == AWT_DataFlavor_init_init_3 || op == AWT_DataFlavor_init_init_4) f->human = a1;
+      else f->human = S(base);
+      int64_t rep = hascls && *cls ? flavor_class_for_name(cls) : 0;
+      if (!rep) rep = (int64_t)(intptr_t)jc_class_for_name("java/io/InputStream");
+      f->repCls = rep;
+      return 0;
     }
     case AWT_DataFlavor_init_init_5: {
       awt_flavor *f=(awt_flavor*)state8(o,sizeof(*f));
+      memset(f,0,sizeof(*f));
       f->repCls=a0; f->human=a1;
       const char *cn = a0 ? ((jc_class*)(intptr_t)a0)->name : "java/lang/Object";
       char mime[512]; int k=0;
@@ -3541,49 +4247,103 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
     case AWT_DataFlavor_getParameter: {
       awt_flavor *f=(awt_flavor*)state8(o,sizeof(*f));
       char *key=U(a0); char *m=U(f->mime?f->mime:S(""));
-      char *p=m;
-      while((p=strchr(p,';'))){
-        p++;
-        while(*p==' ')p++;
-        char *eq=strchr(p,'='); if(!eq)break;
-        char *end=strchr(eq,';'); int klen=eq-p, i=0;
-        while(i<klen&&i<(int)strlen(key)&&tolower((unsigned char)p[i])==tolower((unsigned char)key[i]))i++;
-        if(i==klen&&i==(int)strlen(key)){
-          char *v=eq+1; int n=(int)(end?end-v:(int)strlen(v));
-          char *out=(char*)GC_MALLOC(n+1); memcpy(out,v,n); out[n]=0;
-          /* trim spaces */
-          while(n>0&&(out[n-1]==' '||out[n-1]=='\t'))out[--n]=0;
-          int start=0; while(out[start]==' ')start++;
-          return S(out+start);
-        }
-      }
+      char out[512];
+      if(mime_param(m,key,out,sizeof out)) return S(out);
       return 0;
     }
     case AWT_DataFlavor_equals: {
       if(!a0)return 0;
-      if(strcmp(jc_class_of(a0)->name,"java/awt/datatransfer/DataFlavor")!=0)return 0;
+      if(!is_flavor_obj(a0))return 0;
       if(o==a0)return 1;
       awt_flavor *f=(awt_flavor*)state8(o,sizeof(*f)), *g=(awt_flavor*)state8(a0,sizeof(*g));
       char *m1=U(f->mime?f->mime:S("")), *m2=U(g->mime?g->mime:S(""));
       return strcasecmp(m1,m2)==0 && f->repCls==g->repCls;
     }
+    case AWT_DataFlavor_equals_2: {
+      if(!a0)return 0;
+      if(!is_flavor_obj(a0))return 0;
+      if(o==a0)return 1;
+      awt_flavor *f=(awt_flavor*)state8(o,sizeof(*f)), *g=(awt_flavor*)state8(a0,sizeof(*g));
+      char *m1=U(f->mime?f->mime:S("")), *m2=U(g->mime?g->mime:S(""));
+      return strcasecmp(m1,m2)==0 && f->repCls==g->repCls;
+    }
+    case AWT_DataFlavor_equals_3: {
+      if(!a0)return 0;
+      awt_flavor *f=(awt_flavor*)state8(o,sizeof(*f));
+      return mime_base_equal_ci(U(f->mime?f->mime:S("")), U(a0));
+    }
+    case AWT_DataFlavor_hashCode: {
+      awt_flavor *f=(awt_flavor*)state8(o,sizeof(*f));
+      uint32_t h = ci_hash(U(f->mime?f->mime:S(""))) ^ (ci_hash(class_name_slash(f->repCls)) * 31u);
+      return (int32_t)h;
+    }
     case AWT_DataFlavor_match: {
       if(!a0)return 0;
       awt_flavor *f=(awt_flavor*)state8(o,sizeof(*f)), *g=(awt_flavor*)state8(a0,sizeof(*g));
       char *m1=U(f->mime?f->mime:S("")), *m2=U(g->mime?g->mime:S(""));
-      char *s1=strchr(m1,';'); if(s1)*s1=0; char *s2=strchr(m2,';'); if(s2)*s2=0;
-      for(char *q=m1;*q;q++)*q=(char)tolower((unsigned char)*q);
-      for(char *q=m2;*q;q++)*q=(char)tolower((unsigned char)*q);
-      return strcmp(m1,m2)==0;
+      return mime_equal_ci(m1,m2);
     }
     case AWT_DataFlavor_isMimeTypeEqual:
     case AWT_DataFlavor_isMimeTypeEqual_2: {
       if(op==AWT_DataFlavor_isMimeTypeEqual_2){ if(!a0)return 0; awt_flavor *g=(awt_flavor*)state8(a0,sizeof(*g)); a0=g->mime; }
       awt_flavor *f=(awt_flavor*)state8(o,sizeof(*f));
       if(!a0)return 0;
-      char *m1=U(f->mime?f->mime:S("")), *m2=U(a0);
-      char *s1=strchr(m1,';'); if(s1)*s1=0; char *s2=strchr(m2,';'); if(s2)*s2=0;
-      return strcasecmp(m1,m2)==0;
+      return mime_base_equal_ci(U(f->mime?f->mime:S("")), U(a0));
+    }
+    case AWT_DataFlavor_isMimeTypeSerializedObject:
+    case AWT_DataFlavor_isFlavorSerializedObjectType: {
+      awt_flavor *f=(awt_flavor*)state8(o,sizeof(*f));
+      char *m=U(f->mime?f->mime:S(""));
+      return strncasecmp(m,"application/x-java-serialized-object",37)==0;
+    }
+    case AWT_DataFlavor_isFlavorRemoteObjectType: {
+      awt_flavor *f=(awt_flavor*)state8(o,sizeof(*f));
+      char *m=U(f->mime?f->mime:S(""));
+      return strncasecmp(m,"application/x-java-remote-object",31)==0;
+    }
+    case AWT_DataFlavor_getDefaultRepresentationClass:
+      return (int64_t)(intptr_t)jc_class_for_name("java/io/InputStream");
+    case AWT_DataFlavor_getDefaultRepresentationClassAsString:
+      return S("java.io.InputStream");
+    case AWT_DataFlavor_clone: {
+      awt_flavor *f=(awt_flavor*)state8(o,sizeof(*f));
+      int64_t n=new_obj("java/awt/datatransfer/DataFlavor");
+      awt_flavor *g=(awt_flavor*)state8(n,sizeof(*g));
+      *g=*f; return n;
+    }
+    case AWT_DataFlavor_getTextPlainUnicodeFlavor:
+    case AWT_DataFlavor_getTextPlainUnicodeFlavor_s:
+      return mk_flavor("text/plain; class=java.io.InputStream; charset=unicode","Plain Text","java/io/InputStream");
+    case AWT_DataFlavor_selectBestTextFlavor: {
+      int32_t n=arr_len(a0), best=-1, bestRank=-1;
+      for(int32_t i=0;i<n;i++){
+        int64_t fl=arr_get(a0,i);
+        int32_t rank=flavor_text_rank(fl);
+        if(rank>bestRank){bestRank=rank;best=i;}
+      }
+      return best>=0?arr_get(a0,best):0;
+    }
+    case AWT_DataFlavor_getReaderForText: {
+      if(!a0){throw_cls("java/awt/datatransfer/UnsupportedFlavorException","Unsupported flavor");return 0;}
+      if(contents_is_string_selection(a0)){int64_t *st=(int64_t*)state8(a0,16);return make_string_reader(st[0]);}
+      int64_t flavors[2]={jc_awt_static_obj(14),jc_awt_static_obj(13)};
+      for(int i=0;i<2;i++){
+        int64_t fl=flavors[i];
+        if(!transferable_supports(a0,fl)) continue;
+        int64_t v=transferable_data(a0,fl);
+        if(object_is_reader(v)) return v;
+        if(object_is_string(v)) return make_string_reader(v);
+      }
+      int64_t arr=transferable_flavors(a0); int32_t n=arr_len(arr);
+      int best=-1, rank=-1;
+      for(int32_t i=0;i<n;i++){int32_t r2=flavor_text_rank(arr_get(arr,i)); if(r2>rank){rank=r2;best=i;}}
+      if(best>=0){
+        int64_t v=transferable_data(a0,arr_get(arr,best));
+        if(object_is_reader(v)) return v;
+        if(object_is_string(v)) return make_string_reader(v);
+      }
+      throw_cls("java/awt/datatransfer/UnsupportedFlavorException","Unsupported flavor");
+      return 0;
     }
     case AWT_DataFlavor_isRepresentationClassReader:
     case AWT_DataFlavor_isRepresentationClassInputStream:
@@ -3592,13 +4352,13 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
     case AWT_DataFlavor_isRepresentationClassSerializable:
     case AWT_DataFlavor_isRepresentationClassRemote: {
       awt_flavor *f=(awt_flavor*)state8(o,sizeof(*f));
-      const char *cn=f->repCls?((jc_class*)(intptr_t)f->repCls)->name:"";
+      const char *cn=class_name_slash(f->repCls);
       if(op==AWT_DataFlavor_isRepresentationClassReader) return strcmp(cn,"java/io/Reader")==0;
       if(op==AWT_DataFlavor_isRepresentationClassInputStream) return strcmp(cn,"java/io/InputStream")==0;
       if(op==AWT_DataFlavor_isRepresentationClassCharBuffer) return strcmp(cn,"java/nio/CharBuffer")==0;
       if(op==AWT_DataFlavor_isRepresentationClassByteBuffer) return strcmp(cn,"java/nio/ByteBuffer")==0;
       if(op==AWT_DataFlavor_isRepresentationClassRemote) return 0;
-      return 1; /* conservative: most classes serializable */
+      return 1;
     }
     case AWT_DataFlavor_isFlavorTextType: {
       awt_flavor *f=(awt_flavor*)state8(o,sizeof(*f));
@@ -3610,13 +4370,9 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
       char *m=U(f->mime?f->mime:S(""));
       return strncasecmp(m,"application/x-java-file-list",29)==0;
     }
-    case AWT_DataFlavor_toString: {
-      awt_flavor *f=(awt_flavor*)state8(o,sizeof(*f));
-      char *m=U(f->mime?f->mime:S("")), *h=U(f->human?f->human:S(""));
-      char b[512]; snprintf(b,sizeof b,"%s (%s)",m,h); return S(b);
-    }
+    case AWT_DataFlavor_toString: return S(flavor_to_string(o));
     case AWT_Clipboard_init_init: {
-      awt_clip *c=(awt_clip*)state8(o,sizeof(*c)); c->name=a0; c->contents=0; c->owner=0; return 0;
+      awt_clip *c=(awt_clip*)state8(o,sizeof(*c)); c->name=a0; c->contents=0; c->owner=0; c->listeners=0; return 0;
     }
     case AWT_Clipboard_getName: { awt_clip *c=(awt_clip*)state8(o,sizeof(*c)); return c->name; }
     case AWT_Clipboard_setContents: {
@@ -3624,42 +4380,124 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
       int64_t oldOwner=c->owner, oldContents=c->contents;
       c->contents=a0; c->owner=a1;
       if(oldOwner && (oldOwner!=a1 || oldContents!=a0)) {
-        int64_t args[2]={o,a0};
+        int64_t args[2]={o,oldContents};
         call_cb(oldOwner,"java/awt/datatransfer/ClipboardOwner","lostOwnership","(Ljava/awt/datatransfer/Clipboard;Ljava/awt/datatransfer/Transferable;)V",args,2,NULL);
       }
+      clipboard_notify_flavors(o);
       return 0;
     }
     case AWT_Clipboard_getContents: { awt_clip *c=(awt_clip*)state8(o,sizeof(*c)); return c->contents; }
     case AWT_Clipboard_getData: {
       awt_clip *c=(awt_clip*)state8(o,sizeof(*c));
       if(!c->contents){ throw_cls("java/lang/IllegalStateException","cannot open system clipboard"); return 0; }
-      if (contents_is_string_selection(c->contents)) {
-        if (!stringsel_supports(a0)) { throw_cls("java/awt/datatransfer/UnsupportedFlavorException","Unsupported flavor"); return 0; }
-        int64_t *st=(int64_t*)state8(c->contents,16);
-        awt_flavor *f=(awt_flavor*)state8(a0,sizeof(*f));
-        char *m=U(f->mime?f->mime:S(""));
-        if (strncasecmp(m,"text/plain",10)==0) return make_string_reader(st[0]);
-        return st[0];
-      }
-      int64_t args[1]={a0};
-      return call_cb(c->contents,"java/awt/datatransfer/Transferable","getTransferData","(Ljava/awt/datatransfer/DataFlavor;)Ljava/lang/Object;",args,1,NULL);
+      return transferable_data(c->contents,a0);
     }
     case AWT_Clipboard_getAvailableDataFlavors: {
       awt_clip *c=(awt_clip*)state8(o,sizeof(*c));
-      if(!c->contents) return new_array_ref("[Ljava/awt/datatransfer/DataFlavor;",0);
-      if (contents_is_string_selection(c->contents)) {
-        int64_t arr=new_array_ref("[Ljava/awt/datatransfer/DataFlavor;",2);
-        arr_set(arr,0,jc_awt_static_obj(13)); arr_set(arr,1,jc_awt_static_obj(14)); return arr;
-      }
-      int64_t r=call_cb(c->contents,"java/awt/datatransfer/Transferable","getTransferDataFlavors","()[Ljava/awt/datatransfer/DataFlavor;",NULL,0,NULL);
-      return r?r:new_array_ref("[Ljava/awt/datatransfer/DataFlavor;",0);
+      return transferable_flavors(c->contents);
     }
     case AWT_Clipboard_isDataFlavorAvailable: {
       awt_clip *c=(awt_clip*)state8(o,sizeof(*c));
-      if(!c->contents) return 0;
-      if (contents_is_string_selection(c->contents)) return stringsel_supports(a0);
-      int64_t args[1]={a0};
-      return call_cb(c->contents,"java/awt/datatransfer/Transferable","isDataFlavorSupported","(Ljava/awt/datatransfer/DataFlavor;)Z",args,1,NULL)!=0;
+      return transferable_supports(c->contents,a0);
+    }
+    case AWT_Clipboard_addFlavorListener: flavor_listeners_add(o,a0); return 0;
+    case AWT_Clipboard_removeFlavorListener: flavor_listeners_remove(o,a0); return 0;
+    case AWT_Clipboard_getFlavorListeners: {
+      awt_clip *c=(awt_clip*)state8(o,sizeof(*c));
+      return dnd_array_from_list(c->listeners,"[Ljava/awt/datatransfer/FlavorListener;");
+    }
+    case AWT_FlavorEvent_init: { jc_evt_init(o,a0); return 0; }
+    case AWT_SystemFlavorMap_getDefaultFlavorMap: {
+      static int64_t def = 0;
+      if(!def) def=fmap_default();
+      return def;
+    }
+    case AWT_SystemFlavorMap_getNativesForFlavor: {
+      fmap_seed(o); awt_fmap *fm=state8(o,sizeof(*fm));
+      char key[512]; flavor_mime_u(a0,key,sizeof key);
+      return fmap_copy_list(fmap_list_get(fm->nf,key));
+    }
+    case AWT_SystemFlavorMap_getFlavorsForNative: {
+      fmap_seed(o); awt_fmap *fm=state8(o,sizeof(*fm));
+      char *k=U(a0); if(!k) k="";
+      return fmap_copy_list(fmap_list_get(fm->fn,k));
+    }
+    case AWT_SystemFlavorMap_getNativesForFlavors: {
+      fmap_seed(o); awt_fmap *fm=state8(o,sizeof(*fm));
+      int64_t out=new_map();
+      int32_t n=arr_len(a0);
+      for(int32_t i=0;i<n;i++){
+        int64_t fl=arr_get(a0,i); char key[512]; flavor_mime_u(fl,key,sizeof key);
+        int64_t lst=fmap_list_get(fm->nf,key);
+        jc_map_put(out,fl,(lst&&jc_list_size(lst)>0)?jc_list_get(lst,0):0);
+      }
+      return out;
+    }
+    case AWT_SystemFlavorMap_getFlavorsForNatives: {
+      fmap_seed(o); awt_fmap *fm=state8(o,sizeof(*fm));
+      int64_t out=new_map();
+      int32_t n=arr_len(a0);
+      for(int32_t i=0;i<n;i++){
+        int64_t ns=arr_get(a0,i); char *key=ns?U(ns):(char*)"";
+        int64_t lst=fmap_list_get(fm->fn,key);
+        jc_map_put(out,ns,(lst&&jc_list_size(lst)>0)?jc_list_get(lst,0):0);
+      }
+      return out;
+    }
+    case AWT_SystemFlavorMap_addUnencodedNativeForFlavor: {
+      fmap_seed(o); awt_fmap *fm=state8(o,sizeof(*fm));
+      char key[512]; flavor_mime_u(a0,key,sizeof key);
+      fmap_list_add_unique(fm->nf,key,a1);
+      fmap_list_add_unique(fm->fn,a1?U(a1):"",a0);
+      return 0;
+    }
+    case AWT_SystemFlavorMap_addFlavorForUnencodedNative: {
+      fmap_seed(o); awt_fmap *fm=state8(o,sizeof(*fm));
+      const char *key=a0?U(a0):"";
+      fmap_list_add_unique(fm->fn,key,a1);
+      char fkey[512]; flavor_mime_u(a1,fkey,sizeof fkey);
+      fmap_list_add_unique(fm->nf,fkey,a0);
+      return 0;
+    }
+    case AWT_SystemFlavorMap_setNativesForFlavor: {
+      fmap_seed(o); awt_fmap *fm=state8(o,sizeof(*fm));
+      char key[512]; flavor_mime_u(a0,key,sizeof key);
+      int64_t lst=new_list(); int32_t n=arr_len(a1);
+      for(int32_t i=0;i<n;i++){int64_t ns=arr_get(a1,i);jc_list_add(lst,ns);fmap_list_add_unique(fm->fn,ns?U(ns):"",a0);}
+      fmap_list_put(fm->nf,key,lst);
+      return 0;
+    }
+    case AWT_SystemFlavorMap_setFlavorsForNative: {
+      fmap_seed(o); awt_fmap *fm=state8(o,sizeof(*fm));
+      const char *key=a0?U(a0):"";
+      int64_t lst=new_list(); int32_t n=arr_len(a1);
+      for(int32_t i=0;i<n;i++){int64_t fl=arr_get(a1,i);jc_list_add(lst,fl);char fkey[512];flavor_mime_u(fl,fkey,sizeof fkey);fmap_list_add_unique(fm->nf,fkey,a0);}
+      fmap_list_put(fm->fn,key,lst);
+      return 0;
+    }
+    case AWT_SystemFlavorMap_encodeJavaMIMEType: {
+      char *m=a0?U(a0):(char*)"";
+      char out[1024]; snprintf(out,sizeof out,"JAVA_DATAFLAVOR:%s",m); return S(out);
+    }
+    case AWT_SystemFlavorMap_encodeDataFlavor: {
+      if(!a0)return 0;
+      awt_flavor *f=(awt_flavor*)state8(a0,sizeof(*f));
+      char *m=f->mime?U(f->mime):(char*)"";
+      char out[1024]; snprintf(out,sizeof out,"JAVA_DATAFLAVOR:%s",m); return S(out);
+    }
+    case AWT_SystemFlavorMap_isJavaMIMEType: {
+      char *s=a0?U(a0):(char*)"";
+      return strncmp(s,"JAVA_DATAFLAVOR:",16)==0;
+    }
+    case AWT_SystemFlavorMap_decodeJavaMIMEType: {
+      char *s=a0?U(a0):(char*)"";
+      if(strncmp(s,"JAVA_DATAFLAVOR:",16)!=0) return 0;
+      return S(s+16);
+    }
+    case AWT_SystemFlavorMap_decodeDataFlavor: {
+      char *s=a0?U(a0):(char*)"";
+      if(strncmp(s,"JAVA_DATAFLAVOR:",16)!=0) return 0;
+      return mk_flavor(s+16,NULL,NULL);
     }
     case AWT_StringSelection_init_init: { int64_t *st=(int64_t*)state8(o,16); st[0]=a0?a0:S(""); return 0; }
     case AWT_StringSelection_getTransferDataFlavors: {
@@ -3681,30 +4519,403 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
       if(sf) { awt_flavor *g=(awt_flavor*)state8(sf,sizeof(*g)); return strcasecmp(m,U(g->mime))==0; }
       return 0;
     }
-    case AWT_StringSelection_getTransferData: {
-      int64_t supported=0;
-      if(a0){
-        awt_flavor *f=(awt_flavor*)state8(a0,sizeof(*f));
-        char *m=U(f->mime?f->mime:S(""));
-        if(strncasecmp(m,"text/plain",10)==0) supported=1;
-        else if(strncasecmp(m,"application/x-java-serialized-object",37)==0) {
-          const char *cn=f->repCls?((jc_class*)(intptr_t)f->repCls)->name:"";
-          if(strcmp(cn,"java/lang/String")==0) supported=1;
-        }
-      }
-      if(!supported){ throw_cls("java/awt/datatransfer/UnsupportedFlavorException","Unsupported flavor"); return 0; }
-      int64_t *st=(int64_t*)state8(o,16);
-      if (a0) {
-        awt_flavor *f=(awt_flavor*)state8(a0,sizeof(*f));
-        char *m=U(f->mime?f->mime:S(""));
-        if (strncasecmp(m,"text/plain",10)==0) return make_string_reader(st[0]);
-      }
-      return st[0];
-    }
+    case AWT_StringSelection_getTransferData:
+      return stringsel_data(o,a0);
     case AWT_StringSelection_lostOwnership: return 0;
     case AWT_UnsupportedFlavorException_init_init: {
       jc_throwable_init(o,S("Unsupported flavor")); return 0;
     }
+    /* ---------------- Drag and Drop */
+    case AWT_InvalidDnDOperationException_init:
+      jc_throwable_init(o,S("")); return 0;
+    case AWT_InvalidDnDOperationException_init_2:
+      jc_throwable_init(o,a0?a0:S("")); return 0;
+    case AWT_DragSource_init: {
+      if(is_headless()){throw_headless();return 0;}
+      awt_dragsource *d=dragsource_of(o); d->flavorMap=fmap_default(); return 0;
+    }
+    case AWT_DragSource_getDefaultDragSource: {
+      if(is_headless()){throw_headless();return 0;}
+      static int64_t def=0;
+      if(!def){ def=new_obj("java/awt/dnd/DragSource"); if(def){awt_dragsource *d=dragsource_of(def);d->flavorMap=fmap_default();} }
+      return def;
+    }
+    case AWT_DragSource_isDragImageSupported: return 0;
+    case AWT_DragSource_startDrag:
+      dnd_start(o,a0,a1,a2,a3,a4,a5,0); return 0;
+    case AWT_DragSource_startDrag_2:
+      dnd_start(o,a0,a1,0,0,a2,a3,0); return 0;
+    case AWT_DragSource_startDrag_3:
+      dnd_start(o,a0,a1,a2,a3,a4,0,0); return 0;
+    case AWT_DragSource_startDrag_4:
+      dnd_start(o,a0,a1,0,0,a2,a3,a4); return 0;
+    case AWT_DragSource_startDrag_5:
+      dnd_start(o,a0,a1,a2,a3,a4,a5,a6); return 0;
+    case AWT_DragSource_getFlavorMap: {
+      awt_dragsource *d=dragsource_of(o); if(!d->flavorMap)d->flavorMap=fmap_default(); return d->flavorMap;
+    }
+    case AWT_DragSource_createDragGestureRecognizer:
+    case AWT_DragSource_createDefaultDragGestureRecognizer: {
+      if(is_headless()){throw_headless();return 0;}
+      int64_t cls=0, comp=0; int32_t actions=0; int64_t listener=0;
+      if(op==AWT_DragSource_createDragGestureRecognizer){
+        cls=a0; comp=a1; actions=(int32_t)a2; listener=a3;
+      } else {
+        cls=(int64_t)(intptr_t)jc_class_for_name("java/awt/dnd/DragGestureRecognizer");
+        comp=a0; actions=(int32_t)a1; listener=a2;
+      }
+      int64_t rec=new_obj("java/awt/dnd/DragGestureRecognizer");
+      if(cls&&cls!=(int64_t)(intptr_t)jc_class_for_name("java/awt/dnd/DragGestureRecognizer")){
+        const char *cn=class_name_slash(cls);
+        if(cn&&*cn){ int64_t r2=new_obj(cn); if(r2)rec=r2; }
+      }
+      awt_recog *r=recog_of(rec);
+      memset(r,0,sizeof(*r)); r->source=o; r->component=comp; r->listener=listener; r->actions=actions; r->events=new_list();
+      dnd_list_add_unique(dnd_list(&g_dnd_recogs),rec);
+      return rec;
+    }
+    case AWT_DragSource_addDragSourceListener: dnd_list_add_unique(dragsource_of(o)->listeners,a0); return 0;
+    case AWT_DragSource_removeDragSourceListener: dnd_list_remove(dragsource_of(o)->listeners,a0); return 0;
+    case AWT_DragSource_getDragSourceListeners:
+      return dnd_array_from_list(dragsource_of(o)->listeners,"[Ljava/awt/dnd/DragSourceListener;");
+    case AWT_DragSource_addDragSourceMotionListener: dnd_list_add_unique(dragsource_of(o)->motions,a0); return 0;
+    case AWT_DragSource_removeDragSourceMotionListener: dnd_list_remove(dragsource_of(o)->motions,a0); return 0;
+    case AWT_DragSource_getDragSourceMotionListeners:
+      return dnd_array_from_list(dragsource_of(o)->motions,"[Ljava/awt/dnd/DragSourceMotionListener;");
+    case AWT_DragSource_getDragThreshold: return 5;
+
+    case AWT_DragGestureRecognizer_init:
+    case AWT_DragGestureRecognizer_init_2:
+    case AWT_DragGestureRecognizer_init_3:
+    case AWT_DragGestureRecognizer_init_4: {
+      awt_recog *r=recog_of(o); memset(r,0,sizeof(*r));
+      r->events=new_list(); r->actions=3;
+      if(op==AWT_DragGestureRecognizer_init){r->source=a0;r->component=a1;r->actions=(int32_t)a2;r->listener=a3;}
+      else if(op==AWT_DragGestureRecognizer_init_2){r->source=a0;r->component=a1;r->actions=(int32_t)a2;}
+      else if(op==AWT_DragGestureRecognizer_init_3){r->source=a0;r->component=a1;}
+      else {r->source=a0;}
+      dnd_list_add_unique(dnd_list(&g_dnd_recogs),o);
+      return 0;
+    }
+    case AWT_DragGestureRecognizer_registerListeners:
+    case AWT_DragGestureRecognizer_unregisterListeners: return 0;
+    case AWT_DragGestureRecognizer_getDragSource: return recog_of(o)->source;
+    case AWT_DragGestureRecognizer_getComponent: return recog_of(o)->component;
+    case AWT_DragGestureRecognizer_setComponent: recog_of(o)->component=a0; return 0;
+    case AWT_DragGestureRecognizer_getSourceActions: return recog_of(o)->actions;
+    case AWT_DragGestureRecognizer_setSourceActions: recog_of(o)->actions=(int32_t)a0; return 0;
+    case AWT_DragGestureRecognizer_getTriggerEvent: {
+      awt_recog *r=recog_of(o);
+      if(r->trigger)return r->trigger;
+      if(r->events&&jc_list_size(r->events)>0)return jc_list_get(r->events,jc_list_size(r->events)-1);
+      return 0;
+    }
+    case AWT_DragGestureRecognizer_resetRecognizer: {
+      awt_recog *r=recog_of(o); r->events=new_list(); r->trigger=0; r->triggered=0; return 0;
+    }
+    case AWT_DragGestureRecognizer_addDragGestureListener: {
+      awt_recog *r=recog_of(o);
+      if(r->listener && r->listener!=a0){throw_cls("java/util/TooManyListenersException","Too many listeners");return 0;}
+      r->listener=a0; return 0;
+    }
+    case AWT_DragGestureRecognizer_removeDragGestureListener:
+      if(recog_of(o)->listener==a0)recog_of(o)->listener=0; return 0;
+    case AWT_DragGestureRecognizer_fireDragGestureRecognized: {
+      awt_recog *r=recog_of(o);
+      dnd_fire_gesture(o,(int32_t)a0,a1,r->events?r->events:new_list()); return 0;
+    }
+    case AWT_DragGestureRecognizer_appendEvent: {
+      awt_recog *r=recog_of(o); if(!r->events)r->events=new_list();
+      jc_list_add(r->events,a0); r->trigger=a0; return 0;
+    }
+
+    case AWT_DragGestureEvent_init: {
+      awt_gesture_event *g=gesture_of(o); memset(g,0,sizeof(*g));
+      g->recognizer=a0; g->action=(int32_t)a1; g->origin=a2?a2:new_point(0,0); g->events=a3?a3:new_list();
+      jc_evt_init(o,a0); return 0;
+    }
+    case AWT_DragGestureEvent_getSourceAsDragGestureRecognizer: return gesture_of(o)->recognizer;
+    case AWT_DragGestureEvent_getComponent: return dnd_gesture_component(o);
+    case AWT_DragGestureEvent_getDragSource: return dnd_gesture_source(o);
+    case AWT_DragGestureEvent_getDragOrigin: return gesture_of(o)->origin;
+    case AWT_DragGestureEvent_iterator: {
+      awt_gesture_event *g=gesture_of(o); return jc_list_iterator(g->events?g->events:new_list());
+    }
+    case AWT_DragGestureEvent_toArray:
+    case AWT_DragGestureEvent_toArray_2: {
+      awt_gesture_event *g=gesture_of(o); int64_t l=g->events?g->events:new_list();
+      int32_t n=jc_list_size(l); int64_t arr=0;
+      if(op==AWT_DragGestureEvent_toArray_2 && a0 && arr_len(a0)>=n) arr=a0;
+      else arr=new_array_ref("[Ljava/lang/Object;",n);
+      for(int32_t i=0;i<n;i++) arr_set(arr,i,jc_list_get(l,i));
+      return arr;
+    }
+    case AWT_DragGestureEvent_getDragAction: return gesture_of(o)->action;
+    case AWT_DragGestureEvent_getTriggerEvent: {
+      awt_gesture_event *g=gesture_of(o); int64_t r=dnd_gesture_source(o); (void)r;
+      if(g->recognizer){ awt_recog *rg=recog_of(g->recognizer); if(rg->trigger)return rg->trigger; }
+      if(g->events&&jc_list_size(g->events)>0)return jc_list_get(g->events,jc_list_size(g->events)-1);
+      return 0;
+    }
+    case AWT_DragGestureEvent_startDrag:
+      dnd_start(dnd_gesture_source(o),o,a0,0,0,a1,0,0); return 0;
+    case AWT_DragGestureEvent_startDrag_2:
+      dnd_start(dnd_gesture_source(o),o,a0,0,0,a1,a2,0); return 0;
+    case AWT_DragGestureEvent_startDrag_3:
+      dnd_start(dnd_gesture_source(o),o,a0,a1,a2,a3,a4,0); return 0;
+
+    case AWT_DragSourceContext_init: {
+      awt_drag_ctx *c=dragctx_of(o); memset(c,0,sizeof(*c));
+      c->source=dnd_gesture_source(a0); c->trigger=a0; c->cursor=a1; c->image=a2;
+      c->offset=a3; c->transferable=a4; c->listener=a5;
+      awt_gesture_event *g=a0?gesture_of(a0):NULL;
+      c->sourceActions=(g&&g->action)?g->action:1;
+      return 0;
+    }
+    case AWT_DragSourceContext_getDragSource: {
+      awt_drag_ctx *c=dragctx_of(o); return c->source?c->source:dnd_gesture_source(c->trigger);
+    }
+    case AWT_DragSourceContext_getComponent: return dnd_gesture_component(dragctx_of(o)->trigger);
+    case AWT_DragSourceContext_getTrigger: return dragctx_of(o)->trigger;
+    case AWT_DragSourceContext_getSourceActions: return dragctx_of(o)->sourceActions;
+    case AWT_DragSourceContext_setCursor: dragctx_of(o)->cursor=a0; return 0;
+    case AWT_DragSourceContext_getCursor: return dragctx_of(o)->cursor;
+    case AWT_DragSourceContext_addDragSourceListener: {
+      awt_drag_ctx *c=dragctx_of(o);
+      if(c->listener&&c->listener!=a0){throw_cls("java/util/TooManyListenersException","Too many listeners");return 0;}
+      c->listener=a0; return 0;
+    }
+    case AWT_DragSourceContext_removeDragSourceListener:
+      if(dragctx_of(o)->listener==a0)dragctx_of(o)->listener=0; return 0;
+    case AWT_DragSourceContext_transferablesFlavorsChanged: return 0;
+    case AWT_DragSourceContext_dragEnter:
+      dragctx_dispatch(o,"dragEnter","(Ljava/awt/dnd/DragSourceDragEvent;)V",a0); return 0;
+    case AWT_DragSourceContext_dragOver:
+      dragctx_dispatch(o,"dragOver","(Ljava/awt/dnd/DragSourceDragEvent;)V",a0); return 0;
+    case AWT_DragSourceContext_dragExit:
+      dragctx_dispatch(o,"dragExit","(Ljava/awt/dnd/DragSourceEvent;)V",a0); return 0;
+    case AWT_DragSourceContext_dropActionChanged:
+      dragctx_dispatch(o,"dropActionChanged","(Ljava/awt/dnd/DragSourceDragEvent;)V",a0); return 0;
+    case AWT_DragSourceContext_dragDropEnd:
+      dragctx_dispatch(o,"dragDropEnd","(Ljava/awt/dnd/DragSourceDropEvent;)V",a0); return 0;
+    case AWT_DragSourceContext_dragMouseMoved:
+      dragctx_dispatch_motion(o,a0); return 0;
+    case AWT_DragSourceContext_getTransferable: return dragctx_of(o)->transferable;
+    case AWT_DragSourceContext_updateCurrentCursor: return 0;
+
+    case AWT_DragSourceEvent_init: {
+      awt_drag_event *e=dragevt_of(o); memset(e,0,sizeof(*e));
+      e->context=a0; jc_evt_init(o,a0); return 0;
+    }
+    case AWT_DragSourceEvent_init_2: {
+      awt_drag_event *e=dragevt_of(o); memset(e,0,sizeof(*e));
+      e->context=a0; e->location=new_point((int32_t)a1,(int32_t)a2); jc_evt_init(o,a0); return 0;
+    }
+    case AWT_DragSourceDragEvent_init:
+    case AWT_DragSourceDragEvent_init_2: {
+      awt_drag_event *e=dragevt_of(o); memset(e,0,sizeof(*e));
+      e->context=a0; e->dropAction=(int32_t)a1; e->targetActions=(int32_t)a2;
+      e->gestureModifiers=(int32_t)a3; e->userAction=(int32_t)a1;
+      if(op==AWT_DragSourceDragEvent_init_2) e->location=new_point((int32_t)a4,(int32_t)a5);
+      jc_evt_init(o,a0); return 0;
+    }
+    case AWT_DragSourceEvent_getDragSourceContext: return dragevt_of(o)->context;
+    case AWT_DragSourceEvent_getLocation: return dragevt_of(o)->location;
+    case AWT_DragSourceEvent_getX: { awt_drag_event *e=dragevt_of(o); return e->location?point_x(e->location):0; }
+    case AWT_DragSourceEvent_getY: { awt_drag_event *e=dragevt_of(o); return e->location?point_y(e->location):0; }
+    case AWT_DragSourceDragEvent_getTargetActions: return dragevt_of(o)->targetActions;
+    case AWT_DragSourceDragEvent_getGestureModifiers: return dragevt_of(o)->gestureModifiers;
+    case AWT_DragSourceDragEvent_getGestureModifiersEx: return dragevt_of(o)->gestureModifiers;
+    case AWT_DragSourceDragEvent_getUserAction: return dragevt_of(o)->userAction;
+    case AWT_DragSourceDragEvent_getDropAction: return dragevt_of(o)->dropAction;
+    case AWT_DragSourceDropEvent_init:
+    case AWT_DragSourceDropEvent_init_2:
+    case AWT_DragSourceDropEvent_init_3: {
+      awt_drag_event *e=dragevt_of(o); memset(e,0,sizeof(*e));
+      e->context=a0; e->success=1;
+      if(op==AWT_DragSourceDropEvent_init){
+        e->dropAction=(int32_t)a1; e->success=(int32_t)a2;
+      } else if(op==AWT_DragSourceDropEvent_init_2){
+        e->dropAction=(int32_t)a1; e->success=(int32_t)a2; e->location=new_point((int32_t)a3,(int32_t)a4);
+      }
+      jc_evt_init(o,a0); return 0;
+    }
+    case AWT_DragSourceDropEvent_getDropSuccess: return dragevt_of(o)->success;
+    case AWT_DragSourceDropEvent_getDropAction: return dragevt_of(o)->dropAction;
+
+    case AWT_DropTarget_init:
+    case AWT_DropTarget_init_2:
+    case AWT_DropTarget_init_3:
+    case AWT_DropTarget_init_4:
+    case AWT_DropTarget_init_5: {
+      if(is_headless()){throw_headless();return 0;}
+      if(op==AWT_DropTarget_init) dnd_dt_init(o,a0,(int32_t)a1,a2,(int32_t)a3,a4);
+      else if(op==AWT_DropTarget_init_2) dnd_dt_init(o,a0,(int32_t)a1,a2,(int32_t)a3,0);
+      else if(op==AWT_DropTarget_init_3) dnd_dt_init(o,0,0,0,0,0);
+      else if(op==AWT_DropTarget_init_4) dnd_dt_init(o,a0,3,a1,1,0);
+      else dnd_dt_init(o,a0,(int32_t)a1,a2,1,0);
+      return 0;
+    }
+    case AWT_DropTarget_setComponent: {
+      if(a0) dnd_bind_target(o,a0);
+      else {
+        awt_drop_target *dt=droptarget_of(o);
+        if(dt->component){awt_comp *oc=comp_of(dt->component);if(oc->dropTarget==o)oc->dropTarget=0;}
+        dt->component=0;
+      }
+      return 0;
+    }
+    case AWT_DropTarget_getComponent: return droptarget_of(o)->component;
+    case AWT_DropTarget_setDefaultActions: droptarget_of(o)->defaultActions=(int32_t)a0; return 0;
+    case AWT_DropTarget_getDefaultActions: return droptarget_of(o)->defaultActions;
+    case AWT_DropTarget_setActive: dnd_target_set_active(o,a0?1:0); return 0;
+    case AWT_DropTarget_isActive: return droptarget_of(o)->active;
+    case AWT_DropTarget_addDropTargetListener: {
+      awt_drop_target *dt=droptarget_of(o);
+      if(dt->listener&&dt->listener!=a0){throw_cls("java/util/TooManyListenersException","Too many listeners");return 0;}
+      dt->listener=a0; return 0;
+    }
+    case AWT_DropTarget_removeDropTargetListener:
+      if(droptarget_of(o)->listener==a0)droptarget_of(o)->listener=0; return 0;
+    case AWT_DropTarget_dragEnter:
+      droptarget_dispatch(o,"dragEnter","(Ljava/awt/dnd/DropTargetDragEvent;)V",a0); return 0;
+    case AWT_DropTarget_dragOver:
+      droptarget_dispatch(o,"dragOver","(Ljava/awt/dnd/DropTargetDragEvent;)V",a0); return 0;
+    case AWT_DropTarget_dropActionChanged:
+      droptarget_dispatch(o,"dropActionChanged","(Ljava/awt/dnd/DropTargetDragEvent;)V",a0); return 0;
+    case AWT_DropTarget_dragExit:
+      droptarget_dispatch(o,"dragExit","(Ljava/awt/dnd/DropTargetEvent;)V",a0); return 0;
+    case AWT_DropTarget_drop: {
+      awt_drop_event *ev=a0?dropevt_of(a0):NULL;
+      awt_drop_ctx *c=(ev&&ev->context)?dropctx_of(ev->context):NULL;
+      int32_t started=0;
+      if(c&&!c->inDrop){c->inDrop=1;started=1;}
+      droptarget_dispatch(o,"drop","(Ljava/awt/dnd/DropTargetDropEvent;)V",a0);
+      if(c&&started)c->inDrop=0;
+      return 0;
+    }
+    case AWT_DropTarget_getFlavorMap: {
+      awt_drop_target *dt=droptarget_of(o); if(!dt->flavorMap)dt->flavorMap=fmap_default(); return dt->flavorMap;
+    }
+    case AWT_DropTarget_setFlavorMap: droptarget_of(o)->flavorMap=a0; return 0;
+    case AWT_DropTarget_addNotify: dnd_target_set_active(o,1); return 0;
+    case AWT_DropTarget_removeNotify: dnd_target_set_active(o,0); return 0;
+    case AWT_DropTarget_getDropTargetContext:
+    case AWT_DropTarget_createDropTargetContext: return dnd_drop_context(o);
+
+    case AWT_DropTargetContext_getDropTarget: return dropctx_of(o)->target;
+    case AWT_DropTargetContext_getComponent: {
+      int64_t t=dropctx_of(o)->target; return t?droptarget_of(t)->component:0;
+    }
+    case AWT_DropTargetContext_setTargetActions: dropctx_of(o)->targetActions=(int32_t)a0; return 0;
+    case AWT_DropTargetContext_getTargetActions: return dropctx_of(o)->targetActions;
+    case AWT_DropTargetContext_dropComplete: {
+      awt_drop_ctx *c=dropctx_of(o);
+      if(!c->inDrop){throw_cls("java/awt/dnd/InvalidDnDOperationException","invalid drop operation");return 0;}
+      c->dropComplete=a0?1:0; return 0;
+    }
+    case AWT_DropTargetContext_acceptDrag: {
+      awt_drop_ctx *c=dropctx_of(o); c->accepted=1; c->targetActions=(int32_t)a0; c->dropAction=(int32_t)a0; return 0;
+    }
+    case AWT_DropTargetContext_rejectDrag:
+      dropctx_of(o)->accepted=0; dropctx_of(o)->targetActions=0; return 0;
+    case AWT_DropTargetContext_acceptDrop: {
+      awt_drop_ctx *c=dropctx_of(o); c->accepted=1; c->dropAccepted=1; c->dropAction=(int32_t)a0; c->targetActions=(int32_t)a0; return 0;
+    }
+    case AWT_DropTargetContext_rejectDrop:
+      dropctx_of(o)->dropAccepted=0; dropctx_of(o)->accepted=0; return 0;
+    case AWT_DropTargetContext_getCurrentDataFlavors:
+      return transferable_flavors(dropctx_of(o)->transferable);
+    case AWT_DropTargetContext_getCurrentDataFlavorsAsList:
+      return dnd_flavors_list(dropctx_of(o)->transferable);
+    case AWT_DropTargetContext_isDataFlavorSupported:
+      return transferable_supports(dropctx_of(o)->transferable,a0);
+    case AWT_DropTargetContext_getTransferable: {
+      awt_drop_ctx *c=dropctx_of(o);
+      if(!c->transferable){throw_cls("java/awt/dnd/InvalidDnDOperationException","no transferable");return 0;}
+      return c->transferable;
+    }
+    case AWT_DropTargetContext_createTransferableProxy: return a0;
+
+    case AWT_DropTargetEvent_init: {
+      awt_drop_event *e=dropevt_of(o); memset(e,0,sizeof(*e));
+      e->context=a0; jc_evt_init(o,a0); return 0;
+    }
+    case AWT_DropTargetEvent_getDropTargetContext: return dropevt_of(o)->context;
+    case AWT_DropTargetDragEvent_init:
+    case AWT_DropTargetDropEvent_init:
+    case AWT_DropTargetDropEvent_init_2: {
+      awt_drop_event *e=dropevt_of(o); memset(e,0,sizeof(*e));
+      e->context=a0; e->location=a1; e->sourceActions=(int32_t)a2; e->dropAction=(int32_t)a3;
+      e->accepted=1; e->isLocal=1;
+      if(op==AWT_DropTargetDropEvent_init_2) e->isLocal=a4?1:0;
+      jc_evt_init(o,a0);
+      if(a0){
+        awt_drop_ctx *c=dropctx_of(a0);
+        c->location=a1; c->sourceActions=(int32_t)a2; c->dropAction=(int32_t)a3;
+        if(op!=AWT_DropTargetDragEvent_init) c->isLocal=e->isLocal;
+      }
+      return 0;
+    }
+    case AWT_DropTargetDragEvent_getLocation:
+    case AWT_DropTargetDropEvent_getLocation: return dropevt_of(o)->location;
+    case AWT_DropTargetDragEvent_getCurrentDataFlavors:
+    case AWT_DropTargetDropEvent_getCurrentDataFlavors: {
+      awt_drop_event *e=dropevt_of(o);
+      return e->context?transferable_flavors(dropctx_of(e->context)->transferable):new_array_ref("[Ljava/awt/datatransfer/DataFlavor;",0);
+    }
+    case AWT_DropTargetDragEvent_getCurrentDataFlavorsAsList:
+    case AWT_DropTargetDropEvent_getCurrentDataFlavorsAsList: {
+      awt_drop_event *e=dropevt_of(o);
+      return e->context?dnd_flavors_list(dropctx_of(e->context)->transferable):new_list();
+    }
+    case AWT_DropTargetDragEvent_isDataFlavorSupported:
+    case AWT_DropTargetDropEvent_isDataFlavorSupported: {
+      awt_drop_event *e=dropevt_of(o);
+      return e->context?transferable_supports(dropctx_of(e->context)->transferable,a0):0;
+    }
+    case AWT_DropTargetDragEvent_getSourceActions:
+    case AWT_DropTargetDropEvent_getSourceActions: return dropevt_of(o)->sourceActions;
+    case AWT_DropTargetDragEvent_getDropAction:
+    case AWT_DropTargetDropEvent_getDropAction: return dropevt_of(o)->dropAction;
+    case AWT_DropTargetDragEvent_getTransferable:
+    case AWT_DropTargetDropEvent_getTransferable: {
+      awt_drop_event *e=dropevt_of(o);
+      if(!e->context)return 0;
+      awt_drop_ctx *c=dropctx_of(e->context);
+      if(!c->transferable){throw_cls("java/awt/dnd/InvalidDnDOperationException","no transferable");return 0;}
+      return c->transferable;
+    }
+    case AWT_DropTargetDragEvent_acceptDrag: {
+      awt_drop_event *e=dropevt_of(o); e->accepted=1; e->dropAction=(int32_t)a0;
+      if(e->context){awt_drop_ctx *c=dropctx_of(e->context);c->accepted=1;c->targetActions=(int32_t)a0;c->dropAction=(int32_t)a0;}
+      return 0;
+    }
+    case AWT_DropTargetDragEvent_rejectDrag: {
+      awt_drop_event *e=dropevt_of(o); e->accepted=0;
+      if(e->context)dropctx_of(e->context)->accepted=0;
+      return 0;
+    }
+    case AWT_DropTargetDropEvent_acceptDrop: {
+      awt_drop_event *e=dropevt_of(o); e->dropAccepted=1; e->accepted=1; e->dropAction=(int32_t)a0;
+      if(e->context){awt_drop_ctx *c=dropctx_of(e->context);c->accepted=1;c->dropAccepted=1;c->dropAction=(int32_t)a0;c->targetActions=(int32_t)a0;}
+      return 0;
+    }
+    case AWT_DropTargetDropEvent_rejectDrop: {
+      awt_drop_event *e=dropevt_of(o); e->dropAccepted=0; e->accepted=0;
+      if(e->context){awt_drop_ctx *c=dropctx_of(e->context);c->dropAccepted=0;c->accepted=0;}
+      return 0;
+    }
+    case AWT_DropTargetDropEvent_dropComplete: {
+      awt_drop_event *e=dropevt_of(o); e->dropComplete=a0?1:0;
+      if(e->context){
+        awt_drop_ctx *c=dropctx_of(e->context);
+        if(!c->inDrop){throw_cls("java/awt/dnd/InvalidDnDOperationException","invalid drop operation");return 0;}
+        c->dropComplete=a0?1:0;
+      }
+      return 0;
+    }
+    case AWT_DropTargetDropEvent_isLocalTransfer: return dropevt_of(o)->isLocal;
     /* ---------------- Printing */
     case AWT_Paper_init_init: {
       double *p=(double*)state8(o,48);
@@ -3907,13 +5118,13 @@ int64_t jc_awt_static_obj(int32_t idx) {
     o = new_obj("java/awt/datatransfer/DataFlavor");
     awt_flavor *f = (awt_flavor *)state8(o, sizeof(*f));
     f->mime = S("application/x-java-serialized-object; class=java.lang.String");
-    f->human = S("String");
+    f->human = S("Unicode String");
     f->repCls = (int64_t)(intptr_t)jc_class_for_name("java/lang/String");
   } else if (idx == 14) {
     o = new_obj("java/awt/datatransfer/DataFlavor");
     awt_flavor *f = (awt_flavor *)state8(o, sizeof(*f));
     f->mime = S("text/plain; class=java.io.InputStream; charset=unicode");
-    f->human = S("plain text");
+    f->human = S("Plain Text");
     f->repCls = (int64_t)(intptr_t)jc_class_for_name("java/io/InputStream");
   } else if (idx == 15) {
     o = new_obj("java/awt/datatransfer/DataFlavor");
@@ -3925,7 +5136,7 @@ int64_t jc_awt_static_obj(int32_t idx) {
     o = new_obj("java/awt/datatransfer/DataFlavor");
     awt_flavor *f = (awt_flavor *)state8(o, sizeof(*f));
     f->mime = S("application/x-java-file-list; class=java.util.List");
-    f->human = S("File List");
+    f->human = S("application/x-java-file-list");
     f->repCls = (int64_t)(intptr_t)jc_class_for_name("java/util/List");
   } else if (idx == 17) {
     return awt_static_cache[idx] = S("application/x-java-jvm-local-objectref");
@@ -3941,6 +5152,14 @@ int64_t jc_awt_static_obj(int32_t idx) {
       "Quality", "Speed", "Default", "Bilinear", "Nearest Neighbor", "Bicubic"
     };
     o = S(vals[idx - 26]);
+  } else if (idx == 38 || idx == 39 || idx == 40) {
+    const char *doc = idx == 38 ? "selection" : idx == 39 ? "fragment" : "all";
+    char mime[128];
+    snprintf(mime, sizeof mime, "text/html; document=%s; class=java.lang.String; charset=Unicode", doc);
+    o = mk_flavor(mime, "text/html", "java/lang/String");
+  } else if (idx >= 41 && idx <= 46) {
+    o = new_obj("java/awt/Cursor");
+    if (o) *(int32_t *)((char *)(intptr_t)o + 8) = 0;
   }
   awt_static_cache[idx] = o;
   return o;
@@ -3950,7 +5169,7 @@ int64_t jc_awt_static_str(int32_t idx) {
     "North", "South", "East", "West", "Center",
     "Before first line", "After last line", "Before line begins", "After line ends",
     "Dialog", "DialogInput", "SansSerif", "Serif", "Monospaced",
-    "application/x-java-serialized-object"
+    "application/x-java-serialized-object", "application/x-java-remote-object"
   };
   if (idx < 0 || idx >= (int32_t)(sizeof(strs) / sizeof(strs[0]))) return S("");
   return S(strs[idx]);
@@ -3974,6 +5193,26 @@ int64_t jc_awt_pg_get_printer_job(int64_t o) {
   return gfx_of(o)->printerJob;
 }
 
+
+/* Builtin interface method wrappers for java.datatransfer / java.awt.dnd. */
+int64_t jc_awt_iface_StringSelection_getTransferDataFlavors(int64_t o) { return jc_awt_l(o, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, AWT_StringSelection_getTransferDataFlavors); }
+int64_t jc_awt_iface_StringSelection_isDataFlavorSupported(int64_t o, int64_t a0) { return jc_awt_i(o, a0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, AWT_StringSelection_isDataFlavorSupported); }
+int64_t jc_awt_iface_StringSelection_getTransferData(int64_t o, int64_t a0) { return jc_awt_l(o, a0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, AWT_StringSelection_getTransferData); }
+int64_t jc_awt_iface_SystemFlavorMap_getNativesForFlavors(int64_t o, int64_t a0) { return jc_awt_l(o, a0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, AWT_SystemFlavorMap_getNativesForFlavors); }
+int64_t jc_awt_iface_SystemFlavorMap_getFlavorsForNatives(int64_t o, int64_t a0) { return jc_awt_l(o, a0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, AWT_SystemFlavorMap_getFlavorsForNatives); }
+int64_t jc_awt_iface_SystemFlavorMap_getNativesForFlavor(int64_t o, int64_t a0) { return jc_awt_l(o, a0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, AWT_SystemFlavorMap_getNativesForFlavor); }
+int64_t jc_awt_iface_SystemFlavorMap_getFlavorsForNative(int64_t o, int64_t a0) { return jc_awt_l(o, a0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, AWT_SystemFlavorMap_getFlavorsForNative); }
+void jc_awt_iface_DragSourceContext_dragEnter(int64_t o, int64_t a0) { jc_awt_v(o, a0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, AWT_DragSourceContext_dragEnter); }
+void jc_awt_iface_DragSourceContext_dragOver(int64_t o, int64_t a0) { jc_awt_v(o, a0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, AWT_DragSourceContext_dragOver); }
+void jc_awt_iface_DragSourceContext_dropActionChanged(int64_t o, int64_t a0) { jc_awt_v(o, a0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, AWT_DragSourceContext_dropActionChanged); }
+void jc_awt_iface_DragSourceContext_dragExit(int64_t o, int64_t a0) { jc_awt_v(o, a0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, AWT_DragSourceContext_dragExit); }
+void jc_awt_iface_DragSourceContext_dragDropEnd(int64_t o, int64_t a0) { jc_awt_v(o, a0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, AWT_DragSourceContext_dragDropEnd); }
+void jc_awt_iface_DragSourceContext_dragMouseMoved(int64_t o, int64_t a0) { jc_awt_v(o, a0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, AWT_DragSourceContext_dragMouseMoved); }
+void jc_awt_iface_DropTarget_dragEnter(int64_t o, int64_t a0) { jc_awt_v(o, a0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, AWT_DropTarget_dragEnter); }
+void jc_awt_iface_DropTarget_dragOver(int64_t o, int64_t a0) { jc_awt_v(o, a0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, AWT_DropTarget_dragOver); }
+void jc_awt_iface_DropTarget_dropActionChanged(int64_t o, int64_t a0) { jc_awt_v(o, a0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, AWT_DropTarget_dropActionChanged); }
+void jc_awt_iface_DropTarget_dragExit(int64_t o, int64_t a0) { jc_awt_v(o, a0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, AWT_DropTarget_dragExit); }
+void jc_awt_iface_DropTarget_drop(int64_t o, int64_t a0) { jc_awt_v(o, a0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, AWT_DropTarget_drop); }
 int64_t jc_awt_obj_to_string(int64_t o) {
   if (!o) return 0;
   jc_class *k = jc_class_of(o);
@@ -4001,9 +5240,7 @@ int64_t jc_awt_obj_to_string(int64_t o) {
     return S(b);
   }
   if (strcmp(n, "java/awt/datatransfer/DataFlavor") == 0) {
-    awt_flavor *f=(awt_flavor*)state8(o,sizeof(*f));
-    char *m=U(f->mime?f->mime:S("")), *h=U(f->human?f->human:S(""));
-    char b[512]; snprintf(b,sizeof b,"%s (%s)",m,h); return S(b);
+    return S(flavor_to_string(o));
   }
   if (strcmp(n, "java/awt/print/Paper") == 0) {
     double *p=(double*)state8(o,48); char b[160];

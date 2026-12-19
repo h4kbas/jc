@@ -1852,6 +1852,30 @@ static void hs_conn_task_cb(int64_t argp) {
   hs_conn_execute(a, 0);
 }
 
+static int hs_thread_create(pthread_t *t, void *(*fn)(void *), void *arg) {
+#ifndef JC_NO_GC
+  return GC_pthread_create(t, NULL, fn, arg);
+#else
+  return pthread_create(t, NULL, fn, arg);
+#endif
+}
+
+static void hs_thread_detach(pthread_t t) {
+#ifndef JC_NO_GC
+  GC_pthread_detach(t);
+#else
+  pthread_detach(t);
+#endif
+}
+
+static int hs_thread_join(pthread_t t, void **ret) {
+#ifndef JC_NO_GC
+  return GC_pthread_join(t, ret);
+#else
+  return pthread_join(t, ret);
+#endif
+}
+
 static void *hs_conn_thread(void *arg) {
   hs_conn_execute((hs_conn_arg *)arg, 1);
   return NULL;
@@ -1910,8 +1934,8 @@ static void *hs_accept_thread(void *arg) {
       continue;
     }
     pthread_t t;
-    if (pthread_create(&t, NULL, hs_conn_thread, a) == 0) {
-      pthread_detach(t);
+    if (hs_thread_create(&t, hs_conn_thread, a) == 0) {
+      hs_thread_detach(t);
     } else {
       pthread_mutex_lock(&s->mu);
       if (s->active > 0) s->active--;
@@ -1930,7 +1954,7 @@ void jc_hs_HttpServer_start(int64_t o) {
   if (s->serverSocket == 0) hs_throw("java/lang/IllegalStateException", "server not bound");
   s->started = 1;
   s->stopped = 0;
-  if (pthread_create(&s->acceptThread, NULL, hs_accept_thread, s) == 0) {
+  if (hs_thread_create(&s->acceptThread, hs_accept_thread, s) == 0) {
     s->acceptStarted = 1;
   } else {
     s->started = 0;
@@ -1951,7 +1975,7 @@ void jc_hs_HttpServer_stop(int64_t o, int32_t delay) {
      listening socket. Closing the fd first races with poll() on macOS and can
      leave the accept thread spinning on a closed descriptor, hanging stop(). */
   if (s->acceptStarted) {
-    pthread_join(s->acceptThread, NULL);
+    hs_thread_join(s->acceptThread, NULL);
     s->acceptStarted = 0;
   }
   if (s->serverSocket != 0) jc_serversocket_close(s->serverSocket);

@@ -24,7 +24,7 @@ Coverage: 69 modules — 12 native, 15 partial, 29 missing, 13 meta.
 | --- | --- | --- | --- | --- |
 | `java.base` | [x] native | `testdata/modules/java.base/Main.java` | TestModuleParity, TestCorpus, TestModuleSystem, TestCompatSurface | Core language, I/O, collections, concurrency, networking, crypto, XML dispatch; broad native subset. |
 | `java.compiler` | [x] native | `testdata/modules/java.compiler/Main.java` | TestModuleParity, TestCorpus | Host-backed javax.tools compiler, file manager, diagnostics and annotation processing. |
-| `java.datatransfer` | [ ] partial | `testdata/modules/java.datatransfer/Main.java` | TestModuleParity | Clipboard data flavors/transferables; no native AWT clipboard. |
+| `java.datatransfer` | [ ] partial | `testdata/modules/java.datatransfer/Main.java` | TestModuleParity, TestClipboardDragAndDrop | DataFlavor/Transferable/StringSelection, clipboard flavor listeners, FlavorMap and portable AWT drag-and-drop. |
 | `java.desktop` | [ ] partial | `testdata/modules/java.desktop/Main.java` | TestModuleParity, TestCorpus | Beans, accessibility and desktop APIs; AWT/Swing/JavaFX are not native. |
 | `java.instrument` | [ ] partial | `testdata/modules/java.instrument/Main.java` | TestModuleParity, TestInstrumentationAgentTransform | Instrumentation API, `-javaagent` startup agents and runtime dynamic-class transformers; compiled AOT classes are not retransformed. |
 | `java.logging` | [x] native | `testdata/modules/java.logging/Main.java` | TestModuleParity, TestCorpus | Logger hierarchy, handlers, formatters and LogManager. |

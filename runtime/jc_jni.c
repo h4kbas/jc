@@ -37,8 +37,10 @@ void jc_register_jni(const jc_jni_class *classes, int32_t count) {
 }
 
 static const jc_jni_class *jni_class_info(jc_class *k) {
+  jc_class *canon = jc_class_canonical(k);
   for (int32_t i = 0; i < g_jni_count; i++) {
-    if (g_jni_classes[i].cls == k) return &g_jni_classes[i];
+    if (g_jni_classes[i].cls == k || g_jni_classes[i].cls == canon)
+      return &g_jni_classes[i];
   }
   return NULL;
 }
@@ -715,7 +717,10 @@ static int64_t jni_field_slot(jobject obj_ref, jclass cls, jfieldID fid, int wan
   int64_t *slot = NULL;
   if (want_static) {
     if (f->addr == 0) return 0;
-    slot = (int64_t *)(intptr_t)f->addr;
+    jc_class *fc = (jc_class *)jni_unwrap(cls);
+    if (fc == NULL) fc = f->cls;
+    slot = jc_static_slot_ptr(fc, (void *)(intptr_t)f->addr);
+    if (slot == NULL) return 0;
   } else {
     jobject obj = (jobject)jni_unwrap(obj_ref);
     if (obj == NULL) return 0;
@@ -732,7 +737,10 @@ static void jni_field_store(jobject obj_ref, jclass cls, jfieldID fid, int want_
   int64_t *slot = NULL;
   if (want_static) {
     if (f->addr == 0) return;
-    slot = (int64_t *)(intptr_t)f->addr;
+    jc_class *fc = (jc_class *)jni_unwrap(cls);
+    if (fc == NULL) fc = f->cls;
+    slot = jc_static_slot_ptr(fc, (void *)(intptr_t)f->addr);
+    if (slot == NULL) return;
   } else {
     jobject obj = (jobject)jni_unwrap(obj_ref);
     if (obj == NULL) return;
@@ -1226,11 +1234,16 @@ static void jni_mangle_descriptor_params(const char *desc, char *out, size_t cap
   }
 }
 
+static int jni_same_class(jc_class *a, jc_class *b) {
+  if (a == b) return 1;
+  return a != NULL && b != NULL && jc_class_canonical(a) == jc_class_canonical(b);
+}
+
 static void *jni_registered_lookup(jc_class *cls, const char *name, const char *desc) {
   pthread_mutex_lock(&g_jni_lib_lock);
   void *fn = NULL;
   for (jni_registered_native *r = g_jni_registered; r != NULL; r = r->next) {
-    if (r->cls == cls && strcmp(r->name, name) == 0 && strcmp(r->desc, desc) == 0) {
+    if (jni_same_class(r->cls, cls) && strcmp(r->name, name) == 0 && strcmp(r->desc, desc) == 0) {
       fn = r->fn;
       break;
     }
@@ -3150,7 +3163,7 @@ static jint JNICALL jni_RegisterNatives(JNIEnv *env, jclass clazz, const JNINati
     const JNINativeMethod *m = &methods[i];
     jni_registered_native *found = NULL;
     for (jni_registered_native *r = g_jni_registered; r != NULL; r = r->next) {
-      if (r->cls == k && strcmp(r->name, m->name) == 0 &&
+      if (jni_same_class(r->cls, k) && strcmp(r->name, m->name) == 0 &&
           strcmp(r->desc, m->signature) == 0) {
         found = r;
         break;
@@ -3159,8 +3172,9 @@ static jint JNICALL jni_RegisterNatives(JNIEnv *env, jclass clazz, const JNINati
     if (found != NULL) {
       found->fn = m->fnPtr;
     } else {
-      found = (jni_registered_native *)calloc(1, sizeof *found);
+      found = (jni_registered_native *)GC_MALLOC(sizeof *found);
       if (found == NULL) continue;
+      memset(found, 0, sizeof *found);
       found->cls = k;
       found->name = jni_strdup(m->name);
       found->desc = jni_strdup(m->signature);
@@ -3179,12 +3193,12 @@ static jint JNICALL jni_UnregisterNatives(JNIEnv *env, jclass clazz) {
   if (k == NULL) return JC_JNI_ERR;
   pthread_mutex_lock(&g_jni_lib_lock);
   for (jni_registered_native **pp = &g_jni_registered; *pp != NULL;) {
-    if ((*pp)->cls == k) {
+    if (jni_same_class((*pp)->cls, k)) {
       jni_registered_native *dead = *pp;
       *pp = dead->next;
       free(dead->name);
       free(dead->desc);
-      free(dead);
+      GC_FREE(dead);
     } else {
       pp = &(*pp)->next;
     }

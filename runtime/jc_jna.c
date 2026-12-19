@@ -1065,6 +1065,24 @@ int64_t jc_jna_pointer_get_array_d(int64_t self, int64_t off, int32_t len) {
 
 /* ----------------------------------------------------------------- Memory */
 
+typedef struct jna_memory_owner {
+  void *ptr;
+} jna_memory_owner;
+
+static void jna_memory_owner_finalize(void *obj, void *cd) {
+  (void)cd;
+  jna_memory_owner *o = (jna_memory_owner *)obj;
+  if (o != NULL && o->ptr != NULL) {
+    free(o->ptr);
+    o->ptr = NULL;
+  }
+}
+
+static jna_memory_owner *jna_memory_owner_of(int64_t self) {
+  if (self == 0) return NULL;
+  return *(jna_memory_owner **)((char *)(intptr_t)self + 24);
+}
+
 void jc_jna_memory_init(int64_t self, int64_t size) {
   if (self == 0) jc_throw_null();
   if (size <= 0) {
@@ -1078,6 +1096,14 @@ void jc_jna_memory_init(int64_t self, int64_t size) {
     jc_throw_class(jc_class_for_name("java/lang/OutOfMemoryError"), "Native memory");
     return;
   }
+  jna_memory_owner *owner = (jna_memory_owner *)GC_MALLOC(sizeof *owner);
+  if (owner != NULL) {
+    owner->ptr = mem;
+#ifndef JC_NO_GC
+    GC_register_finalizer_no_order(owner, jna_memory_owner_finalize, NULL, NULL, NULL);
+#endif
+  }
+  *(jna_memory_owner **)((char *)(intptr_t)self + 24) = owner;
   *(int64_t *)((char *)(intptr_t)self + 8) = (int64_t)(intptr_t)mem;
   *(int64_t *)((char *)(intptr_t)self + 16) = size;
 }
@@ -1094,6 +1120,8 @@ void jc_jna_memory_close(int64_t self) {
   if (p != 0 && *(int64_t *)((char *)(intptr_t)self + 16) > 0) {
     free((void *)p);
   }
+  jna_memory_owner *owner = jna_memory_owner_of(self);
+  if (owner != NULL) owner->ptr = NULL;
   *(int64_t *)((char *)(intptr_t)self + 8) = 0;
   *(int64_t *)((char *)(intptr_t)self + 16) = 0;
 }

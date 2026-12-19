@@ -121,11 +121,35 @@ public class FfmTest {
                 FunctionDescriptor cbDesc = FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.JAVA_INT, ValueLayout.JAVA_INT);
                 MemorySegment stub = linker.upcallStub(cbH, cbDesc, arena);
+                System.gc();
+                System.runFinalization();
+                System.gc();
                 FunctionDescriptor applyDesc = FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT);
                 MethodHandle apply = linker.downcallHandle(
                     lib.find("apply").orElseThrow(), applyDesc);
                 System.out.println("upcall=" + (int) apply.invokeExact(stub, 6, 7));
+                System.gc();
+                System.runFinalization();
+                System.out.println("upcallAfterGC=" + (int) apply.invokeExact(stub, 4, 5));
+
+                SymbolLookup glib = SymbolLookup.libraryLookup(libPath, Arena.global());
+                MethodHandle apply2 = linker.downcallHandle(
+                    glib.find("apply").orElseThrow(), applyDesc);
+                Arena tmp = Arena.ofConfined();
+                MemorySegment stub2 = linker.upcallStub(cbH, cbDesc, tmp);
+                System.gc();
+                System.runFinalization();
+                int before = (int) apply2.invokeExact(stub2, 2, 3);
+                tmp.close();
+                String after;
+                try {
+                    int z = (int) apply2.invokeExact(stub2, 2, 3);
+                    after = "ok:" + z;
+                } catch (Throwable t) {
+                    after = t.getClass().getSimpleName();
+                }
+                System.out.println("upcallClose=" + before + "," + after);
             } else {
                 System.out.println("upcall=skip");
             }
