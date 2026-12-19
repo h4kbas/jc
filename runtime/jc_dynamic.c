@@ -161,9 +161,50 @@ static int64_t g_lambda_class_seq;
 static int64_t g_hidden_class_seq;
 
 static JcDynClass *g_dyn;
+/* All defined dynamic classes (including per-loader ones) for tier profile
+   persistence. Stored as raw addresses in malloc memory so the registry does
+   not keep loader-owned metadata alive for GC. */
+static uintptr_t *g_dyn_profile_classes;
+static int32_t g_dyn_profile_count;
+static int32_t g_dyn_profile_cap;
 static pthread_mutex_t g_dyn_mu = PTHREAD_MUTEX_INITIALIZER;
 static DynVTableMeta *g_vmeta;
 static int32_t g_vmeta_count;
+
+static void dyn_profile_track_locked(JcDynClass *dc) {
+  if (dc == NULL) return;
+  if (g_dyn_profile_count == g_dyn_profile_cap) {
+    int32_t nc = g_dyn_profile_cap == 0 ? 16 : g_dyn_profile_cap * 2;
+    uintptr_t *na = (uintptr_t *)realloc(g_dyn_profile_classes,
+                                         sizeof(uintptr_t) * (size_t)nc);
+    if (na == NULL) return;
+    g_dyn_profile_classes = na;
+    g_dyn_profile_cap = nc;
+  }
+  g_dyn_profile_classes[g_dyn_profile_count++] = (uintptr_t)dc;
+}
+
+static void dyn_profile_untrack_locked(JcDynClass *dc) {
+  if (dc == NULL) return;
+  for (int32_t i = 0; i < g_dyn_profile_count; i++) {
+    if (g_dyn_profile_classes[i] == (uintptr_t)dc) {
+      g_dyn_profile_classes[i] = g_dyn_profile_classes[--g_dyn_profile_count];
+      return;
+    }
+  }
+}
+
+static void dyn_global_untrack_locked(JcDynClass *dc) {
+  JcDynClass **pp = &g_dyn;
+  while (*pp != NULL) {
+    if (*pp == dc) {
+      *pp = dc->next;
+      dc->next = NULL;
+      return;
+    }
+    pp = &(*pp)->next;
+  }
+}
 /* Slot table lives in non-scanned memory so dead loader classes do not become
    GC roots through their trampoline entries. Methods stay alive via their
    defining class metadata while the class is reachable. */
@@ -1332,12 +1373,13 @@ static jc_class *dyn_define_from_bytes_opts(int64_t loader, int64_t name, int64_
      reachable only through their loader-owned class metadata so the loader can
      be collected. */
   dc->published = 1;
+  pthread_mutex_lock(&g_dyn_mu);
   if (loader == 0 || dyn_loader_is_global(loader)) {
-    pthread_mutex_lock(&g_dyn_mu);
     dc->next = g_dyn;
     g_dyn = dc;
-    pthread_mutex_unlock(&g_dyn_mu);
   }
+  dyn_profile_track_locked(dc);
+  pthread_mutex_unlock(&g_dyn_mu);
   if (loader != 0) {
     jc_classloader_bind_dynamic(k, loader);
     if (!hidden) jc_classloader_record_dynamic(loader, k);
@@ -1926,8 +1968,9 @@ static void dyn_tier_atexit(void) {
     if (f != NULL) {
       fprintf(f, "# jc-tier profile v1\n");
       pthread_mutex_lock(&g_dyn_mu);
-      for (JcDynClass *d = g_dyn; d != NULL; d = d->next) {
-        if (d->cls == NULL || d->cls->name == NULL) continue;
+      for (int32_t di = 0; di < g_dyn_profile_count; di++) {
+        JcDynClass *d = (JcDynClass *)g_dyn_profile_classes[di];
+        if (d == NULL || d->cls == NULL || d->cls->name == NULL) continue;
         for (int32_t i = 0; i < d->method_count; i++) {
           JcDynMethod *m = &d->methods[i];
           if (m->code == NULL || m->site_prof == NULL) continue;
@@ -1980,7 +2023,10 @@ static jc_class *dyn_tier_pick_receiver(JcDynMethod *m, int32_t pc) {
     if (e->pc != pc || e->count <= best_count) continue;
     if (strcmp(e->cls, m->cls->name) != 0 || strcmp(e->name, m->name) != 0 ||
         strcmp(e->desc, m->desc) != 0) continue;
-    jc_class *k = jc_class_for_name(e->recv);
+    jc_class *k = NULL;
+    if (m->owner_info != NULL && m->owner_info->loader != 0)
+      k = jc_classloader_find_loaded_by_name(m->owner_info->loader, e->recv);
+    if (k == NULL) k = jc_class_for_name(e->recv);
     if (k != NULL) {
       best_cls = k;
       best_count = e->count;
@@ -4310,12 +4356,21 @@ void jc_dynamic_release_meta(jc_class_meta *meta) {
   if (d == NULL) return;
   pthread_mutex_lock(&g_dyn_mu);
   dyn_clear_info_slots(d);
+  dyn_global_untrack_locked(d);
+  dyn_profile_untrack_locked(d);
   meta->dyn_info = NULL;
   pthread_mutex_unlock(&g_dyn_mu);
 }
 
 void jc_dynamic_unregister_loader(int64_t loader) {
   pthread_mutex_lock(&g_dyn_mu);
+  for (int32_t i = g_dyn_profile_count - 1; i >= 0; i--) {
+    JcDynClass *d = (JcDynClass *)g_dyn_profile_classes[i];
+    if (d == NULL || d->loader != loader) continue;
+    dyn_clear_info_slots(d);
+    dyn_global_untrack_locked(d);
+    g_dyn_profile_classes[i] = g_dyn_profile_classes[--g_dyn_profile_count];
+  }
   JcDynClass **pp = &g_dyn;
   while (*pp != NULL) {
     JcDynClass *d = *pp;
