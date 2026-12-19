@@ -901,6 +901,12 @@ static int64_t jc_p_start_state(jc_pb_state *pb, int override_in, int override_o
   if (pb == NULL || pb->command == 0) jc_p_throw_npe("command is null");
   int32_t argc = jc_p_list_size(pb->command);
   if (argc <= 0) jc_p_throw_iob("Index 0 out of bounds for length 0");
+  if (jc_system_getSecurityManager() != 0) {
+    int64_t first = jc_p_list_get(pb->command, 0);
+    char *cmd = jc_p_cstr(first);
+    jc_security_check_exec(cmd);
+    free(cmd);
+  }
   char **argv = (char **)malloc(sizeof(char *) * (size_t)(argc + 1));
   for (int32_t i = 0; i < argc; i++) {
     int64_t s = jc_p_list_get(pb->command, i);

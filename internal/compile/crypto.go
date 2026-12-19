@@ -517,6 +517,10 @@ func init() {
 	static("java/security/Security", "getProperty", "(Ljava/lang/String;)Ljava/lang/String;", "jc_security_getProperty", "i64", "i64")
 	static("java/security/Security", "setProperty", "(Ljava/lang/String;Ljava/lang/String;)V", "jc_security_setProperty", "void", "i64", "i64")
 	static("java/security/Security", "addProvider", "(Ljava/security/Provider;)I", "jc_security_addProvider", "i32", "i64")
+	static("java/security/Security", "insertProviderAt", "(Ljava/security/Provider;I)I", "jc_security_insertProviderAt", "i32", "i64", "i32")
+	static("java/security/Security", "removeProvider", "(Ljava/lang/String;)V", "jc_security_removeProvider", "void", "i64")
+	add("java/security/Provider", "<init>", "(Ljava/lang/String;DLjava/lang/String;)V", &Intrinsic{Sym: "jc_provider_init_obj", Ret: "void", Params: []string{"i64", "i64", "i64", "i64"}, Instance: true, Requires: cryptoReq})
+	add("java/security/Provider", "<init>", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", &Intrinsic{Sym: "jc_provider_init_obj_str", Ret: "void", Params: []string{"i64", "i64", "i64", "i64"}, Instance: true, Requires: cryptoReq})
 	inst("java/security/Provider", "getName", "()Ljava/lang/String;", "jc_provider_getName", "i64")
 	inst("java/security/Provider", "getInfo", "()Ljava/lang/String;", "jc_provider_getInfo", "i64")
 	inst("java/security/Provider", "getVersion", "()D", "jc_provider_getVersionD", "i64")
@@ -526,6 +530,10 @@ func init() {
 	inst("java/security/Provider", "hashCode", "()I", "jc_provider_hashCode", "i32")
 	inst("java/security/Provider", "getService", "(Ljava/lang/String;Ljava/lang/String;)Ljava/security/Provider$Service;", "jc_provider_getService", "i64", "i64", "i64")
 	inst("java/security/Provider", "getProperty", "(Ljava/lang/String;)Ljava/lang/String;", "jc_provider_getProperty", "i64", "i64")
+	inst("java/security/Provider", "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", "jc_provider_put", "i64", "i64", "i64")
+	inst("java/security/Provider", "get", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_provider_getPropObj", "i64", "i64")
+	inst("java/security/Provider", "remove", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_provider_removeProp", "i64", "i64")
+	inst("java/security/Provider", "clear", "()V", "jc_provider_clear", "void")
 	inst("java/security/Provider", "isRegistered", "()Z", "jc_provider_isRegistered", "i32")
 	inst("java/security/Provider", "getServices", "()Ljava/util/Set;", "jc_provider_getServices", "i64")
 	inst("java/security/Provider$Service", "getType", "()Ljava/lang/String;", "jc_provider_service_getType", "i64")
@@ -689,6 +697,15 @@ func declareCryptoRuntime(m *llvm.Module) {
 		{"jc_security_getProperty", "i64", []string{"i64"}},
 		{"jc_security_setProperty", "void", []string{"i64", "i64"}},
 		{"jc_security_addProvider", "i32", []string{"i64"}},
+		{"jc_security_insertProviderAt", "i32", []string{"i64", "i32"}},
+		{"jc_security_removeProvider", "void", []string{"i64"}},
+		{"jc_security_validate_provider", "i64", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_provider_init_obj", "void", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_provider_init_obj_str", "void", []string{"i64", "i64", "i64", "i64"}},
+		{"jc_provider_put", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_provider_getPropObj", "i64", []string{"i64", "i64"}},
+		{"jc_provider_removeProp", "i64", []string{"i64", "i64"}},
+		{"jc_provider_clear", "void", []string{"i64"}},
 		{"jc_tmf_getDefaultAlgorithm", "i64", nil},
 		{"jc_tmf_getInstance", "i64", []string{"i64"}},
 		{"jc_tmf_getInstance_provider", "i64", []string{"i64", "i64"}},

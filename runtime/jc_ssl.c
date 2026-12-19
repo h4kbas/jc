@@ -347,7 +347,7 @@ int64_t jc_sslcontext_getInstance(int64_t protocolStr) {
   return new_ctx_obj(p);
 }
 int64_t jc_sslcontext_getInstance_provider(int64_t protocol, int64_t provider) {
-  (void)provider;
+  jc_security_validate_provider(provider, "SSLContext", jc_utf8(protocol), NULL);
   return jc_sslcontext_getInstance(protocol);
 }
 
@@ -738,7 +738,10 @@ int64_t jc_kmf_getInstance(int64_t alg) {
   *(JcKeyManagerFactory **)((char *)o + 8) = f;
   return (int64_t)(intptr_t)o;
 }
-int64_t jc_kmf_getInstance_provider(int64_t alg, int64_t p) { (void)p; return jc_kmf_getInstance(alg); }
+int64_t jc_kmf_getInstance_provider(int64_t alg, int64_t p) {
+  jc_security_validate_provider(p, "KeyManagerFactory", jc_utf8(alg), NULL);
+  return jc_kmf_getInstance(alg);
+}
 void jc_kmf_init(int64_t o, int64_t ks, int64_t pw) {
   if (!o) jc_throw_null();
   JcKeyManagerFactory *f = *(JcKeyManagerFactory **)((char *)(intptr_t)o + 8);

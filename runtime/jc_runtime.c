@@ -627,6 +627,7 @@ void jc_shutdown(void) {
 }
 
 void jc_exit(int32_t code) {
+  jc_security_check_exit_status(code);
   jc_shutdown();
   GC_gcollect();
   exit(code);

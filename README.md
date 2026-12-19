@@ -274,6 +274,14 @@ Implemented as runtime intrinsics today:
   API with embedded `java.security` properties and provider ordering,
   embedded policy files, and the default `cacerts` truststore exposed through
   `javax.net.ssl.TrustManagerFactory`/`X509TrustManager`
+- Security hardening: runtime `SecurityManager` permission checks for
+  properties, core `java.io` file operations, process execution, sockets,
+  exit, native library loading and class-loader creation; strict multi-signer
+  signed-JAR verification; mutable provider registry
+  (`addProvider`/`insertProviderAt`/`removeProvider`, filtered providers,
+  provider validation). Native binaries remain ordinary host processes and
+  JC's security model is cooperative, not an OS sandbox -- see
+  `docs/compatibility.md` ("Security model and sandbox assumptions").
 - Legacy security and JAAS: `SecurityManager` and `AccessController`
   (`doPrivileged`, privileged exception wrapping, access contexts and stack
   permission checks), `Policy` (custom providers and `implies`), permissions

@@ -342,6 +342,9 @@ int32_t jc_keystore_trusts_cert(int64_t o, int64_t cert);
 
 /* Provider / Security */
 int64_t jc_provider_named(const char *name);
+int64_t jc_provider_named_custom(const char *name, double version, const char *info);
+void jc_provider_init_obj(int64_t o, int64_t nameStr, int64_t versionBits, int64_t infoStr);
+void jc_provider_init_obj_str(int64_t o, int64_t nameStr, int64_t versionStr, int64_t infoStr);
 int64_t jc_provider_getName(int64_t o);
 int64_t jc_provider_getInfo(int64_t o);
 int32_t jc_provider_getVersion(int64_t o);
@@ -366,8 +369,16 @@ int64_t jc_security_getAlgorithms(int64_t service);
 int64_t jc_security_getProperty(int64_t key);
 void jc_security_setProperty(int64_t key, int64_t value);
 int64_t jc_provider_getProperty(int64_t o, int64_t key);
-int64_t jc_security_addProvider(int64_t prov);
+int64_t jc_provider_put(int64_t o, int64_t key, int64_t value);
+int64_t jc_provider_getPropObj(int64_t o, int64_t key);
+int64_t jc_provider_removeProp(int64_t o, int64_t key);
+void jc_provider_clear(int64_t o);
+int32_t jc_security_addProvider(int64_t prov);
+int32_t jc_security_insertProviderAt(int64_t prov, int32_t position);
+void jc_security_removeProvider(int64_t name);
 int32_t jc_provider_isRegistered(int64_t o);
+int64_t jc_security_validate_provider(int64_t providerArg, const char *type, const char *alg,
+                                      int64_t *nameOut);
 int64_t jc_cstr_native_random(int64_t o);
 
 /* JSSE TrustManagerFactory / default cacerts truststore */

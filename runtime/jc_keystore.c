@@ -271,7 +271,10 @@ int64_t jc_keystore_getInstance(int64_t typeStr) {
   JcKeyStore *ks = (JcKeyStore *)GC_MALLOC(sizeof(JcKeyStore)); memset(ks, 0, sizeof *ks);
   snprintf(ks->type, sizeof ks->type, "%s", up); *(JcKeyStore **)((char *)o + 8) = ks; return (int64_t)(intptr_t)o;
 }
-int64_t jc_keystore_getInstance_provider(int64_t type, int64_t p) { (void)p; return jc_keystore_getInstance(type); }
+int64_t jc_keystore_getInstance_provider(int64_t type, int64_t p) {
+  jc_security_validate_provider(p, "KeyStore", jc_utf8(type), NULL);
+  return jc_keystore_getInstance(type);
+}
 int64_t jc_keystore_getType(int64_t o) { return jc_cstr(ks_of(o)->type); }
 
 static void jks_read_utf(const uint8_t *d, size_t len, size_t *off, char **out) {

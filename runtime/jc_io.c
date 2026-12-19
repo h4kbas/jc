@@ -253,10 +253,16 @@ static int make_dir(const char *p) {
 #endif
 }
 
-int32_t jc_file_mkdir(int64_t o) { return make_dir(cstr(file_path(o))) == 0; }
+int32_t jc_file_mkdir(int64_t o) {
+  int64_t path = file_path(o);
+  jc_security_check_write(path);
+  return make_dir(cstr(path)) == 0;
+}
 
 int32_t jc_file_mkdirs(int64_t o) {
-  char *p = cstr(file_path(o));
+  int64_t path = file_path(o);
+  jc_security_check_write(path);
+  char *p = cstr(path);
   size_t n = strlen(p);
   for (size_t i = 1; i <= n; i++) {
     if (p[i] == '/' || p[i] == '\0') {
@@ -273,14 +279,18 @@ int32_t jc_file_mkdirs(int64_t o) {
 }
 
 int32_t jc_file_delete(int64_t o) {
-  char *p = cstr(file_path(o));
+  int64_t path = file_path(o);
+  jc_security_check_delete(path);
+  char *p = cstr(path);
   struct stat st;
   if (stat(p, &st) == 0 && S_ISDIR(st.st_mode)) return rmdir(p) == 0;
   return unlink(p) == 0;
 }
 
 int32_t jc_file_createNewFile(int64_t o) {
-  FILE *f = fopen(cstr(file_path(o)), "rb");
+  int64_t path = file_path(o);
+  jc_security_check_write(path);
+  FILE *f = fopen(cstr(path), "rb");
   if (f != NULL) {
     fclose(f);
     return 0;
@@ -501,6 +511,9 @@ int64_t jc_system_in(void) {
 }
 
 static FILE *open_or_throw(int64_t path, const char *mode) {
+  if (strchr(mode, 'r') != NULL || strchr(mode, '+') != NULL) jc_security_check_read(path);
+  if (strchr(mode, 'w') != NULL || strchr(mode, 'a') != NULL || strchr(mode, '+') != NULL)
+    jc_security_check_write(path);
   FILE *f = fopen(cstr(path), mode);
   if (f == NULL) {
     char msg[512];
@@ -2177,6 +2190,7 @@ static int32_t sys_cleared_find(int64_t key) {
 
 int64_t jc_system_getProperty(int64_t key) {
   if (key == 0) return 0;
+  jc_security_check_property_read(key);
   int32_t pi = sys_prop_find(key);
   if (pi >= 0) return g_sys_props[pi].value;
   if (sys_cleared_find(key) >= 0) return 0;
@@ -2243,6 +2257,7 @@ int64_t jc_system_getPropertyOr(int64_t key, int64_t fallback) {
 
 int64_t jc_system_setProperty(int64_t key, int64_t value) {
   if (key == 0 || value == 0) jc_throw_null();
+  jc_security_check_property_write(key);
   int64_t old = jc_system_getProperty(key);
   int32_t ci = sys_cleared_find(key);
   if (ci >= 0) {
@@ -2268,6 +2283,7 @@ int64_t jc_system_setProperty(int64_t key, int64_t value) {
 
 int64_t jc_system_clearProperty(int64_t key) {
   if (key == 0) jc_throw_null();
+  jc_security_check_property_write(key);
   int64_t old = jc_system_getProperty(key);
   int32_t pi = sys_prop_find(key);
   if (pi >= 0) {
@@ -2287,6 +2303,7 @@ int64_t jc_system_clearProperty(int64_t key) {
 }
 
 int64_t jc_system_getProperties(void) {
+  jc_security_check_properties();
   int64_t p = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/util/Properties"));
   jc_map_init(p);
   static const char *keys[] = {

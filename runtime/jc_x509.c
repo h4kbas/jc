@@ -455,7 +455,10 @@ int64_t jc_cf_getInstance(int64_t typeStr) {
   JcCF *f = (JcCF *)GC_MALLOC(sizeof(JcCF)); snprintf(f->type, sizeof f->type, "X.509");
   *(JcCF **)((char *)o + 8) = f; return (int64_t)(intptr_t)o;
 }
-int64_t jc_cf_getInstance_provider(int64_t t, int64_t p) { (void)p; return jc_cf_getInstance(t); }
+int64_t jc_cf_getInstance_provider(int64_t t, int64_t p) {
+  jc_security_validate_provider(p, "CertificateFactory", jc_utf8(t), NULL);
+  return jc_cf_getInstance(t);
+}
 static int b64val(int c) {
   if (c >= 'A' && c <= 'Z') return c - 'A';
   if (c >= 'a' && c <= 'z') return c - 'a' + 26;
