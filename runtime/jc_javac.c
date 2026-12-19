@@ -713,6 +713,14 @@ static const char *find_javac(void) {
 static int run_command_capture(char **argv, char **outbuf, size_t *outlen,
                                char **errbuf, size_t *errlen, int *exitcode) {
   *outbuf = NULL; *outlen = 0; *errbuf = NULL; *errlen = 0; *exitcode = 127;
+#if defined(JC_RESTRICT_PROCESS)
+  (void)argv;
+  *outbuf = tool_dup_c("");
+  *errbuf = tool_dup_c("process creation is not supported on iOS");
+  *outlen = 0;
+  *errlen = strlen(*errbuf);
+  return 0;
+#else
   char tmp[1024];
   temp_dir_create(tmp, sizeof tmp);
   size_t tlen = strlen(tmp) + 32;
@@ -761,6 +769,7 @@ static int run_command_capture(char **argv, char **outbuf, size_t *outlen,
   rm_rf(tmp);
   *exitcode = code;
   return 0;
+#endif
 }
 
 /* -------------------------------------------------------- file objects */

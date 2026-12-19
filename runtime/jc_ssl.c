@@ -1546,15 +1546,35 @@ int64_t jc_tls_local_principal(void *p) {
 }
 int64_t jc_tls_session_obj(void *p) { JcTls *t = (JcTls *)p; return t ? new_session_obj(t) : 0; }
 
-void *jc_tls_client_new(int64_t fd, const char *host, int32_t port, int64_t factoryObj,
-                        int32_t verify_hostname, int64_t verifierObj) {
+static const char *TLS_ALPN_H2[] = {"h2", "http/1.1"};
+
+static void *tls_client_new_common(int64_t fd, const char *host, int32_t port, int64_t factoryObj,
+                                   int32_t verify_hostname, int64_t verifierObj, int32_t offerH2) {
   JcSslContext *c = factoryObj ? factory_of(factoryObj)->ctx : ctx_of(jc_sslcontext_getDefault());
   JcTls *t = tls_alloc();
   t->fd = fd;
   t->verify_hostname = verify_hostname;
   t->verifierObj = verifierObj;
   tls_init_client(t, c, host, port);
+  if (offerH2 && t->eng) br_ssl_engine_set_protocol_names(t->eng, TLS_ALPN_H2, 2);
   return t;
+}
+
+void *jc_tls_client_new(int64_t fd, const char *host, int32_t port, int64_t factoryObj,
+                        int32_t verify_hostname, int64_t verifierObj) {
+  return tls_client_new_common(fd, host, port, factoryObj, verify_hostname, verifierObj, 0);
+}
+
+void *jc_tls_client_new_alpn(int64_t fd, const char *host, int32_t port, int64_t factoryObj,
+                             int32_t verify_hostname, int64_t verifierObj, int32_t offerH2) {
+  return tls_client_new_common(fd, host, port, factoryObj, verify_hostname, verifierObj, offerH2);
+}
+
+const char *jc_tls_selected_protocol(void *p) {
+  JcTls *t = (JcTls *)p;
+  if (!t || !t->eng) return NULL;
+  tls_ensure_handshake(t);
+  return br_ssl_engine_get_selected_protocol(t->eng);
 }
 
 void *jc_tls_server_new(int64_t fd, int64_t factoryObj) {
