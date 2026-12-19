@@ -1238,18 +1238,18 @@ static uint32_t ci_hash(const char *s) {
   for (; *s; s++) h = h * 31u + (uint32_t)tolower((unsigned char)*s);
   return h;
 }
-static char *flavor_to_string(int64_t o) {
+static int64_t flavor_to_string(int64_t o) {
   awt_flavor *f = (awt_flavor *)state8(o, sizeof(*f));
   char *m = U(f->mime ? f->mime : S(""));
   char base[512]; mime_base_lower(m, base, sizeof base);
   char rep[512]; class_name_dotted(f->repCls, rep, sizeof rep);
-  char out[2048]; int k = 0;
+  char *out = (char *)GC_MALLOC(2048); int k = 0;
   const char *prefix = "java.awt.datatransfer.DataFlavor[mimetype=";
-  for (const char *p = prefix; *p && k < (int)sizeof out - 1; p++) out[k++] = *p;
-  for (char *p = base; *p && k < (int)sizeof out - 1; p++) out[k++] = *p;
+  for (const char *p = prefix; *p && k < 2047; p++) out[k++] = *p;
+  for (char *p = base; *p && k < 2047; p++) out[k++] = *p;
   const char *mid = ";representationclass=";
-  for (const char *p = mid; *p && k < (int)sizeof out - 1; p++) out[k++] = *p;
-  for (char *p = rep; *p && k < (int)sizeof out - 1; p++) out[k++] = *p;
+  for (const char *p = mid; *p && k < 2047; p++) out[k++] = *p;
+  for (char *p = rep; *p && k < 2047; p++) out[k++] = *p;
   const char *p = strchr(m, ';');
   while (p) {
     p++;
@@ -1260,14 +1260,14 @@ static char *flavor_to_string(int64_t o) {
     memcpy(seg, p, (size_t)n); seg[n] = 0;
     while (n > 0 && (seg[n-1] == ' ' || seg[n-1] == '\t')) seg[--n] = 0;
     if (strncasecmp(seg, "class=", 6) != 0 && seg[0]) {
-      if (k < (int)sizeof out - 1) out[k++] = ';';
-      for (int i = 0; seg[i] && k < (int)sizeof out - 1; i++) out[k++] = seg[i];
+      if (k < 2047) out[k++] = ';';
+      for (int i = 0; seg[i] && k < 2047; i++) out[k++] = seg[i];
     }
     p = semi;
   }
-  if (k < (int)sizeof out - 1) out[k++] = ']';
+  if (k < 2047) out[k++] = ']';
   out[k] = 0;
-  return out;
+  return S(out);
 }
 
 /* ---------------------------------------------------- clipboard/FM helpers */
@@ -4502,7 +4502,7 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
       char *m=U(f->mime?f->mime:S(""));
       return strncasecmp(m,"application/x-java-file-list",29)==0;
     }
-    case AWT_DataFlavor_toString: return S(flavor_to_string(o));
+    case AWT_DataFlavor_toString: return flavor_to_string(o);
     case AWT_Clipboard_init_init: {
       awt_clip *c=(awt_clip*)state8(o,sizeof(*c)); c->name=a0; c->contents=0; c->owner=0; c->listeners=0; return 0;
     }
@@ -5383,7 +5383,7 @@ int64_t jc_awt_obj_to_string(int64_t o) {
     return S(b);
   }
   if (strcmp(n, "java/awt/datatransfer/DataFlavor") == 0) {
-    return S(flavor_to_string(o));
+    return flavor_to_string(o);
   }
   if (strcmp(n, "java/awt/print/Paper") == 0) {
     double *p=(double*)state8(o,48); char b[160];
