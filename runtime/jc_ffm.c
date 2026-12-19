@@ -1062,8 +1062,7 @@ static int64_t ffm_fd_wrap(FfmFuncDesc *fd) {
   return ffm_obj("java/lang/foreign/FunctionDescriptor", fd);
 }
 
-int64_t jc_ffm_fd_of(int64_t ret_obj, int64_t args_arr) {
-  if (ret_obj != 0) ffm_layout_of(ret_obj);
+static int64_t ffm_fd_build(int64_t ret_obj, int64_t args_arr) {
   jc_array *a = ffm_arr(args_arr);
   if (a->length < 0 || a->length > FFM_MAX_ARGS)
     ffm_throw("java/lang/IllegalArgumentException", "Too many arguments");
@@ -1078,8 +1077,13 @@ int64_t jc_ffm_fd_of(int64_t ret_obj, int64_t args_arr) {
   return ffm_fd_wrap(fd);
 }
 
+int64_t jc_ffm_fd_of(int64_t ret_obj, int64_t args_arr) {
+  ffm_layout_of(ret_obj);
+  return ffm_fd_build(ret_obj, args_arr);
+}
+
 int64_t jc_ffm_fd_of_void(int64_t args_arr) {
-  return jc_ffm_fd_of(0, args_arr);
+  return ffm_fd_build(0, args_arr);
 }
 
 int64_t jc_ffm_fd_return(int64_t obj) {

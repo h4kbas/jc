@@ -81,6 +81,14 @@ public class FfmTest {
         try (Arena arena = Arena.ofConfined()) {
             SymbolLookup lib = SymbolLookup.libraryLookup(libPath, arena);
 
+            boolean ofNullNpe = false;
+            try {
+                FunctionDescriptor.of(null, ValueLayout.JAVA_INT);
+            } catch (NullPointerException e) {
+                ofNullNpe = true;
+            }
+            System.out.println("ofNullNpe=" + ofNullNpe);
+
             FunctionDescriptor voidDesc = FunctionDescriptor.ofVoid(ValueLayout.JAVA_INT);
             System.out.println("ofVoid=" + voidDesc.returnLayout().isPresent());
             MethodHandle record = linker.downcallHandle(
