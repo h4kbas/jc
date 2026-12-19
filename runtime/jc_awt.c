@@ -132,6 +132,8 @@ static void throw_headless(void) {
   throw_cls("java/awt/HeadlessException", NULL);
 }
 
+static int swing_action_listener_call(int64_t target, int64_t ev);
+
 /* Invoke an interface/class callback via itab. args excludes receiver. */
 static int64_t call_cb(int64_t target, const char *iface, const char *name,
                        const char *desc, const int64_t *args, int32_t nargs, int32_t *failed) {
@@ -141,7 +143,18 @@ static int64_t call_cb(int64_t target, const char *iface, const char *name,
   if (!ik) return 0;
   void *fn = jc_itab_lookup_opt(jc_class_of(target), ik, name, desc);
   if (!fn) fn = jc_reflect_method_fn(jc_class_of(target), name, desc);
-  if (!fn) return 0;
+  if (!fn) {
+    if (strcmp(name, "actionPerformed") == 0 &&
+        strcmp(desc, "(Ljava/awt/event/ActionEvent;)V") == 0) {
+      for (jc_class *k = jc_class_of(target); k; k = k->super) {
+        if (k->name && strcmp(k->name, "javax/swing/AbstractAction") == 0) {
+          if (swing_action_listener_call(target, args ? args[0] : 0)) return 0;
+          break;
+        }
+      }
+    }
+    return 0;
+  }
   int64_t argv[8] = {0, 0, 0, 0, 0, 0, 0, 0};
   argv[0] = target;
   for (int32_t i = 0; i < nargs && i < 7; i++) argv[i + 1] = args ? args[i] : 0;
@@ -374,6 +387,8 @@ struct awt_comp {
   int64_t shortcut;
   int64_t actionListeners;
   int64_t dropTarget;
+  int64_t self;
+  void *swing;
 };
 static awt_comp *comp_of(int64_t o) {
   awt_comp *c = (awt_comp *)state8(o, sizeof(awt_comp));
@@ -384,6 +399,7 @@ static awt_comp *comp_of(int64_t o) {
 }
 static void comp_init(int64_t o, int32_t is_container, int32_t lightweight) {
   awt_comp *c = comp_of(o);
+  c->self = o;
   c->visible = 1;
   c->enabled = 1;
   c->valid = 1;
@@ -861,8 +877,21 @@ static void g_poly(awt_graphics *g, int64_t xs, int64_t ys, int32_t n, int32_t a
 static awt_layout *layout_of(int64_t o) {
   return (awt_layout *)state8(o, sizeof(awt_layout));
 }
-static int64_t comp_pref_w(awt_comp *c) { return c->prefSet ? c->prefW : (c->w > 0 ? c->w : 80); }
-static int64_t comp_pref_h(awt_comp *c) { return c->prefSet ? c->prefH : (c->h > 0 ? c->h : 24); }
+static int64_t swing_comp_pref(int64_t o, int is_h, int *handled);
+static int64_t comp_pref_w(awt_comp *c) {
+  if (c->prefSet) return c->prefW;
+  int h = 0;
+  int64_t v = swing_comp_pref(c->self, 0, &h);
+  if (h) return v;
+  return c->w > 0 ? c->w : 80;
+}
+static int64_t comp_pref_h(awt_comp *c) {
+  if (c->prefSet) return c->prefH;
+  int h = 0;
+  int64_t v = swing_comp_pref(c->self, 1, &h);
+  if (h) return v;
+  return c->h > 0 ? c->h : 24;
+}
 static void set_child_bounds(int64_t child, int32_t x, int32_t y, int32_t w, int32_t h) {
   if (!child) return;
   awt_comp *cc = comp_of(child);
@@ -1733,6 +1762,7 @@ static void dnd_handle_mouse_event(int64_t src, int64_t ev) {
   }
 }
 #include "jc_java2d_impl.h"
+#include "jc_swing_impl.h"
 
 /* ----------------------------------------------------------- dispatcher */
 static int64_t awt_dispatch(int32_t op, int64_t o,
@@ -3206,7 +3236,9 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
     case AWT_Component_setVisible: {
       awt_comp *c=comp_of(o); int32_t old=c->visible; c->visible=(int32_t)a0;
       const char *cn=jc_class_of(o)->name;
-      int iswin = strcmp(cn,"java/awt/Window")==0 || strcmp(cn,"java/awt/Frame")==0 || strcmp(cn,"java/awt/Dialog")==0;
+      int iswin = 0;
+      for (jc_class *k = jc_class_of(o); k; k = k->super)
+        if (k->name && strcmp(k->name,"java/awt/Window")==0) { iswin = 1; break; }
       if (iswin && c->visible && !old) {
         c->displayable=1; c->showing=1;
         int64_t ev=new_obj("java/awt/event/WindowEvent");
@@ -3328,7 +3360,9 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
     case AWT_Component_update:
     case AWT_Component_paintAll:
     case AWT_Component_print:
-    case AWT_Component_printAll: return 0;
+    case AWT_Component_printAll:
+      if (comp_of(o)->swing) sw_paint_tree(o, a0);
+      return 0;
     case AWT_Component_repaint:
     case AWT_Component_repaint_2:
     case AWT_Component_repaint_3:
@@ -3413,6 +3447,14 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
       if (op==AWT_Container_add_2) idx=(int32_t)a1;
       if (idx>=0 && idx<jc_list_size(c->components)) jc_list_add_at(c->components,idx,child);
       else jc_list_add(c->components,child);
+      if (op==AWT_Container_add && c->layout) {
+        const char *ln=jc_class_of(c->layout)->name;
+        if (strcmp(ln,"java/awt/BorderLayout")==0) {
+          awt_layout *l=layout_of(c->layout);
+          if(!l->map) l->map=new_map();
+          if(!jc_map_get(l->map,S("Center"))) jc_map_put(l->map,S("Center"),child);
+        }
+      }
       if (op==AWT_Container_add_3 && c->layout) {
         /* BorderLayout positional constraint */
         const char *ln=jc_class_of(c->layout)->name;
@@ -5190,7 +5232,7 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
       int handled=0;
       int64_t v=j2d_dispatch(op,o,a0,a1,a2,a3,a4,a5,a6,a7,a8,a9,a10,a11,a12,a13,&handled);
       if (handled) return v;
-      break;
+      return swing_dispatch(op,o,a0,a1,a2,a3,a4,a5,a6,a7,a8,a9,a10,a11,a12,a13);
     }
   }
   return 0;
@@ -5267,7 +5309,10 @@ int64_t jc_awt_static_str(int32_t idx) {
     "North", "South", "East", "West", "Center",
     "Before first line", "After last line", "Before line begins", "After line ends",
     "Dialog", "DialogInput", "SansSerif", "Serif", "Monospaced",
-    "application/x-java-serialized-object", "application/x-java-remote-object"
+    "application/x-java-serialized-object", "application/x-java-remote-object",
+    "Name", "ShortDescription", "LongDescription", "SmallIcon",
+    "ActionCommandKey", "AcceleratorKey", "MnemonicKey", "SwingSelectedKey",
+    "Enabled", "DisplayedMnemonicIndexKey"
   };
   if (idx < 0 || idx >= (int32_t)(sizeof(strs) / sizeof(strs[0]))) return S("");
   return S(strs[idx]);

@@ -394,6 +394,18 @@ Runtime classes:
   include `AffineTransformOp`, `RescaleOp`, `LookupOp` (`ByteLookupTable`/
   `ShortLookupTable`), `ColorConvertOp` and `ConvolveOp` (`Kernel`), with
   `Raster`/`DataBuffer`/`ColorModel`/`ColorSpace` support.
+- `javax.swing` (W8 on top of AWT/Java2D): `JComponent`/`JPanel`/`JFrame`/
+  `JDialog`/`JWindow`/`Box` layout and painting, `JLabel`/`JButton`/
+  `JToggleButton`/`JCheckBox`/`JRadioButton`/`ButtonGroup`, text components
+  (`JTextField`/`JPasswordField`/`JTextArea`), `JComboBox`/`JList` models,
+  `JScrollPane`/`JViewport`/`JScrollBar`, `JSlider`/`JProgressBar`, `JTable`
+  with `DefaultTableModel`, `JTabbedPane`, `JSplitPane`, `JToolBar`, menus
+  (`JMenuBar`/`JMenu`/`JMenuItem`/`JPopupMenu`), Swing borders
+  (`EmptyBorder`/`LineBorder`/`BevelBorder`/`EtchedBorder`/`MatteBorder`/
+  `CompoundBorder`/`TitledBorder`), `ImageIcon`, `AbstractAction`, Swing
+  listener events (`ChangeEvent`, `ListSelectionEvent`), `UIManager` defaults,
+  `SwingUtilities` EDT helpers and `KeyStroke`; components render
+  deterministically to `BufferedImage` for screenshot-diff tests.
 - `java.util.stream`: lazy `Stream`/`IntStream`/`LongStream`/`DoubleStream`
   with `map`/`filter`/`peek`/`flatMap`/`mapMulti`/`distinct`/`sorted`/
   `limit`/`skip`/`takeWhile`/`dropWhile`, `iterate`/`generate`/`concat`/
