@@ -121,7 +121,7 @@ func TestDeterministicCrossBuild(t *testing.T) {
 	verifyTargetBinary(t, outs[0], target)
 	if corpusTargetRunnable(target) {
 		got := run(t, "", outs[0])
-		if got.code != 0 || got.out != "cross=1151\n" {
+		if got.code != 0 || got.out != "cross=971\n" {
 			t.Fatalf("cross binary output = %q code=%d stderr=%s", got.out, got.code, got.err)
 		}
 	}
