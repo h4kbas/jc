@@ -337,13 +337,6 @@ static jc_loader_state *find_state(int64_t obj) {
   return st;
 }
 
-static jc_loader_state *new_state(int64_t obj, int32_t kind, int64_t parent) {
-  loader_lock();
-  jc_loader_state *st = new_state_unlocked(obj, kind, parent);
-  loader_unlock();
-  return st;
-}
-
 static jc_loader_state *state_for_unlocked(int64_t obj, int32_t create) {
   if (obj == 0) return NULL;
   jc_loader_state *st = find_state_unlocked(obj);
@@ -354,24 +347,48 @@ static jc_loader_state *state_for_unlocked(int64_t obj, int32_t create) {
   return st;
 }
 
+/* Loader singletons are published only after their state is installed;
+   worker threads (for example the attach listener) call getSystem() while
+   the main thread is first initializing class-loader state. */
 static int64_t platform_loader_obj(void) {
-  if (g_platform_loader != 0) return g_platform_loader;
+  loader_lock();
+  if (g_platform_loader != 0) {
+    int64_t loader = g_platform_loader;
+    loader_unlock();
+    return loader;
+  }
   jc_class *k = jc_class_for_name("java/lang/ClassLoader");
-  if (k == NULL) return 0;
+  if (k == NULL) {
+    loader_unlock();
+    return 0;
+  }
   jc_object *o = (jc_object *)jc_alloc(k);
+  new_state_unlocked((int64_t)(intptr_t)o, JC_LOADER_PLATFORM, 0);
   g_platform_loader = (int64_t)(intptr_t)o;
-  new_state(g_platform_loader, JC_LOADER_PLATFORM, 0);
-  return g_platform_loader;
+  int64_t loader = g_platform_loader;
+  loader_unlock();
+  return loader;
 }
 
 static int64_t system_loader_obj(void) {
-  if (g_system_loader != 0) return g_system_loader;
+  loader_lock();
+  if (g_system_loader != 0) {
+    int64_t loader = g_system_loader;
+    loader_unlock();
+    return loader;
+  }
   jc_class *k = jc_class_for_name("java/lang/ClassLoader");
-  if (k == NULL) return 0;
+  if (k == NULL) {
+    loader_unlock();
+    return 0;
+  }
   jc_object *o = (jc_object *)jc_alloc(k);
+  int64_t parent = platform_loader_obj();
+  new_state_unlocked((int64_t)(intptr_t)o, JC_LOADER_SYSTEM, parent);
   g_system_loader = (int64_t)(intptr_t)o;
-  new_state(g_system_loader, JC_LOADER_SYSTEM, platform_loader_obj());
-  return g_system_loader;
+  int64_t loader = g_system_loader;
+  loader_unlock();
+  return loader;
 }
 
 static jc_loader_state *state_for(int64_t obj, int32_t create) {
