@@ -554,6 +554,66 @@ func (w *World) LoadForCheck(main string) error {
 	return w.Load(main)
 }
 
+// JMX connector factories discover providers by name via the environment or
+// service loading. Load matching provider classes from the classpath so they
+// are available to jc_class_for_name at runtime even when not directly
+// referenced by the main program.
+func (w *World) referencesJmxRemote() bool {
+	for _, name := range w.Order {
+		ci := w.Classes[name]
+		if ci.CF == nil {
+			continue
+		}
+		for _, r := range referenced(ci.CF) {
+			if strings.HasPrefix(r, "javax/management/remote/") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (w *World) loadJmxProviders() {
+	if !w.referencesJmxRemote() {
+		return
+	}
+	for _, name := range w.Loader.ClassNames() {
+		if _, ok := w.Classes[name]; ok {
+			continue
+		}
+		cf, err := w.Loader.Resolve(name)
+		if err != nil {
+			continue
+		}
+		super := cf.SuperName
+		found := false
+		for _, in := range cf.Interfaces {
+			if in == "javax/management/remote/JMXConnectorProvider" ||
+				in == "javax/management/remote/JMXConnectorServerProvider" {
+				found = true
+				break
+			}
+		}
+		for !found && super != "" && !strings.HasPrefix(super, "java/") {
+			sup, err := w.Loader.Resolve(super)
+			if err != nil {
+				break
+			}
+			for _, in := range sup.Interfaces {
+				if in == "javax/management/remote/JMXConnectorProvider" ||
+					in == "javax/management/remote/JMXConnectorServerProvider" {
+					found = true
+					break
+				}
+			}
+			super = sup.SuperName
+		}
+		if found {
+			_ = w.load(name)
+		}
+	}
+}
+
 // Load builds the class graph rooted at main.
 func (w *World) Load(main string) error {
 	if err := w.resolveModules(); err != nil {
@@ -573,6 +633,18 @@ func (w *World) Load(main string) error {
 		}
 	}
 	// Follow references until the closure is complete.
+	for i := 0; i < len(w.Order); i++ {
+		ci := w.Classes[w.Order[i]]
+		if ci.CF == nil {
+			continue
+		}
+		for _, name := range referenced(ci.CF) {
+			if err := w.load(name); err != nil {
+				return err
+			}
+		}
+	}
+	w.loadJmxProviders()
 	for i := 0; i < len(w.Order); i++ {
 		ci := w.Classes[w.Order[i]]
 		if ci.CF == nil {

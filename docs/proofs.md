@@ -3208,9 +3208,12 @@ and empty-map results.
 
 `TestCorpus/ManagementBasics` compares HotSpot and native output for the
 platform MXBeans, `ObjectName`, `MBeanServer` with DynamicMBean/StandardMBean,
-notifications and metadata. `TestManagementRemote` exercises the in-process
-remote connector (`JMXConnectorFactory`/`JMXConnectorServerFactory`,
-connection notifications and close), and `TestManagementAgent` checks the
+notifications and metadata. `TestManagementRemote` exercises the remote
+connector (`JMXConnectorFactory`/`JMXConnectorServerFactory`, connection
+notifications and close) over the native RMI transport;
+`TestManagementRmiMBean` checks remote MBean queries, attributes, operations
+and notification delivery, and `TestManagementRmiProviders` checks protocol
+provider package dispatch. `TestManagementAgent` checks the
 precompiled `jdk.management.agent` entry points (`Agent.startAgent`,
 `ConnectorAddressLink`, `AgentConfigurationError` and
 `ConnectorBootstrap.startLocalConnectorServer`). `TestManagementHooks` checks

@@ -7,8 +7,9 @@ import (
 	"testing"
 )
 
-// TestManagementRemote runs the remote JMX connector in-process (the JVM
-// reference requires an RMI registry, so this is a native-only API test).
+// TestManagementRemote runs the remote JMX connector over the native RMI
+// transport (the JVM reference requires an external RMI registry, so this is
+// a native-only API test).
 func TestManagementRemote(t *testing.T) {
 	need(t, "javac")
 	jc := buildJC(t)
@@ -58,6 +59,150 @@ public class RemoteProbe {
 	}
 	want := "cs0=false\ncs1=true:true:1:v\nconn=native:" +
 		"1\nto=native\nclosed=yes\nevents=[jmx.remote.connection.opened, jmx.remote.connection.closed]\ncs2=false\n"
+	if got.out != want {
+		t.Fatalf("stdout mismatch\n--- want ---\n%s--- got ---\n%s", want, got.out)
+	}
+}
+
+// TestManagementRmiMBean exercises a remote MBean query and notification
+// end-to-end over the native RMI transport.
+func TestManagementRmiMBean(t *testing.T) {
+	need(t, "javac")
+	jc := buildJC(t)
+	tmp := t.TempDir()
+	src := filepath.Join(tmp, "RemoteMBeanProbe.java")
+	if err := os.WriteFile(src, []byte(`import javax.management.*;
+import javax.management.remote.*;
+import java.util.*;
+
+public class RemoteMBeanProbe {
+  public interface ThingMBean { String getName(); int ping(); }
+  public static class Thing extends NotificationBroadcasterSupport implements ThingMBean {
+    private long seq = 0;
+    public String getName() { return "remote"; }
+    public int ping() { return 7; }
+    public void fire() { sendNotification(new Notification("test.event", this, ++seq, "hello")); }
+  }
+  public static void main(String[] a) throws Exception {
+    int port = Integer.parseInt(a[0]);
+    MBeanServer mbs = MBeanServerFactory.newMBeanServer("R");
+    ObjectName n = new ObjectName("R:type=Thing");
+    Thing impl = new Thing();
+    mbs.registerMBean(impl, n);
+    JMXServiceURL url = new JMXServiceURL("service:jmx:rmi:///jndi/rmi://127.0.0.1:" + port + "/jmxrmi");
+    Map<String,Object> env = new HashMap<String,Object>();
+    JMXConnectorServer cs = JMXConnectorServerFactory.newJMXConnectorServer(url, env, mbs);
+    cs.start();
+    JMXConnector c = JMXConnectorFactory.connect(url, env);
+    MBeanServerConnection conn = c.getMBeanServerConnection();
+    System.out.println("q=" + conn.queryNames(new ObjectName("R:*"), null).size());
+    System.out.println("attr=" + conn.getAttribute(n, "Name"));
+    System.out.println("inv=" + conn.invoke(n, "ping", new Object[0], new String[0]));
+    final List<String> events = new ArrayList<String>();
+    NotificationListener l = new NotificationListener() {
+      public void handleNotification(Notification x, Object h) {
+        events.add(x.getType() + ":" + x.getSequenceNumber() + ":" + x.getMessage() + ":" + x.getSource());
+      }
+    };
+    conn.addNotificationListener(n, l, null, "hb");
+    impl.fire();
+    System.out.println("ev=" + events.size() + ":" + (events.size() > 0 && events.get(0).startsWith("test.event:1:hello:R:type=Thing")));
+    conn.removeNotificationListener(n, l);
+    impl.fire();
+    System.out.println("ev2=" + events.size());
+    c.close();
+    cs.stop();
+  }
+}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	port := freeTCPPort(t)
+	bin := filepath.Join(tmp, "rmimbean")
+	run(t, "", jc, "build", "-o", bin, src)
+	got := run(t, "", bin, port)
+	if got.code != 0 {
+		t.Fatalf("run failed: %s", got.err)
+	}
+	want := "q=1\nattr=remote\ninv=7\nev=1:true\nev2=1\n"
+	if got.out != want {
+		t.Fatalf("stdout mismatch\n--- want ---\n%s--- got ---\n%s", want, got.out)
+	}
+}
+
+// TestManagementRmiProviders verifies JMXConnectorFactory and
+// JMXConnectorServerFactory dispatch through protocol provider packages.
+func TestManagementRmiProviders(t *testing.T) {
+	need(t, "javac")
+	jc := buildJC(t)
+	tmp := t.TempDir()
+	classes := filepath.Join(tmp, "classes")
+	pkg := filepath.Join(tmp, "src", "pkg", "rmi")
+	if err := os.MkdirAll(pkg, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(classes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	client := `package pkg.rmi;
+import javax.management.remote.*;
+import java.util.*;
+public class ClientProvider implements JMXConnectorProvider {
+  public JMXConnector newJMXConnector(JMXServiceURL url, Map<String,?> env) throws java.io.IOException {
+    System.out.println("clientProvider=yes");
+    return new javax.management.remote.rmi.RMIConnector(url, env);
+  }
+}`
+	server := `package pkg.rmi;
+import javax.management.*;
+import javax.management.remote.*;
+import java.util.*;
+public class ServerProvider implements JMXConnectorServerProvider {
+  public JMXConnectorServer newJMXConnectorServer(JMXServiceURL url, Map<String,?> env, MBeanServer mbs) throws java.io.IOException {
+    System.out.println("serverProvider=yes");
+    return new javax.management.remote.rmi.RMIConnectorServer(url, env, mbs);
+  }
+}`
+	main := `import javax.management.*;
+import javax.management.remote.*;
+import java.util.*;
+public class Main {
+  public static void main(String[] a) throws Exception {
+    int port = Integer.parseInt(a[0]);
+    MBeanServer mbs = MBeanServerFactory.newMBeanServer("R");
+    JMXServiceURL url = new JMXServiceURL("service:jmx:rmi:///jndi/rmi://127.0.0.1:" + port + "/jmxrmi");
+    Map<String,Object> env = new HashMap<String,Object>();
+    env.put(JMXConnectorFactory.PROTOCOL_PROVIDER_PACKAGES, "pkg");
+    JMXConnectorServer cs = JMXConnectorServerFactory.newJMXConnectorServer(url, env, mbs);
+    cs.start();
+    JMXConnector c = JMXConnectorFactory.connect(url, env);
+    System.out.println("domains=" + c.getMBeanServerConnection().getDefaultDomain());
+    c.close();
+    cs.stop();
+  }
+}`
+	for name, body := range map[string]string{
+		filepath.Join(pkg, "ClientProvider.java"): client,
+		filepath.Join(pkg, "ServerProvider.java"): server,
+		filepath.Join(tmp, "Main.java"):           main,
+	} {
+		if err := os.WriteFile(name, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	javac := run(t, tmp, "javac", "-d", classes,
+		filepath.Join(pkg, "ClientProvider.java"), filepath.Join(pkg, "ServerProvider.java"),
+		filepath.Join(tmp, "Main.java"))
+	if javac.code != 0 {
+		t.Fatalf("javac failed: %s", javac.err)
+	}
+	bin := filepath.Join(tmp, "providers")
+	run(t, "", jc, "build", "-cp", classes, "-main", "Main", "-o", bin, filepath.Join(classes, "Main.class"))
+	port := freeTCPPort(t)
+	got := run(t, "", bin, port)
+	if got.code != 0 {
+		t.Fatalf("run failed: %s", got.err)
+	}
+	want := "serverProvider=yes\nclientProvider=yes\ndomains=R\n"
 	if got.out != want {
 		t.Fatalf("stdout mismatch\n--- want ---\n%s--- got ---\n%s", want, got.out)
 	}

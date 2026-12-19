@@ -38,6 +38,10 @@ static const char *const rmi_strings[] = {
   "localhost",
   "RMIClassLoader",
   "RMI",
+  "jmx.remote.protocol.provider.pkgs",
+  "jmx.remote.protocol.provider.class.loader",
+  "jmx.remote.x.jndi.rebind",
+  "jmx.remote.rmi.server.serial.filter.pattern",
 };
 
 static char *rm_utf8(int64_t s) {
@@ -705,6 +709,12 @@ static int64_t rmi_handle_req(void *vp) {
     rmi_set_exc_response(c, rm_exc_new("java/rmi/NoSuchObjectException", "object not exported", 0));
     return 0;
   }
+  if (jc_jmx_rmi_dispatch_supported(ex->obj)) {
+    int64_t result = jc_jmx_rmi_dispatch(ex->obj, name, desc, argsArr);
+    rb_u8(&c->out, 0);
+    rmi_wire_put(&c->out, result);
+    return 0;
+  }
   int64_t method = 0;
   jc_class *ok = jc_class_of(ex->obj);
   if (ok) method = jc_reflect_method_member(ok, name, desc);
@@ -812,14 +822,19 @@ static rmi_server *rmi_ensure_server(int32_t port, int is_registry, int *assigne
   return srv;
 }
 
-static rmi_export *rmi_export_object(int64_t obj, int32_t port, int is_registry, int64_t fixed_objid) {
+static rmi_export *rmi_export_object_named(int64_t obj, int32_t port, int is_registry,
+                                           int64_t fixed_objid, char **fixed_ifaces, int fixed_n) {
   if (obj == 0) jc_throw_null();
   pthread_mutex_lock(&g_rmi_mu);
   rmi_export *existing = rmi_find_export_unlocked(obj);
   pthread_mutex_unlock(&g_rmi_mu);
   if (existing) return existing;
   char **ifaces = NULL; int nif = 0;
-  rmi_remote_ifaces(obj, &ifaces, &nif);
+  if (fixed_ifaces && fixed_n > 0) {
+    ifaces = fixed_ifaces; nif = fixed_n;
+  } else {
+    rmi_remote_ifaces(obj, &ifaces, &nif);
+  }
   int actual = 0;
   rmi_server *srv = rmi_ensure_server(port, is_registry, &actual);
   rmi_export *e = (rmi_export *)GC_MALLOC(sizeof(rmi_export));
@@ -835,6 +850,35 @@ static rmi_export *rmi_export_object(int64_t obj, int32_t port, int is_registry,
   e->next = g_exports; g_exports = e;
   pthread_mutex_unlock(&g_rmi_mu);
   return e;
+}
+
+static rmi_export *rmi_export_object(int64_t obj, int32_t port, int is_registry, int64_t fixed_objid) {
+  return rmi_export_object_named(obj, port, is_registry, fixed_objid, NULL, 0);
+}
+
+int64_t jc_rmi_jmx_export(int64_t obj, int32_t port, const char *iface, const char *host,
+                          int64_t *out_port, int64_t *out_objid) {
+  if (!iface) iface = "java/rmi/Remote";
+  char *ifs[1] = {(char *)iface};
+  rmi_export *e = rmi_export_object_named(obj, port, 0, 0, ifs, 1);
+  if (out_port) *out_port = e->port;
+  if (out_objid) *out_objid = e->objid;
+  return rmi_make_proxy(host && *host ? host : "127.0.0.1", e->port, e->objid, ifs, 1);
+}
+
+int64_t jc_rmi_jmx_proxy(const char *host, int port, int64_t objid, const char *iface) {
+  if (!iface) iface = "java/rmi/Remote";
+  char *ifs[1] = {(char *)iface};
+  return rmi_make_proxy(host && *host ? host : "127.0.0.1", port, objid, ifs, 1);
+}
+
+int64_t jc_rmi_proxy_call(int64_t proxy, const char *iface, const char *name,
+                          const char *desc, int64_t argsArr) {
+  int64_t h = 0;
+  if (!rmi_proxy_handler(proxy, &h)) rm_throw("java/rmi/MarshalException", "invalid remote reference");
+  rmi_handler_state *st = rmi_handler_of(h);
+  if (!st) rm_throw("java/rmi/MarshalException", "invalid remote handler");
+  return rmi_client_call(st->host, st->port, st->objid, iface, name, desc, argsArr);
 }
 
 /* ---------------------------------------------------------- registry API */

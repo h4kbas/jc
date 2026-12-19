@@ -4076,6 +4076,9 @@ int64_t jc_jmx_jmxurl_toString(int64_t o);
 int64_t jc_jmx_connector_toString(int64_t o);
 int64_t jc_jmx_event_toString(int64_t o);
 void jc_jmx_listener_handle(int64_t self, int64_t notif, int64_t hb);
+int32_t jc_jmx_rmi_dispatch_supported(int64_t obj);
+int64_t jc_jmx_rmi_dispatch(int64_t obj, const char *name, const char *desc, int64_t args);
+int64_t jc_jmx_remote_bridge_handle(int64_t self, int64_t notif, int64_t hb);
 /* reflection subset */
 typedef struct jc_reflect_class jc_reflect_class;
 void jc_register_reflection(const jc_reflect_class *classes, int32_t count);
@@ -6667,6 +6670,16 @@ int32_t jc_rmi_vmid_hashCode(int64_t o);
 int32_t jc_rmi_vmid_equals(int64_t a, int64_t b);
 int32_t jc_rmi_marshalled_hashCode(int64_t o);
 int32_t jc_rmi_marshalled_equals(int64_t a, int64_t b);
+int64_t jc_rmi_jmx_export(int64_t obj, int32_t port, const char *iface, const char *host,
+                          int64_t *out_port, int64_t *out_objid);
+int64_t jc_rmi_jmx_proxy(const char *host, int port, int64_t objid, const char *iface);
+int64_t jc_rmi_proxy_call(int64_t proxy, const char *iface, const char *name,
+                          const char *desc, int64_t argsArr);
+int64_t jc_rmi_locatereg_create(int32_t port);
+int64_t jc_rmi_naming_lookup(int64_t url);
+void jc_rmi_registry_bind_host(const char *host, int port, const char *name, int64_t obj, int rebind);
+void jc_rmi_registry_unbind_host(const char *host, int port, const char *name);
+int32_t jc_rmi_unexport(int64_t obj, int32_t force);
 int64_t jc_jndi_ldapname_toString(int64_t o);
 int32_t jc_jndi_ldapname_equals(int64_t a, int64_t b);
 int32_t jc_jndi_ldapname_hashCode(int64_t o);

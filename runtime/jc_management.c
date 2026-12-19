@@ -2530,6 +2530,300 @@ static int64_t pinfo(int64_t o) {
   return mi_new(mgmt_str(cn ? cn : ""), mgmt_str(""), aa, mgmt_array("[Ljavax/management/MBeanConstructorInfo;",0), mgmt_array("[Ljavax/management/MBeanOperationInfo;",0), notifs, 0);
 }
 
+/* Remote MBeanServerConnection wrapper and RMI notification callbacks. */
+typedef struct jmx_remote_listener {
+  int64_t listener, filter, handback, callback_obj;
+  int32_t id;
+  char *name;
+  struct jmx_remote_listener *next;
+} jmx_remote_listener;
+typedef struct {
+  int64_t target;
+  int64_t owner;
+  int32_t closed;
+  int32_t next_id;
+  jmx_remote_listener *listeners;
+} jmx_remote_conn;
+typedef struct {
+  int64_t listener, filter, handback;
+} jmx_remote_cb_state;
+
+static int64_t mgmt_obj_call(int64_t obj, const char *iface, const char *name,
+                             const char *desc, int nargs, const int64_t *args) {
+  if (!obj) jc_throw_null();
+  jc_class *k = jc_class_of(obj);
+  int64_t m = k ? jc_reflect_method_member(k, name, desc) : 0;
+  if (!m && iface) {
+    jc_class *ik = jc_class_for_name(iface);
+    if (ik) m = jc_reflect_method_member(ik, name, desc);
+  }
+  if (!m) m = jc_proxy_method_for(obj, name, desc);
+  if (!m) {
+    char msg[512];
+    snprintf(msg, sizeof msg, "method not found: %s%s", name ? name : "", desc ? desc : "");
+    mgmt_throw("java/lang/UnsupportedOperationException", msg);
+    return 0;
+  }
+  int64_t arr = mgmt_array("[Ljava/lang/Object;", nargs);
+  for (int i = 0; i < nargs; i++) mgmt_aset(arr, i, args ? args[i] : 0);
+  return jc_reflect_method_invoke(m, obj, arr);
+}
+
+static int32_t jmx_remote_is(int64_t s) {
+  return s && !strcmp(mgmt_class_c(s), "jc/JmxRemoteConnection");
+}
+static int32_t jmx_local_mbs_is(int64_t s) {
+  return s && !strcmp(mgmt_class_c(s), "jc/MBeanServerImpl");
+}
+static jmx_remote_conn *remote_of(int64_t s) {
+  if (!s) jc_throw_null();
+  jmx_remote_conn *r = (jmx_remote_conn *)mgmt_state(s);
+  if (!r) mgmt_throw("java/io/IOException", "bad remote connection");
+  return r;
+}
+static int64_t remote_call(jmx_remote_conn *r, const char *name, const char *desc, int64_t args) {
+  if (!r || r->closed || !r->target) { mgmt_throw("java/io/IOException", "connection closed"); return 0; }
+  return jc_rmi_proxy_call(r->target, "javax/management/remote/rmi/RMIConnection", name, desc, args);
+}
+static int64_t remote_new(int64_t target, int64_t owner) {
+  int64_t o = mgmt_obj("jc/JmxRemoteConnection");
+  if (!o) return 0;
+  jmx_remote_conn *r = (jmx_remote_conn *)mgmt_salloc(o, sizeof(jmx_remote_conn));
+  r->target = target;
+  r->owner = owner;
+  return o;
+}
+static int64_t remote_objname_text(int64_t on) {
+  if (!on) return 0;
+  if (!strcmp(mgmt_class_c(on), "javax/management/ObjectName")) return jc_jmx_objname_toString(on);
+  return jc_obj_toString(on);
+}
+static int64_t remote_arg1(int64_t a) { return mgmt_array("[Ljava/lang/Object;", 0); }
+static int32_t remote_query_apply(int64_t q, int64_t on) {
+  if (!q) return 1;
+  jc_class *qk = jc_class_of(q);
+  if (!qk) return 1;
+  if (!strcmp(qk->name, "javax/management/ObjectName")) return jc_jmx_objname_apply(q, on);
+  jc_class *iface = jc_class_for_name("javax/management/QueryExp");
+  void *fn = iface ? jc_itab_lookup_opt(qk, iface, "apply", "(Ljavax/management/ObjectName;)Z") : NULL;
+  return fn ? ((int32_t (*)(int64_t, int64_t))fn)(q, on) : 1;
+}
+static int64_t remote_names_set(int64_t arr, int64_t q) {
+  int64_t set = mgmt_set_new();
+  int n = mgmt_alen(arr);
+  for (int i = 0; i < n; i++) {
+    char *t = mgmt_utf8(mgmt_aget(arr, i));
+    int64_t on = t ? on_from_text(t, 0) : 0;
+    if (on && remote_query_apply(q, on)) jc_set_add(set, on);
+  }
+  return set;
+}
+static int64_t remote_mbeans_set(int64_t arr, int64_t q) {
+  int64_t set = mgmt_set_new();
+  int n = mgmt_alen(arr);
+  for (int i = 0; i + 1 < n; i += 2) {
+    char *t = mgmt_utf8(mgmt_aget(arr, i));
+    int64_t on = t ? on_from_text(t, 0) : 0;
+    if (on && remote_query_apply(q, on))
+      jc_set_add(set, oi_new(on, mgmt_aget(arr, i + 1)));
+  }
+  return set;
+}
+static int64_t remote_pair(int64_t obj) {
+  int64_t a = mgmt_array("[Ljava/lang/String;", 2);
+  mgmt_aset(a, 0, jc_jmx_objname_toString(jc_jmx_objectinstance_getObjectName(obj)));
+  mgmt_aset(a, 1, jc_jmx_objectinstance_getClassName(obj));
+  return a;
+}
+static int64_t remote_mbs_create(jmx_remote_conn *r, int64_t cls, int64_t name,
+                                 int64_t args, int64_t sig) {
+  int64_t a = mgmt_array("[Ljava/lang/Object;", 4);
+  mgmt_aset(a, 0, cls); mgmt_aset(a, 1, remote_objname_text(name));
+  mgmt_aset(a, 2, args); mgmt_aset(a, 3, sig);
+  int64_t res = remote_call(r, "jcCreateMBean", "(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;[Ljava/lang/String;)[Ljava/lang/String;", a);
+  if (!res) return 0;
+  int64_t on = on_from_text(mgmt_utf8(mgmt_aget(res, 0)), 0);
+  return oi_new(on, mgmt_aget(res, 1));
+}
+static int64_t remote_mbs_queryNames(jmx_remote_conn *r, int64_t pat, int64_t q) {
+  int64_t a = mgmt_array("[Ljava/lang/Object;", 1);
+  mgmt_aset(a, 0, remote_objname_text(pat));
+  int64_t res = remote_call(r, "jcQueryNames", "(Ljava/lang/String;)[Ljava/lang/String;", a);
+  return remote_names_set(res, q);
+}
+static int64_t remote_mbs_queryMBeans(jmx_remote_conn *r, int64_t pat, int64_t q) {
+  int64_t a = mgmt_array("[Ljava/lang/Object;", 1);
+  mgmt_aset(a, 0, remote_objname_text(pat));
+  int64_t res = remote_call(r, "jcQueryMBeans", "(Ljava/lang/String;)[Ljava/lang/String;", a);
+  return remote_mbeans_set(res, q);
+}
+static int64_t remote_mbs_getObjectInstance(jmx_remote_conn *r, int64_t name) {
+  int64_t a = mgmt_array("[Ljava/lang/Object;", 1);
+  mgmt_aset(a, 0, remote_objname_text(name));
+  int64_t res = remote_call(r, "jcGetObjectInstance", "(Ljava/lang/String;)[Ljava/lang/String;", a);
+  if (!res) return 0;
+  int64_t on = on_from_text(mgmt_utf8(mgmt_aget(res, 0)), 0);
+  return oi_new(on, mgmt_aget(res, 1));
+}
+static int64_t remote_mbs_getAttribute(jmx_remote_conn *r, int64_t name, int64_t attr) {
+  int64_t a = mgmt_array("[Ljava/lang/Object;", 2);
+  mgmt_aset(a, 0, remote_objname_text(name)); mgmt_aset(a, 1, attr);
+  return remote_call(r, "jcGetAttribute", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;", a);
+}
+static int64_t remote_mbs_getAttributes(jmx_remote_conn *r, int64_t name, int64_t names) {
+  int64_t a = mgmt_array("[Ljava/lang/Object;", 2);
+  mgmt_aset(a, 0, remote_objname_text(name)); mgmt_aset(a, 1, names);
+  int64_t res = remote_call(r, "jcGetAttributes", "(Ljava/lang/String;[Ljava/lang/String;)[Ljava/lang/Object;", a);
+  int64_t out = mgmt_obj("javax/management/AttributeList");
+  if (out) jc_list_init(out);
+  int n = mgmt_alen(res);
+  for (int i = 0; i + 1 < n && out; i += 2) {
+    int64_t at = mgmt_obj("javax/management/Attribute");
+    jc_jmx_attribute_init(at, mgmt_aget(res, i), mgmt_aget(res, i + 1));
+    jc_list_add(out, at);
+  }
+  return out;
+}
+static void remote_mbs_setAttribute(jmx_remote_conn *r, int64_t name, int64_t attr) {
+  int64_t a = mgmt_array("[Ljava/lang/Object;", 3);
+  mgmt_aset(a, 0, remote_objname_text(name));
+  mgmt_aset(a, 1, jc_jmx_attribute_getName(attr));
+  mgmt_aset(a, 2, jc_jmx_attribute_getValue(attr));
+  (void)remote_call(r, "jcSetAttribute", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Object;)V", a);
+}
+static int64_t remote_mbs_setAttributes(jmx_remote_conn *r, int64_t name, int64_t attrs) {
+  int64_t out = mgmt_obj("javax/management/AttributeList");
+  if (out) jc_list_init(out);
+  if (!attrs) return out;
+  jc_list *l = (jc_list *)(intptr_t)attrs;
+  for (int32_t i = 0; i < l->size; i++) {
+    int64_t at = l->elems[i];
+    if (!at) continue;
+    remote_mbs_setAttribute(r, name, at);
+    if (out) jc_list_add(out, at);
+  }
+  return out;
+}
+static int64_t remote_mbs_invoke(jmx_remote_conn *r, int64_t name, int64_t op,
+                                 int64_t args, int64_t sig) {
+  int64_t a = mgmt_array("[Ljava/lang/Object;", 4);
+  mgmt_aset(a, 0, remote_objname_text(name)); mgmt_aset(a, 1, op);
+  mgmt_aset(a, 2, args); mgmt_aset(a, 3, sig);
+  return remote_call(r, "jcInvoke", "(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;[Ljava/lang/String;)Ljava/lang/Object;", a);
+}
+static void remote_mbs_remove_listener_entry(jmx_remote_conn *r, jmx_remote_listener **prev) {
+  jmx_remote_listener *e = *prev;
+  *prev = e->next;
+  int64_t a = mgmt_array("[Ljava/lang/Object;", 2);
+  mgmt_aset(a, 0, mgmt_str(e->name ? e->name : ""));
+  mgmt_aset(a, 1, mgmt_box_int(e->id));
+  (void)remote_call(r, "jcRemoveNotificationListener", "(Ljava/lang/String;Ljava/lang/Integer;)V", a);
+  if (e->callback_obj) jc_rmi_unexport(e->callback_obj, 1);
+}
+static void remote_mbs_add_listener(jmx_remote_conn *r, int64_t name, int64_t l, int64_t f, int64_t h) {
+  if (!l) jc_throw_null();
+  for (jmx_remote_listener *e = r->listeners; e; e = e->next)
+    if (e->listener == l && e->filter == f && e->handback == h) return;
+  int64_t cb = mgmt_obj("jc/JmxRemoteListenerImpl");
+  jmx_remote_cb_state *cs = (jmx_remote_cb_state *)mgmt_salloc(cb, sizeof(jmx_remote_cb_state));
+  cs->listener = l; cs->filter = f; cs->handback = h;
+  int64_t port = 0, objid = 0;
+  int64_t proxy = jc_rmi_jmx_export(cb, 0, "jc/JmxRemoteCallback", "127.0.0.1", &port, &objid);
+  char *nt = mgmt_utf8(remote_objname_text(name));
+  int64_t a = mgmt_array("[Ljava/lang/Object;", 2);
+  mgmt_aset(a, 0, mgmt_str(nt ? nt : "")); mgmt_aset(a, 1, proxy);
+  int64_t res = remote_call(r, "jcAddNotificationListener", "(Ljava/lang/String;Ljava/lang/Object;)Ljava/lang/Integer;", a);
+  jmx_remote_listener *e = (jmx_remote_listener *)GC_MALLOC(sizeof(jmx_remote_listener));
+  memset(e, 0, sizeof *e);
+  e->listener = l; e->filter = f; e->handback = h;
+  e->callback_obj = cb; e->id = (int32_t)jc_unbox(res);
+  e->name = nt ? mgmt_dup(nt) : mgmt_dup("");
+  e->next = r->listeners; r->listeners = e;
+}
+static void remote_mbs_remove_listener(jmx_remote_conn *r, int64_t l, int32_t all,
+                                       int64_t f, int64_t h) {
+  jmx_remote_listener **pp = &r->listeners;
+  int rem = 0;
+  while (*pp) {
+    jmx_remote_listener *e = *pp;
+    int ok = all ? (e->listener == l && e->filter == f && e->handback == h) : (e->listener == l);
+    if (ok) { remote_mbs_remove_listener_entry(r, pp); rem = 1; if (!all) return; }
+    else pp = &e->next;
+  }
+  if (!rem) mgmt_throw("javax/management/ListenerNotFoundException", "listener not found");
+}
+static void remote_mbs_close(jmx_remote_conn *r) {
+  if (!r || r->closed) return;
+  while (r->listeners) remote_mbs_remove_listener_entry(r, &r->listeners);
+  int64_t a = remote_arg1(0);
+  (void)remote_call(r, "close", "()V", a);
+  r->closed = 1;
+}
+
+static int64_t jmx_remote_callback_dispatch(int64_t self, const char *name, const char *desc, int64_t args) {
+  (void)desc;
+  if (strcmp(name, "jcHandleNotification") != 0) return 0;
+  jmx_remote_cb_state *st = (jmx_remote_cb_state *)mgmt_state(self);
+  if (!st) return 0;
+  jc_array *a = (jc_array *)(intptr_t)args;
+  int64_t *slots = a ? (int64_t *)a->data : NULL;
+  char *type = slots && a->length > 0 && slots[0] ? mgmt_utf8(slots[0]) : NULL;
+  char *src = slots && a->length > 1 && slots[1] ? mgmt_utf8(slots[1]) : NULL;
+  int64_t seq = slots && a->length > 2 && slots[2] ? jc_unbox(slots[2]) : 0;
+  int64_t tm = slots && a->length > 3 && slots[3] ? jc_unbox(slots[3]) : 0;
+  char *msg = slots && a->length > 4 && slots[4] ? mgmt_utf8(slots[4]) : 0;
+  int64_t data = slots && a->length > 5 ? slots[5] : 0;
+  int64_t n = mgmt_obj("javax/management/Notification");
+  if (!n) return 0;
+  int64_t srcObj = (src && *src) ? on_from_text(src, 0) : 0;
+  if (!srcObj) srcObj = mgmt_str(src ? src : "");
+  jc_jmx_notif_init_seq_msg(n, mgmt_str(type ? type : ""), srcObj, seq, tm, msg ? mgmt_str(msg) : 0);
+  if (data) jc_jmx_notif_setUserData(n, data);
+  jmx_listener_entry e;
+  memset(&e, 0, sizeof e);
+  e.listener = st->listener; e.filter = st->filter; e.handback = st->handback;
+  dispatch_listener(&e, n);
+  return 0;
+}
+
+int64_t jc_jmx_remote_bridge_handle(int64_t self, int64_t notif, int64_t hb) {
+  (void)hb;
+  if (!self || !notif) return 0;
+  int64_t cb = mgmt_state(self) ? *(int64_t *)mgmt_state(self) : 0;
+  if (!cb) return 0;
+  int64_t type = jc_jmx_notif_getType(notif);
+  int64_t src = jc_jmx_event_getSource(notif);
+  int64_t seq = jc_jmx_notif_getSeq(notif);
+  int64_t tm = jc_jmx_notif_getTime(notif);
+  int64_t msg = jc_jmx_notif_getMsg(notif);
+  int64_t data = jc_jmx_notif_getUserData(notif);
+  int64_t srcStr = mgmt_str("");
+  if (src) {
+    if (!strcmp(mgmt_class_c(src), "javax/management/ObjectName")) srcStr = jc_jmx_objname_toString(src);
+    else srcStr = jc_obj_toString(src);
+  }
+  int64_t dataWire = 0;
+  if (data) {
+    const char *dc = mgmt_class_c(data);
+    if (!strcmp(dc, "java/lang/String") || !strncmp(dc, "java/lang/", 10)) dataWire = data;
+    else dataWire = jc_obj_toString(data);
+  }
+  int64_t a = mgmt_array("[Ljava/lang/Object;", 6);
+  mgmt_aset(a, 0, type ? type : mgmt_str(""));
+  mgmt_aset(a, 1, srcStr);
+  mgmt_aset(a, 2, mgmt_box_long(seq));
+  mgmt_aset(a, 3, mgmt_box_long(tm));
+  mgmt_aset(a, 4, msg);
+  mgmt_aset(a, 5, dataWire);
+  jc_rmi_proxy_call(cb, "jc/JmxRemoteCallback", "jcHandleNotification",
+                    "(Ljava/lang/String;Ljava/lang/String;JJLjava/lang/String;Ljava/lang/Object;)V", a);
+  return 0;
+}
+
+static int64_t ext_mbs_call(int64_t s, const char *name, const char *desc, int n, const int64_t *args) {
+  return mgmt_obj_call(s, "javax/management/MBeanServerConnection", name, desc, n, args);
+}
+
 /* MBeanServer */
 typedef struct jmx_entry { int64_t name, object, class_name; jmx_listener_entry *listeners; struct jmx_entry *next; } jmx_entry;
 typedef struct jmx_mbserver { int32_t id, tracked; int64_t dom; jmx_entry *entries; struct jmx_mbserver *next; } jmx_mbserver;
@@ -2596,13 +2890,28 @@ static int64_t mbs_register(int64_t self, int64_t obj, int64_t name) {
   }
   jc_jmx_mbeanreg_postRegister(obj, mgmt_box_bool(1)); return oi_new(fn, mbs_obj_class(obj));
 }
-int64_t jc_jmx_mbs_register(int64_t s, int64_t obj, int64_t name) { return mbs_register(s, obj, name); }
+int64_t jc_jmx_mbs_register(int64_t s, int64_t obj, int64_t name) {
+  if (s && !jmx_local_mbs_is(s)) {
+    int64_t args[3] = {mgmt_box_int(0), obj, name};
+    (void)args;
+    return mgmt_obj_call(s, "javax/management/MBeanServer", "registerMBean",
+                         "(Ljava/lang/Object;Ljavax/management/ObjectName;)Ljavax/management/ObjectInstance;", 2, (int64_t[]){obj, name});
+  }
+  return mbs_register(s, obj, name);
+}
 int64_t jc_jmx_mbs_create_args(int64_t s, int64_t cls, int64_t name, int64_t args, int64_t sig);
 int64_t jc_jmx_mbs_create_loader_args(int64_t s, int64_t cls, int64_t name, int64_t loader, int64_t args, int64_t sig);
 int64_t jc_jmx_mbs_instantiate_1(int64_t s, int64_t cls);
 int64_t jc_jmx_mbs_create_2(int64_t s, int64_t cls, int64_t name) { return jc_jmx_mbs_create_args(s, cls, name, 0, 0); }
 int64_t jc_jmx_mbs_create_3(int64_t s, int64_t cls, int64_t name, int64_t l) { (void)l; return jc_jmx_mbs_create_args(s, cls, name, 0, 0); }
-int64_t jc_jmx_mbs_create_args(int64_t s, int64_t cls, int64_t name, int64_t args, int64_t sig) { return jc_jmx_mbs_create_loader_args(s, cls, name, 0, args, sig); }
+int64_t jc_jmx_mbs_create_args(int64_t s, int64_t cls, int64_t name, int64_t args, int64_t sig) {
+  if (jmx_remote_is(s)) return remote_mbs_create(remote_of(s), cls, name, args, sig);
+  if (s && !jmx_local_mbs_is(s)) {
+    int64_t a[4] = {cls, name, args, sig};
+    return ext_mbs_call(s, "createMBean", "(Ljava/lang/String;Ljavax/management/ObjectName;[Ljava/lang/Object;[Ljava/lang/String;)Ljavax/management/ObjectInstance;", 4, a);
+  }
+  return jc_jmx_mbs_create_loader_args(s, cls, name, 0, args, sig);
+}
 static int64_t instantiate(int64_t clsname, int64_t args, int64_t sig) {
   (void)sig; char *cn = mgmt_utf8(clsname); if (!cn) jc_throw_null();
   char in[512]; size_t n = strlen(cn); if (n >= sizeof in) n = sizeof in - 1; for (size_t i = 0; i < n; i++) in[i] = cn[i] == '.' ? '/' : cn[i]; in[n] = 0;
@@ -2612,17 +2921,51 @@ static int64_t instantiate(int64_t clsname, int64_t args, int64_t sig) {
   int64_t params = mgmt_array("[Ljava/lang/Class;", argc); int64_t ctor = jc_reflect_getDeclaredConstructor((int64_t)(intptr_t)k, params);
   return jc_reflect_constructor_newInstance(ctor, args);
 }
-int64_t jc_jmx_mbs_create_loader_args(int64_t s, int64_t cls, int64_t name, int64_t l, int64_t args, int64_t sig) { (void)l; int64_t obj = instantiate(cls, args, sig); return mbs_register(s, obj, name); }
+int64_t jc_jmx_mbs_create_loader_args(int64_t s, int64_t cls, int64_t name, int64_t l, int64_t args, int64_t sig) {
+  if (jmx_remote_is(s)) return remote_mbs_create(remote_of(s), cls, name, args, sig);
+  if (s && !jmx_local_mbs_is(s)) {
+    int64_t a[5] = {cls, name, l, args, sig};
+    return ext_mbs_call(s, "createMBean", "(Ljava/lang/String;Ljavax/management/ObjectName;Ljavax/management/ObjectName;[Ljava/lang/Object;[Ljava/lang/String;)Ljavax/management/ObjectInstance;", 5, a);
+  }
+  (void)l; int64_t obj = instantiate(cls, args, sig); return mbs_register(s, obj, name);
+}
 void jc_jmx_mbs_unregister(int64_t s, int64_t name) {
+  if (jmx_remote_is(s)) {
+    jmx_remote_conn *r = remote_of(s);
+    int64_t a = mgmt_array("[Ljava/lang/Object;", 1); mgmt_aset(a, 0, remote_objname_text(name));
+    (void)remote_call(r, "jcUnregisterMBean", "(Ljava/lang/String;)V", a); return;
+  }
+  if (s && !jmx_local_mbs_is(s)) { (void)ext_mbs_call(s, "unregisterMBean", "(Ljavax/management/ObjectName;)V", 1, &name); return; }
   jmx_mbserver *m = mbs_of(s); jmx_entry **pp = &m->entries;
   while (*pp) { if (jc_jmx_objname_equals((*pp)->name, name)) { jmx_entry *e = *pp; jc_jmx_mbeanreg_preDeregister(e->object); *pp = e->next; jc_jmx_mbeanreg_postDeregister(e->object); return; } pp = &(*pp)->next; }
   mgmt_throw_instance_not_found(name);
 }
 int64_t jc_jmx_mbs_getObjectInstance(int64_t s, int64_t name) {
+  if (jmx_remote_is(s)) return remote_mbs_getObjectInstance(remote_of(s), name);
+  if (s && !jmx_local_mbs_is(s)) return ext_mbs_call(s, "getObjectInstance", "(Ljavax/management/ObjectName;)Ljavax/management/ObjectInstance;", 1, &name);
   jmx_mbserver *m = mbs_of(s); jmx_entry *e = mbs_find(m, name); if (!e) { mgmt_throw_instance_not_found(name); return 0; } return oi_new(e->name, e->class_name);
 }
-int32_t jc_jmx_mbs_isRegistered(int64_t s, int64_t name) { return mbs_find(mbs_of(s), name) != NULL; }
-int64_t jc_jmx_mbs_getMBeanCount(int64_t s) { int32_t n = 0; for (jmx_entry *e = mbs_of(s)->entries; e; e = e->next) n++; return mgmt_box_int(n); }
+int32_t jc_jmx_mbs_isRegistered(int64_t s, int64_t name) {
+  if (jmx_remote_is(s)) {
+    jmx_remote_conn *r = remote_of(s);
+    int64_t a = mgmt_array("[Ljava/lang/Object;", 1); mgmt_aset(a, 0, remote_objname_text(name));
+    int64_t res = remote_call(r, "jcIsRegistered", "(Ljava/lang/String;)Ljava/lang/Boolean;", a);
+    return res ? (int32_t)jc_unbox(res) : 0;
+  }
+  if (s && !jmx_local_mbs_is(s)) {
+    int64_t res = ext_mbs_call(s, "isRegistered", "(Ljavax/management/ObjectName;)Z", 1, &name);
+    return res ? (int32_t)jc_unbox(res) : 0;
+  }
+  return mbs_find(mbs_of(s), name) != NULL;
+}
+int64_t jc_jmx_mbs_getMBeanCount(int64_t s) {
+  if (jmx_remote_is(s)) {
+    jmx_remote_conn *r = remote_of(s);
+    return remote_call(r, "jcGetMBeanCount", "()Ljava/lang/Integer;", remote_arg1(0));
+  }
+  if (s && !jmx_local_mbs_is(s)) return ext_mbs_call(s, "getMBeanCount", "()Ljava/lang/Integer;", 0, NULL);
+  int32_t n = 0; for (jmx_entry *e = mbs_of(s)->entries; e; e = e->next) n++; return mgmt_box_int(n);
+}
 static void query_set_server(int64_t q, int64_t s) {
   if (!q) return; jc_class *qk = jc_class_of(q); if (qk && !strcmp(qk->name, "javax/management/ObjectName")) return;
   jc_class *iface = jc_class_for_name("javax/management/QueryExp"); if (!iface) return;
@@ -2636,17 +2979,33 @@ static int32_t query_match(jmx_entry *e, int64_t pat, int64_t q) {
   void *fn = jc_itab_lookup_opt(qk, iface, "apply", "(Ljavax/management/ObjectName;)Z"); return fn ? ((int32_t (*)(int64_t, int64_t))fn)(q, e->name) : 1;
 }
 int64_t jc_jmx_mbs_queryNames(int64_t s, int64_t pat, int64_t q) {
+  if (jmx_remote_is(s)) return remote_mbs_queryNames(remote_of(s), pat, q);
+  if (s && !jmx_local_mbs_is(s)) {
+    int64_t a[2] = {pat, q};
+    return ext_mbs_call(s, "queryNames", "(Ljavax/management/ObjectName;Ljavax/management/QueryExp;)Ljava/util/Set;", 2, a);
+  }
   jmx_mbserver *m = mbs_of(s); query_set_server(q, s); int64_t set = mgmt_set_new();
   for (jmx_entry *e = m->entries; e; e = e->next) if (query_match(e, pat, q)) jc_set_add(set, e->name);
   query_set_server(q, 0); return set;
 }
 int64_t jc_jmx_mbs_queryMBeans(int64_t s, int64_t pat, int64_t q) {
+  if (jmx_remote_is(s)) return remote_mbs_queryMBeans(remote_of(s), pat, q);
+  if (s && !jmx_local_mbs_is(s)) {
+    int64_t a[2] = {pat, q};
+    return ext_mbs_call(s, "queryMBeans", "(Ljavax/management/ObjectName;Ljavax/management/QueryExp;)Ljava/util/Set;", 2, a);
+  }
   jmx_mbserver *m = mbs_of(s); query_set_server(q, s); int64_t set = mgmt_set_new();
   for (jmx_entry *e = m->entries; e; e = e->next) if (query_match(e, pat, q)) jc_set_add(set, oi_new(e->name, e->class_name));
   query_set_server(q, 0); return set;
 }
-int64_t jc_jmx_mbs_getDefaultDomain(int64_t s) { return mbs_of(s)->dom; }
+int64_t jc_jmx_mbs_getDefaultDomain(int64_t s) {
+  if (jmx_remote_is(s)) return remote_call(remote_of(s), "jcGetDefaultDomain", "()Ljava/lang/String;", remote_arg1(0));
+  if (s && !jmx_local_mbs_is(s)) return ext_mbs_call(s, "getDefaultDomain", "()Ljava/lang/String;", 0, NULL);
+  return mbs_of(s)->dom;
+}
 int64_t jc_jmx_mbs_getDomains(int64_t s) {
+  if (jmx_remote_is(s)) return remote_call(remote_of(s), "jcGetDomains", "()[Ljava/lang/String;", remote_arg1(0));
+  if (s && !jmx_local_mbs_is(s)) return ext_mbs_call(s, "getDomains", "()[Ljava/lang/String;", 0, NULL);
   jmx_mbserver *m = mbs_of(s); int32_t max = 0; for (jmx_entry *e = m->entries; e; e = e->next) max++;
   char **d = (char **)GC_MALLOC(sizeof(char *) * (size_t)(max > 0 ? max : 1)); int32_t n = 0;
   for (jmx_entry *e = m->entries; e; e = e->next) {
@@ -2664,7 +3023,11 @@ static int64_t mbs_get_attr(int64_t self, int64_t name, int64_t attr) {
   if (is_dynamic(obj)) { int64_t out = 0; if (!dynamic_get(obj, attr, &out)) { mgmt_throw("javax/management/AttributeNotFoundException", a ? a : "attr"); return 0; } return out; }
   int64_t gm = getter_for((int64_t)(intptr_t)jc_class_of(obj), a, NULL); if (!gm) { mgmt_throw_attr_not_found(a); return 0; } return invoke_noargs(gm, obj);
 }
-int64_t jc_jmx_mbs_getAttribute(int64_t s, int64_t n, int64_t a) { return mbs_get_attr(s, n, a); }
+int64_t jc_jmx_mbs_getAttribute(int64_t s, int64_t n, int64_t a) {
+  if (jmx_remote_is(s)) return remote_mbs_getAttribute(remote_of(s), n, a);
+  if (s && !jmx_local_mbs_is(s)) { int64_t args[2] = {n, a}; return ext_mbs_call(s, "getAttribute", "(Ljavax/management/ObjectName;Ljava/lang/String;)Ljava/lang/Object;", 2, args); }
+  return mbs_get_attr(s, n, a);
+}
 static void mbs_set_attr(int64_t self, int64_t name, int64_t attr) {
   jmx_mbserver *m = mbs_of(self); jmx_entry *e = mbs_find(m, name); if (!e) { mgmt_throw_instance_not_found(name); return; }
   int64_t obj = e->object, an = jc_jmx_attribute_getName(attr); char *a = mgmt_utf8(an); if (!a) jc_throw_null();
@@ -2674,8 +3037,14 @@ static void mbs_set_attr(int64_t self, int64_t name, int64_t attr) {
   int64_t sm = setter_for((int64_t)(intptr_t)jc_class_of(obj), a); if (!sm) { mgmt_throw_attr_not_found(a); return; }
   int64_t args = mgmt_array("[Ljava/lang/Object;", 1); mgmt_aset(args, 0, jc_jmx_attribute_getValue(attr)); (void)jc_reflect_method_invoke(sm, obj, args);
 }
-void jc_jmx_mbs_setAttribute(int64_t s, int64_t n, int64_t a) { mbs_set_attr(s, n, a); }
+void jc_jmx_mbs_setAttribute(int64_t s, int64_t n, int64_t a) {
+  if (jmx_remote_is(s)) { remote_mbs_setAttribute(remote_of(s), n, a); return; }
+  if (s && !jmx_local_mbs_is(s)) { int64_t args[2] = {n, a}; (void)ext_mbs_call(s, "setAttribute", "(Ljavax/management/ObjectName;Ljavax/management/Attribute;)V", 2, args); return; }
+  mbs_set_attr(s, n, a);
+}
 int64_t jc_jmx_mbs_getAttributes(int64_t s, int64_t n, int64_t names) {
+  if (jmx_remote_is(s)) return remote_mbs_getAttributes(remote_of(s), n, names);
+  if (s && !jmx_local_mbs_is(s)) { int64_t args[2] = {n, names}; return ext_mbs_call(s, "getAttributes", "(Ljavax/management/ObjectName;[Ljava/lang/String;)Ljavax/management/AttributeList;", 2, args); }
   jmx_mbserver *m = mbs_of(s); jmx_entry *e = mbs_find(m, n); if (!e) { mgmt_throw_instance_not_found(n); return 0; }
   int64_t obj = e->object;
   if (platform_kind(obj)) {
@@ -2690,11 +3059,15 @@ int64_t jc_jmx_mbs_getAttributes(int64_t s, int64_t n, int64_t names) {
   return out;
 }
 int64_t jc_jmx_mbs_setAttributes(int64_t s, int64_t n, int64_t attrs) {
+  if (jmx_remote_is(s)) return remote_mbs_setAttributes(remote_of(s), n, attrs);
+  if (s && !jmx_local_mbs_is(s)) { int64_t args[2] = {n, attrs}; return ext_mbs_call(s, "setAttributes", "(Ljavax/management/ObjectName;Ljavax/management/AttributeList;)Ljavax/management/AttributeList;", 2, args); }
   jmx_mbserver *m = mbs_of(s); if (!mbs_find(m, n)) { mgmt_throw_instance_not_found(n); return 0; }
   int64_t out = mgmt_obj("javax/management/AttributeList"); if (out) jc_list_init(out); if (!attrs) return out; jc_list *l = (jc_list *)(intptr_t)attrs;
   for (int32_t i = 0; i < l->size; i++) { int64_t a = l->elems[i]; if (!a) continue; mbs_set_attr(s, n, a); if (out) jc_list_add(out, a); } return out;
 }
 int64_t jc_jmx_mbs_invoke(int64_t s, int64_t n, int64_t op, int64_t args, int64_t sig) {
+  if (jmx_remote_is(s)) return remote_mbs_invoke(remote_of(s), n, op, args, sig);
+  if (s && !jmx_local_mbs_is(s)) { int64_t a[4] = {n, op, args, sig}; return ext_mbs_call(s, "invoke", "(Ljavax/management/ObjectName;Ljava/lang/String;[Ljava/lang/Object;[Ljava/lang/String;)Ljava/lang/Object;", 4, a); }
   jmx_mbserver *m = mbs_of(s); jmx_entry *e = mbs_find(m, n); if (!e) { mgmt_throw_instance_not_found(n); return 0; }
   int64_t obj = e->object; char *o = mgmt_utf8(op); if (!o) jc_throw_null();
   if (platform_kind(obj)) return pinvoke(obj, o, args);
@@ -2704,6 +3077,18 @@ int64_t jc_jmx_mbs_invoke(int64_t s, int64_t n, int64_t op, int64_t args, int64_
   if (!im) { mgmt_throw_no_operation(o); return 0; } return jc_reflect_method_invoke(im, obj, args);
 }
 int64_t jc_jmx_mbs_getMBeanInfo(int64_t s, int64_t n) {
+  if (jmx_remote_is(s)) {
+    jmx_remote_conn *r = remote_of(s);
+    int64_t a = mgmt_array("[Ljava/lang/Object;", 1); mgmt_aset(a, 0, remote_objname_text(n));
+    int64_t res = remote_call(r, "jcGetMBeanInfo", "(Ljava/lang/String;)[Ljava/lang/String;", a);
+    if (!res || mgmt_alen(res) < 2) return 0;
+    return mi_new(mgmt_aget(res, 0), mgmt_aget(res, 1),
+                  mgmt_array("[Ljavax/management/MBeanAttributeInfo;", 0),
+                  mgmt_array("[Ljavax/management/MBeanConstructorInfo;", 0),
+                  mgmt_array("[Ljavax/management/MBeanOperationInfo;", 0),
+                  mgmt_array("[Ljavax/management/MBeanNotificationInfo;", 0), 0);
+  }
+  if (s && !jmx_local_mbs_is(s)) return ext_mbs_call(s, "getMBeanInfo", "(Ljavax/management/ObjectName;)Ljavax/management/MBeanInfo;", 1, &n);
   jmx_mbserver *m = mbs_of(s); jmx_entry *e = mbs_find(m, n); if (!e) { mgmt_throw_instance_not_found(n); return 0; }
   int64_t obj = e->object; if (platform_kind(obj)) return pinfo(obj);
   if (!strcmp(mgmt_class_c(obj), "javax/management/StandardMBean")) return jc_jmx_stdmbean_getMBeanInfo(obj);
@@ -2711,33 +3096,75 @@ int64_t jc_jmx_mbs_getMBeanInfo(int64_t s, int64_t n) {
   char *cn = mgmt_utf8(mbs_obj_class(obj)); return build_info_from_class((int64_t)(intptr_t)jc_class_of(obj), cn ? cn : "");
 }
 int32_t jc_jmx_mbs_isInstanceOf(int64_t s, int64_t n, int64_t cls) {
+  if (jmx_remote_is(s)) {
+    jmx_remote_conn *r = remote_of(s);
+    int64_t a = mgmt_array("[Ljava/lang/Object;", 2);
+    mgmt_aset(a, 0, remote_objname_text(n)); mgmt_aset(a, 1, cls);
+    int64_t res = remote_call(r, "jcIsInstanceOf", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Boolean;", a);
+    return res ? (int32_t)jc_unbox(res) : 0;
+  }
+  if (s && !jmx_local_mbs_is(s)) { int64_t a[2] = {n, cls}; int64_t res = ext_mbs_call(s, "isInstanceOf", "(Ljavax/management/ObjectName;Ljava/lang/String;)Z", 2, a); return res ? (int32_t)jc_unbox(res) : 0; }
   jmx_mbserver *m = mbs_of(s); jmx_entry *e = mbs_find(m, n); if (!e) { mgmt_throw_instance_not_found(n); return 0; }
   char *cn = mgmt_utf8(cls); if (!cn) return 0; char *ec = mgmt_utf8(e->class_name); if (ec && !strcmp(ec, cn)) return 1;
   char in[512]; size_t l = strlen(cn); if (l >= sizeof in) l = sizeof in - 1; for (size_t i = 0; i < l; i++) in[i] = cn[i] == '.' ? '/' : cn[i]; in[l] = 0;
   jc_class *k = jc_class_for_name(in); return k ? jc_instanceof(e->object, k) : 0;
 }
-int64_t jc_jmx_mbs_instantiate_1(int64_t s, int64_t cls) { (void)s; return instantiate(cls, 0, 0); }
-int64_t jc_jmx_mbs_instantiate_loader(int64_t s, int64_t cls, int64_t l) { (void)s; (void)l; return instantiate(cls, 0, 0); }
-int64_t jc_jmx_mbs_instantiate_args(int64_t s, int64_t cls, int64_t args, int64_t sig) { (void)s; return instantiate(cls, args, sig); }
-int64_t jc_jmx_mbs_instantiate_loader_args(int64_t s, int64_t cls, int64_t l, int64_t args, int64_t sig) { (void)s; (void)l; return instantiate(cls, args, sig); }
-int64_t jc_jmx_mbs_getClassLoader(int64_t s, int64_t n) { (void)s; (void)n; return jc_classloader_getSystem(); }
-int64_t jc_jmx_mbs_getClassLoaderRepository(int64_t s) { (void)s; return 0; }
+int64_t jc_jmx_mbs_instantiate_args(int64_t s, int64_t cls, int64_t args, int64_t sig) {
+  if (jmx_remote_is(s)) {
+    jmx_remote_conn *r = remote_of(s);
+    int64_t a = mgmt_array("[Ljava/lang/Object;", 3);
+    mgmt_aset(a, 0, cls); mgmt_aset(a, 1, args); mgmt_aset(a, 2, sig);
+    return remote_call(r, "jcInstantiate", "(Ljava/lang/String;[Ljava/lang/Object;[Ljava/lang/String;)Ljava/lang/Object;", a);
+  }
+  if (s && !jmx_local_mbs_is(s)) { int64_t a[3] = {cls, args, sig}; return ext_mbs_call(s, "instantiate", "(Ljava/lang/String;[Ljava/lang/Object;[Ljava/lang/String;)Ljava/lang/Object;", 3, a); }
+  return instantiate(cls, args, sig);
+}
+int64_t jc_jmx_mbs_instantiate_1(int64_t s, int64_t cls) { return jc_jmx_mbs_instantiate_args(s, cls, 0, 0); }
+int64_t jc_jmx_mbs_instantiate_loader(int64_t s, int64_t cls, int64_t l) { (void)l; return jc_jmx_mbs_instantiate_args(s, cls, 0, 0); }
+int64_t jc_jmx_mbs_instantiate_loader_args(int64_t s, int64_t cls, int64_t l, int64_t args, int64_t sig) { (void)l; return jc_jmx_mbs_instantiate_args(s, cls, args, sig); }
+int64_t jc_jmx_mbs_getClassLoader(int64_t s, int64_t n) {
+  if (s && !jmx_local_mbs_is(s)) return ext_mbs_call(s, "getClassLoaderFor", "(Ljavax/management/ObjectName;)Ljava/lang/ClassLoader;", 1, &n);
+  (void)s; (void)n; return jc_classloader_getSystem();
+}
+int64_t jc_jmx_mbs_getClassLoaderRepository(int64_t s) {
+  if (s && !jmx_local_mbs_is(s)) return ext_mbs_call(s, "getClassLoaderRepository", "()Ljavax/management/loading/ClassLoaderRepository;", 0, NULL);
+  (void)s; return 0;
+}
 void jc_jmx_mbs_addListener(int64_t s, int64_t n, int64_t l, int64_t f, int64_t h) {
+  if (jmx_remote_is(s)) { remote_mbs_add_listener(remote_of(s), n, l, f, h); return; }
+  if (s && !jmx_local_mbs_is(s)) { int64_t a[4] = {n, l, f, h}; (void)ext_mbs_call(s, "addNotificationListener", "(Ljavax/management/ObjectName;Ljavax/management/NotificationListener;Ljavax/management/NotificationFilter;Ljava/lang/Object;)V", 4, a); return; }
   jmx_mbserver *m = mbs_of(s); jmx_entry *e = mbs_find(m, n); if (!e) { mgmt_throw_instance_not_found(n); return; }
   if (!l) jc_throw_null(); for (jmx_listener_entry *x = e->listeners; x; x = x->next) if (x->listener == l && x->filter == f && x->handback == h) return;
   jmx_listener_entry *x = (jmx_listener_entry *)GC_MALLOC(sizeof(jmx_listener_entry)); x->listener = l; x->filter = f; x->handback = h; x->next = e->listeners; e->listeners = x;
 }
-void jc_jmx_mbs_addListener_name(int64_t s, int64_t n, int64_t ln, int64_t f, int64_t h) { (void)ln; (void)f; (void)h; if (!mbs_find(mbs_of(s), n)) mgmt_throw_instance_not_found(n); }
+void jc_jmx_mbs_addListener_name(int64_t s, int64_t n, int64_t ln, int64_t f, int64_t h) {
+  if (s && !jmx_local_mbs_is(s)) { int64_t a[4] = {n, ln, f, h}; (void)ext_mbs_call(s, "addNotificationListener", "(Ljavax/management/ObjectName;Ljavax/management/ObjectName;Ljavax/management/NotificationFilter;Ljava/lang/Object;)V", 4, a); return; }
+  (void)ln; (void)f; (void)h; if (!mbs_find(mbs_of(s), n)) mgmt_throw_instance_not_found(n);
+}
 static void remove_listener(int64_t s, int64_t n, int64_t l, int64_t f, int64_t h, int all) {
   jmx_mbserver *m = mbs_of(s); jmx_entry *e = mbs_find(m, n); if (!e) { mgmt_throw_instance_not_found(n); return; }
   jmx_listener_entry **pp = &e->listeners; int rem = 0;
   while (*pp) { jmx_listener_entry *x = *pp; int ok = all ? (x->listener == l && x->filter == f && x->handback == h) : (x->listener == l); if (ok) { *pp = x->next; rem = 1; } else pp = &x->next; }
   if (!rem) mgmt_throw("javax/management/ListenerNotFoundException", "listener not found");
 }
-void jc_jmx_mbs_removeListener(int64_t s, int64_t n, int64_t l) { remove_listener(s, n, l, 0, 0, 0); }
-void jc_jmx_mbs_removeListener_all(int64_t s, int64_t n, int64_t l, int64_t f, int64_t h) { remove_listener(s, n, l, f, h, 1); }
-void jc_jmx_mbs_removeListener_name(int64_t s, int64_t n, int64_t ln) { (void)ln; if (!mbs_find(mbs_of(s), n)) mgmt_throw_instance_not_found(n); }
-void jc_jmx_mbs_removeListener_name_all(int64_t s, int64_t n, int64_t ln, int64_t f, int64_t h) { (void)ln; (void)f; (void)h; if (!mbs_find(mbs_of(s), n)) mgmt_throw_instance_not_found(n); }
+void jc_jmx_mbs_removeListener(int64_t s, int64_t n, int64_t l) {
+  if (jmx_remote_is(s)) { remote_mbs_remove_listener(remote_of(s), l, 0, 0, 0); return; }
+  if (s && !jmx_local_mbs_is(s)) { int64_t a[2] = {n, l}; (void)ext_mbs_call(s, "removeNotificationListener", "(Ljavax/management/ObjectName;Ljavax/management/NotificationListener;)V", 2, a); return; }
+  remove_listener(s, n, l, 0, 0, 0);
+}
+void jc_jmx_mbs_removeListener_all(int64_t s, int64_t n, int64_t l, int64_t f, int64_t h) {
+  if (jmx_remote_is(s)) { remote_mbs_remove_listener(remote_of(s), l, 1, f, h); return; }
+  if (s && !jmx_local_mbs_is(s)) { int64_t a[4] = {n, l, f, h}; (void)ext_mbs_call(s, "removeNotificationListener", "(Ljavax/management/ObjectName;Ljavax/management/NotificationListener;Ljavax/management/NotificationFilter;Ljava/lang/Object;)V", 4, a); return; }
+  remove_listener(s, n, l, f, h, 1);
+}
+void jc_jmx_mbs_removeListener_name(int64_t s, int64_t n, int64_t ln) {
+  if (s && !jmx_local_mbs_is(s)) { int64_t a[2] = {n, ln}; (void)ext_mbs_call(s, "removeNotificationListener", "(Ljavax/management/ObjectName;Ljavax/management/ObjectName;)V", 2, a); return; }
+  (void)ln; if (!mbs_find(mbs_of(s), n)) mgmt_throw_instance_not_found(n);
+}
+void jc_jmx_mbs_removeListener_name_all(int64_t s, int64_t n, int64_t ln, int64_t f, int64_t h) {
+  if (s && !jmx_local_mbs_is(s)) { int64_t a[4] = {n, ln, f, h}; (void)ext_mbs_call(s, "removeNotificationListener", "(Ljavax/management/ObjectName;Ljavax/management/ObjectName;Ljavax/management/NotificationFilter;Ljava/lang/Object;)V", 4, a); return; }
+  (void)ln; (void)f; (void)h; if (!mbs_find(mbs_of(s), n)) mgmt_throw_instance_not_found(n);
+}
 int64_t jc_jmx_msf_create_domain(int64_t dom) { int64_t o = mbs_new(dom, 1); remember_server(o); return o; }
 int64_t jc_jmx_msf_create_default(void) { return jc_jmx_msf_create_domain(mgmt_str("DefaultDomain")); }
 int64_t jc_jmx_msf_new_domain(int64_t dom) { int64_t o = mbs_new(dom, 0); remember_server(o); return o; }
@@ -2922,72 +3349,747 @@ int32_t jc_jmx_jmxurl_equals(int64_t a, int64_t b) {
   jmx_url *x = (jmx_url *)mgmt_state(a), *y = (jmx_url *)mgmt_state(b); return x && y && jc_str_equals(x->text, y->text);
 }
 int32_t jc_jmx_jmxurl_hashCode(int64_t s) { jmx_url *u = (jmx_url *)mgmt_state(s); return u ? jc_str_hashCode(u->text) : 0; }
-typedef struct jmx_connserver { jmx_nbs_state base; int64_t url, mbs, attrs; int32_t active; struct jmx_connserver *next; } jmx_connserver;
+typedef struct jmx_connserver jmx_connserver;
+typedef struct jmx_rmi_conn_state jmx_rmi_conn_state;
+typedef struct jmx_rmi_srv_listener {
+  int32_t id;
+  int64_t name;
+  int64_t bridge;
+  struct jmx_rmi_srv_listener *next;
+} jmx_rmi_srv_listener;
+struct jmx_rmi_conn_state {
+  jmx_connserver *cs;
+  int64_t mbs, self, proxy;
+  char *id;
+  int32_t closed, next_listener_id;
+  jmx_rmi_srv_listener *listeners;
+  struct jmx_rmi_conn_state *next;
+};
+struct jmx_connserver {
+  jmx_nbs_state base;
+  int64_t url, mbs, attrs;
+  int32_t active;
+  int64_t server_obj, server_proxy;
+  int32_t reg_port, direct_port;
+  int64_t direct_objid;
+  char *jndi_url, *reg_host, *reg_name, *adv_host;
+  jmx_rmi_conn_state *conns;
+  struct jmx_connserver *next;
+};
+
 static jmx_connserver *g_active_cs;
-static jmx_connserver *cs_of(int64_t s) { if (!s) jc_throw_null(); jmx_connserver *c = (jmx_connserver *)mgmt_state(s); if (!c) mgmt_throw("javax/management/RuntimeOperationsException", "bad connector server"); return c; }
+static int32_t g_rmi_conn_seq;
+
+static int32_t jmx_native_cs_is(int64_t s) {
+  if (!s) return 0;
+  const char *cn = mgmt_class_c(s);
+  return !strcmp(cn, "javax/management/remote/rmi/RMIConnectorServer") ||
+         !strcmp(cn, "javax/management/remote/JMXConnectorServer");
+}
+static int32_t jmx_native_conn_is(int64_t s) {
+  return s && !strcmp(mgmt_class_c(s), "javax/management/remote/rmi/RMIConnector");
+}
+static jmx_connserver *cs_of(int64_t s) {
+  if (!s) jc_throw_null();
+  jmx_connserver *c = (jmx_connserver *)mgmt_state(s);
+  if (!c) mgmt_throw("javax/management/RuntimeOperationsException", "bad connector server");
+  return c;
+}
 static int64_t cs_new(int64_t url, int64_t mbs, int64_t env) {
-  int64_t o = mgmt_obj("javax/management/remote/rmi/RMIConnectorServer"); if (!o) return 0;
+  int64_t o = mgmt_obj("javax/management/remote/rmi/RMIConnectorServer");
+  if (!o) return 0;
   jmx_connserver *s = (jmx_connserver *)mgmt_salloc(o, sizeof(jmx_connserver));
-  s->base.info = mgmt_array("[Ljavax/management/MBeanNotificationInfo;", 0); s->url = url; s->mbs = mbs ? mbs : platform_server(); s->attrs = env ? env : mgmt_map_new(); return o;
+  s->base.info = mgmt_array("[Ljavax/management/MBeanNotificationInfo;", 0);
+  s->url = url; s->mbs = mbs ? mbs : platform_server();
+  s->attrs = env ? env : mgmt_map_new();
+  return o;
 }
-void jc_jmx_connserver_init(int64_t s) { jmx_connserver *c = (jmx_connserver *)mgmt_salloc(s, sizeof(jmx_connserver)); c->base.info = mgmt_array("[Ljavax/management/MBeanNotificationInfo;", 0); c->attrs = mgmt_map_new(); }
-void jc_jmx_connserver_init_mbs(int64_t s, int64_t mbs) { jc_jmx_connserver_init(s); ((jmx_connserver *)mgmt_state(s))->mbs = mbs; }
-void jc_jmx_rmiserver_init(int64_t s, int64_t url, int64_t env) { jmx_connserver *c = (jmx_connserver *)mgmt_salloc(s, sizeof(jmx_connserver)); c->base.info = mgmt_array("[Ljavax/management/MBeanNotificationInfo;", 0); c->url = url; c->mbs = platform_server(); c->attrs = env ? env : mgmt_map_new(); }
-void jc_jmx_rmiserver_init_mbs(int64_t s, int64_t url, int64_t env, int64_t mbs) { jc_jmx_rmiserver_init(s, url, env); ((jmx_connserver *)mgmt_state(s))->mbs = mbs ? mbs : platform_server(); }
-int64_t jc_jmx_connserverfactory_new(int64_t url, int64_t env, int64_t mbs) { if (!url) { mgmt_throw("java/io/IOException", "null URL"); return 0; } return cs_new(url, mbs, env); }
-int64_t jc_jmx_connserver_getMBeanServer(int64_t s) { return cs_of(s)->mbs; }
-void jc_jmx_connserver_setForwarder(int64_t s, int64_t f) { if (f) cs_of(s)->mbs = f; }
-int64_t jc_jmx_connserver_getConnectionIds(int64_t s) { int64_t a = mgmt_array("[Ljava/lang/String;", cs_of(s)->active ? 1 : 0); if (cs_of(s)->active) mgmt_aset(a, 0, mgmt_str("1")); return a; }
-int64_t jc_jmx_connserver_getAddress(int64_t s) { return cs_of(s)->url; }
-int64_t jc_jmx_connserver_getAttributes(int64_t s) { jmx_connserver *c = cs_of(s); int64_t m = mgmt_map_new(); if (c->attrs) { jc_map *src = (jc_map *)(intptr_t)c->attrs; for (int32_t i = 0; i < src->size; i++) jc_map_put(m, src->keys[i], src->vals[i]); } return m; }
-int64_t jc_jmx_connserver_isActive(int64_t s) { return cs_of(s)->active ? 1 : 0; }
+void jc_jmx_connserver_init(int64_t s) {
+  jmx_connserver *c = (jmx_connserver *)mgmt_salloc(s, sizeof(jmx_connserver));
+  c->base.info = mgmt_array("[Ljavax/management/MBeanNotificationInfo;", 0);
+  c->attrs = mgmt_map_new();
+}
+void jc_jmx_connserver_init_mbs(int64_t s, int64_t mbs) {
+  jc_jmx_connserver_init(s);
+  ((jmx_connserver *)mgmt_state(s))->mbs = mbs;
+}
+void jc_jmx_rmiserver_init(int64_t s, int64_t url, int64_t env) {
+  jmx_connserver *c = (jmx_connserver *)mgmt_salloc(s, sizeof(jmx_connserver));
+  c->base.info = mgmt_array("[Ljavax/management/MBeanNotificationInfo;", 0);
+  c->url = url; c->mbs = platform_server(); c->attrs = env ? env : mgmt_map_new();
+}
+void jc_jmx_rmiserver_init_mbs(int64_t s, int64_t url, int64_t env, int64_t mbs) {
+  jc_jmx_rmiserver_init(s, url, env);
+  ((jmx_connserver *)mgmt_state(s))->mbs = mbs ? mbs : platform_server();
+}
+
+static int64_t jmx_env_value(int64_t env, const char *key) {
+  int64_t k = mgmt_str(key);
+  int64_t v = env ? jc_map_get(env, k) : 0;
+  if (!v) v = jc_system_getProperty(k);
+  return v;
+}
+static int64_t jmx_find_provider(int64_t url, int64_t env, const char *suffix, const char *iface) {
+  if (!url) return 0;
+  char *proto = mgmt_utf8(url_of(url)->proto);
+  if (!proto) return 0;
+  int64_t pv = jmx_env_value(env, "jmx.remote.protocol.provider.pkgs");
+  if (!pv) return 0;
+  if (strcmp(mgmt_class_c(pv), "java/lang/String") != 0) {
+    mgmt_throw("javax/management/remote/JMXProviderException",
+               "Value of jmx.remote.protocol.provider.pkgs parameter is not a String");
+    return 0;
+  }
+  char *pkgs = mgmt_utf8(pv);
+  if (!pkgs || !*pkgs) return 0;
+  size_t plen = strlen(pkgs);
+  if (pkgs[0] == '|' || pkgs[plen - 1] == '|' || strstr(pkgs, "||")) {
+    mgmt_throw("javax/management/remote/JMXProviderException",
+               "Value of jmx.remote.protocol.provider.pkgs contains an empty element");
+    return 0;
+  }
+  iface = iface ? iface : "javax/management/remote/JMXConnectorProvider";
+  jc_class *ik = jc_class_for_name(iface);
+  char *copy = mgmt_dup(pkgs);
+  char *part = copy;
+  while (part && *part) {
+    char *bar = strchr(part, '|');
+    if (bar) *bar = 0;
+    while (*part == ' ' || *part == '\t') part++;
+    size_t n = strlen(part);
+    while (n > 0 && (part[n - 1] == ' ' || part[n - 1] == '\t')) part[--n] = 0;
+    if (n > 0) {
+      char cname[1024];
+      snprintf(cname, sizeof cname, "%s.%s.%s", part, proto, suffix);
+      for (char *x = cname; *x; x++) if (*x == '.') *x = '/';
+      jc_class *k = jc_class_for_name(cname);
+      if (k) {
+        jc_ensure_class(k);
+        int64_t prov = jc_reflect_class_newInstance((int64_t)(intptr_t)k);
+        if (!prov) {
+          char msg[512]; snprintf(msg, sizeof msg, "Provider %s cannot be instantiated", cname);
+          mgmt_throw("javax/management/remote/JMXProviderException", msg);
+          return 0;
+        }
+        if (ik && !jc_instanceof(prov, ik)) {
+          char msg[512]; snprintf(msg, sizeof msg, "Provider %s does not implement %s", cname, iface);
+          mgmt_throw("javax/management/remote/JMXProviderException", msg);
+          return 0;
+        }
+        return prov;
+      }
+    }
+    if (!bar) break;
+    part = bar + 1;
+  }
+  return 0;
+}
+
+int64_t jc_jmx_connserverfactory_new(int64_t url, int64_t env, int64_t mbs) {
+  if (!url) { mgmt_throw("java/lang/NullPointerException", "null serviceURL"); return 0; }
+  int64_t e = env ? env : mgmt_map_new();
+  int64_t prov = jmx_find_provider(url, e, "ServerProvider", "javax/management/remote/JMXConnectorServerProvider");
+  if (prov) {
+    int64_t a[3] = {url, e, mbs ? mbs : 0};
+    return mgmt_obj_call(prov, "javax/management/remote/JMXConnectorServerProvider",
+                         "newJMXConnectorServer",
+                         "(Ljavax/management/remote/JMXServiceURL;Ljava/util/Map;Ljavax/management/MBeanServer;)Ljavax/management/remote/JMXConnectorServer;",
+                         3, a);
+  }
+  char *proto = mgmt_utf8(url_of(url)->proto);
+  if (!proto || strcmp(proto, "rmi") != 0) {
+    char msg[512]; snprintf(msg, sizeof msg, "Unsupported protocol: %s", proto ? proto : "");
+    mgmt_throw("java/net/MalformedURLException", msg);
+    return 0;
+  }
+  return cs_new(url, mbs, e);
+}
+
+int64_t jc_jmx_connserver_getMBeanServer(int64_t s) {
+  if (!jmx_native_cs_is(s)) return mgmt_obj_call(s, "javax/management/remote/JMXConnectorServer", "getMBeanServer", "()Ljavax/management/MBeanServer;", 0, NULL);
+  return cs_of(s)->mbs;
+}
+void jc_jmx_connserver_setForwarder(int64_t s, int64_t f) {
+  if (!jmx_native_cs_is(s)) { int64_t a[1] = {f}; (void)mgmt_obj_call(s, "javax/management/remote/JMXConnectorServer", "setMBeanServerForwarder", "(Ljavax/management/remote/MBeanServerForwarder;)V", 1, a); return; }
+  if (f) cs_of(s)->mbs = f;
+}
+int64_t jc_jmx_connserver_getConnectionIds(int64_t s) {
+  if (!jmx_native_cs_is(s)) return mgmt_obj_call(s, "javax/management/remote/JMXConnectorServerMBean", "getConnectionIds", "()[Ljava/lang/String;", 0, NULL);
+  int64_t a = mgmt_array("[Ljava/lang/String;", cs_of(s)->active ? 1 : 0);
+  if (cs_of(s)->active) mgmt_aset(a, 0, mgmt_str("1"));
+  return a;
+}
+int64_t jc_jmx_connserver_getAddress(int64_t s) {
+  if (!jmx_native_cs_is(s)) return mgmt_obj_call(s, "javax/management/remote/JMXAddressable", "getAddress", "()Ljavax/management/remote/JMXServiceURL;", 0, NULL);
+  return cs_of(s)->url;
+}
+int64_t jc_jmx_connserver_getAttributes(int64_t s) {
+  if (!jmx_native_cs_is(s)) return mgmt_obj_call(s, "javax/management/remote/JMXConnectorServer", "getAttributes", "()Ljava/util/Map;", 0, NULL);
+  jmx_connserver *c = cs_of(s);
+  int64_t m = mgmt_map_new();
+  if (c->attrs) {
+    jc_map *src = (jc_map *)(intptr_t)c->attrs;
+    for (int32_t i = 0; i < src->size; i++) jc_map_put(m, src->keys[i], src->vals[i]);
+  }
+  return m;
+}
+int64_t jc_jmx_connserver_isActive(int64_t s) {
+  if (!jmx_native_cs_is(s)) {
+    int64_t res = mgmt_obj_call(s, "javax/management/remote/JMXConnectorServerMBean", "isActive", "()Z", 0, NULL);
+    return res ? (int32_t)jc_unbox(res) : 0;
+  }
+  return cs_of(s)->active ? 1 : 0;
+}
+
+static char *jmx_dup_n(const char *s, size_t n) {
+  char *o = (char *)GC_MALLOC(n + 1);
+  if (n) memcpy(o, s, n);
+  o[n] = 0;
+  return o;
+}
+static int jmx_parse_jndi_rmi(const char *rest, char **host, int32_t *port, char **name) {
+  if (!rest) return 0;
+  const char *p = rest;
+  if (strncmp(p, "rmi://", 6) != 0) return 0;
+  p += 6;
+  const char *hs = p;
+  if (*p == '[') {
+    p++;
+    while (*p && *p != ']') p++;
+    if (*p == ']') p++;
+  } else {
+    while (*p && *p != ':' && *p != '/') p++;
+  }
+  size_t hn = (size_t)(p - hs);
+  if (hn >= 2 && hs[0] == '[' && hs[hn - 1] == ']') { hs++; hn -= 2; }
+  *host = jmx_dup_n(hs, hn);
+  *port = 1099;
+  if (*p == ':') {
+    p++;
+    long long v = 0;
+    int any = 0;
+    while (*p >= '0' && *p <= '9') { v = v * 10 + (*p - '0'); p++; any = 1; }
+    if (any && v >= 0 && v <= 65535) *port = (int32_t)v;
+  }
+  if (*p == '/') p++;
+  *name = mgmt_dup(p);
+  return 1;
+}
+
+typedef struct { const char *host; int port; const char *name; } jmx_unbind_ctx;
+static int64_t jmx_unbind_cb(void *vp) {
+  jmx_unbind_ctx *x = (jmx_unbind_ctx *)vp;
+  jc_rmi_registry_unbind_host(x->host, x->port, x->name);
+  return 0;
+}
+static void jmx_try_unbind(const char *host, int port, const char *name) {
+  if (!name || !*name) return;
+  jmx_unbind_ctx ctx = {host && *host ? host : "127.0.0.1", port, name};
+  int64_t out = 0, exc = 0;
+  (void)jc_catch_java_call(jmx_unbind_cb, &ctx, &out, &exc);
+}
+
 void jc_jmx_connserver_start(int64_t s) {
-  jmx_connserver *c = cs_of(s); if (c->active) { mgmt_throw("java/io/IOException", "already active"); return; }
+  if (!s) jc_throw_null();
+  if (!jmx_native_cs_is(s)) {
+    (void)mgmt_obj_call(s, "javax/management/remote/JMXConnectorServerMBean", "start", "()V", 0, NULL);
+    return;
+  }
+  jmx_connserver *c = cs_of(s);
+  if (c->active) return;
   if (!c->url) { mgmt_throw("java/io/IOException", "no address"); return; }
-  c->active = 1; c->next = g_active_cs; g_active_cs = c;
+  jmx_url *u = (jmx_url *)mgmt_state(c->url);
+  char *proto = mgmt_utf8(u->proto);
+  char *host = mgmt_utf8(u->host);
+  char *path = mgmt_utf8(u->path);
+  if (!proto || strcmp(proto, "rmi") != 0) {
+    char msg[256]; snprintf(msg, sizeof msg, "Invalid protocol type: %s", proto ? proto : "");
+    mgmt_throw("java/net/MalformedURLException", msg);
+    return;
+  }
+  const char *adv = (host && *host && strcmp(host, "0.0.0.0") != 0) ? host : "127.0.0.1";
+  c->adv_host = mgmt_dup(adv);
+  char *reg_host = NULL, *reg_name = NULL;
+  int32_t reg_port = 0;
+  int is_jndi = path && !strncmp(path, "/jndi/rmi://", 12) &&
+                jmx_parse_jndi_rmi(path + 12, &reg_host, &reg_port, &reg_name) && reg_port > 0;
+  if (is_jndi) {
+    c->jndi_url = mgmt_dup(path + 6);
+    c->reg_host = reg_host;
+    c->reg_port = reg_port;
+    c->reg_name = reg_name;
+    if (!*reg_host || !strcmp(reg_host, "localhost") || !strcmp(reg_host, "127.0.0.1") || !strcmp(reg_host, "::1"))
+      (void)jc_rmi_locatereg_create(reg_port);
+    int64_t srv = mgmt_obj("jc/JmxRmiServer");
+    mgmt_set_state(srv, c);
+    c->server_obj = srv;
+    int64_t ep = 0, id = 0;
+    c->server_proxy = jc_rmi_jmx_export(srv, 0, "javax/management/remote/rmi/RMIServer", adv, &ep, &id);
+    jc_rmi_registry_bind_host(reg_host && *reg_host ? reg_host : "127.0.0.1", reg_port, reg_name, c->server_proxy, 1);
+  } else {
+    int32_t port = u->port;
+    int64_t srv = mgmt_obj("jc/JmxRmiServer");
+    mgmt_set_state(srv, c);
+    c->server_obj = srv;
+    int64_t ep = 0, id = 0;
+    c->server_proxy = jc_rmi_jmx_export(srv, port, "javax/management/remote/rmi/RMIServer", adv, &ep, &id);
+    c->direct_port = (int32_t)ep;
+    c->direct_objid = id;
+    char pbuf[64]; snprintf(pbuf, sizeof pbuf, "/stub/%lld", (long long)id);
+    int64_t newurl = url_build(mgmt_str("rmi"), mgmt_str(adv), (int32_t)ep, mgmt_str(pbuf));
+    if (newurl) c->url = newurl;
+  }
+  c->active = 1;
+  c->next = g_active_cs;
+  g_active_cs = c;
 }
+
+static void jmx_server_conn_cleanup(jmx_rmi_conn_state *rc) {
+  if (!rc) return;
+  jmx_mbserver *m = rc->mbs && jmx_local_mbs_is(rc->mbs) ? (jmx_mbserver *)mgmt_state(rc->mbs) : NULL;
+  for (jmx_rmi_srv_listener *l = rc->listeners; l; l = l->next) {
+    if (l->name && m) {
+      jmx_entry *e = mbs_find(m, l->name);
+      if (e) {
+        jmx_listener_entry **pp = &e->listeners;
+        while (*pp) {
+          if ((*pp)->listener == l->bridge) { *pp = (*pp)->next; break; }
+          pp = &(*pp)->next;
+        }
+      }
+    }
+  }
+  rc->listeners = NULL;
+  rc->closed = 1;
+  if (rc->self) jc_rmi_unexport(rc->self, 1);
+}
+
 void jc_jmx_connserver_stop(int64_t s) {
-  jmx_connserver *c = cs_of(s); c->active = 0; jmx_connserver **pp = &g_active_cs;
-  while (*pp) { if (*pp == c) { *pp = c->next; c->next = NULL; break; } pp = &(*pp)->next; }
+  if (!s) jc_throw_null();
+  if (!jmx_native_cs_is(s)) {
+    (void)mgmt_obj_call(s, "javax/management/remote/JMXConnectorServerMBean", "stop", "()V", 0, NULL);
+    return;
+  }
+  jmx_connserver *c = cs_of(s);
+  if (!c->active) { c->active = 0; return; }
+  for (jmx_rmi_conn_state *rc = c->conns; rc; rc = rc->next) jmx_server_conn_cleanup(rc);
+  if (c->server_obj) jc_rmi_unexport(c->server_obj, 1);
+  if (c->jndi_url && c->reg_name)
+    jmx_try_unbind(c->reg_host, c->reg_port, c->reg_name);
+  c->active = 0;
+  jmx_connserver **pp = &g_active_cs;
+  while (*pp) {
+    if (*pp == c) { *pp = c->next; c->next = NULL; break; }
+    pp = &(*pp)->next;
+  }
 }
-static jmx_connserver *cs_find(int64_t url) {
-  if (!url) return NULL; int64_t txt = jc_jmx_jmxurl_toString(url);
-  for (jmx_connserver *c = g_active_cs; c; c = c->next) if (c->url && jc_str_equals(jc_jmx_jmxurl_toString(c->url), txt)) return c;
-  return NULL;
+
+static int64_t jmx_server_names_arr(int64_t set) {
+  int n = jc_set_size(set);
+  int64_t arr = mgmt_array("[Ljava/lang/String;", n);
+  int64_t it = jc_set_iterator(set);
+  int i = 0;
+  while (jc_iter_hasNext(it)) {
+    int64_t on = jc_iter_next(it);
+    if (i < n) mgmt_aset(arr, i++, jc_jmx_objname_toString(on));
+  }
+  return arr;
 }
-typedef struct { int64_t url, mbs, id; jmx_listener_entry *listeners; int32_t connected, closed; } jmx_conn;
+static int64_t jmx_server_mbeans_arr(int64_t set) {
+  int n = jc_set_size(set);
+  int64_t arr = mgmt_array("[Ljava/lang/String;", n * 2);
+  int64_t it = jc_set_iterator(set);
+  int i = 0;
+  while (jc_iter_hasNext(it)) {
+    int64_t oi = jc_iter_next(it);
+    if (i + 1 < n * 2) {
+      mgmt_aset(arr, i++, jc_jmx_objname_toString(jc_jmx_objectinstance_getObjectName(oi)));
+      mgmt_aset(arr, i++, jc_jmx_objectinstance_getClassName(oi));
+    }
+  }
+  return arr;
+}
+static int64_t jmx_wire_value(int64_t v) {
+  if (!v) return 0;
+  const char *cn = mgmt_class_c(v);
+  if (!strcmp(cn, "java/lang/String") || !strcmp(cn, "java/lang/Boolean") ||
+      !strcmp(cn, "java/lang/Byte") || !strcmp(cn, "java/lang/Short") ||
+      !strcmp(cn, "java/lang/Integer") || !strcmp(cn, "java/lang/Long") ||
+      !strcmp(cn, "java/lang/Float") || !strcmp(cn, "java/lang/Double") ||
+      !strcmp(cn, "java/lang/Character"))
+    return v;
+  return jc_obj_toString(v);
+}
+static int64_t jmx_on_arg(int64_t arg) {
+  if (!arg) return 0;
+  char *t = mgmt_utf8(arg);
+  return t ? on_from_text(t, 1) : 0;
+}
+
+static int64_t jmx_server_dispatch(int64_t self, const char *name, const char *desc, int64_t args) {
+  (void)desc;
+  jmx_connserver *cs = (jmx_connserver *)mgmt_state(self);
+  if (!cs) return 0;
+  jc_array *ar = (jc_array *)(intptr_t)args;
+  int64_t *a = ar ? (int64_t *)ar->data : NULL;
+  int ac = ar ? ar->length : 0;
+  if (strcmp(name, "getVersion") == 0) return mgmt_str("1.0");
+  if (strcmp(name, "newClient") == 0) {
+    int64_t o = mgmt_obj("jc/JmxRmiConnection");
+    if (!o) return 0;
+    jmx_rmi_conn_state *rc = (jmx_rmi_conn_state *)mgmt_salloc(o, sizeof(jmx_rmi_conn_state));
+    rc->cs = cs; rc->mbs = cs->mbs; rc->self = o;
+    char b[64]; snprintf(b, sizeof b, "%d", ++g_rmi_conn_seq);
+    rc->id = mgmt_dup(b);
+    rc->next = cs->conns; cs->conns = rc;
+    int64_t p = 0, id = 0;
+    rc->proxy = jc_rmi_jmx_export(o, 0, "javax/management/remote/rmi/RMIConnection",
+                                  cs->adv_host ? cs->adv_host : "127.0.0.1", &p, &id);
+    return rc->proxy;
+  }
+  if (strcmp(name, "toString") == 0) return jc_obj_toString(self);
+  return 0;
+}
+
+static int64_t jmx_conn_dispatch(int64_t self, const char *name, const char *desc, int64_t args) {
+  (void)desc;
+  jmx_rmi_conn_state *rc = (jmx_rmi_conn_state *)mgmt_state(self);
+  if (!rc) return 0;
+  jc_array *ar = (jc_array *)(intptr_t)args;
+  int64_t *a = ar ? (int64_t *)ar->data : NULL;
+  int ac = ar ? ar->length : 0;
+  if (strcmp(name, "getConnectionId") == 0) return mgmt_str(rc->id ? rc->id : "");
+  if (strcmp(name, "close") == 0) { jmx_server_conn_cleanup(rc); return 0; }
+  if (rc->closed) { mgmt_throw("java/io/IOException", "connection closed"); return 0; }
+  if (strcmp(name, "jcGetDefaultDomain") == 0) return jc_jmx_mbs_getDefaultDomain(rc->mbs);
+  if (strcmp(name, "jcGetDomains") == 0) return jc_jmx_mbs_getDomains(rc->mbs);
+  if (strcmp(name, "jcGetMBeanCount") == 0) return jc_jmx_mbs_getMBeanCount(rc->mbs);
+  if (strcmp(name, "jcQueryNames") == 0) {
+    int64_t pat = (ac > 0 && a[0]) ? jmx_on_arg(a[0]) : 0;
+    return jmx_server_names_arr(jc_jmx_mbs_queryNames(rc->mbs, pat, 0));
+  }
+  if (strcmp(name, "jcQueryMBeans") == 0) {
+    int64_t pat = (ac > 0 && a[0]) ? jmx_on_arg(a[0]) : 0;
+    return jmx_server_mbeans_arr(jc_jmx_mbs_queryMBeans(rc->mbs, pat, 0));
+  }
+  if (strcmp(name, "jcIsRegistered") == 0) {
+    int64_t on = jmx_on_arg(ac > 0 ? a[0] : 0);
+    return mgmt_box_bool(jc_jmx_mbs_isRegistered(rc->mbs, on));
+  }
+  if (strcmp(name, "jcGetObjectInstance") == 0) {
+    int64_t on = jmx_on_arg(ac > 0 ? a[0] : 0);
+    int64_t oi = jc_jmx_mbs_getObjectInstance(rc->mbs, on);
+    int64_t arr = mgmt_array("[Ljava/lang/String;", 2);
+    mgmt_aset(arr, 0, jc_jmx_objname_toString(jc_jmx_objectinstance_getObjectName(oi)));
+    mgmt_aset(arr, 1, jc_jmx_objectinstance_getClassName(oi));
+    return arr;
+  }
+  if (strcmp(name, "jcGetAttribute") == 0) {
+    int64_t on = jmx_on_arg(ac > 0 ? a[0] : 0);
+    int64_t v = jc_jmx_mbs_getAttribute(rc->mbs, on, ac > 1 ? a[1] : 0);
+    return jmx_wire_value(v);
+  }
+  if (strcmp(name, "jcGetAttributes") == 0) {
+    int64_t on = jmx_on_arg(ac > 0 ? a[0] : 0);
+    int64_t list = jc_jmx_mbs_getAttributes(rc->mbs, on, ac > 1 ? a[1] : 0);
+    jc_list *l = list ? (jc_list *)(intptr_t)list : NULL;
+    int n = l ? l->size : 0;
+    int64_t arr = mgmt_array("[Ljava/lang/Object;", n * 2);
+    for (int i = 0; i < n; i++) {
+      int64_t at = l->elems[i];
+      mgmt_aset(arr, i * 2, jc_jmx_attribute_getName(at));
+      mgmt_aset(arr, i * 2 + 1, jmx_wire_value(jc_jmx_attribute_getValue(at)));
+    }
+    return arr;
+  }
+  if (strcmp(name, "jcSetAttribute") == 0) {
+    int64_t on = jmx_on_arg(ac > 0 ? a[0] : 0);
+    int64_t at = mgmt_obj("javax/management/Attribute");
+    jc_jmx_attribute_init(at, ac > 1 ? a[1] : 0, ac > 2 ? a[2] : 0);
+    jc_jmx_mbs_setAttribute(rc->mbs, on, at);
+    return 0;
+  }
+  if (strcmp(name, "jcInvoke") == 0) {
+    int64_t on = jmx_on_arg(ac > 0 ? a[0] : 0);
+    int64_t v = jc_jmx_mbs_invoke(rc->mbs, on, ac > 1 ? a[1] : 0,
+                                  ac > 2 ? a[2] : 0, ac > 3 ? a[3] : 0);
+    return jmx_wire_value(v);
+  }
+  if (strcmp(name, "jcIsInstanceOf") == 0) {
+    int64_t on = jmx_on_arg(ac > 0 ? a[0] : 0);
+    return mgmt_box_bool(jc_jmx_mbs_isInstanceOf(rc->mbs, on, ac > 1 ? a[1] : 0));
+  }
+  if (strcmp(name, "jcUnregisterMBean") == 0) {
+    int64_t on = jmx_on_arg(ac > 0 ? a[0] : 0);
+    jc_jmx_mbs_unregister(rc->mbs, on);
+    return 0;
+  }
+  if (strcmp(name, "jcCreateMBean") == 0) {
+    int64_t cls = ac > 0 ? a[0] : 0;
+    int64_t on = jmx_on_arg(ac > 1 ? a[1] : 0);
+    int64_t oi = jc_jmx_mbs_create_args(rc->mbs, cls, on,
+                                        ac > 2 ? a[2] : 0, ac > 3 ? a[3] : 0);
+    int64_t arr = mgmt_array("[Ljava/lang/String;", 2);
+    mgmt_aset(arr, 0, jc_jmx_objname_toString(jc_jmx_objectinstance_getObjectName(oi)));
+    mgmt_aset(arr, 1, jc_jmx_objectinstance_getClassName(oi));
+    return arr;
+  }
+  if (strcmp(name, "jcInstantiate") == 0) {
+    return jmx_wire_value(jc_jmx_mbs_instantiate_args(rc->mbs, ac > 0 ? a[0] : 0,
+                                                      ac > 1 ? a[1] : 0, ac > 2 ? a[2] : 0));
+  }
+  if (strcmp(name, "jcGetMBeanInfo") == 0) {
+    int64_t on = jmx_on_arg(ac > 0 ? a[0] : 0);
+    int64_t info = jc_jmx_mbs_getMBeanInfo(rc->mbs, on);
+    int64_t arr = mgmt_array("[Ljava/lang/String;", 2);
+    mgmt_aset(arr, 0, info ? jc_jmx_mbeaninfo_getClassName(info) : mgmt_str(""));
+    mgmt_aset(arr, 1, info ? jc_jmx_mbeaninfo_getDescription(info) : mgmt_str(""));
+    return arr;
+  }
+  if (strcmp(name, "jcAddNotificationListener") == 0) {
+    int64_t on = jmx_on_arg(ac > 0 ? a[0] : 0);
+    int64_t cb = ac > 1 ? a[1] : 0;
+    int64_t bridge = mgmt_obj("jc/JmxRemoteNotifyListener");
+    int64_t *st = (int64_t *)mgmt_salloc(bridge, sizeof(int64_t));
+    *st = cb;
+    jc_jmx_mbs_addListener(rc->mbs, on, bridge, 0, 0);
+    jmx_rmi_srv_listener *l = (jmx_rmi_srv_listener *)GC_MALLOC(sizeof(jmx_rmi_srv_listener));
+    memset(l, 0, sizeof *l);
+    l->id = ++rc->next_listener_id; l->name = on; l->bridge = bridge;
+    l->next = rc->listeners; rc->listeners = l;
+    return mgmt_box_int(l->id);
+  }
+  if (strcmp(name, "jcRemoveNotificationListener") == 0) {
+    int64_t on = jmx_on_arg(ac > 0 ? a[0] : 0);
+    int id = (ac > 1 && a[1]) ? (int32_t)jc_unbox(a[1]) : 0;
+    jmx_rmi_srv_listener **pp = &rc->listeners;
+    while (*pp) {
+      jmx_rmi_srv_listener *l = *pp;
+      if (l->id == id) {
+        *pp = l->next;
+        jc_jmx_mbs_removeListener(rc->mbs, on ? on : l->name, l->bridge);
+        return 0;
+      }
+      pp = &l->next;
+    }
+    mgmt_throw("javax/management/ListenerNotFoundException", "listener not found");
+    return 0;
+  }
+  if (strcmp(name, "jcHandleNotification") == 0) return 0;
+  return 0;
+}
+
+int32_t jc_jmx_rmi_dispatch_supported(int64_t obj) {
+  if (!obj) return 0;
+  const char *cn = mgmt_class_c(obj);
+  return !strcmp(cn, "jc/JmxRmiServer") || !strcmp(cn, "jc/JmxRmiConnection") ||
+         !strcmp(cn, "jc/JmxRemoteListenerImpl");
+}
+int64_t jc_jmx_rmi_dispatch(int64_t obj, const char *name, const char *desc, int64_t args) {
+  const char *cn = mgmt_class_c(obj);
+  if (!strcmp(cn, "jc/JmxRmiServer")) return jmx_server_dispatch(obj, name, desc, args);
+  if (!strcmp(cn, "jc/JmxRmiConnection")) return jmx_conn_dispatch(obj, name, desc, args);
+  if (!strcmp(cn, "jc/JmxRemoteListenerImpl")) return jmx_remote_callback_dispatch(obj, name, desc, args);
+  return 0;
+}
+
+typedef struct {
+  int64_t url, mbs, id, server;
+  jmx_listener_entry *listeners;
+  int32_t connected, closed;
+} jmx_conn;
 static int32_t g_conn_seq;
-static jmx_conn *conn_of(int64_t s) { if (!s) jc_throw_null(); return (jmx_conn *)mgmt_state(s); }
+static jmx_conn *conn_of(int64_t s) {
+  if (!s) jc_throw_null();
+  return (jmx_conn *)mgmt_state(s);
+}
 static void conn_notify(int64_t self, jmx_conn *c, const char *type) {
-  if (!c->listeners) return; int64_t n = mgmt_obj("javax/management/Notification"); if (!n) return;
-  jc_jmx_notif_init(n, mgmt_str(type), self, 0); for (jmx_listener_entry *e = c->listeners; e; e = e->next) dispatch_listener(e, n);
+  if (!c->listeners) return;
+  int64_t n = mgmt_obj("javax/management/Notification");
+  if (!n) return;
+  jc_jmx_notif_init(n, mgmt_str(type), self, 0);
+  for (jmx_listener_entry *e = c->listeners; e; e = e->next) dispatch_listener(e, n);
 }
 static int64_t conn_new(int64_t url, int64_t mbs, int32_t connected) {
-  int64_t o = mgmt_obj("javax/management/remote/rmi/RMIConnector"); if (!o) return 0;
-  jmx_conn *c = (jmx_conn *)mgmt_salloc(o, sizeof(jmx_conn)); c->url = url; c->mbs = mbs; c->connected = connected;
-  char b[64]; snprintf(b, sizeof b, "%d", ++g_conn_seq); c->id = mgmt_str(b); return o;
+  int64_t o = mgmt_obj("javax/management/remote/rmi/RMIConnector");
+  if (!o) return 0;
+  jmx_conn *c = (jmx_conn *)mgmt_salloc(o, sizeof(jmx_conn));
+  c->url = url; c->mbs = mbs; c->connected = connected;
+  char b[64]; snprintf(b, sizeof b, "%d", ++g_conn_seq);
+  c->id = mgmt_str(b);
+  return o;
 }
-void jc_jmx_rmiconnector_init(int64_t s, int64_t url, int64_t env) { (void)env; int64_t o = conn_new(url, 0, 0); if (o) mgmt_set_state(s, mgmt_state(o)); }
-void jc_jmx_rmiconnector_init_server(int64_t s, int64_t srv, int64_t env) { (void)srv; (void)env; int64_t o = conn_new(0, 0, 0); if (o) mgmt_set_state(s, mgmt_state(o)); }
+void jc_jmx_rmiconnector_init(int64_t s, int64_t url, int64_t env) {
+  (void)env;
+  int64_t o = conn_new(url, 0, 0);
+  if (o) mgmt_set_state(s, mgmt_state(o));
+}
+void jc_jmx_rmiconnector_init_server(int64_t s, int64_t srv, int64_t env) {
+  (void)env;
+  int64_t o = conn_new(0, 0, 0);
+  if (o) {
+    jmx_conn *c = (jmx_conn *)mgmt_state(o);
+    c->server = srv;
+    mgmt_set_state(s, mgmt_state(o));
+  }
+}
+
+static int64_t jmx_lookup_rmi_server(int64_t url) {
+  jmx_url *u = (jmx_url *)mgmt_state(url);
+  char *proto = mgmt_utf8(u->proto);
+  char *host = mgmt_utf8(u->host);
+  char *path = mgmt_utf8(u->path);
+  if (!proto || strcmp(proto, "rmi") != 0) {
+    char msg[256]; snprintf(msg, sizeof msg, "Unsupported protocol: %s", proto ? proto : "");
+    mgmt_throw("java/net/MalformedURLException", msg);
+    return 0;
+  }
+  if (path && !strncmp(path, "/jndi/rmi://", 12)) {
+    int64_t s = mgmt_str(path + 6);
+    return jc_rmi_naming_lookup(s);
+  }
+  if (path && !strncmp(path, "/stub/", 6)) {
+    char *end = NULL;
+    long long id = strtoll(path + 6, &end, 10);
+    if (end && end != path + 6) {
+      const char *h = (host && *host) ? host : "127.0.0.1";
+      return jc_rmi_jmx_proxy(h, u->port, (int64_t)id, "javax/management/remote/rmi/RMIServer");
+    }
+  }
+  mgmt_throw("java/io/IOException", "unsupported RMI service URL");
+  return 0;
+}
+
+void jc_jmx_connector_connect_map(int64_t s, int64_t e) {
+  if (!s) jc_throw_null();
+  if (!jmx_native_conn_is(s)) {
+    int64_t a[1] = {e};
+    (void)mgmt_obj_call(s, "javax/management/remote/JMXConnector", "connect", "(Ljava/util/Map;)V", 1, a);
+    return;
+  }
+  jmx_conn *c = conn_of(s);
+  if (c->connected && !c->closed) return;
+  if (c->closed) { mgmt_throw("java/io/IOException", "connector closed"); return; }
+  int64_t server = c->server;
+  if (!server) {
+    if (!c->url) { mgmt_throw("java/io/IOException", "no address"); return; }
+    server = jmx_lookup_rmi_server(c->url);
+  }
+  int64_t a0 = mgmt_array("[Ljava/lang/Object;", 1);
+  mgmt_aset(a0, 0, 0);
+  int64_t target = jc_rmi_proxy_call(server, "javax/management/remote/rmi/RMIServer", "newClient",
+                                     "(Ljava/lang/Object;)Ljavax/management/remote/rmi/RMIConnection;", a0);
+  int64_t cid = jc_rmi_proxy_call(target, "javax/management/remote/rmi/RMIConnection",
+                                  "getConnectionId", "()Ljava/lang/String;", remote_arg1(0));
+  int64_t rc = remote_new(target, s);
+  c->mbs = rc;
+  if (cid) c->id = cid;
+  c->connected = 1; c->closed = 0;
+  conn_notify(s, c, "jmx.remote.connection.opened");
+}
 void jc_jmx_connector_connect(int64_t s) {
-  jmx_conn *c = conn_of(s); if (!c->url) { mgmt_throw("java/io/IOException", "no address"); return; }
-  jmx_connserver *cs = cs_find(c->url); if (!cs) { mgmt_throw("java/io/IOException", "no connector server"); return; }
-  c->mbs = cs->mbs; c->connected = 1; c->closed = 0; conn_notify(s, c, "jmx.remote.connection.opened");
+  if (!s) jc_throw_null();
+  if (!jmx_native_conn_is(s)) {
+    (void)mgmt_obj_call(s, "javax/management/remote/JMXConnector", "connect", "()V", 0, NULL);
+    return;
+  }
+  jc_jmx_connector_connect_map(s, 0);
 }
-void jc_jmx_connector_connect_map(int64_t s, int64_t e) { (void)e; jc_jmx_connector_connect(s); }
-int64_t jc_jmx_connector_getConnection(int64_t s) { jmx_conn *c = conn_of(s); if (!c->connected || c->closed || !c->mbs) { mgmt_throw("java/io/IOException", "not connected"); return 0; } return c->mbs; }
-int64_t jc_jmx_connector_getConnection_subject(int64_t s, int64_t sub) { (void)sub; return jc_jmx_connector_getConnection(s); }
-int64_t jc_jmx_connector_getConnectionId(int64_t s) { jmx_conn *c = conn_of(s); if (!c->connected || c->closed) { mgmt_throw("java/io/IOException", "not connected"); return 0; } return c->id; }
-void jc_jmx_connector_close(int64_t s) { jmx_conn *c = conn_of(s); if (c->connected && !c->closed) conn_notify(s, c, "jmx.remote.connection.closed"); c->connected = 0; c->closed = 1; c->mbs = 0; }
-int64_t jc_jmx_connector_getAddress(int64_t s) { return conn_of(s)->url; }
-int64_t jc_jmx_connector_toString(int64_t s) { jmx_conn *c = conn_of(s); int64_t sb = jc_sb_new(); jc_sb_append_str(sb, mgmt_str("RMIConnector[")); if (c->url) jc_sb_append_str(sb, jc_jmx_jmxurl_toString(c->url)); jc_sb_append_char(sb, ']'); return jc_sb_to_string(sb); }
-void jc_jmx_connector_addListener(int64_t s, int64_t l, int64_t f, int64_t h) { if (!l) jc_throw_null(); jmx_conn *c = conn_of(s); for (jmx_listener_entry *e = c->listeners; e; e = e->next) if (e->listener == l && e->filter == f && e->handback == h) return; jmx_listener_entry *e = (jmx_listener_entry *)GC_MALLOC(sizeof(jmx_listener_entry)); e->listener = l; e->filter = f; e->handback = h; e->next = c->listeners; c->listeners = e; }
-void jc_jmx_connector_removeListener(int64_t s, int64_t l) { jmx_conn *c = conn_of(s); jmx_listener_entry **pp = &c->listeners; int rem = 0; while (*pp) { if ((*pp)->listener == l) { *pp = (*pp)->next; rem = 1; } else pp = &(*pp)->next; } if (!rem) mgmt_throw("javax/management/ListenerNotFoundException", "listener not found"); }
-void jc_jmx_connector_removeListener_all(int64_t s, int64_t l, int64_t f, int64_t h) { jmx_conn *c = conn_of(s); jmx_listener_entry **pp = &c->listeners; int rem = 0; while (*pp) { jmx_listener_entry *e = *pp; if (e->listener == l && e->filter == f && e->handback == h) { *pp = e->next; rem = 1; } else pp = &e->next; } if (!rem) mgmt_throw("javax/management/ListenerNotFoundException", "listener not found"); }
-int64_t jc_jmx_connserver_toConnector(int64_t s, int64_t env) { (void)env; jmx_connserver *c = cs_of(s); return conn_new(c->url, c->mbs, 1); }
-int64_t jc_jmx_connfactory_new(int64_t url, int64_t env) { (void)env; if (!url) { mgmt_throw("java/io/IOException", "null URL"); return 0; } return conn_new(url, 0, 0); }
-int64_t jc_jmx_connfactory_connect_map(int64_t url, int64_t env) { int64_t c = jc_jmx_connfactory_new(url, env); if (c) jc_jmx_connector_connect_map(c, env); return c; }
-int64_t jc_jmx_connfactory_connect_1(int64_t url) { return jc_jmx_connfactory_connect_map(url, 0); }
+int64_t jc_jmx_connector_getConnection(int64_t s) {
+  if (!s) jc_throw_null();
+  if (!jmx_native_conn_is(s)) return mgmt_obj_call(s, "javax/management/remote/JMXConnector", "getMBeanServerConnection", "()Ljavax/management/MBeanServerConnection;", 0, NULL);
+  jmx_conn *c = conn_of(s);
+  if (!c->connected || c->closed || !c->mbs) { mgmt_throw("java/io/IOException", "not connected"); return 0; }
+  return c->mbs;
+}
+int64_t jc_jmx_connector_getConnection_subject(int64_t s, int64_t sub) {
+  if (!jmx_native_conn_is(s)) {
+    int64_t a[1] = {sub};
+    return mgmt_obj_call(s, "javax/management/remote/JMXConnector", "getMBeanServerConnection", "(Ljavax/security/auth/Subject;)Ljavax/management/MBeanServerConnection;", 1, a);
+  }
+  (void)sub; return jc_jmx_connector_getConnection(s);
+}
+int64_t jc_jmx_connector_getConnectionId(int64_t s) {
+  if (!jmx_native_conn_is(s)) return mgmt_obj_call(s, "javax/management/remote/JMXConnector", "getConnectionId", "()Ljava/lang/String;", 0, NULL);
+  jmx_conn *c = conn_of(s);
+  if (!c->connected || c->closed) { mgmt_throw("java/io/IOException", "not connected"); return 0; }
+  return c->id;
+}
+void jc_jmx_connector_close(int64_t s) {
+  if (!s) jc_throw_null();
+  if (!jmx_native_conn_is(s)) { (void)mgmt_obj_call(s, "javax/management/remote/JMXConnector", "close", "()V", 0, NULL); return; }
+  jmx_conn *c = conn_of(s);
+  if (c->connected && !c->closed) conn_notify(s, c, "jmx.remote.connection.closed");
+  if (c->mbs && jmx_remote_is(c->mbs)) remote_mbs_close(remote_of(c->mbs));
+  c->connected = 0; c->closed = 1; c->mbs = 0;
+}
+int64_t jc_jmx_connector_getAddress(int64_t s) {
+  if (!jmx_native_conn_is(s)) return mgmt_obj_call(s, "javax/management/remote/JMXAddressable", "getAddress", "()Ljavax/management/remote/JMXServiceURL;", 0, NULL);
+  return conn_of(s)->url;
+}
+int64_t jc_jmx_connector_toString(int64_t s) {
+  if (!jmx_native_conn_is(s)) return jc_obj_toString(s);
+  jmx_conn *c = conn_of(s);
+  int64_t sb = jc_sb_new();
+  jc_sb_append_str(sb, mgmt_str("RMIConnector["));
+  if (c->url) jc_sb_append_str(sb, jc_jmx_jmxurl_toString(c->url));
+  jc_sb_append_char(sb, ']');
+  return jc_sb_to_string(sb);
+}
+void jc_jmx_connector_addListener(int64_t s, int64_t l, int64_t f, int64_t h) {
+  if (!jmx_native_conn_is(s)) { int64_t a[3] = {l, f, h}; (void)mgmt_obj_call(s, "javax/management/remote/JMXConnector", "addConnectionNotificationListener", "(Ljavax/management/NotificationListener;Ljavax/management/NotificationFilter;Ljava/lang/Object;)V", 3, a); return; }
+  if (!l) jc_throw_null();
+  jmx_conn *c = conn_of(s);
+  for (jmx_listener_entry *e = c->listeners; e; e = e->next) if (e->listener == l && e->filter == f && e->handback == h) return;
+  jmx_listener_entry *e = (jmx_listener_entry *)GC_MALLOC(sizeof(jmx_listener_entry));
+  e->listener = l; e->filter = f; e->handback = h; e->next = c->listeners; c->listeners = e;
+}
+void jc_jmx_connector_removeListener(int64_t s, int64_t l) {
+  if (!jmx_native_conn_is(s)) { int64_t a[1] = {l}; (void)mgmt_obj_call(s, "javax/management/remote/JMXConnector", "removeConnectionNotificationListener", "(Ljavax/management/NotificationListener;)V", 1, a); return; }
+  jmx_conn *c = conn_of(s); jmx_listener_entry **pp = &c->listeners; int rem = 0;
+  while (*pp) { if ((*pp)->listener == l) { *pp = (*pp)->next; rem = 1; } else pp = &(*pp)->next; }
+  if (!rem) mgmt_throw("javax/management/ListenerNotFoundException", "listener not found");
+}
+void jc_jmx_connector_removeListener_all(int64_t s, int64_t l, int64_t f, int64_t h) {
+  if (!jmx_native_conn_is(s)) { int64_t a[3] = {l, f, h}; (void)mgmt_obj_call(s, "javax/management/remote/JMXConnector", "removeConnectionNotificationListener", "(Ljavax/management/NotificationListener;Ljavax/management/NotificationFilter;Ljava/lang/Object;)V", 3, a); return; }
+  jmx_conn *c = conn_of(s); jmx_listener_entry **pp = &c->listeners; int rem = 0;
+  while (*pp) { jmx_listener_entry *e = *pp; if (e->listener == l && e->filter == f && e->handback == h) { *pp = e->next; rem = 1; } else pp = &e->next; }
+  if (!rem) mgmt_throw("javax/management/ListenerNotFoundException", "listener not found");
+}
+int64_t jc_jmx_connserver_toConnector(int64_t s, int64_t env) {
+  if (!jmx_native_cs_is(s)) { int64_t a[1] = {env}; return mgmt_obj_call(s, "javax/management/remote/JMXConnectorServer", "toJMXConnector", "(Ljava/util/Map;)Ljavax/management/remote/JMXConnector;", 1, a); }
+  (void)env;
+  jmx_connserver *c = cs_of(s);
+  return conn_new(c->url, c->mbs, 1);
+}
+static int64_t jmx_connector_for_url(int64_t url, int64_t env) {
+  if (!url) { mgmt_throw("java/lang/NullPointerException", "null serviceURL"); return 0; }
+  int64_t e = env ? env : mgmt_map_new();
+  int64_t prov = jmx_find_provider(url, e, "ClientProvider", "javax/management/remote/JMXConnectorProvider");
+  if (prov) {
+    int64_t a[2] = {url, e};
+    return mgmt_obj_call(prov, "javax/management/remote/JMXConnectorProvider", "newJMXConnector",
+                         "(Ljavax/management/remote/JMXServiceURL;Ljava/util/Map;)Ljavax/management/remote/JMXConnector;", 2, a);
+  }
+  char *proto = mgmt_utf8(url_of(url)->proto);
+  if (!proto || strcmp(proto, "rmi") != 0) {
+    char msg[512]; snprintf(msg, sizeof msg, "Unsupported protocol: %s", proto ? proto : "");
+    mgmt_throw("java/net/MalformedURLException", msg);
+    return 0;
+  }
+  return conn_new(url, 0, 0);
+}
+int64_t jc_jmx_connfactory_new(int64_t url, int64_t env) {
+  return jmx_connector_for_url(url, env);
+}
+int64_t jc_jmx_connfactory_connect_map(int64_t url, int64_t env) {
+  int64_t c = jmx_connector_for_url(url, env);
+  if (c) jc_jmx_connector_connect_map(c, env);
+  return c;
+}
+int64_t jc_jmx_connfactory_connect_1(int64_t url) {
+  return jc_jmx_connfactory_connect_map(url, 0);
+}
 
 /* jdk.management.agent */
 static int64_t g_agent_addr, g_agent_remote, g_agent_props, g_agent_server;

@@ -1072,7 +1072,10 @@ Runtime classes:
   Remote API:
   `javax.management.remote` `JMXServiceURL`, `JMXConnectorServerFactory`,
   `JMXConnectorFactory`, `JMXConnectorServer` (`start`/`stop`/`isActive`/
-  `toJMXConnector`) and an in-process URL-registered connector. The
+  `toJMXConnector`), protocol provider packages and `RMIConnector`/
+  `RMIConnectorServer` over the native RMI transport (registry `/jndi/rmi://`
+  service URLs, direct encoded stub URLs, remote MBean queries/attributes/
+  operations and notifications). The
   `jdk.management.agent` surface (`Agent`, `AgentConfigurationError`,
   `ConnectorAddressLink` and `sun.management.jmxremote.ConnectorBootstrap`) is
   available for local/remote agent startup and address export.
