@@ -600,9 +600,12 @@ without requiring SDKs.
 
 ## Limitations
 
-- No runtime bytecode generation for classes not present in the compiled
-  closure. `Class.forName` and `ServiceLoader` only see classes that are part
-  of the compiled closure; resources are embedded at compile time.
+- Runtime-generated classes defined through `Lookup.defineClass`,
+  `ClassLoader.defineClass`, `Unsafe.defineClass` and JNI `DefineClass`
+  execute in the bytecode interpreter with tiered hot-method recompilation.
+  `Class.forName` and `ServiceLoader` only see classes in the compiled closure
+  or already loaded at runtime; resources are embedded at compile time from
+  the build classpath.
 - `LambdaMetafactory`, `StringConcatFactory`, `ObjectMethods`,
   `ConstantBootstraps` and `SwitchBootstraps` bootstraps are lowered directly;
   other `invokedynamic` call sites link through a static bootstrap method
@@ -628,9 +631,12 @@ without requiring SDKs.
   `thenComparing(Comparator)`, downstream-comparator key overloads and
   `nullsFirst`/`nullsLast`.
 - `HashMap` iteration order is insertion order; the JVM's order is unspecified.
-- Reflection covers compiled classes: lookup, invocation, parameter/return/field
-  types and primitive `Class` objects (`int.class`, `Integer.TYPE`); custom
-  class loaders stay unsupported.
+- Reflection covers compiled and runtime-defined classes: lookup, invocation,
+  parameter/return/field types, primitive `Class` objects (`int.class`,
+  `Integer.TYPE`), runtime annotations and proxies. Custom class loaders,
+  parent delegation and directory/jar `URLClassLoader` loading are supported;
+  runtime-generated classes execute in the interpreter rather than being
+  JIT-compiled.
 - JNI libraries resolve symbols from the shared objects loaded by
   `System.load`/`loadLibrary`; `DefineClass` honors the supplied loader for
   classes present in the compiled image, and native direct `ByteBuffer`s use
@@ -656,6 +662,7 @@ without requiring SDKs.
 ```sh
 scripts/fetch-test-jars.sh
 make verify        # gofmt check, go vet, full test suite
+make tier2         # T2 dynamic programs gate (Class.forName, ServiceLoader, annotations, proxies, bytecode generation, plugins)
 make tier3         # T3 native ecosystem gate (JNI, JNA, JDBC, SWT/OpenGL)
 make fuzz          # 30s class-file parser fuzzing
 make diff-fuzz     # seeded random Java programs diffed against HotSpot (N=40 SEED=1)
