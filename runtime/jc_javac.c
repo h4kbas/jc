@@ -1376,7 +1376,7 @@ int64_t jc_tool_fm_getClassLoader(int64_t fm, int64_t loc) {
 
 static int fm_kind_selected(int64_t kinds, int kind) {
   if (!kinds) return 1;
-  if (jc_set_size(kinds) == 0) return 1;
+  if (jc_set_size(kinds) == 0) return 0;
   return jc_set_contains(kinds, jc_tool_jfo_kind_const(kind)) != 0;
 }
 
@@ -1455,7 +1455,11 @@ int64_t jc_tool_fm_inferBinaryName(int64_t fm, int64_t loc, int64_t fo) {
     }
   }
   size_t n = strlen(rel);
-  if (n > 6 && strcmp(rel + n - 6, ".class") == 0) n -= 6;
+  int32_t kd = fo ? jc_enum_ordinal(jc_tool_jfo_getKind(fo)) : 1;
+  if (kd < 0 || kd >= 4) kd = 1;
+  const char *ext = jfo_kind_ext[kd];
+  size_t el = strlen(ext);
+  if (el > 0 && n > el && strcmp(rel + n - el, ext) == 0) n -= el;
   char *out = (char *)GC_MALLOC(n + 1);
   size_t k = 0;
   for (size_t i = 0; i < n; i++) out[k++] = (rel[i] == '/') ? '.' : rel[i];

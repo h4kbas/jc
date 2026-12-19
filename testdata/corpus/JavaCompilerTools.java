@@ -59,6 +59,31 @@ public class JavaCompilerTools {
         writer.close();
     }
 
+    static String listSummary(StandardJavaFileManager fm, String pkg,
+                              Set<JavaFileObject.Kind> kinds, boolean recurse) throws IOException {
+        TreeSet<String> names = new TreeSet<>();
+        for (JavaFileObject fo : fm.list(StandardLocation.CLASS_PATH, pkg, kinds, recurse)) {
+            String path = fo.toUri().getPath();
+            int slash = path.lastIndexOf('/');
+            String base = slash >= 0 ? path.substring(slash + 1) : path;
+            names.add(base + ":" + fo.getKind());
+        }
+        return names.toString();
+    }
+
+    static String diagCodeOf(JavaCompiler compiler, File dir, String name, String src)
+            throws Exception {
+        File file = new File(dir, name);
+        write(file, src);
+        DiagnosticCollector<JavaFileObject> dc = new DiagnosticCollector<>();
+        StandardJavaFileManager fm = compiler.getStandardFileManager(dc, null, null);
+        boolean ok = compiler.getTask(null, fm, dc, Collections.emptyList(), null,
+                fm.getJavaFileObjects(file)).call();
+        List<Diagnostic<? extends JavaFileObject>> ds = dc.getDiagnostics();
+        Diagnostic<? extends JavaFileObject> d = ds.get(0);
+        return ok + ":" + ds.size() + ":" + d.getKind() + ":" + d.getCode();
+    }
+
     static class BadListener implements DiagnosticListener<JavaFileObject> {
         int errors;
         public void report(Diagnostic<? extends JavaFileObject> diagnostic) {
@@ -120,6 +145,123 @@ public class JavaCompilerTools {
                 + diag.getKind() + ":" + diag.getLineNumber() + ":" + diag.getColumnNumber() + ":"
                 + diag.getMessage(null).equals("illegal start of expression") + ":"
                 + diag.getSource().getName().endsWith("Bad.java") + ":" + diag.getCode());
+
+        DiagnosticCollector<JavaFileObject> fresh = new DiagnosticCollector<>();
+        boolean freshEmpty = fresh.getDiagnostics() != null && fresh.getDiagnostics().isEmpty();
+        fresh.report(diag);
+        System.out.println("collector=" + freshEmpty + ":" + fresh.getDiagnostics().size()
+                + ":" + (fresh.getDiagnostics().get(0) == diag));
+
+        File typeBad = new File(dir, "TypeBad.java");
+        String typeBadSrc = "public class TypeBad { void f() { int x = \"a\"; } }";
+        write(typeBad, typeBadSrc);
+        DiagnosticCollector<JavaFileObject> tdc = new DiagnosticCollector<>();
+        StandardJavaFileManager tlfm = compiler.getStandardFileManager(tdc, null, null);
+        boolean typeBadOk = compiler.getTask(null, tlfm, tdc, Collections.emptyList(), null,
+                tlfm.getJavaFileObjects(typeBad)).call();
+        Diagnostic<? extends JavaFileObject> td = tdc.getDiagnostics().get(0);
+        System.out.println("span=" + typeBadOk + ":" + tdc.getDiagnostics().size() + ":"
+                + td.getKind() + ":" + td.getCode() + ":" + td.getLineNumber() + ":"
+                + td.getColumnNumber() + ":" + (td.getPosition() == typeBadSrc.indexOf("\"a\""))
+                + ":" + (td.getEndPosition() > td.getPosition()) + ":"
+                + td.getSource().getName().endsWith("TypeBad.java") + ":"
+                + (td.getMessage(null).indexOf("incompatible types") >= 0));
+
+        String memBadSrc = "package p; public class MemBad { void f() { int x = \"a\"; } }";
+        JavaFileObject badMem = new SimpleJavaFileObject(URI.create("string:///p/MemBad.java"),
+                JavaFileObject.Kind.SOURCE) {
+            public CharSequence getCharContent(boolean ignore) { return memBadSrc; }
+        };
+        DiagnosticCollector<JavaFileObject> bmdc = new DiagnosticCollector<>();
+        StandardJavaFileManager bmfm = compiler.getStandardFileManager(bmdc, null, null);
+        boolean memBadOk = compiler.getTask(null, bmfm, bmdc, Collections.emptyList(), null,
+                Collections.singletonList(badMem)).call();
+        List<Diagnostic<? extends JavaFileObject>> memDiags = bmdc.getDiagnostics();
+        Diagnostic<? extends JavaFileObject> md = memDiags.get(0);
+        System.out.println("memspan=" + memBadOk + ":" + memDiags.size() + ":" + md.getKind()
+                + ":" + md.getCode() + ":" + md.getLineNumber() + ":" + md.getColumnNumber()
+                + ":" + (md.getPosition() == memBadSrc.indexOf("\"a\""))
+                + ":" + (md.getEndPosition() > md.getPosition())
+                + ":" + md.getSource().toUri().toString().endsWith("p/MemBad.java")
+                + ":" + (md.getMessage(null).indexOf("incompatible types") >= 0));
+
+        System.out.println("codes="
+                + diagCodeOf(compiler, dir, "MissingVar.java",
+                        "public class MissingVar { int x = missing; }")
+                + "|" + diagCodeOf(compiler, dir, "Expected.java",
+                        "public class Expected { int x = 1 }")
+                + "|" + diagCodeOf(compiler, dir, "Eof.java",
+                        "public class Eof { void f() {"));
+
+        File listRoot = tempDir("list");
+        File listPkg = new File(listRoot, "pkg");
+        File listSub = new File(listPkg, "sub");
+        listSub.mkdirs();
+        write(new File(listPkg, "A.java"), "package pkg; public class A {}");
+        write(new File(listPkg, "B.class"), "not-a-class");
+        write(new File(listPkg, "Note.html"), "<html></html>");
+        write(new File(listPkg, "Other.txt"), "text");
+        write(new File(listSub, "C.java"), "package pkg.sub; public class C {}");
+        write(new File(listSub, "C.class"), "not-a-class");
+        StandardJavaFileManager listFm = compiler.getStandardFileManager(null, null, null);
+        listFm.setLocation(StandardLocation.CLASS_PATH, Collections.singletonList(listRoot));
+        Set<JavaFileObject.Kind> allKinds = new LinkedHashSet<>(
+                Arrays.asList(JavaFileObject.Kind.values()));
+        Set<JavaFileObject.Kind> noKinds = new LinkedHashSet<>();
+        System.out.println("list="
+                + listSummary(listFm, "pkg", allKinds, false) + "|"
+                + listSummary(listFm, "pkg", allKinds, true) + "|"
+                + listSummary(listFm, "pkg", Collections.singleton(JavaFileObject.Kind.SOURCE), false) + "|"
+                + listSummary(listFm, "pkg", Collections.singleton(JavaFileObject.Kind.SOURCE), true) + "|"
+                + listSummary(listFm, "pkg", Collections.singleton(JavaFileObject.Kind.CLASS), false) + "|"
+                + listSummary(listFm, "pkg", Collections.singleton(JavaFileObject.Kind.HTML), false) + "|"
+                + listSummary(listFm, "pkg", noKinds, false) + "|"
+                + listSummary(listFm, "pkg", noKinds, true));
+        File classFile = new File(listSub, "C.class");
+        JavaFileObject classFo = listFm.getJavaFileObjectsFromFiles(
+                Collections.singletonList(classFile)).iterator().next();
+        File sourceFile = new File(listPkg, "A.java");
+        JavaFileObject sourceFo = listFm.getJavaFileObjectsFromFiles(
+                Collections.singletonList(sourceFile)).iterator().next();
+        System.out.println("infer=" + listFm.inferBinaryName(StandardLocation.CLASS_PATH, classFo)
+                + ":" + listFm.inferBinaryName(StandardLocation.CLASS_PATH, sourceFo));
+
+        File modDir = tempDir("mod");
+        File modSrc = new File(modDir, "Mod.java");
+        write(modSrc, "public class Mod {}");
+        StandardJavaFileManager modFm = compiler.getStandardFileManager(null, null, null);
+        JavaCompiler.CompilationTask modGood = compiler.getTask(null, modFm, null,
+                Collections.emptyList(), null, modFm.getJavaFileObjects(modSrc));
+        modGood.addModules(Collections.singletonList("java.base"));
+        boolean modGoodOk = modGood.call();
+        DiagnosticCollector<JavaFileObject> modDc = new DiagnosticCollector<>();
+        StandardJavaFileManager modBadFm = compiler.getStandardFileManager(modDc, null, null);
+        JavaCompiler.CompilationTask modBad = compiler.getTask(null, modBadFm, modDc,
+                Collections.emptyList(), null, modBadFm.getJavaFileObjects(modSrc));
+        modBad.addModules(Collections.singletonList("jc.no.such.module"));
+        boolean modBadOk = modBad.call();
+        Diagnostic<? extends JavaFileObject> modDiag = modDc.getDiagnostics().get(0);
+        System.out.println("addModules=" + modGoodOk + ":" + modBadOk + ":"
+                + modDc.getDiagnostics().size() + ":" + modDiag.getKind() + ":"
+                + (modDiag.getMessage(null).indexOf("module not found") >= 0));
+
+        System.out.println("options=" + compiler.isSupportedOption("--release") + ":"
+                + compiler.isSupportedOption("--add-modules") + ":"
+                + compiler.isSupportedOption("-processor") + ":"
+                + compiler.isSupportedOption("--add-exports") + ":"
+                + compiler.isSupportedOption("-proc:none") + ":"
+                + compiler.isSupportedOption("-Werror") + ":"
+                + compiler.isSupportedOption("-Xlint:all") + ":"
+                + compiler.isSupportedOption("--bogus") + "|"
+                + fm.isSupportedOption("-d") + ":"
+                + fm.isSupportedOption("-classpath") + ":"
+                + fm.isSupportedOption("-cp") + ":"
+                + fm.isSupportedOption("-s") + ":"
+                + fm.isSupportedOption("-h") + ":"
+                + fm.isSupportedOption("-encoding") + ":"
+                + fm.isSupportedOption("-processorpath") + ":"
+                + fm.isSupportedOption("--module-path") + ":"
+                + fm.isSupportedOption("--bogus"));
 
         File memOut = tempDir("mem");
         StandardJavaFileManager mfm = compiler.getStandardFileManager(null, null, null);

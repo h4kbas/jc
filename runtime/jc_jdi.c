@@ -890,15 +890,36 @@ typedef struct JDiLaunch {
 } JDiLaunch;
 
 #ifndef _WIN32
-typedef struct JDiTee {
-  int read_fd, write_fd;
+typedef struct JDiTeeShared {
   pthread_mutex_t mu;
   pthread_cond_t cv;
-  int port, eof, linelen;
+  int port;
+  int open_streams;
+} JDiTeeShared;
+
+typedef struct JDiTee {
+  int read_fd, write_fd;
+  JDiTeeShared *shared;
+  int linelen;
   char line[4096];
 } JDiTee;
 
-static void *jdi_stderr_tee(void *arg) {
+static void jdi_tee_scan_line(JDiTeeShared *sh, const char *line) {
+  char *p = strstr(line, "address:");
+  if (!p) return;
+  p += 8;
+  while (*p == ' ' || *p == '\t' || *p == '*') p++;
+  char *colon = strrchr(p, ':');
+  if (colon) p = colon + 1;
+  while (*p == ' ' || *p == '\t') p++;
+  int port = atoi(p);
+  if (port > 0 && sh->port <= 0) {
+    sh->port = port;
+    pthread_cond_broadcast(&sh->cv);
+  }
+}
+
+static void *jdi_stream_tee(void *arg) {
   JDiTee *t = (JDiTee *)arg;
   char buf[512];
   for (;;) {
@@ -912,35 +933,25 @@ static void *jdi_stderr_tee(void *arg) {
       if (w <= 0) break;
       off += (int)w;
     }
-    pthread_mutex_lock(&t->mu);
+    pthread_mutex_lock(&t->shared->mu);
     for (ssize_t i = 0; i < r; i++) {
       char c = buf[i];
       if (c == '\n') {
         t->line[t->linelen] = 0;
-        char *p = strstr(t->line, "address:");
-        if (p && t->port <= 0) {
-          p += 8;
-          while (*p == ' ' || *p == '\t' || *p == '*') p++;
-          if (*p == ':') p++;
-          int port = atoi(p);
-          if (port > 0) {
-            t->port = port;
-            pthread_cond_broadcast(&t->cv);
-          }
-        }
+        jdi_tee_scan_line(t->shared, t->line);
         t->linelen = 0;
       } else if (c != '\r') {
         if (t->linelen < (int)sizeof(t->line) - 1) t->line[t->linelen++] = c;
       }
     }
-    pthread_mutex_unlock(&t->mu);
+    pthread_mutex_unlock(&t->shared->mu);
   }
   close(t->read_fd);
   close(t->write_fd);
-  pthread_mutex_lock(&t->mu);
-  t->eof = 1;
-  pthread_cond_broadcast(&t->cv);
-  pthread_mutex_unlock(&t->mu);
+  pthread_mutex_lock(&t->shared->mu);
+  t->shared->open_streams--;
+  pthread_cond_broadcast(&t->shared->cv);
+  pthread_mutex_unlock(&t->shared->mu);
   return NULL;
 }
 
@@ -1018,12 +1029,14 @@ static int jdi_spawn_and_attach(const char *mainv, const char *opts, const char 
   int argc = ai;
   free(opts_copy);
 
-  int in_pipe[2] = {-1, -1}, out_pipe[2] = {-1, -1}, err_pipe[2] = {-1, -1}, proc_err[2] = {-1, -1};
-  if (pipe(in_pipe) || pipe(out_pipe) || pipe(err_pipe) || pipe(proc_err)) {
+  int in_pipe[2] = {-1, -1}, out_pipe[2] = {-1, -1}, err_pipe[2] = {-1, -1};
+  int proc_out[2] = {-1, -1}, proc_err[2] = {-1, -1};
+  if (pipe(in_pipe) || pipe(out_pipe) || pipe(err_pipe) || pipe(proc_out) || pipe(proc_err)) {
     for (int i = 0; i < 2; i++) {
       if (in_pipe[i] >= 0) close(in_pipe[i]);
       if (out_pipe[i] >= 0) close(out_pipe[i]);
       if (err_pipe[i] >= 0) close(err_pipe[i]);
+      if (proc_out[i] >= 0) close(proc_out[i]);
       if (proc_err[i] >= 0) close(proc_err[i]);
     }
     for (int i = 0; i < argc; i++) free(argv[i]);
@@ -1038,6 +1051,7 @@ static int jdi_spawn_and_attach(const char *mainv, const char *opts, const char 
     close(in_pipe[0]); close(in_pipe[1]);
     close(out_pipe[0]); close(out_pipe[1]);
     close(err_pipe[0]); close(err_pipe[1]);
+    close(proc_out[0]); close(proc_out[1]);
     close(proc_err[0]); close(proc_err[1]);
     execvp(argv[0], argv);
     _exit(127);
@@ -1047,47 +1061,70 @@ static int jdi_spawn_and_attach(const char *mainv, const char *opts, const char 
   close(err_pipe[1]);
   if (pid < 0) {
     close(in_pipe[1]); close(out_pipe[0]); close(err_pipe[0]);
+    close(proc_out[0]); close(proc_out[1]);
     close(proc_err[0]); close(proc_err[1]);
     for (int i = 0; i < argc; i++) free(argv[i]);
     free(argv);
     return -1;
   }
-  JDiTee *tee = (JDiTee *)calloc(1, sizeof *tee);
-  if (!tee) {
+  JDiTeeShared *sh = (JDiTeeShared *)calloc(1, sizeof *sh);
+  JDiTee *tout = (JDiTee *)calloc(1, sizeof *tout);
+  JDiTee *terr = (JDiTee *)calloc(1, sizeof *terr);
+  if (!sh || !tout || !terr) {
+    free(sh); free(tout); free(terr);
     kill(pid, SIGKILL);
     int st; waitpid(pid, &st, 0);
     close(in_pipe[1]); close(out_pipe[0]); close(err_pipe[0]);
+    close(proc_out[0]); close(proc_out[1]);
     close(proc_err[0]); close(proc_err[1]);
     for (int i = 0; i < argc; i++) free(argv[i]);
     free(argv);
     return -1;
   }
-  tee->read_fd = err_pipe[0];
-  tee->write_fd = proc_err[1];
-  pthread_mutex_init(&tee->mu, NULL);
-  pthread_cond_init(&tee->cv, NULL);
+  pthread_mutex_init(&sh->mu, NULL);
+  pthread_cond_init(&sh->cv, NULL);
+  sh->open_streams = 2;
+  tout->read_fd = out_pipe[0];
+  tout->write_fd = proc_out[1];
+  tout->shared = sh;
+  terr->read_fd = err_pipe[0];
+  terr->write_fd = proc_err[1];
+  terr->shared = sh;
   pthread_t th;
-  if (pthread_create(&th, NULL, jdi_stderr_tee, tee) == 0) {
+  if (pthread_create(&th, NULL, jdi_stream_tee, tout) == 0) {
+    pthread_detach(th);
+  } else {
+    close(out_pipe[0]);
+    close(proc_out[1]);
+    pthread_mutex_lock(&sh->mu);
+    sh->open_streams--;
+    pthread_cond_broadcast(&sh->cv);
+    pthread_mutex_unlock(&sh->mu);
+  }
+  if (pthread_create(&th, NULL, jdi_stream_tee, terr) == 0) {
     pthread_detach(th);
   } else {
     close(err_pipe[0]);
     close(proc_err[1]);
-    tee->eof = 1;
+    pthread_mutex_lock(&sh->mu);
+    sh->open_streams--;
+    pthread_cond_broadcast(&sh->cv);
+    pthread_mutex_unlock(&sh->mu);
   }
   int port = 0;
   struct timespec deadline;
   clock_gettime(CLOCK_REALTIME, &deadline);
   deadline.tv_sec += 10;
-  pthread_mutex_lock(&tee->mu);
-  while (tee->port <= 0 && !tee->eof) {
-    if (pthread_cond_timedwait(&tee->cv, &tee->mu, &deadline) == ETIMEDOUT) break;
+  pthread_mutex_lock(&sh->mu);
+  while (sh->port <= 0 && sh->open_streams > 0) {
+    if (pthread_cond_timedwait(&sh->cv, &sh->mu, &deadline) == ETIMEDOUT) break;
   }
-  port = tee->port;
-  pthread_mutex_unlock(&tee->mu);
+  port = sh->port;
+  pthread_mutex_unlock(&sh->mu);
   if (port <= 0) {
     kill(pid, SIGKILL);
     int st; waitpid(pid, &st, 0);
-    close(in_pipe[1]); close(out_pipe[0]); close(proc_err[0]);
+    close(in_pipe[1]); close(proc_out[0]); close(proc_err[0]);
     for (int i = 0; i < argc; i++) free(argv[i]);
     free(argv);
     return -1;
@@ -1096,7 +1133,7 @@ static int jdi_spawn_and_attach(const char *mainv, const char *opts, const char 
   if (fd < 0) {
     kill(pid, SIGKILL);
     int st; waitpid(pid, &st, 0);
-    close(in_pipe[1]); close(out_pipe[0]); close(proc_err[0]);
+    close(in_pipe[1]); close(proc_out[0]); close(proc_err[0]);
     for (int i = 0; i < argc; i++) free(argv[i]);
     free(argv);
     return -1;
@@ -1104,7 +1141,7 @@ static int jdi_spawn_and_attach(const char *mainv, const char *opts, const char 
   out->fd = fd;
   out->pid = (int)pid;
   out->stdin_fd = in_pipe[1];
-  out->stdout_fd = out_pipe[0];
+  out->stdout_fd = proc_out[0];
   out->stderr_fd = proc_err[0];
   out->argv = argv;
   out->argc = argc;
