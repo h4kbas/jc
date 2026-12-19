@@ -1395,7 +1395,10 @@ release gate (`Class.forName`, `ServiceLoader`, runtime annotations, proxies,
 bytecode generation, plugins) is `make tier2`; see
 [docs/proofs.md](proofs.md#t2-dynamic-programs-tier). The T3 native ecosystem
 release gate (JNI, JNA, JDBC drivers, headless SWT/OpenGL) is `make tier3`; see
-[docs/proofs.md](proofs.md#t3-native-ecosystem-tier). Use `jc build` for
+[docs/proofs.md](proofs.md#t3-native-ecosystem-tier). The T4 GUI and servers
+release gate (headless AWT/Swing/JavaFX, Java2D/ImageIO/clipboard/print,
+`com.sun.net.httpserver` HTTP/HTTPS, Netty-style NIO and servlet-style samples)
+is `make tier4`; see [docs/proofs.md](proofs.md#t4-gui-and-servers-tier). Use `jc build` for
 programs inside the documented surface; use `jc bundle` when a full JVM is
 required, for example plugin jars that must be discovered at runtime outside
 the compiled closure. [docs/plan.md](plan.md) describes the work needed to

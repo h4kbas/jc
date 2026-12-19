@@ -646,12 +646,14 @@ without requiring SDKs.
 - Stack traces include class, method, file and line for program frames
   (`getStackTrace`/`printStackTrace`); frames inside the JVM runtime are absent.
 - `RandomAccessFile` and `FileChannel` (over a `RandomAccessFile`) cover
-  ByteBuffer read/write and positional IO; selectors, memory mapping and
-  socket channels are absent. No HTTP servers, HTTPS/TLS,
-  or named `java.time` zones/DST (fixed offsets and UTC work; the
-  system default is UTC) and `Year`; `Period`/`YearMonth`/`MonthDay` are
-  supported. TCP sockets, UDP datagrams and an HTTP/1.1 client with redirects,
-  proxies and chunked uploads are available.
+  ByteBuffer read/write and positional IO; selectors, memory mapping, socket
+  channels, TLS and `com.sun.net.httpserver` HTTP/HTTPS servers are supported.
+  Named `java.time` zones/DST (fixed offsets and UTC work; the system default is
+  UTC) and `Year` remain unsupported; `Period`/`YearMonth`/`MonthDay` are
+  supported. TCP sockets, UDP datagrams and an HTTP/1.1 client with
+  redirects, proxies and chunked uploads are available. GUI support is the
+  portable headless AWT/Swing/JavaFX subset described in
+  `docs/compatibility.md` rather than native display windows.
   Signatures of common reflection entry points compile, but the runtime path
   throws `UnsupportedOperationException`.
 - Floating point results can differ from the JVM in the last digit because the
@@ -664,6 +666,7 @@ scripts/fetch-test-jars.sh
 make verify        # gofmt check, go vet, full test suite
 make tier2         # T2 dynamic programs gate (Class.forName, ServiceLoader, annotations, proxies, bytecode generation, plugins)
 make tier3         # T3 native ecosystem gate (JNI, JNA, JDBC, SWT/OpenGL)
+make tier4         # T4 GUI and servers gate (AWT/Swing/JavaFX, HTTP server, Netty/servlet samples)
 make fuzz          # 30s class-file parser fuzzing
 make diff-fuzz     # seeded random Java programs diffed against HotSpot (N=40 SEED=1)
 make conformance   # public differential suite + optional license-gated JCK adapter

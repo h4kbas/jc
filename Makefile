@@ -10,7 +10,7 @@ endif
 LLVM_PREFIX ?= $(shell ls -d /opt/homebrew/opt/llvm* 2>/dev/null | tail -1)
 export PATH := $(LLVM_PREFIX)/bin:$(PATH)
 
-.PHONY: build runtime install test fmt fmt-check vet clean examples verify tier2 tier3 bench bench-jbox2d fuzz diff-fuzz conformance conformance-jck module-parity
+.PHONY: build runtime install test fmt fmt-check vet clean examples verify tier2 tier3 tier4 bench bench-jbox2d fuzz diff-fuzz conformance conformance-jck module-parity
 
 PREFIX ?= /usr/local
 
@@ -47,6 +47,10 @@ tier2: build
 
 tier3: build
 	$(GO) test ./internal/e2e -run '^(TestJNI.*|TestJNA|TestJDBC.*|TestSWTAndOpenGL)$$' -count=1 -timeout 20m
+
+tier4: build
+	$(GO) test ./internal/e2e -run '^(TestAWTPeersAndEventLoop|TestSwingComponentsAndScreenshots|TestJavaFXSceneGraphControlsAndProperties|TestJava2DRenderingAndFonts|TestImageIOAndImageCodecs|TestClipboardDragAndDrop|TestPrintAndSoundDifferential|TestPrintRuntime|TestHttpServerTimerGCThreads)$$' -count=1 -timeout 20m
+	$(GO) test ./internal/e2e -run '^TestCorpus$$/^(HttpServerApi|HttpsServerApi|NettyEcho|ServletStyle)$$' -count=1 -timeout 20m
 
 module-parity: build
 	go test ./internal/e2e -run '^TestModuleParity' -count=1 -v

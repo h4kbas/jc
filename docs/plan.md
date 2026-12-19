@@ -127,7 +127,7 @@ fallback that makes 100% coverage achievable.
 | JNA and JDBC SQLite (W7) | done: `com.sun.jna` `NativeLibrary`/`Function`, `Native.load` proxies, `Pointer`/`Memory`, `ByReference`/`NativeLong` and ABI-bridge calls (`TestJNA`); JNI-backed JDBC helper driver runs real SQLite queries through `DriverManager`/prepared statements (`TestJDBCSQLite`); external `sqlite-jdbc` jar remains a follow-up |
 | SWT and OpenGL (W7) | done: headless-safe `org.eclipse.swt` widget/event/layout surface and `GLCanvas`, plus LWJGL-style `GL11`/`GL15`/`GL20`/`GL30` fixed-function, shader, buffer and VAO state (`TestSWTAndOpenGL`) |
 | Dynamic programs tier (T2) | done: `Class.forName`, `ServiceLoader`, runtime annotations, proxies, class-file writer/`defineClass` bytecode generation, custom/URL/jar class loaders and plugin loading; gate `make tier2` (`TestT2DynamicPrograms` plus dynamic-code, proxy, reflection, class-loader and T2 corpus suites) |
-| GUI and full platform toolkits (T4) | **missing** |
+| GUI and servers tier (T4) | done: portable headless AWT/Swing peers and rendering, JavaFX scene graph/controls/properties verified against OpenJFX 21 jars, Java2D/ImageIO/clipboard/print, and `com.sun.net.httpserver` HTTP/HTTPS with Netty-style NIO and Tomcat-style servlet samples; gate `make tier4` (`TestAWTPeersAndEventLoop`, `TestSwingComponentsAndScreenshots`, `TestJavaFXSceneGraphControlsAndProperties`, `TestJava2DRenderingAndFonts`, `TestImageIOAndImageCodecs`, `TestClipboardDragAndDrop`, `TestPrintAndSoundDifferential`, `TestPrintRuntime`, `TestHttpServerTimerGCThreads` and `HttpServerApi`/`HttpsServerApi`/`NettyEcho`/`ServletStyle` corpus suites) |
 
 ## Definition of done
 
@@ -152,7 +152,19 @@ Proposed tiers, each a release gate:
   `TestJNI*`, `TestJNA`, `TestJDBC*` (pure-Java, JNI and SQLite-backed
   drivers) and `TestSWTAndOpenGL`. Real native SWT/LWJGL shared libraries and
   the external `sqlite-jdbc` native-extraction path remain outside the subset.
-- **T4 — GUI and servers**: Swing/AWT/JavaFX apps, servlet/Netty/Tomcat stacks.
+- **T4 — GUI and servers** (gate met for the documented portable subset):
+  Swing/AWT/JavaFX apps, servlet/Netty/Tomcat-style stacks. `make tier4`
+  runs the release gate: `TestAWTPeersAndEventLoop`,
+  `TestSwingComponentsAndScreenshots`,
+  `TestJavaFXSceneGraphControlsAndProperties` (against real OpenJFX 21 jars),
+  `TestJava2DRenderingAndFonts`, `TestImageIOAndImageCodecs`,
+  `TestClipboardDragAndDrop`, `TestPrintAndSoundDifferential`,
+  `TestPrintRuntime`, `TestHttpServerTimerGCThreads` and the `HttpServerApi`,
+  `HttpsServerApi`, `NettyEcho` and `ServletStyle` corpus suites. The GUI
+  runtime is portable and headless-safe rather than backed by native display
+  peers or OpenJFX Glass; the server tests cover `com.sun.net.httpserver`
+  HTTP/HTTPS, Netty-style NIO echo and Tomcat-style servlet dispatch rather
+  than full external Netty/Tomcat JAR stacks.
 - **T5 — conformance**: passes the official JCK plus a differential test suite
   against HotSpot on the same inputs.
 
@@ -335,9 +347,11 @@ class library itself (OpenJDK is millions of lines) or JCK certification.
 `jc bundle` ships a JVM for applications that need to run now; the milestones
 above are for replacing that JVM with native code, one tier at a time.
 
-T2 is gated by `make tier2` and T3 by `make tier3`; their tests and output are
-recorded in [docs/proofs.md](proofs.md#t2-dynamic-programs-tier) and
-[docs/proofs.md](proofs.md#t3-native-ecosystem-tier).
+T2 is gated by `make tier2`, T3 by `make tier3` and T4 by `make tier4`;
+their tests and output are recorded in
+[docs/proofs.md](proofs.md#t2-dynamic-programs-tier),
+[docs/proofs.md](proofs.md#t3-native-ecosystem-tier) and
+[docs/proofs.md](proofs.md#t4-gui-and-servers-tier).
 
 ## Immediate next steps
 
