@@ -1769,6 +1769,53 @@ func isPrivateMethod(m *MethodInfo) bool {
 	return m != nil && m.M != nil && m.M.AccessFlags&classfile.AccPrivate != 0
 }
 
+// sameNest reports whether two classes belong to the same nest (or are the
+// same class), which grants private member access under Java 11+ nestmates.
+func (w *World) sameNest(a, b *ClassInfo) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	if a == b || a.Name == b.Name {
+		return true
+	}
+	ha, hb := w.nestHostName(a), w.nestHostName(b)
+	if ha == "" || ha != hb {
+		return false
+	}
+	host := w.mustClass(ha)
+	return w.inNest(host, a) && w.inNest(host, b)
+}
+
+func (w *World) nestHostName(ci *ClassInfo) string {
+	if ci == nil {
+		return ""
+	}
+	if ci.CF != nil && ci.CF.NestHost != "" {
+		return ci.CF.NestHost
+	}
+	return ci.Name
+}
+
+func (w *World) inNest(host, member *ClassInfo) bool {
+	if host == nil || member == nil {
+		return false
+	}
+	if host == member || host.Name == member.Name {
+		return true
+	}
+	if member.CF != nil && member.CF.NestHost == host.Name {
+		return true
+	}
+	if host.CF != nil {
+		for _, n := range host.CF.NestMembers {
+			if n == member.Name {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // ifaceMethodDecl returns an interface's own non-static, non-private method
 // declaration for name+desc, including abstract redeclarations.
 func ifaceMethodDecl(ci *ClassInfo, name, desc string) *MethodInfo {

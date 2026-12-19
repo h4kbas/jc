@@ -69,3 +69,46 @@ public class Modern {
 		t.Fatalf("exit code %d, want %d", got.code, want.code)
 	}
 }
+
+// TestPrivateVirtualInvoke verifies invokevirtual calls to private methods,
+// including same-class and nestmate calls, are lowered directly rather than
+// requiring a vtable slot.
+func TestPrivateVirtualInvoke(t *testing.T) {
+	need(t, "javac", "java")
+	jc := buildJC(t)
+	tmp := t.TempDir()
+	src := filepath.Join(tmp, "PrivateVirtual.java")
+	if err := os.WriteFile(src, []byte(`public class PrivateVirtual {
+    private int f(int x) { return x + 1; }
+    static class Inner {
+        int g(PrivateVirtual o) { return o.f(41); }
+    }
+    static class Sub extends PrivateVirtual {}
+    public static void main(String[] args) {
+        PrivateVirtual p = new PrivateVirtual();
+        System.out.println("same=" + p.f(1));
+        System.out.println("nest=" + new Inner().g(p));
+        System.out.println("sub=" + (new Sub() instanceof PrivateVirtual));
+    }
+}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	classes := filepath.Join(tmp, "classes")
+	if err := os.MkdirAll(classes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	javac(t, "--release", "17", "-d", classes, src)
+	want := run(t, "", "java", "-cp", classes, "PrivateVirtual")
+	if want.code != 0 {
+		t.Fatalf("java failed: %s", want.err)
+	}
+	bin := filepath.Join(tmp, "private-virtual")
+	if r := run(t, "", jc, "build", "-release", "17", "-o", bin, src); r.code != 0 {
+		t.Fatalf("jc build failed: %s\n%s", r.err, r.out)
+	}
+	got := run(t, "", bin)
+	if got.code != want.code || got.out != want.out {
+		t.Fatalf("private invokevirtual mismatch\n--- java (%d) ---\n%s--- jc (%d) ---\n%s--- stderr ---\n%s",
+			want.code, want.out, got.code, got.out, got.err)
+	}
+}
