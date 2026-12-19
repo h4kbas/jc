@@ -3241,6 +3241,34 @@ loopback server. `testdata/corpus/WebSocketBasics.java` verifies the WebSocket
 handshake, subprotocol selection, masked text frame upload, fragmented sends
 with the `last` flag, listener callbacks, echoed frames and close handshake.
 
+## Performance target and perf CI (W10)
+
+`benchmarks/Corpus.java` defines ten deterministic workloads (arithmetic,
+arrays, sieve, Mandelbrot, N-body, selection sort, quicksort, matrix multiply,
+binary search and byte-array cipher). `cmd/jcbench` compiles the corpus with
+both HotSpot and `jc build -O 3`, checks that every checksum matches, and
+enforces per-workload and geometric-mean ratios plus a baseline regression
+gate against `benchmarks/baseline.json`. `.github/workflows/perf.yml` runs the
+same gate on pull requests and pushes and uploads the markdown/JSON results.
+
+Two compiler changes close the remaining loop overhead: generated methods emit
+an inline acquire load of the runtime safepoint stop flag and only call
+`jc_safepoint_poll` on the cold path when a stop is in progress, and normal
+(non-LTO) builds run `opt -O<level>` over the generated Java IR before `llc`
+so locals become SSA values and invariant loads hoist. On `linux/amd64` with
+OpenJDK 21.0.13.1 the published corpus table in `docs/benchmarks.md` reports a
+1.22x geometric mean versus HotSpot, with every workload between 0.99x and
+1.56x and every checksum identical.
+
+```
+$ make bench
+... corpus table, geometric mean 1.22x, all checks ok ...
+```
+
+`scripts/bench.sh` stays as the separate JBox2D stress benchmark; its hot path
+is dominated by runtime call/allocation overhead and it is not part of the W10
+ratio gate. `TestW10CallsAndBounds` and the LTO/PGO tests remain green.
+
 
 ## Large heaps, reference representation and OOM behavior (W10)
 

@@ -135,7 +135,12 @@ go test ./... -count=1
 
 ## Benchmarks
 
-`scripts/bench.sh` (800 bodies, 900 steps, Apple M2, single run):
+The W10 target corpus and perf CI gates are documented in
+[benchmarks.md](benchmarks.md): ten deterministic workloads reach a **1.22x**
+geometric mean versus HotSpot (all within 1.56x) with matching checksums.
+
+`scripts/bench.sh` remains a separate JBox2D stress benchmark (800 bodies, 900
+steps, Apple M2, single run):
 
 | Runtime | Wall time | Result |
 | --- | --- | --- |

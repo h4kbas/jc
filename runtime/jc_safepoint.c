@@ -33,7 +33,7 @@ typedef struct jc_sp_thread {
 static pthread_mutex_t g_sp_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_sp_world_lock = PTHREAD_MUTEX_INITIALIZER;
 static jc_sp_thread *g_sp_threads;
-static volatile int32_t g_sp_stop;
+volatile int32_t jc_safepoint_stop;
 static int32_t g_sp_ready;
 #ifndef _WIN32
 static int g_sp_signal;
@@ -78,7 +78,7 @@ static void jc_sp_signal_handler(int sig) {
   jc_sp_thread *self = tls_sp_self;
   if (self == NULL) return;
   __atomic_store_n(&self->acked, 1, __ATOMIC_RELEASE);
-  while (__atomic_load_n(&g_sp_stop, __ATOMIC_ACQUIRE)) jc_sp_relax();
+  while (__atomic_load_n(&jc_safepoint_stop, __ATOMIC_ACQUIRE)) jc_sp_relax();
   __atomic_store_n(&self->acked, 0, __ATOMIC_RELEASE);
 }
 #endif
@@ -126,12 +126,12 @@ void jc_safepoint_register_current(void) {
   pthread_mutex_lock(&g_sp_lock);
   if (tls_sp_self == NULL) jc_sp_new_self_locked();
   jc_sp_thread *self = tls_sp_self;
-  int32_t stopped = self != NULL && __atomic_load_n(&g_sp_stop, __ATOMIC_ACQUIRE);
+  int32_t stopped = self != NULL && __atomic_load_n(&jc_safepoint_stop, __ATOMIC_ACQUIRE);
   pthread_mutex_unlock(&g_sp_lock);
   if (stopped) {
     /* Registration raced with a stop request: park until it is released. */
     __atomic_store_n(&self->acked, 1, __ATOMIC_RELEASE);
-    while (__atomic_load_n(&g_sp_stop, __ATOMIC_ACQUIRE)) jc_sp_relax();
+    while (__atomic_load_n(&jc_safepoint_stop, __ATOMIC_ACQUIRE)) jc_sp_relax();
     __atomic_store_n(&self->acked, 0, __ATOMIC_RELEASE);
   }
 }
@@ -197,7 +197,7 @@ int32_t jc_jni_in_critical(void) {
 void jc_safepoint_unregister_current(void) {
   jc_sp_thread *self = tls_sp_self;
   if (self == NULL) return;
-  while (__atomic_load_n(&g_sp_stop, __ATOMIC_ACQUIRE)) jc_sp_relax();
+  while (__atomic_load_n(&jc_safepoint_stop, __ATOMIC_ACQUIRE)) jc_sp_relax();
   pthread_mutex_lock(&g_sp_lock);
   self->active = 0;
   tls_sp_self = NULL;
@@ -212,15 +212,15 @@ void jc_safepoint_poll(void) {
     if (self == NULL) return;
   }
   if (self->stop_depth > 0) return;
-  if (__atomic_load_n(&g_sp_stop, __ATOMIC_ACQUIRE)) {
+  if (__atomic_load_n(&jc_safepoint_stop, __ATOMIC_ACQUIRE)) {
     __atomic_store_n(&self->acked, 1, __ATOMIC_RELEASE);
-    while (__atomic_load_n(&g_sp_stop, __ATOMIC_ACQUIRE)) jc_sp_relax();
+    while (__atomic_load_n(&jc_safepoint_stop, __ATOMIC_ACQUIRE)) jc_sp_relax();
     __atomic_store_n(&self->acked, 0, __ATOMIC_RELEASE);
   }
 }
 
 int32_t jc_safepoint_in_progress(void) {
-  return __atomic_load_n(&g_sp_stop, __ATOMIC_ACQUIRE);
+  return __atomic_load_n(&jc_safepoint_stop, __ATOMIC_ACQUIRE);
 }
 
 void jc_safepoint_begin(void) {
@@ -244,7 +244,7 @@ void jc_safepoint_begin(void) {
     targets = (jc_sp_thread **)calloc((size_t)ntargets, sizeof *targets);
   }
   int n = 0;
-  __atomic_store_n(&g_sp_stop, 1, __ATOMIC_SEQ_CST);
+  __atomic_store_n(&jc_safepoint_stop, 1, __ATOMIC_SEQ_CST);
   if (targets != NULL) {
     for (jc_sp_thread *t = g_sp_threads; t != NULL; t = t->next) {
       if (t->active && t != self && n < ntargets) targets[n++] = t;
@@ -286,7 +286,7 @@ void jc_safepoint_end(void) {
   jc_sp_thread *self = tls_sp_self;
   if (self == NULL || self->stop_depth == 0) return;
   if (--self->stop_depth > 0) return;
-  __atomic_store_n(&g_sp_stop, 0, __ATOMIC_SEQ_CST);
+  __atomic_store_n(&jc_safepoint_stop, 0, __ATOMIC_SEQ_CST);
   pthread_mutex_unlock(&g_sp_world_lock);
   if (self->gc_hold) {
     self->gc_hold = 0;

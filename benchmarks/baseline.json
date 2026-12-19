@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "updated": "2026-12-19T18:40:32Z",
+  "host": "linux/amd64",
+  "workloads": {
+    "arith": {
+      "ratio": 1.18,
+      "java_us": 75157,
+      "jc_us": 88648
+    },
+    "arrays": {
+      "ratio": 1.5,
+      "java_us": 40710,
+      "jc_us": 61040
+    },
+    "bsearch": {
+      "ratio": 1.04,
+      "java_us": 69607,
+      "jc_us": 72150
+    },
+    "cipher": {
+      "ratio": 1.38,
+      "java_us": 67810,
+      "jc_us": 93331
+    },
+    "mandelbrot": {
+      "ratio": 1.06,
+      "java_us": 65795,
+      "jc_us": 70028
+    },
+    "matrix": {
+      "ratio": 1.27,
+      "java_us": 50167,
+      "jc_us": 63860
+    },
+    "nbody": {
+      "ratio": 1.1,
+      "java_us": 35500,
+      "jc_us": 39107
+    },
+    "quicksort": {
+      "ratio": 1.56,
+      "java_us": 66218,
+      "jc_us": 103415
+    },
+    "selection": {
+      "ratio": 1.21,
+      "java_us": 80594,
+      "jc_us": 97171
+    },
+    "sieve": {
+      "ratio": 0.99,
+      "java_us": 39353,
+      "jc_us": 38879
+    }
+  }
+}

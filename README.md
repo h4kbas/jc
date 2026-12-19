@@ -667,7 +667,8 @@ make tier3         # T3 native ecosystem gate (JNI, JNA, JDBC, SWT/OpenGL)
 make fuzz          # 30s class-file parser fuzzing
 make diff-fuzz     # seeded random Java programs diffed against HotSpot (N=40 SEED=1)
 make conformance   # public differential suite + optional license-gated JCK adapter
-make bench         # JBox2D benchmark (JVM vs native)
+make bench         # W10 benchmark corpus (JVM vs native, target + regression gates)
+make bench-jbox2d  # JBox2D stress benchmark (JVM vs native)
 ```
 
 `go test ./...` builds every example and every program in `testdata/corpus`
@@ -685,7 +686,9 @@ runs the bundled runtime. Tests skip when `javac`, `java`, `jlink` or `llc` are
 missing. `.github/workflows/ci.yml` runs the same on Linux and macOS and a
 separate matrix runs `TestCorpus` for all 11 target triples, publishing the
 cross-built runtime archive and corpus binaries as artifacts.
-JDK module coverage is tracked in [docs/module-parity.md](docs/module-parity.md)
+Benchmark results, methodology and perf CI gates are documented in
+[docs/benchmarks.md](docs/benchmarks.md). JDK module coverage is tracked in
+[docs/module-parity.md](docs/module-parity.md)
 and `testdata/module-parity.json`; `TestModuleParity` runs the per-module apps
 and the `module-parity` CI job enforces the checklist.
 

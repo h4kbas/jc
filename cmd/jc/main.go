@@ -788,9 +788,16 @@ func buildInput(o *options, inputs []string) error {
 		if err != nil {
 			return err
 		}
+		input := irPath
+		optPath := strings.TrimSuffix(objPath, ".o") + ".bc"
+		if opt, _ := findLLVMTool("opt"); opt != "" {
+			runCmd(o, opt, "-"+optLevel(o.opt), irPath, "-o", optPath)
+			input = optPath
+			defer os.Remove(optPath)
+		}
 		llcArgs := []string{"-O=" + o.opt, "-filetype=obj", "-mtriple=" + t.Triple, "-o", objPath}
 		llcArgs = append(llcArgs, targetLLCFlags(t)...)
-		llcArgs = append(llcArgs, irPath)
+		llcArgs = append(llcArgs, input)
 		runCmd(o, llc, llcArgs...)
 		rtLib := o.runtimeLib
 		if rtLib == "" {
