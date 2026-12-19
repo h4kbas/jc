@@ -38,6 +38,82 @@ const char *jc_find_resource(const char *name, int32_t *len) {
   return NULL;
 }
 
+static const char *res_basename(const char *name) {
+  if (name == NULL) return "";
+  const char *slash = strrchr(name, '/');
+  return slash != NULL ? slash + 1 : name;
+}
+
+static int res_contains_token(const char *name, const char *tok) {
+  if (name == NULL || tok == NULL || tok[0] == '\0') return 0;
+  size_t tl = strlen(tok);
+  for (const char *p = name; *p; p++) {
+    size_t i = 0;
+    while (i < tl && p[i]) {
+      char a = p[i], b = tok[i];
+      if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+      if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+      if (a != b) break;
+      i++;
+    }
+    if (i == tl) return 1;
+  }
+  return 0;
+}
+
+const char *jc_find_resource_by_basename(const char *base, int32_t *len, const char **name_out) {
+  if (base == NULL) return NULL;
+  const char *slash = strrchr(base, '/');
+  const char *want = slash != NULL ? slash + 1 : base;
+  int best_score = -1;
+  int best = -1;
+  for (int32_t i = 0; i < g_count; i++) {
+    const char *rb = res_basename(g_res[i].name);
+    int eq = strcmp(rb, want) == 0;
+#ifdef _WIN32
+    if (!eq) {
+      const char *a = rb, *b = want;
+      eq = 1;
+      while (*a && *b) {
+        char ca = *a, cb = *b;
+        if (ca >= 'A' && ca <= 'Z') ca = (char)(ca - 'A' + 'a');
+        if (cb >= 'A' && cb <= 'Z') cb = (char)(cb - 'A' + 'a');
+        if (ca != cb) { eq = 0; break; }
+        a++; b++;
+      }
+      if (*a || *b) eq = 0;
+    }
+#endif
+    if (!eq) continue;
+    int score = 0;
+    const char *rn = g_res[i].name;
+#if defined(_WIN32)
+    if (res_contains_token(rn, "win") || res_contains_token(rn, "windows")) score += 4;
+    if (res_contains_token(rn, "x86_64") || res_contains_token(rn, "amd64") ||
+        res_contains_token(rn, "x64")) score += 2;
+    if (res_contains_token(rn, "aarch64") || res_contains_token(rn, "arm64")) score += 2;
+#elif defined(__APPLE__)
+    if (res_contains_token(rn, "mac") || res_contains_token(rn, "darwin") ||
+        res_contains_token(rn, "osx")) score += 4;
+    if (res_contains_token(rn, "aarch64") || res_contains_token(rn, "arm64")) score += 2;
+    if (res_contains_token(rn, "x86_64") || res_contains_token(rn, "amd64")) score += 2;
+#else
+    if (res_contains_token(rn, "linux")) score += 4;
+    if (res_contains_token(rn, "aarch64") || res_contains_token(rn, "arm64")) score += 2;
+    if (res_contains_token(rn, "x86_64") || res_contains_token(rn, "amd64")) score += 2;
+#endif
+    if (res_contains_token(rn, "native")) score += 1;
+    if (score > best_score) {
+      best_score = score;
+      best = i;
+    }
+  }
+  if (best < 0) return NULL;
+  if (len != NULL) *len = g_res[best].len;
+  if (name_out != NULL) *name_out = g_res[best].name;
+  return g_res[best].data;
+}
+
 const char *jc_find_resource_url(const char *name) {
   if (name == NULL) return NULL;
   if (name[0] == '/') name++;

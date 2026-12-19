@@ -286,6 +286,7 @@ var builtinIfaces = map[string][]string{
 	"jc/MemChannel":                                          {"java/nio/channels/SeekableByteChannel", "java/io/Closeable"},
 	"jc/CookiePolicyImpl":                                    {"java/net/CookiePolicy"},
 	"jc/SignalDefaultHandler":                                {"sun/misc/SignalHandler"},
+	"jc/SignalTermHandler":                                   {"sun/misc/SignalHandler"},
 	"java/util/zip/CRC32":                                    {"java/util/zip/Checksum"},
 	"java/util/zip/Adler32":                                  {"java/util/zip/Checksum"},
 	"java/nio/file/LinkOption":                               {"java/nio/file/CopyOption", "java/nio/file/OpenOption"},

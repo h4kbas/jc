@@ -14,8 +14,10 @@
 #include <sys/types.h>
 #include <unistd.h>
 #include <pthread.h>
+#include <time.h>
 #ifdef _WIN32
 #include <io.h>
+#include <process.h>
 #endif
 
 /* ------------------------------------------------------------------ helpers */
@@ -172,6 +174,101 @@ static int64_t file_wrap(int64_t path) {
   return f;
 }
 
+/* ---------------------------------------------------- temp files / exit hooks */
+
+char *jc_temp_create_file(const char *dir, const char *prefix, const char *suffix) {
+  static pthread_mutex_t temp_mu = PTHREAD_MUTEX_INITIALIZER;
+  static uint64_t temp_seq;
+  if (dir == NULL || dir[0] == '\0') {
+#ifdef _WIN32
+    dir = getenv("TEMP");
+    if (dir == NULL || dir[0] == '\0') dir = getenv("TMP");
+    if (dir == NULL || dir[0] == '\0') dir = ".";
+#else
+    dir = getenv("TMPDIR");
+    if (dir == NULL || dir[0] == '\0') dir = "/tmp";
+#endif
+  }
+  if (prefix == NULL) prefix = "jc";
+  if (suffix == NULL) suffix = ".tmp";
+  size_t dlen = strlen(dir);
+  int need_sep = dlen > 0 && dir[dlen - 1] != '/' && dir[dlen - 1] != '\\';
+  size_t cap = dlen + 1 + strlen(prefix) + 64 + strlen(suffix) + 1;
+  char *path = (char *)malloc(cap);
+  if (path == NULL) return NULL;
+  for (int attempt = 0; attempt < 10000; attempt++) {
+    pthread_mutex_lock(&temp_mu);
+    uint64_t seq = ++temp_seq;
+    pthread_mutex_unlock(&temp_mu);
+#ifdef _WIN32
+    unsigned long pid = (unsigned long)_getpid();
+#else
+    unsigned long pid = (unsigned long)getpid();
+#endif
+    unsigned long long mix = ((unsigned long long)time(NULL) * 1000003ull) ^
+                             ((unsigned long long)pid << 17) ^
+                             (seq * 2654435761ull) ^
+                             ((unsigned long long)attempt << 7);
+    snprintf(path, cap, "%s%s%s%llx%s", dir, need_sep ? "/" : "", prefix, mix, suffix);
+#ifdef _WIN32
+    int fd = _open(path, _O_CREAT | _O_EXCL | _O_RDWR | _O_BINARY, _S_IREAD | _S_IWRITE);
+#else
+    int fd = open(path, O_CREAT | O_EXCL | O_RDWR, 0600);
+#endif
+    if (fd >= 0) {
+#ifdef _WIN32
+      _close(fd);
+#else
+      close(fd);
+#endif
+      return path;
+    }
+    if (errno != EEXIST) break;
+  }
+  int saved = errno;
+  free(path);
+  errno = saved;
+  return NULL;
+}
+
+int64_t jc_file_createTempFile_dir(int64_t prefix, int64_t suffix, int64_t dirFile) {
+  if (prefix == 0) jc_throw_null();
+  if (S(prefix)->length < 3) jc_throw_illegal_argument("Prefix string too short");
+  char *pre = cstr(prefix);
+  char *suf = suffix == 0 ? (char *)".tmp" : cstr(suffix);
+  char *dir = NULL;
+  if (dirFile != 0) {
+    dir = cstr(file_path(dirFile));
+  } else {
+    int64_t key = str_cstr("java.io.tmpdir");
+    int64_t prop = jc_system_getProperty(key);
+    if (prop != 0) dir = cstr(prop);
+    if (dir == NULL || dir[0] == '\0') {
+      const char *env = getenv("TMPDIR");
+      dir = (char *)(env != NULL ? env : "/tmp");
+    }
+  }
+  struct stat st;
+  if (stat(dir, &st) != 0 || !S_ISDIR(st.st_mode)) {
+    throw_io("java/io/IOException", "No such file or directory");
+    return 0;
+  }
+  char *path = jc_temp_create_file(dir, pre, suf);
+  if (path == NULL) {
+    char msg[256];
+    snprintf(msg, sizeof msg, "Unable to create temporary file: %s", strerror(errno));
+    throw_io("java/io/IOException", msg);
+    return 0;
+  }
+  int64_t result = file_wrap(str_cstr(path));
+  free(path);
+  return result;
+}
+
+int64_t jc_file_createTempFile(int64_t prefix, int64_t suffix) {
+  return jc_file_createTempFile_dir(prefix, suffix, 0);
+}
+
 int64_t jc_file_getAbsolutePath(int64_t o) {
   char *p = abs_path(file_path(o));
   return str_cstr(p);
@@ -301,7 +398,57 @@ int32_t jc_file_createNewFile(int64_t o) {
   return 1;
 }
 
-void jc_file_deleteOnExit(int64_t o) { (void)o; }
+typedef struct jc_delete_path {
+  char *path;
+  struct jc_delete_path *next;
+} jc_delete_path;
+
+static pthread_mutex_t g_delete_mu = PTHREAD_MUTEX_INITIALIZER;
+static jc_delete_path *g_delete_head;
+
+void jc_file_deleteOnExit(int64_t o) {
+  if (o == 0) jc_throw_null();
+  char *p = cstr(file_path(o));
+  if (p == NULL || p[0] == '\0') return;
+  size_t n = strlen(p);
+  char *copy = (char *)malloc(n + 1);
+  if (copy == NULL) return;
+  memcpy(copy, p, n + 1);
+  pthread_mutex_lock(&g_delete_mu);
+  for (jc_delete_path *e = g_delete_head; e != NULL; e = e->next) {
+    if (strcmp(e->path, copy) == 0) {
+      pthread_mutex_unlock(&g_delete_mu);
+      free(copy);
+      return;
+    }
+  }
+  jc_delete_path *node = (jc_delete_path *)malloc(sizeof *node);
+  if (node == NULL) {
+    pthread_mutex_unlock(&g_delete_mu);
+    free(copy);
+    return;
+  }
+  node->path = copy;
+  node->next = g_delete_head;
+  g_delete_head = node;
+  pthread_mutex_unlock(&g_delete_mu);
+}
+
+void jc_file_cleanup_on_exit(void) {
+  pthread_mutex_lock(&g_delete_mu);
+  jc_delete_path *list = g_delete_head;
+  g_delete_head = NULL;
+  pthread_mutex_unlock(&g_delete_mu);
+  while (list != NULL) {
+    jc_delete_path *next = list->next;
+    if (list->path != NULL) {
+      remove(list->path);
+      free(list->path);
+    }
+    free(list);
+    list = next;
+  }
+}
 
 static int cmp_names(const void *a, const void *b) {
   return strcmp(*(const char *const *)a, *(const char *const *)b);

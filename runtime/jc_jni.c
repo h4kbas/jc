@@ -17,6 +17,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <io.h>
 #else
 #include <unistd.h>
 #endif
@@ -796,6 +797,65 @@ static jni_library *g_jni_libs;
 static jni_library *g_jni_libs_tail;
 static jni_registered_native *g_jni_registered;
 
+typedef struct jni_temp_lib {
+  char *key;
+  char *path;
+  struct jni_temp_lib *next;
+} jni_temp_lib;
+
+static pthread_mutex_t g_jni_temp_lock = PTHREAD_MUTEX_INITIALIZER;
+static jni_temp_lib *g_jni_temps;
+
+static char *jni_temp_cached(const char *key) {
+  char *out = NULL;
+  pthread_mutex_lock(&g_jni_temp_lock);
+  for (jni_temp_lib *t = g_jni_temps; t != NULL; t = t->next) {
+    if (strcmp(t->key, key) == 0) {
+      out = (char *)malloc(strlen(t->path) + 1);
+      if (out != NULL) strcpy(out, t->path);
+      break;
+    }
+  }
+  pthread_mutex_unlock(&g_jni_temp_lock);
+  return out;
+}
+
+static char *jni_copy_str(const char *s) {
+  if (s == NULL) return NULL;
+  size_t n = strlen(s);
+  char *out = (char *)malloc(n + 1);
+  if (out != NULL) memcpy(out, s, n + 1);
+  return out;
+}
+
+static void jni_temp_remember(const char *key, const char *path) {
+  jni_temp_lib *t = (jni_temp_lib *)calloc(1, sizeof *t);
+  if (t == NULL) return;
+  t->key = jni_copy_str(key);
+  t->path = jni_copy_str(path);
+  pthread_mutex_lock(&g_jni_temp_lock);
+  t->next = g_jni_temps;
+  g_jni_temps = t;
+  pthread_mutex_unlock(&g_jni_temp_lock);
+}
+
+void jc_jni_cleanup_temps(void) {
+  pthread_mutex_lock(&g_jni_temp_lock);
+  jni_temp_lib *list = g_jni_temps;
+  g_jni_temps = NULL;
+  pthread_mutex_unlock(&g_jni_temp_lock);
+  while (list != NULL) {
+    jni_temp_lib *next = list->next;
+    if (list->path != NULL) {
+      remove(list->path);
+      free(list->path);
+    }
+    free(list->key);
+    free(list);
+    list = next;
+  }
+}
+
 static char *jni_strdup(const char *s) {
   if (s == NULL) return NULL;
   size_t n = strlen(s);
@@ -896,6 +956,69 @@ static int jni_open_library(const char *path, char **err) {
   return 0;
 }
 
+static int jni_extract_resource_file(const char *key, const char *resbase,
+                                     const char *altbase, char **out_path) {
+  if (key == NULL || resbase == NULL) return -1;
+  char *cached = jni_temp_cached(key);
+  if (cached != NULL) {
+#ifdef _WIN32
+    if (_access(cached, 0) == 0) {
+#else
+    if (access(cached, F_OK) == 0) {
+#endif
+      if (out_path != NULL) *out_path = cached;
+      else free(cached);
+      return 0;
+    }
+    free(cached);
+  }
+  int32_t len = 0;
+  const char *rname = NULL;
+  const char *data = jc_find_resource_by_basename(resbase, &len, &rname);
+  if (data == NULL && altbase != NULL && altbase[0] != '\0') {
+    data = jc_find_resource_by_basename(altbase, &len, &rname);
+  }
+  if (data == NULL) return -1;
+  (void)rname;
+  const char *dot = strrchr(resbase, '.');
+  const char *suffix = dot != NULL ? dot : "";
+#ifdef _WIN32
+  const char *tmpdir = getenv("TEMP");
+  if (tmpdir == NULL || tmpdir[0] == '\0') tmpdir = getenv("TMP");
+  if (tmpdir == NULL || tmpdir[0] == '\0') tmpdir = ".";
+#else
+  const char *tmpdir = getenv("TMPDIR");
+  if (tmpdir == NULL || tmpdir[0] == '\0') tmpdir = "/tmp";
+#endif
+  char *path = jc_temp_create_file(tmpdir, "jc-nativelib-", suffix);
+  if (path == NULL) return -1;
+  FILE *f = fopen(path, "wb");
+  if (f == NULL) {
+    free(path);
+    return -1;
+  }
+  if (len > 0 && fwrite(data, 1, (size_t)len, f) != (size_t)len) {
+    fclose(f);
+    remove(path);
+    free(path);
+    return -1;
+  }
+  fclose(f);
+  jni_temp_remember(key, path);
+  if (out_path != NULL) *out_path = path;
+  else free(path);
+  return 0;
+}
+
+static int jni_extract_and_open(const char *key, const char *resbase,
+                                const char *altbase, char **err) {
+  char *path = NULL;
+  if (jni_extract_resource_file(key, resbase, altbase, &path) != 0) return -1;
+  int rc = jni_open_library(path, err);
+  free(path);
+  return rc;
+}
+
 /* Search java.library.path/system properties and environment directories. */
 static int jni_load_library_named(const char *name, char **err) {
   char mapped[1024];
@@ -979,6 +1102,16 @@ static int jni_load_library_named(const char *name, char **err) {
     return 0;
   }
   free(dirs_buf);
+  {
+    char alt[1024];
+    alt[0] = '\0';
+    if (strncmp(libname, "lib", 3) == 0 && libname[3] != '\0') {
+      snprintf(alt, sizeof alt, "%s", libname + 3);
+    }
+    if (jni_extract_and_open(libname, libname, alt[0] ? alt : NULL, NULL) == 0) {
+      return 0;
+    }
+  }
   if (err) *err = jni_strdup("no such library");
   return -1;
 }
@@ -1245,6 +1378,15 @@ void jc_system_load(int64_t path) {
   tls_jni_attached = 1;
   char *err = NULL;
   int rc = s != NULL ? jni_open_library(s, &err) : -1;
+  if (rc != 0 && s != NULL) {
+    free(err);
+    err = NULL;
+    const char *base = strrchr(s, '/');
+    base = base != NULL ? base + 1 : s;
+    if (jc_find_resource_by_basename(base, NULL, NULL) != NULL) {
+      rc = jni_extract_and_open(s, base, NULL, &err);
+    }
+  }
   if (rc != 0) {
     char msg[512];
     snprintf(msg, sizeof msg, "%s", s ? s : "(null)");
@@ -1259,6 +1401,7 @@ void jc_system_load(int64_t path) {
     if (k == NULL) k = jc_class_for_name("java/lang/RuntimeException");
     jc_throw_class(k, msg);
   }
+  free(err);
   free(s);
 }
 
