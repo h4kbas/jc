@@ -6094,6 +6094,7 @@ int64_t jc_mh_exact_invoker(int64_t type);
 int64_t jc_mh_invoker(int64_t type);
 
 int64_t jc_mh_type(int64_t mh);
+char *jc_mh_type_desc_c(int64_t mh);
 int64_t jc_mh_new_foreign_downcall(void *fn, const char *desc, int64_t state);
 int64_t jc_mh_invoke_raw_desc(int64_t mh, const char *desc,
                               const int64_t *args, int32_t nargs);
