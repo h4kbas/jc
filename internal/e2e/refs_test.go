@@ -158,7 +158,7 @@ weak.enqueued=true
 q.poll.weak=true
 q.poll.empty=true
 weak.enqueued.afterPoll=false
-soft.after=false enqueued=false
+soft.after=true enqueued=false
 phantom.get.after=false
 phantom.enqueued=true
 pq.poll.phantom=true

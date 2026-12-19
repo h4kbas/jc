@@ -27,6 +27,7 @@ typedef struct jc_sp_thread {
   volatile int32_t active;
   volatile int32_t acked;
   volatile int32_t stop_depth;
+  int32_t gc_hold;
 } jc_sp_thread;
 
 static pthread_mutex_t g_sp_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -38,6 +39,17 @@ static int32_t g_sp_ready;
 static int g_sp_signal;
 #endif
 static JC_THREAD_LOCAL jc_sp_thread *tls_sp_self;
+
+/* GC/JNI critical-section gate.  JNI critical sections pin their arrays and
+   defer collections; explicit GC and safepoint stops wait for them to drain
+   and block new ones until the stop completes. */
+static pthread_mutex_t g_gate_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_gate_cv = PTHREAD_COND_INITIALIZER;
+static int32_t g_gc_active;
+static int32_t g_gc_waiting;
+static int32_t g_jni_critical;
+static JC_THREAD_LOCAL int32_t tls_gc_hold_depth;
+static JC_THREAD_LOCAL int32_t tls_jni_critical_depth;
 
 static void jc_sp_relax(void) {
 #if defined(__x86_64__) || defined(__i386__)
@@ -124,6 +136,64 @@ void jc_safepoint_register_current(void) {
   }
 }
 
+int32_t jc_safepoint_current_registered(void) {
+  return tls_sp_self != NULL ? 1 : 0;
+}
+
+int32_t jc_gc_hold_begin(void) {
+  if (tls_jni_critical_depth > 0) return 0;
+  if (tls_gc_hold_depth++ > 0) return 1;
+  pthread_mutex_lock(&g_gate_mu);
+  g_gc_waiting++;
+  while (g_gc_active || g_jni_critical > 0) {
+    pthread_cond_wait(&g_gate_cv, &g_gate_mu);
+  }
+  g_gc_waiting--;
+  g_gc_active = 1;
+  pthread_mutex_unlock(&g_gate_mu);
+  return 1;
+}
+
+void jc_gc_hold_end(void) {
+  if (tls_gc_hold_depth <= 0) return;
+  if (--tls_gc_hold_depth > 0) return;
+  pthread_mutex_lock(&g_gate_mu);
+  g_gc_active = 0;
+  pthread_cond_broadcast(&g_gate_cv);
+  pthread_mutex_unlock(&g_gate_mu);
+}
+
+void jc_jni_critical_enter(void) {
+  pthread_mutex_lock(&g_gate_mu);
+  while ((g_gc_active || g_gc_waiting) && tls_gc_hold_depth == 0) {
+    pthread_cond_wait(&g_gate_cv, &g_gate_mu);
+  }
+  if (g_jni_critical++ == 0) {
+#ifndef JC_NO_GC
+    GC_disable();
+#endif
+  }
+  pthread_mutex_unlock(&g_gate_mu);
+  tls_jni_critical_depth++;
+}
+
+void jc_jni_critical_leave(void) {
+  if (tls_jni_critical_depth <= 0) return;
+  tls_jni_critical_depth--;
+  pthread_mutex_lock(&g_gate_mu);
+  if (g_jni_critical > 0 && --g_jni_critical == 0) {
+#ifndef JC_NO_GC
+    GC_enable();
+#endif
+    pthread_cond_broadcast(&g_gate_cv);
+  }
+  pthread_mutex_unlock(&g_gate_mu);
+}
+
+int32_t jc_jni_in_critical(void) {
+  return tls_jni_critical_depth > 0 ? 1 : 0;
+}
+
 void jc_safepoint_unregister_current(void) {
   jc_sp_thread *self = tls_sp_self;
   if (self == NULL) return;
@@ -161,6 +231,7 @@ void jc_safepoint_begin(void) {
   }
   if (self == NULL) return;
   if (self->stop_depth++ > 0) return;
+  self->gc_hold = jc_gc_hold_begin();
   pthread_mutex_lock(&g_sp_world_lock);
 
   jc_sp_thread **targets = NULL;
@@ -217,6 +288,10 @@ void jc_safepoint_end(void) {
   if (--self->stop_depth > 0) return;
   __atomic_store_n(&g_sp_stop, 0, __ATOMIC_SEQ_CST);
   pthread_mutex_unlock(&g_sp_world_lock);
+  if (self->gc_hold) {
+    self->gc_hold = 0;
+    jc_gc_hold_end();
+  }
 }
 
 /* Convenience API used by the collector and by tests that need an explicit
