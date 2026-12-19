@@ -1493,7 +1493,9 @@ fallback. A hot backedge can promote the current invocation mid-loop while
 keeping locals, operand stack and exception frames intact. `JC_TIERED=off`
 disables tiering; `JC_TIER_STATS=1` writes tiering counters to stderr and
 `JC_TIER_PROFILE=<path>` (or `JC_TIER_PROFILE_OUT=<path>`) loads/writes a
-simple receiver profile guiding later runs.
+simple receiver profile guiding later runs. Profile output covers definitions
+from every class loader, and saved receiver names resolve through the hot
+method's defining loader before falling back to the compiled image.
 
 `TestDynamicTieredRecompilation` loads a generated class through
 `Lookup.defineClass`, calls it through reflection enough times to promote it,
