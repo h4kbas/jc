@@ -64,6 +64,7 @@ func TestAWTPeersAndEventLoop(t *testing.T) {
 		"metrics=21:19:4:0:20:5:13:9:Dialog",
 		"clip=TestClip:true:2:clip-text:next:one:true",
 		"sysclip=System Clipboard:sys:application/x-java-serialized-object:java.lang.String",
+		"flavor=java.awt.datatransfer.DataFlavor[mimetype=text/plain;representationclass=java.lang.String;charset=utf-8]",
 		"printjob=AWTPRINT:2:true:3",
 		"page=1:612x792:0:300x200:20,10,260,180",
 		"print=3:p0:612x792:true,p1:612x792:true,p2:612x792:true,",
@@ -90,6 +91,10 @@ public class AwtMain {
     static volatile boolean edtAndWait;
     static volatile boolean nestedThrew;
     static volatile int ticks;
+
+    static String flavorStringFromHelper() throws ClassNotFoundException {
+        return new DataFlavor("text/plain; charset=utf-8; class=java.lang.String").toString();
+    }
 
     static int printCalls;
     static String printSeen = "";
@@ -377,6 +382,9 @@ public class AwtMain {
         System.out.println("sysclip=" + sysClip.getName() + ":" + sysClip.getData(DataFlavor.stringFlavor)
             + ":" + DataFlavor.stringFlavor.getPrimaryType() + "/" + DataFlavor.stringFlavor.getSubType()
             + ":" + DataFlavor.stringFlavor.getParameter("class"));
+        String flavorStr = flavorStringFromHelper();
+        System.gc();
+        System.out.println("flavor=" + flavorStr);
 
         // Virtual printing.
         PrinterJob job = PrinterJob.getPrinterJob();
