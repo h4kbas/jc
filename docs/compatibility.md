@@ -883,6 +883,24 @@ Runtime classes:
   `ExceptionCheck`, `ExceptionOccurred`, `ExceptionClear`) across native call
   boundaries, and exported invocation API entry points
   (`JNI_CreateJavaVM`/`JNI_GetCreatedJavaVMs`/`JNI_GetDefaultJavaVMInitArgs`).
+- Foreign Function & Memory API (`java.lang.foreign`, JDK 21 preview/JDK 22+):
+  `Linker`, `SymbolLookup`, `Arena`, `MemorySegment`, `MemorySegment.Scope`,
+  `SegmentAllocator`, `FunctionDescriptor`, `Linker.Option`, `MemoryLayout`,
+  `ValueLayout`/`AddressLayout` value constants (including unaligned
+  variants), `SequenceLayout`/`GroupLayout`/`StructLayout`/`UnionLayout`/
+  `PaddingLayout`, and `MemoryLayout.PathElement` factories/path selection.
+  Segments support native (`Arena`, `ofAddress`, `reinterpret`), heap
+  (`ofArray`, `ofBuffer`) and sentinel (`NULL`) forms with bounds/read-only/
+  closed-scope checks, typed `get`/`set` and indexed access, `asSlice`,
+  `fill`, `copy`/`copyFrom`, `mismatch`, `toArray`, UTF-8 string helpers and
+  `ByteBuffer` bridging. Downcalls go through `jc_abi_call` with scalar,
+  address and aggregate arguments/returns and `firstVariadicArg`; upcalls use
+  executable trampolines on x86_64 SysV hosts to invoke Java `MethodHandle`s.
+  JNI-loaded libraries participate in FFM symbol lookup, heap segment backing
+  arrays are GC roots, and closeable arena allocations/upcall closures are
+  freed on `close`. Upcall stubs on non-x86_64/SysV targets throw
+  `UnsupportedOperationException`; `captureCallState` and layout `varHandle`
+  are not implemented.
 - JNA (`com.sun.jna` subset): `NativeLibrary.getInstance`/`getProcess`/
   `getFunction`/`getGlobalVariableAddress`, `Function` typed invoke methods,
   `Native.load`/`loadLibrary` interface proxies, `Pointer`/`Memory` native

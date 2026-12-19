@@ -385,6 +385,20 @@ Implemented as runtime intrinsics today:
 - Lambdas, method references and constructor references through
   `LambdaMetafactory`; `String` concatenation through `StringConcatFactory`
   on `--release 9` and newer
+- Foreign Function & Memory API (`java.lang.foreign`): `Linker.nativeLinker`/
+  `defaultLookup`, `SymbolLookup.libraryLookup`/`loaderLookup`/`find`/`or`,
+  `Arena` (`ofAuto`/`ofGlobal`/`ofConfined`/`ofShared`, scopes, close
+  invalidation), `MemorySegment` native/heap/address segments, slices,
+  reinterpret, byte layouts, UTF-8 strings, fills, copies, mismatch, arrays and
+  `ByteBuffer` bridging, `SegmentAllocator` slicing/prefix allocators,
+  `ValueLayout`/`AddressLayout`/`SequenceLayout`/`StructLayout`/`UnionLayout`/
+  `PaddingLayout` and path selection, `FunctionDescriptor` and `toMethodType`,
+  `Linker.Option.firstVariadicArg`/`isTrivial`, native downcalls through the
+  portable C ABI bridge (scalars, pointers, structs by value, void), and upcall
+  stubs on x86_64 SysV hosts that call Java `MethodHandle`s from native code.
+  Arena allocations and upcall closures are tied to arena lifetime; heap
+  segments keep their backing arrays alive for the GC; `System.load`/
+  `loadLibrary` JNI symbols are visible to FFM lookups.
 - JNA (`com.sun.jna` subset): `NativeLibrary.getInstance`/`getProcess`/
   `getFunction`/`getGlobalVariableAddress`, `Function` typed invoke methods,
   `Native.load`/`loadLibrary` interface mapping through dynamic proxies,

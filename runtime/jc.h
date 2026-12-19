@@ -5976,6 +5976,14 @@ int64_t jc_mh_exact_invoker(int64_t type);
 int64_t jc_mh_invoker(int64_t type);
 
 int64_t jc_mh_type(int64_t mh);
+int64_t jc_mh_new_foreign_downcall(void *fn, const char *desc, int64_t state);
+int64_t jc_mh_invoke_raw_desc(int64_t mh, const char *desc,
+                              const int64_t *args, int32_t nargs);
+int64_t jc_ffm_downcall_call(int64_t state, const int64_t *args, int32_t nargs);
+int64_t jc_ffm_layout_to_string(int64_t obj);
+int64_t jc_ffm_seg_to_string(int64_t obj);
+int64_t jc_ffm_scope_to_string(int64_t obj);
+void *jc_jni_lookup_symbol(const char *name);
 int64_t jc_mh_as_type(int64_t mh, int64_t type);
 int64_t jc_mh_as_spreader(int64_t mh, int64_t array_cls, int32_t len);
 int64_t jc_mh_as_spreader_pos(int64_t mh, int32_t pos, int64_t array_cls, int32_t len);

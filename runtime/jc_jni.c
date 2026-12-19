@@ -796,6 +796,21 @@ static jni_library *g_jni_libs;
 static jni_library *g_jni_libs_tail;
 static jni_registered_native *g_jni_registered;
 
+/* Shared with java.lang.foreign default/loader lookup so libraries loaded via
+ * System.load/loadLibrary are visible to FFM symbol resolution. */
+void *jc_jni_lookup_symbol(const char *name) {
+  if (name == NULL) return NULL;
+  void *fn = jc_dl_default_symbol(name);
+  if (fn != NULL) return fn;
+  pthread_mutex_lock(&g_jni_lib_lock);
+  for (jni_library *l = g_jni_libs; l != NULL; l = l->next) {
+    fn = jc_dl_symbol(l->handle, name);
+    if (fn != NULL) break;
+  }
+  pthread_mutex_unlock(&g_jni_lib_lock);
+  return fn;
+}
+
 static char *jni_strdup(const char *s) {
   if (s == NULL) return NULL;
   size_t n = strlen(s);
