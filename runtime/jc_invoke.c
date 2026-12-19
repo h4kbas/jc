@@ -338,6 +338,13 @@ static int64_t mh_unbox_to(int64_t obj, const char *to_type) {
   return mh_convert_prim(from, target, raw);
 }
 
+int64_t jc_mh_unbox_to_desc(int64_t obj, int64_t desc) {
+  if (desc == 0) jc_throw_null();
+  char *d = mh_to_utf8(desc);
+  if (d == NULL || d[0] == '\0') mh_illegal_arg("bad conversion descriptor");
+  return mh_unbox_to(obj, d);
+}
+
 static int mh_prim_widens(char from, char to);
 
 static int mh_class_assignable_from(jc_class *from, jc_class *to) {
@@ -716,6 +723,11 @@ static int64_t mh_new_lookup_obj(jc_class *cls, jc_class *prev, int32_t modes) {
   lk->modes = modes;
   *(MhLookup **)((char *)(intptr_t)obj + 8) = lk;
   return obj;
+}
+
+int64_t jc_mh_lookup_for_class(jc_class *cls) {
+  if (cls == NULL) jc_throw_null();
+  return mh_new_lookup_obj(cls, NULL, MH_MODE_FULL);
 }
 
 static int mh_lookup_class_allowed(MhLookup *lk, jc_class *k) {
@@ -1978,6 +1990,34 @@ int64_t jc_mh_lookup_has_private(int64_t lookup) {
 int64_t jc_mh_lookup_has_full(int64_t lookup) {
   int32_t m = mh_lookup_state(lookup)->modes;
   return (m & MH_MODE_PRIVATE) != 0 && (m & MH_MODE_MODULE) != 0;
+}
+
+static void mh_class_data_name_check(int64_t name) {
+  if (name == 0) jc_throw_null();
+  char *s = mh_to_utf8(name);
+  if (s == NULL || strcmp(s, "_") != 0)
+    mh_illegal_arg("name must be \"_\"");
+}
+
+int64_t jc_mh_class_data(int64_t lookup, int64_t name, int64_t type) {
+  mh_class_data_name_check(name);
+  if (type == 0) jc_throw_null();
+  MhLookup *lk = mh_lookup_state(lookup);
+  if (lk->cls == NULL) return 0;
+  int64_t data = jc_dynamic_class_data(lk->cls);
+  if (data == 0) return 0;
+  return jc_checkcast(data, (jc_class *)(intptr_t)type);
+}
+
+int64_t jc_mh_class_data_at(int64_t lookup, int64_t name, int64_t type, int32_t index) {
+  mh_class_data_name_check(name);
+  if (type == 0) jc_throw_null();
+  MhLookup *lk = mh_lookup_state(lookup);
+  if (lk->cls == NULL) return 0;
+  int64_t data = jc_dynamic_class_data(lk->cls);
+  if (data == 0) return 0;
+  int64_t item = jc_list_get(data, index);
+  return jc_checkcast(item, (jc_class *)(intptr_t)type);
 }
 
 static void mh_dotted_name(const char *n, char *out, size_t cap) {

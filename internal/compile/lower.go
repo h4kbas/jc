@@ -1243,6 +1243,15 @@ func (l *lowerer) emitLdc(in classfile.Instr, after []byte) error {
 			llvm.Arg{Type: "ptr", Val: caller})
 		l.push(after, v)
 	case classfile.TagDynamic:
+		bsmIdx, _, _ := l.cf.Pool.Dynamic(in.Idx)
+		bsm := l.cf.Bootstrap(bsmIdx)
+		owner := ""
+		if bsm != nil {
+			_, owner, _, _ = l.cf.Pool.MethodHandle(bsm.MethodHandle)
+		}
+		if owner != "java/lang/invoke/ConstantBootstraps" {
+			return l.emitGenericCondy(in, after)
+		}
 		plan, err := l.w.planConstantBootstrap(l.cf, in.Idx)
 		if err != nil {
 			return err

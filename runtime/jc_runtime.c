@@ -4866,12 +4866,19 @@ int32_t jc_class_isAssignableFrom(jc_class *k, jc_class *sub) {
 
 int64_t jc_class_getName(jc_class *k) {
   if (!k) jc_throw_null();
+  const char *hidden = jc_dynamic_hidden_display_name(k);
+  if (hidden != NULL) return jc_string_from_utf8(hidden, (int32_t)strlen(hidden));
   const char *n = k->name;
   char buf[256];
   size_t i = 0;
   for (; n[i] && i < sizeof buf - 1; i++) buf[i] = n[i] == '/' ? '.' : n[i];
   buf[i] = 0;
   return jc_string_from_utf8(buf, (int32_t)i);
+}
+
+int32_t jc_class_isHidden(int64_t cls) {
+  if (cls == 0) return 0;
+  return jc_dynamic_is_hidden((jc_class *)(intptr_t)cls);
 }
 
 int64_t jc_throwable_to_string(int64_t o) {

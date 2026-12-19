@@ -995,6 +995,8 @@ static void format_type_node(const jc_type_node *nodes, int32_t idx, char *buf, 
 
 static int64_t class_type_name(jc_class *k) {
   if (k == NULL) return 0;
+  const char *hd = jc_dynamic_hidden_display_name(k);
+  if (hd != NULL) return jc_string_from_utf8(hd, (int32_t)strlen(hd));
   const char *name = k->name ? k->name : "";
   if (name[0] != '[') {
     char buf[512];

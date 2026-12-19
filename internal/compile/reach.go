@@ -1600,8 +1600,20 @@ func (w *World) Reachable(entry *MethodInfo) error {
 					case classfile.TagClass:
 						w.mustClass(mi.Owner.CF.Pool.ClassName(in.Idx))
 					case classfile.TagDynamic:
-						if plan, err := w.planConstantBootstrap(mi.Owner.CF, in.Idx); err == nil {
-							markConstantPlan(plan)
+						bsmIdx, _, _ := mi.Owner.CF.Pool.Dynamic(in.Idx)
+						bsm := mi.Owner.CF.Bootstrap(bsmIdx)
+						owner := ""
+						if bsm != nil {
+							_, owner, _, _ = mi.Owner.CF.Pool.MethodHandle(bsm.MethodHandle)
+						}
+						if owner == "java/lang/invoke/ConstantBootstraps" {
+							if plan, err := w.planConstantBootstrap(mi.Owner.CF, in.Idx); err == nil {
+								markConstantPlan(plan)
+							}
+						} else if gsite, err := parseGenericCondySite(mi.Owner.CF, in.Idx); err == nil {
+							if callee, lerr := w.lookupGenericCondyBootstrap(gsite); lerr == nil {
+								w.markGenericCondy(mi.Owner.CF, gsite, callee, add, addInit)
+							}
 						}
 					case classfile.TagMethodType:
 						w.StrID(mi.Owner.CF.Pool.MethodType(in.Idx))
