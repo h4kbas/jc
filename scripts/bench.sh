@@ -8,8 +8,18 @@ src="$root/examples/physics/Bench.java"
 tmp="${TMPDIR:-/tmp}/jc-bench"
 rm -rf "$tmp" && mkdir -p "$tmp/classes"
 javac --release 8 -Xlint:-options -cp "$jar" -d "$tmp/classes" "$src"
+run_timed() {
+  if [ -x /usr/bin/time ]; then
+    /usr/bin/time -p "$@"
+  else
+    start=$(date +%s)
+    "$@"
+    end=$(date +%s)
+    echo "real $((end - start))"
+  fi
+}
 echo "java:"
-/usr/bin/time -p java -cp "$tmp/classes:$jar" Bench
+run_timed java -cp "$tmp/classes:$jar" Bench
 "$root/build/jc" build -O 3 -cp "$jar" -o "$tmp/bench" "$src" >/dev/null
 echo "jc:"
-/usr/bin/time -p "$tmp/bench"
+run_timed "$tmp/bench"

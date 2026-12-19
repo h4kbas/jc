@@ -1669,6 +1669,7 @@ void jc_safepoint_init(void);
 void jc_safepoint_register_current(void);
 void jc_safepoint_unregister_current(void);
 int32_t jc_safepoint_current_registered(void);
+extern volatile int32_t jc_safepoint_stop;
 void jc_safepoint_poll(void);
 void jc_safepoint_begin(void);
 void jc_safepoint_end(void);
