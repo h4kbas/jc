@@ -1937,6 +1937,47 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
       }
     }
   }
+  if (k->name != NULL && strcmp(k->name, "javax/sql/rowset/RowSetMetaDataImpl") == 0 &&
+      (strcmp(in, "java/sql/ResultSetMetaData") == 0 || strcmp(in, "javax/sql/RowSetMetaData") == 0)) {
+    if (strcmp(name, "getColumnCount") == 0) return (void *)jc_rowsetmeta_getColumnCount;
+    if (strcmp(name, "setColumnCount") == 0) return (void *)jc_rowsetmeta_setColumnCount;
+    if (strcmp(name, "getColumnName") == 0) return (void *)jc_rowsetmeta_getColumnName;
+    if (strcmp(name, "setColumnName") == 0) return (void *)jc_rowsetmeta_setColumnName;
+    if (strcmp(name, "getColumnLabel") == 0) return (void *)jc_rowsetmeta_getColumnLabel;
+    if (strcmp(name, "setColumnLabel") == 0) return (void *)jc_rowsetmeta_setColumnLabel;
+    if (strcmp(name, "getColumnType") == 0) return (void *)jc_rowsetmeta_getColumnType;
+    if (strcmp(name, "setColumnType") == 0) return (void *)jc_rowsetmeta_setColumnType;
+    if (strcmp(name, "getColumnTypeName") == 0) return (void *)jc_rowsetmeta_getColumnTypeName;
+    if (strcmp(name, "setColumnTypeName") == 0) return (void *)jc_rowsetmeta_setColumnTypeName;
+    if (strcmp(name, "getColumnClassName") == 0) return (void *)jc_rowsetmeta_getColumnClassName;
+    if (strcmp(name, "getColumnDisplaySize") == 0) return (void *)jc_rowsetmeta_getColumnDisplaySize;
+    if (strcmp(name, "setColumnDisplaySize") == 0) return (void *)jc_rowsetmeta_setColumnDisplaySize;
+    if (strcmp(name, "getPrecision") == 0) return (void *)jc_rowsetmeta_getPrecision;
+    if (strcmp(name, "setPrecision") == 0) return (void *)jc_rowsetmeta_setPrecision;
+    if (strcmp(name, "getScale") == 0) return (void *)jc_rowsetmeta_getScale;
+    if (strcmp(name, "setScale") == 0) return (void *)jc_rowsetmeta_setScale;
+    if (strcmp(name, "isNullable") == 0) return (void *)jc_rowsetmeta_isNullable;
+    if (strcmp(name, "setNullable") == 0) return (void *)jc_rowsetmeta_setNullable;
+    if (strcmp(name, "getCatalogName") == 0) return (void *)jc_rowsetmeta_getCatalogName;
+    if (strcmp(name, "setCatalogName") == 0) return (void *)jc_rowsetmeta_setCatalogName;
+    if (strcmp(name, "getSchemaName") == 0) return (void *)jc_rowsetmeta_getSchemaName;
+    if (strcmp(name, "setSchemaName") == 0) return (void *)jc_rowsetmeta_setSchemaName;
+    if (strcmp(name, "getTableName") == 0) return (void *)jc_rowsetmeta_getTableName;
+    if (strcmp(name, "setTableName") == 0) return (void *)jc_rowsetmeta_setTableName;
+    if (strcmp(name, "isAutoIncrement") == 0) return (void *)jc_rowsetmeta_isAutoIncrement;
+    if (strcmp(name, "setAutoIncrement") == 0) return (void *)jc_rowsetmeta_setAutoIncrement;
+    if (strcmp(name, "isCaseSensitive") == 0) return (void *)jc_rowsetmeta_isCaseSensitive;
+    if (strcmp(name, "setCaseSensitive") == 0) return (void *)jc_rowsetmeta_setCaseSensitive;
+    if (strcmp(name, "isCurrency") == 0) return (void *)jc_rowsetmeta_isCurrency;
+    if (strcmp(name, "setCurrency") == 0) return (void *)jc_rowsetmeta_setCurrency;
+    if (strcmp(name, "isSearchable") == 0) return (void *)jc_rowsetmeta_isSearchable;
+    if (strcmp(name, "setSearchable") == 0) return (void *)jc_rowsetmeta_setSearchable;
+    if (strcmp(name, "isSigned") == 0) return (void *)jc_rowsetmeta_isSigned;
+    if (strcmp(name, "setSigned") == 0) return (void *)jc_rowsetmeta_setSigned;
+    if (strcmp(name, "isReadOnly") == 0) return (void *)jc_rowsetmeta_isReadOnly;
+    if (strcmp(name, "isWritable") == 0) return (void *)jc_rowsetmeta_isWritable;
+    if (strcmp(name, "isDefinitelyWritable") == 0) return (void *)jc_rowsetmeta_isDefinitelyWritable;
+  }
   if (strcmp(in, "java/sql/SQLType") == 0 && k->name != NULL &&
       strcmp(k->name, "java/sql/JDBCType") == 0) {
     if (strcmp(name, "getName") == 0) return (void *)jc_jdbctype_getName;

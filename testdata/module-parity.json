@@ -182,21 +182,23 @@
     },
     {
       "name": "java.sql.rowset",
-      "status": "missing",
+      "status": "native",
       "app": "testdata/modules/java.sql.rowset/Main.java",
       "tests": [
-        "TestModuleParity"
+        "TestModuleParity",
+        "TestRowSetXA"
       ],
-      "notes": "CachedRowSet and rowset providers are not implemented natively."
+      "notes": "RowSetProvider/RowSetFactory with CachedRowSet, WebRowSet XML, JdbcRowSet and RowSetMetaDataImpl providers."
     },
     {
       "name": "java.transaction.xa",
-      "status": "partial",
+      "status": "native",
       "app": "testdata/modules/java.transaction.xa/Main.java",
       "tests": [
-        "TestModuleParity"
+        "TestModuleParity",
+        "TestRowSetXA"
       ],
-      "notes": "XA exception types; no transaction manager."
+      "notes": "XAException error codes plus XAResource/Xid transaction-manager and resource semantics used by JDBC XA apps."
     },
     {
       "name": "java.xml",
