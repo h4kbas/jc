@@ -1057,6 +1057,10 @@ func (l *lowerer) emit(in classfile.Instr) error {
 	return nil
 }
 
+func isRefDescriptor(desc string) bool {
+	return len(desc) > 0 && (desc[0] == 'L' || desc[0] == '[')
+}
+
 func (l *lowerer) trunc16(v string) string { return l.b.Cast("trunc", "i64", "i16", v) }
 
 func (l *lowerer) emitIntArith(op byte, before, after []byte) error {
@@ -1320,8 +1324,15 @@ func (l *lowerer) emitGetstatic(in classfile.Instr, after []byte) error {
 		self = l.loadVal(l.localPtr(0))
 	}
 	getSym := "jc_static_get"
+	if isRefDescriptor(desc) {
+		getSym = "jc_static_get_ref"
+	}
 	if sf.Access&classfile.AccVolatile != 0 {
-		getSym = "jc_static_get_ordered"
+		if isRefDescriptor(desc) {
+			getSym = "jc_static_get_ref_ordered"
+		} else {
+			getSym = "jc_static_get_ordered"
+		}
 	}
 	l.push(after, l.callRet("i64", getSym,
 		llvm.Arg{Type: "ptr", Val: "@" + classSym(sf.Owner.Name)},
@@ -1347,8 +1358,15 @@ func (l *lowerer) emitPutstatic(in classfile.Instr, before []byte) error {
 		self = l.loadVal(l.localPtr(0))
 	}
 	putSym := "jc_static_put"
+	if isRefDescriptor(desc) {
+		putSym = "jc_static_put_ref"
+	}
 	if sf.Access&classfile.AccVolatile != 0 {
-		putSym = "jc_static_put_ordered"
+		if isRefDescriptor(desc) {
+			putSym = "jc_static_put_ref_ordered"
+		} else {
+			putSym = "jc_static_put_ordered"
+		}
 	}
 	l.callRet("void", putSym,
 		llvm.Arg{Type: "ptr", Val: "@" + classSym(sf.Owner.Name)},

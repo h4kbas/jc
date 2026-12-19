@@ -197,7 +197,9 @@ Runtime classes:
   registered shutdown hooks before terminating
 - `java.lang.Runtime`: `getRuntime`, `exec` (String/String[] with optional
   envp and working directory), `addShutdownHook`/`removeShutdownHook`
-  (duplicate, null and shutdown-in-progress checks), `halt`; hooks also run on
+  (duplicate, null and shutdown-in-progress checks), `halt`,
+  `freeMemory`/`totalMemory`/`maxMemory`, `gc`, `runFinalization` and
+  `availableProcessors`; hooks also run on
   normal main return, `System.exit`, and SIGINT/SIGTERM/SIGHUP termination
   (exit status 128+signal), and a throwing hook does not stop the remaining
   hooks. `File.createTempFile`/`deleteOnExit` and `Files.createTempFile` work
@@ -365,7 +367,14 @@ Runtime classes:
   `Color`, `Point`/`Dimension`/`Rectangle`/`Insets`/`Polygon`, `Shape` and
   `AffineTransform`; `Graphics`/`Graphics2D` raster primitives over
   `BufferedImage`; `Font`, `FontMetrics`, `FontRenderContext` and
-  `RenderingHints`; `java.awt.datatransfer` `DataFlavor`/`Transferable`/
+  `RenderingHints`; Java2D pipeline with `Path2D`/`Ellipse2D`/
+  `RoundRectangle2D`/`Arc2D`/`Area` shapes, full affine `Graphics2D`
+  transforms, antialiasing, `BasicStroke` widths, `GradientPaint`/
+  `LinearGradientPaint`/`RadialGradientPaint`/`TexturePaint`,
+  `AlphaComposite` Porter-Duff rules, transformed/interpolated image
+  drawing, and embedded 8x13 bitmap font rasterization (bold/italic,
+  antialiased, transformed) with `Font.getStringBounds` and glyph counts;
+  `java.awt.datatransfer` `DataFlavor`/`Transferable`/
   `Clipboard` (portable local and system clipboard, flavor listeners,
   `ClipboardOwner`) / `StringSelection` / `FlavorEvent` / `FlavorMap` /
   `SystemFlavorMap`; `java.awt.dnd` portable in-process drag-and-drop
@@ -978,7 +987,12 @@ Runtime classes:
   stack trace, CPU-time/contention flags, bounded stack depth, `LockInfo`/
   `MonitorInfo` metadata), `ClassLoadingMXBean`,
   `GarbageCollectorMXBean`, `OperatingSystemMXBean` and `CompilationMXBean`,
-  registered in the platform MBeanServer. `MemoryMXBean` and
+  registered in the platform MBeanServer. Heap `MemoryUsage` reports the
+  configured initial/maximum limits and live collector totals;
+  `HotSpotDiagnosticMXBean` exposes `MaxHeapSize`, `InitialHeapSize`,
+  `UseCompressedOops` and `UseCompressedClassPointers` as read-only
+  `VMOption`s; the compressed-oops options reflect the selected
+  `JC_REF_STRATEGY` reference representation. `MemoryMXBean` and
   `GarbageCollectorMXBean` also act as notification emitters, using
   `MemoryNotificationInfo` threshold/collection notifications and
   `com.sun.management.GcInfo` collection notifications. Open MBean composite
@@ -1059,6 +1073,15 @@ Runtime classes:
   present in the compiled image. Runtime-defined classes are interpreted (not
   JIT-compiled) and use a fixed dynamic method table. Hidden classes support
   `NESTMATE`/`STRONG` options, class data, hidden names and `Class.isHidden`.
+  `java.lang.instrument` supports `-javaagent:jar[=options]` startup agents
+  with `premain(String)` or `premain(String, Instrumentation)`,
+  `ClassFileTransformer` hooks on runtime-defined classes (including hidden
+  classes and `ClassLoader.defineClass`/`Unsafe.defineClass`), transformer
+  add/remove, `redefineClasses` and `retransformClasses` for dynamic classes,
+  loaded-class queries, object-size estimates, and appending jar search paths.
+  Already-compiled AOT classes are immutable and report `isModifiableClass`
+  false; hidden classes cannot be redefined; native method prefixes and module
+  graph redefinition are no-ops or unsupported.
   Signed-JAR verification checks manifest/SF digests and PKCS#7
   RSA/ECDSA signer signatures and extracts signer certificates, but does not
   evaluate certificate trust chains, timestamps or revocation. Automatic

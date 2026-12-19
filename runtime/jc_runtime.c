@@ -50,6 +50,11 @@ int32_t jc_loaded_class_count(void) {
   return g_class_count + jc_classloader_runtime_loaded_count();
 }
 
+jc_class **jc_runtime_class_list(int32_t *count) {
+  if (count != NULL) *count = g_class_count;
+  return g_classes;
+}
+
 int64_t jc_total_loaded_class_count(void) {
   return (int64_t)g_class_count + jc_classloader_total_loaded_count();
 }
@@ -551,20 +556,12 @@ static void *jc_gc_alloc(size_t bytes) {
 
 void jc_init(void) {
   jc_stack_init_current();
+  jc_heap_configure();
 #ifndef JC_NO_GC
   /* Favor throughput over minimum footprint for the short-lived native
      programs: keep more free space between collections, avoid frequent full
      collections, and allow a modest amount of allocation before the first GC.
      These run before GC_INIT so they override the library defaults. */
-  {
-    size_t maxHeap = 512u * 1024u * 1024u;
-    const char *env = getenv("JC_MAX_HEAP");
-    if (env != NULL && env[0] != 0) {
-      unsigned long long v = strtoull(env, NULL, 10);
-      if (v > 0) maxHeap = (size_t)v;
-    }
-    GC_set_max_heap_size((GC_word)maxHeap);
-  }
   GC_set_free_space_divisor(2);
   GC_set_full_freq(20);
   GC_set_min_bytes_allocd(1024 * 1024);
@@ -580,9 +577,7 @@ void jc_init(void) {
 #ifndef JC_NO_GC
   /* Generated code may create threads that allocate through the collector. */
   GC_allow_register_threads();
-  if (GC_get_heap_size() < 4u * 1024u * 1024u) {
-    GC_expand_hp(4u * 1024u * 1024u - GC_get_heap_size());
-  }
+  jc_heap_after_gc_init();
   if (pthread_key_create(&g_tlab_key, jc_tlab_thread_exit) == 0) {
     g_tlab_key_ready = 1;
   }
@@ -681,6 +676,43 @@ int64_t jc_runtime_getRuntime(void) {
   return instance;
 }
 
+int64_t jc_runtime_freeMemory(int64_t runtime) {
+  (void)runtime;
+  return jc_heap_free_bytes();
+}
+
+int64_t jc_runtime_totalMemory(int64_t runtime) {
+  (void)runtime;
+  return jc_heap_total_bytes();
+}
+
+int64_t jc_runtime_maxMemory(int64_t runtime) {
+  (void)runtime;
+  return jc_heap_max_bytes();
+}
+
+void jc_runtime_gc(int64_t runtime) {
+  (void)runtime;
+  jc_system_gc();
+}
+
+void jc_runtime_runFinalization(int64_t runtime) {
+  (void)runtime;
+  jc_system_runFinalization();
+}
+
+int32_t jc_runtime_availableProcessors(int64_t runtime) {
+  (void)runtime;
+#ifdef _WIN32
+  SYSTEM_INFO si;
+  GetSystemInfo(&si);
+  return si.dwNumberOfProcessors > 0 ? (int32_t)si.dwNumberOfProcessors : 1;
+#else
+  long n = sysconf(_SC_NPROCESSORS_ONLN);
+  return n > 0 ? (int32_t)n : 1;
+#endif
+}
+
 void jc_runtime_addShutdownHook(int64_t runtime, int64_t hook) {
   (void)runtime;
   if (hook == 0) {
@@ -746,9 +778,20 @@ int32_t jc_runtime_removeShutdownHook(int64_t runtime, int64_t hook) {
 
 /* ---------------------------------------------------------------- alloc */
 
+/* Guard against recursive OutOfMemoryError construction if the heap is
+ * completely exhausted while allocating the exception object itself. */
+static JC_THREAD_LOCAL int32_t tls_throwing_oom;
+
 static void throw_oom(const char *msg) {
   jc_class *k = g_oom != NULL ? g_oom : jc_class_for_name("java/lang/OutOfMemoryError");
+  if (tls_throwing_oom) {
+    fflush(stdout);
+    fprintf(stderr, "jc: %s\n", msg ? msg : "java.lang.OutOfMemoryError");
+    abort();
+  }
+  tls_throwing_oom = 1;
   jc_throw_class(k, msg);
+  tls_throwing_oom = 0;
 }
 
 void *jc_alloc(jc_class *k) {
@@ -767,6 +810,11 @@ void *jc_newarray(jc_class *k, int32_t len, int32_t elem_size) {
   if (len > 2147483639) throw_oom("Requested array size exceeds VM limit");
   size_t bytes = sizeof(jc_array) + (size_t)len * (size_t)elem_size;
   bytes = (bytes + 7u) & ~(size_t)7u;
+  int64_t maxHeap = jc_heap_max_bytes();
+  if (maxHeap > 0 && bytes > (size_t)maxHeap) {
+    throw_oom("Java heap space");
+    return NULL;
+  }
   jc_array *a = (jc_array *)jc_gc_alloc(bytes);
   if (a == NULL) {
     throw_oom("Java heap space");
@@ -6908,6 +6956,7 @@ int64_t jc_take_pending(void) {
   int64_t v = g_pending;
   g_pending = 0;
   g_throw_pc = -1;
+  tls_throwing_oom = 0;
   return v;
 }
 

@@ -46,12 +46,13 @@
     },
     {
       "name": "java.instrument",
-      "status": "missing",
+      "status": "partial",
       "app": "testdata/modules/java.instrument/Main.java",
       "tests": [
-        "TestModuleParity"
+        "TestModuleParity",
+        "TestInstrumentationAgentTransform"
       ],
-      "notes": "Agent instrumentation API is declared only; no native javaagent support."
+      "notes": "Instrumentation API, -javaagent startup agents and runtime dynamic-class transformers; compiled AOT classes are not retransformed."
     },
     {
       "name": "java.logging",

@@ -712,6 +712,7 @@ static int64_t jni_call_common(jobject obj_ref, jclass cls_ref, jmethodID mid,
 /* --------------------------------------------------------- field access */
 
 static int64_t jni_field_slot(jobject obj_ref, jclass cls, jfieldID fid, int want_static) {
+  (void)cls;
   const jc_jni_field *f = (const jc_jni_field *)(const void *)fid;
   if (f == NULL) return 0;
   int64_t *slot = NULL;
@@ -719,6 +720,11 @@ static int64_t jni_field_slot(jobject obj_ref, jclass cls, jfieldID fid, int wan
     if (f->addr == 0) return 0;
     jc_class *fc = (jc_class *)jni_unwrap(cls);
     if (fc == NULL) fc = f->cls;
+    if (f->desc != NULL && (f->desc[0] == 'L' || f->desc[0] == '[')) {
+      if (f->access & 0x0040)
+        return jc_static_get_in_ref_ordered(fc, (void *)(intptr_t)f->addr);
+      return jc_static_get_in_ref(fc, (void *)(intptr_t)f->addr);
+    }
     slot = jc_static_slot_ptr(fc, (void *)(intptr_t)f->addr);
     if (slot == NULL) return 0;
   } else {
@@ -732,6 +738,7 @@ static int64_t jni_field_slot(jobject obj_ref, jclass cls, jfieldID fid, int wan
 }
 
 static void jni_field_store(jobject obj_ref, jclass cls, jfieldID fid, int want_static, int64_t raw) {
+  (void)cls;
   const jc_jni_field *f = (const jc_jni_field *)(const void *)(intptr_t)fid;
   if (f == NULL) return;
   int64_t *slot = NULL;
@@ -739,6 +746,13 @@ static void jni_field_store(jobject obj_ref, jclass cls, jfieldID fid, int want_
     if (f->addr == 0) return;
     jc_class *fc = (jc_class *)jni_unwrap(cls);
     if (fc == NULL) fc = f->cls;
+    if (f->desc != NULL && (f->desc[0] == 'L' || f->desc[0] == '[')) {
+      if (f->access & 0x0050)
+        jc_static_put_in_ref_ordered(fc, (void *)(intptr_t)f->addr, raw);
+      else
+        jc_static_put_in_ref(fc, (void *)(intptr_t)f->addr, raw);
+      return;
+    }
     slot = jc_static_slot_ptr(fc, (void *)(intptr_t)f->addr);
     if (slot == NULL) return;
   } else {

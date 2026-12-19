@@ -550,11 +550,46 @@ void jc_run_caught(void (*fn)(int64_t), int64_t arg);
 int64_t jc_runtime_getRuntime(void);
 void jc_runtime_addShutdownHook(int64_t runtime, int64_t hook);
 int32_t jc_runtime_removeShutdownHook(int64_t runtime, int64_t hook);
+int64_t jc_runtime_freeMemory(int64_t runtime);
+int64_t jc_runtime_totalMemory(int64_t runtime);
+int64_t jc_runtime_maxMemory(int64_t runtime);
+void jc_runtime_gc(int64_t runtime);
+void jc_runtime_runFinalization(int64_t runtime);
+int32_t jc_runtime_availableProcessors(int64_t runtime);
 void jc_ref_init(void);
 void jc_system_gc(void);
 int32_t jc_loaded_class_count(void);
+jc_class **jc_runtime_class_list(int32_t *count);
 void jc_system_runFinalization(void);
 void jc_finalizer_register(void *obj, void *fn);
+
+/* heap sizing, limits and reference representation */
+typedef enum {
+  JC_REF_STRATEGY_UNCOMPRESSED = 0,
+  JC_REF_STRATEGY_COMPRESSED = 1
+} jc_ref_strategy;
+int32_t jc_parse_memory_size(const char *s, uint64_t *out);
+void jc_heap_configure(void);
+void jc_heap_after_gc_init(void);
+int64_t jc_heap_max_bytes(void);
+int64_t jc_heap_initial_bytes(void);
+int64_t jc_heap_total_bytes(void);
+int64_t jc_heap_free_bytes(void);
+int64_t jc_heap_used_bytes(void);
+int64_t jc_heap_max_explicit(void);
+jc_ref_strategy jc_ref_strategy_current(void);
+const char *jc_ref_strategy_name(void);
+int32_t jc_ref_strategy_requested_compressed(void);
+int32_t jc_ref_is_compressed(void);
+int64_t jc_ref_compress(int64_t obj);
+int64_t jc_ref_decompress(int64_t ref);
+void jc_ref_retain(int64_t ref);
+void jc_ref_release(int64_t ref);
+int32_t jc_ref_live_handles(void);
+int64_t jc_ref_slot_get(const int64_t *slot, int32_t ordered);
+void jc_ref_slot_set(int64_t *slot, int64_t obj, int32_t ordered);
+int64_t jc_ref_slot_exchange(int64_t *slot, int64_t obj);
+int32_t jc_ref_slot_cas(int64_t *slot, int64_t expect, int64_t update, int64_t *old);
 
 /* allocation */
 void *jc_alloc(jc_class *k);
@@ -3482,6 +3517,9 @@ int64_t jc_classloader_defineClass_source(int64_t loader, int64_t name, int64_t 
 int64_t jc_classloader_defineClass_pd(int64_t loader, int64_t name, int64_t bytes, int32_t off, int32_t len, int64_t pd);
 int64_t jc_classloader_defineClass_jni(int64_t loader, const char *name,
                                        const uint8_t *buf, int32_t len, int64_t *exc);
+void jc_classloader_append_search_path(int64_t loader, const char *path);
+int64_t jc_classloader_try_load(int64_t loader, int64_t name);
+int32_t jc_classloader_collect_runtime_classes(jc_class **out, int32_t max);
 int64_t jc_classloader_getResource(int64_t loader, int64_t name);
 int64_t jc_classloader_v_getResource(int64_t loader, int64_t name);
 int64_t jc_classloader_getResourceAsStream(int64_t loader, int64_t name);
@@ -3523,7 +3561,17 @@ int64_t jc_static_get_in_ordered(jc_class *cls, void *addr);
 void jc_static_put_in_ordered(jc_class *cls, void *addr, int64_t value);
 /* Resolve a static field's canonical address to its storage slot for cls. */
 int64_t *jc_static_slot_ptr(jc_class *cls, void *addr);
+int64_t *jc_static_ref_slot_ptr(jc_class *cls, void *addr);
 void jc_register_static_init(jc_class *cls, void *addr, int64_t value);
+void jc_register_static_init_ref(jc_class *cls, void *addr, int64_t value);
+int64_t jc_static_get_ref(jc_class *canonical, int64_t self, void *addr);
+void jc_static_put_ref(jc_class *canonical, int64_t self, void *addr, int64_t value);
+int64_t jc_static_get_ref_ordered(jc_class *canonical, int64_t self, void *addr);
+void jc_static_put_ref_ordered(jc_class *canonical, int64_t self, void *addr, int64_t value);
+int64_t jc_static_get_in_ref(jc_class *cls, void *addr);
+void jc_static_put_in_ref(jc_class *cls, void *addr, int64_t value);
+int64_t jc_static_get_in_ref_ordered(jc_class *cls, void *addr);
+void jc_static_put_in_ref_ordered(jc_class *cls, void *addr, int64_t value);
 void jc_register_parallel_capable(jc_class *cls);
 int32_t jc_classloader_registerAsParallelCapable(jc_class *cls);
 int32_t jc_classloader_isParallelCapable(int64_t loader);
@@ -6143,6 +6191,18 @@ const jc_reflect_class *jc_dynamic_reflect_meta(jc_class *k);
 void jc_dynamic_before_init(jc_class *k);
 jc_class *jc_dynamic_define_from_bytes(int64_t loader, int64_t name, int64_t bytes,
                                        int32_t off, int32_t len);
+jc_class *jc_dynamic_define_from_transformed_bytes(int64_t loader, int64_t name,
+                                                    int64_t bytes, int32_t off, int32_t len);
+int32_t jc_dynamic_original_bytes(jc_class *k, const uint8_t **out, int32_t *len);
+void jc_dynamic_redefine_class_bytes(jc_class *k, const uint8_t *raw, int32_t len);
+uint8_t *jc_instrument_transform_raw(int64_t loader, const char *internal_name,
+                                     jc_class *class_being_redefined,
+                                     int32_t retransform, const uint8_t *src,
+                                     int32_t src_len, int32_t *out_len);
+int64_t jc_instrument_transform_array(int64_t loader, int64_t requested_name,
+                                      int64_t bytes, int32_t off, int32_t len,
+                                      int32_t *out_len);
+int32_t jc_instrument_has_transformers(void);
 int64_t jc_mh_lookup_define_class(int64_t lookup, int64_t bytes);
 int64_t jc_mh_lookup_define_hidden_class(int64_t lookup, int64_t bytes, int32_t initialize, int64_t options);
 int64_t jc_mh_lookup_define_hidden_class_with_data(int64_t lookup, int64_t bytes, int64_t class_data, int32_t initialize, int64_t options);

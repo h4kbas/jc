@@ -1376,16 +1376,32 @@ static int64_t mh_invoke_raw(int64_t mh_obj, int64_t *args, int nargs) {
     }
     case MH_OP_STATIC_FIELD_GET: {
       if (st->owner != NULL) jc_ensure_class(st->owner);
-      int64_t v = *(int64_t *)(intptr_t)st->field_addr;
+      jc_class *fcls = st->decl != NULL ? st->decl : st->owner;
+      int32_t ordered = (st->access & 0x0040) != 0;
+      int64_t v;
+      if (mh_is_ref_desc(st->mdesc))
+        v = ordered ? jc_static_get_in_ref_ordered(fcls, (void *)(intptr_t)st->field_addr)
+                    : jc_static_get_in_ref(fcls, (void *)(intptr_t)st->field_addr);
+      else
+        v = ordered ? jc_static_get_in_ordered(fcls, (void *)(intptr_t)st->field_addr)
+                    : jc_static_get_in(fcls, (void *)(intptr_t)st->field_addr);
       if (!mh_is_ref_desc(st->mdesc) && st->mdesc[0] != 'V')
         v = mh_norm_prim(st->mdesc[0], v);
       return v;
     }
     case MH_OP_STATIC_FIELD_SET: {
       if (st->owner != NULL) jc_ensure_class(st->owner);
+      jc_class *fcls = st->decl != NULL ? st->decl : st->owner;
+      int32_t ordered = (st->access & 0x0040) != 0;
       int64_t v = args[0];
-      if (!mh_is_ref_desc(st->mdesc)) v = mh_norm_prim(st->mdesc[0], v);
-      *(int64_t *)(intptr_t)st->field_addr = v;
+      if (mh_is_ref_desc(st->mdesc)) {
+        if (ordered) jc_static_put_in_ref_ordered(fcls, (void *)(intptr_t)st->field_addr, v);
+        else jc_static_put_in_ref(fcls, (void *)(intptr_t)st->field_addr, v);
+        return 0;
+      }
+      v = mh_norm_prim(st->mdesc[0], v);
+      if (ordered) jc_static_put_in_ordered(fcls, (void *)(intptr_t)st->field_addr, v);
+      else jc_static_put_in(fcls, (void *)(intptr_t)st->field_addr, v);
       return 0;
     }
     case MH_OP_ARRAY_GET:

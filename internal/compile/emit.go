@@ -257,6 +257,12 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_runtime_addShutdownHook", "void", []string{"i64", "i64"}},
 		{"jc_runtime_removeShutdownHook", "i32", []string{"i64", "i64"}},
 		{"jc_runtime_halt", "void", []string{"i64", "i32"}},
+		{"jc_runtime_freeMemory", "i64", []string{"i64"}},
+		{"jc_runtime_totalMemory", "i64", []string{"i64"}},
+		{"jc_runtime_maxMemory", "i64", []string{"i64"}},
+		{"jc_runtime_gc", "void", []string{"i64"}},
+		{"jc_runtime_runFinalization", "void", []string{"i64"}},
+		{"jc_runtime_availableProcessors", "i32", []string{"i64"}},
 		{"jc_system_gc", "void", nil},
 		{"jc_system_runFinalization", "void", nil},
 		{"jc_safepoint_poll", "void", nil},
@@ -2771,7 +2777,14 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_static_put", "void", []string{"ptr", "i64", "ptr", "i64"}},
 		{"jc_static_get_ordered", "i64", []string{"ptr", "i64", "ptr"}},
 		{"jc_static_put_ordered", "void", []string{"ptr", "i64", "ptr", "i64"}},
+		{"jc_static_get_ref", "i64", []string{"ptr", "i64", "ptr"}},
+		{"jc_static_put_ref", "void", []string{"ptr", "i64", "ptr", "i64"}},
+		{"jc_static_get_ref_ordered", "i64", []string{"ptr", "i64", "ptr"}},
+		{"jc_static_put_ref_ordered", "void", []string{"ptr", "i64", "ptr", "i64"}},
+		{"jc_ref_compress", "i64", []string{"i64"}},
+		{"jc_ref_decompress", "i64", []string{"i64"}},
 		{"jc_register_static_init", "void", []string{"ptr", "ptr", "i64"}},
+		{"jc_register_static_init_ref", "void", []string{"ptr", "ptr", "i64"}},
 		{"jc_classloader_registerAsParallelCapable", "i32", []string{"ptr"}},
 		{"jc_classloader_isParallelCapable", "i32", []string{"i64"}},
 		{"jc_check_loader_constraint", "void", []string{"ptr", "ptr", "ptr"}},
@@ -6308,7 +6321,11 @@ func (w *World) emitProgramInit(m *llvm.Module) {
 				b.Store("i64", fmt.Sprint(int64(math.Float64bits(v))), "@"+sf.Sym)
 			case string:
 				id := w.StrID(v)
-				b.Store("i64", b.Load("i64", fmt.Sprintf("@str.%d", id)), "@"+sf.Sym)
+				val := b.Load("i64", fmt.Sprintf("@str.%d", id))
+				if isRefDescriptor(sf.Desc) {
+					val = b.Call("i64", "@jc_ref_compress", llvm.Arg{Type: "i64", Val: val})
+				}
+				b.Store("i64", val, "@"+sf.Sym)
 			}
 		}
 	}
@@ -6324,10 +6341,18 @@ func (w *World) emitProgramInit(m *llvm.Module) {
 		for _, k := range keys {
 			sf := ci.Statics[k]
 			v := b.Load("i64", "@"+sf.Sym)
-			b.CallVoid("@jc_register_static_init",
-				llvm.Arg{Type: "ptr", Val: "@" + classSym(name)},
-				llvm.Arg{Type: "ptr", Val: "@" + sf.Sym},
-				llvm.Arg{Type: "i64", Val: v})
+			if isRefDescriptor(sf.Desc) {
+				v = b.Call("i64", "@jc_ref_decompress", llvm.Arg{Type: "i64", Val: v})
+				b.CallVoid("@jc_register_static_init_ref",
+					llvm.Arg{Type: "ptr", Val: "@" + classSym(name)},
+					llvm.Arg{Type: "ptr", Val: "@" + sf.Sym},
+					llvm.Arg{Type: "i64", Val: v})
+			} else {
+				b.CallVoid("@jc_register_static_init",
+					llvm.Arg{Type: "ptr", Val: "@" + classSym(name)},
+					llvm.Arg{Type: "ptr", Val: "@" + sf.Sym},
+					llvm.Arg{Type: "i64", Val: v})
+			}
 		}
 	}
 	// Class initialisation is lazy: only the entry class is initialised here.
@@ -6461,6 +6486,25 @@ func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym
 			llvm.Arg{Type: "i32", Val: fmt.Sprint(runCount)})
 	}
 	b.CallVoid("@jc_program_init")
+	for _, agent := range w.Agents {
+		if agent.PremainSym == "" {
+			continue
+		}
+		b.CallVoid("@" + ensureSym(agent.Class))
+		optsVal := "0"
+		if agent.HasOptions {
+			id := w.StrID(agent.Options)
+			optsVal = b.Load("i64", fmt.Sprintf("@str.%d", id))
+		}
+		if agent.PremainUsesInstrumentation {
+			inst := b.Call("i64", "@jc_instrument_create")
+			b.CallVoid("@"+agent.PremainSym,
+				llvm.Arg{Type: "i64", Val: optsVal},
+				llvm.Arg{Type: "i64", Val: inst})
+		} else {
+			b.CallVoid("@"+agent.PremainSym, llvm.Arg{Type: "i64", Val: optsVal})
+		}
+	}
 	var argv llvm.Arg
 	if len(mi.Sig.Params) == 1 {
 		arr := "@" + classSym("[Ljava/lang/String;")
