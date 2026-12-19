@@ -593,6 +593,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 			addImpls("handle", "(Lsun/misc/Signal;)V")
 			w.mustClass("sun/misc/Signal")
 			w.mustClass("sun/misc/SignalHandler")
+			w.mustClass("jc/SignalTermHandler")
 		}
 	}
 	hookSwtIntrinsic := func(sym string) {
@@ -1325,6 +1326,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							intr.Sym == "jc_runtime_loadLibrary" || intr.Sym == "jc_runtime_load" {
 							w.needsJNI = true
 							w.reflection = true
+							w.needsResources = true
 						}
 						if strings.HasPrefix(intr.Sym, "jc_ser_") {
 							w.serialization = true

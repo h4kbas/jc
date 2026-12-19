@@ -1823,6 +1823,123 @@ int64_t jc_files_copy(int64_t from, int64_t to, int64_t opts) {
   return to;
 }
 
+int64_t jc_files_createTempFile(int64_t dir, int64_t prefix, int64_t suffix, int64_t attrs) {
+  if (prefix == 0) jc_throw_null();
+  jc_string *ps = (jc_string *)(intptr_t)prefix;
+  if (ps->length < 3) {
+    fs_throw_illegal("Prefix string too short");
+    return 0;
+  }
+  char *pre = fs_to_utf8(prefix);
+  char *suf = suffix == 0 ? (char *)".tmp" : fs_to_utf8(suffix);
+  char *d = NULL;
+  if (dir != 0) {
+    d = path_cstr(dir);
+  } else {
+    int64_t key = fs_str("java.io.tmpdir");
+    int64_t prop = jc_system_getProperty(key);
+    if (prop != 0) d = fs_to_utf8(prop);
+    if (d == NULL || d[0] == '\0') {
+      const char *env = getenv("TMPDIR");
+      d = (char *)(env != NULL ? env : "/tmp");
+    }
+  }
+  struct stat st;
+  if (stat(d, &st) != 0 || !S_ISDIR(st.st_mode)) {
+    fs_throw_io("No such file or directory");
+    return 0;
+  }
+  char *path = jc_temp_create_file(d, pre, suf);
+  if (path == NULL) {
+    fs_throw_io("Unable to create temporary file");
+    return 0;
+  }
+  if (attrs != 0) apply_file_attrs(path, attrs);
+  int64_t result = jc_path_of_string(fs_str(path));
+  free(path);
+  return result;
+}
+
+int64_t jc_files_createTempFile_default(int64_t prefix, int64_t suffix, int64_t attrs) {
+  return jc_files_createTempFile(0, prefix, suffix, attrs);
+}
+
+int64_t jc_files_copy_in_stream(int64_t in, int64_t target, int64_t opts) {
+  if (in == 0 || target == 0) jc_throw_null();
+  if (jc_zipfs_path_is_zip(target)) {
+    int64_t out = jc_zipfs_newOutputStream(target, 0);
+    char buf[8192];
+    int64_t total = 0;
+    for (;;) {
+      int32_t n = jc_stream_read_bytes(in, buf, (int32_t)sizeof buf);
+      if (n <= 0) break;
+      jc_out_write_bytes_any(out, (const uint8_t *)buf, n);
+      total += n;
+    }
+    jc_is_close_any(out);
+    return total;
+  }
+  char *dst = path_cstr(target);
+  int replace_existing = 0;
+  if (opts != 0) {
+    jc_array *oa = FA(opts);
+    for (int32_t i = 0; i < oa->length; i++) {
+      int64_t v = *(int64_t *)(oa->data + (size_t)i * 8);
+      if (v == 0) continue;
+      jc_class *k = jc_class_of(v);
+      if (k != NULL && strcmp(k->name, "java/nio/file/StandardCopyOption") == 0 &&
+          jc_fs_opt_ordinal(v) == 0)
+        replace_existing = 1;
+    }
+  }
+  struct stat st;
+  if (fs_path_stat(dst, 1, &st) == 0 && !replace_existing) {
+    fs_throw_exists(dst);
+    return 0;
+  }
+  FILE *f = fopen(dst, "wb");
+  if (f == NULL) {
+    fs_throw_io("cannot write file");
+    return 0;
+  }
+  char buf[8192];
+  int64_t total = 0;
+  for (;;) {
+    int32_t n = jc_stream_read_bytes(in, buf, (int32_t)sizeof buf);
+    if (n <= 0) break;
+    if (fwrite(buf, 1, (size_t)n, f) != (size_t)n) {
+      fclose(f);
+      fs_throw_io("cannot write file");
+      return total;
+    }
+    total += n;
+  }
+  fclose(f);
+  return total;
+}
+
+int64_t jc_files_copy_out_stream(int64_t src, int64_t out) {
+  if (src == 0 || out == 0) jc_throw_null();
+  char *path = path_cstr(src);
+  FILE *f = fopen(path, "rb");
+  if (f == NULL) {
+    fs_throw_nofile(path);
+    return 0;
+  }
+  char buf[8192];
+  int64_t total = 0;
+  for (;;) {
+    size_t n = fread(buf, 1, sizeof buf, f);
+    if (n > 0) {
+      jc_out_write_bytes_any(out, (const uint8_t *)buf, (int32_t)n);
+      total += (int64_t)n;
+    }
+    if (n < sizeof buf) break;
+  }
+  fclose(f);
+  return total;
+}
+
 int64_t jc_files_move(int64_t from, int64_t to, int64_t opts) {
   if (jc_zipfs_path_is_zip(from) || jc_zipfs_path_is_zip(to))
     return jc_zipfs_move(from, to, opts);

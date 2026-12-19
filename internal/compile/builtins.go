@@ -312,6 +312,7 @@ func init() {
 		"sun/misc/SignalHandler": {Name: "sun/misc/SignalHandler", Super: "java/lang/Object", IsIface: true,
 			Methods: [][2]string{{"handle", "(Lsun/misc/Signal;)V"}}},
 		"jc/SignalDefaultHandler":                           {Name: "jc/SignalDefaultHandler", Super: "java/lang/Object", Size: 8},
+		"jc/SignalTermHandler":                              {Name: "jc/SignalTermHandler", Super: "java/lang/Object", Size: 8},
 		"jc/MemChannel":                                     {Name: "jc/MemChannel", Super: "java/lang/Object", Size: 16},
 		"java/nio/channels/ClosedChannelException":          {Name: "java/nio/channels/ClosedChannelException", Super: "java/io/IOException", Size: 24},
 		"java/nio/channels/NonWritableChannelException":     {Name: "java/nio/channels/NonWritableChannelException", Super: "java/lang/IllegalStateException", Size: 24},
@@ -1610,6 +1611,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add(rt, "getRuntime", "()Ljava/lang/Runtime;", &Intrinsic{Sym: "jc_runtime_getRuntime", Ret: "i64", Requires: []string{rt}})
 	add(rt, "addShutdownHook", "(Ljava/lang/Thread;)V", &Intrinsic{Sym: "jc_runtime_addShutdownHook", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/Thread", "java/lang/Runnable"}})
 	add(rt, "removeShutdownHook", "(Ljava/lang/Thread;)Z", &Intrinsic{Sym: "jc_runtime_removeShutdownHook", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/Thread", "java/lang/Runnable"}})
+	add(rt, "halt", "(I)V", &Intrinsic{Sym: "jc_runtime_halt", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
 	add(sys, "gc", "()V", &Intrinsic{Sym: "jc_system_gc", Ret: "void"})
 	add(sys, "runFinalization", "()V", &Intrinsic{Sym: "jc_system_runFinalization", Ret: "void"})
 	add(sys, "arraycopy", "(Ljava/lang/Object;ILjava/lang/Object;II)V", &Intrinsic{Sym: "jc_arraycopy", Ret: "void", Params: []string{"i64", "i32", "i64", "i32", "i32"}})
@@ -4739,7 +4741,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/util/TimerTask", "scheduledExecutionTime", "()J", &Intrinsic{Sym: "jc_timertask_scheduledExecutionTime", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: timerReq})
 
 	sigReq := []string{"sun/misc/Signal", "sun/misc/SignalHandler", "jc/SignalDefaultHandler",
-		"java/lang/IllegalArgumentException"}
+		"jc/SignalTermHandler", "java/lang/IllegalArgumentException"}
 	add("sun/misc/Signal", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_sun_signal_new_name", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: sigReq})
 	add("sun/misc/Signal", "<init>", "(I)V", &Intrinsic{Sym: "jc_sun_signal_new_number", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Requires: sigReq})
 	add("sun/misc/Signal", "getName", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_sun_signal_getName", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: sigReq})
@@ -4750,6 +4752,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("sun/misc/Signal", "equals", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_sun_signal_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: sigReq})
 	add("sun/misc/Signal", "hashCode", "()I", &Intrinsic{Sym: "jc_sun_signal_hashCode", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: sigReq})
 	add("jc/SignalDefaultHandler", "handle", "(Lsun/misc/Signal;)V", &Intrinsic{Sym: "jc_sun_signal_default_handle", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: sigReq})
+	add("jc/SignalTermHandler", "handle", "(Lsun/misc/Signal;)V", &Intrinsic{Sym: "jc_sun_signal_term_handle", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: sigReq})
 	for _, owner := range []string{"java/nio/channels/SeekableByteChannel", "java/nio/channels/ReadableByteChannel"} {
 		add(owner, "read", "(Ljava/nio/ByteBuffer;)I", &Intrinsic{Sym: "jc_sbc_read", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: nioReq})
 	}
@@ -4808,6 +4811,11 @@ func buildIntrinsics() map[string]*Intrinsic {
 	nstatic("java/nio/file/Files", "delete", "(Ljava/nio/file/Path;)V", "jc_files_delete", "void", "i64")
 	nstatic("java/nio/file/Files", "deleteIfExists", "(Ljava/nio/file/Path;)Z", "jc_files_deleteIfExists", "i32", "i64")
 	nstatic("java/nio/file/Files", "copy", "(Ljava/nio/file/Path;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)Ljava/nio/file/Path;", "jc_files_copy", "i64", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "createTempFile", "(Ljava/lang/String;Ljava/lang/String;[Ljava/nio/file/attribute/FileAttribute;)Ljava/nio/file/Path;", "jc_files_createTempFile_default", "i64", "i64", "i64", "i64")
+	nstatic("java/nio/file/Files", "createTempFile", "(Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/String;[Ljava/nio/file/attribute/FileAttribute;)Ljava/nio/file/Path;", "jc_files_createTempFile", "i64", "i64", "i64", "i64", "i64")
+	streamCopyReq := append(append([]string{}, streambuf...), "java/io/InputStream", "java/io/OutputStream")
+	add("java/nio/file/Files", "copy", "(Ljava/io/InputStream;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)J", &Intrinsic{Sym: "jc_files_copy_in_stream", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Requires: streamCopyReq})
+	add("java/nio/file/Files", "copy", "(Ljava/nio/file/Path;Ljava/io/OutputStream;)J", &Intrinsic{Sym: "jc_files_copy_out_stream", Ret: "i64", Params: []string{"i64", "i64"}, Requires: streamCopyReq})
 	nstatic("java/nio/file/Files", "move", "(Ljava/nio/file/Path;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)Ljava/nio/file/Path;", "jc_files_move", "i64", "i64", "i64", "i64")
 	nstatic("java/nio/file/Files", "isSameFile", "(Ljava/nio/file/Path;Ljava/nio/file/Path;)Z", "jc_files_isSameFile", "i32", "i64", "i64")
 	nstatic("java/nio/file/Files", "readAllLines", "(Ljava/nio/file/Path;)Ljava/util/List;", "jc_files_readAllLines", "i64", "i64")
@@ -7035,6 +7043,8 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/io/File", "delete", "()Z", &Intrinsic{Sym: "jc_file_delete", Ret: "i32", Params: []string{"i64"}, Instance: true})
 	add("java/io/File", "createNewFile", "()Z", &Intrinsic{Sym: "jc_file_createNewFile", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: []string{"java/io/IOException"}})
 	add("java/io/File", "deleteOnExit", "()V", &Intrinsic{Sym: "jc_file_deleteOnExit", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/io/File", "createTempFile", "(Ljava/lang/String;Ljava/lang/String;)Ljava/io/File;", &Intrinsic{Sym: "jc_file_createTempFile", Ret: "i64", Params: []string{"i64", "i64"}, Requires: []string{"java/io/IOException", "java/lang/IllegalArgumentException", "java/lang/NullPointerException"}})
+	add("java/io/File", "createTempFile", "(Ljava/lang/String;Ljava/lang/String;Ljava/io/File;)Ljava/io/File;", &Intrinsic{Sym: "jc_file_createTempFile_dir", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Requires: []string{"java/io/IOException", "java/lang/IllegalArgumentException", "java/lang/NullPointerException"}})
 	add("java/io/File", "list", "()[Ljava/lang/String;", &Intrinsic{Sym: "jc_file_list", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"[Ljava/lang/String;"}})
 	add("java/io/File", "listFiles", "()[Ljava/io/File;", &Intrinsic{Sym: "jc_file_listFiles", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"[Ljava/io/File;"}})
 	add("java/io/File", "equals", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_obj_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
