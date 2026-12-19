@@ -1060,7 +1060,7 @@ func (w *World) markMonomorphicInterfaces() {
 		// closed-world implementation set includes non-compiled builtins.
 		if strings.HasPrefix(iface, "java/beans/") || strings.HasPrefix(iface, "javax/accessibility/") ||
 			strings.HasPrefix(iface, "java/awt/") || iface == "java/util/EventListener" ||
-			iface == "java/lang/reflect/InvocationHandler" {
+			iface == "sun/misc/SignalHandler" || iface == "java/lang/reflect/InvocationHandler" {
 			continue
 		}
 		for sym := range set {

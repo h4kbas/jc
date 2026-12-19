@@ -61,6 +61,39 @@ static int res_contains_token(const char *name, const char *tok) {
   return 0;
 }
 
+static int res_host_arch_score(const char *rn) {
+#if defined(__aarch64__) || defined(_M_ARM64)
+  return res_contains_token(rn, "aarch64") || res_contains_token(rn, "arm64") ||
+         res_contains_token(rn, "aarch_64");
+#elif defined(__x86_64__) || defined(_M_X64)
+  return res_contains_token(rn, "x86_64") || res_contains_token(rn, "x86-64") ||
+         res_contains_token(rn, "amd64") || res_contains_token(rn, "x64");
+#else
+  (void)rn;
+  return 0;
+#endif
+}
+
+static int res_has_foreign_arch(const char *rn) {
+#if defined(__aarch64__) || defined(_M_ARM64)
+  if (res_contains_token(rn, "aarch64") || res_contains_token(rn, "arm64") ||
+      res_contains_token(rn, "aarch_64")) return 0;
+  return res_contains_token(rn, "x86_64") || res_contains_token(rn, "x86-64") ||
+         res_contains_token(rn, "amd64") || res_contains_token(rn, "x64") ||
+         res_contains_token(rn, "ppc64le") || res_contains_token(rn, "s390x") ||
+         res_contains_token(rn, "riscv64");
+#elif defined(__x86_64__) || defined(_M_X64)
+  if (res_contains_token(rn, "x86_64") || res_contains_token(rn, "x86-64") ||
+      res_contains_token(rn, "amd64") || res_contains_token(rn, "x64")) return 0;
+  return res_contains_token(rn, "aarch64") || res_contains_token(rn, "arm64") ||
+         res_contains_token(rn, "aarch_64") || res_contains_token(rn, "ppc64le") ||
+         res_contains_token(rn, "s390x") || res_contains_token(rn, "riscv64");
+#else
+  (void)rn;
+  return 0;
+#endif
+}
+
 const char *jc_find_resource_by_basename(const char *base, int32_t *len, const char **name_out) {
   if (base == NULL) return NULL;
   const char *slash = strrchr(base, '/');
@@ -87,21 +120,16 @@ const char *jc_find_resource_by_basename(const char *base, int32_t *len, const c
     if (!eq) continue;
     int score = 0;
     const char *rn = g_res[i].name;
+    if (res_has_foreign_arch(rn)) continue;
 #if defined(_WIN32)
     if (res_contains_token(rn, "win") || res_contains_token(rn, "windows")) score += 4;
-    if (res_contains_token(rn, "x86_64") || res_contains_token(rn, "amd64") ||
-        res_contains_token(rn, "x64")) score += 2;
-    if (res_contains_token(rn, "aarch64") || res_contains_token(rn, "arm64")) score += 2;
 #elif defined(__APPLE__)
     if (res_contains_token(rn, "mac") || res_contains_token(rn, "darwin") ||
         res_contains_token(rn, "osx")) score += 4;
-    if (res_contains_token(rn, "aarch64") || res_contains_token(rn, "arm64")) score += 2;
-    if (res_contains_token(rn, "x86_64") || res_contains_token(rn, "amd64")) score += 2;
 #else
     if (res_contains_token(rn, "linux")) score += 4;
-    if (res_contains_token(rn, "aarch64") || res_contains_token(rn, "arm64")) score += 2;
-    if (res_contains_token(rn, "x86_64") || res_contains_token(rn, "amd64")) score += 2;
 #endif
+    if (res_host_arch_score(rn)) score += 2;
     if (res_contains_token(rn, "native")) score += 1;
     if (score > best_score) {
       best_score = score;
