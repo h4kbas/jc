@@ -240,7 +240,11 @@ Runtime classes:
   (daemon, empty default name, `setDaemon(false)` rejection), and
   `InheritableThreadLocal` inheritance including overridden `childValue`.
   Virtual threads preserve per-thread locals and object identity while
-  backed one-to-one by native threads
+  multiplexed onto a bounded carrier-thread pool with continuation stacks on
+  POSIX targets (pthread fallback elsewhere); `java.lang.ScopedValue`
+  supports `newInstance`, `get`, `isBound`, `orElse`, `orElseThrow`,
+  `where`, `callWhere`/`getWhere`/`runWhere`, chained `Carrier` bindings,
+  structured-subtask inheritance and exception-safe binding restoration
 - `java.util.concurrent.ThreadFactory` and `InheritableThreadLocal`
 - `java.lang.ThreadGroup`: constructors, `getName`, `getParent`,
   `activeCount`, `enumerate`, `isDaemon`/`setDaemon`, `destroy`,
@@ -1089,10 +1093,10 @@ Runtime classes:
   `javax.lang.model` element/type mirrors are lightweight stubs outside the
   host `javac` processing run, and `DocumentationTool` delegates through the
   javac wrapper rather than running javadoc
-- Virtual threads are backed one-to-one by native threads rather than
-  continuation-based carrier multiplexing; `ScopedValue` is not modeled.
-  Observable virtual-thread `Thread`/`ThreadLocal`/executor semantics and
-  default thread-group behavior follow Java 21
+- Virtual threads use continuation-based carrier multiplexing on glibc
+  Linux/macOS with per-thread continuation stacks; other platforms retain the
+  native-thread fallback. Observable virtual-thread `Thread`/`ThreadLocal`/
+  executor semantics and default thread-group behavior follow Java 21
 - `java.util.logging`: named resource bundles on `Logger` are loaded lazily
   through `ResourceBundle`; custom handler/formatter/filter classes named only
   in configuration must be on the compiled classpath; `FileHandler` rotation

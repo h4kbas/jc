@@ -360,6 +360,9 @@ static JC_THREAD_LOCAL int32_t g_traces;
 void jc_enable_traces(void) { g_traces = 1; }
 
 static JC_THREAD_LOCAL jc_frame *g_frame_pool;
+jc_frame *jc_frames_get_current(void) { return g_frames; }
+void jc_frames_set_current(jc_frame *f) { g_frames = f; }
+
 void *jc_frame_push(void) {
   if (!tls_frames_registered) jc_frames_register_current();
   jc_frame *f = g_frame_pool;
@@ -739,11 +742,11 @@ void jc_shutdown(void) {
     jc_runtime_cleanup_on_exit();
     pthread_mutex_lock(&g_shutdown_lock);
     g_shutdown_state = 2;
-    pthread_cond_broadcast(&g_shutdown_cv);
+    jc_cond_broadcast(&g_shutdown_cv);
     pthread_mutex_unlock(&g_shutdown_lock);
   } else if (g_shutdown_state == 1) {
     if (!tls_in_shutdown_hook) {
-      while (g_shutdown_state != 2) pthread_cond_wait(&g_shutdown_cv, &g_shutdown_lock);
+      while (g_shutdown_state != 2) jc_cond_wait(&g_shutdown_cv, &g_shutdown_lock);
     }
     pthread_mutex_unlock(&g_shutdown_lock);
     fflush(stdout);
@@ -2925,12 +2928,12 @@ static int32_t charpipe_read1(jc_charpipe *p) {
       pthread_mutex_unlock(&p->mu);
       return -1;
     }
-    pthread_cond_wait(&p->not_empty, &p->mu);
+    jc_cond_wait(&p->not_empty, &p->mu);
   }
   uint16_t ch = p->buf[p->head];
   p->head = (p->head + 1) % p->cap;
   p->count--;
-  pthread_cond_signal(&p->not_full);
+  jc_cond_signal(&p->not_full);
   pthread_mutex_unlock(&p->mu);
   return ch;
 }
@@ -2953,7 +2956,7 @@ static int32_t charpipe_read_arr(jc_charpipe *p, uint16_t *dst, int32_t len) {
       pthread_mutex_unlock(&p->mu);
       return -1;
     }
-    pthread_cond_wait(&p->not_empty, &p->mu);
+    jc_cond_wait(&p->not_empty, &p->mu);
   }
   int32_t n = 0;
   while (n < len && p->count > 0) {
@@ -2961,7 +2964,7 @@ static int32_t charpipe_read_arr(jc_charpipe *p, uint16_t *dst, int32_t len) {
     p->head = (p->head + 1) % p->cap;
     p->count--;
   }
-  pthread_cond_broadcast(&p->not_full);
+  jc_cond_broadcast(&p->not_full);
   pthread_mutex_unlock(&p->mu);
   return n;
 }
@@ -2978,7 +2981,7 @@ static void charpipe_write(jc_charpipe *p, const uint16_t *data, int32_t len) {
     if (p->writer_closed || p->reader_closed) charpipe_fail(p, "Pipe closed");
     while (p->count == p->cap) {
       if (p->writer_closed || p->reader_closed) charpipe_fail(p, "Pipe closed");
-      pthread_cond_wait(&p->not_full, &p->mu);
+      jc_cond_wait(&p->not_full, &p->mu);
     }
     int32_t tail = (p->head + p->count) % p->cap;
     while (done < len && p->count < p->cap) {
@@ -2986,7 +2989,7 @@ static void charpipe_write(jc_charpipe *p, const uint16_t *data, int32_t len) {
       tail = (tail + 1) % p->cap;
       p->count++;
     }
-    pthread_cond_broadcast(&p->not_empty);
+    jc_cond_broadcast(&p->not_empty);
   }
   pthread_mutex_unlock(&p->mu);
 }
@@ -3002,8 +3005,8 @@ static void charpipe_close_writer(jc_charpipe *p) {
   if (p == NULL) return;
   pthread_mutex_lock(&p->mu);
   p->writer_closed = 1;
-  pthread_cond_broadcast(&p->not_empty);
-  pthread_cond_broadcast(&p->not_full);
+  jc_cond_broadcast(&p->not_empty);
+  jc_cond_broadcast(&p->not_full);
   pthread_mutex_unlock(&p->mu);
 }
 
@@ -3013,8 +3016,8 @@ static void charpipe_close_reader(jc_charpipe *p) {
   p->reader_closed = 1;
   p->head = 0;
   p->count = 0;
-  pthread_cond_broadcast(&p->not_empty);
-  pthread_cond_broadcast(&p->not_full);
+  jc_cond_broadcast(&p->not_empty);
+  jc_cond_broadcast(&p->not_full);
   pthread_mutex_unlock(&p->mu);
 }
 
@@ -3579,7 +3582,7 @@ static void writer_flush_obj(int64_t o) {
     jc_charpipe *p = (jc_charpipe *)w->pipe;
     if (p->reader_closed || w->closed) throw_io2("Pipe closed");
     pthread_mutex_lock(&p->mu);
-    pthread_cond_broadcast(&p->not_empty);
+    jc_cond_broadcast(&p->not_empty);
     pthread_mutex_unlock(&p->mu);
   }
 }
@@ -7539,7 +7542,7 @@ void jc_ensure_class(jc_class *k) {
         pthread_mutex_unlock(&rec->mu);
         return;
       }
-      pthread_cond_wait(&rec->cv, &rec->mu);
+      jc_cond_wait(&rec->cv, &rec->mu);
       continue;
     }
     rec->state = JC_INIT_RUNNING;
@@ -7557,7 +7560,7 @@ void jc_ensure_class(jc_class *k) {
       jc_method_leave(prev_loader);
       pthread_mutex_lock(&rec->mu);
       rec->state = JC_INIT_DONE;
-      pthread_cond_broadcast(&rec->cv);
+      jc_cond_broadcast(&rec->cv);
       pthread_mutex_unlock(&rec->mu);
       return;
     }
@@ -7569,7 +7572,7 @@ void jc_ensure_class(jc_class *k) {
     pthread_mutex_lock(&rec->mu);
     rec->state = JC_INIT_FAILED;
     rec->error = wrapped;
-    pthread_cond_broadcast(&rec->cv);
+    jc_cond_broadcast(&rec->cv);
     pthread_mutex_unlock(&rec->mu);
     jc_throw(wrapped);
     return;

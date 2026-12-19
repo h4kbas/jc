@@ -44,6 +44,7 @@ typedef struct jc_thread {
   int64_t context_loader;
   jc_group *group;
   jc_tls_entry *tls;
+  void *scoped_bindings;
   int32_t started;
   int32_t alive;
   int32_t joined;
@@ -62,12 +63,22 @@ typedef struct jc_thread {
   struct jc_thread *next;
 } jc_thread;
 
+typedef struct jc_mon_waiter {
+  jc_thread *thread;
+  int32_t notified;
+  int32_t queued;
+  struct jc_mon_waiter *prev;
+  struct jc_mon_waiter *next;
+} jc_mon_waiter;
+
 struct jc_mon {
   void *obj;
   pthread_mutex_t mu;
   pthread_cond_t cv;
-  pthread_t owner;
+  pthread_cond_t wait_cv;
+  uintptr_t owner;
   int32_t count;
+  jc_mon_waiter *waiters;
   struct jc_mon *next;
 };
 
@@ -247,7 +258,8 @@ static jc_thread *thread_state_alloc(int64_t target, int64_t id) {
 
 static void mgmt_update_peak_locked(void) {
   int32_t alive = 0;
-  for (jc_thread *t = g_threads; t; t = t->next) if (t->alive) alive++;
+  for (jc_thread *t = g_threads; t; t = t->next)
+    if (t->alive && !t->is_virtual) alive++;
   if (alive > g_peak_threads) g_peak_threads = alive;
 }
 
@@ -283,6 +295,22 @@ int64_t jc_thread_current(void) {
 
 static jc_thread *current_thread_state(void) {
   return thread_of(jc_thread_current());
+}
+
+int64_t jc_thread_current_get_raw(void) { return g_current; }
+void jc_thread_current_set_raw(int64_t o) { g_current = o; }
+uintptr_t jc_thread_current_token(void) {
+  return (uintptr_t)current_thread_state();
+}
+void *jc_thread_scoped_snapshot(void) {
+  return current_thread_state()->scoped_bindings;
+}
+void jc_thread_scoped_restore(void *snap) {
+  current_thread_state()->scoped_bindings = snap;
+}
+void jc_thread_scoped_set_for(int64_t thread_obj, void *snap) {
+  if (thread_obj == 0) return;
+  thread_of(thread_obj)->scoped_bindings = snap;
 }
 
 static int32_t thread_is_inheritable_local(int64_t key) {
@@ -382,7 +410,7 @@ void jc_thread_worker_exit(void) {
   jc_thread *t = thread_of(g_current);
   pthread_mutex_lock(&t->mu);
   t->alive = 0;
-  pthread_cond_broadcast(&t->cv);
+  jc_cond_broadcast(&t->cv);
   pthread_mutex_unlock(&t->mu);
   g_current = 0;
 }
@@ -433,24 +461,28 @@ int32_t jc_thread_wait_readable(int64_t fd) {
       if (left < wait_ms) wait_ms = (int32_t)left;
       if (wait_ms < 1) wait_ms = 1;
     }
+    int32_t is_v = jc_vthread_active();
+    int32_t poll_ms = is_v ? 0 : wait_ms;
 #ifdef _WIN32
     fd_set rfds;
     FD_ZERO(&rfds);
     FD_SET((SOCKET)(intptr_t)fd, &rfds);
     struct timeval tv;
-    tv.tv_sec = wait_ms / 1000;
-    tv.tv_usec = (wait_ms % 1000) * 1000;
+    tv.tv_sec = poll_ms / 1000;
+    tv.tv_usec = (poll_ms % 1000) * 1000;
     int r = select(0, &rfds, NULL, NULL, &tv);
     if (r > 0) return 1;
     if (r < 0) return 1;
+    if (is_v) jc_vthread_park_ms(wait_ms);
 #else
     struct pollfd pfd;
     pfd.fd = (int)fd;
     pfd.events = POLLIN;
     pfd.revents = 0;
-    int r = poll(&pfd, 1, wait_ms);
+    int r = poll(&pfd, 1, poll_ms);
     if (r > 0) return 1;
     if (r < 0 && errno != EINTR) return 1;
+    if (r == 0 && is_v) jc_vthread_park_ms(wait_ms);
 #endif
   }
 }
@@ -468,12 +500,9 @@ static jc_mon *mon_get(void *obj) {
     m = (jc_mon *)GC_MALLOC(sizeof(jc_mon));
     memset(m, 0, sizeof *m);
     m->obj = obj;
-    pthread_mutexattr_t attr;
-    pthread_mutexattr_init(&attr);
-    pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
-    pthread_mutex_init(&m->mu, &attr);
-    pthread_mutexattr_destroy(&attr);
+    pthread_mutex_init(&m->mu, NULL);
     pthread_cond_init(&m->cv, NULL);
+    pthread_cond_init(&m->wait_cv, NULL);
     m->next = g_mons;
     g_mons = m;
   }
@@ -487,45 +516,44 @@ static void throw_state(const char *msg) {
   jc_throw_class(k, msg);
 }
 
+static void mon_waiter_unlink(jc_mon *m, jc_mon_waiter *w) {
+  if (!w->queued) return;
+  if (w->prev) w->prev->next = w->next;
+  else if (m->waiters == w) m->waiters = w->next;
+  if (w->next) w->next->prev = w->prev;
+  w->prev = w->next = NULL;
+  w->queued = 0;
+}
+
 void jc_monitor_enter(int64_t o) {
   if (o == 0) jc_throw_null();
   jc_mon *m = mon_get((void *)(intptr_t)o);
-  if (pthread_mutex_trylock(&m->mu) == 0) {
-    if (m->owner == pthread_self()) {
-      m->count++;
-    } else {
-      m->owner = pthread_self();
-      m->count = 1;
-    }
-    return;
-  }
+  uintptr_t self = jc_thread_current_token();
   pthread_mutex_lock(&m->mu);
-  if (m->owner == pthread_self()) {
-    m->count++;
-  } else {
-    m->owner = pthread_self();
-    m->count = 1;
+  while (m->count > 0 && m->owner != self) {
+    jc_cond_wait(&m->cv, &m->mu);
   }
+  if (m->owner == self) m->count++;
+  else { m->owner = self; m->count = 1; }
+  pthread_mutex_unlock(&m->mu);
 }
 
 void jc_monitor_exit(int64_t o) {
   if (o == 0) jc_throw_null();
   jc_mon *m = mon_get((void *)(intptr_t)o);
-  if (m->owner != pthread_self()) {
+  uintptr_t self = jc_thread_current_token();
+  pthread_mutex_lock(&m->mu);
+  if (m->owner != self) {
+    pthread_mutex_unlock(&m->mu);
     throw_state("current thread is not owner");
     return;
   }
   if (--m->count <= 0) {
     m->count = 0;
     m->owner = 0;
+    jc_cond_broadcast(&m->cv);
   }
   pthread_mutex_unlock(&m->mu);
-}
-
-static void monitor_wait_restore(jc_mon *m, int32_t saved) {
-  for (int32_t i = 1; i < saved; i++) pthread_mutex_lock(&m->mu);
-  m->owner = pthread_self();
-  m->count = saved;
 }
 
 void jc_monitor_wait2(int64_t o, int64_t millis, int32_t nanos) {
@@ -536,12 +564,16 @@ void jc_monitor_wait2(int64_t o, int64_t millis, int32_t nanos) {
     return;
   }
   jc_mon *m = mon_get((void *)(intptr_t)o);
-  if (m->owner != pthread_self()) {
+  uintptr_t self = jc_thread_current_token();
+  jc_thread *cur = current_thread_state();
+  pthread_mutex_lock(&m->mu);
+  if (m->owner != self) {
+    pthread_mutex_unlock(&m->mu);
     throw_state("current thread is not owner");
     return;
   }
-  jc_thread *cur = current_thread_state();
   if (thread_is_interrupted(cur)) {
+    pthread_mutex_unlock(&m->mu);
     thread_take_interrupted(cur);
     throw_interrupted();
     return;
@@ -552,19 +584,40 @@ void jc_monitor_wait2(int64_t o, int64_t millis, int32_t nanos) {
   if (timed) deadline_from(&ts, millis, nanos);
   m->owner = 0;
   m->count = 0;
+  jc_cond_broadcast(&m->cv);
+  jc_mon_waiter w;
+  memset(&w, 0, sizeof w);
+  w.thread = cur;
+  w.queued = 1;
+  w.next = m->waiters;
+  if (m->waiters) m->waiters->prev = &w;
+  m->waiters = &w;
   __atomic_store_n(&cur->waiting_mon, m, __ATOMIC_SEQ_CST);
-  for (int32_t i = 1; i < saved; i++) pthread_mutex_unlock(&m->mu);
-  int32_t interrupted = thread_is_interrupted(cur);
-  if (!interrupted) {
+  int32_t interrupted = 0, timedout = 0;
+  for (;;) {
+    if (thread_is_interrupted(cur)) { interrupted = 1; break; }
+    if (w.notified) break;
     if (timed) {
-      pthread_cond_timedwait(&m->cv, &m->mu, &ts);
+      if (jc_cond_timedwait(&m->wait_cv, &m->mu, &ts) == ETIMEDOUT) {
+        timedout = 1;
+        break;
+      }
     } else {
-      pthread_cond_wait(&m->cv, &m->mu);
+      jc_cond_wait(&m->wait_cv, &m->mu);
     }
-    interrupted = thread_is_interrupted(cur);
   }
+  mon_waiter_unlink(m, &w);
+  (void)timedout;
   __atomic_store_n(&cur->waiting_mon, NULL, __ATOMIC_SEQ_CST);
-  monitor_wait_restore(m, saved);
+  pthread_mutex_unlock(&m->mu);
+  /* Reacquire monitor ownership restoring recursion count. */
+  pthread_mutex_lock(&m->mu);
+  while (m->count > 0 && m->owner != self) {
+    jc_cond_wait(&m->cv, &m->mu);
+  }
+  if (m->owner == self) m->count += saved;
+  else { m->owner = self; m->count = saved; }
+  pthread_mutex_unlock(&m->mu);
   if (interrupted) {
     thread_take_interrupted(cur);
     throw_interrupted();
@@ -578,15 +631,35 @@ void jc_monitor_wait(int64_t o, int64_t millis) {
 void jc_monitor_notify(int64_t o, int32_t all) {
   if (o == 0) jc_throw_null();
   jc_mon *m = mon_get((void *)(intptr_t)o);
-  if (m->owner != pthread_self()) {
+  uintptr_t self = jc_thread_current_token();
+  pthread_mutex_lock(&m->mu);
+  if (m->owner != self) {
+    pthread_mutex_unlock(&m->mu);
     throw_state("current thread is not owner");
     return;
   }
+  int32_t any = 0;
   if (all) {
-    pthread_cond_broadcast(&m->cv);
-  } else {
-    pthread_cond_signal(&m->cv);
+    for (jc_mon_waiter *w = m->waiters; w != NULL; w = w->next) {
+      w->notified = 1;
+      w->queued = 0;
+      w->prev = w->next = NULL;
+      any = 1;
+    }
+    m->waiters = NULL;
+    if (any) jc_cond_broadcast(&m->wait_cv);
+  } else if (m->waiters != NULL) {
+    jc_mon_waiter *w = m->waiters;
+    m->waiters = w->next;
+    if (m->waiters) m->waiters->prev = NULL;
+    w->prev = w->next = NULL;
+    w->queued = 0;
+    w->notified = 1;
+    any = 1;
+    jc_cond_signal(&m->wait_cv);
   }
+  (void)any;
+  pthread_mutex_unlock(&m->mu);
 }
 
 /* ----------------------------------------------------------------- threads */
@@ -872,9 +945,21 @@ static void *thread_main(void *arg) {
   jc_safepoint_unregister_current();
   pthread_mutex_lock(&t->mu);
   t->alive = 0;
-  pthread_cond_broadcast(&t->cv);
+  jc_cond_broadcast(&t->cv);
   pthread_mutex_unlock(&t->mu);
   return NULL;
+}
+
+void jc_thread_vthread_dispatch(int64_t target) {
+  jc_run_caught(dispatch_run, target);
+}
+
+void jc_thread_vthread_finish(int64_t target) {
+  jc_thread *t = thread_of(target);
+  pthread_mutex_lock(&t->mu);
+  t->alive = 0;
+  jc_cond_broadcast(&t->cv);
+  pthread_mutex_unlock(&t->mu);
 }
 
 /* Creating threads through the collector registers their stacks, so the
@@ -909,12 +994,18 @@ void jc_thread_start(int64_t o) {
   t->alive = 1;
   t->joined = 0;
   pthread_mutex_unlock(&t->mu);
-  pthread_mutex_lock(&g_threads_lock); g_total_started++; mgmt_update_peak_locked(); pthread_mutex_unlock(&g_threads_lock);
+  if (!t->is_virtual) {
+    pthread_mutex_lock(&g_threads_lock); g_total_started++; mgmt_update_peak_locked(); pthread_mutex_unlock(&g_threads_lock);
+  }
+  if (t->is_virtual && jc_vthread_start(o)) return;
+  if (t->is_virtual) {
+    pthread_mutex_lock(&g_threads_lock); g_total_started++; pthread_mutex_unlock(&g_threads_lock);
+  }
   if (thread_create(&t->tid, t) != 0) {
     pthread_mutex_lock(&t->mu);
     t->alive = 0;
     t->started = 0;
-    pthread_cond_broadcast(&t->cv);
+    jc_cond_broadcast(&t->cv);
     pthread_mutex_unlock(&t->mu);
   }
 }
@@ -941,9 +1032,9 @@ static void thread_join_impl(jc_thread *t, int32_t timed, int64_t millis, int32_
       }
       if (!t->alive) break;
       if (!use_timeout) {
-        pthread_cond_wait(&t->cv, &t->mu);
+        jc_cond_wait(&t->cv, &t->mu);
       } else {
-        int r = pthread_cond_timedwait(&t->cv, &t->mu, &deadline);
+        int r = jc_cond_timedwait(&t->cv, &t->mu, &deadline);
         if (r == ETIMEDOUT) break;
       }
     }
@@ -956,7 +1047,7 @@ static void thread_join_impl(jc_thread *t, int32_t timed, int64_t millis, int32_
     throw_interrupted();
     return;
   }
-  if (started && !alive && t != cur) {
+  if (started && !alive && t != cur && !t->is_virtual) {
     int32_t do_join = 0;
     pthread_mutex_lock(&t->mu);
     if (!t->joined) {
@@ -1018,7 +1109,7 @@ void jc_thread_sleep2(int64_t millis, int32_t nanos) {
       interrupted = 1;
       break;
     }
-    int r = pthread_cond_timedwait(&cur->cv, &cur->mu, &ts);
+    int r = jc_cond_timedwait(&cur->cv, &cur->mu, &ts);
     if (r == ETIMEDOUT) break;
     if (r == 0) {
       if (thread_is_interrupted(cur)) {
@@ -1095,18 +1186,19 @@ void jc_thread_interrupt(int64_t o) {
   jc_thread *t = thread_of(o);
   pthread_mutex_lock(&t->mu);
   __atomic_store_n(&t->interrupted, 1, __ATOMIC_SEQ_CST);
-  pthread_cond_broadcast(&t->cv);
+  jc_cond_broadcast(&t->cv);
   jc_mon *m = __atomic_load_n(&t->waiting_mon, __ATOMIC_SEQ_CST);
   jc_thread *j = __atomic_load_n(&t->joining, __ATOMIC_SEQ_CST);
   pthread_mutex_unlock(&t->mu);
   if (m != NULL) {
     pthread_mutex_lock(&m->mu);
-    pthread_cond_broadcast(&m->cv);
+    jc_cond_broadcast(&m->cv);
+    jc_cond_broadcast(&m->wait_cv);
     pthread_mutex_unlock(&m->mu);
   }
   if (j != NULL) {
     pthread_mutex_lock(&j->mu);
-    pthread_cond_broadcast(&j->cv);
+    jc_cond_broadcast(&j->cv);
     pthread_mutex_unlock(&j->mu);
   }
 }
@@ -1122,7 +1214,10 @@ int32_t jc_thread_interrupted_clear(void) {
 
 int64_t jc_thread_id(int64_t o) { return thread_of(o)->id; }
 
-void jc_thread_yield(void) { sched_yield(); }
+void jc_thread_yield(void) {
+  if (jc_vthread_active()) { jc_vthread_yield(); return; }
+  sched_yield();
+}
 
 void jc_thread_current_mark_daemon(void) {
   jc_thread *t = current_thread_state();
@@ -1258,7 +1353,7 @@ void jc_thread_run_hook(int64_t o) {
 int32_t jc_thread_holds_lock(int64_t o) {
   if (o == 0) return 0;
   jc_mon *m = mon_get((void *)(intptr_t)o);
-  return m->owner == pthread_self();
+  return m->owner == jc_thread_current_token();
 }
 
 void jc_unsafe_unpark(int64_t o) {
@@ -1266,7 +1361,7 @@ void jc_unsafe_unpark(int64_t o) {
   jc_thread *t = thread_of(o);
   pthread_mutex_lock(&t->mu);
   t->park_permit = 1;
-  pthread_cond_broadcast(&t->cv);
+  jc_cond_broadcast(&t->cv);
   pthread_mutex_unlock(&t->mu);
 }
 
@@ -1303,9 +1398,9 @@ void jc_unsafe_park(int32_t is_absolute, int64_t time) {
   }
   while (!cur->park_permit && !thread_is_interrupted(cur)) {
     if (!timed) {
-      pthread_cond_wait(&cur->cv, &cur->mu);
+      jc_cond_wait(&cur->cv, &cur->mu);
     } else {
-      int r = pthread_cond_timedwait(&cur->cv, &cur->mu, &ts);
+      int r = jc_cond_timedwait(&cur->cv, &cur->mu, &ts);
       if (r == ETIMEDOUT) break;
       if (r != 0) break;
     }
@@ -1330,7 +1425,7 @@ void jc_thread_shutdown(void) {
     pthread_mutex_unlock(&g_threads_lock);
     if (target == NULL) break;
     pthread_mutex_lock(&target->mu);
-    while (target->alive) pthread_cond_wait(&target->cv, &target->mu);
+    while (target->alive) jc_cond_wait(&target->cv, &target->mu);
     pthread_mutex_unlock(&target->mu);
   }
 }
@@ -1377,7 +1472,7 @@ static int32_t group_active_count(jc_group *g, int32_t recurse) {
   int32_t n = 0;
   pthread_mutex_lock(&g_threads_lock);
   for (jc_thread *t = g_threads; t != NULL; t = t->next) {
-    if (!__atomic_load_n(&t->alive, __ATOMIC_SEQ_CST)) continue;
+    if (!__atomic_load_n(&t->alive, __ATOMIC_SEQ_CST) || t->is_virtual) continue;
     if (t->group == NULL) continue;
     int32_t match = recurse ? group_is_group_or_descendant(g, t->group) : (t->group == g);
     if (match) n++;
@@ -1399,7 +1494,7 @@ int32_t jc_threadgroup_enumerate(int64_t o, int64_t arr, int32_t recurse) {
   int32_t n = 0;
   pthread_mutex_lock(&g_threads_lock);
   for (jc_thread *t = g_threads; t != NULL && n < a->length; t = t->next) {
-    if (!__atomic_load_n(&t->alive, __ATOMIC_SEQ_CST)) continue;
+    if (!__atomic_load_n(&t->alive, __ATOMIC_SEQ_CST) || t->is_virtual) continue;
     if (t->group == NULL) continue;
     int32_t match = recurse ? group_is_group_or_descendant(g, t->group) : (t->group == g);
     if (match) elems[n++] = t->target;
@@ -1512,34 +1607,34 @@ void jc_threadgroup_interrupt(int64_t o) {
 int32_t jc_monitor_tryenter(int64_t o) {
   if (o == 0) return 0;
   jc_mon *m = mon_get((void *)(intptr_t)o);
-  if (pthread_mutex_trylock(&m->mu) == 0) {
-    if (m->owner == pthread_self()) {
-      m->count++;
-    } else {
-      m->owner = pthread_self();
-      m->count = 1;
-    }
-    return 1;
+  uintptr_t self = jc_thread_current_token();
+  pthread_mutex_lock(&m->mu);
+  int32_t ok = 0;
+  if (m->count == 0 || m->owner == self) {
+    if (m->owner == self) m->count++;
+    else { m->owner = self; m->count = 1; }
+    ok = 1;
   }
-  return 0;
+  pthread_mutex_unlock(&m->mu);
+  return ok;
 }
 
 int32_t jc_monitor_owned_by_current(int64_t o) {
   if (o == 0) return 0;
   jc_mon *m = mon_get((void *)(intptr_t)o);
-  return m->owner == pthread_self();
+  return m->owner == jc_thread_current_token();
 }
 
 
 int64_t jc_mgmt_current_thread_id(void) { return jc_thread_id(jc_thread_current()); }
 int32_t jc_mgmt_thread_count(void) {
   jc_thread_current(); pthread_mutex_lock(&g_threads_lock); int32_t n = 0;
-  for (jc_thread *t = g_threads; t; t = t->next) if (t->alive) n++;
+  for (jc_thread *t = g_threads; t; t = t->next) if (t->alive && !t->is_virtual) n++;
   pthread_mutex_unlock(&g_threads_lock); return n;
 }
 int32_t jc_mgmt_daemon_thread_count(void) {
   jc_thread_current(); pthread_mutex_lock(&g_threads_lock); int32_t n = 0;
-  for (jc_thread *t = g_threads; t; t = t->next) if (t->alive && t->daemon) n++;
+  for (jc_thread *t = g_threads; t; t = t->next) if (t->alive && t->daemon && !t->is_virtual) n++;
   pthread_mutex_unlock(&g_threads_lock); return n;
 }
 int64_t jc_mgmt_total_started_threads(void) {
@@ -1550,12 +1645,12 @@ int32_t jc_mgmt_peak_threads(void) {
 }
 void jc_mgmt_reset_peak_threads(void) {
   jc_thread_current(); pthread_mutex_lock(&g_threads_lock); int32_t n = 0;
-  for (jc_thread *t = g_threads; t; t = t->next) if (t->alive) n++;
+  for (jc_thread *t = g_threads; t; t = t->next) if (t->alive && !t->is_virtual) n++;
   g_peak_threads = n; pthread_mutex_unlock(&g_threads_lock);
 }
 int32_t jc_mgmt_thread_ids(int64_t *out, int32_t max) {
   jc_thread_current(); pthread_mutex_lock(&g_threads_lock); int32_t n = 0;
-  for (jc_thread *t = g_threads; t && n < max; t = t->next) if (t->alive) out[n++] = t->id;
+  for (jc_thread *t = g_threads; t && n < max; t = t->next) if (t->alive && !t->is_virtual) out[n++] = t->id;
   pthread_mutex_unlock(&g_threads_lock); return n;
 }
 int32_t jc_mgmt_thread_snapshot(int64_t id, int64_t *name, int32_t *state, int32_t *daemon, int32_t *priority) {

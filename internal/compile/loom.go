@@ -91,6 +91,31 @@ func init() {
 		"java/util/concurrent/StructuredTaskScope$Subtask$State": {
 			Name: "java/util/concurrent/StructuredTaskScope$Subtask$State", Super: "java/lang/Enum", Size: 24,
 		},
+		"java/lang/ScopedValue": {
+			Name: "java/lang/ScopedValue", Super: "java/lang/Object", Size: 16,
+			Methods: [][2]string{
+				{"newInstance", "()Ljava/lang/ScopedValue;"},
+				{"get", "()Ljava/lang/Object;"},
+				{"isBound", "()Z"},
+				{"orElse", "(Ljava/lang/Object;)Ljava/lang/Object;"},
+				{"orElseThrow", "(Ljava/util/function/Supplier;)Ljava/lang/Object;"},
+				{"hashCode", "()I"},
+				{"where", "(Ljava/lang/ScopedValue;Ljava/lang/Object;)Ljava/lang/ScopedValue$Carrier;"},
+				{"callWhere", "(Ljava/lang/ScopedValue;Ljava/lang/Object;Ljava/util/concurrent/Callable;)Ljava/lang/Object;"},
+				{"getWhere", "(Ljava/lang/ScopedValue;Ljava/lang/Object;Ljava/util/function/Supplier;)Ljava/lang/Object;"},
+				{"runWhere", "(Ljava/lang/ScopedValue;Ljava/lang/Object;Ljava/lang/Runnable;)V"},
+			},
+		},
+		"java/lang/ScopedValue$Carrier": {
+			Name: "java/lang/ScopedValue$Carrier", Super: "java/lang/Object", Size: 16,
+			Methods: [][2]string{
+				{"where", "(Ljava/lang/ScopedValue;Ljava/lang/Object;)Ljava/lang/ScopedValue$Carrier;"},
+				{"get", "(Ljava/lang/ScopedValue;)Ljava/lang/Object;"},
+				{"get", "(Ljava/util/function/Supplier;)Ljava/lang/Object;"},
+				{"call", "(Ljava/util/concurrent/Callable;)Ljava/lang/Object;"},
+				{"run", "(Ljava/lang/Runnable;)V"},
+			},
+		},
 		"jc/VirtualThreadBuilder":  {Name: "jc/VirtualThreadBuilder", Super: "java/lang/Object", Size: 16},
 		"jc/PlatformThreadBuilder": {Name: "jc/PlatformThreadBuilder", Super: "java/lang/Object", Size: 16},
 		"jc/Task":                  {Name: "jc/Task", Super: "java/lang/Object", Size: 16},
@@ -290,4 +315,43 @@ func addLoomIntrinsics(add func(owner, name, desc string, in *Intrinsic)) {
 	stateInst("toString", "()Ljava/lang/String;", "jc_enum_name", "i64")
 	stateInst("ordinal", "()I", "jc_enum_ordinal", "i32")
 	stateInst("compareTo", "(Ljava/lang/Enum;)I", "jc_enum_compareTo", "i32")
+
+	svReq := []string{
+		"java/lang/ScopedValue", "java/lang/ScopedValue$Carrier",
+		"java/util/concurrent/Callable", "java/util/function/Supplier",
+		"java/lang/Runnable", "java/util/NoSuchElementException",
+		"java/lang/NullPointerException",
+	}
+	sv := "java/lang/ScopedValue"
+	svCarrier := "java/lang/ScopedValue$Carrier"
+	add(sv, "newInstance", "()Ljava/lang/ScopedValue;",
+		&Intrinsic{Sym: "jc_sv_newInstance", Ret: "i64", Requires: svReq})
+	add(sv, "get", "()Ljava/lang/Object;",
+		&Intrinsic{Sym: "jc_sv_get", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: svReq})
+	add(sv, "isBound", "()Z",
+		&Intrinsic{Sym: "jc_sv_isBound", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: svReq})
+	add(sv, "orElse", "(Ljava/lang/Object;)Ljava/lang/Object;",
+		&Intrinsic{Sym: "jc_sv_orElse", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: svReq})
+	add(sv, "orElseThrow", "(Ljava/util/function/Supplier;)Ljava/lang/Object;",
+		&Intrinsic{Sym: "jc_sv_orElseThrow", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: svReq})
+	add(sv, "hashCode", "()I",
+		&Intrinsic{Sym: "jc_sv_hashCode", Ret: "i32", Params: []string{"i64"}, Instance: true, Requires: svReq})
+	add(sv, "where", "(Ljava/lang/ScopedValue;Ljava/lang/Object;)Ljava/lang/ScopedValue$Carrier;",
+		&Intrinsic{Sym: "jc_sv_where", Ret: "i64", Params: []string{"i64", "i64"}, Requires: svReq})
+	add(sv, "callWhere", "(Ljava/lang/ScopedValue;Ljava/lang/Object;Ljava/util/concurrent/Callable;)Ljava/lang/Object;",
+		&Intrinsic{Sym: "jc_sv_callWhere", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Requires: svReq})
+	add(sv, "getWhere", "(Ljava/lang/ScopedValue;Ljava/lang/Object;Ljava/util/function/Supplier;)Ljava/lang/Object;",
+		&Intrinsic{Sym: "jc_sv_getWhere", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Requires: svReq})
+	add(sv, "runWhere", "(Ljava/lang/ScopedValue;Ljava/lang/Object;Ljava/lang/Runnable;)V",
+		&Intrinsic{Sym: "jc_sv_runWhere", Ret: "void", Params: []string{"i64", "i64", "i64"}, Requires: svReq})
+	add(svCarrier, "where", "(Ljava/lang/ScopedValue;Ljava/lang/Object;)Ljava/lang/ScopedValue$Carrier;",
+		&Intrinsic{Sym: "jc_sv_carrier_where", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: svReq})
+	add(svCarrier, "get", "(Ljava/lang/ScopedValue;)Ljava/lang/Object;",
+		&Intrinsic{Sym: "jc_sv_carrier_get", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: svReq})
+	add(svCarrier, "get", "(Ljava/util/function/Supplier;)Ljava/lang/Object;",
+		&Intrinsic{Sym: "jc_sv_carrier_getSupplier", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: svReq})
+	add(svCarrier, "call", "(Ljava/util/concurrent/Callable;)Ljava/lang/Object;",
+		&Intrinsic{Sym: "jc_sv_carrier_call", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: svReq})
+	add(svCarrier, "run", "(Ljava/lang/Runnable;)V",
+		&Intrinsic{Sym: "jc_sv_carrier_run", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: svReq})
 }

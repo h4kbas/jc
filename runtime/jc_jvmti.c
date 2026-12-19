@@ -889,23 +889,23 @@ static jvmtiError JNICALL jv_RawMonitorExit(jvmtiEnv *env, jrawMonitorID mon) {
 static jvmtiError JNICALL jv_RawMonitorWait(jvmtiEnv *env, jrawMonitorID mon, jlong millis) {
   (void)env; JvmtiRawMonitor *m = (JvmtiRawMonitor *)mon;
   if (!m) return JVMTI_ERROR_INVALID_MONITOR;
-  if (millis <= 0) { pthread_cond_wait(&m->cv, &m->mu); return JVMTI_ERROR_NONE; }
+  if (millis <= 0) { jc_cond_wait(&m->cv, &m->mu); return JVMTI_ERROR_NONE; }
   struct timespec ts;
   clock_gettime(CLOCK_REALTIME, &ts);
   ts.tv_sec += millis / 1000;
   ts.tv_nsec += (millis % 1000) * 1000000L;
   if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
-  pthread_cond_timedwait(&m->cv, &m->mu, &ts);
+  jc_cond_timedwait(&m->cv, &m->mu, &ts);
   return JVMTI_ERROR_NONE;
 }
 static jvmtiError JNICALL jv_RawMonitorNotify(jvmtiEnv *env, jrawMonitorID mon) {
   (void)env; JvmtiRawMonitor *m = (JvmtiRawMonitor *)mon;
-  if (m) pthread_cond_signal(&m->cv);
+  if (m) jc_cond_signal(&m->cv);
   return JVMTI_ERROR_NONE;
 }
 static jvmtiError JNICALL jv_RawMonitorNotifyAll(jvmtiEnv *env, jrawMonitorID mon) {
   (void)env; JvmtiRawMonitor *m = (JvmtiRawMonitor *)mon;
-  if (m) pthread_cond_broadcast(&m->cv);
+  if (m) jc_cond_broadcast(&m->cv);
   return JVMTI_ERROR_NONE;
 }
 

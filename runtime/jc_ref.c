@@ -274,7 +274,7 @@ static void enqueue_locked(jc_ref *r) {
     q->head = jobj_of(r);
   }
   q->tail = jobj_of(r);
-  pthread_cond_broadcast(&q->cv);
+  jc_cond_broadcast(&q->cv);
   pthread_mutex_unlock(&q->mu);
 }
 
@@ -399,7 +399,7 @@ int64_t jc_refqueue_remove(int64_t self) {
       ts.tv_sec++;
       ts.tv_nsec -= 1000000000L;
     }
-    pthread_cond_timedwait(&q->cv, &q->mu, &ts);
+    jc_cond_timedwait(&q->cv, &q->mu, &ts);
     pthread_mutex_unlock(&q->mu);
   }
 }
@@ -436,7 +436,7 @@ int64_t jc_refqueue_remove_timeout(int64_t self, int64_t millis) {
       ts.tv_sec++;
       ts.tv_nsec -= 1000000000L;
     }
-    pthread_cond_timedwait(&q->cv, &q->mu, &ts);
+    jc_cond_timedwait(&q->cv, &q->mu, &ts);
     pthread_mutex_unlock(&q->mu);
   }
 }
@@ -510,7 +510,7 @@ static void cleaner_loop(void) {
       ts.tv_nsec -= 1000000000L;
     }
     pthread_mutex_lock(&g_clean_wait_lock);
-    pthread_cond_timedwait(&g_clean_wait_cv, &g_clean_wait_lock, &ts);
+    jc_cond_timedwait(&g_clean_wait_cv, &g_clean_wait_lock, &ts);
     pthread_mutex_unlock(&g_clean_wait_lock);
   }
 }
@@ -531,7 +531,7 @@ static void *cleaner_thread_main(void *arg) {
 
 static void cleaner_wake(void) {
   pthread_mutex_lock(&g_clean_wait_lock);
-  pthread_cond_broadcast(&g_clean_wait_cv);
+  jc_cond_broadcast(&g_clean_wait_cv);
   pthread_mutex_unlock(&g_clean_wait_lock);
 }
 

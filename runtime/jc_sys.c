@@ -785,7 +785,7 @@ static void *timer_thread(void *arg) {
 #else
   pthread_mutex_lock(&t->mu);
   for (;;) {
-    while (!t->stop && !t->armed) pthread_cond_wait(&t->cv, &t->mu);
+    while (!t->stop && !t->armed) jc_cond_wait(&t->cv, &t->mu);
     if (t->stop) break;
     uint64_t now = jc_clock_monotonic_ns();
     if (now < t->due_ns) {
@@ -795,7 +795,7 @@ static void *timer_thread(void *arg) {
       uint64_t total = (uint64_t)ts.tv_nsec + wait_ns;
       ts.tv_sec += (time_t)(total / 1000000000ull);
       ts.tv_nsec = (long)(total % 1000000000ull);
-      pthread_cond_timedwait(&t->cv, &t->mu, &ts);
+      jc_cond_timedwait(&t->cv, &t->mu, &ts);
       continue;
     }
     uint64_t gen = t->generation;
@@ -863,7 +863,7 @@ int jc_timer_arm(jc_os_timer *t, uint64_t delay_ns, uint64_t period_ns) {
   t->due_ns = jc_clock_monotonic_ns() + delay_ns;
   t->period_ns = period_ns;
   t->armed = 1;
-  pthread_cond_broadcast(&t->cv);
+  jc_cond_broadcast(&t->cv);
   pthread_mutex_unlock(&t->mu);
   return 0;
 #endif
@@ -880,7 +880,7 @@ int jc_timer_disarm(jc_os_timer *t) {
   pthread_mutex_lock(&t->mu);
   t->armed = 0;
   t->generation++;
-  pthread_cond_broadcast(&t->cv);
+  jc_cond_broadcast(&t->cv);
   pthread_mutex_unlock(&t->mu);
   return 0;
 #endif
@@ -898,7 +898,7 @@ void jc_timer_destroy(jc_os_timer *t) {
   pthread_mutex_lock(&t->mu);
   t->stop = 1;
   t->armed = 0;
-  pthread_cond_broadcast(&t->cv);
+  jc_cond_broadcast(&t->cv);
   pthread_mutex_unlock(&t->mu);
   timer_thread_join(t->thread);
   pthread_mutex_destroy(&t->mu);

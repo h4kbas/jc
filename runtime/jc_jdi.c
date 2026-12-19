@@ -915,7 +915,7 @@ static void jdi_tee_scan_line(JDiTeeShared *sh, const char *line) {
   int port = atoi(p);
   if (port > 0 && sh->port <= 0) {
     sh->port = port;
-    pthread_cond_broadcast(&sh->cv);
+    jc_cond_broadcast(&sh->cv);
   }
 }
 
@@ -950,7 +950,7 @@ static void *jdi_stream_tee(void *arg) {
   close(t->write_fd);
   pthread_mutex_lock(&t->shared->mu);
   t->shared->open_streams--;
-  pthread_cond_broadcast(&t->shared->cv);
+  jc_cond_broadcast(&t->shared->cv);
   pthread_mutex_unlock(&t->shared->mu);
   return NULL;
 }
@@ -1098,7 +1098,7 @@ static int jdi_spawn_and_attach(const char *mainv, const char *opts, const char 
     close(proc_out[1]);
     pthread_mutex_lock(&sh->mu);
     sh->open_streams--;
-    pthread_cond_broadcast(&sh->cv);
+    jc_cond_broadcast(&sh->cv);
     pthread_mutex_unlock(&sh->mu);
   }
   if (pthread_create(&th, NULL, jdi_stream_tee, terr) == 0) {
@@ -1108,7 +1108,7 @@ static int jdi_spawn_and_attach(const char *mainv, const char *opts, const char 
     close(proc_err[1]);
     pthread_mutex_lock(&sh->mu);
     sh->open_streams--;
-    pthread_cond_broadcast(&sh->cv);
+    jc_cond_broadcast(&sh->cv);
     pthread_mutex_unlock(&sh->mu);
   }
   int port = 0;
@@ -1117,7 +1117,7 @@ static int jdi_spawn_and_attach(const char *mainv, const char *opts, const char 
   deadline.tv_sec += 10;
   pthread_mutex_lock(&sh->mu);
   while (sh->port <= 0 && sh->open_streams > 0) {
-    if (pthread_cond_timedwait(&sh->cv, &sh->mu, &deadline) == ETIMEDOUT) break;
+    if (jc_cond_timedwait(&sh->cv, &sh->mu, &deadline) == ETIMEDOUT) break;
   }
   port = sh->port;
   pthread_mutex_unlock(&sh->mu);

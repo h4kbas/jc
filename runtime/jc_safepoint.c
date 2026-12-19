@@ -146,7 +146,7 @@ int32_t jc_gc_hold_begin(void) {
   pthread_mutex_lock(&g_gate_mu);
   g_gc_waiting++;
   while (g_gc_active || g_jni_critical > 0) {
-    pthread_cond_wait(&g_gate_cv, &g_gate_mu);
+    jc_cond_wait(&g_gate_cv, &g_gate_mu);
   }
   g_gc_waiting--;
   g_gc_active = 1;
@@ -159,14 +159,14 @@ void jc_gc_hold_end(void) {
   if (--tls_gc_hold_depth > 0) return;
   pthread_mutex_lock(&g_gate_mu);
   g_gc_active = 0;
-  pthread_cond_broadcast(&g_gate_cv);
+  jc_cond_broadcast(&g_gate_cv);
   pthread_mutex_unlock(&g_gate_mu);
 }
 
 void jc_jni_critical_enter(void) {
   pthread_mutex_lock(&g_gate_mu);
   while ((g_gc_active || g_gc_waiting) && tls_gc_hold_depth == 0) {
-    pthread_cond_wait(&g_gate_cv, &g_gate_mu);
+    jc_cond_wait(&g_gate_cv, &g_gate_mu);
   }
   if (g_jni_critical++ == 0) {
 #ifndef JC_NO_GC
@@ -185,7 +185,7 @@ void jc_jni_critical_leave(void) {
 #ifndef JC_NO_GC
     GC_enable();
 #endif
-    pthread_cond_broadcast(&g_gate_cv);
+    jc_cond_broadcast(&g_gate_cv);
   }
   pthread_mutex_unlock(&g_gate_mu);
 }

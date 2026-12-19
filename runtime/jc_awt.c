@@ -268,7 +268,7 @@ static void eq_push_locked(awt_eq *q, int64_t ev) {
   if (q->tail) q->tail->next = n;
   else q->head = n;
   q->tail = n;
-  pthread_cond_signal(&q->cv);
+  jc_cond_signal(&q->cv);
 }
 
 static void dispatch_event_obj(int64_t ev);
@@ -282,12 +282,12 @@ static void *edt_main(void *arg) {
   __atomic_store_n(&g_edt_started, 1, __ATOMIC_RELEASE);
   pthread_mutex_lock(&g_edt_mu);
   g_edt_ready = 1;
-  pthread_cond_broadcast(&g_edt_cv);
+  jc_cond_broadcast(&g_edt_cv);
   pthread_mutex_unlock(&g_edt_mu);
   for (;;) {
     awt_eq *q = eq_of(g_system_eq);
     pthread_mutex_lock(&q->mu);
-    while (!q->head) pthread_cond_wait(&q->cv, &q->mu);
+    while (!q->head) jc_cond_wait(&q->cv, &q->mu);
     awt_node *n = q->head;
     q->head = n->next;
     if (!q->head) q->tail = NULL;
@@ -301,7 +301,7 @@ static void *edt_main(void *arg) {
       awt_wait *w = (awt_wait *)(intptr_t)e->arg3;
       pthread_mutex_lock(&w->mu);
       w->done = 1;
-      pthread_cond_signal(&w->cv);
+      jc_cond_signal(&w->cv);
       pthread_mutex_unlock(&w->mu);
     }
   }
@@ -318,7 +318,7 @@ static void edt_ensure(void) {
     int rc = pthread_create(&t, NULL, edt_main, NULL);
 #endif
     if (rc == 0) {
-      while (!g_edt_ready) pthread_cond_wait(&g_edt_cv, &g_edt_mu);
+      while (!g_edt_ready) jc_cond_wait(&g_edt_cv, &g_edt_mu);
       g_edt = t;
       pthread_detach(t);
     }
@@ -344,7 +344,7 @@ static void eq_post(int64_t qo, int64_t ev) {
 static int64_t eq_pop_block(int64_t qo) {
   awt_eq *q = eq_of(qo);
   pthread_mutex_lock(&q->mu);
-  while (!q->head) pthread_cond_wait(&q->cv, &q->mu);
+  while (!q->head) jc_cond_wait(&q->cv, &q->mu);
   awt_node *n = q->head;
   q->head = n->next;
   if (!q->head) q->tail = NULL;
@@ -2035,7 +2035,7 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
       e->arg3 = (int64_t)(intptr_t)w;
       eq_post(system_eq(), ev);
       pthread_mutex_lock(&w->mu);
-      while (!w->done) pthread_cond_wait(&w->cv, &w->mu);
+      while (!w->done) jc_cond_wait(&w->cv, &w->mu);
       pthread_mutex_unlock(&w->mu);
       return 0;
     }
