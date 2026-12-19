@@ -897,7 +897,13 @@ static void jc_p_copy_state_strings(jc_process *p, char **argv, int argc, char *
 }
 
 static int64_t jc_p_start_state(jc_pb_state *pb, int override_in, int override_out) {
-#ifndef _WIN32
+#if defined(JC_RESTRICT_PROCESS)
+  (void)pb;
+  (void)override_in;
+  (void)override_out;
+  jc_p_throw_io("Process creation is not supported on iOS");
+  return 0;
+#elif !defined(_WIN32)
   if (pb == NULL || pb->command == 0) jc_p_throw_npe("command is null");
   int32_t argc = jc_p_list_size(pb->command);
   if (argc <= 0) jc_p_throw_iob("Index 0 out of bounds for length 0");

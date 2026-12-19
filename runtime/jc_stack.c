@@ -23,7 +23,7 @@ static int stack_bounds(uintptr_t *low_out, uintptr_t *high_out) {
   (void)low_out;
   (void)high_out;
   return 0;
-#elif defined(__linux__)
+#elif defined(__linux__) && !defined(JC_PLATFORM_ANDROID)
   pthread_attr_t attr;
   if (pthread_getattr_np(pthread_self(), &attr) != 0) return 0;
   void *addr = NULL;

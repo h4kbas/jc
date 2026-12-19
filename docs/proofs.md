@@ -1153,6 +1153,35 @@ cross-target bugs fixed here: generated IR now uses the Windows
 interface classes keep their allocation size (`java/util/Iterator`), and the
 synthetic `jc/Proxy` layout now includes its handler field.
 
+## Mobile targets, static linking and reproducible cross builds (W9)
+
+`jc targets` adds Android (`aarch64-linux-android`, `x86_64-linux-android`) and
+iOS (`arm64-apple-ios15.0.0`, arm64/x86_64 simulator) alongside the 11 desktop
+triples. Android/iOS entries advertise their sysroot variable and restrictions;
+both require an SDK sysroot via `-sysroot`, `JC_SYSROOT_<TRIPLE>`, their
+`JC_ANDROID_SYSROOT`/`JC_IOS_SYSROOT` variable or an NDK/iOS SDK root. The
+sysroot is passed to runtime compilation and linking and included in the
+runtime archive cache stamp, so switching sysroots rebuilds the archive.
+
+`-static` links a fully static executable and switches the host runtime to the
+no-GC allocator/archive variant (`libjc-static.a`); macOS and iOS reject static
+executables. Cross builds are reproducible: archives use deterministic `ar`
+metadata (`rcsD`) and Apple links (host or cross) use a stable temporary output
+leaf before renaming, avoiding filename-dependent ad-hoc code signatures.
+
+Android restriction metadata (`process-sandbox`,
+`load-library-packaged-only`, `proc-info-limited`) documents app sandbox
+limits while iOS restrictions (`no-process-spawn`, `no-dynamic-loading`,
+`no-proc-filesystem`) are enforced at compile time: `jc check` and `jc build`
+reject reachable `ProcessBuilder`/`ProcessHandle`/`Runtime.exec` and
+`System.load`/`Runtime.load` references, and the iOS runtime guards process
+creation and non-null `dlopen` calls if reached indirectly.
+
+`TestMobileTargetsAndRestrictions` validates target metadata and iOS
+restriction reporting without requiring mobile SDKs. `TestDeterministicCrossBuild`
+builds a static `x86_64-unknown-linux-musl` program from different source/output
+paths and filenames and requires byte-identical binaries.
+
 ## Platform ABI, unwind, TLS and safepoints (W9)
 
 The runtime now has a portable C ABI layer (`runtime/jc_abi.c`) separate from

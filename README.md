@@ -496,19 +496,38 @@ runtime-call overhead, not algorithms.
 
 `llc` produces the target object; `zig cc` provides the link step and sysroot.
 Boehm GC is not cross-built, so non-host targets compile the runtime with
-`-DJC_NO_GC` and use `calloc` without collection. Add a target libgc and drop
-that define when you need a collected cross build.
+`-DJC_NO_GC` and use `calloc` without collection. `-static` requests a fully
+static executable and builds the host runtime without GC as well; Apple
+targets reject `-static` because their dyld does not support static
+executables. Add a target libgc and drop that define when you need a collected
+cross build.
 
 Targets live in `cmd/jc/main.go` and are listed by `jc targets`: macOS
 arm64/x86_64, Linux gnu and musl on x86_64/aarch64, Windows gnu on
-x86_64/aarch64, FreeBSD x86_64, and riscv64/powerpc64le Linux.
+x86_64/aarch64, FreeBSD x86_64, riscv64/powerpc64le Linux, Android
+x86_64/aarch64, and iOS arm64 plus arm64/x86_64 simulators.
+
+Android and iOS targets require an external SDK sysroot. Pass `-sysroot <dir>`
+or set `JC_SYSROOT_<TRIPLE>` / the target-specific variable
+`JC_ANDROID_SYSROOT` or `JC_IOS_SYSROOT` (the driver also recognizes
+`ANDROID_NDK_ROOT`/`ANDROID_NDK_HOME` and `IOS_SDKROOT`/`SDKROOT`). The
+sysroot is forwarded to runtime compilation and linking and recorded in the
+runtime archive cache stamp, so changing sysroots rebuilds `libjc.a` instead of
+reusing incompatible objects. Mobile restrictions are listed by `jc targets`:
+Android apps run under the process sandbox, may only load packaged native
+libraries, and see limited `/proc` process information; iOS forbids process
+spawning and runtime dynamic loading, and has no `/proc` filesystem.
 
 The C ABI layer (`runtime/jc_abi.h`) classifies scalar, aggregate and varargs
-calls for all target ABIs and provides register/stack call trampolines on
-x86_64 (System V and Windows), ARM64 (AAPCS64/Apple) and RISC-V. Generated functions
+calls for all target ABIs and provides register/stack call trampolines on x86_64
+(System V and Windows), ARM64 (AAPCS64/Apple) and RISC-V. Generated functions
 emit unwind tables (`uwtable`, SEH on Windows) and 16-byte stack alignment;
 the runtime uses per-platform TLS and signal-based safepoints with
-method/backedge polls (Boehm GC keeps its own stop-the-world pass).
+method/backedge polls (Boehm GC keeps its own stop-the-world pass). Runtime
+archives are created with deterministic `ar` metadata, and Apple links use a
+stable temporary output leaf so ad-hoc code signatures do not embed the final
+output filename; repeated cross builds from different paths produce identical
+binaries.
 
 The corpus gate is target-aware: `JC_TARGET=<triple> go test ./internal/e2e
 -run TestCorpus` cross-builds every corpus program for that triple and checks
@@ -516,8 +535,10 @@ the executable header. Targets runnable on the host (including static musl on
 Linux) are executed and diffed against the JVM; set `JC_TARGET_RUNNER`, for
 example `qemu-aarch64`, to execute another target through an emulator. Set
 `JC_CORPUS_ARTIFACT_DIR` to keep the built binaries under `<dir>/<triple>/`.
-CI runs this for all 11 triples and uploads `libjc.a` plus the corpus binaries
-as per-target workflow artifacts.
+CI runs this for all 11 host/desktop triples and uploads `libjc.a` plus the
+corpus binaries as per-target workflow artifacts; the mobile triples and
+`TestMobileTargetsAndRestrictions` validate target metadata and restrictions
+without requiring SDKs.
 
 ## Limitations
 

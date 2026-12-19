@@ -78,6 +78,13 @@ static JC_THREAD_LOCAL char g_dl_error[512];
 
 void *jc_dl_open(const char *path) {
   g_dl_error[0] = '\0';
+#if defined(JC_RESTRICT_DLOPEN)
+  if (path != NULL && path[0] != '\0') {
+    snprintf(g_dl_error, sizeof g_dl_error,
+             "dynamic loading is restricted on iOS");
+    return NULL;
+  }
+#endif
 #ifdef _WIN32
   if (path == NULL) return (void *)GetModuleHandleA(NULL);
   HMODULE h = LoadLibraryA(path);

@@ -101,6 +101,8 @@ flags:
   -enable-preview  pass --enable-preview to javac
   -O <level>       llc optimization level (default: 2)
   -runtime-lib <p> use a prebuilt libjc.a instead of building one
+  -static          link a fully static executable (no-GC runtime)
+  -sysroot <dir>   target sysroot (or JC_SYSROOT / JC_<TARGET>_SYSROOT)
   -lto             link-time optimization across generated IR and the C runtime
   -pgo <mode>      off, generate (instrument; profile written to -pgo-out), auto,
                    or path to a .profdata/.profraw profile to optimize with
@@ -263,6 +265,9 @@ func buildRuntime(args []string) error {
 	if !ok {
 		return fmt.Errorf("unknown target %q (see `jc targets`)", triple)
 	}
+	if err := prepareTargetOptions(o, t); err != nil {
+		return err
+	}
 	lib, err := ensureRuntimeLib(o, t)
 	if err != nil {
 		return err
@@ -273,28 +278,49 @@ func buildRuntime(args []string) error {
 
 func targets() {
 	for _, t := range targetList {
-		fmt.Printf("%-28s zig:%-22s gc:%v\n", t.Triple, t.Zig, t.GC)
+		extra := ""
+		if t.SysrootEnv != "" {
+			extra += " sysroot:" + t.SysrootEnv
+		}
+		if len(t.Restrictions) > 0 {
+			extra += " restrictions:" + strings.Join(t.Restrictions, ",")
+		}
+		fmt.Printf("%-34s zig:%-24s gc:%v%s\n", t.Triple, t.Zig, t.GC, extra)
 	}
 }
 
 type target struct {
-	Triple string
-	Zig    string
-	GC     bool
+	Triple          string
+	Zig             string
+	GC              bool
+	Platform        string
+	SysrootEnv      string
+	RequiresSysroot bool
+	Restrictions    []string
 }
 
 var targetList = []target{
-	{Triple: "arm64-apple-macosx11.0.0", Zig: "aarch64-macos", GC: true},
-	{Triple: "x86_64-apple-macosx10.15.0", Zig: "x86_64-macos", GC: true},
-	{Triple: "x86_64-unknown-linux-gnu", Zig: "x86_64-linux-gnu"},
-	{Triple: "aarch64-unknown-linux-gnu", Zig: "aarch64-linux-gnu"},
-	{Triple: "x86_64-pc-windows-gnu", Zig: "x86_64-windows-gnu"},
-	{Triple: "aarch64-pc-windows-gnu", Zig: "aarch64-windows-gnu"},
-	{Triple: "x86_64-unknown-linux-musl", Zig: "x86_64-linux-musl"},
-	{Triple: "aarch64-unknown-linux-musl", Zig: "aarch64-linux-musl"},
-	{Triple: "x86_64-unknown-freebsd", Zig: "x86_64-freebsd"},
-	{Triple: "riscv64-unknown-linux-gnu", Zig: "riscv64-linux-gnu"},
-	{Triple: "powerpc64le-unknown-linux-gnu", Zig: "powerpc64le-linux-gnu"},
+	{Triple: "arm64-apple-macosx11.0.0", Zig: "aarch64-macos", GC: true, Platform: "darwin"},
+	{Triple: "x86_64-apple-macosx10.15.0", Zig: "x86_64-macos", GC: true, Platform: "darwin"},
+	{Triple: "x86_64-unknown-linux-gnu", Zig: "x86_64-linux-gnu", Platform: "linux"},
+	{Triple: "aarch64-unknown-linux-gnu", Zig: "aarch64-linux-gnu", Platform: "linux"},
+	{Triple: "x86_64-pc-windows-gnu", Zig: "x86_64-windows-gnu", Platform: "windows"},
+	{Triple: "aarch64-pc-windows-gnu", Zig: "aarch64-windows-gnu", Platform: "windows"},
+	{Triple: "x86_64-unknown-linux-musl", Zig: "x86_64-linux-musl", Platform: "linux"},
+	{Triple: "aarch64-unknown-linux-musl", Zig: "aarch64-linux-musl", Platform: "linux"},
+	{Triple: "x86_64-unknown-freebsd", Zig: "x86_64-freebsd", Platform: "freebsd"},
+	{Triple: "riscv64-unknown-linux-gnu", Zig: "riscv64-linux-gnu", Platform: "linux"},
+	{Triple: "powerpc64le-unknown-linux-gnu", Zig: "powerpc64le-linux-gnu", Platform: "linux"},
+	{Triple: "aarch64-linux-android", Zig: "aarch64-linux-android", Platform: "android", SysrootEnv: "JC_ANDROID_SYSROOT", RequiresSysroot: true,
+		Restrictions: []string{"process-sandbox", "load-library-packaged-only", "proc-info-limited"}},
+	{Triple: "x86_64-linux-android", Zig: "x86_64-linux-android", Platform: "android", SysrootEnv: "JC_ANDROID_SYSROOT", RequiresSysroot: true,
+		Restrictions: []string{"process-sandbox", "load-library-packaged-only", "proc-info-limited"}},
+	{Triple: "arm64-apple-ios15.0.0", Zig: "aarch64-ios", Platform: "ios", SysrootEnv: "JC_IOS_SYSROOT", RequiresSysroot: true,
+		Restrictions: []string{"no-process-spawn", "no-dynamic-loading", "no-proc-filesystem"}},
+	{Triple: "arm64-apple-ios15.0.0-simulator", Zig: "aarch64-ios-simulator", Platform: "ios", SysrootEnv: "JC_IOS_SYSROOT", RequiresSysroot: true,
+		Restrictions: []string{"no-process-spawn", "no-dynamic-loading", "no-proc-filesystem"}},
+	{Triple: "x86_64-apple-ios15.0.0-simulator", Zig: "x86_64-ios-simulator", Platform: "ios", SysrootEnv: "JC_IOS_SYSROOT", RequiresSysroot: true,
+		Restrictions: []string{"no-process-spawn", "no-dynamic-loading", "no-proc-filesystem"}},
 }
 
 func hostTriple() string {
@@ -325,6 +351,8 @@ type options struct {
 	enablePrev  bool
 	opt         string
 	runtimeLib  string
+	static      bool
+	sysroot     string
 	lto         bool
 	pgo         string
 	pgoOut      string
@@ -356,6 +384,8 @@ func parseFlags(args []string) (*options, []string, error) {
 	fs.BoolVar(&o.enablePrev, "enable-preview", false, "javac --enable-preview")
 	fs.StringVar(&o.opt, "O", "2", "llc -O level")
 	fs.StringVar(&o.runtimeLib, "runtime-lib", "", "use this prebuilt libjc.a")
+	fs.BoolVar(&o.static, "static", false, "link a fully static executable (no-GC runtime)")
+	fs.StringVar(&o.sysroot, "sysroot", "", "target sysroot directory")
 	fs.BoolVar(&o.lto, "lto", false, "link-time optimization across IR and runtime")
 	fs.BoolVar(&o.lto, "flto", false, "alias for -lto")
 	fs.StringVar(&o.pgo, "pgo", "", "PGO mode: off, generate, auto, or profile path")
@@ -541,6 +571,7 @@ func loadProgram(o *options, inputs []string, check bool) (p *program, err error
 
 	w := compile.NewWorld(loader)
 	w.Target = t.Triple
+	w.TargetRestrictions = targetRestrictions(t)
 	w.Tolerant = o.tolerant
 	w.ModuleRoots = moduleRoots
 	if o.addModules != "" {
@@ -650,6 +681,12 @@ func buildInput(o *options, inputs []string) error {
 		defer p.cleanup()
 	}
 	w, mainClass, t := p.world, p.mainClass, p.target
+	if deps := w.TargetRestrictionDeps(targetRestrictions(t)); len(deps) > 0 {
+		return fmt.Errorf("target %s restriction: %s (%s)", t.Triple, deps[0].Name, deps[0].Reason)
+	}
+	if err := prepareTargetOptions(o, t); err != nil {
+		return err
+	}
 	mod, err := w.Compile(mainClass)
 	if err != nil {
 		return err
@@ -901,12 +938,170 @@ func buildMergedObject(o *options, t target, irPath, objPath string, plan pgoPla
 }
 
 func lookupTarget(triple string) (target, bool) {
+	norm := normalizeTargetTriple(triple)
 	for _, t := range targetList {
-		if t.Triple == triple {
+		if t.Triple == triple || t.Triple == norm {
 			return t, true
 		}
 	}
+	// Android API-level suffixes (for example aarch64-linux-android28) map to
+	// the base Android target; iOS deployment versions share the same target
+	// metadata as long as the arch and simulator suffix match.
+	for _, t := range targetList {
+		if t.Platform == "ios" {
+			reqSim := strings.HasSuffix(norm, "-simulator")
+			tSim := strings.HasSuffix(t.Triple, "-simulator")
+			if reqSim != tSim {
+				continue
+			}
+			if strings.HasPrefix(t.Triple, "arm64-apple-ios") && strings.HasPrefix(norm, "arm64-apple-ios") {
+				out := t
+				out.Triple = triple
+				return out, true
+			}
+			if strings.HasPrefix(t.Triple, "x86_64-apple-ios") && strings.HasPrefix(norm, "x86_64-apple-ios") {
+				out := t
+				out.Triple = triple
+				return out, true
+			}
+		}
+	}
 	return target{}, false
+}
+
+func normalizeTargetTriple(triple string) string {
+	t := triple
+	t = strings.Replace(t, "-unknown-linux-android", "-linux-android", 1)
+	if i := strings.Index(t, "linux-android"); i >= 0 {
+		base := t[:i+len("linux-android")]
+		rest := t[i+len("linux-android"):]
+		j := 0
+		for j < len(rest) && rest[j] >= '0' && rest[j] <= '9' {
+			j++
+		}
+		t = base + rest[j:]
+	}
+	if strings.HasPrefix(t, "aarch64-apple-ios") {
+		t = "arm64" + strings.TrimPrefix(t, "aarch64")
+	}
+	return t
+}
+
+func targetRestrictions(t target) []string {
+	out := make([]string, len(t.Restrictions))
+	copy(out, t.Restrictions)
+	return out
+}
+
+func envTripleKey(triple string) string {
+	var b strings.Builder
+	for _, r := range strings.ToUpper(triple) {
+		switch {
+		case r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('_')
+		}
+	}
+	return "JC_SYSROOT_" + b.String()
+}
+
+func androidNDKSysroot() string {
+	for _, key := range []string{"ANDROID_NDK_ROOT", "ANDROID_NDK_HOME", "ANDROID_NDK"} {
+		root := os.Getenv(key)
+		if root == "" {
+			continue
+		}
+		matches, _ := filepath.Glob(filepath.Join(root, "toolchains", "llvm", "prebuilt", "*", "sysroot"))
+		for _, m := range matches {
+			if st, err := os.Stat(m); err == nil && st.IsDir() {
+				return m
+			}
+		}
+	}
+	return ""
+}
+
+func resolveSysroot(o *options, t target) (string, error) {
+	type candidate struct {
+		value  string
+		source string
+	}
+	var candidates []candidate
+	if o.sysroot != "" {
+		candidates = append(candidates, candidate{o.sysroot, "-sysroot"})
+	}
+	for _, key := range []string{envTripleKey(t.Triple), t.SysrootEnv, "JC_SYSROOT"} {
+		if key == "" {
+			continue
+		}
+		if v := os.Getenv(key); v != "" {
+			candidates = append(candidates, candidate{v, key})
+		}
+	}
+	if t.Platform == "android" {
+		if v := androidNDKSysroot(); v != "" {
+			candidates = append(candidates, candidate{v, "Android NDK"})
+		}
+	}
+	if t.Platform == "ios" {
+		for _, key := range []string{"IOS_SDKROOT", "SDKROOT"} {
+			if v := os.Getenv(key); v != "" {
+				candidates = append(candidates, candidate{v, key})
+			}
+		}
+	}
+	for _, c := range candidates {
+		path := c.value
+		abs, err := filepath.Abs(path)
+		if err == nil {
+			path = abs
+		}
+		st, err := os.Stat(path)
+		if err != nil || !st.IsDir() {
+			return "", fmt.Errorf("target %s: sysroot %q from %s is not a directory", t.Triple, c.value, c.source)
+		}
+		return path, nil
+	}
+	if t.RequiresSysroot {
+		hint := t.SysrootEnv
+		if hint == "" {
+			hint = envTripleKey(t.Triple)
+		}
+		return "", fmt.Errorf("target %s requires a sysroot: pass -sysroot <dir> or set %s (or JC_SYSROOT)", t.Triple, hint)
+	}
+	return "", nil
+}
+
+func prepareTargetOptions(o *options, t target) error {
+	if o.static && (t.Platform == "ios" || t.Platform == "darwin" || strings.Contains(t.Triple, "apple-macosx")) {
+		return fmt.Errorf("target %s does not support static executables", t.Triple)
+	}
+	root, err := resolveSysroot(o, t)
+	if err != nil {
+		return err
+	}
+	o.sysroot = root
+	return nil
+}
+
+func sysrootFlag(o *options) []string {
+	if o.sysroot == "" {
+		return nil
+	}
+	return []string{"--sysroot=" + o.sysroot}
+}
+
+// compileGC reports whether the runtime archive and link step use Boehm GC.
+// Cross targets and static host builds use the no-GC fallback allocator.
+func compileGC(o *options, t target) bool {
+	return t.Triple == hostTriple() && !o.static
+}
+
+// staticRuntimeVariant is true when the static runtime archive must be kept
+// separate from the ordinary host GC archive.
+func staticRuntimeVariant(o *options, t target) bool {
+	return o.static && t.Triple == hostTriple()
 }
 
 func compileJava(o *options, files []string) (string, error) {
@@ -1224,9 +1419,33 @@ func runtimeIncludeFlags() []string {
 	return []string{"-I" + dir, "-I" + filepath.Join(dir, "bearssl")}
 }
 
-// runtimeLibPath is build/lib/<triple>/libjc.a.
-func runtimeLibPath(t target) string {
-	return filepath.Join(repoDir(), "build", "lib", t.Triple, "libjc.a")
+// runtimeLibPath is build/lib/<triple>/libjc.a (or libjc-static.a for the
+// no-GC host static variant).
+func runtimeLibPath(o *options, t target) string {
+	name := "libjc.a"
+	if staticRuntimeVariant(o, t) {
+		name = "libjc-static.a"
+	}
+	return filepath.Join(repoDir(), "build", "lib", t.Triple, name)
+}
+
+func runtimeStampPath(lib string) string { return lib + ".stamp" }
+
+func runtimeStampKey(o *options, t target, bitcode bool) string {
+	return fmt.Sprintf("triple=%s\nzig=%s\nsysroot=%s\ngc=%v\nbitcode=%v\n",
+		t.Triple, t.Zig, o.sysroot, compileGC(o, t), bitcode)
+}
+
+func runtimeArchiveFresh(o *options, t target, lib string, srcs, hdrs []string, bitcode bool) bool {
+	if !pathFresh(lib, srcs, hdrs) {
+		return false
+	}
+	b, err := os.ReadFile(runtimeStampPath(lib))
+	return err == nil && string(b) == runtimeStampKey(o, t, bitcode)
+}
+
+func writeRuntimeStamp(o *options, t target, lib string, bitcode bool) {
+	_ = os.WriteFile(runtimeStampPath(lib), []byte(runtimeStampKey(o, t, bitcode)), 0o644)
 }
 
 // ensureRuntimeLib compiles the runtime into a static archive for the target,
@@ -1236,20 +1455,8 @@ func ensureRuntimeLib(o *options, t target) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	lib := runtimeLibPath(t)
-	fresh := true
-	if st, err := os.Stat(lib); err == nil {
-		for _, f := range append(append([]string(nil), srcs...), hdrs...) {
-			fi, err := os.Stat(f)
-			if err != nil || fi.ModTime().After(st.ModTime()) {
-				fresh = false
-				break
-			}
-		}
-	} else {
-		fresh = false
-	}
-	if fresh {
+	lib := runtimeLibPath(o, t)
+	if runtimeArchiveFresh(o, t, lib, srcs, hdrs, false) {
 		return lib, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(lib), 0o755); err != nil {
@@ -1272,20 +1479,41 @@ func ensureRuntimeLib(o *options, t target) (string, error) {
 	if err := os.MkdirAll(objDir, 0o755); err != nil {
 		return "", err
 	}
+	// Remove stale objects from a previous sysroot/GC/target configuration.
+	_ = os.RemoveAll(objDir)
+	if err := os.MkdirAll(objDir, 0o755); err != nil {
+		return "", err
+	}
+	useGC := compileGC(o, t)
 	var objs []string
 	for _, src := range srcs {
 		obj := filepath.Join(objDir, strings.TrimSuffix(filepath.Base(src), ".c")+".o")
 		var args []string
 		if host {
-			args = append([]string{"-O2", "-funwind-tables", "-c", src, "-o", obj}, runtimeIncludeFlags()...)
+			args = append([]string{"-O2", "-funwind-tables"}, sysrootFlag(o)...)
+			if !useGC {
+				args = append(args, "-DJC_NO_GC")
+			} else if inc, _ := gcPrefix(); inc != "" {
+				args = append(args, inc)
+			}
+			if t.Platform == "android" || t.Platform == "ios" {
+				args = append(args, "-fPIC")
+			}
+			args = append(args, "-c", src, "-o", obj)
+			args = append(args, runtimeIncludeFlags()...)
 			if !strings.Contains(t.Triple, "windows") {
 				args = append(args, "-fasynchronous-unwind-tables")
 			}
-			if inc, _ := gcPrefix(); inc != "" {
-				args = append(args, inc)
-			}
 		} else {
-			args = append([]string{"cc", "-target", t.Zig, "-O2", "-funwind-tables", "-DJC_NO_GC", "-c", src, "-o", obj}, runtimeIncludeFlags()...)
+			args = append([]string{"cc", "-target", t.Zig, "-O2", "-funwind-tables"}, sysrootFlag(o)...)
+			if !useGC {
+				args = append(args, "-DJC_NO_GC")
+			}
+			if t.Platform == "android" || t.Platform == "ios" {
+				args = append(args, "-fPIC")
+			}
+			args = append(args, "-c", src, "-o", obj)
+			args = append(args, runtimeIncludeFlags()...)
 		}
 		runCmd(o, cc, args...)
 		objs = append(objs, obj)
@@ -1294,7 +1522,10 @@ func ensureRuntimeLib(o *options, t target) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	runCmd(o, ar, append([]string{"rcs", lib}, objs...)...)
+	os.Remove(lib)
+	// D keeps the archive deterministic across builds and timestamps.
+	runCmd(o, ar, append([]string{"rcsD", lib}, objs...)...)
+	writeRuntimeStamp(o, t, lib, false)
 	if o.verbose {
 		fmt.Fprintln(os.Stderr, "runtime library:", lib)
 	}
@@ -1302,8 +1533,12 @@ func ensureRuntimeLib(o *options, t target) (string, error) {
 }
 
 // runtimeBitcodePath is the merged LLVM bitcode runtime for LTO/PGO.
-func runtimeBitcodePath(t target) string {
-	return filepath.Join(repoDir(), "build", "lib", t.Triple, "libjc.bc")
+func runtimeBitcodePath(o *options, t target) string {
+	name := "libjc.bc"
+	if staticRuntimeVariant(o, t) {
+		name = "libjc-static.bc"
+	}
+	return filepath.Join(repoDir(), "build", "lib", t.Triple, name)
 }
 
 func pathFresh(lib string, srcs, hdrs []string) bool {
@@ -1327,8 +1562,8 @@ func ensureRuntimeBitcode(o *options, t target) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	lib := runtimeBitcodePath(t)
-	if pathFresh(lib, srcs, hdrs) {
+	lib := runtimeBitcodePath(o, t)
+	if runtimeArchiveFresh(o, t, lib, srcs, hdrs, true) {
 		return lib, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(lib), 0o755); err != nil {
@@ -1348,23 +1583,40 @@ func ensureRuntimeBitcode(o *options, t target) (string, error) {
 		}
 	}
 	objDir := filepath.Join(filepath.Dir(lib), "obj-bc")
+	_ = os.RemoveAll(objDir)
 	if err := os.MkdirAll(objDir, 0o755); err != nil {
 		return "", err
 	}
+	useGC := compileGC(o, t)
 	var objs []string
 	for _, src := range srcs {
 		obj := filepath.Join(objDir, strings.TrimSuffix(filepath.Base(src), ".c")+".bc")
 		var args []string
 		if host {
-			args = append([]string{"--target=" + t.Triple, "-O2", "-funwind-tables", "-emit-llvm", "-c", src, "-o", obj}, runtimeIncludeFlags()...)
+			args = append([]string{"--target=" + t.Triple, "-O2", "-funwind-tables", "-emit-llvm"}, sysrootFlag(o)...)
+			if !useGC {
+				args = append(args, "-DJC_NO_GC")
+			} else if inc, _ := gcPrefix(); inc != "" {
+				args = append(args, inc)
+			}
+			if t.Platform == "android" || t.Platform == "ios" {
+				args = append(args, "-fPIC")
+			}
+			args = append(args, "-c", src, "-o", obj)
+			args = append(args, runtimeIncludeFlags()...)
 			if !strings.Contains(t.Triple, "windows") {
 				args = append(args, "-fasynchronous-unwind-tables")
 			}
-			if inc, _ := gcPrefix(); inc != "" {
-				args = append(args, inc)
-			}
 		} else {
-			args = append([]string{"cc", "-target", t.Zig, "-O2", "-funwind-tables", "-DJC_NO_GC", "-emit-llvm", "-c", src, "-o", obj}, runtimeIncludeFlags()...)
+			args = append([]string{"cc", "-target", t.Zig, "-O2", "-funwind-tables"}, sysrootFlag(o)...)
+			if !useGC {
+				args = append(args, "-DJC_NO_GC")
+			}
+			if t.Platform == "android" || t.Platform == "ios" {
+				args = append(args, "-fPIC")
+			}
+			args = append(args, "-emit-llvm", "-c", src, "-o", obj)
+			args = append(args, runtimeIncludeFlags()...)
 		}
 		runCmd(o, cc, args...)
 		objs = append(objs, obj)
@@ -1375,6 +1627,7 @@ func ensureRuntimeBitcode(o *options, t target) (string, error) {
 	}
 	os.Remove(lib)
 	runCmd(o, llvmLink, append([]string{"-o", lib}, objs...)...)
+	writeRuntimeStamp(o, t, lib, true)
 	if o.verbose {
 		fmt.Fprintln(os.Stderr, "runtime bitcode:", lib)
 	}
@@ -1383,41 +1636,58 @@ func ensureRuntimeBitcode(o *options, t target) (string, error) {
 
 func link(o *options, t target, objs []string, out string, profileRuntime bool) {
 	host := t.Triple == hostTriple()
+	apple := t.Platform == "ios" || t.Platform == "darwin" || strings.Contains(t.Triple, "apple-macosx") || strings.Contains(t.Triple, "apple-ios")
 	extra := windowsLinkFlags(t)
-	if host {
-		linkOut := out
-		linkDir := ""
-		if runtime.GOOS == "darwin" {
-			// Apple ld64 hashes the output leaf filename into LC_UUID and uses
-			// it as the ad-hoc code-signing identifier. Link to a stable leaf
-			// in a temporary sibling directory, pin the signing identifier with
-			// -install_name, then rename into place. -no_uuid is not an option:
-			// modern dyld refuses binaries without LC_UUID.
-			dir, err := os.MkdirTemp(filepath.Dir(out), ".jc-link-")
-			if err != nil {
+	// Apple ld64/lld embeds the output leaf name in the ad-hoc code signature
+	// identifier (and hashes that identifier into the signature). Link to a
+	// stable leaf name in a temporary sibling directory, then rename into place
+	// so output path and filename do not affect reproducibility.
+	linkOut := out
+	linkDir := ""
+	if apple {
+		dir, err := os.MkdirTemp(filepath.Dir(out), ".jc-link-")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "jc: %v\n", err)
+			os.Exit(1)
+		}
+		linkDir = dir
+		defer os.RemoveAll(linkDir)
+		linkOut = filepath.Join(linkDir, "jc")
+	}
+	finish := func() {
+		if linkDir != "" {
+			if err := os.Rename(linkOut, out); err != nil {
 				fmt.Fprintf(os.Stderr, "jc: %v\n", err)
 				os.Exit(1)
 			}
-			linkDir = dir
-			defer os.RemoveAll(linkDir)
-			linkOut = filepath.Join(linkDir, "jc")
 		}
+	}
+	if host {
 		var args []string
 		if profileRuntime {
 			args = append(args, "-fprofile-instr-generate")
 		}
 		args = append(args, objs...)
 		args = append(args, "-o", linkOut)
+		args = append(args, sysrootFlag(o)...)
 		if runtime.GOOS == "linux" {
-			args = append(args, "-no-pie", "-rdynamic")
+			args = append(args, "-no-pie")
+			if !o.static {
+				args = append(args, "-rdynamic")
+			}
 		}
 		if runtime.GOOS == "darwin" {
 			args = append(args, "-Wl,-install_name,jc")
 		}
-		if _, lib := gcPrefix(); lib != "" {
-			args = append(args, "-L"+lib, "-lgc")
-			if lib != "/usr/lib" && lib != "/usr/local/lib" {
-				args = append(args, "-Wl,-rpath,"+lib)
+		if o.static {
+			args = append(args, "-static")
+		}
+		if compileGC(o, t) {
+			if _, lib := gcPrefix(); lib != "" {
+				args = append(args, "-L"+lib, "-lgc")
+				if lib != "/usr/lib" && lib != "/usr/local/lib" {
+					args = append(args, "-Wl,-rpath,"+lib)
+				}
 			}
 		}
 		args = append(args, extra...)
@@ -1426,31 +1696,36 @@ func link(o *options, t target, objs []string, out string, profileRuntime bool) 
 			args = append(args, "-ldl")
 		}
 		runCmd(o, "clang", args...)
-		if linkDir != "" {
-			if err := os.Rename(linkOut, out); err != nil {
-				fmt.Fprintf(os.Stderr, "jc: %v\n", err)
-				os.Exit(1)
-			}
-		}
+		finish()
 		return
 	}
 	args := []string{"cc", "-target", t.Zig}
 	if profileRuntime {
 		args = append(args, "-fprofile-instr-generate")
 	}
+	args = append(args, sysrootFlag(o)...)
+	if o.static {
+		args = append(args, "-static")
+	}
 	args = append(args, objs...)
-	args = append(args, "-o", out)
+	args = append(args, "-o", linkOut)
 	args = append(args, extra...)
 	runCmd(o, "zig", args...)
+	finish()
 }
 
 // targetLLCFlags adds backend flags some targets need to match the system ABI.
 func targetLLCFlags(t target) []string {
+	var flags []string
 	if strings.HasPrefix(t.Triple, "riscv64") {
 		// llc defaults RISC-V to the soft-float ABI; zig's sysroot is lp64d.
-		return []string{"-mattr=+m,+a,+f,+d,+c", "-target-abi=lp64d"}
+		flags = append(flags, "-mattr=+m,+a,+f,+d,+c", "-target-abi=lp64d")
 	}
-	return nil
+	if t.Platform == "android" || t.Platform == "ios" {
+		// Android and iOS executables are position independent.
+		flags = append(flags, "-relocation-model=pic")
+	}
+	return flags
 }
 
 // windowsLinkFlags links the Winsock library for windows targets.

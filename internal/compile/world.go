@@ -139,6 +139,9 @@ type World struct {
 	Traces bool
 	// Target is the LLVM target triple; empty means host.
 	Target string
+	// TargetRestrictions holds platform restriction tokens from the target
+	// table (for example "no-process-spawn" on iOS).
+	TargetRestrictions []string
 	// subclasses marks every class that has a compiled subclass, used to
 	// devirtualize calls on classes that cannot be extended in this world.
 	subclasses map[string]bool
