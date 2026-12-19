@@ -2581,6 +2581,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/lang/reflect/Modifier", "isNative", "(I)Z", &Intrinsic{Sym: "jc_modifier_isNative", Ret: "i32", Params: []string{"i32"}})
 	add("java/lang/reflect/Modifier", "isInterface", "(I)Z", &Intrinsic{Sym: "jc_modifier_isInterface", Ret: "i32", Params: []string{"i32"}})
 	add("java/lang/reflect/Modifier", "isAbstract", "(I)Z", &Intrinsic{Sym: "jc_modifier_isAbstract", Ret: "i32", Params: []string{"i32"}})
+	add("java/lang/reflect/Modifier", "toString", "(I)Ljava/lang/String;", &Intrinsic{Sym: "jc_modifier_toString", Ret: "i64", Params: []string{"i32"}})
 	add("java/lang/reflect/AccessibleObject", "setAccessible", "(Z)V", &Intrinsic{Sym: "jc_reflect_setAccessible", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
 	add("java/lang/reflect/AccessibleObject", "setAccessible", "([Ljava/lang/reflect/AccessibleObject;Z)V", &Intrinsic{Sym: "jc_reflect_setAccessible_array", Ret: "void", Params: []string{"i64", "i32"}, Requires: reflReq})
 	// Runtime annotations (Class, Method, Constructor and Field).

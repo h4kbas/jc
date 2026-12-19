@@ -3219,6 +3219,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_modifier_isNative", "i32", []string{"i32"}},
 		{"jc_modifier_isInterface", "i32", []string{"i32"}},
 		{"jc_modifier_isAbstract", "i32", []string{"i32"}},
+		{"jc_modifier_toString", "i64", []string{"i32"}},
 		{"jc_reflect_member_name", "i64", []string{"i64"}},
 		{"jc_reflect_member_modifiers", "i32", []string{"i64"}},
 		{"jc_reflect_member_type", "i64", []string{"i64"}},
