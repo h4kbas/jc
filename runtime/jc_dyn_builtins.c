@@ -447,6 +447,7 @@ extern int64_t jc_collections_empty_set(void);
 extern void jc_collections_fill(int64_t, int64_t);
 extern int32_t jc_collections_frequency(int64_t, int64_t);
 extern int64_t jc_collections_list_enum(int64_t);
+extern int64_t jc_collections_enumeration(int64_t);
 extern int64_t jc_collections_max(int64_t);
 extern int64_t jc_collections_max_cmp(int64_t, int64_t);
 extern int64_t jc_collections_min(int64_t);
@@ -13712,6 +13713,10 @@ static int64_t w2770(JcDynBuiltinCall *c) {
   return 0;
 }
 
+static int64_t w2779(JcDynBuiltinCall *c) {
+  (void)c;
+  return (int64_t)(((int64_t (*)(int64_t))jc_collections_enumeration)((int64_t)(c->args[0])));
+}
 static int64_t w2760(JcDynBuiltinCall *c) {
   (void)c;
   return (int64_t)(int32_t)(((int32_t (*)(int64_t))jc_class_isHidden)((int64_t)(c->args[0])));
@@ -15980,6 +15985,7 @@ static const JcDynBuiltinEntry jc_dyn_builtins[] = {
   {"java/util/Collections", "emptyList", "()Ljava/util/List;", w2220, w2220},
   {"java/util/Collections", "emptyMap", "()Ljava/util/Map;", w2221, w2221},
   {"java/util/Collections", "emptySet", "()Ljava/util/Set;", w2222, w2222},
+  {"java/util/Collections", "enumeration", "(Ljava/util/Collection;)Ljava/util/Enumeration;", w2779, w2779},
   {"java/util/Collections", "fill", "(Ljava/util/List;Ljava/lang/Object;)V", w2223, w2223},
   {"java/util/Collections", "frequency", "(Ljava/util/Collection;Ljava/lang/Object;)I", w2224, w2224},
   {"java/util/Collections", "list", "(Ljava/util/Enumeration;)Ljava/util/ArrayList;", w2225, w2225},

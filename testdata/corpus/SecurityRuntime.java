@@ -47,11 +47,7 @@ public class SecurityRuntime {
             return false;
         }
         public Enumeration<Permission> elements() {
-            return new Enumeration<Permission>() {
-                int i = 0;
-                public boolean hasMoreElements() { return i < items.size(); }
-                public Permission nextElement() { return items.get(i++); }
-            };
+            return Collections.enumeration(items);
         }
     }
 

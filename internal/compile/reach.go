@@ -87,6 +87,16 @@ func (w *World) Reachable(entry *MethodInfo) error {
 			addImpls("nextElement", "()Ljava/lang/Object;")
 			w.mustClass("java/util/Enumeration")
 		}
+		if sym == "jc_collections_enumeration" {
+			addImpls("iterator", "()Ljava/util/Iterator;")
+			addImpls("hasNext", "()Z")
+			addImpls("next", "()Ljava/lang/Object;")
+			w.mustClass("java/util/Collection")
+			w.mustClass("java/lang/Iterable")
+			w.mustClass("java/util/Iterator")
+			w.mustClass("java/util/Enumeration")
+			w.mustClass("jc/CollectionEnum")
+		}
 		isStreamSym := strings.HasPrefix(sym, "jc_stream") || strings.HasPrefix(sym, "jc_intstream") ||
 			strings.HasPrefix(sym, "jc_longstream") || strings.HasPrefix(sym, "jc_doublestream") ||
 			strings.HasPrefix(sym, "jc_collector") || strings.HasPrefix(sym, "jc_spliterator") ||

@@ -5179,6 +5179,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_log_dispatch_getTail", "i64", []string{"i64", "i64"}},
 		{"jc_log_dispatch_formatMessage", "i64", []string{"i64", "i64"}},
 		{"jc_collections_list_enum", "i64", []string{"i64"}},
+		{"jc_collections_enumeration", "i64", []string{"i64"}},
 		{"jc_xml_ref", "i64", []string{"i64", "i64", "i64", "i64", "i64", "i64", "i64", "i32"}},
 		{"jc_xml_int", "i32", []string{"i64", "i64", "i64", "i64", "i64", "i64", "i64", "i32"}},
 		{"jc_xml_sref", "i64", []string{"i64", "i64", "i64", "i64", "i64", "i64", "i32"}},

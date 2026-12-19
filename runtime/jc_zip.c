@@ -2557,7 +2557,8 @@ int64_t jc_zipfile_entries(int64_t o) {
 static void *enum_custom_method(int64_t o, const char *name) {
   if (o == 0) return NULL;
   jc_class *k = jc_class_of(o);
-  if (k == NULL || k->name == NULL || strcmp(k->name, "jc/EntryEnum") == 0) return NULL;
+  if (k == NULL || k->name == NULL || strcmp(k->name, "jc/EntryEnum") == 0 ||
+      strcmp(k->name, "jc/CollectionEnum") == 0) return NULL;
   jc_class *iface = jc_class_for_name("java/util/Enumeration");
   void *fn = iface != NULL ? jc_itab_lookup_opt(k, iface, name,
       strcmp(name, "hasMoreElements") == 0 ? "()Z" : "()Ljava/lang/Object;") : NULL;
@@ -2566,8 +2567,76 @@ static void *enum_custom_method(int64_t o, const char *name) {
   return fn;
 }
 
+static void *collection_enum_iter_method(int64_t it, const char *name, const char *desc) {
+  if (it == 0) return NULL;
+  jc_class *k = jc_class_of(it);
+  if (k == NULL) return NULL;
+  void *fn = jc_reflect_method_fn(k, name, desc);
+  if (fn != NULL) return fn;
+  jc_class *iface = jc_class_for_name("java/util/Iterator");
+  return iface != NULL ? jc_itab_lookup_opt(k, iface, name, desc) : NULL;
+}
+
+static int32_t collection_enum_iter_has_next(int64_t it) {
+  if (it == 0) jc_throw_null();
+  void *fn = collection_enum_iter_method(it, "hasNext", "()Z");
+  if (fn != NULL) {
+    int64_t args[1] = {it}, res = 0, exc = 0;
+    if (jc_java_call_caught(fn, 1, args, 1, &res, &exc) != 0) {
+      if (exc != 0) jc_throw(exc);
+      return 0;
+    }
+    return res != 0;
+  }
+  return jc_iter_hasNext(it);
+}
+
+static int64_t collection_enum_iter_next(int64_t it) {
+  if (it == 0) jc_throw_null();
+  void *fn = collection_enum_iter_method(it, "next", "()Ljava/lang/Object;");
+  if (fn != NULL) {
+    int64_t args[1] = {it}, res = 0, exc = 0;
+    if (jc_java_call_caught(fn, 1, args, 1, &res, &exc) != 0) {
+      if (exc != 0) jc_throw(exc);
+      return 0;
+    }
+    return res;
+  }
+  return jc_iter_next(it);
+}
+
+int64_t jc_collections_enumeration(int64_t coll) {
+  if (coll == 0) jc_throw_null();
+  jc_class *k = jc_class_of(coll);
+  void *fn = k != NULL ? jc_reflect_method_fn(k, "iterator", "()Ljava/util/Iterator;") : NULL;
+  if (fn == NULL && k != NULL) {
+    jc_class *iface = jc_class_for_name("java/lang/Iterable");
+    if (iface != NULL) fn = jc_itab_lookup_opt(k, iface, "iterator", "()Ljava/util/Iterator;");
+  }
+  int64_t it = 0;
+  if (fn != NULL) {
+    int64_t args[1] = {coll}, res = 0, exc = 0;
+    if (jc_java_call_caught(fn, 1, args, 1, &res, &exc) != 0) {
+      if (exc != 0) jc_throw(exc);
+      jc_throw_null();
+    }
+    it = res;
+  } else {
+    it = jc_coll_iterator(coll);
+  }
+  if (it == 0) jc_throw_null();
+  jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("jc/CollectionEnum"));
+  *(int64_t *)((char *)o + 8) = it;
+  return (int64_t)(intptr_t)o;
+}
+
 int32_t jc_enum_hasMore(int64_t o) {
   if (o == 0) jc_throw_null();
+  jc_class *k = jc_class_of(o);
+  if (k != NULL && k->name != NULL && strcmp(k->name, "jc/CollectionEnum") == 0) {
+    int64_t it = *(int64_t *)((char *)(intptr_t)o + 8);
+    return collection_enum_iter_has_next(it);
+  }
   void *fn = enum_custom_method(o, "hasMoreElements");
   if (fn != NULL) {
     int64_t args[1] = {o}, res = 0, exc = 0;
@@ -2584,6 +2653,11 @@ int32_t jc_enum_hasMore(int64_t o) {
 
 int64_t jc_enum_next(int64_t o) {
   if (o == 0) jc_throw_null();
+  jc_class *k = jc_class_of(o);
+  if (k != NULL && k->name != NULL && strcmp(k->name, "jc/CollectionEnum") == 0) {
+    int64_t it = *(int64_t *)((char *)(intptr_t)o + 8);
+    return collection_enum_iter_next(it);
+  }
   void *fn = enum_custom_method(o, "nextElement");
   if (fn != NULL) {
     int64_t args[1] = {o}, res = 0, exc = 0;

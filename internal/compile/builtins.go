@@ -189,6 +189,7 @@ func init() {
 		"java/util/jar/Attributes":                {Name: "java/util/jar/Attributes", Super: "java/lang/Object", Size: 16},
 		"java/util/jar/Attributes$Name":           {Name: "java/util/jar/Attributes$Name", Super: "java/lang/Object", Size: 16},
 		"jc/EntryEnum":                            {Name: "jc/EntryEnum", Super: "java/lang/Object", Size: 24},
+		"jc/CollectionEnum":                       {Name: "jc/CollectionEnum", Super: "java/lang/Object", Size: 16},
 		"java/util/zip/Deflater":                  {Name: "java/util/zip/Deflater", Super: "java/lang/Object", Size: 16},
 		"java/util/zip/Inflater":                  {Name: "java/util/zip/Inflater", Super: "java/lang/Object", Size: 16},
 		"java/util/zip/InflaterInputStream":       {Name: "java/util/zip/InflaterInputStream", Super: "java/io/InputStream", Size: 16},
@@ -9217,6 +9218,10 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/util/Collections", "list", "(Ljava/util/Enumeration;)Ljava/util/ArrayList;",
 		&Intrinsic{Sym: "jc_collections_list_enum", Ret: "i64", Params: []string{"i64"},
 			Requires: []string{"java/util/ArrayList", "jc/EntryEnum", "java/util/Enumeration"}})
+	add("java/util/Collections", "enumeration", "(Ljava/util/Collection;)Ljava/util/Enumeration;",
+		&Intrinsic{Sym: "jc_collections_enumeration", Ret: "i64", Params: []string{"i64"},
+			Requires: []string{"java/util/Collection", "java/lang/Iterable", "java/util/Iterator",
+				"java/util/Enumeration", "jc/CollectionEnum"}})
 
 	// java.text.Normalizer and java.text.Normalizer.Form
 	normReq := []string{"java/text/Normalizer", "java/text/Normalizer$Form"}

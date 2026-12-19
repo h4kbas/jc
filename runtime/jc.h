@@ -5350,6 +5350,7 @@ int64_t jc_log_dispatch_getTail(int64_t, int64_t);
 int64_t jc_log_dispatch_formatMessage(int64_t, int64_t);
 int32_t jc_caller_frame(int64_t *cls_out, int64_t *method_out);
 int64_t jc_collections_list_enum(int64_t en);
+int64_t jc_collections_enumeration(int64_t coll);
 
 /* java.text formatting runtime */
 void jc_parsepos_init(int64_t, int32_t);
