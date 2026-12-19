@@ -67,6 +67,11 @@ func TestJDKModuleMap(t *testing.T) {
 		"javax/management/MBeanServer":                              "java.management",
 		"javax/management/remote/rmi/RMIConnector":                  "java.management.rmi",
 		"jdk/dynalink/DynamicLinker":                                "jdk.dynalink",
+		"apple/laf/AquaLookAndFeel":                                 "java.desktop",
+		"apple/security/AppleProvider":                              "java.base",
+		"sun/java2d/metal/MTLSurfaceData":                           "java.desktop",
+		"sun/lwawt/macosx/CPlatformWindow":                          "java.desktop",
+		"jdk/internal/org/jline/terminal/impl/jna/osx/OSXTerminal":  "jdk.internal.le",
 	}
 	for in, want := range cases {
 		if got := jdkModuleForPackage(in); got != want {

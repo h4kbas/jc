@@ -75,8 +75,16 @@ var jdkModuleNames = []string{
 }
 
 // jdkPackageModules maps every JDK 21 package (internal slash form) to
-// its defining module. Generated from `java --describe-module` for JDK 21.
+// its defining module. Generated from `java --describe-module` for JDK 21,
+// plus packages that only appear in macOS JDK 21 jmods.
 var jdkPackageModules = map[string]string{
+	"apple/laf":               "java.desktop",
+	"apple/security":          "java.base",
+	"com/apple/eawt":          "java.desktop",
+	"com/apple/eawt/event":    "java.desktop",
+	"com/apple/eio":           "java.desktop",
+	"com/apple/laf":           "java.desktop",
+	"com/apple/laf/resources": "java.desktop",
 	"com/sun/accessibility/internal/resources": "java.desktop",
 	"com/sun/beans":                                                             "java.desktop",
 	"com/sun/beans/decoder":                                                     "java.desktop",
@@ -552,6 +560,7 @@ var jdkPackageModules = map[string]string{
 	"jdk/internal/org/jline/terminal/impl/exec":                                 "jdk.internal.le",
 	"jdk/internal/org/jline/terminal/impl/jna":                                  "jdk.internal.le",
 	"jdk/internal/org/jline/terminal/impl/jna/linux":                            "jdk.internal.le",
+	"jdk/internal/org/jline/terminal/impl/jna/osx":                              "jdk.internal.le",
 	"jdk/internal/org/jline/terminal/spi":                                       "jdk.internal.le",
 	"jdk/internal/org/jline/utils":                                              "jdk.internal.le",
 	"jdk/internal/org/objectweb/asm":                                            "java.base",
@@ -709,6 +718,7 @@ var jdkPackageModules = map[string]string{
 	"sun/java2d/loops":                                                          "java.desktop",
 	"sun/java2d/marlin":                                                         "java.desktop",
 	"sun/java2d/marlin/stats":                                                   "java.desktop",
+	"sun/java2d/metal":                                                          "java.desktop",
 	"sun/java2d/opengl":                                                         "java.desktop",
 	"sun/java2d/pipe":                                                           "java.desktop",
 	"sun/java2d/pipe/hw":                                                        "java.desktop",
@@ -814,6 +824,8 @@ var jdkPackageModules = map[string]string{
 	"sun/jvmstat/perfdata/resources":                                            "jdk.internal.jvmstat",
 	"sun/launcher":                                                              "java.base",
 	"sun/launcher/resources":                                                    "java.base",
+	"sun/lwawt":                                                                 "java.desktop",
+	"sun/lwawt/macosx":                                                          "java.desktop",
 	"sun/management":                                                            "java.management",
 	"sun/management/counter":                                                    "java.management",
 	"sun/management/counter/perf":                                               "java.management",
