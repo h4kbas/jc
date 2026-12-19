@@ -231,6 +231,9 @@ static int32_t same_package_name(const char *a, const char *b) {
 
 static int32_t class_in_host_nest(jc_class *host, jc_class *k) {
   if (host == k) return 1;
+  if (host != NULL && k != NULL && host->name != NULL && k->nest_host != NULL &&
+      k->nest_host[0] != '\0' && strcmp(host->name, k->nest_host) == 0)
+    return 1;
   for (int32_t i = 0; i < host->nest_members_count; i++) {
     jc_class *m = (jc_class *)host->nest_members[i];
     if (m == k) return 1;
@@ -1028,6 +1031,11 @@ static int64_t str_new_c(const char *b) { return jc_string_from_utf8(b, (int32_t
 
 static int64_t class_simple_name(jc_class *k) {
   if (k == NULL) return str_new_c("");
+  const char *hd = jc_dynamic_hidden_display_name(k);
+  if (hd != NULL) {
+    const char *dot = strrchr(hd, '.');
+    return str_new_c(dot != NULL ? dot + 1 : hd);
+  }
   if (k->kind == JC_KIND_ARRAY) {
     if (k->component == NULL) return str_new_c("[]");
     int64_t base = class_simple_name(k->component);
@@ -1113,6 +1121,7 @@ enum {
   JC_BE_TIMEUNIT,
   JC_BE_LOCALE_CATEGORY,
   JC_BE_SER_STATUS,
+  JC_BE_LOOKUP_CLASS_OPTION,
 };
 
 static const char *const jc_be_retention_names[] = {"SOURCE", "CLASS", "RUNTIME"};
@@ -1163,6 +1172,7 @@ static const char *const jc_be_timeunit_names[] = {
 };
 static const char *const jc_be_locale_category_names[] = {"DISPLAY", "FORMAT"};
 static const char *const jc_be_ser_status_names[] = {"UNDECIDED", "ALLOWED", "REJECTED"};
+static const char *const jc_be_lookup_class_option_names[] = {"NESTMATE", "STRONG"};
 
 static const jc_builtin_enum_def jc_builtin_enums[] = {
   {"java/lang/annotation/RetentionPolicy", 3, jc_be_retention_names, JC_BE_ANNO0, 0},
@@ -1182,6 +1192,7 @@ static const jc_builtin_enum_def jc_builtin_enums[] = {
   {"java/util/concurrent/TimeUnit", 7, jc_be_timeunit_names, JC_BE_TIMEUNIT, 0},
   {"java/util/Locale$Category", 2, jc_be_locale_category_names, JC_BE_LOCALE_CATEGORY, 0},
   {"java/io/ObjectInputFilter$Status", 3, jc_be_ser_status_names, JC_BE_SER_STATUS, 0},
+  {"java/lang/invoke/MethodHandles$Lookup$ClassOption", 2, jc_be_lookup_class_option_names, JC_BE_LOOKUP_CLASS_OPTION, 0},
 };
 
 static const jc_builtin_enum_def *jc_builtin_enum_lookup(const char *name) {
@@ -1219,6 +1230,7 @@ int64_t jc_builtin_enum_constant(const char *name, int32_t index) {
     case JC_BE_TIMEUNIT: return jc_timeunit_of(index);
     case JC_BE_LOCALE_CATEGORY: return jc_locale_category(index);
     case JC_BE_SER_STATUS: return jc_ser_filter_status(index);
+    case JC_BE_LOOKUP_CLASS_OPTION: return jc_lookup_class_option(index);
   }
   return 0;
 }

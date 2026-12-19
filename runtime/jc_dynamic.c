@@ -23,6 +23,7 @@ typedef struct DynCp {
   int64_t i64;
   char *utf8;
   int32_t utf8len;
+  int32_t resolved;
   int64_t cache;
 } DynCp;
 
@@ -114,6 +115,10 @@ typedef struct JcDynClass {
   int32_t v_count;
   const char *source_file;
   int32_t is_interface;
+  int32_t is_hidden;
+  int32_t hidden_strong;
+  int64_t class_data;
+  const char *hidden_display;
   DynInnerEntry *inners;
   int32_t inner_count;
   uint16_t *nest_member_idxs;
@@ -153,6 +158,7 @@ typedef struct DynLambdaInstance {
 } DynLambdaInstance;
 
 static int64_t g_lambda_class_seq;
+static int64_t g_hidden_class_seq;
 
 static JcDynClass *g_dyn;
 static pthread_mutex_t g_dyn_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -227,6 +233,14 @@ static char *dyn_strdup(const char *s) {
   return dyn_strdup_n(s, (int32_t)strlen(s));
 }
 
+static char *dyn_dotted(const char *s) {
+  if (s == NULL) return dyn_strdup("");
+  size_t n = strlen(s);
+  char *out = (char *)GC_MALLOC(n + 1);
+  for (size_t i = 0; i <= n; i++) out[i] = s[i] == '/' ? '.' : s[i];
+  return out;
+}
+
 static int dyn_same_package(const char *a, const char *b) {
   if (a == NULL || b == NULL) return 0;
   const char *sa = strrchr(a, '/');
@@ -296,8 +310,8 @@ jc_class *jc_dynamic_class_for_name(const char *name) {
   pthread_mutex_lock(&g_dyn_mu);
   jc_class *found = NULL;
   for (JcDynClass *d = g_dyn; d != NULL; d = d->next) {
-    if (d->cls != NULL && d->cls->name != NULL && strcmp(d->cls->name, name) == 0 &&
-        dyn_loader_is_global(d->loader)) {
+    if (!d->is_hidden && d->cls != NULL && d->cls->name != NULL &&
+        strcmp(d->cls->name, name) == 0 && dyn_loader_is_global(d->loader)) {
       found = d->cls;
       break;
     }
@@ -310,6 +324,21 @@ const jc_reflect_class *jc_dynamic_reflect_meta(jc_class *k) {
   JcDynClass *info = dyn_info_for(k);
   if (info == NULL) return NULL;
   return &info->r_class;
+}
+
+int32_t jc_dynamic_is_hidden(const jc_class *k) {
+  JcDynClass *info = dyn_info_for((jc_class *)k);
+  return info != NULL && info->is_hidden != 0;
+}
+
+const char *jc_dynamic_hidden_display_name(const jc_class *k) {
+  JcDynClass *info = dyn_info_for((jc_class *)k);
+  return info != NULL && info->is_hidden ? info->hidden_display : NULL;
+}
+
+int64_t jc_dynamic_class_data(const jc_class *k) {
+  JcDynClass *info = dyn_info_for((jc_class *)k);
+  return info != NULL && info->is_hidden ? info->class_data : 0;
 }
 
 void jc_register_vtable_meta(const jc_vtable_meta *classes, int32_t count) {
@@ -793,6 +822,9 @@ static jc_class *dyn_resolve_class_loader(int64_t loader, const char *name) {
 }
 
 static jc_class *dyn_resolve_class_name(JcDynClass *dc, const char *name) {
+  if (dc != NULL && dc->is_hidden && dc->cls != NULL && dc->cls->name != NULL &&
+      strcmp(name, dc->cls->name) == 0)
+    return dc->cls;
   return dyn_resolve_class_loader(dc != NULL ? dc->loader : 0, name);
 }
 
@@ -924,8 +956,10 @@ static int64_t fnv_hash(const uint8_t *data, int32_t len) {
   return (int64_t)h;
 }
 
-jc_class *jc_dynamic_define_from_bytes(int64_t loader, int64_t name, int64_t bytes,
-                                       int32_t off, int32_t len) {
+static jc_class *dyn_define_from_bytes_opts(int64_t loader, int64_t name, int64_t bytes,
+                                            int32_t off, int32_t len, int32_t hidden,
+                                            int32_t nestmate, int32_t strong,
+                                            int64_t class_data, jc_class *lookup_cls) {
   if (bytes == 0) jc_throw_null();
   jc_array *arr = (jc_array *)(intptr_t)bytes;
   if (off < 0 || len < 0 || (int64_t)off + (int64_t)len > (int64_t)arr->length)
@@ -963,26 +997,29 @@ jc_class *jc_dynamic_define_from_bytes(int64_t loader, int64_t name, int64_t byt
       dyn_throw("java/lang/NoClassDefFoundError", msg);
     }
   }
-  /* Duplicate definition detection. */
-  if (loader != 0) {
-    jc_class *existing = jc_classloader_find_loaded_by_name(loader, actual);
-    if (existing != NULL) {
-      char msg[768];
-      snprintf(msg, sizeof msg, "attempted duplicate class definition for %s", actual);
-      dyn_throw("java/lang/LinkageError", msg);
+  /* Duplicate definition detection (hidden classes are never registered by
+     their binary name and may be defined repeatedly). */
+  if (!hidden) {
+    if (loader != 0) {
+      jc_class *existing = jc_classloader_find_loaded_by_name(loader, actual);
+      if (existing != NULL) {
+        char msg[768];
+        snprintf(msg, sizeof msg, "attempted duplicate class definition for %s", actual);
+        dyn_throw("java/lang/LinkageError", msg);
+      }
     }
-  }
-  pthread_mutex_lock(&g_dyn_mu);
-  for (JcDynClass *d = g_dyn; d != NULL; d = d->next) {
-    if (d->cls != NULL && d->cls->name != NULL && strcmp(d->cls->name, actual) == 0 &&
-        d->loader == loader) {
-      pthread_mutex_unlock(&g_dyn_mu);
-      char msg[768];
-      snprintf(msg, sizeof msg, "attempted duplicate class definition for %s", actual);
-      dyn_throw("java/lang/LinkageError", msg);
+    pthread_mutex_lock(&g_dyn_mu);
+    for (JcDynClass *d = g_dyn; d != NULL; d = d->next) {
+      if (!d->is_hidden && d->cls != NULL && d->cls->name != NULL &&
+          strcmp(d->cls->name, actual) == 0 && d->loader == loader) {
+        pthread_mutex_unlock(&g_dyn_mu);
+        char msg[768];
+        snprintf(msg, sizeof msg, "attempted duplicate class definition for %s", actual);
+        dyn_throw("java/lang/LinkageError", msg);
+      }
     }
+    pthread_mutex_unlock(&g_dyn_mu);
   }
-  pthread_mutex_unlock(&g_dyn_mu);
 
   jc_class *super = NULL;
   if (super_class != 0) {
@@ -1012,6 +1049,16 @@ jc_class *jc_dynamic_define_from_bytes(int64_t loader, int64_t name, int64_t byt
   k->size = size;
   dc->cls = k;
   dc->is_interface = (access & 0x0200) != 0;
+  if (hidden) {
+    dc->is_hidden = 1;
+    dc->hidden_strong = strong;
+    dc->class_data = class_data;
+    char *dotted = dyn_dotted(actual);
+    int64_t seq = __atomic_add_fetch(&g_hidden_class_seq, 1, __ATOMIC_RELAXED);
+    char hd[768];
+    snprintf(hd, sizeof hd, "%s/0x%016llx", dotted, (unsigned long long)seq);
+    dc->hidden_display = dyn_strdup(hd);
+  }
   if (dc->inner_count > 0) {
     for (int32_t i = 0; i < dc->inner_count; i++) {
       DynInnerEntry *ie = &dc->inners[i];
@@ -1030,6 +1077,12 @@ jc_class *jc_dynamic_define_from_bytes(int64_t loader, int64_t name, int64_t byt
   k->enclosing_method = dc->enclosing_method;
   k->enclosing_desc = dc->enclosing_desc;
   k->nest_host = dc->nest_host;
+  if (hidden && nestmate && lookup_cls != NULL) {
+    const char *host = (lookup_cls->nest_host != NULL && lookup_cls->nest_host[0] != '\0')
+                           ? lookup_cls->nest_host
+                           : lookup_cls->name;
+    if (host != NULL && host[0] != '\0') k->nest_host = dyn_strdup(host);
+  }
   jc_class_register_runtime(k, loader);
   jc_class_meta *kmeta = k->meta;
   if (kmeta != NULL) kmeta->dyn_info = dc;
@@ -1287,11 +1340,16 @@ jc_class *jc_dynamic_define_from_bytes(int64_t loader, int64_t name, int64_t byt
   }
   if (loader != 0) {
     jc_classloader_bind_dynamic(k, loader);
-    jc_classloader_record_dynamic(loader, k);
+    if (!hidden) jc_classloader_record_dynamic(loader, k);
   }
   (void)g_building_info;
   (void)dyn_find_info_global;
   return k;
+}
+
+jc_class *jc_dynamic_define_from_bytes(int64_t loader, int64_t name, int64_t bytes,
+                                       int32_t off, int32_t len) {
+  return dyn_define_from_bytes_opts(loader, name, bytes, off, len, 0, 0, 0, 0, NULL);
 }
 
 void jc_dynamic_before_init(jc_class *k) {
@@ -1527,6 +1585,195 @@ static void dyn_push_ret(int64_t *st, int32_t *sp, int32_t cap, char k, int64_t 
   } else {
     dyn_push0(st, sp, cap, v);
   }
+}
+
+static int64_t dyn_invoke_no_cp(jc_class *cur_cls, int32_t opcode,
+                                const char *owner, const char *name, const char *desc,
+                                int64_t *args, int32_t argc, int32_t *found_out);
+
+static jc_class *dyn_class_from_field_desc(JcDynClass *dc, const char *desc) {
+  if (desc == NULL || desc[0] == '\0') dyn_format_error("Empty type descriptor");
+  if (desc[0] == '[') return dyn_get_array_class(dc != NULL ? dc->loader : 0, desc);
+  if (desc[0] == 'L') {
+    const char *end = strchr(desc, ';');
+    if (end == NULL) dyn_format_error("Bad object descriptor");
+    char name[512];
+    size_t n = (size_t)(end - desc - 1);
+    if (n >= sizeof name) n = sizeof name - 1;
+    memcpy(name, desc + 1, n);
+    name[n] = '\0';
+    return dyn_resolve_class_name(dc, name);
+  }
+  switch (desc[0]) {
+    case 'Z': return jc_class_for_name("boolean");
+    case 'B': return jc_class_for_name("byte");
+    case 'C': return jc_class_for_name("char");
+    case 'S': return jc_class_for_name("short");
+    case 'I': return jc_class_for_name("int");
+    case 'J': return jc_class_for_name("long");
+    case 'F': return jc_class_for_name("float");
+    case 'D': return jc_class_for_name("double");
+    case 'V': return jc_class_for_name("void");
+  }
+  dyn_format_error("Bad field descriptor");
+  return NULL;
+}
+
+static int64_t dyn_bootstrap_arg(JcDynClass *dc, uint16_t idx);
+
+static void dyn_desc_last_param(const char *desc, const char **last, int32_t *count) {
+  *last = NULL;
+  *count = 0;
+  if (desc == NULL || desc[0] != '(') return;
+  const char *p = desc + 1;
+  while (*p != '\0' && *p != ')') {
+    *last = p;
+    if (*p == '[') {
+      while (*p == '[') p++;
+      if (*p == 'L') {
+        while (*p != '\0' && *p != ';') p++;
+        if (*p == ';') p++;
+      } else if (*p != '\0') {
+        p++;
+      }
+    } else if (*p == 'L') {
+      while (*p != '\0' && *p != ';') p++;
+      if (*p == ';') p++;
+    } else if (*p != '\0') {
+      p++;
+    }
+    (*count)++;
+  }
+}
+
+static int64_t dyn_resolve_condy(JcDynClass *dc, uint16_t idx) {
+  if (dc == NULL || idx == 0 || idx >= dc->cp_count || dc->cp[idx].tag != 17)
+    dyn_format_error("Bad dynamic constant index");
+  DynCp *e = &dc->cp[idx];
+  if (e->resolved) return e->cache;
+  uint16_t bsm_idx = e->a;
+  const char *sname = NULL, *sdesc = NULL;
+  name_and_type(dc, e->b, &sname, &sdesc);
+  if (bsm_idx >= dc->bsm_count) dyn_format_error("Bad bootstrap index");
+  DynBsm *bsm = &dc->bsms[bsm_idx];
+  if (bsm->handle == 0 || bsm->handle >= dc->cp_count || dc->cp[bsm->handle].tag != 15)
+    dyn_format_error("Bad bootstrap handle");
+  DynCp *mh = &dc->cp[bsm->handle];
+  if (mh->mhkind != 6)
+    dyn_throw("java/lang/ClassFormatError", "dynamic constant bootstrap is not static");
+  const char *bo = NULL, *bn = NULL, *bd = NULL;
+  cp_member(dc, mh->b, &bo, &bn, &bd);
+  char bk[64];
+  int32_t bnp = 0;
+  dyn_desc_params(bd, bk, 64, &bnp);
+  if (bnp < 3)
+    dyn_throw("java/lang/ClassFormatError", "condy bootstrap has fewer than three parameters");
+  const char *last_param = NULL;
+  int32_t bnp2 = 0;
+  dyn_desc_last_param(bd, &last_param, &bnp2);
+  int32_t varargs = last_param != NULL &&
+      strncmp(last_param, "[Ljava/lang/Object;", 19) == 0;
+  int32_t expected = bnp - 3;
+  if (varargs) {
+    if (bsm->argc < expected - 1) {
+      char msg[256];
+      snprintf(msg, sizeof msg, "condy bootstrap expects at least %d static arguments, got %u",
+               expected - 1, (unsigned)bsm->argc);
+      dyn_throw("java/lang/BootstrapMethodError", msg);
+    }
+  } else if (bsm->argc != expected) {
+    char msg[256];
+    snprintf(msg, sizeof msg, "condy bootstrap expects %d static arguments, got %u", expected, (unsigned)bsm->argc);
+    dyn_throw("java/lang/BootstrapMethodError", msg);
+  }
+  if (bnp > DYN_MAX_ARGS)
+    dyn_throw("java/lang/UnsupportedOperationException", "too many condy bootstrap arguments");
+  int64_t args[DYN_MAX_ARGS];
+  int32_t argc = 0;
+  args[argc++] = jc_mh_lookup_for_class(dc->cls);
+  args[argc++] = dyn_str(sname);
+  jc_class *site_cls = dyn_class_from_field_desc(dc, sdesc);
+  args[argc++] = (int64_t)(intptr_t)site_cls;
+  if (!varargs) {
+    for (uint16_t i = 0; i < bsm->argc; i++) args[argc++] = dyn_bootstrap_arg(dc, bsm->args[i]);
+  } else {
+    int32_t prefix = expected - 1;
+    for (int32_t i = 0; i < prefix; i++) args[argc++] = dyn_bootstrap_arg(dc, bsm->args[i]);
+    int32_t n = (int32_t)bsm->argc - prefix;
+    jc_class *arrk = jc_class_for_name("[Ljava/lang/Object;");
+    jc_array *va = (jc_array *)jc_newarray(arrk, n, 8);
+    for (int32_t i = 0; i < n; i++) {
+      uint16_t aidx = bsm->args[prefix + i];
+      int64_t v = dyn_bootstrap_arg(dc, aidx);
+      switch (dc->cp[aidx].tag) {
+        case 3: v = jc_box(jc_class_for_name("java/lang/Integer"), (int64_t)dc->cp[aidx].i32); break;
+        case 4: v = jc_box(jc_class_for_name("java/lang/Float"), (int64_t)(uint32_t)dc->cp[aidx].i32); break;
+        case 5: v = jc_box(jc_class_for_name("java/lang/Long"), dc->cp[aidx].i64); break;
+        case 6: v = jc_box(jc_class_for_name("java/lang/Double"), dc->cp[aidx].i64); break;
+        default: break;
+      }
+      *(int64_t *)(va->data + (size_t)i * 8) = v;
+    }
+    args[argc++] = (int64_t)(intptr_t)va;
+  }
+  int32_t found = 0;
+  int64_t res = dyn_invoke_no_cp(dc->cls, 0xb8, bo, bn, bd, args, argc, &found);
+  if (!found) dyn_throw("java/lang/BootstrapMethodError", "condy bootstrap not found");
+  const char *retdesc = strchr(bd, ')');
+  retdesc = retdesc != NULL ? retdesc + 1 : "V";
+  int32_t site_prim = sdesc[0] != 'L' && sdesc[0] != '[';
+  int32_t ret_prim = retdesc[0] != 'L' && retdesc[0] != '[' && retdesc[0] != 'V';
+  if (site_prim && !ret_prim) {
+    res = jc_mh_unbox_to_desc(res, dyn_str(sdesc));
+  } else if (!site_prim && ret_prim) {
+    /* Primitive bootstrap result assigned to a reference condy type: box it. */
+    jc_class *box = NULL;
+    switch (retdesc[0]) {
+      case 'Z': box = jc_class_for_name("java/lang/Boolean"); break;
+      case 'B': box = jc_class_for_name("java/lang/Byte"); break;
+      case 'C': box = jc_class_for_name("java/lang/Character"); break;
+      case 'S': box = jc_class_for_name("java/lang/Short"); break;
+      case 'I': box = jc_class_for_name("java/lang/Integer"); break;
+      case 'J': box = jc_class_for_name("java/lang/Long"); break;
+      case 'F': box = jc_class_for_name("java/lang/Float"); break;
+      case 'D': box = jc_class_for_name("java/lang/Double"); break;
+    }
+    if (box != NULL) res = jc_box(box, res);
+  } else if (!site_prim && retdesc[0] != '[' && site_cls != NULL && site_cls->name != NULL &&
+             strcmp(site_cls->name, "java/lang/Object") != 0 && res != 0) {
+    res = jc_checkcast(res, site_cls);
+  }
+  e->cache = res;
+  e->resolved = 1;
+  return res;
+}
+
+static int64_t dyn_bootstrap_arg(JcDynClass *dc, uint16_t idx) {
+  if (idx == 0 || idx >= dc->cp_count) dyn_format_error("Bad bootstrap argument index");
+  DynCp *e = &dc->cp[idx];
+  switch (e->tag) {
+    case 3: return (int64_t)e->i32;
+    case 4: return (int64_t)(uint32_t)e->i32;
+    case 5: case 6: return e->i64;
+    case 8: return dyn_str(cp_utf8(dc, e->a));
+    case 7: {
+      const char *cn = cp_utf8(dc, e->a);
+      return (int64_t)(intptr_t)dyn_resolve_class_name(dc, cn);
+    }
+    case 15: {
+      const char *ro = NULL, *rn = NULL, *rd = NULL;
+      cp_member(dc, e->b, &ro, &rn, &rd);
+      jc_class *rk = dyn_resolve_class_name(dc, ro);
+      return jc_mh_link_const(e->mhkind, (int64_t)(intptr_t)rk, dyn_str(rn), dyn_str(rd), dc->cls);
+    }
+    case 16: {
+      const char *md = cp_utf8(dc, e->a);
+      return jc_mt_from_desc(dyn_str(md), dc->loader);
+    }
+    case 17: return dyn_resolve_condy(dc, idx);
+  }
+  dyn_format_error("Unsupported dynamic constant bootstrap argument");
+  return 0;
 }
 
 
@@ -2184,6 +2431,13 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
                 e->cache = h;
               }
               dyn_push0(stack, &spv, stack_cap, e->cache);
+            } else if (e->tag == 17) {
+              int64_t v = dyn_resolve_condy(curinfo, idx);
+              const char *cn = NULL, *cd = NULL;
+              name_and_type(curinfo, e->b, &cn, &cd);
+              dyn_push0(stack, &spv, stack_cap, v);
+              if (cd != NULL && (cd[0] == 'J' || cd[0] == 'D'))
+                dyn_push0(stack, &spv, stack_cap, 0);
             } else {
               dyn_throw("java/lang/UnsupportedOperationException", "unsupported ldc constant");
             }
@@ -2542,6 +2796,16 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
             JcDynClass *curinfo = m->owner_info;
             const char *fo, *fn, *fd;
             cp_member(curinfo, idx, &fo, &fn, &fd);
+            if (op == 0xb2 && strcmp(fo, "java/lang/invoke/MethodHandles$Lookup$ClassOption") == 0) {
+              if (strcmp(fn, "NESTMATE") == 0) {
+                dyn_push0(stack, &spv, stack_cap, jc_lookup_class_option(0));
+                break;
+              }
+              if (strcmp(fn, "STRONG") == 0) {
+                dyn_push0(stack, &spv, stack_cap, jc_lookup_class_option(1));
+                break;
+              }
+            }
             jc_class *fcls = dyn_resolve_class_name(curinfo, fo);
             if ((op == 0xb2 || op == 0xb3) && strcmp(fo, "java/lang/System") == 0) {
               if (op == 0xb2) {
@@ -2945,6 +3209,13 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
                                               dyn_str(rn), dyn_str(rd), m->cls);
                 }
                 dyn_push0(stack, &spv, stack_cap, e->cache);
+              } else if (e->tag == 17) {
+                int64_t v = dyn_resolve_condy(curinfo, idx);
+                const char *cn = NULL, *cd = NULL;
+                name_and_type(curinfo, e->b, &cn, &cd);
+                dyn_push0(stack, &spv, stack_cap, v);
+                if (cd != NULL && (cd[0] == 'J' || cd[0] == 'D'))
+                  dyn_push0(stack, &spv, stack_cap, 0);
               } else {
                 dyn_throw("java/lang/UnsupportedOperationException", "unsupported ldc constant");
               }
@@ -3590,7 +3861,8 @@ static int64_t dyn_invoke_no_cp(jc_class *cur_cls, int32_t opcode,
   int32_t is_special = (opcode == 0xb7);
   int32_t is_iface = (opcode == 0xb9);
   int32_t is_virtual = (opcode == 0xb6 || is_iface);
-  jc_class *owner_cls = dyn_resolve_class_name(NULL, owner);
+  JcDynClass *curinfo = dyn_info_for(cur_cls);
+  jc_class *owner_cls = dyn_resolve_class_name(curinfo, owner);
   if (strcmp(name, "<init>") == 0) is_special = 1;
   if (is_static) {
     jc_ensure_class(owner_cls);
@@ -3866,6 +4138,117 @@ int64_t jc_mh_lookup_define_class(int64_t lookup, int64_t bytes) {
   if (k == NULL) return 0;
   jc_classloader_record_dynamic(loader, k);
   return (int64_t)(intptr_t)k;
+}
+
+
+static int64_t dyn_lookup_state_ptr(int64_t lookup) {
+  if (lookup == 0) jc_throw_null();
+  void *lk = *(void **)((char *)(intptr_t)lookup + 8);
+  if (lk == NULL) jc_throw_null();
+  return (int64_t)(intptr_t)lk;
+}
+
+static int32_t dyn_lookup_options(int64_t options, int32_t *nestmate, int32_t *strong) {
+  *nestmate = 0;
+  *strong = 0;
+  if (options == 0) return 1;
+  jc_array *a = (jc_array *)(intptr_t)options;
+  if (a->klass == NULL || strcmp(a->klass->name, "[Ljava/lang/invoke/MethodHandles$Lookup$ClassOption;") != 0)
+    dyn_throw("java/lang/IllegalArgumentException", "bad ClassOption array");
+  for (int32_t i = 0; i < a->length; i++) {
+    int64_t item = *(int64_t *)(a->data + (size_t)i * 8);
+    if (item == 0) jc_throw_null();
+    int32_t ord = jc_enum_ordinal(item);
+    if (ord == 0) *nestmate = 1;
+    else if (ord == 1) *strong = 1;
+    else dyn_throw("java/lang/IllegalArgumentException", "bad ClassOption");
+  }
+  return 1;
+}
+
+static int64_t dyn_define_hidden_common(int64_t lookup, int64_t bytes, int64_t class_data,
+                                        int32_t initialize, int64_t options) {
+  if (lookup == 0 || bytes == 0) jc_throw_null();
+  int64_t lkp = dyn_lookup_state_ptr(lookup);
+  jc_class *lookup_cls = *(jc_class **)(intptr_t)lkp;
+  int32_t modes = *(int32_t *)((char *)(intptr_t)lkp + 16);
+  if ((modes & 0x02) == 0)
+    dyn_throw("java/lang/IllegalAccessException", "lookup does not have private access");
+  if (lookup_cls == NULL) jc_throw_null();
+  int32_t nestmate = 0, strong = 0;
+  dyn_lookup_options(options, &nestmate, &strong);
+  jc_array *arr = (jc_array *)(intptr_t)bytes;
+  if (arr->length <= 0) dyn_format_error("Empty class file");
+  uint8_t *raw = (uint8_t *)GC_MALLOC((size_t)arr->length);
+  memcpy(raw, arr->data, (size_t)arr->length);
+  JcDynClass *preview = parse_class_bytes(raw, arr->length);
+  uint16_t this_class = (uint16_t)preview->cp[0].i32;
+  const char *actual = cp_class_name(preview, this_class);
+  if (!dyn_same_package(lookup_cls->name, actual)) {
+    char msg[768];
+    snprintf(msg, sizeof msg, "%s not in same package as lookup class", actual);
+    dyn_throw("java/lang/IllegalArgumentException", msg);
+    return 0;
+  }
+  int64_t loader = jc_class_get_classloader((int64_t)(intptr_t)lookup_cls);
+  jc_class *k = dyn_define_from_bytes_opts(loader, 0, bytes, 0, arr->length, 1,
+                                           nestmate, strong, class_data, lookup_cls);
+  if (k == NULL) return 0;
+  if (initialize) jc_ensure_class(k);
+  return jc_mh_lookup_for_class(k);
+}
+
+int64_t jc_mh_lookup_define_hidden_class(int64_t lookup, int64_t bytes, int32_t initialize, int64_t options) {
+  return dyn_define_hidden_common(lookup, bytes, 0, initialize, options);
+}
+
+int64_t jc_mh_lookup_define_hidden_class_with_data(int64_t lookup, int64_t bytes, int64_t class_data,
+                                                   int32_t initialize, int64_t options) {
+  return dyn_define_hidden_common(lookup, bytes, class_data, initialize, options);
+}
+
+static const char *const g_class_option_names[2] = {"NESTMATE", "STRONG"};
+static int64_t g_class_option_cache[2];
+
+int64_t jc_lookup_class_option(int32_t ordinal) {
+  if (ordinal < 0 || ordinal >= 2)
+    dyn_throw("java/lang/IllegalArgumentException", "bad ClassOption ordinal");
+  if (g_class_option_cache[ordinal] != 0) return g_class_option_cache[ordinal];
+  jc_class *k = jc_class_for_name("java/lang/invoke/MethodHandles$Lookup$ClassOption");
+  if (k == NULL) k = jc_class_for_name("java/lang/Object");
+  jc_object *o = (jc_object *)jc_alloc(k);
+  jc_enum_init((int64_t)(intptr_t)o, dyn_str(g_class_option_names[ordinal]), ordinal);
+  g_class_option_cache[ordinal] = (int64_t)(intptr_t)o;
+  return g_class_option_cache[ordinal];
+}
+
+int64_t jc_lookup_class_option_values(void) {
+  jc_class *arrk = jc_class_for_name("[Ljava/lang/invoke/MethodHandles$Lookup$ClassOption;");
+  if (arrk == NULL) arrk = jc_class_for_name("[Ljava/lang/Object;");
+  jc_array *a = (jc_array *)jc_newarray(arrk, 2, 8);
+  for (int32_t i = 0; i < 2; i++)
+    *(int64_t *)(a->data + (size_t)i * 8) = jc_lookup_class_option(i);
+  return (int64_t)(intptr_t)a;
+}
+
+int64_t jc_lookup_class_option_valueOf(int64_t name) {
+  if (name == 0) jc_throw_null();
+  char *want = (char *)GC_MALLOC((size_t)((jc_string *)(intptr_t)name)->length * 3 + 1);
+  jc_string *str = (jc_string *)(intptr_t)name;
+  size_t n = 0;
+  for (int32_t i = 0; i < str->length; i++) {
+    uint32_t c = str->chars[i];
+    if (c < 0x80) want[n++] = (char)c;
+    else if (c < 0x800) { want[n++] = (char)(0xC0 | (c >> 6)); want[n++] = (char)(0x80 | (c & 0x3F)); }
+    else { want[n++] = (char)(0xE0 | (c >> 12)); want[n++] = (char)(0x80 | ((c >> 6) & 0x3F)); want[n++] = (char)(0x80 | (c & 0x3F)); }
+  }
+  want[n] = '\0';
+  for (int32_t i = 0; i < 2; i++)
+    if (strcmp(want, g_class_option_names[i]) == 0) return jc_lookup_class_option(i);
+  char msg[128];
+  snprintf(msg, sizeof msg, "No enum constant %s", want);
+  dyn_throw("java/lang/IllegalArgumentException", msg);
+  return 0;
 }
 
 static void *dyn_iface_default_in(jc_class *iface, const char *name,

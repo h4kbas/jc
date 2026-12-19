@@ -6141,6 +6141,19 @@ void jc_dynamic_before_init(jc_class *k);
 jc_class *jc_dynamic_define_from_bytes(int64_t loader, int64_t name, int64_t bytes,
                                        int32_t off, int32_t len);
 int64_t jc_mh_lookup_define_class(int64_t lookup, int64_t bytes);
+int64_t jc_mh_lookup_define_hidden_class(int64_t lookup, int64_t bytes, int32_t initialize, int64_t options);
+int64_t jc_mh_lookup_define_hidden_class_with_data(int64_t lookup, int64_t bytes, int64_t class_data, int32_t initialize, int64_t options);
+int64_t jc_mh_lookup_for_class(jc_class *cls);
+int64_t jc_mh_class_data(int64_t lookup, int64_t name, int64_t type);
+int64_t jc_mh_class_data_at(int64_t lookup, int64_t name, int64_t type, int32_t index);
+int64_t jc_mh_unbox_to_desc(int64_t obj, int64_t desc);
+int32_t jc_dynamic_is_hidden(const jc_class *k);
+const char *jc_dynamic_hidden_display_name(const jc_class *k);
+int64_t jc_dynamic_class_data(const jc_class *k);
+int64_t jc_lookup_class_option(int32_t ordinal);
+int64_t jc_lookup_class_option_values(void);
+int64_t jc_lookup_class_option_valueOf(int64_t name);
+int32_t jc_class_isHidden(int64_t cls);
 int32_t jc_dyn_builtin_invoke(const char *owner, const char *name, const char *desc,
                               int32_t mode, JcDynBuiltinCall *c, int64_t *out);
 int64_t jc_dyn_trampoline_dispatch(int32_t slot, int64_t a0, int64_t a1, int64_t a2,

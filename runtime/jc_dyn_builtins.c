@@ -377,6 +377,7 @@ extern int32_t jc_class_isAnnotation(int64_t);
 extern int32_t jc_class_isAnnotationPresent(int64_t, int64_t);
 extern int32_t jc_class_isAnonymousClass(int64_t);
 extern int32_t jc_class_isArray(void *);
+extern int32_t jc_class_isHidden(int64_t);
 extern int32_t jc_class_isAssignableFrom(void *, void *);
 extern int32_t jc_class_isEnum(int64_t);
 extern int32_t jc_class_isInstance(void *, int64_t);
@@ -1049,6 +1050,12 @@ extern int64_t jc_mh_lookup_access_class(int64_t, int64_t);
 extern int64_t jc_mh_lookup_bind(int64_t, int64_t, int64_t, int64_t);
 extern int64_t jc_mh_lookup_class(int64_t);
 extern int64_t jc_mh_lookup_define_class(int64_t, int64_t);
+extern int64_t jc_mh_lookup_define_hidden_class(int64_t, int64_t, int32_t, int64_t);
+extern int64_t jc_mh_lookup_define_hidden_class_with_data(int64_t, int64_t, int64_t, int32_t, int64_t);
+extern int64_t jc_mh_class_data(int64_t, int64_t, int64_t);
+extern int64_t jc_mh_class_data_at(int64_t, int64_t, int64_t, int32_t);
+extern int64_t jc_lookup_class_option_values(void);
+extern int64_t jc_lookup_class_option_valueOf(int64_t);
 extern int64_t jc_mh_lookup_drop(int64_t, int32_t);
 extern int64_t jc_mh_lookup_ensure_initialized(int64_t, int64_t);
 extern int64_t jc_mh_lookup_find_class(int64_t, int64_t);
@@ -13655,22 +13662,51 @@ static int64_t w2759(JcDynBuiltinCall *c) {
   (void)c;
   return c->args[0];
 }
-static int64_t w2760(JcDynBuiltinCall *c) {
+static int64_t w2767(JcDynBuiltinCall *c) {
   (void)c;
   return (int64_t)(((int64_t (*)(void))jc_cleaner_create)());
 }
-static int64_t w2761(JcDynBuiltinCall *c) {
+static int64_t w2768(JcDynBuiltinCall *c) {
   (void)c;
   return (int64_t)(((int64_t (*)(int64_t))jc_cleaner_create_factory)((int64_t)(c->args[0])));
 }
-static int64_t w2762(JcDynBuiltinCall *c) {
+static int64_t w2769(JcDynBuiltinCall *c) {
   (void)c;
   return (int64_t)(((int64_t (*)(int64_t, int64_t, int64_t))jc_cleaner_register)((int64_t)(c->args[0]), (int64_t)(c->args[1]), (int64_t)(c->args[2])));
 }
-static int64_t w2763(JcDynBuiltinCall *c) {
+static int64_t w2770(JcDynBuiltinCall *c) {
   (void)c;
   ((void (*)(int64_t))jc_cleanable_clean)((int64_t)(c->args[0]));
   return 0;
+}
+
+static int64_t w2760(JcDynBuiltinCall *c) {
+  (void)c;
+  return (int64_t)(int32_t)(((int32_t (*)(int64_t))jc_class_isHidden)((int64_t)(c->args[0])));
+}
+static int64_t w2761(JcDynBuiltinCall *c) {
+  (void)c;
+  return (int64_t)(((int64_t (*)(int64_t, int64_t, int64_t))jc_mh_class_data)((int64_t)(c->args[0]), (int64_t)(c->args[1]), (int64_t)(c->args[2])));
+}
+static int64_t w2762(JcDynBuiltinCall *c) {
+  (void)c;
+  return (int64_t)(((int64_t (*)(int64_t, int64_t, int64_t, int32_t))jc_mh_class_data_at)((int64_t)(c->args[0]), (int64_t)(c->args[1]), (int64_t)(c->args[2]), (int32_t)(c->args[3])));
+}
+static int64_t w2763(JcDynBuiltinCall *c) {
+  (void)c;
+  return (int64_t)(((int64_t (*)(int64_t, int64_t, int32_t, int64_t))jc_mh_lookup_define_hidden_class)((int64_t)(c->args[0]), (int64_t)(c->args[1]), (int32_t)(c->args[2]), (int64_t)(c->args[3])));
+}
+static int64_t w2764(JcDynBuiltinCall *c) {
+  (void)c;
+  return (int64_t)(((int64_t (*)(int64_t, int64_t, int64_t, int32_t, int64_t))jc_mh_lookup_define_hidden_class_with_data)((int64_t)(c->args[0]), (int64_t)(c->args[1]), (int64_t)(c->args[2]), (int32_t)(c->args[3]), (int64_t)(c->args[4])));
+}
+static int64_t w2765(JcDynBuiltinCall *c) {
+  (void)c;
+  return (int64_t)(((int64_t (*)(void))jc_lookup_class_option_values)());
+}
+static int64_t w2766(JcDynBuiltinCall *c) {
+  (void)c;
+  return (int64_t)(((int64_t (*)(int64_t))jc_lookup_class_option_valueOf)((int64_t)(c->args[0])));
 }
 
 typedef struct JcDynBuiltinEntry {
@@ -14411,6 +14447,7 @@ static const JcDynBuiltinEntry jc_dyn_builtins[] = {
   {"java/lang/Class", "isArray", "()Z", w728, w728},
   {"java/lang/Class", "isAssignableFrom", "(Ljava/lang/Class;)Z", w729, w729},
   {"java/lang/Class", "isEnum", "()Z", w730, w730},
+  {"java/lang/Class", "isHidden", "()Z", w2760, w2760},
   {"java/lang/Class", "isInstance", "(Ljava/lang/Object;)Z", w731, w731},
   {"java/lang/Class", "isInterface", "()Z", w732, w732},
   {"java/lang/Class", "isLocalClass", "()Z", w733, w733},
@@ -15082,6 +15119,8 @@ static const JcDynBuiltinEntry jc_dyn_builtins[] = {
   {"java/lang/invoke/MethodHandles", "arrayElementSetter", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", w1407, w1407},
   {"java/lang/invoke/MethodHandles", "arrayElementVarHandle", "(Ljava/lang/Class;)Ljava/lang/invoke/VarHandle;", w1408, w1408},
   {"java/lang/invoke/MethodHandles", "arrayLength", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", w1409, w1409},
+  {"java/lang/invoke/MethodHandles", "classData", "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/Object;", w2761, w2761},
+  {"java/lang/invoke/MethodHandles", "classDataAt", "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;I)Ljava/lang/Object;", w2762, w2762},
   {"java/lang/invoke/MethodHandles", "collectArguments", "(Ljava/lang/invoke/MethodHandle;ILjava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", w1410, w1410},
   {"java/lang/invoke/MethodHandles", "constant", "(Ljava/lang/Class;Ljava/lang/Object;)Ljava/lang/invoke/MethodHandle;", w1411, w1411},
   {"java/lang/invoke/MethodHandles", "dropArguments", "(Ljava/lang/invoke/MethodHandle;ILjava/util/List;)Ljava/lang/invoke/MethodHandle;", w1412, w1412},
@@ -15105,6 +15144,8 @@ static const JcDynBuiltinEntry jc_dyn_builtins[] = {
   {"java/lang/invoke/MethodHandles$Lookup", "accessClass", "(Ljava/lang/Class;)Ljava/lang/Class;", w1430, w1430},
   {"java/lang/invoke/MethodHandles$Lookup", "bind", "(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", w1431, w1431},
   {"java/lang/invoke/MethodHandles$Lookup", "defineClass", "([B)Ljava/lang/Class;", w1432, w1432},
+  {"java/lang/invoke/MethodHandles$Lookup", "defineHiddenClass", "([BZ[Ljava/lang/invoke/MethodHandles$Lookup$ClassOption;)Ljava/lang/invoke/MethodHandles$Lookup;", w2763, w2763},
+  {"java/lang/invoke/MethodHandles$Lookup", "defineHiddenClassWithClassData", "([BLjava/lang/Object;Z[Ljava/lang/invoke/MethodHandles$Lookup$ClassOption;)Ljava/lang/invoke/MethodHandles$Lookup;", w2764, w2764},
   {"java/lang/invoke/MethodHandles$Lookup", "dropLookupMode", "(I)Ljava/lang/invoke/MethodHandles$Lookup;", w1433, w1433},
   {"java/lang/invoke/MethodHandles$Lookup", "ensureInitialized", "(Ljava/lang/Class;)Ljava/lang/Class;", w1434, w1434},
   {"java/lang/invoke/MethodHandles$Lookup", "findClass", "(Ljava/lang/String;)Ljava/lang/Class;", w1435, w1435},
@@ -15125,6 +15166,8 @@ static const JcDynBuiltinEntry jc_dyn_builtins[] = {
   {"java/lang/invoke/MethodHandles$Lookup", "lookupModes", "()I", w1450, w1450},
   {"java/lang/invoke/MethodHandles$Lookup", "previousLookupClass", "()Ljava/lang/Class;", w1451, w1451},
   {"java/lang/invoke/MethodHandles$Lookup", "toString", "()Ljava/lang/String;", w1452, w1452},
+  {"java/lang/invoke/MethodHandles$Lookup$ClassOption", "valueOf", "(Ljava/lang/String;)Ljava/lang/invoke/MethodHandles$Lookup$ClassOption;", w2766, w2766},
+  {"java/lang/invoke/MethodHandles$Lookup$ClassOption", "values", "()[Ljava/lang/invoke/MethodHandles$Lookup$ClassOption;", w2765, w2765},
   {"java/lang/invoke/MethodType", "appendParameterTypes", "(Ljava/util/List;)Ljava/lang/invoke/MethodType;", w1453, w1453},
   {"java/lang/invoke/MethodType", "appendParameterTypes", "([Ljava/lang/Class;)Ljava/lang/invoke/MethodType;", w1454, w1454},
   {"java/lang/invoke/MethodType", "changeParameterType", "(ILjava/lang/Class;)Ljava/lang/invoke/MethodType;", w1455, w1455},
@@ -15359,10 +15402,10 @@ static const JcDynBuiltinEntry jc_dyn_builtins[] = {
   {"java/lang/module/ResolvedModule", "name", "()Ljava/lang/String;", w1684, w1684},
   {"java/lang/module/ResolvedModule", "reference", "()Ljava/lang/module/ModuleReference;", w1685, w1685},
   {"java/lang/module/ResolvedModule", "toString", "()Ljava/lang/String;", w1686, w1686},
-  {"java/lang/ref/Cleaner", "create", "()Ljava/lang/ref/Cleaner;", w2760, w2760},
-  {"java/lang/ref/Cleaner", "create", "(Ljava/util/concurrent/ThreadFactory;)Ljava/lang/ref/Cleaner;", w2761, w2761},
-  {"java/lang/ref/Cleaner", "register", "(Ljava/lang/Object;Ljava/lang/Runnable;)Ljava/lang/ref/Cleaner$Cleanable;", w2762, w2762},
-  {"java/lang/ref/Cleaner$Cleanable", "clean", "()V", w2763, w2763},
+  {"java/lang/ref/Cleaner", "create", "()Ljava/lang/ref/Cleaner;", w2767, w2767},
+  {"java/lang/ref/Cleaner", "create", "(Ljava/util/concurrent/ThreadFactory;)Ljava/lang/ref/Cleaner;", w2768, w2768},
+  {"java/lang/ref/Cleaner", "register", "(Ljava/lang/Object;Ljava/lang/Runnable;)Ljava/lang/ref/Cleaner$Cleanable;", w2769, w2769},
+  {"java/lang/ref/Cleaner$Cleanable", "clean", "()V", w2770, w2770},
   {"java/lang/ref/PhantomReference", "<init>", "(Ljava/lang/Object;Ljava/lang/ref/ReferenceQueue;)V", w1687, w1687},
   {"java/lang/ref/Reference", "clear", "()V", w1688, w1688},
   {"java/lang/ref/Reference", "enqueue", "()Z", w1689, w1689},

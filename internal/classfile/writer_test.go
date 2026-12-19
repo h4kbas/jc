@@ -69,3 +69,26 @@ func TestClassWriterBuildsConstantPoolCodeAndStackMap(t *testing.T) {
 		t.Fatalf("unexpected decoded code: %+v", ins)
 	}
 }
+
+func TestClassWriterSerialisesBootstrapMethodsAfterConstantPool(t *testing.T) {
+	w := NewClassWriter(61, AccPublic|AccSuper, "demo/Condy", "java/lang/Object")
+	bsm := w.MethodHandle(6, w.Methodref("demo/Condy", "bsm", "()I"))
+	idx := w.BootstrapMethod(bsm, w.Integer(7))
+	_ = w.Dynamic(idx, "value", "I")
+	code := NewCode(1, 1)
+	code.U2(0x13, idx)
+	code.Op(0xac)
+	bsmCode := NewCode(1, 0)
+	bsmCode.Op(0x03) // iconst_0
+	bsmCode.Op(0xac) // ireturn
+	w.AddMethod(AccPublic|AccStatic, "bsm", "()I", bsmCode)
+	w.AddMethod(AccPublic|AccStatic, "main", "()I", code)
+
+	cf, err := Parse(w.Bytes())
+	if err != nil {
+		t.Fatalf("written class did not parse: %v", err)
+	}
+	if len(cf.BootstrapMethods) != 1 || cf.BootstrapMethods[0].MethodHandle != bsm {
+		t.Fatalf("bootstrap methods = %+v", cf.BootstrapMethods)
+	}
+}

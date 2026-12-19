@@ -319,8 +319,20 @@ func (w *World) scanUnsupportedDependencies() []Dependency {
 					case classfile.TagClass:
 						checkClass(ci.CF.Pool.ClassName(in.Idx), usedBy, "JDK class is not supported")
 					case classfile.TagDynamic:
-						if _, err := w.planConstantBootstrap(ci.CF, in.Idx); err != nil {
-							add("bootstrap", "ConstantBootstraps", usedBy, err.Error())
+						bsmIdx, _, _ := ci.CF.Pool.Dynamic(in.Idx)
+						bsm := ci.CF.Bootstrap(bsmIdx)
+						owner := ""
+						if bsm != nil {
+							_, owner, _, _ = ci.CF.Pool.MethodHandle(bsm.MethodHandle)
+						}
+						if owner == "java/lang/invoke/ConstantBootstraps" {
+							if _, err := w.planConstantBootstrap(ci.CF, in.Idx); err != nil {
+								add("bootstrap", "ConstantBootstraps", usedBy, err.Error())
+							}
+						} else if site, err := parseGenericCondySite(ci.CF, in.Idx); err != nil {
+							add("bootstrap", "dynamic", usedBy, err.Error())
+						} else if _, err := w.lookupGenericCondyBootstrap(site); err != nil {
+							add("bootstrap", site.Owner+"."+site.BsmName, usedBy, err.Error())
 						}
 					}
 				case classfile.OpInvokedynamic:

@@ -174,6 +174,8 @@ type World struct {
 	// indyGlobals tracks the per-call-site linkage slots emitted for generic
 	// invokedynamic bootstrap methods.
 	indyGlobals map[string]bool
+	// condyGlobals tracks cached values for generic CONSTANT_Dynamic entries.
+	condyGlobals map[string]bool
 	// Tolerant makes Load turn unresolved classes into opaque stubs instead of
 	// failing, so Check can report missing optional dependencies.
 	Tolerant bool

@@ -125,6 +125,7 @@ static int64_t cs_concat_str(int64_t a, const char *b) {
 
 static int64_t cs_canonical_name(jc_class *k) {
   if (k == NULL) return 0;
+  if (jc_dynamic_is_hidden(k)) return 0;
   if (k->kind == JC_KIND_PRIMITIVE) {
     const char *n = k->name ? k->name : "";
     return cs_str_new(n, (int32_t)strlen(n));

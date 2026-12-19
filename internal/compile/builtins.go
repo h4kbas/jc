@@ -519,6 +519,7 @@ func init() {
 		"java/util/concurrent/atomic/AtomicReferenceFieldUpdater": {Name: "java/util/concurrent/atomic/AtomicReferenceFieldUpdater", Super: "java/lang/Object", Size: 16},
 		"java/lang/invoke/MethodHandles":                          {Name: "java/lang/invoke/MethodHandles", Super: "java/lang/Object", Size: 8},
 		"java/lang/invoke/MethodHandles$Lookup":                   {Name: "java/lang/invoke/MethodHandles$Lookup", Super: "java/lang/Object", Size: 16},
+		"java/lang/invoke/MethodHandles$Lookup$ClassOption":       {Name: "java/lang/invoke/MethodHandles$Lookup$ClassOption", Super: "java/lang/Enum", Size: 24},
 		"java/lang/invoke/MethodHandle":                           {Name: "java/lang/invoke/MethodHandle", Super: "java/lang/Object", Size: 16},
 		"java/lang/invoke/MethodType":                             {Name: "java/lang/invoke/MethodType", Super: "java/lang/Object", Size: 16},
 		"java/lang/invoke/CallSite":                               {Name: "java/lang/invoke/CallSite", Super: "java/lang/Object", Size: 16},
@@ -2372,6 +2373,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 
 	// Class
 	add("java/lang/Class", "getName", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_class_getName", Ret: "i64", Params: []string{"ptr"}, Instance: true})
+	add("java/lang/Class", "isHidden", "()Z", &Intrinsic{Sym: "jc_class_isHidden", Ret: "i32", Params: []string{"i64"}, Instance: true})
 	add("java/lang/Class", "desiredAssertionStatus", "()Z", &Intrinsic{Sym: "jc_false", Ret: "i32", Instance: true})
 	add("java/lang/Class", "isInstance", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_class_isInstance", Ret: "i32", Params: []string{"ptr", "i64"}, Instance: true})
 	add("java/lang/Class", "isAssignableFrom", "(Ljava/lang/Class;)Z", &Intrinsic{Sym: "jc_class_isAssignableFrom", Ret: "i32", Params: []string{"ptr", "ptr"}, Instance: true})
@@ -5817,6 +5819,10 @@ func buildIntrinsics() map[string]*Intrinsic {
 		&Intrinsic{Sym: "jc_mh_lookup", Ret: "i64", CallerArg: true, Requires: mhRuntimeClasses})
 	add("java/lang/invoke/MethodHandles", "publicLookup", "()Ljava/lang/invoke/MethodHandles$Lookup;",
 		&Intrinsic{Sym: "jc_mh_public_lookup", Ret: "i64", Requires: mhRuntimeClasses})
+	add("java/lang/invoke/MethodHandles", "classData", "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/Object;",
+		&Intrinsic{Sym: "jc_mh_class_data", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Requires: mhRuntimeClasses})
+	add("java/lang/invoke/MethodHandles", "classDataAt", "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;I)Ljava/lang/Object;",
+		&Intrinsic{Sym: "jc_mh_class_data_at", Ret: "i64", Params: []string{"i64", "i64", "i64", "i32"}, Requires: mhRuntimeClasses})
 	add("java/lang/invoke/MethodHandles", "privateLookupIn", "(Ljava/lang/Class;Ljava/lang/invoke/MethodHandles$Lookup;)Ljava/lang/invoke/MethodHandles$Lookup;",
 		&Intrinsic{Sym: "jc_mh_private_lookup_in", Ret: "i64", Params: []string{"i64", "i64"}, Requires: mhRuntimeClasses})
 	add("java/lang/invoke/MethodHandles", "arrayElementVarHandle", "(Ljava/lang/Class;)Ljava/lang/invoke/VarHandle;",
@@ -5872,6 +5878,15 @@ func buildIntrinsics() map[string]*Intrinsic {
 	for i, nm := range amNames {
 		staticKinds["java/lang/invoke/VarHandle$AccessMode."+nm] = fmt.Sprintf("varhandle_am_%d", i)
 	}
+	for i, nm := range []string{"NESTMATE", "STRONG"} {
+		staticKinds["java/lang/invoke/MethodHandles$Lookup$ClassOption."+nm] = fmt.Sprintf("classoption_%d", i)
+	}
+	add("java/lang/invoke/MethodHandles$Lookup$ClassOption", "values", "()[Ljava/lang/invoke/MethodHandles$Lookup$ClassOption;",
+		&Intrinsic{Sym: "jc_lookup_class_option_values", Ret: "i64",
+			Requires: []string{"java/lang/invoke/MethodHandles$Lookup$ClassOption", "[Ljava/lang/invoke/MethodHandles$Lookup$ClassOption;"}})
+	add("java/lang/invoke/MethodHandles$Lookup$ClassOption", "valueOf", "(Ljava/lang/String;)Ljava/lang/invoke/MethodHandles$Lookup$ClassOption;",
+		&Intrinsic{Sym: "jc_lookup_class_option_valueOf", Ret: "i64", Params: []string{"i64"},
+			Requires: []string{"java/lang/invoke/MethodHandles$Lookup$ClassOption", "java/lang/IllegalArgumentException"}})
 	for i, nm := range []string{"REF_getField", "REF_getStatic", "REF_putField",
 		"REF_putStatic", "REF_invokeVirtual", "REF_invokeStatic",
 		"REF_invokeSpecial", "REF_newInvokeSpecial", "REF_invokeInterface"} {
@@ -5913,6 +5928,12 @@ func buildIntrinsics() map[string]*Intrinsic {
 	mhLookup("bind", "(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", "jc_mh_lookup_bind", "i64", "i64", "i64")
 	mhLookup("findClass", "(Ljava/lang/String;)Ljava/lang/Class;", "jc_mh_lookup_find_class", "i64")
 	mhLookup("defineClass", "([B)Ljava/lang/Class;", "jc_mh_lookup_define_class", "i64")
+	add("java/lang/invoke/MethodHandles$Lookup", "defineHiddenClass", "([BZ[Ljava/lang/invoke/MethodHandles$Lookup$ClassOption;)Ljava/lang/invoke/MethodHandles$Lookup;",
+		&Intrinsic{Sym: "jc_mh_lookup_define_hidden_class", Ret: "i64", Params: []string{"i64", "i64", "i32", "i64"}, Instance: true,
+			Requires: append(append([]string{}, mhRuntimeClasses...), "java/lang/invoke/MethodHandles$Lookup$ClassOption")})
+	add("java/lang/invoke/MethodHandles$Lookup", "defineHiddenClassWithClassData", "([BLjava/lang/Object;Z[Ljava/lang/invoke/MethodHandles$Lookup$ClassOption;)Ljava/lang/invoke/MethodHandles$Lookup;",
+		&Intrinsic{Sym: "jc_mh_lookup_define_hidden_class_with_data", Ret: "i64", Params: []string{"i64", "i64", "i64", "i32", "i64"}, Instance: true,
+			Requires: append(append([]string{}, mhRuntimeClasses...), "java/lang/invoke/MethodHandles$Lookup$ClassOption")})
 	mhLookup("accessClass", "(Ljava/lang/Class;)Ljava/lang/Class;", "jc_mh_lookup_access_class", "i64")
 	mhLookup("ensureInitialized", "(Ljava/lang/Class;)Ljava/lang/Class;", "jc_mh_lookup_ensure_initialized", "i64")
 	mhLookup("unreflect", "(Ljava/lang/reflect/Method;)Ljava/lang/invoke/MethodHandle;", "jc_mh_lookup_unreflect", "i64")

@@ -647,6 +647,9 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 	if strings.HasPrefix(kind, "varhandle_am_") {
 		return l.callRet("i64", "jc_varhandle_access_mode", llvm.Arg{Type: "i32", Val: strings.TrimPrefix(kind, "varhandle_am_")}), nil
 	}
+	if strings.HasPrefix(kind, "classoption_") {
+		return l.callRet("i64", "jc_lookup_class_option", llvm.Arg{Type: "i32", Val: strings.TrimPrefix(kind, "classoption_")}), nil
+	}
 	if strings.HasPrefix(kind, "mgmt_memtype_") {
 		return l.callRet("i64", "jc_mgmt_memory_type", llvm.Arg{Type: "i32", Val: strings.TrimPrefix(kind, "mgmt_memtype_")}), nil
 	}
@@ -804,7 +807,7 @@ func (l *lowerer) emitBootstrapArg(idx uint16) (string, classfile.Type, error) {
 		id := l.w.StrID(pool.StringConst(idx))
 		return l.b.Load("i64", fmt.Sprintf("@str.%d", id)), classfile.Type{Kind: classfile.Object, Name: "java/lang/String"}, nil
 	case classfile.TagClass:
-		name := pool.ClassName(idx)
+		name := bootstrapClassConstName(pool.ClassName(idx))
 		if l.w.ClassRef(name) == nil {
 			return "", classfile.Type{}, fmt.Errorf("class %s", name)
 		}
@@ -870,12 +873,18 @@ func (l *lowerer) convertValue(from, to classfile.Type, val string) (string, err
 			return l.convertPrimitive(from.Kind, to.Kind, val)
 		}
 		// Reference to primitive: unbox at runtime, then adjust width/format.
-		unboxed := l.callRet("i64", "jc_unbox", llvm.Arg{Type: "i64", Val: val})
-		srcKind := classfile.Int
 		if k, ok := wrapperPrimitiveKind(from); ok {
-			srcKind = k
+			unboxed := l.callRet("i64", "jc_unbox", llvm.Arg{Type: "i64", Val: val})
+			return l.convertPrimitiveKind(k, to.Kind, unboxed)
 		}
-		return l.convertPrimitiveKind(srcKind, to.Kind, unboxed)
+		desc := fieldDescOfType(to)
+		if desc == "" || desc == "V" {
+			return "", fmt.Errorf("cannot convert %s to %s", from, to)
+		}
+		id := l.w.StrID(desc)
+		str := l.b.Load("i64", fmt.Sprintf("@str.%d", id))
+		return l.callRet("i64", "jc_mh_unbox_to_desc", llvm.Arg{Type: "i64", Val: val},
+			llvm.Arg{Type: "i64", Val: str}), nil
 	}
 	// Target is a reference.
 	if fromPrim {
