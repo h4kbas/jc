@@ -68,3 +68,6 @@ api	testdata/corpus/BeansAccessibility.java	BeansAccessibility
 api	testdata/corpus/Resources.java	Resources
 api	testdata/corpus/Services.java	Services
 api	testdata/corpus/JavaCompilerTools.java	JavaCompilerTools
+
+# Entry-point selection: the manifest main class is passed to jc as -main.
+conformance	testdata/conformance/MultiMainProbe.java	MultiMainProbe

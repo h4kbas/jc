@@ -46,9 +46,12 @@ language	testdata/corpus/LambdaBasics.java	LambdaBasics
 ```
 
 A source may have a leading `// release: N` or `// preview: true` header and a
-sibling `<name>.resources` directory, following the corpus conventions. Add
-new public probes either to the corpus and this manifest, or to standalone
-files listed in a custom manifest.
+sibling `<name>.resources` directory, following the corpus conventions. The
+main-class column is passed explicitly to both HotSpot and `jc build -main`, so
+sources with multiple entry classes work (see
+`testdata/conformance/MultiMainProbe.java`). Add new public probes either to
+the corpus and this manifest, or to standalone files listed in a custom
+manifest.
 
 The runner writes `report.md`, `public.txt`, and the JCK log/directory under the
 output directory. `build/` is ignored by git.

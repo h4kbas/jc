@@ -120,7 +120,7 @@ func TestPublicConformance(t *testing.T) {
 			if preview {
 				buildArgs = append(buildArgs, "-enable-preview")
 			}
-			buildArgs = append(buildArgs, "-cp", classes, "-o", bin, tc.src)
+			buildArgs = append(buildArgs, "-cp", classes, "-main", tc.main, "-o", bin, tc.src)
 			built := run(t, "", jc, buildArgs...)
 			if built.code != 0 {
 				t.Fatalf("jc build failed: %s\n--- source ---\n%s", built.err, tc.line)
