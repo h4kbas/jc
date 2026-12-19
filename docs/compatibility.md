@@ -1290,10 +1290,13 @@ The public differential conformance suite lives in
 `scripts/run-jck.sh` is the license-gated adapter for exported official JCK
 tests. See [docs/conformance.md](conformance.md).
 
-The repository ships tests, CI and reproducible proofs. The T3 native ecosystem
+The repository ships tests, CI and reproducible proofs. The T2 dynamic programs
+release gate (`Class.forName`, `ServiceLoader`, runtime annotations, proxies,
+bytecode generation, plugins) is `make tier2`; see
+[docs/proofs.md](proofs.md#t2-dynamic-programs-tier). The T3 native ecosystem
 release gate (JNI, JNA, JDBC drivers, headless SWT/OpenGL) is `make tier3`; see
 [docs/proofs.md](proofs.md#t3-native-ecosystem-tier). Use `jc build` for
-closed-world programs inside the surface above; use `jc bundle` for everything
-else. [docs/plan.md](plan.md) describes the work needed to shrink the gap
-(tiers T0–T5, workstreams W1–W11). `jc build` programs with plugins, general
-reflection, network I/O or `java.util.concurrent` will not run natively.
+programs inside the documented surface; use `jc bundle` when a full JVM is
+required, for example plugin jars that must be discovered at runtime outside
+the compiled closure. [docs/plan.md](plan.md) describes the work needed to
+shrink the remaining gap (tiers T0–T5, workstreams W1–W11).

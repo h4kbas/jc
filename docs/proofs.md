@@ -2951,6 +2951,43 @@ processing with generated source and class output, and
 compare DOM/SAX/StAX parsing, XPath, XSLT, schema validation and HMAC XML
 Signature signing/validation byte-for-byte with HotSpot.
 
+## T2 dynamic programs tier
+
+The T2 release gate is `make tier2`, which runs the dynamic-program e2e suite
+against HotSpot where applicable:
+
+- `TestT2DynamicPrograms` combines plugin discovery through `ServiceLoader` and
+  `META-INF/services`, runtime annotation metadata on provider classes,
+  `Class.forName` plus reflective construction/invocation, dynamic proxies over
+  the plugin interface and runtime bytecode generation through the class-file
+  writer and `MethodHandles.Lookup.defineClass`.
+- `TestProxy*`, `TestDynamic*`, `TestClassLoader*`, `TestLookupDefineClass*`,
+  `TestHiddenClasses*`, `TestReflection*`, `TestModuleServiceLoader*` and
+  `TestConstantBootstraps*` cover per-loader proxies, runtime classes and
+  hidden classes, class-loader hierarchy/isolation/unloading, full reflection
+  metadata and dynamic constants.
+- `TestCorpus` T2 programs (`AnnotationBasics`, `AnnotationAdvanced`,
+  `ProxyBasics`, `ProxyCompleteness`, `ReflectionBasics`, `ReflectionTypes`,
+  `ReflectionRecords`, `Services`, `Resources`) diff each feature against
+  HotSpot.
+
+The gate proves the documented T2 subset: providers and resources are part of
+or loaded into the compiled world, and runtime-defined classes execute in the
+bytecode interpreter with tiered hot-method recompilation rather than a full
+JIT. Plugin jars discovered only at runtime outside the compiled closure remain
+a documented gap handled by `jc bundle`.
+
+```
+$ make tier2
+$ ./build/jc build -cp plugin -main Main -o bin main && ./bin Written.class
+plugins=2 names=alpha,beta
+meta=plugin.AlphaPlugin:alpha:1:6
+meta=plugin.BetaPlugin:beta:0:10
+forName=plugin.AlphaPlugin:11:alpha
+proxy=proxy(beta):11:true:true
+generated=Written:12:-1:10
+```
+
 ## T3 native ecosystem tier
 
 The T3 release gate is `make tier3`, which runs the native-ecosystem e2e
