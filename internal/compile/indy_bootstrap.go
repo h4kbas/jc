@@ -12,14 +12,15 @@ import (
 // ordinary static method in the compiled world (rather than one of the
 // specialised factory bootstraps lowered directly by the compiler).
 type genericIndySite struct {
-	Owner    string
-	BsmName  string
-	BsmDesc  string
-	SiteName string
-	SiteDesc string
-	SiteSig  classfile.MethodSig
-	BsmSig   classfile.MethodSig
-	Args     []uint16
+	Owner      string
+	BsmName    string
+	BsmDesc    string
+	SiteName   string
+	SiteDesc   string
+	SiteSig    classfile.MethodSig
+	BsmSig     classfile.MethodSig
+	BsmVarargs bool
+	Args       []uint16
 }
 
 // parseGenericIndySite decodes an invokedynamic entry and validates its basic
@@ -53,18 +54,6 @@ func parseGenericIndySite(cf *classfile.Class, idx uint16) (*genericIndySite, er
 		return nil, fmt.Errorf("invokedynamic %s%s: bootstrap %s.%s%s has fewer than three leading parameters",
 			siteName, siteDesc, owner, bsmName, bsmDesc)
 	}
-	fixed := len(bsmSig.Params) - 3
-	last := bsmSig.Params[len(bsmSig.Params)-1]
-	lastArray := last.Kind == classfile.Array || (last.Kind == classfile.Object && strings.HasPrefix(last.Name, "["))
-	if lastArray {
-		if len(bsm.Args) < fixed-1 {
-			return nil, fmt.Errorf("invokedynamic %s%s: bootstrap %s.%s%s takes at least %d static arguments, site supplies %d",
-				siteName, siteDesc, owner, bsmName, bsmDesc, fixed-1, len(bsm.Args))
-		}
-	} else if len(bsm.Args) != fixed {
-		return nil, fmt.Errorf("invokedynamic %s%s: bootstrap %s.%s%s takes %d static arguments, site supplies %d",
-			siteName, siteDesc, owner, bsmName, bsmDesc, fixed, len(bsm.Args))
-	}
 	if bsmSig.Return.Kind != classfile.Object {
 		return nil, fmt.Errorf("invokedynamic %s%s: bootstrap %s.%s%s must return CallSite", siteName, siteDesc, owner, bsmName, bsmDesc)
 	}
@@ -89,6 +78,11 @@ func (w *World) lookupGenericIndyBootstrap(site *genericIndySite) (*MethodInfo, 
 	if mi.M == nil || (mi.M.Code == nil && !mi.Native) {
 		return nil, fmt.Errorf("bootstrap %s.%s%s has no implementation", site.Owner, site.BsmName, site.BsmDesc)
 	}
+	site.BsmVarargs = methodIsVarargs(mi, site.BsmSig)
+	if err := checkBootstrapArgCount("invokedynamic", site.SiteName+site.SiteDesc,
+		site.Owner, site.BsmName, site.BsmDesc, site.BsmSig, site.BsmVarargs, len(site.Args)); err != nil {
+		return nil, err
+	}
 	return mi, nil
 }
 
@@ -109,6 +103,12 @@ func (w *World) markGenericIndy(cf *classfile.Class, site *genericIndySite, call
 	// The bootstrap and the linked CallSite target use the MethodHandles
 	// runtime, which resolves methods through the reflection metadata table.
 	w.reflection = true
+	if n := len(site.BsmSig.Params); n > 0 {
+		last := site.BsmSig.Params[n-1]
+		if last.Kind == classfile.Array || (last.Kind == classfile.Object && strings.HasPrefix(last.Name, "[")) {
+			w.mustClass(last.Name)
+		}
+	}
 	for _, idx := range site.Args {
 		switch cf.Pool.Tag(idx) {
 		case classfile.TagString:
@@ -176,7 +176,7 @@ func (l *lowerer) emitGenericIndy(in classfile.Instr, before, after []byte) erro
 	bargs := []string{lookup, nameStr, mt}
 	fixed := len(site.BsmSig.Params) - 3
 	lastParam := site.BsmSig.Params[len(site.BsmSig.Params)-1]
-	vararg := lastParam.Kind == classfile.Array || (lastParam.Kind == classfile.Object && strings.HasPrefix(lastParam.Name, "["))
+	vararg := site.BsmVarargs
 	convertArg := func(i int, expected classfile.Type) (string, error) {
 		v, t, err := l.emitBootstrapArg(site.Args[i])
 		if err != nil {
@@ -208,28 +208,20 @@ func (l *lowerer) emitGenericIndy(in classfile.Instr, before, after []byte) erro
 			bargs = append(bargs, v)
 		}
 		// Variable-arity bootstraps collect trailing static arguments into the
-		// final array parameter. The JVM only allows reference-array parameters
-		// here; Object[] is the usual shape.
-		if lastParam.Kind != classfile.Array && !(lastParam.Kind == classfile.Object && lastParam.Name == "[Ljava/lang/Object;") {
+		// final array parameter, converting each element to the component type.
+		if lastParam.Kind != classfile.Array || lastParam.Elem == nil {
 			return fmt.Errorf("invokedynamic %s: unsupported varargs bootstrap parameter %s", site.SiteName, lastParam.String())
 		}
-		if !strings.HasPrefix(lastParam.Name, "[Ljava/lang/Object;") {
-			return fmt.Errorf("invokedynamic %s: unsupported varargs bootstrap parameter %s", site.SiteName, lastParam.Name)
-		}
+		elem := *lastParam.Elem
 		count := len(site.Args) - prefix
-		arr := l.callRet("ptr", "jc_newarray",
-			llvm.Arg{Type: "ptr", Val: "@" + classSym("[Ljava/lang/Object;")},
-			llvm.Arg{Type: "i32", Val: fmt.Sprint(count)},
-			llvm.Arg{Type: "i32", Val: "8"})
-		for i := 0; i < count; i++ {
-			v, err := convertArg(prefix+i, classfile.Type{Kind: classfile.Object, Name: "java/lang/Object"})
-			if err != nil {
-				return err
-			}
-			p := l.b.GEP1("i8", arr, fmt.Sprint(arrayHeaderSize+i*8))
-			l.storeVal(p, v)
+		arr, err := l.emitBootstrapVarargsArray("invokedynamic", site.SiteName, lastParam,
+			count, func(i int) (string, error) {
+				return convertArg(prefix+i, elem)
+			})
+		if err != nil {
+			return err
 		}
-		bargs = append(bargs, l.fromPtr(arr))
+		bargs = append(bargs, arr)
 	}
 	linkInstr := classfile.Instr{Op: classfile.OpInvokestatic, PC: in.PC}
 	res, haveRes, err := l.callInvoke(linkInstr, site.Owner, site.BsmName, site.BsmDesc, site.BsmSig, false, "", bargs)
@@ -261,4 +253,57 @@ func (l *lowerer) emitGenericIndy(in classfile.Instr, before, after []byte) erro
 		l.push(after, out)
 	}
 	return nil
+}
+
+// emitBootstrapVarargsArray allocates the trailing bootstrap array parameter
+// and stores each converted element using the JVM array element layout.
+func (l *lowerer) emitBootstrapVarargsArray(siteKind, siteName string, arrayType classfile.Type,
+	count int, convertElement func(int) (string, error)) (string, error) {
+	if arrayType.Kind != classfile.Array || arrayType.Elem == nil {
+		return "", fmt.Errorf("%s %s: unsupported varargs bootstrap parameter %s", siteKind, siteName, arrayType.String())
+	}
+	elem := *arrayType.Elem
+	kind := 5 // JC_EL_REF
+	size := 8
+	if !elem.IsRef() {
+		switch elem.Kind {
+		case classfile.Boolean:
+			kind, size = 8, 1
+		case classfile.Byte:
+			kind, size = 0, 1
+		case classfile.Char:
+			kind, size = 1, 2
+		case classfile.Short:
+			kind, size = 2, 2
+		case classfile.Int:
+			kind, size = 3, 4
+		case classfile.Long:
+			kind, size = 4, 8
+		case classfile.Float:
+			kind, size = 6, 4
+		case classfile.Double:
+			kind, size = 7, 8
+		default:
+			return "", fmt.Errorf("%s %s: unsupported varargs bootstrap parameter %s", siteKind, siteName, arrayType.String())
+		}
+	}
+	if l.w.ClassRef(arrayType.Name) == nil {
+		return "", fmt.Errorf("%s %s: array class %s", siteKind, siteName, arrayType.Name)
+	}
+	arr := l.callRet("ptr", "jc_newarray",
+		llvm.Arg{Type: "ptr", Val: "@" + classSym(arrayType.Name)},
+		llvm.Arg{Type: "i32", Val: fmt.Sprint(count)},
+		llvm.Arg{Type: "i32", Val: fmt.Sprint(size)})
+	for i := 0; i < count; i++ {
+		v, err := convertElement(i)
+		if err != nil {
+			return "", err
+		}
+		l.callRet("void", "jc_arr_store",
+			llvm.Arg{Type: "ptr", Val: arr},
+			llvm.Arg{Type: "i32", Val: fmt.Sprint(i)},
+			llvm.Arg{Type: "i64", Val: v},
+			llvm.Arg{Type: "i32", Val: fmt.Sprint(kind)})
+	}
+	return l.fromPtr(arr), nil
 }

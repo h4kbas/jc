@@ -508,6 +508,11 @@ int64_t jc_mh_varhandle_convert_return(const char *from_type, const char *to_typ
   return jc_mh_varhandle_convert_value(from_type, to_type, val);
 }
 
+int64_t jc_mh_convert_value(const char *from_desc, const char *to_desc,
+                            int64_t val, int32_t explicit) {
+  return mh_convert_type_mode(from_desc, to_desc, val, explicit);
+}
+
 /* --------------------------------------------------------------- objects */
 
 typedef struct {

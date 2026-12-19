@@ -605,10 +605,12 @@ without requiring SDKs.
   of the compiled closure; resources are embedded at compile time.
 - `LambdaMetafactory`, `StringConcatFactory`, `ObjectMethods`,
   `ConstantBootstraps` and `SwitchBootstraps` bootstraps are lowered directly;
-  other `invokedynamic` call sites link through a compiled-world static
-  bootstrap method returning `CallSite` (including mutable/volatile call sites
-  and varargs bootstrap arguments). Bootstraps outside the compiled world are
-  rejected at compile time.
+  other `invokedynamic` call sites link through a static bootstrap method
+  returning `CallSite` (including mutable/volatile call sites, argument
+  binding and typed varargs bootstrap arguments). Compiled-world call sites
+  require the bootstrap method in the compiled closure; runtime-defined
+  classes resolve and execute custom static bootstraps for both condy and
+  invokedynamic at runtime with their defining class loader context.
 - Monitors live in a runtime side table keyed by object address; `synchronized`
   blocks and methods, `wait`/`notify` and cross-thread locking work. Executors,
   futures, `CompletableFuture` chains and `CountDownLatch` exist, as do
