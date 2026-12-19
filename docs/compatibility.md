@@ -384,6 +384,26 @@ Runtime classes:
   Heavyweight constructors and `Toolkit.getSystemClipboard()` honour the
   `java.awt.headless` system property like HotSpot; setting it to `false`
   enables the portable peers.
+- JavaFX (portable headless runtime): `javafx.application.Application`/
+  `Platform`, `Stage`/`Scene`/`Screen`, the scene graph (`Node`, `Parent`,
+  `Group`), layout panes (`Pane`, `VBox`, `HBox`, `FlowPane`, `GridPane`,
+  `BorderPane`, `StackPane`, `AnchorPane`, `TilePane`), controls (`Label`,
+  `Button`, `CheckBox`, `RadioButton`, `TextField`, `TextArea`, `ChoiceBox`,
+  `ComboBox`, `ListView`, `ScrollPane`, `TabPane`, `MenuBar`/`Menu`/`MenuItem`,
+  `Slider`, `ProgressBar`/`ProgressIndicator`, `TitledPane`, `Accordion`,
+  `Tooltip`, `ToggleGroup`, selection models), `javafx.beans.property`
+  properties/listeners/bindings (`Simple*Property`, `ReadOnly*Wrapper`,
+  `StringBinding`, `Bindings.concat`), events (`Event`, `ActionEvent`,
+  `EventHandler`, `fireEvent`), geometry (`Insets`, `Point2D`, `Rectangle2D`,
+  `BoundingBox`, `Pos` and enums), paint (`Color`, gradients), `Font`, shapes
+  (`Rectangle`, `Circle`, `Ellipse`, `Line`, `Polygon`, `Polyline`, `Path`,
+  `Text`), `Canvas`/`GraphicsContext`, `Image`/`WritableImage`/`PixelReader`/
+  `PixelWriter`/`ImageView`, `FXCollections` observable lists/maps/sets,
+  animation (`Timeline`/`KeyFrame`/`Duration` stubs), and tiny scene snapshots
+  rendered to ARGB image buffers. JavaFX classes are runtime-defined builtins
+  in `internal/compile/javafx.go` / `runtime/jc_javafx.c` just like SWT; no
+  OpenJFX native Glass libraries or real display-server windows are loaded
+  (`TestJavaFXSceneGraphControlsAndProperties`).
 - `javax.imageio`: `ImageIO` read/write over `File`/`InputStream`/`URL`/
   `ImageInputStream` and `File`/`OutputStream`/`ImageOutputStream` for PNG,
   JPEG, GIF, BMP and WBMP using self-contained native codecs; reader/writer

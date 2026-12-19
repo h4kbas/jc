@@ -749,6 +749,27 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 	}
 
+	hookJavafxIntrinsic := func(sym string) {
+		if !strings.HasPrefix(sym, "jc_fx_") && sym != "jc_fxlaunch" && sym != "jc_fx_static_obj" && sym != "jc_fx_static_str" {
+			return
+		}
+		w.mustClass("java/lang/Runnable")
+		w.mustClass("javafx/stage/Stage")
+		for _, sig := range [][2]string{
+			{"run", "()V"},
+			{"handle", "(Ljavafx/event/Event;)V"},
+			{"changed", "(Ljavafx/beans/value/ObservableValue;Ljava/lang/Object;Ljava/lang/Object;)V"},
+			{"invalidated", "(Ljavafx/beans/Observable;)V"},
+			{"onChanged", "(Ljavafx/collections/ListChangeListener$Change;)V"},
+			{"start", "(Ljavafx/stage/Stage;)V"},
+			{"init", "()V"},
+			{"stop", "()V"},
+			{"call", "()Ljava/lang/Object;"},
+		} {
+			addImpls(sig[0], sig[1])
+		}
+	}
+
 	hookLoggingIntrinsic := func(sym string) {
 		if !strings.HasPrefix(sym, "jc_logger_") &&
 			!strings.HasPrefix(sym, "jc_logmanager_") &&
@@ -1214,6 +1235,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				hookFormatterIntrinsic(intr.Sym)
 				hookPlatformIntrinsic(intr.Sym)
 				hookSwtIntrinsic(intr.Sym)
+				hookJavafxIntrinsic(intr.Sym)
 				hookJndiIntrinsic(intr.Sym)
 				hookRmiIntrinsic(intr.Sym)
 				hookHttpServerIntrinsic(intr.Sym)
@@ -1467,6 +1489,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						hookFormatterIntrinsic(intr.Sym)
 						hookPlatformIntrinsic(intr.Sym)
 						hookSwtIntrinsic(intr.Sym)
+						hookJavafxIntrinsic(intr.Sym)
 						hookJndiIntrinsic(intr.Sym)
 						hookRmiIntrinsic(intr.Sym)
 						hookHttpServerIntrinsic(intr.Sym)
@@ -2124,6 +2147,15 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							strings.HasPrefix(kind, "diag_kind_") || strings.HasPrefix(kind, "srcver_") ||
 							strings.HasPrefix(kind, "modifier_") || strings.HasPrefix(kind, "nesting_") ||
 							strings.HasPrefix(kind, "elemkind_") || strings.HasPrefix(kind, "typekind_") {
+							w.mustClass(owner)
+						}
+						if strings.HasPrefix(kind, "fxobj_") {
+							w.mustClass(owner)
+						}
+						if strings.HasPrefix(kind, "fxevt_") {
+							w.mustClass("javafx/event/EventType")
+						}
+						if strings.HasPrefix(kind, "fxstr_") {
 							w.mustClass(owner)
 						}
 						switch {
