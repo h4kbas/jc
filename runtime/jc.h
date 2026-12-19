@@ -550,11 +550,36 @@ void jc_run_caught(void (*fn)(int64_t), int64_t arg);
 int64_t jc_runtime_getRuntime(void);
 void jc_runtime_addShutdownHook(int64_t runtime, int64_t hook);
 int32_t jc_runtime_removeShutdownHook(int64_t runtime, int64_t hook);
+int64_t jc_runtime_freeMemory(int64_t runtime);
+int64_t jc_runtime_totalMemory(int64_t runtime);
+int64_t jc_runtime_maxMemory(int64_t runtime);
+void jc_runtime_gc(int64_t runtime);
+void jc_runtime_runFinalization(int64_t runtime);
+int32_t jc_runtime_availableProcessors(int64_t runtime);
 void jc_ref_init(void);
 void jc_system_gc(void);
 int32_t jc_loaded_class_count(void);
 void jc_system_runFinalization(void);
 void jc_finalizer_register(void *obj, void *fn);
+
+/* heap sizing, limits and reference representation */
+typedef enum {
+  JC_REF_STRATEGY_UNCOMPRESSED = 0,
+  JC_REF_STRATEGY_COMPRESSED = 1
+} jc_ref_strategy;
+int32_t jc_parse_memory_size(const char *s, uint64_t *out);
+void jc_heap_configure(void);
+void jc_heap_after_gc_init(void);
+int64_t jc_heap_max_bytes(void);
+int64_t jc_heap_initial_bytes(void);
+int64_t jc_heap_total_bytes(void);
+int64_t jc_heap_free_bytes(void);
+int64_t jc_heap_used_bytes(void);
+int64_t jc_heap_max_explicit(void);
+jc_ref_strategy jc_ref_strategy_current(void);
+const char *jc_ref_strategy_name(void);
+int32_t jc_ref_strategy_requested_compressed(void);
+int32_t jc_ref_is_compressed(void);
 
 /* allocation */
 void *jc_alloc(jc_class *k);

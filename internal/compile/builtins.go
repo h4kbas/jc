@@ -41,13 +41,13 @@ type builtinDef struct {
 // metadata for. Sizes must match the C structures in runtime/jc.h.
 func init() {
 	for name, def := range map[string]builtinDef{
-		"java/lang/Enum":                                  {Name: "java/lang/Enum", Super: "java/lang/Object", Size: 24},
-		"java/lang/ref/Reference":                         {Name: "java/lang/ref/Reference", Super: "java/lang/Object", Size: 16},
-		"java/lang/ref/WeakReference":                     {Name: "java/lang/ref/WeakReference", Super: "java/lang/ref/Reference", Size: 16},
-		"java/lang/ref/SoftReference":                     {Name: "java/lang/ref/SoftReference", Super: "java/lang/ref/Reference", Size: 16},
-		"java/lang/ref/PhantomReference":                  {Name: "java/lang/ref/PhantomReference", Super: "java/lang/ref/Reference", Size: 16},
-		"java/lang/ref/ReferenceQueue":                    {Name: "java/lang/ref/ReferenceQueue", Super: "java/lang/Object", Size: 16},
-		"java/lang/ref/Cleaner":                           {Name: "java/lang/ref/Cleaner", Super: "java/lang/Object", Size: 16},
+		"java/lang/Enum":                 {Name: "java/lang/Enum", Super: "java/lang/Object", Size: 24},
+		"java/lang/ref/Reference":        {Name: "java/lang/ref/Reference", Super: "java/lang/Object", Size: 16},
+		"java/lang/ref/WeakReference":    {Name: "java/lang/ref/WeakReference", Super: "java/lang/ref/Reference", Size: 16},
+		"java/lang/ref/SoftReference":    {Name: "java/lang/ref/SoftReference", Super: "java/lang/ref/Reference", Size: 16},
+		"java/lang/ref/PhantomReference": {Name: "java/lang/ref/PhantomReference", Super: "java/lang/ref/Reference", Size: 16},
+		"java/lang/ref/ReferenceQueue":   {Name: "java/lang/ref/ReferenceQueue", Super: "java/lang/Object", Size: 16},
+		"java/lang/ref/Cleaner":          {Name: "java/lang/ref/Cleaner", Super: "java/lang/Object", Size: 16},
 		"java/lang/ref/Cleaner$Cleanable": {Name: "java/lang/ref/Cleaner$Cleanable", Super: "java/lang/Object", IsIface: true, Size: 16,
 			Methods: [][2]string{{"clean", "()V"}}},
 		"java/util/HashMap":                               {Name: "java/util/HashMap", Super: "java/lang/Object", Size: 56},
@@ -1613,6 +1613,14 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add(rt, "addShutdownHook", "(Ljava/lang/Thread;)V", &Intrinsic{Sym: "jc_runtime_addShutdownHook", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/Thread", "java/lang/Runnable"}})
 	add(rt, "removeShutdownHook", "(Ljava/lang/Thread;)Z", &Intrinsic{Sym: "jc_runtime_removeShutdownHook", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/Thread", "java/lang/Runnable"}})
 	add(rt, "halt", "(I)V", &Intrinsic{Sym: "jc_runtime_halt", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
+	add(rt, "freeMemory", "()J", &Intrinsic{Sym: "jc_runtime_freeMemory", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add(rt, "totalMemory", "()J", &Intrinsic{Sym: "jc_runtime_totalMemory", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add(rt, "maxMemory", "()J", &Intrinsic{Sym: "jc_runtime_maxMemory", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add(rt, "gc", "()V", &Intrinsic{Sym: "jc_runtime_gc", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add(rt, "runFinalization", "()V", &Intrinsic{Sym: "jc_runtime_runFinalization", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add(rt, "availableProcessors", "()I", &Intrinsic{Sym: "jc_runtime_availableProcessors", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add(rt, "traceInstructions", "(Z)V", &Intrinsic{Sym: "jc_noop", Ret: "void", DropArgs: true})
+	add(rt, "traceMethodCalls", "(Z)V", &Intrinsic{Sym: "jc_noop", Ret: "void", DropArgs: true})
 	add(sys, "gc", "()V", &Intrinsic{Sym: "jc_system_gc", Ret: "void"})
 	add(sys, "runFinalization", "()V", &Intrinsic{Sym: "jc_system_runFinalization", Ret: "void"})
 	add(sys, "arraycopy", "(Ljava/lang/Object;ILjava/lang/Object;II)V", &Intrinsic{Sym: "jc_arraycopy", Ret: "void", Params: []string{"i64", "i32", "i64", "i32", "i32"}})

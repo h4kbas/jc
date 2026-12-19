@@ -105,7 +105,7 @@ static int64_t mgmt_class_str(int64_t obj) {
 }
 static const char *mgmt_class_c(int64_t o) { if (!o) return ""; jc_class *k = jc_class_of(o); return k && k->name ? k->name : ""; }
 typedef struct { int32_t kind, index; int64_t object_name; void *nbs; } mgmt_bean_state;
-enum { MGMT_RUNTIME = 0, MGMT_MEMORY = 1, MGMT_THREAD = 2, MGMT_CLASSLOADING = 3, MGMT_OS = 4, MGMT_COMPILATION = 5, MGMT_POOL = 10, MGMT_MANAGER = 11, MGMT_GC = 12, MGMT_BUFFER = 13, MGMT_DELEGATE = 14 };
+enum { MGMT_RUNTIME = 0, MGMT_MEMORY = 1, MGMT_THREAD = 2, MGMT_CLASSLOADING = 3, MGMT_OS = 4, MGMT_COMPILATION = 5, MGMT_POOL = 10, MGMT_MANAGER = 11, MGMT_GC = 12, MGMT_BUFFER = 13, MGMT_DELEGATE = 14, MGMT_HOTSPOT = 15 };
 static int32_t is_platform_bean(int64_t s) {
   const char *cn = mgmt_class_c(s);
   return cn && strstr(cn, "MXBean") &&
@@ -1649,7 +1649,7 @@ void jc_jmx_mbeanreg_preDeregister(int64_t self) { reg_cb(self, "preDeregister",
 void jc_jmx_mbeanreg_postDeregister(int64_t self) { reg_cb(self, "postDeregister", "()V", -1); }
 
 /* Platform MXBeans */
-static int64_t g_singletons[6], g_pools[3], g_gc, g_platform_server, g_start_ms, g_start_ns;
+static int64_t g_singletons[6], g_pools[3], g_gc, g_hotspot, g_platform_server, g_start_ms, g_start_ns;
 static int32_t g_mem_verbose, g_cl_verbose, g_cont_enabled, g_cpu_enabled = 1;
 static int64_t g_peak_pool[3], g_uth[3], g_cth[3], g_utc[3], g_ctc[3];
 static int64_t g_coll_used[3], g_mgmt_notif_seq, g_last_gc_info, g_gc_id;
@@ -1663,14 +1663,13 @@ static int64_t uptime_ms(void) {
   int64_t d = jc_system_nanoTime() - g_start_ns; return d > 0 ? d / 1000000LL : 0;
 }
 static void heap_nums(int64_t *init, int64_t *used, int64_t *comm, int64_t *max) {
-  int64_t heap = 0, freeb = 0;
-#ifndef JC_NO_GC
-  heap = (int64_t)GC_get_heap_size(); freeb = (int64_t)GC_get_free_bytes();
-#else
-  heap = 4 * 1024 * 1024; freeb = 2 * 1024 * 1024;
-#endif
+  int64_t iface = jc_heap_initial_bytes();
+  int64_t heap = jc_heap_total_bytes();
+  int64_t freeb = jc_heap_free_bytes();
   if (freeb > heap) freeb = heap;
-  *init = 0; *used = heap - freeb; *comm = heap; *max = -1;
+  if (iface > heap) iface = heap;
+  if (iface < 0) iface = 0;
+  *init = iface; *used = heap - freeb; *comm = heap; *max = jc_heap_max_bytes();
 }
 static int64_t make_usage(int64_t init, int64_t used, int64_t comm, int64_t max);
 static int64_t pool_usage_obj(int32_t idx) {
@@ -1680,7 +1679,7 @@ static int64_t pool_usage_obj(int32_t idx) {
     return make_usage(0, used, comm, -1);
   }
   int64_t a, b, c, d; heap_nums(&a, &b, &c, &d); int64_t half = c / 2, u = idx == 0 ? b / 2 : b - b / 2;
-  return make_usage(0, u, half, -1);
+  return make_usage(0, u, half, d);
 }
 static int64_t bean_singleton(int32_t kind) {
   if (kind < 0 || kind > 5) return 0; if (g_singletons[kind]) return g_singletons[kind];
@@ -1695,6 +1694,7 @@ int64_t jc_mgmt_mf_get(int32_t factory_id) {
 }
 static int64_t pool_bean(int32_t i) { if (i < 0 || i > 2) return 0; if (!g_pools[i]) g_pools[i] = bean_new("java/lang/management/MemoryPoolMXBean", MGMT_POOL, i); return g_pools[i]; }
 static int64_t gc_bean(void) { if (!g_gc) g_gc = bean_new("java/lang/management/GarbageCollectorMXBean", MGMT_GC, 0); return g_gc; }
+static int64_t hotspot_bean(void) { if (!g_hotspot) g_hotspot = bean_new("com/sun/management/HotSpotDiagnosticMXBean", MGMT_HOTSPOT, 0); return g_hotspot; }
 static int32_t platform_kind(int64_t o) {
   mgmt_bean_state *st = bstate(o); if (!st) return 0; const char *cn = mgmt_class_c(o);
   if (st->kind == MGMT_DELEGATE) return 1;
@@ -1714,6 +1714,7 @@ int64_t jc_mgmt_getObjectName(int64_t self) {
     case MGMT_GC: snprintf(buf, sizeof buf, "java.lang:type=GarbageCollector,name=JC_GC"); break;
     case MGMT_MANAGER: snprintf(buf, sizeof buf, "java.lang:type=MemoryManager,name=JC_GC"); break;
     case MGMT_DELEGATE: snprintf(buf, sizeof buf, "JMImplementation:type=MBeanServerDelegate"); break;
+    case MGMT_HOTSPOT: snprintf(buf, sizeof buf, "com.sun.management:type=HotSpotDiagnostic"); break;
     default: return 0;
   }
   st->object_name = on_from_text(buf, 0); return st->object_name;
@@ -2069,10 +2070,10 @@ int64_t jc_mgmt_pool_collThresholdCount(int64_t s) { mgmt_bean_state *st = bstat
 int64_t jc_mgmt_pool_collectionUsage(int64_t s) {
   mgmt_bean_state *st = bstate(s); int i = st && st->index >= 0 && st->index <= 2 ? st->index : 0;
   if (!g_coll_valid[i]) return jc_mgmt_pool_usage(s);
-  int64_t comm = 0, used = g_coll_used[i];
+  int64_t comm = 0, used = g_coll_used[i], max = -1;
   if (i == 2) comm = 2 * 1024 * 1024;
-  else { int64_t a, b, c, d; heap_nums(&a, &b, &c, &d); comm = c / 2; }
-  return make_usage(0, used, comm, -1);
+  else { int64_t a, b, c, d; heap_nums(&a, &b, &c, &d); comm = c / 2; max = d; }
+  return make_usage(0, used, comm, max);
 }
 int32_t jc_mgmt_pool_collThresholdSupported(int64_t s) { (void)s; return 1; }
 int64_t jc_mgmt_manager_name(int64_t s) { (void)s; return mgmt_str("JC_GC"); }
@@ -2117,15 +2118,81 @@ int64_t jc_mgmt_os_processCpu(int64_t s) { (void)s; return uptime_ms() * 1000000
 int64_t jc_mgmt_os_freeMemory(int64_t s) { (void)s; int64_t a, b, c, d; heap_nums(&a, &b, &c, &d); return c > b ? c - b : 0; }
 int64_t jc_mgmt_os_totalMemory(int64_t s) { (void)s; int64_t a, b, c, d; heap_nums(&a, &b, &c, &d); return d > 0 ? d : c; }
 int64_t jc_mgmt_os_cpuLoad(int64_t s) { (void)s; return mgmt_double_bits(-1.0); }
-int64_t jc_mgmt_hotspot_options(int64_t s) { (void)s; return mgmt_list_new(); }
-int64_t jc_mgmt_hotspot_option(int64_t s, int64_t n) { (void)s; (void)n; return 0; }
-void jc_mgmt_hotspot_setOption(int64_t s, int64_t n, int64_t v) { (void)s; (void)n; (void)v; mgmt_throw("java/lang/IllegalArgumentException", "option not found"); }
+typedef struct { int64_t name, value; int32_t origin; } mgmt_vmopt;
+static mgmt_vmopt *vmopt_of(int64_t s) { return s ? (mgmt_vmopt *)mgmt_state(s) : NULL; }
+static int32_t hotspot_known_option(const char *name, char *val, size_t cap) {
+  if (!strcmp(name, "UseCompressedOops") || !strcmp(name, "UseCompressedClassPointers")) {
+    snprintf(val, cap, "%s", "false");
+    return 1;
+  }
+  if (!strcmp(name, "MaxHeapSize")) {
+    snprintf(val, cap, "%lld", (long long)jc_heap_max_bytes());
+    return 1;
+  }
+  if (!strcmp(name, "InitialHeapSize") || !strcmp(name, "MinHeapSize")) {
+    snprintf(val, cap, "%lld", (long long)jc_heap_initial_bytes());
+    return 1;
+  }
+  return 0;
+}
+static int64_t vmopt_new(const char *name, const char *value) {
+  int64_t o = mgmt_obj("com/sun/management/VMOption");
+  if (!o) return 0;
+  mgmt_vmopt *opt = (mgmt_vmopt *)mgmt_salloc(o, sizeof(mgmt_vmopt));
+  opt->name = mgmt_str(name);
+  opt->value = mgmt_str(value);
+  opt->origin = 0;
+  return o;
+}
+int64_t jc_mgmt_hotspot_options(int64_t s) {
+  (void)s;
+  int64_t l = mgmt_list_new();
+  static const char *names[] = {"MaxHeapSize", "InitialHeapSize", "UseCompressedOops", "UseCompressedClassPointers"};
+  for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+    char val[64];
+    if (hotspot_known_option(names[i], val, sizeof val)) jc_list_add(l, vmopt_new(names[i], val));
+  }
+  return l;
+}
+int64_t jc_mgmt_hotspot_option(int64_t s, int64_t n) {
+  (void)s;
+  if (!n) jc_throw_null();
+  char *name = mgmt_utf8(n);
+  char val[64];
+  if (!name || !hotspot_known_option(name, val, sizeof val)) {
+    char msg[512];
+    snprintf(msg, sizeof msg, "Could not find option %s", name ? name : "null");
+    mgmt_throw("java/lang/IllegalArgumentException", msg);
+    return 0;
+  }
+  return vmopt_new(name, val);
+}
+void jc_mgmt_hotspot_setOption(int64_t s, int64_t n, int64_t v) {
+  (void)s;
+  if (!n || !v) jc_throw_null();
+  char *name = mgmt_utf8(n), val[64];
+  if (!name || !hotspot_known_option(name, val, sizeof val)) {
+    char msg[512];
+    snprintf(msg, sizeof msg, "Could not find option %s", name ? name : "null");
+    mgmt_throw("java/lang/IllegalArgumentException", msg);
+    return;
+  }
+  mgmt_throw("java/lang/IllegalArgumentException", "not writeable");
+}
 void jc_mgmt_hotspot_dumpHeap(int64_t s, int64_t p, int32_t l) { (void)s; (void)p; (void)l; mgmt_throw("java/io/IOException", "heap dump unsupported"); }
-int64_t jc_mgmt_vmopt_name(int64_t s) { (void)s; return mgmt_str(""); }
-int64_t jc_mgmt_vmopt_value(int64_t s) { (void)s; return mgmt_str(""); }
-int64_t jc_mgmt_vmopt_origin(int64_t s) { (void)s; return 0; }
+int64_t jc_mgmt_vmopt_name(int64_t s) { mgmt_vmopt *o = vmopt_of(s); return o ? o->name : mgmt_str(""); }
+int64_t jc_mgmt_vmopt_value(int64_t s) { mgmt_vmopt *o = vmopt_of(s); return o ? o->value : mgmt_str(""); }
+int64_t jc_mgmt_vmopt_origin(int64_t s) { mgmt_vmopt *o = vmopt_of(s); return o ? o->origin : 0; }
 int32_t jc_mgmt_vmopt_writeable(int64_t s) { (void)s; return 0; }
-int64_t jc_mgmt_vmopt_toString(int64_t s) { (void)s; return mgmt_str(""); }
+int64_t jc_mgmt_vmopt_toString(int64_t s) {
+  mgmt_vmopt *o = vmopt_of(s);
+  if (!o) return mgmt_str("");
+  int64_t sb = jc_sb_new();
+  jc_sb_append_str(sb, o->name);
+  jc_sb_append_char(sb, '=');
+  jc_sb_append_str(sb, o->value);
+  return jc_sb_to_string(sb);
+}
 
 /* ThreadMXBean/ThreadInfo */
 typedef struct {
@@ -2678,10 +2745,11 @@ static int32_t kind_from_class(int64_t cls) {
   if (!strcmp(n,"java/lang/management/CompilationMXBean")) return MGMT_COMPILATION;
   if (!strcmp(n,"java/lang/management/GarbageCollectorMXBean") || !strcmp(n,"com/sun/management/GarbageCollectorMXBean")) return MGMT_GC;
   if (!strcmp(n,"java/lang/management/MemoryManagerMXBean")) return MGMT_MANAGER;
+  if (!strcmp(n,"com/sun/management/HotSpotDiagnosticMXBean")) return MGMT_HOTSPOT;
   return -1;
 }
 int64_t jc_mgmt_mf_bean(int64_t cls) {
-  int k = kind_from_class(cls); if (k >= 0 && k <= 5) return bean_singleton(k); if (k == MGMT_GC || k == MGMT_MANAGER) return gc_bean(); return 0;
+  int k = kind_from_class(cls); if (k >= 0 && k <= 5) return bean_singleton(k); if (k == MGMT_GC || k == MGMT_MANAGER) return gc_bean(); if (k == MGMT_HOTSPOT) return hotspot_bean(); return 0;
 }
 int64_t jc_mgmt_mf_beans(int64_t cls) {
   int64_t l = mgmt_list_new(); jc_class *k = cls ? (jc_class *)(intptr_t)cls : NULL;
@@ -2704,7 +2772,7 @@ int64_t jc_mgmt_mf_proxy(int64_t c, int64_t name, int64_t cls) {
 }
 int64_t jc_mgmt_mf_interfaces(int64_t s) {
   (void)s; int64_t set = mgmt_set_new();
-  static const char *ns[] = {"java/lang/management/RuntimeMXBean","java/lang/management/MemoryMXBean","java/lang/management/MemoryPoolMXBean","java/lang/management/MemoryManagerMXBean","java/lang/management/GarbageCollectorMXBean","java/lang/management/ThreadMXBean","java/lang/management/ClassLoadingMXBean","java/lang/management/OperatingSystemMXBean","java/lang/management/CompilationMXBean","java/lang/management/BufferPoolMXBean"};
+  static const char *ns[] = {"java/lang/management/RuntimeMXBean","java/lang/management/MemoryMXBean","java/lang/management/MemoryPoolMXBean","java/lang/management/MemoryManagerMXBean","java/lang/management/GarbageCollectorMXBean","java/lang/management/ThreadMXBean","java/lang/management/ClassLoadingMXBean","java/lang/management/OperatingSystemMXBean","java/lang/management/CompilationMXBean","java/lang/management/BufferPoolMXBean","com/sun/management/HotSpotDiagnosticMXBean"};
   for (size_t i = 0; i < sizeof(ns)/sizeof(ns[0]); i++) { jc_class *k = jc_class_for_name(ns[i]); if (k) jc_set_add(set, (int64_t)(intptr_t)k); }
   return set;
 }

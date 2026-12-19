@@ -2464,6 +2464,26 @@ int64_t jc_system_getProperty(int64_t key) {
   if (strcmp(k, "java.version") == 0) return str_cstr("1.8.0");
   if (strcmp(k, "java.vendor") == 0) return str_cstr("jc");
   if (strcmp(k, "java.class.version") == 0) return str_cstr("52.0");
+  if (strcmp(k, "java.vm.name") == 0) return str_cstr("jc");
+  if (strcmp(k, "java.vm.version") == 0) return str_cstr("0.1.0");
+  if (strcmp(k, "java.vm.vendor") == 0) return str_cstr("jc");
+  if (strcmp(k, "java.vm.info") == 0) return str_cstr("native, gc=bdw");
+  if (strcmp(k, "java.specification.version") == 0) return str_cstr("1.8");
+  if (strcmp(k, "sun.arch.data.model") == 0) {
+    return str_cstr(sizeof(void *) == 8 ? "64" : "32");
+  }
+  if (strcmp(k, "jc.reference.strategy") == 0) {
+    return str_cstr(jc_ref_strategy_name());
+  }
+  if (strcmp(k, "jc.reference.compressed") == 0) {
+    return str_cstr(jc_ref_is_compressed() ? "true" : "false");
+  }
+  if (strcmp(k, "jc.heap.max") == 0 || strcmp(k, "jc.heap.initial") == 0) {
+    char num[64];
+    snprintf(num, sizeof num, "%lld", (long long)(strcmp(k, "jc.heap.max") == 0
+        ? jc_heap_max_bytes() : jc_heap_initial_bytes()));
+    return str_cstr(num);
+  }
   if (strcmp(k, "os.name") == 0) {
 #if defined(__APPLE__)
     return str_cstr("Mac OS X");
@@ -2588,7 +2608,10 @@ int64_t jc_system_getProperties(void) {
   jc_map_init(p);
   static const char *keys[] = {
       "line.separator", "file.separator", "path.separator", "java.version",
-      "java.vendor", "java.class.version", "os.name", "os.arch", "user.dir",
+      "java.vendor", "java.class.version", "java.vm.name", "java.vm.version",
+      "java.vm.vendor", "java.vm.info", "java.specification.version",
+      "sun.arch.data.model", "jc.reference.strategy", "jc.reference.compressed",
+      "jc.heap.max", "jc.heap.initial", "os.name", "os.arch", "user.dir",
       "user.home", "user.name", "java.io.tmpdir", "file.encoding",
       "java.awt.headless", "java.library.path"};
   for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
