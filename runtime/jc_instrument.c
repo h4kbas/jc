@@ -202,6 +202,20 @@ uint8_t *jc_instrument_transform_raw(int64_t loader, const char *internal_name,
   if (out_len != NULL) *out_len = src_len;
   if (src == NULL || src_len <= 0) return (uint8_t *)src;
 
+  const uint8_t *base = src;
+  int32_t base_len = src_len;
+  uint8_t *jvmti_out = NULL;
+  if (jc_jvmti_has_class_hook()) {
+    int32_t jl = src_len;
+    uint8_t *jb = jc_jvmti_transform_raw(loader, internal_name, class_being_redefined,
+                                         src, src_len, &jl);
+    if (jb != NULL && jb != src && jl > 0) {
+      jvmti_out = jb;
+      base = jb;
+      base_len = jl;
+    }
+  }
+
   pthread_mutex_lock(&g_instr_mu);
   int32_t count = 0;
   for (InstrTransformer *t = g_transformers; t != NULL; t = t->next) {
@@ -220,7 +234,13 @@ uint8_t *jc_instrument_transform_raw(int64_t loader, const char *internal_name,
     }
   }
   pthread_mutex_unlock(&g_instr_mu);
-  if (count == 0) return (uint8_t *)src;
+  if (count == 0) {
+    if (jvmti_out != NULL) {
+      if (out_len != NULL) *out_len = base_len;
+      return jvmti_out;
+    }
+    return (uint8_t *)src;
+  }
 
   char namebuf[512];
   const char *iname = internal_name;
@@ -235,9 +255,9 @@ uint8_t *jc_instrument_transform_raw(int64_t loader, const char *internal_name,
   }
   dotted[dn] = '\0';
 
-  const uint8_t *cur = src;
-  int32_t cur_len = src_len;
-  uint8_t *owned = NULL;
+  const uint8_t *cur = base;
+  int32_t cur_len = base_len;
+  uint8_t *owned = jvmti_out;
   static const char *desc5 =
       "(Ljava/lang/ClassLoader;Ljava/lang/String;Ljava/lang/Class;Ljava/security/ProtectionDomain;[B)[B";
   static const char *desc6 =
@@ -297,15 +317,15 @@ uint8_t *jc_instrument_transform_raw(int64_t loader, const char *internal_name,
     if (out_len != NULL) *out_len = cur_len;
     return owned;
   }
-  if (out_len != NULL) *out_len = src_len;
-  return (uint8_t *)src;
+  if (out_len != NULL) *out_len = base_len;
+  return (uint8_t *)base;
 }
 
 int64_t jc_instrument_transform_array(int64_t loader, int64_t requested_name,
                                       int64_t bytes, int32_t off, int32_t len,
                                       int32_t *out_len) {
   if (out_len != NULL) *out_len = len;
-  if (!jc_instrument_has_transformers()) return 0;
+  if (!jc_instrument_has_transformers() && !jc_jvmti_has_class_hook()) return 0;
   if (bytes == 0) jc_throw_null();
   jc_array *a = (jc_array *)(intptr_t)bytes;
   if (off < 0 || len < 0 || (int64_t)off + (int64_t)len > (int64_t)a->length)

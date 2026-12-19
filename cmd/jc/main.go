@@ -94,6 +94,8 @@ flags:
   -main <class>    entry class when the input is ambiguous
   -cp <path>       extra classpath entries (separated by : )
   -javaagent <jar>[=opts] attach a java agent before main (repeatable)
+  -agentpath <path>[=opts] load a native JVMTI agent library (repeatable)
+  -agentlib <name>[=opts] load a native agent library or jdwp (repeatable)
   -module-path <p> module path entries (separated by : )
   -m <module>      main module, optionally module/class
   -add-modules <m> comma-separated root modules (or ALL-MODULE-PATH)
@@ -365,6 +367,8 @@ type options struct {
 	verbose     bool
 	tolerant    bool
 	agents      multiFlag
+	agentPaths  multiFlag
+	agentLibs   multiFlag
 }
 
 type multiFlag []string
@@ -382,6 +386,14 @@ func parseFlags(args []string) (*options, []string, error) {
 			norm = append(norm, "-javaagent", a[len("-javaagent:"):])
 		} else if strings.HasPrefix(a, "-javaagent=") {
 			norm = append(norm, "-javaagent", a[len("-javaagent="):])
+		} else if strings.HasPrefix(a, "-agentpath:") {
+			norm = append(norm, "-agentpath", a[len("-agentpath:"):])
+		} else if strings.HasPrefix(a, "-agentpath=") {
+			norm = append(norm, "-agentpath", a[len("-agentpath="):])
+		} else if strings.HasPrefix(a, "-agentlib:") {
+			norm = append(norm, "-agentlib", a[len("-agentlib:"):])
+		} else if strings.HasPrefix(a, "-agentlib=") {
+			norm = append(norm, "-agentlib", a[len("-agentlib="):])
 		} else {
 			norm = append(norm, a)
 		}
@@ -393,6 +405,8 @@ func parseFlags(args []string) (*options, []string, error) {
 	fs.StringVar(&o.main, "main", "", "main class")
 	fs.StringVar(&o.cp, "cp", "", "classpath")
 	fs.Var(&o.agents, "javaagent", "java agent jar (repeatable)")
+	fs.Var(&o.agentPaths, "agentpath", "native JVMTI agent path (repeatable)")
+	fs.Var(&o.agentLibs, "agentlib", "native agent library name (repeatable)")
 	fs.StringVar(&o.modulePath, "module-path", "", "module path")
 	fs.StringVar(&o.modulePath, "modulePath", "", "module path")
 	fs.StringVar(&o.module, "m", "", "main module")
@@ -623,10 +637,35 @@ func loadProgram(o *options, inputs []string, check bool) (p *program, err error
 		return nil, fmt.Errorf("unknown target %q (see `jc targets`)", tgt)
 	}
 
+	type parsedNativeAgent struct {
+		name, options string
+		hasOptions    bool
+		isPath        bool
+	}
+	var nativeAgents []parsedNativeAgent
+	parseNative := func(specs []string, isPath bool) {
+		for _, spec := range specs {
+			name, options := spec, ""
+			hasOptions := false
+			if i := strings.IndexByte(spec, '='); i >= 0 {
+				name, options, hasOptions = spec[:i], spec[i+1:], true
+			}
+			if name != "" {
+				nativeAgents = append(nativeAgents, parsedNativeAgent{name: name, options: options, hasOptions: hasOptions, isPath: isPath})
+			}
+		}
+	}
+	parseNative(o.agentPaths, true)
+	parseNative(o.agentLibs, false)
 	w := compile.NewWorld(loader)
 	for _, a := range agents {
 		w.Agents = append(w.Agents, compile.AgentConfig{
 			Class: a.class, Options: a.options, HasOptions: a.hasOptions,
+		})
+	}
+	for _, a := range nativeAgents {
+		w.JvmtiAgents = append(w.JvmtiAgents, compile.JvmtiAgentConfig{
+			Name: a.name, Options: a.options, HasOptions: a.hasOptions, IsPath: a.isPath,
 		})
 	}
 	w.Target = t.Triple

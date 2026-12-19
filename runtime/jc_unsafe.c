@@ -1062,7 +1062,7 @@ int64_t jc_unsafe_defineClass(int64_t name, int64_t bytes, int32_t off, int32_t 
                               int64_t loader, int64_t pd) {
   (void)pd;
   int64_t transformed = 0;
-  if (jc_instrument_has_transformers()) {
+  if (jc_instrument_has_transformers() || jc_jvmti_has_class_hook()) {
     int32_t tlen = 0;
     transformed = jc_instrument_transform_array(loader, name, bytes, off, len, &tlen);
     if (transformed != 0) {

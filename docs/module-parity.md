@@ -67,8 +67,8 @@ Coverage: 69 modules — 12 native, 15 partial, 29 missing, 13 meta.
 | `jdk.jcmd` | [ ] meta | `testdata/modules/jdk.jcmd/Main.java` | TestModuleParity | JDK diagnostic tools are not part of the native runtime. |
 | `jdk.jconsole` | [ ] missing | `testdata/modules/jdk.jconsole/Main.java` | TestModuleParity | JConsole API is not implemented natively. |
 | `jdk.jdeps` | [ ] meta | `testdata/modules/jdk.jdeps/Main.java` | TestModuleParity | javap/jdeps/jdeprscan tools are not part of the native runtime. |
-| `jdk.jdi` | [ ] missing | `testdata/modules/jdk.jdi/Main.java` | TestModuleParity | Java Debug Interface is not implemented natively. |
-| `jdk.jdwp.agent` | [ ] meta | `testdata/modules/jdk.jdwp.agent/Main.java` | TestModuleParity | JDWP agent module with no public API packages. |
+| `jdk.jdi` | [x] native | `testdata/modules/jdk.jdi/Main.java` | TestModuleParity | JDI client over JDWP (connectors, events, breakpoints, stack frames and values). |
+| `jdk.jdwp.agent` | [ ] meta | `testdata/modules/jdk.jdwp.agent/Main.java` | TestModuleParity | JDWP agent module with no public API packages; native `dt_socket` JDWP server via `-agentlib:jdwp`. |
 | `jdk.jfr` | [ ] missing | `testdata/modules/jdk.jfr/Main.java` | TestModuleParity | Java Flight Recorder is not implemented natively. |
 | `jdk.jlink` | [ ] meta | `testdata/modules/jdk.jlink/Main.java` | TestModuleParity | jlink/jmod tools are not part of the native runtime. |
 | `jdk.jpackage` | [ ] meta | `testdata/modules/jdk.jpackage/Main.java` | TestModuleParity | jpackage tool is not part of the native runtime. |

@@ -102,6 +102,7 @@ static const jc_reflect_class *find_class(jc_class *k) {
   }
   return jc_dynamic_reflect_meta(k != NULL ? k : canon);
 }
+const jc_reflect_class *jc_reflect_meta_for(jc_class *k) { return find_class(k); }
 
 /* jc_reflect_call_close invokes a compiled close()V override on obj, walking
  * the class hierarchy like virtual dispatch. It returns 0 when the receiver

@@ -6485,7 +6485,26 @@ func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym
 		b.CallVoid("@jc_register_run_entries", llvm.Arg{Type: "ptr", Val: runSym},
 			llvm.Arg{Type: "i32", Val: fmt.Sprint(runCount)})
 	}
+	b.CallVoid("@jc_jvmti_scan_args", llvm.Arg{Type: "i32", Val: "%a0"}, llvm.Arg{Type: "ptr", Val: "%a1"})
+	for i, ag := range w.JvmtiAgents {
+		nameSym := fmt.Sprintf("@agent.name.%d", i)
+		optsSym := fmt.Sprintf("@agent.opts.%d", i)
+		m.AddGlobal(nameSym + " = internal constant " + cStringLit(ag.Name))
+		pathVal := "0"
+		if ag.IsPath {
+			pathVal = "1"
+		}
+		if ag.HasOptions {
+			m.AddGlobal(optsSym + " = internal constant " + cStringLit(ag.Options))
+			b.CallVoid("@jc_jvmti_load_agent", llvm.Arg{Type: "ptr", Val: nameSym},
+				llvm.Arg{Type: "ptr", Val: optsSym}, llvm.Arg{Type: "i32", Val: pathVal})
+		} else {
+			b.CallVoid("@jc_jvmti_load_agent", llvm.Arg{Type: "ptr", Val: nameSym},
+				llvm.Arg{Type: "ptr", Val: "null"}, llvm.Arg{Type: "i32", Val: pathVal})
+		}
+	}
 	b.CallVoid("@jc_program_init")
+	b.CallVoid("@jc_jvmti_vm_init")
 	for _, agent := range w.Agents {
 		if agent.PremainSym == "" {
 			continue
@@ -6519,6 +6538,7 @@ func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym
 		argv = llvm.Arg{Type: "i64", Val: "0"}
 	}
 	b.CallVoid("@"+mi.Sym, argv)
+	b.CallVoid("@jc_jvmti_vm_death")
 	b.CallVoid("@jc_thread_shutdown")
 	b.CallVoid("@jc_shutdown")
 	b.Ret("i32", "0")

@@ -1,5 +1,9 @@
 /* Minimal Java runtime for jc compiled programs. */
 #include "jc.h"
+
+extern int64_t jc_jdi_object_toString(int64_t o);
+extern int32_t jc_jdi_mirror_hashCode(int64_t o);
+extern int32_t jc_jdi_mirror_equals(int64_t a, int64_t b);
 #include "jc_big.h"
 
 #include <ctype.h>
@@ -5056,6 +5060,8 @@ int32_t jc_obj_hashCode(int64_t o) {
     return jc_proxy_dispatch_hashCode(o);
   if (g_string && obj->klass == g_string) return jc_str_hashCode(o);
   if (is_boxed(obj->klass)) return jc_box_hashCode(o);
+  if (obj->klass && obj->klass->name && strncmp(obj->klass->name, "jc/Jdi", 6) == 0)
+    return jc_jdi_mirror_hashCode(o);
   if (obj->klass && obj->klass->name) {
     if (strncmp(obj->klass->name, "jc/", 3) == 0 && strstr(obj->klass->name, "TypeImpl") != NULL)
       return jc_type_hashCode(o);
@@ -5114,6 +5120,9 @@ int32_t jc_obj_equals(int64_t a, int64_t b) {
   jc_object *y = (jc_object *)(intptr_t)b;
   if (x->klass == g_string && y->klass == g_string) return jc_str_equals(a, b);
   if (is_boxed(x->klass) && x->klass == y->klass) return jc_box_equals(a, b);
+  if (x->klass && y->klass && x->klass->name && y->klass->name &&
+      strncmp(x->klass->name, "jc/Jdi", 6) == 0 && strncmp(y->klass->name, "jc/Jdi", 6) == 0)
+    return jc_jdi_mirror_equals(a, b);
   if (x->klass && y->klass && x->klass->name && y->klass->name) {
     if ((strncmp(x->klass->name, "jc/", 3) == 0 && strstr(x->klass->name, "TypeImpl") != NULL) ||
         (strncmp(y->klass->name, "jc/", 3) == 0 && strstr(y->klass->name, "TypeImpl") != NULL)) {
@@ -5343,6 +5352,8 @@ int64_t jc_obj_toString(int64_t o) {
   jc_class *rk = (jc_is_class_object(o) || jc_is_class_ptr(o)) ? NULL : jc_class_of(o);
   if (rk != NULL && jc_proxy_class_is_proxy_ptr(rk))
     return jc_proxy_dispatch_toString(o);
+  if (rk != NULL && rk->name != NULL && strncmp(rk->name, "jc/Jdi", 6) == 0)
+    return jc_jdi_object_toString(o);
   if (rk != NULL && rk->name != NULL) {
     const char *rn = rk->name;
     if (strcmp(rn, "javax/naming/CompositeName") == 0 || strcmp(rn, "javax/naming/CompoundName") == 0 ||
@@ -7276,6 +7287,7 @@ static int64_t wrap_class_init_error(int64_t exc) {
 void jc_ensure_class(jc_class *k) {
   if (k == NULL) return;
   k = jc_class_resolve_active(k);
+  jc_jvmti_on_class_prepare(k);
   if (jc_dynamic_is_class(k)) jc_dynamic_before_init(k);
   if (k->init == NULL) return;
   jc_init_rec *rec = init_rec_for(k);

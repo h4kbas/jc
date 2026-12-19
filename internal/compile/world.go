@@ -198,6 +198,8 @@ type World struct {
 	AddOpens    []string
 	// Agents holds -javaagent startup agents to run before main.
 	Agents []AgentConfig
+	// JvmtiAgents holds -agentpath / -agentlib startup agents.
+	JvmtiAgents []JvmtiAgentConfig
 }
 
 func NewWorld(l *Loader) *World {
