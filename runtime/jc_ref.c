@@ -71,6 +71,7 @@ static pthread_mutex_t g_clean_wait_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_clean_wait_cv = PTHREAD_COND_INITIALIZER;
 static jc_cleanable *g_cleanables;
 static int32_t g_cleaner_thread_started;
+static void cleaner_wake(void);
 
 static jc_ref *ref_of(int64_t jobj) {
   if (jobj == 0) return NULL;
@@ -487,6 +488,7 @@ void jc_ref_soft_pressure_check(void) {
   pthread_mutex_unlock(&g_ref_lock);
   __atomic_store_n(&g_soft_pressure_active, 0, __ATOMIC_RELEASE);
   jc_ref_process();
+  cleaner_wake();
 #endif
 }
 
@@ -521,6 +523,12 @@ static void *cleaner_thread_main(void *arg) {
   jc_thread_register_worker("Cleaner");
   cleaner_loop();
   return NULL;
+}
+
+static void cleaner_wake(void) {
+  pthread_mutex_lock(&g_clean_wait_lock);
+  pthread_cond_broadcast(&g_clean_wait_cv);
+  pthread_mutex_unlock(&g_clean_wait_lock);
 }
 
 static void cleaner_thread_start(void) {
@@ -694,7 +702,7 @@ void jc_system_gc(void) {
     jc_gc_hold_end();
   }
   jc_ref_process();
-  jc_cleaner_process();
+  cleaner_wake();
   jc_mgmt_on_gc();
 }
 
@@ -707,5 +715,5 @@ void jc_system_runFinalization(void) {
     jc_gc_hold_end();
   }
   jc_ref_process();
-  jc_cleaner_process();
+  cleaner_wake();
 }
