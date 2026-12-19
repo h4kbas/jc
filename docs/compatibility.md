@@ -361,7 +361,11 @@ Runtime classes:
   `AffineTransform`; `Graphics`/`Graphics2D` raster primitives over
   `BufferedImage`; `Font`, `FontMetrics`, `FontRenderContext` and
   `RenderingHints`; `java.awt.datatransfer` `DataFlavor`/`Transferable`/
-  `Clipboard`/`StringSelection`; and `java.awt.print` `PrinterJob`,
+  `Clipboard` (portable local and system clipboard, flavor listeners,
+  `ClipboardOwner`) / `StringSelection` / `FlavorEvent` / `FlavorMap` /
+  `SystemFlavorMap`; `java.awt.dnd` portable in-process drag-and-drop
+  (`DragSource`, `DragGestureRecognizer`, `DragSourceContext`, drop targets,
+  drag/drop events and listeners); and `java.awt.print` `PrinterJob`,
   `PageFormat`, `Paper`, `Book`, `Printable` and `Pageable` (virtual printing).
   Heavyweight constructors and `Toolkit.getSystemClipboard()` honour the
   `java.awt.headless` system property like HotSpot; setting it to `false`

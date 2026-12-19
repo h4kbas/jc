@@ -414,6 +414,10 @@ Implemented as runtime intrinsics today:
   contracts work with JNI-backed drivers (verified against SQLite in
   `TestJDBCSQLite`; the `sqlite-jdbc` jar itself is still outside the compiled
   surface)
+- `java.datatransfer` and `java.awt.dnd`: `DataFlavor`, `Transferable`,
+  `StringSelection`, local/system `Clipboard` with `ClipboardOwner`/flavor
+  listeners, `FlavorMap`/`SystemFlavorMap`; portable in-process drag-and-drop
+  with `DragSource`, gesture recognizers, drop targets, events and listeners
 - SWT and OpenGL: `org.eclipse.swt` widgets (`Display`, `Shell`, `Label`,
   `Button`, `Text`, `List`, `Canvas`, layouts, graphics values), event
   listeners, `asyncExec`/`syncExec`/`timerExec` dispatch and `GLCanvas` work
