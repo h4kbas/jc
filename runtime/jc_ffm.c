@@ -1053,7 +1053,6 @@ typedef struct FfmFuncDesc {
 } FfmFuncDesc;
 
 static FfmFuncDesc *ffm_fd_of(int64_t ret_obj) {
-  if (ret_obj == 0) jc_throw_null();
   FfmFuncDesc *fd = (FfmFuncDesc *)GC_MALLOC(sizeof(FfmFuncDesc));
   fd->ret_obj = ret_obj;
   return fd;
@@ -1064,7 +1063,7 @@ static int64_t ffm_fd_wrap(FfmFuncDesc *fd) {
 }
 
 int64_t jc_ffm_fd_of(int64_t ret_obj, int64_t args_arr) {
-  ffm_layout_of(ret_obj);
+  if (ret_obj != 0) ffm_layout_of(ret_obj);
   jc_array *a = ffm_arr(args_arr);
   if (a->length < 0 || a->length > FFM_MAX_ARGS)
     ffm_throw("java/lang/IllegalArgumentException", "Too many arguments");
@@ -1392,6 +1391,7 @@ static int64_t ffm_abi_bytes_to_raw(const FfmLayout *l, const void *src, int32_t
 
 typedef struct FfmDowncall {
   void *fn;
+  int32_t no_symbol;
   int64_t fd_obj;
   FfmFuncDesc *fd;
   FfmLayout *ret;
@@ -1452,14 +1452,13 @@ int64_t jc_ffm_linker_downcall_nosym(int64_t linker, int64_t fd_obj, int64_t opt
   int64_t wfd_obj = ffm_fd_wrap(wrapped);
   FfmDowncall *dc = (FfmDowncall *)GC_MALLOC(sizeof(FfmDowncall));
   memset(dc, 0, sizeof *dc);
-  dc->fd_obj = fd_obj;
+  dc->no_symbol = 1;
   dc->fd = fd;
   dc->ret = fd->ret_obj != 0 ? ffm_layout_of(fd->ret_obj) : NULL;
   dc->nargs = fd->nargs;
   dc->args = (FfmLayout **)GC_MALLOC(sizeof(FfmLayout *) * (size_t)(fd->nargs > 0 ? fd->nargs : 1));
   for (int32_t i = 0; i < fd->nargs; i++) dc->args[i] = ffm_layout_of(fd->arg_objs[i]);
   dc->nfixed = nfixed < 0 ? -1 : nfixed + 1;
-  /* Adaptive handle handled by wrapper state below; keep wrapped fd. */
   dc->fd_obj = wfd_obj;
   char *desc = ffm_fd_desc_str(wrapped);
   return jc_mh_new_foreign_downcall(NULL, desc, (int64_t)(intptr_t)dc);
@@ -1468,20 +1467,19 @@ int64_t jc_ffm_linker_downcall_nosym(int64_t linker, int64_t fd_obj, int64_t opt
 int64_t jc_ffm_downcall_call(int64_t state_ptr, const int64_t *args, int32_t nargs) {
   FfmDowncall *dc = (FfmDowncall *)(intptr_t)state_ptr;
   if (dc == NULL) jc_throw_null();
-  if (dc->fd_obj != 0) {
-    FfmFuncDesc *fd = (FfmFuncDesc *)ffm_state(dc->fd_obj);
-    if (fd->nargs == dc->nargs + 1 && dc->fn == NULL) {
-      /* no-symbol overload: first Java argument is the function address */
-      if (nargs < 1) ffm_throw("java/lang/IllegalArgumentException", "Missing function address");
-      FfmSegment *target = ffm_seg_of(args[0]);
-      if (target->is_heap && target->size > 0)
-        ffm_throw("java/lang/IllegalArgumentException", "Heap segment not allowed");
-      dc->fn = (void *)target->base;
-      args++;
-      nargs--;
-    }
+  void *fn = dc->fn;
+  if (dc->no_symbol) {
+    /* no-symbol overload: first Java argument is the function address */
+    if (nargs < 1) ffm_throw("java/lang/IllegalArgumentException", "Missing function address");
+    FfmSegment *target = ffm_seg_of(args[0]);
+    if (target->arena != NULL) ffm_arena_check(target->arena);
+    if (target->is_heap && target->size > 0)
+      ffm_throw("java/lang/IllegalArgumentException", "Heap segment not allowed");
+    fn = (void *)target->base;
+    args++;
+    nargs--;
   }
-  if (dc->fn == NULL) jc_throw_null();
+  if (fn == NULL) jc_throw_null();
   if (nargs != dc->nargs)
     ffm_throw("java/lang/IllegalArgumentException", "Wrong number of arguments");
 
@@ -1513,7 +1511,7 @@ int64_t jc_ffm_downcall_call(int64_t state_ptr, const int64_t *args, int32_t nar
   int64_t rsz = dc->ret != NULL && dc->ret->kind != 4 ? dc->ret->size : 0;
   if (rsz < 0) rsz = 0;
   uint8_t *retbuf = (uint8_t *)calloc(1, rsz > 64 ? (size_t)rsz : 64);
-  int rc = jc_abi_call(dc->fn, &ret_type, arg_types, nargs, dc->nfixed, vals, retbuf);
+  int rc = jc_abi_call(fn, &ret_type, arg_types, nargs, dc->nfixed, vals, retbuf);
   for (int32_t i = 0; i < nargs; i++) {
     if (vals[i].data != NULL && vals[i].data != (uint8_t *)storage[i]) free((void *)vals[i].data);
   }
@@ -2325,10 +2323,15 @@ typedef struct FfmUpFrame {
 } FfmUpFrame;
 
 #if defined(__x86_64__) && !defined(_WIN32)
+#if defined(__APPLE__)
+#define FFM_ASM_SYM(name) "_" name
+#else
+#define FFM_ASM_SYM(name) name
+#endif
 __asm__(
     ".text\n"
-    ".globl jc_ffm_upcall_trampoline\n"
-    "jc_ffm_upcall_trampoline:\n"
+    ".globl " FFM_ASM_SYM("jc_ffm_upcall_trampoline") "\n"
+    FFM_ASM_SYM("jc_ffm_upcall_trampoline") ":\n"
     "  pushq %rbp\n"
     "  movq %rsp, %rbp\n"
     "  pushq %rbx\n"
@@ -2352,7 +2355,7 @@ __asm__(
     "  movq %rax, 112(%rsp)\n"
     "  movq %r10, 120(%rsp)\n"
     "  movq %rsp, %rdi\n"
-    "  callq jc_ffm_upcall_handler\n"
+    "  callq " FFM_ASM_SYM("jc_ffm_upcall_handler") "\n"
     "  movq 128(%rsp), %rax\n"
     "  movq 136(%rsp), %rdx\n"
     "  movsd 160(%rsp), %xmm0\n"
