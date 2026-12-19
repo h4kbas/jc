@@ -328,19 +328,75 @@ func (l *lowerer) safepointPoll() {
 	l.b = l.fn.Block(contLbl)
 }
 
+func isBootstrapClassName(name string) bool {
+	return strings.HasPrefix(name, "java/") || strings.HasPrefix(name, "javax/") ||
+		strings.HasPrefix(name, "jdk/") || strings.HasPrefix(name, "sun/") ||
+		strings.HasPrefix(name, "com/sun/")
+}
+
+// descHasConstrainedType reports whether a method/field descriptor contains a
+// non-bootstrap reference type.  Loader constraint checks only compare such
+// types, so primitive/bootstrap-only signatures can skip the runtime call.
+func descHasConstrainedType(desc string) bool {
+	i := 0
+	checkType := func() bool {
+		for i < len(desc) && desc[i] == '[' {
+			i++
+		}
+		if i >= len(desc) {
+			return false
+		}
+		if desc[i] == 'L' {
+			end := strings.IndexByte(desc[i+1:], ';')
+			if end < 0 {
+				i = len(desc)
+				return false
+			}
+			name := desc[i+1 : i+1+end]
+			i += end + 2
+			return !isBootstrapClassName(name)
+		}
+		i++
+		return false
+	}
+	if i < len(desc) && desc[i] == '(' {
+		i++
+		for i < len(desc) && desc[i] != ')' {
+			if checkType() {
+				return true
+			}
+		}
+		if i < len(desc) {
+			i++
+		}
+	}
+	return i < len(desc) && checkType()
+}
+
 // checkLoaderConstraint validates that a symbolic reference from this class
 // resolves to consistent class identities across the two defining loaders.
 func (l *lowerer) checkLoaderConstraint(owner, desc string) {
 	if l.ci == nil || l.ci.Name == "" || owner == "" {
 		return
 	}
+	if !descHasConstrainedType(desc) {
+		return
+	}
 	if l.w.ClassRef(owner) == nil || l.w.ClassRef(l.ci.Name) == nil {
 		return
 	}
-	l.callRet("void", "jc_check_loader_constraint",
+	need := l.b.LoadAtomic("i32", "@jc_has_custom_loaders", "acquire", "4")
+	cond := l.b.Icmp("ne", "i32", need, "0")
+	base := strings.TrimPrefix(l.fn.Tmp(), "%")
+	slowLbl, contLbl := "lc_slow_"+base, "lc_cont_"+base
+	l.b.CondBr(cond, slowLbl, contLbl)
+	slow := l.fn.Block(slowLbl)
+	slow.CallVoid("@jc_check_loader_constraint",
 		llvm.Arg{Type: "ptr", Val: "@" + classSym(l.ci.Name)},
 		llvm.Arg{Type: "ptr", Val: "@" + classSym(owner)},
 		llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", l.w.RawID(desc))})
+	slow.Br(contLbl)
+	l.b = l.fn.Block(contLbl)
 }
 
 // ensureInit runs the class initialiser before first use.

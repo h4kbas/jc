@@ -73,6 +73,7 @@ static jc_static_init_entry *g_static_inits;
 static jc_meta_entry *g_meta_entries;
 static int64_t g_platform_loader;
 static int64_t g_system_loader;
+int32_t jc_has_custom_loaders;
 static JC_THREAD_LOCAL int64_t g_active_loader;
 static int64_t g_runtime_loaded;
 static int64_t g_runtime_total;
@@ -211,6 +212,8 @@ static jc_loader_state *bootstrap_state_unlocked(void) {
 }
 
 static jc_loader_state *new_state_unlocked(int64_t obj, int32_t kind, int64_t parent) {
+  if (kind != JC_LOADER_SYSTEM && kind != JC_LOADER_PLATFORM)
+    __atomic_store_n(&jc_has_custom_loaders, 1, __ATOMIC_RELEASE);
   jc_loader_state *st = (jc_loader_state *)GC_MALLOC(sizeof(jc_loader_state));
   memset(st, 0, sizeof *st);
   st->obj = obj;
@@ -553,6 +556,7 @@ jc_class_meta *jc_class_meta_for(jc_class *cls, int create) {
 
 void jc_class_set_effective_loader(jc_class *k, int64_t loader) {
   if (k == NULL) return;
+  jc_class_ptr_register(k);
   jc_class_meta *m = k->meta;
   if (m == NULL || m->cls != k) {
     /* Standalone runtime class (e.g. generated proxy); do not alias the
@@ -650,6 +654,7 @@ int64_t jc_class_get_classloader(int64_t cls) {
 
 void jc_class_register_runtime(jc_class *cls, int64_t loader) {
   if (cls == NULL) return;
+  jc_class_ptr_register(cls);
   loader_lock();
   jc_loader_state *owner = loader == 0 ? bootstrap_state_unlocked()
                                        : state_for_unlocked(loader, 1);
@@ -1044,6 +1049,10 @@ void jc_check_loader_constraint(jc_class *caller, jc_class *target, const char *
   (void)caller;
   int64_t loader = g_active_loader;
   if (loader == 0 || target == NULL || desc == NULL) return;
+  /* Fast path: a runtime class already defined by the active loader resolves
+     to itself on the common per-loader path. */
+  jc_class_meta *tm = target->meta;
+  if (tm != NULL && tm->runtime_class && tm->loader == loader) return;
   jc_class *resolved_target = resolve_loaded_under(target, loader);
   int64_t target_loader = jc_class_effective_loader(resolved_target);
   if (target_loader == loader) return;
@@ -1688,6 +1697,8 @@ static jc_class *clone_class_for_loader(jc_class *canonical, int64_t loader) {
   if (canonical == NULL) return NULL;
   jc_class *clone = (jc_class *)GC_MALLOC(sizeof(jc_class));
   *clone = *canonical;
+  __atomic_store_n(&jc_has_custom_loaders, 1, __ATOMIC_RELEASE);
+  jc_class_ptr_register(clone);
   clone->meta = NULL;
   clone->vtable = NULL;
   clone->ifaces = NULL;

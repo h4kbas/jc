@@ -892,6 +892,7 @@ static jc_class *dyn_resolve_class_loader(int64_t loader, const char *name) {
     memset(info, 0, sizeof *info);
     jc_class *stub = (jc_class *)GC_MALLOC(sizeof(jc_class));
     memset(stub, 0, sizeof *stub);
+    jc_class_ptr_register(stub);
     stub->name = dyn_strdup(name);
     stub->super = jc_class_for_name("java/lang/Object");
     stub->kind = 0;
@@ -932,6 +933,7 @@ static pthread_mutex_t g_dyn_array_mu = PTHREAD_MUTEX_INITIALIZER;
 static jc_class *dyn_make_array_class(int64_t loader, const char *desc, jc_class *comp) {
   jc_class *k = (jc_class *)GC_MALLOC(sizeof(jc_class));
   memset(k, 0, sizeof *k);
+  jc_class_ptr_register(k);
   k->name = dyn_strdup(desc);
   k->super = jc_class_for_name("java/lang/Object");
   k->kind = JC_KIND_ARRAY;
@@ -1181,6 +1183,7 @@ static jc_class *dyn_define_common(int64_t loader, int64_t name, int64_t bytes,
   } else {
     k = (jc_class *)GC_MALLOC(sizeof(jc_class));
     memset(k, 0, sizeof *k);
+    jc_class_ptr_register(k);
     k->name = dyn_strdup(actual);
     k->super = super;
     k->kind = 0;
@@ -4546,6 +4549,7 @@ static DynLambdaSite *dyn_make_lambda_site(JcDynClass *cur, const char *iname,
   memset(info, 0, sizeof *info);
   jc_class *k = (jc_class *)GC_MALLOC(sizeof(jc_class));
   memset(k, 0, sizeof *k);
+  jc_class_ptr_register(k);
   k->name = dyn_strdup(cname);
   k->super = jc_class_for_name("java/lang/Object");
   k->kind = 0;
