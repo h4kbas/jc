@@ -348,6 +348,7 @@ var builtinIfaces = map[string][]string{
 	"java/util/concurrent/CompletableFuture":                 {"java/util/concurrent/CompletionStage"},
 	"java/util/concurrent/CompletableFuture$DelayedExecutor": {"java/util/concurrent/Executor"},
 	"jc/CfTask":                     {"java/lang/Runnable"},
+	"jc/CollectionEnum":             {"java/util/Enumeration"},
 	"java/lang/Module":              {"java/lang/reflect/AnnotatedElement"},
 	"java/lang/module/ModuleFinder": {},
 }
