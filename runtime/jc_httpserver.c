@@ -664,7 +664,12 @@ void jc_hs_HttpContext_setHandler(int64_t o, int64_t h) { hs_context_of(o)->hand
 int64_t jc_hs_HttpContext_getAttributes(int64_t o) { return hs_context_of(o)->attributes; }
 int64_t jc_hs_HttpContext_getServer(int64_t o) { return hs_context_of(o)->server; }
 int64_t jc_hs_HttpContext_getFilters(int64_t o) { return hs_context_of(o)->filtersList; }
-void jc_hs_HttpContext_setAuthenticator(int64_t o, int64_t auth) { hs_context_of(o)->authenticator = auth; }
+int64_t jc_hs_HttpContext_setAuthenticator(int64_t o, int64_t auth) {
+  hs_context *c = hs_context_of(o);
+  int64_t prev = c->authenticator;
+  c->authenticator = auth;
+  return prev;
+}
 int64_t jc_hs_HttpContext_getAuthenticator(int64_t o) { return hs_context_of(o)->authenticator; }
 
 /* ----------------------------------------------------------- HTTP exchange */
@@ -1080,7 +1085,18 @@ void jc_hs_principal_init(int64_t o, int64_t user, int64_t realm) {
 }
 int64_t jc_hs_principal_getUsername(int64_t o) { return hs_principal_of(o)->username; }
 int64_t jc_hs_principal_getRealm(int64_t o) { return hs_principal_of(o)->realm; }
-int64_t jc_hs_principal_getName(int64_t o) { return hs_principal_of(o)->username; }
+int64_t jc_hs_principal_getName(int64_t o) {
+  hs_principal *p = hs_principal_of(o);
+  char *user = hs_utf8(p->username);
+  char *realm = hs_utf8(p->realm);
+  size_t ul = strlen(user), rl = strlen(realm);
+  char *out = (char *)GC_MALLOC(rl + 1 + ul + 1);
+  memcpy(out, realm, rl);
+  out[rl] = ':';
+  memcpy(out + rl + 1, user, ul);
+  out[rl + 1 + ul] = '\0';
+  return hs_str(out);
+}
 int32_t jc_hs_principal_equals(int64_t o, int64_t other) {
   if (o == other) return 1;
   if (o == 0 || other == 0) return 0;
@@ -1095,14 +1111,7 @@ int32_t jc_hs_principal_hashCode(int64_t o) {
   return jc_str_hashCode(p->username) ^ jc_str_hashCode(p->realm);
 }
 int64_t jc_hs_principal_toString(int64_t o) {
-  hs_principal *p = hs_principal_of(o);
-  hs_buf b = {0};
-  hs_buf_str(&b, "HttpPrincipal{username=");
-  hs_buf_str(&b, hs_utf8(p->username));
-  hs_buf_str(&b, ", realm=");
-  hs_buf_str(&b, hs_utf8(p->realm));
-  hs_buf_str(&b, "}");
-  return hs_buf_string(&b);
+  return jc_hs_principal_getName(o);
 }
 
 static char *hs_b64_decode(const char *in, int32_t *outLen) {
@@ -1671,8 +1680,13 @@ static void hs_process_connection(hs_server *s, int64_t sockObj) {
     hs_chain *chain = (hs_chain *)GC_MALLOC(sizeof(hs_chain));
     chain->exchange = exObj;
     chain->handler = ctx->handler;
-    chain->filters = ctx->filters;
-    chain->count = ctx->filterCount;
+    int32_t liveFilterCount = jc_list_size(ctx->filtersList);
+    if (liveFilterCount > 0) {
+      chain->filters = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)liveFilterCount);
+      for (int32_t i = 0; i < liveFilterCount; i++)
+        chain->filters[i] = jc_list_get(ctx->filtersList, i);
+    }
+    chain->count = liveFilterCount;
     chain->index = 0;
     int64_t chainObj = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("com/sun/net/httpserver/Filter$Chain"));
     *(hs_chain **)((char *)(intptr_t)chainObj + 8) = chain;
@@ -1716,6 +1730,7 @@ static void *hs_conn_thread(void *arg) {
   jc_stack_init_current();
   jc_safepoint_register_current();
   jc_thread_current();
+  jc_thread_current_mark_daemon();
   jc_frame *f = (jc_frame *)jc_frame_push();
   jc_frame_arm();
   if (setjmp(f->env) == 0) {
@@ -1741,6 +1756,7 @@ static void *hs_accept_thread(void *arg) {
   jc_stack_init_current();
   jc_safepoint_register_current();
   jc_thread_current();
+  jc_thread_current_mark_daemon();
   for (;;) {
     pthread_mutex_lock(&s->mu);
     int stopped = s->stopped;

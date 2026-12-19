@@ -30,28 +30,26 @@ public class HttpServerApi {
     HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     ExecutorService pool = Executors.newFixedThreadPool(2);
     server.setExecutor(pool);
-    final int[] initCount = new int[1];
-    server.createContext("/echo", new HttpHandler() {
+    HttpContext echo = server.createContext("/echo", new HttpHandler() {
       public void handle(HttpExchange ex) throws IOException {
         String body = read(ex.getRequestBody());
         String out = ex.getRequestMethod() + "|" + ex.getRequestURI().getPath()
             + "|" + ex.getRequestURI().getQuery()
             + "|" + ex.getRequestHeaders().getFirst("X-Test")
-            + "|" + body;
+            + "|" + body + "|" + ex.getProtocol();
         ex.getResponseHeaders().add("X-Method", ex.getRequestMethod());
         byte[] b = out.getBytes("UTF-8");
         ex.sendResponseHeaders(201, b.length);
         ex.getResponseBody().write(b);
         ex.close();
       }
-    }, new Filter() {
-      String state = "init";
-      public void init(HttpContext ctx) { state = "ready"; initCount[0]++; }
+    });
+    echo.getFilters().add(new Filter() {
+      public String description() { return "test"; }
       public void doFilter(HttpExchange ex, Chain chain) throws IOException {
-        ex.getResponseHeaders().set("X-Filter", state);
+        ex.getResponseHeaders().set("X-Filter", "active");
         chain.doFilter(ex);
       }
-      public void destroy() {}
     });
     HttpContext secret = server.createContext("/secret", new HttpHandler() {
       public void handle(HttpExchange ex) throws IOException {
@@ -63,7 +61,7 @@ public class HttpServerApi {
       }
     });
     secret.setAuthenticator(new BasicAuthenticator("realm") {
-      protected boolean checkCredentials(String user, String pass) {
+      public boolean checkCredentials(String user, String pass) {
         return user.equals("u") && pass.equals("p");
       }
     });
@@ -107,7 +105,7 @@ public class HttpServerApi {
     System.out.println("removed=" + gone.getResponseCode());
     gone.disconnect();
 
-    System.out.println("filterInit=" + initCount[0] + ",protocol=" + server.getProtocol());
+    System.out.println("filters=" + echo.getFilters().size());
     server.stop(0);
     pool.shutdown();
   }

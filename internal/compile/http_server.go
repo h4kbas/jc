@@ -52,12 +52,22 @@ func init() {
 		},
 		"com/sun/net/httpserver/Filter": {
 			Name: "com/sun/net/httpserver/Filter", Super: "java/lang/Object", Size: 8,
+			Methods: [][2]string{
+				{"doFilter", "(Lcom/sun/net/httpserver/HttpExchange;Lcom/sun/net/httpserver/Filter$Chain;)V"},
+				{"description", "()Ljava/lang/String;"},
+				{"init", "(Lcom/sun/net/httpserver/HttpContext;)V"},
+				{"destroy", "()V"},
+			},
 		},
 		"com/sun/net/httpserver/Filter$Chain": {
 			Name: "com/sun/net/httpserver/Filter$Chain", Super: "java/lang/Object", Size: 16,
+			Methods: [][2]string{{"doFilter", "(Lcom/sun/net/httpserver/HttpExchange;)V"}},
 		},
 		"com/sun/net/httpserver/Authenticator": {
 			Name: "com/sun/net/httpserver/Authenticator", Super: "java/lang/Object", Size: 8,
+			Methods: [][2]string{
+				{"authenticate", "(Lcom/sun/net/httpserver/HttpExchange;)Lcom/sun/net/httpserver/Authenticator$Result;"},
+			},
 		},
 		"com/sun/net/httpserver/Authenticator$Result": {
 			Name: "com/sun/net/httpserver/Authenticator$Result", Super: "java/lang/Object", Size: 16,
@@ -73,6 +83,9 @@ func init() {
 		},
 		"com/sun/net/httpserver/BasicAuthenticator": {
 			Name: "com/sun/net/httpserver/BasicAuthenticator", Super: "com/sun/net/httpserver/Authenticator", Size: 16,
+			Methods: [][2]string{
+				{"checkCredentials", "(Ljava/lang/String;Ljava/lang/String;)Z"},
+			},
 		},
 		"com/sun/net/httpserver/HttpPrincipal": {
 			Name: "com/sun/net/httpserver/HttpPrincipal", Super: "java/lang/Object", Size: 16,
@@ -148,8 +161,8 @@ func init() {
 	inst(ctx, "getAttributes", "()Ljava/util/Map;", "jc_hs_HttpContext_getAttributes", "i64")
 	inst(ctx, "getServer", "()Lcom/sun/net/httpserver/HttpServer;", "jc_hs_HttpContext_getServer", "i64")
 	inst(ctx, "getFilters", "()Ljava/util/List;", "jc_hs_HttpContext_getFilters", "i64")
-	inst(ctx, "setAuthenticator", "(Lcom/sun/net/httpserver/Authenticator;)V",
-		"jc_hs_HttpContext_setAuthenticator", "void", "i64")
+	inst(ctx, "setAuthenticator", "(Lcom/sun/net/httpserver/Authenticator;)Lcom/sun/net/httpserver/Authenticator;",
+		"jc_hs_HttpContext_setAuthenticator", "i64", "i64")
 	inst(ctx, "getAuthenticator", "()Lcom/sun/net/httpserver/Authenticator;",
 		"jc_hs_HttpContext_getAuthenticator", "i64")
 
@@ -169,7 +182,7 @@ func init() {
 	inst(ex, "setStreams", "(Ljava/io/InputStream;Ljava/io/OutputStream;)V", "jc_hs_exchange_setStreams", "void", "i64", "i64")
 	inst(ex, "setAttribute", "(Ljava/lang/String;Ljava/lang/Object;)V", "jc_hs_exchange_setAttribute", "void", "i64", "i64")
 	inst(ex, "getAttribute", "(Ljava/lang/String;)Ljava/lang/Object;", "jc_hs_exchange_getAttribute", "i64", "i64")
-	inst(ex, "getPrincipal", "()Ljava/security/Principal;", "jc_hs_exchange_getPrincipal", "i64")
+	inst(ex, "getPrincipal", "()Lcom/sun/net/httpserver/HttpPrincipal;", "jc_hs_exchange_getPrincipal", "i64")
 
 	hd := "com/sun/net/httpserver/Headers"
 	inst(hd, "<init>", "()V", "jc_hs_headers_init", "void")
@@ -205,9 +218,9 @@ func init() {
 	inst(auth, "<init>", "()V", "jc_hs_auth_noop", "void")
 	res := "com/sun/net/httpserver/Authenticator$Result"
 	inst(res, "<init>", "()V", "jc_hs_auth_noop", "void")
-	inst("com/sun/net/httpserver/Authenticator$Success", "<init>", "(Ljava/security/Principal;)V",
+	inst("com/sun/net/httpserver/Authenticator$Success", "<init>", "(Lcom/sun/net/httpserver/HttpPrincipal;)V",
 		"jc_hs_auth_success_init", "void", "i64")
-	inst("com/sun/net/httpserver/Authenticator$Success", "getPrincipal", "()Ljava/security/Principal;",
+	inst("com/sun/net/httpserver/Authenticator$Success", "getPrincipal", "()Lcom/sun/net/httpserver/HttpPrincipal;",
 		"jc_hs_auth_success_getPrincipal", "i64")
 	inst("com/sun/net/httpserver/Authenticator$Failure", "<init>", "(I)V",
 		"jc_hs_auth_failure_init", "void", "i32")
