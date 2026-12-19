@@ -979,7 +979,8 @@ Runtime classes:
   configured initial/maximum limits and live collector totals;
   `HotSpotDiagnosticMXBean` exposes `MaxHeapSize`, `InitialHeapSize`,
   `UseCompressedOops` and `UseCompressedClassPointers` as read-only
-  `VMOption`s. `MemoryMXBean` and
+  `VMOption`s; the compressed-oops options reflect the selected
+  `JC_REF_STRATEGY` reference representation. `MemoryMXBean` and
   `GarbageCollectorMXBean` also act as notification emitters, using
   `MemoryNotificationInfo` threshold/collection notifications and
   `com.sun.management.GcInfo` collection notifications. Open MBean composite

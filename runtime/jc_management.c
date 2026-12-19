@@ -2122,7 +2122,7 @@ typedef struct { int64_t name, value; int32_t origin; } mgmt_vmopt;
 static mgmt_vmopt *vmopt_of(int64_t s) { return s ? (mgmt_vmopt *)mgmt_state(s) : NULL; }
 static int32_t hotspot_known_option(const char *name, char *val, size_t cap) {
   if (!strcmp(name, "UseCompressedOops") || !strcmp(name, "UseCompressedClassPointers")) {
-    snprintf(val, cap, "%s", "false");
+    snprintf(val, cap, "%s", jc_ref_is_compressed() ? "true" : "false");
     return 1;
   }
   if (!strcmp(name, "MaxHeapSize")) {

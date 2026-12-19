@@ -2478,6 +2478,11 @@ int64_t jc_system_getProperty(int64_t key) {
   if (strcmp(k, "jc.reference.compressed") == 0) {
     return str_cstr(jc_ref_is_compressed() ? "true" : "false");
   }
+  if (strcmp(k, "jc.reference.handles") == 0) {
+    char num[64];
+    snprintf(num, sizeof num, "%d", jc_ref_live_handles());
+    return str_cstr(num);
+  }
   if (strcmp(k, "jc.heap.max") == 0 || strcmp(k, "jc.heap.initial") == 0) {
     char num[64];
     snprintf(num, sizeof num, "%lld", (long long)(strcmp(k, "jc.heap.max") == 0
@@ -2611,7 +2616,7 @@ int64_t jc_system_getProperties(void) {
       "java.vendor", "java.class.version", "java.vm.name", "java.vm.version",
       "java.vm.vendor", "java.vm.info", "java.specification.version",
       "sun.arch.data.model", "jc.reference.strategy", "jc.reference.compressed",
-      "jc.heap.max", "jc.heap.initial", "os.name", "os.arch", "user.dir",
+      "jc.reference.handles", "jc.heap.max", "jc.heap.initial", "os.name", "os.arch", "user.dir",
       "user.home", "user.name", "java.io.tmpdir", "file.encoding",
       "java.awt.headless", "java.library.path"};
   for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {

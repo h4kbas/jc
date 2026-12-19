@@ -3139,10 +3139,13 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
             if ((op == 0xb4 || op == 0xb5) && base == 0)
               dyn_throw("java/lang/NullPointerException", "null field access");
             if (is_static) {
+              int is_ref = fd[0] == 'L' || fd[0] == '[';
               if (put) {
-                jc_static_put_in(decl != NULL ? decl : fcls, (void *)(intptr_t)addr, val);
+                if (is_ref) jc_static_put_in_ref(decl != NULL ? decl : fcls, (void *)(intptr_t)addr, val);
+                else jc_static_put_in(decl != NULL ? decl : fcls, (void *)(intptr_t)addr, val);
               } else {
-                val = jc_static_get_in(decl != NULL ? decl : fcls, (void *)(intptr_t)addr);
+                if (is_ref) val = jc_static_get_in_ref(decl != NULL ? decl : fcls, (void *)(intptr_t)addr);
+                else val = jc_static_get_in(decl != NULL ? decl : fcls, (void *)(intptr_t)addr);
                 val = norm_desc(fd[0], val);
                 dyn_push0(stack, &spv, stack_cap, val);
                 if (fd[0] == 'J' || fd[0] == 'D') dyn_push0(stack, &spv, stack_cap, 0);

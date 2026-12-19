@@ -21,6 +21,8 @@ func TestHeapSizingLimitsAndOOM(t *testing.T) {
 
 public class HeapLimits {
     static volatile byte[] keep;
+    static Object staticRef;
+    static String staticStr = "init";
     public static void main(String[] args) throws Exception {
         Runtime r = Runtime.getRuntime();
         MemoryUsage h = ManagementFactory.getMemoryMXBean().getHeapMemoryUsage();
@@ -34,10 +36,27 @@ public class HeapLimits {
             + ":" + System.getProperty("java.vm.name"));
         System.out.println("ref=" + System.getProperty("jc.reference.strategy")
             + ":" + System.getProperty("jc.reference.compressed"));
+        String vmOops = ManagementFactory.getPlatformMXBean(
+            com.sun.management.HotSpotDiagnosticMXBean.class).getVMOption("UseCompressedOops").getValue();
+        System.out.println("vmOops=" + vmOops);
         System.out.println("heapProp=" + System.getProperty("jc.heap.max")
             + ":" + System.getProperty("jc.heap.initial"));
+        int h0 = Integer.parseInt(System.getProperty("jc.reference.handles"));
+        staticRef = new byte[64];
+        int h1 = Integer.parseInt(System.getProperty("jc.reference.handles"));
+        staticRef = null;
+        int h2 = Integer.parseInt(System.getProperty("jc.reference.handles"));
+        System.out.println("handles=" + (h1 > h0) + ":" + (h2 < h1) + ":" + (h0 >= 0));
+        staticRef = new byte[64];
+        staticStr = "changed";
         r.gc();
-        r.runFinalization();
+        System.out.println("staticRef=" + (staticRef instanceof byte[]) + ":" + staticStr.equals("changed"));
+        int hBefore = Integer.parseInt(System.getProperty("jc.reference.handles"));
+        for (int i = 0; i < 100000; i++) staticRef = new byte[1024];
+        int hAfter = Integer.parseInt(System.getProperty("jc.reference.handles"));
+        staticRef = null;
+        r.gc();
+        System.out.println("handlesBounded=" + (hAfter <= hBefore + 8));
         System.out.println("gc=true");
         if (args.length > 0 && args[0].equals("oom")) {
             try {
@@ -86,33 +105,59 @@ public class HeapLimits {
 		"init=8388608\n",
 		"order=true:true\n",
 		"flags=true:true:jc\n",
-		"ref=uncompressed:false\n",
+		"ref=compressed:true\n",
+		"vmOops=true\n",
 		"heapProp=" + max64 + ":8388608\n",
+		"handles=true:true:true\n",
+		"staticRef=true:true\n",
+		"handlesBounded=true\n",
 		"gc=true\n",
 		"oom=caught:Java heap space\n",
 		"recovered=true\n",
 	} {
 		if !strings.Contains(out, want) {
-			t.Fatalf("64m output missing %q:\n%s\nstderr:\n%s", want, out, errb)
+			t.Fatalf("64m auto output missing %q:\n%s\nstderr:\n%s", want, out, errb)
 		}
 	}
 	if errb != "" {
 		t.Fatalf("unexpected stderr from heap probe: %s", errb)
 	}
 
-	const max5g = "5368709120"
-	out, errb = runEnv([]string{"JC_MAX_HEAP=5g", "JC_REF_STRATEGY=compressed"})
+	out, errb = runEnv([]string{"JC_MAX_HEAP=64m", "JC_INITIAL_HEAP=8m", "JC_REF_STRATEGY=uncompressed"}, "oom")
 	for _, want := range []string{
-		"max=" + max5g + "\n",
-		"mx=true\n",
+		"max=" + max64 + "\n",
 		"ref=uncompressed:false\n",
-		"heapProp=" + max5g + ":4194304\n",
+		"vmOops=false\n",
+		"handles=false:false:true\n",
+		"staticRef=true:true\n",
+		"handlesBounded=true\n",
+		"oom=caught:Java heap space\n",
+		"recovered=true\n",
 	} {
 		if !strings.Contains(out, want) {
-			t.Fatalf("5g output missing %q:\n%s\nstderr:\n%s", want, out, errb)
+			t.Fatalf("64m uncompressed output missing %q:\n%s\nstderr:\n%s", want, out, errb)
 		}
 	}
 	if errb != "" {
-		t.Fatalf("unexpected stderr from 5g probe: %s", errb)
+		t.Fatalf("unexpected stderr from uncompressed heap probe: %s", errb)
+	}
+
+	const max5g = "5368709120"
+	for _, strategy := range []string{"compressed", "auto"} {
+		out, errb = runEnv([]string{"JC_MAX_HEAP=5g", "JC_REF_STRATEGY=" + strategy})
+		for _, want := range []string{
+			"max=" + max5g + "\n",
+			"mx=true\n",
+			"ref=compressed:true\n",
+			"vmOops=true\n",
+			"heapProp=" + max5g + ":4194304\n",
+		} {
+			if !strings.Contains(out, want) {
+				t.Fatalf("5g %s output missing %q:\n%s\nstderr:\n%s", strategy, want, out, errb)
+			}
+		}
+		if errb != "" {
+			t.Fatalf("unexpected stderr from 5g %s probe: %s", strategy, errb)
+		}
 	}
 }

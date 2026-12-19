@@ -580,6 +580,13 @@ jc_ref_strategy jc_ref_strategy_current(void);
 const char *jc_ref_strategy_name(void);
 int32_t jc_ref_strategy_requested_compressed(void);
 int32_t jc_ref_is_compressed(void);
+int64_t jc_ref_compress(int64_t obj);
+int64_t jc_ref_decompress(int64_t ref);
+void jc_ref_retain(int64_t ref);
+void jc_ref_release(int64_t ref);
+int32_t jc_ref_live_handles(void);
+int64_t jc_ref_slot_get(const int64_t *slot, int32_t ordered);
+void jc_ref_slot_set(int64_t *slot, int64_t obj, int32_t ordered);
 
 /* allocation */
 void *jc_alloc(jc_class *k);
@@ -3548,6 +3555,15 @@ void jc_static_put_in_ordered(jc_class *cls, void *addr, int64_t value);
 /* Resolve a static field's canonical address to its storage slot for cls. */
 int64_t *jc_static_slot_ptr(jc_class *cls, void *addr);
 void jc_register_static_init(jc_class *cls, void *addr, int64_t value);
+void jc_register_static_init_ref(jc_class *cls, void *addr, int64_t value);
+int64_t jc_static_get_ref(jc_class *canonical, int64_t self, void *addr);
+void jc_static_put_ref(jc_class *canonical, int64_t self, void *addr, int64_t value);
+int64_t jc_static_get_ref_ordered(jc_class *canonical, int64_t self, void *addr);
+void jc_static_put_ref_ordered(jc_class *canonical, int64_t self, void *addr, int64_t value);
+int64_t jc_static_get_in_ref(jc_class *cls, void *addr);
+void jc_static_put_in_ref(jc_class *cls, void *addr, int64_t value);
+int64_t jc_static_get_in_ref_ordered(jc_class *cls, void *addr);
+void jc_static_put_in_ref_ordered(jc_class *cls, void *addr, int64_t value);
 void jc_register_parallel_capable(jc_class *cls);
 int32_t jc_classloader_registerAsParallelCapable(jc_class *cls);
 int32_t jc_classloader_isParallelCapable(int64_t loader);
