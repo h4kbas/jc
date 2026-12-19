@@ -1,6 +1,7 @@
 /* Platform font rasterization bridge for Java2D.
- * FreeType is loaded dynamically on Unix so no build-time dependency is
- * required; Apple links CoreText/CoreGraphics and Windows links DirectWrite. */
+ * FreeType is loaded dynamically on Unix and CoreText/CoreGraphics on macOS,
+ * so no build-time dependency is required; iOS links the system frameworks
+ * and Windows links DirectWrite. */
 #include "jc.h"
 #include "jc_font.h"
 
@@ -446,6 +447,38 @@ typedef struct CGPoint { CGFloat x, y; } CGPoint;
 typedef struct CGSize { CGFloat width, height; } CGSize;
 typedef struct CGRect { CGPoint origin; CGSize size; } CGRect;
 
+typedef CFStringRef (*ct_cf_string_create_fn)(CFAllocatorRef, const char *, uint32_t);
+typedef void (*ct_cf_release_fn)(CFTypeRef);
+typedef CTFontRef (*ct_font_create_fn)(CFStringRef, CGFloat, const void *);
+typedef int (*ct_font_glyphs_fn)(CTFontRef, const UniChar *, CGGlyph *, CFIndex);
+typedef double (*ct_font_advances_fn)(CTFontRef, int, const CGGlyph *, CGSize *, CFIndex);
+typedef void (*ct_font_draw_fn)(CTFontRef, const CGGlyph *, const CGPoint *, size_t, CGContextRef);
+typedef CGColorSpaceRef (*cg_colorspace_gray_fn)(void);
+typedef void (*cg_colorspace_release_fn)(CGColorSpaceRef);
+typedef CGContextRef (*cg_bitmap_context_create_fn)(void *, size_t, size_t, size_t, size_t,
+                                                    CGColorSpaceRef, uint32_t);
+typedef void (*cg_context_release_fn)(CGContextRef);
+typedef void (*cg_context_set_antialias_fn)(CGContextRef, int);
+typedef void (*cg_context_set_gray_fill_fn)(CGContextRef, CGFloat, CGFloat);
+typedef void (*cg_context_fill_rect_fn)(CGContextRef, CGRect);
+
+static ct_cf_string_create_fn p_cf_string_create;
+static ct_cf_release_fn p_cf_release;
+static ct_font_create_fn p_ct_font_create;
+static ct_font_glyphs_fn p_ct_font_glyphs;
+static ct_font_advances_fn p_ct_font_advances;
+static ct_font_draw_fn p_ct_font_draw;
+static cg_colorspace_gray_fn p_cg_colorspace_gray;
+static cg_colorspace_release_fn p_cg_colorspace_release;
+static cg_bitmap_context_create_fn p_cg_bitmap_context_create;
+static cg_context_release_fn p_cg_context_release;
+static cg_context_set_antialias_fn p_cg_context_set_antialias;
+static cg_context_set_gray_fill_fn p_cg_context_set_gray_fill;
+static cg_context_fill_rect_fn p_cg_context_fill_rect;
+
+static int g_ct_tried, g_ct_ok;
+
+#if defined(JC_PLATFORM_IOS)
 extern CFStringRef CFStringCreateWithCString(CFAllocatorRef, const char *, uint32_t);
 extern void CFRelease(CFTypeRef);
 extern CTFontRef CTFontCreateWithName(CFStringRef, CGFloat, const void *);
@@ -461,21 +494,98 @@ extern void CGContextSetShouldAntialias(CGContextRef, int);
 extern void CGContextSetGrayFillColor(CGContextRef, CGFloat, CGFloat);
 extern void CGContextFillRect(CGContextRef, CGRect);
 
+static int ct_init(void) {
+  if (g_ct_tried) return g_ct_ok;
+  g_ct_tried = 1;
+  p_cf_string_create = CFStringCreateWithCString;
+  p_cf_release = CFRelease;
+  p_ct_font_create = CTFontCreateWithName;
+  p_ct_font_glyphs = CTFontGetGlyphsForCharacters;
+  p_ct_font_advances = CTFontGetAdvancesForGlyphs;
+  p_ct_font_draw = CTFontDrawGlyphs;
+  p_cg_colorspace_gray = CGColorSpaceCreateDeviceGray;
+  p_cg_colorspace_release = CGColorSpaceRelease;
+  p_cg_bitmap_context_create = CGBitmapContextCreate;
+  p_cg_context_release = CGContextRelease;
+  p_cg_context_set_antialias = CGContextSetShouldAntialias;
+  p_cg_context_set_gray_fill = CGContextSetGrayFillColor;
+  p_cg_context_fill_rect = CGContextFillRect;
+  g_ct_ok = p_cf_string_create && p_cf_release && p_ct_font_create &&
+            p_ct_font_glyphs && p_ct_font_advances && p_ct_font_draw &&
+            p_cg_colorspace_gray && p_cg_colorspace_release &&
+            p_cg_bitmap_context_create && p_cg_context_release &&
+            p_cg_context_set_antialias && p_cg_context_set_gray_fill &&
+            p_cg_context_fill_rect;
+  return g_ct_ok;
+}
+#else
+static void *ct_open_framework(const char *name) {
+  char path[256];
+  snprintf(path, sizeof path, "/System/Library/Frameworks/%s.framework/%s", name, name);
+  return jc_dl_open(path);
+}
+
+static void ct_close_frameworks(void *ct, void *cg, void *cf) {
+  if (ct) jc_dl_close(ct);
+  if (cg) jc_dl_close(cg);
+  if (cf) jc_dl_close(cf);
+}
+
+static int ct_init(void) {
+  if (g_ct_tried) return g_ct_ok;
+  g_ct_tried = 1;
+  void *ct = ct_open_framework("CoreText");
+  void *cg = ct_open_framework("CoreGraphics");
+  void *cf = ct_open_framework("CoreFoundation");
+  if (!ct || !cg || !cf) {
+    ct_close_frameworks(ct, cg, cf);
+    return 0;
+  }
+  p_cf_string_create = (ct_cf_string_create_fn)jc_dl_symbol(cf, "CFStringCreateWithCString");
+  p_cf_release = (ct_cf_release_fn)jc_dl_symbol(cf, "CFRelease");
+  p_ct_font_create = (ct_font_create_fn)jc_dl_symbol(ct, "CTFontCreateWithName");
+  p_ct_font_glyphs = (ct_font_glyphs_fn)jc_dl_symbol(ct, "CTFontGetGlyphsForCharacters");
+  p_ct_font_advances = (ct_font_advances_fn)jc_dl_symbol(ct, "CTFontGetAdvancesForGlyphs");
+  p_ct_font_draw = (ct_font_draw_fn)jc_dl_symbol(ct, "CTFontDrawGlyphs");
+  p_cg_colorspace_gray = (cg_colorspace_gray_fn)jc_dl_symbol(cg, "CGColorSpaceCreateDeviceGray");
+  p_cg_colorspace_release = (cg_colorspace_release_fn)jc_dl_symbol(cg, "CGColorSpaceRelease");
+  p_cg_bitmap_context_create =
+      (cg_bitmap_context_create_fn)jc_dl_symbol(cg, "CGBitmapContextCreate");
+  p_cg_context_release = (cg_context_release_fn)jc_dl_symbol(cg, "CGContextRelease");
+  p_cg_context_set_antialias =
+      (cg_context_set_antialias_fn)jc_dl_symbol(cg, "CGContextSetShouldAntialias");
+  p_cg_context_set_gray_fill =
+      (cg_context_set_gray_fill_fn)jc_dl_symbol(cg, "CGContextSetGrayFillColor");
+  p_cg_context_fill_rect = (cg_context_fill_rect_fn)jc_dl_symbol(cg, "CGContextFillRect");
+  if (!p_cf_string_create || !p_cf_release || !p_ct_font_create ||
+      !p_ct_font_glyphs || !p_ct_font_advances || !p_ct_font_draw ||
+      !p_cg_colorspace_gray || !p_cg_colorspace_release ||
+      !p_cg_bitmap_context_create || !p_cg_context_release ||
+      !p_cg_context_set_antialias || !p_cg_context_set_gray_fill ||
+      !p_cg_context_fill_rect) {
+    ct_close_frameworks(ct, cg, cf);
+    return 0;
+  }
+  g_ct_ok = 1;
+  return 1;
+}
+#endif
+
 static int g_ct_row0_top = -1;
 
 static int ct_probe_row0_top(void) {
   if (g_ct_row0_top >= 0) return g_ct_row0_top;
   g_ct_row0_top = 0;
-  CGColorSpaceRef cs = CGColorSpaceCreateDeviceGray();
+  CGColorSpaceRef cs = p_cg_colorspace_gray();
   if (!cs) return 0;
   uint8_t buf[4] = {0, 0, 0, 0};
-  CGContextRef ctx = CGBitmapContextCreate(buf, 2, 2, 8, 2, cs, 0);
-  CGColorSpaceRelease(cs);
+  CGContextRef ctx = p_cg_bitmap_context_create(buf, 2, 2, 8, 2, cs, 0);
+  p_cg_colorspace_release(cs);
   if (!ctx) return 0;
-  CGContextSetGrayFillColor(ctx, 1.0, 1.0);
+  p_cg_context_set_gray_fill(ctx, 1.0, 1.0);
   CGRect r = {{0.0, 0.0}, {1.0, 1.0}};
-  CGContextFillRect(ctx, r);
-  CGContextRelease(ctx);
+  p_cg_context_fill_rect(ctx, r);
+  p_cg_context_release(ctx);
   if (buf[2] != 0 && buf[0] == 0) g_ct_row0_top = 1;
   return g_ct_row0_top;
 }
@@ -501,38 +611,39 @@ static const char *ct_font_name(const char *family, int style) {
 }
 
 static int ct_glyph(const char *family, int style, int size, int cp, jc_glyph_bitmap *out) {
-  CFStringRef cfname = CFStringCreateWithCString(NULL, ct_font_name(family, style), 0x08000100u);
+  if (!ct_init()) return 0;
+  CFStringRef cfname = p_cf_string_create(NULL, ct_font_name(family, style), 0x08000100u);
   if (!cfname) return 0;
-  CTFontRef font = CTFontCreateWithName(cfname, (CGFloat)size, NULL);
-  CFRelease(cfname);
+  CTFontRef font = p_ct_font_create(cfname, (CGFloat)size, NULL);
+  p_cf_release(cfname);
   if (!font) return 0;
   UniChar uch = (UniChar)(cp & 0xffff);
   CGGlyph glyph = 0;
-  if (!CTFontGetGlyphsForCharacters(font, &uch, &glyph, 1)) {
+  if (!p_ct_font_glyphs(font, &uch, &glyph, 1)) {
     uch = '?';
-    if (!CTFontGetGlyphsForCharacters(font, &uch, &glyph, 1)) { CFRelease(font); return 0; }
+    if (!p_ct_font_glyphs(font, &uch, &glyph, 1)) { p_cf_release(font); return 0; }
   }
   CGSize adv = {0, 0};
-  CTFontGetAdvancesForGlyphs(font, 0, &glyph, &adv, 1);
+  p_ct_font_advances(font, 0, &glyph, &adv, 1);
   int dim = size * 3 + 16;
   if (dim < 32) dim = 32;
   if (dim > 1024) dim = 1024;
   CGFloat base_x = (CGFloat)(size + 8);
   CGFloat base_y = (CGFloat)(size + 8);
   uint8_t *buf = (uint8_t *)GC_MALLOC_ATOMIC((size_t)dim * (size_t)dim);
-  if (!buf) { CFRelease(font); return 0; }
+  if (!buf) { p_cf_release(font); return 0; }
   memset(buf, 0, (size_t)dim * (size_t)dim);
-  CGColorSpaceRef cs = CGColorSpaceCreateDeviceGray();
-  if (!cs) { CFRelease(font); return 0; }
-  CGContextRef ctx = CGBitmapContextCreate(buf, (size_t)dim, (size_t)dim, 8, (size_t)dim, cs, 0);
-  CGColorSpaceRelease(cs);
-  if (!ctx) { CFRelease(font); return 0; }
-  CGContextSetShouldAntialias(ctx, 1);
-  CGContextSetGrayFillColor(ctx, 1.0, 1.0);
+  CGColorSpaceRef cs = p_cg_colorspace_gray();
+  if (!cs) { p_cf_release(font); return 0; }
+  CGContextRef ctx = p_cg_bitmap_context_create(buf, (size_t)dim, (size_t)dim, 8, (size_t)dim, cs, 0);
+  p_cg_colorspace_release(cs);
+  if (!ctx) { p_cf_release(font); return 0; }
+  p_cg_context_set_antialias(ctx, 1);
+  p_cg_context_set_gray_fill(ctx, 1.0, 1.0);
   CGPoint pos = {base_x, base_y};
-  CTFontDrawGlyphs(font, &glyph, &pos, 1, ctx);
-  CGContextRelease(ctx);
-  CFRelease(font);
+  p_ct_font_draw(font, &glyph, &pos, 1, ctx);
+  p_cg_context_release(ctx);
+  p_cf_release(font);
   int row0_top = ct_probe_row0_top();
   int minx = dim, miny = dim, maxx = -1, maxy = -1;
   for (int r = 0; r < dim; r++) {
@@ -569,7 +680,7 @@ static int ct_glyph(const char *family, int style, int size, int cp, jc_glyph_bi
   return 1;
 }
 
-const char *jc_font_backend_name(void) { return "CoreText"; }
+const char *jc_font_backend_name(void) { return ct_init() ? "CoreText" : "bitmap"; }
 
 int jc_font_rasterize_glyph(const char *family, int32_t style, int32_t size,
                             int32_t codepoint, jc_glyph_bitmap *out) {
