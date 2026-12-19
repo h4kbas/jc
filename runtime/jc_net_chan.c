@@ -620,7 +620,7 @@ int64_t jc_socketchannel_shutdownOutput(int64_t o) {
 int64_t jc_socketchannel_socket(int64_t o) {
   jc_chan *c = chan_of(o);
   if (c->fd == JC_INVALID_SOCKET) return jc_socket_new();
-  return jc_socket_wrap_channel((int32_t)c->fd, c->connected, c->bound);
+  return jc_socket_wrap_channel((int64_t)(intptr_t)c->fd, c->connected, c->bound);
 }
 
 /* ----------------------------------------------------- ServerSocketChannel */
@@ -822,7 +822,7 @@ int64_t jc_chan_setOption(int64_t o, int64_t opt, int64_t val) {
     if (c->kind == 2) chan_socket(c, fam, SOCK_DGRAM);
     else chan_socket(c, fam, SOCK_STREAM);
   }
-  jc_sockopt_set_fd((int32_t)c->fd, id, val);
+  jc_sockopt_set_fd((int64_t)(intptr_t)c->fd, id, val);
   return o;
 }
 int64_t jc_chan_getOption(int64_t o, int64_t opt) {
@@ -838,7 +838,7 @@ int64_t jc_chan_getOption(int64_t o, int64_t opt) {
     if (c->kind == 2) chan_socket(c, fam, SOCK_DGRAM);
     else chan_socket(c, fam, SOCK_STREAM);
   }
-  return jc_sockopt_get_fd((int32_t)c->fd, id);
+  return jc_sockopt_get_fd((int64_t)(intptr_t)c->fd, id);
 }
 int64_t jc_chan_supportedOptions(int64_t o) {
   jc_chan *c = chan_of(o);

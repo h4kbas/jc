@@ -1,6 +1,9 @@
 #if !defined(_WIN32) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE
 #endif
+#if defined(_WIN32) && !defined(_WIN32_WINNT)
+#define _WIN32_WINNT 0x0602
+#endif
 #include "jc_sys.h"
 #include "jc_platform.h"
 
@@ -13,6 +16,7 @@
 #ifdef _WIN32
 #include <io.h>
 #include <signal.h>
+#include <winsock2.h>
 #include <windows.h>
 #else
 #include <dlfcn.h>
@@ -25,6 +29,127 @@
 #include <time.h>
 #include <unistd.h>
 #endif
+
+/* --------------------------------------------------- UTF-8 / UTF-16 */
+
+size_t jc_utf8_to_utf16(const char *src, uint16_t *dst, size_t cap) {
+  if (src == NULL) return (size_t)-1;
+  size_t out = 0;
+  const unsigned char *p = (const unsigned char *)src;
+  while (*p != 0) {
+    uint32_t cp = 0;
+    size_t extra = 0;
+    unsigned char c = *p++;
+    if (c < 0x80) { cp = c; }
+    else if ((c & 0xE0) == 0xC0) { cp = c & 0x1F; extra = 1; if (cp < 2) return (size_t)-1; }
+    else if ((c & 0xF0) == 0xE0) { cp = c & 0x0F; extra = 2; }
+    else if ((c & 0xF8) == 0xF0) { cp = c & 0x07; extra = 3; if (cp > 4) return (size_t)-1; }
+    else return (size_t)-1;
+    for (size_t i = 0; i < extra; i++) {
+      if ((*p & 0xC0) != 0x80) return (size_t)-1;
+      cp = (cp << 6) | (uint32_t)(*p++ & 0x3F);
+    }
+    if ((extra == 1 && cp < 0x80) || (extra == 2 && cp < 0x800) ||
+        (extra == 3 && cp < 0x10000)) return (size_t)-1;
+    if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return (size_t)-1;
+    if (cp <= 0xFFFF) {
+      if (dst != NULL && out < cap) dst[out] = (uint16_t)cp;
+      out++;
+    } else {
+      cp -= 0x10000;
+      uint16_t hi = (uint16_t)(0xD800 + (cp >> 10));
+      uint16_t lo = (uint16_t)(0xDC00 + (cp & 0x3FF));
+      if (dst != NULL && out < cap) dst[out] = hi;
+      out++;
+      if (dst != NULL && out < cap) dst[out] = lo;
+      out++;
+    }
+  }
+  if (dst != NULL && out < cap) dst[out] = 0;
+  return out;
+}
+
+size_t jc_utf16_to_utf8(const uint16_t *src, size_t len, char *dst, size_t cap) {
+  if (src == NULL && len != 0) return (size_t)-1;
+  size_t out = 0;
+  for (size_t i = 0; i < len; i++) {
+    uint32_t cp = src[i];
+    if (cp >= 0xD800 && cp <= 0xDBFF) {
+      if (i + 1 >= len) return (size_t)-1;
+      uint32_t lo = src[++i];
+      if (lo < 0xDC00 || lo > 0xDFFF) return (size_t)-1;
+      cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+    } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
+      return (size_t)-1;
+    }
+    unsigned char bytes[4];
+    size_t n = 0;
+    if (cp < 0x80) { bytes[n++] = (unsigned char)cp; }
+    else if (cp < 0x800) {
+      bytes[n++] = (unsigned char)(0xC0 | (cp >> 6));
+      bytes[n++] = (unsigned char)(0x80 | (cp & 0x3F));
+    } else if (cp < 0x10000) {
+      bytes[n++] = (unsigned char)(0xE0 | (cp >> 12));
+      bytes[n++] = (unsigned char)(0x80 | ((cp >> 6) & 0x3F));
+      bytes[n++] = (unsigned char)(0x80 | (cp & 0x3F));
+    } else {
+      bytes[n++] = (unsigned char)(0xF0 | (cp >> 18));
+      bytes[n++] = (unsigned char)(0x80 | ((cp >> 12) & 0x3F));
+      bytes[n++] = (unsigned char)(0x80 | ((cp >> 6) & 0x3F));
+      bytes[n++] = (unsigned char)(0x80 | (cp & 0x3F));
+    }
+    if (dst != NULL && out + n <= cap) memcpy(dst + out, bytes, n);
+    out += n;
+  }
+  if (dst != NULL && out < cap) dst[out] = '\0';
+  return out;
+}
+
+uint16_t *jc_utf8_to_utf16_dup(const char *src) {
+  size_t n = jc_utf8_to_utf16(src, NULL, 0);
+  if (n == (size_t)-1) return NULL;
+  uint16_t *out = (uint16_t *)malloc((n + 1) * sizeof(uint16_t));
+  if (out == NULL) return NULL;
+  if (jc_utf8_to_utf16(src, out, n + 1) != n) {
+    free(out);
+    return NULL;
+  }
+  return out;
+}
+
+char *jc_utf16_to_utf8_dup(const uint16_t *src, size_t len) {
+  size_t n = jc_utf16_to_utf8(src, len, NULL, 0);
+  if (n == (size_t)-1) return NULL;
+  char *out = (char *)malloc(n + 1);
+  if (out == NULL) return NULL;
+  if (jc_utf16_to_utf8(src, len, out, n + 1) != n) {
+    free(out);
+    return NULL;
+  }
+  return out;
+}
+
+FILE *jc_sys_fopen(const char *utf8_path, const char *mode) {
+  if (utf8_path == NULL || mode == NULL) return NULL;
+#ifdef _WIN32
+  uint16_t *wpath = jc_utf8_to_utf16_dup(utf8_path);
+  size_t mlen = strlen(mode);
+  uint16_t *wmode = (uint16_t *)malloc((mlen + 1) * sizeof(uint16_t));
+  if (wpath == NULL || wmode == NULL) {
+    free(wpath);
+    free(wmode);
+    errno = EINVAL;
+    return NULL;
+  }
+  for (size_t i = 0; i <= mlen; i++) wmode[i] = (uint16_t)(unsigned char)mode[i];
+  FILE *f = _wfopen((const wchar_t *)wpath, (const wchar_t *)wmode);
+  free(wpath);
+  free(wmode);
+  return f;
+#else
+  return fopen(utf8_path, mode);
+#endif
+}
 
 /* ------------------------------------------------------------- errors */
 
@@ -56,8 +181,7 @@ void jc_sys_error_string(int err, char *buf, size_t cap) {
 
 int jc_sys_error_interrupted(int err) {
 #ifdef _WIN32
-  (void)err;
-  return 0;
+  return err == WSAEINTR;
 #else
   return err == EINTR;
 #endif
@@ -65,8 +189,9 @@ int jc_sys_error_interrupted(int err) {
 
 int jc_sys_error_would_block(int err) {
 #ifdef _WIN32
-  return err == ERROR_LOCK_VIOLATION || err == ERROR_IO_PENDING ||
-         err == ERROR_SHARING_VIOLATION;
+  return err == WSAEWOULDBLOCK || err == WSAEINPROGRESS || err == WSAEALREADY ||
+         err == WSAETIMEDOUT || err == ERROR_LOCK_VIOLATION ||
+         err == ERROR_IO_PENDING || err == ERROR_SHARING_VIOLATION;
 #else
   return err == EAGAIN || err == EWOULDBLOCK || err == EACCES;
 #endif
@@ -75,6 +200,87 @@ int jc_sys_error_would_block(int err) {
 /* ------------------------------------------------------ dynamic loading */
 
 static JC_THREAD_LOCAL char g_dl_error[512];
+static char *g_dl_dirs[64];
+static int g_dl_dir_count;
+#ifdef _WIN32
+static int g_dl_wide_search;
+static HMODULE g_dl_self(void) { return GetModuleHandleW(NULL); }
+#ifndef ENABLE_VIRTUAL_TERMINAL_PROCESSING
+#define ENABLE_VIRTUAL_TERMINAL_PROCESSING 0x0004
+#endif
+static void *jc_dl_open_utf8(const char *path, DWORD flags) {
+  uint16_t *wpath = jc_utf8_to_utf16_dup(path);
+  if (wpath == NULL) {
+    snprintf(g_dl_error, sizeof g_dl_error, "invalid UTF-8 library path");
+    return NULL;
+  }
+  HMODULE h = LoadLibraryExW((const wchar_t *)wpath, NULL, flags);
+  if (h == NULL) {
+    DWORD e = GetLastError();
+    char tmp[384];
+    jc_sys_error_string((int)e, tmp, sizeof tmp);
+    snprintf(g_dl_error, sizeof g_dl_error, "%s", tmp);
+  }
+  free(wpath);
+  return (void *)h;
+}
+static int jc_dl_has_sep(const char *path) {
+  return path != NULL && (strchr(path, '/') != NULL || strchr(path, '\\') != NULL ||
+                          (strlen(path) >= 2 && path[1] == ':'));
+}
+static void *jc_dl_search_env(const char *name, DWORD flags) {
+  static const char *vars[] = {"JC_LIBRARY_PATH", "PATH", NULL};
+  for (int v = 0; vars[v] != NULL; v++) {
+    const char *p = getenv(vars[v]);
+    while (p != NULL && *p != '\0') {
+      const char *end = strchr(p, ';');
+      size_t len = end != NULL ? (size_t)(end - p) : strlen(p);
+      if (len > 0 && len < 4000) {
+        char cand[4096];
+        memcpy(cand, p, len);
+        cand[len] = '\0';
+        if (cand[len - 1] != '/' && cand[len - 1] != '\\') {
+          cand[len++] = '\\';
+          cand[len] = '\0';
+        }
+        if (strlen(cand) + strlen(name) + 1 < sizeof cand) {
+          strcat(cand, name);
+          uint16_t *w = jc_utf8_to_utf16_dup(cand);
+          if (w != NULL) {
+            HMODULE h = LoadLibraryExW((const wchar_t *)w, NULL, flags);
+            free(w);
+            if (h != NULL) return (void *)h;
+          }
+        }
+      }
+      if (end == NULL) break;
+      p = end + 1;
+    }
+  }
+  return NULL;
+}
+#endif
+
+int jc_dl_add_search_dir(const char *dir) {
+  if (dir == NULL || dir[0] == '\0') return -1;
+  if (g_dl_dir_count >= 64) return -1;
+  char *copy = (char *)malloc(strlen(dir) + 1);
+  if (copy == NULL) return -1;
+  strcpy(copy, dir);
+#ifdef _WIN32
+  uint16_t *w = jc_utf8_to_utf16_dup(dir);
+  if (w != NULL) {
+    if (AddDllDirectory((const wchar_t *)w) != NULL) {
+      g_dl_wide_search = 1;
+      /* Ensure later loads include user directories. */
+      SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    }
+    free(w);
+  }
+#endif
+  g_dl_dirs[g_dl_dir_count++] = copy;
+  return 0;
+}
 
 void *jc_dl_open(const char *path) {
   g_dl_error[0] = '\0';
@@ -86,18 +292,36 @@ void *jc_dl_open(const char *path) {
   }
 #endif
 #ifdef _WIN32
-  if (path == NULL) return (void *)GetModuleHandleA(NULL);
-  HMODULE h = LoadLibraryA(path);
-  if (h == NULL) {
-    DWORD e = GetLastError();
-    char tmp[384];
-    jc_sys_error_string((int)e, tmp, sizeof tmp);
-    snprintf(g_dl_error, sizeof g_dl_error, "%s", tmp);
+  if (path == NULL) return (void *)g_dl_self();
+  DWORD flags = 0;
+  if (g_dl_wide_search) {
+    flags = LOAD_LIBRARY_SEARCH_DEFAULT_DIRS | LOAD_LIBRARY_SEARCH_USER_DIRS;
   }
-  return (void *)h;
+  void *h = jc_dl_open_utf8(path, flags);
+  if (h != NULL) return h;
+  if (!jc_dl_has_sep(path)) {
+    /* Try configured application directories and the PATH environment. */
+    for (int i = 0; i < g_dl_dir_count; i++) {
+      char cand[4096];
+      snprintf(cand, sizeof cand, "%s\\%s", g_dl_dirs[i], path);
+      h = jc_dl_open_utf8(cand, flags);
+      if (h != NULL) return h;
+    }
+    h = jc_dl_search_env(path, flags);
+    if (h != NULL) return h;
+  }
+  return NULL;
 #else
   if (path == NULL) return dlopen(NULL, RTLD_NOW | RTLD_LOCAL);
   void *h = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+  if (h == NULL && strchr(path, '/') == NULL) {
+    for (int i = 0; i < g_dl_dir_count; i++) {
+      char cand[4096];
+      snprintf(cand, sizeof cand, "%s/%s", g_dl_dirs[i], path);
+      h = dlopen(cand, RTLD_NOW | RTLD_LOCAL);
+      if (h != NULL) return h;
+    }
+  }
   if (h == NULL) {
     const char *e = dlerror();
     snprintf(g_dl_error, sizeof g_dl_error, "%s", e ? e : "dlopen failed");
@@ -106,10 +330,31 @@ void *jc_dl_open(const char *path) {
 #endif
 }
 
+void *jc_dl_open_search(const char *name) {
+  if (name == NULL) return NULL;
+  void *h = jc_dl_open(name);
+  if (h != NULL) return h;
+  const char *base = strrchr(name, '/');
+  const char *bs = strrchr(name, '\\');
+  if (bs != NULL && (base == NULL || bs > base)) base = bs;
+  base = base ? base + 1 : name;
+  if (strchr(base, '.') != NULL) return NULL;
+  char mapped[1024];
+  jc_dl_library_name(name, mapped, sizeof mapped);
+  return jc_dl_open(mapped);
+}
+
 void *jc_dl_symbol(void *handle, const char *name) {
   if (name == NULL) return NULL;
 #ifdef _WIN32
-  return (void *)GetProcAddress((HMODULE)handle, name);
+  FARPROC p = GetProcAddress((HMODULE)handle, name);
+  if (p == NULL) {
+    DWORD e = GetLastError();
+    char tmp[384];
+    jc_sys_error_string((int)e, tmp, sizeof tmp);
+    snprintf(g_dl_error, sizeof g_dl_error, "%s", tmp);
+  }
+  return (void *)p;
 #else
   return dlsym(handle, name);
 #endif
@@ -118,9 +363,14 @@ void *jc_dl_symbol(void *handle, const char *name) {
 void *jc_dl_default_symbol(const char *name) {
   if (name == NULL) return NULL;
 #ifdef _WIN32
-  HMODULE self = GetModuleHandleA(NULL);
+  HMODULE self = g_dl_self();
   if (self != NULL) {
     FARPROC p = GetProcAddress(self, name);
+    if (p != NULL) return (void *)p;
+    /* MinGW/MSVC x86 cdecl decoration fallback. */
+    char decorated[512];
+    snprintf(decorated, sizeof decorated, "_%s", name);
+    p = GetProcAddress(self, decorated);
     if (p != NULL) return (void *)p;
   }
   return NULL;
@@ -132,7 +382,7 @@ void *jc_dl_default_symbol(const char *name) {
 int jc_dl_close(void *handle) {
   if (handle == NULL) return 0;
 #ifdef _WIN32
-  if (handle == (void *)GetModuleHandleA(NULL)) return 0;
+  if (handle == (void *)g_dl_self()) return 0;
   return FreeLibrary((HMODULE)handle) ? 0 : -1;
 #else
   return dlclose(handle);
@@ -140,12 +390,6 @@ int jc_dl_close(void *handle) {
 }
 
 const char *jc_dl_error(void) {
-#ifdef _WIN32
-  DWORD e = GetLastError();
-  char tmp[384];
-  jc_sys_error_string((int)e, tmp, sizeof tmp);
-  snprintf(g_dl_error, sizeof g_dl_error, "%s", tmp);
-#endif
   return g_dl_error;
 }
 
@@ -158,6 +402,64 @@ void jc_dl_library_name(const char *base, char *buf, size_t cap) {
 #else
   snprintf(buf, cap, "lib%s.so", base);
 #endif
+}
+
+/* ----------------------------------------------------------- console */
+
+int jc_console_init(void) {
+#ifdef _WIN32
+  HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+  DWORD mode = 0;
+  if (out != INVALID_HANDLE_VALUE && GetConsoleMode(out, &mode)) {
+    SetConsoleMode(out, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+  }
+  HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
+  if (err != INVALID_HANDLE_VALUE && GetConsoleMode(err, &mode)) {
+    SetConsoleMode(err, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+  }
+  SetConsoleOutputCP(CP_UTF8);
+  SetConsoleCP(CP_UTF8);
+  return 0;
+#else
+  return 0;
+#endif
+}
+
+int jc_console_is_tty(void) {
+#ifdef _WIN32
+  return _isatty(_fileno(stdin)) && _isatty(_fileno(stdout));
+#else
+  return isatty(fileno(stdin)) && isatty(fileno(stdout));
+#endif
+}
+
+long jc_console_write(const char *utf8, size_t len) {
+  if (utf8 == NULL) return -1;
+#ifdef _WIN32
+  HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
+  DWORD mode = 0;
+  if (h != INVALID_HANDLE_VALUE && GetConsoleMode(h, &mode)) {
+    size_t need = jc_utf8_to_utf16(utf8, NULL, 0);
+    if (need == (size_t)-1) return -1;
+    if (need == 0) return 0;
+    uint16_t *w = (uint16_t *)malloc((need + 1) * sizeof(uint16_t));
+    if (w == NULL) return -1;
+    jc_utf8_to_utf16(utf8, w, need + 1);
+    fflush(stdout);
+    DWORD wrote = 0;
+    size_t off = 0;
+    while (off < need) {
+      DWORD chunk = (DWORD)(need - off > 16384 ? 16384 : need - off);
+      DWORD n = 0;
+      if (!WriteConsoleW(h, (const wchar_t *)w + off, chunk, &n, NULL) || n == 0) break;
+      off += n;
+    }
+    free(w);
+    return off == need ? (long)len : -1;
+  }
+#endif
+  size_t n = fwrite(utf8, 1, len, stdout);
+  return (long)n;
 }
 
 /* ------------------------------------------------------- clocks / sleep */

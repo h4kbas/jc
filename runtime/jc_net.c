@@ -9,6 +9,8 @@
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <io.h>
+#include <fcntl.h>
 #define JC_SOCK_CLOSE closesocket
 typedef SOCKET jc_sock;
 #ifndef SHUT_RD
@@ -226,8 +228,8 @@ static void apply_timeout(jc_sock fd, int32_t millis) {
 #endif
 }
 
-int32_t jc_net_set_timeout(int fd, int32_t millis) {
-  apply_timeout((jc_sock)fd, millis);
+int32_t jc_net_set_timeout(int64_t fd, int32_t millis) {
+  apply_timeout((jc_sock)(intptr_t)fd, millis);
   return 1;
 }
 
@@ -314,25 +316,25 @@ static int32_t sockopt_is_bool(int32_t id) {
 
 static int32_t sockopt_is_multicast_if(int32_t id) { return id == 8; }
 
-void jc_sockopt_set_fd(int32_t fd, int32_t id, int64_t value) {
+void jc_sockopt_set_fd(int64_t fd, int32_t id, int64_t value) {
   if (fd < 0) return;
-  int fam = jc_net_sock_family((jc_sock)fd);
+  int fam = jc_net_sock_family((jc_sock)(intptr_t)fd);
   if (sockopt_is_bool(id)) {
     int v = value != 0 ? (int)(jc_unbox(value) != 0) : 0;
     switch (id) {
-      case 0: setsock_int(fd, SOL_SOCKET, SO_BROADCAST, v); break;
-      case 1: setsock_int(fd, SOL_SOCKET, SO_KEEPALIVE, v); break;
-      case 4: setsock_int(fd, SOL_SOCKET, SO_REUSEADDR, v); break;
+      case 0: setsock_int((jc_sock)(intptr_t)fd, SOL_SOCKET, SO_BROADCAST, v); break;
+      case 1: setsock_int((jc_sock)(intptr_t)fd, SOL_SOCKET, SO_KEEPALIVE, v); break;
+      case 4: setsock_int((jc_sock)(intptr_t)fd, SOL_SOCKET, SO_REUSEADDR, v); break;
       case 5:
 #ifdef SO_REUSEPORT
-        setsock_int(fd, SOL_SOCKET, SO_REUSEPORT, v);
+        setsock_int((jc_sock)(intptr_t)fd, SOL_SOCKET, SO_REUSEPORT, v);
 #endif
         break;
       case 10:
-        if (fam == AF_INET6) setsock_int(fd, IPPROTO_IPV6, IPV6_MULTICAST_LOOP, v);
-        else setsock_int(fd, IPPROTO_IP, IP_MULTICAST_LOOP, v);
+        if (fam == AF_INET6) setsock_int((jc_sock)(intptr_t)fd, IPPROTO_IPV6, IPV6_MULTICAST_LOOP, v);
+        else setsock_int((jc_sock)(intptr_t)fd, IPPROTO_IP, IP_MULTICAST_LOOP, v);
         break;
-      case 11: setsock_int(fd, IPPROTO_TCP, TCP_NODELAY, v); break;
+      case 11: setsock_int((jc_sock)(intptr_t)fd, IPPROTO_TCP, TCP_NODELAY, v); break;
     }
     return;
   }
@@ -389,30 +391,30 @@ void jc_sockopt_set_fd(int32_t fd, int32_t id, int64_t value) {
   }
 }
 
-int64_t jc_sockopt_get_fd(int32_t fd, int32_t id) {
+int64_t jc_sockopt_get_fd(int64_t fd, int32_t id) {
   jc_class *boolc = jc_class_for_name("java/lang/Boolean");
   jc_class *intc = jc_class_for_name("java/lang/Integer");
   if (fd < 0) {
     if (sockopt_is_bool(id)) return jc_box(boolc, 0);
     return jc_box(intc, 0);
   }
-  int fam = jc_net_sock_family((jc_sock)fd);
+  int fam = jc_net_sock_family((jc_sock)(intptr_t)fd);
   if (sockopt_is_bool(id)) {
     int32_t v = 0;
     switch (id) {
-      case 0: v = getsock_int(fd, SOL_SOCKET, SO_BROADCAST, 0); break;
-      case 1: v = getsock_int(fd, SOL_SOCKET, SO_KEEPALIVE, 0); break;
-      case 4: v = getsock_int(fd, SOL_SOCKET, SO_REUSEADDR, 0); break;
+      case 0: v = getsock_int((jc_sock)(intptr_t)fd, SOL_SOCKET, SO_BROADCAST, 0); break;
+      case 1: v = getsock_int((jc_sock)(intptr_t)fd, SOL_SOCKET, SO_KEEPALIVE, 0); break;
+      case 4: v = getsock_int((jc_sock)(intptr_t)fd, SOL_SOCKET, SO_REUSEADDR, 0); break;
       case 5:
 #ifdef SO_REUSEPORT
-        v = getsock_int(fd, SOL_SOCKET, SO_REUSEPORT, 0);
+        v = getsock_int((jc_sock)(intptr_t)fd, SOL_SOCKET, SO_REUSEPORT, 0);
 #endif
         break;
       case 10:
-        if (fam == AF_INET6) v = getsock_int(fd, IPPROTO_IPV6, IPV6_MULTICAST_LOOP, 0);
-        else v = getsock_int(fd, IPPROTO_IP, IP_MULTICAST_LOOP, 0);
+        if (fam == AF_INET6) v = getsock_int((jc_sock)(intptr_t)fd, IPPROTO_IPV6, IPV6_MULTICAST_LOOP, 0);
+        else v = getsock_int((jc_sock)(intptr_t)fd, IPPROTO_IP, IP_MULTICAST_LOOP, 0);
         break;
-      case 11: v = getsock_int(fd, IPPROTO_TCP, TCP_NODELAY, 0); break;
+      case 11: v = getsock_int((jc_sock)(intptr_t)fd, IPPROTO_TCP, TCP_NODELAY, 0); break;
     }
     return jc_box(boolc, v != 0);
   }
@@ -579,7 +581,18 @@ int32_t jc_net_resolve(const char *host, char *buf, int32_t len) {
   return 1;
 }
 
-int jc_net_connect(const char *host, int port) {
+static jc_sock dup_socket(jc_sock fd) {
+#ifdef _WIN32
+  WSAPROTOCOL_INFOA info;
+  if (WSADuplicateSocketA(fd, GetCurrentProcessId(), &info) != 0) return INVALID_SOCKET;
+  return WSASocketA(info.iAddressFamily, info.iSocketType, info.iProtocol,
+                    &info, 0, WSA_FLAG_OVERLAPPED);
+#else
+  return dup((int)fd);
+#endif
+}
+
+int64_t jc_net_connect(const char *host, int port) {
   jc_security_check_connect(host, port);
   struct addrinfo hints;
   memset(&hints, 0, sizeof hints);
@@ -598,17 +611,19 @@ int jc_net_connect(const char *host, int port) {
     fd = INVALID_SOCKET;
   }
   freeaddrinfo(res);
-  return (int)fd;
+  if (fd == INVALID_SOCKET) return -1;
+  return (int64_t)(intptr_t)fd;
 }
 
-void jc_net_close_fd(int32_t fd) {
-  if (fd >= 0) JC_SOCK_CLOSE((jc_sock)fd);
+void jc_net_close_fd(int64_t fd) {
+  if (fd >= 0) JC_SOCK_CLOSE((jc_sock)(intptr_t)fd);
 }
 
-int32_t jc_net_read_fd(int32_t fd, void *buf, int32_t len) {
+int32_t jc_net_read_fd(int64_t fd, void *buf, int32_t len) {
   if (fd < 0 || len <= 0) return -1;
+  jc_sock s = (jc_sock)(intptr_t)fd;
   for (;;) {
-    int n = (int)recv((jc_sock)fd, (char *)buf, len, 0);
+    int n = (int)recv(s, (char *)buf, len, 0);
     if (n > 0) return n;
     if (n == 0) return 0;
 #ifdef _WIN32
@@ -623,15 +638,16 @@ int32_t jc_net_read_fd(int32_t fd, void *buf, int32_t len) {
   }
 }
 
-int32_t jc_net_write_fd(int32_t fd, const void *buf, int32_t len) {
+int32_t jc_net_write_fd(int64_t fd, const void *buf, int32_t len) {
   if (fd < 0 || len <= 0) return 0;
+  jc_sock s = (jc_sock)(intptr_t)fd;
   const char *p = (const char *)buf;
   int32_t done = 0;
   while (done < len) {
 #ifdef MSG_NOSIGNAL
-    int n = (int)send((jc_sock)fd, p + done, len - done, MSG_NOSIGNAL);
+    int n = (int)send(s, p + done, len - done, MSG_NOSIGNAL);
 #else
-    int n = (int)send((jc_sock)fd, p + done, len - done, 0);
+    int n = (int)send(s, p + done, len - done, 0);
 #endif
     if (n > 0) { done += n; continue; }
     if (n == 0) return -1;
@@ -648,21 +664,36 @@ int32_t jc_net_write_fd(int32_t fd, const void *buf, int32_t len) {
   return done;
 }
 
+void *jc_net_fdopen(int64_t fd, const char *mode) {
+  if (fd < 0 || mode == NULL) return NULL;
+#ifdef _WIN32
+  int crt = _open_osfhandle((intptr_t)fd, _O_RDWR | _O_BINARY);
+  if (crt < 0) return NULL;
+  return _fdopen(crt, mode);
+#else
+  return fdopen((int)fd, mode);
+#endif
+}
+
 static int class_extends_name(jc_class *k, const char *name) {
   for (; k != NULL; k = k->super) if (strcmp(k->name, name) == 0) return 1;
   return 0;
 }
 
-int32_t jc_socket_fd_of(int64_t o) { return (int32_t)sock_of(o)->fd; }
+int64_t jc_socket_fd_of(int64_t o) { return (int64_t)(intptr_t)sock_of(o)->fd; }
 void *jc_socket_state_of(int64_t o) { return (void *)sock_of(o); }
 
 void jc_net_init(void) {
 #ifdef _WIN32
-  static int done;
-  if (!done) {
+  /* WSAStartup is process-wide but not thread-safe; serialize one-time init. */
+  static volatile LONG state;
+  LONG prev = InterlockedCompareExchange(&state, 1, 0);
+  if (prev == 0) {
     WSADATA wsa;
-    WSAStartup(MAKEWORD(2, 2), &wsa);
-    done = 1;
+    int rc = WSAStartup(MAKEWORD(2, 2), &wsa);
+    InterlockedExchange(&state, rc == 0 ? 2 : 3);
+  } else if (prev == 1) {
+    while (InterlockedCompareExchange(&state, 1, 1) == 1) Sleep(0);
   }
 #endif
 }
@@ -719,24 +750,20 @@ int64_t jc_socket_new(void) {
   return (int64_t)(intptr_t)o;
 }
 
-int64_t jc_socket_wrap_channel(int32_t fd, int32_t connected, int32_t bound) {
+int64_t jc_socket_wrap_channel(int64_t fd, int32_t connected, int32_t bound) {
   int64_t so = jc_socket_new();
   jc_socket *s = sock_of(so);
   if (fd >= 0) {
-#ifdef _WIN32
-    jc_sock dupfd = fd;
-#else
-    jc_sock dupfd = dup((int)fd);
-#endif
+    jc_sock dupfd = dup_socket((jc_sock)(intptr_t)fd);
     s->fd = dupfd;
-    fill_socket_addresses(s);
+    if (dupfd != INVALID_SOCKET) fill_socket_addresses(s);
   }
   s->connected = connected ? 1 : 0;
   s->bound = bound ? 1 : 0;
   return so;
 }
 
-int64_t jc_socket_wrap_fd(int32_t fd) {
+int64_t jc_socket_wrap_fd(int64_t fd) {
   return jc_socket_wrap_channel(fd, 1, 1);
 }
 
@@ -1057,22 +1084,64 @@ int32_t jc_socket_isBound(int64_t o) { return sock_of(o)->bound; }
 int32_t jc_socket_isInputShutdown(int64_t o) { return sock_of(o)->inputShutdown; }
 int32_t jc_socket_isOutputShutdown(int64_t o) { return sock_of(o)->outputShutdown; }
 
+#ifdef _WIN32
+typedef struct jc_sock_stream {
+  jc_sock fd;
+  int32_t closed;
+} jc_sock_stream;
+
+static int32_t sock_stream_read(void *ctx, void *dst, int32_t n) {
+  jc_sock_stream *st = (jc_sock_stream *)ctx;
+  if (st->closed || st->fd == INVALID_SOCKET) return -1;
+  int32_t r = jc_net_read_fd((int64_t)(intptr_t)st->fd, dst, n);
+  if (r == -2) throw_named("java/net/SocketTimeoutException", "Read timed out");
+  if (r < 0) return -1;
+  return r;
+}
+
+static void sock_stream_write(void *ctx, const void *src, int32_t n) {
+  jc_sock_stream *st = (jc_sock_stream *)ctx;
+  if (st->closed || st->fd == INVALID_SOCKET) throw_io("socket closed");
+  int32_t r = jc_net_write_fd((int64_t)(intptr_t)st->fd, src, n);
+  if (r == -2) throw_named("java/net/SocketTimeoutException", "Write timed out");
+  if (r < 0) throw_io("socket write failed");
+}
+
+static void sock_stream_flush(void *ctx) { (void)ctx; }
+
+static void sock_stream_close(void *ctx) {
+  jc_sock_stream *st = (jc_sock_stream *)ctx;
+  if (!st->closed && st->fd != INVALID_SOCKET) JC_SOCK_CLOSE(st->fd);
+  st->fd = INVALID_SOCKET;
+  st->closed = 1;
+}
+
+static jc_sock_stream *new_sock_stream(jc_sock fd) {
+  jc_sock dupfd = dup_socket(fd);
+  if (dupfd == INVALID_SOCKET) throw_net("cannot duplicate socket");
+  jc_sock_stream *st = (jc_sock_stream *)GC_MALLOC(sizeof *st);
+  st->fd = dupfd;
+  st->closed = 0;
+  return st;
+}
+#endif
+
 int64_t jc_socket_getInputStream(int64_t o) {
   if (jc_class_of(o) != NULL && class_extends_name(jc_class_of(o), "javax/net/ssl/SSLSocket"))
     return jc_ssl_socket_getInputStream(o);
   jc_socket *s = sock_of(o);
   if (s->fd == INVALID_SOCKET) throw_net("socket closed");
   if (s->in == 0) {
-    int fd = (int)s->fd;
 #ifdef _WIN32
-    FILE *f = _fdopen(fd, "rb");
+    jc_sock_stream *st = new_sock_stream(s->fd);
+    s->in = jc_input_stream_callback(st, sock_stream_read, sock_stream_close);
 #else
-    int d = dup(fd);
+    int d = dup((int)s->fd);
     if (d < 0) throw_net("cannot duplicate socket");
     FILE *f = fdopen(d, "rb");
-#endif
     if (f == NULL) throw_net("cannot open socket input");
     s->in = jc_stream_from_file(f, 1);
+#endif
   }
   return s->in;
 }
@@ -1083,16 +1152,16 @@ int64_t jc_socket_getOutputStream(int64_t o) {
   jc_socket *s = sock_of(o);
   if (s->fd == INVALID_SOCKET) throw_net("socket closed");
   if (s->out == 0) {
-    int fd = (int)s->fd;
 #ifdef _WIN32
-    FILE *f = _fdopen(fd, "wb");
+    jc_sock_stream *st = new_sock_stream(s->fd);
+    s->out = jc_output_stream_callback(st, sock_stream_write, sock_stream_flush, sock_stream_close);
 #else
-    int d = dup(fd);
+    int d = dup((int)s->fd);
     if (d < 0) throw_net("cannot duplicate socket");
     FILE *f = fdopen(d, "wb");
-#endif
     if (f == NULL) throw_net("cannot open socket output");
     s->out = jc_stream_from_file(f, 1);
+#endif
   }
   return s->out;
 }
@@ -1266,7 +1335,7 @@ int32_t jc_socket_getSoLinger(int64_t o) {
 static int64_t sockopt_query_default(int32_t id, int type) {
   jc_sock fd = socket(AF_INET, type, 0);
   if (fd == INVALID_SOCKET) return 0;
-  int64_t result = jc_sockopt_get_fd((int32_t)fd, id);
+  int64_t result = jc_sockopt_get_fd((int64_t)(intptr_t)fd, id);
   JC_SOCK_CLOSE(fd);
   return result;
 }
@@ -1328,7 +1397,7 @@ int64_t jc_socket_getOption(int64_t o, int64_t opt) {
       default: break;
     }
   }
-  return jc_sockopt_get_fd((int32_t)s->fd, id);
+  return jc_sockopt_get_fd((int64_t)(intptr_t)s->fd, id);
 }
 int64_t jc_socket_supportedOptions(int64_t o) {
   (void)o;
@@ -1479,14 +1548,10 @@ void jc_serversocket_bind(int64_t o, int64_t sockaddr, int32_t backlog) {
   if (inet != 0 && s->localAddr == 0) s->localAddr = inet;
 }
 
-int64_t jc_serversocket_wrap_fd(int32_t fd) {
+int64_t jc_serversocket_wrap_fd(int64_t fd) {
   jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/net/ServerSocket"));
   jc_serversocket *s = srv_of((int64_t)(intptr_t)o);
-#ifdef _WIN32
-  s->fd = (jc_sock)fd;
-#else
-  s->fd = dup((int)fd);
-#endif
+  s->fd = dup_socket((jc_sock)(intptr_t)fd);
   s->bound = 1;
   struct sockaddr_storage ss;
   socklen_t sl = sizeof ss;
@@ -1522,7 +1587,7 @@ int64_t jc_serversocket_accept_raw(int64_t o) {
     throw_net("server socket closed");
     return 0;
   }
-  int32_t ready = jc_thread_wait_readable((int32_t)s->fd);
+  int32_t ready = jc_thread_wait_readable((int64_t)(intptr_t)s->fd);
   if (ready == 0) {
     jc_class *k = jc_class_for_name("java/net/SocketTimeoutException");
     if (k == NULL) k = jc_class_for_name("java/io/IOException");
@@ -1630,7 +1695,7 @@ int64_t jc_serversocket_getOption(int64_t o, int64_t opt) {
     jc_sockopt_throw_unsupported(id);
     return 0;
   }
-  if (s->fd != INVALID_SOCKET) return jc_sockopt_get_fd((int32_t)s->fd, id);
+  if (s->fd != INVALID_SOCKET) return jc_sockopt_get_fd((int64_t)(intptr_t)s->fd, id);
   jc_class *boolc = jc_class_for_name("java/lang/Boolean");
   jc_class *intc = jc_class_for_name("java/lang/Integer");
   switch (id) {
@@ -1906,7 +1971,7 @@ int64_t jc_dgram_setOption(int64_t o, int64_t opt, int64_t val) {
         else setsock_int(d->fd, IPPROTO_IP, IP_MULTICAST_LOOP, v);
         break;
       }
-      default: if (d->fd != INVALID_SOCKET) jc_sockopt_set_fd((int32_t)d->fd, id, val); break;
+      default: if (d->fd != INVALID_SOCKET) jc_sockopt_set_fd((int64_t)(intptr_t)d->fd, id, val); break;
     }
     return o;
   }
@@ -1918,15 +1983,15 @@ int64_t jc_dgram_setOption(int64_t o, int64_t opt, int64_t val) {
       if (val != 0) {
         d->mcastIfIndex = jc_ni_getIndex(val);
       }
-      if (d->fd != INVALID_SOCKET) jc_sockopt_set_fd((int32_t)d->fd, id, val);
+      if (d->fd != INVALID_SOCKET) jc_sockopt_set_fd((int64_t)(intptr_t)d->fd, id, val);
       break;
     case 9: {
       int v = val != 0 ? (int)jc_unbox(val) : 0;
       d->ttl = v;
-      if (d->fd != INVALID_SOCKET) jc_sockopt_set_fd((int32_t)d->fd, id, val);
+      if (d->fd != INVALID_SOCKET) jc_sockopt_set_fd((int64_t)(intptr_t)d->fd, id, val);
       break;
     }
-    default: if (d->fd != INVALID_SOCKET) jc_sockopt_set_fd((int32_t)d->fd, id, val); break;
+    default: if (d->fd != INVALID_SOCKET) jc_sockopt_set_fd((int64_t)(intptr_t)d->fd, id, val); break;
   }
   return o;
 }
@@ -1937,7 +2002,7 @@ int64_t jc_dgram_getOption(int64_t o, int64_t opt) {
     jc_sockopt_throw_unsupported(id);
     return 0;
   }
-  if (d->fd != INVALID_SOCKET) return jc_sockopt_get_fd((int32_t)d->fd, id);
+  if (d->fd != INVALID_SOCKET) return jc_sockopt_get_fd((int64_t)(intptr_t)d->fd, id);
   jc_class *boolc = jc_class_for_name("java/lang/Boolean");
   jc_class *intc = jc_class_for_name("java/lang/Integer");
   switch (id) {
@@ -2233,7 +2298,7 @@ void jc_dgram_receive(int64_t o, int64_t pkt) {
   int32_t len = p->len;
   if (off + len > a->length) len = a->length - off;
   if (len < 0) len = 0;
-  int32_t ready = jc_thread_wait_readable((int32_t)d->fd);
+  int32_t ready = jc_thread_wait_readable((int64_t)(intptr_t)d->fd);
   if (ready == 0) {
     jc_class *k = jc_class_for_name("java/net/SocketTimeoutException");
     if (k == NULL) k = jc_class_for_name("java/io/IOException");

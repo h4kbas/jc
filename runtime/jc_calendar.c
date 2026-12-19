@@ -298,7 +298,7 @@ static void init_default_tz_id(void) {
 #ifdef _WIN32
   snprintf(default_tz_id, sizeof default_tz_id, "UTC");
 #else
-  FILE *f = fopen("/etc/timezone", "r");
+  FILE *f = jc_sys_fopen("/etc/timezone", "r");
   if (f != NULL) {
     char buf[128];
     if (fgets(buf, sizeof buf, f) != NULL) {

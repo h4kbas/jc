@@ -444,7 +444,7 @@ static int64_t parse_cert_caught(const uint8_t *der, size_t len) {
 }
 
 static int64_t load_pem_file_certs(const char *path) {
-  FILE *f = fopen(path, "rb");
+  FILE *f = jc_sys_fopen(path, "rb");
   if (!f) return 0;
   fseek(f, 0, SEEK_END);
   long sz = ftell(f);
@@ -477,7 +477,7 @@ static int64_t load_pem_file_certs(const char *path) {
 }
 
 static int64_t load_store_file_certs(const char *path) {
-  FILE *f = fopen(path, "rb");
+  FILE *f = jc_sys_fopen(path, "rb");
   if (!f) return 0;
   fseek(f, 0, SEEK_END);
   long sz = ftell(f);
@@ -941,7 +941,7 @@ static const br_x509_class WRAP_VTABLE = {
 typedef struct JcTls {
   JcSslContext *ctx;
   int32_t server;
-  int32_t fd;
+  int64_t fd;
   int32_t activated;
   int32_t handshake_done;
   int32_t handshake_failed;
@@ -1546,7 +1546,7 @@ int64_t jc_tls_local_principal(void *p) {
 }
 int64_t jc_tls_session_obj(void *p) { JcTls *t = (JcTls *)p; return t ? new_session_obj(t) : 0; }
 
-void *jc_tls_client_new(int32_t fd, const char *host, int32_t port, int64_t factoryObj,
+void *jc_tls_client_new(int64_t fd, const char *host, int32_t port, int64_t factoryObj,
                         int32_t verify_hostname, int64_t verifierObj) {
   JcSslContext *c = factoryObj ? factory_of(factoryObj)->ctx : ctx_of(jc_sslcontext_getDefault());
   JcTls *t = tls_alloc();
@@ -1557,7 +1557,7 @@ void *jc_tls_client_new(int32_t fd, const char *host, int32_t port, int64_t fact
   return t;
 }
 
-void *jc_tls_server_new(int32_t fd, int64_t factoryObj) {
+void *jc_tls_server_new(int64_t fd, int64_t factoryObj) {
   JcSslContext *c = factoryObj ? factory_of(factoryObj)->ctx : ctx_of(jc_sslcontext_getDefault());
   JcTls *t = tls_alloc();
   t->fd = fd;
@@ -1998,7 +1998,7 @@ static int64_t create_client_socket(int64_t factoryObj, int64_t host, int32_t po
   } else {
     jc_socket_init_host((int64_t)(intptr_t)o, host, port);
   }
-  int fd = jc_socket_fd_of((int64_t)(intptr_t)o);
+  int64_t fd = jc_socket_fd_of((int64_t)(intptr_t)o);
   JcTls *t = tls_alloc();
   t->fd = fd;
   tls_init_client(t, f->ctx, hstr, port);

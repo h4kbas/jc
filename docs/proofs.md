@@ -1223,6 +1223,51 @@ rules, and verifies that a native worker loop that never polls is suspended by
 the safepoint signal. `TestSafepointGC` keeps four Java workers running while
 main calls `System.gc()` sixteen times and compares stdout with HotSpot.
 
+## Windows platform specifics (W9)
+
+Windows-only behavior is implemented behind `_WIN32` and built for both
+`x86_64-pc-windows-gnu` and `aarch64-pc-windows-gnu`:
+
+- UTF-8 <-> UTF-16 conversion helpers (`jc_utf8_to_utf16`,
+  `jc_utf16_to_utf8`) back wide `_wfopen` paths, wide DLL loading and recovery
+  of UTF-16 command-line arguments via `CommandLineToArgvW`.
+- Console startup selects UTF-8 code pages and enables virtual-terminal
+  processing; `jc_console_write` emits through `WriteConsoleW` when attached to
+  a console and falls back to raw UTF-8 on pipes.
+- `java.io.File` normalizes `/` to `\` on Windows, preserves drive/UNC roots,
+  and implements hidden flags, canonical paths and `setLastModified` through
+  Win32 APIs. System properties expose `\r\n`, `\\` and `;` separators, and
+  `println`/`newLine` use the platform line separator (text input already
+  accepts CR, LF and CRLF).
+- Dynamic loading uses UTF-16 `LoadLibraryExW` with
+  `LOAD_LIBRARY_SEARCH_DEFAULT_DIRS`/`AddDllDirectory`, `JC_LIBRARY_PATH` and
+  `PATH` search; `System.loadLibrary` feeds `java.library.path`/`PATH` entries
+  into the same search list.
+- Winsock sockets are kept at full `SOCKET` width across net/TLS/HTTP APIs,
+  initialized once with a checked, serialized `WSAStartup(2,2)`, duplicate
+  handles with `WSADuplicateSocket`, wrap socket streams with recv/send
+  callbacks instead of CRT `fdopen`, and map `WSAEWOULDBLOCK`/`WSAETIMEDOUT`
+  timeout results.
+- JNI uses `__stdcall` only on 32-bit Windows (no decoration on x64/ARM64),
+  exports the invocation API with `__declspec(dllexport)`, and resolves MSVC
+  x86 `_Name@N`/`_Name` decorated native symbols as a fallback. Native calls
+  go through the Windows x64/ARM64 entry of `jc_abi_call`.
+
+Build check:
+
+```
+$ ./build/jc runtime x86_64-pc-windows-gnu
+/workspace/jc/build/lib/x86_64-pc-windows-gnu/libjc.a
+$ zig cc -target x86_64-windows-gnu -O2 -funwind-tables -DJC_NO_GC \
+    -I runtime -c runtime/jc_sys.c -o /tmp/sys.o
+$ llvm-objdump -h /tmp/sys.o   # has .pdata, .xdata, .tls
+```
+
+`TestWindowsPlatformHelpersC` exercises UTF-8/UTF-16 round-trips, invalid
+sequence rejection, wide file opening and console setup. The cross-surface test
+compiles `jc_sys.c` and `jc_jni.c` for both Windows targets and checks SEH/TLS
+sections plus the wide-path, DLL-search, console and JNI invocation symbols.
+
 ## Class-file parser fuzzing (W11)
 
 ```

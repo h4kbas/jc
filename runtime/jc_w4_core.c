@@ -487,7 +487,7 @@ int64_t jc_uuid_random(void) {
   memset(b, 0, sizeof b);
   int ok = 0;
 #ifndef _WIN32
-  FILE *f = fopen("/dev/urandom", "rb");
+  FILE *f = jc_sys_fopen("/dev/urandom", "rb");
   if (f != NULL) {
     ok = fread(b, 1, sizeof b, f) == sizeof b;
     fclose(f);

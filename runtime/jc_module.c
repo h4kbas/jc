@@ -2284,7 +2284,7 @@ static int32_t jm_add_runtime_meta(jc_module_meta *m) {
 
 static uint8_t *jm_read_file_bytes(const char *path, int32_t *out_len) {
   *out_len = 0;
-  FILE *f = fopen(path, "rb");
+  FILE *f = jc_sys_fopen(path, "rb");
   if (f == NULL) return NULL;
   if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return NULL; }
   long sz = ftell(f);

@@ -2010,10 +2010,10 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_http_getDefaultAllowUserInteraction", "i32", nil},
 		{"jc_conn_setIfModifiedSince", "void", []string{"i64", "i64"}},
 		{"jc_conn_getIfModifiedSince", "i64", []string{"i64"}},
-		{"jc_net_connect", "i32", []string{"ptr", "i32"}},
+		{"jc_net_connect", "i64", []string{"ptr", "i32"}},
 		{"jc_net_resolve", "i32", []string{"ptr", "ptr", "i32"}},
-		{"jc_net_set_timeout", "i32", []string{"i32", "i32"}},
-		{"jc_net_close_fd", "void", []string{"i32"}},
+		{"jc_net_set_timeout", "i32", []string{"i64", "i32"}},
+		{"jc_net_close_fd", "void", []string{"i64"}},
 
 		{"jc_register_annotations", "void", []string{"ptr", "i32"}},
 		{"jc_anno_enum_of", "i64", []string{"i32", "i32"}},

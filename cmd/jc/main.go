@@ -1731,7 +1731,7 @@ func targetLLCFlags(t target) []string {
 // windowsLinkFlags links the Winsock library for windows targets.
 func windowsLinkFlags(t target) []string {
 	if strings.Contains(t.Triple, "windows") {
-		return []string{"-lws2_32", "-ladvapi32"}
+		return []string{"-lws2_32", "-ladvapi32", "-lshell32"}
 	}
 	return nil
 }
