@@ -282,7 +282,16 @@ func (w *World) callTarget(cf *classfile.Class, in classfile.Instr) *MethodInfo 
 			return nil
 		}
 		t, err := w.lookupMethod(owner, name, desc)
-		if err != nil || !w.devirtualizable(ci, t) {
+		if err != nil {
+			return nil
+		}
+		if isPrivateMethod(t) {
+			if w.sameNest(w.mustClass(cf.Name), t.Owner) {
+				return t
+			}
+			return nil
+		}
+		if !w.devirtualizable(ci, t) {
 			return nil
 		}
 		return t

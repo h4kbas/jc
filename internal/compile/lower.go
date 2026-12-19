@@ -1584,6 +1584,21 @@ func (l *lowerer) callInvoke(in classfile.Instr, owner, name, desc string, sig c
 		if ci == nil {
 			return "", false, fmt.Errorf("unknown class %s", owner)
 		}
+		if target, err := l.w.lookupMethod(owner, name, desc); err == nil && isPrivateMethod(target) {
+			if target.M == nil || (target.M.Code == nil && !target.Native) {
+				return "", false, fmt.Errorf("no implementation for %s.%s%s", owner, name, desc)
+			}
+			l.setPC(in.PC)
+			if !l.w.sameNest(l.ci, target.Owner) {
+				l.throwIllegalAccessError(target, name, desc)
+				if sig.Return.Kind == classfile.Void {
+					return "", false, nil
+				}
+				return "0", true, nil
+			}
+			out = l.callRet(rtype, target.Sym, args...)
+			break
+		}
 		// Closed-world specialization: final methods/classes, classes
 		// without compiled subclasses, and class hierarchies where every
 		// concrete subtype resolves to the same implementation bind directly.
@@ -1625,6 +1640,30 @@ func (l *lowerer) callInvoke(in classfile.Instr, owner, name, desc string, sig c
 		return "", false, nil
 	}
 	return out, true, nil
+}
+
+// throwIllegalAccessError raises java.lang.IllegalAccessError for an
+// invokevirtual whose resolved private method is not accessible from the
+// current class. It branches so lowering can continue emitting unreachable IR.
+func (l *lowerer) throwIllegalAccessError(target *MethodInfo, name, desc string) {
+	base := strings.TrimPrefix(l.fn.Tmp(), "%")
+	throwLbl, contLbl := "iae_"+base, "iaec_"+base
+	l.b.RawTerm(fmt.Sprintf("br i1 true, label %%%s, label %%%s", throwLbl, contLbl))
+	tb := l.fn.Block(throwLbl)
+	const errClass = "java/lang/IllegalAccessError"
+	l.w.mustClass(errClass)
+	cls := tb.Call("ptr", "@jc_class_for_name",
+		llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", l.w.RawID(errClass))})
+	owner := ""
+	if target != nil && target.Owner != nil {
+		owner = target.Owner.Name
+	}
+	msg := fmt.Sprintf("class %s tried to access private method '%s.%s%s'",
+		strings.ReplaceAll(l.ci.Name, "/", "."), strings.ReplaceAll(owner, "/", "."), name, desc)
+	tb.CallVoid("@jc_throw_class", llvm.Arg{Type: "ptr", Val: cls},
+		llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", l.w.RawID(msg))})
+	tb.Raw("unreachable")
+	l.b = l.fn.Block(contLbl)
 }
 
 // interfaceTarget resolves an interface method through a per-call-site inline

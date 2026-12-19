@@ -721,6 +721,8 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_throw", "void", []string{"i64"}},
 		{"jc_throw_null", "void", nil},
 		{"jc_throw_null_msg", "void", []string{"ptr"}},
+		{"jc_throw_class", "void", []string{"ptr", "ptr"}},
+		{"jc_class_for_name", "ptr", []string{"ptr"}},
 		{"jc_throw_index", "void", []string{"i32", "i32"}},
 		{"jc_pending", "i64", nil},
 		{"jc_take_pending", "i64", nil},
