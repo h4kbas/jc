@@ -2797,3 +2797,18 @@ int32_t jc_zipfs_write_archive(const char *path, const jc_zipfs_entry *entries,
   int close_rc = fclose(f);
   return wrote == b.len && close_rc == 0 ? 0 : -1;
 }
+
+/* One-shot zlib inflate for image codecs (returns GC-managed buffer). */
+uint8_t *jc_zlib_inflate_bytes(const uint8_t *in, int32_t inLen, int32_t *outLen) {
+  jc_inflate f;
+  memset(&f, 0, sizeof f);
+  f.in = in;
+  f.inlen = inLen;
+  inflate_run(&f);
+  if (f.err || f.starved || !f.done) {
+    if (outLen) *outLen = -1;
+    return NULL;
+  }
+  if (outLen) *outLen = f.outlen;
+  return f.out;
+}
