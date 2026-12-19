@@ -1892,6 +1892,13 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
     if (strcmp(name, "next") == 0) return (void *)w_iter_next;
     if (strcmp(name, "remove") == 0) return (void *)w_iter_remove;
   }
+  if (strcmp(k->name, "java/awt/print/PrinterGraphicsImpl") == 0 &&
+      strcmp(in, "java/awt/print/PrinterGraphics") == 0 &&
+      strcmp(name, "getPrinterJob") == 0 &&
+      strcmp(desc, "()Ljava/awt/print/PrinterJob;") == 0) {
+    extern int64_t jc_awt_pg_get_printer_job(int64_t);
+    return (void *)jc_awt_pg_get_printer_job;
+  }
   if (strcmp(k->name, "jc/MapMultiSink") == 0) {
     if (strcmp(in, "java/util/function/Consumer") == 0 && strcmp(name, "accept") == 0)
       return (void *)jc_mmsink_accept_obj;

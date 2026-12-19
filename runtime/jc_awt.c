@@ -1991,7 +1991,7 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
       if (strcmp(jc_class_of(a0)->name,"java/awt/Font")!=0) return 0;
       awt_font *f=font_of(o), *g=font_of(a0);
       return f->style==g->style && f->size==g->size &&
-        ((f->name==g->name) || (f->name&&g->name&&seq(f->name,U(g->name))));
+        ((f->name==g->name) || (f->name&&g->name&&strcmp(U(f->name),U(g->name))==0));
     }
     case AWT_Font_hashCode: { awt_font *f=font_of(o); return (int32_t)(f->size*31 + f->style); }
     case AWT_Font_toString: {
@@ -3013,16 +3013,15 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
       else comp_remove_listener(o,"java/awt/event/ItemListener",a0);
       return 0;
     }
-    case AWT_CheckboxGroup_init_init: { int64_t *st=(int64_t*)state8(o,16); st[0]=0; return 0; }
-    case AWT_CheckboxGroup_getSelectedCheckbox: { int64_t *st=(int64_t*)state8(o,16); return st[0]; }
+    case AWT_CheckboxGroup_init_init: { awt_comp *g=comp_of(o); g->selected=0; return 0; }
+    case AWT_CheckboxGroup_getSelectedCheckbox: { return comp_of(o)->selected; }
     case AWT_CheckboxGroup_setSelectedCheckbox: {
-      int64_t *st=(int64_t*)state8(o,16);
-      if(st[0] && st[0]!=a0) comp_of(st[0])->state=0;
-      st[0]=a0; if(a0) comp_of(a0)->state=1; return 0;
+      awt_comp *g=comp_of(o); int64_t old=g->selected;
+      if(old && old!=a0) comp_of(old)->state=0;
+      g->selected=a0; if(a0) comp_of(a0)->state=1; return 0;
     }
     case AWT_CheckboxGroup_toString: {
-      int64_t *st=(int64_t*)state8(o,16);
-      char b[128]; snprintf(b,sizeof b,"java.awt.CheckboxGroup[selectedCheckbox=%s]", st[0]?"selected":"null"); return S(b);
+      char b[128]; snprintf(b,sizeof b,"java.awt.CheckboxGroup[selectedCheckbox=%s]", comp_of(o)->selected?"selected":"null"); return S(b);
     }
     case AWT_Choice_init_init: {
       if(is_headless()){throw_headless();return 0;}
@@ -3038,10 +3037,11 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
       int32_t idx=(int32_t)a1; if(idx<0)idx=0; if(idx>jc_list_size(c->items))idx=jc_list_size(c->items);
       jc_list_add_at(c->items,idx,a0); if(c->selectedIndex<0)c->selectedIndex=0; return 0;
     }
-    case AWT_Choice_remove: {
+    case AWT_Choice_remove:
+    case AWT_Choice_remove_2: {
       awt_comp *c=comp_of(o); if(!c->items)return 0;
       int32_t n=jc_list_size(c->items);
-      if(op==AWT_Choice_remove){ for(int32_t i=0;i<n;i++){ int64_t it=jc_list_get(c->items,i); if(it&&seq(it,U(a0))){jc_list_remove_at(c->items,i);break;} } }
+      if(op==AWT_Choice_remove){ char *want=U(a0); for(int32_t i=0;i<n;i++){ int64_t it=jc_list_get(c->items,i); if(it&&want&&strcmp(U(it),want)==0){jc_list_remove_at(c->items,i);break;} } }
       else { int32_t idx=(int32_t)a0; if(idx>=0&&idx<n) jc_list_remove_at(c->items,idx); }
       if(jc_list_size(c->items)==0)c->selectedIndex=-1; else if(c->selectedIndex>=jc_list_size(c->items))c->selectedIndex=jc_list_size(c->items)-1;
       return 0;
@@ -3058,10 +3058,11 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
       awt_comp *c=comp_of(o); if(!c->items||c->selectedIndex<0||c->selectedIndex>=jc_list_size(c->items))return 0;
       return jc_list_get(c->items,c->selectedIndex);
     }
-    case AWT_Choice_select: {
+    case AWT_Choice_select:
+    case AWT_Choice_select_2: {
       awt_comp *c=comp_of(o); int32_t n=c->items?jc_list_size(c->items):0, old=c->selectedIndex;
       if(op==AWT_Choice_select){ int32_t idx=(int32_t)a0; if(idx>=0&&idx<n)c->selectedIndex=idx; }
-      else { for(int32_t i=0;i<n;i++){ int64_t it=jc_list_get(c->items,i); if(it&&seq(it,U(a0))){c->selectedIndex=i;break;} } }
+      else { char *want=U(a0); if(want) for(int32_t i=0;i<n;i++){ int64_t it=jc_list_get(c->items,i); if(it&&strcmp(U(it),want)==0){c->selectedIndex=i;break;} } }
       if(old!=c->selectedIndex && c->selectedIndex>=0 && c->selectedIndex<n)
         fire_item_event(o,jc_list_get(c->items,c->selectedIndex),1);
       return 0;
@@ -3103,7 +3104,7 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
       awt_comp *c=comp_of(o); if(!c->items)return 0;
       int32_t n=jc_list_size(c->items), idx=-1;
       if(op==AWT_List_remove_2) idx=(int32_t)a0;
-      else for(int32_t i=0;i<n;i++){ int64_t it=jc_list_get(c->items,i); if(it&&seq(it,U(a0))){idx=i;break;} }
+      else { char *want=U(a0); if(want) for(int32_t i=0;i<n;i++){ int64_t it=jc_list_get(c->items,i); if(it&&strcmp(U(it),want)==0){idx=i;break;} } }
       if(idx<0||idx>=n)return 0;
       jc_list_remove_at(c->items,idx);
       int32_t nn=jc_list_size(c->items);
@@ -3812,17 +3813,27 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
     case AWT_PrinterJob_print: {
       int64_t *st=(int64_t*)state8(o,48);
       int64_t pageable=st[3], printable=st[1], format=st[2];
+      int is_book = pageable && strcmp(jc_class_of(pageable)->name,"java/awt/print/Book")==0;
+      int64_t *bst = is_book ? (int64_t*)state8(pageable,16) : NULL;
       int32_t npages=1;
       if (pageable) {
-        npages=(int32_t)call_cb(pageable,"java/awt/print/Pageable","getNumberOfPages","()I",NULL,0,NULL);
+        if(is_book) npages=jc_list_size(bst[0]);
+        else {
+          npages=(int32_t)call_cb(pageable,"java/awt/print/Pageable","getNumberOfPages","()I",NULL,0,NULL);
+        }
         if(npages<0)npages=0;
       }
       for(int32_t i=0;i<npages;i++){
         int64_t pr=printable, pf=format;
         if(pageable) {
-          int64_t av[1]={i};
-          pr=call_cb(pageable,"java/awt/print/Pageable","getPrintable","(I)Ljava/awt/print/Printable;",av,1,NULL);
-          pf=call_cb(pageable,"java/awt/print/Pageable","getPageFormat","(I)Ljava/awt/print/PageFormat;",av,1,NULL);
+          if(is_book) {
+            pr=jc_list_get(bst[0],i);
+            pf=jc_list_get(bst[1],i);
+          } else {
+            int64_t av[1]={i};
+            pr=call_cb(pageable,"java/awt/print/Pageable","getPrintable","(I)Ljava/awt/print/Printable;",av,1,NULL);
+            pf=call_cb(pageable,"java/awt/print/Pageable","getPageFormat","(I)Ljava/awt/print/PageFormat;",av,1,NULL);
+          }
           if(!pr) continue;
         }
         if(!pf) pf=new_obj("java/awt/print/PageFormat");
@@ -3958,6 +3969,10 @@ void jc_awt_v(int64_t o, AWT_A14, int32_t op) { (void)AWT_CALL(op, o); }
 int32_t jc_awts_i(AWT_A14, int32_t op) { return (int32_t)AWT_CALL(op, 0); }
 int64_t jc_awts_l(AWT_A14, int32_t op) { return AWT_CALL(op, 0); }
 void jc_awts_v(AWT_A14, int32_t op) { (void)AWT_CALL(op, 0); }
+
+int64_t jc_awt_pg_get_printer_job(int64_t o) {
+  return gfx_of(o)->printerJob;
+}
 
 int64_t jc_awt_obj_to_string(int64_t o) {
   if (!o) return 0;
