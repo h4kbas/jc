@@ -532,7 +532,6 @@ static void hs_bind_server(int64_t serverObj, int64_t addrObj, int32_t backlog) 
   if (addrObj == 0) jc_throw_null();
   int64_t ss = jc_serversocket_new();
   jc_serversocket_bind(ss, addrObj, backlog > 0 ? backlog : 0);
-  jc_serversocket_setSoTimeout(ss, 100);
   s->serverSocket = ss;
   s->backlog = backlog;
   s->address = jc_serversocket_getLocalSocketAddress(ss);
@@ -1279,12 +1278,37 @@ static int64_t hs_invoke_authenticator(int64_t authObj, int64_t exchangeObj) {
 
 typedef struct {
   int64_t inStream;
+  int fd;
   unsigned char buf[8192];
   int32_t len;
   int32_t pos;
 } hs_conn;
 
 static int hs_conn_fill(hs_conn *c) {
+  if (c->fd >= 0) {
+    for (;;) {
+      int n = (int)HS_RECV(c->fd, c->buf, (int)sizeof c->buf);
+      if (n > 0) {
+        c->len = n;
+        c->pos = 0;
+        return c->len;
+      }
+      if (n == 0) {
+        c->len = -1;
+        c->pos = 0;
+        return -1;
+      }
+#ifdef _WIN32
+      int e = WSAGetLastError();
+      if (e == WSAEINTR) continue;
+#else
+      if (errno == EINTR) continue;
+#endif
+      c->len = -1;
+      c->pos = 0;
+      return -1;
+    }
+  }
   c->len = jc_stream_read_bytes(c->inStream, c->buf, (int32_t)sizeof c->buf);
   c->pos = 0;
   return c->len;
@@ -1574,11 +1598,13 @@ typedef struct {
 } hs_conn_arg;
 
 static void hs_process_connection(hs_server *s, int64_t sockObj) {
-  int64_t inStream = jc_socket_getInputStream(sockObj);
+  int32_t tls = hs_extends(jc_class_of(sockObj), "javax/net/ssl/SSLSocket");
+  int64_t inStream = tls ? jc_socket_getInputStream(sockObj) : 0;
   int64_t outStream = jc_socket_getOutputStream(sockObj);
   hs_conn conn;
   memset(&conn, 0, sizeof conn);
   conn.inStream = inStream;
+  conn.fd = tls ? -1 : (int)jc_socket_fd_of(sockObj);
   hs_buf line = {0};
   if (hs_conn_line(&conn, &line) <= 0 || line.len == 0) {
     jc_socket_close(sockObj);
@@ -1810,11 +1836,13 @@ static void *hs_accept_thread(void *arg) {
     int stopped = s->stopped;
     pthread_mutex_unlock(&s->mu);
     if (stopped) break;
+    if (jc_serversocket_wait_readable(s->serverSocket, 50) <= 0)
+      continue;
     int64_t sock = 0;
     jc_frame *f = (jc_frame *)jc_frame_push();
     jc_frame_arm();
     if (setjmp(f->env) == 0) {
-      sock = jc_serversocket_accept_raw(s->serverSocket);
+      sock = jc_serversocket_accept_ready(s->serverSocket);
       jc_frame_pop();
     } else {
       int64_t exc = jc_take_pending();

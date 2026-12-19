@@ -1589,18 +1589,51 @@ int64_t jc_serversocket_getLocalSocketAddress(int64_t o) {
 }
 int32_t jc_serversocket_isBound(int64_t o) { return srv_of(o)->bound; }
 
-int64_t jc_serversocket_accept_raw(int64_t o) {
+/* Explicit bounded wait on a listening socket. Unlike SO_RCVTIMEO this does
+ * not depend on platform socket timeout inheritance and wakes promptly during
+ * HttpServer.stop() without closing the descriptor under a poll(). */
+int32_t jc_serversocket_wait_readable(int64_t o, int32_t millis) {
+  if (o == 0) return -1;
+  jc_serversocket *s = srv_of(o);
+  if (s == NULL || s->fd == INVALID_SOCKET) return -1;
+  if (millis < 0) millis = 0;
+#ifdef _WIN32
+  fd_set rfds;
+  FD_ZERO(&rfds);
+  FD_SET((SOCKET)s->fd, &rfds);
+  struct timeval tv;
+  tv.tv_sec = millis / 1000;
+  tv.tv_usec = (millis % 1000) * 1000;
+  int r = select(0, &rfds, NULL, NULL, &tv);
+  if (r > 0) return 1;
+  if (r == 0) return 0;
+  return -1;
+#else
+  struct pollfd pfd;
+  pfd.fd = (int)s->fd;
+  pfd.events = POLLIN;
+  pfd.revents = 0;
+  int r = poll(&pfd, 1, millis);
+  if (r > 0) return (pfd.revents & POLLNVAL) ? -1 : 1;
+  if (r == 0) return 0;
+  return errno == EINTR ? 0 : -1;
+#endif
+}
+
+static int64_t serversocket_accept_impl(int64_t o, int32_t wait) {
   jc_serversocket *s = srv_of(o);
   if (s->fd == INVALID_SOCKET) {
     throw_net("server socket closed");
     return 0;
   }
-  int32_t ready = jc_thread_wait_readable((int64_t)(intptr_t)s->fd);
-  if (ready == 0) {
-    jc_class *k = jc_class_for_name("java/net/SocketTimeoutException");
-    if (k == NULL) k = jc_class_for_name("java/io/IOException");
-    jc_throw_class(k, "Accept timed out");
-    return 0;
+  if (wait) {
+    int32_t ready = jc_thread_wait_readable((int64_t)(intptr_t)s->fd);
+    if (ready == 0) {
+      jc_class *k = jc_class_for_name("java/net/SocketTimeoutException");
+      if (k == NULL) k = jc_class_for_name("java/io/IOException");
+      jc_throw_class(k, "Accept timed out");
+      return 0;
+    }
   }
   struct sockaddr_storage addr;
   socklen_t alen = sizeof addr;
@@ -1631,6 +1664,13 @@ int64_t jc_serversocket_accept_raw(int64_t o) {
   apply_socket_options(client);
   fill_socket_addresses(client);
   return so;
+}
+
+int64_t jc_serversocket_accept_raw(int64_t o) {
+  return serversocket_accept_impl(o, 1);
+}
+int64_t jc_serversocket_accept_ready(int64_t o) {
+  return serversocket_accept_impl(o, 0);
 }
 int64_t jc_serversocket_accept(int64_t o) {
   if (jc_class_of(o) != NULL && class_extends_name(jc_class_of(o), "javax/net/ssl/SSLServerSocket"))
