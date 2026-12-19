@@ -5763,6 +5763,32 @@ func declareRuntime(m *llvm.Module, target string) {
 	declareCryptoRuntime(m)
 	declareSecurityRuntime(m)
 	declareSSLRuntime(m)
+	// java.net.http runtime functions are declared from the intrinsic table so
+	// their LLVM signatures stay in sync with the Java descriptors.
+	{
+		type hcDecl struct {
+			sym  string
+			ret  string
+			args []string
+		}
+		seenHC := map[string]bool{}
+		var hcDecls []hcDecl
+		for _, in := range intrinsics {
+			if in == nil || in.Sym == "" || seenHC[in.Sym] || !strings.HasPrefix(in.Sym, "jc_hc_") {
+				continue
+			}
+			seenHC[in.Sym] = true
+			hcDecls = append(hcDecls, hcDecl{in.Sym, in.Ret, in.Params})
+		}
+		hcDecls = append(hcDecls,
+			hcDecl{"jc_hc_enum_const", "i64", []string{"i32", "i32"}},
+			hcDecl{"jc_hc_no_proxy_selector", "i64", nil},
+		)
+		sort.Slice(hcDecls, func(i, j int) bool { return hcDecls[i].sym < hcDecls[j].sym })
+		for _, d := range hcDecls {
+			m.Extern(d.sym, d.ret, d.args, false)
+		}
+	}
 	// JDBC runtime functions are declared from the intrinsic table so their
 	// LLVM signatures stay in sync with the Java descriptors.
 	jdbcPrefixes := []string{

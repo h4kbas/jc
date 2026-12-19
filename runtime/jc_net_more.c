@@ -2768,6 +2768,11 @@ static int64_t proxy_list_for_uri(int64_t uriObj) {
 int64_t jc_proxyselector_select(int64_t self, int64_t uriObj) {
   if (self == 0 || uriObj == 0) jc_throw_null();
   jc_class *k = jc_class_of(self);
+  if (k != NULL && strcmp(k->name, "jc/NoProxySelector") == 0) {
+    int64_t list = new_array_list();
+    jc_list_add(list, jc_proxy_no_proxy());
+    return list;
+  }
   if (k != NULL && strcmp(k->name, "jc/ProxySelectorImpl") == 0) {
     jc_psel *p = psel_of(self);
     if (p->kind == 0) return proxy_list_for_uri(uriObj);

@@ -2364,6 +2364,9 @@ void jc_ssl_socket_close(int64_t o);
 int64_t jc_ssl_serversocket_accept(int64_t o);
 void *jc_tls_client_new(int64_t fd, const char *host, int32_t port, int64_t factoryObj,
                         int32_t verify_hostname, int64_t verifierObj);
+void *jc_tls_client_new_alpn(int64_t fd, const char *host, int32_t port, int64_t factoryObj,
+                             int32_t verify_hostname, int64_t verifierObj, int32_t offerH2);
+const char *jc_tls_selected_protocol(void *p);
 void *jc_tls_server_new(int64_t fd, int64_t factoryObj);
 int32_t jc_tls_read(void *tls, void *dst, int32_t n);
 void jc_tls_write(void *tls, const void *src, int32_t n);

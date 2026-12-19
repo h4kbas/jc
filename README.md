@@ -262,7 +262,10 @@ Implemented as runtime intrinsics today:
   `URL`/`HttpURLConnection` HTTP/1.1 client (status, headers,
   body, timeouts, error streams, 3xx redirects, HTTP proxies via system
   properties or `Proxy`/`Proxy.NO_PROXY`, chunked/de-chunked bodies, request
-  bodies with streaming fixed-length and chunked uploads)
+  bodies with streaming fixed-length and chunked uploads),
+  `java.net.http` `HttpClient` sync/async with `HttpRequest`/`HttpResponse`,
+  `HttpHeaders`, body handlers/publishers, redirects, cookies, proxies,
+  timeouts, HTTP/2 (h2c upgrade, TLS ALPN, HPACK framing) and `WebSocket` with fragmented sends
 - `java.nio` basics: `Paths`/`Files` (read/write/copy/move/delete,
   `list`/`walk`/`find`/`lines`/`walkFileTree`, stream access, path
   normalization/resolve/relativize, `PathMatcher` glob/regex, symbolic links,
