@@ -2365,7 +2365,17 @@ registers Boehm no-order finalizers for objects whose class overrides it, and
 queues (objects with finalizers run after weak links clear and before phantom
 links clear). `TestReferencesAndFinalization` checks the whole lifecycle,
 including inherited finalizers, a blocking `ReferenceQueue.remove` on another
-thread, and manual `clear`/`enqueue`.
+thread, and manual `clear`/`enqueue`. Soft references retain their referent
+while the `SoftReference` itself is reachable and clear under heap pressure
+rather than on every collection. `java.lang.ref.Cleaner` is backed by a
+disappearing/long-link registry with a daemon cleaner thread; `create`,
+`register`, idempotent `Cleanable.clean`, automatic cleanup through
+`System.gc`/`runFinalization`, and exception suppression are implemented.
+JNI critical sections pin their primitive arrays/strings, disable collection
+while active, and participate in the GC/safepoint gate so explicit collections
+and stop-the-world stops wait for critical sections to drain; attached native
+threads register with the safepoint on `AttachCurrentThread` and unregister on
+`DetachCurrentThread`.
 
 ## Exception and stack conformance
 

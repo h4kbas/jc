@@ -515,8 +515,13 @@ static void *jc_tlab_refill(jc_tlab *t, int32_t idx, size_t cls) {
   return obj;
 }
 
+static uint32_t g_alloc_pressure_tick;
 static void *jc_gc_alloc(size_t bytes) {
   if (bytes == 0) bytes = 1;
+  if (bytes >= 65536u ||
+      ((__atomic_add_fetch(&g_alloc_pressure_tick, 1, __ATOMIC_RELAXED) & 1023u) == 0)) {
+    jc_ref_soft_pressure_check();
+  }
   if (bytes <= JC_TLAB_MAX) {
     jc_tlab *t = tls_tlab;
     if (t == NULL) t = jc_tlab_get();

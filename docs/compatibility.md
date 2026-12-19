@@ -228,11 +228,15 @@ Runtime classes:
   `parentOf`, `get/setMaxPriority`, `interrupt`, `uncaughtException`
 - `java.lang.ref`: `WeakReference`, `SoftReference` and `PhantomReference`
   (`get`, `clear`, `isEnqueued`, `enqueue`; phantom `get` is always null),
-  `ReferenceQueue` (`poll`, blocking `remove`, timed `remove`); referents are
-  tracked with Boehm disappearing links (long links for phantoms) and enqueued
-  when cleared. `Object.finalize()` overrides run once on unreachable objects
-  during collection (`System.gc`/`System.runFinalization`); `super.finalize()`
-  is a no-op. Soft references are cleared like weak references.
+  `ReferenceQueue` (`poll`, blocking `remove`, timed `remove`), and
+  `Cleaner`/`Cleaner.Cleanable` (`create`, `register`, `clean`); referents are
+  tracked with Boehm disappearing links (long links for phantoms and cleaners)
+  and enqueued when cleared. Soft references stay strongly retained while the
+  `SoftReference` is live and are cleared under heap pressure. `Object.finalize()`
+  overrides run once on unreachable objects during collection and may
+  resurrect the object (`System.gc`/`System.runFinalization`);
+  `super.finalize()` is a no-op. Cleaner actions run once on the daemon cleaner
+  thread or inline through `System.gc`/`runFinalization`/`Cleanable.clean`.
 - `java.lang.String.format` and the `PrintStream`/`PrintWriter` `print`/
   `println`/`printf`/`format` family, backed by the complete
   `java.util.Formatter` engine: general (`b/B h/H s/S c/C n %`), integral
@@ -950,8 +954,6 @@ Runtime classes:
   `javax.lang.model` element/type mirrors are lightweight stubs outside the
   host `javac` processing run, and `DocumentationTool` delegates through the
   javac wrapper rather than running javadoc
-- `java.lang.ref.Cleaner` is absent; soft references are treated like weak
-  references and cleared promptly
 - Virtual threads are backed one-to-one by native threads rather than
   continuation-based carrier multiplexing; `ScopedValue` is not modeled.
   Observable virtual-thread `Thread`/`ThreadLocal`/executor semantics and

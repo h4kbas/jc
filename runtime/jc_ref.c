@@ -31,10 +31,28 @@ struct jc_ref {
   int64_t queue_obj;  /* Java ReferenceQueue object, or 0 */
   int64_t qnext;      /* next Java Reference in a queue */
   void *cell;         /* atomic cell holding the disguised referent */
+  void *soft_keep;    /* GC-scanned strong keep for soft references */
   jc_ref_node *node;  /* node in the pending-reference registry */
   int32_t kind;
   int32_t state;
 };
+
+/* Cleaner.Cleanable implementation state.  Unlike a plain Reference, the
+   Cleaner retains the cleanable until its cleaning action has run. */
+enum {
+  JC_CLEAN_ACTIVE = 0,
+  JC_CLEAN_RUNNING = 1,
+  JC_CLEAN_DONE = 2
+};
+
+typedef struct jc_cleanable {
+  int64_t jobj;       /* Java Cleaner$Cleanable object */
+  int64_t action;     /* Runnable cleaning action */
+  void *cell;         /* disappearing/long link cell for the referent */
+  int32_t state;
+  int32_t _pad;
+  struct jc_cleanable *next;
+} jc_cleanable;
 
 typedef struct jc_queue {
   int64_t head;       /* Java Reference object at the queue head */
@@ -46,6 +64,13 @@ typedef struct jc_queue {
 /* Registry is in C heap so the collector does not treat it as roots. */
 static pthread_mutex_t g_ref_lock = PTHREAD_MUTEX_INITIALIZER;
 static jc_ref_node *g_ref_nodes;
+static int32_t g_soft_count;
+static pthread_mutex_t g_clean_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_clean_start_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_clean_wait_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_clean_wait_cv = PTHREAD_COND_INITIALIZER;
+static jc_cleanable *g_cleanables;
+static int32_t g_cleaner_thread_started;
 
 static jc_ref *ref_of(int64_t jobj) {
   if (jobj == 0) return NULL;
@@ -82,19 +107,33 @@ static void add_node(jc_ref *r) {
 
 static void clear_cell(jc_ref *r) {
   if (r == NULL || r->cell == NULL) return;
-#ifndef JC_NO_GC
-  if (r->kind == JC_REF_PHANTOM) {
-    GC_unregister_long_link(r->cell);
+  if (r->kind == JC_REF_SOFT) {
+    if (r->soft_keep != NULL) {
+      r->soft_keep = NULL;
+      __atomic_sub_fetch(&g_soft_count, 1, __ATOMIC_RELAXED);
+    }
   } else {
-    GC_unregister_disappearing_link(r->cell);
-  }
+#ifndef JC_NO_GC
+    if (r->kind == JC_REF_PHANTOM) {
+      GC_unregister_long_link(r->cell);
+    } else {
+      GC_unregister_disappearing_link(r->cell);
+    }
 #endif
+  }
   *(void *volatile *)r->cell = NULL;
 }
 
 static void register_link(jc_ref *r, int64_t referent) {
   r->cell = GC_MALLOC_ATOMIC(sizeof(void *));
   *(void **)r->cell = (void *)(intptr_t)referent;
+  if (r->kind == JC_REF_SOFT) {
+    /* Keep soft referents alive while the SoftReference itself is reachable;
+       jc_ref_soft_pressure_check clears them under heap pressure. */
+    r->soft_keep = (void *)(intptr_t)referent;
+    __atomic_add_fetch(&g_soft_count, 1, __ATOMIC_RELAXED);
+    return;
+  }
 #ifndef JC_NO_GC
   void **link = (void **)r->cell;
   if (r->kind == JC_REF_PHANTOM) {
@@ -200,6 +239,9 @@ int64_t jc_ref_get(int64_t self) {
   jc_ref *r = ref_of(self);
   if (r == NULL || r->kind == JC_REF_PHANTOM) return 0;
   if (r->state != JC_REF_ACTIVE || r->cell == NULL) return 0;
+  if (r->kind == JC_REF_SOFT) {
+    return (int64_t)(intptr_t)r->soft_keep;
+  }
   void *p = *(void *volatile *)r->cell;
   return (int64_t)(intptr_t)p;
 }
@@ -404,28 +446,226 @@ int64_t jc_refqueue_remove_timeout(int64_t self, int64_t millis) {
   }
 }
 
+/* --------------------------------------------------------- soft pressure */
+
+void jc_ref_soft_pressure_check(void) {
+#ifndef JC_NO_GC
+  if (__atomic_load_n(&g_soft_count, __ATOMIC_RELAXED) <= 0) return;
+  size_t heap = GC_get_heap_size();
+  size_t freeb = GC_get_free_bytes();
+  if (heap <= 16u * 1024u * 1024u) return;
+  if (freeb >= heap / 4u) return;
+  pthread_mutex_lock(&g_ref_lock);
+  for (jc_ref_node *n = g_ref_nodes; n != NULL; n = n->next) {
+    jc_ref *r = n->ref;
+    if (r == NULL || r->kind != JC_REF_SOFT ||
+        r->state != JC_REF_ACTIVE || r->cell == NULL) {
+      continue;
+    }
+    clear_cell(r);
+  }
+  pthread_mutex_unlock(&g_ref_lock);
+  jc_ref_process();
+#endif
+}
+
+/* --------------------------------------------------------- Cleaner */
+
+static void *cleaner_thread_main(void *arg) {
+  (void)arg;
+  jc_stack_init_current();
+  jc_safepoint_register_current();
+  jc_thread_register_worker("Cleaner");
+  for (;;) {
+    jc_ref_process();
+    jc_cleaner_process();
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    ts.tv_nsec += 10000000L;
+    if (ts.tv_nsec >= 1000000000L) {
+      ts.tv_sec++;
+      ts.tv_nsec -= 1000000000L;
+    }
+    pthread_mutex_lock(&g_clean_wait_lock);
+    pthread_cond_timedwait(&g_clean_wait_cv, &g_clean_wait_lock, &ts);
+    pthread_mutex_unlock(&g_clean_wait_lock);
+  }
+  return NULL;
+}
+
+static void cleaner_thread_start(void) {
+  pthread_mutex_lock(&g_clean_start_lock);
+  if (!g_cleaner_thread_started) {
+    pthread_t tid;
+#ifndef JC_NO_GC
+    int rc = GC_pthread_create(&tid, NULL, cleaner_thread_main, NULL);
+#else
+    int rc = pthread_create(&tid, NULL, cleaner_thread_main, NULL);
+#endif
+    if (rc == 0) {
+      pthread_detach(tid);
+      g_cleaner_thread_started = 1;
+    }
+  }
+  pthread_mutex_unlock(&g_clean_start_lock);
+}
+
+static void cleanable_clear_cell(jc_cleanable *c) {
+  if (c == NULL || c->cell == NULL) return;
+#ifndef JC_NO_GC
+  GC_unregister_long_link(c->cell);
+#endif
+  *(void *volatile *)c->cell = NULL;
+}
+
+static void cleanable_remove_locked(jc_cleanable *c) {
+  jc_cleanable **pp = &g_cleanables;
+  while (*pp != NULL) {
+    if (*pp == c) {
+      *pp = c->next;
+      c->next = NULL;
+      return;
+    }
+    pp = &(*pp)->next;
+  }
+  c->next = NULL;
+}
+
+static void invoke_cleanable_action(jc_cleanable *c, int64_t action) {
+  if (action == 0) return;
+  jc_class *iface = jc_class_for_name("java/lang/Runnable");
+  if (iface == NULL) return;
+  void *fn = jc_itab_lookup_opt(jc_class_of(action), iface, "run", "()V");
+  if (fn != NULL) (void)jc_catch_call1(fn, action);
+}
+
+void jc_cleaner_process(void) {
+  for (;;) {
+    jc_cleanable *due = NULL;
+    int64_t action = 0;
+    pthread_mutex_lock(&g_clean_lock);
+    jc_cleanable **pp = &g_cleanables;
+    while (*pp != NULL) {
+      jc_cleanable *c = *pp;
+      if (c->state == JC_CLEAN_ACTIVE && c->cell != NULL &&
+          *(void *volatile *)c->cell == NULL) {
+        *pp = c->next;
+        c->next = NULL;
+        c->state = JC_CLEAN_RUNNING;
+        action = c->action;
+        c->action = 0;
+        cleanable_clear_cell(c);
+        due = c;
+        break;
+      }
+      pp = &c->next;
+    }
+    pthread_mutex_unlock(&g_clean_lock);
+    if (due == NULL) return;
+    invoke_cleanable_action(due, action);
+    pthread_mutex_lock(&g_clean_lock);
+    due->state = JC_CLEAN_DONE;
+    pthread_mutex_unlock(&g_clean_lock);
+  }
+}
+
+int64_t jc_cleaner_create(void) {
+  jc_class *k = jc_class_for_name("java/lang/ref/Cleaner");
+  if (k == NULL) jc_throw_null();
+  jc_object *o = (jc_object *)jc_alloc(k);
+  cleaner_thread_start();
+  return (int64_t)(intptr_t)o;
+}
+
+int64_t jc_cleaner_create_factory(int64_t factory) {
+  if (factory == 0) jc_throw_null();
+  return jc_cleaner_create();
+}
+
+int64_t jc_cleaner_register(int64_t self, int64_t obj, int64_t action) {
+  if (self == 0 || obj == 0 || action == 0) jc_throw_null();
+  jc_class *ck = jc_class_for_name("java/lang/ref/Cleaner$Cleanable");
+  if (ck == NULL) jc_throw_null();
+  jc_object *co = (jc_object *)jc_alloc(ck);
+  jc_cleanable *c = (jc_cleanable *)GC_MALLOC(sizeof *c);
+  if (c == NULL) {
+    jc_class *oom = jc_class_for_name("java/lang/OutOfMemoryError");
+    jc_throw_class(oom, "Java heap space");
+    return 0;
+  }
+  memset(c, 0, sizeof *c);
+  c->jobj = (int64_t)(intptr_t)co;
+  c->action = action;
+  c->state = JC_CLEAN_ACTIVE;
+  c->cell = GC_MALLOC_ATOMIC(sizeof(void *));
+  *(void **)c->cell = (void *)(intptr_t)obj;
+#ifndef JC_NO_GC
+  GC_register_long_link((void **)c->cell, (const void *)(intptr_t)obj);
+#endif
+  *(jc_cleanable **)((char *)co + 8) = c;
+  pthread_mutex_lock(&g_clean_lock);
+  c->next = g_cleanables;
+  g_cleanables = c;
+  pthread_mutex_unlock(&g_clean_lock);
+  cleaner_thread_start();
+  return (int64_t)(intptr_t)co;
+}
+
+void jc_cleanable_clean(int64_t self) {
+  if (self == 0) jc_throw_null();
+  jc_cleanable *c = *(jc_cleanable **)((char *)(intptr_t)self + 8);
+  if (c == NULL) return;
+  int64_t action = 0;
+  pthread_mutex_lock(&g_clean_lock);
+  if (c->state != JC_CLEAN_ACTIVE) {
+    pthread_mutex_unlock(&g_clean_lock);
+    return;
+  }
+  cleanable_remove_locked(c);
+  c->state = JC_CLEAN_RUNNING;
+  action = c->action;
+  c->action = 0;
+  cleanable_clear_cell(c);
+  pthread_mutex_unlock(&g_clean_lock);
+  invoke_cleanable_action(c, action);
+  pthread_mutex_lock(&g_clean_lock);
+  c->state = JC_CLEAN_DONE;
+  pthread_mutex_unlock(&g_clean_lock);
+}
+
 /* ------------------------------------------------------------- system gc */
 
 void jc_system_gc(void) {
+  int32_t held = jc_gc_hold_begin();
+  if (held) {
 #ifndef JC_NO_GC
-  /* Boehm GC performs its own stop-the-world pass.  Do not wrap it in an
-     asynchronous safepoint stop: a thread interrupted while holding the
-     collector or runtime locks would park here and deadlock the collection. */
-  /* First pass finds unreachable objects and clears weak/soft links.
-     Finalizers run afterwards; a second pass lets phantom long links clear
-     once finalization is complete. */
-  GC_gcollect();
-  GC_invoke_finalizers();
-  GC_gcollect();
-  GC_invoke_finalizers();
+    /* Boehm GC performs its own stop-the-world pass.  Do not wrap it in an
+       asynchronous safepoint stop: a thread interrupted while holding the
+       collector or runtime locks would park here and deadlock collection.
+       JNI critical sections defer collection through the GC gate. */
+    /* First pass finds unreachable objects and clears weak links.
+       Finalizers run afterwards; a second pass lets phantom/cleaner long
+       links clear once finalization is complete. */
+    GC_gcollect();
+    GC_invoke_finalizers();
+    GC_gcollect();
+    GC_invoke_finalizers();
 #endif
+    jc_gc_hold_end();
+  }
   jc_ref_process();
+  jc_cleaner_process();
   jc_mgmt_on_gc();
 }
 
 void jc_system_runFinalization(void) {
+  int32_t held = jc_gc_hold_begin();
+  if (held) {
 #ifndef JC_NO_GC
-  GC_invoke_finalizers();
+    GC_invoke_finalizers();
 #endif
+    jc_gc_hold_end();
+  }
   jc_ref_process();
+  jc_cleaner_process();
 }
