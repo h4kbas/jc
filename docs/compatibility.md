@@ -231,8 +231,9 @@ Runtime classes:
   `ReferenceQueue` (`poll`, blocking `remove`, timed `remove`), and
   `Cleaner`/`Cleaner.Cleanable` (`create`, `register`, `clean`); referents are
   tracked with Boehm disappearing links (long links for phantoms and cleaners)
-  and enqueued when cleared. Soft references stay strongly retained while the
-  `SoftReference` is live and are cleared under heap pressure. `Object.finalize()`
+  and enqueued when cleared. Soft references are retained while strongly
+  reachable and cleared only when softly reachable under heap pressure. `Cleaner.create`
+  honors a supplied `ThreadFactory`. `Object.finalize()`
   overrides run once on unreachable objects during collection and may
   resurrect the object (`System.gc`/`System.runFinalization`);
   `super.finalize()` is a no-op. Cleaner actions run once on the daemon cleaner

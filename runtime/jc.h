@@ -1907,6 +1907,7 @@ void jc_tls_remove(int64_t o);
 int64_t jc_tls_childValue(int64_t o, int64_t v);
 void jc_task_run(int64_t o);
 int64_t jc_task_call(int64_t o);
+int64_t jc_task_new_run(void (*run)(int64_t), int64_t arg);
 int64_t jc_timeunit_of(int32_t ordinal);
 int64_t jc_timeunit_name(int64_t unit);
 int64_t jc_timeunit_toString(int64_t unit);

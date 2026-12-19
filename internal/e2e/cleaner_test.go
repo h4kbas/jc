@@ -79,3 +79,77 @@ public class CleanerBasics {
 			want.out, got.out, got.err)
 	}
 }
+
+// TestCleanerThreadFactory checks that Cleaner.create(ThreadFactory) invokes
+// the supplied factory and runs cleanup actions on the created thread.
+func TestCleanerThreadFactory(t *testing.T) {
+	need(t, "javac", "java")
+	jc := buildJC(t)
+	tmp := t.TempDir()
+	src := filepath.Join(tmp, "CleanerFactory.java")
+	if err := os.WriteFile(src, []byte(`import java.lang.ref.*;
+import java.util.concurrent.atomic.AtomicInteger;
+
+public class CleanerFactory {
+    static class Res {}
+    static final AtomicInteger made = new AtomicInteger();
+    static final AtomicInteger cleaned = new AtomicInteger();
+    static final String[] actionThread = {""};
+
+    static void register(Cleaner c) {
+        Res r = new Res();
+        c.register(r, () -> {
+            actionThread[0] = Thread.currentThread().getName();
+            cleaned.incrementAndGet();
+        });
+    }
+
+    static class Maker extends Thread {
+        final Cleaner c;
+        Maker(Cleaner c) { this.c = c; }
+        public void run() { register(c); }
+    }
+
+    public static void main(String[] args) throws Exception {
+        Cleaner c = Cleaner.create(r -> {
+            made.incrementAndGet();
+            Thread t = new Thread(r, "custom-cleaner");
+            t.setDaemon(true);
+            return t;
+        });
+        Maker m = new Maker(c);
+        m.start();
+        m.join();
+        for (int i = 0; i < 200 && cleaned.get() != 1; i++) {
+            System.gc();
+            Thread.sleep(10);
+        }
+        System.out.println("made=" + made.get() + " name=" + actionThread[0] +
+                           " cleaned=" + cleaned.get());
+    }
+}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	classes := filepath.Join(tmp, "classes")
+	if err := os.MkdirAll(classes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	javac(t, "--release", "17", "-d", classes, src)
+	want := run(t, "", "java", "-cp", classes, "CleanerFactory")
+	if want.code != 0 {
+		t.Fatalf("java failed: %s", want.err)
+	}
+	bin := filepath.Join(tmp, "cleaner-factory")
+	built := run(t, "", jc, "build", "-release", "17", "-cp", classes, "-o", bin, src)
+	if built.code != 0 {
+		t.Fatalf("jc build failed: %s\n%s", built.err, built.out)
+	}
+	got := run(t, "", bin)
+	if got.code != 0 {
+		t.Fatalf("jc run failed: exit %d: %s", got.code, got.err)
+	}
+	if got.out != want.out {
+		t.Fatalf("stdout mismatch\n--- java ---\n%s--- jc ---\n%s--- stderr ---\n%s",
+			want.out, got.out, got.err)
+	}
+}

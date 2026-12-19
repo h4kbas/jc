@@ -2810,7 +2810,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/lang/ref/Cleaner", "create", "()Ljava/lang/ref/Cleaner;",
 		&Intrinsic{Sym: "jc_cleaner_create", Ret: "i64", Requires: []string{"java/lang/ref/Cleaner"}})
 	add("java/lang/ref/Cleaner", "create", "(Ljava/util/concurrent/ThreadFactory;)Ljava/lang/ref/Cleaner;",
-		&Intrinsic{Sym: "jc_cleaner_create_factory", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/lang/ref/Cleaner", "java/util/concurrent/ThreadFactory"}})
+		&Intrinsic{Sym: "jc_cleaner_create_factory", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/lang/ref/Cleaner", "java/util/concurrent/ThreadFactory", "java/lang/Thread", "java/lang/Runnable", "jc/Task"}})
 	refm("java/lang/ref/Cleaner", "register", "(Ljava/lang/Object;Ljava/lang/Runnable;)Ljava/lang/ref/Cleaner$Cleanable;",
 		"jc_cleaner_register", "i64", "i64", "i64", "i64")
 	refm("java/lang/ref/Cleaner$Cleanable", "clean", "()V", "jc_cleanable_clean", "void", "i64")

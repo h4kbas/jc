@@ -107,20 +107,17 @@ static void add_node(jc_ref *r) {
 
 static void clear_cell(jc_ref *r) {
   if (r == NULL || r->cell == NULL) return;
-  if (r->kind == JC_REF_SOFT) {
-    if (r->soft_keep != NULL) {
-      r->soft_keep = NULL;
-      __atomic_sub_fetch(&g_soft_count, 1, __ATOMIC_RELAXED);
-    }
-  } else {
-#ifndef JC_NO_GC
-    if (r->kind == JC_REF_PHANTOM) {
-      GC_unregister_long_link(r->cell);
-    } else {
-      GC_unregister_disappearing_link(r->cell);
-    }
-#endif
+  if (r->kind == JC_REF_SOFT && r->soft_keep != NULL) {
+    r->soft_keep = NULL;
+    __atomic_sub_fetch(&g_soft_count, 1, __ATOMIC_RELAXED);
   }
+#ifndef JC_NO_GC
+  if (r->kind == JC_REF_PHANTOM) {
+    GC_unregister_long_link(r->cell);
+  } else {
+    GC_unregister_disappearing_link(r->cell);
+  }
+#endif
   *(void *volatile *)r->cell = NULL;
 }
 
@@ -129,10 +126,10 @@ static void register_link(jc_ref *r, int64_t referent) {
   *(void **)r->cell = (void *)(intptr_t)referent;
   if (r->kind == JC_REF_SOFT) {
     /* Keep soft referents alive while the SoftReference itself is reachable;
-       jc_ref_soft_pressure_check clears them under heap pressure. */
+       jc_ref_soft_pressure_check drops this keep only while testing strong
+       reachability under heap pressure. */
     r->soft_keep = (void *)(intptr_t)referent;
     __atomic_add_fetch(&g_soft_count, 1, __ATOMIC_RELAXED);
-    return;
   }
 #ifndef JC_NO_GC
   void **link = (void **)r->cell;
@@ -239,9 +236,6 @@ int64_t jc_ref_get(int64_t self) {
   jc_ref *r = ref_of(self);
   if (r == NULL || r->kind == JC_REF_PHANTOM) return 0;
   if (r->state != JC_REF_ACTIVE || r->cell == NULL) return 0;
-  if (r->kind == JC_REF_SOFT) {
-    return (int64_t)(intptr_t)r->soft_keep;
-  }
   void *p = *(void *volatile *)r->cell;
   return (int64_t)(intptr_t)p;
 }
@@ -448,34 +442,57 @@ int64_t jc_refqueue_remove_timeout(int64_t self, int64_t millis) {
 
 /* --------------------------------------------------------- soft pressure */
 
+static int32_t g_soft_pressure_active;
+
 void jc_ref_soft_pressure_check(void) {
 #ifndef JC_NO_GC
   if (__atomic_load_n(&g_soft_count, __ATOMIC_RELAXED) <= 0) return;
   size_t heap = GC_get_heap_size();
-  size_t freeb = GC_get_free_bytes();
   if (heap <= 16u * 1024u * 1024u) return;
+  size_t freeb = GC_get_free_bytes();
   if (freeb >= heap / 4u) return;
+  if (__atomic_exchange_n(&g_soft_pressure_active, 1, __ATOMIC_ACQ_REL)) return;
+  if (__atomic_load_n(&g_soft_count, __ATOMIC_RELAXED) <= 0) {
+    __atomic_store_n(&g_soft_pressure_active, 0, __ATOMIC_RELEASE);
+    return;
+  }
+  /* Temporarily drop every soft strong keep, then collect.  Only referents
+     that are not reachable from any strong root will have their disappearing
+     link cleared; restore the soft keep for the rest. */
   pthread_mutex_lock(&g_ref_lock);
   for (jc_ref_node *n = g_ref_nodes; n != NULL; n = n->next) {
     jc_ref *r = n->ref;
     if (r == NULL || r->kind != JC_REF_SOFT ||
-        r->state != JC_REF_ACTIVE || r->cell == NULL) {
+        r->state != JC_REF_ACTIVE || r->cell == NULL || r->soft_keep == NULL) {
       continue;
     }
-    clear_cell(r);
+    r->soft_keep = NULL;
+    __atomic_sub_fetch(&g_soft_count, 1, __ATOMIC_RELAXED);
   }
   pthread_mutex_unlock(&g_ref_lock);
+  GC_gcollect();
+  pthread_mutex_lock(&g_ref_lock);
+  for (jc_ref_node *n = g_ref_nodes; n != NULL; n = n->next) {
+    jc_ref *r = n->ref;
+    if (r == NULL || r->kind != JC_REF_SOFT ||
+        r->state != JC_REF_ACTIVE || r->cell == NULL || r->soft_keep != NULL) {
+      continue;
+    }
+    void *p = *(void *volatile *)r->cell;
+    if (p != NULL) {
+      r->soft_keep = p;
+      __atomic_add_fetch(&g_soft_count, 1, __ATOMIC_RELAXED);
+    }
+  }
+  pthread_mutex_unlock(&g_ref_lock);
+  __atomic_store_n(&g_soft_pressure_active, 0, __ATOMIC_RELEASE);
   jc_ref_process();
 #endif
 }
 
 /* --------------------------------------------------------- Cleaner */
 
-static void *cleaner_thread_main(void *arg) {
-  (void)arg;
-  jc_stack_init_current();
-  jc_safepoint_register_current();
-  jc_thread_register_worker("Cleaner");
+static void cleaner_loop(void) {
   for (;;) {
     jc_ref_process();
     jc_cleaner_process();
@@ -490,6 +507,19 @@ static void *cleaner_thread_main(void *arg) {
     pthread_cond_timedwait(&g_clean_wait_cv, &g_clean_wait_lock, &ts);
     pthread_mutex_unlock(&g_clean_wait_lock);
   }
+}
+
+static void cleaner_task_run(int64_t arg) {
+  (void)arg;
+  cleaner_loop();
+}
+
+static void *cleaner_thread_main(void *arg) {
+  (void)arg;
+  jc_stack_init_current();
+  jc_safepoint_register_current();
+  jc_thread_register_worker("Cleaner");
+  cleaner_loop();
   return NULL;
 }
 
@@ -579,7 +609,17 @@ int64_t jc_cleaner_create(void) {
 
 int64_t jc_cleaner_create_factory(int64_t factory) {
   if (factory == 0) jc_throw_null();
-  return jc_cleaner_create();
+  jc_class *k = jc_class_for_name("java/lang/ref/Cleaner");
+  if (k == NULL) jc_throw_null();
+  jc_object *o = (jc_object *)jc_alloc(k);
+  int64_t task = jc_task_new_run(cleaner_task_run, 0);
+  int64_t thread = jc_threadfactory_newThread(factory, task);
+  if (thread == 0) jc_throw_null();
+  jc_thread_start(thread);
+  pthread_mutex_lock(&g_clean_start_lock);
+  g_cleaner_thread_started = 1;
+  pthread_mutex_unlock(&g_clean_start_lock);
+  return (int64_t)(intptr_t)o;
 }
 
 int64_t jc_cleaner_register(int64_t self, int64_t obj, int64_t action) {
