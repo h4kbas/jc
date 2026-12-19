@@ -172,9 +172,25 @@ static int parse_numeric_offset(const char *id, int32_t *out) {
   }
   if ((id[0] != '+' && id[0] != '-') || !isdigit((unsigned char)id[1])) return 0;
   int sign = id[0] == '-' ? -1 : 1;
-  int h = 0, m = 0, s = 0, consumed = 0;
-  int parts = sscanf(id + 1, "%d:%d:%d%n", &h, &m, &s, &consumed);
-  if (parts < 1 || id[1 + consumed] != '\0') return 0;
+  const char *p = id + 1;
+  char *end = NULL;
+  int h = (int)strtol(p, &end, 10);
+  if (end == p) return 0;
+  p = end;
+  int m = 0, s = 0;
+  if (*p == ':') {
+    p++;
+    if (!isdigit((unsigned char)*p)) return 0;
+    m = (int)strtol(p, &end, 10);
+    p = end;
+    if (*p == ':') {
+      p++;
+      if (!isdigit((unsigned char)*p)) return 0;
+      s = (int)strtol(p, &end, 10);
+      p = end;
+    }
+  }
+  if (*p != '\0' || m >= 60 || s >= 60) return 0;
   *out = sign * (h * 3600 + m * 60 + s);
   return 1;
 }
