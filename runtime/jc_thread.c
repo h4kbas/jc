@@ -399,14 +399,14 @@ static int64_t mono_ms(void) {
   return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
-static int32_t fd_timeout_ms(int32_t fd) {
+static int32_t fd_timeout_ms(int64_t fd) {
 #ifdef _WIN32
   (void)fd;
   return 0;
 #else
   struct timeval tv;
   socklen_t len = sizeof tv;
-  if (getsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, &len) == 0) {
+  if (getsockopt((int)fd, SOL_SOCKET, SO_RCVTIMEO, &tv, &len) == 0) {
     int64_t ms = (int64_t)tv.tv_sec * 1000 + (tv.tv_usec + 999) / 1000;
     return ms > 0 ? (int32_t)ms : 0;
   }
@@ -414,7 +414,7 @@ static int32_t fd_timeout_ms(int32_t fd) {
 #endif
 }
 
-int32_t jc_thread_wait_readable(int32_t fd) {
+int32_t jc_thread_wait_readable(int64_t fd) {
   if (fd < 0) return 1;
   int32_t timeout = fd_timeout_ms(fd);
   int64_t deadline = timeout > 0 ? mono_ms() + timeout : 0;
@@ -435,7 +435,7 @@ int32_t jc_thread_wait_readable(int32_t fd) {
 #ifdef _WIN32
     fd_set rfds;
     FD_ZERO(&rfds);
-    FD_SET((SOCKET)fd, &rfds);
+    FD_SET((SOCKET)(intptr_t)fd, &rfds);
     struct timeval tv;
     tv.tv_sec = wait_ms / 1000;
     tv.tv_usec = (wait_ms % 1000) * 1000;
@@ -444,7 +444,7 @@ int32_t jc_thread_wait_readable(int32_t fd) {
     if (r < 0) return 1;
 #else
     struct pollfd pfd;
-    pfd.fd = fd;
+    pfd.fd = (int)fd;
     pfd.events = POLLIN;
     pfd.revents = 0;
     int r = poll(&pfd, 1, wait_ms);

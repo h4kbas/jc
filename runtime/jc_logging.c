@@ -1811,7 +1811,7 @@ static int file_open_gen(jc_log_handler_state *h, int gen, int append) {
   const char *pat = to_utf8(h->file_pattern);
   int had_g = 0;
   char *path = file_generate_path(pat, gen, h->file_unique, &had_g);
-  h->fp = fopen(path, append ? "ab" : "wb");
+  h->fp = jc_sys_fopen(path, append ? "ab" : "wb");
   if (h->fp == NULL) { file_throw_open_error(path); return 0; }
   if (append) {
     fseek(h->fp, 0, SEEK_END);
@@ -1826,7 +1826,7 @@ static int file_open_gen(jc_log_handler_state *h, int gen, int append) {
     lb_puts(&lb, path);
     lb_puts(&lb, ".lck");
     h->lock_path = dup_c(lb.p ? lb.p : "");
-    h->lock_fp = fopen(h->lock_path, "ab");
+    h->lock_fp = jc_sys_fopen(h->lock_path, "ab");
   }
   return 1;
 }
@@ -1836,13 +1836,13 @@ static int choose_unique(const char *pat, int append) {
   for (int u = g_unique_seq; u < g_unique_seq + 10000; u++) {
     int had_g = 0;
     char *path = file_generate_path(pat, 0, u, &had_g);
-    FILE *f = fopen(path, "rb");
+    FILE *f = jc_sys_fopen(path, "rb");
     if (f != NULL) { fclose(f); continue; }
     logbuf lb;
     memset(&lb, 0, sizeof lb);
     lb_puts(&lb, path);
     lb_puts(&lb, ".lck");
-    FILE *lf = fopen(lb.p ? lb.p : "", "rb");
+    FILE *lf = jc_sys_fopen(lb.p ? lb.p : "", "rb");
     if (lf != NULL) { fclose(lf); continue; }
     if (!append) {
       g_unique_seq = u + 1;
@@ -2662,7 +2662,7 @@ int64_t jc_logmanager_addConfigurationListener(int64_t lm, int64_t r) {
 void jc_logmanager_removeConfigurationListener(int64_t lm, int64_t r) { (void)lm; (void)r; }
 
 static char *read_all_file(const char *path, int32_t *outlen) {
-  FILE *f = fopen(path, "rb");
+  FILE *f = jc_sys_fopen(path, "rb");
   if (f == NULL) return NULL;
   fseek(f, 0, SEEK_END);
   long sz = ftell(f);

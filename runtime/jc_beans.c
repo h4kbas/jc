@@ -3319,7 +3319,7 @@ static char *read_reader_all(int64_t reader, size_t *outlen) {
   return buf;
 }
 static char *read_file_all(const char *path, size_t *outlen) {
-  FILE *f = fopen(path, "rb");
+  FILE *f = jc_sys_fopen(path, "rb");
   if (!f) { *outlen = 0; return dup_c(""); }
   fseek(f, 0, SEEK_END);
   long sz = ftell(f);

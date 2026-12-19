@@ -10,6 +10,13 @@
 #include "jc_abi.h"
 #include "jc_sys.h"
 
+/* Java System.lineSeparator / println line terminator for the target OS. */
+#ifdef _WIN32
+#define JC_LINE_SEP "\r\n"
+#else
+#define JC_LINE_SEP "\n"
+#endif
+
 #ifdef JC_NO_GC
 #include <stdlib.h>
 static inline void *jc_gc_malloc(size_t n) { return calloc(1, n); }
@@ -1640,7 +1647,7 @@ void jc_thread_setContextClassLoader(int64_t o, int64_t loader);
 int64_t jc_thread_getContextClassLoader(int64_t o);
 void jc_thread_dispatch_uncaught(int64_t thread_obj, int64_t exc);
 void jc_thread_shutdown(void);
-int32_t jc_thread_wait_readable(int32_t fd);
+int32_t jc_thread_wait_readable(int64_t fd);
 int64_t jc_mgmt_current_thread_id(void);
 int32_t jc_mgmt_thread_count(void);
 int32_t jc_mgmt_daemon_thread_count(void);
@@ -2343,13 +2350,14 @@ int32_t jc_proxy_method_matches_default(jc_class *proxy_cls, jc_class *owner,
 
 /* java.net */
 void jc_net_init(void);
-int jc_net_connect(const char *host, int port);
+int64_t jc_net_connect(const char *host, int port);
 int32_t jc_net_resolve(const char *host, char *buf, int32_t len);
-int32_t jc_net_set_timeout(int fd, int32_t millis);
-void jc_net_close_fd(int32_t fd);
-int32_t jc_net_read_fd(int32_t fd, void *buf, int32_t len);
-int32_t jc_net_write_fd(int32_t fd, const void *buf, int32_t len);
-int32_t jc_socket_fd_of(int64_t o);
+int32_t jc_net_set_timeout(int64_t fd, int32_t millis);
+void jc_net_close_fd(int64_t fd);
+int32_t jc_net_read_fd(int64_t fd, void *buf, int32_t len);
+int32_t jc_net_write_fd(int64_t fd, const void *buf, int32_t len);
+int64_t jc_socket_fd_of(int64_t o);
+void *jc_net_fdopen(int64_t fd, const char *mode);
 void *jc_socket_state_of(int64_t o);
 void jc_socket_close_raw(int64_t o);
 int64_t jc_serversocket_accept_raw(int64_t o);
@@ -2357,9 +2365,12 @@ int64_t jc_ssl_socket_getInputStream(int64_t o);
 int64_t jc_ssl_socket_getOutputStream(int64_t o);
 void jc_ssl_socket_close(int64_t o);
 int64_t jc_ssl_serversocket_accept(int64_t o);
-void *jc_tls_client_new(int32_t fd, const char *host, int32_t port, int64_t factoryObj,
+void *jc_tls_client_new(int64_t fd, const char *host, int32_t port, int64_t factoryObj,
                         int32_t verify_hostname, int64_t verifierObj);
-void *jc_tls_server_new(int32_t fd, int64_t factoryObj);
+void *jc_tls_client_new_alpn(int64_t fd, const char *host, int32_t port, int64_t factoryObj,
+                             int32_t verify_hostname, int64_t verifierObj, int32_t offerH2);
+const char *jc_tls_selected_protocol(void *p);
+void *jc_tls_server_new(int64_t fd, int64_t factoryObj);
 int32_t jc_tls_read(void *tls, void *dst, int32_t n);
 void jc_tls_write(void *tls, const void *src, int32_t n);
 void jc_tls_flush(void *tls);
@@ -4905,8 +4916,8 @@ int64_t jc_sockopt_type(int64_t o);
 int64_t jc_sockopt_supported_items(int32_t mask);
 void jc_sockopt_throw_unsupported(int32_t id);
 int64_t jc_sockopt_supported_all(void);
-void jc_sockopt_set_fd(int32_t fd, int32_t id, int64_t value);
-int64_t jc_sockopt_get_fd(int32_t fd, int32_t id);
+void jc_sockopt_set_fd(int64_t fd, int32_t id, int64_t value);
+int64_t jc_sockopt_get_fd(int64_t fd, int32_t id);
 
 void jc_socket_init_empty(int64_t o);
 void jc_socket_init_host_local(int64_t o, int64_t host, int32_t port, int64_t localAddr, int32_t localPort);
@@ -4945,8 +4956,8 @@ int32_t jc_socket_getSoLinger(int64_t o);
 int64_t jc_socket_setOption(int64_t o, int64_t opt, int64_t val);
 int64_t jc_socket_getOption(int64_t o, int64_t opt);
 int64_t jc_socket_supportedOptions(int64_t o);
-int64_t jc_socket_wrap_fd(int32_t fd);
-int64_t jc_socket_wrap_channel(int32_t fd, int32_t connected, int32_t bound);
+int64_t jc_socket_wrap_fd(int64_t fd);
+int64_t jc_socket_wrap_channel(int64_t fd, int32_t connected, int32_t bound);
 
 void jc_serversocket_init_empty(int64_t o);
 void jc_serversocket_init_addr(int64_t o, int32_t port, int32_t backlog, int64_t inetObj);
@@ -4962,7 +4973,7 @@ int32_t jc_serversocket_getReceiveBufferSize(int64_t o);
 int64_t jc_serversocket_setOption(int64_t o, int64_t opt, int64_t val);
 int64_t jc_serversocket_getOption(int64_t o, int64_t opt);
 int64_t jc_serversocket_supportedOptions(int64_t o);
-int64_t jc_serversocket_wrap_fd(int32_t fd);
+int64_t jc_serversocket_wrap_fd(int64_t fd);
 
 void jc_dgram_init_addr(int64_t o, int32_t port, int64_t inetObj);
 void jc_dgram_init_sockaddr(int64_t o, int64_t sockaddr);

@@ -1,11 +1,13 @@
 /* java.io file system, streams and text formatting for jc compiled programs. */
 #include "jc.h"
 
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #ifdef _WIN32
 #include <direct.h>
+#include <windows.h>
 #endif
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,6 +31,60 @@ static int64_t str_new(const char *bytes, int32_t len) {
 }
 
 static int64_t str_cstr(const char *bytes) { return str_new(bytes, (int32_t)strlen(bytes)); }
+
+#ifdef _WIN32
+#define IO_SEP '\\'
+#define IO_IS_SEP(c) ((c) == '/' || (c) == '\\')
+#else
+#define IO_SEP '/'
+#define IO_IS_SEP(c) ((c) == '/')
+#endif
+
+/* Normalize Java File paths: Windows accepts / and converts it to \ while
+   preserving drive/UNC roots and trailing root separators. */
+static char *file_norm_path(const char *in) {
+  if (in == NULL) return NULL;
+#ifdef _WIN32
+  size_t n = strlen(in);
+  char *out = (char *)GC_MALLOC(n + 2);
+  size_t o = 0;
+  for (size_t i = 0; i < n; i++) {
+    char c = in[i] == '/' ? '\\' : in[i];
+    if (c == '\\' && o > 0 && out[o - 1] == '\\') {
+      /* Keep \\server\share UNC prefixes, collapse later duplicates. */
+      int unc_head = (o == 1 && out[0] == '\\');
+      if (!unc_head) continue;
+    }
+    out[o++] = c;
+  }
+  out[o] = 0;
+  while (o > 1 && out[o - 1] == '\\') {
+    int root = (o == 3 && out[1] == ':') || o == 1 ||
+               (o == 2 && out[0] == '\\' && out[1] == '\\');
+    if (root) break;
+    /* keep UNC share root \\server\share\ */
+    if (out[0] == '\\' && out[1] == '\\') {
+      int seps = 0;
+      for (size_t i = 0; i < o; i++) if (out[i] == '\\') seps++;
+      if (seps <= 3) break;
+    }
+    out[--o] = 0;
+  }
+  return out;
+#else
+  size_t n = strlen(in);
+  char *out = (char *)GC_MALLOC(n + 1);
+  memcpy(out, in, n + 1);
+  return out;
+#endif
+}
+
+#ifdef _WIN32
+static wchar_t *io_wide_path(const char *utf8) {
+  uint16_t *w = jc_utf8_to_utf16_dup(utf8);
+  return (wchar_t *)w;
+}
+#endif
 
 /* cstr converts a Java string to a NUL terminated UTF-8 buffer. */
 static char *cstr(int64_t s) {
@@ -103,7 +159,8 @@ static int64_t file_path(int64_t o) {
 
 void jc_file_init_str(int64_t o, int64_t path) {
   if (path == 0) jc_throw_null();
-  FILE_PATH(o) = path;
+  char *p = cstr(path);
+  FILE_PATH(o) = str_cstr(file_norm_path(p));
 }
 
 void jc_file_init_parent(int64_t o, int64_t parent, int64_t child) {
@@ -120,12 +177,21 @@ void jc_file_init_parent_str(int64_t o, int64_t parentPath, int64_t child) {
   char *c = cstr(child);
   size_t n = strlen(p) + strlen(c) + 2;
   char *joined = (char *)GC_MALLOC(n);
-  snprintf(joined, n, "%s/%s", p, c);
-  FILE_PATH(o) = str_cstr(joined);
+  snprintf(joined, n, "%s%c%s", p, IO_SEP, c);
+  FILE_PATH(o) = str_cstr(file_norm_path(joined));
 }
 
 static char *abs_path(int64_t path) {
   char *p = cstr(path);
+#ifdef _WIN32
+  if (p[0] == '\\' || (isalpha((unsigned char)p[0]) && p[1] == ':')) return p;
+  char cwd[4096];
+  if (_getcwd(cwd, sizeof cwd) == NULL) return p;
+  size_t n = strlen(cwd) + strlen(p) + 2;
+  char *out = (char *)GC_MALLOC(n);
+  snprintf(out, n, "%s\\%s", cwd, p);
+  return out;
+#else
   if (p[0] == '/') return p;
   char cwd[4096];
   if (getcwd(cwd, sizeof cwd) == NULL) return p;
@@ -133,27 +199,43 @@ static char *abs_path(int64_t path) {
   char *out = (char *)GC_MALLOC(n);
   snprintf(out, n, "%s/%s", cwd, p);
   return out;
+#endif
 }
 
 int64_t jc_file_getPath(int64_t o) { return file_path(o); }
 
 int64_t jc_file_toString(int64_t o) { return file_path(o); }
 
+static char *last_sep_ptr(char *p) {
+  char *r = NULL;
+  for (char *q = p; *q; q++) if (IO_IS_SEP(*q)) r = q;
+  return r;
+}
+
 int64_t jc_file_getName(int64_t o) {
   char *p = cstr(file_path(o));
   size_t n = strlen(p);
-  while (n > 1 && p[n - 1] == '/') p[--n] = '\0';
-  char *slash = strrchr(p, '/');
+  while (n > 1 && IO_IS_SEP(p[n - 1])) p[--n] = '\0';
+  char *slash = last_sep_ptr(p);
   return str_cstr(slash != NULL ? slash + 1 : p);
 }
 
 int64_t jc_file_getParent(int64_t o) {
   char *p = cstr(file_path(o));
   size_t n = strlen(p);
-  while (n > 1 && p[n - 1] == '/') p[--n] = '\0';
-  char *slash = strrchr(p, '/');
+  while (n > 1 && IO_IS_SEP(p[n - 1])) p[--n] = '\0';
+  char *slash = last_sep_ptr(p);
   if (slash == NULL) return 0;
-  if (slash == p) return str_cstr("/");
+  if (slash == p) {
+    char root[2] = {IO_SEP, 0};
+    return str_cstr(root);
+  }
+#ifdef _WIN32
+  if (slash == p + 2 && p[1] == ':') {
+    slash[1] = '\0';
+    return str_cstr(p);
+  }
+#endif
   *slash = '\0';
   return str_cstr(p);
 }
@@ -276,7 +358,10 @@ int64_t jc_file_getAbsolutePath(int64_t o) {
 
 int64_t jc_file_getCanonicalPath(int64_t o) {
   char *p = abs_path(file_path(o));
-#ifndef _WIN32
+#ifdef _WIN32
+  char resolved[4096];
+  if (_fullpath(resolved, p, sizeof resolved) != NULL) return str_cstr(resolved);
+#else
   char resolved[4096];
   if (realpath(p, resolved) != NULL) return str_cstr(resolved);
 #endif
@@ -303,14 +388,24 @@ int32_t jc_file_isDirectory(int64_t o) {
 }
 
 int32_t jc_file_isHidden(int64_t o) {
+#ifdef _WIN32
+  DWORD attr = GetFileAttributesA(cstr(file_path(o)));
+  if (attr != INVALID_FILE_ATTRIBUTES) return (attr & FILE_ATTRIBUTE_HIDDEN) != 0;
+#endif
   int64_t name = jc_file_getName(o);
   char *p = cstr(name);
   return p[0] == '.';
 }
 
-int32_t jc_file_canRead(int64_t o) { return access(cstr(file_path(o)), R_OK) == 0; }
-int32_t jc_file_canWrite(int64_t o) { return access(cstr(file_path(o)), W_OK) == 0; }
-int32_t jc_file_canExecute(int64_t o) { return access(cstr(file_path(o)), X_OK) == 0; }
+int32_t jc_file_canRead(int64_t o) { return access(cstr(file_path(o)), 4) == 0; }
+int32_t jc_file_canWrite(int64_t o) { return access(cstr(file_path(o)), 2) == 0; }
+int32_t jc_file_canExecute(int64_t o) {
+#ifdef _WIN32
+  return access(cstr(file_path(o)), 0) == 0;
+#else
+  return access(cstr(file_path(o)), X_OK) == 0;
+#endif
+}
 
 int64_t jc_file_length(int64_t o) {
   struct stat st;
@@ -336,8 +431,21 @@ int32_t jc_file_setLastModified(int64_t o, int64_t t) {
   ts[1].tv_nsec = (long)((t % 1000) * 1000000L);
   return utimensat(AT_FDCWD, p, ts, 0) == 0;
 #else
-  (void)t;
-  return 0;
+  wchar_t *wp = io_wide_path(p);
+  if (wp == NULL) return 0;
+  HANDLE h = CreateFileW(wp, FILE_WRITE_ATTRIBUTES,
+                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                         NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+  free(wp);
+  if (h == INVALID_HANDLE_VALUE) return 0;
+  uint64_t unix_ns = (uint64_t)t * 1000000ull;
+  uint64_t ft100 = (unix_ns / 100ull) + 116444736000000000ull;
+  FILETIME ft;
+  ft.dwLowDateTime = (DWORD)(ft100 & 0xffffffffull);
+  ft.dwHighDateTime = (DWORD)(ft100 >> 32);
+  BOOL ok = SetFileTime(h, NULL, NULL, &ft);
+  CloseHandle(h);
+  return ok ? 1 : 0;
 #endif
 }
 
@@ -362,10 +470,13 @@ int32_t jc_file_mkdirs(int64_t o) {
   char *p = cstr(path);
   size_t n = strlen(p);
   for (size_t i = 1; i <= n; i++) {
-    if (p[i] == '/' || p[i] == '\0') {
+    if (IO_IS_SEP(p[i]) || p[i] == '\0') {
+#ifdef _WIN32
+      if (p[i] == '\0' && i == 2 && p[1] == ':') continue;
+#endif
       char saved = p[i];
       p[i] = '\0';
-      if (make_dir(p) != 0 && errno != EEXIST) {
+      if (p[0] != 0 && make_dir(p) != 0 && errno != EEXIST) {
         p[i] = saved;
         return 0;
       }
@@ -387,12 +498,12 @@ int32_t jc_file_delete(int64_t o) {
 int32_t jc_file_createNewFile(int64_t o) {
   int64_t path = file_path(o);
   jc_security_check_write(path);
-  FILE *f = fopen(cstr(path), "rb");
+  FILE *f = jc_sys_fopen(cstr(path), "rb");
   if (f != NULL) {
     fclose(f);
     return 0;
   }
-  f = fopen(cstr(file_path(o)), "wb");
+  f = jc_sys_fopen(cstr(file_path(o)), "wb");
   if (f == NULL) return 0;
   fclose(f);
   return 1;
@@ -503,7 +614,7 @@ int64_t jc_file_listFiles(int64_t o) {
   for (int32_t i = 0; i < count; i++) {
     size_t n = strlen(parent) + strlen(names[i]) + 2;
     char *full = (char *)GC_MALLOC(n);
-    snprintf(full, n, "%s/%s", parent, names[i]);
+    snprintf(full, n, "%s%c%s", parent, IO_SEP, names[i]);
     elems[i] = file_wrap(str_cstr(full));
   }
   return (int64_t)(intptr_t)arr;
@@ -661,7 +772,7 @@ static FILE *open_or_throw(int64_t path, const char *mode) {
   if (strchr(mode, 'r') != NULL || strchr(mode, '+') != NULL) jc_security_check_read(path);
   if (strchr(mode, 'w') != NULL || strchr(mode, 'a') != NULL || strchr(mode, '+') != NULL)
     jc_security_check_write(path);
-  FILE *f = fopen(cstr(path), mode);
+  FILE *f = jc_sys_fopen(cstr(path), mode);
   if (f == NULL) {
     char msg[512];
     snprintf(msg, sizeof msg, "%s (%s)", cstr(path), strerror(errno));
@@ -1931,7 +2042,7 @@ void jc_ps_print_bool(int64_t o, int32_t v) { out_str(o, jc_bool_to_string(v)); 
 void jc_ps_print_float(int64_t o, int64_t bits) { out_str(o, jc_float_to_string(bits)); }
 void jc_ps_print_double(int64_t o, int64_t bits) { out_str(o, jc_double_to_string(bits)); }
 void jc_ps_print_obj(int64_t o, int64_t v) { out_obj(o, v); }
-void jc_ps_print_nl(int64_t o) { out_str(o, str_cstr("\n")); }
+void jc_ps_print_nl(int64_t o) { out_str(o, str_cstr(JC_LINE_SEP)); }
 void jc_ps_println_str(int64_t o, int64_t s) {
   out_str(o, s);
   jc_ps_print_nl(o);
@@ -2342,9 +2453,14 @@ int64_t jc_system_getProperty(int64_t key) {
   if (pi >= 0) return g_sys_props[pi].value;
   if (sys_cleared_find(key) >= 0) return 0;
   char *k = cstr(key);
-  if (strcmp(k, "line.separator") == 0) return str_cstr("\n");
+  if (strcmp(k, "line.separator") == 0) return str_cstr(JC_LINE_SEP);
+#ifdef _WIN32
+  if (strcmp(k, "file.separator") == 0) return str_cstr("\\");
+  if (strcmp(k, "path.separator") == 0) return str_cstr(";");
+#else
   if (strcmp(k, "file.separator") == 0) return str_cstr("/");
   if (strcmp(k, "path.separator") == 0) return str_cstr(":");
+#endif
   if (strcmp(k, "java.version") == 0) return str_cstr("1.8.0");
   if (strcmp(k, "java.vendor") == 0) return str_cstr("jc");
   if (strcmp(k, "java.class.version") == 0) return str_cstr("52.0");
@@ -2370,16 +2486,33 @@ int64_t jc_system_getProperty(int64_t key) {
     return str_cstr(".");
   }
   if (strcmp(k, "user.home") == 0) {
+#ifdef _WIN32
+    const char *home = getenv("USERPROFILE");
+    if (home == NULL) home = getenv("HOME");
+    return home != NULL ? str_cstr(home) : 0;
+#else
     const char *home = getenv("HOME");
     return home != NULL ? str_cstr(home) : 0;
+#endif
   }
   if (strcmp(k, "user.name") == 0) {
+#ifdef _WIN32
+    const char *user = getenv("USERNAME");
+    if (user == NULL) user = getenv("USER");
+#else
     const char *user = getenv("USER");
+#endif
     return user != NULL ? str_cstr(user) : 0;
   }
   if (strcmp(k, "java.io.tmpdir") == 0) {
+#ifdef _WIN32
+    const char *tmp = getenv("TEMP");
+    if (tmp == NULL) tmp = getenv("TMP");
+    return str_cstr(tmp != NULL ? tmp : "C:\\Windows\\Temp");
+#else
     const char *tmp = getenv("TMPDIR");
     return str_cstr(tmp != NULL ? tmp : "/tmp");
+#endif
   }
   if (strcmp(k, "file.encoding") == 0) return str_cstr("UTF-8");
   if (strcmp(k, "java.awt.headless") == 0) return str_cstr("true");

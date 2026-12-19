@@ -1125,7 +1125,7 @@ static char *url_local_path(int64_t url, int32_t *is_jar) {
 }
 
 static int64_t read_file_bytes_obj(const char *path, int32_t *outLen) {
-  FILE *f = fopen(path, "rb");
+  FILE *f = jc_sys_fopen(path, "rb");
   if (f == NULL) {
     *outLen = 0;
     return 0;

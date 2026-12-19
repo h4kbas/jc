@@ -63,6 +63,9 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `testdata/corpus/HttpRedirects.java` | 4 classes | Java 8 | exact stdout | 301/302/307 redirects, instance follow flag, 404 error stream, URL resolution/equality, complete URLConnection/HttpURLConnection surface |
 | `testdata/corpus/HttpChunked.java` | 2 classes | Java 8 | exact stdout | chunked/fixed-length streaming uploads, chunked response decoding, HEAD responses |
 | `testdata/corpus/HttpProxy.java` | 4 classes | Java 8 | exact stdout | `http.proxyHost`/`http.proxyPort`/`http.nonProxyHosts`, `Proxy`/`Proxy.Type`/`Proxy.NO_PROXY`, `InetSocketAddress`, `System.setProperty`/`clearProperty` |
+| `testdata/corpus/HttpClientBasics.java` | 4 classes | Java 11 | exact stdout | `java.net.http.HttpClient` sync/async, request/response, headers, body handlers/publishers, redirects, cookies, proxy selector and versions |
+| `testdata/corpus/WebSocketBasics.java` | 4 classes | Java 11 | exact stdout | `java.net.http.WebSocket` handshake, subprotocols, listener callbacks, text echo, fragmented sends and close |
+| `testdata/corpus/HttpClientHttp2.java` | 4 classes | Java 11 | exact stdout | `java.net.http.HttpClient` cleartext h2c upgrade, HTTP/2 framing, HPACK response decoding and version reporting |
 | `testdata/corpus/ComparatorChain.java` | 10 classes | Java 8 | exact stdout | `Comparator.comparing`/`comparingInt`/`thenComparing`/`reversed` with sort, `PriorityQueue`, `TreeMap`, `Arrays.sort` |
 | `testdata/corpus/ComparatorTail.java` | 2 classes | Java 8 | exact stdout | `thenComparing(Comparator)`, downstream key-comparator forms, `nullsFirst`/`nullsLast`, chained reversed/nulled comparators |
 | `testdata/corpus/StackTraces.java` | 2 classes | Java 8 | exact stdout | `getStackTrace` frames (class/method/file/line), repeated calls, recursion depth |
@@ -593,6 +596,25 @@ Runtime classes:
   link/site/multicast predicates), IPv6 URL/InetSocketAddress/Socket/
   ServerSocket/DatagramSocket; `NetworkInterface` and `InterfaceAddress`
   enumeration/accessors
+- `java.net.http`: `HttpClient` (`newHttpClient`/`newBuilder`, sync
+  `send`, async `sendAsync`, `Redirect` NEVER/ALWAYS/NORMAL policies,
+  connect/request timeouts with `HttpTimeoutException`/
+  `HttpConnectTimeoutException`, `SSLContext`/`SSLParameters`, cookie handler
+  and `Authenticator` integration, `ProxySelector` including
+  `HttpClient.Builder.NO_PROXY`, HTTP/2 over TLS ALPN or cleartext h2c
+  upgrade with framing, HPACK and HTTP/1.1 fallback), `HttpRequest` and builder (URI, GET/POST/PUT/DELETE/HEAD/OPTIONS
+  and custom methods, headers, timeout, expectContinue, version,
+  bodyPublisher), `HttpResponse` (`statusCode`, `body`, `headers`, `uri`,
+  `request`, `version`, `sslSession`, `previousResponse`), `HttpHeaders`
+  (`firstValue`, `firstValueAsLong`, `allValues`, `map`, `of`),
+  `BodyHandlers`/`BodySubscribers` (`ofString`, `ofByteArray`, `ofFile`,
+  `ofInputStream`, `ofLines`, `ofPublisher`, `discarding`, `replacing`,
+  `buffering`, `ofByteArrayConsumer`, mapping/fromSubscriber),
+  `BodyPublishers` (`noBody`, `ofString`, `ofByteArray`, `ofFile`,
+  `ofInputStream`, `ofByteArrays`, `fromPublisher`, `concat`), and
+  `WebSocket` (`newWebSocketBuilder`, handshake with subprotocols/custom
+  headers, text/binary/ping/pong/close frames, `request`/`abort`, listener
+  callbacks and handshake failure)
 - TLS/JSSE and HTTPS over the vendored BearSSL library: `SSLContext`
   (`getInstance`/`getDefault`/`init`), default and custom
   `TrustManager`/`KeyManager`, `TrustManagerFactory`/`KeyManagerFactory` over

@@ -920,7 +920,12 @@ static int jni_open_library(const char *path, char **err) {
     return 0;
   }
   typedef jint(JNICALL *onload_fn)(JavaVM *, void *);
-  onload_fn onload = (onload_fn)jni_dlsym(handle, "JNI_OnLoad");
+  void *onload_sym = jni_dlsym(handle, "JNI_OnLoad");
+#if defined(_WIN32) && (defined(_M_IX86) || defined(__i386__))
+  if (onload_sym == NULL) onload_sym = jni_dlsym(handle, "_JNI_OnLoad@8");
+  if (onload_sym == NULL) onload_sym = jni_dlsym(handle, "_JNI_OnLoad");
+#endif
+  onload_fn onload = (onload_fn)onload_sym;
   if (onload != NULL) {
     jni_state *st = jni_state_get();
     int64_t saved_pending = st != NULL ? st->pending : 0;
@@ -1063,16 +1068,31 @@ static int jni_load_library_named(const char *name, char **err) {
     dirs_buf = jni_utf8_from_jstring((jobject)(intptr_t)prop);
     if (dirs_buf != NULL) env_paths[nenv++] = dirs_buf;
   }
-  char candidate[4096];
-  if (jni_open_library(libname, NULL) == 0) {
-    free(dirs_buf);
-    return 0;
-  }
 #ifdef _WIN32
   const char *sep = ";";
 #else
   const char *sep = ":";
 #endif
+  for (int e = 0; e < nenv; e++) {
+    const char *p = env_paths[e];
+    while (p != NULL) {
+      const char *end = strchr(p, sep[0]);
+      size_t len = end != NULL ? (size_t)(end - p) : strlen(p);
+      if (len > 0 && len < 4000) {
+        char dir[4096];
+        memcpy(dir, p, len);
+        dir[len] = '\0';
+        jc_dl_add_search_dir(dir);
+      }
+      if (end == NULL) break;
+      p = end + 1;
+    }
+  }
+  char candidate[4096];
+  if (jni_open_library(libname, NULL) == 0) {
+    free(dirs_buf);
+    return 0;
+  }
   for (int e = 0; e < nenv; e++) {
     const char *p = env_paths[e];
     while (p != NULL) {
@@ -1192,8 +1212,42 @@ static void *jni_resolve_symbol(jc_class *cls, const char *name, const char *des
   pos = 0;
   jni_mangle_append(name, shortname, sizeof shortname, &pos);
   shortname[pos] = '\0';
-  const char *cands[3] = {long2, long1, shortname};
-  for (int i = 0; i < 3; i++) {
+  const char *cands[9];
+  int ncand = 0;
+  cands[ncand++] = long2;
+  cands[ncand++] = long1;
+  cands[ncand++] = shortname;
+#if defined(_WIN32) && (defined(_M_IX86) || defined(__i386__))
+  /* MSVC __stdcall exports are decorated _Name@N where N is the stack
+     argument byte count (env + receiver + widened jvalue arguments). */
+  int stack_bytes = 8;
+  const char *d = strchr(desc, '(');
+  if (d != NULL) {
+    d++;
+    while (*d != ')' && *d != '\0') {
+      char k = 0;
+      jni_skip_one_type(&d, &k);
+      if (k == 'J' || k == 'D') stack_bytes += 8;
+      else stack_bytes += 4;
+    }
+  }
+  char dec1[2200], dec2[2200], dec3[2200], dec4[2200], dec5[2200], dec6[2200];
+  char suffix[32];
+  snprintf(suffix, sizeof suffix, "@%d", stack_bytes);
+  snprintf(dec1, sizeof dec1, "_%s%s", long2, suffix);
+  snprintf(dec2, sizeof dec2, "_%s%s", long1, suffix);
+  snprintf(dec3, sizeof dec3, "_%s%s", shortname, suffix);
+  snprintf(dec4, sizeof dec4, "_%s", long2);
+  snprintf(dec5, sizeof dec5, "_%s", long1);
+  snprintf(dec6, sizeof dec6, "_%s", shortname);
+  cands[ncand++] = dec1;
+  cands[ncand++] = dec2;
+  cands[ncand++] = dec3;
+  cands[ncand++] = dec4;
+  cands[ncand++] = dec5;
+  cands[ncand++] = dec6;
+#endif
+  for (int i = 0; i < ncand; i++) {
     for (jni_library *l = g_jni_libs; l != NULL; l = l->next) {
       fn = jni_dlsym(l->handle, cands[i]);
       if (fn != NULL) return fn;
@@ -3540,7 +3594,7 @@ static JavaVM g_java_vm_handle = &g_jni_vm_table;
 
 /* ----------------------------------------------------- invocation API */
 
-jint JNICALL JNI_GetDefaultJavaVMInitArgs(void *args) {
+JC_JNI_EXPORT jint JNICALL JNI_GetDefaultJavaVMInitArgs(void *args) {
   if (args == NULL) return JC_JNI_EINVAL;
   JavaVMInitArgs *init = (JavaVMInitArgs *)args;
   if (init->version < JC_JNI_VERSION_1_1 || init->version > 0x00150000) {
@@ -3549,13 +3603,13 @@ jint JNICALL JNI_GetDefaultJavaVMInitArgs(void *args) {
   return JC_JNI_OK;
 }
 
-jint JNICALL JNI_GetCreatedJavaVMs(JavaVM **vmBuf, jsize bufLen, jsize *nVMs) {
+JC_JNI_EXPORT jint JNICALL JNI_GetCreatedJavaVMs(JavaVM **vmBuf, jsize bufLen, jsize *nVMs) {
   if (nVMs != NULL) *nVMs = 1;
   if (vmBuf != NULL && bufLen >= 1) vmBuf[0] = &g_java_vm_handle;
   return JC_JNI_OK;
 }
 
-jint JNICALL JNI_CreateJavaVM(JavaVM **pvm, void **penv, void *args) {
+JC_JNI_EXPORT jint JNICALL JNI_CreateJavaVM(JavaVM **pvm, void **penv, void *args) {
   if (args != NULL) {
     JavaVMInitArgs *init = (JavaVMInitArgs *)args;
     if (init->version < JC_JNI_VERSION_1_1 || init->version > 0x00150000) {

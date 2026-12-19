@@ -2018,10 +2018,10 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_http_getDefaultAllowUserInteraction", "i32", nil},
 		{"jc_conn_setIfModifiedSince", "void", []string{"i64", "i64"}},
 		{"jc_conn_getIfModifiedSince", "i64", []string{"i64"}},
-		{"jc_net_connect", "i32", []string{"ptr", "i32"}},
+		{"jc_net_connect", "i64", []string{"ptr", "i32"}},
 		{"jc_net_resolve", "i32", []string{"ptr", "ptr", "i32"}},
-		{"jc_net_set_timeout", "i32", []string{"i32", "i32"}},
-		{"jc_net_close_fd", "void", []string{"i32"}},
+		{"jc_net_set_timeout", "i32", []string{"i64", "i32"}},
+		{"jc_net_close_fd", "void", []string{"i64"}},
 
 		{"jc_register_annotations", "void", []string{"ptr", "i32"}},
 		{"jc_anno_enum_of", "i64", []string{"i32", "i32"}},
@@ -5771,6 +5771,32 @@ func declareRuntime(m *llvm.Module, target string) {
 	declareCryptoRuntime(m)
 	declareSecurityRuntime(m)
 	declareSSLRuntime(m)
+	// java.net.http runtime functions are declared from the intrinsic table so
+	// their LLVM signatures stay in sync with the Java descriptors.
+	{
+		type hcDecl struct {
+			sym  string
+			ret  string
+			args []string
+		}
+		seenHC := map[string]bool{}
+		var hcDecls []hcDecl
+		for _, in := range intrinsics {
+			if in == nil || in.Sym == "" || seenHC[in.Sym] || !strings.HasPrefix(in.Sym, "jc_hc_") {
+				continue
+			}
+			seenHC[in.Sym] = true
+			hcDecls = append(hcDecls, hcDecl{in.Sym, in.Ret, in.Params})
+		}
+		hcDecls = append(hcDecls,
+			hcDecl{"jc_hc_enum_const", "i64", []string{"i32", "i32"}},
+			hcDecl{"jc_hc_no_proxy_selector", "i64", nil},
+		)
+		sort.Slice(hcDecls, func(i, j int) bool { return hcDecls[i].sym < hcDecls[j].sym })
+		for _, d := range hcDecls {
+			m.Extern(d.sym, d.ret, d.args, false)
+		}
+	}
 	// JDBC runtime functions are declared from the intrinsic table so their
 	// LLVM signatures stay in sync with the Java descriptors.
 	jdbcPrefixes := []string{

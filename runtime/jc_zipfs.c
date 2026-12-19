@@ -2287,7 +2287,7 @@ int64_t jc_sbc_open(int64_t path, int64_t opts) {
     } else {
       mode = "rb";
     }
-    FILE *fp = fopen(host, mode);
+    FILE *fp = jc_sys_fopen(host, mode);
     if (fp == NULL) {
       if (!exists) z_nofile(host);
       z_io("Cannot open file");
