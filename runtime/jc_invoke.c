@@ -2016,7 +2016,17 @@ int64_t jc_mh_class_data_at(int64_t lookup, int64_t name, int64_t type, int32_t 
   if (lk->cls == NULL) return 0;
   int64_t data = jc_dynamic_class_data(lk->cls);
   if (data == 0) return 0;
-  int64_t item = jc_list_get(data, index);
+  jc_class *iface = jc_class_for_name("java/util/List");
+  if (iface == NULL || !jc_instanceof(data, iface))
+    mh_throw("java/lang/ClassCastException", "class data is not a List");
+  jc_class *list_cls = jc_class_of(data);
+  void *get_fn = jc_itab_lookup_opt(list_cls, iface, "get", "(I)Ljava/lang/Object;");
+  int64_t item;
+  if (get_fn != NULL) {
+    item = mh_call_fn(get_fn, (int64_t[]){data, (int64_t)index}, 2);
+  } else {
+    item = jc_list_get(data, index);
+  }
   return jc_checkcast(item, (jc_class *)(intptr_t)type);
 }
 

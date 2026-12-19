@@ -186,7 +186,7 @@ func (l *lowerer) emitGenericCondy(in classfile.Instr, after []byte) error {
 	}
 	l.setPC(in.PC)
 
-	global := "CONDY_" + mangle(l.fn.Name) + "_" + fmt.Sprint(in.PC)
+	global := "CONDY_" + mangle(l.ci.Name) + "_" + fmt.Sprint(in.Idx)
 	okGlobal := global + "_OK"
 	if l.w.condyGlobals == nil {
 		l.w.condyGlobals = map[string]bool{}

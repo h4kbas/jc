@@ -1355,6 +1355,31 @@ static jc_class *dyn_class_from_field_desc(JcDynClass *dc, const char *desc) {
 
 static int64_t dyn_bootstrap_arg(JcDynClass *dc, uint16_t idx);
 
+static void dyn_desc_last_param(const char *desc, const char **last, int32_t *count) {
+  *last = NULL;
+  *count = 0;
+  if (desc == NULL || desc[0] != '(') return;
+  const char *p = desc + 1;
+  while (*p != '\0' && *p != ')') {
+    *last = p;
+    if (*p == '[') {
+      while (*p == '[') p++;
+      if (*p == 'L') {
+        while (*p != '\0' && *p != ';') p++;
+        if (*p == ';') p++;
+      } else if (*p != '\0') {
+        p++;
+      }
+    } else if (*p == 'L') {
+      while (*p != '\0' && *p != ';') p++;
+      if (*p == ';') p++;
+    } else if (*p != '\0') {
+      p++;
+    }
+    (*count)++;
+  }
+}
+
 static int64_t dyn_resolve_condy(JcDynClass *dc, uint16_t idx) {
   if (dc == NULL || idx == 0 || idx >= dc->cp_count || dc->cp[idx].tag != 17)
     dyn_format_error("Bad dynamic constant index");
@@ -1377,13 +1402,25 @@ static int64_t dyn_resolve_condy(JcDynClass *dc, uint16_t idx) {
   dyn_desc_params(bd, bk, 64, &bnp);
   if (bnp < 3)
     dyn_throw("java/lang/ClassFormatError", "condy bootstrap has fewer than three parameters");
+  const char *last_param = NULL;
+  int32_t bnp2 = 0;
+  dyn_desc_last_param(bd, &last_param, &bnp2);
+  int32_t varargs = last_param != NULL &&
+      strncmp(last_param, "[Ljava/lang/Object;", 19) == 0;
   int32_t expected = bnp - 3;
-  if (bsm->argc != expected) {
+  if (varargs) {
+    if (bsm->argc < expected - 1) {
+      char msg[256];
+      snprintf(msg, sizeof msg, "condy bootstrap expects at least %d static arguments, got %u",
+               expected - 1, (unsigned)bsm->argc);
+      dyn_throw("java/lang/BootstrapMethodError", msg);
+    }
+  } else if (bsm->argc != expected) {
     char msg[256];
     snprintf(msg, sizeof msg, "condy bootstrap expects %d static arguments, got %u", expected, (unsigned)bsm->argc);
     dyn_throw("java/lang/BootstrapMethodError", msg);
   }
-  if (3 + bsm->argc > DYN_MAX_ARGS)
+  if (bnp > DYN_MAX_ARGS)
     dyn_throw("java/lang/UnsupportedOperationException", "too many condy bootstrap arguments");
   int64_t args[DYN_MAX_ARGS];
   int32_t argc = 0;
@@ -1391,7 +1428,28 @@ static int64_t dyn_resolve_condy(JcDynClass *dc, uint16_t idx) {
   args[argc++] = dyn_str(sname);
   jc_class *site_cls = dyn_class_from_field_desc(dc, sdesc);
   args[argc++] = (int64_t)(intptr_t)site_cls;
-  for (uint16_t i = 0; i < bsm->argc; i++) args[argc++] = dyn_bootstrap_arg(dc, bsm->args[i]);
+  if (!varargs) {
+    for (uint16_t i = 0; i < bsm->argc; i++) args[argc++] = dyn_bootstrap_arg(dc, bsm->args[i]);
+  } else {
+    int32_t prefix = expected - 1;
+    for (int32_t i = 0; i < prefix; i++) args[argc++] = dyn_bootstrap_arg(dc, bsm->args[i]);
+    int32_t n = (int32_t)bsm->argc - prefix;
+    jc_class *arrk = jc_class_for_name("[Ljava/lang/Object;");
+    jc_array *va = (jc_array *)jc_newarray(arrk, n, 8);
+    for (int32_t i = 0; i < n; i++) {
+      uint16_t aidx = bsm->args[prefix + i];
+      int64_t v = dyn_bootstrap_arg(dc, aidx);
+      switch (dc->cp[aidx].tag) {
+        case 3: v = jc_box(jc_class_for_name("java/lang/Integer"), (int64_t)dc->cp[aidx].i32); break;
+        case 4: v = jc_box(jc_class_for_name("java/lang/Float"), (int64_t)(uint32_t)dc->cp[aidx].i32); break;
+        case 5: v = jc_box(jc_class_for_name("java/lang/Long"), dc->cp[aidx].i64); break;
+        case 6: v = jc_box(jc_class_for_name("java/lang/Double"), dc->cp[aidx].i64); break;
+        default: break;
+      }
+      *(int64_t *)(va->data + (size_t)i * 8) = v;
+    }
+    args[argc++] = (int64_t)(intptr_t)va;
+  }
   int32_t found = 0;
   int64_t res = dyn_invoke_no_cp(dc->cls, 0xb8, bo, bn, bd, args, argc, &found);
   if (!found) dyn_throw("java/lang/BootstrapMethodError", "condy bootstrap not found");
