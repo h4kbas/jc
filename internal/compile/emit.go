@@ -6460,6 +6460,25 @@ func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym
 			llvm.Arg{Type: "i32", Val: fmt.Sprint(runCount)})
 	}
 	b.CallVoid("@jc_program_init")
+	for _, agent := range w.Agents {
+		if agent.PremainSym == "" {
+			continue
+		}
+		b.CallVoid("@" + ensureSym(agent.Class))
+		optsVal := "0"
+		if agent.HasOptions {
+			id := w.StrID(agent.Options)
+			optsVal = b.Load("i64", fmt.Sprintf("@str.%d", id))
+		}
+		if agent.PremainUsesInstrumentation {
+			inst := b.Call("i64", "@jc_instrument_create")
+			b.CallVoid("@"+agent.PremainSym,
+				llvm.Arg{Type: "i64", Val: optsVal},
+				llvm.Arg{Type: "i64", Val: inst})
+		} else {
+			b.CallVoid("@"+agent.PremainSym, llvm.Arg{Type: "i64", Val: optsVal})
+		}
+	}
 	var argv llvm.Arg
 	if len(mi.Sig.Params) == 1 {
 		arr := "@" + classSym("[Ljava/lang/String;")
