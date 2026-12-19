@@ -4,6 +4,8 @@
 
 #include <errno.h>
 #include <pthread.h>
+#include <signal.h>
+#include <time.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -225,6 +227,7 @@ typedef struct JDiVM {
   char *version;
   char *name;
   char *description;
+  int64_t process_obj;
   int jdwp_major, jdwp_minor;
 } JDiVM;
 typedef struct JDiState {
@@ -878,96 +881,333 @@ void jc_jdi_conn_stopListening(int64_t self, int64_t args) {
   if (st && st->n2 > 0) { JD_CLOSE((JDiSock)st->n2); st->n2 = 0; }
 }
 
+typedef struct JDiLaunch {
+  int fd;
+  int pid;
+  int stdin_fd, stdout_fd, stderr_fd;
+  char **argv;
+  int argc;
+} JDiLaunch;
+
 #ifndef _WIN32
-static void *jdi_drain_pipe(void *arg) {
-  int fd = (int)(intptr_t)arg;
+typedef struct JDiTeeShared {
+  pthread_mutex_t mu;
+  pthread_cond_t cv;
+  int port;
+  int open_streams;
+} JDiTeeShared;
+
+typedef struct JDiTee {
+  int read_fd, write_fd;
+  JDiTeeShared *shared;
+  int linelen;
+  char line[4096];
+} JDiTee;
+
+static void jdi_tee_scan_line(JDiTeeShared *sh, const char *line) {
+  char *p = strstr(line, "address:");
+  if (!p) return;
+  p += 8;
+  while (*p == ' ' || *p == '\t' || *p == '*') p++;
+  char *colon = strrchr(p, ':');
+  if (colon) p = colon + 1;
+  while (*p == ' ' || *p == '\t') p++;
+  int port = atoi(p);
+  if (port > 0 && sh->port <= 0) {
+    sh->port = port;
+    pthread_cond_broadcast(&sh->cv);
+  }
+}
+
+static void *jdi_stream_tee(void *arg) {
+  JDiTee *t = (JDiTee *)arg;
   char buf[512];
-  while (read(fd, buf, sizeof buf) > 0) {}
-  close(fd);
+  for (;;) {
+    ssize_t r = read(t->read_fd, buf, sizeof buf);
+    if (r < 0 && errno == EINTR) continue;
+    if (r <= 0) break;
+    int off = 0;
+    while (off < r) {
+      ssize_t w = write(t->write_fd, buf + off, (size_t)(r - off));
+      if (w < 0 && errno == EINTR) continue;
+      if (w <= 0) break;
+      off += (int)w;
+    }
+    pthread_mutex_lock(&t->shared->mu);
+    for (ssize_t i = 0; i < r; i++) {
+      char c = buf[i];
+      if (c == '\n') {
+        t->line[t->linelen] = 0;
+        jdi_tee_scan_line(t->shared, t->line);
+        t->linelen = 0;
+      } else if (c != '\r') {
+        if (t->linelen < (int)sizeof(t->line) - 1) t->line[t->linelen++] = c;
+      }
+    }
+    pthread_mutex_unlock(&t->shared->mu);
+  }
+  close(t->read_fd);
+  close(t->write_fd);
+  pthread_mutex_lock(&t->shared->mu);
+  t->shared->open_streams--;
+  pthread_cond_broadcast(&t->shared->cv);
+  pthread_mutex_unlock(&t->shared->mu);
   return NULL;
 }
-#endif
-static int jdi_spawn_and_attach(const char *mainv, const char *opts, const char *vmexec) {
-#ifndef _WIN32
+
+static int jdi_split_opts(char *s, char **out, int max) {
+  int n = 0;
+  char *p = s;
+  while (*p && n < max) {
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+    if (!*p) break;
+    char *start = p, *w = p;
+    char quote = 0;
+    while (*p) {
+      char c = *p++;
+      if (quote) {
+        if (c == quote) { quote = 0; continue; }
+        if (c == '\\' && quote == '"' && *p) c = *p++;
+        *w++ = c;
+      } else if (c == '\'' || c == '"') {
+        quote = c;
+      } else if (c == '\\' && *p) {
+        *w++ = *p++;
+      } else if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+        break;
+      } else {
+        *w++ = c;
+      }
+    }
+    *w = 0;
+    out[n++] = start;
+  }
+  return n;
+}
+
+static char *jdi_strdup_c(const char *s) {
+  if (!s) s = "";
+  size_t n = strlen(s) + 1;
+  char *o = (char *)malloc(n);
+  if (o) memcpy(o, s, n);
+  return o;
+}
+
+static int jdi_spawn_and_attach(const char *mainv, const char *opts, const char *vmexec,
+                                const char *home, int suspend, JDiLaunch *out) {
+  memset(out, 0, sizeof *out);
+  out->fd = -1; out->pid = -1;
+  out->stdin_fd = out->stdout_fd = out->stderr_fd = -1;
   int is_path = mainv && mainv[0] && access(mainv, X_OK) == 0;
-  const char *exe = is_path ? mainv : (vmexec && *vmexec ? vmexec : "java");
-  int pipefd[2];
-  if (pipe(pipefd) != 0) return -1;
+  char exe_buf[4096];
+  const char *exe = NULL;
+  if (is_path) {
+    exe = mainv;
+  } else {
+    const char *vm = (vmexec && *vmexec) ? vmexec : "java";
+    if (home && *home && strchr(vm, '/') == NULL) {
+      snprintf(exe_buf, sizeof exe_buf, "%s/bin/%s", home, vm);
+      if (access(exe_buf, X_OK) == 0) exe = exe_buf;
+    }
+    if (!exe) exe = vm;
+  }
+  char *opts_copy = jdi_strdup_c(opts ? opts : "");
+  char *optv[64];
+  int optc = jdi_split_opts(opts_copy, optv, 64);
+  char **argv = (char **)malloc(sizeof(char *) * 70);
+  if (!argv) { free(opts_copy); return -1; }
+  int ai = 0;
+  argv[ai++] = jdi_strdup_c(exe);
+  char agent[256];
+  snprintf(agent, sizeof agent,
+           "-agentlib:jdwp=transport=dt_socket,server=y,suspend=%s,address=127.0.0.1:0",
+           suspend ? "y" : "n");
+  argv[ai++] = jdi_strdup_c(agent);
+  for (int i = 0; i < optc && ai < 66; i++) argv[ai++] = jdi_strdup_c(optv[i]);
+  if (!is_path && mainv && *mainv && ai < 67) argv[ai++] = jdi_strdup_c(mainv);
+  argv[ai] = NULL;
+  int argc = ai;
+  free(opts_copy);
+
+  int in_pipe[2] = {-1, -1}, out_pipe[2] = {-1, -1}, err_pipe[2] = {-1, -1};
+  int proc_out[2] = {-1, -1}, proc_err[2] = {-1, -1};
+  if (pipe(in_pipe) || pipe(out_pipe) || pipe(err_pipe) || pipe(proc_out) || pipe(proc_err)) {
+    for (int i = 0; i < 2; i++) {
+      if (in_pipe[i] >= 0) close(in_pipe[i]);
+      if (out_pipe[i] >= 0) close(out_pipe[i]);
+      if (err_pipe[i] >= 0) close(err_pipe[i]);
+      if (proc_out[i] >= 0) close(proc_out[i]);
+      if (proc_err[i] >= 0) close(proc_err[i]);
+    }
+    for (int i = 0; i < argc; i++) free(argv[i]);
+    free(argv);
+    return -1;
+  }
   pid_t pid = fork();
   if (pid == 0) {
-    close(pipefd[0]);
-    dup2(pipefd[1], 1); dup2(pipefd[1], 2);
-    close(pipefd[1]);
-    const char *argv[64]; int ai = 0;
-    argv[ai++] = exe;
-    argv[ai++] = "-agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=127.0.0.1:0";
-    if (!is_path && opts && *opts) {
-      static char ob[2048];
-      strncpy(ob, opts, sizeof ob - 1); ob[sizeof ob - 1] = 0;
-      char *p = ob;
-      while (*p && ai < 60) {
-        while (*p == ' ') p++;
-        if (!*p) break;
-        argv[ai++] = p;
-        while (*p && *p != ' ') p++;
-        if (*p) *p++ = 0;
-      }
-    }
-    if (!is_path && mainv && *mainv && ai < 62) argv[ai++] = mainv;
-    argv[ai] = NULL;
-    execvp(exe, (char *const *)argv);
+    dup2(in_pipe[0], 0);
+    dup2(out_pipe[1], 1);
+    dup2(err_pipe[1], 2);
+    close(in_pipe[0]); close(in_pipe[1]);
+    close(out_pipe[0]); close(out_pipe[1]);
+    close(err_pipe[0]); close(err_pipe[1]);
+    close(proc_out[0]); close(proc_out[1]);
+    close(proc_err[0]); close(proc_err[1]);
+    execvp(argv[0], argv);
     _exit(127);
   }
-  close(pipefd[1]);
-  if (pid < 0) { close(pipefd[0]); return -1; }
-  char buf[4096]; int used = 0, port = -1;
-  while (used < (int)sizeof buf - 1) {
-    char c;
-    int r = (int)read(pipefd[0], &c, 1);
-    if (r <= 0) break;
-    buf[used++] = c;
-    if (c == '\n') {
-      buf[used] = 0;
-      char *p = strstr(buf, "address:");
-      if (p) {
-        p += 8;
-        while (*p == ' ' || *p == '*') p++;
-        if (*p == ':') p++;
-        port = atoi(p);
-      }
-      if (port > 0) break;
-      used = 0;
-    }
+  close(in_pipe[0]);
+  close(out_pipe[1]);
+  close(err_pipe[1]);
+  if (pid < 0) {
+    close(in_pipe[1]); close(out_pipe[0]); close(err_pipe[0]);
+    close(proc_out[0]); close(proc_out[1]);
+    close(proc_err[0]); close(proc_err[1]);
+    for (int i = 0; i < argc; i++) free(argv[i]);
+    free(argv);
+    return -1;
   }
-  if (port <= 0) { close(pipefd[0]); return -1; }
-  pthread_t dt;
-  if (pthread_create(&dt, NULL, jdi_drain_pipe, (void *)(intptr_t)pipefd[0]) == 0)
-    pthread_detach(dt);
-  else
-    close(pipefd[0]);
-  return jdi_connect("127.0.0.1", port);
-#else
-  (void)mainv; (void)opts; (void)vmexec;
-  return -1;
-#endif
+  JDiTeeShared *sh = (JDiTeeShared *)calloc(1, sizeof *sh);
+  JDiTee *tout = (JDiTee *)calloc(1, sizeof *tout);
+  JDiTee *terr = (JDiTee *)calloc(1, sizeof *terr);
+  if (!sh || !tout || !terr) {
+    free(sh); free(tout); free(terr);
+    kill(pid, SIGKILL);
+    int st; waitpid(pid, &st, 0);
+    close(in_pipe[1]); close(out_pipe[0]); close(err_pipe[0]);
+    close(proc_out[0]); close(proc_out[1]);
+    close(proc_err[0]); close(proc_err[1]);
+    for (int i = 0; i < argc; i++) free(argv[i]);
+    free(argv);
+    return -1;
+  }
+  pthread_mutex_init(&sh->mu, NULL);
+  pthread_cond_init(&sh->cv, NULL);
+  sh->open_streams = 2;
+  tout->read_fd = out_pipe[0];
+  tout->write_fd = proc_out[1];
+  tout->shared = sh;
+  terr->read_fd = err_pipe[0];
+  terr->write_fd = proc_err[1];
+  terr->shared = sh;
+  pthread_t th;
+  if (pthread_create(&th, NULL, jdi_stream_tee, tout) == 0) {
+    pthread_detach(th);
+  } else {
+    close(out_pipe[0]);
+    close(proc_out[1]);
+    pthread_mutex_lock(&sh->mu);
+    sh->open_streams--;
+    pthread_cond_broadcast(&sh->cv);
+    pthread_mutex_unlock(&sh->mu);
+  }
+  if (pthread_create(&th, NULL, jdi_stream_tee, terr) == 0) {
+    pthread_detach(th);
+  } else {
+    close(err_pipe[0]);
+    close(proc_err[1]);
+    pthread_mutex_lock(&sh->mu);
+    sh->open_streams--;
+    pthread_cond_broadcast(&sh->cv);
+    pthread_mutex_unlock(&sh->mu);
+  }
+  int port = 0;
+  struct timespec deadline;
+  clock_gettime(CLOCK_REALTIME, &deadline);
+  deadline.tv_sec += 10;
+  pthread_mutex_lock(&sh->mu);
+  while (sh->port <= 0 && sh->open_streams > 0) {
+    if (pthread_cond_timedwait(&sh->cv, &sh->mu, &deadline) == ETIMEDOUT) break;
+  }
+  port = sh->port;
+  pthread_mutex_unlock(&sh->mu);
+  if (port <= 0) {
+    kill(pid, SIGKILL);
+    int st; waitpid(pid, &st, 0);
+    close(in_pipe[1]); close(proc_out[0]); close(proc_err[0]);
+    for (int i = 0; i < argc; i++) free(argv[i]);
+    free(argv);
+    return -1;
+  }
+  int fd = jdi_connect("127.0.0.1", port);
+  if (fd < 0) {
+    kill(pid, SIGKILL);
+    int st; waitpid(pid, &st, 0);
+    close(in_pipe[1]); close(proc_out[0]); close(proc_err[0]);
+    for (int i = 0; i < argc; i++) free(argv[i]);
+    free(argv);
+    return -1;
+  }
+  out->fd = fd;
+  out->pid = (int)pid;
+  out->stdin_fd = in_pipe[1];
+  out->stdout_fd = proc_out[0];
+  out->stderr_fd = proc_err[0];
+  out->argv = argv;
+  out->argc = argc;
+  return 0;
 }
+#else
+static int jdi_spawn_and_attach(const char *mainv, const char *opts, const char *vmexec,
+                                const char *home, int suspend, JDiLaunch *out) {
+  (void)mainv; (void)opts; (void)vmexec; (void)home; (void)suspend;
+  memset(out, 0, sizeof *out);
+  out->fd = -1; out->pid = -1;
+  out->stdin_fd = out->stdout_fd = out->stderr_fd = -1;
+  return -1;
+}
+#endif
+
 int64_t jc_jdi_conn_launch(int64_t self, int64_t args) {
   JDiState *st = jdi_state(self);
   if (!st) return 0;
   char *mainv = jdi_arg_value(args, "main", "");
   char *opts = jdi_arg_value(args, "options", "");
   char *vmexec = jdi_arg_value(args, "vmexec", "java");
-  int fd = jdi_spawn_and_attach(mainv, opts, vmexec);
-  free(mainv); free(opts); free(vmexec);
-  if (fd < 0) { jdthrow("java/io/IOException", "unable to launch target VM"); return 0; }
-  int64_t vm = jdi_vm_wrap(fd);
+  char *home = jdi_arg_value(args, "home", "");
+  char *susp = jdi_arg_value(args, "suspend", "true");
+  int suspend = !(strcmp(susp, "false") == 0 || strcmp(susp, "0") == 0);
+  JDiLaunch launch;
+  int rc = jdi_spawn_and_attach(mainv, opts, vmexec, home, suspend, &launch);
+  free(mainv); free(opts); free(vmexec); free(home); free(susp);
+  if (rc != 0) {
+    jdthrow("java/io/IOException", "unable to launch target VM");
+    return 0;
+  }
+  int64_t vm = jdi_vm_wrap(launch.fd);
   if (vm) {
+    JDiState *vs = jdi_state(vm);
+    if (vs && vs->vm) {
+      vs->vm->process_obj = jc_process_from_fds(launch.pid, launch.stdin_fd,
+                                                launch.stdout_fd, launch.stderr_fd,
+                                                launch.argv, launch.argc);
+    }
     int64_t bm = jc_jdi_bootstrap();
     JDiState *bst = jdi_state(bm);
     if (bst && bst->o2) jdlist_add(bst->o2, vm);
+  } else {
+#ifndef _WIN32
+    kill((pid_t)launch.pid, SIGKILL);
+    int status = 0;
+    waitpid((pid_t)launch.pid, &status, 0);
+#endif
+    if (launch.stdin_fd >= 0) JD_CLOSE((JDiSock)launch.stdin_fd);
+    if (launch.stdout_fd >= 0) JD_CLOSE((JDiSock)launch.stdout_fd);
+    if (launch.stderr_fd >= 0) JD_CLOSE((JDiSock)launch.stderr_fd);
+    if (launch.fd >= 0) JD_CLOSE((JDiSock)launch.fd);
+  }
+  if (launch.argv) {
+    for (int i = 0; i < launch.argc; i++) free(launch.argv[i]);
+    free(launch.argv);
   }
   return vm;
 }
+
+int64_t jc_jdi_vm_process(int64_t self) {
+  JDiState *st = jdi_state(self);
+  return st && st->vm ? st->vm->process_obj : 0;
+}
+
 int64_t jc_jdi_arg_name(int64_t self) { JDiState *st = jdi_state(self); return st ? jds(st->s1) : 0; }
 int64_t jc_jdi_arg_label(int64_t self) { JDiState *st = jdi_state(self); return st ? jds(st->s2) : 0; }
 int64_t jc_jdi_arg_description(int64_t self) { JDiState *st = jdi_state(self); return st ? jds(st->s3) : 0; }

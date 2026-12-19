@@ -1374,8 +1374,39 @@ int64_t jc_tool_fm_getClassLoader(int64_t fm, int64_t loc) {
   return jc_classloader_getSystem();
 }
 
+static int fm_kind_selected(int64_t kinds, int kind) {
+  if (!kinds) return 1;
+  if (jc_set_size(kinds) == 0) return 0;
+  return jc_set_contains(kinds, jc_tool_jfo_kind_const(kind)) != 0;
+}
+
+static void fm_list_walk(const char *dir, int recurse, int64_t kinds, int64_t out, int depth) {
+  if (!dir || depth > 32) return;
+  DIR *dp = opendir(dir);
+  if (!dp) return;
+  struct dirent *e;
+  while ((e = readdir(dp)) != NULL) {
+    if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
+    size_t n = strlen(dir) + strlen(e->d_name) + 2;
+    char *p = (char *)GC_MALLOC(n);
+    snprintf(p, n, "%s/%s", dir, e->d_name);
+    struct stat st;
+    if (stat(p, &st) != 0) continue;
+    if (S_ISDIR(st.st_mode)) {
+      if (recurse) fm_list_walk(p, recurse, kinds, out, depth + 1);
+      continue;
+    }
+    int kind = kind_for_path(p);
+    if (!fm_kind_selected(kinds, kind)) continue;
+    jc_list_add(out, make_file_object(p, kind));
+  }
+  closedir(dp);
+}
+
 int64_t jc_tool_fm_list(int64_t fm, int64_t loc, int64_t pkg, int64_t kinds, int64_t recurse) {
-  (void)kinds; (void)recurse;
+  void *fn = NULL;
+  if (has_compiled(fm, "list", "(Ljavax/tools/JavaFileManager$Location;Ljava/lang/String;Ljava/util/Set;Z)Ljava/lang/Iterable;", &fn))
+    return call_i64_4(fm, fn, loc, pkg, kinds, recurse);
   int idx = loc_index(loc);
   strlist dirs = {0};
   fm_location_paths(fm, idx, &dirs);
@@ -1385,9 +1416,6 @@ int64_t jc_tool_fm_list(int64_t fm, int64_t loc, int64_t pkg, int64_t kinds, int
   for (int d = 0; d < dirs.n; d++) {
     char dir[4096];
     if (pkgc && *pkgc) {
-      for (const char *q = pkgc; *q; q++) {
-        /* package dots handled below with a builder */
-      }
       char pkgpath[2048];
       size_t k = 0;
       for (const char *q = pkgc; *q && k + 2 < sizeof pkgpath; q++)
@@ -1397,40 +1425,44 @@ int64_t jc_tool_fm_list(int64_t fm, int64_t loc, int64_t pkg, int64_t kinds, int
     } else {
       snprintf(dir, sizeof dir, "%s", dirs.v[d]);
     }
-    DIR *dp = opendir(dir);
-    if (!dp) continue;
-    struct dirent *e;
-    while ((e = readdir(dp)) != NULL) {
-      if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
-      size_t n = strlen(dir) + strlen(e->d_name) + 2;
-      char *p = (char *)GC_MALLOC(n);
-      snprintf(p, n, "%s/%s", dir, e->d_name);
-      struct stat st;
-      if (stat(p, &st) != 0) continue;
-      if (S_ISDIR(st.st_mode)) {
-        if (recurse) {
-          /* Recursive list is rare; keep shallow for compatibility. */
-        }
-        continue;
-      }
-      int kind = kind_for_path(p);
-      jc_list_add(out, make_file_object(p, kind));
-    }
-    closedir(dp);
+    fm_list_walk(dir, recurse != 0, kinds, out, 0);
   }
   return out;
 }
 
 int64_t jc_tool_fm_inferBinaryName(int64_t fm, int64_t loc, int64_t fo) {
-  (void)fm; (void)loc; (void)fo;
+  void *fn = NULL;
+  if (has_compiled(fm, "inferBinaryName",
+                   "(Ljavax/tools/JavaFileManager$Location;Ljavax/tools/JavaFileObject;)Ljava/lang/String;", &fn))
+    return call_i64_2(fm, fn, loc, fo);
+  int64_t d = 0;
+  if (fm_is_forwarding(fm, &d)) return jc_tool_fm_inferBinaryName(d, loc, fo);
   char *p = NULL;
   if (fo) p = uri_path_of(jc_tool_fo_toUri(fo));
   if (!p) return tool_str_cstr("");
-  size_t n = strlen(p);
-  if (n > 6 && strcmp(p + n - 6, ".class") == 0) n -= 6;
+  const char *rel = p;
+  int idx = loc_index(loc);
+  strlist dirs = {0};
+  fm_location_paths(fm, idx, &dirs);
+  size_t best = 0;
+  for (int i = 0; i < dirs.n; i++) {
+    const char *dir = dirs.v[i];
+    size_t dl = strlen(dir);
+    while (dl > 1 && dir[dl - 1] == '/') dl--;
+    if (dl > 0 && strncmp(p, dir, dl) == 0 && p[dl] == '/' && dl + 1 > best) {
+      best = dl + 1;
+      rel = p + dl + 1;
+    }
+  }
+  size_t n = strlen(rel);
+  int32_t kd = fo ? jc_enum_ordinal(jc_tool_jfo_getKind(fo)) : 1;
+  if (kd < 0 || kd >= 4) kd = 1;
+  const char *ext = jfo_kind_ext[kd];
+  size_t el = strlen(ext);
+  if (el > 0 && n > el && strcmp(rel + n - el, ext) == 0) n -= el;
   char *out = (char *)GC_MALLOC(n + 1);
   size_t k = 0;
-  for (size_t i = 0; i < n; i++) out[k++] = (p[i] == '/') ? '.' : p[i];
+  for (size_t i = 0; i < n; i++) out[k++] = (rel[i] == '/') ? '.' : rel[i];
   out[k] = 0;
   return tool_str_cstr(out);
 }
@@ -1593,6 +1625,7 @@ typedef struct diag_state {
   int64_t message;
   int64_t code;
   int64_t position;
+  int64_t end_position;
   int64_t line;
   int64_t column;
 } diag_state;
@@ -1604,26 +1637,66 @@ static const char *diag_code_for(int32_t kind, const char *msg) {
   if (strstr(msg, "';' expected")) return "compiler.err.expected";
   if (strstr(msg, "reached end of file while parsing")) return "compiler.err.premature.eof";
   if (strstr(msg, "incompatible types")) return "compiler.err.prob.found.req";
+  if (strstr(msg, "no suitable method found")) return "compiler.err.cant.apply.symbol";
+  if (strstr(msg, "method does not override")) return "compiler.err.method.does.not.override.superclass";
+  if (strstr(msg, "cannot be instantiated")) return "compiler.err.abstract.cant.be.instantiated";
+  if (strstr(msg, "unreported exception")) return "compiler.err.unreported.exception.need.to.catch.or.throw";
+  if (strstr(msg, "missing return statement")) return "compiler.err.missing.ret.stmt";
+  if (strstr(msg, "non-static variable") || strstr(msg, "non-static method"))
+    return "compiler.err.non-static.cant.be.ref";
+  if (strstr(msg, "duplicate class")) return "compiler.err.duplicate.class";
+  if (strstr(msg, "is public, should be declared in a file named")) return "compiler.err.class.public.should.be.in.file";
+  if (strstr(msg, "is already defined")) return "compiler.err.already.defined";
+  if (strstr(msg, "bad operand types")) return "compiler.err.bad.operand.type";
+  if (strstr(msg, "unclosed string literal")) return "compiler.err.unclosed.str.lit";
+  if (strstr(msg, "unclosed character literal")) return "compiler.err.unclosed.char.lit";
+  if (strstr(msg, "not a statement")) return "compiler.err.not.stmt";
   if (strstr(msg, "package ") && strstr(msg, "does not exist")) return "compiler.err.doesnt.exist";
   if (strstr(msg, "cannot access")) return "compiler.err.cant.access";
   if (strstr(msg, "unchecked")) return "compiler.warn.unchecked";
+  if (strstr(msg, "deprecat")) return "compiler.warn.has.been.deprecated";
   return kind == 0 ? "compiler.err" : kind == 1 ? "compiler.warn" : "compiler.note";
 }
 
-static int64_t diag_position_for(int64_t source, int64_t line, int64_t col) {
-  if (!source || line <= 0 || col <= 0) return -1;
+static char *diag_source_text(int64_t source, size_t *out_len) {
+  if (out_len) *out_len = 0;
+  if (!source) return NULL;
   char *path = fileobj_path(source);
-  if (!path) return -1;
+  if (path) {
+    size_t n = 0;
+    char *data = read_file_all(path, &n);
+    if (data) { if (out_len) *out_len = n; return data; }
+  }
+  int file_backed = 0;
+  char *data = fileobj_content(source, &file_backed);
+  if (!data) return NULL;
+  if (out_len) *out_len = strlen(data);
+  return data;
+}
+
+static void diag_positions_for(int64_t source, int64_t line, int64_t col,
+                               int64_t *start, int64_t *end) {
+  *start = -1;
+  *end = -1;
+  if (!source || line <= 0) return;
   size_t n = 0;
-  char *data = read_file_all(path, &n);
-  if (!data) return -1;
+  char *data = diag_source_text(source, &n);
+  if (!data) return;
   int64_t ln = 1, off = 0;
   while (off < (int64_t)n && ln < line) {
     if (data[off] == '\n') ln++;
     off++;
   }
-  if (ln != line) return -1;
-  return off + (col - 1);
+  if (ln != line) return;
+  if (col > 0) {
+    int64_t s = off + (col - 1);
+    if (s > (int64_t)n) s = (int64_t)n;
+    *start = s;
+    *end = s < (int64_t)n ? s + 1 : s;
+  } else {
+    *start = off;
+    *end = off;
+  }
 }
 
 static int64_t make_diag(int32_t kind, int64_t source, const char *msg, int64_t line, int64_t col) {
@@ -1633,7 +1706,7 @@ static int64_t make_diag(int32_t kind, int64_t source, const char *msg, int64_t 
   st->source = source;
   st->message = tool_str_cstr(msg ? msg : "");
   st->code = tool_str_cstr(diag_code_for(kind, msg));
-  st->position = diag_position_for(source, line, col);
+  diag_positions_for(source, line, col, &st->position, &st->end_position);
   st->line = line;
   st->column = col;
   *(diag_state **)((char *)(intptr_t)o + 8) = st;
@@ -1648,6 +1721,7 @@ static diag_state *diag_of(int64_t o) {
 int64_t jc_tool_diag_getKind(int64_t o) { return jc_tool_diag_kind_const(diag_of(o)->kind); }
 int64_t jc_tool_diag_getSource(int64_t o) { return diag_of(o)->source; }
 int64_t jc_tool_diag_getPosition(int64_t o) { return diag_of(o)->position; }
+int64_t jc_tool_diag_getEndPosition(int64_t o) { return diag_of(o)->end_position; }
 int64_t jc_tool_diag_getLine(int64_t o) { return diag_of(o)->line; }
 int64_t jc_tool_diag_getColumn(int64_t o) { return diag_of(o)->column; }
 int64_t jc_tool_diag_getCode(int64_t o) { return diag_of(o)->code; }
@@ -1661,7 +1735,7 @@ void jc_tool_diagcollector_init(int64_t o) {
 
 void jc_tool_diagcollector_report(int64_t o, int64_t diag) {
   int64_t list = *(int64_t *)((char *)(intptr_t)o + 8);
-  if (!list) jc_tool_diagcollector_init(o);
+  if (!list) { jc_tool_diagcollector_init(o); list = *(int64_t *)((char *)(intptr_t)o + 8); }
   jc_list_add(list, diag);
 }
 
@@ -2044,6 +2118,17 @@ static compile_result compile_task(task_state *ts) {
   add_location_option(&args, ts->file_manager, 3, "-sourcepath", "-sourcepath");
   add_location_option(&args, ts->file_manager, 4, "-processorpath", "-processorpath");
   add_location_option(&args, ts->file_manager, 5, "--processor-module-path", "--processor-module-path");
+  if (ts->modules.n > 0 && !has_opt(&args, "--add-modules")) {
+    size_t total = 1;
+    for (int i = 0; i < ts->modules.n; i++) total += strlen(ts->modules.v[i]) + 1;
+    char *mods = (char *)GC_MALLOC(total);
+    mods[0] = 0;
+    for (int i = 0; i < ts->modules.n; i++) {
+      if (i > 0) strcat(mods, ",");
+      strcat(mods, ts->modules.v[i]);
+    }
+    add_option_pair(&args, "--add-modules", mods);
+  }
 
   strlist source_paths = {0};
   for (int i = 0; i < ts->units.n; i++) {
@@ -2119,7 +2204,36 @@ int64_t jc_tool_get_system_doc_tool(void) {
 }
 
 int64_t jc_tool_compiler_name(int64_t self) { (void)self; return tool_str_cstr("javac"); }
-int32_t jc_tool_isSupportedOption(int64_t self, int64_t option) { (void)self; (void)option; return -1; }
+int32_t jc_tool_isSupportedOption(int64_t self, int64_t option) {
+  (void)self;
+  char *opt = tool_to_utf8(option);
+  if (!opt || !*opt) return -1;
+  int arity = -1;
+  if (strcmp(opt, "-classpath") == 0 || strcmp(opt, "-cp") == 0 ||
+      strcmp(opt, "-sourcepath") == 0 || strcmp(opt, "-bootclasspath") == 0 ||
+      strcmp(opt, "-extdirs") == 0 || strcmp(opt, "-endorseddirs") == 0 ||
+      strcmp(opt, "-d") == 0 || strcmp(opt, "-s") == 0 || strcmp(opt, "-h") == 0 ||
+      strcmp(opt, "-encoding") == 0 || strcmp(opt, "-source") == 0 ||
+      strcmp(opt, "-target") == 0 || strcmp(opt, "--release") == 0 ||
+      strcmp(opt, "-processor") == 0 || strcmp(opt, "-processorpath") == 0 ||
+      strcmp(opt, "-implicit") == 0 || strcmp(opt, "-locale") == 0 ||
+      strcmp(opt, "--module-path") == 0 || strcmp(opt, "-p") == 0 ||
+      strcmp(opt, "--add-modules") == 0 || strcmp(opt, "--add-exports") == 0 ||
+      strcmp(opt, "--add-opens") == 0 || strcmp(opt, "-J") == 0 ||
+      strcmp(opt, "-Xlint") == 0 || strcmp(opt, "-Xmaxerrs") == 0 ||
+      strcmp(opt, "-Xmaxwarns") == 0 || strcmp(opt, "-Xstdout") == 0 ||
+      strcmp(opt, "-Xplugin") == 0) arity = 1;
+  else if (strcmp(opt, "-g") == 0 || strcmp(opt, "-nowarn") == 0 ||
+      strcmp(opt, "-verbose") == 0 || strcmp(opt, "-deprecation") == 0 ||
+      strcmp(opt, "-version") == 0 || strcmp(opt, "--version") == 0 ||
+      strcmp(opt, "-help") == 0 || strcmp(opt, "--help") == 0 ||
+      strcmp(opt, "-X") == 0 || strcmp(opt, "-Werror") == 0 ||
+      strcmp(opt, "-parameters") == 0 || strcmp(opt, "-proc:none") == 0 ||
+      strcmp(opt, "-proc:only") == 0 || strcmp(opt, "-proc:full") == 0 ||
+      strcmp(opt, "-full") == 0 || strcmp(opt, "-Xdiags:verbose") == 0 ||
+      strncmp(opt, "-Xlint:", 7) == 0) arity = 0;
+  return arity;
+}
 
 int64_t jc_tool_source_versions(int64_t self) {
   (void)self;

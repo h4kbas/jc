@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -737,5 +739,264 @@ func TestJDIClientAttachBreakpointFrames(t *testing.T) {
 	out, code := proc.wait(t)
 	if code != 0 || !strings.Contains(out, "result=42") {
 		t.Fatalf("target exit=%d out=%q stderr=%q", code, out, proc.stderr.String())
+	}
+}
+
+const launchTargetSrc = `import java.io.*;
+public class LaunchTarget {
+  public static void main(String[] args) throws Exception {
+    String marker = System.getProperty("jc.marker");
+    if (marker != null) new File(marker).createNewFile();
+    System.out.println("prop=" + System.getProperty("jc.prop", ""));
+    System.err.println("ERR-READY");
+    String line = new BufferedReader(new InputStreamReader(System.in)).readLine();
+    System.out.println("in=" + line);
+    System.out.println("done");
+  }
+}`
+
+const launchClientSrc = `import com.sun.jdi.*;
+import com.sun.jdi.connect.*;
+import java.io.*;
+import java.util.*;
+
+public class LaunchClient {
+  static String flat(String s) { return s.replace("\n", "|"); }
+
+  static LaunchingConnector launchingConnector() {
+    VirtualMachineManager vmm = Bootstrap.virtualMachineManager();
+    List launching = vmm.launchingConnectors();
+    for (int i = 0; i < launching.size(); i++) {
+      LaunchingConnector c = (LaunchingConnector)launching.get(i);
+      if ("com.sun.jdi.CommandLineLaunch".equals(c.name())) return c;
+    }
+    return null;
+  }
+
+  static AttachingConnector attachingConnector() {
+    List attaching = Bootstrap.virtualMachineManager().attachingConnectors();
+    for (int i = 0; i < attaching.size(); i++) {
+      AttachingConnector c = (AttachingConnector)attaching.get(i);
+      if ("com.sun.jdi.SocketAttach".equals(c.name())) return c;
+    }
+    return null;
+  }
+
+  static Connector.Argument arg(Map m, String name) {
+    return (Connector.Argument)m.get(name);
+  }
+
+  static VirtualMachine launch(LaunchingConnector lc, String main, String options,
+                               String home, String vmexec, String suspend) throws Exception {
+    Map m = lc.defaultArguments();
+    arg(m, "main").setValue(main);
+    arg(m, "options").setValue(options);
+    if (!"-".equals(home)) arg(m, "home").setValue(home);
+    if (!"-".equals(vmexec)) arg(m, "vmexec").setValue(vmexec);
+    arg(m, "suspend").setValue(suspend);
+    return lc.launch(m);
+  }
+
+  static void run(String[] args) throws Exception {
+    String marker = args[1];
+    String home = args[2];
+    String vmexec = args[3];
+    String suspend = args[4];
+    String options = args[5];
+    LaunchingConnector lc = launchingConnector();
+    System.out.println("connector=" + (lc != null));
+    VirtualMachine vm = launch(lc, "LaunchTarget", options, home, vmexec, suspend);
+    Process p = vm.process();
+    System.out.println("process=" + (p != null));
+    if ("true".equals(suspend)) {
+      Thread.sleep(250);
+      System.out.println("preMarker=" + new File(marker).exists());
+      vm.resume();
+    }
+    p.getOutputStream().write("ping\n".getBytes("UTF-8"));
+    p.getOutputStream().close();
+    String out = flat(new String(p.getInputStream().readAllBytes(), "UTF-8"));
+    String err = new String(p.getErrorStream().readAllBytes(), "UTF-8");
+    int code = p.waitFor();
+    System.out.println("exit=" + code);
+    System.out.println("out=" + out);
+    System.out.println("errReady=" + err.contains("ERR-READY"));
+    System.out.println("marker=" + new File(marker).exists());
+    vm.dispose();
+  }
+
+  static void fail(String[] args) throws Exception {
+    String missingVm = args[1];
+    String fakeVm = args[2];
+    String pidFile = args[3];
+    String closedPort = args[4];
+    LaunchingConnector lc = launchingConnector();
+    Map m = lc.defaultArguments();
+    arg(m, "main").setValue("Nope");
+    arg(m, "options").setValue("");
+    arg(m, "vmexec").setValue(missingVm);
+    try {
+      lc.launch(m);
+      System.out.println("missingLaunch:none");
+    } catch (IOException e) {
+      System.out.println("missingLaunch:IOException");
+    }
+
+    Map m2 = lc.defaultArguments();
+    arg(m2, "main").setValue("Nope");
+    arg(m2, "options").setValue("");
+    arg(m2, "vmexec").setValue(fakeVm);
+    long start = System.currentTimeMillis();
+    try {
+      lc.launch(m2);
+      System.out.println("attachLaunch:none");
+    } catch (IOException e) {
+      long elapsed = System.currentTimeMillis() - start;
+      System.out.println("attachLaunch:IOException:" + (elapsed < 5000));
+    }
+
+    Thread.sleep(100);
+    boolean alive = false;
+    File pf = new File(pidFile);
+    if (pf.exists()) {
+      BufferedReader r = new BufferedReader(new FileReader(pf));
+      long pid = Long.parseLong(r.readLine().trim());
+      r.close();
+      alive = ProcessHandle.of(pid).map(h -> h.isAlive()).orElse(false);
+    }
+    System.out.println("fakePidAlive=" + alive);
+
+    AttachingConnector ac = attachingConnector();
+    Map ma = ac.defaultArguments();
+    arg(ma, "hostname").setValue("127.0.0.1");
+    arg(ma, "port").setValue(closedPort);
+    try {
+      ac.attach(ma);
+      System.out.println("attachFail:none");
+    } catch (IOException e) {
+      System.out.println("attachFail:IOException");
+    }
+    System.out.println("connected=" + Bootstrap.virtualMachineManager().connectedVirtualMachines().size());
+  }
+
+  public static void main(String[] args) throws Exception {
+    if ("run".equals(args[0])) run(args);
+    else fail(args);
+  }
+}`
+
+func TestJDIClientCommandLineLaunch(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("JDI launch uses POSIX process pipes")
+	}
+	need(t, "javac", "java")
+	jc := buildJC(t)
+	tmp := t.TempDir()
+	classes := filepath.Join(tmp, "classes with spaces")
+	if err := os.MkdirAll(classes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFileT(t, filepath.Join(tmp, "LaunchTarget.java"), launchTargetSrc)
+	javac(t, "--release", "17", "-d", classes, filepath.Join(tmp, "LaunchTarget.java"))
+
+	clientClasses := filepath.Join(tmp, "client-classes")
+	writeFileT(t, filepath.Join(tmp, "LaunchClient.java"), launchClientSrc)
+	javac(t, "--release", "21", "-d", clientClasses, filepath.Join(tmp, "LaunchClient.java"))
+	clientBin := filepath.Join(tmp, "launch-client")
+	built := run(t, "", jc, "build", "-release", "21", "-main", "LaunchClient", "-o", clientBin, clientClasses)
+	if built.code != 0 {
+		t.Fatalf("jc build launch client: %s\n%s", built.err, built.out)
+	}
+
+	// suspend=false, quoted options splitting, and launched stdio pipes.
+	markerFalse := filepath.Join(tmp, "marker-false")
+	optsFalse := fmt.Sprintf("-cp \"%s\" -Djc.prop=\"hello world\" -Djc.marker=\"%s\"", classes, markerFalse)
+	got := run(t, "", clientBin, "run", markerFalse, "-", "-", "false", optsFalse)
+	if got.code != 0 {
+		t.Fatalf("launch false exited %d\nstdout:\n%s\nstderr:\n%s", got.code, got.out, got.err)
+	}
+	for _, want := range []string{
+		"connector=true", "process=true", "exit=0",
+		"prop=hello world|in=ping|done|", "errReady=true", "marker=true",
+	} {
+		if !strings.Contains(got.out, want) {
+			t.Fatalf("launch false missing %q:\n%s\nstderr:\n%s", want, got.out, got.err)
+		}
+	}
+
+	// suspend=true: target must not run until resumed, then stdio works.
+	markerTrue := filepath.Join(tmp, "marker-true")
+	optsTrue := fmt.Sprintf("-cp \"%s\" -Djc.prop=\"hello world\" -Djc.marker=\"%s\"", classes, markerTrue)
+	got = run(t, "", clientBin, "run", markerTrue, "-", "-", "true", optsTrue)
+	if got.code != 0 {
+		t.Fatalf("launch true exited %d\nstdout:\n%s\nstderr:\n%s", got.code, got.out, got.err)
+	}
+	for _, want := range []string{
+		"connector=true", "process=true", "preMarker=false", "exit=0",
+		"prop=hello world|in=ping|done|", "errReady=true", "marker=true",
+	} {
+		if !strings.Contains(got.out, want) {
+			t.Fatalf("launch true missing %q:\n%s\nstderr:\n%s", want, got.out, got.err)
+		}
+	}
+
+	// home-relative vmexec: fake home/bin/java logs that it was selected.
+	homeMarker := filepath.Join(tmp, "home-marker")
+	fakeHome := filepath.Join(tmp, "fake-jdk")
+	realJava, err := exec.LookPath("java")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFileT(t, filepath.Join(fakeHome, "bin", "java"),
+		fmt.Sprintf("#!/bin/sh\necho home-used > %s\nexec %s \"$@\"\n",
+			strconv.Quote(homeMarker), strconv.Quote(realJava)))
+	if err := os.Chmod(filepath.Join(fakeHome, "bin", "java"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	markerHome := filepath.Join(tmp, "marker-home")
+	optsHome := fmt.Sprintf("-cp \"%s\" -Djc.prop=\"home test\" -Djc.marker=\"%s\"", classes, markerHome)
+	got = run(t, "", clientBin, "run", markerHome, fakeHome, "-", "false", optsHome)
+	if got.code != 0 {
+		t.Fatalf("launch home exited %d\nstdout:\n%s\nstderr:\n%s", got.code, got.out, got.err)
+	}
+	for _, want := range []string{
+		"exit=0", "prop=home test|in=ping|done|", "errReady=true", "marker=true",
+	} {
+		if !strings.Contains(got.out, want) {
+			t.Fatalf("launch home missing %q:\n%s\nstderr:\n%s", want, got.out, got.err)
+		}
+	}
+	if _, err := os.Stat(homeMarker); err != nil {
+		t.Fatalf("home/bin/java wrapper was not used: %v", err)
+	}
+
+	// Launch cleanup: missing executable fails; failed attach to a spawned
+	// child kills and reaps it; attach to a closed port fails cleanly.
+	missingVm := filepath.Join(tmp, "missing-vmexec")
+	fakeVm := filepath.Join(tmp, "fake-vm.sh")
+	fakePid := filepath.Join(tmp, "fake-vm.pid")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closedPort := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	writeFileT(t, fakeVm, fmt.Sprintf(
+		"#!/bin/sh\necho $$ > %s\necho 'Listening for transport dt_socket at address: %d' >&2\nexec sleep 30\n",
+		strconv.Quote(fakePid), closedPort))
+	if err := os.Chmod(fakeVm, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got = run(t, "", clientBin, "fail", missingVm, fakeVm, fakePid, strconv.Itoa(closedPort))
+	if got.code != 0 {
+		t.Fatalf("launch failure mode exited %d\nstdout:\n%s\nstderr:\n%s", got.code, got.out, got.err)
+	}
+	for _, want := range []string{
+		"missingLaunch:IOException", "attachLaunch:IOException:true",
+		"fakePidAlive=false", "attachFail:IOException", "connected=0",
+	} {
+		if !strings.Contains(got.out, want) {
+			t.Fatalf("launch failure mode missing %q:\n%s\nstderr:\n%s", want, got.out, got.err)
+		}
 	}
 }

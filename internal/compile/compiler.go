@@ -515,7 +515,7 @@ func init() {
 	for _, own := range fmOwners {
 		disp(own, "getClassLoader", "(Ljavax/tools/JavaFileManager$Location;)Ljava/lang/ClassLoader;", "jc_tool_fm_getClassLoader", "i64", "i64", "i64")
 		disp(own, "list", "(Ljavax/tools/JavaFileManager$Location;Ljava/lang/String;Ljava/util/Set;Z)Ljava/lang/Iterable;", "jc_tool_fm_list", "i64", "i64", "i64", "i64", "i64", "i64")
-		disp(own, "inferBinaryName", "(Ljavax/tools/JavaFileManager$Location;Ljavax/tools/JavaFileObject;)Ljava/lang/String;", "jc_tool_fm_inferBinaryName", "i64", "i64", "i64")
+		disp(own, "inferBinaryName", "(Ljavax/tools/JavaFileManager$Location;Ljavax/tools/JavaFileObject;)Ljava/lang/String;", "jc_tool_fm_inferBinaryName", "i64", "i64", "i64", "i64")
 		disp(own, "isSameFile", "(Ljavax/tools/FileObject;Ljavax/tools/FileObject;)Z", "jc_tool_fm_isSameFile", "i32", "i64", "i64", "i64")
 		disp(own, "handleOption", "(Ljava/lang/String;Ljava/util/Iterator;)Z", "jc_tool_fm_handleOption", "i32", "i64", "i64", "i64")
 		disp(own, "hasLocation", "(Ljavax/tools/JavaFileManager$Location;)Z", "jc_tool_fm_hasLocation", "i32", "i64", "i64")
@@ -586,7 +586,7 @@ func init() {
 		add(own, "getSource", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_tool_diag_getSource", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: diagReq})
 		add(own, "getPosition", "()J", &Intrinsic{Sym: "jc_tool_diag_getPosition", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: diagReq})
 		add(own, "getStartPosition", "()J", &Intrinsic{Sym: "jc_tool_diag_getPosition", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: diagReq})
-		add(own, "getEndPosition", "()J", &Intrinsic{Sym: "jc_tool_diag_getPosition", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: diagReq})
+		add(own, "getEndPosition", "()J", &Intrinsic{Sym: "jc_tool_diag_getEndPosition", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: diagReq})
 		add(own, "getLineNumber", "()J", &Intrinsic{Sym: "jc_tool_diag_getLine", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: diagReq})
 		add(own, "getColumnNumber", "()J", &Intrinsic{Sym: "jc_tool_diag_getColumn", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: diagReq})
 		add(own, "getCode", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_tool_diag_getCode", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: diagReq})
