@@ -6185,6 +6185,42 @@ int64_t jc_invoke_object_toString(int64_t o);
 
 /* Runtime class-file parsing, definition and bytecode interpretation. */
 void jc_register_vtable_meta(const jc_vtable_meta *classes, int32_t count);
+/* AOT debug metadata used by JVMTI/JDWP line tables and breakpoints. */
+typedef struct jc_debug_line_entry {
+  int32_t bci;
+  int32_t line;
+} jc_debug_line_entry;
+typedef struct jc_debug_local_entry {
+  const char *name;
+  const char *desc;
+  int32_t start;
+  int32_t len;
+  int32_t slot;
+  int32_t _pad;
+} jc_debug_local_entry;
+typedef struct jc_debug_method_entry {
+  jc_class *cls;
+  const char *name;
+  const char *desc;
+  const uint8_t *code;
+  int32_t code_len;
+  int32_t max_locals;
+  int32_t max_stack;
+  int32_t access;
+  const jc_debug_line_entry *lines;
+  int32_t line_count;
+  int32_t _pad;
+  const jc_debug_local_entry *locals;
+  int32_t local_count;
+  int32_t _pad2;
+} jc_debug_method_entry;
+typedef struct jc_debug_class_entry {
+  jc_class *cls;
+  const char *source_file;
+} jc_debug_class_entry;
+void jc_register_debug_info(const jc_debug_class_entry *classes, int32_t class_count,
+                            const jc_debug_method_entry *methods, int32_t method_count);
+const char *jc_debug_source_file(jc_class *k);
 /* JVMTI, JDWP and JDI debug support. */
 int32_t jc_jvmti_active(void);
 int32_t jc_jvmti_has_class_hook(void);

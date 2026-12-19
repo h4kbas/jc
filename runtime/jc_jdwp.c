@@ -153,6 +153,7 @@ static int g_resume_gen = 0;
 static int g_listen_port = 0;
 static int g_initialized = 0;
 static int g_stop = 0;
+static int64_t g_main_thread_obj = 0;
 
 typedef struct JdwpRequest {
   int32_t id;
@@ -397,7 +398,7 @@ static void jd_send_vm_start_locked(void) {
   if (g_vm_start_sent || g_fd == JD_INVALID) return;
   g_vm_start_sent = 1;
   JdwpBuf p; jb_init(&p);
-  jb_u8(&p, (jlong)(intptr_t)jc_thread_current());
+  jb_u8(&p, (jlong)(intptr_t)(g_main_thread_obj ? g_main_thread_obj : jc_thread_current()));
   jd_send_event(90, 0, g_suspend ? 2 : 0, &p);
   jb_free(&p);
 }
@@ -479,7 +480,7 @@ int32_t jc_jdwp_method_entry(jc_class *k, const char *name, const char *desc,
   pthread_mutex_lock(&g_mu);
   if (g_fd != JD_INVALID) {
     for (JdwpRequest *rq = g_requests; rq != NULL; rq = rq->next) {
-      if (rq->kind == 40 && (!rq->classFilter || rq->classFilter == (jlong)(intptr_t)k)) {
+      if (rq->kind == 40 && jd_class_matches(rq, k)) {
         if (nm < 8) matches[nm++] = rq;
         if (rq->suspend > susp) susp = rq->suspend;
       }
@@ -504,7 +505,7 @@ int32_t jc_jdwp_method_exit(jc_class *k, const char *name, const char *desc) {
   pthread_mutex_lock(&g_mu);
   if (g_fd != JD_INVALID) {
     for (JdwpRequest *rq = g_requests; rq != NULL; rq = rq->next) {
-      if (rq->kind == 41 && (!rq->classFilter || rq->classFilter == (jlong)(intptr_t)k)) {
+      if (rq->kind == 41 && jd_class_matches(rq, k)) {
         if (nm < 8) matches[nm++] = rq;
         if (rq->suspend > susp) susp = rq->suspend;
       }
@@ -610,12 +611,12 @@ static void jd_handle_command(JdwpRd *r, int cmdset, int cmd, int32_t id) {
       }
       case 4: { /* AllThreads */
         jb_u4(&out, 1);
-        jb_u8(&out, (jlong)(intptr_t)jc_thread_current());
+        jb_u8(&out, (jlong)(intptr_t)(g_main_thread_obj ? g_main_thread_obj : jc_thread_current()));
         break;
       }
       case 5: { /* TopLevelThreadGroups */
         jb_u4(&out, 1);
-        jb_u8(&out, (jlong)(intptr_t)jc_thread_getThreadGroup((int64_t)(intptr_t)jc_thread_current()));
+        jb_u8(&out, (jlong)(intptr_t)jc_thread_getThreadGroup((int64_t)(intptr_t)(g_main_thread_obj ? g_main_thread_obj : jc_thread_current())));
         break;
       }
       case 6: /* Dispose */
@@ -738,7 +739,7 @@ static void jd_handle_command(JdwpRd *r, int cmdset, int cmd, int32_t id) {
           break;
         }
         case 7: { /* SourceFile */
-          const char *src = jc_dynamic_source_file(k);
+          const char *src = jc_debug_source_file(k);
           if (!src) { err = 101; break; }
           jb_cstr(&out, src);
           break;
@@ -923,7 +924,7 @@ static void jd_handle_command(JdwpRd *r, int cmdset, int cmd, int32_t id) {
         case 9: jb_u1(&out, 0); break;
         case 10: err = 99; break;
         case 11: jc_thread_interrupt(t); break;
-        case 12: jb_u4(&out, g_ev_active ? 1 : 0); break;
+        case 12: jb_u1(&out, g_ev_active ? 1 : 0); break;
         case 13: jb_u4(&out, 0); break;
         case 15: jb_u1(&out, 0); break;
         default: err = 99; break;
@@ -1155,10 +1156,11 @@ static void jd_handle_command(JdwpRd *r, int cmdset, int cmd, int32_t id) {
 
 static void *jd_command_thread(void *arg) {
   (void)arg;
+  jc_thread_register_worker("jdwp-command");
   char hs[14];
-  if (jd_read_all(g_fd, hs, 14) != 0) return NULL;
-  if (memcmp(hs, "JDWP-Handshake", 14) != 0) return NULL;
-  if (jd_write_all(g_fd, "JDWP-Handshake", 14) != 0) return NULL;
+  if (jd_read_all(g_fd, hs, 14) != 0) { jc_thread_worker_exit(); return NULL; }
+  if (memcmp(hs, "JDWP-Handshake", 14) != 0) { jc_thread_worker_exit(); return NULL; }
+  if (jd_write_all(g_fd, "JDWP-Handshake", 14) != 0) { jc_thread_worker_exit(); return NULL; }
   pthread_mutex_lock(&g_mu);
   g_handshake = 1;
   if (g_vm_init && !g_vm_start_sent) jd_send_vm_start_locked();
@@ -1187,6 +1189,7 @@ static void *jd_command_thread(void *arg) {
   g_stop = 1;
   pthread_cond_broadcast(&g_cv);
   pthread_mutex_unlock(&g_mu);
+  jc_thread_worker_exit();
   return NULL;
 }
 
@@ -1222,6 +1225,7 @@ static char *jd_opt(const char *opts, const char *key) {
 
 void jc_jdwp_start(const char *options) {
   if (__atomic_load_n(&g_initialized, __ATOMIC_ACQUIRE)) return;
+  if (g_main_thread_obj == 0) g_main_thread_obj = jc_thread_current();
   if (options == NULL) options = "";
   char *transport = jd_opt(options, "transport");
   if (transport && strcmp(transport, "dt_socket") != 0) { free(transport); return; }

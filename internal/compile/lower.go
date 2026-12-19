@@ -62,8 +62,9 @@ func lowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module, opts
 		bounds:    bounds,
 		maxLocals: int(m.Code.MaxLocals), maxStack: int(m.Code.MaxStack),
 		labels: map[int]string{}, hasHandlers: len(m.Code.Exceptions) > 0 || synchronized,
-		traceOn: w.Traces, stackAllocs: map[int]*stackAlloc{},
-		stackCalls: map[int]callStackSite{}, allocPtrs: map[int]string{},
+		traceOn: w.Traces, debugHooks: len(w.JvmtiAgents) > 0,
+		stackAllocs: map[int]*stackAlloc{},
+		stackCalls:  map[int]callStackSite{}, allocPtrs: map[int]string{},
 	}
 	if opts != nil && opts.allocPC >= 0 && allocPtr != "" {
 		l.allocPtrs[opts.allocPC] = allocPtr
@@ -142,6 +143,9 @@ func lowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module, opts
 	l.loaderP = loaderSlot
 	// Entry safepoint poll so long-running calls observe collector requests.
 	l.safepointPoll()
+	if l.debugHooks {
+		l.emitDebugMethodEntry()
+	}
 
 	if mi.M.AccessFlags&classfile.AccSynchronized != 0 {
 		mon := l.loadVal(l.localPtr(0))
@@ -295,6 +299,9 @@ type lowerer struct {
 	stackCalls map[int]callStackSite
 	// allocPtrs maps new PCs in a specialized clone to the hidden stack-slot arg.
 	allocPtrs map[int]string
+	// debugHooks emits JVMTI/JDWP method-entry, per-PC and method-exit hooks
+	// when the binary is built with native debug agents.
+	debugHooks bool
 }
 
 func (l *lowerer) label(pc int) string {
@@ -552,12 +559,45 @@ func (l *lowerer) callRet(ret, sym string, args ...llvm.Arg) string {
 	return l.b.Call(ret, "@"+sym, args...)
 }
 
+func (l *lowerer) debugClassPtr() llvm.Arg {
+	return llvm.Arg{Type: "ptr", Val: "@" + classSym(l.ci.Name)}
+}
+
+func (l *lowerer) debugRawArg(s string) llvm.Arg {
+	return llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", l.w.RawID(s))}
+}
+
+func (l *lowerer) emitDebugMethodEntry() {
+	l.b.CallVoid("@jc_jvmti_method_entry",
+		l.debugClassPtr(), l.debugRawArg(l.mi.Name), l.debugRawArg(l.mi.Desc),
+		llvm.Arg{Type: "ptr", Val: l.localsP},
+		llvm.Arg{Type: "i32", Val: fmt.Sprint(l.maxLocals)},
+		llvm.Arg{Type: "i32", Val: fmt.Sprint(int(l.mi.M.AccessFlags))})
+}
+
+func (l *lowerer) emitDebugBeforePC(pc int) {
+	l.b.CallVoid("@jc_jvmti_before_pc",
+		l.debugClassPtr(), l.debugRawArg(l.mi.Name), l.debugRawArg(l.mi.Desc),
+		llvm.Arg{Type: "i32", Val: fmt.Sprint(pc)},
+		llvm.Arg{Type: "ptr", Val: l.localsP},
+		llvm.Arg{Type: "i32", Val: fmt.Sprint(l.maxLocals)})
+}
+
+func (l *lowerer) emitDebugMethodExit(retVal string) {
+	l.b.CallVoid("@jc_jvmti_method_exit",
+		l.debugClassPtr(), l.debugRawArg(l.mi.Name), l.debugRawArg(l.mi.Desc),
+		llvm.Arg{Type: "i64", Val: retVal})
+}
+
 func (l *lowerer) emit(in classfile.Instr) error {
 	op := in.Op
 	if in.Wide {
 		op = in.WideOp
 	}
 	l.curPC = in.PC
+	if l.debugHooks {
+		l.emitDebugBeforePC(in.PC)
+	}
 	before := l.a.Before[in.PC]
 	after := l.a.After[in.PC]
 	switch {
@@ -922,12 +962,18 @@ func (l *lowerer) emit(in classfile.Instr) error {
 		l.releaseLock()
 		l.framePop()
 		l.leaveLoader()
+		if l.debugHooks {
+			l.emitDebugMethodExit(v)
+		}
 		l.b.Ret("i64", v)
 	case op == classfile.OpReturn:
 		l.constructorFreeze()
 		l.releaseLock()
 		l.framePop()
 		l.leaveLoader()
+		if l.debugHooks {
+			l.emitDebugMethodExit("0")
+		}
 		l.b.RetVoid()
 
 	// ---------------------------------------------------------- fields

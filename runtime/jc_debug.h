@@ -42,5 +42,6 @@ JvmtiMethod *jc_debug_method_get(jc_class *cls, const char *name, const char *de
 JvmtiField *jc_debug_field_get(jc_class *cls, const char *name, const char *desc);
 void jc_debug_loaded_classes(jc_class ***out, int32_t *count);
 void jc_jvmti_mark_active(void);
+const char *jc_debug_source_file(jc_class *k);
 
 #endif

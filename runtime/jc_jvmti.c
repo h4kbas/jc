@@ -56,6 +56,39 @@ static JvmtiMethod *g_methods;
 static JvmtiField *g_fields;
 static JvmtiBreakpoint *g_breakpoints;
 static JvmtiRawMonitor *g_monitors;
+static const jc_debug_class_entry *g_debug_classes;
+static int32_t g_debug_class_count;
+static const jc_debug_method_entry *g_debug_methods;
+static int32_t g_debug_method_count;
+
+void jc_register_debug_info(const jc_debug_class_entry *classes, int32_t class_count,
+                            const jc_debug_method_entry *methods, int32_t method_count) {
+  g_debug_classes = classes;
+  g_debug_class_count = class_count > 0 ? class_count : 0;
+  g_debug_methods = methods;
+  g_debug_method_count = method_count > 0 ? method_count : 0;
+}
+
+static const jc_debug_method_entry *jv_debug_aot_method(jc_class *cls,
+                                                        const char *name,
+                                                        const char *desc) {
+  for (int32_t i = 0; i < g_debug_method_count; i++) {
+    const jc_debug_method_entry *m = &g_debug_methods[i];
+    if (m->cls == cls && m->name != NULL && m->desc != NULL &&
+        strcmp(m->name, name) == 0 && strcmp(m->desc, desc) == 0)
+      return m;
+  }
+  return NULL;
+}
+
+const char *jc_debug_source_file(jc_class *k) {
+  const char *src = jc_dynamic_source_file(k);
+  if (src != NULL) return src;
+  for (int32_t i = 0; i < g_debug_class_count; i++) {
+    if (g_debug_classes[i].cls == k) return g_debug_classes[i].source_file;
+  }
+  return NULL;
+}
 
 typedef struct JvmtiFrameCtx {
   jc_class *cls;
@@ -238,8 +271,49 @@ static JvmtiMethod *jv_method_get(jc_class *cls, const char *name, const char *d
                               &access, &orig, &orig_len, &line_bci, &line_num, &line_count,
                               &ls, &ll, &lsl, &ln, &ld, &local_count)) {
     dyn = 1;
-  } else if (rm == NULL) {
-    return NULL;
+  } else {
+    const jc_debug_method_entry *dm = jv_debug_aot_method(cls, name, desc);
+    if (dm != NULL) {
+      code = dm->code;
+      code_len = dm->code_len;
+      max_locals = dm->max_locals;
+      max_stack = dm->max_stack;
+      access = dm->access;
+      if (dm->lines != NULL && dm->line_count > 0) {
+        int32_t *bci = (int32_t *)GC_MALLOC(sizeof(int32_t) * (size_t)dm->line_count);
+        int32_t *num = (int32_t *)GC_MALLOC(sizeof(int32_t) * (size_t)dm->line_count);
+        for (int32_t i = 0; i < dm->line_count; i++) {
+          bci[i] = dm->lines[i].bci;
+          num[i] = dm->lines[i].line;
+        }
+        line_bci = bci;
+        line_num = num;
+        line_count = dm->line_count;
+      }
+      if (dm->locals != NULL && dm->local_count > 0) {
+        int32_t n = dm->local_count;
+        int32_t *starts = (int32_t *)GC_MALLOC(sizeof(int32_t) * (size_t)n);
+        int32_t *lens = (int32_t *)GC_MALLOC(sizeof(int32_t) * (size_t)n);
+        int32_t *slots = (int32_t *)GC_MALLOC(sizeof(int32_t) * (size_t)n);
+        const char **names = (const char **)GC_MALLOC(sizeof(char *) * (size_t)n);
+        const char **descs = (const char **)GC_MALLOC(sizeof(char *) * (size_t)n);
+        for (int32_t i = 0; i < n; i++) {
+          starts[i] = dm->locals[i].start;
+          lens[i] = dm->locals[i].len;
+          slots[i] = dm->locals[i].slot;
+          names[i] = dm->locals[i].name;
+          descs[i] = dm->locals[i].desc;
+        }
+        ls = starts;
+        ll = lens;
+        lsl = slots;
+        ln = names;
+        ld = descs;
+        local_count = n;
+      }
+    } else if (rm == NULL) {
+      return NULL;
+    }
   }
   m = (JvmtiMethod *)GC_MALLOC(sizeof(JvmtiMethod));
   memset(m, 0, sizeof *m);
@@ -422,6 +496,7 @@ void jc_jvmti_method_entry(jc_class *k, const char *name, const char *desc,
     }
   }
   (void)access;
+  jc_jdwp_method_entry(k, name, desc, locals, max_locals);
   tls_ctx = ctx.prev;
 }
 
@@ -442,6 +517,7 @@ void jc_jvmti_method_exit(jc_class *k, const char *name, const char *desc, int64
       tls_state = prev;
     }
   }
+  jc_jdwp_method_exit(k, name, desc);
 }
 
 void jc_jvmti_before_pc(jc_class *k, const char *name, const char *desc,
@@ -917,7 +993,7 @@ static jvmtiError JNICALL jv_GetSourceFileName(jvmtiEnv *env, jclass klass, char
   if (!st || !klass) return JVMTI_ERROR_INVALID_CLASS;
   if (!name) return JVMTI_ERROR_NULL_POINTER;
   jc_class *k = (jc_class *)(intptr_t)klass;
-  const char *src = jc_dynamic_source_file(k);
+  const char *src = jc_debug_source_file(k);
   if (src == NULL) { *name = NULL; return JVMTI_ERROR_ABSENT_INFORMATION; }
   *name = jv_str_alloc(st, src);
   return JVMTI_ERROR_NONE;

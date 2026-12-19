@@ -1817,7 +1817,15 @@ void jc_jdi_thread_interrupt(int64_t self) {
   JDiBuf rep; JDiRd r; jdi_command(s->vm, 11, 11, &req, &r, &rep);
   jb_free(&req); jb_free(&rep);
 }
-int32_t jc_jdi_thread_isAtBreakpoint(int64_t self) { (void)self; return 0; }
+int32_t jc_jdi_thread_isAtBreakpoint(int64_t self) {
+  JDiState *s = jdi_state(self);
+  if (!s || !s->vm) return 0;
+  JDiBuf req; jb_init(&req); jb_u8(&req, s->id);
+  JDiBuf rep; JDiRd r; int err = jdi_command(s->vm, 11, 12, &req, &r, &rep);
+  int32_t out = (!err && rd_left(&r) > 0) ? rd_u1(&r) : 0;
+  jb_free(&req); jb_free(&rep);
+  return out;
+}
 int32_t jc_jdi_thread_isVirtual(int64_t self) { (void)self; return 0; }
 
 /* ------------------------------------------------------------ frames */
@@ -2234,6 +2242,37 @@ int64_t jc_jdi_stub_obj(int64_t self) { (void)self; return 0; }
 int64_t jc_jdi_stub_str(int64_t self) { (void)self; return jds(""); }
 int64_t jc_jdi_stub_list(int64_t self) { (void)self; return jdlist_new(); }
 void jc_jdi_stub_void(int64_t self) { (void)self; }
+
+static void jdi_unsupported(const char *what) {
+  char msg[160];
+  snprintf(msg, sizeof msg, "%s is not supported by the jc JDI client", what);
+  jdthrow("java/lang/UnsupportedOperationException", msg);
+}
+
+void jc_jdi_thread_stop(int64_t self, int64_t obj) {
+  (void)self; (void)obj; jdi_unsupported("ThreadReference.stop");
+}
+int64_t jc_jdi_thread_ownedMonitors(int64_t self) {
+  (void)self; jdi_unsupported("ThreadReference.ownedMonitors"); return 0;
+}
+int64_t jc_jdi_thread_ownedMonitorsAndFrames(int64_t self) {
+  (void)self; jdi_unsupported("ThreadReference.ownedMonitorsAndFrames"); return 0;
+}
+int64_t jc_jdi_thread_currentContendedMonitor(int64_t self) {
+  (void)self; jdi_unsupported("ThreadReference.currentContendedMonitor"); return 0;
+}
+void jc_jdi_thread_popFrames(int64_t self, int64_t frame) {
+  (void)self; (void)frame; jdi_unsupported("ThreadReference.popFrames");
+}
+void jc_jdi_thread_forceEarlyReturn(int64_t self, int64_t value) {
+  (void)self; (void)value; jdi_unsupported("ThreadReference.forceEarlyReturn");
+}
+int64_t jc_jdi_ref_instances(int64_t self, int64_t max) {
+  (void)self; (void)max; jdi_unsupported("ReferenceType.instances"); return 0;
+}
+int64_t jc_jdi_ref_constantPool(int64_t self) {
+  (void)self; jdi_unsupported("ReferenceType.constantPool"); return 0;
+}
 int32_t jc_jdi_mirror_zero(int64_t self) { (void)self; return 0; }
 int32_t jc_jdi_mirror_one(int64_t self) { (void)self; return 1; }
 int32_t jc_jdi_ref_mod_isAbstract(int64_t self) { return (jc_jdi_ref_modifiers(self) & 0x0400) != 0; }

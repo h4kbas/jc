@@ -1110,11 +1110,18 @@ Runtime classes:
   capabilities/callbacks, class-file load hooks on runtime-defined classes,
   class load/prepare events, breakpoints, method entry/exit events, local
   variables, line tables, loaded-class queries, raw monitors and dynamic-class
-  redefinition/retransformation. The runtime includes a `dt_socket` JDWP server
-  (server/attach, suspend, class prepare, breakpoint, method entry/exit, frame
-  locals, object fields and array values) and a native `com.sun.jdi` client
-  (`Bootstrap.virtualMachineManager`, socket attach/launch/listen connectors,
-  event requests/events, breakpoints, stack frames and values).
+  redefinition/retransformation. AOT methods carry bytecode/line/local metadata
+  and call breakpoint and method entry/exit hooks when the binary is built with
+  `-agentpath` or `-agentlib` (`-agentlib jdwp=...` for a JDWP server); runtime
+  agent arguments still load agents and hook runtime-defined classes. The
+  runtime includes a `dt_socket` JDWP server (server/attach, suspend, class
+  prepare, breakpoint, method entry/exit, frame locals, object fields and array
+  values) and a native `com.sun.jdi` client (`Bootstrap.virtualMachineManager`,
+  socket attach/launch/listen connectors, event requests/events, breakpoints,
+  stack frames and values). JDI operations whose capability is false
+  (`stop`, `popFrames`, `forceEarlyReturn`, `ownedMonitors`,
+  `ownedMonitorsAndFrames`, `currentContendedMonitor`, `instances`,
+  `constantPool`) throw `UnsupportedOperationException`.
   Signed-JAR verification checks manifest/SF digests and PKCS#7
   RSA/ECDSA signer signatures and extracts signer certificates, but does not
   evaluate certificate trust chains, timestamps or revocation. Automatic
