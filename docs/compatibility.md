@@ -1184,6 +1184,11 @@ an error rather than a panic. Random Java programs are generated and diffed
 against HotSpot (`make diff-fuzz`), and repeated builds from different source
 and output paths must produce byte-identical IR and binaries.
 
+The public differential conformance suite lives in
+`testdata/conformance/public-suite.tsv` and runs with `make conformance`;
+`scripts/run-jck.sh` is the license-gated adapter for exported official JCK
+tests. See [docs/conformance.md](conformance.md).
+
 The repository ships tests, CI and reproducible proofs. Use `jc build` for
 closed-world programs inside the surface above; use `jc bundle` for everything
 else. [docs/plan.md](plan.md) describes the work needed to shrink the gap
