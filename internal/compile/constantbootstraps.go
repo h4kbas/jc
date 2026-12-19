@@ -335,6 +335,12 @@ func (w *World) planConstantBootstrap(cf *classfile.Class, idx uint16) (*constan
 // emitStaticIntrinsic emits an intrinsic-backed static field read and returns
 // its stack value.
 func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
+	if strings.HasPrefix(kind, "ffm_layout_") {
+		return l.callRet("i64", "jc_ffm_layout_const", llvm.Arg{Type: "i32", Val: kind[11:]}), nil
+	}
+	if kind == "ffm_null" {
+		return l.callRet("i64", "jc_ffm_null_segment"), nil
+	}
 	if strings.HasPrefix(kind, "lit_") {
 		return kind[4:], nil
 	}
@@ -365,6 +371,12 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 	if strings.HasPrefix(kind, "xml_str_") {
 		return l.callRet("i64", "jc_xml_const_string", llvm.Arg{Type: "i32", Val: kind[8:]}), nil
 	}
+	if strings.HasPrefix(kind, "naming_str_") {
+		return l.callRet("i64", "jc_naming_const_string", llvm.Arg{Type: "i32", Val: kind[11:]}), nil
+	}
+	if strings.HasPrefix(kind, "rmi_str_") {
+		return l.callRet("i64", "jc_rmi_const_string", llvm.Arg{Type: "i32", Val: kind[8:]}), nil
+	}
 	if strings.HasPrefix(kind, "xml_qname_") {
 		return l.callRet("i64", "jc_xml_qname_const", llvm.Arg{Type: "i32", Val: kind[10:]}), nil
 	}
@@ -388,6 +400,12 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 	}
 	if strings.HasPrefix(kind, "ser_const_") {
 		return kind[len("ser_const_"):], nil
+	}
+	if strings.HasPrefix(kind, "awtobj_") {
+		return l.callRet("i64", "jc_awt_static_obj", llvm.Arg{Type: "i32", Val: kind[7:]}), nil
+	}
+	if strings.HasPrefix(kind, "awtstr_") {
+		return l.callRet("i64", "jc_awt_static_str", llvm.Arg{Type: "i32", Val: kind[7:]}), nil
 	}
 	if strings.HasPrefix(kind, "acc_role_") {
 		return l.callRet("i64", "jc_acc_role_of", llvm.Arg{Type: "i32", Val: kind[9:]}), nil
@@ -591,6 +609,19 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 	}
 	if strings.HasPrefix(kind, "ser_status_") {
 		return l.callRet("i64", "jc_ser_filter_status", llvm.Arg{Type: "i32", Val: kind[11:]}), nil
+	}
+	if strings.HasPrefix(kind, "hc_enum_") {
+		parts := strings.Split(kind[len("hc_enum_"):], "_")
+		if len(parts) == 2 {
+			l.w.mustClass("java/net/http/HttpClient$Redirect")
+			l.w.mustClass("java/net/http/HttpClient$Version")
+			return l.callRet("i64", "jc_hc_enum_const", llvm.Arg{Type: "i32", Val: parts[0]},
+				llvm.Arg{Type: "i32", Val: parts[1]}), nil
+		}
+	}
+	if kind == "hc_no_proxy" {
+		l.w.mustClass("jc/NoProxySelector")
+		return l.callRet("i64", "jc_hc_no_proxy_selector"), nil
 	}
 	if strings.HasPrefix(kind, "ssl_enum_") {
 		parts := strings.Split(kind[len("ssl_enum_"):], "_")

@@ -1,5 +1,7 @@
 /* Compatibility surface added from the popular-JAR check report. */
 #include "jc.h"
+#include <stdint.h>
+int64_t jc_hc_enum_const(int32_t group, int32_t idx);
 
 #include <ctype.h>
 #include <errno.h>
@@ -62,6 +64,7 @@ int32_t jc_builtin_enum_constants(jc_class *k, int64_t *out, int32_t max) {
   int64_t (*make)(int32_t) = NULL;
   int32_t count = 0;
   int32_t which_anno = -1;
+  int32_t which_http = 0;
   if (strcmp(name, "java/time/Month") == 0) { make = jc_month_of; count = 12; }
   else if (strcmp(name, "java/time/DayOfWeek") == 0) { make = jc_dow_of; count = 7; }
   else if (strcmp(name, "java/time/temporal/ChronoField") == 0) { make = jc_chronofield_of; count = 30; }
@@ -75,7 +78,9 @@ int32_t jc_builtin_enum_constants(jc_class *k, int64_t *out, int32_t max) {
   else if (strcmp(name, "java/lang/annotation/RetentionPolicy") == 0) { which_anno = 0; count = 3; }
   else if (strcmp(name, "java/lang/annotation/ElementType") == 0) { which_anno = 1; count = 12; }
   else if (strcmp(name, "javax/security/auth/login/AppConfigurationEntry$LoginModuleControlFlag") == 0) { make = jc_security_enum_const; count = 4; }
-  if (make == NULL && which_anno < 0) return 0;
+  else if (strcmp(name, "java/net/http/HttpClient$Redirect") == 0) { which_http = 1; count = 3; }
+  else if (strcmp(name, "java/net/http/HttpClient$Version") == 0) { which_http = 2; count = 2; }
+  if (make == NULL && which_anno < 0 && which_http == 0) return 0;
   int32_t base = 0;
   if (strcmp(name, "java/nio/file/StandardCopyOption") == 0) base = 1;
   else if (strcmp(name, "java/nio/file/StandardOpenOption") == 0) base = 4;
@@ -83,7 +88,8 @@ int32_t jc_builtin_enum_constants(jc_class *k, int64_t *out, int32_t max) {
   else if (strcmp(name, "java/nio/file/attribute/PosixFilePermission") == 0) base = 19;
   for (int32_t i = 0; i < count; i++) {
     if (out != NULL && i < max) {
-      out[i] = which_anno >= 0 ? jc_anno_enum_of(which_anno, i) : make(base + i);
+      out[i] = which_http ? jc_hc_enum_const(which_http - 1, i)
+                          : (which_anno >= 0 ? jc_anno_enum_of(which_anno, i) : make(base + i));
     }
   }
   return count;

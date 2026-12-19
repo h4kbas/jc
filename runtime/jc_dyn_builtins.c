@@ -1365,6 +1365,10 @@ extern void jc_reader_wrap(int64_t, int64_t);
 extern void jc_reader_wrap_size(int64_t, int64_t, int32_t);
 extern void jc_reader_wrap_stream(int64_t, int64_t);
 extern void jc_reader_wrap_stream_charset(int64_t, int64_t, int64_t);
+extern int64_t jc_cleaner_create(void);
+extern int64_t jc_cleaner_create_factory(int64_t);
+extern int64_t jc_cleaner_register(int64_t, int64_t, int64_t);
+extern void jc_cleanable_clean(int64_t);
 extern void jc_ref_clear(int64_t);
 extern int32_t jc_ref_enqueue(int64_t);
 extern int64_t jc_ref_get(int64_t);
@@ -13658,6 +13662,23 @@ static int64_t w2759(JcDynBuiltinCall *c) {
   (void)c;
   return c->args[0];
 }
+static int64_t w2767(JcDynBuiltinCall *c) {
+  (void)c;
+  return (int64_t)(((int64_t (*)(void))jc_cleaner_create)());
+}
+static int64_t w2768(JcDynBuiltinCall *c) {
+  (void)c;
+  return (int64_t)(((int64_t (*)(int64_t))jc_cleaner_create_factory)((int64_t)(c->args[0])));
+}
+static int64_t w2769(JcDynBuiltinCall *c) {
+  (void)c;
+  return (int64_t)(((int64_t (*)(int64_t, int64_t, int64_t))jc_cleaner_register)((int64_t)(c->args[0]), (int64_t)(c->args[1]), (int64_t)(c->args[2])));
+}
+static int64_t w2770(JcDynBuiltinCall *c) {
+  (void)c;
+  ((void (*)(int64_t))jc_cleanable_clean)((int64_t)(c->args[0]));
+  return 0;
+}
 
 static int64_t w2760(JcDynBuiltinCall *c) {
   (void)c;
@@ -15381,6 +15402,10 @@ static const JcDynBuiltinEntry jc_dyn_builtins[] = {
   {"java/lang/module/ResolvedModule", "name", "()Ljava/lang/String;", w1684, w1684},
   {"java/lang/module/ResolvedModule", "reference", "()Ljava/lang/module/ModuleReference;", w1685, w1685},
   {"java/lang/module/ResolvedModule", "toString", "()Ljava/lang/String;", w1686, w1686},
+  {"java/lang/ref/Cleaner", "create", "()Ljava/lang/ref/Cleaner;", w2767, w2767},
+  {"java/lang/ref/Cleaner", "create", "(Ljava/util/concurrent/ThreadFactory;)Ljava/lang/ref/Cleaner;", w2768, w2768},
+  {"java/lang/ref/Cleaner", "register", "(Ljava/lang/Object;Ljava/lang/Runnable;)Ljava/lang/ref/Cleaner$Cleanable;", w2769, w2769},
+  {"java/lang/ref/Cleaner$Cleanable", "clean", "()V", w2770, w2770},
   {"java/lang/ref/PhantomReference", "<init>", "(Ljava/lang/Object;Ljava/lang/ref/ReferenceQueue;)V", w1687, w1687},
   {"java/lang/ref/Reference", "clear", "()V", w1688, w1688},
   {"java/lang/ref/Reference", "enqueue", "()Z", w1689, w1689},

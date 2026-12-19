@@ -643,7 +643,8 @@ enum {
   MH_OP_ITERATED_LOOP,
   MH_OP_TRY_FINALLY,
   MH_OP_VARHANDLE_INVOKER,
-  MH_OP_INFO
+  MH_OP_INFO,
+  MH_OP_FOREIGN_DOWN
 };
 
 static int64_t mh_alloc_object(const char *cls) {
@@ -1759,6 +1760,8 @@ static int64_t mh_invoke_raw(int64_t mh_obj, int64_t *args, int nargs) {
       return jc_varhandle_op(st->target, va[0], va[1], va[2], va[3],
                              st->aux, st->array_desc);
     }
+    case MH_OP_FOREIGN_DOWN:
+      return jc_ffm_downcall_call(st->value, args, nargs);
   }
   mh_throw("java/lang/UnsupportedOperationException", "method handle operation");
   return 0;
@@ -2792,6 +2795,28 @@ int64_t jc_mh_invoker(int64_t type) { return mh_make_invoker(type, 0); }
 /* ----------------------------------------------------------- MethodHandle */
 
 int64_t jc_mh_type(int64_t mh) { return mh_handle_type_obj(mh); }
+
+int64_t jc_mh_new_foreign_downcall(void *fn, const char *desc, int64_t state) {
+  MhSig sig;
+  if (desc == NULL || !mh_parse_sig_desc(desc, &sig))
+    mh_wrong_type("bad foreign function descriptor");
+  int64_t h = mh_new_handle(&sig);
+  MhState *st = mh_handle_state(h);
+  st->op = MH_OP_FOREIGN_DOWN;
+  st->fn = fn;
+  st->value = state;
+  return h;
+}
+
+int64_t jc_mh_invoke_raw_desc(int64_t mh, const char *desc,
+                              const int64_t *args, int32_t nargs) {
+  if (mh == 0) jc_throw_null();
+  if (desc == NULL) mh_wrong_type("missing descriptor");
+  MhSig csig;
+  if (!mh_parse_sig_desc(desc, &csig)) mh_wrong_type("bad descriptor");
+  if (nargs != csig.nparams) mh_wrong_type("wrong argument count");
+  return mh_invoke_with_desc(mh, desc, (int64_t *)args, nargs, 0);
+}
 
 static int64_t mh_make_as_type(int64_t mh, int64_t type, int explicit) {
   if (type == 0) jc_throw_null();
@@ -4438,6 +4463,11 @@ int64_t jc_invoke_object_toString(int64_t o) {
   if (strcmp(n, "java/lang/invoke/MethodHandleInfo") == 0) return jc_mh_info_to_string(o);
   if (strcmp(n, "java/lang/invoke/VarHandle") == 0) return jc_varhandle_to_string(o);
   if (strcmp(n, "java/nio/ByteOrder") == 0) return jc_byteorder_toString(o);
+  if (strncmp(n, "java/lang/foreign/", 18) == 0) {
+    if (strstr(n, "MemorySegment$Scope") != NULL) return jc_ffm_scope_to_string(o);
+    if (strstr(n, "MemorySegment") != NULL) return jc_ffm_seg_to_string(o);
+    if (strstr(n, "Layout") != NULL) return jc_ffm_layout_to_string(o);
+  }
   if (strcmp(n, "java/lang/invoke/CallSite") == 0 ||
       strcmp(n, "java/lang/invoke/ConstantCallSite") == 0 ||
       strcmp(n, "java/lang/invoke/MutableCallSite") == 0 ||

@@ -137,6 +137,13 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 			return nil, err
 		}
 	}
+	if err := w.EmitRmiHandlerBodies(mod); err != nil {
+		if w.collectErrors {
+			w.issues = append(w.issues, CompileIssue{Method: "rmi handler", Error: err.Error()})
+		} else {
+			return nil, err
+		}
+	}
 	if err := w.EmitComparatorBodies(mod); err != nil {
 		if w.collectErrors {
 			w.issues = append(w.issues, CompileIssue{Method: "comparator", Error: err.Error()})
@@ -265,6 +272,10 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_refqueue_peek", "i64", []string{"i64"}},
 		{"jc_refqueue_remove", "i64", []string{"i64"}},
 		{"jc_refqueue_remove_timeout", "i64", []string{"i64", "i64"}},
+		{"jc_cleaner_create", "i64", nil},
+		{"jc_cleaner_create_factory", "i64", []string{"i64"}},
+		{"jc_cleaner_register", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_cleanable_clean", "void", []string{"i64"}},
 		{"jc_alloc", "ptr", []string{"ptr"}},
 		{"jc_newarray", "ptr", []string{"ptr", "i32", "i32"}},
 		{"jc_multianewarray", "ptr", []string{"ptr", "i32", "ptr"}},
@@ -5138,6 +5149,8 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_xml_sref", "i64", []string{"i64", "i64", "i64", "i64", "i64", "i64", "i32"}},
 		{"jc_xml_sint", "i32", []string{"i64", "i64", "i64", "i64", "i64", "i64", "i32"}},
 		{"jc_xml_const_string", "i64", []string{"i32"}},
+		{"jc_naming_const_string", "i64", []string{"i32"}},
+		{"jc_rmi_const_string", "i64", []string{"i32"}},
 		{"jc_xml_qname_const", "i64", []string{"i32"}},
 		// W4 core helper breadth runtime surface
 		{"jc_arrays_equals", "i32", []string{"i64", "i64", "i32"}},
@@ -5772,6 +5785,32 @@ func declareRuntime(m *llvm.Module, target string) {
 	declareCryptoRuntime(m)
 	declareSecurityRuntime(m)
 	declareSSLRuntime(m)
+	// java.net.http runtime functions are declared from the intrinsic table so
+	// their LLVM signatures stay in sync with the Java descriptors.
+	{
+		type hcDecl struct {
+			sym  string
+			ret  string
+			args []string
+		}
+		seenHC := map[string]bool{}
+		var hcDecls []hcDecl
+		for _, in := range intrinsics {
+			if in == nil || in.Sym == "" || seenHC[in.Sym] || !strings.HasPrefix(in.Sym, "jc_hc_") {
+				continue
+			}
+			seenHC[in.Sym] = true
+			hcDecls = append(hcDecls, hcDecl{in.Sym, in.Ret, in.Params})
+		}
+		hcDecls = append(hcDecls,
+			hcDecl{"jc_hc_enum_const", "i64", []string{"i32", "i32"}},
+			hcDecl{"jc_hc_no_proxy_selector", "i64", nil},
+		)
+		sort.Slice(hcDecls, func(i, j int) bool { return hcDecls[i].sym < hcDecls[j].sym })
+		for _, d := range hcDecls {
+			m.Extern(d.sym, d.ret, d.args, false)
+		}
+	}
 	// JDBC runtime functions are declared from the intrinsic table so their
 	// LLVM signatures stay in sync with the Java descriptors.
 	jdbcPrefixes := []string{
@@ -5780,7 +5819,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		"jc_sqlts_", "jc_dpi_", "jc_drivermanager_", "jc_jdbctype_",
 		"jc_rowid_", "jc_clientinfo_", "jc_pseudocolumn_", "jc_eventobject_",
 		"jc_connectionevent_", "jc_statementevent_", "jc_rowsetevent_",
-		"jc_jna_", "jc_swt_", "jc_gl_",
+		"jc_jna_", "jc_swt_", "jc_gl_", "jc_ffm_",
 	}
 	type jdbcDecl struct {
 		sym  string
