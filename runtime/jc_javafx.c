@@ -930,6 +930,13 @@ int32_t jc_fx_font_equals(int64_t a, int64_t b) {
 }
 
 /* -------------------------------------------------------------- node state */
+typedef struct fx_gc {
+  int64_t canvas;
+  int64_t fill, stroke;
+  double line_width, alpha, path_x, path_y;
+  int32_t path_started;
+} fx_gc;
+static fx_gc *fx_gc_of(int64_t o) { return (fx_gc *)state8(o, sizeof(fx_gc)); }
 struct fx_node {
   int32_t magic;
   int32_t visible, managed, disabled, focus_traversable, focused, mouse_transparent;
@@ -1498,8 +1505,8 @@ int64_t jc_fx_node_get_o(int64_t o, int32_t op) {
     case 123:
       if (!n->graphics_context) {
         int64_t gc = new_obj("javafx/scene/canvas/GraphicsContext");
-        fx_node *g = fx_node_of(gc);
-        g->parent = o;
+        fx_gc *g = fx_gc_of(gc);
+        g->canvas = o;
         n->graphics_context = gc;
         if (!n->offscreen && n->w > 0 && n->h > 0) {
           n->offscreen = jc_awt_image_new((int32_t)n->w, (int32_t)n->h, 2);
@@ -1846,13 +1853,6 @@ int64_t jc_fx_sel_prop(int64_t o, int32_t which) {
 }
 
 /* --------------------------------------------------------------- Canvas GC */
-typedef struct fx_gc {
-  int64_t canvas;
-  int64_t fill, stroke;
-  double line_width, alpha, path_x, path_y;
-  int32_t path_started;
-} fx_gc;
-static fx_gc *fx_gc_of(int64_t o) { return (fx_gc *)state8(o, sizeof(fx_gc)); }
 static uint32_t *fx_canvas_pix(fx_node *c, int32_t *w, int32_t *h) {
   if (!c->offscreen) {
     int32_t cw = c->w > 0 ? (int32_t)c->w : 1;

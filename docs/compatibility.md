@@ -401,8 +401,11 @@ Runtime classes:
   `PixelWriter`/`ImageView`, `FXCollections` observable lists/maps/sets,
   animation (`Timeline`/`KeyFrame`/`Duration` stubs), and tiny scene snapshots
   rendered to ARGB image buffers. JavaFX classes are runtime-defined builtins
-  in `internal/compile/javafx.go` / `runtime/jc_javafx.c` just like SWT; no
-  OpenJFX native Glass libraries or real display-server windows are loaded
+  in `internal/compile/javafx.go` / `runtime/jc_javafx.c` just like SWT; this
+  is a portable headless subset and does not load OpenJFX native Glass
+  libraries or open display-server windows. Verification compiles an app with
+  javac against the real OpenJFX 21 `javafx-base`/`javafx-graphics`/
+  `javafx-controls` jars and runs the resulting bytecode on jc
   (`TestJavaFXSceneGraphControlsAndProperties`).
 - `javax.imageio`: `ImageIO` read/write over `File`/`InputStream`/`URL`/
   `ImageInputStream` and `File`/`OutputStream`/`ImageOutputStream` for PNG,

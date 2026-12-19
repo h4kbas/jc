@@ -33,4 +33,17 @@ fetch org/apache/commons/commons-lang3/3.12.0/commons-lang3-3.12.0.jar
 fetch org/jbox2d/jbox2d-library/2.2.1.1/jbox2d-library-2.2.1.1.jar
 fetch org/json/json/20231013/json-20231013.jar
 fetch net/java/dev/jna/jna/5.14.0/jna-5.14.0.jar
+
+# Real OpenJFX API jars for the JavaFX compatibility e2e test. Only the
+# platform jar's classes are used; jc does not load its native libraries.
+case "$(uname -s)-$(uname -m)" in
+  Linux-x86_64|Linux-amd64) jfx_platform=linux ;;
+  Linux-aarch64|Linux-arm64) jfx_platform=linux-aarch64 ;;
+  Darwin-arm64) jfx_platform=mac-aarch64 ;;
+  Darwin-x86_64) jfx_platform=mac ;;
+  *) jfx_platform=linux ;;
+esac
+for mod in base graphics controls; do
+  fetch "org/openjfx/javafx-$mod/21.0.5/javafx-$mod-21.0.5-$jfx_platform.jar"
+done
 echo "jars in $dir"
