@@ -129,6 +129,7 @@ type World struct {
 	// ProxyClass is the generated class implementing every interface in the
 	// world, used by Proxy.newProxyInstance.
 	ProxyClass   *ClassInfo
+	RmiHandler   *ClassInfo
 	ProxyMethods []*proxyMethod
 	ProxyDecls   []proxyMethodDecl
 	ProxyIfaces  []proxyIfaceMethods
@@ -139,6 +140,9 @@ type World struct {
 	Traces bool
 	// Target is the LLVM target triple; empty means host.
 	Target string
+	// TargetRestrictions holds platform restriction tokens from the target
+	// table (for example "no-process-spawn" on iOS).
+	TargetRestrictions []string
 	// subclasses marks every class that has a compiled subclass, used to
 	// devirtualize calls on classes that cannot be extended in this world.
 	subclasses map[string]bool
@@ -724,7 +728,7 @@ func (w *World) Load(main string) error {
 		w.hasServices = true
 	}
 
-	if w.usesUnsafeDefineClass() || w.usesClassLoading() || w.usesDriverManager() || w.usesBeansInstantiate() {
+	if w.usesUnsafeDefineClass() || w.usesClassLoading() || w.usesDriverManager() || w.usesBeansInstantiate() || w.usesNamingRmi() {
 		for _, name := range w.Loader.ClassNames() {
 			_ = w.load(name)
 		}
@@ -763,6 +767,16 @@ func (w *World) Load(main string) error {
 	w.proxyUsed = w.usesProxy()
 	if w.proxyUsed {
 		w.buildProxyClass()
+	}
+	if w.usesNamingRmi() {
+		for _, c := range rmiReq {
+			w.mustClass(c)
+		}
+		for _, c := range jndiReq {
+			w.mustClass(c)
+		}
+		w.buildProxyClass()
+		w.buildRmiHandler()
 	}
 	if w.usesComparator() {
 		w.buildComparatorClass()
@@ -903,6 +917,30 @@ func (w *World) usesProxy() bool {
 				return true
 			}
 			if owner == "com/sun/jna/Native" && (mname == "load" || mname == "loadLibrary") {
+				return true
+			}
+			if owner == "java/rmi/server/RMIClassLoader" && mname == "loadProxyClass" {
+				return true
+			}
+			if strings.HasPrefix(owner, "java/rmi/") || strings.HasPrefix(owner, "javax/rmi/") ||
+				strings.HasPrefix(owner, "javax/naming/") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// usesNamingRmi reports whether any loaded class references JNDI or RMI.
+func (w *World) usesNamingRmi() bool {
+	for _, name := range w.Order {
+		ci := w.Classes[name]
+		if ci.CF == nil {
+			continue
+		}
+		for _, r := range referenced(ci.CF) {
+			if strings.HasPrefix(r, "java/rmi/") || strings.HasPrefix(r, "javax/rmi/") ||
+				strings.HasPrefix(r, "javax/naming/") || strings.HasPrefix(r, "com/sun/jndi/") {
 				return true
 			}
 		}

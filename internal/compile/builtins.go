@@ -47,6 +47,9 @@ func init() {
 		"java/lang/ref/SoftReference":                     {Name: "java/lang/ref/SoftReference", Super: "java/lang/ref/Reference", Size: 16},
 		"java/lang/ref/PhantomReference":                  {Name: "java/lang/ref/PhantomReference", Super: "java/lang/ref/Reference", Size: 16},
 		"java/lang/ref/ReferenceQueue":                    {Name: "java/lang/ref/ReferenceQueue", Super: "java/lang/Object", Size: 16},
+		"java/lang/ref/Cleaner":                           {Name: "java/lang/ref/Cleaner", Super: "java/lang/Object", Size: 16},
+		"java/lang/ref/Cleaner$Cleanable": {Name: "java/lang/ref/Cleaner$Cleanable", Super: "java/lang/Object", IsIface: true, Size: 16,
+			Methods: [][2]string{{"clean", "()V"}}},
 		"java/util/HashMap":                               {Name: "java/util/HashMap", Super: "java/lang/Object", Size: 56},
 		"java/util/IdentityHashMap":                       {Name: "java/util/IdentityHashMap", Super: "java/lang/Object", Size: 56},
 		"java/util/LinkedHashMap":                         {Name: "java/util/LinkedHashMap", Super: "java/lang/Object", Size: 56},
@@ -2806,6 +2809,13 @@ func buildIntrinsics() map[string]*Intrinsic {
 	refm("java/lang/ref/ReferenceQueue", "peek", "()Ljava/lang/ref/Reference;", "jc_refqueue_peek", "i64", "i64")
 	refm("java/lang/ref/ReferenceQueue", "remove", "()Ljava/lang/ref/Reference;", "jc_refqueue_remove", "i64", "i64")
 	refm("java/lang/ref/ReferenceQueue", "remove", "(J)Ljava/lang/ref/Reference;", "jc_refqueue_remove_timeout", "i64", "i64", "i64")
+	add("java/lang/ref/Cleaner", "create", "()Ljava/lang/ref/Cleaner;",
+		&Intrinsic{Sym: "jc_cleaner_create", Ret: "i64", Requires: []string{"java/lang/ref/Cleaner"}})
+	add("java/lang/ref/Cleaner", "create", "(Ljava/util/concurrent/ThreadFactory;)Ljava/lang/ref/Cleaner;",
+		&Intrinsic{Sym: "jc_cleaner_create_factory", Ret: "i64", Params: []string{"i64"}, Requires: []string{"java/lang/ref/Cleaner", "java/util/concurrent/ThreadFactory", "java/lang/Thread", "java/lang/Runnable", "jc/Task"}})
+	refm("java/lang/ref/Cleaner", "register", "(Ljava/lang/Object;Ljava/lang/Runnable;)Ljava/lang/ref/Cleaner$Cleanable;",
+		"jc_cleaner_register", "i64", "i64", "i64", "i64")
+	refm("java/lang/ref/Cleaner$Cleanable", "clean", "()V", "jc_cleanable_clean", "void", "i64")
 
 	// Object monitors
 	add(obj, "wait", "()V", &Intrinsic{Sym: "jc_monitor_wait", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Extra: []string{"i64 -1"}, Requires: []string{"java/lang/IllegalMonitorStateException"}})

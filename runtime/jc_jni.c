@@ -101,6 +101,9 @@ typedef struct jni_local_frame {
 typedef struct jni_state {
   jni_local_frame *frame;
   int64_t pending; /* pending Java exception (raw object) */
+  void **critical_objs; /* GC roots pinned by Get*Critical */
+  int32_t critical_count;
+  int32_t critical_cap;
   struct jni_state *all_next;
 } jni_state;
 
@@ -109,6 +112,7 @@ static JC_THREAD_LOCAL jni_state *tls_jni_state;
 static JC_THREAD_LOCAL int32_t tls_jni_gc_registered;
 #endif
 static JC_THREAD_LOCAL int32_t tls_jni_attached;
+static JC_THREAD_LOCAL int32_t tls_jni_sp_registered;
 static JNIEnv g_jni_env_handle;
 static JavaVM g_java_vm_handle;
 static pthread_mutex_t g_jni_ref_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -126,6 +130,34 @@ static jni_state *jni_state_get(void) {
   pthread_mutex_unlock(&g_jni_ref_lock);
   tls_jni_state = st;
   return st;
+}
+
+static void jni_critical_push(void *raw) {
+  jni_state *st = jni_state_get();
+  if (st == NULL) return;
+  if (st->critical_count == st->critical_cap) {
+    int32_t cap = st->critical_cap ? st->critical_cap * 2 : 8;
+    void **grown = (void **)GC_MALLOC(sizeof(void *) * (size_t)cap);
+    if (grown == NULL) return;
+    if (st->critical_count > 0) {
+      memcpy(grown, st->critical_objs, sizeof(void *) * (size_t)st->critical_count);
+    }
+    st->critical_objs = grown;
+    st->critical_cap = cap;
+  }
+  st->critical_objs[st->critical_count++] = raw;
+}
+
+static void jni_critical_remove(void *raw) {
+  jni_state *st = tls_jni_state;
+  if (st == NULL || st->critical_count <= 0) return;
+  for (int32_t i = st->critical_count - 1; i >= 0; i--) {
+    if (st->critical_objs[i] == raw) {
+      st->critical_objs[i] = st->critical_objs[--st->critical_count];
+      return;
+    }
+  }
+  st->critical_objs[--st->critical_count] = NULL;
 }
 
 static jni_local_frame *jni_frame_new(int32_t cap) {
@@ -854,6 +886,21 @@ void jc_jni_cleanup_temps(void) {
     free(list);
     list = next;
   }
+}
+
+/* Shared with java.lang.foreign default/loader lookup so libraries loaded via
+ * System.load/loadLibrary are visible to FFM symbol resolution. */
+void *jc_jni_lookup_symbol(const char *name) {
+  if (name == NULL) return NULL;
+  void *fn = jc_dl_default_symbol(name);
+  if (fn != NULL) return fn;
+  pthread_mutex_lock(&g_jni_lib_lock);
+  for (jni_library *l = g_jni_libs; l != NULL; l = l->next) {
+    fn = jc_dl_symbol(l->handle, name);
+    if (fn != NULL) break;
+  }
+  pthread_mutex_unlock(&g_jni_lib_lock);
+  return fn;
 }
 
 static char *jni_strdup(const char *s) {
@@ -3203,24 +3250,36 @@ static void JNICALL jni_GetStringUTFRegion(JNIEnv *env, jstring str, jsize start
 static void *JNICALL jni_GetPrimitiveArrayCritical(JNIEnv *env, jarray array, jboolean *isCopy) {
   (void)env;
   if (isCopy != NULL) *isCopy = JNI_FALSE;
-  if (jni_unwrap(array) == NULL) return NULL;
+  void *raw = jni_unwrap(array);
+  if (raw == NULL) return NULL;
+  jni_critical_push(raw);
+  jc_jni_critical_enter();
   return jni_array_data(array);
 }
 
 static void JNICALL jni_ReleasePrimitiveArrayCritical(JNIEnv *env, jarray array, void *carray, jint mode) {
-  (void)env; (void)array; (void)carray; (void)mode;
+  (void)env; (void)carray; (void)mode;
+  void *raw = jni_unwrap(array);
+  jni_critical_remove(raw);
+  jc_jni_critical_leave();
 }
 
 static const jchar *JNICALL jni_GetStringCritical(JNIEnv *env, jstring str, jboolean *isCopy) {
   (void)env;
   if (isCopy != NULL) *isCopy = JNI_FALSE;
-  jc_string *s = (jc_string *)jni_unwrap(str);
-  if (s == NULL) return NULL;
+  void *raw = jni_unwrap(str);
+  if (raw == NULL) return NULL;
+  jc_string *s = (jc_string *)raw;
+  jni_critical_push(raw);
+  jc_jni_critical_enter();
   return (const jchar *)s->chars;
 }
 
 static void JNICALL jni_ReleaseStringCritical(JNIEnv *env, jstring str, const jchar *cstring) {
-  (void)env; (void)str; (void)cstring;
+  (void)env; (void)cstring;
+  void *raw = jni_unwrap(str);
+  jni_critical_remove(raw);
+  jc_jni_critical_leave();
 }
 
 static jweak JNICALL jni_NewWeakGlobalRef(JNIEnv *env, jobject obj) {
@@ -3293,6 +3352,10 @@ static jint JNICALL jni_AttachCurrentThread(JavaVM *vm, void **penv, void *args)
     }
   }
 #endif
+  if (!jc_safepoint_current_registered()) {
+    jc_safepoint_register_current();
+    tls_jni_sp_registered = 1;
+  }
   if (penv != NULL) *penv = (void *)&g_jni_env_handle;
   tls_jni_attached = 1;
   jni_state_get();
@@ -3304,6 +3367,10 @@ static jint JNICALL jni_DetachCurrentThread(JavaVM *vm) {
   tls_jni_attached = 0;
   jni_state *st = tls_jni_state;
   if (st != NULL) {
+    while (st->critical_count > 0) {
+      st->critical_count--;
+      jc_jni_critical_leave();
+    }
     while (st->frame != NULL) {
       jni_local_frame *f = st->frame;
       st->frame = f->prev;
@@ -3319,6 +3386,10 @@ static jint JNICALL jni_DetachCurrentThread(JavaVM *vm) {
     pthread_mutex_unlock(&g_jni_ref_lock);
     tls_jni_state = NULL;
     GC_FREE(st);
+  }
+  if (tls_jni_sp_registered) {
+    tls_jni_sp_registered = 0;
+    jc_safepoint_unregister_current();
   }
 #ifndef JC_NO_GC
   if (tls_jni_gc_registered) {

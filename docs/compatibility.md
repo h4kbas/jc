@@ -231,11 +231,16 @@ Runtime classes:
   `parentOf`, `get/setMaxPriority`, `interrupt`, `uncaughtException`
 - `java.lang.ref`: `WeakReference`, `SoftReference` and `PhantomReference`
   (`get`, `clear`, `isEnqueued`, `enqueue`; phantom `get` is always null),
-  `ReferenceQueue` (`poll`, blocking `remove`, timed `remove`); referents are
-  tracked with Boehm disappearing links (long links for phantoms) and enqueued
-  when cleared. `Object.finalize()` overrides run once on unreachable objects
-  during collection (`System.gc`/`System.runFinalization`); `super.finalize()`
-  is a no-op. Soft references are cleared like weak references.
+  `ReferenceQueue` (`poll`, blocking `remove`, timed `remove`), and
+  `Cleaner`/`Cleaner.Cleanable` (`create`, `register`, `clean`); referents are
+  tracked with Boehm disappearing links (long links for phantoms and cleaners)
+  and enqueued when cleared. Soft references are retained while strongly
+  reachable and cleared only when softly reachable under heap pressure. `Cleaner.create`
+  honors a supplied `ThreadFactory`. `Object.finalize()`
+  overrides run once on unreachable objects during collection and may
+  resurrect the object (`System.gc`/`System.runFinalization`);
+  `super.finalize()` is a no-op. Cleaner actions run once on the daemon cleaner
+  thread or inline through `System.gc`/`runFinalization`/`Cleanable.clean`.
 - `java.lang.String.format` and the `PrintStream`/`PrintWriter` `print`/
   `println`/`printf`/`format` family, backed by the complete
   `java.util.Formatter` engine: general (`b/B h/H s/S c/C n %`), integral
@@ -343,6 +348,22 @@ Runtime classes:
   `AccessibleHyperlink`, the accessibility action/component/text/editable
   text/extended text/table/selection/value/icon/key-binding/streamable
   interfaces and `AccessibleTextSequence`/`AccessibleAttributeSequence`.
+- `java.awt` (W8 start): headless portable peers for `Component`/
+  `Container`/`Panel`/`Canvas`/`Window`/`Frame`/`Dialog`, controls
+  (`Button`, `Label`, `TextField`, `TextArea`, `Checkbox`, `Choice`, `List`,
+  `Scrollbar`, `ScrollPane`), menus and `LayoutManager` implementations;
+  `EventQueue` with a daemon event-dispatch thread, `invokeLater`,
+  `invokeAndWait`, `isDispatchThread`, the `AWTEvent` hierarchy and listener
+  dispatch/posting; `Toolkit`, `GraphicsEnvironment`/`GraphicsDevice`,
+  `Color`, `Point`/`Dimension`/`Rectangle`/`Insets`/`Polygon`, `Shape` and
+  `AffineTransform`; `Graphics`/`Graphics2D` raster primitives over
+  `BufferedImage`; `Font`, `FontMetrics`, `FontRenderContext` and
+  `RenderingHints`; `java.awt.datatransfer` `DataFlavor`/`Transferable`/
+  `Clipboard`/`StringSelection`; and `java.awt.print` `PrinterJob`,
+  `PageFormat`, `Paper`, `Book`, `Printable` and `Pageable` (virtual printing).
+  Heavyweight constructors and `Toolkit.getSystemClipboard()` honour the
+  `java.awt.headless` system property like HotSpot; setting it to `false`
+  enables the portable peers.
 - `java.util.stream`: lazy `Stream`/`IntStream`/`LongStream`/`DoubleStream`
   with `map`/`filter`/`peek`/`flatMap`/`mapMulti`/`distinct`/`sorted`/
   `limit`/`skip`/`takeWhile`/`dropWhile`, `iterate`/`generate`/`concat`/
@@ -872,6 +893,24 @@ Runtime classes:
   `ExceptionCheck`, `ExceptionOccurred`, `ExceptionClear`) across native call
   boundaries, and exported invocation API entry points
   (`JNI_CreateJavaVM`/`JNI_GetCreatedJavaVMs`/`JNI_GetDefaultJavaVMInitArgs`).
+- Foreign Function & Memory API (`java.lang.foreign`, JDK 21 preview/JDK 22+):
+  `Linker`, `SymbolLookup`, `Arena`, `MemorySegment`, `MemorySegment.Scope`,
+  `SegmentAllocator`, `FunctionDescriptor`, `Linker.Option`, `MemoryLayout`,
+  `ValueLayout`/`AddressLayout` value constants (including unaligned
+  variants), `SequenceLayout`/`GroupLayout`/`StructLayout`/`UnionLayout`/
+  `PaddingLayout`, and `MemoryLayout.PathElement` factories/path selection.
+  Segments support native (`Arena`, `ofAddress`, `reinterpret`), heap
+  (`ofArray`, `ofBuffer`) and sentinel (`NULL`) forms with bounds/read-only/
+  closed-scope checks, typed `get`/`set` and indexed access, `asSlice`,
+  `fill`, `copy`/`copyFrom`, `mismatch`, `toArray`, UTF-8 string helpers and
+  `ByteBuffer` bridging. Downcalls go through `jc_abi_call` with scalar,
+  address and aggregate arguments/returns and `firstVariadicArg`; upcalls use
+  executable trampolines on x86_64 SysV hosts to invoke Java `MethodHandle`s.
+  JNI-loaded libraries participate in FFM symbol lookup, heap segment backing
+  arrays are GC roots, and closeable arena allocations/upcall closures are
+  freed on `close`. Upcall stubs on non-x86_64/SysV targets throw
+  `UnsupportedOperationException`; `captureCallState` and layout `varHandle`
+  are not implemented.
 - JNA (`com.sun.jna` subset): `NativeLibrary.getInstance`/`getProcess`/
   `getFunction`/`getGlobalVariableAddress`, `Function` typed invoke methods,
   `Native.load`/`loadLibrary` interface proxies, `Pointer`/`Memory` native
@@ -956,8 +995,6 @@ Runtime classes:
   `javax.lang.model` element/type mirrors are lightweight stubs outside the
   host `javac` processing run, and `DocumentationTool` delegates through the
   javac wrapper rather than running javadoc
-- `java.lang.ref.Cleaner` is absent; soft references are treated like weak
-  references and cleared promptly
 - Virtual threads are backed one-to-one by native threads rather than
   continuation-based carrier multiplexing; `ScopedValue` is not modeled.
   Observable virtual-thread `Thread`/`ThreadLocal`/executor semantics and
@@ -1055,6 +1092,22 @@ a JVM distribution, not a native binary. `TestBundle` builds and runs one.
 A native full JVM-equivalent runtime is out of scope: it would require
 reimplementing the JVM, the JDK class library, JNI and the platform GUI/network
 stacks.
+
+## JNDI and RMI
+
+`javax.naming`/`javax.naming.directory`/`javax.naming.spi` and
+`javax.naming.ldap` are backed by `runtime/jc_naming.c`: contexts,
+environments, name trees (`CompositeName`/`CompoundName`/`LdapName`/`Rdn`),
+references and object factories, attributes, search controls and the built-in
+DNS, LDAP (BER wire client, bind/search/add/delete/modify) and RMI providers.
+
+`java.rmi`/`java.rmi.registry`/`java.rmi.server`/`java.rmi.dgc` are backed by
+`runtime/jc_rmi.c`: `Naming`, `LocateRegistry`/`Registry`, exported
+`UnicastRemoteObject` objects, TCP registry and remote invocation with
+`MarshalledObject`/Java serialization arguments, remote dynamic proxies,
+`ObjID`/`UID`/`VMID`/`Lease`/DGC leases, `RMIClassLoader` and RMI socket
+factories. The native transport is a jc-native framing protocol rather than
+HotSpot JRMP wire interoperability.
 
 ## JCA/JCE crypto
 
