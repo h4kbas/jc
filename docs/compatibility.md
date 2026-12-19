@@ -118,6 +118,7 @@ compiled for the JVM" is not supported; see [Not supported](#not-supported).
 | `internal/e2e/TestModernRelease` | 3 classes | Java 17 | exact stdout | text blocks, switch expressions, records (generated `toString`/`equals`/`hashCode`) |
 | `internal/e2e/TestConstantBootstraps` | 3 classes | Java 21 | exact stdout | `ConstantBootstraps` dynamic constants (`getStaticFinal`, `enumConstant`, `primitiveClass`, `nullConstant`, `explicitCast`, `invoke`) |
 | `internal/e2e/TestBytecodeConformance` | generated classes | Java 1.1–11 | exact stdout / rejection | legacy `jsr`/`ret`, wide locals, reserved opcodes, unusual constant-pool entries, old class versions, malformed bytecode and constant pools; valid cases diffed against HotSpot and invalid cases rejected by both |
+| `internal/e2e/TestPublicConformance` | `testdata/conformance/public-suite.tsv` (49 cases) | Java 8–21 | exact stdout / exit | curated T5 differential suite against HotSpot plus bytecode/fuzz/rejection suites and license-gated JCK adapter; `make conformance` |
 
 Run all of it:
 

@@ -2364,6 +2364,33 @@ $ go test ./internal/e2e -run TestBytecodeConformance -count=1
 ok  	github.com/h4kbas/jc/internal/e2e
 ```
 
+## T5 conformance tier
+
+`make conformance` / `scripts/run-conformance.sh` runs the T5 differential gate
+against HotSpot: the curated 49-case `testdata/conformance/public-suite.tsv`
+manifest (`TestPublicConformance`), generated valid/malformed class files
+(`TestBytecodeConformance`, `TestBytecodeConformanceRejects`), seeded random
+programs (`TestDifferentialFuzz`), and the runner/JCK adapter contract self-test
+(`TestConformanceTierScripts`). Set `JC_CONFORMANCE_FULL=1` to add the full
+`TestCorpus` differential gate. Each run writes `report.md`, `public.txt` and,
+when configured, the JCK log under `build/conformance` (override with `--out`).
+
+The official JCK remains license-gated: `scripts/run-jck.sh` accepts an exported
+`JCK_MANIFEST`, a `JCK_TESTS` source tree (including duplicate basenames across
+packages), or `JCK_HOME/jc-conformance.tsv`, requires
+`JCK_LICENSE_ACCEPTED=1`, runs the same HotSpot differential harness, and exits
+2 when skipped. `TestConformanceTierScripts` verifies the adapter's license
+gate, manifest generation, `JCK_HOME` discovery and failure propagation using a
+fake `go` executable, and the runner selects both bytecode-conformance halves.
+
+```sh
+$ go test ./internal/e2e -run '^TestConformanceTierScripts$' -count=1
+ok  	github.com/h4kbas/jc/internal/e2e
+$ scripts/run-conformance.sh --public-only --out build/conformance
+...
+report: build/conformance/report.md
+```
+
 ## Default and static interface methods (W1)
 
 ```

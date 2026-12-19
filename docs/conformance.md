@@ -22,10 +22,12 @@ scripts/run-conformance.sh
 ```
 
 The runner executes `TestPublicConformance` (the manifest above),
-`TestBytecodeConformance` (generated class files valid on HotSpot and invalid
-files rejected by both), and `TestDifferentialFuzz` (seeded random Java
-programs diffed against HotSpot). Set `JC_CONFORMANCE_FULL=1` to include the
-full `testdata/corpus` gate (`TestCorpus`).
+`TestBytecodeConformance` and `TestBytecodeConformanceRejects` (generated
+class files valid on HotSpot and malformed files rejected by both),
+`TestConformanceTierScripts` (fast runner/JCK adapter contract self-test), and
+`TestDifferentialFuzz` (seeded random Java programs diffed against HotSpot).
+Set `JC_CONFORMANCE_FULL=1` to include the full `testdata/corpus` gate
+(`TestCorpus`).
 
 Environment controls:
 
@@ -84,10 +86,12 @@ scripts/run-jck.sh --out build/conformance/jck
 ```
 
 The adapter runs the same differential harness as the public suite with the
-manifest set to the JCK subset. If license acceptance or a manifest/tests
-source is missing, it exits 2 with a skip message. `scripts/run-conformance.sh`
-records the JCK stage as `SKIPPED` in that case, and as `PASS` or `FAIL` once
-configured. Exit status `0` means every executed test matched HotSpot.
+manifest set to the JCK subset. A `JCK_TESTS` tree may contain same-named files
+in different packages; the generated manifest keys cases by package main class
+and source path. If license acceptance or a manifest/tests source is missing,
+it exits 2 with a skip message. `scripts/run-conformance.sh` records the JCK
+stage as `SKIPPED` in that case, and as `PASS` or `FAIL` once configured. Exit
+status `0` means every executed test matched HotSpot.
 
 The JCK JavaTest report format is not consumed directly; keep the exported
 standalone test list in the manifest so each run is reproducible and audited in
