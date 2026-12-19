@@ -1,5 +1,6 @@
 /* Java2D rendering pipeline and embedded font rasterizer.
  * Included by jc_awt.c after the shared AWT helpers. */
+#include "jc_font.h"
 
 /* 8x13 ASCII glyph cells (32..126), row-major eighth-bits-per-column. */
 static const uint8_t awt_font_glyphs[95][13] = {
@@ -471,7 +472,7 @@ static void j2d_put_dev(awt_graphics *g, int32_t x, int32_t y, uint32_t argb, do
     if (coverage > 0.5) g->pix[y*g->w+x] ^= (uint32_t)color_argb(g->xorColor);
     return;
   }
-  int rule = 4; double compAlpha = 1.0;
+  int rule = 3; double compAlpha = 1.0;
   if (g->composite && strcmp(jc_class_of(g->composite)->name, "java/awt/AlphaComposite") == 0) {
     j2d_ac *ac = (j2d_ac*)state8(g->composite, sizeof(j2d_ac));
     if (ac) { rule = ac->rule; compAlpha = ac->alpha; }
@@ -487,13 +488,13 @@ static void j2d_put_dev(awt_graphics *g, int32_t x, int32_t y, uint32_t argb, do
   switch (rule) {
     case 1: fa=0; fb=0; break;                 /* CLEAR */
     case 2: fa=1; fb=0; break;                 /* SRC */
-    case 3: fa=0; fb=1; break;                 /* DST */
-    case 4: fa=1; fb=1-sa; break;              /* SRC_OVER */
-    case 5: fa=1-da; fb=1; break;              /* DST_OVER */
-    case 6: fa=da; fb=0; break;                /* SRC_IN */
-    case 7: fa=0; fb=sa; break;                /* DST_IN */
-    case 8: fa=1-da; fb=0; break;              /* SRC_OUT */
-    case 9: fa=0; fb=1-sa; break;              /* DST_OUT */
+    case 3: fa=1; fb=1-sa; break;              /* SRC_OVER */
+    case 4: fa=1-da; fb=1; break;              /* DST_OVER */
+    case 5: fa=da; fb=0; break;                /* SRC_IN */
+    case 6: fa=0; fb=sa; break;                /* DST_IN */
+    case 7: fa=1-da; fb=0; break;              /* SRC_OUT */
+    case 8: fa=0; fb=1-sa; break;              /* DST_OUT */
+    case 9: fa=0; fb=1; break;                 /* DST */
     case 10: fa=da; fb=1-sa; break;            /* SRC_ATOP */
     case 11: fa=1-da; fb=sa; break;            /* DST_ATOP */
     case 12: fa=1-da; fb=1-sa; break;          /* XOR */
@@ -520,11 +521,13 @@ static float j2d_arr_f(int64_t arr, int32_t i) {
 }
 static uint32_t j2d_lerp_argb(uint32_t a, uint32_t b, double t) {
   if (t<0) t=0; if (t>1) t=1;
-  uint32_t ar=(a>>16)&255, ag=(a>>8)&255, ab=a&255, aa=(a>>24)&255;
-  uint32_t br=(b>>16)&255, bg=(b>>8)&255, bb=b&255, ba=(b>>24)&255;
-  uint32_t r=(uint32_t)(ar+(br-ar)*t+0.5), g=(uint32_t)(ag+(bg-ag)*t+0.5);
-  uint32_t bl=(uint32_t)(ab+(bb-ab)*t+0.5), al=(uint32_t)(aa+(ba-aa)*t+0.5);
-  return (al<<24)|(r<<16)|(g<<8)|bl;
+  int32_t ar=(a>>16)&255, ag=(a>>8)&255, ab=a&255, aa=(a>>24)&255;
+  int32_t br=(b>>16)&255, bg=(b>>8)&255, bb=b&255, ba=(b>>24)&255;
+  int32_t r=(int32_t)(ar+(br-ar)*t+0.5), g=(int32_t)(ag+(bg-ag)*t+0.5);
+  int32_t bl=(int32_t)(ab+(bb-ab)*t+0.5), al=(int32_t)(aa+(ba-aa)*t+0.5);
+  if (r<0) r=0; if (r>255) r=255; if (g<0) g=0; if (g>255) g=255;
+  if (bl<0) bl=0; if (bl>255) bl=255; if (al<0) al=0; if (al>255) al=255;
+  return ((uint32_t)al<<24)|((uint32_t)r<<16)|((uint32_t)g<<8)|(uint32_t)bl;
 }
 static uint32_t j2d_gradient_color(const float *fr, const uint32_t *cols, int32_t n, double t, int32_t cycle) {
   if (n <= 0) return 0;
@@ -769,6 +772,21 @@ static uint8_t j2d_glyph_pixel(int32_t ch, int style, double gx, double gy) {
   if ((style & 1) && !m) m=j2d_glyph_mask(ch,ix+1,iy);
   return m;
 }
+static double j2d_glyph_alpha_at(const jc_glyph_bitmap *gb, int32_t x, int32_t y) {
+  if (!gb->alpha || x < 0 || y < 0 || x >= gb->width || y >= gb->height) return 0.0;
+  return (double)gb->alpha[(size_t)y * (size_t)gb->width + (size_t)x] / 255.0;
+}
+static double j2d_glyph_sample(const jc_glyph_bitmap *gb, double bx, double by) {
+  double fx = bx - 0.5, fy = by - 0.5;
+  int32_t x0 = (int32_t)floor(fx), y0 = (int32_t)floor(fy);
+  double tx = fx - x0, ty = fy - y0;
+  double a00 = j2d_glyph_alpha_at(gb, x0, y0);
+  double a10 = j2d_glyph_alpha_at(gb, x0 + 1, y0);
+  double a01 = j2d_glyph_alpha_at(gb, x0, y0 + 1);
+  double a11 = j2d_glyph_alpha_at(gb, x0 + 1, y0 + 1);
+  return (a00 * (1.0 - tx) + a10 * tx) * (1.0 - ty) +
+         (a01 * (1.0 - tx) + a11 * tx) * ty;
+}
 static void j2d_draw_glyph_run(awt_graphics *g, int64_t font, double x, double y,
                                const int32_t *chars, int32_t n) {
   if (!g || !g->pix || n<=0) return;
@@ -779,6 +797,9 @@ static void j2d_draw_glyph_run(awt_graphics *g, int64_t font, double x, double y
   if (size<=0) size=12;
   awt_font *ft=font_of(font);
   int32_t style=ft?ft->style:0;
+  const char *family="Dialog";
+  char *family_alloc=NULL;
+  if (ft && ft->name) { family_alloc=U(ft->name); if (family_alloc) family=family_alloc; }
   int aa=j2d_text_aa(g);
   int ns=aa?4:1;
   double pen=x;
@@ -788,29 +809,67 @@ static void j2d_draw_glyph_run(awt_graphics *g, int64_t font, double x, double y
     if (ch=='\n') { pen=x; y+=size+2; continue; }
     if (ch=='\r') continue;
     if (ch!=' ' && ch!='\t' && adv>0) {
-      double gw=fmax(1.0,adv), gh=size;
-      double gx0=pen, gy0=y-size*0.78;
-      double px[4]={gx0,gx0+gw,gx0+gw,gx0}, py[4]={gy0,gy0,gy0+gh,gy0+gh};
-      double dx0=0,dy0=0,dx1=0,dy1=0;
-      for(int i=0;i<4;i++){ double ax,ay; j2d_xf_apply(g->xf,px[i],py[i],&ax,&ay);
-        if(i==0||ax<dx0)dx0=ax; if(i==0||ay<dy0)dy0=ay; if(i==0||ax>dx1)dx1=ax; if(i==0||ay>dy1)dy1=ay; }
-      int ix0=(int)floor(dx0)-1, iy0=(int)floor(dy0)-1;
-      int ix1=(int)ceil(dx1)+1, iy1=(int)ceil(dy1)+1;
-      if(g->hasClip){if(ix0<g->clipX)ix0=g->clipX;if(iy0<g->clipY)iy0=g->clipY;int cx1=g->clipX+g->clipW,cy1=g->clipY+g->clipH;if(ix1>cx1)ix1=cx1;if(iy1>cy1)iy1=cy1;}
-      if(ix0<0)ix0=0;if(iy0<0)iy0=0;if(ix1>g->w)ix1=g->w;if(iy1>g->h)iy1=g->h;
-      for(int pyi=iy0;pyi<iy1;pyi++) for(int pxi=ix0;pxi<ix1;pxi++) {
-        int hits=0; double sux=0,suy=0;
-        for(int sy=0;sy<ns;sy++) for(int sx=0;sx<ns;sx++) {
-          double ddx=pxi+(sx+0.5)/ns, ddy=pyi+(sy+0.5)/ns;
-          double ux,uy; j2d_xf_apply(inv,ddx,ddy,&ux,&uy);
-          if(ux<gx0||uy<gy0||ux>=gx0+gw||uy>=gy0+gh) continue;
-          double srcx=(ux-gx0)/gw*8.0, srcy=(uy-gy0)/gh*13.0;
-          if (j2d_glyph_pixel(ch,style,srcx,srcy)) { hits++; sux+=ux; suy+=uy; }
+      jc_glyph_bitmap gb;
+      memset(&gb,0,sizeof(gb));
+      if (jc_font_rasterize_glyph(family,style,size,ch,&gb)) {
+        if (gb.alpha && gb.width>0 && gb.height>0) {
+          double gx0=pen+gb.left, gy0=y-gb.top;
+          double gw=gb.width, gh=gb.height;
+          double px[4]={gx0,gx0+gw,gx0+gw,gx0}, py[4]={gy0,gy0,gy0+gh,gy0+gh};
+          double dx0=0,dy0=0,dx1=0,dy1=0;
+          for(int i=0;i<4;i++){ double ax,ay; j2d_xf_apply(g->xf,px[i],py[i],&ax,&ay);
+            if(i==0||ax<dx0)dx0=ax; if(i==0||ay<dy0)dy0=ay; if(i==0||ax>dx1)dx1=ax; if(i==0||ay>dy1)dy1=ay; }
+          int ix0=(int)floor(dx0)-1, iy0=(int)floor(dy0)-1;
+          int ix1=(int)ceil(dx1)+1, iy1=(int)ceil(dy1)+1;
+          if(g->hasClip){if(ix0<g->clipX)ix0=g->clipX;if(iy0<g->clipY)iy0=g->clipY;int cx1=g->clipX+g->clipW,cy1=g->clipY+g->clipH;if(ix1>cx1)ix1=cx1;if(iy1>cy1)iy1=cy1;}
+          if(ix0<0)ix0=0;if(iy0<0)iy0=0;if(ix1>g->w)ix1=g->w;if(iy1>g->h)iy1=g->h;
+          for(int pyi=iy0;pyi<iy1;pyi++) for(int pxi=ix0;pxi<ix1;pxi++) {
+            double cov=0, sux=pen, suy=y;
+            if (aa) {
+              double ux,uy; j2d_xf_apply(inv,pxi+0.5,pyi+0.5,&ux,&uy);
+              double bx=ux-gx0, by=uy-gy0;
+              if (bx>=0&&by>=0&&bx<gw&&by<gh) {
+                cov=j2d_glyph_sample(&gb,bx,by);
+                sux=ux; suy=uy;
+              }
+            } else {
+              double ux,uy; j2d_xf_apply(inv,pxi+0.5,pyi+0.5,&ux,&uy);
+              double bx=ux-gx0, by=uy-gy0;
+              if (bx>=0&&by>=0&&bx<gw&&by<gh) {
+                double a=j2d_glyph_alpha_at(&gb,(int32_t)floor(bx),(int32_t)floor(by));
+                if (a>=0.5) { cov=1.0; sux=ux; suy=uy; }
+              }
+            }
+            if (cov<=0) continue;
+            uint32_t col=j2d_paint_at(g,sux,suy);
+            j2d_put_dev(g,pxi,pyi,col,cov);
+          }
         }
-        if (!hits) continue;
-        double cov=(double)hits/(double)(ns*ns);
-        uint32_t col=j2d_paint_at(g,hits?sux/hits:pen,hits?suy/hits:y);
-        j2d_put_dev(g,pxi,pyi,col,cov);
+      } else {
+        double gw=fmax(1.0,adv), gh=size;
+        double gx0=pen, gy0=y-size*0.78;
+        double px[4]={gx0,gx0+gw,gx0+gw,gx0}, py[4]={gy0,gy0,gy0+gh,gy0+gh};
+        double dx0=0,dy0=0,dx1=0,dy1=0;
+        for(int i=0;i<4;i++){ double ax,ay; j2d_xf_apply(g->xf,px[i],py[i],&ax,&ay);
+          if(i==0||ax<dx0)dx0=ax; if(i==0||ay<dy0)dy0=ay; if(i==0||ax>dx1)dx1=ax; if(i==0||ay>dy1)dy1=ay; }
+        int ix0=(int)floor(dx0)-1, iy0=(int)floor(dy0)-1;
+        int ix1=(int)ceil(dx1)+1, iy1=(int)ceil(dy1)+1;
+        if(g->hasClip){if(ix0<g->clipX)ix0=g->clipX;if(iy0<g->clipY)iy0=g->clipY;int cx1=g->clipX+g->clipW,cy1=g->clipY+g->clipH;if(ix1>cx1)ix1=cx1;if(iy1>cy1)iy1=cy1;}
+        if(ix0<0)ix0=0;if(iy0<0)iy0=0;if(ix1>g->w)ix1=g->w;if(iy1>g->h)iy1=g->h;
+        for(int pyi=iy0;pyi<iy1;pyi++) for(int pxi=ix0;pxi<ix1;pxi++) {
+          int hits=0; double sux=0,suy=0;
+          for(int sy=0;sy<ns;sy++) for(int sx=0;sx<ns;sx++) {
+            double ddx=pxi+(sx+0.5)/ns, ddy=pyi+(sy+0.5)/ns;
+            double ux,uy; j2d_xf_apply(inv,ddx,ddy,&ux,&uy);
+            if(ux<gx0||uy<gy0||ux>=gx0+gw||uy>=gy0+gh) continue;
+            double srcx=(ux-gx0)/gw*8.0, srcy=(uy-gy0)/gh*13.0;
+            if (j2d_glyph_pixel(ch,style,srcx,srcy)) { hits++; sux+=ux; suy+=uy; }
+          }
+          if (!hits) continue;
+          double cov=(double)hits/(double)(ns*ns);
+          uint32_t col=j2d_paint_at(g,hits?sux/hits:pen,hits?suy/hits:y);
+          j2d_put_dev(g,pxi,pyi,col,cov);
+        }
       }
     }
     pen+=adv;

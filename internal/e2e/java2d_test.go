@@ -54,6 +54,7 @@ func TestJava2DRenderingAndFonts(t *testing.T) {
 }
 
 const java2dCoverageProgram = `import java.awt.*;
+import java.awt.font.FontRenderContext;
 import java.awt.geom.*;
 import java.awt.image.BufferedImage;
 
@@ -156,7 +157,7 @@ public class Java2DMain {
         for (int y = 0; y < 20; y++) for (int x = 0; x < 64; x++) {
             if ((txt.getRGB(x, y) & 0xffffff) != 0) ink++;
         }
-        Rectangle2D fb = font.getStringBounds("Hi", new FontRenderContext());
+        Rectangle2D fb = font.getStringBounds("Hi", new FontRenderContext(null, false, false));
         System.out.println("text=" + (ink > 0) + ":" + (fb.getWidth() > 0)
             + ":" + (fb.getHeight() > 0) + ":" + font.getNumGlyphs());
 

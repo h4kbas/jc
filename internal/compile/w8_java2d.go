@@ -2,8 +2,8 @@ package compile
 
 import "fmt"
 
-// W8 Java2D rendering pipeline, shapes, paints, transforms and embedded font
-// rasterization. Runtime implementation: runtime/jc_awt.c.
+// W8 Java2D rendering pipeline, shapes, paints, transforms and platform font
+// rasterization. Runtime implementation: runtime/jc_awt.c and runtime/jc_font.c.
 var java2dReq = append(append([]string{}, awtReq...), []string{
 	"java/awt/AlphaComposite",
 	"java/awt/BasicStroke",
@@ -151,13 +151,13 @@ func init() {
 		"java/awt/geom/Arc2D.PIE":                             "lit_2",
 		"java/awt/AlphaComposite.CLEAR":                       "lit_1",
 		"java/awt/AlphaComposite.SRC":                         "lit_2",
-		"java/awt/AlphaComposite.DST":                         "lit_3",
-		"java/awt/AlphaComposite.SRC_OVER":                    "lit_4",
-		"java/awt/AlphaComposite.DST_OVER":                    "lit_5",
-		"java/awt/AlphaComposite.SRC_IN":                      "lit_6",
-		"java/awt/AlphaComposite.DST_IN":                      "lit_7",
-		"java/awt/AlphaComposite.SRC_OUT":                     "lit_8",
-		"java/awt/AlphaComposite.DST_OUT":                     "lit_9",
+		"java/awt/AlphaComposite.SRC_OVER":                    "lit_3",
+		"java/awt/AlphaComposite.DST_OVER":                    "lit_4",
+		"java/awt/AlphaComposite.SRC_IN":                      "lit_5",
+		"java/awt/AlphaComposite.DST_IN":                      "lit_6",
+		"java/awt/AlphaComposite.SRC_OUT":                     "lit_7",
+		"java/awt/AlphaComposite.DST_OUT":                     "lit_8",
+		"java/awt/AlphaComposite.DST":                         "lit_9",
 		"java/awt/AlphaComposite.SRC_ATOP":                    "lit_10",
 		"java/awt/AlphaComposite.DST_ATOP":                    "lit_11",
 		"java/awt/AlphaComposite.XOR":                         "lit_12",
