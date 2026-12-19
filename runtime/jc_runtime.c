@@ -1956,6 +1956,8 @@ void *jc_itab_lookup_opt(jc_class *k, jc_class *iface, const char *name, const c
     jc_reflect_method_info info;
     if (jc_reflect_lookup_method(k, name, desc, 1, 0, &info) && info.fn != NULL)
       return info.fn;
+    void *dfn = jc_dynamic_default_method(k, iface, name, desc);
+    if (dfn != NULL) return dfn;
   }
   return builtin_iface_lookup(k, iface, name, desc);
 }

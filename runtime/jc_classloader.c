@@ -145,6 +145,7 @@ static void loader_state_finalize(void *obj, void *cd) {
   (void)cd;
   jc_loader_state *st = (jc_loader_state *)obj;
   if (st == NULL) return;
+  int64_t loader_obj = st->obj;
   loader_lock();
   meta_registry_remove_owner_locked(st);
   int64_t unloaded = 0;
@@ -158,8 +159,14 @@ static void loader_state_finalize(void *obj, void *cd) {
       if (m->canonical != NULL) {
         m->cls->vtable = NULL;
         m->cls->ifaces = NULL;
+      } else {
+        m->cls->vtable = NULL;
+        m->cls->ifaces = NULL;
+        m->cls->interfaces = NULL;
+        m->cls->init = NULL;
       }
     }
+    jc_dynamic_release_meta(m);
     m->owner = NULL;
     m->statics = NULL;
     m->sign = NULL;
@@ -184,6 +191,7 @@ static void loader_state_finalize(void *obj, void *cd) {
   for (int i = 0; i < JC_LOADER_AUX_COUNT; i++) st->aux[i] = NULL;
   jc_method_area_release(&st->area);
   loader_unlock();
+  jc_dynamic_unregister_loader(loader_obj);
 }
 
 static jc_loader_state *bootstrap_state_unlocked(void) {
