@@ -60,6 +60,8 @@ func (w *World) Check() *CheckResult {
 	sort.Strings(res.JDKDependencies)
 
 	deps := w.scanUnsupportedDependencies()
+	restricted := w.scanRestrictedDependencies(w.TargetRestrictions)
+	deps = append(deps, restricted...)
 	seenDep := map[string]bool{}
 	addDep := func(d Dependency) {
 		key := d.Kind + "|" + d.Name + "|" + d.UsedBy
@@ -120,6 +122,9 @@ func (w *World) Check() *CheckResult {
 		}
 		return a.UsedBy < b.UsedBy
 	})
+	if len(restricted) > 0 {
+		res.Buildable = false
+	}
 	res.Supported = res.Buildable && len(res.UnsupportedDependencies) == 0 && len(res.Issues) == 0
 	return res
 }

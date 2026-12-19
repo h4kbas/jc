@@ -4,6 +4,22 @@
 
 #include <stdint.h>
 
+/* Mobile platform markers and restrictions.  Android defines __ANDROID__;
+   Apple mobile targets define the iPhone deployment macro even though
+   __APPLE__ is shared with macOS. */
+#if defined(__ANDROID__)
+#define JC_PLATFORM_ANDROID 1
+#elif defined(__APPLE__) && defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__)
+#define JC_PLATFORM_IOS 1
+#endif
+
+#if defined(JC_PLATFORM_IOS)
+/* iOS forbids spawning child processes and loading executable code outside
+   the app bundle. */
+#define JC_RESTRICT_PROCESS 1
+#define JC_RESTRICT_DLOPEN 1
+#endif
+
 #if defined(_WIN32)
 /* Windows uses native TLS (the executable always links the runtime
    statically) and SEH unwind tables.  Clang/MinGW accepts C11 _Thread_local
@@ -28,9 +44,11 @@
 #define JC_CDECL
 #endif
 #else
-#if defined(__ELF__)
+#if defined(__ELF__) && !defined(__ANDROID__)
 /* Executables link the runtime statically, so the initial-exec TLS model
-   avoids a dynamic TLS resolver call on every access. */
+   avoids a dynamic TLS resolver call on every access.  Android's Bionic
+   linker restricts initial-exec TLS in dynamically loaded code, so keep the
+   general model there. */
 #define JC_THREAD_LOCAL __thread __attribute__((tls_model("initial-exec")))
 #else
 #define JC_THREAD_LOCAL __thread

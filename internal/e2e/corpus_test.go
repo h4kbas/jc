@@ -158,7 +158,7 @@ func verifyTargetBinary(t *testing.T, path, target string) {
 		return
 	}
 
-	if strings.Contains(target, "apple-macosx") {
+	if strings.Contains(target, "apple-macosx") || strings.Contains(target, "apple-ios") {
 		h := readAt(0, 8)
 		if binary.LittleEndian.Uint32(h[:4]) != 0xfeedfacf {
 			t.Fatalf("%s: not a 64-bit little-endian Mach-O binary for %s", path, target)

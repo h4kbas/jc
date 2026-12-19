@@ -107,6 +107,10 @@ static int64_t task_new_run(void (*run)(int64_t), int64_t arg) {
   return o;
 }
 
+int64_t jc_task_new_run(void (*run)(int64_t), int64_t arg) {
+  return task_new_run(run, arg);
+}
+
 static int64_t task_new_call(int64_t (*call)(int64_t), int64_t arg) {
   int64_t o = task_new_raw();
   jc_cb_task *cb = *(jc_cb_task **)((char *)(intptr_t)o + 8);
