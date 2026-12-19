@@ -47,12 +47,16 @@ struct jc_loader_state {
 typedef struct jc_static_slot {
   void *addr;
   int64_t value;
+  int32_t is_ref;
+  int32_t _pad;
   struct jc_static_slot *next;
 } jc_static_slot;
 
 typedef struct jc_static_init_entry {
   void *addr;
   int64_t value;
+  int32_t is_ref;
+  int32_t _pad;
   struct jc_static_init_entry *next;
 } jc_static_init_entry;
 
@@ -168,6 +172,9 @@ static void loader_state_finalize(void *obj, void *cd) {
     }
     jc_dynamic_release_meta(m);
     m->owner = NULL;
+    for (jc_static_slot *s = (jc_static_slot *)m->statics; s != NULL; s = s->next) {
+      if (s->is_ref && s->value != 0) jc_ref_release(s->value);
+    }
     m->statics = NULL;
     m->sign = NULL;
     m->init_rec = NULL;
@@ -816,12 +823,32 @@ void jc_register_static_init(jc_class *cls, void *addr, int64_t value) {
   for (jc_static_init_entry *e = g_static_inits; e != NULL; e = e->next) {
     if (e->addr == addr) {
       e->value = value;
+      e->is_ref = 0;
       return;
     }
   }
   jc_static_init_entry *e = (jc_static_init_entry *)GC_MALLOC(sizeof(jc_static_init_entry));
   e->addr = addr;
   e->value = value;
+  e->is_ref = 0;
+  e->next = g_static_inits;
+  g_static_inits = e;
+}
+
+void jc_register_static_init_ref(jc_class *cls, void *addr, int64_t value) {
+  (void)cls;
+  if (addr == NULL) return;
+  for (jc_static_init_entry *e = g_static_inits; e != NULL; e = e->next) {
+    if (e->addr == addr) {
+      e->value = value;
+      e->is_ref = 1;
+      return;
+    }
+  }
+  jc_static_init_entry *e = (jc_static_init_entry *)GC_MALLOC(sizeof(jc_static_init_entry));
+  e->addr = addr;
+  e->value = value;
+  e->is_ref = 1;
   e->next = g_static_inits;
   g_static_inits = e;
 }
@@ -833,7 +860,8 @@ static int64_t static_init_for(void *addr) {
   return 0;
 }
 
-static jc_static_slot *static_slot_for(jc_class_meta *meta, void *addr, int32_t create) {
+static jc_static_slot *static_slot_for(jc_class_meta *meta, void *addr, int32_t create,
+                                       int32_t is_ref) {
   if (meta == NULL || addr == NULL) return NULL;
   for (jc_static_slot *s = (jc_static_slot *)meta->statics; s != NULL; s = s->next) {
     if (s->addr == addr) return s;
@@ -841,7 +869,9 @@ static jc_static_slot *static_slot_for(jc_class_meta *meta, void *addr, int32_t 
   if (!create) return NULL;
   jc_static_slot *s = (jc_static_slot *)GC_MALLOC(sizeof(jc_static_slot));
   s->addr = addr;
-  s->value = static_init_for(addr);
+  int64_t init = static_init_for(addr);
+  s->is_ref = is_ref ? 1 : 0;
+  s->value = (is_ref && init != 0) ? jc_ref_compress(init) : init;
   s->next = (jc_static_slot *)meta->statics;
   meta->statics = s;
   return s;
@@ -855,7 +885,7 @@ static int64_t static_get_in_mode(jc_class *cls, void *addr, int32_t ordered) {
     return *(int64_t *)addr;
   }
   loader_lock();
-  jc_static_slot *s = static_slot_for(meta, addr, 1);
+  jc_static_slot *s = static_slot_for(meta, addr, 1, 0);
   int64_t value = 0;
   if (s != NULL) {
     value = ordered ? __atomic_load_n(&s->value, __ATOMIC_SEQ_CST) : s->value;
@@ -873,12 +903,50 @@ static void static_put_in_mode(jc_class *cls, void *addr, int64_t value, int32_t
     return;
   }
   loader_lock();
-  jc_static_slot *s = static_slot_for(meta, addr, 1);
+  jc_static_slot *s = static_slot_for(meta, addr, 1, 0);
   if (s != NULL) {
     if (ordered) __atomic_store_n(&s->value, value, __ATOMIC_SEQ_CST);
     else s->value = value;
   }
   loader_unlock();
+}
+
+static int64_t static_get_in_ref_mode(jc_class *cls, void *addr, int32_t ordered) {
+  if (addr == NULL) return 0;
+  jc_class_meta *meta = cls != NULL ? cls->meta : NULL;
+  if (meta == NULL || meta->canonical == NULL) {
+    return jc_ref_slot_get((const int64_t *)addr, ordered);
+  }
+  loader_lock();
+  jc_static_slot *s = static_slot_for(meta, addr, 1, 1);
+  int64_t value = 0;
+  if (s != NULL) {
+    value = ordered ? __atomic_load_n(&s->value, __ATOMIC_SEQ_CST) : s->value;
+  }
+  loader_unlock();
+  return jc_ref_decompress(value);
+}
+
+static void static_put_in_ref_mode(jc_class *cls, void *addr, int64_t value, int32_t ordered) {
+  if (addr == NULL) return;
+  jc_class_meta *meta = cls != NULL ? cls->meta : NULL;
+  if (meta == NULL || meta->canonical == NULL) {
+    jc_ref_slot_set((int64_t *)addr, value, ordered);
+    return;
+  }
+  loader_lock();
+  jc_static_slot *s = static_slot_for(meta, addr, 1, 1);
+  int64_t old = 0;
+  if (s != NULL) {
+    int64_t ref = jc_ref_compress(value);
+    if (ordered) old = __atomic_exchange_n(&s->value, ref, __ATOMIC_SEQ_CST);
+    else {
+      old = s->value;
+      s->value = ref;
+    }
+  }
+  loader_unlock();
+  jc_ref_release(old);
 }
 
 int64_t jc_static_get_in(jc_class *cls, void *addr) {
@@ -902,10 +970,37 @@ int64_t *jc_static_slot_ptr(jc_class *cls, void *addr) {
   jc_class_meta *meta = cls != NULL ? cls->meta : NULL;
   if (meta == NULL || meta->canonical == NULL) return (int64_t *)addr;
   loader_lock();
-  jc_static_slot *s = static_slot_for(meta, addr, 1);
+  jc_static_slot *s = static_slot_for(meta, addr, 1, 0);
   int64_t *out = s != NULL ? &s->value : (int64_t *)addr;
   loader_unlock();
   return out;
+}
+
+int64_t *jc_static_ref_slot_ptr(jc_class *cls, void *addr) {
+  if (addr == NULL) return NULL;
+  jc_class_meta *meta = cls != NULL ? cls->meta : NULL;
+  if (meta == NULL || meta->canonical == NULL) return (int64_t *)addr;
+  loader_lock();
+  jc_static_slot *s = static_slot_for(meta, addr, 1, 1);
+  int64_t *out = s != NULL ? &s->value : (int64_t *)addr;
+  loader_unlock();
+  return out;
+}
+
+int64_t jc_static_get_in_ref(jc_class *cls, void *addr) {
+  return static_get_in_ref_mode(cls, addr, 0);
+}
+
+void jc_static_put_in_ref(jc_class *cls, void *addr, int64_t value) {
+  static_put_in_ref_mode(cls, addr, value, 0);
+}
+
+int64_t jc_static_get_in_ref_ordered(jc_class *cls, void *addr) {
+  return static_get_in_ref_mode(cls, addr, 1);
+}
+
+void jc_static_put_in_ref_ordered(jc_class *cls, void *addr, int64_t value) {
+  static_put_in_ref_mode(cls, addr, value, 1);
 }
 
 static int32_t name_is_bootstrap(const char *n);
@@ -1076,6 +1171,50 @@ int64_t jc_static_get_ordered(jc_class *canonical, int64_t self, void *addr) {
 void jc_static_put_ordered(jc_class *canonical, int64_t self, void *addr,
                            int64_t value) {
   static_put_mode(canonical, self, addr, value, 1);
+}
+
+static int64_t static_get_ref_mode(jc_class *canonical, int64_t self, void *addr,
+                                   int32_t ordered) {
+  int64_t loader = g_active_loader;
+  if (self != 0) {
+    jc_class *sk = jc_class_of(self);
+    if (sk != NULL) loader = jc_class_effective_loader(sk);
+  }
+  jc_class *resolved = resolve_loaded_under(canonical, loader);
+  if (resolved == canonical) return jc_ref_slot_get((const int64_t *)addr, ordered);
+  return static_get_in_ref_mode(resolved, addr, ordered);
+}
+
+static void static_put_ref_mode(jc_class *canonical, int64_t self, void *addr,
+                                int64_t value, int32_t ordered) {
+  int64_t loader = g_active_loader;
+  if (self != 0) {
+    jc_class *sk = jc_class_of(self);
+    if (sk != NULL) loader = jc_class_effective_loader(sk);
+  }
+  jc_class *resolved = resolve_loaded_under(canonical, loader);
+  if (resolved == canonical) {
+    jc_ref_slot_set((int64_t *)addr, value, ordered);
+    return;
+  }
+  static_put_in_ref_mode(resolved, addr, value, ordered);
+}
+
+int64_t jc_static_get_ref(jc_class *canonical, int64_t self, void *addr) {
+  return static_get_ref_mode(canonical, self, addr, 0);
+}
+
+void jc_static_put_ref(jc_class *canonical, int64_t self, void *addr, int64_t value) {
+  static_put_ref_mode(canonical, self, addr, value, 0);
+}
+
+int64_t jc_static_get_ref_ordered(jc_class *canonical, int64_t self, void *addr) {
+  return static_get_ref_mode(canonical, self, addr, 1);
+}
+
+void jc_static_put_ref_ordered(jc_class *canonical, int64_t self, void *addr,
+                               int64_t value) {
+  static_put_ref_mode(canonical, self, addr, value, 1);
 }
 
 static char *normalize_class_name(const char *s) {

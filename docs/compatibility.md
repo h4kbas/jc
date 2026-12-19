@@ -192,7 +192,9 @@ Runtime classes:
   registered shutdown hooks before terminating
 - `java.lang.Runtime`: `getRuntime`, `exec` (String/String[] with optional
   envp and working directory), `addShutdownHook`/`removeShutdownHook`
-  (duplicate, null and shutdown-in-progress checks), `halt`; hooks also run on
+  (duplicate, null and shutdown-in-progress checks), `halt`,
+  `freeMemory`/`totalMemory`/`maxMemory`, `gc`, `runFinalization` and
+  `availableProcessors`; hooks also run on
   normal main return, `System.exit`, and SIGINT/SIGTERM/SIGHUP termination
   (exit status 128+signal), and a throwing hook does not stop the remaining
   hooks. `File.createTempFile`/`deleteOnExit` and `Files.createTempFile` work
@@ -980,7 +982,12 @@ Runtime classes:
   stack trace, CPU-time/contention flags, bounded stack depth, `LockInfo`/
   `MonitorInfo` metadata), `ClassLoadingMXBean`,
   `GarbageCollectorMXBean`, `OperatingSystemMXBean` and `CompilationMXBean`,
-  registered in the platform MBeanServer. `MemoryMXBean` and
+  registered in the platform MBeanServer. Heap `MemoryUsage` reports the
+  configured initial/maximum limits and live collector totals;
+  `HotSpotDiagnosticMXBean` exposes `MaxHeapSize`, `InitialHeapSize`,
+  `UseCompressedOops` and `UseCompressedClassPointers` as read-only
+  `VMOption`s; the compressed-oops options reflect the selected
+  `JC_REF_STRATEGY` reference representation. `MemoryMXBean` and
   `GarbageCollectorMXBean` also act as notification emitters, using
   `MemoryNotificationInfo` threshold/collection notifications and
   `com.sun.management.GcInfo` collection notifications. Open MBean composite

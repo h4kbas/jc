@@ -2194,6 +2194,7 @@ typedef struct DynFieldCache {
   const char *owner;
   const char *name;
   const char *desc;
+  jc_class *decl;
 } DynFieldCache;
 
 typedef struct DynCallCache {
@@ -2720,6 +2721,7 @@ static void dyn_tier_resolve_field(JcDynProgram *p, JcDynInstr *in) {
   __atomic_store_n(&fc->is_static, is_static, __ATOMIC_RELAXED);
   __atomic_store_n(&fc->offset, off, __ATOMIC_RELAXED);
   __atomic_store_n(&fc->addr, addr, __ATOMIC_RELAXED);
+  __atomic_store_n(&fc->decl, decl != NULL ? decl : fcls, __ATOMIC_RELAXED);
   fc->fd0 = fdesc != NULL && fdesc[0] ? fdesc[0] : fc->desc[0];
   __atomic_store_n(&fc->state, 2, __ATOMIC_RELEASE);
 }
@@ -3246,10 +3248,13 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
             if ((op == 0xb4 || op == 0xb5) && base == 0)
               dyn_throw("java/lang/NullPointerException", "null field access");
             if (is_static) {
+              int is_ref = fd[0] == 'L' || fd[0] == '[';
               if (put) {
-                jc_static_put_in(decl != NULL ? decl : fcls, (void *)(intptr_t)addr, val);
+                if (is_ref) jc_static_put_in_ref(decl != NULL ? decl : fcls, (void *)(intptr_t)addr, val);
+                else jc_static_put_in(decl != NULL ? decl : fcls, (void *)(intptr_t)addr, val);
               } else {
-                val = jc_static_get_in(decl != NULL ? decl : fcls, (void *)(intptr_t)addr);
+                if (is_ref) val = jc_static_get_in_ref(decl != NULL ? decl : fcls, (void *)(intptr_t)addr);
+                else val = jc_static_get_in(decl != NULL ? decl : fcls, (void *)(intptr_t)addr);
                 val = norm_desc(fd[0], val);
                 dyn_push0(stack, &spv, stack_cap, val);
                 if (fd[0] == 'J' || fd[0] == 'D') dyn_push0(stack, &spv, stack_cap, 0);
@@ -3944,10 +3949,14 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
               int32_t is_static = __atomic_load_n(&fc->is_static, __ATOMIC_RELAXED);
               if (is_static) {
                 int64_t addr = __atomic_load_n(&fc->addr, __ATOMIC_RELAXED);
+                jc_class *fcls = __atomic_load_n(&fc->decl, __ATOMIC_RELAXED);
+                int is_ref = fc->fd0 == 'L' || fc->fd0 == '[';
                 if (put) {
-                  *(int64_t *)(intptr_t)addr = val;
+                  if (is_ref) jc_static_put_in_ref(fcls, (void *)(intptr_t)addr, val);
+                  else jc_static_put_in(fcls, (void *)(intptr_t)addr, val);
                 } else {
-                  val = *(int64_t *)(intptr_t)addr;
+                  if (is_ref) val = jc_static_get_in_ref(fcls, (void *)(intptr_t)addr);
+                  else val = jc_static_get_in(fcls, (void *)(intptr_t)addr);
                   val = norm_desc(fc->fd0, val);
                   dyn_push0(stack, &spv, stack_cap, val);
                   if (fc->fd0 == 'J' || fc->fd0 == 'D') dyn_push0(stack, &spv, stack_cap, 0);
