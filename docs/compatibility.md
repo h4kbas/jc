@@ -1184,6 +1184,11 @@ an error rather than a panic. Random Java programs are generated and diffed
 against HotSpot (`make diff-fuzz`), and repeated builds from different source
 and output paths must produce byte-identical IR and binaries.
 
+The public differential conformance suite lives in
+`testdata/conformance/public-suite.tsv` and runs with `make conformance`;
+`scripts/run-jck.sh` is the license-gated adapter for exported official JCK
+tests. See [docs/conformance.md](conformance.md).
+
 The repository ships tests, CI and reproducible proofs. The T3 native ecosystem
 release gate (JNI, JNA, JDBC drivers, headless SWT/OpenGL) is `make tier3`; see
 [docs/proofs.md](proofs.md#t3-native-ecosystem-tier). Use `jc build` for

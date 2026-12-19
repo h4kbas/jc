@@ -578,6 +578,7 @@ make verify        # gofmt check, go vet, full test suite
 make tier3         # T3 native ecosystem gate (JNI, JNA, JDBC, SWT/OpenGL)
 make fuzz          # 30s class-file parser fuzzing
 make diff-fuzz     # seeded random Java programs diffed against HotSpot (N=40 SEED=1)
+make conformance   # public differential suite + optional license-gated JCK adapter
 make bench         # JBox2D benchmark (JVM vs native)
 ```
 
@@ -585,7 +586,11 @@ make bench         # JBox2D benchmark (JVM vs native)
 with `javac`, runs them on the JVM and on the native binary, and compares
 results. `TestDifferentialFuzz` generates seeded random Java programs and diffs
 their stdout and exit code against HotSpot (`JC_DIFF_FUZZ` and
-`JC_DIFF_FUZZ_SEED` override the count and base seed). `TestDeterministicBuild`
+`JC_DIFF_FUZZ_SEED` override the count and base seed). `make conformance` runs
+the curated public differential suite in `testdata/conformance/public-suite.tsv`
+plus bytecode conformance and differential fuzzing, and drives the license-gated
+JCK adapter when a licensed manifest is configured; see
+[docs/conformance.md](docs/conformance.md). `TestDeterministicBuild`
 rebuilds the same program from different source and output paths and requires
 byte-identical LLVM IR and binaries. The bundle test packages a jar and
 runs the bundled runtime. Tests skip when `javac`, `java`, `jlink` or `llc` are
