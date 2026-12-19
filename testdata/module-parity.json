@@ -52,7 +52,7 @@
         "TestModuleParity",
         "TestInstrumentationAgentTransform"
       ],
-      "notes": "Instrumentation API, -javaagent startup agents and runtime dynamic-class transformers; compiled AOT classes are not retransformed."
+      "notes": "Instrumentation API, -javaagent startup agents and runtime dynamic-class transformers; AOT classes support schema-checked redefinition and retransformation."
     },
     {
       "name": "java.logging",

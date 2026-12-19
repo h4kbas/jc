@@ -126,8 +126,6 @@ func lowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module, opts
 		l.storeVal(l.localPtr(slot), fmt.Sprintf("%%a%d", arg+i))
 		slot += mi.Sig.Params[i].Kind.Slots()
 	}
-	// Guard against native stack exhaustion before touching the frame.
-	l.b.CallVoid("@jc_stack_check")
 	// Track the defining loader of the executing class so static field
 	// accesses and class initialisation are scoped to the right class copy.
 	l.enterClass = "@" + classSym(ci.Name)
@@ -137,9 +135,18 @@ func lowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module, opts
 		l.enterSelf = "%a0"
 	}
 	loaderSlot := entry.Alloca("i64", "loader")
-	prevLoader := entry.Call("i64", "@jc_method_enter",
+	if l.w.AotRedefineEnabled() && l.w.HasAOTBytes(ci) {
+		argc := len(mi.Sig.Params)
+		if !mi.Static {
+			argc++
+		}
+		l.emitAotRedefineCheck(argc)
+	}
+	// Guard against native stack exhaustion before touching the frame.
+	l.b.CallVoid("@jc_stack_check")
+	prevLoader := l.b.Call("i64", "@jc_method_enter",
 		llvm.Arg{Type: "ptr", Val: l.enterClass}, llvm.Arg{Type: "i64", Val: l.enterSelf})
-	entry.Store("i64", prevLoader, loaderSlot)
+	l.b.Store("i64", prevLoader, loaderSlot)
 	l.loaderP = loaderSlot
 	// Entry safepoint poll so long-running calls observe collector requests.
 	l.safepointPoll()
@@ -338,6 +345,56 @@ func (l *lowerer) safepointPoll() {
 	slow.CallVoid("@jc_safepoint_poll")
 	slow.Br(contLbl)
 	l.b = l.fn.Block(contLbl)
+}
+
+// emitAotRedefineCheck dispatches to an overlay interpreter when the AOT class
+// method was redefined or retransformed at runtime. Compiled call sites remain
+// unchanged and enter this check at method entry.
+func (l *lowerer) emitAotRedefineCheck(argc int) {
+	if argc < 0 {
+		argc = 0
+	}
+	b := l.b
+	arrArg := "null"
+	if argc > 0 {
+		arr := b.Alloca(fmt.Sprintf("[%d x i64]", argc), "aot_args")
+		for i := 0; i < argc; i++ {
+			ptr := l.fn.Tmp()
+			b.Raw("%s = getelementptr inbounds [%d x i64], ptr %s, i64 0, i64 %d",
+				ptr, argc, arr, i)
+			b.Store("i64", fmt.Sprintf("%%a%d", i), ptr)
+		}
+		arrArg = arr
+	}
+	handled := b.Alloca("i32", "aot_handled")
+	b.Store("i32", "0", handled)
+	active := b.LoadAtomic("i32", "@jc_aot_redef_active", "acquire", "4")
+	need := b.Icmp("ne", "i32", active, "0")
+	base := strings.TrimPrefix(l.fn.Tmp(), "%")
+	lookupLbl := "aot_lookup_" + base
+	retLbl := "aot_ret_" + base
+	bodyLbl := "aot_body_" + base
+	b.CondBr(need, lookupLbl, bodyLbl)
+
+	lookup := l.fn.Block(lookupLbl)
+	res := lookup.Call("i64", "@jc_aot_invoke_redefined",
+		llvm.Arg{Type: "ptr", Val: "@" + classSym(l.ci.Name)},
+		llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", l.w.RawID(l.mi.Name))},
+		llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", l.w.RawID(l.mi.Desc))},
+		llvm.Arg{Type: "ptr", Val: arrArg},
+		llvm.Arg{Type: "i32", Val: fmt.Sprint(argc)},
+		llvm.Arg{Type: "ptr", Val: handled})
+	hv := lookup.Load("i32", handled)
+	ok := lookup.Icmp("ne", "i32", hv, "0")
+	lookup.CondBr(ok, retLbl, bodyLbl)
+
+	retb := l.fn.Block(retLbl)
+	if l.fn.Ret == "void" {
+		retb.RetVoid()
+	} else {
+		retb.Ret("i64", res)
+	}
+	l.b = l.fn.Block(bodyLbl)
 }
 
 func isBootstrapClassName(name string) bool {

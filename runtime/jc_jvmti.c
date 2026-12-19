@@ -428,6 +428,48 @@ static int32_t jv_is_breakpoint(JvmtiMethod *m, jlocation loc) {
   return found;
 }
 
+void jc_jvmti_mark_class_redefined(jc_class *k) {
+  if (k == NULL) return;
+  typedef struct JvmtiBpFix {
+    JvmtiMethod *old;
+    const char *name;
+    const char *desc;
+    jlocation loc;
+  } JvmtiBpFix;
+  JvmtiBpFix *fixes = NULL;
+  int32_t nfix = 0, cap = 0;
+  pthread_mutex_lock(&g_mu);
+  for (JvmtiMethod *m = g_methods; m != NULL; m = m->next) {
+    if (m->cls == k) m->obsolete = 1;
+  }
+  for (JvmtiBreakpoint *b = g_breakpoints; b != NULL; b = b->next) {
+    if (b->method == NULL || b->method->cls != k) continue;
+    if (nfix == cap) {
+      int32_t nc = cap ? cap * 2 : 8;
+      JvmtiBpFix *nf = (JvmtiBpFix *)realloc(fixes, sizeof(JvmtiBpFix) * (size_t)nc);
+      if (nf == NULL) break;
+      fixes = nf;
+      cap = nc;
+    }
+    fixes[nfix].old = b->method;
+    fixes[nfix].name = b->method->name;
+    fixes[nfix].desc = b->method->desc;
+    fixes[nfix].loc = b->loc;
+    nfix++;
+  }
+  pthread_mutex_unlock(&g_mu);
+  for (int32_t i = 0; i < nfix; i++) {
+    JvmtiMethod *nm = jv_method_get(k, fixes[i].name, fixes[i].desc);
+    if (nm == NULL) continue;
+    pthread_mutex_lock(&g_mu);
+    for (JvmtiBreakpoint *b = g_breakpoints; b != NULL; b = b->next) {
+      if (b->method == fixes[i].old && b->loc == fixes[i].loc) b->method = nm;
+    }
+    pthread_mutex_unlock(&g_mu);
+  }
+  free(fixes);
+}
+
 static int32_t jv_event_enabled(JvmtiState *st, int event) {
   if (st == NULL || st->disposed || event < 0 || event >= 129) return 0;
   return st->enabled[event] != 0;
@@ -957,7 +999,10 @@ static jvmtiError JNICALL jv_IsModifiableClass(jvmtiEnv *env, jclass klass, jboo
   (void)env;
   if (!klass || !out) return JVMTI_ERROR_NULL_POINTER;
   jc_class *k = (jc_class *)(intptr_t)klass;
-  *out = (jc_dynamic_is_class(k) && !jc_dynamic_is_hidden(k)) ? JNI_TRUE : JNI_FALSE;
+  int32_t mod = k->kind != JC_KIND_ARRAY && k->kind != JC_KIND_PRIMITIVE &&
+                !jc_dynamic_is_hidden(k) &&
+                (jc_dynamic_is_class(k) || jc_aot_class_has_bytes(k));
+  *out = mod ? JNI_TRUE : JNI_FALSE;
   return JVMTI_ERROR_NONE;
 }
 static jvmtiError JNICALL jv_Allocate(jvmtiEnv *env, jlong size, unsigned char **mem) {
@@ -1264,6 +1309,16 @@ static jvmtiError JNICALL jv_PopFrame(jvmtiEnv *env, jthread t) {
 static jvmtiError JNICALL jv_ForceEarlyReturn(jvmtiEnv *env, jthread t, jobject v) {
   (void)env; (void)t; (void)v; return JVMTI_ERROR_NOT_AVAILABLE;
 }
+static jvmtiError jv_aot_redef_error(int32_t code) {
+  switch (code) {
+    case 0: return JVMTI_ERROR_NONE;
+    case 2: return JVMTI_ERROR_INVALID_CLASS_FORMAT;
+    case 3: return JVMTI_ERROR_INVALID_CLASS;
+    case 4: return JVMTI_ERROR_UNSUPPORTED_REDEFINITION_HIERARCHY_CHANGED;
+    case 5: return JVMTI_ERROR_UNSUPPORTED_REDEFINITION_SCHEMA_CHANGED;
+    default: return JVMTI_ERROR_UNMODIFIABLE_CLASS;
+  }
+}
 static jvmtiError JNICALL jv_RedefineClasses(jvmtiEnv *env, jint count,
                                              const jvmtiClassDefinition *defs) {
   if (!env || !defs) return JVMTI_ERROR_NULL_POINTER;
@@ -1272,19 +1327,23 @@ static jvmtiError JNICALL jv_RedefineClasses(jvmtiEnv *env, jint count,
     jc_class *k = (jc_class *)(intptr_t)defs[i].klass;
     if (k == NULL || defs[i].class_bytes == NULL || defs[i].class_byte_count <= 0)
       return JVMTI_ERROR_INVALID_CLASS;
-    if (!jc_dynamic_is_class(k) || jc_dynamic_is_hidden(k))
+    if ((!jc_dynamic_is_class(k) && !jc_aot_class_has_bytes(k)) ||
+        jc_dynamic_is_hidden(k))
       return JVMTI_ERROR_UNMODIFIABLE_CLASS;
+    if (jc_aot_class_has_bytes(k)) {
+      char msg[512];
+      int32_t v = jc_aot_validate_redefine(k, defs[i].class_bytes,
+                                           defs[i].class_byte_count,
+                                           msg, (int32_t)sizeof msg);
+      if (v != 0) return jv_aot_redef_error(v);
+    }
   }
   for (jint i = 0; i < count; i++) {
     jc_class *k = (jc_class *)(intptr_t)defs[i].klass;
     uint8_t *copy = (uint8_t *)GC_MALLOC((size_t)defs[i].class_byte_count);
     memcpy(copy, defs[i].class_bytes, (size_t)defs[i].class_byte_count);
     jc_dynamic_redefine_class_bytes(k, copy, defs[i].class_byte_count);
-    pthread_mutex_lock(&g_mu);
-    for (JvmtiMethod *m = g_methods; m != NULL; m = m->next) {
-      if (m->cls == k) m->obsolete = 1;
-    }
-    pthread_mutex_unlock(&g_mu);
+    jc_jvmti_mark_class_redefined(k);
   }
   return JVMTI_ERROR_NONE;
 }
@@ -1294,7 +1353,8 @@ static jvmtiError JNICALL jv_RetransformClasses(jvmtiEnv *env, jint count,
   for (jint i = 0; i < count; i++) {
     jc_class *k = (jc_class *)(intptr_t)classes[i];
     if (k == NULL) return JVMTI_ERROR_INVALID_CLASS;
-    if (!jc_dynamic_is_class(k) || jc_dynamic_is_hidden(k))
+    if ((!jc_dynamic_is_class(k) && !jc_aot_class_has_bytes(k)) ||
+        jc_dynamic_is_hidden(k))
       return JVMTI_ERROR_UNMODIFIABLE_CLASS;
     const uint8_t *orig = NULL; int32_t orig_len = 0;
     if (!jc_dynamic_original_bytes(k, &orig, &orig_len) || orig == NULL)
@@ -1303,9 +1363,16 @@ static jvmtiError JNICALL jv_RetransformClasses(jvmtiEnv *env, jint count,
     int64_t loader = jc_class_get_classloader((int64_t)(intptr_t)k);
     uint8_t *out = jc_instrument_transform_raw(loader, k->name, k, 1, orig, orig_len, &out_len);
     if (out != NULL) {
+      if (jc_aot_class_has_bytes(k)) {
+        char msg[512];
+        int32_t v = jc_aot_validate_redefine(k, out, out_len,
+                                             msg, (int32_t)sizeof msg);
+        if (v != 0) return jv_aot_redef_error(v);
+      }
       uint8_t *copy = (uint8_t *)GC_MALLOC((size_t)out_len);
       memcpy(copy, out, (size_t)out_len);
       jc_dynamic_redefine_class_bytes(k, copy, out_len);
+      jc_jvmti_mark_class_redefined(k);
     }
   }
   return JVMTI_ERROR_NONE;

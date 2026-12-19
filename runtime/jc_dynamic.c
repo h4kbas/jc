@@ -142,6 +142,7 @@ typedef struct JcDynClass {
   const char *enclosing_desc;
   int32_t has_enclosing_method;
   int32_t published;
+  int32_t aot_overlay;
   const uint8_t *orig_bytes;
   int32_t orig_len;
   int32_t _orig_pad;
@@ -177,6 +178,10 @@ static int64_t g_lambda_class_seq;
 static int64_t g_hidden_class_seq;
 
 static JcDynClass *g_dyn;
+/* Original AOT class-file bytes emitted for instrumentation support. */
+static const jc_aot_class_bytes *g_aot_classes;
+static int32_t g_aot_class_count;
+int32_t jc_aot_redef_active = 0;
 /* All defined dynamic classes (including per-loader ones) for tier profile
    persistence. Stored as raw addresses in malloc memory so the registry does
    not keep loader-owned metadata alive for GC. */
@@ -325,6 +330,41 @@ static JcDynClass *dyn_info_for(jc_class *k) {
   }
   pthread_mutex_unlock(&g_dyn_mu);
   return found;
+}
+
+void jc_register_aot_class_bytes(const jc_aot_class_bytes *classes, int32_t count) {
+  g_aot_classes = classes;
+  g_aot_class_count = count > 0 ? count : 0;
+}
+
+static const jc_aot_class_bytes *aot_find_class_bytes(jc_class *k) {
+  if (k == NULL || g_aot_classes == NULL) return NULL;
+  jc_class *canon = jc_class_canonical(k);
+  for (int32_t i = 0; i < g_aot_class_count; i++) {
+    const jc_aot_class_bytes *e = &g_aot_classes[i];
+    if (e->cls == k || (canon != NULL && e->cls == canon))
+      return e;
+  }
+  return NULL;
+}
+
+int32_t jc_aot_class_has_bytes(jc_class *k) {
+  if (k == NULL || k->kind == JC_KIND_ARRAY || k->kind == JC_KIND_PRIMITIVE) return 0;
+  const jc_aot_class_bytes *e = aot_find_class_bytes(k);
+  return e != NULL && e->bytes != NULL && e->len > 0;
+}
+
+int32_t jc_aot_original_bytes(jc_class *k, const uint8_t **out, int32_t *len) {
+  if (!jc_aot_class_has_bytes(k)) return 0;
+  const jc_aot_class_bytes *e = aot_find_class_bytes(k);
+  if (out != NULL) *out = e->bytes;
+  if (len != NULL) *len = e->len;
+  return 1;
+}
+
+int32_t jc_aot_is_overlay(jc_class *k) {
+  JcDynClass *info = dyn_info_for(k);
+  return info != NULL && info->aot_overlay != 0;
 }
 
 int32_t jc_dynamic_is_class(jc_class *k) {
@@ -1534,15 +1574,198 @@ jc_class *jc_dynamic_define_from_transformed_bytes(int64_t loader, int64_t name,
 
 int32_t jc_dynamic_original_bytes(jc_class *k, const uint8_t **out, int32_t *len) {
   JcDynClass *info = dyn_info_for(k);
-  if (info == NULL || info->orig_bytes == NULL || info->orig_len <= 0) return 0;
-  if (out != NULL) *out = info->orig_bytes;
-  if (len != NULL) *len = info->orig_len;
+  if (info != NULL && info->orig_bytes != NULL && info->orig_len > 0) {
+    if (out != NULL) *out = info->orig_bytes;
+    if (len != NULL) *len = info->orig_len;
+    return 1;
+  }
+  return jc_aot_original_bytes(k, out, len);
+}
+
+static int32_t aot_parse_quiet(const uint8_t *raw, int32_t len, JcDynClass **out) {
+  if (out != NULL) *out = NULL;
+  jc_frame *f = (jc_frame *)jc_frame_push();
+  if (f == NULL) return 1;
+  jc_frame_arm();
+  if (setjmp(f->env) == 0) {
+    JcDynClass *dc = parse_class_bytes(raw, len);
+    jc_frame_pop();
+    if (out != NULL) *out = dc;
+    return 0;
+  }
+  free(f);
+  jc_take_pending();
   return 1;
 }
 
+static int32_t aot_schema_validate(JcDynClass *nw, JcDynClass *ol,
+                                   jc_class *k, char *msg, int32_t cap) {
+  uint16_t nthis = (uint16_t)nw->cp[0].i32;
+  uint16_t othis = (uint16_t)ol->cp[0].i32;
+  const char *nname = cp_class_name(nw, nthis);
+  const char *oname = cp_class_name(ol, othis);
+  if (k == NULL || k->name == NULL || nname == NULL || oname == NULL ||
+      strcmp(nname, k->name) != 0 || strcmp(oname, k->name) != 0) {
+    if (msg && cap > 0) snprintf(msg, (size_t)cap, "class name changed");
+    return 3;
+  }
+  uint16_t nsup = (uint16_t)(nw->cp[0].i64 >> 16);
+  uint16_t osup = (uint16_t)(ol->cp[0].i64 >> 16);
+  if ((nsup == 0) != (osup == 0) ||
+      (nsup != 0 && strcmp(cp_class_name(nw, nsup), cp_class_name(ol, osup)) != 0)) {
+    if (msg && cap > 0) snprintf(msg, (size_t)cap, "superclass changed for %s", k->name);
+    return 4;
+  }
+  uint16_t nif = (uint16_t)(nw->cp[0].i64 & 0xFFFF);
+  uint16_t oif = (uint16_t)(ol->cp[0].i64 & 0xFFFF);
+  if (nif != oif) {
+    if (msg && cap > 0) snprintf(msg, (size_t)cap, "interfaces changed for %s", k->name);
+    return 4;
+  }
+  uint16_t *ni = (uint16_t *)(intptr_t)nw->cp[0].cache;
+  uint16_t *oi = (uint16_t *)(intptr_t)ol->cp[0].cache;
+  for (uint16_t i = 0; i < nif; i++) {
+    if (strcmp(cp_class_name(nw, ni[i]), cp_class_name(ol, oi[i])) != 0) {
+      if (msg && cap > 0) snprintf(msg, (size_t)cap, "interfaces changed for %s", k->name);
+      return 4;
+    }
+  }
+  if ((uint16_t)nw->cp[0].b != (uint16_t)ol->cp[0].b) {
+    if (msg && cap > 0) snprintf(msg, (size_t)cap, "class modifiers changed for %s", k->name);
+    return 5;
+  }
+  if (nw->field_count != ol->field_count) {
+    if (msg && cap > 0) snprintf(msg, (size_t)cap, "field schema changed for %s", k->name);
+    return 5;
+  }
+  for (int32_t i = 0; i < nw->field_count; i++) {
+    JcDynField *nf = &nw->fields[i];
+    JcDynField *match = NULL;
+    for (int32_t j = 0; j < ol->field_count; j++) {
+      JcDynField *of = &ol->fields[j];
+      if (strcmp(nf->name, of->name) == 0 && strcmp(nf->desc, of->desc) == 0) {
+        match = of;
+        break;
+      }
+    }
+    if (match == NULL || nf->access != match->access) {
+      if (msg && cap > 0) snprintf(msg, (size_t)cap, "field schema changed for %s", k->name);
+      return 5;
+    }
+  }
+  if (nw->method_count != ol->method_count) {
+    if (msg && cap > 0) snprintf(msg, (size_t)cap, "method schema changed for %s", k->name);
+    return 5;
+  }
+  for (int32_t i = 0; i < nw->method_count; i++) {
+    JcDynMethod *nm = &nw->methods[i];
+    JcDynMethod *match = NULL;
+    for (int32_t j = 0; j < ol->method_count; j++) {
+      JcDynMethod *om = &ol->methods[j];
+      if (strcmp(nm->name, om->name) == 0 && strcmp(nm->desc, om->desc) == 0) {
+        match = om;
+        break;
+      }
+    }
+    if (match == NULL || nm->access != match->access) {
+      if (msg && cap > 0) snprintf(msg, (size_t)cap, "method schema changed for %s", k->name);
+      return 5;
+    }
+  }
+  return 0;
+}
+
+static int32_t aot_validate_inner(jc_class *k, const uint8_t *raw, int32_t len,
+                                  char *msg, int32_t msgcap) {
+  const uint8_t *orig = NULL;
+  int32_t orig_len = 0;
+  if (!jc_aot_original_bytes(k, &orig, &orig_len) || orig == NULL) {
+    if (msg && msgcap > 0) snprintf(msg, (size_t)msgcap, "no original bytes for %s",
+                                    k && k->name ? k->name : "?");
+    return 1;
+  }
+  if (raw == NULL || len <= 0) {
+    if (msg && msgcap > 0) snprintf(msg, (size_t)msgcap, "Empty class file");
+    return 2;
+  }
+  JcDynClass *nw = NULL, *ol = NULL;
+  if (aot_parse_quiet(raw, len, &nw) != 0 || nw == NULL) {
+    if (msg && msgcap > 0) snprintf(msg, (size_t)msgcap, "malformed class file");
+    return 2;
+  }
+  if (aot_parse_quiet(orig, orig_len, &ol) != 0 || ol == NULL) {
+    if (msg && msgcap > 0) snprintf(msg, (size_t)msgcap, "malformed original class file");
+    return 1;
+  }
+  return aot_schema_validate(nw, ol, k, msg, msgcap);
+}
+
+int32_t jc_aot_validate_redefine(jc_class *k, const uint8_t *raw, int32_t len,
+                                 char *msg, int32_t msgcap) {
+  if (msg && msgcap > 0) msg[0] = 0;
+  if (k == NULL || !jc_aot_class_has_bytes(k)) {
+    if (msg && msgcap > 0) snprintf(msg, (size_t)msgcap, "class is not AOT modifiable");
+    return 1;
+  }
+  jc_frame *f = (jc_frame *)jc_frame_push();
+  if (f == NULL) return 2;
+  jc_frame_arm();
+  if (setjmp(f->env) == 0) {
+    int32_t r = aot_validate_inner(k, raw, len, msg, msgcap);
+    jc_frame_pop();
+    return r;
+  }
+  free(f);
+  jc_take_pending();
+  if (msg && msgcap > 0) snprintf(msg, (size_t)msgcap, "malformed class file");
+  return 2;
+}
+
+static void aot_install_overlay(jc_class *k, const uint8_t *raw, int32_t len) {
+  const uint8_t *orig = NULL;
+  int32_t orig_len = 0;
+  jc_aot_original_bytes(k, &orig, &orig_len);
+  JcDynClass *dc = parse_class_bytes(raw, len);
+  dc->cls = k;
+  dc->loader = jc_class_get_classloader((int64_t)(intptr_t)k);
+  dc->orig_bytes = orig;
+  dc->orig_len = orig_len;
+  dc->published = 1;
+  dc->aot_overlay = 1;
+  for (int32_t i = 0; i < dc->method_count; i++) {
+    dc->methods[i].cls = k;
+    dc->methods[i].owner_info = dc;
+  }
+  jc_class_meta *meta = jc_class_meta_for(k, 1);
+  if (meta != NULL) meta->dyn_info = dc;
+  __atomic_store_n(&jc_aot_redef_active, 1, __ATOMIC_RELEASE);
+}
+
 void jc_dynamic_redefine_class_bytes(jc_class *k, const uint8_t *raw, int32_t len) {
-  if (k == NULL || raw == NULL || len <= 0) return;
+  if (k == NULL) {
+    dyn_throw("java/lang/NullPointerException", "class is null");
+    return;
+  }
+  if (raw == NULL || len <= 0) {
+    dyn_throw("java/lang/ClassFormatError", "Empty class file");
+    return;
+  }
   JcDynClass *info = dyn_info_for(k);
+  if (jc_aot_class_has_bytes(k) && (info == NULL || info->aot_overlay)) {
+    char msg[512];
+    int32_t v = jc_aot_validate_redefine(k, raw, len, msg, (int32_t)sizeof msg);
+    if (v == 2 || v == 3) {
+      dyn_throw("java/lang/ClassFormatError", msg[0] ? msg : "malformed class file");
+      return;
+    }
+    if (v != 0) {
+      dyn_throw("java/lang/instrument/UnmodifiableClassException",
+                msg[0] ? msg : "unsupported class redefinition");
+      return;
+    }
+    aot_install_overlay(k, raw, len);
+    return;
+  }
   if (info == NULL) {
     dyn_throw("java/lang/instrument/UnmodifiableClassException", "not a dynamic class");
     return;
@@ -4881,4 +5104,22 @@ void jc_dynamic_unregister_loader(int64_t loader) {
     pp = &d->next;
   }
   pthread_mutex_unlock(&g_dyn_mu);
+}
+
+
+int32_t jc_aot_invoke_redefined(jc_class *cls, const char *name, const char *desc,
+                                const int64_t *args, int32_t argc, int32_t *handled) {
+  if (handled != NULL) *handled = 0;
+  if (cls == NULL || name == NULL || desc == NULL) return 0;
+  JcDynClass *info = dyn_info_for(cls);
+  if (info == NULL || !info->aot_overlay) return 0;
+  for (int32_t i = 0; i < info->method_count; i++) {
+    JcDynMethod *m = &info->methods[i];
+    if (m->name == NULL || m->desc == NULL) continue;
+    if (strcmp(m->name, name) != 0 || strcmp(m->desc, desc) != 0) continue;
+    if (m->code == NULL || (m->access & (0x0100 | 0x0400)) != 0) return 0;
+    if (handled != NULL) *handled = 1;
+    return dyn_exec_method(m, args, argc);
+  }
+  return 0;
 }
