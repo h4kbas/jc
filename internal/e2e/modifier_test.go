@@ -27,7 +27,7 @@ public class ModifierProbe {
   interface I {}
   public static final class C {
     private static transient volatile int g;
-    protected final synchronized native strictfp void m();
+    protected final synchronized native void m();
   }
 
   public static void main(String[] args) throws Exception {
