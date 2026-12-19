@@ -524,6 +524,22 @@ func (w *ClassWriter) Bytes() []byte {
 		methodBodies[i] = writeAttrList(w, methodAttrs)
 	}
 
+	// Build class attributes before serialising the constant pool because
+	// BootstrapMethods may add a new Utf8 entry for its attribute name.
+	attrs := append([]writerAttr(nil), w.attrs...)
+	if len(w.bsms) > 0 {
+		var bm []byte
+		bm = append(bm, u2b(uint16(len(w.bsms)))...)
+		for _, bsm := range w.bsms {
+			bm = append(bm, u2b(bsm.MethodHandle)...)
+			bm = append(bm, u2b(uint16(len(bsm.Args)))...)
+			for _, a := range bsm.Args {
+				bm = append(bm, u2b(a)...)
+			}
+		}
+		attrs = append(attrs, writerAttr{name: w.Utf8("BootstrapMethods"), data: bm})
+	}
+
 	// Fields may need ConstantValue CP indices, already added by AddField.
 	var out []byte
 	out = append(out, 0xCA, 0xFE, 0xBA, 0xBE)
@@ -554,19 +570,6 @@ func (w *ClassWriter) Bytes() []byte {
 		out = append(out, u2b(m.name)...)
 		out = append(out, u2b(m.desc)...)
 		out = append(out, methodBodies[i]...)
-	}
-	attrs := append([]writerAttr(nil), w.attrs...)
-	if len(w.bsms) > 0 {
-		var bm []byte
-		bm = append(bm, u2b(uint16(len(w.bsms)))...)
-		for _, bsm := range w.bsms {
-			bm = append(bm, u2b(bsm.MethodHandle)...)
-			bm = append(bm, u2b(uint16(len(bsm.Args)))...)
-			for _, a := range bsm.Args {
-				bm = append(bm, u2b(a)...)
-			}
-		}
-		attrs = append(attrs, writerAttr{name: w.Utf8("BootstrapMethods"), data: bm})
 	}
 	out = append(out, writeAttrList(w, attrs)...)
 	return out

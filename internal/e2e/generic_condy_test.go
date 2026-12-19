@@ -18,13 +18,13 @@ func writeGenericCondyClass(t *testing.T) []byte {
 	bsmDesc := "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;II)I"
 	bsmCode := classfile.NewCode(3, 5)
 	bsmCode.U2(0xb2, hitsField) // getstatic hits
-	bsmCode.U1(0x04, 1)         // iconst_1
+	bsmCode.Op(0x04)            // iconst_1
 	bsmCode.Op(0x60)            // iadd
 	bsmCode.Op(0x59)            // dup
 	bsmCode.U2(0xb3, hitsField) // putstatic hits
 	bsmCode.U1(0x10, 10)        // bipush 10
 	bsmCode.Op(0x68)            // imul
-	bsmCode.Op(0x1b)            // iload_3
+	bsmCode.Op(0x1d)            // iload_3
 	bsmCode.U1(0x15, 4)         // iload 4
 	bsmCode.Op(0x60)            // iadd
 	bsmCode.Op(0x60)            // iadd
@@ -108,7 +108,7 @@ func writeVarargsCondyClass(t *testing.T) []byte {
 	bsmCode.U2(0xb6, sbAppendInt) // append(int)
 	bsmCode.U2(0xb6, sbToString)  // toString
 	bsmCode.Op(0xb0)              // areturn
-	w.AddMethod(classfile.AccPublic|classfile.AccStatic, "bsm", bsmDesc, bsmCode)
+	w.AddMethod(classfile.AccPublic|classfile.AccStatic|classfile.AccVarargs, "bsm", bsmDesc, bsmCode)
 
 	bsmHandle := w.MethodHandle(6, w.Methodref("CondyVarargs", "bsm", bsmDesc))
 	bsmIdx := w.BootstrapMethod(bsmHandle, w.String("a"), w.Integer(7), w.Class("java/lang/String"))
@@ -166,11 +166,11 @@ func writeRuntimeCondyClass(t *testing.T) []byte {
 	bsmDesc := "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;I)I"
 	bsmCode := classfile.NewCode(2, 4)
 	bsmCode.U2(0xb2, hitsField) // getstatic hits
-	bsmCode.U1(0x04, 1)         // iconst_1
+	bsmCode.Op(0x04)            // iconst_1
 	bsmCode.Op(0x60)            // iadd
 	bsmCode.Op(0x59)            // dup
 	bsmCode.U2(0xb3, hitsField) // putstatic hits
-	bsmCode.Op(0x1b)            // iload_3
+	bsmCode.Op(0x1d)            // iload_3
 	bsmCode.Op(0x60)            // iadd
 	bsmCode.Op(0xac)            // ireturn
 	w.AddMethod(classfile.AccPublic|classfile.AccStatic, "bsm", bsmDesc, bsmCode)

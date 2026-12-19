@@ -29,12 +29,12 @@ public class Main {
     }
     MethodHandles.Lookup h2 = lk.defineHiddenClass(b, true);
     System.out.println("distinct=" + (h2.lookupClass() != c1));
-    MethodHandles.Lookup hn = lk.defineHiddenClass(b, true, ClassOption.NESTMATE);
+    MethodHandles.Lookup hn = lk.defineHiddenClass(b, true, MethodHandles.Lookup.ClassOption.NESTMATE);
     Class<?> cn = hn.lookupClass();
     System.out.println("nest=" + (cn.getNestHost() == Main.class) + ","
         + cn.isNestmateOf(Main.class) + "," + (cn.getNestHost() == Main.class.getNestHost()));
-    System.out.println("opts=" + (ClassOption.valueOf("NESTMATE") == ClassOption.NESTMATE)
-        + "," + ClassOption.values().length);
+    System.out.println("opts=" + (MethodHandles.Lookup.ClassOption.valueOf("NESTMATE") == MethodHandles.Lookup.ClassOption.NESTMATE)
+        + "," + MethodHandles.Lookup.ClassOption.values().length);
     List data = new ArrayList();
     data.add("alpha");
     data.add(Integer.valueOf(42));
