@@ -122,6 +122,10 @@ public class Main {
     Field f = c.getDeclaredField("value");
     return f.getInt(null);
   }
+  static String readLabel(Class<?> c) throws Exception {
+    Field f = c.getDeclaredField("label");
+    return (String) f.get(null);
+  }
   static void gc() {
     for (int i = 0; i < 12; i++) {
       System.gc();
@@ -155,6 +159,13 @@ public class Main {
     gc();
     System.out.println("unsafeAfterGC=" + readInt(c1));
 
+    Field lf = c1.getDeclaredField("label");
+    long loff = u.staticFieldOffset(lf);
+    Object lbase = u.staticFieldBase(lf);
+    System.out.println("unsafeObj=" + u.getObject(lbase, loff));
+    u.putObject(lbase, loff, "unsafeLabel");
+    System.out.println("unsafeObjSet=" + u.getObject(lbase, loff) + "," + readLabel(c1) + "," + readLabel(c2));
+
     System.out.println("jniRead=" + getStaticInt(c1, "value"));
     setStaticInt(c1, "value", 34);
     System.out.println("jniSet=" + readInt(c1) + "," + readInt(c2));
@@ -167,6 +178,11 @@ public class Main {
     System.out.println("vhVol=" + vh.getVolatile() + "," + vh.getAcquire() + "," + vh.getOpaque());
     vh.setRelease(47);
     System.out.println("vhRel=" + vh.getAcquire() + "," + readInt(c1));
+
+    VarHandle lvh = MethodHandles.lookup().findStaticVarHandle(c1, "label", String.class);
+    System.out.println("vhObjRead=" + lvh.get());
+    lvh.set("vhLabel");
+    System.out.println("vhObjSet=" + lvh.get() + "," + readLabel(c1) + "," + readLabel(c2));
 
     registerPing(c1);
     registerPing(c2);

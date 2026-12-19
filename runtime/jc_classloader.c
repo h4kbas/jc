@@ -979,7 +979,6 @@ int64_t jc_static_get_in_ref_ordered(jc_class *cls, void *addr) {
 void jc_static_put_in_ref_ordered(jc_class *cls, void *addr, int64_t value) {
   static_put_in_ref_mode(cls, addr, value, 1);
 }
-}
 
 static int32_t name_is_bootstrap(const char *n);
 

@@ -345,3 +345,42 @@ void jc_ref_slot_set(int64_t *slot, int64_t obj, int32_t ordered) {
       : __atomic_exchange_n(slot, ref, __ATOMIC_RELAXED);
   jc_ref_release(old);
 }
+
+int64_t jc_ref_slot_exchange(int64_t *slot, int64_t obj) {
+  if (slot == NULL) return 0;
+  if (!jc_ref_is_compressed())
+    return __atomic_exchange_n(slot, obj, __ATOMIC_SEQ_CST);
+  int64_t ref = jc_ref_compress(obj);
+  int64_t old = __atomic_exchange_n(slot, ref, __ATOMIC_SEQ_CST);
+  int64_t old_obj = jc_ref_decompress(old);
+  jc_ref_release(old);
+  return old_obj;
+}
+
+int32_t jc_ref_slot_cas(int64_t *slot, int64_t expect, int64_t update, int64_t *old) {
+  if (slot == NULL) return 0;
+  if (!jc_ref_is_compressed()) {
+    int64_t e = expect;
+    int32_t ok = __atomic_compare_exchange_n(slot, &e, update, 0,
+                                             __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    if (old != NULL) *old = e;
+    return ok;
+  }
+  for (;;) {
+    int64_t raw = __atomic_load_n(slot, __ATOMIC_SEQ_CST);
+    int64_t cur = jc_ref_decompress(raw);
+    if (cur != expect) {
+      if (old != NULL) *old = cur;
+      return 0;
+    }
+    int64_t ref = jc_ref_compress(update);
+    int64_t expected = raw;
+    if (__atomic_compare_exchange_n(slot, &expected, ref, 0,
+                                    __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+      if (old != NULL) *old = cur;
+      jc_ref_release(raw);
+      return 1;
+    }
+    jc_ref_release(ref);
+  }
+}

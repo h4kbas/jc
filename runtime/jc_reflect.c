@@ -2281,7 +2281,7 @@ int32_t jc_reflect_enum_constants(jc_class *k, int64_t *out, int32_t max) {
     const jc_reflect_field *rf = &rc->fields[i];
     if ((rf->access & 0x0008) == 0) continue;
     if (strncmp(rf->desc, desc, (size_t)n + 1) != 0) continue;
-    int64_t v = *(int64_t *)(intptr_t)rf->addr;
+    int64_t v = rf->addr == 0 ? 0 : jc_static_get_in_ref(k, (void *)(intptr_t)rf->addr);
     if (v == 0) continue;
     if (out != NULL && count < max) out[count] = v;
     count++;
@@ -2555,7 +2555,12 @@ int32_t jc_reflect_static_field_value(jc_class *cls, const char *name,
     if (rf->addr == 0) continue;
     if (strcmp(rf->name, name) != 0) continue;
     if (desc != NULL && strcmp(rf->desc, desc) != 0) continue;
-    if (out != NULL) *out = *(int64_t *)(intptr_t)rf->addr;
+    if (out != NULL) {
+      if (rf->desc != NULL && (rf->desc[0] == 'L' || rf->desc[0] == '['))
+        *out = jc_static_get_in_ref(cls, (void *)(intptr_t)rf->addr);
+      else
+        *out = *(int64_t *)(intptr_t)rf->addr;
+    }
     return 1;
   }
   return 0;

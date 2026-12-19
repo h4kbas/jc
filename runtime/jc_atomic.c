@@ -1892,6 +1892,7 @@ int64_t jc_varhandle_op(int64_t o, int64_t a0, int64_t a1, int64_t a2,
   int64_t vals[2] = {0, 0};
   char *ptr = NULL;
   int32_t view_idx = 0;
+  int32_t static_ref = h->kind == VH_KIND_STATIC && h->type == VH_OBJ;
 
   if (h->kind == VH_KIND_FIELD) {
     if (!(ptypes[0] == 'L' || ptypes[0] == '['))
@@ -1902,7 +1903,9 @@ int64_t jc_varhandle_op(int64_t o, int64_t a0, int64_t a1, int64_t a2,
     ptr = (char *)(intptr_t)obj + h->offset;
   } else if (h->kind == VH_KIND_STATIC) {
     if (h->cls != NULL) jc_ensure_class(h->cls);
-    int64_t *sp = jc_static_slot_ptr(h->cls, (void *)(intptr_t)h->offset);
+    int64_t *sp = static_ref
+        ? jc_static_ref_slot_ptr(h->cls, (void *)(intptr_t)h->offset)
+        : jc_static_slot_ptr(h->cls, (void *)(intptr_t)h->offset);
     ptr = (char *)(sp != NULL ? sp : (int64_t *)(intptr_t)h->offset);
   } else if (h->kind == VH_KIND_BYTE_ARRAY || h->kind == VH_KIND_BYTE_BUFFER) {
     if (!(ptypes[0] == 'L' || ptypes[0] == '['))
@@ -2027,14 +2030,24 @@ int64_t jc_varhandle_op(int64_t o, int64_t a0, int64_t a1, int64_t a2,
 
   switch (op) {
     case 1: case 2: case 3: case 4: /* get modes */
-      res = h->kind == VH_KIND_ARRAY ? vh_array_load(ptr, type) : vh_field_load(ptr, type);
+      if (static_ref)
+        res = jc_ref_slot_get((const int64_t *)ptr, op == 2 || op == 4);
+      else
+        res = h->kind == VH_KIND_ARRAY ? vh_array_load(ptr, type) : vh_field_load(ptr, type);
       break;
     case 5: case 6: case 7: case 8: /* set modes */
-      if (h->kind == VH_KIND_ARRAY) vh_array_store(ptr, type, vals[0]);
-      else vh_field_store(ptr, type, vals[0]);
+      if (static_ref) {
+        jc_ref_slot_set((int64_t *)ptr, vals[0], op == 6 || op == 8);
+      } else if (h->kind == VH_KIND_ARRAY) {
+        vh_array_store(ptr, type, vals[0]);
+      } else {
+        vh_field_store(ptr, type, vals[0]);
+      }
       break;
     case 9: case 10: case 11: /* getAndSet */
-      if (h->kind == VH_KIND_ARRAY) {
+      if (static_ref) {
+        res = jc_ref_slot_exchange((int64_t *)ptr, vals[0]);
+      } else if (h->kind == VH_KIND_ARRAY) {
         for (;;) {
           int64_t old = vh_array_load(ptr, type);
           if (vh_array_cas(ptr, type, old, vals[0])) { res = old; break; }
@@ -2046,13 +2059,19 @@ int64_t jc_varhandle_op(int64_t o, int64_t a0, int64_t a1, int64_t a2,
       }
       break;
     case 12: case 13: case 14: case 15: case 16: /* compareAndSet modes */
-      if (h->kind == VH_KIND_ARRAY)
+      if (static_ref)
+        res = jc_ref_slot_cas((int64_t *)ptr, vals[0], vals[1], NULL);
+      else if (h->kind == VH_KIND_ARRAY)
         res = vh_array_cas(ptr, type, vals[0], vals[1]);
       else
         res = vh_field_cas(ptr, type, vals[0], vals[1]);
       break;
     case 17: case 18: case 19: /* compareAndExchange modes */
-      if (h->kind == VH_KIND_ARRAY) {
+      if (static_ref) {
+        int64_t old = 0;
+        jc_ref_slot_cas((int64_t *)ptr, vals[0], vals[1], &old);
+        res = old;
+      } else if (h->kind == VH_KIND_ARRAY) {
         for (;;) {
           int64_t old = vh_array_load(ptr, type);
           if (old == vals[0]) {

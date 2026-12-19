@@ -161,3 +161,117 @@ public class HeapLimits {
 		}
 	}
 }
+
+// TestStaticReferenceUnsafeVarHandleCompressed verifies that static reference
+// fields accessed through Unsafe and VarHandle convert compressed handles under
+// auto/compressed strategies and remain compatible with uncompressed storage.
+func TestStaticReferenceUnsafeVarHandleCompressed(t *testing.T) {
+	need(t, "javac")
+	jc := buildJC(t)
+	tmp := t.TempDir()
+	classes := filepath.Join(tmp, "classes")
+	if err := os.MkdirAll(classes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(tmp, "StaticRefAccess.java")
+	if err := os.WriteFile(src, []byte(`import jdk.internal.misc.Unsafe;
+import java.lang.reflect.Field;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+
+public class StaticRefAccess {
+    static Object obj;
+    static String label = "init";
+    public static void main(String[] args) throws Exception {
+        Unsafe u = Unsafe.getUnsafe();
+        Field f = StaticRefAccess.class.getDeclaredField("obj");
+        long off = u.staticFieldOffset(f);
+        Object base = u.staticFieldBase(f);
+        System.out.println("u0=" + (u.getObject(base, off) == null));
+        Object a = "alpha";
+        u.putObject(base, off, a);
+        System.out.println("u1=" + (u.getObject(base, off) == a) + ":" + (obj == a));
+        Object b = new byte[32];
+        System.out.println("u2=" + u.compareAndSetObject(base, off, a, b) + ":" + (obj == b));
+        Object prev = u.getAndSetObject(base, off, a);
+        System.out.println("u3=" + (prev == b) + ":" + (obj == a));
+        u.putObjectVolatile(base, off, b);
+        System.out.println("u4=" + (u.getObjectVolatile(base, off) == b) + ":"
+            + (u.getObjectAcquire(base, off) == b) + ":" + (u.getObjectOpaque(base, off) == b));
+        u.putObjectRelease(base, off, a);
+        System.out.println("u5=" + (obj == a) + ":" + (u.getObject(base, off) == a));
+        obj = b;
+        System.out.println("u6=" + (u.getObject(base, off) == b));
+        Field lf = StaticRefAccess.class.getDeclaredField("label");
+        long loff = u.staticFieldOffset(lf);
+        Object lbase = u.staticFieldBase(lf);
+        System.out.println("u7=" + "init".equals(u.getObject(lbase, loff)));
+        u.putObject(lbase, loff, "unsafe");
+        System.out.println("u8=" + "unsafe".equals(label) + ":" + "unsafe".equals(u.getObject(lbase, loff)));
+
+        VarHandle vh = MethodHandles.lookup().findStaticVarHandle(StaticRefAccess.class, "obj", Object.class);
+        vh.set(a);
+        System.out.println("v1=" + (obj == a) + ":" + (vh.get() == a));
+        vh.setVolatile(b);
+        System.out.println("v2=" + (obj == b) + ":" + (vh.getVolatile() == b) + ":"
+            + (vh.getAcquire() == b) + ":" + (vh.getOpaque() == b));
+        vh.setRelease(a);
+        System.out.println("v3=" + (obj == a) + ":" + (vh.getVolatile() == a));
+        System.out.println("v4=" + vh.compareAndSet(a, b) + ":" + (obj == b));
+        Object old = vh.getAndSet(a);
+        System.out.println("v5=" + (old == b) + ":" + (obj == a));
+        Object old2 = vh.compareAndExchange(a, b);
+        System.out.println("v6=" + (old2 == a) + ":" + (vh.get() == b));
+        vh.set(null);
+        System.out.println("v7=" + (obj == null) + ":" + (vh.get() == null));
+    }
+}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	exportFlag := "java.base/jdk.internal.misc=ALL-UNNAMED"
+	javac(t, "--add-exports", exportFlag, "-d", classes, src)
+	bin := filepath.Join(tmp, "staticrefs")
+	if out := run(t, "", jc, "build", "-cp", classes, "-main", "StaticRefAccess", "-o", bin, classes); out.code != 0 {
+		t.Fatalf("jc build failed: %s", out.err)
+	}
+	want := []string{
+		"u0=true",
+		"u1=true:true",
+		"u2=true:true",
+		"u3=true:true",
+		"u4=true:true:true",
+		"u5=true:true",
+		"u6=true",
+		"u7=true",
+		"u8=true:true",
+		"v1=true:true",
+		"v2=true:true:true:true",
+		"v3=true:true",
+		"v4=true:true",
+		"v5=true:true",
+		"v6=true:true",
+		"v7=true:true",
+	}
+	for _, strategy := range []string{"", "auto", "compressed", "uncompressed"} {
+		env := []string{"JC_MAX_HEAP=64m"}
+		if strategy != "" {
+			env = append(env, "JC_REF_STRATEGY="+strategy)
+		}
+		cmd := exec.Command(bin)
+		cmd.Env = append(os.Environ(), env...)
+		var out, errb strings.Builder
+		cmd.Stdout = &out
+		cmd.Stderr = &errb
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("strategy %q failed: %v\nstdout:\n%sstderr:\n%s", strategy, err, out.String(), errb.String())
+		}
+		for _, line := range want {
+			if !strings.Contains(out.String(), line+"\n") {
+				t.Fatalf("strategy %q output missing %q:\n%s\nstderr:\n%s", strategy, line, out.String(), errb.String())
+			}
+		}
+		if errb.Len() != 0 {
+			t.Fatalf("strategy %q unexpected stderr: %s", strategy, errb.String())
+		}
+	}
+}
