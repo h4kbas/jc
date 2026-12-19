@@ -325,8 +325,19 @@ int32_t jc_hs_headers_containsKey(int64_t o, int64_t key) {
 }
 
 int32_t jc_hs_headers_containsValue(int64_t o, int64_t value) {
-  (void)o;
-  (void)value;
+  if (value == 0) jc_throw_null();
+  hs_headers *h = hs_headers_of(o);
+  for (int32_t i = 0; i < h->count; i++) {
+    int32_t seen = 0;
+    for (int32_t j = 0; j < i; j++) {
+      if (hs_ci_eq(h->items[j].name, h->items[i].name)) {
+        seen = 1;
+        break;
+      }
+    }
+    if (seen) continue;
+    if (jc_list_equals(hs_headers_value_list(h, i), value)) return 1;
+  }
   return 0;
 }
 
@@ -388,6 +399,19 @@ void jc_hs_headers_clear(int64_t o) {
   h->count = 0;
 }
 
+static int32_t hs_headers_same_values(hs_headers *a, const char *name, hs_headers *b) {
+  int32_t ia = 0;
+  int32_t ib = 0;
+  for (;;) {
+    while (ia < a->count && !hs_ci_eq(a->items[ia].name, name)) ia++;
+    while (ib < b->count && !hs_ci_eq(b->items[ib].name, name)) ib++;
+    if (ia == a->count || ib == b->count) return ia == a->count && ib == b->count;
+    if (strcmp(a->items[ia].value, b->items[ib].value) != 0) return 0;
+    ia++;
+    ib++;
+  }
+}
+
 int32_t jc_hs_headers_equals(int64_t o, int64_t other) {
   if (o == other) return 1;
   if (o == 0 || other == 0) return 0;
@@ -397,8 +421,16 @@ int32_t jc_hs_headers_equals(int64_t o, int64_t other) {
   hs_headers *b = hs_headers_of(other);
   if (hs_headers_unique_count(a) != hs_headers_unique_count(b)) return 0;
   for (int32_t i = 0; i < a->count; i++) {
-    const char *want = hs_headers_first_raw(b, a->items[i].name);
-    if (want == NULL || strcmp(want, a->items[i].value) != 0) return 0;
+    int32_t seen = 0;
+    for (int32_t j = 0; j < i; j++) {
+      if (hs_ci_eq(a->items[j].name, a->items[i].name)) {
+        seen = 1;
+        break;
+      }
+    }
+    if (seen) continue;
+    if (hs_headers_first_raw(b, a->items[i].name) == NULL) return 0;
+    if (!hs_headers_same_values(a, a->items[i].name, b)) return 0;
   }
   return 1;
 }

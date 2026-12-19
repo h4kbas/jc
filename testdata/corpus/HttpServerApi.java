@@ -3,6 +3,7 @@ import com.sun.net.httpserver.BasicAuthenticator;
 import com.sun.net.httpserver.Filter;
 import com.sun.net.httpserver.HttpContext;
 import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
 
@@ -12,6 +13,7 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.InetSocketAddress;
 import java.net.URL;
+import java.util.Arrays;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -30,6 +32,21 @@ public class HttpServerApi {
   }
 
   public static void main(String[] args) throws Exception {
+    Headers headers = new Headers();
+    headers.add("X-A", "1");
+    headers.add("X-A", "2");
+    headers.add("X-B", "3");
+    Headers headersCopy = new Headers();
+    headersCopy.putAll(headers);
+    System.out.println("headers=" + headers.containsValue(Arrays.asList("1", "2"))
+        + "," + headers.containsValue(Arrays.asList("2", "1"))
+        + "," + headersCopy.equals(headers) + "," + headers.equals(headersCopy));
+    headersCopy.add("x-c", "4");
+    System.out.println("headersExtra=" + headers.equals(headersCopy));
+    headersCopy.remove("x-c");
+    headersCopy.set("X-A", "2");
+    System.out.println("headersChanged=" + headers.equals(headersCopy));
+
     HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     ExecutorService pool = Executors.newFixedThreadPool(2);
     server.setExecutor(pool);
