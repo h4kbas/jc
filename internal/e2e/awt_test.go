@@ -92,7 +92,7 @@ public class AwtMain {
     static volatile boolean nestedThrew;
     static volatile int ticks;
 
-    static String flavorStringFromHelper() {
+    static String flavorStringFromHelper() throws ClassNotFoundException {
         return new DataFlavor("text/plain; charset=utf-8; class=java.lang.String").toString();
     }
 
