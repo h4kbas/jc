@@ -335,6 +335,12 @@ func (w *World) planConstantBootstrap(cf *classfile.Class, idx uint16) (*constan
 // emitStaticIntrinsic emits an intrinsic-backed static field read and returns
 // its stack value.
 func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
+	if strings.HasPrefix(kind, "ffm_layout_") {
+		return l.callRet("i64", "jc_ffm_layout_const", llvm.Arg{Type: "i32", Val: kind[11:]}), nil
+	}
+	if kind == "ffm_null" {
+		return l.callRet("i64", "jc_ffm_null_segment"), nil
+	}
 	if strings.HasPrefix(kind, "lit_") {
 		return kind[4:], nil
 	}

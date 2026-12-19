@@ -387,7 +387,8 @@ board; todo/backlog columns):
   jars.
 - **JNI and native**: runtime-defined bytecode (`DefineClass` beyond the
   compiled image)/unloading and full
-  native library extraction, JNA, Foreign Function & Memory API, per-platform
+  native library extraction; JNA and Foreign Function & Memory API are
+  implemented (FFM upcall stubs use host x86_64 SysV trampolines), per-platform
   C ABI/unwind/varargs/SEH, Windows/macOS/Linux/FreeBSD/Android/iOS specifics,
   signals/timers/mmap/locks/dlopen.
 - **Platform libraries**: java.sql/javax.sql/JDBC drivers, JNDI/RMI
