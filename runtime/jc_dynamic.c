@@ -31,6 +31,20 @@ typedef struct DynExc {
   uint16_t catch_idx; /* 0 = catch all */
 } DynExc;
 
+typedef struct JcDynProgram JcDynProgram;
+
+typedef struct DynRecvStat {
+  jc_class *cls;
+  const char *name;
+  uint32_t count;
+} DynRecvStat;
+
+typedef struct DynSiteProf {
+  uint32_t total;
+  int32_t n;
+  DynRecvStat top[4];
+} DynSiteProf;
+
 typedef struct JcDynMethod {
   jc_class *cls;
   const char *name;
@@ -46,6 +60,13 @@ typedef struct JcDynMethod {
   int32_t slot;
   void *trampoline;
   void *lambda_site;
+  struct JcDynClass *owner_info;
+  JcDynProgram *tier_prog;
+  uint32_t tier_ticks;
+  uint32_t tier_calls;
+  int32_t tier_compiling;
+  int32_t tier_disabled;
+  DynSiteProf *site_prof;
 } JcDynMethod;
 
 typedef struct JcDynField {
@@ -123,6 +144,33 @@ static DynVTableMeta *g_vmeta;
 static int32_t g_vmeta_count;
 static JcDynMethod *g_slot_methods[JC_MAX_TRAMPOLINES];
 static int32_t g_next_slot;
+
+typedef struct DynProfEntry {
+  char *cls;
+  char *name;
+  char *desc;
+  char *recv;
+  int32_t pc;
+  uint32_t count;
+} DynProfEntry;
+
+static pthread_mutex_t g_tier_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_prof_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_once_t g_tier_once = PTHREAD_ONCE_INIT;
+static int g_tier_enabled = 1;
+static int g_tier_threshold = 256;
+static int g_tier_stats = 0;
+static char *g_tier_prof_in_path;
+static char *g_tier_prof_out_path;
+static DynProfEntry *g_prof_entries;
+static int32_t g_prof_entry_count;
+static int32_t g_prof_entry_cap;
+static unsigned long long g_tier_recompiled;
+static unsigned long long g_tier_interpreted;
+static unsigned long long g_tier_specialized;
+
+static void dyn_tier_atexit(void);
+static void dyn_tier_init_once(void);
 
 static void dyn_throw(const char *cls, const char *msg) {
   jc_class *k = jc_class_for_name(cls);
@@ -395,6 +443,10 @@ static void parse_code_attr(JcDynClass *dc, JcDynMethod *m, DynReader *r, uint32
   if (clen > (uint32_t)(end - r->pos)) dyn_format_error("Truncated bytecode");
   m->code = r->p + r->pos;
   m->code_len = (int32_t)clen;
+  if (m->code_len > 0) {
+    m->site_prof = (DynSiteProf *)GC_MALLOC(sizeof(DynSiteProf) * (size_t)m->code_len);
+    memset(m->site_prof, 0, sizeof(DynSiteProf) * (size_t)m->code_len);
+  }
   rd_skip(r, (int32_t)clen);
   uint16_t exc_count = rd2(r);
   m->exc_count = exc_count;
@@ -862,6 +914,7 @@ jc_class *jc_dynamic_define_from_bytes(int64_t loader, int64_t name, int64_t byt
   for (int32_t i = 0; i < dc->method_count; i++) {
     JcDynMethod *m = &dc->methods[i];
     m->cls = k;
+    m->owner_info = dc;
     int32_t is_abstract = (m->access & 0x0400) != 0;
     int32_t is_native = (m->access & 0x0100) != 0;
     if (m->code != NULL && !is_abstract && !is_native) {
@@ -1263,6 +1316,545 @@ static void dyn_push_ret(int64_t *st, int32_t *sp, int32_t cap, char k, int64_t 
   }
 }
 
+
+/* ------------------------------------------------- runtime tiering ---- */
+
+typedef struct DynFieldCache {
+  int32_t state;
+  int32_t special; /* 1=System.out, 2=System.err, 3=System.in */
+  int32_t is_static;
+  int32_t offset;
+  int64_t addr;
+  char fd0;
+  const char *owner;
+  const char *name;
+  const char *desc;
+} DynFieldCache;
+
+typedef struct DynCallCache {
+  const char *owner;
+  const char *name;
+  const char *desc;
+  char param_kinds[64];
+  int32_t param_count;
+  char ret_kind;
+  jc_class *spec_cls;
+  JcDynMethod *spec_dm;
+  void *spec_fn;
+  uint32_t spec_hits;
+  uint32_t spec_misses;
+} DynCallCache;
+
+typedef struct JcDynInstr {
+  uint8_t op;
+  int32_t pc;
+  int32_t target; /* resolved instruction index for branches, -1 if none */
+  int32_t a;
+  int32_t b;
+  int64_t imm;
+  uint16_t cp_idx;
+  jc_class *cls;
+  DynFieldCache field;
+  DynCallCache call;
+  int32_t sw_count;
+  int32_t sw_lo;
+  int32_t sw_def;
+  int32_t *sw_keys;
+  int32_t *sw_targets;
+} JcDynInstr;
+
+struct JcDynProgram {
+  JcDynMethod *method;
+  JcDynClass *info;
+  JcDynInstr *instrs;
+  int32_t count;
+  int32_t code_len;
+  int32_t *pc_to_ip;
+};
+
+static char *dyn_tier_strdup(const char *s) {
+  if (s == NULL) return NULL;
+  size_t n = strlen(s);
+  char *out = (char *)malloc(n + 1);
+  if (out != NULL) memcpy(out, s, n + 1);
+  return out;
+}
+
+static void dyn_site_record(DynSiteProf *sp, jc_class *cls) {
+  if (sp == NULL || cls == NULL) return;
+  pthread_mutex_lock(&g_prof_mu);
+  sp->total++;
+  for (int32_t i = 0; i < sp->n; i++) {
+    if (sp->top[i].cls == cls) {
+      __atomic_add_fetch(&sp->top[i].count, 1, __ATOMIC_RELAXED);
+      pthread_mutex_unlock(&g_prof_mu);
+      return;
+    }
+  }
+  if (sp->n < 4) {
+    DynRecvStat *r = &sp->top[sp->n++];
+    r->cls = cls;
+    r->name = cls->name;
+    r->count = 1;
+  }
+  pthread_mutex_unlock(&g_prof_mu);
+}
+
+static void dyn_tier_load_profile(const char *path) {
+  if (path == NULL || path[0] == '\0') return;
+  FILE *f = fopen(path, "r");
+  if (f == NULL) return;
+  char line[2048];
+  while (fgets(line, sizeof line, f) != NULL) {
+    if (line[0] == '#' || line[0] == '\n' || line[0] == '\0') continue;
+    char cls[512], name[512], desc[512], recv[512];
+    unsigned long pc = 0, count = 0;
+    if (sscanf(line, "call %511s %511s %511s %lu %511s %lu",
+               cls, name, desc, &pc, recv, &count) != 6) continue;
+    if (count == 0) continue;
+    if (g_prof_entry_count == g_prof_entry_cap) {
+      int32_t nc = g_prof_entry_cap == 0 ? 16 : g_prof_entry_cap * 2;
+      DynProfEntry *ne = (DynProfEntry *)realloc(g_prof_entries, sizeof(DynProfEntry) * (size_t)nc);
+      if (ne == NULL) break;
+      g_prof_entries = ne;
+      g_prof_entry_cap = nc;
+    }
+    DynProfEntry *e = &g_prof_entries[g_prof_entry_count++];
+    memset(e, 0, sizeof *e);
+    e->cls = dyn_tier_strdup(cls);
+    e->name = dyn_tier_strdup(name);
+    e->desc = dyn_tier_strdup(desc);
+    e->recv = dyn_tier_strdup(recv);
+    e->pc = (int32_t)pc;
+    e->count = (uint32_t)count;
+  }
+  fclose(f);
+}
+
+static void dyn_tier_init_once(void) {
+  const char *e = getenv("JC_TIERED");
+  if (e != NULL && (strcmp(e, "0") == 0 || strcmp(e, "off") == 0 ||
+                    strcmp(e, "false") == 0 || strcmp(e, "no") == 0)) {
+    g_tier_enabled = 0;
+  }
+  e = getenv("JC_TIER_THRESHOLD");
+  if (e != NULL && *e != '\0') {
+    int n = atoi(e);
+    if (n > 0) g_tier_threshold = n;
+  }
+  e = getenv("JC_TIER_STATS");
+  if (e != NULL && *e != '\0' && strcmp(e, "0") != 0 && strcmp(e, "off") != 0) {
+    g_tier_stats = 1;
+  }
+  e = getenv("JC_TIER_PROFILE");
+  if (e != NULL && *e != '\0') {
+    g_tier_prof_in_path = dyn_tier_strdup(e);
+    g_tier_prof_out_path = dyn_tier_strdup(e);
+  }
+  e = getenv("JC_TIER_PROFILE_OUT");
+  if (e != NULL && *e != '\0') {
+    free(g_tier_prof_out_path);
+    g_tier_prof_out_path = dyn_tier_strdup(e);
+  }
+  if (g_tier_prof_in_path != NULL) dyn_tier_load_profile(g_tier_prof_in_path);
+  if (g_tier_prof_out_path != NULL || g_tier_stats) atexit(dyn_tier_atexit);
+}
+
+static void dyn_tier_atexit(void) {
+  if (g_tier_prof_out_path != NULL) {
+    FILE *f = fopen(g_tier_prof_out_path, "w");
+    if (f != NULL) {
+      fprintf(f, "# jc-tier profile v1\n");
+      pthread_mutex_lock(&g_dyn_mu);
+      for (JcDynClass *d = g_dyn; d != NULL; d = d->next) {
+        if (d->cls == NULL || d->cls->name == NULL) continue;
+        for (int32_t i = 0; i < d->method_count; i++) {
+          JcDynMethod *m = &d->methods[i];
+          if (m->code == NULL || m->site_prof == NULL) continue;
+          for (int32_t pc = 0; pc < m->code_len; pc++) {
+            DynSiteProf *sp = &m->site_prof[pc];
+            if (sp->total == 0) continue;
+            DynRecvStat top[4];
+            int32_t n = 0;
+            pthread_mutex_lock(&g_prof_mu);
+            n = sp->n > 4 ? 4 : sp->n;
+            for (int32_t j = 0; j < n; j++) top[j] = sp->top[j];
+            pthread_mutex_unlock(&g_prof_mu);
+            for (int32_t j = 0; j < n; j++) {
+              if (top[j].count == 0 || top[j].name == NULL) continue;
+              fprintf(f, "call %s %s %s %d %s %u\n",
+                      d->cls->name, m->name, m->desc, pc, top[j].name, top[j].count);
+            }
+          }
+        }
+      }
+      pthread_mutex_unlock(&g_dyn_mu);
+      fclose(f);
+    }
+  }
+  if (g_tier_stats) {
+    fprintf(stderr,
+            "jc-tier: enabled=%d threshold=%d recompiled=%llu interpreted=%llu specialized=%llu\n",
+            g_tier_enabled, g_tier_threshold, g_tier_recompiled,
+            g_tier_interpreted, g_tier_specialized);
+  }
+}
+
+static jc_class *dyn_tier_pick_receiver(JcDynMethod *m, int32_t pc) {
+  jc_class *best_cls = NULL;
+  uint32_t best_count = 0;
+  if (m->site_prof != NULL && pc >= 0 && pc < m->code_len) {
+    DynSiteProf *sp = &m->site_prof[pc];
+    pthread_mutex_lock(&g_prof_mu);
+    for (int32_t i = 0; i < sp->n; i++) {
+      if (sp->top[i].cls != NULL && sp->top[i].count > best_count) {
+        best_cls = sp->top[i].cls;
+        best_count = sp->top[i].count;
+      }
+    }
+    pthread_mutex_unlock(&g_prof_mu);
+  }
+  if (m->cls == NULL || m->cls->name == NULL) return best_cls;
+  for (int32_t i = 0; i < g_prof_entry_count; i++) {
+    DynProfEntry *e = &g_prof_entries[i];
+    if (e->pc != pc || e->count <= best_count) continue;
+    if (strcmp(e->cls, m->cls->name) != 0 || strcmp(e->name, m->name) != 0 ||
+        strcmp(e->desc, m->desc) != 0) continue;
+    jc_class *k = jc_class_for_name(e->recv);
+    if (k != NULL) {
+      best_cls = k;
+      best_count = e->count;
+    }
+  }
+  return best_cls;
+}
+
+static int32_t dyn_be16(const uint8_t *c) {
+  return ((int32_t)c[0] << 8) | (int32_t)c[1];
+}
+
+static int32_t dyn_be32s(const uint8_t *c) {
+  return (int32_t)(((uint32_t)c[0] << 24) | ((uint32_t)c[1] << 16) |
+                   ((uint32_t)c[2] << 8) | (uint32_t)c[3]);
+}
+
+static JcDynProgram *dyn_tier_decode(JcDynMethod *m) {
+  if (m == NULL || m->code == NULL || m->code_len <= 0) return NULL;
+  JcDynClass *info = m->owner_info;
+  if (info == NULL) info = dyn_info_for(m->cls);
+  if (info == NULL) return NULL;
+  JcDynProgram *prog = (JcDynProgram *)GC_MALLOC(sizeof(JcDynProgram));
+  memset(prog, 0, sizeof *prog);
+  prog->method = m;
+  prog->info = info;
+  prog->code_len = m->code_len;
+  prog->instrs = (JcDynInstr *)GC_MALLOC(sizeof(JcDynInstr) * (size_t)m->code_len);
+  memset(prog->instrs, 0, sizeof(JcDynInstr) * (size_t)m->code_len);
+  const uint8_t *code = m->code;
+  int32_t len = m->code_len;
+  int32_t pc = 0;
+  int32_t count = 0;
+  while (pc < len) {
+    int32_t start = pc;
+    uint8_t op = code[pc++];
+    JcDynInstr *in = &prog->instrs[count++];
+    in->op = op;
+    in->pc = start;
+    in->target = -1;
+    in->sw_def = -1;
+    switch (op) {
+      case 0x12:
+        if (pc + 1 > len) return NULL;
+        in->cp_idx = code[pc++];
+        break;
+      case 0x13: case 0x14:
+        if (pc + 2 > len) return NULL;
+        in->cp_idx = (uint16_t)dyn_be16(code + pc);
+        pc += 2;
+        break;
+      case 0x10:
+        if (pc + 1 > len) return NULL;
+        in->a = (int32_t)(int8_t)code[pc++];
+        break;
+      case 0x11:
+        if (pc + 2 > len) return NULL;
+        in->a = (int16_t)dyn_be16(code + pc);
+        pc += 2;
+        break;
+      case 0x15: case 0x16: case 0x17: case 0x18: case 0x19:
+      case 0x36: case 0x37: case 0x38: case 0x39: case 0x3a:
+        if (pc + 1 > len) return NULL;
+        in->a = code[pc++];
+        break;
+      case 0x84:
+        if (pc + 2 > len) return NULL;
+        in->a = code[pc++];
+        in->b = (int8_t)code[pc++];
+        break;
+      case 0x99: case 0x9a: case 0x9b: case 0x9c: case 0x9d: case 0x9e:
+      case 0x9f: case 0xa0: case 0xa1: case 0xa2: case 0xa3: case 0xa4:
+      case 0xa5: case 0xa6: case 0xa7: case 0xa8:
+      case 0xc6: case 0xc7:
+        if (pc + 2 > len) return NULL;
+        in->target = start + (int16_t)dyn_be16(code + pc);
+        pc += 2;
+        break;
+      case 0xc8:
+        if (pc + 4 > len) return NULL;
+        in->target = start + dyn_be32s(code + pc);
+        pc += 4;
+        break;
+      case 0xaa: {
+        int32_t p = pc;
+        while ((p & 3) != 0) p++;
+        if (p + 12 > len) return NULL;
+        int32_t def = dyn_be32s(code + p);
+        int32_t lo = dyn_be32s(code + p + 4);
+        int32_t hi = dyn_be32s(code + p + 8);
+        p += 12;
+        if (hi < lo || (int64_t)(hi - lo + 1) * 4 > (int64_t)(len - p)) return NULL;
+        int32_t n = hi - lo + 1;
+        if (n <= 0 || n > 100000) return NULL;
+        in->sw_count = n;
+        in->sw_lo = lo;
+        in->sw_def = start + def;
+        in->sw_targets = (int32_t *)GC_MALLOC(sizeof(int32_t) * (size_t)n);
+        for (int32_t i = 0; i < n; i++)
+          in->sw_targets[i] = start + dyn_be32s(code + p + i * 4);
+        pc = p + n * 4;
+        break;
+      }
+      case 0xab: {
+        int32_t p = pc;
+        while ((p & 3) != 0) p++;
+        if (p + 8 > len) return NULL;
+        int32_t def = dyn_be32s(code + p);
+        int32_t npairs = dyn_be32s(code + p + 4);
+        p += 8;
+        if (npairs < 0 || (int64_t)npairs * 8 > (int64_t)(len - p)) return NULL;
+        in->sw_count = npairs;
+        in->sw_def = start + def;
+        if (npairs > 0) {
+          in->sw_keys = (int32_t *)GC_MALLOC(sizeof(int32_t) * (size_t)npairs);
+          in->sw_targets = (int32_t *)GC_MALLOC(sizeof(int32_t) * (size_t)npairs);
+          for (int32_t i = 0; i < npairs; i++) {
+            in->sw_keys[i] = dyn_be32s(code + p + i * 8);
+            in->sw_targets[i] = start + dyn_be32s(code + p + i * 8 + 4);
+          }
+        }
+        pc = p + npairs * 8;
+        break;
+      }
+      case 0xb2: case 0xb3: case 0xb4: case 0xb5: {
+        if (pc + 2 > len) return NULL;
+        in->cp_idx = (uint16_t)dyn_be16(code + pc);
+        pc += 2;
+        const char *fo, *fn, *fd;
+        cp_member(info, in->cp_idx, &fo, &fn, &fd);
+        in->field.owner = fo;
+        in->field.name = fn;
+        in->field.desc = fd;
+        break;
+      }
+      case 0xb6: case 0xb7: case 0xb8: case 0xb9: {
+        if (pc + 2 > len) return NULL;
+        in->cp_idx = (uint16_t)dyn_be16(code + pc);
+        pc += 2;
+        if (op == 0xb9) {
+          if (pc + 2 > len) return NULL;
+          pc += 2;
+        }
+        const char *mo, *mn, *md;
+        cp_member(info, in->cp_idx, &mo, &mn, &md);
+        in->call.owner = mo;
+        in->call.name = mn;
+        in->call.desc = md;
+        in->call.ret_kind = dyn_desc_params(md, in->call.param_kinds, 64,
+                                            &in->call.param_count);
+        break;
+      }
+      case 0xba:
+        if (pc + 4 > len) return NULL;
+        in->cp_idx = (uint16_t)dyn_be16(code + pc);
+        pc += 4;
+        break;
+      case 0xbb: case 0xbd: case 0xc0: case 0xc1:
+        if (pc + 2 > len) return NULL;
+        in->cp_idx = (uint16_t)dyn_be16(code + pc);
+        pc += 2;
+        break;
+      case 0xbc:
+        if (pc + 1 > len) return NULL;
+        in->a = code[pc++];
+        break;
+      case 0xc4: {
+        if (pc + 1 > len) return NULL;
+        uint8_t wop = code[pc++];
+        if (wop == 0x84) {
+          if (pc + 4 > len) return NULL;
+          in->op = 0x84;
+          in->a = dyn_be16(code + pc);
+          in->b = (int16_t)dyn_be16(code + pc + 2);
+          pc += 4;
+        } else if (wop == 0x15 || wop == 0x16 || wop == 0x17 || wop == 0x18 ||
+                   wop == 0x19 || wop == 0x36 || wop == 0x37 || wop == 0x38 ||
+                   wop == 0x39 || wop == 0x3a) {
+          if (pc + 2 > len) return NULL;
+          in->op = wop;
+          in->a = dyn_be16(code + pc);
+          pc += 2;
+        } else {
+          return NULL;
+        }
+        break;
+      }
+      case 0xc5:
+        if (pc + 3 > len) return NULL;
+        in->cp_idx = (uint16_t)dyn_be16(code + pc);
+        in->b = code[pc + 2];
+        pc += 3;
+        break;
+      case 0xa9: case 0xc9:
+        return NULL;
+      default:
+        if (op > 0xc8) return NULL;
+        break;
+    }
+    if (pc > len) return NULL;
+  }
+  prog->count = count;
+  prog->pc_to_ip = (int32_t *)GC_MALLOC(sizeof(int32_t) * (size_t)(len + 1));
+  for (int32_t i = 0; i <= len; i++) prog->pc_to_ip[i] = -1;
+  for (int32_t i = 0; i < count; i++) prog->pc_to_ip[prog->instrs[i].pc] = i;
+  for (int32_t i = 0; i < count; i++) {
+    JcDynInstr *in = &prog->instrs[i];
+    if (in->target >= 0) {
+      if (in->target >= len || prog->pc_to_ip[in->target] < 0) return NULL;
+      in->target = prog->pc_to_ip[in->target];
+    }
+    if (in->op == 0xaa || in->op == 0xab) {
+      if (in->sw_def < 0 || in->sw_def >= len || prog->pc_to_ip[in->sw_def] < 0) return NULL;
+      in->sw_def = prog->pc_to_ip[in->sw_def];
+      for (int32_t j = 0; j < in->sw_count; j++) {
+        int32_t t = in->sw_targets[j];
+        if (t < 0 || t >= len || prog->pc_to_ip[t] < 0) return NULL;
+        in->sw_targets[j] = prog->pc_to_ip[t];
+      }
+    }
+  }
+  for (int32_t i = 0; i < m->exc_count; i++) {
+    if (m->excs[i].handler >= len || prog->pc_to_ip[m->excs[i].handler] < 0) return NULL;
+  }
+  /* Profile-guided specialization of virtual/interface call sites. */
+  for (int32_t i = 0; i < count; i++) {
+    JcDynInstr *in = &prog->instrs[i];
+    if (in->op != 0xb6 && in->op != 0xb9) continue;
+    jc_class *recv = dyn_tier_pick_receiver(m, in->pc);
+    if (recv == NULL) continue;
+    JcDynMethod *dm = NULL;
+    if (dyn_find_dynamic_method(recv, in->call.name, in->call.desc, 0, &dm)) {
+      if (dm->code != NULL) {
+        in->call.spec_cls = recv;
+        in->call.spec_dm = dm;
+      }
+    } else {
+      jc_reflect_method_info rinfo;
+      if (jc_reflect_lookup_method(recv, in->call.name, in->call.desc, 1, 0, &rinfo) &&
+          rinfo.fn != NULL) {
+        in->call.spec_cls = recv;
+        in->call.spec_fn = rinfo.fn;
+      }
+    }
+  }
+  return prog;
+}
+
+static JcDynProgram *dyn_tier_request_compile(JcDynMethod *m) {
+  JcDynProgram *p = __atomic_load_n(&m->tier_prog, __ATOMIC_ACQUIRE);
+  if (p != NULL) return p;
+  if (__atomic_load_n(&m->tier_disabled, __ATOMIC_RELAXED)) return NULL;
+  int32_t zero = 0;
+  if (!__atomic_compare_exchange_n(&m->tier_compiling, &zero, 1, 0,
+                                   __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+    while (__atomic_load_n(&m->tier_compiling, __ATOMIC_ACQUIRE)) {
+      p = __atomic_load_n(&m->tier_prog, __ATOMIC_ACQUIRE);
+      if (p != NULL) return p;
+    }
+    return __atomic_load_n(&m->tier_prog, __ATOMIC_ACQUIRE);
+  }
+  p = dyn_tier_decode(m);
+  if (p != NULL) {
+    __atomic_store_n(&m->tier_prog, p, __ATOMIC_RELEASE);
+    __atomic_add_fetch(&g_tier_recompiled, 1, __ATOMIC_RELAXED);
+  } else {
+    __atomic_store_n(&m->tier_disabled, 1, __ATOMIC_RELEASE);
+  }
+  __atomic_store_n(&m->tier_compiling, 0, __ATOMIC_RELEASE);
+  return p;
+}
+
+static JcDynProgram *dyn_tier_on_entry(JcDynMethod *m) {
+  if (m == NULL || m->code == NULL) return NULL;
+  pthread_once(&g_tier_once, dyn_tier_init_once);
+  if (!g_tier_enabled) return NULL;
+  JcDynProgram *p = __atomic_load_n(&m->tier_prog, __ATOMIC_ACQUIRE);
+  if (p != NULL) return p;
+  __atomic_add_fetch(&m->tier_calls, 1, __ATOMIC_RELAXED);
+  uint32_t ticks = __atomic_add_fetch(&m->tier_ticks, 1, __ATOMIC_RELAXED);
+  if ((int32_t)ticks >= g_tier_threshold) return dyn_tier_request_compile(m);
+  return NULL;
+}
+
+static JcDynProgram *dyn_tier_on_backedge(JcDynMethod *m) {
+  if (m == NULL || m->code == NULL || !g_tier_enabled) return NULL;
+  JcDynProgram *p = __atomic_load_n(&m->tier_prog, __ATOMIC_ACQUIRE);
+  if (p != NULL) return p;
+  if (__atomic_load_n(&m->tier_disabled, __ATOMIC_RELAXED)) return NULL;
+  uint32_t ticks = __atomic_add_fetch(&m->tier_ticks, 1, __ATOMIC_RELAXED);
+  if ((int32_t)ticks >= g_tier_threshold) return dyn_tier_request_compile(m);
+  return NULL;
+}
+
+static jc_class *dyn_tier_resolve_class(JcDynProgram *p, JcDynInstr *in,
+                                        const char *name) {
+  jc_class *ck = __atomic_load_n(&in->cls, __ATOMIC_ACQUIRE);
+  if (ck != NULL) return ck;
+  ck = dyn_resolve_class_name(p->info, name);
+  __atomic_store_n(&in->cls, ck, __ATOMIC_RELEASE);
+  return ck;
+}
+
+static void dyn_tier_resolve_field(JcDynProgram *p, JcDynInstr *in) {
+  DynFieldCache *fc = &in->field;
+  if (__atomic_load_n(&fc->state, __ATOMIC_ACQUIRE) == 2) return;
+  int32_t op = in->op;
+  if ((op == 0xb2 || op == 0xb3) && strcmp(fc->owner, "java/lang/System") == 0) {
+    if (op == 0xb2) {
+      if (strcmp(fc->name, "out") == 0) { __atomic_store_n(&fc->special, 1, __ATOMIC_RELAXED); __atomic_store_n(&fc->state, 2, __ATOMIC_RELEASE); return; }
+      if (strcmp(fc->name, "err") == 0) { __atomic_store_n(&fc->special, 2, __ATOMIC_RELAXED); __atomic_store_n(&fc->state, 2, __ATOMIC_RELEASE); return; }
+      if (strcmp(fc->name, "in") == 0) { __atomic_store_n(&fc->special, 3, __ATOMIC_RELAXED); __atomic_store_n(&fc->state, 2, __ATOMIC_RELEASE); return; }
+    }
+  }
+  jc_class *fcls = dyn_tier_resolve_class(p, in, fc->owner);
+  if (op == 0xb2 || op == 0xb3) jc_ensure_class(fcls);
+  jc_class *decl = NULL;
+  int32_t is_static = 0, off = 0, access = 0;
+  int64_t addr = 0;
+  const char *fdesc = NULL;
+  if (!jc_reflect_field_lookup_decl(fcls, fc->name, 1, &decl, &is_static, &off, &addr,
+                                    &fdesc, &access) ||
+      (fdesc != NULL && strcmp(fdesc, fc->desc) != 0)) {
+    char msg[512];
+    snprintf(msg, sizeof msg, "%s.%s:%s", fc->owner, fc->name, fc->desc);
+    dyn_throw("java/lang/NoSuchFieldError", msg);
+  }
+  __atomic_store_n(&fc->is_static, is_static, __ATOMIC_RELAXED);
+  __atomic_store_n(&fc->offset, off, __ATOMIC_RELAXED);
+  __atomic_store_n(&fc->addr, addr, __ATOMIC_RELAXED);
+  fc->fd0 = fdesc != NULL && fdesc[0] ? fdesc[0] : fc->desc[0];
+  __atomic_store_n(&fc->state, 2, __ATOMIC_RELEASE);
+}
+
 static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc) {
   if (m == NULL || m->code == NULL) {
     dyn_throw("java/lang/AbstractMethodError", m ? m->name : "null");
@@ -1294,6 +1886,8 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
   volatile int32_t last_pc = -1;
   volatile int64_t retval = 0;
   volatile int32_t done = 0;
+  volatile int32_t ip = 0;
+  JcDynProgram *volatile prog = dyn_tier_on_entry(m);
   int64_t receiver = (!is_static && argc > 0) ? args[0] : 0;
   int64_t prev_loader = jc_method_enter(m->cls, receiver);
   (void)is_ctor;
@@ -1302,6 +1896,9 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
     jc_frame *f = (jc_frame *)jc_frame_push();
     jc_frame_arm();
     if (setjmp(f->env) == 0) {
+      if (prog != NULL) ip = prog->pc_to_ip[pc];
+      if (prog == NULL) {
+      __atomic_add_fetch(&g_tier_interpreted, 1, __ATOMIC_RELAXED);
       while (!done) {
         if (pc < 0 || pc >= m->code_len) {
           jc_frame_pop();
@@ -1341,7 +1938,7 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
             uint16_t idx = (op == 0x12) ? (uint16_t)m->code[pc++] :
                            (uint16_t)((m->code[pc] << 8) | m->code[pc + 1]);
             if (op != 0x12) pc += 2;
-            JcDynClass *curinfo = dyn_info_for(m->cls);
+            JcDynClass *curinfo = m->owner_info;
             if (idx == 0 || idx >= curinfo->cp_count) dyn_format_error("Bad ldc index");
             DynCp *e = &curinfo->cp[idx];
             if (e->tag == 3) dyn_push0(stack, &spv, stack_cap, (int64_t)e->i32);
@@ -1729,7 +2326,7 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
           case 0xb2: case 0xb3: case 0xb4: case 0xb5: {
             uint16_t idx = (uint16_t)((m->code[pc] << 8) | m->code[pc + 1]);
             pc += 2;
-            JcDynClass *curinfo = dyn_info_for(m->cls);
+            JcDynClass *curinfo = m->owner_info;
             const char *fo, *fn, *fd;
             cp_member(curinfo, idx, &fo, &fn, &fd);
             jc_class *fcls = dyn_resolve_class_name(curinfo, fo);
@@ -1788,7 +2385,7 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
             uint16_t idx = (uint16_t)((m->code[pc] << 8) | m->code[pc + 1]);
             pc += 2;
             if (op == 0xb9) pc += 2; /* count + zero */
-            JcDynClass *curinfo = dyn_info_for(m->cls);
+            JcDynClass *curinfo = m->owner_info;
             const char *mo, *mn, *md;
             cp_member(curinfo, idx, &mo, &mn, &md);
             char mk[64];
@@ -1804,6 +2401,10 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
             if (op != 0xb8) callargs[ca++] = dyn_pop0(stack, &spv);
             for (int32_t i = 0; i < mnp; i++) callargs[ca++] = jargs[i];
             int32_t found = 0;
+            if ((op == 0xb6 || op == 0xb9) && ca > 0 && callargs[0] != 0 &&
+                m->site_prof != NULL) {
+              dyn_site_record(&m->site_prof[op_pc], jc_class_of(callargs[0]));
+            }
             int64_t r = dyn_invoke(curinfo, op, idx, callargs, ca, &found);
             if (!found) dyn_throw("java/lang/NoSuchMethodError", mn);
             dyn_push_ret(stack, &spv, stack_cap, rk, r);
@@ -1812,7 +2413,7 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
           case 0xba: { /* invokedynamic */
             uint16_t idx = (uint16_t)((m->code[pc] << 8) | m->code[pc + 1]);
             pc += 4; /* two reserved bytes */
-            JcDynClass *curinfo = dyn_info_for(m->cls);
+            JcDynClass *curinfo = m->owner_info;
             if (idx == 0 || idx >= curinfo->cp_count || curinfo->cp[idx].tag != 18)
               dyn_format_error("Bad invokedynamic index");
             DynCp *e = &curinfo->cp[idx];
@@ -1925,7 +2526,7 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
           case 0xbb: { /* new */
             uint16_t idx = (uint16_t)((m->code[pc] << 8) | m->code[pc + 1]);
             pc += 2;
-            JcDynClass *curinfo = dyn_info_for(m->cls);
+            JcDynClass *curinfo = m->owner_info;
             const char *cn = cp_class_name(curinfo, idx);
             jc_class *ck = dyn_resolve_class_name(curinfo, cn);
             jc_ensure_class(ck);
@@ -1958,7 +2559,7 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
           case 0xbd: { /* anewarray */
             uint16_t idx = (uint16_t)((m->code[pc] << 8) | m->code[pc + 1]);
             pc += 2;
-            JcDynClass *curinfo = dyn_info_for(m->cls);
+            JcDynClass *curinfo = m->owner_info;
             const char *cn = cp_class_name(curinfo, idx);
             char adesc[512];
             if (cn[0] == '[') snprintf(adesc, sizeof adesc, "[%s", cn);
@@ -1984,7 +2585,7 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
           case 0xc0: { /* checkcast */
             uint16_t idx = (uint16_t)((m->code[pc] << 8) | m->code[pc + 1]);
             pc += 2;
-            JcDynClass *curinfo = dyn_info_for(m->cls);
+            JcDynClass *curinfo = m->owner_info;
             jc_class *ck = dyn_resolve_class_name(curinfo, cp_class_name(curinfo, idx));
             int64_t v = dyn_pop0(stack, &spv);
             v = jc_checkcast(v, ck);
@@ -1994,7 +2595,7 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
           case 0xc1: { /* instanceof */
             uint16_t idx = (uint16_t)((m->code[pc] << 8) | m->code[pc + 1]);
             pc += 2;
-            JcDynClass *curinfo = dyn_info_for(m->cls);
+            JcDynClass *curinfo = m->owner_info;
             jc_class *ck = dyn_resolve_class_name(curinfo, cp_class_name(curinfo, idx));
             int64_t v = dyn_pop0(stack, &spv);
             dyn_push0(stack, &spv, stack_cap, jc_instanceof(v, ck) ? 1 : 0);
@@ -2028,7 +2629,7 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
             uint16_t idx = (uint16_t)((m->code[pc] << 8) | m->code[pc + 1]);
             uint8_t dims = m->code[pc + 2];
             pc += 3;
-            JcDynClass *curinfo = dyn_info_for(m->cls);
+            JcDynClass *curinfo = m->owner_info;
             jc_class *ak = dyn_resolve_class_name(curinfo, cp_class_name(curinfo, idx));
             int32_t lens[32];
             for (int32_t i = dims - 1; i >= 0; i--) lens[i] = dyn_pop_i32(stack, &spv);
@@ -2051,10 +2652,682 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
         }
         dyn_bounds(stack, spv, stack_cap);
         sp = spv;
+        if ((op >= 0x99 && op <= 0xa8) || op == 0xc6 || op == 0xc7 ||
+            op == 0xc8 || op == 0xaa || op == 0xab) {
+          if (pc >= 0 && pc < m->code_len && pc <= op_pc) {
+            JcDynProgram *np = dyn_tier_on_backedge(m);
+            if (np != NULL && np->pc_to_ip[pc] >= 0) {
+              prog = np;
+              ip = np->pc_to_ip[pc];
+              goto tier1_loop;
+            }
+          }
+        }
       }
       jc_frame_pop();
       jc_method_leave(prev_loader);
       return retval;
+      }
+    tier1_loop:
+      {
+        JcDynProgram *p = (JcDynProgram *)prog;
+        JcDynClass *curinfo = p->info;
+        while (!done) {
+          if (ip < 0 || ip >= p->count) {
+            jc_frame_pop();
+            jc_method_leave(prev_loader);
+            dyn_throw("java/lang/InternalError", "bytecode pc out of bounds");
+          }
+          JcDynInstr *in = &p->instrs[ip];
+          last_pc = in->pc;
+          uint8_t op = in->op;
+          int32_t spv = sp;
+          switch (op) {
+            case 0x00: break;
+            case 0x01: dyn_push0(stack, &spv, stack_cap, 0); break;
+            case 0x02: case 0x03: case 0x04: case 0x05: case 0x06: case 0x07: case 0x08:
+              dyn_push0(stack, &spv, stack_cap, (int64_t)(op - 0x03)); break;
+            case 0x09: case 0x0a:
+              dyn_push0(stack, &spv, stack_cap, (int64_t)(op - 0x09)); dyn_push0(stack, &spv, stack_cap, 0); break;
+            case 0x0b: case 0x0c: case 0x0d: {
+              uint32_t bits = 0;
+              if (op == 0x0c) bits = 0x3f800000u;
+              else if (op == 0x0d) bits = 0x40000000u;
+              dyn_push0(stack, &spv, stack_cap, (int64_t)bits);
+              break;
+            }
+            case 0x0e: case 0x0f: {
+              uint64_t bits = (op == 0x0e) ? 0 : 0x3ff0000000000000ULL;
+              dyn_push0(stack, &spv, stack_cap, (int64_t)bits); dyn_push0(stack, &spv, stack_cap, 0); break;
+            }
+            case 0x10: case 0x11:
+              dyn_push0(stack, &spv, stack_cap, (int64_t)in->a); break;
+            case 0x12: case 0x13: case 0x14: {
+              uint16_t idx = in->cp_idx;
+              if (idx == 0 || idx >= curinfo->cp_count) dyn_format_error("Bad ldc index");
+              DynCp *e = &curinfo->cp[idx];
+              if (e->tag == 3) dyn_push0(stack, &spv, stack_cap, (int64_t)e->i32);
+              else if (e->tag == 4) dyn_push0(stack, &spv, stack_cap, (int64_t)(uint32_t)e->i32);
+              else if (e->tag == 5) { dyn_push0(stack, &spv, stack_cap, e->i64); dyn_push0(stack, &spv, stack_cap, 0); }
+              else if (e->tag == 6) { dyn_push0(stack, &spv, stack_cap, e->i64); dyn_push0(stack, &spv, stack_cap, 0); }
+              else if (e->tag == 7) {
+                if (e->cache == 0) e->cache = (int64_t)(intptr_t)dyn_resolve_class_name(curinfo, cp_class_name(curinfo, idx));
+                dyn_push0(stack, &spv, stack_cap, e->cache);
+              } else if (e->tag == 8) {
+                if (e->cache == 0) e->cache = dyn_str(cp_utf8(curinfo, e->a));
+                dyn_push0(stack, &spv, stack_cap, e->cache);
+              } else if (e->tag == 16) {
+                if (e->cache == 0) {
+                  const char *d = cp_utf8(curinfo, e->a);
+                  e->cache = jc_mt_from_desc(dyn_str(d), curinfo->loader);
+                }
+                dyn_push0(stack, &spv, stack_cap, e->cache);
+              } else if (e->tag == 15) {
+                if (e->cache == 0) {
+                  const char *ro, *rn, *rd;
+                  cp_member(curinfo, e->b, &ro, &rn, &rd);
+                  jc_class *rk = dyn_resolve_class_name(curinfo, ro);
+                  e->cache = jc_mh_link_const(e->mhkind, (int64_t)(intptr_t)rk,
+                                              dyn_str(rn), dyn_str(rd), m->cls);
+                }
+                dyn_push0(stack, &spv, stack_cap, e->cache);
+              } else {
+                dyn_throw("java/lang/UnsupportedOperationException", "unsupported ldc constant");
+              }
+              break;
+            }
+            case 0x15: case 0x17: case 0x19:
+              dyn_push0(stack, &spv, stack_cap, locals[in->a]); break;
+            case 0x16: case 0x18:
+              dyn_push0(stack, &spv, stack_cap, locals[in->a]);
+              dyn_push0(stack, &spv, stack_cap, 0);
+              break;
+            case 0x1a: case 0x1b: case 0x1c: case 0x1d:
+              dyn_push0(stack, &spv, stack_cap, locals[op - 0x1a]); break;
+            case 0x1e: case 0x1f: case 0x20: case 0x21:
+              dyn_push0(stack, &spv, stack_cap, locals[op - 0x1e]);
+              dyn_push0(stack, &spv, stack_cap, 0); break;
+            case 0x22: case 0x23: case 0x24: case 0x25:
+              dyn_push0(stack, &spv, stack_cap, locals[op - 0x22]); break;
+            case 0x26: case 0x27: case 0x28: case 0x29:
+              dyn_push0(stack, &spv, stack_cap, locals[op - 0x26]);
+              dyn_push0(stack, &spv, stack_cap, 0); break;
+            case 0x2a: case 0x2b: case 0x2c: case 0x2d:
+              dyn_push0(stack, &spv, stack_cap, locals[op - 0x2a]); break;
+            case 0x2e: case 0x2f: case 0x30: case 0x31: case 0x32:
+            case 0x33: case 0x34: case 0x35: {
+              int32_t idx = dyn_pop_i32(stack, &spv);
+              int64_t arr = dyn_pop0(stack, &spv);
+              int32_t kind = JC_EL_INT;
+              if (op == 0x2f) kind = JC_EL_LONG;
+              else if (op == 0x30) kind = JC_EL_FLOAT;
+              else if (op == 0x31) kind = JC_EL_DOUBLE;
+              else if (op == 0x32) kind = JC_EL_REF;
+              else if (op == 0x33) kind = JC_EL_BYTE;
+              else if (op == 0x34) kind = JC_EL_CHAR;
+              else if (op == 0x35) kind = JC_EL_SHORT;
+              int64_t v = jc_arr_load((void *)(intptr_t)arr, idx, kind);
+              dyn_push0(stack, &spv, stack_cap, v);
+              if (op == 0x2f || op == 0x31) dyn_push0(stack, &spv, stack_cap, 0);
+              break;
+            }
+            case 0x36: case 0x38: case 0x3a:
+              locals[in->a] = dyn_pop0(stack, &spv); break;
+            case 0x37: case 0x39:
+              locals[in->a] = dyn_pop_cat2(stack, &spv); break;
+            case 0x3b: case 0x3c: case 0x3d: case 0x3e:
+              locals[op - 0x3b] = dyn_pop0(stack, &spv); break;
+            case 0x3f: case 0x40: case 0x41: case 0x42:
+              locals[op - 0x3f] = dyn_pop_cat2(stack, &spv); break;
+            case 0x43: case 0x44: case 0x45: case 0x46:
+              locals[op - 0x43] = dyn_pop0(stack, &spv); break;
+            case 0x47: case 0x48: case 0x49: case 0x4a:
+              locals[op - 0x47] = dyn_pop_cat2(stack, &spv); break;
+            case 0x4b: case 0x4c: case 0x4d: case 0x4e:
+              locals[op - 0x4b] = dyn_pop0(stack, &spv); break;
+            case 0x4f: case 0x50: case 0x51: case 0x52: case 0x53:
+            case 0x54: case 0x55: case 0x56: {
+              int64_t val;
+              if (op == 0x50 || op == 0x52) val = dyn_pop_cat2(stack, &spv);
+              else val = dyn_pop0(stack, &spv);
+              int32_t idx = dyn_pop_i32(stack, &spv);
+              int64_t arr = dyn_pop0(stack, &spv);
+              int32_t kind = JC_EL_INT;
+              if (op == 0x50) kind = JC_EL_LONG;
+              else if (op == 0x51) kind = JC_EL_FLOAT;
+              else if (op == 0x52) kind = JC_EL_DOUBLE;
+              else if (op == 0x53) kind = JC_EL_REF;
+              else if (op == 0x54) kind = JC_EL_BYTE;
+              else if (op == 0x55) kind = JC_EL_CHAR;
+              else if (op == 0x56) kind = JC_EL_SHORT;
+              jc_arr_store((void *)(intptr_t)arr, idx, val, kind);
+              break;
+            }
+            case 0x57: (void)dyn_pop0(stack, &spv); break;
+            case 0x58: (void)dyn_pop0(stack, &spv); (void)dyn_pop0(stack, &spv); break;
+            case 0x59: {
+              int64_t v = dyn_pop0(stack, &spv);
+              dyn_push0(stack, &spv, stack_cap, v);
+              dyn_push0(stack, &spv, stack_cap, v);
+              break;
+            }
+            case 0x5a: {
+              int64_t v1 = dyn_pop0(stack, &spv), v2 = dyn_pop0(stack, &spv);
+              dyn_push0(stack, &spv, stack_cap, v1);
+              dyn_push0(stack, &spv, stack_cap, v2);
+              dyn_push0(stack, &spv, stack_cap, v1);
+              break;
+            }
+            case 0x5b: {
+              int64_t v1 = dyn_pop0(stack, &spv), v2 = dyn_pop0(stack, &spv), v3 = dyn_pop0(stack, &spv);
+              dyn_push0(stack, &spv, stack_cap, v1);
+              dyn_push0(stack, &spv, stack_cap, v3);
+              dyn_push0(stack, &spv, stack_cap, v2);
+              dyn_push0(stack, &spv, stack_cap, v1);
+              break;
+            }
+            case 0x5c: {
+              int64_t v1 = dyn_pop0(stack, &spv), v2 = dyn_pop0(stack, &spv);
+              dyn_push0(stack, &spv, stack_cap, v2);
+              dyn_push0(stack, &spv, stack_cap, v1);
+              dyn_push0(stack, &spv, stack_cap, v2);
+              dyn_push0(stack, &spv, stack_cap, v1);
+              break;
+            }
+            case 0x5d: {
+              int64_t v1 = dyn_pop0(stack, &spv), v2 = dyn_pop0(stack, &spv), v3 = dyn_pop0(stack, &spv);
+              dyn_push0(stack, &spv, stack_cap, v2);
+              dyn_push0(stack, &spv, stack_cap, v1);
+              dyn_push0(stack, &spv, stack_cap, v3);
+              dyn_push0(stack, &spv, stack_cap, v2);
+              dyn_push0(stack, &spv, stack_cap, v1);
+              break;
+            }
+            case 0x5e: {
+              int64_t v1 = dyn_pop0(stack, &spv), v2 = dyn_pop0(stack, &spv);
+              int64_t v3 = dyn_pop0(stack, &spv), v4 = dyn_pop0(stack, &spv);
+              dyn_push0(stack, &spv, stack_cap, v2);
+              dyn_push0(stack, &spv, stack_cap, v1);
+              dyn_push0(stack, &spv, stack_cap, v4);
+              dyn_push0(stack, &spv, stack_cap, v3);
+              dyn_push0(stack, &spv, stack_cap, v2);
+              dyn_push0(stack, &spv, stack_cap, v1);
+              break;
+            }
+            case 0x5f: {
+              int64_t v1 = dyn_pop0(stack, &spv), v2 = dyn_pop0(stack, &spv);
+              dyn_push0(stack, &spv, stack_cap, v1);
+              dyn_push0(stack, &spv, stack_cap, v2);
+              break;
+            }
+            case 0x60: case 0x64: case 0x68: case 0x6c: case 0x70:
+            case 0x78: case 0x7a: case 0x7c: case 0x7e: case 0x80: case 0x82: {
+              int32_t b = dyn_pop_i32(stack, &spv), a = dyn_pop_i32(stack, &spv);
+              int32_t r = 0;
+              switch (op) {
+                case 0x60: r = a + b; break;
+                case 0x64: r = a - b; break;
+                case 0x68: r = a * b; break;
+                case 0x6c: r = (int32_t)jc_idiv(a, b); break;
+                case 0x70: r = (int32_t)jc_irem(a, b); break;
+                case 0x78: r = (int32_t)((uint32_t)a << (b & 31)); break;
+                case 0x7a: r = a >> (b & 31); break;
+                case 0x7c: r = (int32_t)((uint32_t)a >> (b & 31)); break;
+                case 0x7e: r = a & b; break;
+                case 0x80: r = a | b; break;
+                case 0x82: r = a ^ b; break;
+              }
+              dyn_push0(stack, &spv, stack_cap, (int64_t)r);
+              break;
+            }
+            case 0x61: case 0x65: case 0x69: case 0x6d: case 0x71:
+            case 0x79: case 0x7b: case 0x7d: case 0x7f: case 0x81: case 0x83: {
+              int64_t b = dyn_pop_cat2(stack, &spv), a = dyn_pop_cat2(stack, &spv);
+              int64_t r = 0;
+              switch (op) {
+                case 0x61: r = (int64_t)((uint64_t)a + (uint64_t)b); break;
+                case 0x65: r = (int64_t)((uint64_t)a - (uint64_t)b); break;
+                case 0x69: r = (int64_t)((uint64_t)a * (uint64_t)b); break;
+                case 0x6d: r = jc_ldiv(a, b); break;
+                case 0x71: r = jc_lrem(a, b); break;
+                case 0x79: r = (int64_t)((uint64_t)a << (b & 63)); break;
+                case 0x7b: r = a >> (b & 63); break;
+                case 0x7d: r = (int64_t)((uint64_t)a >> (b & 63)); break;
+                case 0x7f: r = a & b; break;
+                case 0x81: r = a | b; break;
+                case 0x83: r = a ^ b; break;
+              }
+              dyn_push0(stack, &spv, stack_cap, r);
+              dyn_push0(stack, &spv, stack_cap, 0);
+              break;
+            }
+            case 0x62: case 0x66: case 0x6a: case 0x6e: case 0x72: {
+              int64_t bb = dyn_pop0(stack, &spv), ab = dyn_pop0(stack, &spv);
+              float a, b, r;
+              uint32_t ua = (uint32_t)ab, ub = (uint32_t)bb;
+              memcpy(&a, &ua, 4); memcpy(&b, &ub, 4);
+              if (op == 0x62) r = a + b;
+              else if (op == 0x66) r = a - b;
+              else if (op == 0x6a) r = a * b;
+              else if (op == 0x6e) r = a / b;
+              else r = fmodf(a, b);
+              uint32_t ur; memcpy(&ur, &r, 4);
+              dyn_push0(stack, &spv, stack_cap, (int64_t)ur);
+              break;
+            }
+            case 0x63: case 0x67: case 0x6b: case 0x6f: case 0x73: {
+              int64_t bb = dyn_pop_cat2(stack, &spv), ab = dyn_pop_cat2(stack, &spv);
+              double a, b, r;
+              memcpy(&a, &ab, 8); memcpy(&b, &bb, 8);
+              if (op == 0x63) r = a + b;
+              else if (op == 0x67) r = a - b;
+              else if (op == 0x6b) r = a * b;
+              else if (op == 0x6f) r = a / b;
+              else r = fmod(a, b);
+              int64_t bits; memcpy(&bits, &r, 8);
+              dyn_push0(stack, &spv, stack_cap, bits);
+              dyn_push0(stack, &spv, stack_cap, 0);
+              break;
+            }
+            case 0x74: { int32_t a = dyn_pop_i32(stack, &spv); dyn_push0(stack, &spv, stack_cap, (int64_t)(-a)); break; }
+            case 0x75: { int64_t a = dyn_pop_cat2(stack, &spv); dyn_push0(stack, &spv, stack_cap, (int64_t)(-(uint64_t)a)); dyn_push0(stack, &spv, stack_cap, 0); break; }
+            case 0x76: { int64_t ab = dyn_pop0(stack, &spv); uint32_t u = (uint32_t)ab ^ 0x80000000u; dyn_push0(stack, &spv, stack_cap, (int64_t)u); break; }
+            case 0x77: { int64_t ab = dyn_pop_cat2(stack, &spv); ab ^= (int64_t)0x8000000000000000ULL; dyn_push0(stack, &spv, stack_cap, ab); dyn_push0(stack, &spv, stack_cap, 0); break; }
+            case 0x84: locals[in->a] = (int64_t)((int32_t)locals[in->a] + in->b); break;
+            case 0x85: { int32_t a = dyn_pop_i32(stack, &spv); dyn_push0(stack, &spv, stack_cap, (int64_t)a); dyn_push0(stack, &spv, stack_cap, 0); break; }
+            case 0x86: { int32_t a = dyn_pop_i32(stack, &spv); float f = (float)a; uint32_t u; memcpy(&u, &f, 4); dyn_push0(stack, &spv, stack_cap, (int64_t)u); break; }
+            case 0x87: { int32_t a = dyn_pop_i32(stack, &spv); double d = (double)a; int64_t bits; memcpy(&bits, &d, 8); dyn_push0(stack, &spv, stack_cap, bits); dyn_push0(stack, &spv, stack_cap, 0); break; }
+            case 0x88: { int64_t a = dyn_pop_cat2(stack, &spv); dyn_push0(stack, &spv, stack_cap, (int64_t)(int32_t)a); break; }
+            case 0x89: { int64_t a = dyn_pop_cat2(stack, &spv); float f = (float)a; uint32_t u; memcpy(&u, &f, 4); dyn_push0(stack, &spv, stack_cap, (int64_t)u); break; }
+            case 0x8a: { int64_t a = dyn_pop_cat2(stack, &spv); double d = (double)a; int64_t bits; memcpy(&bits, &d, 8); dyn_push0(stack, &spv, stack_cap, bits); dyn_push0(stack, &spv, stack_cap, 0); break; }
+            case 0x8b: { int64_t ab = dyn_pop0(stack, &spv); dyn_push0(stack, &spv, stack_cap, jc_f2i(ab)); break; }
+            case 0x8c: { int64_t ab = dyn_pop0(stack, &spv); dyn_push0(stack, &spv, stack_cap, jc_f2l(ab)); dyn_push0(stack, &spv, stack_cap, 0); break; }
+            case 0x8d: { int64_t ab = dyn_pop0(stack, &spv); float f; uint32_t u = (uint32_t)ab; memcpy(&f, &u, 4); double d = (double)f; int64_t bits; memcpy(&bits, &d, 8); dyn_push0(stack, &spv, stack_cap, bits); dyn_push0(stack, &spv, stack_cap, 0); break; }
+            case 0x8e: { int64_t ab = dyn_pop_cat2(stack, &spv); dyn_push0(stack, &spv, stack_cap, jc_d2i(ab)); break; }
+            case 0x8f: { int64_t ab = dyn_pop_cat2(stack, &spv); dyn_push0(stack, &spv, stack_cap, jc_d2l(ab)); dyn_push0(stack, &spv, stack_cap, 0); break; }
+            case 0x90: { int64_t ab = dyn_pop_cat2(stack, &spv); double d; memcpy(&d, &ab, 8); float f = (float)d; uint32_t u; memcpy(&u, &f, 4); dyn_push0(stack, &spv, stack_cap, (int64_t)u); break; }
+            case 0x91: { int32_t a = dyn_pop_i32(stack, &spv); dyn_push0(stack, &spv, stack_cap, (int64_t)(int8_t)a); break; }
+            case 0x92: { int32_t a = dyn_pop_i32(stack, &spv); dyn_push0(stack, &spv, stack_cap, (int64_t)(uint16_t)a); break; }
+            case 0x93: { int32_t a = dyn_pop_i32(stack, &spv); dyn_push0(stack, &spv, stack_cap, (int64_t)(int16_t)a); break; }
+            case 0x94: {
+              int64_t b = dyn_pop_cat2(stack, &spv), a = dyn_pop_cat2(stack, &spv);
+              dyn_push0(stack, &spv, stack_cap, a > b ? 1 : (a < b ? -1 : 0));
+              break;
+            }
+            case 0x95: case 0x96: {
+              int64_t bb = dyn_pop0(stack, &spv), ab = dyn_pop0(stack, &spv);
+              float a, b; uint32_t ua = (uint32_t)ab, ub = (uint32_t)bb;
+              memcpy(&a, &ua, 4); memcpy(&b, &ub, 4);
+              int32_t r;
+              if (isnan(a) || isnan(b)) r = (op == 0x96) ? 1 : -1;
+              else r = a > b ? 1 : (a < b ? -1 : 0);
+              dyn_push0(stack, &spv, stack_cap, r);
+              break;
+            }
+            case 0x97: case 0x98: {
+              int64_t bb = dyn_pop_cat2(stack, &spv), ab = dyn_pop_cat2(stack, &spv);
+              double a, b; memcpy(&a, &ab, 8); memcpy(&b, &bb, 8);
+              int32_t r;
+              if (isnan(a) || isnan(b)) r = (op == 0x98) ? 1 : -1;
+              else r = a > b ? 1 : (a < b ? -1 : 0);
+              dyn_push0(stack, &spv, stack_cap, r);
+              break;
+            }
+            case 0x99: case 0x9a: case 0x9b: case 0x9c: case 0x9d: case 0x9e: {
+              int32_t a = dyn_pop_i32(stack, &spv);
+              int32_t take = 0;
+              switch (op) {
+                case 0x99: take = a == 0; break; case 0x9a: take = a != 0; break;
+                case 0x9b: take = a < 0; break; case 0x9c: take = a >= 0; break;
+                case 0x9d: take = a > 0; break; case 0x9e: take = a <= 0; break;
+              }
+              if (take) ip = in->target - 1;
+              break;
+            }
+            case 0x9f: case 0xa0: case 0xa1: case 0xa2: case 0xa3: case 0xa4: {
+              int32_t b = dyn_pop_i32(stack, &spv), a = dyn_pop_i32(stack, &spv);
+              int32_t take = 0;
+              switch (op) {
+                case 0x9f: take = a == b; break; case 0xa0: take = a != b; break;
+                case 0xa1: take = a < b; break; case 0xa2: take = a >= b; break;
+                case 0xa3: take = a > b; break; case 0xa4: take = a <= b; break;
+              }
+              if (take) ip = in->target - 1;
+              break;
+            }
+            case 0xa5: case 0xa6: {
+              int64_t b = dyn_pop0(stack, &spv), a = dyn_pop0(stack, &spv);
+              int32_t take = (op == 0xa5) ? (a == b) : (a != b);
+              if (take) ip = in->target - 1;
+              break;
+            }
+            case 0xa7: case 0xc8:
+              ip = in->target - 1; break;
+            case 0xaa: {
+              int32_t key = dyn_pop_i32(stack, &spv);
+              if (key >= in->sw_lo && key < in->sw_lo + in->sw_count)
+                ip = in->sw_targets[key - in->sw_lo] - 1;
+              else
+                ip = in->sw_def - 1;
+              break;
+            }
+            case 0xab: {
+              int32_t key = dyn_pop_i32(stack, &spv);
+              int32_t dest = in->sw_def;
+              for (int32_t i = 0; i < in->sw_count; i++) {
+                if (in->sw_keys[i] == key) { dest = in->sw_targets[i]; break; }
+                if (in->sw_keys[i] > key) break;
+              }
+              ip = dest - 1;
+              break;
+            }
+            case 0xac: case 0xad: case 0xae: case 0xaf: case 0xb0: {
+              if (op == 0xad || op == 0xaf) retval = dyn_pop_cat2(stack, &spv);
+              else retval = dyn_pop0(stack, &spv);
+              done = 1;
+              break;
+            }
+            case 0xb1: retval = 0; done = 1; break;
+            case 0xb2: case 0xb3: case 0xb4: case 0xb5: {
+              dyn_tier_resolve_field(p, in);
+              DynFieldCache *fc = &in->field;
+              int32_t special = __atomic_load_n(&fc->special, __ATOMIC_RELAXED);
+              if (special != 0) {
+                if (special == 1) dyn_push0(stack, &spv, stack_cap, jc_system_out());
+                else if (special == 2) dyn_push0(stack, &spv, stack_cap, jc_system_err());
+                else dyn_push0(stack, &spv, stack_cap, jc_system_in());
+                break;
+              }
+              int32_t put = (op == 0xb3 || op == 0xb5);
+              int64_t val = 0;
+              int64_t base = 0;
+              if (put) {
+                val = dyn_pop0(stack, &spv);
+                val = norm_desc(fc->fd0, val);
+              }
+              if (op == 0xb4 || op == 0xb5) base = dyn_pop0(stack, &spv);
+              if ((op == 0xb4 || op == 0xb5) && base == 0)
+                dyn_throw("java/lang/NullPointerException", "null field access");
+              int32_t is_static = __atomic_load_n(&fc->is_static, __ATOMIC_RELAXED);
+              if (is_static) {
+                int64_t addr = __atomic_load_n(&fc->addr, __ATOMIC_RELAXED);
+                if (put) {
+                  *(int64_t *)(intptr_t)addr = val;
+                } else {
+                  val = *(int64_t *)(intptr_t)addr;
+                  val = norm_desc(fc->fd0, val);
+                  dyn_push0(stack, &spv, stack_cap, val);
+                  if (fc->fd0 == 'J' || fc->fd0 == 'D') dyn_push0(stack, &spv, stack_cap, 0);
+                }
+              } else {
+                int32_t off = __atomic_load_n(&fc->offset, __ATOMIC_RELAXED);
+                char *fp = (char *)(intptr_t)base + off;
+                if (put) {
+                  *(int64_t *)fp = val;
+                } else {
+                  val = *(int64_t *)fp;
+                  val = norm_desc(fc->fd0, val);
+                  dyn_push0(stack, &spv, stack_cap, val);
+                  if (fc->fd0 == 'J' || fc->fd0 == 'D') dyn_push0(stack, &spv, stack_cap, 0);
+                }
+              }
+              break;
+            }
+            case 0xb6: case 0xb7: case 0xb8: case 0xb9: {
+              int32_t mnp = in->call.param_count;
+              char rk = in->call.ret_kind;
+              int64_t callargs[DYN_MAX_ARGS];
+              int64_t jargs[64];
+              for (int32_t i = mnp - 1; i >= 0; i--) {
+                char k = in->call.param_kinds[i];
+                if (k == 'J' || k == 'D') jargs[i] = dyn_pop_cat2(stack, &spv);
+                else jargs[i] = dyn_pop0(stack, &spv);
+              }
+              int32_t ca = 0;
+              if (op != 0xb8) {
+                if (ca >= DYN_MAX_ARGS) dyn_throw("java/lang/UnsupportedOperationException", "too many arguments for dynamic call");
+                callargs[ca++] = dyn_pop0(stack, &spv);
+              }
+              for (int32_t i = 0; i < mnp; i++) {
+                if (ca >= DYN_MAX_ARGS) dyn_throw("java/lang/UnsupportedOperationException", "too many arguments for dynamic call");
+                callargs[ca++] = jargs[i];
+              }
+              int32_t found = 0;
+              int64_t r = 0;
+              int32_t specialized = 0;
+              if ((op == 0xb6 || op == 0xb9) && in->call.spec_cls != NULL &&
+                  ca > 0 && callargs[0] != 0 &&
+                  jc_class_of(callargs[0]) == in->call.spec_cls) {
+                if (in->call.spec_dm != NULL) {
+                  r = dyn_exec_method(in->call.spec_dm, callargs, ca);
+                  specialized = 1;
+                } else if (in->call.spec_fn != NULL) {
+                  r = dyn_call_compiled(in->call.spec_fn, callargs, ca, rk != 'V');
+                  specialized = 1;
+                }
+                if (specialized) {
+                  __atomic_add_fetch(&in->call.spec_hits, 1, __ATOMIC_RELAXED);
+                  __atomic_add_fetch(&g_tier_specialized, 1, __ATOMIC_RELAXED);
+                }
+              } else if ((op == 0xb6 || op == 0xb9) && in->call.spec_cls != NULL) {
+                __atomic_add_fetch(&in->call.spec_misses, 1, __ATOMIC_RELAXED);
+              }
+              if (!specialized) {
+                if ((op == 0xb6 || op == 0xb9) && ca > 0 && callargs[0] != 0 &&
+                    m->site_prof != NULL) {
+                  dyn_site_record(&m->site_prof[in->pc], jc_class_of(callargs[0]));
+                }
+                r = dyn_invoke(curinfo, op, in->cp_idx, callargs, ca, &found);
+                if (!found) dyn_throw("java/lang/NoSuchMethodError", in->call.name);
+              }
+              dyn_push_ret(stack, &spv, stack_cap, rk, r);
+              break;
+            }
+            case 0xba: { /* invokedynamic */
+              uint16_t idx = in->cp_idx;
+              if (idx == 0 || idx >= curinfo->cp_count || curinfo->cp[idx].tag != 18)
+                dyn_format_error("Bad invokedynamic index");
+              DynCp *e = &curinfo->cp[idx];
+              uint16_t bsm_idx = e->a;
+              const char *iname, *idesc;
+              name_and_type(curinfo, e->b, &iname, &idesc);
+              if (bsm_idx >= curinfo->bsm_count) dyn_format_error("Bad bootstrap index");
+              DynBsm *bsm = &curinfo->bsms[bsm_idx];
+              if (bsm->handle == 0 || bsm->handle >= curinfo->cp_count ||
+                  curinfo->cp[bsm->handle].tag != 15)
+                dyn_format_error("Bad bootstrap handle");
+              DynCp *mh = &curinfo->cp[bsm->handle];
+              const char *bo, *bn, *bd;
+              cp_member(curinfo, mh->b, &bo, &bn, &bd);
+              char ik[64];
+              int32_t inp = 0;
+              char irk = dyn_desc_params(idesc, ik, 64, &inp);
+              int64_t jargs[64];
+              for (int32_t i = inp - 1; i >= 0; i--) {
+                if (ik[i] == 'J' || ik[i] == 'D') jargs[i] = dyn_pop_cat2(stack, &spv);
+                else jargs[i] = dyn_pop0(stack, &spv);
+              }
+              if (strcmp(bo, "java/lang/invoke/LambdaMetafactory") == 0) {
+                DynLambdaSite *site = (DynLambdaSite *)(intptr_t)e->cache;
+                if (site == NULL) {
+                  site = dyn_make_lambda_site(curinfo, iname, idesc, bsm);
+                  e->cache = (int64_t)(intptr_t)site;
+                }
+                jc_object *lo = (jc_object *)jc_alloc(site->cls);
+                if (lo == NULL) dyn_throw("java/lang/OutOfMemoryError", "Java heap space");
+                memset((char *)lo + 8, 0, 8);
+                DynLambdaInstance *inst = (DynLambdaInstance *)GC_MALLOC(sizeof(DynLambdaInstance));
+                memset(inst, 0, sizeof *inst);
+                inst->site = site;
+                for (int32_t i = 0; i < site->cap_count && i < inp; i++) inst->captures[i] = jargs[i];
+                *(DynLambdaInstance **)((char *)lo + 8) = inst;
+                dyn_push_ret(stack, &spv, stack_cap, irk, (int64_t)(intptr_t)lo);
+              } else if (strcmp(bo, "java/lang/invoke/StringConcatFactory") == 0) {
+                int64_t sb = jc_sb_new();
+                if (strcmp(bn, "makeConcatWithConstants") == 0 && bsm->argc > 0) {
+                  uint16_t ridx = bsm->args[0];
+                  const char *recipe = "";
+                  if (ridx != 0 && ridx < curinfo->cp_count) {
+                    DynCp *re = &curinfo->cp[ridx];
+                    if (re->tag == 8) recipe = cp_utf8(curinfo, re->a);
+                    else if (re->tag == 1) recipe = re->utf8;
+                  }
+                  int32_t ai = 0;
+                  for (const char *rp = recipe; rp != NULL && *rp != 0;) {
+                    unsigned char c = (unsigned char)*rp++;
+                    if (c == 0x01 || c == 0x02) {
+                      if (ai < inp) {
+                        char k = ik[ai];
+                        int64_t v = jargs[ai];
+                        if (k == 'L') jc_sb_append_obj(sb, v);
+                        else if (k == 'I' || k == 'S' || k == 'B' || k == 'Z') jc_sb_append_int(sb, (int32_t)v);
+                        else if (k == 'C') jc_sb_append_char(sb, (int32_t)v);
+                        else if (k == 'J') jc_sb_append_long(sb, v);
+                        else if (k == 'F') jc_sb_append_float(sb, v);
+                        else if (k == 'D') jc_sb_append_double(sb, v);
+                        ai++;
+                      }
+                    } else {
+                      uint32_t cp2 = c;
+                      if (c >= 0xF0) {
+                        cp2 = (uint32_t)(c & 0x07) << 18;
+                        cp2 |= (uint32_t)((unsigned char)*rp++ & 0x3F) << 12;
+                        cp2 |= (uint32_t)((unsigned char)*rp++ & 0x3F) << 6;
+                        cp2 |= (uint32_t)((unsigned char)*rp++ & 0x3F);
+                      } else if (c >= 0xE0) {
+                        cp2 = (uint32_t)(c & 0x0F) << 12;
+                        cp2 |= (uint32_t)((unsigned char)*rp++ & 0x3F) << 6;
+                        cp2 |= (uint32_t)((unsigned char)*rp++ & 0x3F);
+                      } else if (c >= 0xC0) {
+                        cp2 = (uint32_t)(c & 0x1F) << 6;
+                        cp2 |= (uint32_t)((unsigned char)*rp++ & 0x3F);
+                      }
+                      if (cp2 >= 0x10000) {
+                        cp2 -= 0x10000;
+                        jc_sb_append_char(sb, (int32_t)(0xD800 + (cp2 >> 10)));
+                        jc_sb_append_char(sb, (int32_t)(0xDC00 + (cp2 & 0x3FF)));
+                      } else {
+                        jc_sb_append_char(sb, (int32_t)cp2);
+                      }
+                    }
+                  }
+                } else {
+                  for (int32_t i = 0; i < inp; i++) {
+                    char k = ik[i];
+                    int64_t v = jargs[i];
+                    if (k == 'L') jc_sb_append_obj(sb, v);
+                    else if (k == 'I' || k == 'S' || k == 'B' || k == 'Z') jc_sb_append_int(sb, (int32_t)v);
+                    else if (k == 'C') jc_sb_append_char(sb, (int32_t)v);
+                    else if (k == 'J') jc_sb_append_long(sb, v);
+                    else if (k == 'F') jc_sb_append_float(sb, v);
+                    else if (k == 'D') jc_sb_append_double(sb, v);
+                  }
+                }
+                int64_t res = jc_sb_to_string(sb);
+                dyn_push_ret(stack, &spv, stack_cap, irk, res);
+              } else {
+                char msg[512];
+                snprintf(msg, sizeof msg, "unsupported invokedynamic bootstrap %s.%s", bo, bn);
+                dyn_throw("java/lang/UnsupportedOperationException", msg);
+              }
+              break;
+            }
+            case 0xbb: { /* new */
+              jc_class *ck = dyn_tier_resolve_class(p, in, cp_class_name(curinfo, in->cp_idx));
+              jc_ensure_class(ck);
+              jc_object *o = (jc_object *)jc_alloc(ck);
+              if (o == NULL) dyn_throw("java/lang/OutOfMemoryError", "Java heap space");
+              memset((char *)o + 8, 0, (size_t)(ck->size > 8 ? ck->size - 8 : 8));
+              dyn_push0(stack, &spv, stack_cap, (int64_t)(intptr_t)o);
+              break;
+            }
+            case 0xbc: { /* newarray */
+              uint8_t atype = (uint8_t)in->a;
+              const char *adesc = "[I";
+              int32_t esz = 4;
+              switch (atype) {
+                case 4: adesc = "[Z"; esz = 1; break;
+                case 5: adesc = "[C"; esz = 2; break;
+                case 6: adesc = "[F"; esz = 4; break;
+                case 7: adesc = "[D"; esz = 8; break;
+                case 8: adesc = "[B"; esz = 1; break;
+                case 9: adesc = "[S"; esz = 2; break;
+                case 10: adesc = "[I"; esz = 4; break;
+                case 11: adesc = "[J"; esz = 8; break;
+              }
+              int32_t len = dyn_pop_i32(stack, &spv);
+              jc_class *ak = dyn_get_array_class(adesc);
+              jc_array *a = (jc_array *)jc_newarray(ak, len, esz);
+              dyn_push0(stack, &spv, stack_cap, (int64_t)(intptr_t)a);
+              break;
+            }
+            case 0xbd: { /* anewarray */
+              const char *cn = cp_class_name(curinfo, in->cp_idx);
+              char adesc[512];
+              if (cn[0] == '[') snprintf(adesc, sizeof adesc, "[%s", cn);
+              else snprintf(adesc, sizeof adesc, "[L%s;", cn);
+              jc_class *ak = dyn_get_array_class(adesc);
+              int32_t len = dyn_pop_i32(stack, &spv);
+              jc_array *a = (jc_array *)jc_newarray(ak, len, 8);
+              dyn_push0(stack, &spv, stack_cap, (int64_t)(intptr_t)a);
+              break;
+            }
+            case 0xbe: {
+              int64_t arr = dyn_pop0(stack, &spv);
+              if (arr == 0) dyn_throw("java/lang/NullPointerException", "array length");
+              dyn_push0(stack, &spv, stack_cap, ((jc_array *)(intptr_t)arr)->length);
+              break;
+            }
+            case 0xbf: {
+              int64_t exc = dyn_pop0(stack, &spv);
+              if (exc == 0) dyn_throw("java/lang/NullPointerException", "throw null");
+              jc_throw(exc);
+              break;
+            }
+            case 0xc0: {
+              jc_class *ck = dyn_tier_resolve_class(p, in, cp_class_name(curinfo, in->cp_idx));
+              int64_t v = dyn_pop0(stack, &spv);
+              v = jc_checkcast(v, ck);
+              dyn_push0(stack, &spv, stack_cap, v);
+              break;
+            }
+            case 0xc1: {
+              jc_class *ck = dyn_tier_resolve_class(p, in, cp_class_name(curinfo, in->cp_idx));
+              int64_t v = dyn_pop0(stack, &spv);
+              dyn_push0(stack, &spv, stack_cap, jc_instanceof(v, ck) ? 1 : 0);
+              break;
+            }
+            case 0xc2: { int64_t o = dyn_pop0(stack, &spv); jc_monitor_enter(o); break; }
+            case 0xc3: { int64_t o = dyn_pop0(stack, &spv); jc_monitor_exit(o); break; }
+            case 0xc5: {
+              jc_class *ak = dyn_tier_resolve_class(p, in, cp_class_name(curinfo, in->cp_idx));
+              int32_t dims = in->b;
+              int32_t lens[32];
+              for (int32_t i = dims - 1; i >= 0; i--) lens[i] = dyn_pop_i32(stack, &spv);
+              void *a = jc_multianewarray(ak, dims, lens);
+              dyn_push0(stack, &spv, stack_cap, (int64_t)(intptr_t)a);
+              break;
+            }
+            case 0xc6: case 0xc7: {
+              int64_t v = dyn_pop0(stack, &spv);
+              int32_t take = (op == 0xc6) ? (v == 0) : (v != 0);
+              if (take) ip = in->target - 1;
+              break;
+            }
+            default: {
+              char msg[128];
+              snprintf(msg, sizeof msg, "unsupported bytecode opcode 0x%02x", (unsigned)op);
+              dyn_throw("java/lang/UnsupportedOperationException", msg);
+            }
+          }
+          dyn_bounds(stack, spv, stack_cap);
+          sp = spv;
+          ip++;
+        }
+        jc_frame_pop();
+        jc_method_leave(prev_loader);
+        return retval;
+      }
     }
     /* Exception thrown in this method: frame was already detached by jc_throw. */
     free(f);
@@ -2065,7 +3338,7 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
       DynExc *e = &m->excs[i];
       if (lpc < (int32_t)e->start || lpc >= (int32_t)e->end) continue;
       if (e->catch_idx != 0) {
-        JcDynClass *curinfo = dyn_info_for(m->cls);
+        JcDynClass *curinfo = m->owner_info;
         const char *cn = cp_class_name(curinfo, e->catch_idx);
         jc_class *ck = dyn_resolve_class_name(curinfo, cn);
         if (!jc_instanceof(exc, ck)) continue;
@@ -2080,6 +3353,11 @@ static int64_t dyn_exec_method(JcDynMethod *m, const int64_t *args, int32_t argc
     sp = 0;
     stack[sp++] = exc;
     pc = handler;
+    if (prog != NULL) {
+      int32_t hip = prog->pc_to_ip[handler];
+      if (hip >= 0) ip = hip;
+      else prog = NULL;
+    }
   }
 }
 
@@ -2267,6 +3545,7 @@ static DynLambdaSite *dyn_make_lambda_site(JcDynClass *cur, const char *iname,
     dyn_throw("java/lang/UnsupportedOperationException", "dynamic method table exhausted");
   m->slot = g_next_slot++;
   m->trampoline = jc_dyn_trampoline_at(m->slot);
+  m->owner_info = info;
   g_slot_methods[m->slot] = m;
   info->method_count = 1;
   site->cls = k;

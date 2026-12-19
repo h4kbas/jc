@@ -135,6 +135,25 @@ corresponding forms. Profile generation requires the host target; `-lto` also
 supports cross targets through zig-compiled runtime bitcode. `-runtime-lib`
 cannot be combined with `-lto` or PGO.
 
+### Runtime tiering for dynamic code
+
+Runtime-defined bytecode (for example classes from `Lookup.defineClass`) is
+interpreted by default. Hot dynamic methods are recompiled into a decoded
+instruction form with cached field/class lookups and inline-cache guards for
+profile-guided receiver specialization; fallback dispatch keeps polymorphic
+sites correct.
+
+```sh
+# Disable tiering (interpreter only)
+JC_TIERED=off ./app
+
+# Tune the hot threshold, print stats, and persist/consume a receiver profile
+JC_TIER_THRESHOLD=128 JC_TIER_STATS=1 JC_TIER_PROFILE=app.tier ./app
+```
+
+The profile is read when present and rewritten on exit. `JC_TIER_PROFILE_OUT`
+sets a separate output path.
+
 ### Value representation
 
 Every JVM local and operand stack slot is an `i64` LLVM alloca. Primitives use
