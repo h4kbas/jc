@@ -133,6 +133,18 @@ static int32_t iso_country_index(const char *country) {
   return -1;
 }
 
+static int32_t str_keys_index(const char *key, const char *const *keys, int32_t count) {
+  int lo = 0, hi = count - 1;
+  while (lo <= hi) {
+    int mid = (lo + hi) / 2;
+    int c = strcmp(key, keys[mid]);
+    if (c == 0) return mid;
+    if (c < 0) hi = mid - 1;
+    else lo = mid + 1;
+  }
+  return -1;
+}
+
 static int32_t currency_index(const char *code) {
   int lo = 0, hi = jc_currency_count - 1;
   while (lo <= hi) {
@@ -474,11 +486,29 @@ static void parse_language_tag(const char *input, jc_tag_parts *out) {
       set_tag_error(out, token_offset(toks, i), toks[i]);
       goto finish;
     }
-    append_piece(out->ext, sizeof out->ext, '-', "x");
+    int lvariant = -1;
     for (int k = i + 1; k < j; k++) {
-      char item[32];
-      copy_lower(item, sizeof item, toks[k]);
-      append_piece(out->ext, sizeof out->ext, '-', item);
+      if (ci_cmp(toks[k], "lvariant") == 0) { lvariant = k; break; }
+    }
+    if (lvariant >= 0) {
+      if (lvariant > i + 1) {
+        append_piece(out->ext, sizeof out->ext, '-', "x");
+        for (int k = i + 1; k < lvariant; k++) {
+          char item[32];
+          copy_lower(item, sizeof item, toks[k]);
+          append_piece(out->ext, sizeof out->ext, '-', item);
+        }
+      }
+      for (int k = lvariant + 1; k < j; k++) {
+        append_piece(out->variant, sizeof out->variant, '_', toks[k]);
+      }
+    } else {
+      append_piece(out->ext, sizeof out->ext, '-', "x");
+      for (int k = i + 1; k < j; k++) {
+        char item[32];
+        copy_lower(item, sizeof item, toks[k]);
+        append_piece(out->ext, sizeof out->ext, '-', item);
+      }
     }
     i = j;
   }
@@ -488,6 +518,15 @@ finish:
   if (have_lang) {
     if (first_extlang[0] != '\0') copy_bounded(out->lang, sizeof out->lang, first_extlang);
     else if (strcmp(primary, "und") != 0) copy_bounded(out->lang, sizeof out->lang, primary);
+  }
+  if (out->script[0] == '\0' && out->ext[0] == '\0') {
+    if (strcmp(out->lang, "ja") == 0 && strcmp(out->region, "JP") == 0 &&
+        strcmp(out->variant, "JP") == 0) {
+      copy_bounded(out->ext, sizeof out->ext, "u-ca-japanese");
+    } else if (strcmp(out->lang, "th") == 0 && strcmp(out->region, "TH") == 0 &&
+               strcmp(out->variant, "TH") == 0) {
+      copy_bounded(out->ext, sizeof out->ext, "u-nu-thai");
+    }
   }
 }
 
@@ -857,6 +896,17 @@ int64_t jc_locale_clone(int64_t o) {
                                to_utf8(l->script), to_utf8(l->ext), 0);
 }
 
+static int64_t display_name_lookup(const char *key, const jc_locale_data_entry *meta,
+                                   const char *const *keys, int32_t count, uint32_t group,
+                                   const uint32_t *vals, const char *fallback) {
+  int32_t idx = str_keys_index(key, keys, count);
+  if (meta != NULL && idx >= 0) {
+    const char *v = pool_str(vals[(int32_t)group * count + idx]);
+    if (v[0] != '\0') return str_cstr(v);
+  }
+  return str_cstr(fallback != NULL ? fallback : key);
+}
+
 static int64_t locale_display_lang(int64_t o, int64_t display) {
   if (display == 0) display = jc_locale_getDisplayDefault();
   char *lang = to_utf8(locale_state(o)->lang);
@@ -881,25 +931,300 @@ static int64_t locale_display_country(int64_t o, int64_t display) {
   return str_cstr(country);
 }
 
+static int64_t locale_display_script(int64_t o, int64_t display) {
+  if (display == 0) display = jc_locale_getDisplayDefault();
+  char *script = to_utf8(locale_state(o)->script);
+  if (script[0] == '\0') return str_cstr("");
+  const jc_locale_data_entry *meta = locale_data_for(display);
+  return display_name_lookup(script, meta, jc_dscript_keys, jc_dscript_keys_count,
+                             meta != NULL ? meta->dscript : 0, jc_dscript_vals, script);
+}
+
+static int64_t locale_display_variant_token(const char *tok, const jc_locale_data_entry *meta) {
+  char up[256];
+  size_t n = strlen(tok);
+  if (n >= sizeof up) n = sizeof up - 1;
+  for (size_t i = 0; i < n; i++) up[i] = (char)toupper((unsigned char)tok[i]);
+  up[n] = '\0';
+  return display_name_lookup(up, meta, jc_dvariant_keys, jc_dvariant_keys_count,
+                             meta != NULL ? meta->dvariant : 0, jc_dvariant_vals, tok);
+}
+
+static int64_t locale_display_variant_loc(int64_t o, int64_t display) {
+  if (display == 0) display = jc_locale_getDisplayDefault();
+  jc_locale_state *l = locale_state(o);
+  char *variant = to_utf8(l->variant);
+  if (variant[0] == '\0') return str_cstr("");
+  const jc_locale_data_entry *meta = locale_data_for(display);
+  char out[2048];
+  out[0] = '\0';
+  const char *p = variant;
+  while (*p) {
+    const char *end = strchr(p, '_');
+    size_t len = end != NULL ? (size_t)(end - p) : strlen(p);
+    if (len > 0) {
+      char tok[256];
+      if (len >= sizeof tok) len = sizeof tok - 1;
+      memcpy(tok, p, len);
+      tok[len] = '\0';
+      char *name = to_utf8(locale_display_variant_token(tok, meta));
+      if (out[0] != '\0') strncat(out, ", ", sizeof out - strlen(out) - 1);
+      strncat(out, name, sizeof out - strlen(out) - 1);
+    }
+    if (end == NULL) break;
+    p = end + 1;
+  }
+  return str_cstr(out);
+}
+
 int64_t jc_locale_getDisplayLanguage(int64_t o) { return locale_display_lang(o, 0); }
 int64_t jc_locale_getDisplayLanguage_loc(int64_t o, int64_t loc) { return locale_display_lang(o, loc); }
 int64_t jc_locale_getDisplayCountry(int64_t o) { return locale_display_country(o, 0); }
 int64_t jc_locale_getDisplayCountry_loc(int64_t o, int64_t loc) { return locale_display_country(o, loc); }
-int64_t jc_locale_getDisplayVariant(int64_t o) { return locale_state(o)->variant; }
-int64_t jc_locale_getDisplayVariant_loc(int64_t o, int64_t loc) { (void)loc; return locale_state(o)->variant; }
-int64_t jc_locale_getDisplayScript(int64_t o) { return locale_state(o)->script; }
-int64_t jc_locale_getDisplayScript_loc(int64_t o, int64_t loc) { (void)loc; return locale_state(o)->script; }
+int64_t jc_locale_getDisplayVariant(int64_t o) { return locale_display_variant_loc(o, 0); }
+int64_t jc_locale_getDisplayVariant_loc(int64_t o, int64_t loc) { return locale_display_variant_loc(o, loc); }
+int64_t jc_locale_getDisplayScript(int64_t o) { return locale_display_script(o, 0); }
+int64_t jc_locale_getDisplayScript_loc(int64_t o, int64_t loc) { return locale_display_script(o, loc); }
+
+static void display_add(int64_t *names, int *count, int64_t s) {
+  if (s == 0) return;
+  char *u = to_utf8(s);
+  if (u[0] == '\0') return;
+  if (*count < 128) names[(*count)++] = s;
+}
+
+static int64_t display_uext_value(const char *key, const char *type,
+                                  const jc_locale_data_entry *meta) {
+  char keybuf[64];
+  const char *keyname = key;
+  int32_t kidx = str_keys_index(key, jc_uext_keys, jc_uext_keys_count);
+  if (meta != NULL && kidx >= 0) {
+    const char *v = pool_str(jc_dkey_vals[(int32_t)meta->dkey * jc_uext_keys_count + kidx]);
+    if (v[0] != '\0') keyname = v;
+  } else {
+    snprintf(keybuf, sizeof keybuf, "%s", key);
+    keyname = keybuf;
+  }
+  if (type[0] == '\0') return str_cstr(keyname);
+
+  char pair[320];
+  snprintf(pair, sizeof pair, "%s:%s", key, type);
+  int32_t tidx = str_keys_index(pair, jc_uext_type_keys, jc_uext_type_keys_count);
+  if (meta != NULL && tidx >= 0) {
+    const char *v = pool_str(jc_dtype_vals[(int32_t)meta->dtype * jc_uext_type_keys_count + tidx]);
+    if (v[0] != '\0') return str_cstr(v);
+  }
+
+  const char *display_type = type;
+  char converted[256];
+  if (strcmp(key, "cu") == 0) {
+    size_t n = strlen(type);
+    if (n < sizeof converted) {
+      for (size_t i = 0; i < n; i++) converted[i] = (char)toupper((unsigned char)type[i]);
+      converted[n] = '\0';
+      int32_t cidx = currency_index(converted);
+      if (meta != NULL && cidx >= 0) {
+        const char *v = pool_str(jc_curname_vals[(int32_t)meta->curname * jc_currency_count + cidx]);
+        if (v[0] != '\0') display_type = v;
+      }
+    }
+  } else if (strcmp(key, "rg") == 0 && strlen(type) == 6 &&
+             ascii_alpha(type[0]) && ascii_alpha(type[1]) &&
+             (type[2] == 'z' || type[2] == 'Z') && (type[3] == 'z' || type[3] == 'Z') &&
+             (type[4] == 'z' || type[4] == 'Z') && (type[5] == 'z' || type[5] == 'Z')) {
+    char region[3];
+    region[0] = (char)toupper((unsigned char)type[0]);
+    region[1] = (char)toupper((unsigned char)type[1]);
+    region[2] = '\0';
+    int32_t ridx = iso_country_index(region);
+    if (meta != NULL && ridx >= 0) {
+      const char *v = pool_str(jc_dcountry_vals[(int32_t)meta->dcountry * jc_dcountry_keys_count + ridx]);
+      if (v[0] != '\0') display_type = v;
+    }
+  }
+  char out[512];
+  snprintf(out, sizeof out, "%s: %s", keyname, display_type);
+  return str_cstr(out);
+}
+
+typedef struct { char key[8]; char type[256]; } display_uext_pair;
+
+static void display_add_extensions(int64_t o, const jc_locale_data_entry *meta,
+                                   int64_t *names, int *count) {
+  jc_locale_state *l = locale_state(o);
+  char *ext = to_utf8(l->ext);
+  char work[1024];
+  snprintf(work, sizeof work, "%s", ext);
+
+  int has_u = 0;
+  char *scan = work;
+  while (*scan) {
+    char *dash = strchr(scan, '-');
+    if (dash != NULL) *dash = '\0';
+    if (strlen(scan) == 1 && scan[0] == 'u') { has_u = 1; break; }
+    if (dash == NULL) break;
+    scan = dash + 1;
+  }
+  if (!has_u) {
+    char *lang = to_utf8(l->lang);
+    char *country = to_utf8(l->country);
+    char *variant = to_utf8(l->variant);
+    char *script = to_utf8(l->script);
+    if (script[0] == '\0') {
+      const char *compat = NULL;
+      if (strcmp(lang, "ja") == 0 && strcmp(country, "JP") == 0 && strcmp(variant, "JP") == 0) {
+        compat = "u-ca-japanese";
+      } else if (strcmp(lang, "th") == 0 && strcmp(country, "TH") == 0 && strcmp(variant, "TH") == 0) {
+        compat = "u-nu-thai";
+      }
+      if (compat != NULL) {
+        if (ext[0] != '\0') snprintf(work, sizeof work, "%s-%s", ext, compat);
+        else snprintf(work, sizeof work, "%s", compat);
+      }
+    }
+  }
+
+  char *toks[256];
+  int nt = 0;
+  char *p = work;
+  while (nt < 256) {
+    char *dash = strchr(p, '-');
+    if (dash != NULL) *dash = '\0';
+    if (*p != '\0') toks[nt++] = p;
+    if (dash == NULL) break;
+    p = dash + 1;
+  }
+  int start = -1;
+  for (int i = 0; i < nt; i++) {
+    if (strlen(toks[i]) == 1 && toks[i][0] == 'u') { start = i + 1; break; }
+  }
+  if (start < 0) return;
+
+  char attrs[64][16];
+  int nattrs = 0;
+  display_uext_pair pairs[64];
+  int npairs = 0;
+  int i = start;
+  while (i < nt && strlen(toks[i]) >= 3 && strlen(toks[i]) <= 8) {
+    if (nattrs < 64) {
+      snprintf(attrs[nattrs], sizeof attrs[nattrs], "%s", toks[i]);
+      nattrs++;
+    }
+    i++;
+  }
+  while (i < nt && strlen(toks[i]) == 2) {
+    char key[8];
+    snprintf(key, sizeof key, "%s", toks[i++]);
+    char type[256];
+    type[0] = '\0';
+    while (i < nt && strlen(toks[i]) >= 3 && strlen(toks[i]) <= 8) {
+      if (type[0] != '\0') append_piece(type, sizeof type, '-', toks[i]);
+      else append_piece(type, sizeof type, '\0', toks[i]);
+      i++;
+    }
+    if (npairs < 64) {
+      snprintf(pairs[npairs].key, sizeof pairs[npairs].key, "%s", key);
+      snprintf(pairs[npairs].type, sizeof pairs[npairs].type, "%s", type);
+      npairs++;
+    }
+  }
+  for (int a = 1; a < nattrs; a++) {
+    char tmp[16];
+    snprintf(tmp, sizeof tmp, "%s", attrs[a]);
+    int b = a - 1;
+    while (b >= 0 && strcmp(attrs[b], tmp) > 0) {
+      snprintf(attrs[b + 1], sizeof attrs[b + 1], "%s", attrs[b]);
+      b--;
+    }
+    snprintf(attrs[b + 1], sizeof attrs[b + 1], "%s", tmp);
+  }
+  for (int a = 1; a < npairs; a++) {
+    display_uext_pair tmp = pairs[a];
+    int b = a - 1;
+    while (b >= 0 && strcmp(pairs[b].key, tmp.key) > 0) {
+      pairs[b + 1] = pairs[b];
+      b--;
+    }
+    pairs[b + 1] = tmp;
+  }
+  for (int a = 0; a < nattrs; a++) {
+    int64_t s = display_name_lookup(attrs[a], meta, jc_uext_keys, jc_uext_keys_count,
+                                    meta != NULL ? meta->dkey : 0, jc_dkey_vals, attrs[a]);
+    display_add(names, count, s);
+  }
+  for (int a = 0; a < npairs; a++) {
+    int64_t s = display_uext_value(pairs[a].key, pairs[a].type, meta);
+    display_add(names, count, s);
+  }
+}
 
 int64_t jc_locale_getDisplayName_loc(int64_t o, int64_t display) {
+  if (o == 0) jc_throw_null();
   if (display == 0) display = jc_locale_getDisplayDefault();
+  jc_locale_state *l = locale_state(o);
+  const jc_locale_data_entry *meta = locale_data_for(display);
+
   int64_t lang = locale_display_lang(o, display);
+  int64_t script = locale_display_script(o, display);
   int64_t country = locale_display_country(o, display);
-  char *l = to_utf8(lang), *c = to_utf8(country);
-  if (l[0] == '\0' && c[0] == '\0') return str_cstr("");
-  if (c[0] == '\0') return lang;
-  if (l[0] == '\0') return country;
-  char buf[512];
-  snprintf(buf, sizeof buf, "%s (%s)", l, c);
+  char *lstr = to_utf8(lang), *sstr = to_utf8(script), *cstr = to_utf8(country);
+
+  int64_t names[128];
+  int n = 0;
+  int has_primary = lstr[0] != '\0' || sstr[0] != '\0' || cstr[0] != '\0';
+  char *variant = to_utf8(l->variant);
+  if (!has_primary) {
+    if (variant[0] == '\0') return str_cstr("");
+    const char *p = variant;
+    while (*p) {
+      const char *end = strchr(p, '_');
+      size_t len = end != NULL ? (size_t)(end - p) : strlen(p);
+      if (len > 0) {
+        char tok[256];
+        if (len >= sizeof tok) len = sizeof tok - 1;
+        memcpy(tok, p, len);
+        tok[len] = '\0';
+        display_add(names, &n, locale_display_variant_token(tok, meta));
+      }
+      if (end == NULL) break;
+      p = end + 1;
+    }
+  } else {
+    display_add(names, &n, lang);
+    display_add(names, &n, script);
+    display_add(names, &n, country);
+    if (variant[0] != '\0') {
+      const char *p = variant;
+      while (*p) {
+        const char *end = strchr(p, '_');
+        size_t len = end != NULL ? (size_t)(end - p) : strlen(p);
+        if (len > 0) {
+          char tok[256];
+          if (len >= sizeof tok) len = sizeof tok - 1;
+          memcpy(tok, p, len);
+          tok[len] = '\0';
+          display_add(names, &n, locale_display_variant_token(tok, meta));
+        }
+        if (end == NULL) break;
+        p = end + 1;
+      }
+    }
+    display_add_extensions(o, meta, names, &n);
+  }
+
+  if (n == 0) return str_cstr("");
+  if (n == 1) return names[0];
+  char buf[8192];
+  buf[0] = '\0';
+  char *main_name = to_utf8(names[0]);
+  strncat(buf, main_name, sizeof buf - strlen(buf) - 1);
+  strncat(buf, " (", sizeof buf - strlen(buf) - 1);
+  for (int i = 1; i < n; i++) {
+    if (i > 1) strncat(buf, ", ", sizeof buf - strlen(buf) - 1);
+    char *part = to_utf8(names[i]);
+    strncat(buf, part, sizeof buf - strlen(buf) - 1);
+  }
+  strncat(buf, ")", sizeof buf - strlen(buf) - 1);
   return str_cstr(buf);
 }
 
