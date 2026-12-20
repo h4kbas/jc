@@ -1019,7 +1019,7 @@ func buildMergedObject(o *options, t target, irPath, objPath string, plan pgoPla
 		return nil, false, err
 	}
 	defer os.RemoveAll(tmp)
-	rtBC, err := ensureRuntimeBitcode(o, t, debug)
+	rtBC, extraObjs, err := ensureRuntimeBitcode(o, t, debug)
 	if err != nil {
 		return nil, false, err
 	}
@@ -1068,7 +1068,7 @@ func buildMergedObject(o *options, t target, irPath, objPath string, plan pgoPla
 		runCmd(o, opt, "-"+optLevel(o.opt), merged, "-o", optimized)
 		compile(optimized)
 	}
-	return []string{objPath}, profileRuntime, nil
+	return append([]string{objPath}, extraObjs...), profileRuntime, nil
 }
 
 func lookupTarget(triple string) (target, bool) {
@@ -1720,32 +1720,85 @@ func pathFresh(lib string, srcs, hdrs []string) bool {
 	return true
 }
 
+// ltoExcludedRuntimeSources are compiled as native objects alongside the LTO
+// bitcode instead of being merged into it. Keeping the large javadoc/compiler
+// tooling module out of the merged bitcode keeps LTO codegen stable on macOS
+// and avoids optimizing unused tooling paths into every binary.
+var ltoExcludedRuntimeSources = map[string]bool{"jc_javadoc.c": true}
+
 // ensureRuntimeBitcode compiles the C runtime sources to LLVM bitcode so LTO
-// and PGO can optimize across the generated Java IR and runtime calls.
-func ensureRuntimeBitcode(o *options, t target, debug bool) (string, error) {
+// and PGO can optimize across the generated Java IR and runtime calls. It also
+// returns native objects for any runtime sources excluded from the merge.
+func ensureRuntimeBitcode(o *options, t target, debug bool) (string, []string, error) {
 	srcs, hdrs, err := runtimeSources(debug)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	lib := runtimeBitcodePath(o, t, debug)
-	if runtimeArchiveFresh(o, t, lib, srcs, hdrs, true, debug) {
-		return lib, nil
-	}
 	if err := os.MkdirAll(filepath.Dir(lib), 0o755); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	host := t.Triple == hostTriple()
 	var cc string
 	if host {
 		cc = "clang"
 		if _, err := exec.LookPath(cc); err != nil {
-			return "", fmt.Errorf("clang not found")
+			return "", nil, fmt.Errorf("clang not found")
 		}
 	} else {
 		cc = "zig"
 		if _, err := exec.LookPath(cc); err != nil {
-			return "", fmt.Errorf("cross compilation needs zig in PATH")
+			return "", nil, fmt.Errorf("cross compilation needs zig in PATH")
 		}
+	}
+	useGC := compileGC(o, t)
+	var bitcodeSrcs []string
+	var extraSrcs []string
+	for _, src := range srcs {
+		if ltoExcludedRuntimeSources[filepath.Base(src)] {
+			extraSrcs = append(extraSrcs, src)
+		} else {
+			bitcodeSrcs = append(bitcodeSrcs, src)
+		}
+	}
+	var extraObjs []string
+	for _, src := range extraSrcs {
+		name := strings.TrimSuffix(filepath.Base(src), ".c") + "-lto.o"
+		if debug {
+			name = strings.TrimSuffix(name, ".o") + "-debug.o"
+		}
+		obj := filepath.Join(filepath.Dir(lib), name)
+		extraObjs = append(extraObjs, obj)
+		if runtimeArchiveFresh(o, t, obj, []string{src}, hdrs, true, debug) {
+			continue
+		}
+		var args []string
+		if host {
+			args = append([]string{"--target=" + t.Triple, "-O2", "-funwind-tables"}, sysrootFlag(o)...)
+		} else {
+			args = append([]string{"cc", "-target", t.Zig, "-O2", "-funwind-tables"}, sysrootFlag(o)...)
+		}
+		if debug {
+			args = append(args, "-DJC_DEBUG")
+		}
+		if !useGC {
+			args = append(args, "-DJC_NO_GC")
+		} else if inc, _ := gcPrefix(); inc != "" {
+			args = append(args, inc)
+		}
+		if t.Platform == "android" || t.Platform == "ios" {
+			args = append(args, "-fPIC")
+		}
+		args = append(args, "-c", src, "-o", obj)
+		args = append(args, runtimeIncludeFlags()...)
+		if host && !strings.Contains(t.Triple, "windows") {
+			args = append(args, "-fasynchronous-unwind-tables")
+		}
+		runCmd(o, cc, args...)
+		writeRuntimeStamp(o, t, obj, true, debug)
+	}
+	if runtimeArchiveFresh(o, t, lib, srcs, hdrs, true, debug) {
+		return lib, extraObjs, nil
 	}
 	objDir := filepath.Join(filepath.Dir(lib), "obj-bc")
 	if debug {
@@ -1753,11 +1806,10 @@ func ensureRuntimeBitcode(o *options, t target, debug bool) (string, error) {
 	}
 	_ = os.RemoveAll(objDir)
 	if err := os.MkdirAll(objDir, 0o755); err != nil {
-		return "", err
+		return "", nil, err
 	}
-	useGC := compileGC(o, t)
 	var objs []string
-	for _, src := range srcs {
+	for _, src := range bitcodeSrcs {
 		obj := filepath.Join(objDir, strings.TrimSuffix(filepath.Base(src), ".c")+".bc")
 		var args []string
 		if host {
@@ -1797,7 +1849,7 @@ func ensureRuntimeBitcode(o *options, t target, debug bool) (string, error) {
 	}
 	llvmLink, err := findLLVMTool("llvm-link")
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	os.Remove(lib)
 	runCmd(o, llvmLink, append([]string{"-o", lib}, objs...)...)
@@ -1805,7 +1857,7 @@ func ensureRuntimeBitcode(o *options, t target, debug bool) (string, error) {
 	if o.verbose {
 		fmt.Fprintln(os.Stderr, "runtime bitcode:", lib)
 	}
-	return lib, nil
+	return lib, extraObjs, nil
 }
 
 func link(o *options, t target, objs []string, out string, profileRuntime bool) {
