@@ -1556,6 +1556,14 @@ static int builtin_implements(jc_class *k, jc_class *iface) {
   }
   if (!strcmp(c, "jc/MBeanServerImpl")) return !strcmp(i, "javax/management/MBeanServer") || !strcmp(i, "javax/management/MBeanServerConnection");
   if (!strcmp(c, "jc/JmxListener")) return !strcmp(i, "javax/management/NotificationListener");
+  if (!strcmp(c, "jc/JmxRmiServer")) return !strcmp(i, "javax/management/remote/rmi/RMIServer") || !strcmp(i, "java/rmi/Remote");
+  if (!strcmp(c, "jc/JmxRmiConnection")) return !strcmp(i, "javax/management/remote/rmi/RMIConnection") || !strcmp(i, "java/rmi/Remote") || !strcmp(i, "java/io/Closeable") || !strcmp(i, "java/lang/AutoCloseable");
+  if (!strcmp(c, "jc/JmxRemoteConnection")) return !strcmp(i, "javax/management/MBeanServerConnection");
+  if (!strcmp(c, "jc/JmxRemoteListenerImpl")) return !strcmp(i, "jc/JmxRemoteCallback") || !strcmp(i, "java/rmi/Remote");
+  if (!strcmp(c, "jc/JmxRemoteNotifyListener")) return !strcmp(i, "javax/management/NotificationListener");
+  if (!strcmp(c, "jc/JmxRemoteCallback")) return !strcmp(i, "java/rmi/Remote");
+  if (!strcmp(c, "javax/management/remote/rmi/RMIServer")) return !strcmp(i, "java/rmi/Remote");
+  if (!strcmp(c, "javax/management/remote/rmi/RMIConnection")) return !strcmp(i, "java/rmi/Remote") || !strcmp(i, "java/io/Closeable") || !strcmp(i, "java/lang/AutoCloseable");
   if (!strcmp(c, "javax/management/ObjectName")) return cmpable || !strcmp(i, "javax/management/QueryExp") || !strcmp(i, "java/io/Serializable");
   if (!strcmp(c, "javax/management/openmbean/CompositeDataSupport")) return !strcmp(i, "javax/management/openmbean/CompositeData") || !strcmp(i, "java/io/Serializable");
   if (!strcmp(c, "com/sun/management/GcInfo")) return !strcmp(i, "javax/management/openmbean/CompositeData") || !strcmp(i, "javax/management/openmbean/CompositeDataView");
@@ -2300,6 +2308,10 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
   if (!strcmp(k->name, "jc/JmxListener") && !strcmp(in, "javax/management/NotificationListener") &&
       !strcmp(name, "handleNotification") && !strcmp(desc, "(Ljavax/management/Notification;Ljava/lang/Object;)V")) {
     return (void *)jc_jmx_listener_handle;
+  }
+  if (!strcmp(k->name, "jc/JmxRemoteNotifyListener") && !strcmp(in, "javax/management/NotificationListener") &&
+      !strcmp(name, "handleNotification") && !strcmp(desc, "(Ljavax/management/Notification;Ljava/lang/Object;)V")) {
+    return (void *)jc_jmx_remote_bridge_handle;
   }
   if (strcmp(in, "java/lang/Thread$UncaughtExceptionHandler") == 0 &&
       strcmp(name, "uncaughtException") == 0 &&

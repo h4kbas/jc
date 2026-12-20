@@ -77,13 +77,15 @@
     },
     {
       "name": "java.management.rmi",
-      "status": "missing",
+      "status": "partial",
       "app": "testdata/modules/java.management.rmi/Main.java",
       "tests": [
         "TestModuleParity",
-        "TestManagementRemote"
+        "TestManagementRemote",
+        "TestManagementRmiMBean",
+        "TestManagementRmiProviders"
       ],
-      "notes": "In-process JMX remote connector subset; no RMI transport."
+      "notes": "JMX remote connector over the native RMI transport, registry/direct service URLs and protocol provider factories; remote MBean queries/notifications."
     },
     {
       "name": "java.naming",

@@ -12,6 +12,33 @@ var managementRuntimeExterns = []struct {
 	{"jc_mgmt_const", "i64", []string{"i32"}},
 }
 
+// jmxRemoteReq lists the builtin classes and interfaces needed by remote JMX
+// over the native RMI transport. The RMI transport creates dynamic proxies for
+// RMIServer, RMIConnection and JmxRemoteCallback, so these must be loaded
+// before the shared jc/Proxy template is built.
+var jmxRemoteReq = []string{
+	"javax/management/remote/JMXServiceURL",
+	"javax/management/remote/JMXConnector",
+	"javax/management/remote/JMXConnectorFactory",
+	"javax/management/remote/JMXConnectorServer",
+	"javax/management/remote/JMXConnectorServerFactory",
+	"javax/management/remote/JMXConnectorServerMBean",
+	"javax/management/remote/JMXAddressable",
+	"javax/management/remote/JMXConnectorProvider",
+	"javax/management/remote/JMXConnectorServerProvider",
+	"javax/management/remote/rmi/RMIConnector",
+	"javax/management/remote/rmi/RMIConnectorServer",
+	"javax/management/remote/rmi/RMIServer",
+	"javax/management/remote/rmi/RMIServerImpl",
+	"javax/management/remote/rmi/RMIConnection",
+	"jc/JmxRmiServer",
+	"jc/JmxRmiConnection",
+	"jc/JmxRemoteConnection",
+	"jc/JmxRemoteListenerImpl",
+	"jc/JmxRemoteNotifyListener",
+	"jc/JmxRemoteCallback",
+}
+
 func init() {
 	for name, def := range map[string]builtinDef{
 		"javax/management/JMException":                    {Name: "javax/management/JMException", Super: "java/lang/Exception", Size: 24},
@@ -71,15 +98,36 @@ func init() {
 		"javax/management/remote/JMXConnectorServer":        {Name: "javax/management/remote/JMXConnectorServer", Super: "javax/management/NotificationBroadcasterSupport", Size: 16},
 		"javax/management/remote/rmi/RMIConnectorServer":    {Name: "javax/management/remote/rmi/RMIConnectorServer", Super: "javax/management/remote/JMXConnectorServer", Size: 16},
 		"javax/management/remote/rmi/RMIConnector":          {Name: "javax/management/remote/rmi/RMIConnector", Super: "java/lang/Object", Size: 16},
-		"javax/management/remote/rmi/RMIServer":             {Name: "javax/management/remote/rmi/RMIServer", Super: "java/lang/Object", IsIface: true},
-		"javax/management/remote/rmi/RMIServerImpl":         {Name: "javax/management/remote/rmi/RMIServerImpl", Super: "java/lang/Object", Size: 16},
-		"javax/management/remote/rmi/RMIConnection":         {Name: "javax/management/remote/rmi/RMIConnection", Super: "java/lang/Object", IsIface: true},
-		"javax/management/openmbean/OpenDataException":      {Name: "javax/management/openmbean/OpenDataException", Super: "javax/management/OperationsException", Size: 24},
-		"javax/management/openmbean/InvalidKeyException":    {Name: "javax/management/openmbean/InvalidKeyException", Super: "java/lang/IllegalArgumentException", Size: 24},
-		"javax/management/openmbean/OpenType":               {Name: "javax/management/openmbean/OpenType", Super: "java/lang/Object", Size: 16},
-		"javax/management/openmbean/SimpleType":             {Name: "javax/management/openmbean/SimpleType", Super: "javax/management/openmbean/OpenType", Size: 16},
-		"javax/management/openmbean/CompositeType":          {Name: "javax/management/openmbean/CompositeType", Super: "javax/management/openmbean/OpenType", Size: 16},
-		"javax/management/openmbean/CompositeDataSupport":   {Name: "javax/management/openmbean/CompositeDataSupport", Super: "java/lang/Object", Size: 16},
+		"javax/management/remote/rmi/RMIServer": {Name: "javax/management/remote/rmi/RMIServer", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"getVersion", "()Ljava/lang/String;"}, {"newClient", "(Ljava/lang/Object;)Ljavax/management/remote/rmi/RMIConnection;"}}},
+		"javax/management/remote/rmi/RMIServerImpl": {Name: "javax/management/remote/rmi/RMIServerImpl", Super: "java/lang/Object", Size: 16},
+		"javax/management/remote/rmi/RMIConnection": {Name: "javax/management/remote/rmi/RMIConnection", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{
+				{"getConnectionId", "()Ljava/lang/String;"}, {"close", "()V"},
+				{"getAttribute", "(Ljavax/management/ObjectName;Ljava/lang/String;Ljavax/security/auth/Subject;)Ljava/lang/Object;"},
+				{"getDefaultDomain", "(Ljavax/security/auth/Subject;)Ljava/lang/String;"},
+				{"getDomains", "(Ljavax/security/auth/Subject;)[Ljava/lang/String;"},
+				{"getMBeanCount", "(Ljavax/security/auth/Subject;)Ljava/lang/Integer;"},
+				{"queryNames", "(Ljavax/management/ObjectName;Ljava/rmi/MarshalledObject;Ljavax/security/auth/Subject;)Ljava/util/Set;"},
+				{"queryMBeans", "(Ljavax/management/ObjectName;Ljava/rmi/MarshalledObject;Ljavax/security/auth/Subject;)Ljava/util/Set;"},
+				{"isRegistered", "(Ljavax/management/ObjectName;Ljavax/security/auth/Subject;)Z"},
+				{"isInstanceOf", "(Ljavax/management/ObjectName;Ljava/lang/String;Ljavax/security/auth/Subject;)Z"},
+				{"getObjectInstance", "(Ljavax/management/ObjectName;Ljavax/security/auth/Subject;)Ljavax/management/ObjectInstance;"},
+				{"getMBeanInfo", "(Ljavax/management/ObjectName;Ljavax/security/auth/Subject;)Ljavax/management/MBeanInfo;"},
+			}},
+		"jc/JmxRmiServer":            {Name: "jc/JmxRmiServer", Super: "java/lang/Object", Size: 16},
+		"jc/JmxRmiConnection":        {Name: "jc/JmxRmiConnection", Super: "java/lang/Object", Size: 16},
+		"jc/JmxRemoteConnection":     {Name: "jc/JmxRemoteConnection", Super: "java/lang/Object", Size: 16},
+		"jc/JmxRemoteListenerImpl":   {Name: "jc/JmxRemoteListenerImpl", Super: "java/lang/Object", Size: 16},
+		"jc/JmxRemoteNotifyListener": {Name: "jc/JmxRemoteNotifyListener", Super: "java/lang/Object", Size: 16},
+		"jc/JmxRemoteCallback": {Name: "jc/JmxRemoteCallback", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"jcHandleNotification", "(Ljava/lang/String;Ljava/lang/String;JJLjava/lang/String;Ljava/lang/Object;)V"}}},
+		"javax/management/openmbean/OpenDataException":    {Name: "javax/management/openmbean/OpenDataException", Super: "javax/management/OperationsException", Size: 24},
+		"javax/management/openmbean/InvalidKeyException":  {Name: "javax/management/openmbean/InvalidKeyException", Super: "java/lang/IllegalArgumentException", Size: 24},
+		"javax/management/openmbean/OpenType":             {Name: "javax/management/openmbean/OpenType", Super: "java/lang/Object", Size: 16},
+		"javax/management/openmbean/SimpleType":           {Name: "javax/management/openmbean/SimpleType", Super: "javax/management/openmbean/OpenType", Size: 16},
+		"javax/management/openmbean/CompositeType":        {Name: "javax/management/openmbean/CompositeType", Super: "javax/management/openmbean/OpenType", Size: 16},
+		"javax/management/openmbean/CompositeDataSupport": {Name: "javax/management/openmbean/CompositeDataSupport", Super: "java/lang/Object", Size: 16},
 		"javax/management/openmbean/CompositeData": {Name: "javax/management/openmbean/CompositeData", Super: "java/lang/Object", IsIface: true,
 			Methods: [][2]string{{"getCompositeType", "()Ljavax/management/openmbean/CompositeType;"}, {"get", "(Ljava/lang/String;)Ljava/lang/Object;"}, {"getAll", "([Ljava/lang/String;)[Ljava/lang/Object;"}, {"containsKey", "(Ljava/lang/String;)Z"}, {"containsValue", "(Ljava/lang/Object;)Z"}, {"values", "()Ljava/util/Collection;"}}},
 		"javax/management/openmbean/CompositeDataView": {Name: "javax/management/openmbean/CompositeDataView", Super: "java/lang/Object", IsIface: true,
@@ -106,11 +154,13 @@ func init() {
 		"javax/management/Descriptor": {Name: "javax/management/Descriptor", Super: "java/lang/Object", IsIface: true},
 		"javax/management/DescriptorRead": {Name: "javax/management/DescriptorRead", Super: "java/lang/Object", IsIface: true,
 			Methods: [][2]string{{"getDescriptor", "()Ljavax/management/Descriptor;"}}},
-		"javax/management/remote/JMXConnectorServerMBean":    {Name: "javax/management/remote/JMXConnectorServerMBean", Super: "java/lang/Object", IsIface: true},
-		"javax/management/remote/JMXConnector":               {Name: "javax/management/remote/JMXConnector", Super: "java/lang/Object", IsIface: true},
-		"javax/management/remote/JMXAddressable":             {Name: "javax/management/remote/JMXAddressable", Super: "java/lang/Object", IsIface: true},
-		"javax/management/remote/JMXConnectorProvider":       {Name: "javax/management/remote/JMXConnectorProvider", Super: "java/lang/Object", IsIface: true},
-		"javax/management/remote/JMXConnectorServerProvider": {Name: "javax/management/remote/JMXConnectorServerProvider", Super: "java/lang/Object", IsIface: true},
+		"javax/management/remote/JMXConnectorServerMBean": {Name: "javax/management/remote/JMXConnectorServerMBean", Super: "java/lang/Object", IsIface: true},
+		"javax/management/remote/JMXConnector":            {Name: "javax/management/remote/JMXConnector", Super: "java/lang/Object", IsIface: true},
+		"javax/management/remote/JMXAddressable":          {Name: "javax/management/remote/JMXAddressable", Super: "java/lang/Object", IsIface: true},
+		"javax/management/remote/JMXConnectorProvider": {Name: "javax/management/remote/JMXConnectorProvider", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"newJMXConnector", "(Ljavax/management/remote/JMXServiceURL;Ljava/util/Map;)Ljavax/management/remote/JMXConnector;"}}},
+		"javax/management/remote/JMXConnectorServerProvider": {Name: "javax/management/remote/JMXConnectorServerProvider", Super: "java/lang/Object", IsIface: true,
+			Methods: [][2]string{{"newJMXConnectorServer", "(Ljavax/management/remote/JMXServiceURL;Ljava/util/Map;Ljavax/management/MBeanServer;)Ljavax/management/remote/JMXConnectorServer;"}}},
 
 		"java/lang/management/ManagementFactory":      {Name: "java/lang/management/ManagementFactory", Super: "java/lang/Object", Size: 8},
 		"java/lang/management/PlatformManagedObject":  {Name: "java/lang/management/PlatformManagedObject", Super: "java/lang/Object", IsIface: true, Methods: [][2]string{{"getObjectName", "()Ljavax/management/ObjectName;"}}},
@@ -161,6 +211,14 @@ func init() {
 		"javax/management/MBeanServer":                    {"javax/management/MBeanServerConnection"},
 		"javax/management/remote/MBeanServerForwarder":    {"javax/management/MBeanServer", "javax/management/MBeanServerConnection"},
 		"jc/MBeanServerImpl":                              {"javax/management/MBeanServer", "javax/management/MBeanServerConnection"},
+		"jc/JmxRmiServer":                                 {"javax/management/remote/rmi/RMIServer", "java/rmi/Remote"},
+		"jc/JmxRmiConnection":                             {"javax/management/remote/rmi/RMIConnection", "java/rmi/Remote", "java/io/Closeable", "java/lang/AutoCloseable"},
+		"jc/JmxRemoteConnection":                          {"javax/management/MBeanServerConnection"},
+		"jc/JmxRemoteListenerImpl":                        {"jc/JmxRemoteCallback", "java/rmi/Remote"},
+		"jc/JmxRemoteNotifyListener":                      {"javax/management/NotificationListener"},
+		"jc/JmxRemoteCallback":                            {"java/rmi/Remote"},
+		"javax/management/remote/rmi/RMIServer":           {"java/rmi/Remote"},
+		"javax/management/remote/rmi/RMIConnection":       {"java/rmi/Remote", "java/io/Closeable", "java/lang/AutoCloseable"},
 		"java/util/Vector":                                {"java/util/List", "java/util/Collection", "java/lang/Iterable"},
 		"javax/management/openmbean/CompositeDataSupport": {"javax/management/openmbean/CompositeData", "java/io/Serializable"},
 		"com/sun/management/GcInfo":                       {"javax/management/openmbean/CompositeData", "javax/management/openmbean/CompositeDataView"},
@@ -183,6 +241,12 @@ func init() {
 		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret, Params: params})
 	}
 
+	rmiStr("javax/management/remote/JMXConnectorFactory", "PROTOCOL_PROVIDER_PACKAGES", "jmx.remote.protocol.provider.pkgs")
+	rmiStr("javax/management/remote/JMXConnectorServerFactory", "PROTOCOL_PROVIDER_PACKAGES", "jmx.remote.protocol.provider.pkgs")
+	rmiStr("javax/management/remote/JMXConnectorFactory", "PROTOCOL_PROVIDER_CLASS_LOADER", "jmx.remote.protocol.provider.class.loader")
+	rmiStr("javax/management/remote/JMXConnectorServerFactory", "PROTOCOL_PROVIDER_CLASS_LOADER", "jmx.remote.protocol.provider.class.loader")
+	rmiStr("javax/management/remote/rmi/RMIConnectorServer", "JNDI_REBIND_ATTRIBUTE", "jmx.remote.x.jndi.rebind")
+	rmiStr("javax/management/remote/rmi/RMIConnectorServer", "SERIAL_FILTER_PATTERN", "jmx.remote.rmi.server.serial.filter.pattern")
 	for i, n := range []string{"HEAP", "NON_HEAP"} {
 		staticKinds["java/lang/management/MemoryType."+n] = fmt.Sprintf("mgmt_memtype_%d", i)
 	}
