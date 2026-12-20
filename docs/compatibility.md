@@ -27,6 +27,7 @@ Per-module JDK coverage and the CI checklist live in
 | `testdata/corpus/ThreadSemantics.java` | 15 classes | Java 8 | exact stdout | daemon/priority, ids, groups, context loader, interrupt waking sleep/wait/join, uncaught handlers |
 | `testdata/corpus/VirtualThreads.java` | 3 classes | Java 21 | exact stdout | `Thread.ofVirtual`/`ofPlatform` builders and factories, `startVirtualThread`, `isVirtual`, thread-local/inheritable/childValue semantics, virtual-thread-per-task executors |
 | `testdata/corpus/StructuredConcurrency.java` | 3 classes | Java 21 preview | exact stdout | `StructuredTaskScope` preview API, `ShutdownOnFailure`/`ShutdownOnSuccess`, subtask state/get/exception/task, `joinUntil`, custom scopes/factories, nesting |
+| `testdata/corpus/ScopedValues.java` | 5 classes | Java 21 preview | exact stdout | `ScopedValue` binding/isBound/get/orElse/orElseThrow, `where`/`callWhere`/`getWhere`/`runWhere`, carrier chaining/reuse, exception-safe close/restore, structured-subtask inheritance |
 | `testdata/corpus/JmmLitmus.java` | 7 classes | Java 8 | exact stdout | volatile/final JMM litmus tests: message passing, store buffering, volatile long, final-field freeze |
 | `testdata/corpus/ShutdownHooks.java` | 1 class | Java 8 | exact stdout | `Runtime.add/removeShutdownHook`, duplicate/null rejection, default uncaught handler get/set, normal-exit hooks |
 | `testdata/corpus/ExitOrdering.java` | 1 class | Java 8 | exact stdout | `System.exit` status code, hooks before termination, no return |
