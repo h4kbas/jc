@@ -486,29 +486,19 @@ static void parse_language_tag(const char *input, jc_tag_parts *out) {
       set_tag_error(out, token_offset(toks, i), toks[i]);
       goto finish;
     }
-    int lvariant = -1;
+    int lvariant_idx = -1;
+    if (i + 2 < j && ci_cmp(toks[i + 1], "lvariant") == 0) lvariant_idx = i + 2;
+    append_piece(out->ext, sizeof out->ext, '-', "x");
     for (int k = i + 1; k < j; k++) {
-      if (ci_cmp(toks[k], "lvariant") == 0) { lvariant = k; break; }
-    }
-    if (lvariant >= 0) {
-      if (lvariant > i + 1) {
-        append_piece(out->ext, sizeof out->ext, '-', "x");
-        for (int k = i + 1; k < lvariant; k++) {
-          char item[32];
-          copy_lower(item, sizeof item, toks[k]);
-          append_piece(out->ext, sizeof out->ext, '-', item);
-        }
-      }
-      for (int k = lvariant + 1; k < j; k++) {
-        append_piece(out->variant, sizeof out->variant, '_', toks[k]);
-      }
-    } else {
-      append_piece(out->ext, sizeof out->ext, '-', "x");
-      for (int k = i + 1; k < j; k++) {
-        char item[32];
+      char item[32];
+      if (k == lvariant_idx) {
+        copy_bounded(item, sizeof item, toks[k]);
+        if (out->variant[0] == '\0')
+          copy_bounded(out->variant, sizeof out->variant, toks[k]);
+      } else {
         copy_lower(item, sizeof item, toks[k]);
-        append_piece(out->ext, sizeof out->ext, '-', item);
       }
+      append_piece(out->ext, sizeof out->ext, '-', item);
     }
     i = j;
   }
@@ -795,13 +785,40 @@ int64_t jc_locale_getCountry(int64_t o) { return locale_state(o)->country; }
 int64_t jc_locale_getVariant(int64_t o) { return locale_state(o)->variant; }
 int64_t jc_locale_getScript(int64_t o) { return locale_state(o)->script; }
 
+static const char *locale_lvariant_ext(const char *ext) {
+  if (ext == NULL || ext[0] == '\0') return NULL;
+  if (ci_cmp(ext, "x") == 0) return NULL;
+  if (strncmp(ext, "x-lvariant-", 11) == 0) return ext;
+  const char *p = ext;
+  while ((p = strchr(p, '-')) != NULL) {
+    p++;
+    if (strncmp(p, "x-lvariant-", 11) == 0) return p;
+  }
+  return NULL;
+}
+
+static char *locale_ext_for_string(const char *ext) {
+  const char *lv = locale_lvariant_ext(ext);
+  if (lv == NULL) {
+    size_t n = strlen(ext);
+    char *copy = (char *)GC_MALLOC(n + 1);
+    memcpy(copy, ext, n + 1);
+    return copy;
+  }
+  size_t n = lv == ext ? 0 : (size_t)(lv - ext - 1);
+  char *copy = (char *)GC_MALLOC(n + 1);
+  memcpy(copy, ext, n);
+  copy[n] = '\0';
+  return copy;
+}
+
 int64_t jc_locale_toString(int64_t o) {
   jc_locale_state *l = locale_state(o);
   char *lang = to_utf8(l->lang);
   char *country = to_utf8(l->country);
   char *variant = to_utf8(l->variant);
   char *script = to_utf8(l->script);
-  char *ext = to_utf8(l->ext);
+  char *ext = locale_ext_for_string(to_utf8(l->ext));
   int has_l = lang[0] != '\0', has_r = country[0] != '\0';
   int has_v = variant[0] != '\0', has_s = script[0] != '\0';
   int has_e = ext[0] != '\0';
@@ -836,6 +853,10 @@ int64_t jc_locale_toLanguageTag(int64_t o) {
   char *script = to_utf8(l->script);
   char *ext = to_utf8(l->ext);
   int private_only_ext = ext[0] == 'x' && (ext[1] == '-' || ext[1] == '\0');
+  const char *lv = locale_lvariant_ext(ext);
+  int lv_only = lv != NULL && lv == ext;
+  int use_lvariant = lv != NULL && (!lv_only || !valid_variant(variant));
+  const char *ext_out = (lv != NULL && lv_only && !use_lvariant) ? "" : ext;
   int has_other = script[0] || country[0] || variant[0] || (ext[0] && !private_only_ext);
   char buf[1024];
   buf[0] = '\0';
@@ -849,7 +870,7 @@ int64_t jc_locale_toLanguageTag(int64_t o) {
     strncat(buf, "-", sizeof buf - strlen(buf) - 1);
     strncat(buf, country, sizeof buf - strlen(buf) - 1);
   }
-  if (variant[0]) {
+  if (variant[0] && !use_lvariant) {
     const char *p = variant;
     while (*p) {
       const char *end = strchr(p, '_');
@@ -864,9 +885,9 @@ int64_t jc_locale_toLanguageTag(int64_t o) {
       p = end + 1;
     }
   }
-  if (ext[0]) {
+  if (ext_out[0]) {
     if (buf[0]) strncat(buf, "-", sizeof buf - strlen(buf) - 1);
-    strncat(buf, ext, sizeof buf - strlen(buf) - 1);
+    strncat(buf, ext_out, sizeof buf - strlen(buf) - 1);
   }
   return str_cstr(buf);
 }
@@ -1275,13 +1296,29 @@ int64_t jc_locale_getISOLanguages(void) {
 
 static int64_t g_available_locales_cache;
 
+static const char *locale_tag_ext(const char *tag) {
+  if (tag == NULL) return "";
+  const char *p = strchr(tag, '-');
+  while (p != NULL) {
+    p++;
+    const char *end = strchr(p, '-');
+    size_t n = end != NULL ? (size_t)(end - p) : strlen(p);
+    if (n == 1 && ascii_alpha(p[0])) return p;
+    if (end == NULL) break;
+    p = end;
+  }
+  return "";
+}
+
 int64_t jc_locale_getAvailableLocales(void) {
   if (g_available_locales_cache != 0) return g_available_locales_cache;
   jc_class *ak = jc_class_for_name("[Ljava/util/Locale;");
   jc_array *a = (jc_array *)jc_newarray(ak, jc_locale_entry_count, 8);
   for (int32_t i = 0; i < jc_locale_entry_count; i++) {
     const jc_locale_entry *e = &jc_locale_entries[i];
-    ((int64_t *)a->data)[i] = locale_from_parts(e->lang, e->country, e->variant, e->script, 0);
+    const char *ext = locale_tag_ext(e->key != NULL ? e->key : e->tag);
+    ((int64_t *)a->data)[i] = locale_from_parts_ext(
+        e->lang, e->country, e->variant, e->script, ext, 0);
   }
   g_available_locales_cache = (int64_t)(intptr_t)a;
   return g_available_locales_cache;

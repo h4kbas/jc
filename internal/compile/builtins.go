@@ -5847,6 +5847,22 @@ func buildIntrinsics() map[string]*Intrinsic {
 		&Intrinsic{Sym: "jc_varhandle_new_byte_array_view", Ret: "i64", Params: []string{"i64", "i64"}, Requires: append(append([]string{}, atomicReq...), "java/nio/ByteOrder")})
 	add("java/lang/invoke/MethodHandles", "byteBufferViewVarHandle", "(Ljava/lang/Class;Ljava/nio/ByteOrder;)Ljava/lang/invoke/VarHandle;",
 		&Intrinsic{Sym: "jc_varhandle_new_byte_buffer_view", Ret: "i64", Params: []string{"i64", "i64"}, Requires: append(append([]string{}, atomicReq...), "java/nio/ByteOrder", "java/nio/ByteBuffer")})
+	vhAdapterReq := append(append([]string{}, atomicReq...),
+		"java/lang/invoke/MethodHandle", "java/lang/invoke/MethodType", "java/util/List",
+		"java/lang/IllegalStateException", "java/lang/RuntimeException",
+		"java/lang/Error", "java/lang/Throwable")
+	add("java/lang/invoke/MethodHandles", "filterValue", "(Ljava/lang/invoke/VarHandle;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/VarHandle;",
+		&Intrinsic{Sym: "jc_varhandle_new_filter_value", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Requires: vhAdapterReq})
+	add("java/lang/invoke/MethodHandles", "filterCoordinates", "(Ljava/lang/invoke/VarHandle;I[Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/VarHandle;",
+		&Intrinsic{Sym: "jc_varhandle_new_filter_coordinates", Ret: "i64", Params: []string{"i64", "i32", "i64"}, Requires: vhAdapterReq})
+	add("java/lang/invoke/MethodHandles", "insertCoordinates", "(Ljava/lang/invoke/VarHandle;I[Ljava/lang/Object;)Ljava/lang/invoke/VarHandle;",
+		&Intrinsic{Sym: "jc_varhandle_new_insert_coordinates", Ret: "i64", Params: []string{"i64", "i32", "i64"}, Requires: vhAdapterReq})
+	add("java/lang/invoke/MethodHandles", "permuteCoordinates", "(Ljava/lang/invoke/VarHandle;Ljava/util/List;[I)Ljava/lang/invoke/VarHandle;",
+		&Intrinsic{Sym: "jc_varhandle_new_permute_coordinates", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Requires: vhAdapterReq})
+	add("java/lang/invoke/MethodHandles", "collectCoordinates", "(Ljava/lang/invoke/VarHandle;ILjava/lang/invoke/MethodHandle;)Ljava/lang/invoke/VarHandle;",
+		&Intrinsic{Sym: "jc_varhandle_new_collect_coordinates", Ret: "i64", Params: []string{"i64", "i32", "i64"}, Requires: vhAdapterReq})
+	add("java/lang/invoke/MethodHandles", "dropCoordinates", "(Ljava/lang/invoke/VarHandle;I[Ljava/lang/Class;)Ljava/lang/invoke/VarHandle;",
+		&Intrinsic{Sym: "jc_varhandle_new_drop_coordinates", Ret: "i64", Params: []string{"i64", "i32", "i64"}, Requires: vhAdapterReq})
 	add("java/lang/invoke/MethodHandles$Lookup", "findVarHandle", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/VarHandle;",
 		&Intrinsic{Sym: "jc_varhandle_new_field", Ret: "i64", Params: []string{"i64", "i64", "i64", "i64", "i32"}, Instance: true, Extra: []string{"i32 0"}, Requires: atomicReq})
 	add("java/lang/invoke/MethodHandles$Lookup", "findStaticVarHandle", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/VarHandle;",
@@ -6741,6 +6757,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/lang/ClassLoader", "<init>", "(Ljava/lang/ClassLoader;)V", &Intrinsic{Sym: "jc_classloader_init_parent", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: clReq})
 	add("java/lang/ClassLoader", "<init>", "(Ljava/lang/String;Ljava/lang/ClassLoader;)V", &Intrinsic{Sym: "jc_classloader_init_name", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: clReq})
 	cl("getParent", "()Ljava/lang/ClassLoader;", "jc_classloader_getParent", "i64")
+	clv("getName", "()Ljava/lang/String;", "jc_classloader_getName", "jc_classloader_v_getName", "i64")
 	clv("loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", "jc_classloader_loadClass", "jc_classloader_v_loadClass", "i64", "i64")
 	clv("loadClass", "(Ljava/lang/String;Z)Ljava/lang/Class;", "jc_classloader_loadClass2", "jc_classloader_v_loadClass2", "i64", "i64", "i32")
 	cl("findLoadedClass", "(Ljava/lang/String;)Ljava/lang/Class;", "jc_classloader_findLoadedClass", "i64", "i64")

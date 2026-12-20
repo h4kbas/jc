@@ -305,6 +305,100 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 	}
 
+	hookScriptingIntrinsic := func(sym string) {
+		if !strings.HasPrefix(sym, "jc_script_") && !strings.HasPrefix(sym, "jc_dynalink_") &&
+			!strings.HasPrefix(sym, "jc_jsobject_") {
+			return
+		}
+		w.reflection = true
+		w.needsResources = true
+		for _, sig := range [][2]string{
+			{"eval", "(Ljava/lang/String;Ljavax/script/ScriptContext;)Ljava/lang/Object;"},
+			{"eval", "(Ljava/io/Reader;Ljavax/script/ScriptContext;)Ljava/lang/Object;"},
+			{"eval", "(Ljava/lang/String;)Ljava/lang/Object;"},
+			{"eval", "(Ljava/io/Reader;)Ljava/lang/Object;"},
+			{"eval", "(Ljava/lang/String;Ljavax/script/Bindings;)Ljava/lang/Object;"},
+			{"eval", "(Ljava/io/Reader;Ljavax/script/Bindings;)Ljava/lang/Object;"},
+			{"get", "(Ljava/lang/String;)Ljava/lang/Object;"},
+			{"put", "(Ljava/lang/String;Ljava/lang/Object;)V"},
+			{"getBindings", "(I)Ljavax/script/Bindings;"},
+			{"setBindings", "(Ljavax/script/Bindings;I)V"},
+			{"createBindings", "()Ljavax/script/Bindings;"},
+			{"getContext", "()Ljavax/script/ScriptContext;"},
+			{"setContext", "(Ljavax/script/ScriptContext;)V"},
+			{"getFactory", "()Ljavax/script/ScriptEngineFactory;"},
+			{"getEngineName", "()Ljava/lang/String;"},
+			{"getEngineVersion", "()Ljava/lang/String;"},
+			{"getExtensions", "()Ljava/util/List;"},
+			{"getMimeTypes", "()Ljava/util/List;"},
+			{"getNames", "()Ljava/util/List;"},
+			{"getLanguageName", "()Ljava/lang/String;"},
+			{"getLanguageVersion", "()Ljava/lang/String;"},
+			{"getParameter", "(Ljava/lang/String;)Ljava/lang/Object;"},
+			{"getMethodCallSyntax", "(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;)Ljava/lang/String;"},
+			{"getOutputStatement", "(Ljava/lang/String;)Ljava/lang/String;"},
+			{"getProgram", "([Ljava/lang/String;)Ljava/lang/String;"},
+			{"getScriptEngine", "()Ljavax/script/ScriptEngine;"},
+			{"setAttribute", "(Ljava/lang/String;Ljava/lang/Object;I)V"},
+			{"getAttribute", "(Ljava/lang/String;I)Ljava/lang/Object;"},
+			{"removeAttribute", "(Ljava/lang/String;I)Ljava/lang/Object;"},
+			{"getAttribute", "(Ljava/lang/String;)Ljava/lang/Object;"},
+			{"getAttributesScope", "(Ljava/lang/String;)I"},
+			{"getWriter", "()Ljava/io/Writer;"},
+			{"getErrorWriter", "()Ljava/io/Writer;"},
+			{"setWriter", "(Ljava/io/Writer;)V"},
+			{"setErrorWriter", "(Ljava/io/Writer;)V"},
+			{"getReader", "()Ljava/io/Reader;"},
+			{"setReader", "(Ljava/io/Reader;)V"},
+			{"getScopes", "()Ljava/util/List;"},
+			{"putAll", "(Ljava/util/Map;)V"},
+			{"containsKey", "(Ljava/lang/Object;)Z"},
+			{"containsValue", "(Ljava/lang/Object;)Z"},
+			{"entrySet", "()Ljava/util/Set;"},
+			{"get", "(Ljava/lang/Object;)Ljava/lang/Object;"},
+			{"isEmpty", "()Z"},
+			{"keySet", "()Ljava/util/Set;"},
+			{"remove", "(Ljava/lang/Object;)Ljava/lang/Object;"},
+			{"size", "()I"},
+			{"values", "()Ljava/util/Collection;"},
+			{"clear", "()V"},
+			{"call", "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/Object;"},
+			{"getMember", "(Ljava/lang/String;)Ljava/lang/Object;"},
+			{"setMember", "(Ljava/lang/String;Ljava/lang/Object;)V"},
+			{"removeMember", "(Ljava/lang/String;)V"},
+			{"getSlot", "(I)Ljava/lang/Object;"},
+			{"setSlot", "(ILjava/lang/Object;)V"},
+			{"getGuardedInvocation", "(Ljdk/dynalink/linker/LinkRequest;Ljdk/dynalink/linker/LinkerServices;)Ljdk/dynalink/linker/GuardedInvocation;"},
+			{"canLinkType", "(Ljava/lang/Class;)Z"},
+			{"canConvert", "(Ljava/lang/Class;)Z"},
+			{"filter", "(Ljdk/dynalink/linker/GuardedInvocation;Ljdk/dynalink/linker/LinkRequest;Ljdk/dynalink/linker/LinkerServices;)Ljdk/dynalink/linker/GuardedInvocation;"},
+			{"transform", "(Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;"},
+			{"asType", "(Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;"},
+			{"createMissingMemberHandler", "(Ljdk/dynalink/linker/LinkRequest;Ljdk/dynalink/linker/LinkerServices;)Ljava/lang/invoke/MethodHandle;"},
+			{"get", "()Ljava/util/List;"},
+			{"initialize", "(Ljava/lang/invoke/MethodHandle;)V"},
+			{"getDescriptor", "()Ljdk/dynalink/CallSiteDescriptor;"},
+			{"relink", "(Ljdk/dynalink/linker/GuardedInvocation;Ljava/lang/invoke/MethodHandle;)V"},
+			{"resetAndRelink", "(Ljdk/dynalink/linker/GuardedInvocation;Ljava/lang/invoke/MethodHandle;)V"},
+			{"getCallSiteDescriptor", "()Ljdk/dynalink/CallSiteDescriptor;"},
+			{"getArguments", "()[Ljava/lang/Object;"},
+			{"getReceiver", "()Ljava/lang/Object;"},
+			{"isCallSiteUnstable", "()Z"},
+			{"replaceArguments", "(Ljdk/dynalink/CallSiteDescriptor;[Ljava/lang/Object;)Ljdk/dynalink/linker/LinkRequest;"},
+		} {
+			addImpls(sig[0], sig[1])
+		}
+		for _, c := range scriptingReq {
+			w.mustClass(c)
+		}
+		for _, c := range dynalinkReq {
+			w.mustClass(c)
+		}
+		for _, c := range jsobjectReq {
+			w.mustClass(c)
+		}
+	}
+
 	hookUnsafeIntrinsic := func(sym string) {
 		switch sym {
 		case "jc_unsafe_allocateInstance", "jc_unsafe_ensureClassInitialized",
@@ -393,6 +487,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 			{"loadClass", "(Ljava/lang/String;Z)Ljava/lang/Class;"},
 			{"findClass", "(Ljava/lang/String;)Ljava/lang/Class;"},
 			{"findLoadedClass", "(Ljava/lang/String;)Ljava/lang/Class;"},
+			{"getName", "()Ljava/lang/String;"},
 			{"findResource", "(Ljava/lang/String;)Ljava/net/URL;"},
 			{"findResources", "(Ljava/lang/String;)Ljava/util/Enumeration;"},
 			{"getResource", "(Ljava/lang/String;)Ljava/net/URL;"},
@@ -1249,6 +1344,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				hookJndiIntrinsic(intr.Sym)
 				hookRmiIntrinsic(intr.Sym)
 				hookHttpServerIntrinsic(intr.Sym)
+				hookScriptingIntrinsic(intr.Sym)
 				if strings.HasPrefix(intr.Sym, "jc_reflect_") ||
 					strings.HasPrefix(intr.Sym, "jc_class_getAnnotation") ||
 					strings.HasPrefix(intr.Sym, "jc_class_getAnnotated") ||
@@ -1503,6 +1599,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						hookJndiIntrinsic(intr.Sym)
 						hookRmiIntrinsic(intr.Sym)
 						hookHttpServerIntrinsic(intr.Sym)
+						hookScriptingIntrinsic(intr.Sym)
 						if strings.HasPrefix(intr.Sym, "jc_reflect_") {
 							w.reflection = true
 						}
@@ -2187,6 +2284,10 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							w.mustClass("java/math/RoundingMode")
 						case strings.HasPrefix(kind, "varhandle_am_"):
 							w.mustClass(owner)
+						case strings.HasPrefix(kind, "script_str_") || strings.HasPrefix(kind, "dl_stdop_") ||
+							strings.HasPrefix(kind, "dl_stdns_") || strings.HasPrefix(kind, "dl_cmp_") ||
+							strings.HasPrefix(kind, "dl_str_"):
+							w.mustClass(owner)
 						case strings.HasPrefix(kind, "acc_role_") || strings.HasPrefix(kind, "acc_state_") ||
 							strings.HasPrefix(kind, "acc_relstr_") || strings.HasPrefix(kind, "acc_ctxstr_") ||
 							strings.HasPrefix(kind, "acc_actstr_"):
@@ -2359,6 +2460,9 @@ func (w *World) Reachable(entry *MethodInfo) error {
 			}
 		}
 	}
+	// Intrinsic requirements can materialise additional JDK classes during
+	// reachability; refresh module ownership so ModuleFinder sees them.
+	w.finalizeModules()
 	return nil
 }
 

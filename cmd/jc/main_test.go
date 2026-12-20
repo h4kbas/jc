@@ -134,3 +134,25 @@ func TestStaticAppleRestriction(t *testing.T) {
 		}
 	}
 }
+
+func TestParseJavacArgs(t *testing.T) {
+	o, rest, err := parseFlags([]string{
+		"-release", "17",
+		"-parameters",
+		"-javac-arg", "-nowarn",
+		"-javac-arg=-Xlint:none",
+		"Main.java",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !o.parameters || o.release != "17" {
+		t.Fatalf("parameters=%v release=%q", o.parameters, o.release)
+	}
+	if got := strings.Join(o.javacArgs, " "); got != "-nowarn -Xlint:none" {
+		t.Fatalf("javacArgs = %q", got)
+	}
+	if len(rest) != 1 || rest[0] != "Main.java" {
+		t.Fatalf("rest = %v", rest)
+	}
+}

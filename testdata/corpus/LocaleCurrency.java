@@ -53,6 +53,28 @@ public class LocaleCurrency {
         System.out.println("tagBuilder=" + tagBuilt.toLanguageTag());
         System.out.println("iso=" + Locale.getISOCountries().length + "|" + Locale.getISOLanguages().length
                 + "|" + (Locale.getAvailableLocales().length > 100));
+        Locale thaiAvail = null;
+        Locale jaAvail = null;
+        for (Locale loc : Locale.getAvailableLocales()) {
+            String availTag = loc.toLanguageTag();
+            if (availTag.equals("th-TH-u-nu-thai-x-lvariant-TH")) thaiAvail = loc;
+            if (availTag.equals("ja-JP-u-ca-japanese-x-lvariant-JP")) jaAvail = loc;
+        }
+        System.out.println("specialAvail=" + (thaiAvail != null) + "|" + (jaAvail != null));
+        if (thaiAvail != null) {
+            System.out.println("thaiAvail=" + thaiAvail.toLanguageTag() + "|" + thaiAvail.getLanguage()
+                    + "|" + thaiAvail.getCountry() + "|" + thaiAvail.getVariant());
+        }
+        if (jaAvail != null) {
+            System.out.println("jaAvail=" + jaAvail.toLanguageTag() + "|" + jaAvail.getLanguage()
+                    + "|" + jaAvail.getCountry() + "|" + jaAvail.getVariant());
+        }
+        Locale thaiTag = Locale.forLanguageTag("th-TH-u-nu-thai-x-lvariant-TH");
+        Locale jaTag = Locale.forLanguageTag("ja-JP-u-ca-japanese-x-lvariant-JP");
+        System.out.println("thaiFor=" + thaiTag.toLanguageTag() + "|" + thaiTag.getLanguage()
+                + "|" + thaiTag.getCountry() + "|" + thaiTag.getVariant());
+        System.out.println("jaFor=" + jaTag.toLanguageTag() + "|" + jaTag.getLanguage()
+                + "|" + jaTag.getCountry() + "|" + jaTag.getVariant());
 
         Currency usd = Currency.getInstance(Locale.US);
         Currency eur = Currency.getInstance("EUR");
