@@ -1,4 +1,7 @@
 /* Generated from JDK 21 RandomSupport.DoubleZigguratTables. */
+/* Java has strict floating-point semantics; do not contract a*b+c into FMA,
+   which changes results by 1-2 ulp on targets such as arm64 macOS. */
+#pragma clang fp contract(off)
 #include "jc.h"
 #include <math.h>
 #include <stdint.h>

@@ -1,5 +1,8 @@
 /* java.util.random / jdk.random provider algorithms and factory support.
    Algorithms match OpenJDK 21 jdk.random implementations bit-for-bit. */
+/* Java has strict floating-point semantics; do not contract a*b+c into FMA,
+   which changes results by 1-2 ulp on targets such as arm64 macOS. */
+#pragma clang fp contract(off)
 #include "jc.h"
 
 #include <math.h>
