@@ -135,13 +135,18 @@ public class JdkRandom {
 	if err := os.MkdirAll(classes, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	javac(t, "--release", "21", "-d", classes, src)
-	want := run(t, "", "java", "-cp", classes, "JdkRandom")
+	// jdk.random is not in the --release 21 symbol set and its package is not
+	// exported to unnamed modules, so compile and run the HotSpot reference
+	// with explicit module flags.
+	javac(t, "--add-modules", "jdk.random", "--add-exports", "jdk.random/jdk.random=ALL-UNNAMED", "-d", classes, src)
+	want := run(t, "", "java", "--add-modules", "jdk.random", "--add-exports", "jdk.random/jdk.random=ALL-UNNAMED", "-cp", classes, "JdkRandom")
 	if want.code != 0 {
 		t.Fatalf("hotspot failed: code=%d stderr=%s", want.code, want.err)
 	}
 	bin := filepath.Join(tmp, "jdkrandom")
-	built := run(t, "", jc, "build", "-release", "21", "-o", bin, src)
+	// Build from the compiled classes: jc's javac invocation uses --release,
+	// which cannot resolve the jdk.random module.
+	built := run(t, "", jc, "build", "-cp", classes, "-o", bin, filepath.Join(classes, "JdkRandom.class"))
 	if built.code != 0 {
 		t.Fatalf("jc build failed: code=%d\nstdout:\n%s\nstderr:\n%s", built.code, built.out, built.err)
 	}
