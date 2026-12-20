@@ -30,9 +30,9 @@ extern int64_t jc_jdi_eventiter_next(int64_t self);
 #include <process.h>
 #else
 #include <unistd.h>
-
-extern int64_t jc_doc_tree_toString(int64_t);
 #endif
+
+int64_t jc_doc_tree_toString(int64_t);
 
 /* ---------------------------------------------------------------- classes */
 

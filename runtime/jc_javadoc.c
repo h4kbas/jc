@@ -2077,7 +2077,7 @@ static void doc_write_fm_file(doc_ctx *ctx, const char *rel, const char *data, s
     return;
   }
   /* Standard location is filesystem-backed; use location directory if set. */
-  strlist dirs = {0};
+  dstrs dirs = {0};
   if (fm) {
     int64_t list = jc_tool_sfm_getLocation(fm, jc_tool_stdloc_const(0));
     dptrs objs = {0};
@@ -2186,7 +2186,7 @@ int64_t jc_doc_task_call(int64_t self) {
     }
   }
   for (int i = 0; i < st->units.n; i++) {
-    int64_t fo = st->units.v[i];
+    int64_t fo = (int64_t)(intptr_t)st->units.v[i];
     if (!fo) continue;
     int64_t cs = jc_tool_fo_getCharContent(fo, 1);
     char *src = dutf8(cs);
