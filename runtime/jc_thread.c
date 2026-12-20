@@ -300,13 +300,20 @@ static jc_thread *current_thread_state(void) {
 int64_t jc_thread_current_get_raw(void) { return g_current; }
 void jc_thread_current_set_raw(int64_t o) { g_current = o; }
 uintptr_t jc_thread_current_token(void) {
-  return (uintptr_t)current_thread_state();
+  if (g_current == 0) return (uintptr_t)pthread_self();
+  return (uintptr_t)thread_of(g_current);
 }
+static JC_THREAD_LOCAL void *tls_raw_scoped_bindings;
 void *jc_thread_scoped_snapshot(void) {
-  return current_thread_state()->scoped_bindings;
+  if (g_current == 0) return tls_raw_scoped_bindings;
+  return thread_of(g_current)->scoped_bindings;
 }
 void jc_thread_scoped_restore(void *snap) {
-  current_thread_state()->scoped_bindings = snap;
+  if (g_current == 0) {
+    tls_raw_scoped_bindings = snap;
+    return;
+  }
+  thread_of(g_current)->scoped_bindings = snap;
 }
 void jc_thread_scoped_set_for(int64_t thread_obj, void *snap) {
   if (thread_obj == 0) return;
@@ -565,14 +572,14 @@ void jc_monitor_wait2(int64_t o, int64_t millis, int32_t nanos) {
   }
   jc_mon *m = mon_get((void *)(intptr_t)o);
   uintptr_t self = jc_thread_current_token();
-  jc_thread *cur = current_thread_state();
+  jc_thread *cur = g_current != 0 ? thread_of(g_current) : NULL;
   pthread_mutex_lock(&m->mu);
   if (m->owner != self) {
     pthread_mutex_unlock(&m->mu);
     throw_state("current thread is not owner");
     return;
   }
-  if (thread_is_interrupted(cur)) {
+  if (cur != NULL && thread_is_interrupted(cur)) {
     pthread_mutex_unlock(&m->mu);
     thread_take_interrupted(cur);
     throw_interrupted();
@@ -592,10 +599,10 @@ void jc_monitor_wait2(int64_t o, int64_t millis, int32_t nanos) {
   w.next = m->waiters;
   if (m->waiters) m->waiters->prev = &w;
   m->waiters = &w;
-  __atomic_store_n(&cur->waiting_mon, m, __ATOMIC_SEQ_CST);
+  if (cur != NULL) __atomic_store_n(&cur->waiting_mon, m, __ATOMIC_SEQ_CST);
   int32_t interrupted = 0, timedout = 0;
   for (;;) {
-    if (thread_is_interrupted(cur)) { interrupted = 1; break; }
+    if (cur != NULL && thread_is_interrupted(cur)) { interrupted = 1; break; }
     if (w.notified) break;
     if (timed) {
       if (jc_cond_timedwait(&m->wait_cv, &m->mu, &ts) == ETIMEDOUT) {
@@ -608,7 +615,7 @@ void jc_monitor_wait2(int64_t o, int64_t millis, int32_t nanos) {
   }
   mon_waiter_unlink(m, &w);
   (void)timedout;
-  __atomic_store_n(&cur->waiting_mon, NULL, __ATOMIC_SEQ_CST);
+  if (cur != NULL) __atomic_store_n(&cur->waiting_mon, NULL, __ATOMIC_SEQ_CST);
   pthread_mutex_unlock(&m->mu);
   /* Reacquire monitor ownership restoring recursion count. */
   pthread_mutex_lock(&m->mu);
@@ -618,7 +625,7 @@ void jc_monitor_wait2(int64_t o, int64_t millis, int32_t nanos) {
   if (m->owner == self) m->count += saved;
   else { m->owner = self; m->count = saved; }
   pthread_mutex_unlock(&m->mu);
-  if (interrupted) {
+  if (interrupted && cur != NULL) {
     thread_take_interrupted(cur);
     throw_interrupted();
   }

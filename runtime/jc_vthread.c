@@ -6,6 +6,12 @@
  * thread (not the carrier).  Platforms without ucontext retain the pthread
  * fallback and simply forward the wrappers to pthread_cond_*.
  */
+#if !defined(_WIN32) && !defined(__ANDROID__) && \
+    (defined(__linux__) || defined(__APPLE__))
+#ifndef _XOPEN_SOURCE
+#define _XOPEN_SOURCE 600
+#endif
+#endif
 #include "jc.h"
 
 #include <errno.h>
@@ -355,7 +361,7 @@ static void *carrier_main(void *arg) {
 static void ensure_carriers_locked(void) {
   if (g_carriers_started) return;
   int32_t n = 4;
-#if !defined(_WIN32)
+#if !defined(_WIN32) && defined(_SC_NPROCESSORS_ONLN)
   long cpus = sysconf(_SC_NPROCESSORS_ONLN);
   if (cpus > 0) n = (int32_t)cpus;
 #endif

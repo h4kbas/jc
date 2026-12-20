@@ -707,6 +707,7 @@ void jc_init(void) {
   jc_ref_init();
   jc_platform_signals_init();
   jc_frames_register_current();
+  jc_thread_current();
   atexit(jc_runtime_cleanup_on_exit);
 }
 
