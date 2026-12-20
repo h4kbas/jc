@@ -9,22 +9,68 @@ https://repo.maven.apache.org/maven2
 https://maven-central.storage-download.googleapis.com/maven2
 "
 
+max_attempts=4
+retry_delay=2
+
+log_failure() {
+  echo "fetch-test-jars: attempt $attempt/$max_attempts failed for $url: $reason (curl exit $rc, HTTP $http_code)" >&2
+  if [ -s "$tmp" ]; then
+    echo "fetch-test-jars: response body (first 512 bytes):" >&2
+    dd if="$tmp" bs=1 count=512 >&2 2>/dev/null || true
+    echo >&2
+  fi
+}
+
 fetch() {
   path="$1"
   out="$dir/$(basename "$path")"
   tmp="$out.tmp.$$"
+  last_url=""
+  last_rc=0
+  last_http_code=000
   for base in $mirrors; do
-    if curl -sfL --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 20 --max-time 120 \
-      "$base/$path" -o "$tmp"; then
-      # Reject truncated or HTML/proxy error bodies that still came back 2xx.
-      if [ -s "$tmp" ] && [ "$(dd if="$tmp" bs=1 count=2 2>/dev/null)" = "PK" ]; then
-        mv "$tmp" "$out"
-        return 0
+    attempt=1
+    delay=$retry_delay
+    while [ "$attempt" -le "$max_attempts" ]; do
+      url="$base/$path"
+      tmp="$out.tmp.$$"
+      rm -f "$tmp"
+      rc=0
+      http_code=$(curl -sS -L --connect-timeout 20 --max-time 120 -w '%{http_code}' \
+        "$url" -o "$tmp") || rc=$?
+      last_url="$url"
+      last_rc=$rc
+      last_http_code=$http_code
+
+      reason=""
+      if [ "$rc" -ne 0 ]; then
+        reason="curl error"
+      else
+        case "$http_code" in
+          2[0-9][0-9]) ;;
+          *) reason="HTTP error" ;;
+        esac
       fi
-    fi
-    rm -f "$tmp"
+      if [ -z "$reason" ]; then
+        # Reject truncated or HTML/proxy error bodies that still came back 2xx.
+        if [ -s "$tmp" ] && [ "$(dd if="$tmp" bs=1 count=2 2>/dev/null)" = "PK" ]; then
+          mv "$tmp" "$out"
+          return 0
+        fi
+        reason="invalid JAR response (missing PK header)"
+      fi
+
+      log_failure
+      rm -f "$tmp"
+      if [ "$attempt" -lt "$max_attempts" ]; then
+        echo "fetch-test-jars: retrying in ${delay}s" >&2
+        sleep "$delay"
+        delay=$((delay * 2))
+      fi
+      attempt=$((attempt + 1))
+    done
   done
-  echo "failed to download $path from all mirrors" >&2
+  echo "failed to download $path from all mirrors (last URL: $last_url, curl exit: $last_rc, HTTP: $last_http_code)" >&2
   return 1
 }
 
