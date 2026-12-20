@@ -286,7 +286,7 @@ public class Main {
 		seen := map[string]bool{}
 		for _, issue := range report.Issues {
 			seen[issue.Method] = true
-			if !strings.Contains(issue.Error, "return type int is not assignable to void") {
+			if !strings.Contains(issue.Error, "ireturn in void method") {
 				t.Fatalf("unexpected issue error: %+v", issue)
 			}
 		}
