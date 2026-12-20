@@ -87,8 +87,10 @@ static JcProv *prov_of(int64_t o) {
   return p;
 }
 
-static int64_t prov_alloc(const char *name, double version, const char *info) {
-  jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/security/Provider"));
+static int64_t prov_alloc_class(const char *cls, const char *name, double version, const char *info) {
+  jc_class *k = jc_class_for_name(cls);
+  if (k == NULL) k = jc_class_for_name("java/security/Provider");
+  jc_object *o = (jc_object *)jc_alloc(k);
   JcProv *p = (JcProv *)GC_MALLOC(sizeof(JcProv));
   memset(p, 0, sizeof *p);
   p->name = prov_strdup(name != NULL ? name : "JC");
@@ -98,6 +100,10 @@ static int64_t prov_alloc(const char *name, double version, const char *info) {
   else snprintf(p->version_str, sizeof p->version_str, "%.2f", version);
   *(JcProv **)((char *)o + 8) = p;
   return (int64_t)(intptr_t)o;
+}
+
+static int64_t prov_alloc(const char *name, double version, const char *info) {
+  return prov_alloc_class("java/security/Provider", name, version, info);
 }
 
 int64_t jc_provider_named(const char *name) {
@@ -406,7 +412,13 @@ static void provider_append_name(const char *name) {
   if (name == NULL || *name == '\0') return;
   while (*name == ' ' || *name == '\t') name++;
   if (*name == '\0') return;
-  provider_append_obj(jc_provider_named(name));
+  int64_t obj;
+  if (strcmp(name, "SunPKCS11") == 0)
+    obj = prov_alloc_class("sun/security/pkcs11/SunPKCS11", "SunPKCS11", 21.0,
+                           "Unconfigured and unusable PKCS11 provider");
+  else
+    obj = jc_provider_named(name);
+  provider_append_obj(obj);
 }
 
 static void provider_insert_before(const char *name, const char *before) {
@@ -715,4 +727,15 @@ int64_t jc_security_validate_provider(int64_t providerArg, const char *type, con
   }
   if (nameOut != NULL) *nameOut = provObj;
   return provObj;
+}
+
+/* Used by the host-backed SunPKCS11 provider to update its identity after
+   configure() succeeds. */
+void jc_provider_set_identity(int64_t o, const char *name, const char *info, double version) {
+  JcProv *p = prov_of(o);
+  if (name != NULL && *name != '\0') p->name = prov_strdup(name);
+  if (info != NULL) p->info = prov_strdup(info);
+  p->version = version;
+  if ((double)(int)version == version) snprintf(p->version_str, sizeof p->version_str, "%d", (int)version);
+  else snprintf(p->version_str, sizeof p->version_str, "%.2f", version);
 }
