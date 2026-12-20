@@ -346,10 +346,11 @@ Implemented as runtime intrinsics today:
   `Subject` (`doAs`, `callAs`, `runAs`, credentials/principals), JAAS
   `LoginContext`/`Configuration`/`LoginModule` and standard callbacks;
   `javax.security.sasl` PLAIN/CRAM-MD5/ANONYMOUS/EXTERNAL clients and CRAM-MD5
-  server plus Kerberos `KerberosPrincipal`/`KerberosKey`/`KerberosTicket` and
-  GSS `Oid`/`GSSName`/`GSSManager`/context scaffolding. GSSAPI/Kerberos token
-  exchange and GSS message wrapping require a Kerberos deployment and are not
-  implemented natively.
+  server plus Kerberos `KerberosPrincipal`/`KerberosKey`/`KerberosTicket`;
+  built-in JGSS Kerberos provider with `Oid`/`GSSName`/`GSSManager`,
+  credentials, mutual-auth context token exchange, context export/import,
+  wrap/unwrap integrity and privacy, MIC verification, and the
+  `com.sun.security.jgss` `GSSUtil`/extended context and credential bridge.
 - JNDI (`javax.naming`, `javax.naming.directory`, `javax.naming.spi`,
   `javax.naming.ldap`): `InitialContext`/`InitialDirContext`/
   `InitialLdapContext`, `Context`/`DirContext` environments, in-memory custom

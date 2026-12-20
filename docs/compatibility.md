@@ -1360,9 +1360,15 @@ See `testdata/corpus/SecurityCrypto.java` and
 - Kerberos/GSS: `KerberosPrincipal`, `KerberosKey`, `KerberosTicket`, `KeyTab`
   metadata, `Oid` DER encoding/decoding, `GSSManager`, `GSSName` (Kerberos
   exported names), `GSSContext`/`GSSCredential`/`MessageProp`/
-  `ChannelBinding` scaffolding. Kerberos KDC exchange and GSS context/message
-  cryptography are not implemented; GSS context establishment reports
-  `GSSException` and SASL GSSAPI reports `SaslException`.
+  `ChannelBinding`, the `com.sun.security.jgss` bridge (`GSSUtil`,
+  `ExtendedGSSContext`, `ExtendedGSSCredential`, `InquireType`,
+  `AuthorizationDataEntry`, `InquireSecContextPermission`). The built-in
+  Kerberos provider supports credential creation/inspection, initiator and
+  acceptor context establishment with multi-step mutual-auth token exchange,
+  channel binding checks, requested context flags, context export/import,
+  wrap/unwrap with integrity or AES confidentiality, MIC generation and
+  verification, replay/sequence detection, and stream adapters. SASL GSSAPI
+  still reports `SaslException` until a SASL GSSAPI handshake is configured.
 
 See `testdata/corpus/SecurityRuntime.java`, `TestLegacySecurityManager` and
 `TestSignedJarTamperedSignature`.

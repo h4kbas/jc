@@ -18,7 +18,7 @@ Status legend:
 - **meta** — aggregator, tooling, agent or internal module with no public
   executable API; CI runs the module-presence app through `jc check`.
 
-Coverage: 69 modules — 25 native, 20 partial, 11 missing, 13 meta.
+Coverage: 69 modules — 27 native, 18 partial, 11 missing, 13 meta.
 
 | Module | Status | App | Tests | Notes |
 | --- | --- | --- | --- | --- |
@@ -36,7 +36,7 @@ Coverage: 69 modules — 25 native, 20 partial, 11 missing, 13 meta.
 | `java.rmi` | [ ] partial | `testdata/modules/java.rmi/Main.java` | TestModuleParity, TestJndiRmiProviderAndTransport | Native Naming, LocateRegistry/Registry, UnicastRemoteObject, remote proxies, MarshalledObject, DGC leases and RMI class loading over a jc-native TCP framing protocol; not HotSpot JRMP wire-compatible. |
 | `java.scripting` | [x] native | `testdata/modules/java.scripting/Main.java` | TestModuleParity | ScriptEngineManager/ScriptEngine provider discovery, script engine surface, contexts, bindings and ScriptException. |
 | `java.se` | [ ] meta | `testdata/modules/java.se/Main.java` | TestModuleParity | Aggregator module with no packages of its own. |
-| `java.security.jgss` | [ ] partial | `testdata/modules/java.security.jgss/Main.java` | TestModuleParity, TestCorpus | GSS/Kerberos scaffolding; no token exchange or message wrapping. |
+| `java.security.jgss` | [x] native | `testdata/modules/java.security.jgss/Main.java` | TestModuleParity, TestCorpus, TestGSSKerberosProviderSurface | GSS/Kerberos names, OIDs, credentials, token exchange, context import/export and message wrapping. |
 | `java.security.sasl` | [ ] partial | `testdata/modules/java.security.sasl/Main.java` | TestModuleParity, TestCorpus | PLAIN/CRAM-MD5/ANONYMOUS/EXTERNAL SASL mechanisms. |
 | `java.smartcardio` | [x] native | `testdata/modules/java.smartcardio/Main.java` | TestModuleParity | Host PC/SC terminal/card/APDU support with the JDK None provider fallback. |
 | `java.sql` | [x] native | `testdata/modules/java.sql/Main.java` | TestModuleParity, TestJDBC, TestJDBCSQLite | DriverManager/JDBC core plus JNI-backed SQLite verification. |
@@ -86,7 +86,7 @@ Coverage: 69 modules — 25 native, 20 partial, 11 missing, 13 meta.
 | `jdk.random` | [x] native | `testdata/modules/jdk.random/Main.java` | TestModuleParity, TestJdkRandom | All ten jdk.random LXM/Xoroshiro/Xoshiro providers, RandomGenerator/RandomGeneratorFactory discovery and metadata. |
 | `jdk.sctp` | [x] native | `testdata/modules/jdk.sctp/Main.java` | TestModuleParity | Host SCTP channel/server/multi-channel surface, MessageInfo, notifications and options. |
 | `jdk.security.auth` | [ ] partial | `testdata/modules/jdk.security.auth/Main.java` | TestModuleParity, TestCorpus | JAAS login modules and principals subset. |
-| `jdk.security.jgss` | [ ] partial | `testdata/modules/jdk.security.jgss/Main.java` | TestModuleParity, TestCorpus | GSSUtil/JAAS-GSS bridge is not fully implemented natively. |
+| `jdk.security.jgss` | [x] native | `testdata/modules/jdk.security.jgss/Main.java` | TestModuleParity, TestCorpus, TestGSSKerberosProviderSurface | GSSUtil JAAS bridge, Extended GSS interfaces, inquire types and authorization data entries. |
 | `jdk.unsupported` | [x] native | `testdata/modules/jdk.unsupported/Main.java` | TestModuleParity, TestInternalUnsafe, TestCorpus | sun.misc.Unsafe, sun.reflect and com.sun.nio.file hooks. |
 | `jdk.unsupported.desktop` | [ ] meta | `testdata/modules/jdk.unsupported.desktop/Main.java` | TestModuleParity | Swing interop provider is not implemented natively. |
 | `jdk.xml.dom` | [ ] missing | `testdata/modules/jdk.xml.dom/Main.java` | TestModuleParity | HTML/CSS DOM extension interfaces are not implemented natively. |

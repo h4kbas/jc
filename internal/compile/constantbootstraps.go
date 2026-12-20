@@ -683,6 +683,10 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 		l.w.mustClass("org/ietf/jgss/Oid")
 		return l.callRet("i64", "jc_gss_oid_const", llvm.Arg{Type: "i32", Val: kind[8:]}), nil
 	}
+	if strings.HasPrefix(kind, "gssinq_") {
+		l.w.mustClass("com/sun/security/jgss/InquireType")
+		return l.callRet("i64", "jc_gss_inquire_const", llvm.Arg{Type: "i32", Val: kind[7:]}), nil
+	}
 	if strings.HasPrefix(kind, "secstr_") {
 		return l.callRet("i64", "jc_security_str_const", llvm.Arg{Type: "i32", Val: kind[7:]}), nil
 	}
