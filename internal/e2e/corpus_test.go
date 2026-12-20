@@ -344,8 +344,8 @@ func TestCorpus(t *testing.T) {
 				got = run(t, natDir, bin)
 			}
 			if got.out != want.out {
-				t.Fatalf("stdout mismatch\n--- java ---\n%s\n--- jc ---\n%s\n--- jc stderr ---\n%s",
-					want.out, got.out, got.err)
+				t.Fatalf("stdout mismatch\n--- java ---\n%s\n--- java stderr ---\n%s\n--- jc ---\n%s\n--- jc stderr ---\n%s",
+					want.out, want.err, got.out, got.err)
 			}
 			if got.code != want.code {
 				t.Fatalf("exit code %d, want %d (stderr: %s)", got.code, want.code, got.err)
