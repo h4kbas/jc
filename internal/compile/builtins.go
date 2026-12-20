@@ -931,7 +931,7 @@ var builtinDefs = map[string]builtinDef{
 	"java/lang/ExceptionInInitializerError": {Name: "java/lang/ExceptionInInitializerError", Super: "java/lang/LinkageError", Size: 24},
 	"java/lang/NoClassDefFoundError":        {Name: "java/lang/NoClassDefFoundError", Super: "java/lang/LinkageError", Size: 24},
 	"java/lang/RuntimeException":            {Name: "java/lang/RuntimeException", Super: "java/lang/Exception", Size: 24},
-	"java/lang/StackTraceElement":           {Name: "java/lang/StackTraceElement", Super: "java/lang/Object", Size: 40},
+	"java/lang/StackTraceElement":           {Name: "java/lang/StackTraceElement", Super: "java/lang/Object", Size: 64},
 	"int":                                   {Name: "int", Super: "java/lang/Object", Size: 8},
 	"long":                                  {Name: "long", Super: "java/lang/Object", Size: 8},
 	"short":                                 {Name: "short", Super: "java/lang/Object", Size: 8},
@@ -1933,6 +1933,72 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/util/Collections", "emptyMap", "()Ljava/util/Map;", &Intrinsic{Sym: "jc_collections_empty_map", Ret: "i64", Requires: []string{"java/util/HashMap"}})
 	add("java/util/Collections", "emptySet", "()Ljava/util/Set;", &Intrinsic{Sym: "jc_collections_empty_set", Ret: "i64", Requires: []string{"java/util/HashMap", "java/util/Set"}})
 
+	// Java 9+ immutable collection factories: List.of/Set.of/Map.of,
+	// their varargs array overloads, Map.entry/ofEntries and copyOf forms.
+	listOfReq := []string{"java/util/List", "java/util/Collection", "java/util/ArrayList",
+		"java/util/Collections$UnmodifiableList"}
+	setOfReq := []string{"java/util/Set", "java/util/Collection", "java/util/HashSet",
+		"java/util/Collections$UnmodifiableSet", "java/util/Collections$UnmodifiableCollection"}
+	mapOfReq := []string{"java/util/Map", "java/util/Map$Entry", "java/util/HashMap",
+		"java/util/Collections$UnmodifiableMap", "java/util/Collections$UnmodifiableSet",
+		"java/util/Collections$UnmodifiableCollection"}
+	for n := 0; n <= 10; n++ {
+		desc := "(" + strings.Repeat("Ljava/lang/Object;", n) + ")Ljava/util/List;"
+		params := make([]string, 0, 11)
+		for i := 0; i < 10; i++ {
+			params = append(params, "i64")
+		}
+		params = append(params, "i32")
+		extra := make([]string, 0, 11-n)
+		for i := n; i < 10; i++ {
+			extra = append(extra, "i64 0")
+		}
+		extra = append(extra, fmt.Sprintf("i32 %d", n))
+		add("java/util/List", "of", desc, &Intrinsic{Sym: "jc_list_of", Ret: "i64", Params: params, Extra: extra, Requires: listOfReq})
+	}
+	add("java/util/List", "of", "([Ljava/lang/Object;)Ljava/util/List;",
+		&Intrinsic{Sym: "jc_list_of_array", Ret: "i64", Params: []string{"i64"}, Requires: listOfReq})
+	add("java/util/List", "copyOf", "(Ljava/util/Collection;)Ljava/util/List;",
+		&Intrinsic{Sym: "jc_list_copy_of", Ret: "i64", Params: []string{"i64"}, Requires: listOfReq})
+	for n := 0; n <= 10; n++ {
+		desc := "(" + strings.Repeat("Ljava/lang/Object;", n) + ")Ljava/util/Set;"
+		params := make([]string, 0, 11)
+		for i := 0; i < 10; i++ {
+			params = append(params, "i64")
+		}
+		params = append(params, "i32")
+		extra := make([]string, 0, 11-n)
+		for i := n; i < 10; i++ {
+			extra = append(extra, "i64 0")
+		}
+		extra = append(extra, fmt.Sprintf("i32 %d", n))
+		add("java/util/Set", "of", desc, &Intrinsic{Sym: "jc_set_of", Ret: "i64", Params: params, Extra: extra, Requires: setOfReq})
+	}
+	add("java/util/Set", "of", "([Ljava/lang/Object;)Ljava/util/Set;",
+		&Intrinsic{Sym: "jc_set_of_array", Ret: "i64", Params: []string{"i64"}, Requires: setOfReq})
+	add("java/util/Set", "copyOf", "(Ljava/util/Collection;)Ljava/util/Set;",
+		&Intrinsic{Sym: "jc_set_copy_of", Ret: "i64", Params: []string{"i64"}, Requires: setOfReq})
+	for pairs := 0; pairs <= 10; pairs++ {
+		desc := "(" + strings.Repeat("Ljava/lang/Object;", pairs*2) + ")Ljava/util/Map;"
+		params := make([]string, 0, 21)
+		for i := 0; i < 20; i++ {
+			params = append(params, "i64")
+		}
+		params = append(params, "i32")
+		extra := make([]string, 0, 21-pairs*2)
+		for i := pairs * 2; i < 20; i++ {
+			extra = append(extra, "i64 0")
+		}
+		extra = append(extra, fmt.Sprintf("i32 %d", pairs))
+		add("java/util/Map", "of", desc, &Intrinsic{Sym: "jc_map_of", Ret: "i64", Params: params, Extra: extra, Requires: mapOfReq})
+	}
+	add("java/util/Map", "ofEntries", "([Ljava/util/Map$Entry;)Ljava/util/Map;",
+		&Intrinsic{Sym: "jc_map_of_entries", Ret: "i64", Params: []string{"i64"}, Requires: mapOfReq})
+	add("java/util/Map", "entry", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/util/Map$Entry;",
+		&Intrinsic{Sym: "jc_map_entry_fixed", Ret: "i64", Params: []string{"i64", "i64"}, Requires: mapOfReq})
+	add("java/util/Map", "copyOf", "(Ljava/util/Map;)Ljava/util/Map;",
+		&Intrinsic{Sym: "jc_map_copy_of", Ret: "i64", Params: []string{"i64"}, Requires: mapOfReq})
+
 	optReq := []string{"java/util/NoSuchElementException", "java/util/function/Consumer", "java/util/function/Supplier"}
 	add("java/util/Optional", "empty", "()Ljava/util/Optional;", &Intrinsic{Sym: "jc_optional_empty", Ret: "i64", Requires: optReq})
 	add("java/util/Optional", "of", "(Ljava/lang/Object;)Ljava/util/Optional;", &Intrinsic{Sym: "jc_optional_of", Ret: "i64", Params: []string{"i64"}, Requires: optReq})
@@ -1990,6 +2056,8 @@ func buildIntrinsics() map[string]*Intrinsic {
 	treeReq := []string{"java/util/TreeMap", "java/util/TreeSet", "java/util/Comparator", "java/util/NoSuchElementException", "java/util/Set", "java/util/Iterator", "java/lang/IllegalArgumentException"}
 	add("java/util/TreeMap", "<init>", "()V", &Intrinsic{Sym: "jc_tree_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: treeReq})
 	add("java/util/TreeMap", "<init>", "(Ljava/util/Comparator;)V", &Intrinsic{Sym: "jc_tree_init_cmp", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: treeReq})
+	add("java/util/TreeMap", "<init>", "(Ljava/util/Map;)V", &Intrinsic{Sym: "jc_tree_init_map", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: treeReq})
+	add("java/util/TreeMap", "<init>", "(Ljava/util/SortedMap;)V", &Intrinsic{Sym: "jc_tree_init_sorted", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: treeReq})
 	add("java/util/TreeMap", "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_tree_put", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: treeReq})
 	add("java/util/TreeMap", "get", "(Ljava/lang/Object;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_tree_get", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/util/TreeMap", "containsKey", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_tree_contains", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: treeReq})
@@ -2004,6 +2072,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/util/TreeMap", "values", "()Ljava/util/Collection;", &Intrinsic{Sym: "jc_tree_values", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: treeReq})
 	add("java/util/TreeMap", "firstKey", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_tree_firstKey", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: treeReq})
 	add("java/util/TreeMap", "lastKey", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_tree_lastKey", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: treeReq})
+	add("java/util/TreeMap", "comparator", "()Ljava/util/Comparator;", &Intrinsic{Sym: "jc_tree_comparator", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: treeReq})
 	add("java/util/TreeMap", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_map_to_string", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	for _, treeOwner := range []string{"java/util/NavigableMap", "java/util/SortedMap"} {
 		add(treeOwner, "size", "()I", &Intrinsic{Sym: "jc_map_size", Ret: "i32", Params: []string{"i64"}, Instance: true})
@@ -2375,10 +2444,19 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add(thr, "getSuppressed", "()[Ljava/lang/Throwable;", &Intrinsic{Sym: "jc_throwable_getSuppressed", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"[Ljava/lang/Throwable;"}})
 	add(thr, "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_throwable_to_string", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	ste := "java/lang/StackTraceElement"
+	steNpe := []string{"java/lang/NullPointerException"}
+	add(ste, "<init>", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;I)V", &Intrinsic{Sym: "jc_ste_init", Ret: "void", Params: []string{"i64", "i64", "i64", "i64", "i32"}, Instance: true, Requires: steNpe})
+	add(ste, "<init>", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;I)V", &Intrinsic{Sym: "jc_ste_init7", Ret: "void", Params: []string{"i64", "i64", "i64", "i64", "i64", "i64", "i64", "i32"}, Instance: true, Requires: steNpe})
 	add(ste, "getClassName", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_ste_class", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add(ste, "getMethodName", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_ste_method", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add(ste, "getFileName", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_ste_file", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add(ste, "getLineNumber", "()I", &Intrinsic{Sym: "jc_ste_line", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add(ste, "getClassLoaderName", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_ste_classLoaderName", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add(ste, "getModuleName", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_ste_moduleName", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add(ste, "getModuleVersion", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_ste_moduleVersion", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add(ste, "isNativeMethod", "()Z", &Intrinsic{Sym: "jc_ste_isNativeMethod", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add(ste, "equals", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_ste_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add(ste, "hashCode", "()I", &Intrinsic{Sym: "jc_ste_hashCode", Ret: "i32", Params: []string{"i64"}, Instance: true})
 	add(ste, "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_ste_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
 
 	// Class
@@ -3038,6 +3116,8 @@ func buildIntrinsics() map[string]*Intrinsic {
 	cmpReq := []string{"java/util/Comparator", "java/util/Collections$ReverseComparator", "java/util/Collections$NaturalComparator", "java/lang/Comparable"}
 	add("java/util/Comparator", "reverseOrder", "()Ljava/util/Comparator;", &Intrinsic{Sym: "jc_comparator_reverse", Ret: "i64", Requires: cmpReq})
 	add("java/util/Comparator", "naturalOrder", "()Ljava/util/Comparator;", &Intrinsic{Sym: "jc_comparator_natural", Ret: "i64", Requires: cmpReq})
+	add("java/util/Collections", "reverseOrder", "()Ljava/util/Comparator;", &Intrinsic{Sym: "jc_comparator_reverse", Ret: "i64", Requires: cmpReq})
+	add("java/util/Collections", "reverseOrder", "(Ljava/util/Comparator;)Ljava/util/Comparator;", &Intrinsic{Sym: "jc_collections_reverse_order_cmp", Ret: "i64", Params: []string{"i64"}, Requires: cmpReq})
 
 	// java.util.Date / TimeZone and the complete java.text surface.
 	textReq := []string{

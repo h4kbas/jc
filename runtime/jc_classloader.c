@@ -271,7 +271,7 @@ static void gate_acquire(int64_t loader, const char *name) {
     st->gates = g;
   }
   pthread_t self = pthread_self();
-  while (g->busy && !pthread_equal(g->owner, self)) pthread_cond_wait(&g->cv, &g_gate_mu);
+  while (g->busy && !pthread_equal(g->owner, self)) jc_cond_wait(&g->cv, &g_gate_mu);
   if (!g->busy) {
     g->busy = 1;
     g->owner = self;
@@ -295,7 +295,7 @@ static void gate_release(int64_t loader, const char *name) {
     if (--g->depth <= 0) {
       g->depth = 0;
       g->busy = 0;
-      pthread_cond_broadcast(&g->cv);
+      jc_cond_broadcast(&g->cv);
     }
     break;
   }

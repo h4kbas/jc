@@ -3,6 +3,7 @@
  * jc jcmd/jmap/jstack/jstat equivalents. */
 #include "jc.h"
 
+#include <ctype.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -96,7 +97,20 @@ static const char *state_name(int32_t s) {
   }
 }
 
-char *jc_diag_thread_dump(void) {
+static void db_obj_desc(DiagBuf *b, int64_t obj) {
+  const char *cls = "java.lang.Object";
+  if (obj != 0) {
+    jc_object *o = (jc_object *)(intptr_t)obj;
+    if (o->klass != NULL && jc_is_class_ptr((int64_t)(intptr_t)o->klass) &&
+        o->klass->name != NULL) {
+      db_dotted(b, o->klass->name);
+      return;
+    }
+  }
+  db_puts(b, cls);
+}
+
+char *jc_diag_thread_dump_opts(int32_t include_locks) {
   DiagBuf b = {0};
   db_puts(&b, "Full thread dump jc:\n\n");
   int32_t cap = jc_mgmt_thread_count() + 8;
@@ -109,9 +123,15 @@ char *jc_diag_thread_dump(void) {
     const char *name = t->name[0] ? t->name : "Thread";
     db_printf(&b, "\"%s\" #%lld prio=%d os_prio=0 daemon=%s tid=0x%llx nid=0x%llx state=%s\n",
               name, (long long)t->id, t->priority, t->daemon ? "true" : "false",
-              (unsigned long long)t->id, (unsigned long long)t->id,
+              (unsigned long long)t->tid, (unsigned long long)t->tid,
               state_name(t->state));
     db_printf(&b, "   java.lang.Thread.State: %s\n", state_name(t->state));
+    if (include_locks && t->waiting_on != 0) {
+      db_printf(&b, "\t- waiting on <0x%llx> (a ",
+                (unsigned long long)t->waiting_on);
+      db_obj_desc(&b, t->waiting_on);
+      db_puts(&b, ")\n");
+    }
     jc_frame *f = t->tid != 0 ? jc_frames_head_for(t->tid) : NULL;
     int frames = 0;
     for (; f != NULL; f = f->prev) {
@@ -126,11 +146,24 @@ char *jc_diag_thread_dump(void) {
       frames++;
     }
     if (frames == 0) db_puts(&b, "\tat <native>\n");
+    if (include_locks && t->tid != 0) {
+      int64_t locks[64];
+      int32_t nl = jc_thread_owned_monitors(t->tid, locks, 64);
+      if (nl > 64) nl = 64;
+      for (int32_t k = 0; k < nl; k++) {
+        db_printf(&b, "\t- locked <0x%llx> (a ",
+                  (unsigned long long)locks[k]);
+        db_obj_desc(&b, locks[k]);
+        db_puts(&b, ")\n");
+      }
+    }
     db_puts(&b, "\n");
   }
   free(snap);
   return db_take(&b);
 }
+
+char *jc_diag_thread_dump(void) { return jc_diag_thread_dump_opts(0); }
 
 #if !defined(JC_NO_GC) && defined(JC_HAVE_GC_MARK)
 typedef struct HistSlot {
@@ -336,8 +369,44 @@ char *jc_diag_vm_stats(void) {
   return db_take(&b);
 }
 
+static int32_t parse_heap_dump_args(const char *args, char *path, size_t cap,
+                                    int32_t *live) {
+  if (path == NULL || cap == 0) return 0;
+  path[0] = 0;
+  if (live != NULL) *live = 0;
+  if (args == NULL) return 0;
+  const char *p = args;
+  while (*p != 0) {
+    while (*p != 0 && isspace((unsigned char)*p)) p++;
+    if (*p == 0) break;
+    if (*p == '-') {
+      const char *start = p + 1;
+      const char *end = start;
+      while (*end != 0 && !isspace((unsigned char)*end)) end++;
+      size_t n = (size_t)(end - start);
+      if (n == 4 && strncmp(start, "live", 4) == 0) {
+        if (live) *live = 1;
+      } else if (n == 3 && strncmp(start, "all", 3) == 0) {
+        if (live) *live = 0;
+      }
+      p = end;
+      continue;
+    }
+    char quote = 0;
+    if (*p == '"' || *p == '\'') quote = *p++;
+    size_t n = 0;
+    while (*p != 0 && (quote ? *p != quote : !isspace((unsigned char)*p))) {
+      if (n + 1 < cap) path[n++] = *p;
+      p++;
+    }
+    if (quote && *p == quote) p++;
+    path[n] = 0;
+    if (path[0] != 0) break;
+  }
+  return path[0] != 0;
+}
+
 char *jc_diag_command(const char *cmd, const char *args, int32_t *status) {
-  (void)args;
   if (status != NULL) *status = 0;
   if (cmd == NULL || cmd[0] == 0 || strcmp(cmd, "help") == 0) {
     return strdup("The following commands are available:\n"
@@ -350,13 +419,39 @@ char *jc_diag_command(const char *cmd, const char *args, int32_t *status) {
                   "VM.info\n"
                   "GC.class_histogram\n"
                   "GC.heap_info\n"
+                  "GC.heap_dump\n"
                   "GC.run\n"
                   "GC.run_finalization\n"
                   "Thread.print\n"
                   "ManagementAgent.start_local\n");
   }
-  if (strcmp(cmd, "Thread.print") == 0) return jc_diag_thread_dump();
+  if (strcmp(cmd, "Thread.print") == 0) {
+    int32_t locks = args != NULL && strstr(args, "-l") != NULL;
+    return jc_diag_thread_dump_opts(locks);
+  }
   if (strcmp(cmd, "GC.class_histogram") == 0) return jc_diag_heap_histogram();
+  if (strcmp(cmd, "GC.heap_dump") == 0) {
+    char path[2048];
+    int32_t live = 0;
+    if (!parse_heap_dump_args(args, path, sizeof path, &live)) {
+      if (status != NULL) *status = 1;
+      return strdup("Usage: GC.heap_dump [-all|-live] <filename>\n");
+    }
+    int64_t bytes = 0;
+    char err[512];
+    err[0] = 0;
+    if (!jc_diag_heap_dump(path, live, &bytes, err, sizeof err)) {
+      if (status != NULL) *status = 1;
+      DiagBuf b = {0};
+      db_printf(&b, "%s\n", err[0] ? err : "heap dump failed");
+      return db_take(&b);
+    }
+    char *out = (char *)malloc(128);
+    if (out != NULL)
+      snprintf(out, 128, "Heap dump file created [%lld bytes]\n",
+               (long long)bytes);
+    return out;
+  }
   if (strcmp(cmd, "GC.heap_info") == 0) return jc_diag_heap_info();
   if (strcmp(cmd, "GC.run") == 0) { jc_system_gc(); return strdup("Command executed successfully\n"); }
   if (strcmp(cmd, "GC.run_finalization") == 0) { jc_system_runFinalization(); return strdup("Command executed successfully\n"); }

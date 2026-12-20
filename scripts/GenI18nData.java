@@ -5,6 +5,8 @@ import java.time.zone.*;
 import java.util.*;
 import java.text.*;
 import java.util.Currency;
+import java.util.spi.LocaleNameProvider;
+import sun.util.locale.provider.LocaleProviderAdapter;
 
 /** Generates runtime/jc_localedata.h and runtime/jc_tzdata.h from JDK 21. */
 public class GenI18nData {
@@ -108,7 +110,7 @@ public class GenI18nData {
 
   static class LocaleMeta {
     String tag;
-    int dfs, dec, dlang, dcountry, curname, cursym;
+    int dfs, dec, dlang, dcountry, dscript, dvariant, dkey, dtype, curname, cursym;
     int firstDay, minDays;
   }
 
@@ -140,6 +142,10 @@ public class GenI18nData {
   }
 
   static String joinCsv(String... parts) { return String.join(",", parts); }
+
+  static void addTypes(TreeSet<String> out, String key, String... types) {
+    for (String type : types) out.add(key + ":" + type);
+  }
 
   static void genLocaleData(File outFile) throws Exception {
     Locale[] available = Locale.getAvailableLocales();
@@ -184,17 +190,59 @@ public class GenI18nData {
     }
     List<String> dlangKeyList = new ArrayList<>(dlangKeys);
     List<String> dcountryKeyList = new ArrayList<>(dcountryKeys);
+    TreeSet<String> scriptKeys = new TreeSet<>();
+    TreeSet<String> variantKeys = new TreeSet<>();
+    for (Locale l : available) {
+      if (!l.getScript().isEmpty()) scriptKeys.add(l.getScript());
+      if (!l.getVariant().isEmpty()) variantKeys.add(l.getVariant());
+    }
+    scriptKeys.addAll(Arrays.asList("Zyyy", "Zinh", "Zzzz", "Mong"));
+    variantKeys.addAll(Arrays.asList("1901", "1996"));
+    List<String> scriptKeyList = new ArrayList<>(scriptKeys);
+    List<String> variantKeyList = new ArrayList<>(variantKeys);
+
+    TreeSet<String> uextKeySet = new TreeSet<>(Arrays.asList(
+        "ca", "co", "cu", "kf", "kn", "hc", "nu", "rg", "tz",
+        "ka", "kb", "kc", "kh", "kk", "kr", "ks", "kw", "vt"));
+    List<String> uextKeyList = new ArrayList<>(uextKeySet);
+    TreeSet<String> uextTypeSet = new TreeSet<>();
+    addTypes(uextTypeSet, "ca", "buddhist", "chinese", "coptic", "dangi", "ethioaa",
+        "ethiopic", "gregory", "hebrew", "indian", "islamic", "islamic-civil",
+        "islamic-rgsa", "islamic-tbla", "islamic-umalqura", "iso8601", "japanese",
+        "persian", "roc");
+    addTypes(uextTypeSet, "nu", "arab", "arabext", "bali", "beng", "deva", "fullwide",
+        "gujr", "guru", "hanidec", "khmr", "knda", "laoo", "latn", "limb", "mlym",
+        "mong", "mymr", "orya", "tamldec", "telu", "thai", "tibt");
+    addTypes(uextTypeSet, "co", "big5han", "compat", "dict", "direct", "ducet", "eor",
+        "gb2312", "phonebk", "phonetic", "pinyin", "reform", "search", "searchjl",
+        "stroke", "trad", "unihan", "zhuyin");
+    addTypes(uextTypeSet, "kf", "false", "lower", "true", "upper");
+    addTypes(uextTypeSet, "kn", "false", "true");
+    addTypes(uextTypeSet, "kc", "false", "true");
+    addTypes(uextTypeSet, "kh", "false", "true");
+    addTypes(uextTypeSet, "kk", "false", "true");
+    addTypes(uextTypeSet, "kr", "false", "true");
+    addTypes(uextTypeSet, "ks", "false", "true");
+    addTypes(uextTypeSet, "hc", "false", "true");
+    List<String> uextTypeList = new ArrayList<>(uextTypeSet);
 
     Pool pool = new Pool();
     pool.intern("");
 
     StrGroup dlang = new StrGroup();
     StrGroup dcountry = new StrGroup();
+    StrGroup dscript = new StrGroup();
+    StrGroup dvariant = new StrGroup();
+    StrGroup dkey = new StrGroup();
+    StrGroup dtype = new StrGroup();
     StrGroup curname = new StrGroup();
     StrGroup cursym = new StrGroup();
     DfsGroup dfs = new DfsGroup();
     DecGroup dec = new DecGroup();
     Map<String, LocaleMeta> metaByTag = new LinkedHashMap<>();
+
+    LocaleNameProvider nameProvider =
+        LocaleProviderAdapter.getResourceBundleBased().getLocaleNameProvider();
 
     // Do the expensive locale data extraction in sorted tag order.
     for (Map.Entry<String, Locale> me : localeByTag.entrySet()) {
@@ -247,6 +295,38 @@ public class GenI18nData {
         countries[i] = q.getDisplayCountry(l);
       }
       m.dcountry = dcountry.id(countries);
+
+      String[] scripts = new String[scriptKeyList.size()];
+      for (int i = 0; i < scripts.length; i++) {
+        String v = nameProvider.getDisplayScript(scriptKeyList.get(i), l);
+        scripts[i] = v != null ? v : "";
+      }
+      m.dscript = dscript.id(scripts);
+
+      String[] variants = new String[variantKeyList.size()];
+      for (int i = 0; i < variants.length; i++) {
+        String v = nameProvider.getDisplayVariant(variantKeyList.get(i), l);
+        variants[i] = v != null ? v : "";
+      }
+      m.dvariant = dvariant.id(variants);
+
+      String[] uextKeys = new String[uextKeyList.size()];
+      for (int i = 0; i < uextKeys.length; i++) {
+        String v = nameProvider.getDisplayUnicodeExtensionKey(uextKeyList.get(i), l);
+        uextKeys[i] = v != null ? v : "";
+      }
+      m.dkey = dkey.id(uextKeys);
+
+      String[] uextTypes = new String[uextTypeList.size()];
+      for (int i = 0; i < uextTypes.length; i++) {
+        String pair = uextTypeList.get(i);
+        int colon = pair.indexOf(':');
+        String key = pair.substring(0, colon);
+        String type = pair.substring(colon + 1);
+        String v = nameProvider.getDisplayUnicodeExtensionType(type, key, l);
+        uextTypes[i] = v != null ? v : "";
+      }
+      m.dtype = dtype.id(uextTypes);
 
       String[] names = new String[currencies.size()];
       String[] syms = new String[currencies.size()];
@@ -320,6 +400,19 @@ public class GenI18nData {
       });
     }
 
+    List<Integer> dscriptVals = new ArrayList<>();
+    for (String[] row : dscript.rows)
+      for (String s : row) dscriptVals.add(pool.intern(s));
+    List<Integer> dvariantVals = new ArrayList<>();
+    for (String[] row : dvariant.rows)
+      for (String s : row) dvariantVals.add(pool.intern(s));
+    List<Integer> dkeyVals = new ArrayList<>();
+    for (String[] row : dkey.rows)
+      for (String s : row) dkeyVals.add(pool.intern(s));
+    List<Integer> dtypeVals = new ArrayList<>();
+    for (String[] row : dtype.rows)
+      for (String s : row) dtypeVals.add(pool.intern(s));
+
     try (PrintWriter w = new PrintWriter(new BufferedWriter(new OutputStreamWriter(
         new FileOutputStream(outFile), StandardCharsets.UTF_8)))) {
       w.print(HEADER_LOCALE);
@@ -330,7 +423,7 @@ public class GenI18nData {
       w.println("typedef struct { const char *loc; const char *key; const char *val; } jc_lstr_row;");
       w.println("typedef struct { const char *loc; const char *code; int32_t numeric; int32_t fraction; } jc_currency_entry;");
       w.println("typedef struct { int32_t decimal_sep, grouping_sep, zero_digit, minus_sign, per_mill, percent, digit, pattern_sep, monetary_decimal_sep, monetary_grouping_sep; uint32_t currency_symbol, intl_currency_symbol, nan, infinity, exponent_sep; } jc_decsym_row;");
-      w.println("typedef struct { const char *tag; uint16_t dfs, dec, dlang, dcountry, curname, cursym; uint8_t first_day, min_days; } jc_locale_data_entry;");
+      w.println("typedef struct { const char *tag; uint16_t dfs, dec, dlang, dcountry, dscript, dvariant, dkey, dtype, curname, cursym; uint8_t first_day, min_days; } jc_locale_data_entry;");
       w.println();
 
       pool.emit(w);
@@ -349,7 +442,8 @@ public class GenI18nData {
       w.println("static const jc_locale_data_entry jc_locale_data[] = {");
       for (LocaleMeta m : metaByTag.values()) {
         w.println("  {" + cstr(m.tag) + "," + m.dfs + "," + m.dec + "," + m.dlang + ","
-            + m.dcountry + "," + m.curname + "," + m.cursym + "," + m.firstDay + ","
+            + m.dcountry + "," + m.dscript + "," + m.dvariant + "," + m.dkey + ","
+            + m.dtype + "," + m.curname + "," + m.cursym + "," + m.firstDay + ","
             + m.minDays + "},");
       }
       w.println("};");
@@ -364,6 +458,14 @@ public class GenI18nData {
       w.println("static const int32_t jc_dlang_keys_count = " + dlangKeyList.size() + ";");
       emitStringArray(w, "jc_dcountry_keys", dcountryKeyList);
       w.println("static const int32_t jc_dcountry_keys_count = " + dcountryKeyList.size() + ";");
+      emitStringArray(w, "jc_dscript_keys", scriptKeyList);
+      w.println("static const int32_t jc_dscript_keys_count = " + scriptKeyList.size() + ";");
+      emitStringArray(w, "jc_dvariant_keys", variantKeyList);
+      w.println("static const int32_t jc_dvariant_keys_count = " + variantKeyList.size() + ";");
+      emitStringArray(w, "jc_uext_keys", uextKeyList);
+      w.println("static const int32_t jc_uext_keys_count = " + uextKeyList.size() + ";");
+      emitStringArray(w, "jc_uext_type_keys", uextTypeList);
+      w.println("static const int32_t jc_uext_type_keys_count = " + uextTypeList.size() + ";");
       w.println();
 
       w.println("static const jc_lstr_row jc_iso3lang_rows[] = {");
@@ -397,6 +499,14 @@ public class GenI18nData {
       emitU32Array(w, "jc_dlang_vals", dlangVals);
       w.println("static const int32_t jc_dcountry_group_count = " + dcountry.rows.size() + ";");
       emitU32Array(w, "jc_dcountry_vals", dcountryVals);
+      w.println("static const int32_t jc_dscript_group_count = " + dscript.rows.size() + ";");
+      emitU32Array(w, "jc_dscript_vals", dscriptVals);
+      w.println("static const int32_t jc_dvariant_group_count = " + dvariant.rows.size() + ";");
+      emitU32Array(w, "jc_dvariant_vals", dvariantVals);
+      w.println("static const int32_t jc_dkey_group_count = " + dkey.rows.size() + ";");
+      emitU32Array(w, "jc_dkey_vals", dkeyVals);
+      w.println("static const int32_t jc_dtype_group_count = " + dtype.rows.size() + ";");
+      emitU32Array(w, "jc_dtype_vals", dtypeVals);
       w.println("static const int32_t jc_curname_group_count = " + curname.rows.size() + ";");
       emitU32Array(w, "jc_curname_vals", curnameVals);
       w.println("static const int32_t jc_cursym_group_count = " + cursym.rows.size() + ";");

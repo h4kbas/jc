@@ -1664,6 +1664,19 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							addImpls("call", "()Ljava/lang/Object;")
 							w.mustClass("java/util/concurrent/Callable")
 						}
+						if intr.Sym == "jc_sv_carrier_run" || intr.Sym == "jc_sv_runWhere" {
+							addImpls("run", "()V")
+							w.mustClass("java/lang/Runnable")
+						}
+						if intr.Sym == "jc_sv_carrier_call" || intr.Sym == "jc_sv_callWhere" {
+							addImpls("call", "()Ljava/lang/Object;")
+							w.mustClass("java/util/concurrent/Callable")
+						}
+						if intr.Sym == "jc_sv_carrier_getSupplier" || intr.Sym == "jc_sv_getWhere" ||
+							intr.Sym == "jc_sv_orElseThrow" {
+							addImpls("get", "()Ljava/lang/Object;")
+							w.mustClass("java/util/function/Supplier")
+						}
 						if intr.Sym == "jc_scope_throwIfFailedFn" || intr.Sym == "jc_scope_resultFn" {
 							addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
 							w.mustClass("java/util/function/Function")
@@ -1857,18 +1870,19 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							addImpls("get", "()Ljava/lang/Object;")
 							w.mustClass("java/util/function/Supplier")
 						}
-						if intr.Sym == "jc_tree_init_cmp" || intr.Sym == "jc_treeset_init_cmp" {
+						if intr.Sym == "jc_tree_init_cmp" || intr.Sym == "jc_tree_init_sorted" || intr.Sym == "jc_treeset_init_cmp" {
 							addImpls("compare", "(Ljava/lang/Object;Ljava/lang/Object;)I")
 							w.mustClass("java/util/Comparator")
 						}
 						switch intr.Sym {
 						case "jc_tree_put", "jc_tree_get", "jc_tree_contains", "jc_tree_remove",
+							"jc_tree_init_map",
 							"jc_treeset_add", "jc_treeset_remove", "jc_treeset_contains":
 							addImpls("compareTo", "(Ljava/lang/Object;)I")
 							w.mustClass("java/lang/Comparable")
 						}
 						switch intr.Sym {
-						case "jc_comparator_natural", "jc_comparator_reverse":
+						case "jc_comparator_natural", "jc_comparator_reverse", "jc_tree_comparator", "jc_skipmap_comparator":
 							w.mustClass("java/util/Collections$ReverseComparator")
 							w.mustClass("java/util/Collections$NaturalComparator")
 						case "jc_stream_reduce", "jc_stream_reduce_opt":
@@ -1924,6 +1938,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							w.mustClass("java/util/function/Function")
 							w.mustClass("java/util/Comparator")
 						case "jc_comparator_then_comparing_comparator", "jc_comparator_reversed_cmp",
+							"jc_collections_reverse_order_cmp",
 							"jc_comparator_nulls_first", "jc_comparator_nulls_last":
 							addImpls("compare", "(Ljava/lang/Object;Ljava/lang/Object;)I")
 							w.mustClass("java/util/Comparator")

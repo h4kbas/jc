@@ -243,7 +243,7 @@ static int finish_future(jc_future *f, int32_t failed, int64_t result,
   f->done = 1;
   ws = f->waiters;
   f->waiters = NULL;
-  pthread_cond_broadcast(&f->cv);
+  jc_cond_broadcast(&f->cv);
   pthread_mutex_unlock(&f->mu);
   cf_trigger_waiters(ws);
   return 1;
@@ -299,7 +299,7 @@ static int64_t future_result(jc_future *f, const char *wrap_class) {
   int32_t failed = 0;
   int32_t cancelled = 0;
   pthread_mutex_lock(&f->mu);
-  while (!f->done && !f->cancelled) pthread_cond_wait(&f->cv, &f->mu);
+  while (!f->done && !f->cancelled) jc_cond_wait(&f->cv, &f->mu);
   int64_t result = f->result;
   failed = f->failed;
   cancelled = f->cancelled;
@@ -373,7 +373,7 @@ static void per_task_run_cb(int64_t argp) {
   }
   pthread_mutex_lock(&e->mu);
   if (e->active > 0) e->active--;
-  pthread_cond_broadcast(&e->cv);
+  jc_cond_broadcast(&e->cv);
   pthread_mutex_unlock(&e->mu);
 }
 
@@ -416,7 +416,7 @@ static void *worker_main(void *arg) {
   jc_safepoint_register_current();
   for (;;) {
     pthread_mutex_lock(&e->mu);
-    while (e->size == 0 && !e->shutdown) pthread_cond_wait(&e->cv, &e->mu);
+    while (e->size == 0 && !e->shutdown) jc_cond_wait(&e->cv, &e->mu);
     if (e->shutdown && e->size == 0) {
       pthread_mutex_unlock(&e->mu);
       jc_safepoint_unregister_current();
@@ -430,7 +430,7 @@ static void *worker_main(void *arg) {
     run_task(&task);
     pthread_mutex_lock(&e->mu);
     e->active--;
-    pthread_cond_broadcast(&e->cv);
+    jc_cond_broadcast(&e->cv);
     pthread_mutex_unlock(&e->mu);
   }
 }
@@ -490,7 +490,7 @@ static void enqueue(jc_executor *e, jc_task task) {
     e->cap = cap;
   }
   e->tasks[e->size++] = task;
-  pthread_cond_signal(&e->cv);
+  jc_cond_signal(&e->cv);
   pthread_mutex_unlock(&e->mu);
 }
 
@@ -563,9 +563,9 @@ int32_t jc_exec_awaitTermination(int64_t o, int64_t timeout, int64_t unit) {
   int32_t done = 0;
   while (!(e->shutdown && e->size == 0 && e->active == 0)) {
     if (millis >= 0) {
-      if (pthread_cond_timedwait(&e->cv, &e->mu, &ts) != 0) break;
+      if (jc_cond_timedwait(&e->cv, &e->mu, &ts) != 0) break;
     } else {
-      pthread_cond_wait(&e->cv, &e->mu);
+      jc_cond_wait(&e->cv, &e->mu);
     }
   }
   done = e->shutdown && e->size == 0 && e->active == 0;
@@ -589,7 +589,7 @@ void jc_exec_shutdown(int64_t o) {
   jc_executor *e = exec_of(o);
   pthread_mutex_lock(&e->mu);
   e->shutdown = 1;
-  pthread_cond_broadcast(&e->cv);
+  jc_cond_broadcast(&e->cv);
   pthread_mutex_unlock(&e->mu);
 }
 
@@ -599,7 +599,7 @@ void jc_exec_shutdown_now(int64_t o) {
   pthread_mutex_lock(&e->mu);
   e->shutdown = 1;
   e->size = 0;
-  pthread_cond_broadcast(&e->cv);
+  jc_cond_broadcast(&e->cv);
   pthread_mutex_unlock(&e->mu);
 }
 
@@ -626,8 +626,8 @@ void jc_exec_close(int64_t o) {
   jc_executor *e = exec_of(o);
   pthread_mutex_lock(&e->mu);
   e->shutdown = 1;
-  pthread_cond_broadcast(&e->cv);
-  while (e->size > 0 || e->active > 0) pthread_cond_wait(&e->cv, &e->mu);
+  jc_cond_broadcast(&e->cv);
+  while (e->size > 0 || e->active > 0) jc_cond_wait(&e->cv, &e->mu);
   pthread_mutex_unlock(&e->mu);
 }
 
@@ -801,7 +801,7 @@ static int32_t fj_help_once(int64_t pool_obj) {
   run_task(&task);
   pthread_mutex_lock(&e->mu);
   e->active--;
-  pthread_cond_broadcast(&e->cv);
+  jc_cond_broadcast(&e->cv);
   pthread_mutex_unlock(&e->mu);
   return 1;
 }
@@ -831,7 +831,7 @@ static void fj_wait_task(int64_t task_obj) {
     }
     if ((status == 1 || status == 2) && pool != 0 && fj_help_once(pool)) continue;
     pthread_mutex_lock(&t->fut.mu);
-    while (!t->fut.done && !t->fut.cancelled) pthread_cond_wait(&t->fut.cv, &t->fut.mu);
+    while (!t->fut.done && !t->fut.cancelled) jc_cond_wait(&t->fut.cv, &t->fut.mu);
     int32_t done = t->fut.done || t->fut.cancelled;
     pthread_mutex_unlock(&t->fut.mu);
     if (done) return;
@@ -1068,7 +1068,7 @@ int32_t jc_fj_pool_awaitQuiescence(int64_t o, int64_t timeout, int64_t unit) {
   for (;;) {
     if (e->size == 0 && e->active == 0) { q = 1; break; }
     if (millis <= 0) break;
-    if (pthread_cond_timedwait(&e->cv, &e->mu, &ts) != 0) break;
+    if (jc_cond_timedwait(&e->cv, &e->mu, &ts) != 0) break;
   }
   pthread_mutex_unlock(&e->mu);
   return q;
@@ -1107,7 +1107,7 @@ int64_t jc_future_get_timeout(int64_t o, int64_t millis) {
   pthread_mutex_lock(&f->mu);
   int32_t timed_out = 0;
   while (!f->done && !f->cancelled) {
-    int rc = pthread_cond_timedwait(&f->cv, &f->mu, &ts);
+    int rc = jc_cond_timedwait(&f->cv, &f->mu, &ts);
     if (rc == ETIMEDOUT) { timed_out = 1; break; }
   }
   int32_t failed = f->failed;
@@ -1198,14 +1198,14 @@ void jc_latch_countDown(int64_t o) {
   jc_latch *l = latch_of(o);
   pthread_mutex_lock(&l->mu);
   if (l->count > 0) l->count--;
-  if (l->count == 0) pthread_cond_broadcast(&l->cv);
+  if (l->count == 0) jc_cond_broadcast(&l->cv);
   pthread_mutex_unlock(&l->mu);
 }
 
 void jc_latch_await(int64_t o) {
   jc_latch *l = latch_of(o);
   pthread_mutex_lock(&l->mu);
-  while (l->count > 0) pthread_cond_wait(&l->cv, &l->mu);
+  while (l->count > 0) jc_cond_wait(&l->cv, &l->mu);
   pthread_mutex_unlock(&l->mu);
 }
 
@@ -1221,7 +1221,7 @@ int32_t jc_latch_await_timeout(int64_t o, int64_t millis) {
   }
   pthread_mutex_lock(&l->mu);
   while (l->count > 0) {
-    if (pthread_cond_timedwait(&l->cv, &l->mu, &ts) != 0) break;
+    if (jc_cond_timedwait(&l->cv, &l->mu, &ts) != 0) break;
   }
   int32_t done = l->count == 0;
   pthread_mutex_unlock(&l->mu);
@@ -2168,7 +2168,7 @@ static int32_t cf_target_terminal(int64_t o) {
 static void cf_wait_future(jc_future *f, int64_t *result, int32_t *failed,
                            int64_t *error) {
   pthread_mutex_lock(&f->mu);
-  while (!f->done && !f->cancelled) pthread_cond_wait(&f->cv, &f->mu);
+  while (!f->done && !f->cancelled) jc_cond_wait(&f->cv, &f->mu);
   int64_t res = f->result;
   int32_t fail = f->failed;
   int32_t cancel = f->cancelled;
@@ -2627,7 +2627,7 @@ static void cf_force_future(jc_future *f, int32_t failed, int32_t cancelled,
   f->done = 1;
   ws = f->waiters;
   f->waiters = NULL;
-  pthread_cond_broadcast(&f->cv);
+  jc_cond_broadcast(&f->cv);
   pthread_mutex_unlock(&f->mu);
   cf_trigger_waiters(ws);
 }
@@ -3051,7 +3051,7 @@ static jc_sem *sem_of(int64_t o) {
 void jc_sem_acquire(int64_t o) {
   jc_sem *s = sem_of(o);
   pthread_mutex_lock(&s->mu);
-  while (s->permits <= 0) pthread_cond_wait(&s->cv, &s->mu);
+  while (s->permits <= 0) jc_cond_wait(&s->cv, &s->mu);
   s->permits--;
   pthread_mutex_unlock(&s->mu);
 }
@@ -3059,7 +3059,7 @@ void jc_sem_acquire(int64_t o) {
 void jc_sem_acquire_n(int64_t o, int32_t n) {
   jc_sem *s = sem_of(o);
   pthread_mutex_lock(&s->mu);
-  while (s->permits < n) pthread_cond_wait(&s->cv, &s->mu);
+  while (s->permits < n) jc_cond_wait(&s->cv, &s->mu);
   s->permits -= n;
   pthread_mutex_unlock(&s->mu);
 }
@@ -3088,7 +3088,7 @@ int32_t jc_sem_tryAcquire_timeout(int64_t o, int64_t millis) {
   }
   pthread_mutex_lock(&s->mu);
   while (s->permits <= 0) {
-    if (pthread_cond_timedwait(&s->cv, &s->mu, &ts) != 0) break;
+    if (jc_cond_timedwait(&s->cv, &s->mu, &ts) != 0) break;
   }
   int32_t ok = 0;
   if (s->permits > 0) {
@@ -3103,7 +3103,7 @@ void jc_sem_release(int64_t o) {
   jc_sem *s = sem_of(o);
   pthread_mutex_lock(&s->mu);
   s->permits++;
-  pthread_cond_signal(&s->cv);
+  jc_cond_signal(&s->cv);
   pthread_mutex_unlock(&s->mu);
 }
 
@@ -3111,7 +3111,7 @@ void jc_sem_release_n(int64_t o, int32_t n) {
   jc_sem *s = sem_of(o);
   pthread_mutex_lock(&s->mu);
   s->permits += n;
-  pthread_cond_broadcast(&s->cv);
+  jc_cond_broadcast(&s->cv);
   pthread_mutex_unlock(&s->mu);
 }
 
@@ -3162,7 +3162,7 @@ int32_t jc_barrier_await(int64_t o) {
     b->waiting = 0;
     b->generation++;
     int64_t action = b->action;
-    pthread_cond_broadcast(&b->cv);
+    jc_cond_broadcast(&b->cv);
     pthread_mutex_unlock(&b->mu);
     if (action != 0) {
       void *fn = jc_itab_lookup(jc_class_of(action), jc_class_for_name("java/lang/Runnable"),
@@ -3171,7 +3171,7 @@ int32_t jc_barrier_await(int64_t o) {
     }
     return b->parties;
   }
-  while (gen == b->generation) pthread_cond_wait(&b->cv, &b->mu);
+  while (gen == b->generation) jc_cond_wait(&b->cv, &b->mu);
   int32_t index = b->waiting + 1;
   pthread_mutex_unlock(&b->mu);
   return index;
@@ -3185,7 +3185,7 @@ void jc_barrier_reset(int64_t o) {
   pthread_mutex_lock(&b->mu);
   b->waiting = 0;
   b->generation++;
-  pthread_cond_broadcast(&b->cv);
+  jc_cond_broadcast(&b->cv);
   pthread_mutex_unlock(&b->mu);
 }
 
@@ -3286,12 +3286,12 @@ void jc_bq_put(int64_t o, int64_t v) {
   jc_bq *q = bq_of(o);
   pthread_mutex_lock(&q->mu);
   if (bq_bounded(o, q)) {
-    while (q->len == q->cap) pthread_cond_wait(&q->notFull, &q->mu);
+    while (q->len == q->cap) jc_cond_wait(&q->notFull, &q->mu);
   }
   if (q->len == q->cap) bq_grow(q);
   q->slots[(q->head + q->len) % q->cap] = v;
   q->len++;
-  pthread_cond_signal(&q->notEmpty);
+  jc_cond_signal(&q->notEmpty);
   pthread_mutex_unlock(&q->mu);
 }
 
@@ -3307,7 +3307,7 @@ int32_t jc_bq_offer(int64_t o, int64_t v) {
     if (q->len == q->cap) bq_grow(q);
     q->slots[(q->head + q->len) % q->cap] = v;
     q->len++;
-    pthread_cond_signal(&q->notEmpty);
+    jc_cond_signal(&q->notEmpty);
   }
   pthread_mutex_unlock(&q->mu);
   return ok;
@@ -3329,13 +3329,13 @@ int32_t jc_bq_offer_timeout(int64_t o, int64_t v, int64_t timeout, int64_t unit)
   pthread_mutex_lock(&q->mu);
   int32_t ok = 0;
   while (bq_bounded(o, q) && q->len == q->cap) {
-    if (pthread_cond_timedwait(&q->notFull, &q->mu, &ts) != 0) break;
+    if (jc_cond_timedwait(&q->notFull, &q->mu, &ts) != 0) break;
   }
   if (!bq_bounded(o, q) || q->len < q->cap) {
     if (q->len == q->cap) bq_grow(q);
     q->slots[(q->head + q->len) % q->cap] = v;
     q->len++;
-    pthread_cond_signal(&q->notEmpty);
+    jc_cond_signal(&q->notEmpty);
     ok = 1;
   }
   pthread_mutex_unlock(&q->mu);
@@ -3347,11 +3347,11 @@ int64_t jc_bq_take(int64_t o) {
   if (queue_is_delay(o)) return jc_delay_take(o);
   jc_bq *q = bq_of(o);
   pthread_mutex_lock(&q->mu);
-  while (q->len == 0) pthread_cond_wait(&q->notEmpty, &q->mu);
+  while (q->len == 0) jc_cond_wait(&q->notEmpty, &q->mu);
   int64_t v = q->slots[q->head];
   q->head = (q->head + 1) % q->cap;
   q->len--;
-  pthread_cond_signal(&q->notFull);
+  jc_cond_signal(&q->notFull);
   pthread_mutex_unlock(&q->mu);
   return v;
 }
@@ -3371,14 +3371,14 @@ int64_t jc_bq_poll_timeout(int64_t o, int64_t timeout, int64_t unit) {
   }
   pthread_mutex_lock(&q->mu);
   while (q->len == 0) {
-    if (pthread_cond_timedwait(&q->notEmpty, &q->mu, &ts) != 0) break;
+    if (jc_cond_timedwait(&q->notEmpty, &q->mu, &ts) != 0) break;
   }
   int64_t v = 0;
   if (q->len > 0) {
     v = q->slots[q->head];
     q->head = (q->head + 1) % q->cap;
     q->len--;
-    pthread_cond_signal(&q->notFull);
+    jc_cond_signal(&q->notFull);
   }
   pthread_mutex_unlock(&q->mu);
   return v;
@@ -3394,7 +3394,7 @@ int64_t jc_bq_poll(int64_t o) {
     v = q->slots[q->head];
     q->head = (q->head + 1) % q->cap;
     q->len--;
-    pthread_cond_signal(&q->notFull);
+    jc_cond_signal(&q->notFull);
   }
   pthread_mutex_unlock(&q->mu);
   return v;
@@ -3437,7 +3437,7 @@ void jc_bq_clear(int64_t o) {
   pthread_mutex_lock(&q->mu);
   q->len = 0;
   q->head = 0;
-  pthread_cond_broadcast(&q->notFull);
+  jc_cond_broadcast(&q->notFull);
   pthread_mutex_unlock(&q->mu);
 }
 
@@ -3467,7 +3467,7 @@ int32_t jc_bq_remove(int64_t o, int64_t v) {
       }
       q->len--;
       found = 1;
-      pthread_cond_signal(&q->notFull);
+      jc_cond_signal(&q->notFull);
       break;
     }
   }
@@ -3522,7 +3522,7 @@ static jc_dq *dq_of(int64_t o) {
 static void dq_put(int64_t o, int64_t v, int32_t first) {
   jc_dq *q = dq_of(o);
   pthread_mutex_lock(&q->mu);
-  while (q->bound > 0 && q->len == q->cap) pthread_cond_wait(&q->notFull, &q->mu);
+  while (q->bound > 0 && q->len == q->cap) jc_cond_wait(&q->notFull, &q->mu);
   if (q->len == q->cap) dq_grow(q);
   if (first) {
     q->head = (q->head + q->cap - 1) % q->cap;
@@ -3531,7 +3531,7 @@ static void dq_put(int64_t o, int64_t v, int32_t first) {
     q->slots[(q->head + q->len) % q->cap] = v;
   }
   q->len++;
-  pthread_cond_signal(&q->notEmpty);
+  jc_cond_signal(&q->notEmpty);
   pthread_mutex_unlock(&q->mu);
 }
 
@@ -3550,7 +3550,7 @@ static int32_t dq_offer(int64_t o, int64_t v, int32_t first) {
       q->slots[(q->head + q->len) % q->cap] = v;
     }
     q->len++;
-    pthread_cond_signal(&q->notEmpty);
+    jc_cond_signal(&q->notEmpty);
   }
   pthread_mutex_unlock(&q->mu);
   return ok;
@@ -3559,7 +3559,7 @@ static int32_t dq_offer(int64_t o, int64_t v, int32_t first) {
 static int64_t dq_take(int64_t o, int32_t first) {
   jc_dq *q = dq_of(o);
   pthread_mutex_lock(&q->mu);
-  while (q->len == 0) pthread_cond_wait(&q->notEmpty, &q->mu);
+  while (q->len == 0) jc_cond_wait(&q->notEmpty, &q->mu);
   int64_t v;
   if (first) {
     v = q->slots[q->head];
@@ -3568,7 +3568,7 @@ static int64_t dq_take(int64_t o, int32_t first) {
     v = q->slots[(q->head + q->len - 1) % q->cap];
   }
   q->len--;
-  pthread_cond_signal(&q->notFull);
+  jc_cond_signal(&q->notFull);
   pthread_mutex_unlock(&q->mu);
   return v;
 }
@@ -3585,7 +3585,7 @@ static int64_t dq_poll(int64_t o, int32_t first) {
       v = q->slots[(q->head + q->len - 1) % q->cap];
     }
     q->len--;
-    pthread_cond_signal(&q->notFull);
+    jc_cond_signal(&q->notFull);
   }
   pthread_mutex_unlock(&q->mu);
   return v;
@@ -3625,7 +3625,7 @@ void jc_dq_clear(int64_t o) {
   pthread_mutex_lock(&q->mu);
   q->len = 0;
   q->head = 0;
-  pthread_cond_broadcast(&q->notFull);
+  jc_cond_broadcast(&q->notFull);
   pthread_mutex_unlock(&q->mu);
 }
 
@@ -3734,14 +3734,14 @@ void jc_pbq_add(int64_t o, int64_t v) {
   }
   q->elems[q->size++] = v;
   pbq_up(q, q->size - 1);
-  pthread_cond_signal(&q->notEmpty);
+  jc_cond_signal(&q->notEmpty);
   pthread_mutex_unlock(&q->mu);
 }
 
 int64_t jc_pbq_take(int64_t o) {
   jc_pbq *q = pbq_of(o);
   pthread_mutex_lock(&q->mu);
-  while (q->size == 0) pthread_cond_wait(&q->notEmpty, &q->mu);
+  while (q->size == 0) jc_cond_wait(&q->notEmpty, &q->mu);
   int64_t v = q->elems[0];
   q->size--;
   if (q->size > 0) {
@@ -3848,11 +3848,11 @@ static jc_sq *sq_of(int64_t o) {
 void jc_sq_put(int64_t o, int64_t v) {
   jc_sq *q = sq_of(o);
   pthread_mutex_lock(&q->mu);
-  while (q->full) pthread_cond_wait(&q->cv, &q->mu);
+  while (q->full) jc_cond_wait(&q->cv, &q->mu);
   q->value = v;
   q->full = 1;
-  pthread_cond_broadcast(&q->cv);
-  while (q->full) pthread_cond_wait(&q->cv, &q->mu);
+  jc_cond_broadcast(&q->cv);
+  while (q->full) jc_cond_wait(&q->cv, &q->mu);
   pthread_mutex_unlock(&q->mu);
 }
 
@@ -3860,11 +3860,11 @@ int64_t jc_sq_take(int64_t o) {
   jc_sq *q = sq_of(o);
   pthread_mutex_lock(&q->mu);
   q->waiters++;
-  while (!q->full) pthread_cond_wait(&q->cv, &q->mu);
+  while (!q->full) jc_cond_wait(&q->cv, &q->mu);
   int64_t v = q->value;
   q->full = 0;
   q->waiters--;
-  pthread_cond_broadcast(&q->cv);
+  jc_cond_broadcast(&q->cv);
   pthread_mutex_unlock(&q->mu);
   return v;
 }
@@ -3877,7 +3877,7 @@ int32_t jc_sq_offer(int64_t o, int64_t v) {
     q->value = v;
     q->full = 1;
     ok = 1;
-    pthread_cond_broadcast(&q->cv);
+    jc_cond_broadcast(&q->cv);
   }
   pthread_mutex_unlock(&q->mu);
   return ok;
@@ -3890,7 +3890,7 @@ int64_t jc_sq_poll(int64_t o) {
   if (q->full) {
     v = q->value;
     q->full = 0;
-    pthread_cond_broadcast(&q->cv);
+    jc_cond_broadcast(&q->cv);
   }
   pthread_mutex_unlock(&q->mu);
   return v;
@@ -3958,7 +3958,7 @@ static int32_t phaser_arrive_locked(jc_phaser *p) {
       p->phase++;
       p->arrived = 0;
     }
-    pthread_cond_broadcast(&p->cv);
+    jc_cond_broadcast(&p->cv);
   }
   return old;
 }
@@ -4025,12 +4025,12 @@ int32_t jc_phaser_arriveAndDeregister(int64_t o) {
       } else {
         parentDereg = 1;
       }
-      pthread_cond_broadcast(&p->cv);
+      jc_cond_broadcast(&p->cv);
     } else if (p->arrived >= p->parties) {
       p->phase++;
       p->arrived = 0;
       advanced = 1;
-      pthread_cond_broadcast(&p->cv);
+      jc_cond_broadcast(&p->cv);
     }
   } else {
     old = -1;
@@ -4047,7 +4047,7 @@ int32_t jc_phaser_arriveAndDeregister(int64_t o) {
 int32_t jc_phaser_awaitAdvance(int64_t o, int32_t phase) {
   jc_phaser *p = phaser_of(o);
   pthread_mutex_lock(&p->mu);
-  while (!p->terminated && p->phase == phase) pthread_cond_wait(&p->cv, &p->mu);
+  while (!p->terminated && p->phase == phase) jc_cond_wait(&p->cv, &p->mu);
   int32_t r = p->terminated ? -1 : p->phase;
   pthread_mutex_unlock(&p->mu);
   return r;
@@ -4069,7 +4069,7 @@ int32_t jc_phaser_awaitAdvanceInterruptibly_timeout(int64_t o, int32_t phase,
   pthread_mutex_lock(&p->mu);
   int32_t timedout = 0;
   while (!p->terminated && p->phase == phase) {
-    if (pthread_cond_timedwait(&p->cv, &p->mu, &ts) != 0) { timedout = 1; break; }
+    if (jc_cond_timedwait(&p->cv, &p->mu, &ts) != 0) { timedout = 1; break; }
   }
   int32_t still_waiting = timedout && !p->terminated && p->phase == phase;
   int32_t r = p->terminated ? -1 : p->phase;
@@ -4111,7 +4111,7 @@ void jc_phaser_forceTermination(int64_t o) {
   jc_phaser *p = phaser_of(o);
   pthread_mutex_lock(&p->mu);
   p->terminated = 1;
-  pthread_cond_broadcast(&p->cv);
+  jc_cond_broadcast(&p->cv);
   pthread_mutex_unlock(&p->mu);
 }
 
@@ -4170,14 +4170,14 @@ static int64_t exchanger_exchange_impl(int64_t o, int64_t value, int64_t timeout
     first->matched = value;
     first->ready = 1;
     int64_t other = first->value;
-    pthread_cond_broadcast(&e->cv);
+    jc_cond_broadcast(&e->cv);
     pthread_mutex_unlock(&e->mu);
     return other;
   }
   self.next = e->waiters;
   e->waiters = &self;
   if (timeout_ms < 0) {
-    while (!self.ready) pthread_cond_wait(&e->cv, &e->mu);
+    while (!self.ready) jc_cond_wait(&e->cv, &e->mu);
   } else {
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
@@ -4185,7 +4185,7 @@ static int64_t exchanger_exchange_impl(int64_t o, int64_t value, int64_t timeout
     ts.tv_nsec += (long)((timeout_ms % 1000) * 1000000L);
     if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
     while (!self.ready && !self.timedout) {
-      if (pthread_cond_timedwait(&e->cv, &e->mu, &ts) != 0) {
+      if (jc_cond_timedwait(&e->cv, &e->mu, &ts) != 0) {
         self.timedout = 1;
         break;
       }
@@ -4247,7 +4247,7 @@ static void ltq_append_locked(jc_ltq *q, jc_ltq_node *n) {
   if (q->tail) q->tail->next = n; else q->head = n;
   q->tail = n;
   q->size++;
-  pthread_cond_broadcast(&q->cv);
+  jc_cond_broadcast(&q->cv);
 }
 
 static jc_ltq_node *ltq_pop_locked(jc_ltq *q) {
@@ -4258,7 +4258,7 @@ static jc_ltq_node *ltq_pop_locked(jc_ltq *q) {
   n->next = NULL;
   n->taken = 1;
   q->size--;
-  pthread_cond_broadcast(&q->cv);
+  jc_cond_broadcast(&q->cv);
   return n;
 }
 
@@ -4305,7 +4305,7 @@ void jc_ltq_transfer(int64_t o, int64_t v) {
   n->value = v;
   pthread_mutex_lock(&q->mu);
   ltq_append_locked(q, n);
-  while (!n->taken) pthread_cond_wait(&q->cv, &q->mu);
+  while (!n->taken) jc_cond_wait(&q->cv, &q->mu);
   pthread_mutex_unlock(&q->mu);
 }
 
@@ -4347,7 +4347,7 @@ int32_t jc_ltq_tryTransfer_timeout(int64_t o, int64_t v, int64_t timeout, int64_
   ts.tv_nsec += (long)((millis % 1000) * 1000000L);
   if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
   while (!n->taken) {
-    if (pthread_cond_timedwait(&q->cv, &q->mu, &ts) != 0) break;
+    if (jc_cond_timedwait(&q->cv, &q->mu, &ts) != 0) break;
   }
   int32_t ok = n->taken;
   if (!ok) {
@@ -4373,11 +4373,11 @@ int64_t jc_ltq_take(int64_t o) {
   jc_ltq *q = ltq_of(o);
   pthread_mutex_lock(&q->mu);
   q->waiters_take++;
-  while (q->size == 0) pthread_cond_wait(&q->cv, &q->mu);
+  while (q->size == 0) jc_cond_wait(&q->cv, &q->mu);
   jc_ltq_node *n = ltq_pop_locked(q);
   q->waiters_take--;
   int64_t v = n ? n->value : 0;
-  pthread_cond_broadcast(&q->cv);
+  jc_cond_broadcast(&q->cv);
   pthread_mutex_unlock(&q->mu);
   return v;
 }
@@ -4401,7 +4401,7 @@ int64_t jc_ltq_poll_timeout(int64_t o, int64_t timeout, int64_t unit) {
   pthread_mutex_lock(&q->mu);
   q->waiters_take++;
   while (q->size == 0) {
-    if (pthread_cond_timedwait(&q->cv, &q->mu, &ts) != 0) break;
+    if (jc_cond_timedwait(&q->cv, &q->mu, &ts) != 0) break;
   }
   jc_ltq_node *n = ltq_pop_locked(q);
   q->waiters_take--;
@@ -4468,7 +4468,7 @@ int32_t jc_ltq_remove(int64_t o, int64_t v) {
       n->taken = 1;
       q->size--;
       found = 1;
-      pthread_cond_broadcast(&q->cv);
+      jc_cond_broadcast(&q->cv);
       break;
     }
     prev = n;
@@ -4489,7 +4489,7 @@ void jc_ltq_clear(int64_t o) {
   }
   q->head = q->tail = NULL;
   q->size = 0;
-  pthread_cond_broadcast(&q->cv);
+  jc_cond_broadcast(&q->cv);
   pthread_mutex_unlock(&q->mu);
 }
 
@@ -4597,7 +4597,7 @@ static void delayq_insert_locked(jc_delayq *q, int64_t v) {
   }
   q->elems[at] = v;
   q->size++;
-  pthread_cond_broadcast(&q->cv);
+  jc_cond_broadcast(&q->cv);
 }
 
 void jc_delay_init(int64_t o) {
@@ -4659,7 +4659,7 @@ static int64_t delayq_take_impl(int64_t o, int64_t timeout_ms) {
         if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
         if (ts.tv_sec > deadline.tv_sec ||
             (ts.tv_sec == deadline.tv_sec && ts.tv_nsec > deadline.tv_nsec)) ts = deadline;
-        if (pthread_cond_timedwait(&q->cv, &q->mu, &ts) != 0) {
+        if (jc_cond_timedwait(&q->cv, &q->mu, &ts) != 0) {
           struct timespec now;
           clock_gettime(CLOCK_REALTIME, &now);
           if (now.tv_sec > deadline.tv_sec ||
@@ -4671,13 +4671,13 @@ static int64_t delayq_take_impl(int64_t o, int64_t timeout_ms) {
         ts.tv_sec += (time_t)(rem / 1000);
         ts.tv_nsec += (long)((rem % 1000) * 1000000L);
         if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
-        pthread_cond_timedwait(&q->cv, &q->mu, &ts);
+        jc_cond_timedwait(&q->cv, &q->mu, &ts);
       }
     } else {
       if (timed) {
-        if (pthread_cond_timedwait(&q->cv, &q->mu, &deadline) != 0) break;
+        if (jc_cond_timedwait(&q->cv, &q->mu, &deadline) != 0) break;
       } else {
-        pthread_cond_wait(&q->cv, &q->mu);
+        jc_cond_wait(&q->cv, &q->mu);
       }
     }
   }
@@ -4686,7 +4686,7 @@ static int64_t delayq_take_impl(int64_t o, int64_t timeout_ms) {
     v = q->elems[0];
     if (q->size > 1) memmove(q->elems, q->elems + 1, sizeof(int64_t) * (size_t)(q->size - 1));
     q->size--;
-    pthread_cond_broadcast(&q->cv);
+    jc_cond_broadcast(&q->cv);
   }
   pthread_mutex_unlock(&q->mu);
   return v;
@@ -4751,7 +4751,7 @@ int32_t jc_delay_remove(int64_t o, int64_t v) {
       }
       q->size--;
       found = 1;
-      pthread_cond_broadcast(&q->cv);
+      jc_cond_broadcast(&q->cv);
       break;
     }
   }
@@ -4763,7 +4763,7 @@ void jc_delay_clear(int64_t o) {
   jc_delayq *q = delayq_of(o);
   pthread_mutex_lock(&q->mu);
   q->size = 0;
-  pthread_cond_broadcast(&q->cv);
+  jc_cond_broadcast(&q->cv);
   pthread_mutex_unlock(&q->mu);
 }
 
@@ -4863,7 +4863,7 @@ static void sched_add_locked(jc_sched *s, jc_sched_task *t) {
     s->cap = ncap;
   }
   s->tasks[s->size++] = t;
-  pthread_cond_broadcast(&s->cv);
+  jc_cond_broadcast(&s->cv);
 }
 
 static void sched_remove_at_locked(jc_sched *s, int32_t idx) {
@@ -4893,7 +4893,7 @@ static void sched_future_cancel_only(jc_future *f) {
   if (!f) return;
   pthread_mutex_lock(&f->mu);
   if (!f->done) f->cancelled = 1;
-  pthread_cond_broadcast(&f->cv);
+  jc_cond_broadcast(&f->cv);
   pthread_mutex_unlock(&f->mu);
 }
 
@@ -4942,11 +4942,11 @@ static void *sched_worker_main(void *arg) {
     }
     if (s->size == 0) {
       if (s->shutdown) {
-        pthread_cond_broadcast(&s->cv);
+        jc_cond_broadcast(&s->cv);
         pthread_mutex_unlock(&s->mu);
         return NULL;
       }
-      pthread_cond_wait(&s->cv, &s->mu);
+      jc_cond_wait(&s->cv, &s->mu);
       pthread_mutex_unlock(&s->mu);
       continue;
     }
@@ -4962,7 +4962,7 @@ static void *sched_worker_main(void *arg) {
       ts.tv_sec += (time_t)(wait / 1000);
       ts.tv_nsec += (long)((wait % 1000) * 1000000L);
       if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
-      pthread_cond_timedwait(&s->cv, &s->mu, &ts);
+      jc_cond_timedwait(&s->cv, &s->mu, &ts);
       pthread_mutex_unlock(&s->mu);
       continue;
     }
@@ -4990,7 +4990,7 @@ static void *sched_worker_main(void *arg) {
     } else if (t->period_ms > 0 && (s->shutdown || sched_future_stopped(t->future))) {
       sched_future_cancel_only(t->future);
     }
-    if (s->shutdown && s->size == 0 && s->active == 0) pthread_cond_broadcast(&s->cv);
+    if (s->shutdown && s->size == 0 && s->active == 0) jc_cond_broadcast(&s->cv);
     pthread_mutex_unlock(&s->mu);
   }
 }
@@ -5126,7 +5126,7 @@ static void sched_shutdown_o(int64_t o) {
       i++;
     }
   }
-  pthread_cond_broadcast(&s->cv);
+  jc_cond_broadcast(&s->cv);
   pthread_mutex_unlock(&s->mu);
 }
 
@@ -5139,7 +5139,7 @@ static void sched_shutdown_now_o(int64_t o) {
     sched_future_cancel_only(s->tasks[i]->future);
   }
   s->size = 0;
-  pthread_cond_broadcast(&s->cv);
+  jc_cond_broadcast(&s->cv);
   pthread_mutex_unlock(&s->mu);
 }
 
@@ -5155,7 +5155,7 @@ static int64_t sched_shutdown_now_list_o(int64_t o) {
     if (s->tasks[i]->kind == 0) jc_list_add(list, s->tasks[i]->obj);
   }
   s->size = 0;
-  pthread_cond_broadcast(&s->cv);
+  jc_cond_broadcast(&s->cv);
   pthread_mutex_unlock(&s->mu);
   return list;
 }
@@ -5171,9 +5171,9 @@ static int32_t sched_await_termination_o(int64_t o, int64_t timeout_ms) {
   int32_t done = 0;
   while (!(s->shutdown && s->size == 0 && s->active == 0)) {
     if (timeout_ms >= 0) {
-      if (pthread_cond_timedwait(&s->cv, &s->mu, &ts) != 0) break;
+      if (jc_cond_timedwait(&s->cv, &s->mu, &ts) != 0) break;
     } else {
-      pthread_cond_wait(&s->cv, &s->mu);
+      jc_cond_wait(&s->cv, &s->mu);
     }
   }
   done = s->shutdown && s->size == 0 && s->active == 0;
@@ -5244,7 +5244,7 @@ static void *ecs_wait_main(void *arg) {
   ecs_wait_arg *a = (ecs_wait_arg *)arg;
   jc_future *f = future_of(a->future);
   pthread_mutex_lock(&f->mu);
-  while (!f->done && !f->cancelled) pthread_cond_wait(&f->cv, &f->mu);
+  while (!f->done && !f->cancelled) jc_cond_wait(&f->cv, &f->mu);
   pthread_mutex_unlock(&f->mu);
   jc_bq_offer(a->queue, a->future);
   return NULL;
@@ -5312,7 +5312,7 @@ struct jc_subtask_node {
 typedef struct jc_scope {
   pthread_mutex_t mu;
   pthread_cond_t cv;
-  pthread_t owner;
+  uintptr_t owner;
   int32_t owner_valid;
   int32_t kind; /* 0 base, 1 ShutdownOnFailure, 2 ShutdownOnSuccess */
   int32_t state; /* 0 OPEN, 1 SHUTDOWN */
@@ -5354,7 +5354,7 @@ static void scope_throw_interrupted(void) {
 }
 
 static int32_t scope_owner_ok(jc_scope *s) {
-  return !s->owner_valid || pthread_equal(s->owner, pthread_self());
+  return !s->owner_valid || s->owner == jc_thread_current_token();
 }
 
 static void scope_require_owner(jc_scope *s) {
@@ -5377,7 +5377,7 @@ void jc_scope_init(int64_t o, int64_t name, int64_t factory) {
   s->scope_obj = o;
   s->name = name;
   s->factory = factory;
-  s->owner = pthread_self();
+  s->owner = jc_thread_current_token();
   s->owner_valid = 1;
   pthread_mutex_init(&s->mu, NULL);
   pthread_cond_init(&s->cv, NULL);
@@ -5458,7 +5458,7 @@ static void scope_subtask_run_cb(int64_t argp) {
   pthread_mutex_lock(&sc->mu);
   st->finished = 1;
   sc->finished_count++;
-  pthread_cond_broadcast(&sc->cv);
+  jc_cond_broadcast(&sc->cv);
   pthread_mutex_unlock(&sc->mu);
 }
 
@@ -5488,11 +5488,13 @@ int64_t jc_scope_fork(int64_t scope_obj, int64_t callable) {
   s->forked++;
   int64_t run_obj = task_new_run(scope_subtask_run_cb, (int64_t)(intptr_t)st);
   int64_t thread_obj = 0;
+  void *scoped_snap = jc_thread_scoped_snapshot();
   if (s->factory != 0) {
     thread_obj = jc_threadfactory_newThread(s->factory, run_obj);
   } else {
     thread_obj = jc_thread_new_virtual(run_obj);
   }
+  jc_thread_scoped_set_for(thread_obj, scoped_snap);
   st->thread_obj = thread_obj;
   jc_thread_start(thread_obj);
   int64_t out = st->obj;
@@ -5516,7 +5518,7 @@ static int64_t scope_join_impl(int64_t scope_obj, int32_t timed, int64_t deadlin
       return scope_obj;
     }
     if (timed) {
-      int rc = pthread_cond_timedwait(&s->cv, &s->mu, &ts);
+      int rc = jc_cond_timedwait(&s->cv, &s->mu, &ts);
       if (rc == ETIMEDOUT) {
         pthread_mutex_unlock(&s->mu);
         jc_class *k = jc_class_for_name("java/util/concurrent/TimeoutException");
@@ -5532,11 +5534,11 @@ static int64_t scope_join_impl(int64_t scope_obj, int32_t timed, int64_t deadlin
         poll.tv_sec++;
         poll.tv_nsec -= 1000000000L;
       }
-      pthread_cond_timedwait(&s->cv, &s->mu, &poll);
+      jc_cond_timedwait(&s->cv, &s->mu, &poll);
     }
   }
   s->joined = 1;
-  pthread_cond_broadcast(&s->cv);
+  jc_cond_broadcast(&s->cv);
   pthread_mutex_unlock(&s->mu);
   return scope_obj;
 }
@@ -5558,7 +5560,7 @@ void jc_scope_shutdown(int64_t scope_obj) {
   pthread_mutex_lock(&s->mu);
   if (s->state == 0) s->state = 1;
   scope_interrupt_unfinished_locked(s);
-  pthread_cond_broadcast(&s->cv);
+  jc_cond_broadcast(&s->cv);
   pthread_mutex_unlock(&s->mu);
 }
 
@@ -5578,8 +5580,8 @@ void jc_scope_close(int64_t scope_obj) {
   pthread_mutex_lock(&s->mu);
   if (s->state == 0) s->state = 1;
   scope_interrupt_unfinished_locked(s);
-  pthread_cond_broadcast(&s->cv);
-  while (s->finished_count < s->forked) pthread_cond_wait(&s->cv, &s->mu);
+  jc_cond_broadcast(&s->cv);
+  while (s->finished_count < s->forked) jc_cond_wait(&s->cv, &s->mu);
   pthread_mutex_unlock(&s->mu);
 }
 

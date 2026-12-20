@@ -176,7 +176,7 @@ static void *sun_signal_dispatcher(void *arg) {
   jc_safepoint_register_current();
   pthread_mutex_lock(&g_sig_start_mu);
   g_sig_start_ready = 1;
-  pthread_cond_broadcast(&g_sig_start_cv);
+  jc_cond_broadcast(&g_sig_start_cv);
   pthread_mutex_unlock(&g_sig_start_mu);
   for (;;) {
     int any = 0;
@@ -195,7 +195,7 @@ static void *sun_signal_dispatcher(void *arg) {
         ts.tv_nsec -= 1000000000L;
       }
       pthread_mutex_lock(&g_sig_dispatch_mu);
-      pthread_cond_timedwait(&g_sig_dispatch_cv, &g_sig_dispatch_mu, &ts);
+      jc_cond_timedwait(&g_sig_dispatch_cv, &g_sig_dispatch_mu, &ts);
       pthread_mutex_unlock(&g_sig_dispatch_mu);
     }
   }
@@ -215,7 +215,7 @@ static void sun_signal_ensure_dispatcher(void) {
     if (rc == 0) {
       pthread_mutex_lock(&g_sig_start_mu);
       while (!g_sig_start_ready)
-        pthread_cond_wait(&g_sig_start_cv, &g_sig_start_mu);
+        jc_cond_wait(&g_sig_start_cv, &g_sig_start_mu);
       pthread_mutex_unlock(&g_sig_start_mu);
       pthread_detach(tid);
       __atomic_store_n(&g_sig_dispatcher_started, 1, __ATOMIC_RELEASE);
@@ -464,7 +464,7 @@ static void *jtimer_thread(void *arg) {
   jc_thread_current_mark_daemon();
   pthread_mutex_lock(&st->start_mu);
   st->start_ready = 1;
-  pthread_cond_broadcast(&st->start_cv);
+  jc_cond_broadcast(&st->start_cv);
   pthread_mutex_unlock(&st->start_mu);
   pthread_mutex_lock(&g_timer_mu);
   for (;;) {
@@ -476,7 +476,7 @@ static void *jtimer_thread(void *arg) {
       if (best == NULL || n->due_ns < best->due_ns) best = n;
     }
     if (best == NULL) {
-      pthread_cond_wait(&st->cv, &g_timer_mu);
+      jc_cond_wait(&st->cv, &g_timer_mu);
       continue;
     }
     uint64_t now = jc_clock_monotonic_ns();
@@ -487,7 +487,7 @@ static void *jtimer_thread(void *arg) {
       uint64_t total = (uint64_t)ts.tv_nsec + wait_ns;
       ts.tv_sec += (time_t)(total / 1000000000ull);
       ts.tv_nsec = (long)(total % 1000000000ull);
-      pthread_cond_timedwait(&st->cv, &g_timer_mu, &ts);
+      jc_cond_timedwait(&st->cv, &g_timer_mu, &ts);
       continue;
     }
     jc_timer_node *n = best;
@@ -521,7 +521,7 @@ static void *jtimer_thread(void *arg) {
       }
       n->ts->when_ms = (int64_t)(jc_clock_realtime_ns() / 1000000ull);
     }
-    pthread_cond_broadcast(&st->cv);
+    jc_cond_broadcast(&st->cv);
   }
   pthread_mutex_unlock(&g_timer_mu);
   return NULL;
@@ -547,7 +547,7 @@ void jc_jtimer_init(int64_t o, int32_t daemon) {
   if (rc == 0) {
     pthread_mutex_lock(&st->start_mu);
     while (!st->start_ready)
-      pthread_cond_wait(&st->start_cv, &st->start_mu);
+      jc_cond_wait(&st->start_cv, &st->start_mu);
     pthread_mutex_unlock(&st->start_mu);
     st->started = 1;
     pthread_detach(st->tid);
@@ -609,7 +609,7 @@ static void jtimer_schedule_common(int64_t o, int64_t task, int64_t delay_ms,
   ts->scheduled = 1;
   ts->cancelled = 0;
   ts->when_ms = (int64_t)(jc_clock_realtime_ns() / 1000000ull) + delay_ms;
-  pthread_cond_broadcast(&st->cv);
+  jc_cond_broadcast(&st->cv);
   pthread_mutex_unlock(&g_timer_mu);
 }
 
@@ -636,7 +636,7 @@ void jc_jtimer_cancel(int64_t o) {
     n->cancelled = 1;
     if (!n->running) n->ts->scheduled = 0;
   }
-  pthread_cond_broadcast(&st->cv);
+  jc_cond_broadcast(&st->cv);
   pthread_mutex_unlock(&g_timer_mu);
 }
 

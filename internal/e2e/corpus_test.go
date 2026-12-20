@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"encoding/binary"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -118,6 +119,22 @@ func corpusTargetRunnable(target string) bool {
 		arch = "aarch64"
 	}
 	return arch != "" && strings.HasPrefix(target, arch+"-") && strings.Contains(target, "-linux-musl")
+}
+
+// jcBuildFailure returns nil for a successful jc build and otherwise reports
+// the exit code with the compiler's stderr (or stdout when stderr is empty).
+func jcBuildFailure(args []string, r result) error {
+	if r.code == 0 {
+		return nil
+	}
+	detail := strings.TrimSpace(r.err)
+	if detail == "" {
+		detail = strings.TrimSpace(r.out)
+	}
+	if detail == "" {
+		detail = "(no output)"
+	}
+	return fmt.Errorf("jc build failed (exit %d) for %q: %s", r.code, strings.Join(args, " "), detail)
 }
 
 // verifyTargetBinary checks the executable header matches the triple so a
@@ -305,7 +322,10 @@ func TestCorpus(t *testing.T) {
 				buildArgs = append(buildArgs, "-enable-preview")
 			}
 			buildArgs = append(buildArgs, "-cp", classes, "-o", bin, src)
-			run(t, "", jc, buildArgs...)
+			built := run(t, "", jc, buildArgs...)
+			if err := jcBuildFailure(buildArgs, built); err != nil {
+				t.Fatal(err)
+			}
 			// The Windows PE linker leaves a debug sidecar next to the binary.
 			_ = os.Remove(strings.TrimSuffix(bin, filepath.Ext(bin)) + ".pdb")
 			if target != "" {
@@ -331,5 +351,24 @@ func TestCorpus(t *testing.T) {
 				t.Fatalf("exit code %d, want %d (stderr: %s)", got.code, want.code, got.err)
 			}
 		})
+	}
+}
+
+func TestJCBuildFailureReportsStderr(t *testing.T) {
+	if err := jcBuildFailure([]string{"build", "Main.java"}, result{code: 0, err: "warning"}); err != nil {
+		t.Fatalf("successful build returned error: %v", err)
+	}
+	args := []string{"build", "-target", "x86_64-unknown-linux-musl", "Main.java"}
+	err := jcBuildFailure(args, result{code: 1, err: "clang: error: runtime compile failed\n"})
+	if err == nil {
+		t.Fatal("failed build returned nil error")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "runtime compile failed") || !strings.Contains(msg, "exit 1") {
+		t.Fatalf("error %q does not report exit code and stderr", msg)
+	}
+	err = jcBuildFailure(args, result{code: 2, out: "compiler diagnostic\n"})
+	if err == nil || !strings.Contains(err.Error(), "compiler diagnostic") {
+		t.Fatalf("error %v does not report stdout fallback", err)
 	}
 }

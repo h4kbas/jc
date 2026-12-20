@@ -45,6 +45,14 @@ static const jc_jni_class *jni_class_info(jc_class *k) {
   return NULL;
 }
 
+const jc_jni_field *jc_jni_fields_for(jc_class *cls, int32_t *count) {
+  if (count != NULL) *count = 0;
+  const jc_jni_class *ic = jni_class_info(cls);
+  if (ic == NULL || ic->fields == NULL) return NULL;
+  if (count != NULL) *count = ic->fcount;
+  return ic->fields;
+}
+
 static const jc_jni_method *jni_find_method(jc_class *cls, const char *name,
                                             const char *desc, int want_static) {
   for (jc_class *c = cls; c != NULL; c = c->super) {

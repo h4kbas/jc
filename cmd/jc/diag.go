@@ -225,10 +225,15 @@ havePID:
 
 func runJstack(args []string) int {
 	var pid string
+	locks := false
 	for _, a := range args {
 		if a == "-h" || a == "--help" {
 			fmt.Println("usage: jc jstack [-l] <pid>")
 			return 0
+		}
+		if a == "-l" || a == "-locks" || a == "--locks" {
+			locks = true
+			continue
 		}
 		if strings.HasPrefix(a, "-") {
 			continue
@@ -239,7 +244,11 @@ func runJstack(args []string) int {
 		fmt.Fprintln(os.Stderr, "jc: jstack: missing pid")
 		return 2
 	}
-	st, out, err := attachDiag(pid, "Thread.print", "")
+	arg := ""
+	if locks {
+		arg = "-l"
+	}
+	st, out, err := attachDiag(pid, "Thread.print", arg)
 	if err != nil {
 		return diagFail(fmt.Errorf("Unable to attach to %s: %v", pid, err))
 	}
@@ -254,20 +263,73 @@ func runJstack(args []string) int {
 func runJmap(args []string) int {
 	opt := ""
 	var pid string
+	var dumpFile string
+	dumpLive := false
+	dump := false
 	for _, a := range args {
 		switch {
 		case a == "-h" || a == "--help":
-			fmt.Println("usage: jc jmap [-histo[:live]|-heap|-clstats] <pid>")
+			fmt.Println("usage: jc jmap [-histo[:live]|-heap|-clstats|-dump:[live,]format=b,file=<file>] <pid>")
 			return 0
 		case strings.HasPrefix(a, "-histo"):
 			opt = "GC.class_histogram"
 		case a == "-heap" || a == "-clstats":
 			opt = "GC.heap_info"
+		case a == "-dump" || strings.HasPrefix(a, "-dump:"):
+			dump = true
+			spec := strings.TrimPrefix(a, "-dump")
+			spec = strings.TrimPrefix(spec, ":")
+			for _, kv := range strings.Split(spec, ",") {
+				kv = strings.TrimSpace(kv)
+				if kv == "" {
+					continue
+				}
+				switch {
+				case kv == "live":
+					dumpLive = true
+				case kv == "all":
+					dumpLive = false
+				case strings.HasPrefix(kv, "file="):
+					dumpFile = strings.TrimPrefix(kv, "file=")
+				case strings.HasPrefix(kv, "format="):
+					if strings.TrimPrefix(kv, "format=") != "b" {
+						fmt.Fprintln(os.Stderr, "jc: jmap: only binary heap dump format b is supported")
+						return 2
+					}
+				default:
+					fmt.Fprintf(os.Stderr, "jc: jmap: unsupported dump option %q\n", kv)
+					return 2
+				}
+			}
 		case strings.HasPrefix(a, "-"):
 			// ignore other flags for compatibility
 		default:
 			pid = a
 		}
+	}
+	if dump {
+		if dumpFile == "" {
+			fmt.Fprintln(os.Stderr, "jc: jmap: -dump requires file=<path>")
+			return 2
+		}
+		if pid == "" {
+			fmt.Fprintln(os.Stderr, "jc: jmap: missing pid")
+			return 2
+		}
+		argstr := dumpFile
+		if dumpLive {
+			argstr = "-live " + dumpFile
+		}
+		st, out, err := attachDiag(pid, "GC.heap_dump", argstr)
+		if err != nil {
+			return diagFail(fmt.Errorf("Unable to attach to %s: %v", pid, err))
+		}
+		if st != 0 {
+			fmt.Fprint(os.Stderr, out)
+			return 1
+		}
+		fmt.Print(out)
+		return 0
 	}
 	if opt == "" {
 		opt = "GC.class_histogram"
