@@ -148,6 +148,7 @@ func init() {
 		"java/security/KeyPair", "java/security/KeyPairGenerator", "java/security/KeyFactory",
 		"java/security/KeyStore", "java/security/AlgorithmParameters", "java/security/Security",
 		"java/security/Provider", "java/security/Provider$Service",
+		"java/security/AuthProvider", "sun/security/pkcs11/SunPKCS11",
 		"java/security/cert/Certificate", "java/security/cert/X509Certificate", "java/security/cert/X509Extension",
 		"java/security/cert/CertificateFactory", "javax/security/auth/x500/X500Principal",
 		"jc/RsaPublicKey", "jc/RsaPrivateKey", "jc/EcPublicKey", "jc/EcPrivateKey",

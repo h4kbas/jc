@@ -296,6 +296,8 @@ Implemented as runtime intrinsics today:
   `KeyGenerator`, `KeyStore` (JKS and PKCS#12), `CertificateFactory` and
   `X509Certificate`/`X500Principal`, the `java.security.Security`/`Provider`
   API with embedded `java.security` properties and provider ordering,
+  host-backed `jdk.crypto.cryptoki` `SunPKCS11` provider configuration and
+  `sun.security.pkcs11.wrapper` token/session/cipher/digest/signature surface,
   embedded policy files, and the default `cacerts` truststore exposed through
   `javax.net.ssl.TrustManagerFactory`/`X509TrustManager`
 - Security hardening: runtime `SecurityManager` permission checks for

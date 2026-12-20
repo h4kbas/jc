@@ -2359,6 +2359,9 @@ func (w *World) Reachable(entry *MethodInfo) error {
 			}
 		}
 	}
+	// Intrinsic requirements can materialise additional JDK classes during
+	// reachability; refresh module ownership so ModuleFinder sees them.
+	w.finalizeModules()
 	return nil
 }
 
