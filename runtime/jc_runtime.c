@@ -1715,6 +1715,11 @@ int64_t jc_comparator_reverse(void) {
   return (int64_t)(intptr_t)o;
 }
 
+int64_t jc_collections_reverse_order_cmp(int64_t cmp) {
+  if (cmp == 0) return jc_comparator_reverse();
+  return jc_comparator_reversed_cmp(cmp);
+}
+
 static int64_t w_map_get(int64_t m, int64_t k) { return jc_map_get(m, k); }
 static int64_t w_map_put(int64_t m, int64_t k, int64_t v) { return jc_map_put(m, k, v); }
 static int64_t w_map_contains(int64_t m, int64_t k) { return jc_map_contains(m, k); }
@@ -2071,6 +2076,12 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
     if (strcmp(name, "clear") == 0) return (void *)w_map_clear;
     if (strcmp(name, "keySet") == 0) return (void *)w_map_keySet;
     if (strcmp(name, "entrySet") == 0) return (void *)w_map_entrySet;
+  }
+  if ((strcmp(in, "java/util/SortedMap") == 0 ||
+       strcmp(in, "java/util/NavigableMap") == 0) &&
+      strcmp(name, "comparator") == 0 &&
+      strcmp(desc, "()Ljava/util/Comparator;") == 0) {
+    return (void *)jc_tree_comparator;
   }
   if (strcmp(in, "java/util/Comparator") == 0 && strcmp(name, "compare") == 0) {
     if (strcmp(k->name, "jc/CaseInsensitiveComparator") == 0) return (void *)w_cmp_case_insensitive;
@@ -8900,7 +8911,10 @@ static jc_treemap *tree_root(jc_treemap *t) {
 /* tree_compare orders keys using the backing comparator in ascending root order. */
 static int32_t tree_compare(jc_treemap *t, int64_t a, int64_t b) {
   jc_treemap *r = tree_root(t);
-  if (r->cmp == 0) return natural_compare(a, b);
+  if (r->cmp == 0) {
+    if (a == 0 || b == 0) jc_throw_null();
+    return natural_compare(a, b);
+  }
   jc_class *iface = jc_class_for_name("java/util/Comparator");
   void *fn = jc_itab_lookup(jc_class_of(r->cmp), iface, "compare", "(Ljava/lang/Object;Ljava/lang/Object;)I");
   return ((int32_t (*)(int64_t, int64_t, int64_t))fn)(r->cmp, a, b);
@@ -8927,6 +8941,46 @@ void jc_tree_init(int64_t o) { tree_reset(tree_of(o), 0); }
 void jc_tree_init_cmp(int64_t o, int64_t cmp) {
   if (cmp == 0) jc_throw_null();
   tree_reset(tree_of(o), cmp);
+}
+
+static void tree_copy_entries(jc_treemap *t, int64_t src) {
+  int64_t keys = jc_map_keySet(src);
+  int64_t it = jc_set_iterator(keys);
+  while (jc_iter_hasNext(it)) {
+    int64_t k = jc_iter_next(it);
+    int64_t v = jc_map_get(src, k);
+    jc_tree_put((int64_t)(intptr_t)t, k, v);
+  }
+}
+
+void jc_tree_init_map(int64_t o, int64_t m) {
+  if (o == 0 || m == 0) jc_throw_null();
+  jc_treemap *t = tree_of(o);
+  tree_reset(t, 0);
+  tree_copy_entries(t, m);
+}
+
+void jc_tree_init_sorted(int64_t o, int64_t m) {
+  if (o == 0 || m == 0) jc_throw_null();
+  int64_t cmp = jc_tree_comparator(m);
+  jc_treemap *t = tree_of(o);
+  tree_reset(t, cmp);
+  tree_copy_entries(t, m);
+}
+
+int64_t jc_tree_comparator(int64_t o) {
+  int64_t target; int32_t locked = wrapper_enter(o, 0, &target);
+  if (target != o) {
+    int64_t r = jc_tree_comparator(target);
+    if (locked) wrapper_exit(o);
+    return r;
+  }
+  if (o == 0) jc_throw_null();
+  jc_treemap *t = tree_of(o);
+  int64_t r = t->cmp;
+  if (t->desc) r = r == 0 ? jc_comparator_reverse() : jc_comparator_reversed_cmp(r);
+  if (locked) wrapper_exit(o);
+  return r;
 }
 
 static int32_t tree_key_in_range(jc_treemap *v, int64_t k) {
@@ -9005,6 +9059,7 @@ static void tree_grow(jc_treemap *t, int32_t need) {
 
 /* tree_search returns the matching index, or -(insertion point) - 1. */
 static int32_t tree_search(jc_treemap *t, int64_t k) {
+  if (t->cmp == 0 && k == 0) jc_throw_null();
   int32_t lo = 0, hi = t->size - 1;
   while (lo <= hi) {
     int32_t mid = lo + (hi - lo) / 2;
@@ -9026,6 +9081,7 @@ static int64_t tree_wrap_like(int64_t orig, int64_t inner) {
 }
 
 static int64_t tree_put_raw(jc_treemap *t, int64_t k, int64_t v) {
+  if (t->size == 0) tree_compare(t, k, k);
   int32_t at = tree_search(t, k);
   if (at >= 0) {
     int64_t old = t->vals[at];
@@ -15561,16 +15617,7 @@ void jc_skipmap_clear(int64_t o) {
 }
 
 int64_t jc_skipmap_comparator(int64_t o) {
-  int64_t target; int32_t locked = wrapper_enter(o, 0, &target);
-  if (target != o) {
-    int64_t r = jc_skipmap_comparator(target);
-    if (locked) wrapper_exit(o);
-    return r;
-  }
-  if (o == 0) jc_throw_null();
-  int64_t r = ((jc_treemap *)(intptr_t)o)->cmp;
-  if (locked) wrapper_exit(o);
-  return r;
+  return jc_tree_comparator(o);
 }
 
 int64_t jc_skipmap_firstKey(int64_t o) {
