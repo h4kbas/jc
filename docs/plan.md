@@ -125,7 +125,7 @@ fallback that makes 100% coverage achievable.
 | Default/static interface methods | done (W1: default and static interface methods, `invokespecial` class/interface super calls, maximally-specific default resolution, interface/class bridges, default-method interface initialization) |
 | JNI bridge (W7) | done: `System.load`/`loadLibrary`, host C ABI native trampolines with short/long symbol resolution, `JNI_OnLoad`/`RegisterNatives`/`UnregisterNatives`, `JNIEnv` table including `DefineClass`, reflection bridges and direct buffers, native-to-Java upcalls, pending exceptions, local/global/weak refs, critical sections, monitors and invocation API entry points (`TestJNI`, `TestJNIAdvanced`, `TestJNIDefineClass`, `TestJNIInvocationAPI`) |
 | JNA and JDBC SQLite (W7) | done: `com.sun.jna` `NativeLibrary`/`Function`, `Native.load` proxies, `Pointer`/`Memory`, `ByReference`/`NativeLong` and ABI-bridge calls (`TestJNA`); JNI-backed JDBC helper driver runs real SQLite queries through `DriverManager`/prepared statements (`TestJDBCSQLite`), and the external `sqlite-jdbc` jar extracts/loads its bundled native library and runs prepared queries with temp cleanup (`TestJDBCSQLiteJar`) |
-| SWT and OpenGL (W7) | done: headless-safe `org.eclipse.swt` widget/event/layout surface and `GLCanvas`, plus LWJGL-style `GL11`/`GL15`/`GL20`/`GL30` fixed-function, shader, buffer and VAO state (`TestSWTAndOpenGL`) |
+| SWT and OpenGL (W7) | done: headless-safe `org.eclipse.swt` widget/event/layout surface and `GLCanvas`, plus LWJGL-style `GL11`/`GL15`/`GL20`/`GL30` fixed-function, shader, buffer and VAO state (`TestSWTAndOpenGL`); native display runs probe/load real SWT/LWJGL shared libraries, open real SWT/GLX windows and route LWJGL calls to platform libGL (`TestNativeSWTAndLWJGLToolkits`) |
 | Dynamic programs tier (T2) | done: `Class.forName`, `ServiceLoader`, runtime annotations, proxies, class-file writer/`defineClass` bytecode generation, custom/URL/jar class loaders and plugin loading; gate `make tier2` (`TestT2DynamicPrograms` plus dynamic-code, proxy, reflection, class-loader and T2 corpus suites) |
 | GUI and servers tier (T4) | done: portable headless AWT/Swing peers plus native X11/AppKit/Win32 display peers and font backends, JavaFX scene graph/controls/properties with native Glass-compatible peers verified against OpenJFX 21 jars, Java2D/ImageIO/clipboard/print, and `com.sun.net.httpserver` HTTP/HTTPS with Netty-style NIO and Tomcat-style servlet samples; gate `make tier4` (`TestAWTPeersAndEventLoop`, `TestSwingComponentsAndScreenshots`, `TestJavaFXSceneGraphControlsAndProperties`, `TestJava2DRenderingAndFonts`, `TestImageIOAndImageCodecs`, `TestClipboardDragAndDrop`, `TestPrintAndSoundDifferential`, `TestPrintRuntime`, `TestHttpServerTimerGCThreads` and `HttpServerApi`/`HttpsServerApi`/`NettyEcho`/`ServletStyle` corpus suites), with opt-in `TestNativeGUI*` on a real display |
 
@@ -150,8 +150,9 @@ Proposed tiers, each a release gate:
 - **T3 — native ecosystem** (gate met for the documented native subset): JNI
   libraries, JDBC drivers, SWT, OpenGL. `make tier3` runs the release gate:
   `TestJNI*`, `TestJNA`, `TestJDBC*` (pure-Java, JNI, helper SQLite and
-  external `sqlite-jdbc` drivers) and `TestSWTAndOpenGL`. Real native
-  SWT/LWJGL shared libraries remain outside the subset.
+  external `sqlite-jdbc` drivers) and `TestSWTAndOpenGL`. Native SWT/LWJGL
+  shared-library probing, native windows and real GLX/libGL forwarding are
+  exercised by the opt-in `TestNativeSWTAndLWJGLToolkits` on a display.
 - **T4 — GUI and servers** (gate met for the documented portable subset):
   Swing/AWT/JavaFX apps, servlet/Netty/Tomcat-style stacks. `make tier4`
   runs the release gate: `TestAWTPeersAndEventLoop`,
@@ -312,7 +313,7 @@ a row to `docs/compatibility.md`.
 
 | Risk | Impact | Mitigation |
 | --- | --- | --- |
-| JNI + native ecosystem | real SWT/LWJGL toolkits and external JDBC jars remain outside the subset | portable C ABI trampoline; headless-safe SWT/OpenGL models; JNI-backed SQLite driver; `jc bundle` fallback |
+| JNI + native ecosystem | full native SWT/LWJGL toolkits and external JDBC jars remain outside the subset | portable C ABI trampoline; headless-safe SWT/OpenGL models plus native toolkit probing/windows/GLX; JNI-backed SQLite driver; `jc bundle` fallback |
 | AWT/Swing peers | T4 enormous | portable headless fallback plus native X11/AppKit/Win32 display peers, platform font backends, Robot capture/input and a Glass-compatible JavaFX peer |
 | Dynamic code generation | T2 hard | class-file writer + `Lookup.defineClass`; interpreter fallback |
 | JCK license | conformance gate | negotiate access; build differential suite meanwhile |
