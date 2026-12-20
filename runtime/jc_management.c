@@ -107,7 +107,7 @@ static const char *mgmt_class_c(int64_t o) { if (!o) return ""; jc_class *k = jc
 typedef struct { int32_t kind, index; int64_t object_name; void *nbs; } mgmt_bean_state;
 enum { MGMT_RUNTIME = 0, MGMT_MEMORY = 1, MGMT_THREAD = 2, MGMT_CLASSLOADING = 3, MGMT_OS = 4, MGMT_COMPILATION = 5, MGMT_POOL = 10, MGMT_MANAGER = 11, MGMT_GC = 12, MGMT_BUFFER = 13, MGMT_DELEGATE = 14, MGMT_HOTSPOT = 15, MGMT_JFR = 16 };
 #if defined(__GNUC__) || defined(__clang__)
-int64_t jc_jfr_mxbean(void) __attribute__((weak));
+int64_t jc_jfr_mxbean(void) __attribute__((weak, visibility("hidden")));
 #else
 int64_t jc_jfr_mxbean(void);
 #endif

@@ -1095,8 +1095,8 @@ void jc_thread_join_nanos(int64_t o, int64_t millis, int32_t nanos) {
 
 /* Keep the optional JFR runtime out of binaries that never use JFR. */
 #if defined(__GNUC__) || defined(__clang__)
-int64_t jc_jfr_clock_ns(void) __attribute__((weak));
-void jc_jfr_on_thread_sleep(int64_t start_ns, int64_t end_ns) __attribute__((weak));
+int64_t jc_jfr_clock_ns(void) __attribute__((weak, visibility("hidden")));
+void jc_jfr_on_thread_sleep(int64_t start_ns, int64_t end_ns) __attribute__((weak, visibility("hidden")));
 #else
 int64_t jc_jfr_clock_ns(void);
 void jc_jfr_on_thread_sleep(int64_t start_ns, int64_t end_ns);
