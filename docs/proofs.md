@@ -3432,3 +3432,13 @@ frames (`J Class.method(File.java:line)`) and a native backtrace symbolized
 through `dladdr` with generated `M_Class__method__desc` symbols demangled to
 `Class.method`, then re-raises the signal so the process exits with the
 original failure.
+
+Tests added for W11: `TestParseVMRuntimeOptions` checks build-time extraction of
+`-Xmx`/`-Xms`/`-XX`/`-Xlog` flags; `TestW11RuntimeOptionsAndGCLogs` covers
+baked, `JC_OPTS` and runtime flag parsing, option reporting through management
+beans, argument stripping and GC log output to stderr and files;
+`TestW11OOMHooks` covers `HeapDumpOnOutOfMemoryError`/`HeapDumpPath` HPROF
+creation and `OnOutOfMemoryError`; `TestW11FatalSignalCrashReport` checks
+`SIGSEGV` reports, Java frames, native symbolization and `-XX:ErrorFile`; and
+`TestW11UncaughtStackTrace` checks uncaught stack traces with suppressed
+exceptions and causes including their own frames.

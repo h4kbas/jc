@@ -378,10 +378,18 @@ typedef struct jc_raw_trace {
   jc_raw_trace_frame frames[1];
 } jc_raw_trace;
 
-static int64_t capture_raw_trace(void) {
+static int frame_is_throwable_internal(const jc_frame *f, jc_class *exc);
+
+static int64_t capture_raw_trace(int64_t obj) {
+  jc_class *exc = obj ? ((jc_object *)(intptr_t)obj)->klass : NULL;
   int32_t count = 0;
-  for (jc_frame *f = g_frames; f != NULL; f = f->prev)
-    if (f->cls != NULL && f->method != NULL) count++;
+  int32_t skipping = 1;
+  for (jc_frame *f = g_frames; f != NULL; f = f->prev) {
+    if (f->cls == NULL || f->method == NULL) continue;
+    if (skipping && frame_is_throwable_internal(f, exc)) continue;
+    skipping = 0;
+    count++;
+  }
   if (count <= 0) return 0;
   size_t bytes = sizeof(jc_raw_trace) +
                  (size_t)(count - 1) * sizeof(jc_raw_trace_frame);
@@ -390,8 +398,11 @@ static int64_t capture_raw_trace(void) {
   t->magic = JC_RAW_TRACE_MAGIC;
   t->count = count;
   int32_t i = 0;
+  skipping = 1;
   for (jc_frame *f = g_frames; f != NULL && i < count; f = f->prev) {
     if (f->cls == NULL || f->method == NULL) continue;
+    if (skipping && frame_is_throwable_internal(f, exc)) continue;
+    skipping = 0;
     t->frames[i].cls = f->cls;
     t->frames[i].method = f->method;
     t->frames[i].file = f->file;
@@ -577,9 +588,10 @@ int64_t jc_current_stack_trace(void) {
 }
 
 static void throwable_capture(int64_t obj) {
-  if (!traces_enabled() || obj == 0) return;
+  if (obj == 0) return;
   jc_throwable *t = (jc_throwable *)(intptr_t)obj;
-  t->stack_trace = build_trace_array(obj);
+  if (traces_enabled()) t->stack_trace = build_trace_array(obj);
+  else t->stack_trace = capture_raw_trace(obj);
 }
 
 static void throwable_capture_ctor(int64_t obj) {
@@ -593,9 +605,22 @@ static void throwable_capture_ctor(int64_t obj) {
   throwable_capture(obj);
 }
 
+static int64_t raw_trace_to_array(int64_t p) {
+  jc_raw_trace *rt = (jc_raw_trace *)(intptr_t)p;
+  jc_class *arrk = jc_class_for_name("[Ljava/lang/StackTraceElement;");
+  jc_array *out = (jc_array *)jc_newarray(arrk, rt->count, 8);
+  for (int32_t i = 0; i < rt->count; i++) {
+    jc_raw_trace_frame *fr = &rt->frames[i];
+    *(int64_t *)(out->data + (size_t)i * 8) =
+        ste_new(fr->cls, fr->method, fr->file, fr->line);
+  }
+  return (int64_t)(intptr_t)out;
+}
+
 static int64_t copy_trace_array(int64_t arr) {
   jc_class *arrk = jc_class_for_name("[Ljava/lang/StackTraceElement;");
   if (arr == 0) return (int64_t)(intptr_t)jc_newarray(arrk, 0, 8);
+  if (is_raw_trace(arr)) arr = raw_trace_to_array(arr);
   jc_array *src = (jc_array *)(intptr_t)arr;
   int32_t n = src->length;
   jc_array *out = (jc_array *)jc_newarray(arrk, n, 8);
@@ -609,6 +634,8 @@ int64_t jc_throwable_getStackTrace(int64_t o) {
     return 0;
   }
   jc_throwable *t = (jc_throwable *)(intptr_t)o;
+  if (is_raw_trace(t->stack_trace))
+    t->stack_trace = raw_trace_to_array(t->stack_trace);
   return copy_trace_array(t->stack_trace);
 }
 
@@ -7461,10 +7488,7 @@ void jc_throw(int64_t obj) {
   }
   if (obj != 0 && g_throwable != NULL && jc_instanceof(obj, g_throwable)) {
     jc_throwable *th = (jc_throwable *)(intptr_t)obj;
-    if (th->stack_trace == 0) {
-      if (traces_enabled()) throwable_capture(obj);
-      else th->stack_trace = capture_raw_trace();
-    }
+    if (th->stack_trace == 0) throwable_capture(obj);
   }
   g_pending = obj;
   jc_frame *f = g_frames;
