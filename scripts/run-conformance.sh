@@ -74,7 +74,14 @@ if [ -n "${JCK_MANIFEST:-}" ] || [ -n "${JCK_TESTS:-}" ] || [ -n "${JCK_HOME:-}"
   jck_configured=1
 fi
 
-if [ "$public_only" != "1" ] && [ "$jck_configured" = "1" ]; then
+if [ "$public_only" = "1" ]; then
+  jck_status="SKIPPED"
+  jck_reason="not run: --public-only requested"
+  {
+    echo "Official JCK not run: --public-only requested."
+    echo "No native JCK pass is claimed. See docs/conformance.md and docs/conformance-report.md."
+  } > "$jck_log"
+elif [ "$jck_configured" = "1" ]; then
   echo "== official JCK adapter"
   if (cd "$root" && "$root/scripts/run-jck.sh" --out "$out/jck") > "$jck_log" 2>&1; then
     jck_status="PASS"
@@ -90,16 +97,17 @@ if [ "$public_only" != "1" ] && [ "$jck_configured" = "1" ]; then
   fi
   tail -n 20 "$jck_log" || true
   echo "   JCK: $jck_status ($jck_log)"
-elif [ "$public_only" != "1" ]; then
+else
+  jck_reason="blocked: no licensed JCK kit/license configured"
   {
-    echo "JCK not run: no JCK_MANIFEST, JCK_TESTS or JCK_HOME configured."
+    echo "Official JCK not run: $jck_reason."
     echo "The official JCK requires a license. Accept it, then set"
     echo "JCK_LICENSE_ACCEPTED=1 and provide the extracted test manifest or"
     echo "tests directory. See docs/conformance.md."
+    echo "No native JCK pass is claimed; the public differential suite is not the JCK."
   } > "$jck_log"
   if [ "$require_jck" = "1" ]; then
     jck_status="FAIL"
-    jck_reason="JCK license/kit not configured"
   fi
 fi
 
@@ -111,13 +119,21 @@ else
   overall="PASS"
 fi
 
+jck_pass="no"
+if [ "$jck_status" = "PASS" ]; then
+  jck_pass="yes (licensed JCK adapter)"
+fi
 cat > "$out/report.md" <<EOF
 # Conformance report
 
 - commit: $(cd "$root" && git rev-parse --short HEAD 2>/dev/null || echo unknown)
 - generated: $(date -u '+%Y-%m-%dT%H:%M:%SZ')
+- host: $(uname -srm 2>/dev/null || echo unknown)
+- host go target: $(go env GOOS 2>/dev/null || echo unknown)/$(go env GOARCH 2>/dev/null || echo unknown)
 - go: $(go version 2>/dev/null || echo unavailable)
 - java: $(java -version 2>&1 | head -n 1 || echo unavailable)
+- llc: $(llc --version 2>/dev/null | grep -m1 'version' || echo unavailable)
+- clang: $(clang --version 2>/dev/null | head -n 1 || echo unavailable)
 - overall: $overall
 
 ## Public differential suite
@@ -126,11 +142,13 @@ cat > "$out/report.md" <<EOF
 - log: public.txt
 - full corpus: ${JC_CONFORMANCE_FULL:-0}
 
-## Official JCK adapter
+## Official JCK
 
 - status: $jck_status
+- official JCK pass: $jck_pass
 - reason: $jck_reason
 - log: jck.txt
+- note: Public differential results are not an official JCK pass; no jc bundle result is counted.
 EOF
 
 echo "report: $out/report.md"

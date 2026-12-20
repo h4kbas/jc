@@ -129,7 +129,7 @@ Per-module JDK coverage and the CI checklist live in
 | `internal/e2e/TestModernRelease` | 3 classes | Java 17 | exact stdout | text blocks, switch expressions, records (generated `toString`/`equals`/`hashCode`) |
 | `internal/e2e/TestConstantBootstraps` | 3 classes | Java 21 | exact stdout | `ConstantBootstraps` dynamic constants (`getStaticFinal`, `enumConstant`, `primitiveClass`, `nullConstant`, `explicitCast`, `invoke`) |
 | `internal/e2e/TestBytecodeConformance` | generated classes | Java 1.1–11 | exact stdout / rejection | legacy `jsr`/`ret`, wide locals, reserved opcodes, unusual constant-pool entries, old class versions, malformed bytecode and constant pools; valid cases diffed against HotSpot and invalid cases rejected by both |
-| `internal/e2e/TestPublicConformance` | `testdata/conformance/public-suite.tsv` (49 cases) | Java 8–21 | exact stdout / exit | curated T5 differential suite against HotSpot plus bytecode/fuzz/rejection suites and license-gated JCK adapter; `make conformance` |
+| `internal/e2e/TestPublicConformance` | `testdata/conformance/public-suite.tsv` (51 cases) | Java 8–21 | exact stdout / exit | curated T5 differential suite against HotSpot plus bytecode/fuzz/rejection suites and license-gated JCK adapter; `make conformance` |
 
 Run all of it:
 
@@ -1443,7 +1443,9 @@ and output paths must produce byte-identical IR and binaries.
 The public differential conformance suite lives in
 `testdata/conformance/public-suite.tsv` and runs with `make conformance`;
 `scripts/run-jck.sh` is the license-gated adapter for exported official JCK
-tests. See [docs/conformance.md](conformance.md).
+tests. The interim native report is [docs/conformance-report.md](conformance-report.md)
+(public suite PASS on x86_64 Linux; official JCK blocked/not run, not a JCK
+pass). See [docs/conformance.md](conformance.md).
 
 The repository ships tests, CI and reproducible proofs. The T2 dynamic programs
 release gate (`Class.forName`, `ServiceLoader`, runtime annotations, proxies,
