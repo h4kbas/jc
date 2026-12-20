@@ -6056,6 +6056,30 @@ int64_t jc_obj_toString(int64_t o) {
     return jc_prefs_toString(o);
   if (strcmp(obj->klass->name, "java/util/EventObject") == 0) return jc_evt_toString(o);
   if (strcmp(obj->klass->name, "java/lang/ProcessBuilder$Redirect") == 0) return jc_process_redirect_toString(o);
+  if (strcmp(obj->klass->name, "javax/smartcardio/TerminalFactory") == 0) {
+    extern int64_t jc_sc_factory_toString(int64_t);
+    return jc_sc_factory_toString(o);
+  }
+  if (strcmp(obj->klass->name, "javax/smartcardio/ATR") == 0) {
+    extern int64_t jc_sc_atr_toString(int64_t);
+    return jc_sc_atr_toString(o);
+  }
+  if (strcmp(obj->klass->name, "javax/smartcardio/CommandAPDU") == 0) {
+    extern int64_t jc_sc_cmd_toString(int64_t);
+    return jc_sc_cmd_toString(o);
+  }
+  if (strcmp(obj->klass->name, "javax/smartcardio/ResponseAPDU") == 0) {
+    extern int64_t jc_sc_rsp_toString(int64_t);
+    return jc_sc_rsp_toString(o);
+  }
+  if (strcmp(obj->klass->name, "javax/smartcardio/CardPermission") == 0) {
+    extern int64_t jc_sc_perm_toString(int64_t);
+    return jc_sc_perm_toString(o);
+  }
+  if (strcmp(obj->klass->name, "com/sun/nio/sctp/SctpStandardSocketOptions$InitMaxStreams") == 0) {
+    extern int64_t jc_sctp_ims_toString(int64_t);
+    return jc_sctp_ims_toString(o);
+  }
   if (strcmp(obj->klass->name, "java/lang/Process") == 0) return jc_process_toString(o);
   if (strcmp(obj->klass->name, "java/lang/ProcessHandleImpl") == 0) return jc_process_handle_toString(o);
   if (strcmp(obj->klass->name, "java/time/temporal/ChronoField") == 0) return jc_chronofield_toString(o);
