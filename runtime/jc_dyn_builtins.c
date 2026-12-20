@@ -457,6 +457,7 @@ extern int64_t jc_collections_min_cmp(int64_t, int64_t);
 extern int64_t jc_collections_nCopies(int32_t, int64_t);
 extern int64_t jc_collections_newSetFromMap(int64_t);
 extern void jc_collections_reverse(int64_t);
+extern int64_t jc_collections_reverse_order_cmp(int64_t);
 extern int64_t jc_collections_singleton_list(int64_t);
 extern int64_t jc_collections_singleton_map(int64_t, int64_t);
 extern int64_t jc_collections_singleton_set(int64_t);
@@ -1814,6 +1815,7 @@ extern void jc_tls_remove(int64_t);
 extern void jc_tls_set(int64_t, int64_t);
 extern int64_t jc_tls_with(int64_t);
 extern void jc_tree_clear(int64_t);
+extern int64_t jc_tree_comparator(int64_t);
 extern int32_t jc_tree_contains(int64_t, int64_t);
 extern int64_t jc_tree_descending_map(int64_t);
 extern int64_t jc_tree_entrySet(int64_t);
@@ -1824,6 +1826,8 @@ extern int64_t jc_tree_head_map(int64_t, int64_t, int32_t);
 extern int64_t jc_tree_head_map_i(int64_t, int64_t);
 extern void jc_tree_init(int64_t);
 extern void jc_tree_init_cmp(int64_t, int64_t);
+extern void jc_tree_init_map(int64_t, int64_t);
+extern void jc_tree_init_sorted(int64_t, int64_t);
 extern int64_t jc_tree_keySet(int64_t);
 extern int64_t jc_tree_lastKey(int64_t);
 extern int64_t jc_tree_put(int64_t, int64_t, int64_t);
@@ -13760,6 +13764,24 @@ static int64_t w2766(JcDynBuiltinCall *c) {
   (void)c;
   return (int64_t)(((int64_t (*)(int64_t))jc_lookup_class_option_valueOf)((int64_t)(c->args[0])));
 }
+static int64_t w2780(JcDynBuiltinCall *c) {
+  (void)c;
+  ((void (*)(int64_t, int64_t))jc_tree_init_map)((int64_t)(c->args[0]), (int64_t)(c->args[1]));
+  return 0;
+}
+static int64_t w2781(JcDynBuiltinCall *c) {
+  (void)c;
+  ((void (*)(int64_t, int64_t))jc_tree_init_sorted)((int64_t)(c->args[0]), (int64_t)(c->args[1]));
+  return 0;
+}
+static int64_t w2782(JcDynBuiltinCall *c) {
+  (void)c;
+  return (int64_t)(((int64_t (*)(int64_t))jc_tree_comparator)((int64_t)(c->args[0])));
+}
+static int64_t w2783(JcDynBuiltinCall *c) {
+  (void)c;
+  return (int64_t)(((int64_t (*)(int64_t))jc_collections_reverse_order_cmp)((int64_t)(c->args[0])));
+}
 
 typedef struct JcDynBuiltinEntry {
   const char *owner, *name, *desc;
@@ -16013,6 +16035,8 @@ static const JcDynBuiltinEntry jc_dyn_builtins[] = {
   {"java/util/Collections", "nCopies", "(ILjava/lang/Object;)Ljava/util/List;", w2230, w2230},
   {"java/util/Collections", "newSetFromMap", "(Ljava/util/Map;)Ljava/util/Set;", w2231, w2231},
   {"java/util/Collections", "reverse", "(Ljava/util/List;)V", w2232, w2232},
+  {"java/util/Collections", "reverseOrder", "()Ljava/util/Comparator;", w2261, w2261},
+  {"java/util/Collections", "reverseOrder", "(Ljava/util/Comparator;)Ljava/util/Comparator;", w2783, w2783},
   {"java/util/Collections", "singleton", "(Ljava/lang/Object;)Ljava/util/Set;", w2233, w2233},
   {"java/util/Collections", "singletonList", "(Ljava/lang/Object;)Ljava/util/List;", w2234, w2234},
   {"java/util/Collections", "singletonMap", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/util/Map;", w2235, w2235},
@@ -16272,6 +16296,7 @@ static const JcDynBuiltinEntry jc_dyn_builtins[] = {
   {"java/util/Map", "size", "()I", w2489, w2489},
   {"java/util/Map", "toString", "()Ljava/lang/String;", w2490, w2490},
   {"java/util/Map", "values", "()Ljava/util/Collection;", w2491, w2491},
+  {"java/util/NavigableMap", "comparator", "()Ljava/util/Comparator;", w2782, w2782},
   {"java/util/Objects", "checkFromIndexSize", "(III)I", w2492, w2492},
   {"java/util/Objects", "checkFromToIndex", "(III)I", w2493, w2493},
   {"java/util/Objects", "checkIndex", "(II)I", w2494, w2494},
@@ -16343,6 +16368,7 @@ static const JcDynBuiltinEntry jc_dyn_builtins[] = {
   {"java/util/Set", "toArray", "()[Ljava/lang/Object;", w2560, w2560},
   {"java/util/Set", "toArray", "([Ljava/lang/Object;)[Ljava/lang/Object;", w2561, w2561},
   {"java/util/Set", "toString", "()Ljava/lang/String;", w2562, w2562},
+  {"java/util/SortedMap", "comparator", "()Ljava/util/Comparator;", w2782, w2782},
   {"java/util/StringJoiner", "<init>", "(Ljava/lang/CharSequence;)V", w2563, w2563},
   {"java/util/StringJoiner", "<init>", "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;Ljava/lang/CharSequence;)V", w2564, w2564},
   {"java/util/StringJoiner", "add", "(Ljava/lang/CharSequence;)Ljava/util/StringJoiner;", w2565, w2565},
@@ -16352,7 +16378,10 @@ static const JcDynBuiltinEntry jc_dyn_builtins[] = {
   {"java/util/StringJoiner", "toString", "()Ljava/lang/String;", w2569, w2569},
   {"java/util/TreeMap", "<init>", "()V", w2570, w2570},
   {"java/util/TreeMap", "<init>", "(Ljava/util/Comparator;)V", w2571, w2571},
+  {"java/util/TreeMap", "<init>", "(Ljava/util/Map;)V", w2780, w2780},
+  {"java/util/TreeMap", "<init>", "(Ljava/util/SortedMap;)V", w2781, w2781},
   {"java/util/TreeMap", "clear", "()V", w2572, w2572},
+  {"java/util/TreeMap", "comparator", "()Ljava/util/Comparator;", w2782, w2782},
   {"java/util/TreeMap", "compute", "(Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;", w2573, w2573},
   {"java/util/TreeMap", "computeIfAbsent", "(Ljava/lang/Object;Ljava/util/function/Function;)Ljava/lang/Object;", w2574, w2574},
   {"java/util/TreeMap", "computeIfPresent", "(Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;", w2575, w2575},

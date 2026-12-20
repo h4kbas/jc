@@ -18,7 +18,7 @@ Status legend:
 - **meta** — aggregator, tooling, agent or internal module with no public
   executable API; CI runs the module-presence app through `jc check`.
 
-Coverage: 69 modules — 18 native, 15 partial, 23 missing, 13 meta.
+Coverage: 69 modules — 18 native, 16 partial, 22 missing, 13 meta.
 
 | Module | Status | App | Tests | Notes |
 | --- | --- | --- | --- | --- |
@@ -48,7 +48,7 @@ Coverage: 69 modules — 18 native, 15 partial, 23 missing, 13 meta.
 | `jdk.attach` | [ ] partial | `testdata/modules/jdk.attach/Main.java` | TestModuleParity, TestAttachDiagnostics | Native Attach API client/provider, local attach listener, Java/native agent loading and diagnostics. |
 | `jdk.charsets` | [x] native | `testdata/modules/jdk.charsets/Main.java` | TestModuleParity, TestCorpus | Extended JDK charsets (GBK, Big5, Shift_JIS, windows-*, ISO-8859-*). |
 | `jdk.compiler` | [x] native | `testdata/modules/jdk.compiler/Main.java` | TestModuleParity, TestCorpus | Host javac/JavacTask surface; no in-process javac compiler. |
-| `jdk.crypto.cryptoki` | [ ] missing | `testdata/modules/jdk.crypto.cryptoki/Main.java` | TestModuleParity | PKCS#11 provider is not implemented; BearSSL and embedded provider API cover crypto. |
+| `jdk.crypto.cryptoki` | [ ] partial | `testdata/modules/jdk.crypto.cryptoki/Main.java` | TestModuleParity, TestPkcs11Provider | Host-backed `SunPKCS11` provider: configuration parses `java.security`-style config files and loads a host PKCS#11 module (`runtime/jc_pkcs11.c`), exposing token/session/object/key/cipher/digest/signature calls via `sun.security.pkcs11.wrapper.PKCS11`. JCA operations selected through the provider execute on JC's embedded BearSSL engine. |
 | `jdk.crypto.ec` | [ ] partial | `testdata/modules/jdk.crypto.ec/Main.java` | TestModuleParity, TestCorpus | SunEC-provider EC keys/signatures through the native crypto runtime. |
 | `jdk.dynalink` | [x] native | `testdata/modules/jdk.dynalink/Main.java` | TestModuleParity | Operation/CallSiteDescriptor, DynamicLinkerFactory/DynamicLinker, GuardedInvocation and relinkable call sites. |
 | `jdk.editpad` | [ ] meta | `testdata/modules/jdk.editpad/Main.java` | TestModuleParity | JDK tooling module with no public API packages. |

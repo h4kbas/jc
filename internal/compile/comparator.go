@@ -33,6 +33,14 @@ func (w *World) usesComparator() bool {
 			if owner == "java/util/Comparator" && names[mname] {
 				return true
 			}
+			if owner == "java/util/Collections" && mname == "reverseOrder" {
+				return true
+			}
+			if (owner == "java/util/TreeMap" || owner == "java/util/SortedMap" ||
+				owner == "java/util/NavigableMap") &&
+				(mname == "comparator" || mname == "descendingMap") {
+				return true
+			}
 		}
 	}
 	return false

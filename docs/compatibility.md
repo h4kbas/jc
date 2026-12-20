@@ -1360,6 +1360,19 @@ supported as a cooperative compatibility layer, not as an isolation boundary:
   revocation, and compile-time classpath JARs are compiled into the binary
   without runtime JAR verification. `JarEntry.getCertificates()`/
   `getCodeSigners()` are not populated.
+- `jdk.crypto.cryptoki` provides a host-backed `SunPKCS11` provider
+  (`runtime/jc_pkcs11.c`). `SunPKCS11.configure(path)` parses a
+  `java.security`-style PKCS#11 config (`name`, `library`, `slot`,
+  `slotListIndex`, `tokenLabel`), loads the host PKCS#11 module with
+  `dlopen`/`LoadLibrary`, initializes it, selects a token slot, and registers
+  the digest/cipher/signature/key/secure-random services advertised by the
+  token's mechanism list. The `sun.security.pkcs11.wrapper` surface
+  (`PKCS11`, `PKCS11Constants`, `CK_ATTRIBUTE`, `CK_MECHANISM`, token/slot/
+  session/mechanism info and `PKCS11Exception`) exposes host-backed token,
+  session, object/key lookup and generation, cipher, digest, signature and
+  verify calls. JCA operations selected through a `SunPKCS11` provider execute
+  on JC's embedded BearSSL engine rather than token-resident key handles; the
+  wrapper calls are the direct host-token path.
 - Provider configuration is loaded from the embedded JDK 21
   `conf/security/java.security` provider list. `Security.getProviders`,
   `getProvider`, filtered `getProviders`, `getAlgorithms`, `get/setProperty`,

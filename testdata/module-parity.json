@@ -261,12 +261,13 @@
     },
     {
       "name": "jdk.crypto.cryptoki",
-      "status": "missing",
+      "status": "partial",
       "app": "testdata/modules/jdk.crypto.cryptoki/Main.java",
       "tests": [
-        "TestModuleParity"
+        "TestModuleParity",
+        "TestPkcs11Provider"
       ],
-      "notes": "PKCS#11 provider is not implemented; BearSSL and embedded provider API cover crypto."
+      "notes": "Host-backed SunPKCS11 provider: config/token/session/object/key/cipher/digest/signature wrapper over a host PKCS#11 module via jc_pkcs11.c; JCA operations use the embedded BearSSL engine."
     },
     {
       "name": "jdk.crypto.ec",
