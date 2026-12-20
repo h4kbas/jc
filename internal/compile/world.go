@@ -876,16 +876,24 @@ func (w *World) Load(main string) error {
 	w.collectAnnotations()
 	w.ensureAnnotatedTypeClasses()
 	w.dynamicCode = w.usesUnsafeDefineClass() || w.usesClassLoading()
-	w.proxyUsed = w.usesProxy()
+	jmxRemote := w.referencesJmxRemote()
+	if jmxRemote {
+		for _, c := range jmxRemoteReq {
+			w.mustClass(c)
+		}
+	}
+	w.proxyUsed = w.usesProxy() || jmxRemote
 	if w.proxyUsed {
 		w.buildProxyClass()
 	}
-	if w.usesNamingRmi() {
+	if w.usesNamingRmi() || jmxRemote {
 		for _, c := range rmiReq {
 			w.mustClass(c)
 		}
-		for _, c := range jndiReq {
-			w.mustClass(c)
+		if w.usesNamingRmi() {
+			for _, c := range jndiReq {
+				w.mustClass(c)
+			}
 		}
 		w.buildProxyClass()
 		w.buildRmiHandler()

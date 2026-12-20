@@ -249,6 +249,11 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 		w.reflection = true
 		w.Traces = true
+		if hc := w.Classes["jc/RmiHandler"]; hc != nil {
+			if mi, ok := hc.Methods["invoke(Ljava/lang/Object;Ljava/lang/reflect/Method;[Ljava/lang/Object;)Ljava/lang/Object;"]; ok && mi != nil {
+				add(mi)
+			}
+		}
 		for _, cls := range []string{
 			"javax/management/ObjectName", "javax/management/ObjectInstance", "javax/management/Attribute",
 			"javax/management/AttributeList", "javax/management/ImmutableDescriptor", "javax/management/MBeanInfo",

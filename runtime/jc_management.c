@@ -2789,7 +2789,8 @@ static int64_t jmx_remote_callback_dispatch(int64_t self, const char *name, cons
 int64_t jc_jmx_remote_bridge_handle(int64_t self, int64_t notif, int64_t hb) {
   (void)hb;
   if (!self || !notif) return 0;
-  int64_t cb = mgmt_state(self) ? *(int64_t *)mgmt_state(self) : 0;
+  int64_t *state = (int64_t *)mgmt_state(self);
+  int64_t cb = state ? state[0] : 0;
   if (!cb) return 0;
   int64_t type = jc_jmx_notif_getType(notif);
   int64_t src = jc_jmx_event_getSource(notif);
@@ -2797,8 +2798,9 @@ int64_t jc_jmx_remote_bridge_handle(int64_t self, int64_t notif, int64_t hb) {
   int64_t tm = jc_jmx_notif_getTime(notif);
   int64_t msg = jc_jmx_notif_getMsg(notif);
   int64_t data = jc_jmx_notif_getUserData(notif);
-  int64_t srcStr = mgmt_str("");
-  if (src) {
+  /* Remote notifications identify the emitting MBean by its ObjectName. */
+  int64_t srcStr = state[1] ? state[1] : mgmt_str("");
+  if (!state[1] && src) {
     if (!strcmp(mgmt_class_c(src), "javax/management/ObjectName")) srcStr = jc_jmx_objname_toString(src);
     else srcStr = jc_obj_toString(src);
   }
@@ -3612,7 +3614,7 @@ void jc_jmx_connserver_start(int64_t s) {
   char *reg_host = NULL, *reg_name = NULL;
   int32_t reg_port = 0;
   int is_jndi = path && !strncmp(path, "/jndi/rmi://", 12) &&
-                jmx_parse_jndi_rmi(path + 12, &reg_host, &reg_port, &reg_name) && reg_port > 0;
+                jmx_parse_jndi_rmi(path + 6, &reg_host, &reg_port, &reg_name) && reg_port > 0;
   if (is_jndi) {
     c->jndi_url = mgmt_dup(path + 6);
     c->reg_host = reg_host;
@@ -3850,8 +3852,9 @@ static int64_t jmx_conn_dispatch(int64_t self, const char *name, const char *des
     int64_t on = jmx_on_arg(ac > 0 ? a[0] : 0);
     int64_t cb = ac > 1 ? a[1] : 0;
     int64_t bridge = mgmt_obj("jc/JmxRemoteNotifyListener");
-    int64_t *st = (int64_t *)mgmt_salloc(bridge, sizeof(int64_t));
-    *st = cb;
+    int64_t *st = (int64_t *)mgmt_salloc(bridge, sizeof(int64_t) * 2);
+    st[0] = cb;
+    st[1] = on ? jc_jmx_objname_toString(on) : mgmt_str("");
     jc_jmx_mbs_addListener(rc->mbs, on, bridge, 0, 0);
     jmx_rmi_srv_listener *l = (jmx_rmi_srv_listener *)GC_MALLOC(sizeof(jmx_rmi_srv_listener));
     memset(l, 0, sizeof *l);

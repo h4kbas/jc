@@ -12,6 +12,33 @@ var managementRuntimeExterns = []struct {
 	{"jc_mgmt_const", "i64", []string{"i32"}},
 }
 
+// jmxRemoteReq lists the builtin classes and interfaces needed by remote JMX
+// over the native RMI transport. The RMI transport creates dynamic proxies for
+// RMIServer, RMIConnection and JmxRemoteCallback, so these must be loaded
+// before the shared jc/Proxy template is built.
+var jmxRemoteReq = []string{
+	"javax/management/remote/JMXServiceURL",
+	"javax/management/remote/JMXConnector",
+	"javax/management/remote/JMXConnectorFactory",
+	"javax/management/remote/JMXConnectorServer",
+	"javax/management/remote/JMXConnectorServerFactory",
+	"javax/management/remote/JMXConnectorServerMBean",
+	"javax/management/remote/JMXAddressable",
+	"javax/management/remote/JMXConnectorProvider",
+	"javax/management/remote/JMXConnectorServerProvider",
+	"javax/management/remote/rmi/RMIConnector",
+	"javax/management/remote/rmi/RMIConnectorServer",
+	"javax/management/remote/rmi/RMIServer",
+	"javax/management/remote/rmi/RMIServerImpl",
+	"javax/management/remote/rmi/RMIConnection",
+	"jc/JmxRmiServer",
+	"jc/JmxRmiConnection",
+	"jc/JmxRemoteConnection",
+	"jc/JmxRemoteListenerImpl",
+	"jc/JmxRemoteNotifyListener",
+	"jc/JmxRemoteCallback",
+}
+
 func init() {
 	for name, def := range map[string]builtinDef{
 		"javax/management/JMException":                    {Name: "javax/management/JMException", Super: "java/lang/Exception", Size: 24},
