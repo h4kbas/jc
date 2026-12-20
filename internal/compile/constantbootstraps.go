@@ -368,6 +368,18 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 	if strings.HasPrefix(kind, "typekind_") {
 		return l.callRet("i64", "jc_model_typekind_const", llvm.Arg{Type: "i32", Val: kind[9:]}), nil
 	}
+	if strings.HasPrefix(kind, "doctree_kind_") {
+		return l.callRet("i64", "jc_doc_treekind_const", llvm.Arg{Type: "i32", Val: kind[13:]}), nil
+	}
+	if strings.HasPrefix(kind, "docopt_kind_") {
+		return l.callRet("i64", "jc_doc_optkind_const", llvm.Arg{Type: "i32", Val: kind[12:]}), nil
+	}
+	if strings.HasPrefix(kind, "docmode_") {
+		return l.callRet("i64", "jc_doc_modemode_const", llvm.Arg{Type: "i32", Val: kind[8:]}), nil
+	}
+	if strings.HasPrefix(kind, "docattr_kind_") {
+		return l.callRet("i64", "jc_doc_attrkind_const", llvm.Arg{Type: "i32", Val: kind[13:]}), nil
+	}
 	if strings.HasPrefix(kind, "xml_str_") {
 		return l.callRet("i64", "jc_xml_const_string", llvm.Arg{Type: "i32", Val: kind[8:]}), nil
 	}

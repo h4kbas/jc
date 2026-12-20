@@ -20,9 +20,10 @@
       "app": "testdata/modules/java.compiler/Main.java",
       "tests": [
         "TestModuleParity",
-        "TestCorpus"
+        "TestCorpus",
+        "TestInProcessCompilerTools"
       ],
-      "notes": "Host-backed javax.tools compiler, file manager, diagnostics and annotation processing."
+      "notes": "Native in-process compiler fallback plus javax.tools compiler, file manager, diagnostics and annotation processing; host javac remains the full-language fallback when installed."
     },
     {
       "name": "java.datatransfer",
@@ -259,9 +260,10 @@
       "app": "testdata/modules/jdk.compiler/Main.java",
       "tests": [
         "TestModuleParity",
-        "TestCorpus"
+        "TestCorpus",
+        "TestInProcessCompilerTools"
       ],
-      "notes": "Host javac/JavacTask surface; no in-process javac compiler."
+      "notes": "In-process source model parse/analyze, JavacTask/JavacTool surface, in-process native Processor execution with Filer/Messager and host javac fallback for full language features."
     },
     {
       "name": "jdk.crypto.cryptoki",
@@ -406,13 +408,14 @@
     },
     {
       "name": "jdk.javadoc",
-      "status": "partial",
+      "status": "native",
       "app": "testdata/modules/jdk.javadoc/Main.java",
       "tests": [
         "TestModuleParity",
-        "TestCorpus"
+        "TestCorpus",
+        "TestJavaDocTools"
       ],
-      "notes": "Doclet API and javadoc execution are not implemented natively."
+      "notes": "In-process javadoc DocumentationTool and Doclet execution with DocTrees/DocCommentTree, Element/Types model, reporter and standard HTML output."
     },
     {
       "name": "jdk.jcmd",

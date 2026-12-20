@@ -34,7 +34,7 @@ func init() {
 		"javax/tools/DocumentationTool": {Name: "javax/tools/DocumentationTool", Super: "java/lang/Object", IsIface: true, Size: 8,
 			Methods: [][2]string{
 				{"run", "(Ljava/io/InputStream;Ljava/io/OutputStream;Ljava/io/OutputStream;[Ljava/lang/String;)I"},
-				{"getTask", "(Ljava/io/Writer;Ljavax/tools/JavaFileManager;Ljavax/tools/DiagnosticListener;Ljava/lang/Iterable;Ljava/lang/Iterable;Ljava/lang/Iterable;)Ljavax/tools/DocumentationTool$DocumentationTask;"},
+				{"getTask", "(Ljava/io/Writer;Ljavax/tools/JavaFileManager;Ljavax/tools/DiagnosticListener;Ljava/lang/Class;Ljava/lang/Iterable;Ljava/lang/Iterable;)Ljavax/tools/DocumentationTool$DocumentationTask;"},
 				{"isSupportedOption", "(Ljava/lang/String;)I"}, {"getSourceVersions", "()Ljava/util/Set;"},
 				{"name", "()Ljava/lang/String;"},
 			}},
@@ -43,7 +43,7 @@ func init() {
 		"jdk/javadoc/internal/api/JavadocTool": {Name: "jdk/javadoc/internal/api/JavadocTool", Super: "java/lang/Object", Size: 16,
 			Methods: [][2]string{
 				{"run", "(Ljava/io/InputStream;Ljava/io/OutputStream;Ljava/io/OutputStream;[Ljava/lang/String;)I"},
-				{"getTask", "(Ljava/io/Writer;Ljavax/tools/JavaFileManager;Ljavax/tools/DiagnosticListener;Ljava/lang/Iterable;Ljava/lang/Iterable;Ljava/lang/Iterable;)Ljavax/tools/DocumentationTool$DocumentationTask;"},
+				{"getTask", "(Ljava/io/Writer;Ljavax/tools/JavaFileManager;Ljavax/tools/DiagnosticListener;Ljava/lang/Class;Ljava/lang/Iterable;Ljava/lang/Iterable;)Ljavax/tools/DocumentationTool$DocumentationTask;"},
 				{"isSupportedOption", "(Ljava/lang/String;)I"}, {"getSourceVersions", "()Ljava/util/Set;"},
 				{"name", "()Ljava/lang/String;"},
 			}},
@@ -398,6 +398,36 @@ func init() {
 		"java/io/ByteArrayInputStream", "java/io/StringReader", "java/io/FileReader",
 		"java/io/FileWriter", "java/io/FileOutputStream", "java/lang/Boolean",
 		"java/nio/file/Path", "java/util/Iterator", "java/lang/Iterable",
+		"jc/NameImpl", "jc/TypeMirrorImpl", "jc/ElementImpl", "jc/CompletionImpl",
+		"jc/ElementsImpl", "jc/TypesImpl", "jc/ProcessingEnvironmentImpl",
+		"jc/RoundEnvironmentImpl", "jc/MessagerImpl", "jc/FilerImpl",
+		"jc/ReporterImpl", "jc/DocletEnvironmentImpl", "jc/DocTreeImpl",
+		"jc/DocCommentTreeImpl", "jc/CompilationUnitImpl",
+		"jdk/javadoc/internal/api/JavadocTaskImpl",
+		"jdk/javadoc/doclet/Doclet", "jdk/javadoc/doclet/Doclet$Option",
+		"jdk/javadoc/doclet/Doclet$Option$Kind", "jdk/javadoc/doclet/Reporter",
+		"jdk/javadoc/doclet/DocletEnvironment",
+		"jdk/javadoc/doclet/DocletEnvironment$ModuleMode",
+		"com/sun/source/util/DocTrees", "com/sun/source/util/DocTreePath",
+		"com/sun/source/util/TreePath", "com/sun/source/util/DocSourcePositions",
+		"com/sun/source/util/DocTreeScanner", "com/sun/source/util/DocTreePathScanner",
+		"com/sun/source/doctree/DocTree", "com/sun/source/doctree/DocTree$Kind",
+		"com/sun/source/doctree/DocCommentTree", "com/sun/source/doctree/TextTree",
+		"com/sun/source/doctree/BlockTagTree", "com/sun/source/doctree/InlineTagTree",
+		"com/sun/source/doctree/AuthorTree", "com/sun/source/doctree/ParamTree",
+		"com/sun/source/doctree/ReturnTree", "com/sun/source/doctree/ThrowsTree",
+		"com/sun/source/doctree/SeeTree", "com/sun/source/doctree/LinkTree",
+		"com/sun/source/doctree/LiteralTree", "com/sun/source/doctree/IdentifierTree",
+		"com/sun/source/doctree/ReferenceTree", "com/sun/source/doctree/UnknownBlockTagTree",
+		"com/sun/source/doctree/UnknownInlineTagTree", "com/sun/source/doctree/SinceTree",
+		"com/sun/source/doctree/VersionTree", "com/sun/source/doctree/DeprecatedTree",
+		"com/sun/source/doctree/DocRootTree", "com/sun/source/doctree/DocTypeTree",
+		"com/sun/source/doctree/EntityTree", "com/sun/source/doctree/CommentTree",
+		"com/sun/source/doctree/InheritDocTree", "com/sun/source/doctree/ValueTree",
+		"com/sun/source/doctree/ErroneousTree", "com/sun/source/doctree/StartElementTree",
+		"com/sun/source/doctree/EndElementTree", "com/sun/source/doctree/AttributeTree",
+		"com/sun/source/doctree/AttributeTree$ValueKind",
+		"com/sun/source/doctree/DocTreeVisitor",
 	}
 	add("javax/tools/ToolProvider", "getSystemJavaCompiler", "()Ljavax/tools/JavaCompiler;",
 		&Intrinsic{Sym: "jc_tool_get_system_compiler", Ret: "i64", Requires: compilerReq})
@@ -413,7 +443,7 @@ func init() {
 		add(own, "run", "(Ljava/io/InputStream;Ljava/io/OutputStream;Ljava/io/OutputStream;[Ljava/lang/String;)I",
 			&Intrinsic{Sym: "jc_tool_compiler_run", Ret: "i32",
 				Params: []string{"i64", "i64", "i64", "i64", "i64"}, Instance: true, Requires: compilerReq})
-		disp(own, "getTask", "(Ljava/io/Writer;Ljavax/tools/JavaFileManager;Ljavax/tools/DiagnosticListener;Ljava/lang/Iterable;Ljava/lang/Iterable;Ljava/lang/Iterable;)Ljavax/tools/DocumentationTool$DocumentationTask;",
+		disp(own, "getTask", "(Ljava/io/Writer;Ljavax/tools/JavaFileManager;Ljavax/tools/DiagnosticListener;Ljava/lang/Class;Ljava/lang/Iterable;Ljava/lang/Iterable;)Ljavax/tools/DocumentationTool$DocumentationTask;",
 			"jc_tool_compiler_getTask", "i64", "i64", "i64", "i64", "i64", "i64", "i64", "i64")
 		disp(own, "isSupportedOption", "(Ljava/lang/String;)I", "jc_tool_isSupportedOption", "i32", "i64", "i64")
 		disp(own, "getSourceVersions", "()Ljava/util/Set;", "jc_tool_source_versions", "i64", "i64")

@@ -18,12 +18,12 @@ Status legend:
 - **meta** — aggregator, tooling, agent or internal module with no public
   executable API; CI runs the module-presence app through `jc check`.
 
-Coverage: 69 modules — 23 native, 16 partial, 17 missing, 13 meta.
+Coverage: 69 modules — 24 native, 15 partial, 17 missing, 13 meta.
 
 | Module | Status | App | Tests | Notes |
 | --- | --- | --- | --- | --- |
 | `java.base` | [x] native | `testdata/modules/java.base/Main.java` | TestModuleParity, TestCorpus, TestModuleSystem, TestCompatSurface | Core language, I/O, collections, concurrency, networking, crypto, XML dispatch; broad native subset. |
-| `java.compiler` | [x] native | `testdata/modules/java.compiler/Main.java` | TestModuleParity, TestCorpus | Host-backed javax.tools compiler, file manager, diagnostics and annotation processing. |
+| `java.compiler` | [x] native | `testdata/modules/java.compiler/Main.java` | TestModuleParity, TestCorpus, TestInProcessCompilerTools | In-process compiler fallback and native Processor execution with javax.tools file manager/diagnostics; host javac fallback. |
 | `java.datatransfer` | [ ] partial | `testdata/modules/java.datatransfer/Main.java` | TestModuleParity, TestClipboardDragAndDrop | DataFlavor/Transferable/StringSelection, clipboard flavor listeners, FlavorMap and portable AWT drag-and-drop. |
 | `java.desktop` | [ ] partial | `testdata/modules/java.desktop/Main.java` | TestModuleParity, TestCorpus | Beans, accessibility, AWT/Swing with portable and native OS display peers, ImageIO, Java2D, `java.awt.Robot`, and JavaFX with native Glass-compatible peers; OpenJFX native libraries and XAWT classes are not loaded. |
 | `java.instrument` | [ ] partial | `testdata/modules/java.instrument/Main.java` | TestModuleParity, TestInstrumentationAgentTransform | Instrumentation API, `-javaagent` startup agents and runtime dynamic-class transformers; AOT classes support schema-checked redefinition and retransformation. |
@@ -47,7 +47,7 @@ Coverage: 69 modules — 23 native, 16 partial, 17 missing, 13 meta.
 | `jdk.accessibility` | [ ] partial | `testdata/modules/jdk.accessibility/Main.java` | TestModuleParity, TestCorpus | Accessibility utility classes are optional; javafx/AWT bridges absent. |
 | `jdk.attach` | [ ] partial | `testdata/modules/jdk.attach/Main.java` | TestModuleParity, TestAttachDiagnostics | Native Attach API client/provider, local attach listener, Java/native agent loading and diagnostics. |
 | `jdk.charsets` | [x] native | `testdata/modules/jdk.charsets/Main.java` | TestModuleParity, TestCorpus | Extended JDK charsets (GBK, Big5, Shift_JIS, windows-*, ISO-8859-*). |
-| `jdk.compiler` | [x] native | `testdata/modules/jdk.compiler/Main.java` | TestModuleParity, TestCorpus | Host javac/JavacTask surface; no in-process javac compiler. |
+| `jdk.compiler` | [x] native | `testdata/modules/jdk.compiler/Main.java` | TestModuleParity, TestCorpus, TestInProcessCompilerTools | In-process JavacTask parse/analyze model, in-process native Processors and host javac fallback for full-language compilation. |
 | `jdk.crypto.cryptoki` | [ ] partial | `testdata/modules/jdk.crypto.cryptoki/Main.java` | TestModuleParity, TestPkcs11Provider | Host-backed `SunPKCS11` provider: configuration parses `java.security`-style config files and loads a host PKCS#11 module (`runtime/jc_pkcs11.c`), exposing token/session/object/key/cipher/digest/signature calls via `sun.security.pkcs11.wrapper.PKCS11`. JCA operations selected through the provider execute on JC's embedded BearSSL engine. |
 | `jdk.crypto.ec` | [ ] partial | `testdata/modules/jdk.crypto.ec/Main.java` | TestModuleParity, TestCorpus | SunEC-provider EC keys/signatures through the native crypto runtime. |
 | `jdk.dynalink` | [x] native | `testdata/modules/jdk.dynalink/Main.java` | TestModuleParity | Operation/CallSiteDescriptor, DynamicLinkerFactory/DynamicLinker, GuardedInvocation and relinkable call sites. |
@@ -63,7 +63,7 @@ Coverage: 69 modules — 23 native, 16 partial, 17 missing, 13 meta.
 | `jdk.internal.vm.compiler` | [ ] meta | `testdata/modules/jdk.internal.vm.compiler/Main.java` | TestModuleParity | Internal compiler module with no public API packages. |
 | `jdk.internal.vm.compiler.management` | [ ] meta | `testdata/modules/jdk.internal.vm.compiler.management/Main.java` | TestModuleParity | Internal compiler management module with no public API packages. |
 | `jdk.jartool` | [ ] missing | `testdata/modules/jdk.jartool/Main.java` | TestModuleParity | jar/jarsigner tool and jdk.security.jarsigner are not implemented natively. |
-| `jdk.javadoc` | [ ] partial | `testdata/modules/jdk.javadoc/Main.java` | TestModuleParity, TestCorpus | Doclet API and javadoc execution are not implemented natively. |
+| `jdk.javadoc` | [x] native | `testdata/modules/jdk.javadoc/Main.java` | TestModuleParity, TestCorpus, TestJavaDocTools | In-process DocumentationTool/Doclet execution with DocTrees, doc comments, model elements and standard HTML output. |
 | `jdk.jcmd` | [ ] meta | `testdata/modules/jdk.jcmd/Main.java` | TestModuleParity | JDK diagnostic tools are not part of the native runtime. |
 | `jdk.jconsole` | [ ] missing | `testdata/modules/jdk.jconsole/Main.java` | TestModuleParity | JConsole API is not implemented natively. |
 | `jdk.jdeps` | [ ] meta | `testdata/modules/jdk.jdeps/Main.java` | TestModuleParity | javap/jdeps/jdeprscan tools are not part of the native runtime. |
