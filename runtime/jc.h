@@ -3516,6 +3516,8 @@ void jc_classloader_init(int64_t o);
 void jc_classloader_init_parent(int64_t o, int64_t parent);
 void jc_classloader_init_name(int64_t o, int64_t name, int64_t parent);
 int64_t jc_classloader_getParent(int64_t o);
+int64_t jc_classloader_getName(int64_t o);
+int64_t jc_classloader_v_getName(int64_t o);
 int64_t jc_classloader_loadClass(int64_t loader, int64_t name);
 int64_t jc_classloader_v_loadClass(int64_t loader, int64_t name);
 int64_t jc_classloader_loadClass2(int64_t loader, int64_t name, int32_t resolve);

@@ -393,6 +393,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 			{"loadClass", "(Ljava/lang/String;Z)Ljava/lang/Class;"},
 			{"findClass", "(Ljava/lang/String;)Ljava/lang/Class;"},
 			{"findLoadedClass", "(Ljava/lang/String;)Ljava/lang/Class;"},
+			{"getName", "()Ljava/lang/String;"},
 			{"findResource", "(Ljava/lang/String;)Ljava/net/URL;"},
 			{"findResources", "(Ljava/lang/String;)Ljava/util/Enumeration;"},
 			{"getResource", "(Ljava/lang/String;)Ljava/net/URL;"},

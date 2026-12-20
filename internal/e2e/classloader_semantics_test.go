@@ -668,3 +668,40 @@ func TestClassLoaderMethodAreaMetadata(t *testing.T) {
 			want, got.out, got.err)
 	}
 }
+
+const classNameSource = `public class Main {
+  static class NamedLoader extends ClassLoader {
+    NamedLoader() { super("NamedLoader", ClassLoader.getSystemClassLoader()); }
+  }
+  static class UnnamedLoader extends ClassLoader {
+  }
+  static String loaderName(ClassLoader loader) {
+    return loader == null ? "null" : loader.getName();
+  }
+  public static void main(String[] args) {
+    ClassLoader platform = ClassLoader.getPlatformClassLoader();
+    ClassLoader system = ClassLoader.getSystemClassLoader();
+    System.out.println("bootstrap=" + loaderName(String.class.getClassLoader()));
+    System.out.println("platform=" + loaderName(platform));
+    System.out.println("system=" + loaderName(system));
+    System.out.println("custom=" + new NamedLoader().getName());
+    System.out.println("unnamed=" + new UnnamedLoader().getName());
+    System.out.println("urlNamed=" + new java.net.URLClassLoader(
+        "URLNamed", new java.net.URL[0], null).getName());
+  }
+}`
+
+func TestClassLoaderGetName(t *testing.T) {
+	need(t, "javac", "java")
+	jc := buildJC(t)
+	tmp := t.TempDir()
+	got := buildAndCompare(t, jc, nil, "", "Main", tmp, classNameSource, nil, nil, "17")
+	for _, want := range []string{
+		"bootstrap=null", "platform=platform", "system=app",
+		"custom=NamedLoader", "unnamed=null", "urlNamed=URLNamed",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in output:\n%s", want, got)
+		}
+	}
+}

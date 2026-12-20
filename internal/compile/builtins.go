@@ -6735,6 +6735,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/lang/ClassLoader", "<init>", "(Ljava/lang/ClassLoader;)V", &Intrinsic{Sym: "jc_classloader_init_parent", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: clReq})
 	add("java/lang/ClassLoader", "<init>", "(Ljava/lang/String;Ljava/lang/ClassLoader;)V", &Intrinsic{Sym: "jc_classloader_init_name", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: clReq})
 	cl("getParent", "()Ljava/lang/ClassLoader;", "jc_classloader_getParent", "i64")
+	clv("getName", "()Ljava/lang/String;", "jc_classloader_getName", "jc_classloader_v_getName", "i64")
 	clv("loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", "jc_classloader_loadClass", "jc_classloader_v_loadClass", "i64", "i64")
 	clv("loadClass", "(Ljava/lang/String;Z)Ljava/lang/Class;", "jc_classloader_loadClass2", "jc_classloader_v_loadClass2", "i64", "i64", "i32")
 	cl("findLoadedClass", "(Ljava/lang/String;)Ljava/lang/Class;", "jc_classloader_findLoadedClass", "i64", "i64")
