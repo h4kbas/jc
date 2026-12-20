@@ -237,6 +237,7 @@ int32_t jc_fieldpos_hashCode(int64_t o);
 int32_t jc_attr_hashCode(int64_t o);
 static jc_string *as_str(int64_t s);
 static int64_t boxed_value(jc_object *obj);
+static int64_t boxed_normalize(jc_class *k, int64_t v);
 static int32_t key_equals(int64_t a, int64_t b);
 static int32_t class_hierarchy_has(jc_class *k, const char *name);
 static double d_of_bits(int64_t bits);
@@ -5357,10 +5358,18 @@ static const char *class_simple_name(jc_class *k) {
   return slash ? slash + 1 : n;
 }
 
+static int64_t boxed_normalize(jc_class *k, int64_t v) {
+  if (k == g_byte) return (int64_t)(int8_t)v;
+  if (k == g_short) return (int64_t)(int16_t)v;
+  if (k == g_character) return (int64_t)(uint16_t)v;
+  if (k == g_boolean) return v != 0 ? 1 : 0;
+  return v;
+}
+
 static int64_t boxed_value(jc_object *obj) {
   int64_t v;
   memcpy(&v, (char *)obj + 8, 8);
-  return v;
+  return boxed_normalize(obj->klass, v);
 }
 
 static int is_boxed(jc_class *k) {
@@ -5460,7 +5469,8 @@ static int64_t box_to_string(jc_object *obj) {
   jc_class *k = obj->klass;
   if (k == g_integer) return jc_int_to_string((int32_t)v);
   if (k == g_long) return jc_long_to_string(v);
-  if (k == g_short || k == g_byte) return jc_int_to_string((int32_t)(int16_t)v);
+  if (k == g_byte) return jc_int_to_string((int32_t)(int8_t)v);
+  if (k == g_short) return jc_int_to_string((int32_t)(int16_t)v);
   if (k == g_boolean) return jc_bool_to_string(v != 0);
   if (k == g_character) return jc_char_to_string((int32_t)v);
   char buf[64];
@@ -6905,6 +6915,7 @@ int64_t jc_str_lines(int64_t s) {
 /* ---------------------------------------------------------------- boxes */
 
 int64_t jc_box(jc_class *k, int64_t v) {
+  v = boxed_normalize(k, v);
   /* Cache small Integer/Long values like the JDK does; hot loops box a lot. */
   if ((k == g_integer || k == g_long) && v >= -128 && v <= 127) {
     static int64_t cache_int[256];
@@ -6930,7 +6941,9 @@ int64_t jc_box(jc_class *k, int64_t v) {
 }
 
 void jc_box_init(int64_t o, int64_t v) {
-  memcpy((char *)(intptr_t)o + 8, &v, 8);
+  jc_object *obj = (jc_object *)(intptr_t)o;
+  v = boxed_normalize(obj->klass, v);
+  memcpy((char *)obj + 8, &v, 8);
 }
 
 int64_t jc_unbox(int64_t o) {
@@ -6976,7 +6989,8 @@ int32_t jc_box_hashCode(int64_t o) {
   if (obj->klass == g_long) return (int32_t)(v ^ ((uint64_t)v >> 32));
   if (obj->klass == g_boolean) return v != 0 ? 1231 : 1237;
   if (obj->klass == g_character) return (int32_t)v;
-  if (obj->klass == g_short || obj->klass == g_byte) return (int32_t)(int16_t)v;
+  if (obj->klass == g_byte) return (int32_t)(int8_t)v;
+  if (obj->klass == g_short) return (int32_t)(int16_t)v;
   if (obj->klass == g_doublebox) return (int32_t)(v ^ ((uint64_t)v >> 32));
   return (int32_t)v;
 }
