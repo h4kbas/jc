@@ -1279,7 +1279,11 @@ DNS, LDAP (BER wire client, bind/search/add/delete/modify) and RMI providers.
 `MarshalledObject`/Java serialization arguments, remote dynamic proxies,
 `ObjID`/`UID`/`VMID`/`Lease`/DGC leases, `RMIClassLoader` and RMI socket
 factories. The native transport is a jc-native framing protocol rather than
-HotSpot JRMP wire interoperability.
+HotSpot JRMP wire interoperability. `TestJndiNamesReferencesAndProviders`
+covers JNDI names, references and URL providers, and
+`TestJndiRmiProviderAndTransport` covers the RMI registry, remote proxies and
+the JNDI RMI provider against HotSpot; the `jdk.naming.dns` and
+`jdk.naming.rmi` provider modules are tracked as partial native parity.
 
 ## JCA/JCE crypto
 

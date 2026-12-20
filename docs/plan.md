@@ -70,6 +70,8 @@ fallback that makes 100% coverage achievable.
 | `Random`, `Scanner` | done (W4: JVM-compatible `java.util.Random` LCG and `Math.random`; `java.util.Scanner` over strings/files with delimiters) |
 | JCA/JCE crypto | done (#145: `MessageDigest`, `Signature` RSA/ECDSA, `Cipher` AES/RSA, `Mac`, `SecureRandom`, `KeyPairGenerator`/`KeyFactory`, `KeyStore` JKS/PKCS#12, `CertificateFactory`/X.509, `Security`/`Provider` API over vendored BearSSL) |
 | Legacy security / JAAS / SASL | done (#153: `SecurityManager`, `AccessController`/`doPrivileged`, `Policy`, permissions/collections, `ProtectionDomain`/`CodeSource`, signed JAR SF/PKCS#7 verification, `Subject`/`LoginContext`/callbacks, SASL PLAIN/CRAM-MD5 clients and CRAM-MD5 server, Kerberos principal/key/ticket and GSS OID/name/context surface) |
+| JNDI and RMI | done (native `javax.naming`/`directory`/`spi`/`ldap` contexts, environments, name trees, references/object factories, attributes/search controls and built-in DNS, LDAP (BER) and RMI providers over `runtime/jc_naming.c`; native `java.rmi` `Naming`, `LocateRegistry`/`Registry`, `UnicastRemoteObject`, remote proxies, `MarshalledObject`, DGC leases and RMI class loading over `runtime/jc_rmi.c`, using a jc-native TCP framing protocol rather than HotSpot JRMP) |
+| Swing components (W8) | done (`javax.swing` components, models, layouts, menus, borders, scrolling and deterministic offscreen rendering layered on the portable headless and native OS AWT/Java2D peers; `TestSwingComponentsAndScreenshots`) |
 | Devirtualization (W10 start) | done: final methods/classes and classes without subclasses bind directly, monomorphic interfaces bind directly (lambda/proxy interfaces stay dynamic) |
 | CHA and interface inline caches (W10 follow-up) | done: virtual sites bind directly when every concrete subtype resolves to the same implementation; remaining interface sites use a per-call-site receiver-class inline cache with atomic publish and dynamic fallback |
 | Inline checks (W10) | done: null checks on field access and array bounds checks plus typed array loads/stores are emitted inline with cold throw blocks; `arraylength` reads the header directly |
@@ -373,13 +375,18 @@ Done (M1–M3 of the ladder):
 
 Next, in dependency order:
 
-1. W4 remainder: `java.time` zones/periods (`ZonedDateTime`,
-   `ZoneId`, `Period`), lazy stream evaluation.
-2. W5 remainder: `ClassLoader` hierarchy and jar/URL loading, and a class-file
-   writer for generated code.
-3. W2 follow-up: `Future` cancellation semantics, parallel
-   streams.
-4. W6 networking/TLS after that; the corpus grows one program per milestone.
+1. W1 remainder: generic signature/bridge and verifier edge cases.
+2. W2 remainder: continuation-based virtual threads and `ScopedValue`,
+   plus remaining concurrent collections/`StampedLock`.
+3. W4 remainder: named IANA `java.time` zones/DST, `Year` and full
+   locale-sensitive formatting.
+4. W5 remainder: complete `VarHandle`/`MethodHandles` adapters and
+   reflection metadata.
+5. W6 remainder: SOCKS proxies, HTTPS proxy tunnelling/authentication,
+   `DatagramChannel` and native OS watch APIs.
+6. W8 remainder: full native SWT/LWJGL widget implementations and OpenJFX's
+   own native Glass libraries (native X11/AppKit/Win32 display peers and
+   display-server SWT/LWJGL toolkit integration already landed).
 
 ## Full JVM replacement scope (gaps to compile any JVM application)
 
@@ -413,22 +420,26 @@ board; todo/backlog columns):
   java.text; all charsets + CharsetProvider; remaining java.io classes and
   full serialization protocol; deflate compression + GZIP/Jar streams +
   zip64/encryption; custom filesystem providers; native OS watch APIs.
-- **Networking and security**: full URL/URI/URLConnection, java.net.http
-  HttpClient + WebSocket, HTTP/2; NIO selectors/memory mapping and
-  DatagramChannel; TLS/JSSE + HTTPS (keystores, certs, truststore); JCA crypto
-  providers, JCE/JAAS/SASL, SecurityManager/AccessController/Policy, signed
-  jars.
+- **Networking and security**: remaining URL/URI/URLConnection edge cases,
+  `DatagramChannel`, SOCKS proxies and HTTPS proxy tunnelling/authentication;
+  NIO selectors, memory mapping, nonblocking socket channels, `java.net.http`
+  (`HttpClient`/`WebSocket`, HTTP/2 over TLS ALPN and h2c), TLS/JSSE + HTTPS,
+  and the documented JCA/JCE, JAAS/SASL and SecurityManager/AccessController/
+  Policy subsets are implemented.
 - **JNI and native**: runtime-defined bytecode (`DefineClass` beyond the
   compiled image)/unloading and full
   native library extraction; JNA and Foreign Function & Memory API are
   implemented (FFM upcall stubs use host x86_64 SysV trampolines), per-platform
   C ABI/unwind/varargs/SEH, Windows/macOS/Linux/FreeBSD/Android/iOS specifics,
   signals/timers/mmap/locks/dlopen.
-- **Platform libraries**: java.sql/javax.sql/JDBC drivers, JNDI/RMI
-  (distributed GC, registry), JMX and management MXBeans, XML stack
-  (DOM/SAX/StAX/XPath/XSLT), java.compiler/javax.tools/annotation processing
-  and javac parity, JFR/JShell/tooling, Java2D/fonts/ImageIO, AWT/Swing,
-  JavaFX, java.beans/accessibility, print, sound, clipboard/drag-drop.
+- **Platform libraries**: remaining java.sql/javax.sql/JDBC driver ecosystem
+  and full RMI/JMX remote interoperability (native RMI uses a jc-native framing
+  protocol rather than HotSpot JRMP), full javac parity, JFR/JShell/tooling,
+  full native SWT/LWJGL widget implementations and OpenJFX's own native Glass
+  libraries; the documented JMX/management, XML, java.compiler,
+  Java2D/fonts/ImageIO, portable headless and native OS display
+  AWT/Swing/JavaFX peers, java.beans/accessibility, print, sound and
+  clipboard/drag-drop subsets are implemented.
 - **Hardening and performance**: dynamic JIT/interpreter fallback, tiered
   optimization, escape analysis, TLAB, LTO/PGO, inline caches/bounds-check
   elimination, perf CI against HotSpot; deterministic builds, symbolization,

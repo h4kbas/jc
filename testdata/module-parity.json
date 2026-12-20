@@ -41,9 +41,18 @@
       "app": "testdata/modules/java.desktop/Main.java",
       "tests": [
         "TestModuleParity",
-        "TestCorpus"
+        "TestCorpus",
+        "TestAWTPeersAndEventLoop",
+        "TestSwingComponentsAndScreenshots",
+        "TestJavaFXSceneGraphControlsAndProperties",
+        "TestImageIOAndImageCodecs",
+        "TestJava2DRenderingAndFonts",
+        "TestClipboardDragAndDrop",
+        "TestPrintRuntime",
+        "TestNativeGUISwingPeers",
+        "TestNativeGUIJavaFXPeers"
       ],
-      "notes": "Beans, accessibility, AWT, ImageIO, Java2D and a portable headless JavaFX runtime; full Swing/native GUI peers are not implemented."
+      "notes": "Beans, accessibility, AWT/Swing with portable and native OS display peers, ImageIO, Java2D, java.awt.Robot, and JavaFX with native Glass-compatible peers; OpenJFX native libraries and XAWT classes are not loaded."
     },
     {
       "name": "java.instrument",
@@ -90,21 +99,24 @@
     },
     {
       "name": "java.naming",
-      "status": "missing",
+      "status": "native",
       "app": "testdata/modules/java.naming/Main.java",
       "tests": [
-        "TestModuleParity"
+        "TestModuleParity",
+        "TestJndiNamesReferencesAndProviders",
+        "TestJndiRmiProviderAndTransport"
       ],
-      "notes": "JNDI lookup and providers are not implemented natively."
+      "notes": "Native JNDI contexts, environments, name trees, references/object factories, attributes/search controls and built-in DNS, LDAP (BER) and RMI providers over runtime/jc_naming.c."
     },
     {
       "name": "java.net.http",
-      "status": "missing",
+      "status": "native",
       "app": "testdata/modules/java.net.http/Main.java",
       "tests": [
-        "TestModuleParity"
+        "TestModuleParity",
+        "TestCorpus"
       ],
-      "notes": "HTTP/1.1 client lives in java.net.URLConnection; java.net.http is absent."
+      "notes": "Native HttpClient sync/async, HttpRequest/HttpResponse, headers, body handlers/publishers, redirects/cookies/proxies/timeouts, HTTP/2 (TLS ALPN and cleartext h2c upgrade) and WebSocket over runtime/jc_httpclient.c."
     },
     {
       "name": "java.prefs",
@@ -118,12 +130,13 @@
     },
     {
       "name": "java.rmi",
-      "status": "missing",
+      "status": "partial",
       "app": "testdata/modules/java.rmi/Main.java",
       "tests": [
-        "TestModuleParity"
+        "TestModuleParity",
+        "TestJndiRmiProviderAndTransport"
       ],
-      "notes": "RMI registry/transport is not implemented natively."
+      "notes": "Native Naming, LocateRegistry/Registry, UnicastRemoteObject, remote proxies, MarshalledObject, DGC leases and RMI class loading over a jc-native TCP framing protocol; not HotSpot JRMP wire-compatible."
     },
     {
       "name": "java.scripting",
@@ -313,12 +326,14 @@
     },
     {
       "name": "jdk.httpserver",
-      "status": "missing",
+      "status": "native",
       "app": "testdata/modules/jdk.httpserver/Main.java",
       "tests": [
-        "TestModuleParity"
+        "TestModuleParity",
+        "TestCorpus",
+        "TestHttpServerTimerGCThreads"
       ],
-      "notes": "com.sun.net.httpserver is not implemented natively."
+      "notes": "Native com.sun.net.httpserver HttpServer/HttpsServer with contexts, filters, authenticators, executor dispatch, streaming exchanges and TLS via HttpsConfigurator/HttpsParameters over runtime/jc_httpserver.c."
     },
     {
       "name": "jdk.incubator.vector",
@@ -556,21 +571,24 @@
     },
     {
       "name": "jdk.naming.dns",
-      "status": "missing",
+      "status": "partial",
       "app": "testdata/modules/jdk.naming.dns/Main.java",
       "tests": [
-        "TestModuleParity"
+        "TestModuleParity",
+        "TestJndiNamesReferencesAndProviders"
       ],
-      "notes": "DNS JNDI provider is only packaged for jc bundle."
+      "notes": "Native built-in DNS JNDI provider (com.sun.jndi.dns and dns URL context) with DNS wire queries over runtime/jc_naming.c; internal provider module with no public API packages."
     },
     {
       "name": "jdk.naming.rmi",
-      "status": "missing",
+      "status": "partial",
       "app": "testdata/modules/jdk.naming.rmi/Main.java",
       "tests": [
-        "TestModuleParity"
+        "TestModuleParity",
+        "TestJndiNamesReferencesAndProviders",
+        "TestJndiRmiProviderAndTransport"
       ],
-      "notes": "RMI JNDI provider is not implemented natively."
+      "notes": "Native built-in RMI JNDI provider/URL context (com.sun.jndi.rmi.registry) over runtime/jc_naming.c and runtime/jc_rmi.c; internal provider module with no public API packages."
     },
     {
       "name": "jdk.net",
