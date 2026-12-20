@@ -237,7 +237,7 @@ static int64_t js_certs_from_list(int64_t list) {
 }
 
 static void js_common_init(jsigner *js) {
-  js->digest_alg = js_dup("SHA-256");
+  js->digest_alg = js_dup("SHA-384");
   js->sig_alg = js_dup("SHA256withRSA");
   js->signer_name = js_dup("signer");
   js->properties = js_obj("java/util/HashMap");
@@ -320,7 +320,7 @@ int64_t jc_jarsigner_builder_property(int64_t self, int64_t k, int64_t v) {
   if (js->properties && k && v) jc_map_put(js->properties, k, v);
   return self;
 }
-int64_t jc_jarsigner_default_digest(void) { return js_str("SHA-256"); }
+int64_t jc_jarsigner_default_digest(void) { return js_str("SHA-384"); }
 int64_t jc_jarsigner_default_sigalg(int64_t key) {
   if (key) {
     int64_t name = jc_key_getAlgorithm(key);
@@ -338,7 +338,7 @@ int64_t jc_jarsigner_build(int64_t self) {
   memset(dst, 0, sizeof *dst);
   dst->private_key = src->private_key;
   dst->cert_chain = src->cert_chain;
-  dst->digest_alg = js_dup(src->digest_alg ? src->digest_alg : "SHA-256");
+  dst->digest_alg = js_dup(src->digest_alg ? src->digest_alg : "SHA-384");
   dst->sig_alg = js_dup(src->sig_alg ? src->sig_alg : "SHA256withRSA");
   dst->signer_name = js_dup(src->signer_name ? src->signer_name : "signer");
   dst->tsa_obj = src->tsa_obj;
@@ -350,7 +350,7 @@ int64_t jc_jarsigner_build(int64_t self) {
 
 int64_t jc_jarsigner_getDigest(int64_t self) {
   jsigner *js = jsg_of(self);
-  return js_str(js->digest_alg ? js->digest_alg : "SHA-256");
+  return js_str(js->digest_alg ? js->digest_alg : "SHA-384");
 }
 int64_t jc_jarsigner_getSigAlg(int64_t self) {
   jsigner *js = jsg_of(self);
