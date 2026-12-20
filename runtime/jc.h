@@ -1129,7 +1129,6 @@ int64_t jc_map_of(int64_t k0, int64_t v0, int64_t k1, int64_t v1, int64_t k2, in
                   int64_t k3, int64_t v3, int64_t k4, int64_t v4, int64_t k5, int64_t v5,
                   int64_t k6, int64_t v6, int64_t k7, int64_t v7, int64_t k8, int64_t v8,
                   int64_t k9, int64_t v9, int32_t npairs);
-int64_t jc_map_of_array(int64_t arr);
 int64_t jc_map_of_entries(int64_t arr);
 int64_t jc_map_entry_fixed(int64_t k, int64_t v);
 int64_t jc_map_copy_of(int64_t m);

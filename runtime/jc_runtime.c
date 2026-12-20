@@ -8817,15 +8817,6 @@ int64_t jc_map_of(int64_t k0, int64_t v0, int64_t k1, int64_t v1, int64_t k2, in
   return immutable_map_from_pairs(pairs, npairs, 1);
 }
 
-int64_t jc_map_of_array(int64_t arr) {
-  if (arr == 0) jc_throw_null();
-  jc_array *a = (jc_array *)(intptr_t)arr;
-  if ((a->length & 1) != 0) {
-    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "odd number of arguments");
-  }
-  return immutable_map_from_pairs((const int64_t *)a->data, a->length / 2, 1);
-}
-
 int64_t jc_map_of_entries(int64_t arr) {
   if (arr == 0) jc_throw_null();
   jc_array *a = (jc_array *)(intptr_t)arr;

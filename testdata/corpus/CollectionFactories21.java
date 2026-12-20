@@ -1,6 +1,6 @@
 // release: 21
 // CollectionFactories21.java covers Java 9+ List.of/Set.of/Map.of fixed and
-// varargs overloads, Map.entry/ofEntries and the copyOf factories.
+// List/Set varargs overloads, Map.entry/ofEntries and the copyOf factories.
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -42,13 +42,15 @@ public class CollectionFactories21 {
     Map<String, Integer> m10 = Map.of(
         "k0", 0, "k1", 1, "k2", 2, "k3", 3, "k4", 4,
         "k5", 5, "k6", 6, "k7", 7, "k8", 8, "k9", 9);
-    Map<String, Integer> m11 = Map.of(
-        "k0", 0, "k1", 1, "k2", 2, "k3", 3, "k4", 4, "k5", 5,
-        "k6", 6, "k7", 7, "k8", 8, "k9", 9, "k10", 10);
+    Map<String, Integer> m11 = Map.ofEntries(
+        Map.entry("k0", 0), Map.entry("k1", 1), Map.entry("k2", 2),
+        Map.entry("k3", 3), Map.entry("k4", 4), Map.entry("k5", 5),
+        Map.entry("k6", 6), Map.entry("k7", 7), Map.entry("k8", 8),
+        Map.entry("k9", 9), Map.entry("k10", 10));
     System.out.println("map.empty=" + m0.isEmpty() + " one=" + sorted(m1));
     System.out.println("map.fixed=" + sorted(m2));
     System.out.println("map.fixed10=" + m10.size() + " k9=" + m10.get("k9"));
-    System.out.println("map.varargs=" + m11.size() + " k10=" + m11.get("k10")
+    System.out.println("map.entries11=" + m11.size() + " k10=" + m11.get("k10")
         + " keys=" + m11.keySet().contains("k0"));
 
     Map<String, Integer> entries = Map.ofEntries(

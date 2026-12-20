@@ -1069,7 +1069,6 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_set_of_array", "i64", []string{"i64"}},
 		{"jc_set_copy_of", "i64", []string{"i64"}},
 		{"jc_map_of", "i64", append([]string{"i64", "i64", "i64", "i64", "i64", "i64", "i64", "i64", "i64", "i64", "i64", "i64", "i64", "i64", "i64", "i64", "i64", "i64", "i64", "i64"}, "i32")},
-		{"jc_map_of_array", "i64", []string{"i64"}},
 		{"jc_map_of_entries", "i64", []string{"i64"}},
 		{"jc_map_entry_fixed", "i64", []string{"i64", "i64"}},
 		{"jc_map_copy_of", "i64", []string{"i64"}},
