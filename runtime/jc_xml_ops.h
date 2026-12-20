@@ -568,6 +568,7 @@ enum {
   XO_builder_setFeature = 563,
   XO_builder_getFeature = 564,
   XO_builder_getDOMImplementation = 565,
-  XO_COUNT = 566
+  XO_xpath_exception_init = 566,
+  XO_COUNT = 567
 };
 #endif

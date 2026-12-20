@@ -89,7 +89,7 @@ Coverage: 69 modules — 31 native, 19 partial, 6 missing, 13 meta.
 | `jdk.security.jgss` | [x] native | `testdata/modules/jdk.security.jgss/Main.java` | TestModuleParity, TestCorpus, TestGSSKerberosProviderSurface | GSSUtil JAAS bridge, Extended GSS interfaces, inquire types and authorization data entries. |
 | `jdk.unsupported` | [x] native | `testdata/modules/jdk.unsupported/Main.java` | TestModuleParity, TestInternalUnsafe, TestCorpus | sun.misc.Unsafe, sun.reflect and com.sun.nio.file hooks. |
 | `jdk.unsupported.desktop` | [ ] meta | `testdata/modules/jdk.unsupported.desktop/Main.java` | TestModuleParity | Swing interop provider is not implemented natively. |
-| `jdk.xml.dom` | [ ] missing | `testdata/modules/jdk.xml.dom/Main.java` | TestModuleParity | HTML/CSS DOM extension interfaces are not implemented natively. |
+| `jdk.xml.dom` | [x] native | `testdata/modules/jdk.xml.dom/Main.java` | TestModuleParity | HTML/CSS/stylesheets/XPath DOM extension interfaces, constants and XPathException over the XML DOM stack. |
 | `jdk.zipfs` | [x] native | `testdata/modules/jdk.zipfs/Main.java` | TestModuleParity, TestCorpus | jdk.zipfs jar: filesystem provider. |
 
 ## CI coverage

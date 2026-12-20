@@ -1673,6 +1673,11 @@ static int64_t parser_sax_call(int32_t op, int64_t self, int64_t a, int64_t b, i
     jc_throwable_init(self, msg ? S(msg) : 0);
     return 0;
   }
+  case XO_xpath_exception_init: {
+    *(int16_t *)((char *)(intptr_t)self + 40) = (int16_t)a;
+    jc_throwable_init(self, b ? S(jstr_c(b)) : 0);
+    return 0;
+  }
   case XO_exc_init_msg_cause: {
     char *msg = a ? jstr_c(a) : "";
     int64_t cause = b;

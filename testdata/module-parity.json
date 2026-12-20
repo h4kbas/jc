@@ -682,12 +682,12 @@
     },
     {
       "name": "jdk.xml.dom",
-      "status": "missing",
+      "status": "native",
       "app": "testdata/modules/jdk.xml.dom/Main.java",
       "tests": [
         "TestModuleParity"
       ],
-      "notes": "HTML/CSS DOM extension interfaces are not implemented natively."
+      "notes": "HTML/CSS/stylesheets/XPath DOM extension interfaces, constants and XPathException over the XML DOM stack."
     },
     {
       "name": "jdk.zipfs",
