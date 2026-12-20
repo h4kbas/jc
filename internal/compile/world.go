@@ -187,6 +187,9 @@ type World struct {
 	// stopping at the first unsupported dependency (used by Check).
 	collectErrors bool
 	issues        []CompileIssue
+	// escapeFailed records methods whose escape analysis failed so check mode
+	// does not lower them again and duplicate their CompileIssue.
+	escapeFailed map[string]bool
 	// allowMissing lets check mode load missing third-party classes as opaque
 	// stubs so they can be reported as unsupported dependencies.
 	allowMissing bool

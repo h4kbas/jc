@@ -616,6 +616,21 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 		}
 		return l.callRet("i64", "jc_process_rtype", llvm.Arg{Type: "i32", Val: kind[len("proc_rtype_"):]}), nil
 	}
+	if strings.HasPrefix(kind, "script_str_") {
+		return l.callRet("i64", "jc_script_const_string", llvm.Arg{Type: "i32", Val: kind[len("script_str_"):]}), nil
+	}
+	if strings.HasPrefix(kind, "dl_str_") {
+		return l.callRet("i64", "jc_dynalink_const_string", llvm.Arg{Type: "i32", Val: kind[len("dl_str_"):]}), nil
+	}
+	if strings.HasPrefix(kind, "dl_stdop_") {
+		return l.callRet("i64", "jc_dynalink_stdop_of", llvm.Arg{Type: "i32", Val: kind[len("dl_stdop_"):]}), nil
+	}
+	if strings.HasPrefix(kind, "dl_stdns_") {
+		return l.callRet("i64", "jc_dynalink_stdns_of", llvm.Arg{Type: "i32", Val: kind[len("dl_stdns_"):]}), nil
+	}
+	if strings.HasPrefix(kind, "dl_cmp_") {
+		return l.callRet("i64", "jc_dynalink_cmp_of", llvm.Arg{Type: "i32", Val: kind[len("dl_cmp_"):]}), nil
+	}
 	if strings.HasPrefix(kind, "normform_") {
 		if l.w.ClassRef("java/text/Normalizer$Form") == nil {
 			l.w.mustClass("java/text/Normalizer$Form")

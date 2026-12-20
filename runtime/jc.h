@@ -1853,8 +1853,12 @@ int64_t jc_varhandle_new_permute_coordinates(int64_t target, int64_t new_types, 
 int64_t jc_varhandle_new_collect_coordinates(int64_t target, int32_t pos, int64_t filter);
 int64_t jc_varhandle_new_drop_coordinates(int64_t target, int32_t pos, int64_t types);
 int64_t jc_methodhandles_lookup(void);
-int64_t jc_varhandle_op(int64_t o, int64_t a0, int64_t a1, int64_t a2, int64_t a3, int32_t op, const char *desc);
-int64_t jc_varhandle_invoke_mode(int64_t o, int64_t a0, int64_t a1, int64_t a2, int64_t a3, int32_t op, const char *desc, int32_t exact);
+int64_t jc_varhandle_op(int64_t o, int64_t a0, int64_t a1, int64_t a2, int64_t a3,
+                          int64_t a4, int64_t a5, int64_t a6, int64_t a7,
+                          int32_t op, const char *desc);
+int64_t jc_varhandle_invoke_mode(int64_t o, int64_t a0, int64_t a1, int64_t a2, int64_t a3,
+                                 int64_t a4, int64_t a5, int64_t a6, int64_t a7,
+                                 int32_t op, const char *desc, int32_t exact);
 void jc_varhandle_fence(void);
 int32_t jc_varhandle_has_exact(int64_t o);
 int64_t jc_varhandle_with_exact(int64_t o, int32_t exact);
@@ -3516,6 +3520,8 @@ void jc_classloader_init(int64_t o);
 void jc_classloader_init_parent(int64_t o, int64_t parent);
 void jc_classloader_init_name(int64_t o, int64_t name, int64_t parent);
 int64_t jc_classloader_getParent(int64_t o);
+int64_t jc_classloader_getName(int64_t o);
+int64_t jc_classloader_v_getName(int64_t o);
 int64_t jc_classloader_loadClass(int64_t loader, int64_t name);
 int64_t jc_classloader_v_loadClass(int64_t loader, int64_t name);
 int64_t jc_classloader_loadClass2(int64_t loader, int64_t name, int32_t resolve);
@@ -4049,6 +4055,8 @@ int64_t jc_zoned_with_zone_same_instant(int64_t o, int64_t zone);
 int64_t jc_zoned_plus_days(int64_t o, int64_t n);
 int64_t jc_zoned_plus_hours(int64_t o, int64_t n);
 int64_t jc_zoned_plus_months(int64_t o, int64_t n);
+int64_t jc_zoned_with_earlier_offset(int64_t o);
+int64_t jc_zoned_with_later_offset(int64_t o);
 int64_t jc_zoned_toString(int64_t o);
 int64_t jc_yearmonth_of(int32_t y, int32_t m);
 int32_t jc_yearmonth_getYear(int64_t o);
@@ -4846,6 +4854,11 @@ int64_t jc_timezone_getDisplayName_default_loc(int64_t o, int64_t locale);
 int32_t jc_timezone_hasSameRules(int64_t a, int64_t b);
 int64_t jc_timezone_clone(int64_t o);
 int32_t jc_tz_offset_for_id(const char *id, int64_t millis, int32_t *dst_off);
+int32_t jc_tz_offset_secs_for_id(const char *id, int64_t secs, int32_t *dst_off);
+int jc_tz_has_zone_id(const char *id);
+int64_t jc_tz_resolve_local_secs(const char *id, int64_t local_secs, int32_t *out_offset,
+                                 int64_t *out_local_secs);
+int jc_tz_local_offset_range(const char *id, int64_t local_secs, int32_t *earlier, int32_t *later);
 void jc_tz_abbr_for_id(const char *id, int64_t millis, char *out, size_t cap);
 int64_t jc_tz_from_local_seconds(int64_t local_secs, int32_t millis_part, const char *id);
 int64_t jc_tz_millis_from_civil(int y, int mon, int day, int hour, int minute, int sec,
@@ -6133,7 +6146,15 @@ int64_t jc_mh_exact_invoker(int64_t type);
 int64_t jc_mh_invoker(int64_t type);
 
 int64_t jc_mh_type(int64_t mh);
+char *jc_mh_type_desc_c(int64_t mh);
 int64_t jc_mh_new_foreign_downcall(void *fn, const char *desc, int64_t state);
+int64_t jc_mh_new_dynalink(int64_t state, const char *desc);
+int64_t jc_dynalink_handle_invoke(int64_t state, int64_t *args, int32_t nargs);
+int64_t jc_dynalink_named_toString(int64_t o);
+int64_t jc_dynalink_nsop_toString(int64_t o);
+int64_t jc_dynalink_csd_toString(int64_t o);
+int64_t jc_dynalink_staticclass_toString(int64_t o);
+int64_t jc_dynalink_sdm_toString(int64_t o);
 int64_t jc_mh_invoke_raw_desc(int64_t mh, const char *desc,
                               const int64_t *args, int32_t nargs);
 int64_t jc_ffm_downcall_call(int64_t state, const int64_t *args, int32_t nargs);
