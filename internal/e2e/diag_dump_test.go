@@ -53,10 +53,15 @@ func TestAttachHeapDumpAndThreadDumpLocks(t *testing.T) {
 	need(t, "javac")
 	jc := buildJC(t)
 	tmp := t.TempDir()
-	attachDir := filepath.Join(tmp, "attach")
-	if err := os.MkdirAll(attachDir, 0o700); err != nil {
-		t.Fatal(err)
+	// Keep the attach directory short: macOS sockaddr_un.sun_path is 104 bytes.
+	attachDir, err := os.MkdirTemp("/tmp", "jc-attach-")
+	if err != nil {
+		attachDir = filepath.Join(tmp, "attach")
+		if err := os.MkdirAll(attachDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
+	t.Cleanup(func() { os.RemoveAll(attachDir) })
 	t.Setenv("JC_ATTACH_DIR", attachDir)
 
 	targetSrc := `public class DumpTarget {
