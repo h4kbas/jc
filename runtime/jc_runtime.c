@@ -1250,12 +1250,20 @@ jc_class *jc_class_of(int64_t obj) {
   return ((jc_object *)(intptr_t)obj)->klass;
 }
 
-static int iface_is(jc_class *k, jc_class *iface) {
-  if (k == iface) return 1;
+static int iface_is_depth(jc_class *k, jc_class *iface, int depth) {
+  if (k == NULL || iface == NULL || depth > 64) return 0;
+  if (k == iface || strcmp(k->name, iface->name) == 0) return 1;
   for (int32_t i = 0; i < k->iface_count; i++) {
-    if (k->ifaces[i].iface == iface) return 1;
+    jc_class *im = k->ifaces[i].iface;
+    if (im == NULL) continue;
+    if (im == iface || strcmp(im->name, iface->name) == 0) return 1;
+    if (iface_is_depth(im, iface, depth + 1)) return 1;
   }
   return 0;
+}
+
+static int iface_is(jc_class *k, jc_class *iface) {
+  return iface_is_depth(k, iface, 0);
 }
 
 /* builtin_implements covers native containers/strings whose class metadata has
@@ -1663,10 +1671,7 @@ static int32_t class_is_assignable(jc_class *sup, jc_class *sub) {
   }
   for (jc_class *c = sub; c; c = c->super) {
     if (c == sup || strcmp(c->name, sup->name) == 0) return 1;
-    for (int32_t i = 0; i < c->iface_count; i++) {
-      if (c->ifaces[i].iface == sup || strcmp(c->ifaces[i].iface->name, sup->name) == 0)
-        return 1;
-    }
+    if (iface_is(c, sup)) return 1;
   }
   return builtin_implements(sub, sup);
 }

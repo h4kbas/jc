@@ -17,7 +17,7 @@ var xmlReq = []string{
 	"org/w3c/dom/DocumentType", "org/w3c/dom/Attr", "org/w3c/dom/CharacterData", "org/w3c/dom/Text",
 	"org/w3c/dom/Comment", "org/w3c/dom/CDATASection", "org/w3c/dom/ProcessingInstruction",
 	"org/w3c/dom/NodeList", "org/w3c/dom/NamedNodeMap", "org/w3c/dom/DOMImplementation",
-	"org/w3c/dom/DOMException", "org/w3c/dom/TypeInfo",
+	"org/w3c/dom/DOMException", "org/w3c/dom/TypeInfo", "org/w3c/dom/xpath/XPathException",
 	"org/xml/sax/ContentHandler", "org/xml/sax/DTDHandler", "org/xml/sax/EntityResolver",
 	"org/xml/sax/ErrorHandler", "org/xml/sax/LexicalHandler", "org/xml/sax/Attributes",
 	"org/xml/sax/Locator", "org/xml/sax/InputSource", "org/xml/sax/DefaultHandler", "org/xml/sax/helpers/DefaultHandler",
@@ -296,6 +296,7 @@ func init() {
 	builtinIfaces["javax/xml/transform/sax/SAXResult"] = []string{"javax/xml/transform/Result"}
 	builtinIfaces["javax/xml/transform/stax/StAXSource"] = []string{"javax/xml/transform/Source"}
 	builtinIfaces["javax/xml/transform/stax/StAXResult"] = []string{"javax/xml/transform/Result"}
+	registerXmlDom()
 }
 
 var xmlOpIDs = map[string]int{
@@ -865,6 +866,7 @@ var xmlOpIDs = map[string]int{
 	"builder_setFeature":                              563,
 	"builder_getFeature":                              564,
 	"builder_getDOMImplementation":                    565,
+	"xpath_exception_init":                            566,
 }
 
 var xmlStringConstDefs = []struct{ owner, field, val string }{
@@ -1734,4 +1736,5 @@ func init() {
 		x(owner, "getMessage", "()Ljava/lang/String;", "exc_getMessage2")
 		x(owner, "getCause", "()Ljava/lang/Throwable;", "exc_getCause2")
 	}
+	x("org/w3c/dom/xpath/XPathException", "<init>", "(SLjava/lang/String;)V", "xpath_exception_init")
 }
