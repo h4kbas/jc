@@ -11,6 +11,23 @@ public class LocaleCurrency {
         System.out.println("eq=" + fr.equals(Locale.FRANCE) + "|" + (fr.hashCode() == Locale.FRANCE.hashCode()));
         System.out.println("names=" + Locale.US.getDisplayName() + "|" + Locale.FRANCE.getDisplayName(Locale.US)
                 + "|" + Locale.GERMANY.getDisplayName(Locale.GERMANY).equals("Deutsch (Deutschland)"));
+        Locale srLatn = Locale.forLanguageTag("sr-Latn-RS");
+        System.out.println("dispScript=" + srLatn.getDisplayName(Locale.ENGLISH) + "|"
+                + srLatn.getDisplayName(Locale.FRANCE) + "|" + srLatn.getDisplayScript(Locale.ENGLISH)
+                + "|" + srLatn.getDisplayScript(Locale.FRANCE));
+        Locale posix = Locale.forLanguageTag("en-US-POSIX");
+        System.out.println("dispVariant=" + posix.getDisplayName(Locale.ENGLISH) + "|"
+                + posix.getDisplayName(Locale.FRANCE) + "|" + posix.getDisplayVariant(Locale.ENGLISH));
+        System.out.println("dispMore=" + Locale.forLanguageTag("de-DE-1901-1996").getDisplayName(Locale.ENGLISH)
+                + "|" + Locale.forLanguageTag("sl-rozaj-biske").getDisplayName(Locale.ENGLISH)
+                + "|" + Locale.forLanguageTag("zh-Hant-TW").getDisplayName(Locale.ENGLISH)
+                + "|" + Locale.forLanguageTag("en-Latn-US").getDisplayName(Locale.ENGLISH)
+                + "|" + Locale.forLanguageTag("en-US-u-ca-buddhist-nu-thai").getDisplayName(Locale.GERMANY));
+        System.out.println("dispSpecial="
+                + Locale.forLanguageTag("ja-JP-u-ca-japanese-x-lvariant-JP").getDisplayName(Locale.ENGLISH)
+                + "|" + Locale.forLanguageTag("th-TH-u-nu-thai-x-lvariant-TH").getDisplayName(Locale.ENGLISH)
+                + "|" + Locale.forLanguageTag("ja-JP-x-lvariant-JP").getDisplayName(Locale.ENGLISH)
+                + "|" + Locale.forLanguageTag("th-TH-x-lvariant-TH").getDisplayName(Locale.FRANCE));
         System.out.println("native=" + Locale.FRANCE.getDisplayLanguage(Locale.FRANCE).equals("fran\u00e7ais")
                 + "|" + Locale.JAPAN.getDisplayCountry(Locale.JAPAN).equals("\u65e5\u672c"));
         System.out.println("tag=" + Locale.forLanguageTag("zh-Hant-TW").toLanguageTag()
