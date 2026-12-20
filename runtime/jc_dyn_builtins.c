@@ -1628,9 +1628,17 @@ extern int64_t jc_st_toString(int64_t);
 extern void jc_st_whitespaceChars(int64_t, int32_t, int32_t);
 extern void jc_st_wordChars(int64_t, int32_t, int32_t);
 extern int64_t jc_ste_class(int64_t);
+extern int64_t jc_ste_classLoaderName(int64_t);
+extern int32_t jc_ste_equals(int64_t, int64_t);
 extern int64_t jc_ste_file(int64_t);
+extern int32_t jc_ste_hashCode(int64_t);
+extern void jc_ste_init(int64_t, int64_t, int64_t, int64_t, int32_t);
+extern void jc_ste_init7(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int32_t);
+extern int32_t jc_ste_isNativeMethod(int64_t);
 extern int32_t jc_ste_line(int64_t);
 extern int64_t jc_ste_method(int64_t);
+extern int64_t jc_ste_moduleName(int64_t);
+extern int64_t jc_ste_moduleVersion(int64_t);
 extern int64_t jc_ste_toString(int64_t);
 extern int32_t jc_str_charAt(int64_t, int32_t);
 extern int64_t jc_str_chars(int64_t);
@@ -6454,6 +6462,40 @@ static int64_t w1029(JcDynBuiltinCall *c) {
 static int64_t w1030(JcDynBuiltinCall *c) {
   (void)c;
   return (int64_t)(((int64_t (*)(int64_t))jc_ste_toString)((int64_t)(c->args[0])));
+}
+static int64_t w2809(JcDynBuiltinCall *c) {
+  (void)c;
+  ((void (*)(int64_t, int64_t, int64_t, int64_t, int32_t))jc_ste_init)((int64_t)(c->args[0]), (int64_t)(c->args[1]), (int64_t)(c->args[2]), (int64_t)(c->args[3]), (int32_t)(c->args[4]));
+  return 0;
+}
+static int64_t w2810(JcDynBuiltinCall *c) {
+  (void)c;
+  ((void (*)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int32_t))jc_ste_init7)((int64_t)(c->args[0]), (int64_t)(c->args[1]), (int64_t)(c->args[2]), (int64_t)(c->args[3]), (int64_t)(c->args[4]), (int64_t)(c->args[5]), (int64_t)(c->args[6]), (int32_t)(c->args[7]));
+  return 0;
+}
+static int64_t w2811(JcDynBuiltinCall *c) {
+  (void)c;
+  return (int64_t)(((int64_t (*)(int64_t))jc_ste_classLoaderName)((int64_t)(c->args[0])));
+}
+static int64_t w2812(JcDynBuiltinCall *c) {
+  (void)c;
+  return (int64_t)(((int64_t (*)(int64_t))jc_ste_moduleName)((int64_t)(c->args[0])));
+}
+static int64_t w2813(JcDynBuiltinCall *c) {
+  (void)c;
+  return (int64_t)(((int64_t (*)(int64_t))jc_ste_moduleVersion)((int64_t)(c->args[0])));
+}
+static int64_t w2814(JcDynBuiltinCall *c) {
+  (void)c;
+  return (int64_t)(int32_t)(((int32_t (*)(int64_t))jc_ste_isNativeMethod)((int64_t)(c->args[0])));
+}
+static int64_t w2815(JcDynBuiltinCall *c) {
+  (void)c;
+  return (int64_t)(int32_t)(((int32_t (*)(int64_t, int64_t))jc_ste_equals)((int64_t)(c->args[0]), (int64_t)(c->args[1])));
+}
+static int64_t w2816(JcDynBuiltinCall *c) {
+  (void)c;
+  return (int64_t)(int32_t)(((int32_t (*)(int64_t))jc_ste_hashCode)((int64_t)(c->args[0])));
 }
 static int64_t w1031(JcDynBuiltinCall *c) {
   (void)c;
@@ -14816,10 +14858,18 @@ static const JcDynBuiltinEntry jc_dyn_builtins[] = {
   {"java/lang/Short", "toString", "()Ljava/lang/String;", w1023, w1023},
   {"java/lang/Short", "toString", "(S)Ljava/lang/String;", w1024, w1024},
   {"java/lang/Short", "valueOf", "(S)Ljava/lang/Short;", w1025, w1025},
+  {"java/lang/StackTraceElement", "<init>", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;I)V", w2809, w2809},
+  {"java/lang/StackTraceElement", "<init>", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;I)V", w2810, w2810},
+  {"java/lang/StackTraceElement", "equals", "(Ljava/lang/Object;)Z", w2815, w2815},
+  {"java/lang/StackTraceElement", "getClassLoaderName", "()Ljava/lang/String;", w2811, w2811},
   {"java/lang/StackTraceElement", "getClassName", "()Ljava/lang/String;", w1026, w1026},
   {"java/lang/StackTraceElement", "getFileName", "()Ljava/lang/String;", w1027, w1027},
   {"java/lang/StackTraceElement", "getLineNumber", "()I", w1028, w1028},
   {"java/lang/StackTraceElement", "getMethodName", "()Ljava/lang/String;", w1029, w1029},
+  {"java/lang/StackTraceElement", "getModuleName", "()Ljava/lang/String;", w2812, w2812},
+  {"java/lang/StackTraceElement", "getModuleVersion", "()Ljava/lang/String;", w2813, w2813},
+  {"java/lang/StackTraceElement", "hashCode", "()I", w2816, w2816},
+  {"java/lang/StackTraceElement", "isNativeMethod", "()Z", w2814, w2814},
   {"java/lang/StackTraceElement", "toString", "()Ljava/lang/String;", w1030, w1030},
   {"java/lang/StrictMath", "IEEEremainder", "(DD)D", w1031, w1031},
   {"java/lang/StrictMath", "abs", "(D)D", w1032, w1032},

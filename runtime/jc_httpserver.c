@@ -1842,7 +1842,7 @@ static void hs_conn_execute(hs_conn_arg *a, int32_t rawThread) {
   }
   pthread_mutex_lock(&s->mu);
   if (s->active > 0) s->active--;
-  pthread_cond_broadcast(&s->cv);
+  jc_cond_broadcast(&s->cv);
   pthread_mutex_unlock(&s->mu);
   if (rawThread) jc_safepoint_unregister_current();
 }
@@ -1927,7 +1927,7 @@ static void *hs_accept_thread(void *arg) {
         free(tf);
         pthread_mutex_lock(&s->mu);
         if (s->active > 0) s->active--;
-        pthread_cond_broadcast(&s->cv);
+        jc_cond_broadcast(&s->cv);
         pthread_mutex_unlock(&s->mu);
         jc_socket_close(sock);
       }
@@ -1939,7 +1939,7 @@ static void *hs_accept_thread(void *arg) {
     } else {
       pthread_mutex_lock(&s->mu);
       if (s->active > 0) s->active--;
-      pthread_cond_broadcast(&s->cv);
+      jc_cond_broadcast(&s->cv);
       pthread_mutex_unlock(&s->mu);
       jc_socket_close(sock);
     }
@@ -1992,7 +1992,7 @@ void jc_hs_HttpServer_stop(int64_t o, int32_t delay) {
     }
     pthread_mutex_lock(&s->mu);
     while (s->active > 0) {
-      if (pthread_cond_timedwait(&s->cv, &s->mu, &ts) != 0) break;
+      if (jc_cond_timedwait(&s->cv, &s->mu, &ts) != 0) break;
     }
     pthread_mutex_unlock(&s->mu);
   }

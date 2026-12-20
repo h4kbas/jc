@@ -587,12 +587,13 @@
     },
     {
       "name": "jdk.random",
-      "status": "missing",
+      "status": "native",
       "app": "testdata/modules/jdk.random/Main.java",
       "tests": [
-        "TestModuleParity"
+        "TestModuleParity",
+        "TestJdkRandom"
       ],
-      "notes": "JDK random generator provider algorithms are not implemented natively."
+      "notes": "All ten jdk.random LXM/Xoroshiro/Xoshiro providers, RandomGenerator/RandomGeneratorFactory discovery and metadata."
     },
     {
       "name": "jdk.sctp",

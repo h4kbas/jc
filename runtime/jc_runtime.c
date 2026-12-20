@@ -360,6 +360,9 @@ static JC_THREAD_LOCAL int32_t g_traces;
 void jc_enable_traces(void) { g_traces = 1; }
 
 static JC_THREAD_LOCAL jc_frame *g_frame_pool;
+jc_frame *jc_frames_get_current(void) { return g_frames; }
+void jc_frames_set_current(jc_frame *f) { g_frames = f; }
+
 void *jc_frame_push(void) {
   if (!tls_frames_registered) jc_frames_register_current();
   jc_frame *f = g_frame_pool;
@@ -417,7 +420,8 @@ void jc_set_pc_line(int32_t pc, int32_t line) {
   }
 }
 
-/* StackTraceElement layout: +8 class, +16 method, +24 file, +32 line. */
+/* StackTraceElement layout: +8 declaringClass, +16 methodName, +24 fileName,
+   +32 lineNumber, +40 classLoaderName, +48 moduleName, +56 moduleVersion. */
 static int64_t ste_new(const char *cls, const char *method, const char *source, int32_t line) {
   jc_class *k = jc_class_for_name("java/lang/StackTraceElement");
   jc_object *o = (jc_object *)jc_alloc(k);
@@ -449,6 +453,9 @@ static int64_t ste_new(const char *cls, const char *method, const char *source, 
   *(int64_t *)((char *)o + 16) = mname;
   *(int64_t *)((char *)o + 24) = fname;
   *(int32_t *)((char *)o + 32) = line;
+  *(int64_t *)((char *)o + 40) = 0;
+  *(int64_t *)((char *)o + 48) = 0;
+  *(int64_t *)((char *)o + 56) = 0;
   return (int64_t)(intptr_t)o;
 }
 
@@ -486,6 +493,23 @@ static int64_t build_trace_array(int64_t obj) {
     if (f->cls == NULL) continue;
     if (skipping && frame_is_throwable_internal(f, exc)) continue;
     skipping = 0;
+    int64_t e = ste_new(f->cls, f->method, f->file, f->line);
+    *(int64_t *)(a->data + (size_t)i * 8) = e;
+    i++;
+  }
+  return arr;
+}
+
+int64_t jc_frames_stack_trace_for(uintptr_t tid) {
+  jc_frame *head = tid != 0 ? jc_frames_head_for(tid) : g_frames;
+  int32_t count = 0;
+  for (jc_frame *f = head; f; f = f->prev) if (f->cls && f->method) count++;
+  jc_class *arrk = jc_class_for_name("[Ljava/lang/StackTraceElement;");
+  int64_t arr = (int64_t)(intptr_t)jc_newarray(arrk, count, 8);
+  jc_array *a = (jc_array *)(intptr_t)arr;
+  int32_t i = 0;
+  for (jc_frame *f = head; f; f = f->prev) {
+    if (!f->cls || !f->method) continue;
     int64_t e = ste_new(f->cls, f->method, f->file, f->line);
     *(int64_t *)(a->data + (size_t)i * 8) = e;
     i++;
@@ -542,22 +566,103 @@ int64_t jc_throwable_getStackTrace(int64_t o) {
   return copy_trace_array(t->stack_trace);
 }
 
+void jc_ste_init7(int64_t o, int64_t classLoader, int64_t module, int64_t version,
+                  int64_t cls, int64_t method, int64_t file, int32_t line) {
+  if (cls == 0) {
+    jc_throw_class(jc_class_for_name("java/lang/NullPointerException"), "Declaring class is null");
+    return;
+  }
+  if (method == 0) {
+    jc_throw_class(jc_class_for_name("java/lang/NullPointerException"), "Method name is null");
+    return;
+  }
+  *(int64_t *)((char *)(intptr_t)o + 8) = cls;
+  *(int64_t *)((char *)(intptr_t)o + 16) = method;
+  *(int64_t *)((char *)(intptr_t)o + 24) = file;
+  *(int32_t *)((char *)(intptr_t)o + 32) = line;
+  *(int64_t *)((char *)(intptr_t)o + 40) = classLoader;
+  *(int64_t *)((char *)(intptr_t)o + 48) = module;
+  *(int64_t *)((char *)(intptr_t)o + 56) = version;
+}
+
+void jc_ste_init(int64_t o, int64_t cls, int64_t method, int64_t file, int32_t line) {
+  jc_ste_init7(o, 0, 0, 0, cls, method, file, line);
+}
+
 int64_t jc_ste_class(int64_t o) { return *(int64_t *)((char *)(intptr_t)o + 8); }
 int64_t jc_ste_method(int64_t o) { return *(int64_t *)((char *)(intptr_t)o + 16); }
 int64_t jc_ste_file(int64_t o) { return *(int64_t *)((char *)(intptr_t)o + 24); }
 int32_t jc_ste_line(int64_t o) { return *(int32_t *)((char *)(intptr_t)o + 32); }
+int64_t jc_ste_classLoaderName(int64_t o) { return *(int64_t *)((char *)(intptr_t)o + 40); }
+int64_t jc_ste_moduleName(int64_t o) { return *(int64_t *)((char *)(intptr_t)o + 48); }
+int64_t jc_ste_moduleVersion(int64_t o) { return *(int64_t *)((char *)(intptr_t)o + 56); }
+int32_t jc_ste_isNativeMethod(int64_t o) { return jc_ste_line(o) == -2; }
+
+static int32_t ste_str_nonempty(int64_t s) {
+  return s != 0 && ((jc_string *)(intptr_t)s)->length > 0;
+}
 
 int64_t jc_ste_toString(int64_t o) {
   int64_t sb = jc_sb_new();
+  int64_t loader = jc_ste_classLoaderName(o);
+  if (ste_str_nonempty(loader)) {
+    jc_sb_append_str(sb, loader);
+    jc_sb_append_char(sb, '/');
+  }
+  int64_t module = jc_ste_moduleName(o);
+  if (ste_str_nonempty(module)) {
+    jc_sb_append_str(sb, module);
+    int64_t version = jc_ste_moduleVersion(o);
+    if (ste_str_nonempty(version)) {
+      jc_sb_append_char(sb, '@');
+      jc_sb_append_str(sb, version);
+    }
+  }
+  if (jc_sb_length(sb) > 0) jc_sb_append_char(sb, '/');
   jc_sb_append_str(sb, jc_ste_class(o));
-  jc_sb_append_str(sb, jc_string_from_utf8(".", 1));
+  jc_sb_append_char(sb, '.');
   jc_sb_append_str(sb, jc_ste_method(o));
-  jc_sb_append_str(sb, jc_string_from_utf8("(", 1));
-  jc_sb_append_str(sb, jc_ste_file(o));
-  jc_sb_append_str(sb, jc_string_from_utf8(":", 1));
-  jc_sb_append_str(sb, jc_int_to_string(jc_ste_line(o)));
-  jc_sb_append_str(sb, jc_string_from_utf8(")", 1));
+  jc_sb_append_char(sb, '(');
+  int32_t line = jc_ste_line(o);
+  if (line == -2) {
+    jc_sb_append_str(sb, jc_string_from_utf8("Native Method", 13));
+  } else if (jc_ste_file(o) == 0) {
+    jc_sb_append_str(sb, jc_string_from_utf8("Unknown Source", 14));
+  } else {
+    jc_sb_append_str(sb, jc_ste_file(o));
+    if (line >= 0) {
+      jc_sb_append_char(sb, ':');
+      jc_sb_append_int(sb, line);
+    }
+  }
+  jc_sb_append_char(sb, ')');
   return jc_sb_to_string(sb);
+}
+
+int32_t jc_ste_equals(int64_t a, int64_t b) {
+  if (a == b) return 1;
+  if (a == 0 || b == 0) return 0;
+  jc_class *bk = jc_class_of(b);
+  if (bk == NULL || bk->name == NULL || strcmp(bk->name, "java/lang/StackTraceElement") != 0) return 0;
+  return jc_ste_line(a) == jc_ste_line(b) &&
+         jc_str_equals(jc_ste_class(a), jc_ste_class(b)) &&
+         jc_str_equals(jc_ste_classLoaderName(a), jc_ste_classLoaderName(b)) &&
+         jc_str_equals(jc_ste_moduleName(a), jc_ste_moduleName(b)) &&
+         jc_str_equals(jc_ste_moduleVersion(a), jc_ste_moduleVersion(b)) &&
+         jc_str_equals(jc_ste_method(a), jc_ste_method(b)) &&
+         jc_str_equals(jc_ste_file(a), jc_ste_file(b));
+}
+
+static int32_t ste_str_hash(int64_t s) { return s == 0 ? 0 : jc_str_hashCode(s); }
+
+int32_t jc_ste_hashCode(int64_t o) {
+  uint32_t h = 31u * (uint32_t)jc_str_hashCode(jc_ste_class(o)) + (uint32_t)jc_str_hashCode(jc_ste_method(o));
+  h = 31u * h + (uint32_t)ste_str_hash(jc_ste_classLoaderName(o));
+  h = 31u * h + (uint32_t)ste_str_hash(jc_ste_moduleName(o));
+  h = 31u * h + (uint32_t)ste_str_hash(jc_ste_moduleVersion(o));
+  h = 31u * h + (uint32_t)ste_str_hash(jc_ste_file(o));
+  h = 31u * h + (uint32_t)jc_ste_line(o);
+  return (int32_t)h;
 }
 
 void jc_frame_pop(void) {
@@ -704,6 +809,7 @@ void jc_init(void) {
   jc_ref_init();
   jc_platform_signals_init();
   jc_frames_register_current();
+  jc_thread_current();
   atexit(jc_runtime_cleanup_on_exit);
 }
 
@@ -739,11 +845,11 @@ void jc_shutdown(void) {
     jc_runtime_cleanup_on_exit();
     pthread_mutex_lock(&g_shutdown_lock);
     g_shutdown_state = 2;
-    pthread_cond_broadcast(&g_shutdown_cv);
+    jc_cond_broadcast(&g_shutdown_cv);
     pthread_mutex_unlock(&g_shutdown_lock);
   } else if (g_shutdown_state == 1) {
     if (!tls_in_shutdown_hook) {
-      while (g_shutdown_state != 2) pthread_cond_wait(&g_shutdown_cv, &g_shutdown_lock);
+      while (g_shutdown_state != 2) jc_cond_wait(&g_shutdown_cv, &g_shutdown_lock);
     }
     pthread_mutex_unlock(&g_shutdown_lock);
     fflush(stdout);
@@ -1079,6 +1185,19 @@ static int iface_is(jc_class *k, jc_class *iface) {
 static int builtin_implements(jc_class *k, jc_class *iface) {
   const char *c = k->name;
   const char *i = iface->name;
+  if (strncmp(c, "jdk/random/", 11) == 0) {
+    int lxm = strstr(c, "MixRandom") != NULL;
+    int jump = strstr(c, "Xoroshiro") != NULL || strstr(c, "Xoshiro") != NULL;
+    if (strcmp(i, "java/util/random/RandomGenerator") == 0 ||
+        strcmp(i, "java/util/random/RandomGenerator$StreamableGenerator") == 0) return 1;
+    if (strcmp(i, "java/util/random/RandomGenerator$SplittableGenerator") == 0) return lxm;
+    if (strcmp(i, "java/util/random/RandomGenerator$JumpableGenerator") == 0 ||
+        strcmp(i, "java/util/random/RandomGenerator$LeapableGenerator") == 0) return jump;
+    if (strcmp(i, "java/util/random/RandomGenerator$ArbitrarilyJumpableGenerator") == 0) return 0;
+  }
+  if (strcmp(c, "jc/RandomIntSupplier") == 0 && strcmp(i, "java/util/function/IntSupplier") == 0) return 1;
+  if (strcmp(c, "jc/RandomLongSupplier") == 0 && strcmp(i, "java/util/function/LongSupplier") == 0) return 1;
+  if (strcmp(c, "jc/RandomDoubleSupplier") == 0 && strcmp(i, "java/util/function/DoubleSupplier") == 0) return 1;
   if (strcmp(c, "jc/AttributedIterator") == 0) {
     return strcmp(i, "java/text/AttributedCharacterIterator") == 0 ||
            strcmp(i, "java/text/CharacterIterator") == 0 ||
@@ -1885,6 +2004,57 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
 
   if (!k || !iface) return NULL;
   const char *in = iface->name;
+  if (strcmp(k->name, "jc/RandomIntSupplier") == 0 &&
+      strcmp(in, "java/util/function/IntSupplier") == 0 && strcmp(name, "getAsInt") == 0)
+    return (void *)jc_rg_supplier_int;
+  if (strcmp(k->name, "jc/RandomLongSupplier") == 0 &&
+      strcmp(in, "java/util/function/LongSupplier") == 0 && strcmp(name, "getAsLong") == 0)
+    return (void *)jc_rg_supplier_long;
+  if (strcmp(k->name, "jc/RandomDoubleSupplier") == 0 &&
+      strcmp(in, "java/util/function/DoubleSupplier") == 0 && strcmp(name, "getAsDouble") == 0)
+    return (void *)jc_rg_supplier_double;
+  if (strncmp(k->name, "jdk/random/", 11) == 0 &&
+      strncmp(in, "java/util/random/RandomGenerator", 32) == 0) {
+    if (!strcmp(name, "nextLong") && !strcmp(desc, "()J")) return (void *)jc_rg_nextLong;
+    if (!strcmp(name, "nextInt") && !strcmp(desc, "()I")) return (void *)jc_rg_nextInt;
+    if (!strcmp(name, "nextBoolean") && !strcmp(desc, "()Z")) return (void *)jc_rg_nextBoolean;
+    if (!strcmp(name, "nextDouble") && !strcmp(desc, "()D")) return (void *)jc_rg_nextDouble;
+    if (!strcmp(name, "nextFloat") && !strcmp(desc, "()F")) return (void *)jc_rg_nextFloat;
+    if (!strcmp(name, "nextGaussian") && !strcmp(desc, "()D")) return (void *)jc_rg_nextGaussian;
+    if (!strcmp(name, "nextGaussian") && !strcmp(desc, "(DD)D")) return (void *)jc_rg_nextGaussian_scale;
+    if (!strcmp(name, "nextExponential") && !strcmp(desc, "()D")) return (void *)jc_rg_nextExponential;
+    if (!strcmp(name, "nextInt") && !strcmp(desc, "(I)I")) return (void *)jc_rg_nextInt_bound;
+    if (!strcmp(name, "nextInt") && !strcmp(desc, "(II)I")) return (void *)jc_rg_nextInt_range;
+    if (!strcmp(name, "nextLong") && !strcmp(desc, "(J)J")) return (void *)jc_rg_nextLong_bound;
+    if (!strcmp(name, "nextLong") && !strcmp(desc, "(JJ)J")) return (void *)jc_rg_nextLong_range;
+    if (!strcmp(name, "nextDouble") && !strcmp(desc, "(D)D")) return (void *)jc_rg_nextDouble_bound;
+    if (!strcmp(name, "nextDouble") && !strcmp(desc, "(DD)D")) return (void *)jc_rg_nextDouble_range;
+    if (!strcmp(name, "nextFloat") && !strcmp(desc, "(F)F")) return (void *)jc_rg_nextFloat_bound;
+    if (!strcmp(name, "nextFloat") && !strcmp(desc, "(FF)F")) return (void *)jc_rg_nextFloat_range;
+    if (!strcmp(name, "nextBytes") && !strcmp(desc, "([B)V")) return (void *)jc_rg_nextBytes;
+    if (!strcmp(name, "isDeprecated") && !strcmp(desc, "()Z")) return (void *)jc_rg_is_deprecated;
+    if (!strcmp(name, "ints") && !strcmp(desc, "()Ljava/util/stream/IntStream;")) return (void *)jc_rg_ints0;
+    if (!strcmp(name, "ints") && !strcmp(desc, "(II)Ljava/util/stream/IntStream;")) return (void *)jc_rg_ints_range;
+    if (!strcmp(name, "ints") && !strcmp(desc, "(J)Ljava/util/stream/IntStream;")) return (void *)jc_rg_ints_size;
+    if (!strcmp(name, "ints") && !strcmp(desc, "(JII)Ljava/util/stream/IntStream;")) return (void *)jc_rg_ints_size_range;
+    if (!strcmp(name, "longs") && !strcmp(desc, "()Ljava/util/stream/LongStream;")) return (void *)jc_rg_longs0;
+    if (!strcmp(name, "longs") && !strcmp(desc, "(JJ)Ljava/util/stream/LongStream;")) return (void *)jc_rg_longs_range;
+    if (!strcmp(name, "longs") && !strcmp(desc, "(J)Ljava/util/stream/LongStream;")) return (void *)jc_rg_longs_size;
+    if (!strcmp(name, "longs") && !strcmp(desc, "(JJJ)Ljava/util/stream/LongStream;")) return (void *)jc_rg_longs_size_range;
+    if (!strcmp(name, "doubles") && !strcmp(desc, "()Ljava/util/stream/DoubleStream;")) return (void *)jc_rg_doubles0;
+    if (!strcmp(name, "doubles") && !strcmp(desc, "(DD)Ljava/util/stream/DoubleStream;")) return (void *)jc_rg_doubles_range;
+    if (!strcmp(name, "doubles") && !strcmp(desc, "(J)Ljava/util/stream/DoubleStream;")) return (void *)jc_rg_doubles_size;
+    if (!strcmp(name, "doubles") && !strcmp(desc, "(JDD)Ljava/util/stream/DoubleStream;")) return (void *)jc_rg_doubles_size_range;
+    if (!strcmp(name, "split") && !strcmp(desc, "()Ljava/util/random/RandomGenerator$SplittableGenerator;")) return (void *)jc_rg_split;
+    if (!strcmp(name, "split") && !strcmp(desc, "(Ljava/util/random/RandomGenerator$SplittableGenerator;)Ljava/util/random/RandomGenerator$SplittableGenerator;")) return (void *)jc_rg_split_source;
+    if (!strcmp(name, "split") && !strcmp(desc, "(Ljava/util/random/RandomGenerator$SplittableGenerator;J)Ljava/util/random/RandomGenerator$SplittableGenerator;")) return (void *)jc_rg_split_brine;
+    if (!strcmp(name, "copy") && !strcmp(desc, "()Ljava/util/random/RandomGenerator$JumpableGenerator;")) return (void *)jc_rg_copy;
+    if (!strcmp(name, "copy") && !strcmp(desc, "()Ljava/util/random/RandomGenerator$LeapableGenerator;")) return (void *)jc_rg_copy;
+    if (!strcmp(name, "jump") && !strcmp(desc, "()V")) return (void *)jc_rg_jump;
+    if (!strcmp(name, "leap") && !strcmp(desc, "()V")) return (void *)jc_rg_leap;
+    if (!strcmp(name, "jumpDistance") && !strcmp(desc, "()D")) return (void *)jc_rg_jumpDistance;
+    if (!strcmp(name, "leapDistance") && !strcmp(desc, "()D")) return (void *)jc_rg_leapDistance;
+  }
   if (strcmp(in, "java/io/ObjectInputFilter$FilterInfo") == 0 &&
       strcmp(k->name, "jc/SerFilterInfo") == 0) {
     if (strcmp(name, "serialClass") == 0) return (void *)jc_ser_filter_info_serialClass;
@@ -2936,12 +3106,12 @@ static int32_t charpipe_read1(jc_charpipe *p) {
       pthread_mutex_unlock(&p->mu);
       return -1;
     }
-    pthread_cond_wait(&p->not_empty, &p->mu);
+    jc_cond_wait(&p->not_empty, &p->mu);
   }
   uint16_t ch = p->buf[p->head];
   p->head = (p->head + 1) % p->cap;
   p->count--;
-  pthread_cond_signal(&p->not_full);
+  jc_cond_signal(&p->not_full);
   pthread_mutex_unlock(&p->mu);
   return ch;
 }
@@ -2964,7 +3134,7 @@ static int32_t charpipe_read_arr(jc_charpipe *p, uint16_t *dst, int32_t len) {
       pthread_mutex_unlock(&p->mu);
       return -1;
     }
-    pthread_cond_wait(&p->not_empty, &p->mu);
+    jc_cond_wait(&p->not_empty, &p->mu);
   }
   int32_t n = 0;
   while (n < len && p->count > 0) {
@@ -2972,7 +3142,7 @@ static int32_t charpipe_read_arr(jc_charpipe *p, uint16_t *dst, int32_t len) {
     p->head = (p->head + 1) % p->cap;
     p->count--;
   }
-  pthread_cond_broadcast(&p->not_full);
+  jc_cond_broadcast(&p->not_full);
   pthread_mutex_unlock(&p->mu);
   return n;
 }
@@ -2989,7 +3159,7 @@ static void charpipe_write(jc_charpipe *p, const uint16_t *data, int32_t len) {
     if (p->writer_closed || p->reader_closed) charpipe_fail(p, "Pipe closed");
     while (p->count == p->cap) {
       if (p->writer_closed || p->reader_closed) charpipe_fail(p, "Pipe closed");
-      pthread_cond_wait(&p->not_full, &p->mu);
+      jc_cond_wait(&p->not_full, &p->mu);
     }
     int32_t tail = (p->head + p->count) % p->cap;
     while (done < len && p->count < p->cap) {
@@ -2997,7 +3167,7 @@ static void charpipe_write(jc_charpipe *p, const uint16_t *data, int32_t len) {
       tail = (tail + 1) % p->cap;
       p->count++;
     }
-    pthread_cond_broadcast(&p->not_empty);
+    jc_cond_broadcast(&p->not_empty);
   }
   pthread_mutex_unlock(&p->mu);
 }
@@ -3013,8 +3183,8 @@ static void charpipe_close_writer(jc_charpipe *p) {
   if (p == NULL) return;
   pthread_mutex_lock(&p->mu);
   p->writer_closed = 1;
-  pthread_cond_broadcast(&p->not_empty);
-  pthread_cond_broadcast(&p->not_full);
+  jc_cond_broadcast(&p->not_empty);
+  jc_cond_broadcast(&p->not_full);
   pthread_mutex_unlock(&p->mu);
 }
 
@@ -3024,8 +3194,8 @@ static void charpipe_close_reader(jc_charpipe *p) {
   p->reader_closed = 1;
   p->head = 0;
   p->count = 0;
-  pthread_cond_broadcast(&p->not_empty);
-  pthread_cond_broadcast(&p->not_full);
+  jc_cond_broadcast(&p->not_empty);
+  jc_cond_broadcast(&p->not_full);
   pthread_mutex_unlock(&p->mu);
 }
 
@@ -3590,7 +3760,7 @@ static void writer_flush_obj(int64_t o) {
     jc_charpipe *p = (jc_charpipe *)w->pipe;
     if (p->reader_closed || w->closed) throw_io2("Pipe closed");
     pthread_mutex_lock(&p->mu);
-    pthread_cond_broadcast(&p->not_empty);
+    jc_cond_broadcast(&p->not_empty);
     pthread_mutex_unlock(&p->mu);
   }
 }
@@ -3982,6 +4152,7 @@ static int64_t w_entry_getKey(int64_t o) { return entry_of(o)->key; }
 static int64_t w_entry_getValue(int64_t o) { return entry_of(o)->value; }
 static int64_t w_entry_setValue(int64_t o, int64_t v) {
   JcEntry *e = entry_of(o);
+  if (e->map == -1) unmod_throw();
   int64_t old = e->value;
   if (e->map != 0) {
     jc_class *mk = jc_class_of(e->map);
@@ -5280,6 +5451,7 @@ int32_t jc_obj_hashCode(int64_t o) {
     return jc_jdi_mirror_hashCode(o);
 #endif
   if (obj->klass && obj->klass->name) {
+    if (strcmp(obj->klass->name, "java/lang/StackTraceElement") == 0) return jc_ste_hashCode(o);
     if (strncmp(obj->klass->name, "jc/", 3) == 0 && strstr(obj->klass->name, "TypeImpl") != NULL)
       return jc_type_hashCode(o);
     if (strcmp(obj->klass->name, "java/math/BigInteger") == 0) return jc_bigint_hashCode(o);
@@ -5343,6 +5515,7 @@ int32_t jc_obj_equals(int64_t a, int64_t b) {
     return jc_jdi_mirror_equals(a, b);
 #endif
   if (x->klass && y->klass && x->klass->name && y->klass->name) {
+    if (strcmp(x->klass->name, "java/lang/StackTraceElement") == 0) return jc_ste_equals(a, b);
     if ((strncmp(x->klass->name, "jc/", 3) == 0 && strstr(x->klass->name, "TypeImpl") != NULL) ||
         (strncmp(y->klass->name, "jc/", 3) == 0 && strstr(y->klass->name, "TypeImpl") != NULL)) {
       return jc_type_equals(a, b);
@@ -5587,6 +5760,7 @@ int64_t jc_obj_toString(int64_t o) {
 #endif
   if (rk != NULL && rk->name != NULL) {
     const char *rn = rk->name;
+    if (strcmp(rn, "java/lang/StackTraceElement") == 0) return jc_ste_toString(o);
     if (strcmp(rn, "jdk/dynalink/NamedOperation") == 0) return jc_dynalink_named_toString(o);
     if (strcmp(rn, "jdk/dynalink/NamespaceOperation") == 0) return jc_dynalink_nsop_toString(o);
     if (strcmp(rn, "jdk/dynalink/CallSiteDescriptor") == 0) return jc_dynalink_csd_toString(o);
@@ -6285,6 +6459,7 @@ static int32_t key_equals(int64_t a, int64_t b) {
   if (x->klass == g_string && y->klass == g_string) return jc_str_equals(a, b);
   if (is_boxed(x->klass) && x->klass == y->klass) return jc_box_equals(a, b);
   if (x->klass && y->klass && x->klass->name && y->klass->name) {
+    if (strcmp(x->klass->name, "java/lang/StackTraceElement") == 0) return jc_ste_equals(a, b);
     if ((strncmp(x->klass->name, "jc/", 3) == 0 && strstr(x->klass->name, "TypeImpl") != NULL) ||
         (strncmp(y->klass->name, "jc/", 3) == 0 && strstr(y->klass->name, "TypeImpl") != NULL)) {
       return jc_type_equals(a, b);
@@ -7550,7 +7725,7 @@ void jc_ensure_class(jc_class *k) {
         pthread_mutex_unlock(&rec->mu);
         return;
       }
-      pthread_cond_wait(&rec->cv, &rec->mu);
+      jc_cond_wait(&rec->cv, &rec->mu);
       continue;
     }
     rec->state = JC_INIT_RUNNING;
@@ -7568,7 +7743,7 @@ void jc_ensure_class(jc_class *k) {
       jc_method_leave(prev_loader);
       pthread_mutex_lock(&rec->mu);
       rec->state = JC_INIT_DONE;
-      pthread_cond_broadcast(&rec->cv);
+      jc_cond_broadcast(&rec->cv);
       pthread_mutex_unlock(&rec->mu);
       return;
     }
@@ -7580,7 +7755,7 @@ void jc_ensure_class(jc_class *k) {
     pthread_mutex_lock(&rec->mu);
     rec->state = JC_INIT_FAILED;
     rec->error = wrapped;
-    pthread_cond_broadcast(&rec->cv);
+    jc_cond_broadcast(&rec->cv);
     pthread_mutex_unlock(&rec->mu);
     jc_throw(wrapped);
     return;
@@ -8713,6 +8888,157 @@ int64_t jc_collections_synchronized_sorted_map(int64_t m) {
 }
 int64_t jc_collections_synchronized_navigable_map(int64_t m) {
   return wrapper_new("java/util/Collections$SynchronizedNavigableMap", m);
+}
+
+/* ------------------------- Java 9+ immutable collection factories */
+
+static int64_t immutable_new_list(void) {
+  jc_object *o = (jc_object *)jc_alloc(g_list_class);
+  jc_list_init((int64_t)(intptr_t)o);
+  return (int64_t)(intptr_t)o;
+}
+
+static int64_t immutable_new_set(void) {
+  jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/util/HashSet"));
+  jc_hashset_init((int64_t)(intptr_t)o);
+  return (int64_t)(intptr_t)o;
+}
+
+static int64_t immutable_new_map(void) {
+  jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/util/HashMap"));
+  jc_map_init((int64_t)(intptr_t)o);
+  return (int64_t)(intptr_t)o;
+}
+
+static void immutable_require_nonnull(int64_t v) {
+  if (v == 0) jc_throw_class(jc_class_for_name("java/lang/NullPointerException"), "null element");
+}
+
+static int64_t immutable_list_from_values(const int64_t *vals, int32_t n) {
+  int64_t l = immutable_new_list();
+  for (int32_t i = 0; i < n; i++) {
+    immutable_require_nonnull(vals[i]);
+    jc_list_add(l, vals[i]);
+  }
+  return jc_collections_unmodifiable_list(l);
+}
+
+static int64_t immutable_set_from_values(const int64_t *vals, int32_t n, int32_t reject_dup) {
+  int64_t s = immutable_new_set();
+  for (int32_t i = 0; i < n; i++) {
+    immutable_require_nonnull(vals[i]);
+    if (reject_dup && jc_set_contains(s, vals[i])) {
+      jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "duplicate element");
+    }
+    jc_set_add(s, vals[i]);
+  }
+  return jc_collections_unmodifiable_set(s);
+}
+
+static int64_t immutable_map_from_pairs(const int64_t *pairs, int32_t npairs, int32_t reject_dup) {
+  int64_t m = immutable_new_map();
+  for (int32_t i = 0; i < npairs; i++) {
+    int64_t k = pairs[i * 2], v = pairs[i * 2 + 1];
+    immutable_require_nonnull(k);
+    immutable_require_nonnull(v);
+    if (reject_dup && jc_map_contains(m, k)) {
+      jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "duplicate key");
+    }
+    jc_map_put(m, k, v);
+  }
+  return jc_collections_unmodifiable_map(m);
+}
+
+int64_t jc_list_of(int64_t a0, int64_t a1, int64_t a2, int64_t a3, int64_t a4,
+                   int64_t a5, int64_t a6, int64_t a7, int64_t a8, int64_t a9, int32_t n) {
+  int64_t vals[10] = {a0, a1, a2, a3, a4, a5, a6, a7, a8, a9};
+  if (n < 0) n = 0;
+  if (n > 10) n = 10;
+  return immutable_list_from_values(vals, n);
+}
+
+int64_t jc_list_of_array(int64_t arr) {
+  if (arr == 0) jc_throw_null();
+  jc_array *a = (jc_array *)(intptr_t)arr;
+  int64_t *elems = (int64_t *)a->data;
+  return immutable_list_from_values(elems, a->length);
+}
+
+int64_t jc_list_copy_of(int64_t coll) {
+  if (coll == 0) jc_throw_null();
+  jc_list *src = (jc_list *)(intptr_t)coll_to_list(coll);
+  return immutable_list_from_values(src->elems, src->size);
+}
+
+int64_t jc_set_of(int64_t a0, int64_t a1, int64_t a2, int64_t a3, int64_t a4,
+                  int64_t a5, int64_t a6, int64_t a7, int64_t a8, int64_t a9, int32_t n) {
+  int64_t vals[10] = {a0, a1, a2, a3, a4, a5, a6, a7, a8, a9};
+  if (n < 0) n = 0;
+  if (n > 10) n = 10;
+  return immutable_set_from_values(vals, n, 1);
+}
+
+int64_t jc_set_of_array(int64_t arr) {
+  if (arr == 0) jc_throw_null();
+  jc_array *a = (jc_array *)(intptr_t)arr;
+  int64_t *elems = (int64_t *)a->data;
+  return immutable_set_from_values(elems, a->length, 1);
+}
+
+int64_t jc_set_copy_of(int64_t coll) {
+  if (coll == 0) jc_throw_null();
+  jc_list *src = (jc_list *)(intptr_t)coll_to_list(coll);
+  return immutable_set_from_values(src->elems, src->size, 0);
+}
+
+int64_t jc_map_of(int64_t k0, int64_t v0, int64_t k1, int64_t v1, int64_t k2, int64_t v2,
+                  int64_t k3, int64_t v3, int64_t k4, int64_t v4, int64_t k5, int64_t v5,
+                  int64_t k6, int64_t v6, int64_t k7, int64_t v7, int64_t k8, int64_t v8,
+                  int64_t k9, int64_t v9, int32_t npairs) {
+  int64_t pairs[20] = {k0, v0, k1, v1, k2, v2, k3, v3, k4, v4,
+                       k5, v5, k6, v6, k7, v7, k8, v8, k9, v9};
+  if (npairs < 0) npairs = 0;
+  if (npairs > 10) npairs = 10;
+  return immutable_map_from_pairs(pairs, npairs, 1);
+}
+
+int64_t jc_map_of_entries(int64_t arr) {
+  if (arr == 0) jc_throw_null();
+  jc_array *a = (jc_array *)(intptr_t)arr;
+  int64_t *elems = (int64_t *)a->data;
+  int64_t m = immutable_new_map();
+  for (int32_t i = 0; i < a->length; i++) {
+    if (elems[i] == 0) jc_throw_null();
+    JcEntry *e = entry_of(elems[i]);
+    immutable_require_nonnull(e->key);
+    immutable_require_nonnull(e->value);
+    if (jc_map_contains(m, e->key)) {
+      jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "duplicate key");
+    }
+    jc_map_put(m, e->key, e->value);
+  }
+  return jc_collections_unmodifiable_map(m);
+}
+
+int64_t jc_map_entry_fixed(int64_t k, int64_t v) {
+  immutable_require_nonnull(k);
+  immutable_require_nonnull(v);
+  return jc_map_entry_new(-1, k, v);
+}
+
+int64_t jc_map_copy_of(int64_t src) {
+  if (src == 0) jc_throw_null();
+  int64_t keys = jc_map_keySet(src);
+  int64_t it = jc_set_iterator(keys);
+  int64_t m = immutable_new_map();
+  while (jc_iter_hasNext(it)) {
+    int64_t k = jc_iter_next(it);
+    int64_t v = jc_map_get(src, k);
+    immutable_require_nonnull(k);
+    immutable_require_nonnull(v);
+    jc_map_put(m, k, v);
+  }
+  return jc_collections_unmodifiable_map(m);
 }
 
 /* ------------------------------------------------------------- W4 Optional */

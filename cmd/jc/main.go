@@ -95,7 +95,7 @@ usage:
   jc bundle [flags] <app.jar>
   jc runtime [flags] [triple]
   jc jcmd [-l] <pid> [command [arguments]]
-  jc jmap [-histo[:live]|-heap] <pid>
+  jc jmap [-histo[:live]|-heap|-clstats|-dump:[live,]format=b,file=<file>] <pid>
   jc jstack [-l] <pid>
   jc jstat [-class|-gc|-gcutil|-compiler] <pid>
   jc jps [-l]

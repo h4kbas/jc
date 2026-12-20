@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <setjmp.h>
+#include <pthread.h>
 
 #include "jc_platform.h"
 #include "jc_abi.h"
@@ -410,6 +411,7 @@ typedef struct jc_jni_class {
   int32_t fcount;
   int32_t _pad2;
 } jc_jni_class;
+const jc_jni_field *jc_jni_fields_for(jc_class *cls, int32_t *count);
 
 typedef struct jc_object {
   jc_class *klass;
@@ -1120,6 +1122,21 @@ int64_t jc_collections_empty_list(void);
 int64_t jc_collections_singleton_list(int64_t v);
 int64_t jc_collections_empty_map(void);
 int64_t jc_collections_empty_set(void);
+int64_t jc_list_of(int64_t a0, int64_t a1, int64_t a2, int64_t a3, int64_t a4,
+                   int64_t a5, int64_t a6, int64_t a7, int64_t a8, int64_t a9, int32_t n);
+int64_t jc_list_of_array(int64_t arr);
+int64_t jc_list_copy_of(int64_t coll);
+int64_t jc_set_of(int64_t a0, int64_t a1, int64_t a2, int64_t a3, int64_t a4,
+                  int64_t a5, int64_t a6, int64_t a7, int64_t a8, int64_t a9, int32_t n);
+int64_t jc_set_of_array(int64_t arr);
+int64_t jc_set_copy_of(int64_t coll);
+int64_t jc_map_of(int64_t k0, int64_t v0, int64_t k1, int64_t v1, int64_t k2, int64_t v2,
+                  int64_t k3, int64_t v3, int64_t k4, int64_t v4, int64_t k5, int64_t v5,
+                  int64_t k6, int64_t v6, int64_t k7, int64_t v7, int64_t k8, int64_t v8,
+                  int64_t k9, int64_t v9, int32_t npairs);
+int64_t jc_map_of_entries(int64_t arr);
+int64_t jc_map_entry_fixed(int64_t k, int64_t v);
+int64_t jc_map_copy_of(int64_t m);
 int64_t jc_string_split_limit(int64_t s, int64_t regex, int32_t limit);
 int64_t jc_collections_unmodifiable_list(int64_t l);
 int64_t jc_collections_unmodifiable_map(int64_t m);
@@ -1587,10 +1604,19 @@ void jc_enable_traces(void);
 int64_t jc_throwable_getStackTrace(int64_t o);
 void jc_throwable_addSuppressed(int64_t o, int64_t other);
 int64_t jc_throwable_getSuppressed(int64_t o);
+void jc_ste_init(int64_t o, int64_t cls, int64_t method, int64_t file, int32_t line);
+void jc_ste_init7(int64_t o, int64_t classLoader, int64_t module, int64_t version,
+                  int64_t cls, int64_t method, int64_t file, int32_t line);
 int64_t jc_ste_class(int64_t o);
 int64_t jc_ste_method(int64_t o);
 int64_t jc_ste_file(int64_t o);
 int32_t jc_ste_line(int64_t o);
+int64_t jc_ste_classLoaderName(int64_t o);
+int64_t jc_ste_moduleName(int64_t o);
+int64_t jc_ste_moduleVersion(int64_t o);
+int32_t jc_ste_isNativeMethod(int64_t o);
+int32_t jc_ste_equals(int64_t a, int64_t b);
+int32_t jc_ste_hashCode(int64_t o);
 int64_t jc_ste_toString(int64_t o);
 void jc_frame_pop(void);
 void jc_set_pc(int32_t pc);
@@ -1621,6 +1647,40 @@ typedef struct jc_run_entry {
 } jc_run_entry;
 
 void jc_register_run_entries(jc_run_entry *entries, int32_t count);
+int jc_cond_wait(pthread_cond_t *cv, pthread_mutex_t *mu);
+int jc_cond_timedwait(pthread_cond_t *cv, pthread_mutex_t *mu, const struct timespec *ts);
+void jc_cond_broadcast(pthread_cond_t *cv);
+void jc_cond_signal(pthread_cond_t *cv);
+int32_t jc_vthread_start(int64_t target);
+int32_t jc_vthread_active(void);
+void jc_vthread_yield(void);
+void jc_vthread_park_ms(int64_t ms);
+int64_t jc_thread_current_get_raw(void);
+void jc_thread_current_set_raw(int64_t o);
+uintptr_t jc_thread_current_token(void);
+void *jc_thread_scoped_snapshot(void);
+void jc_thread_scoped_restore(void *snap);
+void jc_thread_scoped_set_for(int64_t thread_obj, void *snap);
+jc_frame *jc_frames_get_current(void);
+void jc_frames_set_current(jc_frame *f);
+uintptr_t jc_stack_limit_get(void);
+void jc_stack_limit_set(uintptr_t v);
+/* java.lang.ScopedValue (Java 21 preview) */
+int64_t jc_sv_newInstance(void);
+int64_t jc_sv_get(int64_t key);
+int32_t jc_sv_isBound(int64_t key);
+int64_t jc_sv_orElse(int64_t key, int64_t other);
+int64_t jc_sv_orElseThrow(int64_t key, int64_t supplier);
+int32_t jc_sv_hashCode(int64_t key);
+int64_t jc_sv_where(int64_t key, int64_t value);
+int64_t jc_sv_callWhere(int64_t key, int64_t value, int64_t callable);
+int64_t jc_sv_getWhere(int64_t key, int64_t value, int64_t supplier);
+void jc_sv_runWhere(int64_t key, int64_t value, int64_t runnable);
+int64_t jc_sv_carrier_where(int64_t carrier, int64_t key, int64_t value);
+int64_t jc_sv_carrier_get(int64_t carrier, int64_t key);
+int64_t jc_sv_carrier_call(int64_t carrier, int64_t callable);
+int64_t jc_sv_carrier_getSupplier(int64_t carrier, int64_t supplier);
+void jc_sv_carrier_run(int64_t carrier, int64_t runnable);
 void jc_monitor_enter(int64_t o);
 int32_t jc_monitor_tryenter(int64_t o);
 int32_t jc_monitor_owned_by_current(int64_t o);
@@ -1701,8 +1761,11 @@ typedef struct jc_thread_snapshot {
   int32_t daemon;
   int32_t priority;
   int32_t _pad;
+  int64_t object;
+  int64_t waiting_on;
 } jc_thread_snapshot;
 int32_t jc_thread_snapshot_all(jc_thread_snapshot *out, int32_t max);
+int32_t jc_thread_owned_monitors(uintptr_t tid, int64_t *out, int32_t max);
 int32_t jc_mgmt_thread_count(void);
 int32_t jc_mgmt_daemon_thread_count(void);
 int64_t jc_mgmt_total_started_threads(void);
@@ -1715,6 +1778,8 @@ int64_t jc_mgmt_thread_state(int32_t ordinal);
 int64_t jc_mgmt_current_thread_cpu_ns(void);
 void jc_mgmt_on_gc(void);
 int64_t jc_current_stack_trace(void);
+int64_t jc_frames_stack_trace_for(uintptr_t tid);
+int64_t jc_mgmt_thread_stack_trace(int64_t id);
 
 /* platform ABI helpers and GC/collector safepoints */
 void jc_safepoint_init(void);
@@ -2816,6 +2881,71 @@ int32_t jc_random_nextBoolean(int64_t o);
 int64_t jc_random_nextDouble(int64_t o);
 int64_t jc_random_nextFloat(int64_t o);
 int64_t jc_math_random(void);
+
+/* java.util.random / jdk.random providers */
+int64_t jc_rg_nextLong(int64_t o);
+int32_t jc_rg_nextInt(int64_t o);
+int32_t jc_rg_nextBoolean(int64_t o);
+int64_t jc_rg_nextDouble(int64_t o);
+int64_t jc_rg_nextFloat(int64_t o);
+int64_t jc_rg_nextGaussian(int64_t o);
+int64_t jc_rg_nextExponential(int64_t o);
+int64_t jc_rg_nextGaussian_scale(int64_t o, int64_t meanBits, int64_t sdBits);
+int32_t jc_rg_is_deprecated(int64_t o);
+int32_t jc_rg_nextInt_bound(int64_t o, int32_t bound);
+int32_t jc_rg_nextInt_range(int64_t o, int32_t origin, int32_t bound);
+int64_t jc_rg_nextLong_bound(int64_t o, int64_t bound);
+int64_t jc_rg_nextLong_range(int64_t o, int64_t origin, int64_t bound);
+int64_t jc_rg_nextDouble_bound(int64_t o, int64_t boundBits);
+int64_t jc_rg_nextDouble_range(int64_t o, int64_t originBits, int64_t boundBits);
+int64_t jc_rg_nextFloat_bound(int64_t o, int64_t boundBits);
+int64_t jc_rg_nextFloat_range(int64_t o, int64_t originBits, int64_t boundBits);
+void jc_rg_nextBytes(int64_t o, int64_t arr);
+int64_t jc_rg_split(int64_t o);
+int64_t jc_rg_split_source(int64_t o, int64_t source);
+int64_t jc_rg_split_brine(int64_t o, int64_t source, int64_t brine);
+int64_t jc_rg_copy(int64_t o);
+void jc_rg_jump(int64_t o);
+void jc_rg_leap(int64_t o);
+int64_t jc_rg_jumpDistance(int64_t o);
+int64_t jc_rg_leapDistance(int64_t o);
+int32_t jc_rg_supplier_int(int64_t o);
+int64_t jc_rg_supplier_long(int64_t o);
+int64_t jc_rg_supplier_double(int64_t o);
+int64_t jc_rg_ints0(int64_t o);
+int64_t jc_rg_ints_range(int64_t o, int32_t origin, int32_t bound);
+int64_t jc_rg_ints_size(int64_t o, int64_t size);
+int64_t jc_rg_ints_size_range(int64_t o, int64_t size, int32_t origin, int32_t bound);
+int64_t jc_rg_longs0(int64_t o);
+int64_t jc_rg_longs_range(int64_t o, int64_t origin, int64_t bound);
+int64_t jc_rg_longs_size(int64_t o, int64_t size);
+int64_t jc_rg_longs_size_range(int64_t o, int64_t size, int64_t origin, int64_t bound);
+int64_t jc_rg_doubles0(int64_t o);
+int64_t jc_rg_doubles_range(int64_t o, int64_t originBits, int64_t boundBits);
+int64_t jc_rg_doubles_size(int64_t o, int64_t size);
+int64_t jc_rg_doubles_size_range(int64_t o, int64_t size, int64_t originBits, int64_t boundBits);
+int64_t jc_rg_default_generator(void);
+int64_t jc_rg_factory_of(int64_t name);
+int64_t jc_rg_factory_getDefault(void);
+int64_t jc_rg_factory_all(void);
+int64_t jc_rg_factory_name(int64_t o);
+int64_t jc_rg_factory_group(int64_t o);
+int32_t jc_rg_factory_stateBits(int64_t o);
+int32_t jc_rg_factory_equidistribution(int64_t o);
+int64_t jc_rg_factory_period(int64_t o);
+int32_t jc_rg_factory_isStatistical(int64_t o);
+int32_t jc_rg_factory_isStochastic(int64_t o);
+int32_t jc_rg_factory_isHardware(int64_t o);
+int32_t jc_rg_factory_isArbitrarilyJumpable(int64_t o);
+int32_t jc_rg_factory_isJumpable(int64_t o);
+int32_t jc_rg_factory_isLeapable(int64_t o);
+int32_t jc_rg_factory_isSplittable(int64_t o);
+int32_t jc_rg_factory_isStreamable(int64_t o);
+int32_t jc_rg_factory_isDeprecated(int64_t o);
+int64_t jc_rg_factory_create(int64_t o);
+int64_t jc_rg_factory_create_seed(int64_t o, int64_t seed);
+int64_t jc_rg_factory_create_bytes(int64_t o, int64_t arr);
+int64_t jc_rg_of_cat(int64_t name, int32_t cat);
 
 /* java.io data streams */
 void jc_baos_init(int64_t o);
@@ -6282,6 +6412,9 @@ int64_t jc_instrument_get_object_size(int64_t self, int64_t obj);
 void jc_frames_register_current(void);
 jc_frame *jc_frames_head_for(uintptr_t tid);
 char *jc_diag_thread_dump(void);
+char *jc_diag_thread_dump_opts(int32_t include_locks);
+int32_t jc_diag_heap_dump(const char *path, int32_t live, int64_t *bytes_out,
+                          char *err, size_t errcap);
 char *jc_diag_heap_histogram(void);
 char *jc_diag_heap_info(void);
 char *jc_diag_vm_stats(void);

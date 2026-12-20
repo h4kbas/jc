@@ -27,6 +27,7 @@ Per-module JDK coverage and the CI checklist live in
 | `testdata/corpus/ThreadSemantics.java` | 15 classes | Java 8 | exact stdout | daemon/priority, ids, groups, context loader, interrupt waking sleep/wait/join, uncaught handlers |
 | `testdata/corpus/VirtualThreads.java` | 3 classes | Java 21 | exact stdout | `Thread.ofVirtual`/`ofPlatform` builders and factories, `startVirtualThread`, `isVirtual`, thread-local/inheritable/childValue semantics, virtual-thread-per-task executors |
 | `testdata/corpus/StructuredConcurrency.java` | 3 classes | Java 21 preview | exact stdout | `StructuredTaskScope` preview API, `ShutdownOnFailure`/`ShutdownOnSuccess`, subtask state/get/exception/task, `joinUntil`, custom scopes/factories, nesting |
+| `testdata/corpus/ScopedValues.java` | 5 classes | Java 21 preview | exact stdout | `ScopedValue` binding/isBound/get/orElse/orElseThrow, `where`/`callWhere`/`getWhere`/`runWhere`, carrier chaining/reuse, exception-safe close/restore, structured-subtask inheritance |
 | `testdata/corpus/JmmLitmus.java` | 7 classes | Java 8 | exact stdout | volatile/final JMM litmus tests: message passing, store buffering, volatile long, final-field freeze |
 | `testdata/corpus/ShutdownHooks.java` | 1 class | Java 8 | exact stdout | `Runtime.add/removeShutdownHook`, duplicate/null rejection, default uncaught handler get/set, normal-exit hooks |
 | `testdata/corpus/ExitOrdering.java` | 1 class | Java 8 | exact stdout | `System.exit` status code, hooks before termination, no return |
@@ -240,7 +241,11 @@ Runtime classes:
   (daemon, empty default name, `setDaemon(false)` rejection), and
   `InheritableThreadLocal` inheritance including overridden `childValue`.
   Virtual threads preserve per-thread locals and object identity while
-  backed one-to-one by native threads
+  multiplexed onto a bounded carrier-thread pool with continuation stacks on
+  POSIX targets (pthread fallback elsewhere); `java.lang.ScopedValue`
+  supports `newInstance`, `get`, `isBound`, `orElse`, `orElseThrow`,
+  `where`, `callWhere`/`getWhere`/`runWhere`, chained `Carrier` bindings,
+  structured-subtask inheritance and exception-safe binding restoration
 - `java.util.concurrent.ThreadFactory` and `InheritableThreadLocal`
 - `java.lang.ThreadGroup`: constructors, `getName`, `getParent`,
   `activeCount`, `enumerate`, `isDaemon`/`setDaemon`, `destroy`,
@@ -1089,10 +1094,10 @@ Runtime classes:
   `javax.lang.model` element/type mirrors are lightweight stubs outside the
   host `javac` processing run, and `DocumentationTool` delegates through the
   javac wrapper rather than running javadoc
-- Virtual threads are backed one-to-one by native threads rather than
-  continuation-based carrier multiplexing; `ScopedValue` is not modeled.
-  Observable virtual-thread `Thread`/`ThreadLocal`/executor semantics and
-  default thread-group behavior follow Java 21
+- Virtual threads use continuation-based carrier multiplexing on glibc
+  Linux/macOS with per-thread continuation stacks; other platforms retain the
+  native-thread fallback. Observable virtual-thread `Thread`/`ThreadLocal`/
+  executor semantics and default thread-group behavior follow Java 21
 - `java.util.logging`: named resource bundles on `Logger` are loaded lazily
   through `ResourceBundle`; custom handler/formatter/filter classes named only
   in configuration must be on the compiled classpath; `FileHandler` rotation
@@ -1441,7 +1446,10 @@ agent entry points). Every native jc process runs a local attach listener on
 a per-process UNIX socket (under `$JC_ATTACH_DIR` or the platform temp dir).
 The same protocol backs `jc jcmd`, `jc jmap` (`-histo`, `-heap`), `jc jstack`,
 `jc jstat` (`-gc`, `-gcutil`, `-class`, `-compiler`) and `jc jps`, including
-`Thread.print` text dumps, `GC.class_histogram` heap histograms and
-`GC.heap_info` summaries. Java agents are loaded from their JAR manifest
+`Thread.print` text dumps, `GC.class_histogram` heap histograms,
+`GC.heap_info` summaries and `GC.heap_dump` HPROF (1.0.2) heap dumps. `jc jmap
+-dump[:live][,format=b],file=<file>` and `HotSpotDiagnosticMXBean.dumpHeap` use
+the same writer; HPROF files carry UTF8/LOAD_CLASS records, class dumps,
+instances, object and primitive arrays, roots and strings. Java agents are loaded from their JAR manifest
 `Agent-Class` via the runtime class loader; attach-time retransformation of
 AOT-compiled classes remains limited to runtime-defined classes.

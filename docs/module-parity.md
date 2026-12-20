@@ -18,7 +18,7 @@ Status legend:
 - **meta** — aggregator, tooling, agent or internal module with no public
   executable API; CI runs the module-presence app through `jc check`.
 
-Coverage: 69 modules — 18 native, 16 partial, 22 missing, 13 meta.
+Coverage: 69 modules — 19 native, 16 partial, 21 missing, 13 meta.
 
 | Module | Status | App | Tests | Notes |
 | --- | --- | --- | --- | --- |
@@ -83,7 +83,7 @@ Coverage: 69 modules — 18 native, 16 partial, 22 missing, 13 meta.
 | `jdk.naming.rmi` | [ ] missing | `testdata/modules/jdk.naming.rmi/Main.java` | TestModuleParity | RMI JNDI provider is not implemented natively. |
 | `jdk.net` | [ ] partial | `testdata/modules/jdk.net/Main.java` | TestModuleParity | Extended socket options are only partly mapped. |
 | `jdk.nio.mapmode` | [ ] partial | `testdata/modules/jdk.nio.mapmode/Main.java` | TestModuleParity, TestCorpus | ExtendedMapMode enum surface; native mmap uses standard MapMode. |
-| `jdk.random` | [ ] missing | `testdata/modules/jdk.random/Main.java` | TestModuleParity | JDK random generator provider algorithms are not implemented natively. |
+| `jdk.random` | [x] native | `testdata/modules/jdk.random/Main.java` | TestModuleParity, TestJdkRandom | All ten jdk.random LXM/Xoroshiro/Xoshiro providers, RandomGenerator/RandomGeneratorFactory discovery and metadata. |
 | `jdk.sctp` | [ ] missing | `testdata/modules/jdk.sctp/Main.java` | TestModuleParity | SCTP channels are not implemented natively. |
 | `jdk.security.auth` | [ ] partial | `testdata/modules/jdk.security.auth/Main.java` | TestModuleParity, TestCorpus | JAAS login modules and principals subset. |
 | `jdk.security.jgss` | [x] native | `testdata/modules/jdk.security.jgss/Main.java` | TestModuleParity, TestCorpus, TestGSSKerberosProviderSurface | GSSUtil JAAS bridge, Extended GSS interfaces, inquire types and authorization data entries. |
