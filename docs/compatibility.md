@@ -187,7 +187,9 @@ dynamic constants through `ConstantBootstraps` (`nullConstant`,
 `primitiveClass`, `enumConstant`, `getStaticFinal`, `explicitCast`, `invoke`).
 Class files with major versions 45–69 are accepted,
 including preview class files using minor version `0xFFFF` (`jc build
--enable-preview` passes `--enable-preview` to `javac`).
+-enable-preview` passes `--enable-preview` to `javac`). Extra javac options for
+`.java` inputs can be forwarded with repeatable `-javac-arg <arg>`;
+`-parameters` is shorthand for `-javac-arg -parameters`.
 
 Runtime classes:
 

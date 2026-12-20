@@ -43,7 +43,9 @@ make build
 
 Input can be a `.java` file (compiled with `javac --release 8` by default, or
 `-release <n>`), a `.class` file, a `.jar` (Main-Class from the manifest) or a
-directory of classes.
+directory of classes. Extra javac options for `.java` inputs can be passed with
+repeatable `-javac-arg <arg>`; `-parameters` is shorthand for
+`-javac-arg -parameters` to retain reflection parameter names.
 
 ### Check native compatibility
 

@@ -367,6 +367,8 @@ type options struct {
 	target      string
 	release     string
 	enablePrev  bool
+	parameters  bool
+	javacArgs   multiFlag
 	opt         string
 	runtimeLib  string
 	static      bool
@@ -433,6 +435,8 @@ func parseFlags(args []string) (*options, []string, error) {
 	fs.StringVar(&o.target, "target", "", "target triple")
 	fs.StringVar(&o.release, "release", "8", "javac release")
 	fs.BoolVar(&o.enablePrev, "enable-preview", false, "javac --enable-preview")
+	fs.BoolVar(&o.parameters, "parameters", false, "javac -parameters (keep parameter names for reflection)")
+	fs.Var(&o.javacArgs, "javac-arg", "extra javac argument for .java inputs (repeatable)")
 	fs.StringVar(&o.opt, "O", "2", "llc -O level")
 	fs.StringVar(&o.runtimeLib, "runtime-lib", "", "use this prebuilt libjc.a")
 	fs.BoolVar(&o.static, "static", false, "link a fully static executable (no-GC runtime)")
@@ -1245,6 +1249,10 @@ func compileJava(o *options, files []string) (string, error) {
 	if o.enablePrev {
 		args = append(args, "--enable-preview")
 	}
+	if o.parameters {
+		args = append(args, "-parameters")
+	}
+	args = append(args, o.javacArgs...)
 	if o.modulePath != "" {
 		args = append(args, "--module-path", o.modulePath)
 	}
