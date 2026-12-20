@@ -733,6 +733,7 @@ static int x11_available(void) {
 #endif /* X11 */
 
 #if defined(JC_GUI_BACKEND_COCOA)
+#include <pthread.h>
 
 /* ------------------------------------------------------------- Cocoa */
 typedef void *jc_id;
@@ -788,6 +789,59 @@ typedef struct jc_cwin {
   int pixw, pixh;
 } jc_cwin;
 static jc_cwin g_cwins[JC_GUI_MAX_WINDOWS + 1];
+
+/* AppKit only permits window/event work on the process main thread.  Worker
+ * threads (the AWT EDT, JavaFX timers, ...) enqueue mutations here; the main
+ * thread drains them from jc_gui_main_pump during Thread.sleep and from the
+ * JavaFX run loop. */
+typedef enum {
+  COC_TASK_CREATE, COC_TASK_TITLE, COC_TASK_MOVE, COC_TASK_RESIZE,
+  COC_TASK_SHOW, COC_TASK_PRESENT, COC_TASK_DESTROY
+} cocoa_task_kind;
+typedef struct cocoa_task {
+  cocoa_task_kind kind;
+  int id, x, y, w, h, flags;
+  char *title;
+  uint32_t *pix;
+  struct cocoa_task *next;
+} cocoa_task;
+static pthread_mutex_t g_cocoa_qmu = PTHREAD_MUTEX_INITIALIZER;
+static cocoa_task *g_cocoa_qhead, *g_cocoa_qtail;
+
+static int cocoa_is_main(void) { return pthread_main_np() != 0; }
+static void cocoa_exec_task(cocoa_task *t);
+static void cocoa_drain_tasks(void) {
+  for (;;) {
+    pthread_mutex_lock(&g_cocoa_qmu);
+    cocoa_task *t = g_cocoa_qhead;
+    if (t) {
+      g_cocoa_qhead = t->next;
+      if (!g_cocoa_qhead) g_cocoa_qtail = NULL;
+    }
+    pthread_mutex_unlock(&g_cocoa_qmu);
+    if (!t) break;
+    cocoa_exec_task(t);
+    free(t->title);
+    free(t->pix);
+    free(t);
+  }
+}
+static void cocoa_submit_task(cocoa_task *t) {
+  if (!t) return;
+  if (cocoa_is_main()) {
+    cocoa_drain_tasks();
+    cocoa_exec_task(t);
+    free(t->title);
+    free(t->pix);
+    free(t);
+  } else {
+    pthread_mutex_lock(&g_cocoa_qmu);
+    if (g_cocoa_qtail) g_cocoa_qtail->next = t;
+    else g_cocoa_qhead = t;
+    g_cocoa_qtail = t;
+    pthread_mutex_unlock(&g_cocoa_qmu);
+  }
+}
 
 static void *cocoa_sym(void *h, const char *name) { return jc_dl_symbol(h, name); }
 
@@ -1056,6 +1110,7 @@ static void cocoa_register_view_class(void) {
 
 static int cocoa_open(void) {
   if (g_cocoa_inited) return g_cocoa_ok;
+  if (!cocoa_is_main()) return 0;
   g_cocoa_inited = 1;
   if (gui_env_disabled()) return 0;
   g_objc = jc_dl_open("/usr/lib/libobjc.A.dylib");
@@ -1109,99 +1164,33 @@ static jc_id cocoa_nsstring(const char *s) {
   return coc_msg1_cstr(cls, "stringWithUTF8String:", s ? s : "");
 }
 
-static int cocoa_window_create_impl(const char *title, int x, int y, int w, int h,
-                                    int resizable, int undecorated) {
-  if (!cocoa_open()) return 0;
-  int id = 0;
-  for (int i = 1; i <= JC_GUI_MAX_WINDOWS; i++) if (!g_cwins[i].used) { id = i; break; }
-  if (!id) return 0;
-  jc_id wincls = coc_class("NSWindow");
-  if (!wincls) return 0;
-  unsigned long style = undecorated ? 0 : (1UL | 2UL | 4UL | (resizable ? 8UL : 0UL));
-  jc_cgrect rect = {{(double)x, (double)y}, {(double)w, (double)h}};
-  jc_id win = ((objc_msg_init_window_fn)p_objc_msg)(coc_msg0_id(wincls, "alloc"),
-      coc_sel("initWithContentRect:styleMask:backing:defer:"), rect, style, 2, 0);
-  if (!win) return 0;
-  jc_id ns_title = cocoa_nsstring(title ? title : "");
-  if (ns_title) coc_msg1_id(win, "setTitle:", ns_title);
-  coc_msg1_bool(win, "setReleasedWhenClosed:", 0);
-  jc_id view = NULL;
-  jc_cgrect view_rect = {{0, 0}, {(double)w, (double)h}};
-  if (g_nsview_class) view = ((jc_id (*)(jc_id, jc_sel, jc_cgrect))p_objc_msg)(
-      coc_msg0_id(g_nsview_class, "alloc"), coc_sel("initWithFrame:"), view_rect);
-  if (view) {
-    coc_msg1_id(win, "setContentView:", view);
-    coc_msg1_bool(view, "setWantsLayer:", 1);
-    coc_msg1_id(win, "makeFirstResponder:", view);
-  }
-  jc_id delegate = g_nswindow_class ? coc_msg0_id(coc_msg0_id(g_nswindow_class, "alloc"), "init") : NULL;
-  if (delegate) coc_msg1_id(win, "setDelegate:", delegate);
-  jc_cwin *cw = &g_cwins[id];
-  memset(cw, 0, sizeof *cw);
-  cw->used = 1; cw->window = win; cw->view = view; cw->delegate = delegate;
-  cw->x = x; cw->y = y; cw->w = w; cw->h = h;
-  return id;
+static void cocoa_provider_release(void *info, const void *data, size_t size) {
+  (void)data; (void)size; free(info);
 }
 
-static void cocoa_window_set_title_impl(int id, const char *title) {
-  if (!g_cocoa_ok || id <= 0 || id > JC_GUI_MAX_WINDOWS || !g_cwins[id].used) return;
-  jc_id ns_title = cocoa_nsstring(title ? title : "");
-  if (ns_title) coc_msg1_id(g_cwins[id].window, "setTitle:", ns_title);
-}
-
-static void cocoa_window_move_impl(int id, int x, int y) {
-  if (!g_cocoa_ok || id <= 0 || id > JC_GUI_MAX_WINDOWS || !g_cwins[id].used) return;
-  g_cwins[id].x = x; g_cwins[id].y = y;
-  jc_cgpoint pt = {(double)x, (double)((double)g_cocoa_h - y - g_cwins[id].h)};
-  ((void (*)(jc_id, jc_sel, jc_cgpoint))p_objc_msg)(g_cwins[id].window,
-      coc_sel("setFrameOrigin:"), pt);
-}
-
-static void cocoa_window_resize_impl(int id, int w, int h) {
-  if (!g_cocoa_ok || id <= 0 || id > JC_GUI_MAX_WINDOWS || !g_cwins[id].used) return;
-  if (w < 1) w = 1; if (h < 1) h = 1;
-  g_cwins[id].w = w; g_cwins[id].h = h;
-  jc_cgrect frame = {{0, 0}, {(double)w, (double)h}};
-  ((void (*)(jc_id, jc_sel, jc_cgsize))p_objc_msg)(g_cwins[id].window,
-      coc_sel("setContentSize:"), frame.size);
-}
-
-static void cocoa_window_show_impl(int id, int show) {
-  if (!g_cocoa_ok || id <= 0 || id > JC_GUI_MAX_WINDOWS || !g_cwins[id].used) return;
-  g_cwins[id].visible = show ? 1 : 0;
-  if (show) {
-    g_cocoa_focus = id;
-    ((void (*)(jc_id, jc_sel, jc_id))p_objc_msg)(g_cwins[id].window,
-        coc_sel("makeKeyAndOrderFront:"), g_cwins[id].view);
-    coc_msg1_bool(g_nsapp, "activateIgnoringOtherApps:", 1);
-  } else {
-    ((void (*)(jc_id, jc_sel, jc_id))p_objc_msg)(g_cwins[id].window,
-        coc_sel("orderOut:"), NULL);
-  }
-}
-
-static void cocoa_window_present_impl(int id, const uint32_t *argb, int w, int h) {
-  if (!g_cocoa_ok || !argb || w <= 0 || h <= 0) return;
-  if (id <= 0 || id > JC_GUI_MAX_WINDOWS || !g_cwins[id].used) return;
+static void cocoa_present_direct(int id, uint32_t *pixels, int w, int h) {
+  if (id <= 0 || id > JC_GUI_MAX_WINDOWS || !g_cwins[id].used) { free(pixels); return; }
+  if (!g_cocoa_ok || !pixels || w <= 0 || h <= 0) { free(pixels); return; }
+  typedef void *(*provider_fn)(void *, const void *, size_t, void (*)(void *, const void *, size_t));
+  typedef void *(*image_fn)(size_t, size_t, size_t, size_t, size_t, void *, uint32_t, void *, const void *, int, int);
   typedef void *(*cs_create_fn)(void);
-  typedef void *(*bitmap_ctx_fn)(void *, size_t, size_t, size_t, size_t, void *, uint32_t);
-  typedef void *(*ctx_image_fn)(void *);
-  typedef void (*ctx_release_fn)(void *);
-  static cs_create_fn cs_fn; static bitmap_ctx_fn bmp_fn; static ctx_image_fn img_fn;
-  static ctx_release_fn rel_ctx;
-  if (!cs_fn) {
-    cs_fn = (cs_create_fn)cocoa_sym(g_cg, "CGColorSpaceCreateDeviceRGB");
-    bmp_fn = (bitmap_ctx_fn)cocoa_sym(g_cg, "CGBitmapContextCreate");
-    img_fn = (ctx_image_fn)cocoa_sym(g_cg, "CGBitmapContextCreateImage");
-    rel_ctx = (ctx_release_fn)cocoa_sym(g_cg, "CGContextRelease");
+  typedef void (*cf_release_fn)(const void *);
+  static provider_fn provf; static image_fn imgf; static cs_create_fn csf; static cf_release_fn cfrel;
+  if (!provf) {
+    provf = (provider_fn)cocoa_sym(g_cg, "CGDataProviderCreateWithData");
+    imgf = (image_fn)cocoa_sym(g_cg, "CGImageCreate");
+    csf = (cs_create_fn)cocoa_sym(g_cg, "CGColorSpaceCreateDeviceRGB");
+    cfrel = (cf_release_fn)cocoa_sym(g_cf, "CFRelease");
   }
-  if (!cs_fn || !bmp_fn || !img_fn || !rel_ctx) return;
-  void *cs = cs_fn();
-  if (!cs) return;
-  void *ctx = bmp_fn((void *)argb, (size_t)w, (size_t)h, 8, (size_t)w * 4, cs, 8194u);
-  if (!ctx) return;
-  void *image = img_fn(ctx);
-  rel_ctx(ctx);
+  if (!provf || !imgf || !csf || !cfrel) { free(pixels); return; }
+  void *cs = csf();
+  if (!cs) { free(pixels); return; }
+  void *provider = provf(pixels, pixels, (size_t)w * (size_t)h * 4, cocoa_provider_release);
+  if (!provider) { cfrel(cs); free(pixels); return; }
+  void *image = imgf((size_t)w, (size_t)h, 8, 32, (size_t)w * 4, cs, 8194u,
+                     provider, NULL, 0, 0);
+  cfrel(provider);
+  cfrel(cs);
   if (!image) return;
   jc_cwin *cw = &g_cwins[id];
   if (cw->view) {
@@ -1211,20 +1200,169 @@ static void cocoa_window_present_impl(int id, const uint32_t *argb, int w, int h
       coc_msg0_void(layer, "setNeedsDisplay");
     }
     coc_msg1_bool(cw->view, "setNeedsDisplay:", 1);
+    coc_msg0_void(cw->view, "displayIfNeeded");
   }
   /* The layer retains its contents; release our reference after uploading. */
-  typedef void (*cf_release_fn)(const void *);
-  cf_release_fn cfrel = (cf_release_fn)cocoa_sym(g_cf, "CFRelease");
-  if (cfrel) cfrel(image);
+  cfrel(image);
 }
 
-static void cocoa_window_destroy_impl(int id) {
+static void cocoa_destroy_direct(int id) {
   if (id <= 0 || id > JC_GUI_MAX_WINDOWS || !g_cwins[id].used) return;
   if (g_cocoa_ok && g_cwins[id].window) {
     coc_msg1_id(g_cwins[id].window, "orderOut:", NULL);
     coc_msg0_void(g_cwins[id].window, "close");
   }
   g_cwins[id].used = 0;
+}
+
+static void cocoa_exec_task(cocoa_task *t) {
+  if (!t || !g_cocoa_ok) return;
+  if (t->id <= 0 || t->id > JC_GUI_MAX_WINDOWS || !g_cwins[t->id].used) return;
+  jc_cwin *cw = &g_cwins[t->id];
+  switch (t->kind) {
+    case COC_TASK_CREATE: {
+      jc_id wincls = coc_class("NSWindow");
+      if (!wincls) break;
+      unsigned long style = (t->flags & 2) ? 0 : (1UL | 2UL | 4UL | ((t->flags & 1) ? 8UL : 0UL));
+      jc_cgrect rect = {{(double)t->x, (double)t->y}, {(double)t->w, (double)t->h}};
+      jc_id win = ((objc_msg_init_window_fn)p_objc_msg)(coc_msg0_id(wincls, "alloc"),
+          coc_sel("initWithContentRect:styleMask:backing:defer:"), rect, style, 2, 0);
+      if (!win) break;
+      jc_id ns_title = cocoa_nsstring(t->title ? t->title : "");
+      if (ns_title) coc_msg1_id(win, "setTitle:", ns_title);
+      coc_msg1_bool(win, "setReleasedWhenClosed:", 0);
+      jc_id view = NULL;
+      jc_cgrect view_rect = {{0, 0}, {(double)t->w, (double)t->h}};
+      if (g_nsview_class) view = ((jc_id (*)(jc_id, jc_sel, jc_cgrect))p_objc_msg)(
+          coc_msg0_id(g_nsview_class, "alloc"), coc_sel("initWithFrame:"), view_rect);
+      if (view) {
+        coc_msg1_id(win, "setContentView:", view);
+        coc_msg1_bool(view, "setWantsLayer:", 1);
+        coc_msg1_id(win, "makeFirstResponder:", view);
+      }
+      jc_id delegate = g_nswindow_class ? coc_msg0_id(coc_msg0_id(g_nswindow_class, "alloc"), "init") : NULL;
+      if (delegate) coc_msg1_id(win, "setDelegate:", delegate);
+      cw->window = win; cw->view = view; cw->delegate = delegate;
+      break;
+    }
+    case COC_TASK_TITLE: {
+      jc_id ns_title = cocoa_nsstring(t->title ? t->title : "");
+      if (ns_title && cw->window) coc_msg1_id(cw->window, "setTitle:", ns_title);
+      break;
+    }
+    case COC_TASK_MOVE: {
+      cw->x = t->x; cw->y = t->y;
+      jc_cgpoint pt = {(double)t->x, (double)((double)g_cocoa_h - t->y - cw->h)};
+      ((void (*)(jc_id, jc_sel, jc_cgpoint))p_objc_msg)(cw->window,
+          coc_sel("setFrameOrigin:"), pt);
+      break;
+    }
+    case COC_TASK_RESIZE: {
+      if (t->w < 1) t->w = 1; if (t->h < 1) t->h = 1;
+      cw->w = t->w; cw->h = t->h;
+      jc_cgrect frame = {{0, 0}, {(double)t->w, (double)t->h}};
+      ((void (*)(jc_id, jc_sel, jc_cgsize))p_objc_msg)(cw->window,
+          coc_sel("setContentSize:"), frame.size);
+      break;
+    }
+    case COC_TASK_SHOW: {
+      cw->visible = t->flags ? 1 : 0;
+      if (t->flags) {
+        g_cocoa_focus = t->id;
+        ((void (*)(jc_id, jc_sel, jc_id))p_objc_msg)(cw->window,
+            coc_sel("makeKeyAndOrderFront:"), cw->view);
+        coc_msg1_bool(g_nsapp, "activateIgnoringOtherApps:", 1);
+      } else {
+        ((void (*)(jc_id, jc_sel, jc_id))p_objc_msg)(cw->window,
+            coc_sel("orderOut:"), NULL);
+      }
+      break;
+    }
+    case COC_TASK_PRESENT: {
+      uint32_t *pix = t->pix;
+      t->pix = NULL;
+      cocoa_present_direct(t->id, pix, t->w, t->h);
+      break;
+    }
+    case COC_TASK_DESTROY:
+      cocoa_destroy_direct(t->id);
+      break;
+  }
+}
+
+static int cocoa_window_create_impl(const char *title, int x, int y, int w, int h,
+                                    int resizable, int undecorated) {
+  if (!cocoa_open()) return 0;
+  int id = 0;
+  pthread_mutex_lock(&g_cocoa_qmu);
+  for (int i = 1; i <= JC_GUI_MAX_WINDOWS; i++) if (!g_cwins[i].used) { id = i; break; }
+  if (id) {
+    memset(&g_cwins[id], 0, sizeof g_cwins[id]);
+    g_cwins[id].used = 1;
+    g_cwins[id].x = x; g_cwins[id].y = y; g_cwins[id].w = w; g_cwins[id].h = h;
+  }
+  pthread_mutex_unlock(&g_cocoa_qmu);
+  if (!id) return 0;
+  cocoa_task *t = (cocoa_task *)calloc(1, sizeof *t);
+  if (!t) { g_cwins[id].used = 0; return 0; }
+  t->kind = COC_TASK_CREATE; t->id = id; t->x = x; t->y = y; t->w = w; t->h = h;
+  t->flags = (resizable ? 1 : 0) | (undecorated ? 2 : 0);
+  t->title = title ? strdup(title) : NULL;
+  cocoa_submit_task(t);
+  return id;
+}
+
+static void cocoa_window_set_title_impl(int id, const char *title) {
+  if (!g_cocoa_ok || id <= 0 || id > JC_GUI_MAX_WINDOWS || !g_cwins[id].used) return;
+  cocoa_task *t = (cocoa_task *)calloc(1, sizeof *t);
+  if (!t) return;
+  t->kind = COC_TASK_TITLE; t->id = id; t->title = title ? strdup(title) : NULL;
+  cocoa_submit_task(t);
+}
+
+static void cocoa_window_move_impl(int id, int x, int y) {
+  if (!g_cocoa_ok || id <= 0 || id > JC_GUI_MAX_WINDOWS || !g_cwins[id].used) return;
+  cocoa_task *t = (cocoa_task *)calloc(1, sizeof *t);
+  if (!t) return;
+  t->kind = COC_TASK_MOVE; t->id = id; t->x = x; t->y = y;
+  cocoa_submit_task(t);
+}
+
+static void cocoa_window_resize_impl(int id, int w, int h) {
+  if (!g_cocoa_ok || id <= 0 || id > JC_GUI_MAX_WINDOWS || !g_cwins[id].used) return;
+  cocoa_task *t = (cocoa_task *)calloc(1, sizeof *t);
+  if (!t) return;
+  t->kind = COC_TASK_RESIZE; t->id = id; t->w = w; t->h = h;
+  cocoa_submit_task(t);
+}
+
+static void cocoa_window_show_impl(int id, int show) {
+  if (!g_cocoa_ok || id <= 0 || id > JC_GUI_MAX_WINDOWS || !g_cwins[id].used) return;
+  cocoa_task *t = (cocoa_task *)calloc(1, sizeof *t);
+  if (!t) return;
+  t->kind = COC_TASK_SHOW; t->id = id; t->flags = show ? 1 : 0;
+  cocoa_submit_task(t);
+}
+
+static void cocoa_window_present_impl(int id, const uint32_t *argb, int w, int h) {
+  if (!g_cocoa_ok || !argb || w <= 0 || h <= 0) return;
+  if (id <= 0 || id > JC_GUI_MAX_WINDOWS || !g_cwins[id].used) return;
+  size_t n = (size_t)w * (size_t)h;
+  uint32_t *copy = (uint32_t *)malloc(n * sizeof(uint32_t));
+  if (!copy) return;
+  memcpy(copy, argb, n * sizeof(uint32_t));
+  cocoa_task *t = (cocoa_task *)calloc(1, sizeof *t);
+  if (!t) { free(copy); return; }
+  t->kind = COC_TASK_PRESENT; t->id = id; t->w = w; t->h = h; t->pix = copy;
+  cocoa_submit_task(t);
+}
+
+static void cocoa_window_destroy_impl(int id) {
+  if (id <= 0 || id > JC_GUI_MAX_WINDOWS || !g_cwins[id].used) return;
+  cocoa_task *t = (cocoa_task *)calloc(1, sizeof *t);
+  if (!t) return;
+  t->kind = COC_TASK_DESTROY; t->id = id;
+  cocoa_submit_task(t);
 }
 
 static int cocoa_window_geometry_impl(int id, int *x, int *y, int *w, int *h) {
@@ -1270,7 +1408,8 @@ static int cocoa_capture(uint32_t *argb, int w, int h) {
 }
 
 static void cocoa_pump(int timeout_ms) {
-  if (!g_cocoa_ok) return;
+  if (!g_cocoa_ok || !cocoa_is_main()) return;
+  cocoa_drain_tasks();
   /* Pull one pending event at a time; delegate/view callbacks push into queue. */
   typedef jc_id (*next_event_fn)(jc_id, jc_sel, unsigned long, jc_id, jc_id, int);
   typedef void (*send_event_fn)(jc_id, jc_sel, jc_id);
@@ -1305,8 +1444,9 @@ static void cocoa_pump(int timeout_ms) {
 }
 
 static void cocoa_shutdown_impl(void) {
+  if (cocoa_is_main()) cocoa_drain_tasks();
   for (int i = 1; i <= JC_GUI_MAX_WINDOWS; i++)
-    if (g_cwins[i].used) cocoa_window_destroy_impl(i);
+    if (g_cwins[i].used) cocoa_destroy_direct(i);
   g_cocoa_ok = 0;
 }
 
@@ -1818,6 +1958,12 @@ static void gui_pump(int timeout_ms) {
   win32_pump(timeout_ms);
 #else
   if (timeout_ms > 0) jc_sleep_ns((uint64_t)timeout_ms * 1000000ULL);
+#endif
+}
+
+void jc_gui_main_pump(void) {
+#if defined(JC_GUI_BACKEND_COCOA)
+  if (g_cocoa_ok && cocoa_is_main()) cocoa_pump(0);
 #endif
 }
 

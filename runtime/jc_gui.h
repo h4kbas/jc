@@ -63,6 +63,8 @@ int jc_gui_window_geometry(int id, int *x, int *y, int *w, int *h);
 
 /* Non-blocking / bounded event retrieval. */
 int jc_gui_poll_event(jc_gui_event *ev);
+/* Pump native work that must run on the process main thread (AppKit). */
+void jc_gui_main_pump(void);
 int jc_gui_wait_event(jc_gui_event *ev, int timeout_ms);
 /* Synthetic input injection (used by java.awt.Robot and headless tests). */
 int jc_gui_inject_event(const jc_gui_event *ev);
