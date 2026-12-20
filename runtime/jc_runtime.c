@@ -356,8 +356,65 @@ static JC_THREAD_LOCAL int64_t g_pending;
 static JC_THREAD_LOCAL int32_t g_throw_pc = -1;
 
 static JC_THREAD_LOCAL int32_t g_traces;
+static int32_t g_traces_global;
 
-void jc_enable_traces(void) { g_traces = 1; }
+void jc_enable_traces(void) { g_traces = 1; g_traces_global = 1; }
+
+static int32_t traces_enabled(void) { return g_traces || g_traces_global; }
+
+#define JC_RAW_TRACE_MAGIC 0x4a435452u
+
+typedef struct jc_raw_trace_frame {
+  const char *cls;
+  const char *method;
+  const char *file;
+  int32_t line;
+  int32_t _pad;
+} jc_raw_trace_frame;
+
+typedef struct jc_raw_trace {
+  uint32_t magic;
+  int32_t count;
+  jc_raw_trace_frame frames[1];
+} jc_raw_trace;
+
+static int frame_is_throwable_internal(const jc_frame *f, jc_class *exc);
+
+static int64_t capture_raw_trace(int64_t obj) {
+  jc_class *exc = obj ? ((jc_object *)(intptr_t)obj)->klass : NULL;
+  int32_t count = 0;
+  int32_t skipping = 1;
+  for (jc_frame *f = g_frames; f != NULL; f = f->prev) {
+    if (f->cls == NULL || f->method == NULL) continue;
+    if (skipping && frame_is_throwable_internal(f, exc)) continue;
+    skipping = 0;
+    count++;
+  }
+  if (count <= 0) return 0;
+  size_t bytes = sizeof(jc_raw_trace) +
+                 (size_t)(count - 1) * sizeof(jc_raw_trace_frame);
+  jc_raw_trace *t = (jc_raw_trace *)GC_MALLOC(bytes);
+  if (t == NULL) return 0;
+  t->magic = JC_RAW_TRACE_MAGIC;
+  t->count = count;
+  int32_t i = 0;
+  skipping = 1;
+  for (jc_frame *f = g_frames; f != NULL && i < count; f = f->prev) {
+    if (f->cls == NULL || f->method == NULL) continue;
+    if (skipping && frame_is_throwable_internal(f, exc)) continue;
+    skipping = 0;
+    t->frames[i].cls = f->cls;
+    t->frames[i].method = f->method;
+    t->frames[i].file = f->file;
+    t->frames[i].line = f->line;
+    i++;
+  }
+  return (int64_t)(intptr_t)t;
+}
+
+static int32_t is_raw_trace(int64_t p) {
+  return p != 0 && ((jc_raw_trace *)(intptr_t)p)->magic == JC_RAW_TRACE_MAGIC;
+}
 
 static JC_THREAD_LOCAL jc_frame *g_frame_pool;
 jc_frame *jc_frames_get_current(void) { return g_frames; }
@@ -531,9 +588,10 @@ int64_t jc_current_stack_trace(void) {
 }
 
 static void throwable_capture(int64_t obj) {
-  if (!g_traces || obj == 0) return;
+  if (obj == 0) return;
   jc_throwable *t = (jc_throwable *)(intptr_t)obj;
-  t->stack_trace = build_trace_array(obj);
+  if (traces_enabled()) t->stack_trace = build_trace_array(obj);
+  else t->stack_trace = capture_raw_trace(obj);
 }
 
 static void throwable_capture_ctor(int64_t obj) {
@@ -547,9 +605,22 @@ static void throwable_capture_ctor(int64_t obj) {
   throwable_capture(obj);
 }
 
+static int64_t raw_trace_to_array(int64_t p) {
+  jc_raw_trace *rt = (jc_raw_trace *)(intptr_t)p;
+  jc_class *arrk = jc_class_for_name("[Ljava/lang/StackTraceElement;");
+  jc_array *out = (jc_array *)jc_newarray(arrk, rt->count, 8);
+  for (int32_t i = 0; i < rt->count; i++) {
+    jc_raw_trace_frame *fr = &rt->frames[i];
+    *(int64_t *)(out->data + (size_t)i * 8) =
+        ste_new(fr->cls, fr->method, fr->file, fr->line);
+  }
+  return (int64_t)(intptr_t)out;
+}
+
 static int64_t copy_trace_array(int64_t arr) {
   jc_class *arrk = jc_class_for_name("[Ljava/lang/StackTraceElement;");
   if (arr == 0) return (int64_t)(intptr_t)jc_newarray(arrk, 0, 8);
+  if (is_raw_trace(arr)) arr = raw_trace_to_array(arr);
   jc_array *src = (jc_array *)(intptr_t)arr;
   int32_t n = src->length;
   jc_array *out = (jc_array *)jc_newarray(arrk, n, 8);
@@ -563,6 +634,8 @@ int64_t jc_throwable_getStackTrace(int64_t o) {
     return 0;
   }
   jc_throwable *t = (jc_throwable *)(intptr_t)o;
+  if (is_raw_trace(t->stack_trace))
+    t->stack_trace = raw_trace_to_array(t->stack_trace);
   return copy_trace_array(t->stack_trace);
 }
 
@@ -807,7 +880,9 @@ void jc_init(void) {
 #endif
   bind_builtins();
   jc_ref_init();
+  jc_gc_log_init();
   jc_platform_signals_init();
+  jc_crash_init();
   jc_frames_register_current();
   jc_thread_current();
   atexit(jc_runtime_cleanup_on_exit);
@@ -1016,6 +1091,7 @@ static void throw_oom(const char *msg) {
     abort();
   }
   tls_throwing_oom = 1;
+  jc_vm_on_oom(msg);
   jc_throw_class(k, msg);
   tls_throwing_oom = 0;
 }
@@ -4928,23 +5004,25 @@ int64_t jc_d2l(int64_t bits) {
 /* ---------------------------------------------------------------- output */
 
 int64_t jc_make_args(int32_t argc, char **argv, jc_class *arr_cls) {
-  int32_t n = argc > 0 ? argc - 1 : 0;
+  int32_t start = jc_vm_arg_start();
+  if (start < 1) start = 1;
+  int32_t n = argc > start ? argc - start : 0;
 #ifdef _WIN32
   /* The CRT main() receives arguments in the ANSI code page; recover the
      original UTF-16 command line so non-ASCII paths/args survive. */
   int wargc = 0;
   LPWSTR *wargv = CommandLineToArgvW(GetCommandLineW(), &wargc);
   if (wargv != NULL && wargc > 0) {
-    n = wargc - 1;
+    n = wargc > start ? wargc - start : 0;
     jc_array *wa = (jc_array *)jc_newarray(arr_cls, n, 8);
     int64_t *wslots = (int64_t *)wa->data;
     for (int32_t i = 0; i < n; i++) {
-      const uint16_t *w = (const uint16_t *)wargv[i + 1];
+      const uint16_t *w = (const uint16_t *)wargv[i + start];
       size_t wl = 0;
       while (w[wl] != 0) wl++;
       char *u = jc_utf16_to_utf8_dup(w, wl);
       if (u == NULL) {
-        wslots[i] = jc_string_from_utf8(argv != NULL && i + 1 < argc ? argv[i + 1] : "", 0);
+        wslots[i] = jc_string_from_utf8(argv != NULL && i + start < argc ? argv[i + start] : "", 0);
       } else {
         wslots[i] = jc_string_from_utf8(u, (int32_t)strlen(u));
         free(u);
@@ -4958,7 +5036,7 @@ int64_t jc_make_args(int32_t argc, char **argv, jc_class *arr_cls) {
   jc_array *a = (jc_array *)jc_newarray(arr_cls, n, 8);
   int64_t *slots = (int64_t *)a->data;
   for (int32_t i = 0; i < n; i++) {
-    const char *arg = argv[i + 1];
+    const char *arg = argv[i + start];
     slots[i] = jc_string_from_utf8(arg, (int32_t)strlen(arg));
   }
   return (int64_t)(intptr_t)a;
@@ -7353,6 +7431,25 @@ static void print_class_name(FILE *f, jc_class *k) {
   for (; *n; n++) fputc(*n == '/' ? '.' : *n, f);
 }
 
+static void print_throwable_at(int64_t obj, const char *indent, const char *prefix, int depth);
+
+static void print_raw_trace(int64_t p, const char *indent) {
+  jc_raw_trace *rt = (jc_raw_trace *)(intptr_t)p;
+  for (int32_t i = 0; i < rt->count; i++) {
+    jc_raw_trace_frame *fr = &rt->frames[i];
+    fputs(indent, stderr);
+    fputs("\tat ", stderr);
+    for (const char *c = fr->cls; c != NULL && *c; c++)
+      fputc(*c == '/' ? '.' : *c, stderr);
+    fputc('.', stderr);
+    fputs(fr->method ? fr->method : "?", stderr);
+    fputc('(', stderr);
+    fputs(fr->file && fr->file[0] ? fr->file : "Unknown Source", stderr);
+    if (fr->line > 0) fprintf(stderr, ":%d", fr->line);
+    fputs(")\n", stderr);
+  }
+}
+
 void jc_print_uncaught(int64_t thread, int64_t obj) {
   fflush(stdout);
   int64_t nameObj = thread != 0 ? jc_thread_getName(thread) : 0;
@@ -7375,6 +7472,29 @@ void jc_print_uncaught(int64_t thread, int64_t obj) {
     print_utf8(stderr, t->message->chars, t->message->length);
   }
   fputc('\n', stderr);
+  if (t->stack_trace) {
+    if (is_raw_trace(t->stack_trace)) {
+      print_raw_trace(t->stack_trace, "");
+    } else {
+      jc_array *frames = (jc_array *)(intptr_t)t->stack_trace;
+      for (int32_t i = 0; i < frames->length; i++) {
+        int64_t e = *(int64_t *)(frames->data + (size_t)i * 8);
+        int64_t s = jc_ste_toString(e);
+        jc_string *ss = (jc_string *)(intptr_t)s;
+        fputs("\tat ", stderr);
+        if (ss != NULL) print_utf8(stderr, ss->chars, ss->length);
+        fputc('\n', stderr);
+      }
+    }
+  }
+  jc_array *sup = (jc_array *)(intptr_t)t->suppressed;
+  if (sup) {
+    for (int32_t i = 0; i < sup->length; i++) {
+      int64_t s = *(int64_t *)(sup->data + (size_t)i * 8);
+      if (s != 0) print_throwable_at(s, "\t", "Suppressed: ", 1);
+    }
+  }
+  if (t->cause) print_throwable_at((int64_t)(intptr_t)t->cause, "", "Caused by: ", 1);
 }
 
 static void report_uncaught(int64_t obj) {
@@ -7406,6 +7526,10 @@ void jc_throw(int64_t obj) {
   if (obj == 0) {
     obj = (int64_t)(intptr_t)jc_alloc(g_npe);
     throwable_capture(obj);
+  }
+  if (obj != 0 && g_throwable != NULL && jc_instanceof(obj, g_throwable)) {
+    jc_throwable *th = (jc_throwable *)(intptr_t)obj;
+    if (th->stack_trace == 0) throwable_capture(obj);
   }
   g_pending = obj;
   jc_frame *f = g_frames;
@@ -7966,16 +8090,20 @@ static void print_throwable_at(int64_t obj, const char *indent, const char *pref
     print_utf8(stderr, t->message->chars, t->message->length);
   }
   fputc('\n', stderr);
-  jc_array *frames = (jc_array *)(intptr_t)t->stack_trace;
-  if (frames) {
-    for (int32_t i = 0; i < frames->length; i++) {
-      int64_t e = *(int64_t *)(frames->data + (size_t)i * 8);
-      int64_t s = jc_ste_toString(e);
-      jc_string *ss = (jc_string *)(intptr_t)s;
-      fputs(indent, stderr);
-      fputs("\tat ", stderr);
-      print_utf8(stderr, ss->chars, ss->length);
-      fputc('\n', stderr);
+  if (t->stack_trace) {
+    if (is_raw_trace(t->stack_trace)) {
+      print_raw_trace(t->stack_trace, indent);
+    } else {
+      jc_array *frames = (jc_array *)(intptr_t)t->stack_trace;
+      for (int32_t i = 0; i < frames->length; i++) {
+        int64_t e = *(int64_t *)(frames->data + (size_t)i * 8);
+        int64_t s = jc_ste_toString(e);
+        jc_string *ss = (jc_string *)(intptr_t)s;
+        fputs(indent, stderr);
+        fputs("\tat ", stderr);
+        print_utf8(stderr, ss->chars, ss->length);
+        fputc('\n', stderr);
+      }
     }
   }
   jc_array *sup = (jc_array *)(intptr_t)t->suppressed;

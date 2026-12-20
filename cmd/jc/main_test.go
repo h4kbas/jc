@@ -156,3 +156,34 @@ func TestParseJavacArgs(t *testing.T) {
 		t.Fatalf("rest = %v", rest)
 	}
 }
+
+func TestParseVMRuntimeOptions(t *testing.T) {
+	o, rest, err := parseFlags([]string{
+		"-Xmx64m",
+		"-Xms8m",
+		"-XX:+HeapDumpOnOutOfMemoryError",
+		"-XX:HeapDumpPath=/tmp/oom.hprof",
+		"-Xlog:gc:file=/tmp/gc.log",
+		"-o", "app",
+		"Main.java",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"-Xmx64m",
+		"-Xms8m",
+		"-XX:+HeapDumpOnOutOfMemoryError",
+		"-XX:HeapDumpPath=/tmp/oom.hprof",
+		"-Xlog:gc:file=/tmp/gc.log",
+	}
+	if got := strings.Join(o.vmOpts, " "); got != strings.Join(want, " ") {
+		t.Fatalf("vmOpts = %q, want %q", got, strings.Join(want, " "))
+	}
+	if o.out != "app" {
+		t.Fatalf("out = %q, want app", o.out)
+	}
+	if len(rest) != 1 || rest[0] != "Main.java" {
+		t.Fatalf("rest = %v", rest)
+	}
+}

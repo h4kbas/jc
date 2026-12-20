@@ -465,7 +465,8 @@ char *jc_diag_command(const char *cmd, const char *args, int32_t *status) {
     return strdup("jc 0.1.0 native runtime\nJava 21 compatible\n");
   }
   if (strcmp(cmd, "VM.flags") == 0) {
-    return strdup(" -XX:+UseBoehmGC -XX:+UseCompressedOops -XX:+PrintGC=false\n");
+    char *flags = jc_vm_flags_string();
+    return flags != NULL ? flags : strdup("");
   }
   if (strcmp(cmd, "VM.system_properties") == 0) {
     DiagBuf b = {0};

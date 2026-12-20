@@ -565,6 +565,28 @@ jc_class **jc_runtime_class_list(int32_t *count);
 void jc_system_runFinalization(void);
 void jc_finalizer_register(void *obj, void *fn);
 
+/* runtime VM options, GC logging, crash diagnostics and OOM hooks */
+void jc_vm_add_option(const char *opt);
+void jc_vm_init(int32_t argc, char **argv);
+int32_t jc_vm_arg_start(void);
+int32_t jc_vm_option_count(void);
+const char *jc_vm_option_at(int32_t i);
+int32_t jc_vm_heap_max_bytes(uint64_t *out);
+int32_t jc_vm_heap_initial_bytes(uint64_t *out);
+int32_t jc_vm_ref_strategy_override(void);
+int32_t jc_vm_print_gc(void);
+int32_t jc_vm_print_gc_details(void);
+int32_t jc_vm_heap_dump_on_oom(void);
+int32_t jc_vm_crash_on_oom(void);
+int32_t jc_vm_crash_on_oom_requested(void);
+const char *jc_vm_error_file(void);
+const char *jc_vm_heap_dump_path(void);
+int32_t jc_vm_diag_option(const char *name, char *val, size_t cap);
+char *jc_vm_flags_string(void);
+void jc_gc_log_init(void);
+void jc_vm_on_oom(const char *msg);
+void jc_crash_init(void);
+
 /* heap sizing, limits and reference representation */
 typedef enum {
   JC_REF_STRATEGY_UNCOMPRESSED = 0,
@@ -1596,6 +1618,7 @@ typedef struct jc_frame {
 } jc_frame;
 
 void *jc_frame_push(void);
+jc_frame *jc_frames_get_current(void);
 void jc_frame_arm(void);
 void jc_frame_meta(const char *cls, const char *method);
 void jc_frame_source(const char *file);
