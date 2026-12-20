@@ -400,6 +400,8 @@ extern int64_t jc_classloader_findResources(int64_t, int64_t);
 extern int64_t jc_classloader_getDefinedPackage(int64_t, int64_t);
 extern int64_t jc_classloader_getDefinedPackages(int64_t);
 extern int64_t jc_classloader_getParent(int64_t);
+extern int64_t jc_classloader_getName(int64_t);
+extern int64_t jc_classloader_v_getName(int64_t);
 extern int64_t jc_classloader_getPlatform(void);
 extern int64_t jc_classloader_getResource(int64_t, int64_t);
 extern int64_t jc_classloader_getResourceAsStream(int64_t, int64_t);
@@ -5302,6 +5304,14 @@ static int64_t w758(JcDynBuiltinCall *c) {
 static int64_t w759(JcDynBuiltinCall *c) {
   (void)c;
   return (int64_t)(((int64_t (*)(void))jc_classloader_getPlatform)());
+}
+static int64_t w2801(JcDynBuiltinCall *c) {
+  (void)c;
+  return (int64_t)(((int64_t (*)(int64_t))jc_classloader_getName)((int64_t)(c->args[0])));
+}
+static int64_t w2802(JcDynBuiltinCall *c) {
+  (void)c;
+  return (int64_t)(((int64_t (*)(int64_t))jc_classloader_v_getName)((int64_t)(c->args[0])));
 }
 static int64_t w760(JcDynBuiltinCall *c) {
   (void)c;
@@ -14512,6 +14522,7 @@ static const JcDynBuiltinEntry jc_dyn_builtins[] = {
   {"java/lang/ClassLoader", "findResources", "(Ljava/lang/String;)Ljava/util/Enumeration;", w752, w753},
   {"java/lang/ClassLoader", "getDefinedPackage", "(Ljava/lang/String;)Ljava/lang/Package;", w754, w754},
   {"java/lang/ClassLoader", "getDefinedPackages", "()[Ljava/lang/Package;", w755, w755},
+  {"java/lang/ClassLoader", "getName", "()Ljava/lang/String;", w2801, w2802},
   {"java/lang/ClassLoader", "getPackage", "(Ljava/lang/String;)Ljava/lang/Package;", w756, w756},
   {"java/lang/ClassLoader", "getPackages", "()[Ljava/lang/Package;", w757, w757},
   {"java/lang/ClassLoader", "getParent", "()Ljava/lang/ClassLoader;", w758, w758},

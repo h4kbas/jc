@@ -2916,6 +2916,8 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_classloader_init_parent", "void", []string{"i64", "i64"}},
 		{"jc_classloader_init_name", "void", []string{"i64", "i64", "i64"}},
 		{"jc_classloader_getParent", "i64", []string{"i64"}},
+		{"jc_classloader_getName", "i64", []string{"i64"}},
+		{"jc_classloader_v_getName", "i64", []string{"i64"}},
 		{"jc_classloader_loadClass", "i64", []string{"i64", "i64"}},
 		{"jc_classloader_v_loadClass", "i64", []string{"i64", "i64"}},
 		{"jc_classloader_loadClass2", "i64", []string{"i64", "i64", "i32"}},
