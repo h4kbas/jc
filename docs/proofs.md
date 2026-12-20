@@ -2544,6 +2544,16 @@ $ scripts/run-conformance.sh --public-only --out build/conformance
 report: build/conformance/report.md
 ```
 
+The interim native report is committed at
+[docs/conformance-report.md](conformance-report.md). On 2026-12-20 at commit
+`2ae21da` on `x86_64-unknown-linux-gnu` (Temurin 21.0.13.1, LLVM/clang 21.1.8),
+`scripts/run-conformance.sh --public-only --out build/conformance` passed in
+170.570s: 51/51 public differential manifest cases, 5 valid bytecode cases,
+20 malformed bytecode rejections, 6 JCK-adapter contract subtests and 40/40
+seeded fuzz programs. The official JCK is explicitly recorded as **BLOCKED /
+NOT RUN** because no licensed JCK kit/license is available; this is not a JCK
+pass and does not use `jc bundle`.
+
 ## Default and static interface methods (W1)
 
 ```
@@ -3045,11 +3055,15 @@ suite against HotSpot where applicable:
   queries through a JNI shared library and through the external `sqlite-jdbc`
   jar with bundled native-library extraction and temp cleanup.
 - `TestSWTAndOpenGL` covers the headless-safe SWT widget/event model and the
-  LWJGL-style OpenGL state, shader and buffer surface.
+  LWJGL-style OpenGL state, shader and buffer surface. `TestNativeSWTAndLWJGLToolkits`
+  (opt-in with `JC_NATIVE_GUI_TEST=1` under Xvfb) loads and probes real
+  SWT/LWJGL shared libraries, opens a real X11/GLX window/context and verifies
+  LWJGL state/query/shader calls reach platform libGL.
 
-The gate proves the documented T3 native subset. It does not claim native
-SWT/LWJGL shared-library loading; those remain documented gaps handled by
-`jc bundle` when a full JVM is required.
+The gate proves the documented T3 native subset. Full native SWT widget
+implementations remain outside the subset; display-server toolkit integration
+is verified by the opt-in native test and `jc bundle` remains the fallback
+when a complete JVM toolkit is required.
 
 ## T4 GUI and servers tier
 
@@ -3208,9 +3222,12 @@ and empty-map results.
 
 `TestCorpus/ManagementBasics` compares HotSpot and native output for the
 platform MXBeans, `ObjectName`, `MBeanServer` with DynamicMBean/StandardMBean,
-notifications and metadata. `TestManagementRemote` exercises the in-process
-remote connector (`JMXConnectorFactory`/`JMXConnectorServerFactory`,
-connection notifications and close), and `TestManagementAgent` checks the
+notifications and metadata. `TestManagementRemote` exercises the remote
+connector (`JMXConnectorFactory`/`JMXConnectorServerFactory`, connection
+notifications and close) over the native RMI transport;
+`TestManagementRmiMBean` checks remote MBean queries, attributes, operations
+and notification delivery, and `TestManagementRmiProviders` checks protocol
+provider package dispatch. `TestManagementAgent` checks the
 precompiled `jdk.management.agent` entry points (`Agent.startAgent`,
 `ConnectorAddressLink`, `AgentConfigurationError` and
 `ConnectorBootstrap.startLocalConnectorServer`). `TestManagementHooks` checks

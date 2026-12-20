@@ -18,7 +18,7 @@ Status legend:
 - **meta** — aggregator, tooling, agent or internal module with no public
   executable API; CI runs the module-presence app through `jc check`.
 
-Coverage: 69 modules — 23 native, 15 partial, 18 missing, 13 meta.
+Coverage: 69 modules — 23 native, 16 partial, 17 missing, 13 meta.
 
 | Module | Status | App | Tests | Notes |
 | --- | --- | --- | --- | --- |
@@ -29,7 +29,7 @@ Coverage: 69 modules — 23 native, 15 partial, 18 missing, 13 meta.
 | `java.instrument` | [ ] partial | `testdata/modules/java.instrument/Main.java` | TestModuleParity, TestInstrumentationAgentTransform | Instrumentation API, `-javaagent` startup agents and runtime dynamic-class transformers; AOT classes support schema-checked redefinition and retransformation. |
 | `java.logging` | [x] native | `testdata/modules/java.logging/Main.java` | TestModuleParity, TestCorpus | Logger hierarchy, handlers, formatters and LogManager. |
 | `java.management` | [ ] partial | `testdata/modules/java.management/Main.java` | TestModuleParity, TestManagementRemote, TestManagementHooks | Platform MXBeans, MBeanServer and notifications. |
-| `java.management.rmi` | [ ] missing | `testdata/modules/java.management.rmi/Main.java` | TestModuleParity, TestManagementRemote | In-process JMX remote connector subset; no RMI transport. |
+| `java.management.rmi` | [ ] partial | `testdata/modules/java.management.rmi/Main.java` | TestModuleParity, TestManagementRemote, TestManagementRmiMBean, TestManagementRmiProviders | JMX remote connector over the native RMI transport, registry/direct service URLs and protocol provider factories; remote MBean queries/notifications. |
 | `java.naming` | [ ] missing | `testdata/modules/java.naming/Main.java` | TestModuleParity | JNDI lookup and providers are not implemented natively. |
 | `java.net.http` | [ ] missing | `testdata/modules/java.net.http/Main.java` | TestModuleParity | HTTP/1.1 client lives in java.net.URLConnection; java.net.http is absent. |
 | `java.prefs` | [x] native | `testdata/modules/java.prefs/Main.java` | TestModuleParity, TestCorpus | Preferences tree with XML backing, listeners and export/import. |

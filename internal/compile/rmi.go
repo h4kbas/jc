@@ -26,6 +26,10 @@ var rmiStrings = []string{
 	"localhost",
 	"RMIClassLoader",
 	"RMI",
+	"jmx.remote.protocol.provider.pkgs",
+	"jmx.remote.protocol.provider.class.loader",
+	"jmx.remote.x.jndi.rebind",
+	"jmx.remote.rmi.server.serial.filter.pattern",
 }
 
 var rmiReq = []string{

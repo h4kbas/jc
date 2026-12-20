@@ -60,7 +60,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get install -y xvfb
-          JC_NATIVE_GUI_TEST=1 xvfb-run -a -s "-screen 0 1280x1024x24" go test ./internal/e2e -run '^TestNativeGUI' -count=1 -timeout 10m
+          JC_NATIVE_GUI_TEST=1 xvfb-run -a -s "-screen 0 1280x1024x24" go test ./internal/e2e -run '^(TestNativeGUI.*|TestNativeSWTAndLWJGLToolkits)$' -count=1 -timeout 10m
 
       - name: native GUI peers (macos)
         if: runner.os == 'macOS'

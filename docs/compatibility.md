@@ -129,7 +129,7 @@ Per-module JDK coverage and the CI checklist live in
 | `internal/e2e/TestModernRelease` | 3 classes | Java 17 | exact stdout | text blocks, switch expressions, records (generated `toString`/`equals`/`hashCode`) |
 | `internal/e2e/TestConstantBootstraps` | 3 classes | Java 21 | exact stdout | `ConstantBootstraps` dynamic constants (`getStaticFinal`, `enumConstant`, `primitiveClass`, `nullConstant`, `explicitCast`, `invoke`) |
 | `internal/e2e/TestBytecodeConformance` | generated classes | Java 1.1–11 | exact stdout / rejection | legacy `jsr`/`ret`, wide locals, reserved opcodes, unusual constant-pool entries, old class versions, malformed bytecode and constant pools; valid cases diffed against HotSpot and invalid cases rejected by both |
-| `internal/e2e/TestPublicConformance` | `testdata/conformance/public-suite.tsv` (49 cases) | Java 8–21 | exact stdout / exit | curated T5 differential suite against HotSpot plus bytecode/fuzz/rejection suites and license-gated JCK adapter; `make conformance` |
+| `internal/e2e/TestPublicConformance` | `testdata/conformance/public-suite.tsv` (51 cases) | Java 8–21 | exact stdout / exit | curated T5 differential suite against HotSpot plus bytecode/fuzz/rejection suites and license-gated JCK adapter; `make conformance` |
 
 Run all of it:
 
@@ -1043,8 +1043,16 @@ Runtime classes:
   headlessly in `runtime/jc_swt.c`. The LWJGL-style `org.lwjgl.opengl`
   `GL11`/`GL15`/`GL20`/`GL30` surface (fixed-function transforms, textures,
   shader/program objects, buffers and vertex arrays) is modeled in
-  `runtime/jc_gl.c`; real display-server windows, GL contexts and native
-  SWT/LWJGL shared libraries are not loaded (`TestSWTAndOpenGL`).
+  `runtime/jc_gl.c`. When a display server is available (and `JC_GUI`/
+  `JC_TOOLKIT` is not `portable`/`headless`), `runtime/jc_toolkit.c` additionally
+  probes and loads installed SWT/LWJGL shared libraries (or explicit
+  `JC_SWT_LIBRARY`/`JC_LWJGL_LIBRARY` paths), creates real OS windows for SWT
+  shells and a real X11/GLX window and OpenGL context for `GLCanvas`/LWJGL
+  `Display`, and forwards the LWJGL GL surface to platform libGL so real
+  shader/state/query calls run beyond the model. Full SWT native widget
+  behavior (native GTK widgets, real SWT JNI callbacks) is still modeled; the
+  headless fallback remains deterministic (`TestSWTAndOpenGL`; opt-in
+  `TestNativeSWTAndLWJGLToolkits`).
 - JMX and management: `javax.management` `ObjectName` (canonical/quoted keys,
   wildcard patterns, `compareTo`), `ObjectInstance`, `Attribute`/`AttributeList`,
   `MBeanInfo` and metadata/descriptor classes, `StandardMBean`, `DynamicMBean`,
@@ -1072,7 +1080,10 @@ Runtime classes:
   Remote API:
   `javax.management.remote` `JMXServiceURL`, `JMXConnectorServerFactory`,
   `JMXConnectorFactory`, `JMXConnectorServer` (`start`/`stop`/`isActive`/
-  `toJMXConnector`) and an in-process URL-registered connector. The
+  `toJMXConnector`), protocol provider packages and `RMIConnector`/
+  `RMIConnectorServer` over the native RMI transport (registry `/jndi/rmi://`
+  service URLs, direct encoded stub URLs, remote MBean queries/attributes/
+  operations and notifications). The
   `jdk.management.agent` surface (`Agent`, `AgentConfigurationError`,
   `ConnectorAddressLink` and `sun.management.jmxremote.ConnectorBootstrap`) is
   available for local/remote agent startup and address export.
@@ -1203,11 +1214,12 @@ Runtime classes:
 - Dynamic languages and runtime bytecode generation outside the supported
   class-file/JVM bytecode subset (for example full condy, hidden-class metadata
   and JIT compilation of generated code)
-- Full native SWT/LWJGL toolkits (only the headless-safe SWT/OpenGL subsets
-  above are modeled), applets, beancontext integration and GUI BeanInfo icons;
-  AWT/Swing/JavaFX have native display peers on X11/XWayland, AppKit and Win32,
-  but OpenJFX's own native Glass libraries and AWT's XAWT internals are not
-  loaded;
+- Full native SWT/LWJGL toolkit widget implementations (only the SWT/OpenGL
+  subsets above plus native shared-library probing, native windows and GLX
+  forwarding are provided), applets, beancontext integration and GUI BeanInfo
+  icons; AWT/Swing/JavaFX have native display peers on X11/XWayland, AppKit and
+  Win32, but OpenJFX's own native Glass libraries and AWT's XAWT internals are
+  not loaded;
   JNI `ToReflectedMethod`/`ToReflectedField` and direct-buffer entry points;
   native library unloading hooks. `XMLEncoder` writes all settable bean properties
   rather than omitting values equal to constructor defaults, and bean
@@ -1437,7 +1449,9 @@ and output paths must produce byte-identical IR and binaries.
 The public differential conformance suite lives in
 `testdata/conformance/public-suite.tsv` and runs with `make conformance`;
 `scripts/run-jck.sh` is the license-gated adapter for exported official JCK
-tests. See [docs/conformance.md](conformance.md).
+tests. The interim native report is [docs/conformance-report.md](conformance-report.md)
+(public suite PASS on x86_64 Linux; official JCK blocked/not run, not a JCK
+pass). See [docs/conformance.md](conformance.md).
 
 The repository ships tests, CI and reproducible proofs. The T2 dynamic programs
 release gate (`Class.forName`, `ServiceLoader`, runtime annotations, proxies,

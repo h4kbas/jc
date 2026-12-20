@@ -99,7 +99,16 @@ the generated `report.md`.
 
 ## Current scope
 
-The public suite is the ongoing conformance baseline. The official JCK remains
-gated on licensed access and on exporting/mapping its tests to standalone
-programs for a native compiler; until then the public differential suite is the
-runnable gate.
+The public suite is the ongoing conformance baseline. The interim native report
+is committed at [docs/conformance-report.md](conformance-report.md): it records
+a `PASS` for the public differential suite on `x86_64-unknown-linux-gnu` and
+explicitly records the official JCK as **BLOCKED / NOT RUN** because no
+licensed JCK kit is available. This is not an official JCK pass and no
+`jc bundle` run counts as a native result.
+
+The official JCK remains gated on licensed access and on exporting/mapping its
+tests to standalone programs for a native compiler; until a licensed kit is
+provided, the public differential suite is the runnable gate. Once the kit is
+available, run `scripts/run-jck.sh` or `scripts/run-conformance.sh --require-jck`
+with the commands in the report and update the committed report with the
+actual native JCK result.

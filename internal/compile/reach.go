@@ -249,6 +249,11 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 		w.reflection = true
 		w.Traces = true
+		if hc := w.Classes["jc/RmiHandler"]; hc != nil {
+			if mi, ok := hc.Methods["invoke(Ljava/lang/Object;Ljava/lang/reflect/Method;[Ljava/lang/Object;)Ljava/lang/Object;"]; ok && mi != nil {
+				add(mi)
+			}
+		}
 		for _, cls := range []string{
 			"javax/management/ObjectName", "javax/management/ObjectInstance", "javax/management/Attribute",
 			"javax/management/AttributeList", "javax/management/ImmutableDescriptor", "javax/management/MBeanInfo",
@@ -278,8 +283,11 @@ func (w *World) Reachable(entry *MethodInfo) error {
 			"java/lang/Boolean", "java/lang/Integer", "java/lang/Long", "java/lang/Short", "java/lang/Byte", "java/lang/Character",
 			"java/lang/Float", "java/lang/Double", "java/lang/IllegalStateException", "java/lang/IllegalArgumentException",
 			"java/lang/UnsupportedOperationException", "java/net/MalformedURLException", "java/io/IOException",
-			"jc/MBeanServerImpl", "jc/JmxListener", "jdk/internal/agent/Agent", "jdk/internal/agent/AgentConfigurationError", "jdk/internal/agent/ConnectorAddressLink",
+			"jc/MBeanServerImpl", "jc/JmxListener", "jc/JmxRmiServer", "jc/JmxRmiConnection",
+			"jc/JmxRemoteConnection", "jc/JmxRemoteListenerImpl", "jc/JmxRemoteNotifyListener", "jc/JmxRemoteCallback",
+			"jdk/internal/agent/Agent", "jdk/internal/agent/AgentConfigurationError", "jdk/internal/agent/ConnectorAddressLink",
 			"javax/management/remote/JMXConnector", "javax/management/remote/JMXConnectorServerMBean", "javax/management/remote/JMXAddressable",
+			"javax/management/remote/JMXConnectorProvider", "javax/management/remote/JMXConnectorServerProvider",
 			"javax/management/DynamicMBean", "javax/management/MBeanRegistration", "javax/management/NotificationListener",
 			"javax/management/NotificationFilter", "javax/management/NotificationBroadcaster", "javax/management/NotificationEmitter",
 			"javax/management/QueryExp", "javax/management/Descriptor", "javax/management/DescriptorSupport",

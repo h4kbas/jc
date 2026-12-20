@@ -454,7 +454,11 @@ Implemented as runtime intrinsics today:
   listeners, `asyncExec`/`syncExec`/`timerExec` dispatch and `GLCanvas` work
   in a headless-safe native model; the LWJGL-style `GL11`/`GL15`/`GL20`/`GL30`
   surface covers fixed-function state, matrices, shaders, buffers, textures and
-  vertex arrays (verified in `TestSWTAndOpenGL`)
+  vertex arrays. On a native display the runtime probes installed SWT/LWJGL
+  shared libraries, opens real native windows and a GLX context for
+  `GLCanvas`/LWJGL `Display`, and forwards LWJGL calls to platform libGL;
+  `JC_GUI=portable` keeps the deterministic headless model (verified by
+  `TestSWTAndOpenGL` and the opt-in `TestNativeSWTAndLWJGLToolkits`)
 - `java.lang.System`: `out`, `err`, `currentTimeMillis`, `nanoTime`, `exit`, `gc`
 - Boxed primitives (`Integer`, `Long`, `Short`, `Byte`, `Float`, `Double`,
   `Boolean`, `Character`): `valueOf`, `xxxValue`, `toString`, `hashCode`,
@@ -766,7 +770,9 @@ their stdout and exit code against HotSpot (`JC_DIFF_FUZZ` and
 the curated public differential suite in `testdata/conformance/public-suite.tsv`
 plus bytecode conformance and differential fuzzing, and drives the license-gated
 JCK adapter when a licensed manifest is configured; see
-[docs/conformance.md](docs/conformance.md). `TestDeterministicBuild`
+[docs/conformance.md](docs/conformance.md). The interim native conformance
+report, including the explicit blocked JCK status, is in
+[docs/conformance-report.md](docs/conformance-report.md). `TestDeterministicBuild`
 rebuilds the same program from different source and output paths and requires
 byte-identical LLVM IR and binaries. The bundle test packages a jar and
 runs the bundled runtime. Tests skip when `javac`, `java`, `jlink` or `llc` are
