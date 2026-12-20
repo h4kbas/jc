@@ -237,6 +237,7 @@ int32_t jc_fieldpos_hashCode(int64_t o);
 int32_t jc_attr_hashCode(int64_t o);
 static jc_string *as_str(int64_t s);
 static int64_t boxed_value(jc_object *obj);
+static int64_t boxed_normalize(jc_class *k, int64_t v);
 static int32_t key_equals(int64_t a, int64_t b);
 static int32_t class_hierarchy_has(jc_class *k, const char *name);
 static double d_of_bits(int64_t bits);
@@ -1359,7 +1360,8 @@ static int builtin_implements(jc_class *k, jc_class *iface) {
     }
   }
   if (strcmp(c, "java/time/Duration") == 0 || strcmp(c, "java/time/Month") == 0 ||
-      strcmp(c, "java/time/DayOfWeek") == 0) {
+      strcmp(c, "java/time/DayOfWeek") == 0 || strcmp(c, "java/time/YearMonth") == 0 ||
+      strcmp(c, "java/time/MonthDay") == 0) {
     return cmpable;
   }
   int isAT = strcmp(i, "java/lang/reflect/AnnotatedType") == 0;
@@ -1798,6 +1800,11 @@ int64_t jc_comparator_reverse(void) {
   return (int64_t)(intptr_t)o;
 }
 
+int64_t jc_collections_reverse_order_cmp(int64_t cmp) {
+  if (cmp == 0) return jc_comparator_reverse();
+  return jc_comparator_reversed_cmp(cmp);
+}
+
 static int64_t w_map_get(int64_t m, int64_t k) { return jc_map_get(m, k); }
 static int64_t w_map_put(int64_t m, int64_t k, int64_t v) { return jc_map_put(m, k, v); }
 static int64_t w_map_contains(int64_t m, int64_t k) { return jc_map_contains(m, k); }
@@ -1909,6 +1916,54 @@ static int64_t w_compare_string_obj(int64_t a, int64_t b) {
 
 static int64_t w_compare_natural_obj(int64_t a, int64_t b) {
   return natural_compare(a, b);
+}
+
+static int64_t w_compare_enum_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_enum_compareTo(a, b);
+}
+
+static int64_t w_compare_bigint_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_bigint_compareTo(a, b);
+}
+
+static int64_t w_compare_bigdec_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_bigdec_compareTo(a, b);
+}
+
+static int64_t w_compare_localdate_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_localdate_compareTo(a, b);
+}
+
+static int64_t w_compare_localtime_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_localtime_compareTo(a, b);
+}
+
+static int64_t w_compare_localdatetime_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_localdatetime_compareTo(a, b);
+}
+
+static int64_t w_compare_instant_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_instant_compareTo(a, b);
+}
+
+static int64_t w_compare_duration_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_duration_compareTo(a, b);
+}
+
+static int64_t w_compare_month_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_month_compareTo(a, b);
+}
+
+static int64_t w_compare_dow_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_dow_compareTo(a, b);
+}
+
+static int64_t w_compare_yearmonth_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_yearmonth_compareTo(a, b);
+}
+
+static int64_t w_compare_monthday_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_monthday_compareTo(a, b);
 }
 
 static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name, const char *desc) {
@@ -2056,11 +2111,23 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
     if (strcmp(k->name, "java/nio/file/attribute/FileTime") == 0) return (void *)w_filetime_compareTo;
     if (strcmp(k->name, "java/lang/StringBuilder") == 0 ||
         strcmp(k->name, "java/lang/StringBuffer") == 0) return (void *)w_sb_compareTo;
+    if (strcmp(k->name, "java/lang/Enum") == 0) return (void *)w_compare_enum_obj;
     if (strcmp(k->name, "java/lang/Integer") == 0 || strcmp(k->name, "java/lang/Long") == 0 ||
         strcmp(k->name, "java/lang/Short") == 0 || strcmp(k->name, "java/lang/Byte") == 0 ||
         strcmp(k->name, "java/lang/Character") == 0 || strcmp(k->name, "java/lang/Boolean") == 0 ||
-        strcmp(k->name, "java/lang/Float") == 0 || strcmp(k->name, "java/lang/Double") == 0 ||
-        strcmp(k->name, "java/lang/Enum") == 0) return (void *)w_compare_natural_obj;
+        strcmp(k->name, "java/lang/Float") == 0 || strcmp(k->name, "java/lang/Double") == 0)
+      return (void *)w_compare_natural_obj;
+    if (strcmp(k->name, "java/math/BigInteger") == 0) return (void *)w_compare_bigint_obj;
+    if (strcmp(k->name, "java/math/BigDecimal") == 0) return (void *)w_compare_bigdec_obj;
+    if (strcmp(k->name, "java/time/LocalDate") == 0) return (void *)w_compare_localdate_obj;
+    if (strcmp(k->name, "java/time/LocalTime") == 0) return (void *)w_compare_localtime_obj;
+    if (strcmp(k->name, "java/time/LocalDateTime") == 0) return (void *)w_compare_localdatetime_obj;
+    if (strcmp(k->name, "java/time/Instant") == 0) return (void *)w_compare_instant_obj;
+    if (strcmp(k->name, "java/time/Duration") == 0) return (void *)w_compare_duration_obj;
+    if (strcmp(k->name, "java/time/Month") == 0) return (void *)w_compare_month_obj;
+    if (strcmp(k->name, "java/time/DayOfWeek") == 0) return (void *)w_compare_dow_obj;
+    if (strcmp(k->name, "java/time/YearMonth") == 0) return (void *)w_compare_yearmonth_obj;
+    if (strcmp(k->name, "java/time/MonthDay") == 0) return (void *)w_compare_monthday_obj;
   }
   if (strcmp(in, "java/lang/Object") == 0) {
     if (strcmp(name, "equals") == 0 && strstr(k->name, "Principal")) return (void *)w_principal_equals;
@@ -2094,6 +2161,12 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
     if (strcmp(name, "clear") == 0) return (void *)w_map_clear;
     if (strcmp(name, "keySet") == 0) return (void *)w_map_keySet;
     if (strcmp(name, "entrySet") == 0) return (void *)w_map_entrySet;
+  }
+  if ((strcmp(in, "java/util/SortedMap") == 0 ||
+       strcmp(in, "java/util/NavigableMap") == 0) &&
+      strcmp(name, "comparator") == 0 &&
+      strcmp(desc, "()Ljava/util/Comparator;") == 0) {
+    return (void *)jc_tree_comparator;
   }
   if (strcmp(in, "java/util/Comparator") == 0 && strcmp(name, "compare") == 0) {
     if (strcmp(k->name, "jc/CaseInsensitiveComparator") == 0) return (void *)w_cmp_case_insensitive;
@@ -5444,10 +5517,18 @@ static const char *class_simple_name(jc_class *k) {
   return slash ? slash + 1 : n;
 }
 
+static int64_t boxed_normalize(jc_class *k, int64_t v) {
+  if (k == g_byte) return (int64_t)(int8_t)v;
+  if (k == g_short) return (int64_t)(int16_t)v;
+  if (k == g_character) return (int64_t)(uint16_t)v;
+  if (k == g_boolean) return v != 0 ? 1 : 0;
+  return v;
+}
+
 static int64_t boxed_value(jc_object *obj) {
   int64_t v;
   memcpy(&v, (char *)obj + 8, 8);
-  return v;
+  return boxed_normalize(obj->klass, v);
 }
 
 static int is_boxed(jc_class *k) {
@@ -5547,7 +5628,8 @@ static int64_t box_to_string(jc_object *obj) {
   jc_class *k = obj->klass;
   if (k == g_integer) return jc_int_to_string((int32_t)v);
   if (k == g_long) return jc_long_to_string(v);
-  if (k == g_short || k == g_byte) return jc_int_to_string((int32_t)(int16_t)v);
+  if (k == g_byte) return jc_int_to_string((int32_t)(int8_t)v);
+  if (k == g_short) return jc_int_to_string((int32_t)(int16_t)v);
   if (k == g_boolean) return jc_bool_to_string(v != 0);
   if (k == g_character) return jc_char_to_string((int32_t)v);
   char buf[64];
@@ -5593,6 +5675,11 @@ int64_t jc_obj_toString(int64_t o) {
   if (rk != NULL && rk->name != NULL) {
     const char *rn = rk->name;
     if (strcmp(rn, "java/lang/StackTraceElement") == 0) return jc_ste_toString(o);
+    if (strcmp(rn, "jdk/dynalink/NamedOperation") == 0) return jc_dynalink_named_toString(o);
+    if (strcmp(rn, "jdk/dynalink/NamespaceOperation") == 0) return jc_dynalink_nsop_toString(o);
+    if (strcmp(rn, "jdk/dynalink/CallSiteDescriptor") == 0) return jc_dynalink_csd_toString(o);
+    if (strcmp(rn, "jdk/dynalink/beans/StaticClass") == 0) return jc_dynalink_staticclass_toString(o);
+    if (strcmp(rn, "jdk/dynalink/beans/SimpleDynamicMethod") == 0) return jc_dynalink_sdm_toString(o);
     if (strcmp(rn, "javax/naming/CompositeName") == 0 || strcmp(rn, "javax/naming/CompoundName") == 0 ||
         strcmp(rn, "javax/naming/ldap/LdapName") == 0)
       return jc_jndi_name_toString(o);
@@ -6994,6 +7081,7 @@ int64_t jc_str_lines(int64_t s) {
 /* ---------------------------------------------------------------- boxes */
 
 int64_t jc_box(jc_class *k, int64_t v) {
+  v = boxed_normalize(k, v);
   /* Cache small Integer/Long values like the JDK does; hot loops box a lot. */
   if ((k == g_integer || k == g_long) && v >= -128 && v <= 127) {
     static int64_t cache_int[256];
@@ -7019,7 +7107,9 @@ int64_t jc_box(jc_class *k, int64_t v) {
 }
 
 void jc_box_init(int64_t o, int64_t v) {
-  memcpy((char *)(intptr_t)o + 8, &v, 8);
+  jc_object *obj = (jc_object *)(intptr_t)o;
+  v = boxed_normalize(obj->klass, v);
+  memcpy((char *)obj + 8, &v, 8);
 }
 
 int64_t jc_unbox(int64_t o) {
@@ -7065,7 +7155,8 @@ int32_t jc_box_hashCode(int64_t o) {
   if (obj->klass == g_long) return (int32_t)(v ^ ((uint64_t)v >> 32));
   if (obj->klass == g_boolean) return v != 0 ? 1231 : 1237;
   if (obj->klass == g_character) return (int32_t)v;
-  if (obj->klass == g_short || obj->klass == g_byte) return (int32_t)(int16_t)v;
+  if (obj->klass == g_byte) return (int32_t)(int8_t)v;
+  if (obj->klass == g_short) return (int32_t)(int16_t)v;
   if (obj->klass == g_doublebox) return (int32_t)(v ^ ((uint64_t)v >> 32));
   return (int32_t)v;
 }
@@ -8909,7 +9000,10 @@ static jc_treemap *tree_root(jc_treemap *t) {
 /* tree_compare orders keys using the backing comparator in ascending root order. */
 static int32_t tree_compare(jc_treemap *t, int64_t a, int64_t b) {
   jc_treemap *r = tree_root(t);
-  if (r->cmp == 0) return natural_compare(a, b);
+  if (r->cmp == 0) {
+    if (a == 0 || b == 0) jc_throw_null();
+    return natural_compare(a, b);
+  }
   jc_class *iface = jc_class_for_name("java/util/Comparator");
   void *fn = jc_itab_lookup(jc_class_of(r->cmp), iface, "compare", "(Ljava/lang/Object;Ljava/lang/Object;)I");
   return ((int32_t (*)(int64_t, int64_t, int64_t))fn)(r->cmp, a, b);
@@ -8936,6 +9030,46 @@ void jc_tree_init(int64_t o) { tree_reset(tree_of(o), 0); }
 void jc_tree_init_cmp(int64_t o, int64_t cmp) {
   if (cmp == 0) jc_throw_null();
   tree_reset(tree_of(o), cmp);
+}
+
+static void tree_copy_entries(jc_treemap *t, int64_t src) {
+  int64_t keys = jc_map_keySet(src);
+  int64_t it = jc_set_iterator(keys);
+  while (jc_iter_hasNext(it)) {
+    int64_t k = jc_iter_next(it);
+    int64_t v = jc_map_get(src, k);
+    jc_tree_put((int64_t)(intptr_t)t, k, v);
+  }
+}
+
+void jc_tree_init_map(int64_t o, int64_t m) {
+  if (o == 0 || m == 0) jc_throw_null();
+  jc_treemap *t = tree_of(o);
+  tree_reset(t, 0);
+  tree_copy_entries(t, m);
+}
+
+void jc_tree_init_sorted(int64_t o, int64_t m) {
+  if (o == 0 || m == 0) jc_throw_null();
+  int64_t cmp = jc_tree_comparator(m);
+  jc_treemap *t = tree_of(o);
+  tree_reset(t, cmp);
+  tree_copy_entries(t, m);
+}
+
+int64_t jc_tree_comparator(int64_t o) {
+  int64_t target; int32_t locked = wrapper_enter(o, 0, &target);
+  if (target != o) {
+    int64_t r = jc_tree_comparator(target);
+    if (locked) wrapper_exit(o);
+    return r;
+  }
+  if (o == 0) jc_throw_null();
+  jc_treemap *t = tree_of(o);
+  int64_t r = t->cmp;
+  if (t->desc) r = r == 0 ? jc_comparator_reverse() : jc_comparator_reversed_cmp(r);
+  if (locked) wrapper_exit(o);
+  return r;
 }
 
 static int32_t tree_key_in_range(jc_treemap *v, int64_t k) {
@@ -9014,6 +9148,7 @@ static void tree_grow(jc_treemap *t, int32_t need) {
 
 /* tree_search returns the matching index, or -(insertion point) - 1. */
 static int32_t tree_search(jc_treemap *t, int64_t k) {
+  if (t->cmp == 0 && k == 0) jc_throw_null();
   int32_t lo = 0, hi = t->size - 1;
   while (lo <= hi) {
     int32_t mid = lo + (hi - lo) / 2;
@@ -9035,6 +9170,7 @@ static int64_t tree_wrap_like(int64_t orig, int64_t inner) {
 }
 
 static int64_t tree_put_raw(jc_treemap *t, int64_t k, int64_t v) {
+  if (t->size == 0) tree_compare(t, k, k);
   int32_t at = tree_search(t, k);
   if (at >= 0) {
     int64_t old = t->vals[at];
@@ -15570,16 +15706,7 @@ void jc_skipmap_clear(int64_t o) {
 }
 
 int64_t jc_skipmap_comparator(int64_t o) {
-  int64_t target; int32_t locked = wrapper_enter(o, 0, &target);
-  if (target != o) {
-    int64_t r = jc_skipmap_comparator(target);
-    if (locked) wrapper_exit(o);
-    return r;
-  }
-  if (o == 0) jc_throw_null();
-  int64_t r = ((jc_treemap *)(intptr_t)o)->cmp;
-  if (locked) wrapper_exit(o);
-  return r;
+  return jc_tree_comparator(o);
 }
 
 int64_t jc_skipmap_firstKey(int64_t o) {

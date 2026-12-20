@@ -211,10 +211,24 @@ type escapeCall struct {
 func (w *World) buildEscapeSummaries() error {
 	w.escSummaries = map[string]*escSummary{}
 	w.escMethods = map[string]*MethodInfo{}
+	w.escapeFailed = map[string]bool{}
 	type methodAnalysis struct {
-		ci *ClassInfo
-		mi *MethodInfo
-		an *Analysis
+		ci     *ClassInfo
+		mi     *MethodInfo
+		an     *Analysis
+		failed bool
+	}
+	recordFailure := func(mi *MethodInfo, err error) bool {
+		w.escapeFailed[mi.Sym] = true
+		if w.collectErrors {
+			w.issues = append(w.issues, CompileIssue{
+				Method:  mi.Owner.Name + "." + mi.Name + mi.Desc,
+				Error:   err.Error(),
+				Stubbed: w.reflectionOnly[mi.Sym],
+			})
+			return true
+		}
+		return w.reflectionOnly[mi.Sym]
 	}
 	var methods []methodAnalysis
 	for _, name := range w.Order {
@@ -232,6 +246,9 @@ func (w *World) buildEscapeSummaries() error {
 			}
 			an, err := analyze(ci.CF, m, w)
 			if err != nil {
+				if recordFailure(mi, err) {
+					continue
+				}
 				return err
 			}
 			methods = append(methods, methodAnalysis{ci: ci, mi: mi, an: an})
@@ -241,10 +258,20 @@ func (w *World) buildEscapeSummaries() error {
 	}
 	for {
 		changed := false
-		for _, ma := range methods {
+		for i := range methods {
+			ma := &methods[i]
+			if ma.failed {
+				continue
+			}
 			old := w.escSummaries[ma.mi.Sym]
 			ns, err := w.summarizeMethod(ma.ci, ma.mi, ma.an)
 			if err != nil {
+				if recordFailure(ma.mi, err) {
+					ma.failed = true
+					delete(w.escSummaries, ma.mi.Sym)
+					delete(w.escMethods, ma.mi.Sym)
+					continue
+				}
 				return err
 			}
 			if old.escape.union(ns.escape) || old.retAlias.union(ns.retAlias) {
@@ -255,7 +282,11 @@ func (w *World) buildEscapeSummaries() error {
 			break
 		}
 	}
-	for _, ma := range methods {
+	for i := range methods {
+		ma := &methods[i]
+		if ma.failed {
+			continue
+		}
 		if pc, cls, ok := w.findReturnAlloc(ma.ci, ma.mi, ma.an); ok {
 			s := w.escSummaries[ma.mi.Sym]
 			s.retAllocPC = pc

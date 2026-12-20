@@ -70,6 +70,9 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 				}
 				continue
 			}
+			if w.collectErrors && w.escapeFailed[mi.Sym] {
+				continue
+			}
 			if err := LowerMethod(w, ci, mi, mod); err != nil {
 				if w.collectErrors {
 					mod.RemoveFunc(mi.Sym)
@@ -1025,6 +1028,9 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_map_isEmpty", "i32", []string{"i64"}},
 		{"jc_tree_init", "void", []string{"i64"}},
 		{"jc_tree_init_cmp", "void", []string{"i64", "i64"}},
+		{"jc_tree_init_map", "void", []string{"i64", "i64"}},
+		{"jc_tree_init_sorted", "void", []string{"i64", "i64"}},
+		{"jc_tree_comparator", "i64", []string{"i64"}},
 		{"jc_tree_put", "i64", []string{"i64", "i64", "i64"}},
 		{"jc_tree_get", "i64", []string{"i64", "i64"}},
 		{"jc_tree_contains", "i32", []string{"i64", "i64"}},
@@ -2246,8 +2252,14 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_aarray_toString", "i64", []string{"i64", "i32"}},
 		{"jc_varhandle_new_field", "i64", []string{"i64", "i64", "i64", "i64", "i32"}},
 		{"jc_varhandle_new_array", "i64", []string{"i64"}},
+		{"jc_varhandle_new_filter_value", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_varhandle_new_filter_coordinates", "i64", []string{"i64", "i32", "i64"}},
+		{"jc_varhandle_new_insert_coordinates", "i64", []string{"i64", "i32", "i64"}},
+		{"jc_varhandle_new_permute_coordinates", "i64", []string{"i64", "i64", "i64"}},
+		{"jc_varhandle_new_collect_coordinates", "i64", []string{"i64", "i32", "i64"}},
+		{"jc_varhandle_new_drop_coordinates", "i64", []string{"i64", "i32", "i64"}},
 		{"jc_methodhandles_lookup", "i64", nil},
-		{"jc_varhandle_op", "i64", []string{"i64", "i64", "i64", "i64", "i64", "i32", "ptr"}},
+		{"jc_varhandle_op", "i64", []string{"i64", "i64", "i64", "i64", "i64", "i64", "i64", "i64", "i64", "i32", "ptr"}},
 		{"jc_varhandle_fence", "void", nil},
 		{"jc_varhandle_has_exact", "i32", []string{"i64"}},
 		{"jc_varhandle_with_exact", "i64", []string{"i64", "i32"}},
@@ -2366,7 +2378,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_byteorder_native", "i64", nil},
 		{"jc_byteorder_const", "i64", []string{"i32"}},
 		{"jc_byteorder_toString", "i64", []string{"i64"}},
-		{"jc_varhandle_invoke_mode", "i64", []string{"i64", "i64", "i64", "i64", "i64", "i32", "ptr", "i32"}},
+		{"jc_varhandle_invoke_mode", "i64", []string{"i64", "i64", "i64", "i64", "i64", "i64", "i64", "i64", "i64", "i32", "ptr", "i32"}},
 		{"jc_mt_of1", "i64", []string{"i64"}},
 		{"jc_mt_of2", "i64", []string{"i64", "i64"}},
 		{"jc_mt_of2_var", "i64", []string{"i64", "i64", "i64"}},
@@ -2918,6 +2930,8 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_classloader_init_parent", "void", []string{"i64", "i64"}},
 		{"jc_classloader_init_name", "void", []string{"i64", "i64", "i64"}},
 		{"jc_classloader_getParent", "i64", []string{"i64"}},
+		{"jc_classloader_getName", "i64", []string{"i64"}},
+		{"jc_classloader_v_getName", "i64", []string{"i64"}},
 		{"jc_classloader_loadClass", "i64", []string{"i64", "i64"}},
 		{"jc_classloader_v_loadClass", "i64", []string{"i64", "i64"}},
 		{"jc_classloader_loadClass2", "i64", []string{"i64", "i64", "i32"}},
@@ -3401,6 +3415,8 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_zoned_plus_days", "i64", []string{"i64", "i64"}},
 		{"jc_zoned_plus_hours", "i64", []string{"i64", "i64"}},
 		{"jc_zoned_plus_months", "i64", []string{"i64", "i64"}},
+		{"jc_zoned_with_earlier_offset", "i64", []string{"i64"}},
+		{"jc_zoned_with_later_offset", "i64", []string{"i64"}},
 		{"jc_zoned_toString", "i64", []string{"i64"}},
 		{"jc_yearmonth_of", "i64", []string{"i32", "i32"}},
 		{"jc_yearmonth_getYear", "i32", []string{"i64"}},
@@ -3653,6 +3669,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_comparator_nulls_last", "i64", []string{"i64"}},
 
 		{"jc_comparator_reverse", "i64", nil},
+		{"jc_collections_reverse_order_cmp", "i64", []string{"i64"}},
 		{"jc_stream_source", "i64", []string{"i64"}},
 		{"jc_stream_source_parallel", "i64", []string{"i64"}},
 		{"jc_stream_parallel", "i64", []string{"i64"}},
@@ -5867,7 +5884,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		"jc_sqlts_", "jc_dpi_", "jc_drivermanager_", "jc_jdbctype_",
 		"jc_rowid_", "jc_clientinfo_", "jc_pseudocolumn_", "jc_eventobject_",
 		"jc_connectionevent_", "jc_statementevent_", "jc_rowsetevent_",
-		"jc_jna_", "jc_swt_", "jc_gl_", "jc_ffm_", "jc_img_", "jc_fx_",
+		"jc_jna_", "jc_swt_", "jc_gl_", "jc_ffm_", "jc_img_", "jc_fx_", "jc_p11_",
 	}
 	type jdbcDecl struct {
 		sym  string

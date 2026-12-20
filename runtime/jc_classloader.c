@@ -33,6 +33,7 @@ struct jc_loader_state {
   int64_t obj;            /* loader object; cycle is not globally rooted */
   int64_t parent;         /* parent loader, kept alive while this loader lives */
   int64_t urls;           /* java.net.URL[] */
+  int64_t name;           /* Java String loader name, or 0 for unnamed */
   int32_t kind;
   int32_t closed;
   int32_t module_first;
@@ -461,6 +462,7 @@ void jc_classloader_init(int64_t o) {
   jc_loader_state *st = state_for(o, 1);
   st->kind = JC_LOADER_DEFAULT;
   st->parent = system_loader_obj();
+  st->name = 0;
 }
 
 void jc_classloader_init_parent(int64_t o, int64_t parent) {
@@ -469,11 +471,15 @@ void jc_classloader_init_parent(int64_t o, int64_t parent) {
   jc_loader_state *st = state_for(o, 1);
   st->kind = JC_LOADER_DEFAULT;
   st->parent = parent;
+  st->name = 0;
 }
 
 void jc_classloader_init_name(int64_t o, int64_t name, int64_t parent) {
-  (void)name;
   jc_classloader_init_parent(o, parent);
+  if (o != 0) {
+    jc_loader_state *st = state_for(o, 1);
+    st->name = name;
+  }
 }
 
 int64_t jc_classloader_getParent(int64_t o) {
@@ -505,15 +511,17 @@ void jc_urlclassloader_init_factory(int64_t o, int64_t urls, int64_t parent, int
 }
 
 void jc_urlclassloader_init_name(int64_t o, int64_t name, int64_t urls, int64_t parent) {
-  (void)name;
   urlclass_init_impl(o, urls, parent, 1);
+  jc_loader_state *st = state_for(o, 1);
+  st->name = name;
 }
 
 void jc_urlclassloader_init_name_factory(int64_t o, int64_t name, int64_t urls,
                                          int64_t parent, int64_t factory) {
-  (void)name;
   (void)factory;
   urlclass_init_impl(o, urls, parent, 1);
+  jc_loader_state *st = state_for(o, 1);
+  st->name = name;
 }
 
 static int64_t new_urlclassloader(int64_t urls, int64_t parent, int32_t has_parent) {
@@ -1274,6 +1282,22 @@ static int64_t call_fn2(void *fn, int64_t a, int64_t b) {
 
 static int64_t call_fn3(void *fn, int64_t a, int64_t b, int64_t c) {
   return ((int64_t (*)(int64_t, int64_t, int64_t))fn)(a, b, c);
+}
+
+int64_t jc_classloader_getName(int64_t o) {
+  if (o == 0) jc_throw_null();
+  jc_loader_state *st = state_for(o, 1);
+  if (st == NULL) return 0;
+  if (st->kind == JC_LOADER_SYSTEM) return cl_str("app");
+  if (st->kind == JC_LOADER_PLATFORM) return cl_str("platform");
+  return st->name;
+}
+
+int64_t jc_classloader_v_getName(int64_t o) {
+  if (o == 0) jc_throw_null();
+  void *ov = find_override(o, "getName", "()Ljava/lang/String;");
+  if (ov != NULL) return ((int64_t (*)(int64_t))ov)(o);
+  return jc_classloader_getName(o);
 }
 
 /* --------------------------------------------------------- URL helpers */

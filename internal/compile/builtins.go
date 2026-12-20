@@ -233,6 +233,7 @@ func init() {
 		"java/time/DayOfWeek":                     {Name: "java/time/DayOfWeek", Super: "java/lang/Enum", Size: 24},
 		"java/time/format/DateTimeFormatter":      {Name: "java/time/format/DateTimeFormatter", Super: "java/lang/Object", Size: 24},
 		"java/time/DateTimeException":             {Name: "java/time/DateTimeException", Super: "java/lang/RuntimeException", Size: 24},
+		"java/time/zone/ZoneRulesException":       {Name: "java/time/zone/ZoneRulesException", Super: "java/time/DateTimeException", Size: 24},
 		"java/time/format/DateTimeParseException": {Name: "java/time/format/DateTimeParseException", Super: "java/time/DateTimeException", Size: 24},
 		"java/util/Random":                        {Name: "java/util/Random", Super: "java/lang/Object", Size: 16},
 		"java/util/Scanner":                       {Name: "java/util/Scanner", Super: "java/lang/Object", Size: 16},
@@ -1989,6 +1990,8 @@ func buildIntrinsics() map[string]*Intrinsic {
 	treeReq := []string{"java/util/TreeMap", "java/util/TreeSet", "java/util/Comparator", "java/util/NoSuchElementException", "java/util/Set", "java/util/Iterator", "java/lang/IllegalArgumentException"}
 	add("java/util/TreeMap", "<init>", "()V", &Intrinsic{Sym: "jc_tree_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: treeReq})
 	add("java/util/TreeMap", "<init>", "(Ljava/util/Comparator;)V", &Intrinsic{Sym: "jc_tree_init_cmp", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: treeReq})
+	add("java/util/TreeMap", "<init>", "(Ljava/util/Map;)V", &Intrinsic{Sym: "jc_tree_init_map", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: treeReq})
+	add("java/util/TreeMap", "<init>", "(Ljava/util/SortedMap;)V", &Intrinsic{Sym: "jc_tree_init_sorted", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: treeReq})
 	add("java/util/TreeMap", "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_tree_put", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: treeReq})
 	add("java/util/TreeMap", "get", "(Ljava/lang/Object;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_tree_get", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/util/TreeMap", "containsKey", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_tree_contains", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: treeReq})
@@ -2003,6 +2006,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/util/TreeMap", "values", "()Ljava/util/Collection;", &Intrinsic{Sym: "jc_tree_values", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: treeReq})
 	add("java/util/TreeMap", "firstKey", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_tree_firstKey", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: treeReq})
 	add("java/util/TreeMap", "lastKey", "()Ljava/lang/Object;", &Intrinsic{Sym: "jc_tree_lastKey", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: treeReq})
+	add("java/util/TreeMap", "comparator", "()Ljava/util/Comparator;", &Intrinsic{Sym: "jc_tree_comparator", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: treeReq})
 	add("java/util/TreeMap", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_map_to_string", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	for _, treeOwner := range []string{"java/util/NavigableMap", "java/util/SortedMap"} {
 		add(treeOwner, "size", "()I", &Intrinsic{Sym: "jc_map_size", Ret: "i32", Params: []string{"i64"}, Instance: true})
@@ -3046,6 +3050,8 @@ func buildIntrinsics() map[string]*Intrinsic {
 	cmpReq := []string{"java/util/Comparator", "java/util/Collections$ReverseComparator", "java/util/Collections$NaturalComparator", "java/lang/Comparable"}
 	add("java/util/Comparator", "reverseOrder", "()Ljava/util/Comparator;", &Intrinsic{Sym: "jc_comparator_reverse", Ret: "i64", Requires: cmpReq})
 	add("java/util/Comparator", "naturalOrder", "()Ljava/util/Comparator;", &Intrinsic{Sym: "jc_comparator_natural", Ret: "i64", Requires: cmpReq})
+	add("java/util/Collections", "reverseOrder", "()Ljava/util/Comparator;", &Intrinsic{Sym: "jc_comparator_reverse", Ret: "i64", Requires: cmpReq})
+	add("java/util/Collections", "reverseOrder", "(Ljava/util/Comparator;)Ljava/util/Comparator;", &Intrinsic{Sym: "jc_collections_reverse_order_cmp", Ret: "i64", Params: []string{"i64"}, Requires: cmpReq})
 
 	// java.util.Date / TimeZone and the complete java.text surface.
 	textReq := []string{
@@ -3400,6 +3406,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	timeReq := []string{"java/time/LocalDate", "java/time/LocalTime", "java/time/LocalDateTime",
 		"java/time/Instant", "java/time/Duration", "java/time/Month", "java/time/DayOfWeek",
 		"java/time/format/DateTimeFormatter", "java/time/DateTimeException",
+		"java/time/zone/ZoneRulesException",
 		"java/time/format/DateTimeParseException"}
 	tstatic := func(owner, name, desc, sym, ret string, params ...string) {
 		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret, Params: params, Requires: timeReq})
@@ -3467,9 +3474,11 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/time/MonthDay", "compareTo", "(Ljava/time/MonthDay;)I", &Intrinsic{Sym: "jc_monthday_compareTo", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/time/MonthDay", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_monthday_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("java/time/ZoneId", "of", "(Ljava/lang/String;)Ljava/time/ZoneId;", &Intrinsic{Sym: "jc_zone_id_of", Ret: "i64", Params: []string{"i64"}, Requires: timeReq})
-	add("java/time/ZoneId", "systemDefault", "()Ljava/time/ZoneId;", &Intrinsic{Sym: "jc_zone_system_default", Ret: "i64", Requires: timeReq})
+	zoneDefaultReq := append(append([]string{}, timeReq...), "java/util/TimeZone")
+	add("java/time/ZoneId", "systemDefault", "()Ljava/time/ZoneId;", &Intrinsic{Sym: "jc_zone_system_default", Ret: "i64", Requires: zoneDefaultReq})
 	add("java/time/ZoneId", "getId", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_zone_get_id", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("java/time/ZoneId", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_zone_get_id", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/time/ZoneId", "equals", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_zone_equal", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/time/ZoneOffset", "of", "(Ljava/lang/String;)Ljava/time/ZoneOffset;", &Intrinsic{Sym: "jc_zoneoffset_of", Ret: "i64", Params: []string{"i64"}, Requires: timeReq})
 	add("java/time/ZoneOffset", "ofHours", "(I)Ljava/time/ZoneOffset;", &Intrinsic{Sym: "jc_zoneoffset_of_hours", Ret: "i64", Params: []string{"i32"}, Requires: timeReq})
 	add("java/time/ZoneOffset", "ofHoursMinutes", "(II)Ljava/time/ZoneOffset;", &Intrinsic{Sym: "jc_zoneoffset_of_hours_minutes", Ret: "i64", Params: []string{"i32", "i32"}, Requires: timeReq})
@@ -3505,6 +3514,8 @@ func buildIntrinsics() map[string]*Intrinsic {
 		{"plusDays", "(J)Ljava/time/ZonedDateTime;", "jc_zoned_plus_days", "i64"},
 		{"plusHours", "(J)Ljava/time/ZonedDateTime;", "jc_zoned_plus_hours", "i64"},
 		{"plusMonths", "(J)Ljava/time/ZonedDateTime;", "jc_zoned_plus_months", "i64"},
+		{"withEarlierOffsetAtOverlap", "()Ljava/time/ZonedDateTime;", "jc_zoned_with_earlier_offset", "i64"},
+		{"withLaterOffsetAtOverlap", "()Ljava/time/ZonedDateTime;", "jc_zoned_with_later_offset", "i64"},
 		{"toString", "()Ljava/lang/String;", "jc_zoned_toString", "i64"},
 	} {
 		params := []string{"i64"}
@@ -5850,6 +5861,22 @@ func buildIntrinsics() map[string]*Intrinsic {
 		&Intrinsic{Sym: "jc_varhandle_new_byte_array_view", Ret: "i64", Params: []string{"i64", "i64"}, Requires: append(append([]string{}, atomicReq...), "java/nio/ByteOrder")})
 	add("java/lang/invoke/MethodHandles", "byteBufferViewVarHandle", "(Ljava/lang/Class;Ljava/nio/ByteOrder;)Ljava/lang/invoke/VarHandle;",
 		&Intrinsic{Sym: "jc_varhandle_new_byte_buffer_view", Ret: "i64", Params: []string{"i64", "i64"}, Requires: append(append([]string{}, atomicReq...), "java/nio/ByteOrder", "java/nio/ByteBuffer")})
+	vhAdapterReq := append(append([]string{}, atomicReq...),
+		"java/lang/invoke/MethodHandle", "java/lang/invoke/MethodType", "java/util/List",
+		"java/lang/IllegalStateException", "java/lang/RuntimeException",
+		"java/lang/Error", "java/lang/Throwable")
+	add("java/lang/invoke/MethodHandles", "filterValue", "(Ljava/lang/invoke/VarHandle;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/VarHandle;",
+		&Intrinsic{Sym: "jc_varhandle_new_filter_value", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Requires: vhAdapterReq})
+	add("java/lang/invoke/MethodHandles", "filterCoordinates", "(Ljava/lang/invoke/VarHandle;I[Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/VarHandle;",
+		&Intrinsic{Sym: "jc_varhandle_new_filter_coordinates", Ret: "i64", Params: []string{"i64", "i32", "i64"}, Requires: vhAdapterReq})
+	add("java/lang/invoke/MethodHandles", "insertCoordinates", "(Ljava/lang/invoke/VarHandle;I[Ljava/lang/Object;)Ljava/lang/invoke/VarHandle;",
+		&Intrinsic{Sym: "jc_varhandle_new_insert_coordinates", Ret: "i64", Params: []string{"i64", "i32", "i64"}, Requires: vhAdapterReq})
+	add("java/lang/invoke/MethodHandles", "permuteCoordinates", "(Ljava/lang/invoke/VarHandle;Ljava/util/List;[I)Ljava/lang/invoke/VarHandle;",
+		&Intrinsic{Sym: "jc_varhandle_new_permute_coordinates", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Requires: vhAdapterReq})
+	add("java/lang/invoke/MethodHandles", "collectCoordinates", "(Ljava/lang/invoke/VarHandle;ILjava/lang/invoke/MethodHandle;)Ljava/lang/invoke/VarHandle;",
+		&Intrinsic{Sym: "jc_varhandle_new_collect_coordinates", Ret: "i64", Params: []string{"i64", "i32", "i64"}, Requires: vhAdapterReq})
+	add("java/lang/invoke/MethodHandles", "dropCoordinates", "(Ljava/lang/invoke/VarHandle;I[Ljava/lang/Class;)Ljava/lang/invoke/VarHandle;",
+		&Intrinsic{Sym: "jc_varhandle_new_drop_coordinates", Ret: "i64", Params: []string{"i64", "i32", "i64"}, Requires: vhAdapterReq})
 	add("java/lang/invoke/MethodHandles$Lookup", "findVarHandle", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/VarHandle;",
 		&Intrinsic{Sym: "jc_varhandle_new_field", Ret: "i64", Params: []string{"i64", "i64", "i64", "i64", "i32"}, Instance: true, Extra: []string{"i32 0"}, Requires: atomicReq})
 	add("java/lang/invoke/MethodHandles$Lookup", "findStaticVarHandle", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/VarHandle;",
@@ -6744,6 +6771,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/lang/ClassLoader", "<init>", "(Ljava/lang/ClassLoader;)V", &Intrinsic{Sym: "jc_classloader_init_parent", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: clReq})
 	add("java/lang/ClassLoader", "<init>", "(Ljava/lang/String;Ljava/lang/ClassLoader;)V", &Intrinsic{Sym: "jc_classloader_init_name", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: clReq})
 	cl("getParent", "()Ljava/lang/ClassLoader;", "jc_classloader_getParent", "i64")
+	clv("getName", "()Ljava/lang/String;", "jc_classloader_getName", "jc_classloader_v_getName", "i64")
 	clv("loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", "jc_classloader_loadClass", "jc_classloader_v_loadClass", "i64", "i64")
 	clv("loadClass", "(Ljava/lang/String;Z)Ljava/lang/Class;", "jc_classloader_loadClass2", "jc_classloader_v_loadClass2", "i64", "i64", "i32")
 	cl("findLoadedClass", "(Ljava/lang/String;)Ljava/lang/Class;", "jc_classloader_findLoadedClass", "i64", "i64")

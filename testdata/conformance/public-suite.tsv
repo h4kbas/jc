@@ -29,6 +29,7 @@ jvm	testdata/corpus/StackTraceElementApi.java	StackTraceElementApi
 jvm	testdata/corpus/SuppressedExceptions.java	SuppressedExceptions
 jvm	testdata/corpus/UnsafeBasics.java	UnsafeBasics
 jvm	testdata/corpus/VarHandlesFull.java	VarHandlesFull
+jvm	testdata/corpus/MethodHandlesUnreflectAdapters.java	MethodHandlesUnreflectAdapters
 jvm	testdata/corpus/ProxyCompleteness.java	ProxyCompleteness
 jvm	testdata/corpus/ReflectionFidelity.java	ReflectionFidelity
 
