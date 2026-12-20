@@ -1057,11 +1057,11 @@ static void display_add_extensions(int64_t o, const jc_locale_data_entry *meta,
   snprintf(work, sizeof work, "%s", ext);
 
   int has_u = 0;
-  char *scan = work;
+  const char *scan = ext;
   while (*scan) {
-    char *dash = strchr(scan, '-');
-    if (dash != NULL) *dash = '\0';
-    if (strlen(scan) == 1 && scan[0] == 'u') { has_u = 1; break; }
+    const char *dash = strchr(scan, '-');
+    size_t len = dash != NULL ? (size_t)(dash - scan) : strlen(scan);
+    if (len == 1 && scan[0] == 'u') { has_u = 1; break; }
     if (dash == NULL) break;
     scan = dash + 1;
   }
