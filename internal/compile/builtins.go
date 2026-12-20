@@ -233,6 +233,7 @@ func init() {
 		"java/time/DayOfWeek":                     {Name: "java/time/DayOfWeek", Super: "java/lang/Enum", Size: 24},
 		"java/time/format/DateTimeFormatter":      {Name: "java/time/format/DateTimeFormatter", Super: "java/lang/Object", Size: 24},
 		"java/time/DateTimeException":             {Name: "java/time/DateTimeException", Super: "java/lang/RuntimeException", Size: 24},
+		"java/time/zone/ZoneRulesException":       {Name: "java/time/zone/ZoneRulesException", Super: "java/time/DateTimeException", Size: 24},
 		"java/time/format/DateTimeParseException": {Name: "java/time/format/DateTimeParseException", Super: "java/time/DateTimeException", Size: 24},
 		"java/util/Random":                        {Name: "java/util/Random", Super: "java/lang/Object", Size: 16},
 		"java/util/Scanner":                       {Name: "java/util/Scanner", Super: "java/lang/Object", Size: 16},
@@ -3391,6 +3392,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	timeReq := []string{"java/time/LocalDate", "java/time/LocalTime", "java/time/LocalDateTime",
 		"java/time/Instant", "java/time/Duration", "java/time/Month", "java/time/DayOfWeek",
 		"java/time/format/DateTimeFormatter", "java/time/DateTimeException",
+		"java/time/zone/ZoneRulesException",
 		"java/time/format/DateTimeParseException"}
 	tstatic := func(owner, name, desc, sym, ret string, params ...string) {
 		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret, Params: params, Requires: timeReq})
@@ -3458,9 +3460,11 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/time/MonthDay", "compareTo", "(Ljava/time/MonthDay;)I", &Intrinsic{Sym: "jc_monthday_compareTo", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/time/MonthDay", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_monthday_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("java/time/ZoneId", "of", "(Ljava/lang/String;)Ljava/time/ZoneId;", &Intrinsic{Sym: "jc_zone_id_of", Ret: "i64", Params: []string{"i64"}, Requires: timeReq})
-	add("java/time/ZoneId", "systemDefault", "()Ljava/time/ZoneId;", &Intrinsic{Sym: "jc_zone_system_default", Ret: "i64", Requires: timeReq})
+	zoneDefaultReq := append(append([]string{}, timeReq...), "java/util/TimeZone")
+	add("java/time/ZoneId", "systemDefault", "()Ljava/time/ZoneId;", &Intrinsic{Sym: "jc_zone_system_default", Ret: "i64", Requires: zoneDefaultReq})
 	add("java/time/ZoneId", "getId", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_zone_get_id", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("java/time/ZoneId", "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_zone_get_id", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/time/ZoneId", "equals", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_zone_equal", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/time/ZoneOffset", "of", "(Ljava/lang/String;)Ljava/time/ZoneOffset;", &Intrinsic{Sym: "jc_zoneoffset_of", Ret: "i64", Params: []string{"i64"}, Requires: timeReq})
 	add("java/time/ZoneOffset", "ofHours", "(I)Ljava/time/ZoneOffset;", &Intrinsic{Sym: "jc_zoneoffset_of_hours", Ret: "i64", Params: []string{"i32"}, Requires: timeReq})
 	add("java/time/ZoneOffset", "ofHoursMinutes", "(II)Ljava/time/ZoneOffset;", &Intrinsic{Sym: "jc_zoneoffset_of_hours_minutes", Ret: "i64", Params: []string{"i32", "i32"}, Requires: timeReq})
@@ -3496,6 +3500,8 @@ func buildIntrinsics() map[string]*Intrinsic {
 		{"plusDays", "(J)Ljava/time/ZonedDateTime;", "jc_zoned_plus_days", "i64"},
 		{"plusHours", "(J)Ljava/time/ZonedDateTime;", "jc_zoned_plus_hours", "i64"},
 		{"plusMonths", "(J)Ljava/time/ZonedDateTime;", "jc_zoned_plus_months", "i64"},
+		{"withEarlierOffsetAtOverlap", "()Ljava/time/ZonedDateTime;", "jc_zoned_with_earlier_offset", "i64"},
+		{"withLaterOffsetAtOverlap", "()Ljava/time/ZonedDateTime;", "jc_zoned_with_later_offset", "i64"},
 		{"toString", "()Ljava/lang/String;", "jc_zoned_toString", "i64"},
 	} {
 		params := []string{"i64"}

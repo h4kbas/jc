@@ -4049,6 +4049,8 @@ int64_t jc_zoned_with_zone_same_instant(int64_t o, int64_t zone);
 int64_t jc_zoned_plus_days(int64_t o, int64_t n);
 int64_t jc_zoned_plus_hours(int64_t o, int64_t n);
 int64_t jc_zoned_plus_months(int64_t o, int64_t n);
+int64_t jc_zoned_with_earlier_offset(int64_t o);
+int64_t jc_zoned_with_later_offset(int64_t o);
 int64_t jc_zoned_toString(int64_t o);
 int64_t jc_yearmonth_of(int32_t y, int32_t m);
 int32_t jc_yearmonth_getYear(int64_t o);
@@ -4846,6 +4848,11 @@ int64_t jc_timezone_getDisplayName_default_loc(int64_t o, int64_t locale);
 int32_t jc_timezone_hasSameRules(int64_t a, int64_t b);
 int64_t jc_timezone_clone(int64_t o);
 int32_t jc_tz_offset_for_id(const char *id, int64_t millis, int32_t *dst_off);
+int32_t jc_tz_offset_secs_for_id(const char *id, int64_t secs, int32_t *dst_off);
+int jc_tz_has_zone_id(const char *id);
+int64_t jc_tz_resolve_local_secs(const char *id, int64_t local_secs, int32_t *out_offset,
+                                 int64_t *out_local_secs);
+int jc_tz_local_offset_range(const char *id, int64_t local_secs, int32_t *earlier, int32_t *later);
 void jc_tz_abbr_for_id(const char *id, int64_t millis, char *out, size_t cap);
 int64_t jc_tz_from_local_seconds(int64_t local_secs, int32_t millis_part, const char *id);
 int64_t jc_tz_millis_from_civil(int y, int mon, int day, int hour, int minute, int sec,
