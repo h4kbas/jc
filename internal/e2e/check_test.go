@@ -232,6 +232,78 @@ public class Main {
 		}
 	})
 
+	t.Run("multiple verifier failures", func(t *testing.T) {
+		cp := newConfPool()
+		first := cp.methodref("CheckMultipleIssues", "first", "()V")
+		second := cp.methodref("CheckMultipleIssues", "second", "()V")
+		var mainCode []byte
+		mainCode = append(mainCode, 0xB8)
+		mainCode = bcU2(mainCode, first)
+		mainCode = append(mainCode, 0xB8)
+		mainCode = bcU2(mainCode, second)
+		mainCode = append(mainCode, 0xB1)
+		badCode := []byte{0x04, 0xAC} // iconst_1; ireturn in a void method
+		data := buildConfClass(cp, "CheckMultipleIssues", 52, 0, 0x0021, []confMethod{
+			conformanceMain(cp, mainCode, 0, 1),
+			{access: 0x0009, name: "first", desc: "()V", maxStack: 1, maxLocals: 0, code: badCode},
+			{access: 0x0009, name: "second", desc: "()V", maxStack: 1, maxLocals: 0, code: badCode},
+		}, nil)
+		dir := filepath.Join(tmp, "multiple-issues")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, "CheckMultipleIssues.class")
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got := run(t, "", jc, "check", "--release", "8", "-json", "-cp", dir,
+			"-main", "CheckMultipleIssues", path)
+		if got.code != 1 {
+			t.Fatalf("check exit = %d, want 1; stdout=%s stderr=%s", got.code, got.out, got.err)
+		}
+		var report struct {
+			Supported bool   `json:"supported"`
+			Buildable bool   `json:"buildable"`
+			Error     string `json:"error"`
+			Issues    []struct {
+				Method string `json:"method"`
+				Error  string `json:"error"`
+			} `json:"issues"`
+			Unsupported []struct {
+				Kind string `json:"kind"`
+				Name string `json:"name"`
+			} `json:"unsupportedDependencies"`
+		}
+		if err := json.Unmarshal([]byte(got.out), &report); err != nil {
+			t.Fatalf("invalid JSON: %v\n%s", err, got.out)
+		}
+		if report.Supported || report.Buildable || report.Error != "" {
+			t.Fatalf("unexpected report: %+v", report)
+		}
+		if len(report.Issues) != 2 {
+			t.Fatalf("got %d issues, want 2: %+v", len(report.Issues), report.Issues)
+		}
+		seen := map[string]bool{}
+		for _, issue := range report.Issues {
+			seen[issue.Method] = true
+			if !strings.Contains(issue.Error, "return type int is not assignable to void") {
+				t.Fatalf("unexpected issue error: %+v", issue)
+			}
+		}
+		if !seen["CheckMultipleIssues.first()V"] || !seen["CheckMultipleIssues.second()V"] {
+			t.Fatalf("missing verifier issues: %+v", report.Issues)
+		}
+		deps := map[string]bool{}
+		for _, dep := range report.Unsupported {
+			if dep.Kind == "compile" {
+				deps[dep.Name] = true
+			}
+		}
+		if !deps["CheckMultipleIssues.first()V"] || !deps["CheckMultipleIssues.second()V"] {
+			t.Fatalf("missing failure dependencies: %+v", report.Unsupported)
+		}
+	})
+
 	t.Run("missing third-party class", func(t *testing.T) {
 		dir := filepath.Join(tmp, "missing")
 		if err := os.MkdirAll(dir, 0o755); err != nil {

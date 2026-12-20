@@ -70,6 +70,9 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 				}
 				continue
 			}
+			if w.collectErrors && w.escapeFailed[mi.Sym] {
+				continue
+			}
 			if err := LowerMethod(w, ci, mi, mod); err != nil {
 				if w.collectErrors {
 					mod.RemoveFunc(mi.Sym)
