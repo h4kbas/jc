@@ -171,7 +171,7 @@ public class NativeSwing {
                 if (r < 60 && g < 60 && b > 150) blue++;
             }
         }
-        System.out.println("shot=" + shot.getWidth() + "x" + shot.getHeight() + ":" + (blue > 100));
+        System.out.println("shot=" + (shot.getWidth() == 180 && shot.getHeight() == 120) + ":" + (blue > 100));
         Point bp = button.getLocationOnScreen();
         robot.mouseMove(bp.x + button.getWidth() / 2, bp.y + button.getHeight() / 2);
         robot.mousePress(InputEvent.BUTTON1_DOWN_MASK);
@@ -219,7 +219,7 @@ public class NativeFX extends Application {
                 if (g > 150 && r < 80 && b < 100) green++;
             }
         }
-        System.out.println("shot=" + shot.getWidth() + "x" + shot.getHeight() + ":" + (green > 100));
+        System.out.println("shot=" + (shot.getWidth() == 200 && shot.getHeight() == 150) + ":" + (green > 100));
         stage.close();
         System.out.println("hidden=" + !stage.isShowing());
     }

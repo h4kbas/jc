@@ -570,19 +570,19 @@ static int x11_capture(uint32_t *argb, int w, int h) {
       uint32_t r = 0, g = 0, b = 0;
       if (img->red_mask) {
         int rs = __builtin_ctzll((unsigned long long)img->red_mask);
-        int rb = 64 - __builtin_clzll((unsigned long long)img->red_mask);
+        int rb = (64 - __builtin_clzll((unsigned long long)img->red_mask)) - rs;
         r = (uint32_t)((p & img->red_mask) >> rs);
         if (rb > 8) r >>= (rb - 8);
       }
       if (img->green_mask) {
         int gs = __builtin_ctzll((unsigned long long)img->green_mask);
-        int gb = 64 - __builtin_clzll((unsigned long long)img->green_mask);
+        int gb = (64 - __builtin_clzll((unsigned long long)img->green_mask)) - gs;
         g = (uint32_t)((p & img->green_mask) >> gs);
         if (gb > 8) g >>= (gb - 8);
       }
       if (img->blue_mask) {
         int bs = __builtin_ctzll((unsigned long long)img->blue_mask);
-        int bb = 64 - __builtin_clzll((unsigned long long)img->blue_mask);
+        int bb = (64 - __builtin_clzll((unsigned long long)img->blue_mask)) - bs;
         b = (uint32_t)((p & img->blue_mask) >> bs);
         if (bb > 8) b >>= (bb - 8);
       }

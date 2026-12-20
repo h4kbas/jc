@@ -1837,6 +1837,8 @@ static int native_gui_active(void) {
   if (jc_gui_available() && jc_gui_init()) {
     ok = 1;
     atexit(jc_gui_shutdown);
+    (void)system_eq();
+    edt_ensure();
   }
   return ok;
 }

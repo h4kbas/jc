@@ -59,8 +59,9 @@ static int sw_class_is(int64_t o, const char *name) {
 
 static int sw_is_swing(int64_t o) {
   if (!o) return 0;
-  jc_class *k = jc_class_of(o);
-  return k && k->name && strncmp(k->name, "javax/swing/", 12) == 0;
+  for (jc_class *k = jc_class_of(o); k; k = k->super)
+    if (k->name && strncmp(k->name, "javax/swing/", 12) == 0) return 1;
+  return 0;
 }
 
 /* ------------------------------------------------------------- models */
