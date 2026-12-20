@@ -1758,6 +1758,11 @@ void jc_dynamic_redefine_class_bytes(jc_class *k, const uint8_t *raw, int32_t le
       dyn_throw("java/lang/ClassFormatError", msg[0] ? msg : "malformed class file");
       return;
     }
+    if (v == 4 || v == 5) {
+      dyn_throw("java/lang/UnsupportedOperationException",
+                msg[0] ? msg : "unsupported class redefinition");
+      return;
+    }
     if (v != 0) {
       dyn_throw("java/lang/instrument/UnmodifiableClassException",
                 msg[0] ? msg : "unsupported class redefinition");
@@ -5107,7 +5112,7 @@ void jc_dynamic_unregister_loader(int64_t loader) {
 }
 
 
-int32_t jc_aot_invoke_redefined(jc_class *cls, const char *name, const char *desc,
+int64_t jc_aot_invoke_redefined(jc_class *cls, const char *name, const char *desc,
                                 const int64_t *args, int32_t argc, int32_t *handled) {
   if (handled != NULL) *handled = 0;
   if (cls == NULL || name == NULL || desc == NULL) return 0;

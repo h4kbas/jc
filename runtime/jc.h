@@ -6410,7 +6410,7 @@ int32_t jc_aot_class_has_bytes(jc_class *k);
 int32_t jc_aot_original_bytes(jc_class *k, const uint8_t **out, int32_t *len);
 int32_t jc_aot_validate_redefine(jc_class *k, const uint8_t *raw, int32_t len,
                                  char *msg, int32_t msgcap);
-int32_t jc_aot_invoke_redefined(jc_class *cls, const char *name, const char *desc,
+int64_t jc_aot_invoke_redefined(jc_class *cls, const char *name, const char *desc,
                                 const int64_t *args, int32_t argc, int32_t *handled);
 extern int32_t jc_aot_redef_active;
 /* Instrumentation runtime helpers (runtime/jc_instrument.c). */

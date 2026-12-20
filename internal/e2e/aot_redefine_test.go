@@ -31,7 +31,7 @@ public class Agent {
     try {
       inst.redefineClasses(new ClassDefinition(c, bad));
       System.out.println("schema-rejected=false");
-    } catch (UnmodifiableClassException e) {
+    } catch (UnsupportedOperationException e) {
       System.out.println("schema-rejected=true");
     }
     inst.addTransformer(new ClassFileTransformer() {
@@ -97,7 +97,7 @@ func TestInstrumentationAgentAOTRedefine(t *testing.T) {
 	javac(t, "--release", "21", "-d", badClasses, filepath.Join(badSrcDir, "TargetAot.java"))
 	javac(t, "--release", "21", "-d", altClasses, filepath.Join(altSrcDir, "TargetAot.java"))
 	manifest := filepath.Join(tmp, "MANIFEST.MF")
-	if err := os.WriteFile(manifest, []byte("Manifest-Version: 1.0\nPremain-Class: Agent\n\n"), 0o644); err != nil {
+	if err := os.WriteFile(manifest, []byte("Manifest-Version: 1.0\nPremain-Class: Agent\nCan-Redefine-Classes: true\nCan-Retransform-Classes: true\n\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	agentJar := filepath.Join(tmp, "agent.jar")
