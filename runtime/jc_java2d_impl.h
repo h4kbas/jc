@@ -1268,9 +1268,18 @@ static int64_t j2d_dispatch(int32_t op, int64_t o,
       return (int32_t)(x->xf.a*31+x->xf.e*17+x->aa*3+x->frac);
     }
     case AWT_GraphicsEnvironment_getAvailableFontFamilyNames_locale: {
-      static const char *names[] = {"Dialog", "DialogInput", "Monospaced", "SansSerif", "Serif"};
+      static const char *fb[] = {"Dialog", "DialogInput", "Monospaced", "SansSerif", "Serif"};
+      int n = native_gui_active() ? jc_font_family_count() : 0;
+      if (n > 0) {
+        int64_t arr = new_array_ref("[Ljava/lang/String;", n);
+        for (int i = 0; i < n; i++) {
+          const char *nm = jc_font_family_name(i);
+          arr_set(arr, i, S(nm ? nm : ""));
+        }
+        return arr;
+      }
       int64_t arr=new_array_ref("[Ljava/lang/String;",5);
-      for(int i=0;i<5;i++) arr_set(arr,i,S(names[i]));
+      for(int i=0;i<5;i++) arr_set(arr,i,S(fb[i]));
       return arr;
     }
     default:

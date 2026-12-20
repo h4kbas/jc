@@ -394,8 +394,15 @@ Runtime classes:
   drag/drop events and listeners); and `java.awt.print` `PrinterJob`,
   `PageFormat`, `Paper`, `Book`, `Printable` and `Pageable` (virtual printing).
   Heavyweight constructors and `Toolkit.getSystemClipboard()` honour the
-  `java.awt.headless` system property like HotSpot; setting it to `false`
-  enables the portable peers.
+  `java.awt.headless` system property like HotSpot. Native OS peers are also
+  available: real platform windows on Linux/BSD (X11/XWayland), macOS (AppKit)
+  and Windows (Win32) with native screen dimensions/DPI, platform fonts through
+  fontconfig+FreeType (Unix), CoreText (macOS) or DirectWrite (Windows), native
+  mouse/keyboard/window events routed into the AWT EDT, software-rasterized
+  Swing/Java2D presentation, and `java.awt.Robot` screen capture and input
+  injection. When no display server is reachable (or `JC_GUI=portable` is set)
+  the portable headless peers are used; `JC_GUI=native` requests the native
+  backend explicitly.
 - JavaFX (portable headless runtime): `javafx.application.Application`/
   `Platform`, `Stage`/`Scene`/`Screen`, the scene graph (`Node`, `Parent`,
   `Group`), layout panes (`Pane`, `VBox`, `HBox`, `FlowPane`, `GridPane`,
@@ -413,12 +420,16 @@ Runtime classes:
   `PixelWriter`/`ImageView`, `FXCollections` observable lists/maps/sets,
   animation (`Timeline`/`KeyFrame`/`Duration` stubs), and tiny scene snapshots
   rendered to ARGB image buffers. JavaFX classes are runtime-defined builtins
-  in `internal/compile/javafx.go` / `runtime/jc_javafx.c` just like SWT; this
-  is a portable headless subset and does not load OpenJFX native Glass
-  libraries or open display-server windows. Verification compiles an app with
-  javac against the real OpenJFX 21 `javafx-base`/`javafx-graphics`/
-  `javafx-controls` jars and runs the resulting bytecode on jc
-  (`TestJavaFXSceneGraphControlsAndProperties`).
+  in `internal/compile/javafx.go` / `runtime/jc_javafx.c` just like SWT. On a
+  native display the runtime's Glass-compatible peer creates real OS windows,
+  presents scene-graph snapshots into them, queries native screen/DPI values
+  and routes native mouse/key/close events to scene/node handlers; it still
+  does not load OpenJFX's own native Glass libraries. Without a display the
+  portable headless path is used. Verification compiles an app with javac
+  against the real OpenJFX 21 `javafx-base`/`javafx-graphics`/`javafx-controls`
+  jars and runs the resulting bytecode on jc
+  (`TestJavaFXSceneGraphControlsAndProperties`, plus the opt-in native peer test
+  `TestNativeGUIJavaFXPeers`).
 - `javax.imageio`: `ImageIO` read/write over `File`/`InputStream`/`URL`/
   `ImageInputStream` and `File`/`OutputStream`/`ImageOutputStream` for PNG,
   JPEG, GIF, BMP and WBMP using self-contained native codecs; reader/writer
@@ -1192,9 +1203,11 @@ Runtime classes:
 - Dynamic languages and runtime bytecode generation outside the supported
   class-file/JVM bytecode subset (for example full condy, hidden-class metadata
   and JIT compilation of generated code)
-- AWT/Swing and the full native SWT/LWJGL toolkits (only the headless-safe
-  SWT/OpenGL subsets above are modeled), applets, beancontext integration and
-  GUI BeanInfo icons;
+- Full native SWT/LWJGL toolkits (only the headless-safe SWT/OpenGL subsets
+  above are modeled), applets, beancontext integration and GUI BeanInfo icons;
+  AWT/Swing/JavaFX have native display peers on X11/XWayland, AppKit and Win32,
+  but OpenJFX's own native Glass libraries and AWT's XAWT internals are not
+  loaded;
   JNI `ToReflectedMethod`/`ToReflectedField` and direct-buffer entry points;
   native library unloading hooks. `XMLEncoder` writes all settable bean properties
   rather than omitting values equal to constructor defaults, and bean

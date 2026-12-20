@@ -703,9 +703,14 @@ without requiring SDKs.
   Named `java.time` zones/DST (fixed offsets and UTC work; the system default is
   UTC) and `Year` remain unsupported; `Period`/`YearMonth`/`MonthDay` are
   supported. TCP sockets, UDP datagrams and an HTTP/1.1 client with
-  redirects, proxies and chunked uploads are available. GUI support is the
-  portable headless AWT/Swing/JavaFX subset described in
-  `docs/compatibility.md` rather than native display windows.
+  redirects, proxies and chunked uploads are available. AWT/Swing and JavaFX
+  have native OS display peers on Linux/BSD (X11/XWayland), macOS (AppKit) and
+  Windows (Win32): real windows, native screen size/DPI, platform fonts via
+  fontconfig/FreeType, CoreText or DirectWrite, native mouse/keyboard/close
+  events, software-rendered Java2D/Swing/JavaFX presentation and `java.awt.Robot`
+  screen capture/input injection. The portable headless models remain the
+  default fallback when no display is available or `JC_GUI=portable` is set;
+  OpenJFX's own native Glass libraries are not loaded.
   Signatures of common reflection entry points compile, but the runtime path
   throws `UnsupportedOperationException`.
 - Floating point results can differ from the JVM in the last digit because the

@@ -59,8 +59,9 @@ static int sw_class_is(int64_t o, const char *name) {
 
 static int sw_is_swing(int64_t o) {
   if (!o) return 0;
-  jc_class *k = jc_class_of(o);
-  return k && k->name && strncmp(k->name, "javax/swing/", 12) == 0;
+  for (jc_class *k = jc_class_of(o); k; k = k->super)
+    if (k->name && strncmp(k->name, "javax/swing/", 12) == 0) return 1;
+  return 0;
 }
 
 /* ------------------------------------------------------------- models */
@@ -1695,6 +1696,7 @@ static int64_t swing_dispatch(int32_t op, int64_t o,
     case SWING_JComponent_repaint_2:
     case SWING_JComponent_repaint_3:
     case SWING_JComponent_paintImmediately:
+      awt_native_mark_dirty(o);
       return 0;
     case SWING_JComponent_getPreferredSize: return new_dim(sw_pref_w_impl(o), sw_pref_h_impl(o));
     case SWING_JComponent_getMinimumSize: return new_dim(sw_pref_w_impl(o), sw_pref_h_impl(o));
@@ -1864,6 +1866,7 @@ static int64_t swing_dispatch(int32_t op, int64_t o,
       awt_comp *c = comp_of(o);
       c->w = w > 0 ? w : 200; c->h = h > 0 ? h : 120;
       sw_layout(o);
+      awt_native_bounds_changed(o);
       return 0;
     }
     case SWING_JFrame_getPreferredSize: {
