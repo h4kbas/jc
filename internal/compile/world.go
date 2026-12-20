@@ -258,6 +258,10 @@ var builtinReflectEnums = map[string]bool{
 	"java/io/ObjectInputFilter$Status":            true,
 	"java/net/http/HttpClient$Redirect":           true,
 	"java/net/http/HttpClient$Version":            true,
+	"javax/smartcardio/CardTerminals$State":       true,
+	"com/sun/nio/sctp/HandlerResult":              true,
+	"com/sun/nio/sctp/AssociationChangeNotification$AssocChangeEvent": true,
+	"com/sun/nio/sctp/PeerAddressChangeNotification$AddressChangeEvent": true,
 }
 
 // coreClasses are always present so the runtime can raise implicit exceptions.
