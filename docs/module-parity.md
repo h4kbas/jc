@@ -18,7 +18,7 @@ Status legend:
 - **meta** — aggregator, tooling, agent or internal module with no public
   executable API; CI runs the module-presence app through `jc check`.
 
-Coverage: 69 modules — 17 native, 18 partial, 21 missing, 13 meta.
+Coverage: 69 modules — 19 native, 17 partial, 20 missing, 13 meta.
 
 | Module | Status | App | Tests | Notes |
 | --- | --- | --- | --- | --- |
@@ -40,8 +40,8 @@ Coverage: 69 modules — 17 native, 18 partial, 21 missing, 13 meta.
 | `java.security.sasl` | [ ] partial | `testdata/modules/java.security.sasl/Main.java` | TestModuleParity, TestCorpus | PLAIN/CRAM-MD5/ANONYMOUS/EXTERNAL SASL mechanisms. |
 | `java.smartcardio` | [ ] missing | `testdata/modules/java.smartcardio/Main.java` | TestModuleParity | Smart-card API is not implemented natively. |
 | `java.sql` | [x] native | `testdata/modules/java.sql/Main.java` | TestModuleParity, TestJDBC, TestJDBCSQLite | DriverManager/JDBC core plus JNI-backed SQLite verification. |
-| `java.sql.rowset` | [ ] missing | `testdata/modules/java.sql.rowset/Main.java` | TestModuleParity | CachedRowSet and rowset providers are not implemented natively. |
-| `java.transaction.xa` | [ ] partial | `testdata/modules/java.transaction.xa/Main.java` | TestModuleParity | XA exception types; no transaction manager. |
+| `java.sql.rowset` | [x] native | `testdata/modules/java.sql.rowset/Main.java` | TestModuleParity, TestRowSetXA | RowSetProvider/RowSetFactory with CachedRowSet, WebRowSet XML, JdbcRowSet and RowSetMetaDataImpl providers. |
+| `java.transaction.xa` | [x] native | `testdata/modules/java.transaction.xa/Main.java` | TestModuleParity, TestRowSetXA | XAException error codes plus XAResource/Xid transaction-manager and resource semantics used by JDBC XA apps. |
 | `java.xml` | [x] native | `testdata/modules/java.xml/Main.java` | TestModuleParity, TestCorpus | DOM/SAX/StAX/XPath/XSLT/schema subset over runtime/jc_xml.c. |
 | `java.xml.crypto` | [x] native | `testdata/modules/java.xml.crypto/Main.java` | TestModuleParity, TestCorpus | DOM XMLSignature HMAC/SHA subset. |
 | `jdk.accessibility` | [ ] partial | `testdata/modules/jdk.accessibility/Main.java` | TestModuleParity, TestCorpus | Accessibility utility classes are optional; javafx/AWT bridges absent. |

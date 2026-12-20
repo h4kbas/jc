@@ -6204,6 +6204,45 @@ int64_t jc_files_newDirectoryStream_filter(int64_t p, int64_t filter);
 
 
 /* JDBC runtime helpers shared with reflection/runtime dispatch. */
+int32_t jc_rowsetmeta_getColumnCount(int64_t o);
+void jc_rowsetmeta_setColumnCount(int64_t o, int32_t n);
+int64_t jc_rowsetmeta_getColumnName(int64_t o, int32_t col);
+void jc_rowsetmeta_setColumnName(int64_t o, int32_t col, int64_t v);
+int64_t jc_rowsetmeta_getColumnLabel(int64_t o, int32_t col);
+void jc_rowsetmeta_setColumnLabel(int64_t o, int32_t col, int64_t v);
+int64_t jc_rowsetmeta_getColumnTypeName(int64_t o, int32_t col);
+void jc_rowsetmeta_setColumnTypeName(int64_t o, int32_t col, int64_t v);
+int32_t jc_rowsetmeta_getColumnType(int64_t o, int32_t col);
+void jc_rowsetmeta_setColumnType(int64_t o, int32_t col, int32_t v);
+int64_t jc_rowsetmeta_getColumnClassName(int64_t o, int32_t col);
+int32_t jc_rowsetmeta_getColumnDisplaySize(int64_t o, int32_t col);
+void jc_rowsetmeta_setColumnDisplaySize(int64_t o, int32_t col, int32_t v);
+int32_t jc_rowsetmeta_getPrecision(int64_t o, int32_t col);
+void jc_rowsetmeta_setPrecision(int64_t o, int32_t col, int32_t v);
+int32_t jc_rowsetmeta_getScale(int64_t o, int32_t col);
+void jc_rowsetmeta_setScale(int64_t o, int32_t col, int32_t v);
+int32_t jc_rowsetmeta_isNullable(int64_t o, int32_t col);
+void jc_rowsetmeta_setNullable(int64_t o, int32_t col, int32_t v);
+int64_t jc_rowsetmeta_getCatalogName(int64_t o, int32_t col);
+void jc_rowsetmeta_setCatalogName(int64_t o, int32_t col, int64_t v);
+int64_t jc_rowsetmeta_getSchemaName(int64_t o, int32_t col);
+void jc_rowsetmeta_setSchemaName(int64_t o, int32_t col, int64_t v);
+int64_t jc_rowsetmeta_getTableName(int64_t o, int32_t col);
+void jc_rowsetmeta_setTableName(int64_t o, int32_t col, int64_t v);
+int32_t jc_rowsetmeta_isAutoIncrement(int64_t o, int32_t col);
+void jc_rowsetmeta_setAutoIncrement(int64_t o, int32_t col, int32_t v);
+int32_t jc_rowsetmeta_isCaseSensitive(int64_t o, int32_t col);
+void jc_rowsetmeta_setCaseSensitive(int64_t o, int32_t col, int32_t v);
+int32_t jc_rowsetmeta_isCurrency(int64_t o, int32_t col);
+void jc_rowsetmeta_setCurrency(int64_t o, int32_t col, int32_t v);
+int32_t jc_rowsetmeta_isSearchable(int64_t o, int32_t col);
+void jc_rowsetmeta_setSearchable(int64_t o, int32_t col, int32_t v);
+int32_t jc_rowsetmeta_isSigned(int64_t o, int32_t col);
+void jc_rowsetmeta_setSigned(int64_t o, int32_t col, int32_t v);
+int32_t jc_rowsetmeta_isReadOnly(int64_t o, int32_t col);
+int32_t jc_rowsetmeta_isWritable(int64_t o, int32_t col);
+int32_t jc_rowsetmeta_isDefinitelyWritable(int64_t o, int32_t col);
+
 int32_t jc_jdbc_enum_constants(jc_class *k, int64_t *out, int32_t max);
 int64_t jc_sqlexc_iterator(int64_t o);
 int64_t jc_sqldate_toString(int64_t o);
