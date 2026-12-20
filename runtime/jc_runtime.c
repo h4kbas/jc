@@ -30,6 +30,8 @@ extern int64_t jc_jdi_eventiter_next(int64_t self);
 #include <process.h>
 #else
 #include <unistd.h>
+
+extern int64_t jc_doc_tree_toString(int64_t);
 #endif
 
 /* ---------------------------------------------------------------- classes */
@@ -6032,6 +6034,9 @@ int64_t jc_obj_toString(int64_t o) {
     if (s) return s;
     return jc_string_from_utf8("", 0);
   }
+  if (strcmp(obj->klass->name, "jc/DocTreeImpl") == 0 ||
+      strcmp(obj->klass->name, "jc/DocCommentTreeImpl") == 0)
+    return jc_doc_tree_toString(o);
   if (strcmp(obj->klass->name, "jc/ElementImpl") == 0) {
     int64_t s = *(int64_t *)((char *)(intptr_t)o + 16);
     if (!s) s = *(int64_t *)((char *)(intptr_t)o + 8);

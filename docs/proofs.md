@@ -2988,6 +2988,16 @@ kind/line/column/message/code, custom `DiagnosticListener`, `SourceVersion`,
 processing with generated source and class output, and
 `com.sun.tools.javac.Main.compile`. Both sides print identical output.
 
+`TestInProcessCompilerTools` runs a jc-built binary with no `javac` on `PATH`
+and verifies the native compiler fallback emits valid class bytes and javac
+compatible diagnostic codes; native `CompilationTask.setProcessors` runs
+`Processor` objects in-process with `Filer` generated sources. `TestJavaDocTools`
+runs a custom `Doclet` through `ToolProvider.getSystemDocumentationTool()` and
+diffs the resulting `Elements`/`DocTrees`/`DocCommentTree` output against
+HotSpot. `testdata/modules/jdk.compiler/Main.java` and
+`testdata/modules/jdk.javadoc/Main.java` exercise `JavacTask.parse`/`analyze`
+and Doclet execution through the module parity gate.
+
 ## XML stack
 
 `testdata/corpus/XmlStack.java` and `testdata/corpus/XmlCrypto.java`

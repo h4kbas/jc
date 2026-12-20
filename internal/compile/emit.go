@@ -5829,6 +5829,18 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_model_typekind_values", "i64", nil},
 		{"jc_model_typekind_valueOf", "i64", []string{"i64"}},
 		{"jc_model_typekind_isPrimitive", "i32", []string{"i64"}},
+		{"jc_doc_treekind_const", "i64", []string{"i32"}},
+		{"jc_doc_treekind_values", "i64", nil},
+		{"jc_doc_treekind_valueOf", "i64", []string{"i64"}},
+		{"jc_doc_optkind_const", "i64", []string{"i32"}},
+		{"jc_doc_optkind_values", "i64", nil},
+		{"jc_doc_optkind_valueOf", "i64", []string{"i64"}},
+		{"jc_doc_modemode_const", "i64", []string{"i32"}},
+		{"jc_doc_modemode_values", "i64", nil},
+		{"jc_doc_modemode_valueOf", "i64", []string{"i64"}},
+		{"jc_doc_attrkind_const", "i64", []string{"i32"}},
+		{"jc_doc_attrkind_enum_values", "i64", nil},
+		{"jc_doc_attrkind_enum_valueOf", "i64", []string{"i64"}},
 	}...)
 	list = append(list, []fn{
 		{"jc_tool_fo_toUri_base", "i64", []string{"i64"}},
@@ -5923,6 +5935,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		"jc_connectionevent_", "jc_statementevent_", "jc_rowsetevent_",
 		"jc_rowset_", "jc_rowsetmeta_", "jc_rowsetwarning_", "jc_xaexc_", "jc_xa_",
 		"jc_jna_", "jc_swt_", "jc_gl_", "jc_ffm_", "jc_img_", "jc_fx_", "jc_p11_",
+		"jc_doc_", "jc_proc_", "jc_native_",
 	}
 	type jdbcDecl struct {
 		sym  string

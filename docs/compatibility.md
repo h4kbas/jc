@@ -893,20 +893,31 @@ Runtime classes:
   one-shot/fixed-rate/fixed-delay scheduling, cancellation, termination and
   completion-order draining; range views of concurrent sorted maps are
   snapshots
-- `java.compiler` / `javax.tools`: `ToolProvider` system
+- `java.compiler` / `javax.tools` / `jdk.compiler`: `ToolProvider` system
   `JavaCompiler`/`DocumentationTool`, `JavaCompiler.run`/`getTask` and
   `Main.compile`, `StandardJavaFileManager` locations,
   `getJavaFileObjects*`/`setLocation`/`getLocation` and open/list operations,
   custom `JavaFileObject`/`SimpleJavaFileObject`/`Forwarding*` wrappers and
   `JavaFileManager` output capture, `Diagnostic`/`DiagnosticCollector`/
   `DiagnosticListener` diagnostics, `JavaFileObject.Kind`/
-  `StandardLocation`/`Diagnostic.Kind`, and `SourceVersion`. Actual
-  compilation and annotation processing delegate to the host `javac`, which
-  runs processors supplied through `-processor`/`-processorpath` and
-  `-s` options; `javax.annotation.processing.Processor`/
+  `StandardLocation`/`Diagnostic.Kind`, and `SourceVersion`. `JavacTask`
+  `parse`/`analyze` return parsed compilation units and root model elements.
+  Actual compilation and annotation processing use the host `javac` when it is
+  installed (including processors supplied through `-processor`/
+  `-processorpath`), with an in-process source-compiler fallback that emits
+  class files and diagnostics when no host `javac` is available. Native
+  `Processor` instances passed to `CompilationTask.setProcessors` execute
+  in-process with parsed source elements, `ProcessingEnvironment`/
+  `RoundEnvironment`/`Messager`/`Filer` and generated source/class output.
   `AbstractProcessor` annotations and `SupportedAnnotationTypes`/
-  `SupportedOptions`/`SupportedSourceVersion` metadata are supported in
-  native code too.
+  `SupportedOptions`/`SupportedSourceVersion` metadata are supported in native
+  code too.
+- `jdk.javadoc`: in-process `DocumentationTool.run`/`getTask` and custom
+  `Doclet` execution (`init`, option processing, `getSupportedSourceVersion`,
+  `run`), `Reporter`, `DocletEnvironment`, `DocTrees`/`DocTreePath`/
+  `DocTreeScanner`, parsed `DocCommentTree` bodies/block tags, and the
+  `Elements`/`TypeElement`/`ExecutableElement`/`VariableElement` model for
+  doclet queries; the default doclet emits standard HTML summary/type pages.
 - Classpath resources: `Class.getResourceAsStream`/`getResource` (absolute or
   package-relative), `ClassLoader.getSystemClassLoader()` +
   `getResourceAsStream`/`getResource`/`getResources`, custom loader resource
@@ -1111,12 +1122,12 @@ Runtime classes:
   with `ZipException` (there is no password API in the standard library);
   `Deflater` supports stored/fixed/dynamic-Huffman output with levels,
   strategies and preset dictionaries, and zip64 counts/offsets are handled
-- `java.compiler`: native `Processor` instances passed to
-  `CompilationTask.setProcessors` are not executed in-process (pass compiled
-  processors through `-processorpath`/`-processor` instead); the
-  `javax.lang.model` element/type mirrors are lightweight stubs outside the
-  host `javac` processing run, and `DocumentationTool` delegates through the
-  javac wrapper rather than running javadoc
+- `java.compiler`: `javax.lang.model` element/type mirrors remain lightweight
+  outside native processing/doclet runs; the in-process compiler fallback
+  covers a focused Java subset and falls back to host `javac` (when installed)
+  for full-language features and external `-processorpath` processors.
+  `DocumentationTool` executes Doclets in-process with a parsed declaration/
+  comment model and standard HTML output rather than invoking host `javadoc`.
 - Virtual threads use continuation-based carrier multiplexing on glibc
   Linux/macOS with per-thread continuation stacks; other platforms retain the
   native-thread fallback. Observable virtual-thread `Thread`/`ThreadLocal`/
