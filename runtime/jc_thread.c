@@ -1720,11 +1720,22 @@ int64_t jc_mgmt_current_thread_cpu_ns(void) { return jc_system_nanoTime(); }
 
 int32_t jc_thread_owned_monitors(uintptr_t tid, int64_t *out, int32_t max) {
   if (tid == 0) return 0;
+  /* Monitor owners are thread-state tokens, not OS thread ids. */
+  uintptr_t token = 0;
+  pthread_mutex_lock(&g_threads_lock);
+  for (jc_thread *t = g_threads; t != NULL; t = t->next) {
+    if (t->started && (uintptr_t)t->tid == tid) {
+      token = (uintptr_t)t;
+      break;
+    }
+  }
+  pthread_mutex_unlock(&g_threads_lock);
+  if (token == 0) return 0;
   int32_t n = 0;
   pthread_mutex_lock(&g_mon_table);
   for (jc_mon *m = g_mons; m != NULL; m = m->next) {
     if (m->obj == NULL) continue;
-    if ((uintptr_t)m->owner != tid) continue;
+    if ((uintptr_t)m->owner != token) continue;
     if (out != NULL && n < max) out[n] = (int64_t)(intptr_t)m->obj;
     n++;
   }
