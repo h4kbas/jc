@@ -18,22 +18,22 @@ Status legend:
 - **meta** — aggregator, tooling, agent or internal module with no public
   executable API; CI runs the module-presence app through `jc check`.
 
-Coverage: 69 modules — 24 native, 15 partial, 17 missing, 13 meta.
+Coverage: 69 modules — 27 native, 18 partial, 11 missing, 13 meta.
 
 | Module | Status | App | Tests | Notes |
 | --- | --- | --- | --- | --- |
 | `java.base` | [x] native | `testdata/modules/java.base/Main.java` | TestModuleParity, TestCorpus, TestModuleSystem, TestCompatSurface | Core language, I/O, collections, concurrency, networking, crypto, XML dispatch; broad native subset. |
 | `java.compiler` | [x] native | `testdata/modules/java.compiler/Main.java` | TestModuleParity, TestCorpus, TestInProcessCompilerTools | In-process compiler fallback and native Processor execution with javax.tools file manager/diagnostics; host javac fallback. |
 | `java.datatransfer` | [ ] partial | `testdata/modules/java.datatransfer/Main.java` | TestModuleParity, TestClipboardDragAndDrop | DataFlavor/Transferable/StringSelection, clipboard flavor listeners, FlavorMap and portable AWT drag-and-drop. |
-| `java.desktop` | [ ] partial | `testdata/modules/java.desktop/Main.java` | TestModuleParity, TestCorpus | Beans, accessibility, AWT/Swing with portable and native OS display peers, ImageIO, Java2D, `java.awt.Robot`, and JavaFX with native Glass-compatible peers; OpenJFX native libraries and XAWT classes are not loaded. |
+| `java.desktop` | [ ] partial | `testdata/modules/java.desktop/Main.java` | TestModuleParity, TestCorpus, TestAWTPeersAndEventLoop, TestSwingComponentsAndScreenshots, TestJavaFXSceneGraphControlsAndProperties, TestImageIOAndImageCodecs, TestJava2DRenderingAndFonts, TestClipboardDragAndDrop, TestPrintRuntime, TestNativeGUISwingPeers, TestNativeGUIJavaFXPeers | Beans, accessibility, AWT/Swing with portable and native OS display peers, ImageIO, Java2D, `java.awt.Robot`, and JavaFX with native Glass-compatible peers; OpenJFX native libraries and XAWT classes are not loaded. |
 | `java.instrument` | [ ] partial | `testdata/modules/java.instrument/Main.java` | TestModuleParity, TestInstrumentationAgentTransform | Instrumentation API, `-javaagent` startup agents and runtime dynamic-class transformers; AOT classes support schema-checked redefinition and retransformation. |
 | `java.logging` | [x] native | `testdata/modules/java.logging/Main.java` | TestModuleParity, TestCorpus | Logger hierarchy, handlers, formatters and LogManager. |
 | `java.management` | [ ] partial | `testdata/modules/java.management/Main.java` | TestModuleParity, TestManagementRemote, TestManagementHooks | Platform MXBeans, MBeanServer and notifications. |
 | `java.management.rmi` | [ ] partial | `testdata/modules/java.management.rmi/Main.java` | TestModuleParity, TestManagementRemote, TestManagementRmiMBean, TestManagementRmiProviders | JMX remote connector over the native RMI transport, registry/direct service URLs and protocol provider factories; remote MBean queries/notifications. |
-| `java.naming` | [ ] missing | `testdata/modules/java.naming/Main.java` | TestModuleParity | JNDI lookup and providers are not implemented natively. |
-| `java.net.http` | [ ] missing | `testdata/modules/java.net.http/Main.java` | TestModuleParity | HTTP/1.1 client lives in java.net.URLConnection; java.net.http is absent. |
+| `java.naming` | [x] native | `testdata/modules/java.naming/Main.java` | TestModuleParity, TestJndiNamesReferencesAndProviders, TestJndiRmiProviderAndTransport | Native JNDI contexts, environments, name trees, references/object factories, attributes/search controls and built-in DNS, LDAP (BER) and RMI providers over runtime/jc_naming.c. |
+| `java.net.http` | [x] native | `testdata/modules/java.net.http/Main.java` | TestModuleParity, TestCorpus | Native HttpClient sync/async, HttpRequest/HttpResponse, headers, body handlers/publishers, redirects/cookies/proxies/timeouts, HTTP/2 (TLS ALPN and cleartext h2c upgrade) and WebSocket over runtime/jc_httpclient.c. |
 | `java.prefs` | [x] native | `testdata/modules/java.prefs/Main.java` | TestModuleParity, TestCorpus | Preferences tree with XML backing, listeners and export/import. |
-| `java.rmi` | [ ] missing | `testdata/modules/java.rmi/Main.java` | TestModuleParity | RMI registry/transport is not implemented natively. |
+| `java.rmi` | [ ] partial | `testdata/modules/java.rmi/Main.java` | TestModuleParity, TestJndiRmiProviderAndTransport | Native Naming, LocateRegistry/Registry, UnicastRemoteObject, remote proxies, MarshalledObject, DGC leases and RMI class loading over a jc-native TCP framing protocol; not HotSpot JRMP wire-compatible. |
 | `java.scripting` | [x] native | `testdata/modules/java.scripting/Main.java` | TestModuleParity | ScriptEngineManager/ScriptEngine provider discovery, script engine surface, contexts, bindings and ScriptException. |
 | `java.se` | [ ] meta | `testdata/modules/java.se/Main.java` | TestModuleParity | Aggregator module with no packages of its own. |
 | `java.security.jgss` | [x] native | `testdata/modules/java.security.jgss/Main.java` | TestModuleParity, TestCorpus, TestGSSKerberosProviderSurface | GSS/Kerberos names, OIDs, credentials, token exchange, context import/export and message wrapping. |
@@ -53,7 +53,7 @@ Coverage: 69 modules — 24 native, 15 partial, 17 missing, 13 meta.
 | `jdk.dynalink` | [x] native | `testdata/modules/jdk.dynalink/Main.java` | TestModuleParity | Operation/CallSiteDescriptor, DynamicLinkerFactory/DynamicLinker, GuardedInvocation and relinkable call sites. |
 | `jdk.editpad` | [ ] meta | `testdata/modules/jdk.editpad/Main.java` | TestModuleParity | JDK tooling module with no public API packages. |
 | `jdk.hotspot.agent` | [ ] missing | `testdata/modules/jdk.hotspot.agent/Main.java` | TestModuleParity | Serviceability agent is not implemented natively. |
-| `jdk.httpserver` | [ ] missing | `testdata/modules/jdk.httpserver/Main.java` | TestModuleParity | com.sun.net.httpserver is not implemented natively. |
+| `jdk.httpserver` | [x] native | `testdata/modules/jdk.httpserver/Main.java` | TestModuleParity, TestCorpus, TestHttpServerTimerGCThreads | Native com.sun.net.httpserver HttpServer/HttpsServer with contexts, filters, authenticators, executor dispatch, streaming exchanges and TLS via HttpsConfigurator/HttpsParameters over runtime/jc_httpserver.c. |
 | `jdk.incubator.vector` | [ ] missing | `testdata/modules/jdk.incubator.vector/Main.java` | TestModuleParity | Vector API incubator module is not implemented natively. |
 | `jdk.internal.ed` | [ ] meta | `testdata/modules/jdk.internal.ed/Main.java` | TestModuleParity | Internal editor module with no public API packages. |
 | `jdk.internal.jvmstat` | [ ] missing | `testdata/modules/jdk.internal.jvmstat/Main.java` | TestModuleParity | jvmstat performance counters are not implemented natively. |
@@ -79,8 +79,8 @@ Coverage: 69 modules — 24 native, 15 partial, 17 missing, 13 meta.
 | `jdk.management` | [ ] partial | `testdata/modules/jdk.management/Main.java` | TestModuleParity, TestManagementHooks | com.sun.management MXBean extensions. |
 | `jdk.management.agent` | [ ] partial | `testdata/modules/jdk.management.agent/Main.java` | TestModuleParity, TestManagementAgent | Management agent entry points verified by TestManagementAgent. |
 | `jdk.management.jfr` | [ ] missing | `testdata/modules/jdk.management.jfr/Main.java` | TestModuleParity | JFR MXBean is not implemented natively. |
-| `jdk.naming.dns` | [ ] missing | `testdata/modules/jdk.naming.dns/Main.java` | TestModuleParity | DNS JNDI provider is only packaged for jc bundle. |
-| `jdk.naming.rmi` | [ ] missing | `testdata/modules/jdk.naming.rmi/Main.java` | TestModuleParity | RMI JNDI provider is not implemented natively. |
+| `jdk.naming.dns` | [ ] partial | `testdata/modules/jdk.naming.dns/Main.java` | TestModuleParity, TestJndiNamesReferencesAndProviders | Native built-in DNS JNDI provider (com.sun.jndi.dns and dns URL context) with DNS wire queries over runtime/jc_naming.c; internal provider module with no public API packages. |
+| `jdk.naming.rmi` | [ ] partial | `testdata/modules/jdk.naming.rmi/Main.java` | TestModuleParity, TestJndiNamesReferencesAndProviders, TestJndiRmiProviderAndTransport | Native built-in RMI JNDI provider/URL context (com.sun.jndi.rmi.registry) over runtime/jc_naming.c and runtime/jc_rmi.c; internal provider module with no public API packages. |
 | `jdk.net` | [ ] partial | `testdata/modules/jdk.net/Main.java` | TestModuleParity | Extended socket options are only partly mapped. |
 | `jdk.nio.mapmode` | [ ] partial | `testdata/modules/jdk.nio.mapmode/Main.java` | TestModuleParity, TestCorpus | ExtendedMapMode enum surface; native mmap uses standard MapMode. |
 | `jdk.random` | [x] native | `testdata/modules/jdk.random/Main.java` | TestModuleParity, TestJdkRandom | All ten jdk.random LXM/Xoroshiro/Xoshiro providers, RandomGenerator/RandomGeneratorFactory discovery and metadata. |
