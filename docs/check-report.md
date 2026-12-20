@@ -1,0 +1,310 @@
+# Popular JAR Compatibility Report
+
+Date: 2026-12-16
+
+`jc check` was run against a matrix of widely used Java libraries and large
+applications to produce an implementation priority list. Raw JSON reports are
+written to `build/check-report/` (ignored by git) by
+`scripts/check-popular-jars.sh`; the driver sources live in
+`scripts/check-drivers/`.
+
+## Execution plan
+
+1. Pin a representative corpus of popular JARs/applications and optional
+   transitive dependencies, with one Java driver per library and the real main
+   class for executable applications (Elasticsearch).
+2. Build `jc`, compile each driver with `javac`, and run
+   `jc check -json -release <n> -cp <jars> <driver.java>` (or `-main` for a JAR).
+3. Save JSON, stderr and exit status per artifact, then deduplicate unsupported
+   methods, fields and classes across artifacts.
+4. Rank gaps by artifact coverage and reference count, grouping by package and
+   separating check/compiler blockers from missing runtime surface.
+5. Record reproducible commands and limitations in this report.
+
+Status: all steps executed. `jc check` produced reports for 12 of 17 targeted
+artifacts; 3 artifacts crashed the compiler with a nil pointer in
+`EmitLambdaBody` and 2 aborted during class loading on optional Android/Kotlin
+dependencies. None of the 12 successful reports was fully supported or buildable.
+
+P0 follow-up: the five blockers below have been fixed. Re-running the affected
+probes (`Log4jProbe`, `Log4jApiProbe`, `JUnitProbe`, `OkHttpProbe`,
+`SpringProbe`, `LuceneProbe`, `GuavaProbe`, `GsonProbe`, `SQLiteProbe`,
+`NettyProbe`, `H2Probe`) now completes `jc check` with exit 1 (unsupported
+dependencies) instead of compiler panics or class-loading aborts. Lambda call
+sites no longer collide across methods, JDK platform namespaces and missing
+optional third-party classes are reported as unsupported dependencies, the
+listed JDK interface hierarchies are understood by the verifier, and JDK XML
+helpers are no longer lowered as user bytecode. The tables below preserve the
+original baseline run for comparison.
+
+Reproduce with:
+
+```sh
+scripts/check-popular-jars.sh
+# or select artifacts / skip the 412 MB Elasticsearch download:
+scripts/check-popular-jars.sh GuavaProbe JUnitApiProbe
+JC_CHECK_SKIP_ES=1 scripts/check-popular-jars.sh
+```
+
+## Corpus and results
+
+Successful `jc check` runs (exit 1 means unsupported dependencies found):
+
+| Artifact | Probe / entry | App classes | JDK classes | Missing methods (unique) | Missing fields (unique) | Missing classes (unique) | Issues |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| commons-lang3 3.12.0 | `CommonsLangProbe` | 101 | 213 | 81 | 8 | 17 | 159 |
+| Guava 33.0.0-jre | `GuavaProbe` | 804 | 214 | 148 | 2 | 45 | 0 |
+| Jackson 2.17.1 | `JacksonProbe` | 998 | 411 | 94 | 0 | 51 | 226 |
+| Gson 2.10.1 | `GsonProbe` | 214 | 242 | 43 | 0 | 28 | 0 |
+| Netty 4.1.108.Final | `NettyProbe` | 3982 | 641 | 567 | 33 | 207 | 0 |
+| JUnit Jupiter API 5.10.2 | `JUnitApiProbe` | 70 | 222 | 8 | 0 | 2 | 9 |
+| sqlite-jdbc 3.45.3.0 | `SQLiteProbe` | 157 | 354 | 89 | 4 | 36 | 0 |
+| Lucene core 9.9.2 | `LuceneProbe` | 2272 | 418 | 326 | 13 | 68 | 0 |
+| H2 2.2.224 | `H2Probe` | 1398 | 553 | 446 | 20 | 134 | 0 |
+| Groovy 4.0.21 | `GroovyProbe` | 2346 | 538 | 498 | 23 | 127 | 0 |
+| Kotlin stdlib 2.0.0 | `KotlinProbe` | 628 | 240 | 146 | 3 | 18 | 434 |
+| Elasticsearch 8.13.4 | `org.elasticsearch.bootstrap.Elasticsearch` | 12750 | 783 | 1198 | 78 | 304 | 0 |
+
+Blocked or crashed runs:
+
+| Artifact | Probe / entry | Exit | Result |
+| --- | --- | ---: | --- |
+| Log4j core+API 2.23.1 | `Log4jProbe` | 2 | panic in `World.EmitLambdaBody` (`internal/compile/lambda.go:139`) |
+| Log4j API 2.23.1 | `Log4jApiProbe` | 2 | same `EmitLambdaBody` panic |
+| JUnit 5.10.2 engine/launcher | `JUnitProbe` | 2 | same `EmitLambdaBody` panic |
+| OkHttp 4.12.0 | `OkHttpProbe` | 2 | `class not found: android/security/NetworkSecurityPolicy` |
+| Spring Framework 6.1.8 context | `SpringProbe` | 2 | `class not found: kotlinx/coroutines/reactive/ReactiveFlowKt` after loading optional Kotlin/Reactor/Groovy CRAC EJB logging jars |
+
+Notes on classpaths: probes include the library jars plus the optional jars
+needed by the library's referenced classes (for example Netty's optional
+Log4j/OSGi/Jansi/BlockHound/Disruptor jars and Spring's optional Kotlin/Groovy/
+Reactor/Jakarta/Log4j/SLF4J jars). `xml-apis-1.4.01.jar` is on the classpath
+for Jackson/Lucene/H2/Groovy/Elasticsearch because `jc` currently treats
+`org/w3c/dom/*` and `org/xml/sax/*` as non-JDK classes and fails loading
+without them. Elasticsearch is checked from its real main class with
+`lib/*.jar` (38 jars) plus XML APIs, Disruptor, OSGi and Jansi.
+
+## Check/compiler blockers (P0)
+
+These stop `jc check` itself or cause verifier failures before the missing
+runtime surface can be measured. Fix these first; otherwise large JARs cannot
+produce trustworthy reports or build.
+
+| Priority | Blocker | Evidence |
+| --- | --- | --- |
+| P0.1 | `EmitLambdaBody` nil-pointer panic during `check` lowering | Log4j core, Log4j API and JUnit engine probes all crash at `internal/compile/lambda.go:139` through `World.Compile` -> `Check` |
+| P0.2 | Standard JDK platform packages `org/w3c/dom/*` and `org/xml/sax/*` are not recognized as JDK classes | Jackson, Spring, Lucene, H2, Groovy and Elasticsearch abort with `class not found` unless `xml-apis` is added |
+| P0.3 | Missing classes abort the whole check instead of being reported as dependencies | OkHttp aborts on `android/security/NetworkSecurityPolicy`; Spring aborts on optional Kotlin coroutine classes; same for optional Log4j/Netty/Jansi/Reactor classes before they are added |
+| P0.4 | Core JDK interfaces are opaque stubs without interface/herarchy metadata, causing return-type verifier failures | Guava: `ImmutableSortedMap` not assignable to `java/util/SortedMap`; Gson: `ParameterizedTypeImpl` not assignable to `java/lang/reflect/Type`; Netty: `ScheduledFutureTask` not assignable to `java/lang/Runnable`; SQLite/H2: `JdbcClob`/`SqliteClob` not assignable to `java/sql/Clob` |
+| P0.5 | Legacy `jsr`/`ret` in JDK XML internals reaches lowering | Lucene error: `javax/xml/parsers/FactoryFinder.findJarServiceProvider ... jsr/ret legacy subroutines are not supported` |
+
+## Missing JDK surface (P1)
+
+Highest-leverage methods sorted by number of artifacts needing them and total
+references across the 12 successful reports:
+
+| Artifacts | Refs | Missing method |
+| ---: | ---: | --- |
+| 11 | 981 | `java/lang/Enum.valueOf(Ljava/lang/Class;Ljava/lang/String;)Ljava/lang/Enum;` |
+| 10 | 77 | `java/lang/StringBuilder.append(Ljava/lang/CharSequence;II)Ljava/lang/StringBuilder;` |
+| 10 | 109 | `java/util/Arrays.equals([Ljava/lang/Object;[Ljava/lang/Object;)Z` |
+| 9 | 78 | `java/lang/Class.cast(Ljava/lang/Object;)Ljava/lang/Object;` |
+| 9 | 55 | `java/lang/String.getChars(II[CI)V` |
+| 9 | 67 | `java/lang/System.identityHashCode(Ljava/lang/Object;)I` |
+| 9 | 66 | `java/util/Collections.addAll(Ljava/util/Collection;[Ljava/lang/Object;)Z` |
+| 9 | 32 | `java/util/AbstractSet.<init>()V` |
+| 9 | 99 | `java/util/Arrays.hashCode([Ljava/lang/Object;)I` |
+| 8 | 41 | `java/lang/Character.isHighSurrogate(C)Z` |
+| 8 | 18 | `java/lang/Character.isLowSurrogate(C)Z` |
+| 8 | 61 | `java/lang/StringBuffer.append(C)Ljava/lang/StringBuffer;` |
+| 8 | 239 | `java/lang/StringBuffer.append(Ljava/lang/String;)Ljava/lang/StringBuffer;` |
+| 8 | 48 | `java/text/ParseException.<init>(Ljava/lang/String;I)V` |
+| 8 | 46 | `java/lang/Integer.numberOfLeadingZeros(I)I` |
+| 8 | 47 | `java/util/AbstractList.<init>()V` |
+| 8 | 119 | `java/util/Collections.singleton(Ljava/lang/Object;)Ljava/util/Set;` |
+| 8 | 56 | `java/util/Collections.singletonMap(Ljava/lang/Object;Ljava/lang/Object;)Ljava/util/Map;` |
+| 8 | 63 | `java/lang/ClassLoader.loadClass(Ljava/lang/String;)Ljava/lang/Class;` |
+| 8 | 166 | `java/security/AccessController.doPrivileged(Ljava/security/PrivilegedAction;)Ljava/lang/Object;` |
+| 7 | 11 | `java/lang/Byte.parseByte(Ljava/lang/String;)B` |
+| 7 | 27 | `java/lang/StringBuffer.<init>(I)V` |
+| 7 | 24 | `java/lang/StringBuffer.append(I)Ljava/lang/StringBuffer;` |
+| 7 | 18 | `java/util/Arrays.fill([IIII)V` |
+| 7 | 32 | `java/util/AbstractCollection.<init>()V` |
+| 6 | 31 | `java/lang/Class.getCanonicalName()Ljava/lang/String;` |
+| 6 | 7 | `java/lang/Short.parseShort(Ljava/lang/String;)S` |
+| 6 | 13 | `java/lang/String.codePointCount(II)I` |
+| 6 | 17 | `java/lang/String.lastIndexOf(II)I` |
+| 6 | 8 | `java/lang/String.lastIndexOf(Ljava/lang/String;I)I` |
+| 6 | 14 | `java/lang/String.regionMatches(ZILjava/lang/String;II)Z` |
+| 6 | 57 | `java/lang/StringBuffer.append(Ljava/lang/Object;)Ljava/lang/StringBuffer;` |
+| 6 | 22 | `java/lang/StringBuffer.length()I` |
+| 6 | 23 | `java/lang/reflect/InvocationTargetException.getCause()Ljava/lang/Throwable;` |
+| 6 | 34 | `java/util/Objects.hashCode(Ljava/lang/Object;)I` |
+
+Additional high-volume gaps per package (unique missing methods per artifact,
+summed):
+
+| Unique missing methods | Package |
+| ---: | --- |
+| 869 | `java/lang` |
+| 737 | `java/util` |
+| 169 | `java/util/concurrent` |
+| 147 | `java/lang/invoke` |
+| 133 | `java/security` |
+| 132 | `java/util/concurrent/atomic` |
+| 111 | `java/nio` |
+| 110 | `java/sql` |
+| 79 | `java/text` |
+| 76 | `java/time` |
+| 67 | `java/util/stream` |
+| 66 | `java/lang/reflect` |
+| 64 | `java/lang/management` |
+| 51 | `java/io` |
+| 50 | `java/nio/file` |
+| 48 | `java/util/logging` |
+| 45 | `javax/net/ssl` |
+| 41 | `java/time/format` |
+| 41 | `java/time/temporal` |
+| 29 | `java/net` |
+| 29 | `java/lang/module` |
+| 28 | `java/nio/channels` |
+| 22 | `org/apache/lucene/codecs` |
+| 21 | `java/beans` |
+
+## Prioritized implementation backlog
+
+### P0: make checks and verification trustworthy
+
+1. Fix the `EmitLambdaBody` panic on lambdas whose generated body is missing a
+   target (Log4j/API, JUnit engine).
+2. Add `org/w3c/dom`, `org/xml/sax`, `org/ietf/jgss` (and other standard JDK
+   exported namespaces) to JDK class recognition; report unsupported
+   `java.xml` APIs instead of aborting. Consider continuing past optional
+   third-party classes and reporting them as missing dependencies.
+3. Add interface/type metadata for core JDK abstractions used in signatures and
+   checked casts (`java/util/SortedMap`, `NavigableMap`, `NavigableSet`,
+   `ListIterator`, `RandomAccess`, `java/lang/reflect/Type`, `ParameterizedType`,
+   `Member`, `java/io/DataInput`, `DataOutput`, `Closeable`, `Flushable`,
+   `java/util/concurrent/ConcurrentMap`, `java/lang/Appendable`, `Readable`).
+   This unblocks Guava/Gson/Netty type verification and turns class-level noise
+   into real method gaps.
+4. Avoid `jsr`/`ret` failure for JDK XML helper classes or treat them as
+   provider plumbing; current Lucene failure is in `javax/xml/parsers`.
+
+### P1: core language and collections breadth (all artifacts)
+
+1. `Enum.valueOf(Class,String)` and `Class.getEnumConstants()` (highest
+   cross-artifact reference count; used by every enum switch/deserializer).
+2. Complete `StringBuffer` and remaining `StringBuilder` overloads
+   (`append(char/CharSequence,int,int/Object)`, constructors, `length`,
+   `getChars`), plus `String.getChars`, `codePointCount`, `regionMatches`,
+   `lastIndexOf` overloads, `compareToIgnoreCase`, `CASE_INSENSITIVE_ORDER`.
+3. Complete `Arrays` (`equals`, `hashCode`, `fill`, `copyOf`/ranges, `sort`
+   per primitive/reference type, `binarySearch`, `deepToString`, `toString`
+   variants) and `Collections` (`addAll`, `singleton`, `singletonMap`,
+   `emptyIterator`, `emptyList/Set/Map`, `unmodifiable/synchronized` wrappers).
+4. Add missing abstract collection bases and list/set helpers
+   (`AbstractCollection`, `AbstractList`, `AbstractSet` constructors,
+   `ArrayList.toArray`, `LinkedHashSet(int)`, `StringJoiner`, `UUID`,
+   `StringTokenizer`, `Stack`, `BitSet`/queue remainder).
+5. Complete character/boxed helpers: surrogate checks, `Character` case/digit/
+   code point helpers, `Integer`/`Long` unsigned and bit operations,
+   `Byte.parseByte`, `Short.parseShort`, `Integer.decode`, `signum`,
+   `rotateLeft`, `bitCount`, `highestOneBit`, `Long.toString(long,int)`.
+6. Add `System.identityHashCode`, `System.lineSeparator`,
+   `System.getSecurityManager`, `Class.cast`, `getCanonicalName`,
+   `ClassLoader.loadClass`, `Class.forName` completeness, `Objects.hashCode/
+   checkIndex`, `Optional.map/filter`, `Function.identity`, `Objects.requireNonNull`
+   overloads, and `java/io/UncheckedIOException`/`CharConversionException`.
+7. Fill `java.text` basics (`ParseException`, `ParsePosition`, `DateFormat`
+   setters/parse, `SimpleDateFormat.toPattern`), `java.util.logging`
+   (`Logger`/`Level`/`Handler` surface), and `java.time` enum constants and
+   temporal fields (`ChronoField`, `Instant/LocalDate.MIN/MAX`, `ZoneId.SHORT_IDS`).
+
+### P2: runtime/platform packages required by real libraries
+
+1. `java.sql` (JDBC core, exceptions, `Clob`/`ResultSet`/`Statement`/`Connection`):
+   required by sqlite-jdbc and H2; also resolves their verifier errors.
+2. `java/util/concurrent` and atomics: `ConcurrentHashMap(int,float,int)`,
+   `ConcurrentMap`, `CopyOnWriteArrayList`, `AtomicReferenceArray`,
+   `AtomicLongArray`, `AtomicReferenceFieldUpdater`, `ThreadLocalRandom`,
+   `LongAdder`, cancellation/timeouts.
+3. `java/util/stream` remainder: `Stream.concat`, `StreamSupport`,
+   `Collectors.toMap`, primitive `LongStream`/`DoubleStream`, laziness and
+   terminal operations.
+4. `java/nio` and `java/nio/file`: `ByteBuffer.duplicate/hasArray`, `IntBuffer`,
+   `Channels`, `FileSystemProvider`/`FileSystemNotFoundException` hooks.
+5. Reflection/class loading and `java/lang/invoke`: `InvocationTargetException`
+   target/cause accessors, `AccessibleObject.setAccessible`, `Member`,
+   `MethodHandle`/`MethodType`/`VarHandle`/`MethodHandles.Lookup`, `ServiceLoader`
+   error types.
+6. Security/logging: `AccessController.doPrivileged`, `PrivilegedAction`,
+   `PrivilegedActionException`, `SecurityManager`, `MessageDigest`/`NoSuchAlgorithmException`,
+   `javax.net.ssl` trust/SSL context surface (Netty/Elasticsearch).
+7. Management/module/beans/service APIs referenced by large apps:
+   `java/lang/management`, `java/lang/module`, `java/beans`,
+   `ServiceConfigurationError`, `Package` metadata.
+8. `java.xml` parser/SAX/DOM implementation (not just opaque stubs), including
+   `javax/xml/parsers` factory lookup path.
+
+### P3: large-application and native ecosystem
+
+1. Elasticsearch-specific high-frequency gaps beyond core breadth:
+   `java/util/Map.of`/`List.of`/`copyOf`, `Optional.map`, `Arrays.equals/hashCode`,
+   `UncheckedIOException`, `java/lang/invoke`, `java/util/concurrent`,
+   `java/util/logging`, `ChronoField` constants, `org/elasticsearch` internal
+   compilation/reflection helpers, and JNA/native hooks.
+2. Netty/Groovy/H2/Lucene ecosystem gaps: JNA (`com/sun/jna`), OSGi, logging
+   bridges, class loader/resource loading, Lucene codec/internal APIs,
+   Groovy meta-class/runtime APIs, H2 JDBC/JTS integration.
+3. Optional dependency policy: make `jc check` report missing external classes
+   as unsupported dependencies instead of exiting 2, so frameworks with optional
+   Android/OSGi/Reactor/Log4j integrations remain checkable.
+4. Native/JNI/JNA, TLS/JSSE and full XML parser support after the core packages
+   above; `jc bundle` remains the escape hatch until then.
+
+## Noise and limitations
+
+`jc check` is reachability-based from a driver's main class, so each row covers
+the APIs exercised by that probe and the classes reachable from them, not every
+method in the JAR. This is why a few rows have small missing-method counts
+(notably JUnit API) despite large JARs.
+
+Class-level entries in the JSON are noisier than method/field entries. The
+checker marks opaque JDK runtime stubs as unsupported even when every called
+method is intrinsic-backed; for example, `testdata/corpus/CollectionsText.java`
+is reported `not fully supported` only because it references
+`java/util/Comparator` as an interface (`buildable: true`), while
+`ComparatorChain.java` is fully supported. `java/util/Arrays`, `Collections`,
+`Objects`, `Comparator` and several collection interfaces therefore dominate
+the raw class-level counts. Deduplicate and prioritize method/field gaps first;
+class-level entries become reliable once P0.3/P0.4 add interface metadata and
+the checker recognizes intrinsic-backed stubs.
+
+`Buildable` is also conservative for probes that fail verification before
+lowering (for example Guava/Gson/SQLite/H2 return-type errors). Fixing the
+verifier/interface metadata P0 items is a prerequisite for re-running the
+matrix and expecting builds to reach `jc build` runtime stubs.
+
+## Raw report locations
+
+- `scripts/check-popular-jars.sh` - pinned download and check runner.
+- `scripts/check-drivers/*.java` - probe programs for each library.
+- `build/check-report/<Probe>.json` - full `CheckResult` JSON.
+- `build/check-report/<Probe>.err` - stderr (includes panics and load errors).
+- `build/check-report/<Probe>.status` - exit code (`0` supported, `1`
+  unsupported dependencies, `2` input/compiler crash).
+
+## Follow-up implementation status
+
+The P0 trust issues were addressed: synthetic lambda classes now include the
+enclosing method in their name (fixing same-PC collisions such as the Log4j and
+JUnit engine panic), missing optional classes are reported under `jc check`
+instead of aborting loading, JDK XML namespaces and core interface hierarchies
+are recognized, legacy `jsr`/`ret` subroutines are verified and lowered, and
+key JDK interfaces expose method/type metadata. The P1 core surface was extended
+(Enum reflection, String/StringBuilder/StringBuffer, boxed helpers, Arrays/
+Collections, Optional/Objects, ParseException/ParsePosition/DateFormat,
+java.util.logging, java.time temporal constants, Class/System/AccessController
+and atomic arrays). `jc bundle` remains the escape hatch for P2/P3 platform and
+native gaps.

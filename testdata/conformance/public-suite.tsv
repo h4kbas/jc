@@ -1,0 +1,75 @@
+# Public differential conformance suite for jc.
+#
+# Each case is compiled with javac, run on HotSpot, then compiled with jc and
+# run natively. stdout and the exit code must match exactly. Cases use the
+# layout agreement of testdata/corpus: a leading "// release: N" and
+# "// preview: true" header is honoured, and a sibling <name>.resources
+# directory is copied onto the classpath.
+#
+# Format: <category>\t<source path>\t<main class>
+# Paths are relative to the repository root unless absolute.
+
+# JLS: language, generics, initialization, exceptions, annotations, records.
+language	testdata/corpus/Core.java	Core
+language	testdata/corpus/LambdaBasics.java	LambdaBasics
+language	testdata/corpus/InterfaceMethods.java	InterfaceMethods
+language	testdata/corpus/ClassInit.java	ClassInit
+language	testdata/corpus/ExceptionConformance.java	ExceptionConformance
+language	testdata/corpus/AnnotationAdvanced17.java	AnnotationAdvanced17
+language	testdata/corpus/Nestmates.java	Nestmates
+language	testdata/corpus/SealedPatterns.java	SealedPatterns
+language	testdata/corpus/ReflectionRecords.java	ReflectionRecords
+language	testdata/corpus/SwitchPatterns.java	SwitchPatterns
+
+# JVM: memory model, threads, stack traces, unsafe, method handles, proxies.
+jvm	testdata/corpus/JmmLitmus.java	JmmLitmus
+jvm	testdata/corpus/ThreadSemantics.java	ThreadSemantics
+jvm	testdata/corpus/StackTraces.java	StackTraces
+jvm	testdata/corpus/StackTraceElementApi.java	StackTraceElementApi
+jvm	testdata/corpus/SuppressedExceptions.java	SuppressedExceptions
+jvm	testdata/corpus/UnsafeBasics.java	UnsafeBasics
+jvm	testdata/corpus/VarHandlesFull.java	VarHandlesFull
+jvm	testdata/corpus/MethodHandlesUnreflectAdapters.java	MethodHandlesUnreflectAdapters
+jvm	testdata/corpus/ProxyCompleteness.java	ProxyCompleteness
+jvm	testdata/corpus/ReflectionFidelity.java	ReflectionFidelity
+
+# Core library: collections, streams, text, numbers, time, locale.
+core	testdata/corpus/CollectionsText.java	CollectionsText
+core	testdata/corpus/StreamSurface.java	StreamSurface
+core	testdata/corpus/BigNumbers.java	BigNumbers
+core	testdata/corpus/RegexFull.java	RegexFull
+core	testdata/corpus/JavaTime.java	JavaTime
+core	testdata/corpus/FormatterFull.java	FormatterFull
+core	testdata/corpus/LocaleCurrency.java	LocaleCurrency
+
+# I/O, NIO, archives, serialization, charsets.
+io	testdata/corpus/IoBasics.java	IoBasics
+io	testdata/corpus/NioFiles.java	NioFiles
+io	testdata/corpus/FilesystemSemantics.java	FilesystemSemantics
+io	testdata/corpus/ZipAdvanced.java	ZipAdvanced
+io	testdata/corpus/ObjectStreams.java	ObjectStreams
+io	testdata/corpus/CharsetBasics.java	CharsetBasics
+
+# Concurrency utilities.
+concurrency	testdata/corpus/ConcurrentFutures.java	ConcurrentFutures
+concurrency	testdata/corpus/CompletableFutureStages.java	CompletableFutureStages
+concurrency	testdata/corpus/ForkJoinBulk.java	ForkJoinBulk
+concurrency	testdata/corpus/ParallelStreams.java	ParallelStreams
+concurrency	testdata/corpus/VirtualThreads.java	VirtualThreads
+
+# Security, XML, management, logging, preferences, beans, resources.
+security	testdata/corpus/SecurityCrypto.java	SecurityCrypto
+security	testdata/corpus/SecurityData.java	SecurityData
+security	testdata/corpus/SecurityRuntime.java	SecurityRuntime
+xml	testdata/corpus/XmlStack.java	XmlStack
+xml	testdata/corpus/XmlCrypto.java	XmlCrypto
+management	testdata/corpus/ManagementBasics.java	ManagementBasics
+api	testdata/corpus/LoggingFull.java	LoggingFull
+api	testdata/corpus/PrefsBasics.java	PrefsBasics
+api	testdata/corpus/BeansAccessibility.java	BeansAccessibility
+api	testdata/corpus/Resources.java	Resources
+api	testdata/corpus/Services.java	Services
+api	testdata/corpus/JavaCompilerTools.java	JavaCompilerTools
+
+# Entry-point selection: the manifest main class is passed to jc as -main.
+conformance	testdata/conformance/MultiMainProbe.java	MultiMainProbe

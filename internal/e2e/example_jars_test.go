@@ -1,0 +1,64 @@
+package e2e
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+)
+
+func testExampleJar(t *testing.T, jarName, srcRel, main string) {
+	t.Helper()
+	need(t, "javac", "java")
+	root := repoRoot(t)
+	jar, err := filepath.Abs(filepath.Join(root, "testdata/jars", jarName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(jar); err != nil {
+		t.Skipf("%s missing; run scripts/fetch-test-jars.sh", jarName)
+	}
+	jc := buildJC(t)
+	tmp := t.TempDir()
+	classes := filepath.Join(tmp, "classes")
+	if err := os.MkdirAll(classes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(root, srcRel)
+	javac(t, "--release", "8", "-d", classes, "-cp", jar, src)
+	cp := classes + string(os.PathListSeparator) + jar
+	want := run(t, "", "java", "-cp", cp, main)
+	if want.code != 0 {
+		t.Fatalf("java failed: %s", want.err)
+	}
+	bin := filepath.Join(tmp, main+"-bin")
+	if r := run(t, "", jc, "build", "-release", "8", "-cp", jar, "-o", bin, src); r.code != 0 {
+		t.Fatalf("jc build failed: %s\n%s", r.err, r.out)
+	}
+	got := run(t, "", bin)
+	if got.code != 0 {
+		t.Fatalf("jc binary failed: %s", got.err)
+	}
+	if got.out != want.out {
+		t.Fatalf("stdout mismatch\n--- java ---\n%s\n--- jc ---\n%s", want.out, got.out)
+	}
+}
+
+func TestCommonsCodecJar(t *testing.T) {
+	testExampleJar(t, "commons-codec-1.16.0.jar", "examples/codec/CodecApp.java", "CodecApp")
+}
+
+func TestCommonsCollectionsJar(t *testing.T) {
+	testExampleJar(t, "commons-collections4-4.4.jar", "examples/collections/CollectionsApp.java", "CollectionsApp")
+}
+
+func TestGsonJar(t *testing.T) {
+	testExampleJar(t, "gson-2.10.1.jar", "examples/gson/GsonApp.java", "GsonApp")
+}
+
+func TestJNAExample(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("JNA example loads the POSIX libc")
+	}
+	testExampleJar(t, "jna-5.14.0.jar", "examples/native/JnaApp.java", "JnaApp")
+}

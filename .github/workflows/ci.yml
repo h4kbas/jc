@@ -1,0 +1,150 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: install toolchain (linux)
+        if: runner.os == 'Linux'
+        run: ./scripts/install-linux-toolchain.sh
+
+      - name: install toolchain (macos)
+        if: runner.os == 'macOS'
+        run: |
+          brew install llvm bdw-gc zig
+          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+
+      - name: fetch test jars
+        run: ./scripts/fetch-test-jars.sh
+
+      - name: build
+        run: make build
+
+      - name: runtime library
+        run: make runtime
+
+      - name: vet
+        run: go vet ./...
+
+      - name: test
+        if: runner.os != 'macOS'
+        run: go test ./... -count=1 -timeout 30m
+
+      - name: test (macos)
+        if: runner.os == 'macOS'
+        # Go 1.22's internal Darwin linker omits LC_UUID unless a host build
+        # ID is requested; newer dyld aborts such test binaries before main.
+        run: go test ./... -count=1 -timeout 30m -ldflags="-B gobuildid"
+
+      - name: native GUI peers (linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y xvfb
+          JC_NATIVE_GUI_TEST=1 xvfb-run -a -s "-screen 0 1280x1024x24" go test ./internal/e2e -run '^(TestNativeGUI.*|TestNativeSWTAndLWJGLToolkits)$' -count=1 -timeout 10m
+
+      - name: native GUI peers (macos)
+        if: runner.os == 'macOS'
+        env:
+          JC_NATIVE_GUI_TEST: "1"
+        run: go test ./internal/e2e -run '^TestNativeGUI' -count=1 -timeout 10m -ldflags="-B gobuildid"
+
+  module-parity:
+    name: JDK module parity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: install toolchain
+        run: ./scripts/install-linux-toolchain.sh
+
+      - name: build
+        run: make build
+
+      - name: runtime library
+        run: make runtime
+
+      - name: JDK module parity tests
+        run: |
+          go test ./internal/compile -run '^TestJDKModuleMap' -count=1 -v
+          go test ./internal/e2e -run '^TestModuleParity' -count=1 -v
+
+  targets:
+    name: corpus (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - arm64-apple-macosx11.0.0
+          - x86_64-apple-macosx10.15.0
+          - x86_64-unknown-linux-gnu
+          - aarch64-unknown-linux-gnu
+          - x86_64-pc-windows-gnu
+          - aarch64-pc-windows-gnu
+          - x86_64-unknown-linux-musl
+          - aarch64-unknown-linux-musl
+          - x86_64-unknown-freebsd
+          - riscv64-unknown-linux-gnu
+          - powerpc64le-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: install toolchain
+        run: ./scripts/install-linux-toolchain.sh
+
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: "0.15.2"
+
+      - name: test corpus for target
+        env:
+          JC_TARGET: ${{ matrix.target }}
+          JC_CORPUS_ARTIFACT_DIR: corpus-artifacts
+        run: go test ./internal/e2e -run '^TestCorpus$' -count=1 -v
+
+      - name: upload cross artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: jc-${{ matrix.target }}
+          path: |
+            build/lib/${{ matrix.target }}/libjc.a
+            corpus-artifacts/${{ matrix.target }}/
+          if-no-files-found: error
