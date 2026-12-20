@@ -124,7 +124,7 @@ fallback that makes 100% coverage achievable.
 | Sealed types and pattern matching | done (W1: `PermittedSubclasses`, `Class.isSealed`/`getPermittedSubclasses`, `instanceof` patterns, switch patterns via `SwitchBootstraps.typeSwitch`/`enumSwitch` with guards, `null`, enum/boxed labels and record deconstruction) |
 | Default/static interface methods | done (W1: default and static interface methods, `invokespecial` class/interface super calls, maximally-specific default resolution, interface/class bridges, default-method interface initialization) |
 | JNI bridge (W7) | done: `System.load`/`loadLibrary`, host C ABI native trampolines with short/long symbol resolution, `JNI_OnLoad`/`RegisterNatives`/`UnregisterNatives`, `JNIEnv` table including `DefineClass`, reflection bridges and direct buffers, native-to-Java upcalls, pending exceptions, local/global/weak refs, critical sections, monitors and invocation API entry points (`TestJNI`, `TestJNIAdvanced`, `TestJNIDefineClass`, `TestJNIInvocationAPI`) |
-| JNA and JDBC SQLite (W7) | done: `com.sun.jna` `NativeLibrary`/`Function`, `Native.load` proxies, `Pointer`/`Memory`, `ByReference`/`NativeLong` and ABI-bridge calls (`TestJNA`); JNI-backed JDBC helper driver runs real SQLite queries through `DriverManager`/prepared statements (`TestJDBCSQLite`); external `sqlite-jdbc` jar remains a follow-up |
+| JNA and JDBC SQLite (W7) | done: `com.sun.jna` `NativeLibrary`/`Function`, `Native.load` proxies, `Pointer`/`Memory`, `ByReference`/`NativeLong` and ABI-bridge calls (`TestJNA`); JNI-backed JDBC helper driver runs real SQLite queries through `DriverManager`/prepared statements (`TestJDBCSQLite`), and the external `sqlite-jdbc` jar extracts/loads its bundled native library and runs prepared queries with temp cleanup (`TestJDBCSQLiteJar`) |
 | SWT and OpenGL (W7) | done: headless-safe `org.eclipse.swt` widget/event/layout surface and `GLCanvas`, plus LWJGL-style `GL11`/`GL15`/`GL20`/`GL30` fixed-function, shader, buffer and VAO state (`TestSWTAndOpenGL`) |
 | Dynamic programs tier (T2) | done: `Class.forName`, `ServiceLoader`, runtime annotations, proxies, class-file writer/`defineClass` bytecode generation, custom/URL/jar class loaders and plugin loading; gate `make tier2` (`TestT2DynamicPrograms` plus dynamic-code, proxy, reflection, class-loader and T2 corpus suites) |
 | GUI and servers tier (T4) | done: portable headless AWT/Swing peers and rendering, JavaFX scene graph/controls/properties verified against OpenJFX 21 jars, Java2D/ImageIO/clipboard/print, and `com.sun.net.httpserver` HTTP/HTTPS with Netty-style NIO and Tomcat-style servlet samples; gate `make tier4` (`TestAWTPeersAndEventLoop`, `TestSwingComponentsAndScreenshots`, `TestJavaFXSceneGraphControlsAndProperties`, `TestJava2DRenderingAndFonts`, `TestImageIOAndImageCodecs`, `TestClipboardDragAndDrop`, `TestPrintAndSoundDifferential`, `TestPrintRuntime`, `TestHttpServerTimerGCThreads` and `HttpServerApi`/`HttpsServerApi`/`NettyEcho`/`ServletStyle` corpus suites) |
@@ -149,9 +149,9 @@ Proposed tiers, each a release gate:
   interpreter with tiered hot-method recompilation.
 - **T3 — native ecosystem** (gate met for the documented native subset): JNI
   libraries, JDBC drivers, SWT, OpenGL. `make tier3` runs the release gate:
-  `TestJNI*`, `TestJNA`, `TestJDBC*` (pure-Java, JNI and SQLite-backed
-  drivers) and `TestSWTAndOpenGL`. Real native SWT/LWJGL shared libraries and
-  the external `sqlite-jdbc` native-extraction path remain outside the subset.
+  `TestJNI*`, `TestJNA`, `TestJDBC*` (pure-Java, JNI, helper SQLite and
+  external `sqlite-jdbc` drivers) and `TestSWTAndOpenGL`. Real native
+  SWT/LWJGL shared libraries remain outside the subset.
 - **T4 — GUI and servers** (gate met for the documented portable subset):
   Swing/AWT/JavaFX apps, servlet/Netty/Tomcat-style stacks. `make tier4`
   runs the release gate: `TestAWTPeersAndEventLoop`,

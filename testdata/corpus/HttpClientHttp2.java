@@ -4,6 +4,8 @@ import java.net.*;
 import java.net.http.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 // HttpClientHttp2.java covers cleartext h2c upgrade, HTTP/2 framing,
 // HPACK response decoding and HTTP/2 response version reporting.
@@ -44,6 +46,7 @@ public class HttpClientHttp2 {
     final ServerSocket server = new ServerSocket(0);
     final int port = server.getLocalPort();
     final List<String> notes = new ArrayList<String>();
+    final CountDownLatch responseReceived = new CountDownLatch(1);
     Thread worker = new Thread(new Runnable() {
       public void run() {
         try {
@@ -104,10 +107,11 @@ public class HttpClientHttp2 {
           writeFrame(out, 1, 0x04, 1, hb.toByteArray());
           byte[] body = (method + "|" + path + "|" + xtest).getBytes(StandardCharsets.UTF_8);
           writeFrame(out, 0, 0x01, 1, body);
-          // Half-close and drain briefly so the client receives the response
-          // instead of a TCP reset from closing with unread frames buffered.
           out.flush();
-          s.shutdownOutput();
+          // Keep the connection open until the client has consumed the
+          // response; closing immediately can race the JVM HTTP/2 reader and
+          // turn a completed exchange into an EOF failure.
+          responseReceived.await(5, TimeUnit.SECONDS);
           s.setSoTimeout(200);
           try {
             byte[] drain = new byte[256];
@@ -130,6 +134,7 @@ public class HttpClientHttp2 {
         + "|" + r.uri().getPath());
     System.out.println("h2hdr=" + r.headers().firstValue("x-http2").orElse("-")
         + "|" + r.headers().firstValue("Content-Type").orElse("-"));
+    responseReceived.countDown();
     worker.join(5000);
     server.close();
     System.out.println("notes=" + notes);

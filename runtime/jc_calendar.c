@@ -1542,6 +1542,37 @@ int64_t jc_calendar_getDisplayName(int64_t o, int32_t field, int32_t style, int6
   return str_cstr("");
 }
 
+int64_t jc_calendar_getDisplayNames(int64_t o, int32_t field, int32_t style, int64_t locale) {
+  jc_cal *c = cal_of(o);
+  if (locale == 0) locale = c->locale;
+  int64_t map = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/util/HashMap"));
+  jc_map_init(map);
+  jc_class *ik = jc_class_for_name("java/lang/Integer");
+  int wantLong = style == 0 || style == 2;
+  int wantShort = style == 0 || style == 1;
+  if (field == F_MONTH) {
+    for (int32_t i = 0; i < 12; i++) {
+      if (wantLong) jc_map_put(map, jc_cldr_month_name(locale, i, 2), jc_box(ik, i));
+      if (wantShort) jc_map_put(map, jc_cldr_month_name(locale, i, 1), jc_box(ik, i));
+    }
+  } else if (field == F_DAY_OF_WEEK) {
+    for (int32_t i = 0; i < 7; i++) {
+      int32_t value = i + 1;
+      if (wantLong) jc_map_put(map, jc_cldr_weekday_name(locale, i, 2), jc_box(ik, value));
+      if (wantShort) jc_map_put(map, jc_cldr_weekday_name(locale, i, 1), jc_box(ik, value));
+    }
+  } else if (field == F_AM_PM) {
+    for (int32_t i = 0; i < 2; i++) {
+      jc_map_put(map, jc_cldr_ampm(locale, i), jc_box(ik, i));
+    }
+  } else if (field == F_ERA) {
+    for (int32_t i = 0; i < 2; i++) {
+      jc_map_put(map, jc_cldr_era(locale, i), jc_box(ik, i));
+    }
+  }
+  return map;
+}
+
 int64_t jc_calendar_toString(int64_t o) {
   jc_cal *c = cal_of(o);
   if (!c->time_valid) cal_compute_millis(c);

@@ -392,6 +392,10 @@ int64_t jc_long_reverseBytes(int64_t v) {
   return (int64_t)r;
 }
 int32_t jc_long_signum(int64_t v) { return v > 0 ? 1 : (v < 0 ? -1 : 0); }
+int32_t jc_long_hashCode(int64_t v) {
+  uint64_t u = (uint64_t)v;
+  return (int32_t)(u ^ (u >> 32));
+}
 int32_t jc_long_compareUnsigned(int64_t a, int64_t b) {
   uint64_t x = (uint64_t)a, y = (uint64_t)b;
   return x < y ? -1 : (x > y ? 1 : 0);

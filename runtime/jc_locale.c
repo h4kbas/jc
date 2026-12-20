@@ -1701,6 +1701,34 @@ int64_t jc_dfs_getEras(int64_t o) {
   return (int64_t)(intptr_t)a;
 }
 
+int64_t jc_dfs_getZoneStrings(int64_t o) {
+  jc_dfs *d = dfs_of(o);
+  int64_t ids = jc_timezone_getAvailableIDs();
+  jc_array *idArr = (jc_array *)(intptr_t)ids;
+  int32_t n = idArr != NULL ? idArr->length : 0;
+  if (n <= 0) {
+    n = 1;
+    jc_class *ak = jc_class_for_name("[Ljava/lang/String;");
+    idArr = (jc_array *)jc_newarray(ak, 1, 8);
+    ((int64_t *)idArr->data)[0] = str_cstr("UTC");
+  }
+  jc_class *rowk = jc_class_for_name("[Ljava/lang/String;");
+  jc_class *rowsk = jc_class_for_name("[[Ljava/lang/String;");
+  jc_array *rows = (jc_array *)jc_newarray(rowsk, n, 8);
+  for (int32_t i = 0; i < n; i++) {
+    int64_t id = ((int64_t *)idArr->data)[i];
+    int64_t tz = jc_timezone_getTimeZone(id);
+    jc_array *row = (jc_array *)jc_newarray(rowk, 5, 8);
+    ((int64_t *)row->data)[0] = id;
+    ((int64_t *)row->data)[1] = jc_timezone_getDisplayName(tz, 0, 1, d->locale);
+    ((int64_t *)row->data)[2] = jc_timezone_getDisplayName(tz, 0, 0, d->locale);
+    ((int64_t *)row->data)[3] = jc_timezone_getDisplayName(tz, 1, 1, d->locale);
+    ((int64_t *)row->data)[4] = jc_timezone_getDisplayName(tz, 1, 0, d->locale);
+    ((int64_t *)rows->data)[i] = (int64_t)(intptr_t)row;
+  }
+  return (int64_t)(intptr_t)rows;
+}
+
 void jc_dfs_setMonths(int64_t o, int64_t arr) { dfs_of(o)->months = dfs_str_array_copy(arr); }
 void jc_dfs_setShortMonths(int64_t o, int64_t arr) { dfs_of(o)->short_months = dfs_str_array_copy(arr); }
 void jc_dfs_setWeekdays(int64_t o, int64_t arr) { dfs_of(o)->weekdays = dfs_str_array_copy(arr); }
