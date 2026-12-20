@@ -1274,7 +1274,8 @@ static int builtin_implements(jc_class *k, jc_class *iface) {
     }
   }
   if (strcmp(c, "java/time/Duration") == 0 || strcmp(c, "java/time/Month") == 0 ||
-      strcmp(c, "java/time/DayOfWeek") == 0) {
+      strcmp(c, "java/time/DayOfWeek") == 0 || strcmp(c, "java/time/YearMonth") == 0 ||
+      strcmp(c, "java/time/MonthDay") == 0) {
     return cmpable;
   }
   int isAT = strcmp(i, "java/lang/reflect/AnnotatedType") == 0;
@@ -1826,6 +1827,54 @@ static int64_t w_compare_natural_obj(int64_t a, int64_t b) {
   return natural_compare(a, b);
 }
 
+static int64_t w_compare_enum_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_enum_compareTo(a, b);
+}
+
+static int64_t w_compare_bigint_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_bigint_compareTo(a, b);
+}
+
+static int64_t w_compare_bigdec_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_bigdec_compareTo(a, b);
+}
+
+static int64_t w_compare_localdate_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_localdate_compareTo(a, b);
+}
+
+static int64_t w_compare_localtime_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_localtime_compareTo(a, b);
+}
+
+static int64_t w_compare_localdatetime_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_localdatetime_compareTo(a, b);
+}
+
+static int64_t w_compare_instant_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_instant_compareTo(a, b);
+}
+
+static int64_t w_compare_duration_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_duration_compareTo(a, b);
+}
+
+static int64_t w_compare_month_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_month_compareTo(a, b);
+}
+
+static int64_t w_compare_dow_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_dow_compareTo(a, b);
+}
+
+static int64_t w_compare_yearmonth_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_yearmonth_compareTo(a, b);
+}
+
+static int64_t w_compare_monthday_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_monthday_compareTo(a, b);
+}
+
 static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name, const char *desc) {
 
   if (!k || !iface) return NULL;
@@ -1971,11 +2020,23 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
     if (strcmp(k->name, "java/nio/file/attribute/FileTime") == 0) return (void *)w_filetime_compareTo;
     if (strcmp(k->name, "java/lang/StringBuilder") == 0 ||
         strcmp(k->name, "java/lang/StringBuffer") == 0) return (void *)w_sb_compareTo;
+    if (strcmp(k->name, "java/lang/Enum") == 0) return (void *)w_compare_enum_obj;
     if (strcmp(k->name, "java/lang/Integer") == 0 || strcmp(k->name, "java/lang/Long") == 0 ||
         strcmp(k->name, "java/lang/Short") == 0 || strcmp(k->name, "java/lang/Byte") == 0 ||
         strcmp(k->name, "java/lang/Character") == 0 || strcmp(k->name, "java/lang/Boolean") == 0 ||
-        strcmp(k->name, "java/lang/Float") == 0 || strcmp(k->name, "java/lang/Double") == 0 ||
-        strcmp(k->name, "java/lang/Enum") == 0) return (void *)w_compare_natural_obj;
+        strcmp(k->name, "java/lang/Float") == 0 || strcmp(k->name, "java/lang/Double") == 0)
+      return (void *)w_compare_natural_obj;
+    if (strcmp(k->name, "java/math/BigInteger") == 0) return (void *)w_compare_bigint_obj;
+    if (strcmp(k->name, "java/math/BigDecimal") == 0) return (void *)w_compare_bigdec_obj;
+    if (strcmp(k->name, "java/time/LocalDate") == 0) return (void *)w_compare_localdate_obj;
+    if (strcmp(k->name, "java/time/LocalTime") == 0) return (void *)w_compare_localtime_obj;
+    if (strcmp(k->name, "java/time/LocalDateTime") == 0) return (void *)w_compare_localdatetime_obj;
+    if (strcmp(k->name, "java/time/Instant") == 0) return (void *)w_compare_instant_obj;
+    if (strcmp(k->name, "java/time/Duration") == 0) return (void *)w_compare_duration_obj;
+    if (strcmp(k->name, "java/time/Month") == 0) return (void *)w_compare_month_obj;
+    if (strcmp(k->name, "java/time/DayOfWeek") == 0) return (void *)w_compare_dow_obj;
+    if (strcmp(k->name, "java/time/YearMonth") == 0) return (void *)w_compare_yearmonth_obj;
+    if (strcmp(k->name, "java/time/MonthDay") == 0) return (void *)w_compare_monthday_obj;
   }
   if (strcmp(in, "java/lang/Object") == 0) {
     if (strcmp(name, "equals") == 0 && strstr(k->name, "Principal")) return (void *)w_principal_equals;
