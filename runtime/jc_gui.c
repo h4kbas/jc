@@ -1079,14 +1079,13 @@ static int cocoa_open(void) {
   coc_msg1_int(g_nsapp, "setActivationPolicy:", 0);
   coc_msg0_void(g_nsapp, "finishLaunching");
   /* Query main screen size/DPI through CoreGraphics display APIs. */
-  CGDirectDisplayID main_display = 0;
+  uint32_t main_display = 0;
   uint32_t (*main_display_fn)(void) = (uint32_t (*)(void))cocoa_sym(g_cg, "CGMainDisplayID");
   if (main_display_fn) main_display = main_display_fn();
-  typedef struct { uint32_t x, y, w, h; } cgdisplay_bounds;
-  cgdisplay_bounds (*bounds_fn)(uint32_t) = (cgdisplay_bounds (*)(uint32_t))cocoa_sym(g_cg, "CGDisplayBounds");
+  jc_cgrect (*bounds_fn)(uint32_t) = (jc_cgrect (*)(uint32_t))cocoa_sym(g_cg, "CGDisplayBounds");
   if (bounds_fn) {
-    cgdisplay_bounds b = bounds_fn(main_display);
-    g_cocoa_w = (int)b.w; g_cocoa_h = (int)b.h;
+    jc_cgrect b = bounds_fn(main_display);
+    g_cocoa_w = (int)b.size.w; g_cocoa_h = (int)b.size.h;
   }
   if (g_cocoa_w <= 0) g_cocoa_w = 1440;
   if (g_cocoa_h <= 0) g_cocoa_h = 900;
@@ -1127,8 +1126,9 @@ static int cocoa_window_create_impl(const char *title, int x, int y, int w, int 
   if (ns_title) coc_msg1_id(win, "setTitle:", ns_title);
   coc_msg1_bool(win, "setReleasedWhenClosed:", 0);
   jc_id view = NULL;
+  jc_cgrect view_rect = {{0, 0}, {(double)w, (double)h}};
   if (g_nsview_class) view = ((jc_id (*)(jc_id, jc_sel, jc_cgrect))p_objc_msg)(
-      coc_msg0_id(g_nsview_class, "alloc"), coc_sel("initWithFrame:"), rect);
+      coc_msg0_id(g_nsview_class, "alloc"), coc_sel("initWithFrame:"), view_rect);
   if (view) {
     coc_msg1_id(win, "setContentView:", view);
     coc_msg1_bool(view, "setWantsLayer:", 1);
@@ -1162,8 +1162,8 @@ static void cocoa_window_resize_impl(int id, int w, int h) {
   if (w < 1) w = 1; if (h < 1) h = 1;
   g_cwins[id].w = w; g_cwins[id].h = h;
   jc_cgrect frame = {{0, 0}, {(double)w, (double)h}};
-  ((void (*)(jc_id, jc_sel, jc_cgsize, int))p_objc_msg)(g_cwins[id].window,
-      coc_sel("setContentSize:"), frame.size, 0);
+  ((void (*)(jc_id, jc_sel, jc_cgsize))p_objc_msg)(g_cwins[id].window,
+      coc_sel("setContentSize:"), frame.size);
 }
 
 static void cocoa_window_show_impl(int id, int show) {
@@ -1210,9 +1210,9 @@ static void cocoa_window_present_impl(int id, const uint32_t *argb, int w, int h
       coc_msg1_ptr(layer, "setContents:", image);
       coc_msg0_void(layer, "setNeedsDisplay");
     }
+    coc_msg1_bool(cw->view, "setNeedsDisplay:", 1);
   }
-  coc_msg0_void(cw->view, "setNeedsDisplay");
-  /* Keep image until drawRect or release immediately on layer-backed views. */
+  /* The layer retains its contents; release our reference after uploading. */
   typedef void (*cf_release_fn)(const void *);
   cf_release_fn cfrel = (cf_release_fn)cocoa_sym(g_cf, "CFRelease");
   if (cfrel) cfrel(image);
@@ -1221,7 +1221,7 @@ static void cocoa_window_present_impl(int id, const uint32_t *argb, int w, int h
 static void cocoa_window_destroy_impl(int id) {
   if (id <= 0 || id > JC_GUI_MAX_WINDOWS || !g_cwins[id].used) return;
   if (g_cocoa_ok && g_cwins[id].window) {
-    coc_msg0_void(g_cwins[id].window, "orderOut:");
+    coc_msg1_id(g_cwins[id].window, "orderOut:", NULL);
     coc_msg0_void(g_cwins[id].window, "close");
   }
   g_cwins[id].used = 0;
@@ -1256,6 +1256,7 @@ static int cocoa_capture(uint32_t *argb, int w, int h) {
   void *img = dimg(maind());
   if (!img) return 0;
   void *cs = csf();
+  if (!cs) { if (cfrel) cfrel(img); return 0; }
   memset(argb, 0, (size_t)w * (size_t)h * 4);
   void *ctx = bmpf(argb, (size_t)w, (size_t)h, 8, (size_t)w * 4, cs, 8194u);
   if (ctx) {
@@ -1336,7 +1337,7 @@ typedef int (WINAPI *release_dc_fn)(HWND, HDC);
 typedef HDC (WINAPI *begin_paint_fn)(HWND, PAINTSTRUCT *);
 typedef BOOL (WINAPI *end_paint_fn)(HWND, const PAINTSTRUCT *);
 typedef BOOL (WINAPI *invalidate_rect_fn)(HWND, const RECT *, BOOL);
-typedef int (WINAPI *stretch_dibits_fn)(HDC, int, int, int, int, int, int, const void *, const BITMAPINFO *, UINT, DWORD);
+typedef int (WINAPI *stretch_dibits_fn)(HDC, int, int, int, int, int, int, int, int, const void *, const BITMAPINFO *, UINT, DWORD);
 typedef int (WINAPI *get_system_metrics_fn)(int);
 typedef BOOL (WINAPI *set_cursor_pos_fn)(int, int);
 typedef BOOL (WINAPI *get_cursor_pos_fn)(LPPOINT);
@@ -1346,7 +1347,7 @@ typedef HGDIOBJ (WINAPI *select_object_fn)(HDC, HGDIOBJ);
 typedef BOOL (WINAPI *bitblt_fn)(HDC, int, int, int, int, HDC, int, int, DWORD);
 typedef BOOL (WINAPI *delete_object_fn)(HGDIOBJ);
 typedef BOOL (WINAPI *delete_dc_fn)(HDC);
-typedef int (WINAPI *get_dibits_fn)(HDC, HBITMAP, UINT, UINT, LPVOID, const BITMAPINFO *);
+typedef int (WINAPI *get_dibits_fn)(HDC, HBITMAP, UINT, UINT, LPVOID, const BITMAPINFO *, UINT);
 typedef HMODULE (WINAPI *load_lib_fn)(LPCSTR);
 typedef FARPROC (WINAPI *get_proc_fn)(HMODULE, LPCSTR);
 
