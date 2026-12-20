@@ -6414,6 +6414,21 @@ typedef struct jc_debug_class_entry {
 void jc_register_debug_info(const jc_debug_class_entry *classes, int32_t class_count,
                             const jc_debug_method_entry *methods, int32_t method_count);
 const char *jc_debug_source_file(jc_class *k);
+/* Original class-file bytes and AOT redefinition support. */
+typedef struct jc_aot_class_bytes {
+  jc_class *cls;
+  const uint8_t *bytes;
+  int32_t len;
+  int32_t _pad;
+} jc_aot_class_bytes;
+void jc_register_aot_class_bytes(const jc_aot_class_bytes *classes, int32_t count);
+int32_t jc_aot_class_has_bytes(jc_class *k);
+int32_t jc_aot_original_bytes(jc_class *k, const uint8_t **out, int32_t *len);
+int32_t jc_aot_validate_redefine(jc_class *k, const uint8_t *raw, int32_t len,
+                                 char *msg, int32_t msgcap);
+int64_t jc_aot_invoke_redefined(jc_class *cls, const char *name, const char *desc,
+                                const int64_t *args, int32_t argc, int32_t *handled);
+extern int32_t jc_aot_redef_active;
 /* Instrumentation runtime helpers (runtime/jc_instrument.c). */
 int64_t jc_instrument_create(void);
 void jc_instrument_add_transformer(int64_t self, int64_t transformer, int32_t can_retransform);
@@ -6489,6 +6504,7 @@ void jc_jvmti_load_agent(const char *name, const char *options, int32_t is_path)
 void jc_jvmti_vm_init(void);
 void jc_jvmti_vm_death(void);
 void jc_jvmti_on_class_prepare(jc_class *k);
+void jc_jvmti_mark_class_redefined(jc_class *k);
 void jc_jvmti_method_entry(jc_class *k, const char *name, const char *desc,
                            int64_t *locals, int32_t max_locals, int32_t access);
 void jc_jvmti_method_exit(jc_class *k, const char *name, const char *desc, int64_t retval);
@@ -6513,6 +6529,7 @@ void jc_jdwp_vm_death(void);
 const char *jc_dynamic_source_file(jc_class *k);
 int32_t jc_dynamic_is_class_ptr(int64_t p);
 int32_t jc_dynamic_is_class(jc_class *k);
+int32_t jc_aot_is_overlay(jc_class *k);
 jc_class *jc_dynamic_class_for_name(const char *name);
 const jc_reflect_class *jc_dynamic_reflect_meta(jc_class *k);
 void jc_dynamic_before_init(jc_class *k);
