@@ -1769,17 +1769,19 @@ static int64_t mh_invoke_raw(int64_t mh_obj, int64_t *args, int nargs) {
     }
     case MH_OP_VARHANDLE_INVOKER: {
       int64_t vh = args[0];
-      int64_t va[4] = {0, 0, 0, 0};
-      for (int i = 1; i < nargs && i - 1 < 4; i++) va[i - 1] = args[i];
+      int64_t va[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+      for (int i = 1; i < nargs && i - 1 < 8; i++) va[i - 1] = args[i];
       return jc_varhandle_invoke_mode(vh, va[0], va[1], va[2], va[3],
+                                      va[4], va[5], va[6], va[7],
                                       st->aux, st->invoker_desc, st->aux2);
     }
     case MH_OP_INFO:
       return st->callsite;
     case MH_OP_VARHANDLE: {
-      int64_t va[4] = {0, 0, 0, 0};
-      for (int i = 0; i < nargs && i < 4; i++) va[i] = args[i];
+      int64_t va[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+      for (int i = 0; i < nargs && i < 8; i++) va[i] = args[i];
       return jc_varhandle_op(st->target, va[0], va[1], va[2], va[3],
+                             va[4], va[5], va[6], va[7],
                              st->aux, st->array_desc);
     }
     case MH_OP_FOREIGN_DOWN:
@@ -2275,10 +2277,11 @@ int64_t jc_mh_lookup_find_special(int64_t lookup, int64_t cls, int64_t name, int
   return mh_lookup_find_method_common(lookup, cls, name, type, 7, caller);
 }
 
-static int64_t mh_lookup_find_field_common(int64_t lookup, int64_t cls, int64_t name,
-                                           int64_t type, int is_static, int is_set) {
+static int64_t mh_lookup_find_field_common_ex(int64_t lookup, int64_t cls, int64_t name,
+                                              int64_t type, int is_static, int is_set,
+                                              int allow_final) {
   if (cls == 0 || name == 0 || type == 0) jc_throw_null();
-  MhLookup *lk = mh_lookup_state(lookup);
+  MhLookup *lk = lookup != 0 ? mh_lookup_state(lookup) : NULL;
   jc_class *owner = (jc_class *)(intptr_t)cls;
   char *fname = mh_to_utf8(name);
   char *want = mh_desc_of_class((jc_class *)(intptr_t)type);
@@ -2293,9 +2296,9 @@ static int64_t mh_lookup_find_field_common(int64_t lookup, int64_t cls, int64_t 
     mh_throw("java/lang/NoSuchFieldException", fname);
   if ((fstatic != 0) != (is_static != 0))
     mh_throw("java/lang/NoSuchFieldException", fname);
-  if (!mh_lookup_member_allowed(lk, decl, access, is_static ? NULL : owner))
+  if (lk != NULL && !mh_lookup_member_allowed(lk, decl, access, is_static ? NULL : owner))
     mh_throw("java/lang/IllegalAccessException", fname);
-  if (is_set && (access & 0x0010) != 0)
+  if (is_set && (access & 0x0010) != 0 && !allow_final)
     mh_throw("java/lang/IllegalAccessException", "unexpected set of a final field");
   MhSig hs;
   memset(&hs, 0, sizeof hs);
@@ -2333,6 +2336,11 @@ static int64_t mh_lookup_find_field_common(int64_t lookup, int64_t cls, int64_t 
   st->field_static = is_static;
   st->access = access;
   return h;
+}
+
+static int64_t mh_lookup_find_field_common(int64_t lookup, int64_t cls, int64_t name,
+                                           int64_t type, int is_static, int is_set) {
+  return mh_lookup_find_field_common_ex(lookup, cls, name, type, is_static, is_set, 0);
 }
 
 int64_t jc_mh_lookup_find_getter(int64_t lookup, int64_t cls, int64_t name, int64_t type) {
@@ -2819,6 +2827,12 @@ int64_t jc_mh_invoker(int64_t type) { return mh_make_invoker(type, 0); }
 /* ----------------------------------------------------------- MethodHandle */
 
 int64_t jc_mh_type(int64_t mh) { return mh_handle_type_obj(mh); }
+
+char *jc_mh_type_desc_c(int64_t mh) {
+  if (mh == 0) return NULL;
+  MhState *st = mh_handle_state(mh);
+  return mh_sig_desc_of(&st->sig);
+}
 
 int64_t jc_mh_new_foreign_downcall(void *fn, const char *desc, int64_t state) {
   MhSig sig;
@@ -3849,6 +3863,16 @@ int64_t jc_mh_info_to_string_parts(int32_t kind, int64_t cls, int64_t name, int6
   return mh_info_format(kind, (jc_class *)(intptr_t)cls, ns != NULL ? ns : "", md);
 }
 
+static int64_t mh_unreflect_varargs(int64_t h, int32_t access, const char *desc) {
+  if (!(access & 0x0080)) return h;
+  MhSig sig;
+  if (!mh_parse_sig_desc(desc, &sig) || sig.nparams < 1) return h;
+  const char *last = sig.params[sig.nparams - 1];
+  jc_class *ak = mh_class_of_desc(last);
+  if (ak == NULL || ak->kind != JC_KIND_ARRAY) return h;
+  return jc_mh_as_varargs_collector(h, (int64_t)(intptr_t)ak);
+}
+
 static int64_t mh_unreflect_common(int64_t lookup, int64_t member, int mode, int64_t caller) {
   if (lookup == 0 || member == 0) jc_throw_null();
   int32_t kind = jc_member_kind(member); /* 2 field, 1 method/ctor */
@@ -3857,46 +3881,59 @@ static int64_t mh_unreflect_common(int64_t lookup, int64_t member, int mode, int
   const char *cdesc = jc_member_desc_c(member);
   int32_t access = jc_reflect_member_modifiers(member);
   int is_static = (access & 0x0008) != 0;
+  int accessible = jc_reflect_isAccessible(member);
   if (mode == 3 || mode == 4 || mode == 5) {
     if (kind != 2) mh_illegal_arg("member is not a field");
     jc_class *ft = mh_class_of_desc(cdesc);
     int64_t nstr = jc_string_from_utf8(cname, (int32_t)strlen(cname));
     if (mode == 3) {
+      int64_t lk = accessible ? 0 : lookup;
       if (is_static)
-        return jc_mh_lookup_find_static_getter(lookup, (int64_t)(intptr_t)owner, nstr,
-                                               (int64_t)(intptr_t)ft);
-      return jc_mh_lookup_find_getter(lookup, (int64_t)(intptr_t)owner, nstr,
-                                      (int64_t)(intptr_t)ft);
+        return mh_lookup_find_field_common_ex(lk, (int64_t)(intptr_t)owner, nstr,
+                                               (int64_t)(intptr_t)ft, 1, 0, 0);
+      return mh_lookup_find_field_common_ex(lk, (int64_t)(intptr_t)owner, nstr,
+                                             (int64_t)(intptr_t)ft, 0, 0, 0);
     }
     if (mode == 4) {
-      if (is_static)
-        return jc_mh_lookup_find_static_setter(lookup, (int64_t)(intptr_t)owner, nstr,
-                                               (int64_t)(intptr_t)ft);
-      return jc_mh_lookup_find_setter(lookup, (int64_t)(intptr_t)owner, nstr,
-                                      (int64_t)(intptr_t)ft);
+      if (accessible && is_static && (access & 0x0010) != 0)
+        mh_throw("java/lang/IllegalAccessException", "static final field has no write access");
+      int64_t lk = accessible ? 0 : lookup;
+      int allow_final = accessible && !is_static;
+      return mh_lookup_find_field_common_ex(lk, (int64_t)(intptr_t)owner, nstr,
+                                             (int64_t)(intptr_t)ft,
+                                             is_static ? 1 : 0, 1, allow_final);
     }
+    /* unreflectVarHandle ignores the Field accessible flag. */
     return jc_varhandle_new_field(lookup, (int64_t)(intptr_t)owner, nstr,
                                   (int64_t)(intptr_t)ft, is_static ? 1 : 0);
   }
   if (kind == 2) mh_illegal_arg("member is a field, not a method");
   int is_ctor = cname != NULL && strcmp(cname, "<init>") == 0;
+  int64_t eff_lookup = lookup;
+  if (mode != 1 && accessible)
+    eff_lookup = mh_new_lookup_obj(owner, NULL, MH_MODE_FULL);
   if (mode == 2) {
     if (!is_ctor) mh_illegal_arg("member is not a constructor");
     int64_t type = mh_make_type_obj(cdesc);
-    return jc_mh_lookup_find_ctor(lookup, (int64_t)(intptr_t)owner, type);
+    int64_t h = jc_mh_lookup_find_ctor(eff_lookup, (int64_t)(intptr_t)owner, type);
+    return mh_unreflect_varargs(h, access, cdesc);
   }
   if (is_ctor) mh_illegal_arg("member is a constructor");
   int64_t nstr = jc_string_from_utf8(cname, (int32_t)strlen(cname));
   int64_t type = mh_make_type_obj(cdesc);
   if (mode == 0) {
+    int64_t h;
     if (is_static)
-      return jc_mh_lookup_find_static(lookup, (int64_t)(intptr_t)owner, nstr, type);
-    return jc_mh_lookup_find_virtual(lookup, (int64_t)(intptr_t)owner, nstr, type);
+      h = jc_mh_lookup_find_static(eff_lookup, (int64_t)(intptr_t)owner, nstr, type);
+    else
+      h = jc_mh_lookup_find_virtual(eff_lookup, (int64_t)(intptr_t)owner, nstr, type);
+    return mh_unreflect_varargs(h, access, cdesc);
   }
   if (mode == 1) {
     if (is_static) mh_throw("java/lang/IllegalAccessException", "static method");
     if (caller == 0) jc_throw_null();
-    return jc_mh_lookup_find_special(lookup, (int64_t)(intptr_t)owner, nstr, type, caller);
+    int64_t h = jc_mh_lookup_find_special(lookup, (int64_t)(intptr_t)owner, nstr, type, caller);
+    return mh_unreflect_varargs(h, access, cdesc);
   }
   mh_illegal_arg("bad unreflect mode");
   return 0;

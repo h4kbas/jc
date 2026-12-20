@@ -1009,6 +1009,7 @@ typedef struct jc_varhandle {
   char **coord_descs;
   jc_class **coord_classes;
   int32_t ncoord;
+  int64_t self;
 } jc_varhandle;
 
 static char *vh_strdup(const char *s) {
@@ -1154,6 +1155,7 @@ static int64_t vh_make(int32_t kind, int32_t type, jc_class *cls,
   if (k == NULL) k = jc_class_for_name("java/lang/Object");
   jc_object *o = (jc_object *)jc_alloc(k);
   *(jc_varhandle **)((char *)o + 8) = h;
+  h->self = (int64_t)(intptr_t)o;
   return (int64_t)(intptr_t)o;
 }
 
@@ -1230,6 +1232,7 @@ static char *vh_desc_for_class(jc_class *c) {
 }
 
 int32_t vh_coord_count(const jc_varhandle *h) {
+  if (h->adapter_kind != 0) return h->ncoord;
   switch (h->kind) {
     case VH_KIND_FIELD: return 1;
     case VH_KIND_STATIC: return 0;
@@ -1547,6 +1550,351 @@ static jc_varhandle *vh_of(int64_t o) {
   return h;
 }
 
+
+/* ------------------------------------------------ VarHandle adapters */
+
+typedef struct {
+  char params[16][256];
+  int32_t nparams;
+  char ret[256];
+} VhDescSig;
+
+static int vh_parse_method_desc(const char *desc, VhDescSig *out) {
+  if (desc == NULL || desc[0] != '(') return 0;
+  const char *p = desc + 1;
+  out->nparams = 0;
+  while (*p && *p != ')') {
+    if (out->nparams >= 16) return 0;
+    const char *start = p;
+    vh_next_param(&p);
+    if (p == start || (size_t)(p - start) >= sizeof(out->params[0])) return 0;
+    int len = (int)(p - start);
+    memcpy(out->params[out->nparams], start, (size_t)len);
+    out->params[out->nparams][len] = '\0';
+    out->nparams++;
+  }
+  if (*p != ')') return 0;
+  p++;
+  const char *start = p;
+  vh_next_param(&p);
+  if (p == start || *p != '\0') return 0;
+  int len = (int)(p - start);
+  if ((size_t)len >= sizeof(out->ret)) return 0;
+  memcpy(out->ret, start, (size_t)len);
+  out->ret[len] = '\0';
+  return 1;
+}
+
+static void vh_mh_sig(int64_t mh, VhDescSig *out) {
+  if (mh == 0) jc_throw_null();
+  char *desc = jc_mh_type_desc_c(mh);
+  if (desc == NULL || !vh_parse_method_desc(desc, out))
+    atomic_throw("java/lang/IllegalArgumentException", "invalid filter method handle");
+}
+
+static int64_t vh_make_adapter_obj(int32_t kind, jc_varhandle *target,
+                                   int32_t pos, int32_t count,
+                                   jc_varhandle **out) {
+  jc_varhandle *a = (jc_varhandle *)GC_MALLOC(sizeof(jc_varhandle));
+  memset(a, 0, sizeof *a);
+  a->kind = target->kind;
+  a->type = target->type;
+  a->elem_size = target->elem_size;
+  a->is_final = target->is_final;
+  a->exact = 0;
+  a->view_little = target->view_little;
+  a->adapter_kind = kind;
+  a->pos = pos;
+  a->count = count;
+  a->target = target;
+  a->cls = target->cls;
+  a->value_cls = target->value_cls;
+  a->value_desc = vh_strdup(target->value_desc);
+  jc_class *k = jc_class_for_name("java/lang/invoke/VarHandle");
+  if (k == NULL) k = jc_class_for_name("java/lang/Object");
+  jc_object *o = (jc_object *)jc_alloc(k);
+  *(jc_varhandle **)((char *)o + 8) = a;
+  a->self = (int64_t)(intptr_t)o;
+  if (out != NULL) *out = a;
+  return (int64_t)(intptr_t)o;
+}
+
+static void vh_copy_coord(jc_varhandle *t, int32_t i, char **desc, jc_class **cls) {
+  const char *d = vh_coord_desc(t, i);
+  if (d == NULL) d = "Ljava/lang/Object;";
+  *desc = vh_strdup(d);
+  *cls = vh_coord_class(t, i);
+  if (*cls == NULL) *cls = jc_class_for_name("java/lang/Object");
+}
+
+static int64_t vh_convert_bound_coord(int64_t obj, const char *desc) {
+  if (desc == NULL) return obj;
+  if (desc[0] == 'L' || desc[0] == '[') {
+    if (obj == 0) return 0;
+    jc_class *k = vh_class_of_desc(desc);
+    if (k != NULL && !vh_instanceof(obj, k)) jc_throw_classcast();
+    return obj;
+  }
+  if (obj == 0) jc_throw_null();
+  jc_class *ok = jc_class_of(obj);
+  char *src = vh_desc_for_class(ok);
+  return jc_mh_varhandle_convert_value(src, desc, obj);
+}
+
+int64_t jc_varhandle_new_filter_value(int64_t target, int64_t to, int64_t from) {
+  if (target == 0 || to == 0 || from == 0) jc_throw_null();
+  jc_varhandle *t = vh_of(target);
+  VhDescSig tsig, fsig;
+  vh_mh_sig(to, &tsig);
+  vh_mh_sig(from, &fsig);
+  if (tsig.nparams != fsig.nparams || tsig.nparams < 1)
+    atomic_throw("java/lang/IllegalArgumentException",
+                 "filterFromTarget and filterToTarget have different arity");
+  if (strcmp(fsig.ret, tsig.params[tsig.nparams - 1]) != 0 ||
+      strcmp(fsig.params[fsig.nparams - 1], tsig.ret) != 0)
+    atomic_throw("java/lang/IllegalArgumentException",
+                 "filterFromTarget and filterToTarget filter types do not match");
+  if (t->value_desc == NULL ||
+      strcmp(t->value_desc, fsig.params[fsig.nparams - 1]) != 0 ||
+      strcmp(t->value_desc, tsig.ret) != 0)
+    atomic_throw("java/lang/IllegalArgumentException",
+                 "filter type does not match target var handle type");
+  int32_t add = tsig.nparams - 1;
+  for (int32_t i = 0; i < add; i++) {
+    if (strcmp(fsig.params[i], tsig.params[i]) != 0)
+      atomic_throw("java/lang/IllegalArgumentException",
+                   "filterFromTarget and filterToTarget filter types do not match");
+  }
+  if (strcmp(fsig.ret, "V") == 0)
+    atomic_throw("java/lang/IllegalArgumentException",
+                 "filterFromTarget cannot return void");
+  int32_t targetN = vh_coord_count(t);
+  int32_t newN = targetN + add;
+  char **descs = (char **)GC_MALLOC(sizeof(char *) * (size_t)(newN > 0 ? newN : 1));
+  jc_class **classes = (jc_class **)GC_MALLOC(sizeof(jc_class *) * (size_t)(newN > 0 ? newN : 1));
+  for (int32_t i = 0; i < targetN; i++)
+    vh_copy_coord(t, i, &descs[i], &classes[i]);
+  for (int32_t i = 0; i < add; i++) {
+    descs[targetN + i] = vh_strdup(fsig.params[i]);
+    classes[targetN + i] = vh_class_of_desc(fsig.params[i]);
+    if (classes[targetN + i] == NULL)
+      classes[targetN + i] = jc_class_for_name("java/lang/Object");
+  }
+  jc_varhandle *a = NULL;
+  int64_t obj = vh_make_adapter_obj(1, t, 0, add, &a);
+  a->ncoord = newN;
+  a->coord_descs = descs;
+  a->coord_classes = classes;
+  a->value_desc = vh_strdup(fsig.ret);
+  a->value_cls = vh_class_of_desc(fsig.ret);
+  a->type = vh_type_of_desc(fsig.ret);
+  a->elem_size = vh_elem_size(a->type);
+  a->vals = (int64_t *)GC_MALLOC(sizeof(int64_t) * 2);
+  a->vals[0] = to;
+  a->vals[1] = from;
+  return obj;
+}
+
+int64_t jc_varhandle_new_filter_coordinates(int64_t target, int32_t pos, int64_t filters) {
+  if (target == 0 || filters == 0) jc_throw_null();
+  jc_varhandle *t = vh_of(target);
+  int32_t targetN = vh_coord_count(t);
+  if (pos < 0 || pos >= targetN)
+    atomic_throw("java/lang/IllegalArgumentException", "Invalid position for coordinate types");
+  jc_array *fa = (jc_array *)(intptr_t)filters;
+  int32_t n = fa->length;
+  if (pos + n > targetN)
+    atomic_throw("java/lang/IllegalArgumentException", "Too many filters");
+  if (n == 0) return target;
+  char **descs = (char **)GC_MALLOC(sizeof(char *) * (size_t)targetN);
+  jc_class **classes = (jc_class **)GC_MALLOC(sizeof(jc_class *) * (size_t)targetN);
+  for (int32_t i = 0; i < targetN; i++)
+    vh_copy_coord(t, i, &descs[i], &classes[i]);
+  jc_varhandle *a = NULL;
+  int64_t obj = vh_make_adapter_obj(2, t, pos, n, &a);
+  a->vals = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)n);
+  for (int32_t i = 0; i < n; i++) {
+    int64_t fh = *(int64_t *)(fa->data + (size_t)i * (size_t)fa->elem_size);
+    if (fh == 0) jc_throw_null();
+    VhDescSig fsig;
+    vh_mh_sig(fh, &fsig);
+    if (fsig.nparams != 1)
+      atomic_throw("java/lang/IllegalArgumentException", "Invalid filter type");
+    if (strcmp(fsig.ret, descs[pos + i]) != 0)
+      atomic_throw("java/lang/IllegalArgumentException",
+                   "Invalid filter type for coordinate type");
+    descs[pos + i] = vh_strdup(fsig.params[0]);
+    classes[pos + i] = vh_class_of_desc(fsig.params[0]);
+    if (classes[pos + i] == NULL)
+      classes[pos + i] = jc_class_for_name("java/lang/Object");
+    a->vals[i] = fh;
+  }
+  a->ncoord = targetN;
+  a->coord_descs = descs;
+  a->coord_classes = classes;
+  return obj;
+}
+
+int64_t jc_varhandle_new_insert_coordinates(int64_t target, int32_t pos, int64_t values) {
+  if (target == 0 || values == 0) jc_throw_null();
+  jc_varhandle *t = vh_of(target);
+  int32_t targetN = vh_coord_count(t);
+  if (pos < 0 || pos >= targetN)
+    atomic_throw("java/lang/IllegalArgumentException", "Invalid position for coordinate types");
+  jc_array *va = (jc_array *)(intptr_t)values;
+  int32_t n = va->length;
+  if (pos + n > targetN)
+    atomic_throw("java/lang/IllegalArgumentException", "Too many values");
+  if (n == 0) return target;
+  jc_varhandle *a = NULL;
+  int64_t obj = vh_make_adapter_obj(3, t, pos, n, &a);
+  a->vals = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)n);
+  for (int32_t i = 0; i < n; i++) {
+    const char *cd = vh_coord_desc(t, pos + i);
+    int64_t v = *(int64_t *)(va->data + (size_t)i * (size_t)va->elem_size);
+    a->vals[i] = vh_convert_bound_coord(v, cd != NULL ? cd : "Ljava/lang/Object;");
+  }
+  int32_t newN = targetN - n;
+  char **descs = (char **)GC_MALLOC(sizeof(char *) * (size_t)(newN > 0 ? newN : 1));
+  jc_class **classes = (jc_class **)GC_MALLOC(sizeof(jc_class *) * (size_t)(newN > 0 ? newN : 1));
+  int32_t j = 0;
+  for (int32_t i = 0; i < targetN; i++) {
+    if (i >= pos && i < pos + n) continue;
+    vh_copy_coord(t, i, &descs[j], &classes[j]);
+    j++;
+  }
+  a->ncoord = newN;
+  a->coord_descs = descs;
+  a->coord_classes = classes;
+  return obj;
+}
+
+int64_t jc_varhandle_new_permute_coordinates(int64_t target, int64_t new_types, int64_t reorder) {
+  if (target == 0 || new_types == 0 || reorder == 0) jc_throw_null();
+  jc_varhandle *t = vh_of(target);
+  int32_t targetN = vh_coord_count(t);
+  int32_t newN = jc_list_size(new_types);
+  char **descs = (char **)GC_MALLOC(sizeof(char *) * (size_t)(newN > 0 ? newN : 1));
+  jc_class **classes = (jc_class **)GC_MALLOC(sizeof(jc_class *) * (size_t)(newN > 0 ? newN : 1));
+  for (int32_t i = 0; i < newN; i++) {
+    int64_t c = jc_list_get(new_types, i);
+    if (c == 0) jc_throw_null();
+    jc_class *ck = (jc_class *)(intptr_t)c;
+    char buf[512];
+    const char *cd = vh_class_desc(ck, buf, sizeof buf);
+    if (cd == NULL) cd = "Ljava/lang/Object;";
+    if (strcmp(cd, "V") == 0)
+      atomic_throw("java/lang/IllegalArgumentException", "void coordinate type");
+    descs[i] = vh_strdup(cd);
+    classes[i] = ck;
+  }
+  jc_array *ra = (jc_array *)(intptr_t)reorder;
+  int32_t rn = ra->length;
+  if (rn != targetN)
+    atomic_throw("java/lang/IllegalArgumentException", "reorder length mismatch");
+  int32_t *idx = (int32_t *)GC_MALLOC(sizeof(int32_t) * (size_t)(rn > 0 ? rn : 1));
+  for (int32_t i = 0; i < rn; i++) {
+    int32_t z = *(int32_t *)(ra->data + (size_t)i * (size_t)ra->elem_size);
+    if (z < 0 || z >= newN)
+      atomic_throw("java/lang/IllegalArgumentException", "reorder index out of range");
+    const char *td = vh_coord_desc(t, i);
+    if (td == NULL || strcmp(td, descs[z]) != 0)
+      atomic_throw("java/lang/IllegalArgumentException", "coordinate type mismatch");
+    idx[i] = z;
+  }
+  jc_varhandle *a = NULL;
+  int64_t obj = vh_make_adapter_obj(4, t, 0, targetN, &a);
+  a->idx = idx;
+  a->ncoord = newN;
+  a->coord_descs = descs;
+  a->coord_classes = classes;
+  return obj;
+}
+
+int64_t jc_varhandle_new_collect_coordinates(int64_t target, int32_t pos, int64_t filter) {
+  if (target == 0 || filter == 0) jc_throw_null();
+  jc_varhandle *t = vh_of(target);
+  int32_t targetN = vh_coord_count(t);
+  if (pos < 0 || pos >= targetN)
+    atomic_throw("java/lang/IllegalArgumentException", "Invalid position for coordinate types");
+  VhDescSig fsig;
+  vh_mh_sig(filter, &fsig);
+  if (strcmp(fsig.ret, "V") == 0)
+    atomic_throw("java/lang/IllegalArgumentException", "filter cannot be void");
+  const char *td = vh_coord_desc(t, pos);
+  if (td == NULL || strcmp(fsig.ret, td) != 0)
+    atomic_throw("java/lang/IllegalArgumentException", "Invalid filter type for coordinate type");
+  int32_t k = fsig.nparams;
+  int32_t newN = targetN - 1 + k;
+  char **descs = (char **)GC_MALLOC(sizeof(char *) * (size_t)(newN > 0 ? newN : 1));
+  jc_class **classes = (jc_class **)GC_MALLOC(sizeof(jc_class *) * (size_t)(newN > 0 ? newN : 1));
+  int32_t j = 0;
+  for (int32_t i = 0; i < pos; i++) {
+    vh_copy_coord(t, i, &descs[j], &classes[j]);
+    j++;
+  }
+  for (int32_t i = 0; i < k; i++) {
+    descs[j] = vh_strdup(fsig.params[i]);
+    classes[j] = vh_class_of_desc(fsig.params[i]);
+    if (classes[j] == NULL) classes[j] = jc_class_for_name("java/lang/Object");
+    j++;
+  }
+  for (int32_t i = pos + 1; i < targetN; i++) {
+    vh_copy_coord(t, i, &descs[j], &classes[j]);
+    j++;
+  }
+  jc_varhandle *a = NULL;
+  int64_t obj = vh_make_adapter_obj(5, t, pos, k, &a);
+  a->vals = (int64_t *)GC_MALLOC(sizeof(int64_t));
+  a->vals[0] = filter;
+  a->ncoord = newN;
+  a->coord_descs = descs;
+  a->coord_classes = classes;
+  return obj;
+}
+
+int64_t jc_varhandle_new_drop_coordinates(int64_t target, int32_t pos, int64_t types) {
+  if (target == 0 || types == 0) jc_throw_null();
+  jc_varhandle *t = vh_of(target);
+  int32_t targetN = vh_coord_count(t);
+  if (pos < 0 || pos > targetN)
+    atomic_throw("java/lang/IllegalArgumentException", "Invalid position for coordinate types");
+  jc_array *ca = (jc_array *)(intptr_t)types;
+  int32_t n = ca->length;
+  if (n == 0) return target;
+  int32_t newN = targetN + n;
+  char **descs = (char **)GC_MALLOC(sizeof(char *) * (size_t)newN);
+  jc_class **classes = (jc_class **)GC_MALLOC(sizeof(jc_class *) * (size_t)newN);
+  int32_t j = 0;
+  for (int32_t i = 0; i < pos; i++) {
+    vh_copy_coord(t, i, &descs[j], &classes[j]);
+    j++;
+  }
+  for (int32_t i = 0; i < n; i++) {
+    int64_t c = *(int64_t *)(ca->data + (size_t)i * (size_t)ca->elem_size);
+    if (c == 0) jc_throw_null();
+    jc_class *ck = (jc_class *)(intptr_t)c;
+    char buf[512];
+    const char *cd = vh_class_desc(ck, buf, sizeof buf);
+    if (cd == NULL) cd = "Ljava/lang/Object;";
+    if (strcmp(cd, "V") == 0)
+      atomic_throw("java/lang/IllegalArgumentException", "void coordinate type");
+    descs[j] = vh_strdup(cd);
+    classes[j] = ck;
+    j++;
+  }
+  for (int32_t i = pos; i < targetN; i++) {
+    vh_copy_coord(t, i, &descs[j], &classes[j]);
+    j++;
+  }
+  jc_varhandle *a = NULL;
+  int64_t obj = vh_make_adapter_obj(6, t, pos, n, &a);
+  a->ncoord = newN;
+  a->coord_descs = descs;
+  a->coord_classes = classes;
+  return obj;
+}
+
 /* AccessMode ordinals (Java 21) mapped to internal operation codes. */
 static const char *vh_access_mode_names[31] = {
   "GET", "SET", "GET_VOLATILE", "SET_VOLATILE",
@@ -1643,6 +1991,8 @@ int64_t jc_varhandle_access_mode_valueOf(int64_t name) {
 }
 
 static int32_t vh_mode_supported(const jc_varhandle *h, int32_t op) {
+  if (h->adapter_kind != 0 && h->target != NULL)
+    return vh_mode_supported(h->target, op);
   if (op >= 5 && h->is_final) return 0;
   if (op >= 20 && op <= 22)
     return h->type != VH_BOOL && h->type != VH_OBJ;
@@ -1727,6 +2077,7 @@ int64_t jc_varhandle_with_exact(int64_t o, int32_t exact) {
   if (k == NULL) k = jc_class_for_name("java/lang/Object");
   jc_object *obj = (jc_object *)jc_alloc(k);
   *(jc_varhandle **)((char *)obj + 8) = n;
+  n->self = (int64_t)(intptr_t)obj;
   return (int64_t)(intptr_t)obj;
 }
 
@@ -1825,19 +2176,189 @@ static void vh_view_store(uint8_t *p, int32_t type, int64_t v, int32_t little) {
   }
 }
 
+typedef struct {
+  int64_t mh;
+  const char *desc;
+  int64_t *args;
+  int32_t nargs;
+} VhFilterCall;
+
+static int64_t vh_filter_call_ctx(void *p) {
+  VhFilterCall *c = (VhFilterCall *)p;
+  return jc_mh_invoke_raw_desc(c->mh, c->desc, c->args, c->nargs);
+}
+
+static int64_t vh_call_filter(int64_t mh, int64_t *args, int32_t nargs) {
+  if (mh == 0) jc_throw_null();
+  char *desc = jc_mh_type_desc_c(mh);
+  if (desc == NULL)
+    atomic_throw("java/lang/IllegalArgumentException", "invalid filter method handle");
+  VhFilterCall c;
+  c.mh = mh;
+  c.desc = desc;
+  c.args = args;
+  c.nargs = nargs;
+  int64_t res = 0, exc = 0;
+  if (!jc_catch_java_call(vh_filter_call_ctx, &c, &res, &exc))
+    return res;
+  jc_class *rk = jc_class_for_name("java/lang/RuntimeException");
+  jc_class *ek = jc_class_for_name("java/lang/Error");
+  if ((rk != NULL && jc_instanceof(exc, rk)) ||
+      (ek != NULL && jc_instanceof(exc, ek)))
+    jc_throw(exc);
+  jc_class *isk = jc_class_for_name("java/lang/IllegalStateException");
+  if (isk == NULL) isk = jc_class_for_name("java/lang/RuntimeException");
+  jc_throwable *t = (jc_throwable *)jc_alloc(isk);
+  const char *msg = "Adapter handle threw checked exception";
+  jc_throwable_init_cause((int64_t)(intptr_t)t,
+                          jc_string_from_utf8(msg, (int32_t)strlen(msg)), exc);
+  jc_throw((int64_t)(intptr_t)t);
+  return 0;
+}
+
+static int64_t vh_invoke_target_raw(jc_varhandle *t, int32_t op, int64_t *targs) {
+  char *tdesc = vh_access_mode_desc(t, op);
+  return jc_varhandle_op(t->self, targs[0], targs[1], targs[2], targs[3],
+                         targs[4], targs[5], targs[6], targs[7], op, tdesc);
+}
+
+static int64_t vh_adapter_target_result(jc_varhandle *a, int32_t op,
+                                        int64_t *targs, const char *rbuf) {
+  jc_varhandle *t = a->target;
+  int64_t res = vh_invoke_target_raw(t, op, targs);
+  if (op >= 5 && op <= 8) return 0;
+  if (op >= 12 && op <= 16)
+    return jc_mh_varhandle_convert_return("Z", rbuf, res);
+  return jc_mh_varhandle_convert_return(t->value_desc, rbuf, res);
+}
+
+static int64_t vh_adapter_op(jc_varhandle *a, int32_t op, int32_t coord_count,
+                             int32_t value_count, int64_t *cargs,
+                             int64_t *vals, const char *rbuf) {
+  jc_varhandle *t = a->target;
+  if (t == NULL)
+    atomic_throw("java/lang/IllegalStateException", "uninitialized VarHandle adapter");
+  int32_t targetN = vh_coord_count(t);
+  int64_t targs[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+  switch (a->adapter_kind) {
+    case 1: {
+      int32_t addN = a->count;
+      int32_t newN = targetN + addN;
+      if (coord_count != newN)
+        atomic_throw("java/lang/invoke/WrongMethodTypeException", "coord count mismatch");
+      int64_t fargs[8];
+      for (int32_t i = 0; i < targetN; i++) targs[i] = cargs[i];
+      for (int32_t i = 0; i < addN; i++) fargs[i] = cargs[targetN + i];
+      int64_t to = a->vals[0];
+      int64_t from = a->vals[1];
+      if (op >= 1 && op <= 4) {
+        int64_t rt = vh_invoke_target_raw(t, op, targs);
+        fargs[addN] = rt;
+        int64_t rs = vh_call_filter(from, fargs, addN + 1);
+        return jc_mh_varhandle_convert_return(a->value_desc, rbuf, rs);
+      }
+      if (op >= 5 && op <= 8) {
+        fargs[addN] = vals[0];
+        int64_t tv = vh_call_filter(to, fargs, addN + 1);
+        targs[targetN] = tv;
+        vh_invoke_target_raw(t, op, targs);
+        return 0;
+      }
+      if (op >= 12 && op <= 16) {
+        fargs[addN] = vals[0];
+        int64_t te = vh_call_filter(to, fargs, addN + 1);
+        fargs[addN] = vals[1];
+        int64_t tu = vh_call_filter(to, fargs, addN + 1);
+        targs[targetN] = te;
+        targs[targetN + 1] = tu;
+        int64_t rb = vh_invoke_target_raw(t, op, targs);
+        return jc_mh_varhandle_convert_return("Z", rbuf, rb);
+      }
+      if (op >= 17 && op <= 19) {
+        fargs[addN] = vals[0];
+        int64_t te = vh_call_filter(to, fargs, addN + 1);
+        fargs[addN] = vals[1];
+        int64_t tu = vh_call_filter(to, fargs, addN + 1);
+        targs[targetN] = te;
+        targs[targetN + 1] = tu;
+        int64_t rt = vh_invoke_target_raw(t, op, targs);
+        fargs[addN] = rt;
+        int64_t rs = vh_call_filter(from, fargs, addN + 1);
+        return jc_mh_varhandle_convert_return(a->value_desc, rbuf, rs);
+      }
+      fargs[addN] = vals[0];
+      int64_t tv = vh_call_filter(to, fargs, addN + 1);
+      targs[targetN] = tv;
+      int64_t rt = vh_invoke_target_raw(t, op, targs);
+      fargs[addN] = rt;
+      int64_t rs = vh_call_filter(from, fargs, addN + 1);
+      return jc_mh_varhandle_convert_return(a->value_desc, rbuf, rs);
+    }
+    case 2: {
+      int32_t nf = a->count;
+      for (int32_t i = 0; i < targetN; i++) targs[i] = cargs[i];
+      for (int32_t i = 0; i < nf; i++) {
+        int32_t ci = a->pos + i;
+        int64_t fargs[1] = { cargs[ci] };
+        targs[ci] = vh_call_filter(a->vals[i], fargs, 1);
+      }
+      for (int32_t i = 0; i < value_count; i++) targs[targetN + i] = vals[i];
+      return vh_adapter_target_result(a, op, targs, rbuf);
+    }
+    case 3: {
+      int32_t n = a->count;
+      for (int32_t i = 0; i < targetN; i++) {
+        if (i < a->pos) targs[i] = cargs[i];
+        else if (i < a->pos + n) targs[i] = a->vals[i - a->pos];
+        else targs[i] = cargs[i - n];
+      }
+      for (int32_t i = 0; i < value_count; i++) targs[targetN + i] = vals[i];
+      return vh_adapter_target_result(a, op, targs, rbuf);
+    }
+    case 4: {
+      for (int32_t i = 0; i < targetN; i++) targs[i] = cargs[a->idx[i]];
+      for (int32_t i = 0; i < value_count; i++) targs[targetN + i] = vals[i];
+      return vh_adapter_target_result(a, op, targs, rbuf);
+    }
+    case 5: {
+      int32_t k = a->count;
+      for (int32_t i = 0; i < a->pos; i++) targs[i] = cargs[i];
+      int64_t fargs[8];
+      for (int32_t i = 0; i < k; i++) fargs[i] = cargs[a->pos + i];
+      targs[a->pos] = vh_call_filter(a->vals[0], fargs, k);
+      for (int32_t i = a->pos + 1; i < targetN; i++)
+        targs[i] = cargs[i + k - 1];
+      for (int32_t i = 0; i < value_count; i++) targs[targetN + i] = vals[i];
+      return vh_adapter_target_result(a, op, targs, rbuf);
+    }
+    case 6: {
+      int32_t n = a->count;
+      for (int32_t i = 0; i < targetN; i++) {
+        if (i < a->pos) targs[i] = cargs[i];
+        else targs[i] = cargs[i + n];
+      }
+      for (int32_t i = 0; i < value_count; i++) targs[targetN + i] = vals[i];
+      return vh_adapter_target_result(a, op, targs, rbuf);
+    }
+  }
+  atomic_throw("java/lang/IllegalStateException", "bad VarHandle adapter");
+  return 0;
+}
+
 int64_t jc_varhandle_op(int64_t o, int64_t a0, int64_t a1, int64_t a2,
-                        int64_t a3, int32_t op, const char *desc) {
+                        int64_t a3, int64_t a4, int64_t a5, int64_t a6,
+                        int64_t a7, int32_t op, const char *desc) {
   jc_varhandle *h = vh_of(o);
   if (desc == NULL) atomic_throw("java/lang/invoke/WrongMethodTypeException", "missing descriptor");
   int32_t type = h->type;
   const char *p = strchr(desc, '(');
   if (p == NULL) atomic_throw("java/lang/invoke/WrongMethodTypeException", "bad descriptor");
   p++;
-  const char *tstart[4];
-  int tlen[4];
-  char ptypes[4];
+  const char *tstart[8];
+  int tlen[8];
+  char ptypes[8];
   int32_t np = 0;
-  while (*p && *p != ')' && np < 4) {
+  while (*p && *p != ')' && np < 8) {
     tstart[np] = p;
     ptypes[np] = vh_next_param(&p);
     tlen[np] = (int)(p - tstart[np]);
@@ -1866,7 +2387,7 @@ int64_t jc_varhandle_op(int64_t o, int64_t a0, int64_t a1, int64_t a2,
   if (np != coord_count + value_count)
     atomic_throw("java/lang/invoke/WrongMethodTypeException", "descriptor mismatch");
 
-  char pbuf[4][512];
+  char pbuf[8][512];
   for (int32_t i = 0; i < np; i++)
     vh_copy_type(pbuf[i], sizeof pbuf[i], tstart[i], tlen[i]);
   char rbuf[512];
@@ -1888,7 +2409,19 @@ int64_t jc_varhandle_op(int64_t o, int64_t a0, int64_t a1, int64_t a2,
       atomic_throw("java/lang/invoke/WrongMethodTypeException", "exact return mismatch");
   }
 
-  int64_t args[4] = {a0, a1, a2, a3};
+  int64_t args[8] = {a0, a1, a2, a3, a4, a5, a6, a7};
+  if (h->adapter_kind != 0) {
+    int64_t cargs[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+    for (int32_t i = 0; i < coord_count; i++) {
+      const char *cd = vh_coord_desc(h, i);
+      cargs[i] = jc_mh_varhandle_convert_value(pbuf[i], cd != NULL ? cd : "Ljava/lang/Object;", args[i]);
+    }
+    int64_t avals[2] = {0, 0};
+    for (int32_t i = 0; i < value_count && i < 2; i++)
+      avals[i] = jc_mh_varhandle_convert_value(pbuf[coord_count + i], h->value_desc,
+                                               args[coord_count + i]);
+    return vh_adapter_op(h, op, coord_count, value_count, cargs, avals, rbuf);
+  }
   int64_t vals[2] = {0, 0};
   char *ptr = NULL;
   int32_t view_idx = 0;
@@ -2140,7 +2673,8 @@ int64_t jc_byteorder_native(void) {
 }
 
 int64_t jc_varhandle_invoke_mode(int64_t o, int64_t a0, int64_t a1, int64_t a2,
-                                 int64_t a3, int32_t op, const char *desc, int32_t exact) {
+                                 int64_t a3, int64_t a4, int64_t a5, int64_t a6,
+                                 int64_t a7, int32_t op, const char *desc, int32_t exact) {
   jc_varhandle *h = vh_of(o);
   if (desc == NULL) atomic_throw("java/lang/invoke/WrongMethodTypeException", "missing descriptor");
   if (exact) {
@@ -2148,5 +2682,5 @@ int64_t jc_varhandle_invoke_mode(int64_t o, int64_t a0, int64_t a1, int64_t a2,
     if (expected == NULL || strcmp(expected, desc) != 0)
       atomic_throw("java/lang/invoke/WrongMethodTypeException", "invoker type mismatch");
   }
-  return jc_varhandle_op(o, a0, a1, a2, a3, op, desc);
+  return jc_varhandle_op(o, a0, a1, a2, a3, a4, a5, a6, a7, op, desc);
 }

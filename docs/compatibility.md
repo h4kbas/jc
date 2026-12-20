@@ -820,6 +820,8 @@ Runtime classes:
   `findGetter`/`findSetter`/`findStaticGetter`/`findStaticSetter`/`bind`,
   `unreflect`/`unreflectConstructor`/`unreflectGetter`/`unreflectSetter`/
   `unreflectSpecial`/`unreflectVarHandle`, `revealDirect`/`MethodHandleInfo`,
+  VarHandle adapters (`filterValue`, `filterCoordinates`, `insertCoordinates`,
+  `permuteCoordinates`, `collectCoordinates`, `dropCoordinates`),
   `MethodHandle` invocation and adapters (`insertArguments`, `filterArguments`,
   `filterReturnValue`, `guardWithTest`, `foldArguments`, `collectArguments`,
   `dropArguments`/`dropArgumentsToMatch`, `permuteArguments`, `catchException`,
@@ -1105,8 +1107,7 @@ Runtime classes:
   `MethodHandles.Lookup.defineHiddenClass`,
   `defineHiddenClassWithClassData`, `MethodHandles.classData`/`classDataAt`
   and `CONSTANT_Dynamic` (including custom static bootstrap methods) are
-  supported; `unreflect*` and the preview `MethodHandles` VarHandle
-  coordinate/filter adapters are not implemented
+  supported
 - Reflection beyond the compiled classes: per-loader copies of compiled classes
   still share compiled method bodies; per-loader class copies, static slots,
   reflection metadata, package/module bindings, constant-pool descriptors and
