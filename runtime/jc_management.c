@@ -2179,7 +2179,27 @@ void jc_mgmt_hotspot_setOption(int64_t s, int64_t n, int64_t v) {
   }
   mgmt_throw("java/lang/IllegalArgumentException", "not writeable");
 }
-void jc_mgmt_hotspot_dumpHeap(int64_t s, int64_t p, int32_t l) { (void)s; (void)p; (void)l; mgmt_throw("java/io/IOException", "heap dump unsupported"); }
+void jc_mgmt_hotspot_dumpHeap(int64_t s, int64_t p, int32_t l) {
+  (void)s;
+  if (!p) { jc_throw_null(); return; }
+  char *path = mgmt_utf8(p);
+  if (path == NULL || path[0] == 0) {
+    mgmt_throw("java/lang/IllegalArgumentException", "Heap dump file name is empty");
+    return;
+  }
+  size_t n = strlen(path);
+  if (n < 6 || strcmp(path + n - 6, ".hprof") != 0) {
+    mgmt_throw("java/lang/IllegalArgumentException",
+               "heap dump file must have .hprof extension");
+    return;
+  }
+  char err[512];
+  err[0] = 0;
+  if (!jc_diag_heap_dump(path, l != 0, NULL, err, sizeof err)) {
+    mgmt_throw("java/io/IOException", err[0] ? err : "heap dump failed");
+    return;
+  }
+}
 int64_t jc_mgmt_vmopt_name(int64_t s) { mgmt_vmopt *o = vmopt_of(s); return o ? o->name : mgmt_str(""); }
 int64_t jc_mgmt_vmopt_value(int64_t s) { mgmt_vmopt *o = vmopt_of(s); return o ? o->value : mgmt_str(""); }
 int64_t jc_mgmt_vmopt_origin(int64_t s) { mgmt_vmopt *o = vmopt_of(s); return o ? o->origin : 0; }
@@ -2206,7 +2226,7 @@ static int64_t ti_new_depth(int64_t id, int32_t depth) {
   int64_t o = mgmt_obj("java/lang/management/ThreadInfo"); if (!o) return 0;
   mgmt_ti *t = (mgmt_ti *)mgmt_salloc(o, sizeof(mgmt_ti));
   t->id = id; t->name = name ? name : mgmt_str("Thread"); t->state = st; t->daemon = daemon; t->priority = prio; t->lock_oid = -1;
-  int64_t stack = id == jc_mgmt_current_thread_id() ? stack_trace_now() : mgmt_array("[Ljava/lang/StackTraceElement;", 0);
+  int64_t stack = id == jc_mgmt_current_thread_id() ? stack_trace_now() : jc_mgmt_thread_stack_trace(id);
   if (!stack) stack = mgmt_array("[Ljava/lang/StackTraceElement;", 0);
   if (depth == 0) stack = mgmt_array("[Ljava/lang/StackTraceElement;", 0);
   else if (depth > 0 && mgmt_alen(stack) > depth) {
@@ -2278,8 +2298,25 @@ int32_t jc_mgmt_ti_getPriority(int64_t s) { return ti_of(s)->priority; }
 int64_t jc_mgmt_ti_toString(int64_t s) {
   mgmt_ti *t = ti_of(s); int64_t sb = jc_sb_new(); jc_sb_append_str(sb, mgmt_str("\""));
   jc_sb_append_str(sb, t->name); jc_sb_append_str(sb, mgmt_str("\" Id=")); jc_sb_append_long(sb, t->id);
-  jc_sb_append_str(sb, mgmt_str(" daemon=")); jc_sb_append_bool(sb, t->daemon);
-  jc_sb_append_str(sb, mgmt_str(" prio=")); jc_sb_append_int(sb, t->priority); return jc_sb_to_string(sb);
+  static const char *snames[] = {"NEW", "RUNNABLE", "BLOCKED", "WAITING", "TIMED_WAITING", "TERMINATED"};
+  const char *sn = t->state >= 0 && t->state < 6 ? snames[t->state] : "RUNNABLE";
+  jc_sb_append_char(sb, ' '); jc_sb_append_str(sb, mgmt_str(sn));
+  if (t->daemon) jc_sb_append_str(sb, mgmt_str(" daemon"));
+  jc_sb_append_str(sb, mgmt_str(" prio=")); jc_sb_append_int(sb, t->priority);
+  if (t->stack) {
+    int64_t stack = t->stack;
+    int32_t n = 0;
+    int64_t raw = stack;
+    if (raw) n = jc_arraylength(raw);
+    for (int32_t i = 0; i < n; i++) {
+      int64_t e = jc_array_get(raw, i);
+      if (!e) continue;
+      jc_sb_append_char(sb, '\n');
+      jc_sb_append_str(sb, mgmt_str("\tat "));
+      jc_sb_append_str(sb, jc_ste_toString(e));
+    }
+  }
+  return jc_sb_to_string(sb);
 }
 int64_t jc_mgmt_ti_emptyMonitors(int64_t s) { (void)s; return mgmt_array("[Ljava/lang/management/MonitorInfo;", 0); }
 int64_t jc_mgmt_ti_emptyLocks(int64_t s) { (void)s; return mgmt_array("[Ljava/lang/management/LockInfo;", 0); }
@@ -2457,6 +2494,21 @@ static int64_t pinvoke(int64_t o, const char *op, int64_t args) {
     if (!strcmp(op,"getThreadInfo") && mgmt_alen(args) >= 1) return ti_new(jc_unbox(mgmt_aget(args,0)));
     if (!strcmp(op,"getAllThreadIds")) return jc_mgmt_bean_threadAllIds(o);
     if (!strcmp(op,"dumpAllThreads")) return jc_mgmt_thread_dumpAll(o, 0, 0, -1);
+  }
+  if (st->kind == MGMT_HOTSPOT) {
+    if (!strcmp(op,"dumpHeap") && mgmt_alen(args) >= 2) {
+      int64_t p = mgmt_aget(args, 0);
+      int64_t lv = mgmt_aget(args, 1);
+      jc_mgmt_hotspot_dumpHeap(o, p, lv ? (int32_t)jc_unbox(lv) : 0);
+      return 0;
+    }
+    if (!strcmp(op,"getVMOption") && mgmt_alen(args) >= 1)
+      return jc_mgmt_hotspot_option(o, mgmt_aget(args, 0));
+    if (!strcmp(op,"getDiagnosticOptions")) return jc_mgmt_hotspot_options(o);
+    if (!strcmp(op,"setVMOption") && mgmt_alen(args) >= 2) {
+      jc_mgmt_hotspot_setOption(o, mgmt_aget(args, 0), mgmt_aget(args, 1));
+      return 0;
+    }
   }
   mgmt_throw_no_operation(op); return 0;
 }

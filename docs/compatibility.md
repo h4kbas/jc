@@ -1435,7 +1435,10 @@ agent entry points). Every native jc process runs a local attach listener on
 a per-process UNIX socket (under `$JC_ATTACH_DIR` or the platform temp dir).
 The same protocol backs `jc jcmd`, `jc jmap` (`-histo`, `-heap`), `jc jstack`,
 `jc jstat` (`-gc`, `-gcutil`, `-class`, `-compiler`) and `jc jps`, including
-`Thread.print` text dumps, `GC.class_histogram` heap histograms and
-`GC.heap_info` summaries. Java agents are loaded from their JAR manifest
+`Thread.print` text dumps, `GC.class_histogram` heap histograms,
+`GC.heap_info` summaries and `GC.heap_dump` HPROF (1.0.2) heap dumps. `jc jmap
+-dump[:live][,format=b],file=<file>` and `HotSpotDiagnosticMXBean.dumpHeap` use
+the same writer; HPROF files carry UTF8/LOAD_CLASS records, class dumps,
+instances, object and primitive arrays, roots and strings. Java agents are loaded from their JAR manifest
 `Agent-Class` via the runtime class loader; attach-time retransformation of
 AOT-compiled classes remains limited to runtime-defined classes.
