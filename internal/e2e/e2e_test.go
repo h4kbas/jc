@@ -170,6 +170,7 @@ func TestArgs(t *testing.T) {
 type result struct {
 	out, err string
 	code     int
+	signal   string
 }
 
 func runPortable(t *testing.T, dir, name string, args ...string) result {
@@ -189,12 +190,16 @@ func run(t *testing.T, dir, name string, args ...string) result {
 	cmd.Stderr = &errb
 	err := cmd.Run()
 	code := 0
+	sig := ""
 	if ee, ok := err.(*exec.ExitError); ok {
 		code = ee.ExitCode()
+		if code < 0 {
+			sig = ee.String()
+		}
 	} else if err != nil {
 		t.Fatalf("%s: %v", name, err)
 	}
-	return result{out: out.String(), err: errb.String(), code: code}
+	return result{out: out.String(), err: errb.String(), code: code, signal: sig}
 }
 
 func javac(t *testing.T, args ...string) {

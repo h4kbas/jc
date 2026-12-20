@@ -1,0 +1,61 @@
+name: diag-221
+
+on:
+  push:
+    branches: [aglio/card-221-jdk-in-process-javac-and-javadoc-doclet-executio]
+
+jobs:
+  diag:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: install toolchain
+        run: |
+          brew install llvm bdw-gc zig
+          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+      - name: build
+        run: |
+          make build
+          make runtime
+      - name: repro
+        run: |
+          cat > /tmp/LtoPgoApp.java <<'JAVA'
+          public class LtoPgoApp {
+              static int work(int n) {
+                  int s = 0;
+                  for (int i = 0; i < n; i++) s += i % 7;
+                  return s;
+              }
+              public static void main(String[] args) {
+                  int sum = 0;
+                  for (int i = 0; i < 4; i++) sum += i * i;
+                  try {
+                      Object o = "text";
+                      Integer bad = (Integer) o;
+                      System.out.println(bad);
+                  } catch (ClassCastException e) {
+                      System.out.println("cce");
+                  }
+                  System.out.println("sum=" + sum + " ternary=" + (sum > 10 ? "big" : "small"));
+                  int total = 0;
+                  for (int i = 0; i < 1000; i++) total += work(i % 20);
+                  System.out.println("total=" + total);
+              }
+          }
+          JAVA
+          ./build/jc build -lto -o /tmp/app-lto /tmp/LtoPgoApp.java
+          file /tmp/app-lto
+          codesign -dv /tmp/app-lto 2>&1 || true
+          codesign --verify --verbose /tmp/app-lto 2>&1 || true
+          otool -l /tmp/app-lto | grep -A4 -E 'LC_UUID|LC_CODE_SIGNATURE' || true
+          set +e
+          /tmp/app-lto
+          echo "exit=$?"
+          lldb -b -o run -o bt -- /tmp/app-lto 2>&1 | tail -100

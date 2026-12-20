@@ -54,7 +54,7 @@ func TestLTOAndPGO(t *testing.T) {
 		t.Helper()
 		got := run(t, "", bin)
 		if got.code != want.code || got.out != want.out {
-			t.Fatalf("%s mismatch: code=%d out=%q want=%q err=%s", label, got.code, got.out, want.out, got.err)
+			t.Fatalf("%s mismatch: code=%d signal=%q out=%q want=%q err=%s", label, got.code, got.signal, got.out, want.out, got.err)
 		}
 	}
 
