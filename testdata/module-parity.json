@@ -318,12 +318,25 @@
     },
     {
       "name": "jdk.hotspot.agent",
-      "status": "missing",
+      "status": "partial",
       "app": "testdata/modules/jdk.hotspot.agent/Main.java",
       "tests": [
-        "TestModuleParity"
+        "TestModuleParity",
+        "TestToolingModules"
       ],
-      "notes": "Serviceability agent is not implemented natively."
+      "notes": "HotSpotAgent attach/detach/startServer lifecycle, Tool lifecycle, PMap/JStack/HeapDumper diagnostics and VM metadata over the native diagnostics runtime.",
+      "javacArgs": [
+        "--add-modules",
+        "jdk.hotspot.agent",
+        "--add-exports",
+        "jdk.hotspot.agent/sun.jvm.hotspot=ALL-UNNAMED",
+        "--add-exports",
+        "jdk.hotspot.agent/sun.jvm.hotspot.tools=ALL-UNNAMED",
+        "--add-exports",
+        "jdk.hotspot.agent/sun.jvm.hotspot.debugger=ALL-UNNAMED",
+        "--add-exports",
+        "jdk.hotspot.agent/sun.jvm.hotspot.runtime=ALL-UNNAMED"
+      ]
     },
     {
       "name": "jdk.httpserver",
@@ -365,21 +378,43 @@
     },
     {
       "name": "jdk.internal.jvmstat",
-      "status": "missing",
+      "status": "partial",
       "app": "testdata/modules/jdk.internal.jvmstat/Main.java",
       "tests": [
-        "TestModuleParity"
+        "TestModuleParity",
+        "TestToolingModules"
       ],
-      "notes": "jvmstat performance counters are not implemented natively."
+      "notes": "Local MonitoredHost/MonitoredVm discovery and runtime performance counters (uptime, heap, class loading and system properties), Monitor/Units/Variability, VmIdentifier/HostIdentifier, events and MonitoredVmUtil.",
+      "javacArgs": [
+        "--add-modules",
+        "jdk.internal.jvmstat",
+        "--add-exports",
+        "jdk.internal.jvmstat/sun.jvmstat.monitor=ALL-UNNAMED",
+        "--add-exports",
+        "jdk.internal.jvmstat/sun.jvmstat.monitor.event=ALL-UNNAMED"
+      ]
     },
     {
       "name": "jdk.internal.le",
-      "status": "missing",
+      "status": "partial",
       "app": "testdata/modules/jdk.internal.le/Main.java",
       "tests": [
-        "TestModuleParity"
+        "TestModuleParity",
+        "TestToolingModules"
       ],
-      "notes": "Internal jline terminal library is not implemented natively."
+      "notes": "Dumb TerminalBuilder/Terminal streams and capabilities, Size, Attributes flags/control chars, NonBlockingReader, LineReader/History/Buffer/ParsedLine and internal JLine exceptions.",
+      "javacArgs": [
+        "--add-modules",
+        "jdk.internal.le",
+        "--add-exports",
+        "jdk.internal.le/jdk.internal.org.jline.terminal=ALL-UNNAMED",
+        "--add-exports",
+        "jdk.internal.le/jdk.internal.org.jline.reader=ALL-UNNAMED",
+        "--add-exports",
+        "jdk.internal.le/jdk.internal.org.jline.utils=ALL-UNNAMED",
+        "--add-exports",
+        "jdk.internal.le/jdk.internal.org.jline.keymap=ALL-UNNAMED"
+      ]
     },
     {
       "name": "jdk.internal.opt",
@@ -392,12 +427,27 @@
     },
     {
       "name": "jdk.internal.vm.ci",
-      "status": "missing",
+      "status": "partial",
       "app": "testdata/modules/jdk.internal.vm.ci/Main.java",
       "tests": [
-        "TestModuleParity"
+        "TestModuleParity",
+        "TestToolingModules"
       ],
-      "notes": "JVM compiler interface is not implemented natively."
+      "notes": "JVMCI meta/code/runtime/service surface: JavaKind/JavaConstant/PrimitiveConstant conversions, Assumptions, Architecture/TargetDescription/Register/InstalledCode models and disabled-runtime error matching HotSpot when no compiler backend is present.",
+      "javacArgs": [
+        "--add-modules",
+        "jdk.internal.vm.ci",
+        "--add-exports",
+        "jdk.internal.vm.ci/jdk.vm.ci.meta=ALL-UNNAMED",
+        "--add-exports",
+        "jdk.internal.vm.ci/jdk.vm.ci.runtime=ALL-UNNAMED",
+        "--add-exports",
+        "jdk.internal.vm.ci/jdk.vm.ci.code=ALL-UNNAMED",
+        "--add-exports",
+        "jdk.internal.vm.ci/jdk.vm.ci.services=ALL-UNNAMED",
+        "--add-exports",
+        "jdk.internal.vm.ci/jdk.vm.ci.common=ALL-UNNAMED"
+      ]
     },
     {
       "name": "jdk.internal.vm.compiler",
@@ -449,12 +499,13 @@
     },
     {
       "name": "jdk.jconsole",
-      "status": "missing",
+      "status": "partial",
       "app": "testdata/modules/jdk.jconsole/Main.java",
       "tests": [
-        "TestModuleParity"
+        "TestModuleParity",
+        "TestToolingModules"
       ],
-      "notes": "JConsole API is not implemented natively."
+      "notes": "JConsoleContext/ConnectionState and JConsolePlugin context/listener/dispose plugin API."
     },
     {
       "name": "jdk.jdeps",
