@@ -1342,25 +1342,33 @@ typedef struct jc_zoned {
   int64_t zone;
 } jc_zoned;
 
-static int64_t zone_new(const char *cls, int32_t offset) {
+static int format_offset(char *buf, size_t cap, int32_t offset) {
+  if (offset == 0) return snprintf(buf, cap, "Z");
+  int32_t abs = offset < 0 ? -offset : offset;
+  int32_t h = abs / 3600, m = (abs % 3600) / 60, s = abs % 60;
+  if (s != 0) {
+    return snprintf(buf, cap, "%c%02d:%02d:%02d", offset < 0 ? '-' : '+', h, m, s);
+  }
+  return snprintf(buf, cap, "%c%02d:%02d", offset < 0 ? '-' : '+', h, m);
+}
+
+static int64_t zone_new_named(const char *cls, const char *id, int32_t offset) {
   jc_object *o = (jc_object *)jc_alloc(jc_class_for_name(cls));
   jc_zone *z = (jc_zone *)(intptr_t)o;
   z->offset = offset;
-  char buf[16];
-  int n;
-  if (offset == 0) {
-    n = snprintf(buf, sizeof buf, "Z");
-  } else {
-    int32_t abs = offset < 0 ? -offset : offset;
-    int32_t h = abs / 3600, m = (abs % 3600) / 60, s = abs % 60;
-    if (s != 0) {
-      n = snprintf(buf, sizeof buf, "%c%02d:%02d:%02d", offset < 0 ? '-' : '+', h, m, s);
-    } else {
-      n = snprintf(buf, sizeof buf, "%c%02d:%02d", offset < 0 ? '-' : '+', h, m);
-    }
-  }
-  z->id = jc_string_from_utf8(buf, n);
+  z->id = jc_string_from_utf8(id, (int32_t)strlen(id));
   return (int64_t)(intptr_t)o;
+}
+
+static int64_t zone_new(const char *cls, int32_t offset) {
+  char buf[16];
+  int n = format_offset(buf, sizeof buf, offset);
+  return zone_new_named(cls, buf, offset);
+}
+
+static int zone_id_is_offset(const char *id) {
+  if (id == NULL) return 0;
+  return strcmp(id, "Z") == 0 || id[0] == '+' || id[0] == '-';
 }
 
 int64_t jc_zoneoffset_utc(void) {
@@ -1370,7 +1378,10 @@ int64_t jc_zoneoffset_utc(void) {
 }
 
 int64_t jc_zone_system_default(void) {
-  return zone_new("java/time/ZoneId", 0);
+  int64_t tz = jc_timezone_getDefault();
+  int64_t idobj = jc_timezone_getID(tz);
+  char *id = to_utf8(idobj);
+  return zone_new_named("java/time/ZoneId", id ? id : "UTC", 0);
 }
 
 static int32_t parse_offset(const char *s) {
@@ -1387,7 +1398,26 @@ static int32_t parse_offset(const char *s) {
 }
 
 int64_t jc_zone_id_of(int64_t text) {
-  return zone_new("java/time/ZoneId", parse_offset(to_utf8(text)));
+  if (text == 0) jc_throw_null();
+  char *id = to_utf8(text);
+  if (strcmp(id, "Z") == 0 || id[0] == '+' || id[0] == '-') {
+    return zone_new("java/time/ZoneOffset", parse_offset(id));
+  }
+  if (jc_tz_has_zone_id(id)) {
+    return zone_new_named("java/time/ZoneId", id, 0);
+  }
+  if ((strncmp(id, "GMT", 3) == 0 || strncmp(id, "UTC", 3) == 0) &&
+      (id[3] == '+' || id[3] == '-') && isdigit((unsigned char)id[4])) {
+    const char *suffix = id + 3;
+    if (strcmp(suffix, "+0") == 0 || strcmp(suffix, "-0") == 0) {
+      return zone_new_named("java/time/ZoneId", id[0] == 'U' ? "UTC" : "GMT", 0);
+    }
+    return zone_new_named("java/time/ZoneId", id, 0);
+  }
+  char msg[256];
+  snprintf(msg, sizeof msg, "Unknown time-zone ID: %s", id);
+  jc_throw_class(jc_class_for_name("java/time/zone/ZoneRulesException"), msg);
+  return 0;
 }
 
 int64_t jc_zoneoffset_of(int64_t text) {
@@ -1412,7 +1442,10 @@ int64_t jc_zone_get_id(int64_t o) {
 
 int32_t jc_zone_equal(int64_t a, int64_t b) {
   if (a == 0 || b == 0) return 0;
-  return ((jc_zone *)(intptr_t)a)->offset == ((jc_zone *)(intptr_t)b)->offset;
+  if (a == b) return 1;
+  char *ia = to_utf8(((jc_zone *)(intptr_t)a)->id);
+  char *ib = to_utf8(((jc_zone *)(intptr_t)b)->id);
+  return ia != NULL && ib != NULL && strcmp(ia, ib) == 0;
 }
 
 static int64_t zoned_new(int64_t ldt, int32_t offset, int64_t zone) {
@@ -1424,17 +1457,6 @@ static int64_t zoned_new(int64_t ldt, int32_t offset, int64_t zone) {
   return (int64_t)(intptr_t)o;
 }
 
-int64_t jc_zoned_of_lt(int64_t ldt, int64_t zone) {
-  return zoned_new(ldt, jc_zone_get_offset(zone), zone);
-}
-
-int64_t jc_zoned_of_date_time(int64_t date, int64_t time, int64_t zone) {
-  int64_t ldt = jc_localdatetime_of_6(jc_localdate_getYear(date), jc_localdate_getMonthValue(date),
-                                      jc_localdate_getDayOfMonth(date), jc_localtime_getHour(time),
-                                      jc_localtime_getMinute(time), jc_localtime_getSecond(time));
-  return zoned_new(ldt, jc_zone_get_offset(zone), zone);
-}
-
 static int64_t ldt_from_epoch(int64_t seconds, int64_t nanos) {
   int64_t day = floor_div(seconds, 86400);
   int64_t nanoOfDay = (seconds - day * 86400) * 1000000000LL + nanos;
@@ -1442,28 +1464,60 @@ static int64_t ldt_from_epoch(int64_t seconds, int64_t nanos) {
     day++;
     nanoOfDay -= 86400000000000LL;
   }
-  jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/time/LocalDateTime"));
-  *(int64_t *)((char *)o + 8) = day;
-  *(int64_t *)((char *)o + 16) = nanoOfDay;
-  return (int64_t)(intptr_t)o;
+  return new_localdatetime(day, nanoOfDay);
+}
+
+static int64_t zone_id_of(int64_t zone) {
+  if (zone == 0) jc_throw_null();
+  return ((jc_zone *)(intptr_t)zone)->id;
+}
+
+static int32_t zone_resolve_ldt(int64_t ldt, int64_t zone, int64_t *out_ldt) {
+  int64_t day = *(int64_t *)((char *)(intptr_t)ldt + 8);
+  int64_t nanoOfDay = *(int64_t *)((char *)(intptr_t)ldt + 16);
+  int64_t local_secs = day * 86400 + nanoOfDay / 1000000000LL;
+  int64_t nano_part = nanoOfDay % 1000000000LL;
+  int32_t off = 0;
+  int64_t resolved = local_secs;
+  (void)jc_tz_resolve_local_secs(to_utf8(zone_id_of(zone)), local_secs, &off, &resolved);
+  *out_ldt = resolved != local_secs ? ldt_from_epoch(resolved, nano_part) : ldt;
+  return off;
+}
+
+int64_t jc_zoned_of_lt(int64_t ldt, int64_t zone) {
+  int64_t resolved = ldt;
+  int32_t offset = zone_resolve_ldt(ldt, zone, &resolved);
+  return zoned_new(resolved, offset, zone);
+}
+
+int64_t jc_zoned_of_date_time(int64_t date, int64_t time, int64_t zone) {
+  int64_t day = jc_localdate_toEpochDay(date);
+  int64_t nanoOfDay = ((int64_t)jc_localtime_getHour(time) * 3600 +
+                       (int64_t)jc_localtime_getMinute(time) * 60 +
+                       (int64_t)jc_localtime_getSecond(time)) * 1000000000LL +
+                      jc_localtime_getNano(time);
+  return jc_zoned_of_lt(new_localdatetime(day, nanoOfDay), zone);
 }
 
 int64_t jc_zoned_of_instant(int64_t instant, int64_t zone) {
   int64_t sec = *(int64_t *)((char *)(intptr_t)instant + 8);
   int32_t nano = *(int32_t *)((char *)(intptr_t)instant + 16);
-  int32_t offset = jc_zone_get_offset(zone);
+  int32_t offset = jc_tz_offset_secs_for_id(to_utf8(zone_id_of(zone)), sec, NULL);
   int64_t ldt = ldt_from_epoch(sec + offset, nano);
   return zoned_new(ldt, offset, zone);
 }
 
 int64_t jc_localdatetime_at_zone(int64_t ldt, int64_t zone) {
-  return zoned_new(ldt, jc_zone_get_offset(zone), zone);
+  return jc_zoned_of_lt(ldt, zone);
 }
 
 int64_t jc_zoned_to_local_date(int64_t o) { return jc_localdatetime_toLocalDate(((jc_zoned *)(intptr_t)o)->ldt); }
 int64_t jc_zoned_to_local_time(int64_t o) { return jc_localdatetime_toLocalTime(((jc_zoned *)(intptr_t)o)->ldt); }
 int64_t jc_zoned_to_local_datetime(int64_t o) { return ((jc_zoned *)(intptr_t)o)->ldt; }
-int64_t jc_zoned_get_offset(int64_t o) { return jc_zoneoffset_of(jc_zone_get_id(((jc_zoned *)(intptr_t)o)->zone)); }
+int64_t jc_zoned_get_offset(int64_t o) {
+  if (o == 0) jc_throw_null();
+  return zone_new("java/time/ZoneOffset", ((jc_zoned *)(intptr_t)o)->offset);
+}
 int64_t jc_zoned_get_zone(int64_t o) { return ((jc_zoned *)(intptr_t)o)->zone; }
 
 int32_t jc_zoned_get_year(int64_t o) { return jc_localdatetime_getYear(((jc_zoned *)(intptr_t)o)->ldt); }
@@ -1493,12 +1547,15 @@ int64_t jc_zoned_with_zone_same_instant(int64_t o, int64_t zone) {
 
 int64_t jc_zoned_plus_days(int64_t o, int64_t n) {
   jc_zoned *z = (jc_zoned *)(intptr_t)o;
-  return zoned_new(jc_localdatetime_plusDays(z->ldt, n), z->offset, z->zone);
+  return jc_zoned_of_lt(jc_localdatetime_plusDays(z->ldt, n), z->zone);
 }
 
 int64_t jc_zoned_plus_hours(int64_t o, int64_t n) {
   jc_zoned *z = (jc_zoned *)(intptr_t)o;
-  return zoned_new(jc_localdatetime_plusHours(z->ldt, n), z->offset, z->zone);
+  int64_t day = *(int64_t *)((char *)(intptr_t)z->ldt + 8);
+  int64_t nanoOfDay = *(int64_t *)((char *)(intptr_t)z->ldt + 16);
+  int64_t epoch = day * 86400 + nanoOfDay / 1000000000LL - z->offset;
+  return jc_zoned_of_instant(new_instant(epoch + n * 3600, nanoOfDay % 1000000000LL), z->zone);
 }
 
 int64_t jc_zoned_plus_months(int64_t o, int64_t n) {
@@ -1507,25 +1564,36 @@ int64_t jc_zoned_plus_months(int64_t o, int64_t n) {
   int64_t nanoOfDay = *(int64_t *)((char *)(intptr_t)z->ldt + 16);
   int64_t shifted = jc_localdate_plusMonths(new_localdate(day), n);
   int64_t newDay = *(int64_t *)((char *)(intptr_t)shifted + 8);
-  jc_object *ldt = (jc_object *)jc_alloc(jc_class_for_name("java/time/LocalDateTime"));
-  *(int64_t *)((char *)ldt + 8) = newDay;
-  *(int64_t *)((char *)ldt + 16) = nanoOfDay;
-  return zoned_new((int64_t)(intptr_t)ldt, z->offset, z->zone);
+  return jc_zoned_of_lt(new_localdatetime(newDay, nanoOfDay), z->zone);
 }
+
+static int64_t zoned_with_offset_choice(int64_t o, int earlier) {
+  jc_zoned *z = (jc_zoned *)(intptr_t)o;
+  int64_t day = *(int64_t *)((char *)(intptr_t)z->ldt + 8);
+  int64_t nanoOfDay = *(int64_t *)((char *)(intptr_t)z->ldt + 16);
+  int64_t local_secs = day * 86400 + nanoOfDay / 1000000000LL;
+  int32_t early = 0, late = 0;
+  int n = jc_tz_local_offset_range(to_utf8(zone_id_of(z->zone)), local_secs, &early, &late);
+  int32_t off = z->offset;
+  if (n >= 2) off = earlier ? early : late;
+  if (off == z->offset) return o;
+  return zoned_new(z->ldt, off, z->zone);
+}
+
+int64_t jc_zoned_with_earlier_offset(int64_t o) { return zoned_with_offset_choice(o, 1); }
+int64_t jc_zoned_with_later_offset(int64_t o) { return zoned_with_offset_choice(o, 0); }
 
 int64_t jc_zoned_toString(int64_t o) {
   jc_zoned *z = (jc_zoned *)(intptr_t)o;
-  int64_t base = jc_localdatetime_toString(z->ldt);
-  jc_string *bs = (jc_string *)(intptr_t)base;
-  jc_string *id = (jc_string *)(intptr_t)((jc_zone *)(intptr_t)z->zone)->id;
-  int32_t n = bs->length + id->length;
-  jc_string *out = (jc_string *)GC_MALLOC(sizeof(jc_string));
-  out->klass = jc_class_for_name("java/lang/String");
-  out->length = n;
-  out->hash = 0;
-  out->chars = (uint16_t *)GC_MALLOC(sizeof(uint16_t) * (size_t)(n + 1));
-  for (int32_t i = 0; i < bs->length; i++) out->chars[i] = bs->chars[i];
-  for (int32_t i = 0; i < id->length; i++) out->chars[bs->length + i] = id->chars[i];
-  out->chars[n] = 0;
-  return (int64_t)(intptr_t)out;
+  char *base = to_utf8(jc_localdatetime_toString(z->ldt));
+  char offbuf[16];
+  format_offset(offbuf, sizeof offbuf, z->offset);
+  char *id = to_utf8(((jc_zone *)(intptr_t)z->zone)->id);
+  int bracketed = !zone_id_is_offset(id);
+  size_t len = strlen(base) + strlen(offbuf) +
+               (bracketed ? strlen(id) + 2 : 0) + 1;
+  char *buf = (char *)GC_MALLOC(len);
+  if (bracketed) snprintf(buf, len, "%s%s[%s]", base, offbuf, id);
+  else snprintf(buf, len, "%s%s", base, offbuf);
+  return jc_string_from_utf8(buf, (int32_t)strlen(buf));
 }

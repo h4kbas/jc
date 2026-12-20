@@ -112,7 +112,7 @@ fallback that makes 100% coverage achievable.
 | Parallel streams | done: `parallelStream`/`parallel`/`sequential`/`isParallel` (evaluation stays eager), `OptionalInt` terminals, extra `IntStream` ops |
 | Period | done: `Period.of/ofYears/ofMonths/ofWeeks/ofDays/between` (month-end clamping), `normalized`, plus/minus/negated/multipliedBy, `isZero`/`isNegative`, `toString`, `LocalDate.plus/minus(Period)` |
 | YearMonth / MonthDay | done: construction (int and `Month` overloads), length/leap, plus/minus, `atDay`/`atYear`, comparisons, `toString` |
-| ZoneId / ZonedDateTime | done: fixed-offset `ZoneId`/`ZoneOffset` (UTC, +HH:MM), `ZonedDateTime` from date/time, `LocalDateTime`, `Instant`; conversions, `toInstant`/`toEpochSecond`, `withZoneSameInstant`, plus methods. Named IANA zones and DST are not modelled |
+| ZoneId / ZonedDateTime | done: fixed-offset and named IANA `ZoneId`/`ZoneOffset` backed by tzdb, `ZoneId.of`/`systemDefault`, `ZonedDateTime` from date/time, `LocalDateTime`, `Instant`; offset resolution with DST gaps/overlaps (including earlier/later overlap offsets), conversions, `toInstant`/`toEpochSecond`, `withZoneSameInstant`, plus methods |
 | String helpers (Java 11) | done: `strip`/`stripLeading`/`stripTrailing`, `isBlank`, `repeat`, `lines`, `chars`/`codePoints` streams; corpus harness honours a `// release: N` header |
 | StringBuilder tail | done: `insert(int,int/long)`, `append(CharSequence)`/`append(char[],off,len)`, `indexOf`/`lastIndexOf`, `capacity`/`ensureCapacity`, `codePointAt`, `trimToSize` |
 | Zip checksums | done: `java.util.zip.CRC32` and `Adler32` (reset, byte/array/range updates, getValue) |

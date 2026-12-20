@@ -649,7 +649,8 @@ enum {
   MH_OP_TRY_FINALLY,
   MH_OP_VARHANDLE_INVOKER,
   MH_OP_INFO,
-  MH_OP_FOREIGN_DOWN
+  MH_OP_FOREIGN_DOWN,
+  MH_OP_DYNALINK
 };
 
 static int64_t mh_alloc_object(const char *cls) {
@@ -1783,6 +1784,8 @@ static int64_t mh_invoke_raw(int64_t mh_obj, int64_t *args, int nargs) {
     }
     case MH_OP_FOREIGN_DOWN:
       return jc_ffm_downcall_call(st->value, args, nargs);
+    case MH_OP_DYNALINK:
+      return jc_dynalink_handle_invoke(st->value, args, nargs);
   }
   mh_throw("java/lang/UnsupportedOperationException", "method handle operation");
   return 0;
@@ -2825,6 +2828,17 @@ int64_t jc_mh_new_foreign_downcall(void *fn, const char *desc, int64_t state) {
   MhState *st = mh_handle_state(h);
   st->op = MH_OP_FOREIGN_DOWN;
   st->fn = fn;
+  st->value = state;
+  return h;
+}
+
+int64_t jc_mh_new_dynalink(int64_t state, const char *desc) {
+  MhSig sig;
+  if (desc == NULL || !mh_parse_sig_desc(desc, &sig))
+    mh_wrong_type("bad dynalink call site descriptor");
+  int64_t h = mh_new_handle(&sig);
+  MhState *st = mh_handle_state(h);
+  st->op = MH_OP_DYNALINK;
   st->value = state;
   return h;
 }

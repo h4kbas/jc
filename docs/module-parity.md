@@ -18,7 +18,7 @@ Status legend:
 - **meta** — aggregator, tooling, agent or internal module with no public
   executable API; CI runs the module-presence app through `jc check`.
 
-Coverage: 69 modules — 12 native, 17 partial, 27 missing, 13 meta.
+Coverage: 69 modules — 16 native, 18 partial, 22 missing, 13 meta.
 
 | Module | Status | App | Tests | Notes |
 | --- | --- | --- | --- | --- |
@@ -34,7 +34,7 @@ Coverage: 69 modules — 12 native, 17 partial, 27 missing, 13 meta.
 | `java.net.http` | [ ] missing | `testdata/modules/java.net.http/Main.java` | TestModuleParity | HTTP/1.1 client lives in java.net.URLConnection; java.net.http is absent. |
 | `java.prefs` | [x] native | `testdata/modules/java.prefs/Main.java` | TestModuleParity, TestCorpus | Preferences tree with XML backing, listeners and export/import. |
 | `java.rmi` | [ ] missing | `testdata/modules/java.rmi/Main.java` | TestModuleParity | RMI registry/transport is not implemented natively. |
-| `java.scripting` | [ ] missing | `testdata/modules/java.scripting/Main.java` | TestModuleParity | ScriptEngineManager and script engines are not implemented natively. |
+| `java.scripting` | [x] native | `testdata/modules/java.scripting/Main.java` | TestModuleParity | ScriptEngineManager/ScriptEngine provider discovery, script engine surface, contexts, bindings and ScriptException. |
 | `java.se` | [ ] meta | `testdata/modules/java.se/Main.java` | TestModuleParity | Aggregator module with no packages of its own. |
 | `java.security.jgss` | [ ] partial | `testdata/modules/java.security.jgss/Main.java` | TestModuleParity, TestCorpus | GSS/Kerberos scaffolding; no token exchange or message wrapping. |
 | `java.security.sasl` | [ ] partial | `testdata/modules/java.security.sasl/Main.java` | TestModuleParity, TestCorpus | PLAIN/CRAM-MD5/ANONYMOUS/EXTERNAL SASL mechanisms. |
@@ -50,7 +50,7 @@ Coverage: 69 modules — 12 native, 17 partial, 27 missing, 13 meta.
 | `jdk.compiler` | [x] native | `testdata/modules/jdk.compiler/Main.java` | TestModuleParity, TestCorpus | Host javac/JavacTask surface; no in-process javac compiler. |
 | `jdk.crypto.cryptoki` | [ ] partial | `testdata/modules/jdk.crypto.cryptoki/Main.java` | TestModuleParity, TestPkcs11Provider | Host-backed `SunPKCS11` provider: configuration parses `java.security`-style config files and loads a host PKCS#11 module (`runtime/jc_pkcs11.c`), exposing token/session/object/key/cipher/digest/signature calls via `sun.security.pkcs11.wrapper.PKCS11`. JCA operations selected through the provider execute on JC's embedded BearSSL engine. |
 | `jdk.crypto.ec` | [ ] partial | `testdata/modules/jdk.crypto.ec/Main.java` | TestModuleParity, TestCorpus | SunEC-provider EC keys/signatures through the native crypto runtime. |
-| `jdk.dynalink` | [ ] missing | `testdata/modules/jdk.dynalink/Main.java` | TestModuleParity | Dynalink invokedynamic runtime is not implemented natively. |
+| `jdk.dynalink` | [x] native | `testdata/modules/jdk.dynalink/Main.java` | TestModuleParity | Operation/CallSiteDescriptor, DynamicLinkerFactory/DynamicLinker, GuardedInvocation and relinkable call sites. |
 | `jdk.editpad` | [ ] meta | `testdata/modules/jdk.editpad/Main.java` | TestModuleParity | JDK tooling module with no public API packages. |
 | `jdk.hotspot.agent` | [ ] missing | `testdata/modules/jdk.hotspot.agent/Main.java` | TestModuleParity | Serviceability agent is not implemented natively. |
 | `jdk.httpserver` | [ ] missing | `testdata/modules/jdk.httpserver/Main.java` | TestModuleParity | com.sun.net.httpserver is not implemented natively. |
@@ -73,7 +73,7 @@ Coverage: 69 modules — 12 native, 17 partial, 27 missing, 13 meta.
 | `jdk.jlink` | [ ] meta | `testdata/modules/jdk.jlink/Main.java` | TestModuleParity | jlink/jmod tools are not part of the native runtime. |
 | `jdk.jpackage` | [ ] meta | `testdata/modules/jdk.jpackage/Main.java` | TestModuleParity | jpackage tool is not part of the native runtime. |
 | `jdk.jshell` | [ ] missing | `testdata/modules/jdk.jshell/Main.java` | TestModuleParity | JShell API is not implemented natively. |
-| `jdk.jsobject` | [ ] missing | `testdata/modules/jdk.jsobject/Main.java` | TestModuleParity | JavaScript JSObject bridge is not implemented natively. |
+| `jdk.jsobject` | [x] native | `testdata/modules/jdk.jsobject/Main.java` | TestModuleParity | JSObject bridge dispatch and JSException surface. |
 | `jdk.jstatd` | [ ] meta | `testdata/modules/jdk.jstatd/Main.java` | TestModuleParity | jstatd tool module has no public API packages. |
 | `jdk.localedata` | [x] native | `testdata/modules/jdk.localedata/Main.java` | TestModuleParity, TestCorpus | Bundled CLDR locale data used by collation, text and time. |
 | `jdk.management` | [ ] partial | `testdata/modules/jdk.management/Main.java` | TestModuleParity, TestManagementHooks | com.sun.management MXBean extensions. |
