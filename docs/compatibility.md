@@ -17,6 +17,10 @@ Per-module JDK coverage and the CI checklist live in
 | `net.sf.geographiclib:GeographicLib-Java:2.0` | 37 KB, 28 classes | Java 7 | 1e-12 relative | geodesic math; libm vs StrictMath differs in last digit |
 | `org.jbox2d:jbox2d-library:2.2.1.1` | 286 KB, 167 classes | Java 6 | exact stdout | 13-body 600-step simulation matches the JVM byte for byte |
 | `org.json:json:20231013` | 75 KB, 47 classes | Java 8 | semantic | parse, typed access, mutation, serialization; map order differs |
+| `org.apache.commons:commons-collections4:4.4` | 752 KB | Java 8 | exact stdout | list union/intersection/subtract, counted `HashBag` |
+| `commons-codec:commons-codec:1.16.0` | 361 KB | Java 8 | exact stdout | Base64, hex and MD5/SHA-256 digests |
+| `com.google.code.gson:gson:2.10.1` | 283 KB | Java 8 | exact stdout | `JsonParser` access, arrays, `JsonObject` building (no serialization) |
+| `net.java.dev.jna:jna:5.14.0` | 1.9 MB | Java 8 | exact stdout | `Native.load("c")` interface mapping to `abs`, `atoi`, `getpagesize` |
 | `testdata/corpus/Core.java` | 1 class | Java 8 | exact stdout | generics, collections, exceptions, inner classes |
 | `testdata/corpus/IoBasics.java` | 1 class | Java 8 | exact stdout | `File`, text/byte streams, `PrintWriter`, `System.in`, `String.format` |
 | `testdata/corpus/ThreadsBasics.java` | 3 classes | Java 8 | exact stdout | threads, monitors, `wait`/`notify`, synchronized methods |
@@ -87,6 +91,7 @@ Per-module JDK coverage and the CI checklist live in
 | `testdata/corpus/PeriodMath.java` | 2 classes | Java 8 | exact stdout | `Period` arithmetic + `between` clamping, `LocalDate.plus/minus(Period)` |
 | `testdata/corpus/YearMonthMonthDay.java` | 2 classes | Java 8 | exact stdout | `YearMonth`/`MonthDay` construction, lengths, leap years, arithmetic, `atDay`/`atYear`, comparisons |
 | `testdata/corpus/ZonedDateTimeBasics.java` | 2 classes | Java 8 | exact stdout | `ZoneId`/`ZoneOffset` fixed offsets, `ZonedDateTime` construction/conversions, `withZoneSameInstant`, plus methods |
+| `testdata/corpus/ZonedDateTimeZones.java` | 2 classes | Java 8 | exact stdout | named IANA zones, tzdb/DST offsets, local-time gaps/overlaps, zone conversions and DST-aware arithmetic |
 | `testdata/corpus/StringApis.java` | 4 classes | Java 11 | exact stdout | `strip*`, `isBlank`, `repeat`, `lines`, `chars`/`codePoints` streams |
 | `testdata/corpus/UnicodeApis.java` | 1 class | Java 21 | exact stdout | `Character` Unicode properties/code point APIs, `String` Unicode/locale case and code point APIs, `java.text.Normalizer` NFC/NFD/NFKC/NFKD, regex Unicode categories and supplementary code points |
 | `testdata/corpus/StringBuilderEdits.java` | 2 classes | Java 8 | exact stdout | `StringBuilder` insert(int/long/char/String), append variants, indexOf, delete/replace/substring, capacity |
@@ -182,7 +187,9 @@ dynamic constants through `ConstantBootstraps` (`nullConstant`,
 `primitiveClass`, `enumConstant`, `getStaticFinal`, `explicitCast`, `invoke`).
 Class files with major versions 45–69 are accepted,
 including preview class files using minor version `0xFFFF` (`jc build
--enable-preview` passes `--enable-preview` to `javac`).
+-enable-preview` passes `--enable-preview` to `javac`). Extra javac options for
+`.java` inputs can be forwarded with repeatable `-javac-arg <arg>`;
+`-parameters` is shorthand for `-javac-arg -parameters`.
 
 Runtime classes:
 
@@ -819,6 +826,8 @@ Runtime classes:
   `findGetter`/`findSetter`/`findStaticGetter`/`findStaticSetter`/`bind`,
   `unreflect`/`unreflectConstructor`/`unreflectGetter`/`unreflectSetter`/
   `unreflectSpecial`/`unreflectVarHandle`, `revealDirect`/`MethodHandleInfo`,
+  VarHandle adapters (`filterValue`, `filterCoordinates`, `insertCoordinates`,
+  `permuteCoordinates`, `collectCoordinates`, `dropCoordinates`),
   `MethodHandle` invocation and adapters (`insertArguments`, `filterArguments`,
   `filterReturnValue`, `guardWithTest`, `foldArguments`, `collectArguments`,
   `dropArguments`/`dropArgumentsToMatch`, `permuteArguments`, `catchException`,
@@ -1104,8 +1113,7 @@ Runtime classes:
   `MethodHandles.Lookup.defineHiddenClass`,
   `defineHiddenClassWithClassData`, `MethodHandles.classData`/`classDataAt`
   and `CONSTANT_Dynamic` (including custom static bootstrap methods) are
-  supported; `unreflect*` and the preview `MethodHandles` VarHandle
-  coordinate/filter adapters are not implemented
+  supported
 - Reflection beyond the compiled classes: per-loader copies of compiled classes
   still share compiled method bodies; per-loader class copies, static slots,
   reflection metadata, package/module bindings, constant-pool descriptors and
@@ -1184,9 +1192,10 @@ Runtime classes:
   rather than omitting values equal to constructor defaults, and bean
   introspection sees only compiled application classes (not JDK classes
   without runtime method tables).
-- `java.time.ZoneId`/`ZonedDateTime` still model fixed offsets only (named
-  IANA zones fall back to UTC and `systemDefault()` is UTC); `TimeZone` and
-  `GregorianCalendar`/`SimpleDateFormat` use the tzdb data. `Year` and full
+- `java.time.ZoneId`/`ZonedDateTime` support fixed offsets and named IANA
+  zones with tzdb/DST transitions and gap/overlap resolution, backed by the
+  same tzdb data as `TimeZone`/`GregorianCalendar`/`SimpleDateFormat`;
+  `ZoneRules`/transition-list APIs are not implemented. `Year` and full
   locale-sensitive number/date formatting outside the listed classes are not
   implemented
 

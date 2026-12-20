@@ -8,6 +8,8 @@ import (
 
 // varHandleOpCodes maps VarHandle access-mode names to the operation codes
 // understood by jc_varhandle_op in runtime/jc_atomic.c.
+const vhMaxInvokeArgs = 8
+
 var varHandleOpCodes = map[string]int{
 	"get": 1, "getVolatile": 2, "getOpaque": 3, "getAcquire": 4,
 	"set": 5, "setVolatile": 6, "setOpaque": 7, "setRelease": 8,
@@ -33,21 +35,21 @@ func (w *World) dynamicVarHandleIntrinsic(owner, name, desc string) *Intrinsic {
 		return nil
 	}
 	sig, err := classfile.ParseMethodSig(desc)
-	if err != nil || len(sig.Params) > 4 {
+	if err != nil || len(sig.Params) > vhMaxInvokeArgs {
 		return nil
 	}
 	ret := "i64"
 	if sig.Return.Kind == classfile.Void {
 		ret = "void"
 	}
-	// Four argument slots are always passed, followed by the opcode and
-	// descriptor pointer. Params length is receiver + (vals + Extra).
+	// vhMaxInvokeArgs argument slots are always passed, followed by the opcode
+	// and descriptor pointer. Params length is receiver + (vals + Extra).
 	extra := []string{}
-	for i := len(sig.Params); i < 4; i++ {
+	for i := len(sig.Params); i < vhMaxInvokeArgs; i++ {
 		extra = append(extra, "i64 0")
 	}
 	extra = append(extra, fmt.Sprintf("i32 %d", op), fmt.Sprintf("ptr @raw.%d", w.RawID(desc)))
-	params := make([]string, 7)
+	params := make([]string, 1+vhMaxInvokeArgs+2)
 	for i := range params {
 		params[i] = "i64"
 	}

@@ -2102,6 +2102,7 @@ int64_t jc_array_get(int64_t arr, int32_t idx) {
   int32_t kind = 5;
   switch (t) {
     case 'Z': kind = 0; break;
+    case 'B': kind = 0; break;
     case 'C': kind = 1; break;
     case 'S': kind = 2; break;
     case 'I': kind = 3; break;
@@ -2123,6 +2124,7 @@ void jc_array_set(int64_t arr, int32_t idx, int64_t v) {
   int32_t kind = 5;
   switch (t) {
     case 'Z': kind = 0; break;
+    case 'B': kind = 0; break;
     case 'C': kind = 1; break;
     case 'S': kind = 2; break;
     case 'I': kind = 3; break;

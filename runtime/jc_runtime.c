@@ -237,6 +237,7 @@ int32_t jc_fieldpos_hashCode(int64_t o);
 int32_t jc_attr_hashCode(int64_t o);
 static jc_string *as_str(int64_t s);
 static int64_t boxed_value(jc_object *obj);
+static int64_t boxed_normalize(jc_class *k, int64_t v);
 static int32_t key_equals(int64_t a, int64_t b);
 static int32_t class_hierarchy_has(jc_class *k, const char *name);
 static double d_of_bits(int64_t bits);
@@ -1274,7 +1275,8 @@ static int builtin_implements(jc_class *k, jc_class *iface) {
     }
   }
   if (strcmp(c, "java/time/Duration") == 0 || strcmp(c, "java/time/Month") == 0 ||
-      strcmp(c, "java/time/DayOfWeek") == 0) {
+      strcmp(c, "java/time/DayOfWeek") == 0 || strcmp(c, "java/time/YearMonth") == 0 ||
+      strcmp(c, "java/time/MonthDay") == 0) {
     return cmpable;
   }
   int isAT = strcmp(i, "java/lang/reflect/AnnotatedType") == 0;
@@ -1826,6 +1828,54 @@ static int64_t w_compare_natural_obj(int64_t a, int64_t b) {
   return natural_compare(a, b);
 }
 
+static int64_t w_compare_enum_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_enum_compareTo(a, b);
+}
+
+static int64_t w_compare_bigint_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_bigint_compareTo(a, b);
+}
+
+static int64_t w_compare_bigdec_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_bigdec_compareTo(a, b);
+}
+
+static int64_t w_compare_localdate_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_localdate_compareTo(a, b);
+}
+
+static int64_t w_compare_localtime_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_localtime_compareTo(a, b);
+}
+
+static int64_t w_compare_localdatetime_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_localdatetime_compareTo(a, b);
+}
+
+static int64_t w_compare_instant_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_instant_compareTo(a, b);
+}
+
+static int64_t w_compare_duration_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_duration_compareTo(a, b);
+}
+
+static int64_t w_compare_month_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_month_compareTo(a, b);
+}
+
+static int64_t w_compare_dow_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_dow_compareTo(a, b);
+}
+
+static int64_t w_compare_yearmonth_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_yearmonth_compareTo(a, b);
+}
+
+static int64_t w_compare_monthday_obj(int64_t a, int64_t b) {
+  return (int64_t)jc_monthday_compareTo(a, b);
+}
+
 static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name, const char *desc) {
 
   if (!k || !iface) return NULL;
@@ -1971,11 +2021,23 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
     if (strcmp(k->name, "java/nio/file/attribute/FileTime") == 0) return (void *)w_filetime_compareTo;
     if (strcmp(k->name, "java/lang/StringBuilder") == 0 ||
         strcmp(k->name, "java/lang/StringBuffer") == 0) return (void *)w_sb_compareTo;
+    if (strcmp(k->name, "java/lang/Enum") == 0) return (void *)w_compare_enum_obj;
     if (strcmp(k->name, "java/lang/Integer") == 0 || strcmp(k->name, "java/lang/Long") == 0 ||
         strcmp(k->name, "java/lang/Short") == 0 || strcmp(k->name, "java/lang/Byte") == 0 ||
         strcmp(k->name, "java/lang/Character") == 0 || strcmp(k->name, "java/lang/Boolean") == 0 ||
-        strcmp(k->name, "java/lang/Float") == 0 || strcmp(k->name, "java/lang/Double") == 0 ||
-        strcmp(k->name, "java/lang/Enum") == 0) return (void *)w_compare_natural_obj;
+        strcmp(k->name, "java/lang/Float") == 0 || strcmp(k->name, "java/lang/Double") == 0)
+      return (void *)w_compare_natural_obj;
+    if (strcmp(k->name, "java/math/BigInteger") == 0) return (void *)w_compare_bigint_obj;
+    if (strcmp(k->name, "java/math/BigDecimal") == 0) return (void *)w_compare_bigdec_obj;
+    if (strcmp(k->name, "java/time/LocalDate") == 0) return (void *)w_compare_localdate_obj;
+    if (strcmp(k->name, "java/time/LocalTime") == 0) return (void *)w_compare_localtime_obj;
+    if (strcmp(k->name, "java/time/LocalDateTime") == 0) return (void *)w_compare_localdatetime_obj;
+    if (strcmp(k->name, "java/time/Instant") == 0) return (void *)w_compare_instant_obj;
+    if (strcmp(k->name, "java/time/Duration") == 0) return (void *)w_compare_duration_obj;
+    if (strcmp(k->name, "java/time/Month") == 0) return (void *)w_compare_month_obj;
+    if (strcmp(k->name, "java/time/DayOfWeek") == 0) return (void *)w_compare_dow_obj;
+    if (strcmp(k->name, "java/time/YearMonth") == 0) return (void *)w_compare_yearmonth_obj;
+    if (strcmp(k->name, "java/time/MonthDay") == 0) return (void *)w_compare_monthday_obj;
   }
   if (strcmp(in, "java/lang/Object") == 0) {
     if (strcmp(name, "equals") == 0 && strstr(k->name, "Principal")) return (void *)w_principal_equals;
@@ -5357,10 +5419,18 @@ static const char *class_simple_name(jc_class *k) {
   return slash ? slash + 1 : n;
 }
 
+static int64_t boxed_normalize(jc_class *k, int64_t v) {
+  if (k == g_byte) return (int64_t)(int8_t)v;
+  if (k == g_short) return (int64_t)(int16_t)v;
+  if (k == g_character) return (int64_t)(uint16_t)v;
+  if (k == g_boolean) return v != 0 ? 1 : 0;
+  return v;
+}
+
 static int64_t boxed_value(jc_object *obj) {
   int64_t v;
   memcpy(&v, (char *)obj + 8, 8);
-  return v;
+  return boxed_normalize(obj->klass, v);
 }
 
 static int is_boxed(jc_class *k) {
@@ -5460,7 +5530,8 @@ static int64_t box_to_string(jc_object *obj) {
   jc_class *k = obj->klass;
   if (k == g_integer) return jc_int_to_string((int32_t)v);
   if (k == g_long) return jc_long_to_string(v);
-  if (k == g_short || k == g_byte) return jc_int_to_string((int32_t)(int16_t)v);
+  if (k == g_byte) return jc_int_to_string((int32_t)(int8_t)v);
+  if (k == g_short) return jc_int_to_string((int32_t)(int16_t)v);
   if (k == g_boolean) return jc_bool_to_string(v != 0);
   if (k == g_character) return jc_char_to_string((int32_t)v);
   char buf[64];
@@ -5505,6 +5576,11 @@ int64_t jc_obj_toString(int64_t o) {
 #endif
   if (rk != NULL && rk->name != NULL) {
     const char *rn = rk->name;
+    if (strcmp(rn, "jdk/dynalink/NamedOperation") == 0) return jc_dynalink_named_toString(o);
+    if (strcmp(rn, "jdk/dynalink/NamespaceOperation") == 0) return jc_dynalink_nsop_toString(o);
+    if (strcmp(rn, "jdk/dynalink/CallSiteDescriptor") == 0) return jc_dynalink_csd_toString(o);
+    if (strcmp(rn, "jdk/dynalink/beans/StaticClass") == 0) return jc_dynalink_staticclass_toString(o);
+    if (strcmp(rn, "jdk/dynalink/beans/SimpleDynamicMethod") == 0) return jc_dynalink_sdm_toString(o);
     if (strcmp(rn, "javax/naming/CompositeName") == 0 || strcmp(rn, "javax/naming/CompoundName") == 0 ||
         strcmp(rn, "javax/naming/ldap/LdapName") == 0)
       return jc_jndi_name_toString(o);
@@ -6905,6 +6981,7 @@ int64_t jc_str_lines(int64_t s) {
 /* ---------------------------------------------------------------- boxes */
 
 int64_t jc_box(jc_class *k, int64_t v) {
+  v = boxed_normalize(k, v);
   /* Cache small Integer/Long values like the JDK does; hot loops box a lot. */
   if ((k == g_integer || k == g_long) && v >= -128 && v <= 127) {
     static int64_t cache_int[256];
@@ -6930,7 +7007,9 @@ int64_t jc_box(jc_class *k, int64_t v) {
 }
 
 void jc_box_init(int64_t o, int64_t v) {
-  memcpy((char *)(intptr_t)o + 8, &v, 8);
+  jc_object *obj = (jc_object *)(intptr_t)o;
+  v = boxed_normalize(obj->klass, v);
+  memcpy((char *)obj + 8, &v, 8);
 }
 
 int64_t jc_unbox(int64_t o) {
@@ -6976,7 +7055,8 @@ int32_t jc_box_hashCode(int64_t o) {
   if (obj->klass == g_long) return (int32_t)(v ^ ((uint64_t)v >> 32));
   if (obj->klass == g_boolean) return v != 0 ? 1231 : 1237;
   if (obj->klass == g_character) return (int32_t)v;
-  if (obj->klass == g_short || obj->klass == g_byte) return (int32_t)(int16_t)v;
+  if (obj->klass == g_byte) return (int32_t)(int8_t)v;
+  if (obj->klass == g_short) return (int32_t)(int16_t)v;
   if (obj->klass == g_doublebox) return (int32_t)(v ^ ((uint64_t)v >> 32));
   return (int32_t)v;
 }
