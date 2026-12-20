@@ -1017,6 +1017,8 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_map_isEmpty", "i32", []string{"i64"}},
 		{"jc_tree_init", "void", []string{"i64"}},
 		{"jc_tree_init_cmp", "void", []string{"i64", "i64"}},
+		{"jc_tree_init_map", "void", []string{"i64", "i64"}},
+		{"jc_tree_init_sorted", "void", []string{"i64", "i64"}},
 		{"jc_tree_put", "i64", []string{"i64", "i64", "i64"}},
 		{"jc_tree_get", "i64", []string{"i64", "i64"}},
 		{"jc_tree_contains", "i32", []string{"i64", "i64"}},

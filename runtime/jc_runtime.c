@@ -8825,7 +8825,10 @@ static jc_treemap *tree_root(jc_treemap *t) {
 /* tree_compare orders keys using the backing comparator in ascending root order. */
 static int32_t tree_compare(jc_treemap *t, int64_t a, int64_t b) {
   jc_treemap *r = tree_root(t);
-  if (r->cmp == 0) return natural_compare(a, b);
+  if (r->cmp == 0) {
+    if (a == 0 || b == 0) jc_throw_null();
+    return natural_compare(a, b);
+  }
   jc_class *iface = jc_class_for_name("java/util/Comparator");
   void *fn = jc_itab_lookup(jc_class_of(r->cmp), iface, "compare", "(Ljava/lang/Object;Ljava/lang/Object;)I");
   return ((int32_t (*)(int64_t, int64_t, int64_t))fn)(r->cmp, a, b);
@@ -8852,6 +8855,31 @@ void jc_tree_init(int64_t o) { tree_reset(tree_of(o), 0); }
 void jc_tree_init_cmp(int64_t o, int64_t cmp) {
   if (cmp == 0) jc_throw_null();
   tree_reset(tree_of(o), cmp);
+}
+
+static void tree_copy_entries(jc_treemap *t, int64_t src) {
+  int64_t keys = jc_map_keySet(src);
+  int64_t it = jc_set_iterator(keys);
+  while (jc_iter_hasNext(it)) {
+    int64_t k = jc_iter_next(it);
+    int64_t v = jc_map_get(src, k);
+    jc_tree_put((int64_t)(intptr_t)t, k, v);
+  }
+}
+
+void jc_tree_init_map(int64_t o, int64_t m) {
+  if (o == 0 || m == 0) jc_throw_null();
+  jc_treemap *t = tree_of(o);
+  tree_reset(t, 0);
+  tree_copy_entries(t, m);
+}
+
+void jc_tree_init_sorted(int64_t o, int64_t m) {
+  if (o == 0 || m == 0) jc_throw_null();
+  int64_t cmp = jc_skipmap_comparator(m);
+  jc_treemap *t = tree_of(o);
+  tree_reset(t, cmp);
+  tree_copy_entries(t, m);
 }
 
 static int32_t tree_key_in_range(jc_treemap *v, int64_t k) {
@@ -8930,6 +8958,7 @@ static void tree_grow(jc_treemap *t, int32_t need) {
 
 /* tree_search returns the matching index, or -(insertion point) - 1. */
 static int32_t tree_search(jc_treemap *t, int64_t k) {
+  if (t->cmp == 0 && k == 0) jc_throw_null();
   int32_t lo = 0, hi = t->size - 1;
   while (lo <= hi) {
     int32_t mid = lo + (hi - lo) / 2;
@@ -8951,6 +8980,7 @@ static int64_t tree_wrap_like(int64_t orig, int64_t inner) {
 }
 
 static int64_t tree_put_raw(jc_treemap *t, int64_t k, int64_t v) {
+  if (t->size == 0) tree_compare(t, k, k);
   int32_t at = tree_search(t, k);
   if (at >= 0) {
     int64_t old = t->vals[at];
@@ -15493,7 +15523,9 @@ int64_t jc_skipmap_comparator(int64_t o) {
     return r;
   }
   if (o == 0) jc_throw_null();
-  int64_t r = ((jc_treemap *)(intptr_t)o)->cmp;
+  jc_treemap *t = (jc_treemap *)(intptr_t)o;
+  int64_t r = t->cmp;
+  if (t->desc) r = r == 0 ? jc_comparator_reverse() : jc_comparator_reversed_cmp(r);
   if (locked) wrapper_exit(o);
   return r;
 }

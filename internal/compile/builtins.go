@@ -1990,6 +1990,8 @@ func buildIntrinsics() map[string]*Intrinsic {
 	treeReq := []string{"java/util/TreeMap", "java/util/TreeSet", "java/util/Comparator", "java/util/NoSuchElementException", "java/util/Set", "java/util/Iterator", "java/lang/IllegalArgumentException"}
 	add("java/util/TreeMap", "<init>", "()V", &Intrinsic{Sym: "jc_tree_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: treeReq})
 	add("java/util/TreeMap", "<init>", "(Ljava/util/Comparator;)V", &Intrinsic{Sym: "jc_tree_init_cmp", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: treeReq})
+	add("java/util/TreeMap", "<init>", "(Ljava/util/Map;)V", &Intrinsic{Sym: "jc_tree_init_map", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: treeReq})
+	add("java/util/TreeMap", "<init>", "(Ljava/util/SortedMap;)V", &Intrinsic{Sym: "jc_tree_init_sorted", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: treeReq})
 	add("java/util/TreeMap", "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_tree_put", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: treeReq})
 	add("java/util/TreeMap", "get", "(Ljava/lang/Object;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_tree_get", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/util/TreeMap", "containsKey", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_tree_contains", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true, Requires: treeReq})

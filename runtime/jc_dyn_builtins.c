@@ -1822,6 +1822,8 @@ extern int64_t jc_tree_head_map(int64_t, int64_t, int32_t);
 extern int64_t jc_tree_head_map_i(int64_t, int64_t);
 extern void jc_tree_init(int64_t);
 extern void jc_tree_init_cmp(int64_t, int64_t);
+extern void jc_tree_init_map(int64_t, int64_t);
+extern void jc_tree_init_sorted(int64_t, int64_t);
 extern int64_t jc_tree_keySet(int64_t);
 extern int64_t jc_tree_lastKey(int64_t);
 extern int64_t jc_tree_put(int64_t, int64_t, int64_t);
@@ -13750,6 +13752,16 @@ static int64_t w2766(JcDynBuiltinCall *c) {
   (void)c;
   return (int64_t)(((int64_t (*)(int64_t))jc_lookup_class_option_valueOf)((int64_t)(c->args[0])));
 }
+static int64_t w2780(JcDynBuiltinCall *c) {
+  (void)c;
+  ((void (*)(int64_t, int64_t))jc_tree_init_map)((int64_t)(c->args[0]), (int64_t)(c->args[1]));
+  return 0;
+}
+static int64_t w2781(JcDynBuiltinCall *c) {
+  (void)c;
+  ((void (*)(int64_t, int64_t))jc_tree_init_sorted)((int64_t)(c->args[0]), (int64_t)(c->args[1]));
+  return 0;
+}
 
 typedef struct JcDynBuiltinEntry {
   const char *owner, *name, *desc;
@@ -16341,6 +16353,8 @@ static const JcDynBuiltinEntry jc_dyn_builtins[] = {
   {"java/util/StringJoiner", "toString", "()Ljava/lang/String;", w2569, w2569},
   {"java/util/TreeMap", "<init>", "()V", w2570, w2570},
   {"java/util/TreeMap", "<init>", "(Ljava/util/Comparator;)V", w2571, w2571},
+  {"java/util/TreeMap", "<init>", "(Ljava/util/Map;)V", w2780, w2780},
+  {"java/util/TreeMap", "<init>", "(Ljava/util/SortedMap;)V", w2781, w2781},
   {"java/util/TreeMap", "clear", "()V", w2572, w2572},
   {"java/util/TreeMap", "compute", "(Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;", w2573, w2573},
   {"java/util/TreeMap", "computeIfAbsent", "(Ljava/lang/Object;Ljava/util/function/Function;)Ljava/lang/Object;", w2574, w2574},

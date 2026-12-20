@@ -1074,6 +1074,8 @@ int64_t jc_map_to_string(int64_t m);
 int32_t jc_map_isEmpty(int64_t m);
 void jc_tree_init(int64_t o);
 void jc_tree_init_cmp(int64_t o, int64_t cmp);
+void jc_tree_init_map(int64_t o, int64_t m);
+void jc_tree_init_sorted(int64_t o, int64_t m);
 int64_t jc_tree_put(int64_t o, int64_t k, int64_t v);
 int64_t jc_tree_get(int64_t o, int64_t k);
 int64_t jc_tree_get_or(int64_t o, int64_t k, int64_t def);

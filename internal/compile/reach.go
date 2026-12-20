@@ -1856,12 +1856,13 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							addImpls("get", "()Ljava/lang/Object;")
 							w.mustClass("java/util/function/Supplier")
 						}
-						if intr.Sym == "jc_tree_init_cmp" || intr.Sym == "jc_treeset_init_cmp" {
+						if intr.Sym == "jc_tree_init_cmp" || intr.Sym == "jc_tree_init_sorted" || intr.Sym == "jc_treeset_init_cmp" {
 							addImpls("compare", "(Ljava/lang/Object;Ljava/lang/Object;)I")
 							w.mustClass("java/util/Comparator")
 						}
 						switch intr.Sym {
 						case "jc_tree_put", "jc_tree_get", "jc_tree_contains", "jc_tree_remove",
+							"jc_tree_init_map",
 							"jc_treeset_add", "jc_treeset_remove", "jc_treeset_contains":
 							addImpls("compareTo", "(Ljava/lang/Object;)I")
 							w.mustClass("java/lang/Comparable")
