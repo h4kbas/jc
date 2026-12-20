@@ -8,9 +8,9 @@ import (
 )
 
 // TestSWTAndOpenGL compiles an SWT hello-window program with minimal API
-// stubs (so javac can resolve the external types) and runs it natively.
-// SWT widget/event behavior and basic OpenGL state are verified without a
-// display server; callback interfaces dispatch into compiled Java code.
+// stubs (so javac can resolve the external types) and runs it natively with
+// JC_GUI=portable so the deterministic headless SWT/OpenGL model is exercised
+// on both display-less and desktop hosts.
 func TestSWTAndOpenGL(t *testing.T) {
 	need(t, "javac")
 	jc := buildJC(t)
@@ -241,7 +241,7 @@ public class GLCapabilities {}
 	if built.code != 0 {
 		t.Fatalf("jc build failed: %s\n%s", built.err, built.out)
 	}
-	got := run(t, tmp, bin)
+	got := runPortable(t, tmp, bin)
 	if got.code != 0 {
 		t.Fatalf("binary failed: code=%d\n%s\n%s", got.code, got.err, got.out)
 	}

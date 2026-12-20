@@ -2,6 +2,8 @@
  * graphics resource values. Basic but deterministic so SWT hello-window code
  * runs without a display server; GLCanvas hooks live in jc_gl.c. */
 #include "jc.h"
+#include "jc_gui.h"
+#include "jc_toolkit.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -64,6 +66,8 @@ typedef struct swt_widget {
   int64_t color_bg, color_fg, font;
   int32_t fullscreen, minimized, maximized;
   int32_t sel_start, sel_end;
+  int32_t native_win;
+  int32_t native_visible;
 } swt_widget;
 
 typedef struct swt_resource {
@@ -81,6 +85,7 @@ typedef struct swt_color {
 void jc_swt_display_init(int64_t o);
 void jc_swt_exc_init_msg(int64_t o, int32_t code, int64_t msg);
 void jc_swt_widget_dispose(int64_t o);
+void jc_swt_shell_close(int64_t o);
 void jc_swt_color_init(int64_t o, int32_t r, int32_t g, int32_t b);
 void jc_swt_rect_init(int64_t o, int32_t x, int32_t y, int32_t w, int32_t h);
 void jc_swt_point_init(int64_t o, int32_t x, int32_t y);
@@ -232,6 +237,57 @@ static swt_widget *widget_ensure(int64_t o) {
     set_ref(o, 8, ptr_to_obj(w));
   }
   return w;
+}
+
+static int swt_native_ready(void) {
+  if (!jc_tk_native_enabled()) return 0;
+  if (!jc_gui_available()) return 0;
+  return jc_gui_init();
+}
+
+static void swt_native_title(int64_t w, char *buf, size_t cap) {
+  swt_widget *st = widget_state(w);
+  if (!st) { snprintf(buf, cap, "SWT"); return; }
+  if (st->text) {
+    char *u = swt_utf8(st->text);
+    if (u) { snprintf(buf, cap, "%s", u); return; }
+  }
+  if (st->kind == KIND_GLCANVAS) snprintf(buf, cap, "SWT GLCanvas");
+  else snprintf(buf, cap, "SWT");
+}
+
+static void swt_native_shell_sync(int64_t o) {
+  swt_widget *w = widget_state(o);
+  if (!w || w->kind != KIND_SHELL || w->disposed) return;
+  if (!swt_native_ready()) return;
+  char title[256];
+  swt_native_title(o, title, sizeof title);
+  int resizable = (w->style & (1 << 4)) != 0;
+  int undecorated = (w->style & (1 << 3)) != 0;
+  if (!w->native_win) {
+    w->native_win = jc_gui_window_create(title, w->x, w->y,
+        w->w > 0 ? w->w : 1, w->h > 0 ? w->h : 1, resizable, undecorated);
+  } else {
+    jc_gui_window_set_title(w->native_win, title);
+    jc_gui_window_move(w->native_win, w->x, w->y);
+    jc_gui_window_resize(w->native_win, w->w > 0 ? w->w : 1, w->h > 0 ? w->h : 1);
+  }
+  if (w->native_win && w->native_visible != (w->visible ? 1 : 0)) {
+    jc_gui_window_show(w->native_win, w->visible ? 1 : 0);
+    w->native_visible = w->visible ? 1 : 0;
+  }
+}
+
+static void swt_native_destroy(int64_t o) {
+  swt_widget *w = widget_state(o);
+  if (!w) return;
+  if (w->kind == KIND_GLCANVAS && jc_tk_gl_active()) jc_tk_gl_destroy();
+  if (w->native_win) {
+    jc_gui_window_show(w->native_win, 0);
+    jc_gui_window_destroy(w->native_win);
+    w->native_win = 0;
+    w->native_visible = 0;
+  }
 }
 
 static swt_resource *resource_state(int64_t o) {
@@ -487,6 +543,9 @@ static void display_init_common(int64_t o) {
   d->last_display = o;
   g_current_display = o;
   if (!g_default_display) g_default_display = o;
+  /* Probe/load a real SWT native library when available.  The widget model
+   * stays deterministic; native windows are provided by the display peer. */
+  (void)jc_tk_swt_available();
 }
 
 void jc_swt_device_init(int64_t o) { (void)resource_ensure(o); }
@@ -551,6 +610,35 @@ void jc_swt_display_timer_exec(int64_t o, int32_t ms, int64_t r) {
 int32_t jc_swt_display_read_and_dispatch(int64_t o) {
   swt_display *d = display_state(o);
   if (!d || d->disposed) return 0;
+  if (swt_native_ready()) {
+    jc_gui_event gev;
+    while (jc_gui_poll_event(&gev)) {
+      if (gev.type == JC_GUI_EVENT_WINDOW_RESIZE) {
+        for (int32_t i = 0; i < d->shells.n; i++) {
+          int64_t s = d->shells.items[i];
+          swt_widget *w = widget_state(s);
+          if (w && !w->disposed && w->native_win == gev.window) {
+            w->x = gev.x; w->y = gev.y; w->w = gev.width; w->h = gev.height;
+            if (w->control.n > 0) {
+              int64_t evt = make_event(s, 11);
+              set_i32(evt, 40, gev.x); set_i32(evt, 48, gev.y);
+              set_i32(evt, 56, gev.width); set_i32(evt, 64, gev.height);
+              jc_swt_widget_notify_listeners(s, 11, evt);
+            }
+          }
+        }
+      } else if (gev.type == JC_GUI_EVENT_WINDOW_CLOSE) {
+        for (int32_t i = 0; i < d->shells.n; i++) {
+          int64_t s = d->shells.items[i];
+          swt_widget *w = widget_state(s);
+          if (w && !w->disposed && w->native_win == gev.window) {
+            jc_swt_shell_close(s);
+            break;
+          }
+        }
+      }
+    }
+  }
   uint64_t now = jc_clock_monotonic_ns();
   int32_t best = -1;
   for (int32_t i = 0; i < d->ntask; i++) {
@@ -598,7 +686,12 @@ int64_t jc_swt_display_get_focus_control(int64_t o) {
 int64_t jc_swt_display_get_bounds(int64_t o) {
   (void)o;
   int64_t r = new_obj("org/eclipse/swt/graphics/Rectangle");
-  jc_swt_rect_init(r, 0, 0, 1280, 800);
+  int sw = 1280, sh = 800;
+  if (swt_native_ready()) {
+    int nw = 0, nh = 0;
+    if (jc_gui_screen_size(&nw, &nh) && nw > 0 && nh > 0) { sw = nw; sh = nh; }
+  }
+  jc_swt_rect_init(r, 0, 0, sw, sh);
   return r;
 }
 int64_t jc_swt_display_get_primary_monitor(int64_t o) {
@@ -646,8 +739,13 @@ int64_t jc_swt_display_get_app_name(int64_t o) {
 }
 int64_t jc_swt_display_get_dpi(int64_t o) {
   (void)o;
+  int dpi = 96;
+  if (swt_native_ready()) {
+    int native_dpi = jc_gui_screen_dpi();
+    if (native_dpi > 0) dpi = native_dpi;
+  }
   int64_t p = new_obj("org/eclipse/swt/graphics/Point");
-  jc_swt_point_init(p, 96, 96);
+  jc_swt_point_init(p, dpi, dpi);
   return p;
 }
 int64_t jc_swt_display_get_system_font(int64_t o) {
@@ -764,6 +862,9 @@ void jc_swt_shell_init_extra(int64_t o, int64_t display, int32_t style, int32_t 
   (void)extra;
   widget_init_common(o, display, style, KIND_SHELL);
 }
+int32_t jc_swt_native_loaded(void) { return jc_tk_swt_loaded(); }
+int32_t jc_swt_native_probe(void) { return jc_tk_swt_probe(); }
+
 void jc_swt_gldata_init(int64_t o) {
   set_i32(o, 8, 1);
   set_i32(o, 32, 24);
@@ -783,6 +884,7 @@ void jc_swt_widget_dispose(int64_t o) {
   swt_widget *w = widget_state(o);
   if (!w || w->disposed) return;
   for (int32_t i = 0; i < w->children.n; i++) jc_swt_widget_dispose(w->children.items[i]);
+  swt_native_destroy(o);
   fire_dispose(o, w);
   w->disposed = 1;
   swt_widget *p = widget_state(w->parent);
@@ -830,6 +932,7 @@ void jc_swt_widget_set_text(int64_t o, int64_t text) {
   swt_widget *w = widget_state(o);
   if (!w) return;
   w->text = text;
+  if (w->kind == KIND_SHELL) swt_native_shell_sync(o);
   if (w->kind == KIND_TEXT && w->modify.n > 0) {
     int64_t evt = new_obj("org/eclipse/swt/events/ModifyEvent");
     set_ref(evt, 8, o); set_ref(evt, 16, w->display); set_ref(evt, 24, o);
@@ -845,6 +948,8 @@ void jc_swt_widget_set_bounds(int64_t o, int32_t x, int32_t y, int32_t w, int32_
   swt_widget *st = widget_state(o);
   if (!st) return;
   st->x = x; st->y = y; st->w = w; st->h = h;
+  if (st->kind == KIND_SHELL) swt_native_shell_sync(o);
+  else if (st->kind == KIND_GLCANVAS && jc_tk_gl_active()) jc_tk_gl_resize(w, h);
 }
 void jc_swt_widget_set_bounds_rect(int64_t o, int64_t r) {
   jc_swt_widget_set_bounds(o, get_i32(r, 8), get_i32(r, 16), get_i32(r, 24), get_i32(r, 32));
@@ -857,7 +962,10 @@ int64_t jc_swt_widget_get_bounds(int64_t o) {
 }
 void jc_swt_widget_set_location(int64_t o, int32_t x, int32_t y) {
   swt_widget *w = widget_state(o);
-  if (w) { w->x = x; w->y = y; }
+  if (w) {
+    w->x = x; w->y = y;
+    if (w->kind == KIND_SHELL) swt_native_shell_sync(o);
+  }
 }
 void jc_swt_widget_set_location_point(int64_t o, int64_t p) {
   jc_swt_widget_set_location(o, get_i32(p, 8), get_i32(p, 16));
@@ -870,7 +978,11 @@ int64_t jc_swt_widget_get_location(int64_t o) {
 }
 void jc_swt_widget_set_size(int64_t o, int32_t w, int32_t h) {
   swt_widget *st = widget_state(o);
-  if (st) { st->w = w; st->h = h; }
+  if (st) {
+    st->w = w; st->h = h;
+    if (st->kind == KIND_SHELL) swt_native_shell_sync(o);
+    else if (st->kind == KIND_GLCANVAS && jc_tk_gl_active()) jc_tk_gl_resize(w, h);
+  }
 }
 void jc_swt_widget_set_size_point(int64_t o, int64_t p) {
   jc_swt_widget_set_size(o, get_i32(p, 8), get_i32(p, 16));
@@ -889,6 +1001,7 @@ void jc_swt_widget_set_visible(int64_t o, int32_t v) {
     swt_display *d = display_state(w->display);
     if (d) d->active_shell = o;
   }
+  if (w->kind == KIND_SHELL) swt_native_shell_sync(o);
 }
 int32_t jc_swt_widget_get_visible(int64_t o) {
   swt_widget *w = widget_state(o);
@@ -936,6 +1049,7 @@ void jc_swt_widget_pack(int64_t o) {
     }
     if (maxx > 0) w->w = maxx;
     if (maxy > 0) w->h = maxy;
+    swt_native_shell_sync(o);
     return;
   }
   int32_t len = w->text ? ((jc_string *)(intptr_t)w->text)->length : 0;
@@ -1262,6 +1376,7 @@ void jc_swt_shell_open(int64_t o) {
   w->visible = 1;
   swt_display *d = display_state(w->display);
   if (d) d->active_shell = o;
+  swt_native_shell_sync(o);
   if (w->paint.n > 0) jc_swt_widget_redraw(o);
   for (int32_t i = 0; i < w->children.n; i++) {
     swt_widget *c = widget_state(w->children.items[i]);

@@ -3045,11 +3045,15 @@ suite against HotSpot where applicable:
   queries through a JNI shared library and through the external `sqlite-jdbc`
   jar with bundled native-library extraction and temp cleanup.
 - `TestSWTAndOpenGL` covers the headless-safe SWT widget/event model and the
-  LWJGL-style OpenGL state, shader and buffer surface.
+  LWJGL-style OpenGL state, shader and buffer surface. `TestNativeSWTAndLWJGLToolkits`
+  (opt-in with `JC_NATIVE_GUI_TEST=1` under Xvfb) loads and probes real
+  SWT/LWJGL shared libraries, opens a real X11/GLX window/context and verifies
+  LWJGL state/query/shader calls reach platform libGL.
 
-The gate proves the documented T3 native subset. It does not claim native
-SWT/LWJGL shared-library loading; those remain documented gaps handled by
-`jc bundle` when a full JVM is required.
+The gate proves the documented T3 native subset. Full native SWT widget
+implementations remain outside the subset; display-server toolkit integration
+is verified by the opt-in native test and `jc bundle` remains the fallback
+when a complete JVM toolkit is required.
 
 ## T4 GUI and servers tier
 

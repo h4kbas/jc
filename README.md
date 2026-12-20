@@ -453,7 +453,11 @@ Implemented as runtime intrinsics today:
   listeners, `asyncExec`/`syncExec`/`timerExec` dispatch and `GLCanvas` work
   in a headless-safe native model; the LWJGL-style `GL11`/`GL15`/`GL20`/`GL30`
   surface covers fixed-function state, matrices, shaders, buffers, textures and
-  vertex arrays (verified in `TestSWTAndOpenGL`)
+  vertex arrays. On a native display the runtime probes installed SWT/LWJGL
+  shared libraries, opens real native windows and a GLX context for
+  `GLCanvas`/LWJGL `Display`, and forwards LWJGL calls to platform libGL;
+  `JC_GUI=portable` keeps the deterministic headless model (verified by
+  `TestSWTAndOpenGL` and the opt-in `TestNativeSWTAndLWJGLToolkits`)
 - `java.lang.System`: `out`, `err`, `currentTimeMillis`, `nanoTime`, `exit`, `gc`
 - Boxed primitives (`Integer`, `Long`, `Short`, `Byte`, `Float`, `Double`,
   `Boolean`, `Character`): `valueOf`, `xxxValue`, `toString`, `hashCode`,

@@ -1043,8 +1043,16 @@ Runtime classes:
   headlessly in `runtime/jc_swt.c`. The LWJGL-style `org.lwjgl.opengl`
   `GL11`/`GL15`/`GL20`/`GL30` surface (fixed-function transforms, textures,
   shader/program objects, buffers and vertex arrays) is modeled in
-  `runtime/jc_gl.c`; real display-server windows, GL contexts and native
-  SWT/LWJGL shared libraries are not loaded (`TestSWTAndOpenGL`).
+  `runtime/jc_gl.c`. When a display server is available (and `JC_GUI`/
+  `JC_TOOLKIT` is not `portable`/`headless`), `runtime/jc_toolkit.c` additionally
+  probes and loads installed SWT/LWJGL shared libraries (or explicit
+  `JC_SWT_LIBRARY`/`JC_LWJGL_LIBRARY` paths), creates real OS windows for SWT
+  shells and a real X11/GLX window and OpenGL context for `GLCanvas`/LWJGL
+  `Display`, and forwards the LWJGL GL surface to platform libGL so real
+  shader/state/query calls run beyond the model. Full SWT native widget
+  behavior (native GTK widgets, real SWT JNI callbacks) is still modeled; the
+  headless fallback remains deterministic (`TestSWTAndOpenGL`; opt-in
+  `TestNativeSWTAndLWJGLToolkits`).
 - JMX and management: `javax.management` `ObjectName` (canonical/quoted keys,
   wildcard patterns, `compareTo`), `ObjectInstance`, `Attribute`/`AttributeList`,
   `MBeanInfo` and metadata/descriptor classes, `StandardMBean`, `DynamicMBean`,
@@ -1203,11 +1211,12 @@ Runtime classes:
 - Dynamic languages and runtime bytecode generation outside the supported
   class-file/JVM bytecode subset (for example full condy, hidden-class metadata
   and JIT compilation of generated code)
-- Full native SWT/LWJGL toolkits (only the headless-safe SWT/OpenGL subsets
-  above are modeled), applets, beancontext integration and GUI BeanInfo icons;
-  AWT/Swing/JavaFX have native display peers on X11/XWayland, AppKit and Win32,
-  but OpenJFX's own native Glass libraries and AWT's XAWT internals are not
-  loaded;
+- Full native SWT/LWJGL toolkit widget implementations (only the SWT/OpenGL
+  subsets above plus native shared-library probing, native windows and GLX
+  forwarding are provided), applets, beancontext integration and GUI BeanInfo
+  icons; AWT/Swing/JavaFX have native display peers on X11/XWayland, AppKit and
+  Win32, but OpenJFX's own native Glass libraries and AWT's XAWT internals are
+  not loaded;
   JNI `ToReflectedMethod`/`ToReflectedField` and direct-buffer entry points;
   native library unloading hooks. `XMLEncoder` writes all settable bean properties
   rather than omitting values equal to constructor defaults, and bean
