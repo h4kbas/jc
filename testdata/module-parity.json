@@ -414,12 +414,13 @@
     },
     {
       "name": "jdk.jartool",
-      "status": "missing",
+      "status": "native",
       "app": "testdata/modules/jdk.jartool/Main.java",
       "tests": [
-        "TestModuleParity"
+        "TestModuleParity",
+        "TestJDKTooling"
       ],
-      "notes": "jar/jarsigner tool and jdk.security.jarsigner are not implemented natively."
+      "notes": "jdk.security.jarsigner.JarSigner builder/signing through host jarsigner; jc jar CLI replacement and KeyStore.PrivateKeyEntry accessors."
     },
     {
       "name": "jdk.javadoc",
@@ -455,9 +456,10 @@
       "status": "meta",
       "app": "testdata/modules/jdk.jdeps/Main.java",
       "tests": [
-        "TestModuleParity"
+        "TestModuleParity",
+        "TestJDKTooling"
       ],
-      "notes": "javap/jdeps/jdeprscan tools are not part of the native runtime."
+      "notes": "Tool-only module; javap and jdeps replacements are provided as jc javap and jc jdeps."
     },
     {
       "name": "jdk.jdi",
@@ -479,12 +481,13 @@
     },
     {
       "name": "jdk.jfr",
-      "status": "missing",
+      "status": "native",
       "app": "testdata/modules/jdk.jfr/Main.java",
       "tests": [
-        "TestModuleParity"
+        "TestModuleParity",
+        "TestJDKTooling"
       ],
-      "notes": "Java Flight Recorder is not implemented natively."
+      "notes": "Recording lifecycle, event enablement, custom/built-in events including ThreadSleep, RecordingFile event consumption, configurations and listener surface."
     },
     {
       "name": "jdk.jlink",
@@ -506,12 +509,13 @@
     },
     {
       "name": "jdk.jshell",
-      "status": "missing",
+      "status": "native",
       "app": "testdata/modules/jdk.jshell/Main.java",
       "tests": [
-        "TestModuleParity"
+        "TestModuleParity",
+        "TestJDKTooling"
       ],
-      "notes": "JShell API is not implemented natively."
+      "notes": "JShell builder/eval/variables/methods/types/imports/status/varValue and SourceCodeAnalysis with host-javac-backed snippet evaluation."
     },
     {
       "name": "jdk.jsobject",
@@ -563,12 +567,13 @@
     },
     {
       "name": "jdk.management.jfr",
-      "status": "missing",
+      "status": "partial",
       "app": "testdata/modules/jdk.management.jfr/Main.java",
       "tests": [
-        "TestModuleParity"
+        "TestModuleParity",
+        "TestJDKTooling"
       ],
-      "notes": "JFR MXBean is not implemented natively."
+      "notes": "FlightRecorderMXBean platform bean, recording controls, stream/options and info objects; configuration/jfr metadata objects are minimal."
     },
     {
       "name": "jdk.naming.dns",

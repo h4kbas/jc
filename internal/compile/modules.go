@@ -488,6 +488,9 @@ type RuntimeModuleProvide struct {
 // its standard JDK module using the full JDK 21 package table. The longest
 // matching package prefix is used so callers can pass either a package or a
 // class internal name.
+// JDKModuleForPackage exposes the package-to-module mapping for tooling.
+func JDKModuleForPackage(name string) string { return jdkModuleForPackage(name) }
+
 func jdkModuleForPackage(name string) string {
 	name = strings.Trim(name, "/")
 	if m, ok := jdkPackageModules[name]; ok {

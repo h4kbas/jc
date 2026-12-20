@@ -1093,7 +1093,11 @@ void jc_thread_join_nanos(int64_t o, int64_t millis, int32_t nanos) {
   }
 }
 
+int64_t jc_jfr_clock_ns(void);
+void jc_jfr_on_thread_sleep(int64_t start_ns, int64_t end_ns);
+
 void jc_thread_sleep2(int64_t millis, int32_t nanos) {
+  int64_t jfr_start_ns = jc_jfr_clock_ns();
   if (millis < 0 || nanos < 0 || nanos > 999999) {
     throw_illegal_arg("timeout value out of range");
     return;
@@ -1106,6 +1110,7 @@ void jc_thread_sleep2(int64_t millis, int32_t nanos) {
   }
   if (millis == 0 && nanos == 0) {
     sched_yield();
+    jc_jfr_on_thread_sleep(jfr_start_ns, jc_jfr_clock_ns());
     return;
   }
   struct timespec ts;
@@ -1152,6 +1157,7 @@ void jc_thread_sleep2(int64_t millis, int32_t nanos) {
     thread_take_interrupted(cur);
     throw_interrupted();
   }
+  jc_jfr_on_thread_sleep(jfr_start_ns, jc_jfr_clock_ns());
 }
 
 void jc_thread_sleep(int64_t millis) { jc_thread_sleep2(millis, 0); }

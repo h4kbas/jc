@@ -3473,3 +3473,33 @@ creation and `OnOutOfMemoryError`; `TestW11FatalSignalCrashReport` checks
 `SIGSEGV` reports, Java frames, native symbolization and `-XX:ErrorFile`; and
 `TestW11UncaughtStackTrace` checks uncaught stack traces with suppressed
 exceptions and causes including their own frames.
+
+
+## JDK Flight Recorder, JShell and JDK tooling parity (JDK)
+
+`jdk.jfr` provides the Recording lifecycle, RecordingState, Event/EventSettings,
+FlightRecorder, EventType/ValueDescriptor, Configuration and EventFactory
+surface. Recording start/stop captures built-in JFR events (including
+`jdk.ThreadSleep` from the thread sleep path) and events committed by custom
+`jdk.jfr.Event` subclasses, honoring per-recording enabled/disabled settings and
+field metadata. `Recording.dump` writes a compact JCJFR1 recording consumed by
+`jdk.jfr.consumer.RecordingFile`, `RecordedEvent` and `RecordedObject`
+(including duration/instant/string/numeric field access and `readAllEvents`).
+`jdk.management.jfr` exposes `FlightRecorderMXBean` through
+`ManagementFactory.getPlatformMXBean`, with recording control, streams,
+settings/options and RecordingInfo/ConfigurationInfo/EventTypeInfo objects.
+
+`jdk.jshell` implements JShell builder/create/eval/drop, persistent variables,
+methods, types and imports, snippet events/statuses/values, variable value
+queries, diagnostics, SourceCodeAnalysis completion metadata and the snippet
+hierarchy; snippet evaluation is executed through the host JDK javac/java
+toolchain while preserving session declarations across evals.
+`jdk.jartool` implements JarSigner Builder/JarSigner signing over the host
+jarsigner tool plus KeyStore.getEntry/PrivateKeyEntry/PasswordProtection access.
+
+Tooling replacements: `jc jar` (create/list/extract/update, manifest/main-class,
+-C directory operands), `jc javap` (class/field/method signatures and decoded
+bytecode with -c/-p/-s/-v), `jc jdeps` (class/jar/dir dependency mapping to
+JDK modules or packages using the module parity table), `jc jshell` and
+`jc jfr` (JCJFR1 summary/print plus host jfr fallback). `TestJDKTooling` covers
+JFR recording/RecordingFile/MXBean, JShell eval, and the jar/javap/jdeps CLIs.

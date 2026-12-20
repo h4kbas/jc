@@ -68,6 +68,16 @@ func main() {
 		os.Exit(runJstat(os.Args[2:]))
 	case "jps":
 		os.Exit(runJps(os.Args[2:]))
+	case "jar":
+		os.Exit(runJar(os.Args[2:]))
+	case "javap":
+		os.Exit(runJavap(os.Args[2:]))
+	case "jdeps":
+		os.Exit(runJdeps(os.Args[2:]))
+	case "jshell":
+		os.Exit(runJshell(os.Args[2:]))
+	case "jfr":
+		os.Exit(runJfr(os.Args[2:]))
 	case "runtime":
 		if err := buildRuntime(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "jc:", err)
@@ -99,6 +109,11 @@ usage:
   jc jstack [-l] <pid>
   jc jstat [-class|-gc|-gcutil|-compiler] <pid>
   jc jps [-l]
+  jc jar {c|t|x|u}[fvmM0] <jarfile> [files]
+  jc javap [-c] [-p] [-s] [-cp <path>] <class>...
+  jc jdeps [-s] [-v] <jar|class|dir>...
+  jc jshell [args...]
+  jc jfr [summary <file> | args...]
   jc targets
   jc version
 
