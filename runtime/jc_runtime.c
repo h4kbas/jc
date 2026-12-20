@@ -1185,6 +1185,19 @@ static int iface_is(jc_class *k, jc_class *iface) {
 static int builtin_implements(jc_class *k, jc_class *iface) {
   const char *c = k->name;
   const char *i = iface->name;
+  if (strncmp(c, "jdk/random/", 11) == 0) {
+    int lxm = strstr(c, "MixRandom") != NULL;
+    int jump = strstr(c, "Xoroshiro") != NULL || strstr(c, "Xoshiro") != NULL;
+    if (strcmp(i, "java/util/random/RandomGenerator") == 0 ||
+        strcmp(i, "java/util/random/RandomGenerator$StreamableGenerator") == 0) return 1;
+    if (strcmp(i, "java/util/random/RandomGenerator$SplittableGenerator") == 0) return lxm;
+    if (strcmp(i, "java/util/random/RandomGenerator$JumpableGenerator") == 0 ||
+        strcmp(i, "java/util/random/RandomGenerator$LeapableGenerator") == 0) return jump;
+    if (strcmp(i, "java/util/random/RandomGenerator$ArbitrarilyJumpableGenerator") == 0) return 0;
+  }
+  if (strcmp(c, "jc/RandomIntSupplier") == 0 && strcmp(i, "java/util/function/IntSupplier") == 0) return 1;
+  if (strcmp(c, "jc/RandomLongSupplier") == 0 && strcmp(i, "java/util/function/LongSupplier") == 0) return 1;
+  if (strcmp(c, "jc/RandomDoubleSupplier") == 0 && strcmp(i, "java/util/function/DoubleSupplier") == 0) return 1;
   if (strcmp(c, "jc/AttributedIterator") == 0) {
     return strcmp(i, "java/text/AttributedCharacterIterator") == 0 ||
            strcmp(i, "java/text/CharacterIterator") == 0 ||
@@ -1991,6 +2004,57 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
 
   if (!k || !iface) return NULL;
   const char *in = iface->name;
+  if (strcmp(k->name, "jc/RandomIntSupplier") == 0 &&
+      strcmp(in, "java/util/function/IntSupplier") == 0 && strcmp(name, "getAsInt") == 0)
+    return (void *)jc_rg_supplier_int;
+  if (strcmp(k->name, "jc/RandomLongSupplier") == 0 &&
+      strcmp(in, "java/util/function/LongSupplier") == 0 && strcmp(name, "getAsLong") == 0)
+    return (void *)jc_rg_supplier_long;
+  if (strcmp(k->name, "jc/RandomDoubleSupplier") == 0 &&
+      strcmp(in, "java/util/function/DoubleSupplier") == 0 && strcmp(name, "getAsDouble") == 0)
+    return (void *)jc_rg_supplier_double;
+  if (strncmp(k->name, "jdk/random/", 11) == 0 &&
+      strncmp(in, "java/util/random/RandomGenerator", 32) == 0) {
+    if (!strcmp(name, "nextLong") && !strcmp(desc, "()J")) return (void *)jc_rg_nextLong;
+    if (!strcmp(name, "nextInt") && !strcmp(desc, "()I")) return (void *)jc_rg_nextInt;
+    if (!strcmp(name, "nextBoolean") && !strcmp(desc, "()Z")) return (void *)jc_rg_nextBoolean;
+    if (!strcmp(name, "nextDouble") && !strcmp(desc, "()D")) return (void *)jc_rg_nextDouble;
+    if (!strcmp(name, "nextFloat") && !strcmp(desc, "()F")) return (void *)jc_rg_nextFloat;
+    if (!strcmp(name, "nextGaussian") && !strcmp(desc, "()D")) return (void *)jc_rg_nextGaussian;
+    if (!strcmp(name, "nextGaussian") && !strcmp(desc, "(DD)D")) return (void *)jc_rg_nextGaussian_scale;
+    if (!strcmp(name, "nextExponential") && !strcmp(desc, "()D")) return (void *)jc_rg_nextExponential;
+    if (!strcmp(name, "nextInt") && !strcmp(desc, "(I)I")) return (void *)jc_rg_nextInt_bound;
+    if (!strcmp(name, "nextInt") && !strcmp(desc, "(II)I")) return (void *)jc_rg_nextInt_range;
+    if (!strcmp(name, "nextLong") && !strcmp(desc, "(J)J")) return (void *)jc_rg_nextLong_bound;
+    if (!strcmp(name, "nextLong") && !strcmp(desc, "(JJ)J")) return (void *)jc_rg_nextLong_range;
+    if (!strcmp(name, "nextDouble") && !strcmp(desc, "(D)D")) return (void *)jc_rg_nextDouble_bound;
+    if (!strcmp(name, "nextDouble") && !strcmp(desc, "(DD)D")) return (void *)jc_rg_nextDouble_range;
+    if (!strcmp(name, "nextFloat") && !strcmp(desc, "(F)F")) return (void *)jc_rg_nextFloat_bound;
+    if (!strcmp(name, "nextFloat") && !strcmp(desc, "(FF)F")) return (void *)jc_rg_nextFloat_range;
+    if (!strcmp(name, "nextBytes") && !strcmp(desc, "([B)V")) return (void *)jc_rg_nextBytes;
+    if (!strcmp(name, "isDeprecated") && !strcmp(desc, "()Z")) return (void *)jc_rg_is_deprecated;
+    if (!strcmp(name, "ints") && !strcmp(desc, "()Ljava/util/stream/IntStream;")) return (void *)jc_rg_ints0;
+    if (!strcmp(name, "ints") && !strcmp(desc, "(II)Ljava/util/stream/IntStream;")) return (void *)jc_rg_ints_range;
+    if (!strcmp(name, "ints") && !strcmp(desc, "(J)Ljava/util/stream/IntStream;")) return (void *)jc_rg_ints_size;
+    if (!strcmp(name, "ints") && !strcmp(desc, "(JII)Ljava/util/stream/IntStream;")) return (void *)jc_rg_ints_size_range;
+    if (!strcmp(name, "longs") && !strcmp(desc, "()Ljava/util/stream/LongStream;")) return (void *)jc_rg_longs0;
+    if (!strcmp(name, "longs") && !strcmp(desc, "(JJ)Ljava/util/stream/LongStream;")) return (void *)jc_rg_longs_range;
+    if (!strcmp(name, "longs") && !strcmp(desc, "(J)Ljava/util/stream/LongStream;")) return (void *)jc_rg_longs_size;
+    if (!strcmp(name, "longs") && !strcmp(desc, "(JJJ)Ljava/util/stream/LongStream;")) return (void *)jc_rg_longs_size_range;
+    if (!strcmp(name, "doubles") && !strcmp(desc, "()Ljava/util/stream/DoubleStream;")) return (void *)jc_rg_doubles0;
+    if (!strcmp(name, "doubles") && !strcmp(desc, "(DD)Ljava/util/stream/DoubleStream;")) return (void *)jc_rg_doubles_range;
+    if (!strcmp(name, "doubles") && !strcmp(desc, "(J)Ljava/util/stream/DoubleStream;")) return (void *)jc_rg_doubles_size;
+    if (!strcmp(name, "doubles") && !strcmp(desc, "(JDD)Ljava/util/stream/DoubleStream;")) return (void *)jc_rg_doubles_size_range;
+    if (!strcmp(name, "split") && !strcmp(desc, "()Ljava/util/random/RandomGenerator$SplittableGenerator;")) return (void *)jc_rg_split;
+    if (!strcmp(name, "split") && !strcmp(desc, "(Ljava/util/random/RandomGenerator$SplittableGenerator;)Ljava/util/random/RandomGenerator$SplittableGenerator;")) return (void *)jc_rg_split_source;
+    if (!strcmp(name, "split") && !strcmp(desc, "(Ljava/util/random/RandomGenerator$SplittableGenerator;J)Ljava/util/random/RandomGenerator$SplittableGenerator;")) return (void *)jc_rg_split_brine;
+    if (!strcmp(name, "copy") && !strcmp(desc, "()Ljava/util/random/RandomGenerator$JumpableGenerator;")) return (void *)jc_rg_copy;
+    if (!strcmp(name, "copy") && !strcmp(desc, "()Ljava/util/random/RandomGenerator$LeapableGenerator;")) return (void *)jc_rg_copy;
+    if (!strcmp(name, "jump") && !strcmp(desc, "()V")) return (void *)jc_rg_jump;
+    if (!strcmp(name, "leap") && !strcmp(desc, "()V")) return (void *)jc_rg_leap;
+    if (!strcmp(name, "jumpDistance") && !strcmp(desc, "()D")) return (void *)jc_rg_jumpDistance;
+    if (!strcmp(name, "leapDistance") && !strcmp(desc, "()D")) return (void *)jc_rg_leapDistance;
+  }
   if (strcmp(in, "java/io/ObjectInputFilter$FilterInfo") == 0 &&
       strcmp(k->name, "jc/SerFilterInfo") == 0) {
     if (strcmp(name, "serialClass") == 0) return (void *)jc_ser_filter_info_serialClass;
