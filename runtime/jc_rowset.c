@@ -893,7 +893,7 @@ void jc_rowset_setKeyColumns(int64_t o, int64_t arrObj) {
   int32_t *keys = (int32_t *)GC_MALLOC(sizeof(int32_t) * (size_t)(n > 0 ? n : 1));
   for (int32_t i = 0; i < n; i++) {
     int32_t idx = ((int32_t *)a->data)[i];
-    if (idx < 1 || idx > s->meta->count) rs_throw_sql("Invalid column index");
+    if (idx < 1) rs_throw_sql("Invalid column index");
     keys[i] = idx;
   }
   s->keyColumns = keys;
@@ -1132,9 +1132,13 @@ int64_t jc_rowset_createShared(int64_t o) { rs_state(o); return o; }
 
 void jc_rowset_undoDelete(int64_t o) {
   RowSetState *s = rs_state(o);
+  if (!s->showDeleted) return;
   RsRow *r = rs_current_row(s);
   if (r == NULL) rs_throw_sql("Invalid cursor position");
-  r->deleted = 0;
+  if (r->deleted) {
+    r->deleted = 0;
+    rs_notify(s, o, "rowChanged");
+  }
 }
 void jc_rowset_undoInsert(int64_t o) {
   RowSetState *s = rs_state(o);
