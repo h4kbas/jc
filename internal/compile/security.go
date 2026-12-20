@@ -308,7 +308,7 @@ func init() {
 	inst("java/lang/SecurityManager", "getThreadGroup", "()Ljava/lang/ThreadGroup;", "jc_sm_getThreadGroup", "i64")
 
 	// Permissions and permission collections
-	add("java/security/Permission", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_security_permission_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/security/Permission", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_security_permission_init", Ret: "void", Params: []string{"i64", "i64", "i64"}, Extra: []string{"i64 0"}, Instance: true})
 	add("java/security/Permission", "<init>", "(Ljava/lang/String;Ljava/lang/String;)V", &Intrinsic{Sym: "jc_security_permission_init", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true})
 	inst("java/security/Permission", "getName", "()Ljava/lang/String;", "jc_permission_getName", "i64")
 	inst("java/security/Permission", "getActions", "()Ljava/lang/String;", "jc_permission_getActions", "i64")
@@ -318,10 +318,10 @@ func init() {
 	virt("java/security/Permission", "toString", "()Ljava/lang/String;", "jc_permission_toString_base", "jc_permission_toString", "i64")
 	inst("java/security/Permission", "newPermissionCollection", "()Ljava/security/PermissionCollection;", "jc_permission_newCollection", "i64")
 	inst("java/security/Permission", "checkGuard", "(Ljava/lang/Object;)V", "jc_permission_checkGuard", "void", "i64")
-	add("java/security/BasicPermission", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_security_basicpermission_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/security/BasicPermission", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_security_basicpermission_init", Ret: "void", Params: []string{"i64", "i64", "i64"}, Extra: []string{"i64 0"}, Instance: true})
 	add("java/security/BasicPermission", "<init>", "(Ljava/lang/String;Ljava/lang/String;)V", &Intrinsic{Sym: "jc_security_basicpermission_init", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true})
 	for _, cls := range []string{"java/lang/RuntimePermission", "java/security/SecurityPermission", "java/security/AuthPermission", "javax/security/auth/AuthPermission", "java/security/NetPermission", "java/net/SocketPermission", "java/util/PropertyPermission", "java/security/ReflectPermission", "java/io/SerializablePermission"} {
-		add(cls, "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_security_basicpermission_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+		add(cls, "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_security_basicpermission_init", Ret: "void", Params: []string{"i64", "i64", "i64"}, Extra: []string{"i64 0"}, Instance: true})
 		add(cls, "<init>", "(Ljava/lang/String;Ljava/lang/String;)V", &Intrinsic{Sym: "jc_security_basicpermission_init", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true})
 	}
 	add("java/io/FilePermission", "<init>", "(Ljava/lang/String;Ljava/lang/String;)V", &Intrinsic{Sym: "jc_security_filepermission_init", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true})
@@ -699,7 +699,7 @@ func init() {
 	inst("jc/GssContextImpl", "getSrcName", "()Lorg/ietf/jgss/GSSName;", "jc_gss_ctx_getSrcName", "i64")
 	inst("jc/GssContextImpl", "getTargName", "()Lorg/ietf/jgss/GSSName;", "jc_gss_ctx_getTargName", "i64")
 	inst("jc/GssContextImpl", "getMech", "()Lorg/ietf/jgss/Oid;", "jc_gss_ctx_getMech", "i64")
-	inst("jc/GssContextImpl", "getIntegState", "()I", "jc_gss_ctx_getIntegState", "i32")
+	inst("jc/GssContextImpl", "getIntegState", "()Z", "jc_gss_ctx_getIntegState", "i32")
 	inst("jc/GssContextImpl", "getWrapSizeLimit", "(III)I", "jc_gss_ctx_getWrapSizeLimit", "i32", "i32", "i32", "i32")
 	inst("jc/GssContextImpl", "isInitiator", "()Z", "jc_gss_ctx_isInitiator", "i32")
 	inst("jc/GssContextImpl", "isTransferable", "()Z", "jc_gss_ctx_isTransferable", "i32")
@@ -756,7 +756,7 @@ func init() {
 	inst("com/sun/security/jgss/AuthorizationDataEntry", "getType", "()I", "jc_gss_authzdata_getType", "i32")
 	inst("com/sun/security/jgss/AuthorizationDataEntry", "getData", "()[B", "jc_gss_authzdata_getData", "i64")
 	inst("com/sun/security/jgss/AuthorizationDataEntry", "toString", "()Ljava/lang/String;", "jc_gss_authzdata_toString", "i64")
-	add("com/sun/security/jgss/InquireSecContextPermission", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_security_basicpermission_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("com/sun/security/jgss/InquireSecContextPermission", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_security_basicpermission_init", Ret: "void", Params: []string{"i64", "i64", "i64"}, Extra: []string{"i64 0"}, Instance: true})
 	add("com/sun/security/jgss/InquireType", "values", "()[Lcom/sun/security/jgss/InquireType;", &Intrinsic{Sym: "jc_gss_inquire_values", Ret: "i64"})
 	add("com/sun/security/jgss/InquireType", "valueOf", "(Ljava/lang/String;)Lcom/sun/security/jgss/InquireType;", &Intrinsic{Sym: "jc_gss_inquire_valueOf", Ret: "i64", Params: []string{"i64"}})
 	for _, m := range [][2]string{{"name", "()Ljava/lang/String;"}, {"toString", "()Ljava/lang/String;"}} {
@@ -906,6 +906,7 @@ func declareSecurityRuntime(m *llvm.Module) {
 		{"jc_security_str_const", "i64", []string{"i32"}},
 		{"jc_throwable_noop", "void", []string{"i64"}},
 		{"jc_gss_oid_const", "i64", []string{"i32"}},
+		{"jc_gss_inquire_const", "i64", []string{"i32"}},
 		{"jc_gss_inquire_values", "i64", nil},
 		{"jc_gss_inquire_valueOf", "i64", []string{"i64"}},
 	} {

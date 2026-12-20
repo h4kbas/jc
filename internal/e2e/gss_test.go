@@ -35,13 +35,14 @@ public class GssMain {
             + cc.getRemainingLifetime() + ":" + cc.getMechs().length);
 
         GSSContext init = m.createContext(server, krb5, cc, 3600);
+        ExtendedGSSContext ectx = (ExtendedGSSContext) init;
         init.requestMutualAuth(true);
         init.requestConf(true);
         init.requestInteg(true);
         init.requestReplayDet(true);
         init.requestSequenceDet(true);
         init.requestCredDeleg(true);
-        init.requestDelegPolicy(true);
+        ectx.requestDelegPolicy(true);
         init.setChannelBinding(new ChannelBinding(new byte[]{9, 8, 7}));
         GSSContext acc = m.createContext(sc);
         acc.setChannelBinding(new ChannelBinding(new byte[]{9, 8, 7}));
@@ -56,7 +57,7 @@ public class GssMain {
         System.out.println("flags=" + init.getMutualAuthState() + ":" + init.getConfState()
             + ":" + init.getIntegState() + ":" + init.getReplayDetState() + ":"
             + init.getSequenceDetState() + ":" + init.getCredDelegState() + ":"
-            + init.getDelegPolicyState());
+            + ectx.getDelegPolicyState());
 
         byte[] plain = "hello gss".getBytes("UTF-8");
         MessageProp p = new MessageProp(0, false);
@@ -113,7 +114,6 @@ public class GssMain {
         GSSCredential impersonated = ec.impersonate(m.createName("bob@EXAMPLE.COM", GSSName.NT_USER_NAME));
         System.out.println("impersonate=" + impersonated.getName());
 
-        ExtendedGSSContext ectx = (ExtendedGSSContext) init;
         Object key = ectx.inquireSecContext(InquireType.KRB5_GET_SESSION_KEY);
         System.out.println("inquire=" + (key != null));
 

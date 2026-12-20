@@ -1379,7 +1379,7 @@ static int64_t gss_manager_create_name_bytes(int64_t arrObj, int64_t type, int64
   const uint8_t *p = (const uint8_t *)a->data;
   size_t n = (size_t)a->length;
   size_t off = 0;
-  if (n >= 3 && p[0] == 0x04 && p[1] == 0x01) off = 3;
+  if (n >= 4 && p[0] == 0x04 && p[1] == 0x01) off = 4;
   const uint8_t *oidval = NULL; size_t oidlen = 0;
   if (!jc_der_expect(p, n, &off, 0x06, &oidval, &oidlen)) {
     gss_throw_major(3, 0, "Exported name token id is corrupted!");
@@ -1608,9 +1608,8 @@ static int32_t gss_ctx_pack_flags(gssctx_state *s) {
 }
 static int64_t gss_build_init_token(gssctx_state *s) {
   if (s->req_anon) s->src = gssname_new(jc_cstr(""), gss_nt_anonymous_oid());
-  int64_t srcName = s->src;
-  char *src = srcName != 0 ? jc_utf8(srcName) : "";
-  char *targ = s->targ != 0 ? jc_utf8(s->targ) : "";
+  char *src = s->src != 0 ? jc_utf8(gssname_of(s->src)->name) : "";
+  char *targ = s->targ != 0 ? jc_utf8(gssname_of(s->targ)->name) : "";
   size_t slen = src ? strlen(src) : 0, tlen = targ ? strlen(targ) : 0;
   if (slen > 65535 || tlen > 65535) gss_throw_major(3, 0, "Name too long");
   JcBuf b = {0};
@@ -1965,14 +1964,16 @@ void jc_gss_ctx_verifyMIC(int64_t o, int64_t arr, int32_t off, int32_t len,
   if (!gss_hmac_ok(s->session_key, 32, b.data, b.len, p + 16, 32)) {
     gss_throw_major(6, 0, "Bad MIC");
   }
+  uint32_t seq = gss_rd32(p + 12);
+  gss_check_seq(s, seq, mp);
   if (mp != 0) { jc_gss_msgprop_setQOP(mp, qop); jc_gss_msgprop_setPrivacy(mp, 0); }
 }
 int64_t jc_gss_ctx_export(int64_t o) {
   gssctx_state *s = gssctx_of(o);
   if (!s->established || !s->has_key) gss_throw_major(12, 0, "Context not established");
   char *mstr = s->mech ? jc_utf8(oid_of(s->mech)->str) : "";
-  char *sstr = s->src ? jc_utf8(s->src) : "";
-  char *tstr = s->targ ? jc_utf8(s->targ) : "";
+  char *sstr = s->src ? jc_utf8(gssname_of(s->src)->name) : "";
+  char *tstr = s->targ ? jc_utf8(gssname_of(s->targ)->name) : "";
   size_t mlen = mstr ? strlen(mstr) : 0, slen = sstr ? strlen(sstr) : 0, tlen = tstr ? strlen(tstr) : 0;
   if (mlen > 65535 || slen > 65535 || tlen > 65535) gss_throw_major(11, 0, "Name too long");
   uint32_t flags = (s->initiator ? 1u : 0u) |

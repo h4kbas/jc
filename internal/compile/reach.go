@@ -1145,7 +1145,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				"jc/GssNameImpl", "jc/GssContextImpl", "jc/GssCredentialImpl",
 				"javax/security/auth/kerberos/KerberosPrincipal", "java/security/Principal",
 				"javax/security/auth/kerberos/KerberosKey", "javax/security/auth/kerberos/KerberosTicket",
-				"javax/security/auth/kerberos/KeyTab", "javax/crypto/SecretKey", "java/util/Date",
+				"javax/security/auth/kerberos/KeyTab", "javax/crypto/SecretKey", "javax/crypto/spec/SecretKeySpec", "java/util/Date",
 				"java/net/InetAddress", "java/util/HashSet", "jc/EntryEnum",
 				"com/sun/security/jgss/GSSUtil", "com/sun/security/jgss/ExtendedGSSContext",
 				"com/sun/security/jgss/ExtendedGSSCredential", "com/sun/security/jgss/InquireType",
