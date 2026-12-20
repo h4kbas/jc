@@ -765,7 +765,9 @@ their stdout and exit code against HotSpot (`JC_DIFF_FUZZ` and
 the curated public differential suite in `testdata/conformance/public-suite.tsv`
 plus bytecode conformance and differential fuzzing, and drives the license-gated
 JCK adapter when a licensed manifest is configured; see
-[docs/conformance.md](docs/conformance.md). `TestDeterministicBuild`
+[docs/conformance.md](docs/conformance.md). The interim native conformance
+report, including the explicit blocked JCK status, is in
+[docs/conformance-report.md](docs/conformance-report.md). `TestDeterministicBuild`
 rebuilds the same program from different source and output paths and requires
 byte-identical LLVM IR and binaries. The bundle test packages a jar and
 runs the bundled runtime. Tests skip when `javac`, `java`, `jlink` or `llc` are

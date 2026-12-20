@@ -2544,6 +2544,16 @@ $ scripts/run-conformance.sh --public-only --out build/conformance
 report: build/conformance/report.md
 ```
 
+The interim native report is committed at
+[docs/conformance-report.md](conformance-report.md). On 2026-12-20 at commit
+`2ae21da` on `x86_64-unknown-linux-gnu` (Temurin 21.0.13.1, LLVM/clang 21.1.8),
+`scripts/run-conformance.sh --public-only --out build/conformance` passed in
+170.570s: 51/51 public differential manifest cases, 5 valid bytecode cases,
+20 malformed bytecode rejections, 6 JCK-adapter contract subtests and 40/40
+seeded fuzz programs. The official JCK is explicitly recorded as **BLOCKED /
+NOT RUN** because no licensed JCK kit/license is available; this is not a JCK
+pass and does not use `jc bundle`.
+
 ## Default and static interface methods (W1)
 
 ```
