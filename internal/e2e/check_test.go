@@ -34,9 +34,9 @@ func TestCheckUnsupported(t *testing.T) {
 	tmp := t.TempDir()
 	src := filepath.Join(tmp, "Unsupported.java")
 	code := `public class Unsupported {
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         javax.swing.JFileChooser chooser = new javax.swing.JFileChooser();
-        System.out.println(java.util.List.of("a", "b"));
+        java.awt.Robot robot = new java.awt.Robot();
     }
 }`
 	if err := os.WriteFile(src, []byte(code), 0o644); err != nil {
@@ -50,7 +50,7 @@ func TestCheckUnsupported(t *testing.T) {
 		t.Fatalf("stdout missing unsupported status:\n%s", got.out)
 	}
 	if !strings.Contains(got.out, "javax/swing/JFileChooser") ||
-		!strings.Contains(got.out, "java/util/List.of") {
+		!strings.Contains(got.out, "java/awt/Robot") {
 		t.Fatalf("stdout missing unsupported dependencies:\n%s", got.out)
 	}
 
@@ -73,16 +73,16 @@ func TestCheckUnsupported(t *testing.T) {
 	if report.MainClass != "Unsupported" || report.Supported || report.Buildable {
 		t.Fatalf("unexpected report: %+v", report)
 	}
-	foundList, foundFrame := false, false
+	foundRobot, foundFrame := false, false
 	for _, d := range report.Unsupported {
-		if strings.Contains(d.Name, "java/util/List.of") {
-			foundList = true
+		if strings.Contains(d.Name, "java/awt/Robot") {
+			foundRobot = true
 		}
 		if strings.Contains(d.Name, "javax/swing/JFileChooser") {
 			foundFrame = true
 		}
 	}
-	if !foundList || !foundFrame {
+	if !foundRobot || !foundFrame {
 		t.Fatalf("missing unsupported dependencies in report: %+v", report.Unsupported)
 	}
 }
