@@ -237,5 +237,11 @@ func recordSimpleName(internal string) string {
 	if i := strings.LastIndexByte(name, '$'); i >= 0 {
 		name = name[i+1:]
 	}
-	return name
+	// Local and anonymous classes carry a numeric prefix after the '$'
+	// (e.g. Outer$1Local); Class.getSimpleName strips it.
+	i := 0
+	for i < len(name) && name[i] >= '0' && name[i] <= '9' {
+		i++
+	}
+	return name[i:]
 }
