@@ -163,6 +163,26 @@ void jc_file_init_str(int64_t o, int64_t path) {
   FILE_PATH(o) = str_cstr(file_norm_path(p));
 }
 
+void jc_file_init_uri(int64_t o, int64_t uri) {
+  if (uri == 0) jc_throw_null();
+  int64_t scheme = jc_uri_getScheme(uri);
+  if (scheme != 0) {
+    char *sc = cstr(scheme);
+    if (strcmp(sc, "file") != 0) {
+      jc_class *k = jc_class_for_name("java/lang/IllegalArgumentException");
+      jc_throw_class(k, "URI scheme is not \"file\"");
+      return;
+    }
+  }
+  int64_t path = jc_uri_getPath(uri);
+  if (path == 0) {
+    jc_class *k = jc_class_for_name("java/lang/IllegalArgumentException");
+    jc_throw_class(k, "URI is not hierarchical");
+    return;
+  }
+  jc_file_init_str(o, path);
+}
+
 void jc_file_init_parent(int64_t o, int64_t parent, int64_t child) {
   jc_file_init_parent_str(o, parent == 0 ? 0 : file_path(parent), child);
 }
@@ -404,6 +424,57 @@ int32_t jc_file_canExecute(int64_t o) {
   return access(cstr(file_path(o)), 0) == 0;
 #else
   return access(cstr(file_path(o)), X_OK) == 0;
+#endif
+}
+
+static int32_t file_set_perm(int64_t o, int32_t allow, int32_t ownerOnly, int32_t bitsOwner, int32_t bitsAll) {
+  const char *p = cstr(file_path(o));
+#ifdef _WIN32
+  (void)ownerOnly;
+  if (bitsAll == 0) return access(p, 0) == 0;
+  struct _stat st;
+  if (_stat(p, &st) != 0) return 0;
+  int mode = st.st_mode & (_S_IREAD | _S_IWRITE);
+  if (bitsAll & 4) {
+    if (allow) mode |= _S_IREAD; else mode &= ~_S_IREAD;
+  }
+  if (bitsAll & 2) {
+    if (allow) mode |= _S_IWRITE; else mode &= ~_S_IWRITE;
+  }
+  return _chmod(p, mode) == 0;
+#else
+  struct stat st;
+  if (stat(p, &st) != 0) return 0;
+  mode_t mode = st.st_mode & 07777;
+  mode_t bits = (mode_t)bitsOwner;
+  if (!ownerOnly) bits |= (mode_t)bitsAll;
+  if (allow) mode |= bits; else mode &= ~bits;
+  return chmod(p, mode) == 0;
+#endif
+}
+
+int32_t jc_file_setReadable(int64_t o, int32_t readable, int32_t ownerOnly) {
+#ifdef _WIN32
+  return file_set_perm(o, readable, ownerOnly, 0, 4);
+#else
+  return file_set_perm(o, readable, ownerOnly, S_IRUSR, S_IRGRP | S_IROTH);
+#endif
+}
+
+int32_t jc_file_setWritable(int64_t o, int32_t writable, int32_t ownerOnly) {
+#ifdef _WIN32
+  return file_set_perm(o, writable, ownerOnly, 0, 2);
+#else
+  return file_set_perm(o, writable, ownerOnly, S_IWUSR, S_IWGRP | S_IWOTH);
+#endif
+}
+
+int32_t jc_file_setExecutable(int64_t o, int32_t executable, int32_t ownerOnly) {
+#ifdef _WIN32
+  (void)executable; (void)ownerOnly;
+  return access(cstr(file_path(o)), 0) == 0;
+#else
+  return file_set_perm(o, executable, ownerOnly, S_IXUSR, S_IXGRP | S_IXOTH);
 #endif
 }
 
@@ -804,8 +875,12 @@ static int32_t is_checked_input(int64_t o) {
   return class_is(o, "java/util/zip/CheckedInputStream");
 }
 
+static int32_t is_digest_input(int64_t o) {
+  return class_is(o, "java/security/DigestInputStream");
+}
+
 static int32_t is_input_wrapper(int64_t o) {
-  return is_zip_stream(o) || is_zip_input(o) || is_checked_input(o);
+  return is_zip_stream(o) || is_zip_input(o) || is_checked_input(o) || is_digest_input(o);
 }
 
 static int32_t is_gzip_output(int64_t o) {
@@ -1060,6 +1135,7 @@ int32_t jc_is_read1(int64_t o) {
   if (is_zip_stream(o)) return jc_inflater_stream_read1(o);
   if (is_zip_input(o)) return jc_zipin_read1(o);
   if (is_checked_input(o)) return jc_checked_in_read1(o);
+  if (is_digest_input(o)) return jc_digest_in_read1(o);
   if (class_is(o, "java/io/DataInputStream")) {
     int64_t inner = *(int64_t *)((char *)(intptr_t)o + 8);
     if (inner == 0) jc_throw_null();
@@ -1073,6 +1149,7 @@ int32_t jc_is_read_arr(int64_t o, int64_t arr, int32_t off, int32_t len) {
   if (is_zip_stream(o)) return jc_inflater_stream_read(o, arr, off, len);
   if (is_zip_input(o)) return jc_zipin_read_arr(o, arr, off, len);
   if (is_checked_input(o)) return jc_checked_in_read_arr(o, arr, off, len);
+  if (is_digest_input(o)) return jc_digest_in_read_arr(o, arr, off, len);
   if (arr == 0) jc_throw_null();
   jc_array *a = A(arr);
   if (off < 0 || len < 0 || off + len > a->length) jc_throw_aioobe();
@@ -1126,6 +1203,7 @@ int32_t jc_is_read_arr_all(int64_t o, int64_t arr) {
   if (is_zip_stream(o)) return jc_inflater_stream_read(o, arr, 0, -1);
   if (is_zip_input(o)) return jc_zipin_read_arr(o, arr, 0, -1);
   if (is_checked_input(o)) return jc_checked_in_read_arr(o, arr, 0, -1);
+  if (is_digest_input(o)) return jc_digest_in_read_arr(o, arr, 0, -1);
   if (arr == 0) jc_throw_null();
   return jc_is_read_arr(o, arr, 0, A(arr)->length);
 }
@@ -1133,6 +1211,7 @@ int32_t jc_is_read_arr_all(int64_t o, int64_t arr) {
 int64_t jc_is_skip(int64_t o, int64_t n) {
   if (n <= 0) return 0;
   if (is_checked_input(o)) return jc_checked_in_skip(o, n);
+  if (is_digest_input(o)) return jc_digest_in_skip(o, n);
   int64_t done = 0;
   while (done < n) {
     int32_t c = jc_is_read1(o);
@@ -1145,6 +1224,7 @@ int64_t jc_is_skip(int64_t o, int64_t n) {
 int32_t jc_is_available(int64_t o) {
   if (o == 0) jc_throw_null();
   if (is_checked_input(o)) return jc_checked_in_available(o);
+  if (is_digest_input(o)) return jc_digest_in_available(o);
   if (is_input_wrapper(o)) return 0;
   if (class_is(o, "java/io/ByteArrayOutputStream")) return 0;
   if (class_is(o, "java/io/DataInputStream")) {
@@ -1337,6 +1417,10 @@ void jc_is_close_any(int64_t o) {
     jc_checked_in_close(o);
     return;
   }
+  if (is_digest_input(o)) {
+    jc_digest_in_close(o);
+    return;
+  }
   if (class_is(o, "java/io/DataInputStream")) {
     int64_t inner = *(int64_t *)((char *)(intptr_t)o + 8);
     if (inner) jc_is_close_virtual(inner);
@@ -1479,6 +1563,7 @@ int32_t jc_stream_read_bytes(int64_t o, void *dst, int32_t n) {
     return got;
   }
   if (is_checked_input(o)) return jc_checked_in_read_into(o, dst, n);
+  if (is_digest_input(o)) return jc_digest_in_read_into(o, dst, n);
   if (class_is(o, "java/io/DataInputStream")) {
     int64_t inner = *(int64_t *)((char *)(intptr_t)o + 8);
     if (inner == 0) jc_throw_null();

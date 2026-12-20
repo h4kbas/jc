@@ -197,6 +197,7 @@ func init() {
 		"java/util/zip/DeflaterOutputStream":      {Name: "java/util/zip/DeflaterOutputStream", Super: "java/io/FilterOutputStream", Size: 16},
 		"java/util/zip/GZIPOutputStream":          {Name: "java/util/zip/GZIPOutputStream", Super: "java/util/zip/DeflaterOutputStream", Size: 16},
 		"java/util/zip/CheckedInputStream":        {Name: "java/util/zip/CheckedInputStream", Super: "java/io/FilterInputStream", Size: 16},
+		"java/security/DigestInputStream":         {Name: "java/security/DigestInputStream", Super: "java/io/FilterInputStream", Size: 16},
 		"java/util/zip/CheckedOutputStream":       {Name: "java/util/zip/CheckedOutputStream", Super: "java/io/FilterOutputStream", Size: 16},
 		"java/util/zip/Adler32":                   {Name: "java/util/zip/Adler32", Super: "java/lang/Object", Size: 16},
 		"java/util/TreeMap":                       {Name: "java/util/TreeMap", Super: "java/lang/Object", Size: 88},
@@ -343,77 +344,78 @@ func init() {
 		"java/nio/file/DirectoryStream":                     {Name: "java/nio/file/DirectoryStream", Super: "java/lang/Object", Size: 16},
 		"java/nio/file/DirectoryStream$Filter": {Name: "java/nio/file/DirectoryStream$Filter", Super: "java/lang/Object", IsIface: true,
 			Methods: [][2]string{{"accept", "(Ljava/lang/Object;)Z"}}},
-		"java/nio/file/AccessMode":                         {Name: "java/nio/file/AccessMode", Super: "java/lang/Enum", Size: 24},
-		"java/nio/file/FileSystemAlreadyExistsException":   {Name: "java/nio/file/FileSystemAlreadyExistsException", Super: "java/lang/RuntimeException", Size: 24},
-		"java/nio/file/FileSystemNotFoundException":        {Name: "java/nio/file/FileSystemNotFoundException", Super: "java/lang/RuntimeException", Size: 24},
-		"java/nio/file/ClosedFileSystemException":          {Name: "java/nio/file/ClosedFileSystemException", Super: "java/lang/IllegalStateException", Size: 24},
-		"java/nio/file/ProviderMismatchException":          {Name: "java/nio/file/ProviderMismatchException", Super: "java/lang/IllegalArgumentException", Size: 24},
-		"java/nio/file/ProviderNotFoundException":          {Name: "java/nio/file/ProviderNotFoundException", Super: "java/lang/RuntimeException", Size: 24},
-		"java/nio/file/AccessDeniedException":              {Name: "java/nio/file/AccessDeniedException", Super: "java/nio/file/FileSystemException", Size: 24},
-		"java/nio/file/LinkOption":                         {Name: "java/nio/file/LinkOption", Super: "java/lang/Enum", Size: 24},
-		"java/nio/file/StandardCopyOption":                 {Name: "java/nio/file/StandardCopyOption", Super: "java/lang/Enum", Size: 24},
-		"java/nio/file/StandardOpenOption":                 {Name: "java/nio/file/StandardOpenOption", Super: "java/lang/Enum", Size: 24},
-		"java/nio/file/FileVisitOption":                    {Name: "java/nio/file/FileVisitOption", Super: "java/lang/Enum", Size: 24},
-		"java/nio/file/CopyOption":                         {Name: "java/nio/file/CopyOption", Super: "java/lang/Object", Size: 8},
-		"java/nio/file/OpenOption":                         {Name: "java/nio/file/OpenOption", Super: "java/lang/Object", Size: 8},
-		"java/nio/file/WatchService":                       {Name: "java/nio/file/WatchService", Super: "java/lang/Object", Size: 16},
-		"java/nio/file/WatchKey":                           {Name: "java/nio/file/WatchKey", Super: "java/lang/Object", Size: 16},
-		"java/nio/file/WatchEvent":                         {Name: "java/nio/file/WatchEvent", Super: "java/lang/Object", Size: 32},
-		"java/nio/file/WatchEvent$Kind":                    {Name: "java/nio/file/WatchEvent$Kind", Super: "java/lang/Object", Size: 24},
-		"java/nio/file/WatchEvent$Modifier":                {Name: "java/nio/file/WatchEvent$Modifier", Super: "java/lang/Object", Size: 8},
-		"java/nio/file/StandardWatchEventKinds":            {Name: "java/nio/file/StandardWatchEventKinds", Super: "java/lang/Object", Size: 8},
-		"java/nio/file/PathMatcher":                        {Name: "java/nio/file/PathMatcher", Super: "java/lang/Object", Size: 32},
-		"java/nio/file/ClosedWatchServiceException":        {Name: "java/nio/file/ClosedWatchServiceException", Super: "java/lang/IllegalStateException", Size: 24},
-		"java/nio/file/NoSuchFileException":                {Name: "java/nio/file/NoSuchFileException", Super: "java/io/IOException", Size: 24},
-		"java/nio/file/FileAlreadyExistsException":         {Name: "java/nio/file/FileAlreadyExistsException", Super: "java/io/IOException", Size: 24},
-		"java/nio/file/DirectoryNotEmptyException":         {Name: "java/nio/file/DirectoryNotEmptyException", Super: "java/io/IOException", Size: 24},
-		"java/nio/file/NotDirectoryException":              {Name: "java/nio/file/NotDirectoryException", Super: "java/io/IOException", Size: 24},
-		"java/nio/file/FileSystemException":                {Name: "java/nio/file/FileSystemException", Super: "java/io/IOException", Size: 24},
-		"java/nio/file/attribute/BasicFileAttributes":      {Name: "java/nio/file/attribute/BasicFileAttributes", Super: "java/lang/Object", Size: 96},
-		"java/nio/file/attribute/PosixFileAttributes":      {Name: "java/nio/file/attribute/PosixFileAttributes", Super: "java/nio/file/attribute/BasicFileAttributes", Size: 96},
-		"java/nio/file/attribute/DosFileAttributes":        {Name: "java/nio/file/attribute/DosFileAttributes", Super: "java/nio/file/attribute/BasicFileAttributes", Size: 96},
-		"java/nio/file/attribute/FileTime":                 {Name: "java/nio/file/attribute/FileTime", Super: "java/lang/Object", Size: 16},
-		"java/nio/file/attribute/PosixFilePermission":      {Name: "java/nio/file/attribute/PosixFilePermission", Super: "java/lang/Enum", Size: 24},
-		"java/nio/file/attribute/PosixFilePermissions":     {Name: "java/nio/file/attribute/PosixFilePermissions", Super: "java/lang/Object", Size: 8},
-		"java/nio/file/attribute/FileAttribute":            {Name: "java/nio/file/attribute/FileAttribute", Super: "java/lang/Object", Size: 24},
-		"java/nio/file/attribute/FileAttributeView":        {Name: "java/nio/file/attribute/FileAttributeView", Super: "java/lang/Object", Size: 8},
-		"java/nio/file/attribute/BasicFileAttributeView":   {Name: "java/nio/file/attribute/BasicFileAttributeView", Super: "java/lang/Object", Size: 24},
-		"java/nio/file/attribute/PosixFileAttributeView":   {Name: "java/nio/file/attribute/PosixFileAttributeView", Super: "java/nio/file/attribute/BasicFileAttributeView", Size: 24},
-		"java/nio/file/attribute/DosFileAttributeView":     {Name: "java/nio/file/attribute/DosFileAttributeView", Super: "java/nio/file/attribute/BasicFileAttributeView", Size: 24},
-		"java/nio/file/attribute/FileOwnerAttributeView":   {Name: "java/nio/file/attribute/FileOwnerAttributeView", Super: "java/nio/file/attribute/BasicFileAttributeView", Size: 24},
-		"java/nio/file/attribute/UserPrincipal":            {Name: "java/nio/file/attribute/UserPrincipal", Super: "java/lang/Object", Size: 16},
-		"java/nio/file/attribute/GroupPrincipal":           {Name: "java/nio/file/attribute/GroupPrincipal", Super: "java/nio/file/attribute/UserPrincipal", Size: 16},
-		"java/net/URI":                                     {Name: "java/net/URI", Super: "java/lang/Object", Size: 16},
-		"java/nio/file/SimpleFileVisitor":                  {Name: "java/nio/file/SimpleFileVisitor", Super: "java/lang/Object", Size: 8},
-		"java/util/LinkedHashSet":                          {Name: "java/util/LinkedHashSet", Super: "java/lang/Object", Size: 16},
-		"java/util/concurrent/CyclicBarrier":               {Name: "java/util/concurrent/CyclicBarrier", Super: "java/lang/Object", Size: 16},
-		"java/util/concurrent/locks/ReentrantLock$Cond":    {Name: "java/util/concurrent/locks/ReentrantLock$Cond", Super: "java/lang/Object", Size: 16},
-		"java/lang/reflect/Proxy":                          {Name: "java/lang/reflect/Proxy", Super: "java/lang/Object", Size: 8},
-		"java/util/concurrent/atomic/AtomicInteger":        {Name: "java/util/concurrent/atomic/AtomicInteger", Super: "java/lang/Number", Size: 16},
-		"java/util/concurrent/atomic/AtomicLong":           {Name: "java/util/concurrent/atomic/AtomicLong", Super: "java/lang/Number", Size: 16},
-		"java/util/concurrent/atomic/AtomicBoolean":        {Name: "java/util/concurrent/atomic/AtomicBoolean", Super: "java/lang/Object", Size: 16},
-		"java/util/concurrent/atomic/AtomicReference":      {Name: "java/util/concurrent/atomic/AtomicReference", Super: "java/lang/Object", Size: 16},
-		"java/util/concurrent/locks/ReentrantLock":         {Name: "java/util/concurrent/locks/ReentrantLock", Super: "java/lang/Object", Size: 16},
-		"java/lang/ThreadLocal":                            {Name: "java/lang/ThreadLocal", Super: "java/lang/Object", Size: 16},
-		"java/util/concurrent/TimeUnit":                    {Name: "java/util/concurrent/TimeUnit", Super: "java/lang/Enum", Size: 24},
-		"java/util/concurrent/Phaser":                      {Name: "java/util/concurrent/Phaser", Super: "java/lang/Object", Size: 16},
-		"java/util/concurrent/Exchanger":                   {Name: "java/util/concurrent/Exchanger", Super: "java/lang/Object", Size: 16},
-		"java/util/concurrent/LinkedTransferQueue":         {Name: "java/util/concurrent/LinkedTransferQueue", Super: "java/util/AbstractQueue", Size: 16},
-		"java/util/concurrent/DelayQueue":                  {Name: "java/util/concurrent/DelayQueue", Super: "java/util/AbstractQueue", Size: 16},
-		"java/util/concurrent/ConcurrentSkipListMap":       {Name: "java/util/concurrent/ConcurrentSkipListMap", Super: "java/util/AbstractMap", Size: 88},
-		"java/util/concurrent/ConcurrentSkipListSet":       {Name: "java/util/concurrent/ConcurrentSkipListSet", Super: "java/lang/Object", Size: 16},
-		"java/util/concurrent/CopyOnWriteArrayList":        {Name: "java/util/concurrent/CopyOnWriteArrayList", Super: "java/lang/Object", Size: 24},
-		"java/util/concurrent/CopyOnWriteArraySet":         {Name: "java/util/concurrent/CopyOnWriteArraySet", Super: "java/lang/Object", Size: 16},
-		"java/util/concurrent/ScheduledThreadPoolExecutor": {Name: "java/util/concurrent/ScheduledThreadPoolExecutor", Super: "java/util/concurrent/ThreadPoolExecutor", Size: 16},
-		"java/util/concurrent/ExecutorCompletionService":   {Name: "java/util/concurrent/ExecutorCompletionService", Super: "java/lang/Object", Size: 16},
-		"java/util/concurrent/TimeoutException":            {Name: "java/util/concurrent/TimeoutException", Super: "java/lang/Exception", Size: 24},
-		"java/util/concurrent/RejectedExecutionException":  {Name: "java/util/concurrent/RejectedExecutionException", Super: "java/lang/RuntimeException", Size: 24},
-		"java/util/concurrent/ConcurrentHashMap":           {Name: "java/util/concurrent/ConcurrentHashMap", Super: "java/util/AbstractMap", Size: 56},
-		"java/util/concurrent/ForkJoinTask":                {Name: "java/util/concurrent/ForkJoinTask", Super: "java/util/concurrent/Future", Size: 16},
-		"java/util/concurrent/RecursiveTask":               {Name: "java/util/concurrent/RecursiveTask", Super: "java/util/concurrent/ForkJoinTask", Size: 16},
-		"java/util/concurrent/RecursiveAction":             {Name: "java/util/concurrent/RecursiveAction", Super: "java/util/concurrent/ForkJoinTask", Size: 16},
-		"java/util/concurrent/ForkJoinPool":                {Name: "java/util/concurrent/ForkJoinPool", Super: "java/util/concurrent/ExecutorService", Size: 16},
-		"java/util/concurrent/ForkJoinWorkerThread":        {Name: "java/util/concurrent/ForkJoinWorkerThread", Super: "java/lang/Thread", Size: 16},
+		"java/nio/file/AccessMode":                          {Name: "java/nio/file/AccessMode", Super: "java/lang/Enum", Size: 24},
+		"java/nio/file/FileSystemAlreadyExistsException":    {Name: "java/nio/file/FileSystemAlreadyExistsException", Super: "java/lang/RuntimeException", Size: 24},
+		"java/nio/file/FileSystemNotFoundException":         {Name: "java/nio/file/FileSystemNotFoundException", Super: "java/lang/RuntimeException", Size: 24},
+		"java/nio/file/ClosedFileSystemException":           {Name: "java/nio/file/ClosedFileSystemException", Super: "java/lang/IllegalStateException", Size: 24},
+		"java/nio/file/ProviderMismatchException":           {Name: "java/nio/file/ProviderMismatchException", Super: "java/lang/IllegalArgumentException", Size: 24},
+		"java/nio/file/ProviderNotFoundException":           {Name: "java/nio/file/ProviderNotFoundException", Super: "java/lang/RuntimeException", Size: 24},
+		"java/nio/file/AccessDeniedException":               {Name: "java/nio/file/AccessDeniedException", Super: "java/nio/file/FileSystemException", Size: 24},
+		"java/nio/file/LinkOption":                          {Name: "java/nio/file/LinkOption", Super: "java/lang/Enum", Size: 24},
+		"java/nio/file/StandardCopyOption":                  {Name: "java/nio/file/StandardCopyOption", Super: "java/lang/Enum", Size: 24},
+		"java/nio/file/StandardOpenOption":                  {Name: "java/nio/file/StandardOpenOption", Super: "java/lang/Enum", Size: 24},
+		"java/nio/file/FileVisitOption":                     {Name: "java/nio/file/FileVisitOption", Super: "java/lang/Enum", Size: 24},
+		"java/nio/file/CopyOption":                          {Name: "java/nio/file/CopyOption", Super: "java/lang/Object", Size: 8},
+		"java/nio/file/OpenOption":                          {Name: "java/nio/file/OpenOption", Super: "java/lang/Object", Size: 8},
+		"java/nio/file/WatchService":                        {Name: "java/nio/file/WatchService", Super: "java/lang/Object", Size: 16},
+		"java/nio/file/WatchKey":                            {Name: "java/nio/file/WatchKey", Super: "java/lang/Object", Size: 16},
+		"java/nio/file/WatchEvent":                          {Name: "java/nio/file/WatchEvent", Super: "java/lang/Object", Size: 32},
+		"java/nio/file/WatchEvent$Kind":                     {Name: "java/nio/file/WatchEvent$Kind", Super: "java/lang/Object", Size: 24},
+		"java/nio/file/WatchEvent$Modifier":                 {Name: "java/nio/file/WatchEvent$Modifier", Super: "java/lang/Object", Size: 8},
+		"java/nio/file/StandardWatchEventKinds":             {Name: "java/nio/file/StandardWatchEventKinds", Super: "java/lang/Object", Size: 8},
+		"java/nio/file/PathMatcher":                         {Name: "java/nio/file/PathMatcher", Super: "java/lang/Object", Size: 32},
+		"java/nio/file/ClosedWatchServiceException":         {Name: "java/nio/file/ClosedWatchServiceException", Super: "java/lang/IllegalStateException", Size: 24},
+		"java/nio/file/NoSuchFileException":                 {Name: "java/nio/file/NoSuchFileException", Super: "java/io/IOException", Size: 24},
+		"java/nio/file/FileAlreadyExistsException":          {Name: "java/nio/file/FileAlreadyExistsException", Super: "java/io/IOException", Size: 24},
+		"java/nio/file/DirectoryNotEmptyException":          {Name: "java/nio/file/DirectoryNotEmptyException", Super: "java/io/IOException", Size: 24},
+		"java/nio/file/NotDirectoryException":               {Name: "java/nio/file/NotDirectoryException", Super: "java/io/IOException", Size: 24},
+		"java/nio/file/FileSystemException":                 {Name: "java/nio/file/FileSystemException", Super: "java/io/IOException", Size: 24},
+		"java/nio/file/attribute/BasicFileAttributes":       {Name: "java/nio/file/attribute/BasicFileAttributes", Super: "java/lang/Object", Size: 96},
+		"java/nio/file/attribute/PosixFileAttributes":       {Name: "java/nio/file/attribute/PosixFileAttributes", Super: "java/nio/file/attribute/BasicFileAttributes", Size: 96},
+		"java/nio/file/attribute/DosFileAttributes":         {Name: "java/nio/file/attribute/DosFileAttributes", Super: "java/nio/file/attribute/BasicFileAttributes", Size: 96},
+		"java/nio/file/attribute/FileTime":                  {Name: "java/nio/file/attribute/FileTime", Super: "java/lang/Object", Size: 16},
+		"java/nio/file/attribute/PosixFilePermission":       {Name: "java/nio/file/attribute/PosixFilePermission", Super: "java/lang/Enum", Size: 24},
+		"java/nio/file/attribute/PosixFilePermissions":      {Name: "java/nio/file/attribute/PosixFilePermissions", Super: "java/lang/Object", Size: 8},
+		"java/nio/file/attribute/FileAttribute":             {Name: "java/nio/file/attribute/FileAttribute", Super: "java/lang/Object", Size: 24},
+		"java/nio/file/attribute/FileAttributeView":         {Name: "java/nio/file/attribute/FileAttributeView", Super: "java/lang/Object", Size: 8},
+		"java/nio/file/attribute/BasicFileAttributeView":    {Name: "java/nio/file/attribute/BasicFileAttributeView", Super: "java/lang/Object", Size: 24},
+		"java/nio/file/attribute/PosixFileAttributeView":    {Name: "java/nio/file/attribute/PosixFileAttributeView", Super: "java/nio/file/attribute/BasicFileAttributeView", Size: 24},
+		"java/nio/file/attribute/DosFileAttributeView":      {Name: "java/nio/file/attribute/DosFileAttributeView", Super: "java/nio/file/attribute/BasicFileAttributeView", Size: 24},
+		"java/nio/file/attribute/FileOwnerAttributeView":    {Name: "java/nio/file/attribute/FileOwnerAttributeView", Super: "java/nio/file/attribute/BasicFileAttributeView", Size: 24},
+		"java/nio/file/attribute/UserPrincipal":             {Name: "java/nio/file/attribute/UserPrincipal", Super: "java/lang/Object", Size: 16},
+		"java/nio/file/attribute/GroupPrincipal":            {Name: "java/nio/file/attribute/GroupPrincipal", Super: "java/nio/file/attribute/UserPrincipal", Size: 16},
+		"java/net/URI":                                      {Name: "java/net/URI", Super: "java/lang/Object", Size: 16},
+		"java/nio/file/SimpleFileVisitor":                   {Name: "java/nio/file/SimpleFileVisitor", Super: "java/lang/Object", Size: 8},
+		"java/util/LinkedHashSet":                           {Name: "java/util/LinkedHashSet", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/CyclicBarrier":                {Name: "java/util/concurrent/CyclicBarrier", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/locks/ReentrantLock$Cond":     {Name: "java/util/concurrent/locks/ReentrantLock$Cond", Super: "java/lang/Object", Size: 16},
+		"java/lang/reflect/Proxy":                           {Name: "java/lang/reflect/Proxy", Super: "java/lang/Object", Size: 8},
+		"java/util/concurrent/atomic/AtomicInteger":         {Name: "java/util/concurrent/atomic/AtomicInteger", Super: "java/lang/Number", Size: 16},
+		"java/util/concurrent/atomic/AtomicLong":            {Name: "java/util/concurrent/atomic/AtomicLong", Super: "java/lang/Number", Size: 16},
+		"java/util/concurrent/atomic/AtomicBoolean":         {Name: "java/util/concurrent/atomic/AtomicBoolean", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/atomic/AtomicReference":       {Name: "java/util/concurrent/atomic/AtomicReference", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/locks/ReentrantLock":          {Name: "java/util/concurrent/locks/ReentrantLock", Super: "java/lang/Object", Size: 16},
+		"java/lang/ThreadLocal":                             {Name: "java/lang/ThreadLocal", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/TimeUnit":                     {Name: "java/util/concurrent/TimeUnit", Super: "java/lang/Enum", Size: 24},
+		"java/util/concurrent/Phaser":                       {Name: "java/util/concurrent/Phaser", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/Exchanger":                    {Name: "java/util/concurrent/Exchanger", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/LinkedTransferQueue":          {Name: "java/util/concurrent/LinkedTransferQueue", Super: "java/util/AbstractQueue", Size: 16},
+		"java/util/concurrent/DelayQueue":                   {Name: "java/util/concurrent/DelayQueue", Super: "java/util/AbstractQueue", Size: 16},
+		"java/util/concurrent/ConcurrentSkipListMap":        {Name: "java/util/concurrent/ConcurrentSkipListMap", Super: "java/util/AbstractMap", Size: 88},
+		"java/util/concurrent/ConcurrentSkipListSet":        {Name: "java/util/concurrent/ConcurrentSkipListSet", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/CopyOnWriteArrayList":         {Name: "java/util/concurrent/CopyOnWriteArrayList", Super: "java/lang/Object", Size: 24},
+		"java/util/concurrent/CopyOnWriteArraySet":          {Name: "java/util/concurrent/CopyOnWriteArraySet", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/ScheduledThreadPoolExecutor":  {Name: "java/util/concurrent/ScheduledThreadPoolExecutor", Super: "java/util/concurrent/ThreadPoolExecutor", Size: 16},
+		"java/util/concurrent/ExecutorCompletionService":    {Name: "java/util/concurrent/ExecutorCompletionService", Super: "java/lang/Object", Size: 16},
+		"java/util/concurrent/TimeoutException":             {Name: "java/util/concurrent/TimeoutException", Super: "java/lang/Exception", Size: 24},
+		"java/util/concurrent/RejectedExecutionException":   {Name: "java/util/concurrent/RejectedExecutionException", Super: "java/lang/RuntimeException", Size: 24},
+		"java/util/concurrent/ConcurrentHashMap":            {Name: "java/util/concurrent/ConcurrentHashMap", Super: "java/util/AbstractMap", Size: 56},
+		"java/util/concurrent/ConcurrentHashMap$KeySetView": {Name: "java/util/concurrent/ConcurrentHashMap$KeySetView", Super: "java/util/AbstractSet", Size: 16},
+		"java/util/concurrent/ForkJoinTask":                 {Name: "java/util/concurrent/ForkJoinTask", Super: "java/util/concurrent/Future", Size: 16},
+		"java/util/concurrent/RecursiveTask":                {Name: "java/util/concurrent/RecursiveTask", Super: "java/util/concurrent/ForkJoinTask", Size: 16},
+		"java/util/concurrent/RecursiveAction":              {Name: "java/util/concurrent/RecursiveAction", Super: "java/util/concurrent/ForkJoinTask", Size: 16},
+		"java/util/concurrent/ForkJoinPool":                 {Name: "java/util/concurrent/ForkJoinPool", Super: "java/util/concurrent/ExecutorService", Size: 16},
+		"java/util/concurrent/ForkJoinWorkerThread":         {Name: "java/util/concurrent/ForkJoinWorkerThread", Super: "java/lang/Thread", Size: 16},
 		"java/util/concurrent/ForkJoinPool$ForkJoinWorkerThreadFactory": {Name: "java/util/concurrent/ForkJoinPool$ForkJoinWorkerThreadFactory", Super: "java/lang/Object", IsIface: true,
 			Methods: [][2]string{{"newThread", "(Ljava/util/concurrent/ForkJoinPool;)Ljava/util/concurrent/ForkJoinWorkerThread;"}}},
 		"java/util/concurrent/ForkJoinPool$ManagedBlocker": {Name: "java/util/concurrent/ForkJoinPool$ManagedBlocker", Super: "java/lang/Object", IsIface: true,
@@ -563,7 +565,8 @@ func init() {
 			Methods: [][2]string{{"put", "(Ljava/lang/Object;)V"}, {"take", "()Ljava/lang/Object;"},
 				{"offer", "(Ljava/lang/Object;)Z"}, {"offer", "(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;)Z"},
 				{"poll", "(JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;"},
-				{"remainingCapacity", "()I"}, {"drainTo", "(Ljava/util/Collection;)I"}}},
+				{"remainingCapacity", "()I"}, {"drainTo", "(Ljava/util/Collection;)I"},
+				{"drainTo", "(Ljava/util/Collection;I)I"}}},
 		"java/util/concurrent/locks/Condition": {Name: "java/util/concurrent/locks/Condition", Super: "java/lang/Object", IsIface: true,
 			Methods: [][2]string{{"await", "()V"}, {"await", "(JLjava/util/concurrent/TimeUnit;)Z"},
 				{"signal", "()V"}, {"signalAll", "()V"}, {"awaitUninterruptibly", "()V"}}},
@@ -2859,6 +2862,9 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/util/regex/Matcher", "lookingAt", "()Z", &Intrinsic{Sym: "jc_matcher_lookingAt", Ret: "i32", Params: []string{"i64"}, Instance: true})
 	add("java/util/regex/Matcher", "find", "()Z", &Intrinsic{Sym: "jc_matcher_find", Ret: "i32", Params: []string{"i64"}, Instance: true})
 	add("java/util/regex/Matcher", "find", "(I)Z", &Intrinsic{Sym: "jc_matcher_find_from", Ret: "i32", Params: []string{"i64", "i32"}, Instance: true})
+	add("java/util/regex/Matcher", "region", "(II)Ljava/util/regex/Matcher;", &Intrinsic{Sym: "jc_matcher_region", Ret: "i64", Params: []string{"i64", "i32", "i32"}, Instance: true, Self: true})
+	add("java/util/regex/Matcher", "regionStart", "()I", &Intrinsic{Sym: "jc_matcher_regionStart", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/util/regex/Matcher", "regionEnd", "()I", &Intrinsic{Sym: "jc_matcher_regionEnd", Ret: "i32", Params: []string{"i64"}, Instance: true})
 	noMatchReq := []string{"java/lang/IllegalStateException"}
 	add("java/util/regex/Matcher", "group", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_matcher_group", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: noMatchReq})
 	add("java/util/regex/Matcher", "group", "(I)Ljava/lang/String;", &Intrinsic{Sym: "jc_matcher_group_i", Ret: "i64", Params: []string{"i64", "i32"}, Instance: true, Requires: noMatchReq})
@@ -3952,6 +3958,10 @@ func buildIntrinsics() map[string]*Intrinsic {
 		bq(owner, "contains", "(Ljava/lang/Object;)Z", "jc_bq_contains", "i32", "i64")
 		bq(owner, "remove", "(Ljava/lang/Object;)Z", "jc_bq_remove", "i32", "i64")
 	}
+	for _, owner := range []string{"java/util/concurrent/ArrayBlockingQueue", "java/util/concurrent/LinkedBlockingQueue", "java/util/concurrent/BlockingQueue"} {
+		add(owner, "drainTo", "(Ljava/util/Collection;)I", &Intrinsic{Sym: "jc_bq_drainTo", Ret: "i32", Params: []string{"i64", "i64", "i32"}, Extra: []string{"i32 2147483647"}, Instance: true, Requires: qReq})
+		bq(owner, "drainTo", "(Ljava/util/Collection;I)I", "jc_bq_drainTo", "i32", "i64", "i32")
+	}
 
 	// PriorityBlockingQueue and SynchronousQueue.
 	cpReq := []string{"java/util/concurrent/PriorityBlockingQueue", "java/util/concurrent/SynchronousQueue",
@@ -4193,6 +4203,17 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/util/zip/CheckedInputStream", "available", "()I", &Intrinsic{Sym: "jc_checked_in_available", Ret: "i32", Params: []string{"i64"}, Instance: true})
 	add("java/util/zip/CheckedInputStream", "getChecksum", "()Ljava/util/zip/Checksum;", &Intrinsic{Sym: "jc_checked_in_getChecksum", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("java/util/zip/CheckedInputStream", "close", "()V", &Intrinsic{Sym: "jc_checked_in_close", Ret: "void", Params: []string{"i64"}, Instance: true})
+	dgReq := []string{"java/security/DigestInputStream", "java/io/InputStream", "java/security/MessageDigest", "java/lang/IllegalArgumentException", "java/lang/NullPointerException"}
+	add("java/security/DigestInputStream", "<init>", "(Ljava/io/InputStream;Ljava/security/MessageDigest;)V", &Intrinsic{Sym: "jc_digest_in_init", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: dgReq})
+	add("java/security/DigestInputStream", "read", "()I", &Intrinsic{Sym: "jc_digest_in_read1", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/security/DigestInputStream", "read", "([B)I", &Intrinsic{Sym: "jc_digest_in_read_arr", Ret: "i32", Params: []string{"i64", "i64", "i32", "i32"}, Extra: []string{"i32 0", "i32 -1"}, Instance: true})
+	add("java/security/DigestInputStream", "read", "([BII)I", &Intrinsic{Sym: "jc_digest_in_read_arr", Ret: "i32", Params: []string{"i64", "i64", "i32", "i32"}, Instance: true})
+	add("java/security/DigestInputStream", "skip", "(J)J", &Intrinsic{Sym: "jc_digest_in_skip", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/security/DigestInputStream", "available", "()I", &Intrinsic{Sym: "jc_digest_in_available", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add("java/security/DigestInputStream", "close", "()V", &Intrinsic{Sym: "jc_digest_in_close", Ret: "void", Params: []string{"i64"}, Instance: true})
+	add("java/security/DigestInputStream", "getMessageDigest", "()Ljava/security/MessageDigest;", &Intrinsic{Sym: "jc_digest_in_getMessageDigest", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add("java/security/DigestInputStream", "setMessageDigest", "(Ljava/security/MessageDigest;)V", &Intrinsic{Sym: "jc_digest_in_setMessageDigest", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("java/security/DigestInputStream", "on", "(Z)V", &Intrinsic{Sym: "jc_digest_in_on", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
 	add("java/util/zip/CheckedOutputStream", "<init>", "(Ljava/io/OutputStream;Ljava/util/zip/Checksum;)V", &Intrinsic{Sym: "jc_checked_out_init", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: zipReq})
 	add("java/util/zip/CheckedOutputStream", "write", "(I)V", &Intrinsic{Sym: "jc_checked_out_write1", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
 	add("java/util/zip/CheckedOutputStream", "write", "([B)V", &Intrinsic{Sym: "jc_checked_out_write_arr", Ret: "void", Params: []string{"i64", "i64", "i32", "i32"}, Extra: []string{"i32 0", "i32 -1"}, Instance: true})
@@ -4569,6 +4590,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	cs("java/nio/Buffer", "limit", "()I", "jc_buffer_limit", "i32")
 	cs("java/nio/Buffer", "remaining", "()I", "jc_buffer_remaining", "i32")
 	cs("java/nio/Buffer", "hasRemaining", "()Z", "jc_buffer_hasRemaining", "i32")
+	cs("java/nio/Buffer", "isDirect", "()Z", "jc_buffer_isDirect", "i32")
 	cs("java/nio/Buffer", "flip", "()Ljava/nio/Buffer;", "jc_buffer_flip", "i64")
 	cs("java/nio/Buffer", "clear", "()Ljava/nio/Buffer;", "jc_buffer_clear", "i64")
 	cs("java/nio/Buffer", "rewind", "()Ljava/nio/Buffer;", "jc_buffer_rewind", "i64")
@@ -5026,11 +5048,13 @@ func buildIntrinsics() map[string]*Intrinsic {
 		ninst("java/nio/ByteBuffer", name, desc, sym, ret, params...)
 	}
 	nstatic("java/nio/ByteBuffer", "allocate", "(I)Ljava/nio/ByteBuffer;", "jc_bb_allocate", "i64", "i32")
-	nstatic("java/nio/ByteBuffer", "allocateDirect", "(I)Ljava/nio/ByteBuffer;", "jc_bb_allocate", "i64", "i32")
+	nstatic("java/nio/ByteBuffer", "allocateDirect", "(I)Ljava/nio/ByteBuffer;", "jc_bb_allocate_direct", "i64", "i32")
 	nstatic("java/nio/ByteBuffer", "wrap", "([B)Ljava/nio/ByteBuffer;", "jc_bb_wrap", "i64", "i64")
 	nstatic("java/nio/ByteBuffer", "wrap", "([BII)Ljava/nio/ByteBuffer;", "jc_bb_wrap_range", "i64", "i64", "i32", "i32")
 	bb("array", "()[B", "jc_bb_array", "i64")
 	bb("arrayOffset", "()I", "jc_bb_arrayOffset", "i32")
+	bb("isDirect", "()Z", "jc_bb_isDirect", "i32")
+	bb("hasArray", "()Z", "jc_bb_hasArray", "i32")
 	bb("capacity", "()I", "jc_bb_capacity", "i32")
 	bb("position", "()I", "jc_bb_position", "i32")
 	bb("limit", "()I", "jc_bb_limit", "i32")
@@ -5308,7 +5332,8 @@ func buildIntrinsics() map[string]*Intrinsic {
 		"java/io/InputStream", "java/io/OutputStream", "java/util/HashMap",
 		"java/util/ArrayList", "java/util/List", "java/net/ConnectException",
 		"java/util/jar/JarFile", "java/util/jar/JarEntry", "java/util/zip/ZipEntry",
-		"java/util/jar/Manifest", "java/security/cert/Certificate", "java/util/Enumeration",
+		"java/util/jar/Manifest", "java/util/jar/Attributes", "java/util/jar/Attributes$Name",
+		"java/security/cert/Certificate", "java/util/Enumeration",
 		"java/net/IDN", "java/net/PasswordAuthentication", "java/net/Authenticator",
 		"java/net/Authenticator$RequestorType", "java/net/CookieHandler", "java/net/CookieManager",
 		"java/net/HttpCookie", "java/net/CookieStore", "java/net/CookiePolicy",
@@ -6227,6 +6252,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	}
 	add("java/util/concurrent/ConcurrentHashMap", "<init>", "()V", &Intrinsic{Sym: "jc_map_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: conc2Req})
 	add("java/util/concurrent/ConcurrentHashMap", "<init>", "(I)V", &Intrinsic{Sym: "jc_map_init_cap", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Requires: conc2Req})
+	add("java/util/concurrent/ConcurrentHashMap", "newKeySet", "()Ljava/util/concurrent/ConcurrentHashMap$KeySetView;", &Intrinsic{Sym: "jc_chm_newKeySet", Ret: "i64", Requires: append(append([]string{}, conc2Req...), "java/util/concurrent/ConcurrentHashMap$KeySetView", "java/util/Set")})
 	chm("put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", "jc_chm_put", "i64", "i64", "i64")
 	chm("get", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_chm_get", "i64", "i64")
 	chm("putIfAbsent", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", "jc_chm_putIfAbsent", "i64", "i64", "i64")
@@ -6887,6 +6913,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	rfp("java/util/Properties", "setProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;", "jc_props_set", "i64", "i64", "i64")
 	rfp("java/util/Properties", "stringPropertyNames", "()Ljava/util/Set;", "jc_props_names", "i64")
 	rfp("java/util/Properties", "size", "()I", "jc_props_size", "i32")
+	rfp("java/util/Properties", "putAll", "(Ljava/util/Map;)V", "jc_map_put_all", "void", "i64")
 	rfp("java/util/Properties", "isEmpty", "()Z", "jc_map_isEmpty", "i32")
 	rfp("java/util/Properties", "containsKey", "(Ljava/lang/Object;)Z", "jc_map_contains", "i32", "i64")
 	rfp("java/util/Properties", "get", "(Ljava/lang/Object;)Ljava/lang/Object;", "jc_map_get", "i64", "i64")
@@ -7140,6 +7167,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	}
 	add("java/lang/Integer", "sum", "(II)I", &Intrinsic{Sym: "jc_math_sum_i", Ret: "i32", Params: []string{"i32", "i32"}})
 	add("java/lang/Long", "sum", "(JJ)J", &Intrinsic{Sym: "jc_math_sum_l", Ret: "i64", Params: []string{"i64", "i64"}})
+	add("java/lang/Long", "hashCode", "(J)I", &Intrinsic{Sym: "jc_long_hashCode", Ret: "i32", Params: []string{"i64"}})
 
 	// java.util.Objects
 	add("java/util/Objects", "requireNonNull", "(Ljava/lang/Object;)Ljava/lang/Object;", &Intrinsic{Sym: "jc_require_nonnull", Ret: "i64", Params: []string{"i64"}})
@@ -7181,6 +7209,13 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/io/File", "createTempFile", "(Ljava/lang/String;Ljava/lang/String;Ljava/io/File;)Ljava/io/File;", &Intrinsic{Sym: "jc_file_createTempFile_dir", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Requires: []string{"java/io/IOException", "java/lang/IllegalArgumentException", "java/lang/NullPointerException"}})
 	add("java/io/File", "list", "()[Ljava/lang/String;", &Intrinsic{Sym: "jc_file_list", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"[Ljava/lang/String;"}})
 	add("java/io/File", "listFiles", "()[Ljava/io/File;", &Intrinsic{Sym: "jc_file_listFiles", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"[Ljava/io/File;"}})
+	add("java/io/File", "<init>", "(Ljava/net/URI;)V", &Intrinsic{Sym: "jc_file_init_uri", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/net/URI", "java/lang/IllegalArgumentException"}})
+	add("java/io/File", "setReadable", "(Z)Z", &Intrinsic{Sym: "jc_file_setReadable", Ret: "i32", Params: []string{"i64", "i32", "i32"}, Extra: []string{"i32 1"}, Instance: true})
+	add("java/io/File", "setReadable", "(ZZ)Z", &Intrinsic{Sym: "jc_file_setReadable", Ret: "i32", Params: []string{"i64", "i32", "i32"}, Instance: true})
+	add("java/io/File", "setWritable", "(Z)Z", &Intrinsic{Sym: "jc_file_setWritable", Ret: "i32", Params: []string{"i64", "i32", "i32"}, Extra: []string{"i32 1"}, Instance: true})
+	add("java/io/File", "setWritable", "(ZZ)Z", &Intrinsic{Sym: "jc_file_setWritable", Ret: "i32", Params: []string{"i64", "i32", "i32"}, Instance: true})
+	add("java/io/File", "setExecutable", "(Z)Z", &Intrinsic{Sym: "jc_file_setExecutable", Ret: "i32", Params: []string{"i64", "i32", "i32"}, Extra: []string{"i32 1"}, Instance: true})
+	add("java/io/File", "setExecutable", "(ZZ)Z", &Intrinsic{Sym: "jc_file_setExecutable", Ret: "i32", Params: []string{"i64", "i32", "i32"}, Instance: true})
 	add("java/io/File", "equals", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_obj_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
 	add("java/io/File", "hashCode", "()I", &Intrinsic{Sym: "jc_obj_hashCode", Ret: "i32", Params: []string{"i64"}, Instance: true})
 
@@ -8772,7 +8807,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	curm("toString", "()Ljava/lang/String;", "jc_currency_toString", "i64")
 	add("java/util/Currency", "getAvailableCurrencies", "()Ljava/util/Set;", &Intrinsic{Sym: "jc_currency_getAvailableCurrencies", Ret: "i64", Requires: curReq})
 
-	dfsReq := []string{"java/text/DateFormatSymbols", "java/util/Locale", "[Ljava/lang/String;"}
+	dfsReq := []string{"java/text/DateFormatSymbols", "java/util/Locale", "[Ljava/lang/String;", "[[Ljava/lang/String;", "java/util/TimeZone"}
 	add("java/text/DateFormatSymbols", "<init>", "()V", &Intrinsic{Sym: "jc_dfs_init", Ret: "void", Params: []string{"i64"}, Instance: true, Requires: dfsReq})
 	add("java/text/DateFormatSymbols", "<init>", "(Ljava/util/Locale;)V", &Intrinsic{Sym: "jc_dfs_init_locale", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: dfsReq})
 	add("java/text/DateFormatSymbols", "getInstance", "()Ljava/text/DateFormatSymbols;", &Intrinsic{Sym: "jc_dfs_getInstance", Ret: "i64", Requires: dfsReq})
@@ -8785,6 +8820,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 		{"getShortWeekdays", "()[Ljava/lang/String;", "jc_dfs_getShortWeekdays"},
 		{"getAmPmStrings", "()[Ljava/lang/String;", "jc_dfs_getAmPmStrings"},
 		{"getEras", "()[Ljava/lang/String;", "jc_dfs_getEras"},
+		{"getZoneStrings", "()[[Ljava/lang/String;", "jc_dfs_getZoneStrings"},
 		{"getLocalPatternChars", "()Ljava/lang/String;", "jc_dfs_getLocalPatternChars"},
 		{"clone", "()Ljava/lang/Object;", "jc_dfs_clone"},
 	} {
@@ -9001,6 +9037,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	calm("after", "(Ljava/lang/Object;)Z", "jc_calendar_after", "i32", "i64")
 	calm("equals", "(Ljava/lang/Object;)Z", "jc_calendar_equals", "i32", "i64")
 	calm("getDisplayName", "(IILjava/util/Locale;)Ljava/lang/String;", "jc_calendar_getDisplayName", "i64", "i32", "i32", "i64")
+	add("java/util/Calendar", "getDisplayNames", "(IILjava/util/Locale;)Ljava/util/Map;", &Intrinsic{Sym: "jc_calendar_getDisplayNames", Ret: "i64", Params: []string{"i64", "i32", "i32", "i64"}, Instance: true, Requires: append(append([]string{}, calReq...), "java/util/Map", "java/util/HashMap", "java/lang/Integer")})
 	calm("toString", "()Ljava/lang/String;", "jc_calendar_toString", "i64")
 	calm("isLeapYear", "(I)Z", "jc_calendar_isLeapYear_inst", "i32", "i32")
 	calm("clone", "()Ljava/lang/Object;", "jc_calendar_clone", "i64")

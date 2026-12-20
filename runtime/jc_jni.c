@@ -55,14 +55,25 @@ const jc_jni_field *jc_jni_fields_for(jc_class *cls, int32_t *count) {
 
 static const jc_jni_method *jni_find_method(jc_class *cls, const char *name,
                                             const char *desc, int want_static) {
+  static const jc_jni_method builtin_obj_toString = {
+      NULL, "toString", "()Ljava/lang/String;", (void *)jc_obj_toString, 1, 0};
+  static const jc_jni_method builtin_throwable_toString = {
+      NULL, "toString", "()Ljava/lang/String;", (void *)jc_throwable_to_string, 1, 0};
   for (jc_class *c = cls; c != NULL; c = c->super) {
     const jc_jni_class *ic = jni_class_info(c);
-    if (ic == NULL) continue;
-    for (int32_t i = 0; i < ic->mcount; i++) {
-      const jc_jni_method *m = &ic->methods[i];
-      if (strcmp(m->name, name) != 0 || strcmp(m->desc, desc) != 0) continue;
-      if (want_static >= 0 && ((m->flags & 1) != 0) != (want_static != 0)) continue;
-      return m;
+    if (ic != NULL) {
+      for (int32_t i = 0; i < ic->mcount; i++) {
+        const jc_jni_method *m = &ic->methods[i];
+        if (strcmp(m->name, name) != 0 || strcmp(m->desc, desc) != 0) continue;
+        if (want_static >= 0 && ((m->flags & 1) != 0) != (want_static != 0)) continue;
+        return m;
+      }
+    }
+    if (strcmp(name, "toString") == 0 && strcmp(desc, "()Ljava/lang/String;") == 0 &&
+        want_static != 1) {
+      if (strcmp(c->name, "java/lang/Throwable") == 0)
+        return &builtin_throwable_toString;
+      if (strcmp(c->name, "java/lang/Object") == 0) return &builtin_obj_toString;
     }
   }
   return NULL;

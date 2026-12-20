@@ -1020,9 +1020,10 @@ Runtime classes:
   `jdbc.drivers`, `DriverManager`, SQL exceptions/warnings/chains, JDBC value
   types and enums, `DataSource` and transaction/savepoint contracts. A JNI
   driver can run real queries against SQLite (`TestJDBCSQLite` binds
-  `libsqlite3` from a JNI shared library); the external `sqlite-jdbc` jar
-  itself remains outside the compiled surface, though embedded native library
-  resources can be extracted to temp files and loaded.
+  `libsqlite3` from a JNI shared library), and the external `sqlite-jdbc` jar
+  loads its bundled native library, extracts it to a temporary file, runs
+  `DriverManager` prepared queries and removes the temporary files on exit
+  (`TestJDBCSQLiteJar`).
 - SWT and OpenGL: `org.eclipse.swt.widgets` `Display`/`Shell`/`Label`/`Button`/
   `Text`/`List`/`Canvas`, the common `events` listener/adapter contracts,
   `graphics` `Point`/`Rectangle`/`RGB`/`Color`/`Font`/`Image`/`GC`, layouts,
@@ -1135,23 +1136,25 @@ Runtime classes:
   with `premain(String)` or `premain(String, Instrumentation)`,
   `ClassFileTransformer` hooks on runtime-defined classes (including hidden
   classes and `ClassLoader.defineClass`/`Unsafe.defineClass`), transformer
-  add/remove, `redefineClasses` and `retransformClasses` for dynamic classes,
-  loaded-class queries, object-size estimates, and appending jar search paths.
-  Already-compiled AOT classes are immutable and report `isModifiableClass`
-  false; hidden classes cannot be redefined; native method prefixes and module
-  graph redefinition are no-ops or unsupported.
+  add/remove, `redefineClasses` and `retransformClasses` for dynamic and
+  AOT-compiled classes (with class metadata/schema validation that preserves
+  fields, methods, modifiers and hierarchy while replacing method bodies and
+  debug metadata), loaded-class queries, object-size estimates, and appending
+  jar search paths. Hidden classes cannot be redefined; native method prefixes
+  and module graph redefinition are no-ops or unsupported.
   Native JVMTI agents load via `-agentpath:path[=opts]` (or build flag
   `-agentpath`) and `-agentlib:name[=opts]` (including `-agentlib:jdwp=...`).
   The JVMTI 1.2 table is ABI-compatible with the JDK header and supports
-  capabilities/callbacks, class-file load hooks on runtime-defined classes,
-  class load/prepare events, breakpoints, method entry/exit events, local
-  variables, line tables, loaded-class queries, raw monitors and dynamic-class
-  redefinition/retransformation. AOT methods carry bytecode/line/local metadata
-  and call breakpoint and method entry/exit hooks when the binary is built with
-  `-agentpath` or `-agentlib` (`-agentlib jdwp=...` for a JDWP server); debug
-  builds also scan runtime `-agentpath`/`-agentlib` arguments. Normal binaries
-  without native agents or JDI leave the debug runtime and metadata unlinked
-  so release layout and performance are unchanged. The
+  capabilities/callbacks, class-file load hooks on runtime-defined and
+  AOT-compiled classes, class load/prepare events, breakpoints, method
+  entry/exit events, local variables, line tables, loaded-class queries, raw
+  monitors and schema-checked redefinition/retransformation of dynamic and AOT
+  classes. AOT methods carry bytecode/line/local metadata and call breakpoint
+  and method entry/exit hooks when the binary is built with `-agentpath` or
+  `-agentlib` (`-agentlib jdwp=...` for a JDWP server); debug builds also scan
+  runtime `-agentpath`/`-agentlib` arguments. Normal binaries without native
+  agents or JDI leave the debug runtime and metadata unlinked so release layout
+  and performance are unchanged. The
   runtime includes a `dt_socket` JDWP server (server/attach, suspend, class
   prepare, breakpoint, method entry/exit, frame locals, object fields and array
   values) and a native `com.sun.jdi` client (`Bootstrap.virtualMachineManager`,
@@ -1451,5 +1454,5 @@ The same protocol backs `jc jcmd`, `jc jmap` (`-histo`, `-heap`), `jc jstack`,
 -dump[:live][,format=b],file=<file>` and `HotSpotDiagnosticMXBean.dumpHeap` use
 the same writer; HPROF files carry UTF8/LOAD_CLASS records, class dumps,
 instances, object and primitive arrays, roots and strings. Java agents are loaded from their JAR manifest
-`Agent-Class` via the runtime class loader; attach-time retransformation of
-AOT-compiled classes remains limited to runtime-defined classes.
+`Agent-Class` via the runtime class loader; attach-time retransformation and
+redefinition support both runtime-defined and schema-compatible AOT classes.

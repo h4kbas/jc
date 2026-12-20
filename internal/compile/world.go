@@ -2026,10 +2026,8 @@ func findIfaceMethodSeen(ci *ClassInfo, name, desc string, seen map[string]bool)
 		return nil
 	}
 	seen[ci.Name] = true
-	if ci.CF != nil {
-		if m, ok := ci.Methods[name+desc]; ok {
-			return m
-		}
+	if m, ok := ci.Methods[name+desc]; ok {
+		return m
 	}
 	for _, in := range ci.Ifaces {
 		if m := findIfaceMethodSeen(in, name, desc, seen); m != nil {

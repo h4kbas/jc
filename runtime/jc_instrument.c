@@ -376,7 +376,9 @@ int32_t jc_instrument_is_modifiable_class(int64_t self, int64_t cls) {
   (void)self;
   if (cls == 0) jc_throw_null();
   jc_class *k = (jc_class *)(intptr_t)cls;
-  return jc_dynamic_is_class(k) && !jc_dynamic_is_hidden(k);
+  if (k->kind == JC_KIND_ARRAY || k->kind == JC_KIND_PRIMITIVE) return 0;
+  if (jc_dynamic_is_hidden(k)) return 0;
+  return jc_dynamic_is_class(k) || jc_aot_class_has_bytes(k);
 }
 
 void jc_instrument_retransform_classes(int64_t self, int64_t classes) {
@@ -387,7 +389,8 @@ void jc_instrument_retransform_classes(int64_t self, int64_t classes) {
     int64_t cls = *(int64_t *)(arr->data + (size_t)i * 8);
     if (cls == 0) jc_throw_null();
     jc_class *k = (jc_class *)(intptr_t)cls;
-    if (!jc_dynamic_is_class(k) || jc_dynamic_is_hidden(k)) {
+    if ((!jc_dynamic_is_class(k) && !jc_aot_class_has_bytes(k)) ||
+        jc_dynamic_is_hidden(k) || k->kind == JC_KIND_ARRAY || k->kind == JC_KIND_PRIMITIVE) {
       char msg[600];
       snprintf(msg, sizeof msg, "cannot retransform %s", k->name ? k->name : "?");
       inst_throw("java/lang/instrument/UnmodifiableClassException", msg);
@@ -406,10 +409,16 @@ void jc_instrument_retransform_classes(int64_t self, int64_t classes) {
     uint8_t *out = jc_instrument_transform_raw(loader, k->name, k, 1, orig, orig_len, &out_len);
     if (out != NULL && out != orig) {
       jc_dynamic_redefine_class_bytes(k, out, out_len);
+#ifdef JC_DEBUG
+      jc_jvmti_mark_class_redefined(k);
+#endif
     } else if (out != NULL && out_len == orig_len) {
       /* Re-apply even when no transformer changed the bytes so a newly
        * retransform-capable transformer chain still sees the class. */
       jc_dynamic_redefine_class_bytes(k, out, out_len);
+#ifdef JC_DEBUG
+      jc_jvmti_mark_class_redefined(k);
+#endif
     }
   }
 }
@@ -425,7 +434,8 @@ void jc_instrument_redefine_classes(int64_t self, int64_t defs) {
     int64_t bytes = *(int64_t *)((char *)(intptr_t)def + 16);
     if (cls == 0 || bytes == 0) jc_throw_null();
     jc_class *k = (jc_class *)(intptr_t)cls;
-    if (!jc_dynamic_is_class(k) || jc_dynamic_is_hidden(k)) {
+    if ((!jc_dynamic_is_class(k) && !jc_aot_class_has_bytes(k)) ||
+        jc_dynamic_is_hidden(k) || k->kind == JC_KIND_ARRAY || k->kind == JC_KIND_PRIMITIVE) {
       char msg[600];
       snprintf(msg, sizeof msg, "cannot redefine %s", k->name ? k->name : "?");
       inst_throw("java/lang/instrument/UnmodifiableClassException", msg);
@@ -436,6 +446,9 @@ void jc_instrument_redefine_classes(int64_t self, int64_t defs) {
     uint8_t *copy = (uint8_t *)GC_MALLOC((size_t)ba->length);
     memcpy(copy, ba->data, (size_t)ba->length);
     jc_dynamic_redefine_class_bytes(k, copy, ba->length);
+#ifdef JC_DEBUG
+    jc_jvmti_mark_class_redefined(k);
+#endif
   }
 }
 

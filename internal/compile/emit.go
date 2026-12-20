@@ -46,6 +46,7 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 	mod.AddType("%jc_record_component = type { ptr, ptr, ptr }")
 	mod.AddType("%jc_switch_label = type { i32, i32, ptr }")
 	debug := w.DebugBuild()
+	mod.AddType("%jc_aot_class_bytes = type { ptr, ptr, i32, i32 }")
 	if debug {
 		mod.AddType("%jc_debug_line = type { i32, i32 }")
 		mod.AddType("%jc_debug_local = type { ptr, ptr, i32, i32, i32, i32 }")
@@ -183,6 +184,7 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 	if debug {
 		debugClassSym, debugClassCount, debugMethodSym, debugMethodCount = w.EmitDebugTables(mod)
 	}
+	aotSym, aotCount := w.EmitAotBytesTable(mod)
 	vtableSym, vtableCount := w.EmitVTableMeta(mod)
 	jniSym, jniCount := "", 0
 	if w.needsJNI {
@@ -205,7 +207,8 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 		proxySym, proxyCount, proxyIfaceSym, proxyIfaceCount, proxyImplSym, proxyImplCount,
 		annoSym, annoCount, annoTypeSym, annoTypeCount, annoRootSym, annoRootCount,
 		modMetaSym, modMetaCount, classModSym, classModCount,
-		debugClassSym, debugClassCount, debugMethodSym, debugMethodCount)
+		debugClassSym, debugClassCount, debugMethodSym, debugMethodCount,
+		aotSym, aotCount)
 	return mod, nil
 }
 
@@ -265,6 +268,8 @@ func declareRuntime(m *llvm.Module, target string) {
 	list := []fn{
 		{"jc_init", "void", nil},
 		{"jc_register_classes", "void", []string{"ptr", "i32"}},
+		{"jc_register_aot_class_bytes", "void", []string{"ptr", "i32"}},
+		{"jc_aot_invoke_redefined", "i64", []string{"ptr", "ptr", "ptr", "ptr", "i32", "ptr"}},
 		{"jc_ensure_class", "void", []string{"ptr"}},
 		{"jc_exit", "void", []string{"i32"}},
 		{"jc_shutdown", "void", nil},
@@ -1949,10 +1954,14 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_watchevent_context", "i64", []string{"i64"}},
 		{"jc_files_newBufferedWriter_cs", "i64", []string{"i64", "i64", "i64"}},
 		{"jc_bb_allocate", "i64", []string{"i32"}},
+		{"jc_bb_allocate_direct", "i64", []string{"i32"}},
 		{"jc_bb_wrap", "i64", []string{"i64"}},
 		{"jc_bb_wrap_range", "i64", []string{"i64", "i32", "i32"}},
 		{"jc_bb_array", "i64", []string{"i64"}},
 		{"jc_bb_arrayOffset", "i32", []string{"i64"}},
+		{"jc_bb_isDirect", "i32", []string{"i64"}},
+		{"jc_buffer_isDirect", "i32", []string{"i64"}},
+		{"jc_bb_hasArray", "i32", []string{"i64"}},
 		{"jc_bb_capacity", "i32", []string{"i64"}},
 		{"jc_bb_position", "i32", []string{"i64"}},
 		{"jc_bb_limit", "i32", []string{"i64"}},
@@ -5871,6 +5880,7 @@ func declareRuntime(m *llvm.Module, target string) {
 	}
 	m.RawDecl("@jc_safepoint_stop = external global i32")
 	m.RawDecl("@jc_has_custom_loaders = external global i32")
+	m.RawDecl("@jc_aot_redef_active = external global i32")
 	declareCompatRuntime(m)
 	declareCryptoRuntime(m)
 	declareSecurityRuntime(m)
@@ -5909,6 +5919,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		"jc_sqlts_", "jc_dpi_", "jc_drivermanager_", "jc_jdbctype_",
 		"jc_rowid_", "jc_clientinfo_", "jc_pseudocolumn_", "jc_eventobject_",
 		"jc_connectionevent_", "jc_statementevent_", "jc_rowsetevent_",
+		"jc_rowset_", "jc_rowsetmeta_", "jc_rowsetwarning_", "jc_xaexc_", "jc_xa_",
 		"jc_jna_", "jc_swt_", "jc_gl_", "jc_ffm_", "jc_img_", "jc_fx_", "jc_p11_",
 	}
 	type jdbcDecl struct {
@@ -6485,7 +6496,7 @@ func (w *World) emitClassInits(m *llvm.Module) {
 	}
 }
 
-func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym string, reflectCount int, vtableSym string, vtableCount int, jniSym string, jniCount int, serialSym string, serialCount int, resSym string, resCount int, proxySym string, proxyCount int, proxyIfaceSym string, proxyIfaceCount int, proxyImplSym string, proxyImplCount int, annoSym string, annoCount int, annoTypeSym string, annoTypeCount int, annoRootSym string, annoRootCount int, modMetaSym string, modMetaCount int, classModSym string, classModCount int, debugClassSym string, debugClassCount int, debugMethodSym string, debugMethodCount int) {
+func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym string, reflectCount int, vtableSym string, vtableCount int, jniSym string, jniCount int, serialSym string, serialCount int, resSym string, resCount int, proxySym string, proxyCount int, proxyIfaceSym string, proxyIfaceCount int, proxyImplSym string, proxyImplCount int, annoSym string, annoCount int, annoTypeSym string, annoTypeCount int, annoRootSym string, annoRootCount int, modMetaSym string, modMetaCount int, classModSym string, classModCount int, debugClassSym string, debugClassCount int, debugMethodSym string, debugMethodCount int, aotSym string, aotCount int) {
 	main := w.MainClassInfo
 	if main == nil || main.CF == nil {
 		return
@@ -6498,6 +6509,10 @@ func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym
 	b := fn.Cur()
 	b.CallVoid("@jc_register_classes", llvm.Arg{Type: "ptr", Val: "@jc_classes"},
 		llvm.Arg{Type: "i32", Val: fmt.Sprint(len(w.Order))})
+	if aotCount > 0 {
+		b.CallVoid("@jc_register_aot_class_bytes", llvm.Arg{Type: "ptr", Val: aotSym},
+			llvm.Arg{Type: "i32", Val: fmt.Sprint(aotCount)})
+	}
 	if reflectCount > 0 {
 		b.CallVoid("@jc_register_reflection", llvm.Arg{Type: "ptr", Val: reflectSym},
 			llvm.Arg{Type: "i32", Val: fmt.Sprint(reflectCount)})

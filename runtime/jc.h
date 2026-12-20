@@ -2072,6 +2072,7 @@ int64_t jc_chm_computeIfPresent(int64_t m, int64_t k, int64_t fn);
 int64_t jc_chm_compute(int64_t m, int64_t k, int64_t fn);
 int64_t jc_chm_merge(int64_t m, int64_t k, int64_t v, int64_t fn);
 int64_t jc_chm_keySet(int64_t m);
+int64_t jc_chm_newKeySet(void);
 int64_t jc_chm_entrySet(int64_t m);
 int64_t jc_chm_values(int64_t m);
 
@@ -3389,6 +3390,7 @@ int64_t jc_files_newBufferedReader_cs(int64_t path, int64_t cs);
 int64_t jc_files_newBufferedWriter(int64_t path, int64_t opts);
 int64_t jc_files_newBufferedWriter_cs(int64_t path, int64_t cs, int64_t opts);
 int64_t jc_bb_allocate(int32_t n);
+int64_t jc_bb_allocate_direct(int32_t n);
 int64_t jc_bb_new_direct(void *address, int64_t capacity);
 void *jc_bb_direct_address(int64_t b);
 int64_t jc_bb_direct_capacity(int64_t b);
@@ -3396,6 +3398,9 @@ int64_t jc_bb_wrap(int64_t arr);
 int64_t jc_bb_wrap_range(int64_t arr, int32_t off, int32_t len);
 int64_t jc_bb_array(int64_t b);
 int32_t jc_bb_arrayOffset(int64_t b);
+int32_t jc_bb_isDirect(int64_t b);
+int32_t jc_buffer_isDirect(int64_t b);
+int32_t jc_bb_hasArray(int64_t b);
 int32_t jc_bb_capacity(int64_t b);
 void *jc_bb_data(int64_t b);
 int32_t jc_bb_position(int64_t b);
@@ -4405,6 +4410,10 @@ int64_t jc_format_date_conv(int64_t millis, int32_t conv);
 
 /* java.io.File */
 void jc_file_init_str(int64_t o, int64_t path);
+void jc_file_init_uri(int64_t o, int64_t uri);
+int32_t jc_file_setReadable(int64_t o, int32_t readable, int32_t ownerOnly);
+int32_t jc_file_setWritable(int64_t o, int32_t writable, int32_t ownerOnly);
+int32_t jc_file_setExecutable(int64_t o, int32_t executable, int32_t ownerOnly);
 void jc_file_init_parent(int64_t o, int64_t parent, int64_t child);
 void jc_file_init_parent_str(int64_t o, int64_t parentPath, int64_t child);
 int64_t jc_file_getName(int64_t o);
@@ -4451,6 +4460,16 @@ void jc_is_init_file(int64_t o, int64_t path);
 void jc_is_init_file_obj(int64_t o, int64_t file);
 void jc_is_init_fd(int64_t o, int64_t fd);
 int64_t jc_is_getFD(int64_t o);
+void jc_digest_in_init(int64_t o, int64_t in, int64_t md);
+int32_t jc_digest_in_read1(int64_t o);
+int32_t jc_digest_in_read_arr(int64_t o, int64_t arr, int32_t off, int32_t len);
+int32_t jc_digest_in_read_into(int64_t o, void *dst, int32_t len);
+int64_t jc_digest_in_skip(int64_t o, int64_t n);
+int32_t jc_digest_in_available(int64_t o);
+void jc_digest_in_close(int64_t o);
+int64_t jc_digest_in_getMessageDigest(int64_t o);
+void jc_digest_in_setMessageDigest(int64_t o, int64_t md);
+void jc_digest_in_on(int64_t o, int32_t on);
 int32_t jc_is_read1(int64_t o);
 int32_t jc_is_read_arr(int64_t o, int64_t arr, int32_t off, int32_t len);
 int32_t jc_is_read_arr_all(int64_t o, int64_t arr);
@@ -5935,6 +5954,7 @@ int64_t jc_long_rotateRight(int64_t v, int32_t d);
 int64_t jc_long_reverse(int64_t v);
 int64_t jc_long_reverseBytes(int64_t v);
 int32_t jc_long_signum(int64_t v);
+int32_t jc_long_hashCode(int64_t v);
 int32_t jc_long_compareUnsigned(int64_t a, int64_t b);
 int64_t jc_long_divideUnsigned(int64_t a, int64_t b);
 int64_t jc_long_remainderUnsigned(int64_t a, int64_t b);
@@ -6184,6 +6204,45 @@ int64_t jc_files_newDirectoryStream_filter(int64_t p, int64_t filter);
 
 
 /* JDBC runtime helpers shared with reflection/runtime dispatch. */
+int32_t jc_rowsetmeta_getColumnCount(int64_t o);
+void jc_rowsetmeta_setColumnCount(int64_t o, int32_t n);
+int64_t jc_rowsetmeta_getColumnName(int64_t o, int32_t col);
+void jc_rowsetmeta_setColumnName(int64_t o, int32_t col, int64_t v);
+int64_t jc_rowsetmeta_getColumnLabel(int64_t o, int32_t col);
+void jc_rowsetmeta_setColumnLabel(int64_t o, int32_t col, int64_t v);
+int64_t jc_rowsetmeta_getColumnTypeName(int64_t o, int32_t col);
+void jc_rowsetmeta_setColumnTypeName(int64_t o, int32_t col, int64_t v);
+int32_t jc_rowsetmeta_getColumnType(int64_t o, int32_t col);
+void jc_rowsetmeta_setColumnType(int64_t o, int32_t col, int32_t v);
+int64_t jc_rowsetmeta_getColumnClassName(int64_t o, int32_t col);
+int32_t jc_rowsetmeta_getColumnDisplaySize(int64_t o, int32_t col);
+void jc_rowsetmeta_setColumnDisplaySize(int64_t o, int32_t col, int32_t v);
+int32_t jc_rowsetmeta_getPrecision(int64_t o, int32_t col);
+void jc_rowsetmeta_setPrecision(int64_t o, int32_t col, int32_t v);
+int32_t jc_rowsetmeta_getScale(int64_t o, int32_t col);
+void jc_rowsetmeta_setScale(int64_t o, int32_t col, int32_t v);
+int32_t jc_rowsetmeta_isNullable(int64_t o, int32_t col);
+void jc_rowsetmeta_setNullable(int64_t o, int32_t col, int32_t v);
+int64_t jc_rowsetmeta_getCatalogName(int64_t o, int32_t col);
+void jc_rowsetmeta_setCatalogName(int64_t o, int32_t col, int64_t v);
+int64_t jc_rowsetmeta_getSchemaName(int64_t o, int32_t col);
+void jc_rowsetmeta_setSchemaName(int64_t o, int32_t col, int64_t v);
+int64_t jc_rowsetmeta_getTableName(int64_t o, int32_t col);
+void jc_rowsetmeta_setTableName(int64_t o, int32_t col, int64_t v);
+int32_t jc_rowsetmeta_isAutoIncrement(int64_t o, int32_t col);
+void jc_rowsetmeta_setAutoIncrement(int64_t o, int32_t col, int32_t v);
+int32_t jc_rowsetmeta_isCaseSensitive(int64_t o, int32_t col);
+void jc_rowsetmeta_setCaseSensitive(int64_t o, int32_t col, int32_t v);
+int32_t jc_rowsetmeta_isCurrency(int64_t o, int32_t col);
+void jc_rowsetmeta_setCurrency(int64_t o, int32_t col, int32_t v);
+int32_t jc_rowsetmeta_isSearchable(int64_t o, int32_t col);
+void jc_rowsetmeta_setSearchable(int64_t o, int32_t col, int32_t v);
+int32_t jc_rowsetmeta_isSigned(int64_t o, int32_t col);
+void jc_rowsetmeta_setSigned(int64_t o, int32_t col, int32_t v);
+int32_t jc_rowsetmeta_isReadOnly(int64_t o, int32_t col);
+int32_t jc_rowsetmeta_isWritable(int64_t o, int32_t col);
+int32_t jc_rowsetmeta_isDefinitelyWritable(int64_t o, int32_t col);
+
 int32_t jc_jdbc_enum_constants(jc_class *k, int64_t *out, int32_t max);
 int64_t jc_sqlexc_iterator(int64_t o);
 int64_t jc_sqldate_toString(int64_t o);
@@ -6394,6 +6453,21 @@ typedef struct jc_debug_class_entry {
 void jc_register_debug_info(const jc_debug_class_entry *classes, int32_t class_count,
                             const jc_debug_method_entry *methods, int32_t method_count);
 const char *jc_debug_source_file(jc_class *k);
+/* Original class-file bytes and AOT redefinition support. */
+typedef struct jc_aot_class_bytes {
+  jc_class *cls;
+  const uint8_t *bytes;
+  int32_t len;
+  int32_t _pad;
+} jc_aot_class_bytes;
+void jc_register_aot_class_bytes(const jc_aot_class_bytes *classes, int32_t count);
+int32_t jc_aot_class_has_bytes(jc_class *k);
+int32_t jc_aot_original_bytes(jc_class *k, const uint8_t **out, int32_t *len);
+int32_t jc_aot_validate_redefine(jc_class *k, const uint8_t *raw, int32_t len,
+                                 char *msg, int32_t msgcap);
+int64_t jc_aot_invoke_redefined(jc_class *cls, const char *name, const char *desc,
+                                const int64_t *args, int32_t argc, int32_t *handled);
+extern int32_t jc_aot_redef_active;
 /* Instrumentation runtime helpers (runtime/jc_instrument.c). */
 int64_t jc_instrument_create(void);
 void jc_instrument_add_transformer(int64_t self, int64_t transformer, int32_t can_retransform);
@@ -6469,6 +6543,7 @@ void jc_jvmti_load_agent(const char *name, const char *options, int32_t is_path)
 void jc_jvmti_vm_init(void);
 void jc_jvmti_vm_death(void);
 void jc_jvmti_on_class_prepare(jc_class *k);
+void jc_jvmti_mark_class_redefined(jc_class *k);
 void jc_jvmti_method_entry(jc_class *k, const char *name, const char *desc,
                            int64_t *locals, int32_t max_locals, int32_t access);
 void jc_jvmti_method_exit(jc_class *k, const char *name, const char *desc, int64_t retval);
@@ -6493,6 +6568,7 @@ void jc_jdwp_vm_death(void);
 const char *jc_dynamic_source_file(jc_class *k);
 int32_t jc_dynamic_is_class_ptr(int64_t p);
 int32_t jc_dynamic_is_class(jc_class *k);
+int32_t jc_aot_is_overlay(jc_class *k);
 jc_class *jc_dynamic_class_for_name(const char *name);
 const jc_reflect_class *jc_dynamic_reflect_meta(jc_class *k);
 void jc_dynamic_before_init(jc_class *k);

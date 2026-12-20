@@ -1633,6 +1633,11 @@ int64_t jc_chm_merge(int64_t m, int64_t k, int64_t v, int64_t fn) {
 }
 
 int64_t jc_chm_keySet(int64_t m) { return jc_map_keySet(m); }
+int64_t jc_chm_newKeySet(void) {
+  jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/util/concurrent/ConcurrentHashMap"));
+  jc_map_init((int64_t)(intptr_t)o);
+  return jc_map_keySet((int64_t)(intptr_t)o);
+}
 int64_t jc_chm_entrySet(int64_t m) { return jc_map_entrySet(m); }
 int64_t jc_chm_values(int64_t m) { return jc_map_values(m); }
 
@@ -3473,6 +3478,19 @@ int32_t jc_bq_remove(int64_t o, int64_t v) {
   }
   pthread_mutex_unlock(&q->mu);
   return found;
+}
+
+int32_t jc_bq_drainTo(int64_t o, int64_t coll, int32_t max) {
+  if (coll == 0) jc_throw_null();
+  if (max <= 0) return 0;
+  int32_t moved = 0;
+  while (moved < max) {
+    int64_t v = jc_bq_poll(o);
+    if (v == 0) break;
+    jc_coll_add(coll, v);
+    moved++;
+  }
+  return moved;
 }
 
 /* ------------------------------------------- LinkedBlockingDeque */

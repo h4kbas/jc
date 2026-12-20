@@ -417,8 +417,8 @@ Implemented as runtime intrinsics today:
 - JDBC SQLite via JNI: `java.sql`/`javax.sql` driver discovery and the
   `DriverManager`/`Connection`/`Statement`/`PreparedStatement`/`ResultSet`
   contracts work with JNI-backed drivers (verified against SQLite in
-  `TestJDBCSQLite`; the `sqlite-jdbc` jar itself is still outside the compiled
-  surface)
+  `TestJDBCSQLite` and against the external `sqlite-jdbc` jar, including
+  bundled native-library extraction and cleanup, in `TestJDBCSQLiteJar`)
 - `java.datatransfer` and `java.awt.dnd`: `DataFlavor`, `Transferable`,
   `StringSelection`, local/system `Clipboard` with `ClipboardOwner`/flavor
   listeners, `FlavorMap`/`SystemFlavorMap`; portable in-process drag-and-drop

@@ -82,6 +82,8 @@ fetch net/java/dev/jna/jna/5.14.0/jna-5.14.0.jar
 fetch com/google/code/gson/gson/2.10.1/gson-2.10.1.jar
 fetch commons-codec/commons-codec/1.16.0/commons-codec-1.16.0.jar
 fetch org/apache/commons/commons-collections4/4.4/commons-collections4-4.4.jar
+fetch org/xerial/sqlite-jdbc/3.45.3.0/sqlite-jdbc-3.45.3.0.jar
+fetch org/slf4j/slf4j-api/2.0.13/slf4j-api-2.0.13.jar
 
 # Real OpenJFX API jars for the JavaFX compatibility e2e test. Only the
 # platform jar's classes are used; jc does not load its native libraries.
