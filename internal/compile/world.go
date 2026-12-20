@@ -1175,6 +1175,9 @@ func (w *World) load(name string) error {
 		ci.Loaded = true
 		if b.Super != "" {
 			ci.Sup = w.mustClass(b.Super)
+			if ci.Sup != nil && ci.Size < ci.Sup.Size {
+				ci.Size = ci.Sup.Size
+			}
 		}
 		for _, in := range builtinIfaces[name] {
 			if ic := w.mustClass(in); ic != nil {
