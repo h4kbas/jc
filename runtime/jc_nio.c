@@ -112,6 +112,34 @@ int64_t jc_bb_allocate(int32_t n) {
   return new_bb((int64_t)(intptr_t)a);
 }
 
+int64_t jc_bb_allocate_direct(int32_t n) {
+  if (n < 0) {
+    jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "capacity < 0");
+    return 0;
+  }
+  void *mem = calloc(1, n > 0 ? (size_t)n : 1);
+  if (mem == NULL) {
+    jc_throw_class(jc_class_for_name("java/lang/OutOfMemoryError"),
+                   "Unable to allocate direct buffer");
+    return 0;
+  }
+  return jc_bb_new_direct(mem, n);
+}
+
+int32_t jc_bb_isDirect(int64_t o) { return bb_of(o)->is_direct; }
+
+int32_t jc_buffer_isDirect(int64_t o) {
+  if (o == 0) jc_throw_null();
+  jc_class *bb = jc_class_for_name("java/nio/ByteBuffer");
+  if (bb != NULL && jc_instanceof(o, bb)) return jc_bb_isDirect(o);
+  return 0;
+}
+
+int32_t jc_bb_hasArray(int64_t o) {
+  jc_bb *b = bb_of(o);
+  return !b->is_direct && !b->readonly;
+}
+
 int64_t jc_bb_wrap(int64_t arr) {
   if (arr == 0) jc_throw_null();
   return new_bb(arr);
@@ -133,12 +161,23 @@ int64_t jc_bb_array(int64_t o) {
                    "direct buffer has no accessible backing array");
     return 0;
   }
+  if (b->readonly) {
+    jc_throw_class(jc_class_for_name("java/nio/ReadOnlyBufferException"),
+                   "read-only buffer");
+    return 0;
+  }
   return b->arr;
 }
 int32_t jc_bb_arrayOffset(int64_t o) {
-  if (bb_of(o)->is_direct) {
+  jc_bb *b = bb_of(o);
+  if (b->is_direct) {
     jc_throw_class(jc_class_for_name("java/lang/UnsupportedOperationException"),
                    "direct buffer has no accessible backing array");
+    return 0;
+  }
+  if (b->readonly) {
+    jc_throw_class(jc_class_for_name("java/nio/ReadOnlyBufferException"),
+                   "read-only buffer");
     return 0;
   }
   return 0;
