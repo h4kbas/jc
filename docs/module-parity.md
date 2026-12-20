@@ -18,7 +18,7 @@ Status legend:
 - **meta** — aggregator, tooling, agent or internal module with no public
   executable API; CI runs the module-presence app through `jc check`.
 
-Coverage: 69 modules — 31 native, 19 partial, 6 missing, 13 meta.
+Coverage: 69 modules — 32 native, 24 partial, 0 missing, 13 meta.
 
 | Module | Status | App | Tests | Notes |
 | --- | --- | --- | --- | --- |
@@ -52,20 +52,20 @@ Coverage: 69 modules — 31 native, 19 partial, 6 missing, 13 meta.
 | `jdk.crypto.ec` | [ ] partial | `testdata/modules/jdk.crypto.ec/Main.java` | TestModuleParity, TestCorpus | SunEC-provider EC keys/signatures through the native crypto runtime. |
 | `jdk.dynalink` | [x] native | `testdata/modules/jdk.dynalink/Main.java` | TestModuleParity | Operation/CallSiteDescriptor, DynamicLinkerFactory/DynamicLinker, GuardedInvocation and relinkable call sites. |
 | `jdk.editpad` | [ ] meta | `testdata/modules/jdk.editpad/Main.java` | TestModuleParity | JDK tooling module with no public API packages. |
-| `jdk.hotspot.agent` | [ ] missing | `testdata/modules/jdk.hotspot.agent/Main.java` | TestModuleParity | Serviceability agent is not implemented natively. |
+| `jdk.hotspot.agent` | [ ] partial | `testdata/modules/jdk.hotspot.agent/Main.java` | TestModuleParity, TestToolingModules | HotSpotAgent attach/detach/startServer lifecycle, Tool lifecycle, PMap/JStack/HeapDumper diagnostics and VM metadata over the native diagnostics runtime. |
 | `jdk.httpserver` | [x] native | `testdata/modules/jdk.httpserver/Main.java` | TestModuleParity, TestCorpus, TestHttpServerTimerGCThreads | Native com.sun.net.httpserver HttpServer/HttpsServer with contexts, filters, authenticators, executor dispatch, streaming exchanges and TLS via HttpsConfigurator/HttpsParameters over runtime/jc_httpserver.c. |
 | `jdk.incubator.vector` | [x] native | `testdata/modules/jdk.incubator.vector/Main.java` | TestModuleParity, TestVectorDifferential | Vector API species, typed vectors, masks, operators and reductions over the six JDK lane types via runtime/jc_vector.c. |
 | `jdk.internal.ed` | [ ] meta | `testdata/modules/jdk.internal.ed/Main.java` | TestModuleParity | Internal editor module with no public API packages. |
-| `jdk.internal.jvmstat` | [ ] missing | `testdata/modules/jdk.internal.jvmstat/Main.java` | TestModuleParity | jvmstat performance counters are not implemented natively. |
-| `jdk.internal.le` | [ ] missing | `testdata/modules/jdk.internal.le/Main.java` | TestModuleParity | Internal jline terminal library is not implemented natively. |
+| `jdk.internal.jvmstat` | [ ] partial | `testdata/modules/jdk.internal.jvmstat/Main.java` | TestModuleParity, TestToolingModules | Local MonitoredHost/MonitoredVm discovery and runtime performance counters (uptime, heap, class loading and system properties), Monitor/Units/Variability, VmIdentifier/HostIdentifier, events and MonitoredVmUtil. |
+| `jdk.internal.le` | [ ] partial | `testdata/modules/jdk.internal.le/Main.java` | TestModuleParity, TestToolingModules | Dumb TerminalBuilder/Terminal streams and capabilities, Size, Attributes flags/control chars, NonBlockingReader, LineReader/History/Buffer/ParsedLine and internal JLine exceptions. |
 | `jdk.internal.opt` | [ ] meta | `testdata/modules/jdk.internal.opt/Main.java` | TestModuleParity | Internal option parser module with no public API packages. |
-| `jdk.internal.vm.ci` | [ ] missing | `testdata/modules/jdk.internal.vm.ci/Main.java` | TestModuleParity | JVM compiler interface is not implemented natively. |
+| `jdk.internal.vm.ci` | [ ] partial | `testdata/modules/jdk.internal.vm.ci/Main.java` | TestModuleParity, TestToolingModules | JVMCI meta/code/runtime/service surface: JavaKind/JavaConstant/PrimitiveConstant conversions, Assumptions, Architecture/TargetDescription/Register/InstalledCode models and disabled-runtime error matching HotSpot when no compiler backend is present. |
 | `jdk.internal.vm.compiler` | [ ] meta | `testdata/modules/jdk.internal.vm.compiler/Main.java` | TestModuleParity | Internal compiler module with no public API packages. |
 | `jdk.internal.vm.compiler.management` | [ ] meta | `testdata/modules/jdk.internal.vm.compiler.management/Main.java` | TestModuleParity | Internal compiler management module with no public API packages. |
 | `jdk.jartool` | [x] native | `testdata/modules/jdk.jartool/Main.java` | TestModuleParity, TestJDKTooling | `JarSigner` builder/signing via host jarsigner, `KeyStore.PrivateKeyEntry`, and `jc jar` CLI replacement. |
 | `jdk.javadoc` | [x] native | `testdata/modules/jdk.javadoc/Main.java` | TestModuleParity, TestCorpus, TestJavaDocTools | In-process DocumentationTool/Doclet execution with DocTrees, doc comments, model elements and standard HTML output. |
 | `jdk.jcmd` | [ ] meta | `testdata/modules/jdk.jcmd/Main.java` | TestModuleParity | JDK diagnostic tools are not part of the native runtime. |
-| `jdk.jconsole` | [ ] missing | `testdata/modules/jdk.jconsole/Main.java` | TestModuleParity | JConsole API is not implemented natively. |
+| `jdk.jconsole` | [ ] partial | `testdata/modules/jdk.jconsole/Main.java` | TestModuleParity, TestToolingModules | JConsoleContext/ConnectionState and JConsolePlugin context/listener/dispose plugin API. |
 | `jdk.jdeps` | [ ] meta | `testdata/modules/jdk.jdeps/Main.java` | TestModuleParity, TestJDKTooling | Tool-only module; `jc javap` and `jc jdeps` replacements cover application/build-tool invocation. |
 | `jdk.jdi` | [x] native | `testdata/modules/jdk.jdi/Main.java` | TestModuleParity | JDI client over JDWP (connectors, events, breakpoints, stack frames and values). |
 | `jdk.jdwp.agent` | [ ] meta | `testdata/modules/jdk.jdwp.agent/Main.java` | TestModuleParity | JDWP agent module with no public API packages; native `dt_socket` JDWP server via `-agentlib:jdwp`. |

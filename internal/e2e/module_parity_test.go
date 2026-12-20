@@ -194,7 +194,16 @@ func TestModuleParityManifest(t *testing.T) {
 }
 
 func moduleParityJavacArgs(e moduleParityEntry, classes, src string) []string {
-	args := []string{"--release", "21", "-d", classes}
+	args := []string{"-d", classes}
+	customModule := false
+	for _, a := range e.JavacArgs {
+		if a == "--add-modules" {
+			customModule = true
+		}
+	}
+	if !customModule {
+		args = append([]string{"--release", "21"}, args...)
+	}
 	args = append(args, e.JavacArgs...)
 	args = append(args, src)
 	return args

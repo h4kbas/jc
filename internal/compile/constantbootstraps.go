@@ -3,6 +3,7 @@ package compile
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 
 	"github.com/h4kbas/jc/internal/classfile"
@@ -683,6 +684,33 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 	}
 	if strings.HasPrefix(kind, "jfr_const_") {
 		return l.callRet("i64", "jc_jfr_const", llvm.Arg{Type: "i32", Val: kind[len("jfr_const_"):]}), nil
+	}
+	if strings.HasPrefix(kind, "tm_enum_") {
+		parts := strings.Split(kind[len("tm_enum_"):], "_")
+		if len(parts) == 2 {
+			gi, _ := strconv.Atoi(parts[0])
+			if gi >= 0 && gi < len(jdkToolEnums) {
+				l.w.mustClass(toolClassForGroup(gi))
+			}
+			return l.callRet("i64", "jc_tools_enum_const", llvm.Arg{Type: "i32", Val: parts[0]},
+				llvm.Arg{Type: "i32", Val: parts[1]}), nil
+		}
+	}
+	if strings.HasPrefix(kind, "tm_str_") {
+		return l.callRet("i64", "jc_tools_const_string", llvm.Arg{Type: "i32", Val: kind[len("tm_str_"):]}), nil
+	}
+	if strings.HasPrefix(kind, "jstat_units_") {
+		l.w.mustClass("sun/jvmstat/monitor/Units")
+		return l.callRet("i64", "jc_jvmstat_units_const", llvm.Arg{Type: "i32", Val: kind[len("jstat_units_"):]}), nil
+	}
+	if strings.HasPrefix(kind, "jstat_var_") {
+		l.w.mustClass("sun/jvmstat/monitor/Variability")
+		return l.callRet("i64", "jc_jvmstat_variability_const", llvm.Arg{Type: "i32", Val: kind[len("jstat_var_"):]}), nil
+	}
+	if strings.HasPrefix(kind, "jvmci_const_") {
+		l.w.mustClass("jdk/vm/ci/meta/JavaConstant")
+		l.w.mustClass("jdk/vm/ci/meta/PrimitiveConstant")
+		return l.callRet("i64", "jc_jvmci_java_const", llvm.Arg{Type: "i32", Val: kind[len("jvmci_const_"):]}), nil
 	}
 	if strings.HasPrefix(kind, "jsh_enum_") {
 		parts := strings.Split(kind[len("jsh_enum_"):], "_")
