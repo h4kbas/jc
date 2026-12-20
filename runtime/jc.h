@@ -6095,6 +6095,13 @@ int64_t jc_mh_invoker(int64_t type);
 
 int64_t jc_mh_type(int64_t mh);
 int64_t jc_mh_new_foreign_downcall(void *fn, const char *desc, int64_t state);
+int64_t jc_mh_new_dynalink(int64_t state, const char *desc);
+int64_t jc_dynalink_handle_invoke(int64_t state, int64_t *args, int32_t nargs);
+int64_t jc_dynalink_named_toString(int64_t o);
+int64_t jc_dynalink_nsop_toString(int64_t o);
+int64_t jc_dynalink_csd_toString(int64_t o);
+int64_t jc_dynalink_staticclass_toString(int64_t o);
+int64_t jc_dynalink_sdm_toString(int64_t o);
 int64_t jc_mh_invoke_raw_desc(int64_t mh, const char *desc,
                               const int64_t *args, int32_t nargs);
 int64_t jc_ffm_downcall_call(int64_t state, const int64_t *args, int32_t nargs);

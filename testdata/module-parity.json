@@ -124,12 +124,12 @@
     },
     {
       "name": "java.scripting",
-      "status": "missing",
+      "status": "native",
       "app": "testdata/modules/java.scripting/Main.java",
       "tests": [
         "TestModuleParity"
       ],
-      "notes": "ScriptEngineManager and script engines are not implemented natively."
+      "notes": "ScriptEngineManager/ScriptEngine provider discovery, script engine surface, contexts, bindings and ScriptException."
     },
     {
       "name": "java.se",
@@ -279,12 +279,12 @@
     },
     {
       "name": "jdk.dynalink",
-      "status": "missing",
+      "status": "native",
       "app": "testdata/modules/jdk.dynalink/Main.java",
       "tests": [
         "TestModuleParity"
       ],
-      "notes": "Dynalink invokedynamic runtime is not implemented natively."
+      "notes": "Operation/CallSiteDescriptor, DynamicLinkerFactory/DynamicLinker, GuardedInvocation and relinkable call sites."
     },
     {
       "name": "jdk.editpad",
@@ -491,12 +491,12 @@
     },
     {
       "name": "jdk.jsobject",
-      "status": "missing",
+      "status": "native",
       "app": "testdata/modules/jdk.jsobject/Main.java",
       "tests": [
         "TestModuleParity"
       ],
-      "notes": "JavaScript JSObject bridge is not implemented natively."
+      "notes": "JSObject bridge dispatch and JSException surface."
     },
     {
       "name": "jdk.jstatd",

@@ -5505,6 +5505,11 @@ int64_t jc_obj_toString(int64_t o) {
 #endif
   if (rk != NULL && rk->name != NULL) {
     const char *rn = rk->name;
+    if (strcmp(rn, "jdk/dynalink/NamedOperation") == 0) return jc_dynalink_named_toString(o);
+    if (strcmp(rn, "jdk/dynalink/NamespaceOperation") == 0) return jc_dynalink_nsop_toString(o);
+    if (strcmp(rn, "jdk/dynalink/CallSiteDescriptor") == 0) return jc_dynalink_csd_toString(o);
+    if (strcmp(rn, "jdk/dynalink/beans/StaticClass") == 0) return jc_dynalink_staticclass_toString(o);
+    if (strcmp(rn, "jdk/dynalink/beans/SimpleDynamicMethod") == 0) return jc_dynalink_sdm_toString(o);
     if (strcmp(rn, "javax/naming/CompositeName") == 0 || strcmp(rn, "javax/naming/CompoundName") == 0 ||
         strcmp(rn, "javax/naming/ldap/LdapName") == 0)
       return jc_jndi_name_toString(o);
