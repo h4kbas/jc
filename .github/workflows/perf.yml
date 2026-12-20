@@ -41,22 +41,10 @@ jobs:
 
       - name: run benchmark corpus and gates
         run: |
-          # Shared runners can suffer transient CPU contention during an entire
-          # workload window. Retry the whole gate a few times; real regressions
-          # fail every attempt.
-          for attempt in 1 2 3; do
-            echo "W10 benchmark attempt $attempt/3"
-            rc=0
-            go run ./cmd/jcbench -jc ./build/jc \
-              -baseline benchmarks/baseline.json \
-              -out build/bench \
-              -trials 5 -max-ratio 2.0 -max-geomean 1.5 || rc=$?
-            if [ "$rc" -eq 0 ]; then
-              exit 0
-            fi
-            echo "W10 benchmark attempt $attempt failed (exit $rc)"
-          done
-          exit 1
+          go run ./cmd/jcbench -jc ./build/jc \
+            -baseline benchmarks/baseline.json \
+            -out build/bench \
+            -trials 5 -max-ratio 2.0 -max-geomean 1.5
 
       - name: upload results
         if: always()
