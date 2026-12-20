@@ -537,7 +537,9 @@ void jc_attach_init(int32_t argc, char **argv, const char *main_name) {
   size_t dn = 0;
   for (const char *p = mn; *p && dn + 1 < sizeof display; p++)
     display[dn++] = *p == '/' ? '.' : *p;
-  for (int32_t i = 1; argv != NULL && i < argc && dn + 2 < sizeof display; i++) {
+  int32_t astart = jc_vm_arg_start();
+  if (astart < 1) astart = 1;
+  for (int32_t i = astart; argv != NULL && i < argc && dn + 2 < sizeof display; i++) {
     if (argv[i] == NULL || argv[i][0] == '-') continue;
     display[dn++] = ' ';
     for (const char *p = argv[i]; *p && dn + 1 < sizeof display; p++)

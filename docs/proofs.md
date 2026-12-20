@@ -3404,3 +3404,31 @@ new allocation; it also runs with explicit `JC_REF_STRATEGY=uncompressed` and
 with `JC_MAX_HEAP=5g` under both `compressed` and `auto` to verify
 >4 GiB configuration parsing, limits and compressed selection without touching
 the host heap.
+
+
+## Crash diagnostics, symbolization, GC logs and diagnostic flags (W11)
+
+Native binaries accept HotSpot-style options before program arguments and via
+`JC_OPTS` / `JAVA_TOOL_OPTIONS`; `jc build` and `jc run` bake them as defaults.
+`-Xmx`/`-Xms` and `-XX:MaxHeapSize`/`InitialHeapSize` feed the same heap
+configuration used by `Runtime` and management beans, and
+`-XX:+/-UseCompressedOops` overrides the reference strategy.
+`RuntimeMXBean.getInputArguments()`, `jc jcmd <pid> VM.flags` and
+`HotSpotDiagnosticMXBean.getVMOption(...)` expose the effective flags.
+
+`-XX:+PrintGC`, `-XX:+PrintGCDetails`, `-XX:+PrintGCTimeStamps` and
+`-Xlog:gc[:file=<path>]` install a Boehm collection-event hook and emit
+`GC(n)` pause lines with heap usage and duration when collections run.
+`-XX:+HeapDumpOnOutOfMemoryError` with `-XX:HeapDumpPath` writes an HPROF dump
+on the first OOM, `-XX:OnOutOfMemoryError` runs a command, and
+`-XX:+CrashOnOutOfMemoryError` aborts.
+
+Uncaught exceptions print their full compiled Java stack trace, causes and
+suppressed exceptions to stderr. Fatal POSIX signals (`SIGSEGV`, `SIGBUS`,
+`SIGILL`, `SIGFPE`, `SIGABRT`) install alternate-stack handlers that write a
+HotSpot-style report to stderr and `-XX:ErrorFile` (default
+`hs_err_pid<pid>.log`). The report includes the crashing thread's Java
+frames (`J Class.method(File.java:line)`) and a native backtrace symbolized
+through `dladdr` with generated `M_Class__method__desc` symbols demangled to
+`Class.method`, then re-raises the signal so the process exits with the
+original failure.

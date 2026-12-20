@@ -205,6 +205,8 @@ type World struct {
 	Agents []AgentConfig
 	// JvmtiAgents holds -agentpath / -agentlib startup agents.
 	JvmtiAgents []JvmtiAgentConfig
+	// VmOptions holds -XX/-Xmx/-Xms/-Xlog runtime flags baked into the binary.
+	VmOptions []string
 }
 
 // DebugBuild reports whether this program needs the debug runtime: native

@@ -1450,3 +1450,22 @@ the same writer; HPROF files carry UTF8/LOAD_CLASS records, class dumps,
 instances, object and primitive arrays, roots and strings. Java agents are loaded from their JAR manifest
 `Agent-Class` via the runtime class loader; attach-time retransformation and
 redefinition support both runtime-defined and schema-compatible AOT classes.
+
+Native binaries also accept HotSpot-style runtime diagnostics flags on the
+command line before program arguments and through `JC_OPTS` /
+`JAVA_TOOL_OPTIONS`; `jc build` and `jc run` bake flags in as defaults.
+`-Xmx`/`-Xms`, `-XX:MaxHeapSize`, `-XX:InitialHeapSize` and
+`-XX:+/-UseCompressedOops` configure the heap and reference strategy and are
+reported by `Runtime`/MXBeans and `RuntimeMXBean.getInputArguments()`.
+`-XX:+PrintGC`, `-XX:+PrintGCDetails`, `-XX:+PrintGCTimeStamps` and
+`-Xlog:gc[:file=<path>]` hook Boehm collection events and log collections to
+stderr and an optional file. `-XX:+HeapDumpOnOutOfMemoryError` with
+`-XX:HeapDumpPath` writes an HPROF dump on the first OOM,
+`-XX:OnOutOfMemoryError=<command>` runs a command, and
+`-XX:+CrashOnOutOfMemoryError` aborts with a crash report. Fatal signals
+(`SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGFPE`, `SIGABRT`) write a HotSpot-style
+report to stderr and `-XX:ErrorFile` (default `hs_err_pid<pid>.log`) with the
+crashing Java frames and a symbolized native backtrace; the process then
+terminates by the original signal. Default
+uncaught exceptions print the full frame stack, causes and suppressed
+exceptions to stderr.

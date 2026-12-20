@@ -137,6 +137,32 @@ corresponding forms. Profile generation requires the host target; `-lto` also
 supports cross targets through zig-compiled runtime bitcode. `-runtime-lib`
 cannot be combined with `-lto` or PGO.
 
+### Runtime diagnostics options
+
+Native binaries accept HotSpot-style diagnostics flags before program
+arguments, or through `JC_OPTS` / `JAVA_TOOL_OPTIONS`; `jc build` and `jc run`
+bake flags into the generated executable as defaults:
+
+```sh
+./build/jc build -Xmx64m -XX:+PrintGC -o app App.java
+./app -XX:+PrintGCDetails -Xlog:gc:file=gc.log
+./app -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/tmp/app.hprof
+JC_OPTS="-XX:ErrorFile=/tmp/app-err.log" ./app
+```
+
+Supported forms include `-Xmx`/`-Xms` and `-XX:MaxHeapSize`/`InitialHeapSize`
+(heap limits are also visible through `Runtime`/management beans and
+`RuntimeMXBean.getInputArguments()`), `-XX:+UseCompressedOops`/`-UseCompressedOops`
+(reference strategy), `-XX:+PrintGC`, `-XX:+PrintGCDetails`,
+`-XX:+PrintGCTimeStamps` and `-Xlog:gc[:file=<path>]` GC event logs,
+`-XX:+HeapDumpOnOutOfMemoryError` with `-XX:HeapDumpPath` (HPROF written on
+first OOM), `-XX:OnOutOfMemoryError=<command>`, `-XX:+CrashOnOutOfMemoryError`,
+and `-XX:ErrorFile=<path>` for fatal-signal crash reports. Fatal signals
+(`SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGFPE`, `SIGABRT`) write a HotSpot-style
+crash report to stderr and `hs_err_pid<pid>.log`, with the crashing Java
+frames and a symbolized native backtrace. Uncaught exceptions print their
+full stack trace, causes and suppressed exceptions to stderr.
+
 ### Runtime tiering for dynamic code
 
 Runtime-defined bytecode (for example classes from `Lookup.defineClass`) is
