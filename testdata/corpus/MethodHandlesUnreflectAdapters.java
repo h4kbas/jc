@@ -108,7 +108,7 @@ public class MethodHandlesUnreflectAdapters {
         + ":" + ic.compareAndSet(arr, 55, 66) + ":" + ic.get(arr));
 
     VarHandle pc = MethodHandles.permuteCoordinates(arrVH,
-        List.of(int.class, int[].class), new int[]{1, 0});
+        Arrays.asList(int.class, int[].class), new int[]{1, 0});
     pc.set(2, arr, 77);
     System.out.println("permuteCoords=" + pc.coordinateTypes() + ":" + pc.get(2, arr)
         + ":" + pc.compareAndSet(2, arr, 77, 88) + ":" + pc.get(2, arr));

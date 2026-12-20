@@ -1768,17 +1768,19 @@ static int64_t mh_invoke_raw(int64_t mh_obj, int64_t *args, int nargs) {
     }
     case MH_OP_VARHANDLE_INVOKER: {
       int64_t vh = args[0];
-      int64_t va[4] = {0, 0, 0, 0};
-      for (int i = 1; i < nargs && i - 1 < 4; i++) va[i - 1] = args[i];
+      int64_t va[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+      for (int i = 1; i < nargs && i - 1 < 8; i++) va[i - 1] = args[i];
       return jc_varhandle_invoke_mode(vh, va[0], va[1], va[2], va[3],
+                                      va[4], va[5], va[6], va[7],
                                       st->aux, st->invoker_desc, st->aux2);
     }
     case MH_OP_INFO:
       return st->callsite;
     case MH_OP_VARHANDLE: {
-      int64_t va[4] = {0, 0, 0, 0};
-      for (int i = 0; i < nargs && i < 4; i++) va[i] = args[i];
+      int64_t va[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+      for (int i = 0; i < nargs && i < 8; i++) va[i] = args[i];
       return jc_varhandle_op(st->target, va[0], va[1], va[2], va[3],
+                             va[4], va[5], va[6], va[7],
                              st->aux, st->array_desc);
     }
     case MH_OP_FOREIGN_DOWN:

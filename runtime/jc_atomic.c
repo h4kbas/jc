@@ -2218,7 +2218,8 @@ static int64_t vh_call_filter(int64_t mh, int64_t *args, int32_t nargs) {
 
 static int64_t vh_invoke_target_raw(jc_varhandle *t, int32_t op, int64_t *targs) {
   char *tdesc = vh_access_mode_desc(t, op);
-  return jc_varhandle_op(t->self, targs[0], targs[1], targs[2], targs[3], op, tdesc);
+  return jc_varhandle_op(t->self, targs[0], targs[1], targs[2], targs[3],
+                         targs[4], targs[5], targs[6], targs[7], op, tdesc);
 }
 
 static int64_t vh_adapter_target_result(jc_varhandle *a, int32_t op,
@@ -2238,7 +2239,7 @@ static int64_t vh_adapter_op(jc_varhandle *a, int32_t op, int32_t coord_count,
   if (t == NULL)
     atomic_throw("java/lang/IllegalStateException", "uninitialized VarHandle adapter");
   int32_t targetN = vh_coord_count(t);
-  int64_t targs[4] = {0, 0, 0, 0};
+  int64_t targs[8] = {0, 0, 0, 0, 0, 0, 0, 0};
   switch (a->adapter_kind) {
     case 1: {
       int32_t addN = a->count;
@@ -2345,18 +2346,19 @@ static int64_t vh_adapter_op(jc_varhandle *a, int32_t op, int32_t coord_count,
 }
 
 int64_t jc_varhandle_op(int64_t o, int64_t a0, int64_t a1, int64_t a2,
-                        int64_t a3, int32_t op, const char *desc) {
+                        int64_t a3, int64_t a4, int64_t a5, int64_t a6,
+                        int64_t a7, int32_t op, const char *desc) {
   jc_varhandle *h = vh_of(o);
   if (desc == NULL) atomic_throw("java/lang/invoke/WrongMethodTypeException", "missing descriptor");
   int32_t type = h->type;
   const char *p = strchr(desc, '(');
   if (p == NULL) atomic_throw("java/lang/invoke/WrongMethodTypeException", "bad descriptor");
   p++;
-  const char *tstart[4];
-  int tlen[4];
-  char ptypes[4];
+  const char *tstart[8];
+  int tlen[8];
+  char ptypes[8];
   int32_t np = 0;
-  while (*p && *p != ')' && np < 4) {
+  while (*p && *p != ')' && np < 8) {
     tstart[np] = p;
     ptypes[np] = vh_next_param(&p);
     tlen[np] = (int)(p - tstart[np]);
@@ -2385,7 +2387,7 @@ int64_t jc_varhandle_op(int64_t o, int64_t a0, int64_t a1, int64_t a2,
   if (np != coord_count + value_count)
     atomic_throw("java/lang/invoke/WrongMethodTypeException", "descriptor mismatch");
 
-  char pbuf[4][512];
+  char pbuf[8][512];
   for (int32_t i = 0; i < np; i++)
     vh_copy_type(pbuf[i], sizeof pbuf[i], tstart[i], tlen[i]);
   char rbuf[512];
@@ -2407,9 +2409,9 @@ int64_t jc_varhandle_op(int64_t o, int64_t a0, int64_t a1, int64_t a2,
       atomic_throw("java/lang/invoke/WrongMethodTypeException", "exact return mismatch");
   }
 
-  int64_t args[4] = {a0, a1, a2, a3};
+  int64_t args[8] = {a0, a1, a2, a3, a4, a5, a6, a7};
   if (h->adapter_kind != 0) {
-    int64_t cargs[4] = {0, 0, 0, 0};
+    int64_t cargs[8] = {0, 0, 0, 0, 0, 0, 0, 0};
     for (int32_t i = 0; i < coord_count; i++) {
       const char *cd = vh_coord_desc(h, i);
       cargs[i] = jc_mh_varhandle_convert_value(pbuf[i], cd != NULL ? cd : "Ljava/lang/Object;", args[i]);
@@ -2671,7 +2673,8 @@ int64_t jc_byteorder_native(void) {
 }
 
 int64_t jc_varhandle_invoke_mode(int64_t o, int64_t a0, int64_t a1, int64_t a2,
-                                 int64_t a3, int32_t op, const char *desc, int32_t exact) {
+                                 int64_t a3, int64_t a4, int64_t a5, int64_t a6,
+                                 int64_t a7, int32_t op, const char *desc, int32_t exact) {
   jc_varhandle *h = vh_of(o);
   if (desc == NULL) atomic_throw("java/lang/invoke/WrongMethodTypeException", "missing descriptor");
   if (exact) {
@@ -2679,5 +2682,5 @@ int64_t jc_varhandle_invoke_mode(int64_t o, int64_t a0, int64_t a1, int64_t a2,
     if (expected == NULL || strcmp(expected, desc) != 0)
       atomic_throw("java/lang/invoke/WrongMethodTypeException", "invoker type mismatch");
   }
-  return jc_varhandle_op(o, a0, a1, a2, a3, op, desc);
+  return jc_varhandle_op(o, a0, a1, a2, a3, a4, a5, a6, a7, op, desc);
 }

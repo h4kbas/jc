@@ -1853,8 +1853,12 @@ int64_t jc_varhandle_new_permute_coordinates(int64_t target, int64_t new_types, 
 int64_t jc_varhandle_new_collect_coordinates(int64_t target, int32_t pos, int64_t filter);
 int64_t jc_varhandle_new_drop_coordinates(int64_t target, int32_t pos, int64_t types);
 int64_t jc_methodhandles_lookup(void);
-int64_t jc_varhandle_op(int64_t o, int64_t a0, int64_t a1, int64_t a2, int64_t a3, int32_t op, const char *desc);
-int64_t jc_varhandle_invoke_mode(int64_t o, int64_t a0, int64_t a1, int64_t a2, int64_t a3, int32_t op, const char *desc, int32_t exact);
+int64_t jc_varhandle_op(int64_t o, int64_t a0, int64_t a1, int64_t a2, int64_t a3,
+                          int64_t a4, int64_t a5, int64_t a6, int64_t a7,
+                          int32_t op, const char *desc);
+int64_t jc_varhandle_invoke_mode(int64_t o, int64_t a0, int64_t a1, int64_t a2, int64_t a3,
+                                 int64_t a4, int64_t a5, int64_t a6, int64_t a7,
+                                 int32_t op, const char *desc, int32_t exact);
 void jc_varhandle_fence(void);
 int32_t jc_varhandle_has_exact(int64_t o);
 int64_t jc_varhandle_with_exact(int64_t o, int32_t exact);
