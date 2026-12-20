@@ -127,10 +127,10 @@ func init() {
 		"javax/sql/RowSet", "java/sql/ResultSet", "java/sql/Wrapper",
 		"java/lang/AutoCloseable", "java/io/Serializable", "java/lang/Cloneable",
 	}
-	cachedIfaces := append(append([]string{
+	cachedIfaces := append([]string{
 		"javax/sql/rowset/CachedRowSet", "javax/sql/rowset/Joinable",
 		"javax/sql/RowSetInternal",
-	}, rowsetBaseIfaces...))
+	}, rowsetBaseIfaces...)
 	webIfaces := append([]string{"javax/sql/rowset/WebRowSet"}, cachedIfaces...)
 	builtinIfaces["com/sun/rowset/CachedRowSetImpl"] = cachedIfaces
 	builtinIfaces["com/sun/rowset/WebRowSetImpl"] = webIfaces

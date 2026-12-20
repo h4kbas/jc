@@ -3,7 +3,7 @@ import java.sql.*;
 import java.util.*;
 import javax.sql.RowSet;
 import javax.sql.rowset.*;
-public class MainRowset {
+public class Main {
     public static void main(String[] args) throws Exception {
         RowSetFactory f = RowSetProvider.newFactory();
         RowSetMetaDataImpl md = new RowSetMetaDataImpl();

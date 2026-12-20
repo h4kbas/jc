@@ -1,5 +1,5 @@
 import javax.transaction.xa.*;
-public class MainXa {
+public class Main {
     static final class TestXid implements Xid {
         final int format;
         final byte[] gtrid;
