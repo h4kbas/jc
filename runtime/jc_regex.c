@@ -2327,6 +2327,8 @@ static int64_t split_impl(JcPattern *p, const uint16_t *text, int len, int32_t l
   for (int i = 0; i < 2 * (p->ngroups + 1); i++) m->caps[i] = -1;
   m->found = 0;
   m->next = 0;
+  m->regionStart = 0;
+  m->regionEnd = len;
   (void)matcherObj;
   int search = 0;
   while (search <= len && find_from_internal(m, search)) {
