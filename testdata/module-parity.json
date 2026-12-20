@@ -338,13 +338,18 @@
     },
     {
       "name": "jdk.incubator.vector",
-      "status": "missing",
+      "status": "native",
       "app": "testdata/modules/jdk.incubator.vector/Main.java",
       "tests": [
-        "TestModuleParity"
+        "TestModuleParity",
+        "TestVectorDifferential"
       ],
-      "notes": "Vector API incubator module is not implemented natively.",
+      "notes": "Vector API species, typed vectors, masks, operators and reductions over the six JDK lane types via runtime/jc_vector.c.",
       "javacArgs": [
+        "--add-modules",
+        "jdk.incubator.vector"
+      ],
+      "javaArgs": [
         "--add-modules",
         "jdk.incubator.vector"
       ]

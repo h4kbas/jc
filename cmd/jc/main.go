@@ -1277,6 +1277,9 @@ func compileJava(o *options, files []string) (string, error) {
 	if o.parameters {
 		args = append(args, "-parameters")
 	}
+	if o.addModules != "" {
+		args = append(args, "--add-modules", o.addModules)
+	}
 	args = append(args, o.javacArgs...)
 	if o.modulePath != "" {
 		args = append(args, "--module-path", o.modulePath)
