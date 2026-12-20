@@ -3,6 +3,7 @@
    processing to the host JDK's javac, while providing the javax.tools,
    javax.annotation.processing and javax.lang.model APIs in-process. */
 #include "jc.h"
+#include "jc_javac_internal.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -101,10 +102,6 @@ static int ci_eq(const char *a, const char *b) {
 
 /* --------------------------------------------------------- dynamic lists */
 
-typedef struct strlist {
-  char **v;
-  int n, cap;
-} strlist;
 
 static void sl_push(strlist *l, char *s) {
   if (l->n == l->cap) {
@@ -119,10 +116,6 @@ static void sl_push(strlist *l, char *s) {
 
 static void sl_push_c(strlist *l, const char *s) { sl_push(l, tool_dup_c(s ? s : "")); }
 
-typedef struct objlist {
-  int64_t *v;
-  int n, cap;
-} objlist;
 
 static void ol_push(objlist *l, int64_t o) {
   if (l->n == l->cap) {
@@ -696,6 +689,15 @@ static int file_exists(const char *path) {
   return path && stat(path, &st) == 0;
 }
 
+static int file_executable(const char *path) {
+  if (!path || !*path) return 0;
+#ifdef _WIN32
+  return file_exists(path) != 0;
+#else
+  return access(path, X_OK) == 0;
+#endif
+}
+
 static const char *find_javac(void) {
   const char *jh = getenv("JAVA_HOME");
   static char cand[4096];
@@ -708,6 +710,43 @@ static const char *find_javac(void) {
     if (file_exists(cand)) return cand;
   }
   return "javac";
+}
+
+int jc_host_javac_available(void) {
+  const char *jh = getenv("JAVA_HOME");
+  char cand[4096];
+  if (jh && *jh) {
+#ifdef _WIN32
+    snprintf(cand, sizeof cand, "%s\\bin\\javac.exe", jh);
+#else
+    snprintf(cand, sizeof cand, "%s/bin/javac", jh);
+#endif
+    if (file_executable(cand)) return 1;
+  }
+  const char *path = getenv("PATH");
+  if (!path || !*path) return 0;
+  const char *p = path;
+  while (*p) {
+#ifdef _WIN32
+    const char *sep = strchr(p, ';');
+#else
+    const char *sep = strchr(p, ':');
+#endif
+    size_t n = sep ? (size_t)(sep - p) : strlen(p);
+    if (n > 0 && n + 16 < sizeof cand) {
+      memcpy(cand, p, n);
+      cand[n] = 0;
+#ifdef _WIN32
+      snprintf(cand + n, sizeof cand - n, "\\javac.exe");
+#else
+      snprintf(cand + n, sizeof cand - n, "/javac");
+#endif
+      if (file_executable(cand)) return 1;
+    }
+    if (!sep) break;
+    p = sep + 1;
+  }
+  return 0;
 }
 
 static int run_command_capture(char **argv, char **outbuf, size_t *outlen,
@@ -2065,18 +2104,6 @@ static void route_custom_outputs(int64_t fm, const char *tmp_out, const char *tm
   }
 }
 
-typedef struct task_state {
-  strlist options;
-  strlist classes;
-  objlist units;
-  int64_t out_writer;
-  int64_t file_manager;
-  int64_t listener;
-  int64_t processors;
-  int64_t locale;
-  strlist modules;
-} task_state;
-
 static task_state *task_of(int64_t o) {
   if (!o) throw_exc("java/lang/NullPointerException", "task");
   return *(task_state **)((char *)(intptr_t)o + 8);
@@ -2245,6 +2272,9 @@ int64_t jc_tool_source_versions(int64_t self) {
 
 int32_t jc_tool_compiler_run(int64_t self, int64_t in, int64_t out_stream, int64_t err_stream, int64_t args_arr) {
   (void)self; (void)in;
+  if (!jc_host_javac_available()) {
+    return jc_native_compile_args_streams(args_arr, out_stream, err_stream);
+  }
   strlist args = {0};
   sl_push_c(&args, (char *)find_javac());
   read_string_array(args_arr, &args);
@@ -2275,8 +2305,14 @@ int64_t jc_tool_compiler_getTask(int64_t self, int64_t writer, int64_t fm, int64
 
 int64_t jc_tool_task_call(int64_t self) {
   task_state *st = task_of(self);
-  compile_result r = compile_task(st);
   jc_class *bool_cls = jc_class_for_name("java/lang/Boolean");
+  if (st->processors != 0 || !jc_host_javac_available()) {
+    int ok = 0;
+    if (jc_native_task_run(st, &ok)) {
+      return jc_box(bool_cls, ok ? 1 : 0);
+    }
+  }
+  compile_result r = compile_task(st);
   return jc_box(bool_cls, r.code == 0 ? 1 : 0);
 }
 
@@ -2296,8 +2332,16 @@ static int64_t empty_list(void) {
   return l;
 }
 
-int64_t jc_tool_task_parse(int64_t self) { (void)self; return empty_list(); }
-int64_t jc_tool_task_analyze(int64_t self) { (void)self; return empty_list(); }
+int64_t jc_tool_task_parse(int64_t self) {
+  task_state *st = task_of(self);
+  if (st && st->units.n > 0) return jc_native_task_parse(st);
+  return empty_list();
+}
+int64_t jc_tool_task_analyze(int64_t self) {
+  task_state *st = task_of(self);
+  if (st && st->units.n > 0) return jc_native_task_analyze(st);
+  return empty_list();
+}
 int64_t jc_tool_task_generate(int64_t self) {
   task_state *st = task_of(self);
   (void)compile_task(st);
@@ -2311,6 +2355,9 @@ void jc_tool_task_addTaskListener(int64_t self, int64_t listener) { (void)self; 
 /* ------------------------------------------------------------ javac Main */
 
 static int compile_args_with_pw(int64_t args_arr, int64_t pw_out, int64_t pw_err) {
+  if (!jc_host_javac_available()) {
+    return jc_native_main_compile(args_arr, pw_out, pw_err);
+  }
   strlist args = {0};
   sl_push_c(&args, (char *)find_javac());
   read_string_array(args_arr, &args);

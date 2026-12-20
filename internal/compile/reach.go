@@ -2287,7 +2287,9 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						if strings.HasPrefix(kind, "stdloc_") || strings.HasPrefix(kind, "jfo_kind_") ||
 							strings.HasPrefix(kind, "diag_kind_") || strings.HasPrefix(kind, "srcver_") ||
 							strings.HasPrefix(kind, "modifier_") || strings.HasPrefix(kind, "nesting_") ||
-							strings.HasPrefix(kind, "elemkind_") || strings.HasPrefix(kind, "typekind_") {
+							strings.HasPrefix(kind, "elemkind_") || strings.HasPrefix(kind, "typekind_") ||
+							strings.HasPrefix(kind, "doctree_kind_") || strings.HasPrefix(kind, "docopt_kind_") ||
+							strings.HasPrefix(kind, "docmode_") || strings.HasPrefix(kind, "docattr_kind_") {
 							w.mustClass(owner)
 						}
 						if strings.HasPrefix(kind, "fxobj_") {

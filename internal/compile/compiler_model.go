@@ -25,7 +25,7 @@ func init() {
 			Fields: map[string]int{"valueLjava/lang/String;": 8}},
 		"jc/TypeMirrorImpl": {Name: "jc/TypeMirrorImpl", Super: "java/lang/Object", Size: 24,
 			Fields: map[string]int{"nameLjava/lang/String;": 8, "kindI": 16}},
-		"jc/ElementImpl": {Name: "jc/ElementImpl", Super: "java/lang/Object", Size: 32,
+		"jc/ElementImpl": {Name: "jc/ElementImpl", Super: "java/lang/Object", Size: 96,
 			Fields: map[string]int{"simpleLjava/lang/String;": 8, "qualifiedLjava/lang/String;": 16, "kindI": 24}},
 		"jc/CompletionImpl": {Name: "jc/CompletionImpl", Super: "java/lang/Object", Size: 24,
 			Fields: map[string]int{"valueLjava/lang/String;": 8, "messageLjava/lang/String;": 16}},

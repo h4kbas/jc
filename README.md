@@ -383,14 +383,27 @@ Implemented as runtime intrinsics today:
   `conf/security/java.security`, policy files), `Class.getResourceAsStream`,
   `ClassLoader.getResourceAsStream`, `java.util.Properties`, and
   `java.util.ServiceLoader` from `META-INF/services`
-- `java.compiler` / `javax.tools`: `ToolProvider.getSystemJavaCompiler`/
+- `java.compiler` / `javax.tools` / `jdk.compiler`: `ToolProvider.getSystemJavaCompiler`/
   `getSystemDocumentationTool`, `JavaCompiler.run`/`getTask` and
   `com.sun.tools.javac.Main.compile`, `StandardJavaFileManager` locations and
   file objects, custom `JavaFileObject`/`JavaFileManager` input/output,
-  `Diagnostic`/`DiagnosticCollector` diagnostics, `SourceVersion`, and
-  annotation-processing `Processor`/`AbstractProcessor` metadata. Actual
-  compilation and annotation processing use the host JDK tools (processing
-  `-processor`/`-processorpath` processors)
+  `Diagnostic`/`DiagnosticCollector` diagnostics, `SourceVersion`,
+  `JavacTask.parse`/`analyze`/`generate` with parsed compilation units and
+  elements, and annotation-processing `Processor`/`AbstractProcessor` metadata.
+  Native `Processor` instances passed through `CompilationTask.setProcessors`
+  execute in-process with `ProcessingEnvironment`/`Filer`/`Messager`/
+  `RoundEnvironment` and generated source/class output; an in-process source
+  compiler fallback handles simple compilation when no host `javac` is on
+  `PATH`. The host JDK javac remains the full-language fallback when installed
+  (including `-processor`/`-processorpath` processors)
+- `jdk.javadoc` / Doclet API: `DocumentationTool.run`/`getTask`,
+  `jdk.javadoc.doclet.Doclet`/`Doclet.Option`/`Reporter`/`DocletEnvironment`,
+  custom Doclet execution with option processing and `Reporter` diagnostics,
+  `com.sun.source.util.DocTrees`/`DocTreePath`/`DocTreeScanner`, parsed
+  `DocCommentTree` and doc trees (`TextTree`, block tags, `@param`/`@return`/
+  `@see`/`@throws`/inline tags), `Elements`/`TypeElement`/`ExecutableElement`/
+  `VariableElement`/`PackageElement` model queries, and standard HTML summary
+  and type output
 - Reflection over the compiled world: `Class.forName`, declared
   method/field/constructor lookup, `Method.invoke`, `Constructor.newInstance`,
   `Field` get/set, `Modifier`, `Proxy`/`InvocationHandler` and runtime
