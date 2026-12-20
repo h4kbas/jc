@@ -420,7 +420,8 @@ void jc_set_pc_line(int32_t pc, int32_t line) {
   }
 }
 
-/* StackTraceElement layout: +8 class, +16 method, +24 file, +32 line. */
+/* StackTraceElement layout: +8 declaringClass, +16 methodName, +24 fileName,
+   +32 lineNumber, +40 classLoaderName, +48 moduleName, +56 moduleVersion. */
 static int64_t ste_new(const char *cls, const char *method, const char *source, int32_t line) {
   jc_class *k = jc_class_for_name("java/lang/StackTraceElement");
   jc_object *o = (jc_object *)jc_alloc(k);
@@ -452,6 +453,9 @@ static int64_t ste_new(const char *cls, const char *method, const char *source, 
   *(int64_t *)((char *)o + 16) = mname;
   *(int64_t *)((char *)o + 24) = fname;
   *(int32_t *)((char *)o + 32) = line;
+  *(int64_t *)((char *)o + 40) = 0;
+  *(int64_t *)((char *)o + 48) = 0;
+  *(int64_t *)((char *)o + 56) = 0;
   return (int64_t)(intptr_t)o;
 }
 
@@ -545,22 +549,103 @@ int64_t jc_throwable_getStackTrace(int64_t o) {
   return copy_trace_array(t->stack_trace);
 }
 
+void jc_ste_init7(int64_t o, int64_t classLoader, int64_t module, int64_t version,
+                  int64_t cls, int64_t method, int64_t file, int32_t line) {
+  if (cls == 0) {
+    jc_throw_class(jc_class_for_name("java/lang/NullPointerException"), "Declaring class is null");
+    return;
+  }
+  if (method == 0) {
+    jc_throw_class(jc_class_for_name("java/lang/NullPointerException"), "Method name is null");
+    return;
+  }
+  *(int64_t *)((char *)(intptr_t)o + 8) = cls;
+  *(int64_t *)((char *)(intptr_t)o + 16) = method;
+  *(int64_t *)((char *)(intptr_t)o + 24) = file;
+  *(int32_t *)((char *)(intptr_t)o + 32) = line;
+  *(int64_t *)((char *)(intptr_t)o + 40) = classLoader;
+  *(int64_t *)((char *)(intptr_t)o + 48) = module;
+  *(int64_t *)((char *)(intptr_t)o + 56) = version;
+}
+
+void jc_ste_init(int64_t o, int64_t cls, int64_t method, int64_t file, int32_t line) {
+  jc_ste_init7(o, 0, 0, 0, cls, method, file, line);
+}
+
 int64_t jc_ste_class(int64_t o) { return *(int64_t *)((char *)(intptr_t)o + 8); }
 int64_t jc_ste_method(int64_t o) { return *(int64_t *)((char *)(intptr_t)o + 16); }
 int64_t jc_ste_file(int64_t o) { return *(int64_t *)((char *)(intptr_t)o + 24); }
 int32_t jc_ste_line(int64_t o) { return *(int32_t *)((char *)(intptr_t)o + 32); }
+int64_t jc_ste_classLoaderName(int64_t o) { return *(int64_t *)((char *)(intptr_t)o + 40); }
+int64_t jc_ste_moduleName(int64_t o) { return *(int64_t *)((char *)(intptr_t)o + 48); }
+int64_t jc_ste_moduleVersion(int64_t o) { return *(int64_t *)((char *)(intptr_t)o + 56); }
+int32_t jc_ste_isNativeMethod(int64_t o) { return jc_ste_line(o) == -2; }
+
+static int32_t ste_str_nonempty(int64_t s) {
+  return s != 0 && ((jc_string *)(intptr_t)s)->length > 0;
+}
 
 int64_t jc_ste_toString(int64_t o) {
   int64_t sb = jc_sb_new();
+  int64_t loader = jc_ste_classLoaderName(o);
+  if (ste_str_nonempty(loader)) {
+    jc_sb_append_str(sb, loader);
+    jc_sb_append_char(sb, '/');
+  }
+  int64_t module = jc_ste_moduleName(o);
+  if (ste_str_nonempty(module)) {
+    jc_sb_append_str(sb, module);
+    int64_t version = jc_ste_moduleVersion(o);
+    if (ste_str_nonempty(version)) {
+      jc_sb_append_char(sb, '@');
+      jc_sb_append_str(sb, version);
+    }
+  }
+  if (jc_sb_length(sb) > 0) jc_sb_append_char(sb, '/');
   jc_sb_append_str(sb, jc_ste_class(o));
-  jc_sb_append_str(sb, jc_string_from_utf8(".", 1));
+  jc_sb_append_char(sb, '.');
   jc_sb_append_str(sb, jc_ste_method(o));
-  jc_sb_append_str(sb, jc_string_from_utf8("(", 1));
-  jc_sb_append_str(sb, jc_ste_file(o));
-  jc_sb_append_str(sb, jc_string_from_utf8(":", 1));
-  jc_sb_append_str(sb, jc_int_to_string(jc_ste_line(o)));
-  jc_sb_append_str(sb, jc_string_from_utf8(")", 1));
+  jc_sb_append_char(sb, '(');
+  int32_t line = jc_ste_line(o);
+  if (line == -2) {
+    jc_sb_append_str(sb, jc_string_from_utf8("Native Method", 13));
+  } else if (jc_ste_file(o) == 0) {
+    jc_sb_append_str(sb, jc_string_from_utf8("Unknown Source", 14));
+  } else {
+    jc_sb_append_str(sb, jc_ste_file(o));
+    if (line >= 0) {
+      jc_sb_append_char(sb, ':');
+      jc_sb_append_int(sb, line);
+    }
+  }
+  jc_sb_append_char(sb, ')');
   return jc_sb_to_string(sb);
+}
+
+int32_t jc_ste_equals(int64_t a, int64_t b) {
+  if (a == b) return 1;
+  if (a == 0 || b == 0) return 0;
+  jc_class *bk = jc_class_of(b);
+  if (bk == NULL || bk->name == NULL || strcmp(bk->name, "java/lang/StackTraceElement") != 0) return 0;
+  return jc_ste_line(a) == jc_ste_line(b) &&
+         jc_str_equals(jc_ste_class(a), jc_ste_class(b)) &&
+         jc_str_equals(jc_ste_classLoaderName(a), jc_ste_classLoaderName(b)) &&
+         jc_str_equals(jc_ste_moduleName(a), jc_ste_moduleName(b)) &&
+         jc_str_equals(jc_ste_moduleVersion(a), jc_ste_moduleVersion(b)) &&
+         jc_str_equals(jc_ste_method(a), jc_ste_method(b)) &&
+         jc_str_equals(jc_ste_file(a), jc_ste_file(b));
+}
+
+static int32_t ste_str_hash(int64_t s) { return s == 0 ? 0 : jc_str_hashCode(s); }
+
+int32_t jc_ste_hashCode(int64_t o) {
+  uint32_t h = 31u * (uint32_t)jc_str_hashCode(jc_ste_class(o)) + (uint32_t)jc_str_hashCode(jc_ste_method(o));
+  h = 31u * h + (uint32_t)ste_str_hash(jc_ste_classLoaderName(o));
+  h = 31u * h + (uint32_t)ste_str_hash(jc_ste_moduleName(o));
+  h = 31u * h + (uint32_t)ste_str_hash(jc_ste_moduleVersion(o));
+  h = 31u * h + (uint32_t)ste_str_hash(jc_ste_file(o));
+  h = 31u * h + (uint32_t)jc_ste_line(o);
+  return (int32_t)h;
 }
 
 void jc_frame_pop(void) {
@@ -5284,6 +5369,7 @@ int32_t jc_obj_hashCode(int64_t o) {
     return jc_jdi_mirror_hashCode(o);
 #endif
   if (obj->klass && obj->klass->name) {
+    if (strcmp(obj->klass->name, "java/lang/StackTraceElement") == 0) return jc_ste_hashCode(o);
     if (strncmp(obj->klass->name, "jc/", 3) == 0 && strstr(obj->klass->name, "TypeImpl") != NULL)
       return jc_type_hashCode(o);
     if (strcmp(obj->klass->name, "java/math/BigInteger") == 0) return jc_bigint_hashCode(o);
@@ -5347,6 +5433,7 @@ int32_t jc_obj_equals(int64_t a, int64_t b) {
     return jc_jdi_mirror_equals(a, b);
 #endif
   if (x->klass && y->klass && x->klass->name && y->klass->name) {
+    if (strcmp(x->klass->name, "java/lang/StackTraceElement") == 0) return jc_ste_equals(a, b);
     if ((strncmp(x->klass->name, "jc/", 3) == 0 && strstr(x->klass->name, "TypeImpl") != NULL) ||
         (strncmp(y->klass->name, "jc/", 3) == 0 && strstr(y->klass->name, "TypeImpl") != NULL)) {
       return jc_type_equals(a, b);
@@ -5591,6 +5678,7 @@ int64_t jc_obj_toString(int64_t o) {
 #endif
   if (rk != NULL && rk->name != NULL) {
     const char *rn = rk->name;
+    if (strcmp(rn, "java/lang/StackTraceElement") == 0) return jc_ste_toString(o);
     if (strcmp(rn, "jdk/dynalink/NamedOperation") == 0) return jc_dynalink_named_toString(o);
     if (strcmp(rn, "jdk/dynalink/NamespaceOperation") == 0) return jc_dynalink_nsop_toString(o);
     if (strcmp(rn, "jdk/dynalink/CallSiteDescriptor") == 0) return jc_dynalink_csd_toString(o);
@@ -6289,6 +6377,7 @@ static int32_t key_equals(int64_t a, int64_t b) {
   if (x->klass == g_string && y->klass == g_string) return jc_str_equals(a, b);
   if (is_boxed(x->klass) && x->klass == y->klass) return jc_box_equals(a, b);
   if (x->klass && y->klass && x->klass->name && y->klass->name) {
+    if (strcmp(x->klass->name, "java/lang/StackTraceElement") == 0) return jc_ste_equals(a, b);
     if ((strncmp(x->klass->name, "jc/", 3) == 0 && strstr(x->klass->name, "TypeImpl") != NULL) ||
         (strncmp(y->klass->name, "jc/", 3) == 0 && strstr(y->klass->name, "TypeImpl") != NULL)) {
       return jc_type_equals(a, b);

@@ -25,6 +25,7 @@ language	testdata/corpus/SwitchPatterns.java	SwitchPatterns
 jvm	testdata/corpus/JmmLitmus.java	JmmLitmus
 jvm	testdata/corpus/ThreadSemantics.java	ThreadSemantics
 jvm	testdata/corpus/StackTraces.java	StackTraces
+jvm	testdata/corpus/StackTraceElementApi.java	StackTraceElementApi
 jvm	testdata/corpus/SuppressedExceptions.java	SuppressedExceptions
 jvm	testdata/corpus/UnsafeBasics.java	UnsafeBasics
 jvm	testdata/corpus/VarHandlesFull.java	VarHandlesFull

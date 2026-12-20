@@ -931,7 +931,7 @@ var builtinDefs = map[string]builtinDef{
 	"java/lang/ExceptionInInitializerError": {Name: "java/lang/ExceptionInInitializerError", Super: "java/lang/LinkageError", Size: 24},
 	"java/lang/NoClassDefFoundError":        {Name: "java/lang/NoClassDefFoundError", Super: "java/lang/LinkageError", Size: 24},
 	"java/lang/RuntimeException":            {Name: "java/lang/RuntimeException", Super: "java/lang/Exception", Size: 24},
-	"java/lang/StackTraceElement":           {Name: "java/lang/StackTraceElement", Super: "java/lang/Object", Size: 40},
+	"java/lang/StackTraceElement":           {Name: "java/lang/StackTraceElement", Super: "java/lang/Object", Size: 64},
 	"int":                                   {Name: "int", Super: "java/lang/Object", Size: 8},
 	"long":                                  {Name: "long", Super: "java/lang/Object", Size: 8},
 	"short":                                 {Name: "short", Super: "java/lang/Object", Size: 8},
@@ -2378,10 +2378,19 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add(thr, "getSuppressed", "()[Ljava/lang/Throwable;", &Intrinsic{Sym: "jc_throwable_getSuppressed", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"[Ljava/lang/Throwable;"}})
 	add(thr, "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_throwable_to_string", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	ste := "java/lang/StackTraceElement"
+	steNpe := []string{"java/lang/NullPointerException"}
+	add(ste, "<init>", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;I)V", &Intrinsic{Sym: "jc_ste_init", Ret: "void", Params: []string{"i64", "i64", "i64", "i64", "i32"}, Instance: true, Requires: steNpe})
+	add(ste, "<init>", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;I)V", &Intrinsic{Sym: "jc_ste_init7", Ret: "void", Params: []string{"i64", "i64", "i64", "i64", "i64", "i64", "i64", "i32"}, Instance: true, Requires: steNpe})
 	add(ste, "getClassName", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_ste_class", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add(ste, "getMethodName", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_ste_method", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add(ste, "getFileName", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_ste_file", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add(ste, "getLineNumber", "()I", &Intrinsic{Sym: "jc_ste_line", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add(ste, "getClassLoaderName", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_ste_classLoaderName", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add(ste, "getModuleName", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_ste_moduleName", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add(ste, "getModuleVersion", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_ste_moduleVersion", Ret: "i64", Params: []string{"i64"}, Instance: true})
+	add(ste, "isNativeMethod", "()Z", &Intrinsic{Sym: "jc_ste_isNativeMethod", Ret: "i32", Params: []string{"i64"}, Instance: true})
+	add(ste, "equals", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_ste_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
+	add(ste, "hashCode", "()I", &Intrinsic{Sym: "jc_ste_hashCode", Ret: "i32", Params: []string{"i64"}, Instance: true})
 	add(ste, "toString", "()Ljava/lang/String;", &Intrinsic{Sym: "jc_ste_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
 
 	// Class
