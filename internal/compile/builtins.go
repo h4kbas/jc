@@ -1933,6 +1933,71 @@ func buildIntrinsics() map[string]*Intrinsic {
 	add("java/util/Collections", "emptyMap", "()Ljava/util/Map;", &Intrinsic{Sym: "jc_collections_empty_map", Ret: "i64", Requires: []string{"java/util/HashMap"}})
 	add("java/util/Collections", "emptySet", "()Ljava/util/Set;", &Intrinsic{Sym: "jc_collections_empty_set", Ret: "i64", Requires: []string{"java/util/HashMap", "java/util/Set"}})
 
+	// Java 9+ immutable collection factories: List.of/Set.of/Map.of,
+	// their varargs array overloads, Map.entry/ofEntries and copyOf forms.
+	listOfReq := []string{"java/util/List", "java/util/Collection", "java/util/ArrayList",
+		"java/util/Collections$UnmodifiableList"}
+	setOfReq := []string{"java/util/Set", "java/util/Collection", "java/util/HashSet",
+		"java/util/Collections$UnmodifiableSet", "java/util/Collections$UnmodifiableCollection"}
+	mapOfReq := []string{"java/util/Map", "java/util/Map$Entry", "java/util/HashMap",
+		"java/util/Collections$UnmodifiableMap", "java/util/Collections$UnmodifiableSet",
+		"java/util/Collections$UnmodifiableCollection"}
+	for n := 0; n <= 10; n++ {
+		desc := "(" + strings.Repeat("Ljava/lang/Object;", n) + ")Ljava/util/List;"
+		params := make([]string, n)
+		for i := range params {
+			params[i] = "i64"
+		}
+		extra := make([]string, 0, 11-n)
+		for i := n; i < 10; i++ {
+			extra = append(extra, "i64 0")
+		}
+		extra = append(extra, fmt.Sprintf("i32 %d", n))
+		add("java/util/List", "of", desc, &Intrinsic{Sym: "jc_list_of", Ret: "i64", Params: params, Extra: extra, Requires: listOfReq})
+	}
+	add("java/util/List", "of", "([Ljava/lang/Object;)Ljava/util/List;",
+		&Intrinsic{Sym: "jc_list_of_array", Ret: "i64", Params: []string{"i64"}, Requires: listOfReq})
+	add("java/util/List", "copyOf", "(Ljava/util/Collection;)Ljava/util/List;",
+		&Intrinsic{Sym: "jc_list_copy_of", Ret: "i64", Params: []string{"i64"}, Requires: listOfReq})
+	for n := 0; n <= 10; n++ {
+		desc := "(" + strings.Repeat("Ljava/lang/Object;", n) + ")Ljava/util/Set;"
+		params := make([]string, n)
+		for i := range params {
+			params[i] = "i64"
+		}
+		extra := make([]string, 0, 11-n)
+		for i := n; i < 10; i++ {
+			extra = append(extra, "i64 0")
+		}
+		extra = append(extra, fmt.Sprintf("i32 %d", n))
+		add("java/util/Set", "of", desc, &Intrinsic{Sym: "jc_set_of", Ret: "i64", Params: params, Extra: extra, Requires: setOfReq})
+	}
+	add("java/util/Set", "of", "([Ljava/lang/Object;)Ljava/util/Set;",
+		&Intrinsic{Sym: "jc_set_of_array", Ret: "i64", Params: []string{"i64"}, Requires: setOfReq})
+	add("java/util/Set", "copyOf", "(Ljava/util/Collection;)Ljava/util/Set;",
+		&Intrinsic{Sym: "jc_set_copy_of", Ret: "i64", Params: []string{"i64"}, Requires: setOfReq})
+	for pairs := 0; pairs <= 10; pairs++ {
+		desc := "(" + strings.Repeat("Ljava/lang/Object;", pairs*2) + ")Ljava/util/Map;"
+		params := make([]string, pairs*2)
+		for i := range params {
+			params[i] = "i64"
+		}
+		extra := make([]string, 0, 21-pairs*2)
+		for i := pairs * 2; i < 20; i++ {
+			extra = append(extra, "i64 0")
+		}
+		extra = append(extra, fmt.Sprintf("i32 %d", pairs))
+		add("java/util/Map", "of", desc, &Intrinsic{Sym: "jc_map_of", Ret: "i64", Params: params, Extra: extra, Requires: mapOfReq})
+	}
+	add("java/util/Map", "of", "([Ljava/lang/Object;)Ljava/util/Map;",
+		&Intrinsic{Sym: "jc_map_of_array", Ret: "i64", Params: []string{"i64"}, Requires: mapOfReq})
+	add("java/util/Map", "ofEntries", "([Ljava/util/Map$Entry;)Ljava/util/Map;",
+		&Intrinsic{Sym: "jc_map_of_entries", Ret: "i64", Params: []string{"i64"}, Requires: mapOfReq})
+	add("java/util/Map", "entry", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/util/Map$Entry;",
+		&Intrinsic{Sym: "jc_map_entry_fixed", Ret: "i64", Params: []string{"i64", "i64"}, Requires: mapOfReq})
+	add("java/util/Map", "copyOf", "(Ljava/util/Map;)Ljava/util/Map;",
+		&Intrinsic{Sym: "jc_map_copy_of", Ret: "i64", Params: []string{"i64"}, Requires: mapOfReq})
+
 	optReq := []string{"java/util/NoSuchElementException", "java/util/function/Consumer", "java/util/function/Supplier"}
 	add("java/util/Optional", "empty", "()Ljava/util/Optional;", &Intrinsic{Sym: "jc_optional_empty", Ret: "i64", Requires: optReq})
 	add("java/util/Optional", "of", "(Ljava/lang/Object;)Ljava/util/Optional;", &Intrinsic{Sym: "jc_optional_of", Ret: "i64", Params: []string{"i64"}, Requires: optReq})
