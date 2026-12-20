@@ -26,7 +26,7 @@ public class TreeMapCopy {
     reverse.put("c", 3);
     TreeMap<String, Integer> fromSortedMapArg = new TreeMap<String, Integer>(reverse);
     System.out.println("map-from-reverse=" + fromSortedMapArg
-        + " cmp=" + fromSortedMapArg.comparator());
+        + " sameCmp=" + (fromSortedMapArg.comparator() == reverse.comparator()));
 
     TreeMap<String, Integer> sortedCopy =
         new TreeMap<String, Integer>((SortedMap<String, Integer>) reverse);

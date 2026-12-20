@@ -1019,6 +1019,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_tree_init_cmp", "void", []string{"i64", "i64"}},
 		{"jc_tree_init_map", "void", []string{"i64", "i64"}},
 		{"jc_tree_init_sorted", "void", []string{"i64", "i64"}},
+		{"jc_tree_comparator", "i64", []string{"i64"}},
 		{"jc_tree_put", "i64", []string{"i64", "i64", "i64"}},
 		{"jc_tree_get", "i64", []string{"i64", "i64"}},
 		{"jc_tree_contains", "i32", []string{"i64", "i64"}},
@@ -3649,6 +3650,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_comparator_nulls_last", "i64", []string{"i64"}},
 
 		{"jc_comparator_reverse", "i64", nil},
+		{"jc_collections_reverse_order_cmp", "i64", []string{"i64"}},
 		{"jc_stream_source", "i64", []string{"i64"}},
 		{"jc_stream_source_parallel", "i64", []string{"i64"}},
 		{"jc_stream_parallel", "i64", []string{"i64"}},
