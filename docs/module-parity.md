@@ -18,7 +18,7 @@ Status legend:
 - **meta** — aggregator, tooling, agent or internal module with no public
   executable API; CI runs the module-presence app through `jc check`.
 
-Coverage: 69 modules — 30 native, 19 partial, 7 missing, 13 meta.
+Coverage: 69 modules — 31 native, 19 partial, 6 missing, 13 meta.
 
 | Module | Status | App | Tests | Notes |
 | --- | --- | --- | --- | --- |
@@ -54,7 +54,7 @@ Coverage: 69 modules — 30 native, 19 partial, 7 missing, 13 meta.
 | `jdk.editpad` | [ ] meta | `testdata/modules/jdk.editpad/Main.java` | TestModuleParity | JDK tooling module with no public API packages. |
 | `jdk.hotspot.agent` | [ ] missing | `testdata/modules/jdk.hotspot.agent/Main.java` | TestModuleParity | Serviceability agent is not implemented natively. |
 | `jdk.httpserver` | [x] native | `testdata/modules/jdk.httpserver/Main.java` | TestModuleParity, TestCorpus, TestHttpServerTimerGCThreads | Native com.sun.net.httpserver HttpServer/HttpsServer with contexts, filters, authenticators, executor dispatch, streaming exchanges and TLS via HttpsConfigurator/HttpsParameters over runtime/jc_httpserver.c. |
-| `jdk.incubator.vector` | [ ] missing | `testdata/modules/jdk.incubator.vector/Main.java` | TestModuleParity | Vector API incubator module is not implemented natively. |
+| `jdk.incubator.vector` | [x] native | `testdata/modules/jdk.incubator.vector/Main.java` | TestModuleParity, TestVectorDifferential | Vector API species, typed vectors, masks, operators and reductions over the six JDK lane types via runtime/jc_vector.c. |
 | `jdk.internal.ed` | [ ] meta | `testdata/modules/jdk.internal.ed/Main.java` | TestModuleParity | Internal editor module with no public API packages. |
 | `jdk.internal.jvmstat` | [ ] missing | `testdata/modules/jdk.internal.jvmstat/Main.java` | TestModuleParity | jvmstat performance counters are not implemented natively. |
 | `jdk.internal.le` | [ ] missing | `testdata/modules/jdk.internal.le/Main.java` | TestModuleParity | Internal jline terminal library is not implemented natively. |

@@ -335,6 +335,25 @@ func (w *World) planConstantBootstrap(cf *classfile.Class, idx uint16) (*constan
 // emitStaticIntrinsic emits an intrinsic-backed static field read and returns
 // its stack value.
 func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
+	if strings.HasPrefix(kind, "vec_species_") {
+		l.w.loadVectorRuntime()
+		rest := strings.TrimPrefix(kind, "vec_species_")
+		parts := strings.SplitN(rest, "_", 2)
+		if len(parts) == 2 {
+			return l.callRet("i64", "jc_vector_species_const", llvm.Arg{Type: "i32", Val: parts[0]},
+				llvm.Arg{Type: "i32", Val: parts[1]}), nil
+		}
+	}
+	if strings.HasPrefix(kind, "vec_shape_") {
+		l.w.loadVectorRuntime()
+		return l.callRet("i64", "jc_vector_shape_const", llvm.Arg{Type: "i32", Val: strings.TrimPrefix(kind, "vec_shape_")}), nil
+	}
+	if strings.HasPrefix(kind, "vec_op_") {
+		l.w.loadVectorRuntime()
+		name := strings.TrimPrefix(kind, "vec_op_")
+		id := l.w.RawID(name)
+		return l.callRet("i64", "jc_vector_op_const", llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", id)}), nil
+	}
 	if strings.HasPrefix(kind, "ffm_layout_") {
 		return l.callRet("i64", "jc_ffm_layout_const", llvm.Arg{Type: "i32", Val: kind[11:]}), nil
 	}

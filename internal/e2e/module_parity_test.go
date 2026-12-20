@@ -243,10 +243,9 @@ func TestModuleParity(t *testing.T) {
 				t.Fatalf("java failed (exit %d): %s", want.code, want.err)
 			}
 			bin := filepath.Join(tmp, "main")
-			buildArgs := []string{"build", "-cp", classes, "-o", bin, mainClassFile}
+			buildArgs := []string{"build", "-cp", classes, "-o", bin}
 			buildArgs = append(buildArgs, e.JavaArgs...)
-			// Java args like --add-modules are not jc build flags; none of the
-			// current native apps use them.
+			buildArgs = append(buildArgs, mainClassFile)
 			built := run(t, tmp, jc, buildArgs...)
 			if built.code != 0 {
 				t.Fatalf("jc build failed (exit %d)\nstdout:\n%s\nstderr:\n%s",

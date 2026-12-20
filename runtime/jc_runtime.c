@@ -231,6 +231,11 @@ int64_t jc_bigdec_to_string_of(int64_t o);
 int64_t jc_parsepos_toString(int64_t o);
 int64_t jc_fieldpos_toString(int64_t o);
 int64_t jc_attr_toString(int64_t o);
+int64_t jc_vector_to_string(int64_t o);
+int64_t jc_mask_to_string(int64_t o);
+int64_t jc_vector_species_to_string(int64_t o);
+int64_t jc_vector_op_to_string(int64_t o);
+int64_t jc_vector_shape_to_string(int64_t o);
 int32_t jc_parsepos_equals(int64_t a, int64_t b);
 int32_t jc_fieldpos_equals(int64_t a, int64_t b);
 int32_t jc_attr_equals(int64_t a, int64_t b);
@@ -5899,6 +5904,14 @@ int64_t jc_obj_toString(int64_t o) {
     if (strcmp(rn, "jdk/dynalink/CallSiteDescriptor") == 0) return jc_dynalink_csd_toString(o);
     if (strcmp(rn, "jdk/dynalink/beans/StaticClass") == 0) return jc_dynalink_staticclass_toString(o);
     if (strcmp(rn, "jdk/dynalink/beans/SimpleDynamicMethod") == 0) return jc_dynalink_sdm_toString(o);
+    if (strncmp(rn, "jdk/incubator/vector/", 21) == 0) {
+      const char *base = rn + 21;
+      if (strstr(base, "Mask") != NULL) return jc_mask_to_string(o);
+      if (strcmp(base, "AbstractSpecies") == 0) return jc_vector_species_to_string(o);
+      if (strcmp(base, "VectorOperators$OperatorImpl") == 0) return jc_vector_op_to_string(o);
+      if (strcmp(base, "VectorShape") == 0) return jc_vector_shape_to_string(o);
+      if (strstr(base, "Vector") != NULL) return jc_vector_to_string(o);
+    }
     if (strcmp(rn, "javax/naming/CompositeName") == 0 || strcmp(rn, "javax/naming/CompoundName") == 0 ||
         strcmp(rn, "javax/naming/ldap/LdapName") == 0)
       return jc_jndi_name_toString(o);
