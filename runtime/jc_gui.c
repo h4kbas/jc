@@ -1171,6 +1171,18 @@ static void cocoa_provider_release(void *info, const void *data, size_t size) {
 static void cocoa_present_direct(int id, uint32_t *pixels, int w, int h) {
   if (id <= 0 || id > JC_GUI_MAX_WINDOWS || !g_cwins[id].used) { free(pixels); return; }
   if (!g_cocoa_ok || !pixels || w <= 0 || h <= 0) { free(pixels); return; }
+  /* Keep the latest window framebuffer for screen readback.  macOS may deny
+   * CGDisplayCreateImage in headless/CI sessions; Robot capture then composites
+   * the process's own visible windows from these buffers. */
+  jc_cwin *cw = &g_cwins[id];
+  uint32_t *snap = (uint32_t *)malloc((size_t)w * (size_t)h * sizeof(uint32_t));
+  if (snap) {
+    memcpy(snap, pixels, (size_t)w * (size_t)h * sizeof(uint32_t));
+    free(cw->pixels);
+    cw->pixels = snap;
+    cw->pixw = w;
+    cw->pixh = h;
+  }
   typedef void *(*provider_fn)(void *, const void *, size_t, void (*)(void *, const void *, size_t));
   typedef void *(*image_fn)(size_t, size_t, size_t, size_t, size_t, void *, uint32_t, void *, const void *, int, int);
   typedef void *(*cs_create_fn)(void);
@@ -1192,7 +1204,6 @@ static void cocoa_present_direct(int id, uint32_t *pixels, int w, int h) {
   cfrel(provider);
   cfrel(cs);
   if (!image) return;
-  jc_cwin *cw = &g_cwins[id];
   if (cw->view) {
     jc_id layer = coc_msg0_id(cw->view, "layer");
     if (layer) {
@@ -1212,6 +1223,10 @@ static void cocoa_destroy_direct(int id) {
     coc_msg1_id(g_cwins[id].window, "orderOut:", NULL);
     coc_msg0_void(g_cwins[id].window, "close");
   }
+  free(g_cwins[id].pixels);
+  g_cwins[id].pixels = NULL;
+  g_cwins[id].pixw = 0;
+  g_cwins[id].pixh = 0;
   g_cwins[id].used = 0;
 }
 
@@ -1390,21 +1405,45 @@ static int cocoa_capture(uint32_t *argb, int w, int h) {
   draw_image_fn drawf = (draw_image_fn)cocoa_sym(g_cg, "CGContextDrawImage");
   ctx_release_fn relctx = (ctx_release_fn)cocoa_sym(g_cg, "CGContextRelease");
   cf_release_fn cfrel = (cf_release_fn)cocoa_sym(g_cf, "CFRelease");
-  if (!dimg || !maind || !csf || !bmpf || !drawf || !relctx) return 0;
-  void *img = dimg(maind());
-  if (!img) return 0;
-  void *cs = csf();
-  if (!cs) { if (cfrel) cfrel(img); return 0; }
   memset(argb, 0, (size_t)w * (size_t)h * 4);
-  void *ctx = bmpf(argb, (size_t)w, (size_t)h, 8, (size_t)w * 4, cs, 8194u);
-  if (ctx) {
-    jc_cgrect r = {{0, 0}, {(double)w, (double)h}};
-    drawf(ctx, img, r);
-    relctx(ctx);
+  int captured = 0;
+  if (dimg && maind && csf && bmpf && drawf && relctx) {
+    void *img = dimg(maind());
+    if (img) {
+      void *cs = csf();
+      if (cs) {
+        void *ctx = bmpf(argb, (size_t)w, (size_t)h, 8, (size_t)w * 4, cs, 8194u);
+        if (ctx) {
+          jc_cgrect r = {{0, 0}, {(double)w, (double)h}};
+          drawf(ctx, img, r);
+          relctx(ctx);
+          captured = 1;
+        }
+        if (cfrel) cfrel(cs);
+      }
+      if (cfrel) cfrel(img);
+    }
   }
-  if (cfrel) { cfrel(img); cfrel(cs); }
+  /* Composite this process's visible native windows.  This both makes capture
+   * deterministic when display capture is denied and keeps the presented
+   * framebuffer visible over a blank/desktop-only capture. */
+  for (int id = 1; id <= JC_GUI_MAX_WINDOWS; id++) {
+    jc_cwin *cw = &g_cwins[id];
+    if (!cw->used || !cw->visible || !cw->pixels || cw->pixw <= 0 || cw->pixh <= 0) continue;
+    for (int y = 0; y < cw->pixh; y++) {
+      int sy = cw->y + y;
+      if (sy < 0 || sy >= h) continue;
+      for (int x = 0; x < cw->pixw; x++) {
+        int sx = cw->x + x;
+        if (sx < 0 || sx >= w) continue;
+        uint32_t p = cw->pixels[(size_t)y * (size_t)cw->pixw + (size_t)x];
+        argb[(size_t)sy * (size_t)w + (size_t)sx] = 0xff000000u | (p & 0x00ffffffu);
+      }
+    }
+    captured = 1;
+  }
   for (size_t i = 0; i < (size_t)w * (size_t)h; i++) argb[i] |= 0xff000000u;
-  return 1;
+  return captured;
 }
 
 static void cocoa_pump(int timeout_ms) {
