@@ -4071,6 +4071,7 @@ static int64_t w_entry_getKey(int64_t o) { return entry_of(o)->key; }
 static int64_t w_entry_getValue(int64_t o) { return entry_of(o)->value; }
 static int64_t w_entry_setValue(int64_t o, int64_t v) {
   JcEntry *e = entry_of(o);
+  if (e->map == -1) unmod_throw();
   int64_t old = e->value;
   if (e->map != 0) {
     jc_class *mk = jc_class_of(e->map);
@@ -8806,6 +8807,157 @@ int64_t jc_collections_synchronized_sorted_map(int64_t m) {
 }
 int64_t jc_collections_synchronized_navigable_map(int64_t m) {
   return wrapper_new("java/util/Collections$SynchronizedNavigableMap", m);
+}
+
+/* ------------------------- Java 9+ immutable collection factories */
+
+static int64_t immutable_new_list(void) {
+  jc_object *o = (jc_object *)jc_alloc(g_list_class);
+  jc_list_init((int64_t)(intptr_t)o);
+  return (int64_t)(intptr_t)o;
+}
+
+static int64_t immutable_new_set(void) {
+  jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/util/HashSet"));
+  jc_hashset_init((int64_t)(intptr_t)o);
+  return (int64_t)(intptr_t)o;
+}
+
+static int64_t immutable_new_map(void) {
+  jc_object *o = (jc_object *)jc_alloc(jc_class_for_name("java/util/HashMap"));
+  jc_map_init((int64_t)(intptr_t)o);
+  return (int64_t)(intptr_t)o;
+}
+
+static void immutable_require_nonnull(int64_t v) {
+  if (v == 0) jc_throw_class(jc_class_for_name("java/lang/NullPointerException"), "null element");
+}
+
+static int64_t immutable_list_from_values(const int64_t *vals, int32_t n) {
+  int64_t l = immutable_new_list();
+  for (int32_t i = 0; i < n; i++) {
+    immutable_require_nonnull(vals[i]);
+    jc_list_add(l, vals[i]);
+  }
+  return jc_collections_unmodifiable_list(l);
+}
+
+static int64_t immutable_set_from_values(const int64_t *vals, int32_t n, int32_t reject_dup) {
+  int64_t s = immutable_new_set();
+  for (int32_t i = 0; i < n; i++) {
+    immutable_require_nonnull(vals[i]);
+    if (reject_dup && jc_set_contains(s, vals[i])) {
+      jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "duplicate element");
+    }
+    jc_set_add(s, vals[i]);
+  }
+  return jc_collections_unmodifiable_set(s);
+}
+
+static int64_t immutable_map_from_pairs(const int64_t *pairs, int32_t npairs, int32_t reject_dup) {
+  int64_t m = immutable_new_map();
+  for (int32_t i = 0; i < npairs; i++) {
+    int64_t k = pairs[i * 2], v = pairs[i * 2 + 1];
+    immutable_require_nonnull(k);
+    immutable_require_nonnull(v);
+    if (reject_dup && jc_map_contains(m, k)) {
+      jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "duplicate key");
+    }
+    jc_map_put(m, k, v);
+  }
+  return jc_collections_unmodifiable_map(m);
+}
+
+int64_t jc_list_of(int64_t a0, int64_t a1, int64_t a2, int64_t a3, int64_t a4,
+                   int64_t a5, int64_t a6, int64_t a7, int64_t a8, int64_t a9, int32_t n) {
+  int64_t vals[10] = {a0, a1, a2, a3, a4, a5, a6, a7, a8, a9};
+  if (n < 0) n = 0;
+  if (n > 10) n = 10;
+  return immutable_list_from_values(vals, n);
+}
+
+int64_t jc_list_of_array(int64_t arr) {
+  if (arr == 0) jc_throw_null();
+  jc_array *a = (jc_array *)(intptr_t)arr;
+  int64_t *elems = (int64_t *)a->data;
+  return immutable_list_from_values(elems, a->length);
+}
+
+int64_t jc_list_copy_of(int64_t coll) {
+  if (coll == 0) jc_throw_null();
+  jc_list *src = (jc_list *)(intptr_t)coll_to_list(coll);
+  return immutable_list_from_values(src->elems, src->size);
+}
+
+int64_t jc_set_of(int64_t a0, int64_t a1, int64_t a2, int64_t a3, int64_t a4,
+                  int64_t a5, int64_t a6, int64_t a7, int64_t a8, int64_t a9, int32_t n) {
+  int64_t vals[10] = {a0, a1, a2, a3, a4, a5, a6, a7, a8, a9};
+  if (n < 0) n = 0;
+  if (n > 10) n = 10;
+  return immutable_set_from_values(vals, n, 1);
+}
+
+int64_t jc_set_of_array(int64_t arr) {
+  if (arr == 0) jc_throw_null();
+  jc_array *a = (jc_array *)(intptr_t)arr;
+  int64_t *elems = (int64_t *)a->data;
+  return immutable_set_from_values(elems, a->length, 1);
+}
+
+int64_t jc_set_copy_of(int64_t coll) {
+  if (coll == 0) jc_throw_null();
+  jc_list *src = (jc_list *)(intptr_t)coll_to_list(coll);
+  return immutable_set_from_values(src->elems, src->size, 0);
+}
+
+int64_t jc_map_of(int64_t k0, int64_t v0, int64_t k1, int64_t v1, int64_t k2, int64_t v2,
+                  int64_t k3, int64_t v3, int64_t k4, int64_t v4, int64_t k5, int64_t v5,
+                  int64_t k6, int64_t v6, int64_t k7, int64_t v7, int64_t k8, int64_t v8,
+                  int64_t k9, int64_t v9, int32_t npairs) {
+  int64_t pairs[20] = {k0, v0, k1, v1, k2, v2, k3, v3, k4, v4,
+                       k5, v5, k6, v6, k7, v7, k8, v8, k9, v9};
+  if (npairs < 0) npairs = 0;
+  if (npairs > 10) npairs = 10;
+  return immutable_map_from_pairs(pairs, npairs, 1);
+}
+
+int64_t jc_map_of_entries(int64_t arr) {
+  if (arr == 0) jc_throw_null();
+  jc_array *a = (jc_array *)(intptr_t)arr;
+  int64_t *elems = (int64_t *)a->data;
+  int64_t m = immutable_new_map();
+  for (int32_t i = 0; i < a->length; i++) {
+    if (elems[i] == 0) jc_throw_null();
+    JcEntry *e = entry_of(elems[i]);
+    immutable_require_nonnull(e->key);
+    immutable_require_nonnull(e->value);
+    if (jc_map_contains(m, e->key)) {
+      jc_throw_class(jc_class_for_name("java/lang/IllegalArgumentException"), "duplicate key");
+    }
+    jc_map_put(m, e->key, e->value);
+  }
+  return jc_collections_unmodifiable_map(m);
+}
+
+int64_t jc_map_entry_fixed(int64_t k, int64_t v) {
+  immutable_require_nonnull(k);
+  immutable_require_nonnull(v);
+  return jc_map_entry_new(-1, k, v);
+}
+
+int64_t jc_map_copy_of(int64_t src) {
+  if (src == 0) jc_throw_null();
+  int64_t keys = jc_map_keySet(src);
+  int64_t it = jc_set_iterator(keys);
+  int64_t m = immutable_new_map();
+  while (jc_iter_hasNext(it)) {
+    int64_t k = jc_iter_next(it);
+    int64_t v = jc_map_get(src, k);
+    immutable_require_nonnull(k);
+    immutable_require_nonnull(v);
+    jc_map_put(m, k, v);
+  }
+  return jc_collections_unmodifiable_map(m);
 }
 
 /* ------------------------------------------------------------- W4 Optional */
