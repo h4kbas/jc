@@ -652,6 +652,35 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 	if strings.HasPrefix(kind, "ser_status_") {
 		return l.callRet("i64", "jc_ser_filter_status", llvm.Arg{Type: "i32", Val: kind[11:]}), nil
 	}
+	if strings.HasPrefix(kind, "jfr_enum_") {
+		parts := strings.Split(kind[len("jfr_enum_"):], "_")
+		if len(parts) == 2 {
+			if parts[0] == "0" {
+				l.w.mustClass("jdk/jfr/RecordingState")
+			}
+			return l.callRet("i64", "jc_jfr_enum_const", llvm.Arg{Type: "i32", Val: parts[0]},
+				llvm.Arg{Type: "i32", Val: parts[1]}), nil
+		}
+	}
+	if strings.HasPrefix(kind, "jfr_const_") {
+		return l.callRet("i64", "jc_jfr_const", llvm.Arg{Type: "i32", Val: kind[len("jfr_const_"):]}), nil
+	}
+	if strings.HasPrefix(kind, "jsh_enum_") {
+		parts := strings.Split(kind[len("jsh_enum_"):], "_")
+		if len(parts) == 2 {
+			cls := map[string]string{
+				"0": "jdk/jshell/Snippet$Status",
+				"1": "jdk/jshell/Snippet$Kind",
+				"2": "jdk/jshell/Snippet$SubKind",
+				"3": "jdk/jshell/SourceCodeAnalysis$Completeness",
+			}[parts[0]]
+			if cls != "" {
+				l.w.mustClass(cls)
+			}
+			return l.callRet("i64", "jc_jsh_enum_const", llvm.Arg{Type: "i32", Val: parts[0]},
+				llvm.Arg{Type: "i32", Val: parts[1]}), nil
+		}
+	}
 	if strings.HasPrefix(kind, "hc_enum_") {
 		parts := strings.Split(kind[len("hc_enum_"):], "_")
 		if len(parts) == 2 {

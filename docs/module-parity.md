@@ -18,7 +18,7 @@ Status legend:
 - **meta** — aggregator, tooling, agent or internal module with no public
   executable API; CI runs the module-presence app through `jc check`.
 
-Coverage: 69 modules — 27 native, 18 partial, 11 missing, 13 meta.
+Coverage: 69 modules — 30 native, 19 partial, 7 missing, 13 meta.
 
 | Module | Status | App | Tests | Notes |
 | --- | --- | --- | --- | --- |
@@ -62,23 +62,23 @@ Coverage: 69 modules — 27 native, 18 partial, 11 missing, 13 meta.
 | `jdk.internal.vm.ci` | [ ] missing | `testdata/modules/jdk.internal.vm.ci/Main.java` | TestModuleParity | JVM compiler interface is not implemented natively. |
 | `jdk.internal.vm.compiler` | [ ] meta | `testdata/modules/jdk.internal.vm.compiler/Main.java` | TestModuleParity | Internal compiler module with no public API packages. |
 | `jdk.internal.vm.compiler.management` | [ ] meta | `testdata/modules/jdk.internal.vm.compiler.management/Main.java` | TestModuleParity | Internal compiler management module with no public API packages. |
-| `jdk.jartool` | [ ] missing | `testdata/modules/jdk.jartool/Main.java` | TestModuleParity | jar/jarsigner tool and jdk.security.jarsigner are not implemented natively. |
+| `jdk.jartool` | [x] native | `testdata/modules/jdk.jartool/Main.java` | TestModuleParity, TestJDKTooling | `JarSigner` builder/signing via host jarsigner, `KeyStore.PrivateKeyEntry`, and `jc jar` CLI replacement. |
 | `jdk.javadoc` | [x] native | `testdata/modules/jdk.javadoc/Main.java` | TestModuleParity, TestCorpus, TestJavaDocTools | In-process DocumentationTool/Doclet execution with DocTrees, doc comments, model elements and standard HTML output. |
 | `jdk.jcmd` | [ ] meta | `testdata/modules/jdk.jcmd/Main.java` | TestModuleParity | JDK diagnostic tools are not part of the native runtime. |
 | `jdk.jconsole` | [ ] missing | `testdata/modules/jdk.jconsole/Main.java` | TestModuleParity | JConsole API is not implemented natively. |
-| `jdk.jdeps` | [ ] meta | `testdata/modules/jdk.jdeps/Main.java` | TestModuleParity | javap/jdeps/jdeprscan tools are not part of the native runtime. |
+| `jdk.jdeps` | [ ] meta | `testdata/modules/jdk.jdeps/Main.java` | TestModuleParity, TestJDKTooling | Tool-only module; `jc javap` and `jc jdeps` replacements cover application/build-tool invocation. |
 | `jdk.jdi` | [x] native | `testdata/modules/jdk.jdi/Main.java` | TestModuleParity | JDI client over JDWP (connectors, events, breakpoints, stack frames and values). |
 | `jdk.jdwp.agent` | [ ] meta | `testdata/modules/jdk.jdwp.agent/Main.java` | TestModuleParity | JDWP agent module with no public API packages; native `dt_socket` JDWP server via `-agentlib:jdwp`. |
-| `jdk.jfr` | [ ] missing | `testdata/modules/jdk.jfr/Main.java` | TestModuleParity | Java Flight Recorder is not implemented natively. |
+| `jdk.jfr` | [x] native | `testdata/modules/jdk.jfr/Main.java` | TestModuleParity, TestJDKTooling | Recording lifecycle, event settings/enablement, `ThreadSleep`/custom events, `RecordingFile` consumption, configurations and listeners. |
 | `jdk.jlink` | [ ] meta | `testdata/modules/jdk.jlink/Main.java` | TestModuleParity | jlink/jmod tools are not part of the native runtime. |
 | `jdk.jpackage` | [ ] meta | `testdata/modules/jdk.jpackage/Main.java` | TestModuleParity | jpackage tool is not part of the native runtime. |
-| `jdk.jshell` | [ ] missing | `testdata/modules/jdk.jshell/Main.java` | TestModuleParity | JShell API is not implemented natively. |
+| `jdk.jshell` | [x] native | `testdata/modules/jdk.jshell/Main.java` | TestModuleParity, TestJDKTooling | JShell builder/eval, persistent variables/methods/types/imports, snippet status/events/values and SourceCodeAnalysis over host-javac execution. |
 | `jdk.jsobject` | [x] native | `testdata/modules/jdk.jsobject/Main.java` | TestModuleParity | JSObject bridge dispatch and JSException surface. |
 | `jdk.jstatd` | [ ] meta | `testdata/modules/jdk.jstatd/Main.java` | TestModuleParity | jstatd tool module has no public API packages. |
 | `jdk.localedata` | [x] native | `testdata/modules/jdk.localedata/Main.java` | TestModuleParity, TestCorpus | Bundled CLDR locale data used by collation, text and time. |
 | `jdk.management` | [ ] partial | `testdata/modules/jdk.management/Main.java` | TestModuleParity, TestManagementHooks | com.sun.management MXBean extensions. |
 | `jdk.management.agent` | [ ] partial | `testdata/modules/jdk.management.agent/Main.java` | TestModuleParity, TestManagementAgent | Management agent entry points verified by TestManagementAgent. |
-| `jdk.management.jfr` | [ ] missing | `testdata/modules/jdk.management.jfr/Main.java` | TestModuleParity | JFR MXBean is not implemented natively. |
+| `jdk.management.jfr` | [ ] partial | `testdata/modules/jdk.management.jfr/Main.java` | TestModuleParity, TestJDKTooling | FlightRecorderMXBean platform bean, recording control/streams, settings and info objects; configuration metadata is minimal. |
 | `jdk.naming.dns` | [ ] partial | `testdata/modules/jdk.naming.dns/Main.java` | TestModuleParity, TestJndiNamesReferencesAndProviders | Native built-in DNS JNDI provider (com.sun.jndi.dns and dns URL context) with DNS wire queries over runtime/jc_naming.c; internal provider module with no public API packages. |
 | `jdk.naming.rmi` | [ ] partial | `testdata/modules/jdk.naming.rmi/Main.java` | TestModuleParity, TestJndiNamesReferencesAndProviders, TestJndiRmiProviderAndTransport | Native built-in RMI JNDI provider/URL context (com.sun.jndi.rmi.registry) over runtime/jc_naming.c and runtime/jc_rmi.c; internal provider module with no public API packages. |
 | `jdk.net` | [ ] partial | `testdata/modules/jdk.net/Main.java` | TestModuleParity | Extended socket options are only partly mapped. |

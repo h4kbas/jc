@@ -105,7 +105,13 @@ static int64_t mgmt_class_str(int64_t obj) {
 }
 static const char *mgmt_class_c(int64_t o) { if (!o) return ""; jc_class *k = jc_class_of(o); return k && k->name ? k->name : ""; }
 typedef struct { int32_t kind, index; int64_t object_name; void *nbs; } mgmt_bean_state;
-enum { MGMT_RUNTIME = 0, MGMT_MEMORY = 1, MGMT_THREAD = 2, MGMT_CLASSLOADING = 3, MGMT_OS = 4, MGMT_COMPILATION = 5, MGMT_POOL = 10, MGMT_MANAGER = 11, MGMT_GC = 12, MGMT_BUFFER = 13, MGMT_DELEGATE = 14, MGMT_HOTSPOT = 15 };
+enum { MGMT_RUNTIME = 0, MGMT_MEMORY = 1, MGMT_THREAD = 2, MGMT_CLASSLOADING = 3, MGMT_OS = 4, MGMT_COMPILATION = 5, MGMT_POOL = 10, MGMT_MANAGER = 11, MGMT_GC = 12, MGMT_BUFFER = 13, MGMT_DELEGATE = 14, MGMT_HOTSPOT = 15, MGMT_JFR = 16 };
+#if defined(__GNUC__) || defined(__clang__)
+int64_t jc_jfr_mxbean(void) __attribute__((weak, visibility("hidden")));
+#else
+int64_t jc_jfr_mxbean(void);
+#endif
+static int64_t mgmt_jfr_mxbean(void) { return jc_jfr_mxbean ? jc_jfr_mxbean() : 0; }
 static int32_t is_platform_bean(int64_t s) {
   const char *cn = mgmt_class_c(s);
   return cn && strstr(cn, "MXBean") &&
@@ -3206,9 +3212,10 @@ static int64_t platform_server(void) {
     {"java.lang:type=MemoryPool,name=Eden Space", MGMT_POOL, 0}, {"java.lang:type=MemoryPool,name=Tenured Gen", MGMT_POOL, 1},
     {"java.lang:type=MemoryPool,name=Metaspace", MGMT_POOL, 2}, {"java.lang:type=MemoryManager,name=JC_GC", MGMT_GC, 0},
     {"java.lang:type=GarbageCollector,name=JC_GC", MGMT_GC, 0},
+    {"jdk.management.jfr:type=FlightRecorder", MGMT_JFR, 0},
   };
   for (size_t i = 0; i < sizeof(regs) / sizeof(regs[0]); i++) {
-    int64_t obj = regs[i].k == MGMT_POOL ? pool_bean(regs[i].i) : regs[i].k == MGMT_GC ? gc_bean() : bean_singleton(regs[i].k);
+    int64_t obj = regs[i].k == MGMT_POOL ? pool_bean(regs[i].i) : regs[i].k == MGMT_GC ? gc_bean() : regs[i].k == MGMT_JFR ? mgmt_jfr_mxbean() : bean_singleton(regs[i].k);
     int64_t on = on_from_text(regs[i].n, 0); if (obj && on) mbs_add(m, on, obj);
   }
   return g_platform_server;
@@ -3228,10 +3235,11 @@ static int32_t kind_from_class(int64_t cls) {
   if (!strcmp(n,"java/lang/management/GarbageCollectorMXBean") || !strcmp(n,"com/sun/management/GarbageCollectorMXBean")) return MGMT_GC;
   if (!strcmp(n,"java/lang/management/MemoryManagerMXBean")) return MGMT_MANAGER;
   if (!strcmp(n,"com/sun/management/HotSpotDiagnosticMXBean")) return MGMT_HOTSPOT;
+  if (!strcmp(n,"jdk/management/jfr/FlightRecorderMXBean")) return MGMT_JFR;
   return -1;
 }
 int64_t jc_mgmt_mf_bean(int64_t cls) {
-  int k = kind_from_class(cls); if (k >= 0 && k <= 5) return bean_singleton(k); if (k == MGMT_GC || k == MGMT_MANAGER) return gc_bean(); if (k == MGMT_HOTSPOT) return hotspot_bean(); return 0;
+  int k = kind_from_class(cls); if (k >= 0 && k <= 5) return bean_singleton(k); if (k == MGMT_GC || k == MGMT_MANAGER) return gc_bean(); if (k == MGMT_HOTSPOT) return hotspot_bean(); if (k == MGMT_JFR) return mgmt_jfr_mxbean(); return 0;
 }
 int64_t jc_mgmt_mf_beans(int64_t cls) {
   int64_t l = mgmt_list_new(); jc_class *k = cls ? (jc_class *)(intptr_t)cls : NULL;
@@ -3250,11 +3258,12 @@ int64_t jc_mgmt_mf_proxy(int64_t c, int64_t name, int64_t cls) {
   if (strstr(n,"type=Compilation")) return bean_singleton(MGMT_COMPILATION);
   if (strstr(n,"type=MemoryPool")) { if (strstr(n,"Tenured Gen")) return pool_bean(1); if (strstr(n,"Metaspace")) return pool_bean(2); return pool_bean(0); }
   if (strstr(n,"type=GarbageCollector") || strstr(n,"type=MemoryManager")) return gc_bean();
+  if (strstr(n,"type=FlightRecorder")) return mgmt_jfr_mxbean();
   return 0;
 }
 int64_t jc_mgmt_mf_interfaces(int64_t s) {
   (void)s; int64_t set = mgmt_set_new();
-  static const char *ns[] = {"java/lang/management/RuntimeMXBean","java/lang/management/MemoryMXBean","java/lang/management/MemoryPoolMXBean","java/lang/management/MemoryManagerMXBean","java/lang/management/GarbageCollectorMXBean","java/lang/management/ThreadMXBean","java/lang/management/ClassLoadingMXBean","java/lang/management/OperatingSystemMXBean","java/lang/management/CompilationMXBean","java/lang/management/BufferPoolMXBean","com/sun/management/HotSpotDiagnosticMXBean"};
+  static const char *ns[] = {"java/lang/management/RuntimeMXBean","java/lang/management/MemoryMXBean","java/lang/management/MemoryPoolMXBean","java/lang/management/MemoryManagerMXBean","java/lang/management/GarbageCollectorMXBean","java/lang/management/ThreadMXBean","java/lang/management/ClassLoadingMXBean","java/lang/management/OperatingSystemMXBean","java/lang/management/CompilationMXBean","java/lang/management/BufferPoolMXBean","com/sun/management/HotSpotDiagnosticMXBean","jdk/management/jfr/FlightRecorderMXBean"};
   for (size_t i = 0; i < sizeof(ns)/sizeof(ns[0]); i++) { jc_class *k = jc_class_for_name(ns[i]); if (k) jc_set_add(set, (int64_t)(intptr_t)k); }
   return set;
 }

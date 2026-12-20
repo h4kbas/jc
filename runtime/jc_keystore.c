@@ -717,6 +717,35 @@ int64_t jc_keystore_getCertificate(int64_t o, int64_t alias) {
   if (e->type == 2) { der = e->cert.der; len = e->cert.len; } else if (e->chain_len > 0) { der = e->chain[0].der; len = e->chain[0].len; }
   return der ? jc_x509_from_der(der, len) : 0;
 }
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((visibility("hidden")))
+#endif
+void jc_ks_pp_init(int64_t self, int64_t chars) { if (self) *(int64_t *)((char *)(intptr_t)self + 8) = chars; }
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((visibility("hidden")))
+#endif
+int64_t jc_ks_pp_getPassword(int64_t self) { return self ? *(int64_t *)((char *)(intptr_t)self + 8) : 0; }
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((visibility("hidden")))
+#endif
+int64_t jc_keystore_getEntry(int64_t o, int64_t aliasStr, int64_t pp) {
+  JcKeyStore *ks = ks_of(o);
+  KsEntry *e = ks_find(ks, jc_utf8(aliasStr));
+  if (!e || e->type != 1) return 0;
+  int64_t pw = pp ? *(int64_t *)((char *)(intptr_t)pp + 8) : 0;
+  int64_t key = jc_keystore_getKey(o, aliasStr, pw);
+  int64_t chain = jc_keystore_getCertificateChain(o, aliasStr);
+  jc_class *k = jc_class_for_name("java/security/KeyStore$PrivateKeyEntry");
+  if (!k) return 0;
+  jc_object *pke = (jc_object *)jc_alloc(k);
+  *(int64_t *)((char *)pke + 8) = key;
+  *(int64_t *)((char *)pke + 16) = chain;
+  return (int64_t)(intptr_t)pke;
+}
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((visibility("hidden")))
+#endif
+int64_t jc_keystore_getEntry1(int64_t o, int64_t aliasStr) { return jc_keystore_getEntry(o, aliasStr, 0); }
 int64_t jc_keystore_getCertificateChain(int64_t o, int64_t alias) {
   KsEntry *e = ks_find(ks_of(o), jc_utf8(alias)); if (!e || e->type != 1) return 0;
   jc_class *arrk = jc_class_for_name("[Ljava/security/cert/Certificate;"); if (!arrk) arrk = jc_class_for_name("[Ljava/lang/Object;");
