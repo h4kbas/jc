@@ -411,6 +411,7 @@ typedef struct jc_jni_class {
   int32_t fcount;
   int32_t _pad2;
 } jc_jni_class;
+const jc_jni_field *jc_jni_fields_for(jc_class *cls, int32_t *count);
 
 typedef struct jc_object {
   jc_class *klass;
@@ -1760,8 +1761,11 @@ typedef struct jc_thread_snapshot {
   int32_t daemon;
   int32_t priority;
   int32_t _pad;
+  int64_t object;
+  int64_t waiting_on;
 } jc_thread_snapshot;
 int32_t jc_thread_snapshot_all(jc_thread_snapshot *out, int32_t max);
+int32_t jc_thread_owned_monitors(uintptr_t tid, int64_t *out, int32_t max);
 int32_t jc_mgmt_thread_count(void);
 int32_t jc_mgmt_daemon_thread_count(void);
 int64_t jc_mgmt_total_started_threads(void);
@@ -1774,6 +1778,8 @@ int64_t jc_mgmt_thread_state(int32_t ordinal);
 int64_t jc_mgmt_current_thread_cpu_ns(void);
 void jc_mgmt_on_gc(void);
 int64_t jc_current_stack_trace(void);
+int64_t jc_frames_stack_trace_for(uintptr_t tid);
+int64_t jc_mgmt_thread_stack_trace(int64_t id);
 
 /* platform ABI helpers and GC/collector safepoints */
 void jc_safepoint_init(void);
@@ -6341,6 +6347,9 @@ int64_t jc_instrument_get_object_size(int64_t self, int64_t obj);
 void jc_frames_register_current(void);
 jc_frame *jc_frames_head_for(uintptr_t tid);
 char *jc_diag_thread_dump(void);
+char *jc_diag_thread_dump_opts(int32_t include_locks);
+int32_t jc_diag_heap_dump(const char *path, int32_t live, int64_t *bytes_out,
+                          char *err, size_t errcap);
 char *jc_diag_heap_histogram(void);
 char *jc_diag_heap_info(void);
 char *jc_diag_vm_stats(void);

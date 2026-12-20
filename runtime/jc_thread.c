@@ -1689,6 +1689,8 @@ int32_t jc_thread_snapshot_all(jc_thread_snapshot *out, int32_t max) {
     s->daemon = t->daemon;
     s->priority = t->priority;
     s->state = (!t->ever_started && !t->alive) ? 0 : (!t->alive ? 5 : (t->waiting_mon ? 3 : 1));
+    s->object = t->target;
+    s->waiting_on = t->waiting_mon != NULL ? (int64_t)(intptr_t)t->waiting_mon->obj : 0;
     if (t->name != 0) {
       jc_string *ns = (jc_string *)(intptr_t)t->name;
       int32_t k = 0;
@@ -1715,3 +1717,32 @@ int64_t jc_mgmt_thread_obj_state(int64_t o) {
   return jc_mgmt_thread_state(ord);
 }
 int64_t jc_mgmt_current_thread_cpu_ns(void) { return jc_system_nanoTime(); }
+
+int32_t jc_thread_owned_monitors(uintptr_t tid, int64_t *out, int32_t max) {
+  if (tid == 0) return 0;
+  int32_t n = 0;
+  pthread_mutex_lock(&g_mon_table);
+  for (jc_mon *m = g_mons; m != NULL; m = m->next) {
+    if (m->obj == NULL) continue;
+    if ((uintptr_t)m->owner != tid) continue;
+    if (out != NULL && n < max) out[n] = (int64_t)(intptr_t)m->obj;
+    n++;
+  }
+  pthread_mutex_unlock(&g_mon_table);
+  return n;
+}
+
+int64_t jc_mgmt_thread_stack_trace(int64_t id) {
+  jc_thread_current();
+  uintptr_t tid = 0;
+  pthread_mutex_lock(&g_threads_lock);
+  for (jc_thread *t = g_threads; t != NULL; t = t->next) {
+    if (t->id == id && t->alive) {
+      tid = t->started ? (uintptr_t)t->tid : 0;
+      break;
+    }
+  }
+  pthread_mutex_unlock(&g_threads_lock);
+  if (id == jc_mgmt_current_thread_id()) return jc_current_stack_trace();
+  return tid != 0 ? jc_frames_stack_trace_for(tid) : 0;
+}

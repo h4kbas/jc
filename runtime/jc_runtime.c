@@ -500,6 +500,23 @@ static int64_t build_trace_array(int64_t obj) {
   return arr;
 }
 
+int64_t jc_frames_stack_trace_for(uintptr_t tid) {
+  jc_frame *head = tid != 0 ? jc_frames_head_for(tid) : g_frames;
+  int32_t count = 0;
+  for (jc_frame *f = head; f; f = f->prev) if (f->cls && f->method) count++;
+  jc_class *arrk = jc_class_for_name("[Ljava/lang/StackTraceElement;");
+  int64_t arr = (int64_t)(intptr_t)jc_newarray(arrk, count, 8);
+  jc_array *a = (jc_array *)(intptr_t)arr;
+  int32_t i = 0;
+  for (jc_frame *f = head; f; f = f->prev) {
+    if (!f->cls || !f->method) continue;
+    int64_t e = ste_new(f->cls, f->method, f->file, f->line);
+    *(int64_t *)(a->data + (size_t)i * 8) = e;
+    i++;
+  }
+  return arr;
+}
+
 int64_t jc_current_stack_trace(void) {
   int32_t count = 0;
   for (jc_frame *f = g_frames; f; f = f->prev) if (f->cls && f->method) count++;
