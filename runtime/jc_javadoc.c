@@ -1858,25 +1858,24 @@ static void doc_emit_diag(doc_ctx *ctx, int32_t kind, const char *msg) {
   if (n > 0) doc_write_text(ctx->out_writer, buf, (size_t)n);
 }
 
-int64_t jc_doc_reporter_print2(int64_t self, int64_t kind, int64_t msg) {
+void jc_doc_reporter_print2(int64_t self, int64_t kind, int64_t msg) {
   doc_ctx *ctx = doc_ctx_of_self(self);
   int32_t k = (int32_t)jc_enum_ordinal(kind);
   char *s = dutf8(msg);
   doc_emit_diag(ctx, k <= 2 ? k : 3, s ? s : "");
-  return 0;
 }
-int64_t jc_doc_reporter_print3p(int64_t self, int64_t kind, int64_t path, int64_t msg) {
+void jc_doc_reporter_print3p(int64_t self, int64_t kind, int64_t path, int64_t msg) {
   (void)path;
-  return jc_doc_reporter_print2(self, kind, msg);
+  jc_doc_reporter_print2(self, kind, msg);
 }
-int64_t jc_doc_reporter_print3e(int64_t self, int64_t kind, int64_t elem, int64_t msg) {
+void jc_doc_reporter_print3e(int64_t self, int64_t kind, int64_t elem, int64_t msg) {
   (void)elem;
-  return jc_doc_reporter_print2(self, kind, msg);
+  jc_doc_reporter_print2(self, kind, msg);
 }
-int64_t jc_doc_reporter_print6(int64_t self, int64_t kind, int64_t target,
-                               int64_t a, int64_t b, int64_t c, int64_t msg) {
+void jc_doc_reporter_print6(int64_t self, int64_t kind, int64_t target,
+                            int32_t a, int32_t b, int32_t c, int64_t msg) {
   (void)target; (void)a; (void)b; (void)c;
-  return jc_doc_reporter_print2(self, kind, msg);
+  jc_doc_reporter_print2(self, kind, msg);
 }
 static int64_t doc_pw_for(int64_t writer) {
   if (writer && jc_class_of(writer) && strcmp(jc_class_of(writer)->name, "java/io/PrintWriter") == 0)
