@@ -23,6 +23,7 @@ func TestPlatformABI(t *testing.T) {
 		"-I", filepath.Join(root, "runtime"), src,
 		filepath.Join(root, "runtime", "jc_abi.c"),
 		filepath.Join(root, "runtime", "jc_safepoint.c"),
+		filepath.Join(root, "runtime", "jc_vthread.c"),
 		"-o", bin)
 	if r.code != 0 {
 		t.Fatalf("compile C ABI harness: %s", r.err)
@@ -102,6 +103,18 @@ const platformABITestC = `
 #include <string.h>
 #include <pthread.h>
 #include <unistd.h>
+
+/* Minimal thread/stack hooks for the standalone runtime archive harness. */
+int64_t jc_thread_current_get_raw(void) { return 0; }
+void jc_thread_current_set_raw(int64_t o) { (void)o; }
+void jc_thread_vthread_dispatch(int64_t target) { (void)target; }
+void jc_thread_vthread_finish(int64_t target) { (void)target; }
+jc_frame *jc_frames_get_current(void) { return NULL; }
+void jc_frames_register_current(void) {}
+void jc_frames_set_current(jc_frame *f) { (void)f; }
+void jc_stack_init_current(void) {}
+uintptr_t jc_stack_limit_get(void) { return 0; }
+void jc_stack_limit_set(uintptr_t v) { (void)v; }
 
 #define CHECK(x) do { if (!(x)) { \
   fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); return 1; } } while (0)

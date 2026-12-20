@@ -3228,6 +3228,21 @@ state/get/exception/task, `joinUntil` timeout, base scopes, custom
 scopes. The corpus harness passes `--enable-preview`/`-enable-preview` for
 programs marked preview.
 
+Card #216 adds continuation-based carrier multiplexing for virtual threads
+(bounded carrier pool with user-space continuation stacks, virtual-aware
+runtime condition waits and monitors on glibc Linux/macOS) and models Java 21
+preview `ScopedValue` (`newInstance`, `get`, `isBound`, `orElse`,
+`orElseThrow`, chained `where` carriers, `call`/`run`/`get`, static
+`callWhere`/`getWhere`/`runWhere`, exception-safe close/restore, and
+inheritance into `StructuredTaskScope` subtasks).
+
+`testdata/corpus/ScopedValues.java` (Java 21 preview, corpus `preview: true`)
+is diffed against HotSpot by `TestCorpus/ScopedValues`: unbound access,
+`where` binding and nested rebinding, chained and reused `Carrier`s, static
+`callWhere`/`getWhere`/`runWhere`, exception-safe close and restoration for
+`run`/`call`, `StructuredTaskScope` subtask inheritance, and
+non-inheritance by ordinary platform/virtual threads.
+
 ```
 $ ./build/jc build -release 21 -o /tmp/vt testdata/corpus/VirtualThreads.java
 $ /tmp/vt

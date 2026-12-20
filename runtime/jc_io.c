@@ -866,12 +866,12 @@ static int32_t bytepipe_read1(jc_bytepipe *p) {
       pthread_mutex_unlock(&p->mu);
       return -1;
     }
-    pthread_cond_wait(&p->not_empty, &p->mu);
+    jc_cond_wait(&p->not_empty, &p->mu);
   }
   uint8_t b = p->buf[p->head];
   p->head = (p->head + 1) % p->cap;
   p->count--;
-  pthread_cond_signal(&p->not_full);
+  jc_cond_signal(&p->not_full);
   pthread_mutex_unlock(&p->mu);
   return b;
 }
@@ -894,7 +894,7 @@ static int32_t bytepipe_read_arr(jc_bytepipe *p, uint8_t *dst, int32_t len) {
       pthread_mutex_unlock(&p->mu);
       return -1;
     }
-    pthread_cond_wait(&p->not_empty, &p->mu);
+    jc_cond_wait(&p->not_empty, &p->mu);
   }
   int32_t n = 0;
   while (n < len && p->count > 0) {
@@ -902,7 +902,7 @@ static int32_t bytepipe_read_arr(jc_bytepipe *p, uint8_t *dst, int32_t len) {
     p->head = (p->head + 1) % p->cap;
     p->count--;
   }
-  pthread_cond_broadcast(&p->not_full);
+  jc_cond_broadcast(&p->not_full);
   pthread_mutex_unlock(&p->mu);
   return n;
 }
@@ -919,7 +919,7 @@ static void bytepipe_write(jc_bytepipe *p, const uint8_t *data, int32_t len) {
     if (p->writer_closed || p->reader_closed) pipe_fail(p, "Pipe closed");
     while (p->count == p->cap) {
       if (p->writer_closed || p->reader_closed) pipe_fail(p, "Pipe closed");
-      pthread_cond_wait(&p->not_full, &p->mu);
+      jc_cond_wait(&p->not_full, &p->mu);
     }
     int32_t tail = (p->head + p->count) % p->cap;
     while (done < len && p->count < p->cap) {
@@ -927,7 +927,7 @@ static void bytepipe_write(jc_bytepipe *p, const uint8_t *data, int32_t len) {
       tail = (tail + 1) % p->cap;
       p->count++;
     }
-    pthread_cond_broadcast(&p->not_empty);
+    jc_cond_broadcast(&p->not_empty);
   }
   pthread_mutex_unlock(&p->mu);
 }
@@ -943,8 +943,8 @@ static void bytepipe_close_writer(jc_bytepipe *p) {
   if (p == NULL) return;
   pthread_mutex_lock(&p->mu);
   p->writer_closed = 1;
-  pthread_cond_broadcast(&p->not_empty);
-  pthread_cond_broadcast(&p->not_full);
+  jc_cond_broadcast(&p->not_empty);
+  jc_cond_broadcast(&p->not_full);
   pthread_mutex_unlock(&p->mu);
 }
 
@@ -954,8 +954,8 @@ static void bytepipe_close_reader(jc_bytepipe *p) {
   p->reader_closed = 1;
   p->head = 0;
   p->count = 0;
-  pthread_cond_broadcast(&p->not_empty);
-  pthread_cond_broadcast(&p->not_full);
+  jc_cond_broadcast(&p->not_empty);
+  jc_cond_broadcast(&p->not_full);
   pthread_mutex_unlock(&p->mu);
 }
 

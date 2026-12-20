@@ -1664,6 +1664,19 @@ func (w *World) Reachable(entry *MethodInfo) error {
 							addImpls("call", "()Ljava/lang/Object;")
 							w.mustClass("java/util/concurrent/Callable")
 						}
+						if intr.Sym == "jc_sv_carrier_run" || intr.Sym == "jc_sv_runWhere" {
+							addImpls("run", "()V")
+							w.mustClass("java/lang/Runnable")
+						}
+						if intr.Sym == "jc_sv_carrier_call" || intr.Sym == "jc_sv_callWhere" {
+							addImpls("call", "()Ljava/lang/Object;")
+							w.mustClass("java/util/concurrent/Callable")
+						}
+						if intr.Sym == "jc_sv_carrier_getSupplier" || intr.Sym == "jc_sv_getWhere" ||
+							intr.Sym == "jc_sv_orElseThrow" {
+							addImpls("get", "()Ljava/lang/Object;")
+							w.mustClass("java/util/function/Supplier")
+						}
 						if intr.Sym == "jc_scope_throwIfFailedFn" || intr.Sym == "jc_scope_resultFn" {
 							addImpls("apply", "(Ljava/lang/Object;)Ljava/lang/Object;")
 							w.mustClass("java/util/function/Function")

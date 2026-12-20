@@ -49,6 +49,9 @@ static int stack_bounds(uintptr_t *low_out, uintptr_t *high_out) {
 #endif
 }
 
+uintptr_t jc_stack_limit_get(void) { return tls_stack_limit; }
+void jc_stack_limit_set(uintptr_t v) { tls_stack_limit = v; }
+
 void jc_stack_init_current(void) {
   volatile char probe;
   uintptr_t sp = (uintptr_t)&probe;

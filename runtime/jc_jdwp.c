@@ -384,13 +384,13 @@ static void jd_wait_resume(void) {
   pthread_mutex_lock(&g_mu);
   int gen = g_resume_gen;
   while (g_fd != JD_INVALID && g_resume_gen == gen && !g_stop)
-    pthread_cond_wait(&g_cv, &g_mu);
+    jc_cond_wait(&g_cv, &g_mu);
   pthread_mutex_unlock(&g_mu);
 }
 static void jd_resume_all(void) {
   pthread_mutex_lock(&g_mu);
   g_resume_gen++;
-  pthread_cond_broadcast(&g_cv);
+  jc_cond_broadcast(&g_cv);
   pthread_mutex_unlock(&g_mu);
 }
 
@@ -1164,7 +1164,7 @@ static void *jd_command_thread(void *arg) {
   pthread_mutex_lock(&g_mu);
   g_handshake = 1;
   if (g_vm_init && !g_vm_start_sent) jd_send_vm_start_locked();
-  pthread_cond_broadcast(&g_cv);
+  jc_cond_broadcast(&g_cv);
   pthread_mutex_unlock(&g_mu);
   for (;;) {
     uint8_t hdr[11];
@@ -1187,7 +1187,7 @@ static void *jd_command_thread(void *arg) {
   pthread_mutex_lock(&g_mu);
   g_fd = JD_INVALID;
   g_stop = 1;
-  pthread_cond_broadcast(&g_cv);
+  jc_cond_broadcast(&g_cv);
   pthread_mutex_unlock(&g_mu);
   jc_thread_worker_exit();
   return NULL;
@@ -1303,7 +1303,7 @@ void jc_jdwp_vm_init(void) {
   g_vm_init = 1;
   if (g_suspend) {
     while (!g_handshake && !g_stop)
-      pthread_cond_wait(&g_cv, &g_mu);
+      jc_cond_wait(&g_cv, &g_mu);
   }
   if (g_handshake && !g_vm_start_sent) jd_send_vm_start_locked();
   int susp = g_suspend && g_handshake;
@@ -1328,6 +1328,6 @@ void jc_jdwp_vm_death(void) {
   pthread_mutex_unlock(&g_wmu);
   pthread_mutex_lock(&g_mu);
   g_stop = 1;
-  pthread_cond_broadcast(&g_cv);
+  jc_cond_broadcast(&g_cv);
   pthread_mutex_unlock(&g_mu);
 }

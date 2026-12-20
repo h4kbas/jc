@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <setjmp.h>
+#include <pthread.h>
 
 #include "jc_platform.h"
 #include "jc_abi.h"
@@ -1621,6 +1622,40 @@ typedef struct jc_run_entry {
 } jc_run_entry;
 
 void jc_register_run_entries(jc_run_entry *entries, int32_t count);
+int jc_cond_wait(pthread_cond_t *cv, pthread_mutex_t *mu);
+int jc_cond_timedwait(pthread_cond_t *cv, pthread_mutex_t *mu, const struct timespec *ts);
+void jc_cond_broadcast(pthread_cond_t *cv);
+void jc_cond_signal(pthread_cond_t *cv);
+int32_t jc_vthread_start(int64_t target);
+int32_t jc_vthread_active(void);
+void jc_vthread_yield(void);
+void jc_vthread_park_ms(int64_t ms);
+int64_t jc_thread_current_get_raw(void);
+void jc_thread_current_set_raw(int64_t o);
+uintptr_t jc_thread_current_token(void);
+void *jc_thread_scoped_snapshot(void);
+void jc_thread_scoped_restore(void *snap);
+void jc_thread_scoped_set_for(int64_t thread_obj, void *snap);
+jc_frame *jc_frames_get_current(void);
+void jc_frames_set_current(jc_frame *f);
+uintptr_t jc_stack_limit_get(void);
+void jc_stack_limit_set(uintptr_t v);
+/* java.lang.ScopedValue (Java 21 preview) */
+int64_t jc_sv_newInstance(void);
+int64_t jc_sv_get(int64_t key);
+int32_t jc_sv_isBound(int64_t key);
+int64_t jc_sv_orElse(int64_t key, int64_t other);
+int64_t jc_sv_orElseThrow(int64_t key, int64_t supplier);
+int32_t jc_sv_hashCode(int64_t key);
+int64_t jc_sv_where(int64_t key, int64_t value);
+int64_t jc_sv_callWhere(int64_t key, int64_t value, int64_t callable);
+int64_t jc_sv_getWhere(int64_t key, int64_t value, int64_t supplier);
+void jc_sv_runWhere(int64_t key, int64_t value, int64_t runnable);
+int64_t jc_sv_carrier_where(int64_t carrier, int64_t key, int64_t value);
+int64_t jc_sv_carrier_get(int64_t carrier, int64_t key);
+int64_t jc_sv_carrier_call(int64_t carrier, int64_t callable);
+int64_t jc_sv_carrier_getSupplier(int64_t carrier, int64_t supplier);
+void jc_sv_carrier_run(int64_t carrier, int64_t runnable);
 void jc_monitor_enter(int64_t o);
 int32_t jc_monitor_tryenter(int64_t o);
 int32_t jc_monitor_owned_by_current(int64_t o);
