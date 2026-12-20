@@ -1252,11 +1252,11 @@ jc_class *jc_class_of(int64_t obj) {
 
 static int iface_is_depth(jc_class *k, jc_class *iface, int depth) {
   if (k == NULL || iface == NULL || depth > 64) return 0;
-  if (k == iface || strcmp(k->name, iface->name) == 0) return 1;
+  if (k == iface) return 1;
+  if (k->name == iface->name || strcmp(k->name, iface->name) == 0) return 1;
   for (int32_t i = 0; i < k->iface_count; i++) {
     jc_class *im = k->ifaces[i].iface;
     if (im == NULL) continue;
-    if (im == iface || strcmp(im->name, iface->name) == 0) return 1;
     if (iface_is_depth(im, iface, depth + 1)) return 1;
   }
   return 0;
