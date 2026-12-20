@@ -136,11 +136,18 @@ void jc_heap_configure(void) {
   g_heap_max_explicit = 0;
   g_heap_initial_explicit = 0;
 
-  if (env_size("JC_MAX_HEAP", &v)) {
+  uint64_t optv = 0;
+  if (jc_vm_heap_max_bytes(&optv)) {
+    g_heap_max = (size_t)optv;
+    g_heap_max_explicit = 1;
+  } else if (env_size("JC_MAX_HEAP", &v)) {
     g_heap_max = v;
     g_heap_max_explicit = 1;
   }
-  if (env_size("JC_INITIAL_HEAP", &v) || env_size("JC_MIN_HEAP", &v)) {
+  if (jc_vm_heap_initial_bytes(&optv)) {
+    g_heap_initial = (size_t)optv;
+    g_heap_initial_explicit = 1;
+  } else if (env_size("JC_INITIAL_HEAP", &v) || env_size("JC_MIN_HEAP", &v)) {
     g_heap_initial = v;
     g_heap_initial_explicit = 1;
   }
@@ -153,7 +160,13 @@ void jc_heap_configure(void) {
   const char *strategy = getenv("JC_REF_STRATEGY");
   g_ref_compressed_requested = 0;
   g_ref_strategy = JC_REF_STRATEGY_UNCOMPRESSED;
-  if (strategy != NULL && strategy[0] != 0) {
+  int32_t ref_opt = jc_vm_ref_strategy_override();
+  if (ref_opt == 1) {
+    g_ref_compressed_requested = 1;
+    g_ref_strategy = JC_REF_STRATEGY_COMPRESSED;
+  } else if (ref_opt == 0) {
+    g_ref_strategy = JC_REF_STRATEGY_UNCOMPRESSED;
+  } else if (strategy != NULL && strategy[0] != 0) {
     if (strcmp(strategy, "compressed") == 0) {
       g_ref_compressed_requested = 1;
       g_ref_strategy = JC_REF_STRATEGY_COMPRESSED;

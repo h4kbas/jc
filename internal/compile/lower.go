@@ -55,6 +55,9 @@ func lowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module, opts
 		}
 	}
 	fn := mod.Function(fnSym, ret, params)
+	// Keep Java method entry points cache-line aligned so generated hot loops
+	// do not shift across fetch boundaries when runtime code size changes.
+	fn.SetAttrs("uwtable alignstack(16) align 64")
 	bounds := analyzeBounds(cf, m, an)
 	synchronized := m.AccessFlags&classfile.AccSynchronized != 0
 	l := &lowerer{

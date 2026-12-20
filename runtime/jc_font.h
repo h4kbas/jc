@@ -23,4 +23,22 @@ int jc_font_rasterize_glyph(const char *family, int32_t style, int32_t size,
 /* "FreeType", "CoreText", "DirectWrite" or "bitmap". */
 const char *jc_font_backend_name(void);
 
+/* Native font metrics and text measurement.  Returns 1 when the platform
+ * backend resolved the face, 0 when callers should use their fallback. */
+typedef struct jc_font_metrics {
+  int32_t ascent, descent, leading, height;
+  int32_t max_ascent, max_descent, max_advance;
+} jc_font_metrics;
+int jc_font_query_metrics(const char *family, int32_t style, int32_t size,
+                          jc_font_metrics *out);
+int32_t jc_font_char_width(const char *family, int32_t style, int32_t size,
+                           int32_t codepoint);
+int32_t jc_font_text_width(const char *family, int32_t style, int32_t size,
+                           const uint32_t *codepoints, int32_t count);
+
+/* Installed system font families (fontconfig on Unix, CoreText on macOS,
+ * DirectWrite on Windows).  Used by GraphicsEnvironment. */
+int jc_font_family_count(void);
+const char *jc_font_family_name(int index);
+
 #endif

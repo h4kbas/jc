@@ -205,6 +205,8 @@ type World struct {
 	Agents []AgentConfig
 	// JvmtiAgents holds -agentpath / -agentlib startup agents.
 	JvmtiAgents []JvmtiAgentConfig
+	// VmOptions holds -XX/-Xmx/-Xms/-Xlog runtime flags baked into the binary.
+	VmOptions []string
 }
 
 // DebugBuild reports whether this program needs the debug runtime: native
@@ -239,25 +241,29 @@ func NewWorld(l *Loader) *World {
 // builtinReflectEnums names runtime-defined enum classes whose constants are
 // materialised by hand-written runtime helpers rather than class files.
 var builtinReflectEnums = map[string]bool{
-	"java/lang/annotation/RetentionPolicy":        true,
-	"java/lang/annotation/ElementType":            true,
-	"java/time/Month":                             true,
-	"java/time/DayOfWeek":                         true,
-	"java/math/RoundingMode":                      true,
-	"java/text/Normalizer$Form":                   true,
-	"java/time/temporal/ChronoField":              true,
-	"java/time/temporal/ChronoUnit":               true,
-	"java/nio/file/LinkOption":                    true,
-	"java/nio/file/StandardCopyOption":            true,
-	"java/nio/file/StandardOpenOption":            true,
-	"java/nio/file/FileVisitOption":               true,
-	"java/nio/file/attribute/PosixFilePermission": true,
-	"java/nio/file/AccessMode":                    true,
-	"java/util/concurrent/TimeUnit":               true,
-	"java/util/Locale$Category":                   true,
-	"java/io/ObjectInputFilter$Status":            true,
-	"java/net/http/HttpClient$Redirect":           true,
-	"java/net/http/HttpClient$Version":            true,
+	"java/lang/annotation/RetentionPolicy":                              true,
+	"java/lang/annotation/ElementType":                                  true,
+	"java/time/Month":                                                   true,
+	"java/time/DayOfWeek":                                               true,
+	"java/math/RoundingMode":                                            true,
+	"java/text/Normalizer$Form":                                         true,
+	"java/time/temporal/ChronoField":                                    true,
+	"java/time/temporal/ChronoUnit":                                     true,
+	"java/nio/file/LinkOption":                                          true,
+	"java/nio/file/StandardCopyOption":                                  true,
+	"java/nio/file/StandardOpenOption":                                  true,
+	"java/nio/file/FileVisitOption":                                     true,
+	"java/nio/file/attribute/PosixFilePermission":                       true,
+	"java/nio/file/AccessMode":                                          true,
+	"java/util/concurrent/TimeUnit":                                     true,
+	"java/util/Locale$Category":                                         true,
+	"java/io/ObjectInputFilter$Status":                                  true,
+	"java/net/http/HttpClient$Redirect":                                 true,
+	"java/net/http/HttpClient$Version":                                  true,
+	"javax/smartcardio/CardTerminals$State":                             true,
+	"com/sun/nio/sctp/HandlerResult":                                    true,
+	"com/sun/nio/sctp/AssociationChangeNotification$AssocChangeEvent":   true,
+	"com/sun/nio/sctp/PeerAddressChangeNotification$AddressChangeEvent": true,
 }
 
 // coreClasses are always present so the runtime can raise implicit exceptions.
@@ -1173,6 +1179,9 @@ func (w *World) load(name string) error {
 		ci.Loaded = true
 		if b.Super != "" {
 			ci.Sup = w.mustClass(b.Super)
+			if ci.Sup != nil && ci.Size < ci.Sup.Size {
+				ci.Size = ci.Sup.Size
+			}
 		}
 		for _, in := range builtinIfaces[name] {
 			if ic := w.mustClass(in); ic != nil {

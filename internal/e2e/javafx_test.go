@@ -38,7 +38,7 @@ func TestJavaFXSceneGraphControlsAndProperties(t *testing.T) {
 	if built.code != 0 {
 		t.Fatalf("jc build failed: %s\n%s", built.err, built.out)
 	}
-	got := run(t, tmp, bin)
+	got := runPortable(t, tmp, bin)
 	if got.code != 0 {
 		t.Fatalf("binary failed: code=%d\n%s\n%s", got.code, got.out, got.err)
 	}

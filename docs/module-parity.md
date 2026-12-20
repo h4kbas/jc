@@ -18,14 +18,14 @@ Status legend:
 - **meta** — aggregator, tooling, agent or internal module with no public
   executable API; CI runs the module-presence app through `jc check`.
 
-Coverage: 69 modules — 21 native, 15 partial, 20 missing, 13 meta.
+Coverage: 69 modules — 23 native, 15 partial, 18 missing, 13 meta.
 
 | Module | Status | App | Tests | Notes |
 | --- | --- | --- | --- | --- |
 | `java.base` | [x] native | `testdata/modules/java.base/Main.java` | TestModuleParity, TestCorpus, TestModuleSystem, TestCompatSurface | Core language, I/O, collections, concurrency, networking, crypto, XML dispatch; broad native subset. |
 | `java.compiler` | [x] native | `testdata/modules/java.compiler/Main.java` | TestModuleParity, TestCorpus | Host-backed javax.tools compiler, file manager, diagnostics and annotation processing. |
 | `java.datatransfer` | [ ] partial | `testdata/modules/java.datatransfer/Main.java` | TestModuleParity, TestClipboardDragAndDrop | DataFlavor/Transferable/StringSelection, clipboard flavor listeners, FlavorMap and portable AWT drag-and-drop. |
-| `java.desktop` | [ ] partial | `testdata/modules/java.desktop/Main.java` | TestModuleParity, TestCorpus | Beans, accessibility, AWT, ImageIO, Java2D, Swing and a portable headless JavaFX runtime; full native GUI peers are not implemented. |
+| `java.desktop` | [ ] partial | `testdata/modules/java.desktop/Main.java` | TestModuleParity, TestCorpus | Beans, accessibility, AWT/Swing with portable and native OS display peers, ImageIO, Java2D, `java.awt.Robot`, and JavaFX with native Glass-compatible peers; OpenJFX native libraries and XAWT classes are not loaded. |
 | `java.instrument` | [ ] partial | `testdata/modules/java.instrument/Main.java` | TestModuleParity, TestInstrumentationAgentTransform | Instrumentation API, `-javaagent` startup agents and runtime dynamic-class transformers; AOT classes support schema-checked redefinition and retransformation. |
 | `java.logging` | [x] native | `testdata/modules/java.logging/Main.java` | TestModuleParity, TestCorpus | Logger hierarchy, handlers, formatters and LogManager. |
 | `java.management` | [ ] partial | `testdata/modules/java.management/Main.java` | TestModuleParity, TestManagementRemote, TestManagementHooks | Platform MXBeans, MBeanServer and notifications. |
@@ -38,7 +38,7 @@ Coverage: 69 modules — 21 native, 15 partial, 20 missing, 13 meta.
 | `java.se` | [ ] meta | `testdata/modules/java.se/Main.java` | TestModuleParity | Aggregator module with no packages of its own. |
 | `java.security.jgss` | [x] native | `testdata/modules/java.security.jgss/Main.java` | TestModuleParity, TestCorpus, TestGSSKerberosProviderSurface | GSS/Kerberos names, OIDs, credentials, token exchange, context import/export and message wrapping. |
 | `java.security.sasl` | [ ] partial | `testdata/modules/java.security.sasl/Main.java` | TestModuleParity, TestCorpus | PLAIN/CRAM-MD5/ANONYMOUS/EXTERNAL SASL mechanisms. |
-| `java.smartcardio` | [ ] missing | `testdata/modules/java.smartcardio/Main.java` | TestModuleParity | Smart-card API is not implemented natively. |
+| `java.smartcardio` | [x] native | `testdata/modules/java.smartcardio/Main.java` | TestModuleParity | Host PC/SC terminal/card/APDU support with the JDK None provider fallback. |
 | `java.sql` | [x] native | `testdata/modules/java.sql/Main.java` | TestModuleParity, TestJDBC, TestJDBCSQLite | DriverManager/JDBC core plus JNI-backed SQLite verification. |
 | `java.sql.rowset` | [x] native | `testdata/modules/java.sql.rowset/Main.java` | TestModuleParity, TestRowSetXA | RowSetProvider/RowSetFactory with CachedRowSet, WebRowSet XML, JdbcRowSet and RowSetMetaDataImpl providers. |
 | `java.transaction.xa` | [x] native | `testdata/modules/java.transaction.xa/Main.java` | TestModuleParity, TestRowSetXA | XAException error codes plus XAResource/Xid transaction-manager and resource semantics used by JDBC XA apps. |
@@ -84,7 +84,7 @@ Coverage: 69 modules — 21 native, 15 partial, 20 missing, 13 meta.
 | `jdk.net` | [ ] partial | `testdata/modules/jdk.net/Main.java` | TestModuleParity | Extended socket options are only partly mapped. |
 | `jdk.nio.mapmode` | [ ] partial | `testdata/modules/jdk.nio.mapmode/Main.java` | TestModuleParity, TestCorpus | ExtendedMapMode enum surface; native mmap uses standard MapMode. |
 | `jdk.random` | [x] native | `testdata/modules/jdk.random/Main.java` | TestModuleParity, TestJdkRandom | All ten jdk.random LXM/Xoroshiro/Xoshiro providers, RandomGenerator/RandomGeneratorFactory discovery and metadata. |
-| `jdk.sctp` | [ ] missing | `testdata/modules/jdk.sctp/Main.java` | TestModuleParity | SCTP channels are not implemented natively. |
+| `jdk.sctp` | [x] native | `testdata/modules/jdk.sctp/Main.java` | TestModuleParity | Host SCTP channel/server/multi-channel surface, MessageInfo, notifications and options. |
 | `jdk.security.auth` | [ ] partial | `testdata/modules/jdk.security.auth/Main.java` | TestModuleParity, TestCorpus | JAAS login modules and principals subset. |
 | `jdk.security.jgss` | [x] native | `testdata/modules/jdk.security.jgss/Main.java` | TestModuleParity, TestCorpus, TestGSSKerberosProviderSurface | GSSUtil JAAS bridge, Extended GSS interfaces, inquire types and authorization data entries. |
 | `jdk.unsupported` | [x] native | `testdata/modules/jdk.unsupported/Main.java` | TestModuleParity, TestInternalUnsafe, TestCorpus | sun.misc.Unsafe, sun.reflect and com.sun.nio.file hooks. |

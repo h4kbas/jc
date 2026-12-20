@@ -1732,7 +1732,16 @@ int64_t jc_mgmt_runtime_classPath(int64_t s) { (void)s; int64_t v = jc_system_ge
 int64_t jc_mgmt_runtime_libraryPath(int64_t s) { (void)s; int64_t v = jc_system_getProperty(mgmt_str("java.library.path")); return v ? v : mgmt_str(""); }
 int32_t jc_mgmt_runtime_bootSupported(int64_t s) { (void)s; return 0; }
 int64_t jc_mgmt_runtime_bootClassPath(int64_t s) { (void)s; mgmt_throw("java/lang/UnsupportedOperationException", "Boot class path not supported"); return 0; }
-int64_t jc_mgmt_runtime_args(int64_t s) { (void)s; return mgmt_list_new(); }
+int64_t jc_mgmt_runtime_args(int64_t s) {
+  (void)s;
+  int64_t l = mgmt_list_new();
+  int32_t n = jc_vm_option_count();
+  for (int32_t i = 0; i < n; i++) {
+    const char *o = jc_vm_option_at(i);
+    if (o != NULL) jc_list_add(l, mgmt_str(o));
+  }
+  return l;
+}
 int64_t jc_mgmt_runtime_uptime(int64_t s) { (void)s; return uptime_ms(); }
 int64_t jc_mgmt_runtime_startTime(int64_t s) { (void)s; return jc_system_currentTimeMillis() - uptime_ms(); }
 int64_t jc_mgmt_runtime_props(int64_t s) { (void)s; return jc_system_getProperties(); }
@@ -2121,18 +2130,7 @@ int64_t jc_mgmt_os_cpuLoad(int64_t s) { (void)s; return mgmt_double_bits(-1.0); 
 typedef struct { int64_t name, value; int32_t origin; } mgmt_vmopt;
 static mgmt_vmopt *vmopt_of(int64_t s) { return s ? (mgmt_vmopt *)mgmt_state(s) : NULL; }
 static int32_t hotspot_known_option(const char *name, char *val, size_t cap) {
-  if (!strcmp(name, "UseCompressedOops") || !strcmp(name, "UseCompressedClassPointers")) {
-    snprintf(val, cap, "%s", jc_ref_is_compressed() ? "true" : "false");
-    return 1;
-  }
-  if (!strcmp(name, "MaxHeapSize")) {
-    snprintf(val, cap, "%lld", (long long)jc_heap_max_bytes());
-    return 1;
-  }
-  if (!strcmp(name, "InitialHeapSize") || !strcmp(name, "MinHeapSize")) {
-    snprintf(val, cap, "%lld", (long long)jc_heap_initial_bytes());
-    return 1;
-  }
+  if (jc_vm_diag_option(name, val, cap)) return 1;
   return 0;
 }
 static int64_t vmopt_new(const char *name, const char *value) {
@@ -2147,7 +2145,10 @@ static int64_t vmopt_new(const char *name, const char *value) {
 int64_t jc_mgmt_hotspot_options(int64_t s) {
   (void)s;
   int64_t l = mgmt_list_new();
-  static const char *names[] = {"MaxHeapSize", "InitialHeapSize", "UseCompressedOops", "UseCompressedClassPointers"};
+  static const char *names[] = {"MaxHeapSize", "InitialHeapSize", "UseCompressedOops", "UseCompressedClassPointers",
+    "PrintGC", "PrintGCDetails", "PrintGCTimeStamps", "PrintGCDateStamps",
+    "HeapDumpOnOutOfMemoryError", "HeapDumpPath", "CrashOnOutOfMemoryError",
+    "OnOutOfMemoryError", "ErrorFile"};
   for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
     char val[64];
     if (hotspot_known_option(names[i], val, sizeof val)) jc_list_add(l, vmopt_new(names[i], val));

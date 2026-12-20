@@ -340,10 +340,151 @@ static void *ft_open_face(const char *path) {
   return face;
 }
 
+/* ------------------------------------------------------- fontconfig */
+typedef struct jc_fc_fontset { int nfont; int sfont; void **fonts; } jc_fc_fontset;
+typedef void *(*fc_load_config_fn)(void);
+typedef void *(*fc_name_parse_fn)(const char *);
+typedef int (*fc_pattern_add_int_fn)(void *, const char *, int);
+typedef int (*fc_pattern_add_double_fn)(void *, const char *, double);
+typedef int (*fc_pattern_add_str_fn)(void *, const char *, const unsigned char *);
+typedef int (*fc_substitute_fn)(void *, void *, int);
+typedef void (*fc_default_sub_fn)(void *);
+typedef void *(*fc_font_match_fn)(void *, void *, int *);
+typedef int (*fc_pattern_get_str_fn)(void *, const char *, int, unsigned char **);
+typedef int (*fc_pattern_get_int_fn)(void *, const char *, int, int *);
+typedef void (*fc_pattern_destroy_fn)(void *);
+typedef void (*fc_config_destroy_fn)(void *);
+typedef void *(*fc_config_get_fonts_fn)(void *, int);
+
+static int g_fc_tried, g_fc_ok;
+static void *g_fc_lib, *g_fc_config;
+static fc_name_parse_fn p_fc_name_parse;
+static fc_pattern_add_int_fn p_fc_pattern_add_int;
+static fc_pattern_add_double_fn p_fc_pattern_add_double;
+static fc_substitute_fn p_fc_config_substitute;
+static fc_default_sub_fn p_fc_default_substitute;
+static fc_font_match_fn p_fc_font_match;
+static fc_pattern_get_str_fn p_fc_pattern_get_string;
+static fc_pattern_get_int_fn p_fc_pattern_get_int;
+static fc_pattern_destroy_fn p_fc_pattern_destroy;
+static fc_config_get_fonts_fn p_fc_config_get_fonts;
+static char g_fc_path_buf[4][512];
+static int g_fc_path_slot;
+
+static int fc_init(void) {
+  if (g_fc_tried) return g_fc_ok;
+  g_fc_tried = 1;
+  static const char *libs[] = {
+    "libfontconfig.so.1", "libfontconfig.so",
+    "/usr/lib/x86_64-linux-gnu/libfontconfig.so.1",
+    "/usr/lib/aarch64-linux-gnu/libfontconfig.so.1",
+    "libfontconfig.1.dylib", "libfontconfig.dylib", NULL
+  };
+  for (int i = 0; libs[i] && !g_fc_lib; i++) g_fc_lib = jc_dl_open(libs[i]);
+  if (!g_fc_lib) g_fc_lib = jc_dl_open_search("fontconfig");
+  if (!g_fc_lib) return 0;
+  fc_load_config_fn load = (fc_load_config_fn)jc_dl_symbol(g_fc_lib, "FcInitLoadConfigAndFonts");
+  p_fc_name_parse = (fc_name_parse_fn)jc_dl_symbol(g_fc_lib, "FcNameParse");
+  p_fc_pattern_add_int = (fc_pattern_add_int_fn)jc_dl_symbol(g_fc_lib, "FcPatternAddInteger");
+  p_fc_pattern_add_double = (fc_pattern_add_double_fn)jc_dl_symbol(g_fc_lib, "FcPatternAddDouble");
+  p_fc_config_substitute = (fc_substitute_fn)jc_dl_symbol(g_fc_lib, "FcConfigSubstitute");
+  p_fc_default_substitute = (fc_default_sub_fn)jc_dl_symbol(g_fc_lib, "FcDefaultSubstitute");
+  p_fc_font_match = (fc_font_match_fn)jc_dl_symbol(g_fc_lib, "FcFontMatch");
+  p_fc_pattern_get_string = (fc_pattern_get_str_fn)jc_dl_symbol(g_fc_lib, "FcPatternGetString");
+  p_fc_pattern_get_int = (fc_pattern_get_int_fn)jc_dl_symbol(g_fc_lib, "FcPatternGetInteger");
+  p_fc_pattern_destroy = (fc_pattern_destroy_fn)jc_dl_symbol(g_fc_lib, "FcPatternDestroy");
+  p_fc_config_get_fonts = (fc_config_get_fonts_fn)jc_dl_symbol(g_fc_lib, "FcConfigGetFonts");
+  if (!load || !p_fc_name_parse || !p_fc_font_match || !p_fc_pattern_get_string) return 0;
+  g_fc_config = load();
+  if (!g_fc_config) return 0;
+  g_fc_ok = 1;
+  return 1;
+}
+
+static const char *fc_find_path(const char *family, int style) {
+  if (!fc_init()) return NULL;
+  char pattern[256];
+  snprintf(pattern, sizeof pattern, "%s:weight=%s:slant=%s",
+           (family && family[0]) ? family : "sans-serif",
+           (style & 1) ? "bold" : "regular",
+           (style & 2) ? "italic" : "roman");
+  void *pat = p_fc_name_parse(pattern);
+  if (!pat) return NULL;
+  if (p_fc_pattern_add_int) {
+    p_fc_pattern_add_int(pat, "weight", (style & 1) ? 200 : 80);
+    p_fc_pattern_add_int(pat, "slant", (style & 2) ? 100 : 0);
+  }
+  if (p_fc_config_substitute) p_fc_config_substitute(g_fc_config, pat, 0);
+  if (p_fc_default_substitute) p_fc_default_substitute(pat);
+  int result = 0;
+  void *match = p_fc_font_match(g_fc_config, pat, &result);
+  if (p_fc_pattern_destroy) p_fc_pattern_destroy(pat);
+  if (!match) return NULL;
+  unsigned char *file = NULL;
+  int ok = p_fc_pattern_get_string(match, "file", 0, &file);
+  const char *out = NULL;
+  if (ok == 0 && file && file[0]) {
+    int slot = g_fc_path_slot++ & 3;
+    snprintf(g_fc_path_buf[slot], sizeof g_fc_path_buf[slot], "%s", (const char *)file);
+    out = g_fc_path_buf[slot];
+  }
+  if (p_fc_pattern_destroy) p_fc_pattern_destroy(match);
+  return out;
+}
+
+static int fc_style_of_pattern(void *pat) {
+  int weight = 80, slant = 0;
+  if (p_fc_pattern_get_int) {
+    p_fc_pattern_get_int(pat, "weight", 0, &weight);
+    p_fc_pattern_get_int(pat, "slant", 0, &slant);
+  }
+  return (weight >= 180 ? 1 : 0) | (slant >= 90 ? 2 : 0);
+}
+
+static int fc_family_count_cached;
+static char **fc_family_cache;
+
+static int fc_cmp_cstr(const void *a, const void *b) {
+  return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+static void fc_build_families(void) {
+  if (!fc_init() || !p_fc_config_get_fonts || fc_family_cache) return;
+  jc_fc_fontset *fset = (jc_fc_fontset *)p_fc_config_get_fonts(g_fc_config, 0);
+  if (!fset || fset->nfont <= 0) return;
+  char **tmp = (char **)GC_MALLOC(sizeof(char *) * (size_t)fset->nfont);
+  int n = 0;
+  for (int i = 0; i < fset->nfont; i++) {
+    void *pat = fset->fonts[i];
+    if (!pat) continue;
+    for (int idx = 0; idx < 4; idx++) {
+      unsigned char *fam = NULL;
+      if (p_fc_pattern_get_string(pat, "family", idx, &fam) != 0 || !fam) break;
+      if (!fam[0]) continue;
+      int dup = 0;
+      for (int j = 0; j < n; j++) if (strcmp(tmp[j], (const char *)fam) == 0) { dup = 1; break; }
+      if (!dup) {
+        size_t len = strlen((const char *)fam);
+        char *copy = (char *)GC_MALLOC(len + 1);
+        memcpy(copy, fam, len + 1);
+        tmp[n++] = copy;
+      }
+    }
+  }
+  if (n > 1) qsort(tmp, (size_t)n, sizeof(char *), fc_cmp_cstr);
+  fc_family_cache = tmp;
+  fc_family_count_cached = n;
+}
+
 static void *ft_find_face(const char *family, int style) {
   const char *env = getenv("JC_FONT_PATH");
   if (env && env[0]) {
     void *f = ft_open_face(env);
+    if (f) return f;
+  }
+  const char *fcpath = fc_find_path(family, style);
+  if (fcpath) {
+    void *f = ft_open_face(fcpath);
     if (f) return f;
   }
   int kind = font_kind(family);
@@ -430,6 +571,92 @@ int jc_font_rasterize_glyph(const char *family, int32_t style, int32_t size,
   return ft_glyph(family, style, size, codepoint, out);
 }
 
+int jc_font_query_metrics(const char *family, int32_t style, int32_t size,
+                          jc_font_metrics *out) {
+  if (!out) return 0;
+  memset(out, 0, sizeof *out);
+  if (size <= 0) size = 12;
+  if (size > 512) size = 512;
+  if (!ft_init()) return 0;
+  void *face = ft_find_face(family, style);
+  if (!face) return 0;
+  FT_FaceRec *fr = (FT_FaceRec *)face;
+  int upem = fr->units_per_EM ? fr->units_per_EM : 1000;
+  int asc = (int)((double)fr->ascender * size / upem + 0.5);
+  int desc = (int)(-(double)fr->descender * size / upem + 0.5);
+  if (asc <= 0) asc = (int)(size * 0.8 + 0.5);
+  if (desc <= 0) desc = (int)(size * 0.2 + 0.5);
+  int adv = (int)(size * 0.6 + 0.5);
+  if (p_ft_set_pixel_sizes(face, 0, (FT_UInt)size) == 0) {
+    FT_UInt idx = p_ft_get_char_index ? p_ft_get_char_index(face, (FT_ULong)'W') : 0;
+    if (idx && p_ft_load_glyph && p_ft_load_glyph(face, idx, 0) == 0) {
+      FT_GlyphSlotRec *slot = (FT_GlyphSlotRec *)fr->glyph;
+      if (slot && slot->advance.x > 0) adv = (int)(slot->advance.x / 64.0 + 0.5);
+    }
+  }
+  out->ascent = asc; out->descent = desc; out->leading = 0;
+  out->height = asc + desc;
+  out->max_ascent = asc; out->max_descent = desc; out->max_advance = adv;
+  return 1;
+}
+
+int32_t jc_font_char_width(const char *family, int32_t style, int32_t size,
+                           int32_t codepoint) {
+  if (size <= 0) size = 12;
+  if (size > 512) size = 512;
+  if (!ft_init()) return 0;
+  void *face = ft_find_face(family, style);
+  if (!face) return 0;
+  if (p_ft_set_pixel_sizes(face, 0, (FT_UInt)size) != 0) return 0;
+  FT_ULong ch = (FT_ULong)(codepoint > 0 ? codepoint : ' ');
+  FT_UInt idx = p_ft_get_char_index ? p_ft_get_char_index(face, ch) : 0;
+  if (idx == 0 && ch != '?') idx = p_ft_get_char_index ? p_ft_get_char_index(face, (FT_ULong)'?') : 0;
+  if (p_ft_load_glyph && p_ft_load_glyph(face, idx, 0) == 0) {
+    FT_FaceRec *fr = (FT_FaceRec *)face;
+    FT_GlyphSlotRec *slot = (FT_GlyphSlotRec *)fr->glyph;
+    if (slot) return (int32_t)(slot->advance.x / 64.0 + 0.5);
+  }
+  return (int32_t)(size * 0.6 + 0.5);
+}
+
+int32_t jc_font_text_width(const char *family, int32_t style, int32_t size,
+                           const uint32_t *codepoints, int32_t count) {
+  if (!codepoints || count <= 0) return 0;
+  if (size <= 0) size = 12;
+  if (size > 512) size = 512;
+  if (!ft_init()) return 0;
+  void *face = ft_find_face(family, style);
+  if (!face) return 0;
+  if (p_ft_set_pixel_sizes(face, 0, (FT_UInt)size) != 0) return 0;
+  FT_FaceRec *fr = (FT_FaceRec *)face;
+  int32_t total = 0;
+  for (int32_t i = 0; i < count; i++) {
+    uint32_t cp = codepoints[i];
+    if (cp == '\n' || cp == '\r') continue;
+    FT_ULong ch = (FT_ULong)(cp ? cp : ' ');
+    FT_UInt idx = p_ft_get_char_index ? p_ft_get_char_index(face, ch) : 0;
+    if (idx == 0 && ch != '?') idx = p_ft_get_char_index ? p_ft_get_char_index(face, (FT_ULong)'?') : 0;
+    int32_t adv = (int32_t)(size * 0.6 + 0.5);
+    if (p_ft_load_glyph && p_ft_load_glyph(face, idx, 0) == 0) {
+      FT_GlyphSlotRec *slot = (FT_GlyphSlotRec *)fr->glyph;
+      if (slot) adv = (int32_t)(slot->advance.x / 64.0 + 0.5);
+    }
+    total += adv;
+  }
+  return total;
+}
+
+int jc_font_family_count(void) {
+  fc_build_families();
+  return fc_family_count_cached;
+}
+
+const char *jc_font_family_name(int index) {
+  fc_build_families();
+  if (index < 0 || index >= fc_family_count_cached) return NULL;
+  return fc_family_cache[index];
+}
+
 #elif defined(__APPLE__)
 
 /* ------------------------------------------------------------- CoreText */
@@ -477,6 +704,9 @@ static cg_context_set_gray_fill_fn p_cg_context_set_gray_fill;
 static cg_context_fill_rect_fn p_cg_context_fill_rect;
 
 static int g_ct_tried, g_ct_ok;
+#if !defined(JC_PLATFORM_IOS)
+static void *g_ct_handle, *g_cg_handle, *g_cf_handle;
+#endif
 
 #if defined(JC_PLATFORM_IOS)
 extern CFStringRef CFStringCreateWithCString(CFAllocatorRef, const char *, uint32_t);
@@ -541,6 +771,7 @@ static int ct_init(void) {
     ct_close_frameworks(ct, cg, cf);
     return 0;
   }
+  g_ct_handle = ct; g_cg_handle = cg; g_cf_handle = cf;
   p_cf_string_create = (ct_cf_string_create_fn)jc_dl_symbol(cf, "CFStringCreateWithCString");
   p_cf_release = (ct_cf_release_fn)jc_dl_symbol(cf, "CFRelease");
   p_ct_font_create = (ct_font_create_fn)jc_dl_symbol(ct, "CTFontCreateWithName");
@@ -691,6 +922,165 @@ int jc_font_rasterize_glyph(const char *family, int32_t style, int32_t size,
   return ct_glyph(family, style, size, codepoint, out);
 }
 
+static CTFontRef ct_make_font(const char *family, int style, int size) {
+  if (!ct_init()) return NULL;
+  CFStringRef cfname = p_cf_string_create(NULL, ct_font_name(family, style), 0x08000100u);
+  if (!cfname) return NULL;
+  CTFontRef font = p_ct_font_create(cfname, (CGFloat)size, NULL);
+  p_cf_release(cfname);
+  return font;
+}
+
+int jc_font_query_metrics(const char *family, int32_t style, int32_t size,
+                          jc_font_metrics *out) {
+  if (!out) return 0;
+  memset(out, 0, sizeof *out);
+  if (size <= 0) size = 12;
+  if (size > 512) size = 512;
+  CTFontRef font = ct_make_font(family, style, size);
+  if (!font) return 0;
+  double asc = size * 0.8, desc = size * 0.2, lead = 0, adv = size * 0.6;
+#if !defined(JC_PLATFORM_IOS)
+  double (*get_asc)(CTFontRef) = (double (*)(CTFontRef))jc_dl_symbol(g_ct_handle, "CTFontGetAscent");
+  double (*get_desc)(CTFontRef) = (double (*)(CTFontRef))jc_dl_symbol(g_ct_handle, "CTFontGetDescent");
+  double (*get_lead)(CTFontRef) = (double (*)(CTFontRef))jc_dl_symbol(g_ct_handle, "CTFontGetLeading");
+  double (*get_adv)(CTFontRef, int, const CGGlyph *, CGSize *, CFIndex) =
+      (double (*)(CTFontRef, int, const CGGlyph *, CGSize *, CFIndex))
+      jc_dl_symbol(g_ct_handle, "CTFontGetAdvancesForGlyphs");
+  if (get_asc) asc = get_asc(font);
+  if (get_desc) desc = get_desc(font);
+  if (get_lead) lead = get_lead(font);
+  CGGlyph glyph = 0;
+  UniChar wc = 'W';
+  if (get_adv && p_ct_font_glyphs && p_ct_font_glyphs(font, &wc, &glyph, 1)) {
+    CGSize sz = {0, 0};
+    get_adv(font, 0, &glyph, &sz, 1);
+    if (sz.width > 0) adv = sz.width;
+  }
+#endif
+  p_cf_release(font);
+  out->ascent = (int32_t)(asc + 0.5);
+  out->descent = (int32_t)(desc + 0.5);
+  out->leading = (int32_t)(lead + 0.5);
+  out->height = out->ascent + out->descent + out->leading;
+  out->max_ascent = out->ascent;
+  out->max_descent = out->descent;
+  out->max_advance = (int32_t)(adv + 0.5);
+  return 1;
+}
+
+int32_t jc_font_char_width(const char *family, int32_t style, int32_t size,
+                           int32_t codepoint) {
+  if (size <= 0) size = 12;
+  if (size > 512) size = 512;
+  jc_glyph_bitmap gb;
+  if (ct_glyph(family, style, size, codepoint, &gb)) return gb.advance;
+  return (int32_t)(size * 0.6 + 0.5);
+}
+
+int32_t jc_font_text_width(const char *family, int32_t style, int32_t size,
+                           const uint32_t *codepoints, int32_t count) {
+  if (!codepoints || count <= 0) return 0;
+  if (size <= 0) size = 12;
+  if (size > 512) size = 512;
+  CTFontRef font = ct_make_font(family, style, size);
+  if (!font) return 0;
+  int32_t total = 0;
+  UniChar chars[256];
+  CGGlyph glyphs[256];
+  int32_t i = 0;
+  while (i < count) {
+    int n = 0;
+    while (i < count && n < 256) {
+      uint32_t cp = codepoints[i++];
+      if (cp == '\n' || cp == '\r') continue;
+      if (cp >= 0x10000) {
+        cp -= 0x10000;
+        chars[n++] = (UniChar)(0xD800 + (cp >> 10));
+        if (n < 256) chars[n++] = (UniChar)(0xDC00 + (cp & 0x3ff));
+      } else {
+        chars[n++] = (UniChar)cp;
+      }
+    }
+    if (n <= 0) continue;
+    if (p_ct_font_glyphs(font, chars, glyphs, (CFIndex)n)) {
+      CGSize *sizes = (CGSize *)GC_MALLOC_ATOMIC(sizeof(CGSize) * (size_t)n);
+      if (sizes) {
+        p_ct_font_advances(font, 0, glyphs, sizes, (CFIndex)n);
+        for (int j = 0; j < n; j++) total += (int32_t)(sizes[j].width + 0.5);
+      }
+    }
+  }
+  p_cf_release(font);
+  return total;
+}
+
+static int g_ct_family_count;
+static char **g_ct_families;
+
+static void ct_build_families(void) {
+  if (g_ct_families) return;
+  static const char *fallback[] = {"Dialog", "DialogInput", "Monospaced", "SansSerif", "Serif"};
+#if !defined(JC_PLATFORM_IOS)
+  if (ct_init() && g_cf_handle && g_ct_handle) {
+    typedef const void *(*cf_array_fn)(void);
+    typedef long (*cf_count_fn)(const void *);
+    typedef const void *(*cf_at_fn)(const void *, long);
+    typedef int (*cf_get_cstr_fn)(const void *, char *, long, uint32_t);
+    typedef void (*cf_release_fn)(const void *);
+    cf_array_fn copy_fams = (cf_array_fn)jc_dl_symbol(g_ct_handle, "CTFontManagerCopyAvailableFontFamilyNames");
+    cf_count_fn count = (cf_count_fn)jc_dl_symbol(g_cf_handle, "CFArrayGetCount");
+    cf_at_fn at = (cf_at_fn)jc_dl_symbol(g_cf_handle, "CFArrayGetValueAtIndex");
+    cf_get_cstr_fn getc = (cf_get_cstr_fn)jc_dl_symbol(g_cf_handle, "CFStringGetCString");
+    cf_release_fn rel = (cf_release_fn)jc_dl_symbol(g_cf_handle, "CFRelease");
+    if (copy_fams && count && at && getc) {
+      const void *arr = copy_fams();
+      if (arr) {
+        long n = count(arr);
+        if (n > 0 && n < 10000) {
+          char **tmp = (char **)GC_MALLOC(sizeof(char *) * (size_t)n);
+          int k = 0;
+          for (long i = 0; i < n; i++) {
+            const void *s = at(arr, i);
+            char buf[256];
+            if (s && getc(s, buf, sizeof buf, 0x08000100u) && buf[0]) {
+              int dup = 0;
+              for (int j = 0; j < k; j++) if (strcmp(tmp[j], buf) == 0) { dup = 1; break; }
+              if (!dup) {
+                size_t len = strlen(buf);
+                char *copy = (char *)GC_MALLOC(len + 1);
+                memcpy(copy, buf, len + 1);
+                tmp[k++] = copy;
+              }
+            }
+          }
+          if (rel) rel(arr);
+          if (k > 0) { g_ct_families = tmp; g_ct_family_count = k; return; }
+        } else if (rel) rel(arr);
+      }
+    }
+  }
+#endif
+  int n = (int)(sizeof(fallback) / sizeof(fallback[0]));
+  char **tmp = (char **)GC_MALLOC(sizeof(char *) * (size_t)n);
+  for (int i = 0; i < n; i++) {
+    size_t len = strlen(fallback[i]);
+    char *copy = (char *)GC_MALLOC(len + 1);
+    memcpy(copy, fallback[i], len + 1);
+    tmp[i] = copy;
+  }
+  g_ct_families = tmp;
+  g_ct_family_count = n;
+}
+
+int jc_font_family_count(void) { ct_build_families(); return g_ct_family_count; }
+
+const char *jc_font_family_name(int index) {
+  ct_build_families();
+  if (index < 0 || index >= g_ct_family_count) return NULL;
+  return g_ct_families[index];
+}
+
 #elif defined(_WIN32)
 
 /* ---------------------------------------------------------- DirectWrite */
@@ -825,6 +1215,104 @@ int jc_font_rasterize_glyph(const char *family, int32_t style, int32_t size,
   if (size <= 0) size = 12;
   if (size > 512) size = 512;
   return dw_glyph(family, style, size, codepoint, out);
+}
+
+int jc_font_query_metrics(const char *family, int32_t style, int32_t size,
+                          jc_font_metrics *out) {
+  if (!out) return 0;
+  memset(out, 0, sizeof *out);
+  if (size <= 0) size = 12;
+  if (size > 512) size = 512;
+  if (!dw_init()) return 0;
+  IDWriteFontCollection *coll = NULL;
+  if (FAILED(g_dw_factory->lpVtbl->GetSystemFontCollection(g_dw_factory, &coll, FALSE)) || !coll)
+    return 0;
+  int kind = font_kind(family);
+  const wchar_t *cand[3];
+  cand[0] = dw_family_name(family, kind);
+  cand[1] = kind == 1 ? L"Times New Roman" : kind == 2 ? L"Courier New" : L"Arial";
+  cand[2] = kind == 1 ? L"Georgia" : kind == 2 ? L"Consolas" : L"Tahoma";
+  UINT32 famIndex = 0; BOOL found = FALSE;
+  for (int i = 0; i < 3; i++) {
+    if (SUCCEEDED(coll->lpVtbl->FindFamilyName(coll, cand[i], &famIndex, &found)) && found) break;
+    found = FALSE;
+  }
+  if (!found) { coll->lpVtbl->Release(coll); return 0; }
+  IDWriteFontFamily *fam = NULL;
+  if (FAILED(coll->lpVtbl->GetFontFamily(coll, famIndex, &fam)) || !fam) {
+    coll->lpVtbl->Release(coll); return 0;
+  }
+  coll->lpVtbl->Release(coll);
+  IDWriteFont *font = NULL;
+  DWRITE_FONT_WEIGHT weight = (style & 1) ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_NORMAL;
+  DWRITE_FONT_STYLE fstyle = (style & 2) ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL;
+  if (FAILED(fam->lpVtbl->GetFirstMatchingFont(fam, weight, DWRITE_FONT_STRETCH_NORMAL,
+                                              fstyle, &font)) || !font) {
+    fam->lpVtbl->Release(fam); return 0;
+  }
+  fam->lpVtbl->Release(fam);
+  IDWriteFontFace *face = NULL;
+  if (FAILED(font->lpVtbl->CreateFontFace(font, &face)) || !face) {
+    font->lpVtbl->Release(font); return 0;
+  }
+  font->lpVtbl->Release(font);
+  DWRITE_FONT_METRICS fm;
+  memset(&fm, 0, sizeof fm);
+  face->lpVtbl->GetMetrics(face, &fm);
+  face->lpVtbl->Release(face);
+  double upem = fm.designUnitsPerEm ? (double)fm.designUnitsPerEm : 1000.0;
+  int asc = (int)((double)fm.ascent * size / upem + 0.5);
+  int desc = (int)((double)fm.descent * size / upem + 0.5);
+  int lead = (int)((double)fm.lineGap * size / upem + 0.5);
+  int adv = (int)((double)fm.designUnitsPerEm * 0.6 * size / upem + 0.5);
+  if (asc <= 0) asc = (int)(size * 0.8 + 0.5);
+  if (desc <= 0) desc = (int)(size * 0.2 + 0.5);
+  out->ascent = asc; out->descent = desc; out->leading = lead;
+  out->height = asc + desc + lead;
+  out->max_ascent = asc; out->max_descent = desc; out->max_advance = adv;
+  return 1;
+}
+
+int32_t jc_font_char_width(const char *family, int32_t style, int32_t size,
+                           int32_t codepoint) {
+  if (size <= 0) size = 12;
+  if (size > 512) size = 512;
+  jc_glyph_bitmap gb;
+  if (dw_glyph(family, style, size, codepoint, &gb)) return gb.advance;
+  return (int32_t)(size * 0.6 + 0.5);
+}
+
+int32_t jc_font_text_width(const char *family, int32_t style, int32_t size,
+                           const uint32_t *codepoints, int32_t count) {
+  if (!codepoints || count <= 0) return 0;
+  int32_t total = 0;
+  for (int32_t i = 0; i < count; i++) {
+    if (codepoints[i] == '\n' || codepoints[i] == '\r') continue;
+    total += jc_font_char_width(family, style, size, (int32_t)codepoints[i]);
+  }
+  return total;
+}
+
+static int g_dw_family_count;
+static char **g_dw_families;
+static void dw_build_families(void) {
+  if (g_dw_families) return;
+  static const char *fallback[] = {"Segoe UI", "Arial", "Consolas", "Times New Roman", "Courier New"};
+  int n = 5;
+  char **tmp = (char **)GC_MALLOC(sizeof(char *) * (size_t)n);
+  for (int i = 0; i < n; i++) {
+    size_t len = strlen(fallback[i]);
+    char *copy = (char *)GC_MALLOC(len + 1);
+    memcpy(copy, fallback[i], len + 1);
+    tmp[i] = copy;
+  }
+  g_dw_families = tmp; g_dw_family_count = n;
+}
+int jc_font_family_count(void) { dw_build_families(); return g_dw_family_count; }
+const char *jc_font_family_name(int index) {
+  dw_build_families();
+  if (index < 0 || index >= g_dw_family_count) return NULL;
+  return g_dw_families[index];
 }
 
 #endif

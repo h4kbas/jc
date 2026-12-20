@@ -731,6 +731,26 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 		}
 		return l.callRet("i64", "jc_sockopt", llvm.Arg{Type: "i32", Val: kind[4:]}), nil
 	}
+	if strings.HasPrefix(kind, "sc_state_") {
+		l.w.mustClass("javax/smartcardio/CardTerminals$State")
+		return l.callRet("i64", "jc_sc_state", llvm.Arg{Type: "i32", Val: kind[len("sc_state_"):]}), nil
+	}
+	if strings.HasPrefix(kind, "sctp_opt_") {
+		l.w.mustClass("com/sun/nio/sctp/SctpStandardSocketOptions")
+		l.w.mustClass("com/sun/nio/sctp/SctpStdSocketOption")
+		l.w.mustClass("com/sun/nio/sctp/SctpSocketOption")
+		return l.callRet("i64", "jc_sctp_option", llvm.Arg{Type: "i32", Val: kind[len("sctp_opt_"):]}), nil
+	}
+	if strings.HasPrefix(kind, "sctp_enum_") {
+		parts := strings.Split(kind[len("sctp_enum_"):], "_")
+		if len(parts) == 2 {
+			l.w.mustClass("com/sun/nio/sctp/HandlerResult")
+			l.w.mustClass("com/sun/nio/sctp/AssociationChangeNotification$AssocChangeEvent")
+			l.w.mustClass("com/sun/nio/sctp/PeerAddressChangeNotification$AddressChangeEvent")
+			return l.callRet("i64", "jc_sctp_enum", llvm.Arg{Type: "i32", Val: parts[0]},
+				llvm.Arg{Type: "i32", Val: parts[1]}), nil
+		}
+	}
 	if strings.HasPrefix(kind, "pf_") {
 		if l.w.ClassRef("java/net/StandardProtocolFamily") == nil {
 			l.w.mustClass("java/net/StandardProtocolFamily")

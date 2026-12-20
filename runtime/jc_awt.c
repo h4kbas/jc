@@ -2,6 +2,8 @@
  * Portable headless implementation with a single in-process raster backend. */
 #include "jc.h"
 #include "jc_awt_ops.h"
+#include "jc_gui.h"
+#include "jc_font.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -131,6 +133,15 @@ static int32_t is_headless(void) {
 static void throw_headless(void) {
   throw_cls("java/awt/HeadlessException", NULL);
 }
+
+static int native_gui_active(void);
+static void awt_native_pump(void);
+static void awt_native_window_sync(int64_t o);
+static void awt_native_window_hide(int64_t o);
+static void awt_native_window_destroy(int64_t o);
+static void awt_native_window_render(int64_t o);
+static void awt_native_mark_dirty(int64_t o);
+static void awt_native_bounds_changed(int64_t o);
 
 static int swing_action_listener_call(int64_t target, int64_t ev);
 
@@ -285,9 +296,21 @@ static void *edt_main(void *arg) {
   jc_cond_broadcast(&g_edt_cv);
   pthread_mutex_unlock(&g_edt_mu);
   for (;;) {
+    awt_native_pump();
     awt_eq *q = eq_of(g_system_eq);
     pthread_mutex_lock(&q->mu);
-    while (!q->head) jc_cond_wait(&q->cv, &q->mu);
+    while (!q->head) {
+      struct timespec ts;
+      clock_gettime(CLOCK_REALTIME, &ts);
+      ts.tv_nsec += 10 * 1000 * 1000;
+      if (ts.tv_nsec >= 1000 * 1000 * 1000) { ts.tv_sec++; ts.tv_nsec -= 1000 * 1000 * 1000; }
+      jc_cond_timedwait(&q->cv, &q->mu, &ts);
+      if (!q->head) {
+        pthread_mutex_unlock(&q->mu);
+        awt_native_pump();
+        pthread_mutex_lock(&q->mu);
+      }
+    }
     awt_node *n = q->head;
     q->head = n->next;
     if (!q->head) q->tail = NULL;
@@ -343,13 +366,25 @@ static void eq_post(int64_t qo, int64_t ev) {
 }
 static int64_t eq_pop_block(int64_t qo) {
   awt_eq *q = eq_of(qo);
-  pthread_mutex_lock(&q->mu);
-  while (!q->head) jc_cond_wait(&q->cv, &q->mu);
-  awt_node *n = q->head;
-  q->head = n->next;
-  if (!q->head) q->tail = NULL;
-  pthread_mutex_unlock(&q->mu);
-  return n->event;
+  for (;;) {
+    pthread_mutex_lock(&q->mu);
+    if (!q->head) {
+      struct timespec ts;
+      clock_gettime(CLOCK_REALTIME, &ts);
+      ts.tv_nsec += 10 * 1000 * 1000;
+      if (ts.tv_nsec >= 1000 * 1000 * 1000) { ts.tv_sec++; ts.tv_nsec -= 1000 * 1000 * 1000; }
+      jc_cond_timedwait(&q->cv, &q->mu, &ts);
+    }
+    if (q->head) {
+      awt_node *n = q->head;
+      q->head = n->next;
+      if (!q->head) q->tail = NULL;
+      pthread_mutex_unlock(&q->mu);
+      return n->event;
+    }
+    pthread_mutex_unlock(&q->mu);
+    awt_native_pump();
+  }
 }
 static int64_t eq_peek(int64_t qo, int32_t want) {
   awt_eq *q = eq_of(qo);
@@ -388,6 +423,9 @@ struct awt_comp {
   int64_t actionListeners;
   int64_t dropTarget;
   int64_t self;
+  int32_t native_win;
+  int32_t native_dirty;
+  int64_t native_last_render;
   void *swing;
 };
 static awt_comp *comp_of(int64_t o) {
@@ -732,9 +770,22 @@ static int font_is_mono(int64_t f) {
   int mono = strstr(u, "Mono") != NULL || strstr(u, "Courier") != NULL || strstr(u, "mono") != NULL;
   return mono;
 }
+static int font_native_metrics(int64_t f, jc_font_metrics *out) {
+  if (!native_gui_active() || !out) return 0;
+  awt_font *ft = font_of(f);
+  char *fam = (ft && ft->name) ? U(ft->name) : NULL;
+  return jc_font_query_metrics(fam ? fam : "Dialog", ft ? ft->style : 0,
+                               font_size_of(f), out);
+}
 static int32_t font_char_width(int64_t f, int32_t ch) {
   if (ch == '\n' || ch == '\r') return 0;
   int32_t sz = font_size_of(f);
+  if (native_gui_active()) {
+    awt_font *ft = font_of(f);
+    char *fam = (ft && ft->name) ? U(ft->name) : NULL;
+    int32_t w = jc_font_char_width(fam ? fam : "Dialog", ft ? ft->style : 0, sz, ch);
+    if (w > 0) return w;
+  }
   if (font_is_mono(f)) return (int32_t)((sz * 60 + 50) / 100);
   if (ch == ' ' || ch == 'i' || ch == 'l' || ch == 'I' || ch == '.' || ch == ',') return (sz * 3 + 5) / 12;
   if (ch >= 0x1100) return sz;
@@ -743,6 +794,17 @@ static int32_t font_char_width(int64_t f, int32_t ch) {
 static int32_t font_str_width(int64_t f, int64_t str) {
   if (!str) return 0;
   jc_string *st = (jc_string *)(intptr_t)str;
+  if (native_gui_active() && st->length > 0) {
+    awt_font *ft = font_of(f);
+    char *fam = (ft && ft->name) ? U(ft->name) : NULL;
+    uint32_t *cps = (uint32_t *)GC_MALLOC_ATOMIC(sizeof(uint32_t) * (size_t)st->length);
+    if (cps) {
+      for (int32_t i = 0; i < st->length; i++) cps[i] = st->chars[i];
+      int32_t w = jc_font_text_width(fam ? fam : "Dialog", ft ? ft->style : 0,
+                                     font_size_of(f), cps, st->length);
+      if (w > 0) return w;
+    }
+  }
   int32_t w = 0;
   for (int32_t i = 0; i < st->length; i++) w += font_char_width(f, st->chars[i]);
   return w;
@@ -1764,6 +1826,354 @@ static void dnd_handle_mouse_event(int64_t src, int64_t ev) {
 #include "jc_java2d_impl.h"
 #include "jc_swing_impl.h"
 
+/* ------------------------------------------------- native display peers */
+static int64_t g_native_awt_windows[JC_GUI_MAX_WINDOWS + 1];
+
+static int native_gui_active(void) {
+  static int inited = 0;
+  static int ok = 0;
+  if (inited) return ok;
+  inited = 1;
+  if (jc_gui_available() && jc_gui_init()) {
+    ok = 1;
+    atexit(jc_gui_shutdown);
+    (void)system_eq();
+    edt_ensure();
+  }
+  return ok;
+}
+
+static int64_t awt_window_ancestor(int64_t o) {
+  for (int guard = 0; o && guard < 64; guard++) {
+    awt_comp *c = comp_of(o);
+    if (c->native_win) return o;
+    if (c->parent) { o = c->parent; continue; }
+    jc_class *k = jc_class_of(o);
+    for (; k; k = k->super) {
+      if (k->name && (strcmp(k->name, "java/awt/Window") == 0 ||
+                      strcmp(k->name, "java/awt/Frame") == 0 ||
+                      strcmp(k->name, "java/awt/Dialog") == 0 ||
+                      strcmp(k->name, "javax/swing/JFrame") == 0 ||
+                      strcmp(k->name, "javax/swing/JDialog") == 0 ||
+                      strcmp(k->name, "javax/swing/JWindow") == 0))
+        return o;
+    }
+    break;
+  }
+  return 0;
+}
+
+static void awt_paint_basic_rec(int64_t o, int64_t g);
+
+static void awt_paint_basic_rec(int64_t o, int64_t g) {
+  if (!o || !g) return;
+  awt_comp *c = comp_of(o);
+  if (!c->visible) return;
+  awt_graphics *gg = gfx_of(g);
+  if (!gg || !gg->pix) return;
+  awt_graphics saved = *gg;
+  if (c->opaque || c->is_container) {
+    int32_t bg = c->bg ? color_argb(c->bg) : 0xffc0c0c0;
+    sw_fill(gg, 0, 0, c->w, c->h, bg);
+  }
+  void *paint_fn = jc_reflect_method_fn(jc_class_of(o), "paint", "(Ljava/awt/Graphics;)V");
+  if (paint_fn) {
+    int64_t argv[2] = {o, g};
+    int64_t out = 0;
+    jc_call_with_loader_caught(jc_class_of(o), paint_fn, argv, 2, &out);
+  } else {
+    const char *cn = jc_class_of(o)->name;
+    if (c->text && (strstr(cn, "Label") || strstr(cn, "Button") || strstr(cn, "Checkbox") ||
+                    strstr(cn, "CheckboxMenuItem") || strstr(cn, "MenuItem"))) {
+      int64_t oldfont = gg->font;
+      if (c->font) gg->font = c->font;
+      if (strstr(cn, "Button") || strstr(cn, "Checkbox")) {
+        sw_fill(gg, 1, 1, c->w - 2, c->h - 2, 0xffe0e0e0);
+        sw_frame(gg, 0, 0, c->w, c->h, 0xff808080);
+      }
+      sw_set_color(gg, c->fg ? color_argb(c->fg) : 0xff000000);
+      j2d_draw_string(gg, c->text, 4.0, (double)(c->h / 2 + 4));
+      gg->font = oldfont;
+    }
+  }
+  if (c->components) {
+    int32_t n = jc_list_size(c->components);
+    for (int32_t i = 0; i < n; i++) {
+      int64_t ch = jc_list_get(c->components, i);
+      awt_comp *cc = comp_of(ch);
+      if (!cc->visible) continue;
+      awt_graphics child = saved;
+      double ox = cc->x, oy = cc->y;
+      if (!child.xfInit) { child.xf[0]=1; child.xf[1]=0; child.xf[2]=0; child.xf[3]=1; child.xfInit=1; }
+      child.xf[4] += ox; child.xf[5] += oy;
+      int64_t cg = new_obj("java/awt/Graphics");
+      awt_graphics *cgp = gfx_of(cg);
+      *cgp = child;
+      cgp->w = cc->x + cc->w; cgp->h = cc->y + cc->h;
+      awt_paint_basic_rec(ch, cg);
+    }
+  }
+  *gg = saved;
+}
+
+static void awt_native_render_window(int64_t o) {
+  if (!o || !native_gui_active()) return;
+  awt_comp *c = comp_of(o);
+  if (!c->native_win) return;
+  int32_t w = c->w > 0 ? c->w : 1, h = c->h > 0 ? c->h : 1;
+  int64_t img = make_image(w, h, 2, "java/awt/image/BufferedImage");
+  awt_image *im = image_of(img);
+  if (!im || !im->pix) return;
+  uint32_t bg = c->bg ? (uint32_t)color_argb(c->bg) : 0xffc0c0c0u;
+  for (int32_t i = 0; i < w * h; i++) im->pix[i] = bg;
+  int64_t g = make_graphics_for_image(img, "java/awt/Graphics2D");
+  if (c->swing) {
+    sw_layout(o);
+    sw_paint_tree(o, g);
+  } else {
+    awt_paint_basic_rec(o, g);
+  }
+  c->backbuffer = img;
+  jc_gui_window_present(c->native_win, im->pix, w, h);
+  c->native_dirty = 0;
+  c->native_last_render = jc_gui_now_ms();
+}
+
+static void awt_native_window_sync(int64_t o) {
+  if (!o || !native_gui_active()) return;
+  awt_comp *c = comp_of(o);
+  if (!c->native_win) {
+    char *title = c->title ? U(c->title) : NULL;
+    int w = c->w > 0 ? c->w : 1, h = c->h > 0 ? c->h : 1;
+    c->native_win = jc_gui_window_create(title ? title : "JC", c->x, c->y, w, h,
+                                         c->resizable ? 1 : 0, c->undecorated ? 1 : 0);
+    if (c->native_win > 0 && c->native_win <= JC_GUI_MAX_WINDOWS)
+      g_native_awt_windows[c->native_win] = o;
+  }
+  if (c->native_win) {
+    jc_gui_window_move(c->native_win, c->x, c->y);
+    jc_gui_window_resize(c->native_win, c->w > 0 ? c->w : 1, c->h > 0 ? c->h : 1);
+    jc_gui_window_show(c->native_win, 1);
+    awt_native_render_window(o);
+  }
+}
+
+static void awt_native_window_hide(int64_t o) {
+  if (!o) return;
+  awt_comp *c = comp_of(o);
+  if (c->native_win) jc_gui_window_show(c->native_win, 0);
+}
+
+static void awt_native_window_destroy(int64_t o) {
+  if (!o) return;
+  awt_comp *c = comp_of(o);
+  if (c->native_win > 0) {
+    if (c->native_win <= JC_GUI_MAX_WINDOWS) g_native_awt_windows[c->native_win] = 0;
+    jc_gui_window_destroy(c->native_win);
+    c->native_win = 0;
+  }
+  c->native_dirty = 0;
+}
+
+static void awt_native_mark_dirty(int64_t o) {
+  int64_t win = awt_window_ancestor(o);
+  if (win) comp_of(win)->native_dirty = 1;
+}
+
+static void awt_native_bounds_changed(int64_t o) {
+  awt_comp *c = comp_of(o);
+  if (c->native_win) {
+    jc_gui_window_move(c->native_win, c->x, c->y);
+    jc_gui_window_resize(c->native_win, c->w > 0 ? c->w : 1, c->h > 0 ? c->h : 1);
+  }
+  awt_native_mark_dirty(o);
+}
+
+static int64_t awt_deepest_at(int64_t o, int32_t x, int32_t y, int32_t *lx, int32_t *ly) {
+  awt_comp *c = comp_of(o);
+  if (!c->visible || x < 0 || y < 0 || x >= c->w || y >= c->h) return 0;
+  if (c->swing) {
+    swing_extra *s = (swing_extra *)c->swing;
+    if (s->contentPane && s->contentPane != o) {
+      awt_comp *cc = comp_of(s->contentPane);
+      if (cc->w > 0 && cc->h > 0 && x >= cc->x && y >= cc->y &&
+          x < cc->x + cc->w && y < cc->y + cc->h) {
+        int64_t hit = awt_deepest_at(s->contentPane, x - cc->x, y - cc->y, lx, ly);
+        if (hit) return hit;
+      }
+    }
+  }
+  if (c->components) {
+    for (int32_t i = jc_list_size(c->components) - 1; i >= 0; i--) {
+      int64_t ch = jc_list_get(c->components, i);
+      awt_comp *cc = comp_of(ch);
+      int64_t hit = awt_deepest_at(ch, x - cc->x, y - cc->y, lx, ly);
+      if (hit) return hit;
+    }
+  }
+  *lx = x; *ly = y;
+  return o;
+}
+
+static int64_t awt_find_native_window(int id, int32_t *x, int32_t *y) {
+  if (id <= 0 || id > JC_GUI_MAX_WINDOWS) return 0;
+  int64_t o = g_native_awt_windows[id];
+  if (!o) return 0;
+  if (x) *x = 0;
+  if (y) *y = 0;
+  return o;
+}
+
+static void awt_native_post_mouse(int64_t source, int32_t id, int32_t x, int32_t y,
+                                  int32_t button, int32_t click, int32_t state) {
+  if (!source) return;
+  int64_t ev = new_obj("java/awt/event/MouseEvent");
+  awt_event *e = ev_of(ev);
+  e->source = source; e->id = id; e->when = (int64_t)time(NULL) * 1000;
+  e->modifiers = state; e->x = x; e->y = y; e->button = button; e->clickCount = click;
+  jc_evt_init(ev, source);
+  eq_post(system_eq(), ev);
+}
+
+static void awt_native_post_key(int64_t source, int32_t id, int32_t keycode,
+                                int32_t keychar, int32_t state) {
+  if (!source) return;
+  int64_t ev = new_obj("java/awt/event/KeyEvent");
+  awt_event *e = ev_of(ev);
+  e->source = source; e->id = id; e->when = (int64_t)time(NULL) * 1000;
+  e->modifiers = state; e->keyCode = keycode; e->keyChar = keychar;
+  jc_evt_init(ev, source);
+  eq_post(system_eq(), ev);
+}
+
+static void awt_native_post_window(int64_t source, int32_t id) {
+  if (!source) return;
+  int64_t ev = new_obj("java/awt/event/WindowEvent");
+  awt_event *e = ev_of(ev);
+  e->source = source; e->id = id; e->when = (int64_t)time(NULL) * 1000;
+  jc_evt_init(ev, source);
+  eq_post(system_eq(), ev);
+}
+
+static void awt_native_handle_event(const jc_gui_event *gev) {
+  int32_t lx = 0, ly = 0;
+  int64_t win = awt_find_native_window(gev->window, NULL, NULL);
+  if (!win) return;
+  awt_comp *wc = comp_of(win);
+  switch (gev->type) {
+    case JC_GUI_EVENT_WINDOW_CLOSE:
+      awt_native_post_window(win, 201);
+      wc->visible = 0; wc->showing = 0;
+      awt_native_window_hide(win);
+      break;
+    case JC_GUI_EVENT_WINDOW_RESIZE:
+      if (gev->width > 0 && gev->height > 0) {
+        if (wc->w != gev->width || wc->h != gev->height) {
+          wc->w = gev->width; wc->h = gev->height; wc->valid = 0;
+          int64_t ev = new_obj("java/awt/event/ComponentEvent");
+          awt_event *ce = ev_of(ev);
+          ce->source = win; ce->id = 101; ce->when = (int64_t)time(NULL) * 1000;
+          jc_evt_init(ev, win);
+          eq_post(system_eq(), ev);
+        }
+        wc->native_dirty = 1;
+      }
+      break;
+    case JC_GUI_EVENT_WINDOW_EXPOSE:
+    case JC_GUI_EVENT_WINDOW_FOCUS_IN:
+    case JC_GUI_EVENT_WINDOW_FOCUS_OUT:
+      if (gev->type == JC_GUI_EVENT_WINDOW_EXPOSE) wc->native_dirty = 1;
+      break;
+    case JC_GUI_EVENT_MOUSE_MOVE:
+    case JC_GUI_EVENT_MOUSE_DOWN:
+    case JC_GUI_EVENT_MOUSE_UP: {
+      int64_t target = awt_deepest_at(win, gev->x, gev->y, &lx, &ly);
+      if (!target) { target = win; lx = gev->x; ly = gev->y; }
+      int32_t id = gev->type == JC_GUI_EVENT_MOUSE_DOWN ? 501 :
+                   gev->type == JC_GUI_EVENT_MOUSE_UP ? 502 : 503;
+      if (gev->type == JC_GUI_EVENT_MOUSE_UP) {
+        awt_native_post_mouse(target, 502, lx, ly, gev->button, 0, gev->state);
+        awt_native_post_mouse(target, 500, lx, ly, gev->button, 1, gev->state);
+      } else {
+        awt_native_post_mouse(target, id, lx, ly, gev->button, gev->click_count, gev->state);
+      }
+      if (gev->type == JC_GUI_EVENT_MOUSE_UP) {
+        const char *cn = jc_class_of(target)->name;
+        if (strstr(cn, "Button")) {
+          int64_t ev = new_obj("java/awt/event/ActionEvent");
+          awt_event *ae = ev_of(ev);
+          ae->source = target; ae->id = 1001; ae->when = (int64_t)time(NULL) * 1000;
+          ae->command = comp_of(target)->actionCommand ? comp_of(target)->actionCommand : comp_of(target)->text;
+          jc_evt_init(ev, target);
+          eq_post(system_eq(), ev);
+        }
+      }
+      wc->native_dirty = 1;
+      break;
+    }
+    case JC_GUI_EVENT_KEY_DOWN:
+    case JC_GUI_EVENT_KEY_UP:
+    case JC_GUI_EVENT_CHAR:
+      awt_native_post_key(win, gev->type == JC_GUI_EVENT_KEY_DOWN ? 401 :
+                          gev->type == JC_GUI_EVENT_KEY_UP ? 402 : 400,
+                          gev->keycode, (int32_t)gev->codepoint, gev->state);
+      break;
+    default:
+      break;
+  }
+}
+
+static void awt_native_pump(void) {
+  if (!native_gui_active()) return;
+  jc_gui_event ev;
+  for (int i = 0; i < 64; i++) {
+    if (!jc_gui_poll_event(&ev)) break;
+    awt_native_handle_event(&ev);
+  }
+  int64_t now = jc_gui_now_ms();
+  for (int i = 1; i <= JC_GUI_MAX_WINDOWS; i++) {
+    int64_t o = g_native_awt_windows[i];
+    if (!o) continue;
+    awt_comp *c = comp_of(o);
+    if (c->native_win && c->showing && (c->native_dirty || now - c->native_last_render > 100)) {
+      awt_native_render_window(o);
+    }
+  }
+}
+
+/* ------------------------------------------------------------- Robot */
+static void awt_robot_inject_mouse(int32_t type, int32_t button, int32_t click) {
+  int px = 0, py = 0, rx = 0, ry = 0;
+  jc_gui_pointer_pos(&px, &py);
+  int id = jc_gui_window_at(px, py, &rx, &ry);
+  if (!id) return;
+  jc_gui_event ev;
+  memset(&ev, 0, sizeof ev);
+  ev.type = type; ev.window = id; ev.x = rx; ev.y = ry;
+  ev.button = button; ev.click_count = click;
+  jc_gui_inject_event(&ev);
+}
+static void awt_robot_inject_key(int32_t type, int32_t keycode) {
+  int id = jc_gui_focus_window();
+  if (!id) {
+    int px = 0, py = 0, rx = 0, ry = 0;
+    jc_gui_pointer_pos(&px, &py);
+    id = jc_gui_window_at(px, py, &rx, &ry);
+  }
+  if (!id) return;
+  jc_gui_event ev;
+  memset(&ev, 0, sizeof ev);
+  ev.type = type; ev.window = id; ev.keycode = keycode;
+  if (keycode >= 32 && keycode < 127) ev.codepoint = (uint32_t)keycode;
+  else if (keycode == 10) ev.codepoint = '\n';
+  else if (keycode == 9) ev.codepoint = '\t';
+  jc_gui_inject_event(&ev);
+  if (type == JC_GUI_EVENT_KEY_DOWN && ev.codepoint >= 32 && ev.codepoint < 127) {
+    jc_gui_event ce = ev; ce.type = JC_GUI_EVENT_CHAR;
+    jc_gui_inject_event(&ce);
+  }
+}
+
 /* ----------------------------------------------------------- dispatcher */
 static int64_t awt_dispatch(int32_t op, int64_t o,
                             int64_t a0, int64_t a1, int64_t a2, int64_t a3,
@@ -2048,12 +2458,18 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
       return tk;
     }
     case AWT_Toolkit_getSystemEventQueue: return system_eq();
-    case AWT_Toolkit_getScreenSize:
+    case AWT_Toolkit_getScreenSize: {
       if (is_headless()) { throw_headless(); return 0; }
+      int sw = 0, sh = 0;
+      if (native_gui_active() && jc_gui_screen_size(&sw, &sh) && sw > 0 && sh > 0)
+        return new_dim(sw, sh);
       return new_dim(1920, 1080);
-    case AWT_Toolkit_getScreenResolution:
+    }
+    case AWT_Toolkit_getScreenResolution: {
       if (is_headless()) { throw_headless(); return 0; }
-      return 96;
+      int dpi = native_gui_active() ? jc_gui_screen_dpi() : 0;
+      return dpi > 0 ? dpi : 96;
+    }
     case AWT_Toolkit_getScreenInsets: {
       int64_t ins = new_obj("java/awt/Insets");
       *(int64_t *)((char *)(intptr_t)ins + 8) = 0;
@@ -2125,18 +2541,30 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
       return ge;
     }
     case AWT_GraphicsEnvironment_getAvailableFontFamilyNames: {
-      static const char *names[] = {"Dialog", "DialogInput", "Monospaced", "SansSerif", "Serif"};
+      static const char *fb[] = {"Dialog", "DialogInput", "Monospaced", "SansSerif", "Serif"};
+      int n = native_gui_active() ? jc_font_family_count() : 0;
+      if (n > 0) {
+        int64_t arr = new_array_ref("[Ljava/lang/String;", n);
+        for (int i = 0; i < n; i++) {
+          const char *nm = jc_font_family_name(i);
+          arr_set(arr, i, S(nm ? nm : ""));
+        }
+        return arr;
+      }
       int64_t arr = new_array_ref("[Ljava/lang/String;", 5);
-      for (int i = 0; i < 5; i++) arr_set(arr, i, S(names[i]));
+      for (int i = 0; i < 5; i++) arr_set(arr, i, S(fb[i]));
       return arr;
     }
     case AWT_GraphicsEnvironment_getAllFonts: {
-      static const char *names[] = {"Dialog", "DialogInput", "Monospaced", "SansSerif", "Serif"};
-      int64_t arr = new_array_ref("[Ljava/awt/Font;", 5);
-      for (int i = 0; i < 5; i++) {
+      static const char *fb[] = {"Dialog", "DialogInput", "Monospaced", "SansSerif", "Serif"};
+      int n = native_gui_active() ? jc_font_family_count() : 0;
+      if (n <= 0) n = 5;
+      int64_t arr = new_array_ref("[Ljava/awt/Font;", n);
+      for (int i = 0; i < n; i++) {
         int64_t f = new_obj("java/awt/Font");
         awt_font *ft = (awt_font *)state8(f, sizeof(awt_font));
-        ft->name = S(names[i]); ft->style = 0; ft->size = 12;
+        const char *nm = n > 5 ? jc_font_family_name(i) : fb[i];
+        ft->name = S(nm ? nm : "Dialog"); ft->style = 0; ft->size = 12;
         arr_set(arr, i, f);
       }
       return arr;
@@ -2151,11 +2579,19 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
       arr_set(arr, 0, new_obj("java/awt/GraphicsDevice"));
       return arr;
     }
-    case AWT_GraphicsEnvironment_getCenterPoint: return new_point(960, 540);
+    case AWT_GraphicsEnvironment_getCenterPoint: {
+      int sw = 1920, sh = 1080;
+      if (native_gui_active()) jc_gui_screen_size(&sw, &sh);
+      return new_point(sw / 2, sh / 2);
+    }
     case AWT_GraphicsDevice_getDefaultConfiguration: return new_obj("java/awt/GraphicsConfiguration");
     case AWT_GraphicsDevice_getIDstring: return S("Default Screen Device");
     case AWT_GraphicsDevice_getType: return 0;
-    case AWT_GraphicsConfiguration_getBounds: return new_rect(0, 0, 1920, 1080);
+    case AWT_GraphicsConfiguration_getBounds: {
+      int sw = 1920, sh = 1080;
+      if (native_gui_active()) jc_gui_screen_size(&sw, &sh);
+      return new_rect(0, 0, sw, sh);
+    }
     case AWT_GraphicsConfiguration_getDevice: return new_obj("java/awt/GraphicsDevice");
     case AWT_GraphicsConfiguration_createCompatibleImage:
       return make_image((int32_t)a0, (int32_t)a1, 2, "java/awt/image/BufferedImage");
@@ -2734,13 +3170,41 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
       return S(b);
     }
     case AWT_FontMetrics_getFont: { int64_t *st=(int64_t*)state8(o,16); return st[0]; }
-    case AWT_FontMetrics_getHeight: { int64_t *st=(int64_t*)state8(o,16); return font_size_of(st[0])+5; }
-    case AWT_FontMetrics_getAscent: { int64_t *st=(int64_t*)state8(o,16); return font_size_of(st[0])+3; }
-    case AWT_FontMetrics_getDescent: { int64_t *st=(int64_t*)state8(o,16); return font_size_of(st[0])/4; }
-    case AWT_FontMetrics_getLeading: return 0;
-    case AWT_FontMetrics_getMaxAscent: { int64_t *st=(int64_t*)state8(o,16); return font_size_of(st[0])+4; }
-    case AWT_FontMetrics_getMaxDescent: { int64_t *st=(int64_t*)state8(o,16); return font_size_of(st[0])/3; }
-    case AWT_FontMetrics_getMaxAdvance: { int64_t *st=(int64_t*)state8(o,16); return font_char_width(st[0],'W'); }
+    case AWT_FontMetrics_getHeight: {
+      int64_t *st=(int64_t*)state8(o,16); jc_font_metrics m;
+      if (font_native_metrics(st[0], &m)) return m.height;
+      return font_size_of(st[0])+5;
+    }
+    case AWT_FontMetrics_getAscent: {
+      int64_t *st=(int64_t*)state8(o,16); jc_font_metrics m;
+      if (font_native_metrics(st[0], &m)) return m.ascent;
+      return font_size_of(st[0])+3;
+    }
+    case AWT_FontMetrics_getDescent: {
+      int64_t *st=(int64_t*)state8(o,16); jc_font_metrics m;
+      if (font_native_metrics(st[0], &m)) return m.descent;
+      return font_size_of(st[0])/4;
+    }
+    case AWT_FontMetrics_getLeading: {
+      int64_t *st=(int64_t*)state8(o,16); jc_font_metrics m;
+      if (font_native_metrics(st[0], &m)) return m.leading;
+      return 0;
+    }
+    case AWT_FontMetrics_getMaxAscent: {
+      int64_t *st=(int64_t*)state8(o,16); jc_font_metrics m;
+      if (font_native_metrics(st[0], &m)) return m.max_ascent;
+      return font_size_of(st[0])+4;
+    }
+    case AWT_FontMetrics_getMaxDescent: {
+      int64_t *st=(int64_t*)state8(o,16); jc_font_metrics m;
+      if (font_native_metrics(st[0], &m)) return m.max_descent;
+      return font_size_of(st[0])/3;
+    }
+    case AWT_FontMetrics_getMaxAdvance: {
+      int64_t *st=(int64_t*)state8(o,16); jc_font_metrics m;
+      if (font_native_metrics(st[0], &m)) return m.max_advance;
+      return font_char_width(st[0],'W');
+    }
     case AWT_FontMetrics_stringWidth: {
       int64_t *st=(int64_t*)state8(o,16); return font_str_width(st[0], a0);
     }
@@ -2765,8 +3229,10 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
       return j2d_new_frc(1,0);
     case AWT_FontMetrics_getStringBounds: {
       int64_t *st=(int64_t*)state8(o,16);
-      double w=font_str_width(st[0],a0), h=font_size_of(st[0])+5;
-      return j2d_new_rect2d(0,font_size_of(st[0])+3,w,h);
+      jc_font_metrics m; double asc=font_size_of(st[0])+3, h=font_size_of(st[0])+5;
+      if (font_native_metrics(st[0], &m)) { asc=m.ascent; h=m.height; }
+      double w=font_str_width(st[0],a0);
+      return j2d_new_rect2d(0,asc,w,h);
     }
     case AWT_FontRenderContext_init_init:
       j2d_set_frc(o,0,1,0); return 0;
@@ -3241,10 +3707,12 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
         if (k->name && strcmp(k->name,"java/awt/Window")==0) { iswin = 1; break; }
       if (iswin && c->visible && !old) {
         c->displayable=1; c->showing=1;
+        awt_native_window_sync(o);
         int64_t ev=new_obj("java/awt/event/WindowEvent");
         awt_event *e=ev_of(ev); e->source=o; e->id=200; e->when=(int64_t)time(NULL)*1000; jc_evt_init(ev,o);
         dispatch_listeners(o,"java/awt/event/WindowListener","windowOpened","(Ljava/awt/event/WindowEvent;)V",ev);
-      } else if (iswin && !c->visible) { c->showing=0; }
+      } else if (iswin && !c->visible) { c->showing=0; awt_native_window_hide(o); }
+      awt_native_mark_dirty(o);
       return 0;
     }
     case AWT_Component_show: comp_of(o)->visible=1; return 0;
@@ -3273,21 +3741,21 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
       return new_point(x,y);
     }
     case AWT_Component_setLocation:
-    case AWT_Component_move: comp_of(o)->x=(int32_t)a0; comp_of(o)->y=(int32_t)a1; return 0;
-    case AWT_Component_setLocation_2: comp_of(o)->x=point_x(a0); comp_of(o)->y=point_y(a0); return 0;
+    case AWT_Component_move: comp_of(o)->x=(int32_t)a0; comp_of(o)->y=(int32_t)a1; awt_native_bounds_changed(o); return 0;
+    case AWT_Component_setLocation_2: comp_of(o)->x=point_x(a0); comp_of(o)->y=point_y(a0); awt_native_bounds_changed(o); return 0;
     case AWT_Component_getSize: { awt_comp *c=comp_of(o); return new_dim(c->w,c->h); }
     case AWT_Component_getSize_2: { awt_comp *c=comp_of(o); if(a0) set_dim(a0,c->w,c->h); return a0; }
     case AWT_Component_setSize:
-    case AWT_Component_resize: { awt_comp *c=comp_of(o); c->w=(int32_t)a0; c->h=(int32_t)a1; c->valid=0; return 0; }
-    case AWT_Component_setSize_2: { awt_comp *c=comp_of(o); c->w=dim_w(a0); c->h=dim_h(a0); c->valid=0; return 0; }
+    case AWT_Component_resize: { awt_comp *c=comp_of(o); c->w=(int32_t)a0; c->h=(int32_t)a1; c->valid=0; awt_native_bounds_changed(o); return 0; }
+    case AWT_Component_setSize_2: { awt_comp *c=comp_of(o); c->w=dim_w(a0); c->h=dim_h(a0); c->valid=0; awt_native_bounds_changed(o); return 0; }
     case AWT_Component_getBounds: { awt_comp *c=comp_of(o); return new_rect(c->x,c->y,c->w,c->h); }
     case AWT_Component_getBounds_2: { awt_comp *c=comp_of(o); if(a0) rect_set_i(a0,c->x,c->y,c->w,c->h); return a0; }
     case AWT_Component_setBounds: {
-      awt_comp *c=comp_of(o); c->x=(int32_t)a0;c->y=(int32_t)a1;c->w=(int32_t)a2;c->h=(int32_t)a3;c->valid=0; return 0;
+      awt_comp *c=comp_of(o); c->x=(int32_t)a0;c->y=(int32_t)a1;c->w=(int32_t)a2;c->h=(int32_t)a3;c->valid=0; awt_native_bounds_changed(o); return 0;
     }
     case AWT_Component_setBounds_2: {
       awt_comp *c=comp_of(o); int32_t x,y,w,h; rect_get_i(a0,&x,&y,&w,&h);
-      c->x=x;c->y=y;c->w=w;c->h=h;c->valid=0; return 0;
+      c->x=x;c->y=y;c->w=w;c->h=h;c->valid=0; awt_native_bounds_changed(o); return 0;
     }
     case AWT_Component_getX: return comp_of(o)->x;
     case AWT_Component_getY: return comp_of(o)->y;
@@ -3366,7 +3834,7 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
     case AWT_Component_repaint:
     case AWT_Component_repaint_2:
     case AWT_Component_repaint_3:
-    case AWT_Component_repaint_4: return 0;
+    case AWT_Component_repaint_4: awt_native_mark_dirty(o); return 0;
     case AWT_Component_createImage:
       return make_image((int32_t)a0,(int32_t)a1,2,"java/awt/Image");
     case AWT_Component_contains: {
@@ -3583,6 +4051,7 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
         if(c->components) for(int32_t i=0;i<jc_list_size(c->components);i++){ awt_comp *cc=comp_of(jc_list_get(c->components,i)); int32_t cw=(int32_t)comp_pref_w(cc),ch=(int32_t)comp_pref_h(cc); if(cw>maxw)maxw=cw; if(ch>maxh)maxh=ch; }
         if(maxw>0||maxh>0){ c->w=maxw; c->h=maxh; }
       }
+      awt_native_bounds_changed(o);
       return 0;
     }
     case AWT_Window_setLocationRelativeTo: {
@@ -3614,6 +4083,7 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
     case AWT_Window_isActive: return comp_of(o)->active;
     case AWT_Window_dispose: {
       awt_comp *c=comp_of(o); c->visible=0; c->showing=0; c->displayable=0;
+      awt_native_window_destroy(o);
       int64_t ev=new_obj("java/awt/event/WindowEvent");
       awt_event *e=ev_of(ev); e->source=o; e->id=202; e->when=(int64_t)time(NULL)*1000; jc_evt_init(ev,o);
       dispatch_listeners(o,"java/awt/event/WindowListener","windowClosed","(Ljava/awt/event/WindowEvent;)V",ev);
@@ -3628,7 +4098,7 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
       c->resizable=1; c->displayable=1; c->showing=c->visible; return 0;
     }
     case AWT_Frame_getTitle: return comp_of(o)->title;
-    case AWT_Frame_setTitle: comp_of(o)->title=a0; return 0;
+    case AWT_Frame_setTitle: comp_of(o)->title=a0; if(comp_of(o)->native_win){ char *t=U(a0); jc_gui_window_set_title(comp_of(o)->native_win,t); } return 0;
     case AWT_Frame_isResizable: return comp_of(o)->resizable;
     case AWT_Frame_setResizable: comp_of(o)->resizable=(int32_t)a0; return 0;
     case AWT_Frame_getIconImage: return comp_of(o)->iconImage;
@@ -3655,7 +4125,7 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
       c->resizable=1; c->displayable=1; c->showing=c->visible; return 0;
     }
     case AWT_Dialog_getTitle: return comp_of(o)->title;
-    case AWT_Dialog_setTitle: comp_of(o)->title=a0; return 0;
+    case AWT_Dialog_setTitle: comp_of(o)->title=a0; if(comp_of(o)->native_win){ char *t=U(a0); jc_gui_window_set_title(comp_of(o)->native_win,t); } return 0;
     case AWT_Dialog_isModal: return comp_of(o)->modal;
     case AWT_Dialog_setModal: comp_of(o)->modal=(int32_t)a0; return 0;
     case AWT_Dialog_isResizable: return comp_of(o)->resizable;
@@ -5227,6 +5697,149 @@ static int64_t awt_dispatch(int32_t op, int64_t o,
     case AWT_PrinterJob_getCopies: { int64_t *st=(int64_t*)state8(o,48); int32_t n=((int32_t*)((char*)st+36))[0]; return n>0?n:1; }
     case AWT_PrinterJob_setCopies: { int64_t *st=(int64_t*)state8(o,48); ((int32_t*)((char*)st+36))[0]=(int32_t)a0; return 0; }
     case AWT_Component_getAccessibleContext: return new_obj("javax/accessibility/AccessibleContext");
+    /* ---------------- Robot */
+    case AWT_Robot__init_:
+    case AWT_Robot__init__2: {
+      int32_t *rs = (int32_t *)state8(o, 16);
+      memset(rs, 0, 16);
+      if (is_headless()) { throw_headless(); return 0; }
+      if (!native_gui_active()) {
+        throw_cls("java/awt/AWTException", "No native display available");
+        return 0;
+      }
+      return 0;
+    }
+    case AWT_Robot_mouseMove:
+      jc_gui_pointer_move((int32_t)a0, (int32_t)a1);
+      awt_robot_inject_mouse(JC_GUI_EVENT_MOUSE_MOVE, 0, 0);
+      return 0;
+    case AWT_Robot_mousePress: {
+      int32_t b = (int32_t)a0;
+      if (b & 1024) b = 1; else if (b & 2048) b = 2; else if (b & 4096) b = 3;
+      awt_robot_inject_mouse(JC_GUI_EVENT_MOUSE_DOWN, b, 1);
+      return 0;
+    }
+    case AWT_Robot_mouseRelease: {
+      int32_t b = (int32_t)a0;
+      if (b & 1024) b = 1; else if (b & 2048) b = 2; else if (b & 4096) b = 3;
+      awt_robot_inject_mouse(JC_GUI_EVENT_MOUSE_UP, b, 0);
+      return 0;
+    }
+    case AWT_Robot_mouseWheel:
+      awt_robot_inject_mouse(JC_GUI_EVENT_MOUSE_WHEEL, (int32_t)a0, 0);
+      return 0;
+    case AWT_Robot_keyPress:
+      awt_robot_inject_key(JC_GUI_EVENT_KEY_DOWN, (int32_t)a0);
+      return 0;
+    case AWT_Robot_keyRelease:
+      awt_robot_inject_key(JC_GUI_EVENT_KEY_UP, (int32_t)a0);
+      return 0;
+    case AWT_Robot_createScreenCapture: {
+      int32_t rx = 0, ry = 0, rw = 1, rh = 1;
+      if (a0) rect_get_i(a0, &rx, &ry, &rw, &rh);
+      if (rw < 1) rw = 1;
+      if (rh < 1) rh = 1;
+      int64_t img = make_image(rw, rh, 2, "java/awt/image/BufferedImage");
+      awt_image *im = image_of(img);
+      int sw = 0, sh = 0;
+      if (!native_gui_active() || !jc_gui_screen_size(&sw, &sh) || sw <= 0 || sh <= 0) {
+        sw = rx + rw; sh = ry + rh;
+      }
+      uint32_t *buf = (uint32_t *)GC_MALLOC_ATOMIC(sizeof(uint32_t) * (size_t)sw * (size_t)sh);
+      if (!buf) return img;
+      memset(buf, 0, sizeof(uint32_t) * (size_t)sw * (size_t)sh);
+      jc_gui_capture_screen(buf, sw, sh);
+      for (int32_t y = 0; y < rh; y++) {
+        for (int32_t x = 0; x < rw; x++) {
+          int32_t sx = rx + x, sy = ry + y;
+          uint32_t p = 0xff000000u;
+          if (sx >= 0 && sy >= 0 && sx < sw && sy < sh) p = buf[(size_t)sy * (size_t)sw + (size_t)sx];
+          if (im && im->pix) im->pix[(size_t)y * (size_t)rw + (size_t)x] = p;
+        }
+      }
+      return img;
+    }
+    case AWT_Robot_getPixelColor: {
+      int sw = 0, sh = 0;
+      uint32_t argb = 0xff000000u;
+      if (native_gui_active() && jc_gui_screen_size(&sw, &sh) && sw > 0 && sh > 0) {
+        uint32_t *buf = (uint32_t *)GC_MALLOC_ATOMIC(sizeof(uint32_t) * (size_t)sw * (size_t)sh);
+        if (buf) {
+          memset(buf, 0, sizeof(uint32_t) * (size_t)sw * (size_t)sh);
+          jc_gui_capture_screen(buf, sw, sh);
+          int32_t x = (int32_t)a0, y = (int32_t)a1;
+          if (x >= 0 && y >= 0 && x < sw && y < sh) argb = buf[(size_t)y * (size_t)sw + (size_t)x];
+        }
+      }
+      return make_color((int32_t)argb);
+    }
+    case AWT_Robot_delay: {
+      int32_t ms = (int32_t)a0;
+      if (ms > 0) jc_sleep_ns((uint64_t)ms * 1000000ULL);
+      return 0;
+    }
+    case AWT_Robot_setAutoDelay: {
+      int32_t *rs = (int32_t *)state8(o, 16); rs[0] = (int32_t)a0; return 0;
+    }
+    case AWT_Robot_setAutoWaitForIdle: {
+      int32_t *rs = (int32_t *)state8(o, 16); rs[1] = (int32_t)a0; return 0;
+    }
+    case AWT_Robot_waitForIdle: jc_sleep_ns(5 * 1000000ULL); return 0;
+    case AWT_Robot_getAutoDelay: {
+      int32_t *rs = (int32_t *)state8(o, 16); return rs[0];
+    }
+    case AWT_Robot_isAutoWaitForIdle: {
+      int32_t *rs = (int32_t *)state8(o, 16); return rs[1] != 0;
+    }
+    /* ---------------- DisplayMode / MouseInfo */
+    case AWT_DisplayMode__init_: {
+      int32_t *st = (int32_t *)state8(o, 16);
+      st[0] = (int32_t)a0; st[1] = (int32_t)a1;
+      st[2] = (int32_t)a2; st[3] = (int32_t)a3;
+      return 0;
+    }
+    case AWT_DisplayMode_getWidth: { int32_t *st=(int32_t*)state8(o,16); return st[0]; }
+    case AWT_DisplayMode_getHeight: { int32_t *st=(int32_t*)state8(o,16); return st[1]; }
+    case AWT_DisplayMode_getRefreshRate: { int32_t *st=(int32_t*)state8(o,16); return st[3]; }
+    case AWT_DisplayMode_getBitDepth: { int32_t *st=(int32_t*)state8(o,16); return st[2]; }
+    case AWT_GraphicsDevice_getDisplayMode: {
+      int sw = 1920, sh = 1080, dpi = 96;
+      if (native_gui_active()) { jc_gui_screen_size(&sw, &sh); dpi = jc_gui_screen_dpi(); }
+      int64_t dm = new_obj("java/awt/DisplayMode");
+      int32_t *st = (int32_t *)state8(dm, 16);
+      st[0] = sw; st[1] = sh; st[2] = 32; st[3] = 60;
+      (void)dpi;
+      return dm;
+    }
+    case AWT_GraphicsDevice_getAvailableDisplayModes: {
+      int64_t arr = new_array_ref("[Ljava/awt/DisplayMode;", 1);
+      arr_set(arr, 0, awt_dispatch(AWT_GraphicsDevice_getDisplayMode, o, 0,0,0,0,0,0,0,0,0,0,0,0,0,0));
+      return arr;
+    }
+    case AWT_MouseInfo_getPointerInfo: {
+      int px = 0, py = 0;
+      if (native_gui_active()) jc_gui_pointer_pos(&px, &py);
+      int64_t pi = new_obj("java/awt/PointerInfo");
+      int64_t *st = (int64_t *)state8(pi, 24);
+      st[0] = new_obj("java/awt/GraphicsDevice");
+      st[1] = new_point(px, py);
+      ((int32_t *)((char *)st + 16))[0] = 3;
+      return pi;
+    }
+    case AWT_MouseInfo_getNumberOfButtons: return 3;
+    case AWT_PointerInfo__init_: {
+      int64_t *st = (int64_t *)state8(o, 24);
+      st[0] = a0; st[1] = a1; ((int32_t *)((char *)st + 16))[0] = (int32_t)a2;
+      return 0;
+    }
+    case AWT_PointerInfo_getLocation: {
+      int64_t *st = (int64_t *)state8(o, 24);
+      return st[1] ? st[1] : new_point(0, 0);
+    }
+    case AWT_PointerInfo_getDevice: {
+      int64_t *st = (int64_t *)state8(o, 24);
+      return st[0] ? st[0] : new_obj("java/awt/GraphicsDevice");
+    }
     /* ... geometry 2D / color / fonts / graphics appended below ... */
     default: {
       int handled=0;

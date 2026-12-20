@@ -3078,10 +3078,14 @@ against HotSpot where applicable:
   HTTPS/TLS, Netty-style nonblocking NIO echo, and Tomcat-style servlet
   request/response dispatch.
 
-The gate proves the documented T4 portable subset. It does not claim native
-window-system peers, OpenJFX Glass native libraries, or full external
-Netty/Tomcat JAR stacks; those remain documented gaps handled by `jc bundle`
-when a full JVM is required.
+The fast gate proves the portable subset. Native display verification is provided
+by `TestNativeGUISwingPeers` and `TestNativeGUIJavaFXPeers` (opt-in with
+`JC_NATIVE_GUI_TEST=1` on a host with X11/XWayland or AppKit): they open real
+Swing/JavaFX windows, check native screen/font metrics, capture the window with
+`java.awt.Robot`, and deliver a native mouse click to Swing. CI runs them under
+Xvfb on Linux and on the macOS runner. jc still does not load OpenJFX's own
+native Glass libraries or full external Netty/Tomcat JAR stacks; those remain
+handled by `jc bundle` when a full JVM is required.
 
 ## JNI bridge (W7)
 
@@ -3404,3 +3408,41 @@ new allocation; it also runs with explicit `JC_REF_STRATEGY=uncompressed` and
 with `JC_MAX_HEAP=5g` under both `compressed` and `auto` to verify
 >4 GiB configuration parsing, limits and compressed selection without touching
 the host heap.
+
+
+## Crash diagnostics, symbolization, GC logs and diagnostic flags (W11)
+
+Native binaries accept HotSpot-style options before program arguments and via
+`JC_OPTS` / `JAVA_TOOL_OPTIONS`; `jc build` and `jc run` bake them as defaults.
+`-Xmx`/`-Xms` and `-XX:MaxHeapSize`/`InitialHeapSize` feed the same heap
+configuration used by `Runtime` and management beans, and
+`-XX:+/-UseCompressedOops` overrides the reference strategy.
+`RuntimeMXBean.getInputArguments()`, `jc jcmd <pid> VM.flags` and
+`HotSpotDiagnosticMXBean.getVMOption(...)` expose the effective flags.
+
+`-XX:+PrintGC`, `-XX:+PrintGCDetails`, `-XX:+PrintGCTimeStamps` and
+`-Xlog:gc[:file=<path>]` install a Boehm collection-event hook and emit
+`GC(n)` pause lines with heap usage and duration when collections run.
+`-XX:+HeapDumpOnOutOfMemoryError` with `-XX:HeapDumpPath` writes an HPROF dump
+on the first OOM, `-XX:OnOutOfMemoryError` runs a command, and
+`-XX:+CrashOnOutOfMemoryError` aborts.
+
+Uncaught exceptions print their full compiled Java stack trace, causes and
+suppressed exceptions to stderr. Fatal POSIX signals (`SIGSEGV`, `SIGBUS`,
+`SIGILL`, `SIGFPE`, `SIGABRT`) install alternate-stack handlers that write a
+HotSpot-style report to stderr and `-XX:ErrorFile` (default
+`hs_err_pid<pid>.log`). The report includes the crashing thread's Java
+frames (`J Class.method(File.java:line)`) and a native backtrace symbolized
+through `dladdr` with generated `M_Class__method__desc` symbols demangled to
+`Class.method`, then re-raises the signal so the process exits with the
+original failure.
+
+Tests added for W11: `TestParseVMRuntimeOptions` checks build-time extraction of
+`-Xmx`/`-Xms`/`-XX`/`-Xlog` flags; `TestW11RuntimeOptionsAndGCLogs` covers
+baked, `JC_OPTS` and runtime flag parsing, option reporting through management
+beans, argument stripping and GC log output to stderr and files;
+`TestW11OOMHooks` covers `HeapDumpOnOutOfMemoryError`/`HeapDumpPath` HPROF
+creation and `OnOutOfMemoryError`; `TestW11FatalSignalCrashReport` checks
+`SIGSEGV` reports, Java frames, native symbolization and `-XX:ErrorFile`; and
+`TestW11UncaughtStackTrace` checks uncaught stack traces with suppressed
+exceptions and causes including their own frames.

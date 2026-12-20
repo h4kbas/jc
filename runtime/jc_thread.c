@@ -1,5 +1,6 @@
 /* Threads, monitors and object wait/notify for jc compiled programs. */
 #include "jc.h"
+#include "jc_gui.h"
 
 #include <errno.h>
 #include <pthread.h>
@@ -1116,13 +1117,31 @@ void jc_thread_sleep2(int64_t millis, int32_t nanos) {
       interrupted = 1;
       break;
     }
-    int r = jc_cond_timedwait(&cur->cv, &cur->mu, &ts);
-    if (r == ETIMEDOUT) break;
+    struct timespec now;
+    clock_gettime(CLOCK_REALTIME, &now);
+    if (now.tv_sec > ts.tv_sec ||
+        (now.tv_sec == ts.tv_sec && now.tv_nsec >= ts.tv_nsec)) break;
+    struct timespec slice = now;
+    slice.tv_nsec += 10 * 1000 * 1000;
+    if (slice.tv_nsec >= 1000 * 1000 * 1000) {
+      slice.tv_sec++; slice.tv_nsec -= 1000 * 1000 * 1000;
+    }
+    int last = slice.tv_sec > ts.tv_sec ||
+               (slice.tv_sec == ts.tv_sec && slice.tv_nsec >= ts.tv_nsec);
+    if (last) slice = ts;
+    int r = jc_cond_timedwait(&cur->cv, &cur->mu, &slice);
     if (r == 0) {
       if (thread_is_interrupted(cur)) {
         interrupted = 1;
         break;
       }
+      continue;
+    }
+    if (r == ETIMEDOUT) {
+      if (last) break;
+      pthread_mutex_unlock(&cur->mu);
+      jc_gui_main_pump();
+      pthread_mutex_lock(&cur->mu);
       continue;
     }
     break;

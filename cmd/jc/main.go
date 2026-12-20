@@ -386,6 +386,7 @@ type options struct {
 	agents      multiFlag
 	agentPaths  multiFlag
 	agentLibs   multiFlag
+	vmOpts      multiFlag
 }
 
 type multiFlag []string
@@ -396,8 +397,14 @@ func (m *multiFlag) Set(v string) error {
 	return nil
 }
 
+func isVMRuntimeOption(a string) bool {
+	return strings.HasPrefix(a, "-XX:") || strings.HasPrefix(a, "-Xlog:") ||
+		strings.HasPrefix(a, "-Xmx") || strings.HasPrefix(a, "-Xms")
+}
+
 func parseFlags(args []string) (*options, []string, error) {
 	var norm []string
+	var vmOpts []string
 	for _, a := range args {
 		if strings.HasPrefix(a, "-javaagent:") {
 			norm = append(norm, "-javaagent", a[len("-javaagent:"):])
@@ -411,12 +418,14 @@ func parseFlags(args []string) (*options, []string, error) {
 			norm = append(norm, "-agentlib", a[len("-agentlib:"):])
 		} else if strings.HasPrefix(a, "-agentlib=") {
 			norm = append(norm, "-agentlib", a[len("-agentlib="):])
+		} else if isVMRuntimeOption(a) {
+			vmOpts = append(vmOpts, a)
 		} else {
 			norm = append(norm, a)
 		}
 	}
 	args = norm
-	o := &options{}
+	o := &options{vmOpts: vmOpts}
 	fs := flag.NewFlagSet("jc", flag.ContinueOnError)
 	fs.StringVar(&o.out, "o", "", "output")
 	fs.StringVar(&o.main, "main", "", "main class")
@@ -677,6 +686,7 @@ func loadProgram(o *options, inputs []string, check bool) (p *program, err error
 	parseNative(o.agentPaths, true)
 	parseNative(o.agentLibs, false)
 	w := compile.NewWorld(loader)
+	w.VmOptions = append([]string(nil), o.vmOpts...)
 	for _, a := range agents {
 		w.Agents = append(w.Agents, compile.AgentConfig{
 			Class: a.class, Options: a.options, HasOptions: a.hasOptions,

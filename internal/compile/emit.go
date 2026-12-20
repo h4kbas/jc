@@ -266,6 +266,8 @@ func declareRuntime(m *llvm.Module, target string) {
 		params []string
 	}
 	list := []fn{
+		{"jc_vm_add_option", "void", []string{"ptr"}},
+		{"jc_vm_init", "void", []string{"i32", "ptr"}},
 		{"jc_init", "void", nil},
 		{"jc_register_classes", "void", []string{"ptr", "i32"}},
 		{"jc_register_aot_class_bytes", "void", []string{"ptr", "i32"}},
@@ -6570,6 +6572,12 @@ func (w *World) emitMain(m *llvm.Module, runSym string, runCount int, reflectSym
 		b.CallVoid("@jc_register_annotated_roots", llvm.Arg{Type: "ptr", Val: annoRootSym},
 			llvm.Arg{Type: "i32", Val: fmt.Sprint(annoRootCount)})
 	}
+	for i, opt := range w.VmOptions {
+		sym := fmt.Sprintf("@vmopt.%d", i)
+		m.AddGlobal(sym + " = internal constant " + cStringLit(opt))
+		b.CallVoid("@jc_vm_add_option", llvm.Arg{Type: "ptr", Val: sym})
+	}
+	b.CallVoid("@jc_vm_init", llvm.Arg{Type: "i32", Val: "%a0"}, llvm.Arg{Type: "ptr", Val: "%a1"})
 	b.CallVoid("@jc_init")
 	m.AddGlobal("@attach.main = internal constant " + cStringLit(main.Name))
 	b.CallVoid("@jc_attach_init", llvm.Arg{Type: "i32", Val: "%a0"}, llvm.Arg{Type: "ptr", Val: "%a1"},

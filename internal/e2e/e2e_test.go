@@ -172,6 +172,12 @@ type result struct {
 	code     int
 }
 
+func runPortable(t *testing.T, dir, name string, args ...string) result {
+	t.Helper()
+	t.Setenv("JC_GUI", "portable")
+	return run(t, dir, name, args...)
+}
+
 func run(t *testing.T, dir, name string, args ...string) result {
 	t.Helper()
 	cmd := exec.Command(name, args...)

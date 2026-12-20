@@ -163,12 +163,12 @@
     },
     {
       "name": "java.smartcardio",
-      "status": "missing",
+      "status": "native",
       "app": "testdata/modules/java.smartcardio/Main.java",
       "tests": [
         "TestModuleParity"
       ],
-      "notes": "Smart-card API is not implemented natively."
+      "notes": "Smart-card terminals, cards, APDU channels and value types; host PC/SC backend with the JDK None provider fallback."
     },
     {
       "name": "java.sql",
@@ -599,12 +599,12 @@
     },
     {
       "name": "jdk.sctp",
-      "status": "missing",
+      "status": "native",
       "app": "testdata/modules/jdk.sctp/Main.java",
       "tests": [
         "TestModuleParity"
       ],
-      "notes": "SCTP channels are not implemented natively."
+      "notes": "SCTP channel/server/multi-channel surface, MessageInfo, notifications and socket options over host SCTP sockets."
     },
     {
       "name": "jdk.security.auth",

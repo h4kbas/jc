@@ -1,5 +1,6 @@
 /* java.io file system, streams and text formatting for jc compiled programs. */
 #include "jc.h"
+#include "jc_gui.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -2625,7 +2626,16 @@ int64_t jc_system_getProperty(int64_t key) {
 #endif
   }
   if (strcmp(k, "file.encoding") == 0) return str_cstr("UTF-8");
-  if (strcmp(k, "java.awt.headless") == 0) return str_cstr("true");
+  if (strcmp(k, "java.awt.headless") == 0)
+    return str_cstr(jc_gui_available() ? "false" : "true");
+  if (strcmp(k, "glass.platform") == 0 || strcmp(k, "javafx.platform") == 0) {
+    const char *b = jc_gui_backend_name();
+    if (strcmp(b, "cocoa") == 0) return str_cstr("mac");
+    if (strcmp(b, "win32") == 0) return str_cstr("win");
+    if (strcmp(b, "x11") == 0) return str_cstr("gtk");
+    return str_cstr("headless");
+  }
+  if (strcmp(k, "prism.order") == 0) return str_cstr("sw");
   if (strcmp(k, "java.library.path") == 0) {
 #ifdef _WIN32
     const char *lp = getenv("PATH");
