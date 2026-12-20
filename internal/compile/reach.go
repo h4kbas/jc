@@ -1147,6 +1147,10 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				"javax/security/auth/kerberos/KerberosKey", "javax/security/auth/kerberos/KerberosTicket",
 				"javax/security/auth/kerberos/KeyTab", "javax/crypto/SecretKey", "java/util/Date",
 				"java/net/InetAddress", "java/util/HashSet", "jc/EntryEnum",
+				"com/sun/security/jgss/GSSUtil", "com/sun/security/jgss/ExtendedGSSContext",
+				"com/sun/security/jgss/ExtendedGSSCredential", "com/sun/security/jgss/InquireType",
+				"com/sun/security/jgss/AuthorizationDataEntry", "com/sun/security/jgss/InquireSecContextPermission",
+				"java/io/InputStream", "java/io/OutputStream",
 			} {
 				w.mustClass(c)
 			}

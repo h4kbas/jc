@@ -142,13 +142,14 @@
     },
     {
       "name": "java.security.jgss",
-      "status": "partial",
+      "status": "native",
       "app": "testdata/modules/java.security.jgss/Main.java",
       "tests": [
         "TestModuleParity",
-        "TestCorpus"
+        "TestCorpus",
+        "TestGSSKerberosProviderSurface"
       ],
-      "notes": "GSS/Kerberos scaffolding; no token exchange or message wrapping."
+      "notes": "GSS/Kerberos names, OIDs, credentials, token exchange, context import/export and message wrapping."
     },
     {
       "name": "java.security.sasl",
@@ -613,13 +614,14 @@
     },
     {
       "name": "jdk.security.jgss",
-      "status": "partial",
+      "status": "native",
       "app": "testdata/modules/jdk.security.jgss/Main.java",
       "tests": [
         "TestModuleParity",
-        "TestCorpus"
+        "TestCorpus",
+        "TestGSSKerberosProviderSurface"
       ],
-      "notes": "GSSUtil/JAAS-GSS bridge is not fully implemented natively."
+      "notes": "GSSUtil JAAS bridge, Extended GSS interfaces, inquire types and authorization data entries."
     },
     {
       "name": "jdk.unsupported",

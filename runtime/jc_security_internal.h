@@ -17,6 +17,10 @@ int32_t jc_sec_perm_implies(int64_t p, int64_t other);
 
 
 int64_t jc_krb_principal_getName(int64_t o);
+void jc_krb_principal_init(int64_t o, int64_t nameStr, int32_t type);
+int32_t jc_krb_ticket_isInitial(int64_t o);
+void jc_subject_init(int64_t o);
+void jc_subject_init_args(int64_t o, int32_t read_only, int64_t principals, int64_t pub, int64_t priv);
 int64_t jc_sasl_authorizecb_getAuthorizedID(int64_t o);
 int32_t jc_sasl_authorizecb_isAuthorized(int64_t o);
 void jc_sasl_authorizecb_init(int64_t o, int64_t authn, int64_t authz);

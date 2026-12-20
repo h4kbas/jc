@@ -138,25 +138,37 @@ func init() {
 		"org/ietf/jgss/GSSException":                     {Name: "org/ietf/jgss/GSSException", Super: "java/lang/Exception", Size: 48},
 		"org/ietf/jgss/GSSName": {Name: "org/ietf/jgss/GSSName", Super: "java/lang/Object", IsIface: true, Size: 8,
 			Methods: [][2]string{
-				{"equals", "(Ljava/lang/Object;)Z"}, {"hashCode", "()I"}, {"toString", "()Ljava/lang/String;"},
+				{"equals", "(Ljava/lang/Object;)Z"}, {"equals", "(Lorg/ietf/jgss/GSSName;)Z"},
+				{"hashCode", "()I"}, {"toString", "()Ljava/lang/String;"},
 				{"getStringNameType", "()Lorg/ietf/jgss/Oid;"}, {"isAnonymous", "()Z"}, {"isMN", "()Z"},
 				{"export", "()[B"}, {"canonicalize", "(Lorg/ietf/jgss/Oid;)Lorg/ietf/jgss/GSSName;"},
 			}},
 		"org/ietf/jgss/GSSCredential": {Name: "org/ietf/jgss/GSSCredential", Super: "java/lang/Object", IsIface: true, Size: 8,
 			Methods: [][2]string{
 				{"dispose", "()V"}, {"getName", "()Lorg/ietf/jgss/GSSName;"},
-				{"getUsage", "()I"}, {"getMechanisms", "()Ljava/util/Enumeration;"},
+				{"getName", "(Lorg/ietf/jgss/Oid;)Lorg/ietf/jgss/GSSName;"},
+				{"getUsage", "()I"}, {"getUsage", "(Lorg/ietf/jgss/Oid;)I"},
+				{"getMechs", "()[Lorg/ietf/jgss/Oid;"}, {"getMechanisms", "()Ljava/util/Enumeration;"},
 				{"add", "(Lorg/ietf/jgss/GSSName;ILorg/ietf/jgss/Oid;II)V"},
 				{"getRemainingLifetime", "()I"}, {"getRemainingInitLifetime", "(Lorg/ietf/jgss/Oid;)I"},
 				{"getRemainingAcceptLifetime", "(Lorg/ietf/jgss/Oid;)I"},
+				{"equals", "(Ljava/lang/Object;)Z"}, {"hashCode", "()I"},
 			}},
-		"org/ietf/jgss/GSSContext":     {Name: "org/ietf/jgss/GSSContext", Super: "java/lang/Object", IsIface: true, Size: 8},
-		"org/ietf/jgss/MessageProp":    {Name: "org/ietf/jgss/MessageProp", Super: "java/lang/Object", Size: 24},
-		"org/ietf/jgss/ChannelBinding": {Name: "org/ietf/jgss/ChannelBinding", Super: "java/lang/Object", Size: 24},
-		"org/ietf/jgss/GSSManager":     {Name: "org/ietf/jgss/GSSManager", Super: "java/lang/Object", Size: 16},
-		"jc/GssNameImpl":               {Name: "jc/GssNameImpl", Super: "java/lang/Object", Size: 24},
-		"jc/GssContextImpl":            {Name: "jc/GssContextImpl", Super: "java/lang/Object", Size: 24},
-		"jc/GssCredentialImpl":         {Name: "jc/GssCredentialImpl", Super: "java/lang/Object", Size: 24},
+		"org/ietf/jgss/GSSContext":      {Name: "org/ietf/jgss/GSSContext", Super: "java/lang/Object", IsIface: true, Size: 8},
+		"org/ietf/jgss/MessageProp":     {Name: "org/ietf/jgss/MessageProp", Super: "java/lang/Object", Size: 24},
+		"org/ietf/jgss/ChannelBinding":  {Name: "org/ietf/jgss/ChannelBinding", Super: "java/lang/Object", Size: 24},
+		"org/ietf/jgss/GSSManager":      {Name: "org/ietf/jgss/GSSManager", Super: "java/lang/Object", Size: 16},
+		"jc/GssNameImpl":                {Name: "jc/GssNameImpl", Super: "java/lang/Object", Size: 24},
+		"jc/GssContextImpl":             {Name: "jc/GssContextImpl", Super: "java/lang/Object", Size: 24},
+		"jc/GssCredentialImpl":          {Name: "jc/GssCredentialImpl", Super: "java/lang/Object", Size: 24},
+		"com/sun/security/jgss/GSSUtil": {Name: "com/sun/security/jgss/GSSUtil", Super: "java/lang/Object", Size: 8},
+		"com/sun/security/jgss/ExtendedGSSContext": {Name: "com/sun/security/jgss/ExtendedGSSContext", Super: "java/lang/Object", IsIface: true, Size: 8,
+			Methods: [][2]string{{"inquireSecContext", "(Lcom/sun/security/jgss/InquireType;)Ljava/lang/Object;"}, {"requestDelegPolicy", "(Z)V"}, {"getDelegPolicyState", "()Z"}}},
+		"com/sun/security/jgss/ExtendedGSSCredential": {Name: "com/sun/security/jgss/ExtendedGSSCredential", Super: "java/lang/Object", IsIface: true, Size: 8,
+			Methods: [][2]string{{"impersonate", "(Lorg/ietf/jgss/GSSName;)Lorg/ietf/jgss/GSSCredential;"}}},
+		"com/sun/security/jgss/InquireType":                 {Name: "com/sun/security/jgss/InquireType", Super: "java/lang/Enum", Size: 24},
+		"com/sun/security/jgss/AuthorizationDataEntry":      {Name: "com/sun/security/jgss/AuthorizationDataEntry", Super: "java/lang/Object", Size: 24},
+		"com/sun/security/jgss/InquireSecContextPermission": {Name: "com/sun/security/jgss/InquireSecContextPermission", Super: "java/security/BasicPermission", Size: 16},
 	}
 	for name, def := range classes {
 		builtinDefs[name] = def
@@ -191,8 +203,8 @@ func init() {
 		"jc/SaslClientImpl":                                  {"javax/security/sasl/SaslClient"},
 		"jc/SaslServerImpl":                                  {"javax/security/sasl/SaslServer"},
 		"jc/GssNameImpl":                                     {"org/ietf/jgss/GSSName"},
-		"jc/GssContextImpl":                                  {"org/ietf/jgss/GSSContext"},
-		"jc/GssCredentialImpl":                               {"org/ietf/jgss/GSSCredential"},
+		"jc/GssContextImpl":                                  {"org/ietf/jgss/GSSContext", "com/sun/security/jgss/ExtendedGSSContext"},
+		"jc/GssCredentialImpl":                               {"org/ietf/jgss/GSSCredential", "com/sun/security/jgss/ExtendedGSSCredential"},
 	}
 	for cls, list := range ifaces {
 		existing := builtinIfaces[cls]
@@ -624,6 +636,8 @@ func init() {
 	inst("org/ietf/jgss/Oid", "getDER", "()[B", "jc_gss_oid_getDER", "i64")
 	inst("org/ietf/jgss/Oid", "equals", "(Ljava/lang/Object;)Z", "jc_gss_oid_equals", "i32", "i64")
 	inst("org/ietf/jgss/Oid", "hashCode", "()I", "jc_gss_oid_hashCode", "i32")
+	add("org/ietf/jgss/Oid", "<init>", "(Ljava/io/InputStream;)V", &Intrinsic{Sym: "jc_gss_oid_init_stream", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	inst("org/ietf/jgss/Oid", "containedIn", "([Lorg/ietf/jgss/Oid;)Z", "jc_gss_oid_containedIn", "i32", "i64")
 	add("org/ietf/jgss/GSSException", "<init>", "(I)V", &Intrinsic{Sym: "jc_gss_exc_init1", Ret: "void", Params: []string{"i64", "i32"}, Instance: true})
 	add("org/ietf/jgss/GSSException", "<init>", "(IILjava/lang/String;)V", &Intrinsic{Sym: "jc_gss_exc_init", Ret: "void", Params: []string{"i64", "i32", "i32", "i64"}, Instance: true})
 	inst("org/ietf/jgss/GSSException", "getMajor", "()I", "jc_gss_exc_getMajor", "i32")
@@ -637,6 +651,13 @@ func init() {
 	inst("org/ietf/jgss/MessageProp", "getPrivacy", "()Z", "jc_gss_msgprop_getPrivacy", "i32")
 	inst("org/ietf/jgss/MessageProp", "setQOP", "(I)V", "jc_gss_msgprop_setQOP", "void", "i32")
 	inst("org/ietf/jgss/MessageProp", "setPrivacy", "(Z)V", "jc_gss_msgprop_setPrivacy", "void", "i32")
+	inst("org/ietf/jgss/MessageProp", "isDuplicateToken", "()Z", "jc_gss_msgprop_isDuplicate", "i32")
+	inst("org/ietf/jgss/MessageProp", "isOldToken", "()Z", "jc_gss_msgprop_isOld", "i32")
+	inst("org/ietf/jgss/MessageProp", "isUnseqToken", "()Z", "jc_gss_msgprop_isUnseq", "i32")
+	inst("org/ietf/jgss/MessageProp", "isGapToken", "()Z", "jc_gss_msgprop_isGap", "i32")
+	inst("org/ietf/jgss/MessageProp", "getMinorStatus", "()I", "jc_gss_msgprop_getMinorStatus", "i32")
+	inst("org/ietf/jgss/MessageProp", "getMinorString", "()Ljava/lang/String;", "jc_gss_msgprop_getMinorString", "i64")
+	inst("org/ietf/jgss/MessageProp", "setSupplementaryStates", "(ZZZZILjava/lang/String;)V", "jc_gss_msgprop_setSupplementary", "void", "i32", "i32", "i32", "i32", "i32", "i64")
 	add("org/ietf/jgss/ChannelBinding", "<init>", "(Ljava/net/InetAddress;Ljava/net/InetAddress;[B)V", &Intrinsic{Sym: "jc_gss_channelbinding_init", Ret: "void", Params: []string{"i64", "i64", "i64", "i64"}, Instance: true})
 	add("org/ietf/jgss/ChannelBinding", "<init>", "([B)V", &Intrinsic{Sym: "jc_gss_channelbinding_init_bytes", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
 	inst("org/ietf/jgss/ChannelBinding", "getInitiatorAddress", "()Ljava/net/InetAddress;", "jc_gss_cb_getInitiator", "i64")
@@ -652,7 +673,16 @@ func init() {
 	inst("org/ietf/jgss/GSSManager", "createCredential", "(Lorg/ietf/jgss/GSSName;ILorg/ietf/jgss/Oid;I)Lorg/ietf/jgss/GSSCredential;", "jc_gss_manager_createCredential", "i64", "i64", "i32", "i64", "i32")
 	inst("org/ietf/jgss/GSSManager", "createCredential", "(Lorg/ietf/jgss/GSSName;I[Lorg/ietf/jgss/Oid;I)Lorg/ietf/jgss/GSSCredential;", "jc_gss_manager_createCredential_arr", "i64", "i64", "i32", "i64", "i32")
 	inst("org/ietf/jgss/GSSManager", "getMechs", "()[Lorg/ietf/jgss/Oid;", "jc_gss_manager_getMechs", "i64")
+	inst("org/ietf/jgss/GSSManager", "getMechsForName", "(Lorg/ietf/jgss/Oid;)[Lorg/ietf/jgss/Oid;", "jc_gss_manager_getMechsForName", "i64", "i64")
+	inst("org/ietf/jgss/GSSManager", "getNamesForMech", "(Lorg/ietf/jgss/Oid;)[Lorg/ietf/jgss/Oid;", "jc_gss_manager_getNamesForMech", "i64", "i64")
+	inst("org/ietf/jgss/GSSManager", "createName", "([BLorg/ietf/jgss/Oid;)Lorg/ietf/jgss/GSSName;", "jc_gss_manager_createName_bytes", "i64", "i64", "i64")
+	inst("org/ietf/jgss/GSSManager", "createName", "([BLorg/ietf/jgss/Oid;Lorg/ietf/jgss/Oid;)Lorg/ietf/jgss/GSSName;", "jc_gss_manager_createName_bytes3", "i64", "i64", "i64", "i64")
+	inst("org/ietf/jgss/GSSManager", "createContext", "(Lorg/ietf/jgss/GSSCredential;)Lorg/ietf/jgss/GSSContext;", "jc_gss_manager_createContext_accept", "i64", "i64")
+	inst("org/ietf/jgss/GSSManager", "createContext", "([B)Lorg/ietf/jgss/GSSContext;", "jc_gss_manager_createContext_import", "i64", "i64")
+	inst("org/ietf/jgss/GSSManager", "addProviderAtFront", "(Ljava/security/Provider;Lorg/ietf/jgss/Oid;)V", "jc_gss_manager_addProvider", "void", "i64", "i64")
+	inst("org/ietf/jgss/GSSManager", "addProviderAtEnd", "(Ljava/security/Provider;Lorg/ietf/jgss/Oid;)V", "jc_gss_manager_addProvider", "void", "i64", "i64")
 	inst("jc/GssNameImpl", "equals", "(Ljava/lang/Object;)Z", "jc_gss_name_equals", "i32", "i64")
+	inst("jc/GssNameImpl", "equals", "(Lorg/ietf/jgss/GSSName;)Z", "jc_gss_name_equals", "i32", "i64")
 	inst("jc/GssNameImpl", "hashCode", "()I", "jc_gss_name_hashCode", "i32")
 	inst("jc/GssNameImpl", "toString", "()Ljava/lang/String;", "jc_gss_name_toString", "i64")
 	inst("jc/GssNameImpl", "getStringNameType", "()Lorg/ietf/jgss/Oid;", "jc_gss_name_getStringNameType", "i64")
@@ -675,19 +705,28 @@ func init() {
 	inst("jc/GssContextImpl", "isTransferable", "()Z", "jc_gss_ctx_isTransferable", "i32")
 	inst("jc/GssContextImpl", "isProtReady", "()Z", "jc_gss_ctx_isProtReady", "i32")
 	inst("jc/GssContextImpl", "getLifetime", "()I", "jc_gss_ctx_getLifetime", "i32")
-	inst("jc/GssContextImpl", "requestLifetime", "(I)V", "jc_gss_ctx_request", "void", "i32")
+	inst("jc/GssContextImpl", "requestLifetime", "(I)V", "jc_gss_ctx_request_lifetime", "void", "i32")
 	inst("jc/GssContextImpl", "setChannelBinding", "(Lorg/ietf/jgss/ChannelBinding;)V", "jc_gss_ctx_setChannelBinding", "void", "i64")
 	inst("jc/GssContextImpl", "getMIC", "([BIILorg/ietf/jgss/MessageProp;)[B", "jc_gss_ctx_getMIC", "i64", "i64", "i32", "i32", "i64")
 	inst("jc/GssContextImpl", "verifyMIC", "([BII[BIILorg/ietf/jgss/MessageProp;)V", "jc_gss_ctx_verifyMIC", "void", "i64", "i32", "i32", "i64", "i32", "i32", "i64")
 	inst("jc/GssContextImpl", "export", "()[B", "jc_gss_ctx_export", "i64")
 	inst("jc/GssContextImpl", "getConfState", "()Z", "jc_gss_ctx_getConfState", "i32")
-	inst("jc/GssContextImpl", "requestConf", "(Z)V", "jc_gss_ctx_request", "void", "i32")
-	inst("jc/GssContextImpl", "requestInteg", "(Z)V", "jc_gss_ctx_request", "void", "i32")
-	inst("jc/GssContextImpl", "requestMutualAuth", "(Z)V", "jc_gss_ctx_request", "void", "i32")
-	inst("jc/GssContextImpl", "requestReplayDet", "(Z)V", "jc_gss_ctx_request", "void", "i32")
-	inst("jc/GssContextImpl", "requestSequenceDet", "(Z)V", "jc_gss_ctx_request", "void", "i32")
-	inst("jc/GssContextImpl", "requestCredDeleg", "(Z)V", "jc_gss_ctx_request", "void", "i32")
-	inst("jc/GssContextImpl", "requestAnonymity", "(Z)V", "jc_gss_ctx_request", "void", "i32")
+	inst("jc/GssContextImpl", "requestConf", "(Z)V", "jc_gss_ctx_request_conf", "void", "i32")
+	inst("jc/GssContextImpl", "requestInteg", "(Z)V", "jc_gss_ctx_request_integ", "void", "i32")
+	inst("jc/GssContextImpl", "requestMutualAuth", "(Z)V", "jc_gss_ctx_request_mutual", "void", "i32")
+	inst("jc/GssContextImpl", "requestReplayDet", "(Z)V", "jc_gss_ctx_request_replay", "void", "i32")
+	inst("jc/GssContextImpl", "requestSequenceDet", "(Z)V", "jc_gss_ctx_request_sequence", "void", "i32")
+	inst("jc/GssContextImpl", "requestCredDeleg", "(Z)V", "jc_gss_ctx_request_deleg", "void", "i32")
+	inst("jc/GssContextImpl", "requestAnonymity", "(Z)V", "jc_gss_ctx_request_anon", "void", "i32")
+	inst("jc/GssContextImpl", "requestDelegPolicy", "(Z)V", "jc_gss_ctx_request_deleg_policy", "void", "i32")
+	inst("jc/GssContextImpl", "getDelegPolicyState", "()Z", "jc_gss_ctx_getDelegPolicyState", "i32")
+	inst("jc/GssContextImpl", "inquireSecContext", "(Lcom/sun/security/jgss/InquireType;)Ljava/lang/Object;", "jc_gss_ctx_inquireSecContext", "i64", "i64")
+	inst("jc/GssContextImpl", "initSecContext", "(Ljava/io/InputStream;Ljava/io/OutputStream;)I", "jc_gss_ctx_initSecContext_stream", "i32", "i64", "i64")
+	inst("jc/GssContextImpl", "acceptSecContext", "(Ljava/io/InputStream;Ljava/io/OutputStream;)V", "jc_gss_ctx_acceptSecContext_stream", "void", "i64", "i64")
+	inst("jc/GssContextImpl", "wrap", "(Ljava/io/InputStream;Ljava/io/OutputStream;Lorg/ietf/jgss/MessageProp;)V", "jc_gss_ctx_wrap_stream", "void", "i64", "i64", "i64")
+	inst("jc/GssContextImpl", "unwrap", "(Ljava/io/InputStream;Ljava/io/OutputStream;Lorg/ietf/jgss/MessageProp;)V", "jc_gss_ctx_unwrap_stream", "void", "i64", "i64", "i64")
+	inst("jc/GssContextImpl", "getMIC", "(Ljava/io/InputStream;Ljava/io/OutputStream;Lorg/ietf/jgss/MessageProp;)V", "jc_gss_ctx_getMIC_stream", "void", "i64", "i64", "i64")
+	inst("jc/GssContextImpl", "verifyMIC", "(Ljava/io/InputStream;Ljava/io/InputStream;Lorg/ietf/jgss/MessageProp;)V", "jc_gss_ctx_verifyMIC_stream", "void", "i64", "i64", "i64")
 	inst("jc/GssContextImpl", "getCredDelegState", "()Z", "jc_gss_ctx_getCredDelegState", "i32")
 	inst("jc/GssContextImpl", "getMutualAuthState", "()Z", "jc_gss_ctx_getMutualAuthState", "i32")
 	inst("jc/GssContextImpl", "getReplayDetState", "()Z", "jc_gss_ctx_getReplayDetState", "i32")
@@ -700,12 +739,31 @@ func init() {
 	inst("jc/GssContextImpl", "unwrap", "([BIILorg/ietf/jgss/MessageProp;)[B", "jc_gss_ctx_unwrap", "i64", "i64", "i32", "i32", "i64")
 	inst("jc/GssCredentialImpl", "dispose", "()V", "jc_gss_cred_dispose", "void")
 	inst("jc/GssCredentialImpl", "getName", "()Lorg/ietf/jgss/GSSName;", "jc_gss_cred_getName", "i64")
+	inst("jc/GssCredentialImpl", "getName", "(Lorg/ietf/jgss/Oid;)Lorg/ietf/jgss/GSSName;", "jc_gss_cred_getName_mech", "i64", "i64")
 	inst("jc/GssCredentialImpl", "getUsage", "()I", "jc_gss_cred_getUsage", "i32")
+	inst("jc/GssCredentialImpl", "getUsage", "(Lorg/ietf/jgss/Oid;)I", "jc_gss_cred_getUsage_mech", "i32", "i64")
+	inst("jc/GssCredentialImpl", "getMechs", "()[Lorg/ietf/jgss/Oid;", "jc_gss_cred_getMechs", "i64")
 	inst("jc/GssCredentialImpl", "getMechanisms", "()Ljava/util/Enumeration;", "jc_gss_cred_getMechanisms", "i64")
 	inst("jc/GssCredentialImpl", "getRemainingLifetime", "()I", "jc_gss_cred_getRemainingLifetime", "i32")
-	inst("jc/GssCredentialImpl", "getRemainingInitLifetime", "(Lorg/ietf/jgss/Oid;)I", "jc_gss_cred_getRemainingLifetime", "i32", "i64")
-	inst("jc/GssCredentialImpl", "getRemainingAcceptLifetime", "(Lorg/ietf/jgss/Oid;)I", "jc_gss_cred_getRemainingLifetime", "i32", "i64")
+	inst("jc/GssCredentialImpl", "getRemainingInitLifetime", "(Lorg/ietf/jgss/Oid;)I", "jc_gss_cred_getRemainingInitLifetime", "i32", "i64")
+	inst("jc/GssCredentialImpl", "getRemainingAcceptLifetime", "(Lorg/ietf/jgss/Oid;)I", "jc_gss_cred_getRemainingAcceptLifetime", "i32", "i64")
 	inst("jc/GssCredentialImpl", "add", "(Lorg/ietf/jgss/GSSName;ILorg/ietf/jgss/Oid;II)V", "jc_gss_cred_add", "void", "i64", "i32", "i64", "i32", "i32")
+	inst("jc/GssCredentialImpl", "equals", "(Ljava/lang/Object;)Z", "jc_gss_cred_equals", "i32", "i64")
+	inst("jc/GssCredentialImpl", "hashCode", "()I", "jc_gss_cred_hashCode", "i32")
+	inst("jc/GssCredentialImpl", "impersonate", "(Lorg/ietf/jgss/GSSName;)Lorg/ietf/jgss/GSSCredential;", "jc_gss_cred_impersonate", "i64", "i64")
+	stat("com/sun/security/jgss/GSSUtil", "createSubject", "(Lorg/ietf/jgss/GSSName;Lorg/ietf/jgss/GSSCredential;)Ljavax/security/auth/Subject;", "jc_gss_util_createSubject", "i64", "i64", "i64")
+	add("com/sun/security/jgss/AuthorizationDataEntry", "<init>", "(I[B)V", &Intrinsic{Sym: "jc_gss_authzdata_init", Ret: "void", Params: []string{"i64", "i32", "i64"}, Instance: true})
+	inst("com/sun/security/jgss/AuthorizationDataEntry", "getType", "()I", "jc_gss_authzdata_getType", "i32")
+	inst("com/sun/security/jgss/AuthorizationDataEntry", "getData", "()[B", "jc_gss_authzdata_getData", "i64")
+	inst("com/sun/security/jgss/AuthorizationDataEntry", "toString", "()Ljava/lang/String;", "jc_gss_authzdata_toString", "i64")
+	add("com/sun/security/jgss/InquireSecContextPermission", "<init>", "(Ljava/lang/String;)V", &Intrinsic{Sym: "jc_security_basicpermission_init", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
+	add("com/sun/security/jgss/InquireType", "values", "()[Lcom/sun/security/jgss/InquireType;", &Intrinsic{Sym: "jc_gss_inquire_values", Ret: "i64"})
+	add("com/sun/security/jgss/InquireType", "valueOf", "(Ljava/lang/String;)Lcom/sun/security/jgss/InquireType;", &Intrinsic{Sym: "jc_gss_inquire_valueOf", Ret: "i64", Params: []string{"i64"}})
+	for _, m := range [][2]string{{"name", "()Ljava/lang/String;"}, {"toString", "()Ljava/lang/String;"}} {
+		inst("com/sun/security/jgss/InquireType", m[0], m[1], "jc_enum_name", "i64")
+	}
+	inst("com/sun/security/jgss/InquireType", "ordinal", "()I", "jc_enum_ordinal", "i32")
+	inst("com/sun/security/jgss/InquireType", "compareTo", "(Ljava/lang/Enum;)I", "jc_enum_compareTo", "i32", "i64")
 
 	// Static constants.
 	loginFlags := []string{"REQUIRED", "REQUISITE", "SUFFICIENT", "OPTIONAL"}
@@ -754,25 +812,33 @@ func init() {
 	staticKinds["org/ietf/jgss/GSSName.NT_USER_NAME"] = "gss_oid_0"
 	staticKinds["org/ietf/jgss/GSSName.NT_HOSTBASED_SERVICE"] = "gss_oid_1"
 	staticKinds["org/ietf/jgss/GSSName.NT_EXPORT_NAME"] = "gss_oid_2"
+	staticKinds["org/ietf/jgss/GSSName.NT_MACHINE_UID_NAME"] = "gss_oid_3"
+	staticKinds["org/ietf/jgss/GSSName.NT_STRING_UID_NAME"] = "gss_oid_4"
+	staticKinds["org/ietf/jgss/GSSName.NT_ANONYMOUS"] = "gss_oid_5"
+	for i, nm := range []string{"KRB5_GET_SESSION_KEY", "KRB5_GET_SESSION_KEY_EX", "KRB5_GET_TKT_FLAGS", "KRB5_GET_AUTHZ_DATA", "KRB5_GET_AUTHTIME", "KRB5_GET_KRB_CRED"} {
+		staticKinds["com/sun/security/jgss/InquireType."+nm] = fmt.Sprintf("gssinq_%d", i)
+	}
 	// Mirror runtime GSS implementation methods onto their public interfaces so
 	// invokeinterface calls reach the C implementation.
-	aliases := map[string]string{
-		"jc/GssNameImpl":       "org/ietf/jgss/GSSName",
-		"jc/GssContextImpl":    "org/ietf/jgss/GSSContext",
-		"jc/GssCredentialImpl": "org/ietf/jgss/GSSCredential",
+	aliases := map[string][]string{
+		"jc/GssNameImpl":       {"org/ietf/jgss/GSSName"},
+		"jc/GssContextImpl":    {"org/ietf/jgss/GSSContext", "com/sun/security/jgss/ExtendedGSSContext"},
+		"jc/GssCredentialImpl": {"org/ietf/jgss/GSSCredential", "com/sun/security/jgss/ExtendedGSSCredential"},
 	}
 	var aliasAdds []struct {
 		key string
 		in  *Intrinsic
 	}
 	for key, in := range intrinsics {
-		for from, to := range aliases {
+		for from, targets := range aliases {
 			if strings.HasPrefix(key, from+"|") {
-				copied := *in
-				aliasAdds = append(aliasAdds, struct {
-					key string
-					in  *Intrinsic
-				}{to + key[len(from):], &copied})
+				for _, to := range targets {
+					copied := *in
+					aliasAdds = append(aliasAdds, struct {
+						key string
+						in  *Intrinsic
+					}{to + key[len(from):], &copied})
+				}
 			}
 		}
 	}
@@ -840,6 +906,8 @@ func declareSecurityRuntime(m *llvm.Module) {
 		{"jc_security_str_const", "i64", []string{"i32"}},
 		{"jc_throwable_noop", "void", []string{"i64"}},
 		{"jc_gss_oid_const", "i64", []string{"i32"}},
+		{"jc_gss_inquire_values", "i64", nil},
+		{"jc_gss_inquire_valueOf", "i64", []string{"i64"}},
 	} {
 		if _, ok := seen[f.name]; ok {
 			continue
