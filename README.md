@@ -550,6 +550,54 @@ same contact count). A 801-body, 900-step run also matches exactly and takes
 ~13 s native versus ~2.7 s on HotSpot; the remaining gap is allocation and
 runtime-call overhead, not algorithms.
 
+### Apache Commons Collections
+
+`examples/collections` uses [Commons Collections 4](https://mvnrepository.com/artifact/org.apache.commons/commons-collections4)
+list utilities and a counted bag.
+
+```sh
+scripts/fetch-test-jars.sh
+./build/jc build -cp testdata/jars/commons-collections4-4.4.jar \
+  -o collections examples/collections/CollectionsApp.java
+./collections
+```
+
+### Apache Commons Codec
+
+`examples/codec` exercises [Commons Codec](https://mvnrepository.com/artifact/commons-codec/commons-codec)
+Base64, hex and digest helpers.
+
+```sh
+scripts/fetch-test-jars.sh
+./build/jc build -cp testdata/jars/commons-codec-1.16.0.jar \
+  -o codec examples/codec/CodecApp.java
+./codec
+```
+
+### Gson
+
+`examples/gson` parses JSON with [Gson](https://mvnrepository.com/artifact/com.google.code.gson/gson)
+and builds `JsonObject` values with strings, booleans and arrays.
+
+```sh
+scripts/fetch-test-jars.sh
+./build/jc build -cp testdata/jars/gson-2.10.1.jar \
+  -o gsonapp examples/gson/GsonApp.java
+./gsonapp
+```
+
+### JNA
+
+`examples/native` calls libc through [JNA](https://mvnrepository.com/artifact/net.java.dev.jna/jna)
+without writing a Java native bridge.
+
+```sh
+scripts/fetch-test-jars.sh
+./build/jc build -cp testdata/jars/jna-5.14.0.jar \
+  -o nativeapp examples/native/JnaApp.java
+./nativeapp
+```
+
 ## Cross compilation
 
 `llc` produces the target object; `zig cc` provides the link step and sysroot.
