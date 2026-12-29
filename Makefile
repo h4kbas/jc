@@ -49,7 +49,7 @@ tier3: build
 	$(GO) test ./internal/e2e -run '^(TestJNI.*|TestJNA|TestJDBC.*|TestSWTAndOpenGL)$$' -count=1 -timeout 20m
 
 tier4: build
-	$(GO) test ./internal/e2e -run '^(TestAWTPeersAndEventLoop|TestSwingComponentsAndScreenshots|TestJavaFXSceneGraphControlsAndProperties|TestJava2DRenderingAndFonts|TestImageIOAndImageCodecs|TestClipboardDragAndDrop|TestPrintAndSoundDifferential|TestPrintRuntime|TestHttpServerTimerGCThreads)$$' -count=1 -timeout 20m
+	$(GO) test ./internal/e2e -run '^(TestAWTPeersAndEventLoop|TestSwingComponentsAndScreenshots|TestJavaFXSceneGraphControlsAndProperties|TestJava2DRenderingAndFonts|TestImageIOAndImageCodecs|TestClipboardDragAndDrop|TestPrintAndSoundDifferential|TestPrintRuntime|TestHttpServerTimerGCThreads|TestNettyJarEcho|TestTomcatServletJar)$$' -count=1 -timeout 20m
 	$(GO) test ./internal/e2e -run '^TestCorpus$$/^(HttpServerApi|HttpsServerApi|NettyEcho|ServletStyle)$$' -count=1 -timeout 20m
 
 module-parity: build

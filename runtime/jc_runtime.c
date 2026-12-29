@@ -2099,10 +2099,25 @@ static int64_t w_compare_monthday_obj(int64_t a, int64_t b) {
   return (int64_t)jc_monthday_compareTo(a, b);
 }
 
+static int64_t w_bq_add(int64_t o, int64_t v) { return jc_bq_offer(o, v); }
+static int64_t w_bq_offer(int64_t o, int64_t v) { return jc_bq_offer(o, v); }
+static int64_t w_bq_put(int64_t o, int64_t v) { jc_bq_put(o, v); return 0; }
+static int64_t w_bq_take(int64_t o) { return jc_bq_take(o); }
+static int64_t w_bq_poll(int64_t o) { return jc_bq_poll(o); }
+static int64_t w_bq_peek(int64_t o) { return jc_bq_peek(o); }
+static int64_t w_bq_size(int64_t o) { return jc_bq_size(o); }
+static int64_t w_bq_isEmpty(int64_t o) { return jc_bq_isEmpty(o); }
+static int64_t w_bq_remove_obj(int64_t o, int64_t v) { return jc_bq_remove(o, v); }
+static int64_t w_bq_clear(int64_t o) { jc_bq_clear(o); return 0; }
+static int64_t w_bq_contains(int64_t o, int64_t v) { return jc_bq_contains(o, v); }
+
 static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name, const char *desc) {
 
   if (!k || !iface) return NULL;
   const char *in = iface->name;
+  if (strcmp(k->name, "jc/RunnableCallable") == 0 &&
+      strcmp(in, "java/util/concurrent/Callable") == 0 && strcmp(name, "call") == 0)
+    return (void *)jc_runnable_callable_call;
   if (strcmp(k->name, "jc/RandomIntSupplier") == 0 &&
       strcmp(in, "java/util/function/IntSupplier") == 0 && strcmp(name, "getAsInt") == 0)
     return (void *)jc_rg_supplier_int;
@@ -2485,6 +2500,34 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
     if (strcmp(name, "next") == 0) return (void *)w_iter_next;
     if (strcmp(name, "remove") == 0) return (void *)w_iter_remove;
   }
+  int queueIface = strcmp(in, "java/util/Queue") == 0 ||
+                   strcmp(in, "java/util/concurrent/BlockingQueue") == 0 ||
+                   strcmp(in, "java/util/concurrent/BlockingDeque") == 0 ||
+                   strcmp(in, "java/util/concurrent/TransferQueue") == 0;
+  int bqClass = strcmp(k->name, "java/util/concurrent/LinkedBlockingQueue") == 0 ||
+                strcmp(k->name, "java/util/concurrent/ArrayBlockingQueue") == 0;
+  if ((queueIface || isList) && bqClass) {
+    if (strcmp(name, "add") == 0 || strcmp(name, "offer") == 0) {
+      if (strcmp(desc, "(Ljava/lang/Object;)Z") == 0) return (void *)w_bq_add;
+      if (strcmp(desc, "(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;)Z") == 0) return (void *)jc_bq_offer_timeout;
+    }
+    if (strcmp(name, "put") == 0 && strcmp(desc, "(Ljava/lang/Object;)V") == 0) return (void *)w_bq_put;
+    if (strcmp(name, "take") == 0 && strcmp(desc, "()Ljava/lang/Object;") == 0) return (void *)w_bq_take;
+    if (strcmp(name, "poll") == 0) {
+      if (strcmp(desc, "()Ljava/lang/Object;") == 0) return (void *)w_bq_poll;
+      if (strcmp(desc, "(JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;") == 0) return (void *)jc_bq_poll_timeout;
+    }
+    if ((strcmp(name, "peek") == 0 || strcmp(name, "element") == 0) &&
+        strcmp(desc, "()Ljava/lang/Object;") == 0) return (void *)w_bq_peek;
+    if (strcmp(name, "remove") == 0) {
+      if (strcmp(desc, "()Ljava/lang/Object;") == 0) return (void *)w_bq_poll;
+      if (strcmp(desc, "(Ljava/lang/Object;)Z") == 0) return (void *)w_bq_remove_obj;
+    }
+    if (strcmp(name, "size") == 0 && strcmp(desc, "()I") == 0) return (void *)w_bq_size;
+    if (strcmp(name, "isEmpty") == 0 && strcmp(desc, "()Z") == 0) return (void *)w_bq_isEmpty;
+    if (strcmp(name, "clear") == 0 && strcmp(desc, "()V") == 0) return (void *)w_bq_clear;
+    if (strcmp(name, "contains") == 0 && strcmp(desc, "(Ljava/lang/Object;)Z") == 0) return (void *)w_bq_contains;
+  }
   if (strcmp(k->name, "java/awt/print/PrinterGraphicsImpl") == 0 &&
       strcmp(in, "java/awt/print/PrinterGraphics") == 0 &&
       strcmp(name, "getPrinterJob") == 0 &&
@@ -2598,13 +2641,33 @@ void *jc_itab_lookup_opt(jc_class *k, jc_class *iface, const char *name, const c
     void *dfn = jc_dynamic_default_method(k, iface, name, desc);
     if (dfn != NULL) return dfn;
   }
-  return builtin_iface_lookup(k, iface, name, desc);
+  void *bfn = builtin_iface_lookup(k, iface, name, desc);
+  if (bfn) return bfn;
+  /* Classes extending runtime builtin classes can inherit interface methods
+   * without a compiled override; bridge the common ones here. */
+  if (runtime_is_subclass(k, "java/util/concurrent/atomic/LongAdder")) {
+    if (strcmp(name, "add") == 0 && strcmp(desc, "(J)V") == 0) return (void *)jc_longadder_add;
+    if (strcmp(name, "increment") == 0 && strcmp(desc, "()V") == 0) return (void *)jc_longadder_increment;
+    if (strcmp(name, "decrement") == 0 && strcmp(desc, "()V") == 0) return (void *)jc_longadder_decrement;
+    if ((strcmp(name, "value") == 0 || strcmp(name, "sum") == 0 || strcmp(name, "longValue") == 0) &&
+        strcmp(desc, "()J") == 0) return (void *)jc_longadder_sum;
+  }
+  /* java.util.AbstractQueue defines add/remove/element in terms of
+   * offer/poll/peek. Classes that only implement the abstract methods have no
+   * emitted entry for those inherited helpers, so resolve them here. */
+  if (strcmp(name, "add") == 0 && strcmp(desc, "(Ljava/lang/Object;)Z") == 0)
+    return jc_itab_lookup_opt(k, iface, "offer", desc);
+  if (strcmp(name, "remove") == 0 && strcmp(desc, "()Ljava/lang/Object;") == 0)
+    return jc_itab_lookup_opt(k, iface, "poll", desc);
+  if (strcmp(name, "element") == 0 && strcmp(desc, "()Ljava/lang/Object;") == 0)
+    return jc_itab_lookup_opt(k, iface, "peek", desc);
+  return NULL;
 }
 
 void *jc_itab_lookup(jc_class *k, jc_class *iface, const char *name, const char *desc) {
   void *fn = jc_itab_lookup_opt(k, iface, name, desc);
   if (fn) return fn;
-  fprintf(stderr, "jc: no interface implementation of %s.%s%s\n", iface->name, name, desc);
+  fprintf(stderr, "jc: no interface implementation of %s.%s%s on %s\n", iface->name, name, desc, k ? k->name : "(null)");
   abort();
 }
 
@@ -5303,6 +5366,30 @@ int64_t jc_float_parse(int64_t s) {
 int64_t jc_double_valueOf_str(int64_t s) { return jc_box(g_doublebox, jc_double_parse(s)); }
 int64_t jc_float_valueOf_str(int64_t s) { return jc_box(g_floatbox, jc_float_parse(s)); }
 int64_t jc_int_valueOf_str(int64_t s) { return jc_box(g_integer, jc_string_to_int(s)); }
+int64_t jc_integer_valueOf(int32_t v) { return jc_box(g_integer, v); }
+int64_t jc_integer_getInteger(int64_t name, int32_t def) {
+  if (name == 0) jc_throw_null();
+  int64_t prop = jc_system_getProperty(name);
+  if (prop == 0) return jc_box(g_integer, def);
+  jc_string *str = (jc_string *)(intptr_t)prop;
+  int32_t neg = 0, i = 0;
+  while (i < str->length && str->chars[i] <= ' ') i++;
+  if (i < str->length && (str->chars[i] == '-' || str->chars[i] == '+')) {
+    neg = str->chars[i] == '-';
+    i++;
+  }
+  if (i >= str->length) return jc_box(g_integer, def);
+  int64_t v = 0;
+  for (; i < str->length; i++) {
+    uint32_t c = str->chars[i];
+    if (c < '0' || c > '9') return jc_box(g_integer, def);
+    v = v * 10 + (int64_t)(c - '0');
+    if (v > 2147483648LL) return jc_box(g_integer, def);
+  }
+  if (neg) v = -v;
+  if (v < -2147483648LL || v > 2147483647LL) return jc_box(g_integer, def);
+  return jc_box(g_integer, (int32_t)v);
+}
 int64_t jc_long_valueOf_str(int64_t s) { return jc_box(g_long, jc_string_to_long(s)); }
 
 int32_t jc_string_to_int_radix(int64_t s, int32_t radix) {
@@ -8376,6 +8463,31 @@ int32_t jc_list_remove_last_obj(int64_t li, int64_t v) {
   if (idx + 1 < l->size) memmove(l->elems + idx, l->elems + idx + 1, sizeof(int64_t) * (size_t)(l->size - idx - 1));
   l->size--;
   if (locked) wrapper_exit(li);
+  return 1;
+}
+
+int32_t jc_list_addAll_at(int64_t li, int32_t idx, int64_t other) {
+  if (li == 0 || other == 0) jc_throw_null();
+  if (is_cow_list_obj(li)) {
+    jc_list *src0 = (jc_list *)(intptr_t)coll_to_list(other);
+    for (int32_t k = 0; k < src0->size; k++) jc_cow_list_add_at(li, idx + k, src0->elems[k]);
+    return src0->size > 0;
+  }
+  jc_list *dst = (jc_list *)(intptr_t)li;
+  int64_t srcObj = coll_to_list(other);
+  jc_list *src = (jc_list *)(intptr_t)srcObj;
+  if (idx < 0 || idx > dst->size) jc_throw_index(idx, dst->size);
+  if (src->size <= 0) return 0;
+  int32_t n = src->size;
+  int64_t *tmp = NULL;
+  if (dst == src) {
+    tmp = (int64_t *)GC_MALLOC(sizeof(int64_t) * (size_t)n);
+    memcpy(tmp, src->elems, sizeof(int64_t) * (size_t)n);
+  }
+  list_grow(dst, n);
+  if (idx < dst->size) memmove(dst->elems + idx + n, dst->elems + idx, sizeof(int64_t) * (size_t)(dst->size - idx));
+  memcpy(dst->elems + idx, tmp ? tmp : src->elems, sizeof(int64_t) * (size_t)n);
+  dst->size += n;
   return 1;
 }
 
@@ -15291,6 +15403,24 @@ static int32_t coll_kind(int64_t o) {
   return 0;
 }
 
+static void *coll_compiled_dispatch(int64_t o, const char *m, const char *d) {
+  if (o == 0) return NULL;
+  jc_class *k = jc_class_of(o);
+  if (k == NULL || k->vtable_len <= 0) return NULL;
+  static const char *ifaces[] = {
+    "java/util/Queue", "java/util/concurrent/BlockingQueue",
+    "java/util/List", "java/util/Set", "java/util/Collection",
+    "java/lang/Iterable", NULL
+  };
+  for (int i = 0; ifaces[i] != NULL; i++) {
+    jc_class *ic = jc_class_for_name(ifaces[i]);
+    if (ic == NULL) continue;
+    void *fn = jc_itab_lookup_opt(k, ic, m, d);
+    if (fn != NULL) return fn;
+  }
+  return NULL;
+}
+
 int32_t jc_coll_size(int64_t o) {
   int64_t target; int32_t locked = wrapper_enter(o, 0, &target);
   if (target != o) {
@@ -15298,6 +15428,7 @@ int32_t jc_coll_size(int64_t o) {
     if (locked) wrapper_exit(o);
     return r;
   }
+  { void *fn = coll_compiled_dispatch(o, "size", "()I"); if (fn) { int64_t r = ((int64_t (*)(int64_t))fn)(o); if (locked) wrapper_exit(o); return (int32_t)r; } }
   switch (coll_kind(o)) {
     case 1: return jc_set_size(o);
     case 2: return jc_treeset_size(o);
@@ -15315,6 +15446,7 @@ int32_t jc_coll_isEmpty(int64_t o) {
     if (locked) wrapper_exit(o);
     return r;
   }
+  { void *fn = coll_compiled_dispatch(o, "isEmpty", "()Z"); if (fn) { int64_t r = ((int64_t (*)(int64_t))fn)(o); if (locked) wrapper_exit(o); return (int32_t)r; } }
   switch (coll_kind(o)) {
     case 1: return jc_set_isEmpty(o);
     case 2: return jc_treeset_isEmpty(o);
@@ -15332,6 +15464,7 @@ int32_t jc_coll_add(int64_t o, int64_t v) {
     if (locked) wrapper_exit(o);
     return r;
   }
+  { void *fn = coll_compiled_dispatch(o, "add", "(Ljava/lang/Object;)Z"); if (fn) { int64_t r = ((int64_t (*)(int64_t, int64_t))fn)(o, v); if (locked) wrapper_exit(o); return (int32_t)r; } }
   switch (coll_kind(o)) {
     case 1: return jc_set_add(o, v);
     case 2: return jc_treeset_add(o, v);
@@ -15349,6 +15482,7 @@ int32_t jc_coll_contains(int64_t o, int64_t v) {
     if (locked) wrapper_exit(o);
     return r;
   }
+  { void *fn = coll_compiled_dispatch(o, "contains", "(Ljava/lang/Object;)Z"); if (fn) { int64_t r = ((int64_t (*)(int64_t, int64_t))fn)(o, v); if (locked) wrapper_exit(o); return (int32_t)r; } }
   switch (coll_kind(o)) {
     case 1: return jc_set_contains(o, v);
     case 2: return jc_treeset_contains(o, v);
@@ -15366,6 +15500,7 @@ int32_t jc_coll_remove_obj(int64_t o, int64_t v) {
     if (locked) wrapper_exit(o);
     return r;
   }
+  { void *fn = coll_compiled_dispatch(o, "remove", "(Ljava/lang/Object;)Z"); if (fn) { int64_t r = ((int64_t (*)(int64_t, int64_t))fn)(o, v); if (locked) wrapper_exit(o); return (int32_t)r; } }
   switch (coll_kind(o)) {
     case 1: return jc_set_remove(o, v);
     case 2: return jc_treeset_remove(o, v);
@@ -15383,6 +15518,7 @@ void jc_coll_clear(int64_t o) {
     if (locked) wrapper_exit(o);
     return;
   }
+  { void *fn = coll_compiled_dispatch(o, "clear", "()V"); if (fn) { ((void (*)(int64_t))fn)(o); if (locked) wrapper_exit(o); return; } }
   switch (coll_kind(o)) {
     case 1: jc_set_clear(o); return;
     case 2: jc_map_clear(treeset_map(o)); return;
@@ -15466,6 +15602,7 @@ int64_t jc_coll_peek(int64_t o) {
     if (locked) wrapper_exit(o);
     return r;
   }
+  { void *fn = coll_compiled_dispatch(o, "peek", "()Ljava/lang/Object;"); if (fn) { int64_t r = ((int64_t (*)(int64_t))fn)(o); if (locked) wrapper_exit(o); return r; } }
   int32_t k = coll_kind(o);
   if (k == 3) return jc_pq_peek(o);
   if (k == 4) return jc_ltq_peek(o);
@@ -15480,6 +15617,7 @@ int64_t jc_coll_poll(int64_t o) {
     if (locked) wrapper_exit(o);
     return r;
   }
+  { void *fn = coll_compiled_dispatch(o, "poll", "()Ljava/lang/Object;"); if (fn) { int64_t r = ((int64_t (*)(int64_t))fn)(o); if (locked) wrapper_exit(o); return r; } }
   int32_t k = coll_kind(o);
   if (k == 3) return jc_pq_poll(o);
   if (k == 4) return jc_ltq_poll(o);
@@ -15494,6 +15632,7 @@ int64_t jc_coll_element(int64_t o) {
     if (locked) wrapper_exit(o);
     return r;
   }
+  { void *fn = coll_compiled_dispatch(o, "element", "()Ljava/lang/Object;"); if (fn) { int64_t r = ((int64_t (*)(int64_t))fn)(o); if (locked) wrapper_exit(o); return r; } }
   if (coll_kind(o) == 4) {
     int64_t v = jc_ltq_peek(o);
     if (v == 0) {
@@ -15528,6 +15667,7 @@ int64_t jc_coll_remove_head(int64_t o) {
     if (locked) wrapper_exit(o);
     return r;
   }
+  { void *fn = coll_compiled_dispatch(o, "remove", "()Ljava/lang/Object;"); if (fn) { int64_t r = ((int64_t (*)(int64_t))fn)(o); if (locked) wrapper_exit(o); return r; } }
   if (coll_kind(o) == 4) {
     int64_t v = jc_ltq_poll(o);
     if (v == 0) {

@@ -6857,4 +6857,69 @@ int64_t jc_urlstreamhandler_getHostAddress(int64_t o, int64_t url);
 void jc_str_init_bytes_hibyte_all(int64_t o, int64_t arr, int32_t hibyte);
 
 void jc_collections_shuffle_plain(int64_t list);
+
+int64_t jc_selectorprovider_provider(void);
+int64_t jc_selector_provider(int64_t sel);
+int64_t jc_selectorprovider_openSelector(int64_t provider);
+int64_t jc_selectorprovider_openServerSocketChannel(int64_t provider);
+int64_t jc_selectorprovider_openSocketChannel(int64_t provider);
+int64_t jc_selectorprovider_openDatagramChannel(int64_t provider);
+int64_t jc_selectorprovider_openDatagramChannel_family(int64_t provider, int64_t family);
+int64_t jc_chan_write_array(int64_t o, int64_t arr, int32_t off, int32_t len);
+int64_t jc_chan_write_array_all(int64_t o, int64_t arr);
+int64_t jc_chan_read_array(int64_t o, int64_t arr, int32_t off, int32_t len);
+int64_t jc_chan_read_array_all(int64_t o, int64_t arr);
+int64_t jc_filechannel_transferTo(int64_t fc, int64_t pos, int64_t count, int64_t target);
+int64_t jc_dgramchannel_socket(int64_t o);
+int32_t jc_dgramchannel_isConnected(int64_t o);
+int32_t jc_dgramchannel_isOpen(int64_t o);
+void jc_dgramchannel_close(int64_t o);
+int64_t jc_dgramchannel_bind(int64_t o, int64_t a);
+int64_t jc_dgramchannel_connect(int64_t o, int64_t a);
+int64_t jc_dgramchannel_disconnect(int64_t o);
+int64_t jc_dgramchannel_receive(int64_t o, int64_t bb);
+int32_t jc_dgramchannel_read(int64_t o, int64_t bb);
+int32_t jc_dgramchannel_send(int64_t o, int64_t bb, int64_t addr);
+int32_t jc_dgramchannel_write(int64_t o, int64_t bb);
+int64_t jc_dgramchannel_join(int64_t o, int64_t g, int64_t n);
+int64_t jc_dgramchannel_join3(int64_t o, int64_t g, int64_t n, int64_t s);
+int64_t jc_dgramchannel_local(int64_t o);
+int64_t jc_dgramchannel_remote(int64_t o);
+int64_t jc_dgramchannel_configureBlocking(int64_t o, int32_t b);
+int32_t jc_dgramchannel_isBlocking(int64_t o);
+int32_t jc_dgramchannel_validOps(int64_t o);
+int32_t jc_dgramchannel_false(int64_t o);
+int64_t jc_dgramchannel_null(int64_t o);
+int64_t jc_membershipkey_null(int64_t o);
+int64_t jc_membershipkey_self(int64_t o, int64_t a);
+int64_t jc_abstract_executor_invokeAny(int64_t ex, int64_t tasks);
+int64_t jc_abstract_executor_invokeAny_timed(int64_t ex, int64_t tasks, int64_t t, int64_t u);
+int64_t jc_abstract_executor_invokeAll(int64_t ex, int64_t tasks);
+int64_t jc_abstract_executor_invokeAll_timed(int64_t ex, int64_t tasks, int64_t t, int64_t u);
+int64_t jc_executors_defaultThreadFactory(void);
+int64_t jc_defaultThreadFactory_newThread(int64_t factory, int64_t runnable);
+int64_t jc_executors_callable_result(int64_t runnable, int64_t result);
+int64_t jc_runnable_callable_call(int64_t o);
+void jc_locksupport_park(void);
+void jc_locksupport_parkNanos(int64_t nanos);
+void jc_locksupport_parkUntil(int64_t deadline);
+void jc_locksupport_unpark(int64_t thread);
+int64_t jc_integer_valueOf(int32_t v);
+int64_t jc_integer_getInteger(int64_t name, int32_t def);
+void jc_runtimeexception_init4(int64_t o, int64_t msg, int64_t cause, int32_t a, int32_t b);
+void jc_noop_null_exc(int64_t o);
+int64_t jc_data_input_readUTF(int64_t in);
+int32_t jc_list_addAll_at(int64_t li, int32_t idx, int64_t other);
+void jc_collections_rotate(int64_t list, int32_t dist);
+
+
+void jc_dgram_bind_sockaddr(int64_t o, int64_t a);
+void jc_packet_setData_range(int64_t o, int64_t data, int32_t off, int32_t len);
+void jc_packet_setSocketAddress(int64_t o, int64_t a);
+int64_t jc_packet_getSocketAddress(int64_t o);
+void jc_sched_init_tf_handler(int64_t o, int32_t n, int64_t tf, int64_t h);
+
+void jc_packet_setData(int64_t o, int64_t data);
+void jc_packet_setLength(int64_t o, int32_t len);
+
 #endif

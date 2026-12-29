@@ -164,12 +164,14 @@ Proposed tiers, each a release gate:
   `TestJava2DRenderingAndFonts`, `TestImageIOAndImageCodecs`,
   `TestClipboardDragAndDrop`, `TestPrintAndSoundDifferential`,
   `TestPrintRuntime`, `TestHttpServerTimerGCThreads` and the `HttpServerApi`,
-  `HttpsServerApi`, `NettyEcho` and `ServletStyle` corpus suites. The GUI
+  `HttpsServerApi`, `NettyEcho` and `ServletStyle` corpus suites, plus
+  `TestNettyJarEcho` (real Netty 4.1.108 echo server) and
+  `TestTomcatServletJar` (real Tomcat Servlet API app). The GUI
   runtime keeps portable headless fallback models and adds native display
   peers (X11/XWayland, AppKit, Win32) with a Glass-compatible JavaFX peer and
   platform fonts; the server tests cover `com.sun.net.httpserver` HTTP/HTTPS,
-  Netty-style NIO echo and Tomcat-style servlet dispatch rather than full
-  external Netty/Tomcat JAR stacks.
+  Netty-style NIO echo, real Netty core transport echo and Tomcat Servlet API
+  dispatch rather than the full embedded Tomcat container.
 - **T5 — conformance**: passes the official JCK plus a differential test suite
   against HotSpot on the same inputs.
 
