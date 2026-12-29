@@ -195,7 +195,7 @@ func TestParseConstantPoolConformance(t *testing.T) {
 		pool = append(pool, rawUtf8("()V")...)
 		pool = append(pool, TagNameAndType, 0, 3, 0, 4)
 		pool = append(pool, TagInterfaceMethodref, 0, 2, 0, 5)
-		pool = append(pool, TagMethodHandle, 0, 6, 6)
+		pool = append(pool, TagMethodHandle, 6, 0, 6)
 		if _, err := Parse(rawPoolClass(52, AccPublic, pool, 8)); err != nil {
 			t.Fatalf("kind 6 interface method handle rejected: %v", err)
 		}
