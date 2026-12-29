@@ -5612,6 +5612,9 @@ int32_t jc_obj_hashCode(int64_t o) {
     if (class_hierarchy_has(obj->klass, "java/text/FieldPosition")) return jc_fieldpos_hashCode(o);
     if (class_hierarchy_has(obj->klass, "java/text/AttributedCharacterIterator$Attribute")) return jc_attr_hashCode(o);
     if (strcmp(obj->klass->name, "java/util/jar/Attributes$Name") == 0) return jc_jattr_name_hashCode(o);
+    if (strcmp(obj->klass->name, "java/util/AbstractMap$SimpleEntry") == 0 ||
+        strcmp(obj->klass->name, "java/util/AbstractMap$SimpleImmutableEntry") == 0)
+      return jc_simpleentry_hashCode(o);
     if (strcmp(obj->klass->name, "java/util/jar/Attributes") == 0) return jc_jattrs_hashCode(o);
     if (strcmp(obj->klass->name, "java/util/jar/Manifest") == 0) return jc_manifest_hashCode(o);
     if (strcmp(obj->klass->name, "javax/management/ObjectName") == 0) return jc_jmx_objname_hashCode(o);
@@ -6184,6 +6187,9 @@ int64_t jc_obj_toString(int64_t o) {
   if (strcmp(obj->klass->name, "java/util/TreeMap") == 0) return jc_map_to_string(o);
   if (strcmp(obj->klass->name, "java/util/TreeSet") == 0) return jc_treeset_to_string(o);
   if (strcmp(obj->klass->name, "java/util/BitSet") == 0) return jc_bitset_toString(o);
+  if (strcmp(obj->klass->name, "java/util/AbstractMap$SimpleEntry") == 0 ||
+      strcmp(obj->klass->name, "java/util/AbstractMap$SimpleImmutableEntry") == 0)
+    return jc_simpleentry_toString(o);
   if (strcmp(obj->klass->name, "java/util/Map$Entry") == 0) {
     JcEntry *e = entry_of(o);
     int64_t sb = jc_sb_new();

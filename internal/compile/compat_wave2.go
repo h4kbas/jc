@@ -184,8 +184,10 @@ func init() {
 	}
 	add("java/util/ArrayList", "trimToSize", "()V",
 		&Intrinsic{Sym: "jc_noop_i64", Ret: "void", Params: []string{"i64"}, Instance: true})
-	add("java/util/ArrayList", "subList", "(II)Ljava/util/List;",
-		&Intrinsic{Sym: "jc_list_subList", Ret: "i64", Params: []string{"i64", "i32", "i32"}, Instance: true, Requires: []string{"java/util/ArrayList", "java/util/List"}})
+	for _, owner := range []string{"java/util/List", "java/util/AbstractList", "java/util/ArrayList"} {
+		add(owner, "subList", "(II)Ljava/util/List;",
+			&Intrinsic{Sym: "jc_list_subList", Ret: "i64", Params: []string{"i64", "i32", "i32"}, Instance: true, Requires: []string{"java/util/List"}})
+	}
 	add("java/util/ArrayList", "listIterator", "()Ljava/util/ListIterator;",
 		&Intrinsic{Sym: "jc_list_listIterator", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/util/ListIterator", "java/util/Iterator"}})
 	add("java/util/ArrayList", "sort", "(Ljava/util/Comparator;)V",
@@ -243,6 +245,8 @@ func init() {
 			&Intrinsic{Sym: "jc_simpleentry_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
 		add(owner, "hashCode", "()I",
 			&Intrinsic{Sym: "jc_simpleentry_hashCode", Ret: "i32", Params: []string{"i64"}, Instance: true})
+		add(owner, "toString", "()Ljava/lang/String;",
+			&Intrinsic{Sym: "jc_simpleentry_toString", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	}
 	add("java/util/AbstractMap$SimpleEntry", "setValue", "(Ljava/lang/Object;)Ljava/lang/Object;",
 		&Intrinsic{Sym: "jc_simpleentry_setValue", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true})

@@ -32,7 +32,7 @@ public class CompatSurface2 {
         + "," + Boolean.getBoolean("jc.no.such.property"));
     NumberFormatHolder.check();
 
-    ByteBuffer bb = ByteBuffer.allocate(16);
+    ByteBuffer bb = ByteBuffer.allocate(24);
     bb.putInt(7).putInt(9).putFloat(1.5f).putLong(1234567890123L);
     ByteBuffer dup = bb.duplicate();
     dup.flip();

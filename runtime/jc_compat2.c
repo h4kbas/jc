@@ -89,18 +89,18 @@ static void c2_iob(int32_t from, int32_t to, int32_t len) {
 static int32_t c2_cmp(int64_t a, int64_t b, int32_t kind, int32_t uns) {
   switch (kind) {
     case JC_EL_BYTE: {
-      if (uns) { uint8_t x = (uint8_t)a, y = (uint8_t)b; return x < y ? -1 : (x > y ? 1 : 0); }
+      if (uns) { uint8_t x = (uint8_t)a, y = (uint8_t)b; return (int32_t)x - (int32_t)y; }
       int8_t x = (int8_t)a, y = (int8_t)b;
-      return x < y ? -1 : (x > y ? 1 : 0);
+      return (int32_t)x - (int32_t)y;
     }
     case JC_EL_CHAR: {
       uint16_t x = (uint16_t)a, y = (uint16_t)b;
-      return x < y ? -1 : (x > y ? 1 : 0);
+      return (int32_t)x - (int32_t)y;
     }
     case JC_EL_SHORT: {
-      if (uns) { uint16_t x = (uint16_t)a, y = (uint16_t)b; return x < y ? -1 : (x > y ? 1 : 0); }
+      if (uns) { uint16_t x = (uint16_t)a, y = (uint16_t)b; return (int32_t)x - (int32_t)y; }
       int16_t x = (int16_t)a, y = (int16_t)b;
-      return x < y ? -1 : (x > y ? 1 : 0);
+      return (int32_t)x - (int32_t)y;
     }
     case JC_EL_INT: {
       if (uns) { uint32_t x = (uint32_t)a, y = (uint32_t)b; return x < y ? -1 : (x > y ? 1 : 0); }
@@ -241,11 +241,11 @@ int64_t jc_reflect_toGenericString(int64_t o) {
 
 int32_t jc_byte_compare(int32_t a, int32_t b) {
   int8_t x = (int8_t)a, y = (int8_t)b;
-  return x < y ? -1 : (x > y ? 1 : 0);
+  return (int32_t)x - (int32_t)y;
 }
 int32_t jc_short_compare(int32_t a, int32_t b) {
   int16_t x = (int16_t)a, y = (int16_t)b;
-  return x < y ? -1 : (x > y ? 1 : 0);
+  return (int32_t)x - (int32_t)y;
 }
 int32_t jc_boolean_compare(int32_t a, int32_t b) {
   int x = a != 0, y = b != 0;
@@ -253,7 +253,7 @@ int32_t jc_boolean_compare(int32_t a, int32_t b) {
 }
 int32_t jc_character_compare(int32_t a, int32_t b) {
   uint16_t x = (uint16_t)a, y = (uint16_t)b;
-  return x < y ? -1 : (x > y ? 1 : 0);
+  return (int32_t)x - (int32_t)y;
 }
 
 int32_t jc_boxed_compareTo_int(int64_t a, int64_t b) {
@@ -734,22 +734,21 @@ int64_t jc_math_multiplyExact_ji(int64_t a, int32_t b) {
 
 /* -------------------------------------------------------- Object helpers */
 
-typedef struct c2_entry { int64_t key, val; } c2_entry;
+typedef struct c2_entry { int64_t map, key, val; } c2_entry;
 static c2_entry *c2_entry_of(int64_t o) {
   if (o == 0) jc_throw_null();
   return *(c2_entry **)((char *)(intptr_t)o + 8);
 }
-static int64_t c2_entry_new(const char *cls, int64_t k, int64_t v) {
-  jc_object *o = (jc_object *)jc_alloc(jc_class_for_name(cls));
+static void c2_entry_store(int64_t o, int64_t k, int64_t v) {
+  if (o == 0) jc_throw_null();
   c2_entry *e = (c2_entry *)GC_MALLOC(sizeof(c2_entry));
-  e->key = k; e->val = v;
-  *(c2_entry **)((char *)o + 8) = e;
-  return (int64_t)(intptr_t)o;
+  e->map = 0; e->key = k; e->val = v;
+  *(c2_entry **)((char *)(intptr_t)o + 8) = e;
 }
-int64_t jc_simpleentry_new(int64_t k, int64_t v) {
-  return c2_entry_new("java/util/AbstractMap$SimpleEntry", k, v);
+void jc_simpleentry_new(int64_t o, int64_t k, int64_t v) {
+  c2_entry_store(o, k, v);
 }
-int64_t jc_simpleentry_new_entry(int64_t entry) {
+void jc_simpleentry_new_entry(int64_t o, int64_t entry) {
   if (entry == 0) jc_throw_null();
   void *gk = jc_itab_lookup_opt(jc_class_of(entry), jc_class_for_name("java/util/Map$Entry"),
                                 "getKey", "()Ljava/lang/Object;");
@@ -757,12 +756,14 @@ int64_t jc_simpleentry_new_entry(int64_t entry) {
                                 "getValue", "()Ljava/lang/Object;");
   int64_t k = gk ? ((int64_t (*)(int64_t))gk)(entry) : 0;
   int64_t v = gv ? ((int64_t (*)(int64_t))gv)(entry) : 0;
-  return c2_entry_new("java/util/AbstractMap$SimpleEntry", k, v);
+  c2_entry_store(o, k, v);
 }
-int64_t jc_simpleimmutableentry_new(int64_t k, int64_t v) {
-  return c2_entry_new("java/util/AbstractMap$SimpleImmutableEntry", k, v);
+void jc_simpleimmutableentry_new(int64_t o, int64_t k, int64_t v) {
+  c2_entry_store(o, k, v);
 }
-int64_t jc_simpleimmutableentry_new_entry(int64_t entry) { return jc_simpleentry_new_entry(entry); }
+void jc_simpleimmutableentry_new_entry(int64_t o, int64_t entry) {
+  jc_simpleentry_new_entry(o, entry);
+}
 int64_t jc_simpleentry_getKey(int64_t o) { return c2_entry_of(o)->key; }
 int64_t jc_simpleentry_getValue(int64_t o) { return c2_entry_of(o)->val; }
 int64_t jc_simpleentry_setValue(int64_t o, int64_t v) {
@@ -782,6 +783,14 @@ int32_t jc_simpleentry_hashCode(int64_t o) {
   int64_t hk = e->key ? jc_obj_hashCode(e->key) : 0;
   int64_t hv = e->val ? jc_obj_hashCode(e->val) : 0;
   return (int32_t)(hk ^ hv);
+}
+int64_t jc_simpleentry_toString(int64_t o) {
+  c2_entry *e = c2_entry_of(o);
+  int64_t sb = jc_sb_new();
+  jc_sb_append_obj(sb, e->key);
+  jc_sb_append_char(sb, '=');
+  jc_sb_append_obj(sb, e->val);
+  return jc_sb_to_string(sb);
 }
 
 int64_t jc_collections_emptySortedMap(void) {
@@ -1050,16 +1059,22 @@ int64_t jc_executors_new_single_factory(int64_t tf) {
 int32_t jc_arrays_deepHashCode(int64_t arr) {
   if (arr == 0) return 0;
   jc_array *a = c2_arr(arr);
+  int32_t kind = c2_kind(a);
+  if (kind != JC_EL_REF) return jc_arrays_hashCode(arr, kind);
   int32_t h = 1;
   for (int32_t i = 0; i < a->length; i++) {
     int64_t v = c2_get(a, i);
-    int32_t e;
-    if (v != 0 && jc_class_of(v) != NULL && jc_class_of(v)->kind == JC_KIND_ARRAY)
-      e = jc_arrays_deepHashCode(v);
-    else if (v != 0 && jc_class_of(v) != NULL && strcmp(jc_class_of(v)->name, "[Ljava/lang/Object;") == 0)
-      e = jc_arrays_deepHashCode(v);
-    else
-      e = v == 0 ? 0 : jc_obj_hashCode(v);
+    int32_t e = 0;
+    if (v != 0) {
+      jc_class *k = jc_class_of(v);
+      if (k != NULL && k->kind == JC_KIND_ARRAY) {
+        jc_array *sub = (jc_array *)(intptr_t)v;
+        int32_t sk = c2_kind(sub);
+        e = sk == JC_EL_REF ? jc_arrays_deepHashCode(v) : jc_arrays_hashCode(v, sk);
+      } else {
+        e = jc_obj_hashCode(v);
+      }
+    }
     h = 31 * h + e;
   }
   return h;
