@@ -31,6 +31,7 @@ func init() {
 		"java/util/OptionalLong":                               {Name: "java/util/OptionalLong", Super: "java/lang/Object", Size: 24},
 		"java/util/OptionalDouble":                             {Name: "java/util/OptionalDouble", Super: "java/lang/Object", Size: 24},
 		"java/util/Spliterators":                               {Name: "java/util/Spliterators", Super: "java/lang/Object", Size: 8},
+		"java/util/Spliterators$AbstractSpliterator":           {Name: "java/util/Spliterators$AbstractSpliterator", Super: "java/lang/Object", Size: 32},
 		"java/util/PrimitiveIterator":                          {Name: "java/util/PrimitiveIterator", Super: "java/lang/Object", IsIface: true, Size: 16},
 		"java/util/PrimitiveIterator$OfInt":                    {Name: "java/util/PrimitiveIterator$OfInt", Super: "java/util/PrimitiveIterator", IsIface: true, Size: 16},
 		"java/util/PrimitiveIterator$OfLong":                   {Name: "java/util/PrimitiveIterator$OfLong", Super: "java/util/PrimitiveIterator", IsIface: true, Size: 16},
@@ -55,7 +56,12 @@ func init() {
 				{"hasCharacteristics", "(I)Z"},
 				{"getComparator", "()Ljava/util/Comparator;"},
 			}},
-		"java/util/Spliterator$OfInt": {Name: "java/util/Spliterator$OfInt", Super: "java/util/Spliterator", IsIface: true, Size: 16,
+		"java/util/Spliterator$OfPrimitive": {Name: "java/util/Spliterator$OfPrimitive", Super: "java/util/Spliterator", IsIface: true, Size: 16,
+			Methods: [][2]string{
+				{"trySplit", "()Ljava/util/Spliterator$OfPrimitive;"},
+				{"forEachRemaining", "(Ljava/lang/Object;)V"},
+			}},
+		"java/util/Spliterator$OfInt": {Name: "java/util/Spliterator$OfInt", Super: "java/util/Spliterator$OfPrimitive", IsIface: true, Size: 16,
 			Methods: [][2]string{
 				{"tryAdvance", "(Ljava/util/function/IntConsumer;)Z"},
 				{"forEachRemaining", "(Ljava/util/function/IntConsumer;)V"},
@@ -63,7 +69,7 @@ func init() {
 				{"tryAdvance", "(Ljava/util/function/Consumer;)Z"},
 				{"forEachRemaining", "(Ljava/util/function/Consumer;)V"},
 			}},
-		"java/util/Spliterator$OfLong": {Name: "java/util/Spliterator$OfLong", Super: "java/util/Spliterator", IsIface: true, Size: 16,
+		"java/util/Spliterator$OfLong": {Name: "java/util/Spliterator$OfLong", Super: "java/util/Spliterator$OfPrimitive", IsIface: true, Size: 16,
 			Methods: [][2]string{
 				{"tryAdvance", "(Ljava/util/function/LongConsumer;)Z"},
 				{"forEachRemaining", "(Ljava/util/function/LongConsumer;)V"},
@@ -71,7 +77,7 @@ func init() {
 				{"tryAdvance", "(Ljava/util/function/Consumer;)Z"},
 				{"forEachRemaining", "(Ljava/util/function/Consumer;)V"},
 			}},
-		"java/util/Spliterator$OfDouble": {Name: "java/util/Spliterator$OfDouble", Super: "java/util/Spliterator", IsIface: true, Size: 16,
+		"java/util/Spliterator$OfDouble": {Name: "java/util/Spliterator$OfDouble", Super: "java/util/Spliterator$OfPrimitive", IsIface: true, Size: 16,
 			Methods: [][2]string{
 				{"tryAdvance", "(Ljava/util/function/DoubleConsumer;)Z"},
 				{"forEachRemaining", "(Ljava/util/function/DoubleConsumer;)V"},
@@ -145,9 +151,11 @@ func init() {
 		builtinDefs[name] = def
 	}
 
-	builtinIfaces["java/util/Spliterator$OfInt"] = []string{"java/util/Spliterator"}
-	builtinIfaces["java/util/Spliterator$OfLong"] = []string{"java/util/Spliterator"}
-	builtinIfaces["java/util/Spliterator$OfDouble"] = []string{"java/util/Spliterator"}
+	builtinIfaces["java/util/Spliterators$AbstractSpliterator"] = []string{"java/util/Spliterator"}
+	builtinIfaces["java/util/Spliterator$OfPrimitive"] = []string{"java/util/Spliterator"}
+	builtinIfaces["java/util/Spliterator$OfInt"] = []string{"java/util/Spliterator$OfPrimitive", "java/util/Spliterator"}
+	builtinIfaces["java/util/Spliterator$OfLong"] = []string{"java/util/Spliterator$OfPrimitive", "java/util/Spliterator"}
+	builtinIfaces["java/util/Spliterator$OfDouble"] = []string{"java/util/Spliterator$OfPrimitive", "java/util/Spliterator"}
 	builtinIfaces["java/util/PrimitiveIterator$OfInt"] = []string{"java/util/Iterator"}
 	builtinIfaces["java/util/PrimitiveIterator$OfLong"] = []string{"java/util/Iterator"}
 	builtinIfaces["java/util/PrimitiveIterator$OfDouble"] = []string{"java/util/Iterator"}

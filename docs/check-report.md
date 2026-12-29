@@ -308,3 +308,39 @@ Collections, Optional/Objects, ParseException/ParsePosition/DateFormat,
 java.util.logging, java.time temporal constants, Class/System/AccessController
 and atomic arrays). `jc bundle` remains the escape hatch for P2/P3 platform and
 native gaps.
+
+## Second-wave re-run (card #210)
+
+Re-ran the fast probe set after the `CONSTANT_MethodHandle` validation fix
+(Java 8+ interface static/special method handles), expanded probes with the
+optional annotation/Kotlin jars they reference, and added the second
+compatibility wave (range array compare/equals/mismatch, buffer views,
+collection default-method metadata, boxed/math/time helpers, reflection and
+exception helpers, XML datatype and channel bridges).
+
+| Artifact | Probe | Exit | Supported | Buildable | Missing methods | Missing fields | Missing classes | Issues |
+| --- | --- | ---: | --- | --- | ---: | ---: | ---: | ---: |
+| commons-lang3 3.12.0 | `CommonsLangProbe` | 0 | yes | yes | 0 | 0 | 0 | 0 |
+| Gson 2.10.1 | `GsonProbe` | 0 | yes | yes | 0 | 0 | 0 | 0 |
+| Guava 33.0.0-jre | `GuavaProbe` | 0 | yes | yes | 0 | 0 | 0 | 0 |
+| Jackson 2.17.1 | `JacksonProbe` | 0 | yes | yes | 0 | 0 | 0 | 0 |
+| sqlite-jdbc 3.45.3.0 | `SQLiteProbe` | 0 | yes | yes | 0 | 0 | 0 | 0 |
+| Log4j API 2.23.1 | `Log4jApiProbe` | 1 | no | no | 2 | 0 | 16 | 2 |
+| junit-jupiter-api 5.10.2 | `JUnitApiProbe` | 1 | no | no | 36 | 8 | 42 | 40 |
+| junit-jupiter 5.10.2 | `JUnitProbe` | 1 | no | no | 47 | 11 | 42 | 53 |
+| Lucene core 9.9.2 | `LuceneProbe` | 1 | no | no | 33 | 18 | 15 | 45 |
+| H2 2.2.224 | `H2Probe` | 1 | no | no | 192 | 40 | 147 | 124 |
+| Kotlin stdlib 2.0.0 | `KotlinProbe` | 1 | no | no | 35 | 8 | 29 | 38 |
+| OkHttp 4.12.0 | `OkHttpProbe` | 1 | no | no | 93 | 8 | 98 | 82 |
+| Log4j core+API 2.23.1 | `Log4jProbe` | 1 | no | no | 246 | 27 | 238 | 151 |
+
+`Elasticsearch` (large distribution download), `NettyProbe`, `GroovyProbe`
+and `SpringProbe` were not completed in the final fast pass; Netty/Groovy are
+large graphs in this environment and the earlier Spring run remained
+unsupported (12,597 app classes, hundreds/1,000+ gaps) after the classfile
+fix. `jc bundle` remains the escape hatch for those remaining native/platform
+and optional ecosystem surfaces.
+
+New corpus coverage: `testdata/corpus/CompatSurface2.java` exercises the
+second-wave surface and passes `jc check -release 21` as fully supported and
+buildable.

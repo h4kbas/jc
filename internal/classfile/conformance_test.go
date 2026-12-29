@@ -186,5 +186,18 @@ func TestParseConstantPoolConformance(t *testing.T) {
 		if _, err := Parse(rawPoolClass(52, AccPublic, pool, 8)); err == nil || !strings.Contains(err.Error(), "invalid kind") {
 			t.Fatalf("bad method handle kind: got %v", err)
 		}
+
+		// Kind 6 may reference an interface method (interface static method / lambda).
+		pool = nil
+		pool = append(pool, rawUtf8("demo/Iface")...)
+		pool = append(pool, TagClass, 0, 1)
+		pool = append(pool, rawUtf8("lambda$run$0")...)
+		pool = append(pool, rawUtf8("()V")...)
+		pool = append(pool, TagNameAndType, 0, 3, 0, 4)
+		pool = append(pool, TagInterfaceMethodref, 0, 2, 0, 5)
+		pool = append(pool, TagMethodHandle, 6, 0, 6)
+		if _, err := Parse(rawPoolClass(52, AccPublic, pool, 8)); err != nil {
+			t.Fatalf("kind 6 interface method handle rejected: %v", err)
+		}
 	})
 }

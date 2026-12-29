@@ -1676,7 +1676,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 			{"ulp", "(D)D", "jc_math_ulp"}, {"signum", "(D)D", "jc_math_signum"},
 		} {
 			params := []string{"i64"}
-			if strings.Contains(f.desc, "DD") {
+			if strings.Contains(f.desc, "DD") || strings.Contains(f.desc, "FF") {
 				params = []string{"i64", "i64"}
 			}
 			add(mathOwner, f.name, f.desc, &Intrinsic{Sym: f.sym, Ret: "i64", Params: params})

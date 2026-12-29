@@ -621,8 +621,14 @@ func validatePool(pool Pool) error {
 				if refTag != TagFieldref {
 					return fmt.Errorf("constant pool: MethodHandle #%d kind %d must reference a field", i, kind)
 				}
-			case kind >= 5 && kind <= 8:
+			case kind == 5 || kind == 8:
 				if refTag != TagMethodref {
+					return fmt.Errorf("constant pool: MethodHandle #%d kind %d must reference a method", i, kind)
+				}
+			case kind == 6 || kind == 7:
+				// Java 8+ class files use CONSTANT_InterfaceMethodref for static
+				// and special interface methods (for example interface lambdas).
+				if refTag != TagMethodref && refTag != TagInterfaceMethodref {
 					return fmt.Errorf("constant pool: MethodHandle #%d kind %d must reference a method", i, kind)
 				}
 			case kind == 9:
