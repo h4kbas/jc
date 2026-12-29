@@ -55,6 +55,8 @@ typedef struct jc_bb {
   int32_t cap;
   int32_t le;
   int32_t is_direct;
+  int32_t offset;
+  int32_t _pad_off;
   void *direct;
   void *mmap_info;
   int32_t mapped;
@@ -81,8 +83,8 @@ static int64_t new_bb(int64_t arr) {
 }
 
 static uint8_t *bb_base(jc_bb *b) {
-  if (b->is_direct) return (uint8_t *)b->direct;
-  return (uint8_t *)A(b->arr)->data;
+  if (b->is_direct) return (uint8_t *)b->direct + b->offset;
+  return (uint8_t *)A(b->arr)->data + b->offset;
 }
 
 int64_t jc_bb_new_direct(void *address, int64_t capacity) {
@@ -180,7 +182,7 @@ int32_t jc_bb_arrayOffset(int64_t o) {
                    "read-only buffer");
     return 0;
   }
-  return 0;
+  return b->offset;
 }
 int32_t jc_bb_capacity(int64_t o) { return bb_of(o)->cap; }
 void *jc_bb_data(int64_t o) { return bb_base(bb_of(o)); }
@@ -1041,6 +1043,35 @@ int32_t jc_bb_mapped_isReadOnly(int64_t o) {
 
 int32_t jc_bb_isReadOnly(int64_t o) {
   return bb_of(o)->readonly;
+}
+int32_t jc_bb_le(int64_t o) { return bb_of(o)->le; }
+int64_t jc_bb_order_get(int64_t o) { return jc_byteorder_const(bb_of(o)->le); }
+static int64_t bb_clone(int64_t o, int32_t readonly) {
+  jc_bb *s = bb_of(o);
+  jc_class *k = jc_class_for_name("java/nio/ByteBuffer");
+  jc_object *obj = (jc_object *)jc_alloc(k);
+  jc_bb *b = (jc_bb *)GC_MALLOC(sizeof(jc_bb));
+  *b = *s;
+  if (readonly) b->readonly = 1;
+  *(jc_bb **)((char *)obj + 8) = b;
+  return (int64_t)(intptr_t)obj;
+}
+int64_t jc_bb_duplicate(int64_t o) { return bb_clone(o, 0); }
+int64_t jc_bb_asReadOnlyBuffer(int64_t o) { return bb_clone(o, 1); }
+int64_t jc_bb_slice(int64_t o) {
+  jc_bb *s = bb_of(o);
+  int32_t rem = s->limit - s->pos;
+  if (rem < 0) rem = 0;
+  jc_class *k = jc_class_for_name("java/nio/ByteBuffer");
+  jc_object *obj = (jc_object *)jc_alloc(k);
+  jc_bb *b = (jc_bb *)GC_MALLOC(sizeof(jc_bb));
+  *b = *s;
+  b->offset = s->offset + s->pos;
+  b->pos = 0;
+  b->limit = rem;
+  b->cap = rem;
+  *(jc_bb **)((char *)obj + 8) = b;
+  return (int64_t)(intptr_t)obj;
 }
 
 int32_t jc_bb_mapped_isLoaded(int64_t o) {

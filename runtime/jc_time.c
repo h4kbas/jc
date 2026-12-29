@@ -724,6 +724,13 @@ int64_t jc_duration_ofSeconds(int64_t s) { return new_duration(s, 0); }
 int64_t jc_duration_ofMillis(int64_t ms) {
   return new_duration(floor_div(ms, 1000), (ms - floor_div(ms, 1000) * 1000) * 1000000LL);
 }
+int64_t jc_duration_ofNanos(int64_t ns) {
+  int64_t sec = floor_div(ns, 1000000000LL);
+  return new_duration(sec, ns - sec * 1000000000LL);
+}
+int64_t jc_duration_ofSecondsNanos(int64_t s, int64_t ns) {
+  return new_duration(s + floor_div(ns, 1000000000LL), ns - floor_div(ns, 1000000000LL) * 1000000000LL);
+}
 int64_t jc_duration_ofMinutes(int64_t m) { return new_duration(m * 60, 0); }
 int64_t jc_duration_ofHours(int64_t h) { return new_duration(h * 3600, 0); }
 int64_t jc_duration_ofDays(int64_t d) { return new_duration(d * 86400, 0); }

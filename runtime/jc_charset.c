@@ -1009,6 +1009,27 @@ int64_t jc_cb_array(int64_t o) {
   return b->arr;
 }
 int32_t jc_cb_arrayOffset(int64_t o) { return cb_of(o)->off; }
+int32_t jc_cb_hasArray(int64_t o) { return !cb_of(o)->readOnly; }
+int64_t jc_cb_compact(int64_t o) {
+  jc_cb *b = cb_of(o);
+  if (b->readOnly) throw_read_only();
+  int32_t rem = b->limit - b->pos;
+  jc_array *a = (jc_array *)(intptr_t)b->arr;
+  uint16_t *data = (uint16_t *)a->data + b->off;
+  if (rem > 0 && b->pos > 0) memmove(data, data + b->pos, sizeof(uint16_t) * (size_t)rem);
+  b->pos = rem;
+  b->limit = b->cap;
+  return o;
+}
+int64_t jc_cb_duplicate(int64_t o) {
+  jc_cb *s = cb_of(o);
+  jc_class *k = jc_class_for_name("java/nio/CharBuffer");
+  jc_object *obj = (jc_object *)jc_alloc(k);
+  jc_cb *b = (jc_cb *)GC_MALLOC(sizeof(jc_cb));
+  *b = *s;
+  *(jc_cb **)((char *)obj + 8) = b;
+  return (int64_t)(intptr_t)obj;
+}
 int32_t jc_cb_capacity(int64_t o) { return cb_of(o)->cap; }
 int32_t jc_cb_position(int64_t o) { return cb_of(o)->pos; }
 int32_t jc_cb_limit(int64_t o) { return cb_of(o)->limit; }

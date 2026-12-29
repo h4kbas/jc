@@ -127,6 +127,10 @@ for path in \
   xmlpull/xmlpull/1.1.3.1/xmlpull-1.1.3.1.jar \
   xpp3/xpp3_min/1.1.4c/xpp3_min-1.1.4c.jar \
   xml-apis/xml-apis/1.4.01/xml-apis-1.4.01.jar \
+  com/google/errorprone/error_prone_annotations/2.23.0/error_prone_annotations-2.23.0.jar \
+  com/google/j2objc/j2objc-annotations/2.8/j2objc-annotations-2.8.jar \
+  org/checkerframework/checker-qual/3.42.0/checker-qual-3.42.0.jar \
+  com/google/code/findbugs/jsr305/3.0.2/jsr305-3.0.2.jar \
   log4j/log4j/1.2.17/log4j-1.2.17.jar \
   com/google/android/android/4.1.1.4/android-4.1.1.4.jar \
   org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.8.1/kotlinx-coroutines-core-jvm-1.8.1.jar \
@@ -180,19 +184,19 @@ run_es() {
 }
 
 run_probe CommonsLangProbe 8 "$root/testdata/jars/commons-lang3-3.12.0.jar"
-run_probe GuavaProbe 8 "$JARS/guava-33.0.0-jre.jar"
+run_probe GuavaProbe 8 "$JARS/guava-33.0.0-jre.jar:$JARS/error_prone_annotations-2.23.0.jar:$JARS/j2objc-annotations-2.8.jar:$JARS/checker-qual-3.42.0.jar:$JARS/jsr305-3.0.2.jar"
 run_probe JacksonProbe 8 "$JARS/jackson-databind-2.17.1.jar:$JARS/jackson-core-2.17.1.jar:$JARS/jackson-annotations-2.17.1.jar:$JARS/xml-apis-1.4.01.jar"
 run_probe GsonProbe 8 "$JARS/gson-2.10.1.jar"
 run_probe NettyProbe 8 "$JARS/netty-common-4.1.108.Final.jar:$JARS/netty-buffer-4.1.108.Final.jar:$JARS/netty-transport-4.1.108.Final.jar:$JARS/netty-resolver-4.1.108.Final.jar:$JARS/netty-codec-4.1.108.Final.jar:$JARS/netty-handler-4.1.108.Final.jar:$JARS/netty-codec-http-4.1.108.Final.jar:$JARS/netty-transport-native-unix-common-4.1.108.Final.jar:$JARS/annotations-24.1.0.jar:$JARS/log4j-api-2.23.1.jar:$JARS/log4j-core-2.23.1.jar:$JARS/slf4j-api-2.0.13.jar:$JARS/log4j-1.2.17.jar:$JARS/org.osgi.core-6.0.0.jar:$JARS/blockhound-1.0.11.RELEASE.jar:$JARS/disruptor-3.4.4.jar:$JARS/jansi-2.4.0.jar"
 run_probe Log4jProbe 8 "$JARS/log4j-core-2.23.1.jar:$JARS/log4j-api-2.23.1.jar:$JARS/slf4j-api-2.0.13.jar:$JARS/disruptor-3.4.4.jar:$JARS/org.osgi.core-6.0.0.jar:$JARS/jansi-2.4.0.jar"
 run_probe Log4jApiProbe 8 "$JARS/log4j-api-2.23.1.jar:$JARS/org.osgi.core-6.0.0.jar"
-run_probe JUnitProbe 8 "$JARS/junit-jupiter-api-5.10.2.jar:$JARS/junit-jupiter-engine-5.10.2.jar:$JARS/junit-platform-commons-1.10.2.jar:$JARS/junit-platform-engine-1.10.2.jar:$JARS/junit-platform-launcher-1.10.2.jar:$JARS/opentest4j-1.3.0.jar:$JARS/apiguardian-api-1.1.2.jar"
-run_probe JUnitApiProbe 8 "$JARS/junit-jupiter-api-5.10.2.jar:$JARS/junit-platform-commons-1.10.2.jar:$JARS/opentest4j-1.3.0.jar:$JARS/apiguardian-api-1.1.2.jar"
+run_probe JUnitProbe 8 "$JARS/junit-jupiter-api-5.10.2.jar:$JARS/junit-jupiter-engine-5.10.2.jar:$JARS/junit-platform-commons-1.10.2.jar:$JARS/junit-platform-engine-1.10.2.jar:$JARS/junit-platform-launcher-1.10.2.jar:$JARS/opentest4j-1.3.0.jar:$JARS/apiguardian-api-1.1.2.jar:$JARS/kotlin-stdlib-2.0.0.jar:$JARS/annotations-24.1.0.jar"
+run_probe JUnitApiProbe 8 "$JARS/junit-jupiter-api-5.10.2.jar:$JARS/junit-platform-commons-1.10.2.jar:$JARS/opentest4j-1.3.0.jar:$JARS/apiguardian-api-1.1.2.jar:$JARS/kotlin-stdlib-2.0.0.jar:$JARS/annotations-24.1.0.jar"
 run_probe SQLiteProbe 8 "$JARS/sqlite-jdbc-3.45.3.0.jar:$JARS/slf4j-api-2.0.13.jar"
 run_probe LuceneProbe 11 "$JARS/lucene-core-9.9.2.jar:$JARS/lucene-analysis-common-9.9.2.jar:$JARS/xml-apis-1.4.01.jar"
 run_probe H2Probe 8 "$JARS/h2-2.2.224.jar:$JARS/xml-apis-1.4.01.jar:$JARS/jts-core-1.19.0.jar:$JARS/org.osgi.core-6.0.0.jar"
 run_probe GroovyProbe 8 "$JARS/groovy-4.0.21.jar:$JARS/xml-apis-1.4.01.jar:$JARS/xstream-1.4.20.jar:$JARS/xmlpull-1.1.3.1.jar:$JARS/xpp3_min-1.1.4c.jar"
-run_probe KotlinProbe 8 "$JARS/kotlin-stdlib-2.0.0.jar"
+run_probe KotlinProbe 8 "$JARS/kotlin-stdlib-2.0.0.jar:$JARS/annotations-24.1.0.jar"
 run_probe OkHttpProbe 8 "$JARS/okhttp-4.12.0.jar:$JARS/okio-jvm-3.6.0.jar:$JARS/kotlin-stdlib-2.0.0.jar:$JARS/android-4.1.1.4.jar"
 run_probe SpringProbe 17 "$JARS/spring-core-6.1.8.jar:$JARS/spring-jcl-6.1.8.jar:$JARS/spring-beans-6.1.8.jar:$JARS/spring-context-6.1.8.jar:$JARS/spring-aop-6.1.8.jar:$JARS/spring-expression-6.1.8.jar:$JARS/xml-apis-1.4.01.jar:$JARS/kotlin-stdlib-2.0.0.jar:$JARS/crac-1.5.0.jar:$JARS/kotlin-reflect-2.0.0.jar:$JARS/reactive-streams-1.0.4.jar:$JARS/jakarta.ejb-api-4.0.1.jar:$JARS/jakarta.annotation-api-2.1.1.jar:$JARS/log4j-api-2.23.1.jar:$JARS/slf4j-api-2.0.13.jar:$JARS/groovy-4.0.21.jar:$JARS/kotlinx-coroutines-core-jvm-1.8.1.jar:$JARS/kotlinx-coroutines-reactor-1.8.1.jar:$JARS/reactor-core-3.6.6.jar"
 run_es
