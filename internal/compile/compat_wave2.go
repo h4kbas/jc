@@ -214,6 +214,8 @@ func init() {
 	add("java/util/Properties", "propertyNames", "()Ljava/util/Enumeration;",
 		&Intrinsic{Sym: "jc_properties_propertyNames", Ret: "i64", Params: []string{"i64"}, Instance: true,
 			Requires: []string{"java/util/Enumeration", "java/util/Set", "jc/CollectionEnum"}})
+	add("java/util/Dictionary", "<init>", "()V",
+		&Intrinsic{Sym: "jc_noop", Ret: "void", Params: []string{"i64"}, Instance: true})
 	add("java/util/Hashtable", "<init>", "(Ljava/util/Map;)V",
 		&Intrinsic{Sym: "jc_hashtable_init_map", Ret: "void", Params: []string{"i64", "i64"}, Instance: true,
 			Requires: []string{"java/util/Map"}})

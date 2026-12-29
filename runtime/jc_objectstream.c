@@ -2900,7 +2900,10 @@ static int64_t r_read_object_data(jc_iser *r, int32_t unshared) {
     jc_class *c = most;
     while (c != NULL && class_is_serializable_stream(c)) c = c->super;
     if (c != NULL && strcmp(c->name, "java/lang/Object") != 0) {
-      if (!jc_reflect_call_ctor_noarg_on(c, obj)) {
+      /* Runtime-defined Dictionary has no emitted constructor metadata or
+       * instance fields; Hashtable/Properties inherit their state from it. */
+      if (!jc_reflect_call_ctor_noarg_on(c, obj) &&
+          strcmp(c->name, "java/util/Dictionary") != 0) {
         ser_throw("java/io/InvalidClassException", "no valid constructor");
         return 0;
       }
