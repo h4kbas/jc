@@ -923,7 +923,8 @@ static int64_t sel_new_set(void) {
 }
 
 int64_t jc_selector_open(void) {
-  jc_class *k = jc_class_for_name("java/nio/channels/Selector");
+  jc_class *k = jc_class_for_name("java/nio/channels/spi/AbstractSelector");
+  if (k == NULL) k = jc_class_for_name("java/nio/channels/Selector");
   if (k == NULL) k = jc_class_for_name("java/lang/Object");
   jc_object *o = (jc_object *)jc_alloc(k);
   jc_selector *s = (jc_selector *)GC_MALLOC(sizeof(jc_selector));

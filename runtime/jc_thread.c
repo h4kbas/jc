@@ -706,19 +706,16 @@ void jc_thread_init_rn(int64_t o, int64_t runnable, int64_t name) {
 }
 
 void jc_thread_init_ex(int64_t o, int64_t group, int64_t runnable, int64_t name) {
-  if (group == 0) jc_throw_null();
   thread_init_common(o, group, runnable, name);
 }
 
 void jc_thread_init_ex_stack(int64_t o, int64_t group, int64_t runnable, int64_t name,
                              int64_t stack_size) {
   (void)stack_size;
-  if (group == 0) jc_throw_null();
   thread_init_common(o, group, runnable, name);
 }
 
 void jc_thread_init_group_name(int64_t o, int64_t group, int64_t name) {
-  if (group == 0) jc_throw_null();
   thread_init_common(o, group, 0, name);
 }
 

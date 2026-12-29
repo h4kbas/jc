@@ -1279,6 +1279,23 @@ func (w *World) load(name string) error {
 			}
 			ci.Methods[key] = &MethodInfo{Owner: ci, Name: sig[0], Desc: sig[1], Exceptions: excs}
 		}
+		// Runtime intrinsics also describe methods of builtin classes and
+		// interfaces. Expose them in class metadata so inherited interface
+		// methods (Future.isDone, LongAdder.add, ...) participate in itables.
+		prefix := name + "|"
+		for k := range intrinsics {
+			if !strings.HasPrefix(k, prefix) {
+				continue
+			}
+			parts := strings.SplitN(k[len(prefix):], "|", 2)
+			if len(parts) != 2 {
+				continue
+			}
+			mkey := parts[0] + parts[1]
+			if _, exists := ci.Methods[mkey]; !exists {
+				ci.Methods[mkey] = &MethodInfo{Owner: ci, Name: parts[0], Desc: parts[1]}
+			}
+		}
 		return nil
 	}
 	if isJdkPlatformClass(name) {

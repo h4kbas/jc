@@ -85,6 +85,14 @@ fetch org/apache/commons/commons-collections4/4.4/commons-collections4-4.4.jar
 fetch org/xerial/sqlite-jdbc/3.45.3.0/sqlite-jdbc-3.45.3.0.jar
 fetch org/slf4j/slf4j-api/2.0.13/slf4j-api-2.0.13.jar
 
+# Real Netty echo server and Tomcat servlet API e2e fixtures.
+fetch io/netty/netty-common/4.1.108.Final/netty-common-4.1.108.Final.jar
+fetch io/netty/netty-buffer/4.1.108.Final/netty-buffer-4.1.108.Final.jar
+fetch io/netty/netty-transport/4.1.108.Final/netty-transport-4.1.108.Final.jar
+fetch io/netty/netty-resolver/4.1.108.Final/netty-resolver-4.1.108.Final.jar
+fetch org/jetbrains/annotations/24.1.0/annotations-24.1.0.jar
+fetch org/apache/tomcat/tomcat-servlet-api/9.0.98/tomcat-servlet-api-9.0.98.jar
+
 # Real OpenJFX API jars for the JavaFX compatibility e2e test. Only the
 # platform jar's classes are used; jc does not load its native libraries.
 case "$(uname -s)-$(uname -m)" in

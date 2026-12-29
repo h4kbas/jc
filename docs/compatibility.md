@@ -701,7 +701,10 @@ Runtime classes:
   `HttpsConfigurator`/`HttpsParameters` (`setSSLParameters`, protocols, cipher
   suites, client-auth flags); fixed-length and chunked responses, request bodies,
   Basic auth over loopback, plus Netty-style NIO echo and servlet-style samples
-  (`NettyEcho`, `ServletStyle`).
+  (`NettyEcho`, `ServletStyle`); the real Netty 4.1.108 core transport jars
+  run an end-to-end TCP echo server (`TestNettyJarEcho`), and a real
+  `javax.servlet` app built against Tomcat's servlet API jar runs on the native
+  HTTP server stack (`TestTomcatServletJar`).
 - Full `java.net` surface: `java.net.URI` (all constructors, component
   getters/raw and decoded forms, `normalize`, `resolve`, `relativize`,
   `parseServerAuthority`, `toURL`, `toASCIIString`, `equals`/`hashCode`/
@@ -1475,8 +1478,9 @@ bytecode generation, plugins) is `make tier2`; see
 release gate (JNI, JNA, JDBC drivers, headless SWT/OpenGL) is `make tier3`; see
 [docs/proofs.md](proofs.md#t3-native-ecosystem-tier). The T4 GUI and servers
 release gate (headless AWT/Swing/JavaFX, Java2D/ImageIO/clipboard/print,
-`com.sun.net.httpserver` HTTP/HTTPS, Netty-style NIO and servlet-style samples)
-is `make tier4`; see [docs/proofs.md](proofs.md#t4-gui-and-servers-tier). Use `jc build` for
+`com.sun.net.httpserver` HTTP/HTTPS, Netty-style NIO and servlet-style samples,
+plus real Netty echo and Tomcat Servlet API jar apps) is `make tier4`; see
+[docs/proofs.md](proofs.md#t4-gui-and-servers-tier). Use `jc build` for
 programs inside the documented surface; use `jc bundle` when a full JVM is
 required, for example plugin jars that must be discovered at runtime outside
 the compiled closure. [docs/plan.md](plan.md) describes the work needed to

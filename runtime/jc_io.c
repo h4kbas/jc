@@ -1177,6 +1177,18 @@ int32_t jc_is_read_arr(int64_t o, int64_t arr, int32_t off, int32_t len) {
   }
   if (s->kind == JC_SK_DIRECT && s->mem == NULL && s->fp != NULL) {
     wait_readable_fp(s->fp);
+#ifndef _WIN32
+    int rfd = fileno(s->fp);
+    struct stat st;
+    if (rfd >= 0 && fstat(rfd, &st) == 0 && !S_ISREG(st.st_mode)) {
+      ssize_t n;
+      do {
+        n = read(rfd, dst + off, (size_t)len);
+      } while (n < 0 && errno == EINTR);
+      if (n <= 0) return -1;
+      return (int32_t)n;
+    }
+#endif
     size_t n = fread(dst + off, 1, (size_t)len, s->fp);
     if (n == 0 && feof(s->fp)) return -1;
     return (int32_t)n;

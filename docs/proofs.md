@@ -3101,15 +3101,24 @@ against HotSpot where applicable:
   `com.sun.net.httpserver` contexts, filters, authenticators and executors,
   HTTPS/TLS, Netty-style nonblocking NIO echo, and Tomcat-style servlet
   request/response dispatch.
+- `TestNettyJarEcho` compiles and runs a real Netty 4.1.108 echo server using
+  the Netty core jars, binding a TCP socket, echoing a payload across a real
+  Netty pipeline and shutting down its event loops; `jc check` also reports the
+  app fully supported.
+- `TestTomcatServletJar` compiles and runs a real `javax.servlet` application
+  against Tomcat's servlet API jar (`tomcat-servlet-api-9.0.98.jar`) hosted on
+  the native `com.sun.net.httpserver` stack, covering GET/POST dispatch, 405
+  method handling and 404 routing.
 
 The fast gate proves the portable subset. Native display verification is provided
 by `TestNativeGUISwingPeers` and `TestNativeGUIJavaFXPeers` (opt-in with
 `JC_NATIVE_GUI_TEST=1` on a host with X11/XWayland or AppKit): they open real
 Swing/JavaFX windows, check native screen/font metrics, capture the window with
 `java.awt.Robot`, and deliver a native mouse click to Swing. CI runs them under
-Xvfb on Linux and on the macOS runner. jc still does not load OpenJFX's own
-native Glass libraries or full external Netty/Tomcat JAR stacks; those remain
-handled by `jc bundle` when a full JVM is required.
+Xvfb on Linux and on the macOS runner. jc now runs real Netty 4.1.108
+core-transport echo servers and real Tomcat Servlet API applications on the
+native stack; full embedded Tomcat container internals and OpenJFX's own native
+Glass libraries remain handled by `jc bundle` when a full JVM is required.
 
 ## JNI bridge (W7)
 

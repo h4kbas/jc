@@ -767,7 +767,7 @@ scripts/fetch-test-jars.sh
 make verify        # gofmt check, go vet, full test suite
 make tier2         # T2 dynamic programs gate (Class.forName, ServiceLoader, annotations, proxies, bytecode generation, plugins)
 make tier3         # T3 native ecosystem gate (JNI, JNA, JDBC, SWT/OpenGL)
-make tier4         # T4 GUI and servers gate (AWT/Swing/JavaFX, HTTP server, Netty/servlet samples)
+make tier4         # T4 GUI and servers gate (AWT/Swing/JavaFX, HTTP server, real Netty/Tomcat servlet jar apps)
 make fuzz          # 30s class-file parser fuzzing
 make diff-fuzz     # seeded random Java programs diffed against HotSpot (N=40 SEED=1)
 make conformance   # public differential suite + optional license-gated JCK adapter
