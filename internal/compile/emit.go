@@ -2463,6 +2463,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_callsite_set_target", "i64", []string{"i64", "i64"}},
 		{"jc_callsite_dynamic_invoker", "i64", []string{"i64"}},
 		{"jc_callsite_sync_all", "void", []string{"i64"}},
+		{"jc_lambda_metafactory", "i64", []string{"i64", "i64", "i64", "i64", "i64", "i64"}},
 		{"jc_atomic_get", "i64", []string{"i64"}},
 		{"jc_atomic_set", "void", []string{"i64", "i64"}},
 		{"jc_atomic_getAndSet", "i64", []string{"i64", "i64"}},

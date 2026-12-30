@@ -527,6 +527,19 @@ typedef struct {
   char *type_desc;
 } MhCallSite;
 
+typedef struct MhLambdaSite {
+  jc_class *iface;
+  jc_class *cls;
+  char *name;
+  char *sam_desc;
+  char *call_desc;
+  char *call_ret;
+  char *sam_ret;
+  int32_t cap_count;
+  int32_t sam_count;
+  int64_t impl;
+} MhLambdaSite;
+
 typedef struct {
   int32_t nclauses;
   int32_t nvars;
@@ -601,6 +614,7 @@ typedef struct {
   char *invoker_desc;
   int32_t ref_kind;
   int32_t explicit_cast;
+  MhLambdaSite *lambda_site;
 } MhState;
 
 enum {
@@ -650,7 +664,8 @@ enum {
   MH_OP_VARHANDLE_INVOKER,
   MH_OP_INFO,
   MH_OP_FOREIGN_DOWN,
-  MH_OP_DYNALINK
+  MH_OP_DYNALINK,
+  MH_OP_LAMBDA_FACTORY
 };
 
 static int64_t mh_alloc_object(const char *cls) {
@@ -1788,6 +1803,18 @@ static int64_t mh_invoke_raw(int64_t mh_obj, int64_t *args, int nargs) {
       return jc_ffm_downcall_call(st->value, args, nargs);
     case MH_OP_DYNALINK:
       return jc_dynalink_handle_invoke(st->value, args, nargs);
+    case MH_OP_LAMBDA_FACTORY: {
+      MhLambdaSite *site = st->lambda_site;
+      if (site == NULL || site->cls == NULL)
+        mh_throw("java/lang/InternalError", "missing lambda site");
+      jc_object *o = (jc_object *)jc_alloc(site->cls);
+      if (o == NULL) mh_throw("java/lang/OutOfMemoryError", "Java heap space");
+      memset((char *)o + 8, 0, (size_t)(site->cls->size > 8 ? site->cls->size - 8 : 8));
+      *(MhLambdaSite **)((char *)o + 8) = site;
+      for (int32_t i = 0; i < site->cap_count && i < nargs; i++)
+        *(int64_t *)((char *)o + 16 + (size_t)i * 8) = args[i];
+      return (int64_t)(intptr_t)o;
+    }
   }
   mh_throw("java/lang/UnsupportedOperationException", "method handle operation");
   return 0;
@@ -4514,6 +4541,137 @@ int64_t jc_callsite_dynamic_invoker(int64_t site) {
 
 void jc_callsite_sync_all(int64_t sites) {
   (void)sites;
+}
+
+static int64_t g_mh_lambda_seq;
+
+/* Uniform bridge for runtime-materialized lambda SAM methods. Compiled code
+ * invokes this through the class's itable with the same i64 argument ABI as
+ * other runtime callback functions. */
+static int64_t jc_lambda_bridge(int64_t self, int64_t a0, int64_t a1, int64_t a2,
+                                int64_t a3, int64_t a4, int64_t a5, int64_t a6,
+                                int64_t a7, int64_t a8, int64_t a9, int64_t a10,
+                                int64_t a11, int64_t a12, int64_t a13, int64_t a14,
+                                int64_t a15) {
+  if (self == 0) jc_throw_null();
+  MhLambdaSite *site = *(MhLambdaSite **)((char *)(intptr_t)self + 8);
+  if (site == NULL) jc_throw_null();
+  int64_t sam_args[MH_MAX_PARAMS] = {a0, a1, a2, a3, a4, a5, a6, a7,
+                                     a8, a9, a10, a11, a12, a13, a14, a15};
+  int64_t cargs[MH_MAX_PARAMS];
+  int n = 0;
+  for (int32_t i = 0; i < site->cap_count && n < MH_MAX_PARAMS; i++)
+    cargs[n++] = *(int64_t *)((char *)(intptr_t)self + 16 + (size_t)i * 8);
+  for (int32_t i = 0; i < site->sam_count && n < MH_MAX_PARAMS; i++)
+    cargs[n++] = sam_args[i];
+  int64_t res = mh_invoke_with_desc(site->impl, site->call_desc, cargs, n, 0);
+  if (site->call_ret != NULL && site->sam_ret != NULL &&
+      !mh_desc_equal(site->call_ret, site->sam_ret))
+    res = mh_convert_type_mode(site->call_ret, site->sam_ret, res, 0);
+  return res;
+}
+
+int64_t jc_lambda_metafactory(int64_t lookup, int64_t invoked_name, int64_t invoked_type,
+                              int64_t sam_type, int64_t impl, int64_t instantiated_type) {
+  if (invoked_name == 0 || invoked_type == 0 || sam_type == 0 || impl == 0)
+    jc_throw_null();
+  MhState *impl_st = mh_handle_state(impl);
+  (void)impl_st;
+  char *name = mh_to_utf8(invoked_name);
+  if (name == NULL) name = mh_strdup("");
+  const char *idesc = mh_type_obj_desc(invoked_type);
+  const char *sdesc = mh_type_obj_desc(sam_type);
+  MhSig isig, ssig, tsig;
+  if (!mh_parse_sig_desc(idesc, &isig) || !mh_parse_sig_desc(sdesc, &ssig))
+    mh_illegal_arg("invalid LambdaMetafactory method type");
+  int have_inst = 0;
+  memset(&tsig, 0, sizeof tsig);
+  if (instantiated_type != 0) {
+    const char *tdesc = mh_type_obj_desc(instantiated_type);
+    if (tdesc != NULL && mh_parse_sig_desc(tdesc, &tsig) &&
+        tsig.nparams == ssig.nparams) {
+      have_inst = 1;
+    }
+  }
+  if (!mh_is_ref_desc(isig.ret) || isig.ret[0] != 'L')
+    mh_illegal_arg("lambda call site must return an interface");
+  jc_class *iface = mh_class_of_desc(isig.ret);
+  if (iface == NULL) mh_illegal_arg("unknown lambda functional interface");
+  int32_t cap_count = isig.nparams;
+  int32_t sam_count = ssig.nparams;
+  if (cap_count + sam_count > MH_MAX_PARAMS)
+    mh_illegal_arg("too many lambda parameters");
+  MhSig call_sig;
+  memset(&call_sig, 0, sizeof call_sig);
+  int ci = 0;
+  for (int32_t i = 0; i < cap_count; i++) call_sig.params[ci++] = isig.params[i];
+  for (int32_t i = 0; i < sam_count; i++)
+    call_sig.params[ci++] = have_inst ? tsig.params[i] : ssig.params[i];
+  call_sig.nparams = ci;
+  call_sig.ret = mh_strdup(have_inst ? tsig.ret : ssig.ret);
+  char *call_desc = mh_build_desc(&call_sig);
+
+  MhLambdaSite *site = (MhLambdaSite *)GC_MALLOC(sizeof(MhLambdaSite));
+  memset(site, 0, sizeof *site);
+  site->iface = iface;
+  site->name = mh_strdup(name);
+  site->sam_desc = mh_strdup(sdesc);
+  site->call_desc = call_desc;
+  site->call_ret = mh_strdup(have_inst ? tsig.ret : ssig.ret);
+  site->sam_ret = mh_strdup(ssig.ret);
+  site->cap_count = cap_count;
+  site->sam_count = sam_count;
+  site->impl = impl;
+
+  char cname[128];
+  int64_t seq = __atomic_add_fetch(&g_mh_lambda_seq, 1, __ATOMIC_RELAXED);
+  snprintf(cname, sizeof cname, "jc/Lambda$%lld", (long long)seq);
+  jc_class *k = (jc_class *)GC_MALLOC(sizeof(jc_class));
+  memset(k, 0, sizeof *k);
+  jc_class_ptr_register(k);
+  k->name = mh_strdup(cname);
+  k->super = jc_class_for_name("java/lang/Object");
+  k->kind = JC_KIND_OBJECT;
+  k->size = 16 + cap_count * 8;
+  k->access_flags = 0x0001 | 0x1000;
+  uint64_t chash = 1469598103934665603ULL;
+  for (const unsigned char *cp = (const unsigned char *)cname; *cp; cp++) {
+    chash ^= *cp;
+    chash *= 1099511628211ULL;
+  }
+  k->class_hash = chash;
+  jc_class **iface_arr = (jc_class **)GC_MALLOC(sizeof(jc_class *));
+  iface_arr[0] = iface;
+  k->interfaces = (const jc_class *const *)iface_arr;
+  k->interfaces_count = 1;
+  jc_iface_method *im = (jc_iface_method *)GC_MALLOC(sizeof(jc_iface_method));
+  im->name = mh_strdup(name);
+  im->desc = mh_strdup(sdesc);
+  im->fn = (void *)(intptr_t)jc_lambda_bridge;
+  jc_iface_map *maps = (jc_iface_map *)GC_MALLOC(sizeof(jc_iface_map));
+  maps[0].iface = iface;
+  maps[0].count = 1;
+  maps[0].methods = im;
+  k->ifaces = maps;
+  k->iface_count = 1;
+  site->cls = k;
+
+  int64_t loader = 0;
+  if (lookup != 0) {
+    MhLookup *lk = mh_lookup_state(lookup);
+    if (lk->cls != NULL)
+      loader = jc_class_get_classloader((int64_t)(intptr_t)lk->cls);
+  }
+  jc_class_register_runtime(k, loader);
+
+  int64_t target = mh_new_handle(&isig);
+  MhState *st = mh_handle_state(target);
+  st->op = MH_OP_LAMBDA_FACTORY;
+  st->lambda_site = site;
+
+  int64_t cs_obj = mh_alloc_object("java/lang/invoke/ConstantCallSite");
+  mh_callsite_init(cs_obj, 0, 0, target);
+  return cs_obj;
 }
 
 static const char *mh_class_simple_name(const char *name) {

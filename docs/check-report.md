@@ -402,8 +402,8 @@ HotSpot output. Passing apps were promoted into the example/test suite.
 | `GsonProbe` (toJson/fromJson) | PASS | FAIL | ABRT: `no interface implementation of java/util/concurrent/ConcurrentMap.putAll(Ljava/util/Map;)V on java/util/concurrent/ConcurrentHashMap` in `Gson.getAdapter` |
 | `GuavaProbe` | PASS | PASS | Output matches HotSpot; promoted to `examples/guava` + `TestGuavaJar` |
 | `NettyProbe` | FAIL | - | Rerun after #230: no nil `ClassInfo` panic; fails cleanly with verifier mismatch `AnnotationValue$ForAnnotationDescription.filter`: return type `java/lang/Object` is not assignable to `AnnotationValue`; real Netty core echo app still passes `TestNettyJarEcho` |
-| `Log4jApiProbe` | FAIL | - | Missing `LambdaMetafactory.metafactory` at `ServiceLoaderUtil.callServiceLoader` |
-| `Log4jProbe` | FAIL | - | Verifier mismatch: `Log4jStackTraceElementDeserializer` passed where `JsonDeserializer` expected |
+| `Log4jApiProbe` | PASS | FAIL | Build succeeds; runtime aborts on `PropertySource$Util.joinAsCamelCase` at `no interface implementation of java/lang/CharSequence.subSequence(II)Ljava/lang/CharSequence; on java/lang/String` |
+| `Log4jProbe` | FAIL | - | Passes `ServiceLoaderUtil.callServiceLoader`; remains at verifier mismatch: `Log4jStackTraceElementDeserializer` passed where `JsonDeserializer` expected |
 | `JUnitApiProbe` | FAIL | - | Build now advances past `ArrayDeque.modCount`; next gap: `kotlin/io/path/IllegalFileNameException.<init>` -> missing `java/nio/file/FileSystemException.<init>(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V` |
 | `JUnitProbe` | FAIL | - | Build now advances past `count`; next gap: `StreamInterceptor$RewindableByteArrayOutputStream.rewind` -> missing field `...buf:[B` |
 | `OkHttpProbe` | FAIL | - | Missing class `android/security/NetworkSecurityPolicy` |
@@ -449,9 +449,24 @@ Top follow-ups from this wave:
 3. Speed up reachability checks for dense jars (Netty/Groovy/Spring/
    Elasticsearch currently exceed 5-10 minutes) or provide a reduced-graph
    mode for CI reports.
-4. Implement `LambdaMetafactory.metafactory` materialization for Java 8
-   lambdas used by Log4j, plus the remaining metadata surfaces needed by
-   JUnit, Kotlin and Lucene.
+4. Direct `invokestatic LambdaMetafactory.metafactory` call sites are lowered to
+   synthetic closure classes and runtime `CallSite`/`MethodHandle` materialization
+   (adding `internal/e2e/lambda_metafactory_test.go`). Log4j API now builds past
+   `ServiceLoaderUtil.callServiceLoader`; remaining work is the
+   `CharSequence.subSequence` string bridge and the missing field/metadata
+   surfaces needed by JUnit, Kotlin and Lucene.
+
+### Direct LambdaMetafactory follow-up
+
+After adding explicit `invokestatic LambdaMetafactory.metafactory` lowering,
+re-running `Log4jApiProbe` on JDK 21 gives `jc check` exit 1 with 17
+unsupported dependencies (1 method, 15 classes, 1 compile issue) and 1 issue;
+`LambdaMetafactory.metafactory` is no longer reported. `jc build` for
+`Log4jApiProbe` now succeeds (previously failed at
+`ServiceLoaderUtil.callServiceLoader` pc 57), and `Log4jProbe` advances past
+that method to the existing `JsonDeserializer` verifier mismatch. The native
+Log4j API binary now reaches `PropertySource$Util.joinAsCamelCase` before
+aborting on the missing `CharSequence.subSequence` bridge.
 
 Reproduce the fresh run with JDK 21 (matching CI):
 

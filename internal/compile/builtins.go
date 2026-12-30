@@ -522,6 +522,7 @@ func init() {
 		"java/util/concurrent/atomic/AtomicLongFieldUpdater":      {Name: "java/util/concurrent/atomic/AtomicLongFieldUpdater", Super: "java/lang/Object", Size: 16},
 		"java/util/concurrent/atomic/AtomicReferenceFieldUpdater": {Name: "java/util/concurrent/atomic/AtomicReferenceFieldUpdater", Super: "java/lang/Object", Size: 16},
 		"java/lang/invoke/MethodHandles":                          {Name: "java/lang/invoke/MethodHandles", Super: "java/lang/Object", Size: 8},
+		"java/lang/invoke/LambdaMetafactory":                      {Name: "java/lang/invoke/LambdaMetafactory", Super: "java/lang/Object", Size: 8},
 		"java/lang/invoke/MethodHandles$Lookup":                   {Name: "java/lang/invoke/MethodHandles$Lookup", Super: "java/lang/Object", Size: 16},
 		"java/lang/invoke/MethodHandles$Lookup$ClassOption":       {Name: "java/lang/invoke/MethodHandles$Lookup$ClassOption", Super: "java/lang/Enum", Size: 24},
 		"java/lang/invoke/MethodHandle":                           {Name: "java/lang/invoke/MethodHandle", Super: "java/lang/Object", Size: 16},
@@ -6215,6 +6216,13 @@ func buildIntrinsics() map[string]*Intrinsic {
 	mhMT("equals", "(Ljava/lang/Object;)Z", "jc_mt_equals", "i64")
 	mhMT("hashCode", "()I", "jc_mt_hashCode")
 	mhMT("toString", "()Ljava/lang/String;", "jc_mt_toString")
+
+	// LambdaMetafactory explicit invokestatic call sites.
+	add("java/lang/invoke/LambdaMetafactory", "metafactory",
+		"(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;",
+		&Intrinsic{Sym: "jc_lambda_metafactory", Ret: "i64",
+			Params:   []string{"i64", "i64", "i64", "i64", "i64", "i64"},
+			Requires: append(append([]string{"java/lang/invoke/LambdaMetafactory"}, mhRuntimeClasses...))})
 
 	// CallSite and its concrete subclasses.
 	mhCS := func(owner, name, desc, sym string, params ...string) {

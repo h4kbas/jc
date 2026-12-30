@@ -2027,6 +2027,13 @@ static int64_t dyn_invoke(JcDynClass *cur, int32_t opcode, uint16_t cp_idx,
   int32_t found = 0;
   int64_t r = dyn_builtin_call(owner, name, desc, is_virtual ? 1 : 0, args, argc, cur_cls, &found);
   if (found) { *found_out = 1; return r; }
+  if (recv_cls != NULL && owner_cls != NULL) {
+    void *ifn = jc_itab_lookup_opt(recv_cls, owner_cls, name, desc);
+    if (ifn != NULL) {
+      *found_out = 1;
+      return dyn_call_compiled(ifn, args, argc, retk != 'V');
+    }
+  }
   /* Try compiled/reflected owner method as a final fallback. */
   jc_reflect_method_info info;
   if (jc_reflect_lookup_method(owner_cls, name, desc, 1, strcmp(name, "<init>") == 0, &info) &&
@@ -4685,6 +4692,13 @@ static int64_t dyn_invoke_no_cp(jc_class *cur_cls, int32_t opcode,
     int32_t found = 0;
     int64_t r = dyn_builtin_call(owner, name, desc, is_virtual ? 1 : 0, args, argc, cur_cls, &found);
     if (found) { *found_out = 1; return r; }
+    if (recv_cls != NULL && owner_cls != NULL) {
+      void *ifn = jc_itab_lookup_opt(recv_cls, owner_cls, name, desc);
+      if (ifn != NULL) {
+        *found_out = 1;
+        return dyn_call_compiled(ifn, args, argc, retk != 'V');
+      }
+    }
     jc_reflect_method_info info;
     if (jc_reflect_lookup_method(owner_cls, name, desc, 1, 0, &info) && info.fn != NULL) {
       *found_out = 1;
