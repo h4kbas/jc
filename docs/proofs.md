@@ -83,8 +83,8 @@ pageSize=4096
 ```
 
 `TestCommonsCollectionsJar`, `TestCommonsCodecJar`, `TestCommonsLangJar`,
-`TestJacksonCoreJar`, `TestGsonJar` and `TestJNAExample` require byte-identical
-stdout against HotSpot. The JNA example loads POSIX libc and is skipped on
+`TestJacksonCoreJar`, `TestGsonJar`, `TestGsonRoundTripJar` and `TestJNAExample`
+require byte-identical stdout against HotSpot. The JNA example loads POSIX libc and is skipped on
 Windows. The wider popular JAR matrix, including native build/run follow-up
 for databind/full Gson/Guava/Netty/H2 and other libraries, is recorded in
 [docs/check-report.md](check-report.md).

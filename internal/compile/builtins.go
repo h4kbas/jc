@@ -6274,6 +6274,10 @@ func buildIntrinsics() map[string]*Intrinsic {
 	chm("search", "(Ljava/util/function/BiFunction;)Ljava/lang/Object;", "jc_map_search", "i64", "i64")
 	add("java/util/concurrent/ConcurrentHashMap", "search", "(JLjava/util/function/BiFunction;)Ljava/lang/Object;",
 		&Intrinsic{Sym: "jc_map_search_threshold", Ret: "i64", Params: []string{"i64", "i64", "i64"}, Instance: true, Requires: []string{"java/util/function/BiFunction"}})
+	chm("putAll", "(Ljava/util/Map;)V", "jc_map_put_all", "void", "i64")
+	chm("containsValue", "(Ljava/lang/Object;)Z", "jc_map_contains_value", "i32", "i64")
+	chm("equals", "(Ljava/lang/Object;)Z", "jc_map_equals", "i32", "i64")
+	chm("hashCode", "()I", "jc_map_hashCode", "i32")
 	chm("getOrDefault", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", "jc_chm_getOrDefault", "i64", "i64", "i64")
 	chm("replace", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", "jc_chm_replace_kv", "i64", "i64", "i64")
 	chm("replace", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Z", "jc_chm_replace_kvv", "i32", "i64", "i64", "i64")
@@ -8026,11 +8030,19 @@ func buildIntrinsics() map[string]*Intrinsic {
 				{"isEmpty", "()Z", "jc_map_isEmpty", "i32", nil},
 				{"clear", "()V", "jc_map_clear", "void", nil},
 				{"getOrDefault", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", "jc_map_get_or", "i64", []string{"i64", "i64"}},
+				{"putAll", "(Ljava/util/Map;)V", "jc_map_put_all", "void", []string{"i64"}},
+				{"containsValue", "(Ljava/lang/Object;)Z", "jc_map_contains_value", "i32", []string{"i64"}},
 				{"replace", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", "jc_map_replace", "i64", []string{"i64", "i64"}},
+				{"replace", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Z", "jc_map_replace_kvv", "i32", []string{"i64", "i64", "i64"}},
 				{"computeIfAbsent", "(Ljava/lang/Object;Ljava/util/function/Function;)Ljava/lang/Object;", "jc_map_computeIfAbsent", "i64", []string{"i64", "i64"}},
 				{"computeIfPresent", "(Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;", "jc_map_computeIfPresent", "i64", []string{"i64", "i64"}},
 				{"compute", "(Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;", "jc_map_compute", "i64", []string{"i64", "i64"}},
 				{"merge", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;", "jc_map_merge", "i64", []string{"i64", "i64", "i64"}},
+				{"forEach", "(Ljava/util/function/BiConsumer;)V", "jc_map_forEach", "void", []string{"i64"}},
+				{"replaceAll", "(Ljava/util/function/BiFunction;)V", "jc_map_replaceAll", "void", []string{"i64"}},
+				{"toString", "()Ljava/lang/String;", "jc_map_to_string", "i64", nil},
+				{"equals", "(Ljava/lang/Object;)Z", "jc_map_equals", "i32", []string{"i64"}},
+				{"hashCode", "()I", "jc_map_hashCode", "i32", nil},
 			} {
 				add(owner, e.name, e.desc, &Intrinsic{Sym: e.sym, Ret: e.ret,
 					Params: append([]string{"i64"}, e.params...), Instance: true, Requires: skipReq})

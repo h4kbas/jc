@@ -348,10 +348,16 @@ func init() {
 	mapDef := builtinDefs["java/util/Map"]
 	mapDef.Methods = append(mapDef.Methods, [2]string{"forEach", "(Ljava/util/function/BiConsumer;)V"},
 		[2]string{"getOrDefault", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"},
+		[2]string{"putAll", "(Ljava/util/Map;)V"},
 		[2]string{"putIfAbsent", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"},
 		[2]string{"replace", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"},
 		[2]string{"replace", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Z"},
 		[2]string{"remove", "(Ljava/lang/Object;Ljava/lang/Object;)Z"},
+		[2]string{"computeIfAbsent", "(Ljava/lang/Object;Ljava/util/function/Function;)Ljava/lang/Object;"},
+		[2]string{"computeIfPresent", "(Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;"},
+		[2]string{"compute", "(Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;"},
+		[2]string{"merge", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;"},
+		[2]string{"replaceAll", "(Ljava/util/function/BiFunction;)V"},
 		[2]string{"keySet", "()Ljava/util/Set;"}, [2]string{"values", "()Ljava/util/Collection;"},
 		[2]string{"entrySet", "()Ljava/util/Set;"})
 	builtinDefs["java/util/Map"] = mapDef

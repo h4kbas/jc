@@ -83,6 +83,10 @@ func TestGsonJar(t *testing.T) {
 	testExampleJar(t, "gson-2.10.1.jar", "examples/gson/GsonApp.java", "GsonApp")
 }
 
+func TestGsonRoundTripJar(t *testing.T) {
+	testExampleJar(t, "gson-2.10.1.jar", "examples/gson/GsonRoundTripApp.java", "GsonRoundTripApp")
+}
+
 func TestGuavaJar(t *testing.T) {
 	testExampleJar(t, "guava-33.0.0-jre.jar", "examples/guava/GuavaApp.java", "GuavaApp")
 }

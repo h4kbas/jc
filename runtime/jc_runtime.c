@@ -1948,6 +1948,23 @@ static int64_t w_map_size(int64_t m) { return jc_map_size(m); }
 static int64_t w_map_isEmpty(int64_t m) { return jc_map_isEmpty(m); }
 static int64_t w_map_clear(int64_t m) { jc_map_clear(m); return 0; }
 static int64_t w_map_keySet(int64_t m) { return jc_map_keySet(m); }
+static int64_t w_map_putAll(int64_t m, int64_t other) { return jc_map_put_all(m, other); }
+static int64_t w_map_values(int64_t m) { return jc_map_values(m); }
+static int32_t w_map_containsValue(int64_t m, int64_t v) { return jc_map_contains_value(m, v); }
+static int64_t w_map_getOrDefault(int64_t m, int64_t k, int64_t d) { return jc_map_get_or(m, k, d); }
+static int64_t w_map_putIfAbsent(int64_t m, int64_t k, int64_t v) { return jc_map_putIfAbsent(m, k, v); }
+static int32_t w_map_remove_kv(int64_t m, int64_t k, int64_t v) { return jc_map_remove_kv(m, k, v); }
+static int64_t w_map_replace(int64_t m, int64_t k, int64_t v) { return jc_map_replace(m, k, v); }
+static int32_t w_map_replace_kvv(int64_t m, int64_t k, int64_t expect, int64_t v) { return jc_map_replace_kvv(m, k, expect, v); }
+static int64_t w_map_computeIfAbsent(int64_t m, int64_t k, int64_t fn) { return jc_map_computeIfAbsent(m, k, fn); }
+static int64_t w_map_computeIfPresent(int64_t m, int64_t k, int64_t fn) { return jc_map_computeIfPresent(m, k, fn); }
+static int64_t w_map_compute(int64_t m, int64_t k, int64_t fn) { return jc_map_compute(m, k, fn); }
+static int64_t w_map_merge(int64_t m, int64_t k, int64_t v, int64_t fn) { return jc_map_merge(m, k, v, fn); }
+static int64_t w_map_forEach(int64_t m, int64_t fn) { jc_map_forEach(m, fn); return 0; }
+static int64_t w_map_replaceAll(int64_t m, int64_t fn) { jc_map_replaceAll(m, fn); return 0; }
+static int64_t w_map_toString(int64_t m) { return jc_map_to_string(m); }
+static int32_t w_map_equals(int64_t a, int64_t b) { return jc_map_equals(a, b); }
+static int32_t w_map_hashCode(int64_t m) { return jc_map_hashCode(m); }
 static int64_t w_identity_apply(int64_t self, int64_t v) { (void)self; return v; }
 static int32_t w_empty_enum_has(int64_t o) { (void)o; return 0; }
 static int64_t w_empty_enum_next(int64_t o) { (void)o; return 0; }
@@ -2437,20 +2454,48 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
         return (void *)jc_sb_to_string;
     }
   }
-  int isMap = strcmp(in, "java/util/Map") == 0;
+  int isMap = strcmp(in, "java/util/Map") == 0 ||
+              strcmp(in, "java/util/concurrent/ConcurrentMap") == 0 ||
+              strcmp(in, "java/util/SortedMap") == 0 ||
+              strcmp(in, "java/util/NavigableMap") == 0 ||
+              strcmp(in, "java/util/concurrent/ConcurrentNavigableMap") == 0;
   int isList = strcmp(in, "java/util/List") == 0 || strcmp(in, "java/util/Collection") == 0;
   int isSet = strcmp(in, "java/util/Set") == 0;
   int isIter = strcmp(in, "java/util/Iterator") == 0;
   if (isMap) {
-    if (strcmp(name, "get") == 0) return (void *)w_map_get;
-    if (strcmp(name, "put") == 0) return (void *)w_map_put;
-    if (strcmp(name, "containsKey") == 0) return (void *)w_map_contains;
-    if (strcmp(name, "remove") == 0) return (void *)w_map_remove;
-    if (strcmp(name, "size") == 0) return (void *)w_map_size;
-    if (strcmp(name, "isEmpty") == 0) return (void *)w_map_isEmpty;
-    if (strcmp(name, "clear") == 0) return (void *)w_map_clear;
-    if (strcmp(name, "keySet") == 0) return (void *)w_map_keySet;
-    if (strcmp(name, "entrySet") == 0) return (void *)w_map_entrySet;
+    int is_chm = class_hierarchy_has(k, "java/util/concurrent/ConcurrentHashMap");
+    if (strcmp(name, "get") == 0) return is_chm ? (void *)jc_chm_get : (void *)w_map_get;
+    if (strcmp(name, "put") == 0) return is_chm ? (void *)jc_chm_put : (void *)w_map_put;
+    if (strcmp(name, "putAll") == 0) return (void *)w_map_putAll;
+    if (strcmp(name, "containsKey") == 0) return is_chm ? (void *)jc_chm_contains : (void *)w_map_contains;
+    if (strcmp(name, "containsValue") == 0) return (void *)w_map_containsValue;
+    if (strcmp(name, "remove") == 0) {
+      if (strcmp(desc, "(Ljava/lang/Object;Ljava/lang/Object;)Z") == 0)
+        return is_chm ? (void *)jc_chm_remove_kv : (void *)w_map_remove_kv;
+      return is_chm ? (void *)jc_chm_remove : (void *)w_map_remove;
+    }
+    if (strcmp(name, "size") == 0) return is_chm ? (void *)jc_chm_size : (void *)w_map_size;
+    if (strcmp(name, "isEmpty") == 0) return is_chm ? (void *)jc_chm_isEmpty : (void *)w_map_isEmpty;
+    if (strcmp(name, "clear") == 0) return is_chm ? (void *)jc_chm_clear : (void *)w_map_clear;
+    if (strcmp(name, "keySet") == 0) return is_chm ? (void *)jc_chm_keySet : (void *)w_map_keySet;
+    if (strcmp(name, "entrySet") == 0) return is_chm ? (void *)jc_chm_entrySet : (void *)w_map_entrySet;
+    if (strcmp(name, "values") == 0) return is_chm ? (void *)jc_chm_values : (void *)w_map_values;
+    if (strcmp(name, "getOrDefault") == 0) return is_chm ? (void *)jc_chm_getOrDefault : (void *)w_map_getOrDefault;
+    if (strcmp(name, "putIfAbsent") == 0) return is_chm ? (void *)jc_chm_putIfAbsent : (void *)w_map_putIfAbsent;
+    if (strcmp(name, "replace") == 0) {
+      if (strcmp(desc, "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Z") == 0)
+        return is_chm ? (void *)jc_chm_replace_kvv : (void *)w_map_replace_kvv;
+      return is_chm ? (void *)jc_chm_replace_kv : (void *)w_map_replace;
+    }
+    if (strcmp(name, "computeIfAbsent") == 0) return is_chm ? (void *)jc_chm_computeIfAbsent : (void *)w_map_computeIfAbsent;
+    if (strcmp(name, "computeIfPresent") == 0) return is_chm ? (void *)jc_chm_computeIfPresent : (void *)w_map_computeIfPresent;
+    if (strcmp(name, "compute") == 0) return is_chm ? (void *)jc_chm_compute : (void *)w_map_compute;
+    if (strcmp(name, "merge") == 0) return is_chm ? (void *)jc_chm_merge : (void *)w_map_merge;
+    if (strcmp(name, "forEach") == 0) return (void *)w_map_forEach;
+    if (strcmp(name, "replaceAll") == 0) return (void *)w_map_replaceAll;
+    if (strcmp(name, "toString") == 0) return (void *)w_map_toString;
+    if (strcmp(name, "equals") == 0) return (void *)w_map_equals;
+    if (strcmp(name, "hashCode") == 0) return (void *)w_map_hashCode;
   }
   if ((strcmp(in, "java/util/SortedMap") == 0 ||
        strcmp(in, "java/util/NavigableMap") == 0) &&
