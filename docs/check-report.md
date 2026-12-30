@@ -404,11 +404,11 @@ HotSpot output. Passing apps were promoted into the example/test suite.
 | `NettyProbe` | FAIL | - | Panic: nil `ClassInfo` passed to `allIfaceMethods` (`internal/compile/world.go:1833`); real Netty core echo app still passes `TestNettyJarEcho` |
 | `Log4jApiProbe` | FAIL | - | Missing `LambdaMetafactory.metafactory` at `ServiceLoaderUtil.callServiceLoader` |
 | `Log4jProbe` | FAIL | - | Verifier mismatch: `Log4jStackTraceElementDeserializer` passed where `JsonDeserializer` expected |
-| `JUnitApiProbe` | FAIL | - | Missing field `kotlin/collections/ArrayDeque.modCount:I` (builtin superclass field now declared; re-run pending) |
-| `JUnitProbe` | FAIL | - | Missing field `StreamInterceptor$RewindableByteArrayOutputStream.count:I` (builtin superclass field now declared; re-run pending) |
+| `JUnitApiProbe` | FAIL | - | Build now advances past `ArrayDeque.modCount`; next gap: `kotlin/io/path/IllegalFileNameException.<init>` -> missing `java/nio/file/FileSystemException.<init>(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V` |
+| `JUnitProbe` | FAIL | - | Build now advances past `count`; next gap: `StreamInterceptor$RewindableByteArrayOutputStream.rewind` -> missing field `...buf:[B` |
 | `OkHttpProbe` | FAIL | - | Missing class `android/security/NetworkSecurityPolicy` |
 | `H2Probe` | FAIL | - | Panic: nil `ClassInfo` in `allIfaceMethods` (`internal/compile/world.go:1833`) |
-| `KotlinProbe` | FAIL | - | Missing field `kotlin/collections/builders/ListBuilder.modCount:I` (builtin superclass field now declared; re-run pending) |
+| `KotlinProbe` | FAIL | - | Build now advances past `modCount`; next gap: `kotlin/io/path/IllegalFileNameException.<init>` -> missing `java/nio/file/FileSystemException.<init>(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V` |
 | `LuceneProbe` | FAIL | - | No virtual slot for `java/util/concurrent/atomic/AtomicInteger.getOpaque()I` |
 | `GroovyProbe` | FAIL | - | Panic: nil `ClassInfo` in `allIfaceMethods` (`internal/compile/world.go:1833`) |
 | Netty echo / Tomcat servlet jar apps | PASS | PASS | Existing `TestNettyJarEcho` and `TestTomcatServletJar` pass under `make tier4` |
@@ -427,8 +427,14 @@ other builtin abstract collection bases (`AbstractCollection`, `AbstractSet`,
 fields; `AbstractMap`'s `keySet`/`values` caches are package-private and
 handled by runtime methods. Unit and differential e2e coverage was added in
 `internal/compile/inherited_fields_test.go` and
-`internal/e2e/inherited_builtin_fields_test.go`. Re-run the three probes to
-confirm they advance past these errors.
+`internal/e2e/inherited_builtin_fields_test.go`. Re-running the three probes
+confirmed they now build past the missing `modCount` and `count` fields:
+`KotlinProbe` and `JUnitApiProbe` stop at
+`kotlin/io/path/IllegalFileNameException.<init>` (missing
+`java/nio/file/FileSystemException.<init>(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V`),
+and `JUnitProbe` stops at
+`StreamInterceptor$RewindableByteArrayOutputStream.rewind` (missing field
+`...buf:[B`).
 
 Top follow-ups from this wave:
 
