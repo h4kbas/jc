@@ -7,6 +7,7 @@
 #   scripts/check-popular-jars.sh GuavaProbe ...  # selected artifacts
 #
 # Set JC_CHECK_SKIP_ES=1 to skip the large Elasticsearch distribution.
+# Set JC_CHECK_TIMEOUT=<seconds> to bound each probe with `timeout`.
 set -eu
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
@@ -63,13 +64,28 @@ fetch_maven() {
 
 fetch_elasticsearch() {
   [ -d "$ES_DIR" ] && return 0
+  case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64|Linux-amd64) es_platform=linux-x86_64 ;;
+    Linux-aarch64|Linux-arm64) es_platform=linux-aarch64 ;;
+    Darwin-x86_64) es_platform=darwin-x86_64 ;;
+    Darwin-arm64) es_platform=darwin-aarch64 ;;
+    *) echo "unsupported Elasticsearch host: $(uname -s)-$(uname -m)" >&2; return 1 ;;
+  esac
   mkdir -p "$(dirname "$ES_TAR")"
   if [ ! -s "$ES_TAR" ]; then
     curl -sfL --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 20 --max-time 900 \
-      "https://artifacts.elastic.co/downloads/elasticsearch/elasticsearch-8.13.4-darwin-aarch64.tar.gz" \
+      "https://artifacts.elastic.co/downloads/elasticsearch/elasticsearch-8.13.4-$es_platform.tar.gz" \
       -o "$ES_TAR"
   fi
   tar xzf "$ES_TAR" -C "$(dirname "$ES_DIR")"
+}
+
+run_jc_check() {
+  if [ -n "${JC_CHECK_TIMEOUT:-}" ] && command -v timeout >/dev/null 2>&1; then
+    timeout "$JC_CHECK_TIMEOUT" "$@"
+  else
+    "$@"
+  fi
 }
 
 # Core dependency jars.
@@ -156,7 +172,7 @@ run_probe() {
   want "$name" || return 0
   echo "== $name"
   set +e
-  "$JC" check -json -release "$rel" -cp "$cp" "$root/scripts/check-drivers/$name.java" \
+  run_jc_check "$JC" check -json -release "$rel" -cp "$cp" "$root/scripts/check-drivers/$name.java" \
     > "$OUT/$name.json" 2> "$OUT/$name.err"
   code=$?
   set -e
@@ -169,13 +185,10 @@ run_es() {
   [ "${JC_CHECK_SKIP_ES:-0}" = "1" ] && return 0
   fetch_elasticsearch
   echo "== Elasticsearch"
-  cp=""
-  for jar in "$ES_DIR"/lib/*.jar; do
-    cp="$cp:$jar"
-  done
-  cp="${cp#:}:$JARS/xml-apis-1.4.01.jar:$JARS/disruptor-3.4.4.jar:$JARS/org.osgi.core-6.0.0.jar:$JARS/jansi-2.4.0.jar"
+  cp="$JARS/xml-apis-1.4.01.jar:$JARS/disruptor-3.4.4.jar:$JARS/org.osgi.core-6.0.0.jar:$JARS/jansi-2.4.0.jar"
   set +e
-  "$JC" check -json -main org.elasticsearch.bootstrap.Elasticsearch -cp "$cp" \
+  run_jc_check "$JC" check -json --module-path "$ES_DIR/lib" -cp "$cp" \
+    -main org.elasticsearch.bootstrap.Elasticsearch \
     "$ES_DIR/lib/elasticsearch-8.13.4.jar" > "$OUT/Elasticsearch.json" 2> "$OUT/Elasticsearch.err"
   code=$?
   set -e

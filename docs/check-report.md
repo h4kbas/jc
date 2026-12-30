@@ -344,3 +344,94 @@ and optional ecosystem surfaces.
 New corpus coverage: `testdata/corpus/CompatSurface2.java` exercises the
 second-wave surface and passes `jc check -release 21` as fully supported and
 buildable.
+
+## Third-wave full re-run and native app follow-up (2026-12-30)
+
+Re-ran the pinned popular-JAR matrix on Linux x86_64 at base commit `d2ecdf4`
+with Go 1.27.5 and Temurin JDK 21.0.13.1, using
+`JC_CHECK_TIMEOUT=600` (or `300` where noted) so large graphs are reported as
+timeouts instead of hanging the runner. The Elasticsearch download now picks
+the host archive instead of hard-coding `darwin-aarch64`, and `run_es` passes
+`--module-path` so modular distributions resolve; `jc` also reads
+`META-INF/versions/9/module-info.class` from multi-release jars (added with a
+unit test in `internal/compile/module_jar_test.go`).
+
+Completed `jc check` reports:
+
+| Artifact | Probe / entry | Exit | Supported | Buildable | App / JDK classes | Missing methods | Missing fields | Missing classes | Issues |
+| --- | --- | ---: | --- | --- | --- | ---: | ---: | ---: | ---: |
+| commons-lang3 3.12.0 | `CommonsLangProbe` | 0 | yes | yes | 101 / 301 | 0 | 0 | 0 | 0 |
+| Guava 33.0.0-jre | `GuavaProbe` | 0 | yes | yes | 821 / 356 | 0 | 0 | 0 | 0 |
+| Jackson 2.17.1 | `JacksonProbe` | 0 | yes | yes | 1070 / 1021 | 0 | 0 | 0 | 0 |
+| Gson 2.10.1 | `GsonProbe` | 0 | yes | yes | 214 / 359 | 0 | 0 | 0 | 0 |
+| sqlite-jdbc 3.45.3.0 | `SQLiteProbe` | 0 | yes | yes | 175 / 678 | 0 | 0 | 0 | 0 |
+| Log4j API 2.23.1 | `Log4jApiProbe` | 1 | no | no | 363 / 675 | 2 | 0 | 16 | 2 |
+| Log4j core+API 2.23.1 | `Log4jProbe` | 1 | no | no | 1751 / 1307 | 238 | 27 | 231 | 143 |
+| junit-jupiter-api 5.10.2 | `JUnitApiProbe` | 1 | no | no | 1275 / 638 | 36 | 8 | 42 | 40 |
+| junit-jupiter 5.10.2 | `JUnitProbe` | 1 | no | no | 1654 / 732 | 47 | 11 | 42 | 53 |
+| Lucene core 9.9.2 | `LuceneProbe` | 1 | no | no | 2987 / 1046 | 31 | 18 | 14 | 43 |
+| H2 2.2.224 | `H2Probe` | 1 | no | no | 1871 / 1783 | 192 | 40 | 147 | 124 |
+| Kotlin stdlib 2.0.0 | `KotlinProbe` | 1 | no | no | 1043 / 544 | 35 | 8 | 29 | 38 |
+| OkHttp 4.12.0 | `OkHttpProbe` | 1 | no | no | 3105 / 777 | 92 | 8 | 98 | 81 |
+
+Timed out (empty JSON; exit 124):
+
+| Artifact | Probe / entry | Timeout | Note |
+| --- | --- | ---: | --- |
+| Netty 4.1.108.Final | `NettyProbe` | 600s | Dense optional-jar graph; did not complete even after the classfile fixes |
+| Groovy 4.0.21 | `GroovyProbe` | 300s | Large dynamic/runtime graph |
+| Spring Framework 6.1.8 context | `SpringProbe` | 300s | Large optional-integration graph |
+| Elasticsearch 8.13.4 | `org.elasticsearch.bootstrap.Elasticsearch` | 300s | Module graph now resolves; check did not finish in the timeout |
+
+The fresh results confirm the second-wave supported set (Commons Lang, Guava,
+Jackson, Gson, sqlite-jdbc) and the remaining unsupported sets. `jc check`
+passing is not sufficient for native execution: the follow-up below runs the
+probe apps through `jc build`/native binaries and records runtime failures.
+
+### Native build/run follow-up
+
+Each probe was compiled with `jc build` and, on success, run against its
+HotSpot output. Passing apps were promoted into the example/test suite.
+
+| Probe | Build | Run | Evidence / follow-up |
+| --- | --- | --- | --- |
+| `CommonsLangProbe` | PASS | PASS | Output `Hello worlda,b,c3true24286400000`; promoted to `examples/commonslang` + `TestCommonsLangJar` |
+| `SQLiteProbe` | PASS | PASS | `true:jc`; existing `TestJDBCSQLiteJar` covers prepared queries and cleanup |
+| `JacksonProbe` (databind) | PASS | FAIL | SIGSEGV in `LRUMap.contents` at `jc_checkcast`; tree-only app SIGSEGV in `jc_map_size` |
+| `Jackson core` streaming app | PASS | PASS | `JsonParser`/`JsonGenerator` output matches HotSpot; promoted to `examples/jackson` + `TestJacksonCoreJar` |
+| `GsonProbe` (toJson/fromJson) | PASS | FAIL | ABRT: `no interface implementation of java/util/concurrent/ConcurrentMap.putAll(Ljava/util/Map;)V on java/util/concurrent/ConcurrentHashMap` in `Gson.getAdapter` |
+| `GuavaProbe` | FAIL | - | `opt`: undefined value `@M_com_google_common_collect_ImmutableSet__iterator____Lcom_google_common_collect_UnmodifiableIterator_`; minimal immutable-list/map probe fails the same way |
+| `NettyProbe` | FAIL | - | Panic: nil `ClassInfo` passed to `allIfaceMethods` (`internal/compile/world.go:1833`); real Netty core echo app still passes `TestNettyJarEcho` |
+| `Log4jApiProbe` | FAIL | - | Missing `LambdaMetafactory.metafactory` at `ServiceLoaderUtil.callServiceLoader` |
+| `Log4jProbe` | FAIL | - | Verifier mismatch: `Log4jStackTraceElementDeserializer` passed where `JsonDeserializer` expected |
+| `JUnitApiProbe` | FAIL | - | Missing field `kotlin/collections/ArrayDeque.modCount:I` |
+| `JUnitProbe` | FAIL | - | Missing field `StreamInterceptor$RewindableByteArrayOutputStream.count:I` |
+| `OkHttpProbe` | FAIL | - | Missing class `android/security/NetworkSecurityPolicy` |
+| `H2Probe` | FAIL | - | Panic: nil `ClassInfo` in `allIfaceMethods` (`internal/compile/world.go:1833`) |
+| `KotlinProbe` | FAIL | - | Missing field `kotlin/collections/builders/ListBuilder.modCount:I` |
+| `LuceneProbe` | FAIL | - | No virtual slot for `java/util/concurrent/atomic/AtomicInteger.getOpaque()I` |
+| `GroovyProbe` | FAIL | - | Panic: nil `ClassInfo` in `allIfaceMethods` (`internal/compile/world.go:1833`) |
+| Netty echo / Tomcat servlet jar apps | PASS | PASS | Existing `TestNettyJarEcho` and `TestTomcatServletJar` pass under `make tier4` |
+
+Top follow-ups from this wave:
+
+1. Make `jc check` match runtime/build behavior for the supported set:
+   direct/abstract interface method calls (`ImmutableSet.iterator`), map
+   corruption/casts in Jackson databind, and `ConcurrentMap` interface
+   dispatch in Gson.
+2. Replace the nil-interface panic in `World.Load`/`buildVtables` with a
+   diagnostic or proper missing-interface handling; it blocks H2, Groovy and
+   Netty native builds.
+3. Speed up reachability checks for dense jars (Netty/Groovy/Spring/
+   Elasticsearch currently exceed 5-10 minutes) or provide a reduced-graph
+   mode for CI reports.
+4. Implement `LambdaMetafactory.metafactory` materialization for Java 8
+   lambdas used by Log4j, plus the missing field/metadata surfaces needed by
+   JUnit, Kotlin and Lucene.
+
+Reproduce the fresh run with JDK 21 (matching CI):
+
+```sh
+JAVA_HOME=/path/to/jdk-21 PATH=$JAVA_HOME/bin:$PATH \
+  JC_CHECK_TIMEOUT=600 scripts/check-popular-jars.sh
+```

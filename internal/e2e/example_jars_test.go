@@ -48,6 +48,14 @@ func TestCommonsCodecJar(t *testing.T) {
 	testExampleJar(t, "commons-codec-1.16.0.jar", "examples/codec/CodecApp.java", "CodecApp")
 }
 
+func TestCommonsLangJar(t *testing.T) {
+	testExampleJar(t, "commons-lang3-3.12.0.jar", "examples/commonslang/CommonsLangApp.java", "CommonsLangApp")
+}
+
+func TestJacksonCoreJar(t *testing.T) {
+	testExampleJar(t, "jackson-core-2.17.1.jar", "examples/jackson/JacksonCoreApp.java", "JacksonCoreApp")
+}
+
 func TestCommonsCollectionsJar(t *testing.T) {
 	testExampleJar(t, "commons-collections4-4.4.jar", "examples/collections/CollectionsApp.java", "CollectionsApp")
 }

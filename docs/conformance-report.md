@@ -18,18 +18,23 @@ No `jc bundle` run is used or counted as native conformance.
 
 ## Run metadata
 
-- date: `2026-12-20T08:44:19Z`
-- commit: `2ae21da` (base before this report commit)
-- host: `Linux 6.18.66-2-cachyos-lts x86_64`
+- date: `2026-12-30T19:26:56Z`
+- commit: `d2ecdf4` (base before this report commit)
+- host: `Linux 6.18.69-1-cachyos-lts x86_64`
 - host target: `x86_64-unknown-linux-gnu`
-- go: `go1.22.12 linux/amd64`
+- go: `go1.27.5-X:nodwarf5 linux/amd64`
 - java: `openjdk 21.0.13.1 2026-11-17 LTS` (Temurin)
-- llc/LLVM: `21.1.8`
-- clang: `21.1.8`
-- zig: `0.15.2`
+- llc/LLVM: `23.1.7`
+- clang: `23.1.7`
 - manifest: `testdata/conformance/public-suite.tsv`
-- wall time: `170.570s`
+- wall time: `114.353s` (public conformance Go test)
 - overall: `PASS`
+
+The run uses JDK 21 to match CI and `.mise.toml`: the preview cases pass
+`--release 21 --enable-preview`, and the major-version rejection fixture
+expects class-file major 70 to be unsupported. Running the same suite under
+JDK 27 produces harness mismatches (preview release check, accepted major 70,
+and vendor-version output changes) rather than native conformance failures.
 
 Other supported host targets (for example macOS arm64/x86_64 and Linux
 aarch64) were not executed for this interim report because the runner is

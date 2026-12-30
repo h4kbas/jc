@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/h4kbas/jc/internal/classfile"
@@ -417,12 +418,29 @@ func scanDirClasses(dir string) []string {
 }
 
 func scanJarClasses(zr *zip.ReadCloser) (classes, packages []string, mod *classfile.ModuleInfo, mainAttr string) {
-	if data, ok := readZipEntry(&zr.Reader, "module-info.class"); ok {
+	manifest := mustZipEntry(&zr.Reader, "META-INF/MANIFEST.MF")
+	data, hasModule := readZipEntry(&zr.Reader, "module-info.class")
+	if !hasModule && strings.EqualFold(manifestValue(manifest, "Multi-Release"), "true") {
+		bestVersion := 0
+		for _, f := range zr.File {
+			const prefix = "META-INF/versions/"
+			if !strings.HasPrefix(f.Name, prefix) || !strings.HasSuffix(f.Name, "/module-info.class") {
+				continue
+			}
+			versionText := strings.TrimSuffix(strings.TrimPrefix(f.Name, prefix), "/module-info.class")
+			version, err := strconv.Atoi(versionText)
+			if err == nil && version > bestVersion {
+				bestVersion = version
+				data, hasModule = readZipEntry(&zr.Reader, f.Name)
+			}
+		}
+	}
+	if hasModule {
 		if cf, err := classfile.Parse(data); err == nil && cf.Module != nil {
 			mod = cf.Module
 		}
 	}
-	mainAttr = manifestValue(mustZipEntry(&zr.Reader, "META-INF/MANIFEST.MF"), "Main-Class")
+	mainAttr = manifestValue(manifest, "Main-Class")
 	seen := map[string]bool{}
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() || !strings.HasSuffix(f.Name, ".class") {

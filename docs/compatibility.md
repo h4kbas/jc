@@ -19,6 +19,8 @@ Per-module JDK coverage and the CI checklist live in
 | `org.json:json:20231013` | 75 KB, 47 classes | Java 8 | semantic | parse, typed access, mutation, serialization; map order differs |
 | `org.apache.commons:commons-collections4:4.4` | 752 KB | Java 8 | exact stdout | list union/intersection/subtract, counted `HashBag` |
 | `commons-codec:commons-codec:1.16.0` | 361 KB | Java 8 | exact stdout | Base64, hex and MD5/SHA-256 digests |
+| `org.apache.commons:commons-lang3:3.12.0` | 574 KB, 345 classes | Java 8 | exact stdout | `StringUtils` capitalize/join/split/isBlank (regex-backed), `ArrayUtils.add`, `NumberUtils.toInt`, `DateUtils.addDays` |
+| `com.fasterxml.jackson.core:jackson-core:2.17.1` | 569 KB, 218 classes | Java 8 | exact stdout | streaming `JsonParser` tokens and `JsonGenerator` object output (no databind) |
 | `com.google.code.gson:gson:2.10.1` | 283 KB | Java 8 | exact stdout | `JsonParser` access, arrays, `JsonObject` building (no serialization) |
 | `net.java.dev.jna:jna:5.14.0` | 1.9 MB | Java 8 | exact stdout | `Native.load("c")` interface mapping to `abs`, `atoi`, `getpagesize` |
 | `testdata/corpus/Core.java` | 1 class | Java 8 | exact stdout | generics, collections, exceptions, inner classes |
@@ -1463,6 +1465,9 @@ The class-file parser is fuzzed (`make fuzz`); malformed input is reported as
 an error rather than a panic. Random Java programs are generated and diffed
 against HotSpot (`make diff-fuzz`), and repeated builds from different source
 and output paths must produce byte-identical IR and binaries.
+
+Popular library/application coverage and the remaining native gaps are tracked
+in [docs/check-report.md](check-report.md).
 
 The public differential conformance suite lives in
 `testdata/conformance/public-suite.tsv` and runs with `make conformance`;

@@ -10,7 +10,8 @@ Two modes:
 
 - **Native** (`jc build`): compiles bytecode through LLVM to a standalone
   binary. Runs real applications inside a documented JDK subset (JBox2D,
-  org.json, GeographicLib) with reproducible proofs.
+  org.json, GeographicLib, Commons Lang, Jackson Core, Netty echo, Tomcat
+  servlet) with reproducible proofs.
 - **Bundled JVM** (`jc bundle`): packages a jar with a trimmed HotSpot runtime.
   Runs any JVM application, but it is a JVM distribution, not a native binary.
 
@@ -560,10 +561,9 @@ scripts/fetch-test-jars.sh
 ```
 
 The output matches the JVM up to last-digit floating point differences
-(~1e-16 relative, libm versus Java's StrictMath). Apache Commons Lang works
-only for the parts whose class initializers avoid `java.util.regex`
-(`NumberUtils` compiles; `StringUtils` does not because its `<clinit>` compiles
-regex patterns).
+(~1e-16 relative, libm versus Java's StrictMath). Apache Commons Lang
+`StringUtils`, `ArrayUtils`, `NumberUtils` and `DateUtils` now compile and run
+natively too; see [Apache Commons Lang](#apache-commons-lang).
 
 ### org.json
 
@@ -620,6 +620,31 @@ scripts/fetch-test-jars.sh
 ./build/jc build -cp testdata/jars/commons-codec-1.16.0.jar \
   -o codec examples/codec/CodecApp.java
 ./codec
+```
+
+### Apache Commons Lang
+
+`examples/commonslang` uses [Commons Lang 3](https://mvnrepository.com/artifact/org.apache.commons/commons-lang3)
+string, array, number and date helpers, including `StringUtils` regex-backed
+splitting.
+
+```sh
+scripts/fetch-test-jars.sh
+./build/jc build -cp testdata/jars/commons-lang3-3.12.0.jar \
+  -o commonslang examples/commonslang/CommonsLangApp.java
+./commonslang
+```
+
+### Jackson Core
+
+`examples/jackson` uses the [Jackson](https://mvnrepository.com/artifact/com.fasterxml.jackson.core/jackson-core)
+streaming parser and generator without databind.
+
+```sh
+scripts/fetch-test-jars.sh
+./build/jc build -cp testdata/jars/jackson-core-2.17.1.jar \
+  -o jackson examples/jackson/JacksonCoreApp.java
+./jackson
 ```
 
 ### Gson
@@ -773,13 +798,16 @@ make diff-fuzz     # seeded random Java programs diffed against HotSpot (N=40 SE
 make conformance   # public differential suite + optional license-gated JCK adapter
 make bench         # W10 benchmark corpus (JVM vs native, target + regression gates)
 make bench-jbox2d  # JBox2D stress benchmark (JVM vs native)
+scripts/check-popular-jars.sh  # popular JAR compatibility matrix (see docs/check-report.md)
 ```
 
 `go test ./...` builds every example and every program in `testdata/corpus`
 with `javac`, runs them on the JVM and on the native binary, and compares
-results. `TestDifferentialFuzz` generates seeded random Java programs and diffs
-their stdout and exit code against HotSpot (`JC_DIFF_FUZZ` and
-`JC_DIFF_FUZZ_SEED` override the count and base seed). `make conformance` runs
+results. Popular JAR compatibility probes and their gaps are reported in
+[docs/check-report.md](docs/check-report.md). `TestDifferentialFuzz` generates
+seeded random Java programs and diffs their stdout and exit code against
+HotSpot (`JC_DIFF_FUZZ` and `JC_DIFF_FUZZ_SEED` override the count and base
+seed). `make conformance` runs
 the curated public differential suite in `testdata/conformance/public-suite.tsv`
 plus bytecode conformance and differential fuzzing, and drives the license-gated
 JCK adapter when a licensed manifest is configured; see

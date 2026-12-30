@@ -39,7 +39,7 @@ round trip exactly, and compares the serialized document as JSON because
 `HashMap` iteration order is unspecified (the runtime keeps insertion order,
 HotSpot hashes).
 
-## Commons Collections 4.4, Commons Codec 1.16.0, Gson 2.10.1, JNA 5.14.0
+## Commons Collections 4.4, Commons Codec 1.16.0, Commons Lang 3.12.0, Jackson Core 2.17.1, Gson 2.10.1, JNA 5.14.0
 
 ```
 $ ./build/jc build -cp testdata/jars/commons-collections4-4.4.jar \
@@ -56,6 +56,16 @@ hex=00010f10ff
 bytes=jc
 sha256=9f1c9ed30e18c43065c407b436df0ac3d4962085a78cb40e94bd70be1d2cfbb1
 md5=b7adde8a9eec8ce92b5ee0507ce054a4
+$ ./build/jc build -cp testdata/jars/commons-lang3-3.12.0.jar \
+    -o commonslang examples/commonslang/CommonsLangApp.java && ./commonslang
+text=Hello world
+joined=a,b,c
+parts=3:a|b|c
+blank=true,pad=2,n=42,day=86400000
+$ ./build/jc build -cp testdata/jars/jackson-core-2.17.1.jar \
+    -o jackson examples/jackson/JacksonCoreApp.java && ./jackson
+tokens=f=name;s=jc;f=values;i=1;i=2;i=3;f=ok;b=true
+json={"name":"jc","answer":42,"ok":true}
 $ ./build/jc build -cp testdata/jars/gson-2.10.1.jar \
     -o gsonapp examples/gson/GsonApp.java && ./gsonapp
 name=jc
@@ -72,9 +82,12 @@ atoi=1234
 pageSize=4096
 ```
 
-`TestCommonsCollectionsJar`, `TestCommonsCodecJar`, `TestGsonJar` and
-`TestJNAExample` require byte-identical stdout against HotSpot. The JNA
-example loads POSIX libc and is skipped on Windows.
+`TestCommonsCollectionsJar`, `TestCommonsCodecJar`, `TestCommonsLangJar`,
+`TestJacksonCoreJar`, `TestGsonJar` and `TestJNAExample` require byte-identical
+stdout against HotSpot. The JNA example loads POSIX libc and is skipped on
+Windows. The wider popular JAR matrix, including native build/run follow-up
+for databind/full Gson/Guava/Netty/H2 and other libraries, is recorded in
+[docs/check-report.md](check-report.md).
 
 ## GeographicLib-Java 2.0 (geodesic math, Java 7 bytecode)
 
