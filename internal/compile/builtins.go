@@ -5656,47 +5656,110 @@ func buildIntrinsics() map[string]*Intrinsic {
 		"java/util/concurrent/atomic/AtomicReference", "java/util/concurrent/locks/ReentrantLock",
 		"java/lang/ThreadLocal", "java/util/concurrent/TimeUnit",
 		"java/util/concurrent/ConcurrentHashMap", "java/util/AbstractMap",
-		"java/util/function/Supplier", "java/util/Set", "java/util/Iterator"}
+		"java/util/function/Supplier", "java/util/Set", "java/util/Iterator",
+		"java/util/function/IntUnaryOperator", "java/util/function/IntBinaryOperator",
+		"java/util/function/LongUnaryOperator", "java/util/function/LongBinaryOperator",
+		"java/lang/UnsupportedOperationException"}
 	atom := func(owner, name, desc, sym, ret string, params ...string) {
 		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
 			Params: append([]string{"i64"}, params...), Instance: true, Requires: conc2Req})
 	}
-	for _, owner := range []string{"java/util/concurrent/atomic/AtomicInteger", "java/util/concurrent/atomic/AtomicLong"} {
-		add(owner, "<init>", "()V", &Intrinsic{Sym: "jc_noop", Ret: "void", Instance: true})
-		add(owner, "<init>", "(J)V", &Intrinsic{Sym: "jc_atomic_set", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: conc2Req})
-		atom(owner, "get", "()J", "jc_atomic_get", "i64")
-		atom(owner, "set", "(J)V", "jc_atomic_set", "void", "i64")
-		atom(owner, "lazySet", "(J)V", "jc_atomic_set", "void", "i64")
-		atom(owner, "getAndSet", "(J)J", "jc_atomic_getAndSet", "i64", "i64")
-		atom(owner, "compareAndSet", "(JJ)Z", "jc_atomic_compareAndSet", "i32", "i64", "i64")
-		atom(owner, "addAndGet", "(J)J", "jc_atomic_addAndGet", "i64", "i64")
-		atom(owner, "getAndAdd", "(J)J", "jc_atomic_getAndAdd", "i64", "i64")
-		atom(owner, "incrementAndGet", "()J", "jc_atomic_incrementAndGet", "i64")
-		atom(owner, "getAndIncrement", "()J", "jc_atomic_getAndIncrement", "i64")
-		atom(owner, "decrementAndGet", "()J", "jc_atomic_decrementAndGet", "i64")
-		atom(owner, "intValue", "()I", "jc_atomic_get", "i32")
-		atom(owner, "longValue", "()J", "jc_atomic_get", "i64")
+	atomExtra := func(owner, name, desc, sym, ret string, params []string, extra ...string) {
+		add(owner, name, desc, &Intrinsic{Sym: sym, Ret: ret,
+			Params: append([]string{"i64"}, params...), Instance: true,
+			Extra: extra, Requires: conc2Req})
 	}
-	for _, m := range []struct{ name, desc, sym, ret string }{
-		{"get", "()I", "jc_atomic_get", "i32"},
-		{"set", "(I)V", "jc_atomic_set", "void"},
-		{"getAndSet", "(I)I", "jc_atomic_getAndSet", "i32"},
-		{"compareAndSet", "(II)Z", "jc_atomic_compareAndSet", "i32"},
-		{"addAndGet", "(I)I", "jc_atomic_addAndGet", "i32"},
-		{"getAndAdd", "(I)I", "jc_atomic_getAndAdd", "i32"},
-		{"incrementAndGet", "()I", "jc_atomic_incrementAndGet", "i32"},
-		{"getAndIncrement", "()I", "jc_atomic_getAndIncrement", "i32"},
-		{"decrementAndGet", "()I", "jc_atomic_decrementAndGet", "i32"},
-	} {
-		ps := []string{"i64"}
-		if m.desc == "(I)V" || m.desc == "(I)I" {
-			ps = []string{"i64", "i32"}
-		} else if m.desc == "(II)Z" {
-			ps = []string{"i64", "i32", "i32"}
-		}
-		add("java/util/concurrent/atomic/AtomicInteger", m.name, m.desc, &Intrinsic{Sym: m.sym, Ret: m.ret, Params: ps, Instance: true, Requires: conc2Req})
+	const (
+		atomicInt  = "java/util/concurrent/atomic/AtomicInteger"
+		atomicLong = "java/util/concurrent/atomic/AtomicLong"
+	)
+	// AtomicInteger.
+	add(atomicInt, "<init>", "()V", &Intrinsic{Sym: "jc_noop", Ret: "void", Instance: true})
+	atom(atomicInt, "<init>", "(I)V", "jc_atomic_int_set", "void", "i64")
+	atom(atomicInt, "get", "()I", "jc_atomic_int_get", "i32")
+	atom(atomicInt, "getPlain", "()I", "jc_atomic_int_get_plain", "i32")
+	atom(atomicInt, "getOpaque", "()I", "jc_atomic_int_get_plain", "i32")
+	atom(atomicInt, "getAcquire", "()I", "jc_atomic_int_get_acquire", "i32")
+	atom(atomicInt, "set", "(I)V", "jc_atomic_int_set", "void", "i64")
+	atom(atomicInt, "setPlain", "(I)V", "jc_atomic_int_set_plain", "void", "i64")
+	atom(atomicInt, "setOpaque", "(I)V", "jc_atomic_int_set_plain", "void", "i64")
+	atom(atomicInt, "setRelease", "(I)V", "jc_atomic_int_set_release", "void", "i64")
+	atom(atomicInt, "lazySet", "(I)V", "jc_atomic_int_set_release", "void", "i64")
+	atom(atomicInt, "getAndSet", "(I)I", "jc_atomic_int_getAndSet", "i32", "i64")
+	atom(atomicInt, "compareAndSet", "(II)Z", "jc_atomic_int_compareAndSet", "i32", "i64", "i64")
+	for _, nm := range []string{"weakCompareAndSet", "weakCompareAndSetPlain",
+		"weakCompareAndSetVolatile", "weakCompareAndSetAcquire", "weakCompareAndSetRelease"} {
+		atom(atomicInt, nm, "(II)Z", "jc_atomic_int_compareAndSet", "i32", "i64", "i64")
 	}
-	add("java/util/concurrent/atomic/AtomicInteger", "<init>", "(I)V", &Intrinsic{Sym: "jc_atomic_set", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Requires: conc2Req})
+	for _, nm := range []string{"compareAndExchange", "compareAndExchangeAcquire", "compareAndExchangeRelease"} {
+		atom(atomicInt, nm, "(II)I", "jc_atomic_int_compareAndExchange", "i32", "i64", "i64")
+	}
+	atomExtra(atomicInt, "getAndIncrement", "()I", "jc_atomic_int_add", "i32",
+		[]string{"i64", "i32"}, "i64 1", "i32 0")
+	atomExtra(atomicInt, "getAndDecrement", "()I", "jc_atomic_int_add", "i32",
+		[]string{"i64", "i32"}, "i64 -1", "i32 0")
+	atomExtra(atomicInt, "incrementAndGet", "()I", "jc_atomic_int_add", "i32",
+		[]string{"i64", "i32"}, "i64 1", "i32 1")
+	atomExtra(atomicInt, "decrementAndGet", "()I", "jc_atomic_int_add", "i32",
+		[]string{"i64", "i32"}, "i64 -1", "i32 1")
+	atomExtra(atomicInt, "getAndAdd", "(I)I", "jc_atomic_int_add", "i32",
+		[]string{"i64", "i32"}, "i32 0")
+	atomExtra(atomicInt, "addAndGet", "(I)I", "jc_atomic_int_add", "i32",
+		[]string{"i64", "i32"}, "i32 1")
+	atomExtra(atomicInt, "getAndUpdate", "(Ljava/util/function/IntUnaryOperator;)I",
+		"jc_atomic_update", "i32", []string{"i64", "i32", "i32"}, "i32 0", "i32 0")
+	atomExtra(atomicInt, "updateAndGet", "(Ljava/util/function/IntUnaryOperator;)I",
+		"jc_atomic_update", "i32", []string{"i64", "i32", "i32"}, "i32 0", "i32 1")
+	atomExtra(atomicInt, "getAndAccumulate", "(ILjava/util/function/IntBinaryOperator;)I",
+		"jc_atomic_accumulate", "i32", []string{"i64", "i64", "i32", "i32"}, "i32 0", "i32 0")
+	atomExtra(atomicInt, "accumulateAndGet", "(ILjava/util/function/IntBinaryOperator;)I",
+		"jc_atomic_accumulate", "i32", []string{"i64", "i64", "i32", "i32"}, "i32 0", "i32 1")
+	atom(atomicInt, "toString", "()Ljava/lang/String;", "jc_atomic_int_toString", "i64")
+	atom(atomicInt, "intValue", "()I", "jc_atomic_int_get", "i32")
+	atom(atomicInt, "longValue", "()J", "jc_atomic_int_longValue", "i64")
+	atom(atomicInt, "floatValue", "()F", "jc_atomic_int_floatValue", "i64")
+	atom(atomicInt, "doubleValue", "()D", "jc_atomic_int_doubleValue", "i64")
+	// AtomicLong.
+	add(atomicLong, "<init>", "()V", &Intrinsic{Sym: "jc_noop", Ret: "void", Instance: true})
+	atom(atomicLong, "<init>", "(J)V", "jc_atomic_set", "void", "i64")
+	atom(atomicLong, "get", "()J", "jc_atomic_get", "i64")
+	atom(atomicLong, "getPlain", "()J", "jc_atomic_get_plain", "i64")
+	atom(atomicLong, "getOpaque", "()J", "jc_atomic_get_plain", "i64")
+	atom(atomicLong, "getAcquire", "()J", "jc_atomic_get_acquire", "i64")
+	atom(atomicLong, "set", "(J)V", "jc_atomic_set", "void", "i64")
+	atom(atomicLong, "setPlain", "(J)V", "jc_atomic_set_plain", "void", "i64")
+	atom(atomicLong, "setOpaque", "(J)V", "jc_atomic_set_plain", "void", "i64")
+	atom(atomicLong, "setRelease", "(J)V", "jc_atomic_set_release", "void", "i64")
+	atom(atomicLong, "lazySet", "(J)V", "jc_atomic_set_release", "void", "i64")
+	atom(atomicLong, "getAndSet", "(J)J", "jc_atomic_getAndSet", "i64", "i64")
+	atom(atomicLong, "compareAndSet", "(JJ)Z", "jc_atomic_compareAndSet", "i32", "i64", "i64")
+	for _, nm := range []string{"weakCompareAndSet", "weakCompareAndSetPlain",
+		"weakCompareAndSetVolatile", "weakCompareAndSetAcquire", "weakCompareAndSetRelease"} {
+		atom(atomicLong, nm, "(JJ)Z", "jc_atomic_compareAndSet", "i32", "i64", "i64")
+	}
+	for _, nm := range []string{"compareAndExchange", "compareAndExchangeAcquire", "compareAndExchangeRelease"} {
+		atom(atomicLong, nm, "(JJ)J", "jc_atomic_compareAndExchange", "i64", "i64", "i64")
+	}
+	atom(atomicLong, "getAndAdd", "(J)J", "jc_atomic_getAndAdd", "i64", "i64")
+	atom(atomicLong, "addAndGet", "(J)J", "jc_atomic_addAndGet", "i64", "i64")
+	atom(atomicLong, "incrementAndGet", "()J", "jc_atomic_incrementAndGet", "i64")
+	atom(atomicLong, "getAndIncrement", "()J", "jc_atomic_getAndIncrement", "i64")
+	atom(atomicLong, "decrementAndGet", "()J", "jc_atomic_decrementAndGet", "i64")
+	atomExtra(atomicLong, "getAndDecrement", "()J", "jc_atomic_getAndAdd", "i64",
+		[]string{"i64"}, "i64 -1")
+	atomExtra(atomicLong, "getAndUpdate", "(Ljava/util/function/LongUnaryOperator;)J",
+		"jc_atomic_update", "i64", []string{"i64", "i32", "i32"}, "i32 1", "i32 0")
+	atomExtra(atomicLong, "updateAndGet", "(Ljava/util/function/LongUnaryOperator;)J",
+		"jc_atomic_update", "i64", []string{"i64", "i32", "i32"}, "i32 1", "i32 1")
+	atomExtra(atomicLong, "getAndAccumulate", "(JLjava/util/function/LongBinaryOperator;)J",
+		"jc_atomic_accumulate", "i64", []string{"i64", "i64", "i32", "i32"}, "i32 1", "i32 0")
+	atomExtra(atomicLong, "accumulateAndGet", "(JLjava/util/function/LongBinaryOperator;)J",
+		"jc_atomic_accumulate", "i64", []string{"i64", "i64", "i32", "i32"}, "i32 1", "i32 1")
+	atom(atomicLong, "toString", "()Ljava/lang/String;", "jc_atomic_long_toString", "i64")
+	atom(atomicLong, "intValue", "()I", "jc_atomic_get", "i32")
+	atom(atomicLong, "longValue", "()J", "jc_atomic_get", "i64")
+	atom(atomicLong, "floatValue", "()F", "jc_atomic_long_floatValue", "i64")
+	atom(atomicLong, "doubleValue", "()D", "jc_atomic_long_doubleValue", "i64")
 	for _, owner := range []string{"java/util/concurrent/atomic/AtomicBoolean", "java/util/concurrent/atomic/AtomicReference"} {
 		add(owner, "<init>", "()V", &Intrinsic{Sym: "jc_noop", Ret: "void", Instance: true})
 		add(owner, "<init>", "(Z)V", &Intrinsic{Sym: "jc_atomic_set", Ret: "void", Params: []string{"i64", "i32"}, Instance: true, Requires: conc2Req})

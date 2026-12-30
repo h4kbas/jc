@@ -827,7 +827,10 @@ Runtime classes:
   `ConcurrentLinkedQueue` (`add`/`offer`/`poll`/`peek`/`size`/`isEmpty`/
   `contains`/`remove`/`clear`/`iterator`), `AtomicInteger`/`AtomicLong`/`AtomicBoolean`/
   `AtomicReference` (`get/set/getAndSet/compareAndSet/addAndGet/getAndAdd/
-  incrementAndGet/...`), `AtomicIntegerArray`/`AtomicLongArray`/
+  incrementAndGet/...`; `AtomicInteger`/`AtomicLong` also cover
+  `getPlain`/`getOpaque`/`getAcquire`, `setPlain`/`setOpaque`/`setRelease`/
+  `lazySet`, `weakCompareAndSet*`, `compareAndExchange*` and
+  update/accumulate), `AtomicIntegerArray`/`AtomicLongArray`/
   `AtomicReferenceArray` (copying constructors, get/set, CAS/exchange, add,
   update/accumulate, toString), `LongAdder`/`DoubleAdder`/`LongAccumulator`/
   `DoubleAccumulator`, `AtomicMarkableReference`/`AtomicStampedReference`,
