@@ -401,16 +401,16 @@ HotSpot output. Passing apps were promoted into the example/test suite.
 | `Jackson core` streaming app | PASS | PASS | `JsonParser`/`JsonGenerator` output matches HotSpot; promoted to `examples/jackson` + `TestJacksonCoreJar` |
 | `GsonProbe` (toJson/fromJson) | PASS | FAIL | ABRT: `no interface implementation of java/util/concurrent/ConcurrentMap.putAll(Ljava/util/Map;)V on java/util/concurrent/ConcurrentHashMap` in `Gson.getAdapter` |
 | `GuavaProbe` | FAIL | - | `opt`: undefined value `@M_com_google_common_collect_ImmutableSet__iterator____Lcom_google_common_collect_UnmodifiableIterator_`; minimal immutable-list/map probe fails the same way |
-| `NettyProbe` | FAIL | - | Panic: nil `ClassInfo` passed to `allIfaceMethods` (`internal/compile/world.go:1833`); real Netty core echo app still passes `TestNettyJarEcho` |
+| `NettyProbe` | FAIL | - | Previously panicked with nil `ClassInfo` in `allIfaceMethods`; fixed in #230 to report unresolved interfaces/classes cleanly (native probe rerun pending); real Netty core echo app still passes `TestNettyJarEcho` |
 | `Log4jApiProbe` | FAIL | - | Missing `LambdaMetafactory.metafactory` at `ServiceLoaderUtil.callServiceLoader` |
 | `Log4jProbe` | FAIL | - | Verifier mismatch: `Log4jStackTraceElementDeserializer` passed where `JsonDeserializer` expected |
 | `JUnitApiProbe` | FAIL | - | Missing field `kotlin/collections/ArrayDeque.modCount:I` |
 | `JUnitProbe` | FAIL | - | Missing field `StreamInterceptor$RewindableByteArrayOutputStream.count:I` |
 | `OkHttpProbe` | FAIL | - | Missing class `android/security/NetworkSecurityPolicy` |
-| `H2Probe` | FAIL | - | Panic: nil `ClassInfo` in `allIfaceMethods` (`internal/compile/world.go:1833`) |
+| `H2Probe` | FAIL | - | Previously panicked with nil `ClassInfo` in `allIfaceMethods`; fixed in #230 to report unresolved interfaces/classes cleanly (native probe rerun pending) |
 | `KotlinProbe` | FAIL | - | Missing field `kotlin/collections/builders/ListBuilder.modCount:I` |
 | `LuceneProbe` | FAIL | - | No virtual slot for `java/util/concurrent/atomic/AtomicInteger.getOpaque()I` |
-| `GroovyProbe` | FAIL | - | Panic: nil `ClassInfo` in `allIfaceMethods` (`internal/compile/world.go:1833`) |
+| `GroovyProbe` | FAIL | - | Previously panicked with nil `ClassInfo` in `allIfaceMethods`; fixed in #230 to report unresolved interfaces/classes cleanly (native probe rerun pending) |
 | Netty echo / Tomcat servlet jar apps | PASS | PASS | Existing `TestNettyJarEcho` and `TestTomcatServletJar` pass under `make tier4` |
 
 Top follow-ups from this wave:
@@ -419,9 +419,11 @@ Top follow-ups from this wave:
    direct/abstract interface method calls (`ImmutableSet.iterator`), map
    corruption/casts in Jackson databind, and `ConcurrentMap` interface
    dispatch in Gson.
-2. Replace the nil-interface panic in `World.Load`/`buildVtables` with a
+2. ~~Replace the nil-interface panic in `World.Load`/`buildVtables` with a
    diagnostic or proper missing-interface handling; it blocks H2, Groovy and
-   Netty native builds.
+   Netty native builds.~~ Fixed in #230: `World.finish` now propagates
+   unresolved superclass/interface load errors with names, and `allIfaceMethods`
+   guards nil entries.
 3. Speed up reachability checks for dense jars (Netty/Groovy/Spring/
    Elasticsearch currently exceed 5-10 minutes) or provide a reduced-graph
    mode for CI reports.
