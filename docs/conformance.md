@@ -21,6 +21,12 @@ make conformance
 scripts/run-conformance.sh
 ```
 
+The runner requires JDK 21, matching CI and `.mise.toml`. If the active `java`
+is a different major version (for example host OpenJDK 27), it fails before
+running tests with an explicit JDK 21 requirement instead of reporting false
+native conformance failures from version-dependent preview, class-file or
+vendor output. Switch to JDK 21 (for example `mise install java`) and rerun.
+
 The runner executes `TestPublicConformance` (the manifest above),
 `TestBytecodeConformance` and `TestBytecodeConformanceRejects` (generated
 class files valid on HotSpot and malformed files rejected by both),

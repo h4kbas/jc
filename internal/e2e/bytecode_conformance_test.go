@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/h4kbas/jc/internal/classfile"
 )
 
 // This file exercises bytecode shapes javac no longer emits (legacy jsr/ret,
@@ -575,7 +578,14 @@ func TestBytecodeConformanceRejects(t *testing.T) {
 	})
 
 	t.Run("UnsupportedVersion", func(t *testing.T) {
-		for _, major := range []uint16{44, 70} {
+		// The fixture must be newer than both the host runtime and jc's parser
+		// so it stays rejected when either supports a newer class-file major.
+		runtimeMajor := runtimeJavaMajor(t)
+		unsupportedMajor := runtimeMajor + 1
+		if uint16(classfile.MaxMajorVersion) >= runtimeMajor {
+			unsupportedMajor = uint16(classfile.MaxMajorVersion) + 1
+		}
+		for _, major := range []uint16{44, unsupportedMajor} {
 			name := "BadVer"
 			cp := newConfPool()
 			data := buildConfClass(cp, name, major, 0, 0x0021,
@@ -585,6 +595,37 @@ func TestBytecodeConformanceRejects(t *testing.T) {
 			})
 		}
 	})
+}
+
+func runtimeJavaMajor(t *testing.T) uint16 {
+	t.Helper()
+	r := run(t, "", "java", "-version")
+	text := r.out + r.err
+	for _, line := range strings.Split(text, "\n") {
+		const marker = `version "`
+		i := strings.Index(line, marker)
+		if i < 0 {
+			continue
+		}
+		rest := line[i+len(marker):]
+		j := strings.IndexByte(rest, '"')
+		if j < 0 {
+			continue
+		}
+		ver := rest[:j]
+		if strings.HasPrefix(ver, "1.") {
+			ver = strings.TrimPrefix(ver, "1.")
+		}
+		if dot := strings.IndexByte(ver, '.'); dot >= 0 {
+			ver = ver[:dot]
+		}
+		major, err := strconv.Atoi(ver)
+		if err == nil && major > 0 {
+			return uint16(major)
+		}
+	}
+	t.Fatalf("unable to determine runtime Java major from java -version:\n%s", text)
+	return 0
 }
 
 func hexByte(v byte) string {
