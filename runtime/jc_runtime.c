@@ -4878,6 +4878,8 @@ void jc_iter_remove(int64_t o) {
 int32_t jc_number_int(int64_t o) {
   if (o == 0) jc_throw_null();
   jc_object *obj = (jc_object *)(intptr_t)o;
+  void *fn = jc_reflect_method_fn(obj->klass, "intValue", "()I");
+  if (fn != NULL) return (int32_t)((int64_t (*)(int64_t))fn)(o);
   if (strcmp(obj->klass->name, "java/math/BigDecimal") == 0) {
     return (int32_t)jc_bigdec_intValue(o);
   }
@@ -4898,6 +4900,8 @@ int32_t jc_number_int(int64_t o) {
 int64_t jc_number_long(int64_t o) {
   if (o == 0) jc_throw_null();
   jc_object *obj = (jc_object *)(intptr_t)o;
+  void *fn = jc_reflect_method_fn(obj->klass, "longValue", "()J");
+  if (fn != NULL) return ((int64_t (*)(int64_t))fn)(o);
   if (strcmp(obj->klass->name, "java/math/BigDecimal") == 0) {
     return jc_bigdec_longValue(o);
   }
@@ -4918,6 +4922,8 @@ int64_t jc_number_long(int64_t o) {
 int64_t jc_number_double(int64_t o) {
   if (o == 0) jc_throw_null();
   jc_object *obj = (jc_object *)(intptr_t)o;
+  void *fn = jc_reflect_method_fn(obj->klass, "doubleValue", "()D");
+  if (fn != NULL) return ((int64_t (*)(int64_t))fn)(o);
   if (strcmp(obj->klass->name, "java/math/BigDecimal") == 0) {
     return jc_bigdec_doubleValue(o);
   }
@@ -4938,6 +4944,8 @@ int64_t jc_number_double(int64_t o) {
 int64_t jc_number_float(int64_t o) {
   if (o == 0) jc_throw_null();
   jc_object *obj = (jc_object *)(intptr_t)o;
+  void *fn = jc_reflect_method_fn(obj->klass, "floatValue", "()F");
+  if (fn != NULL) return (uint32_t)((int64_t (*)(int64_t))fn)(o);
   if (strcmp(obj->klass->name, "java/math/BigDecimal") == 0) {
     return jc_bigdec_floatValue(o);
   }
@@ -5837,6 +5845,14 @@ int64_t jc_throwable_to_string(int64_t o) {
 
 /* ---------------------------------------------------------------- Object */
 
+static int is_type_mirror_name(const char *name) {
+  return name != NULL &&
+         (strcmp(name, "jc/ParameterizedTypeImpl") == 0 ||
+          strcmp(name, "jc/GenericArrayTypeImpl") == 0 ||
+          strcmp(name, "jc/WildcardTypeImpl") == 0 ||
+          strcmp(name, "jc/TypeVariableImpl") == 0);
+}
+
 int32_t jc_obj_hashCode(int64_t o) {
   if (o == 0) return 0;
   if (jc_is_class_ptr(o)) return (int32_t)((uint64_t)o >> 4);
@@ -5851,8 +5867,7 @@ int32_t jc_obj_hashCode(int64_t o) {
 #endif
   if (obj->klass && obj->klass->name) {
     if (strcmp(obj->klass->name, "java/lang/StackTraceElement") == 0) return jc_ste_hashCode(o);
-    if (strncmp(obj->klass->name, "jc/", 3) == 0 && strstr(obj->klass->name, "TypeImpl") != NULL)
-      return jc_type_hashCode(o);
+    if (is_type_mirror_name(obj->klass->name)) return jc_type_hashCode(o);
     if (strcmp(obj->klass->name, "java/math/BigInteger") == 0) return jc_bigint_hashCode(o);
     if (strcmp(obj->klass->name, "java/math/BigDecimal") == 0) return jc_bigdec_hashCode(o);
     if (strcmp(obj->klass->name, "java/math/MathContext") == 0) return jc_mathcontext_hashCode(o);
@@ -5918,10 +5933,8 @@ int32_t jc_obj_equals(int64_t a, int64_t b) {
 #endif
   if (x->klass && y->klass && x->klass->name && y->klass->name) {
     if (strcmp(x->klass->name, "java/lang/StackTraceElement") == 0) return jc_ste_equals(a, b);
-    if ((strncmp(x->klass->name, "jc/", 3) == 0 && strstr(x->klass->name, "TypeImpl") != NULL) ||
-        (strncmp(y->klass->name, "jc/", 3) == 0 && strstr(y->klass->name, "TypeImpl") != NULL)) {
+    if (is_type_mirror_name(x->klass->name) || is_type_mirror_name(y->klass->name))
       return jc_type_equals(a, b);
-    }
     if (strcmp(x->klass->name, "java/math/BigInteger") == 0) return jc_bigint_equals(a, b);
     if (strcmp(x->klass->name, "java/math/BigDecimal") == 0) return jc_bigdec_equals(a, b);
     if (strcmp(x->klass->name, "java/math/MathContext") == 0) return jc_mathcontext_equals(a, b);
@@ -6900,10 +6913,8 @@ static int32_t key_equals(int64_t a, int64_t b) {
   if (is_boxed(x->klass) && x->klass == y->klass) return jc_box_equals(a, b);
   if (x->klass && y->klass && x->klass->name && y->klass->name) {
     if (strcmp(x->klass->name, "java/lang/StackTraceElement") == 0) return jc_ste_equals(a, b);
-    if ((strncmp(x->klass->name, "jc/", 3) == 0 && strstr(x->klass->name, "TypeImpl") != NULL) ||
-        (strncmp(y->klass->name, "jc/", 3) == 0 && strstr(y->klass->name, "TypeImpl") != NULL)) {
+    if (is_type_mirror_name(x->klass->name) || is_type_mirror_name(y->klass->name))
       return jc_type_equals(a, b);
-    }
     if (strcmp(x->klass->name, "java/math/BigInteger") == 0) return jc_bigint_equals(a, b);
     if (strcmp(x->klass->name, "java/math/BigDecimal") == 0) return jc_bigdec_equals(a, b);
     if (strcmp(x->klass->name, "java/math/MathContext") == 0) return jc_mathcontext_equals(a, b);

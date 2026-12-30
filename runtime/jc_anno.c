@@ -1038,6 +1038,38 @@ static int64_t class_type_name(jc_class *k) {
   return jc_string_from_utf8(buf, (int32_t)cn);
 }
 
+/* Runtime type mirrors are the only objects whose generic metadata lives in
+ * the jc_type_impl struct. Other compiled classes (for example Gson's own
+ * ParameterizedTypeImpl/WildcardTypeImpl) implement java.lang.reflect.Type
+ * themselves; interface calls lowered to the runtime intrinsics must
+ * dispatch back to their compiled interface methods instead of casting them
+ * to jc_type_impl. */
+static int type_is_jc_mirror(int64_t t) {
+  if (t == 0) return 1;
+  jc_class *k = jc_class_of(t);
+  if (k == NULL || k->name == NULL) return 0;
+  return strcmp(k->name, "jc/ParameterizedTypeImpl") == 0 ||
+         strcmp(k->name, "jc/GenericArrayTypeImpl") == 0 ||
+         strcmp(k->name, "jc/WildcardTypeImpl") == 0 ||
+         strcmp(k->name, "jc/TypeVariableImpl") == 0;
+}
+
+static int64_t type_iface_call0(int64_t recv, const char *iface_name,
+                                const char *name, const char *desc) {
+  jc_class *k = jc_class_of(recv);
+  jc_class *iface = jc_class_for_name(iface_name);
+  void *fn = jc_itab_lookup(k, iface, name, desc);
+  return ((int64_t (*)(int64_t))fn)(recv);
+}
+
+static int64_t type_iface_call1(int64_t recv, const char *iface_name,
+                                const char *name, const char *desc, int64_t arg) {
+  jc_class *k = jc_class_of(recv);
+  jc_class *iface = jc_class_for_name(iface_name);
+  void *fn = jc_itab_lookup(k, iface, name, desc);
+  return ((int64_t (*)(int64_t, int64_t))fn)(recv, arg);
+}
+
 static int64_t type_name_string(int64_t t) {
   if (t == 0) return 0;
   if (jc_is_class_object(t)) return class_type_name((jc_class *)(intptr_t)t);
@@ -1051,10 +1083,14 @@ static int64_t type_name_string(int64_t t) {
 }
 
 int64_t jc_type_getTypeName(int64_t t) {
+  if (t != 0 && !jc_is_class_object(t) && !type_is_jc_mirror(t))
+    return type_iface_call0(t, "java/lang/reflect/Type", "getTypeName", "()Ljava/lang/String;");
   return type_name_string(t);
 }
 
 int64_t jc_type_toString(int64_t t) {
+  if (t != 0 && !jc_is_class_object(t) && !type_is_jc_mirror(t))
+    return type_iface_call0(t, "java/lang/reflect/Type", "toString", "()Ljava/lang/String;");
   if (jc_is_class_object(t)) return jc_obj_toString(t);
   return type_name_string(t);
 }
@@ -1078,6 +1114,8 @@ static int64_t type_bounds_array(jc_type_impl *o, const jc_type_node *n,
 
 int64_t jc_parameterized_getActualTypeArguments(int64_t t) {
   if (t == 0) jc_throw_null();
+  if (!type_is_jc_mirror(t))
+    return type_iface_call0(t, "java/lang/reflect/ParameterizedType", "getActualTypeArguments", "()[Ljava/lang/reflect/Type;");
   jc_type_impl *o = (jc_type_impl *)(intptr_t)t;
   const jc_type_node *n = &o->nodes[o->node_index];
   anno_buf b = {0};
@@ -1092,6 +1130,8 @@ int64_t jc_parameterized_getActualTypeArguments(int64_t t) {
 
 int64_t jc_parameterized_getRawType(int64_t t) {
   if (t == 0) jc_throw_null();
+  if (!type_is_jc_mirror(t))
+    return type_iface_call0(t, "java/lang/reflect/ParameterizedType", "getRawType", "()Ljava/lang/reflect/Type;");
   jc_type_impl *o = (jc_type_impl *)(intptr_t)t;
   const jc_type_node *n = &o->nodes[o->node_index];
   return (int64_t)(intptr_t)anno_class_for_desc(n->desc);
@@ -1099,6 +1139,8 @@ int64_t jc_parameterized_getRawType(int64_t t) {
 
 int64_t jc_parameterized_getOwnerType(int64_t t) {
   if (t == 0) jc_throw_null();
+  if (!type_is_jc_mirror(t))
+    return type_iface_call0(t, "java/lang/reflect/ParameterizedType", "getOwnerType", "()Ljava/lang/reflect/Type;");
   jc_type_impl *o = (jc_type_impl *)(intptr_t)t;
   const jc_type_node *n = &o->nodes[o->node_index];
   if (n->kind != 2) return 0;
@@ -1111,6 +1153,8 @@ int64_t jc_parameterized_getOwnerType(int64_t t) {
 
 int64_t jc_generic_array_getComponentType(int64_t t) {
   if (t == 0) jc_throw_null();
+  if (!type_is_jc_mirror(t))
+    return type_iface_call0(t, "java/lang/reflect/GenericArrayType", "getGenericComponentType", "()Ljava/lang/reflect/Type;");
   jc_type_impl *o = (jc_type_impl *)(intptr_t)t;
   const jc_type_node *n = &o->nodes[o->node_index];
   if (n->kind != 1 || n->comp < 0) return 0;
@@ -1119,6 +1163,8 @@ int64_t jc_generic_array_getComponentType(int64_t t) {
 
 int64_t jc_wildcard_getUpperBounds(int64_t t) {
   if (t == 0) jc_throw_null();
+  if (!type_is_jc_mirror(t))
+    return type_iface_call0(t, "java/lang/reflect/WildcardType", "getUpperBounds", "()[Ljava/lang/reflect/Type;");
   jc_type_impl *o = (jc_type_impl *)(intptr_t)t;
   const jc_type_node *n = &o->nodes[o->node_index];
   if (n->kind != 4) {
@@ -1130,6 +1176,8 @@ int64_t jc_wildcard_getUpperBounds(int64_t t) {
 
 int64_t jc_wildcard_getLowerBounds(int64_t t) {
   if (t == 0) jc_throw_null();
+  if (!type_is_jc_mirror(t))
+    return type_iface_call0(t, "java/lang/reflect/WildcardType", "getLowerBounds", "()[Ljava/lang/reflect/Type;");
   jc_type_impl *o = (jc_type_impl *)(intptr_t)t;
   const jc_type_node *n = &o->nodes[o->node_index];
   if (n->kind != 4 || !(n->flags & 1)) {
@@ -1141,6 +1189,8 @@ int64_t jc_wildcard_getLowerBounds(int64_t t) {
 
 int64_t jc_typevar_getName(int64_t t) {
   if (t == 0) jc_throw_null();
+  if (!type_is_jc_mirror(t))
+    return type_iface_call0(t, "java/lang/reflect/TypeVariable", "getName", "()Ljava/lang/String;");
   jc_type_impl *o = (jc_type_impl *)(intptr_t)t;
   const jc_type_node *n = &o->nodes[o->node_index];
   const char *s = n->name ? n->name : "";
@@ -1149,6 +1199,8 @@ int64_t jc_typevar_getName(int64_t t) {
 
 int64_t jc_typevar_getBounds(int64_t t) {
   if (t == 0) jc_throw_null();
+  if (!type_is_jc_mirror(t))
+    return type_iface_call0(t, "java/lang/reflect/TypeVariable", "getBounds", "()[Ljava/lang/reflect/Type;");
   jc_type_impl *o = (jc_type_impl *)(intptr_t)t;
   const jc_type_node *n = &o->nodes[o->node_index];
   anno_buf b = {0};
@@ -1164,6 +1216,8 @@ int64_t jc_typevar_getBounds(int64_t t) {
 
 int64_t jc_typevar_getAnnotatedBounds(int64_t t) {
   if (t == 0) jc_throw_null();
+  if (!type_is_jc_mirror(t))
+    return type_iface_call0(t, "java/lang/reflect/TypeVariable", "getAnnotatedBounds", "()[Ljava/lang/reflect/AnnotatedType;");
   jc_type_impl *o = (jc_type_impl *)(intptr_t)t;
   if (o->nodes == NULL || o->node_index < 0) {
     anno_buf b = {0};
@@ -1192,6 +1246,8 @@ int64_t jc_typevar_getAnnotatedBounds(int64_t t) {
 
 int64_t jc_typevar_getGenericDeclaration(int64_t t) {
   if (t == 0) jc_throw_null();
+  if (!type_is_jc_mirror(t))
+    return type_iface_call0(t, "java/lang/reflect/TypeVariable", "getGenericDeclaration", "()Ljava/lang/reflect/GenericDeclaration;");
   jc_type_impl *o = (jc_type_impl *)(intptr_t)t;
   if (o->nodes == NULL || o->node_index < 0) return 0;
   const jc_type_node *n = &o->nodes[o->node_index];
@@ -1209,15 +1265,10 @@ int64_t jc_type_equals(int64_t a, int64_t b) {
   int ac = jc_is_class_object(a);
   int bc = jc_is_class_object(b);
   if (ac || bc) return ac && bc && a == b;
-  if (!ac && !bc) {
-    jc_class *ka = jc_class_of(a);
-    jc_class *kb = jc_class_of(b);
-    const char *na = ka != NULL ? ka->name : "";
-    const char *nb = kb != NULL ? kb->name : "";
-    int isTa = strncmp(na, "jc/", 3) == 0 && strstr(na, "TypeImpl") != NULL;
-    int isTb = strncmp(nb, "jc/", 3) == 0 && strstr(nb, "TypeImpl") != NULL;
-    if (!isTa || !isTb) return 0;
-  }
+  if (!type_is_jc_mirror(a))
+    return (int32_t)type_iface_call1(a, "java/lang/reflect/Type", "equals", "(Ljava/lang/Object;)Z", b);
+  if (!type_is_jc_mirror(b))
+    return (int32_t)type_iface_call1(b, "java/lang/reflect/Type", "equals", "(Ljava/lang/Object;)Z", a);
   int64_t sa = type_name_string(a);
   int64_t sb = type_name_string(b);
   return sa != 0 && sb != 0 && jc_str_equals(sa, sb);
@@ -1225,6 +1276,8 @@ int64_t jc_type_equals(int64_t a, int64_t b) {
 
 int32_t jc_type_hashCode(int64_t t) {
   if (t == 0) return 0;
+  if (!jc_is_class_object(t) && !type_is_jc_mirror(t))
+    return (int32_t)type_iface_call0(t, "java/lang/reflect/Type", "hashCode", "()I");
   int64_t s = type_name_string(t);
   if (s == 0) return 0;
   return jc_str_hashCode(s);
