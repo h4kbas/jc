@@ -51,7 +51,7 @@ public class DirectMeta {
         MethodType.methodType(int.class),
         twiceH,
         MethodType.methodType(int.class));
-    Maker maker = (Maker) twiceCs.getTarget().bindTo(7).invoke();
+    Maker maker = (Maker) MethodHandles.insertArguments(twiceCs.getTarget(), 0, 7).invoke();
     System.out.println("maker=" + maker.get());
 
     MethodHandle labelH = lk.findStatic(DirectMeta.class, "label",
