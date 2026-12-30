@@ -77,6 +77,8 @@ fetch() {
 fetch net/sf/geographiclib/GeographicLib-Java/2.0/GeographicLib-Java-2.0.jar
 fetch org/apache/commons/commons-lang3/3.12.0/commons-lang3-3.12.0.jar
 fetch com/fasterxml/jackson/core/jackson-core/2.17.1/jackson-core-2.17.1.jar
+fetch com/fasterxml/jackson/core/jackson-databind/2.17.1/jackson-databind-2.17.1.jar
+fetch com/fasterxml/jackson/core/jackson-annotations/2.17.1/jackson-annotations-2.17.1.jar
 fetch org/jbox2d/jbox2d-library/2.2.1.1/jbox2d-library-2.2.1.1.jar
 fetch org/json/json/20231013/json-20231013.jar
 fetch net/java/dev/jna/jna/5.14.0/jna-5.14.0.jar

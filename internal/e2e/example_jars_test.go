@@ -4,19 +4,29 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
 func testExampleJar(t *testing.T, jarName, srcRel, main string) {
 	t.Helper()
+	testExampleJars(t, []string{jarName}, srcRel, main)
+}
+
+func testExampleJars(t *testing.T, jarNames []string, srcRel, main string) {
+	t.Helper()
 	need(t, "javac", "java")
 	root := repoRoot(t)
-	jar, err := filepath.Abs(filepath.Join(root, "testdata/jars", jarName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(jar); err != nil {
-		t.Skipf("%s missing; run scripts/fetch-test-jars.sh", jarName)
+	var jarPaths []string
+	for _, jarName := range jarNames {
+		jar, err := filepath.Abs(filepath.Join(root, "testdata/jars", jarName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(jar); err != nil {
+			t.Skipf("%s missing; run scripts/fetch-test-jars.sh", jarName)
+		}
+		jarPaths = append(jarPaths, jar)
 	}
 	jc := buildJC(t)
 	tmp := t.TempDir()
@@ -25,14 +35,15 @@ func testExampleJar(t *testing.T, jarName, srcRel, main string) {
 		t.Fatal(err)
 	}
 	src := filepath.Join(root, srcRel)
-	javac(t, "--release", "8", "-d", classes, "-cp", jar, src)
-	cp := classes + string(os.PathListSeparator) + jar
+	jarCP := strings.Join(jarPaths, string(os.PathListSeparator))
+	javac(t, "--release", "8", "-d", classes, "-cp", jarCP, src)
+	cp := classes + string(os.PathListSeparator) + jarCP
 	want := run(t, "", "java", "-cp", cp, main)
 	if want.code != 0 {
 		t.Fatalf("java failed: %s", want.err)
 	}
 	bin := filepath.Join(tmp, main+"-bin")
-	if r := run(t, "", jc, "build", "-release", "8", "-cp", jar, "-o", bin, src); r.code != 0 {
+	if r := run(t, "", jc, "build", "-release", "8", "-cp", jarCP, "-o", bin, src); r.code != 0 {
 		t.Fatalf("jc build failed: %s\n%s", r.err, r.out)
 	}
 	got := run(t, "", bin)
@@ -54,6 +65,14 @@ func TestCommonsLangJar(t *testing.T) {
 
 func TestJacksonCoreJar(t *testing.T) {
 	testExampleJar(t, "jackson-core-2.17.1.jar", "examples/jackson/JacksonCoreApp.java", "JacksonCoreApp")
+}
+
+func TestJacksonDatabindJar(t *testing.T) {
+	testExampleJars(t, []string{
+		"jackson-databind-2.17.1.jar",
+		"jackson-core-2.17.1.jar",
+		"jackson-annotations-2.17.1.jar",
+	}, "examples/jackson/JacksonDatabindApp.java", "JacksonDatabindApp")
 }
 
 func TestCommonsCollectionsJar(t *testing.T) {

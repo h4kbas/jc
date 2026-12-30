@@ -1,0 +1,46 @@
+package compile
+
+// builtinClassSignatures supplies generic signatures for JDK runtime classes
+// that jc models as builtin stubs without class files. Reflection consumers
+// (notably Jackson's TypeFactory) inspect generic type parameters of these
+// classes, so without signatures getTypeParameters() reports zero parameters.
+var builtinClassSignatures = map[string]string{
+	"java/lang/Iterable":                     "<T:Ljava/lang/Object;>Ljava/lang/Object;",
+	"java/lang/Class":                        "<T:Ljava/lang/Object;>Ljava/lang/Object;",
+	"java/util/Iterator":                     "<E:Ljava/lang/Object;>Ljava/lang/Object;",
+	"java/util/ListIterator":                 "<E:Ljava/lang/Object;>Ljava/lang/Object;Ljava/util/Iterator<TE;>;",
+	"java/util/Collection":                   "<E:Ljava/lang/Object;>Ljava/lang/Object;Ljava/lang/Iterable<TE;>;",
+	"java/util/List":                         "<E:Ljava/lang/Object;>Ljava/lang/Object;Ljava/util/Collection<TE;>;",
+	"java/util/Set":                          "<E:Ljava/lang/Object;>Ljava/lang/Object;Ljava/util/Collection<TE;>;",
+	"java/util/SortedSet":                    "<E:Ljava/lang/Object;>Ljava/lang/Object;Ljava/util/Set<TE;>;",
+	"java/util/NavigableSet":                 "<E:Ljava/lang/Object;>Ljava/lang/Object;Ljava/util/SortedSet<TE;>;",
+	"java/util/Map$Entry":                    "<K:Ljava/lang/Object;V:Ljava/lang/Object;>Ljava/lang/Object;",
+	"java/util/Map":                          "<K:Ljava/lang/Object;V:Ljava/lang/Object;>Ljava/lang/Object;",
+	"java/util/SortedMap":                    "<K:Ljava/lang/Object;V:Ljava/lang/Object;>Ljava/lang/Object;Ljava/util/Map<TK;TV;>;",
+	"java/util/NavigableMap":                 "<K:Ljava/lang/Object;V:Ljava/lang/Object;>Ljava/lang/Object;Ljava/util/SortedMap<TK;TV;>;",
+	"java/util/concurrent/ConcurrentMap":     "<K:Ljava/lang/Object;V:Ljava/lang/Object;>Ljava/lang/Object;Ljava/util/Map<TK;TV;>;",
+	"java/util/AbstractCollection":           "<E:Ljava/lang/Object;>Ljava/lang/Object;Ljava/util/Collection<TE;>;",
+	"java/util/AbstractList":                 "<E:Ljava/lang/Object;>Ljava/lang/Object;Ljava/util/List<TE;>;",
+	"java/util/AbstractSet":                  "<E:Ljava/lang/Object;>Ljava/lang/Object;Ljava/util/Set<TE;>;",
+	"java/util/AbstractMap":                  "<K:Ljava/lang/Object;V:Ljava/lang/Object;>Ljava/lang/Object;Ljava/util/Map<TK;TV;>;",
+	"java/util/ArrayList":                    "<E:Ljava/lang/Object;>Ljava/lang/Object;Ljava/util/List<TE;>;",
+	"java/util/LinkedList":                   "<E:Ljava/lang/Object;>Ljava/lang/Object;Ljava/util/List<TE;>;",
+	"java/util/HashSet":                      "<E:Ljava/lang/Object;>Ljava/lang/Object;Ljava/util/Set<TE;>;",
+	"java/util/LinkedHashSet":                "<E:Ljava/lang/Object;>Ljava/lang/Object;Ljava/util/HashSet<TE;>;",
+	"java/util/TreeSet":                      "<E:Ljava/lang/Object;>Ljava/lang/Object;Ljava/util/NavigableSet<TE;>;",
+	"java/util/HashMap":                      "<K:Ljava/lang/Object;V:Ljava/lang/Object;>Ljava/lang/Object;Ljava/util/Map<TK;TV;>;",
+	"java/util/LinkedHashMap":                "<K:Ljava/lang/Object;V:Ljava/lang/Object;>Ljava/lang/Object;Ljava/util/HashMap<TK;TV;>;",
+	"java/util/IdentityHashMap":              "<K:Ljava/lang/Object;V:Ljava/lang/Object;>Ljava/lang/Object;Ljava/util/Map<TK;TV;>;",
+	"java/util/WeakHashMap":                  "<K:Ljava/lang/Object;V:Ljava/lang/Object;>Ljava/lang/Object;Ljava/util/Map<TK;TV;>;",
+	"java/util/TreeMap":                      "<K:Ljava/lang/Object;V:Ljava/lang/Object;>Ljava/lang/Object;Ljava/util/NavigableMap<TK;TV;>;",
+	"java/util/EnumMap":                      "<K:Ljava/lang/Enum<TK;>;V:Ljava/lang/Object;>Ljava/lang/Object;Ljava/util/Map<TK;TV;>;",
+	"java/util/concurrent/ConcurrentHashMap": "<K:Ljava/lang/Object;V:Ljava/lang/Object;>Ljava/lang/Object;Ljava/util/concurrent/ConcurrentMap<TK;TV;>;",
+	"java/util/Optional":                     "<T:Ljava/lang/Object;>Ljava/lang/Object;",
+	"java/util/function/Function":            "<T:Ljava/lang/Object;R:Ljava/lang/Object;>Ljava/lang/Object;",
+	"java/util/function/BiFunction":          "<T:Ljava/lang/Object;U:Ljava/lang/Object;R:Ljava/lang/Object;>Ljava/lang/Object;",
+	"java/util/function/Supplier":            "<T:Ljava/lang/Object;>Ljava/lang/Object;",
+	"java/util/function/Consumer":            "<T:Ljava/lang/Object;>Ljava/lang/Object;",
+	"java/util/function/BiConsumer":          "<T:Ljava/lang/Object;U:Ljava/lang/Object;>Ljava/lang/Object;",
+	"java/util/function/Predicate":           "<T:Ljava/lang/Object;>Ljava/lang/Object;",
+	"java/util/function/Comparator":          "<T:Ljava/lang/Object;>Ljava/lang/Object;",
+}
