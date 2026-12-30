@@ -1394,7 +1394,7 @@ func (w *World) markSubclasses() {
 // devirtualizable reports whether a virtual call can be bound directly: the
 // method is final, the static class is final, or no compiled class extends it.
 func (w *World) devirtualizable(ci *ClassInfo, mi *MethodInfo) bool {
-	if mi == nil || mi.M == nil || mi.M.Code == nil || !w.IsReached(mi.Sym) {
+	if mi == nil || mi.Abstract || mi.M == nil || mi.M.Code == nil || !w.IsReached(mi.Sym) {
 		return false
 	}
 	if mi.M.AccessFlags&classfile.AccFinal != 0 {
@@ -1420,13 +1420,16 @@ func (w *World) virtualTarget(ci *ClassInfo, name, desc string) *MethodInfo {
 	if err != nil || target == nil {
 		return nil
 	}
+	if target.Static || target.Abstract {
+		return nil
+	}
 	if w.devirtualizable(ci, target) {
 		return target
 	}
 	if ci.CF == nil || ci.IsIface || ci.IsArray || ci.Name == "java/lang/Object" {
 		return nil
 	}
-	if target.Static || target.Abstract || target.M == nil || target.M.Code == nil || !w.IsReached(target.Sym) {
+	if target.M == nil || target.M.Code == nil || !w.IsReached(target.Sym) {
 		return nil
 	}
 	if w.dynamicCode {
@@ -1665,11 +1668,22 @@ func (w *World) buildVtables() {
 			mi := m.mi
 			key := mi.Key()
 			if slot, ok := ci.Slots[key]; ok {
-				ci.VTable[slot] = mi
+				if mi.Abstract {
+					ci.VTable[slot] = nil
+				} else {
+					ci.VTable[slot] = mi
+				}
 				continue
 			}
 			ci.Slots[key] = len(ci.VTable)
-			ci.VTable = append(ci.VTable, mi)
+			if mi.Abstract {
+				// Keep the slot stable for concrete subclasses, but never
+				// reference the declaration symbol: abstract methods have no
+				// emitted body.
+				ci.VTable = append(ci.VTable, nil)
+			} else {
+				ci.VTable = append(ci.VTable, mi)
+			}
 		}
 		// Interface methods need a stable vtable slot so that a base class
 		// can call an abstract interface method implemented by subclasses.

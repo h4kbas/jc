@@ -64,6 +64,10 @@ func TestGsonJar(t *testing.T) {
 	testExampleJar(t, "gson-2.10.1.jar", "examples/gson/GsonApp.java", "GsonApp")
 }
 
+func TestGuavaJar(t *testing.T) {
+	testExampleJar(t, "guava-33.0.0-jre.jar", "examples/guava/GuavaApp.java", "GuavaApp")
+}
+
 func TestJNAExample(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("JNA example loads the POSIX libc")

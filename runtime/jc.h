@@ -1433,6 +1433,7 @@ int32_t jc_set_add(int64_t s, int64_t v);
 int32_t jc_set_remove(int64_t s, int64_t v);
 void jc_hashset_init(int64_t o);
 void jc_hashset_init_cap(int64_t o, int32_t cap);
+void jc_hashset_init_cap_f(int64_t o, int32_t cap, int64_t loadFactor);
 void jc_hashset_init_coll(int64_t o, int64_t coll);
 int32_t jc_set_addAll(int64_t o, int64_t coll);
 void jc_set_clear(int64_t o);
