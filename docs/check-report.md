@@ -519,3 +519,67 @@ no method java/util/concurrent/Executors.newFixedThreadPool(ILjava/util/concurre
 Because the Log4j core probe still does not build natively, no Log4j core
 example/e2e is promoted yet; the remaining gap above is recorded for the next
 follow-up.
+## Fourth-wave OkHttp native follow-up (2026-12-30)
+
+OkHttp 4.12.0's `Platform` detection links against Android APIs newer than the
+old `android-4.1.1.4.jar` fixture: `android/security/NetworkSecurityPolicy`,
+`android/net/http/X509TrustManagerExtensions` and
+`android/net/ssl/SSLSockets`, plus `android/os/Build`, `android/util/Log` and
+`android/annotation/SuppressLint`. The old artifact is no longer used by the
+matrix; `testdata/okhttp-stubs/` supplies minimal test-only Android stubs and
+`scripts/build-okhttp-stubs.sh` compiles them to
+`$JARS/android-compat-stubs.jar` for the `OkHttpProbe` classpath. This keeps
+Android optional APIs explicit, small and deterministic instead of pulling in
+thousands of unrelated Android classes.
+
+Optional Android/mobile handling is now consistent across check and build:
+
+- `jc check` still reports unresolved optional classes as unsupported
+  dependencies instead of aborting.
+- Native `jc build` loads unresolved optional classes from the mobile/TLS
+  provider prefixes (`android/`, `androidx/`, `com/android/`, `dalvik/`,
+  `org/bouncycastle/`, `org/conscrypt/`, `org/openjsse/`) as opaque missing
+  dependencies. Reachable methods that need them are emitted as throwing stubs,
+  so unreachable platform branches do not fail the build; methods with real
+  JDK/TLS/library gaps still fail with a normal compiler diagnostic.
+- Generic signature owners that only look nested because of synthetic
+  `$method$1` suffixes are no longer loaded as bogus missing classes.
+
+Re-ran `OkHttpProbe` with the stub jar plus `annotations-24.1.0.jar`:
+
+| Probe / entry | Exit | Supported | Buildable | App / JDK classes | Missing methods | Missing fields | Missing classes | Issues |
+| --- | ---: | --- | --- | --- | ---: | ---: | ---: | ---: |
+| `OkHttpProbe` (`jc check`) | 1 | no | no | 1473 / 754 | 81 | 8 | 48 | 74 |
+
+Compared with the third-wave baseline this removes all Android class/method
+gaps (98 -> 48 missing class entries, 92 -> 81 missing method entries, 81 -> 74
+issues) and also removes false missing Kotlin/Okio owner classes.
+
+Native `jc build` for `OkHttpProbe` now gets past Android class loading and
+fails on a real remaining JDK gap instead of `NetworkSecurityPolicy`:
+
+```text
+jc: okhttp3/OkHttpClient$Builder.<init> at pc 108 (invokestatic): no method javax/net/SocketFactory.getDefault()Ljavax/net/SocketFactory;
+```
+
+Remaining OkHttp gaps, prioritized:
+
+1. **P0 - HTTP client bootstrap / TLS platform**: `javax/net/SocketFactory`
+   `getDefault`/`createSocket`, `Socket(Proxy)`, `UnknownServiceException`,
+   `SSLParameters.setApplicationProtocols`, `SSLSocket.getApplicationProtocol`,
+   `TrustAnchor.getTrustedCert`/`CertificateParsingException`, `Proxy$Type.values`.
+2. **P1 - runtime utility surfaces reached through OkHttp/Okio**: NIO
+   `Files`/`FileSystemException`/`SimpleFileVisitor`, `java.util.regex.Matcher`
+   bounds/usePattern, `ReentrantReadWriteLock` lock accessors,
+   `ThreadPoolExecutor` 6-arg constructor, `Cipher.doFinal([BI)`.
+3. **P2 - Kotlin stdlib/Okio metadata**: missing `modCount`/`buf` fields in
+   Kotlin collection/stream bytecode (`ArrayDeque`, `ListBuilder`,
+   `ExposingBufferByteArrayOutputStream`). These affect Kotlin iteration/helpers
+   and should be investigated separately from the JDK surface.
+4. **P3 - optional provider implementations**: BouncyCastle, Conscrypt and
+   OpenJSSE classes are now tolerated as optional missing dependencies with
+   throwing method stubs, not implemented. Real TLS uses the built-in JSSE
+   surface once the P0 gaps above are filled.
+
+No native OkHttp example/e2e was promoted yet because the P0 socket factory and
+TLS gaps still fail `jc build` before a runnable binary is produced.

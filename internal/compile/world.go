@@ -1337,9 +1337,10 @@ func (w *World) load(name string) error {
 				return nil
 			}
 		}
-		if w.Tolerant || isJdkClass(name) {
+		if w.Tolerant || isJdkClass(name) || isOptionalExternalClass(name) {
 			// Unknown JDK classes and optional dependencies become opaque stubs;
-			// Check reports them instead of aborting.
+			// Check reports them instead of aborting, and native builds emit
+			// throwing stubs for methods that need them.
 			ci.IsBuiltin = true
 			ci.Size = 16
 			ci.Missing = true
