@@ -31,7 +31,7 @@ func TestLoadMissingInterfaceDiagnostic(t *testing.T) {
 		t.Skip("javac not installed")
 	}
 	tmp := t.TempDir()
-	src := filepath.Join(tmp, "MissingIface.java")
+	src := filepath.Join(tmp, "MissingIfaceImpl.java")
 	if err := os.WriteFile(src, []byte(`interface MissingIface { void ping(); }
 public class MissingIfaceImpl implements MissingIface {
     public void ping() {}
