@@ -435,3 +435,37 @@ Reproduce the fresh run with JDK 21 (matching CI):
 JAVA_HOME=/path/to/jdk-21 PATH=$JAVA_HOME/bin:$PATH \
   JC_CHECK_TIMEOUT=600 scripts/check-popular-jars.sh
 ```
+
+## Log4j core native follow-up (card #235)
+
+`Log4jProbe` now pins the optional Jackson jars that `log4j-core` references
+directly: `jackson-databind-2.17.1.jar`, `jackson-core-2.17.1.jar` and
+`jackson-annotations-2.17.1.jar` (in addition to `log4j-core`/`log4j-api`
+2.23.1, `slf4j-api-2.0.13`, `disruptor-3.4.4`, `org.osgi.core-6.0.0` and
+`jansi-2.4.0`). The full classpath is in `scripts/check-popular-jars.sh`.
+
+The verifier no longer rejects a valid subtype relation when an optional base
+class or interface is unresolved (for example Jackson XML/YAML bases that are
+not pinned). It treats missing/unresolved source or target hierarchies as
+incomplete instead of assuming they are unrelated.
+
+Re-running `Log4jProbe` with the pinned Jackson classpath still exits 1 (the
+remaining optional Jackson XML/YAML classes are reported as missing), but the
+report shrinks without any verifier subtype mismatch:
+
+| Artifact | Probe | Exit | Buildable | App / JDK classes | Missing methods | Missing fields | Missing classes | Issues |
+| --- | --- | ---: | --- | --- | ---: | ---: | ---: | ---: |
+| Log4j core+API 2.23.1 | `Log4jProbe` | 1 | no | 2818 / 1339 | 148 | 16 | 133 | 93 |
+
+Native `jc build` also gets past the former
+`Log4jStackTraceElementDeserializer` -> `JsonDeserializer` mismatch. It now
+fails on a clearly identified runtime gap:
+
+```text
+jc: org/apache/logging/log4j/core/jmx/Server.createExecutor at pc 32 (invokestatic):
+no method java/util/concurrent/Executors.newFixedThreadPool(ILjava/util/concurrent/ThreadFactory;)Ljava/util/concurrent/ExecutorService;
+```
+
+Because the Log4j core probe still does not build natively, no Log4j core
+example/e2e is promoted yet; the remaining gap above is recorded for the next
+follow-up.
