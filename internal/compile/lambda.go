@@ -113,6 +113,7 @@ func (w *World) lambdaClass(site *lambdaCallSite, name string, ifaceName string,
 	w.Classes[name] = ci
 	w.Order = append(w.Order, name)
 	w.Reached[sam.Sym] = true
+	w.virtualTargetCache = nil
 	return ci, nil
 }
 

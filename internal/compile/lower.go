@@ -28,9 +28,16 @@ func lowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module, opts
 	if m.Code == nil {
 		return nil
 	}
-	an, err := analyze(cf, m, w)
-	if err != nil {
-		return err
+	var an *Analysis
+	var err error
+	if w.methodAnalyses != nil {
+		an = w.methodAnalyses[mi.Sym]
+	}
+	if an == nil {
+		an, err = analyze(cf, m, w)
+		if err != nil {
+			return err
+		}
 	}
 	ret := "i64"
 	if mi.Sig.Return.Kind == classfile.Void {
@@ -1567,7 +1574,7 @@ func (l *lowerer) emitInvoke(in classfile.Instr, before, after []byte) error {
 	if instance && name != "<init>" {
 		l.setPC(in.PC)
 		msg := l.npeMsg(in.PC, before, len(sig.Params)+1,
-			"Cannot invoke \"%s\" because %s is null", javaMethodDisplay(owner, name, desc))
+			"Cannot invoke \"%s\" because %s is null", l.w.methodDisplay(owner, name, desc))
 		l.nullChecked(recv, msg)
 	}
 	res, haveRes, err := l.callInvoke(in, owner, name, desc, sig, instance, recv, vals)

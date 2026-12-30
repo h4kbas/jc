@@ -212,6 +212,7 @@ func (w *World) buildEscapeSummaries() error {
 	w.escSummaries = map[string]*escSummary{}
 	w.escMethods = map[string]*MethodInfo{}
 	w.escapeFailed = map[string]bool{}
+	w.methodAnalyses = map[string]*Analysis{}
 	type methodAnalysis struct {
 		ci     *ClassInfo
 		mi     *MethodInfo
@@ -252,6 +253,7 @@ func (w *World) buildEscapeSummaries() error {
 				return err
 			}
 			methods = append(methods, methodAnalysis{ci: ci, mi: mi, an: an})
+			w.methodAnalyses[mi.Sym] = an
 			w.escMethods[mi.Sym] = mi
 			w.escSummaries[mi.Sym] = &escSummary{retAllocPC: -1}
 		}

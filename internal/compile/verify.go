@@ -213,6 +213,20 @@ func (w *World) assignableName(from, to string) bool {
 	if from == to {
 		return true
 	}
+	key := from + "|" + to
+	if w.assignableCache != nil {
+		if v, ok := w.assignableCache[key]; ok {
+			return v
+		}
+	} else {
+		w.assignableCache = map[string]bool{}
+	}
+	v := w.assignableNameUncached(from, to)
+	w.assignableCache[key] = v
+	return v
+}
+
+func (w *World) assignableNameUncached(from, to string) bool {
 	if from == "" || to == "" {
 		return false
 	}
@@ -356,24 +370,47 @@ func (w *World) commonSuperName(a, b string) string {
 	if a == b {
 		return a
 	}
-	if w.assignableName(a, b) {
-		return b
+	key := a + "|" + b
+	if w.commonSuperCache != nil {
+		if v, ok := w.commonSuperCache[key]; ok {
+			return v
+		}
+	} else {
+		w.commonSuperCache = map[string]string{}
 	}
-	if w.assignableName(b, a) {
-		return a
-	}
-	if strings.HasPrefix(a, "[") && strings.HasPrefix(b, "[") {
+	var out string
+	ab := w.assignableName(a, b)
+	ba := w.assignableName(b, a)
+	if ab && ba {
+		// Opaque builtins may report both directions as assignable. Pick a
+		// deterministic representative so frame merging is monotone and
+		// cannot oscillate between two types.
+		if a < b {
+			out = a
+		} else {
+			out = b
+		}
+	} else if ab {
+		out = b
+	} else if ba {
+		out = a
+	} else if strings.HasPrefix(a, "[") && strings.HasPrefix(b, "[") {
 		ac, ap := arrayComponent(a)
 		bc, bp := arrayComponent(b)
 		if ap == 0 && bp == 0 {
 			c := w.commonSuperName(ac, bc)
 			if strings.HasPrefix(c, "[") {
-				return "[" + c
+				out = "[" + c
+			} else {
+				out = "[L" + c + ";"
 			}
-			return "[L" + c + ";"
 		}
 	}
-	return "java/lang/Object"
+	if out == "" {
+		out = "java/lang/Object"
+	}
+	w.commonSuperCache[key] = out
+	return out
 }
 
 // vFrame is a verification frame. Locals in frames stored in stackMapFrames
@@ -424,6 +461,10 @@ type verifier struct {
 	// typeChecking is true when the class uses StackMapTable-based
 	// verification; legacy jsr/ret subroutines are only allowed otherwise.
 	typeChecking bool
+	sig          classfile.MethodSig
+	sigReady     bool
+	sigErr       error
+	localPlaces  map[int]string
 }
 
 func analyze(cf *classfile.Class, m *classfile.Method, res typeResolver) (*Analysis, error) {
@@ -488,11 +529,17 @@ func analyze(cf *classfile.Class, m *classfile.Method, res typeResolver) (*Analy
 }
 
 func (v *verifier) methodSig() (classfile.MethodSig, error) {
+	if v.sigReady {
+		return v.sig, v.sigErr
+	}
+	v.sigReady = true
 	sig, err := classfile.ParseMethodSig(v.m.Descriptor)
 	if err != nil {
-		return sig, fmt.Errorf("bad method descriptor %q", v.m.Descriptor)
+		v.sigErr = fmt.Errorf("bad method descriptor %q", v.m.Descriptor)
+	} else {
+		v.sig = sig
 	}
-	return sig, nil
+	return v.sig, v.sigErr
 }
 
 func (v *verifier) initialFrame() (*vFrame, error) {

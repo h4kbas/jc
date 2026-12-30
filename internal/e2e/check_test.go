@@ -350,3 +350,93 @@ public class Main {
 		}
 	})
 }
+
+// TestCheckTimeoutReport verifies -timeout emits a machine-readable report
+// naming the phase that was running instead of exiting with empty output.
+func TestCheckTimeoutReport(t *testing.T) {
+	need(t, "javac")
+	jc := buildJC(t)
+	root := repoRoot(t)
+	got := run(t, "", jc, "check", "-json", "-timeout", "0.001", "--release", "8",
+		filepath.Join(root, "examples/hello/Hello.java"))
+	if got.code != 124 {
+		t.Fatalf("timeout check exit = %d, want 124; stdout=%s stderr=%s", got.code, got.out, got.err)
+	}
+	var report struct {
+		TimedOut     bool   `json:"timedOut"`
+		TimeoutPhase string `json:"timeoutPhase"`
+		Error        string `json:"error"`
+		Timings      *struct {
+			TotalMs int64 `json:"totalMs"`
+		} `json:"timings"`
+	}
+	if err := json.Unmarshal([]byte(got.out), &report); err != nil {
+		t.Fatalf("invalid timeout JSON: %v\n%s", err, got.out)
+	}
+	if !report.TimedOut || report.TimeoutPhase == "" || report.Error == "" || report.Timings == nil {
+		t.Fatalf("incomplete timeout report: %+v\n%s", report, got.out)
+	}
+}
+
+// TestCheckTimingDenseJarProbe is a regression timing guard on a real Netty
+// classpath: reduced check must finish inside the CI budget and emit timings.
+func TestCheckTimingDenseJarProbe(t *testing.T) {
+	need(t, "javac")
+	root := repoRoot(t)
+	jc := buildJC(t)
+	jars := []string{
+		requireJar(t, root, "netty-common-4.1.108.Final.jar"),
+		requireJar(t, root, "netty-buffer-4.1.108.Final.jar"),
+		requireJar(t, root, "netty-transport-4.1.108.Final.jar"),
+		requireJar(t, root, "netty-resolver-4.1.108.Final.jar"),
+		requireJar(t, root, "annotations-24.1.0.jar"),
+	}
+	tmp := t.TempDir()
+	src := filepath.Join(tmp, "CheckTimingDenseProbe.java")
+	if err := os.WriteFile(src, []byte(`import io.netty.buffer.ByteBuf;
+import io.netty.buffer.Unpooled;
+import io.netty.channel.embedded.EmbeddedChannel;
+
+public class CheckTimingDenseProbe {
+    public static void main(String[] args) {
+        ByteBuf buf = Unpooled.buffer();
+        buf.writeInt(42);
+        int value = buf.readInt();
+        EmbeddedChannel channel = new EmbeddedChannel();
+        channel.writeInbound(Unpooled.copiedBuffer("ok", java.nio.charset.StandardCharsets.UTF_8));
+        Object inbound = channel.readInbound();
+        System.out.println(value + ":" + (inbound != null));
+    }
+}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cp := strings.Join(jars, string(os.PathListSeparator))
+	got := run(t, root, jc, "check", "-json", "-reduced", "-timeout", "60",
+		"-release", "8", "-cp", cp, src)
+	if got.code == 124 {
+		t.Fatalf("dense JAR check timed out:\n%s\n%s", got.out, got.err)
+	}
+	if got.code != 0 && got.code != 1 {
+		t.Fatalf("dense JAR check exit = %d:\n%s\n%s", got.code, got.out, got.err)
+	}
+	var report struct {
+		MainClass    string `json:"mainClass"`
+		TimedOut     bool   `json:"timedOut"`
+		TimeoutPhase string `json:"timeoutPhase"`
+		Timings      *struct {
+			ClassLoadMs    int64 `json:"classLoadMs"`
+			ReachabilityMs int64 `json:"reachabilityMs"`
+			CompileMs      int64 `json:"compileMs"`
+			TotalMs        int64 `json:"totalMs"`
+		} `json:"timings"`
+	}
+	if err := json.Unmarshal([]byte(got.out), &report); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, got.out)
+	}
+	if report.MainClass != "CheckTimingDenseProbe" || report.TimedOut || report.TimeoutPhase != "" {
+		t.Fatalf("unexpected timing report: %+v", report)
+	}
+	if report.Timings == nil || report.Timings.TotalMs <= 0 {
+		t.Fatalf("missing timings in report:\n%s", got.out)
+	}
+}

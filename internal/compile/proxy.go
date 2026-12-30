@@ -157,8 +157,11 @@ func (w *World) buildProxyClass() {
 
 	// Record every declared interface method (for duplicate-resolution and
 	// annotation forwarding) and create one shared body per signature.
+	declaredByIface := map[*ClassInfo][]proxyMethodDecl{}
 	for _, ci := range ifaces {
-		for _, m := range interfaceDeclaredMethods(ci) {
+		declared := interfaceDeclaredMethods(ci)
+		declaredByIface[ci] = declared
+		for _, m := range declared {
 			addDecl(ci, m)
 			addImpl(ci, m.name, m.desc, m.access)
 		}
@@ -177,7 +180,7 @@ func (w *World) buildProxyClass() {
 				return
 			}
 			seenIface[c.Name] = true
-			for _, m := range interfaceDeclaredMethods(c) {
+			for _, m := range declaredByIface[c] {
 				key := m.name + m.desc
 				if seenSig[key] {
 					continue
@@ -192,12 +195,21 @@ func (w *World) buildProxyClass() {
 		walk(ci)
 		pifaces = append(pifaces, proxyIfaceMethods{iface: ci, indices: idxs})
 	}
+	// Index declarations by short signature once so method resolution only
+	// examines declarations with the same name and parameter list.
+	declsByShort := map[string][]int{}
+	for i := range decls {
+		key := proxyShortSignature(decls[i].name, decls[i].desc)
+		declsByShort[key] = append(declsByShort[key], i)
+	}
 	for i := range pifaces {
 		pi := &pifaces[i]
+		depths := ifaceDepths(pi.iface)
 		pi.resolved = make([]int, len(pi.indices))
 		for j, di := range pi.indices {
 			m := decls[di]
-			r := w.resolveIfaceGetMethod(pi.iface, decls, m.name, m.desc)
+			key := proxyShortSignature(m.name, m.desc)
+			r := w.resolveIfaceGetMethod(decls, declsByShort[key], depths)
 			if r < 0 {
 				r = di
 			}
@@ -464,12 +476,7 @@ func proxyReturnClassName(desc string) string {
 	return desc
 }
 
-// resolveIfaceGetMethod finds the declaration that Class.getMethod(name,
-// parameterTypes) returns for iface: the most specific method with the same
-// name and parameters in the interface hierarchy, breaking covariant bridges
-// toward the narrowest return type.
-func (w *World) resolveIfaceGetMethod(iface *ClassInfo, decls []proxyMethodDecl, name, desc string) int {
-	key := proxyShortSignature(name, desc)
+func ifaceDepths(iface *ClassInfo) map[string]int {
 	depths := map[string]int{}
 	queue := []*ClassInfo{iface}
 	depths[iface.Name] = 0
@@ -488,14 +495,20 @@ func (w *World) resolveIfaceGetMethod(iface *ClassInfo, decls []proxyMethodDecl,
 			queue = append(queue, in)
 		}
 	}
+	return depths
+}
+
+// resolveIfaceGetMethod finds the declaration that Class.getMethod(name,
+// parameterTypes) returns for iface: the most specific method with the same
+// name and parameters in the interface hierarchy, breaking covariant bridges
+// toward the narrowest return type. candidates contains declaration indices
+// with matching name and parameter list.
+func (w *World) resolveIfaceGetMethod(decls []proxyMethodDecl, candidates []int, depths map[string]int) int {
 	best := -1
 	bestDepth := 1 << 30
 	bestRet := ""
-	for i := range decls {
+	for _, i := range candidates {
 		d := &decls[i]
-		if proxyShortSignature(d.name, d.desc) != key {
-			continue
-		}
 		dep, ok := depths[d.owner.Name]
 		if !ok {
 			continue
