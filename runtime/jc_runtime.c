@@ -1736,7 +1736,7 @@ enum { CMP_KEY = 0, CMP_SUB = 1, CMP_NULLS = 2, CMP_NEGATE = 3 };
 
 typedef struct jc_cmp_step {
   int32_t kind; /* CMP_* */
-  int32_t aux;  /* KEY: 0 object/1 int; NULLS: 0 first/1 last */
+  int32_t aux;  /* KEY: 0 object/1 int/2 long; NULLS: 0 first/1 last */
   int64_t fn;   /* KEY: key extractor; otherwise unused */
   int64_t cmp;  /* KEY: key comparator (0 natural); delegate/wrapped comparator */
 } jc_cmp_step;
@@ -1813,6 +1813,12 @@ static int32_t cmp_apply_int_key(int64_t fn, int64_t arg) {
   return ((int32_t (*)(int64_t, int64_t))p)(fn, arg);
 }
 
+static int64_t cmp_apply_long_key(int64_t fn, int64_t arg) {
+  jc_class *iface = jc_class_for_name("java/util/function/ToLongFunction");
+  void *p = jc_itab_lookup(jc_class_of(fn), iface, "applyAsLong", "(Ljava/lang/Object;)J");
+  return ((int64_t (*)(int64_t, int64_t))p)(fn, arg);
+}
+
 static int32_t cmp_call(int64_t cmp, int64_t a, int64_t b) {
   if (cmp == 0) jc_throw_null();
   jc_class *iface = jc_class_for_name("java/util/Comparator");
@@ -1823,6 +1829,12 @@ static int32_t cmp_call(int64_t cmp, int64_t a, int64_t b) {
 static int32_t cmp_eval_step(const jc_cmp_step *s, int64_t a, int64_t b) {
   switch (s->kind) {
     case CMP_KEY: {
+      if (s->aux == 2) {
+        int64_t ka = cmp_apply_long_key(s->fn, a);
+        int64_t kb = cmp_apply_long_key(s->fn, b);
+        if (s->cmp != 0) return cmp_call(s->cmp, ka, kb);
+        return ka < kb ? -1 : (ka > kb ? 1 : 0);
+      }
       if (s->aux == 1) {
         int64_t ka = (int64_t)cmp_apply_int_key(s->fn, a);
         int64_t kb = (int64_t)cmp_apply_int_key(s->fn, b);
@@ -1865,6 +1877,12 @@ int64_t jc_comparator_comparing(int64_t fn) {
 int64_t jc_comparator_comparing_cmp(int64_t fn, int64_t cmp) {
   if (fn == 0 || cmp == 0) jc_throw_null();
   jc_cmp_step step = {CMP_KEY, 0, fn, cmp};
+  return cmp_new_with(step);
+}
+
+int64_t jc_doc_comparator_comparingLong(int64_t fn) {
+  if (fn == 0) jc_throw_null();
+  jc_cmp_step step = {CMP_KEY, 2, fn, 0};
   return cmp_new_with(step);
 }
 
@@ -4617,7 +4635,21 @@ static int64_t make_entry(int64_t map, int32_t idx);
 static int32_t jc_spliter_iter_has_next(jc_iter *it);
 static int64_t jc_spliter_iter_next_boxed(jc_iter *it);
 
+static int jc_iter_is_native(int64_t o) {
+  if (o == 0) return 0;
+  jc_class *k = jc_class_of(o);
+  if (k == NULL || k->name == NULL) return 0;
+  return strcmp(k->name, "java/util/Iterator") == 0 ||
+         strcmp(k->name, "jc/SpliteratorIterator") == 0;
+}
+
 int32_t jc_iter_hasNext(int64_t o) {
+  if (o != 0 && !jc_iter_is_native(o)) {
+    jc_class *k = jc_class_of(o);
+    void *fn = jc_itab_lookup_opt(k, jc_class_for_name("java/util/Iterator"),
+                                  "hasNext", "()Z");
+    if (fn != NULL) return ((int32_t (*)(int64_t))fn)(o);
+  }
 #ifdef JC_DEBUG
   if (o != 0) {
     jc_class *jk = jc_class_of(o);
@@ -4633,6 +4665,12 @@ int32_t jc_iter_hasNext(int64_t o) {
 }
 
 int64_t jc_iter_next(int64_t o) {
+  if (o != 0 && !jc_iter_is_native(o)) {
+    jc_class *k = jc_class_of(o);
+    void *fn = jc_itab_lookup_opt(k, jc_class_for_name("java/util/Iterator"),
+                                  "next", "()Ljava/lang/Object;");
+    if (fn != NULL) return ((int64_t (*)(int64_t))fn)(o);
+  }
 #ifdef JC_DEBUG
   if (o != 0) {
     jc_class *jk = jc_class_of(o);
@@ -4682,6 +4720,12 @@ int64_t jc_iter_next(int64_t o) {
 }
 
 void jc_iter_remove(int64_t o) {
+  if (o != 0 && !jc_iter_is_native(o)) {
+    jc_class *k = jc_class_of(o);
+    void *fn = jc_itab_lookup_opt(k, jc_class_for_name("java/util/Iterator"),
+                                  "remove", "()V");
+    if (fn != NULL) { ((void (*)(int64_t))fn)(o); return; }
+  }
   jc_iter *it = iter_of(o);
   if (it->kind == 4) {
     jc_throw_class(jc_class_for_name("java/lang/UnsupportedOperationException"), "remove");
@@ -10148,6 +10192,24 @@ int64_t jc_tree_lastKey(int64_t o) {
   return r;
 }
 
+int64_t jc_doc_tree_floorEntry(int64_t o, int64_t k) {
+  int64_t target; int32_t locked = wrapper_enter(o, 0, &target);
+  if (target != o) {
+    int64_t r = jc_doc_tree_floorEntry(target, k);
+    if (locked) wrapper_exit(o);
+    return r;
+  }
+  jc_treemap *t = tree_of(o);
+  if (!tree_key_in_range(t, k)) { if (locked) wrapper_exit(o); return 0; }
+  jc_treemap *root = tree_root(t);
+  int32_t at = tree_search(root, k);
+  int32_t idx = at >= 0 ? at : -at - 2;
+  int64_t r = 0;
+  if (idx >= 0 && idx < root->size) r = jc_map_entry_fixed(root->keys[idx], root->vals[idx]);
+  if (locked) wrapper_exit(o);
+  return r;
+}
+
 int64_t jc_tree_keySet(int64_t o) { return jc_map_keySet(o); }
 int64_t jc_tree_entrySet(int64_t o) { return jc_map_entrySet(o); }
 int64_t jc_tree_values(int64_t o) { return jc_map_values(o); }
@@ -10303,6 +10365,38 @@ int64_t jc_treeset_last(int64_t o) {
     return r;
   }
   int64_t r = jc_tree_lastKey(treeset_map(o));
+  if (locked) wrapper_exit(o);
+  return r;
+}
+
+int64_t jc_doc_treeset_lower(int64_t o, int64_t v) {
+  int64_t target; int32_t locked = wrapper_enter(o, 0, &target);
+  if (target != o) {
+    int64_t r = jc_doc_treeset_lower(target, v);
+    if (locked) wrapper_exit(o);
+    return r;
+  }
+  int64_t m = treeset_map(o);
+  jc_treemap *t = (jc_treemap *)(intptr_t)m;
+  int32_t at = tree_search(t, v);
+  int32_t idx = at >= 0 ? at - 1 : -at - 2;
+  int64_t r = idx >= 0 && idx < t->size ? t->keys[idx] : 0;
+  if (locked) wrapper_exit(o);
+  return r;
+}
+
+int64_t jc_doc_treeset_higher(int64_t o, int64_t v) {
+  int64_t target; int32_t locked = wrapper_enter(o, 0, &target);
+  if (target != o) {
+    int64_t r = jc_doc_treeset_higher(target, v);
+    if (locked) wrapper_exit(o);
+    return r;
+  }
+  int64_t m = treeset_map(o);
+  jc_treemap *t = (jc_treemap *)(intptr_t)m;
+  int32_t at = tree_search(t, v);
+  int32_t idx = at >= 0 ? at + 1 : -at - 1;
+  int64_t r = idx >= 0 && idx < t->size ? t->keys[idx] : 0;
   if (locked) wrapper_exit(o);
   return r;
 }
@@ -15147,13 +15241,18 @@ int64_t jc_bitset_valueOf_byte(int64_t arr) {
 
 int64_t jc_bitset_clone(int64_t o) {
   jc_bitset *src = bitset_of(o);
-  int64_t obj = (int64_t)(intptr_t)jc_alloc(jc_class_for_name("java/util/BitSet"));
-  jc_bitset_init(obj, 0);
+  jc_class *k = jc_class_of(o);
+  if (k == NULL) k = jc_class_for_name("java/util/BitSet");
+  int64_t obj = (int64_t)(intptr_t)jc_alloc(k);
+  if (k->size > 0) memcpy((void *)(intptr_t)obj, (void *)(intptr_t)o, (size_t)k->size);
   jc_bitset *dst = bitset_of(obj);
-  bitset_ensure(dst, src->cap);
   dst->cap = src->cap;
   dst->nwords = src->nwords;
-  if (src->cap > 0 && src->bits != NULL) memcpy(dst->bits, src->bits, sizeof(uint64_t) * (size_t)src->cap);
+  dst->bits = NULL;
+  if (src->cap > 0 && src->bits != NULL) {
+    dst->bits = (uint64_t *)GC_MALLOC_ATOMIC(sizeof(uint64_t) * (size_t)src->cap);
+    memcpy(dst->bits, src->bits, sizeof(uint64_t) * (size_t)src->cap);
+  }
   return obj;
 }
 

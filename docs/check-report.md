@@ -435,3 +435,29 @@ Reproduce the fresh run with JDK 21 (matching CI):
 JAVA_HOME=/path/to/jdk-21 PATH=$JAVA_HOME/bin:$PATH \
   JC_CHECK_TIMEOUT=600 scripts/check-popular-jars.sh
 ```
+
+## H2 2.2.224 native compatibility follow-up (card #242)
+
+After fixing the nil-interface crash in `allIfaceMethods` and adding H2's
+missing JDK surface (java.time offsets/zone rules/week fields/formatter
+builder, NIO file/channel hooks, collection helpers, AWT geometry stubs,
+inherited FilterInputStream/AWT fields, and optional Lucene/Servlet/OSGi
+fallback stubs used only by non-tolerant builds), the H2 probe builds
+natively and runs against the same SQL as HotSpot.
+
+Updated `jc check` result for `H2Probe` (same classpath as
+`scripts/check-popular-jars.sh`, release 8):
+
+| Artifact | Exit | Supported | Buildable | App / JDK classes | Missing methods | Missing fields | Missing classes | Issues |
+| --- | ---: | --- | --- | --- | ---: | ---: | ---: | ---: |
+| H2 2.2.224 | 1 | no | no | 1871 / 1783 | 0 | 5 | 40 | 1 |
+
+The remaining check gaps are optional Lucene/Servlet/OSGi classes and fields
+(notably `org/apache/lucene/search/TopDocs.totalHits`) referenced by H2's
+full-text and web-console integrations; `jc check` continues to report them.
+
+Native follow-up:
+
+| Probe | Build | Run | Evidence |
+| --- | --- | --- | --- |
+| `H2Probe` / `examples/h2/H2SqlApp.java` | PASS | PASS | Native stdout `true:jc` matches HotSpot; e2e coverage in `TestJDBCSQLH2Jar` |

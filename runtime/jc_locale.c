@@ -2986,6 +2986,14 @@ int64_t jc_ckey_toByteArray(int64_t o) {
 }
 
 int64_t jc_ckey_getSourceString(int64_t o) { return ckey_of(o)->source; }
+void jc_locale_set_ckey_source(int64_t o, int64_t source) {
+  if (o == 0) jc_throw_null();
+  jc_ckey *c = (jc_ckey *)GC_MALLOC(sizeof(jc_ckey));
+  memset(c, 0, sizeof *c);
+  c->source = source;
+  c->strength = 2;
+  *(jc_ckey **)((char *)(intptr_t)o + 8) = c;
+}
 
 /* ------------------------------------------------------- BreakIterator */
 
