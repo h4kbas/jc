@@ -87,7 +87,7 @@ func init() {
 				{"writeFloat", "(F)V"}, {"writeDouble", "(D)V"}, {"writeBytes", "(Ljava/lang/String;)V"},
 				{"writeChars", "(Ljava/lang/String;)V"}, {"writeUTF", "(Ljava/lang/String;)V"}}},
 		"java/util/AbstractCollection":  {Name: "java/util/AbstractCollection", Super: "java/lang/Object", Size: 8},
-		"java/util/AbstractList":        {Name: "java/util/AbstractList", Super: "java/util/AbstractCollection", Size: 8},
+		"java/util/AbstractList":        {Name: "java/util/AbstractList", Super: "java/util/AbstractCollection", Size: 16, Fields: map[string]int{"modCountI": 8}},
 		"java/util/AbstractSet":         {Name: "java/util/AbstractSet", Super: "java/util/AbstractCollection", Size: 8},
 		"java/util/EmptyStackException": {Name: "java/util/EmptyStackException", Super: "java/lang/RuntimeException", Size: 24},
 		"java/util/Stack":               {Name: "java/util/Stack", Super: "java/lang/Object", Size: 24},

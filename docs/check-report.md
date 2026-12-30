@@ -404,14 +404,31 @@ HotSpot output. Passing apps were promoted into the example/test suite.
 | `NettyProbe` | FAIL | - | Panic: nil `ClassInfo` passed to `allIfaceMethods` (`internal/compile/world.go:1833`); real Netty core echo app still passes `TestNettyJarEcho` |
 | `Log4jApiProbe` | FAIL | - | Missing `LambdaMetafactory.metafactory` at `ServiceLoaderUtil.callServiceLoader` |
 | `Log4jProbe` | FAIL | - | Verifier mismatch: `Log4jStackTraceElementDeserializer` passed where `JsonDeserializer` expected |
-| `JUnitApiProbe` | FAIL | - | Missing field `kotlin/collections/ArrayDeque.modCount:I` |
-| `JUnitProbe` | FAIL | - | Missing field `StreamInterceptor$RewindableByteArrayOutputStream.count:I` |
+| `JUnitApiProbe` | FAIL | - | Missing field `kotlin/collections/ArrayDeque.modCount:I` (builtin superclass field now declared; re-run pending) |
+| `JUnitProbe` | FAIL | - | Missing field `StreamInterceptor$RewindableByteArrayOutputStream.count:I` (builtin superclass field now declared; re-run pending) |
 | `OkHttpProbe` | FAIL | - | Missing class `android/security/NetworkSecurityPolicy` |
 | `H2Probe` | FAIL | - | Panic: nil `ClassInfo` in `allIfaceMethods` (`internal/compile/world.go:1833`) |
-| `KotlinProbe` | FAIL | - | Missing field `kotlin/collections/builders/ListBuilder.modCount:I` |
+| `KotlinProbe` | FAIL | - | Missing field `kotlin/collections/builders/ListBuilder.modCount:I` (builtin superclass field now declared; re-run pending) |
 | `LuceneProbe` | FAIL | - | No virtual slot for `java/util/concurrent/atomic/AtomicInteger.getOpaque()I` |
 | `GroovyProbe` | FAIL | - | Panic: nil `ClassInfo` in `allIfaceMethods` (`internal/compile/world.go:1833`) |
 | Netty echo / Tomcat servlet jar apps | PASS | PASS | Existing `TestNettyJarEcho` and `TestTomcatServletJar` pass under `make tier4` |
+
+### Builtin inherited-field follow-up
+
+The missing `modCount` and `count` build errors in `JUnitApiProbe`,
+`JUnitProbe` and `KotlinProbe` came from inherited fields on builtin JDK
+superclasses rather than missing third-party metadata. Builtin layouts now
+declare `java/util/AbstractList.modCount:I` at offset 8 (class size 16) and
+`java/io/ByteArrayOutputStream.count:I` at offset 16 (class size 24); the
+`ByteArrayOutputStream` runtime uses that Java `count` slot as its backing
+length so compiled subclasses observe and update it consistently. Auditing the
+other builtin abstract collection bases (`AbstractCollection`, `AbstractSet`,
+`AbstractQueue`, `AbstractSequentialList`) found no other protected instance
+fields; `AbstractMap`'s `keySet`/`values` caches are package-private and
+handled by runtime methods. Unit and differential e2e coverage was added in
+`internal/compile/inherited_fields_test.go` and
+`internal/e2e/inherited_builtin_fields_test.go`. Re-run the three probes to
+confirm they advance past these errors.
 
 Top follow-ups from this wave:
 
@@ -426,7 +443,7 @@ Top follow-ups from this wave:
    Elasticsearch currently exceed 5-10 minutes) or provide a reduced-graph
    mode for CI reports.
 4. Implement `LambdaMetafactory.metafactory` materialization for Java 8
-   lambdas used by Log4j, plus the missing field/metadata surfaces needed by
+   lambdas used by Log4j, plus the remaining metadata surfaces needed by
    JUnit, Kotlin and Lucene.
 
 Reproduce the fresh run with JDK 21 (matching CI):
