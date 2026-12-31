@@ -1457,7 +1457,9 @@ static int builtin_implements(jc_class *k, jc_class *iface) {
   if (strcmp(c, "java/lang/String$CaseInsensitiveComparator") == 0) {
     return strcmp(i, "java/util/Comparator") == 0;
   }
-  if (strcmp(c, "java/lang/StringBuilder") == 0 || strcmp(c, "java/lang/StringBuffer") == 0) return seq || cmpable;
+  if (strcmp(c, "java/lang/StringBuilder") == 0 || strcmp(c, "java/lang/StringBuffer") == 0) {
+    return seq || cmpable || strcmp(i, "java/lang/Appendable") == 0;
+  }
   if (strcmp(c, "java/lang/Integer") == 0 || strcmp(c, "java/lang/Long") == 0 ||
       strcmp(c, "java/lang/Short") == 0 || strcmp(c, "java/lang/Byte") == 0 ||
       strcmp(c, "java/lang/Character") == 0 || strcmp(c, "java/lang/Boolean") == 0 ||
@@ -1979,6 +1981,18 @@ static int64_t w_set_remove(int64_t s, int64_t v) { return jc_set_remove(s, v); 
 static int64_t w_set_contains(int64_t s, int64_t v) { return jc_set_contains(s, v); }
 static int64_t w_map_entrySet(int64_t m) { return jc_map_entrySet(m); }
 static int64_t w_sb_compareTo(int64_t a, int64_t b) { return jc_sb_compareTo(a, b); }
+static int64_t w_sb_append_seq_ret(int64_t sb, int64_t seq) { jc_sb_append_seq(sb, seq); return sb; }
+static int64_t w_sb_append_seq_range_ret(int64_t sb, int64_t seq, int64_t start, int64_t end) {
+  jc_sb_append_seq_range(sb, seq, (int32_t)start, (int32_t)end);
+  return sb;
+}
+static int64_t w_sb_append_char_ret(int64_t sb, int64_t c) { jc_sb_append_char(sb, (int32_t)c); return sb; }
+static int64_t w_cs_str_length(int64_t s) { return jc_str_length(s); }
+static int64_t w_cs_str_charAt(int64_t s, int64_t i) { return jc_str_charAt(s, (int32_t)i); }
+static int64_t w_cs_str_subSequence(int64_t s, int64_t b, int64_t e) { return jc_str_substring(s, (int32_t)b, (int32_t)e); }
+static int64_t w_cs_sb_length(int64_t s) { return jc_sb_length(s); }
+static int64_t w_cs_sb_charAt(int64_t s, int64_t i) { return jc_sb_char_at(s, (int32_t)i); }
+static int64_t w_cs_sb_subSequence(int64_t s, int64_t b, int64_t e) { return jc_sb_substring(s, (int32_t)b, (int32_t)e); }
 static int64_t w_datain_readBoolean(int64_t o) { return jc_dis_readBoolean(o); }
 static int64_t w_datain_readByte(int64_t o) { return jc_dis_readByte(o); }
 static int64_t w_datain_readUnsignedByte(int64_t o) { return jc_dis_readUnsignedByte(o); }
@@ -2391,6 +2405,38 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
   }
   if (strcmp(in, "java/lang/Iterable") == 0 && strcmp(name, "iterator") == 0)
     return (void *)w_iterable_iterator;
+  if (strcmp(in, "java/lang/Appendable") == 0 &&
+      (strcmp(k->name, "java/lang/StringBuilder") == 0 ||
+       strcmp(k->name, "java/lang/StringBuffer") == 0) &&
+      strcmp(name, "append") == 0) {
+    if (strcmp(desc, "(Ljava/lang/CharSequence;)Ljava/lang/Appendable;") == 0)
+      return (void *)w_sb_append_seq_ret;
+    if (strcmp(desc, "(Ljava/lang/CharSequence;II)Ljava/lang/Appendable;") == 0)
+      return (void *)w_sb_append_seq_range_ret;
+    if (strcmp(desc, "(C)Ljava/lang/Appendable;") == 0)
+      return (void *)w_sb_append_char_ret;
+  }
+  if (strcmp(in, "java/lang/CharSequence") == 0) {
+    int isStr = strcmp(k->name, "java/lang/String") == 0;
+    int isSb = strcmp(k->name, "java/lang/StringBuilder") == 0 ||
+               strcmp(k->name, "java/lang/StringBuffer") == 0;
+    if (isStr) {
+      if (strcmp(name, "length") == 0 && strcmp(desc, "()I") == 0) return (void *)w_cs_str_length;
+      if (strcmp(name, "charAt") == 0 && strcmp(desc, "(I)C") == 0) return (void *)w_cs_str_charAt;
+      if (strcmp(name, "subSequence") == 0 && strcmp(desc, "(II)Ljava/lang/CharSequence;") == 0)
+        return (void *)w_cs_str_subSequence;
+      if (strcmp(name, "toString") == 0 && strcmp(desc, "()Ljava/lang/String;") == 0)
+        return (void *)jc_str_toString;
+    }
+    if (isSb) {
+      if (strcmp(name, "length") == 0 && strcmp(desc, "()I") == 0) return (void *)w_cs_sb_length;
+      if (strcmp(name, "charAt") == 0 && strcmp(desc, "(I)C") == 0) return (void *)w_cs_sb_charAt;
+      if (strcmp(name, "subSequence") == 0 && strcmp(desc, "(II)Ljava/lang/CharSequence;") == 0)
+        return (void *)w_cs_sb_subSequence;
+      if (strcmp(name, "toString") == 0 && strcmp(desc, "()Ljava/lang/String;") == 0)
+        return (void *)jc_sb_to_string;
+    }
+  }
   int isMap = strcmp(in, "java/util/Map") == 0;
   int isList = strcmp(in, "java/util/List") == 0 || strcmp(in, "java/util/Collection") == 0;
   int isSet = strcmp(in, "java/util/Set") == 0;
@@ -4545,6 +4591,12 @@ void jc_hashset_init_cap(int64_t o, int32_t cap) {
   jc_hashset_init(o);
 }
 
+void jc_hashset_init_cap_f(int64_t o, int32_t cap, int64_t loadFactor) {
+  (void)cap;
+  (void)loadFactor;
+  jc_hashset_init(o);
+}
+
 void jc_hashset_init_coll(int64_t o, int64_t coll) {
   jc_hashset_init(o);
   jc_list *l = (jc_list *)(intptr_t)coll_to_list(coll);
@@ -4653,6 +4705,15 @@ static int64_t make_entry(int64_t map, int32_t idx);
 static int32_t jc_spliter_iter_has_next(jc_iter *it);
 static int64_t jc_spliter_iter_next_boxed(jc_iter *it);
 
+static void *compiled_iter_method(int64_t o, const char *name, const char *desc) {
+  if (o == 0) return NULL;
+  jc_class *k = jc_class_of(o);
+  if (k == NULL || k->name == NULL) return NULL;
+  if (strcmp(k->name, "java/util/Iterator") == 0 ||
+      strcmp(k->name, "jc/SpliteratorIterator") == 0) return NULL;
+  return jc_reflect_method_fn(k, name, desc);
+}
+
 int32_t jc_iter_hasNext(int64_t o) {
 #ifdef JC_DEBUG
   if (o != 0) {
@@ -4661,6 +4722,15 @@ int32_t jc_iter_hasNext(int64_t o) {
       return jc_jdi_eventiter_hasNext(o);
   }
 #endif
+  void *fn = compiled_iter_method(o, "hasNext", "()Z");
+  if (fn != NULL) {
+    int64_t args[1] = {o}, res = 0, exc = 0;
+    if (jc_java_call_caught(fn, 1, args, 1, &res, &exc) != 0) {
+      if (exc != 0) jc_throw(exc);
+      return 0;
+    }
+    return res != 0;
+  }
   jc_iter *it = iter_of(o);
   if (it->kind == 4) return jc_spliter_iter_has_next(it);
   if (it->kind == 0) return it->idx < jc_coll_size(it->owner);
@@ -4676,6 +4746,15 @@ int64_t jc_iter_next(int64_t o) {
       return jc_jdi_eventiter_next(o);
   }
 #endif
+  void *fn = compiled_iter_method(o, "next", "()Ljava/lang/Object;");
+  if (fn != NULL) {
+    int64_t args[1] = {o}, res = 0, exc = 0;
+    if (jc_java_call_caught(fn, 1, args, 1, &res, &exc) != 0) {
+      if (exc != 0) jc_throw(exc);
+      return 0;
+    }
+    return res;
+  }
   jc_iter *it = iter_of(o);
   if (it->kind == 4) return jc_spliter_iter_next_boxed(it);
   if (it->kind == 0) {
@@ -4718,6 +4797,12 @@ int64_t jc_iter_next(int64_t o) {
 }
 
 void jc_iter_remove(int64_t o) {
+  void *fn = compiled_iter_method(o, "remove", "()V");
+  if (fn != NULL) {
+    int64_t args[1] = {o}, res = 0, exc = 0;
+    if (jc_java_call_caught(fn, 1, args, 0, &res, &exc) != 0 && exc != 0) jc_throw(exc);
+    return;
+  }
   jc_iter *it = iter_of(o);
   if (it->kind == 4) {
     jc_throw_class(jc_class_for_name("java/lang/UnsupportedOperationException"), "remove");

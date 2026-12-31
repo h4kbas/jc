@@ -635,6 +635,7 @@ func declareRuntime(m *llvm.Module, target string) {
 		{"jc_collections_newSetFromMap", "i64", []string{"i64"}},
 		{"jc_hashset_init", "void", []string{"i64"}},
 		{"jc_hashset_init_cap", "void", []string{"i64", "i32"}},
+		{"jc_hashset_init_cap_f", "void", []string{"i64", "i32", "i64"}},
 		{"jc_hashset_init_coll", "void", []string{"i64", "i64"}},
 		{"jc_set_addAll", "i32", []string{"i64", "i64"}},
 		{"jc_set_containsAll", "i32", []string{"i64", "i64"}},
