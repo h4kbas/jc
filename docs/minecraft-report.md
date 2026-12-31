@@ -29,29 +29,34 @@ scripts/check-minecraft.sh
 
 - Minecraft server: `1.21.11` (`server.jar` 56 MB bundler, inner server jar
   19 MB, 7,163 classes, 39 libraries)
-- Base commit: `05c4bad` plus the check/compile optimization in this tree
+- Base commit: `05c4bad` (master, including #244) plus the check/compile
+  optimization in this tree
 - Host: Linux x86_64, Go 1.22.12, Temurin JDK 21.0.13.1
-- Command: `MC_CHECK_TIMEOUT=180 scripts/check-minecraft.sh`
-- Wall time: `67.9s` (`67.180s` reported phases), peak RSS `5,333 MB`
+- Command: `MC_CHECK_TIMEOUT=300 scripts/check-minecraft.sh`
+- Wall time: `31.9s` (`31.258s` reported phases), peak RSS `5,143 MB`
+- Report: `556` compile issues, `1,063` unsupported dependency entries
+  (`15,857` application / `1,777` JDK dependency classes)
 - Exit: `1` (`supported: false`, `buildable: false`)
 
 Phase timings from the JSON report:
 
 | Phase | ms |
 | --- | ---: |
-| class load | 3,086 |
-| layout | 13 |
-| build vtables | 2,844 |
-| collect indy | 330 |
-| mark monomorphic | 35 |
-| reachability | 16,620 |
-| scan | 777 |
-| compile/check | 43,475 |
-| total | 67,180 |
+| class load | 2,709 |
+| layout | 16 |
+| build vtables | 2,670 |
+| collect indy | 333 |
+| mark monomorphic | 37 |
+| reachability | 14,505 |
+| scan | 356 |
+| compile/check | 10,632 |
+| total | 31,258 |
 
-On the same host the pre-optimization build took `146.0s` at `8,925 MB` peak
-RSS (`compile/check` `124,030 ms`). Reports have identical issues (`3,844`),
-unsupported dependencies (`4,778`) and gap counts.
+On the same host the unoptimized base tree (`05c4bad`) timed out during
+`compile/check` after `279.7s` of the 300 s budget at `8,314 MB` peak RSS. The
+earlier pre-#244 A/B run on the 3,844-issue report kept report semantics
+identical (issues, unsupported dependencies and gap counts); the current head
+reports the 556 issues / 1,063 unsupported entries recorded in the gap summary.
 
 ## Gap summary
 
@@ -141,9 +146,11 @@ The follow-up compile-phase optimization:
   compile instead of scanning every loaded class for every lowered method.
   This was ~40% of CPU samples on the Minecraft graph.
 
-Result: `compile/check` dropped from 124.0 s to 43.5 s, total wall time from
-146.0 s to 67.9 s, and peak RSS from 8.9 GB to 5.3 GB, with identical report
-semantics. CI now has a cached, timeout-bounded Minecraft check smoke job.
+Result on base `05c4bad`: `compile/check` is `10.6 s`, total wall time is
+`31.9 s`, and peak RSS is `5,143 MB`, versus the unoptimized base tree timing
+out at 300 s / `8,314 MB`. Report semantics stay unchanged (the earlier
+pre-#244 A/B run had identical issues, unsupported dependencies and gap
+counts). CI now has a cached, timeout-bounded Minecraft check smoke job.
 
 ## Port slices
 
