@@ -6449,6 +6449,8 @@ int64_t jc_callsite_type(int64_t site);
 int64_t jc_callsite_get_target(int64_t site);
 int64_t jc_callsite_set_target(int64_t site, int64_t target);
 int64_t jc_callsite_dynamic_invoker(int64_t site);
+int64_t jc_lambda_metafactory(int64_t lookup, int64_t invoked_name, int64_t invoked_type,
+                              int64_t sam_type, int64_t impl, int64_t instantiated_type);
 void jc_callsite_sync_all(int64_t sites);
 int64_t jc_invoke_object_toString(int64_t o);
 

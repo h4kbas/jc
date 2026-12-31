@@ -267,6 +267,7 @@ extern void jc_buffered_out_init(int64_t, int64_t);
 extern int32_t jc_byte_parseByte(int64_t);
 extern int32_t jc_byte_parseByte_radix(int64_t, int32_t);
 extern int64_t jc_callsite_dynamic_invoker(int64_t);
+extern int64_t jc_lambda_metafactory(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
 extern int64_t jc_callsite_get_target(int64_t);
 extern int64_t jc_callsite_init_const(int64_t, int64_t);
 extern int64_t jc_callsite_init_const_type(int64_t, int64_t, int64_t);
@@ -13824,6 +13825,10 @@ static int64_t w2783(JcDynBuiltinCall *c) {
   (void)c;
   return (int64_t)(((int64_t (*)(int64_t))jc_collections_reverse_order_cmp)((int64_t)(c->args[0])));
 }
+static int64_t w2784(JcDynBuiltinCall *c) {
+  (void)c;
+  return (int64_t)(((int64_t (*)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t))jc_lambda_metafactory)((int64_t)(c->args[0]), (int64_t)(c->args[1]), (int64_t)(c->args[2]), (int64_t)(c->args[3]), (int64_t)(c->args[4]), (int64_t)(c->args[5])));
+}
 
 typedef struct JcDynBuiltinEntry {
   const char *owner, *name, *desc;
@@ -15232,6 +15237,7 @@ static const JcDynBuiltinEntry jc_dyn_builtins[] = {
   {"java/lang/invoke/CallSite", "type", "()Ljava/lang/invoke/MethodType;", w1389, w1389},
   {"java/lang/invoke/ConstantCallSite", "<init>", "(Ljava/lang/invoke/MethodHandle;)V", w1390, w1390},
   {"java/lang/invoke/ConstantCallSite", "<init>", "(Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodHandle;)V", w1391, w1391},
+  {"java/lang/invoke/LambdaMetafactory", "metafactory", "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;", w2784, w2784},
   {"java/lang/invoke/MethodHandle", "asCollector", "(ILjava/lang/Class;I)Ljava/lang/invoke/MethodHandle;", w1392, w1392},
   {"java/lang/invoke/MethodHandle", "asCollector", "(Ljava/lang/Class;I)Ljava/lang/invoke/MethodHandle;", w1393, w1393},
   {"java/lang/invoke/MethodHandle", "asFixedArity", "()Ljava/lang/invoke/MethodHandle;", w1394, w1394},
