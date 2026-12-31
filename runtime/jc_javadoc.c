@@ -1287,6 +1287,7 @@ int64_t jc_doc_elem_interfaces(int64_t o) {
 }
 int64_t jc_doc_elem_emptyList(int64_t o) { (void)o; return new_list(); }
 int32_t jc_doc_elem_zero(int64_t o) { (void)o; return 0; }
+int32_t jc_doc_elem_zero2(int64_t o, int64_t a) { (void)o; (void)a; return 0; }
 int64_t jc_doc_elem_returnType(int64_t o) {
   doc_elem *e = doc_elem_of(o);
   if (!e) return doc_type_obj("void");
