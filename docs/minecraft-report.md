@@ -164,8 +164,26 @@ Implemented and covered in the check surface:
 
 Verification on this host: targeted `jc check` probes for the new helpers and
 for fastutil `Function.andThen`/`compose` plus `FloatIterator`/`ShortIterator`
-assignability pass; differential e2e probe added in
-`internal/e2e/java21_helpers_test.go`. A full reduced Minecraft rerun was
-attempted with `MC_CHECK_TIMEOUT=180 scripts/check-minecraft.sh`, but this
-host timed out during reachability (180 s, ~11x slower than the baseline
-run), so the historical baseline counts above are not yet re-measured here.
+assignability pass; differential e2e probe in
+`internal/e2e/java21_helpers_test.go` covers the helpers, `StackWalker`
+frames/caller/lock views, and matches HotSpot.
+
+Full reduced Minecraft rerun with `MC_CHECK_TIMEOUT=1800
+scripts/check-minecraft.sh` (exit 1, total 138.1 s, compile 117.0 s):
+
+| Metric | Baseline | After #243 | Delta |
+| --- | ---: | ---: | ---: |
+| Application dependency classes | 15,857 | 15,857 | 0 |
+| JDK dependency classes | 1,777 | 1,778 | +1 |
+| Unique missing methods | 368 | 324 | -44 |
+| Unique missing fields | 1,146 | 1,145 | -1 |
+| Unique missing classes | 147 | 140 | -7 |
+| Unique compile blockers | 202 | 130 | -72 |
+| Compile issues | 3,844 | 3,513 | -331 |
+| Unsupported dependency entries | 4,778 | 4,327 | -451 |
+
+The reported missing surface no longer contains the fastutil `Function`
+default-method or primitive iterator assignability gaps, nor the `StackWalker`,
+`StampedLock`, `HexFormat`, `Sequenced*`, `Objects.requireNonNull*`,
+`Optional.stream`, `Comparator.comparingDouble`, `Duration.toNanos`,
+`ZonedDateTime.now` or `AtomicReference` helper gaps from this card.

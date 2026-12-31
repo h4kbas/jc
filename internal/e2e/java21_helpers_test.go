@@ -32,6 +32,38 @@ import java.util.function.*;
 import java.time.*;
 
 public class Java21Probe {
+    static class WalkHelper {
+        final StackWalker sw = StackWalker.getInstance(
+                Set.of(StackWalker.Option.RETAIN_CLASS_REFERENCE), 5);
+        Class<?> caller() { return sw.getCallerClass(); }
+        String firstFrames() {
+            return sw.walk(s -> {
+                StringBuilder sb = new StringBuilder();
+                s.limit(3).forEach(f -> {
+                    if (sb.length() > 0) sb.append('|');
+                    sb.append(f.getClassName()).append('.').append(f.getMethodName());
+                });
+                return sb.toString();
+            });
+        }
+        String firstSte() {
+            return sw.walk(s -> {
+                StackTraceElement e = s.findFirst().get().toStackTraceElement();
+                return e.getClassName() + "." + e.getMethodName() + ":" + e.getFileName();
+            });
+        }
+        int count() { return sw.walk(s -> Math.toIntExact(s.count())); }
+        String declaring() {
+            return sw.walk(s -> s.findFirst().get().getDeclaringClass().getName());
+        }
+        String forEachFirst() {
+            StringBuilder sb = new StringBuilder();
+            sw.forEach(f -> {
+                if (sb.length() == 0) sb.append(f.getClassName()).append('.').append(f.getMethodName());
+            });
+            return sb.toString();
+        }
+    }
     static String cmp(double a, double b) {
         Comparator<String> c = Comparator.comparingDouble((String s) -> s.length() + a)
                 .thenComparingDouble((String s) -> s.charAt(0) + b);
@@ -97,9 +129,17 @@ public class Java21Probe {
         ss.add("x"); ss.add("y");
         System.out.println(ss.getFirst() + ":" + ss.getLast());
 
-        StackWalker sw = StackWalker.getInstance(
-                Set.of(StackWalker.Option.RETAIN_CLASS_REFERENCE), 5);
-        System.out.println(sw != null);
+        WalkHelper wh = new WalkHelper();
+        System.out.println(wh.caller().getName() + ":" + wh.firstFrames() + ":" + wh.count());
+        System.out.println(wh.firstSte());
+        System.out.println(wh.declaring() + ":" + wh.forEachFirst());
+        StackWalker plain = StackWalker.getInstance();
+        try {
+            plain.getCallerClass();
+            System.out.println("unexpected");
+        } catch (UnsupportedOperationException e) {
+            System.out.println("no-retain");
+        }
 
         StampedLock lock = new StampedLock();
         long ws = lock.writeLock();
@@ -110,6 +150,29 @@ public class Java21Probe {
         long rs = lock.readLock();
         System.out.println(lock.isReadLocked() + ":" + lock.getReadLockCount());
         lock.unlockRead(rs);
+        Lock readView = lock.asReadLock();
+        Lock writeView = lock.asWriteLock();
+        ReadWriteLock rwView = lock.asReadWriteLock();
+        System.out.println((readView != null) + ":" + (writeView != null) + ":" + (rwView != null)
+                + ":" + (readView == lock.asReadLock()));
+        readView.lock();
+        System.out.println(lock.isReadLocked() + ":" + lock.getReadLockCount());
+        readView.unlock();
+        writeView.lock();
+        System.out.println(lock.isWriteLocked() + ":" + lock.isReadLocked());
+        writeView.unlock();
+        System.out.println(lock.isReadLocked() + ":" + lock.isWriteLocked());
+        rwView.readLock().lock();
+        System.out.println(lock.isReadLocked() + ":" + lock.getReadLockCount());
+        rwView.readLock().unlock();
+        rwView.writeLock().lock();
+        System.out.println(lock.isWriteLocked());
+        rwView.writeLock().unlock();
+        StampedLock lock2 = new StampedLock();
+        Lock readView2 = lock2.asReadLock();
+        System.out.println(readView2.tryLock() + ":" + lock2.isReadLocked());
+        readView2.unlock();
+        System.out.println(lock2.isReadLocked());
 
         it.unimi.dsi.fastutil.Function<String,String> ff =
                 new it.unimi.dsi.fastutil.Function<String,String>() {

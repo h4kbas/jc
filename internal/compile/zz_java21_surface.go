@@ -265,7 +265,7 @@ func init() {
 			{"hashCode", "()I"}, {"toString", "()Ljava/lang/String;"}}})
 	addDef("java/util/zip/Checksum", builtinDef{Name: "java/util/zip/Checksum", Super: "java/lang/Object", IsIface: true, Size: 8,
 		Methods: [][2]string{{"reset", "()V"}, {"update", "(I)V"}, {"update", "([BII)V"}, {"update", "([B)V"}, {"getValue", "()J"}}})
-	addDef("java/util/concurrent/locks/StampedLock", builtinDef{Name: "java/util/concurrent/locks/StampedLock", Super: "java/lang/Object", Size: 16,
+	addDef("java/util/concurrent/locks/StampedLock", builtinDef{Name: "java/util/concurrent/locks/StampedLock", Super: "java/lang/Object", Size: 40,
 		Methods: [][2]string{
 			{"<init>", "()V"}, {"readLock", "()J"}, {"writeLock", "()J"}, {"tryReadLock", "()J"},
 			{"tryWriteLock", "()J"}, {"tryReadLock", "(JLjava/util/concurrent/TimeUnit;)J"},
@@ -280,6 +280,12 @@ func init() {
 			{"readLockInterruptibly", "()J"}, {"writeLockInterruptibly", "()J"},
 			{"asReadLock", "()Ljava/util/concurrent/locks/Lock;"}, {"asWriteLock", "()Ljava/util/concurrent/locks/Lock;"},
 			{"asReadWriteLock", "()Ljava/util/concurrent/locks/ReadWriteLock;"}}})
+	addDef("jc/StampedLockReadLock", builtinDef{Name: "jc/StampedLockReadLock", Super: "java/lang/Object", Size: 24})
+	addDef("jc/StampedLockWriteLock", builtinDef{Name: "jc/StampedLockWriteLock", Super: "java/lang/Object", Size: 24})
+	addDef("jc/StampedLockReadWriteLock", builtinDef{Name: "jc/StampedLockReadWriteLock", Super: "java/lang/Object", Size: 16})
+	addIface("jc/StampedLockReadLock", "java/util/concurrent/locks/Lock")
+	addIface("jc/StampedLockWriteLock", "java/util/concurrent/locks/Lock")
+	addIface("jc/StampedLockReadWriteLock", "java/util/concurrent/locks/ReadWriteLock")
 	addDef("java/lang/StackWalker$Option", builtinDef{Name: "java/lang/StackWalker$Option", Super: "java/lang/Enum", Size: 24})
 	addDef("java/lang/StackWalker$StackFrame", builtinDef{Name: "java/lang/StackWalker$StackFrame", Super: "java/lang/Object", IsIface: true, Size: 8,
 		Methods: [][2]string{
@@ -287,6 +293,9 @@ func init() {
 			{"getFileName", "()Ljava/lang/String;"}, {"getLineNumber", "()I"},
 			{"getByteCodeIndex", "()I"}, {"getClassName", "()Ljava/lang/String;"},
 			{"isNativeMethod", "()Z"}, {"toStackTraceElement", "()Ljava/lang/StackTraceElement;"}}})
+	addDef("java/lang/IllegalCallerException", builtinDef{Name: "java/lang/IllegalCallerException", Super: "java/lang/RuntimeException", Size: 24})
+	addDef("jc/StackFrameImpl", builtinDef{Name: "jc/StackFrameImpl", Super: "java/lang/Object", Size: 56})
+	addIface("jc/StackFrameImpl", "java/lang/StackWalker$StackFrame")
 	appendMethods("java/lang/StackWalker",
 		[2]string{"getInstance", "()Ljava/lang/StackWalker;"},
 		[2]string{"getInstance", "(Ljava/lang/StackWalker$Option;)Ljava/lang/StackWalker;"},
@@ -495,10 +504,13 @@ func init() {
 	add("java/lang/StackWalker", "getInstance", "(Ljava/util/Set;I)Ljava/lang/StackWalker;",
 		&Intrinsic{Sym: "jc_stackwalker_getInstance_opts", Ret: "i64", Params: []string{"i64", "i32"}, Requires: []string{"java/lang/StackWalker", "java/util/Set"}})
 	add("java/lang/StackWalker", "forEach", "(Ljava/util/function/Consumer;)V",
-		&Intrinsic{Sym: "jc_stackwalker_foreach", Ret: "void", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/lang/StackWalker", "java/util/function/Consumer"}})
+		&Intrinsic{Sym: "jc_stackwalker_foreach", Ret: "void", Params: []string{"i64", "i64"}, Instance: true,
+			Requires: []string{"java/lang/StackWalker", "java/util/function/Consumer", "jc/StackFrameImpl", "[Ljava/lang/Object;", "java/lang/StackTraceElement"}})
 	add("java/lang/StackWalker", "getCallerClass", "()Ljava/lang/Class;",
-		&Intrinsic{Sym: "jc_null_obj", Ret: "i64", Params: []string{"i64"}, Instance: true, Requires: []string{"java/lang/StackWalker"}})
+		&Intrinsic{Sym: "jc_stackwalker_getCallerClass", Ret: "i64", Params: []string{"i64"}, Instance: true,
+			Requires: []string{"java/lang/StackWalker", "java/lang/IllegalCallerException"}})
 	decl("jc_stackwalker_option_const", "i64", "i32")
+	decl("jc_stackwalker_getCallerClass", "i64", "i64")
 	decl("jc_stackwalker_foreach", "void", "i64", "i64")
 	decl("jc_stackwalker_getInstance_opts", "i64", "i64", "i32")
 	decl("jc_stackframe_getLineNumber", "i32", "i64")
@@ -519,8 +531,12 @@ func init() {
 		{"isNativeMethod", "()Z", "jc_stackframe_isNativeMethod", "i32"},
 		{"toStackTraceElement", "()Ljava/lang/StackTraceElement;", "jc_stackframe_toStackTraceElement", "i64"},
 	} {
+		req := []string{"java/lang/StackWalker$StackFrame"}
+		if m.name == "toStackTraceElement" {
+			req = append(req, "java/lang/StackTraceElement")
+		}
 		add("java/lang/StackWalker$StackFrame", m.name, m.desc,
-			&Intrinsic{Sym: m.sym, Ret: m.ret, Params: []string{"i64"}, Instance: true})
+			&Intrinsic{Sym: m.sym, Ret: m.ret, Params: []string{"i64"}, Instance: true, Requires: req})
 	}
 
 	// StampedLock.
@@ -563,9 +579,16 @@ func init() {
 		&Intrinsic{Sym: "jc_stampedlock_isLockStamp", Ret: "i32", Params: []string{"i64"}})
 	add("java/util/concurrent/locks/StampedLock", "isOptimisticReadStamp", "(J)Z",
 		&Intrinsic{Sym: "jc_stampedlock_isOptimisticReadStamp", Ret: "i32", Params: []string{"i64"}})
-	sl("asReadLock", "()Ljava/util/concurrent/locks/Lock;", "jc_null_obj", "i64")
-	sl("asWriteLock", "()Ljava/util/concurrent/locks/Lock;", "jc_null_obj", "i64")
-	sl("asReadWriteLock", "()Ljava/util/concurrent/locks/ReadWriteLock;", "jc_null_obj", "i64")
+	add("java/util/concurrent/locks/StampedLock", "asReadLock", "()Ljava/util/concurrent/locks/Lock;",
+		&Intrinsic{Sym: "jc_stampedlock_asReadLock", Ret: "i64", Params: []string{"i64"}, Instance: true,
+			Requires: []string{"java/util/concurrent/locks/Lock", "jc/StampedLockReadLock"}})
+	add("java/util/concurrent/locks/StampedLock", "asWriteLock", "()Ljava/util/concurrent/locks/Lock;",
+		&Intrinsic{Sym: "jc_stampedlock_asWriteLock", Ret: "i64", Params: []string{"i64"}, Instance: true,
+			Requires: []string{"java/util/concurrent/locks/Lock", "jc/StampedLockWriteLock"}})
+	add("java/util/concurrent/locks/StampedLock", "asReadWriteLock", "()Ljava/util/concurrent/locks/ReadWriteLock;",
+		&Intrinsic{Sym: "jc_stampedlock_asReadWriteLock", Ret: "i64", Params: []string{"i64"}, Instance: true,
+			Requires: []string{"java/util/concurrent/locks/ReadWriteLock", "java/util/concurrent/locks/Lock",
+				"jc/StampedLockReadWriteLock", "jc/StampedLockReadLock", "jc/StampedLockWriteLock"}})
 	for _, d := range []struct {
 		name, ret string
 		params    []string
@@ -595,6 +618,9 @@ func init() {
 		{"jc_stampedlock_isLockStamp", "i32", []string{"i64"}},
 		{"jc_stampedlock_isOptimisticReadStamp", "i32", []string{"i64"}},
 		{"jc_stampedlock_toString", "i64", []string{"i64"}},
+		{"jc_stampedlock_asReadLock", "i64", []string{"i64"}},
+		{"jc_stampedlock_asWriteLock", "i64", []string{"i64"}},
+		{"jc_stampedlock_asReadWriteLock", "i64", []string{"i64"}},
 	} {
 		decl(d.name, d.ret, d.params...)
 	}

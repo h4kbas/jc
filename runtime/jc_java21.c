@@ -513,22 +513,173 @@ int64_t jc_stackwalker_option_const(int32_t idx) {
   return cache[idx];
 }
 
+static const char *j21_name_of(int64_t o) {
+  jc_class *k = o != 0 ? jc_class_of(o) : NULL;
+  return (k != NULL && k->name != NULL) ? k->name : "";
+}
+
+static int32_t j21_sw_retain(int64_t opts) {
+  if (opts == 0) return 0;
+  if (strcmp(j21_name_of(opts), "java/lang/StackWalker$Option") == 0)
+    return jc_enum_ordinal(opts) == 0;
+  return jc_set_contains(opts, jc_stackwalker_option_const(0));
+}
+
 int64_t jc_stackwalker_getInstance_opts(int64_t opts, int32_t est) {
-  (void)opts; (void)est;
+  if (opts == 0) jc_throw_null();
+  if (est < 0)
+    jc_throw_class(j21_class("java/lang/IllegalArgumentException"), "estimateDepth < 0");
   int64_t o = j21_alloc("java/lang/StackWalker");
-  *(int64_t *)((char *)(intptr_t)o + 8) = 1;
+  *(int64_t *)((char *)(intptr_t)o + 8) = j21_sw_retain(opts) ? 1 : 0;
   return o;
 }
 
-void jc_stackwalker_foreach(int64_t o, int64_t consumer) { (void)o; (void)consumer; }
-int32_t jc_stackframe_getLineNumber(int64_t o) { (void)o; return -1; }
-int64_t jc_stackframe_getMethodName(int64_t o) { (void)o; return j21_str(""); }
-int64_t jc_stackframe_getFileName(int64_t o) { (void)o; return 0; }
-int32_t jc_stackframe_isNativeMethod(int64_t o) { (void)o; return 0; }
-int32_t jc_stackframe_getByteCodeIndex(int64_t o) { (void)o; return -1; }
-int64_t jc_stackframe_getClassName(int64_t o) { (void)o; return j21_str(""); }
-int64_t jc_stackframe_getDeclaringClass(int64_t o) { (void)o; return 0; }
-int64_t jc_stackframe_toStackTraceElement(int64_t o) { (void)o; return 0; }
+static int64_t j21_dotted_class(const char *cls) {
+  char buf[512];
+  size_t n = 0;
+  if (cls == NULL) cls = "?";
+  for (; cls[n] != 0 && n + 1 < sizeof buf; n++)
+    buf[n] = cls[n] == '/' ? '.' : cls[n];
+  buf[n] = '\0';
+  return j21_str(buf);
+}
+
+static int64_t j21_frame_file_name(const char *cls, const char *source) {
+  if (source != NULL && source[0] != 0) return j21_str(source);
+  const char *base = (cls != NULL) ? cls : "?";
+  for (const char *p = base; *p != 0; p++)
+    if (*p == '/') base = p + 1;
+  const char *dollar = strchr(base, '$');
+  size_t n = (dollar != NULL && dollar > base) ? (size_t)(dollar - base) : strlen(base);
+  if (n > 200) n = 200;
+  char buf[256];
+  memcpy(buf, base, n);
+  memcpy(buf + n, ".java", 5);
+  return j21_str(buf);
+}
+
+static int64_t j21_make_stackframe(const char *cls, const char *method,
+                                   const char *file, int32_t line, int32_t bci) {
+  int64_t o = j21_alloc("jc/StackFrameImpl");
+  jc_class *decl = jc_class_for_name(cls);
+  if (decl == NULL) decl = j21_class("java/lang/Object");
+  *(int64_t *)((char *)(intptr_t)o + 8) = (int64_t)(intptr_t)decl;
+  *(int64_t *)((char *)(intptr_t)o + 16) = j21_dotted_class(cls);
+  *(int64_t *)((char *)(intptr_t)o + 24) = j21_str(method != NULL ? method : "?");
+  *(int64_t *)((char *)(intptr_t)o + 32) = j21_frame_file_name(cls, file);
+  *(int32_t *)((char *)(intptr_t)o + 40) = line;
+  *(int32_t *)((char *)(intptr_t)o + 44) = bci >= 0 ? bci : -1;
+  *(int32_t *)((char *)(intptr_t)o + 48) = line == -2 ? 1 : 0;
+  *(int32_t *)((char *)(intptr_t)o + 52) = 0;
+  return o;
+}
+
+static int64_t j21_frames_array(int32_t skip) {
+  jc_class *arrk = jc_class_for_name("[Ljava/lang/Object;");
+  if (arrk == NULL) arrk = j21_class("[Ljava/lang/Object;");
+  int32_t count = 0, seen = 0;
+  for (jc_frame *f = jc_frames_get_current(); f != NULL; f = f->prev) {
+    if (f->cls == NULL || f->method == NULL) continue;
+    if (seen++ < skip) continue;
+    count++;
+  }
+  int64_t arr = (int64_t)(intptr_t)jc_newarray(arrk, count, 8);
+  jc_array *a = (jc_array *)(intptr_t)arr;
+  int32_t i = 0;
+  seen = 0;
+  for (jc_frame *f = jc_frames_get_current(); f != NULL && i < count; f = f->prev) {
+    if (f->cls == NULL || f->method == NULL) continue;
+    if (seen++ < skip) continue;
+    int64_t fr = j21_make_stackframe(f->cls, f->method, f->file, f->line, f->pc);
+    *(int64_t *)(a->data + (size_t)i * 8) = fr;
+    i++;
+  }
+  return arr;
+}
+
+int64_t jc_stackwalker_walk(int64_t o, int64_t fn) {
+  if (o == 0 || fn == 0) jc_throw_null();
+  int64_t stream = jc_stream_of_array(j21_frames_array(0));
+  jc_class *iface = jc_class_for_name("java/util/function/Function");
+  void *f = jc_itab_lookup_opt(jc_class_of(fn), iface, "apply",
+                               "(Ljava/lang/Object;)Ljava/lang/Object;");
+  if (f == NULL) {
+    jc_throw_class(jc_class_for_name("java/lang/UnsupportedOperationException"), "Function.apply");
+  }
+  return ((int64_t (*)(int64_t, int64_t))f)(fn, stream);
+}
+
+void jc_stackwalker_foreach(int64_t o, int64_t consumer) {
+  if (o == 0 || consumer == 0) jc_throw_null();
+  int64_t arr = j21_frames_array(0);
+  jc_array *a = (jc_array *)(intptr_t)arr;
+  jc_class *iface = jc_class_for_name("java/util/function/Consumer");
+  void *f = jc_itab_lookup_opt(jc_class_of(consumer), iface, "accept",
+                               "(Ljava/lang/Object;)V");
+  if (f == NULL) {
+    jc_throw_class(jc_class_for_name("java/lang/UnsupportedOperationException"), "Consumer.accept");
+  }
+  for (int32_t i = 0; i < a->length; i++) {
+    int64_t fr = *(int64_t *)(a->data + (size_t)i * 8);
+    ((void (*)(int64_t, int64_t))f)(consumer, fr);
+  }
+}
+
+int64_t jc_stackwalker_getCallerClass(int64_t o) {
+  if (o == 0) jc_throw_null();
+  if (*(int64_t *)((char *)(intptr_t)o + 8) == 0) {
+    jc_throw_class(j21_class("java/lang/UnsupportedOperationException"),
+                   "This stack walker does not have RETAIN_CLASS_REFERENCE access");
+  }
+  int32_t skipped = 0;
+  for (jc_frame *f = jc_frames_get_current(); f != NULL; f = f->prev) {
+    if (f->cls == NULL || f->method == NULL) continue;
+    if (skipped++ == 0) continue;
+    jc_class *k = jc_class_for_name(f->cls);
+    if (k != NULL) return (int64_t)(intptr_t)k;
+  }
+  jc_throw_class(j21_class("java/lang/IllegalCallerException"), "no caller frame");
+  return 0;
+}
+
+int32_t jc_stackframe_getLineNumber(int64_t o) {
+  if (o == 0) jc_throw_null();
+  return *(int32_t *)((char *)(intptr_t)o + 40);
+}
+int64_t jc_stackframe_getMethodName(int64_t o) {
+  if (o == 0) jc_throw_null();
+  return *(int64_t *)((char *)(intptr_t)o + 24);
+}
+int64_t jc_stackframe_getFileName(int64_t o) {
+  if (o == 0) jc_throw_null();
+  return *(int64_t *)((char *)(intptr_t)o + 32);
+}
+int32_t jc_stackframe_isNativeMethod(int64_t o) {
+  if (o == 0) jc_throw_null();
+  return *(int32_t *)((char *)(intptr_t)o + 48);
+}
+int32_t jc_stackframe_getByteCodeIndex(int64_t o) {
+  if (o == 0) jc_throw_null();
+  return *(int32_t *)((char *)(intptr_t)o + 44);
+}
+int64_t jc_stackframe_getClassName(int64_t o) {
+  if (o == 0) jc_throw_null();
+  return *(int64_t *)((char *)(intptr_t)o + 16);
+}
+int64_t jc_stackframe_getDeclaringClass(int64_t o) {
+  if (o == 0) jc_throw_null();
+  return *(int64_t *)((char *)(intptr_t)o + 8);
+}
+int64_t jc_stackframe_toStackTraceElement(int64_t o) {
+  if (o == 0) jc_throw_null();
+  int64_t e = j21_alloc("java/lang/StackTraceElement");
+  jc_ste_init(e,
+              *(int64_t *)((char *)(intptr_t)o + 16),
+              *(int64_t *)((char *)(intptr_t)o + 24),
+              *(int64_t *)((char *)(intptr_t)o + 32),
+              *(int32_t *)((char *)(intptr_t)o + 40));
+  return e;
+}
 
 /* ---------------------------------------------------------- StampedLock */
 
@@ -553,7 +704,11 @@ void jc_stampedlock_init(int64_t o) {
   memset(s, 0, sizeof *s);
   pthread_mutex_init(&s->mu, NULL);
   pthread_cond_init(&s->cv, NULL);
+  s->stamp = 2;
   *(j21_stamped **)((char *)(intptr_t)o + 8) = s;
+  *(int64_t *)((char *)(intptr_t)o + 16) = 0;
+  *(int64_t *)((char *)(intptr_t)o + 24) = 0;
+  *(int64_t *)((char *)(intptr_t)o + 32) = 0;
 }
 
 int64_t jc_stampedlock_writeLock(int64_t o) {
@@ -726,6 +881,82 @@ int64_t jc_stampedlock_convertToOptimisticRead(int64_t o, int64_t st) {
   int64_t r = s->stamp & ~1LL;
   pthread_mutex_unlock(&s->mu);
   return r;
+}
+
+int32_t jc_stampedlock_view_kind(int64_t o) {
+  const char *n = j21_name_of(o);
+  if (strcmp(n, "jc/StampedLockReadLock") == 0) return 0;
+  if (strcmp(n, "jc/StampedLockWriteLock") == 0) return 1;
+  return -1;
+}
+
+int64_t jc_stampedlock_asReadLock(int64_t o) {
+  if (o == 0) jc_throw_null();
+  int64_t v = *(int64_t *)((char *)(intptr_t)o + 16);
+  if (v == 0) {
+    v = j21_alloc("jc/StampedLockReadLock");
+    *(int64_t *)((char *)(intptr_t)v + 8) = o;
+    *(int64_t *)((char *)(intptr_t)v + 16) = 0;
+    *(int64_t *)((char *)(intptr_t)o + 16) = v;
+  }
+  return v;
+}
+
+int64_t jc_stampedlock_asWriteLock(int64_t o) {
+  if (o == 0) jc_throw_null();
+  int64_t v = *(int64_t *)((char *)(intptr_t)o + 24);
+  if (v == 0) {
+    v = j21_alloc("jc/StampedLockWriteLock");
+    *(int64_t *)((char *)(intptr_t)v + 8) = o;
+    *(int64_t *)((char *)(intptr_t)v + 16) = 0;
+    *(int64_t *)((char *)(intptr_t)o + 24) = v;
+  }
+  return v;
+}
+
+int64_t jc_stampedlock_asReadWriteLock(int64_t o) {
+  if (o == 0) jc_throw_null();
+  int64_t v = *(int64_t *)((char *)(intptr_t)o + 32);
+  if (v == 0) {
+    v = j21_alloc("jc/StampedLockReadWriteLock");
+    *(int64_t *)((char *)(intptr_t)v + 8) = o;
+    *(int64_t *)((char *)(intptr_t)o + 32) = v;
+  }
+  return v;
+}
+
+void jc_stampedlock_view_lock(int64_t o) {
+  int32_t kind = jc_stampedlock_view_kind(o);
+  if (kind < 0) jc_throw_null();
+  int64_t stamp = *(int64_t *)((char *)(intptr_t)o + 16);
+  if (stamp != 0)
+    jc_throw_class(j21_class("java/lang/IllegalMonitorStateException"), "StampedLock view already locked");
+  int64_t parent = *(int64_t *)((char *)(intptr_t)o + 8);
+  int64_t st = kind == 1 ? jc_stampedlock_writeLock(parent) : jc_stampedlock_readLock(parent);
+  *(int64_t *)((char *)(intptr_t)o + 16) = st;
+}
+
+void jc_stampedlock_view_unlock(int64_t o) {
+  int32_t kind = jc_stampedlock_view_kind(o);
+  if (kind < 0) jc_throw_null();
+  int64_t stamp = *(int64_t *)((char *)(intptr_t)o + 16);
+  if (stamp == 0)
+    jc_throw_class(j21_class("java/lang/IllegalMonitorStateException"), "StampedLock view not locked");
+  int64_t parent = *(int64_t *)((char *)(intptr_t)o + 8);
+  *(int64_t *)((char *)(intptr_t)o + 16) = 0;
+  if (kind == 1) jc_stampedlock_unlockWrite(parent, stamp);
+  else jc_stampedlock_unlockRead(parent, stamp);
+}
+
+int32_t jc_stampedlock_view_tryLock(int64_t o) {
+  int32_t kind = jc_stampedlock_view_kind(o);
+  if (kind < 0) jc_throw_null();
+  if (*(int64_t *)((char *)(intptr_t)o + 16) != 0) return 0;
+  int64_t parent = *(int64_t *)((char *)(intptr_t)o + 8);
+  int64_t st = kind == 1 ? jc_stampedlock_tryWriteLock(parent) : jc_stampedlock_tryReadLock(parent);
+  if (st == 0) return 0;
+  *(int64_t *)((char *)(intptr_t)o + 16) = st;
+  return 1;
 }
 
 /* ------------------------------------------------------- Sequenced views */
