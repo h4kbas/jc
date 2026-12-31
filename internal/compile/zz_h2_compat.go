@@ -229,7 +229,14 @@ func init() {
 	add("org/xml/sax/helpers/AttributesImpl", "<init>", "(Lorg/xml/sax/Attributes;)V",
 		&Intrinsic{Sym: "jc_noop_i64", Ret: "void", Params: []string{"i64", "i64"}, Instance: true})
 
-	// javax/jakarta servlet hooks used by H2's optional web console.
+	// javax/jakarta servlet hooks used by H2's optional web console. Keep
+	// these as fallbacks so real servlet API jars on the classpath win.
+	declareFallback := func(name string, def builtinDef) {
+		if fallbackBuiltins == nil {
+			fallbackBuiltins = map[string]builtinDef{}
+		}
+		fallbackBuiltins[name] = def
+	}
 	for _, pkg := range []string{"javax/servlet", "jakarta/servlet"} {
 		for _, n := range []string{"ServletOutputStream", "ServletInputStream", "ServletException", "ServletContextEvent", "ServletContextListener", "ServletContext", "ServletConfig", "ServletRequest", "ServletResponse", "RequestDispatcher"} {
 			sup := "java/lang/Object"
@@ -239,14 +246,15 @@ func init() {
 			if n == "ServletException" {
 				sup = "java/lang/Exception"
 			}
-			addDef(pkg+"/"+n, builtinDef{Name: pkg + "/" + n, Super: sup, IsIface: n == "ServletContext" || n == "ServletConfig" || n == "ServletRequest" || n == "ServletResponse" || n == "ServletContextListener" || n == "RequestDispatcher", Size: 16})
+			declareFallback(pkg+"/"+n, builtinDef{Name: pkg + "/" + n, Super: sup, IsIface: n == "ServletContext" || n == "ServletConfig" || n == "ServletRequest" || n == "ServletResponse" || n == "ServletContextListener" || n == "RequestDispatcher", Size: 16})
 		}
+		declareFallback(pkg+"/GenericServlet", builtinDef{Name: pkg + "/GenericServlet", Super: "java/lang/Object", Size: 16})
 		for _, n := range []string{"HttpServlet", "HttpServletRequest", "HttpServletResponse", "HttpSession", "HttpSessionEvent", "HttpSessionListener"} {
 			sup := "java/lang/Object"
 			if n == "HttpServlet" {
-				sup = pkg + "/ServletContext"
+				sup = pkg + "/GenericServlet"
 			}
-			addDef(pkg+"/http/"+n, builtinDef{Name: pkg + "/http/" + n, Super: sup, IsIface: strings.HasPrefix(n, "HttpServletRequest") || strings.HasPrefix(n, "HttpServletResponse") || n == "HttpSession" || n == "HttpSessionListener", Size: 16})
+			declareFallback(pkg+"/http/"+n, builtinDef{Name: pkg + "/http/" + n, Super: sup, IsIface: strings.HasPrefix(n, "HttpServletRequest") || strings.HasPrefix(n, "HttpServletResponse") || n == "HttpSession" || n == "HttpSessionListener", Size: 16})
 		}
 		inst(pkg+"/ServletOutputStream", "write", "([B)V", "jc_doc_noop_1", "void", "i64")
 		inst(pkg+"/ServletContextEvent", "getServletContext", "()L"+pkg+"/ServletContext;", "jc_null_obj", "i64")
@@ -264,12 +272,6 @@ func init() {
 	add("org/h2/server/web/JakartaWebServlet", "getServletConfig", "()Ljakarta/servlet/ServletConfig;", &Intrinsic{Sym: "jc_null_obj", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	// Optional dependencies absent from H2's core classpath: only used by the
 	// non-tolerant build fallback, so real jars take precedence when present.
-	declareFallback := func(name string, def builtinDef) {
-		if fallbackBuiltins == nil {
-			fallbackBuiltins = map[string]builtinDef{}
-		}
-		fallbackBuiltins[name] = def
-	}
 	for _, n := range []string{
 		"org/apache/lucene/store/ByteBuffersDirectory",
 		"org/apache/lucene/document/Document",

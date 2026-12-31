@@ -450,7 +450,7 @@ Updated `jc check` result for `H2Probe` (same classpath as
 
 | Artifact | Exit | Supported | Buildable | App / JDK classes | Missing methods | Missing fields | Missing classes | Issues |
 | --- | ---: | --- | --- | --- | ---: | ---: | ---: | ---: |
-| H2 2.2.224 | 1 | no | no | 1871 / 1783 | 0 | 5 | 40 | 1 |
+| H2 2.2.224 | 1 | no | no | 1871 / 1783 | 0 | 5 | 60 | 1 |
 
 The remaining check gaps are optional Lucene/Servlet/OSGi classes and fields
 (notably `org/apache/lucene/search/TopDocs.totalHits`) referenced by H2's
