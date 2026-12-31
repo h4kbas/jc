@@ -3001,7 +3001,8 @@ func buildIntrinsics() map[string]*Intrinsic {
 	// PriorityQueue: binary heap over list-compatible storage.
 	pqReq := []string{"java/util/PriorityQueue", "java/util/Comparator", "java/util/NoSuchElementException", "java/util/Iterator"}
 	// Interface-typed containers dispatch on the runtime class.
-	for _, owner := range []string{"java/util/Collection", "java/util/Set", "java/util/Queue"} {
+	for _, owner := range []string{"java/util/Collection", "java/util/Set", "java/util/Queue",
+		"java/util/SequencedCollection", "java/util/SequencedSet"} {
 		add(owner, "size", "()I", &Intrinsic{Sym: "jc_coll_size", Ret: "i32", Params: []string{"i64"}, Instance: true})
 		add(owner, "isEmpty", "()Z", &Intrinsic{Sym: "jc_coll_isEmpty", Ret: "i32", Params: []string{"i64"}, Instance: true})
 		add(owner, "contains", "(Ljava/lang/Object;)Z", &Intrinsic{Sym: "jc_coll_contains", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
@@ -8517,7 +8518,8 @@ func buildIntrinsics() map[string]*Intrinsic {
 	// Collection / Set interface additions for wrappers and EnumSet.
 	collOwners := []string{"java/util/ArrayList", "java/util/LinkedList", "java/util/ArrayDeque",
 		"java/util/HashSet", "java/util/LinkedHashSet", "java/util/TreeSet", "java/util/EnumSet",
-		"java/util/List", "java/util/Set", "java/util/Collection"}
+		"java/util/List", "java/util/Set", "java/util/Collection",
+		"java/util/SequencedCollection", "java/util/SequencedSet"}
 	for _, owner := range collOwners {
 		add(owner, "addAll", "(Ljava/util/Collection;)Z",
 			&Intrinsic{Sym: "jc_coll_addAll", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
@@ -8573,6 +8575,7 @@ func buildIntrinsics() map[string]*Intrinsic {
 	}
 	for _, owner := range []string{"java/util/HashSet", "java/util/LinkedHashSet", "java/util/TreeSet",
 		"java/util/EnumSet", "java/util/Set", "java/util/Collection",
+		"java/util/SequencedSet", "java/util/SequencedCollection",
 		"java/util/SortedSet", "java/util/NavigableSet"} {
 		add(owner, "equals", "(Ljava/lang/Object;)Z",
 			&Intrinsic{Sym: "jc_set_equals", Ret: "i32", Params: []string{"i64", "i64"}, Instance: true})
@@ -9511,9 +9514,12 @@ func (w *World) intrinsicFor(owner, name, desc string) *Intrinsic {
 			return in
 		}
 	}
-	if ci.IsIface {
-		// Interface owners (for example fastutil interfaces extending JDK
-		// functional interfaces) inherit runtime-provided default methods.
+	if ci.IsIface && ci.CF != nil {
+		// External interface owners (for example fastutil interfaces extending
+		// JDK functional interfaces) inherit runtime-provided default methods.
+		// Built-in JDK interfaces already resolve their own runtime dispatch;
+		// walking their superinterfaces would e.g. give BlockingQueue.add the
+		// generic Collection/Queue jc_coll_add helper instead of its queue impl.
 		seen := map[string]bool{}
 		var walk func(*ClassInfo) *Intrinsic
 		walk = func(in *ClassInfo) *Intrinsic {

@@ -2509,7 +2509,7 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
               strcmp(in, "java/util/NavigableMap") == 0 ||
               strcmp(in, "java/util/concurrent/ConcurrentNavigableMap") == 0;
   int isList = strcmp(in, "java/util/List") == 0 || strcmp(in, "java/util/Collection") == 0;
-  int isSet = strcmp(in, "java/util/Set") == 0;
+  int isSet = strcmp(in, "java/util/Set") == 0 || strcmp(in, "java/util/SequencedSet") == 0;
   int isIter = strcmp(in, "java/util/Iterator") == 0;
   if (isMap) {
     int is_chm = class_hierarchy_has(k, "java/util/concurrent/ConcurrentHashMap");

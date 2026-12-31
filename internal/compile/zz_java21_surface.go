@@ -676,6 +676,7 @@ func init() {
 		}
 	}
 	seqColl("java/util/SequencedCollection")
+	seqColl("java/util/SequencedSet")
 	for _, owner := range []string{"java/util/List", "java/util/ArrayList", "java/util/LinkedList", "java/util/Deque", "java/util/ArrayDeque", "java/util/Vector"} {
 		seqColl(owner)
 	}
