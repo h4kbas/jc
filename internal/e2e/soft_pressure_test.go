@@ -39,22 +39,26 @@ public class SoftPressure {
 
         byte[] strong = new byte[1024 * 1024];
         SoftReference<byte[]> sr = new SoftReference<>(strong);
-        // Retain allocations so live data drives the heap past the soft
-        // pressure threshold even if the collector reclaims short-lived
-        // temporaries eagerly (as it can on macOS). 20 * 2 MiB stays well
-        // below the 64 MiB heap cap while exceeding half of it. Keep the
-        // array reachable through a static root, and do not call only.get()
-        // until after the pressure sweep so a conservative stack scan cannot
-        // retain the softly reachable referent from an earlier get() return.
-        byte[][] retained = new byte[20][];
+        // Keep live data just above half of the 64 MiB cap so the next
+        // allocation always triggers a soft-reference pressure sweep,
+        // without filling the heap close enough to the cap that large-object
+        // fragmentation can turn transient churn into an OOM. Use 1 MiB
+        // chunks and only a few transient allocations: the retained arrays
+        // drive the pressure check, and the small churn guarantees a check
+        // after they are rooted without accumulating more live data. Keep the
+        // retained array reachable through a static root, and do not call
+        // only.get() until after the pressure sweep so a conservative stack
+        // scan cannot retain the softly reachable referent from an earlier
+        // get() return.
+        byte[][] retained = new byte[36][];
         for (int i = 0; i < retained.length; i++) {
-            byte[] tmp = new byte[2 * 1024 * 1024];
+            byte[] tmp = new byte[1024 * 1024];
             tmp[0] = (byte) i;
             retained[i] = tmp;
         }
         sink = retained;
-        for (int j = 0; j < 20; j++) {
-            byte[] tmp = new byte[2 * 1024 * 1024];
+        for (int j = 0; j < 4; j++) {
+            byte[] tmp = new byte[1024 * 1024];
             tmp[0] = (byte) j;
         }
         System.out.println("onlyCleared=" + (only.get() == null) +
@@ -83,7 +87,7 @@ public class SoftPressure {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("jc run failed: %v\nstderr: %s\nstdout: %s", err, errb.String(), out.String())
 	}
-	const want = "onlyCleared=true strongAlive=true kept=20\n"
+	const want = "onlyCleared=true strongAlive=true kept=36\n"
 	if out.String() != want {
 		t.Fatalf("stdout mismatch\n--- got ---\n%s--- want ---\n%s--- stderr ---\n%s",
 			out.String(), want, errb.String())
