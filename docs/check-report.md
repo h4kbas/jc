@@ -403,7 +403,7 @@ HotSpot output. Passing apps were promoted into the example/test suite.
 | `GuavaProbe` | PASS | PASS | Output matches HotSpot; promoted to `examples/guava` + `TestGuavaJar` |
 | `NettyProbe` | FAIL | - | Rerun after #230: no nil `ClassInfo` panic; fails cleanly with verifier mismatch `AnnotationValue$ForAnnotationDescription.filter`: return type `java/lang/Object` is not assignable to `AnnotationValue`; real Netty core echo app still passes `TestNettyJarEcho` |
 | `Log4jApiProbe` | PASS | FAIL | Build succeeds; runtime aborts on `PropertySource$Util.joinAsCamelCase` at `no interface implementation of java/lang/CharSequence.subSequence(II)Ljava/lang/CharSequence; on java/lang/String` |
-| `Log4jProbe` | FAIL | - | Passes `ServiceLoaderUtil.callServiceLoader`; remains at verifier mismatch: `Log4jStackTraceElementDeserializer` passed where `JsonDeserializer` expected |
+| `Log4jProbe` | FAIL | - | Passes `ServiceLoaderUtil.callServiceLoader` and the former `JsonDeserializer` verifier mismatch; now fails at `Executors.newFixedThreadPool(ILjava/util/concurrent/ThreadFactory;)Ljava/util/concurrent/ExecutorService;` (see Log4j core follow-up below) |
 | `JUnitApiProbe` | FAIL | - | Build now advances past `ArrayDeque.modCount`; next gap: `kotlin/io/path/IllegalFileNameException.<init>` -> missing `java/nio/file/FileSystemException.<init>(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V` |
 | `JUnitProbe` | FAIL | - | Build now advances past `count`; next gap: `StreamInterceptor$RewindableByteArrayOutputStream.rewind` -> missing field `...buf:[B` |
 | `OkHttpProbe` | FAIL | - | Missing class `android/security/NetworkSecurityPolicy` |
@@ -464,7 +464,8 @@ unsupported dependencies (1 method, 15 classes, 1 compile issue) and 1 issue;
 `LambdaMetafactory.metafactory` is no longer reported. `jc build` for
 `Log4jApiProbe` now succeeds (previously failed at
 `ServiceLoaderUtil.callServiceLoader` pc 57), and `Log4jProbe` advances past
-that method to the existing `JsonDeserializer` verifier mismatch. The native
+that method (later advancing past the former `JsonDeserializer` verifier
+mismatch after #175). The native
 Log4j API binary now reaches `PropertySource$Util.joinAsCamelCase` before
 aborting on the missing `CharSequence.subSequence` bridge.
 
