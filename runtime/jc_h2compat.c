@@ -43,9 +43,10 @@ int64_t jc_doc_ldt_min(void) {
 int64_t jc_doc_self(int64_t o, int64_t ignored) { (void)ignored; return o; }
 int64_t jc_doc_null_i32(int64_t o, int64_t a) { (void)o; (void)a; return 0; }
 void jc_doc_noop_1(int64_t o) { (void)o; }
-void jc_doc_noop_2(int64_t o, int64_t a) { (void)o; (void)a; }
+void jc_doc_noop_2b(int64_t o, int64_t a, int32_t b) { (void)o; (void)a; (void)b; }
 void jc_doc_noop_2i(int64_t o, int32_t a, int32_t b) { (void)o; (void)a; (void)b; }
 void jc_doc_noop_3(int64_t o, int64_t a, int64_t b) { (void)o; (void)a; (void)b; }
+void jc_doc_noop_4(int64_t o, int64_t a, int64_t b, int64_t c) { (void)o; (void)a; (void)b; (void)c; }
 void jc_doc_noop_2f(int64_t o, int64_t a, int64_t b) { (void)o; (void)a; (void)b; }
 
 /* ------------------------------------------------------------- java.time */

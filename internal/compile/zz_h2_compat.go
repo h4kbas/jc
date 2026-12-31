@@ -182,7 +182,7 @@ func init() {
 	inst("java/awt/geom/GeneralPath", "getBounds2D", "()Ljava/awt/geom/Rectangle2D;", "jc_null_obj", "i64")
 	inst("java/awt/geom/GeneralPath", "getPathIterator", "(Ljava/awt/geom/AffineTransform;)Ljava/awt/geom/PathIterator;", "jc_null_obj", "i64", "i64")
 	inst("java/awt/geom/GeneralPath", "getPathIterator", "(Ljava/awt/geom/AffineTransform;D)Ljava/awt/geom/PathIterator;", "jc_doc_null_i32", "i64", "i64", "i64")
-	inst("java/awt/geom/GeneralPath", "append", "(Ljava/awt/Shape;Z)V", "jc_doc_noop_2", "void", "i64", "i32")
+	inst("java/awt/geom/GeneralPath", "append", "(Ljava/awt/Shape;Z)V", "jc_doc_noop_2b", "void", "i64", "i32")
 	inst("java/awt/geom/GeneralPath", "closePath", "()V", "jc_noop", "void")
 	inst("java/awt/geom/GeneralPath", "moveTo", "(FF)V", "jc_doc_noop_2f", "void", "i64", "i64")
 	inst("java/awt/geom/GeneralPath", "lineTo", "(FF)V", "jc_doc_noop_2f", "void", "i64", "i64")
@@ -223,7 +223,7 @@ func init() {
 	add("javax/net/ssl/SSLSocketFactory", "createSocket", "()Ljava/net/Socket;",
 		&Intrinsic{Sym: "jc_doc_sslsf_createSocket0", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("javax/xml/transform/sax/SAXSource", "<init>", "(Lorg/xml/sax/XMLReader;Lorg/xml/sax/InputSource;)V",
-		&Intrinsic{Sym: "jc_doc_noop_2", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true})
+		&Intrinsic{Sym: "jc_doc_noop_3", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true})
 	add("javax/xml/transform/sax/SAXTransformerFactory", "newTransformerHandler", "()Ljavax/xml/transform/sax/TransformerHandler;",
 		&Intrinsic{Sym: "jc_null_obj", Ret: "i64", Params: []string{"i64"}, Instance: true})
 	add("org/xml/sax/helpers/AttributesImpl", "<init>", "(Lorg/xml/sax/Attributes;)V",
@@ -292,8 +292,8 @@ func init() {
 	declareFallback("org/slf4j/LoggerFactory", builtinDef{Name: "org/slf4j/LoggerFactory", Super: "java/lang/Object", Size: 8})
 	inst("org/apache/lucene/store/ByteBuffersDirectory", "<init>", "()V", "jc_noop", "void")
 	inst("org/apache/lucene/document/Document", "<init>", "()V", "jc_noop", "void")
-	inst("org/apache/lucene/index/Term", "<init>", "(Ljava/lang/String;Ljava/lang/String;)V", "jc_doc_noop_2", "void", "i64", "i64")
-	inst("org/apache/lucene/index/IndexWriter", "<init>", "(Lorg/apache/lucene/store/Directory;Lorg/apache/lucene/index/IndexWriterConfig;)V", "jc_doc_noop_2", "void", "i64", "i64")
+	inst("org/apache/lucene/index/Term", "<init>", "(Ljava/lang/String;Ljava/lang/String;)V", "jc_doc_noop_3", "void", "i64", "i64")
+	inst("org/apache/lucene/index/IndexWriter", "<init>", "(Lorg/apache/lucene/store/Directory;Lorg/apache/lucene/index/IndexWriterConfig;)V", "jc_doc_noop_3", "void", "i64", "i64")
 	inst("org/apache/lucene/index/IndexWriter", "close", "()V", "jc_noop", "void")
 	inst("org/apache/lucene/index/IndexWriter", "commit", "()J", "jc_null_obj", "i64")
 	inst("org/apache/lucene/index/IndexWriter", "getAnalyzer", "()Lorg/apache/lucene/analysis/Analyzer;", "jc_null_obj", "i64")
@@ -345,7 +345,7 @@ func init() {
 	stat("org/apache/lucene/document/DateTools", "timeToString", "(JLorg/apache/lucene/document/DateTools$Resolution;)Ljava/lang/String;", "jc_null_obj", "i64", "i64", "i64")
 	inst("org/apache/lucene/document/Document", "add", "(Lorg/apache/lucene/index/IndexableField;)V", "jc_noop_i64", "void", "i64")
 	inst("org/apache/lucene/document/Document", "get", "(Ljava/lang/String;)Ljava/lang/String;", "jc_null_obj", "i64", "i64")
-	inst("org/apache/lucene/document/Field", "<init>", "(Ljava/lang/String;Ljava/lang/CharSequence;Lorg/apache/lucene/index/IndexableFieldType;)V", "jc_doc_noop_3", "void", "i64", "i64", "i64")
+	inst("org/apache/lucene/document/Field", "<init>", "(Ljava/lang/String;Ljava/lang/CharSequence;Lorg/apache/lucene/index/IndexableFieldType;)V", "jc_doc_noop_4", "void", "i64", "i64", "i64")
 	inst("org/apache/lucene/document/FieldType", "<init>", "(Lorg/apache/lucene/index/IndexableFieldType;)V", "jc_noop_i64", "void", "i64")
 	inst("org/apache/lucene/document/FieldType", "freeze", "()V", "jc_noop", "void")
 	inst("org/apache/lucene/document/FieldType", "setTokenized", "(Z)V", "jc_noop_i64", "void", "i32")
