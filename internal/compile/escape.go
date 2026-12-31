@@ -218,6 +218,7 @@ func (w *World) buildEscapeSummaries() error {
 		mi     *MethodInfo
 		an     *Analysis
 		failed bool
+		deps   map[string]bool
 	}
 	recordFailure := func(mi *MethodInfo, err error) bool {
 		w.escapeFailed[mi.Sym] = true
@@ -252,36 +253,84 @@ func (w *World) buildEscapeSummaries() error {
 				}
 				return err
 			}
+			if w.checkOnly {
+				// Check mode validates each method during lowering; do not
+				// retain analyses for every method in the graph at once.
+				continue
+			}
 			methods = append(methods, methodAnalysis{ci: ci, mi: mi, an: an})
 			w.methodAnalyses[mi.Sym] = an
 			w.escMethods[mi.Sym] = mi
 			w.escSummaries[mi.Sym] = &escSummary{retAllocPC: -1}
 		}
 	}
-	for {
-		changed := false
-		for i := range methods {
-			ma := &methods[i]
-			if ma.failed {
+	if w.checkOnly {
+		return nil
+	}
+	symIndex := make(map[string]int, len(methods))
+	for i := range methods {
+		symIndex[methods[i].mi.Sym] = i
+	}
+	// Dependency-driven worklist: a method only needs re-summarising when one
+	// of its direct callees gains escape/alias facts. The old global loop
+	// rescanned every method on each propagation hop, which dominated dense
+	// call graphs.
+	callers := make(map[string][]int)
+	queue := make([]int, 0, len(methods))
+	queued := make([]bool, len(methods))
+	push := func(i int) {
+		if !queued[i] && !methods[i].failed {
+			queued[i] = true
+			queue = append(queue, i)
+		}
+	}
+	for i := range methods {
+		push(i)
+	}
+	for len(queue) > 0 {
+		i := queue[0]
+		queue = queue[1:]
+		queued[i] = false
+		ma := &methods[i]
+		if ma.failed {
+			continue
+		}
+		deps := map[string]bool{}
+		old := w.escSummaries[ma.mi.Sym]
+		ns, err := w.summarizeMethod(ma.ci, ma.mi, ma.an, func(target *MethodInfo) {
+			deps[target.Sym] = true
+		})
+		if err != nil {
+			if recordFailure(ma.mi, err) {
+				ma.failed = true
+				delete(w.escSummaries, ma.mi.Sym)
+				delete(w.escMethods, ma.mi.Sym)
+				// Recompute direct callers that previously saw this summary.
+				for _, ci := range callers[ma.mi.Sym] {
+					push(ci)
+				}
 				continue
 			}
-			old := w.escSummaries[ma.mi.Sym]
-			ns, err := w.summarizeMethod(ma.ci, ma.mi, ma.an)
-			if err != nil {
-				if recordFailure(ma.mi, err) {
-					ma.failed = true
-					delete(w.escSummaries, ma.mi.Sym)
-					delete(w.escMethods, ma.mi.Sym)
-					continue
+			return err
+		}
+		if ma.deps == nil {
+			ma.deps = map[string]bool{}
+		}
+		for dep := range deps {
+			if !ma.deps[dep] {
+				ma.deps[dep] = true
+				if _, ok := symIndex[dep]; ok {
+					callers[dep] = append(callers[dep], i)
 				}
-				return err
-			}
-			if old.escape.union(ns.escape) || old.retAlias.union(ns.retAlias) {
-				changed = true
 			}
 		}
-		if !changed {
-			break
+		escapeChanged := old.escape.union(ns.escape)
+		aliasChanged := old.retAlias.union(ns.retAlias)
+		changed := escapeChanged || aliasChanged
+		if changed {
+			for _, ci := range callers[ma.mi.Sym] {
+				push(ci)
+			}
 		}
 	}
 	for i := range methods {
@@ -422,12 +471,13 @@ func (w *World) findReturnAlloc(ci *ClassInfo, mi *MethodInfo, an *Analysis) (in
 	return pc, name, true
 }
 
-func (w *World) summarizeMethod(ci *ClassInfo, mi *MethodInfo, an *Analysis) (*escSummary, error) {
+func (w *World) summarizeMethod(ci *ClassInfo, mi *MethodInfo, an *Analysis, onCall func(*MethodInfo)) (*escSummary, error) {
 	res := &escSummary{}
 	run, err := newEscRunner(w, ci, mi, an, false)
 	if err != nil {
 		return nil, err
 	}
+	run.onCall = onCall
 	run.onEscape = func(set bitset) { res.escape.union(set) }
 	run.onReturn = func(set bitset) { res.retAlias.union(set) }
 	run.newToken = func(pc int) bitset { return nil }
@@ -751,6 +801,7 @@ type escRunner struct {
 
 	initialLocals []bitset
 	newToken      func(pc int) bitset
+	onCall        func(*MethodInfo)
 	onEscape      func(bitset)
 	onReturn      func(bitset)
 
@@ -785,6 +836,9 @@ func (r *escRunner) callInfo(owner, name, desc string, op byte, idx uint16) esca
 	}
 	if target.M == nil || target.M.Code == nil {
 		return escapeCall{}
+	}
+	if r.onCall != nil {
+		r.onCall(target)
 	}
 	s := r.w.escSummaries[target.Sym]
 	if s == nil {

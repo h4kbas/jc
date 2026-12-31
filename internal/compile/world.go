@@ -210,6 +210,12 @@ type World struct {
 	// collectErrors makes Compile record per-method lowering errors instead of
 	// stopping at the first unsupported dependency (used by Check).
 	collectErrors bool
+	// checkOnly makes Compile validate lowering without retaining LLVM IR.
+	checkOnly bool
+	// buildFlags caches whole-world debug/AOT decisions computed once at Compile.
+	buildFlagsSet bool
+	debugBuild    bool
+	aotRedefine   bool
 	issues        []CompileIssue
 	// escapeFailed records methods whose escape analysis failed so check mode
 	// does not lower them again and duplicate their CompileIssue.
@@ -253,6 +259,9 @@ func (w *World) setPhase(phase string) {
 // Normal builds omit debug metadata, hooks and runtime objects so their code
 // layout and performance match release builds without debug support.
 func (w *World) DebugBuild() bool {
+	if w.buildFlagsSet {
+		return w.debugBuild
+	}
 	if len(w.JvmtiAgents) > 0 {
 		return true
 	}
@@ -262,6 +271,29 @@ func (w *World) DebugBuild() bool {
 		}
 	}
 	return false
+}
+
+// freezeBuildFlags computes whole-world debug/AOT decisions once. Previously
+// these scanned every loaded class on each method lowered, which dominated
+// dense graphs.
+func (w *World) freezeBuildFlags() {
+	if w.buildFlagsSet {
+		return
+	}
+	w.debugBuild = w.DebugBuild()
+	w.aotRedefine = w.debugBuild
+	if !w.aotRedefine {
+		for _, name := range w.Order {
+			if strings.HasPrefix(name, "java/lang/instrument/") ||
+				strings.HasPrefix(name, "sun/instrument/") ||
+				strings.HasPrefix(name, "com/sun/tools/attach/") ||
+				name == "jc/Attach" {
+				w.aotRedefine = true
+				break
+			}
+		}
+	}
+	w.buildFlagsSet = true
 }
 
 func NewWorld(l *Loader) *World {

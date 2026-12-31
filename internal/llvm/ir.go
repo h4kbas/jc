@@ -22,6 +22,7 @@ type Func struct {
 	cur    *Block
 	tmp    int
 	attrs  string
+	dry    bool
 }
 
 // Block is a basic block.
@@ -46,23 +47,49 @@ type Module struct {
 	externs        map[string]bool
 	Triple         string
 	DataLayout     string
+	dry            bool
 }
 
 func NewModule(source string) *Module {
 	return &Module{Source: source, SourceFilename: "jc", funcIndex: map[string]*Func{}, externs: map[string]bool{}}
 }
 
+// NewDryModule creates a module that validates lowering without retaining or
+// formatting LLVM IR. Check mode uses it for large graphs where emitted text
+// would dominate time and memory.
+func NewDryModule(source string) *Module {
+	return &Module{Source: source, SourceFilename: "jc", funcIndex: map[string]*Func{}, externs: map[string]bool{}, dry: true}
+}
+
 // AddType records a named type definition line.
-func (m *Module) AddType(line string) { m.types = append(m.types, line) }
+func (m *Module) AddType(line string) {
+	if m.dry {
+		return
+	}
+	m.types = append(m.types, line)
+}
 
 // RawDecl appends a raw declaration line.
-func (m *Module) RawDecl(line string) { m.decls = append(m.decls, line) }
+func (m *Module) RawDecl(line string) {
+	if m.dry {
+		return
+	}
+	m.decls = append(m.decls, line)
+}
 
 // AddGlobal records a global variable definition line.
-func (m *Module) AddGlobal(line string) { m.globals = append(m.globals, line) }
+func (m *Module) AddGlobal(line string) {
+	if m.dry {
+		return
+	}
+	m.globals = append(m.globals, line)
+}
 
 // Extern declares an external function once.
 func (m *Module) Extern(name, ret string, params []string, variadic bool) {
+	if m.dry {
+		return
+	}
 	if m.externs[name] {
 		return
 	}
@@ -80,7 +107,10 @@ func (m *Module) HasExtern(name string) bool { return m.externs[name] }
 
 // Function starts a function definition.
 func (m *Module) Function(name, ret string, params []Arg) *Func {
-	f := &Func{Name: name, Ret: ret, Params: params, attrs: "uwtable alignstack(16)"}
+	f := &Func{Name: name, Ret: ret, Params: params, attrs: "uwtable alignstack(16)", dry: m.dry}
+	if m.dry {
+		return f
+	}
 	m.funcs = append(m.funcs, f)
 	m.funcIndex[name] = f
 	return f
@@ -95,6 +125,9 @@ func (m *Module) Func(name string) *Func { return m.funcIndex[name] }
 
 // RemoveFunc drops a partially emitted function so it can be replaced.
 func (m *Module) RemoveFunc(name string) {
+	if m.dry {
+		return
+	}
 	f := m.funcIndex[name]
 	if f == nil {
 		return
@@ -111,7 +144,9 @@ func (m *Module) RemoveFunc(name string) {
 // Block starts (or switches to) a basic block.
 func (f *Func) Block(label string) *Block {
 	b := &Block{f: f, Label: label}
-	f.Blocks = append(f.Blocks, b)
+	if !f.dry {
+		f.Blocks = append(f.Blocks, b)
+	}
 	f.cur = b
 	return b
 }
@@ -119,30 +154,45 @@ func (f *Func) Block(label string) *Block {
 // Cur returns the current block, starting one if needed.
 func (f *Func) Cur() *Block {
 	if f.cur == nil {
-		f.Block("entry")
+		f.cur = &Block{f: f, Label: "entry"}
+		if !f.dry {
+			f.Blocks = append(f.Blocks, f.cur)
+		}
 	}
 	return f.cur
 }
 
 // Tmp allocates a fresh SSA name.
 func (f *Func) Tmp() string {
+	if f.dry {
+		return "%v"
+	}
 	s := fmt.Sprintf("%%t%d", f.tmp)
 	f.tmp++
 	return s
 }
 
 func (b *Block) emit(s string) {
+	if b.f.dry {
+		return
+	}
 	b.Insts = append(b.Insts, "  "+s)
 }
 
 // Alloca allocates a stack slot and returns the pointer value.
 func (b *Block) Alloca(typ, name string) string {
+	if b.f.dry {
+		return "%a"
+	}
 	b.emit(fmt.Sprintf("%%%s = alloca %s", name, typ))
 	return "%" + name
 }
 
 // Load loads a value of type typ from ptr.
 func (b *Block) Load(typ, ptr string) string {
+	if b.f.dry {
+		return "%v"
+	}
 	n := b.f.Tmp()
 	b.emit(fmt.Sprintf("%s = load %s, ptr %s", n, typ, ptr))
 	return n
@@ -150,11 +200,17 @@ func (b *Block) Load(typ, ptr string) string {
 
 // Store writes val of type typ to ptr.
 func (b *Block) Store(typ, val, ptr string) {
+	if b.f.dry {
+		return
+	}
 	b.emit(fmt.Sprintf("store %s %s, ptr %s", typ, val, ptr))
 }
 
 // LoadVolatile loads a value that must not be promoted across setjmp/longjmp.
 func (b *Block) LoadVolatile(typ, ptr string) string {
+	if b.f.dry {
+		return "%v"
+	}
 	n := b.f.Tmp()
 	b.emit(fmt.Sprintf("%s = load volatile %s, ptr %s", n, typ, ptr))
 	return n
@@ -162,11 +218,17 @@ func (b *Block) LoadVolatile(typ, ptr string) string {
 
 // StoreVolatile writes a value that must not be promoted across setjmp/longjmp.
 func (b *Block) StoreVolatile(typ, val, ptr string) {
+	if b.f.dry {
+		return
+	}
 	b.emit(fmt.Sprintf("store volatile %s %s, ptr %s", typ, val, ptr))
 }
 
 // LoadAtomic emits an atomic load with the given LLVM ordering and alignment.
 func (b *Block) LoadAtomic(typ, ptr, ordering, align string) string {
+	if b.f.dry {
+		return "%v"
+	}
 	n := b.f.Tmp()
 	b.emit(fmt.Sprintf("%s = load atomic %s, ptr %s %s, align %s", n, typ, ptr, ordering, align))
 	return n
@@ -174,16 +236,25 @@ func (b *Block) LoadAtomic(typ, ptr, ordering, align string) string {
 
 // StoreAtomic emits an atomic store with the given LLVM ordering and alignment.
 func (b *Block) StoreAtomic(typ, val, ptr, ordering, align string) {
+	if b.f.dry {
+		return
+	}
 	b.emit(fmt.Sprintf("store atomic %s %s, ptr %s %s, align %s", typ, val, ptr, ordering, align))
 }
 
 // Fence emits an atomic fence with the given LLVM ordering.
 func (b *Block) Fence(ordering string) {
+	if b.f.dry {
+		return
+	}
 	b.emit(fmt.Sprintf("fence %s", ordering))
 }
 
 // Binop emits a binary instruction.
 func (b *Block) Binop(op, typ, a, c string) string {
+	if b.f.dry {
+		return "%v"
+	}
 	n := b.f.Tmp()
 	b.emit(fmt.Sprintf("%s = %s %s %s, %s", n, op, typ, a, c))
 	return n
@@ -191,6 +262,9 @@ func (b *Block) Binop(op, typ, a, c string) string {
 
 // Unop emits a unary instruction.
 func (b *Block) Unop(op, typ, val string) string {
+	if b.f.dry {
+		return "%v"
+	}
 	n := b.f.Tmp()
 	b.emit(fmt.Sprintf("%s = %s %s %s", n, op, typ, val))
 	return n
@@ -198,6 +272,9 @@ func (b *Block) Unop(op, typ, val string) string {
 
 // Cast emits a conversion instruction.
 func (b *Block) Cast(op, from, to, val string) string {
+	if b.f.dry {
+		return "%v"
+	}
 	n := b.f.Tmp()
 	b.emit(fmt.Sprintf("%s = %s %s %s to %s", n, op, from, val, to))
 	return n
@@ -205,6 +282,9 @@ func (b *Block) Cast(op, from, to, val string) string {
 
 // Icmp emits an integer comparison producing i1.
 func (b *Block) Icmp(pred, typ, a, c string) string {
+	if b.f.dry {
+		return "%v"
+	}
 	n := b.f.Tmp()
 	b.emit(fmt.Sprintf("%s = icmp %s %s %s, %s", n, pred, typ, a, c))
 	return n
@@ -212,6 +292,9 @@ func (b *Block) Icmp(pred, typ, a, c string) string {
 
 // Fcmp emits a floating point comparison producing i1.
 func (b *Block) Fcmp(pred, typ, a, c string) string {
+	if b.f.dry {
+		return "%v"
+	}
 	n := b.f.Tmp()
 	b.emit(fmt.Sprintf("%s = fcmp %s %s %s, %s", n, pred, typ, a, c))
 	return n
@@ -219,6 +302,9 @@ func (b *Block) Fcmp(pred, typ, a, c string) string {
 
 // Select emits select.
 func (b *Block) Select(cond, typ, a, c string) string {
+	if b.f.dry {
+		return "%v"
+	}
 	n := b.f.Tmp()
 	b.emit(fmt.Sprintf("%s = select i1 %s, %s %s, %s %s", n, cond, typ, a, typ, c))
 	return n
@@ -235,6 +321,12 @@ func (b *Block) CallFrom(ret, fnptr, sig string, args ...Arg) string {
 }
 
 func (b *Block) call(ret, callee, sig string, args []Arg) string {
+	if b.f.dry {
+		if ret == "void" {
+			return ""
+		}
+		return "%v"
+	}
 	as := make([]string, len(args))
 	for i, a := range args {
 		as[i] = a.Type + " " + a.Val
@@ -258,32 +350,72 @@ func (b *Block) CallVoid(callee string, args ...Arg) {
 }
 
 // Br emits an unconditional branch.
-func (b *Block) Br(label string) { b.Term = "  br label %" + label }
+func (b *Block) Br(label string) {
+	if b.f.dry {
+		b.Term = "x"
+		return
+	}
+	b.Term = "  br label %" + label
+}
 
 // CondBr emits a conditional branch.
 func (b *Block) CondBr(cond, t, f string) {
+	if b.f.dry {
+		b.Term = "x"
+		return
+	}
 	b.Term = fmt.Sprintf("  br i1 %s, label %%%s, label %%%s", cond, t, f)
 }
 
 // RetVoid emits a void return.
-func (b *Block) RetVoid() { b.Term = "  ret void" }
+func (b *Block) RetVoid() {
+	if b.f.dry {
+		b.Term = "x"
+		return
+	}
+	b.Term = "  ret void"
+}
 
 // Ret emits a typed return.
 func (b *Block) Ret(typ, val string) {
+	if b.f.dry {
+		b.Term = "x"
+		return
+	}
 	b.Term = fmt.Sprintf("  ret %s %s", typ, val)
 }
 
 // RawTerm sets an arbitrary terminator instruction body (without newline).
-func (b *Block) RawTerm(s string) { b.Term = "  " + s }
+func (b *Block) RawTerm(s string) {
+	if b.f.dry {
+		b.Term = "x"
+		return
+	}
+	b.Term = "  " + s
+}
 
 // Unreachable emits unreachable.
-func (b *Block) Unreachable() { b.Term = "  unreachable" }
+func (b *Block) Unreachable() {
+	if b.f.dry {
+		b.Term = "x"
+		return
+	}
+	b.Term = "  unreachable"
+}
 
 // Raw emits an arbitrary instruction.
-func (b *Block) Raw(format string, args ...any) { b.emit(fmt.Sprintf(format, args...)) }
+func (b *Block) Raw(format string, args ...any) {
+	if b.f.dry {
+		return
+	}
+	b.emit(fmt.Sprintf(format, args...))
+}
 
 // GEP1 emits a GEP with one index.
 func (b *Block) GEP1(typ, ptr, idx string) string {
+	if b.f.dry {
+		return "%v"
+	}
 	n := b.f.Tmp()
 	b.emit(fmt.Sprintf("%s = getelementptr inbounds %s, ptr %s, i64 %s", n, typ, ptr, idx))
 	return n
@@ -291,6 +423,9 @@ func (b *Block) GEP1(typ, ptr, idx string) string {
 
 // GEP2 emits a two-index GEP (array element).
 func (b *Block) GEP2(typ, ptr, i, j string) string {
+	if b.f.dry {
+		return "%v"
+	}
 	n := b.f.Tmp()
 	b.emit(fmt.Sprintf("%s = getelementptr inbounds %s, ptr %s, i64 %s, i64 %s", n, typ, ptr, i, j))
 	return n
@@ -298,6 +433,9 @@ func (b *Block) GEP2(typ, ptr, i, j string) string {
 
 // GlobalAddr returns a pointer to a global.
 func (b *Block) GlobalAddr(typ, name string) string {
+	if b.f.dry {
+		return "%v"
+	}
 	n := b.f.Tmp()
 	b.emit(fmt.Sprintf("%s = getelementptr inbounds %s, ptr @%s, i64 0", n, typ, name))
 	return n

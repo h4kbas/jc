@@ -140,6 +140,63 @@ jobs:
             build/check-report/native/
           if-no-files-found: ignore
 
+  minecraft-check:
+    name: Minecraft check smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: install toolchain
+        run: ./scripts/install-linux-toolchain.sh
+
+      - name: cache Minecraft server
+        uses: actions/cache@v4
+        with:
+          path: build/minecraft-1.21.11
+          key: minecraft-1.21.11-64bb6d763bed0a9f1d632ec347938594144943ed
+
+      - name: build
+        run: make build
+
+      - name: checker smoke on reduced graph
+        env:
+          MC_CHECK_TIMEOUT: "240"
+        run: |
+          scripts/check-minecraft.sh
+          status="$(cat build/minecraft-report/check.status)"
+          case "$status" in
+            0|1) ;;
+            *) echo "unexpected jc check exit status: $status" >&2; exit 1 ;;
+          esac
+          python3 - <<'PY'
+          import json
+          r = json.load(open("build/minecraft-report/check.json"))
+          assert r.get("timings"), "missing timings"
+          assert not r.get("timedOut"), r.get("error")
+          print("timings:", r["timings"])
+          PY
+
+      - name: upload Minecraft report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: minecraft-check-report
+          path: |
+            build/minecraft-report/check.json
+            build/minecraft-report/check.err
+            build/minecraft-report/check.status
+          if-no-files-found: ignore
+
   targets:
     name: corpus (${{ matrix.target }})
     runs-on: ubuntu-latest
