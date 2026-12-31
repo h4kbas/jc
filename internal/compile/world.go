@@ -1272,17 +1272,44 @@ func (w *World) markMonomorphicInterfaces() {
 			}
 		}
 	}
+	// Any interface implemented by a runtime builtin class can also be
+	// satisfied by non-compiled receivers (for example Collections wrappers
+	// passed to List.get). Keep those calls dynamic even if the compiled world
+	// contains a single implementation.
+	runtimeIfaces := map[string]bool{}
+	var runtimeQueue []string
+	addRuntimeIface := func(name string) {
+		if name == "" || runtimeIfaces[name] {
+			return
+		}
+		runtimeIfaces[name] = true
+		runtimeQueue = append(runtimeQueue, name)
+	}
+	for name, ifaces := range builtinIfaces {
+		def, ok := builtinDefs[name]
+		if ok && def.IsIface {
+			continue
+		}
+		for _, in := range ifaces {
+			addRuntimeIface(in)
+		}
+	}
+	for i := 0; i < len(runtimeQueue); i++ {
+		for _, sup := range builtinIfaces[runtimeQueue[i]] {
+			addRuntimeIface(sup)
+		}
+	}
 	for key, set := range impls {
 		if len(set) != 1 {
 			continue
 		}
 		iface := key[:strings.IndexByte(key, '|')]
-		if w.indyIfaces[iface] {
+		if w.indyIfaces[iface] || runtimeIfaces[iface] {
 			continue
 		}
-		// Interfaces with runtime builtin implementations (and the beans /
-		// accessibility callback contracts) must stay dynamic because the
-		// closed-world implementation set includes non-compiled builtins.
+		// Callback contracts with runtime-created implementations (beans,
+		// accessibility, AWT events, proxies, signal handlers) must stay
+		// dynamic as well.
 		if strings.HasPrefix(iface, "java/beans/") || strings.HasPrefix(iface, "javax/accessibility/") ||
 			strings.HasPrefix(iface, "java/awt/") || iface == "java/util/EventListener" ||
 			iface == "sun/misc/SignalHandler" || iface == "java/lang/reflect/InvocationHandler" {
