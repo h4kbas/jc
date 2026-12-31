@@ -1,11 +1,15 @@
 # Minecraft server compatibility report
 
 Target: official Minecraft: Java Edition server `1.21.11` (Java 21).
-Status: Log4j 1.2 bootstrap bridge, `Files.writeString`, record
-`ObjectMethods` lowering and optional native-dependency stubs landed; the
-reduced check is down to 237 compile issues / 107 unique compile blockers
-(195 missing methods, 29 fields, 115 classes; card #243).
-Native server boot/status-ping not ported yet.
+Status: current master reduced check reports 237 compile issues / 641
+unsupported dependency entries (195 missing methods, 29 fields, 115 classes,
+107 compile blockers; #243/#244/#245 merged). The deterministic headless
+boot/status-ping probe is implemented in
+`scripts/minecraft-headless-probe.sh` and
+`internal/e2e/minecraft_server_test.go`: the HotSpot reference boot and raw
+TCP status ping pass, but the native server build still fails at
+`com/google/j2objc/annotations/ReflectionSupport`, so native boot/status-ping
+is not passing and the slice is not promoted to `make tier4` yet.
 
 Minecraft is the flagship headless application target: no client rendering,
 but real server bootstrap, registries, networking, world loading and gameplay
@@ -18,6 +22,8 @@ fastutil, Oshi, JNA and a large JDK surface. Latest `26.4.1` requires Java 25;
 ```sh
 make build
 scripts/check-minecraft.sh
+scripts/minecraft-headless-probe.sh
+JC_MINECRAFT_JVM_ONLY=1 scripts/minecraft-headless-probe.sh
 ```
 
 `scripts/check-minecraft.sh` downloads the pinned Mojang server jar into
@@ -25,6 +31,9 @@ scripts/check-minecraft.sh
 39 bundled libraries, and runs `jc check -json -reduced -release 21` with
 `-main net.minecraft.server.Main`. Raw output is written to
 `build/minecraft-report/check.json`, `.err` and `.status`.
+`scripts/minecraft-headless-probe.sh` prepares the same pinned artifacts and
+runs `TestMinecraftServerHeadless`; `JC_MINECRAFT_JVM_ONLY=1` runs only the
+HotSpot reference half.
 
 ## Run metadata (2026-12-31)
 
@@ -164,9 +173,14 @@ counts). CI now has a cached, timeout-bounded Minecraft check smoke job.
    helpers (`Duration`, `Optional.stream`, `Objects.requireNonNullElse`,
    `StackWalker`, `HexFormat`) and DataFixerUpper/Brigadier/Authlib gaps that
    block `Main` initialization.
-4. **Headless boot/status ping**: add a focused Minecraft server launch probe
-   (`--nogui`, offline mode, fixed port), compare JVM vs native startup log
-   marker and a TCP status-ping response, then promote to e2e.
+4. **Headless boot/status ping** (probe added, native proof pending): the
+   focused probe runs `--nogui`, offline mode, fixed loopback port `25575`,
+   fixed seed `123456789`, compares the normalized JVM vs native
+   dedicated-server startup marker and the raw TCP status JSON, and cleans up
+   each temp server dir. HotSpot reference passes; native `jc build` still
+   fails on missing class `com/google/j2objc/annotations/ReflectionSupport`,
+   so it is not promoted to `make tier4` until the remaining gaps and native
+   build/run pass.
 5. **World/console/gameplay**: only after status ping passes.
 
 `jc bundle` remains the escape hatch for running the unmodified server on a
@@ -215,3 +229,63 @@ default-method or primitive iterator assignability gaps, nor the `StackWalker`,
 `StampedLock`, `HexFormat`, `Sequenced*`, `Objects.requireNonNull*`,
 `Optional.stream`, `Comparator.comparingDouble`, `Duration.toNanos`,
 `ZonedDateTime.now` or `AtomicReference` helper gaps from this card.
+
+
+## Update: headless boot/status-ping probe (card #246)
+
+Deterministic probe landed on current master (`32c59d9`, including merged
+#243, #244 and #245):
+
+- `scripts/minecraft-headless-probe.sh` prepares the pinned 1.21.11 server
+  artifacts and runs `TestMinecraftServerHeadless`.
+- `TestMinecraftServerHeadless` runs the dedicated server with `--nogui`,
+  `online-mode=false`, loopback `127.0.0.1:25575`, seed `123456789`, reduced
+  view/simulation distances and deterministic `server.properties`/`eula.txt`
+  inside a fresh `t.TempDir()`. It stops each server with the console `stop`
+  command, before `t.TempDir()` cleanup, and compares the normalized startup
+  marker `Done (<time>s)! For help, type "help"` plus the raw TCP server-list
+  status ping JSON. No client or world rendering is attempted.
+- `JC_MINECRAFT_JVM_ONLY=1 scripts/minecraft-headless-probe.sh` passes the
+  HotSpot reference half in 5.3 s with marker `Done (Xs)! For help, type
+  "help"` and status JSON
+  `{"description":"jc-minecraft-probe","players":{"max":4,"online":0},"version":{"name":"1.21.11","protocol":774}}`.
+- Full `scripts/minecraft-headless-probe.sh` on this host fails before native
+  boot: `jc build -release 21 ... -main net.minecraft.server.Main` exits 1
+  with `jc: class not found: com/google/j2objc/annotations/ReflectionSupport
+  (not on classpath)`. Therefore native startup marker and status-ping
+  comparison have no passing proof yet and no `make tier4` entry is added.
+
+Fresh current-master rerun with `MC_CHECK_TIMEOUT=600
+scripts/check-minecraft.sh` on Linux x86_64 (Go 1.22.12, Temurin JDK
+21.0.13.1):
+
+- Exit `1` (`supported: false`, `buildable: false`); total `31.631 s`
+  (`class load` 2.736 s, `layout` 0.012 s, `build vtables` 2.711 s, `collect
+  indy` 0.321 s, `mark monomorphic` 0.034 s, `reachability` 14.755 s, `scan`
+  0.396 s, `compile/check` 10.666 s).
+- Counts match the #243 table: `15,857` application / `1,778` JDK dependency
+  classes, `237` compile issues, `641` unsupported dependency entries, `195`
+  missing methods, `29` missing fields, `115` missing classes, `107` unique
+  compile blockers.
+
+Remaining prerequisite gaps for native boot/status ping:
+
+- Native build fails first on optional annotation class
+  `com/google/j2objc/annotations/ReflectionSupport` (not in the 39 bundled
+  libraries); the reduced check also lists 133 `class not found on classpath`
+  entries (for example `aQute/bnd/*` annotations), plus optional
+  `com/lmax/disruptor` logging paths.
+- Current compile issues include missing JDK/runtime surface such as
+  `LockSupport.parkNanos`, `Math.clamp`, `Map$Entry.comparingByKey`,
+  `FileStore.getUsableSpace`, `Properties.store`, `URLEncoder.encode(String,
+  Charset)`, `Executors.newFixedThreadPool(int, ThreadFactory)`,
+  `Gson JsonArray.forEach`, `URISyntaxException.<init>` intrinsic arity,
+  Netty/SSL constructors, and assorted Swing/Base64/Locale helpers.
+- Completed prerequisites #243 (fastutil/Java 21 helper surface), #244
+  (Log4j 1.2 bridge, optional Netty/JNA and record `ObjectMethods`) and #245
+  (compile phase/memory) are done and removed as blockers of #246. No other
+  open Minecraft prerequisite card exists on the board yet; native acceptance
+  remains blocked on the gaps above.
+
+`jc bundle` remains the escape hatch for running the unmodified server on a
+bundled JVM; it is not counted as native Minecraft support.
