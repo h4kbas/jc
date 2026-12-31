@@ -3,11 +3,14 @@
 # Raw reports are written to build/check-report/<name>.json (.err/.status too).
 #
 # Usage:
-#   scripts/check-popular-jars.sh                 # all artifacts
+#   scripts/check-popular-jars.sh                 # check all artifacts
+#   scripts/check-popular-jars.sh --native        # also native build/run supported probes
+#   scripts/check-popular-jars.sh --native --fast # fast native parity gate set
 #   scripts/check-popular-jars.sh GuavaProbe ...  # selected artifacts
 #
 # Set JC_CHECK_SKIP_ES=1 to skip the large Elasticsearch distribution.
-# Set JC_CHECK_TIMEOUT=<seconds> to bound each probe with `timeout`.
+# Set JC_CHECK_TIMEOUT=<seconds> to bound each check probe with `timeout`.
+# Set JC_NATIVE_TIMEOUT=<seconds> to bound each native build/run with `timeout`.
 #
 # Optional Android classpath handling:
 # OkHttp 4.12.0 links against Android APIs newer than the old pinned
@@ -24,7 +27,37 @@ set -eu
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
+NATIVE=0
+FAST=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --native) NATIVE=1 ;;
+    --fast) FAST=1; NATIVE=1 ;;
+    --no-native) NATIVE=0 ;;
+    -h|--help)
+      sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+      exit 0
+      ;;
+    --*)
+      echo "unknown option: $1" >&2
+      exit 2
+      ;;
+    *) break ;;
+  esac
+  shift
+done
+
+ONLY="$*"
+if [ "$FAST" = 1 ] && [ -z "$ONLY" ]; then
+  ONLY="CommonsLangProbe SQLiteProbe JacksonCoreApp GsonApp GuavaProbe JacksonProbe GsonProbe"
+fi
+
 JARS="$root/testdata/jars/report"
+if [ "$FAST" = 1 ]; then
+  # The fast parity probes use the fixtures from scripts/fetch-test-jars.sh plus
+  # Guava's annotation jars fetched below.
+  JARS="$root/testdata/jars"
+fi
 ES_DIR="$root/testdata/jars/es/elasticsearch-8.13.4"
 ES_TAR="$root/testdata/jars/es/es.tar.gz"
 OUT="${JC_CHECK_OUT:-$root/build/check-report}"
@@ -96,15 +129,26 @@ fetch_elasticsearch() {
   tar xzf "$ES_TAR" -C "$(dirname "$ES_DIR")"
 }
 
-run_jc_check() {
-  if [ -n "${JC_CHECK_TIMEOUT:-}" ] && command -v timeout >/dev/null 2>&1; then
-    timeout "$JC_CHECK_TIMEOUT" "$@"
+run_limited() {
+  limit="$1"
+  shift
+  if [ -n "$limit" ] && command -v timeout >/dev/null 2>&1; then
+    timeout "$limit" "$@"
   else
     "$@"
   fi
 }
 
+run_jc_check() {
+  run_limited "${JC_CHECK_TIMEOUT:-}" "$@"
+}
+
+json_true() {
+  grep -Eq "\"$2\"[[:space:]]*:[[:space:]]*true" "$1" 2>/dev/null
+}
+
 # Core dependency jars.
+if [ "$FAST" != 1 ]; then
 for path in \
   com/google/guava/guava/33.0.0-jre/guava-33.0.0-jre.jar \
   com/fasterxml/jackson/core/jackson-databind/2.17.1/jackson-databind-2.17.1.jar \
@@ -169,10 +213,29 @@ for path in \
   io/projectreactor/reactor-core/3.6.6/reactor-core-3.6.6.jar; do
   fetch_maven "$path"
 done
+fi
 
 # The existing commons-lang3 fixture is fetched by scripts/fetch-test-jars.sh.
-if [ ! -s "$root/testdata/jars/commons-lang3-3.12.0.jar" ]; then
+if [ ! -s "$root/testdata/jars/commons-lang3-3.12.0.jar" ] || \
+  { [ "$FAST" = 1 ] && { [ ! -s "$root/testdata/jars/jackson-core-2.17.1.jar" ] ||
+    [ ! -s "$root/testdata/jars/jackson-databind-2.17.1.jar" ] ||
+    [ ! -s "$root/testdata/jars/jackson-annotations-2.17.1.jar" ] ||
+    [ ! -s "$root/testdata/jars/xml-apis-1.4.01.jar" ] ||
+    [ ! -s "$root/testdata/jars/guava-33.0.0-jre.jar" ] ||
+    [ ! -s "$root/testdata/jars/gson-2.10.1.jar" ] ||
+    [ ! -s "$root/testdata/jars/sqlite-jdbc-3.45.3.0.jar" ] ||
+    [ ! -s "$root/testdata/jars/slf4j-api-2.0.13.jar" ]; }; }; then
   "$root/scripts/fetch-test-jars.sh"
+fi
+
+if [ "$FAST" = 1 ]; then
+  for path in \
+    com/google/errorprone/error_prone_annotations/2.23.0/error_prone_annotations-2.23.0.jar \
+    com/google/j2objc/j2objc-annotations/2.8/j2objc-annotations-2.8.jar \
+    org/checkerframework/checker-qual/3.42.0/checker-qual-3.42.0.jar \
+    com/google/code/findbugs/jsr305/3.0.2/jsr305-3.0.2.jar; do
+    fetch_maven "$path"
+  done
 fi
 
 want() {
@@ -180,19 +243,122 @@ want() {
   case " ${ONLY} " in *" $1 "*) return 0 ;; esac
   return 1
 }
-ONLY="$*"
+
+NATIVE_FAILURES=0
+if [ "$NATIVE" = 1 ]; then
+  printf 'probe\tcheck_supported\tcheck_buildable\tnative_build\tnative_run\tnative_status\tnote\n' \
+    > "$OUT/native-summary.tsv"
+fi
+
+run_native_phase() {
+  n_name="$1"; n_rel="$2"; n_cp="$3"; n_src="$4"; n_main="$5"
+  n_dir="$OUT/native/$n_name"
+  rm -rf "$n_dir"
+  mkdir -p "$n_dir/classes"
+  NATIVE_BUILD=FAIL; NATIVE_RUN=SKIP; NATIVE_STATUS=FAIL; NATIVE_NOTE=""
+  set +e
+  javac --release "$n_rel" -cp "$n_cp" -d "$n_dir/classes" "$n_src" \
+    > "$n_dir/javac.out" 2> "$n_dir/javac.err"
+  n_javac=$?
+  set -e
+  if [ "$n_javac" -ne 0 ]; then
+    NATIVE_BUILD=SKIP
+    NATIVE_NOTE="javac failed (exit $n_javac)"
+    return 0
+  fi
+  set +e
+  run_limited "${JC_NATIVE_TIMEOUT:-}" java -cp "$n_dir/classes:$n_cp" "$n_main" \
+    > "$n_dir/java.out" 2> "$n_dir/java.err"
+  n_java=$?
+  set -e
+  if [ "$n_java" -eq 124 ]; then
+    NATIVE_BUILD=SKIP
+    NATIVE_NOTE="HotSpot run timeout"
+    return 0
+  fi
+  if [ "$n_java" -ne 0 ]; then
+    NATIVE_BUILD=SKIP
+    NATIVE_NOTE="HotSpot run exit $n_java"
+    return 0
+  fi
+  set +e
+  run_limited "${JC_NATIVE_TIMEOUT:-}" "$JC" build -release "$n_rel" -cp "$n_cp" \
+    -o "$n_dir/app" "$n_src" > "$n_dir/build.out" 2> "$n_dir/build.err"
+  n_build=$?
+  set -e
+  if [ "$n_build" -eq 124 ]; then
+    NATIVE_BUILD=TIMEOUT
+    NATIVE_NOTE="jc build timeout"
+    return 0
+  fi
+  if [ "$n_build" -ne 0 ]; then
+    NATIVE_NOTE="jc build exit $n_build"
+    return 0
+  fi
+  NATIVE_BUILD=PASS
+  set +e
+  run_limited "${JC_NATIVE_TIMEOUT:-}" "$n_dir/app" \
+    > "$n_dir/native.out" 2> "$n_dir/native.err"
+  n_run=$?
+  set -e
+  if [ "$n_run" -eq 124 ]; then
+    NATIVE_RUN=TIMEOUT
+    NATIVE_NOTE="native run timeout"
+    return 0
+  fi
+  if [ "$n_run" -ne "$n_java" ]; then
+    NATIVE_RUN=FAIL
+    NATIVE_NOTE="exit mismatch java=$n_java native=$n_run"
+    return 0
+  fi
+  if cmp -s "$n_dir/java.out" "$n_dir/native.out"; then
+    NATIVE_RUN=PASS
+    NATIVE_STATUS=PASS
+  else
+    NATIVE_RUN=FAIL
+    NATIVE_NOTE="stdout mismatch vs HotSpot"
+  fi
+}
 
 run_probe() {
   name="$1"; rel="$2"; cp="$3"
+  src="${4:-$root/scripts/check-drivers/$name.java}"
+  main="${5:-$name}"
   want "$name" || return 0
   echo "== $name"
   set +e
-  run_jc_check "$JC" check -json -release "$rel" -cp "$cp" "$root/scripts/check-drivers/$name.java" \
+  run_jc_check "$JC" check -json -release "$rel" -cp "$cp" "$src" \
     > "$OUT/$name.json" 2> "$OUT/$name.err"
   code=$?
   set -e
   echo "$code" > "$OUT/$name.status"
   echo "   exit $code ($(basename "$name"))"
+  [ "$NATIVE" = 1 ] || return 0
+  supported=false; buildable=false
+  if json_true "$OUT/$name.json" supported; then supported=true; fi
+  if json_true "$OUT/$name.json" buildable; then buildable=true; fi
+  native_build=SKIP; native_run=SKIP; native_status=SKIP; note=""
+  if [ "$code" = 124 ]; then
+    native_status=TIMEOUT
+    note="check timeout"
+  elif [ "$supported" != true ] || [ "$buildable" != true ]; then
+    note="check supported=$supported buildable=$buildable"
+  else
+    run_native_phase "$name" "$rel" "$cp" "$src" "$main"
+    native_build="$NATIVE_BUILD"; native_run="$NATIVE_RUN"
+    native_status="$NATIVE_STATUS"; note="$NATIVE_NOTE"
+    if [ "$native_status" != PASS ]; then
+      NATIVE_FAILURES=$((NATIVE_FAILURES + 1))
+    fi
+  fi
+  echo "$native_build" > "$OUT/$name.native.build"
+  echo "$native_run" > "$OUT/$name.native.run"
+  echo "$native_status" > "$OUT/$name.native.status"
+  echo "$note" > "$OUT/$name.native.note"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "$name" "$supported" "$buildable" "$native_build" "$native_run" "$native_status" "$note" \
+    >> "$OUT/native-summary.tsv"
+  echo "   native build=$native_build run=$native_run status=$native_status $note"
 }
 
 run_es() {
@@ -209,12 +375,33 @@ run_es() {
   set -e
   echo "$code" > "$OUT/Elasticsearch.status"
   echo "   exit $code"
+  if [ "$NATIVE" = 1 ]; then
+    supported=false; buildable=false; note=""
+    if json_true "$OUT/Elasticsearch.json" supported; then supported=true; fi
+    if json_true "$OUT/Elasticsearch.json" buildable; then buildable=true; fi
+    if [ "$code" = 124 ]; then
+      note="check timeout"
+    elif [ "$supported" != true ] || [ "$buildable" != true ]; then
+      note="check supported=$supported buildable=$buildable"
+    else
+      note="Elasticsearch distribution is outside the native probe set"
+    fi
+    echo SKIP > "$OUT/Elasticsearch.native.build"
+    echo SKIP > "$OUT/Elasticsearch.native.run"
+    echo SKIP > "$OUT/Elasticsearch.native.status"
+    echo "$note" > "$OUT/Elasticsearch.native.note"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+      "Elasticsearch" "$supported" "$buildable" SKIP SKIP SKIP "$note" \
+      >> "$OUT/native-summary.tsv"
+  fi
 }
 
 run_probe CommonsLangProbe 8 "$root/testdata/jars/commons-lang3-3.12.0.jar"
 run_probe GuavaProbe 8 "$JARS/guava-33.0.0-jre.jar:$JARS/error_prone_annotations-2.23.0.jar:$JARS/j2objc-annotations-2.8.jar:$JARS/checker-qual-3.42.0.jar:$JARS/jsr305-3.0.2.jar"
 run_probe JacksonProbe 8 "$JARS/jackson-databind-2.17.1.jar:$JARS/jackson-core-2.17.1.jar:$JARS/jackson-annotations-2.17.1.jar:$JARS/xml-apis-1.4.01.jar"
+run_probe JacksonCoreApp 8 "$JARS/jackson-core-2.17.1.jar" "$root/examples/jackson/JacksonCoreApp.java" JacksonCoreApp
 run_probe GsonProbe 8 "$JARS/gson-2.10.1.jar"
+run_probe GsonApp 8 "$JARS/gson-2.10.1.jar" "$root/examples/gson/GsonApp.java" GsonApp
 run_probe NettyProbe 8 "$JARS/netty-common-4.1.108.Final.jar:$JARS/netty-buffer-4.1.108.Final.jar:$JARS/netty-transport-4.1.108.Final.jar:$JARS/netty-resolver-4.1.108.Final.jar:$JARS/netty-codec-4.1.108.Final.jar:$JARS/netty-handler-4.1.108.Final.jar:$JARS/netty-codec-http-4.1.108.Final.jar:$JARS/netty-transport-native-unix-common-4.1.108.Final.jar:$JARS/annotations-24.1.0.jar:$JARS/log4j-api-2.23.1.jar:$JARS/log4j-core-2.23.1.jar:$JARS/slf4j-api-2.0.13.jar:$JARS/log4j-1.2.17.jar:$JARS/org.osgi.core-6.0.0.jar:$JARS/blockhound-1.0.11.RELEASE.jar:$JARS/disruptor-3.4.4.jar:$JARS/jansi-2.4.0.jar"
 # log4j-core references optional Jackson databind/core/annotations classes.
 run_probe Log4jProbe 8 "$JARS/log4j-core-2.23.1.jar:$JARS/log4j-api-2.23.1.jar:$JARS/slf4j-api-2.0.13.jar:$JARS/disruptor-3.4.4.jar:$JARS/org.osgi.core-6.0.0.jar:$JARS/jansi-2.4.0.jar:$JARS/jackson-databind-2.17.1.jar:$JARS/jackson-core-2.17.1.jar:$JARS/jackson-annotations-2.17.1.jar"
@@ -229,5 +416,14 @@ run_probe KotlinProbe 8 "$JARS/kotlin-stdlib-2.0.0.jar:$JARS/annotations-24.1.0.
 run_probe OkHttpProbe 8 "$JARS/okhttp-4.12.0.jar:$JARS/okio-jvm-3.6.0.jar:$JARS/kotlin-stdlib-2.0.0.jar:$JARS/annotations-24.1.0.jar:$STUBS_JAR"
 run_probe SpringProbe 17 "$JARS/spring-core-6.1.8.jar:$JARS/spring-jcl-6.1.8.jar:$JARS/spring-beans-6.1.8.jar:$JARS/spring-context-6.1.8.jar:$JARS/spring-aop-6.1.8.jar:$JARS/spring-expression-6.1.8.jar:$JARS/xml-apis-1.4.01.jar:$JARS/kotlin-stdlib-2.0.0.jar:$JARS/crac-1.5.0.jar:$JARS/kotlin-reflect-2.0.0.jar:$JARS/reactive-streams-1.0.4.jar:$JARS/jakarta.ejb-api-4.0.1.jar:$JARS/jakarta.annotation-api-2.1.1.jar:$JARS/log4j-api-2.23.1.jar:$JARS/slf4j-api-2.0.13.jar:$JARS/groovy-4.0.21.jar:$JARS/kotlinx-coroutines-core-jvm-1.8.1.jar:$JARS/kotlinx-coroutines-reactor-1.8.1.jar:$JARS/reactor-core-3.6.6.jar"
 run_es
+
+if [ "$NATIVE" = 1 ]; then
+  echo "native summary ($OUT/native-summary.tsv):"
+  cat "$OUT/native-summary.tsv"
+  if [ "$NATIVE_FAILURES" -gt 0 ]; then
+    echo "$NATIVE_FAILURES check-supported probe(s) failed native build/run parity" >&2
+    exit 1
+  fi
+fi
 
 echo "reports written to $OUT"

@@ -622,3 +622,50 @@ Remaining OkHttp gaps, prioritized:
 
 No native OkHttp example/e2e was promoted yet because the P0 socket factory and
 TLS gaps still fail `jc build` before a runnable binary is produced.
+
+## Native parity harness (card #241)
+
+`scripts/check-popular-jars.sh` now has a native phase which builds and runs
+every selected probe whose `jc check` result is `supported: true` and
+`buildable: true`, compares its stdout and exit status with HotSpot, and records
+the check and native results independently:
+
+```sh
+# Fast CI gate: CommonsLangProbe, SQLiteProbe, JacksonCoreApp, GsonApp,
+# GuavaProbe, JacksonProbe and GsonProbe
+scripts/check-popular-jars.sh --native --fast
+
+# Full popular-JAR matrix, including known native-failing full probes
+JC_CHECK_SKIP_ES=1 scripts/check-popular-jars.sh --native
+
+# Optional timeout and output controls
+JC_CHECK_TIMEOUT=600 JC_NATIVE_TIMEOUT=300 scripts/check-popular-jars.sh --native
+```
+
+The harness writes check status to `build/check-report/<Probe>.json`,
+`.err` and `.status`, native status to `<Probe>.native.build`,
+`<Probe>.native.run`, `<Probe>.native.status`, `<Probe>.native.note`, and
+per-step stdout/stderr to `build/check-report/native/<Probe>/`. A combined
+table is written to `build/check-report/native-summary.tsv`. Check-unsupported
+probes are recorded as `native=SKIP`; check timeouts (exit 124) and
+`JC_NATIVE_TIMEOUT` expiry are recorded as `TIMEOUT` rather than crashes. The
+command exits nonzero when any check-supported/buildable probe fails native
+build, native run, timeout or HotSpot output parity. CI runs the `--fast` set so
+a `check=yes/build=no` or run-mismatch regression fails before merge.
+
+Native results from the harness (the Guava, Jackson databind and Gson runtime
+gaps from the third-wave follow-up were fixed in #176, #181 and #171):
+
+| Probe | Check | Buildable | Native build | Native run | Native status | Note |
+| --- | --- | --- | --- | --- | --- | --- |
+| `CommonsLangProbe` | yes | yes | PASS | PASS | PASS | stdout/exit match HotSpot |
+| `SQLiteProbe` | yes | yes | PASS | PASS | PASS | stdout/exit match HotSpot |
+| `JacksonCoreApp` | yes | yes | PASS | PASS | PASS | streaming app; stdout/exit match HotSpot |
+| `GsonApp` | yes | yes | PASS | PASS | PASS | non-serialization JsonParser/JsonObject app |
+| `GuavaProbe` | yes | yes | PASS | PASS | PASS | fixed in #176; promoted to `examples/guava` + `TestGuavaJar` |
+| `JacksonProbe` | yes | yes | PASS | PASS | PASS | fixed in #181; promoted to `examples/jackson` + `TestJacksonDatabindJar` |
+| `GsonProbe` | yes | yes | PASS | PASS | PASS | fixed in #171; promoted to `examples/gson/GsonRoundTripApp.java` + `TestGsonRoundTripJar` |
+
+All check-supported probes are now in the blocking `--fast` CI gate; remaining
+full-matrix probes are either check-unsupported or explicitly recorded as
+`SKIP`/`TIMEOUT`.
