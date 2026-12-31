@@ -180,6 +180,10 @@ func mcStubIntrinsic(desc string) *Intrinsic {
 }
 
 func init() {
+	// Constant-bootstrap helper used by lowering for org.apache.log4j.Level.*
+	// values; it is not a Java method intrinsic, so declare it explicitly.
+	addExtraRuntimeDecl("jc_mc_log4j_level_const", "i64", "i32")
+
 	defs := map[string]builtinDef{
 		// Log4j 1.2 optional backend used by Netty's logging factory.
 		"org/apache/log4j/Priority": {Name: "org/apache/log4j/Priority", Super: "java/lang/Object", Size: 16},
