@@ -144,3 +144,28 @@ largest phase (~97 s); reducing that is the next optimization target.
 
 `jc bundle` remains the escape hatch for running the unmodified server on a
 bundled JVM; it is not counted as native Minecraft support.
+
+## Update: Java 21 / fastutil helper surface (card #243)
+
+Implemented and covered in the check surface:
+
+- Java functional defaults/inheritance: `Function.andThen`/`compose`,
+  `Consumer.andThen`, `Predicate.and`/`or`/`negate`/`not`/`isEqual`,
+  `UnaryOperator.identity`; interface owners such as fastutil `Function`
+  now resolve inherited runtime intrinsics.
+- `Objects.requireNonNullElse`/`requireNonNullElseGet`, `Optional.stream`,
+  `Comparator.comparingDouble`/`comparingLong` and `thenComparing*`.
+- `Duration.toNanos`/`between`, `ZonedDateTime.now` overloads.
+- `AtomicReference`/`AtomicBoolean` plain, opaque, acquire and release
+  accessors plus weak CAS / compare-and-exchange variants.
+- `java.util.HexFormat`, `SequencedMap`/`SequencedSet`/`SequencedCollection`
+  hierarchy metadata, `StackWalker` options/frames, `StampedLock` and
+  `java.util.zip.Checksum` interface metadata.
+
+Verification on this host: targeted `jc check` probes for the new helpers and
+for fastutil `Function.andThen`/`compose` plus `FloatIterator`/`ShortIterator`
+assignability pass; differential e2e probe added in
+`internal/e2e/java21_helpers_test.go`. A full reduced Minecraft rerun was
+attempted with `MC_CHECK_TIMEOUT=180 scripts/check-minecraft.sh`, but this
+host timed out during reachability (180 s, ~11x slower than the baseline
+run), so the historical baseline counts above are not yet re-measured here.

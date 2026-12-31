@@ -951,6 +951,9 @@ func (w *World) Load(main string) error {
 	if w.usesFunctionIdentity() {
 		w.buildFunctionIdentity()
 	}
+	if w.usesJava21Helpers() {
+		w.buildJava21Helpers()
+	}
 
 	w.MainClass = main
 	w.MainClassInfo = w.Classes[main]

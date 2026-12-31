@@ -9511,6 +9511,36 @@ func (w *World) intrinsicFor(owner, name, desc string) *Intrinsic {
 			return in
 		}
 	}
+	if ci.IsIface {
+		// Interface owners (for example fastutil interfaces extending JDK
+		// functional interfaces) inherit runtime-provided default methods.
+		seen := map[string]bool{}
+		var walk func(*ClassInfo) *Intrinsic
+		walk = func(in *ClassInfo) *Intrinsic {
+			if in == nil || seen[in.Name] {
+				return nil
+			}
+			seen[in.Name] = true
+			if in.CF != nil {
+				if _, ok := in.Methods[name+desc]; ok {
+					return nil
+				}
+			} else if intr, ok := intrinsics[intKey(in.Name, name, desc)]; ok {
+				return intr
+			}
+			for _, sup := range in.Ifaces {
+				if intr := walk(sup); intr != nil {
+					return intr
+				}
+			}
+			return nil
+		}
+		for _, in := range ci.Ifaces {
+			if intr := walk(in); intr != nil {
+				return intr
+			}
+		}
+	}
 	return nil
 }
 

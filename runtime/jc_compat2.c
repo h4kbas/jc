@@ -1401,8 +1401,16 @@ int64_t jc_stackwalker_getInstance(void) {
   return (int64_t)(intptr_t)o;
 }
 int64_t jc_stackwalker_walk(int64_t o, int64_t fn) {
-  (void)o; (void)fn;
-  return 0;
+  (void)o;
+  if (fn == 0) jc_throw_null();
+  jc_class *iface = jc_class_for_name("java/util/function/Function");
+  void *f = jc_itab_lookup_opt(jc_class_of(fn), iface, "apply",
+                               "(Ljava/lang/Object;)Ljava/lang/Object;");
+  if (f == NULL) {
+    jc_throw_class(jc_class_for_name("java/lang/UnsupportedOperationException"), "Function.apply");
+  }
+  int64_t stream = jc_stream_of_nullable(0);
+  return ((int64_t (*)(int64_t, int64_t))f)(fn, stream);
 }
 
 void jc_reader_wrap_stream_decoder(int64_t o, int64_t inner, int64_t dec) {

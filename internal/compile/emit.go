@@ -174,6 +174,13 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 			return nil, err
 		}
 	}
+	if err := w.EmitJava21HelperBodies(mod); err != nil {
+		if w.collectErrors {
+			w.issues = append(w.issues, CompileIssue{Method: "java21 helpers", Error: err.Error()})
+		} else {
+			return nil, err
+		}
+	}
 	proxySym, proxyCount, proxyIfaceSym, proxyIfaceCount, proxyImplSym, proxyImplCount := w.EmitProxyTable(mod)
 	if err := w.EmitAnnoBodies(mod); err != nil {
 		if w.collectErrors {

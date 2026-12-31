@@ -797,6 +797,12 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 	if strings.HasPrefix(kind, "collector_char_") {
 		return l.callRet("i64", "jc_collector_characteristic", llvm.Arg{Type: "i32", Val: kind[len("collector_char_"):]}), nil
 	}
+	if strings.HasPrefix(kind, "swopt_") {
+		if l.w.ClassRef("java/lang/StackWalker$Option") == nil {
+			l.w.mustClass("java/lang/StackWalker$Option")
+		}
+		return l.callRet("i64", "jc_stackwalker_option_const", llvm.Arg{Type: "i32", Val: kind[len("swopt_"):]}), nil
+	}
 	if strings.HasPrefix(kind, "fvr_") {
 		if l.w.ClassRef("java/nio/file/FileVisitResult") == nil {
 			return "", fmt.Errorf("class java/nio/file/FileVisitResult")
