@@ -1414,9 +1414,15 @@ static void dispatch_listener(jmx_listener_entry *e, int64_t notif) {
 static void forward_notification(int64_t source, int64_t notif);
 void jc_jmx_nbs_send(int64_t self, int64_t notif) {
   if (!self || !notif) jc_throw_null(); jmx_nbs_state *st = nbs_of(self);
-  for (jmx_listener_entry *e = st->listeners; e; e = e->next) dispatch_listener(e, notif);
+  int32_t bridged = 0;
+  for (jmx_listener_entry *e = st->listeners; e; e = e->next) {
+    jc_class *lk = jc_class_of(e->listener);
+    if (lk != NULL && lk->name != NULL && strcmp(lk->name, "jc/JmxListener") == 0) bridged = 1;
+    dispatch_listener(e, notif);
+  }
   int64_t src = jc_jmx_event_getSource(notif);
-  forward_notification(self, notif); if (src && src != self) forward_notification(src, notif);
+  if (!bridged) forward_notification(self, notif);
+  if (src && src != self) forward_notification(src, notif);
 }
 typedef struct { int64_t types; } jmx_nfs_state;
 void jc_jmx_nfs_init(int64_t s) { jmx_nfs_state *st = (jmx_nfs_state *)mgmt_salloc(s, sizeof(jmx_nfs_state)); st->types = mgmt_obj("java/util/Vector"); if (st->types) jc_list_init(st->types); }

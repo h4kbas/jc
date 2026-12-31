@@ -1891,8 +1891,13 @@ func (w *World) resolveVirtualMI(ci *ClassInfo, name, desc string) *MethodInfo {
 		}
 	}
 	// Methods inherited from a builtin superclass are runtime intrinsics and
-	// still need a concrete symbol for interface tables and vtables.
+	// still need a concrete symbol for interface tables and vtables. Object's
+	// universal methods stay runtime-dispatched (slot 0 for toString calls
+	// jc_obj_toString, which must not resolve back to itself via the vtable).
 	for c := ci; c != nil; c = c.Sup {
+		if c.Name == "java/lang/Object" {
+			continue
+		}
 		if in, ok := intrinsics[intKey(c.Name, name, desc)]; ok && in != nil {
 			sym := in.Sym
 			if sym == "" && in.Self {
