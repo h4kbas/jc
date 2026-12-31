@@ -2664,6 +2664,42 @@ void *jc_itab_lookup_opt(jc_class *k, jc_class *iface, const char *name, const c
   return NULL;
 }
 
+/* Resolve only compiled/synthetic class implementations (and runtime-defined
+ * dynamic classes), without falling back to builtin runtime dispatch. Used by
+ * interface calls that also have a runtime intrinsic: compiled overrides must
+ * win, while native runtime objects use the intrinsic implementation. */
+void *jc_itab_lookup_compiled(jc_class *k, jc_class *iface, const char *name, const char *desc) {
+  int32_t has_dynamic = 0;
+  for (jc_class *c = k; c; c = c->super) {
+    if (jc_dynamic_is_class(c)) has_dynamic = 1;
+    for (int32_t i = 0; i < c->iface_count; i++) {
+      jc_iface_map *m = &c->ifaces[i];
+      if (m->iface != iface && strcmp(m->iface->name, iface->name) != 0) continue;
+      for (int32_t j = 0; j < m->count; j++) {
+        if (strcmp(m->methods[j].name, name) == 0 && strcmp(m->methods[j].desc, desc) == 0) {
+          return m->methods[j].fn;
+        }
+      }
+    }
+  }
+  if (has_dynamic) {
+    jc_reflect_method_info info;
+    if (jc_reflect_lookup_method(k, name, desc, 1, 0, &info) && info.fn != NULL)
+      return info.fn;
+    void *dfn = jc_dynamic_default_method(k, iface, name, desc);
+    if (dfn != NULL) return dfn;
+  }
+  return NULL;
+}
+
+void *jc_virtual_lookup_compiled(jc_class *k, const char *name, const char *desc) {
+  if (k == NULL || name == NULL || desc == NULL) return NULL;
+  jc_reflect_method_info info;
+  if (jc_reflect_lookup_method(k, name, desc, 1, 0, &info) && info.fn != NULL)
+    return info.fn;
+  return NULL;
+}
+
 void *jc_itab_lookup(jc_class *k, jc_class *iface, const char *name, const char *desc) {
   void *fn = jc_itab_lookup_opt(k, iface, name, desc);
   if (fn) return fn;

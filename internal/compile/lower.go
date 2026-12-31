@@ -1589,74 +1589,10 @@ func (l *lowerer) callInvoke(in classfile.Instr, owner, name, desc string, sig c
 		}
 	}
 	if intr := l.w.intrinsicFor(owner, name, desc); intr != nil {
-		// Runtime intrinsics can throw; record the call site so exception
-		// handler ranges match the instruction that raised.
-		l.setPC(in.PC)
-		var callArgs []llvm.Arg
-		if intr.ClassArg {
-			callArgs = append(callArgs, llvm.Arg{Type: "ptr", Val: "@" + classSym(owner)})
+		if l.w.intrinsicNeedsDynamic(in.Op, owner, name, desc) {
+			return l.callInterfaceIntrinsicFallback(in, owner, name, desc, sig, recv, vals, intr)
 		}
-		if intr.Recv {
-			callArgs = append(callArgs, l.conv("i64", recv))
-		}
-		if intr.DropArgs {
-			if intr.Sym != "" {
-				l.callRet(intr.Ret, intr.Sym)
-			}
-			return "", false, nil
-		}
-		rest := intr.Params[btoi(intr.Recv):]
-		if len(rest) != len(vals)+len(intr.Extra) {
-			return "", false, fmt.Errorf("intrinsic %s.%s%s takes %d args, stack has %d", owner, name, desc, len(rest), len(vals))
-		}
-		for i, t := range rest[:len(vals)] {
-			callArgs = append(callArgs, l.conv(t, vals[i]))
-		}
-		for _, e := range intr.Extra {
-			parts := strings.SplitN(e, " ", 2)
-			val := "0"
-			if len(parts) == 2 {
-				val = parts[1]
-			}
-			callArgs = append(callArgs, llvm.Arg{Type: parts[0], Val: val})
-		}
-		if intr.StaticClass != "" {
-			if l.w.ClassRef(intr.StaticClass) == nil {
-				return "", false, fmt.Errorf("class %s", intr.StaticClass)
-			}
-			callArgs = append(callArgs, llvm.Arg{Type: "ptr", Val: "@" + classSym(intr.StaticClass)})
-		}
-		if intr.CallerArg {
-			caller := "null"
-			if l.ci != nil && l.ci.Name != "" {
-				caller = "@" + classSym(l.ci.Name)
-			}
-			callArgs = append(callArgs, llvm.Arg{Type: "ptr", Val: caller})
-		}
-		if intr.Sym == "" {
-			if intr.Self {
-				return recv, true, nil
-			}
-			return "", false, nil
-		}
-		sym := intr.Sym
-		if intr.Dispatch != "" && in.Op != classfile.OpInvokespecial {
-			sym = intr.Dispatch
-		}
-		if intr.Sym == "jc_throwable_fillInStackTrace" && in.Op == classfile.OpInvokevirtual {
-			sym = "jc_throwable_fillInStackTraceVirtual"
-		}
-		if in.Op == classfile.OpInvokevirtual && intr.VirtualSym != "" {
-			sym = intr.VirtualSym
-		}
-		out := l.callRet(intr.Ret, sym, callArgs...)
-		if sig.Return.Kind == classfile.Void {
-			return "", false, nil
-		}
-		if intr.Self {
-			return recv, true, nil
-		}
-		return l.convRet(intr.Ret, out), true, nil
+		return l.callIntrinsic(in, owner, name, desc, sig, recv, vals, intr)
 	}
 
 	l.checkLoaderConstraint(owner, desc)
@@ -1767,6 +1703,145 @@ func (l *lowerer) callInvoke(in classfile.Instr, owner, name, desc string, sig c
 	if rtype == "void" {
 		return "", false, nil
 	}
+	return out, true, nil
+}
+
+// callIntrinsic lowers a direct runtime-intrinsic call.
+func (l *lowerer) callIntrinsic(in classfile.Instr, owner, name, desc string, sig classfile.MethodSig, recv string, vals []string, intr *Intrinsic) (string, bool, error) {
+	// Runtime intrinsics can throw; record the call site so exception
+	// handler ranges match the instruction that raised.
+	l.setPC(in.PC)
+	var callArgs []llvm.Arg
+	if intr.ClassArg {
+		callArgs = append(callArgs, llvm.Arg{Type: "ptr", Val: "@" + classSym(owner)})
+	}
+	if intr.Recv {
+		callArgs = append(callArgs, l.conv("i64", recv))
+	}
+	if intr.DropArgs {
+		if intr.Sym != "" {
+			l.callRet(intr.Ret, intr.Sym)
+		}
+		return "", false, nil
+	}
+	rest := intr.Params[btoi(intr.Recv):]
+	if len(rest) != len(vals)+len(intr.Extra) {
+		return "", false, fmt.Errorf("intrinsic %s.%s%s takes %d args, stack has %d", owner, name, desc, len(rest), len(vals))
+	}
+	for i, t := range rest[:len(vals)] {
+		callArgs = append(callArgs, l.conv(t, vals[i]))
+	}
+	for _, e := range intr.Extra {
+		parts := strings.SplitN(e, " ", 2)
+		val := "0"
+		if len(parts) == 2 {
+			val = parts[1]
+		}
+		callArgs = append(callArgs, llvm.Arg{Type: parts[0], Val: val})
+	}
+	if intr.StaticClass != "" {
+		if l.w.ClassRef(intr.StaticClass) == nil {
+			return "", false, fmt.Errorf("class %s", intr.StaticClass)
+		}
+		callArgs = append(callArgs, llvm.Arg{Type: "ptr", Val: "@" + classSym(intr.StaticClass)})
+	}
+	if intr.CallerArg {
+		caller := "null"
+		if l.ci != nil && l.ci.Name != "" {
+			caller = "@" + classSym(l.ci.Name)
+		}
+		callArgs = append(callArgs, llvm.Arg{Type: "ptr", Val: caller})
+	}
+	if intr.Sym == "" {
+		if intr.Self {
+			return recv, true, nil
+		}
+		return "", false, nil
+	}
+	sym := intr.Sym
+	if intr.Dispatch != "" && in.Op != classfile.OpInvokespecial {
+		sym = intr.Dispatch
+	}
+	if intr.Sym == "jc_throwable_fillInStackTrace" && in.Op == classfile.OpInvokevirtual {
+		sym = "jc_throwable_fillInStackTraceVirtual"
+	}
+	if in.Op == classfile.OpInvokevirtual && intr.VirtualSym != "" {
+		sym = intr.VirtualSym
+	}
+	out := l.callRet(intr.Ret, sym, callArgs...)
+	if sig.Return.Kind == classfile.Void {
+		return "", false, nil
+	}
+	if intr.Self {
+		return recv, true, nil
+	}
+	return l.convRet(intr.Ret, out), true, nil
+}
+
+// callInterfaceIntrinsicFallback dispatches an invokeinterface/invokevirtual
+// whose declared type also has a runtime intrinsic. Compiled/synthetic
+// implementations must win over the intrinsic; runtime builtin receivers
+// without a compiled entry fall back to the intrinsic implementation.
+func (l *lowerer) callInterfaceIntrinsicFallback(in classfile.Instr, owner, name, desc string, sig classfile.MethodSig, recv string, vals []string, intr *Intrinsic) (string, bool, error) {
+	if l.w.mustClass(owner) == nil {
+		return "", false, fmt.Errorf("unknown interface %s", owner)
+	}
+	l.setPC(in.PC)
+	k64 := l.callRet("i64", "jc_obj_class", llvm.Arg{Type: "i64", Val: recv})
+	klass := l.asObj(k64)
+	nameID := l.w.RawID(name)
+	descID := l.w.RawID(desc)
+	var fn string
+	if in.Op == classfile.OpInvokeinterface {
+		fn = l.b.Call("ptr", "@jc_itab_lookup_compiled",
+			llvm.Arg{Type: "ptr", Val: klass},
+			llvm.Arg{Type: "ptr", Val: "@" + classSym(owner)},
+			llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", nameID)},
+			llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", descID)})
+	} else {
+		fn = l.b.Call("ptr", "@jc_virtual_lookup_compiled",
+			llvm.Arg{Type: "ptr", Val: klass},
+			llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", nameID)},
+			llvm.Arg{Type: "ptr", Val: fmt.Sprintf("@raw.%d", descID)})
+	}
+	hasFn := l.b.Icmp("ne", "ptr", fn, "null")
+	base := strings.TrimPrefix(l.fn.Tmp(), "%")
+	dynLbl, intrLbl, doneLbl := "ifin_dyn_"+base, "ifin_intr_"+base, "ifin_done_"+base
+	l.b.CondBr(hasFn, dynLbl, intrLbl)
+
+	args := []llvm.Arg{{Type: "i64", Val: recv}}
+	for _, v := range vals {
+		args = append(args, llvm.Arg{Type: "i64", Val: v})
+	}
+	rtype := retLLVM(sig.Return)
+	dyn := l.fn.Block(dynLbl)
+	l.b = dyn
+	var dynOut string
+	if rtype == "void" {
+		l.callFrom("void", fn, args...)
+	} else {
+		dynOut = l.callFrom(rtype, fn, args...)
+	}
+	dyn.Br(doneLbl)
+
+	intrBlock := l.fn.Block(intrLbl)
+	l.b = intrBlock
+	intrOut, haveIntr, err := l.callIntrinsic(in, owner, name, desc, sig, recv, vals, intr)
+	if err != nil {
+		return "", false, err
+	}
+	intrBlock.Br(doneLbl)
+
+	done := l.fn.Block(doneLbl)
+	l.b = done
+	if rtype == "void" {
+		return "", false, nil
+	}
+	if !haveIntr {
+		intrOut = "0"
+	}
+	out := l.fn.Tmp()
+	done.Raw("%s = phi i64 [ %s, %%%s ], [ %s, %%%s ]", out, dynOut, dynLbl, intrOut, intrLbl)
 	return out, true, nil
 }
 

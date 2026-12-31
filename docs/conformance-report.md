@@ -31,10 +31,13 @@ No `jc bundle` run is used or counted as native conformance.
 - overall: `PASS`
 
 The run uses JDK 21 to match CI and `.mise.toml`: the preview cases pass
-`--release 21 --enable-preview`, and the major-version rejection fixture
-expects class-file major 70 to be unsupported. Running the same suite under
-JDK 27 produces harness mismatches (preview release check, accepted major 70,
-and vendor-version output changes) rather than native conformance failures.
+`--release 21 --enable-preview`, and the unsupported class-file major-version
+fixture is derived at runtime to be newer than both HotSpot and jc's parser
+(70 on this run). `scripts/run-conformance.sh` now rejects non-JDK-21 hosts
+before running tests with an explicit JDK 21 requirement. Running the suite
+under JDK 27 otherwise produces harness mismatches (preview release check,
+accepted class-file versions, and vendor-version output changes) rather than
+native conformance failures.
 
 Other supported host targets (for example macOS arm64/x86_64 and Linux
 aarch64) were not executed for this interim report because the runner is

@@ -1318,13 +1318,22 @@ func (w *World) ensureAnnotatedTypeClasses() {
 	}
 	for i := 0; i < len(w.Order); i++ {
 		ci := w.Classes[w.Order[i]]
-		if ci == nil || ci.CF == nil {
+		if ci == nil {
 			continue
 		}
 		cf := ci.CF
+		sig := ""
+		if cf != nil {
+			sig = cf.Signature
+		} else {
+			sig = builtinClassSignatures[ci.Name]
+		}
+		if cf == nil && sig == "" {
+			continue
+		}
 		var classVars map[string]typeVarInfo
-		if cf.Signature != "" {
-			s, ins, vars := parseClassSignature(cf.Signature)
+		if sig != "" {
+			s, ins, vars := parseClassSignature(sig)
 			classVars = vars
 			visit(s)
 			for _, in := range ins {
@@ -1335,6 +1344,9 @@ func (w *World) ensureAnnotatedTypeClasses() {
 					visit(b)
 				}
 			}
+		}
+		if cf == nil {
+			continue
 		}
 		for _, f := range cf.Fields {
 			visit(fieldTypeTree(f))
@@ -1393,15 +1405,24 @@ func (w *World) EmitAnnotatedTypeTable(m *llvm.Module) (string, int) {
 	}
 	for _, name := range w.Order {
 		ci := w.Classes[name]
-		if ci == nil || ci.CF == nil {
+		if ci == nil {
 			continue
 		}
 		cf := ci.CF
+		sig := ""
+		if cf != nil {
+			sig = cf.Signature
+		} else {
+			sig = builtinClassSignatures[name]
+		}
+		if cf == nil && sig == "" {
+			continue
+		}
 		var classVars map[string]typeVarInfo
 		var super *typeNode
 		var ifaces []*typeNode
-		if cf.Signature != "" {
-			s, ins, vars := parseClassSignature(cf.Signature)
+		if sig != "" {
+			s, ins, vars := parseClassSignature(sig)
 			classVars = vars
 			super = attachVarBounds(s, classVars, 1)
 			for _, in := range ins {
@@ -1412,15 +1433,33 @@ func (w *World) EmitAnnotatedTypeTable(m *llvm.Module) (string, int) {
 					declVarNode(tv.name, tv.info, 1, classVars))
 			}
 		}
-		if super == nil && cf.SuperName != "" {
-			super = &typeNode{Kind: typeNodeClass, Name: cf.SuperName, Desc: "L" + cf.SuperName + ";"}
+		superName := ""
+		if cf != nil {
+			superName = cf.SuperName
+		} else if ci.Sup != nil {
+			superName = ci.Sup.Name
+		}
+		if super == nil && superName != "" {
+			super = &typeNode{Kind: typeNodeClass, Name: superName, Desc: "L" + superName + ";"}
 		}
 		if len(ifaces) == 0 {
-			for _, in := range cf.Interfaces {
-				ifaces = append(ifaces, &typeNode{Kind: typeNodeClass, Name: in, Desc: "L" + in + ";"})
+			if cf != nil {
+				for _, in := range cf.Interfaces {
+					ifaces = append(ifaces, &typeNode{Kind: typeNodeClass, Name: in, Desc: "L" + in + ";"})
+				}
+			} else {
+				for _, in := range ci.Ifaces {
+					if in != nil {
+						ifaces = append(ifaces, &typeNode{Kind: typeNodeClass, Name: in.Name, Desc: "L" + in.Name + ";"})
+					}
+				}
 			}
 		}
-		if cf.Name != "java/lang/Object" && !cf.IsInterface() && cf.SuperName != "" {
+		isIface := ci.IsIface
+		if cf != nil {
+			isIface = cf.IsInterface()
+		}
+		if name != "java/lang/Object" && !isIface && superName != "" {
 			if super == nil {
 				super = objectNode()
 			}
@@ -1431,6 +1470,9 @@ func (w *World) EmitAnnotatedTypeTable(m *llvm.Module) (string, int) {
 				in = objectNode()
 			}
 			addRoot(ci, "", "", 0x10, int32(i), in)
+		}
+		if cf == nil {
+			continue
 		}
 		for _, f := range cf.Fields {
 			tree := fieldTypeTree(f)

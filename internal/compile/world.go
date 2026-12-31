@@ -151,6 +151,14 @@ type World struct {
 	// ifaceMono maps "iface|name|desc" to the only implementation present in
 	// the world, letting invokeinterface bind directly.
 	ifaceMono map[string]string
+	// ifaceHasImpl marks interfaces implemented by at least one compiled or
+	// synthetic class. Interfaces with compiled implementations must dispatch
+	// dynamically so user overrides are not shadowed by a runtime intrinsic.
+	ifaceHasImpl map[string]bool
+	// classOverrides marks "class|name|desc" intrinsic keys overridden by a
+	// compiled subclass. Such calls must prefer the compiled override while
+	// still falling back to the intrinsic for native runtime receivers.
+	classOverrides map[string]bool
 	// indyIfaces are interfaces implemented by lambda call sites, which can add
 	// implementations after Load and must not be devirtualized.
 	indyIfaces map[string]bool
@@ -1137,10 +1145,67 @@ func (w *World) collectIndyInterfaces() {
 	}
 }
 
+// intrinsicNeedsDynamic reports whether a call with a runtime intrinsic must
+// first try compiled/synthetic receiver implementations. This keeps user
+// overrides of JDK containers, iterators, writers and similar types from being
+// shadowed by the native runtime intrinsic.
+func (w *World) intrinsicNeedsDynamic(op byte, owner, name, desc string) bool {
+	switch op {
+	case classfile.OpInvokeinterface:
+		return w.dynamicCode || w.ifaceHasImpl[owner]
+	case classfile.OpInvokevirtual:
+		return w.dynamicCode || w.classOverrides[owner+"|"+name+"|"+desc]
+	}
+	return false
+}
+
 // markMonomorphicInterfaces records interface methods with exactly one
 // implementation in the closed world.
 func (w *World) markMonomorphicInterfaces() {
 	w.ifaceMono = map[string]string{}
+	w.ifaceHasImpl = map[string]bool{}
+	w.classOverrides = map[string]bool{}
+	for _, name := range w.Order {
+		ci := w.Classes[name]
+		if (ci.CF == nil && !ci.Synthetic) || ci.IsIface || ci.IsArray {
+			continue
+		}
+		for c := ci.Sup; c != nil; c = c.Sup {
+			if c.CF != nil {
+				continue
+			}
+			for k, m := range ci.Methods {
+				if m == nil || m.Static || m.Name == "<init>" || m.Name == "<clinit>" {
+					continue
+				}
+				if _, ok := intrinsics[intKey(c.Name, m.Name, m.Desc)]; ok {
+					w.classOverrides[c.Name+"|"+k] = true
+				}
+			}
+		}
+		seenIface := map[string]bool{}
+		var markIface func(in *ClassInfo)
+		markIface = func(in *ClassInfo) {
+			if in == nil || seenIface[in.Name] {
+				return
+			}
+			seenIface[in.Name] = true
+			w.ifaceHasImpl[in.Name] = true
+			for _, sup := range in.Ifaces {
+				markIface(sup)
+			}
+		}
+		var walkIface func(c *ClassInfo)
+		walkIface = func(c *ClassInfo) {
+			for _, in := range c.Ifaces {
+				markIface(in)
+			}
+			if c.Sup != nil {
+				walkIface(c.Sup)
+			}
+		}
+		walkIface(ci)
+	}
 	if w.dynamicCode {
 		return
 	}
@@ -1328,6 +1393,7 @@ func (w *World) load(name string) error {
 			ci.Loaded = true
 			return nil
 		}
+		delete(w.Classes, name)
 		return fmt.Errorf("class not found: %s (%v)", name, err)
 	}
 	ci.CF = cf
@@ -1345,10 +1411,23 @@ func (w *World) finish(ci *ClassInfo) error {
 	}
 	ci.Loaded = true
 	if ci.CF.SuperName != "" {
-		ci.Sup = w.mustClass(ci.CF.SuperName)
+		if err := w.load(ci.CF.SuperName); err != nil {
+			return fmt.Errorf("%s: superclass %s: %w", ci.Name, ci.CF.SuperName, err)
+		}
+		ci.Sup = w.Classes[ci.CF.SuperName]
+		if ci.Sup == nil {
+			return fmt.Errorf("%s: unresolved superclass %s", ci.Name, ci.CF.SuperName)
+		}
 	}
 	for _, in := range ci.CF.Interfaces {
-		ci.Ifaces = append(ci.Ifaces, w.mustClass(in))
+		if err := w.load(in); err != nil {
+			return fmt.Errorf("%s: interface %s: %w", ci.Name, in, err)
+		}
+		ic := w.Classes[in]
+		if ic == nil {
+			return fmt.Errorf("%s: unresolved interface %s", ci.Name, in)
+		}
+		ci.Ifaces = append(ci.Ifaces, ic)
 	}
 	for _, m := range ci.CF.Methods {
 		sig, err := classfile.ParseMethodSig(m.Descriptor)
@@ -1706,7 +1785,7 @@ func (w *World) buildVtables() {
 		var walk func(c *ClassInfo)
 		walk = func(c *ClassInfo) {
 			for _, in := range c.Ifaces {
-				if seen[in.Name] {
+				if in == nil || seen[in.Name] {
 					continue
 				}
 				seen[in.Name] = true
@@ -1830,7 +1909,7 @@ func (w *World) defaultInitIfaces(ci *ClassInfo) []*ClassInfo {
 }
 
 func allIfaceMethods(ci *ClassInfo, seen map[string]bool) []*MethodInfo {
-	if seen[ci.Name] {
+	if ci == nil || seen[ci.Name] {
 		return nil
 	}
 	seen[ci.Name] = true
@@ -1856,6 +1935,9 @@ func allIfaceMethods(ci *ClassInfo, seen map[string]bool) []*MethodInfo {
 		}
 	}
 	for _, in := range ci.Ifaces {
+		if in == nil {
+			continue
+		}
 		out = append(out, allIfaceMethods(in, seen)...)
 	}
 	return out
