@@ -1328,6 +1328,7 @@ func (w *World) load(name string) error {
 			ci.Loaded = true
 			return nil
 		}
+		delete(w.Classes, name)
 		return fmt.Errorf("class not found: %s (%v)", name, err)
 	}
 	ci.CF = cf
@@ -1345,10 +1346,23 @@ func (w *World) finish(ci *ClassInfo) error {
 	}
 	ci.Loaded = true
 	if ci.CF.SuperName != "" {
-		ci.Sup = w.mustClass(ci.CF.SuperName)
+		if err := w.load(ci.CF.SuperName); err != nil {
+			return fmt.Errorf("%s: superclass %s: %w", ci.Name, ci.CF.SuperName, err)
+		}
+		ci.Sup = w.Classes[ci.CF.SuperName]
+		if ci.Sup == nil {
+			return fmt.Errorf("%s: unresolved superclass %s", ci.Name, ci.CF.SuperName)
+		}
 	}
 	for _, in := range ci.CF.Interfaces {
-		ci.Ifaces = append(ci.Ifaces, w.mustClass(in))
+		if err := w.load(in); err != nil {
+			return fmt.Errorf("%s: interface %s: %w", ci.Name, in, err)
+		}
+		ic := w.Classes[in]
+		if ic == nil {
+			return fmt.Errorf("%s: unresolved interface %s", ci.Name, in)
+		}
+		ci.Ifaces = append(ci.Ifaces, ic)
 	}
 	for _, m := range ci.CF.Methods {
 		sig, err := classfile.ParseMethodSig(m.Descriptor)
@@ -1706,7 +1720,7 @@ func (w *World) buildVtables() {
 		var walk func(c *ClassInfo)
 		walk = func(c *ClassInfo) {
 			for _, in := range c.Ifaces {
-				if seen[in.Name] {
+				if in == nil || seen[in.Name] {
 					continue
 				}
 				seen[in.Name] = true
@@ -1830,7 +1844,7 @@ func (w *World) defaultInitIfaces(ci *ClassInfo) []*ClassInfo {
 }
 
 func allIfaceMethods(ci *ClassInfo, seen map[string]bool) []*MethodInfo {
-	if seen[ci.Name] {
+	if ci == nil || seen[ci.Name] {
 		return nil
 	}
 	seen[ci.Name] = true
@@ -1856,6 +1870,9 @@ func allIfaceMethods(ci *ClassInfo, seen map[string]bool) []*MethodInfo {
 		}
 	}
 	for _, in := range ci.Ifaces {
+		if in == nil {
+			continue
+		}
 		out = append(out, allIfaceMethods(in, seen)...)
 	}
 	return out
