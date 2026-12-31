@@ -9,7 +9,6 @@
 
 typedef struct jc_baos {
   uint8_t *buf;
-  int32_t len;
   int32_t cap;
 } jc_baos;
 
@@ -20,12 +19,23 @@ static jc_baos *baos_of(int64_t o) {
   return b;
 }
 
-static void baos_ensure(jc_baos *b, int32_t extra) {
-  if (b->len + extra <= b->cap) return;
+/* The protected Java field count lives in the object slot after the backing
+   pointer so compiled subclasses can read and write it like HotSpot. */
+static int32_t baos_len(int64_t o) {
+  return (int32_t)*(int64_t *)((char *)(intptr_t)o + 16);
+}
+
+static void baos_set_len(int64_t o, int32_t len) {
+  *(int64_t *)((char *)(intptr_t)o + 16) = (int64_t)len;
+}
+
+static void baos_ensure(int64_t o, jc_baos *b, int32_t extra) {
+  int32_t len = baos_len(o);
+  if (len + extra <= b->cap) return;
   int32_t cap = b->cap ? b->cap : 32;
-  while (cap < b->len + extra) cap *= 2;
+  while (cap < len + extra) cap *= 2;
   uint8_t *grown = (uint8_t *)GC_MALLOC((size_t)cap);
-  if (b->len) memcpy(grown, b->buf, (size_t)b->len);
+  if (len) memcpy(grown, b->buf, (size_t)len);
   b->buf = grown;
   b->cap = cap;
 }
@@ -34,19 +44,23 @@ void jc_baos_init(int64_t o) {
   jc_baos *b = (jc_baos *)GC_MALLOC(sizeof(jc_baos));
   memset(b, 0, sizeof *b);
   *(jc_baos **)((char *)(intptr_t)o + 8) = b;
+  baos_set_len(o, 0);
 }
 
 void jc_baos_write1(int64_t o, int32_t v) {
   jc_baos *b = baos_of(o);
-  baos_ensure(b, 1);
-  b->buf[b->len++] = (uint8_t)v;
+  baos_ensure(o, b, 1);
+  int32_t len = baos_len(o);
+  b->buf[len] = (uint8_t)v;
+  baos_set_len(o, len + 1);
 }
 
 void jc_baos_write_bytes(int64_t o, const void *p, int32_t n) {
   jc_baos *b = baos_of(o);
-  baos_ensure(b, n);
-  if (n > 0) memcpy(b->buf + b->len, p, (size_t)n);
-  b->len += n;
+  baos_ensure(o, b, n);
+  int32_t len = baos_len(o);
+  if (n > 0) memcpy(b->buf + len, p, (size_t)n);
+  baos_set_len(o, len + n);
 }
 
 void jc_baos_write(int64_t o, int64_t arr, int32_t off, int32_t len) {
@@ -60,30 +74,35 @@ void jc_baos_write(int64_t o, int64_t arr, int32_t off, int32_t len) {
 void jc_baos_write_raw(int64_t o, const void *p, int32_t n) {
   if (n <= 0) return;
   jc_baos *b = baos_of(o);
-  baos_ensure(b, n);
-  memcpy(b->buf + b->len, p, (size_t)n);
-  b->len += n;
+  baos_ensure(o, b, n);
+  int32_t len = baos_len(o);
+  memcpy(b->buf + len, p, (size_t)n);
+  baos_set_len(o, len + n);
 }
 
 int64_t jc_baos_toByteArray(int64_t o) {
   jc_baos *b = baos_of(o);
-  jc_array *a = (jc_array *)jc_newarray(jc_class_for_name("[B"), b->len, 1);
-  if (b->len > 0) memcpy(a->data, b->buf, (size_t)b->len);
+  int32_t len = baos_len(o);
+  jc_array *a = (jc_array *)jc_newarray(jc_class_for_name("[B"), len, 1);
+  if (len > 0) memcpy(a->data, b->buf, (size_t)len);
   return (int64_t)(intptr_t)a;
 }
 
-int32_t jc_baos_size(int64_t o) { return baos_of(o)->len; }
+int32_t jc_baos_size(int64_t o) { return baos_len(o); }
 
-void jc_baos_reset(int64_t o) { baos_of(o)->len = 0; }
+void jc_baos_reset(int64_t o) {
+  (void)baos_of(o);
+  baos_set_len(o, 0);
+}
 
 int64_t jc_baos_to_string(int64_t o) {
   jc_baos *b = baos_of(o);
-  return jc_string_from_utf8((const char *)b->buf, b->len);
+  return jc_string_from_utf8((const char *)b->buf, baos_len(o));
 }
 
 void jc_baos_writeTo(int64_t o, int64_t out) {
   jc_baos *b = baos_of(o);
-  jc_stream_write_bytes(out, b->buf, b->len);
+  jc_stream_write_bytes(out, b->buf, baos_len(o));
 }
 
 /* --------------------------------------------------- ByteArrayInputStream */
@@ -110,9 +129,10 @@ static void data_write(int64_t out, const uint8_t *p, int32_t n) {
   if (out == 0) jc_throw_null();
   if (is_baos(out)) {
     jc_baos *b = baos_of(out);
-    baos_ensure(b, n);
-    if (n > 0) memcpy(b->buf + b->len, p, (size_t)n);
-    b->len += n;
+    baos_ensure(out, b, n);
+    int32_t len = baos_len(out);
+    if (n > 0) memcpy(b->buf + len, p, (size_t)n);
+    baos_set_len(out, len + n);
     return;
   }
   jc_stream_write_bytes(out, p, n);
@@ -201,7 +221,7 @@ void jc_dos_flush(int64_t o) {
 
 int32_t jc_dos_size(int64_t o) {
   int64_t out = dos_of(o);
-  return is_baos(out) ? baos_of(out)->len : 0;
+  return is_baos(out) ? baos_len(out) : 0;
 }
 
 void jc_dos_close(int64_t o) {

@@ -153,7 +153,7 @@ func init() {
 		"java/io/FileWriter":                      {Name: "java/io/FileWriter", Super: "java/io/OutputStreamWriter", Size: 16},
 		"java/io/BufferedWriter":                  {Name: "java/io/BufferedWriter", Super: "java/io/Writer", Size: 16},
 		"java/io/PrintWriter":                     {Name: "java/io/PrintWriter", Super: "java/io/Writer", Size: 16},
-		"java/io/ByteArrayOutputStream":           {Name: "java/io/ByteArrayOutputStream", Super: "java/io/OutputStream", Size: 16},
+		"java/io/ByteArrayOutputStream":           {Name: "java/io/ByteArrayOutputStream", Super: "java/io/OutputStream", Size: 24, Fields: map[string]int{"countI": 16}},
 		"java/io/ByteArrayInputStream":            {Name: "java/io/ByteArrayInputStream", Super: "java/io/InputStream", Size: 16},
 		"java/io/DataOutputStream":                {Name: "java/io/DataOutputStream", Super: "java/io/OutputStream", Size: 16},
 		"java/io/DataInputStream":                 {Name: "java/io/DataInputStream", Super: "java/io/InputStream", Size: 16},
