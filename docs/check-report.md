@@ -399,7 +399,7 @@ HotSpot output. Passing apps were promoted into the example/test suite.
 | `SQLiteProbe` | PASS | PASS | `true:jc`; existing `TestJDBCSQLiteJar` covers prepared queries and cleanup |
 | `JacksonProbe` (databind) | PASS | PASS | Output `1jc12`; promoted to `examples/jackson` + `TestJacksonDatabindJar` (LRUMap/PrivateMaxEntriesMap entrySet iteration, tree parsing, POJO round-trip) |
 | `Jackson core` streaming app | PASS | PASS | `JsonParser`/`JsonGenerator` output matches HotSpot; promoted to `examples/jackson` + `TestJacksonCoreJar` |
-| `GsonProbe` (toJson/fromJson) | PASS | FAIL | ABRT: `no interface implementation of java/util/concurrent/ConcurrentMap.putAll(Ljava/util/Map;)V on java/util/concurrent/ConcurrentHashMap` in `Gson.getAdapter` |
+| `GsonProbe` (toJson/fromJson) | PASS | PASS | Output matches HotSpot; promoted to `examples/gson/GsonRoundTripApp.java` + `TestGsonRoundTripJar` |
 | `GuavaProbe` | PASS | PASS | Output matches HotSpot; promoted to `examples/guava` + `TestGuavaJar` |
 | `NettyProbe` | FAIL | - | Rerun after #230: no nil `ClassInfo` panic; fails cleanly with verifier mismatch `AnnotationValue$ForAnnotationDescription.filter`: return type `java/lang/Object` is not assignable to `AnnotationValue`; real Netty core echo app still passes `TestNettyJarEcho` |
 | `Log4jApiProbe` | FAIL | - | Missing `LambdaMetafactory.metafactory` at `ServiceLoaderUtil.callServiceLoader` |

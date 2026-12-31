@@ -649,8 +649,9 @@ scripts/fetch-test-jars.sh
 
 ### Gson
 
-`examples/gson` parses JSON with [Gson](https://mvnrepository.com/artifact/com.google.code.gson/gson)
-and builds `JsonObject` values with strings, booleans and arrays.
+`examples/gson` parses JSON with [Gson](https://mvnrepository.com/artifact/com.google.code.gson/gson),
+builds `JsonObject` values with strings, booleans and arrays, and demonstrates
+`GsonBuilder`, `toJson` and `fromJson` in `GsonRoundTripApp.java`.
 
 ```sh
 scripts/fetch-test-jars.sh

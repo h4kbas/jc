@@ -11,6 +11,7 @@ var builtinClassSignatures = map[string]string{
 	"java/util/ListIterator":                 "<E:Ljava/lang/Object;>Ljava/lang/Object;Ljava/util/Iterator<TE;>;",
 	"java/util/Collection":                   "<E:Ljava/lang/Object;>Ljava/lang/Object;Ljava/lang/Iterable<TE;>;",
 	"java/util/List":                         "<E:Ljava/lang/Object;>Ljava/lang/Object;Ljava/util/Collection<TE;>;",
+	"java/util/Queue":                        "<E:Ljava/lang/Object;>Ljava/lang/Object;Ljava/util/Collection<TE;>;",
 	"java/util/Set":                          "<E:Ljava/lang/Object;>Ljava/lang/Object;Ljava/util/Collection<TE;>;",
 	"java/util/SortedSet":                    "<E:Ljava/lang/Object;>Ljava/lang/Object;Ljava/util/Set<TE;>;",
 	"java/util/NavigableSet":                 "<E:Ljava/lang/Object;>Ljava/lang/Object;Ljava/util/SortedSet<TE;>;",
