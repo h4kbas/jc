@@ -552,7 +552,7 @@ func init() {
 		disp(own, "overrides", "(Ljavax/lang/model/element/ExecutableElement;Ljavax/lang/model/element/ExecutableElement;Ljavax/lang/model/element/TypeElement;)Z", "jc_model_zero3", "i32", "i64", "i64", "i64", "i64")
 		disp(own, "getConstantExpression", "(Ljava/lang/Object;)Ljava/lang/String;", "jc_model_toString", "i64", "i64", "i64")
 		disp(own, "printElements", "(Ljava/io/Writer;[Ljavax/lang/model/element/Element;)V", "jc_model_noop2_3", "void", "i64", "i64", "i64")
-		disp(own, "isFunctionalInterface", "(Ljavax/lang/model/element/TypeElement;)Z", "jc_doc_elem_zero", "i32", "i64", "i64")
+		disp(own, "isFunctionalInterface", "(Ljavax/lang/model/element/TypeElement;)Z", "jc_doc_elem_zero2", "i32", "i64", "i64")
 	}
 	reg("jc/ElementsImpl", "<init>", "()V", "jc_tool_noop", "void", true, "i64")
 

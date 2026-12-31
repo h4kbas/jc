@@ -570,3 +570,24 @@ func TestVerifyLegacyInference(t *testing.T) {
 		wantVerifyError(t, cf2, m2, "not assignable")
 	})
 }
+
+func TestWorldAssignableUnresolvedOptionalBase(t *testing.T) {
+	w := &World{Classes: map[string]*ClassInfo{
+		"app/Service": {
+			Name: "app/Service",
+			CF:   &classfile.Class{Name: "app/Service", SuperName: "opt/Base"},
+		},
+		"opt/Base":    {Name: "opt/Base", Missing: true},
+		"opt/Target":  {Name: "opt/Target", CF: &classfile.Class{Name: "opt/Target"}},
+		"opt/Unknown": {Name: "opt/Unknown", Missing: true},
+	}}
+	if !w.assignableName("app/Service", "opt/Target") {
+		t.Fatal("class with unresolved superclass should be conservatively assignable")
+	}
+	if !w.assignableName("opt/Base", "opt/Target") {
+		t.Fatal("missing source class should be conservatively assignable")
+	}
+	if !w.assignableName("app/Service", "opt/Unknown") {
+		t.Fatal("missing target class should be conservatively assignable")
+	}
+}
