@@ -92,6 +92,11 @@ fetch org/locationtech/jts/jts-core/1.19.0/jts-core-1.19.0.jar
 fetch org/osgi/org.osgi.core/6.0.0/org.osgi.core-6.0.0.jar
 fetch xml-apis/xml-apis/1.4.01/xml-apis-1.4.01.jar
 fetch org/slf4j/slf4j-api/2.0.13/slf4j-api-2.0.13.jar
+fetch commons-cli/commons-cli/1.6.0/commons-cli-1.6.0.jar
+fetch org/apache/commons/commons-math3/3.6.1/commons-math3-3.6.1.jar
+fetch org/mindrot/jbcrypt/0.4/jbcrypt-0.4.jar
+fetch org/slf4j/slf4j-simple/2.0.13/slf4j-simple-2.0.13.jar
+fetch com/googlecode/json-simple/json-simple/1.1.1/json-simple-1.1.1.jar
 
 # Real Netty echo server and Tomcat servlet API e2e fixtures.
 fetch io/netty/netty-common/4.1.108.Final/netty-common-4.1.108.Final.jar

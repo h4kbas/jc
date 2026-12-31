@@ -21,6 +21,11 @@ Per-module JDK coverage and the CI checklist live in
 | `commons-codec:commons-codec:1.16.0` | 361 KB | Java 8 | exact stdout | Base64, hex and MD5/SHA-256 digests |
 | `org.apache.commons:commons-lang3:3.12.0` | 574 KB, 345 classes | Java 8 | exact stdout | `StringUtils` capitalize/join/split/isBlank (regex-backed), `ArrayUtils.add`, `NumberUtils.toInt`, `DateUtils.addDays` |
 | `com.fasterxml.jackson.core:jackson-core:2.17.1` | 569 KB, 218 classes | Java 8 | exact stdout | streaming `JsonParser` tokens and `JsonGenerator` object output (no databind) |
+| `commons-cli:commons-cli:1.6.0` | 59 KB | Java 8 | exact stdout | option parsing, required options, arguments and help rendering |
+| `org.apache.commons:commons-math3:3.6.1` | 2.2 MB | Java 8 | exact stdout | descriptive statistics, percentiles, `Fraction` arithmetic and `FastMath` |
+| `org.mindrot:jbcrypt:0.4` | 18 KB | Java 8 | exact stdout | `BCrypt.hashpw`/`gensalt`/`checkpw` |
+| `org.slf4j:slf4j-simple:2.0.13` + `slf4j-api:2.0.13` | 84 KB | Java 8 | exact stdout | `LoggerFactory` binding to `SimpleLoggerFactory`, parameterized logging and level checks |
+| `com.googlecode.json-simple:json-simple:1.1.1` | 24 KB | Java 8 | exact stdout | `JSONParser` object/array parsing, `JSONObject`/`JSONArray` access and serialization |
 | `com.google.code.gson:gson:2.10.1` | 283 KB | Java 8 | exact stdout | `JsonParser` access, arrays, `JsonObject` building (no serialization) |
 | `net.java.dev.jna:jna:5.14.0` | 1.9 MB | Java 8 | exact stdout | `Native.load("c")` interface mapping to `abs`, `atoi`, `getpagesize` |
 | `testdata/corpus/Core.java` | 1 class | Java 8 | exact stdout | generics, collections, exceptions, inner classes |
@@ -98,6 +103,7 @@ Per-module JDK coverage and the CI checklist live in
 | `testdata/corpus/StringApis.java` | 4 classes | Java 11 | exact stdout | `strip*`, `isBlank`, `repeat`, `lines`, `chars`/`codePoints` streams |
 | `testdata/corpus/UnicodeApis.java` | 1 class | Java 21 | exact stdout | `Character` Unicode properties/code point APIs, `String` Unicode/locale case and code point APIs, `java.text.Normalizer` NFC/NFD/NFKC/NFKD, regex Unicode categories and supplementary code points |
 | `testdata/corpus/StringBuilderEdits.java` | 2 classes | Java 8 | exact stdout | `StringBuilder` insert(int/long/char/String), append variants, indexOf, delete/replace/substring, capacity |
+| `testdata/corpus/StringBuilderSnapshot.java` | 1 class | Java 8 | exact stdout | `StringBuilder`/`StringBuffer.toString()` immutable snapshots after `setLength`/`delete`/append |
 | `testdata/corpus/ZipChecksums.java` | 2 classes | Java 8 | exact stdout | `CRC32`/`Adler32` byte and array updates, ranges, reset |
 | `testdata/corpus/ZipStreams.java` | 2 classes | Java 8 | exact stdout | `Deflater`/`Inflater` round trip, zlib fixture decode, `InflaterInputStream`, `GZIPInputStream` |
 | `testdata/corpus/ZipArchives.java` | 4 classes | Java 8 | exact stdout | `ZipInputStream` over a JDK-written archive (stored/deflated/dir), `ZipOutputStream` write + read back |

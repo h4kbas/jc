@@ -39,7 +39,7 @@ round trip exactly, and compares the serialized document as JSON because
 `HashMap` iteration order is unspecified (the runtime keeps insertion order,
 HotSpot hashes).
 
-## Commons Collections 4.4, Commons Codec 1.16.0, Commons Lang 3.12.0, Jackson Core 2.17.1, Gson 2.10.1, JNA 5.14.0
+## Commons Collections 4.4, Commons Codec 1.16.0, Commons Lang 3.12.0, Commons CLI 1.6.0, Commons Math 3.6.1, Jackson Core 2.17.1, Gson 2.10.1, jBCrypt 0.4, SLF4J Simple 2.0.13, JSON.simple 1.1.1, JNA 5.14.0
 
 ```
 $ ./build/jc build -cp testdata/jars/commons-collections4-4.4.jar \
@@ -66,6 +66,15 @@ $ ./build/jc build -cp testdata/jars/jackson-core-2.17.1.jar \
     -o jackson examples/jackson/JacksonCoreApp.java && ./jackson
 tokens=f=name;s=jc;f=values;i=1;i=2;i=3;f=ok;b=true
 json={"name":"jc","answer":42,"ok":true}
+$ ./build/jc build -cp testdata/jars/commons-cli-1.6.0.jar \
+    -o cli examples/cli/CliApp.java && ./cli
+name=jc
+verbose=true,args=1
+help=true,required=true
+$ ./build/jc build -cp testdata/jars/commons-math3-3.6.1.jar \
+    -o math examples/math/MathApp.java && ./math
+mean=4.0,stddev=3.536,median=3.0
+sqrt=12,max=3.5,fraction=1 / 2
 $ ./build/jc build -cp testdata/jars/gson-2.10.1.jar \
     -o gsonapp examples/gson/GsonApp.java && ./gsonapp
 name=jc
@@ -75,6 +84,20 @@ ok=true
 has=true,false
 built=jc:true
 size=4:3
+$ ./build/jc build -cp testdata/jars/jbcrypt-0.4.jar \
+    -o bcrypt examples/bcrypt/BcryptApp.java && ./bcrypt
+match=true
+mismatch=false
+prefix=true,length=60
+$ ./build/jc build -cp testdata/jars/slf4j-api-2.0.13.jar:testdata/jars/slf4j-simple-2.0.13.jar \
+    -o slf4j examples/slf4j/Slf4jApp.java && ./slf4j
+factory=org.slf4j.simple.SimpleLoggerFactory
+logger=Slf4jApp
+enabled=true:false
+$ ./build/jc build -cp testdata/jars/json-simple-1.1.1.jar \
+    -o jsonsimple examples/jsonsimple/JsonSimpleApp.java && ./jsonsimple
+{"name":"jc","sum":6}
+name=jc,count=3,sum=6
 $ ./build/jc build -cp testdata/jars/jna-5.14.0.jar \
     -o nativeapp examples/native/JnaApp.java && ./nativeapp
 abs=42
@@ -83,10 +106,12 @@ pageSize=4096
 ```
 
 `TestCommonsCollectionsJar`, `TestCommonsCodecJar`, `TestCommonsLangJar`,
-`TestJacksonCoreJar`, `TestGsonJar`, `TestGsonRoundTripJar` and `TestJNAExample`
-require byte-identical stdout against HotSpot. The JNA example loads POSIX libc and is skipped on
-Windows. The wider popular JAR matrix, including native build/run follow-up
-for databind/full Gson/Guava/Netty/H2 and other libraries, is recorded in
+`TestCommonsCLIJar`, `TestCommonsMathJar`, `TestJacksonCoreJar`,
+`TestGsonJar`, `TestGsonRoundTripJar`, `TestBcryptJar`, `TestSlf4jSimpleJar`,
+`TestJsonSimpleJar` and `TestJNAExample` require byte-identical stdout against HotSpot. The JNA
+example loads POSIX libc and is skipped on Windows. The wider popular JAR
+matrix, including native build/run follow-up for databind/full Gson/Guava/
+Netty/H2 and other libraries, is recorded in
 [docs/check-report.md](check-report.md).
 
 ## GeographicLib-Java 2.0 (geodesic math, Java 7 bytecode)
@@ -2263,6 +2288,19 @@ u=Zcb done
 share the runtime's UTF-16 buffer with `sb_reserve`. `indexOf(String[,from])`,
 `lastIndexOf`, `capacity`/`ensureCapacity` and `codePointAt` were added.
 `TestCorpus/StringBuilderEdits` compares with HotSpot.
+
+## StringBuilder/StringBuffer toString snapshots
+
+```
+$ ./build/jc build -o sbsnap testdata/corpus/StringBuilderSnapshot.java && ./sbsnap
+name,nums,nums-suffix
+left,right
+true:true:true
+```
+
+`toString()` copies the UTF-16 buffer into a new `jc_string`, so later
+`setLength`/`delete`/`append` calls cannot mutate strings already returned.
+`TestCorpus/StringBuilderSnapshot` compares with HotSpot.
 
 ## Zip checksums (W4)
 

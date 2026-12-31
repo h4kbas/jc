@@ -52,7 +52,7 @@ done
 
 ONLY="$*"
 if [ "$FAST" = 1 ] && [ -z "$ONLY" ]; then
-  ONLY="CommonsLangProbe SQLiteProbe JacksonCoreApp GsonApp GuavaProbe JacksonProbe GsonProbe"
+  ONLY="CommonsLangProbe SQLiteProbe JacksonCoreApp GsonApp GuavaProbe JacksonProbe GsonProbe CommonsCLIProbe CommonsMathProbe BcryptProbe JsonSimpleProbe Slf4jSimpleProbe"
 fi
 
 JARS="$root/testdata/jars/report"
@@ -232,7 +232,30 @@ for path in \
   log4j/log4j/1.2.17/log4j-1.2.17.jar \
   org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.8.1/kotlinx-coroutines-core-jvm-1.8.1.jar \
   org/jetbrains/kotlinx/kotlinx-coroutines-reactor/1.8.1/kotlinx-coroutines-reactor-1.8.1.jar \
-  io/projectreactor/reactor-core/3.6.6/reactor-core-3.6.6.jar; do
+  io/projectreactor/reactor-core/3.6.6/reactor-core-3.6.6.jar \
+  commons-io/commons-io/2.16.1/commons-io-2.16.1.jar \
+  org/apache/commons/commons-text/1.12.0/commons-text-1.12.0.jar \
+  commons-cli/commons-cli/1.6.0/commons-cli-1.6.0.jar \
+  joda-time/joda-time/2.12.7/joda-time-2.12.7.jar \
+  org/yaml/snakeyaml/2.2/snakeyaml-2.2.jar \
+  org/jsoup/jsoup/1.17.2/jsoup-1.17.2.jar \
+  org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar \
+  org/apache/commons/commons-csv/1.11.0/commons-csv-1.11.0.jar \
+  org/apache/commons/commons-math3/3.6.1/commons-math3-3.6.1.jar \
+  commons-codec/commons-codec/1.16.0/commons-codec-1.16.0.jar \
+  org/apache/commons/commons-collections4/4.4/commons-collections4-4.4.jar \
+  org/mindrot/jbcrypt/0.4/jbcrypt-0.4.jar \
+  org/ow2/asm/asm/9.7/asm-9.7.jar \
+  com/googlecode/json-simple/json-simple/1.1.1/json-simple-1.1.1.jar \
+  com/github/spullara/mustache/java/compiler/0.9.14/compiler-0.9.14.jar \
+  org/slf4j/slf4j-simple/2.0.13/slf4j-simple-2.0.13.jar \
+  ch/qos/logback/logback-classic/1.5.6/logback-classic-1.5.6.jar \
+  ch/qos/logback/logback-core/1.5.6/logback-core-1.5.6.jar \
+  info/picocli/picocli/4.7.6/picocli-4.7.6.jar \
+  com/google/protobuf/protobuf-java/3.25.3/protobuf-java-3.25.3.jar \
+  net/minidev/json-smart/2.5.0/json-smart-2.5.0.jar \
+  net/minidev/accessors-smart/2.5.0/accessors-smart-2.5.0.jar \
+  com/jayway/jsonpath/json-path/2.9.0/json-path-2.9.0.jar; do
   fetch_maven "$path"
 done
 fi
@@ -437,6 +460,23 @@ run_probe GroovyProbe 8 "$JARS/groovy-4.0.21.jar:$JARS/xml-apis-1.4.01.jar:$JARS
 run_probe KotlinProbe 8 "$JARS/kotlin-stdlib-2.0.0.jar:$JARS/annotations-24.1.0.jar"
 run_probe OkHttpProbe 8 "$JARS/okhttp-4.12.0.jar:$JARS/okio-jvm-3.6.0.jar:$JARS/kotlin-stdlib-2.0.0.jar:$JARS/annotations-24.1.0.jar:$STUBS_JAR"
 run_probe SpringProbe 17 "$JARS/spring-core-6.1.8.jar:$JARS/spring-jcl-6.1.8.jar:$JARS/spring-beans-6.1.8.jar:$JARS/spring-context-6.1.8.jar:$JARS/spring-aop-6.1.8.jar:$JARS/spring-expression-6.1.8.jar:$JARS/xml-apis-1.4.01.jar:$JARS/kotlin-stdlib-2.0.0.jar:$JARS/crac-1.5.0.jar:$JARS/kotlin-reflect-2.0.0.jar:$JARS/reactive-streams-1.0.4.jar:$JARS/jakarta.ejb-api-4.0.1.jar:$JARS/jakarta.annotation-api-2.1.1.jar:$JARS/log4j-api-2.23.1.jar:$JARS/slf4j-api-2.0.13.jar:$JARS/groovy-4.0.21.jar:$JARS/kotlinx-coroutines-core-jvm-1.8.1.jar:$JARS/kotlinx-coroutines-reactor-1.8.1.jar:$JARS/reactor-core-3.6.6.jar"
+run_probe CommonsIOProbe 8 "$JARS/commons-io-2.16.1.jar"
+run_probe CommonsTextProbe 8 "$JARS/commons-text-1.12.0.jar:$root/testdata/jars/commons-lang3-3.12.0.jar"
+run_probe CommonsCLIProbe 8 "$JARS/commons-cli-1.6.0.jar"
+run_probe CommonsCSVProbe 8 "$JARS/commons-csv-1.11.0.jar:$JARS/commons-codec-1.16.0.jar:$root/testdata/jars/commons-lang3-3.12.0.jar:$JARS/commons-text-1.12.0.jar:$JARS/commons-collections4-4.4.jar:$JARS/commons-io-2.16.1.jar"
+run_probe CommonsMathProbe 8 "$JARS/commons-math3-3.6.1.jar"
+run_probe JodaTimeProbe 8 "$JARS/joda-time-2.12.7.jar"
+run_probe SnakeYAMLProbe 8 "$JARS/snakeyaml-2.2.jar"
+run_probe JsoupProbe 8 "$JARS/jsoup-1.17.2.jar:$JARS/jspecify-1.0.0.jar"
+run_probe BcryptProbe 8 "$JARS/jbcrypt-0.4.jar"
+run_probe ASMProbe 8 "$JARS/asm-9.7.jar"
+run_probe JsonSimpleProbe 8 "$JARS/json-simple-1.1.1.jar"
+run_probe MustacheProbe 8 "$JARS/compiler-0.9.14.jar"
+run_probe Slf4jSimpleProbe 8 "$JARS/slf4j-api-2.0.13.jar:$JARS/slf4j-simple-2.0.13.jar"
+run_probe LogbackProbe 8 "$JARS/logback-classic-1.5.6.jar:$JARS/logback-core-1.5.6.jar:$JARS/slf4j-api-2.0.13.jar"
+run_probe PicocliProbe 8 "$JARS/picocli-4.7.6.jar"
+run_probe ProtobufProbe 8 "$JARS/protobuf-java-3.25.3.jar"
+run_probe JsonPathProbe 8 "$JARS/json-path-2.9.0.jar:$JARS/json-smart-2.5.0.jar:$JARS/accessors-smart-2.5.0.jar:$JARS/asm-9.7.jar:$JARS/slf4j-api-2.0.13.jar:$JARS/jackson-databind-2.17.1.jar:$JARS/jackson-core-2.17.1.jar:$JARS/jackson-annotations-2.17.1.jar:$JARS/gson-2.10.1.jar"
 run_es
 
 if [ "$NATIVE" = 1 ]; then

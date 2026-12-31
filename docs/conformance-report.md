@@ -18,8 +18,8 @@ No `jc bundle` run is used or counted as native conformance.
 
 ## Run metadata
 
-- date: `2026-12-30T19:26:56Z`
-- commit: `d2ecdf4` (base before this report commit)
+- date: `2026-12-31T12:02:03Z`
+- commit: `38d311b` (base before this report update)
 - host: `Linux 6.18.69-1-cachyos-lts x86_64`
 - host target: `x86_64-unknown-linux-gnu`
 - go: `go1.27.5-X:nodwarf5 linux/amd64`
@@ -27,7 +27,7 @@ No `jc bundle` run is used or counted as native conformance.
 - llc/LLVM: `23.1.7`
 - clang: `23.1.7`
 - manifest: `testdata/conformance/public-suite.tsv`
-- wall time: `114.353s` (public conformance Go test)
+- wall time: `123.086s` (public conformance Go test)
 - overall: `PASS`
 
 The run uses JDK 21 to match CI and `.mise.toml`: the preview cases pass

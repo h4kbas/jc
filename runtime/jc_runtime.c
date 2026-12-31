@@ -3121,10 +3121,13 @@ void jc_sb_reverse(int64_t sb) {
 
 int64_t jc_sb_to_string(int64_t sb) {
   jc_sb *b = (jc_sb *)(intptr_t)sb;
-  jc_string *s = (jc_string *)GC_MALLOC(sizeof(jc_string));
+  jc_string *s = (jc_string *)jc_gc_alloc(sizeof(jc_string));
   s->klass = g_string;
   s->length = b->len;
-  s->chars = b->data;
+  s->hash = 0;
+  s->chars = (uint16_t *)jc_gc_alloc(sizeof(uint16_t) * (size_t)(b->len + 1));
+  if (b->len) memcpy(s->chars, b->data, sizeof(uint16_t) * (size_t)b->len);
+  s->chars[b->len] = 0;
   return (int64_t)(intptr_t)s;
 }
 

@@ -240,6 +240,14 @@ static void sc_release(sc_context ctx) {
   if (ctx && g_sc.release) g_sc.release(ctx);
 }
 
+static int sc_available(void) {
+  if (!sc_load_api()) return 0;
+  sc_context ctx = sc_establish();
+  if (!ctx) return 0;
+  sc_release(ctx);
+  return 1;
+}
+
 static int sc_reader_present(sc_context ctx, const char *name, uint8_t *atr, int *atrLen) {
   if (atrLen) *atrLen = 0;
   if (!ctx || !name) return 0;
@@ -502,11 +510,11 @@ static int64_t sc_make_factory(int32_t kind) {
 }
 
 int64_t jc_sc_defaultType(void) {
-  return sc_str(sc_load_api() ? "PC/SC" : "None");
+  return sc_str(sc_available() ? "PC/SC" : "None");
 }
 
 int64_t jc_sc_defaultFactory(void) {
-  int32_t kind = sc_load_api() ? 1 : 0;
+  int32_t kind = sc_available() ? 1 : 0;
   if (!g_sc_default_factory) g_sc_default_factory = sc_make_factory(kind);
   return g_sc_default_factory;
 }
@@ -516,7 +524,7 @@ int64_t jc_sc_getInstance(int64_t typeStr, int64_t params) {
   if (typeStr == 0) jc_throw_null();
   char *t = sc_utf8(typeStr);
   if (t && strcasecmp(t, "PC/SC") == 0) {
-    if (sc_load_api()) return sc_make_factory(1);
+    if (sc_available()) return sc_make_factory(1);
     sc_throw("java/security/NoSuchAlgorithmException", "Error constructing TerminalFactory for PC/SC using SunPCSC");
     return 0;
   }

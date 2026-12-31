@@ -713,3 +713,95 @@ gaps from the third-wave follow-up were fixed in #176, #181 and #171):
 All check-supported probes are now in the blocking `--fast` CI gate; remaining
 full-matrix probes are either check-unsupported or explicitly recorded as
 `SKIP`/`TIMEOUT`.
+
+## Extended popular-app probes and fresh regression run (2026-12-31)
+
+Pulled current `origin/master` at `38d311b` and re-ran the popular-app checks
+on Linux x86_64 with Go 1.27.5, Temurin JDK 21.0.13.1 and LLVM 23.1.7. Added 17
+drivers for smaller widely used libraries to `scripts/check-drivers/` and
+pinned their jars in `scripts/check-popular-jars.sh`; the check-supported apps
+were also promoted to the native example/e2e suite.
+
+Fresh `jc check` results for the extended probe set
+(`JC_CHECK_TIMEOUT=120 scripts/check-popular-jars.sh --native ...`):
+
+| Artifact | Probe | Exit | Supported | Buildable | App / JDK classes | Missing methods | Missing fields | Missing classes | Issues | Native |
+| --- | --- | ---: | --- | --- | --- | ---: | ---: | ---: | ---: | --- |
+| commons-io 2.16.1 | `CommonsIOProbe` | 1 | no | no | 347 / 675 | 36 | 9 | 8 | 71 | SKIP |
+| commons-text 1.12.0 | `CommonsTextProbe` | 1 | no | no | 191 / 679 | 2 | 0 | 0 | 2 | SKIP |
+| commons-cli 1.6.0 | `CommonsCLIProbe` | 0 | yes | yes | 25 / 130 | 0 | 0 | 0 | 0 | PASS |
+| commons-csv 1.11.0 | `CommonsCSVProbe` | 1 | no | no | 1503 / 983 | 48 | 11 | 10 | 92 | SKIP |
+| commons-math3 3.6.1 | `CommonsMathProbe` | 0 | yes | yes | 151 / 149 | 0 | 0 | 0 | 0 | PASS |
+| joda-time 2.12.7 | `JodaTimeProbe` | 124 | timeout | - | - | - | - | - | - | TIMEOUT |
+| snakeyaml 2.2 | `SnakeYAMLProbe` | 1 | no | no | 221 / 423 | 2 | 1 | 0 | 5 | SKIP |
+| jsoup 1.17.2 | `JsoupProbe` | 1 | no | no | 265 / 633 | 5 | 0 | 0 | 5 | SKIP |
+| jbcrypt 0.4 | `BcryptProbe` | 0 | yes | yes | 2 / 198 | 0 | 0 | 0 | 0 | PASS |
+| asm 9.7 | `ASMProbe` | 1 | no | no | 39 / 153 | 1 | 0 | 1 | 1 | SKIP |
+| json-simple 1.1.1 | `JsonSimpleProbe` | 0 | yes | yes | 12 / 97 | 0 | 0 | 0 | 0 | PASS |
+| mustache 0.9.14 | `MustacheProbe` | 1 | no | yes | 94 / 421 | 0 | 0 | 1 | 0 | SKIP |
+| slf4j-simple 2.0.13 | `Slf4jSimpleProbe` | 0 | yes | yes | 61 / 269 | 0 | 0 | 0 | 0 | PASS |
+| logback-classic 1.5.6 | `LogbackProbe` | 1 | no | no | 697 / 982 | 40 | 2 | 39 | 31 | SKIP |
+| picocli 4.7.6 | `PicocliProbe` | 1 | no | no | 229 / 415 | 6 | 15 | 1 | 9 | SKIP |
+| protobuf-java 3.25.3 | `ProtobufProbe` | 1 | no | no | 216 / 388 | 3 | 0 | 2 | 7 | SKIP |
+| json-path 2.9.0 | `JsonPathProbe` | 1 | no | no | 1686 / 769 | 74 | 23 | 33 | 76 | SKIP |
+
+`JodaTimeProbe` reached the 120 s check timeout. `MustacheProbe` is reported
+`buildable: true` but `supported: false` because reachability includes the
+missing `java/nio/file/InvalidPathException` class; a manual native build
+succeeds, then the binary aborts in `ReflectionObjectHandler.<clinit>` with
+`NoSuchMethodException: get`.
+
+Native passes promoted to examples and byte-identical stdout e2e tests:
+
+| Probe / app | Test | Evidence |
+| --- | --- | --- |
+| `CommonsCLIProbe` -> `examples/cli` | `TestCommonsCLIJar` | option parsing, arguments and help output match HotSpot |
+| `CommonsMathProbe` -> `examples/math` | `TestCommonsMathJar` | descriptive statistics, percentiles, `Fraction` and `FastMath` match HotSpot |
+| `BcryptProbe` -> `examples/bcrypt` | `TestBcryptJar` | hash/verify booleans and hash shape match HotSpot |
+| `JsonSimpleProbe` -> `examples/jsonsimple` | `TestJsonSimpleJar` | parser/object/array output matches HotSpot |
+| `Slf4jSimpleProbe` -> `examples/slf4j` | `TestSlf4jSimpleJar` | `SimpleLoggerFactory` binding and level checks match HotSpot |
+
+The JSON.simple run exposed a runtime aliasing bug in `jc_sb_to_string`:
+`StringBuilder.toString()`/`StringBuffer.toString()` returned the live mutable
+buffer instead of an immutable snapshot, so reusing a builder corrupted
+previously returned strings and JSON object keys. The runtime now copies the
+buffer into a new `jc_string`; regression coverage in
+`testdata/corpus/StringBuilderSnapshot.java` verifies snapshot immutability
+across `setLength`, `delete`, and subsequent appends.
+
+Near-term gaps from the extended table are small and high-leverage:
+`java/util/Calendar.getWeekYear` plus `Range.of` for Commons Text;
+`Collections.EMPTY_MAP`, `Integer/Long.valueOf(String,int)` and
+`TreeSet.descendingIterator` for SnakeYAML; `Integer.valueOf(String,int)`,
+`Buffer.mark`, `ArrayList.removeRange`, `InflaterInputStream(InputStream,Inflater)`
+and `Transformer.setOutputProperties` for jsoup; and
+`TypeNotPresentException(String,Throwable)` for ASM.
+
+Fresh fast-gate rerun (`scripts/check-popular-jars.sh --native --fast`) passed
+all twelve probes (`CommonsLangProbe`, `GuavaProbe`, `JacksonProbe`,
+`JacksonCoreApp`, `GsonProbe`, `GsonApp`, `SQLiteProbe`, `CommonsCLIProbe`,
+`CommonsMathProbe`, `BcryptProbe`, `JsonSimpleProbe`, `Slf4jSimpleProbe`) with
+native build and run parity. The five new supported probes were added to the
+fast CI parity set.
+
+Full regression evidence for the same tree:
+
+- `go test ./... -count=1 -timeout 30m` PASS (`internal/e2e` 936.388s),
+  including the five new example-jar tests and
+  `TestCorpus/StringBuilderSnapshot`.
+- `scripts/run-conformance.sh --public-only --out build/conformance` PASS
+  (public differential suite 51/51, bytecode conformance, rejection cases,
+  differential fuzz 40/40; 123.086s). Metadata in
+  [docs/conformance-report.md](conformance-report.md) was refreshed.
+- Existing non-fast probes re-run with a 120 s cap matched the recorded
+  statuses: `NettyProbe`, `GroovyProbe`, `SpringProbe` and `Elasticsearch`
+  timed out with exit 124; `Log4jProbe`, `Log4jApiProbe`, `JUnitProbe`,
+  `JUnitApiProbe`, `LuceneProbe`, `H2Probe`, `KotlinProbe` and `OkHttpProbe`
+  exited 1 with no compiler panic; `JodaTimeProbe` also hit the 120 s cap.
+- The full suite initially exposed an environment-dependent smart-card
+  mismatch: the host has `libpcsclite` but no `pcscd`, so HotSpot fell back to
+  the `None` provider while the runtime advertised `PC/SC` after only loading
+  the library symbols. `runtime/jc_smartcardio.c` now establishes a PC/SC
+  context before advertising `PC/SC`; `TestModuleParity/java.smartcardio`
+  passes and the full suite is green.
+- `go vet ./...` PASS.

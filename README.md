@@ -10,8 +10,9 @@ Two modes:
 
 - **Native** (`jc build`): compiles bytecode through LLVM to a standalone
   binary. Runs real applications inside a documented JDK subset (JBox2D,
-  org.json, GeographicLib, Commons Lang, Jackson Core, Netty echo, Tomcat
-  servlet) with reproducible proofs.
+  org.json, GeographicLib, Commons Lang, Commons CLI, Commons Math, Jackson
+  Core, jBCrypt, JSON.simple, SLF4J, Netty echo, Tomcat servlet) with
+  reproducible proofs.
 - **Bundled JVM** (`jc bundle`): packages a jar with a trimmed HotSpot runtime.
   Runs any JVM application, but it is a JVM distribution, not a native binary.
 
@@ -563,7 +564,9 @@ scripts/fetch-test-jars.sh
 The output matches the JVM up to last-digit floating point differences
 (~1e-16 relative, libm versus Java's StrictMath). Apache Commons Lang
 `StringUtils`, `ArrayUtils`, `NumberUtils` and `DateUtils` now compile and run
-natively too; see [Apache Commons Lang](#apache-commons-lang).
+natively too; see [Apache Commons Lang](#apache-commons-lang). Commons CLI,
+Commons Math, jBCrypt, JSON.simple, SLF4J Simple and the Gson/Jackson/Guava/H2
+examples below also run natively with HotSpot-identical stdout.
 
 ### org.json
 
@@ -647,6 +650,29 @@ scripts/fetch-test-jars.sh
 ./jackson
 ```
 
+### Apache Commons CLI
+
+`examples/cli` parses options and renders help with [Commons CLI](https://mvnrepository.com/artifact/commons-cli/commons-cli).
+
+```sh
+scripts/fetch-test-jars.sh
+./build/jc build -cp testdata/jars/commons-cli-1.6.0.jar \
+  -o cli examples/cli/CliApp.java
+./cli
+```
+
+### Apache Commons Math
+
+`examples/math` uses [Commons Math](https://mvnrepository.com/artifact/org.apache.commons/commons-math3)
+descriptive statistics, fractions and `FastMath`.
+
+```sh
+scripts/fetch-test-jars.sh
+./build/jc build -cp testdata/jars/commons-math3-3.6.1.jar \
+  -o math examples/math/MathApp.java
+./math
+```
+
 ### Gson
 
 `examples/gson` parses JSON with [Gson](https://mvnrepository.com/artifact/com.google.code.gson/gson),
@@ -658,6 +684,40 @@ scripts/fetch-test-jars.sh
 ./build/jc build -cp testdata/jars/gson-2.10.1.jar \
   -o gsonapp examples/gson/GsonApp.java
 ./gsonapp
+```
+
+### jBCrypt
+
+`examples/bcrypt` hashes and verifies passwords with [jBCrypt](https://mvnrepository.com/artifact/org.mindrot/jbcrypt).
+
+```sh
+scripts/fetch-test-jars.sh
+./build/jc build -cp testdata/jars/jbcrypt-0.4.jar \
+  -o bcrypt examples/bcrypt/BcryptApp.java
+./bcrypt
+```
+
+### SLF4J Simple
+
+`examples/slf4j` logs through [SLF4J](https://mvnrepository.com/artifact/org.slf4j/slf4j-api)
+with the simple provider.
+
+```sh
+scripts/fetch-test-jars.sh
+./build/jc build -cp testdata/jars/slf4j-api-2.0.13.jar:testdata/jars/slf4j-simple-2.0.13.jar \
+  -o slf4j examples/slf4j/Slf4jApp.java
+./slf4j
+```
+
+### JSON.simple
+
+`examples/jsonsimple` parses and builds JSON with [JSON.simple](https://mvnrepository.com/artifact/com.googlecode.json-simple/json-simple).
+
+```sh
+scripts/fetch-test-jars.sh
+./build/jc build -cp testdata/jars/json-simple-1.1.1.jar \
+  -o jsonsimple examples/jsonsimple/JsonSimpleApp.java
+./jsonsimple
 ```
 
 ### JNA

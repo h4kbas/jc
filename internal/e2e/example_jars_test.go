@@ -91,6 +91,26 @@ func TestGuavaJar(t *testing.T) {
 	testExampleJar(t, "guava-33.0.0-jre.jar", "examples/guava/GuavaApp.java", "GuavaApp")
 }
 
+func TestCommonsCLIJar(t *testing.T) {
+	testExampleJar(t, "commons-cli-1.6.0.jar", "examples/cli/CliApp.java", "CliApp")
+}
+
+func TestCommonsMathJar(t *testing.T) {
+	testExampleJar(t, "commons-math3-3.6.1.jar", "examples/math/MathApp.java", "MathApp")
+}
+
+func TestBcryptJar(t *testing.T) {
+	testExampleJar(t, "jbcrypt-0.4.jar", "examples/bcrypt/BcryptApp.java", "BcryptApp")
+}
+
+func TestSlf4jSimpleJar(t *testing.T) {
+	testExampleJars(t, []string{"slf4j-api-2.0.13.jar", "slf4j-simple-2.0.13.jar"}, "examples/slf4j/Slf4jApp.java", "Slf4jApp")
+}
+
+func TestJsonSimpleJar(t *testing.T) {
+	testExampleJar(t, "json-simple-1.1.1.jar", "examples/jsonsimple/JsonSimpleApp.java", "JsonSimpleApp")
+}
+
 func TestJNAExample(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("JNA example loads the POSIX libc")
