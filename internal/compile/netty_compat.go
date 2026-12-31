@@ -265,13 +265,9 @@ func init() {
 	// ConcurrentHashMap(Map), atomic decrement/lazySet, LockSupport, misc.
 	concReq := []string{"java/util/concurrent/ConcurrentHashMap", "java/util/Map", "java/util/AbstractMap"}
 	ensureBuiltinMethod("java/util/concurrent/ConcurrentHashMap", "<init>", "(Ljava/util/Map;)V")
-	ensureBuiltinMethod("java/util/concurrent/atomic/AtomicInteger", "getAndDecrement", "()I")
 	ensureBuiltinMethod("java/util/concurrent/atomic/AtomicBoolean", "lazySet", "(Z)V")
 	add("java/util/concurrent/ConcurrentHashMap", "<init>", "(Ljava/util/Map;)V",
 		&Intrinsic{Sym: "jc_map_init_copy_flags", Ret: "void", Params: []string{"i64", "i64", "i32"}, Extra: []string{"i32 0"}, Instance: true, Requires: concReq})
-	add("java/util/concurrent/atomic/AtomicInteger", "getAndDecrement", "()I",
-		&Intrinsic{Sym: "jc_atomic_getAndAdd", Ret: "i32", Params: []string{"i64", "i64"}, Extra: []string{"i64 -1"}, Instance: true,
-			Requires: []string{"java/util/concurrent/atomic/AtomicInteger"}})
 	add("java/util/concurrent/atomic/AtomicBoolean", "lazySet", "(Z)V",
 		&Intrinsic{Sym: "jc_atomic_set", Ret: "void", Params: []string{"i64", "i32"}, Instance: true,
 			Requires: []string{"java/util/concurrent/atomic/AtomicBoolean"}})

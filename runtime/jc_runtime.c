@@ -6557,6 +6557,8 @@ int64_t jc_obj_toString(int64_t o) {
   if (strcmp(obj->klass->name, "java/nio/file/Path") == 0 ||
       strcmp(obj->klass->name, "jdk/nio/zipfs/ZipPath") == 0) return jc_path_toString(o);
   if (strcmp(obj->klass->name, "jdk/nio/zipfs/ZipFileSystem") == 0) return jc_zipfs_fs_toString(o);
+  if (strcmp(obj->klass->name, "java/util/concurrent/atomic/AtomicInteger") == 0) return jc_atomic_int_toString(o);
+  if (strcmp(obj->klass->name, "java/util/concurrent/atomic/AtomicLong") == 0) return jc_atomic_long_toString(o);
   if (strcmp(obj->klass->name, "java/util/concurrent/atomic/AtomicIntegerArray") == 0) return jc_aarray_toString(o, 0);
   if (strcmp(obj->klass->name, "java/util/concurrent/atomic/AtomicLongArray") == 0) return jc_aarray_toString(o, 1);
   if (strcmp(obj->klass->name, "java/util/concurrent/atomic/AtomicReferenceArray") == 0) return jc_aarray_toString(o, 2);

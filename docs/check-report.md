@@ -409,7 +409,7 @@ HotSpot output. Passing apps were promoted into the example/test suite.
 | `OkHttpProbe` | FAIL | - | Missing class `android/security/NetworkSecurityPolicy` |
 | `H2Probe` | FAIL | - | Rerun after #230: no nil `ClassInfo` panic; fails cleanly with verifier mismatch `FullTextLucene.getIndexAccess`: `ByteBuffersDirectory` is not assignable to `Directory` |
 | `KotlinProbe` | FAIL | - | Build now advances past `modCount`; next gap: `kotlin/io/path/IllegalFileNameException.<init>` -> missing `java/nio/file/FileSystemException.<init>(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V` |
-| `LuceneProbe` | FAIL | - | No virtual slot for `java/util/concurrent/atomic/AtomicInteger.getOpaque()I` |
+| `LuceneProbe` | FAIL | - | `AtomicInteger.getOpaque` resolved; next gap: no virtual slot for `java/util/concurrent/ConcurrentHashMap.keySet()Ljava/util/concurrent/ConcurrentHashMap$KeySetView;` at `ByteBuffersDirectory.listAll` (see #238 note below) |
 | `GroovyProbe` | FAIL | - | Rerun after #230: no nil `ClassInfo` panic; fails cleanly with verifier mismatch in `CommandSpec.addSubcommand`: argument expects `ArgSpec`, got `java/lang/Object` |
 | Netty echo / Tomcat servlet jar apps | PASS | PASS | Existing `TestNettyJarEcho` and `TestTomcatServletJar` pass under `make tier4` |
 
@@ -468,6 +468,29 @@ that method (later advancing past the former `JsonDeserializer` verifier
 mismatch after #175). The native
 Log4j API binary now reaches `PropertySource$Util.joinAsCamelCase` before
 aborting on the missing `CharSequence.subSequence` bridge.
+
+### Card #238: AtomicInteger/AtomicLong ordering methods and Lucene follow-up
+
+Added the full `AtomicInteger`/`AtomicLong` memory-order surface
+(`getPlain`/`getOpaque`/`getAcquire`, `setPlain`/`setOpaque`/`setRelease`/
+`lazySet`, `weakCompareAndSet*`, `compareAndExchange*`, `getAndUpdate`/
+`updateAndGet`/`getAndAccumulate`/`accumulateAndGet`, decrement, float/double/
+string value methods) with relaxed/acquire/release atomics for plain/opaque/
+acquire/release loads and stores, and normalized 32-bit `AtomicInteger` storage.
+
+Re-ran `LuceneProbe` against Lucene core/analysis-common 9.9.2 with JDK 21:
+
+- `jc check -json -release 11 ...LuceneProbe.java` exits 1, 40 issues,
+  2987 app / 1046 JDK classes, 28 method / 18 field / 14 class unsupported
+  dependency entries (17 compile blockers). `AtomicInteger.getOpaque()I` is no
+  longer reported.
+- `jc build -release 11 ... LuceneProbe.java` now gets past
+  `AtomicInteger.getOpaque` and fails at the next real gap:
+  `org/apache/lucene/store/ByteBuffersDirectory.listAll at pc 8
+  (invokevirtual): no virtual slot for
+  java/util/concurrent/ConcurrentHashMap.keySet()Ljava/util/concurrent/ConcurrentHashMap$KeySetView;`.
+- `TestAtomicOrdering` (differential vs HotSpot) covers the new
+  `AtomicInteger`/`AtomicLong` ordering and functional-update methods.
 
 Reproduce the fresh run with JDK 21 (matching CI):
 

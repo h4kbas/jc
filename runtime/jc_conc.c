@@ -1257,46 +1257,219 @@ int64_t jc_latch_getCount(int64_t o) {
 
 /* ------------------------------------------ atomics, locks, ThreadLocal */
 
-int64_t jc_atomic_get(int64_t o) {
+static int64_t *atomic_slot(int64_t o) {
   if (o == 0) jc_throw_null();
-  return __atomic_load_n((int64_t *)((char *)(intptr_t)o + 8), __ATOMIC_SEQ_CST);
+  return (int64_t *)((char *)(intptr_t)o + 8);
+}
+
+static int64_t atomic_norm_int(int64_t v) {
+  return (int64_t)(uint32_t)v;
+}
+
+static int64_t conc_float_bits(float f) {
+  uint32_t u;
+  memcpy(&u, &f, 4);
+  return (int64_t)u;
+}
+
+static int64_t conc_double_bits(double d) {
+  uint64_t u;
+  memcpy(&u, &d, 8);
+  return (int64_t)u;
+}
+
+int64_t jc_atomic_get(int64_t o) {
+  return __atomic_load_n(atomic_slot(o), __ATOMIC_SEQ_CST);
+}
+
+int64_t jc_atomic_get_plain(int64_t o) {
+  return __atomic_load_n(atomic_slot(o), __ATOMIC_RELAXED);
+}
+
+int64_t jc_atomic_get_acquire(int64_t o) {
+  return __atomic_load_n(atomic_slot(o), __ATOMIC_ACQUIRE);
 }
 
 void jc_atomic_set(int64_t o, int64_t v) {
-  if (o == 0) jc_throw_null();
-  __atomic_store_n((int64_t *)((char *)(intptr_t)o + 8), v, __ATOMIC_SEQ_CST);
+  __atomic_store_n(atomic_slot(o), v, __ATOMIC_SEQ_CST);
+}
+
+void jc_atomic_set_plain(int64_t o, int64_t v) {
+  __atomic_store_n(atomic_slot(o), v, __ATOMIC_RELAXED);
+}
+
+void jc_atomic_set_release(int64_t o, int64_t v) {
+  __atomic_store_n(atomic_slot(o), v, __ATOMIC_RELEASE);
 }
 
 int64_t jc_atomic_getAndSet(int64_t o, int64_t v) {
-  if (o == 0) jc_throw_null();
-  return __atomic_exchange_n((int64_t *)((char *)(intptr_t)o + 8), v, __ATOMIC_SEQ_CST);
+  return __atomic_exchange_n(atomic_slot(o), v, __ATOMIC_SEQ_CST);
 }
 
 int32_t jc_atomic_compareAndSet(int64_t o, int64_t expect, int64_t update) {
-  if (o == 0) jc_throw_null();
-  int64_t *slot = (int64_t *)((char *)(intptr_t)o + 8);
-  int64_t cur = __atomic_load_n(slot, __ATOMIC_SEQ_CST);
-  while (cur == expect) {
-    if (__atomic_compare_exchange_n(slot, &cur, update, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
-      return 1;
-    }
-  }
-  return 0;
+  int64_t *slot = atomic_slot(o);
+  int64_t e = expect;
+  return __atomic_compare_exchange_n(slot, &e, update, 0,
+                                     __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST) ? 1 : 0;
+}
+
+int64_t jc_atomic_compareAndExchange(int64_t o, int64_t expect, int64_t update) {
+  int64_t *slot = atomic_slot(o);
+  int64_t e = expect;
+  __atomic_compare_exchange_n(slot, &e, update, 0,
+                              __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+  return e;
 }
 
 int64_t jc_atomic_addAndGet(int64_t o, int64_t delta) {
-  if (o == 0) jc_throw_null();
-  return __atomic_add_fetch((int64_t *)((char *)(intptr_t)o + 8), delta, __ATOMIC_SEQ_CST);
+  return __atomic_add_fetch(atomic_slot(o), delta, __ATOMIC_SEQ_CST);
 }
 
 int64_t jc_atomic_getAndAdd(int64_t o, int64_t delta) {
-  if (o == 0) jc_throw_null();
-  return __atomic_fetch_add((int64_t *)((char *)(intptr_t)o + 8), delta, __ATOMIC_SEQ_CST);
+  return __atomic_fetch_add(atomic_slot(o), delta, __ATOMIC_SEQ_CST);
 }
 
 int64_t jc_atomic_incrementAndGet(int64_t o) { return jc_atomic_addAndGet(o, 1); }
 int64_t jc_atomic_getAndIncrement(int64_t o) { return jc_atomic_getAndAdd(o, 1); }
 int64_t jc_atomic_decrementAndGet(int64_t o) { return jc_atomic_addAndGet(o, -1); }
+
+/* AtomicInteger stores its int value zero-extended in the 64-bit atomic slot
+ * so a single slot layout works for both AtomicInteger and AtomicLong. */
+int64_t jc_atomic_int_get(int64_t o) {
+  return atomic_norm_int(__atomic_load_n(atomic_slot(o), __ATOMIC_SEQ_CST));
+}
+
+int64_t jc_atomic_int_get_plain(int64_t o) {
+  return atomic_norm_int(__atomic_load_n(atomic_slot(o), __ATOMIC_RELAXED));
+}
+
+int64_t jc_atomic_int_get_acquire(int64_t o) {
+  return atomic_norm_int(__atomic_load_n(atomic_slot(o), __ATOMIC_ACQUIRE));
+}
+
+void jc_atomic_int_set(int64_t o, int64_t v) {
+  __atomic_store_n(atomic_slot(o), atomic_norm_int(v), __ATOMIC_SEQ_CST);
+}
+
+void jc_atomic_int_set_plain(int64_t o, int64_t v) {
+  __atomic_store_n(atomic_slot(o), atomic_norm_int(v), __ATOMIC_RELAXED);
+}
+
+void jc_atomic_int_set_release(int64_t o, int64_t v) {
+  __atomic_store_n(atomic_slot(o), atomic_norm_int(v), __ATOMIC_RELEASE);
+}
+
+int64_t jc_atomic_int_getAndSet(int64_t o, int64_t v) {
+  return atomic_norm_int(__atomic_exchange_n(atomic_slot(o), atomic_norm_int(v),
+                                             __ATOMIC_SEQ_CST));
+}
+
+int32_t jc_atomic_int_compareAndSet(int64_t o, int64_t expect, int64_t update) {
+  int64_t *slot = atomic_slot(o);
+  int64_t e = atomic_norm_int(expect);
+  return __atomic_compare_exchange_n(slot, &e, atomic_norm_int(update), 0,
+                                     __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST) ? 1 : 0;
+}
+
+int64_t jc_atomic_int_compareAndExchange(int64_t o, int64_t expect, int64_t update) {
+  int64_t *slot = atomic_slot(o);
+  int64_t e = atomic_norm_int(expect);
+  __atomic_compare_exchange_n(slot, &e, atomic_norm_int(update), 0,
+                              __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+  return atomic_norm_int(e);
+}
+
+int64_t jc_atomic_int_add(int64_t o, int64_t delta, int32_t return_new) {
+  int64_t *slot = atomic_slot(o);
+  int64_t d = (int64_t)(int32_t)delta;
+  for (;;) {
+    int64_t raw = __atomic_load_n(slot, __ATOMIC_SEQ_CST);
+    int64_t old = (int64_t)(int32_t)raw;
+    int64_t next = (int64_t)(int32_t)(old + d);
+    int64_t e = atomic_norm_int(old);
+    int64_t u = atomic_norm_int(next);
+    if (__atomic_compare_exchange_n(slot, &e, u, 0,
+                                    __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST))
+      return return_new ? u : e;
+  }
+}
+
+int64_t jc_atomic_int_longValue(int64_t o) {
+  return (int64_t)(int32_t)jc_atomic_int_get(o);
+}
+
+int64_t jc_atomic_int_floatValue(int64_t o) {
+  return conc_float_bits((float)(int32_t)jc_atomic_int_get(o));
+}
+
+int64_t jc_atomic_int_doubleValue(int64_t o) {
+  return conc_double_bits((double)(int32_t)jc_atomic_int_get(o));
+}
+
+int64_t jc_atomic_int_toString(int64_t o) {
+  return jc_int_to_string((int32_t)jc_atomic_int_get(o));
+}
+
+int64_t jc_atomic_long_floatValue(int64_t o) {
+  return conc_float_bits((float)jc_atomic_get(o));
+}
+
+int64_t jc_atomic_long_doubleValue(int64_t o) {
+  return conc_double_bits((double)jc_atomic_get(o));
+}
+
+int64_t jc_atomic_long_toString(int64_t o) {
+  return jc_long_to_string(jc_atomic_get(o));
+}
+
+/* kind: 0 = AtomicInteger, 1 = AtomicLong. */
+int64_t jc_atomic_update(int64_t o, int64_t fn, int32_t kind, int32_t return_new) {
+  if (fn == 0) jc_throw_null();
+  int64_t *slot = atomic_slot(o);
+  const char *iface = kind == 0 ? "java/util/function/IntUnaryOperator"
+                                : "java/util/function/LongUnaryOperator";
+  const char *mname = kind == 0 ? "applyAsInt" : "applyAsLong";
+  const char *mdesc = kind == 0 ? "(I)I" : "(J)J";
+  void *fp = jc_itab_lookup(jc_class_of(fn), jc_class_for_name(iface), mname, mdesc);
+  if (fp == NULL)
+    jc_throw_class(jc_class_for_name("java/lang/UnsupportedOperationException"), mname);
+  for (;;) {
+    int64_t raw = __atomic_load_n(slot, __ATOMIC_SEQ_CST);
+    int64_t old = kind == 0 ? (int64_t)(int32_t)raw : raw;
+    int64_t next = ((int64_t (*)(int64_t, int64_t))fp)(fn, old);
+    if (kind == 0) next = (int64_t)(int32_t)next;
+    int64_t e = kind == 0 ? atomic_norm_int(old) : old;
+    int64_t u = kind == 0 ? atomic_norm_int(next) : next;
+    if (__atomic_compare_exchange_n(slot, &e, u, 0,
+                                    __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST))
+      return return_new ? u : e;
+  }
+}
+
+int64_t jc_atomic_accumulate(int64_t o, int64_t x, int64_t fn,
+                             int32_t kind, int32_t return_new) {
+  if (fn == 0) jc_throw_null();
+  int64_t *slot = atomic_slot(o);
+  const char *iface = kind == 0 ? "java/util/function/IntBinaryOperator"
+                                : "java/util/function/LongBinaryOperator";
+  const char *mname = kind == 0 ? "applyAsInt" : "applyAsLong";
+  const char *mdesc = kind == 0 ? "(II)I" : "(JJ)J";
+  void *fp = jc_itab_lookup(jc_class_of(fn), jc_class_for_name(iface), mname, mdesc);
+  if (fp == NULL)
+    jc_throw_class(jc_class_for_name("java/lang/UnsupportedOperationException"), mname);
+  if (kind == 0) x = (int64_t)(int32_t)x;
+  for (;;) {
+    int64_t raw = __atomic_load_n(slot, __ATOMIC_SEQ_CST);
+    int64_t old = kind == 0 ? (int64_t)(int32_t)raw : raw;
+    int64_t next = ((int64_t (*)(int64_t, int64_t, int64_t))fp)(fn, old, x);
+    if (kind == 0) next = (int64_t)(int32_t)next;
+    int64_t e = kind == 0 ? atomic_norm_int(old) : old;
+    int64_t u = kind == 0 ? atomic_norm_int(next) : next;
+    if (__atomic_compare_exchange_n(slot, &e, u, 0,
+                                    __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST))
+      return return_new ? u : e;
+  }
+}
 
 /* ------------------------------------------------------------ locks */
 
