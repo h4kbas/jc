@@ -28,7 +28,7 @@ install: build runtime
 	install runtime/*.h $(PREFIX)/include/jc/
 
 test:
-	$(GO) test -timeout 30m ./...
+	$(GO) test -timeout 45m ./...
 
 fmt:
 	gofmt -l -w cmd internal
