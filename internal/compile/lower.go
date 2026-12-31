@@ -1641,6 +1641,23 @@ func (l *lowerer) callInvoke(in classfile.Instr, owner, name, desc string, sig c
 		if mi.M == nil {
 			return "", false, fmt.Errorf("no implementation for %s.%s%s", owner, name, desc)
 		}
+		if mi.Abstract {
+			// Covariant bridge methods in library classes can invoke an
+			// abstract superclass declaration (for example Guava's
+			// ImmutableSet.iterator). Dispatch through the receiver's vtable
+			// slot so the concrete override runs.
+			ci := l.w.mustClass(owner)
+			if ci == nil {
+				return "", false, fmt.Errorf("unknown class %s", owner)
+			}
+			slot, ok := l.w.findSlot(ci, name, desc)
+			if !ok {
+				return "", false, fmt.Errorf("no virtual slot for %s.%s%s", owner, name, desc)
+			}
+			l.setPC(in.PC)
+			out = l.emitVtableCall(rtype, slot, recv, args)
+			break
+		}
 		l.setPC(in.PC)
 		out = l.callRet(rtype, mi.Sym, args...)
 	case classfile.OpInvokevirtual:
@@ -1676,11 +1693,7 @@ func (l *lowerer) callInvoke(in classfile.Instr, owner, name, desc string, sig c
 			return "", false, fmt.Errorf("no virtual slot for %s.%s%s", owner, name, desc)
 		}
 		l.setPC(in.PC)
-		obj := l.asObj(recv)
-		klass := l.b.Load("ptr", obj)
-		vt := l.b.Load("ptr", l.b.GEP1("i8", klass, "32"))
-		fn := l.b.Load("ptr", l.b.GEP1("i8", vt, fmt.Sprint(slot*8)))
-		out = l.callFrom(rtype, fn, args...)
+		out = l.emitVtableCall(rtype, slot, recv, args)
 	case classfile.OpInvokeinterface:
 		if l.w.mustClass(owner) == nil {
 			return "", false, fmt.Errorf("unknown interface %s", owner)
@@ -1981,6 +1994,14 @@ func (l *lowerer) interfaceTarget(klass, iface string, nameID, descID int) strin
 	done.Raw("%s = phi ptr [ %s, %%%s ], [ %s, %%%s ]", fn, fnHit, hitLbl, fnMiss, missLbl)
 	l.b = done
 	return fn
+}
+
+func (l *lowerer) emitVtableCall(rtype string, slot int, recv string, args []llvm.Arg) string {
+	obj := l.asObj(recv)
+	klass := l.b.Load("ptr", obj)
+	vt := l.b.Load("ptr", l.b.GEP1("i8", klass, "32"))
+	fn := l.b.Load("ptr", l.b.GEP1("i8", vt, fmt.Sprint(slot*8)))
+	return l.callFrom(rtype, fn, args...)
 }
 
 func (l *lowerer) callFrom(ret, fn string, args ...llvm.Arg) string {
