@@ -23,6 +23,44 @@ func TestAllIfaceMethodsNilGuard(t *testing.T) {
 	}
 }
 
+// TestAllIfaceMethodsDiamondCache verifies a recursive walk of an interface
+// diamond does not cache an inner interface with an incomplete method set.
+func TestAllIfaceMethodsDiamondCache(t *testing.T) {
+	newIface := func(name string, ifaces ...*ClassInfo) *ClassInfo {
+		ci := &ClassInfo{Name: name, Ifaces: ifaces, Methods: map[string]*MethodInfo{}}
+		ci.Methods["m"+name+"()V"] = &MethodInfo{Owner: ci, Name: "m" + name, Desc: "()V"}
+		return ci
+	}
+	d := newIface("D")
+	b := newIface("B", d)
+	c := newIface("C", d)
+	a := newIface("A", b, c)
+
+	w := &World{}
+	seenMethods := func(methods []*MethodInfo) map[string]bool {
+		got := map[string]bool{}
+		for _, m := range methods {
+			if m != nil {
+				got[m.Name] = true
+			}
+		}
+		return got
+	}
+
+	gotA := seenMethods(w.allIfaceMethods(a, map[string]bool{}))
+	for _, name := range []string{"mA", "mB", "mC", "mD"} {
+		if !gotA[name] {
+			t.Fatalf("allIfaceMethods(A) missing %s: %v", name, gotA)
+		}
+	}
+	gotC := seenMethods(w.allIfaceMethods(c, map[string]bool{}))
+	for _, name := range []string{"mC", "mD"} {
+		if !gotC[name] {
+			t.Fatalf("allIfaceMethods(C) missing %s: %v", name, gotC)
+		}
+	}
+}
+
 // TestLoadMissingInterfaceDiagnostic verifies World.Load reports an unresolved
 // interface instead of leaving a nil entry in Ifaces.
 func TestLoadMissingInterfaceDiagnostic(t *testing.T) {

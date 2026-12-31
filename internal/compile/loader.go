@@ -18,6 +18,7 @@ type Loader struct {
 	Jars     []*zip.Reader
 	JarPaths []string
 	cache    map[string]*classfile.Class
+	jarFiles map[string]*zip.File
 	raw      map[string][]byte
 	// Modules discovered from --module-path and modular inputs.
 	Modules      map[string]*moduleLocation
@@ -68,28 +69,36 @@ func (l *Loader) Resolve(name string) (*classfile.Class, error) {
 			return c, nil
 		}
 	}
-	for _, zr := range l.Jars {
-		for _, f := range zr.File {
-			if f.Name != file {
-				continue
+	if l.jarFiles == nil {
+		l.jarFiles = map[string]*zip.File{}
+		for _, zr := range l.Jars {
+			for _, f := range zr.File {
+				if f.FileInfo().IsDir() {
+					continue
+				}
+				if _, exists := l.jarFiles[f.Name]; !exists {
+					l.jarFiles[f.Name] = f
+				}
 			}
-			rc, err := f.Open()
-			if err != nil {
-				return nil, err
-			}
-			data, err := io.ReadAll(rc)
-			rc.Close()
-			if err != nil {
-				return nil, err
-			}
-			c, err := classfile.Parse(data)
-			if err != nil {
-				return nil, err
-			}
-			l.cache[name] = c
-			l.raw[name] = data
-			return c, nil
 		}
+	}
+	if f := l.jarFiles[file]; f != nil {
+		rc, err := f.Open()
+		if err != nil {
+			return nil, err
+		}
+		data, err := io.ReadAll(rc)
+		rc.Close()
+		if err != nil {
+			return nil, err
+		}
+		c, err := classfile.Parse(data)
+		if err != nil {
+			return nil, err
+		}
+		l.cache[name] = c
+		l.raw[name] = data
+		return c, nil
 	}
 	return nil, fmt.Errorf("not on classpath")
 }

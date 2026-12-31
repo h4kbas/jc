@@ -3,6 +3,7 @@ package compile
 import (
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/h4kbas/jc/internal/classfile"
 )
@@ -23,11 +24,28 @@ type Dependency struct {
 	Reason string `json:"reason,omitempty"`
 }
 
+// CheckTimings breaks a compatibility check into its major phases so slow or
+// timed-out dense class graphs can be diagnosed from the JSON report.
+type CheckTimings struct {
+	ClassLoadMs       int64 `json:"classLoadMs"`
+	LayoutMs          int64 `json:"layoutMs"`
+	BuildVtablesMs    int64 `json:"buildVtablesMs"`
+	CollectIndyMs     int64 `json:"collectIndyMs"`
+	MarkMonomorphicMs int64 `json:"markMonomorphicMs"`
+	ReachabilityMs    int64 `json:"reachabilityMs"`
+	ScanMs            int64 `json:"scanMs"`
+	CompileMs         int64 `json:"compileMs"`
+	TotalMs           int64 `json:"totalMs"`
+}
+
 // CheckResult is the compatibility report for one native compilation unit.
 type CheckResult struct {
 	MainClass               string         `json:"mainClass"`
 	Supported               bool           `json:"supported"`
 	Buildable               bool           `json:"buildable"`
+	TimedOut                bool           `json:"timedOut,omitempty"`
+	TimeoutPhase            string         `json:"timeoutPhase,omitempty"`
+	Timings                 *CheckTimings  `json:"timings,omitempty"`
 	ApplicationDependencies []string       `json:"applicationDependencies,omitempty"`
 	JDKDependencies         []string       `json:"jdkDependencies,omitempty"`
 	UnsupportedDependencies []Dependency   `json:"unsupportedDependencies,omitempty"`
@@ -41,6 +59,8 @@ type CheckResult struct {
 // Buildable reports whether `jc build` itself would succeed (reflection-only
 // methods may be emitted as throwing stubs).
 func (w *World) Check() *CheckResult {
+	start := time.Now()
+	w.setPhase("scan")
 	res := &CheckResult{MainClass: w.MainClass}
 	seenClass := map[string]bool{}
 	for _, name := range w.Order {
@@ -62,6 +82,7 @@ func (w *World) Check() *CheckResult {
 	deps := w.scanUnsupportedDependencies()
 	restricted := w.scanRestrictedDependencies(w.TargetRestrictions)
 	deps = append(deps, restricted...)
+	w.Timings.ScanMs = time.Since(start).Milliseconds()
 	seenDep := map[string]bool{}
 	addDep := func(d Dependency) {
 		key := d.Kind + "|" + d.Name + "|" + d.UsedBy
@@ -77,8 +98,12 @@ func (w *World) Check() *CheckResult {
 
 	w.issues = nil
 	w.collectErrors = true
+	compileStart := time.Now()
+	w.setPhase("compile")
 	_, err := w.Compile(w.MainClass)
 	w.collectErrors = false
+	w.Timings.CompileMs = time.Since(compileStart).Milliseconds()
+	w.setPhase("done")
 	res.Issues = append(res.Issues, w.issues...)
 	res.Buildable = err == nil
 	for _, issue := range res.Issues {
@@ -126,6 +151,11 @@ func (w *World) Check() *CheckResult {
 		res.Buildable = false
 	}
 	res.Supported = res.Buildable && len(res.UnsupportedDependencies) == 0 && len(res.Issues) == 0
+	timings := w.Timings
+	timings.TotalMs = timings.ClassLoadMs + timings.LayoutMs + timings.BuildVtablesMs +
+		timings.CollectIndyMs + timings.MarkMonomorphicMs + timings.ReachabilityMs +
+		timings.ScanMs + timings.CompileMs
+	res.Timings = &timings
 	return res
 }
 

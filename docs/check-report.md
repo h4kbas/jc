@@ -492,6 +492,50 @@ Re-ran `LuceneProbe` against Lucene core/analysis-common 9.9.2 with JDK 21:
 - `TestAtomicOrdering` (differential vs HotSpot) covers the new
   `AtomicInteger`/`AtomicLong` ordering and functional-update methods.
 
+## Check performance, timeout reporting and reduced mode (card #239)
+
+Dense JAR probes (Netty, Groovy, Spring, Elasticsearch) were dominated by
+whole-world scans and repeated hierarchy walks rather than by the driver
+reachable methods. The check path now:
+
+- indexes JAR class entries once in `Loader` instead of scanning every ZIP
+  directory entry per class lookup;
+- indexes methods by signature per `World` and filters virtual overrides to
+  subtypes instead of rescanning every loaded class per reached method;
+- memoizes interface method lists, `ifaceExtends`, subtype checks, virtual and
+  default method resolution, and method display strings per `World`;
+- indexes proxy declarations by short signature so proxy construction is
+  linear instead of quadratic, and fixes `commonSuperName` to converge when
+  opaque builtin metadata reports both directions assignable.
+
+`jc check` JSON now includes machine-readable phase timings under `timings`
+(`classLoadMs`, `layoutMs`, `buildVtablesMs`, `collectIndyMs`,
+`markMonomorphicMs`, `reachabilityMs`, `scanMs`, `compileMs`, `totalMs`) for
+both normal and timed-out reports. Use `-timeout <seconds>` (or
+`JC_CHECK_TIMEOUT=<seconds>` with `scripts/check-popular-jars.sh`) to bound a
+check; on timeout `jc` exits 124 and emits JSON with `timedOut: true`,
+`timeoutPhase` naming the phase that was running, partial `timings`, and an
+error message (for example `"timedOut": true, "timeoutPhase": "compile",
+"error": "timed out after 600s during compile"`).
+`scripts/check-popular-jars.sh` keeps an external hard-timeout grace period as
+a fallback and records the timeout JSON in `build/check-report/<name>.json`, so
+the timed-out phase is visible in the report for any probe that still exceeds
+the CI budget.
+
+For CI reports, `jc check -reduced` (the default in
+`scripts/check-popular-jars.sh`; set `JC_CHECK_REDUCED=0` for the full check)
+short-circuits optional-jar class graphs that cannot be reached from the
+driver: it skips eager classpath loading, classpath-wide service/provider
+sweeps, runtime callback roots and reflection all-method expansion, and reports
+the driver-reachable graph. Small fully supported runs without `-reduced` keep
+their existing behavior. `TestCheckTimingDenseJarProbe` in
+`internal/e2e/check_test.go` runs a reduced Netty check with a 60 second budget
+and asserts the JSON contains valid timings and no timeout; the third-wave
+results above were recorded before these fixes.
+
+On the test host, reduced `GroovyProbe` (Groovy + XStream jars) completes in
+about 9s and reduced `NettyProbe` in about 3s, with valid reports for both.
+
 Reproduce the fresh run with JDK 21 (matching CI):
 
 ```sh

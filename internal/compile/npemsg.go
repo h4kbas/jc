@@ -80,3 +80,23 @@ func javaMethodDisplay(owner, name, desc string) string {
 	}
 	return fmt.Sprintf("%s.%s(%s)", ownerName, name, strings.Join(params, ", "))
 }
+func (w *World) methodDisplay(owner, name, desc string) string {
+	key := owner + "|" + name + desc
+	if w.methodDisplayCache != nil {
+		if s, ok := w.methodDisplayCache[key]; ok {
+			return s
+		}
+	} else {
+		w.methodDisplayCache = map[string]string{}
+	}
+	s := javaMethodDisplay(owner, name, desc)
+	w.methodDisplayCache[key] = s
+	return s
+}
+
+func (v *verifier) methodDisplay(owner, name, desc string) string {
+	if w, ok := v.res.(*World); ok {
+		return w.methodDisplay(owner, name, desc)
+	}
+	return javaMethodDisplay(owner, name, desc)
+}

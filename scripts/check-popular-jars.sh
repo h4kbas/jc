@@ -9,8 +9,11 @@
 #   scripts/check-popular-jars.sh GuavaProbe ...  # selected artifacts
 #
 # Set JC_CHECK_SKIP_ES=1 to skip the large Elasticsearch distribution.
-# Set JC_CHECK_TIMEOUT=<seconds> to bound each check probe with `timeout`.
+# Set JC_CHECK_TIMEOUT=<seconds> to bound each check probe with `timeout` and
+# report the timed-out phase.
 # Set JC_NATIVE_TIMEOUT=<seconds> to bound each native build/run with `timeout`.
+# Reduced-graph mode is on by default for CI reports; set JC_CHECK_REDUCED=0 for
+# the full classpath-wide check (slower on dense optional-JAR graphs).
 #
 # Optional Android classpath handling:
 # OkHttp 4.12.0 links against Android APIs newer than the old pinned
@@ -139,8 +142,27 @@ run_limited() {
   fi
 }
 
+reduced_flag=""
+if [ "${JC_CHECK_REDUCED:-1}" = "1" ]; then
+  reduced_flag="-reduced"
+fi
+
+jc_check() {
+  if [ -n "${JC_CHECK_TIMEOUT:-}" ]; then
+    run_jc_check "$JC" check -json $reduced_flag -timeout "$JC_CHECK_TIMEOUT" "$@"
+  else
+    run_jc_check "$JC" check -json $reduced_flag "$@"
+  fi
+}
+
 run_jc_check() {
-  run_limited "${JC_CHECK_TIMEOUT:-}" "$@"
+  if [ -n "${JC_CHECK_TIMEOUT:-}" ] && command -v timeout >/dev/null 2>&1; then
+    # jc enforces -timeout itself and emits a JSON timeout report; keep an
+    # external hard limit with a small grace period for stuck processes.
+    timeout -k 5 "$((JC_CHECK_TIMEOUT + 15))" "$@"
+  else
+    "$@"
+  fi
 }
 
 json_true() {
@@ -327,7 +349,7 @@ run_probe() {
   want "$name" || return 0
   echo "== $name"
   set +e
-  run_jc_check "$JC" check -json -release "$rel" -cp "$cp" "$src" \
+  jc_check -release "$rel" -cp "$cp" "$src" \
     > "$OUT/$name.json" 2> "$OUT/$name.err"
   code=$?
   set -e
@@ -368,7 +390,7 @@ run_es() {
   echo "== Elasticsearch"
   cp="$JARS/xml-apis-1.4.01.jar:$JARS/disruptor-3.4.4.jar:$JARS/org.osgi.core-6.0.0.jar:$JARS/jansi-2.4.0.jar"
   set +e
-  run_jc_check "$JC" check -json --module-path "$ES_DIR/lib" -cp "$cp" \
+  jc_check --module-path "$ES_DIR/lib" -cp "$cp" \
     -main org.elasticsearch.bootstrap.Elasticsearch \
     "$ES_DIR/lib/elasticsearch-8.13.4.jar" > "$OUT/Elasticsearch.json" 2> "$OUT/Elasticsearch.err"
   code=$?

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/h4kbas/jc/internal/classfile"
 )
@@ -12,8 +13,16 @@ import (
 // entry point. Only reached methods are lowered, which keeps unrelated library
 // code (and its JDK dependencies) out of the compilation.
 func (w *World) Reachable(entry *MethodInfo) error {
+	reachStart := time.Now()
+	w.setPhase("reachability")
+	defer func() {
+		w.Timings.ReachabilityMs = time.Since(reachStart).Milliseconds()
+		w.setPhase("")
+	}()
 	w.Reached = map[string]bool{}
 	w.InitSet = map[string]bool{}
+	w.virtualTargetCache = nil
+	defer func() { w.virtualTargetCache = nil }()
 	queue := []*MethodInfo{}
 	cur := "entry"
 	needEnumInit := false
@@ -60,12 +69,8 @@ func (w *World) Reachable(entry *MethodInfo) error {
 	}
 
 	addImpls := func(name, desc string) {
-		for _, n := range w.Order {
-			c := w.Classes[n]
-			if c.CF == nil || c.Methods == nil {
-				continue
-			}
-			if m, ok := c.Methods[name+desc]; ok && !m.Static && !m.Abstract {
+		for _, m := range w.methodsByKey(name + desc) {
+			if !m.Static && !m.Abstract {
 				add(m)
 			}
 		}
@@ -174,7 +179,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				w.mustClass(c)
 			}
 		}
-		if strings.HasPrefix(sym, "jc_enumset_") || strings.HasPrefix(sym, "jc_enummap_") {
+		if (strings.HasPrefix(sym, "jc_enumset_") || strings.HasPrefix(sym, "jc_enummap_")) && !w.Reduced {
 			ensureAllClassInit()
 		}
 		if strings.HasPrefix(sym, "jc_map_") {
@@ -411,7 +416,9 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		switch sym {
 		case "jc_unsafe_allocateInstance", "jc_unsafe_ensureClassInitialized",
 			"jc_unsafe_shouldBeInitialized":
-			ensureAllClassInit()
+			if !w.Reduced {
+				ensureAllClassInit()
+			}
 		case "jc_unsafe_defineClass":
 			w.reflection = true
 		}
@@ -1435,7 +1442,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 	}
 
-	if len(w.annoEnumClasses) > 0 {
+	if len(w.annoEnumClasses) > 0 && !w.Reduced {
 		for _, en := range w.annoEnumClasses {
 			addInit(en)
 		}
@@ -1470,70 +1477,72 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 		w.StrID(agent.Options)
 	}
-	// Runtime finalization invokes finalize() directly on unreachable
-	// instances, so overrides must be present even without a call site.
-	for _, name := range w.Order {
-		ci := w.Classes[name]
-		if ci.CF == nil {
-			continue
-		}
-		if mi, ok := ci.Methods["finalize()V"]; ok && !mi.Static && !mi.Abstract &&
-			mi.M != nil && mi.M.AccessFlags&classfile.AccPrivate == 0 {
-			add(mi)
-		}
-		// Throwable constructors dispatch fillInStackTrace virtually.
-		if mi, ok := ci.Methods["fillInStackTrace()Ljava/lang/Throwable;"]; ok &&
-			!mi.Static && !mi.Abstract && mi.M != nil &&
-			mi.M.AccessFlags&classfile.AccPrivate == 0 {
-			add(mi)
-		}
-		// Runtime stream/reader/writer close helpers dispatch close() virtually.
-		if mi, ok := ci.Methods["close()V"]; ok && !mi.Static && !mi.Abstract &&
-			mi.M != nil && mi.M.AccessFlags&classfile.AccPrivate == 0 {
-			add(mi)
-		}
-		// InheritableThreadLocal inheritance dispatches childValue virtually.
-		if mi, ok := ci.Methods["childValue(Ljava/lang/Object;)Ljava/lang/Object;"]; ok &&
-			!mi.Static && !mi.Abstract && mi.M != nil &&
-			mi.M.AccessFlags&classfile.AccPrivate == 0 {
-			add(mi)
-		}
-		// StructuredTaskScope subclasses receive handleComplete callbacks.
-		if mi, ok := ci.Methods["handleComplete(Ljava/util/concurrent/StructuredTaskScope$Subtask;)V"]; ok &&
-			!mi.Static && !mi.Abstract && mi.M != nil &&
-			mi.M.AccessFlags&classfile.AccPrivate == 0 {
-			add(mi)
-		}
-	}
-	// Runtime callback hooks (Authenticator, CookieHandler/CookieStore/
-	// CookiePolicy, ProxySelector) dispatch through internal interfaces.
-	for _, sig := range []string{
-		"getPasswordAuthentication()Ljava/net/PasswordAuthentication;",
-		"get(Ljava/net/URI;Ljava/util/Map;)Ljava/util/Map;",
-		"put(Ljava/net/URI;Ljava/util/Map;)V",
-		"select(Ljava/net/URI;)Ljava/util/List;",
-		"connectFailed(Ljava/net/URI;Ljava/net/SocketAddress;Ljava/io/IOException;)V",
-		"shouldAccept(Ljava/net/URI;Ljava/net/HttpCookie;)Z",
-		"add(Ljava/net/URI;Ljava/net/HttpCookie;)V",
-		"get(Ljava/net/URI;)Ljava/util/List;",
-		"getCookies()Ljava/util/List;",
-		"remove(Ljava/net/URI;Ljava/net/HttpCookie;)Z",
-		"removeAll()V",
-	} {
+	if !w.Reduced {
+		// Runtime finalization invokes finalize() directly on unreachable
+		// instances, so overrides must be present even without a call site.
 		for _, name := range w.Order {
 			ci := w.Classes[name]
-			if ci.CF == nil || ci.Methods == nil {
+			if ci.CF == nil {
 				continue
 			}
-			if mi, ok := ci.Methods[sig]; ok && !mi.Static && !mi.Abstract {
+			if mi, ok := ci.Methods["finalize()V"]; ok && !mi.Static && !mi.Abstract &&
+				mi.M != nil && mi.M.AccessFlags&classfile.AccPrivate == 0 {
 				add(mi)
+			}
+			// Throwable constructors dispatch fillInStackTrace virtually.
+			if mi, ok := ci.Methods["fillInStackTrace()Ljava/lang/Throwable;"]; ok &&
+				!mi.Static && !mi.Abstract && mi.M != nil &&
+				mi.M.AccessFlags&classfile.AccPrivate == 0 {
+				add(mi)
+			}
+			// Runtime stream/reader/writer close helpers dispatch close() virtually.
+			if mi, ok := ci.Methods["close()V"]; ok && !mi.Static && !mi.Abstract &&
+				mi.M != nil && mi.M.AccessFlags&classfile.AccPrivate == 0 {
+				add(mi)
+			}
+			// InheritableThreadLocal inheritance dispatches childValue virtually.
+			if mi, ok := ci.Methods["childValue(Ljava/lang/Object;)Ljava/lang/Object;"]; ok &&
+				!mi.Static && !mi.Abstract && mi.M != nil &&
+				mi.M.AccessFlags&classfile.AccPrivate == 0 {
+				add(mi)
+			}
+			// StructuredTaskScope subclasses receive handleComplete callbacks.
+			if mi, ok := ci.Methods["handleComplete(Ljava/util/concurrent/StructuredTaskScope$Subtask;)V"]; ok &&
+				!mi.Static && !mi.Abstract && mi.M != nil &&
+				mi.M.AccessFlags&classfile.AccPrivate == 0 {
+				add(mi)
+			}
+		}
+		// Runtime callback hooks (Authenticator, CookieHandler/CookieStore/
+		// CookiePolicy, ProxySelector) dispatch through internal interfaces.
+		for _, sig := range []string{
+			"getPasswordAuthentication()Ljava/net/PasswordAuthentication;",
+			"get(Ljava/net/URI;Ljava/util/Map;)Ljava/util/Map;",
+			"put(Ljava/net/URI;Ljava/util/Map;)V",
+			"select(Ljava/net/URI;)Ljava/util/List;",
+			"connectFailed(Ljava/net/URI;Ljava/net/SocketAddress;Ljava/io/IOException;)V",
+			"shouldAccept(Ljava/net/URI;Ljava/net/HttpCookie;)Z",
+			"add(Ljava/net/URI;Ljava/net/HttpCookie;)V",
+			"get(Ljava/net/URI;)Ljava/util/List;",
+			"getCookies()Ljava/util/List;",
+			"remove(Ljava/net/URI;Ljava/net/HttpCookie;)Z",
+			"removeAll()V",
+		} {
+			for _, name := range w.Order {
+				ci := w.Classes[name]
+				if ci.CF == nil || ci.Methods == nil {
+					continue
+				}
+				if mi, ok := ci.Methods[sig]; ok && !mi.Static && !mi.Abstract {
+					add(mi)
+				}
 			}
 		}
 	}
 	for _, pm := range w.ProxyMethods {
 		w.Reached[pm.sym] = true
 	}
-	if w.proxyUsed {
+	if w.proxyUsed && !w.Reduced {
 		// InvocationHandler.invokeDefault can execute any interface default
 		// method body even when there is no direct call site.
 		for _, name := range w.Order {
@@ -1568,6 +1577,7 @@ func (w *World) Reachable(entry *MethodInfo) error {
 		}
 	}
 
+	hookedIntrinsic := map[string]bool{}
 	drain := func() error {
 		for len(queue) > 0 {
 			mi := queue[0]
@@ -1576,12 +1586,11 @@ func (w *World) Reachable(entry *MethodInfo) error {
 
 			// Virtual dispatch may reach any override in a loaded subclass.
 			if !mi.Static && mi.Name != "<init>" && mi.Name != "<clinit>" {
-				for _, name := range w.Order {
-					c := w.Classes[name]
-					if c.CF == nil || c.Methods == nil {
+				for _, om := range w.methodsByKey(mi.Key()) {
+					if om == mi {
 						continue
 					}
-					if om, ok := c.Methods[mi.Key()]; ok && om != mi {
+					if om.Owner == mi.Owner || w.assignableName(om.Owner.Name, mi.Owner.Name) {
 						add(om)
 					}
 				}
@@ -1602,46 +1611,49 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						continue
 					}
 					if intr := w.intrinsicFor(owner, name, desc); intr != nil {
-						hookCollectionIntrinsic(intr.Sym)
-						hookManagementIntrinsic(intr.Sym)
-						hookAwtIntrinsic(intr.Sym)
-						hookPsIntrinsic(intr.Sym)
-						hookPlatformIntrinsic(intr.Sym)
-						hookUnsafeIntrinsic(intr.Sym)
-						hookXmlIntrinsic(intr.Sym)
-						hookClassLoaderIntrinsic(intr.Sym)
-						if intr.Sym == "jc_enum_valueOf" || intr.Sym == "jc_class_getEnumConstants" {
-							needEnumInit = true
-						}
-						hookLoggingIntrinsic(intr.Sym)
-						hookPrefsIntrinsic(intr.Sym)
-						hookJdbcIntrinsic(intr.Sym)
-						hookSecurityIntrinsic(intr.Sym)
-						hookSslIntrinsic(intr.Sym)
-						hookBeansIntrinsic(intr.Sym)
-						hookInstrumentIntrinsic(intr.Sym)
-						hookToolIntrinsic(intr.Sym)
-						hookFormatterIntrinsic(intr.Sym)
-						hookPlatformIntrinsic(intr.Sym)
-						hookSwtIntrinsic(intr.Sym)
-						hookJavafxIntrinsic(intr.Sym)
-						hookJndiIntrinsic(intr.Sym)
-						hookRmiIntrinsic(intr.Sym)
-						hookHttpServerIntrinsic(intr.Sym)
-						hookScriptingIntrinsic(intr.Sym)
-						if strings.HasPrefix(intr.Sym, "jc_reflect_") {
-							w.reflection = true
-						}
-						if intr.Sym == "jc_system_loadLibrary" || intr.Sym == "jc_system_load" ||
-							intr.Sym == "jc_runtime_loadLibrary" || intr.Sym == "jc_runtime_load" {
-							w.needsJNI = true
-							w.reflection = true
-							w.needsResources = true
-						}
-						if strings.HasPrefix(intr.Sym, "jc_ser_") {
-							w.serialization = true
-							if intr.Sym == "jc_ser_read_set_filter" || intr.Sym == "jc_ser_filter_set_global" {
-								addImpls("checkInput", "(Ljava/io/ObjectInputFilter$FilterInfo;)Ljava/io/ObjectInputFilter$Status;")
+						if !hookedIntrinsic[intr.Sym] {
+							hookedIntrinsic[intr.Sym] = true
+							hookCollectionIntrinsic(intr.Sym)
+							hookManagementIntrinsic(intr.Sym)
+							hookAwtIntrinsic(intr.Sym)
+							hookPsIntrinsic(intr.Sym)
+							hookPlatformIntrinsic(intr.Sym)
+							hookUnsafeIntrinsic(intr.Sym)
+							hookXmlIntrinsic(intr.Sym)
+							hookClassLoaderIntrinsic(intr.Sym)
+							if intr.Sym == "jc_enum_valueOf" || intr.Sym == "jc_class_getEnumConstants" {
+								needEnumInit = true
+							}
+							hookLoggingIntrinsic(intr.Sym)
+							hookPrefsIntrinsic(intr.Sym)
+							hookJdbcIntrinsic(intr.Sym)
+							hookSecurityIntrinsic(intr.Sym)
+							hookSslIntrinsic(intr.Sym)
+							hookBeansIntrinsic(intr.Sym)
+							hookInstrumentIntrinsic(intr.Sym)
+							hookToolIntrinsic(intr.Sym)
+							hookFormatterIntrinsic(intr.Sym)
+							hookPlatformIntrinsic(intr.Sym)
+							hookSwtIntrinsic(intr.Sym)
+							hookJavafxIntrinsic(intr.Sym)
+							hookJndiIntrinsic(intr.Sym)
+							hookRmiIntrinsic(intr.Sym)
+							hookHttpServerIntrinsic(intr.Sym)
+							hookScriptingIntrinsic(intr.Sym)
+							if strings.HasPrefix(intr.Sym, "jc_reflect_") {
+								w.reflection = true
+							}
+							if intr.Sym == "jc_system_loadLibrary" || intr.Sym == "jc_system_load" ||
+								intr.Sym == "jc_runtime_loadLibrary" || intr.Sym == "jc_runtime_load" {
+								w.needsJNI = true
+								w.reflection = true
+								w.needsResources = true
+							}
+							if strings.HasPrefix(intr.Sym, "jc_ser_") {
+								w.serialization = true
+								if intr.Sym == "jc_ser_read_set_filter" || intr.Sym == "jc_ser_filter_set_global" {
+									addImpls("checkInput", "(Ljava/io/ObjectInputFilter$FilterInfo;)Ljava/io/ObjectInputFilter$Status;")
+								}
 							}
 						}
 						if isMethodHandleIntrinsic(intr.Sym) {
@@ -2397,13 +2409,15 @@ func (w *World) Reachable(entry *MethodInfo) error {
 	// Enum.valueOf may be called with an enum class literal that is not
 	// otherwise initialized; make loaded enum initializers available so the
 	// runtime can initialize them on demand.
-	for _, name := range w.Order {
-		ci := w.Classes[name]
-		if ci.CF == nil {
-			continue
-		}
-		if ci.CF.AccessFlags&classfile.AccEnum != 0 || w.classExtendsName(ci, "java/lang/Enum") {
-			addInit(ci)
+	if !w.Reduced {
+		for _, name := range w.Order {
+			ci := w.Classes[name]
+			if ci.CF == nil {
+				continue
+			}
+			if ci.CF.AccessFlags&classfile.AccEnum != 0 || w.classExtendsName(ci, "java/lang/Enum") {
+				addInit(ci)
+			}
 		}
 	}
 	if err := drain(); err != nil {
@@ -2472,13 +2486,13 @@ func (w *World) Reachable(entry *MethodInfo) error {
 			w.mustClass(n)
 		}
 	}
-	if needEnumInit {
+	if needEnumInit && !w.Reduced {
 		ensureAllClassInit()
 		if err := drain(); err != nil {
 			return err
 		}
 	}
-	if w.reflection {
+	if w.reflection && !w.Reduced {
 		// Reflection may call any compiled method, so every method of every
 		// loaded class with a body becomes a root. Methods that were not
 		// reachable before this expansion may use JDK APIs we cannot lower;

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/h4kbas/jc/internal/classfile"
 )
@@ -148,6 +149,21 @@ type World struct {
 	// subclasses marks every class that has a compiled subclass, used to
 	// devirtualize calls on classes that cannot be extended in this world.
 	subclasses map[string]bool
+	// methodIndex maps method key ("name+desc") to every loaded class method
+	// with that key, avoiding repeated full-world scans during reachability.
+	methodIndex   map[string][]*MethodInfo
+	methodIndexed int
+	// Per-World memoization for hierarchy lookups (interface method lists,
+	// subtype checks and virtual/default method resolution).
+	ifaceMethodCache    map[string][]*MethodInfo
+	resolveVirtualCache map[string]resolvedMethod
+	resolveDefaultCache map[string]resolvedMethod
+	ifaceExtendsCache   map[string]bool
+	virtualTargetCache  map[string]resolvedMethod
+	assignableCache     map[string]bool
+	commonSuperCache    map[string]string
+	methodDisplayCache  map[string]string
+	methodAnalyses      map[string]*Analysis
 	// ifaceMono maps "iface|name|desc" to the only implementation present in
 	// the world, letting invokeinterface bind directly.
 	ifaceMono map[string]string
@@ -201,6 +217,10 @@ type World struct {
 	// allowMissing lets check mode load missing third-party classes as opaque
 	// stubs so they can be reported as unsupported dependencies.
 	allowMissing bool
+	// Reduced makes check mode skip classpath-wide discovery (eager class
+	// loading, service-provider sweeps and reflection expansion) so dense
+	// optional JAR graphs produce a report from the driver-reachable subset.
+	Reduced bool
 	// Module resolution state (JPMS).
 	Modules     map[string]*RuntimeModule
 	ModuleOrder []string
@@ -215,6 +235,17 @@ type World struct {
 	JvmtiAgents []JvmtiAgentConfig
 	// VmOptions holds -XX/-Xmx/-Xms/-Xlog runtime flags baked into the binary.
 	VmOptions []string
+	// Timings accumulates per-phase check/load durations.
+	Timings CheckTimings
+	// PhaseHook, when set, receives the current check phase name so callers
+	// can report which phase was running when a timeout fired.
+	PhaseHook func(string)
+}
+
+func (w *World) setPhase(phase string) {
+	if w.PhaseHook != nil {
+		w.PhaseHook(phase)
+	}
 }
 
 // DebugBuild reports whether this program needs the debug runtime: native
@@ -624,6 +655,8 @@ func (w *World) loadJmxProviders() {
 
 // Load builds the class graph rooted at main.
 func (w *World) Load(main string) error {
+	loadStart := time.Now()
+	w.setPhase("load")
 	if err := w.resolveModules(); err != nil {
 		return err
 	}
@@ -652,7 +685,9 @@ func (w *World) Load(main string) error {
 			}
 		}
 	}
-	w.loadJmxProviders()
+	if !w.Reduced {
+		w.loadJmxProviders()
+	}
 	for i := 0; i < len(w.Order); i++ {
 		ci := w.Classes[w.Order[i]]
 		if ci.CF == nil {
@@ -667,7 +702,7 @@ func (w *World) Load(main string) error {
 	// ResourceBundle.getBundle discovers subclasses by name, so load every
 	// classpath class whose hierarchy derives from ResourceBundle or
 	// ResourceBundle.Control when the program uses resource bundles.
-	if w.referencesResourceBundle() {
+	if !w.Reduced && w.referencesResourceBundle() {
 		for _, name := range w.Loader.ClassNames() {
 			if _, ok := w.Classes[name]; ok {
 				continue
@@ -710,7 +745,7 @@ func (w *World) Load(main string) error {
 	// LogManager can instantiate handler/formatter/filter classes named in
 	// logging configuration properties, so load classpath subclasses when the
 	// program uses java.util.logging.
-	if w.referencesLogging() {
+	if !w.Reduced && w.referencesLogging() {
 		for _, name := range w.Loader.ClassNames() {
 			if _, ok := w.Classes[name]; ok {
 				continue
@@ -734,7 +769,7 @@ func (w *World) Load(main string) error {
 	}
 	// JAAS/SASL/Policy providers and login modules may be named only in
 	// configuration files or strings; load matching classpath implementations.
-	if w.referencesSecurity() {
+	if !w.Reduced && w.referencesSecurity() {
 		for _, name := range w.Loader.ClassNames() {
 			if _, ok := w.Classes[name]; ok {
 				continue
@@ -758,7 +793,7 @@ func (w *World) Load(main string) error {
 	}
 	// Introspector discovers <Bean>BeanInfo classes by naming convention, so
 	// include classpath BeanInfo implementations when java.beans is used.
-	if w.referencesBeans() {
+	if !w.Reduced && w.referencesBeans() {
 		for _, name := range w.Loader.ClassNames() {
 			if _, ok := w.Classes[name]; ok {
 				continue
@@ -783,23 +818,60 @@ func (w *World) Load(main string) error {
 	// Service files name provider classes that may not be referenced by code.
 	if res, err := w.Loader.Resources(); err == nil {
 		w.Resources = res
-		for _, r := range w.Resources {
-			if !strings.HasPrefix(r.Name, "META-INF/services/") {
-				continue
-			}
-			w.hasServices = true
-			for _, line := range strings.Split(string(r.Data), "\n") {
-				line = strings.TrimSpace(strings.SplitN(line, "#", 2)[0])
-				if line == "" {
+		if !w.Reduced {
+			for _, r := range w.Resources {
+				if !strings.HasPrefix(r.Name, "META-INF/services/") {
 					continue
 				}
-				if err := w.load(strings.ReplaceAll(line, ".", "/")); err != nil {
-					continue
+				w.hasServices = true
+				for _, line := range strings.Split(string(r.Data), "\n") {
+					line = strings.TrimSpace(strings.SplitN(line, "#", 2)[0])
+					if line == "" {
+						continue
+					}
+					if err := w.load(strings.ReplaceAll(line, ".", "/")); err != nil {
+						continue
+					}
+				}
+			}
+			if w.hasServices {
+				// Load the referents of the newly added provider classes too.
+				for i := 0; i < len(w.Order); i++ {
+					ci := w.Classes[w.Order[i]]
+					if ci.CF == nil {
+						continue
+					}
+					for _, name := range referenced(ci.CF) {
+						if err := w.load(name); err != nil {
+							return err
+						}
+					}
 				}
 			}
 		}
-		if w.hasServices {
-			// Load the referents of the newly added provider classes too.
+	}
+
+	// Service providers declared by resolved modules are reachable even when
+	// nothing references their classes directly.
+	if !w.Reduced {
+		for _, mname := range w.ModuleOrder {
+			m := w.Modules[mname]
+			if m == nil {
+				continue
+			}
+			for _, prov := range m.Provides {
+				if err := w.load(internalClass(prov.Service)); err != nil {
+					return err
+				}
+				for _, impl := range prov.Providers {
+					if err := w.load(internalClass(impl)); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		if w.needsModuleServiceLoad() {
+			// Provider classes may reference additional classes; close over them.
 			for i := 0; i < len(w.Order); i++ {
 				ci := w.Classes[w.Order[i]]
 				if ci.CF == nil {
@@ -811,54 +883,21 @@ func (w *World) Load(main string) error {
 					}
 				}
 			}
+			w.hasServices = true
 		}
-	}
 
-	// Service providers declared by resolved modules are reachable even when
-	// nothing references their classes directly.
-	for _, mname := range w.ModuleOrder {
-		m := w.Modules[mname]
-		if m == nil {
-			continue
-		}
-		for _, prov := range m.Provides {
-			if err := w.load(internalClass(prov.Service)); err != nil {
-				return err
-			}
-			for _, impl := range prov.Providers {
-				if err := w.load(internalClass(impl)); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	if w.needsModuleServiceLoad() {
-		// Provider classes may reference additional classes; close over them.
-		for i := 0; i < len(w.Order); i++ {
-			ci := w.Classes[w.Order[i]]
-			if ci.CF == nil {
-				continue
-			}
-			for _, name := range referenced(ci.CF) {
-				if err := w.load(name); err != nil {
-					return err
-				}
-			}
-		}
-		w.hasServices = true
-	}
-
-	if w.usesUnsafeDefineClass() || w.usesClassLoading() || w.usesDriverManager() || w.usesBeansInstantiate() || w.usesNamingRmi() {
-		for _, name := range w.Loader.ClassNames() {
-			_ = w.load(name)
-		}
-		for i := 0; i < len(w.Order); i++ {
-			ci := w.Classes[w.Order[i]]
-			if ci.CF == nil {
-				continue
-			}
-			for _, name := range referenced(ci.CF) {
+		if w.usesUnsafeDefineClass() || w.usesClassLoading() || w.usesDriverManager() || w.usesBeansInstantiate() || w.usesNamingRmi() {
+			for _, name := range w.Loader.ClassNames() {
 				_ = w.load(name)
+			}
+			for i := 0; i < len(w.Order); i++ {
+				ci := w.Classes[w.Order[i]]
+				if ci.CF == nil {
+					continue
+				}
+				for _, name := range referenced(ci.CF) {
+					_ = w.load(name)
+				}
 			}
 		}
 	}
@@ -916,12 +955,26 @@ func (w *World) Load(main string) error {
 	w.MainClass = main
 	w.MainClassInfo = w.Classes[main]
 	w.finalizeModules()
+	w.Timings.ClassLoadMs = time.Since(loadStart).Milliseconds()
+	w.setPhase("layout")
+	layoutStart := time.Now()
 	if err := w.layout(); err != nil {
 		return err
 	}
+	w.Timings.LayoutMs = time.Since(layoutStart).Milliseconds()
+	w.setPhase("buildVtables")
+	vtStart := time.Now()
 	w.buildVtables()
+	w.Timings.BuildVtablesMs = time.Since(vtStart).Milliseconds()
+	w.setPhase("collectIndy")
+	indyStart := time.Now()
 	w.collectIndyInterfaces()
+	w.Timings.CollectIndyMs = time.Since(indyStart).Milliseconds()
+	w.setPhase("markMonomorphic")
+	monoStart := time.Now()
 	w.markMonomorphicInterfaces()
+	w.Timings.MarkMonomorphicMs = time.Since(monoStart).Milliseconds()
+	w.setPhase("")
 	return nil
 }
 
@@ -1259,7 +1312,7 @@ func (w *World) markMonomorphicInterfaces() {
 		}
 		walk(ci)
 		for _, in := range ifaces {
-			for _, im := range allIfaceMethods(in, map[string]bool{}) {
+			for _, im := range w.allIfaceMethods(in, map[string]bool{}) {
 				sym := w.resolveVirtual(ci, im.Name, im.Desc)
 				if sym == "" {
 					continue
@@ -1533,6 +1586,22 @@ func (w *World) devirtualizable(ci *ClassInfo, mi *MethodInfo) bool {
 // closed-world class hierarchy proves one, or nil when dynamic dispatch is
 // still required.
 func (w *World) virtualTarget(ci *ClassInfo, name, desc string) *MethodInfo {
+	if ci == nil {
+		return nil
+	}
+	if w.virtualTargetCache == nil {
+		w.virtualTargetCache = map[string]resolvedMethod{}
+	}
+	cacheKey := ci.Name + "|" + name + desc
+	if e, ok := w.virtualTargetCache[cacheKey]; ok {
+		return e.mi
+	}
+	target := w.virtualTargetUncached(ci, name, desc)
+	w.virtualTargetCache[cacheKey] = resolvedMethod{mi: target}
+	return target
+}
+
+func (w *World) virtualTargetUncached(ci *ClassInfo, name, desc string) *MethodInfo {
 	target, err := w.lookupMethod(ci.Name, name, desc)
 	if err != nil || target == nil {
 		return nil
@@ -1810,7 +1879,7 @@ func (w *World) buildVtables() {
 			if in == nil {
 				return
 			}
-			for _, im := range allIfaceMethods(in, map[string]bool{}) {
+			for _, im := range w.allIfaceMethods(in, map[string]bool{}) {
 				if seen[im.Key()] {
 					continue
 				}
@@ -1852,6 +1921,31 @@ func (w *World) buildVtables() {
 			}
 		}
 		walk(ci)
+		// Collect the class's own dispatchable method signatures once; every
+		// implemented interface map also exposes them.
+		var classSigs [][2]string
+		if ci.CF != nil {
+			for _, m := range ci.CF.Methods {
+				if m.AccessFlags&classfile.AccStatic != 0 || m.Name == "<init>" || m.Name == "<clinit>" {
+					continue
+				}
+				classSigs = append(classSigs, [2]string{m.Name, m.Descriptor})
+			}
+		} else {
+			keys := make([]string, 0, len(ci.Methods))
+			for k := range ci.Methods {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				m := ci.Methods[k]
+				if m == nil {
+					continue
+				}
+				classSigs = append(classSigs, [2]string{m.Name, m.Desc})
+			}
+		}
+		resolvedSigs := map[string]string{}
 		for _, in := range ifaces {
 			var methods []IfaceMethod
 			seenSig := map[string]bool{}
@@ -1861,34 +1955,23 @@ func (w *World) buildVtables() {
 					return
 				}
 				seenSig[key] = true
-				sym := w.resolveVirtual(ci, name, desc)
+				sym, ok := resolvedSigs[key]
+				if !ok {
+					sym = w.resolveVirtual(ci, name, desc)
+					resolvedSigs[key] = sym
+				}
 				if sym == "" {
 					return
 				}
 				methods = append(methods, IfaceMethod{Name: name, Desc: desc, Sym: sym})
 			}
-			for _, im := range allIfaceMethods(in, map[string]bool{}) {
+			for _, im := range w.allIfaceMethods(in, map[string]bool{}) {
 				appendMethod(im.Name, im.Desc)
 			}
 			// Include the class's own methods so bridges and implementations
 			// of JDK interfaces without a class file are still dispatchable.
-			if ci.CF != nil {
-				for _, m := range ci.CF.Methods {
-					if m.AccessFlags&classfile.AccStatic != 0 || m.Name == "<init>" || m.Name == "<clinit>" {
-						continue
-					}
-					appendMethod(m.Name, m.Descriptor)
-				}
-			} else {
-				keys := make([]string, 0, len(ci.Methods))
-				for k := range ci.Methods {
-					keys = append(keys, k)
-				}
-				sort.Strings(keys)
-				for _, k := range keys {
-					m := ci.Methods[k]
-					appendMethod(m.Name, m.Desc)
-				}
+			for _, sig := range classSigs {
+				appendMethod(sig[0], sig[1])
 			}
 			// Interface references may call Object methods; expose them too.
 			for _, om := range objectIfaceMethods {
@@ -1963,9 +2046,56 @@ func (w *World) defaultInitIfaces(ci *ClassInfo) []*ClassInfo {
 	return out
 }
 
+type resolvedMethod struct {
+	mi *MethodInfo
+}
+
+func (w *World) ensureMethodIndex() {
+	if w.methodIndex == nil {
+		w.methodIndex = map[string][]*MethodInfo{}
+	}
+	if w.methodIndexed > len(w.Order) {
+		w.methodIndexed = 0
+		w.methodIndex = map[string][]*MethodInfo{}
+	}
+	for ; w.methodIndexed < len(w.Order); w.methodIndexed++ {
+		ci := w.Classes[w.Order[w.methodIndexed]]
+		if ci == nil || ci.CF == nil || ci.Methods == nil {
+			continue
+		}
+		for key, m := range ci.Methods {
+			if m != nil {
+				w.methodIndex[key] = append(w.methodIndex[key], m)
+			}
+		}
+	}
+}
+
+func (w *World) methodsByKey(key string) []*MethodInfo {
+	w.ensureMethodIndex()
+	return w.methodIndex[key]
+}
+
 func allIfaceMethods(ci *ClassInfo, seen map[string]bool) []*MethodInfo {
+	var w World
+	return w.allIfaceMethods(ci, seen)
+}
+
+func (w *World) allIfaceMethods(ci *ClassInfo, seen map[string]bool) []*MethodInfo {
 	if ci == nil || seen[ci.Name] {
 		return nil
+	}
+	// Only cache top-level walks. Recursive calls share the caller's seen set,
+	// so their result depends on which ancestors were already visited (for
+	// example in diamond interface hierarchies) and must not be cached.
+	topLevel := len(seen) == 0
+	if topLevel {
+		if w.ifaceMethodCache == nil {
+			w.ifaceMethodCache = map[string][]*MethodInfo{}
+		}
+		if cached, ok := w.ifaceMethodCache[ci.Name]; ok {
+			return cached
+		}
 	}
 	seen[ci.Name] = true
 	var out []*MethodInfo
@@ -1993,7 +2123,10 @@ func allIfaceMethods(ci *ClassInfo, seen map[string]bool) []*MethodInfo {
 		if in == nil {
 			continue
 		}
-		out = append(out, allIfaceMethods(in, seen)...)
+		out = append(out, w.allIfaceMethods(in, seen)...)
+	}
+	if topLevel {
+		w.ifaceMethodCache[ci.Name] = out
 	}
 	return out
 }
@@ -2003,16 +2136,32 @@ func allIfaceMethods(ci *ClassInfo, seen map[string]bool) []*MethodInfo {
 // if no class method exists, the maximally-specific default interface method
 // is selected.
 func (w *World) resolveVirtualMI(ci *ClassInfo, name, desc string) *MethodInfo {
+	if ci == nil {
+		return nil
+	}
+	if w.resolveVirtualCache == nil {
+		w.resolveVirtualCache = map[string]resolvedMethod{}
+	}
+	key := ci.Name + "|" + name + desc
+	if e, ok := w.resolveVirtualCache[key]; ok {
+		return e.mi
+	}
+	var out *MethodInfo
 	for c := ci; c != nil; c = c.Sup {
 		if c.CF == nil && !c.Synthetic {
 			continue
 		}
 		if m, ok := c.Methods[name+desc]; ok && !m.Abstract && !m.Static &&
 			!isPrivateMethod(m) {
-			return m
+			out = m
+			break
 		}
 	}
-	return w.resolveDefaultMI(ci, name, desc)
+	if out == nil {
+		out = w.resolveDefaultMI(ci, name, desc)
+	}
+	w.resolveVirtualCache[key] = resolvedMethod{mi: out}
+	return out
 }
 
 func isPrivateMethod(m *MethodInfo) bool {
@@ -2083,9 +2232,16 @@ func ifaceMethodDecl(ci *ClassInfo, name, desc string) *MethodInfo {
 }
 
 // ifaceExtends reports whether sub is a (transitive) superinterface of sup.
-func ifaceExtends(sub, sup *ClassInfo) bool {
+func (w *World) ifaceExtends(sub, sup *ClassInfo) bool {
 	if sub == nil || sup == nil || sub == sup {
 		return false
+	}
+	if w.ifaceExtendsCache == nil {
+		w.ifaceExtendsCache = map[string]bool{}
+	}
+	key := sub.Name + ">" + sup.Name
+	if v, ok := w.ifaceExtendsCache[key]; ok {
+		return v
 	}
 	seen := map[string]bool{}
 	var walk func(*ClassInfo) bool
@@ -2107,7 +2263,9 @@ func ifaceExtends(sub, sup *ClassInfo) bool {
 		}
 		return false
 	}
-	return walk(sub)
+	v := walk(sub)
+	w.ifaceExtendsCache[key] = v
+	return v
 }
 
 // resolveDefaultMI picks the unique maximally-specific default method from the
@@ -2117,6 +2275,19 @@ func (w *World) resolveDefaultMI(ci *ClassInfo, name, desc string) *MethodInfo {
 	if ci == nil {
 		return nil
 	}
+	if w.resolveDefaultCache == nil {
+		w.resolveDefaultCache = map[string]resolvedMethod{}
+	}
+	cacheKey := ci.Name + "|" + name + desc
+	if e, ok := w.resolveDefaultCache[cacheKey]; ok {
+		return e.mi
+	}
+	out := w.resolveDefaultMIUncached(ci, name, desc)
+	w.resolveDefaultCache[cacheKey] = resolvedMethod{mi: out}
+	return out
+}
+
+func (w *World) resolveDefaultMIUncached(ci *ClassInfo, name, desc string) *MethodInfo {
 	seen := map[string]bool{}
 	var ifaces []*ClassInfo
 	var walk func(*ClassInfo)
@@ -2160,7 +2331,7 @@ func (w *World) resolveDefaultMI(ci *ClassInfo, name, desc string) *MethodInfo {
 	for _, d := range decls {
 		shadowed := false
 		for _, other := range decls {
-			if other.iface != d.iface && ifaceExtends(other.iface, d.iface) {
+			if other.iface != d.iface && w.ifaceExtends(other.iface, d.iface) {
 				shadowed = true
 				break
 			}

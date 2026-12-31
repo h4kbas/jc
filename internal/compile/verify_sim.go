@@ -864,7 +864,7 @@ func (v *verifier) simulate(in classfile.Instr, before *vFrame) (*vFrame, []int,
 			return nil, nil, err
 		}
 		if op == classfile.OpInvokestatic {
-			disp := javaMethodDisplay(owner, name, desc)
+			disp := v.methodDisplay(owner, name, desc)
 			if err := pushReturn(sig, disp, true); err != nil {
 				return nil, nil, err
 			}
@@ -1092,10 +1092,16 @@ func loadRefLocal(locals []vType, idx int, v *verifier, push func(vType)) error 
 }
 
 func (v *verifier) localPlace(idx int) string {
+	if v.localPlaces == nil {
+		v.localPlaces = map[int]string{}
+	} else if s, ok := v.localPlaces[idx]; ok {
+		return s
+	}
 	static := v.m.AccessFlags&classfile.AccStatic != 0
 	slot := 0
 	if !static {
 		if idx == 0 {
+			v.localPlaces[idx] = "this"
 			return "this"
 		}
 		slot = 1
@@ -1109,12 +1115,16 @@ func (v *verifier) localPlace(idx int) string {
 				width = 2
 			}
 			if idx >= slot && idx < slot+width {
-				return fmt.Sprintf("<parameter%d>", i+1)
+				out := fmt.Sprintf("<parameter%d>", i+1)
+				v.localPlaces[idx] = out
+				return out
 			}
 			slot += width
 		}
 	}
-	return fmt.Sprintf("<local%d>", idx)
+	out := fmt.Sprintf("<local%d>", idx)
+	v.localPlaces[idx] = out
+	return out
 }
 
 func finish(before *vFrame, locals []vType, st []vType, shuf []int, err error) (*vFrame, []int, error) {

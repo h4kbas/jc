@@ -3,6 +3,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -13,6 +14,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/h4kbas/jc/internal/classfile"
 	"github.com/h4kbas/jc/internal/compile"
@@ -47,6 +50,9 @@ func main() {
 	case "check":
 		supported, err := checkInput(os.Args[2:])
 		if err != nil {
+			if errors.Is(err, errCheckTimedOut) {
+				os.Exit(124)
+			}
 			fmt.Fprintln(os.Stderr, "jc:", err)
 			os.Exit(2)
 		}
@@ -146,6 +152,8 @@ flags:
 
 check flags:
   -json            print the compatibility report as JSON
+  -timeout <sec>   abort after this many seconds and report the timed-out phase
+  -reduced         check only the driver-reachable class graph for dense JARs
 
 bundle flags:
   -o <dir>         output directory (required)
@@ -394,6 +402,9 @@ type options struct {
 	pgoGenerate bool
 	pgoUse      string
 	json        bool
+	timeout     float64
+	reduced     bool
+	phaseHook   func(string)
 	emitIR      bool
 	asm         bool
 	verbose     bool
@@ -472,6 +483,8 @@ func parseFlags(args []string) (*options, []string, error) {
 	fs.BoolVar(&o.pgoGenerate, "pgo-generate", false, "alias for -pgo generate")
 	fs.StringVar(&o.pgoUse, "pgo-use", "", "alias for -pgo <profile>")
 	fs.BoolVar(&o.json, "json", false, "JSON output (check)")
+	fs.Float64Var(&o.timeout, "timeout", 0, "abort check after this many seconds and report the timed-out phase")
+	fs.BoolVar(&o.reduced, "reduced", false, "check only the driver-reachable class graph (skip optional-jar sweeps and reflection expansion)")
 	fs.BoolVar(&o.emitIR, "emit-ir", false, "keep IR")
 	fs.BoolVar(&o.asm, "S", false, "keep assembly")
 	fs.BoolVar(&o.verbose, "v", false, "verbose")
@@ -725,6 +738,8 @@ func loadProgram(o *options, inputs []string, check bool) (p *program, err error
 	if o.addOpens != "" {
 		w.AddOpens = []string{o.addOpens}
 	}
+	w.PhaseHook = o.phaseHook
+	w.Reduced = check && o.reduced
 	var loadErr error
 	if check {
 		loadErr = w.LoadForCheck(mainClass)
@@ -744,6 +759,61 @@ func loadProgram(o *options, inputs []string, check bool) (p *program, err error
 	return &program{world: w, mainClass: mainClass, target: t, cleanup: cleanup}, nil
 }
 
+var errCheckTimedOut = errors.New("check timed out")
+
+type checkProgress struct {
+	mu         sync.Mutex
+	phase      string
+	phaseStart time.Time
+	durations  map[string]int64
+	limit      float64
+}
+
+func newCheckProgress(limit float64) *checkProgress {
+	now := time.Now()
+	return &checkProgress{
+		phase: "load", phaseStart: now, durations: map[string]int64{},
+		limit: limit,
+	}
+}
+
+func (p *checkProgress) setPhase(phase string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := time.Now()
+	if p.phase != "" && !p.phaseStart.IsZero() {
+		p.durations[p.phase] += now.Sub(p.phaseStart).Milliseconds()
+	}
+	p.phase = phase
+	p.phaseStart = now
+}
+
+func (p *checkProgress) snapshot() (string, *compile.CheckTimings) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	d := map[string]int64{}
+	for k, v := range p.durations {
+		d[k] = v
+	}
+	phase := p.phase
+	if phase != "" && phase != "done" && !p.phaseStart.IsZero() {
+		d[phase] += time.Since(p.phaseStart).Milliseconds()
+	}
+	t := &compile.CheckTimings{
+		ClassLoadMs:       d["load"],
+		LayoutMs:          d["layout"],
+		BuildVtablesMs:    d["buildVtables"],
+		CollectIndyMs:     d["collectIndy"],
+		MarkMonomorphicMs: d["markMonomorphic"],
+		ReachabilityMs:    d["reachability"],
+		ScanMs:            d["scan"],
+		CompileMs:         d["compile"],
+	}
+	t.TotalMs = t.ClassLoadMs + t.LayoutMs + t.BuildVtablesMs + t.CollectIndyMs +
+		t.MarkMonomorphicMs + t.ReachabilityMs + t.ScanMs + t.CompileMs
+	return phase, t
+}
+
 // checkInput reports whether the input's reachable dependencies are fully
 // supported by native compilation. Exit status is 0 when fully supported.
 func checkInput(args []string) (bool, error) {
@@ -755,31 +825,81 @@ func checkInput(args []string) (bool, error) {
 	if len(rest) == 0 {
 		return false, fmt.Errorf("no input file")
 	}
-	p, err := loadProgram(o, rest, true)
-	if err != nil {
+	progress := newCheckProgress(o.timeout)
+	o.phaseHook = progress.setPhase
+	type outcome struct {
+		res *compile.CheckResult
+		err error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		p, err := loadProgram(o, rest, true)
+		if err != nil {
+			done <- outcome{err: err}
+			return
+		}
+		if p.cleanup != nil {
+			defer p.cleanup()
+		}
+		done <- outcome{res: p.world.Check()}
+	}()
+
+	var res *compile.CheckResult
+	if o.timeout > 0 {
+		timer := time.NewTimer(time.Duration(o.timeout * float64(time.Second)))
+		defer timer.Stop()
+		select {
+		case out := <-done:
+			if out.err != nil {
+				return false, out.err
+			}
+			res = out.res
+		case <-timer.C:
+			phase, timings := progress.snapshot()
+			if phase == "" || phase == "done" {
+				phase = "unknown"
+			}
+			res = &compile.CheckResult{
+				TimedOut:     true,
+				TimeoutPhase: phase,
+				Timings:      timings,
+				Error:        fmt.Sprintf("timed out after %gs during %s", o.timeout, phase),
+			}
+			if err := writeCheckResult(res, rest, o.json); err != nil {
+				return false, err
+			}
+			return false, errCheckTimedOut
+		}
+	} else {
+		out := <-done
+		if out.err != nil {
+			return false, out.err
+		}
+		res = out.res
+	}
+	if err := writeCheckResult(res, rest, o.json); err != nil {
 		return false, err
 	}
-	if p.cleanup != nil {
-		defer p.cleanup()
-	}
-	res := p.world.Check()
-	if o.json {
+	return res.Supported, nil
+}
+
+func writeCheckResult(res *compile.CheckResult, inputs []string, asJSON bool) error {
+	if asJSON {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		enc.SetEscapeHTML(false)
-		if err := enc.Encode(res); err != nil {
-			return false, err
-		}
-	} else {
-		printCheck(res, rest)
+		return enc.Encode(res)
 	}
-	return res.Supported, nil
+	printCheck(res, inputs)
+	return nil
 }
 
 func printCheck(res *compile.CheckResult, inputs []string) {
 	fmt.Printf("input: %s\n", strings.Join(inputs, ", "))
 	fmt.Printf("main: %s\n", res.MainClass)
 	switch {
+	case res.TimedOut:
+		fmt.Printf("status: timed out during phase %s\n", res.TimeoutPhase)
 	case res.Supported:
 		fmt.Println("status: fully supported")
 	case res.Buildable:
@@ -789,6 +909,12 @@ func printCheck(res *compile.CheckResult, inputs []string) {
 	}
 	if res.Error != "" {
 		fmt.Printf("error: %s\n", res.Error)
+	}
+	if res.Timings != nil {
+		t := res.Timings
+		fmt.Printf("timings: total=%dms load=%dms layout=%dms vtables=%dms indy=%dms monomorphic=%dms reach=%dms scan=%dms compile=%dms\n",
+			t.TotalMs, t.ClassLoadMs, t.LayoutMs, t.BuildVtablesMs, t.CollectIndyMs,
+			t.MarkMonomorphicMs, t.ReachabilityMs, t.ScanMs, t.CompileMs)
 	}
 	fmt.Printf("dependencies: %d application, %d JDK\n",
 		len(res.ApplicationDependencies), len(res.JDKDependencies))
@@ -805,7 +931,9 @@ func printCheck(res *compile.CheckResult, inputs []string) {
 			fmt.Println()
 		}
 	}
-	if !res.Supported {
+	if res.TimedOut {
+		fmt.Println("recommendation: raise -timeout or use the reduced-graph mode for CI reports")
+	} else if !res.Supported {
 		if res.Buildable {
 			fmt.Println("recommendation: jc build may succeed, but unsupported dependencies can fail at runtime; use `jc bundle` when full JVM compatibility is required")
 		} else {
