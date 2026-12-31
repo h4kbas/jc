@@ -237,14 +237,26 @@ func (w *World) assignableName(from, to string) bool {
 		return false
 	}
 	ci := w.Classes[from]
-	if ci == nil {
-		return false
+	if ci == nil || ci.Missing {
+		// An unloaded or unresolved source class has an unknown hierarchy.
+		// Do not reject a potentially valid subtype relation for an optional
+		// dependency that is not on the classpath.
+		return true
 	}
 	targetIface := false
 	if bd, ok := builtinClass(to); ok {
 		targetIface = bd.IsIface
-	} else if tc := w.Classes[to]; tc != nil && tc.CF != nil {
-		targetIface = tc.IsIface
+	} else if tc := w.Classes[to]; tc != nil {
+		if tc.Missing {
+			// The target is an unresolved optional class; cannot rule out
+			// that the source extends or implements it.
+			return true
+		}
+		if tc.CF != nil {
+			targetIface = tc.IsIface
+		} else {
+			targetIface = true
+		}
 	} else {
 		// An opaque JDK stub or one referenced only in a descriptor: the
 		// compiler does not have enough metadata to distinguish interfaces.
@@ -284,7 +296,9 @@ func (w *World) assignableName(from, to string) bool {
 		if c.Name == to {
 			return true
 		}
-		if c.CF == nil {
+		if c.Missing {
+			incompleteAll = true
+		} else if c.CF == nil {
 			if _, known := builtinClass(c.Name); !known {
 				// Opaque JDK stub: its superclass/interface closure is unknown.
 				incompleteAll = true
@@ -293,6 +307,10 @@ func (w *World) assignableName(from, to string) bool {
 				// compiler needs, not the full JDK declaration.
 				incompleteIface = true
 			}
+		} else if c.CF.SuperName != "" && c.Sup == nil && c.CF.SuperName != "java/lang/Object" {
+			// The superclass was referenced but could not be loaded (an
+			// absent optional dependency). Its base hierarchy is unknown.
+			incompleteAll = true
 		}
 		for _, f := range c.Ifaces {
 			if f != nil {
@@ -306,6 +324,12 @@ func (w *World) assignableName(from, to string) bool {
 			for _, n := range c.CF.Interfaces {
 				if n == to {
 					return true
+				}
+				ic := w.Classes[n]
+				if ic == nil || ic.Missing || (ic.CF == nil && !ic.IsBuiltin) {
+					// An unresolved interface base makes the interface
+					// closure incomplete.
+					incompleteIface = true
 				}
 				checkIface(n)
 			}

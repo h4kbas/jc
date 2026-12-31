@@ -2523,6 +2523,10 @@ func buildIntrinsics() map[string]*Intrinsic {
 	rf("java/lang/Class", "getEnclosingMethod", "()Ljava/lang/reflect/Method;", "jc_reflect_getEnclosingMethod", "i64")
 	rf("java/lang/Class", "getEnclosingConstructor", "()Ljava/lang/reflect/Constructor;", "jc_reflect_getEnclosingConstructor", "i64")
 	// Members share Executable/AccessibleObject behaviour through their superclasses.
+	rf("java/lang/reflect/Member", "getName", "()Ljava/lang/String;", "jc_reflect_member_name", "i64")
+	rf("java/lang/reflect/Member", "getModifiers", "()I", "jc_reflect_member_modifiers", "i32")
+	rf("java/lang/reflect/Member", "isSynthetic", "()Z", "jc_reflect_member_isSynthetic", "i32")
+	rf("java/lang/reflect/Member", "getDeclaringClass", "()Ljava/lang/Class;", "jc_member_class", "i64")
 	rf("java/lang/reflect/Executable", "getName", "()Ljava/lang/String;", "jc_reflect_member_name", "i64")
 	rf("java/lang/reflect/Executable", "getModifiers", "()I", "jc_reflect_member_modifiers", "i32")
 	rf("java/lang/reflect/Executable", "getParameterTypes", "()[Ljava/lang/Class;", "jc_reflect_member_params", "i64")
