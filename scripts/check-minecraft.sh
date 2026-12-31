@@ -57,6 +57,11 @@ if [ ! -s "$WORK/server.jar" ] || [ ! -d "$WORK/libs" ] || [ -z "$(find "$WORK/l
   find "$WORK/extract/META-INF/libraries" -name '*.jar' -exec cp {} "$WORK/libs/" \;
 fi
 
+if [ "${MC_PREPARE_ONLY:-0}" = "1" ]; then
+  echo "   prepared: $WORK"
+  exit 0
+fi
+
 lib_cp="$(find "$WORK/libs" -name '*.jar' -print | sort | tr '\n' ':')"
 cp="$WORK/server.jar:$lib_cp"
 echo "== Minecraft $MC_VERSION check (reduced graph, timeout ${TIMEOUT}s)"
