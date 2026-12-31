@@ -397,7 +397,7 @@ HotSpot output. Passing apps were promoted into the example/test suite.
 | --- | --- | --- | --- |
 | `CommonsLangProbe` | PASS | PASS | Output `Hello worlda,b,c3true24286400000`; promoted to `examples/commonslang` + `TestCommonsLangJar` |
 | `SQLiteProbe` | PASS | PASS | `true:jc`; existing `TestJDBCSQLiteJar` covers prepared queries and cleanup |
-| `JacksonProbe` (databind) | PASS | FAIL | SIGSEGV in `LRUMap.contents` at `jc_checkcast`; tree-only app SIGSEGV in `jc_map_size` |
+| `JacksonProbe` (databind) | PASS | PASS | Output `1jc12`; promoted to `examples/jackson` + `TestJacksonDatabindJar` (LRUMap/PrivateMaxEntriesMap entrySet iteration, tree parsing, POJO round-trip) |
 | `Jackson core` streaming app | PASS | PASS | `JsonParser`/`JsonGenerator` output matches HotSpot; promoted to `examples/jackson` + `TestJacksonCoreJar` |
 | `GsonProbe` (toJson/fromJson) | PASS | FAIL | ABRT: `no interface implementation of java/util/concurrent/ConcurrentMap.putAll(Ljava/util/Map;)V on java/util/concurrent/ConcurrentHashMap` in `Gson.getAdapter` |
 | `GuavaProbe` | FAIL | - | `opt`: undefined value `@M_com_google_common_collect_ImmutableSet__iterator____Lcom_google_common_collect_UnmodifiableIterator_`; minimal immutable-list/map probe fails the same way |

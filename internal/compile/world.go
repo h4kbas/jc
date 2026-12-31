@@ -151,6 +151,14 @@ type World struct {
 	// ifaceMono maps "iface|name|desc" to the only implementation present in
 	// the world, letting invokeinterface bind directly.
 	ifaceMono map[string]string
+	// ifaceHasImpl marks interfaces implemented by at least one compiled or
+	// synthetic class. Interfaces with compiled implementations must dispatch
+	// dynamically so user overrides are not shadowed by a runtime intrinsic.
+	ifaceHasImpl map[string]bool
+	// classOverrides marks "class|name|desc" intrinsic keys overridden by a
+	// compiled subclass. Such calls must prefer the compiled override while
+	// still falling back to the intrinsic for native runtime receivers.
+	classOverrides map[string]bool
 	// indyIfaces are interfaces implemented by lambda call sites, which can add
 	// implementations after Load and must not be devirtualized.
 	indyIfaces map[string]bool
@@ -1137,10 +1145,67 @@ func (w *World) collectIndyInterfaces() {
 	}
 }
 
+// intrinsicNeedsDynamic reports whether a call with a runtime intrinsic must
+// first try compiled/synthetic receiver implementations. This keeps user
+// overrides of JDK containers, iterators, writers and similar types from being
+// shadowed by the native runtime intrinsic.
+func (w *World) intrinsicNeedsDynamic(op byte, owner, name, desc string) bool {
+	switch op {
+	case classfile.OpInvokeinterface:
+		return w.dynamicCode || w.ifaceHasImpl[owner]
+	case classfile.OpInvokevirtual:
+		return w.dynamicCode || w.classOverrides[owner+"|"+name+"|"+desc]
+	}
+	return false
+}
+
 // markMonomorphicInterfaces records interface methods with exactly one
 // implementation in the closed world.
 func (w *World) markMonomorphicInterfaces() {
 	w.ifaceMono = map[string]string{}
+	w.ifaceHasImpl = map[string]bool{}
+	w.classOverrides = map[string]bool{}
+	for _, name := range w.Order {
+		ci := w.Classes[name]
+		if (ci.CF == nil && !ci.Synthetic) || ci.IsIface || ci.IsArray {
+			continue
+		}
+		for c := ci.Sup; c != nil; c = c.Sup {
+			if c.CF != nil {
+				continue
+			}
+			for k, m := range ci.Methods {
+				if m == nil || m.Static || m.Name == "<init>" || m.Name == "<clinit>" {
+					continue
+				}
+				if _, ok := intrinsics[intKey(c.Name, m.Name, m.Desc)]; ok {
+					w.classOverrides[c.Name+"|"+k] = true
+				}
+			}
+		}
+		seenIface := map[string]bool{}
+		var markIface func(in *ClassInfo)
+		markIface = func(in *ClassInfo) {
+			if in == nil || seenIface[in.Name] {
+				return
+			}
+			seenIface[in.Name] = true
+			w.ifaceHasImpl[in.Name] = true
+			for _, sup := range in.Ifaces {
+				markIface(sup)
+			}
+		}
+		var walkIface func(c *ClassInfo)
+		walkIface = func(c *ClassInfo) {
+			for _, in := range c.Ifaces {
+				markIface(in)
+			}
+			if c.Sup != nil {
+				walkIface(c.Sup)
+			}
+		}
+		walkIface(ci)
+	}
 	if w.dynamicCode {
 		return
 	}
