@@ -228,7 +228,7 @@ func (w *World) buildEscapeSummaries() error {
 			})
 			return true
 		}
-		return w.reflectionOnly[mi.Sym]
+		return w.canStubUnsupported(mi)
 	}
 	var methods []methodAnalysis
 	for _, name := range w.Order {

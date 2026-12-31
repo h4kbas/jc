@@ -84,7 +84,7 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 					})
 					continue
 				}
-				if w.reflectionOnly[mi.Sym] {
+				if w.canStubUnsupported(mi) {
 					mod.RemoveFunc(mi.Sym)
 					EmitReflectionStub(w, mod, mi)
 					continue
@@ -116,6 +116,11 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 						Method: sp.ci.Name + "." + sp.mi.Name + sp.mi.Desc,
 						Error:  err.Error(),
 					})
+					continue
+				}
+				if w.canStubUnsupported(sp.mi) {
+					mod.RemoveFunc(sp.sym)
+					EmitReflectionStub(w, mod, sp.mi)
 					continue
 				}
 				return nil, err

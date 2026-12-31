@@ -1119,6 +1119,28 @@ func (w *World) attachNestedOwners(n *typeNode) {
 	w.attachNestedOwnersSeen(n, map[*typeNode]bool{})
 }
 
+// lexicalOwnerExists reports whether a '$'-derived enclosing class name is a
+// real class (or a builtin/platform class) rather than a synthetic suffix.
+func (w *World) lexicalOwnerExists(name string) bool {
+	if name == "" {
+		return false
+	}
+	if ci := w.Classes[name]; ci != nil && (ci.CF != nil || ci.IsBuiltin) {
+		return true
+	}
+	if _, ok := builtinClass(name); ok {
+		return true
+	}
+	if isJdkPlatformClass(name) {
+		return true
+	}
+	if w.Loader == nil {
+		return false
+	}
+	_, err := w.Loader.Resolve(name)
+	return err == nil
+}
+
 func (w *World) attachNestedOwnersSeen(n *typeNode, seen map[*typeNode]bool) {
 	if n == nil || seen[n] {
 		return
@@ -1126,6 +1148,13 @@ func (w *World) attachNestedOwnersSeen(n *typeNode, seen map[*typeNode]bool) {
 	seen[n] = true
 	switch n.Kind {
 	case typeNodeClass:
+		if n.LexicalOwner != nil && !w.lexicalOwnerExists(n.LexicalOwner.Name) {
+			// Generic signatures split nested names on every '$', but anonymous
+			// or local classes add synthetic suffixes such as
+			// Outer$method$1 whose apparent owner does not exist. Drop that
+			// inferred owner and let class-file EnclosingClass metadata win.
+			n.LexicalOwner = nil
+		}
 		if n.Owner == nil && n.LexicalOwner == nil && n.Name != "" {
 			if outer, inner, ok := w.nestedClassOwner(n.Name); ok {
 				owner := &typeNode{Kind: typeNodeClass, Name: outer, Desc: "L" + outer + ";"}

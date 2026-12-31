@@ -8,6 +8,18 @@
 #
 # Set JC_CHECK_SKIP_ES=1 to skip the large Elasticsearch distribution.
 # Set JC_CHECK_TIMEOUT=<seconds> to bound each probe with `timeout`.
+#
+# Optional Android classpath handling:
+# OkHttp 4.12.0 links against Android APIs newer than the old pinned
+# android-4.1.1.4.jar (NetworkSecurityPolicy, X509TrustManagerExtensions,
+# SSLSockets) plus Build/Log/SuppressLint used for platform detection.
+# testdata/okhttp-stubs supplies minimal test-only Android stubs; this script
+# compiles them into $JARS/android-compat-stubs.jar and puts that jar on the
+# OkHttpProbe classpath instead of the large obsolete Android artifact.
+# `jc check` reports any other missing optional classes as unsupported
+# dependencies, and native `jc build` emits throwing stubs for methods that
+# touch unresolved optional Android/mobile/TLS-provider classes instead of
+# aborting during class loading. Real JDK/TLS/library gaps still fail the build.
 set -eu
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
@@ -16,6 +28,7 @@ JARS="$root/testdata/jars/report"
 ES_DIR="$root/testdata/jars/es/elasticsearch-8.13.4"
 ES_TAR="$root/testdata/jars/es/es.tar.gz"
 OUT="${JC_CHECK_OUT:-$root/build/check-report}"
+STUBS_JAR="$JARS/android-compat-stubs.jar"
 JC="${JC:-$root/build/jc}"
 mkdir -p "$JARS" "$OUT"
 
@@ -36,6 +49,9 @@ if ! javac -version >/dev/null 2>&1; then
   echo "javac not found; set JAVA_HOME or add a JDK to PATH" >&2
   exit 1
 fi
+
+# Rebuild the minimal Android API stubs used by OkHttpProbe.
+"$root/scripts/build-okhttp-stubs.sh" "$STUBS_JAR"
 
 mirrors="
 https://repo1.maven.org/maven2
@@ -148,7 +164,6 @@ for path in \
   org/checkerframework/checker-qual/3.42.0/checker-qual-3.42.0.jar \
   com/google/code/findbugs/jsr305/3.0.2/jsr305-3.0.2.jar \
   log4j/log4j/1.2.17/log4j-1.2.17.jar \
-  com/google/android/android/4.1.1.4/android-4.1.1.4.jar \
   org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.8.1/kotlinx-coroutines-core-jvm-1.8.1.jar \
   org/jetbrains/kotlinx/kotlinx-coroutines-reactor/1.8.1/kotlinx-coroutines-reactor-1.8.1.jar \
   io/projectreactor/reactor-core/3.6.6/reactor-core-3.6.6.jar; do
@@ -211,7 +226,7 @@ run_probe LuceneProbe 11 "$JARS/lucene-core-9.9.2.jar:$JARS/lucene-analysis-comm
 run_probe H2Probe 8 "$JARS/h2-2.2.224.jar:$JARS/xml-apis-1.4.01.jar:$JARS/jts-core-1.19.0.jar:$JARS/org.osgi.core-6.0.0.jar"
 run_probe GroovyProbe 8 "$JARS/groovy-4.0.21.jar:$JARS/xml-apis-1.4.01.jar:$JARS/xstream-1.4.20.jar:$JARS/xmlpull-1.1.3.1.jar:$JARS/xpp3_min-1.1.4c.jar"
 run_probe KotlinProbe 8 "$JARS/kotlin-stdlib-2.0.0.jar:$JARS/annotations-24.1.0.jar"
-run_probe OkHttpProbe 8 "$JARS/okhttp-4.12.0.jar:$JARS/okio-jvm-3.6.0.jar:$JARS/kotlin-stdlib-2.0.0.jar:$JARS/android-4.1.1.4.jar"
+run_probe OkHttpProbe 8 "$JARS/okhttp-4.12.0.jar:$JARS/okio-jvm-3.6.0.jar:$JARS/kotlin-stdlib-2.0.0.jar:$JARS/annotations-24.1.0.jar:$STUBS_JAR"
 run_probe SpringProbe 17 "$JARS/spring-core-6.1.8.jar:$JARS/spring-jcl-6.1.8.jar:$JARS/spring-beans-6.1.8.jar:$JARS/spring-context-6.1.8.jar:$JARS/spring-aop-6.1.8.jar:$JARS/spring-expression-6.1.8.jar:$JARS/xml-apis-1.4.01.jar:$JARS/kotlin-stdlib-2.0.0.jar:$JARS/crac-1.5.0.jar:$JARS/kotlin-reflect-2.0.0.jar:$JARS/reactive-streams-1.0.4.jar:$JARS/jakarta.ejb-api-4.0.1.jar:$JARS/jakarta.annotation-api-2.1.1.jar:$JARS/log4j-api-2.23.1.jar:$JARS/slf4j-api-2.0.13.jar:$JARS/groovy-4.0.21.jar:$JARS/kotlinx-coroutines-core-jvm-1.8.1.jar:$JARS/kotlinx-coroutines-reactor-1.8.1.jar:$JARS/reactor-core-3.6.6.jar"
 run_es
 
