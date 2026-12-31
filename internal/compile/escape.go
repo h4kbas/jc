@@ -306,10 +306,8 @@ func (w *World) buildEscapeSummaries() error {
 				delete(w.escSummaries, ma.mi.Sym)
 				delete(w.escMethods, ma.mi.Sym)
 				// Recompute direct callers that previously saw this summary.
-				for dep := range ma.deps {
-					for _, ci := range callers[dep] {
-						push(ci)
-					}
+				for _, ci := range callers[ma.mi.Sym] {
+					push(ci)
 				}
 				continue
 			}
@@ -326,12 +324,12 @@ func (w *World) buildEscapeSummaries() error {
 				}
 			}
 		}
-		changed := old.escape.union(ns.escape) || old.retAlias.union(ns.retAlias)
+		escapeChanged := old.escape.union(ns.escape)
+		aliasChanged := old.retAlias.union(ns.retAlias)
+		changed := escapeChanged || aliasChanged
 		if changed {
-			for dep := range ma.deps {
-				for _, ci := range callers[dep] {
-					push(ci)
-				}
+			for _, ci := range callers[ma.mi.Sym] {
+				push(ci)
 			}
 		}
 	}
