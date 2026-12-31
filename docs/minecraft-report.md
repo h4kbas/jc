@@ -1,8 +1,10 @@
 # Minecraft server compatibility report
 
 Target: official Minecraft: Java Edition server `1.21.11` (Java 21).
-Status: initial `jc check` gap report complete; native server boot/status-ping
-not ported yet.
+Status: Log4j 1.2 bootstrap bridge, `Files.writeString`, record
+`ObjectMethods` lowering and optional native-dependency stubs landed; the
+reduced check is down to 556 compile issues / 167 unique compile blockers.
+Native server boot/status-ping not ported yet.
 
 Minecraft is the flagship headless application target: no client rendering,
 but real server bootstrap, registries, networking, world loading and gameplay
@@ -27,40 +29,58 @@ scripts/check-minecraft.sh
 
 - Minecraft server: `1.21.11` (`server.jar` 56 MB bundler, inner server jar
   19 MB, 7,163 classes, 39 libraries)
-- Base commit: `5bbafa3` plus the check/reachability optimization in this tree
-- Host: Linux x86_64, Go 1.27.5, Temurin JDK 21.0.13.1, LLVM 23.1.7
-- Command: `JC_CHECK_TIMEOUT=120 jc check -json -reduced -release 21 ...`
-- Wall time: `117.800s`
+- Base commit: `dee168a` plus the Minecraft bridge/lowering changes in this tree
+- Host: Linux x86_64, Go 1.22.12, Temurin JDK 21.0.13.1, LLVM 21.1.8
+- Command: `MC_CHECK_TIMEOUT=400 jc check -json -reduced -release 21 ...`
+- Wall time: `325.920s`
 - Exit: `1` (`supported: false`, `buildable: false`)
 
 Phase timings from the JSON report:
 
 | Phase | ms |
 | --- | ---: |
-| class load | 2,281 |
-| layout | 11 |
-| build vtables | 2,423 |
-| collect indy | 300 |
-| mark monomorphic | 34 |
-| reachability | 15,517 |
-| scan | 364 |
-| compile/check | 96,870 |
-| total | 117,800 |
+| class load | 2,946 |
+| layout | 13 |
+| build vtables | 3,024 |
+| collect indy | 485 |
+| mark monomorphic | 59 |
+| reachability | 49,199 |
+| scan | 532 |
+| compile/check | 269,662 |
+| total | 325,920 |
 
 ## Gap summary
 
-| Metric | Count |
-| --- | ---: |
-| Application dependency classes | 15,857 |
-| JDK dependency classes | 1,777 |
-| Unique missing methods | 368 |
-| Unique missing fields | 1,146 |
-| Unique missing classes | 147 |
-| Unique compile blockers | 202 |
-| Compile issues | 3,844 |
-| Unsupported dependency entries | 4,778 |
+| Metric | Before | After | Delta |
+| --- | ---: | ---: | ---: |
+| Application dependency classes | 15,857 | 15,857 | 0 |
+| JDK dependency classes | 1,777 | 1,777 | 0 |
+| Unique missing methods | 368 | 235 | -133 |
+| Unique missing fields | 1,146 | 30 | -1,116 |
+| Unique missing classes | 147 | 121 | -26 |
+| Unique compile blockers | 202 | 167 | -35 |
+| Compile issues | 3,844 | 556 | -3,288 |
+| Unsupported dependency entries | 4,778 | 1,063 | -3,715 |
 
-Largest categories:
+Features landed in this delta:
+
+- **Log4j 1.2 bridge**: `org/apache/log4j/Logger`, `Level`, `Priority`,
+  level constants and no-op log/enabled methods satisfy Netty's optional
+  Log4j 1.2 backend without a Log4j 1.2 jar.
+- **Optional Netty native/JNA paths**: tcnative classes/constants/callbacks are
+  tolerant stubs whose `Library.initialize` throws, so Netty reports OpenSSL
+  unavailable and keeps the JDK SSL path. zstd/brotli APIs stub with failing
+  native loaders for the same fallback behavior; JNA wide/native string helpers
+  (`getWideString`/`setWideString`/`Native.toString`) are implemented. Netty's
+  LZ4 path benefits from `Checksum`/`ByteBuffer` updates and the
+  `FilterOutputStream.out` field.
+- **Minecraft lowering fixes**: `java/nio/file/Files.writeString` (both
+  overloads) is implemented. Record `ObjectMethods` lowering now separates the
+  display label from the field-handle name, fixing all obfuscated record
+  component cases (including `ano`, `anr$a`, `anr$b`) instead of only matching
+  javac's equal field/label names.
+
+Remaining largest categories:
 
 - **fastutil type/interface metadata**: `Function.andThen`/`compose` and many
   generic return-type verifier failures such as `FloatIterator`/`ShortIterator`
@@ -69,19 +89,26 @@ Largest categories:
   and `requireNonNullElseGet`, `Optional.stream`, `Comparator.comparingDouble`,
   `Consumer.andThen`, `Predicate.and`/`or`, `UnaryOperator.identity`,
   `SequencedMap`/`SequencedSet`, `HexFormat`, `StackWalker`,
-  `StampedLock`, `java/util/zip/Checksum`.
-- **Logging bridges**: optional `org/apache/log4j` 1.2 classes referenced by
-  Minecraft's logging bridges (`Logger`, `Level`, `Priority`, `isEnabledFor`).
-- **Netty native/optional paths**: `io/netty/internal/tcnative/SSL`,
-  `SSLContext`, `CertificateCallback`, `com/lmax/disruptor` DSL, JNA
-  `getWideString`/`toString`, lz4/zstd/brotli optional classes.
-- **Time/atomic helpers**: `Duration.toNanos`, `Duration.between`,
-  `ZonedDateTime.now`, `AtomicReference.getPlain`,
-  `io/netty/internal/tcnative` constants.
-- **Minecraft verifier/lowering blockers**: `java/nio/file/Files.writeString`,
-  record `ObjectMethods` lowering reporting missing record component fields
-  (`ano.sessionService`, `anr$a.resources`, `anr$b.cookie`), and
-  `SequencedSet`/fastutil hierarchy checks.
+  `StampedLock`, `FileStore.getUsableSpace`, `CRC32C`.
+- **Optional library paths left as gaps**: `com/lmax/disruptor` (Log4j2 async),
+  `org/osgi/framework` (Log4j2 OSGi), `com/jcraft/jzlib`, Conscrypt/BouncyCastle
+  and JNA platform/Swing paths. These stay reported rather than pretending a
+  native/runtime implementation exists.
+- **Time/atomic JDK helpers**: `Duration.toNanos`, `Duration.between`,
+  `ZonedDateTime.now`, `AtomicReference.getPlain`/`setPlain`,
+  `StackWalker.getCallerClass`, `UTC`/`UUID` helpers.
+- **Minecraft verifier/lowering blockers**: fastutil hierarchy checks,
+  `URISyntaxException` intrinsic arity and assorted JDK SSL/Base64/Collections
+  methods.
+
+## Latest bridge/lowering run
+
+The rerun above is after the Log4j 1.2, optional Netty/JNA/compression, Files
+and record lowering fixes. The report still fails the reduced check, but the
+scope items from this card no longer appear: zero `org/apache/log4j`,
+`io/netty/internal/tcnative`, zstd, brotli, `Files.writeString` or record
+`ObjectMethods` field gaps remain. Optional native loaders deliberately throw
+so Netty does not select OpenSSL/Zstd/Brotli stubs over its JDK fallbacks.
 
 ## Check memory/phase fix
 
@@ -104,8 +131,12 @@ largest phase (~97 s); reducing that is the next optimization target.
 1. **Check baseline** (done): pinned harness and reduced gap report.
 2. **Fastutil/Java 21 surface**: fix fastutil interface metadata and the small
    JDK helpers listed above; rerun `scripts/check-minecraft.sh`.
-3. **Logging/bootstrap**: pin/implement the Log4j 1.2 bridge surface and
-   DataFixerUpper/Brigadier/Authlib gaps that block `Main` initialization.
+3. **Logging/bootstrap** (bridge/lowering done): Log4j 1.2 surface, optional
+   Netty/JNA/compression triage, `Files.writeString` and record
+   `ObjectMethods` fields are fixed. Remaining bootstrap work is the small JDK
+   helpers (`Duration`, `Optional.stream`, `Objects.requireNonNullElse`,
+   `StackWalker`, `HexFormat`) and DataFixerUpper/Brigadier/Authlib gaps that
+   block `Main` initialization.
 4. **Headless boot/status ping**: add a focused Minecraft server launch probe
    (`--nogui`, offline mode, fixed port), compare JVM vs native startup log
    marker and a TCP status-ping response, then promote to e2e.
