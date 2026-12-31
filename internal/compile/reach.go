@@ -75,6 +75,13 @@ func (w *World) Reachable(entry *MethodInfo) error {
 			}
 		}
 	}
+	addImplsFor := func(owner, name, desc string) {
+		for _, m := range w.methodsByKey(name + desc) {
+			if !m.Static && !m.Abstract && w.assignableName(m.Owner.Name, owner) {
+				add(m)
+			}
+		}
+	}
 
 	ensureAllClassInit := func() {
 		for _, n := range w.Order {
@@ -2177,9 +2184,9 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						}
 					}
 					// Virtual/interface targets may not resolve statically;
-					// conservatively keep every matching implementation.
+					// keep implementations assignable to the call-site owner.
 					if (in.Op == classfile.OpInvokevirtual || in.Op == classfile.OpInvokeinterface) && name != "<init>" {
-						addImpls(name, desc)
+						addImplsFor(owner, name, desc)
 					}
 					callee, err := w.lookupMethod(owner, name, desc)
 					if err != nil {

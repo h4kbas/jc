@@ -591,3 +591,30 @@ func TestWorldAssignableUnresolvedOptionalBase(t *testing.T) {
 		t.Fatal("missing target class should be conservatively assignable")
 	}
 }
+
+func TestWorldAssignableBuiltinInterfaceSuper(t *testing.T) {
+	w := &World{Classes: map[string]*ClassInfo{
+		"app/FloatIterator": {
+			Name:    "app/FloatIterator",
+			IsIface: true,
+			CF: &classfile.Class{
+				Name:       "app/FloatIterator",
+				Interfaces: []string{"java/util/PrimitiveIterator"},
+			},
+		},
+		"java/util/PrimitiveIterator": {
+			Name:      "java/util/PrimitiveIterator",
+			IsIface:   true,
+			IsBuiltin: true,
+			Sup:       &ClassInfo{Name: "java/util/Iterator", IsIface: true, IsBuiltin: true},
+		},
+		"java/util/Iterator": {
+			Name:      "java/util/Iterator",
+			IsIface:   true,
+			IsBuiltin: true,
+		},
+	}}
+	if !w.assignableName("app/FloatIterator", "java/util/Iterator") {
+		t.Fatal("builtin interface Super metadata should make PrimitiveIterator assignable to Iterator")
+	}
+}

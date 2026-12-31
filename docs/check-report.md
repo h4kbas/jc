@@ -714,6 +714,10 @@ All check-supported probes are now in the blocking `--fast` CI gate; remaining
 full-matrix probes are either check-unsupported or explicitly recorded as
 `SKIP`/`TIMEOUT`.
 
+The official Minecraft `1.21.11` server is tracked as a separate flagship target
+in [docs/minecraft-report.md](minecraft-report.md) with its own pinned
+`scripts/check-minecraft.sh` harness.
+
 ## Extended popular-app probes and fresh regression run (2026-12-31)
 
 Pulled current `origin/master` at `38d311b` and re-ran the popular-app checks

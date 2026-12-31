@@ -1897,6 +1897,29 @@ func (w *World) buildVtables() {
 	}
 	// Interface tables: for each class, list each implemented interface and
 	// resolve the method symbols from the class hierarchy.
+	ifaceNeedsClassSigs := map[string]bool{}
+	var needClassSigs func(in *ClassInfo) bool
+	needClassSigs = func(in *ClassInfo) bool {
+		if in == nil {
+			return false
+		}
+		if need, ok := ifaceNeedsClassSigs[in.Name]; ok {
+			return need
+		}
+		// Break invalid interface cycles conservatively.
+		ifaceNeedsClassSigs[in.Name] = false
+		need := in.CF == nil
+		if !need {
+			for _, sup := range in.Ifaces {
+				if needClassSigs(sup) {
+					need = true
+					break
+				}
+			}
+		}
+		ifaceNeedsClassSigs[in.Name] = need
+		return need
+	}
 	for _, ci := range w.classInitOrder() {
 		if ci.IsArray || ci.IsIface {
 			continue
@@ -1968,10 +1991,13 @@ func (w *World) buildVtables() {
 			for _, im := range w.allIfaceMethods(in, map[string]bool{}) {
 				appendMethod(im.Name, im.Desc)
 			}
-			// Include the class's own methods so bridges and implementations
-			// of JDK interfaces without a class file are still dispatchable.
-			for _, sig := range classSigs {
-				appendMethod(sig[0], sig[1])
+			// Interfaces without a class file (or whose superinterfaces lack
+			// one) have incomplete method lists; keep class methods
+			// dispatchable through them.
+			if needClassSigs(in) {
+				for _, sig := range classSigs {
+					appendMethod(sig[0], sig[1])
+				}
 			}
 			// Interface references may call Object methods; expose them too.
 			for _, om := range objectIfaceMethods {

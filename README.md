@@ -860,6 +860,7 @@ make conformance   # public differential suite + optional license-gated JCK adap
 make bench         # W10 benchmark corpus (JVM vs native, target + regression gates)
 make bench-jbox2d  # JBox2D stress benchmark (JVM vs native)
 scripts/check-popular-jars.sh  # popular JAR compatibility matrix (see docs/check-report.md)
+scripts/check-minecraft.sh     # official Minecraft 1.21.11 server gap report (see docs/minecraft-report.md)
 ```
 
 `go test ./...` builds every example and every program in `testdata/corpus`

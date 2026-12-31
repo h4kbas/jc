@@ -295,6 +295,12 @@ func (w *World) assignableNameUncached(from, to string) bool {
 				checkIface(f.Name)
 			}
 		}
+		if ic.Sup != nil {
+			if ic.Sup.Name == to {
+				seenIface[to] = true
+			}
+			checkIface(ic.Sup.Name)
+		}
 		if ic.CF != nil {
 			for _, n := range ic.CF.Interfaces {
 				if n == to {
