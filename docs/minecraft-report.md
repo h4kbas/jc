@@ -29,7 +29,7 @@ scripts/check-minecraft.sh
 
 - Minecraft server: `1.21.11` (`server.jar` 56 MB bundler, inner server jar
   19 MB, 7,163 classes, 39 libraries)
-- Base commit: `dee168a` plus the check/compile optimization in this tree
+- Base commit: `05c4bad` plus the check/compile optimization in this tree
 - Host: Linux x86_64, Go 1.22.12, Temurin JDK 21.0.13.1
 - Command: `MC_CHECK_TIMEOUT=180 scripts/check-minecraft.sh`
 - Wall time: `67.9s` (`67.180s` reported phases), peak RSS `5,333 MB`
@@ -39,17 +39,6 @@ Phase timings from the JSON report:
 
 | Phase | ms |
 | --- | ---: |
-<<<<<<< HEAD
-| class load | 2,946 |
-| layout | 13 |
-| build vtables | 3,024 |
-| collect indy | 485 |
-| mark monomorphic | 59 |
-| reachability | 49,199 |
-| scan | 532 |
-| compile/check | 269,662 |
-| total | 325,920 |
-=======
 | class load | 3,086 |
 | layout | 13 |
 | build vtables | 2,844 |
@@ -63,7 +52,6 @@ Phase timings from the JSON report:
 On the same host the pre-optimization build took `146.0s` at `8,925 MB` peak
 RSS (`compile/check` `124,030 ms`). Reports have identical issues (`3,844`),
 unsupported dependencies (`4,778`) and gap counts.
->>>>>>> 1f75d77 (Speed up Minecraft check compile and lower peak memory)
 
 ## Gap summary
 
