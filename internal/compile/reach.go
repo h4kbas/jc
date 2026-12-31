@@ -1578,6 +1578,13 @@ func (w *World) Reachable(entry *MethodInfo) error {
 			w.Reached[mi.Sym] = true
 		}
 	}
+	for _, spec := range java21HelperSpecs {
+		if ci := w.Classes[spec.name]; ci != nil {
+			if mi := ci.Methods[spec.method+spec.desc]; mi != nil {
+				w.Reached[mi.Sym] = true
+			}
+		}
+	}
 	for _, ai := range w.annoClasses {
 		for _, mi := range ai.Method {
 			w.Reached[mi.Sym] = true

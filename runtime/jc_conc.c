@@ -3107,13 +3107,21 @@ static int64_t rw_lock_obj(int64_t parent, int32_t kind) {
   return (int64_t)(intptr_t)o;
 }
 
-int64_t jc_rwlock_readLock(int64_t o) { return rw_lock_obj(o, 0); }
-int64_t jc_rwlock_writeLock(int64_t o) { return rw_lock_obj(o, 1); }
-
 static const char *lock_class_name(int64_t o) {
   if (o == 0) return "";
   jc_class *k = jc_class_of(o);
   return k != NULL ? k->name : "";
+}
+
+int64_t jc_rwlock_readLock(int64_t o) {
+  if (strcmp(lock_class_name(o), "jc/StampedLockReadWriteLock") == 0)
+    return jc_stampedlock_asReadLock(*(int64_t *)((char *)(intptr_t)o + 8));
+  return rw_lock_obj(o, 0);
+}
+int64_t jc_rwlock_writeLock(int64_t o) {
+  if (strcmp(lock_class_name(o), "jc/StampedLockReadWriteLock") == 0)
+    return jc_stampedlock_asWriteLock(*(int64_t *)((char *)(intptr_t)o + 8));
+  return rw_lock_obj(o, 1);
 }
 
 static int32_t is_rw_lock(int64_t o) {
@@ -3122,7 +3130,12 @@ static int32_t is_rw_lock(int64_t o) {
          strstr(n, "ReentrantReadWriteLock$WriteLock") != NULL;
 }
 
+static int32_t is_stamped_lock_view(int64_t o) {
+  return jc_stampedlock_view_kind(o) >= 0;
+}
+
 void jc_lock_lock(int64_t o) {
+  if (is_stamped_lock_view(o)) { jc_stampedlock_view_lock(o); return; }
   if (is_rw_lock(o)) {
     jc_lock_ref *ref = *(jc_lock_ref **)((char *)(intptr_t)o + 8);
     if (ref->kind == 0) pthread_rwlock_rdlock(&ref->rw->rw);
@@ -3133,6 +3146,7 @@ void jc_lock_lock(int64_t o) {
 }
 
 void jc_lock_unlock(int64_t o) {
+  if (is_stamped_lock_view(o)) { jc_stampedlock_view_unlock(o); return; }
   if (is_rw_lock(o)) {
     jc_lock_ref *ref = *(jc_lock_ref **)((char *)(intptr_t)o + 8);
     pthread_rwlock_unlock(&ref->rw->rw);
@@ -3142,6 +3156,7 @@ void jc_lock_unlock(int64_t o) {
 }
 
 int32_t jc_lock_tryLock(int64_t o) {
+  if (is_stamped_lock_view(o)) return jc_stampedlock_view_tryLock(o);
   if (is_rw_lock(o)) {
     jc_lock_ref *ref = *(jc_lock_ref **)((char *)(intptr_t)o + 8);
     if (ref->kind == 0) return pthread_rwlock_tryrdlock(&ref->rw->rw) == 0;

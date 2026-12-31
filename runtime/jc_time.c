@@ -3,6 +3,7 @@
 #include "jc.h"
 
 #include <ctype.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -741,6 +742,62 @@ int64_t jc_duration_toMillis(int64_t o) {
   return duration_seconds(o) * 1000 + duration_nanos(o) / 1000000;
 }
 int64_t jc_duration_toSeconds(int64_t o) { return duration_seconds(o); }
+int64_t jc_duration_toNanos(int64_t o) {
+  int64_t sec = duration_seconds(o);
+  int64_t nanos = duration_nanos(o);
+  if (sec > INT64_MAX / 1000000000LL || sec < INT64_MIN / 1000000000LL) {
+    jc_throw_class(jc_class_for_name("java/lang/ArithmeticException"), "long overflow");
+  }
+  int64_t base = sec * 1000000000LL;
+  if (__builtin_add_overflow(base, nanos, &base)) {
+    jc_throw_class(jc_class_for_name("java/lang/ArithmeticException"), "long overflow");
+  }
+  return base;
+}
+static int64_t duration_norm(int64_t sec, int64_t nanos);
+static int duration_temporal_parts(int64_t t, int64_t *sec, int32_t *nano) {
+  if (t == 0) jc_throw_null();
+  jc_class *k = jc_class_of(t);
+  const char *n = (k != NULL && k->name != NULL) ? k->name : "";
+  if (strcmp(n, "java/time/Instant") == 0) {
+    *sec = *(int64_t *)((char *)(intptr_t)t + 8);
+    *nano = *(int32_t *)((char *)(intptr_t)t + 16);
+    return 1;
+  }
+  if (strcmp(n, "java/time/ZonedDateTime") == 0) {
+    int64_t inst = jc_zoned_to_instant(t);
+    *sec = *(int64_t *)((char *)(intptr_t)inst + 8);
+    *nano = *(int32_t *)((char *)(intptr_t)inst + 16);
+    return 1;
+  }
+  if (strcmp(n, "java/time/LocalDateTime") == 0) {
+    int64_t day = *(int64_t *)((char *)(intptr_t)t + 8);
+    int64_t nod = *(int64_t *)((char *)(intptr_t)t + 16);
+    *sec = day * 86400 + nod / 1000000000LL;
+    *nano = (int32_t)(nod % 1000000000LL);
+    return 1;
+  }
+  if (strcmp(n, "java/time/OffsetDateTime") == 0) {
+    int64_t ldt = *(int64_t *)((char *)(intptr_t)t + 8);
+    int32_t off = jc_zone_get_offset(*(int64_t *)((char *)(intptr_t)t + 16));
+    int64_t day = *(int64_t *)((char *)(intptr_t)ldt + 8);
+    int64_t nod = *(int64_t *)((char *)(intptr_t)ldt + 16);
+    *sec = day * 86400 + nod / 1000000000LL - off;
+    *nano = (int32_t)(nod % 1000000000LL);
+    return 1;
+  }
+  return 0;
+}
+int64_t jc_duration_between(int64_t start, int64_t end) {
+  int64_t as = 0, bs = 0;
+  int32_t an = 0, bn = 0;
+  if (!duration_temporal_parts(start, &as, &an) ||
+      !duration_temporal_parts(end, &bs, &bn)) {
+    jc_throw_class(jc_class_for_name("java/lang/UnsupportedOperationException"),
+                   "unsupported Temporal for Duration.between");
+  }
+  return duration_norm(bs - as, (int64_t)bn - (int64_t)an);
+}
 
 static int64_t duration_norm(int64_t sec, int64_t nanos) {
   int64_t s = sec + floor_div(nanos, 1000000000LL);
@@ -1518,6 +1575,10 @@ int64_t jc_localdatetime_at_zone(int64_t ldt, int64_t zone) {
   return jc_zoned_of_lt(ldt, zone);
 }
 
+int64_t jc_zoned_now(int64_t zone) {
+  if (zone == 0) zone = jc_zone_system_default();
+  return jc_zoned_of_instant(jc_instant_now(), zone);
+}
 int64_t jc_zoned_to_local_date(int64_t o) { return jc_localdatetime_toLocalDate(((jc_zoned *)(intptr_t)o)->ldt); }
 int64_t jc_zoned_to_local_time(int64_t o) { return jc_localdatetime_toLocalTime(((jc_zoned *)(intptr_t)o)->ldt); }
 int64_t jc_zoned_to_local_datetime(int64_t o) { return ((jc_zoned *)(intptr_t)o)->ldt; }

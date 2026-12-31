@@ -3,7 +3,8 @@
 Target: official Minecraft: Java Edition server `1.21.11` (Java 21).
 Status: Log4j 1.2 bootstrap bridge, `Files.writeString`, record
 `ObjectMethods` lowering and optional native-dependency stubs landed; the
-reduced check is down to 556 compile issues / 167 unique compile blockers.
+reduced check is down to 237 compile issues / 107 unique compile blockers
+(195 missing methods, 29 fields, 115 classes; card #243).
 Native server boot/status-ping not ported yet.
 
 Minecraft is the flagship headless application target: no client rendering,
@@ -170,3 +171,47 @@ counts). CI now has a cached, timeout-bounded Minecraft check smoke job.
 
 `jc bundle` remains the escape hatch for running the unmodified server on a
 bundled JVM; it is not counted as native Minecraft support.
+
+## Update: Java 21 / fastutil helper surface (card #243)
+
+Implemented and covered in the check surface:
+
+- Java functional defaults/inheritance: `Function.andThen`/`compose`,
+  `Consumer.andThen`, `Predicate.and`/`or`/`negate`/`not`/`isEqual`,
+  `UnaryOperator.identity`; interface owners such as fastutil `Function`
+  now resolve inherited runtime intrinsics.
+- `Objects.requireNonNullElse`/`requireNonNullElseGet`, `Optional.stream`,
+  `Comparator.comparingDouble`/`comparingLong` and `thenComparing*`.
+- `Duration.toNanos`/`between`, `ZonedDateTime.now` overloads.
+- `AtomicReference`/`AtomicBoolean` plain, opaque, acquire and release
+  accessors plus weak CAS / compare-and-exchange variants.
+- `java.util.HexFormat`, `SequencedMap`/`SequencedSet`/`SequencedCollection`
+  hierarchy metadata, `StackWalker` options/frames, `StampedLock` and
+  `java.util.zip.Checksum` interface metadata.
+
+Verification on this host: targeted `jc check` probes for the new helpers and
+for fastutil `Function.andThen`/`compose` plus `FloatIterator`/`ShortIterator`
+assignability pass; differential e2e probe in
+`internal/e2e/java21_helpers_test.go` covers the helpers, `StackWalker`
+frames/caller/lock views, and matches HotSpot.
+
+Full reduced Minecraft rerun on the rebased head with `MC_CHECK_TIMEOUT=1800
+scripts/check-minecraft.sh` (exit 1, total 315.3 s, compile 291.7 s).
+Baseline is the post-#244 master gap summary above:
+
+| Metric | Baseline | After #243 | Delta |
+| --- | ---: | ---: | ---: |
+| Application dependency classes | 15,857 | 15,857 | 0 |
+| JDK dependency classes | 1,777 | 1,778 | +1 |
+| Unique missing methods | 235 | 195 | -40 |
+| Unique missing fields | 30 | 29 | -1 |
+| Unique missing classes | 121 | 115 | -6 |
+| Unique compile blockers | 167 | 107 | -60 |
+| Compile issues | 556 | 237 | -319 |
+| Unsupported dependency entries | 1,063 | 641 | -422 |
+
+The reported missing surface no longer contains the fastutil `Function`
+default-method or primitive iterator assignability gaps, nor the `StackWalker`,
+`StampedLock`, `HexFormat`, `Sequenced*`, `Objects.requireNonNull*`,
+`Optional.stream`, `Comparator.comparingDouble`, `Duration.toNanos`,
+`ZonedDateTime.now` or `AtomicReference` helper gaps from this card.

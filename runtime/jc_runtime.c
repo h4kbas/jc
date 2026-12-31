@@ -1820,6 +1820,11 @@ static int64_t cmp_apply_long_key(int64_t fn, int64_t arg) {
   void *p = jc_itab_lookup(jc_class_of(fn), iface, "applyAsLong", "(Ljava/lang/Object;)J");
   return ((int64_t (*)(int64_t, int64_t))p)(fn, arg);
 }
+static int64_t cmp_apply_double_key(int64_t fn, int64_t arg) {
+  jc_class *iface = jc_class_for_name("java/util/function/ToDoubleFunction");
+  void *p = jc_itab_lookup(jc_class_of(fn), iface, "applyAsDouble", "(Ljava/lang/Object;)D");
+  return ((int64_t (*)(int64_t, int64_t))p)(fn, arg);
+}
 
 static int32_t cmp_call(int64_t cmp, int64_t a, int64_t b) {
   if (cmp == 0) jc_throw_null();
@@ -1831,6 +1836,12 @@ static int32_t cmp_call(int64_t cmp, int64_t a, int64_t b) {
 static int32_t cmp_eval_step(const jc_cmp_step *s, int64_t a, int64_t b) {
   switch (s->kind) {
     case CMP_KEY: {
+      if (s->aux == 3) {
+        int64_t ka = cmp_apply_double_key(s->fn, a);
+        int64_t kb = cmp_apply_double_key(s->fn, b);
+        if (s->cmp != 0) return cmp_call(s->cmp, ka, kb);
+        return jc_double_compare(ka, kb);
+      }
       if (s->aux == 2) {
         int64_t ka = cmp_apply_long_key(s->fn, a);
         int64_t kb = cmp_apply_long_key(s->fn, b);
@@ -1892,6 +1903,26 @@ int64_t jc_comparator_comparing_int(int64_t fn) {
   if (fn == 0) jc_throw_null();
   jc_cmp_step step = {CMP_KEY, 1, fn, 0};
   return cmp_new_with(step);
+}
+int64_t jc_comparator_comparing_long(int64_t fn) {
+  if (fn == 0) jc_throw_null();
+  jc_cmp_step step = {CMP_KEY, 2, fn, 0};
+  return cmp_new_with(step);
+}
+int64_t jc_comparator_comparing_double(int64_t fn) {
+  if (fn == 0) jc_throw_null();
+  jc_cmp_step step = {CMP_KEY, 3, fn, 0};
+  return cmp_new_with(step);
+}
+int64_t jc_comparator_then_comparing_long(int64_t self, int64_t fn) {
+  if (self == 0 || fn == 0) jc_throw_null();
+  jc_cmp_step step = {CMP_KEY, 2, fn, 0};
+  return cmp_copy_append(self, step);
+}
+int64_t jc_comparator_then_comparing_double(int64_t self, int64_t fn) {
+  if (self == 0 || fn == 0) jc_throw_null();
+  jc_cmp_step step = {CMP_KEY, 3, fn, 0};
+  return cmp_copy_append(self, step);
 }
 
 int64_t jc_comparator_then_comparing(int64_t self, int64_t fn) {
@@ -2472,13 +2503,13 @@ static void *builtin_iface_lookup(jc_class *k, jc_class *iface, const char *name
         return (void *)jc_sb_to_string;
     }
   }
-  int isMap = strcmp(in, "java/util/Map") == 0 ||
+  int isMap = strcmp(in, "java/util/Map") == 0 || strcmp(in, "java/util/SequencedMap") == 0 ||
               strcmp(in, "java/util/concurrent/ConcurrentMap") == 0 ||
               strcmp(in, "java/util/SortedMap") == 0 ||
               strcmp(in, "java/util/NavigableMap") == 0 ||
               strcmp(in, "java/util/concurrent/ConcurrentNavigableMap") == 0;
   int isList = strcmp(in, "java/util/List") == 0 || strcmp(in, "java/util/Collection") == 0;
-  int isSet = strcmp(in, "java/util/Set") == 0;
+  int isSet = strcmp(in, "java/util/Set") == 0 || strcmp(in, "java/util/SequencedSet") == 0;
   int isIter = strcmp(in, "java/util/Iterator") == 0;
   if (isMap) {
     int is_chm = class_hierarchy_has(k, "java/util/concurrent/ConcurrentHashMap");

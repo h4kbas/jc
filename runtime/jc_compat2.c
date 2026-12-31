@@ -1397,12 +1397,8 @@ typedef struct c2_stackwalker { int32_t dummy; } c2_stackwalker;
 int64_t jc_stackwalker_getInstance(void) {
   jc_class *k = jc_class_for_name("java/lang/StackWalker");
   jc_object *o = (jc_object *)jc_alloc(k);
-  *(int64_t *)((char *)o + 8) = 1;
+  *(int64_t *)((char *)o + 8) = 0;
   return (int64_t)(intptr_t)o;
-}
-int64_t jc_stackwalker_walk(int64_t o, int64_t fn) {
-  (void)o; (void)fn;
-  return 0;
 }
 
 void jc_reader_wrap_stream_decoder(int64_t o, int64_t inner, int64_t dec) {

@@ -15,9 +15,9 @@ const (
 
 func (w *World) usesComparator() bool {
 	names := map[string]bool{
-		"comparing": true, "comparingInt": true,
-		"thenComparing": true, "thenComparingInt": true, "reversed": true,
-		"nullsFirst": true, "nullsLast": true,
+		"comparing": true, "comparingInt": true, "comparingLong": true, "comparingDouble": true,
+		"thenComparing": true, "thenComparingInt": true, "thenComparingLong": true, "thenComparingDouble": true,
+		"reversed": true, "nullsFirst": true, "nullsLast": true,
 	}
 	for _, name := range w.Order {
 		ci := w.Classes[name]

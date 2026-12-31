@@ -571,7 +571,9 @@ func init() {
 	add("java/lang/StackWalker", "getInstance", "()Ljava/lang/StackWalker;",
 		&Intrinsic{Sym: "jc_stackwalker_getInstance", Ret: "i64", Requires: []string{"java/lang/StackWalker"}})
 	add("java/lang/StackWalker", "walk", "(Ljava/util/function/Function;)Ljava/lang/Object;",
-		&Intrinsic{Sym: "jc_stackwalker_walk", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true, Requires: []string{"java/util/function/Function"}})
+		&Intrinsic{Sym: "jc_stackwalker_walk", Ret: "i64", Params: []string{"i64", "i64"}, Instance: true,
+			Requires: []string{"java/lang/StackWalker", "java/util/function/Function", "jc/StackFrameImpl",
+				"[Ljava/lang/Object;", "java/lang/StackTraceElement"}})
 	add("java/io/InputStreamReader", "<init>", "(Ljava/io/InputStream;Ljava/nio/charset/CharsetDecoder;)V",
 		&Intrinsic{Sym: "jc_reader_wrap_stream_decoder", Ret: "void", Params: []string{"i64", "i64", "i64"}, Instance: true,
 			Requires: []string{"java/io/InputStream", "java/nio/charset/CharsetDecoder"}})
