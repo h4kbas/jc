@@ -5938,8 +5938,8 @@ func declareRuntime(m *llvm.Module, target string) {
 		"jc_rowid_", "jc_clientinfo_", "jc_pseudocolumn_", "jc_eventobject_",
 		"jc_connectionevent_", "jc_statementevent_", "jc_rowsetevent_",
 		"jc_rowset_", "jc_rowsetmeta_", "jc_rowsetwarning_", "jc_xaexc_", "jc_xa_",
-		"jc_jna_", "jc_swt_", "jc_gl_", "jc_ffm_", "jc_img_", "jc_fx_", "jc_p11_",
-		"jc_doc_", "jc_proc_", "jc_native_",
+		"jc_jna_", "jc_swt_", "jc_gl_", "jc_ffm_", "jc_img_", "jc_fx_", "jc_p11_", "jc_doc_",
+		"jc_proc_", "jc_native_",
 	}
 	type jdbcDecl struct {
 		sym  string
@@ -6046,7 +6046,7 @@ func (w *World) emitClassMeta(m *llvm.Module) {
 				if i > 0 {
 					sb.WriteString(", ")
 				}
-				if mi == nil || !w.IsReached(mi.Sym) {
+				if mi == nil || (mi.Sym == "" || (!w.IsReached(mi.Sym) && !strings.HasPrefix(mi.Sym, "jc_"))) {
 					sb.WriteString("ptr null")
 				} else {
 					sb.WriteString("ptr @" + mi.Sym)
@@ -6068,7 +6068,7 @@ func (w *World) emitClassMeta(m *llvm.Module) {
 			methods := fmt.Sprintf("@IMT_%s_%d", mangle(name), i)
 			var entries []string
 			for _, mm := range im.Methods {
-				if !w.IsReached(mm.Sym) {
+				if mm.Sym == "" || (!w.IsReached(mm.Sym) && !strings.HasPrefix(mm.Sym, "jc_")) {
 					continue
 				}
 				entries = append(entries, fmt.Sprintf("%%jc_iface_method { ptr @raw.%d, ptr @raw.%d, ptr @%s }",

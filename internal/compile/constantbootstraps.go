@@ -516,11 +516,11 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 	case "file_sep":
 		return l.callRet("i64", "jc_fs_separator"), nil
 	case "file_sep_char":
-		return l.callRet("i32", "jc_fs_separator_char"), nil
+		return l.b.Cast("sext", "i32", "i64", l.callRet("i32", "jc_fs_separator_char")), nil
 	case "file_pathsep":
 		return l.callRet("i64", "jc_fs_path_separator"), nil
 	case "file_pathsep_char":
-		return l.callRet("i32", "jc_fs_path_separator_char"), nil
+		return l.b.Cast("sext", "i32", "i64", l.callRet("i32", "jc_fs_path_separator_char")), nil
 	case "out":
 		return l.callRet("i64", "jc_system_out"), nil
 	case "in":
@@ -626,6 +626,10 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 			llvm.Arg{Type: "i64", Val: "31556889864403199"}, llvm.Arg{Type: "i64", Val: "999999999"}), nil
 	case "zone_short_ids":
 		return l.callRet("i64", "jc_zone_short_ids"), nil
+	case "h2_ldt_max":
+		return l.callRet("i64", "jc_doc_ldt_max"), nil
+	case "h2_ldt_min":
+		return l.callRet("i64", "jc_doc_ldt_min"), nil
 	}
 	if strings.HasPrefix(kind, "level_") {
 		return l.callRet("i64", "jc_level_const", llvm.Arg{Type: "i32", Val: kind[6:]}), nil

@@ -1247,7 +1247,7 @@ func (w *World) markMonomorphicInterfaces() {
 		var walk func(c *ClassInfo)
 		walk = func(c *ClassInfo) {
 			for _, in := range c.Ifaces {
-				if !seen[in.Name] {
+				if in != nil && !seen[in.Name] {
 					seen[in.Name] = true
 					ifaces = append(ifaces, in)
 					walk(in)
@@ -1316,51 +1316,7 @@ func (w *World) load(name string) error {
 	ci := &ClassInfo{Name: name, Fields: map[string]int{}, Statics: map[string]*StaticField{}, Methods: map[string]*MethodInfo{}, Slots: map[string]int{}}
 	w.Classes[name] = ci
 	if b, ok := builtinClass(name); ok {
-		ci.IsBuiltin = true
-		ci.Size = b.Size
-		ci.IsIface = b.IsIface
-		ci.IsEnum = b.Super == "java/lang/Enum"
-		w.Order = append(w.Order, name)
-		ci.Loaded = true
-		if b.Super != "" {
-			ci.Sup = w.mustClass(b.Super)
-			if ci.Sup != nil && ci.Size < ci.Sup.Size {
-				ci.Size = ci.Sup.Size
-			}
-		}
-		for _, in := range builtinIfaces[name] {
-			if ic := w.mustClass(in); ic != nil {
-				ci.Ifaces = append(ci.Ifaces, ic)
-			}
-		}
-		for key, off := range b.Fields {
-			ci.Fields[key] = off
-		}
-		for _, sig := range b.Methods {
-			key := sig[0] + sig[1]
-			var excs []string
-			if b.MethodExceptions != nil {
-				excs = append(excs, b.MethodExceptions[key]...)
-			}
-			ci.Methods[key] = &MethodInfo{Owner: ci, Name: sig[0], Desc: sig[1], Exceptions: excs}
-		}
-		// Runtime intrinsics also describe methods of builtin classes and
-		// interfaces. Expose them in class metadata so inherited interface
-		// methods (Future.isDone, LongAdder.add, ...) participate in itables.
-		prefix := name + "|"
-		for k := range intrinsics {
-			if !strings.HasPrefix(k, prefix) {
-				continue
-			}
-			parts := strings.SplitN(k[len(prefix):], "|", 2)
-			if len(parts) != 2 {
-				continue
-			}
-			mkey := parts[0] + parts[1]
-			if _, exists := ci.Methods[mkey]; !exists {
-				ci.Methods[mkey] = &MethodInfo{Owner: ci, Name: parts[0], Desc: parts[1]}
-			}
-		}
+		w.initBuiltinClass(ci, name, b)
 		return nil
 	}
 	if isJdkPlatformClass(name) {
@@ -1375,6 +1331,12 @@ func (w *World) load(name string) error {
 	}
 	cf, err := w.Loader.Resolve(name)
 	if err != nil {
+		if !w.allowMissing && !w.Tolerant {
+			if b, ok := fallbackBuiltins[name]; ok {
+				w.initBuiltinClass(ci, name, b)
+				return nil
+			}
+		}
 		if w.Tolerant || isJdkClass(name) {
 			// Unknown JDK classes and optional dependencies become opaque stubs;
 			// Check reports them instead of aborting.
@@ -1403,6 +1365,54 @@ func (w *World) load(name string) error {
 	}
 	w.Order = append(w.Order, name)
 	return w.finish(ci)
+}
+
+func (w *World) initBuiltinClass(ci *ClassInfo, name string, b builtinDef) {
+	ci.IsBuiltin = true
+	ci.Size = b.Size
+	ci.IsIface = b.IsIface
+	ci.IsEnum = b.Super == "java/lang/Enum"
+	w.Order = append(w.Order, name)
+	ci.Loaded = true
+	if b.Super != "" {
+		ci.Sup = w.mustClass(b.Super)
+		if ci.Sup != nil && ci.Size < ci.Sup.Size {
+			ci.Size = ci.Sup.Size
+		}
+	}
+	for _, in := range builtinIfaces[name] {
+		if ic := w.mustClass(in); ic != nil {
+			ci.Ifaces = append(ci.Ifaces, ic)
+		}
+	}
+	for key, off := range b.Fields {
+		ci.Fields[key] = off
+	}
+	for _, sig := range b.Methods {
+		key := sig[0] + sig[1]
+		var excs []string
+		if b.MethodExceptions != nil {
+			excs = append(excs, b.MethodExceptions[key]...)
+		}
+		ci.Methods[key] = &MethodInfo{Owner: ci, Name: sig[0], Desc: sig[1], Exceptions: excs}
+	}
+	// Runtime intrinsics also describe methods of builtin classes and
+	// interfaces. Expose them in class metadata so inherited interface
+	// methods (Future.isDone, LongAdder.add, ...) participate in itables.
+	prefix := name + "|"
+	for k := range intrinsics {
+		if !strings.HasPrefix(k, prefix) {
+			continue
+		}
+		parts := strings.SplitN(k[len(prefix):], "|", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		mkey := parts[0] + parts[1]
+		if _, exists := ci.Methods[mkey]; !exists {
+			ci.Methods[mkey] = &MethodInfo{Owner: ci, Name: parts[0], Desc: parts[1]}
+		}
+	}
 }
 
 func (w *World) finish(ci *ClassInfo) error {
@@ -1769,6 +1779,9 @@ func (w *World) buildVtables() {
 		seen := map[string]bool{}
 		var addIfaceMethods func(in *ClassInfo)
 		addIfaceMethods = func(in *ClassInfo) {
+			if in == nil {
+				return
+			}
 			for _, im := range allIfaceMethods(in, map[string]bool{}) {
 				if seen[im.Key()] {
 					continue

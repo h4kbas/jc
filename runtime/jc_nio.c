@@ -1175,6 +1175,19 @@ int64_t jc_fc_lock(int64_t o, int64_t pos, int64_t size, int32_t shared, int32_t
   return (int64_t)(intptr_t)lo;
 }
 
+void jc_doc_filelock_init(int64_t o, int64_t channel, int64_t position, int64_t size, int32_t shared) {
+  if (o == 0) jc_throw_null();
+  jc_filelock *l = (jc_filelock *)GC_MALLOC(sizeof(jc_filelock));
+  memset(l, 0, sizeof *l);
+  l->fd = -1;
+  l->position = position;
+  l->size = size;
+  l->channel = channel;
+  l->shared = shared;
+  l->valid = 1;
+  *(jc_filelock **)((char *)(intptr_t)o + 8) = l;
+}
+
 static jc_filelock *filelock_of(int64_t o) {
   if (o == 0) jc_throw_null();
   jc_filelock *l = *(jc_filelock **)((char *)(intptr_t)o + 8);

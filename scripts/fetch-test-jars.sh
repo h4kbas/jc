@@ -87,6 +87,10 @@ fetch com/google/guava/guava/33.0.0-jre/guava-33.0.0-jre.jar
 fetch commons-codec/commons-codec/1.16.0/commons-codec-1.16.0.jar
 fetch org/apache/commons/commons-collections4/4.4/commons-collections4-4.4.jar
 fetch org/xerial/sqlite-jdbc/3.45.3.0/sqlite-jdbc-3.45.3.0.jar
+fetch com/h2database/h2/2.2.224/h2-2.2.224.jar
+fetch org/locationtech/jts/jts-core/1.19.0/jts-core-1.19.0.jar
+fetch org/osgi/org.osgi.core/6.0.0/org.osgi.core-6.0.0.jar
+fetch xml-apis/xml-apis/1.4.01/xml-apis-1.4.01.jar
 fetch org/slf4j/slf4j-api/2.0.13/slf4j-api-2.0.13.jar
 
 # Real Netty echo server and Tomcat servlet API e2e fixtures.

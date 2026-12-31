@@ -58,6 +58,7 @@ typedef struct jc_executor {
   int32_t per_task;
   int32_t per_task_virtual;
   int64_t per_task_factory;
+  int64_t queue;
 } jc_executor;
 
 typedef struct jc_latch {
@@ -464,6 +465,24 @@ int64_t jc_exec_new_virtual(void) { return new_per_task_executor(1, 0); }
 int64_t jc_exec_new_thread_per_task(int64_t factory) {
   if (factory == 0) jc_throw_null();
   return new_per_task_executor(0, factory);
+}
+
+void jc_doc_tpe_init(int64_t o, int32_t core, int32_t max, int64_t keep, int64_t unit, int64_t q, int64_t tf) {
+  (void)keep; (void)unit; (void)tf;
+  if (o == 0) jc_throw_null();
+  jc_executor *e = (jc_executor *)GC_MALLOC(sizeof(jc_executor));
+  memset(e, 0, sizeof *e);
+  int32_t n = max > 0 ? max : (core > 0 ? core : 1);
+  e->nthreads = n > 64 ? 64 : n;
+  e->queue = q;
+  pthread_mutex_init(&e->mu, NULL);
+  pthread_cond_init(&e->cv, NULL);
+  *(jc_executor **)((char *)(intptr_t)o + 8) = e;
+}
+int64_t jc_doc_tpe_getQueue(int64_t o) {
+  if (o == 0) jc_throw_null();
+  jc_executor *e = exec_of(o);
+  return e->queue;
 }
 
 int64_t jc_exec_new_fixed(int32_t n) { return new_executor(n); }
