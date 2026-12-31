@@ -9,6 +9,9 @@
 #   TestConformanceTierScripts (runner/JCK adapter contract self-test)
 #   TestDifferentialFuzz (seeded random Java programs diffed vs HotSpot)
 #
+# Requires JDK 21 (matching CI and mise.toml); the runner fails before running
+# tests when the active Java is a different major version.
+#
 # Set JC_CONFORMANCE_FULL=1 to also run the full testdata/corpus gate
 # (TestCorpus). Reports and logs are written to build/conformance by default
 # (override with JC_CONFORMANCE_OUT or --out).
@@ -41,6 +44,34 @@ while [ $# -gt 0 ]; do
       echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
+
+if ! command -v java >/dev/null 2>&1; then
+  echo "conformance requires JDK 21 (matching CI and mise.toml), but java was not found in PATH." >&2
+  echo "Install JDK 21 (for example: mise install java), then rerun this script." >&2
+  exit 1
+fi
+java_version="$(java -version 2>&1 | sed -n '1s/.*version "\([^"]*\)".*/\1/p')"
+java_major=""
+case "$java_version" in
+  1.*)
+    java_major="${java_version#1.}"
+    java_major="${java_major%%.*}" ;;
+  '')
+    ;;
+  *)
+    java_major="${java_version%%.*}" ;;
+esac
+case "$java_major" in
+  ''|*[!0-9]*)
+    echo "unable to determine the active Java major version from: $(java -version 2>&1 | head -n 1)" >&2
+    echo "conformance requires JDK 21 (matching CI and mise.toml)." >&2
+    exit 1 ;;
+esac
+if [ "$java_major" != "21" ]; then
+  echo "conformance requires JDK 21 (matching CI and mise.toml); active Java is ${java_version} (major ${java_major})." >&2
+  echo "Switch to JDK 21 (for example: mise install java) before running the conformance suite." >&2
+  exit 1
+fi
 
 mkdir -p "$out"
 public_status="SKIPPED"

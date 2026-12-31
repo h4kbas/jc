@@ -41,6 +41,21 @@ exit 0
 	if err := os.WriteFile(fakeGo, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	fakeJava := filepath.Join(fakeBin, "java")
+	javaScript := `#!/bin/sh
+if [ "$1" = "-version" ]; then
+  printf '%s\n' "${FAKE_JAVA_VERSION:-openjdk version \"21.0.13.1\" 2026-11-17 LTS}" >&2
+  exit 0
+fi
+if [ "$1" = "-XshowSettings:properties" ]; then
+  printf '    java.specification.version = 21\n' >&2
+  exit 0
+fi
+exit 0
+`
+	if err := os.WriteFile(fakeJava, []byte(javaScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	baseEnv := map[string]string{
 		"PATH":        fakeBin + ":" + os.Getenv("PATH"),
 		"FAKE_GO_LOG": goLog,
@@ -77,6 +92,27 @@ exit 0
 		if !strings.Contains(string(report), "- overall: PASS") ||
 			!strings.Contains(string(report), "- status: PASS") {
 			t.Fatalf("unexpected report:\n%s", report)
+		}
+	})
+
+	t.Run("runner_rejects_unsupported_jdk", func(t *testing.T) {
+		if err := os.Remove(goLog); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		out := filepath.Join(t.TempDir(), "out")
+		env := cloneEnv(baseEnv)
+		env["FAKE_JAVA_VERSION"] = `openjdk version "27.0.1" 2026-10-20`
+		res := runScript(t, root, env, []string{
+			"JCK_LICENSE_ACCEPTED", "JCK_MANIFEST", "JCK_TESTS", "JCK_HOME",
+		}, "sh", runConformance, "--public-only", "--out", out)
+		if res.code == 0 {
+			t.Fatalf("runner accepted JDK 27\nstdout:\n%s\nstderr:\n%s", res.out, res.err)
+		}
+		if !strings.Contains(res.err, "JDK 21") || !strings.Contains(res.err, "major 27") {
+			t.Fatalf("missing actionable JDK 21 message\nstdout:\n%s\nstderr:\n%s", res.out, res.err)
+		}
+		if _, err := os.Stat(goLog); !os.IsNotExist(err) {
+			t.Fatalf("runner invoked go test despite unsupported JDK (stat err=%v)", err)
 		}
 	})
 
