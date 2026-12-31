@@ -496,6 +496,9 @@ func (l *lowerer) emitStaticIntrinsic(kind string) (string, error) {
 	if strings.HasPrefix(kind, "dow_") {
 		return l.callRet("i64", "jc_dow_of", llvm.Arg{Type: "i32", Val: kind[4:]}), nil
 	}
+	if strings.HasPrefix(kind, "log4j_level_") {
+		return l.callRet("i64", "jc_mc_log4j_level_const", llvm.Arg{Type: "i32", Val: kind[len("log4j_level_"):]}), nil
+	}
 	if strings.HasPrefix(kind, "level_") {
 		return l.callRet("i64", "jc_level_const", llvm.Arg{Type: "i32", Val: kind[6:]}), nil
 	}

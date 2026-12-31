@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -1004,6 +1005,173 @@ void jc_jna_pointer_setString(int64_t self, int64_t off, int64_t strObj) {
 void jc_jna_pointer_setString_enc(int64_t self, int64_t off, int64_t strObj, int64_t enc) {
   (void)enc;
   jc_jna_pointer_setString(self, off, strObj);
+}
+
+static int64_t jna_wstr_from_wchar(const wchar_t *ws) {
+  size_t cap = 1;
+  for (size_t i = 0; ws[i] != 0; i++) {
+    uint32_t cp = (uint32_t)ws[i];
+    if (sizeof(wchar_t) == 2 && cp >= 0xD800 && cp <= 0xDBFF && ws[i + 1] != 0) {
+      uint32_t lo = (uint32_t)ws[i + 1];
+      if (lo >= 0xDC00 && lo <= 0xDFFF) {
+        cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+        i++;
+      }
+    }
+    cap += cp < 0x80 ? 1 : (cp < 0x800 ? 2 : (cp < 0x10000 ? 3 : 4));
+  }
+  char *out = (char *)GC_MALLOC(cap);
+  size_t n = 0;
+  for (size_t i = 0; ws[i] != 0; i++) {
+    uint32_t cp = (uint32_t)ws[i];
+    if (sizeof(wchar_t) == 2 && cp >= 0xD800 && cp <= 0xDBFF && ws[i + 1] != 0) {
+      uint32_t lo = (uint32_t)ws[i + 1];
+      if (lo >= 0xDC00 && lo <= 0xDFFF) {
+        cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+        i++;
+      }
+    }
+    if (cp < 0x80) {
+      out[n++] = (char)cp;
+    } else if (cp < 0x800) {
+      out[n++] = (char)(0xC0 | (cp >> 6));
+      out[n++] = (char)(0x80 | (cp & 0x3F));
+    } else if (cp < 0x10000) {
+      out[n++] = (char)(0xE0 | (cp >> 12));
+      out[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+      out[n++] = (char)(0x80 | (cp & 0x3F));
+    } else {
+      out[n++] = (char)(0xF0 | (cp >> 18));
+      out[n++] = (char)(0x80 | ((cp >> 12) & 0x3F));
+      out[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+      out[n++] = (char)(0x80 | (cp & 0x3F));
+    }
+  }
+  return jc_string_from_utf8(out, (int32_t)n);
+}
+
+static size_t jna_wstr_units(int64_t strObj, wchar_t *out) {
+  size_t units = 0;
+  if (strObj != 0) {
+    jc_string *str = (jc_string *)(intptr_t)strObj;
+    for (int32_t i = 0; i < str->length; i++) {
+      uint32_t cp = str->chars[i];
+      if (cp >= 0xD800 && cp <= 0xDBFF && i + 1 < str->length) {
+        uint32_t lo = str->chars[i + 1];
+        if (lo >= 0xDC00 && lo <= 0xDFFF) {
+          cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+          i++;
+        }
+      }
+      if (sizeof(wchar_t) == 2 && cp > 0xFFFF) {
+        if (out != NULL) {
+          out[units++] = (wchar_t)(0xD800 + ((cp - 0x10000) >> 10));
+          out[units++] = (wchar_t)(0xDC00 + ((cp - 0x10000) & 0x3FF));
+        } else {
+          units += 2;
+        }
+      } else if (out != NULL) {
+        out[units++] = (wchar_t)cp;
+      } else {
+        units++;
+      }
+    }
+  }
+  if (out != NULL) out[units] = 0;
+  return units;
+}
+
+int64_t jc_jna_pointer_getWideString(int64_t self, int64_t off) {
+  if (!jna_check_bounds(self, off, (int64_t)sizeof(wchar_t))) return 0;
+  const wchar_t *ws = (const wchar_t *)(jna_ptr_peer(self) + (uintptr_t)off);
+  return jna_wstr_from_wchar(ws);
+}
+
+void jc_jna_pointer_setWideString(int64_t self, int64_t off, int64_t strObj) {
+  size_t units = jna_wstr_units(strObj, NULL);
+  int64_t width = (int64_t)(units + 1) * (int64_t)sizeof(wchar_t);
+  if (!jna_check_bounds(self, off, width)) return;
+  wchar_t *dst = (wchar_t *)GC_MALLOC((units + 1) * sizeof(wchar_t));
+  jna_wstr_units(strObj, dst);
+  memcpy((void *)(jna_ptr_peer(self) + (uintptr_t)off), dst, (size_t)width);
+}
+
+int64_t jc_jna_pointer_getNativeLong(int64_t self, int64_t off) {
+  int64_t v = jc_jna_pointer_getLong(self, off);
+  jc_class *k = jc_class_for_name("com/sun/jna/NativeLong");
+  if (k == NULL) return 0;
+  int64_t o = (int64_t)(intptr_t)jc_alloc(k);
+  *(int64_t *)((char *)(intptr_t)o + 8) = v;
+  return o;
+}
+
+int64_t jc_jna_pointer_getStringArray(int64_t self, int64_t off, int32_t len) {
+  if (len < 0) {
+    len = 0;
+    if (jna_check_bounds(self, off, 8)) {
+      while (len < 4096) {
+        int64_t p = *(int64_t *)((char *)(jna_ptr_peer(self) + (uintptr_t)off) + (size_t)len * sizeof(void *));
+        if (p == 0) break;
+        len++;
+      }
+    }
+  }
+  int64_t arrObj = (int64_t)(intptr_t)jc_newarray(jc_class_for_name("[Ljava/lang/String;"), len, 8);
+  jc_array *a = (jc_array *)(intptr_t)arrObj;
+  if (len > 0 && jna_check_bounds(self, off, (int64_t)len * (int64_t)sizeof(void *))) {
+    for (int32_t i = 0; i < len; i++) {
+      int64_t p = *(int64_t *)((char *)(jna_ptr_peer(self) + (uintptr_t)off) + (size_t)i * sizeof(void *));
+      int64_t s = p != 0 ? jna_str((const char *)(intptr_t)p) : 0;
+      *(int64_t *)((char *)a->data + (size_t)i * 8) = s;
+    }
+  }
+  return arrObj;
+}
+
+int64_t jc_jna_native_toString_bytes(int64_t arrObj) {
+  if (arrObj == 0) return 0;
+  jc_array *a = (jc_array *)(intptr_t)arrObj;
+  return jc_string_from_utf8((const char *)a->data, a->length);
+}
+
+int64_t jc_jna_native_toString_bytes_str(int64_t arrObj, int64_t enc) {
+  (void)enc;
+  return jc_jna_native_toString_bytes(arrObj);
+}
+
+int64_t jc_jna_native_toString_bytes_cs(int64_t arrObj, int64_t cs) {
+  if (arrObj == 0) return 0;
+  jc_array *a = (jc_array *)(intptr_t)arrObj;
+  return jc_charset_decode_bytes_obj((const uint8_t *)a->data, a->length, cs);
+}
+
+int64_t jc_jna_native_toString_chars(int64_t arrObj) {
+  if (arrObj == 0) return 0;
+  jc_array *a = (jc_array *)(intptr_t)arrObj;
+  jc_string *s = (jc_string *)jc_alloc(jc_class_for_name("java/lang/String"));
+  s->length = a->length;
+  s->hash = 0;
+  s->chars = (uint16_t *)GC_MALLOC(sizeof(uint16_t) * (size_t)(a->length > 0 ? a->length : 1));
+  if (a->length > 0) memcpy(s->chars, a->data, sizeof(uint16_t) * (size_t)a->length);
+  return (int64_t)(intptr_t)s;
+}
+
+int64_t jc_jna_native_getDefaultStringEncoding(void) { return jna_str("UTF-8"); }
+int64_t jc_jna_native_getStringEncoding(int64_t cls) {
+  (void)cls;
+  return jna_str("UTF-8");
+}
+int64_t jc_jna_native_getBytes_utf8(int64_t s) { return jc_str_getbytes_utf8(s); }
+int64_t jc_jna_native_getBytes_enc(int64_t s, int64_t enc) {
+  (void)enc;
+  return jc_str_getbytes_utf8(s);
+}
+int64_t jc_jna_native_getBytes_cs(int64_t s, int64_t cs) {
+  return jc_str_getbytes_cs(s, cs);
+}
+
+int64_t jc_jna_function_valueOf(int32_t v) {
+  return jc_box(jc_class_for_name("java/lang/Boolean"), v ? 1 : 0);
 }
 
 void jc_jna_pointer_read_arr(int64_t self, int64_t off, int64_t arrObj,

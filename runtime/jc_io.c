@@ -1865,6 +1865,7 @@ void jc_filter_in_init(int64_t o, int64_t in) {
   s->kind = JC_SK_WRAPPER;
   s->inner = in;
   *(jc_stream **)((char *)(intptr_t)o + 8) = s;
+  *(int64_t *)((char *)(intptr_t)o + 16) = in;
 }
 
 void jc_filter_out_init(int64_t o, int64_t out) {
@@ -1874,6 +1875,7 @@ void jc_filter_out_init(int64_t o, int64_t out) {
   s->kind = JC_SK_WRAPPER;
   s->inner = out;
   *(jc_stream **)((char *)(intptr_t)o + 8) = s;
+  *(int64_t *)((char *)(intptr_t)o + 16) = out;
 }
 
 void jc_pushback_in_init(int64_t o, int64_t in, int32_t size) {

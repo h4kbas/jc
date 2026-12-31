@@ -17,9 +17,10 @@ type recordMethod struct {
 }
 
 type recordPart struct {
-	Name string
-	Type classfile.Type
-	Desc string
+	Name      string // display label from the ObjectMethods names argument
+	FieldName string // actual backing field/accessor name from the handle
+	Type      classfile.Type
+	Desc      string
 }
 
 // parseRecordSite decodes a java/lang/runtime/ObjectMethods bootstrap.
@@ -52,7 +53,7 @@ func parseRecordSite(cf *classfile.Class, idx uint16, bsm *classfile.BootstrapMe
 		if i < len(names) && names[i] != "" {
 			label = names[i]
 		}
-		rm.Parts = append(rm.Parts, recordPart{Name: label, Type: t, Desc: fdesc})
+		rm.Parts = append(rm.Parts, recordPart{Name: label, FieldName: name, Type: t, Desc: fdesc})
 	}
 	return rm, nil
 }
@@ -84,7 +85,7 @@ func (l *lowerer) emitRecordMethod(in classfile.Instr, before, after []byte, rm 
 }
 
 func (l *lowerer) recordField(rm *recordMethod, part recordPart, obj string) (string, error) {
-	off, err := l.w.FieldOffset(rm.Class, part.Name, part.Desc)
+	off, err := l.w.FieldOffset(rm.Class, part.FieldName, part.Desc)
 	if err != nil {
 		return "", err
 	}
@@ -188,7 +189,7 @@ func (l *lowerer) emitRecordEquals(in classfile.Instr, rm *recordMethod, self, o
 		if err != nil {
 			return err
 		}
-		off, err := l.w.FieldOffset(rm.Class, part.Name, part.Desc)
+		off, err := l.w.FieldOffset(rm.Class, part.FieldName, part.Desc)
 		if err != nil {
 			return err
 		}
