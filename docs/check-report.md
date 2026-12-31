@@ -397,31 +397,32 @@ HotSpot output. Passing apps were promoted into the example/test suite.
 | --- | --- | --- | --- |
 | `CommonsLangProbe` | PASS | PASS | Output `Hello worlda,b,c3true24286400000`; promoted to `examples/commonslang` + `TestCommonsLangJar` |
 | `SQLiteProbe` | PASS | PASS | `true:jc`; existing `TestJDBCSQLiteJar` covers prepared queries and cleanup |
-| `JacksonProbe` (databind) | PASS | FAIL | SIGSEGV in `LRUMap.contents` at `jc_checkcast`; tree-only app SIGSEGV in `jc_map_size` |
+| `JacksonProbe` (databind) | PASS | PASS | Output `1jc12`; promoted to `examples/jackson` + `TestJacksonDatabindJar` (LRUMap/PrivateMaxEntriesMap entrySet iteration, tree parsing, POJO round-trip) |
 | `Jackson core` streaming app | PASS | PASS | `JsonParser`/`JsonGenerator` output matches HotSpot; promoted to `examples/jackson` + `TestJacksonCoreJar` |
 | `GsonProbe` (toJson/fromJson) | PASS | FAIL | ABRT: `no interface implementation of java/util/concurrent/ConcurrentMap.putAll(Ljava/util/Map;)V on java/util/concurrent/ConcurrentHashMap` in `Gson.getAdapter` |
 | `GuavaProbe` | PASS | PASS | Output matches HotSpot; promoted to `examples/guava` + `TestGuavaJar` |
-| `NettyProbe` | FAIL | - | Panic: nil `ClassInfo` passed to `allIfaceMethods` (`internal/compile/world.go:1833`); real Netty core echo app still passes `TestNettyJarEcho` |
+| `NettyProbe` | FAIL | - | Rerun after #230: no nil `ClassInfo` panic; fails cleanly with verifier mismatch `AnnotationValue$ForAnnotationDescription.filter`: return type `java/lang/Object` is not assignable to `AnnotationValue`; real Netty core echo app still passes `TestNettyJarEcho` |
 | `Log4jApiProbe` | FAIL | - | Missing `LambdaMetafactory.metafactory` at `ServiceLoaderUtil.callServiceLoader` |
 | `Log4jProbe` | FAIL | - | Verifier mismatch: `Log4jStackTraceElementDeserializer` passed where `JsonDeserializer` expected |
 | `JUnitApiProbe` | FAIL | - | Missing field `kotlin/collections/ArrayDeque.modCount:I` |
 | `JUnitProbe` | FAIL | - | Missing field `StreamInterceptor$RewindableByteArrayOutputStream.count:I` |
 | `OkHttpProbe` | FAIL | - | Missing class `android/security/NetworkSecurityPolicy` |
-| `H2Probe` | FAIL | - | Panic: nil `ClassInfo` in `allIfaceMethods` (`internal/compile/world.go:1833`) |
+| `H2Probe` | FAIL | - | Rerun after #230: no nil `ClassInfo` panic; fails cleanly with verifier mismatch `FullTextLucene.getIndexAccess`: `ByteBuffersDirectory` is not assignable to `Directory` |
 | `KotlinProbe` | FAIL | - | Missing field `kotlin/collections/builders/ListBuilder.modCount:I` |
 | `LuceneProbe` | FAIL | - | No virtual slot for `java/util/concurrent/atomic/AtomicInteger.getOpaque()I` |
-| `GroovyProbe` | FAIL | - | Panic: nil `ClassInfo` in `allIfaceMethods` (`internal/compile/world.go:1833`) |
+| `GroovyProbe` | FAIL | - | Rerun after #230: no nil `ClassInfo` panic; fails cleanly with verifier mismatch in `CommandSpec.addSubcommand`: argument expects `ArgSpec`, got `java/lang/Object` |
 | Netty echo / Tomcat servlet jar apps | PASS | PASS | Existing `TestNettyJarEcho` and `TestTomcatServletJar` pass under `make tier4` |
 
 Top follow-ups from this wave:
 
 1. Make `jc check` match runtime/build behavior for the supported set:
-   map corruption/casts in Jackson databind and `ConcurrentMap` interface
-   dispatch in Gson (the Guava abstract/covariant `ImmutableSet.iterator`
-   build failure is fixed).
-2. Replace the nil-interface panic in `World.Load`/`buildVtables` with a
+   `ConcurrentMap` interface dispatch in Gson (the Guava abstract/covariant
+   `ImmutableSet.iterator` build failure is fixed).
+2. ~~Replace the nil-interface panic in `World.Load`/`buildVtables` with a
    diagnostic or proper missing-interface handling; it blocks H2, Groovy and
-   Netty native builds.
+   Netty native builds.~~ Fixed in #230: `World.finish` now propagates
+   unresolved superclass/interface load errors with names, and `allIfaceMethods`
+   guards nil entries.
 3. Speed up reachability checks for dense jars (Netty/Groovy/Spring/
    Elasticsearch currently exceed 5-10 minutes) or provide a reduced-graph
    mode for CI reports.

@@ -1343,6 +1343,10 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				name = "<init>"
 				desc = ctorDescOf(plan.HandleDesc)
 			}
+			planOp := byte(classfile.OpInvokevirtual)
+			if plan.HandleKind == 9 {
+				planOp = classfile.OpInvokeinterface
+			}
 			if intr := w.intrinsicFor(owner, name, desc); intr != nil {
 				for _, req := range intr.Requires {
 					w.mustClass(req)
@@ -1413,7 +1417,9 @@ func (w *World) Reachable(entry *MethodInfo) error {
 				if stringifyIntrinsics[intr.Sym] {
 					addImpls("toString", "()Ljava/lang/String;")
 				}
-				return
+				if !w.intrinsicNeedsDynamic(planOp, owner, name, desc) {
+					return
+				}
 			}
 			if plan.HandleKind == 5 || plan.HandleKind == 9 {
 				addImpls(name, desc)
@@ -2154,7 +2160,9 @@ func (w *World) Reachable(entry *MethodInfo) error {
 						case "equals":
 							addImpls("equals", "(Ljava/lang/Object;)Z")
 						}
-						continue
+						if !w.intrinsicNeedsDynamic(in.Op, owner, name, desc) {
+							continue
+						}
 					}
 					// Virtual/interface targets may not resolve statically;
 					// conservatively keep every matching implementation.
