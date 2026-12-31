@@ -124,7 +124,7 @@ func main() {
 		// checksum. This measures clean single-threaded speed instead of a single
 		// unlucky scheduling window.
 		var bestJavaUS, bestJCUS, checksum int64
-		runTrial := func(trial int) {
+		for trial := 0; trial < *trials; trial++ {
 			javaOut := run("java", "-cp", classes, "Corpus", w.Name)
 			jcOut := run(native, w.Name)
 			jcChecksum, jcUS, err := parseOutput(jcOut)
@@ -153,44 +153,25 @@ func main() {
 				bestJCUS = jcUS
 			}
 		}
-		gateReason := func(ratio float64) string {
-			if *maxRatio > 0 && ratio > *maxRatio {
-				return fmt.Sprintf("%s ratio %.2fx exceeds target %.2fx", w.Name, ratio, *maxRatio)
-			}
-			if b, ok := base.Workloads[w.Name]; ok && b.Ratio > 0 && *regression > 0 {
-				limit := b.Ratio * *regression
-				if floor := b.Ratio + *regMargin; floor > limit {
-					limit = floor
-				}
-				if ratio > limit {
-					return fmt.Sprintf("%s ratio %.2fx regressed from baseline %.2fx (limit %.2fx)", w.Name, ratio, b.Ratio, limit)
-				}
-			}
-			return ""
-		}
-		for trial := 0; trial < *trials; trial++ {
-			runTrial(trial)
-		}
 		javaUS, jcUS := bestJavaUS, bestJCUS
 		ratio := float64(jcUS) / float64(javaUS)
-		// A single noisy measurement window can trip a per-workload gate even
-		// when the other workloads are clean. Give failing workloads one extra
-		// batch of independent process pairs before reporting a regression.
-		if gateReason(ratio) != "" {
-			for trial := 0; trial < *trials; trial++ {
-				runTrial(*trials + trial)
-			}
-			javaUS, jcUS = bestJavaUS, bestJCUS
-			ratio = float64(jcUS) / float64(javaUS)
-		}
 		sumLog += math.Log(ratio)
 		m := measurement{
 			Name: w.Name, Category: w.Category, JavaUS: javaUS, JCUS: jcUS,
 			Ratio: ratio, Checksum: checksum,
 		}
 		results = append(results, m)
-		if reason := gateReason(ratio); reason != "" {
-			failed = append(failed, reason)
+		if *maxRatio > 0 && ratio > *maxRatio {
+			failed = append(failed, fmt.Sprintf("%s ratio %.2fx exceeds target %.2fx", w.Name, ratio, *maxRatio))
+		}
+		if b, ok := base.Workloads[w.Name]; ok && b.Ratio > 0 && *regression > 0 {
+			limit := b.Ratio * *regression
+			if floor := b.Ratio + *regMargin; floor > limit {
+				limit = floor
+			}
+			if ratio > limit {
+				failed = append(failed, fmt.Sprintf("%s ratio %.2fx regressed from baseline %.2fx (limit %.2fx)", w.Name, ratio, b.Ratio, limit))
+			}
 		}
 	}
 	geomean := math.Exp(sumLog / float64(len(results)))
