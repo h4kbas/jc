@@ -2085,13 +2085,19 @@ func (w *World) allIfaceMethods(ci *ClassInfo, seen map[string]bool) []*MethodIn
 	if ci == nil || seen[ci.Name] {
 		return nil
 	}
+	// Only cache top-level walks. Recursive calls share the caller's seen set,
+	// so their result depends on which ancestors were already visited (for
+	// example in diamond interface hierarchies) and must not be cached.
+	topLevel := len(seen) == 0
+	if topLevel {
+		if w.ifaceMethodCache == nil {
+			w.ifaceMethodCache = map[string][]*MethodInfo{}
+		}
+		if cached, ok := w.ifaceMethodCache[ci.Name]; ok {
+			return cached
+		}
+	}
 	seen[ci.Name] = true
-	if w.ifaceMethodCache == nil {
-		w.ifaceMethodCache = map[string][]*MethodInfo{}
-	}
-	if cached, ok := w.ifaceMethodCache[ci.Name]; ok {
-		return cached
-	}
 	var out []*MethodInfo
 	if ci.CF != nil {
 		for _, m := range ci.CF.Methods {
@@ -2119,7 +2125,9 @@ func (w *World) allIfaceMethods(ci *ClassInfo, seen map[string]bool) []*MethodIn
 		}
 		out = append(out, w.allIfaceMethods(in, seen)...)
 	}
-	w.ifaceMethodCache[ci.Name] = out
+	if topLevel {
+		w.ifaceMethodCache[ci.Name] = out
+	}
 	return out
 }
 

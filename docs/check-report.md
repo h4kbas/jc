@@ -491,6 +491,7 @@ Re-ran `LuceneProbe` against Lucene core/analysis-common 9.9.2 with JDK 21:
   java/util/concurrent/ConcurrentHashMap.keySet()Ljava/util/concurrent/ConcurrentHashMap$KeySetView;`.
 - `TestAtomicOrdering` (differential vs HotSpot) covers the new
   `AtomicInteger`/`AtomicLong` ordering and functional-update methods.
+
 ## Check performance, timeout reporting and reduced mode (card #239)
 
 Dense JAR probes (Netty, Groovy, Spring, Elasticsearch) were dominated by
