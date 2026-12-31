@@ -65,7 +65,10 @@ func lowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module, opts
 	// Keep Java method entry points cache-line aligned so generated hot loops
 	// do not shift across fetch boundaries when runtime code size changes.
 	fn.SetAttrs("uwtable alignstack(16) align 64")
-	bounds := analyzeBounds(cf, m, an)
+	var bounds map[int]boundsCheck
+	if !w.checkOnly {
+		bounds = analyzeBounds(cf, m, an)
+	}
 	synchronized := m.AccessFlags&classfile.AccSynchronized != 0
 	l := &lowerer{
 		w: w, ci: ci, cf: cf, mi: mi, a: an, fn: fn, mod: mod,
@@ -79,9 +82,14 @@ func lowerMethod(w *World, ci *ClassInfo, mi *MethodInfo, mod *llvm.Module, opts
 	if opts != nil && opts.allocPC >= 0 && allocPtr != "" {
 		l.allocPtrs[opts.allocPC] = allocPtr
 	}
-	plan, err := w.analyzeMethodEscape(ci, mi, an)
-	if err != nil {
-		return err
+	var plan *escapePlan
+	if w.checkOnly {
+		plan = &escapePlan{}
+	} else {
+		plan, err = w.analyzeMethodEscape(ci, mi, an)
+		if err != nil {
+			return err
+		}
 	}
 	stackSites := plan.newSites
 	if w.Traces {

@@ -12,6 +12,9 @@ import (
 // while java.lang.instrument and the Attach API are detected from reachable
 // classes.
 func (w *World) AotRedefineEnabled() bool {
+	if w.buildFlagsSet {
+		return w.aotRedefine
+	}
 	if w.DebugBuild() {
 		return true
 	}

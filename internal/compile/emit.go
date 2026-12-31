@@ -12,7 +12,13 @@ import (
 
 // Compile lowers the whole world into a single LLVM module.
 func (w *World) Compile(source string) (*llvm.Module, error) {
-	mod := llvm.NewModule(source)
+	w.freezeBuildFlags()
+	var mod *llvm.Module
+	if w.checkOnly {
+		mod = llvm.NewDryModule(source)
+	} else {
+		mod = llvm.NewModule(source)
+	}
 	declareRuntime(mod, w.Target)
 	if err := w.buildEscapeSummaries(); err != nil {
 		return nil, err
@@ -181,6 +187,9 @@ func (w *World) Compile(source string) (*llvm.Module, error) {
 		} else {
 			return nil, err
 		}
+	}
+	if w.checkOnly {
+		return mod, nil
 	}
 	annoSym, annoCount, annoTypeSym, annoTypeCount := w.EmitAnnoTable(mod)
 	annoRootSym, annoRootCount := w.EmitAnnotatedTypeTable(mod)

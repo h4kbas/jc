@@ -98,10 +98,12 @@ func (w *World) Check() *CheckResult {
 
 	w.issues = nil
 	w.collectErrors = true
+	w.checkOnly = true
 	compileStart := time.Now()
 	w.setPhase("compile")
 	_, err := w.Compile(w.MainClass)
 	w.collectErrors = false
+	w.checkOnly = false
 	w.Timings.CompileMs = time.Since(compileStart).Milliseconds()
 	w.setPhase("done")
 	res.Issues = append(res.Issues, w.issues...)

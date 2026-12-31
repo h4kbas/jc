@@ -29,16 +29,17 @@ scripts/check-minecraft.sh
 
 - Minecraft server: `1.21.11` (`server.jar` 56 MB bundler, inner server jar
   19 MB, 7,163 classes, 39 libraries)
-- Base commit: `dee168a` plus the Minecraft bridge/lowering changes in this tree
-- Host: Linux x86_64, Go 1.22.12, Temurin JDK 21.0.13.1, LLVM 21.1.8
-- Command: `MC_CHECK_TIMEOUT=400 jc check -json -reduced -release 21 ...`
-- Wall time: `325.920s`
+- Base commit: `dee168a` plus the check/compile optimization in this tree
+- Host: Linux x86_64, Go 1.22.12, Temurin JDK 21.0.13.1
+- Command: `MC_CHECK_TIMEOUT=180 scripts/check-minecraft.sh`
+- Wall time: `67.9s` (`67.180s` reported phases), peak RSS `5,333 MB`
 - Exit: `1` (`supported: false`, `buildable: false`)
 
 Phase timings from the JSON report:
 
 | Phase | ms |
 | --- | ---: |
+<<<<<<< HEAD
 | class load | 2,946 |
 | layout | 13 |
 | build vtables | 3,024 |
@@ -48,6 +49,21 @@ Phase timings from the JSON report:
 | scan | 532 |
 | compile/check | 269,662 |
 | total | 325,920 |
+=======
+| class load | 3,086 |
+| layout | 13 |
+| build vtables | 2,844 |
+| collect indy | 330 |
+| mark monomorphic | 35 |
+| reachability | 16,620 |
+| scan | 777 |
+| compile/check | 43,475 |
+| total | 67,180 |
+
+On the same host the pre-optimization build took `146.0s` at `8,925 MB` peak
+RSS (`compile/check` `124,030 ms`). Reports have identical issues (`3,844`),
+unsupported dependencies (`4,778`) and gap counts.
+>>>>>>> 1f75d77 (Speed up Minecraft check compile and lower peak memory)
 
 ## Gap summary
 
@@ -112,19 +128,34 @@ so Netty does not select OpenSSL/Zstd/Brotli stubs over its JDK fallbacks.
 
 ## Check memory/phase fix
 
-Before the fix, full `jc check` on the Minecraft graph reached ~14 GB RSS in
-60 s without finishing; `-reduced` reached ~11 GB in 33 s. Heap profiling showed
-`buildVtables` duplicating every class's method list into every implemented
-interface map (~1.5 GB live in that map build alone for Minecraft): interface
-maps now only copy class methods for runtime-defined interfaces with no class
-file, while normal interfaces use their declared hierarchy. Call-site virtual
-dispatch also filters candidates to types assignable to the call-site owner.
-Verifier interface hierarchy traversal now follows builtin interface `Sup`
-metadata too (fixing fastutil primitive iterator return-type checks): unique
-compile blockers dropped from 296 to 202 and issues from 3,938 to 3,844.
-Result: `buildVtables` dropped from ~6.3 s to ~2.4 s and the reduced check
-completed in 117.8 s at ~8 GB peak RSS. Compile/check lowering remains the
-largest phase (~97 s); reducing that is the next optimization target.
+Before the first fix, full `jc check` on the Minecraft graph reached ~14 GB RSS
+in 60 s without finishing; `-reduced` reached ~11 GB in 33 s. Heap profiling
+showed `buildVtables` duplicating every class's method list into every
+implemented interface map (~1.5 GB live in that map build alone for Minecraft):
+interface maps now only copy class methods for runtime-defined interfaces with
+no class file, while normal interfaces use their declared hierarchy. Call-site
+virtual dispatch also filters candidates to types assignable to the call-site
+owner. Verifier interface hierarchy traversal now follows builtin interface
+`Sup` metadata too (fixing fastutil primitive iterator return-type checks):
+unique compile blockers dropped from 296 to 202 and issues from 3,938 to 3,844.
+That brought reduced check to 117.8 s at ~8 GB peak RSS.
+
+The follow-up compile-phase optimization:
+- Check mode lowers against a dry LLVM module that validates every instruction
+  without formatting or retaining IR text, and stops before metadata/table
+  emission.
+- Escape-summary propagation now uses a callee dependency worklist instead of
+  rescanning every method on each fixed-point hop. Check mode validates methods
+  and releases each analysis during lowering instead of keeping all ~117k
+  method analyses live; stack-allocation escape planning and specialized
+  factory clones are skipped because they do not affect check findings.
+- Whole-world `DebugBuild`/`AotRedefineEnabled` decisions are frozen once per
+  compile instead of scanning every loaded class for every lowered method.
+  This was ~40% of CPU samples on the Minecraft graph.
+
+Result: `compile/check` dropped from 124.0 s to 43.5 s, total wall time from
+146.0 s to 67.9 s, and peak RSS from 8.9 GB to 5.3 GB, with identical report
+semantics. CI now has a cached, timeout-bounded Minecraft check smoke job.
 
 ## Port slices
 
